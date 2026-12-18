@@ -906,6 +906,21 @@ Java_com_droiddeck_launcher_wayland_WaylandCompositor_nativeTextInputCommitHardw
 }
 
 JNIEXPORT void JNICALL
+Java_com_droiddeck_launcher_wayland_WaylandCompositor_nativeTextInputControl(
+        JNIEnv *env, jclass clazz, jbyteArray utf8, jint generation, jint target_epoch) {
+    int len;
+    char *buf = dup_bytes(env, utf8, &len);
+    if (buf && len) {
+        if (generation < 0)
+            droiddeck_host_text_control(buf, len);
+        else
+            droiddeck_host_text_control_from_epoch(buf, len, (uint32_t)generation,
+                                                   (uint32_t)target_epoch, 0);
+    }
+    free(buf);
+}
+
+JNIEXPORT void JNICALL
 Java_com_droiddeck_launcher_wayland_WaylandCompositor_nativeTextInputCommitFrom(
         JNIEnv *env, jclass clazz, jbyteArray utf8, jint generation, jint target_epoch, jint batch) {
     int len;

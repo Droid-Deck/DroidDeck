@@ -77,6 +77,7 @@ static int g_display_stub;
 static int g_loop_stub;
 static int g_fallback_accept;
 static int g_fallback_token;
+static int g_reject_controls;
 static uint32_t g_text_generation;
 static uint32_t g_target_epoch;
 static uint32_t g_target_serial;
@@ -92,6 +93,8 @@ int text_input_host_commit(const char *u, size_t n, uint32_t generation, uint32_
     (void)generation; (void)target_epoch; (void)hardware;
     struct ev *e;
     if (n == 3 && memcmp(u, "x11", 3) == 0)
+        return 0;
+    if (g_reject_controls && n == 1 && u[0] == '\\n')
         return 0;
     if (g_n >= 32 || n >= sizeof(g_ev[0].text))
         return 0;
@@ -774,6 +777,19 @@ int main(void)
     g_target_serial = 7;
     CHECK(on_wake(g_wake[0], 0, NULL) == 0);
     CHECK(g_n == 0 && !droiddeck_key_is_down(KEY_ENTER));
+    g_target_serial = 0;
+
+    /* A software control with no Wayland receiver falls back to ordered raw keys. */
+    g_n = 0;
+    g_text_generation = 102;
+    g_target_epoch = 71;
+    g_target_serial = 8;
+    g_reject_controls = 1;
+    droiddeck_host_text_control_from_epoch("\\n", 1, 102, 71, 0);
+    CHECK(on_wake(g_wake[0], 0, NULL) == 0);
+    CHECK(g_n == 2 && g_ev[0].a == KEY_ENTER && g_ev[0].b == 1 &&
+          g_ev[1].a == KEY_ENTER && g_ev[1].b == 0);
+    g_reject_controls = 0;
     g_target_serial = 0;
 
     /* Desktop-only selection still runs when no text target is live. */

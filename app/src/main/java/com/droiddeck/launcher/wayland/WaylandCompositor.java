@@ -285,6 +285,18 @@ public final class WaylandCompositor {
     public static void textInputCommit(String text, int generation, int targetEpoch, int batch) {
         if (text != null && !text.isEmpty()) nativeTextInputCommitFrom(utf8(text), generation, targetEpoch, batch);
     }
+    /** Lets the compositor choose an enabled Wayland text receiver or ordered raw control keys. */
+    public static void textInputControl(String text, int generation, int targetEpoch) {
+        if (text != null && !text.isEmpty())
+            nativeTextInputControl(utf8(text), generation, targetEpoch);
+    }
+
+    /** Lets the compositor choose a receiver or raw controls when the host has no recipient snapshot. */
+    public static void textInputControl(String text) {
+        if (text != null && !text.isEmpty())
+            nativeTextInputControl(utf8(text), -1, -1);
+    }
+
     /** Sends text and records whether the source press came from physical hardware. */
     public static void textInputCommit(String text, int generation, int batch, boolean hardware) {
         if (text != null && !text.isEmpty())
@@ -328,6 +340,7 @@ public final class WaylandCompositor {
 
     private static native void nativeSetClipboardText(byte[] utf8);
     private static native void nativeTextInputCommit(byte[] utf8, int generation, int batch);
+    private static native void nativeTextInputControl(byte[] utf8, int generation, int targetEpoch);
     private static native void nativeTextInputCommitFrom(byte[] utf8, int generation, int targetEpoch, int batch);
     private static native void nativeTextInputCommitHardware(byte[] utf8, int generation, int batch, int hardware);
     private static native void nativeTextInputCommitFromHardware(byte[] utf8, int generation,

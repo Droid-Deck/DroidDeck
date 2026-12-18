@@ -35,6 +35,7 @@ struct host_msg {
     uint32_t target_serial;
     uint32_t key_token;
     int hardware;
+    int control_fallback;
     int deferred;
     struct host_msg *next;
 };
@@ -72,9 +73,9 @@ void droiddeck_host_text_input_fallback_complete(int token, int result) {
     }
 }
 
-static void host_post_from_epoch(enum host_kind kind, const char *text, size_t len, int a, int b,
-                                 uint32_t generation, uint32_t batch, uint32_t target_epoch,
-                                 uint32_t key_token, int hardware) {
+static void host_post_from_epoch_full(enum host_kind kind, const char *text, size_t len, int a, int b,
+                                      uint32_t generation, uint32_t batch, uint32_t target_epoch,
+                                      uint32_t key_token, int hardware, int control_fallback) {
     struct host_msg *m = calloc(1, sizeof(*m));
     if (!m) return;
     m->kind = kind;
@@ -83,6 +84,7 @@ static void host_post_from_epoch(enum host_kind kind, const char *text, size_t l
     m->key_token = key_token;
     m->target_serial = current_target_serial();
     m->hardware = hardware;
+    m->control_fallback = control_fallback;
     if (kind == HOST_TEXT_COMMIT || kind == HOST_TEXT_PREEDIT || kind == HOST_TEXT_DELETE ||
         kind == HOST_KEY || kind == HOST_SELECT_GAME_FIELD)
         m->generation = generation;
@@ -104,6 +106,13 @@ static void host_post_from_epoch(enum host_kind kind, const char *text, size_t l
         ssize_t n = write(g_wake[1], &c, 1);
         (void)n;
     }
+}
+
+static void host_post_from_epoch(enum host_kind kind, const char *text, size_t len, int a, int b,
+                                 uint32_t generation, uint32_t batch, uint32_t target_epoch,
+                                 uint32_t key_token, int hardware) {
+    host_post_from_epoch_full(kind, text, len, a, b, generation, batch, target_epoch, key_token,
+                              hardware, 0);
 }
 
 static void host_post_from(enum host_kind kind, const char *text, size_t len, int a, int b,
@@ -144,6 +153,17 @@ void droiddeck_host_text_commit_from_hardware(const char *utf8, int len, uint32_
                                               uint32_t batch, int hardware) {
     host_post_from_epoch(HOST_TEXT_COMMIT, utf8, len > 0 ? (size_t)len : 0, 0, 0, generation, batch,
                          droiddeck_ime_target_epoch(), 0, hardware);
+}
+
+void droiddeck_host_text_control_from_epoch(const char *utf8, int len, uint32_t generation,
+                                            uint32_t target_epoch, uint32_t batch) {
+    host_post_from_epoch_full(HOST_TEXT_COMMIT, utf8, len > 0 ? (size_t)len : 0, 0, 0,
+                              generation, batch, target_epoch, 0, 0, 1);
+}
+
+void droiddeck_host_text_control(const char *utf8, int len) {
+    host_post_from_epoch_full(HOST_TEXT_COMMIT, utf8, len > 0 ? (size_t)len : 0, 0, 0,
+                              text_input_generation(), 0, droiddeck_ime_target_epoch(), 0, 0, 1);
 }
 void droiddeck_host_text_commit_and_submit(const char *utf8, int len) {
     if (len > 0) host_post(HOST_TEXT_COMMIT, utf8, (size_t)len, 1, 0);
@@ -311,6 +331,28 @@ static void discard_deferred_input(void) {
     g_deferred_count = g_deferred_bytes = 0;
 }
 
+static int host_control_evdev(unsigned char c) {
+    switch (c) {
+    case '\r':
+    case '\n': return KEY_ENTER;
+    case '\b': return KEY_BACKSPACE;
+    case 0x7f: return KEY_DELETE;
+    case '\t': return KEY_TAB;
+    default: return -1;
+    }
+}
+
+/* Native receiver selection has no Wayland text target, so deliver ordered raw controls. */
+static int tap_raw_control(uint32_t code, uint32_t generation, uint32_t target_epoch) {
+    if (text_input_generation() != generation || droiddeck_ime_target_epoch() != target_epoch) return 0;
+    droiddeck_dispatch_pending_input();
+    if (text_input_generation() != generation || droiddeck_ime_target_epoch() != target_epoch) return 0;
+    if (droiddeck_key_is_down(code)) return 1;
+    droiddeck_inject_key(code, 1);
+    droiddeck_inject_key(code, 0);
+    return 1;
+}
+
 static int on_wake(int fd, uint32_t mask, void *data) {
     char buf[64];
     while (read(fd, buf, sizeof(buf)) > 0) {}
@@ -395,6 +437,22 @@ static int on_wake(int fd, uint32_t mask, void *data) {
                                         m->generation, m->target_epoch, m->hardware)) {
                 if (m->hardware) {
                     droiddeck_log("text-input", "dropped physical commit without a live Wayland receiver");
+                    break;
+                }
+                if (m->control_fallback) {
+                    if (m->target_epoch != droiddeck_ime_target_epoch() ||
+                        m->target_serial != current_target_serial()) {
+                        droiddeck_log("text-input", "dropped raw control fallback after the key target changed");
+                        break;
+                    }
+                    for (size_t i = 0; i < m->len; i++) {
+                        int code = host_control_evdev((unsigned char)m->text[i]);
+                        if (code < 0 ||
+                            !tap_raw_control((uint32_t)code, m->generation, m->target_epoch)) {
+                            droiddeck_log("text-input", "stopped raw control fallback after the target changed");
+                            break;
+                        }
+                    }
                     break;
                 }
                 int token = 0;

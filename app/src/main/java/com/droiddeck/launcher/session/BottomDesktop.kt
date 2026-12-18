@@ -261,13 +261,12 @@ object BottomDesktop {
         return TextInputState(generation, epoch, live)
     }
 
-    fun sendText(text: String, recipient: Int = -1, targetEpoch: Int = -1, hardware: Boolean = false,
-                 textReceiver: Boolean = false) {
+    fun sendText(text: String, recipient: Int = -1, targetEpoch: Int = -1, hardware: Boolean = false) {
         val target = service ?: return
         val controls = text.isNotEmpty() &&
             text.all { it == '\r' || it == '\n' || it == '\b' || it == '\u007f' || it == '\t' }
-        val receiverDelivery = !hardware && textReceiver && recipient >= 0 && targetEpoch >= 0
-        if (controls && !receiverDelivery) {
+        val softwareControls = controls && !hardware
+        if (controls && hardware) {
             val tagged = recipient >= 0 && targetEpoch >= 0
             for (c in text) {
                 val evdev = when (c) {
@@ -279,8 +278,8 @@ object BottomDesktop {
                 val keyToken = if (tagged) nextKeyToken() else 0
                 val gen = if (tagged) recipient else -1
                 val epoch = if (tagged) targetEpoch else -1
-                sendKey(evdev, true, gen, epoch, keyToken, hardware)
-                sendKey(evdev, false, gen, epoch, keyToken, hardware)
+                sendKey(evdev, true, gen, epoch, keyToken, true)
+                sendKey(evdev, false, gen, epoch, keyToken, true)
             }
             return
         }
@@ -290,6 +289,7 @@ object BottomDesktop {
                 if (recipient >= 0) putInt(Comp.KEY_GENERATION, recipient)
                 if (targetEpoch >= 0) putInt(Comp.KEY_TARGET_EPOCH, targetEpoch)
                 if (hardware) putBoolean(Comp.KEY_HARDWARE, true)
+                if (softwareControls) putBoolean(Comp.KEY_CONTROL_FALLBACK, true)
             }
         })
     }

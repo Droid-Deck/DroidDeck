@@ -84,8 +84,7 @@ class BottomDesktopPanel(
             }
             // Once a recipient was captured, never emit an untagged edit that could follow a successor.
             if (recipient >= 0 && state == null) return@sendText
-            BottomDesktop.sendText(text, state?.generation ?: -1, state?.epoch ?: -1, hardware,
-                BottomDesktop.textInputActive(context))
+            BottomDesktop.sendText(text, state?.generation ?: -1, state?.epoch ?: -1, hardware)
         },
         recipientGeneration = { cachedTextState()?.generation ?: -1 },
     )

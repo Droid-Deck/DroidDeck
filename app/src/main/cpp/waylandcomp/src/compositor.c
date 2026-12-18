@@ -680,6 +680,21 @@ static void note_key_owner(struct wl_client *client, uint32_t evdev, int pressed
         }
         if (!g_key_client_holds[i].client && !free_slot) free_slot = &g_key_client_holds[i];
     }
+    if (!free_slot) {
+        for (int i = 0; i < MAX_KEY_CLIENT_HOLDS; i++) {
+            struct key_client_hold *hold = &g_key_client_holds[i];
+            if (!hold->client) continue;
+            int empty = 1;
+            for (size_t b = 0; b < sizeof(hold->down); b++) {
+                if (hold->down[b]) { empty = 0; break; }
+            }
+            if (!empty) continue;
+            wl_list_remove(&hold->destroy.link);
+            hold->client = NULL;
+            free_slot = hold;
+            break;
+        }
+    }
     if (!free_slot) return;
     free_slot->client = client;
     memset(free_slot->down, 0, sizeof(free_slot->down));
@@ -2463,10 +2478,16 @@ static int caller_owns_window(struct wl_client *c, const struct surface *s) {
 }
 
 static void desktop_destroy_req(struct wl_client *c, struct wl_resource *r) { wl_resource_destroy(r); }
+static int caller_is_designated_shell(struct wl_client *c) {
+    const char *name = client_name(c);
+    return name && strcmp(name, "explorer.exe") == 0;
+}
+
 static void desktop_set_desktop(struct wl_client *c, struct wl_resource *r, struct wl_resource *surface) {
     struct surface *s = wl_resource_get_user_data(surface);
     if (!s || (s->role != ROLE_NONE && s->role != ROLE_DESKTOP)) return;
     if (!caller_owns_window(c, s)) return;
+    if (!g_desktop && !caller_is_designated_shell(c)) return;
     if (g_desktop && g_desktop != s && !caller_owns_desktop(c)) return;
     s->role = ROLE_DESKTOP;
     g_desktop = s;
@@ -4971,6 +4992,7 @@ static void key_event_on(struct wl_resource *forced_surface, uint32_t evdev, int
         if (pressed && (g_keys_down[evdev >> 3] & bit)) return;
         if (pressed) g_keys_down[evdev >> 3] |= bit; else g_keys_down[evdev >> 3] &= (uint8_t)~bit;
     }
+    if (!pressed) note_key_owner(NULL, evdev, 0);
     int mods_changed = update_modifiers(evdev, pressed);
     struct surface *target = NULL;
     if (forced_surface) target = wl_resource_get_user_data(forced_surface);
@@ -4987,8 +5009,7 @@ static void key_event_on(struct wl_resource *forced_surface, uint32_t evdev, int
     if (!target) return;
     struct wl_client *client = wl_resource_get_client(target->resource);
     struct seat_keyboard *sk = keyboard_for(client);
-    if (!pressed) note_key_owner(NULL, evdev, 0);
-    else if (sk) note_key_owner(client, evdev, 1);
+    if (pressed && sk) note_key_owner(client, evdev, 1);
     if (!sk) return;
     if (notify_clipboard) keyboard_focus(target->resource);
     else keyboard_focus_impl(target->resource, 0, 0);
