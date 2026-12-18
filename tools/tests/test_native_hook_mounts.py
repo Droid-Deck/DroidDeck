@@ -601,6 +601,26 @@ class NativeHookMountTest(unittest.TestCase):
             self.assertNotEqual(self.readlinks_of(log, f"{self.links}/guest"), [], table)
             self.assertNotEqual(self.readlinks_of(log, f"{self.root}/etc/hostname"), [], table)
 
+    def test_relative_lookups_beside_a_nested_mount_keep_their_directory(self):
+        real, _, name = self.links_volume()
+        base = "/mnt/links/real"
+        binds = f"{self.links}:/mnt/links|{self.library}:{base}/runtime"
+        sibling = f"parent:{base}|sub/file.txt|{base}/sub/file.txt"
+        nested = f"parent:{base}|runtime/Some Game/game.txt|{base}/runtime/Some Game/game.txt"
+        missing = f"parent:{base}|sub/no-such-file|{base}/sub/file.txt"
+        tables = [([(real, "exfat", "/dev/sdb1")], True),
+                  ([(real, "ext4", "/dev/sdb1")], False),
+                  ([(real, "fuse", "/dev/fuse")], False),
+                  ([(f"/mnt/media_rw/{name}", "exfat", "/dev/sdb1"), (real, "fuse", "/dev/fuse")], False)]
+        for mounts, relative in tables:
+            table = [("/", "ext4", "/dev/root"), *mounts]
+            result, log = self.run_probe(sibling, nested, missing, binds=binds, mounts=table, syscalls=True)
+            self.assertEqual(result, {sibling: ["1"], nested: ["1"], missing: ["0"]})
+            stats = re.findall(r'(?:fstatat|statx)\([^,"]*,\s*"([^"]*)"', log)
+            for path in ("sub/file.txt", "sub/no-such-file"):
+                self.assertEqual(path in stats, relative, table)
+            self.assertNotIn("runtime/Some Game/game.txt", stats)
+
     def test_relative_parent_walks_inside_mounts_without_links_stay_relative(self):
         real, _, _ = self.links_volume()
         binds = f"{self.links}:/mnt/links"

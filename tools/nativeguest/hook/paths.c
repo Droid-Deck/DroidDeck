@@ -686,7 +686,7 @@ static const char *rewrite_normalized_in_root(const char *path, char *buffer, si
     return buffer;
 }
 
-static const char *rewrite_path_in_root(const char *path, char *buffer, size_t bufsize) {
+static const char *rewrite_at_in_root(const char *path, char *buffer, size_t bufsize, const char *base) {
     if (!path) return NULL;
     if (path[0] != '/' || g_ddnatv_root_len == 0) return path;
 
@@ -730,6 +730,9 @@ static const char *rewrite_path_in_root(const char *path, char *buffer, size_t b
             n = ddnatv_append(buffer, bufsize, n, path + b->dst_len, strlen(path + b->dst_len));
 #if defined(__aarch64__)
             if (bind_holds_no_links(&g_binds[i])) {
+                // A sibling mount records the directory too. Keep the fd when the longest match still covers both paths.
+                if (base && is_path_prefix(base, b->dst, b->dst_len) &&
+                    !strstr(path, "/.") && !strstr(path, "//") && !is_path_prefix(path, "/proc", 5)) return NULL;
                 t_plain_host = buffer;
                 t_plain_len = n;
                 return buffer;
@@ -783,6 +786,10 @@ static const char *rewrite_path_in_root(const char *path, char *buffer, size_t b
     size_t n = ddnatv_append(buffer, bufsize, 0, g_ddnatv_root, g_ddnatv_root_len);
     ddnatv_append(buffer, bufsize, n, path, strlen(path));
     return resolve_drive_links(buffer, buffer, bufsize);
+}
+
+static const char *rewrite_path_in_root(const char *path, char *buffer, size_t bufsize) {
+    return rewrite_at_in_root(path, buffer, bufsize, NULL);
 }
 
 // A link target the session's hook stored as a path in its rootfs, given back as the guest path it
@@ -1287,8 +1294,10 @@ static const char *map_at(int dirfd, const char *rel, char *buf, size_t size) {
         if (base[1] && climbs_past_root(base, rel)) return NULL;
         size_t used = ddnatv_append(guest, sizeof(guest), 0, base, strlen(base));
         if (used > 1) used = ddnatv_append(guest, sizeof(guest), used, "/", 1);
-        ddnatv_append(guest, sizeof(guest), used, rel, strlen(rel));
-        const char *mapped = rewrite_path_in_root(guest, buf, size);
+        size_t len = strlen(rel);
+        ddnatv_append(guest, sizeof(guest), used, rel, len);
+        const char *mapped = rewrite_at_in_root(guest, buf, size, used + len < sizeof(guest) ? base : NULL);
+        if (!mapped) return NULL;
         if (mapped != buf) ddnatv_copy_cstr(buf, size, mapped);
         return buf;
     }
