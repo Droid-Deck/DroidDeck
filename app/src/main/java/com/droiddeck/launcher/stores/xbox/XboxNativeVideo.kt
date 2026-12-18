@@ -148,9 +148,9 @@ internal class XboxNativeVideo internal constructor(
 
     private fun startReader(w: Int, h: Int) {
         val old = reader
-        val oldHeld = if (held.isEmpty()) emptyList() else ArrayList(held).also { held.clear() }
         readerW = w; readerH = h
         val next = openReader(w, h)
+        val oldHeld = if (held.isEmpty()) emptyList() else ArrayList(held).also { held.clear() }
         next.setOnImageAvailableListener({ r -> onImage(r) }, readerHandler)
         reader = next
         if (old != null) {

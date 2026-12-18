@@ -68,13 +68,15 @@ data class XboxCloudSettings(
 
         fun load(context: Context): XboxCloudSettings {
             val file = settingsFile(context)
-            val text = runCatching { if (file.isFile) file.readText() else null }.getOrNull()
-                ?: context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString(KEY, null)
-            return decode(text)
+            val fromFile = runCatching { if (file.isFile) file.readText() else null }.getOrNull()?.let(::decodeOrNull)
+            if (fromFile != null) return fromFile
+            return decode(context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString(KEY, null))
         }
 
-        internal fun decode(text: String?): XboxCloudSettings = runCatching {
-            val json = JSONObject(text ?: return XboxCloudSettings())
+        internal fun decode(text: String?): XboxCloudSettings = decodeOrNull(text) ?: XboxCloudSettings()
+
+        private fun decodeOrNull(text: String?): XboxCloudSettings? = runCatching {
+            val json = JSONObject(text ?: return null)
             val d = XboxCloudSettings()
             XboxCloudSettings(
                 resolution = json.optString("resolution", d.resolution).takeIf { it in setOf("720p", "1080p", "1080p_hq") } ?: d.resolution,
@@ -102,7 +104,7 @@ data class XboxCloudSettings(
                 instantInput = json.optBoolean("instantInput", d.instantInput), smallBuffer = json.optBoolean("smallBuffer", d.smallBuffer),
                 fastDecoder = json.optBoolean("fastDecoder", d.fastDecoder), zeroCopy = json.optBoolean("zeroCopy", d.zeroCopy),
             )
-        }.getOrDefault(XboxCloudSettings())
+        }.getOrNull()
 
         fun save(context: Context, settings: XboxCloudSettings) {
             val json = settings.toJson()
@@ -113,16 +115,15 @@ data class XboxCloudSettings(
                 val tmp = File.createTempFile("$FILE_NAME.", ".tmp", dir)
                 try {
                     tmp.writeText(json)
-                    if (!tmp.renameTo(target)) {
-                        target.writeText(json)
-                        tmp.delete()
-                    }
+                    if (!tmp.renameTo(target)) throw java.io.IOException("renameTo ${target.path} failed")
                 } catch (e: Exception) {
                     tmp.delete()
                     throw e
                 }
             }.isSuccess
-            context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putString(KEY, json).apply()
+            if (savedFile || !target.exists() || target.delete()) {
+                context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putString(KEY, json).apply()
+            }
             if (!savedFile) Log.w("XboxCloudSettings", "could not write ${target.path}")
         }
 

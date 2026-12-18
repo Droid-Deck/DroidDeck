@@ -52,6 +52,17 @@ class XboxCloudTest {
         assertEquals("android", loaded.osName)
     }
 
+    @Test fun settingsLoadFallsBackToSharedPreferencesWhenFileIsMalformed() {
+        val context = androidx.test.core.app.ApplicationProvider.getApplicationContext<android.content.Context>()
+        java.io.File(context.filesDir, "xbox_cloud_settings.json").writeText("{not-json")
+        context.getSharedPreferences("xbox_cloud", android.content.Context.MODE_PRIVATE)
+            .edit().putString("settings", XboxCloudSettings(resolution = "1080p_hq", playerEngine = "native").toJson()).commit()
+
+        val loaded = XboxCloudSettings.load(context)
+        assertEquals("1080p_hq", loaded.resolution)
+        assertEquals("native", loaded.playerEngine)
+    }
+
     @Test fun addedCloudGamesKeepValidRowsOnly() {
         val list = listOf(XboxCloudGames.Entry("9AAAAAAAAAAA", "A game", "https://store-images.s-microsoft.com/p", null))
         val decoded = XboxCloudGames.decode(XboxCloudGames.encode(list))
