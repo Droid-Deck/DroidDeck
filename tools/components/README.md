@@ -5,13 +5,19 @@ and pinned downloads. `prepare.py` runs those recipes, calculates cache identiti
 installs the union of missing tools and verifies the prepared artifact handoff.
 Builders live in `recipes/`; the workflow describes scheduling and gates.
 
+Xbox and gamescope need a native ARM64 host, so they build in their own ARM64 jobs,
+cached by recipe identity, and the APK job takes their artifacts. A merged change to
+`tools/gamescope` ships in the next APK with no release or pin to update.
+
 ```mermaid
 flowchart LR
     Source[Pin source tree] --> Components[Prepare verified components]
     Source --> Xbox[Xbox ARM64 backend]
+    Source --> Gamescope[Patched gamescope]
     Source --> Tests[Python and native tests]
     Components --> APK[Compile APK]
     Xbox --> APK
+    Gamescope --> APK
     APK --> Gate[Compile and test APK gate]
     Tests --> Gate
     Gate --> Publish[Main only: signing and publishing]

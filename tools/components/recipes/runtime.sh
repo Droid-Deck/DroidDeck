@@ -16,14 +16,6 @@ for f in tools/linuxfs/overlay/usr/bin/* tools/linuxfs/overlay/usr/bin/steamos-p
 done
 mkdir -p app/build/ime-packages
 python3 tools/ime/prepare.py --packages app/build/ime-packages --download --output "$D"
-if [ -f tools/gamescope/release.env ]; then
-  . tools/gamescope/release.env
-  curl -fsSL --retry 5 --retry-all-errors --connect-timeout 20 -o gamescope.tzst "https://github.com/${GAMESCOPE_REPO:-${GITHUB_REPOSITORY}}/releases/download/${GAMESCOPE_TAG}/gamescope.tzst"
-  echo "${GAMESCOPE_SHA256}  gamescope.tzst" | sha256sum -c -
-  tar --use-compress-program=unzstd -xf gamescope.tzst -C "$D"
-  test -f "$D/usr/local/bin/gamescope"
-  rm gamescope.tzst
-fi
 . tools/linuxfs/uruntime.env
 curl -fsSL --retry 5 --retry-all-errors --connect-timeout 20 -o uruntime "https://github.com/VHSgunzo/uruntime/releases/download/${URUNTIME_VERSION}/${URUNTIME_ASSET}"
 echo "${URUNTIME_SHA256}  uruntime" | sha256sum -c -

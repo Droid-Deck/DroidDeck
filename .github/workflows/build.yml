@@ -151,6 +151,68 @@ jobs:
           retention-days: 14
           overwrite: true
 
+  gamescope:
+    name: Patched gamescope
+    needs: source
+    if: ${{ github.event_name != 'pull_request' || !github.event.pull_request.draft }}
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.sha || github.sha }}
+          fetch-depth: 0
+          sparse-checkout: |
+            /*
+            !/docs/releases/media/
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+      - name: Merge the pinned APK base
+        if: github.event_name == 'pull_request'
+        env:
+          BUILD_BASE_SHA: ${{ needs.source.outputs.base-sha }}
+        run: |
+          set -euo pipefail
+          git fetch --no-tags origin "$BUILD_BASE_SHA"
+          git config user.name "ci"
+          git config user.email "ci@users.noreply.github.com"
+          git merge-tree --write-tree HEAD FETCH_HEAD >/dev/null || true
+          git merge --no-ff --no-edit FETCH_HEAD
+      - name: Verify pinned source tree
+        env:
+          SOURCE_TREE: ${{ needs.source.outputs.tree-sha }}
+        run: test "$(git rev-parse 'HEAD^{tree}')" = "$SOURCE_TREE"
+      - name: Plan component identities
+        id: plan
+        run: python3 tools/components/prepare.py plan
+      - uses: actions/cache@v4
+        id: gamescope-cache
+        with:
+          path: app/build/gamescope.tzst
+          key: gamescope-v1-${{ steps.plan.outputs.gamescope }}
+      - name: Check a cached gamescope bundle
+        id: cached-gamescope
+        if: steps.gamescope-cache.outputs.cache-hit == 'true'
+        run: |
+          if python3 tools/components/gamescope_bundle.py app/build/gamescope.tzst; then
+            echo "valid=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "::warning::The cached gamescope bundle failed its check; rebuilding it"
+            rm -f app/build/gamescope.tzst
+          fi
+      - name: Build gamescope with tools/gamescope/patches
+        if: steps.cached-gamescope.outputs.valid != 'true'
+        run: python3 tools/components/prepare.py gamescope
+      - name: Check the gamescope bundle
+        run: python3 tools/components/gamescope_bundle.py app/build/gamescope.tzst
+      - uses: actions/upload-artifact@v4
+        with:
+          name: gamescope-arm64
+          path: app/build/gamescope.tzst
+          if-no-files-found: error
+          retention-days: 14
+          overwrite: true
+
   components-runner:
     needs: source
     if: ${{ github.event_name != 'pull_request' || !github.event.pull_request.draft }}
@@ -217,6 +279,9 @@ jobs:
             app/src/main/jniLibs/arm64-v8a/libdroiddeck_tegra_*.so
             !app/src/main/assets/linuxfs/usr/local/lib/droiddeck-comet
             !app/src/main/assets/linuxfs/usr/local/lib/droiddeck-xbox
+            !app/src/main/assets/linuxfs/usr/local/bin/gamescope
+            !app/src/main/assets/linuxfs/usr/lib/libVkLayer_FROG_gamescope_wsi_aarch64.so
+            !app/src/main/assets/linuxfs/usr/local/share/droiddeck/gamescope-producer-acquire-v1
             !app/src/main/assets/linuxfs/i386/libddsession.so
             !app/src/main/assets/linuxfs/i386/libfakeinput.so
             !app/src/main/assets/linuxfs/i386/libfaultreport.so
@@ -232,7 +297,7 @@ jobs:
             !app/src/main/assets/linuxfs/x86_64/libfaultreport.so
             !app/src/main/assets/linuxfs/x86_64/libvulkan-thunk.so
             !app/src/main/assets/linuxfs/x86_64/libwebkitinput.so
-          key: runtime-v9-${{ steps.plan.outputs.runtime }}
+          key: runtime-v10-${{ steps.plan.outputs.runtime }}
 
       - name: Cache PulseAudio 13.0 source
         id: pa-src
@@ -382,7 +447,7 @@ jobs:
       RUNNER_STATUS_TOKEN: ${{ secrets.RUNNER_STATUS_TOKEN }}
 
   build:
-    needs: [source, components, xbox, build-runner]
+    needs: [source, components, xbox, gamescope, build-runner]
     name: Compile APK
     if: ${{ github.event_name != 'pull_request' || !github.event.pull_request.draft }}
     runs-on: ${{ fromJSON(needs.build-runner.outputs.labels) }}
@@ -659,6 +724,12 @@ jobs:
         with:
           name: xbox-arm64
           path: app/src/main/assets/linuxfs/usr/local/lib/droiddeck-xbox
+      - uses: actions/download-artifact@v4
+        with:
+          name: gamescope-arm64
+          path: app/build/gamescope-artifact
+      - name: Stage the patched gamescope
+        run: python3 tools/components/gamescope_bundle.py app/build/gamescope-artifact/gamescope.tzst --extract app/src/main/assets/linuxfs
 
       - name: Cache checksum-pinned pack inputs
         uses: actions/cache@v4

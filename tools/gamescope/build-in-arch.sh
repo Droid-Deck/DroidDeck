@@ -1,6 +1,8 @@
 #!/usr/bin/bash
 set -euxo pipefail
 VERSION=${GAMESCOPE_VERSION:-3.16.29}
+# Arch's packaging for 3.16.29-1; its PKGBUILD carries the checksum of the gamescope source.
+PACKAGING_COMMIT=${GAMESCOPE_PACKAGING_COMMIT:-f80f0f310c92f562477b80fea4f0fc363c5dbeae}
 WORK=/work
 cd "$WORK"
 grep -q '^DisableSandbox' /etc/pacman.conf || sed -i 's/^\[options\]/[options]\nDisableSandbox/' /etc/pacman.conf
@@ -13,15 +15,15 @@ rm -rf pkg && mkdir pkg && cp -r tools/gamescope/patches pkg/ && chown -R builde
 sudo -u builder bash -c "
 set -euxo pipefail
 cd pkg
-for rel in 1 2 3 4; do
-  if git clone -q --depth 1 --branch ${VERSION}-\$rel https://gitlab.archlinux.org/archlinux/packaging/packages/gamescope.git arch 2>/dev/null; then break; fi
-done
-test -f arch/PKGBUILD
+git init -q arch
+git -C arch fetch -q --depth 1 https://gitlab.archlinux.org/archlinux/packaging/packages/gamescope.git ${PACKAGING_COMMIT}
+git -C arch checkout -q FETCH_HEAD
+test \"\$(git -C arch rev-parse HEAD)\" = ${PACKAGING_COMMIT}
 cd arch
 grep -q '^pkgver=${VERSION}$' PKGBUILD
 cp ../patches/*.patch .
 PATCHES=\$(ls *.patch | sort)
-{ echo; echo 'source+=('; for p in \$PATCHES; do echo \"  \$p\"; done; echo ')'; for p in \$PATCHES; do echo \"sha256sums+=('SKIP')\"; done; } >> PKGBUILD
+{ echo; echo 'source+=('; for p in \$PATCHES; do echo \"  \$p\"; done; echo ')'; for p in \$PATCHES; do echo \"b2sums+=('SKIP')\"; done; } >> PKGBUILD
 cat >> PKGBUILD <<'PREP'
 
 _droiddeck_prepare() {
@@ -38,7 +40,7 @@ else
   prepare() { _droiddeck_prepare; }
 fi
 PREP
-makepkg -A -s --noconfirm --skipchecksums --skippgpcheck
+makepkg -A -s --noconfirm --skippgpcheck
 meson test -C src/build --no-rebuild --print-errorlogs cursor_routing wayland_scaling
 ls -l *.pkg.tar.*
 "
