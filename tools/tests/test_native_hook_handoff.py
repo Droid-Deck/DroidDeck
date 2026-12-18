@@ -1884,7 +1884,7 @@ class NativeHookHandoffTest(unittest.TestCase):
         self.assertEqual("0", result.get("spawned"), out.stdout + out.stderr)
         self.assertEqual("0", result.get("exit"), out.stdout + out.stderr)
         self.assertEqual(1, len(requests), out.stderr)
-        self.assertEqual("/root/spawn-work", requests[0].get("cwd"))
+        self.assertEqual(str(work), requests[0].get("cwd"))
         self.assertTrue((work / "handoff.txt").is_file())
 
     def test_a_wait_for_a_group_takes_only_that_groups_children(self):
