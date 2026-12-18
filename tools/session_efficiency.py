@@ -181,7 +181,7 @@ def analyze(record):
 
 
 def ctl(*args, timeout=60):
-    with subprocess.Popen([sys.executable, str(CTL), *map(str, args)], stdin=subprocess.DEVNULL,
+    with subprocess.Popen([sys.executable, str(CTL), "--new-work", *map(str, args)], stdin=subprocess.DEVNULL,
                           stdout=subprocess.PIPE, stderr=subprocess.PIPE, encoding="utf-8",
                           errors="replace", start_new_session=os.name != "nt") as proc:
         try:
@@ -203,14 +203,13 @@ def ctl(*args, timeout=60):
         return out.strip()
 
 
-def shell(script, timeout=60, *, new_work=False):
-    options = ["--new-work"] if new_work else []
-    return ctl("adb", *options, "shell", script, timeout=timeout)
+def shell(script, timeout=60):
+    return ctl("adb", "shell", script, timeout=timeout)
 
 
 def check_handoff():
     lease = json.loads(ctl("reservation"))["reservation"]
-    if lease.get("human") or lease.get("waiting") or lease.get("handoffRequested"):
+    if lease.get("waiting") or lease.get("handoffRequested"):
         raise ValueError("device handoff requested")
 
 
@@ -246,11 +245,11 @@ umask 077
 tmp=$(mktemp -d /data/local/tmp/ddscan.XXXXXXXX)
 pid=
 cleanup_meter() {{
+    rm -f "$tmp/sample"
     if [ -n "$pid" ]; then
-        kill "$pid" 2>/dev/null || true
         wait "$pid" 2>/dev/null || true
     fi
-    rm -f "$tmp/meter" "$tmp/sample" "$tmp/display"
+    rm -f "$tmp/meter" "$tmp/display"
     rmdir "$tmp"
 }}
 trap cleanup_meter EXIT
@@ -268,7 +267,8 @@ condition
 sample_layers > "$tmp/display"
 "$tmp/meter" {uid} {seconds} > "$tmp/sample" &
 pid=$!
-while kill -0 "$pid" 2>/dev/null; do
+for i in $(seq 1 {2 * seconds + 10}); do
+    kill -0 "$pid" 2>/dev/null || break
     sleep .5
     sample_layers >> "$tmp/display"
 done
@@ -299,7 +299,7 @@ def capture(args):
     command = "su -c " + shlex.quote(script)
     if len(command.encode()) > 24000:
         raise ValueError("probe command too large, use a stripped release binary")
-    trace = shell(command, timeout=args.seconds + 100, new_work=True)
+    trace = shell(command, timeout=args.seconds + 100)
     if not trace.endswith("\nDONE"):
         raise ValueError("incomplete capture")
     if (build, lab, session) != check_session(args.appid, package) or layers != game_layers(package):

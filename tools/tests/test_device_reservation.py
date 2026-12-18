@@ -25,17 +25,21 @@ class ReservationTest(unittest.TestCase):
         self.assertNotIn("id", lease.public(self.state, 110, 900))
 
     def test_new_work_checks_the_admitting_touch(self):
-        for status in ({"handoffRequested": True}, {"human": True}, {"waiting": ["other"]}, None):
-            with patch.object(lease, "guard", return_value=status) as guard:
-                with self.assertRaises(lease.LeaseError):
-                    with lease.working("adb", "device", "package", new_work=True):
-                        self.fail("started new work during handoff")
-                guard.assert_called_once()
-                with lease.working("adb", "device", "package"):
-                    pass
-        with patch.object(lease, "guard", return_value={"status": "reserved", "waiting": []}):
+        with patch.object(lease, "guard") as guard:
             with lease.working("adb", "device", "package", new_work=True):
                 pass
+            guard.assert_called_once_with("adb", "device", "package", "admit")
+
+    def test_new_work_refusal_leaves_expiry_and_heartbeat_alone(self):
+        for reason in ({"_requested": True}, {"queue": [{"owner": "next"}]}, {"_personal": {}}):
+            state = dict(self.state, **reason)
+            before = dict(state["lease"])
+            with self.assertRaises(lease.LeaseError):
+                lease.change(state, 900, 1800, "windows", "admit")
+            self.assertEqual(before, state["lease"])
+        self.state["lease"]["human"] = True
+        self.assertTrue(lease.change(self.state, 900, 1800, "windows", "admit"))
+        self.assertEqual(self.state["lease"]["until"], 1800)
 
     def test_watermark_shows_task_without_changing_cli_identity(self):
         self.state["lease"].update(owner="Claude@desktop/abc", purpose="  Library\nratings ", pr=4114, hidden=140)

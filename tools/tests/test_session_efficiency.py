@@ -119,7 +119,7 @@ class SessionEfficiencyTest(unittest.TestCase):
 
     def test_handoff_or_missing_focus_rejected(self):
         with patch.object(meter, "ctl") as ctl:
-            for key in ("human", "waiting", "handoffRequested"):
+            for key in ("waiting", "handoffRequested"):
                 ctl.return_value = json.dumps({"reservation": {key: True}})
                 with self.assertRaisesRegex(ValueError, "handoff"):
                     meter.check_session(42)
@@ -140,7 +140,6 @@ class SessionEfficiencyTest(unittest.TestCase):
                 shell.side_effect = [f"package:{meter.PACKAGE} uid:10001", "trace\nDONE"]
                 with self.assertRaisesRegex(ValueError, "changed"):
                     meter.capture(args)
-                self.assertTrue(shell.call_args.kwargs["new_work"])
                 self.assertEqual(shell.call_count, 2)
                 command = shell.call_args.args[0]
                 self.assertLess(command.index("trap "), command.index("base64 -d"))
@@ -163,21 +162,29 @@ class SessionEfficiencyTest(unittest.TestCase):
         self.assertAlmostEqual(meter.analyze(record)["groups"]["host"]["core_pct"], 10)
 
     def test_new_probe_admitted_by_controller(self):
-        with patch.object(meter, "ctl") as ctl:
-            meter.shell("measure", new_work=True)
-            ctl.assert_called_once_with("adb", "--new-work", "shell", "measure", timeout=60)
+        with patch.object(subprocess, "Popen") as popen:
+            proc = popen.return_value.__enter__.return_value
+            proc.communicate.return_value = ('{"reservation":{"human":true}}', "")
+            proc.returncode = 0
+            meter.check_handoff()
+            meter.ctl("state")
+            meter.shell("measure")
+            self.assertEqual([a.args[0][2:4] for a in popen.call_args_list],
+                             [["--new-work", cmd] for cmd in ("reservation", "state", "adb")])
 
-    @unittest.skipUnless(sys.platform.startswith("linux"), "requires POSIX shell utilities")
+    @unittest.skipUnless(sys.platform.startswith("linux") and shutil.which("cc"), "requires Linux C compiler")
     def test_display_failure_reaps_running_meter(self):
         with tempfile.TemporaryDirectory() as folder:
             path = Path(folder)
-            script = meter.script_for(b'#!/bin/sh\necho $$ > pid\nexec sleep 8\n', 10001, 8, ["surface"])
+            exe = path / "probe"
+            subprocess.run(["cc", Path(meter.__file__).with_name("session_meter.c"), "-o", exe], check=True)
+            script = meter.script_for(exe.read_bytes(), 10001, 8, ["surface"])
             script = script.replace("/data/local/tmp/", "./")
             demo = """settings() { echo 57; }
 dumpsys() {
     case "${2:-}" in
         --displays) echo activeModeId=1 ;;
-        --latency) test ! -f pid ;;
+        --latency) if [ -n "$pid" ]; then echo "$pid" > pid; return 1; fi ;;
         *) echo 'Thermal Status: 0' ;;
     esac
 }
@@ -185,8 +192,7 @@ dumpsys() {
             result = subprocess.run(["sh", "-c", demo + script], cwd=path, timeout=4, capture_output=True)
             self.assertNotEqual(result.returncode, 0)
             self.assertFalse(list(path.glob("ddscan.*")))
-            with self.assertRaises(ProcessLookupError):
-                meter.os.kill(int((path / "pid").read_text()), 0)
+            self.assertFalse((Path("/proc") / (path / "pid").read_text().strip()).exists())
 
     def test_timeout_stops_only_the_controller_tree(self):
         with patch.object(subprocess, "Popen") as popen, patch.object(subprocess, "run") as run, \

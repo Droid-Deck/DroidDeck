@@ -1988,6 +1988,7 @@ def add_change_arguments(op: argparse.ArgumentParser) -> None:
 
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description=__doc__, epilog=EPILOG, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("--new-work", action="store_true", help="decline guarded work during a pending handoff")
     parser.add_argument("--adb", help="adb executable (defaults to ADB, PATH, or the Android SDK)")
     parser.add_argument("--serial", help="ADB serial, or part of a model name such as Retroid; defaults to ADB_SERIAL "
                                          "or ANDROID_SERIAL, else the only connected device (see devices)")
@@ -2400,7 +2401,7 @@ def main(argv: list[str] | None = None) -> int:
             if args.command in ("reservation", "release", "hold", "hide", "displays", "thermal", "screenshot"):
                 result = execute(args, adb, serial)
             else:
-                with leases.working(adb, serial, PACKAGE, new_work=args.command == "adb" and args.new_work):
+                with leases.working(adb, serial, PACKAGE, new_work=args.new_work):
                     if args.command == "adb":
                         return subprocess.call([adb, "-s", serial, *args.arguments])
                     if args.command == "install":

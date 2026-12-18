@@ -95,6 +95,11 @@ int main(int argc, char **argv) {
     snapshot(uid, 0);
     int64_t start = now();
     for (int i = 0; i <= seconds * 16; ++i) {
+        // The shell unlinks this private output on failure. No signal to a reusable PID is needed.
+        if (i % 4 == 0) {
+            struct stat out;
+            if (fstat(STDOUT_FILENO, &out) || (S_ISREG(out.st_mode) && !out.st_nlink)) return 6;
+        }
         int64_t at = start + (int64_t)i * 62500000;
         struct timespec ts = {at / 1000000000, at % 1000000000};
         int rc;

@@ -238,6 +238,8 @@ def change(state, now, wall, key, action, *, info=None, seconds=900, queue=False
                               generation=state.get("_generation", ""), claim=secrets.token_hex(12))
     elif not lease or lease["id"] != key:
         raise LeaseError(f"Reservation missing, expired or owned by another session: {public(state, now, wall)}")
+    elif action == "admit" and (line or state.get("_requested") or "_personal" in state):
+        raise LeaseError("Device handoff requested. Release before starting new work.")
     elif action == "release":
         state.pop("lease")
         state["releasedWorkers"] = list(state.get("workers", []))
@@ -247,7 +249,7 @@ def change(state, now, wall, key, action, *, info=None, seconds=900, queue=False
         lease["beat"] = now
         if action == "hide":
             lease["hidden"] = now + seconds
-        elif action in ("touch", "hold"):
+        elif action in ("touch", "hold", "admit"):
             if not state.get("_requested"):
                 lease["until"] = max(lease["until"], now + seconds)
         else:
@@ -387,9 +389,7 @@ def add_commands(commands):
     commands.add_parser("hide", help="temporarily hide watermark for captures").add_argument(
         "--minutes", type=minutes, default=5)
     commands.add_parser("install", help="update APK under lease").add_argument("apk")
-    direct = commands.add_parser("adb", help="run device adb under lease")
-    direct.add_argument("--new-work", action="store_true", help="decline to start during a handoff")
-    direct.add_argument("arguments", nargs=argparse.REMAINDER)
+    commands.add_parser("adb", help="run device adb under lease").add_argument("arguments", nargs=argparse.REMAINDER)
 
 
 def guard(adb, serial, package, action="touch", seconds=900):
@@ -398,10 +398,7 @@ def guard(adb, serial, package, action="touch", seconds=900):
 
 @contextmanager
 def working(adb, serial, package, *, new_work=False):
-    admitted = guard(adb, serial, package)
-    if new_work and (not admitted or admitted.get("human") or admitted.get("waiting")
-                     or admitted.get("handoffRequested")):
-        raise LeaseError("Device handoff requested. Release before starting new work.")
+    guard(adb, serial, package, "admit" if new_work else "touch")
     stop = threading.Event()
 
     def heartbeat():
