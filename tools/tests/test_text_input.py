@@ -730,6 +730,30 @@ class TextInputTest(unittest.TestCase):
         self.assertEqual([], consumer.pressed_keys())
         self.assertEqual(consumer.snapshot, consumer.keymap())
 
+    def test_a_mixed_frame_that_does_not_fit_is_refused_before_any_key(self):
+        display = self.start_display()
+        consumer = self.consume(display)
+        socket_path = self.dir / "text-input.sock"
+        process = self.start_helper(socket_path, display)
+        lowest, width, values = consumer.snapshot
+        modifiers = consumer.modifier_codes()
+        empty = 0
+        for index in range(len(values) // width):
+            keycode = lowest + index
+            if keycode < 8 or keycode > 255 or keycode in modifiers:
+                continue
+            if not any(values[index * width:(index + 1) * width]):
+                empty += 1
+        flood = "\r".join(chr(0x4E00 + offset) for offset in range(empty + 1))
+        self.assertEqual(ACK_FAILED, self.commit(socket_path, flood),
+                         "a frame whose runs need more keysyms than empty rows must be refused")
+        time.sleep(0.5)
+        self.assertEqual(0, consumer.press_count(),
+                         "a refused frame injected keys for its early runs")
+        self.assertEqual(consumer.snapshot, consumer.keymap(),
+                         "a refused frame changed the keyboard map")
+        self.stop_helper(process)
+
     def assert_routing(self, publish):
         main = self.start_display()
         game = self.start_display()
@@ -829,6 +853,7 @@ class TextInputTest(unittest.TestCase):
 
         class FakeBridge:
             type_text = bridge_type.type_text
+            reserve_text = bridge_type.reserve_text
 
             def target_display(self):
                 return ":fake"

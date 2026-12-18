@@ -5,6 +5,7 @@ import ctypes.util
 import errno
 import os
 import select
+import shutil
 import signal
 import socket
 import stat
@@ -23,6 +24,9 @@ PASTE_DELAY = 0.15
 CONTROL_L = 37  # X keycode; evdev 29 + 8
 V = 55          # X keycode; evdev 47 + 8
 PASTE_KEYS = ((CONTROL_L, True), (V, True), (V, False), (CONTROL_L, False))
+# The app reads the answer with a 3000 ms timeout (SessionTextInput.TIMEOUT_MS):
+# keep a whole frame inside that window even when it has many runs.
+DELIVERY_BUDGET = 2.6
 FOCUS_PROPERTY = b'GAMESCOPE_KEYBOARD_FOCUS_DISPLAY'
 ANY_PROPERTY_TYPE = 0
 PROPERTY_WORDS = 1024
@@ -232,8 +236,8 @@ class XBridge:
             available.append((keycode, width, tuple(row)))
         return available
 
-    def type_text(self, state, text, cancelled=None):
-        """Reserve all required mappings before injecting any part of a frame."""
+    def reserve_text(self, state, text):
+        """Allocate every keysym text needs; False (and nothing typed) when no room is left."""
         handle = state.handle
         needed = []
         seen = set()
@@ -243,21 +247,29 @@ class XBridge:
                 seen.add(keysym)
                 needed.append(keysym)
         missing = [keysym for keysym in needed if keysym not in state.codes]
-        if missing:
-            available = self.empty_rows(handle, set(state.codes.values()))
-            if len(available) < len(missing):
-                _log_capacity_exhausted()
-                return False
-            for keysym, (keycode, width, original) in zip(missing, available):
-                row = (ctypes.c_ulong * width)(*[keysym] * width)
-                # XChangeKeyboardMapping queues the request and returns 0.
-                self.lib.XChangeKeyboardMapping(handle, keycode, width, row, 1)
-                state.codes[keysym] = keycode
-                state.owned[keycode] = (width, original)
-            self.lib.XSync(handle, 0)
-            # The client may not have read MappingNotify yet; typing at once
-            # used to drop the first character of a run (Hi arrived as i).
-            time.sleep(0.05)
+        if not missing:
+            return True
+        available = self.empty_rows(handle, set(state.codes.values()))
+        if len(available) < len(missing):
+            _log_capacity_exhausted()
+            return False
+        for keysym, (keycode, width, original) in zip(missing, available):
+            row = (ctypes.c_ulong * width)(*[keysym] * width)
+            # XChangeKeyboardMapping queues the request and returns 0.
+            self.lib.XChangeKeyboardMapping(handle, keycode, width, row, 1)
+            state.codes[keysym] = keycode
+            state.owned[keycode] = (width, original)
+        self.lib.XSync(handle, 0)
+        # The client may not have read MappingNotify yet; typing at once
+        # used to drop the first character of a run (Hi arrived as i).
+        time.sleep(0.05)
+        return True
+
+    def type_text(self, state, text, cancelled=None):
+        """Reserve all required mappings before injecting any part of a frame."""
+        if not self.reserve_text(state, text):
+            return False
+        handle = state.handle
         for character in text:
             if _STOP:
                 return False
@@ -425,7 +437,15 @@ class InputMethodRelay:
         return {b'\x01': True, b'\x00': False}.get(ack)
 
 
-def paste(bridge, name, text, cancelled=None):
+def _pause(deadline, seconds):
+    """Sleep up to `seconds`, but never past the delivery deadline."""
+    if deadline is not None:
+        seconds = min(seconds, max(0.0, deadline - time.monotonic()))
+    if seconds > 0:
+        time.sleep(seconds)
+
+
+def paste(bridge, name, text, cancelled=None, deadline=None):
     """Publish text on the CLIPBOARD selection and send Ctrl+V."""
     handle = bridge.display(name)
     if handle is None:
@@ -439,7 +459,7 @@ def paste(bridge, name, text, cancelled=None):
         return False
     if cancelled is not None and cancelled():
         return False
-    time.sleep(PASTE_DELAY)
+    _pause(deadline, PASTE_DELAY)
     if cancelled is not None and cancelled():
         return False
     pressed = []
@@ -454,7 +474,7 @@ def paste(bridge, name, text, cancelled=None):
             pressed.append(code)
     # Let the target read the selection before acknowledging the frame, or
     # the next paste could replace this text before it is consumed.
-    time.sleep(PASTE_DELAY)
+    _pause(deadline, PASTE_DELAY)
     return True
 
 
@@ -489,7 +509,20 @@ def deliver(bridge, text, cancelled=None, input_method=None):
     target = bridge.target_display()
     if target is None:
         return False
-    for run in delivery_runs(text):
+    runs = list(delivery_runs(text))
+    can_paste = shutil.which('xclip') is not None
+    state = bridge.state(target)
+    if state is None:
+        return False
+    # Reserve every keycode the frame is going to type before injecting
+    # anything: a frame that does not fit is refused as a whole, as it was
+    # before it was split into runs. Non-ASCII runs the clipboard takes need
+    # no keycodes.
+    typed = ''.join(run for run in runs if run.isascii() or not can_paste)
+    if typed and not bridge.reserve_text(state, typed):
+        return False
+    deadline = time.monotonic() + DELIVERY_BUDGET
+    for run in runs:
         if cancelled is not None and cancelled():
             return False
         # Wine maps only the low byte of a Unicode keysym, so XTest cannot
@@ -497,11 +530,9 @@ def deliver(bridge, text, cancelled=None, input_method=None):
         # accepts its own paste shortcut: publish the run and send Ctrl+V.
         # ASCII runs and controls (Backspace, Return, Forward Delete, Tab)
         # keep the keycode path.
-        if not run.isascii() and paste(bridge, target, run, cancelled):
-            continue
-        state = bridge.state(target)
-        if state is None:
-            return False
+        if not run.isascii() and can_paste:
+            if paste(bridge, target, run, cancelled, deadline):
+                continue
         if not bridge.type_text(state, run, cancelled):
             return False
     return True
