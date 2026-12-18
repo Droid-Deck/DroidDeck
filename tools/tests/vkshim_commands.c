@@ -60,9 +60,9 @@ int main(void) {
     unsigned chunks = 0;
     for (struct dc_chunk *c = sa->begin->dc.head; c; c = c->next) chunks++;
     assert(chunks > 1 && chunks < 128);
-    for (struct shim_rec *c = sa->commands->first; c; c = c->cb_next) {
+    for (struct shim_command *c = sa->commands->first; c; c = c->next) {
       assert(c->cmd == SHIM_vkCmdDraw || c->cmd == SHIM_vkCmdPipelineBarrier2);
-      shim_replay(c);
+      shim_replay_command(c);
     }
     assert(draws == 512 && barriers == 2);
     draws = barriers = 0;
@@ -70,7 +70,7 @@ int main(void) {
     assert(!sa->begin && !sa->commands && !sa->ended);
     struct obj_state *sb = state_get(2, 0);
     assert(sb->commands->first == sb->commands->last);
-    shim_replay(sb->commands->first);
+    shim_replay_command(sb->commands->first);
     assert(updates == 2);
     updates = 0;
     assert(CALL(vkBeginCommandBuffer)(b, &start) == VK_SUCCESS);

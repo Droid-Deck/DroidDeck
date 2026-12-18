@@ -491,13 +491,15 @@ out_h.append('enum { SHIM_PASS, SHIM_CMD, SHIM_CREATE, SHIM_DESTROY, SHIM_STATE 
 out_h.append('PFN_vkVoidFunction shim_lookup(const char *name);')
 out_h.append('void shim_fill_down(PFN_vkVoidFunction (*get)(const char *name));')
 out_h.append('void shim_replay(struct shim_rec *r);')
+out_h.append('void shim_replay_command(struct shim_command *r);')
 out_h.append('void shim_rec_free(struct shim_rec *r);')
 
 for n in core_names:
     c = commands[n]
     if copies(c):
         out_h.append(f'struct rec_{n} {{')
-        out_h.append('  struct shim_rec base;')
+        base = 'shim_command' if kind(c) == 'CMD' else 'shim_rec'
+        out_h.append(f'  struct {base} base;')
         for p in c.params:
             decl = re.sub(r'\bconst\b', '', p.decl).replace('  ', ' ').strip()
             if '[' in decl:
@@ -621,38 +623,31 @@ for n in core_names:
     out_c.append('}')
 
 # replay: call the driver with a record's copied arguments
-out_c.append('void shim_replay(struct shim_rec *rec) {')
-out_c.append('  switch (rec->cmd) {')
-for n in core_names:
-    c = commands[n]
-    if not copies(c):
-        continue
-    args = []
-    for p in c.params:
-        if p.type == 'VkAllocationCallbacks':
-            args.append('shim_allocator()')
-        else:
-            args.append(f'(({"const " if p.const and p.ptr else ""}{"void" if False else ""}__typeof__(r->{p.name}))r->{p.name})')
-    out_c.append(f'  case SHIM_{n}: {{')
-    out_c.append(f'    struct rec_{n} *r = (struct rec_{n} *)rec;')
-    cp = created(c) if (kind(c) == 'CREATE' or n in HANDS_OUT) else None
+for func, record, command in [('shim_replay', 'shim_rec', False), ('shim_replay_command', 'shim_command', True)]:
+    out_c.append(f'void {func}(struct {record} *rec) {{')
+    out_c.append('  switch (rec->cmd) {')
+    for n in core_names:
+        c = commands[n]
+        if not copies(c) or (kind(c) == 'CMD') != command:
+            continue
+        out_c.append(f'  case SHIM_{n}: {{')
+        out_c.append(f'    struct rec_{n} *r = (struct rec_{n} *)rec;')
+        cp = created(c) if (kind(c) == 'CREATE' or n in HANDS_OUT) else None
 
-    def replay_arg(p):
-        if p.type == 'VkAllocationCallbacks':
-            return 'shim_allocator()'
-        if p is cp:
-            return f'({p.type} *)rec->out'
-        return f'r->{p.name}'
-    call = f'down.{n}(' + ', '.join(replay_arg(p) for p in c.params) + ')'
-    if c.ret == 'VkResult':
-        out_c.append(f'    rec->replay_result = {call};')
-    else:
-        out_c.append(f'    {call};')
-    out_c.append('    break;')
+        def replay_arg(p):
+            if p.type == 'VkAllocationCallbacks':
+                return 'shim_allocator()'
+            if p is cp:
+                return f'({p.type} *)rec->out'
+            return f'r->{p.name}'
+
+        result = 'rec->replay_result = ' if c.ret == 'VkResult' else ''
+        out_c.append(f'    {result}down.{n}(' + ', '.join(replay_arg(p) for p in c.params) + ');')
+        out_c.append('    break;')
+        out_c.append('  }')
+    out_c.append('  default: break;')
     out_c.append('  }')
-out_c.append('  default: break;')
-out_c.append('  }')
-out_c.append('}')
+    out_c.append('}')
 
 # name lookup: every command and alias the registry wants, to our forwarder
 out_c.append('struct shim_name { const char *name; PFN_vkVoidFunction fn; };')

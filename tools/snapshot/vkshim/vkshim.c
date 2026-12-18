@@ -887,21 +887,18 @@ void *shim_cmd_new(int cmd, size_t size, uint64_t owner, struct shim_commands **
   *commands = st ? st->commands : NULL;
   pthread_mutex_unlock(&recs_lock);
   if (!*commands) return NULL;
-  struct shim_rec *r = dc_alloc((*commands)->arena, size);
-  if (!r) return NULL;
-  memset(r, 0, size);
-  r->cmd = cmd;
-  r->owner = owner;
+  struct shim_command *r = dc_alloc((*commands)->arena, size);
+  if (r) *r = (struct shim_command){.cmd = cmd};
   return r;
 }
 
-void shim_cmd_recorded(struct shim_commands *commands, struct shim_rec *r, VkResult res) {
+void shim_cmd_recorded(struct shim_commands *commands, struct shim_command *r, VkResult res) {
   if (res < 0) return;
   if (!r || commands->arena->failed) {
     recs_incomplete = 1;
     return;
   }
-  if (commands->last) commands->last->cb_next = r;
+  if (commands->last) commands->last->next = r;
   else commands->first = r;
   commands->last = r;
 }
@@ -2528,7 +2525,7 @@ static int restore(int alone) {
         failures++;
         break;
       }
-      for (struct shim_rec *c = st->commands->first; c; c = c->cb_next) shim_replay(c);
+      for (struct shim_command *c = st->commands->first; c; c = c->next) shim_replay_command(c);
       VkResult end = st->ended ? down.vkEndCommandBuffer((VkCommandBuffer)(uintptr_t)stab[i].handle) : VK_SUCCESS;
       if (end < 0) {
         shim_log("restore: command buffer %llx did not end: %d", (unsigned long long)stab[i].handle, end);
