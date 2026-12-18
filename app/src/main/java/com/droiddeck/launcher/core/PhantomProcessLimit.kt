@@ -64,6 +64,12 @@ object PhantomProcessLimit {
             PhantomProcessStatus.UNCOUNTED else status
     }
 
+    fun setting(context: Context, sdk: Int = Build.VERSION.SDK_INT): PhantomProcessStatus =
+        if (sdk < Build.VERSION_CODES.S) PhantomProcessStatus.NOT_APPLICABLE else readSetting(context, sdk)
+
+    fun workersWanted(setting: PhantomProcessStatus, producerFences: Boolean): Boolean =
+        setting != PhantomProcessStatus.DISABLED || producerFences
+
     private fun readSetting(context: Context, sdk: Int): PhantomProcessStatus {
         if (usesDeviceConfig(sdk)) {
             val off = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getBoolean(PREF_ANDROID_12_OFF, false)

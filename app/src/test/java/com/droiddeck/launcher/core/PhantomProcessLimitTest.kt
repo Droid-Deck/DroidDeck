@@ -7,6 +7,16 @@ import org.junit.Test
 
 class PhantomProcessLimitTest {
     @Test
+    fun workersOnlyWhileAndroidCountsTheSessionsChildren() {
+        assertFalse(PhantomProcessLimit.workersWanted(PhantomProcessStatus.DISABLED, producerFences = false))
+        assertTrue(PhantomProcessLimit.workersWanted(PhantomProcessStatus.DISABLED, producerFences = true))
+        for (status in listOf(PhantomProcessStatus.ENABLED, PhantomProcessStatus.UNSET, PhantomProcessStatus.UNREADABLE,
+            PhantomProcessStatus.NOT_APPLICABLE)) {
+            assertTrue(status.name, PhantomProcessLimit.workersWanted(status, producerFences = false))
+        }
+    }
+
+    @Test
     fun developerOptionsToggleAloneCountsAsOff() {
         assertEquals(PhantomProcessStatus.DISABLED, PhantomProcessLimit.status(null, "false"))
     }
