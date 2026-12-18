@@ -983,19 +983,6 @@ object ComponentsManager {
                             continue
                         }
                     }
-                    if (comp == "dxvk" && auto && file.startsWith("DD-dxvk-arm64ec-") &&
-                        GpuInfo.detect().family == GpuInfo.Family.A6XX &&
-                        ComponentUpdates.needsArm64x(ComponentUpdates.line("dxvk", true), listOf(arm64x(context, p, "dxvk"))) &&
-                        !packageArm64x(context, file, "dxvk")) {
-                        Log.w(TAG, "${p.name}: refusing carried ARM64EC nightly without required ARM64X DXVK DLLs")
-                        comps.remove(comp)
-                        continue
-                    }
-                    if (comp == "dxvk" && auto && file.startsWith("DD-dxvk-") &&
-                        file in ComponentUpdater.rejectedDxvkNightlies(context)) {
-                        comps.remove(comp)
-                        continue
-                    }
                     if (comp == "dxvk" && auto && !q.optBoolean("bridge") &&
                         hardwareDxvk(context) && SessionPrefs.componentMode(context, "dxvk") != ComponentUpdates.AUTO) {
                         val active = state.optJSONObject("active")?.optJSONObject(pid)?.optJSONObject(comp)
@@ -1016,6 +1003,19 @@ object ComponentsManager {
                             }
                         }.onFailure { Log.w(TAG, "reconcile cancelled DXVK apply for ${p.name}", it) }.isSuccess
                         if (reconciled) comps.remove(comp)
+                        continue
+                    }
+                    if (comp == "dxvk" && auto && file.startsWith("DD-dxvk-arm64ec-") &&
+                        GpuInfo.detect().family == GpuInfo.Family.A6XX &&
+                        ComponentUpdates.needsArm64x(ComponentUpdates.line("dxvk", true), listOf(arm64x(context, p, "dxvk"))) &&
+                        !packageArm64x(context, file, "dxvk")) {
+                        Log.w(TAG, "${p.name}: refusing carried ARM64EC nightly without required ARM64X DXVK DLLs")
+                        comps.remove(comp)
+                        continue
+                    }
+                    if (comp == "dxvk" && auto && file.startsWith("DD-dxvk-") &&
+                        file in ComponentUpdater.rejectedDxvkNightlies(context)) {
+                        comps.remove(comp)
                         continue
                     }
                     var applied = false
@@ -1777,15 +1777,17 @@ object ComponentsManager {
                     (replaces.isNotEmpty() && current && activeFile in replaces && (legacyDefault || mayAdvanceAuto)))
             }
             if (targets.isEmpty()) continue
-            val followsAutoNightly = auto && dxvkAuto && gpu.family == GpuInfo.Family.A6XX &&
+            val followsAutoNightly = dxvkAuto && gpu.family == GpuInfo.Family.A6XX &&
                 rule.release == DD_NIGHTLY && rule.file.startsWith("DD-dxvk-")
-            val incompatibleArm64ecNightly = followsAutoNightly && rule.file.startsWith("DD-dxvk-arm64ec-") &&
+            val packageMissing = runCatching { missingPackage(context, rule, lookup, fetch) }
+                .getOrElse { "${rule.file}: ${it.message ?: it.javaClass.simpleName}" }
+            val incompatibleArm64ecNightly = packageMissing == null && followsAutoNightly &&
+                rule.file.startsWith("DD-dxvk-arm64ec-") &&
                 ComponentUpdates.needsArm64x(ComponentUpdates.line("dxvk", true), targets.map { arm64x(context, it, "dxvk") }) &&
                 !packageArm64x(context, rule.file, "dxvk")
             val missing = if (incompatibleArm64ecNightly) {
                 "${rule.file} lacks required ARM64X DXVK DLLs"
-            } else runCatching { missingPackage(context, rule, lookup, fetch) }
-                .getOrElse { "${rule.file}: ${it.message ?: it.javaClass.simpleName}" }
+            } else packageMissing
             if (missing != null) {
                 val fallback = FORCED_PACKAGES.firstOrNull { it.matches(gpu) && it.comp == rule.comp }
                     ?.let { base ->
@@ -1844,9 +1846,14 @@ object ComponentsManager {
                     val actualActive = latest.optJSONObject("active")?.optJSONObject(p.id)?.optJSONObject(rule.comp)?.toString()
                     val expectedQueued = state.optJSONObject("queued")?.optJSONObject(p.id)?.optJSONObject(rule.comp)?.toString()
                     val actualQueued = latest.optJSONObject("queued")?.optJSONObject(p.id)?.optJSONObject(rule.comp)?.toString()
+                    val currentProton = protons(context).firstOrNull { it.id == p.id }
                     if (expectedActive != actualActive || expectedQueued != actualQueued ||
                         ((rule.comp == "dxvk" && rule.release == DD_NIGHTLY && rule.file.startsWith("DD-dxvk-")) && rule.file in rejectedAtCommit)) {
                         Log.i(TAG, "${p.name}: keeping the newer ${LABEL[rule.comp]} selection or skipping rejected nightly")
+                        null
+                    } else if (currentProton == null || currentProton.version != p.version ||
+                        currentProton.dir.absolutePath != p.dir.absolutePath || !covers(currentProton)) {
+                        Log.i(TAG, "${p.name}: skipping forced package because its Proton build changed")
                         null
                     } else if (actualQueued?.let { runCatching { JSONObject(it).optBoolean("rollback") }.getOrDefault(false) } == true) {
                         Log.i(TAG, "${p.name}: preserving the queued DXVK rollback")
@@ -1875,10 +1882,9 @@ object ComponentsManager {
                             null
                         } else if (automatic && followsAutoNightly &&
                             ComponentUpdates.needsArm64x(
-                                ComponentUpdates.line("dxvk", rule.file.startsWith("DD-dxvk-arm64ec-")),
-                                targets.map { arm64x(context, it, "dxvk") },
-                            ) && !packageArm64x(context, rule.file, "dxvk")) {
-                            Log.w(TAG, "${p.name}: refusing ARM64EC nightly without required ARM64X DXVK DLLs")
+                                ComponentUpdates.line("dxvk", true), listOf(arm64x(context, currentProton, "dxvk")),
+                            ) && (!rule.file.startsWith("DD-dxvk-arm64ec-") || !packageArm64x(context, rule.file, "dxvk"))) {
+                            Log.w(TAG, "${p.name}: refusing nightly incompatible with the current Proton ARM64X requirements")
                             null
                         } else each(p) {
                             val result = when {
