@@ -35,6 +35,8 @@ internal class ProtonMenu(
         val experimentalReleases = mutableStateOf<List<ExperimentalProtons.Release>>(emptyList())
         var fetchedReleases = emptyList<ExperimentalProtons.Release>()
         val checking = java.util.concurrent.atomic.AtomicBoolean(false)
+        @Volatile var yielding = false
+        var automaticId: String? = null
     }
     var protonRows by Operation.rows
     var protonBusyId by Operation.busyId
@@ -55,30 +57,28 @@ internal class ProtonMenu(
     @VisibleForTesting internal var experimentalRefresh: () -> List<ExperimentalProtons.Release>? = { ExperimentalProtons.refresh(activity) }
     @VisibleForTesting internal var installer: (ProtonExtras.Tool, java.util.function.BooleanSupplier, (String, Int) -> Unit) -> String? =
         { tool, cancelled, progress -> ProtonExtras.install(activity, tool, cancelled, onProgress = progress) }
-    @Volatile private var yielding = false
-    private var automaticId: String? = null
 
     fun installProton(id: String, automatic: Boolean = false) {
         val tool = ProtonExtras.tools.firstOrNull { it.id == id } ?: return
         if (protonBusyId != null || ProtonExtras.installInProgress || SessionState.running) return
         ProtonExtras.unqueue(activity, tool)
-        yielding = false
-        automaticId = if (automatic) id else null
+        Operation.yielding = false
+        Operation.automaticId = if (automatic) id else null
         protonBusyId = id
         protonProblem = null
         protonStage = activity.getString(R.string.store_starting)
         protonPercent = -1
         Thread({
             val problem = runCatching {
-                installer(tool, { yielding }) { label, value ->
+                installer(tool, { Operation.yielding }) { label, value ->
                     if (tool.id == ProtonExtras.OWN) Onboarding.report(Onboarding.Step.PROTON, label, value)
                     ui.post { protonStage = label; protonPercent = value }
                 }
             }.getOrElse { it.message ?: it.javaClass.simpleName }
-            val yielded = automatic && yielding
+            val yielded = automatic && Operation.yielding && problem == activity.getString(R.string.pextra_interrupted)
             if (problem == null && !automatic && tool.id in REMEMBERED) ProtonExtras.setDeclined(activity, false, tool.id)
-            if (tool.id == ProtonExtras.OWN && !yielded) {
-                if (problem == null) Onboarding.finish(Onboarding.Step.PROTON) else Onboarding.fail(Onboarding.Step.PROTON, problem)
+            if (tool.id == ProtonExtras.OWN) {
+                if (problem == null || yielded) Onboarding.finish(Onboarding.Step.PROTON) else Onboarding.fail(Onboarding.Step.PROTON, problem)
                 Onboarding.recheck(activity)
             } else if (tool.id == ProtonExtras.BIONIC && problem == null && ProtonExtras.ownProtonInstalled(activity)) {
                 Onboarding.finish(Onboarding.Step.PROTON)
@@ -88,7 +88,7 @@ internal class ProtonMenu(
                 .remove("${tool.id}.tag").remove("${tool.id}.at").apply()
             ui.post {
                 protonProblem = problem.takeUnless { yielded }
-                automaticId = null
+                Operation.automaticId = null
                 protonBusyId = null
                 protonStage = null
                 protonPercent = -1
@@ -235,7 +235,7 @@ internal class ProtonMenu(
         if (!idle() || protonBusyId != null || ProtonExtras.installInProgress || ProtonExtras.prefetching || SessionState.running ||
             LinuxRuntimeInstaller.isBusy() || SessionState.phase !in setOf(SessionPhase.IDLE, SessionPhase.FAILED) ||
             !AutoComponents.online(activity) || AutoComponents.firstRunHeldBack(activity)) {
-            retryAutoUpdatesLater()
+            if (autoUpdatePending() || ProtonExtras.untidy(activity).let { it.isNotEmpty() && it != tidyLeft }) retryAutoUpdatesLater()
             return
         }
         val untidy = ProtonExtras.untidy(activity)
@@ -271,10 +271,10 @@ internal class ProtonMenu(
     }
 
     fun yieldToLaunch() {
-        val id = automaticId ?: return
+        val id = Operation.automaticId ?: return
         if (protonBusyId != id) return
         val tool = ProtonExtras.tools.firstOrNull { it.id == id } ?: return
-        if (ProtonExtras.installedAll(activity, tool).isNotEmpty()) yielding = true
+        if (ProtonExtras.installedAll(activity, tool).isNotEmpty()) Operation.yielding = true
     }
 
     private fun retryAutoUpdatesLater() {

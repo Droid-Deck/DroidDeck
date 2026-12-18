@@ -207,7 +207,7 @@ class CompatLaunchTest {
             progress("Downloading", 10)
             val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5)
             while (!cancelled.asBoolean && System.nanoTime() < deadline) Thread.sleep(10)
-            if (cancelled.asBoolean) "Interrupted" else null
+            if (cancelled.asBoolean) activity.getString(R.string.pextra_interrupted) else null
         }
         protons.installProton("droiddeck", automatic = true)
         activity.startActivity(request("first"))

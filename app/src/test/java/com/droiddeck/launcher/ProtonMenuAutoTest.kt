@@ -245,11 +245,51 @@ class ProtonMenuAutoTest {
         SessionState.running = true
         menu.ensureAutoUpdates()
         SessionState.running = false
-        shadowOf(Looper.getMainLooper()).idleFor(java.time.Duration.ofMillis(ProtonMenu.AUTO_UPDATE_RETRY_MS))
-        assertEquals(1, checks.get())
         shadowOf(Looper.getMainLooper()).idleFor(java.time.Duration.ofMillis(3 * ProtonMenu.AUTO_UPDATE_RETRY_MS))
-        assertEquals(1, checks.get())
+        assertEquals(0, checks.get())
         assertNull(menu.protonBusyId)
+    }
+
+    @Test fun aRealFailureDuringALaunchYieldStaysAFailure() {
+        install("DroidDeck-Proton-11-11.1")
+        val entered = java.util.concurrent.CountDownLatch(1)
+        val release = java.util.concurrent.CountDownLatch(1)
+        menu.installer = { tool, _, _ ->
+            attempts.add(tool.id)
+            entered.countDown()
+            release.await(5, java.util.concurrent.TimeUnit.SECONDS)
+            "checksum mismatch"
+        }
+        menu.ensureAutoUpdates()
+        assertTrue(entered.await(5, java.util.concurrent.TimeUnit.SECONDS))
+        menu.yieldToLaunch()
+        release.countDown()
+        waitUntil { menu.protonBusyId == null }
+        assertEquals("checksum mismatch", menu.protonProblem)
+        assertEquals("DroidDeck-Proton-11-12", activity.getSharedPreferences("proton-auto-updates", android.content.Context.MODE_PRIVATE).getString("droiddeck.tag", null))
+    }
+
+    @Test fun aRecreatedLauncherCanStillCancelTheAutomaticUpdate() {
+        install("DroidDeck-Proton-11-11.1")
+        val entered = java.util.concurrent.CountDownLatch(1)
+        menu.installer = { tool, cancelled, _ ->
+            attempts.add(tool.id)
+            if (attempts.size > 1) {
+                install("${tool.prefix}-11-12")
+                null
+            } else {
+                entered.countDown()
+                val deadline = System.nanoTime() + java.util.concurrent.TimeUnit.SECONDS.toNanos(5)
+                while (!cancelled.asBoolean && System.nanoTime() < deadline) Thread.sleep(10)
+                if (cancelled.asBoolean) activity.getString(R.string.pextra_interrupted) else "not cancelled"
+            }
+        }
+        menu.ensureAutoUpdates()
+        assertTrue(entered.await(5, java.util.concurrent.TimeUnit.SECONDS))
+        ProtonMenu(activity, Handler(Looper.getMainLooper())).yieldToLaunch()
+        waitUntil { menu.protonBusyId == null && attempts.size == 2 }
+        assertNull(menu.protonProblem)
+        assertEquals(listOf("DroidDeck-Proton-11-12"), ProtonExtras.installedAll(activity, ProtonExtras.tools.first { it.id == "droiddeck" }))
     }
 
     private fun savedSession(id: String) = File(SessionSnapshots.hostDir(activity), id).apply {
