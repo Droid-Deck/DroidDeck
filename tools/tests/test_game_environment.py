@@ -2354,6 +2354,75 @@ dd_components "$1"
             self.assertEqual(run("43").returncode, 0)
             self.assertEqual((target1.read_text(), target2.read_text()), ("b1", "stock2"))
 
+    def test_a_missing_or_changed_component_source_stops_before_live_files_change(self):
+        rel1 = "files/lib/wine/dxvk/aarch64-windows/d3d11.dll"
+        rel2 = "files/lib/wine/dxvk/aarch64-windows/openvr_api_dxvk.dll"
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            digest = lambda data: hashlib.sha256(data).hexdigest()
+            for mode in ("missing", "changed"):
+                with self.subTest(mode=mode):
+                    case = root / mode
+                    source1 = case / "game1.dll"
+                    source2 = case / "game2.dll"
+                    source1.parent.mkdir(parents=True)
+                    source1.write_text("game1")
+                    source2.write_text("game2")
+                    rows = [
+                        "42\tproton\tbuild-1\tdxvk\t%s\t%s\t%s\n" % (rel1, digest(source1.read_bytes()), source1),
+                        "42\tproton\tbuild-1\tdxvk\t%s\t%s\t%s\n" % (rel2, digest(b"expected2"), source2),
+                    ]
+                    home, components, base = self._component_environment(case, rows)
+                    if mode == "missing":
+                        source2.unlink()
+                    target1, target2 = base / rel1, base / rel2
+                    target1.parent.mkdir(parents=True)
+                    target1.write_text("stock1")
+                    target2.write_text("stock2")
+                    result = subprocess.run(["bash", "-c", self._component_script(), "test", str(base)],
+                        env=dict(os.environ, HOME=str(home), STEAM_COMPAT_DATA_PATH="/steam/compatdata/42"),
+                        capture_output=True)
+                    self.assertNotEqual(result.returncode, 0)
+                    self.assertEqual((target1.read_text(), target2.read_text()), ("stock1", "stock2"))
+                    self.assertEqual(list(components.glob(".stage.*")), [])
+
+    def test_component_rollback_recovery_completes_a_pending_restore(self):
+        rel1 = "files/lib/wine/dxvk/aarch64-windows/d3d11.dll"
+        rel2 = "files/lib/wine/dxvk/aarch64-windows/openvr_api_dxvk.dll"
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            digest = lambda path: hashlib.sha256(path.read_bytes()).hexdigest()
+            source1, source2 = root / "game1.dll", root / "game2.dll"
+            source1.write_text("game1")
+            source2.write_text("game2")
+            rows = [
+                "42\tproton\tbuild-1\tdxvk\t%s\t%s\t%s\n" % (rel1, digest(source1), source1),
+                "42\tproton\tbuild-1\tdxvk\t%s\t%s\t%s\n" % (rel2, digest(source2), source2),
+            ]
+            home, components, base = self._component_environment(root, rows)
+            target1, target2 = base / rel1, base / rel2
+            target1.parent.mkdir(parents=True)
+            target1.write_text("stock1")
+            first = subprocess.run(["bash", "-c", self._component_script(), "test", str(base)],
+                env=dict(os.environ, HOME=str(home), STEAM_COMPAT_DATA_PATH="/steam/compatdata/42"),
+                capture_output=True)
+            self.assertEqual(first.returncode, 0, first.stderr)
+            self.assertEqual((target1.read_text(), target2.read_text()), ("game1", "game2"))
+            # An interrupted restore put one file back; the journal still owns the second file.
+            target1.write_text("stock1")
+            (components / "desired.tsv").write_text(
+                "43\tproton\tbuild-1\tdxvk\t%s\t%s\t%s\n" % (rel1, digest(source1), source1))
+            steam = root / "Steam"
+            steam.mkdir()
+            result = subprocess.run([sys.executable, str(BIN / "steam-compatibility"), str(steam),
+                                     "--recover-components", str(base)],
+                env=dict(os.environ, HOME=str(home)), capture_output=True, text=True)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(target1.read_text(), "stock1")
+            self.assertFalse(target2.exists())
+            state = list((components / "applied").glob("*/*/files.tsv"))
+            self.assertEqual(state, [])
+
     def test_a_component_lock_failure_stops_the_launch(self):
         rel = "files/lib/wine/dxvk/aarch64-windows/d3d11.dll"
         with tempfile.TemporaryDirectory() as tmp:
