@@ -198,7 +198,6 @@ static void select_game_field(int copy, uint32_t generation, uint32_t target_epo
     droiddeck_dispatch_pending_input();
     if (text_input_generation() != generation) return;
     if (droiddeck_ime_target_epoch() != target_epoch) return;
-    if (!text_input_target_is_live()) return;
     int temporary_ctrl = !droiddeck_key_is_down(KEY_LEFTCTRL) && !droiddeck_key_is_down(KEY_RIGHTCTRL);
     if (temporary_ctrl) droiddeck_inject_key(KEY_LEFTCTRL, 1);
     if (tap_unheld_key_checked(KEY_A, generation, target_epoch) && copy)

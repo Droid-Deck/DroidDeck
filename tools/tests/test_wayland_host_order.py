@@ -741,13 +741,15 @@ int main(void)
     CHECK(on_wake(g_wake[0], 0, NULL) == 0);
     CHECK(g_n == 0 && !droiddeck_key_is_down(KEY_ENTER));
 
-    /* Selection also stops when only the live key target changes. */
+    /* Desktop-only selection still runs when no text target is live. */
     g_n = 0;
     g_text_generation = 90;
     g_target_epoch = 60;
+    g_target_live = 0;
     droiddeck_host_select_game_field(0);
     CHECK(on_wake(g_wake[0], 0, NULL) == 0);
-    CHECK(g_n == 0);
+    CHECK(g_n == 4);
+    CHECK(g_ev[1].a == KEY_A && g_ev[1].b == 1);
     g_target_live = 1;
 
     close(g_wake[0]);

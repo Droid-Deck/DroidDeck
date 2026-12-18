@@ -12,6 +12,7 @@ import com.droiddeck.launcher.runtime.LinuxRuntime
 import com.droiddeck.launcher.wayland.WaylandCompositor
 import java.io.File
 import java.io.IOException
+import java.util.concurrent.CountDownLatch
 import java.util.concurrent.RejectedExecutionException
 import java.util.concurrent.ScheduledThreadPoolExecutor
 import java.util.concurrent.TimeUnit
@@ -49,10 +50,13 @@ private class SessionTextDelivery(private val appContext: Context) {
     @Volatile private var active = false
     private var fallbackCheckedAt = 0L
     private var fallbackPresent = false
+    private var fallbackProbeIdentity: SocketIdentity? = null
+    private var fallbackProbePending = false
     private var fallbackRejectedId: SocketIdentity? = null
     private var owner: Any? = null
     private var focusCheck: (() -> Boolean)? = null
     private var executor: ScheduledThreadPoolExecutor? = null
+    private var probeExecutor: ScheduledThreadPoolExecutor? = null
     private var socket: LocalSocket? = null
     private var pendingToken = 0
     private var runningToken = 0
@@ -85,19 +89,29 @@ private class SessionTextDelivery(private val appContext: Context) {
             Thread(runnable, "session-text-input").apply { isDaemon = true }
         }
         queue.executeExistingDelayedTasksAfterShutdownPolicy = false
+        val probes = ScheduledThreadPoolExecutor(1) { runnable ->
+            Thread(runnable, "session-text-probe").apply { isDaemon = true }
+        }
+        probes.executeExistingDelayedTasksAfterShutdownPolicy = false
         synchronized(lock) {
             this.owner = nextOwner
             focusCheck = hasFocus
             active = true
             executor = queue
+            probeExecutor = probes
             fallbackCheckedAt = 0L
+            fallbackPresent = false
+            fallbackProbeIdentity = null
+            fallbackProbePending = false
             fallbackRejectedId = null
+            scheduleFallbackProbeLocked(0L)
             if (failedToken != 0) scheduleRetryLocked(failedToken, INITIAL_DELAY_MS)
         }
         WaylandCompositor.setTextInputFallbackListener(guestListener)
     }
 
     fun stop(oldOwner: Any) {
+        var probesToStop: ScheduledThreadPoolExecutor? = null
         val detached = synchronized(lock) {
             if (owner !== oldOwner) return
             owner = null
@@ -105,15 +119,20 @@ private class SessionTextDelivery(private val appContext: Context) {
             active = false
             fallbackCheckedAt = 0L
             fallbackPresent = false
+            fallbackProbeIdentity = null
+            fallbackProbePending = false
             fallbackRejectedId = null
             generation += 1
             val queue = executor
             val open = socket
             val token = if (runningToken == 0 && failedToken == 0) pendingToken else 0
             executor = null
+            probesToStop = probeExecutor
+            probeExecutor = null
             socket = null
             Triple(queue, open, token)
         }
+        probesToStop?.shutdownNow()
         WaylandCompositor.clearTextInputFallbackListener(guestListener)
         handler.removeCallbacksAndMessages(null)
         detached.second?.let { requestCancel(it) }
@@ -214,7 +233,7 @@ private class SessionTextDelivery(private val appContext: Context) {
     private fun probe(): Boolean {
         val live = LocalSocket()
         return try {
-            live.connect(LocalSocketAddress(endpoint().path, LocalSocketAddress.Namespace.FILESYSTEM))
+            if (!connectBounded(live, endpoint().path, CONNECT_TIMEOUT_MS)) return false
             live.soTimeout = TIMEOUT_MS
             val out = live.outputStream
             out.write(lengthPrefix(0))
@@ -259,7 +278,10 @@ private class SessionTextDelivery(private val appContext: Context) {
         val attemptedIdentity = socketIdentity()
         var watch: RecipientWatch? = null
         try {
-            live.connect(LocalSocketAddress(endpoint().path, LocalSocketAddress.Namespace.FILESYSTEM))
+            if (!connectBounded(live, endpoint().path, CONNECT_TIMEOUT_MS)) {
+                if (attemptedIdentity != null) invalidateFallback(attemptedIdentity, received)
+                return TextDelivery.NOT_DELIVERED
+            }
             live.soTimeout = TIMEOUT_MS
             if (!isCurrent(received) || WaylandCompositor.textInputGeneration() != recipient) {
                 return TextDelivery.NOT_DELIVERED
@@ -398,17 +420,90 @@ private class SessionTextDelivery(private val appContext: Context) {
     fun fallbackAvailable(): Boolean {
         val now = SystemClock.uptimeMillis()
         synchronized(lock) {
-            // A busy/failed fallback still serializes later text behind it in the native queue,
+            // A busy/failed fallback still serializes later text behind the native queue,
             // so keep the text route to preserve input order instead of switching to raw keys.
             if (!active) return false
-            if (fallbackCheckedAt == 0L || now - fallbackCheckedAt >= FALLBACK_CHECK_MS) {
-                fallbackCheckedAt = now
-                val identity = socketIdentity()
-                fallbackPresent = identity != null && identity != fallbackRejectedId &&
-                    fallbackPrerequisites() && fallbackCapabilityMatches(identity)
+            val identity = socketIdentity()
+            if (identity == null || identity != fallbackProbeIdentity ||
+                now - fallbackCheckedAt >= FALLBACK_CHECK_MS) {
+                fallbackPresent = false
+                scheduleFallbackProbeLocked(0L)
+                return false
             }
             return fallbackPresent
         }
+    }
+
+    private fun scheduleFallbackProbeLocked(delayMs: Long) {
+        if (fallbackProbePending) return
+        val queue = probeExecutor ?: return
+        val received = generation
+        fallbackProbePending = true
+        try {
+            queue.schedule({ probeFallback(received) }, delayMs, TimeUnit.MILLISECONDS)
+        } catch (e: RejectedExecutionException) {
+            fallbackProbePending = false
+        }
+    }
+
+    /** Verifies helper liveness off the key-dispatch thread; a stale socket path is not enough. */
+    private fun probeFallback(received: Long) {
+        val current = synchronized(lock) { active && generation == received }
+        if (!current) {
+            synchronized(lock) { fallbackProbePending = false }
+            return
+        }
+        val identity = socketIdentity()
+        val usable = synchronized(lock) {
+            active && generation == received && identity != null && identity != fallbackRejectedId &&
+                fallbackPrerequisites() && fallbackCapabilityMatches(identity)
+        }
+        var alive = false
+        if (usable && identity != null) {
+            val live = LocalSocket()
+            try {
+                alive = connectBounded(live, endpoint().path, CONNECT_TIMEOUT_MS)
+            } finally {
+                close(live)
+            }
+        }
+        synchronized(lock) {
+            fallbackProbePending = false
+            if (!active || generation != received) return
+            fallbackPresent = usable && alive
+            fallbackProbeIdentity = if (usable && alive) identity else null
+            fallbackCheckedAt = SystemClock.uptimeMillis()
+            scheduleFallbackProbeLocked(FALLBACK_CHECK_MS)
+        }
+    }
+
+    /** Connects with a deadline so a stopped helper cannot block a delivery worker or probe task. */
+    private fun connectBounded(socket: LocalSocket, path: String, timeoutMs: Long): Boolean {
+        val done = CountDownLatch(1)
+        val connected = AtomicBoolean(false)
+        val thread = Thread({
+            try {
+                socket.connect(LocalSocketAddress(path, LocalSocketAddress.Namespace.FILESYSTEM))
+                connected.set(true)
+            } catch (e: IOException) {
+                Log.d(TAG, "could not connect to the guest text helper", e)
+            } finally {
+                done.countDown()
+            }
+        }, "session-text-connect").apply { isDaemon = true }
+        thread.start()
+        val finished = try {
+            done.await(timeoutMs, TimeUnit.MILLISECONDS)
+        } catch (e: InterruptedException) {
+            Thread.currentThread().interrupt()
+            false
+        }
+        if (!finished) {
+            close(socket)
+            thread.interrupt()
+            return false
+        }
+        return connected.get()
     }
 
     /** A killed helper can leave its socket path behind; a recreated socket gets a new identity. */
@@ -474,6 +569,7 @@ private class SessionTextDelivery(private val appContext: Context) {
         const val TAG = "SessionTextInput"
         const val MAX_BYTES = 65536
         const val TIMEOUT_MS = 3000
+        const val CONNECT_TIMEOUT_MS = 250L
         const val FALLBACK_CHECK_MS = 500L
         const val RECIPIENT_WATCH_MS = 5L
         const val INITIAL_DELAY_MS = 500L
