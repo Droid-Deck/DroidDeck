@@ -7,7 +7,6 @@
 // AND in the in-app credits/about screen.
 // Ported to DroidDeck from FusionHUD (Bannerlator's HUD) and modified for DroidDeck.
 // Metric readers from @xXJSONDeruloXx's work.
-// /
 
 package com.droiddeck.launcher.hud;
 
