@@ -181,6 +181,9 @@ class FramegenQueueTest(unittest.TestCase):
         end = run[run.index('finish_display_feedback();'):run.index('wl_display_destroy(display);')]
         self.assertIn('wl_display_flush_clients(display);', end)
 
+    def test_failed_sync_file_query_checks_the_matching_vulkan_output_fence(self):
+        self.check('gpu-query')
+
     def test_a_failed_gpu_fence_discards_the_group_before_display(self):
         self.check('gpu-failure')
 
@@ -306,6 +309,11 @@ class FramegenQueueTest(unittest.TestCase):
     def test_redraw_preserves_crop_and_destination_changes_while_an_original_is_pending(self):
         self.check('redraw-queued')
         self.check('redraw-waited')
+        self.check('redraw-no-request')
+
+    def test_backlog_retries_the_latest_crop_until_a_slot_opens_or_the_surface_goes_away(self):
+        self.check('backlog-crop')
+        self.check('backlog-cancel')
 
     def test_generation_cadence_tracks_selected_draws_instead_of_hud_commits(self):
         scene = function((SRC / 'compositor.c').read_text(), 'render_scene')

@@ -56,6 +56,7 @@ void present_setup(void) {
 }
 
 #elif defined(PART_LAYER)
+#include <errno.h>
 #include <time.h>
 int test_clock(clockid_t id, struct timespec *t);
 #define clock_gettime test_clock
@@ -66,9 +67,10 @@ int test_poll(struct pollfd *fds, nfds_t n, int timeout);
 #define poll test_poll
 #include <sys/ioctl.h>
 #include <linux/sync_file.h>
-int gpu_status = 1;
+int gpu_status = 1, gpu_query_error;
 static int layer_ioctl(int fd, unsigned long request, void *arg) {
     if (request != SYNC_IOC_FILE_INFO) return ioctl(fd, request, arg);
+    if (gpu_query_error) { errno = EIO; return -1; }
     ((struct sync_file_info *)arg)->status = gpu_status;
     return 0;
 }
@@ -261,9 +263,17 @@ static void record(VkCommandBuffer c) { assert(cmds[(uintptr_t)c].recording && !
 static void barrier(VkCommandBuffer c, VkPipelineStageFlags s, VkPipelineStageFlags d, VkDependencyFlags f, uint32_t nm,
                     const VkMemoryBarrier *m, uint32_t nb, const VkBufferMemoryBarrier *b, uint32_t ni, const VkImageMemoryBarrier *i) { record(c); }
 static void clear(VkCommandBuffer c, VkImage i, VkImageLayout l, const VkClearColorValue *v, uint32_t n, const VkImageSubresourceRange *r) { record(c); }
+static VkImageBlit viewport[IMAGES];
 static void blit(VkCommandBuffer c, VkImage s, VkImageLayout sl, VkImage d, VkImageLayout dl, uint32_t n, const VkImageBlit *b, VkFilter f) {
     record(c);
-    if ((uintptr_t)d >= LAYER) tags[(uintptr_t)d] = tags[(uintptr_t)s];
+    if ((uintptr_t)s == GAME && (uintptr_t)d == SCENE) {
+        assert(n == 1);
+        viewport[SCENE] = *b;
+    }
+    if ((uintptr_t)d >= LAYER) {
+        tags[(uintptr_t)d] = tags[(uintptr_t)s];
+        viewport[(uintptr_t)d] = viewport[(uintptr_t)s];
+    }
     uses[nuses].cmd = (uintptr_t)c; uses[nuses++].image = (uintptr_t)s;
     uses[nuses].cmd = (uintptr_t)c; uses[nuses++].image = (uintptr_t)d;
 }
@@ -287,7 +297,9 @@ static VkResult submit(VkQueue q, uint32_t n, const VkSubmitInfo *s, VkFence f) 
     nuses = 0;
     return VK_SUCCESS;
 }
+static VkResult probe_failure;
 static VkResult wait_fences(VkDevice d, uint32_t n, const VkFence *f, VkBool32 all, uint64_t t) {
+    if (!t && probe_failure) return probe_failure;
     const uintptr_t i = (uintptr_t)*f;
     if (fences[i].signalled) return VK_SUCCESS;
     if (!t) return VK_TIMEOUT;
@@ -328,6 +340,7 @@ static VkResult bind_memory(VkDevice d, VkImage i, VkDeviceMemory m, VkDeviceSiz
 /* ---------- the display ---------- */
 static int shown[4096], nshown, pending_slot;
 static int32_t dataspace, shown_space[4096];
+static VkImageBlit shown_view;
 static int64_t previous_ns;
 void display_dataspace(int32_t ds) { dataspace = ds; }
 enum { PERIOD = 8333333 };
@@ -344,6 +357,7 @@ void display_time(int64_t ns) { pending_ns = ns; }
 void display_apply(void) {
     if (pending_slot >= 0) {
         assert(last_use[LAYER + pending_slot] <= completed);   /* a finished picture */
+        shown_view = viewport[LAYER + pending_slot];
         shown_space[nshown] = dataspace;
         shown[nshown++] = tags[LAYER + pending_slot];
         close_presents += pending_ns - last_ns < PERIOD * 3 / 4;
@@ -913,7 +927,7 @@ static void tracked_frame(struct surface *s, uint64_t requests) {
         assert((discarded & requests) == requests && !(presented & requests));
     } else if (submission.wait_for_gpu) {
         assert(!submission.queued && blocked > waits_before);
-        assert(!requests || (reserved && submission.submitted));
+        assert(requests ? reserved && submission.submitted : !submission.submitted);
         assert(!((presented | discarded) & requests));
     } else assert(submission.queued);
     assert(wl_list_empty(&s->feedback));
@@ -932,8 +946,10 @@ static void queue_redraw(struct surface *s) {
 static void redraw_geometry(int waited) {
     struct surface s = {0};
     generations = 0;
-    fail_timer_arm = waited;
-    tracked_frame(&s, 1);
+    fail_timer_arm = !!waited;
+    const unsigned request = waited == 2 ? 0 : 1;
+    tracked_frame(&s, request);
+    if (waited) assert(nshown == 1 && !sc_layer_waiting_original());
     fail_timer_arm = 0;
     finish(1);
     sc_layer_queue_pump(0);
@@ -945,9 +961,11 @@ static void redraw_geometry(int waited) {
         finish(1);
         sc_layer_queue_pump(0);
         assert(nshown == 1 + (i >= 1) + (i >= 3) && !presented);
+        assert(shown_view.srcOffsets[0].x == (i >= 1 ? 8 : 0) && shown_view.srcOffsets[1].x == 64);
+        assert(shown_view.dstOffsets[0].x == (i >= 3 ? 2 : 0) && shown_view.dstOffsets[1].x == 64);
     }
     drain();
-    assert(presented == 1 && !discarded && nshown == 3);
+    assert(presented == request && !discarded && nshown == 3);
 }
 
 static void redraw(void) {
@@ -1012,7 +1030,24 @@ static void feedback(void) {
     assert(presented == 3 && discarded == 4 && nshown == 3 && sc_layer_queue_fd() < 0);
 }
 
-extern int gpu_status;
+extern int gpu_status, gpu_query_error;
+static void gpu_query_failure(void) {
+    struct surface s = {0};
+    gpu_query_error = 1;
+    tracked_frame(&s, 1);
+    tracked_frame(&s, 0);
+    between(1);
+    assert(presented == 1 && !discarded && nshown == 3 && !idles && !blocked);
+    between(1);
+    assert(nshown == 6 && !idles && !blocked);
+    assert(!vkp_output_finished(0) && !vkp_output_finished(vkp_output_serial() + 1));
+    tracked_frame(&s, 2);
+    probe_failure = VK_ERROR_DEVICE_LOST;
+    between(1);
+    assert(nshown == 6 && discarded == 2 && !idles && !blocked);
+    probe_failure = VK_SUCCESS;
+}
+
 static void gpu_failure(void) {
     struct surface s = {0};
     tracked_frame(&s, 1);
@@ -1735,9 +1770,9 @@ static void backlog_handoff(enum handoff_kind kind) {
         finish(1);
         sc_layer_queue_pump(0);
     }
-    assert(in_order() == 16 && discarded == (1u << 16));
+    assert(in_order() == 16 && !discarded && sc_layer_waiting_original());
     drain();
-    assert(presented == (kind == REUSED_ADDRESS ? 0xfeff : 0xffff));
+    assert(in_order() == 17 && presented == (kind == REUSED_ADDRESS ? 0x1feff : 0x1ffff));
 }
 
 static void feedback_backlog(void) {
@@ -1748,9 +1783,42 @@ static void feedback_backlog(void) {
         finish(1);
         sc_layer_queue_pump(0);
     }
-    assert(!presented && nshown == 8 && discarded == 256);
+    assert(!presented && nshown == 8 && !discarded && sc_layer_waiting_original());
+    watch_queued_frames();
+    refresh();
+    retry_tick();
+    assert(nshown == 9 && !sc_layer_waiting_original());
     drain();
-    assert(presented == 255 && discarded == 256);
+    assert(presented == 511 && !discarded && !retry_scheduled());
+}
+
+static void backlog_crop(int cancel) {
+    struct surface s = {0};
+    generations = 0;
+    for (int i = 0; i < 8; i++) {
+        tracked_frame(&s, 0);
+        finish(1);
+        sc_layer_queue_pump(0);
+    }
+    for (int x = 2; x <= 8; x += 6) {
+        draw.sx = x;
+        draw.sw = 64 - x;
+        queue_redraw(&s);
+        watch_queued_frames();
+        finish(1);
+        if (watch.callback) watch.callback(watch.fd, WL_EVENT_READABLE, watch.data);
+        else retry_tick();
+        assert(nshown == 8 && !g_pictures_source && sc_layer_waiting_original());
+    }
+    retry_tick();
+    assert(nshown == 8 && !shown_view.srcOffsets[0].x);
+    if (cancel) sc_layer_surface_gone(&s);
+    refresh();
+    retry_tick();
+    assert(!sc_layer_waiting_original() && !retry_scheduled());
+    assert(nshown == (cancel ? 8 : 9));
+    assert(shown_view.srcOffsets[0].x == (cancel ? 0 : 8));
+    drain();
 }
 
 static void export_feedback(int latched) {
@@ -1849,6 +1917,10 @@ int main(int argc, char **argv) {
     if (!strcmp(name, "order")) order();
     else if (!strcmp(name, "redraw")) redraw();
     else if (!strcmp(name, "redraw-waited")) redraw_geometry(1);
+    else if (!strcmp(name, "redraw-no-request")) redraw_geometry(2);
+    else if (!strcmp(name, "backlog-crop")) backlog_crop(0);
+    else if (!strcmp(name, "backlog-cancel")) backlog_crop(1);
+    else if (!strcmp(name, "gpu-query")) gpu_query_failure();
     else if (!strcmp(name, "redraw-queued")) redraw_geometry(0);
     else if (!strcmp(name, "fifo-handoff")) fifo_handoff();
     else if (!strcmp(name, "feedback")) feedback();

@@ -1622,8 +1622,8 @@ static struct queued_feedback *feedback_slot(struct surface *s) {
 
 static struct queued_feedback *reserve_layer_feedback(struct surface *s, struct sc_layer_submission *submission,
                                                         int queues) {
-    submission->feedback.owner = s;
     if (!queues) goto synchronous;
+    submission->feedback.owner = s;
     if (wl_list_empty(&s->feedback)) {
         /* Keep a timer for the entire queue, even while its first fence has a watch.
          * Descriptor exhaustion after export can prevent watching the next fence. */
@@ -3563,9 +3563,13 @@ static void watch_queued_frames(void) {
     /* A render can advance the queue before the old watch fires, even reusing the same fd number. */
     static uint64_t watched;
     const uint64_t serial = sc_layer_queue_serial();
-    if (g_pictures_source && watched != serial) {
+    if (g_pictures_source && (watched != serial || pictures < 0)) {
         wl_event_source_remove(g_pictures_source);
         g_pictures_source = NULL;
+    }
+    if (sc_layer_waiting_original() && ensure_feedback_retry()) {
+        g_retry_pictures = 1;
+        return;
     }
     if (!g_pictures_source && pictures >= 0) {
         g_pictures_source = wl_event_loop_add_fd(loop, pictures, WL_EVENT_READABLE, on_pictures_finished, NULL);

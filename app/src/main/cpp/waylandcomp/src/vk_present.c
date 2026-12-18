@@ -4265,6 +4265,15 @@ int vkp_pass_take_finished(void) {
 
 int vkp_pass_gpu_queued(void) { return g_pass.gpu_queued; }
 
+uint64_t vkp_output_serial(void) { return g_flights_out; }
+
+/* A retired read mark can include device loss. Display requires positive confirmation. */
+int vkp_output_finished(uint64_t serial) {
+    if (!serial || g_dev_state != 1 || g_flights_out - serial >= FLIGHTS) return 0;
+    const VkFence fence = g_flight[(serial - 1) % FLIGHTS].out_done;
+    return g_vk.WaitForFences(g_dev, 1, &fence, VK_TRUE, 0) == VK_SUCCESS;
+}
+
 static int send_queued_pass(VkCommandBuffer cmd, int gpu_wait) {
     const int gpu = g_pass.gpu_queued;
     g_pass.gpu_queued = 0;

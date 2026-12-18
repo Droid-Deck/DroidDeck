@@ -1511,8 +1511,9 @@ static struct queued {
     int idx[VKP_FG_MAX_GENERATIONS + 1], m, r[8], fd, coloured;
     struct droiddeck_color color;
     struct sc_layer_feedback feedback;
+    uint64_t output_serial;
 } g_queued[VKP_QUEUE_FRAMES];
-static int g_queued_n;
+static int g_queued_n, g_waiting_original;
 static uint64_t g_queue_serial;
 static int g_queue_w, g_queue_h;
 /* Presents the display has not reported back yet. Above this a game frame leaves one generated image out, and a game faster
@@ -1538,6 +1539,7 @@ static struct queued queued_pop(void) {
     const struct queued q = g_queued[0];
     memmove(&g_queued[0], &g_queued[1], sizeof(g_queued[0]) * (size_t)(VKP_QUEUE_FRAMES - 1));
     g_queued_n--;
+    g_waiting_original = 0;
     g_queue_serial++;
     return q;
 }
@@ -1566,17 +1568,17 @@ void sc_layer_select_surface(const void *owner) {
 }
 
 /* A sync file is readable on failure too. Only a successful GPU pass can go to the display. */
-static int gpu_finished(int fd, int wait_ms) {
+static int gpu_finished(int fd, int wait_ms, uint64_t output_serial) {
     if (fence_wait(fd, wait_ms) <= 0) return 0;
     struct sync_file_info info = {0};
     int r;
     do { r = ioctl(fd, SYNC_IOC_FILE_INFO, &info); } while (r < 0 && errno == EINTR);
-    return r == 0 && info.status > 0;
+    return r == 0 ? info.status > 0 : vkp_output_finished(output_serial);
 }
 
 static void queued_next(struct layer *l, int wait_ms) {
     struct queued q = queued_pop();
-    if (q.feedback.cancelled || !gpu_finished(q.fd, wait_ms) || !vkp_framegen_active()) {
+    if (q.feedback.cancelled || !gpu_finished(q.fd, wait_ms, q.output_serial) || !vkp_framegen_active()) {
         queued_discard(l, &q);
         return;
     }
@@ -2067,7 +2069,8 @@ static void queue_drop(struct layer *l) {
     pool_shrink(l);
 }
 
-int sc_layer_queue_fd(void) { return g_queued_n ? g_queued[0].fd : -1; }
+int sc_layer_queue_fd(void) { return g_queued_n && !g_waiting_original ? g_queued[0].fd : -1; }
+int sc_layer_waiting_original(void) { return g_waiting_original; }
 uint64_t sc_layer_queue_serial(void) { return g_queue_serial; }
 
 static int place_generated(struct layer *l, int n, int rw, int rh, const struct vkp_hdr_frame *hf,
@@ -2114,7 +2117,7 @@ static int place_generated(struct layer *l, int n, int rw, int rh, const struct 
         dst[m] = l->slots[idx[m]].img;
         if (!have_fd) { first_fd = fd; have_fd = 1; }
     }
-    const struct sc_layer_feedback *completion = submission && submission->feedback.complete &&
+    const struct sc_layer_feedback *completion = submission && submission->feedback.owner &&
         (submission->wait_for_gpu || vkp_pass_gpu_queued()) ? &submission->feedback : NULL;
     if (vkp_pass_copy_generated(dst, m, real, first_fd) != 0) {
         vkp_framegen_pacer_abort();
@@ -2131,6 +2134,7 @@ static int place_generated(struct layer *l, int n, int rw, int rh, const struct 
         q->m = m;
         q->fd = finished;
         q->feedback = (struct sc_layer_feedback){0};
+        q->output_serial = vkp_output_serial();
         if (submission) submission->queued = &q->feedback;
         q->coloured = color != NULL;
         if (color) q->color = *color;
@@ -2140,7 +2144,7 @@ static int place_generated(struct layer *l, int n, int rw, int rh, const struct 
     while (g_queued_n) queued_next(l, 100);
     /* A failed fence export can turn a queued pass into a synchronous GPU wait. Android still owns presentation. */
     if (show_generated(l, idx, m, real != NULL, r, color, completion) != 0) return -1;
-    if (completion) submission->submitted = 1;
+    if (completion && completion->complete) submission->submitted = 1;
     if (hf && hf->color && hf->color->dataspace)
         droiddeck_color_frame_shown(hf->color, deep ? DROIDDECK_HDR_COMPOSED : DROIDDECK_HDR_TONEMAPPED,
                                     deep ? g_hdr_pool_fmt : AHB_RGBA8);
@@ -2222,6 +2226,7 @@ static int place_queued_direct(struct layer *l, int make_room, int pw, int ph, i
         q->m = use_m;
         q->fd = finished;
         q->feedback = (struct sc_layer_feedback){0};
+        q->output_serial = vkp_output_serial();
         q->coloured = 0;
         return 1;
     }
@@ -2234,7 +2239,19 @@ void sc_layer_queue_pump(int make_room) {
     struct layer *l = layer_of(SC_LAYER_GAME);
     int rw = 0, rh = 0, n;
     t2_flush_retired();
-    while (g_queued_n && fence_signalled(g_queued[0].fd)) queued_next(l, 0);
+    while (g_queued_n && fence_signalled(g_queued[0].fd)) {
+        /* Preserve the latest changed original when Android is full. Stop watching its
+         * readable fence until the retry timer can hand it off or a newer picture arrives. */
+        const struct queued *q = &g_queued[0];
+        if (g_queued_n == 1 && !q->m && q->feedback.owner && q->feedback.owner == g_original_owner &&
+            q->feedback.revision != g_original_revision && vkp_framegen_active()) {
+            pthread_mutex_lock(&g_lock);
+            g_waiting_original = g_pending_originals > QUEUE_RESERVE + 2;
+            pthread_mutex_unlock(&g_lock);
+            if (g_waiting_original) break;
+        }
+        queued_next(l, 0);
+    }
 
     fge_t2_done t2;
     while (vkp_framegen_t2_take(make_room, &t2)) {
