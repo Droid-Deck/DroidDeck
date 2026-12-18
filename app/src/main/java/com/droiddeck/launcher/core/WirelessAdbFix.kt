@@ -6,7 +6,11 @@ import android.net.nsd.NsdServiceInfo
 import com.droiddeck.launcher.R
 import com.flyfishxu.kadb.Kadb
 import com.flyfishxu.kadb.cert.KadbCert
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.update
 import java.io.File
+import java.io.IOException
 import java.net.Inet4Address
 import java.net.InetAddress
 import java.net.NetworkInterface
@@ -15,6 +19,7 @@ import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.ArrayDeque
+import javax.net.ssl.SSLException
 
 object WirelessAdbFix {
     private const val CERT_FILE = "wireless-adb-cert.pem"
@@ -25,8 +30,19 @@ object WirelessAdbFix {
     private const val TCP_PORT = 5555
     private const val WIRELESS_START_MS = 2_000L
     private const val NETWORK_PROMPT_MS = 30_000L
+    // Checked by name rather than `is` because kadb-android ships Java 21 bytecode, which fails to load on JDK 17 unit-test JVMs.
+    private const val ADB_PAIR_AUTH_EXCEPTION = "com.flyfishxu.kadb.exception.AdbPairAuthException"
 
     private data class SavedConnection(val host: String, val port: Int?)
+
+    private enum class KeyProbe { ACCEPTED, REJECTED, UNREACHABLE }
+
+    private val pairingVersion = MutableStateFlow(0)
+    val pairingStateVersion: StateFlow<Int> = pairingVersion
+
+    private fun notifyPairingChanged() {
+        pairingVersion.update { it + 1 }
+    }
 
     @Synchronized
     private fun loadOrCreateIdentity(context: Context) {
@@ -52,10 +68,40 @@ object WirelessAdbFix {
     }
 
     suspend fun pair(context: Context, host: String, port: Int, pairingCode: String) {
-        loadOrCreateIdentity(context.applicationContext)
+        val app = context.applicationContext
+        loadOrCreateIdentity(app)
         Kadb.pair(host, port, pairingCode, "DroidDeck")
-        writeAtomically(context, File(context.noBackupFilesDir, HOST_FILE), host.toByteArray())
-        writeAtomically(context, File(context.noBackupFilesDir, CONNECTION_FILE), ByteArray(0))
+        writeAtomically(app, File(app.noBackupFilesDir, HOST_FILE), host.toByteArray())
+        writeAtomically(app, File(app.noBackupFilesDir, CONNECTION_FILE), ByteArray(0))
+        notifyPairingChanged()
+    }
+
+    @Synchronized
+    fun clearSavedPairing(context: Context) {
+        val directory = context.applicationContext.noBackupFilesDir
+        // Keep CERT_FILE and KEY_FILE: kadb's SslUtils caches one SSLContext per process, so
+        // re-pairing in the same process must keep presenting the same client certificate.
+        val removedHost = File(directory, HOST_FILE).delete()
+        val removedConnection = File(directory, CONNECTION_FILE).delete()
+        if (removedHost || removedConnection) notifyPairingChanged()
+    }
+
+    internal fun isPairingRejected(error: Throwable): Boolean {
+        val seen = HashSet<Throwable>()
+        var current: Throwable? = error
+        while (current != null && seen.add(current)) {
+            if (current.javaClass.name == ADB_PAIR_AUTH_EXCEPTION) return true
+            if (current is IOException && current.message.equals("Adb pair unauthorized", ignoreCase = true)) return true
+            if (current is SSLException) {
+                val message = current.message.orEmpty()
+                if (message.contains("CERTIFICATE_UNKNOWN", ignoreCase = true) ||
+                    message.contains("BAD_CERTIFICATE", ignoreCase = true)) {
+                    return true
+                }
+            }
+            current = current.cause
+        }
+        return false
     }
 
     /**
@@ -73,6 +119,7 @@ object WirelessAdbFix {
         Kadb.create(LOOPBACK, TCP_PORT, 2_000, 120_000).use { check(it.shell("true").exitCode == 0) }
         writeAtomically(app, File(app.noBackupFilesDir, HOST_FILE), LOOPBACK.toByteArray())
         writeAtomically(app, File(app.noBackupFilesDir, CONNECTION_FILE), ByteArray(0))
+        notifyPairingChanged()
     }
 
     private fun savedConnection(context: Context): SavedConnection? {
@@ -132,12 +179,36 @@ object WirelessAdbFix {
                 }
             }.apply { start() }
         }.forEach { it.join() }
-        return open.sorted().firstOrNull { port -> acceptsKey(app, LOOPBACK, port) }
+        for (port in open.sorted()) {
+            when (probeKey(app, LOOPBACK, port)) {
+                KeyProbe.ACCEPTED -> return port
+                KeyProbe.REJECTED -> {
+                    clearSavedPairing(app)
+                    return null
+                }
+                KeyProbe.UNREACHABLE -> Unit
+            }
+        }
+        return null
     }
 
-    private fun acceptsKey(app: Context, host: String, port: Int): Boolean {
+    private fun acceptsKey(app: Context, host: String, port: Int): Boolean = when (probeKey(app, host, port)) {
+        KeyProbe.ACCEPTED -> true
+        KeyProbe.REJECTED -> {
+            clearSavedPairing(app)
+            false
+        }
+        KeyProbe.UNREACHABLE -> false
+    }
+
+    private fun probeKey(app: Context, host: String, port: Int): KeyProbe {
         loadOrCreateIdentity(app)
-        return runCatching { Kadb.create(host, port, 1_000, 3_000).use { it.shell("true").exitCode == 0 } }.getOrDefault(false)
+        return runCatching {
+            if (Kadb.create(host, port, 1_000, 3_000).use { it.shell("true").exitCode == 0 }) KeyProbe.ACCEPTED
+            else KeyProbe.UNREACHABLE
+        }.getOrElse { error ->
+            if (isPairingRejected(error)) KeyProbe.REJECTED else KeyProbe.UNREACHABLE
+        }
     }
 
     private val EPHEMERAL_PORTS = 32768..60999
@@ -317,20 +388,49 @@ object WirelessAdbFix {
         val appContext = context.applicationContext
         val saved = savedConnection(appContext)
             ?: error(appContext.getString(R.string.adbfix_no_pairing))
-        val cachedPort = saved.port
+        runWithSavedPairing(
+            host = saved.host,
+            cachedPort = saved.port,
+            discover = { exclude -> discoverConnectPort(appContext, saved.host, exclude = exclude) },
+            noPortError = { error(appContext.getString(R.string.adbfix_enter_address)) },
+            onPairingRejected = { clearSavedPairing(appContext) },
+            action = { host, port -> action(appContext, host, port) },
+        )
+    }
+
+    internal fun runWithSavedPairing(
+        host: String,
+        cachedPort: Int?,
+        discover: (exclude: Int?) -> Int?,
+        noPortError: () -> Nothing,
+        onPairingRejected: () -> Unit,
+        action: (String, Int) -> Unit,
+    ) {
         if (cachedPort != null) {
-            val cachedResult = runCatching { action(appContext, saved.host, cachedPort) }
+            val cachedResult = runCatching { action(host, cachedPort) }
             if (cachedResult.isSuccess) return
-            val discoveredPort = discoverConnectPort(appContext, saved.host, exclude = cachedPort)
+            val cachedError = cachedResult.exceptionOrNull()!!
+            if (isPairingRejected(cachedError)) {
+                onPairingRejected()
+                throw cachedError
+            }
+            val discoveredPort = discover(cachedPort)
             if (discoveredPort != null && discoveredPort != cachedPort) {
-                action(appContext, saved.host, discoveredPort)
+                val retryResult = runCatching { action(host, discoveredPort) }
+                if (retryResult.isSuccess) return
+                val retryError = retryResult.exceptionOrNull()!!
+                if (isPairingRejected(retryError)) onPairingRejected()
+                throw retryError
             } else {
-                cachedResult.getOrThrow()
+                throw cachedError
             }
         } else {
-            val discoveredPort = discoverConnectPort(appContext, saved.host)
-                ?: error(appContext.getString(R.string.adbfix_enter_address))
-            action(appContext, saved.host, discoveredPort)
+            val discoveredPort = discover(null) ?: noPortError()
+            val result = runCatching { action(host, discoveredPort) }
+            if (result.isSuccess) return
+            val error = result.exceptionOrNull()!!
+            if (isPairingRejected(error)) onPairingRejected()
+            throw error
         }
     }
 }
