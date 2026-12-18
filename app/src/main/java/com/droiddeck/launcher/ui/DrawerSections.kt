@@ -54,10 +54,8 @@ import androidx.compose.ui.unit.sp
 import com.droiddeck.launcher.R
 import com.droiddeck.launcher.session.SessionPrefs
 
-/**
- * Inside the session menu every top-level settings group folds to its header and a summary of its values.
- * Groups start folded; a group the player opens or folds stays that way across sessions.
- */
+// Inside the session menu every top-level settings group folds to its header and a summary of its values.
+// Groups start folded; a group the player opens or folds stays that way across sessions.
 internal object DrawerSectionState {
     private val chosen = mutableStateMapOf<String, Boolean>()
 
@@ -67,12 +65,12 @@ internal object DrawerSectionState {
         chosen.putAll(SessionPrefs.drawerSections(context))
     }
 
-    /** Sections that start open until the user folds them: the Power page's master switch should be seen first. */
+    //  Sections that start open until the user folds them: the Power page's master switch should be seen first.
     private val OPEN_AT_FIRST = setOf("power-manage")
 
     fun isOpen(key: String) = chosen[key] ?: (key in OPEN_AT_FIRST)
 
-    /** Previews open the sections they mean to show. */
+    //  Previews open the sections they mean to show.
     fun openForPreview(context: Context, keys: List<String>) {
         keys.forEach { chosen[it] = true }
         SessionPrefs.setDrawerSections(context, chosen.toMap())
