@@ -1,6 +1,12 @@
 package com.droiddeck.launcher.session
 
 internal object SessionVisibilityPolicy {
+    fun shouldCloseSecondScreenOnStop(
+        screenOff: Boolean,
+        dockedDrawerOpen: Boolean,
+        attachmentPickerOpen: Boolean,
+    ): Boolean = !screenOff && !(dockedDrawerOpen && attachmentPickerOpen)
+
     fun isHidden(
         activityStarted: Boolean,
         defaultDisplayOn: Boolean,

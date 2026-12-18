@@ -6,7 +6,7 @@ import unittest
 
 
 ROOT = Path(__file__).resolve().parents[2]
-PATCH = ROOT / "tools/gamescope/patches/0147-touch-click-press-after-hover.patch"
+PATCH = ROOT / "tools/gamescope/patches/0152-touch-click-press-after-hover.patch"
 
 
 def added_source(patch):

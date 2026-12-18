@@ -333,6 +333,15 @@ class AgentSecurityTest {
         assertFalse(error.message!!.contains("synthetic-private-value"))
     }
 
+    @Test fun preferenceGetReportsStoredTypes() {
+        AgentAccess.setCommandsEnabled(context, true)
+        AgentPrefs.set(context, "session", "position", "long", "5000")
+        AgentPrefs.set(context, "session", "scale", "float", "1")
+        val types = AgentPrefs.get(context, "session").getJSONObject("types")
+        assertEquals("long", types.getString("position"))
+        assertEquals("float", types.getString("scale"))
+    }
+
     @Test fun overrideRefusesLinksAndTraversalNames() {
         AgentAccess.setCommandsEnabled(context, true)
         for (name in listOf(".", "..", "../gamescope")) refused("INVALID_NAME") { AgentEnv.override(context, name) }
