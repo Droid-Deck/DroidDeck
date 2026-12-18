@@ -126,7 +126,11 @@ object PerfMode {
 
         fun onAvailableRatesChanged(availableRates: IntArray): Boolean {
             if ((!isHeld && consecutiveHolds == 0) || availableRates.isEmpty()) return false
-            val previous = heldAvailableRates ?: return false
+            val previous = heldAvailableRates
+            if (previous == null) {
+                heldAvailableRates = availableRates.copyOf()
+                return false
+            }
             if (previous.contentEquals(availableRates)) return false
             return reset()
         }

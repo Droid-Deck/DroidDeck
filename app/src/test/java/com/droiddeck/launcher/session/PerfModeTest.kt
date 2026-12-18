@@ -229,4 +229,20 @@ class PerfModeTest {
         assertTrue(hold.onAvailableRatesChanged(intArrayOf(60, 90, 120)))
         assertFalse(hold.isHeld)
     }
+
+    @Test
+    fun missingBaselineIsEstablishedWhenRateQueriesRecover() {
+        val hold = PerfMode.PanelHold(retryDelayMs = 60_000L, maxRetries = 1)
+        assertEquals(60_000L, hold.noteHeld(60f, IntArray(0)))
+        assertTrue(hold.beginRetry())
+        assertEquals(null, hold.noteHeld(60f, IntArray(0)))
+        assertTrue(hold.isHeld)
+
+        assertFalse(hold.onAvailableRatesChanged(intArrayOf(60, 120)))
+        assertTrue(hold.isHeld)
+        assertFalse(hold.onAvailableRatesChanged(IntArray(0)))
+        assertTrue(hold.isHeld)
+        assertTrue(hold.onAvailableRatesChanged(intArrayOf(60, 90, 120)))
+        assertFalse(hold.isHeld)
+    }
 }
