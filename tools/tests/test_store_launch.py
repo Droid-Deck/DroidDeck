@@ -1260,6 +1260,15 @@ class Ubisoft(unittest.TestCase):
             self.assertIn(view, reg)
         self.assertIn('[Software\\\\Wow6432Node\\\\Ubisoft\\\\Launcher\\\\Installs\\\\109]', reg)
         self.assertIn('"InstallDir"="C:\\\\Program Files (x86)\\\\Ubisoft\\\\Ubisoft Game Launcher\\\\"', reg)
+        for view in (
+            '[Software\\\\Microsoft\\\\Windows\\\\CurrentVersion\\\\Uninstall\\\\Uplay]',
+            '[Software\\\\Wow6432Node\\\\Microsoft\\\\Windows\\\\CurrentVersion\\\\Uninstall\\\\Uplay]',
+        ):
+            self.assertIn(view, reg)
+        self.assertIn('"DisplayName"="Ubisoft Connect"', reg)
+        self.assertIn('"DisplayVersion"="160.0"', reg)
+        self.assertIn('"InstallLocation"="C:\\\\Program Files (x86)\\\\Ubisoft\\\\Ubisoft Game Launcher\\\\"', reg)
+        self.assertIn('"UninstallString"="C:\\\\Program Files (x86)\\\\Ubisoft\\\\Ubisoft Game Launcher\\\\Uninstall.exe"', reg)
         launch = json.loads((self.folder / store.UBISOFT_LAUNCH).read_text())
         self.assertEqual(109, launch['productId'])
         self.assertEqual('PC', launch['ticket'])

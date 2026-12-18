@@ -726,6 +726,10 @@ UBISOFT_RUNTIME = ("uplay_r1.dll", "uplay_r164.dll", "uplay_aux_r1.dll", "uplay_
                    "UbisoftGameLauncher.exe", "UbisoftGameLauncher64.exe", "discord-rpc.x86.dll",
                    "discord-rpc.x64.dll", "steam_api.dll", "steam_api64.dll", "overlay.dll", "overlay64.dll")
 UBISOFT_VIEWS = ("[Software\\\\Ubisoft\\\\Launcher%s]", "[Software\\\\Wow6432Node\\\\Ubisoft\\\\Launcher%s]")
+UBISOFT_UNINSTALL_VIEWS = (
+    "[Software\\\\Microsoft\\\\Windows\\\\CurrentVersion\\\\Uninstall\\\\Uplay]",
+    "[Software\\\\Wow6432Node\\\\Microsoft\\\\Windows\\\\CurrentVersion\\\\Uninstall\\\\Uplay]",
+)
 MIN_INSTALLER = 1 << 20
 
 
@@ -809,6 +813,11 @@ def register_ubisoft(folder, product, compat_data):
     for view in UBISOFT_VIEWS:
         set_value(reg, view % "", "InstallDir", UBISOFT_WINDOWS_DIR)
         set_value(reg, view % ("\\\\Installs\\\\%d" % product), "InstallDir", ubisoft_install_dir(folder))
+    for view in UBISOFT_UNINSTALL_VIEWS:
+        set_value(reg, view, "DisplayName", "Ubisoft Connect")
+        set_value(reg, view, "DisplayVersion", "160.0")
+        set_value(reg, view, "InstallLocation", UBISOFT_WINDOWS_DIR)
+        set_value(reg, view, "UninstallString", UBISOFT_WINDOWS_DIR + "Uninstall.exe")
     return "registered %d" % product
 
 
