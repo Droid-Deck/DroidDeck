@@ -211,5 +211,20 @@ droiddeck-steam-install() { echo "$ARM_BUILD"; }
         self.assertEqual("", result.stdout)
         self.assertFalse((self.home / "x64/arm64-sdk/42").exists())
 
+    def test_x64_env_propagates_fd_dev_features(self):
+        x64_env_fn = re.search(r"^x64_env\(\) \{\n.*?^\}", SOURCE, re.M | re.S).group()
+        helpers = """
+x64_gpu() { return 0; }
+x64_thunk_appconfigs() { :; }
+"""
+        env = dict(os.environ, X64_HOME=str(self.home), ROOTFS=str(self.rootfs), STEAM_X64=str(self.home / "Steam"),
+                   FD_DEV_FEATURES="enable_tp_ubwc_flag_hint=1", DD_X64_CLIENT_SOFTWARE="0")
+        result = subprocess.run(["bash", "-eu", "-c", helpers + x64_env_fn + "\nx64_env"], env=env,
+                                capture_output=True, text=True, timeout=10)
+        self.assertEqual(0, result.returncode, result.stderr)
+        self.assertIn("export FD_DEV_FEATURES='enable_tp_ubwc_flag_hint=1'", (self.home / "game-gpu.env").read_text())
+        webhelper = (SCRIPT.parent / "droiddeck-x64-arm-webhelper").read_text()
+        self.assertIn("FD_DEV_FEATURES", webhelper)
+
 if __name__ == "__main__":
     unittest.main()
