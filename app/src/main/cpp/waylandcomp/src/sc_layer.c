@@ -2398,7 +2398,6 @@ static int hide_layer(struct layer *l) {
     if (add_complete(tx, l, l->cur_slot, l->cur_token, 0) != 0) {
         // Keep the current buffer attached when its release callback cannot
         // be allocated. The hide can still apply without releasing the slot.
-        // /
         api.txApply(tx);
         api.txDelete(tx);
         l->shown = 0;
