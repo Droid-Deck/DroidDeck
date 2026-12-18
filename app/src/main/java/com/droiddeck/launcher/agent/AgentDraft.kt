@@ -4,7 +4,7 @@ import android.content.Context
 import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.mutableStateOf
 
-/** The text typed in the Agent tab and not yet sent, kept across leaving the tab and restarts. */
+//  The text typed in the Agent tab and not yet sent, kept across leaving the tab and restarts.
 object AgentDraft {
     private const val KEY = "draft"
     private var state: MutableState<String>? = null
