@@ -137,6 +137,9 @@ class FramegenQueueTest(unittest.TestCase):
     def test_generated_pictures_cannot_complete_feedback_if_the_real_submission_fails(self):
         self.check('feedback-refused')
 
+    def test_mode_changes_invalidate_only_outstanding_refresh_predictions(self):
+        self.check('display-mode-switch')
+
     def test_display_completion_waits_for_the_present_fence_and_ignores_late_callbacks(self):
         self.check('display-completion')
 
@@ -314,6 +317,10 @@ class FramegenQueueTest(unittest.TestCase):
     def test_backlog_retries_the_latest_crop_until_a_slot_opens_or_the_surface_goes_away(self):
         self.check('backlog-crop')
         self.check('backlog-cancel')
+
+    def test_failed_replacement_keeps_a_completed_crop_unless_both_are_cancelled(self):
+        self.check('backlog-replacement')
+        self.check('backlog-cancel-both')
 
     def test_generation_cadence_tracks_selected_draws_instead_of_hud_commits(self):
         scene = function((SRC / 'compositor.c').read_text(), 'render_scene')

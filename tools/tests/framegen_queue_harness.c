@@ -790,6 +790,7 @@ static unsigned feedback_discard_all(struct wl_list *list) {
 }
 #include <stdatomic.h>
 static atomic_int g_output_refresh_mhz = 60000;
+static atomic_uint g_refresh_generation;
 static int g_fps_limit = 30, g_release_unpaced;
 static uint32_t feedback_period;
 static int full_scene;
@@ -1448,6 +1449,32 @@ static void display_estimate(void) {
     close(display_fence);
 }
 
+static void display_mode_switch(void) {
+    struct surface s = {0};
+    display_fence = eventfd(0, EFD_CLOEXEC | EFD_NONBLOCK);
+    assert(display_fence >= 0);
+    tracked_frame(&s, 1);
+    between(1);
+    fence_timestamp = now;
+    assert(eventfd_write(display_fence, 1) == 0);
+    atomic_store(&g_output_refresh_mhz, 120000);
+    atomic_fetch_add(&g_refresh_generation, 1);
+    dispatch_feedback();
+    assert(presented == 1 && when == fence_timestamp && !feedback_period);
+    close(display_fence);
+    display_fence = -1;
+    tracked_frame(&s, 2);
+    between(1);
+    assert(presented == 3 && feedback_period == 8333333);
+    tracked_frame(&s, 4);
+    atomic_store(&g_output_refresh_mhz, 60000);
+    atomic_fetch_add(&g_refresh_generation, 1);
+    atomic_store(&g_output_refresh_mhz, 120000);
+    atomic_fetch_add(&g_refresh_generation, 1);
+    between(1);
+    assert(presented == 7 && !feedback_period && !discarded);
+}
+
 static void display_completion(void) {
     struct surface s = {0};
     display_fence = eventfd(0, EFD_CLOEXEC | EFD_NONBLOCK);
@@ -1821,6 +1848,41 @@ static void backlog_crop(int cancel) {
     drain();
 }
 
+static void backlog_replacement(int cancel) {
+    struct surface s = {0};
+    generations = 0;
+    for (int i = 0; i < 8; i++) {
+        tracked_frame(&s, 0);
+        finish(1);
+        sc_layer_queue_pump(0);
+    }
+    draw.sx = 2;
+    draw.sw = 62;
+    tracked_frame(&s, 1);
+    finish(1);
+    sc_layer_queue_pump(0);
+    watch_queued_frames();
+    assert(sc_layer_waiting_original() && !g_pictures_source);
+    draw.sx = 8;
+    draw.sw = 56;
+    tracked_frame(&s, 2);
+    watch_queued_frames();
+    retry_tick();   /* The newer GPU submission is not ready. */
+    assert(nshown == 8 && sc_layer_waiting_original() && g_pictures_source && !discarded);
+    if (cancel) sc_layer_surface_gone(&s);
+    finish(1);
+    gpu_status = -EIO;
+    watch.callback(watch.fd, WL_EVENT_READABLE, watch.data);
+    gpu_status = 1;
+    assert(discarded == (cancel ? 3 : 2) && !presented && !g_pictures_source);
+    refresh();
+    if (retry_scheduled()) retry_tick();
+    assert(nshown == (cancel ? 8 : 9) && shown_view.srcOffsets[0].x == (cancel ? 0 : 2));
+    drain();
+    assert(!sc_layer_waiting_original() && !retry_scheduled());
+    assert(presented == (cancel ? 0 : 1) && discarded == (cancel ? 3 : 2));
+}
+
 static void export_feedback(int latched) {
     struct surface s = {0};
     struct sc_layer_submission submission = {0};
@@ -1919,6 +1981,9 @@ int main(int argc, char **argv) {
     else if (!strcmp(name, "redraw-waited")) redraw_geometry(1);
     else if (!strcmp(name, "redraw-no-request")) redraw_geometry(2);
     else if (!strcmp(name, "backlog-crop")) backlog_crop(0);
+    else if (!strcmp(name, "backlog-replacement")) backlog_replacement(0);
+    else if (!strcmp(name, "backlog-cancel-both")) backlog_replacement(1);
+    else if (!strcmp(name, "display-mode-switch")) display_mode_switch();
     else if (!strcmp(name, "backlog-cancel")) backlog_crop(1);
     else if (!strcmp(name, "gpu-query")) gpu_query_failure();
     else if (!strcmp(name, "redraw-queued")) redraw_geometry(0);

@@ -399,6 +399,7 @@ volatile int g_ubwc = 1;
 volatile int g_no_render_node;
 
 static atomic_int g_output_refresh_mhz = 60000;
+static atomic_uint g_refresh_generation;
 static atomic_int g_output_refresh_pending;
 static int g_output_announced_refresh_mhz = 60000;
 
@@ -1400,6 +1401,8 @@ static struct queued_feedback {
     struct wl_event_source *source;
     uint64_t serial;
     int wake, fence;
+    unsigned refresh_generation;
+    uint32_t refresh_ns;
     int64_t completed_ns;   /* Negative while unknown, zero for an unlatched picture. */
 } g_queued_feedback[QUEUE_FEEDBACK_SLOTS + 16];   /* Leave one display pool for waited originals. */
 static pthread_mutex_t g_feedback_lock = PTHREAD_MUTEX_INITIALIZER;
@@ -1463,7 +1466,12 @@ static void resolve_feedback(struct queued_feedback *f, int shutdown) {
     f->owner = NULL;
     g_feedback_pending--;
     stop_unused_retry();
-    if (when > 0) feedback_present_all(&f->list, when, nominal_refresh_ns());
+    if (when > 0) {
+        /* A mode switch can precede delivery of an older fence, even if the mode switches back. */
+        const int stable = f->refresh_ns == nominal_refresh_ns() &&
+                           f->refresh_generation == atomic_load(&g_refresh_generation);
+        feedback_present_all(&f->list, when, stable ? f->refresh_ns : 0);
+    }
     /* At disconnect, an outstanding Android callback or fence does not prove the picture was discarded. */
     else if (shutdown && when < 0) feedback_release_all(&f->list);
     else g_pace.undrawn += feedback_discard_all(&f->list);
@@ -1532,8 +1540,8 @@ static int retry_display_feedback(int fd, uint32_t mask, void *data) {
     (void)mask; (void)data;
     uint64_t ticks;
     while (read(fd, &ticks, sizeof(ticks)) < 0 && errno == EINTR) {}
-    if (g_retry_pictures && (!g_pictures_source || sc_layer_queue_fd() < 0)) {
-        if (!g_pictures_source) sc_layer_queue_pump(0);
+    if (g_retry_pictures && (!g_pictures_source || sc_layer_waiting_original() || sc_layer_queue_fd() < 0)) {
+        if (!g_pictures_source || sc_layer_waiting_original()) sc_layer_queue_pump(0);
         watch_queued_frames();
     }
     for (size_t i = 0; i < sizeof(g_queued_feedback) / sizeof(g_queued_feedback[0]); i++) {
@@ -1653,6 +1661,8 @@ static struct queued_feedback *reserve_layer_feedback(struct surface *s, struct 
     f->completed_ns = -1;
     pthread_mutex_unlock(&g_feedback_lock);
     f->owner = s;
+    f->refresh_generation = atomic_load(&g_refresh_generation);
+    f->refresh_ns = nominal_refresh_ns();
     wl_list_init(&f->list);
     submission->feedback = (struct sc_layer_feedback){
         .owner = s, .discard = discard_queued_feedback, .complete = picture_completed, .serial = serial, .data = f,
@@ -3567,10 +3577,6 @@ static void watch_queued_frames(void) {
         wl_event_source_remove(g_pictures_source);
         g_pictures_source = NULL;
     }
-    if (sc_layer_waiting_original() && ensure_feedback_retry()) {
-        g_retry_pictures = 1;
-        return;
-    }
     if (!g_pictures_source && pictures >= 0) {
         g_pictures_source = wl_event_loop_add_fd(loop, pictures, WL_EVENT_READABLE, on_pictures_finished, NULL);
         if (g_pictures_source) watched = serial;
@@ -3579,7 +3585,8 @@ static void watch_queued_frames(void) {
             return;
         } else sc_layer_wait_pictures();
     }
-    if (g_retry_pictures && pictures < 0) {
+    if (sc_layer_waiting_original() && ensure_feedback_retry()) g_retry_pictures = 1;
+    else if (g_retry_pictures && pictures < 0) {
         g_retry_pictures = 0;
         stop_unused_retry();
     }
@@ -5478,7 +5485,9 @@ void droiddeck_wayland_set_panel_rates(const int *rates, int count) {
 
 void droiddeck_wayland_set_output_refresh_rate(int mhz) {
     if (mhz <= 0) mhz = 60000;
-    if (atomic_exchange(&g_output_refresh_mhz, mhz) == mhz || g_input_pipe[1] < 0) return;
+    if (atomic_exchange(&g_output_refresh_mhz, mhz) == mhz) return;
+    atomic_fetch_add(&g_refresh_generation, 1);
+    if (g_input_pipe[1] < 0) return;
     atomic_store(&g_output_refresh_pending, 1);
     struct input_msg m = { 10, 0, 0, 0, 0 };
     ssize_t n;
