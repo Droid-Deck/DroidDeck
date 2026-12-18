@@ -16,35 +16,33 @@ import com.droiddeck.launcher.session.QuestExperimental
 import java.io.File
 import java.util.concurrent.TimeUnit
 
-/**
- * First-run setup for the agent, as steps with a check and an action each. The first three are
- * needed to talk to the agent; GitHub and the build tools are only needed to open pull requests
- * and to make Lab builds on the device.
- */
+// First-run setup for the agent, as steps with a check and an action each. The first three are
+// needed to talk to the agent; GitHub and the build tools are only needed to open pull requests
+// and to make Lab builds on the device.
 object AgentSetup {
     enum class Step(val required: Boolean) { CONNECTION(true), INSTALL(true), SIGN_IN(true), GITHUB(false), BUILD_TOOLS(false), PREPARE(false) }
     enum class Status { UNKNOWN, DONE, TODO, WORKING, FAILED }
 
     val status = mutableStateMapOf<Step, Status>()
-    /** The last line of output from the step that is running or just failed. */
+    // The last line of output from the step that is running or just failed.
     val detail = mutableStateMapOf<Step, String>()
     var runtimeInstalled by mutableStateOf(true)
         private set
-    /** Ids of the harness's [AgentHarness.providers] with a key saved; signed in without one means its free models. */
+    // Ids of the harness's [AgentHarness.providers] with a key saved; signed in without one means its free models.
     var keys by mutableStateOf(emptySet<String>())
         private set
-    /** The provider and custom server picked in the key field, kept while a save is checked. */
+    // The provider and custom server picked in the key field, kept while a save is checked.
     var provider by mutableStateOf<String?>(null)
     var server by mutableStateOf("")
 
-    /** Saves a pasted key for a harness that signs in with one, then checks the sign-in again. */
+    // Saves a pasted key for a harness that signs in with one, then checks the sign-in again.
     fun saveKey(context: Context, provider: AgentHarness.Provider, key: String, endpoint: String? = null) = signInLocally(context) { harness, root ->
         harness.saveKey(root, provider, key, endpoint) { url, token -> fetch(context.applicationContext, url, token) }
     }
 
     fun removeKey(context: Context, provider: AgentHarness.Provider) = signInLocally(context) { harness, root -> harness.removeKey(root, provider) }
 
-    /** A GET from the userland, which reaches the LAN servers the app's own cleartext policy does not. */
+    // A GET from the userland, which reaches the LAN servers the app's own cleartext policy does not.
     private fun fetch(app: Context, url: String, token: String?): String {
         // The key goes in on stdin, so it is never in a command line.
         val process = AgentHost.guest(app, listOf("curl", "-fsSL", "--max-time", "20", "-H", "@-", url), connectAdb = false).start()
@@ -129,21 +127,21 @@ object AgentSetup {
 
     val ready: Boolean get() = Step.entries.filter { it.required }.all { status[it] == Status.DONE }
 
-    /** A step's action is running; its result belongs to the harness it started for. */
+    // A step's action is running; its result belongs to the harness it started for.
     val busy: Boolean get() = status.values.any { it == Status.WORKING }
 
-    /** Set once the required steps have all passed, so the chat opens without waiting for the checks. */
+    // Set once the required steps have all passed, so the chat opens without waiting for the checks.
     fun completed(context: Context) = AgentHost.prefs(context).getBoolean(completedKey(AgentHost.harness), false)
 
     private fun completedKey(harness: AgentHarness) = "setup_completed_${harness.id}"
 
     private val main = Handler(Looper.getMainLooper())
-    /** Advanced by every Allow, so a connection check started before it cannot overwrite what it found. */
+    // Advanced by every Allow, so a connection check started before it cannot overwrite what it found.
     private var connectionGeneration = 0
     private const val REPO = "https://github.com/Droid-Deck/DroidDeck.git"
     private const val CHECKOUT = "/root/DroidDeck"
     private val HELPERS = listOf("android-open", "dd-gh-login", "droiddeckctl", "droiddeck-scenario")
-    /** DroidDeck's own skills (tools/agent/skills), given to every harness. */
+    // DroidDeck's own skills (tools/agent/skills), given to every harness.
     private const val SKILLS = "agent/skills"
     internal const val CTL = "/root/.local/share/droiddeck/ctl"
     private const val PROBE_TIMEOUT_S = 60L
@@ -182,7 +180,7 @@ object AgentSetup {
         Thread({ for ((step, command) in probes) probe(app, harness, step, command, generation, authGeneration) }, "agent-checks").start()
     }
 
-    /** The last failed refresh ends the script: the installs after it would run from stale indexes and could report success. */
+    // The last failed refresh ends the script: the installs after it would run from stale indexes and could report success.
     internal fun installScript(harnessInstall: String) = "set -e; export DEBIAN_FRONTEND=noninteractive; " +
         "apt() { apt-get -o Acquire::Retries=5 -o Acquire::http::Timeout=30 \"\$@\"; }; " +
         "dpkg --configure -a || echo 'Some packages are not configured yet; repairing dependencies'; " +
@@ -194,10 +192,10 @@ object AgentSetup {
 
     fun runsAsRoot(step: Step) = step == Step.INSTALL
 
-    /** Runs [step]'s action. [CONNECTION] is the app's own pairing flow, so the caller opens it. */
+    // Runs [step]'s action. [CONNECTION] is the app's own pairing flow, so the caller opens it.
     fun run(context: Context, step: Step) = run(context, step, null)
 
-    /** The [Step.CONNECTION] action on a Quest, which has no pairing screen; see [WirelessAdbFix.trustOnDevice]. */
+    // The [Step.CONNECTION] action on a Quest, which has no pairing screen; see [WirelessAdbFix.trustOnDevice].
     fun trustOnDevice(context: Context) {
         val app = context.applicationContext
         connectionGeneration++
@@ -213,7 +211,7 @@ object AgentSetup {
         }, "agent-quest-trust").start()
     }
 
-    /** Opens the page where a provider's key is made, as the sign-in of a harness that takes pasted keys. */
+    // Opens the page where a provider's key is made, as the sign-in of a harness that takes pasted keys.
     fun openKeyPage(context: Context, page: String) = run(context, Step.SIGN_IN, listOf("/root/.local/bin/android-open", page))
 
     private fun run(context: Context, step: Step, override: List<String>?) {
@@ -271,13 +269,11 @@ object AgentSetup {
         }, "agent-setup-${step.name.lowercase()}").start()
     }
 
-    /** The whole output of a step's last run; the card shows only its last line. */
+    // The whole output of a step's last run; the card shows only its last line.
     fun logFile(app: Context, step: Step) = File(app.filesDir, "agent/setup-${step.name.lowercase()}.log")
 
-    /**
-     * An install set up before setup wrote the Gradle init script gets the step again, but only
-     * once the checkout's setup writes it: the step runs that script, and an older one never would.
-     */
+    // An install set up before setup wrote the Gradle init script gets the step again, but only
+// once the checkout's setup writes it: the step runs that script, and an older one never would.
     fun buildToolsInstalled(app: Context) = AgentHost.guestFileExists(app, "/root/aapt2/aapt2") && AgentHost.guestFileExists(app, "$CHECKOUT/.git") &&
         (AgentHost.guestFileExists(app, GRADLE_INIT) || !setupWritesGradleInit(app))
 
@@ -287,13 +283,13 @@ object AgentSetup {
         File(LinuxRuntime.rootDir(app), "$CHECKOUT/tools/agent/setup".removePrefix("/")).readText().contains(GRADLE_INIT.substringAfterLast('/'))
     }.getOrDefault(false)
 
-    /** dd-lab-build compiled this install's commit, so a Lab build compiles only what changed. */
+    // dd-lab-build compiled this install's commit, so a Lab build compiles only what changed.
     private fun prepared(app: Context) = runCatching {
         File(LinuxRuntime.rootDir(app), "root/.cache/dd-lab-build-base").readText().trim()
             .startsWith(com.droiddeck.launcher.lab.LabOverlay.apkCommit.take(7))
     }.getOrDefault(false)
 
-    /** Drops what the checks found, which belonged to the previous harness. */
+    // Drops what the checks found, which belonged to the previous harness.
     fun forget() {
         status.clear()
         detail.clear()
@@ -330,14 +326,14 @@ object AgentSetup {
         }
     }
 
-    /** proot warns about its bindings on every start; that says nothing about the step. */
+    // proot warns about its bindings on every start; that says nothing about the step.
     private fun noise(line: String) = line.startsWith("proot warning")
 
     private fun set(step: Step, value: Status) {
         if (Looper.myLooper() == Looper.getMainLooper()) status[step] = value else main.post { status[step] = value }
     }
 
-    /** Written before every step, so the helpers a step relies on are there and match this DroidDeck version. */
+    // Written before every step, so the helpers a step relies on are there and match this DroidDeck version.
     internal fun installHelpers(app: Context) {
         val root = LinuxRuntime.rootDir(app)
         val failed = mutableListOf<String>()
@@ -359,14 +355,12 @@ object AgentSetup {
         main.post { problems.clear(); problems.addAll(failed.distinct()) }
     }
 
-    /** What [installHelpers] could not install last time, shown in the Agent tab; empty when all is in place. */
+    // What [installHelpers] could not install last time, shown in the Agent tab; empty when all is in place.
     val problems = mutableStateListOf<String>()
 
-    /**
-     * Writes each of DroidDeck's [skills] (name to its files) into every harness's skills folder, so
-     * Claude Code, Codex and any later harness load the same ones, as of this DroidDeck version.
-     * Skills the user added there are left alone. Returns the skills that could not be written.
-     */
+    // Writes each of DroidDeck's [skills] (name to its files) into every harness's skills folder, so
+// Claude Code, Codex and any later harness load the same ones, as of this DroidDeck version.
+// Skills the user added there are left alone. Returns the skills that could not be written.
     internal fun installSkills(root: File, skills: Map<String, List<String>>, open: (String) -> java.io.InputStream): List<String> {
         val failed = mutableListOf<String>()
         for (harness in AgentHarness.all) for ((name, files) in skills) runCatching {
@@ -384,13 +378,11 @@ object AgentSetup {
         return failed
     }
 
-    /** Marks a skill folder as DroidDeck's, so it may be replaced; one without it belongs to the user. */
+    // Marks a skill folder as DroidDeck's, so it may be replaced; one without it belongs to the user.
     internal const val SKILL_MARK = ".droiddeck"
 
-    /**
-     * Where [file] really is when it is a symlink, as the guest sees it: an absolute target is a
-     * userland path, so it is looked up under [root]. A dotfiles link keeps working that way.
-     */
+    // Where [file] really is when it is a symlink, as the guest sees it: an absolute target is a
+// userland path, so it is looked up under [root]. A dotfiles link keeps working that way.
     internal fun guestTarget(root: File, file: File): File {
         var current = file
         repeat(8) {
@@ -405,10 +397,8 @@ object AgentSetup {
     internal const val BLOCK_BEGIN = "<!-- BEGIN DroidDeck: replaced on every turn. Write your own rules outside this block. -->"
     internal const val BLOCK_END = "<!-- END DroidDeck -->"
 
-    /**
-     * Puts DroidDeck's [rules] in a marked block of every harness's global instructions file,
-     * keeping whatever the user wrote around it. Returns the files that could not be written.
-     */
+    // Puts DroidDeck's [rules] in a marked block of every harness's global instructions file,
+// keeping whatever the user wrote around it. Returns the files that could not be written.
     internal fun installInstructions(root: File, rules: String): List<String> {
         val failed = mutableListOf<String>()
         for (harness in AgentHarness.all) runCatching {
@@ -423,7 +413,7 @@ object AgentSetup {
         return failed
     }
 
-    /** [existing] with DroidDeck's block set to [rules]: replaced in place, or put first when there is none yet. */
+    // [existing] with DroidDeck's block set to [rules]: replaced in place, or put first when there is none yet.
     internal fun withBlock(existing: String?, rules: String): String {
         val block = "$BLOCK_BEGIN\n${rules.trim()}\n$BLOCK_END\n"
         if (existing.isNullOrBlank()) return block
@@ -434,23 +424,21 @@ object AgentSetup {
         return existing.substring(0, start) + block + after
     }
 
-    /** Older tools/agent/setup pinned the adb port in .bashrc, which overrides the live port DroidDeck passes. */
+    // Older tools/agent/setup pinned the adb port in .bashrc, which overrides the live port DroidDeck passes.
     internal fun unpinAdbSerial(bashrc: File) {
         val text = runCatching { bashrc.readText() }.getOrNull() ?: return
         val fixed = text.replace("ADB_SERIAL=127.0.0.1:5555 ", "ADB_SERIAL=\"\${ADB_SERIAL:-127.0.0.1:5555}\" ")
         if (fixed != text) runCatching { bashrc.writeText(fixed) }
     }
 
-    /**
-     * Written beside [target] and renamed over it, so a symlink left there by a hand-made setup is
-     * replaced rather than followed: its absolute target is a userland path the app cannot reach,
-     * and the failed write stopped every helper after it, the droiddeckctl guide included.
-     */
+    // Written beside [target] and renamed over it, so a symlink left there by a hand-made setup is
+// replaced rather than followed: its absolute target is a userland path the app cannot reach,
+// and the failed write stopped every helper after it, the droiddeckctl guide included.
     private fun copyAsset(app: Context, asset: String, target: File) {
         app.assets.open(asset).use { replaceFile(it, target) }
     }
 
-    /** Replaces [target], or the symlink at it, with [input]. */
+    // Replaces [target], or the symlink at it, with [input].
     internal fun replaceFile(input: java.io.InputStream, target: File, executable: Boolean = true) {
         // A unique name, since an agent turn and a setup step can install at the same time.
         val staged = File.createTempFile(".${target.name}.", ".part", target.parentFile)
