@@ -15,10 +15,8 @@ import com.droiddeck.launcher.core.AppUiPrefs
 import com.droiddeck.launcher.ui.AgentPage
 import com.droiddeck.launcher.ui.DroidDeckTheme
 
-/**
- * The agent's chat in a window of its own, for Quest's flat mode: opened in its own task, it is a
- * separate Horizon panel the user can move, resize and close like any other.
- */
+// The agent's chat in a window of its own, for Quest's flat mode: opened in its own task, it is a
+// separate Horizon panel the user can move, resize and close like any other.
 class AgentChatActivity : ComponentActivity() {
     override fun attachBaseContext(newBase: Context) {
         super.attachBaseContext(newBase)
