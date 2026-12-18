@@ -1,57 +1,50 @@
-/*
- * dd-directcontroller: an XInput DLL that reads the pad straight from DroidDeck's controller ring files.
- * Based on Bannerlator's direct XInput DLL (The412Banner/Bannerlator, GPL-3.0).
- *
- * WHY
- *   Wine's own xinput reads the HID reports winebus makes from the evdev events fakeinput_steam.cpp
- *   replays out of the ring, one report per change, through a queue per handle. A game that reads them
- *   slower than the pad reports gets old stick positions: the character keeps moving after the stick is
- *   let go. XInput is a "current state" API, so this DLL answers XInputGetState from the snapshot of the
- *   whole pad the app keeps in each ring file's header (dd_directcontroller_ring.h): no queue, nothing to fall
- *   behind.
- *
- * STATE
- *   On first use the DLL parses FAKE_EVDEV_MEMFD_PATHS ("<slot>=<unix path>;...", Wine imports it from
- *   the unix environment), turns each unix path into a DOS path (kernel32's wine_get_dos_file_name, then
- *   "\\?\unix\...", then "Z:\..."), opens it read-only with full sharing and maps a read-only view of the
- *   header. Wine maps read-only file views MAP_SHARED, so every app publish is visible at once.
- *   XInput user N = slot N (0..3; slot 4 is DroidDeck's mouse). A slot is connected while its ring file
- *   is a valid version-2 ring and fakeinput's node for it (FAKE_EVDEV_DIR/eventN, the pads Wine's own
- *   path sees) exists; both are rechecked at most once a second. Nothing on the read path blocks or
- *   allocates per call.
- *   In a Steam session the game sees Steam's virtual pads, not the app's (fakeinput withdraws the app's
- *   pads from non-Steam processes while the Deck pad is on), and they carry the player's Steam Input
- *   layout. So when <FAKE_EVDEV_DIR>/.uinput-event<K> holds a Steam virtual gamepad whose node exists,
- *   XInput user N = the N-th of those (ascending K) instead; this choice is rechecked once a second.
- *
- * MEASURE
- *   With DD_DIRECTCONTROLLER_MEASURE=1 every XInputGetState(Ex), direct or pass-through, is compared with
- *   the pad state in the ring: the first answer equal to a new pad state gives one lag sample (answer time
- *   minus the timestamp of the ring event that made it). One line per 10 s, and at each mode switch:
- *   "measure: xinput <s> s <direct|wine>: ...", so a game can be compared with the switch on and off.
- *
- * RUMBLE
- *   XInputSetState records the speeds and returns at once. A worker thread hands each change to Wine's
- *   own xinput, a renamed copy of its builtin xinput1_4.dll that launch.sh puts in system32 / syswow64 as
- *   dd-directcontroller-wine-xinput.dll, so rumble takes DroidDeck's usual path (winebus force feedback,
- *   fakeinput, the app's vibration and its Game vibration switch). Wine's XInputSetState holds its lock
- *   across a synchronous output report; on the worker that never holds up a game thread.
- *
- * MODES
- *   Direct (the above) or pass-through: every call goes to Wine's xinput copy, as if this DLL were not
- *   there. launch.sh names a mode file in DD_DIRECTCONTROLLER_CONTROL (a unix path); its first byte, '1' direct
- *   or '0' pass-through, is read every 250 ms by a background thread, so the mode can change while the
- *   game runs. Without the file the DLL stays direct. The same thread does the once-a-second ring and pad
- *   node checks, so a game thread never waits on a file.
- *
- * ENVIRONMENT
- *   DD_DIRECTCONTROLLER_CONTROL       unix path of the mode file (launch.sh)
- *   DD_DIRECTCONTROLLER_LOG=0         no diagnostics (default: one line per load, attach and loss)
- *   DD_DIRECTCONTROLLER_LOGVIA        auto (default) | stderr | ods: where diagnostics go
- *   DD_DIRECTCONTROLLER_PATHMODE      auto (default) | wine | unix | z: which DOS path form to use
- *   DD_DIRECTCONTROLLER_SOURCE        auto (default) | steam | droiddeck: which pads XInput reads
- *   DD_DIRECTCONTROLLER_MEASURE=1     the lag measurement above
- */
+// dd-directcontroller: an XInput DLL that reads the pad straight from DroidDeck's controller ring files.
+// Based on Bannerlator's direct XInput DLL (The412Banner/Bannerlator, GPL-3.0).
+// WHY
+// Wine's own xinput reads the HID reports winebus makes from the evdev events fakeinput_steam.cpp
+// replays out of the ring, one report per change, through a queue per handle. A game that reads them
+// slower than the pad reports gets old stick positions: the character keeps moving after the stick is
+// let go. XInput is a "current state" API, so this DLL answers XInputGetState from the snapshot of the
+// whole pad the app keeps in each ring file's header (dd_directcontroller_ring.h): no queue, nothing to fall
+// behind.
+// STATE
+// On first use the DLL parses FAKE_EVDEV_MEMFD_PATHS ("<slot>=<unix path>;...", Wine imports it from
+// the unix environment), turns each unix path into a DOS path (kernel32's wine_get_dos_file_name, then
+// "\\?\unix\...", then "Z:\..."), opens it read-only with full sharing and maps a read-only view of the
+// header. Wine maps read-only file views MAP_SHARED, so every app publish is visible at once.
+// XInput user N = slot N (0..3; slot 4 is DroidDeck's mouse). A slot is connected while its ring file
+// is a valid version-2 ring and fakeinput's node for it (FAKE_EVDEV_DIR/eventN, the pads Wine's own
+// path sees) exists; both are rechecked at most once a second. Nothing on the read path blocks or
+// allocates per call.
+// In a Steam session the game sees Steam's virtual pads, not the app's (fakeinput withdraws the app's
+// pads from non-Steam processes while the Deck pad is on), and they carry the player's Steam Input
+// layout. So when <FAKE_EVDEV_DIR>/.uinput-event<K> holds a Steam virtual gamepad whose node exists,
+// XInput user N = the N-th of those (ascending K) instead; this choice is rechecked once a second.
+// MEASURE
+// With DD_DIRECTCONTROLLER_MEASURE=1 every XInputGetState(Ex), direct or pass-through, is compared with
+// the pad state in the ring: the first answer equal to a new pad state gives one lag sample (answer time
+// minus the timestamp of the ring event that made it). One line per 10 s, and at each mode switch:
+// "measure: xinput <s> s <direct|wine>: ...", so a game can be compared with the switch on and off.
+// RUMBLE
+// XInputSetState records the speeds and returns at once. A worker thread hands each change to Wine's
+// own xinput, a renamed copy of its builtin xinput1_4.dll that launch.sh puts in system32 / syswow64 as
+// dd-directcontroller-wine-xinput.dll, so rumble takes DroidDeck's usual path (winebus force feedback,
+// fakeinput, the app's vibration and its Game vibration switch). Wine's XInputSetState holds its lock
+// across a synchronous output report; on the worker that never holds up a game thread.
+// MODES
+// Direct (the above) or pass-through: every call goes to Wine's xinput copy, as if this DLL were not
+// there. launch.sh names a mode file in DD_DIRECTCONTROLLER_CONTROL (a unix path); its first byte, '1' direct
+// or '0' pass-through, is read every 250 ms by a background thread, so the mode can change while the
+// game runs. Without the file the DLL stays direct. The same thread does the once-a-second ring and pad
+// node checks, so a game thread never waits on a file.
+// ENVIRONMENT
+// DD_DIRECTCONTROLLER_CONTROL       unix path of the mode file (launch.sh)
+// DD_DIRECTCONTROLLER_LOG=0         no diagnostics (default: one line per load, attach and loss)
+// DD_DIRECTCONTROLLER_LOGVIA        auto (default) | stderr | ods: where diagnostics go
+// DD_DIRECTCONTROLLER_PATHMODE      auto (default) | wine | unix | z: which DOS path form to use
+// DD_DIRECTCONTROLLER_SOURCE        auto (default) | steam | droiddeck: which pads XInput reads
+// DD_DIRECTCONTROLLER_MEASURE=1     the lag measurement above
+// /
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
 
@@ -82,7 +75,7 @@
 #define DDC_BUILD DDC_ARCH
 #endif
 
-/* The public XInput types, laid out as the API documents them. */
+// The public XInput types, laid out as the API documents them.
 typedef struct {
     WORD wButtons;
     BYTE bLeftTrigger;
@@ -156,8 +149,8 @@ _Static_assert(sizeof(DDC_KEYSTROKE) == 8, "XINPUT_KEYSTROKE");
 #define DDC_KEYSTROKE_KEYUP 0x0002
 #define DDC_TRIGGER_THRESHOLD 30
 #define DDC_THUMB_KEY_THRESHOLD 20000
-/* What XInputGetCapabilitiesEx reports: the Xbox 360 wired pad the evdev side presents too
- * (FAKE_EVDEV_IDENTITY=xbox360). */
+// What XInputGetCapabilitiesEx reports: the Xbox 360 wired pad the evdev side presents too
+// (FAKE_EVDEV_IDENTITY=xbox360).
 #define DDC_VID 0x045e
 #define DDC_PID 0x028e
 #define DDC_PVER 0x0114
@@ -184,16 +177,16 @@ typedef struct ddc_slot {
     int missing_logged, absent_logged;
     ddc_snap last;
     int have_last;
-    /* XInputGetState / GetStateEx */
+    // XInputGetState / GetStateEx
     uint32_t seen_seq, seen_gen;
     int seen_valid;
     DWORD packet;
-    /* XInputGetKeystroke */
+    // XInputGetKeystroke
     uint32_t ks_mask;
     WORD ks_ldir, ks_rdir;
     int ks_valid;
     volatile LONG guide_cancel;
-    /* DD_DIRECTCONTROLLER_MEASURE: the newest pad state seen and whether an answer has matched it yet */
+    // DD_DIRECTCONTROLLER_MEASURE: the newest pad state seen and whether an answer has matched it yet
     ddc_pad m_target, m_base;    /* newest values / the values the current change was detected against */
     int64_t m_t0;
     int m_t0_known;
@@ -222,8 +215,7 @@ static uint32_t g_virt_nodes[DDC_SLOTS], g_virt_count; /* the Steam virtual pads
 static int g_virt_on = -1;        /* -1 = not chosen yet */
 static int g_measure;
 
-/* ---------------------------------------------------------------------------------------------- */
-/* diagnostics */
+// diagnostics
 
 enum { LOG_OFF, LOG_WINE, LOG_STDERR, LOG_ODS };
 static const char *const LOG_NAMES[] = {"off", "wine_dbg", "stderr", "ods"};
@@ -234,7 +226,7 @@ static wine_dbg_output_fn g_wine_dbg_output;
 
 static int env_is(const WCHAR *name, const WCHAR *value);
 
-/* Safe in DllMain: environment reads, GetModuleHandle and GetProcAddress of an already loaded DLL. */
+// Safe in DllMain: environment reads, GetModuleHandle and GetProcAddress of an already loaded DLL.
 static BOOL CALLBACK log_once(PINIT_ONCE once, PVOID param, PVOID *ctx) {
     (void)once; (void)param; (void)ctx;
     HMODULE nt = GetModuleHandleW(L"ntdll.dll");
@@ -278,7 +270,7 @@ static void ddc_log(const char *fmt, ...) {
     }
 }
 
-/* The line every process that loads the DLL writes once (DllMain, PROCESS_ATTACH). */
+// The line every process that loads the DLL writes once (DllMain, PROCESS_ATTACH).
 static void log_attach(HMODULE self) {
     InitOnceExecuteOnce(&g_log_init, log_once, NULL, NULL);
     if (g_logvia == LOG_OFF) return;
@@ -299,8 +291,7 @@ static void log_attach(HMODULE self) {
             (unsigned long)GetCurrentProcessId(), LOG_NAMES[g_logvia]);
 }
 
-/* ---------------------------------------------------------------------------------------------- */
-/* configuration */
+// configuration
 
 static WCHAR *env_dup(const WCHAR *name) {
     DWORD n = GetEnvironmentVariableW(name, NULL, 0);
@@ -399,10 +390,9 @@ static void ddc_init(void) {
     InitOnceExecuteOnce(&g_watch_init, watch_once, NULL, NULL);
 }
 
-/* ---------------------------------------------------------------------------------------------- */
-/* ring files */
+// ring files
 
-/* `prefix` + the unix path with '/' turned into '\'. */
+// `prefix` + the unix path with '/' turned into '\'.
 static WCHAR *dos_prefixed(const char *u, const WCHAR *prefix) {
     int n = MultiByteToWideChar(CP_UTF8, 0, u, -1, NULL, 0);
     if (n <= 0) return NULL;
@@ -430,8 +420,8 @@ static WCHAR *dos_path(const char *u, int mode) {
 
 static const int PATH_ORDER[] = {PATH_WINE, PATH_UNIX, PATH_Z};
 
-/* Map `path` read-only: 1 = *view is a valid ring header, 0 = could not open/map it, -1 = there but not
- * a ring this DLL reads. */
+// Map `path` read-only: 1 = *view is a valid ring header, 0 = could not open/map it, -1 = there but not
+// a ring this DLL reads.
 static int map_path(const WCHAR *path, const uint8_t **view, uint32_t *len) {
     HANDLE f = CreateFileW(path, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, NULL,
                            OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL);
@@ -457,7 +447,7 @@ static int map_path(const WCHAR *path, const uint8_t **view, uint32_t *len) {
     return 1;
 }
 
-/* A new read-only view of slot s's ring, or NULL (logged once until it opens). */
+// A new read-only view of slot s's ring, or NULL (logged once until it opens).
 static const uint8_t *slot_map(ddc_slot *s, uint32_t *len) {
     int last = 0;
     for (int i = 0; i < 3; i++) {
@@ -493,7 +483,7 @@ static void slot_close(ddc_slot *s) {
     s->have_last = 0;
 }
 
-/* Whether fakeinput shows a pad on this slot (its node file exists); no node path = yes. */
+// Whether fakeinput shows a pad on this slot (its node file exists); no node path = yes.
 static int node_exists(const ddc_slot *s) {
     if (!s->node_path) return 1;
     for (int i = 0; i < 3; i++) {
@@ -508,7 +498,7 @@ static int node_exists(const ddc_slot *s) {
     return 0;
 }
 
-/* Under s->lock: record whether a pad is on the slot, logging a change. */
+// Under s->lock: record whether a pad is on the slot, logging a change.
 static void set_node(ddc_slot *s, int present) {
     if (present != s->node_present || !s->absent_logged) {
         if (!present) ddc_log("slot %u: no pad on this slot (%s missing)", s->index, s->node_path);
@@ -518,11 +508,11 @@ static void set_node(ddc_slot *s, int present) {
     s->node_present = present;
 }
 
-/* The once-a-second checks of slot s: a view that no longer holds a ring goes, a missing one is opened,
- * the pad node is looked up. The file work happens outside s->lock, so a game thread never waits on it. */
-/* Under s->lock: whether the view still shows the ring it was made for. A producer that retires a ring (fakeinput's
- * unpublish_uinput, a Steam pad that is destroyed and made again under the same node) bumps its generation and
- * unlinks the file, leaving a valid header behind. */
+// The once-a-second checks of slot s: a view that no longer holds a ring goes, a missing one is opened,
+// the pad node is looked up. The file work happens outside s->lock, so a game thread never waits on it.
+// Under s->lock: whether the view still shows the ring it was made for. A producer that retires a ring (fakeinput's
+// unpublish_uinput, a Steam pad that is destroyed and made again under the same node) bumps its generation and
+// unlinks the file, leaving a valid header behind.
 static int view_current(const ddc_slot *s) {
     return ddc_valid(s->view) && ddc_ld32(s->view, DDC_OFF_GENERATION, __ATOMIC_ACQUIRE) == s->view_gen;
 }
@@ -552,11 +542,11 @@ static void slot_check(ddc_slot *s) {
     if (v) UnmapViewOfFile(v);
 }
 
-/* Under s->lock. The current snapshot into *out; returns 1 if the slot is connected. */
+// Under s->lock. The current snapshot into *out; returns 1 if the slot is connected.
 static int slot_read(ddc_slot *s, ddc_snap *out) {
     if (!s->configured) return 0;
     if (!__atomic_load_n(&g_watching, __ATOMIC_ACQUIRE)) {
-        /* no background thread: the checks run here, at most once a second */
+        // no background thread: the checks run here, at most once a second
         ULONGLONG now = GetTickCount64();
         if (!s->next_check || now >= s->next_check) {
             s->next_check = now + DDC_RECHECK_MS;
@@ -581,7 +571,7 @@ static int slot_read(ddc_slot *s, ddc_snap *out) {
     return 1;
 }
 
-/* Connected or not, for the APIs that need nothing else (takes the slot lock itself). */
+// Connected or not, for the APIs that need nothing else (takes the slot lock itself).
 static int connected(DWORD idx) {
     ddc_init();
     ddc_slot *s = &g_slots[idx];
@@ -592,8 +582,7 @@ static int connected(DWORD idx) {
     return c;
 }
 
-/* ---------------------------------------------------------------------------------------------- */
-/* measurement (DD_DIRECTCONTROLLER_MEASURE=1) */
+// measurement (DD_DIRECTCONTROLLER_MEASURE=1)
 
 #define DDC_MEASURE_WINDOW_MS 10000u
 
@@ -632,7 +621,7 @@ static int pad_equal(const ddc_pad *a, const ddc_pad *b) {
            a->rx == b->rx && a->ry == b->ry;
 }
 
-/* Under s->lock, with the slot's current snapshot: one answer the game got (ours or Wine's). */
+// Under s->lock, with the slot's current snapshot: one answer the game got (ours or Wine's).
 static void measure_call(ddc_slot *s, const ddc_snap *snap, const DDC_GAMEPAD *given, int wine) {
     ddc_pad cur, got = {(uint16_t)(given->wButtons & ~DDC_XI_GUIDE), given->bLeftTrigger, given->bRightTrigger,
                         given->sThumbLX, given->sThumbLY, given->sThumbRX, given->sThumbRY};
@@ -653,8 +642,8 @@ static void measure_call(ddc_slot *s, const ddc_snap *snap, const DDC_GAMEPAD *g
         s->m_delivered = !change; /* the state at the first call is no change */
         s->m_since = GetTickCount64();
     } else if (!pad_equal(&cur, &s->m_target)) {
-        /* movement inside the tolerance: answers are matched against the newest values, while a change is still
-         * measured from where the last one started, so a slow sweep is counted once it has moved far enough */
+        // movement inside the tolerance: answers are matched against the newest values, while a change is still
+        // measured from where the last one started, so a slow sweep is counted once it has moved far enough
         s->m_target = cur;
     }
     if (ddc_pad_same(&got, &s->m_target)) {
@@ -687,8 +676,8 @@ static void measure_call(ddc_slot *s, const ddc_snap *snap, const DDC_GAMEPAD *g
     ReleaseSRWLockExclusive(&g_meas.lock);
 }
 
-/* One summary line for the window so far, if it is DDC_MEASURE_WINDOW_MS old or `force` (a mode or pad
- * change: each line covers one mode and one set of pads). Never on a game thread. */
+// One summary line for the window so far, if it is DDC_MEASURE_WINDOW_MS old or `force` (a mode or pad
+// change: each line covers one mode and one set of pads). Never on a game thread.
 static void measure_flush(int force) {
     if (!g_measure) return;
     uint32_t hist[DDC_MEASURE_BUCKETS];
@@ -720,10 +709,9 @@ static void measure_flush(int force) {
             replaced, behind_pm / 10u, behind_pm % 10u, rest_same, rest_checks);
 }
 
-/* ---------------------------------------------------------------------------------------------- */
-/* Steam's virtual pads */
+// Steam's virtual pads
 
-/* 1 if <g_dir>/.uinput-event<k> is a Steam virtual gamepad (dd_directcontroller_ring.h) whose node exists. */
+// 1 if <g_dir>/.uinput-event<k> is a Steam virtual gamepad (dd_directcontroller_ring.h) whose node exists.
 static int virt_valid(uint32_t k) {
     char ring[1024], node[1024];
     snprintf(ring, sizeof ring, "%s/.uinput-event%u", g_dir, (unsigned)k);
@@ -757,7 +745,7 @@ static int virt_valid(uint32_t k) {
     return 0;
 }
 
-/* The node numbers of Steam's virtual gamepads in <g_dir>, ascending, at most DDC_SLOTS. */
+// The node numbers of Steam's virtual gamepads in <g_dir>, ascending, at most DDC_SLOTS.
 static uint32_t virt_scan(uint32_t *nodes) {
     uint64_t found = 0;
     for (int i = 0; i < 3 && !found; i++) {
@@ -801,9 +789,9 @@ static char *path_dup(const char *fmt, uint32_t k) {
     return p;
 }
 
-/* Which pads XInput user 0..3 read: Steam's virtual pads when there are any (DD_DIRECTCONTROLLER_SOURCE=auto),
- * else the app's. Runs in init_once and on the background thread only, the two places that use the slots'
- * paths outside their locks. */
+// Which pads XInput user 0..3 read: Steam's virtual pads when there are any (DD_DIRECTCONTROLLER_SOURCE=auto),
+// else the app's. Runs in init_once and on the background thread only, the two places that use the slots'
+// paths outside their locks.
 static void sources_check(void) {
     uint32_t nodes[DDC_SLOTS], count = 0;
     if (g_dir && g_source != SRC_APP) count = virt_scan(nodes);
@@ -858,14 +846,13 @@ static void sources_check(void) {
         ddc_log("source: DroidDeck's pads (FAKE_EVDEV_MEMFD_PATHS)%s",
                 g_source == SRC_APP ? ", as DD_DIRECTCONTROLLER_SOURCE asks" : ": no Steam virtual pad");
     }
-    /* a slot left without its paths is tried again at the next check */
+    // a slot left without its paths is tried again at the next check
     g_virt_on = short_of_memory ? -1 : on;
     g_virt_count = count;
     memcpy(g_virt_nodes, nodes, count * sizeof nodes[0]);
 }
 
-/* ---------------------------------------------------------------------------------------------- */
-/* Wine's own xinput: the pass-through mode and the rumble path */
+// Wine's own xinput: the pass-through mode and the rumble path
 
 typedef DWORD(WINAPI *fx_state_fn)(DWORD, DDC_STATE *);
 typedef DWORD(WINAPI *fx_set_fn)(DWORD, DDC_VIBRATION *);
@@ -889,7 +876,7 @@ static struct {
     fx_power_off_fn power_off;
 } g_fwd = {INIT_ONCE_STATIC_INIT, 0, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL};
 
-/* 1 if the file at `path` is one of our own DLLs (it carries our marker). */
+// 1 if the file at `path` is one of our own DLLs (it carries our marker).
 static int file_is_ours(const WCHAR *path) {
     HANDLE f = CreateFileW(path, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, NULL, OPEN_EXISTING,
                            FILE_ATTRIBUTE_NORMAL, NULL);
@@ -917,7 +904,7 @@ static int file_is_ours(const WCHAR *path) {
     return found;
 }
 
-/* Never from DllMain: the first rumble or pass-through request loads the copy. */
+// Never from DllMain: the first rumble or pass-through request loads the copy.
 static BOOL CALLBACK fwd_once(PINIT_ONCE once, PVOID param, PVOID *ctx) {
     (void)once; (void)param; (void)ctx;
     HMODULE h = LoadLibraryExW(DDC_WINE_COPY, NULL, LOAD_LIBRARY_SEARCH_SYSTEM32);
@@ -961,8 +948,8 @@ static int fwd_ready(void) {
     return __atomic_load_n(&g_fwd.ok, __ATOMIC_ACQUIRE) != 0;
 }
 
-/* Our worker threads run this DLL's code until the process ends, so the DLL stays mapped from the first one on:
- * a game that loads XInput, calls it and frees it again must not leave a thread running unmapped code. */
+// Our worker threads run this DLL's code until the process ends, so the DLL stays mapped from the first one on:
+// a game that loads XInput, calls it and frees it again must not leave a thread running unmapped code.
 static BOOL CALLBACK pin_once(PINIT_ONCE once, PVOID param, PVOID *ctx) {
     (void)once; (void)param; (void)ctx;
     HMODULE self = NULL;
@@ -979,7 +966,7 @@ static int pinned(void) {
     return InitOnceExecuteOnce(&g_pin, pin_once, NULL, NULL) != 0;
 }
 
-/* Direct mode's rumble: XInputSetState records the speeds, a worker hands changes to Wine's xinput. */
+// Direct mode's rumble: XInputSetState records the speeds, a worker hands changes to Wine's xinput.
 static struct {
     INIT_ONCE once;
     SRWLOCK lock;
@@ -991,11 +978,11 @@ static struct {
     int logged_on[DDC_SLOTS];
     DWORD log_tick[DDC_SLOTS];
 } g_rumble = {INIT_ONCE_STATIC_INIT, SRWLOCK_INIT, NULL, {0}, {0}, {0}, {0}, {0}, {0}, {0}, {0}};
-/* rumble_once has run (worker or not). Loading Wine's xinput takes ~0.4 s, so the background thread does it as soon
- * as it starts; until then XInputSetState only records the speeds and the thread sends them when it is done. */
+// rumble_once has run (worker or not). Loading Wine's xinput takes ~0.4 s, so the background thread does it as soon
+// as it starts; until then XInputSetState only records the speeds and the thread sends them when it is done.
 static volatile LONG g_rumble_done;
-/* Without a worker, rumble goes out from the preload thread and from game threads: each picks the speeds to send
- * and sends them under this lock, so a later stop is never overtaken by an earlier start. */
+// Without a worker, rumble goes out from the preload thread and from game threads: each picks the speeds to send
+// and sends them under this lock, so a later stop is never overtaken by an earlier start.
 static SRWLOCK g_rumble_send = SRWLOCK_INIT;
 
 static void rumble_send_now(DWORD i) {
@@ -1070,10 +1057,9 @@ static void rumble_wake(void) {
     if (w) SetEvent(w);
 }
 
-/* ---------------------------------------------------------------------------------------------- */
-/* mode file and the background thread */
+// mode file and the background thread
 
-/* The mode file's first byte: 1 = '1' (direct), 0 = '0' (pass-through), -1 = no file or another byte. */
+// The mode file's first byte: 1 = '1' (direct), 0 = '0' (pass-through), -1 = no file or another byte.
 static int read_mode_file(void) {
     for (int i = 0; i < 3; i++) {
         int mode = PATH_ORDER[i];
@@ -1110,7 +1096,7 @@ static void apply_mode(int direct) {
         ddc_log("mode: pass-through (every call goes to Wine's xinput)");
     } else {
         __atomic_store_n(&g_mode, MODE_DIRECT, __ATOMIC_RELEASE);
-        /* the motors were last set through Wine's xinput: the game's speeds go out again from here */
+        // the motors were last set through Wine's xinput: the game's speeds go out again from here
         AcquireSRWLockExclusive(&g_rumble.lock);
         for (uint32_t i = 0; i < DDC_SLOTS; i++) g_rumble.sent_valid[i] = 0;
         ReleaseSRWLockExclusive(&g_rumble.lock);
@@ -1120,10 +1106,10 @@ static void apply_mode(int direct) {
     }
 }
 
-/* Background thread, DD_DIRECTCONTROLLER_MEASURE: for each pad whose state has not changed for a second,
- * compare our mapping of it with what Wine's own xinput reports for the same user, in either mode (asking
- * Wine's xinput for its state takes nothing from its report queue). Both paths at rest must agree; a
- * difference is a mapping difference, logged up to three times. */
+// Background thread, DD_DIRECTCONTROLLER_MEASURE: for each pad whose state has not changed for a second,
+// compare our mapping of it with what Wine's own xinput reports for the same user, in either mode (asking
+// Wine's xinput for its state takes nothing from its report queue). Both paths at rest must agree; a
+// difference is a mapping difference, logged up to three times.
 static void measure_rest_checks(void) {
     static uint32_t last_seq[DDC_SLOTS], last_gen[DDC_SLOTS];
     static ULONGLONG since[DDC_SLOTS];
@@ -1176,9 +1162,9 @@ static void measure_rest_checks(void) {
     }
 }
 
-/* Loads Wine's xinput and lets it set itself up (its update thread, the pad list, a desktop process for a program
- * without one happen on its first call, not when it loads), then sends the speeds a game set meanwhile. On its own
- * thread, so the watch thread keeps reading the mode file even if Wine's xinput stalls. */
+// Loads Wine's xinput and lets it set itself up (its update thread, the pad list, a desktop process for a program
+// without one happen on its first call, not when it loads), then sends the speeds a game set meanwhile. On its own
+// thread, so the watch thread keeps reading the mode file even if Wine's xinput stalls.
 static DWORD WINAPI rumble_preload(LPVOID param) {
     (void)param;
     InitOnceExecuteOnce(&g_rumble.once, rumble_once, NULL, NULL);
@@ -1225,8 +1211,8 @@ static DWORD WINAPI watch_thread(LPVOID param) {
     return 0;
 }
 
-/* After init_once, in the first call: the slots are checked and the mode read now, so that call already
- * sees the pad and the right mode; then the background thread takes over. */
+// After init_once, in the first call: the slots are checked and the mode read now, so that call already
+// sees the pad and the right mode; then the background thread takes over.
 static BOOL CALLBACK watch_once(PINIT_ONCE once, PVOID param, PVOID *ctx) {
     (void)once; (void)param; (void)ctx;
     for (uint32_t i = 0; i < DDC_SLOTS; i++) slot_check(&g_slots[i]);
@@ -1246,14 +1232,13 @@ static BOOL CALLBACK watch_once(PINIT_ONCE once, PVOID param, PVOID *ctx) {
     return TRUE;
 }
 
-/* 1 if the calls go to Wine's xinput. */
+// 1 if the calls go to Wine's xinput.
 static int forwarding(void) {
     ddc_init();
     return __atomic_load_n(&g_mode, __ATOMIC_ACQUIRE) == MODE_FORWARD;
 }
 
-/* ---------------------------------------------------------------------------------------------- */
-/* exports */
+// exports
 
 static DWORD get_state(DWORD idx, DDC_STATE *st, int guide) {
     if (idx >= DDC_SLOTS || !st) return ERROR_BAD_ARGUMENTS;
@@ -1263,7 +1248,7 @@ static DWORD get_state(DWORD idx, DDC_STATE *st, int guide) {
     DWORD ret;
     AcquireSRWLockExclusive(&s->lock);
     if (slot_read(s, &snap)) {
-        /* A new packet number for every new publish and for a new ring generation. */
+        // A new packet number for every new publish and for a new ring generation.
         if (!s->seen_valid || s->seen_seq != snap.seq || s->seen_gen != snap.generation) {
             s->packet++;
             s->seen_seq = snap.seq;
@@ -1291,7 +1276,7 @@ static DWORD get_state(DWORD idx, DDC_STATE *st, int guide) {
     return ret;
 }
 
-/* Measurement of an answer Wine's xinput gave in pass-through mode. */
+// Measurement of an answer Wine's xinput gave in pass-through mode.
 static DWORD measure_forwarded(DWORD idx, DWORD ret, const DDC_STATE *st) {
     if (!g_measure || ret != ERROR_SUCCESS) return ret;
     ddc_slot *s = &g_slots[idx];
@@ -1331,13 +1316,13 @@ DWORD WINAPI XInputSetState(DWORD dwUserIndex, DDC_VIBRATION *pVibration) {
         ddc_log("slot %u: first XInputSetState in this process (%s, %s): low %u, high %u -> %s", (unsigned)dwUserIndex,
                 g_dllname, DDC_BUILD, (unsigned)pVibration->wLeftMotorSpeed, (unsigned)pVibration->wRightMotorSpeed,
                 conn ? "ERROR_SUCCESS" : "ERROR_DEVICE_NOT_CONNECTED (no pad on this slot)");
-    /* while the background thread is still loading Wine's xinput, it sends the recorded speeds when done */
+    // while the background thread is still loading Wine's xinput, it sends the recorded speeds when done
     if ((changed || first) &&
         (__atomic_load_n(&g_rumble_done, __ATOMIC_SEQ_CST) || !__atomic_load_n(&g_watching, __ATOMIC_ACQUIRE))) {
         rumble_wake();
         if (!__atomic_load_n(&g_rumble.wake, __ATOMIC_ACQUIRE) && conn && fwd_ready()) {
-            /* no worker: Wine's own synchronous way; XInputEnable reaches Wine's xinput too, which holds the
-             * speeds while disabled and sends the latest again when enabled */
+            // no worker: Wine's own synchronous way; XInputEnable reaches Wine's xinput too, which holds the
+            // speeds while disabled and sends the latest again when enabled
             rumble_send_now(dwUserIndex);
         }
     }
@@ -1443,8 +1428,8 @@ DWORD WINAPI XInputGetAudioDeviceIds(DWORD dwUserIndex, LPWSTR pRenderDeviceId, 
     return ERROR_SUCCESS;
 }
 
-/* XInputGetKeystroke: one key event per call, from the difference between the state this slot's
- * keystroke reader last reported and the current one. */
+// XInputGetKeystroke: one key event per call, from the difference between the state this slot's
+// keystroke reader last reported and the current one.
 static const WORD KEY_VK[16] = {
     0x5800, 0x5801, 0x5802, 0x5803, /* VK_PAD_A B X Y */
     0x5804, 0x5805, 0x5806, 0x5807, /* RSHOULDER LSHOULDER LTRIGGER RTRIGGER */
@@ -1473,7 +1458,7 @@ static uint32_t key_mask(const ddc_pad *p) {
     return m;
 }
 
-/* VK_PAD_xTHUMB_UP, DOWN, RIGHT, LEFT, UPLEFT, UPRIGHT, DOWNRIGHT, DOWNLEFT = base + 0..7 */
+// VK_PAD_xTHUMB_UP, DOWN, RIGHT, LEFT, UPLEFT, UPRIGHT, DOWNRIGHT, DOWNLEFT = base + 0..7
 static WORD thumb_key(int16_t x, int16_t y, WORD base) {
     int up = y > DDC_THUMB_KEY_THRESHOLD, down = y < -DDC_THUMB_KEY_THRESHOLD;
     int right = x > DDC_THUMB_KEY_THRESHOLD, left = x < -DDC_THUMB_KEY_THRESHOLD;
@@ -1503,7 +1488,7 @@ static DWORD keystroke_one(DWORD idx, DDC_KEYSTROKE *k) {
     DWORD ret = ERROR_EMPTY;
     AcquireSRWLockExclusive(&s->lock);
     if (!slot_read(s, &snap)) {
-        /* gone, or briefly without a view during a source change: keys still held are released first, one per call */
+        // gone, or briefly without a view during a source change: keys still held are released first, one per call
         if (s->ks_valid && (s->ks_mask || s->ks_ldir || s->ks_rdir)) {
             if (s->ks_mask) {
                 uint32_t b = 0;
@@ -1579,8 +1564,8 @@ DWORD WINAPI XInputGetKeystroke(DWORD dwUserIndex, DWORD dwReserved, DDC_KEYSTRO
     return keystroke_one(dwUserIndex, pKeystroke);
 }
 
-/* Ordinal 101. dwFlag 0 waits (polling every 8 ms) until Guide is pressed, the slot disconnects or
- * XInputCancelGuideButtonWait is called; the asynchronous form is not supported. */
+// Ordinal 101. dwFlag 0 waits (polling every 8 ms) until Guide is pressed, the slot disconnects or
+// XInputCancelGuideButtonWait is called; the asynchronous form is not supported.
 DWORD WINAPI XInputWaitForGuideButton(DWORD dwUserIndex, DWORD dwFlag, LPVOID pVoid) {
     (void)pVoid;
     if (dwUserIndex >= DDC_SLOTS) return ERROR_BAD_ARGUMENTS;
@@ -1608,7 +1593,7 @@ DWORD WINAPI XInputWaitForGuideButton(DWORD dwUserIndex, DWORD dwFlag, LPVOID pV
     }
 }
 
-/* Ordinal 102. */
+// Ordinal 102.
 DWORD WINAPI XInputCancelGuideButtonWait(DWORD dwUserIndex) {
     if (dwUserIndex >= DDC_SLOTS) return ERROR_BAD_ARGUMENTS;
     ddc_init();
@@ -1616,7 +1601,7 @@ DWORD WINAPI XInputCancelGuideButtonWait(DWORD dwUserIndex) {
     return ERROR_SUCCESS;
 }
 
-/* Ordinal 103. The pad is the device's own (or the app's); there is nothing to power off. */
+// Ordinal 103. The pad is the device's own (or the app's); there is nothing to power off.
 DWORD WINAPI XInputPowerOffController(DWORD dwUserIndex) {
     if (dwUserIndex >= DDC_SLOTS) return ERROR_BAD_ARGUMENTS;
     if (forwarding()) {
