@@ -99,8 +99,10 @@ int main(int argc, char **argv) {
     /* the answer comes from what the DSP reports, not from its model: too little, enough, and more than today's */
     hvx_units = 0; vtcm_bytes = 8 << 20;
     assert(probe(installed) == LSFG_NPU_LOCAL_DSP_UNSUITABLE);
-    hvx_units = 4 << 8; vtcm_bytes = 4 << 20;
+    hvx_units = 4 << 8; vtcm_bytes = (4 << 20) - 1;
     assert(probe(installed) == LSFG_NPU_LOCAL_DSP_UNSUITABLE);
+    hvx_units = 4 << 8; vtcm_bytes = 4 << 20;
+    assert(probe(installed) == LSFG_NPU_LOCAL_OK && sessions == 1 && opens == 1 && invokes == 1);
     hvx_units = 4 << 8; vtcm_bytes = 8 << 20;
     assert(probe(installed) == LSFG_NPU_LOCAL_OK && sessions == 1 && opens == 1 && invokes == 1);
     hvx_units = 8 << 8 | 8; vtcm_bytes = 64 << 20;
