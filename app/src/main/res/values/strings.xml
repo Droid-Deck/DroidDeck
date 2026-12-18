@@ -4041,7 +4041,7 @@
     <string name="storage_only_game_files">Only protected game files remain.</string>
     <string name="storage_nothing_to_clean">Nothing to clean up right now.</string>
     <string name="storage_selected">Selected: %1$s · %2$s → %3$s free</string>
-    <string name="storage_cleaning">Cleaning up…</string>
+    <string name="storage_cleaning">Cleaning up…</string>\n    <string name="storage_cleanup_skipped">Kept protected game data: %1$s</string>
     <string name="storage_free_button">Free %1$s</string>
     <string name="storage_freed">Freed %1$s.</string>
     <string name="storage_item_runtimes">Unused Steam runtimes and Protons</string>
