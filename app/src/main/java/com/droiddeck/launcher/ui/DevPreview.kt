@@ -54,23 +54,23 @@ import com.droiddeck.launcher.stores.CatalogItem
 import com.droiddeck.launcher.stores.Store
 import com.droiddeck.launcher.stores.StoresState
 
-/** What the Library pretends while a developer previews it. Nothing here is saved: a restart always comes back to [OFF]. */
+//  What the Library pretends while a developer previews it. Nothing here is saved: a restart always comes back to [OFF].
 internal enum class LibraryPreview { OFF, NOTHING_INSTALLED, SIGNED_OUT, SAMPLE }
 
-/** How many games the Steam home pretends are installed. Nothing here is saved. */
+//  How many games the Steam home pretends are installed. Nothing here is saved.
 internal enum class SteamHomePreview(val games: Int) { OFF(-1), NONE(0), FEW(3), MANY(12) }
 
 internal enum class DrawerPreview { STEAM, DESKTOP, GAME }
 
-/** Developer tools' preview states: screens that are otherwise hard to reach, shown without changing anything real. */
+//  Developer tools' preview states: screens that are otherwise hard to reach, shown without changing anything real.
 internal object DevPreview {
     var library by mutableStateOf(LibraryPreview.OFF)
     var drawer by mutableStateOf<DrawerPreview?>(null)
     var steamHome by mutableStateOf(SteamHomePreview.OFF)
     var openSteam by mutableStateOf(false)
-    /** The UI zoo sheet: where previews are picked, one at a time, only when asked for. */
+    //  The UI zoo sheet: where previews are picked, one at a time, only when asked for.
     var zoo by mutableStateOf(false)
-    /** Opt-in: a preview button where its state lives (the Library's toolbar), for switching states without the zoo. */
+    //  Opt-in: a preview button where its state lives (the Library's toolbar), for switching states without the zoo.
     var shortcuts by mutableStateOf(false)
 
     fun setShortcuts(context: android.content.Context, on: Boolean) {
@@ -78,21 +78,21 @@ internal object DevPreview {
         SessionPrefs.setPreviewShortcuts(context, on)
     }
 
-    /** Set when a Library preview is picked, so the launcher switches to the Library to show it. */
+    //  Set when a Library preview is picked, so the launcher switches to the Library to show it.
     var openLibrary by mutableStateOf(false)
 }
 
-/** How many of each store's sample games look installed. */
+//  How many of each store's sample games look installed.
 private const val SAMPLE_INSTALLED = 3
 
-/** A store's storefront games, passed off as owned, for the sample library. Empty until the store's shelves have loaded. */
+//  A store's storefront games, passed off as owned, for the sample library. Empty until the store's shelves have loaded.
 internal fun sampleOwned(store: Store): List<CatalogItem> =
     StoresState.shelves[store]?.all.orEmpty().filter { !it.mature }.distinctBy { it.id }.take(24).map { it.copy(owned = true) }
 
 internal fun sampleInstalled(owned: Map<Store, List<CatalogItem>>): Set<String> =
     owned.values.flatMap { items -> items.take(SAMPLE_INSTALLED).map { it.key } }.toSet()
 
-/** The Steam home's games while a developer previews it: this many invented titles, no art, nothing installed. */
+//  The Steam home's games while a developer previews it: this many invented titles, no art, nothing installed.
 internal fun sampleSteamHomeGames(count: Int): List<com.droiddeck.launcher.frontend.Library.SteamGame> = listOf(
     "Portal 2", "Hades", "Celeste", "Stardew Valley", "Hollow Knight", "Balatro",
     "Dead Cells", "Terraria", "Vampire Survivors", "Slay the Spire", "Cuphead", "Inscryption",
@@ -100,7 +100,7 @@ internal fun sampleSteamHomeGames(count: Int): List<com.droiddeck.launcher.front
     com.droiddeck.launcher.frontend.Library.SteamGame(1000 + i, name, art = null, library = "steam", lastPlayed = 1_700_000_000_000L - i * 86_400_000L)
 }
 
-/** The pill a previewed Steam home shows, so the fake state is never mistaken for the real one. */
+//  The pill a previewed Steam home shows, so the fake state is never mistaken for the real one.
 @Composable
 internal fun SteamHomePreviewPill(modifier: Modifier = Modifier) {
     val preview = DevPreview.steamHome
@@ -127,7 +127,7 @@ internal fun SteamHomePreviewPill(modifier: Modifier = Modifier) {
     }
 }
 
-/** The pill a previewed Library shows, so the fake state is never mistaken for the real one. */
+//  The pill a previewed Library shows, so the fake state is never mistaken for the real one.
 @Composable
 internal fun LibraryPreviewPill(modifier: Modifier = Modifier) {
     val preview = DevPreview.library
@@ -154,10 +154,8 @@ internal fun LibraryPreviewPill(modifier: Modifier = Modifier) {
     }
 }
 
-/**
- * The in-game menu over the launcher, for looking at without starting a session. Its switches change only this preview: nothing
- * is saved and no session is told. Back or Close ends it.
- */
+// The in-game menu over the launcher, for looking at without starting a session. Its switches change only this preview: nothing
+// is saved and no session is told. Back or Close ends it.
 @Composable
 internal fun SessionDrawerPreview(secondScreens: List<SecondScreenDisplay>) {
     val mode = DevPreview.drawer ?: return
@@ -237,7 +235,7 @@ internal fun SessionDrawerPreview(secondScreens: List<SecondScreenDisplay>) {
     }
 }
 
-/** Developer tools' UI zoo: a sheet listing the previews. Nothing shows until one is picked, and picking one closes the sheet. */
+//  Developer tools' UI zoo: a sheet listing the previews. Nothing shows until one is picked, and picking one closes the sheet.
 @Composable
 internal fun UiZooSheet() {
     val close = { DevPreview.zoo = false }
@@ -285,7 +283,7 @@ internal fun UiZooSheet() {
     }
 }
 
-/** The Library toolbar's preview button, shown only with preview shortcuts on: picks the Library state in place. */
+//  The Library toolbar's preview button, shown only with preview shortcuts on: picks the Library state in place.
 @Composable
 internal fun LibraryPreviewButton() {
     val pal = LocalPalette.current
