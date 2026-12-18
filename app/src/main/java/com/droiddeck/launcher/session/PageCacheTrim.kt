@@ -26,7 +26,9 @@ internal object PageCacheTrim {
 
     data class Mem(val freeKb: Long, val fileKb: Long)
     internal enum class Coverage { COMPLETE, PARTIAL }
-    internal class Scan(val root: File, val at: Long, val files: List<ByteArray>, val coverage: Coverage = Coverage.COMPLETE)
+    internal class Scan(val root: File, val at: Long, val files: List<ByteArray>, val coverage: Coverage = Coverage.COMPLETE) {
+        val uses = AtomicLong()
+    }
 
     internal class RecentScan {
       private var last: Scan? = null
@@ -75,7 +77,7 @@ internal object PageCacheTrim {
     internal class Lists(private val localRoot: File, private val recent: RecentScan) {
         private val scans = HashMap<File, Scan>()
         private val missed = HashSet<File>()
-        private val usedSinceScan = HashSet<File>()
+        private val usesAtStart = HashMap<File, Long>()
         private val late = ArrayList<ByteArray>()
 
         private fun current(root: File, now: Long): Scan? {
@@ -83,26 +85,31 @@ internal object PageCacheTrim {
           return scans[root] ?: recent.lookup(root, now)?.also { scans[root] = it }
         }
 
-        @Synchronized fun needsScan(root: File, now: Long): Boolean {
+        @Synchronized fun beginScan(root: File, now: Long): Boolean {
             val scan = current(root, now) ?: return true
             if (!stale(scan.at, now)) return false
             // A local trim can meet the target without touching the card behind Android's provider.
-            return root == localRoot || scan.coverage == Coverage.PARTIAL || root in usedSinceScan
+            val uses = scan.uses.get()
+            if (root != localRoot && scan.coverage == Coverage.COMPLETE && uses == 0L) return false
+            usesAtStart[root] = uses
+            return true
         }
 
         @Synchronized fun publish(scan: Scan, active: BooleanSupplier): Boolean {
             val root = scan.root
+            val before = usesAtStart.remove(root)
+            if (before != null && scans[root]?.uses?.get() != before) scan.uses.incrementAndGet()
             if (root == localRoot || scan.coverage == Coverage.PARTIAL) {
               if (!active.asBoolean) return false
             } else if (!recent.publish(scan, active)) return false
-            usedSinceScan.remove(root)
             late += unadvised(scans.put(root, scan)?.files, scan.files, missed.remove(root))
             return true
         }
 
         @Synchronized fun forTrim(root: File, now: Long): List<ByteArray>? {
-            usedSinceScan += root
-            return current(root, now)?.files ?: null.also { missed += root }
+            val scan = current(root, now) ?: return null.also { missed += root }
+            if (root != localRoot) scan.uses.incrementAndGet()
+            return scan.files
         }
 
         @Synchronized fun takeLate(): List<ByteArray> = ArrayList(late).also { late.clear() }
@@ -135,7 +142,7 @@ internal object PageCacheTrim {
                     for (root in roots()) {
                         if (!active.asBoolean) return@Thread
                         val began = SystemClock.elapsedRealtime()
-                        if (!lists.needsScan(root, began)) continue
+                        if (!lists.beginScan(root, began)) continue
                         val collecting = untilCancelled { active.asBoolean }
                         val found = scan(root, collecting)
                         if (!lists.publish(found, collecting)) return@Thread
