@@ -7,10 +7,8 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
 
-/**
- * Conversations kept on the device, one JSON Lines file each in `files/agent/chats`: a header
- * line with the harness, a line with the CLI's conversation id once it has one, then the entries.
- */
+// Conversations kept on the device, one JSON Lines file each in `files/agent/chats`: a header
+// line with the harness, a line with the CLI's conversation id once it has one, then the entries.
 object AgentChats {
     data class Chat(val id: String, val harness: String, val title: String, val updated: Long)
 
@@ -28,7 +26,7 @@ object AgentChats {
         return stamp.toString()
     }
 
-    /** Newest first; chats with nothing asked yet are left out. */
+    //  Newest first; chats with nothing asked yet are left out.
     fun list(context: Context): List<Chat> = dir(context).listFiles { f -> f.name.endsWith(".jsonl") }.orEmpty()
         .mapNotNull { f ->
             val loaded = read(f)
@@ -37,7 +35,7 @@ object AgentChats {
         }
         .sortedByDescending { it.updated }
 
-    /** The chats among [chats] where the user or the agent wrote [query], ignoring case. */
+    //  The chats among [chats] where the user or the agent wrote [query], ignoring case.
     fun search(context: Context, chats: List<Chat>, query: String): List<Chat> {
         val q = query.trim()
         if (q.isEmpty()) return chats
@@ -67,7 +65,7 @@ object AgentChats {
 
     fun append(file: File, entry: Entry) = runCatching { file.appendText(encode(entry) + "\n") }
 
-    /** The transcript before chats were kept, moved into the first chat. */
+    //  The transcript before chats were kept, moved into the first chat.
     fun migrate(context: Context, harness: String, conversation: String?): String? {
         val old = File(context.filesDir, "agent/transcript.jsonl")
         if (!old.isFile) return null
@@ -133,10 +131,8 @@ object AgentChats {
         else -> null
     }
 
-    /**
-     * A tool's result is shown on the call it answers, and a call seen again (an updated todo list)
-     * replaces it. Only the current turn is searched: Codex numbers its items again in each process.
-     */
+    // A tool's result is shown on the call it answers, and a call seen again (an updated todo list)
+    // replaces it. Only the current turn is searched: Codex numbers its items again in each process.
     fun merge(entries: MutableList<Entry>, entry: Entry): Boolean {
         val turn = entries.indexOfLast { it is Entry.Asked }
         if (entry is Entry.Used && entry.id.isNotEmpty()) {
@@ -156,6 +152,6 @@ object AgentChats {
         return true
     }
 
-    /** Long outputs keep their end, where errors and summaries usually are. */
+    //  Long outputs keep their end, where errors and summaries usually are.
     fun clip(output: String) = if (output.length <= MAX_OUTPUT) output else "…\n" + output.takeLast(MAX_OUTPUT)
 }
