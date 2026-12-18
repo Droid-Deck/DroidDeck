@@ -3,10 +3,8 @@ package com.droiddeck.launcher.storage
 import org.json.JSONObject
 import java.io.File
 
-/**
- * What the Storage overview shows, kept on disk so the page opens at once after DroidDeck restarts, as it does on
- * every update, while a fresh scan of the whole userland runs behind it.
- */
+// What the Storage overview shows, kept on disk so the page opens at once after DroidDeck restarts, as it does on every update, while a fresh scan of the whole userland runs behind it.
+
 class StorageSummary(
     val at: Long, val total: Long, val free: Long, val buckets: Map<Bucket, Long>, val safe: Long,
     val games: Int, val gamesOnSd: Int, val prefixes: Long, val workshop: Long, val shaders: Long,
@@ -38,7 +36,7 @@ class StorageSummary(
             StorageState.bytes(r, CleanItem.LEFTOVERS),
         )
 
-        /** A summary another version wrote, or a damaged file, reads as none, so the page measures as before. */
+        // A summary another version wrote, or a damaged file, reads as none, so the page measures as before.
         fun fromJson(text: String): StorageSummary? = runCatching {
             val o = JSONObject(text)
             val version = o.optInt("v")
