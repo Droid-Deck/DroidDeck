@@ -192,7 +192,7 @@ private class SurfaceDraft(val layout: SavedInputLayout, val preset: SavedInputB
     }
     var shown by mutableStateOf<List<InputSurfaceElement>>(emptyList())
     private val canvasAspect get() = canvas.width.toFloat() / canvas.height.coerceAtLeast(1)
-    /** The orientation on screen; [aspect] keeps the saved frame until an edit adopts the screen's. */
+    // The orientation on screen; [aspect] keeps the saved frame until an edit adopts the screen's.
     val shownAspect get() = if (canvas.width > 0 && canvas.height > 0) canvasAspect else aspect
 
     private fun stored(id: String): Boolean {
@@ -231,7 +231,7 @@ private class SurfaceDraft(val layout: SavedInputLayout, val preset: SavedInputB
         elements = elements.map { if (it.id == element.id) element else it }
     }
 
-    /** A D-pad arm is part of one control and can't be copied on its own. */
+    // A D-pad arm is part of one control and can't be copied on its own.
     fun canDuplicate(e: InputSurfaceElement): Boolean {
         if (e.dpadPiece) return false
         val frame = if (elements.any { it.id == e.id }) elements
@@ -239,7 +239,7 @@ private class SurfaceDraft(val layout: SavedInputLayout, val preset: SavedInputB
         return frame.size < 64 && frame.any { it.id == e.id }
     }
 
-    /** Adds a copy of [id] next to it, doing what the original does, and selects it. */
+    // Adds a copy of [id] next to it, doing what the original does, and selects it.
     fun duplicate(id: String) {
         val original = (elements.firstOrNull { it.id == id } ?: shown.firstOrNull { it.id == id })?.takeIf(::canDuplicate) ?: return
         if (elements.any { it.id == id }) checkpoint() else if (!stored(id)) return
@@ -254,7 +254,7 @@ private class SurfaceDraft(val layout: SavedInputLayout, val preset: SavedInputB
         selected = copy.id
     }
 
-    /** Sets what [id] does (or, with [click], what clicking it does), keeping one undo step per control. */
+    // Sets what [id] does (or, with [click], what clicking it does), keeping one undo step per control.
     fun assign(id: String, action: InputAction, click: Boolean) {
         val e = elements.firstOrNull { it.id == id } ?: shown.firstOrNull { it.id == id } ?: return
         if (if (click) clickAction(e) == action else action(e) == action) return
@@ -511,7 +511,7 @@ private fun FloatingSurfaceTools(draft: SurfaceDraft, onSave: () -> Unit, onLeav
     }
 }
 
-/** The selected control's settings, docked on the side of the screen away from it so it never covers what is being edited. */
+// The selected control's settings, docked on the side of the screen away from it so it never covers what is being edited.
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun DockedElementPanel(draft: SurfaceDraft, element: InputSurfaceElement, onSave: () -> Unit, scope: String? = null) {
@@ -659,10 +659,8 @@ internal fun Window.prepareInputEditor() {
         View.SYSTEM_UI_FLAG_LAYOUT_STABLE or View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN or View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION
 }
 
-/**
- * Places this node over [frame], given in screen pixels. The session leaves room for system bars that the editor's
- * full-screen window hides, so its controls are laid out in a smaller frame than the editor's own.
- */
+// Places this node over [frame], given in screen pixels. The session leaves room for system bars that the editor's
+// full-screen window hides, so its controls are laid out in a smaller frame than the editor's own.
 private fun Modifier.onScreenFrame(frame: android.graphics.Rect): Modifier = composed {
     val view = LocalView.current
     var origin by remember { mutableStateOf<IntOffset?>(null) }
