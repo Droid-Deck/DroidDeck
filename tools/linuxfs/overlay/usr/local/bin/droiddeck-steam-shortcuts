@@ -290,8 +290,10 @@ def reconcile(existing, wanted, seen, record):
             continue
         tags = value.get("tags")
         if not isinstance(tags, dict) or TAG not in tags.values():
+            original = (unquoted(value.get(_vdf_key(value, "Exe"))), value.get(_vdf_key(value, "AppName")))
             entry = rewrite_appimage_shortcut(value)
-            if (unquoted(entry.get(_vdf_key(entry, "Exe"))), entry.get(_vdf_key(entry, "AppName"))) not in claimed:
+            rewritten = (unquoted(entry.get(_vdf_key(entry, "Exe"))), entry.get(_vdf_key(entry, "AppName")))
+            if original not in claimed and rewritten not in claimed:
                 kept.append(entry)
             continue
         appid = value.get("appid")

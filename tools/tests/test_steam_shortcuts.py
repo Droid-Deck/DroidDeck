@@ -445,6 +445,35 @@ class ShortcutsTest(unittest.TestCase):
         }
         self.assertEqual(outside, shortcuts.rewrite_appimage_shortcut(outside))
 
+    def test_untagged_appimage_shortcut_claimed_by_wanted_is_not_duplicated(self):
+        entry_dir = self.make_appimage_entry()
+        binary = entry_dir / 'app/usr/bin/Obsidian'
+        existing = {
+            '0': {
+                'appid': 12345,
+                'AppName': 'Obsidian',
+                'Exe': f'"{binary}"',
+                'StartDir': f'"{binary.parent}"',
+                'icon': '',
+                'LaunchOptions': '',
+                'tags': {},
+            },
+        }
+        wanted = {
+            99999: {
+                'appid': 99999,
+                'AppName': 'Obsidian',
+                'Exe': f'"{binary}"',
+                'StartDir': f'"{binary.parent}"',
+                'icon': '',
+                'LaunchOptions': '',
+                'tags': {'0': shortcuts.TAG},
+            },
+        }
+        kept, ours, _ = shortcuts.reconcile(existing, wanted, {}, {'games': {}, 'away': {}})
+        self.assertEqual([], kept)
+        self.assertEqual(1, len(ours))
+
 
 if __name__ == '__main__':
     unittest.main()
