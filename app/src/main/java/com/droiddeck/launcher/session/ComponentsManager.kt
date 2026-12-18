@@ -1723,16 +1723,15 @@ object ComponentsManager {
         val bridgeRule = if (chooseDxvk) bridgeDxvk(vulkan) else null
         val catalogItems = if (gpu.family == GpuInfo.Family.A6XX) runCatching { catalog(context, false).items }.getOrDefault(emptyList()) else emptyList()
         val (plainNightly, arm64ecNightly) = adreno6xxNightlies(catalogItems, rejectedDxvkNightlies)
-        val family = FORCED_PACKAGES.filter { it.matches(gpu) }
-        val pinned = if (dxvkAuto && gpu.family == GpuInfo.Family.A6XX) family.flatMap { base ->
-            val plainRule = plainNightly?.let {
-                base.copy(autoFile = it.file, autoRelease = it.release).autoRule()
-            } ?: base
-            val arm64ecRule = arm64ecNightly?.let {
-                base.copy(autoFile = it.file, autoRelease = it.release).autoRule()
-            } ?: base.autoRule()
-            listOfNotNull(plainRule?.let { base to it }, arm64ecRule?.let { base to it })
-        } else if (dxvkAuto) family.mapNotNull { base -> base.autoRule()?.let { base to it } } else emptyList()
+        val family = FORCED_PACKAGES.filter { it.matches(gpu) }.map { base ->
+            if (gpu.family == GpuInfo.Family.A6XX) base.copy(
+                file = plainNightly?.file ?: base.file,
+                release = plainNightly?.release ?: base.release,
+                autoFile = arm64ecNightly?.file ?: base.autoFile,
+                autoRelease = arm64ecNightly?.release ?: base.autoRelease,
+            ) else base
+        }
+        val pinned = if (dxvkAuto) family.mapNotNull { base -> base.autoRule()?.let { base to it } } else emptyList()
         val priorNightlies = (catalogItems.map { it.file } + storedFiles(context)).filter {
             ComponentUpdates.belongs(it, ComponentUpdates.line("dxvk", false)) ||
                 ComponentUpdates.belongs(it, ComponentUpdates.line("dxvk", true))
@@ -1744,16 +1743,10 @@ object ComponentsManager {
             ForcedRule(base, false, if (pinned.any { it.first == base }) { p -> !follows(p) } else { _ -> true },
                 replaces = (priorNightlies - base.file))
         } +
-            pinned.map { (base, rule) ->
-                ForcedRule(rule, true, { p ->
-                    follows(p) && (ComponentUpdates.needsArm64x(
-                        ComponentUpdates.line("dxvk", true), listOf(arm64x(context, p, "dxvk")),
-                    ) == rule.file.contains("arm64ec"))
-                }, replaces = priorNightlies + setOf(
-                    "dxvk-2.7.1-linux.wcp", base.file, "dxvk-gplasync-3.2.1-a6xx-1-linux.wcp",
-                    "dxvk-gplasync-arm64ec-3.2.1-a6xx-1-linux.wcp",
-                ))
-            } +
+            pinned.map { (base, rule) -> ForcedRule(rule, true, follows, replaces = priorNightlies + setOf(
+                "dxvk-2.7.1-linux.wcp", base.file, "dxvk-gplasync-3.2.1-a6xx-1-linux.wcp",
+                "dxvk-gplasync-arm64ec-3.2.1-a6xx-1-linux.wcp",
+            )) } +
             listOfNotNull(bridgeRule?.let { ForcedRule(it, true, { true }, label = "${vulkan?.label}: DXVK ${it.file}", bridgeOwned = true) })
         if (rules.isEmpty() && !autoPossible) return null
         val installed = protons(context)
