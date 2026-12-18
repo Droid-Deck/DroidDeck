@@ -813,22 +813,12 @@ STEAM_EMULATOR_SUFFIXES = ("exe", "dll")
 STEAM_BUNDLED_CLIENTS = ("steamclient", "steamclient64")
 
 
-def settings_folder(folder, path, install, start):
-    """Whether a settings folder found in `folder` belongs to this game: it must resolve inside the exe's
-    folder, while one at the top of the start folder, the shelf a shortcut shares with the games on it, may
-    sit anywhere on that shelf. A link from the exe's folder into a sibling is that sibling's settings."""
-    root = start if start and folder == start else (install or start)
-    return bool(root) and game_folder(root, path) is not None
-
-
 def steam_emulator(target, folders=None, budget=None):
     """Whether a shortcut ships its own Steam emulator, by the settings file, loader or client library beside
-    it. A settings folder counts only while it stays with this game or with the shelf it is started from;
+    it. A settings folder counts only while it stays with the boundary the entry check selected;
     settings files, loaders and client libraries count only as regular files: a settings link into another
     game, a directory named like a settings file, a dangling link named like a loader, and a log beside this
     one name no emulator."""
-    install = os.path.realpath(target.install) if target.install else None
-    start = os.path.realpath(target.start) if target.start else None
     for folder in steam_folders(target, budget) if folders is None else folders:
         for entry in scan_entries(folder, budget):
             boundary = game_entry_boundary(target, folder, entry.path)
@@ -837,7 +827,7 @@ def steam_emulator(target, folders=None, budget=None):
             name = entry.name.lower()
             try:
                 if entry.is_dir():
-                    if name in STEAM_EMULATOR_DIRS and settings_folder(folder, entry.path, install, start):
+                    if name in STEAM_EMULATOR_DIRS:
                         return True
                     continue
                 if not entry.is_file():
@@ -876,17 +866,26 @@ def steam_family(target, folders=None, budget=None):
 
 def steam_app_id(path, root=None):
     """The app id in a game's own file, when it names a real Steam app rather than Spacewar or a placeholder."""
-    source, _ = open_game_file(path, root)
+    source, size = open_game_file(path, root)
     if source is None:
         return None
     try:
         with source:
-            text = source.read(64).decode("utf-8-sig", errors="replace").strip()
+            raw = source.read(65)
     except OSError:
         return None
-    value = text.split(maxsplit=1)[0] if text else ""
+    text = raw.decode("utf-8-sig", errors="replace")
+    lead = len(text) - len(text.lstrip())
+    rest = text[lead:]
+    value = rest.split(maxsplit=1)[0] if rest else ""
     # isdigit() also accepts digits such as '\u00b2' that int() cannot parse.
     if not value.isascii() or not value.isdigit():
+        return None
+    after = lead + len(value)
+    if after < len(text):
+        if not text[after].isspace():
+            return None
+    elif size > len(raw):
         return None
     app_id = int(value)
     return app_id if 0 < app_id < STEAM_APP_LIMIT and app_id != STEAM_SPACEWAR else None
@@ -923,14 +922,39 @@ def steam_id_folders(target):
 def own_steam_id(target):
     """A game that brings its own Steam service names the app id beside its exe or in the folder the
     shortcut starts in; a zeroed SteamAppId in the environment takes precedence over that file and
-    fails its Steam init. The file is resolved first and only counts inside the folder it was looked
-    for, the same boundary a folder entry gets: a steam_settings link into another game must not hand
-    this game that game's app id."""
+    fails its Steam init. Each app-id location follows the shared-start ownership boundary, and the
+    opened file is checked against that same boundary, so a link into a shelf neighbor does not hand
+    this game that neighbor's app id."""
+    install = os.path.realpath(target.install) if target.install else None
+    start = os.path.realpath(target.start) if target.start else None
     for folder in steam_id_folders(target):
         for name in STEAM_ID_FILES:
-            path = game_folder(folder, os.path.join(folder, name))
-            if path and steam_app_id(path, folder) is not None:
-                return True
+            candidate = os.path.join(folder, name)
+            if name.startswith("steam_settings/"):
+                settings = os.path.join(folder, "steam_settings")
+                boundary = game_entry_boundary(target, folder, settings)
+                if boundary is None:
+                    continue
+                resolved = os.path.realpath(candidate)
+                if start and folder == start and boundary == start and install and boundary != install:
+                    if resolved == install or resolved.startswith(install.rstrip(os.sep) + os.sep):
+                        allowed = install
+                    else:
+                        allowed = os.path.realpath(settings)
+                        if game_folder(allowed, resolved) is None:
+                            continue
+                else:
+                    allowed = boundary
+                    if game_folder(allowed, resolved) is None:
+                        continue
+                if steam_app_id(candidate, allowed) is not None:
+                    return True
+            else:
+                boundary = game_entry_boundary(target, folder, candidate)
+                if boundary is None or game_folder(boundary, candidate) is None:
+                    continue
+                if steam_app_id(candidate, boundary) is not None:
+                    return True
     return False
 
 
@@ -992,6 +1016,13 @@ def merge_overrides(*values):
     return ";".join(kept + [dll_name(name) + "=" + mode for name, mode in modes.items()])
 
 
+ENV_STRING_LIMIT = 131072
+
+
+def env_string_fits(name, value):
+    return len((name + "=" + value + "\0").encode("utf-8", errors="surrogateescape")) <= ENV_STRING_LIMIT
+
+
 def prefer_game_steam_client(env, state):
     """Wine answers Steam's libraries with its builtin bridges, which expect the client on the machine and
     leave a game that brings its own without a working Steam init. The game's libraries come first and the
@@ -999,7 +1030,8 @@ def prefer_game_steam_client(env, state):
     steam, _, emulator = state
     if not steam and not emulator:
         return
-    entries = merge_overrides(env.get("WINEDLLOVERRIDES", ""))
+    caller = env.get("WINEDLLOVERRIDES", "")
+    entries = merge_overrides(caller)
     # merge_overrides answers with one serialized name per entry; its canonical key names a DLL to
     # Wine exactly when it carries a mode, so a bare name keeps no load order and must not hold the
     # launcher's own entry back.
@@ -1008,8 +1040,16 @@ def prefer_game_steam_client(env, state):
              if STEAM_DLL_NAME.fullmatch(name) and name.lower() not in named]
     if "lsteamclient" not in named:
         added.append("lsteamclient=d")
-    if added:
-        env["WINEDLLOVERRIDES"] = merge_overrides(entries, ";".join(added))
+    if not added:
+        return
+    defaults = ";".join(added)
+    expanded = merge_overrides(entries, defaults)
+    if env_string_fits("WINEDLLOVERRIDES", expanded):
+        env["WINEDLLOVERRIDES"] = expanded
+        return
+    compact = (caller + ";" if caller else "") + defaults
+    if env_string_fits("WINEDLLOVERRIDES", compact):
+        env["WINEDLLOVERRIDES"] = compact
 
 
 def environment(env, target, tool_folder, root, window=False, game_id=None, state=None):

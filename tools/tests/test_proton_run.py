@@ -393,6 +393,65 @@ class OwnSteamIdTest(Temp):
         self.write("Game/steam_settings/steam_appid.txt", "123")
         self.assertTrue(RUN["own_steam_id"](self.target(folder)))
 
+    def test_a_truncated_app_id_token_does_not_count(self):
+        folder = self.game(" " * 61 + "620x")
+        self.assertIsNone(RUN["steam_app_id"](str(folder / "steam_appid.txt")))
+        self.assertFalse(RUN["own_steam_id"](self.target(folder)))
+        self.assertEqual(RUN["steam_app_id"](str(self.write("Game/steam_appid.txt", " " * 61 + "620"))), 620)
+
+    def test_a_shared_start_root_app_id_link_follows_the_game_boundary(self):
+        for reach in ("neighbor", "game", "root"):
+            with self.subTest(reach=reach):
+                start = self.tmp / ("Shelf-" + reach)
+                folder = start / "A"
+                folder.mkdir(parents=True)
+                (folder / "A.exe").write_bytes(b"MZ")
+                if reach == "neighbor":
+                    self.write("Shelf-neighbor/B/steam_appid.txt", "456")
+                    os.symlink(start / "B/steam_appid.txt", start / "steam_appid.txt")
+                    expected = False
+                elif reach == "game":
+                    self.write("Shelf-game/A/steam_appid.txt", "123")
+                    os.symlink(folder / "steam_appid.txt", start / "steam_appid.txt")
+                    expected = True
+                else:
+                    (start / "steam_appid.txt").write_text("123")
+                    expected = True
+                self.assertEqual(RUN["own_steam_id"](self.target(folder, start)), expected)
+
+    def test_a_shared_start_root_settings_link_follows_the_game_boundary(self):
+        for reach in ("neighbor", "game", "root", "inner-neighbor", "inner-game"):
+            with self.subTest(reach=reach):
+                start = self.tmp / ("Shelf-" + reach)
+                folder = start / "A"
+                folder.mkdir(parents=True)
+                (folder / "A.exe").write_bytes(b"MZ")
+                if reach.startswith("neighbor") or reach.startswith("inner"):
+                    self.write("Shelf-%s/B/steam_appid.txt" % reach, "456")
+                if reach.startswith("inner"):
+                    self.write("Shelf-%s/B/steam_settings/keep" % reach, "")
+                if reach == "neighbor":
+                    os.symlink(start / "B/steam_settings", start / "steam_settings")
+                    expected = False
+                elif reach == "game":
+                    self.write("Shelf-game/A/steam_settings/steam_appid.txt", "123")
+                    os.symlink(folder / "steam_settings", start / "steam_settings")
+                    expected = True
+                elif reach == "root":
+                    self.write("Shelf-root/steam_settings/steam_appid.txt", "123")
+                    expected = True
+                elif reach == "inner-neighbor":
+                    self.write("Shelf-inner-neighbor/steam_settings/keep", "")
+                    os.symlink(start / "B/steam_appid.txt", start / "steam_settings/steam_appid.txt")
+                    expected = False
+                else:
+                    self.write("Shelf-inner-game/A/steam_settings/keep", "")
+                    self.write("Shelf-inner-game/A/steam_settings/steam_appid.txt", "123")
+                    (start / "steam_settings").mkdir()
+                    os.symlink(folder / "steam_settings/steam_appid.txt", start / "steam_settings/steam_appid.txt")
+                    expected = True
+                self.assertEqual(RUN["own_steam_id"](self.target(folder, start)), expected)
+
     def test_an_app_id_between_the_exe_and_the_start_folder_counts(self):
         folder = self.tmp / "Game"
         (folder / "bin").mkdir(parents=True)
@@ -555,6 +614,13 @@ class SteamEmulatorTest(Temp):
                 else:
                     (start / "steam_settings").mkdir()
                 self.assertTrue(RUN["steam_emulator"](self.target(folder, start)))
+
+    def test_a_settings_folder_link_from_a_start_inside_the_game_uses_the_game_boundary(self):
+        folder = self.game()
+        (folder / "bin").mkdir()
+        (folder / "assets/settings").mkdir(parents=True)
+        os.symlink(folder / "assets/settings", folder / "bin/steam_settings")
+        self.assertTrue(RUN["steam_emulator"](self.target(folder, folder / "bin")))
 
     def test_a_settings_folder_link_out_of_the_exe_folder_names_no_emulator(self):
         for reach in ("B", "B/settings", "settings"):
@@ -770,6 +836,23 @@ class OverrideTest(Temp):
         RUN["prefer_game_steam_client"](env, self.state())
         self.assertEqual(env["WINEDLLOVERRIDES"], "lsteamclient=n,b;steam_api64=n,b")
 
+    def test_compact_overrides_stay_below_the_exec_string_limit(self):
+        names = ",".join("s%07d" % i for i in range(11000)) + "=n,b"
+        env = {"WINEDLLOVERRIDES": names}
+        RUN["prefer_game_steam_client"](env, ({"steam_api64"}, False, True))
+        value = env["WINEDLLOVERRIDES"]
+        self.assertTrue(value.startswith(names + ";"))
+        self.assertIn("steam_api64=n,b", value)
+        self.assertIn("lsteamclient=d", value)
+        self.assertLessEqual(len(("WINEDLLOVERRIDES=" + value + "\0").encode()), 131072)
+
+    def test_a_compact_override_that_cannot_take_defaults_keeps_the_caller_value(self):
+        names = ",".join("s%07d" % i for i in range(14561)) + "=n,b"
+        self.assertLessEqual(len(("WINEDLLOVERRIDES=" + names + "\0").encode()), 131072)
+        env = {"WINEDLLOVERRIDES": names}
+        RUN["prefer_game_steam_client"](env, (set(), False, True))
+        self.assertEqual(env["WINEDLLOVERRIDES"], names)
+
     def test_a_bare_name_list_still_gets_the_defaults(self):
         env = {"WINEDLLOVERRIDES": "steam_api64;lsteamclient"}
         RUN["prefer_game_steam_client"](env, self.state())
@@ -911,9 +994,12 @@ class ChainTest(Temp):
         (self.root / "config").mkdir()
         (self.root / "config/config.vdf").write_text(CONFIG_VDF)
         probe = self.tmp / "final-env.json"
+        probe_script = self.tmp / "probe.py"
+        probe_script.write_text("import json, os\njson.dump(dict(os.environ), open("
+                                + repr(str(probe)) + ', "w"))\n')
         proton = self.tmp / "fake-proton"
-        proton.write_text("#!" + sys.executable + "\nimport json, os\njson.dump(dict(os.environ), open("
-                          + repr(str(probe)) + ', "w"))\n')
+        proton.write_text("#!/bin/sh\nexec " + shlex.quote(sys.executable) + " "
+                          + shlex.quote(str(probe_script)) + "\n")
         proton.chmod(0o755)
         runner = tool / "run"
         runner.write_text("#!/bin/sh\nexec " + shlex.quote(sys.executable) + " "
@@ -935,17 +1021,34 @@ class ChainTest(Temp):
         self.assertEqual(result.returncode, 0, result.stderr)
         return json.loads(probe.read_text())
 
+    def test_the_chain_runs_with_a_python_path_that_has_a_space(self):
+        game = self.tmp / "Game"
+        game.mkdir()
+        (game / "Game.exe").write_bytes(b"MZ")
+        self.dll("Game/steam_api64.dll")
+        link = self.tmp / "py thon/python"
+        link.parent.mkdir()
+        link.symlink_to(os.path.realpath(sys.executable))
+        with mock.patch.object(sys, "executable", str(link)):
+            env = self.chain("2150000000", game / "Game.exe", game)
+        for name in ("SteamAppId", "SteamGameId", "SteamOverlayGameId"):
+            self.assertNotIn(name, env)
+
     def test_the_chain_keeps_a_bundled_library_once_and_drops_the_ids(self):
         game = self.tmp / "Game"
         (game / "bin").mkdir(parents=True)
         (game / "bin/Game.exe").write_bytes(b"MZ")
         self.dll("Game/bin/steam_api64.dll")
         env = self.chain("2150000000", game / "bin/Game.exe", game,
-                         {"version": 1, "games": {"2150000000": {"WINEDLLOVERRIDES": "lsteamclient=d"}}},
+                         {"version": 1, "games": {"2150000000": {"WINEDLLOVERRIDES": "lsteamclient=n"}}},
                          {"WINEDLLOVERRIDES": "caller=n"})
         for name in ("SteamAppId", "SteamGameId", "SteamOverlayGameId"):
             self.assertNotIn(name, env)
         self.assertEqual(env["STEAM_COMPAT_APP_ID"], "0")
+        overrides = env["WINEDLLOVERRIDES"].split(";")
+        self.assertIn("steam_api64=n,b", overrides)
+        self.assertIn("lsteamclient=n", overrides)
+        self.assertNotIn("lsteamclient=d", overrides)
         self.assertEqual((env["WINEDLLOVERRIDES"].count("steam_api64"), env["WINEDLLOVERRIDES"].count("lsteamclient")), (1, 1))
 
     def test_the_chain_keeps_a_plain_shortcuts_old_environment(self):
@@ -980,9 +1083,13 @@ class ChainTest(Temp):
         (game / "Game.exe").write_bytes(b"MZ")
         self.dll("Game/steam_api64.dll")
         env = self.chain("2150000000", game / "Game.exe", game,
-                         {"version": 1, "games": {"2150000000": {"WINEDLLOVERRIDES": "lsteamclient=d"}}},
+                         {"version": 1, "games": {"2150000000": {"WINEDLLOVERRIDES": "lsteamclient=n"}}},
                          {"WINEDLLOVERRIDES": "caller=n"}, verb="run")
         overrides = env["WINEDLLOVERRIDES"]
+        parts = overrides.split(";")
+        self.assertIn("steam_api64=n,b", parts)
+        self.assertIn("lsteamclient=n", parts)
+        self.assertNotIn("lsteamclient=d", parts)
         self.assertEqual((overrides.count("steam_api64"), overrides.count("lsteamclient")), (1, 1))
         self.assertIn("caller=n", overrides)
 
