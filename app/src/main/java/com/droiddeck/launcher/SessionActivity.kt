@@ -3837,7 +3837,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
     private val panelHeld get() = panelHold.isHeld
     private val panelHeldCheck = Runnable {
         if (panelHeld || !hasWindowFocus()) return@Runnable
-        val held = PerfMode.panelHeldRate(this)
+        val held = PerfMode.panelHeldRate(this) ?: return@Runnable
         if (held > 1f) {
             uiHandler.removeCallbacks(panelHeldRetry)
             val available = PerfMode.panelRates(this, mirrorRefreshLimit())

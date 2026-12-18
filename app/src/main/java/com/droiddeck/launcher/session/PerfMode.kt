@@ -72,13 +72,13 @@ object PerfMode {
         if (heldHz > 1f) intArrayOf(Math.round(heldHz))
         else allowedModes(modes, current, cap).map { Math.round(it.refreshRate) }.distinct().sorted().toIntArray()
 
-    fun panelHeldRate(a: Activity): Float = try {
-        val display = display(a)
+    fun panelHeldRate(a: Activity): Float? = try {
+        val display = display(a) ?: return null
         val wanted = a.window.attributes.preferredDisplayModeId
-        val requested = display?.supportedModes?.firstOrNull { wanted != 0 && it.modeId == wanted }
-        if (display != null && requested != null && panelHeld(requested.refreshRate, display.mode.refreshRate)) display.mode.refreshRate
+        val requested = display.supportedModes.firstOrNull { wanted != 0 && it.modeId == wanted }
+        if (requested != null && panelHeld(requested.refreshRate, display.mode.refreshRate)) display.mode.refreshRate
         else 0f
-    } catch (t: Throwable) { Log.w(TAG, "panel held", t); 0f }
+    } catch (t: Throwable) { Log.w(TAG, "panel held", t); null }
 
     internal fun panelHeld(requestedHz: Float, activeHz: Float): Boolean =
         requestedHz > 1f && activeHz > 1f && Math.abs(requestedHz - activeHz) > 0.5f
@@ -104,7 +104,7 @@ object PerfMode {
             if (activeHz <= 1f) return null
             heldHz = activeHz
             consecutiveHolds++
-            heldAvailableRates = availableRates.copyOf()
+            if (availableRates.isNotEmpty()) heldAvailableRates = availableRates.copyOf()
             return if (consecutiveHolds <= maxRetries) retryDelayMs else null
         }
 

@@ -214,4 +214,19 @@ class PerfModeTest {
         assertFalse(hold.isHeld)
         assertEquals(60_000L, hold.noteHeld(60f, intArrayOf(60, 90, 120)))
     }
+
+    @Test
+    fun emptySnapshotOnSecondRefusalPreservesPriorBaseline() {
+        val hold = PerfMode.PanelHold(retryDelayMs = 60_000L, maxRetries = 1)
+        assertEquals(60_000L, hold.noteHeld(60f, intArrayOf(60, 120)))
+        assertTrue(hold.beginRetry())
+        assertEquals(null, hold.noteHeld(60f, IntArray(0)))
+        assertTrue(hold.isHeld)
+
+        // Prior [60, 120] baseline was kept, so unchanged [60, 120] does not reset while a real change does.
+        assertFalse(hold.onAvailableRatesChanged(intArrayOf(60, 120)))
+        assertTrue(hold.isHeld)
+        assertTrue(hold.onAvailableRatesChanged(intArrayOf(60, 90, 120)))
+        assertFalse(hold.isHeld)
+    }
 }
