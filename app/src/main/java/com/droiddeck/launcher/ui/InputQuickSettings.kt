@@ -10,7 +10,7 @@ import androidx.compose.ui.res.stringResource
 import com.droiddeck.launcher.R
 import com.droiddeck.launcher.input.*
 
-/** The mode sheet's controls: which profile this mode uses, and the way into every controller setting. */
+//  The mode sheet's controls: which profile this mode uses, and the way into every controller setting.
 @Composable
 internal fun InputQuickSettings(host: MenuHost, desktop: Boolean, onChanged: (InputRole?) -> Unit = {}, onEdit: () -> Unit = {}, track: (String) -> Modifier = { Modifier }) {
     val context = LocalContext.current
@@ -55,7 +55,7 @@ internal fun quickRoleChoices(library: InputLibrary, role: InputRole): List<Pair
     }.map { it.id to it.name }
 }
 
-/** Mode-local combinations belong to shared defaults, not to a game's pinned profile. */
+//  Mode-local combinations belong to shared defaults, not to a game's pinned profile.
 @Composable
 internal fun SharedInputRoleMix(
     host: MenuHost,
