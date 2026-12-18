@@ -13,6 +13,7 @@ object GuestKeys {
     fun send(event: KeyEvent, sendKey: (code: Int, down: Boolean) -> Unit): Boolean {
         val down = event.action == KeyEvent.ACTION_DOWN
         if (!down && event.action != KeyEvent.ACTION_UP) return false
+        GuestLayout.active?.let { if (GuestLayout.sendTyped(it, event, sendKey)) return true }
         var evdev = if (isKeyboardEscape(event.keyCode, event.scanCode)) KEY_ESC else EvdevKeys.fromKeyCode(event.keyCode)
         val ch = event.unicodeChar
         val plain = if (ch > 0) EvdevKeys.unshiftedChar(ch) else 0

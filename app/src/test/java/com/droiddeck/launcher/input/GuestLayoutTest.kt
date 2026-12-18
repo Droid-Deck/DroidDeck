@@ -1,0 +1,137 @@
+package com.droiddeck.launcher.input
+
+import android.view.InputDevice
+import android.view.KeyCharacterMap
+import android.view.KeyEvent
+import org.junit.After
+import org.junit.Assert.*
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [34], manifest = Config.NONE)
+class GuestLayoutTest {
+    @After fun reset() {
+        GuestLayout.active = null
+    }
+
+    private class Layout(val remap: Map<Int, Int>, val chars: Map<Int, IntArray>) {
+        fun keyCodeAt(location: Int) = remap[location] ?: location
+        fun charOf(keyCode: Int, meta: Int): Int {
+            val levels = chars[keyCode] ?: return 0
+            val shift = meta and KeyEvent.META_SHIFT_ON != 0
+            val ralt = meta and KeyEvent.META_ALT_RIGHT_ON != 0
+            return levels[(if (shift) 1 else 0) + (if (ralt) 2 else 0)]
+        }
+        fun build(deviceId: Int = 7) = GuestLayout.build(deviceId, null, ::keyCodeAt, ::charOf)
+    }
+
+    private fun us(): MutableMap<Int, IntArray> {
+        val chars = HashMap<Int, IntArray>()
+        for (c in 'a'..'z') chars[EvdevKeys.keycodeForChar(c.code)] = intArrayOf(c.code, c.uppercaseChar().code, 0, 0)
+        val plain = "1234567890-=[]\\;',./`"
+        val shifted = "!@#$%^&*()_+{}|:\"<>?~"
+        plain.forEachIndexed { i, c -> chars[EvdevKeys.keycodeForChar(c.code)] = intArrayOf(c.code, shifted[i].code, 0, 0) }
+        chars[KeyEvent.KEYCODE_PLUS] = intArrayOf('+'.code, 0, 0, 0)
+        return chars
+    }
+
+    private fun german(): Layout {
+        val chars = us()
+        chars[KeyEvent.KEYCODE_Q] = intArrayOf('q'.code, 'Q'.code, '@'.code, 0)
+        chars[KeyEvent.KEYCODE_LEFT_BRACKET] = intArrayOf(0xfc, 0xdc, 0, 0)
+        chars[KeyEvent.KEYCODE_EQUALS] = intArrayOf(0xb4 or KeyCharacterMap.COMBINING_ACCENT, 0x2cb or KeyCharacterMap.COMBINING_ACCENT, 0, 0)
+        chars[KeyEvent.KEYCODE_8] = intArrayOf('8'.code, '('.code, '['.code, 0)
+        chars[KeyEvent.KEYCODE_PLUS] = intArrayOf('<'.code, '>'.code, '|'.code, 0)
+        chars[KeyEvent.KEYCODE_GRAVE] = intArrayOf(0x2c6 or KeyCharacterMap.COMBINING_ACCENT, 0xb0, 0, 0)
+        val remap = mapOf(KeyEvent.KEYCODE_Y to KeyEvent.KEYCODE_Z, KeyEvent.KEYCODE_Z to KeyEvent.KEYCODE_Y)
+        return Layout(remap, chars)
+    }
+
+    private fun event(action: Int, keyCode: Int, deviceId: Int, meta: Int = 0) =
+        KeyEvent(10, 20, action, keyCode, 0, meta, deviceId, 0, 0, InputDevice.SOURCE_KEYBOARD)
+
+    @Test fun usKeyboardsKeepTheSessionKeymap() {
+        assertNull(Layout(emptyMap(), us()).build())
+    }
+
+    @Test fun layoutCharactersLandOnTheirPhysicalKeys() {
+        val layout = german().build()!!
+        val symbols = layout.symbols
+        assertTrue(symbols, symbols.contains("key <AD06> { [ 0x7a, 0x5a ] };"))
+        assertTrue(symbols, symbols.contains("key <AB01> { [ 0x79, 0x59 ] };"))
+        assertTrue(symbols, symbols.contains("key <AD11> { [ 0xfc, 0xdc ] };"))
+        assertTrue(symbols, symbols.contains("key <AD01> { [ 0x71, 0x51, 0x40 ] };"))
+        assertTrue(symbols, symbols.contains("key <AE12> { [ dead_acute, dead_grave ] };"))
+        assertTrue(symbols, symbols.contains("key <TLDE> { [ dead_circumflex, 0xb0 ] };"))
+        assertFalse(symbols, symbols.contains("[  ]"))
+        assertTrue(symbols, symbols.contains("key <LSGT> { [ 0x3c, 0x3e, 0x7c ] };"))
+        assertTrue(symbols, symbols.contains("include \"level3(ralt_switch)\""))
+        assertFalse(symbols, symbols.contains(":2\""))
+        assertEquals(21, layout.position(KeyEvent.KEYCODE_Z))
+        assertEquals(44, layout.position(KeyEvent.KEYCODE_Y))
+        assertEquals(86, layout.position(KeyEvent.KEYCODE_PLUS))
+    }
+
+    @Test fun aKeyMovedOffItsUsSpotTakesTheExtraKey() {
+        val chars = us()
+        chars[KeyEvent.KEYCODE_POUND] = intArrayOf('#'.code, '~'.code, 0, 0)
+        val layout = Layout(mapOf(KeyEvent.KEYCODE_BACKSLASH to KeyEvent.KEYCODE_POUND), chars).build()!!
+        assertEquals(43, layout.position(KeyEvent.KEYCODE_POUND))
+        assertEquals(86, layout.position(KeyEvent.KEYCODE_BACKSLASH))
+        assertTrue(layout.symbols, layout.symbols.contains("key <LSGT> { [ 0x5c, 0x7c ] };"))
+    }
+
+    @Test fun nonLatinLayoutsKeepLatinShortcutsInASecondGroup() {
+        val chars = us()
+        chars[KeyEvent.KEYCODE_Q] = intArrayOf(0x439, 0x419, 0, 0)
+        chars[KeyEvent.KEYCODE_A] = intArrayOf(0x444, 0x424, 0, 0)
+        for (c in "WERTYUIOPSDFGHJKLZXCVBNM") chars[KeyEvent.KEYCODE_A + (c - 'A')] = intArrayOf(0x430 + (c - 'A'), 0x410 + (c - 'A'), 0, 0)
+        val symbols = Layout(emptyMap(), chars).build()!!.symbols
+        assertTrue(symbols, symbols.contains("key <AD01> { [ 0x1000439, 0x1000419 ] };"))
+        assertTrue(symbols, symbols.contains("include \"us(basic):2\""))
+        assertFalse(symbols, symbols.contains("level3"))
+    }
+
+    @Test fun theLayoutKeyboardSendsPhysicalPositions() {
+        val layout = german().build(deviceId = 7)!!
+        GuestLayout.active = layout
+        val sent = mutableListOf<Pair<Int, Boolean>>()
+        assertTrue(GuestKeys.send(event(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_Z, 7)) { c, d -> sent += c to d })
+        assertTrue(GuestKeys.send(event(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_Z, 7)) { c, d -> sent += c to d })
+        assertEquals(listOf(21 to true, 21 to false), sent)
+    }
+
+    @Test fun otherKeyboardsTypeTheirCharacterOnTheLayout() {
+        GuestLayout.active = german().build(deviceId = 7)!!
+        val sent = mutableListOf<Pair<Int, Boolean>>()
+        val virtual = KeyCharacterMap.VIRTUAL_KEYBOARD
+        assertTrue(GuestKeys.send(event(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_Y, virtual)) { c, d -> sent += c to d })
+        assertTrue(GuestKeys.send(event(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_Y, virtual)) { c, d -> sent += c to d })
+        assertEquals(listOf(44 to true, 44 to false), sent)
+        sent.clear()
+        assertTrue(GuestKeys.send(event(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_LEFT_BRACKET, virtual)) { c, d -> sent += c to d })
+        assertTrue(GuestKeys.send(event(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_LEFT_BRACKET, virtual)) { c, d -> sent += c to d })
+        assertEquals(listOf(100 to true, 9 to true, 9 to false, 100 to false), sent)
+    }
+
+    @Test fun aReleaseUndoesWhatItsPressSentEvenAfterShiftLifts() {
+        GuestLayout.active = german().build(deviceId = 7)!!
+        val sent = mutableListOf<Pair<Int, Boolean>>()
+        val virtual = KeyCharacterMap.VIRTUAL_KEYBOARD
+        val shift = KeyEvent.META_SHIFT_ON or KeyEvent.META_SHIFT_LEFT_ON
+        assertTrue(GuestKeys.send(event(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_9, virtual, shift)) { c, d -> sent += c to d })
+        assertTrue(GuestKeys.send(event(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_9, virtual)) { c, d -> sent += c to d })
+        assertEquals(listOf(42 to true, 9 to true, 9 to false, 42 to false), sent)
+    }
+
+    @Test fun keysWithoutLayoutCharactersKeepTheirUsualCodes() {
+        GuestLayout.active = german().build(deviceId = 7)!!
+        val sent = mutableListOf<Pair<Int, Boolean>>()
+        assertTrue(GuestKeys.send(event(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_ENTER, 7)) { c, d -> sent += c to d })
+        assertTrue(GuestKeys.send(event(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_SHIFT_LEFT, KeyCharacterMap.VIRTUAL_KEYBOARD)) { c, d -> sent += c to d })
+        assertEquals(listOf(28 to true, 42 to true), sent)
+    }
+}

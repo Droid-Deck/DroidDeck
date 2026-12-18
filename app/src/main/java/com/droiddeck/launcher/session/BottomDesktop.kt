@@ -321,6 +321,7 @@ object BottomDesktop {
             }
             val dir = File(current.sessionDir, "bottom-desktop").apply { mkdirs() }
             val runtime = runtimeDir(context).apply { mkdirs() }
+            com.droiddeck.launcher.input.GuestLayout.active?.writeTo(runtime)
             val imeDir = File(current.sessionRoot, "bottom-desktop-ime")
             main.post { if (generation == guestGeneration) watchIme(imeDir) }
             val binds = LinuxRuntime.binds(context, current.sessionRoot, runtime, current.sharedStorage, current.binds)
