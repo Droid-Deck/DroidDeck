@@ -254,11 +254,34 @@ static int parse_hosts_nss_actions(const char *start, const char *end, unsigned 
     return any;
 }
 
+static int ddnatv_nss_flush_pending(ddnatv_hosts_nss_t *out, int *pending_src,
+                                    const unsigned char pending_actions[4]) {
+    if (*pending_src == DDNATV_HOSTS_SRC_NONE) return 1;
+    if (out->count > 0 && out->order[out->count - 1] == (unsigned char)*pending_src) {
+        unsigned char *prev = out->action[out->count - 1];
+        for (int i = 0; i < 4; i++) {
+            if (pending_actions[i] == DDNATV_NSS_ACT_RETURN) {
+                prev[i] = DDNATV_NSS_ACT_RETURN;
+            }
+        }
+        *pending_src = DDNATV_HOSTS_SRC_NONE;
+        return 1;
+    }
+    if (out->count >= DDNATV_HOSTS_NSS_MAX) return 0;
+    int idx = out->count++;
+    out->order[idx] = (unsigned char)*pending_src;
+    memcpy(out->action[idx], pending_actions, 4);
+    *pending_src = DDNATV_HOSTS_SRC_NONE;
+    return 1;
+}
+
 static int parse_hosts_nss_spec(const char *spec, ddnatv_hosts_nss_t *out) {
     if (!spec || !out) return 0;
     ddnatv_hosts_nss_t tmp;
     memset(&tmp, 0, sizeof(tmp));
-    int last_idx = -1;
+    int pending_src = DDNATV_HOSTS_SRC_NONE;
+    unsigned char pending_actions[4];
+    ddnatv_nss_init_actions(pending_actions);
     int seen_service = 0;
     const char *p = spec;
     while (*p && *p != '\r' && *p != '\n' && *p != '#') {
@@ -272,7 +295,7 @@ static int parse_hosts_nss_spec(const char *spec, ddnatv_hosts_nss_t *out) {
             if (*p != ']') return 0;
             const char *act_end = p;
             p++;
-            unsigned char *target = last_idx >= 0 ? tmp.action[last_idx] : NULL;
+            unsigned char *target = pending_src != DDNATV_HOSTS_SRC_NONE ? pending_actions : NULL;
             if (!parse_hosts_nss_actions(act_start, act_end, target)) return 0;
             continue;
         }
@@ -280,6 +303,7 @@ static int parse_hosts_nss_spec(const char *spec, ddnatv_hosts_nss_t *out) {
         const char *start = p;
         while (*p && *p != ' ' && *p != '\t' && *p != '[' && *p != ']' && *p != '\r' && *p != '\n' && *p != '#') p++;
         size_t len = (size_t)(p - start);
+        if (!ddnatv_nss_flush_pending(&tmp, &pending_src, pending_actions)) return 0;
         seen_service = 1;
         int src = DDNATV_HOSTS_SRC_NONE;
         if (ddnatv_ascii_ieq_n(start, len, "files", 5)) {
@@ -289,14 +313,12 @@ static int parse_hosts_nss_spec(const char *spec, ddnatv_hosts_nss_t *out) {
                    ddnatv_ascii_ieq_n(start, len, "droiddeck_proot", 15)) {
             src = DDNATV_HOSTS_SRC_DNS;
         }
-        last_idx = -1;
         if (src != DDNATV_HOSTS_SRC_NONE) {
-            if (tmp.count >= DDNATV_HOSTS_NSS_MAX) return 0;
-            last_idx = tmp.count++;
-            tmp.order[last_idx] = (unsigned char)src;
-            ddnatv_nss_init_actions(tmp.action[last_idx]);
+            pending_src = src;
+            ddnatv_nss_init_actions(pending_actions);
         }
     }
+    if (!ddnatv_nss_flush_pending(&tmp, &pending_src, pending_actions)) return 0;
     *out = tmp;
     return 1;
 }
@@ -559,15 +581,18 @@ static ddnatv_hosts_nss_t g_hosts_nss_override;
 int __nss_configure_lookup(const char *dbname, const char *service_line) {
     static int (*orig)(const char *, const char *) = NULL;
     if (!orig) orig = (int (*)(const char *, const char *))dlsym(RTLD_NEXT, "__nss_configure_lookup");
+    ddnatv_hosts_nss_t parsed;
+    int is_hosts = dbname && strcmp(dbname, "hosts") == 0 && service_line;
+    if (is_hosts && !parse_hosts_nss_spec(service_line, &parsed)) {
+        errno = EINVAL;
+        return -1;
+    }
     int ret = orig ? orig(dbname, service_line) : -1;
-    if (ret == 0 && dbname && strcmp(dbname, "hosts") == 0 && service_line) {
-        ddnatv_hosts_nss_t parsed;
-        if (parse_hosts_nss_spec(service_line, &parsed)) {
-            pthread_mutex_lock(&g_hosts_nss_mutex);
-            g_hosts_nss_override = parsed;
-            g_hosts_nss_overridden = 1;
-            pthread_mutex_unlock(&g_hosts_nss_mutex);
-        }
+    if (ret == 0 && is_hosts) {
+        pthread_mutex_lock(&g_hosts_nss_mutex);
+        g_hosts_nss_override = parsed;
+        g_hosts_nss_overridden = 1;
+        pthread_mutex_unlock(&g_hosts_nss_mutex);
     }
     return ret;
 }
@@ -667,9 +692,10 @@ static int resolve_guest_host_pass(const ddnatv_hosts_nss_t *nss, const char *no
                                    char *canon, size_t canon_cap) {
     if (canon && canon_cap > 0) canon[0] = '\0';
     *count = 0;
-    int have_hit = 0;
     int last_st = DDNATV_NSS_ST_NOTFOUND;
     for (int step = 0; step < nss->count; step++) {
+        *count = 0;
+        if (canon && canon_cap > 0) canon[0] = '\0';
         int nss_st = DDNATV_NSS_ST_NOTFOUND;
         if (nss->order[step] == DDNATV_HOSTS_SRC_FILES) {
             struct guest_dns_address tmp[GUEST_DNS_MAX_ADDRS];
@@ -679,7 +705,6 @@ static int resolve_guest_host_pass(const ddnatv_hosts_nss_t *nss, const char *no
                 memcpy(addresses, tmp, (size_t)n * sizeof(*addresses));
                 *count = n;
                 ddnatv_copy_str(canon, canon_cap, tmp_canon);
-                have_hit = 1;
                 nss_st = DDNATV_NSS_ST_SUCCESS;
             } else if (n < 0) {
                 nss_st = DDNATV_NSS_ST_UNAVAIL;
@@ -701,8 +726,6 @@ static int resolve_guest_host_pass(const ddnatv_hosts_nss_t *nss, const char *no
                 if (matched > 0) {
                     memcpy(addresses, tmp, (size_t)matched * sizeof(*addresses));
                     *count = matched;
-                    if (canon && canon_cap > 0) canon[0] = '\0';
-                    have_hit = 1;
                     nss_st = DDNATV_NSS_ST_SUCCESS;
                 }
             } else if (dns_cache->status == DNS_RETRY) {
@@ -712,7 +735,6 @@ static int resolve_guest_host_pass(const ddnatv_hosts_nss_t *nss, const char *no
         last_st = nss_st;
         if (nss->action[step][nss_st] == DDNATV_NSS_ACT_RETURN) break;
     }
-    if (have_hit) return DDNATV_NSS_ST_SUCCESS;
     return last_st;
 }
 

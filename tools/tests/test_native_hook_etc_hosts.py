@@ -139,10 +139,19 @@ static void test_nsswitch_parsing(void) {
     assert(nss.action[0][DDNATV_NSS_ST_UNAVAIL] == DDNATV_NSS_ACT_RETURN);
 
     assert(parse_hosts_nss_spec("files [NOTFOUND=continue] files [NOTFOUND=return] dns", &nss) == 1);
-    assert(nss.count == 3);
-    assert(nss.order[0] == DDNATV_HOSTS_SRC_FILES && nss.action[0][DDNATV_NSS_ST_NOTFOUND] == DDNATV_NSS_ACT_CONTINUE);
-    assert(nss.order[1] == DDNATV_HOSTS_SRC_FILES && nss.action[1][DDNATV_NSS_ST_NOTFOUND] == DDNATV_NSS_ACT_RETURN);
-    assert(nss.order[2] == DDNATV_HOSTS_SRC_DNS);
+    assert(nss.count == 2);
+    assert(nss.order[0] == DDNATV_HOSTS_SRC_FILES && nss.action[0][DDNATV_NSS_ST_NOTFOUND] == DDNATV_NSS_ACT_RETURN);
+    assert(nss.order[1] == DDNATV_HOSTS_SRC_DNS);
+
+    assert(parse_hosts_nss_spec("files [SUCCESS=continue] files [SUCCESS=continue] dns", &nss) == 1);
+    assert(nss.count == 2);
+    assert(nss.order[0] == DDNATV_HOSTS_SRC_FILES && nss.action[0][DDNATV_NSS_ST_SUCCESS] == DDNATV_NSS_ACT_CONTINUE);
+    assert(nss.order[1] == DDNATV_HOSTS_SRC_DNS);
+
+    assert(parse_hosts_nss_spec(
+        "files files files files files files files files files files "
+        "files files files files files files files", &nss) == 1);
+    assert(nss.count == 1 && nss.order[0] == DDNATV_HOSTS_SRC_FILES);
 
     // Malformed rules are rejected without modifying the caller's configuration.
     assert(parse_hosts_nss_spec("files dns", &nss) == 1);
@@ -763,6 +772,28 @@ class NativeHookEtcHostsTest(unittest.TestCase):
         )
         res = self.run_hooked(root_fd_retry, [str(self.probe_bin), "v4", "absent.test.invalid"])
         self.assertEqual(["again"], res.stdout.splitlines())
+
+        # SUCCESS=continue discards the earlier files hit when advancing to unavailable DNS.
+        root_succ_cont = self.make_root(
+            hosts_text="127.0.0.10 present.test.invalid\n",
+            nsswitch_text="hosts: files [SUCCESS=continue] dns\n",
+        )
+        res = self.run_hooked(root_succ_cont, [str(self.probe_bin), "v4", "present.test.invalid"])
+        self.assertEqual(["again"], res.stdout.splitlines())
+        res_legacy = self.run_hooked(root_succ_cont, [str(self.probe_bin), "legacy4", "present.test.invalid"])
+        self.assertEqual(["miss 2"], res_legacy.stdout.splitlines())
+
+        # Long repeated __nss_configure_lookup("hosts", "files " * 17) stays files-only without touching DNS.
+        root_long_override = self.make_root(
+            hosts_text="127.0.0.10 present.test.invalid\n",
+            nsswitch_text="hosts: files dns\n",
+        )
+        many_files = " ".join(["files"] * 17)
+        with MockDnsServer(root_long_override / "run/nscd/socket", {"dns-only.test.invalid": ("192.0.2.55",)}) as dns:
+            res = self.run_hooked(root_long_override, [str(self.probe_bin), "v4", "dns-only.test.invalid", many_files])
+            self.assertEqual(["noname"], res.stdout.splitlines())
+            self.assertEqual([], dns.requests)
+            self.assertEqual([], dns.errors)
 
 
 if __name__ == "__main__":
