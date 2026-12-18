@@ -1934,6 +1934,44 @@ static void backlog_crop(int cancel) {
     drain();
 }
 
+static void backlog_submission(int failure) {
+    struct surface s = {0};
+    generations = 0;
+    for (int i = 0; i < 8; i++) {
+        tracked_frame(&s, 0);
+        finish(1);
+        sc_layer_queue_pump(0);
+    }
+    draw.sx = 2;
+    draw.sw = 62;
+    tracked_frame(&s, 1);
+    finish(1);
+    sc_layer_queue_pump(0);
+    watch_queued_frames();
+    assert(nshown == 8 && sc_layer_queue_needs_retry());
+    generations = 2;    /* backpressure leaves one intermediate before the original */
+    draw.sx = 8;
+    draw.sw = 56;
+    tracked_frame(&s, 2);
+    fail_transaction = failure;
+    finish(1);
+    sc_layer_queue_pump(0);
+    watch_queued_frames();
+    assert(!presented);
+    if (failure == 1) {
+        assert(nshown == 8 && discarded == 2 && sc_layer_queue_needs_retry());
+        refresh();
+        retry_tick();
+        assert(nshown == 9 && shown[8] == 99 && shown_view.srcOffsets[0].x == 2);
+    } else {
+        assert(!sc_layer_queue_needs_retry() && shown[8] == 101);
+        assert(nshown == (failure ? 9 : 10) && discarded == (failure ? 3 : 1));
+    }
+    drain();
+    assert(nshown == (failure ? 9 : 10) && !g_feedback_pending && !retry_scheduled());
+    assert(presented == (failure == 1 ? 1 : failure == 2 ? 0 : 2));
+}
+
 static void backlog_replacement(int cancel) {
     struct surface s = {0};
     generations = 0;
@@ -2068,6 +2106,9 @@ int main(int argc, char **argv) {
     else if (!strcmp(name, "redraw-no-request")) redraw_geometry(2);
     else if (!strcmp(name, "backlog-crop")) backlog_crop(0);
     else if (!strcmp(name, "backlog-replacement")) backlog_replacement(0);
+    else if (!strcmp(name, "backlog-none")) backlog_submission(1);
+    else if (!strcmp(name, "backlog-partial")) backlog_submission(2);
+    else if (!strcmp(name, "backlog-all")) backlog_submission(0);
     else if (!strcmp(name, "backlog-cancel-both")) backlog_replacement(1);
     else if (!strcmp(name, "display-mode-switch")) display_mode_switch();
     else if (!strcmp(name, "backlog-cancel")) backlog_crop(1);

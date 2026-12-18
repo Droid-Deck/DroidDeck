@@ -1474,13 +1474,19 @@ static void plan_output(int k, int m) {
     sc_layer_set_planned(planned);
 }
 
+static void discard_waiting_original(void);
+
 static int show_generated(struct layer *l, const int *idx, int m, int real, const int r[8],
                           const struct droiddeck_color *color, const struct sc_layer_feedback *feedback) {
     g_group_index = 0;
     g_group_frames = m + 1;
     for (int k = 0; k < m; k++) {
         plan_output(k, m);
-        if (present_slot(l, idx[k], r, color, 0) == 0) continue;
+        if (present_slot(l, idx[k], r, color, 0) == 0) {
+            /* An applied intermediate cannot be rolled back if a later transaction fails. */
+            if (!k) discard_waiting_original();
+            continue;
+        }
         vkp_framegen_pacer_abort();
         slots_idle(l, idx, k, m);
         if (real) slots_idle(l, idx, VKP_FG_MAX_GENERATIONS, VKP_FG_MAX_GENERATIONS + 1);
@@ -1499,6 +1505,7 @@ static int show_generated(struct layer *l, const int *idx, int m, int real, cons
             g_group_frames = 1;
             return -1;
         }
+        if (!m) discard_waiting_original();
         l->first_logged = 1;
         vkp_signal_first_frame();
     }
@@ -1620,8 +1627,7 @@ static void present_ready(struct layer *l, struct queued q) {
     const int submitted = show_generated(l, q.idx, q.m, 1, q.r, q.coloured ? &q.color : NULL, &q.feedback) == 0;
     g_group_cut = 0;
     g_showing_queued = 0;
-    if (submitted) discard_waiting_original();
-    else if (q.feedback.discard) q.feedback.discard(q.feedback.data);
+    if (!submitted && q.feedback.discard) q.feedback.discard(q.feedback.data);
 }
 
 /* The pump has already polled the sync file. Its semaphore may precede the Vulkan fence.
@@ -2199,7 +2205,6 @@ static int place_generated(struct layer *l, int n, int rw, int rh, const struct 
     while (g_queued_n) queued_next(l, 100);
     /* A failed fence export can turn a queued pass into a synchronous GPU wait. Android still owns presentation. */
     if (show_generated(l, idx, m, real != NULL, r, color, completion) != 0) return -1;
-    if (real) discard_waiting_original();
     if (completion && completion->complete) submission->submitted = 1;
     if (hf && hf->color && hf->color->dataspace)
         droiddeck_color_frame_shown(hf->color, deep ? DROIDDECK_HDR_COMPOSED : DROIDDECK_HDR_TONEMAPPED,
