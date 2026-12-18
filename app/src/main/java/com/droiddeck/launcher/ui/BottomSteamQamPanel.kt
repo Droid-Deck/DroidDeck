@@ -63,14 +63,14 @@ import org.json.JSONObject
 internal class QamFrame(val image: ImageBitmap, val cssWidth: Float, val cssHeight: Float, val contentRight: Float) {
     val pxPerCss: Float get() = image.width / cssWidth
 
-    /** The menu's own background, sampled inside its right edge, to fill the panel around it. */
+    // The menu's own background, sampled inside its right edge, to fill the panel around it.
     val fill: Color = runCatching {
         val x = (contentRight * pxPerCss).roundToInt() - 4
         Color(image.asAndroidBitmap().getPixel(x.coerceIn(0, image.width - 1), image.height / 2))
     }.getOrDefault(Color.Black)
 }
 
-/** How Steam's Quick Access menu sits on the bottom screen. */
+// How Steam's Quick Access menu sits on the bottom screen.
 internal enum class QamFit(val id: String, @StringRes val label: Int, val icon: ImageVector, val align: Int) {
     FULL("full", R.string.bottom_qam_layout_full, Icons.Outlined.WidthFull, 0),
     LEFT("left", R.string.bottom_qam_layout_left, Icons.Outlined.AlignHorizontalLeft, -1),
@@ -98,7 +98,7 @@ internal object QamLayout {
     private const val WIDE_CSS = "div.BasicUI { width: 100% !important; } div[class*=\\\"tab_\\\"] { max-width: none !important; }"
     private const val PARKED_CSS = " #Footer { display: none !important; }"
 
-    /** Scale and left edge of the menu in a box; [align] -1, 0 or 1 places a narrower menu left, centred or right. */
+    // Scale and left edge of the menu in a box; [align] -1, 0 or 1 places a narrower menu left, centred or right.
     fun fit(boxWidth: Float, boxHeight: Float, contentRight: Float, cssHeight: Float, align: Int = 0): Pair<Float, Float> {
         val scale = min(boxWidth / contentRight, boxHeight / cssHeight)
         return scale to (boxWidth - contentRight * scale) * (align.coerceIn(-1, 1) + 1) / 2f
@@ -106,11 +106,8 @@ internal object QamLayout {
 
     fun toCss(x: Float, y: Float, scale: Float, left: Float): Pair<Float, Float> = (x - left) / scale to y / scale
 
-    /** Makes the menu follow the panel-shaped view (Steam sizes it once, on open) and lifts each tab's 300 px cap, then measures where the content ends. */
-    /**
-     * [wide] is false while the menu is shown on the top screen, where it keeps Steam's own layout. [parked] hides the
-     * button-hint footer Steam draws in a game, which stays an empty black strip while the controller is not on the menu.
-     */
+        // [wide] is false while the menu is shown on the top screen, where it keeps Steam's own layout. [parked] hides the
+// button-hint footer Steam draws in a game, which stays an empty black strip while the controller is not on the menu.
     fun contentScript(wide: Boolean, parked: Boolean = wide): String = "(() => { let s = document.getElementById('dd-qam-wide'); " +
         "if (!s) { s = document.createElement('style'); s.id = 'dd-qam-wide'; document.head.appendChild(s); } " +
         "const css = '${(if (wide) WIDE_CSS else "") + (if (parked) PARKED_CSS else "")}'; " +
@@ -125,7 +122,7 @@ private const val TICK_MS = 1_000L
 private const val FAST_TICK_MS = 150L
 private const val MAX_RETRY_MS = 4_000L
 
-/** One of Steam's menu pages streamed to the panel; the last frame is kept so returning to the panel shows it at once. */
+// One of Steam's menu pages streamed to the panel; the last frame is kept so returning to the panel shows it at once.
 internal class MenuStream {
     @Volatile var page: CdpPage? = null
     val live = java.util.concurrent.atomic.AtomicBoolean(false)
@@ -137,7 +134,7 @@ internal class MenuStream {
         live.set(true)
     }
 
-    /** Connects to [path] and starts its screencast; false when the page cannot be reached. */
+    // Connects to [path] and starts its screencast; false when the page cannot be reached.
     fun connect(port: Int, path: String): Boolean {
         page?.close()
         page = null
@@ -162,7 +159,7 @@ internal class MenuStream {
         return true
     }
 
-    /** Runs [script], which returns the page's [width, height, pixel ratio, content right], and refreshes a still page. */
+    // Runs [script], which returns the page's [width, height, pixel ratio, content right], and refreshes a still page.
     fun refresh(script: String) {
         val p = page ?: return
         // The screencast sends frames only when the menu repaints, so a still menu needs one screenshot.
@@ -179,7 +176,7 @@ internal class MenuStream {
         }
     }
 
-    /** Stops the stream and runs [restore] on the page, which outlives this connection. */
+    // Stops the stream and runs [restore] on the page, which outlives this connection.
     fun stop(restore: String) {
         val p = page ?: return
         page = null
@@ -195,12 +192,12 @@ internal class MenuStream {
     }
 }
 
-/** Steam's main menu beside the quick access menu; Steam's side of the hold keeps it in place and filling its view. */
+// Steam's main menu beside the quick access menu; Steam's side of the hold keeps it in place and filling its view.
 internal object MainMenuLayout {
     const val CONTENT_SCRIPT = "JSON.stringify([innerWidth, innerHeight, devicePixelRatio, innerWidth])"
 }
 
-/** Panel streams kept across visits to the panel. */
+// Panel streams kept across visits to the panel.
 private object QamCache {
     val qam = MenuStream()
     val main = MenuStream()
@@ -325,7 +322,7 @@ internal fun SteamQamPanel() {
     }
 }
 
-/** Draws [f] scaled into the box, placed by [align], and forwards touches on it to [page]. */
+// Draws [f] scaled into the box, placed by [align], and forwards touches on it to [page].
 @Composable
 private fun MenuCanvas(f: QamFrame, align: Int, modifier: Modifier, page: () -> CdpPage?) {
     BoxWithConstraints(modifier.background(f.fill)) {
