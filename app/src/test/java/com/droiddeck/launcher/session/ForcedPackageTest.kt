@@ -163,6 +163,21 @@ class ForcedPackageTest {
         assertEquals(listOf(dxvk2, arm64ec.file), fetched)
     }
 
+    @Test fun aNonFollowingProtonUsesThePlainNightlyWhenAvailable() {
+        proton("valve")
+        val plainNightly = item("DD-dxvk-3.2.1+11-nightly.wcp", ComponentsManager.DD_NIGHTLY)
+        writeCatalogItems(listOf(plainNightly))
+        val applied = mutableListOf<String>()
+
+        installAuto(
+            gpu(644, GpuInfo.Family.A6XX),
+            fetch = { assertEquals(plainNightly.file, it.file) },
+            apply = { id, file -> applied += "$id $file"; "" },
+        )
+
+        assertEquals(listOf("valve ${plainNightly.file}"), applied)
+    }
+
     @Test fun dxvkAutoGivesDroidDeckProtonGplasyncAndOtherProtonsKeepDxvk2() {
         proton("dd-proton")
         proton("valve")
