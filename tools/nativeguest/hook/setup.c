@@ -1,6 +1,6 @@
 // Part of libddnatv-hook.so, included by ddnatv-hook.c (one translation unit, so the
 // parts share their static functions and are built with the same command as before).
-//
+
 // Start-up (DDNATV_ROOT, certificate and time zone defaults), /proc/self/exe, rewrite_path() and
 // the short names of Unix sockets.
 
@@ -949,4 +949,4 @@ static void unlink_mapped_unix_socket(const char *target) {
     }
 }
 
-#endif /* !DDNATV_HOST_TEST */
+#endif // !DDNATV_HOST_TEST
