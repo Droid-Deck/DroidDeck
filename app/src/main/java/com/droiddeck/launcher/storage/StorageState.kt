@@ -49,7 +49,7 @@ object StorageState {
 
     fun resetGameFilePreservation(context: Context): Boolean = synchronized(preservationLock) {
         val preferences = preservationPreferences(context)
-        val previous = preferences.getBoolean("preserve_game_files", true)
+        val previous = preferences.all["preserve_game_files"] as? Boolean ?: true
         if (preferences.edit().clear().putBoolean("preserve_game_files", true).commit()) {
             preserveGameFiles = true
             return@synchronized true
