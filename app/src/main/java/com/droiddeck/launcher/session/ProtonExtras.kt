@@ -293,6 +293,9 @@ object ProtonExtras {
     // replaced or deleted automatically. The next tidy once the saves are gone removes the older builds.
     fun heldBySave(context: Context): Boolean = SessionState.savingSnapshot || SessionSnapshots.any(context)
 
+    internal fun keepsSavedBuild(context: Context, tool: Tool, tag: String): Boolean =
+        heldBySave(context) && tag in installedTags(context, tool)
+
     private fun replaceOlder(context: Context, tool: Tool) {
         if (heldBySave(context)) return
         val all = installedAll(context, tool)
@@ -419,6 +422,7 @@ object ProtonExtras {
         val asset = releases(tool, cancelled)?.let { pickAsset(tool, it) }
         if (cancelled?.asBoolean == true) return context.getString(R.string.pextra_interrupted)
         if (asset == null) return context.getString(R.string.pextra_no_release, tool.name, tool.arch)
+        if (keepsSavedBuild(context, tool, asset.tag)) return null
         val downloads = File(context.filesDir, "proton-downloads").apply { mkdirs() }
         val archive = File(downloads, "${tool.id}-${asset.name}")
         if (asset.size > 0 && archive.length() > asset.size) archive.delete()

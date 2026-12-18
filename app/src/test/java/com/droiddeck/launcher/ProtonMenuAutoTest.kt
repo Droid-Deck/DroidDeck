@@ -298,6 +298,17 @@ class ProtonMenuAutoTest {
         File(this, "meta.json").writeText(JSONObject().put("build", BuildConfig.SOURCE_COMMIT).put("savedAt", 1L).toString())
     }
 
+    @Test fun aSavedSessionsBuildIsNeverPlacedAgain() {
+        install("DroidDeck-Proton-11-11.1")
+        val tool = ProtonExtras.tools.first { it.id == "droiddeck" }
+        assertFalse(ProtonExtras.keepsSavedBuild(activity, tool, "DroidDeck-Proton-11-11.1"))
+        val slot = savedSession("fB")
+        assertTrue(ProtonExtras.keepsSavedBuild(activity, tool, "DroidDeck-Proton-11-11.1"))
+        assertFalse(ProtonExtras.keepsSavedBuild(activity, tool, "DroidDeck-Proton-11-12"))
+        assertTrue(File(slot, "set").delete() && File(slot, "meta.json").delete() && slot.delete())
+        assertFalse(ProtonExtras.keepsSavedBuild(activity, tool, "DroidDeck-Proton-11-11.1"))
+    }
+
     @Test fun aSavedSessionKeepsItsProtonBuildUntilItIsGone() {
         val older = install("DroidDeck-Proton-11-11.1")
         menu.installer = { tool, _, _ -> attempts.add(tool.id); install("${tool.prefix}-11-12"); null }
