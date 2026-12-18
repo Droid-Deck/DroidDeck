@@ -1631,7 +1631,7 @@ static int queued_next(struct layer *l, int wait_ms) {
     const struct queued *head = &g_queued[0];
     const VkResult status = head->feedback.cancelled || !vkp_framegen_active()
         ? VK_ERROR_UNKNOWN : queued_gpu_status(head, wait_ms);
-    if (wait_ms == QUEUE_PUMP && status == VK_TIMEOUT && head->feedback.owner) {
+    if (wait_ms == QUEUE_PUMP && status == VK_TIMEOUT) {
         g_retry_gpu = 1;
         return 0;
     }
@@ -2111,9 +2111,24 @@ int sc_layer_queue_fd(void) { return g_queued_n && !g_retry_gpu ? g_queued[0].fd
 int sc_layer_queue_needs_retry(void) { return g_retry_gpu || g_waiting_original.feedback.owner != NULL; }
 uint64_t sc_layer_queue_serial(void) { return g_queue_serial; }
 
+/* A crop, destination or output mapping change needs a new display transaction even on the same buffer.
+ * Compare the revision with the last submitted original, since an earlier queued draw may have failed. */
+static uint64_t draw_revision(const struct vkp_draw *d, const int mapped[8], int redraw) {
+    static struct vkp_draw last;
+    static int last_map[8];
+    static uint64_t revision;
+    if (!redraw || memcmp(last_map, mapped, sizeof(last_map)) ||
+        d->sx != last.sx || d->sy != last.sy || d->sw != last.sw || d->sh != last.sh ||
+        d->dx != last.dx || d->dy != last.dy || d->dw != last.dw || d->dh != last.dh || d->blend != last.blend)
+        revision++;
+    memcpy(last_map, mapped, sizeof(last_map));
+    last = *d;
+    return revision;
+}
+
 static int place_generated(struct layer *l, int n, int rw, int rh, const struct vkp_hdr_frame *hf,
                            int scene_w, int scene_h, int composed, const struct droiddeck_color *color,
-                           struct sc_layer_submission *submission) {
+                           const struct vkp_draw *draw, struct sc_layer_submission *submission) {
     int r[8], idx[VKP_FG_MAX_GENERATIONS + 1], m = 0, first_fd = -1, have_fd = 0;
     struct vkp_image *dst[VKP_FG_MAX_GENERATIONS], *real = NULL;
     const int deep = hf && !hf->tonemap;
@@ -2121,19 +2136,21 @@ static int place_generated(struct layer *l, int n, int rw, int rh, const struct 
     if (!mapped) n = 0;
     if (composed) {
         if (!mapped) {
-            if (submission) submission->dropped = 1;
-            vkp_pass_abort();
+            const int result = vkp_pass_abort();
+            if (submission) submission->dropped = result == 0;
             hide_clipped_game();
-            return 0;
+            return result;
         }
+        if (submission && submission->feedback.owner)
+            submission->feedback.revision = draw_revision(draw, r, submission->feedback.redraw);
         idx[VKP_FG_MAX_GENERATIONS] = deep ? take_hdr_slot(l, rw, rh, &first_fd)
                                            : take_free_slot(l, rw, rh, AHB_RGBA8, &first_fd);
         if (idx[VKP_FG_MAX_GENERATIONS] < 0) {
-            if (submission) submission->dropped = 1;
-            vkp_pass_abort();
+            const int result = vkp_pass_abort();
             vkp_framegen_pacer_abort();
             log_drop(l);
-            return g_alloc_failed ? -1 : 0;
+            if (submission) submission->dropped = !g_alloc_failed && result == 0;
+            return g_alloc_failed ? -1 : result;
         }
         pthread_mutex_lock(&g_lock);
         l->slots[idx[VKP_FG_MAX_GENERATIONS]].busy = 1;
@@ -2354,20 +2371,8 @@ void sc_layer_queue_pump(int make_room) {
         }
         if ((n = vkp_pass_begin_queued(make_room, &rw, &rh)) < 0) break;
         if (!ready) vkp_pass_abort();
-        else place_generated(l, n, rw, rh, NULL, g_queue_w, g_queue_h, 1, NULL, NULL);
+        else place_generated(l, n, rw, rh, NULL, g_queue_w, g_queue_h, 1, NULL, NULL, NULL);
     }
-}
-
-/* A crop or destination change needs a new display transaction even on the same buffer.
- * Compare the revision with the last submitted original, since an earlier queued draw may have failed. */
-static uint64_t draw_revision(const struct vkp_draw *d, int redraw) {
-    static struct vkp_draw last;
-    static uint64_t revision;
-    if (!redraw || d->sx != last.sx || d->sy != last.sy || d->sw != last.sw || d->sh != last.sh ||
-        d->dx != last.dx || d->dy != last.dy || d->dw != last.dw || d->dh != last.dh || d->blend != last.blend)
-        revision++;
-    last = *d;
-    return revision;
 }
 
 int sc_layer_present_generated(const struct vkp_draw *draws, int n_draws, const struct vkp_hdr_frame *hf,
@@ -2386,8 +2391,6 @@ int sc_layer_present_generated(const struct vkp_draw *draws, int n_draws, const 
     g_group_frames = 1;
     if (!draws || n_draws <= 0 || ensure_sc(l) != 0) return -1;
     if (vkp_update_map(scene_w, scene_h) != 0) return -1;
-    if (submission->feedback.owner)
-        submission->feedback.revision = draw_revision(draws, submission->feedback.redraw);
     if (hf) composed = 1;
     vkp_framegen_set_paced_route(composed);
     if (hf && hf->tonemap) color = NULL;
@@ -2478,7 +2481,7 @@ int sc_layer_present_generated(const struct vkp_draw *draws, int n_draws, const 
     } else {
         pool_shrink(l);
     }
-    const int result = place_generated(l, n, rw, rh, hf, scene_w, scene_h, composed, color, submission);
+    const int result = place_generated(l, n, rw, rh, hf, scene_w, scene_h, composed, color, draws, submission);
     if (submission->queued) g_game_queued = 1;
     return result;
 }

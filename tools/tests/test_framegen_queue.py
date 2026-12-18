@@ -275,6 +275,11 @@ class FramegenQueueTest(unittest.TestCase):
         self.check('slow')
         self.check('no-room')
 
+    def test_history_only_submissions_propagate_failure_with_no_slot_or_a_clipped_output(self):
+        for case in ('history-full', 'history-clipped', 'history-full-fail', 'history-clipped-fail'):
+            with self.subTest(case=case):
+                self.check(case)
+
     def test_a_frame_that_is_waited_for_never_overtakes_one_that_is_queued(self):
         self.check('mixed')
 
@@ -313,6 +318,9 @@ class FramegenQueueTest(unittest.TestCase):
     def test_frames_are_waited_for_after_the_gpu_refuses_one(self):
         self.check('refused-pass')
         self.check('refused-fence')
+
+    def test_zoom_changes_are_presented_even_with_the_same_buffer_and_scene_geometry(self):
+        self.check('redraw-zoom')
 
     def test_redraw_preserves_crop_and_destination_changes_while_an_original_is_pending(self):
         self.check('redraw-queued')

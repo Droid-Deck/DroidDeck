@@ -12,6 +12,9 @@ int send_npu_output(void);
 void layer_setup(void);
 int layer_pool(void);
 int layer_busy(void);
+void hold_display_slots(void);
+int layer_was_clipped(void);
+extern int force_clip, mapped_left;
 extern int fail_transaction, display_fence, unlatched;
 
 #ifdef PART_PRESENT
@@ -75,7 +78,14 @@ static int layer_ioctl(int fd, unsigned long request, void *arg) {
     return 0;
 }
 #define ioctl layer_ioctl
+#include "vk_present.h"
+int force_clip, mapped_left;
+static int test_map_rect(int w, int h, const int dst[4], int out[8]) {
+    return !force_clip && vkp_map_rect(w, h, dst, out);
+}
+#define vkp_map_rect test_map_rect
 #include "sc_layer.c"
+#undef vkp_map_rect
 #undef poll
 #undef ioctl
 
@@ -101,7 +111,9 @@ static void set_buffer(ASurfaceTransaction *t, ASurfaceControl *s, AHardwareBuff
 }
 static void set_z(ASurfaceTransaction *t, ASurfaceControl *s, int32_t z) {}
 static void set_visible(ASurfaceTransaction *t, ASurfaceControl *s, int8_t v) {}
-static void set_geometry(ASurfaceTransaction *t, ASurfaceControl *s, const ARect *a, const ARect *b, int32_t r) {}
+static void set_geometry(ASurfaceTransaction *t, ASurfaceControl *s, const ARect *a, const ARect *b, int32_t r) {
+    mapped_left = a->left;
+}
 static void set_parent(ASurfaceTransaction *t, ASurfaceControl *s, ASurfaceControl *p) {}
 static sc_complete_fn on_shown;
 static void shown_adapter(void *ctx, void *stats) { on_shown(ctx, stats); }
@@ -146,6 +158,11 @@ void layer_setup(void) {
     }
 }
 int layer_pool(void) { return layer_of(SC_LAYER_GAME)->pool_n; }
+int layer_was_clipped(void) { return g_game_clipped; }
+void hold_display_slots(void) {
+    struct layer *l = layer_of(SC_LAYER_GAME);
+    for (int i = 0; i < POOL_MAX; i++) l->slots[i].busy = 1;
+}
 int layer_busy(void) {
     const struct layer *l = layer_of(SC_LAYER_GAME);
     int n = 0;
@@ -942,6 +959,53 @@ static void queue_redraw(struct surface *s) {
     assert(sc_layer_present_generated(&draw, 1, NULL, 64, 64, 1, NULL, &submission) == 0);
     assert(submission.queued);
     layer_feedback(s, submission, NULL);
+}
+
+static void redraw_zoom(void) {
+    struct surface s = {0};
+    generations = 0;
+    tracked_frame(&s, 1);
+    finish(1);
+    sc_layer_queue_pump(0);
+    assert(nshown == 1 && !mapped_left);
+    vk_present_set_zoom(2.0f);
+    for (int i = 0; i < 2; i++) {
+        queue_redraw(&s);
+        finish(1);
+        sc_layer_queue_pump(0);
+        assert(nshown == 2 && mapped_left == 16);
+    }
+    vk_present_set_zoom(1.0f);
+    queue_redraw(&s);
+    finish(1);
+    sc_layer_queue_pump(0);
+    assert(nshown == 3 && !mapped_left);
+    drain();
+    assert(presented == 1 && !discarded);
+}
+
+static void history_only(int clip, int reject) {
+    struct surface s = {.feedback.requests = 1};
+    struct sc_layer_submission submission = {0};
+    struct queued_feedback *reserved = reserve_layer_feedback(&s, &submission, 1);
+    assert(reserved);
+    if (clip) force_clip = 1;
+    else hold_display_slots();
+    fail_submit = reject;
+    frame_number++;
+    const int result = sc_layer_present_generated(&draw, 1, NULL, 64, 64, 1, NULL, &submission);
+    assert(result == (reject ? -1 : 0) && submission.dropped == !reject);
+    assert(!submission.queued && !submission.submitted && layer_was_clipped() == clip);
+    assert(engine_frames == 1 && submitted == !reject && !nshown);
+    if (reject) {
+        finish_feedback(reserved);
+        assert(s.feedback.requests == 1 && !discarded && !vkp_queue_supported());
+    } else {
+        layer_feedback(&s, submission, reserved);
+        finish(1);
+        assert(discarded == 1 && engine_done[1] == 1);
+    }
+    assert(!g_feedback_pending);
 }
 
 static void redraw_geometry(int waited) {
@@ -2012,6 +2076,11 @@ int main(int argc, char **argv) {
     else if (!strcmp(name, "gpu-pending-no-request")) gpu_query_pending(0, 0);
     else if (!strcmp(name, "gpu-pending-cancel")) gpu_query_pending(1, 1);
     else if (!strcmp(name, "redraw-queued")) redraw_geometry(0);
+    else if (!strcmp(name, "redraw-zoom")) redraw_zoom();
+    else if (!strcmp(name, "history-full")) history_only(0, 0);
+    else if (!strcmp(name, "history-clipped")) history_only(1, 0);
+    else if (!strcmp(name, "history-full-fail")) history_only(0, 1);
+    else if (!strcmp(name, "history-clipped-fail")) history_only(1, 1);
     else if (!strcmp(name, "fifo-handoff")) fifo_handoff();
     else if (!strcmp(name, "feedback")) feedback();
     else if (!strcmp(name, "feedback-drop")) feedback_drop();

@@ -89,8 +89,11 @@ int test_clock(clockid_t id, struct timespec *t);
 #define clock_gettime test_clock
 #include <sys/ioctl.h>
 #include <linux/sync_file.h>
+#include <errno.h>
+int fail_sync_query;
 static int layer_ioctl(int fd, unsigned long request, void *arg) {
     if (request != SYNC_IOC_FILE_INFO) return ioctl(fd, request, arg);
+    if (fail_sync_query) { errno = EIO; return -1; }
     ((struct sync_file_info *)arg)->status = 1;
     return 0;
 }
@@ -395,7 +398,10 @@ static VkResult submit(VkQueue q, uint32_t n, const VkSubmitInfo *s, VkFence f) 
     nuses = 0;
     return VK_SUCCESS;
 }
+extern int fail_sync_query;
+static int pending_output;
 static VkResult wait_fences(VkDevice d, uint32_t n, const VkFence *f, VkBool32 all, uint64_t t) {
+    if (!t && pending_output) return VK_TIMEOUT;
     const uintptr_t i = (uintptr_t)*f;
     if (fences[i].signalled) return VK_SUCCESS;
     if (!t) return VK_TIMEOUT;
@@ -837,6 +843,23 @@ static void upscale(void) {
 }
 
 /* Tier 1 direct-compose into Queued(k) + direct-to-display-AHB LsfgGenerate skips g_scene and generated blits. */
+static void tier1_pending_output(int direct) {
+    direct_compose_on = direct;
+    layer_storage_ok(direct);
+    frame();
+    finish(1);
+    sc_layer_queue_pump(0);
+    assert(sc_layer_queue_fd() >= 0 && !nshown);
+    finish(1);
+    fail_sync_query = pending_output = 1;
+    sc_layer_queue_pump(0);
+    assert(sc_layer_queue_needs_retry() && sc_layer_queue_fd() < 0 && !nshown);
+    pending_output = 0;
+    sc_layer_queue_pump(0);
+    assert(!sc_layer_queue_needs_retry() && nshown == 3 && in_order() == 1 && !blocked && !idles);
+    assert((direct_gen_hits > 0) == direct);
+}
+
 static void direct_tier1(void) {
     direct_compose_on = 1;
     layer_storage_ok(1);
@@ -1400,6 +1423,8 @@ int main(int argc, char **argv) {
     else if (!strcmp(name, "uneven")) uneven();
     else if (!strcmp(name, "upscale")) upscale();
     else if (!strcmp(name, "direct-tier1")) direct_tier1();
+    else if (!strcmp(name, "tier1-pending")) tier1_pending_output(0);
+    else if (!strcmp(name, "tier1-direct-pending")) tier1_pending_output(1);
     else if (!strcmp(name, "tier2")) tier2();
     else if (!strcmp(name, "tier2-rot-crop")) tier2_rot_crop();
     else if (!strcmp(name, "tier2-fallback")) tier2_fallback();

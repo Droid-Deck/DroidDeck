@@ -4520,18 +4520,20 @@ static int pass_begin_impl(int scene_w, int scene_h, const struct vkp_draw *draw
 }
 
 /* A queued pass that is not shown is still sent: the next frame's generated images need the picture it copies. */
-static int pass_fail(VkCommandBuffer cmd, int from_queue) {
+static int abort_recording(VkCommandBuffer cmd, int from_queue) {
     zfg_discard_history_update();
     const int direct_gens = g_pass.direct_gens;
     g_pass.direct_gens = 0;
-    if (!from_queue) {
-        g_vk.EndCommandBuffer(cmd);
-        return -1;
-    }
-    send_queued_pass(cmd, 0);
+    if (!from_queue) return g_vk.EndCommandBuffer(cmd) == VK_SUCCESS ? 0 : -1;
+    const int result = send_queued_pass(cmd, 0);
     if (direct_gens > 0) vkp_queue_settle();
     const int fd = vkp_pass_take_finished();
     if (fd >= 0) close(fd);
+    return result;
+}
+
+static int pass_fail(VkCommandBuffer cmd, int from_queue) {
+    abort_recording(cmd, from_queue);
     return -1;
 }
 
@@ -4616,12 +4618,12 @@ int vkp_pass_copy_generated(struct vkp_image *const *dsts, int n, struct vkp_ima
     return pass_finish(srcs, VK_IMAGE_LAYOUT_GENERAL, all, n + (real ? 1 : 0), wait_fd);
 }
 
-void vkp_pass_abort(void) {
+int vkp_pass_abort(void) {
     vkp_framegen_timing_aborted();
     zfg_discard_history_update();
-    if (!g_pass.active) return;
+    if (!g_pass.active) return 0;
     const int from_queue = g_pass.from_queue;
     g_pass.active = g_pass.from_queue = g_pass.direct_gens = 0;
-    if (g_dev_state != 1) return;
-    pass_fail(g_cmds[0], from_queue);
+    if (g_dev_state != 1) return -1;
+    return abort_recording(g_cmds[0], from_queue);
 }
