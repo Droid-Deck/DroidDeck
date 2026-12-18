@@ -185,8 +185,8 @@ index c468fb3..3188b74 100644
 +	if ( data && format == 32 && nitems >= 3 )
 +	{
 +		const long *hints = (const long *)data;
-+		bControls = ( ( hints[0] & k_ulMotifFunctions ) && ( hints[1] & ( k_ulMotifMinimize | k_ulMotifMaximize ) ) ) ||
-+			( ( hints[0] & k_ulMotifDecorations ) && hints[2] );
++		bControls = ( hints[0] & k_ulMotifDecorations ) ? hints[2] != 0 :
++			( ( hints[0] & k_ulMotifFunctions ) && ( hints[1] & ( k_ulMotifMinimize | k_ulMotifMaximize ) ) );
 +	}
 +	if ( data )
 +		XFree( data );
