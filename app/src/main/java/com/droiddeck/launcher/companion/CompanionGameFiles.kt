@@ -14,24 +14,22 @@ import java.net.URL
 import java.security.MessageDigest
 import java.util.zip.ZipInputStream
 
-/**
- * Copies a package's game-side files into the game's folder and takes them out again. Every written file is recorded,
- * and a game file it replaced is kept aside, so turning the companion off leaves the game as it was.
- */
+// Copies a package's game-side files into the game's folder and takes them out again. Every written file is recorded,
+// and a game file it replaced is kept aside, so turning the companion off leaves the game as it was.
 object CompanionGameFiles {
     private const val STATE = "games"
     private const val MAX_DOWNLOAD = 512L * 1024 * 1024
     private const val MAX_UNZIPPED = 2048L * 1024 * 1024
     private const val MAX_UNZIP_ENTRIES = 20_000
 
-    /** The Steam install folder of [appId] in any library DroidDeck knows. */
+    //  The Steam install folder of [appId] in any library DroidDeck knows.
     fun gameDir(context: Context, appId: Long): File? = Library.steamLibraries(context).firstNotNullOfOrNull { (library, _) ->
         val manifest = File(library, "steamapps/appmanifest_$appId.acf").takeIf { it.isFile } ?: return@firstNotNullOfOrNull null
         val dir = runCatching { KeyValues.parse(manifest.readText()).let { it.child("AppState") ?: it }.string("installdir") }.getOrNull()
         dir?.takeIf { it.isNotEmpty() && '/' !in it }?.let { File(library, "steamapps/common/$it") }?.takeIf { it.isDirectory }
     }
 
-    /** [appId]'s name from its Steam manifest in any library DroidDeck knows, or null when it is not installed. */
+    //  [appId]'s name from its Steam manifest in any library DroidDeck knows, or null when it is not installed.
     fun gameName(context: Context, appId: Long): String? = Library.steamLibraries(context).firstNotNullOfOrNull { (library, _) ->
         val manifest = File(library, "steamapps/appmanifest_$appId.acf").takeIf { it.isFile } ?: return@firstNotNullOfOrNull null
         runCatching { KeyValues.parse(manifest.readText()).let { it.child("AppState") ?: it }.string("name") }.getOrNull()?.ifEmpty { null }
@@ -39,10 +37,10 @@ object CompanionGameFiles {
 
     private fun stateDir(context: Context) = File(CompanionStore.root(context), STATE)
 
-    /** Whether files a package put in [appId]'s folder are still recorded there. */
+    //  Whether files a package put in [appId]'s folder are still recorded there.
     fun hasRecord(context: Context, appId: Long): Boolean = File(stateDir(context), "$appId.json").isFile
 
-    /** The paths, lowercased, that a package wrote into [appId]'s folder, each with the package's id. */
+    //  The paths, lowercased, that a package wrote into [appId]'s folder, each with the package's id.
     fun owners(context: Context, appId: Long): Map<String, String> = runCatching {
         val json = JSONObject(File(stateDir(context), "$appId.json").readText())
         val files = json.getJSONArray("files")
@@ -56,10 +54,8 @@ object CompanionGameFiles {
         }
     }
 
-    /**
-     * Takes the package's files out of [appId]'s folder. When the folder cannot be found and its library is missing too
-     * (an SD card taken out), the record and backups stay so turning it off can be retried once the storage is back.
-     */
+    // Takes the package's files out of [appId]'s folder. When the folder cannot be found and its library is missing too
+    // (an SD card taken out), the record and backups stay so turning it off can be retried once the storage is back.
     fun remove(context: Context, appId: Long) {
         val state = stateDir(context)
         val key = appId.toString()
@@ -109,7 +105,7 @@ object CompanionGameFiles {
         }
     }
 
-    /** Undoes a recorded install. [game] null means the game is gone, so only the record is dropped. */
+    //  Undoes a recorded install. [game] null means the game is gone, so only the record is dropped.
     internal fun remove(game: File?, state: File, key: String) {
         val file = File(state, "$key.json")
         if (!file.isFile) return
@@ -185,7 +181,7 @@ object CompanionGameFiles {
         check(found) { "${zipFile.name} has no $from" }
     }
 
-    /** Saves itself before each change to the game folder, so a process killed halfway can still be undone. */
+    //  Saves itself before each change to the game folder, so a process killed halfway can still be undone.
     internal class Record(val id: String, val root: File, val backups: File, val journal: File, private val blocked: Map<String, String> = emptyMap()) {
         val files = LinkedHashSet<String>()
 
