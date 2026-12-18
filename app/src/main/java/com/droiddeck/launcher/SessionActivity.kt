@@ -1004,6 +1004,8 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
 
     private val refreshSettingObserver = object : ContentObserver(Handler(Looper.getMainLooper())) {
         override fun onChange(selfChange: Boolean) {
+            uiHandler.removeCallbacks(panelHeldRetry)
+            panelHold.reset()
             applyOutputPacing()
         }
     }
@@ -3828,20 +3830,22 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
     private fun outputFpsLimit(): Int =
         SessionPrefs.compositorFpsLimit(mirrorRefreshLimit(), if (noSteamSession()) SessionState.fpsLimit else 0)
 
-    private var panelHeldHz = 0f
-    private val panelHeld get() = panelHeldHz > 1f
+    private val panelHold = PerfMode.PanelHold(PANEL_HELD_RETRY_MS)
+    private val panelHeldHz get() = panelHold.heldHz
+    private val panelHeld get() = panelHold.isHeld
     private val panelHeldCheck = Runnable {
-        val held = if (!panelHeld && hasWindowFocus()) PerfMode.panelHeldRate(this) else 0f
+        if (panelHeld || !hasWindowFocus()) return@Runnable
+        val held = PerfMode.panelHeldRate(this)
         if (held > 1f) {
-            panelHeldHz = held
             uiHandler.removeCallbacks(panelHeldRetry)
-            uiHandler.postDelayed(panelHeldRetry, PANEL_HELD_RETRY_MS)
+            panelHold.noteHeld(held)?.let { delay -> uiHandler.postDelayed(panelHeldRetry, delay) }
             applyOutputPacing()
+        } else {
+            panelHold.noteAccepted()
         }
     }
     private val panelHeldRetry = Runnable {
-        if (panelHeld && !isDestroyed) {
-            panelHeldHz = 0f
+        if (!isDestroyed && panelHold.beginRetry()) {
             applyOutputPacing()
         }
     }
@@ -3852,7 +3856,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         if (glassesScreen == null && !(if (holder != null) bottomGame?.holder === holder else bottomOutputActive) && !panelHeld) minOf(PerfMode.frameRateVote(this, hz), PerfMode.peakRefreshCap(this), mirrorRefreshCap()) else hz
 
     private fun applyOutputPacing() {
-        if (panelHeld) panelHeldHz = PerfMode.heldRate(this, panelHeldHz)
+        if (panelHeld) panelHold.updateRunning(PerfMode.heldRate(this, panelHeldHz))
         val frameGen = appliedFrameGenMode
         pacedFrameGenMode = frameGen
         val ownLimit = outputFpsLimit()
@@ -7306,6 +7310,10 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         com.droiddeck.launcher.input.DualScreen.watchTaken(bottomScreenListener)
         for (name in arrayOf("peak_refresh_rate", "min_refresh_rate")) {
             contentResolver.registerContentObserver(android.provider.Settings.System.getUriFor(name), false, refreshSettingObserver)
+        }
+        if (panelHold.reset()) {
+            uiHandler.removeCallbacks(panelHeldRetry)
+            applyOutputPacing()
         }
         reconcileDock(shownOnDisplayId)
         settleDualScreenControls()
