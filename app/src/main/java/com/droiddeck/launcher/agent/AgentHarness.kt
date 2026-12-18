@@ -25,13 +25,11 @@ interface AgentHarness {
     val signOut: List<String>? get() = null
     // APIs the CLI reaches with a key pasted into DroidDeck, for a CLI whose own sign-in is a terminal
     // prompt; empty when it signs in through [signIn].
-    // /
     val providers: List<Provider> get() = emptyList()
     // Ids of the [providers] with a key saved under [rootfs].
     fun keys(rootfs: File): Set<String> = emptySet()
     // Saves [key] for [provider]. A [Provider.custom] one also takes the [endpoint] it is served from, and
     // [get] fetches a URL from the userland, with the key as a bearer token when it is not null.
-    // /
     fun saveKey(rootfs: File, provider: Provider, key: String, endpoint: String? = null, get: (String, String?) -> String = { url, _ -> error("Cannot reach $url") }) {}
     fun removeKey(rootfs: File, provider: Provider) {}
     // Whether the CLI has models that need no account; [useFree] then counts as signed in.
@@ -89,7 +87,6 @@ interface AgentHarness {
 interface AgentProtocol {
     // The lines that start a turn of [message]; [started] is true for a process that has just been started. The
     // process stays open between turns, so work it started in the background can wake it.
-    // /
     fun input(message: String, conversation: String?, options: AgentHarness.Options, started: Boolean): List<String>
     // One line of the process's output, or null when it carries nothing to show.
     fun parse(line: String): AgentEvent?
@@ -138,7 +135,6 @@ object ClaudeCode : AgentHarness {
 
     // Commits and pull requests the agent makes carry no Claude Code credit or co-author line by
     // default. Only keys the user has not set are written, so their own choice stays.
-    // /
     override val skills = "root/.claude/skills"
     override val instructions = "root/.claude/CLAUDE.md"
     override fun prepare(rootfs: File) {
@@ -178,7 +174,6 @@ object ClaudeCode : AgentHarness {
 
     // Prompts reach DroidDeck as can_use_tool requests on stdout (the SDK's stdio prompt tool). Plan mode keeps
     // answering none, so a turn that would leave plan mode ends on its plan.
-    // /
     override fun turn(message: String, conversation: String?, options: AgentHarness.Options) = buildList {
         addAll(listOf(binary, "-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose", "--include-partial-messages"))
         val mode = if (options.plan) "plan" else MODES[options.permission] ?: "manual"
@@ -656,7 +651,6 @@ object OpenCode : AgentHarness {
 
     // Saves the key as opencode's own `auth login` would. A custom server also gets a provider in
     // opencode's config with the models its `/models` lists, since opencode does not list them itself.
-    // /
     override fun saveKey(rootfs: File, provider: AgentHarness.Provider, key: String, endpoint: String?, get: (String, String?) -> String) {
         val token = key.trim().takeIf { it.isNotEmpty() }
         // Both files are read before either is written, so one that cannot be read changes nothing.
@@ -789,7 +783,6 @@ object OpenCode : AgentHarness {
 
     // Rules merged over the user's opencode config. OpenCode applies the last rule that matches in key order, so the
     // asking modes name each permission rather than "*", which could land after a rule of the user's and override it.
-    // /
     @VisibleForTesting
     internal fun rules(permission: String): JSONObject {
         val asks = listOf("bash", "webfetch", "websearch", "codesearch")
@@ -1030,7 +1023,6 @@ internal fun firstLine(text: String) = text.lineSequence().first().take(160)
 
 // [command] with its stderr in a log of its own under /root/.cache/droiddeck. The agent's stdout and stderr share one
 // pipe, and a log line written in the middle of a long JSON line would make that line unreadable.
-// /
 internal fun withoutStderr(log: String, command: List<String>) =
     listOf("/bin/sh", "-c", "mkdir -p /root/.cache/droiddeck; exec \"\$@\" 2>/root/.cache/droiddeck/$log.log", "sh") + command
 
@@ -1038,7 +1030,6 @@ private const val DIFF_CONTEXT = 2
 
 // [old] against [new], one line per changed or nearby line, each led by ' ', '-' or '+'. Edits
 // replace a short span, so the lines both share at the start and end are cut to [DIFF_CONTEXT].
-// /
 @VisibleForTesting
 internal fun lineDiff(old: String, new: String): String {
     val a = if (old.isEmpty()) emptyList() else old.removeSuffix("\n").lines()
