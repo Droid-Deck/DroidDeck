@@ -13,10 +13,11 @@ import sys
 
 MAX_TEXT = 65536
 CANCELLABLE = 1 << 31
+RECIPIENT_TAG = 1 << 30
 ACK_OK = b'\x01'
 ACK_FAILED = b'\x00'
 ACK_PARTIAL = b'\x02'
-CAPABILITY = "recipient-v1"
+CAPABILITY = "recipient-v2"
 CLIENT_TIMEOUT = 2.0
 PROBE_TIMEOUT = 0.5
 FOCUS_PROPERTY = b'GAMESCOPE_KEYBOARD_FOCUS_DISPLAY'
@@ -35,23 +36,25 @@ X11_SPECIAL_KEYSYMS = {
 _STOP = False
 
 
-def _recipient_unchanged(bridge):
+def _read_control_number(bridge, name):
     directory = getattr(bridge, "control_dir", None)
     if not directory:
-        return True
+        return None
     try:
-        with open(os.path.join(directory, "text-input-expected"), "r", encoding="ascii") as stream:
-            expected = stream.read().strip()
+        with open(os.path.join(directory, name), "r", encoding="ascii") as stream:
+            value = stream.read().strip()
     except OSError:
-        return True
-    if not expected:
-        return True
-    try:
-        with open(os.path.join(directory, "text-input-generation"), "r", encoding="ascii") as stream:
-            current = stream.read().strip()
-    except OSError:
-        return False
-    return current == expected
+        return None
+    return value or None
+
+
+def _recipient_unchanged(bridge, expected=None):
+    if expected is None:
+        expected = _read_control_number(bridge, "text-input-expected")
+        if not expected:
+            return True
+    current = _read_control_number(bridge, "text-input-generation")
+    return current is not None and current == expected
 
 
 class XModifierKeymap(ctypes.Structure):
@@ -271,7 +274,7 @@ class XBridge:
                 del state.codes[keysym]
         lib.XSync(state.handle, 0)
 
-    def type_text(self, state, text, cancelled=None, focus_window=None):
+    def type_text(self, state, text, cancelled=None, focus_window=None, recipient_tagged=True):
         """Reserve all required mappings before injecting any part of a frame."""
         handle = state.handle
         self.partial_delivery = False
@@ -284,6 +287,19 @@ class XBridge:
                 return True
             return focus_getter(handle) == focus_window
 
+        if recipient_tagged:
+            # The sender captured the recipient and published it in the shared sidecar.
+            def recipient_unchanged():
+                return _recipient_unchanged(self)
+        else:
+            # No sidecar was published (legacy software path): bind the frame to the generation current now.
+            snapshot = _read_control_number(self, "text-input-generation")
+
+            def recipient_unchanged():
+                if snapshot is None:
+                    return True
+                return _recipient_unchanged(self, snapshot)
+
         if not focus_unchanged():
             return False
         needed = []
@@ -293,7 +309,7 @@ class XBridge:
             if keysym not in seen:
                 seen.add(keysym)
                 needed.append(keysym)
-        if not _recipient_unchanged(self):
+        if not recipient_unchanged():
             return False
         held = self.held_keys(handle)
         if any(keysym in state.codes and state.codes[keysym] in held for keysym in needed):
@@ -329,7 +345,7 @@ class XBridge:
                     self.release_mappings(state, allocated)
                 self.partial_delivery = typed > 0
                 return False
-            if not _recipient_unchanged(self) or not focus_unchanged():
+            if not recipient_unchanged() or not focus_unchanged():
                 if typed == 0:
                     self.release_mappings(state, allocated)
                 self.partial_delivery = typed > 0
@@ -413,7 +429,8 @@ def read_request(connection):
         return None
     raw = struct.unpack('>I', header)[0]
     cancellable = bool(raw & CANCELLABLE)
-    length = raw & ~CANCELLABLE
+    recipient_tagged = bool(raw & RECIPIENT_TAG)
+    length = raw & ~(CANCELLABLE | RECIPIENT_TAG)
     if length < 1 or length > MAX_TEXT:
         return None
     body = _recv_exact(connection, length)
@@ -422,7 +439,7 @@ def read_request(connection):
     if b'\0' in body:
         return None
     try:
-        return body.decode('utf-8'), cancellable
+        return body.decode('utf-8'), cancellable, recipient_tagged
     except UnicodeDecodeError:
         return None
 
@@ -455,7 +472,7 @@ def _cancellation_probe(connection):
     return lambda: bool(poller.poll(0))
 
 
-def deliver(bridge, text, cancelled=None):
+def deliver(bridge, text, cancelled=None, recipient_tagged=True):
     if cancelled is not None and cancelled():
         return 0
     target = bridge.target_display()
@@ -466,7 +483,7 @@ def deliver(bridge, text, cancelled=None):
         return 0
     get_focus = getattr(bridge, "focused_window", None)
     focus_window = get_focus(state.handle) if get_focus is not None else None
-    if bridge.type_text(state, text, cancelled, focus_window):
+    if bridge.type_text(state, text, cancelled, focus_window, recipient_tagged):
         return 1
     return 2 if getattr(bridge, "partial_delivery", False) else 0
 
@@ -476,10 +493,10 @@ def serve_connection(connection, bridge):
     request = read_request(connection)
     accepted = 0
     if request is not None:
-        text, cancellable = request
+        text, cancellable, recipient_tagged = request
         cancelled = _cancellation_probe(connection) if cancellable else None
         try:
-            accepted = deliver(bridge, text, cancelled)
+            accepted = deliver(bridge, text, cancelled, recipient_tagged)
         except Exception:
             accepted = 0
     answer(connection, accepted)

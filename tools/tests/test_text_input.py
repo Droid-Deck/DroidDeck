@@ -822,6 +822,63 @@ class TextInputTest(unittest.TestCase):
             self.assertFalse(bridge.partial_delivery)
             self.assertEqual([], taps)
 
+    def test_an_untagged_frame_ignores_a_stale_expected_sidecar(self):
+        helper = runpy.run_path(str(HELPER))
+        bridge_type = helper["XBridge"]
+        taps = []
+        with tempfile.TemporaryDirectory() as directory:
+            (Path(directory) / "text-input-expected").write_text("7\n")
+            (Path(directory) / "text-input-generation").write_text("8\n")
+
+            class FakeBridge:
+                type_text = bridge_type.type_text
+                control_dir = directory
+
+                def state(self, name):
+                    return SimpleNamespace(handle=None, codes={ord("a"): 1, ord("b"): 2})
+
+                def held_keys(self, handle):
+                    return set()
+
+                def _tap(self, handle, keycode):
+                    taps.append(keycode)
+                    return True
+
+            self.assertTrue(bridge_type.type_text(FakeBridge(), FakeBridge().state(None), "ab",
+                                                  recipient_tagged=False))
+            self.assertEqual([1, 2], taps,
+                             "an unpublished legacy frame must not be refused by another frame's sidecar")
+
+    def test_an_untagged_frame_still_stops_when_the_generation_moves(self):
+        helper = runpy.run_path(str(HELPER))
+        bridge_type = helper["XBridge"]
+        taps = []
+        with tempfile.TemporaryDirectory() as directory:
+            generation = Path(directory) / "text-input-generation"
+            (Path(directory) / "text-input-expected").write_text("7\n")
+            generation.write_text("8\n")
+
+            class FakeBridge:
+                type_text = bridge_type.type_text
+                control_dir = directory
+
+                def state(self, name):
+                    return SimpleNamespace(handle=None, codes={ord("a"): 1, ord("b"): 2})
+
+                def held_keys(self, handle):
+                    return set()
+
+                def _tap(self, handle, keycode):
+                    taps.append(keycode)
+                    if keycode == 1:
+                        generation.write_text("9\n")
+                    return True
+
+            self.assertFalse(bridge_type.type_text(FakeBridge(), FakeBridge().state(None), "ab",
+                                                   recipient_tagged=False))
+            self.assertEqual([1], taps,
+                             "an untagged frame must still stop after the generation changes mid-frame")
+
     def test_an_x11_focus_change_stops_before_the_next_character(self):
         helper = runpy.run_path(str(HELPER))
         bridge_type = helper["XBridge"]

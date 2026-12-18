@@ -65,15 +65,19 @@ class BottomDesktopPanel(
             val capturedEpoch = activeTargetEpoch
             val state = when {
                 recipient < 0 -> null
-                capturedEpoch != null -> BottomDesktop.TextInputState(recipient, capturedEpoch, true)
+                hardware && capturedEpoch != null -> BottomDesktop.TextInputState(recipient, capturedEpoch, true)
                 else -> {
                     val fresh = BottomDesktop.textInputState(context)
-                    if (fresh != null) {
+                    val candidate = if (fresh != null) {
                         lastTextState = fresh
-                        if (fresh.generation == recipient && fresh.live) fresh else null
+                        fresh
                     } else {
-                        lastTextState?.takeIf { it.generation == recipient && it.live }
+                        lastTextState
                     }
+                    // Software IME commits only depend on the text recipient generation; a raw key
+                    // target change does not invalidate them. Physical commits also require liveness.
+                    if (candidate != null && candidate.generation == recipient &&
+                        (!hardware || candidate.live)) candidate else null
                 }
             }
             // Once a recipient was captured, never emit an untagged edit that could follow a successor.

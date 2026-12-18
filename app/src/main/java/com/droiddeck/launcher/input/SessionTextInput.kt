@@ -18,6 +18,8 @@ import java.util.concurrent.ScheduledThreadPoolExecutor
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 
+private enum class ConnectOutcome { CONNECTED, FAILED, BUSY }
+
 private enum class TextDelivery(val result: Int) {
     NOT_DELIVERED(WaylandCompositor.TEXT_NOT_DELIVERED),
     DELIVERED(WaylandCompositor.TEXT_DELIVERED),
@@ -52,6 +54,8 @@ private class SessionTextDelivery(private val appContext: Context) {
     private var fallbackPresent = false
     private var fallbackProbeIdentity: SocketIdentity? = null
     private var fallbackProbePending = false
+    /** At most one kernel-blocked connect may stay alive; new probes reuse failure until it returns. */
+    private val connectInFlight = AtomicBoolean(false)
     private var fallbackRejectedId: SocketIdentity? = null
     private var owner: Any? = null
     private var focusCheck: (() -> Boolean)? = null
@@ -233,7 +237,7 @@ private class SessionTextDelivery(private val appContext: Context) {
     private fun probe(): Boolean {
         val live = LocalSocket()
         return try {
-            if (!connectBounded(live, endpoint().path, CONNECT_TIMEOUT_MS)) return false
+            if (connectBounded(live, endpoint().path, CONNECT_TIMEOUT_MS) != ConnectOutcome.CONNECTED) return false
             live.soTimeout = TIMEOUT_MS
             val out = live.outputStream
             out.write(lengthPrefix(0))
@@ -278,33 +282,39 @@ private class SessionTextDelivery(private val appContext: Context) {
         val attemptedIdentity = socketIdentity()
         var watch: RecipientWatch? = null
         try {
-            if (!connectBounded(live, endpoint().path, CONNECT_TIMEOUT_MS)) {
-                if (attemptedIdentity != null) invalidateFallback(attemptedIdentity, received)
-                return TextDelivery.NOT_DELIVERED
+            when (connectBounded(live, endpoint().path, CONNECT_TIMEOUT_MS)) {
+                ConnectOutcome.CONNECTED -> {}
+                ConnectOutcome.BUSY -> return TextDelivery.NOT_DELIVERED
+                ConnectOutcome.FAILED -> {
+                    if (attemptedIdentity != null) invalidateFallback(attemptedIdentity, received)
+                    return TextDelivery.NOT_DELIVERED
+                }
             }
             live.soTimeout = TIMEOUT_MS
             if (!isCurrent(received) || WaylandCompositor.textInputGeneration() != recipient) {
                 return TextDelivery.NOT_DELIVERED
             }
+            val frameIdentity = socketIdentity()
             if (hardware) {
-                val frameIdentity = socketIdentity()
                 if ((attemptedIdentity != null && !fallbackCapabilityMatches(attemptedIdentity)) ||
                     (frameIdentity != null && !fallbackCapabilityMatches(frameIdentity))) {
                     Log.w(TAG, "refusing physical text frame for a helper without recipient support")
                     return TextDelivery.NOT_DELIVERED
                 }
             }
-            if (hardware) {
+            val published = if (hardware) {
                 if (!publishExpectedRecipient(recipient)) return TextDelivery.NOT_DELIVERED
+                true
             } else {
                 // Legacy helpers do not read this sidecar; a failed write must not block software input.
                 publishExpectedRecipient(recipient)
             }
+            val recipientTagged = published && helperSupportsRecipientTag(frameIdentity ?: attemptedIdentity)
             watch = RecipientWatch(live, received, recipient)
             watch.start()
             val ack = try {
                 val out = live.outputStream
-                out.write(lengthPrefix(bytes.size))
+                out.write(lengthPrefix(bytes.size, recipientTagged))
                 requested = true
                 out.write(bytes)
                 out.flush()
@@ -424,12 +434,19 @@ private class SessionTextDelivery(private val appContext: Context) {
             // so keep the text route to preserve input order instead of switching to raw keys.
             if (!active) return false
             val identity = socketIdentity()
-            if (identity == null || identity != fallbackProbeIdentity ||
-                now - fallbackCheckedAt >= FALLBACK_CHECK_MS) {
+            if (identity == null || identity != fallbackProbeIdentity) {
                 fallbackPresent = false
                 scheduleFallbackProbeLocked(0L)
                 return false
             }
+            val age = now - fallbackCheckedAt
+            if (age >= FALLBACK_CHECK_MS) {
+                fallbackPresent = false
+                scheduleFallbackProbeLocked(0L)
+                return false
+            }
+            // Start refreshing before the cached result expires so a pending probe is not an outage.
+            if (age >= FALLBACK_REFRESH_MS) scheduleFallbackProbeLocked(0L)
             return fallbackPresent
         }
     }
@@ -462,7 +479,7 @@ private class SessionTextDelivery(private val appContext: Context) {
         if (usable && identity != null) {
             val live = LocalSocket()
             try {
-                alive = connectBounded(live, endpoint().path, CONNECT_TIMEOUT_MS)
+                alive = connectBounded(live, endpoint().path, CONNECT_TIMEOUT_MS) == ConnectOutcome.CONNECTED
             } finally {
                 close(live)
             }
@@ -473,12 +490,15 @@ private class SessionTextDelivery(private val appContext: Context) {
             fallbackPresent = usable && alive
             fallbackProbeIdentity = if (usable && alive) identity else null
             fallbackCheckedAt = SystemClock.uptimeMillis()
-            scheduleFallbackProbeLocked(FALLBACK_CHECK_MS)
+            scheduleFallbackProbeLocked(FALLBACK_REFRESH_MS)
         }
     }
 
     /** Connects with a deadline so a stopped helper cannot block a delivery worker or probe task. */
-    private fun connectBounded(socket: LocalSocket, path: String, timeoutMs: Long): Boolean {
+    private fun connectBounded(socket: LocalSocket, path: String, timeoutMs: Long): ConnectOutcome {
+        // A full listen backlog keeps a blocking AF_UNIX connect alive after a caller timeout.
+        // Skip new attempts while that connector is alive so stalled cycles cannot accumulate threads.
+        if (!connectInFlight.compareAndSet(false, true)) return ConnectOutcome.BUSY
         val done = CountDownLatch(1)
         val connected = AtomicBoolean(false)
         val thread = Thread({
@@ -488,10 +508,16 @@ private class SessionTextDelivery(private val appContext: Context) {
             } catch (e: IOException) {
                 Log.d(TAG, "could not connect to the guest text helper", e)
             } finally {
+                connectInFlight.set(false)
                 done.countDown()
             }
         }, "session-text-connect").apply { isDaemon = true }
-        thread.start()
+        try {
+            thread.start()
+        } catch (e: RuntimeException) {
+            connectInFlight.set(false)
+            return ConnectOutcome.FAILED
+        }
         val finished = try {
             done.await(timeoutMs, TimeUnit.MILLISECONDS)
         } catch (e: InterruptedException) {
@@ -501,9 +527,9 @@ private class SessionTextDelivery(private val appContext: Context) {
         if (!finished) {
             close(socket)
             thread.interrupt()
-            return false
+            return ConnectOutcome.FAILED
         }
-        return connected.get()
+        return if (connected.get()) ConnectOutcome.CONNECTED else ConnectOutcome.FAILED
     }
 
     /** A killed helper can leave its socket path behind; a recreated socket gets a new identity. */
@@ -530,14 +556,24 @@ private class SessionTextDelivery(private val appContext: Context) {
 
     /** An older helper without the recipient guard must not receive physical text frames. */
     private fun fallbackCapabilityMatches(identity: SocketIdentity): Boolean {
-        val parent = endpoint().parentFile ?: return false
+        val version = fallbackCapabilityVersion(identity) ?: return false
+        return version == "recipient-v1" || version == "recipient-v2"
+    }
+
+    private fun fallbackCapabilityVersion(identity: SocketIdentity): String? {
+        val parent = endpoint().parentFile ?: return null
         return try {
-            File(parent, "text-input-capability").readText().trim() ==
-                "recipient-v1 ${identity.dev} ${identity.ino}"
+            val parts = File(parent, "text-input-capability").readText().trim().split(Regex("\\s+"))
+            if (parts.size != 3 || parts[1] != identity.dev.toString() || parts[2] != identity.ino.toString())
+                null
+            else parts[0]
         } catch (e: IOException) {
-            false
+            null
         }
     }
+
+    private fun helperSupportsRecipientTag(identity: SocketIdentity?): Boolean =
+        identity != null && fallbackCapabilityVersion(identity) == "recipient-v2"
 
     /** The helper refuses frames without the recipient sidecars, so do not consume a key for it. */
     private fun fallbackPrerequisites(): Boolean {
@@ -548,8 +584,9 @@ private class SessionTextDelivery(private val appContext: Context) {
 
     private fun endpoint(): File = File(LinuxRuntime.sessionRoot(appContext), "text-input.sock")
 
-    private fun lengthPrefix(size: Int): ByteArray {
-        val flagged = if (size == 0) size else size or Int.MIN_VALUE
+    private fun lengthPrefix(size: Int, recipientTagged: Boolean = false): ByteArray {
+        var flagged = if (size == 0) size else size or Int.MIN_VALUE
+        if (recipientTagged && size != 0) flagged = flagged or RECIPIENT_TAG
         return byteArrayOf(
             (flagged ushr 24).toByte(),
             (flagged ushr 16).toByte(),
@@ -571,6 +608,8 @@ private class SessionTextDelivery(private val appContext: Context) {
         const val TIMEOUT_MS = 3000
         const val CONNECT_TIMEOUT_MS = 250L
         const val FALLBACK_CHECK_MS = 500L
+        const val FALLBACK_REFRESH_MS = 250L
+        const val RECIPIENT_TAG = 1 shl 30
         const val RECIPIENT_WATCH_MS = 5L
         const val INITIAL_DELAY_MS = 500L
         const val MAX_DELAY_MS = 5000L
