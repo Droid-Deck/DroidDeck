@@ -31,7 +31,6 @@ import java.util.concurrent.TimeUnit
 // the app processes themselves. The worker execs the program in place; its binder fd stays open
 // across the exec, so the system keeps the process as a live service process. The program's own
 // children are still counted. See docs/phantom-processes.md.
-// /
 open class GuestWorker : Service() {
     private val binder = object : Binder() {
         override fun onTransact(code: Int, data: Parcel, reply: Parcel?, flags: Int): Boolean {
@@ -154,7 +153,6 @@ open class GuestWorker : Service() {
     // Binder fds stay open across the exec, at [from] or above, where no fd of the program goes.
     // Returns the highest fd used, the one on /dev/binder, whose closing Android takes for
     // the death of this process, and the numbers of the binder fds copied.
-    // /
     private fun keepBinderOpen(from: Int): Triple<Int, Int, Set<Int>> {
         var highest = from - 1
         var binder = -1
@@ -488,7 +486,6 @@ object GuestWorkers {
     // Whether Android's child-process limit is out of the session's way: as the running session
     // started (a proot session, or one whose root fell back to a counted start, is not), else as
     // the next one would start.
-    // /
     fun limitHandled(context: Context): Boolean =
         sessionRootUncounted ?: (NativeGuest.sessionMode != false && handoffAllowed(context) && NativeGuest.nextSession(context))
 
@@ -500,7 +497,6 @@ object GuestWorkers {
     // Runs [argv] (a host command line) as the main process of a free worker with [env] and the
     // fds in [stdio] as its 0, 1 and 2. Returns its pid, or -1. Blocks: not for the main thread.
     // [onExit] runs once the process is gone.
-    // /
     fun start(context: Context, argv: List<String>, env: List<String>, stdio: List<ParcelFileDescriptor>, onExit: (Int) -> Unit): Int =
         start(context, argv, env, stdio, IntArray(stdio.size) { it }, onExit)
 
@@ -512,7 +508,6 @@ object GuestWorkers {
     // [commit] runs with the pid before the worker may run the program; false, and it does not.
     // [confirmed] runs once the worker has taken it on, just before it is told to run it; false, and it does not.
     // [owner]: the session asking (the one a guest's request names), else the latest.
-    // /
     private fun start(context: Context, argv: List<String>, env: List<String>, fds: List<ParcelFileDescriptor>, targets: IntArray,
                       guest: Boolean, onExit: (Int) -> Unit, commit: (Int) -> Boolean = { true },
                       confirmed: () -> Boolean = { true }, owner: Int = session,
@@ -777,7 +772,6 @@ object GuestWorkers {
     // the death first and the zygote's status later: as UNKNOWN, 0, or, when the app unbound the worker
     // before Android saw its program exit, as its own kill of an empty process (OTHER, "too many
     // empty", 0), and then EXIT_SELF with the exit code or the signal.
-    // /
     internal fun waitStatus(reason: Int, status: Int): Int? = when {
         // an exit code only when the process exited itself; a signal number otherwise (a native crash)
         reason == android.app.ApplicationExitInfo.REASON_EXIT_SELF -> (status and 0xff) shl 8
