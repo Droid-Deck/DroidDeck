@@ -116,6 +116,18 @@ class PageCacheNative {
         try (var files = Files.list(Path.of("/proc/self/fd"))) { return files.count(); }
     }
 
+    static boolean canWatch(Path... paths) {
+        try (var limit = Files.newBufferedReader(Path.of("/proc/sys/fs/inotify/max_user_watches"));
+             var watcher = Path.of(".").getFileSystem().newWatchService()) {
+            int quota = Integer.parseInt(limit.readLine());
+            if (quota / 8 < paths.length) return false;
+            for (var path : paths) path.register(watcher, java.nio.file.StandardWatchEventKinds.ENTRY_CREATE);
+            return true;
+        } catch (java.io.IOException | NumberFormatException | UnsupportedOperationException e) {
+            return false;
+        }
+    }
+
     static void testWatch() throws Exception {
         Files.createFile(Path.of("deny-limit"));
         Path capped = Files.createDirectory(Path.of("capped"));
@@ -140,6 +152,8 @@ class PageCacheNative {
             if (collect(card, 4, new ArrayList<>(), () -> true, watch) != COMPLETE)
                 throw new AssertionError("incomplete walk");
             if (watch[0] < 0) {
+                if (canWatch(Path.of("card"), apps, dir.getParent(), dir))
+                    throw new AssertionError("incomplete watch on a capable host");
                 System.out.println("Skipping watch scenarios: no inotify coverage on this host");
                 return;
             }
