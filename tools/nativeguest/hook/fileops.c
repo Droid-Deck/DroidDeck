@@ -1,6 +1,6 @@
 // Part of libddnatv-hook.so, included by ddnatv-hook.c (one translation unit, so the
 // parts share their static functions and are built with the same command as before).
-//
+
 // Other file operations: access, chmod, unlink, mkdir, rename, readlink, extended attributes,
 // links, times, truncate, statfs, the working directory, realpath and scandir.
 
@@ -859,4 +859,4 @@ __asm__(
 );
 #endif
 
-#endif /* !DDNATV_HOST_TEST */
+#endif // !DDNATV_HOST_TEST
