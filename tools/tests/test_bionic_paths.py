@@ -3,6 +3,7 @@ import importlib.util
 import os
 import re
 import runpy
+import shlex
 import shutil
 import subprocess
 import tempfile
@@ -66,6 +67,53 @@ class ToolArguments(unittest.TestCase):
     def test_wine_keeps_the_guest_root(self):
         self.assertIn('DROIDDECK_GUEST_ROOT) ;;', LAUNCH.read_text())
 
+    def test_only_upscaler_wine_on_npu_devices_searches_for_fastrpc(self):
+        text = LAUNCH.read_text()
+        block = text[text.index('LIBS=$PACK/egl:'):text.index('is_builtin()')]
+        base = '/pack/egl:/files/lib:/pack/lib:/system/lib64'
+        with tempfile.TemporaryDirectory(prefix='vendor paths ') as tmp:
+            block = re.sub(r'(/system)?/vendor/lib64', lambda m: shlex.quote(tmp + m[0]), block)
+            script = block + 'linker() { echo "$LD_LIBRARY_PATH"; }\nLINKER=linker\nwine_\nwineserver_\n'
+
+            manifest = Path(tmp) / 'VK_LAYER_DROIDDECK_upscale.json'
+            manifest.touch()
+
+            def libs(layer=True, npu='1', enabled='1', disabled=None, **loader):
+                env = dict(PACK='/pack', F='/files', UPSCALE_LAYER=f':{tmp}' if layer else '',
+                           DROIDDECK_UPSCALE_LAYER=tmp, DROIDDECK_UPSCALE=enabled, DROIDDECK_UPSCALE_NPU=npu)
+                env.update(loader)
+                if disabled is not None:
+                    env['DROIDDECK_UPSCALE_DISABLE'] = disabled
+                wine, server = subprocess.check_output(['sh', '-c', script], env=env, text=True).splitlines()
+                self.assertEqual(base, server)
+                return wine
+
+            self.assertEqual(base, libs())
+            for name in ('system/vendor/lib64', 'vendor/lib64'):
+                vendor = Path(tmp) / name
+                vendor.mkdir(parents=True)
+                (vendor / 'libcdsprpc.so').touch()
+                self.assertEqual(f'{base}:{vendor}', libs())
+            self.assertEqual(base, libs(layer=False))
+            self.assertEqual(base, libs(npu='0'))
+            self.assertEqual(base, libs(disabled='1'))
+            self.assertEqual(base, libs(disabled=''))
+            self.assertEqual(base, libs(disabled='0'))
+            self.assertEqual(base, libs(enabled='0'))
+            for exclusion in ('~implicit~', '~all~', '*', manifest.stem, 'other,*DroidDeck*,last',
+                              'VK_LAYER_DROIDDECK_*', '*_upscale'):
+                with self.subTest(exclusion=exclusion):
+                    self.assertEqual(base, libs(VK_LOADER_LAYERS_DISABLE=exclusion))
+            with_rpc = f'{base}:{vendor}'
+            self.assertEqual(with_rpc, libs(VK_LOADER_LAYERS_DISABLE='*gamescope*,~explicit~'))
+            self.assertEqual(with_rpc, libs(VK_LOADER_LAYERS_DISABLE='~implicit~', VK_LOADER_LAYERS_ALLOW='*upscale'))
+            self.assertEqual(with_rpc, libs(VK_LOADER_LAYERS_DISABLE='*', VK_LOADER_LAYERS_ENABLE=manifest.stem))
+            self.assertEqual(base, libs(disabled='1', VK_LOADER_LAYERS_ENABLE=manifest.stem))
+            self.assertEqual(base, libs(VK_IMPLICIT_LAYER_PATH='/another/layer'))
+            self.assertEqual(with_rpc, libs(VK_IMPLICIT_LAYER_PATH=f'/another/layer:{tmp}/'))
+            manifest.unlink()
+            self.assertEqual(base, libs())
+
     def test_winepath_is_translated_and_kept_for_bionic(self):
         text = PROTON.read_text()
         self.assertIn('for v in XODUS_MOUNT_ROOT XODUS_CONTENT_ROOTS WINEPATH; do', text)
@@ -121,6 +169,17 @@ class ToolArguments(unittest.TestCase):
         env = dict(PATH=os.environ['PATH'], DROIDDECK_BIONIC_KEEP='PATH', DROIDDECK_NO_STEAM='1')
         result = subprocess.run(['sh', '-c', block + 'env\n'], env=env, text=True, capture_output=True, check=True)
         self.assertIn('DROIDDECK_NO_STEAM=1', result.stdout.splitlines())
+
+    def test_ubwc_feature_hint_reaches_wine(self):
+        text = LAUNCH.read_text()
+        block = text[text.index('KEEP="'):text.index('export PATH=/system/bin')]
+        for value in ('enable_tp_ubwc_flag_hint=1', 'enable_tp_ubwc_flag_hint=0'):
+            with self.subTest(value=value):
+                env = dict(PATH=os.environ['PATH'], DROIDDECK_BIONIC_KEEP='PATH', FD_DEV_FEATURES=value, OTHER='x')
+                result = subprocess.run(['sh', '-c', block + 'env\n'], env=env, text=True, capture_output=True, check=True)
+                lines = result.stdout.splitlines()
+                self.assertIn(f'FD_DEV_FEATURES={value}', lines)
+                self.assertNotIn('OTHER=x', lines)
 
 
 def lsteamclient(**env):

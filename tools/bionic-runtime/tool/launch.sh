@@ -41,7 +41,7 @@ for v in $(env | sed -n 's/^\([A-Za-z_][A-Za-z0-9_]*\)=.*/\1/p'); do
     ANDROID_*|BOOTCLASSPATH|DEX2OATBOOTCLASSPATH|SYSTEMSERVERCLASSPATH|EXTERNAL_STORAGE|ASEC_MOUNTPOINT) ;;
     FAKE_*|SDL_*|DD_WIDTH|DD_HEIGHT|DD_VK_DRIVER|WINEDLLOVERRIDES|WINEPATH) ;;
     DISPLAY|GAMESCOPE_WAYLAND_DISPLAY|GAMESCOPE_WSI_ENSURE_MIN_IMAGE_COUNT|FEX_*) ;;
-    TU_DEBUG|MESA_NO_ERROR|DXVK_CONFIG|DXVK_HUD|DROIDDECK_FORCE_SSBS|DROIDDECK_NO_STEAM|BANNER_AUDIO_DIRECT_*) ;;
+    TU_DEBUG|FD_DEV_FEATURES|MESA_NO_ERROR|DXVK_CONFIG|DXVK_HUD|DROIDDECK_FORCE_SSBS|DROIDDECK_NO_STEAM|BANNER_AUDIO_DIRECT_*) ;;
     mesa_glthread|vblank_mode|ZINK_*|GALLIUM_HUD|GALLIUM_THREAD) ;;
     DD_SYNC|DD_FSYNC_FIRST|DD_SYNC_FALLBACK|PROTON_NO_ESYNC|PROTON_NO_FSYNC|PROTON_NO_NTSYNC|WINEESYNC|DD_SEMPOOL) ;;
     PROTON_USE_D7VK) ;;
@@ -201,11 +201,50 @@ case "$KEEP" in *" mesa_glthread "*) ;; *) export mesa_glthread=false ;; esac
 
 # egl/ first: the layer's own lib/ carries a Wayland-only Mesa EGL of the same names, which winex11 cannot use
 LIBS=$PACK/egl:$F/lib:$PACK/lib:/system/lib64
+# A bundled QNN stub loaded outside sphal needs FastRPC in Wine's own namespace.
+# The upscaler can switch to an NPU engine while the game is running.
+WINE_LIBS=$LIBS
+upscaler_visible() {
+  # An implicit layer path override replaces VK_ADD_IMPLICIT_LAYER_PATH.
+  case ":${VK_IMPLICIT_LAYER_PATH-$DROIDDECK_UPSCALE_LAYER}:" in
+    *:"$DROIDDECK_UPSCALE_LAYER":*|*:"$DROIDDECK_UPSCALE_LAYER/":*) ;;
+    *) return 1 ;;
+  esac
+  [ -n "${VK_LOADER_LAYERS_DISABLE:-}" ] || return 0
+  # Loader filters are comma-separated names with optional leading/trailing stars.
+  awk '
+    function matches(list, disabling, filters, n, i, p) {
+      n = split(tolower(list), filters, ",")
+      for (i = 1; i <= n; i++) {
+        p = filters[i]
+        if (p == "~all~" || (disabling && p == "~implicit~")) return 1
+        if (p == "" || p !~ /^\*?[a-z0-9_]*\*?$/) continue
+        gsub(/\*/, ".*", p)
+        if ("vk_layer_droiddeck_upscale" ~ ("^" p "$")) return 1
+      }
+      return 0
+    }
+    BEGIN {
+      exit (matches(ENVIRON["VK_LOADER_LAYERS_DISABLE"], 1) &&
+            !matches(ENVIRON["VK_LOADER_LAYERS_ALLOW"], 0) &&
+            !matches(ENVIRON["VK_LOADER_LAYERS_ENABLE"], 0))
+    }'
+}
+# Vulkan tests the enable value but the presence of the disable variable.
+if [ -n "$UPSCALE_LAYER" ] && [ "${DROIDDECK_UPSCALE_NPU:-}" = 1 ] &&
+   [ "${DROIDDECK_UPSCALE:-}" = 1 ] && [ -z "${DROIDDECK_UPSCALE_DISABLE+x}" ] &&
+   [ -r "$DROIDDECK_UPSCALE_LAYER/VK_LAYER_DROIDDECK_upscale.json" ] && upscaler_visible; then
+  for dir in /vendor/lib64 /system/vendor/lib64; do
+    [ -r "$dir/libcdsprpc.so" ] || continue
+    WINE_LIBS=$LIBS:$dir
+    break
+  done
+fi
 SEMPOOL=
 case "${DD_SEMPOOL:-}" in ""|0) ;; *) SEMPOOL=$PACK/preload/libsempool.so: ;; esac
 PRELOAD=$PACK/preload/libexecshim.so:$PACK/preload/libnotag.so:$PACK/preload/libfakeinput.so:$PACK/preload/libsteamshm.so
 WINE_PRELOAD=$PACK/preload/libexecshim.so:$PACK/preload/libnotag.so:$SEMPOOL$PACK/preload/libfakeinput.so:$PACK/preload/libsteamshm.so
-wine_() { LD_LIBRARY_PATH=$LIBS LD_PRELOAD=$WINE_PRELOAD "$LINKER" "$F/lib/wine/aarch64-unix/wine" "$@"; }
+wine_() { LD_LIBRARY_PATH=$WINE_LIBS LD_PRELOAD=$WINE_PRELOAD "$LINKER" "$F/lib/wine/aarch64-unix/wine" "$@"; }
 wineserver_() { LD_LIBRARY_PATH=$LIBS LD_PRELOAD=$PRELOAD "$LINKER" "$F/bin/wineserver" "$@"; }
 
 is_builtin() { head -c 128 "$1" 2>/dev/null | grep -q "Wine builtin DLL"; }

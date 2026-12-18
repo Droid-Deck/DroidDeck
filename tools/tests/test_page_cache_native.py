@@ -19,9 +19,32 @@ class PageCacheNativeTest(unittest.TestCase):
             # Permission bits alone cannot force an unreadable subtree when tests run as root.
             fault = work / "unreadable.c"
             fault.write_text("""
+#define _GNU_SOURCE
+#include <dirent.h>
 #include <errno.h>
+#include <fcntl.h>
 #include <fts.h>
 #include <string.h>
+#include <unistd.h>
+
+struct dirent *__real_readdir(DIR *);
+struct dirent *__wrap_readdir(DIR *dir) {
+  struct dirent *entry = __real_readdir(dir);
+  if (entry && !strcmp(entry->d_name, "ioerror")) { errno = EIO; return NULL; }
+  if (entry && !strcmp(entry->d_name, "disappeared")) unlinkat(dirfd(dir), entry->d_name, 0);
+  if (entry && !strncmp(entry->d_name, "unknown", 7)) entry->d_type = DT_UNKNOWN;
+  return entry;
+}
+
+int __real_openat(int, const char *, int, ...);
+int __wrap_openat(int fd, const char *name, int flags, ...) {
+  if (!strcmp(name, "unreadable")) { errno = EACCES; return -1; }
+  if (!strcmp(name, "exhausted")) { errno = EMFILE; return -1; }
+  if (!strcmp(name, "swapped")) {
+    if (unlinkat(fd, name, AT_REMOVEDIR) || symlinkat("../outside", fd, name)) _exit(91);
+  }
+  return __real_openat(fd, name, flags);
+}
 
 FTSENT *__real_fts_read(FTS *tree);
 FTSENT *__wrap_fts_read(FTS *tree) {
@@ -35,7 +58,8 @@ FTSENT *__wrap_fts_read(FTS *tree) {
 }
 """)
             subprocess.run(["cc", "-shared", "-fPIC", "-I", include, "-I", include / "linux",
-                            NATIVE, fault, "-Wl,--wrap=fts_read", "-o", work / "libsdnative.so"], check=True)
+                            NATIVE, fault, "-Wl,--wrap=fts_read,--wrap=openat,--wrap=readdir",
+                            "-o", work / "libsdnative.so"], check=True)
             root = work / "root"
             sub = root / "nested"
             sub.mkdir(parents=True)
@@ -46,17 +70,36 @@ FTSENT *__wrap_fts_read(FTS *tree) {
             (sub / "link").symlink_to(root / "large")
             with open(os.fsencode(sub) + b"/bad\xff", "wb") as f:
                 f.write(b"12345")
+            wide = work / "wide"
+            wide.mkdir()
+            for i in range(1100):
+                (wide / str(i)).write_bytes(b"1234")
             source = work / "PageCacheNative.java"
             source.write_text("""
 package com.droiddeck.launcher.session;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.HashSet;
+import java.util.Set;
 
 class PageCacheNative {
     static final int FALLBACK = 0, COMPLETE = 1, PARTIAL = 2;
     static native int collect(byte[] root, long minimum, ArrayList<byte[]> results, java.util.function.BooleanSupplier active);
     static native int fadviseDontNeed(byte[] path);
+
+    static void expect(String root, int status, String... expected) {
+        ArrayList<byte[]> paths = new ArrayList<>();
+        int actual = collect(root.getBytes(), 4, paths, () -> true);
+        Set<String> found = new HashSet<>();
+        for (byte[] p : paths) found.add(new String(p));
+        if (actual != status || paths.size() != expected.length || !found.equals(Set.of(expected)))
+            throw new AssertionError(root + " status " + actual + " paths " + found);
+    }
+
+    static long openCount() throws Exception {
+        try (var files = Files.list(Path.of("/proc/self/fd"))) { return files.count(); }
+    }
 
     public static void main(String[] args) throws Exception {
         System.loadLibrary("sdnative");
@@ -76,9 +119,81 @@ class PageCacheNative {
             throw new AssertionError("a failed subtree must not discard readable siblings or count as a complete walk");
         paths.clear();
         if (collect("alias".getBytes(), 4, paths, () -> false) != PARTIAL || !paths.isEmpty()) throw new AssertionError("cancelled");
+
+        Files.createDirectories(Path.of("outside"));
+        Files.writeString(Path.of("outside/hidden"), "1234");
+        Files.createDirectories(Path.of("tree/swapped"));
+        Files.createDirectories(Path.of("tree/unknownDir"));
+        Files.writeString(Path.of("tree/unknownDir/unknownFile"), "1234");
+        Files.createSymbolicLink(Path.of("tree/unknownLink"), Path.of("../outside"));
+        expect("tree", PARTIAL, "tree/unknownDir/unknownFile");
+        if (!Files.isSymbolicLink(Path.of("tree/swapped"))) throw new AssertionError("openat not exercised");
+        expect("tree/", COMPLETE, "tree/unknownDir/unknownFile");
+
+        Files.createDirectories(Path.of("faults/dir"));
+        Files.writeString(Path.of("faults/dir/ioerror"), "1234");
+        Files.writeString(Path.of("faults/sibling"), "1234");
+        expect("faults", PARTIAL, "faults/sibling");
+        Files.delete(Path.of("faults/dir/ioerror"));
+        Files.writeString(Path.of("faults/disappeared"), "1234");
+        expect("faults", PARTIAL, "faults/sibling");
+
+        Files.createDirectories(Path.of("fallback/exhausted"));
+        Files.writeString(Path.of("fallback/before"), "1234");
+        Files.writeString(Path.of("fallback/exhausted/after"), "1234");
+        expect("fallback", COMPLETE, "fallback/before", "fallback/exhausted/after");
+        Path deep = Path.of("deep/" + "sub/".repeat(48));
+        Files.createDirectories(deep);
+        Files.writeString(deep.resolve("leaf"), "1234");
+        Files.writeString(Path.of("deep/first"), "1234");
+        expect("deep", COMPLETE, "deep/first", deep.resolve("leaf").toString());
+        Files.createDirectory(Path.of("deep/unreadable"));
+        expect("deep", PARTIAL, "deep/first", deep.resolve("leaf").toString());
+
+        long fds = openCount();
+        for (int i = 0; i < 4; i++) {
+            paths.clear();
+            int[] calls = {0};
+            if (collect("wide".getBytes(), 4, paths, () -> ++calls[0] == 1) != PARTIAL ||
+                    calls[0] != 2 || paths.isEmpty() || paths.size() >= 1100) throw new AssertionError("mid-walk cancel");
+            expect("fallback", COMPLETE, "fallback/before", "fallback/exhausted/after");
+        }
+        if (openCount() != fds) throw new AssertionError("descriptor leak");
     }
 }
 """)
             subprocess.run(["javac", "-d", work, source], check=True)
-            subprocess.run(["java", "-Djava.library.path=.", "com.droiddeck.launcher.session.PageCacheNative"],
+            subprocess.run(["java", "-Xcheck:jni", "-Djava.library.path=.", "com.droiddeck.launcher.session.PageCacheNative"],
+                           cwd=work, check=True, timeout=10)
+
+    def test_thread_signals_ignore_signal_across_exec(self):
+        with tempfile.TemporaryDirectory() as temp:
+            work = Path(temp)
+            include = Path(shutil.which("javac")).resolve().parents[1] / "include"
+            subprocess.run(["cc", "-shared", "-fPIC", "-Wall", "-Wextra", "-Werror",
+                            "-I", include, "-I", include / "linux",
+                            NATIVE, "-o", work / "libsdnative.so"], check=True)
+            source = work / "ThreadSignals.java"
+            source.write_text("""
+package com.droiddeck.launcher.session;
+
+class ThreadSignals {
+    static native int ignoreSignal(int signal);
+
+    public static void main(String[] args) throws Exception {
+        System.loadLibrary("sdnative");
+        if (ignoreSignal(0) == 0 || ignoreSignal(9) == 0 || ignoreSignal(65) == 0)
+            throw new AssertionError("invalid signal accepted");
+        int rc = ignoreSignal(36);
+        if (rc != 0) throw new AssertionError("ignoreSignal(36) failed: " + rc);
+        Process child = new ProcessBuilder(
+            "python3", "-c",
+            "import signal; assert signal.getsignal(36) == signal.SIG_IGN, signal.getsignal(36)"
+        ).inheritIO().start();
+        if (child.waitFor() != 0) throw new AssertionError("SIG_IGN not inherited across exec");
+    }
+}
+""")
+            subprocess.run(["javac", "-d", work, source], check=True)
+            subprocess.run(["java", "-Xcheck:jni", "-Djava.library.path=.", "com.droiddeck.launcher.session.ThreadSignals"],
                            cwd=work, check=True, timeout=10)
