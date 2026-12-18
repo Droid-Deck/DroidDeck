@@ -979,8 +979,8 @@ internal fun LaunchSettings(s: FrontEndState, a: FrontEndActions, host: MenuHost
     val localeState = game?.let { rememberGameLocaleSettings(it) }
     val wincompPicks = remember(wincompKey, wincompOpen) { wincompKey?.let { com.droiddeck.launcher.session.WinComponents.picks(context, it) }.orEmpty() }
     val steamScope = game?.let { com.droiddeck.launcher.session.NoSteamLaunch.scope(it) }
-    val steamCard: (@Composable (Modifier) -> Unit)? = if (game != null && steamScope != null) { m ->
-        Box(m) { GameSettingsCard(host, game, steamScope) }
+    val steamCard: (@Composable (Modifier) -> Unit)? = if (game != null && localeState != null && steamScope != null) { m ->
+        Box(m) { GameSettingsCard(host, game, localeState) }
     } else null
     val frameGenMenuContent: @Composable () -> Unit = {
         FrameGenMenu(
@@ -1176,7 +1176,7 @@ internal fun runPendingBionicMoves(context: android.content.Context) {
 }
 
 internal class GameSettingsState(private val appContext: android.content.Context, val scope: String) {
-    var config by mutableStateOf(if (lastScope == scope) lastConfig else runCatching { com.droiddeck.launcher.session.GameEnvironmentStore.read(appContext) }.getOrNull())
+    var config by mutableStateOf(runCatching { com.droiddeck.launcher.session.GameEnvironmentStore.read(appContext) }.getOrNull())
     var saving by mutableStateOf(false)
     val noSteam: Boolean get() = config?.let { com.droiddeck.launcher.core.GameEnvironment.gameNoSteam(it, scope) } == true
 
@@ -1188,8 +1188,6 @@ internal class GameSettingsState(private val appContext: android.content.Context
                 .onFailure { android.util.Log.w("GameSettingsCard", "could not save the settings of $scope: ${it.message}") }.getOrNull()
             val next = written ?: runCatching { com.droiddeck.launcher.session.GameEnvironmentStore.read(appContext) }.getOrNull()
             com.droiddeck.launcher.stores.StoresState.post {
-                lastScope = scope
-                lastConfig = next
                 config = next
                 saving = false
             }
@@ -1197,8 +1195,6 @@ internal class GameSettingsState(private val appContext: android.content.Context
     }
 
     companion object {
-        @Volatile private var lastScope: String? = null
-        @Volatile private var lastConfig: com.droiddeck.launcher.core.GameEnvironment.Config? = null
         private val worker = java.util.concurrent.Executors.newSingleThreadExecutor { task ->
             Thread(task, "game-settings").apply { isDaemon = true }
         }
@@ -1220,8 +1216,7 @@ private fun rememberGameLocaleSettings(game: com.droiddeck.launcher.frontend.Lib
 }
 
 @Composable
-private fun GameSettingsCard(host: MenuHost, game: com.droiddeck.launcher.frontend.Library.SteamGame, scope: String) {
-    val state = rememberGameSettings(scope)
+private fun GameSettingsCard(host: MenuHost, game: com.droiddeck.launcher.frontend.Library.SteamGame, state: GameSettingsState) {
     SettingCard(stringResource(R.string.game_settings_card), stringResource(if (state.noSteam) R.string.game_steam_without else R.string.game_steam_with), "card:$GAME_SETTINGS_MENU", Modifier.fillMaxSize()) {
         host.open = if (host.open == GAME_SETTINGS_MENU) null else GAME_SETTINGS_MENU
     }

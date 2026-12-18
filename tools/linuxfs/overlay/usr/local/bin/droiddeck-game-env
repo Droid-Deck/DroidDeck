@@ -1244,7 +1244,16 @@ def without_pack(chosen_env, env):
 def locale_present(name, root=Path("/usr/lib/locale")):
     base, _, encoding = name.partition(".")
     encoding = encoding.lower().replace("utf-8", "utf8")
-    return (root / (base + ("." + encoding if encoding else "")) / "LC_CTYPE").is_file()
+    if (root / (base + ("." + encoding if encoding else "")) / "LC_CTYPE").is_file():
+        return True
+    if not (root / "locale-archive").is_file():
+        return False
+    wanted = base + ("." + encoding if encoding else "")
+    try:
+        listed = subprocess.run(["locale", "-a"], capture_output=True, text=True, timeout=10).stdout.split()
+    except (OSError, subprocess.SubprocessError):
+        return False
+    return wanted in listed
 
 
 def configured_lang(config, app_id):

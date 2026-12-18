@@ -460,6 +460,15 @@ class GameLocaleTest(unittest.TestCase):
         self.assertEqual(env["LANG"], "ja_JP.UTF-8")
         self.assertEqual(env["LANGUAGE"], "ja_JP:ja")
 
+    def test_locale_stored_in_the_archive_is_recognised(self):
+        root = Path(self.root.name)
+        (root / "locale-archive").write_bytes(b"")
+        present = MODULE["locale_present"]
+        done = type("Done", (), {"stdout": "C\nfr_FR.utf8\n"})()
+        with patch.dict(present.__globals__, {"subprocess": type("S", (), {"run": staticmethod(lambda *a, **k: done), "SubprocessError": Exception})}):
+            self.assertTrue(present("fr_FR.UTF-8", root))
+            self.assertFalse(present("it_IT.UTF-8", root))
+
     def test_missing_game_lang_keeps_the_environment(self):
         env = {"LANG": "fr_FR.UTF-8"}
         self.assertEqual(self.locale(env, True), env)

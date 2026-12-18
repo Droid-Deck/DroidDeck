@@ -3101,15 +3101,16 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
                 localeSaveInFlight = false
                 localeSaveResult = message
                 drawerGameLocaleSaving = false
+                liveInstance?.get()?.drawerGameLocaleSaving = false
                 deliverLocaleSaveResult()
             }
         }, "drawer-game-locale").start()
     }
 
     private fun deliverLocaleSaveResult() {
+        if (isFinishing || isDestroyed || !lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.RESUMED)) return
         val message = localeSaveResult ?: return
         localeSaveResult = null
-        if (isFinishing || isDestroyed) return
         Toast.makeText(this, message, Toast.LENGTH_LONG).show()
         refreshDrawerGameProfile()
     }
@@ -7367,6 +7368,8 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         if (!pipUi && !isInPictureInPictureMode) applySessionFullscreen()
         if (!SessionState.suspended) pausedFrame = null
         com.droiddeck.launcher.ui.Motion.refresh(this)
+        liveInstance = java.lang.ref.WeakReference(this)
+        drawerGameLocaleSaving = localeSaveInFlight
         deliverLocaleSaveResult()
         refreshHomeApp()
         if (::memoryHud.isInitialized && SessionState.running && SessionState.firstFrameSeen) memoryHud.refresh()
@@ -8360,6 +8363,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         private const val OTHER_APP_BACKOFF_MS = 10_000L
         @Volatile private var localeSaveInFlight = false
         @Volatile private var localeSaveResult: String? = null
+        @Volatile private var liveInstance: java.lang.ref.WeakReference<SessionActivity>? = null
         const val EXTRA_RETURN_HOME = "returnHome"
         private const val BLUETOOTH_CONNECT = "android.permission.BLUETOOTH_CONNECT"
         private const val REQUEST_BLUETOOTH = 31
