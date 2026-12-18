@@ -117,8 +117,19 @@ static void call_app_sigsys(int sig, siginfo_t *info, void *ctx) {
     for (int i = 0; i < n; i++)
         if (placed[i] && regs[which[i]] == placed[i])
             regs[which[i]] = saved[i];
-        else if (placed[i] && regs[which[i]] > placed[i] && regs[which[i]] < placed[i] + placed_len[i])
-            regs[which[i]] = saved[i] + (strlen((const char *)saved[i]) + 1 - placed_len[i]) + (regs[which[i]] - placed[i]);
+        else if (placed[i] && regs[which[i]] > placed[i] && regs[which[i]] < placed[i] + placed_len[i]) {
+            const char *host = (const char *)saved[i];
+            const char *guest = (const char *)placed[i];
+            size_t host_len = strlen(host) + 1;
+            size_t suffix = 0;
+            while (suffix < host_len && suffix < placed_len[i] && host[host_len - 1 - suffix] == guest[placed_len[i] - 1 - suffix])
+                suffix++;
+            size_t offset = regs[which[i]] - placed[i];
+            size_t guest_prefix = placed_len[i] - suffix;
+            size_t host_prefix = host_len - suffix;
+            regs[which[i]] = saved[i] + (offset >= guest_prefix ? host_prefix + offset - guest_prefix
+                                                                : (offset < host_prefix ? offset : host_prefix));
+        }
 #endif
 }
 

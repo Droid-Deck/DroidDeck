@@ -41,6 +41,10 @@ static long call_orig_syscall(long number, unsigned long a1, unsigned long a2, u
 
 static const char *guest_path_of_host_dir(const char *dir, char *out, size_t size) {
   static const char root[] = "/host/root";
+  if (strncmp(dir, "/t/", 3) == 0) {
+    int n = snprintf(out, size, "/longer%s", dir + 2);
+    return n > 0 && (size_t)n < size ? out : NULL;
+  }
   if (strncmp(dir, root, sizeof(root) - 1) != 0 || dir[sizeof(root) - 1] != '/') return NULL;
   size_t n = strlen(dir + sizeof(root) - 1);
   if (n >= size) return NULL;
@@ -76,6 +80,7 @@ static void app_handler(int sig, siginfo_t *info, void *ctx) {
   for (int i = 0; i < 4; i++) show(g_seen[i], regs[i]);
   if (g_edit == 1) regs[1] = (unsigned long long)g_edited;
   if (g_edit == 2) regs[1] += 5;
+  if (g_edit == 3) regs[1] += 8;
   regs[0] = (unsigned long long)-13;
 }
 
@@ -146,6 +151,14 @@ int main(void) {
   trap("advanced", 56, DDNATV_HOST_AUDIT_ARCH, NULL, font, NULL, NULL, 0);
   printf("advanced-r1 %s\n", (const char *)g_last_r1);
   printf("advanced-in-caller %d\n", g_last_r1 >= (unsigned long long)font && g_last_r1 < (unsigned long long)font + sizeof(font));
+  char bound[] = "/t/f";
+  trap("expanded-prefix", 56, DDNATV_HOST_AUDIT_ARCH, NULL, bound, NULL, NULL, 0);
+  printf("expanded-prefix-r1 %s %d\n", (const char *)g_last_r1,
+         g_last_r1 >= (unsigned long long)bound && g_last_r1 < (unsigned long long)bound + sizeof(bound));
+  g_edit = 3;
+  trap("expanded-suffix", 56, DDNATV_HOST_AUDIT_ARCH, NULL, bound, NULL, NULL, 0);
+  printf("expanded-suffix-r1 %s %d\n", (const char *)g_last_r1,
+         g_last_r1 >= (unsigned long long)bound && g_last_r1 < (unsigned long long)bound + sizeof(bound));
   g_edit = 0;
   return 0;
 }
@@ -205,6 +218,12 @@ class AppSigsysForwardingTest(unittest.TestCase):
     def test_a_handler_that_advances_a_path_pointer_lands_in_the_callers_string(self):
         self.assertEqual("share/fonts/a.ttf", self.lines["advanced-r1"])
         self.assertEqual("1", self.lines["advanced-in-caller"])
+
+    def test_a_pointer_advanced_into_an_expanded_bind_prefix_stays_in_the_callers_string(self):
+        self.assertEqual("/f 1", self.lines["expanded-prefix-r1"])
+
+    def test_a_pointer_advanced_past_an_expanded_bind_prefix_maps_to_the_same_character(self):
+        self.assertEqual("f 1", self.lines["expanded-suffix-r1"])
 
 
 if __name__ == "__main__":
