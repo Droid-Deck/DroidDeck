@@ -1,5 +1,5 @@
-/* The queue of lsfg_npu_host.cpp with the engine's real worker (lsfg_npu_pipe.c), a service that answers here, and a GPU whose
- * fences the cases signal. test_lsfg_npu_queue.py puts the small classes below in the place of the LSFG chain's headers. */
+// The queue of lsfg_npu_host.cpp with the engine's real worker (lsfg_npu_pipe.c), a service that answers here, and a GPU whose
+// fences the cases signal. test_lsfg_npu_queue.py puts the small classes below in the place of the LSFG chain's headers.
 #include "lsfg_npu_host.hpp"
 
 #include <fcntl.h>
@@ -28,7 +28,7 @@ extern "C" {
 
 using namespace lsfg;
 
-/* ---------- the GPU ---------- */
+// ---------- the GPU ----------
 static constexpr int kPlaces = 6;
 static std::atomic<int> signalled[kPlaces + 1], waiting[kPlaces + 1];
 static uint64_t sent, finished;
@@ -36,7 +36,7 @@ static int supported = 1, supportedAsked, canQueue = 1, settles, lastFence;
 static int copyImageCalls, toBufferCalls, forgotImages;
 static int shaderModulesCreated, computeDispatches;
 static uintptr_t nextVkHandle = 0x100;
-/* What the host and the worker logged: the budget case reads it. */
+// What the host and the worker logged: the budget case reads it.
 static std::mutex logLock;
 static std::vector<std::string> logLines;
 static int said(const char* part) {
@@ -46,7 +46,7 @@ static int said(const char* part) {
     return n;
 }
 static std::vector<VkImage> forgotList;
-/* The host's clock (the build renames its clock_gettime to this one): a paused test machine is no pause of the game. */
+// The host's clock (the build renames its clock_gettime to this one): a paused test machine is no pause of the game.
 static double clockMs = 1000;
 extern "C" int clock_gettime(clockid_t, struct timespec* t) noexcept {
     t->tv_sec = (time_t)(clockMs / 1e3);
@@ -149,7 +149,7 @@ static void cmdBindDescriptorSets(VkCommandBuffer, VkPipelineBindPoint, VkPipeli
 static void cmdDispatch(VkCommandBuffer, uint32_t, uint32_t, uint32_t) { computeDispatches++; }
 namespace lsfg { LsfgVkDispatch vkd; }
 
-/* ---------- the service ---------- */
+// ---------- the service ----------
 struct lsfg_npu {
     lsfg_npu_msg layout;
     uint8_t* mem;
@@ -281,7 +281,7 @@ int lsfg_npu_bac_t1(lsfg_npu*, uint32_t, uint32_t, int reset, int, lsfg_npu_msg*
 void lsfg_npu_close(lsfg_npu* n) { delete[] n->mem; delete n; }
 }
 
-/* ---------- the cases ---------- */
+// ---------- the cases ----------
 static Device device;
 static LsfgChain chain;
 static LsfgShaders shaders;
@@ -342,7 +342,7 @@ static void order() {
     drain();
 }
 
-/* A failed answer: no game frame is lost, and frames go on without generated ones until the engine is there again. */
+// A failed answer: no game frame is lost, and frames go on without generated ones until the engine is there again.
 static void late() {
     run(20);
     failNext = 1;
@@ -360,8 +360,8 @@ static void late() {
     assert(opened == before + 1 && generated.back() == 2);
 }
 
-/* A failed answer while the worker already has the next frame and waits for its inputs: the worker hands the failed answer over
- * before that wait, and the compositor does not wait for it either. */
+// A failed answer while the worker already has the next frame and waits for its inputs: the worker hands the failed answer over
+// before that wait, and the compositor does not wait for it either.
 static void stuck() {
     run(20);
     drain();
@@ -385,7 +385,7 @@ static void stuck() {
     assert(generated.back() == 0);
 }
 
-/* x2, the next frame posted before the last is answered: each gets its own motion, not the next one's. */
+// x2, the next frame posted before the last is answered: each gets its own motion, not the next one's.
 static void motion() {
     lsfg_npu_pipe* p = lsfg_npu_pipe_new(nullptr);
     lsfg_npu_pipe_set_connect(p, lsfg_npu_local_open, nullptr);
@@ -422,7 +422,7 @@ static void motion() {
     lsfg_npu_pipe_close(p);
 }
 
-/* The game stood still: what it showed last is old, and the engine's history begins anew. */
+// The game stood still: what it showed last is old, and the engine's history begins anew.
 static void standstill() {
     run(10);
     drain();
@@ -433,7 +433,7 @@ static void standstill() {
     assert(numbers[before] > numbers[before - 1] + 1 && generated[generated.size() - 10] == 0 && generated.back() == 2);
 }
 
-/* Frame generation goes off: what is on its way is given up, and a later start begins its history anew. */
+// Frame generation goes off: what is on its way is given up, and a later start begins its history anew.
 static void off() {
     run(10);
     frame(); frame(); frame();
@@ -451,7 +451,7 @@ static void off() {
     assert(settles > 0 && chain.queueDrops == drops + 1);
 }
 
-/* Frames that cannot be queued in between: neither order is left waiting for the other. */
+// Frames that cannot be queued in between: neither order is left waiting for the other.
 static void between() {
     const VkImage images[3]{};
     const VkImageView views[3]{};
@@ -475,7 +475,7 @@ static void between() {
     assert(generated.back() == 2);
 }
 
-/* An engine that does not open: the switch's row is told so once it has had the time to, and asks again later. */
+// An engine that does not open: the switch's row is told so once it has had the time to, and asks again later.
 static void unopened() {
     char why[192];
     openable = 0;
@@ -493,7 +493,7 @@ static void unopened() {
     assert(NpuHost::probe("/dsp", "/params", why, sizeof why) == LSFG_NPU_LOCAL_OK);
 }
 
-/* No Lossless.dll: the row answers for the NPU alone, and LSFG's own row says that Lossless Scaling is needed. */
+// No Lossless.dll: the row answers for the NPU alone, and LSFG's own row says that Lossless Scaling is needed.
 static void nodll() {
     char why[192];
     assert(NpuHost::probe("/dsp", "/nowhere/lsfg/npu/params", why, sizeof why) == LSFG_NPU_LOCAL_OK);
@@ -509,7 +509,7 @@ static void nodll() {
     rmdir(dir);
 }
 
-/* More images than the panel has refreshes are never asked for, and no fewer than one a game frame. */
+// More images than the panel has refreshes are never asked for, and no fewer than one a game frame.
 static void fit() {
     const float refresh = 120.0f;
     for (float game : {30.0f, 40.0f, 43.0f, 50.0f, 60.0f, 90.0f, 120.0f, 144.0f})
@@ -531,7 +531,7 @@ static void fit() {
     assert(host.fitRefresh(2, 0.0f) == 2 && host.fitRefresh(0, 1.0f) == 0);
 }
 
-/* Tier 1: LSFG_NPU_PLAN_F16 zero-conversion, direct-compose (queuedImage skips copy), direct ring (no queueOut copy), queuePeek, detach forget. */
+// Tier 1: LSFG_NPU_PLAN_F16 zero-conversion, direct-compose (queuedImage skips copy), direct ring (no queueOut copy), queuePeek, detach forget.
 static void t1_direct() {
     advertiseF16 = 1;
     // Prime queueMade_ with frame 0 (first frame builds queue).
@@ -579,7 +579,7 @@ static void t1_direct() {
     assert(forgotImages == (int)NpuHost::kFlights);
 }
 
-/* Tier 1: linear host-cached R8 mipmaps skip vkCmdCopyImageToBuffer completely. */
+// Tier 1: linear host-cached R8 mipmaps skip vkCmdCopyImageToBuffer completely.
 static void linear_mips() {
     advertiseF16 = 1;
     chain.EnableLinearQueued();
@@ -590,7 +590,7 @@ static void linear_mips() {
     assert(generated.back() == 2);
 }
 
-/* Tier 2: submit -> worker acquire_out -> take (x2 and x3) -> forget_fd. */
+// Tier 2: submit -> worker acquire_out -> take (x2 and x3) -> forget_fd.
 struct T2Pool {
     int outFds[4];
     int nextOut;
@@ -656,7 +656,7 @@ static void tier2() {
     for (int i = 0; i < 4; i++) close(pool.outFds[i]);
 }
 
-/* Tier 2 pre-rotation: portrait (h x w) outputs, real_rot slot on warm-up and steady-state, cleared on AGAIN, aborted on drop. */
+// Tier 2 pre-rotation: portrait (h x w) outputs, real_rot slot on warm-up and steady-state, cleared on AGAIN, aborted on drop.
 static void tier2_rot() {
     advertiseF16 = 1;
     advertiseTier2 = 1;
@@ -700,7 +700,7 @@ static void tier2_rot() {
     for (int i = 0; i < 4; i++) close(pool.outFds[i]);
 }
 
-/* Tier 2: transport timeout (-1) reconnects without disabling Tier 2; matching refusal (0) disables Tier 2 and leaves Tier 1 on the same session. */
+// Tier 2: transport timeout (-1) reconnects without disabling Tier 2; matching refusal (0) disables Tier 2 and leaves Tier 1 on the same session.
 static void tier2_fallback() {
     advertiseF16 = 1;
     advertiseTier2 = 1;
@@ -778,7 +778,7 @@ static void tier2_fallback() {
     for (int i = 0; i < 4; i++) close(pool.outFds[i]);
 }
 
-/* A file of its own, as each DMA-BUF is. */
+// A file of its own, as each DMA-BUF is.
 static int ownFile() {
     char path[] = "/tmp/droiddeck-t2-XXXXXX";
     const int fd = mkstemp(path);
@@ -791,14 +791,14 @@ static uint64_t inodeOf(int fd) {
     assert(fstat(fd, &st) == 0);
     return (uint64_t)st.st_ino;
 }
-/* The service was asked to map this file since the `from`th map (a freed file's inode number can come back). */
+// The service was asked to map this file since the `from`th map (a freed file's inode number can come back).
 static bool mappedSince(int from, uint64_t ino) {
     const int n = std::min(mappedN.load(), 512);
     for (int i = from; i < n; i++)
         if (mappedFiles[i] == ino) return true;
     return false;
 }
-/* One Tier 2 frame in the buffer `fd`, handed over and taken back. Returns its generated frames. */
+// One Tier 2 frame in the buffer `fd`, handed over and taken back. Returns its generated frames.
 static int t2Frame(int fd) {
     lsfg_npu_t2_buf b{};
     b.fd = fd;
@@ -815,8 +815,8 @@ static int t2Frame(int fd) {
     assert(done.real.handle == b.handle && done.realReady);
     return done.ngen;
 }
-/* The compositor frees the buffer behind `fd` (it forgets the fd first) and the number then names another file, as a
- * sync fence's would. Returns that file's inode. */
+// The compositor frees the buffer behind `fd` (it forgets the fd first) and the number then names another file, as a
+// sync fence's would. Returns that file's inode.
 static uint64_t freeAndReuse(int fd) {
     host.t2ForgetFd(fd);
     const int other = ownFile();
@@ -826,8 +826,8 @@ static uint64_t freeAndReuse(int fd) {
     return ino;
 }
 
-/* Tier 2 takes its previous frame only from the Tier 2 frame just before it. On a device, after Tier 1 frames, a Tier 2
- * frame sent the number of a buffer freed in between, by then another file, and its map was refused. */
+// Tier 2 takes its previous frame only from the Tier 2 frame just before it. On a device, after Tier 1 frames, a Tier 2
+// frame sent the number of a buffer freed in between, by then another file, and its map was refused.
 static void tier2_history() {
     advertiseF16 = 1;
     advertiseTier2 = 1;
@@ -866,7 +866,7 @@ static void tier2_history() {
     for (int i = 0; i < 4; i++) close(pool.outFds[i]);
 }
 
-/* One Tier 2 frame in a buffer the engine has not mapped yet, whose map is refused. */
+// One Tier 2 frame in a buffer the engine has not mapped yet, whose map is refused.
 static void t2RefusedFrame() {
     const int fd = ownFile();
     refuseT2Map = 1;
@@ -877,8 +877,8 @@ static void t2RefusedFrame() {
     close(fd);
 }
 
-/* A refused map gives Tier 1 for 30 s, then 60, then 90, with good Tier 2 frames between them, and after four refusals
- * in one engine session Tier 1 until the next session, which starts clean. */
+// A refused map gives Tier 1 for 30 s, then 60, then 90, with good Tier 2 frames between them, and after four refusals
+// in one engine session Tier 1 until the next session, which starts clean.
 static void tier2_refusals() {
     advertiseF16 = 1;
     advertiseTier2 = 1;
@@ -921,7 +921,7 @@ static void tier2_refusals() {
     for (int i = 0; i < 4; i++) close(pool.outFds[i]);
 }
 
-/* The chain's flow levels (and the motion images that go with them) as DroidDeck makes them, at its 80 % flow scale. */
+// The chain's flow levels (and the motion images that go with them) as DroidDeck makes them, at its 80 % flow scale.
 static void flowAt80(VkExtent2D e) {
     const uint32_t w = e.width * 4 / 5, h = e.height * 4 / 5;
     for (auto& set : chain.flow)
@@ -929,7 +929,7 @@ static void flowAt80(VkExtent2D e) {
     for (auto& m : chain.motion) m.extent = {((w + 1) / 2 + 1) / 2, ((h + 1) / 2 + 1) / 2};
 }
 
-/* Tier 2 DSP frame-budget gate: 2-, 4- and 6-HVX across 1080p/720p/540p, x2/x3/x4, 60/90/120 Hz, flow at 80 %. */
+// Tier 2 DSP frame-budget gate: 2-, 4- and 6-HVX across 1080p/720p/540p, x2/x3/x4, 60/90/120 Hz, flow at 80 %.
 static void tier2_budget() {
     advertiseF16 = 1;
     advertiseTier2 = 1;
@@ -1034,7 +1034,7 @@ static void tier2_budget() {
     assert(!host.t2Supported(e1080));
 }
 
-/* Tier 1 BacterIA HUD hold: zero Vulkan shaders/dispatches/DSP calls when off; live toggle on/off without DSP restart. */
+// Tier 1 BacterIA HUD hold: zero Vulkan shaders/dispatches/DSP calls when off; live toggle on/off without DSP restart.
 static void hud_hold_t1() {
     advertiseF16 = 1;
     advertiseBacteria = 1;
@@ -1134,7 +1134,7 @@ static void hud_hold_t1() {
     assert(shaderModulesCreated == 0 && computeDispatches == 0 && bacT1Calls == 0);
 }
 
-/* Tier 2 BacterIA HUD hold: sets TFG_DO_BACTERIA live without DSP restart and accounts for BacterIA in Tier 2 budget. */
+// Tier 2 BacterIA HUD hold: sets TFG_DO_BACTERIA live without DSP restart and accounts for BacterIA in Tier 2 budget.
 static void hud_hold_t2() {
     advertiseF16 = 1;
     advertiseTier2 = 1;
@@ -1202,8 +1202,8 @@ static void hud_hold_t2() {
     for (int i = 0; i < 4; i++) close(pool.outFds[i]);
 }
 
-/* A service that offers Tier 2 but not BacterIA (its slot 0 did not map). With the HUD hold on, no call of a frame asks
- * for BacterIA work, and the budget leaves the hold's cost out: dispatch and budget go by the same offer. */
+// A service that offers Tier 2 but not BacterIA (its slot 0 did not map). With the HUD hold on, no call of a frame asks
+// for BacterIA work, and the budget leaves the hold's cost out: dispatch and budget go by the same offer.
 static void hud_hold_t2_unoffered() {
     advertiseF16 = 1;
     advertiseTier2 = 1;
