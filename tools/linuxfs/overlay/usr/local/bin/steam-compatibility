@@ -910,7 +910,7 @@ dd_anticheat() {
   fi
   dd_game_cpus
   if declare -F dd_components >/dev/null; then dd_components "$tool" || return 1; fi
-  if [ "${DROIDDECK_COMPONENTS_CHECK_ONLY:-}" = 1 ]; then printf '%s\\n' 'DROIDDECK_COMPONENTS_ADMISSION=ok'; return 0; fi
+  if [ "${DROIDDECK_COMPONENTS_CHECK_ONLY:-}" = 1 ]; then printf '%s\\n' 'DROIDDECK_COMPONENTS_ADMISSION=ok'; exit 0; fi
   echo "droiddeck-proton: anti-cheat files in ${found#$game/}; running ${tool##*/} under FEX" >&2
   exec ${DD_TASKSET:-} /usr/local/bin/droiddeck-fex proton "$tool/proton" "$verb" "$@"
 }

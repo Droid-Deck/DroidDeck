@@ -192,9 +192,9 @@ def start(folder, appid, installer, game):
         idle(folder, appid, game)
         operation = secrets.token_hex(16)
         journal["phase"] = "patch-starting"
-        journal["operation"] = operation
+        journal["operationId"] = operation
         write(root / "operation.json", journal)
-        write(root / "patch-status.json", {"state": "starting", "startedAt": time.time(), "operation": operation})
+        write(root / "patch-status.json", {"state": "starting", "startedAt": time.time(), "operationId": operation})
         with (root / "patch.log").open("ab") as log:
             subprocess.Popen([sys.executable, str(Path(__file__).resolve()), "run", folder, appid, installer, game, operation],
                              stdin=subprocess.DEVNULL, stdout=log, stderr=log, start_new_session=True, close_fds=True)
@@ -247,7 +247,7 @@ def run_patch(folder, appid, installer, game, operation=None):
                 raise ValueError("The patch is already running or needs recovery")
             running = {"state": "running", "pid": os.getpid(), "generation": generation(os.getpid())}
             if operation is not None:
-                running["operation"] = operation
+                running["operationId"] = operation
             write(root / "patch-status.json", running)
             os.makedirs(prefix, exist_ok=True)
             setup = runpy.run_path(str(BIN / "droiddeck-store-launch"))["main"].__globals__
@@ -295,7 +295,7 @@ def run_patch(folder, appid, installer, game, operation=None):
                 raise ValueError("GOG patch installer exited with code %d; inspect patch.log" % code)
             done = {"state": "done", "exitCode": code}
             if operation is not None:
-                done["operation"] = operation
+                done["operationId"] = operation
             write(root / "patch-status.json", done)
         return 0
     except Exception as error:
@@ -303,16 +303,16 @@ def run_patch(folder, appid, installer, game, operation=None):
             with lock_file(root) as stream:
                 fcntl.lockf(stream, fcntl.LOCK_EX)
                 journal = read(root / "operation.json")
-                own_journal = operation is None or journal.get("operation") == operation
+                own_journal = operation is None or journal.get("operationId") == operation
                 if own_journal and journal.get("phase") == "patch-starting":
                     journal["phase"] = "patch-ready"
                     write(root / "operation.json", journal)
                 current = read(root / "patch-status.json")
-                own_status = current.get("operation") in (None, operation)
+                own_status = current.get("operationId") in (None, operation)
                 if own_status:
                     failed = {"state": "failed", "reason": str(error)}
                     if operation is not None:
-                        failed["operation"] = operation
+                        failed["operationId"] = operation
                     write(root / "patch-status.json", failed)
         except Exception:
             pass

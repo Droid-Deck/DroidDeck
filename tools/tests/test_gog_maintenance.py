@@ -319,8 +319,8 @@ class GogMaintenance(unittest.TestCase):
     def test_stale_worker_does_not_ack_a_successor_journal_or_status(self):
         download = self.control / "downloads"; download.mkdir()
         patch = download / "patch.exe"; patch.write_bytes(b"MZtest")
-        original_journal = {"phase": "patch-starting", "operation": "successor"}
-        original_status = {"state": "running", "pid": os.getpid(), "generation": "g", "operation": "successor"}
+        original_journal = {"phase": "patch-starting", "operation": "PATCH", "operationId": "successor"}
+        original_status = {"state": "running", "pid": os.getpid(), "generation": "g", "operationId": "successor"}
         G["write"](self.control / "operation.json", original_journal)
         G["write"](self.control / "patch-status.json", original_status)
         def boom(*args):

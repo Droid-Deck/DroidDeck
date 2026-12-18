@@ -2260,7 +2260,7 @@ dd_components "$1"
         rel = "files/lib/wine/dxvk/aarch64-windows/d3d11.dll"
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
-            lock = lambda base: hashlib.sha256(str(base).encode()).hexdigest()
+            lock = lambda base: hashlib.sha256(os.path.realpath(base).encode()).hexdigest()
             build = hashlib.sha256(b"build-1").hexdigest()
             bhash = lambda comp: hashlib.sha256(b"stock").hexdigest() + "-644"
 
