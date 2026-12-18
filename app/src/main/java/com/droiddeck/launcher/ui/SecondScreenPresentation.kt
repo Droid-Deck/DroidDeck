@@ -521,7 +521,7 @@ class SecondScreenPresentation(
                 handled
             },
             sendText = { text, recipient, hardware, batch ->
-                WaylandCompositor.textInputCommit(text, recipient, batch)
+                WaylandCompositor.textInputCommit(text, recipient, batch, hardware)
                 if (!hardware && fieldKeyboard && text == "\r") root.post { closeFieldKeyboard() }
             },
             recipientGeneration = { WaylandCompositor.textInputGeneration() },

@@ -19,7 +19,7 @@ int droiddeck_key_is_down(uint32_t evdev);
 void droiddeck_dispatch_pending_input(void);
 
 void droiddeck_on_clipboard_text(const char *utf8, int len);
-int droiddeck_on_text_input_fallback(const char *utf8, int len, int token, uint32_t generation);
+int droiddeck_on_text_input_fallback(const char *utf8, int len, int token, uint32_t generation, int hardware);
 void droiddeck_on_text_input(int enabled, const char *program, int x, int y, int w, int h);
 
 
@@ -58,8 +58,12 @@ void text_input_refresh_live_target(void);
 uint32_t droiddeck_ime_target_epoch(void);
 void text_input_set_generation_path(const char *path);
 void text_input_publish_target_epoch(uint32_t epoch);
-void droiddeck_host_key_from_epoch(int evdev, int state, uint32_t generation, uint32_t target_epoch);
+void text_input_publish_state(void);
+void text_input_begin_state_transition(void);
+void text_input_end_state_transition(void);
+void droiddeck_host_key_from_epoch(int evdev, int state, uint32_t generation, uint32_t target_epoch, uint32_t key_token);
 void droiddeck_host_text_commit_from_epoch(const char *utf8, int len, uint32_t generation, uint32_t target_epoch, uint32_t batch);
+void droiddeck_host_text_commit_from_hardware(const char *utf8, int len, uint32_t generation, uint32_t batch, int hardware);
 void text_input_host_preedit(const char *utf8, size_t len, int cursor_begin, int cursor_end);
 void text_input_host_delete(int before, int after, uint32_t generation, uint32_t target_epoch);
 void toplevel_icon_init(struct wl_display *display);

@@ -94,7 +94,7 @@ JNIEXPORT jint JNICALL JNI_OnLoad(JavaVM *vm, void *reserved) {
             g_on_pointer_lock = (*env)->GetStaticMethodID(env, g_compositor_cls, "onPointerLock", "(ZII)V");
             g_on_clipboard = (*env)->GetStaticMethodID(env, g_compositor_cls, "onClipboardText", "([B)V");
             g_on_text_input_fallback = (*env)->GetStaticMethodID(env, g_compositor_cls, "onTextInputFallback",
-                                                                "([BII)Z");
+                                                                "([BIIZ)Z");
             g_on_text_input = (*env)->GetStaticMethodID(env, g_compositor_cls, "onTextInput",
                                                         "(ZLjava/lang/String;IIII)V");
             g_on_overlay_planes = (*env)->GetStaticMethodID(env, g_compositor_cls, "onOverlayPlanes", "(I)V");
@@ -206,7 +206,7 @@ void droiddeck_on_clipboard_text(const char *utf8, int len) {
     (*env)->DeleteLocalRef(env, arr);
 }
 
-int droiddeck_on_text_input_fallback(const char *utf8, int len, int token, uint32_t generation) {
+int droiddeck_on_text_input_fallback(const char *utf8, int len, int token, uint32_t generation, int hardware) {
     JNIEnv *env;
     if (len <= 0 || token <= 0 || !utf8 || !g_compositor_cls || !g_on_text_input_fallback || !(env = thread_env()))
         return 0;
@@ -214,7 +214,8 @@ int droiddeck_on_text_input_fallback(const char *utf8, int len, int token, uint3
     if (!arr) { (*env)->ExceptionClear(env); return 0; }
     (*env)->SetByteArrayRegion(env, arr, 0, len, (const jbyte *)utf8);
     jboolean accepted = (*env)->CallStaticBooleanMethod(env, g_compositor_cls, g_on_text_input_fallback, arr,
-                                                        (jint)token, (jint)generation);
+                                                        (jint)token, (jint)generation,
+                                                        (jboolean)(hardware ? JNI_TRUE : JNI_FALSE));
     if ((*env)->ExceptionCheck(env)) { (*env)->ExceptionClear(env); accepted = JNI_FALSE; }
     (*env)->DeleteLocalRef(env, arr);
     return accepted == JNI_TRUE ? 1 : 0;
@@ -401,9 +402,10 @@ Java_com_droiddeck_launcher_wayland_WaylandCompositor_nativeSendKeyOrdered(
 
 JNIEXPORT void JNICALL
 Java_com_droiddeck_launcher_wayland_WaylandCompositor_nativeSendKeyOrderedFrom(
-        JNIEnv *env, jclass clazz, jint evdev, jint state, jint generation, jint target_epoch) {
+        JNIEnv *env, jclass clazz, jint evdev, jint state, jint generation, jint target_epoch, jint key_token) {
     (void)env; (void)clazz;
-    droiddeck_host_key_from_epoch(evdev, state, (uint32_t)generation, (uint32_t)target_epoch);
+    droiddeck_host_key_from_epoch(evdev, state, (uint32_t)generation, (uint32_t)target_epoch,
+                                  (uint32_t)key_token);
 }
 
 JNIEXPORT void JNICALL
@@ -878,6 +880,19 @@ Java_com_droiddeck_launcher_wayland_WaylandCompositor_nativeTextInputCommit(
     if (buf && len) {
         if (generation < 0) droiddeck_host_text_commit(buf, len);
         else droiddeck_host_text_commit_from(buf, len, (uint32_t)generation, (uint32_t)batch);
+    }
+    free(buf);
+}
+
+JNIEXPORT void JNICALL
+Java_com_droiddeck_launcher_wayland_WaylandCompositor_nativeTextInputCommitHardware(
+        JNIEnv *env, jclass clazz, jbyteArray utf8, jint generation, jint batch, jint hardware) {
+    int len;
+    char *buf = dup_bytes(env, utf8, &len);
+    if (buf && len) {
+        if (generation < 0) droiddeck_host_text_commit(buf, len);
+        else droiddeck_host_text_commit_from_hardware(buf, len, (uint32_t)generation,
+                                                      (uint32_t)batch, hardware ? 1 : 0);
     }
     free(buf);
 }

@@ -25,7 +25,7 @@ class KeyboardHost(
         this(
             activity,
             { activity.dispatchKeyEvent(it) },
-            { text, recipient, _, batch -> WaylandCompositor.textInputCommit(text, recipient, batch) },
+            { text, recipient, hardware, batch -> WaylandCompositor.textInputCommit(text, recipient, batch, hardware) },
         )
 
     private val imm = context.getSystemService(Context.INPUT_METHOD_SERVICE) as InputMethodManager

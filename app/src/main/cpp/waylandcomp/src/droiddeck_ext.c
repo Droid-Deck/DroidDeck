@@ -21,6 +21,8 @@ struct host_msg {
     uint32_t generation;
     uint32_t batch;
     uint32_t target_epoch;
+    uint32_t key_token;
+    int hardware;
     int deferred;
     struct host_msg *next;
 };
@@ -43,6 +45,7 @@ static int g_completed_token, g_completed_result;
 #define DROIDDECK_TEXT_DEFERRED_LIMIT 256
 #define DROIDDECK_TEXT_DEFERRED_BYTES (256 * 1024)
 static unsigned char g_ordered_key_down[DROIDDECK_EVDEV_KEY_MAX];
+static uint32_t g_tagged_key_owner[DROIDDECK_EVDEV_KEY_MAX];
 
 void droiddeck_host_text_input_fallback_complete(int token, int result) {
     pthread_mutex_lock(&g_mu);
@@ -57,12 +60,15 @@ void droiddeck_host_text_input_fallback_complete(int token, int result) {
 }
 
 static void host_post_from_epoch(enum host_kind kind, const char *text, size_t len, int a, int b,
-                                 uint32_t generation, uint32_t batch, uint32_t target_epoch) {
+                                 uint32_t generation, uint32_t batch, uint32_t target_epoch,
+                                 uint32_t key_token, int hardware) {
     struct host_msg *m = calloc(1, sizeof(*m));
     if (!m) return;
     m->kind = kind;
     m->a = a; m->b = b;
     m->batch = batch;
+    m->key_token = key_token;
+    m->hardware = hardware;
     if (kind == HOST_TEXT_COMMIT || kind == HOST_TEXT_PREEDIT || kind == HOST_TEXT_DELETE ||
         kind == HOST_KEY || kind == HOST_SELECT_GAME_FIELD)
         m->generation = generation;
@@ -88,7 +94,7 @@ static void host_post_from_epoch(enum host_kind kind, const char *text, size_t l
 
 static void host_post_from(enum host_kind kind, const char *text, size_t len, int a, int b,
                            uint32_t generation, uint32_t batch) {
-    host_post_from_epoch(kind, text, len, a, b, generation, batch, droiddeck_ime_target_epoch());
+    host_post_from_epoch(kind, text, len, a, b, generation, batch, droiddeck_ime_target_epoch(), 0, 0);
 }
 
 static void host_post(enum host_kind kind, const char *text, size_t len, int a, int b) {
@@ -111,7 +117,13 @@ void droiddeck_host_text_commit_from(const char *utf8, int len, uint32_t generat
 void droiddeck_host_text_commit_from_epoch(const char *utf8, int len, uint32_t generation,
                                            uint32_t target_epoch, uint32_t batch) {
     host_post_from_epoch(HOST_TEXT_COMMIT, utf8, len > 0 ? (size_t)len : 0, 0, 0,
-                         generation, batch, target_epoch);
+                         generation, batch, target_epoch, 0, 0);
+}
+
+void droiddeck_host_text_commit_from_hardware(const char *utf8, int len, uint32_t generation,
+                                              uint32_t batch, int hardware) {
+    host_post_from_epoch(HOST_TEXT_COMMIT, utf8, len > 0 ? (size_t)len : 0, 0, 0, generation, batch,
+                         droiddeck_ime_target_epoch(), 0, hardware);
 }
 void droiddeck_host_text_commit_and_submit(const char *utf8, int len) {
     if (len > 0) host_post(HOST_TEXT_COMMIT, utf8, (size_t)len, 1, 0);
@@ -149,8 +161,9 @@ void droiddeck_host_key_from(int evdev, int state, uint32_t generation) {
     host_post_from(HOST_KEY, NULL, 0, evdev, state, generation, 0);
 }
 
-void droiddeck_host_key_from_epoch(int evdev, int state, uint32_t generation, uint32_t target_epoch) {
-    host_post_from_epoch(HOST_KEY, NULL, 0, evdev, state, generation, 0, target_epoch);
+void droiddeck_host_key_from_epoch(int evdev, int state, uint32_t generation, uint32_t target_epoch,
+                                   uint32_t key_token) {
+    host_post_from_epoch(HOST_KEY, NULL, 0, evdev, state, generation, 0, target_epoch, key_token, 0);
 }
 
 void droiddeck_host_select_game_field(int copy) {
@@ -238,9 +251,14 @@ static void discard_queued_submit(uint32_t batch) {
 
 static int release_held_key(const struct host_msg *m) {
     int k = m->a;
-    if (m->kind != HOST_KEY || m->b != 0 || k < 0 || k >= DROIDDECK_EVDEV_KEY_MAX ||
-        !g_ordered_key_down[k]) return 0;
-    g_ordered_key_down[k] = 0;
+    if (m->kind != HOST_KEY || m->b != 0 || k < 0 || k >= DROIDDECK_EVDEV_KEY_MAX) return 0;
+    if (m->key_token != 0) {
+        if (g_tagged_key_owner[k] != m->key_token) return 0;
+        g_tagged_key_owner[k] = 0;
+    } else {
+        if (!g_ordered_key_down[k]) return 0;
+        g_ordered_key_down[k] = 0;
+    }
     droiddeck_inject_key((uint32_t)k, 0);
     return 1;
 }
@@ -345,7 +363,7 @@ static int on_wake(int fd, uint32_t mask, void *data) {
                 else g_next_token++;
                 token = g_next_token;
                 g_pending_token = 0;
-                if (droiddeck_on_text_input_fallback(m->text ? m->text : "", (int)m->len, token, m->generation)) {
+                if (droiddeck_on_text_input_fallback(m->text ? m->text : "", (int)m->len, token, m->generation, m->hardware)) {
                     g_pending_token = token;
                     g_pending_submit = m->a;
                     g_pending_submit_generation = generation;
@@ -394,25 +412,40 @@ static int on_wake(int fd, uint32_t mask, void *data) {
         case HOST_KEY: {
             int k = m->a;
             int valid = k >= 0 && k < DROIDDECK_EVDEV_KEY_MAX;
+            uint32_t token = m->key_token;
             if (m->generation != text_input_generation() ||
                 m->target_epoch != droiddeck_ime_target_epoch()) {
-                if (valid && m->b == 0 && g_ordered_key_down[k]) {
-                    g_ordered_key_down[k] = 0;
-                    droiddeck_inject_key((uint32_t)k, 0);
+                if (valid && m->b == 0) {
+                    if (token != 0 && g_tagged_key_owner[k] == token) {
+                        g_tagged_key_owner[k] = 0;
+                        droiddeck_inject_key((uint32_t)k, 0);
+                    } else if (token == 0 && g_ordered_key_down[k]) {
+                        g_ordered_key_down[k] = 0;
+                        droiddeck_inject_key((uint32_t)k, 0);
+                    }
                 }
                 droiddeck_log("text-input", "dropped queued key after the guest text recipient changed");
                 break;
             }
             if (m->b == 1) {
-                /* An ordered press only owns the release if it actually engaged the key. */
-                if (valid && !g_ordered_key_down[k] && !droiddeck_key_is_down((uint32_t)k)) {
-                    g_ordered_key_down[k] = 1;
+                /* An ordered press owns its release only if it actually engaged the key. */
+                if (valid && !g_ordered_key_down[k] && !g_tagged_key_owner[k] &&
+                    !droiddeck_key_is_down((uint32_t)k)) {
+                    if (token != 0) g_tagged_key_owner[k] = token;
+                    else g_ordered_key_down[k] = 1;
                     droiddeck_inject_key((uint32_t)k, 1);
                 }
             } else if (m->b == 0) {
-                if (valid && g_ordered_key_down[k]) {
-                    g_ordered_key_down[k] = 0;
-                    droiddeck_inject_key((uint32_t)k, 0);
+                if (valid) {
+                    if (token != 0) {
+                        if (g_tagged_key_owner[k] == token) {
+                            g_tagged_key_owner[k] = 0;
+                            droiddeck_inject_key((uint32_t)k, 0);
+                        }
+                    } else if (g_ordered_key_down[k]) {
+                        g_ordered_key_down[k] = 0;
+                        droiddeck_inject_key((uint32_t)k, 0);
+                    }
                 }
             } else {
                 droiddeck_inject_key((uint32_t)m->a, m->b);

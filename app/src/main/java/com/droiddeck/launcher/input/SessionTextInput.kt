@@ -58,14 +58,14 @@ private class SessionTextDelivery(private val appContext: Context) {
     private var runningToken = 0
     private var failedToken = 0
     private val guestListener = object : WaylandCompositor.TextInputFallbackListener {
-        override fun onTextInputFallback(text: String, token: Int, generation: Int): Boolean {
+        override fun onTextInputFallback(text: String, token: Int, generation: Int, hardware: Boolean): Boolean {
             val recipient = generation
             synchronized(lock) {
                 if (!active || pendingToken != 0 || failedToken != 0 || token <= 0) return false
                 val received = this@SessionTextDelivery.generation
                 pendingToken = token
                 val posted = try {
-                    handler.post { enqueue(text, received, token, recipient) }
+                    handler.post { enqueue(text, received, token, recipient, hardware) }
                 } catch (e: RuntimeException) {
                     false
                 }
@@ -121,7 +121,7 @@ private class SessionTextDelivery(private val appContext: Context) {
         if (detached.third != 0) complete(detached.third)
     }
 
-    private fun enqueue(text: String, received: Long, token: Int, recipient: Int) {
+    private fun enqueue(text: String, received: Long, token: Int, recipient: Int, hardware: Boolean) {
         val currentFocus = synchronized(lock) { if (active && generation == received) focusCheck else null }
         if (currentFocus == null || !currentFocus() || !WaylandCompositor.isTextInputFallbackListener(guestListener) ||
             WaylandCompositor.textInputGeneration() != recipient) {
@@ -144,7 +144,7 @@ private class SessionTextDelivery(private val appContext: Context) {
         try {
             queue.execute {
                 try {
-                    val delivery = send(bytes, received, token, recipient)
+                    val delivery = send(bytes, received, token, recipient, hardware)
                     if (delivery == TextDelivery.UNRESOLVED) recover(token)
                     else complete(token, delivery)
                 } finally {
@@ -248,7 +248,7 @@ private class SessionTextDelivery(private val appContext: Context) {
         }
     }
 
-    private fun send(bytes: ByteArray, received: Long, token: Int, recipient: Int): TextDelivery {
+    private fun send(bytes: ByteArray, received: Long, token: Int, recipient: Int, hardware: Boolean): TextDelivery {
         if (WaylandCompositor.textInputGeneration() != recipient) return TextDelivery.NOT_DELIVERED
         val live = LocalSocket()
         if (!claim(live, received, token)) {
@@ -264,11 +264,13 @@ private class SessionTextDelivery(private val appContext: Context) {
             if (!isCurrent(received) || WaylandCompositor.textInputGeneration() != recipient) {
                 return TextDelivery.NOT_DELIVERED
             }
-            val frameIdentity = socketIdentity()
-            if ((attemptedIdentity != null && !fallbackCapabilityMatches(attemptedIdentity)) ||
-                (frameIdentity != null && !fallbackCapabilityMatches(frameIdentity))) {
-                Log.w(TAG, "refusing text frame for a helper without recipient support")
-                return TextDelivery.NOT_DELIVERED
+            if (hardware) {
+                val frameIdentity = socketIdentity()
+                if ((attemptedIdentity != null && !fallbackCapabilityMatches(attemptedIdentity)) ||
+                    (frameIdentity != null && !fallbackCapabilityMatches(frameIdentity))) {
+                    Log.w(TAG, "refusing physical text frame for a helper without recipient support")
+                    return TextDelivery.NOT_DELIVERED
+                }
             }
             if (!publishExpectedRecipient(recipient)) return TextDelivery.NOT_DELIVERED
             watch = RecipientWatch(live, received, recipient)

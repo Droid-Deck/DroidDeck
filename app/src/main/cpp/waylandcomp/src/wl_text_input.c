@@ -81,12 +81,24 @@ static void publish_number(const char *path, uint32_t value) {
     publish_value(path, buf);
 }
 
+static int g_state_transitions;
+
 static void publish_state(void) {
-    if (!g_state_path[0]) return;
+    if (!g_state_path[0] || g_state_transitions > 0) return;
     char buf[32];
-    snprintf(buf, sizeof(buf), "%u %u\n", text_input_generation(), droiddeck_ime_target_epoch());
+    snprintf(buf, sizeof(buf), "%u %u %d\n", text_input_generation(),
+             droiddeck_ime_target_epoch(), text_input_target_is_live() ? 1 : 0);
     publish_value(g_state_path, buf);
 }
+
+void text_input_begin_state_transition(void) { g_state_transitions++; }
+
+void text_input_end_state_transition(void) {
+    if (g_state_transitions > 0) g_state_transitions--;
+    if (g_state_transitions == 0) publish_state();
+}
+
+void text_input_publish_state(void) { publish_state(); }
 
 static void publish_generation(uint32_t generation) {
     publish_number(g_generation_path, generation);

@@ -181,6 +181,10 @@ class SecondScreenImeTest {
                 commits += text
             }
 
+            @JvmStatic @Implementation fun textInputCommit(text: String, generation: Int, batch: Int, hardware: Boolean) {
+                commits += text
+            }
+
             @JvmStatic @Implementation fun textInputGeneration(): Int = 0
         }
     }

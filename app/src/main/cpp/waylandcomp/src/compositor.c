@@ -845,7 +845,9 @@ static void map_toplevel(struct surface *s) {
     raise_kept_on_top();
     if (!g_desktop) g_key_target = s;
     apply_zorder();
-    note_ime_target();
+    /* A new window changes the live raw target; the text recipient stays where it was. */
+    text_input_refresh_live_target();
+    text_input_publish_state();
     publish_query_state();
 }
 
@@ -860,8 +862,10 @@ static void unmap_toplevel(struct surface *s) {
     wl_list_remove(&s->toplevel_link);
     wl_list_init(&s->toplevel_link);
     if (g_ime_click == s) g_ime_click = NULL;
+    text_input_begin_state_transition();
     droiddeck_text_input_refocus();
     note_ime_target();
+    text_input_end_state_transition();
 }
 
 static void drop_dmabuf(struct surface *s, int paced) {
@@ -1989,7 +1993,8 @@ static void surface_resource_destroy(struct wl_resource *r) {
     constraints_surface_gone(s);
 
     unmap_toplevel(s);
-    note_ime_target();
+    text_input_refresh_live_target();
+    text_input_publish_state();
     detach_from_parent(s);
     wl_list_for_each_safe(child, tmp, &s->children, child_link) {
         wl_list_remove(&child->child_link);
@@ -2417,7 +2422,8 @@ static void desktop_set_desktop(struct wl_client *c, struct wl_resource *r, stru
     s->role = ROLE_DESKTOP;
     g_desktop = s;
     droiddeck_log("desktop", "Windows virtual desktop created by %s", client_name(c));
-    note_ime_target();
+    text_input_refresh_live_target();
+    text_input_publish_state();
     schedule_render();
 }
 static void desktop_set_window(struct wl_client *c, struct wl_resource *r, struct wl_resource *surface,
@@ -2436,7 +2442,8 @@ static void desktop_set_window(struct wl_client *c, struct wl_resource *r, struc
     s->placed = 1;
     if (s->mapped) {
         apply_zorder();
-        note_ime_target();
+        text_input_refresh_live_target();
+        text_input_publish_state();
     }
     schedule_render();
 }
@@ -2459,8 +2466,15 @@ static void desktop_set_zorder(struct wl_client *c, struct wl_resource *r, struc
     g_zorder_count = count;
     apply_zorder();
     /* Only the desktop owner may redirect typed text via a global stacking report. */
-    if (owns_desktop) droiddeck_text_input_refocus();
-    note_ime_target();
+    if (owns_desktop) {
+        text_input_begin_state_transition();
+        droiddeck_text_input_refocus();
+        note_ime_target();
+        text_input_end_state_transition();
+    } else {
+        text_input_refresh_live_target();
+        text_input_publish_state();
+    }
     schedule_render();
 }
 static const struct droiddeck_desktop_v1_interface desktop_impl = {
@@ -4390,8 +4404,10 @@ static void pointer_input(double x, double y, int relative, uint32_t button, int
     if (button && pressed && !(k && k->is_lock)) {
         struct surface *clicked = toplevel_at(g_ptr_x, g_ptr_y);
         if (clicked) g_ime_click = clicked;
+        text_input_begin_state_transition();
         droiddeck_text_input_refocus();
         note_ime_target();
+        text_input_end_state_transition();
     }
     wl_display_flush_clients(g_display);
 }

@@ -47,16 +47,16 @@ class BottomDesktopPanel(
         setContent { DroidDeckTheme { BottomDesktopStatus(state.value, ::startAgain) } }
     }
     private var activeTargetEpoch: Int? = null
-    private var lastTextState: Pair<Int, Int>? = null
+    private var lastTextState: BottomDesktop.TextInputState? = null
 
-    /** Reads the current snapshot, remembering the last valid pair for transient read failures. */
-    private fun freshTextState(): Pair<Int, Int>? {
+    /** Reads the current snapshot, remembering the last valid value for transient read failures. */
+    private fun freshTextState(): BottomDesktop.TextInputState? {
         val state = BottomDesktop.textInputState(context) ?: return null
         lastTextState = state
         return state
     }
 
-    private fun cachedTextState(): Pair<Int, Int>? = freshTextState() ?: lastTextState
+    private fun cachedTextState(): BottomDesktop.TextInputState? = freshTextState() ?: lastTextState
 
     private val keyboardHost = KeyboardHost(
         context,
@@ -65,22 +65,22 @@ class BottomDesktopPanel(
             val capturedEpoch = activeTargetEpoch
             val state = when {
                 recipient < 0 -> null
-                capturedEpoch != null -> recipient to capturedEpoch
+                capturedEpoch != null -> BottomDesktop.TextInputState(recipient, capturedEpoch, true)
                 else -> {
                     val fresh = BottomDesktop.textInputState(context)
                     if (fresh != null) {
                         lastTextState = fresh
-                        if (fresh.first == recipient) fresh else null
+                        if (fresh.generation == recipient && fresh.live) fresh else null
                     } else {
-                        lastTextState?.takeIf { it.first == recipient }
+                        lastTextState?.takeIf { it.generation == recipient && it.live }
                     }
                 }
             }
             // Once a recipient was captured, never emit an untagged edit that could follow a successor.
             if (recipient >= 0 && state == null) return@sendText
-            BottomDesktop.sendText(text, state?.first ?: -1, state?.second ?: -1)
+            BottomDesktop.sendText(text, state?.generation ?: -1, state?.epoch ?: -1)
         },
-        recipientGeneration = { cachedTextState()?.first ?: -1 },
+        recipientGeneration = { cachedTextState()?.generation ?: -1 },
     )
     private var directTouch = SessionPrefs.bottomDesktopDirectTouch(context)
     private val touchMode = mutableStateOf(directTouch)
@@ -182,7 +182,12 @@ class BottomDesktopPanel(
         super.onDetachedFromWindow()
     }
 
-    private class TextPress(val recipient: Int, val targetEpoch: Int, var active: Boolean)
+    private class TextPress(
+        val recipient: Int,
+        val targetEpoch: Int,
+        val downTime: Long,
+        var active: Boolean,
+    )
 
     private fun withTargetEpoch(epoch: Int, block: () -> Unit) {
         val previous = activeTargetEpoch
@@ -196,6 +201,7 @@ class BottomDesktopPanel(
 
     /** Records stay until their key-up arrives so a hidden keyboard still consumes the release. */
     private val textPresses = HashMap<Long, TextPress>()
+    private val cancelledPresses = HashMap<Long, MutableSet<Long>>()
 
     private fun pressId(event: KeyEvent): Long =
         (event.deviceId.toLong() shl 32) xor (event.keyCode.toLong() and 0xffffffffL)
@@ -208,33 +214,52 @@ class BottomDesktopPanel(
         if (BottomDesktop.state == BottomDesktop.State.RUNNING && !PadBridge.isControllerKeyEvent(event) &&
             event.keyCode != KeyEvent.KEYCODE_BACK) {
             val id = pressId(event)
-            val press = textPresses[id]
-            if (event.action == KeyEvent.ACTION_UP && press != null) {
-                textPresses.remove(id)
-                return true
-            }
-            if (event.action == KeyEvent.ACTION_DOWN && press != null) {
-                if (press.active && keyboardHost.visible && keyboardHost.handlesHardwareKey(event)) {
-                    val state = if (BottomDesktop.textInputActive(context)) freshTextState() else null
-                    if (state != null && state.first == press.recipient && state.second == press.targetEpoch) {
-                        withTargetEpoch(press.targetEpoch) {
-                            keyboardHost.typeHardwareKey(event, press.recipient)
-                        }
-                    } else {
-                        press.active = false
-                    }
+            val cancelled = cancelledPresses[id]
+            if (cancelled?.contains(event.downTime) == true) {
+                if (event.action == KeyEvent.ACTION_UP) {
+                    cancelled.remove(event.downTime)
+                    if (cancelled.isEmpty()) cancelledPresses.remove(id)
                 }
                 return true
             }
-            if (keyboardHost.visible && event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0 &&
-                keyboardHost.handlesHardwareKey(event)) {
-                val state = if (BottomDesktop.textInputActive(context)) freshTextState() else null
-                if (state != null) {
-                    textPresses[id] = TextPress(state.first, state.second, true)
-                    withTargetEpoch(state.second) {
-                        keyboardHost.typeHardwareKey(event, state.first)
+            val press = textPresses[id]
+            if (press != null && press.downTime != event.downTime) {
+                // A new press replaces a record whose release was lost; swallow its late events.
+                textPresses.remove(id)
+                cancelledPresses.getOrPut(id) { HashSet() }.add(press.downTime)
+            }
+            if (event.action == KeyEvent.ACTION_UP) {
+                val current = textPresses[id]
+                if (current != null && current.downTime == event.downTime) {
+                    textPresses.remove(id)
+                    return true
+                }
+            } else if (event.action == KeyEvent.ACTION_DOWN) {
+                val current = textPresses[id]
+                if (current != null && current.downTime == event.downTime) {
+                    if (event.repeatCount == 0) return true
+                    if (current.active && keyboardHost.visible && keyboardHost.handlesHardwareKey(event)) {
+                        val state = if (BottomDesktop.textInputActive(context)) freshTextState() else null
+                        if (state != null && state.live && state.generation == current.recipient &&
+                            state.epoch == current.targetEpoch) {
+                            withTargetEpoch(current.targetEpoch) {
+                                keyboardHost.typeHardwareKey(event, current.recipient)
+                            }
+                        } else {
+                            current.active = false
+                        }
                     }
                     return true
+                }
+                if (event.repeatCount == 0 && keyboardHost.visible && keyboardHost.handlesHardwareKey(event)) {
+                    val state = if (BottomDesktop.textInputActive(context)) freshTextState() else null
+                    if (state != null && state.live) {
+                        textPresses[id] = TextPress(state.generation, state.epoch, event.downTime, true)
+                        withTargetEpoch(state.epoch) {
+                            keyboardHost.typeHardwareKey(event, state.generation)
+                        }
+                        return true
+                    }
                 }
             }
             if (sendKey(event)) return true
@@ -244,12 +269,15 @@ class BottomDesktopPanel(
 
     override fun onWindowFocusChanged(hasFocus: Boolean) {
         super.onWindowFocusChanged(hasFocus)
-        if (!hasFocus) swallowTextPresses()
+        if (!hasFocus) {
+            swallowTextPresses()
+            keyboardHost.cancelHardwareTyping()
+        }
     }
 
     private fun sendKey(event: KeyEvent): Boolean {
         if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount > 0) return true
-        if (GuestKeys.send(event, BottomDesktop::sendKey)) return true
+        if (GuestKeys.send(event) { code, down -> BottomDesktop.sendKey(code, down) }) return true
         val ch = event.unicodeChar
         if (event.action == KeyEvent.ACTION_DOWN && ch > 0) {
             BottomDesktop.sendText(String(Character.toChars(ch)))

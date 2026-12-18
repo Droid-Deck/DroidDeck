@@ -245,7 +245,7 @@ public final class WaylandCompositor {
     }
 
     public interface TextInputFallbackListener {
-        boolean onTextInputFallback(String text, int token, int generation);
+        boolean onTextInputFallback(String text, int token, int generation, boolean hardware);
     }
 
     private static volatile TextInputFallbackListener textInputFallbackListener;
@@ -259,10 +259,10 @@ public final class WaylandCompositor {
     }
 
     @SuppressWarnings("unused")
-    static boolean onTextInputFallback(byte[] utf8, int token, int generation) {
+    static boolean onTextInputFallback(byte[] utf8, int token, int generation, boolean hardware) {
         TextInputFallbackListener l = textInputFallbackListener;
         if (l == null || utf8 == null) return false;
-        return l.onTextInputFallback(new String(utf8, java.nio.charset.StandardCharsets.UTF_8), token, generation);
+        return l.onTextInputFallback(new String(utf8, java.nio.charset.StandardCharsets.UTF_8), token, generation, hardware);
     }
 
     private static byte[] utf8(String s) {
@@ -284,6 +284,11 @@ public final class WaylandCompositor {
     /** Sends text with both the sender's recipient generation and live target epoch. */
     public static void textInputCommit(String text, int generation, int targetEpoch, int batch) {
         if (text != null && !text.isEmpty()) nativeTextInputCommitFrom(utf8(text), generation, targetEpoch, batch);
+    }
+    /** Sends text and records whether the source press came from physical hardware. */
+    public static void textInputCommit(String text, int generation, int batch, boolean hardware) {
+        if (text != null && !text.isEmpty())
+            nativeTextInputCommitHardware(utf8(text), generation, batch, hardware ? 1 : 0);
     }
 
     public static void textInputCommitAndSubmit(String text) {
@@ -317,6 +322,7 @@ public final class WaylandCompositor {
     private static native void nativeSetClipboardText(byte[] utf8);
     private static native void nativeTextInputCommit(byte[] utf8, int generation, int batch);
     private static native void nativeTextInputCommitFrom(byte[] utf8, int generation, int targetEpoch, int batch);
+    private static native void nativeTextInputCommitHardware(byte[] utf8, int generation, int batch, int hardware);
     private static native void nativeTextInputCommitAndSubmit(byte[] utf8, int generation);
     private static native void nativeTextInputPreedit(byte[] utf8, int cursorBegin, int cursorEnd, int generation);
     private static native void nativeTextInputDelete(int before, int after, int generation);
@@ -367,7 +373,7 @@ public final class WaylandCompositor {
 
     // Ordered delivery: key events share the host queue with text commits so keys cannot overtake pending text.
     public static native void nativeSendKeyOrdered(int evdev, int state);
-    public static native void nativeSendKeyOrderedFrom(int evdev, int state, int generation, int targetEpoch);
+    public static native void nativeSendKeyOrderedFrom(int evdev, int state, int generation, int targetEpoch, int keyToken);
     public static native void nativeSelectGameField(boolean copy);
 
     public static native boolean nativeFocusTakesTouch();

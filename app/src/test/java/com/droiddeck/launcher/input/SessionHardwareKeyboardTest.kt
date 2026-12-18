@@ -463,6 +463,10 @@ class SessionHardwareKeyboardTest {
                 texts += text
                 recipients += generation
             }
+            @JvmStatic @Implementation fun textInputCommit(text: String, generation: Int, batch: Int, hardware: Boolean) {
+                texts += text
+                recipients += generation
+            }
             @JvmStatic @Implementation fun textInputGeneration(): Int = recipientGeneration
             @JvmStatic @Implementation fun textInputTargetLive(): Boolean = true
         }

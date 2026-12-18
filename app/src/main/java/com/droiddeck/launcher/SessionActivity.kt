@@ -1158,7 +1158,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         keyboard = KeyboardHost(
             this,
             sendKeyEvent = ::dispatchImeKeyEvent,
-            sendText = { text, recipient, _, batch -> WaylandCompositor.textInputCommit(text, recipient, batch) },
+            sendText = { text, recipient, hardware, batch -> WaylandCompositor.textInputCommit(text, recipient, batch, hardware) },
             recipientGeneration = { WaylandCompositor.textInputGeneration() },
         ).also { host ->
             host.onImeChanged = ::onPrimaryImeChanged
@@ -1799,8 +1799,8 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
                 CompositorHost.isStarted && (event.action != KeyEvent.ACTION_DOWN || event.repeatCount == 0) &&
                     com.droiddeck.launcher.input.GuestKeys.send(event) { code, pressed -> sendGuestKey(code, pressed, 16) }
             },
-            sendText = { text, recipient, _, batch ->
-                if (CompositorHost.isStarted) WaylandCompositor.textInputCommit(text, recipient, batch)
+            sendText = { text, recipient, hardware, batch ->
+                if (CompositorHost.isStarted) WaylandCompositor.textInputCommit(text, recipient, batch, hardware)
             },
             recipientGeneration = { WaylandCompositor.textInputGeneration() },
         )

@@ -338,6 +338,7 @@ class SessionInputPointerTest {
             @JvmStatic @Implementation fun nativeSelectGameField(copy: Boolean) { ordered += "select:$copy" }
             @JvmStatic @Implementation fun textInputCommit(text: String) { ordered += "text:$text" }
             @JvmStatic @Implementation fun textInputCommit(text: String, generation: Int, batch: Int) { ordered += "text:$text" }
+            @JvmStatic @Implementation fun textInputCommit(text: String, generation: Int, batch: Int, hardware: Boolean) { ordered += "text:$text" }
             @JvmStatic @Implementation fun textInputCommitAndSubmit(text: String) { ordered += "submit:$text" }
         }
     }

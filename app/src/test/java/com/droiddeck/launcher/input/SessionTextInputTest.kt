@@ -317,11 +317,11 @@ class SessionTextInputTest {
                 recipientGeneration = 0
             }
 
-            fun submit(token: Int): Boolean =
-                listener!!.onTextInputFallback("abc", token, recipientGeneration)
+            fun submit(token: Int, hardware: Boolean = false): Boolean =
+                listener!!.onTextInputFallback("abc", token, recipientGeneration, hardware)
 
-            fun submit(token: Int, generation: Int): Boolean =
-                listener!!.onTextInputFallback("abc", token, generation)
+            fun submit(token: Int, generation: Int, hardware: Boolean = false): Boolean =
+                listener!!.onTextInputFallback("abc", token, generation, hardware)
 
             @Implementation
             @JvmStatic

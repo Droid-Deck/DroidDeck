@@ -108,9 +108,9 @@ void text_input_host_preedit(const char *u, size_t n, int a, int b)
 
 void text_input_host_delete(int a, int b, uint32_t generation, uint32_t target_epoch) { (void)a; (void)b; (void)generation; (void)target_epoch; g_delete_count++; }
 void clipboard_host_text(char *u, size_t n) { (void)n; free(u); }
-int droiddeck_on_text_input_fallback(const char *u, int n, int token, uint32_t generation)
+int droiddeck_on_text_input_fallback(const char *u, int n, int token, uint32_t generation, int hardware)
 {
-    (void)generation;
+    (void)generation; (void)hardware;
     if (!g_fallback_accept) return 0;
     if (n == 3 && memcmp(u, "x11", 3) == 0) {
         g_fallback_token = token;
@@ -682,6 +682,34 @@ int main(void)
     droiddeck_host_text_delete(0, 1);
     CHECK(on_wake(g_wake[0], 0, NULL) == 0);
     CHECK(g_delete_count == 1);
+
+    /* A second keyboard's tagged press does not release a key held by another source. */
+    g_n = 0;
+    g_fallback_accept = 0;
+    g_text_generation = 80;
+    g_target_epoch = 50;
+    droiddeck_host_key(KEY_ENTER, 1);
+    CHECK(on_wake(g_wake[0], 0, NULL) == 0);
+    CHECK(g_n == 1 && droiddeck_key_is_down(KEY_ENTER));
+    g_n = 0;
+    droiddeck_host_key_from_epoch(KEY_ENTER, 1, 80, 50, 7);
+    droiddeck_host_key_from_epoch(KEY_ENTER, 0, 80, 50, 7);
+    CHECK(on_wake(g_wake[0], 0, NULL) == 0);
+    CHECK(g_n == 0 && droiddeck_key_is_down(KEY_ENTER));
+    droiddeck_host_key(KEY_ENTER, 0);
+    CHECK(on_wake(g_wake[0], 0, NULL) == 0);
+    CHECK(g_n == 1 && !droiddeck_key_is_down(KEY_ENTER));
+
+    /* Only the tagged press that engaged the key owns its release. */
+    g_n = 0;
+    droiddeck_host_key_from_epoch(KEY_TAB, 1, 80, 50, 11);
+    droiddeck_host_key_from_epoch(KEY_TAB, 1, 80, 50, 12);
+    droiddeck_host_key_from_epoch(KEY_TAB, 0, 80, 50, 12);
+    CHECK(on_wake(g_wake[0], 0, NULL) == 0);
+    CHECK(g_n == 1 && droiddeck_key_is_down(KEY_TAB));
+    droiddeck_host_key_from_epoch(KEY_TAB, 0, 80, 50, 11);
+    CHECK(on_wake(g_wake[0], 0, NULL) == 0);
+    CHECK(g_n == 2 && !droiddeck_key_is_down(KEY_TAB));
 
     close(g_wake[0]);
     close(g_wake[1]);

@@ -27,6 +27,14 @@ object BottomDesktop {
     private const val TAG = "BottomDesktop"
     const val SCRIPT = "/usr/local/bin/droiddeck-bottom-desktop"
     private const val TARGET_SHORT_SIDE = 720f
+    private val keyTokens = java.util.concurrent.atomic.AtomicInteger(1)
+
+    private fun nextKeyToken(): Int {
+        val token = keyTokens.getAndIncrement()
+        if (token > 0) return token
+        keyTokens.set(2)
+        return 1
+    }
 
     enum class State { OFF, STARTING, RUNNING, ENDED, FAILED }
 
@@ -212,13 +220,14 @@ object BottomDesktop {
     /** False when the next attach starts a new compositor process, which needs a surface no earlier one used. */
     val connected: Boolean get() = service != null
 
-    fun sendKey(evdev: Int, down: Boolean, recipient: Int = -1, targetEpoch: Int = -1) {
+    fun sendKey(evdev: Int, down: Boolean, recipient: Int = -1, targetEpoch: Int = -1, keyToken: Int = 0) {
         val target = service ?: return
         val msg = Message.obtain(null, Comp.MSG_KEY, evdev, if (down) 1 else 0)
-        if (recipient >= 0 || targetEpoch >= 0) {
+        if (recipient >= 0 || targetEpoch >= 0 || keyToken > 0) {
             msg.data = Bundle().apply {
                 if (recipient >= 0) putInt(Comp.KEY_GENERATION, recipient)
                 if (targetEpoch >= 0) putInt(Comp.KEY_TARGET_EPOCH, targetEpoch)
+                if (keyToken > 0) putInt(Comp.KEY_TOKEN, keyToken)
             }
         }
         send(target, msg)
@@ -236,15 +245,18 @@ object BottomDesktop {
     fun textInputTargetEpoch(context: Context): Int? =
         runCatching { File(runtimeDir(context), "text-input-generation.target").readText().trim().toInt() }.getOrNull()
 
-    /** Atomic generation/epoch pair so a sender never tags with only half of its recipient decision. */
-    fun textInputState(context: Context): Pair<Int, Int>? {
+    data class TextInputState(val generation: Int, val epoch: Int, val live: Boolean)
+
+    /** Atomic generation/epoch/liveness snapshot so a sender never tags half a recipient decision. */
+    fun textInputState(context: Context): TextInputState? {
         val parts = runCatching {
             File(runtimeDir(context), "text-input-generation.state").readText().trim().split(Regex("\\s+"))
         }.getOrNull() ?: return null
-        if (parts.size != 2) return null
+        if (parts.size != 3) return null
         val generation = parts[0].toIntOrNull() ?: return null
         val epoch = parts[1].toIntOrNull() ?: return null
-        return generation to epoch
+        val live = parts[2] == "1"
+        return TextInputState(generation, epoch, live)
     }
 
     fun sendText(text: String, recipient: Int = -1, targetEpoch: Int = -1) {
@@ -257,8 +269,9 @@ object BottomDesktop {
                     '\u007f' -> 111
                     else -> 15
                 }
-                sendKey(evdev, true, recipient, targetEpoch)
-                sendKey(evdev, false, recipient, targetEpoch)
+                val keyToken = nextKeyToken()
+                sendKey(evdev, true, recipient, targetEpoch, keyToken)
+                sendKey(evdev, false, recipient, targetEpoch, keyToken)
             }
             return
         }
