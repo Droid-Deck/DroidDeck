@@ -78,7 +78,7 @@ internal const val FROST_CARD_SCALE = 0.82f
 private const val CRYSTALS = 34
 private const val SHARDS = 46
 
-/** One stroke of a crystal: it draws from [from] toward [to] while the crystal's growth goes from [t0] to [t1]. */
+//  One stroke of a crystal: it draws from [from] toward [to] while the crystal's growth goes from [t0] to [t1].
 private class Needle(val from: Offset, val to: Offset, val t0: Float, val t1: Float, val width: Float)
 
 private class Crystal(val delay: Float, val needles: List<Needle>)
@@ -87,7 +87,7 @@ private class Shard(val a: Offset, val b: Offset, val c: Offset, val out: Offset
 
 private class Frost(val crystals: List<Crystal>, val shards: List<Shard>)
 
-/** The ice made for one size, kept across frames. */
+//  The ice made for one size, kept across frames.
 private class FrostCache(val seed: Int) {
     private var size = Size.Unspecified
     private var frost: Frost? = null
@@ -109,7 +109,7 @@ private fun turn(v: Offset, degrees: Float): Offset {
     return Offset(v.x * c - v.y * s, v.x * s + v.y * c)
 }
 
-/** Ice for a [size] card: crystals rooted along its edges, and the pieces the ice breaks into. Unit of length: px. */
+//  Ice for a [size] card: crystals rooted along its edges, and the pieces the ice breaks into. Unit of length: px.
 private fun frostFor(size: Size, seed: Int): Frost {
     val r = rnd(seed)
     val reach = min(size.width, size.height)
@@ -171,10 +171,8 @@ private fun frostFor(size: Size, seed: Int): Frost {
     return Frost(crystals, shards)
 }
 
-/**
- * Ice over the content it is drawn on: [frost] 0..1 is how far the crystals have grown in from the edges, [shatter]
- * 0..1 breaks it off (the crystals fade while pieces fly outward).
- */
+// Ice over the content it is drawn on: [frost] 0..1 is how far the crystals have grown in from the edges, [shatter]
+// 0..1 breaks it off (the crystals fade while pieces fly outward).
 private fun DrawScope.drawFrost(ice: Frost, frost: Float, shatter: Float) {
     if (frost <= 0f) return
     val keep = (1f - shatter * 1.6f).coerceIn(0f, 1f)
@@ -223,7 +221,7 @@ private fun cold(amount: Float): ColorMatrix = ColorMatrix().apply {
     timesAssign(ColorMatrix().apply { setToScale(1f - 0.32f * amount, 1f - 0.16f * amount, 1f, 1f) })
 }
 
-/** The dark, blurred, cold copy of the session's picture behind its card, [alpha] of the way in. */
+//  The dark, blurred, cold copy of the session's picture behind its card, [alpha] of the way in.
 @Composable
 internal fun FrostBackdrop(image: ImageBitmap, alpha: Float) {
     Box(Modifier.fillMaxSize().graphicsLayer { this.alpha = alpha }.background(Color.Black)) {
@@ -235,7 +233,7 @@ internal fun FrostBackdrop(image: ImageBitmap, alpha: Float) {
     }
 }
 
-/** The session's picture as a card under ice: lifted by [lift], frozen by [frost], its ice broken off by [shatter]. */
+//  The session's picture as a card under ice: lifted by [lift], frozen by [frost], its ice broken off by [shatter].
 @Composable
 private fun BoxScope.FrostCard(image: ImageBitmap, bounds: android.graphics.Rect?, lift: Float, frost: Float, shatter: Float, flash: Float) {
     val density = LocalDensity.current
@@ -287,10 +285,8 @@ private fun BoxScope.FrostCaption(text: String, alpha: Float, action: String? = 
     }
 }
 
-/**
- * The session being saved to storage: its last picture lifts into a card and freezes over as [progress] goes to 1;
- * [sealed] (the save finished) flashes the ice once.
- */
+// The session being saved to storage: its last picture lifts into a card and freezes over as [progress] goes to 1;
+// [sealed] (the save finished) flashes the ice once.
 @Composable
 fun SessionFreezeOverlay(frame: PausedFrame?, progress: Float, sealed: Boolean, title: String, onCovered: () -> Unit = {}) {
     val dim = remember { Animatable(0f) }
@@ -325,10 +321,8 @@ fun SessionFreezeOverlay(frame: PausedFrame?, progress: Float, sealed: Boolean, 
     }
 }
 
-/**
- * A saved session coming back: its saved [image] waits under ice that recedes while the session is put back, then,
- * once [ready], breaks off as the card drops back to the full screen. [onGone] when nothing of it is left.
- */
+// A saved session coming back: its saved [image] waits under ice that recedes while the session is put back, then,
+// once [ready], breaks off as the card drops back to the full screen. [onGone] when nothing of it is left.
 @Composable
 fun SessionThawOverlay(image: ImageBitmap?, ready: Boolean, title: String, onCancel: (() -> Unit)? = null, onGone: () -> Unit) {
     // a thaw that has not come up after this long can be given up on: the frozen session stays where it was
@@ -365,7 +359,7 @@ fun SessionThawOverlay(image: ImageBitmap?, ready: Boolean, title: String, onCan
     }
 }
 
-/** A still, frozen picture of the saved session (the library's card for it). */
+//  A still, frozen picture of the saved session (the library's card for it).
 @Composable
 fun FrozenPicture(image: ImageBitmap, modifier: Modifier = Modifier, frost: Float = 1f, shatter: Float = 0f) {
     val ice = remember(image) { FrostCache(System.identityHashCode(image)) }
@@ -379,7 +373,7 @@ fun FrozenPicture(image: ImageBitmap, modifier: Modifier = Modifier, frost: Floa
     )
 }
 
-/** One moment of the frozen card, for previews: [lift], [frost] and [shatter] as the overlays animate them. */
+//  One moment of the frozen card, for previews: [lift], [frost] and [shatter] as the overlays animate them.
 @Composable
 internal fun FrostStill(image: ImageBitmap, lift: Float, frost: Float, shatter: Float = 0f) {
     Box(Modifier.fillMaxSize()) { FrostCard(image, null, lift, frost, shatter, 0f) }
