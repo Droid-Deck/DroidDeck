@@ -13,6 +13,7 @@
 // through the rootfs's dynamic linker and env, which then go through the hook.
 
 #include "gosys_abi.h"
+#include "../root_alias.h"
 
 typedef int64_t i64;
 typedef uint64_t u64;
@@ -139,6 +140,14 @@ static const char *rw_path(const struct gosys_hdr *h, const char *path, char *bu
         return buf;
     }
     if (in_root(h, path)) return path;
+    const char *alias = ddnatv_root_alias_suffix(path, h->root);
+    if (alias) {
+        u64 rest = slen(alias);
+        if (rl + rest + 1 > cap) return path;
+        mcopy(buf, h->root, rl);
+        mcopy(buf + rl, alias, rest + 1);
+        return buf;
+    }
     if (pre(path, "/dev/shm", 8)) {
         u64 rest = slen(path + 8);
         if (rl + 8 + rest + 1 > cap) return path;
@@ -423,7 +432,8 @@ static i64 with_execve(const struct gosys_hdr *h, u32 *held, i64 a0, i64 a1, i64
     } else {
         v[n++] = (char *)"--";
     }
-    v[n++] = (char *)path;
+    const char *alias = ddnatv_root_alias_suffix(path, h->root);
+    v[n++] = (char *)(alias && *alias ? alias : path);
     for (u32 i = 1; i < argc; i++) v[n++] = argv[i];
     v[n] = 0;
     return sc(NR_EXECVE, (i64)h->ldso, (i64)v, (i64)env, 0, 0, 0);

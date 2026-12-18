@@ -4,6 +4,8 @@
 // Path translation: Ubuntu paths (/usr, /etc, ...) mapped into the rootfs, Android's own mounts
 // left alone, and the library directories of the rootfs.
 
+#include "../root_alias.h"
+
 // ---- Path translation -------------------------------------------------------------------
 // Pure string functions (no syscalls), so tests/native can check them directly. They run on
 // every file-system call, so they avoid snprintf and compute the rootfs prefix length once.
@@ -738,6 +740,11 @@ static const char *rewrite_path_in_root(const char *path, char *buffer, size_t b
             return resolve_bind_links(buffer, b->src_len, buffer, bufsize);
         }
     }
+
+    // Programs can pass the lexical Android spelling even though init stored the
+    // kernel spelling. Route both through the same guest path and bind handling.
+    const char *alias = ddnatv_root_alias_suffix(path, g_ddnatv_root);
+    if (alias) return rewrite_path_in_root(*alias ? alias : "/", buffer, bufsize);
 
     // Already inside The native userland rootfs
     const char *sub = get_rootfs_subpath(path);

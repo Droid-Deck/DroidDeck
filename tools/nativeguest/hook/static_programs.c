@@ -208,6 +208,43 @@ static int read_elf_phdrs(int fd, uint16_t *machine, struct ddnatv_phdr *ph, int
     return phnum;
 }
 
+// Some externally linked Go binaries omit the Go note but retain their
+// .go.buildinfo ELF section. Check the section name and Go's build-info magic;
+// do not scan an arbitrary executable for a substring or guess from its name.
+static int elf_has_go_buildinfo(int fd, uint64_t size) {
+    unsigned char eh[64], sh[64];
+    static const char name[] = ".go.buildinfo";
+    static const unsigned char magic[] = "\xff" " Go buildinf:";
+    if (pread(fd, eh, sizeof(eh), 0) != (ssize_t)sizeof(eh) ||
+        memcmp(eh, "\177ELF", 4) != 0 || eh[4] != 2 || eh[5] != 1) return 0;
+    uint64_t off = (uint64_t)rd32(eh + 40) | ((uint64_t)rd32(eh + 44) << 32);
+    unsigned ent = eh[58] | ((unsigned)eh[59] << 8);
+    unsigned count = eh[60] | ((unsigned)eh[61] << 8);
+    unsigned str_idx = eh[62] | ((unsigned)eh[63] << 8);
+    if (!off || ent != sizeof(sh) || !count || str_idx >= count || off > size ||
+        (uint64_t)count * ent > size - off) return 0;
+    if (pread(fd, sh, sizeof(sh), (off_t)(off + (uint64_t)ent * str_idx)) != (ssize_t)sizeof(sh) ||
+        rd32(sh + 4) != 3 /* SHT_STRTAB */) return 0;
+    uint64_t str = (uint64_t)rd32(sh + 24) | ((uint64_t)rd32(sh + 28) << 32);
+    uint64_t str_len = (uint64_t)rd32(sh + 32) | ((uint64_t)rd32(sh + 36) << 32);
+    if (str > size || str_len > size - str) return 0;
+    for (unsigned i = 1; i < count; i++) {
+        if (pread(fd, sh, sizeof(sh), (off_t)(off + (uint64_t)ent * i)) != (ssize_t)sizeof(sh)) break;
+        uint64_t key = rd32(sh);
+        char label[sizeof(name)];
+        if (rd32(sh + 4) != 1 /* SHT_PROGBITS */ || key > str_len || sizeof(label) > str_len - key ||
+            pread(fd, label, sizeof(label), (off_t)(str + key)) != (ssize_t)sizeof(label) ||
+            memcmp(label, name, sizeof(name)) != 0) continue;
+        uint64_t data = (uint64_t)rd32(sh + 24) | ((uint64_t)rd32(sh + 28) << 32);
+        uint64_t len = (uint64_t)rd32(sh + 32) | ((uint64_t)rd32(sh + 36) << 32);
+        unsigned char got[sizeof(magic) - 1];
+        return data <= size && len <= size - data && len >= sizeof(got) &&
+            pread(fd, got, sizeof(got), (off_t)data) == (ssize_t)sizeof(got) &&
+            memcmp(got, magic, sizeof(got)) == 0;
+    }
+    return 0;
+}
+
 // Whether the ELF has a Go build-ID note: Go programs make their own system calls and never these.
 static int elf_is_go(int fd, const struct ddnatv_phdr *ph, int n) {
     for (int i = 0; i < n; i++) {
@@ -278,15 +315,17 @@ static int prepare_static_program_ex(const char *path, int go_only) {
     struct ddnatv_phdr ph[64];
     uint16_t machine = 0;
     int n = read_elf_phdrs(fd, &machine, ph, 64);
-    if (go_only && !(n >= 0 && machine == EM_AARCH64 && elf_is_go(fd, ph, n))) {
+    int is_go = n >= 0 && (elf_is_go(fd, ph, n) ||
+        (machine == EM_AARCH64 && elf_has_go_buildinfo(fd, (uint64_t)st.st_size)));
+    if (go_only && !(machine == EM_AARCH64 && is_go)) {
         close(fd);
         return 0;
     }
-    if (n < 0 || (machine != EM_AARCH64 && machine != EM_ARM) || elf_is_go(fd, ph, n)) {
+    if (n < 0 || (machine != EM_AARCH64 && machine != EM_ARM) || is_go) {
         // A Go program has no C library for the hook to be loaded into: it gets code of its own
         int go_rc = 0;
 #ifdef DDNATV_HAVE_GOSYS
-        if (n >= 0 && machine == EM_AARCH64 && elf_is_go(fd, ph, n)) go_rc = prepare_go_program(fd, path, &st);
+        if (machine == EM_AARCH64 && is_go) go_rc = prepare_go_program(fd, path, &st);
 #endif
         if (n >= 0 && go_rc >= 0) {
             struct stat after;
