@@ -60,14 +60,64 @@ static long sigsys_id_change(int nr, const unsigned long long *regs, long ret_va
 }
 #endif
 
+#if defined(__aarch64__)
+static int sigsys_path_regs(int nr, int which[2]) {
+    switch (nr) {
+    case 27: case 33: case 34: case 35: case 48: case 53: case 54: case 56:
+    case 78: case 79: case 88: case 291: case 439: case 452:
+        which[0] = 1;
+        return 1;
+    case 37: case 38: case 276:
+        which[0] = 1;
+        which[1] = 3;
+        return 2;
+    case 36:
+        which[0] = 2;
+        return 1;
+    case 45: case 49:
+        which[0] = 0;
+        return 1;
+    default:
+        return 0;
+    }
+}
+
+static __thread char g_sigsys_guest_paths[2][PATH_MAX];
+#endif
+
+static void call_app_sigsys(int sig, siginfo_t *info, void *ctx) {
+#if defined(__aarch64__)
+    unsigned long long *regs = ((ucontext_t *)ctx)->uc_mcontext.regs;
+    int which[2] = {0, 0};
+    unsigned long long saved[2] = {0, 0};
+    int n = info->si_arch == DDNATV_HOST_AUDIT_ARCH ? sigsys_path_regs(info->si_syscall, which) : 0;
+    for (int i = 0; i < n; i++) {
+        const char *host = (const char *)regs[which[i]];
+        saved[i] = regs[which[i]];
+        if (host && host[0] == '/' && strnlen(host, PATH_MAX) < PATH_MAX &&
+            guest_path_of_host_dir(host, g_sigsys_guest_paths[i], PATH_MAX))
+            regs[which[i]] = (unsigned long long)g_sigsys_guest_paths[i];
+    }
+#endif
+    uint64_t sigsys = 1ULL << (SIGSYS - 1);
+    int nodefer = (g_app_sigsys.sa_flags & SA_NODEFER) != 0;
+    if (nodefer) call_orig_syscall(SYS_rt_sigprocmask, SIG_UNBLOCK, (unsigned long)&sigsys, 0, sizeof(sigsys), 0, 0);
+    if (g_app_sigsys.sa_flags & SA_SIGINFO) g_app_sigsys.sa_sigaction(sig, info, ctx);
+    else g_app_sigsys.sa_handler(sig);
+    if (nodefer) call_orig_syscall(SYS_rt_sigprocmask, SIG_BLOCK, (unsigned long)&sigsys, 0, sizeof(sigsys), 0, 0);
+#if defined(__aarch64__)
+    for (int i = 0; i < n; i++)
+        if (which[i] != 0) regs[which[i]] = saved[i];
+#endif
+}
+
 // Intercept SECCOMP blocked syscalls (SIGSYS), resolve sandbox/landlock gracefully, and advance PC
 static void ddnatv_sigsys_handler(int sig, siginfo_t *info, void *ctx) {
     if (!ctx || !info) return;
     if (clockshift_sigsys(info, (ucontext_t *)ctx)) return;
     int host_trap = info->si_code == SYS_SECCOMP && info->si_errno == 0 && info->si_arch == DDNATV_HOST_AUDIT_ARCH;
     if (!host_trap && g_app_sigsys_set) {
-        if (g_app_sigsys.sa_flags & SA_SIGINFO) g_app_sigsys.sa_sigaction(sig, info, ctx);
-        else g_app_sigsys.sa_handler(sig);
+        call_app_sigsys(sig, info, ctx);
         return;
     }
     if (!host_trap) {
