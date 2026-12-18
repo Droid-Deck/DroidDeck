@@ -69,7 +69,8 @@ class AuraXrSettingsPanelTest {
         toggle("glasses-game").assertDoesNotExist()
         toggle("glasses-3dof").assertDoesNotExist()
         savePreview("setup-portrait")
-        compose.onNodeWithText(text(R.string.aura_joycon_recenter)).performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText(text(R.string.aura_joycon_recenter_hint)).performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText(text(R.string.aura_joycon_recenter)).assertIsDisplayed()
         savePreview("setup-portrait-recenter")
     }
 
@@ -80,6 +81,8 @@ class AuraXrSettingsPanelTest {
         toggle("aura-joycon-6dof").performScrollTo().performClick()
         toggle("aura-camera-calibration").assertIsEnabled().performScrollTo().performClick()
         assertEquals(AuraXrPreferences(true, true), AuraXrSettings.read(context))
+        compose.onNodeWithText(text(R.string.aura_joycon_recenter_hint)).performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText(text(R.string.aura_camera_calibration_hint)).assertIsDisplayed()
         savePreview("setup-landscape")
         compose.runOnIdle { AuraXrSettings.setJoyCon6Dof(context, false) }
         toggle("aura-joycon-6dof").assert(off())

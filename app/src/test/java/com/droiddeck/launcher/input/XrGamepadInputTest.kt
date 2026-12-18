@@ -251,6 +251,17 @@ class XrGamepadInputTest {
         assertEquals(-.75f, pad().leftX)
     }
 
+    @Test fun stickFirstMovedInsideTheMenuMustReturnToCenterBeforeGameplay() {
+        input.setMenuOpen(true)
+        assertTrue(joyMotion(device, MotionEvent.AXIS_X to .8f))
+        input.setMenuOpen(false)
+        assertTrue(joyMotion(device, MotionEvent.AXIS_X to .7f))
+        assertEquals(0f, pad().leftX)
+        assertTrue(joyMotion(device, MotionEvent.AXIS_X to 0f))
+        assertTrue(joyMotion(device, MotionEvent.AXIS_X to .7f))
+        assertEquals(.7f, pad().leftX)
+    }
+
     @Test fun menuCaptureIsIgnoredOutsideAuraIncludingHeldOrdinaryJoyCons() {
         val right = joyCon(102, JoyCon.RIGHT, MotionEvent.AXIS_RX, MotionEvent.AXIS_RY)
         ordinaryHardware("Samsung", "Galaxy XR", "other-headset")
