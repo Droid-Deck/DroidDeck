@@ -189,6 +189,14 @@ class SteamControllerBleTest {
         assertEquals(1, ThrowingBondedAdapter.calls)
         assertTrue(ReflectionHelpers.getField<Boolean>(controller, "awaitingPermission"))
         assertFalse(handler.hasMessages(0))
+
+        // Repeated retryIfPermitted calls while a connect is queued deduplicate to one lookup.
+        controller.retryIfPermitted()
+        controller.retryIfPermitted()
+        shadowOf(handler.looper).idle()
+        assertEquals(2, ThrowingBondedAdapter.calls)
+        assertTrue(ReflectionHelpers.getField<Boolean>(controller, "awaitingPermission"))
+        assertFalse(handler.hasMessages(0))
     }
 
     @Implements(BluetoothAdapter::class)

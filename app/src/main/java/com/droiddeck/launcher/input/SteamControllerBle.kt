@@ -39,6 +39,7 @@ class SteamControllerBle(private val context: Context, router: InputRouter? = nu
     private var lizardOffSent = false
     private var reportedNone = false
     @Volatile private var awaitingPermission = false
+    private val connectRetry = Runnable { connect() }
     private var discoveries = 0
     private var outputSequence = 0L
     private var outputWritePending = false
@@ -92,13 +93,20 @@ class SteamControllerBle(private val context: Context, router: InputRouter? = nu
 
     fun retryIfPermitted() {
         if (stopped || !awaitingPermission || !hasBluetoothConnectPermission(context)) return
-        handler.post(::connect)
+        handler.removeCallbacks(connectRetry)
+        handler.post(connectRetry)
+    }
+
+    private fun scheduleRetry() {
+        handler.removeCallbacks(connectRetry)
+        handler.postDelayed(connectRetry, RETRY_MS)
     }
 
     private fun connect() {
         if (stopped || slotOwner !== this || !running || gatt != null) return
         if (SessionState.suspended) {
-            handler.postDelayed(::connect, RETRY_MS)
+            awaitingPermission = false
+            scheduleRetry()
             return
         }
         if (!hasBluetoothConnectPermission(context)) {
@@ -108,7 +116,6 @@ class SteamControllerBle(private val context: Context, router: InputRouter? = nu
             }
             return
         }
-        awaitingPermission = false
         val adapter = (context.getSystemService(Context.BLUETOOTH_SERVICE) as? BluetoothManager)?.adapter
         val bonded = try {
             adapter?.takeIf(BluetoothAdapter::isEnabled)?.bondedDevices
@@ -122,6 +129,7 @@ class SteamControllerBle(private val context: Context, router: InputRouter? = nu
             Log.w(TAG, "paired devices unreadable", t)
             null
         }
+        awaitingPermission = false
         val device = bonded?.firstOrNull(::isSteamController)
         if (device == null) {
             if (!reportedNone) {
@@ -129,7 +137,7 @@ class SteamControllerBle(private val context: Context, router: InputRouter? = nu
                 Log.i(TAG, "no paired Steam Controller (Bluetooth ${if (adapter?.isEnabled == true) "on" else "off"}; paired: " +
                     (bonded?.joinToString { "\"${it.name}\" type ${it.type}" } ?: "unreadable") + "); looking again every ${RETRY_MS / 1000} s")
             }
-            handler.postDelayed(::connect, RETRY_MS)
+            scheduleRetry()
             return
         }
         Log.i(TAG, "connecting to \"${device.name}\"")
@@ -169,7 +177,7 @@ class SteamControllerBle(private val context: Context, router: InputRouter? = nu
                 g.discoverServices()
             } else if (newState == BluetoothProfile.STATE_DISCONNECTED) {
                 disconnect("link lost (status $status)")
-                if (running) handler.postDelayed(::connect, RETRY_MS)
+                if (running) scheduleRetry()
             }
         }
 
@@ -177,7 +185,7 @@ class SteamControllerBle(private val context: Context, router: InputRouter? = nu
             if (g !== gatt) return
             if (status != BluetoothGatt.GATT_SUCCESS) {
                 disconnect("service discovery failed (status $status)")
-                if (running) handler.postDelayed(::connect, RETRY_MS)
+                if (running) scheduleRetry()
                 return
             }
             if (!g.requestMtu(517)) subscribe(g)
@@ -245,7 +253,7 @@ class SteamControllerBle(private val context: Context, router: InputRouter? = nu
                 handler.postDelayed({ if (g === gatt) g.discoverServices() }, 500)
             } else {
                 disconnect("no Valve service")
-                if (running) handler.postDelayed(::connect, RETRY_MS)
+                if (running) scheduleRetry()
             }
             return
         }
