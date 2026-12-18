@@ -5,13 +5,13 @@ import android.os.Build
 import android.os.PerformanceHintManager
 import android.os.PowerManager
 import android.os.Process
+import android.system.ErrnoException
 import android.system.Os
 import android.system.OsConstants
 import android.util.Log
 import com.droiddeck.launcher.gpu.SocNames
 import com.droiddeck.launcher.wayland.WaylandCompositor
 import java.io.File
-import java.io.FileInputStream
 import java.io.IOException
 import kotlin.math.abs
 
@@ -173,8 +173,15 @@ object GameThreadHints {
         private val stat = ByteArray(2048)
 
         private fun cpuTicks(path: String): Long? = try {
-            val size = FileInputStream(path).use { it.read(stat) }
+            val fd = Os.open(path, OsConstants.O_RDONLY or OsConstants.O_CLOEXEC, 0)
+            val size = try {
+                Os.read(fd, stat, 0, stat.size)
+            } finally {
+                Os.close(fd)
+            }
             parseCpuTicks(stat, size)
+        } catch (_: ErrnoException) {
+            null
         } catch (_: IOException) {
             null
         } catch (_: SecurityException) {
