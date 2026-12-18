@@ -75,21 +75,25 @@ internal class CompanionPanelState {
     fun jobKey(game: Game): Any = this to game.appId
 
     fun changePackage(
-        game: Game, keepLibraryOpen: Boolean, restartNeeded: Boolean, change: (() -> Unit, () -> Unit) -> Unit,
+        game: Game, keepLibraryOpen: Boolean, restartNeeded: Boolean, change: ((Boolean) -> Unit, () -> Unit) -> Unit,
     ) {
         // Save the player's choice even after exit. Snapshot the observed run at publication,
         // not at download start or when the job finally hands the result back to the panel.
-        var affectedRun: Long? = null
+        var launchRun: Long? = null
+        var affectsLaunch = false
         var filesRun: Long? = null
         try {
-            change({ affectedRun = runningId(game) }, { filesRun = runningId(game) })
+            change({ launchChanged ->
+                affectsLaunch = launchChanged
+                if (launchChanged) launchRun = runningId(game)
+            }, { filesRun = runningId(game) })
         } catch (error: CompanionStore.LaunchPublishException) {
             // A run launched after file changes only needs restarting if its launch config stayed stale.
             val run = if (error.affectsLaunch) runningId(game) else filesRun
             finishPackageChange(game, keepLibraryOpen = true, restartNeeded = restartNeeded || error.affectsLaunch, run = run)
             throw error
         }
-        finishPackageChange(game, keepLibraryOpen, restartNeeded, affectedRun)
+        finishPackageChange(game, keepLibraryOpen, restartNeeded || affectsLaunch, if (affectsLaunch) launchRun else filesRun)
     }
 
     fun libraryVisible(): Boolean = view.libraryOpen || CompanionUi.bottomJobs.failedFor(jobKey(view.game))

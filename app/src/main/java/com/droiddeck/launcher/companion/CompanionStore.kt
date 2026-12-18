@@ -78,10 +78,11 @@ object CompanionStore {
 
     /** Turns [id] on for [appId], or every package off with null, and installs or removes its game files. */
     fun setEnabled(
-        context: Context, appId: Long, id: String?, beforePublish: () -> Unit = {}, afterFilesApplied: () -> Unit = {},
+        context: Context, appId: Long, id: String?, beforePublish: (Boolean) -> Unit = {}, afterFilesApplied: () -> Unit = {},
     ): Unit = synchronized(lock) {
         val next = id?.let { requireNotNull(get(context, it)) { "No companion package '$it'" } }
         if (next != null) require(appId in next.manifest.steamApps) { "${next.manifest.name} is not made for app $appId" }
+        val affectsLaunch = next?.manifest?.changesLaunch == true || hasPublishedLaunch(context, appId)
         CompanionGameFiles.remove(context, appId)
         prefs(context).edit().apply { if (next == null) remove("app.$appId") else putString("app.$appId", next.manifest.id) }.commit()
         var applied = false
@@ -95,9 +96,9 @@ object CompanionStore {
             throw error
         } finally {
             try {
-                publishLaunch(context, beforePublish)
+                publishLaunch(context) { beforePublish(affectsLaunch) }
             } catch (error: Exception) {
-                if (applied) throw LaunchPublishException(error, next?.manifest?.changesLaunch == true || hasPublishedLaunch(context, appId))
+                if (applied) throw LaunchPublishException(error, affectsLaunch)
                 throw error
             } finally {
                 revision.intValue++
