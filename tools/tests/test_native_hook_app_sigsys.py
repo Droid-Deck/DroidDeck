@@ -74,7 +74,8 @@ static void app_handler(int sig, siginfo_t *info, void *ctx) {
     return;
   }
   for (int i = 0; i < 4; i++) show(g_seen[i], regs[i]);
-  if (g_edit) regs[1] = (unsigned long long)g_edited;
+  if (g_edit == 1) regs[1] = (unsigned long long)g_edited;
+  if (g_edit == 2) regs[1] += 5;
   regs[0] = (unsigned long long)-13;
 }
 
@@ -141,6 +142,10 @@ int main(void) {
   printf("edited-r1 %d\n", g_last_r1 == (unsigned long long)g_edited);
   trap("edited-outside", 56, DDNATV_HOST_AUDIT_ARCH, NULL, g_unix, NULL, NULL, 0);
   printf("edited-outside-r1 %d\n", g_last_r1 == (unsigned long long)g_edited);
+  g_edit = 2;
+  trap("advanced", 56, DDNATV_HOST_AUDIT_ARCH, NULL, font, NULL, NULL, 0);
+  printf("advanced-r1 %s\n", (const char *)g_last_r1);
+  printf("advanced-in-caller %d\n", g_last_r1 >= (unsigned long long)font && g_last_r1 < (unsigned long long)font + sizeof(font));
   g_edit = 0;
   return 0;
 }
@@ -196,6 +201,10 @@ class AppSigsysForwardingTest(unittest.TestCase):
     def test_a_handler_that_rewrites_a_path_register_keeps_its_value(self):
         self.assertEqual("1", self.lines["edited-r1"])
         self.assertEqual("1", self.lines["edited-outside-r1"])
+
+    def test_a_handler_that_advances_a_path_pointer_lands_in_the_callers_string(self):
+        self.assertEqual("share/fonts/a.ttf", self.lines["advanced-r1"])
+        self.assertEqual("1", self.lines["advanced-in-caller"])
 
 
 if __name__ == "__main__":
