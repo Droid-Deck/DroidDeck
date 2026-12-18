@@ -219,6 +219,13 @@ private fun BottomCompanionPackages(game: String?, allTab: Boolean = false) = Pr
     }
 }
 
+@Composable private fun MemoryPaired() = PreviewHost {
+    Column(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background).verticalScroll(rememberScrollState()).padding(18.dp)) {
+        MemoryGroup(sampleState(adbPaired = true, clearCachedApps = true), sampleActions, rememberMenuHost()) {}
+    }
+}
+@DroidDeckPreviews @Composable private fun MemoryPairedPreview() = MemoryPaired()
+
 @DroidDeckPreviews @Composable private fun BottomCompanionPackagesPreview() = BottomCompanionPackages("Stardew Valley")
 
 /** The Library and Stores tabs read store accounts, which load on a background thread. */
@@ -256,6 +263,7 @@ internal val previewCases: List<PreviewCase> = portsPreviewCases + componentsPre
     PreviewCase("frost-frozen") { FrostMoment(1f, 1f) },
     PreviewCase("frost-breaking") { FrostMoment(0.5f, 0.62f, 0.45f) },
     PreviewCase("performance") { Performance() },
+    PreviewCase("memory-paired") { MemoryPaired() },
     PreviewCase("bottom-companion-game") { BottomCompanionPackages("Stardew Valley") },
     PreviewCase("bottom-companion-all") { BottomCompanionPackages(null, allTab = true) },
 ) + powerPreviewCases

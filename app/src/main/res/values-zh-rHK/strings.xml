@@ -4024,6 +4024,8 @@
     <string name="setup_adb_pair">無線偵錯</string>
     <string name="setup_adb_pair_hint">為上面的選項將 DroidDeck 與 Android 無線偵錯配對。子進程限制保持關閉。</string>
     <string name="setup_adb_pair_button">配對</string>
+    <string name="setup_adb_pair_paired_hint">已與 Android 無線偵錯配對。如果 DroidDeck 已從 Android 的已配對裝置中移除，請重新配對。</string>
+    <string name="setup_adb_pair_again_button">重新配對</string>
     <string name="epic_client_missing">未安裝</string>
     <string name="epic_client_open">開啟</string>
     <string name="epic_client_install">安裝</string>

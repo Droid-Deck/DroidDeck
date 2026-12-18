@@ -96,6 +96,7 @@ internal object SettingsIndex {
         s(SettingsSection.PERFORMANCE, R.string.setup_clear_cached, "memory", "ram", "crash", "sleep", "killed"),
         s(SettingsSection.PERFORMANCE, R.string.setup_bg_limit, "memory", "ram", "background apps"),
         s(SettingsSection.PERFORMANCE, R.string.setup_memory_hud, "memory", "ram", "overlay"),
+        s(SettingsSection.PERFORMANCE, R.string.setup_adb_pair, "wireless", "debugging", "adb", "pair", "memory"),
         s(SettingsSection.PERFORMANCE, R.string.perf_sysmem),
         s(SettingsSection.PERFORMANCE, R.string.perf_xalia),
         s(SettingsSection.PERFORMANCE, R.string.perf_esync, "esync", "sync", "wine"),

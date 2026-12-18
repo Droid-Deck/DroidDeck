@@ -4093,6 +4093,8 @@
     <string name="setup_adb_pair">Depuración inalámbrica</string>
     <string name="setup_adb_pair_hint">Vincula DroidDeck con la Depuración inalámbrica de Android para las opciones de arriba. El límite de procesos secundarios sigue desactivado.</string>
     <string name="setup_adb_pair_button">Vincular</string>
+    <string name="setup_adb_pair_paired_hint">Vinculado con la Depuración inalámbrica de Android. Vuelve a vincularlo si quitaste DroidDeck de los dispositivos vinculados de Android.</string>
+    <string name="setup_adb_pair_again_button">Volver a vincular</string>
     <string name="epic_client_missing">No instalada</string>
     <string name="epic_client_open">Abrir</string>
     <string name="epic_client_install">Instalar</string>

@@ -4053,6 +4053,8 @@
     <string name="setup_adb_pair">Trådløs feilsøking</string>
     <string name="setup_adb_pair_hint">Kobler DroidDeck sammen med trådløs feilsøking i Android for valgene ovenfor. Grensen for underprosesser forblir av.</string>
     <string name="setup_adb_pair_button">Koble sammen</string>
+    <string name="setup_adb_pair_paired_hint">Koblet sammen med trådløs feilsøking i Android. Koble sammen på nytt hvis DroidDeck ble fjernet fra Androids sammenkoblede enheter.</string>
+    <string name="setup_adb_pair_again_button">Koble sammen igjen</string>
     <string name="epic_client_missing">Ikke installert</string>
     <string name="epic_client_open">Åpne</string>
     <string name="epic_client_install">Installer</string>

@@ -4116,6 +4116,8 @@
     <string name="setup_adb_pair">Depuração por Wi-Fi</string>
     <string name="setup_adb_pair_hint">Pareia o DroidDeck com a Depuração por Wi-Fi do Android para as opções acima. O limite de processos filhos continua desativado.</string>
     <string name="setup_adb_pair_button">Parear</string>
+    <string name="setup_adb_pair_paired_hint">Pareado com a Depuração por Wi-Fi do Android. Pareie novamente se o DroidDeck foi removido dos dispositivos pareados do Android.</string>
+    <string name="setup_adb_pair_again_button">Parear novamente</string>
     <string name="tracking_recovery_look">Olhe ao redor lentamente em um ambiente bem iluminado.\nMantenha as câmeras de rastreamento desobstruídas e voltadas para móveis ou outros detalhes visíveis.</string>
     <string name="epic_client_missing">Não instalado</string>
     <string name="epic_client_open">Abrir</string>

@@ -4133,6 +4133,8 @@
     <string name="setup_adb_pair">Bezdrátové ladění</string>
     <string name="setup_adb_pair_hint">Spáruje DroidDeck s Bezdrátovým laděním Androidu pro výše uvedené možnosti. Omezení pro dětské procesy zůstane vypnuté.</string>
     <string name="setup_adb_pair_button">Spárovat</string>
+    <string name="setup_adb_pair_paired_hint">Spárováno s Bezdrátovým laděním Androidu. Pokud byl DroidDeck odebrán ze spárovaných zařízení Androidu, spárujte ho znovu.</string>
+    <string name="setup_adb_pair_again_button">Spárovat znovu</string>
     <string name="epic_client_missing">Není nainstalováno</string>
     <string name="epic_client_open">Otevřít</string>
     <string name="epic_client_install">Instalovat</string>

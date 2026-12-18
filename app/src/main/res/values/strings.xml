@@ -4563,6 +4563,8 @@
     <string name="setup_adb_pair">Wireless debugging</string>
     <string name="setup_adb_pair_hint">Pairs DroidDeck with Android\'s Wireless debugging for the options above. The child-process limit stays off.</string>
     <string name="setup_adb_pair_button">Pair</string>
+    <string name="setup_adb_pair_paired_hint">Paired with Android\'s Wireless debugging. Pair again if DroidDeck was removed from Android\'s paired devices.</string>
+    <string name="setup_adb_pair_again_button">Pair again</string>
     <string name="stores_xbox_update">Update / verify</string>
     <string name="stores_xbox_manage">Manage content</string>
     <string name="stores_xbox_close_first">Close this Xbox game before updating it.</string>

@@ -4023,6 +4023,8 @@
     <string name="setup_adb_pair">무선 디버깅</string>
     <string name="setup_adb_pair_hint">위 옵션을 위해 DroidDeck을 Android 무선 디버깅과 페어링합니다. 하위 프로세스 제한은 꺼진 상태로 유지됩니다.</string>
     <string name="setup_adb_pair_button">페어링</string>
+    <string name="setup_adb_pair_paired_hint">Android 무선 디버깅과 페어링되었습니다. Android의 페어링된 기기에서 DroidDeck을 제거한 경우 다시 페어링하세요.</string>
+    <string name="setup_adb_pair_again_button">다시 페어링</string>
     <string name="epic_client_missing">설치되지 않음</string>
     <string name="epic_client_open">열기</string>
     <string name="epic_client_install">설치</string>
