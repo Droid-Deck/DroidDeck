@@ -45,6 +45,32 @@ class PageCacheTrimTest {
     private val recent = PageCacheTrim.RecentScan()
     private fun session() = PageCacheTrim.Lists(local, recent)
 
+    @Test fun aLocalOnlyTrimDoesNotRepeatACompleteCardWalk() {
+      val lists = session()
+      val old = paths("/known")
+      val due = PageCacheTrim.RESCAN_MS
+      assertTrue(lists.needsScan(card, 0))
+      lists.publish(Scan(card, 0, old)) { true }
+      lists.publish(Scan(local, 0, paths("/private"))) { true }
+      lists.forTrim(local, due)
+      assertTrue(lists.needsScan(local, due))
+      assertFalse(lists.needsScan(card, due))
+      assertTrue(lists.needsScan(File("/storage/new"), due))
+
+      assertSame(old, lists.forTrim(card, due * 2))
+      lists.forTrim(local, due * 2)
+      assertTrue(lists.needsScan(card, due * 2))
+      lists.publish(Scan(card, due * 2, paths("/known", "/new"))) { true }
+      assertEquals(listOf("/new"), lists.takeLate().names())
+      assertFalse(lists.needsScan(card, due * 3))
+    }
+
+    @Test fun aPartialCardWalkIsRetriedEvenAfterALocalOnlyTrim() {
+      val lists = session()
+      lists.publish(Scan(card, 0, paths("/known"), PageCacheTrim.Coverage.PARTIAL)) { true }
+      assertTrue(lists.needsScan(card, PageCacheTrim.RESCAN_MS))
+    }
+
     @Test fun aRestartCanTrimTheCardBeforeTheGuestWalkFinishes() {
       val files = listOf(byteArrayOf(0xff.toByte()))
       val previous = session()
