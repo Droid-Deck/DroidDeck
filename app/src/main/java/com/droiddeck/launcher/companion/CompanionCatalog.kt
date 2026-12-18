@@ -21,6 +21,7 @@ object CompanionCatalog {
         val id: String, val name: String, val version: String, val author: String, val description: String,
         val games: List<Long>, val permissions: Set<String>, val url: String, val sha256: String, val size: Long,
         val screenshot: String?,
+        val gameNames: Map<Long, String> = emptyMap(),
     )
 
     fun parse(text: String): List<Entry> {
@@ -30,13 +31,17 @@ object CompanionCatalog {
         return (0 until packages.length()).mapNotNull { i ->
             runCatching {
                 val o = packages.getJSONObject(i)
-                val games = o.getJSONArray("games")
+                val gameIds = o.getJSONArray("games").let { array -> (0 until array.length()).map { array.getLong(it) } }
+                val names = o.optJSONObject("gameNames")
                 val permissions = o.optJSONArray("permissions")
                 Entry(
                     id = o.getString("id").also { CompanionManifest.relative(it, "id") },
                     name = o.getString("name"), version = o.getString("version"),
                     author = o.optString("author"), description = o.optString("description"),
-                    games = (0 until games.length()).map { games.getLong(it) },
+                    games = gameIds,
+                    gameNames = gameIds.mapNotNull { id ->
+                        (names?.opt(id.toString()) as? String)?.trim()?.takeIf { it.isNotEmpty() }?.let { id to it }
+                    }.toMap(),
                     permissions = permissions?.let { a -> (0 until a.length()).map { a.getString(it) }.toSet() }.orEmpty(),
                     url = o.getString("url").also { require(it.startsWith("https://")) },
                     sha256 = o.getString("sha256").lowercase().also { require(Regex("[0-9a-f]{64}").matches(it)) },

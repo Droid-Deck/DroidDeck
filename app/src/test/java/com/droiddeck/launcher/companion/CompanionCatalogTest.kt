@@ -47,6 +47,16 @@ class CompanionCatalogTest {
     }
 
     @Test
+    fun optionalCatalogTitlesOnlyApplyToTheListedAppIds() {
+        val row = """{"id":"queens-domain-ds","name":"Queen's Domain DS","version":"1",
+            "url":"https://example.invalid/package.ddcompanion","sha256":"${"a".repeat(64)}","size":1,
+            "games":[1799840,620,7],"gameNames":{"1799840":" Queen's Domain ","620":5,"7":" ","999":"Not supported"}}"""
+        val entry = CompanionCatalog.parse("""{"version":1,"packages":[$row]}""").single()
+        assertEquals(listOf(1799840L, 620L, 7L), entry.games)
+        assertEquals(mapOf(1799840L to "Queen's Domain"), entry.gameNames)
+    }
+
+    @Test
     fun refusesAnUnknownCatalogVersion() {
         assertThrows(IllegalArgumentException::class.java) { CompanionCatalog.parse("""{"version":2,"packages":[]}""") }
     }
