@@ -97,17 +97,20 @@ object PerfMode {
             private set
         val isHeld: Boolean get() = heldHz > 1f
         private var consecutiveHolds: Int = 0
+        private var heldAvailableRates: IntArray? = null
 
-        fun noteHeld(activeHz: Float): Long? {
+        fun noteHeld(activeHz: Float, availableRates: IntArray = IntArray(0)): Long? {
             if (activeHz <= 1f) return null
             heldHz = activeHz
             consecutiveHolds++
+            heldAvailableRates = availableRates.copyOf()
             return if (consecutiveHolds <= maxRetries) retryDelayMs else null
         }
 
         fun noteAccepted() {
             heldHz = 0f
             consecutiveHolds = 0
+            heldAvailableRates = null
         }
 
         fun beginRetry(): Boolean {
@@ -120,10 +123,18 @@ object PerfMode {
             if (isHeld) heldHz = heldRate(heldHz, runningHz)
         }
 
+        fun onAvailableRatesChanged(availableRates: IntArray): Boolean {
+            if ((!isHeld && consecutiveHolds == 0) || availableRates.isEmpty()) return false
+            val previous = heldAvailableRates ?: return false
+            if (previous.contentEquals(availableRates)) return false
+            return reset()
+        }
+
         fun reset(): Boolean {
             val hadState = isHeld || consecutiveHolds > 0
             heldHz = 0f
             consecutiveHolds = 0
+            heldAvailableRates = null
             return hadState
         }
     }

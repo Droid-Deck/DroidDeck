@@ -194,4 +194,24 @@ class PerfModeTest {
         assertEquals(90f, hold.heldHz, 0f)
         assertTrue(hold.isHeld)
     }
+
+    @Test
+    fun availableRateChangesClearHoldWithoutResumingPollingForUnchangedPanel() {
+        val hold = PerfMode.PanelHold(retryDelayMs = 60_000L, maxRetries = 1)
+        val initial = intArrayOf(60, 120)
+        assertEquals(60_000L, hold.noteHeld(60f, initial))
+        assertTrue(hold.beginRetry())
+        assertEquals(null, hold.noteHeld(60f, initial))
+        assertTrue(hold.isHeld)
+
+        // Same available modes or a transient empty snapshot must not clear the hold.
+        assertFalse(hold.onAvailableRatesChanged(intArrayOf(60, 120)))
+        assertFalse(hold.onAvailableRatesChanged(IntArray(0)))
+        assertTrue(hold.isHeld)
+
+        // When the display advertises new refresh choices, the hold clears so pacing can re-advertise.
+        assertTrue(hold.onAvailableRatesChanged(intArrayOf(60, 90, 120)))
+        assertFalse(hold.isHeld)
+        assertEquals(60_000L, hold.noteHeld(60f, intArrayOf(60, 90, 120)))
+    }
 }

@@ -1016,6 +1016,10 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         val output = bottomGame?.takeIf { bottomOutputActive }?.display ?: glassesScreen?.display
             ?: (if (Build.VERSION.SDK_INT >= 30) display else windowManager.defaultDisplay) ?: return
         if (output.displayId != displayId) return
+        if (glassesScreen == null && !bottomOutputActive &&
+            panelHold.onAvailableRatesChanged(PerfMode.panelRates(this, mirrorRefreshLimit()))) {
+            uiHandler.removeCallbacks(panelHeldRetry)
+        }
         applyOutputPacing()
     }
     private var isHomeApp by mutableStateOf(false)
@@ -3840,7 +3844,8 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         val held = PerfMode.panelHeldRate(this)
         if (held > 1f) {
             uiHandler.removeCallbacks(panelHeldRetry)
-            panelHold.noteHeld(held)?.let { delay -> uiHandler.postDelayed(panelHeldRetry, delay) }
+            val available = PerfMode.panelRates(this, mirrorRefreshLimit())
+            panelHold.noteHeld(held, available)?.let { delay -> uiHandler.postDelayed(panelHeldRetry, delay) }
             applyOutputPacing()
         } else {
             panelHold.noteAccepted()
