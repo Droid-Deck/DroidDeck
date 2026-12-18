@@ -202,9 +202,48 @@ class ComponentsRepublishTest {
         assertTrue(ComponentsManager.swap(context, "DroidDeck-Proton_11-11.8", fex).contains("FEX"))
         val marker = File(state, "manager-handoff.tsv")
         assertTrue(marker.isFile)
-        assertTrue(marker.readText().lines().any { it == "fex\t$dll" })
+        val lines = marker.readText().lines()
+        assertTrue(lines.any { it == "fex\t$dll" })
+        assertTrue(lines.any { it == "fex\t$so" })
         assertTrue(journal.isFile)
+        assertFalse(File(state, "manager-pending").exists())
         state.deleteRecursively()
+    }
+
+    @Test fun aFailedHandoffPublicationLeavesAPendingMarkerUntilRetry() {
+        proton("DroidDeck-Proton 11-11.8", "DroidDeck-Proton-11-11.8")
+        packageFile()
+        val guest = "/root/.local/share/Steam/steamapps/common/DroidDeck-Proton 11-11.8"
+        val digest = java.security.MessageDigest.getInstance("SHA-256")
+            .digest(guest.toByteArray()).joinToString("") { "%02x".format(it.toInt() and 0xff) }
+        val build = java.security.MessageDigest.getInstance("SHA-256")
+            .digest("DroidDeck-Proton-11-11.8".toByteArray()).joinToString("") { "%02x".format(it.toInt() and 0xff) }
+        val state = File(LinuxRuntime.rootDir(context), "root/.local/share/droiddeck-components/applied/$digest/$build").apply { mkdirs() }
+        File(state, "files.tsv").writeText("fex\t$dll\tf\tapplied\tbackup\n")
+        val blocker = File(state, "manager-handoff.tsv").apply { mkdirs() }
+        File(blocker, "keep").writeText("x")
+        assertThrows(RuntimeException::class.java) {
+            ComponentsManager.swap(context, "DroidDeck-Proton_11-11.8", fex)
+        }
+        val pending = File(state, "manager-pending")
+        assertTrue(pending.isFile)
+        blocker.deleteRecursively()
+        assertTrue(ComponentsManager.swap(context, "DroidDeck-Proton_11-11.8", fex).contains("FEX"))
+        assertFalse(pending.exists())
+        assertTrue(File(state, "manager-handoff.tsv").isFile)
+        state.deleteRecursively()
+    }
+
+    @Test fun anOldBuildRecoveryMarkerDoesNotBlockTheCurrentBuild() {
+        proton("DroidDeck-Proton 11-11.8", "DroidDeck-Proton-11-11.8")
+        packageFile()
+        val guest = "/root/.local/share/Steam/steamapps/common/DroidDeck-Proton 11-11.8"
+        val digest = java.security.MessageDigest.getInstance("SHA-256")
+            .digest(guest.toByteArray()).joinToString("") { "%02x".format(it.toInt() and 0xff) }
+        val old = File(LinuxRuntime.rootDir(context), "root/.local/share/droiddeck-components/applied/$digest/old-build").apply { mkdirs() }
+        File(old, "updating").writeText("")
+        assertTrue(ComponentsManager.swap(context, "DroidDeck-Proton_11-11.8", fex).contains("FEX"))
+        old.deleteRecursively()
     }
 
     @Test fun withNoSelectionsNothingIsPublished() {

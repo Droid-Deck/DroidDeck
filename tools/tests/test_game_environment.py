@@ -2776,8 +2776,11 @@ while [ ! -f "$DD_HOLD/stop" ]; do sleep 0.05; done
             root = Path(tmp)
             source = root / "game.dll"
             source.write_text("override")
-            rows = ["42\tproton\tbuild-1\tdxvk\t%s\t%s\t%s\n" % (
-                rel, hashlib.sha256(source.read_bytes()).hexdigest(), source)]
+            digest = hashlib.sha256(source.read_bytes()).hexdigest()
+            rows = [
+                "42\tproton\tbuild-1\tdxvk\t%s\t%s\t%s\n" % (rel, digest, source),
+                "42\tproton\tbuild-1\tvkd3d\t%s\t%s\t%s\n" % (rel, digest, source),
+            ]
             home, components, base = self._component_environment(root, rows)
             target = base / rel
             target.parent.mkdir(parents=True)
@@ -2787,6 +2790,15 @@ while [ ! -f "$DD_HOLD/stop" ]; do sleep 0.05; done
             self.assertEqual(result.returncode, 0, result.stderr)
             state = next(components.glob("applied/*/*/files.tsv")).parent
             (state / "manager-handoff.tsv").write_text("dxvk\t%s\n" % rel)
+            (state / "manager-pending").write_text("pending\n")
+            with mock.patch.dict(os.environ, {"HOME": str(home)}):
+                self.assertFalse(COMPAT["recover_components"](str(base)))
+            refused = subprocess.run(["bash", "-c", self._component_script(), "test", str(base)],
+                env=component_env(home, "43"), capture_output=True, text=True)
+            self.assertNotEqual(refused.returncode, 0)
+            self.assertIn("pending Components Manager change", refused.stderr)
+            self.assertEqual(target.read_text(), "override")
+            (state / "manager-pending").unlink()
             with mock.patch.dict(os.environ, {"HOME": str(home)}):
                 self.assertTrue(COMPAT["recover_components"](str(base)))
             self.assertEqual(target.read_text(), "override")

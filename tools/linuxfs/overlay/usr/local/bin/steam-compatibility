@@ -176,13 +176,20 @@ dd_components() {
   cm_state=${cm_states[0]}
   cm_marker_present() {
     for cm_cand in "${cm_states[@]}"; do
-      if [ -e "$cm_cand/updating" ] || [ -L "$cm_cand/updating" ]; then return 0; fi
+      if [ -e "$cm_cand/updating" ] || [ -L "$cm_cand/updating" ] || \
+         [ -e "$cm_cand/manager-pending" ] || [ -L "$cm_cand/manager-pending" ]; then return 0; fi
     done
     return 1
   }
   cm_plan_pending() {
     for cm_cand in "${cm_states[@]}"; do
       if [ -e "$cm_cand/recovery-plan.json" ] || [ -L "$cm_cand/recovery-plan.json" ]; then return 0; fi
+    done
+    return 1
+  }
+  cm_manager_pending() {
+    for cm_cand in "${cm_states[@]}"; do
+      if [ -e "$cm_cand/manager-pending" ] || [ -L "$cm_cand/manager-pending" ]; then return 0; fi
     done
     return 1
   }
@@ -301,6 +308,10 @@ finally:
     return 1
   fi
   trap 'cm_release_writer_lock; trap - RETURN' RETURN
+  if cm_manager_pending; then
+    echo "droiddeck-proton: components: $cm_tool has a pending Components Manager change; refusing the shared-tool launch" >&2
+    return 1
+  fi
   cm_app=${STEAM_COMPAT_DATA_PATH}
   while [[ "$cm_app" == */ ]]; do cm_app=${cm_app%/}; done
   cm_app=${cm_app##*/}
@@ -391,7 +402,7 @@ finally:
   local -A cm_old_saved=()
   local -A cm_old_applied=()
   local -A cm_old_ref=()
-  local -A cm_latest_backup=()
+  local -A cm_latest_backup=() cm_handoff_rels=()
   local -a cm_staged=() cm_added=() cm_superseded=() cm_handoff_refs=()
   local cm_handoff_removed=0
   cm_orig="$cm_state/files.tsv"
@@ -491,14 +502,18 @@ finally:
     fi
     while IFS=$'\\t' read -r cm_c cm_r; do
       [ -n "$cm_c" ] && [ -n "$cm_r" ] || continue
-      cm_apply_key="$cm_c"$'\\t'"$cm_r"
-      [ -n "${cm_saved[$cm_apply_key]+x}" ] || continue
+      cm_handoff_rels["$cm_r"]=1
+    done < "$cm_state/manager-handoff.tsv"
+    for cm_apply_key in "${!cm_saved[@]}"; do
+      cm_c=${cm_apply_key%%$'\\t'*}
+      cm_r=${cm_apply_key#*$'\\t'}
+      [ -n "${cm_handoff_rels[$cm_r]:-}" ] || continue
       if [ "${cm_saved[$cm_apply_key]}" = f ]; then
         cm_handoff_refs+=("${cm_backup_ref[$cm_apply_key]:-$(cm_backup_hash "$cm_c" "$cm_r")}")
       fi
       unset "cm_saved[$cm_apply_key]" "cm_applied[$cm_apply_key]" "cm_backup_ref[$cm_apply_key]"
       cm_handoff_removed=1
-    done < "$cm_state/manager-handoff.tsv"
+    done
     if [ "$cm_handoff_removed" = 1 ]; then
       if ! cm_persist; then
         echo "droiddeck-proton: components: could not save the original component state after the manager handoff" >&2
@@ -2853,6 +2868,9 @@ def recover_components(base):
                         return False
             print("steam-compatibility: cleared incomplete component marker for %s" % base)
             return True
+        if os.path.lexists(os.path.join(state, "manager-pending")):
+            print("steam-compatibility: Components Manager change is pending for %s; retry it before recovery" % base, file=sys.stderr)
+            return False
         journal = os.path.join(state, "files.tsv")
         with open(journal, "rb") as f:
             journal_data = f.read()
@@ -2863,7 +2881,7 @@ def recover_components(base):
         backups = os.path.join(state, "original")
         plan_path = os.path.join(state, "recovery-plan.json")
         handoff_path = os.path.join(state, "manager-handoff.tsv")
-        handoff_keys = set()
+        handoff_paths = set()
         if os.path.lexists(handoff_path):
             if os.path.islink(handoff_path):
                 print("steam-compatibility: manager handoff is a symbolic link for %s" % base, file=sys.stderr)
@@ -2873,7 +2891,7 @@ def recover_components(base):
                     for handoff_line in handoff_file:
                         handoff_parts = handoff_line.rstrip("\n").split("\t")
                         if len(handoff_parts) >= 2 and handoff_parts[0] and handoff_parts[1]:
-                            handoff_keys.add(handoff_parts[0] + "\t" + handoff_parts[1])
+                            handoff_paths.add(handoff_parts[1])
             except OSError as error:
                 print("steam-compatibility: could not read the manager handoff for %s (%s)" % (base, error), file=sys.stderr)
                 return False
@@ -2901,6 +2919,9 @@ def recover_components(base):
                 if not comp or not rel or saved not in ("f", "-"):
                     continue
                 key = comp + "\t" + rel
+                if rel in handoff_paths:
+                    decisions[key] = "skip"
+                    continue
                 if applied:
                     target = os.path.normpath(os.path.join(base, rel))
                     if os.path.isfile(target):
@@ -2918,8 +2939,11 @@ def recover_components(base):
                         decisions[key] = "skip"
                         continue
                 decisions[key] = "restore"
-        for handoff_key in handoff_keys:
-            decisions[handoff_key] = "skip"
+        if handoff_paths:
+            for line in lines:
+                parts = line.split("\t")
+                if len(parts) in (3, 4, 5) and parts[1] in handoff_paths:
+                    decisions[parts[0] + "\t" + parts[1]] = "skip"
         if not had_marker and not os.path.lexists(plan_path):
             plan_fd, plan_tmp = tempfile.mkstemp(prefix=".recovery-plan.", dir=state)
             try:
