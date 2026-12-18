@@ -60,21 +60,28 @@ def square(n):
 if __name__ == "__main__":
     name = "/dd-py-sem-" + str(os.getpid())
     sem = _multiprocessing.SemLock(1, 1, 1, name, True)
-    assert sem.acquire(False)
-    assert not sem.acquire(False)
+    first = sem.acquire(False)
+    second = sem.acquire(False)
+    if not first or second:
+        sys.exit("semaphore acquire misbehaved")
     sem.release()
     for method in mp.get_all_start_methods():
         ctx = mp.get_context(method)
         lock = ctx.Lock()
         with lock:
-            assert not lock.acquire(False)
+            if lock.acquire(False):
+                sys.exit("lock was acquired twice")
         queue = ctx.Queue()
         queue.put(7)
-        assert queue.get(timeout=10) == 7
+        got = queue.get(timeout=10)
+        if got != 7:
+            sys.exit("queue returned " + repr(got))
         queue.close()
         queue.join_thread()
         with ctx.Pool(2) as pool:
-            assert pool.map(square, [1, 2, 3]) == [1, 4, 9]
+            mapped = pool.map(square, [1, 2, 3])
+        if mapped != [1, 4, 9]:
+            sys.exit("pool returned " + repr(mapped))
         print(method, flush=True)
 '''
 
