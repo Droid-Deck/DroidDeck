@@ -1324,6 +1324,26 @@ static void f411_mem_bar2(WlFsr411FullGpu *p, VkCommandBuffer cb,
     p->vk.CmdPipelineBarrier2(cb, &dep);
 }
 
+static void f411_buf_bar2(WlFsr411FullGpu *p, VkCommandBuffer cb, VkBuffer buf,
+                          VkDeviceSize offset, VkDeviceSize size,
+                          VkPipelineStageFlags2 srcS, VkAccessFlags2 srcA,
+                          VkPipelineStageFlags2 dstS, VkAccessFlags2 dstA) {
+    VkBufferMemoryBarrier2 bb = {
+        .sType = VK_STRUCTURE_TYPE_BUFFER_MEMORY_BARRIER_2,
+        .srcStageMask = srcS, .srcAccessMask = srcA,
+        .dstStageMask = dstS, .dstAccessMask = dstA,
+        .srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
+        .dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
+        .buffer = buf, .offset = offset, .size = size,
+    };
+    VkDependencyInfo dep = {
+        .sType = VK_STRUCTURE_TYPE_DEPENDENCY_INFO,
+        .bufferMemoryBarrierCount = 1,
+        .pBufferMemoryBarriers = &bb,
+    };
+    p->vk.CmdPipelineBarrier2(cb, &dep);
+}
+
 static void f411_compute_bar2(WlFsr411FullGpu *p, VkCommandBuffer cb) {
     f411_mem_bar2(p, cb,
                   VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT,
@@ -1652,6 +1672,11 @@ int wl_fsr411_full_gpu_dispatch(WlFsr411FullGpu *p, VkCommandBuffer cb,
         VkImage all[7] = { p->img_hist.img, p->img_reproj.img, p->img_recurrent.img, p->img_out.img,
                            p->img_exp_out.img, p->img_exp_at.img, p->img_exp_mip.img };
         for (int i = 0; i < 7; i++) {
+            if (all[i] == p->img_out.img && direct_out) {
+                f411_img_bar2(p, cb, all[i], VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_GENERAL,
+                              VK_PIPELINE_STAGE_2_NONE, 0, VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT);
+                continue;
+            }
             f411_img_bar2(p, cb, all[i], VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
                           VK_PIPELINE_STAGE_2_NONE, 0, VK_PIPELINE_STAGE_2_CLEAR_BIT, VK_ACCESS_2_TRANSFER_WRITE_BIT);
             p->vk.CmdClearColorImage(cb, all[i], VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
@@ -1665,6 +1690,7 @@ int wl_fsr411_full_gpu_dispatch(WlFsr411FullGpu *p, VkCommandBuffer cb,
                       VK_PIPELINE_STAGE_2_CLEAR_BIT, VK_ACCESS_2_TRANSFER_WRITE_BIT, VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_SAMPLED_READ_BIT);
         VkImage gims[4] = { p->img_reproj.img, p->img_exp_at.img, p->img_exp_mip.img, p->img_out.img };
         for (int i = 0; i < 4; i++) {
+            if (direct_out && gims[i] == p->img_out.img) continue;
             f411_img_bar2(p, cb, gims[i], VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_GENERAL,
                           VK_PIPELINE_STAGE_2_CLEAR_BIT, VK_ACCESS_2_TRANSFER_WRITE_BIT, VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT,
                           VK_ACCESS_2_SHADER_STORAGE_READ_BIT | VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT);
@@ -2060,7 +2086,9 @@ int wl_fsr411_full_gpu_dispatch(WlFsr411FullGpu *p, VkCommandBuffer cb,
         // ---- FSR 4.1.1 Full INT8 GPU (OPTIMIZED ADRENO DP4a: Tier 1.1 direct-out + Tier 1.2 SPD skip) ----
         f411_write_frame_descs(p, slot_pre, vcol, vdep, vmv, vcol, vout_target,
                                p->scratch_buf.addr, p->scratch_buf.size, pr, preset);
-        f411_mem_bar2(p, cb, VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT, VK_ACCESS_2_MEMORY_READ_BIT | VK_ACCESS_2_MEMORY_WRITE_BIT,
+        f411_buf_bar2(p, cb, p->scratch_buf.buf, 0, VK_WHOLE_SIZE,
+                      VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT,
+                      VK_ACCESS_2_SHADER_READ_BIT | VK_ACCESS_2_SHADER_WRITE_BIT,
                       VK_PIPELINE_STAGE_2_CLEAR_BIT, VK_ACCESS_2_TRANSFER_WRITE_BIT);
         p->vk.CmdFillBuffer(cb, p->scratch_buf.buf, 0, VK_WHOLE_SIZE, 0u);
         f411_mem_bar2(p, cb, VK_PIPELINE_STAGE_2_CLEAR_BIT | VK_PIPELINE_STAGE_2_HOST_BIT,
