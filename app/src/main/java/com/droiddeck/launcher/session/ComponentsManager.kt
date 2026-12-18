@@ -85,15 +85,22 @@ object ComponentsManager {
 
     private val lock = Any()
 
-    private fun componentWriteKey(proton: Proton): String {
-        val real = runCatching { proton.dir.canonicalPath }.getOrDefault(proton.dir.absolutePath)
-        return MessageDigest.getInstance("SHA-256").digest(real.toByteArray()).joinToString("") { "%02x".format(it.toInt() and 0xff) }
+    private fun componentWriteKey(context: Context, proton: Proton): String {
+        val base = runCatching { root(context).canonicalFile }.getOrElse { root(context).absoluteFile }
+        val real = runCatching { proton.dir.canonicalFile }.getOrNull()
+        val guest = when {
+            real == null -> proton.guestPath
+            real.path == base.path -> "/"
+            real.path.startsWith(base.path.trimEnd('/') + "/") -> real.path.removePrefix(base.path.trimEnd('/'))
+            else -> proton.guestPath
+        }.trimEnd('/').ifEmpty { "/" }
+        return MessageDigest.getInstance("SHA-256").digest(guest.toByteArray()).joinToString("") { "%02x".format(it.toInt() and 0xff) }
     }
 
     private fun pendingComponentRecovery(context: Context, proton: Proton): Boolean {
-        val applied = File(root(context), "$LAUNCH_DIR/applied/${componentWriteKey(proton)}")
+        val applied = File(root(context), "$LAUNCH_DIR/applied/${componentWriteKey(context, proton)}")
         return applied.listFiles()?.any { dir ->
-            listOf("files.tsv", "updating", "recovery-plan.json").any { File(dir, it).exists() }
+            listOf("updating", "recovery-plan.json").any { File(dir, it).exists() }
         } == true
     }
 
@@ -101,7 +108,7 @@ object ComponentsManager {
     // file so Components Manager swaps and restores cannot overlap a recovery writer.
     private fun <T> withComponentWriteLock(context: Context, proton: Proton, block: () -> T): T {
         val locks = File(root(context), "$LAUNCH_DIR/locks").apply { mkdirs() }
-        val key = componentWriteKey(proton)
+        val key = componentWriteKey(context, proton)
         RandomAccessFile(File(locks, "$key.write.lock"), "rw").use { file ->
             file.channel.use { channel ->
                 val held = channel.lock()

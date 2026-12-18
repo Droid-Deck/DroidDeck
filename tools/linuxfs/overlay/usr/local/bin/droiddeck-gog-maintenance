@@ -214,6 +214,19 @@ def status(folder):
     return 0
 
 
+def check_component_gate(command, env):
+    probe = dict(env)
+    probe["DROIDDECK_COMPONENTS_CHECK_ONLY"] = "1"
+    try:
+        result = subprocess.run([command, "run", "component-admission-check"], env=probe, capture_output=True, text=True)
+    except OSError:
+        return
+    if result.returncode:
+        lines = (result.stderr or result.stdout or "").strip().splitlines()
+        detail = lines[-1] if lines else "component admission check failed"
+        raise ValueError("Component recovery is pending; the patch was not started (%s)" % detail)
+
+
 def run_patch(folder, appid, installer, game):
     root = control(folder)
     try:
@@ -244,6 +257,7 @@ def run_patch(folder, appid, installer, game):
                 prepare_setup(folder, command, env)
             finally:
                 os.environ.clear(); os.environ.update(previous)
+            check_component_gate(command, env)
             journal["phase"] = "patch-applying"
             write(root / "operation.json", journal)
             sidecar_path = Path(folder) / ".droiddeck-store.json"

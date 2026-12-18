@@ -8,6 +8,7 @@ import org.apache.commons.compress.archivers.tar.TarArchiveOutputStream
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Before
@@ -134,17 +135,57 @@ class ComponentsRepublishTest {
         proton("DroidDeck-Proton 11-11.8", "DroidDeck-Proton-11-11.8")
         packageFile()
         val dir = protonDir("DroidDeck-Proton 11-11.8")
-        val real = dir.canonicalPath
+        val guest = "/root/.local/share/Steam/steamapps/common/DroidDeck-Proton 11-11.8"
         val digest = java.security.MessageDigest.getInstance("SHA-256")
-            .digest(real.toByteArray()).joinToString("") { "%02x".format(it.toInt() and 0xff) }
+            .digest(guest.toByteArray()).joinToString("") { "%02x".format(it.toInt() and 0xff) }
         val state = File(LinuxRuntime.rootDir(context), "root/.local/share/droiddeck-components/applied/$digest/${java.security.MessageDigest.getInstance("SHA-256").digest("DroidDeck-Proton-11-11.8".toByteArray()).joinToString("") { "%02x".format(it.toInt() and 0xff) }}")
         state.mkdirs()
-        File(state, "files.tsv").writeText("dxvk\t$dll\tf\tdeadbeef\t" + "a".repeat(64) + "\n")
-        assertThrows(IllegalStateException::class.java) {
-            ComponentsManager.swap(context, "DroidDeck-Proton-11-11.8", fex)
+        File(state, "updating").writeText("")
+        val error = assertThrows(IllegalStateException::class.java) {
+            ComponentsManager.swap(context, "DroidDeck-Proton_11-11.8", fex)
         }
+        assertTrue(error.message.orEmpty().contains("component recovery"))
         state.deleteRecursively()
-        assertEquals("bundled FEX DroidDeck-Proton-11-11.8", File(dir, dll).readText())
+        assertTrue(ComponentsManager.swap(context, "DroidDeck-Proton_11-11.8", fex).contains("FEX"))
+        assertEquals("d2rfix28 wow64", File(dir, dll).readText())
+    }
+
+    @Test fun aGuestRecoveryWriterLockBlocksAManagerSwap() {
+        proton("DroidDeck-Proton 11-11.8", "DroidDeck-Proton-11-11.8")
+        packageFile()
+        val dir = protonDir("DroidDeck-Proton 11-11.8")
+        val guest = "/root/.local/share/Steam/steamapps/common/DroidDeck-Proton 11-11.8"
+        val digest = java.security.MessageDigest.getInstance("SHA-256")
+            .digest(guest.toByteArray()).joinToString("") { "%02x".format(it.toInt() and 0xff) }
+        val lockFile = File(LinuxRuntime.rootDir(context), "root/.local/share/droiddeck-components/locks/$digest.write.lock")
+        lockFile.parentFile!!.mkdirs()
+        val holder = ProcessBuilder("python3", "-c",
+            "import fcntl,sys; f=open(sys.argv[1],'a+'); fcntl.lockf(f,fcntl.LOCK_EX); print('locked',flush=True); sys.stdin.read()",
+            lockFile.path).redirectErrorStream(true).start()
+        var worker: Thread? = null
+        try {
+            assertEquals("locked", holder.inputStream.bufferedReader().readLine())
+            var result: String? = null
+            var failure: Throwable? = null
+            worker = Thread {
+                try { result = ComponentsManager.swap(context, "DroidDeck-Proton_11-11.8", fex) }
+                catch (error: Throwable) { failure = error }
+            }
+            worker.start()
+            Thread.sleep(300)
+            assertTrue(worker.isAlive)
+            holder.outputStream.close()
+            holder.waitFor()
+            worker.join(5000)
+            assertFalse(worker.isAlive)
+            assertNull(failure)
+            assertTrue(result.orEmpty().contains("FEX"))
+            assertEquals("d2rfix28 wow64", File(dir, dll).readText())
+        } finally {
+            holder.outputStream.close()
+            holder.destroy()
+            worker?.interrupt()
+        }
     }
 
     @Test fun withNoSelectionsNothingIsPublished() {

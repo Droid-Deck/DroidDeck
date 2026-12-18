@@ -212,6 +212,41 @@ class GogMaintenance(unittest.TestCase):
         self.assertEqual(installed, G["read"](self.control / "installed.json"))
         self.assertEqual("failed", G["read"](self.control / "patch-status.json")["state"])
 
+    def test_component_gate_refusal_leaves_the_patch_retryable_before_updating(self):
+        download = self.control / "downloads"; download.mkdir()
+        patch = download / "patch.exe"; patch.write_bytes(b"MZtest")
+        prefix = self.folder / "prefix/pfx"
+        (prefix / "drive_c/windows/system32").mkdir(parents=True)
+        (prefix / "drive_c/windows/system32/reg.exe").write_bytes(b"MZreg")
+        (prefix / "system.reg").write_text("registry")
+        G["write"](self.control / "operation.json", {"phase": "patch-starting", "before": {"id": "1"}})
+        sidecar = self.folder / ".droiddeck-store.json"
+        sidecar.write_text(json.dumps({"store": "gog", "id": "1", "state": "installed"}))
+        installed = {"verified": True, "manifest": {"product": {"id": "1"}}, "files": [{"path": "game.exe"}]}
+        (self.control / "installed.json").write_text(json.dumps(installed))
+        def setup_main():
+            pass
+        setup_main.__globals__["apply_gog_registry"] = lambda *a, **k: "written=1"
+
+        def refuse(argv, **kwargs):
+            self.assertEqual(["run", "component-admission-check"], argv[1:])
+            self.assertEqual("1", kwargs["env"]["DROIDDECK_COMPONENTS_CHECK_ONLY"])
+            return mock.Mock(returncode=1, stderr="droiddeck-proton: components: proton has an incomplete component change")
+
+        with mock.patch.dict(G, {"runner": lambda *a: ("/proton", {"STEAM_COMPAT_DATA_PATH": str(self.folder / "prefix"), "DROIDDECK_GOG_MAINTENANCE": "1"}, str(self.folder / "prefix")),
+                                 "active": lambda *a: []}), \
+             mock.patch.object(G["runpy"], "run_path", return_value={"main": setup_main}), \
+             mock.patch.object(G["subprocess"], "run", side_effect=refuse), \
+             mock.patch.object(G["subprocess"], "Popen") as spawn:
+            self.assertEqual(1, G["run_patch"](str(self.folder), "1", str(patch), "game.exe"))
+            spawn.assert_not_called()
+        self.assertEqual("patch-ready", G["read"](self.control / "operation.json")["phase"])
+        self.assertEqual({"store": "gog", "id": "1", "state": "installed"}, G["read"](sidecar))
+        self.assertEqual(installed, G["read"](self.control / "installed.json"))
+        status = G["read"](self.control / "patch-status.json")
+        self.assertEqual("failed", status["state"])
+        self.assertIn("Component recovery is pending", status["reason"])
+
     def test_registry_and_installer_use_same_prefix_without_cloud_launch(self):
         download = self.control / "downloads"; download.mkdir()
         patch = download / "patch.exe"; patch.write_bytes(b"MZtest")
@@ -234,8 +269,11 @@ class GogMaintenance(unittest.TestCase):
         with mock.patch.dict(G, {"runner": lambda *a: ("/proton", {"STEAM_COMPAT_DATA_PATH": str(self.folder / "prefix"), "DROIDDECK_GOG_MAINTENANCE": "1"}, str(self.folder / "prefix")),
                                  "active": lambda *a: []}), \
              mock.patch.object(G["runpy"], "run_path", return_value={"main": setup_main}), \
+             mock.patch.object(G["subprocess"], "run", return_value=mock.Mock(returncode=0)) as admit, \
              mock.patch.object(G["subprocess"], "Popen", side_effect=spawn):
-            self.assertEqual(0, G["run_patch"](str(self.folder), "2147483666", str(patch), "game.exe"))
+            self.assertEqual(0, G["run_patch"](str(self.folder), "2147483666", str(patch), "game.exe"),
+                             G["read"](self.control / "patch-status.json"))
+            self.assertEqual("1", admit.call_args.kwargs["env"]["DROIDDECK_COMPONENTS_CHECK_ONLY"])
         self.assertEqual([("registry", str(self.folder / "prefix")), ("patch", str(self.folder / "prefix"))], calls)
         self.assertEqual("done", G["read"](self.control / "patch-status.json")["state"])
         self.assertEqual("updating", G["read"](self.folder / ".droiddeck-store.json")["state"])

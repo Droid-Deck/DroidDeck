@@ -2262,7 +2262,7 @@ dd_components "$1"
             root = Path(tmp)
             lock = lambda base: hashlib.sha256(str(base).encode()).hexdigest()
             build = hashlib.sha256(b"build-1").hexdigest()
-            bhash = lambda comp: hashlib.sha256(b"stock").hexdigest()
+            bhash = lambda comp: hashlib.sha256(b"stock").hexdigest() + "-644"
 
             def prepare(case, count=1, target_dir=False):
                 sources = []
@@ -3174,12 +3174,91 @@ dd_components "$1"
             state = next(components.glob("applied/*/*/files.tsv")).parent
             saved = [row.split("\t") for row in (state / "files.tsv").read_text().splitlines()]
             self.assertEqual(len(saved), 2)
-            self.assertTrue(all(len(row) == 5 and row[4] == hashlib.sha256(b"external").hexdigest()
+            self.assertTrue(all(len(row) == 5 and row[4] == hashlib.sha256(b"external").hexdigest() + "-644"
                                 for row in saved if row[2] == "f"))
             result = subprocess.run(["bash", "-c", script, "test", str(base)],
                 env=component_env(home, "43"), capture_output=True, text=True)
             self.assertEqual(result.returncode, 0, result.stderr)
             self.assertEqual(target.read_text(), "external")
+
+    def test_reused_backup_content_keeps_each_targets_file_mode(self):
+        rel1 = "files/lib/wine/dxvk/aarch64-windows/d3d11.dll"
+        rel2 = "files/lib/wine/dxvk/aarch64-windows/openvr_api_dxvk.dll"
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            source = root / "game.dll"
+            source.write_text("package-same")
+            digest = hashlib.sha256(source.read_bytes()).hexdigest()
+            rows = [
+                "42\tproton\tbuild-1\tdxvk\t%s\t%s\t%s\n" % (rel, digest, source)
+                for rel in (rel1, rel2)
+            ]
+            home, components, base = self._component_environment(root, rows)
+            target1, target2 = base / rel1, base / rel2
+            target1.parent.mkdir(parents=True)
+            target1.write_text("original-same")
+            target2.write_text("original-same")
+            target1.chmod(0o644)
+            target2.chmod(0o600)
+            backup_digest = hashlib.sha256(b"original-same").hexdigest()
+            script = self._component_script()
+            self.assertEqual(subprocess.run(["bash", "-c", script, "test", str(base)],
+                env=component_env(home, "42"), capture_output=True).returncode, 0)
+            state = next(components.glob("applied/*/*/files.tsv")).parent
+            refs = sorted(row.split("\t")[4] for row in (state / "files.tsv").read_text().splitlines())
+            self.assertEqual([backup_digest + "-600", backup_digest + "-644"], refs)
+            result = subprocess.run(["bash", "-c", script, "test", str(base)],
+                env=component_env(home, "43"), capture_output=True, text=True)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(target1.stat().st_mode & 0o777, 0o644)
+            self.assertEqual(target2.stat().st_mode & 0o777, 0o600)
+
+    def test_a_waiting_launch_holds_the_component_writer_lock(self):
+        rel = "files/lib/wine/dxvk/aarch64-windows/d3d11.dll"
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            source = root / "game.dll"
+            source.write_text("game")
+            rows = ["42\tproton\tbuild-1\tdxvk\t%s\t%s\t%s\n" % (
+                rel, hashlib.sha256(source.read_bytes()).hexdigest(), source)]
+            home, components, base = self._component_environment(root, rows)
+            target = base / rel
+            target.parent.mkdir(parents=True)
+            target.write_text("stock")
+            result_file = root / "writer-lock-result"
+            lock_path = components / "locks" / (hashlib.sha256(os.path.realpath(base).encode()).hexdigest() + ".write.lock")
+            script = COMPAT["DD_COMPONENTS_SETUP"] + '''
+mv() {
+  local last=
+  for last in "$@"; do :; done
+  if [ "$last" = "$DD_TARGET" ]; then
+    python3 - "$DD_WRITER_LOCK" "$DD_WRITER_RESULT" <<'PY'
+import fcntl, os, sys
+fd = os.open(sys.argv[1], os.O_RDWR | os.O_CREAT, 0o644)
+try:
+    fcntl.lockf(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    open(sys.argv[2], "w").write("free")
+except BlockingIOError:
+    open(sys.argv[2], "w").write("busy")
+os.close(fd)
+PY
+  fi
+  command mv "$@"
+}
+verb=waitforexitandrun
+dd_components "$1"
+'''
+            env = component_env(home, "42", DD_TARGET=str(target), DD_WRITER_LOCK=str(lock_path),
+                                DD_WRITER_RESULT=str(result_file))
+            result = subprocess.run(["bash", "-c", script, "test", str(base)],
+                env=env, capture_output=True, text=True)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(result_file.read_text(), "busy")
+            fd = os.open(str(lock_path), os.O_RDWR | os.O_CREAT, 0o644)
+            try:
+                fcntl.lockf(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            finally:
+                os.close(fd)
 
     def test_manual_recovery_finds_a_physical_trailing_slash_journal_through_a_symlink(self):
         rel = "files/lib/wine/dxvk/aarch64-windows/d3d11.dll"
@@ -3301,7 +3380,7 @@ while [ ! -f "$DD_HOLD/stop" ]; do sleep 0.05; done
                 while not (hold / "ready").exists() and time.time() < deadline:
                     time.sleep(0.05)
                 self.assertTrue((hold / "ready").exists())
-                lock_file = components / "locks" / (hashlib.sha256(str(base).encode()).hexdigest() + ".lock")
+                lock_file = components / "locks" / (hashlib.sha256(os.path.realpath(base).encode()).hexdigest() + ".lock")
                 check_fd = os.open(str(lock_file), os.O_RDWR)
                 try:
                     fcntl.flock(check_fd, fcntl.LOCK_SH | fcntl.LOCK_NB)

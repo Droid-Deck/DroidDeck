@@ -184,6 +184,51 @@ dd_components() {
     done
     return 1
   }
+  cm_writer_pid=""
+  cm_writer_dir=""
+  cm_release_writer_lock() {
+    if [ -n "${cm_writer_pid:-}" ]; then
+      exec 8>&- 2>/dev/null || true
+      wait "$cm_writer_pid" 2>/dev/null || true
+      cm_writer_pid=""
+    fi
+    if [ -n "${cm_writer_dir:-}" ]; then
+      rm -rf "$cm_writer_dir" 2>/dev/null || true
+      cm_writer_dir=""
+    fi
+  }
+  cm_acquire_writer_lock() {
+    local _lock="$cm_dir/locks/$cm_lock.write.lock" _fifo _ready _i
+    command -v python3 >/dev/null 2>&1 || return 0
+    mkdir -p "$cm_dir/locks" || return 1
+    cm_writer_dir=$(mktemp -d "$cm_dir/.wlock.XXXXXX") || return 1
+    _fifo="$cm_writer_dir/pipe"
+    _ready="$cm_writer_dir/ready"
+    if ! mkfifo "$_fifo"; then
+      cm_release_writer_lock
+      return 1
+    fi
+    python3 -c 'import fcntl, sys
+f = open(sys.argv[1], "a+")
+fcntl.lockf(f, fcntl.LOCK_EX)
+open(sys.argv[2], "w").close()
+try:
+    sys.stdin.read()
+finally:
+    f.close()' "$_lock" "$_ready" < "$_fifo" &
+    cm_writer_pid=$!
+    exec 8>"$_fifo"
+    for _i in $(seq 1 200); do
+      [ -e "$_ready" ] && break
+      kill -0 "$cm_writer_pid" 2>/dev/null || break
+      sleep 0.01
+    done
+    if [ ! -e "$_ready" ]; then
+      cm_release_writer_lock
+      return 1
+    fi
+    return 0
+  }
   local cm_early=0 cm_early_skip=0
   if [ "${verb:-}" != waitforexitandrun ]; then
     [ -f "$cm_list" ] || [ -d "$cm_dir/applied" ] || cm_early=1
@@ -247,6 +292,11 @@ dd_components() {
   if [ "$cm_journal_count" = 1 ]; then
     cm_state=$cm_journal_state
   fi
+  if ! cm_acquire_writer_lock; then
+    echo "droiddeck-proton: components: could not lock the component writer" >&2
+    return 1
+  fi
+  trap 'cm_release_writer_lock; trap - RETURN' RETURN
   cm_app=${STEAM_COMPAT_DATA_PATH}
   while [[ "$cm_app" == */ ]]; do cm_app=${cm_app%/}; done
   cm_app=${cm_app##*/}
@@ -353,7 +403,7 @@ dd_components() {
     printf '%s' "$_out"
   }
   cm_store_backup() {
-    local _src=$1 _destkey=$2 _tmp _hash
+    local _src=$1 _destkey=$2 _tmp _hash _mode
     mkdir -p "$cm_backup" || return 1
     _tmp=$(mktemp "$cm_backup/.new.XXXXXX") || return 1
     if ! cp -p -- "$_src" "$_tmp"; then
@@ -364,6 +414,11 @@ dd_components() {
       rm -f "$_tmp"
       return 1
     fi
+    if ! _mode=$(stat -c '%a' -- "$_tmp" 2>/dev/null); then
+      rm -f "$_tmp"
+      return 1
+    fi
+    _hash="$_hash-$_mode"
     if [ -f "$cm_backup/$_hash" ]; then
       rm -f "$_tmp"
     else
@@ -1003,6 +1058,7 @@ done
 if [ -n "$depot" ]; then
   dd_anticheat "$@" || exit 1
   dd_components "$depot" || exit 1
+  if [ "${DROIDDECK_COMPONENTS_CHECK_ONLY:-}" = 1 ]; then exit 0; fi
   dd_directaudio "$depot" "$@"
   dd_game_cpus
   dd_idtech3 "$@"
@@ -1063,6 +1119,7 @@ if dd_x86_64_proton "$here"; then
 fi
 DD_AC_TOOL=$(basename "$(cd "$here" && pwd -P)") dd_anticheat "$@" || exit 1
 dd_components "$here" || exit 1
+if [ "${DROIDDECK_COMPONENTS_CHECK_ONLY:-}" = 1 ]; then exit 0; fi
 dd_directaudio "$here" "$@"
 dd_game_cpus
 dd_idtech3 "$@"
