@@ -28,7 +28,7 @@ extern "C" {
 
 using namespace lsfg;
 
-// ---------- the GPU ----------
+// the GPU ----------
 static constexpr int kPlaces = 6;
 static std::atomic<int> signalled[kPlaces + 1], waiting[kPlaces + 1];
 static uint64_t sent, finished;
@@ -149,7 +149,7 @@ static void cmdBindDescriptorSets(VkCommandBuffer, VkPipelineBindPoint, VkPipeli
 static void cmdDispatch(VkCommandBuffer, uint32_t, uint32_t, uint32_t) { computeDispatches++; }
 namespace lsfg { LsfgVkDispatch vkd; }
 
-// ---------- the service ----------
+// the service ----------
 struct lsfg_npu {
     lsfg_npu_msg layout;
     uint8_t* mem;
@@ -257,7 +257,7 @@ int lsfg_npu_send_ts(lsfg_npu* n, uint32_t plan, uint32_t frame, uint32_t ts, ui
     history = !numbers.empty() && frame == numbers.back() + 1 ? history + 1 : 1;
     numbers.push_back(frame);
     const uint16_t val = advertiseF16 ? lsfg_npu_half_of((float)frame) : (uint16_t)frame;
-    for (int i = 0; i < 3; i++) {   /* as early as a run can rewrite them */
+    for (int i = 0; i < 3; i++) {   // as early as a run can rewrite them
         const lsfg_npu_region& r = n->layout.motion[i];
         std::fill_n(reinterpret_cast<uint16_t*>(n->mem + r.off), r.w * r.h * 4, val);
     }
@@ -281,7 +281,7 @@ int lsfg_npu_bac_t1(lsfg_npu*, uint32_t, uint32_t, int reset, int, lsfg_npu_msg*
 void lsfg_npu_close(lsfg_npu* n) { delete[] n->mem; delete n; }
 }
 
-// ---------- the cases ----------
+// the cases ----------
 static Device device;
 static LsfgChain chain;
 static LsfgShaders shaders;
