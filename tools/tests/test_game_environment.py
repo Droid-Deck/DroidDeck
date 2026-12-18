@@ -2286,6 +2286,7 @@ dd_components "$1"
                     target.mkdir()
                 else:
                     target.write_text("stock")
+                    target.chmod(0o644)
                 return home, components, base, target
 
             def run(home, base, app="42"):
@@ -3163,6 +3164,7 @@ dd_components "$1"
             target = base / rel
             target.parent.mkdir(parents=True)
             target.write_text("stock")
+            target.chmod(0o644)
             script = self._component_script()
             self.assertEqual(subprocess.run(["bash", "-c", script, "test", str(base)],
                 env=component_env(home, "42"), capture_output=True).returncode, 0)

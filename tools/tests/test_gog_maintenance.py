@@ -278,6 +278,67 @@ class GogMaintenance(unittest.TestCase):
         self.assertEqual("done", G["read"](self.control / "patch-status.json")["state"])
         self.assertEqual("updating", G["read"](self.folder / ".droiddeck-store.json")["state"])
 
+    def test_failed_setup_after_mutation_requires_verification(self):
+        download = self.control / "downloads"; download.mkdir()
+        patch = download / "patch.exe"; patch.write_bytes(b"MZtest")
+        prefix = self.folder / "prefix/pfx"
+        (prefix / "drive_c/windows/system32").mkdir(parents=True)
+        (prefix / "drive_c/windows/system32/reg.exe").write_bytes(b"MZreg")
+        (prefix / "system.reg").write_text("registry")
+        program = self.folder / "support/1/setup.exe"
+        program.parent.mkdir(parents=True); program.write_bytes(b"MZsetup")
+        sidecar = self.folder / ".droiddeck-store.json"
+        sidecar.write_text(json.dumps({"store": "gog", "id": "1", "state": "installed"}))
+        installed = {"verified": True, "build": "b", "id": "1", "products": ["1"],
+                     "manifest": {"products": [{"productId": "1", "temp_executable": "setup.exe"}], "product": {}},
+                     "files": [{"path": "game.exe"}]}
+        (self.control / "installed.json").write_text(json.dumps(installed))
+        G["write"](self.control / "operation.json", {"phase": "patch-starting", "before": installed})
+        def setup_main():
+            pass
+        setup_main.__globals__["apply_gog_registry"] = lambda *a, **k: "written=1"
+        calls = []
+        def run_command(argv, **kwargs):
+            calls.append(argv)
+            if argv[1:] == ["run", "component-admission-check"]:
+                return mock.Mock(returncode=0, stdout="DROIDDECK_COMPONENTS_ADMISSION=ok\n", stderr="")
+            return mock.Mock(returncode=1, stdout="", stderr="")
+        with mock.patch.dict(G, {"runner": lambda *a: ("/proton", {"STEAM_COMPAT_DATA_PATH": str(self.folder / "prefix"), "DROIDDECK_GOG_MAINTENANCE": "1"}, str(self.folder / "prefix")),
+                                 "active": lambda *a: []}), \
+             mock.patch.object(G["runpy"], "run_path", return_value={"main": setup_main}), \
+             mock.patch.object(G["subprocess"], "run", side_effect=run_command), \
+             mock.patch.object(G["subprocess"], "Popen") as spawn:
+            self.assertEqual(1, G["run_patch"](str(self.folder), "1", str(patch), "game.exe"))
+            spawn.assert_not_called()
+        self.assertEqual(["run", "component-admission-check"], calls[0][1:])
+        self.assertEqual("patch-applying", G["read"](self.control / "operation.json")["phase"])
+        self.assertEqual("updating", G["read"](sidecar)["state"])
+        self.assertFalse(G["read"](self.control / "installed.json")["verified"])
+        self.assertEqual("failed", G["read"](self.control / "patch-status.json")["state"])
+
+    def test_stale_worker_does_not_ack_a_successor_journal_or_status(self):
+        download = self.control / "downloads"; download.mkdir()
+        patch = download / "patch.exe"; patch.write_bytes(b"MZtest")
+        original_journal = {"phase": "patch-starting", "operation": "successor"}
+        original_status = {"state": "running", "pid": os.getpid(), "generation": "g", "operation": "successor"}
+        G["write"](self.control / "operation.json", original_journal)
+        G["write"](self.control / "patch-status.json", original_status)
+        def boom(*args):
+            raise RuntimeError("worker failed")
+        with mock.patch.dict(G, {"runner": boom}):
+            self.assertEqual(1, G["run_patch"](str(self.folder), "1", str(patch), "game.exe", "retired"))
+        self.assertEqual(original_journal, G["read"](self.control / "operation.json"))
+        self.assertEqual(original_status, G["read"](self.control / "patch-status.json"))
+
+    def test_unsupported_component_admission_does_not_block_the_patch(self):
+        with mock.patch.object(G["subprocess"], "run", return_value=mock.Mock(
+                returncode=1, stdout="", stderr="droiddeck-fex: unknown verb component-admission-check")):
+            G["check_component_gate"]({"/proton": None}, {})
+        with mock.patch.object(G["subprocess"], "run", return_value=mock.Mock(
+                returncode=1, stdout="", stderr="droiddeck-proton: components: proton has an incomplete component change")):
+            with self.assertRaises(ValueError):
+                G["check_component_gate"]({"/proton": None}, {})
+
 
 if __name__ == "__main__":
     unittest.main()

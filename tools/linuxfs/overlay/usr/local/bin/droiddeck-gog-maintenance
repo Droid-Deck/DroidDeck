@@ -5,6 +5,7 @@ import json
 import os
 from pathlib import Path
 import runpy
+import secrets
 import subprocess
 import sys
 import tempfile
@@ -189,11 +190,13 @@ def start(folder, appid, installer, game):
         if journal.get("phase") != "patch-ready":
             raise ValueError("The patch must be selected again before it can run")
         idle(folder, appid, game)
+        operation = secrets.token_hex(16)
         journal["phase"] = "patch-starting"
+        journal["operation"] = operation
         write(root / "operation.json", journal)
-        write(root / "patch-status.json", {"state": "starting", "startedAt": time.time()})
+        write(root / "patch-status.json", {"state": "starting", "startedAt": time.time(), "operation": operation})
         with (root / "patch.log").open("ab") as log:
-            subprocess.Popen([sys.executable, str(Path(__file__).resolve()), "run", folder, appid, installer, game],
+            subprocess.Popen([sys.executable, str(Path(__file__).resolve()), "run", folder, appid, installer, game, operation],
                              stdin=subprocess.DEVNULL, stdout=log, stderr=log, start_new_session=True, close_fds=True)
     return 0
 
@@ -222,12 +225,15 @@ def check_component_gate(command, env):
     except OSError:
         return
     if result.returncode:
-        lines = (result.stderr or result.stdout or "").strip().splitlines()
-        detail = lines[-1] if lines else "component admission check failed"
-        raise ValueError("Component recovery is pending; the patch was not started (%s)" % detail)
+        stderr = result.stderr if isinstance(result.stderr, str) else ""
+        stdout = result.stdout if isinstance(result.stdout, str) else ""
+        detail = (stderr or stdout).strip()
+        if "droiddeck-proton: components:" in detail or "incomplete component change" in detail:
+            lines = detail.splitlines()
+            raise ValueError("Component recovery is pending; the patch was not started (%s)" % (lines[-1] if lines else detail))
 
 
-def run_patch(folder, appid, installer, game):
+def run_patch(folder, appid, installer, game, operation=None):
     root = control(folder)
     try:
         with lock_file(root) as stream:
@@ -239,7 +245,10 @@ def run_patch(folder, appid, installer, game):
             journal = read(root / "operation.json")
             if journal.get("phase") != "patch-starting":
                 raise ValueError("The patch is already running or needs recovery")
-            write(root / "patch-status.json", {"state": "running", "pid": os.getpid(), "generation": generation(os.getpid())})
+            running = {"state": "running", "pid": os.getpid(), "generation": generation(os.getpid())}
+            if operation is not None:
+                running["operation"] = operation
+            write(root / "patch-status.json", running)
             os.makedirs(prefix, exist_ok=True)
             setup = runpy.run_path(str(BIN / "droiddeck-store-launch"))["main"].__globals__
             previous = dict(os.environ)
@@ -254,21 +263,23 @@ def run_patch(folder, appid, installer, game):
                 result = setup["apply_gog_registry"](Path(folder), prefix, command, installation=journal.get("before"))
                 if not result.startswith(("ready", "written=")):
                     raise ValueError("GOG registry preparation failed; the patch was not applied")
-                prepare_setup(folder, command, env)
             finally:
                 os.environ.clear(); os.environ.update(previous)
             check_component_gate(command, env)
-            journal["phase"] = "patch-applying"
-            write(root / "operation.json", journal)
-            sidecar_path = Path(folder) / ".droiddeck-store.json"
-            sidecar = read(sidecar_path)
-            sidecar["state"] = "updating"
-            write(sidecar_path, sidecar)
-            installed_path = root / "installed.json"
-            if installed_path.is_file():
-                installed = read(installed_path)
-                installed.update(verified=False, manifest={}, files=[])
-                write(installed_path, installed)
+            def mark_setup_mutation():
+                journal["phase"] = "patch-applying"
+                write(root / "operation.json", journal)
+                sidecar_path = Path(folder) / ".droiddeck-store.json"
+                sidecar = read(sidecar_path)
+                sidecar["state"] = "updating"
+                write(sidecar_path, sidecar)
+                installed_path = root / "installed.json"
+                if installed_path.is_file():
+                    installed = read(installed_path)
+                    installed.update(verified=False, manifest={}, files=[])
+                    write(installed_path, installed)
+            prepare_setup(folder, command, env, mark_setup_mutation)
+            mark_setup_mutation()
             proc = subprocess.Popen([command, "run", str(path), *installer_arguments(path)], cwd=str(path.parent), env=env)
             code = proc.wait()
             quiet_at = time.monotonic()
@@ -282,21 +293,33 @@ def run_patch(folder, appid, installer, game):
             write(root / "operation.json", journal)
             if code:
                 raise ValueError("GOG patch installer exited with code %d; inspect patch.log" % code)
-            write(root / "patch-status.json", {"state": "done", "exitCode": code})
+            done = {"state": "done", "exitCode": code}
+            if operation is not None:
+                done["operation"] = operation
+            write(root / "patch-status.json", done)
         return 0
     except Exception as error:
         try:
-            journal = read(root / "operation.json")
-            if journal.get("phase") == "patch-starting":
-                journal["phase"] = "patch-ready"
-                write(root / "operation.json", journal)
+            with lock_file(root) as stream:
+                fcntl.lockf(stream, fcntl.LOCK_EX)
+                journal = read(root / "operation.json")
+                own_journal = operation is None or journal.get("operation") == operation
+                if own_journal and journal.get("phase") == "patch-starting":
+                    journal["phase"] = "patch-ready"
+                    write(root / "operation.json", journal)
+                current = read(root / "patch-status.json")
+                own_status = current.get("operation") in (None, operation)
+                if own_status:
+                    failed = {"state": "failed", "reason": str(error)}
+                    if operation is not None:
+                        failed["operation"] = operation
+                    write(root / "patch-status.json", failed)
         except Exception:
             pass
-        write(root / "patch-status.json", {"state": "failed", "reason": str(error)})
         return 1
 
 
-def prepare_setup(folder, command, env):
+def prepare_setup(folder, command, env, before_run=None):
     root = control(folder)
     record_path = root / "installed.json"
     if not record_path.is_file():
@@ -337,6 +360,9 @@ def prepare_setup(folder, command, env):
                 "/lang-code=" + record.get("language", "en-US"), "/supportDir=" + windows + "\\support", "/nodesktopshortcut"]
         if language:
             args += ["/Language=" + language, "/LANG=" + language.lower()]
+        if before_run is not None:
+            before_run()
+            before_run = None
         result = subprocess.run([command, "run", str(program), *args], env=env, cwd=folder, timeout=120)
         if result.returncode:
             raise ValueError("GOG installation setup failed; the patch was not applied")
@@ -351,7 +377,7 @@ def main(argv):
         return status(argv[1])
     if len(argv) == 5 and argv[0] == "start":
         return start(*argv[1:])
-    if len(argv) == 5 and argv[0] == "run":
+    if len(argv) in (5, 6) and argv[0] == "run":
         return run_patch(*argv[1:])
     raise ValueError("Invalid GOG maintenance command")
 
