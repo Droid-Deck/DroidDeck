@@ -7,10 +7,8 @@ import android.os.Bundle
 import androidx.annotation.VisibleForTesting
 import java.io.File
 
-/**
- * The agent bridge for devices whose shell has no `content` command: the same calls as
- * [AgentBridgeProvider], answered in a file under the app's external files folder.
- */
+// The agent bridge for devices whose shell has no `content` command: the same calls as
+// [AgentBridgeProvider], answered in a file under the app's external files folder.
 class AgentCallReceiver : BroadcastReceiver() {
 
     override fun onReceive(context: Context, intent: Intent) {
