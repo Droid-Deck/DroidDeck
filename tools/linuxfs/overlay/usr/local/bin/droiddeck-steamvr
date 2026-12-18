@@ -64,22 +64,47 @@ steam_ui_priority() {
 
 register_openvr() {
     installed || { unregister_openvr; return 0; }
-    [ -f "$driver/bin/linuxarm64/driver_droiddeck.so" ] || return 0
+    [ -f "$driver/bin/linuxarm64/driver_droiddeck.so" ] || { unregister_openvr; return 0; }
     if [ "${1:-}" != force ] && [ -f "$HOME/.config/openvr/openvrpaths.vrpath" ] && \
         ! grep -qF "\"$steamvr\"" "$HOME/.config/openvr/openvrpaths.vrpath" 2>/dev/null; then
         return 0
     fi
     mkdir -p "$HOME/.config/openvr"
-    cat > "$HOME/.config/openvr/openvrpaths.vrpath" <<JSON
-{
-  "config": ["$HOME/.local/share/Steam/config"],
-  "external_drivers": ["$driver"],
-  "jsonid": "vrpathreg",
-  "log": ["$logs"],
-  "runtime": ["$steamvr"],
-  "version": 1
-}
-JSON
+    python3 - "$HOME/.config/openvr/openvrpaths.vrpath" "$HOME/.local/share/Steam/config" "$driver" "$logs" "$steamvr" <<'PY'
+import json
+import os
+import sys
+
+path, config, driver, logs, steamvr = sys.argv[1:]
+try:
+    with open(path) as f:
+        data = json.load(f)
+except (OSError, ValueError):
+    data = {}
+if not isinstance(data, dict):
+    data = {}
+
+
+def merged(key, value):
+    current = data.get(key)
+    items = [x for x in current if isinstance(x, str)] if isinstance(current, list) else []
+    if value not in items:
+        items.append(value)
+    data[key] = items
+
+
+merged('config', config)
+merged('external_drivers', driver)
+merged('log', logs)
+merged('runtime', steamvr)
+data['jsonid'] = 'vrpathreg'
+data['version'] = 1
+temporary = path + '.tmp'
+with open(temporary, 'w') as f:
+    json.dump(data, f, indent=2, sort_keys=True)
+    f.write('\n')
+os.replace(temporary, path)
+PY
 }
 
 unregister_openvr() {

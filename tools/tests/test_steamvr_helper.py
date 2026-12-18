@@ -297,6 +297,35 @@ class SteamVrHelperTest(unittest.TestCase):
         self.assertEqual(vrpath.read_text(), other_vrpath)
         self.assertEqual(os.readlink(xr), '/opt/monado/openxr_monado.json')
 
+    def test_status_and_unregister_keep_foreign_runtime_alongside_steamvr_in_either_order(self):
+        for action in ('status', 'unregister'):
+            for order in (('/opt/other-runtime', str(self.steamvr)), (str(self.steamvr), '/opt/other-runtime')):
+                vrpath, xr = self.registration()
+                vrpath.parent.mkdir(parents=True, exist_ok=True)
+                vrpath.write_text(json.dumps({
+                    'runtime': list(order),
+                    'external_drivers': ['/opt/other-driver'],
+                    'config': ['/opt/other-config'],
+                    'log': ['/opt/other-log'],
+                }))
+                self.helper_action(action)
+                data = json.loads(vrpath.read_text())
+                self.assertEqual(sorted(data['runtime']), sorted(order), (action, order))
+                self.assertIn('/opt/other-driver', data['external_drivers'])
+                self.assertIn('/opt/other-config', data['config'])
+                self.assertIn('/opt/other-log', data['log'])
+                self.assertEqual(len(data['external_drivers']), 2)
+                self.assertFalse(vrpath.with_name(vrpath.name + '.tmp').exists())
+
+    def test_status_removes_owned_openvr_path_when_driver_is_missing(self):
+        vrpath, xr = self.registration()
+        vrpath.parent.mkdir(parents=True)
+        vrpath.write_text('{"runtime": ["' + str(self.steamvr) + '"]}')
+        (self.driver / 'driver_droiddeck.so').unlink()
+        for action in ('status', 'unregister'):
+            self.helper_action(action)
+            self.assertFalse(vrpath.exists(), action)
+
 
 if __name__ == '__main__':
     unittest.main()
