@@ -500,7 +500,7 @@ object SessionPrefs {
 
     private val LEGACY_STORES_TAB_ORDER = listOf("gog", "epic", "amazon", "xbox", "itch", "gamejolt", "battlenet", "ubisoft", "ea", "rockstar")
 
-    //
+
     // Forgets an order the user never arranged, so the Stores tabs and Library pills follow whatever the default is now.
     // Earlier versions saved the default of their day, which is why a saved order alone does not mean the user chose it.
     fun settleStoresTabOrder(context: Context, defaults: List<String>) {
@@ -515,7 +515,7 @@ object SessionPrefs {
         prefs(context).edit().putString("storesTabOrder", order.joinToString(",")).apply()
     }
 
-    //
+
     // Where the Library's own tabs (Favorites, Steam, Custom games) sit among the store tabs, as "tab=the tab it follows" pairs in
     // strip order ("" follows nothing, i.e. first). Null until arranged.
     fun libraryTabPlaces(context: Context): List<Pair<String, String>>? =
@@ -1042,7 +1042,7 @@ object SessionPrefs {
         prefs(context).edit().putBoolean("diskSpill", on).apply()
     }
 
-    //
+
     // Steam sessions can be saved to storage and resumed later (SessionSnapshots). It routes the session's
     // Vulkan through the snapshot shim and its Wayland through a relay, so it takes effect at the next start.
     fun sessionSnapshots(context: Context): Boolean = prefs(context).getBoolean("sessionSnapshots", false)
@@ -2118,7 +2118,7 @@ object SessionPrefs {
         return !lsfgNpu || m == 3 || m == 8
     }
 
-    //
+
     // The order the row may name for Auto: true after frame generation, false before, null for neither.
     // The compositor upscales after frame generation only with no screen effect and no Cardboard pass
     // (vkp_effects_prepare_generated(), post_upscale in vk_present.c), so "after" is not named where one may be on.
@@ -2135,7 +2135,7 @@ object SessionPrefs {
         else -> true
     }
 
-    //
+
     // The same from the frame generation the compositor was last given, which need not be the mode the menu is
     // editing. Neither order is named while none runs: not applied, off, or held off for picture-in-picture.
     fun autoUpscaleOrderHint(
@@ -2150,7 +2150,7 @@ object SessionPrefs {
         appliesToLiveOutput = appliesToLiveOutput,
     )
 
-    //
+
     // The settings dialog's line for Auto. That dialog reads no session's state, and a game may bring its own
     // filter, effects and frame generation, so the line states Auto's rule for the default filter and frame
     // generation, with what overrides it, and never one of the in-game menu's two lines, which name the order in use.
