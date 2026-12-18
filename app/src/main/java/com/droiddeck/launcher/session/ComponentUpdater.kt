@@ -487,12 +487,13 @@ object ComponentUpdater {
         val targets = mutableListOf<ComponentsManager.Proton>()
         val restoredByProton = mutableMapOf<String, String>()
         for (p in candidates) {
-            val targetBack = ls.optJSONObject("previousByProton")?.optString(p.id)
-                ?.takeIf { it.isNotEmpty() }?.let { previous ->
-                    previous.takeIf { it == ComponentUpdates.ORIGINAL || (ComponentsManager.isStored(context, it) &&
-                        (!ComponentUpdates.needsArm64x(line, listOf(ComponentsManager.arm64x(context, p, comp))) ||
-                            ComponentsManager.packageArm64x(context, it, comp))) }
-                } ?: back
+            val previousByProton = ls.optJSONObject("previousByProton")
+            val recordedPrevious = previousByProton?.optString(p.id)?.takeIf { it.isNotEmpty() }
+            val targetBack = if (recordedPrevious == null) back else recordedPrevious.takeIf { previous ->
+                previous == ComponentUpdates.ORIGINAL || (ComponentsManager.isStored(context, previous) &&
+                    (!ComponentUpdates.needsArm64x(line, listOf(ComponentsManager.arm64x(context, p, comp))) ||
+                        ComponentsManager.packageArm64x(context, previous, comp)))
+            } ?: ComponentUpdates.ORIGINAL
             val attempt = runCatching {
                 if (onlyAutoOwned) {
                     ComponentsManager.rollbackAutoSelection(context, p.id, comp, bad, targetBack)
