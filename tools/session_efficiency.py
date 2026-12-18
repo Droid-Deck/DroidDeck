@@ -2,14 +2,15 @@
 """Capture or replay one offline Steam workload. See docs/session-efficiency.md."""
 
 import argparse
+import base64
 import gzip
 import hashlib
 import json
 import os
 from pathlib import Path
 import re
-import secrets
 import shlex
+import signal
 import statistics
 import subprocess
 import sys
@@ -169,28 +170,47 @@ def analyze(record):
 
 
 def ctl(*args, timeout=60):
-    result = subprocess.run([sys.executable, str(CTL), *map(str, args)], capture_output=True,
-                            encoding="utf-8", errors="replace", timeout=timeout)
-    if result.returncode:
-        raise ValueError(f"droiddeckctl {args[0]} failed")
-    return result.stdout.strip()
+    with subprocess.Popen([sys.executable, str(CTL), *map(str, args)], stdin=subprocess.DEVNULL,
+                          stdout=subprocess.PIPE, stderr=subprocess.PIPE, encoding="utf-8",
+                          errors="replace", start_new_session=os.name != "nt") as proc:
+        try:
+            out, _ = proc.communicate(timeout=timeout)
+        except (subprocess.TimeoutExpired, KeyboardInterrupt):
+            # The controller waits on a separate adb client that inherits the output pipes.
+            try:
+                if os.name == "nt":
+                    subprocess.run(["taskkill.exe", "/F", "/T", "/PID", str(proc.pid)],
+                                   capture_output=True, timeout=5)
+                else:
+                    os.killpg(proc.pid, signal.SIGKILL)
+            except (OSError, subprocess.TimeoutExpired):
+                pass
+            proc.kill()
+            raise
+        if proc.returncode:
+            raise ValueError(f"droiddeckctl {args[0]} failed")
+        return out.strip()
 
 
 def shell(script, timeout=60):
     return ctl("adb", "shell", script, timeout=timeout)
 
 
-def check_session(appid):
+def check_handoff():
     lease = json.loads(ctl("reservation"))["reservation"]
-    if lease.get("human") or lease.get("waiting"):
+    if lease.get("human") or lease.get("waiting") or lease.get("handoffRequested"):
         raise ValueError("device handoff requested")
+
+
+def check_session(appid):
+    check_handoff()
     state = json.loads(ctl("state"))
     session = state["session"]
     if session["phase"] != "READY" or (session.get("focus") or {}).get("focusedApp") != appid:
         raise ValueError("expected the requested Steam game in focus")
     if PACKAGE + "/" not in shell("dumpsys activity activities | grep -m1 topResumedActivity"):
         raise ValueError("launcher not in foreground")
-    return state["apkCommit"], session["id"]
+    return state["apkCommit"], state.get("lab"), session["id"]
 
 
 def game_layers():
@@ -203,14 +223,16 @@ def game_layers():
     return layers
 
 
-def script_for(probe, digest, uid, seconds, layers):
+def script_for(binary, uid, seconds, layers):
+    payload = base64.b64encode(gzip.compress(binary)).decode("ascii")
+    digest = hashlib.sha256(binary).hexdigest()
     queries = "\n".join(f"echo L {i}; dumpsys SurfaceFlinger --latency {shlex.quote(name)}"
                         for i, name in enumerate(layers))
     return f"""set -eu
 umask 077
 tmp=$(mktemp -d /data/local/tmp/ddscan.XXXXXXXX)
 trap 'rm -f "$tmp/meter" "$tmp/sample" "$tmp/display"; rmdir "$tmp"' EXIT
-cp {probe} "$tmp/meter"
+echo {payload} | base64 -d | gzip -dc > "$tmp/meter"
 test "$(sha256sum "$tmp/meter" | cut -d' ' -f1)" = {digest}
 chmod 700 "$tmp/meter"
 condition() {{
@@ -238,26 +260,24 @@ echo DONE"""
 def capture(args):
     if not os.environ.get("ADB_SERIAL") or not os.environ.get("DD_LEASE"):
         raise ValueError("set ADB_SERIAL and DD_LEASE for a reserved device")
-    build, session = check_session(args.appid)
+    build, lab, session = check_session(args.appid)
     info = shell(f"cmd package list packages -U {PACKAGE}")
     match = re.search(rf"(?m)^package:{re.escape(PACKAGE)} uid:(\d+)$", info)
     if not match:
         raise ValueError("missing package UID")
     uid = int(match[1])
     layers = game_layers()
-    digest = hashlib.sha256(args.meter.read_bytes()).hexdigest()
-    probe = "/data/local/tmp/ddmeter-" + secrets.token_hex(12)
-    script = script_for(probe, digest, uid, args.seconds, layers)
-    try:
-        ctl("adb", "push", args.meter, probe)
-        trace = shell("su -c " + shlex.quote(script), timeout=args.seconds + 100)
-    finally:
-        shell("rm -f " + probe)
+    script = script_for(args.meter.read_bytes(), uid, args.seconds, layers)
+    command = "su -c " + shlex.quote(script)
+    if len(command.encode()) > 24000:
+        raise ValueError("probe command too large, use a stripped release binary")
+    check_handoff()
+    trace = shell(command, timeout=args.seconds + 100)
     if not trace.endswith("\nDONE"):
         raise ValueError("incomplete capture")
-    if (build, session) != check_session(args.appid) or layers != game_layers():
+    if (build, lab, session) != check_session(args.appid) or layers != game_layers():
         raise ValueError("build, session or layer set changed")
-    return dict(build=build, appid=args.appid, uid=uid, game=args.game, scene=args.scene,
+    return dict(build=build, lab=lab, appid=args.appid, uid=uid, game=args.game, scene=args.scene,
                 hud=args.hud, seconds=args.seconds, layers=layers, trace=trace)
 
 
@@ -288,7 +308,8 @@ def main():
             with gzip.open(args.input, "rt", encoding="utf-8") as f:
                 record = json.load(f)
         result = analyze(record)
-        print(json.dumps({k: record[k] for k in ("build", "appid", "game", "scene", "hud")} | result))
+        metadata = {k: record[k] for k in ("build", "appid", "game", "scene", "hud")}
+        print(json.dumps(metadata | {"lab": record.get("lab")} | result))
         return 2 if result["flags"] else 0
     except subprocess.TimeoutExpired:
         parser.error("device command timed out")

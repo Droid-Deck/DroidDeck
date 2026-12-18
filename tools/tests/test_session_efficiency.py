@@ -1,4 +1,5 @@
 import gzip
+import hashlib
 import json
 from pathlib import Path
 from types import SimpleNamespace
@@ -93,9 +94,11 @@ class SessionEfficiencyTest(unittest.TestCase):
     def test_replay_without_device(self):
         with tempfile.TemporaryDirectory() as folder:
             path = Path(folder) / "trial.gz"
-            path.write_bytes(gzip.compress(json.dumps(sample()).encode()))
-            out = subprocess.check_output([sys.executable, meter.__file__, "replay", path])
-            self.assertEqual(json.loads(out)["frames"], 10)
+            for record in (sample(), dict(sample(), lab="experiment")):
+                path.write_bytes(gzip.compress(json.dumps(record).encode()))
+                out = subprocess.check_output([sys.executable, meter.__file__, "replay", path])
+                self.assertEqual(json.loads(out)["frames"], 10)
+                self.assertEqual(json.loads(out)["lab"], record.get("lab"))
 
     def test_capture_requires_lease(self):
         with patch.dict("os.environ", {}, clear=True), patch.object(meter, "ctl") as ctl:
@@ -105,9 +108,10 @@ class SessionEfficiencyTest(unittest.TestCase):
 
     def test_handoff_or_missing_focus_rejected(self):
         with patch.object(meter, "ctl") as ctl:
-            ctl.return_value = json.dumps({"reservation": {"waiting": True}})
-            with self.assertRaisesRegex(ValueError, "handoff"):
-                meter.check_session(42)
+            for key in ("human", "waiting", "handoffRequested"):
+                ctl.return_value = json.dumps({"reservation": {key: True}})
+                with self.assertRaisesRegex(ValueError, "handoff"):
+                    meter.check_session(42)
             ctl.side_effect = [json.dumps({"reservation": {}}),
                                json.dumps({"session": {"phase": "READY", "focus": None}})]
             with self.assertRaisesRegex(ValueError, "in focus"):
@@ -115,15 +119,37 @@ class SessionEfficiencyTest(unittest.TestCase):
 
     def test_changed_session_or_layers_rejected(self):
         args = SimpleNamespace(appid=42, meter=Path(__file__), seconds=8, game="game", scene="title", hud="off")
-        for last, layers in ((("abc", "new"), ["live"]), (("abc", "old"), ["replacement"])):
+        initial = ("abc", "alpha", "old")
+        for last, layers in ((("abc", "alpha", "new"), ["live"]), (initial, ["replacement"]),
+                             (("abc", "beta", "old"), ["live"])):
             with patch.dict("os.environ", ADB_SERIAL="device", DD_LEASE="lease"), \
-                    patch.object(meter, "check_session", side_effect=[("abc", "old"), last]), \
+                    patch.object(meter, "check_session", side_effect=[initial, last]), \
                     patch.object(meter, "game_layers", side_effect=[["live"], layers]), \
-                    patch.object(meter, "ctl"), patch.object(meter, "shell") as shell:
-                shell.side_effect = [f"package:{meter.PACKAGE} uid:10001", "trace\nDONE", ""]
+                    patch.object(meter, "check_handoff") as handoff, patch.object(meter, "shell") as shell:
+                shell.side_effect = [f"package:{meter.PACKAGE} uid:10001", "trace\nDONE"]
                 with self.assertRaisesRegex(ValueError, "changed"):
                     meter.capture(args)
-                self.assertTrue(shell.call_args.args[0].startswith("rm -f /data/local/tmp/ddmeter-"))
+                handoff.assert_called_once()
+                self.assertEqual(shell.call_count, 2)
+                command = shell.call_args.args[0]
+                self.assertLess(command.index("trap "), command.index("base64 -d"))
+                self.assertIn(hashlib.sha256(args.meter.read_bytes()).hexdigest(), command)
+                self.assertNotIn("ddmeter-", command)
+
+    def test_timeout_stops_only_the_controller_tree(self):
+        with patch.object(subprocess, "Popen") as popen, patch.object(subprocess, "run") as run, \
+                patch.object(meter.os, "killpg", create=True) as killpg:
+            proc = popen.return_value.__enter__.return_value
+            proc.pid = 1234
+            proc.communicate.side_effect = subprocess.TimeoutExpired("controller", 1)
+            with self.assertRaises(subprocess.TimeoutExpired):
+                meter.ctl("adb", "shell", "true", timeout=1)
+            if meter.os.name == "nt":
+                self.assertEqual(run.call_args.args[0], ["taskkill.exe", "/F", "/T", "/PID", "1234"])
+            else:
+                self.assertTrue(popen.call_args.kwargs["start_new_session"])
+                killpg.assert_called_once_with(1234, meter.signal.SIGKILL)
+            proc.kill.assert_called_once()
 
     def test_invalid_history_keeps_cpu_for_replay(self):
         record = sample()
