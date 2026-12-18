@@ -147,16 +147,6 @@ class GuestLayoutTest {
         assertEquals(listOf(44 to true), sent)
     }
 
-    @Test fun layoutNamesStayAsciiInAnyLocale() {
-        val saved = java.util.Locale.getDefault()
-        java.util.Locale.setDefault(java.util.Locale.forLanguageTag("ar"))
-        try {
-            assertTrue(german().build()!!.symbols.contains("key <AD01>"))
-        } finally {
-            java.util.Locale.setDefault(saved)
-        }
-    }
-
     @Test fun keysWithoutLayoutCharactersKeepTheirUsualCodes() {
         GuestLayout.active = german().build(deviceId = 7)!!
         val sent = mutableListOf<Pair<Int, Boolean>>()

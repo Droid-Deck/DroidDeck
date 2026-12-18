@@ -59,6 +59,8 @@ object BottomDesktop {
     private var pendingAttach: Message? = null
     /** The desktop guest's proot: -1 when there is none, 0 while it is being started. */
     @Volatile private var guestPid = -1
+    @Volatile var layout: com.droiddeck.launcher.input.GuestLayout? = null
+        private set
 
     /** The proot to freeze with the session when it pauses. */
     val suspendPid: Int get() = guestPid
@@ -321,8 +323,10 @@ object BottomDesktop {
             }
             val dir = File(current.sessionDir, "bottom-desktop").apply { mkdirs() }
             val runtime = runtimeDir(context).apply { mkdirs() }
-            val layoutWritten = runCatching { com.droiddeck.launcher.input.GuestLayout.active?.writeTo(runtime) }
+            val active = com.droiddeck.launcher.input.GuestLayout.active
+            val layoutWritten = runCatching { active?.writeTo(runtime) }
                 .onFailure { Log.w(TAG, "could not write the keyboard layout", it) }.isSuccess
+            layout = active.takeIf { layoutWritten }
             val imeDir = File(current.sessionRoot, "bottom-desktop-ime")
             main.post { if (generation == guestGeneration) watchIme(imeDir) }
             val binds = LinuxRuntime.binds(context, current.sessionRoot, runtime, current.sharedStorage, current.binds)
