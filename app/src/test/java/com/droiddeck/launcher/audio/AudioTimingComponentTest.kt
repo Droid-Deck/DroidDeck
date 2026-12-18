@@ -209,7 +209,8 @@ class AudioTimingComponentTest {
     @Test
     fun failedObservationWriteKeepsPendingRouteProbeAlive() {
         val dir = temp.newFolder("session")
-        val fallbackWritten = CountDownLatch(1)
+        val allowFallbackProbe = CountDownLatch(1)
+        val fallbackProbeFinished = CountDownLatch(1)
         val probeCount = AtomicInteger(0)
         val component = AudioTimingComponent(
             sessionRoot = dir,
@@ -218,11 +219,12 @@ class AudioTimingComponentTest {
                 if (probeCount.incrementAndGet() == 1) {
                     DirectAudioTiming.Output(lowLatency = true)
                 } else {
-                    fallbackWritten.countDown()
+                    allowFallbackProbe.await(2, TimeUnit.SECONDS)
+                    fallbackProbeFinished.countDown()
                     DirectAudioTiming.Output(lowLatency = false, bufferFrames = 4800)
                 }
             },
-            debounceMs = 80L,
+            debounceMs = 20L,
         )
         component.publishInitial()
         component.start()
@@ -235,14 +237,16 @@ class AudioTimingComponentTest {
             component.onLogLine(
                 "directaudio-native-sink: open #2: device buffer 4800 frames (100 ms), burst 2400, capacity 4800, performance mode 10 (asked 12), ring target 4800 frames"
             )
-            // Exact write failed; remove the blocker so the still-pending route probe can persist.
+            // Exact write failed; remove the blocker before releasing the still-pending route probe.
             blocker.deleteRecursively()
-            assertTrue(fallbackWritten.await(2, TimeUnit.SECONDS))
+            allowFallbackProbe.countDown()
+            assertTrue(fallbackProbeFinished.await(2, TimeUnit.SECONDS))
             val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(2)
             while (readEnv(dir)["AUDIO_DIRECT_MS"] != "100" && System.nanoTime() < deadline) Thread.sleep(10L)
             assertEquals("100", readEnv(dir)["AUDIO_DIRECT_MS"])
             assertEquals("100", readEnv(dir)["PULSE_LATENCY_MSEC"])
         } finally {
+            allowFallbackProbe.countDown()
             component.stop()
         }
     }
