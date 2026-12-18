@@ -338,7 +338,7 @@ class DroidDeckHudHost(context: Context) {
         return if (stats.size > 3 && stats[3] > 1f) stats[3] else 0f
     }
 
-    /** The edge the HUD tucks into: one it hangs far enough over, or would once a throw at [vx], [vy] coasts out. */
+    // The edge the HUD tucks into: one it hangs far enough over, or would once a throw at [vx], [vy] coasts out.
     private fun dockEdgeFor(v: View, vx: Float = 0f, vy: Float = 0f): DroidDeckHudDock? {
         val over = overhang(v, vx * com.droiddeck.launcher.ui.EdgeFling.COAST_S, vy * com.droiddeck.launcher.ui.EdgeFling.COAST_S) ?: return null
         return over.key.takeIf { over.value >= DOCK_OVERHANG }
@@ -422,7 +422,7 @@ class DroidDeckHudHost(context: Context) {
         }
     }
 
-    /** Sends the HUD to a side the way a chat head goes: by where the throw would carry it, springing on from its speed. */
+    // Sends the HUD to a side the way a chat head goes: by where the throw would carry it, springing on from its speed.
     private fun snapToAnchor(hud: DroidDeckHudView, vx: Float, vy: Float) {
         val p = hud.parent as? View ?: return
         val maxX = (p.width - hud.width).toFloat().coerceAtLeast(0f)
@@ -639,7 +639,7 @@ class DroidDeckHudHost(context: Context) {
             paths.split(':').firstOrNull { it.isNotBlank() }?.trimEnd('/')?.substringAfterLast('/')
         }.getOrNull()?.takeIf { it.isNotBlank() }
 
-        /** Machlator's tool folder (".machlator") reads as Machlator and the version MacGames staged. */
+        // Machlator's tool folder (".machlator") reads as Machlator and the version MacGames staged.
         internal fun toolLabel(folder: String, root: File): String {
             if (folder != ".machlator") return folder
             val version = runCatching {
