@@ -82,7 +82,7 @@ internal class BarExtra(
     val onClick: () -> Unit,
 )
 
-/** What the bottom screen shows: the DroidDeck menu or one of the panels, picked from the bar's dropdown. */
+//  What the bottom screen shows: the DroidDeck menu or one of the panels, picked from the bar's dropdown.
 class ScreenPicker(
     val modes: List<SecondScreenMode>,
     val current: SecondScreenMode,
@@ -291,7 +291,7 @@ internal fun ScreenPickerChip(picker: ScreenPicker, modifier: Modifier = Modifie
     }
 }
 
-/** On a panel, focus starts on the menu entry; from the menu (or with no menu entry), on the panel in use. */
+//  On a panel, focus starts on the menu entry; from the menu (or with no menu entry), on the panel in use.
 internal fun ScreenPicker.focusTarget(): SecondScreenMode? =
     if (onMenu != null && !menuShown) null else current.takeIf { it in modes } ?: modes.firstOrNull()
 
