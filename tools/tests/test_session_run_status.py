@@ -16,6 +16,14 @@ def run_program_function():
     return match.group(0)
 
 
+def _has_signal(num):
+    try:
+        signal.getsignal(num)
+        return True
+    except (OSError, ValueError):
+        return False
+
+
 class RunStatusTest(unittest.TestCase):
     def setUp(self):
         self.dir = Path(tempfile.mkdtemp())
@@ -69,6 +77,7 @@ class RunStatusTest(unittest.TestCase):
         self.assertEqual(130, self.signalled(signal.SIGINT, program))
         self.assertEqual("130\n", (self.dir / "run-status").read_text())
 
+    @unittest.skipUnless(_has_signal(36), "host does not support signal 36")
     def test_session_ignores_android_profiler_signal_across_exec(self):
         text = SESSION.read_text()
         preamble = text[:text.index("export HOME=")]
