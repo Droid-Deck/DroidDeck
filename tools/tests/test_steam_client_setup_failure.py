@@ -12,7 +12,7 @@ CLIENT = re.search(r'^install_arm_client\(\) \{\n.*?^\}\n', SOURCE, re.M | re.S)
 INSTALL = next(line for line in SOURCE.splitlines() if 'install_arm_client ||' in line)
 HELPER = re.search(r'^steam_setup_failed\(\) \{\n.*?^\}\n', SOURCE, re.M | re.S).group()
 INSTALL_BLOCK = HELPER + CLIENT + 'step() { :; }\n' + INSTALL + '\n'
-RUN_GAMESCOPE = re.search(r'^run_gamescope\(\) \(\n.*?^\)\n', SOURCE, re.M | re.S).group()
+RUN_GAMESCOPE = re.search(r'^run_gamescope\(\) \{\n.*?^\}\n', SOURCE, re.M | re.S).group()
 MARKER = '== steam: the Steam client could not be set up'
 
 

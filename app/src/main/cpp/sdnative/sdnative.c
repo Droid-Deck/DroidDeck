@@ -1,3 +1,4 @@
+#include <dirent.h>
 #include <errno.h>
 #include <fcntl.h>
 #include <fts.h>
@@ -6,6 +7,7 @@
 #include <linux/futex.h>
 #include <stdatomic.h>
 #include <stdint.h>
+#include <string.h>
 #include <sys/stat.h>
 #include <sys/syscall.h>
 #include <unistd.h>
@@ -39,45 +41,176 @@ static int copy_path(JNIEnv *env, jbyteArray bytes, char *path) {
     return !(*env)->ExceptionCheck(env);
 }
 
+// Keep these values in sync with PageCacheNative.
+enum { SCAN_FALLBACK = 0, SCAN_COMPLETE = 1, SCAN_PARTIAL = 2 };
+
+struct scan {
+    JNIEnv *env;
+    jobject results, active;
+    jmethodID add, check;
+    jlong minimum;
+    unsigned visited;
+};
+
+static int running(struct scan *s) {
+    if (s->visited++ % 1024) return 1;
+    JNIEnv *env = s->env;
+    jboolean live = (*env)->CallBooleanMethod(env, s->active, s->check);
+    return !(*env)->ExceptionCheck(env) && live;
+}
+
 // Linux filenames need not be UTF-8. Only matching paths cross JNI, as raw bytes.
-JNIEXPORT jboolean JNICALL
+static int append_path(struct scan *s, const char *path, size_t len) {
+    JNIEnv *env = s->env;
+    jbyteArray bytes = (*env)->NewByteArray(env, (jsize)len);
+    if (!bytes) return 0;
+    (*env)->SetByteArrayRegion(env, bytes, 0, (jsize)len, (const jbyte *)path);
+    if (!(*env)->ExceptionCheck(env)) (*env)->CallBooleanMethod(env, s->results, s->add, bytes);
+    (*env)->DeleteLocalRef(env, bytes);
+    return !(*env)->ExceptionCheck(env);
+}
+
+// Resolve each directory once. Bound open descriptors even for a deep tree or a bind-mount loop.
+static jint scan_relative(struct scan *s, char *path) {
+    enum { MAX_DIRS = 32 };
+    struct { DIR *dir; size_t len; } stack[MAX_DIRS];
+    int fd = open(path, O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+    if (fd < 0) return SCAN_FALLBACK;
+    stack[0].dir = fdopendir(fd);
+    if (!stack[0].dir) {
+        close(fd);
+        return SCAN_FALLBACK;
+    }
+    stack[0].len = strlen(path);
+    unsigned depth = 1;
+    jint status = SCAN_COMPLETE;
+    while (depth) {
+        DIR *dir = stack[depth - 1].dir;
+        size_t len = stack[depth - 1].len;
+        if (!running(s)) {
+            status = SCAN_PARTIAL;
+            break;
+        }
+        errno = 0;
+        struct dirent *entry = readdir(dir);
+        if (!entry) {
+            if (errno) status = SCAN_PARTIAL;
+            closedir(dir);
+            --depth;
+            continue;
+        }
+        const char *name = entry->d_name;
+        if (name[0] == '.' && (!name[1] || (name[1] == '.' && !name[2]))) continue;
+        size_t n = strlen(name);
+        int slash = len && path[len - 1] != '/';
+        if (len + slash + n >= PATH_MAX) {
+            status = SCAN_PARTIAL;
+            continue;
+        }
+        int subdir = entry->d_type == DT_DIR;
+        if (!subdir) {
+            if (entry->d_type != DT_REG && entry->d_type != DT_UNKNOWN) continue;
+            struct stat st;
+            if (fstatat(dirfd(dir), name, &st, AT_SYMLINK_NOFOLLOW) < 0) {
+                status = SCAN_PARTIAL;
+                continue;
+            }
+            subdir = S_ISDIR(st.st_mode);
+            if (!subdir && (!S_ISREG(st.st_mode) || st.st_size < s->minimum)) continue;
+        }
+        if (slash) path[len++] = '/';
+        memcpy(path + len, name, n + 1);
+        if (!subdir) {
+            if (!append_path(s, path, len + n)) {
+                status = SCAN_PARTIAL;
+                break;
+            }
+            continue;
+        }
+        if (depth == MAX_DIRS) {
+            status = SCAN_FALLBACK;
+            break;
+        }
+        fd = openat(dirfd(dir), name, O_RDONLY | O_DIRECTORY | O_CLOEXEC | O_NOFOLLOW);
+        if (fd < 0) {
+            if (errno == EMFILE || errno == ENFILE) {
+                status = SCAN_FALLBACK;
+                break;
+            }
+            status = SCAN_PARTIAL;
+            continue;
+        }
+        stack[depth].dir = fdopendir(fd);
+        if (!stack[depth].dir) {
+            close(fd);
+            status = SCAN_FALLBACK;
+            break;
+        }
+        stack[depth++].len = len + n;
+    }
+    while (depth) closedir(stack[--depth].dir);
+    path[stack[0].len] = 0;
+    return status;
+}
+
+JNIEXPORT jint JNICALL
 Java_com_droiddeck_launcher_session_PageCacheNative_collect(JNIEnv *env, jclass clazz, jbyteArray root,
                                                            jlong minimum, jobject results, jobject active) {
     (void)clazz;
     char path[PATH_MAX];
-    if (!copy_path(env, root, path)) return JNI_FALSE;
+    if (!copy_path(env, root, path)) return SCAN_FALLBACK;
     jclass list = (*env)->GetObjectClass(env, results);
-    if (!list) return JNI_FALSE;
+    if (!list) return SCAN_FALLBACK;
     jmethodID add = (*env)->GetMethodID(env, list, "add", "(Ljava/lang/Object;)Z");
-    if (!add) return JNI_FALSE;
+    if (!add) return SCAN_FALLBACK;
     jclass supplier = (*env)->GetObjectClass(env, active);
-    if (!supplier) return JNI_FALSE;
+    if (!supplier) return SCAN_FALLBACK;
     jmethodID check = (*env)->GetMethodID(env, supplier, "getAsBoolean", "()Z");
-    if (!check) return JNI_FALSE;
+    if (!check) return SCAN_FALLBACK;
+    struct scan scan = {env, results, active, add, check, minimum, 0};
+    jmethodID empty = (*env)->GetMethodID(env, list, "isEmpty", "()Z");
+    if (!empty) return SCAN_FALLBACK;
+    jboolean fresh = (*env)->CallBooleanMethod(env, results, empty);
+    if ((*env)->ExceptionCheck(env)) return SCAN_PARTIAL;
+    if (fresh) {
+        jint result = scan_relative(&scan, path);
+        if (result != SCAN_FALLBACK) return result;
+        // FTS_NOCHDIR can walk deep trees without keeping all ancestors open.
+        jmethodID clear = (*env)->GetMethodID(env, list, "clear", "()V");
+        if (!clear) return SCAN_FALLBACK;
+        (*env)->CallVoidMethod(env, results, clear);
+        if ((*env)->ExceptionCheck(env)) return SCAN_PARTIAL;
+        scan.visited = 0;
+    }
     char *paths[] = { path, NULL };
     FTS *tree = fts_open(paths, FTS_PHYSICAL | FTS_COMFOLLOW | FTS_NOCHDIR, NULL);
-    if (!tree) return JNI_FALSE;
-    FTSENT *entry;
-    unsigned visited = 0;
-    while ((entry = fts_read(tree))) {
-        if (visited++ % 1024 == 0) {
-            jboolean running = (*env)->CallBooleanMethod(env, active, check);
-            if ((*env)->ExceptionCheck(env) || !running) {
-                fts_close(tree);
-                return JNI_TRUE;
-            }
+    if (!tree) return SCAN_FALLBACK;
+    jint status = SCAN_COMPLETE;
+    for (;;) {
+        errno = 0;
+        FTSENT *entry = fts_read(tree);
+        if (!entry) {
+            if (errno) status = SCAN_FALLBACK;
+            break;
         }
-        if (entry->fts_info != FTS_F || entry->fts_statp->st_size < minimum || entry->fts_pathlen >= PATH_MAX) continue;
-        jbyteArray bytes = (*env)->NewByteArray(env, (jsize)entry->fts_pathlen);
-        if (!bytes) break;
-        (*env)->SetByteArrayRegion(env, bytes, 0, (jsize)entry->fts_pathlen, (const jbyte *)entry->fts_path);
-        if (!(*env)->ExceptionCheck(env)) (*env)->CallBooleanMethod(env, results, add, bytes);
-        (*env)->DeleteLocalRef(env, bytes);
-        if ((*env)->ExceptionCheck(env)) break;
+        if (!running(&scan)) {
+            status = SCAN_PARTIAL;
+            break;
+        }
+        // fts_read can report an unreadable subtree and still reach normal EOF.
+        if (entry->fts_info == FTS_DNR || entry->fts_info == FTS_ERR || entry->fts_info == FTS_NS ||
+            entry->fts_info == FTS_DC || entry->fts_info == FTS_SLNONE || entry->fts_pathlen >= PATH_MAX) {
+            status = SCAN_PARTIAL;
+            continue;
+        }
+        if (entry->fts_info != FTS_F || entry->fts_statp->st_size < minimum) continue;
+        if (!append_path(&scan, entry->fts_path, entry->fts_pathlen)) {
+            status = SCAN_PARTIAL;
+            break;
+        }
     }
-    int complete = !entry && errno == 0;
     fts_close(tree);
-    return complete;
+    return status;
 }
 
 JNIEXPORT jint JNICALL
