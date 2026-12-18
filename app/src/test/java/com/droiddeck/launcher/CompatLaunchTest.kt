@@ -215,6 +215,7 @@ class CompatLaunchTest {
         advance()
         assertEquals("first", shadowOf(activity).nextStartedActivity.getStringExtra(SessionService.EXTRA_STEAM_URL))
         assertNull(protons.protonProblem)
+        assertNull(com.droiddeck.launcher.session.Onboarding.failed.value[com.droiddeck.launcher.session.Onboarding.Step.PROTON])
     }
 
     @Test fun aFailedInstallAfterRecreationKeepsItsProgressAndError() = recreationFailure(false)

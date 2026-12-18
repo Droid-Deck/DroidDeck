@@ -75,15 +75,15 @@ internal class ProtonMenu(
                     ui.post { protonStage = label; protonPercent = value }
                 }
             }.getOrElse { it.message ?: it.javaClass.simpleName }
+            val yielded = automatic && yielding
             if (problem == null && !automatic && tool.id in REMEMBERED) ProtonExtras.setDeclined(activity, false, tool.id)
-            if (tool.id == ProtonExtras.OWN) {
+            if (tool.id == ProtonExtras.OWN && !yielded) {
                 if (problem == null) Onboarding.finish(Onboarding.Step.PROTON) else Onboarding.fail(Onboarding.Step.PROTON, problem)
                 Onboarding.recheck(activity)
             } else if (tool.id == ProtonExtras.BIONIC && problem == null && ProtonExtras.ownProtonInstalled(activity)) {
                 Onboarding.finish(Onboarding.Step.PROTON)
                 Onboarding.recheck(activity)
             }
-            val yielded = automatic && yielding
             if (yielded) activity.getSharedPreferences("proton-auto-updates", android.content.Context.MODE_PRIVATE).edit()
                 .remove("${tool.id}.tag").remove("${tool.id}.at").apply()
             ui.post {
