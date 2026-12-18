@@ -73,11 +73,11 @@ import com.droiddeck.launcher.agent.AgentHost
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
-/** The device's photos, newest first, as MediaStore lets the app see them. */
+//  The device's photos, newest first, as MediaStore lets the app see them.
 internal object AgentPhotos {
     enum class Access { NONE, SELECTED, ALL }
 
-    /** Android stops showing the request after repeated denials and answers it at once, so a denied request sends later ones to Settings. */
+    //  Android stops showing the request after repeated denials and answers it at once, so a denied request sends later ones to Settings.
     var refused = false
 
     fun permissions(sdk: Int = Build.VERSION.SDK_INT): Array<String> = when {
@@ -111,10 +111,8 @@ internal object AgentPhotos {
     }.getOrDefault(emptyList())
 }
 
-/**
- * Copies [uris] into the conversation's attachments off the main thread, then hands [onCopied] what was attached: nothing if the
- * conversation changed meanwhile or [current] says the copy was superseded.
- */
+// Copies [uris] into the conversation's attachments off the main thread, then hands [onCopied] what was attached: nothing if the
+// conversation changed meanwhile or [current] says the copy was superseded.
 internal fun attachUris(context: Context, uris: List<Uri>, current: () -> Boolean = { true }, onCopied: (List<Pair<Uri, String>>) -> Unit = {}) {
     if (uris.isEmpty()) return
     val chat = AgentHost.chat
@@ -133,7 +131,7 @@ internal fun attachUris(context: Context, uris: List<Uri>, current: () -> Boolea
     }, "agent-attach").start()
 }
 
-/** Attaches what the running game shows, taken from its own surface so nothing drawn over it is in the picture. */
+//  Attaches what the running game shows, taken from its own surface so nothing drawn over it is in the picture.
 private fun attachGameFrame(context: Context) {
     val grab = AgentAttachments.gameFrame ?: return
     val chat = AgentHost.chat
@@ -156,7 +154,7 @@ private fun attachGameFrame(context: Context) {
     }
 }
 
-/** Shown in place of the keyboard: recent photos to tap onto the message, and the system picker for anything else. */
+//  Shown in place of the keyboard: recent photos to tap onto the message, and the system picker for anything else.
 @Composable
 internal fun AgentPhotoTray(height: Dp, copies: SnapshotStateMap<Uri, String>, copying: SnapshotStateMap<Uri, Any>, onFiles: (() -> Unit)?) {
     val context = LocalContext.current
