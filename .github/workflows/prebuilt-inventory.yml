@@ -25,12 +25,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          # Pull requests check out the merge with main. The checker reads the tracked
-          # blobs of paths the sparse checkout omits, so the large media tree is not needed.
-          sparse-checkout: |
-            /*
-            !/docs/releases/media/
-          sparse-checkout-cone-mode: false
+          # The checker reads every tracked file, including release media.
           persist-credentials: false
       - name: Verify checked-in binary provenance
         run: python3 tools/provenance/check.py

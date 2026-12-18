@@ -49,10 +49,8 @@ jobs:
         with:
           ref: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.sha || github.sha }}
           fetch-depth: 0
-          sparse-checkout: |
-            /*
-            !/docs/releases/media/
-          sparse-checkout-cone-mode: false
+          # Inventory reads every tracked file. Fetch the working tree together and keep history blobless.
+          filter: blob:none
           persist-credentials: false
       - name: Pin and merge the APK source
         id: merge
