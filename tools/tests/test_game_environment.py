@@ -2262,7 +2262,7 @@ dd_components "$1"
             root = Path(tmp)
             lock = lambda base: hashlib.sha256(str(base).encode()).hexdigest()
             build = hashlib.sha256(b"build-1").hexdigest()
-            bhash = lambda comp: hashlib.sha256((comp + "\t" + rel).encode()).hexdigest()
+            bhash = lambda comp: hashlib.sha256(b"stock").hexdigest()
 
             def prepare(case, count=1, target_dir=False):
                 sources = []
@@ -2293,7 +2293,7 @@ dd_components "$1"
                     env=component_env(home, app), capture_output=True)
 
             for name, mode in (("journal", "journal"), ("backup", "backup"),
-                               ("inherit", "inherit"), ("restore", "restore"), ("install", "install")):
+                               ("restore", "restore"), ("install", "install")):
                 with self.subTest(site=mode):
                     case = root / name
                     if mode == "journal":
@@ -2305,11 +2305,6 @@ dd_components "$1"
                         home, components, base, target = prepare(case)
                         original = components / "applied" / lock(base) / build / "original"
                         (original / bhash("dxvk")).mkdir(parents=True)
-                        result = run(home, base)
-                    elif mode == "inherit":
-                        home, components, base, target = prepare(case, count=2)
-                        original = components / "applied" / lock(base) / build / "original"
-                        (original / bhash("vkd3d")).mkdir(parents=True)
                         result = run(home, base)
                     elif mode == "restore":
                         home, components, base, target = prepare(case)
@@ -3136,10 +3131,51 @@ dd_components "$1"
             self.assertTrue(backup.exists())
             self.assertEqual(backup.read_text(), "stock")
             self.assertEqual(target.read_text(), "external")
+            saved_rows = [row.split("\t") for row in (state / "files.tsv").read_text().splitlines()]
+            self.assertTrue(all(len(row) == 5 for row in saved_rows))
+            self.assertEqual(saved_rows[0][4], backup.name)
+            for row in saved_rows:
+                if row[2] == "f":
+                    self.assertEqual((state / "original" / row[4]).read_text(), "stock")
             result = subprocess.run(["bash", "-c", script, "test", str(base)],
                 env=component_env(home, "44"), capture_output=True, text=True)
             self.assertEqual(result.returncode, 0, result.stderr)
             self.assertEqual(target.read_text(), "package-b")
+            result = subprocess.run(["bash", "-c", script, "test", str(base)],
+                env=component_env(home, "43"), capture_output=True, text=True)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(target.read_text(), "external")
+
+    def test_a_second_row_for_a_target_uses_the_pending_replacement_backup(self):
+        rel = "files/lib/wine/dxvk/aarch64-windows/d3d11.dll"
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            digest = lambda path: hashlib.sha256(path.read_bytes()).hexdigest()
+            old_source, new_source = root / "old.dll", root / "new.dll"
+            old_source.write_text("package-a")
+            new_source.write_text("package-b")
+            rows = [
+                "42\tproton\tbuild-1\tdxvk\t%s\t%s\t%s\n" % (rel, digest(old_source), old_source),
+                "44\tproton\tbuild-1\tdxvk\t%s\t%s\t%s\n" % (rel, digest(new_source), new_source),
+                "44\tproton\tbuild-1\tvkd3d\t%s\t%s\t%s\n" % (rel, digest(new_source), new_source),
+            ]
+            home, components, base = self._component_environment(root, rows[:1])
+            target = base / rel
+            target.parent.mkdir(parents=True)
+            target.write_text("stock")
+            script = self._component_script()
+            self.assertEqual(subprocess.run(["bash", "-c", script, "test", str(base)],
+                env=component_env(home, "42"), capture_output=True).returncode, 0)
+            target.write_text("external")
+            (components / "desired.tsv").write_text("".join(rows[1:]))
+            result = subprocess.run(["bash", "-c", script, "test", str(base)],
+                env=component_env(home, "44"), capture_output=True, text=True)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            state = next(components.glob("applied/*/*/files.tsv")).parent
+            saved = [row.split("\t") for row in (state / "files.tsv").read_text().splitlines()]
+            self.assertEqual(len(saved), 2)
+            self.assertTrue(all(len(row) == 5 and row[4] == hashlib.sha256(b"external").hexdigest()
+                                for row in saved if row[2] == "f"))
             result = subprocess.run(["bash", "-c", script, "test", str(base)],
                 env=component_env(home, "43"), capture_output=True, text=True)
             self.assertEqual(result.returncode, 0, result.stderr)
@@ -3193,7 +3229,8 @@ dd_components "$1"
                 env=component_env(home), check=True)
             state = next(components.glob("applied/*/*/files.tsv")).parent
             target1.write_text("manager")
-            backup2 = hashlib.sha256(("dxvk\t" + rel2).encode()).hexdigest()
+            backup2 = next(row.split("\t")[4] for row in (state / "files.tsv").read_text().splitlines()
+                           if row.split("\t")[1] == rel2)
             real_copy = shutil.copyfile
 
             def fail_b(source, destination, *args, **kwargs):
@@ -3205,7 +3242,25 @@ dd_components "$1"
                     mock.patch.object(shutil, "copyfile", side_effect=fail_b):
                 self.assertFalse(COMPAT["recover_components"](str(base)))
             self.assertTrue((state / "updating").exists())
+            self.assertTrue((state / "recovery-plan.json").exists())
             self.assertEqual(target1.read_text(), "manager")
+            refused = subprocess.run(["bash", "-c", self._component_script(), "test", str(base)],
+                env=component_env(home, "42"), capture_output=True, text=True)
+            self.assertNotEqual(refused.returncode, 0)
+            self.assertIn("pending manual component recovery", refused.stderr)
+            self.assertTrue((state / "updating").exists())
+            self.assertTrue((state / "recovery-plan.json").exists())
+            self.assertEqual(target1.read_text(), "manager")
+            self.assertEqual(target2.read_text(), "game2")
+            journal_bytes = (state / "files.tsv").read_bytes()
+            (state / "files.tsv").write_bytes(journal_bytes + b"stale\n")
+            with mock.patch.dict(os.environ, {"HOME": str(home)}):
+                self.assertFalse(COMPAT["recover_components"](str(base)))
+            self.assertTrue((state / "updating").exists())
+            self.assertTrue((state / "recovery-plan.json").exists())
+            self.assertEqual(target1.read_text(), "manager")
+            self.assertEqual(target2.read_text(), "game2")
+            (state / "files.tsv").write_bytes(journal_bytes)
             with mock.patch.dict(os.environ, {"HOME": str(home)}):
                 self.assertTrue(COMPAT["recover_components"](str(base)))
             self.assertEqual(target1.read_text(), "manager")
@@ -3246,6 +3301,15 @@ while [ ! -f "$DD_HOLD/stop" ]; do sleep 0.05; done
                 while not (hold / "ready").exists() and time.time() < deadline:
                     time.sleep(0.05)
                 self.assertTrue((hold / "ready").exists())
+                lock_file = components / "locks" / (hashlib.sha256(str(base).encode()).hexdigest() + ".lock")
+                check_fd = os.open(str(lock_file), os.O_RDWR)
+                try:
+                    fcntl.flock(check_fd, fcntl.LOCK_SH | fcntl.LOCK_NB)
+                    fcntl.flock(check_fd, fcntl.LOCK_UN)
+                    with self.assertRaises(BlockingIOError):
+                        fcntl.flock(check_fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                finally:
+                    os.close(check_fd)
                 waiter = subprocess.Popen(["bash", "-c", self._component_script(), "test", str(base)],
                     env=component_env(home, "42"),
                     stdout=subprocess.PIPE, stderr=subprocess.PIPE, start_new_session=True)
@@ -4931,8 +4995,13 @@ fi
         result = MODULE["apply_config"]({}, config, "42", {"CUSTOM": "kept"})
         self.assertEqual(result["WINEDLLOVERRIDES"], "d3d11=n")
         self.assertEqual(result["CUSTOM"], "kept")
+        result = MODULE["apply_config"]({}, config, "42", {"WINEDLLOVERRIDES": "d3dgear64=d"})
+        self.assertEqual(result["WINEDLLOVERRIDES"], "d3dgear64=d;d3d11=n")
         with self.assertRaises(ValueError):
             MODULE["apply_config"]({}, {"version": 1, "shared": {"WINEDLLOVERRIDES": 1}}, "42")
+        with self.assertRaises(ValueError):
+            MODULE["apply_config"]({}, {"version": 1, "shared": {"WINEDLLOVERRIDES": 1}}, "42",
+                                    {"WINEDLLOVERRIDES": "d3dgear64=d"})
 
     def test_component_env_clears_inherited_title_selectors_before_extra(self):
         base = {"HOME": "/host", "DROIDDECK_TITLE_ID": "43", "DROIDDECK_APPID": "44",

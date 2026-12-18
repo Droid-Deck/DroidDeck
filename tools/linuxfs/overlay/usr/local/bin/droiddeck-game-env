@@ -1205,15 +1205,24 @@ def apply_config(env, config, app_id, fixes=None):
         if isinstance(section, dict):
             for key, modes in named_override_modes(section.get("WINEDLLOVERRIDES")).items():
                 explicit_modes.setdefault(key, set()).update(modes)
+    game = split_game_gpu(config.get("games", {}).get(app_id, {}))
+    own_override = game.get("WINEDLLOVERRIDES")
+    valid_own_override = isinstance(own_override, str) and "\0" not in own_override and len(own_override) <= 8192
     fixed = None
     for name, value in (fixes or {}).items():
         if name == "WINEDLLOVERRIDES" and isinstance(value, str):
             fixed = value
-            if entries.get(name):
-                merged = merge_overrides(entries[name], value)
+            current = entries.get(name)
+            if current is not None and not isinstance(current, str):
+                if not valid_own_override:
+                    entries[name] = current
+                    continue
+                current = ""
+            if current:
+                merged = merge_overrides(current, value)
                 # Splitting a compact comma list expands it; past the value limit the merge would
                 # abort the launch, so that case keeps the plain concatenation it always had.
-                value = merged if len(merged) <= 8192 else entries[name] + ";" + value
+                value = merged if len(merged) <= 8192 else current + ";" + value
         elif name == "WINEPATH":
             if name in entries and not isinstance(entries[name], str):
                 continue
@@ -1227,7 +1236,6 @@ def apply_config(env, config, app_id, fixes=None):
                     combined = own
                 value = combined
         entries[name] = value
-    game = split_game_gpu(config.get("games", {}).get(app_id, {}))
     stored, own = entries.get("WINEDLLOVERRIDES"), game.get("WINEDLLOVERRIDES")
     # The layers as written, so a candidate can keep every one without normalising the list.
     raw = ";".join(layer for layer in (shared_raw, fixed, own) if isinstance(layer, str) and layer)

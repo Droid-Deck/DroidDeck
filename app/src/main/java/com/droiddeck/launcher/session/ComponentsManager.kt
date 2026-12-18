@@ -23,6 +23,8 @@ import java.io.BufferedOutputStream
 import java.io.File
 import java.io.FileInputStream
 import java.io.FileOutputStream
+import java.io.RandomAccessFile
+import java.security.MessageDigest
 
 object ComponentsManager {
     private const val TAG = "Components"
@@ -82,6 +84,38 @@ object ComponentsManager {
     data class Catalog(val items: List<CatalogItem>, val fetchedAt: Long)
 
     private val lock = Any()
+
+    private fun componentWriteKey(proton: Proton): String {
+        val real = runCatching { proton.dir.canonicalPath }.getOrDefault(proton.dir.absolutePath)
+        return MessageDigest.getInstance("SHA-256").digest(real.toByteArray()).joinToString("") { "%02x".format(it.toInt() and 0xff) }
+    }
+
+    private fun pendingComponentRecovery(context: Context, proton: Proton): Boolean {
+        val applied = File(root(context), "$LAUNCH_DIR/applied/${componentWriteKey(proton)}")
+        return applied.listFiles()?.any { dir ->
+            listOf("files.tsv", "updating", "recovery-plan.json").any { File(dir, it).exists() }
+        } == true
+    }
+
+    // The wrapper lease uses flock; Python manual recovery uses a POSIX write lock on the same
+    // file so Components Manager swaps and restores cannot overlap a recovery writer.
+    private fun <T> withComponentWriteLock(context: Context, proton: Proton, block: () -> T): T {
+        val locks = File(root(context), "$LAUNCH_DIR/locks").apply { mkdirs() }
+        val key = componentWriteKey(proton)
+        RandomAccessFile(File(locks, "$key.write.lock"), "rw").use { file ->
+            file.channel.use { channel ->
+                val held = channel.lock()
+                try {
+                    check(!pendingComponentRecovery(context, proton)) {
+                        context.getString(R.string.cmgr_recovery_pending, proton.name)
+                    }
+                    return block()
+                } finally {
+                    held.release()
+                }
+            }
+        }
+    }
 
 
     private fun root(context: Context) = LinuxRuntime.rootDir(context)
@@ -779,17 +813,19 @@ object ComponentsManager {
         val info = packageInfo(context, wcp)
         requireSelectable(context, info.comp)
         requireFits(p, info)
-        val state = loadState(context)
-        if (inUse(context, p)) {
-            state.sub("queued").sub(p.id).put(info.comp, JSONObject().put("kind", "package").put("file", wcp.name).put("label", info.version)
-                .apply { if (auto) put("auto", true) })
+        return withComponentWriteLock(context, p) {
+            val state = loadState(context)
+            if (inUse(context, p)) {
+                state.sub("queued").sub(p.id).put(info.comp, JSONObject().put("kind", "package").put("file", wcp.name).put("label", info.version)
+                    .apply { if (auto) put("auto", true) })
+                saveState(context, state)
+                return@withComponentWriteLock context.getString(R.string.cmgr_swap_queued, LABEL[info.comp], info.version, p.name)
+            }
+            applyPackage(context, p, info, wcp, state, auto)
+            state.sub("queued").optJSONObject(p.id)?.remove(info.comp)
             saveState(context, state)
-            return context.getString(R.string.cmgr_swap_queued, LABEL[info.comp], info.version, p.name)
+            context.getString(R.string.cmgr_swap_done, LABEL[info.comp], info.version, p.name)
         }
-        applyPackage(context, p, info, wcp, state, auto)
-        state.sub("queued").optJSONObject(p.id)?.remove(info.comp)
-        saveState(context, state)
-        context.getString(R.string.cmgr_swap_done, LABEL[info.comp], info.version, p.name)
     }
 
     private fun requireFits(p: Proton, info: Package) =
@@ -812,16 +848,18 @@ object ComponentsManager {
         val p = proton(context, protonId)
         val wcp = File(originalsDir(context), "$protonId/${safeName(protonVersion)}/$comp.wcp")
         check(wcp.isFile) { context.getString(R.string.cmgr_original_missing) }
-        val state = loadState(context)
-        if (inUse(context, p)) {
-            state.sub("queued").sub(p.id).put(comp, JSONObject().put("kind", "original").put("protonVersion", protonVersion).put("label", "Original $protonVersion"))
+        return withComponentWriteLock(context, p) {
+            val state = loadState(context)
+            if (inUse(context, p)) {
+                state.sub("queued").sub(p.id).put(comp, JSONObject().put("kind", "original").put("protonVersion", protonVersion).put("label", "Original $protonVersion"))
+                saveState(context, state)
+                return@withComponentWriteLock context.getString(R.string.cmgr_restore_queued, LABEL[comp], p.name)
+            }
+            applyOriginal(context, p, comp, protonVersion, wcp, state)
+            state.sub("queued").optJSONObject(p.id)?.remove(comp)
             saveState(context, state)
-            return context.getString(R.string.cmgr_restore_queued, LABEL[comp], p.name)
+            context.getString(R.string.cmgr_restore_done, LABEL[comp], p.name, protonVersion)
         }
-        applyOriginal(context, p, comp, protonVersion, wcp, state)
-        state.sub("queued").optJSONObject(p.id)?.remove(comp)
-        saveState(context, state)
-        context.getString(R.string.cmgr_restore_done, LABEL[comp], p.name, protonVersion)
     }
 
     fun restoreUnlessQueued(context: Context, protonId: String, comp: String, protonVersion: String): Boolean = synchronized(lock) {
@@ -851,24 +889,28 @@ object ComponentsManager {
         val all = protons(context)
         for (pid in queued.keys().asSequence().toList()) {
             val p = all.firstOrNull { it.id == pid } ?: run { queued.remove(pid); null } ?: continue
-            if (inUse(context, p)) continue
             val comps = queued.optJSONObject(pid) ?: continue
-            for (comp in comps.keys().asSequence().toList()) {
-                val q = comps.optJSONObject(comp) ?: continue
-                if (managed(comp)) continue
-                runCatching {
-                    if (q.optString("kind") == "original") {
-                        val v = q.optString("protonVersion")
-                        applyOriginal(context, p, comp, v, File(originalsDir(context), "$pid/${safeName(v)}/$comp.wcp"), state)
-                    } else {
-                        val wcp = File(packagesDir(context), q.optString("file"))
-                        applyPackage(context, p, packageInfo(context, wcp), wcp, state, q.optBoolean("auto"))
+            runCatching {
+                withComponentWriteLock(context, p) {
+                    if (inUse(context, p)) return@withComponentWriteLock
+                    for (comp in comps.keys().asSequence().toList()) {
+                        val q = comps.optJSONObject(comp) ?: continue
+                        if (managed(comp)) continue
+                        runCatching {
+                            if (q.optString("kind") == "original") {
+                                val v = q.optString("protonVersion")
+                                applyOriginal(context, p, comp, v, File(originalsDir(context), "$pid/${safeName(v)}/$comp.wcp"), state)
+                            } else {
+                                val wcp = File(packagesDir(context), q.optString("file"))
+                                applyPackage(context, p, packageInfo(context, wcp), wcp, state, q.optBoolean("auto"))
+                            }
+                            done += "${LABEL[comp]} ${q.optString("label")} → ${p.name}"
+                        }.onFailure { Log.w(TAG, "queued $comp for ${p.name}", it) }
+                        comps.remove(comp)
                     }
-                    done += "${LABEL[comp]} ${q.optString("label")} → ${p.name}"
-                }.onFailure { Log.w(TAG, "queued $comp for ${p.name}", it) }
-                comps.remove(comp)
-            }
-            if (comps.length() == 0) queued.remove(pid)
+                    if (comps.length() == 0) queued.remove(pid)
+                }
+            }.onFailure { Log.w(TAG, "queued components for ${p.name}", it) }
         }
         saveState(context, state)
         done

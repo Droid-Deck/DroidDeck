@@ -3015,6 +3015,7 @@
     <string name="cmgr_swap_queued">%1$s %2$s goes into %3$s when the game running on it closes.</string>
     <string name="cmgr_swap_done">%1$s %2$s is now in %3$s. It applies the next time a game starts.</string>
     <string name="cmgr_original_missing">That original bundle is not stored</string>
+    <string name="cmgr_recovery_pending">A component recovery is pending for %1$s. Run the component recovery before changing it.</string>
     <string name="cmgr_restore_queued">%1$s of %2$s goes back to its original when the game running on it closes.</string>
     <string name="cmgr_restore_done">%1$s of %2$s restored from its %3$s original.</string>
     <string name="cmgr_package_in_use">%1$s is in use in %2$s. Swap that Proton to something else first.</string>

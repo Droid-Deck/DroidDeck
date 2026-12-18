@@ -178,6 +178,12 @@ dd_components() {
     done
     return 1
   }
+  cm_plan_pending() {
+    for cm_cand in "${cm_states[@]}"; do
+      if [ -e "$cm_cand/recovery-plan.json" ] || [ -L "$cm_cand/recovery-plan.json" ]; then return 0; fi
+    done
+    return 1
+  }
   local cm_early=0 cm_early_skip=0
   if [ "${verb:-}" != waitforexitandrun ]; then
     [ -f "$cm_list" ] || [ -d "$cm_dir/applied" ] || cm_early=1
@@ -202,6 +208,10 @@ dd_components() {
     fi
   fi
   if [ "$cm_early_skip" = 1 ]; then
+    if cm_plan_pending; then
+      echo "droiddeck-proton: components: $cm_tool has a pending manual component recovery; refusing the shared-tool launch" >&2
+      return 1
+    fi
     if cm_marker_present; then
       echo "droiddeck-proton: components: $cm_tool has an incomplete component change; refusing the shared-tool launch" >&2
       return 1
@@ -220,11 +230,19 @@ dd_components() {
     return 1
   fi
   if [ "${verb:-}" != waitforexitandrun ]; then
+    if cm_plan_pending; then
+      echo "droiddeck-proton: components: $cm_tool has a pending manual component recovery; refusing the shared-tool launch" >&2
+      return 1
+    fi
     if cm_marker_present; then
       echo "droiddeck-proton: components: $cm_tool has an incomplete component change; refusing the shared-tool launch" >&2
       return 1
     fi
     return 0
+  fi
+  if cm_plan_pending; then
+    echo "droiddeck-proton: components: $cm_tool has a pending manual component recovery; run --recover-components before this launch" >&2
+    return 1
   fi
   if [ "$cm_journal_count" = 1 ]; then
     cm_state=$cm_journal_state
@@ -313,8 +331,13 @@ dd_components() {
   local cm_ok=1 comp rel sum src cm_stage="" cm_new cm_i=0 cm_had_marker=0 cm_changed=0
   local -A cm_saved=()
   local -A cm_done=()
+  local -A cm_done_ref=()
   local -A cm_applied=()
-  local -A cm_backup_moves=()
+  local -A cm_backup_ref=()
+  local -A cm_old_saved=()
+  local -A cm_old_applied=()
+  local -A cm_old_ref=()
+  local -A cm_latest_backup=()
   local -a cm_staged=() cm_added=() cm_superseded=()
   cm_orig="$cm_state/files.tsv"
   cm_backup="$cm_state/original"
@@ -329,8 +352,36 @@ dd_components() {
     [ -n "$_out" ] || return 1
     printf '%s' "$_out"
   }
+  cm_store_backup() {
+    local _src=$1 _destkey=$2 _tmp _hash
+    mkdir -p "$cm_backup" || return 1
+    _tmp=$(mktemp "$cm_backup/.new.XXXXXX") || return 1
+    if ! cp -p -- "$_src" "$_tmp"; then
+      rm -f "$_tmp"
+      return 1
+    fi
+    if ! _hash=$(cm_read_hash "$_tmp"); then
+      rm -f "$_tmp"
+      return 1
+    fi
+    if [ -f "$cm_backup/$_hash" ]; then
+      rm -f "$_tmp"
+    else
+      if [ -e "$cm_backup/$_hash" ] || [ -L "$cm_backup/$_hash" ]; then
+        rm -f "$_tmp"
+        return 1
+      fi
+      if ! mv -fT "$_tmp" "$cm_backup/$_hash"; then
+        rm -f "$_tmp"
+        return 1
+      fi
+      cm_staged+=("$cm_backup/$_hash")
+    fi
+    cm_backup_ref["$_destkey"]=$_hash
+    return 0
+  }
   cm_persist() {
-    local _k _c _r _tmp
+    local _k _c _r _b _tmp
     if [ ${#cm_saved[@]} -eq 0 ]; then
       rm -f "$cm_orig"
       return $?
@@ -340,7 +391,9 @@ dd_components() {
     for _k in "${!cm_saved[@]}"; do
       _c=${_k%%$'\\t'*}
       _r=${_k#*$'\\t'}
-      printf '%s\\t%s\\t%s\\t%s\\n' "$_c" "$_r" "${cm_saved[$_k]}" "${cm_applied[$_k]:--}" >> "$_tmp" || { rm -f "$_tmp"; return 1; }
+      _b=""
+      if [ "${cm_saved[$_k]}" = "f" ]; then _b=${cm_backup_ref[$_k]:-$(cm_backup_hash "$_c" "$_r")}; fi
+      printf '%s\\t%s\\t%s\\t%s\\t%s\\n' "$_c" "$_r" "${cm_saved[$_k]}" "${cm_applied[$_k]:--}" "$_b" >> "$_tmp" || { rm -f "$_tmp"; return 1; }
     done
     if ! mv -fT "$_tmp" "$cm_orig"; then
       rm -f "$_tmp"
@@ -353,11 +406,14 @@ dd_components() {
       echo "droiddeck-proton: components: could not read the saved component state" >&2
       return 1
     fi
-    while IFS=$'\\t' read -r cm_c cm_r cm_s cm_a; do
+    while IFS=$'\\t' read -r cm_c cm_r cm_s cm_a cm_b; do
       if [ -n "$cm_c" ] && [ -n "$cm_r" ] && { [ "$cm_s" = "f" ] || [ "$cm_s" = "-" ]; }; then
         cm_apply_key="$cm_c"$'\\t'"$cm_r"
         cm_saved["$cm_apply_key"]=$cm_s
         [ -n "$cm_a" ] && cm_applied["$cm_apply_key"]=$cm_a
+        if [ "$cm_s" = "f" ]; then
+          cm_backup_ref["$cm_apply_key"]=${cm_b:-$(cm_backup_hash "$cm_c" "$cm_r")}
+        fi
       fi
     done < "$cm_orig"
   elif [ -e "$cm_orig" ] || [ -L "$cm_orig" ]; then
@@ -377,7 +433,7 @@ dd_components() {
       cm_f="$base/$cm_r"
       cm_backup_sum=""
       if [ "${cm_saved[$cm_apply_key]}" = "f" ]; then
-        cm_backup_path="$cm_backup/$(cm_backup_hash "$cm_c" "$cm_r")"
+        cm_backup_path="$cm_backup/${cm_backup_ref[$cm_apply_key]:-$(cm_backup_hash "$cm_c" "$cm_r")}"
         if [ ! -f "$cm_backup_path" ] || ! cm_backup_sum=$(cm_read_hash "$cm_backup_path"); then
           echo "droiddeck-proton: components: could not read the saved original of $cm_r" >&2
           return 1
@@ -400,7 +456,10 @@ dd_components() {
       elif [ "$cm_now" = "$cm_backup_sum" ]; then
         continue
       fi
-      unset "cm_saved[$cm_apply_key]" "cm_applied[$cm_apply_key]"
+      cm_old_saved["$cm_apply_key"]=${cm_saved[$cm_apply_key]}
+      cm_old_applied["$cm_apply_key"]=${cm_applied[$cm_apply_key]:-"-"}
+      cm_old_ref["$cm_apply_key"]=${cm_backup_ref[$cm_apply_key]:-$(cm_backup_hash "$cm_c" "$cm_r")}
+      unset "cm_saved[$cm_apply_key]" "cm_applied[$cm_apply_key]" "cm_backup_ref[$cm_apply_key]"
       cm_superseded+=("$cm_apply_key")
     done
   fi
@@ -455,36 +514,16 @@ dd_components() {
       cm_s=${cm_saved[$cm_r]}
       break
     done
-    cm_hash=$(cm_backup_hash "$comp" "$rel")
     if [ -n "$cm_c" ]; then
       if [ "$cm_s" = "f" ]; then
-        cm_r=$(cm_backup_hash "$cm_c" "$rel")
-        cm_src="$cm_backup/$cm_r"
-        [ -f "$cm_src" ] || [ -z "${cm_backup_moves[$cm_src]:-}" ] || cm_src=${cm_backup_moves[$cm_src]}
+        cm_ref=${cm_latest_backup[$rel]:-${cm_backup_ref[$cm_r]:-$(cm_backup_hash "$cm_c" "$rel")}}
+        cm_src="$cm_backup/$cm_ref"
         if [ ! -f "$cm_src" ]; then cm_ok=0; break; fi
-        mkdir -p "$cm_backup" || { cm_ok=0; break; }
-        cm_tmp=$(mktemp "$cm_backup/.new.XXXXXX") || { cm_ok=0; break; }
-        if cp -p "$cm_src" "$cm_tmp"; then
-          cm_staged+=("$cm_tmp")
-          cm_backup_moves["$cm_backup/$cm_hash"]="$cm_tmp"
-        else
-          rm -f "$cm_tmp"
-          cm_ok=0
-          break
-        fi
+        cm_store_backup "$cm_src" "$cm_key" || { cm_ok=0; break; }
       fi
     else
       if [ -f "$cm_f" ]; then
-        mkdir -p "$cm_backup" || { cm_ok=0; break; }
-        cm_tmp=$(mktemp "$cm_backup/.new.XXXXXX") || { cm_ok=0; break; }
-        if cp -p "$cm_f" "$cm_tmp"; then
-          cm_staged+=("$cm_tmp")
-          cm_backup_moves["$cm_backup/$cm_hash"]="$cm_tmp"
-        else
-          rm -f "$cm_tmp"
-          cm_ok=0
-          break
-        fi
+        cm_store_backup "$cm_f" "$cm_key" || { cm_ok=0; break; }
         cm_s="f"
       else
         cm_s="-"
@@ -498,36 +537,30 @@ dd_components() {
     fi
     cm_saved["$cm_key"]="$cm_s"
     cm_applied["$cm_key"]=$cm_apply_key
+    [ "$cm_s" = "f" ] && cm_latest_backup["$rel"]=${cm_backup_ref[$cm_key]}
     cm_added+=("$cm_key")
   done
   if [ "$cm_ok" = 0 ] || { { [ ${#cm_added[@]} -gt 0 ] || [ ${#cm_superseded[@]} -gt 0 ]; } && ! cm_persist; }; then
-    for cm_r in "${cm_added[@]}"; do unset "cm_saved[$cm_r]"; done
+    for cm_r in "${cm_added[@]}"; do unset "cm_saved[$cm_r]" "cm_applied[$cm_r]" "cm_backup_ref[$cm_r]"; done
+    for cm_r in "${!cm_old_saved[@]}"; do
+      cm_saved["$cm_r"]=${cm_old_saved[$cm_r]}
+      cm_applied["$cm_r"]=${cm_old_applied[$cm_r]}
+      [ "${cm_old_saved[$cm_r]}" = "f" ] && cm_backup_ref["$cm_r"]=${cm_old_ref[$cm_r]}
+    done
     for cm_r in "${cm_staged[@]}"; do rm -f "$cm_r"; done
     rmdir "$cm_backup" "$cm_state" 2>/dev/null || true
     [ -n "$cm_stage" ] && rm -rf "$cm_stage"
     echo "droiddeck-proton: components: could not save the original component state" >&2
     return 1
   fi
-  if [ ${#cm_backup_moves[@]} -gt 0 ]; then
-    for cm_key in "${!cm_backup_moves[@]}"; do
-      if ! mv -fT "${cm_backup_moves[$cm_key]}" "$cm_key"; then
-        echo "droiddeck-proton: components: could not commit the replacement backup" >&2
-        return 1
-      fi
-    done
-    cm_backup_moves=()
-  fi
   if [ ${#cm_superseded[@]} -gt 0 ]; then
     for cm_apply_key in "${cm_superseded[@]}"; do
-      cm_r=${cm_apply_key#*$'\\t'}
-      cm_c=${cm_apply_key%%$'\\t'*}
-      cm_hash=$(cm_backup_hash "$cm_c" "$cm_r")
+      cm_ref=${cm_old_ref[$cm_apply_key]:-$(cm_backup_hash "${cm_apply_key%%$'\\t'*}" "${cm_apply_key#*$'\\t'}")}
       cm_used=0
       for cm_key in "${!cm_saved[@]}"; do
-        [ "${cm_key#*$'\\t'}" = "$cm_r" ] || continue
-        [ "$(cm_backup_hash "${cm_key%%$'\\t'*}" "$cm_r")" = "$cm_hash" ] && { cm_used=1; break; }
+        [ "${cm_backup_ref[$cm_key]:-}" = "$cm_ref" ] && { cm_used=1; break; }
       done
-      [ "$cm_used" = 0 ] && rm -f "$cm_backup/$cm_hash"
+      [ "$cm_used" = 0 ] && rm -f "$cm_backup/$cm_ref"
     done
     rmdir "$cm_backup" "$cm_state" 2>/dev/null || true
   fi
@@ -545,16 +578,17 @@ dd_components() {
     [ -n "${cm_taken[$cm_r]:-}" ] && continue
     cm_s=${cm_saved[$row]}
     cm_f="$base/$cm_r"
-    cm_hash=$(cm_backup_hash "$cm_c" "$cm_r")
+    cm_ref=${cm_backup_ref[$row]:-$(cm_backup_hash "$cm_c" "$cm_r")}
     if [ "$cm_s" = "f" ]; then
-      if [ ! -f "$cm_backup/$cm_hash" ]; then cm_ok=0; break; fi
+      if [ ! -f "$cm_backup/$cm_ref" ]; then cm_ok=0; break; fi
       mkdir -p "$(dirname "$cm_f")" || { cm_ok=0; break; }
       cm_tmp=$(mktemp "$cm_f.dd-orig.XXXXXX") || { cm_ok=0; break; }
-      if cp -p "$cm_backup/$cm_hash" "$cm_tmp" && mv -fT "$cm_tmp" "$cm_f"; then
+      if cp -p "$cm_backup/$cm_ref" "$cm_tmp" && mv -fT "$cm_tmp" "$cm_f"; then
         cm_checked=$((cm_checked + 1))
         cm_fixed=$((cm_fixed + 1))
         cm_done["$row"]=$cm_s
-        unset "cm_saved[$row]" "cm_applied[$row]"
+        cm_done_ref["$row"]=$cm_ref
+        unset "cm_saved[$row]" "cm_applied[$row]" "cm_backup_ref[$row]"
       else
         rm -f "$cm_tmp"
         cm_ok=0
@@ -565,39 +599,52 @@ dd_components() {
         cm_checked=$((cm_checked + 1))
         cm_fixed=$((cm_fixed + 1))
         cm_done["$row"]=$cm_s
-        unset "cm_saved[$row]" "cm_applied[$row]"
+        unset "cm_saved[$row]" "cm_applied[$row]" "cm_backup_ref[$row]"
       else
         cm_ok=0
         break
       fi
     else
       cm_done["$row"]=$cm_s
-      unset "cm_saved[$row]"
+      [ "$cm_s" = "f" ] && cm_done_ref["$row"]=$cm_ref
+      unset "cm_saved[$row]" "cm_applied[$row]" "cm_backup_ref[$row]"
     fi
   done
   if [ "$cm_ok" = 0 ]; then
-    for row in "${!cm_done[@]}"; do cm_saved["$row"]=${cm_done[$row]}; done
+    for row in "${!cm_done[@]}"; do
+      cm_saved["$row"]=${cm_done[$row]}
+      [ -n "${cm_done_ref[$row]:-}" ] && cm_backup_ref["$row"]=${cm_done_ref[$row]}
+    done
     cm_done=()
+    cm_done_ref=()
     [ -n "$cm_stage" ] && rm -rf "$cm_stage"
     echo "droiddeck-proton: components: could not restore the original component state" >&2
     return 1
   fi
   if [ ${#cm_done[@]} -gt 0 ]; then
     if ! cm_persist; then
-      for row in "${!cm_done[@]}"; do cm_saved["$row"]=${cm_done[$row]}; done
+      for row in "${!cm_done[@]}"; do
+        cm_saved["$row"]=${cm_done[$row]}
+        [ -n "${cm_done_ref[$row]:-}" ] && cm_backup_ref["$row"]=${cm_done_ref[$row]}
+      done
       cm_done=()
+      cm_done_ref=()
       [ -n "$cm_stage" ] && rm -rf "$cm_stage"
       echo "droiddeck-proton: components: could not save the original component state" >&2
       return 1
     fi
     for row in "${!cm_done[@]}"; do
-      cm_c=${row%%$'\\t'*}
-      cm_r=${row#*$'\\t'}
-      cm_hash=$(cm_backup_hash "$cm_c" "$cm_r")
-      rm -f "$cm_backup/$cm_hash"
+      cm_ref=${cm_done_ref[$row]:-}
+      [ -n "$cm_ref" ] || continue
+      cm_used=0
+      for cm_key in "${!cm_saved[@]}"; do
+        [ "${cm_backup_ref[$cm_key]:-}" = "$cm_ref" ] && { cm_used=1; break; }
+      done
+      [ "$cm_used" = 0 ] && rm -f "$cm_backup/$cm_ref"
     done
     rmdir "$cm_backup" "$cm_state" 2>/dev/null || true
     cm_done=()
+    cm_done_ref=()
   fi
   cm_i=0
   for row in "${cm_rows[@]}"; do
@@ -610,7 +657,7 @@ dd_components() {
       fi
       continue
     fi
-    if [ -f "$cm_f" ] && [ "${cm_sums[$cm_f]:-}" = "$sum" ]; then continue; fi
+    if [ -f "$cm_f" ] && [ "$(cm_read_hash "$cm_f")" = "$sum" ]; then continue; fi
     cm_new=${cm_staged_src[$cm_i]:-}
     if [ -z "$cm_new" ] || [ ! -f "$cm_new" ]; then cm_ok=0; break; fi
     mkdir -p "$(dirname "$cm_f")" || { cm_ok=0; break; }
@@ -2655,10 +2702,14 @@ def recover_components(base):
     lock = component_lock(base)
     lock_path = os.path.join(cm_dir, "locks", lock + ".lock")
     lock_fd = None
+    write_fd = None
     try:
         os.makedirs(os.path.dirname(lock_path), exist_ok=True)
         lock_fd = os.open(lock_path, os.O_RDWR | os.O_CREAT, 0o644)
         fcntl.flock(lock_fd, fcntl.LOCK_EX)
+        write_path = os.path.join(cm_dir, "locks", lock + ".write.lock")
+        write_fd = os.open(write_path, os.O_RDWR | os.O_CREAT, 0o644)
+        fcntl.lockf(write_fd, fcntl.LOCK_EX)
         with open(os.path.join(base, "version"), encoding="utf-8", errors="replace") as f:
             fields = f.readline().split()
         build = fields[1] if len(fields) > 1 else ""
@@ -2672,21 +2723,25 @@ def recover_components(base):
                           if os.path.lexists(os.path.join(candidate, "files.tsv"))]
         marker_states = [candidate for candidate in states
                          if os.path.lexists(os.path.join(candidate, "updating"))]
+        pending_states = [candidate for candidate in states
+                          if os.path.lexists(os.path.join(candidate, "updating")) or
+                          os.path.lexists(os.path.join(candidate, "recovery-plan.json"))]
         if len(journal_states) > 1:
             print("steam-compatibility: conflicting pending component journals for %s; preserving all recovery data" % base, file=sys.stderr)
             return False
         state = journal_states[0] if journal_states else None
         if state is None:
-            if not marker_states:
+            if not pending_states:
                 print("steam-compatibility: no pending component restore for %s" % raw_base)
                 return True
-            for candidate in marker_states:
+            for candidate in pending_states:
                 marker = os.path.join(candidate, "updating")
-                try:
-                    os.remove(marker)
-                except OSError as error:
-                    print("steam-compatibility: could not clear incomplete component marker for %s (%s)" % (base, error), file=sys.stderr)
-                    return False
+                if os.path.lexists(marker):
+                    try:
+                        os.remove(marker)
+                    except OSError as error:
+                        print("steam-compatibility: could not clear incomplete component marker for %s (%s)" % (base, error), file=sys.stderr)
+                        return False
                 if os.path.lexists(candidate):
                     try:
                         shutil.rmtree(candidate)
@@ -2696,27 +2751,32 @@ def recover_components(base):
             print("steam-compatibility: cleared incomplete component marker for %s" % base)
             return True
         journal = os.path.join(state, "files.tsv")
-        with open(journal, encoding="utf-8", errors="replace") as f:
-            lines = f.read().splitlines()
+        with open(journal, "rb") as f:
+            journal_data = f.read()
+        lines = journal_data.decode("utf-8", "replace").splitlines()
+        generation = hashlib.sha256(journal_data).hexdigest()
         marker = os.path.join(state, "updating")
         had_marker = os.path.lexists(marker)
         backups = os.path.join(state, "original")
         plan_path = os.path.join(state, "recovery-plan.json")
         decisions = {}
-        if had_marker and os.path.lexists(plan_path):
+        if os.path.lexists(plan_path):
             try:
                 with open(plan_path, encoding="utf-8") as plan_file:
                     loaded = json.load(plan_file)
-                if not isinstance(loaded, dict):
-                    raise ValueError("recovery plan is not an object")
-                decisions = loaded
-            except (OSError, ValueError) as error:
+                if not isinstance(loaded, dict) or loaded.get("journal") != generation or not isinstance(loaded.get("rows"), dict):
+                    raise ValueError("recovery plan does not match the current journal")
+                decisions = loaded["rows"]
+                if any(not isinstance(key, str) or not isinstance(value, str) or value not in ("restore", "skip")
+                       for key, value in decisions.items()):
+                    raise ValueError("recovery plan has invalid decisions")
+            except (OSError, ValueError, TypeError) as error:
                 print("steam-compatibility: could not read the component recovery plan for %s (%s)" % (base, error), file=sys.stderr)
                 return False
         elif not had_marker:
             for line in lines:
                 parts = line.split("\t")
-                if len(parts) not in (3, 4):
+                if len(parts) not in (3, 4, 5):
                     continue
                 comp, rel, saved = parts[:3]
                 applied = parts[3] if len(parts) > 3 else ""
@@ -2743,7 +2803,7 @@ def recover_components(base):
             plan_fd, plan_tmp = tempfile.mkstemp(prefix=".recovery-plan.", dir=state)
             try:
                 with os.fdopen(plan_fd, "w", encoding="utf-8") as plan_file:
-                    json.dump(decisions, plan_file, sort_keys=True)
+                    json.dump({"journal": generation, "rows": decisions}, plan_file, sort_keys=True)
                 os.replace(plan_tmp, plan_path)
             except OSError as error:
                 try:
@@ -2760,7 +2820,7 @@ def recover_components(base):
             return False
         for line in lines:
             parts = line.split("\t")
-            if len(parts) not in (3, 4):
+            if len(parts) not in (3, 4, 5):
                 continue
             comp, rel, saved = parts[:3]
             if not comp or not rel or saved not in ("f", "-"):
@@ -2772,7 +2832,8 @@ def recover_components(base):
             if decisions.get(comp + "\t" + rel, "restore") == "skip":
                 continue
             if saved == "f":
-                key = hashlib.sha256((comp + "\t" + rel).encode()).hexdigest()
+                backup_ref = parts[4] if len(parts) > 4 else ""
+                key = backup_ref or hashlib.sha256((comp + "\t" + rel).encode()).hexdigest()
                 backup = os.path.join(backups, key)
                 if not os.path.isfile(backup):
                     print("steam-compatibility: missing component backup for %s" % rel, file=sys.stderr)
@@ -2811,7 +2872,7 @@ def recover_components(base):
             except OSError as error:
                 print("steam-compatibility: could not remove component backups for %s (%s)" % (base, error), file=sys.stderr)
                 return False
-        cleanup = list(dict.fromkeys([state] + marker_states))
+        cleanup = list(dict.fromkeys([state] + pending_states))
         for candidate in cleanup:
             marker = os.path.join(candidate, "updating")
             if os.path.lexists(marker):
@@ -2832,6 +2893,8 @@ def recover_components(base):
         print("steam-compatibility: could not recover component state (%s)" % error, file=sys.stderr)
         return False
     finally:
+        if write_fd is not None:
+            os.close(write_fd)
         if lock_fd is not None:
             os.close(lock_fd)
 

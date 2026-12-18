@@ -130,6 +130,23 @@ class ComponentsRepublishTest {
         assertEquals("{\"active\": ", state.readText())
     }
 
+    @Test fun aPendingManualComponentRecoveryBlocksAManagerSwap() {
+        proton("DroidDeck-Proton 11-11.8", "DroidDeck-Proton-11-11.8")
+        packageFile()
+        val dir = protonDir("DroidDeck-Proton 11-11.8")
+        val real = dir.canonicalPath
+        val digest = java.security.MessageDigest.getInstance("SHA-256")
+            .digest(real.toByteArray()).joinToString("") { "%02x".format(it.toInt() and 0xff) }
+        val state = File(LinuxRuntime.rootDir(context), "root/.local/share/droiddeck-components/applied/$digest/${java.security.MessageDigest.getInstance("SHA-256").digest("DroidDeck-Proton-11-11.8".toByteArray()).joinToString("") { "%02x".format(it.toInt() and 0xff) }}")
+        state.mkdirs()
+        File(state, "files.tsv").writeText("dxvk\t$dll\tf\tdeadbeef\t" + "a".repeat(64) + "\n")
+        assertThrows(IllegalStateException::class.java) {
+            ComponentsManager.swap(context, "DroidDeck-Proton-11-11.8", fex)
+        }
+        state.deleteRecursively()
+        assertEquals("bundled FEX DroidDeck-Proton-11-11.8", File(dir, dll).readText())
+    }
+
     @Test fun withNoSelectionsNothingIsPublished() {
         proton("DroidDeck-Proton 11-11.8", "DroidDeck-Proton-11-11.8")
 
