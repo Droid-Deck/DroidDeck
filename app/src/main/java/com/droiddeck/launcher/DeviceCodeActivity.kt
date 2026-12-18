@@ -42,7 +42,7 @@ import com.droiddeck.launcher.ui.PrimaryButton
 import com.droiddeck.launcher.ui.SecondaryButton
 import java.lang.ref.WeakReference
 
-/** Floats a sign-in code over the browser page that asks for it. */
+//  Floats a sign-in code over the browser page that asks for it.
 class DeviceCodeActivity : ComponentActivity() {
     private var code by mutableStateOf("")
     private var label by mutableStateOf("")
@@ -95,7 +95,7 @@ class DeviceCodeActivity : ComponentActivity() {
         if (hasFocus && paste && !inPip) tryPaste(explicit = false)
     }
 
-    /** Android hands the clipboard only to the app in front, which this float is once expanded. */
+    //  Android hands the clipboard only to the app in front, which this float is once expanded.
     private fun tryPaste(explicit: Boolean) {
         val text = runCatching { getSystemService(ClipboardManager::class.java)?.primaryClip?.getItemAt(0)?.coerceToText(this)?.toString() }.getOrNull()
         if (text.isNullOrBlank()) return
@@ -179,14 +179,12 @@ class DeviceCodeActivity : ComponentActivity() {
         private const val EXTRA_MESSAGE = "message"
         private const val EXTRA_PASTE = "paste"
 
-        /** Takes what the user copied from the page; true once it was accepted. */
+        //  Takes what the user copied from the page; true once it was accepted.
         @Volatile var onPaste: ((Context, String, Boolean) -> Boolean)? = null
         private var current: WeakReference<DeviceCodeActivity>? = null
 
-        /**
-         * False when this device cannot float a window, so the caller opens the page itself. [message]
-         * replaces the code; [paste] shows a Paste button that hands the clipboard to [onPaste].
-         */
+        // False when this device cannot float a window, so the caller opens the page itself. [message]
+        // replaces the code; [paste] shows a Paste button that hands the clipboard to [onPaste].
         fun show(context: Context, code: String, url: String, display: Int, label: String? = null, message: String? = null, paste: Boolean = false): Boolean {
             if (!PairingGuideActivity.canFloat(context)) return false
             val intent = Intent(context, DeviceCodeActivity::class.java)
@@ -199,7 +197,7 @@ class DeviceCodeActivity : ComponentActivity() {
             }.isSuccess
         }
 
-        /** Closes the card, or with [label] only a card showing that label (the GitHub sign-in shares this activity). */
+        //  Closes the card, or with [label] only a card showing that label (the GitHub sign-in shares this activity).
         fun close(label: String? = null) {
             current?.get()?.takeIf { label == null || it.label == label }?.finish()
         }
