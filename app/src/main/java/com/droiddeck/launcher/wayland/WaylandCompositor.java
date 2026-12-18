@@ -301,6 +301,9 @@ public final class WaylandCompositor {
 
     public static native void nativeVsync(long frameTimeNanos);
 
+    static native boolean nativeStartVsync();
+    static native void nativeStopVsync();
+
     public static native void nativeFrameTimeline(long presentNanos, long deadlineNanos, long periodNanos);
 
     public static native void nativeSetClockControl(String path);
