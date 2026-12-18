@@ -34,18 +34,21 @@ class CommandBudgetTest(unittest.TestCase):
     def test_admission_and_adb_use_same_budget(self):
         with unittest.mock.patch.object(ctl, "adb_path", return_value="adb"), \
                 unittest.mock.patch.object(ctl, "resolve_serial", return_value="device"), \
-                unittest.mock.patch.object(ctl.leases, "bounded_shell", return_value="") as call, \
+                unittest.mock.patch.object(ctl.leases, "bounded_shell") as call, \
                 contextlib.redirect_stdout(io.StringIO()):
-            self.assertEqual(ctl.main(["--new-work-seconds", "480", "adb", "shell", "true"]), 0)
-            call.assert_called_once_with("adb", "device", "true", 480)
+            call.return_value.returncode = 17
+            self.assertEqual(ctl.main(["--new-work-seconds", "480", "adb", "shell", "exit 17"]), 17)
+            call.assert_called_once_with("adb", "device", "exit 17", 480)
 
     def test_bounded_state_never_uses_broadcast(self):
         with unittest.mock.patch.object(ctl, "adb_path", return_value="adb"), \
                 unittest.mock.patch.object(ctl, "resolve_serial", return_value="device"), \
-                unittest.mock.patch.object(ctl.leases, "bounded_shell", return_value="missing content") as call, \
+                unittest.mock.patch.object(ctl.leases, "bounded_shell") as call, \
                 unittest.mock.patch.object(ctl, "receiver_call") as receiver, contextlib.redirect_stdout(io.StringIO()):
+            call.return_value.returncode = 127
             self.assertNotEqual(ctl.main(["--new-work-seconds", "60", "state"]), 0)
-            call.assert_called_once_with("adb", "device", f"content call --uri {ctl.AUTHORITY} --method state", 60)
+            call.assert_called_once_with("adb", "device", f"content call --uri {ctl.AUTHORITY} --method state", 60,
+                                         capture=True)
             receiver.assert_not_called()
 
     def test_invalid_budget_cannot_dispatch(self):

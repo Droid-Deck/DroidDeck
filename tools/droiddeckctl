@@ -2408,10 +2408,12 @@ def main(argv: list[str] | None = None) -> int:
             serial = resolve_serial(adb, args.serial, log=True)
             if budget is not None:
                 if args.command == "adb":
-                    print(leases.bounded_shell(adb, serial, " ".join(args.arguments[1:]), budget))
-                    return 0
+                    return leases.bounded_shell(adb, serial, " ".join(args.arguments[1:]), budget).returncode
                 command = f"content call --uri {AUTHORITY} --method state"
-                response = _content_result(leases.bounded_shell(adb, serial, command, budget))
+                reply = leases.bounded_shell(adb, serial, command, budget, capture=True)
+                if reply.returncode:
+                    raise ControlError("Bounded state query failed", "ADB_FAILED")
+                response = _content_result(reply.stdout.decode(errors="replace"))
                 result = add_serial(checked(response, "STATE_FAILED"), serial)
             elif args.command in ("reservation", "release", "hold", "hide", "displays", "thermal", "screenshot"):
                 result = execute(args, adb, serial)

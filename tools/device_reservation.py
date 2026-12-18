@@ -62,10 +62,10 @@ command -v su || echo no
 """
 
 
-def shell(adb, serial, script, timeout=12):
+def shell(adb, serial, script):
     try:
         result = subprocess.run([adb, "-s", serial, "shell", script], capture_output=True,
-                                encoding="utf-8", timeout=timeout, stdin=subprocess.DEVNULL)
+                                encoding="utf-8", timeout=12)
     except (OSError, subprocess.TimeoutExpired) as exc:
         raise DeviceResolutionError(str(exc)) from exc
     if result.returncode:
@@ -400,7 +400,7 @@ def guard(adb, serial, package, action="touch", seconds=900):
     return update(adb, serial, package, os.getenv("DD_LEASE", ""), action, seconds=seconds)
 
 
-def bounded_shell(adb, serial, command, seconds):
+def bounded_shell(adb, serial, command, seconds, *, capture=False):
     revision, state, now, wall = snapshot(adb, serial)
     key = hashlib.sha256(os.getenv("DD_LEASE", "").encode()).hexdigest()
     change(state, now, wall, key, "admit", seconds=seconds)
@@ -414,7 +414,11 @@ test "$(if [ -f {CONTROL} ]; then cat {CONTROL}; fi)" = {shlex.quote(state.get('
 read up rest < /proc/uptime
 test "${{up%%.*}}" -le {latest}
 exec timeout -k 3 {seconds} sh -c {shlex.quote(command)}"""
-    return shell(adb, serial, script, timeout=seconds)
+    try:
+        return subprocess.run([adb, "-s", serial, "shell", script], stdin=subprocess.DEVNULL,
+                              capture_output=capture, timeout=seconds + 10)
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        raise DeviceResolutionError("No completion confirmation from bounded device command") from exc
 
 
 @contextmanager

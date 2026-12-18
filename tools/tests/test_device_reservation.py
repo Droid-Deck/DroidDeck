@@ -36,10 +36,11 @@ class ReservationTest(unittest.TestCase):
             self.state["lease"].update(id=lease.hashlib.sha256(b"owner").hexdigest(), until=now+100)
             with patch.object(lease, "ROOT", root), patch.object(lease, "CONTROL", str(policy)), \
                     patch.object(lease, "snapshot", return_value=("rev", self.state, now, 1000)), \
-                    patch.object(lease, "shell") as dispatch:
+                    patch.object(lease.subprocess, "run") as dispatch:
                 lease.bounded_shell("adb", "device", "echo 'ready'", 60)
-                self.assertEqual(dispatch.call_args.kwargs["timeout"], 60)
-                script = dispatch.call_args.args[2]
+                self.assertEqual(dispatch.call_args.kwargs["timeout"], 70)
+                self.assertFalse(dispatch.call_args.kwargs["capture_output"])
+                script = dispatch.call_args.args[0][-1]
 
             def run(text):
                 return subprocess.run(["sh", "-c", text], capture_output=True, text=True).stdout

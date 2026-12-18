@@ -218,6 +218,7 @@ dumpsys() {
             proc.communicate.side_effect = subprocess.TimeoutExpired("controller", 1)
             with self.assertRaises(subprocess.TimeoutExpired):
                 meter.ctl("adb", "shell", "true", timeout=1)
+            proc.communicate.assert_called_once_with(timeout=61)
             if meter.os.name == "nt":
                 self.assertEqual(run.call_args.args[0], ["taskkill.exe", "/F", "/T", "/PID", "1234"])
             else:

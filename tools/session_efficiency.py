@@ -9,6 +9,7 @@ import json
 import os
 from pathlib import Path
 import re
+import secrets
 import shlex
 import signal
 import statistics
@@ -188,7 +189,7 @@ def ctl(*args, timeout=60):
                           stdout=subprocess.PIPE, stderr=subprocess.PIPE, encoding="utf-8",
                           errors="replace", start_new_session=os.name != "nt") as proc:
         try:
-            out, _ = proc.communicate(timeout=timeout)
+            out, _ = proc.communicate(timeout=timeout + 60)
         except (subprocess.TimeoutExpired, KeyboardInterrupt):
             # The controller waits on a separate adb client that inherits the output pipes.
             try:
@@ -238,14 +239,17 @@ def game_layers(package):
     return layers
 
 
-def script_for(binary, uid, seconds, layers):
+def script_for(binary, uid, seconds, layers, run_id=None):
+    run_id = run_id or secrets.token_hex(12)
+    if not re.fullmatch("[a-f0-9]{24}", run_id):
+        raise ValueError("invalid probe identifier")
     payload = base64.b64encode(gzip.compress(binary)).decode("ascii")
     digest = hashlib.sha256(binary).hexdigest()
     queries = "\n".join(f"echo L {i}; dumpsys SurfaceFlinger --latency {shlex.quote(name)}"
                         for i, name in enumerate(layers))
     return f"""set -eu
 umask 077
-tmp=$(mktemp -d /data/local/tmp/ddscan.XXXXXXXX)
+tmp=$(mktemp -d /data/local/tmp/ddscan.{run_id}.XXXXXXXX)
 pid=
 cleanup_meter() {{
     rm -f "$tmp/sample"
@@ -300,10 +304,13 @@ def capture(args):
         raise ValueError("missing package UID")
     uid = int(match[1])
     layers = game_layers(package)
-    script = script_for(args.meter.read_bytes(), uid, args.seconds, layers)
+    run_id = secrets.token_hex(12)
+    script = script_for(args.meter.read_bytes(), uid, args.seconds, layers, run_id)
     command = "su -c " + shlex.quote(script)
     if len(command.encode()) > 24000:
         raise ValueError("probe command too large, use a stripped release binary")
+    print(f"Device probe ddscan.{run_id}.* (budget {args.seconds + 100}s). "
+          "If interrupted, verify cleanup before release per docs/session-efficiency.md.", file=sys.stderr, flush=True)
     trace = shell(command, timeout=args.seconds + 100)
     if not trace.endswith("\nDONE"):
         raise ValueError("incomplete capture")

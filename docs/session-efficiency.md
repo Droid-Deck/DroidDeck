@@ -57,6 +57,29 @@ before publishing. Local replay performs no ADB calls. A flagged sample exits wi
 withholds the efficiency ratio. Failed setup or incomplete data can also exit with status 2 and
 an error message. A completed trace is saved before analysis.
 
+### Interrupted captures
+
+A disconnect or host timeout does not confirm that the device has finished. Keep the lease
+until you verify completion. The controller waits ten seconds beyond the device budget, which
+includes room for the three-second kill grace period after timeout. The capture client allows
+another fifty seconds for startup and transport.
+
+1. Save the probe identifier and budget printed on stderr. Reconnect to the same device.
+   Check ownership with `droiddeckctl reservation`. If ownership has changed, coordinate with
+   the current holder before accessing the device. Never touch a successor's work.
+2. Under the same lease, use `droiddeckctl adb shell cat /proc/uptime` to establish a fresh
+   reservation revision. This invalidates an older dispatch that has not yet checked the lease.
+   For a lost acknowledgment, allow the full printed device budget plus five seconds from
+   this point, unless the device rebooted. An ordinary release does not wait for the meter.
+3. Use a privileged shell through `droiddeckctl adb shell` to inspect
+   `ps -A -o PID,ARGS` and `ls -ld /data/local/tmp/ddscan.<id>.*` for the exact identifier.
+   Do not release early if the probe or its shell is still running. Never signal a saved PID.
+4. A reboot or forced stop can skip the cleanup trap. For a leftover directory, verify the
+   full path, root ownership and private permissions. Check that it is a real directory,
+   no process uses it and it contains only the expected files. Remove only the specific
+   `meter`, `sample` and `display` files present there and use `rmdir` on that exact directory.
+   Never delete by wildcard. Recheck for the identifier before handing off.
+
 ## Read the measurements
 
 - **Displayed FPS** uses unique actual presentation times from the middle column of
