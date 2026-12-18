@@ -2862,6 +2862,21 @@ def recover_components(base):
         had_marker = os.path.lexists(marker)
         backups = os.path.join(state, "original")
         plan_path = os.path.join(state, "recovery-plan.json")
+        handoff_path = os.path.join(state, "manager-handoff.tsv")
+        handoff_keys = set()
+        if os.path.lexists(handoff_path):
+            if os.path.islink(handoff_path):
+                print("steam-compatibility: manager handoff is a symbolic link for %s" % base, file=sys.stderr)
+                return False
+            try:
+                with open(handoff_path, encoding="utf-8") as handoff_file:
+                    for handoff_line in handoff_file:
+                        handoff_parts = handoff_line.rstrip("\n").split("\t")
+                        if len(handoff_parts) >= 2 and handoff_parts[0] and handoff_parts[1]:
+                            handoff_keys.add(handoff_parts[0] + "\t" + handoff_parts[1])
+            except OSError as error:
+                print("steam-compatibility: could not read the manager handoff for %s (%s)" % (base, error), file=sys.stderr)
+                return False
         decisions = {}
         if os.path.lexists(plan_path):
             try:
@@ -2903,6 +2918,9 @@ def recover_components(base):
                         decisions[key] = "skip"
                         continue
                 decisions[key] = "restore"
+        for handoff_key in handoff_keys:
+            decisions[handoff_key] = "skip"
+        if not had_marker and not os.path.lexists(plan_path):
             plan_fd, plan_tmp = tempfile.mkstemp(prefix=".recovery-plan.", dir=state)
             try:
                 with os.fdopen(plan_fd, "w", encoding="utf-8") as plan_file:

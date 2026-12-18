@@ -228,8 +228,10 @@ def check_component_gate(command, env):
     probe["DROIDDECK_COMPONENTS_CHECK_ONLY"] = "1"
     try:
         result = subprocess.run([command, "run", "component-admission-check"], env=probe, capture_output=True, text=True, timeout=30)
-    except (OSError, subprocess.TimeoutExpired):
+    except OSError:
         return
+    except subprocess.TimeoutExpired:
+        raise ValueError("Component admission check timed out; the patch was not started")
     if result.returncode:
         stderr = result.stderr if isinstance(result.stderr, str) else ""
         stdout = result.stdout if isinstance(result.stdout, str) else ""

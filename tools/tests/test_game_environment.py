@@ -2770,6 +2770,28 @@ while [ ! -f "$DD_HOLD/stop" ]; do sleep 0.05; done
             self.assertFalse((state / "files.tsv").exists())
             self.assertFalse((state / "manager-handoff.tsv").exists())
 
+    def test_manual_recovery_honors_manager_handoff_for_same_bytes(self):
+        rel = "files/lib/wine/dxvk/aarch64-windows/d3d11.dll"
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            source = root / "game.dll"
+            source.write_text("override")
+            rows = ["42\tproton\tbuild-1\tdxvk\t%s\t%s\t%s\n" % (
+                rel, hashlib.sha256(source.read_bytes()).hexdigest(), source)]
+            home, components, base = self._component_environment(root, rows)
+            target = base / rel
+            target.parent.mkdir(parents=True)
+            target.write_text("stock")
+            result = subprocess.run(["bash", "-c", self._component_script(), "test", str(base)],
+                env=component_env(home, "42"), capture_output=True, text=True)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            state = next(components.glob("applied/*/*/files.tsv")).parent
+            (state / "manager-handoff.tsv").write_text("dxvk\t%s\n" % rel)
+            with mock.patch.dict(os.environ, {"HOME": str(home)}):
+                self.assertTrue(COMPAT["recover_components"](str(base)))
+            self.assertEqual(target.read_text(), "override")
+            self.assertFalse((state / "files.tsv").exists())
+
     def test_removing_the_updating_marker_failure_stops_the_launch(self):
         rel = "files/lib/wine/dxvk/aarch64-windows/d3d11.dll"
         with tempfile.TemporaryDirectory() as tmp:

@@ -348,7 +348,8 @@ class GogMaintenance(unittest.TestCase):
             run.assert_not_called()
         (tool / "component-admission").write_text("components-v1\n")
         with mock.patch.object(G["subprocess"], "run", side_effect=subprocess.TimeoutExpired([str(command)], 30)) as run:
-            G["check_component_gate"](str(command), {})
+            with self.assertRaises(ValueError):
+                G["check_component_gate"](str(command), {})
             self.assertEqual(30, run.call_args.kwargs["timeout"])
 
 

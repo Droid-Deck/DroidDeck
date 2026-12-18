@@ -923,7 +923,7 @@ object ComponentsManager {
                     for (comp in comps.keys().asSequence().toList()) {
                         val q = comps.optJSONObject(comp) ?: continue
                         if (managed(comp)) continue
-                        runCatching {
+                        val applied = runCatching {
                             if (q.optString("kind") == "original") {
                                 val v = q.optString("protonVersion")
                                 applyOriginal(context, p, comp, v, File(originalsDir(context), "$pid/${safeName(v)}/$comp.wcp"), state)
@@ -932,8 +932,8 @@ object ComponentsManager {
                                 applyPackage(context, p, packageInfo(context, wcp), wcp, state, q.optBoolean("auto"))
                             }
                             done += "${LABEL[comp]} ${q.optString("label")} → ${p.name}"
-                        }.onFailure { Log.w(TAG, "queued $comp for ${p.name}", it) }
-                        comps.remove(comp)
+                        }.onFailure { Log.w(TAG, "queued $comp for ${p.name}", it) }.isSuccess
+                        if (applied) comps.remove(comp)
                     }
                     if (comps.length() == 0) queued.remove(pid)
                 }
