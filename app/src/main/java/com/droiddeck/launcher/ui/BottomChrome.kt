@@ -28,11 +28,11 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import com.droiddeck.launcher.R
 
-/** Whether the bottom screen's bar is shown. Panels that need the whole screen ask for it hidden; a pull tab brings it back. */
+//  Whether the bottom screen's bar is shown. Panels that need the whole screen ask for it hidden; a pull tab brings it back.
 internal object BottomChrome {
     private val requests = mutableIntStateOf(0)
 
-    /** The user's choice, which wins until a panel's request changes; null follows the requests. */
+    //  The user's choice, which wins until a panel's request changes; null follows the requests.
     private val chosen = mutableStateOf<Boolean?>(null)
 
     val barShown: Boolean get() = chosen.value ?: (requests.intValue == 0)
@@ -51,7 +51,7 @@ internal object BottomChrome {
     }
 }
 
-/** Asks for the bar hidden while this is composed, as art, a page being read or a map being viewed do. */
+//  Asks for the bar hidden while this is composed, as art, a page being read or a map being viewed do.
 @Composable
 internal fun FullScreenChrome() {
     DisposableEffect(Unit) {
@@ -62,7 +62,7 @@ internal fun FullScreenChrome() {
 
 private const val PULL_PX = 6f
 
-/** The tab at the top edge that brings the hidden bar back, by a tap or a pull down. */
+//  The tab at the top edge that brings the hidden bar back, by a tap or a pull down.
 @Composable
 internal fun PullTab() {
     val description = stringResource(R.string.bottom_bar_show)
