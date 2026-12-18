@@ -146,4 +146,61 @@ class WirelessAdbFixTest {
         WirelessAdbFix.clearSavedPairing(app)
         assertEquals(versionBefore + 1, WirelessAdbFix.pairingStateVersion.value)
     }
+
+    @Test
+    fun stalePairingVersionDoesNotClearNewerPairing() {
+        val app = RuntimeEnvironment.getApplication()
+        val dir = app.noBackupFilesDir
+        File(dir, "wireless-adb-cert.pem").writeText("cert")
+        File(dir, "wireless-adb-key.pem").writeText("key")
+
+        WirelessAdbFix.savePairing(app, WirelessAdbFix.LOOPBACK)
+        val staleVersion = WirelessAdbFix.pairingStateVersion.value
+
+        WirelessAdbFix.savePairing(app, WirelessAdbFix.LOOPBACK)
+        val currentVersion = WirelessAdbFix.pairingStateVersion.value
+        assertEquals(staleVersion + 1, currentVersion)
+
+        assertFalse(WirelessAdbFix.clearSavedPairingIfUnchanged(app, staleVersion))
+        assertTrue(WirelessAdbFix.hasSavedPairing(app))
+        assertEquals(currentVersion, WirelessAdbFix.pairingStateVersion.value)
+
+        assertTrue(WirelessAdbFix.clearSavedPairingIfUnchanged(app, currentVersion))
+        assertFalse(WirelessAdbFix.hasSavedPairing(app))
+        assertEquals(currentVersion + 1, WirelessAdbFix.pairingStateVersion.value)
+    }
+
+    @Test
+    fun pollLivePortStopsImmediatelyOnRejectionButRetriesWhileMissing() {
+        var now = 0L
+        var rejectedAttempts = 0
+        val rejectedPort = WirelessAdbFix.pollLivePort(
+            waitFirst = true,
+            sleep = { now += 2_000L },
+            now = { now },
+            deadline = 30_000L,
+            probe = {
+                rejectedAttempts++
+                WirelessAdbFix.LoopbackLookup(null, rejected = true)
+            },
+        )
+        assertNull(rejectedPort)
+        assertEquals(1, rejectedAttempts)
+
+        now = 0L
+        var missingAttempts = 0
+        val foundPort = WirelessAdbFix.pollLivePort(
+            waitFirst = true,
+            sleep = { now += 2_000L },
+            now = { now },
+            deadline = 30_000L,
+            probe = {
+                missingAttempts++
+                if (missingAttempts < 3) WirelessAdbFix.LoopbackLookup(null)
+                else WirelessAdbFix.LoopbackLookup(41234)
+            },
+        )
+        assertEquals(41234, foundPort)
+        assertEquals(3, missingAttempts)
+    }
 }

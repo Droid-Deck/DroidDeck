@@ -37,6 +37,8 @@ object WirelessAdbFix {
 
     private enum class KeyProbe { ACCEPTED, REJECTED, UNREACHABLE }
 
+    internal data class LoopbackLookup(val port: Int?, val rejected: Boolean = false)
+
     private val pairingVersion = MutableStateFlow(0)
     val pairingStateVersion: StateFlow<Int> = pairingVersion
 
@@ -71,19 +73,42 @@ object WirelessAdbFix {
         val app = context.applicationContext
         loadOrCreateIdentity(app)
         Kadb.pair(host, port, pairingCode, "DroidDeck")
+        savePairing(app, host)
+    }
+
+    @Synchronized
+    internal fun savePairing(app: Context, host: String) {
         writeAtomically(app, File(app.noBackupFilesDir, HOST_FILE), host.toByteArray())
         writeAtomically(app, File(app.noBackupFilesDir, CONNECTION_FILE), ByteArray(0))
         notifyPairingChanged()
     }
 
     @Synchronized
+    private fun savedPairingSnapshot(context: Context): Pair<SavedConnection?, Int> =
+        savedConnection(context) to pairingVersion.value
+
+    @Synchronized
     fun clearSavedPairing(context: Context) {
+        clearSavedPairingLocked(context)
+    }
+
+    @Synchronized
+    internal fun clearSavedPairingIfUnchanged(context: Context, expectedVersion: Int): Boolean {
+        if (pairingVersion.value != expectedVersion) return false
+        return clearSavedPairingLocked(context)
+    }
+
+    private fun clearSavedPairingLocked(context: Context): Boolean {
         val directory = context.applicationContext.noBackupFilesDir
         // Keep CERT_FILE and KEY_FILE: kadb's SslUtils caches one SSLContext per process, so
         // re-pairing in the same process must keep presenting the same client certificate.
         val removedHost = File(directory, HOST_FILE).delete()
         val removedConnection = File(directory, CONNECTION_FILE).delete()
-        if (removedHost || removedConnection) notifyPairingChanged()
+        if (removedHost || removedConnection) {
+            notifyPairingChanged()
+            return true
+        }
+        return false
     }
 
     internal fun isPairingRejected(error: Throwable): Boolean {
@@ -112,14 +137,13 @@ object WirelessAdbFix {
     fun trustOnDevice(context: Context) {
         val app = context.applicationContext
         // Already trusted, as after a reboot: Wireless debugging takes the key, and port 5555 is closed by then.
-        val live = if (savedConnection(app) != null) liveConnectAddress(app) else null
-        if (live != null && acceptsKey(app, live.substringBeforeLast(':').trim('[', ']'), live.substringAfterLast(':').toInt())) return
+        val (saved, version) = savedPairingSnapshot(app)
+        val live = if (saved != null) liveConnectAddress(app) else null
+        if (live != null && acceptsKey(app, live.substringBeforeLast(':').trim('[', ']'), live.substringAfterLast(':').toInt(), version)) return
         GlobalSettings.turnOnWirelessDebugging(app)
         loadOrCreateIdentity(app)
         Kadb.create(LOOPBACK, TCP_PORT, 2_000, 120_000).use { check(it.shell("true").exitCode == 0) }
-        writeAtomically(app, File(app.noBackupFilesDir, HOST_FILE), LOOPBACK.toByteArray())
-        writeAtomically(app, File(app.noBackupFilesDir, CONNECTION_FILE), ByteArray(0))
-        notifyPairingChanged()
+        savePairing(app, LOOPBACK)
     }
 
     private fun savedConnection(context: Context): SavedConnection? {
@@ -144,21 +168,41 @@ object WirelessAdbFix {
      */
     fun liveConnectAddress(context: Context): String? {
         val app = context.applicationContext
-        val saved = savedConnection(app) ?: return null
+        val (saved, version) = savedPairingSnapshot(app)
+        if (saved == null) return null
         val turnedOn = GlobalSettings.turnOnWirelessDebugging(app)
         val host = if (':' in saved.host) "[${saved.host}]" else saved.host
         if (!turnedOn) saved.port?.takeIf { answers(saved.host, it) }?.let { return "$host:$it" }
         val loopback = runCatching { InetAddress.getByName(saved.host).isLoopbackAddress }.getOrDefault(false)
         // Turning it on can first ask "Allow wireless debugging on this network?", so keep looking while that is answered.
         val deadline = android.os.SystemClock.elapsedRealtime() + if (turnedOn) NETWORK_PROMPT_MS else 0L
-        var port: Int?
-        do {
-            if (turnedOn) Thread.sleep(WIRELESS_START_MS)
-            port = if (loopback) loopbackAdbPort(app) else findConnectPort(app, saved.host, accept = { answers(saved.host, it) })
-        } while (port == null && android.os.SystemClock.elapsedRealtime() < deadline)
-        port ?: return null
+        val port = pollLivePort(
+            waitFirst = turnedOn,
+            sleep = { Thread.sleep(WIRELESS_START_MS) },
+            now = { android.os.SystemClock.elapsedRealtime() },
+            deadline = deadline,
+            probe = {
+                if (loopback) loopbackAdbPort(app, expectedVersion = version)
+                else LoopbackLookup(findConnectPort(app, saved.host, accept = { answers(saved.host, it) }))
+            },
+        ) ?: return null
         saveConnection(app, saved.host, port)
         return "$host:$port"
+    }
+
+    internal fun pollLivePort(
+        waitFirst: Boolean,
+        sleep: () -> Unit,
+        now: () -> Long,
+        deadline: Long,
+        probe: () -> LoopbackLookup,
+    ): Int? {
+        var result: LoopbackLookup
+        do {
+            if (waitFirst) sleep()
+            result = probe()
+        } while (result.port == null && !result.rejected && now() < deadline)
+        return result.port
     }
 
     /**
@@ -166,7 +210,7 @@ object WirelessAdbFix {
      * socket table, and mDNS often advertises nothing, so the ephemeral range Linux gives adbd is
      * scanned on loopback (closed ports refuse at once) and the open ports are tried with our key.
      */
-    private fun loopbackAdbPort(app: Context, exclude: Int? = null): Int? {
+    private fun loopbackAdbPort(app: Context, exclude: Int? = null, expectedVersion: Int = pairingVersion.value): LoopbackLookup {
         val open = java.util.concurrent.ConcurrentLinkedQueue<Int>()
         val workers = 32
         val range = EPHEMERAL_PORTS
@@ -181,21 +225,21 @@ object WirelessAdbFix {
         }.forEach { it.join() }
         for (port in open.sorted()) {
             when (probeKey(app, LOOPBACK, port)) {
-                KeyProbe.ACCEPTED -> return port
+                KeyProbe.ACCEPTED -> return LoopbackLookup(port)
                 KeyProbe.REJECTED -> {
-                    clearSavedPairing(app)
-                    return null
+                    clearSavedPairingIfUnchanged(app, expectedVersion)
+                    return LoopbackLookup(null, rejected = true)
                 }
                 KeyProbe.UNREACHABLE -> Unit
             }
         }
-        return null
+        return LoopbackLookup(null)
     }
 
-    private fun acceptsKey(app: Context, host: String, port: Int): Boolean = when (probeKey(app, host, port)) {
+    private fun acceptsKey(app: Context, host: String, port: Int, expectedVersion: Int): Boolean = when (probeKey(app, host, port)) {
         KeyProbe.ACCEPTED -> true
         KeyProbe.REJECTED -> {
-            clearSavedPairing(app)
+            clearSavedPairingIfUnchanged(app, expectedVersion)
             false
         }
         KeyProbe.UNREACHABLE -> false
@@ -235,14 +279,19 @@ object WirelessAdbFix {
     fun localConnectPort(context: Context): Int? =
         discoverConnectPort(context, LOOPBACK)
 
-    private fun discoverConnectPort(context: Context, host: String, exclude: Int? = null): Int? =
+    private fun discoverConnectPort(
+        context: Context,
+        host: String,
+        exclude: Int? = null,
+        expectedVersion: Int = pairingVersion.value,
+    ): Int? =
         chooseConnectPort(host, exclude,
             property = ::tlsPortProperty,
             advertised = { acceptable -> findConnectPort(context, host, accept = acceptable) },
             answers = { port -> answers(host, port) },
             // Some local devices never advertise their connect port. Try only
             // loopback and require the app's existing paired key to authenticate.
-            authenticatedLocal = { loopbackAdbPort(context.applicationContext, exclude) },
+            authenticatedLocal = { loopbackAdbPort(context.applicationContext, exclude, expectedVersion).port },
         )
 
     internal fun chooseConnectPort(
@@ -386,14 +435,14 @@ object WirelessAdbFix {
 
     private fun withSavedPairing(context: Context, action: (Context, String, Int) -> Unit) {
         val appContext = context.applicationContext
-        val saved = savedConnection(appContext)
-            ?: error(appContext.getString(R.string.adbfix_no_pairing))
+        val (saved, version) = savedPairingSnapshot(appContext)
+        if (saved == null) error(appContext.getString(R.string.adbfix_no_pairing))
         runWithSavedPairing(
             host = saved.host,
             cachedPort = saved.port,
-            discover = { exclude -> discoverConnectPort(appContext, saved.host, exclude = exclude) },
+            discover = { exclude -> discoverConnectPort(appContext, saved.host, exclude = exclude, expectedVersion = version) },
             noPortError = { error(appContext.getString(R.string.adbfix_enter_address)) },
-            onPairingRejected = { clearSavedPairing(appContext) },
+            onPairingRejected = { clearSavedPairingIfUnchanged(appContext, version) },
             action = { host, port -> action(appContext, host, port) },
         )
     }
