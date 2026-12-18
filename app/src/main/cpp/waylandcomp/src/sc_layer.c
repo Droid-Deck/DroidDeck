@@ -142,7 +142,7 @@ void sc_layer_set_frame_rate(float fps) {
 }
 
 
-/* Queued frames have more pictures out at once. */
+// Queued frames have more pictures out at once.
 #define POOL_MAX 16
 #define POOL_GAME 8
 
@@ -347,8 +347,8 @@ void sc_layer_cadence_info(int64_t *gap_ns, int *group_frames) {
 
 static int64_t separate_present_target(int64_t target, int64_t period, int64_t gap, int ordinary) {
     static int64_t previous, previous_period;
-    /* SurfaceFlinger can latch only one buffer per refresh. Use at most one spare
-     * refresh, without feeding the delay back into the cadence estimate. */
+    // SurfaceFlinger can latch only one buffer per refresh. Use at most one spare
+    // refresh, without feeding the delay back into the cadence estimate.
     if (ordinary && previous && period == previous_period) {
         if (gap > period + period / 8 && llabs(target - previous) < period / 2)
             target += period;
@@ -386,17 +386,17 @@ static void apply_present_time(ASurfaceTransaction *tx, int game) {
         const int64_t earliest = target;
         target = cadence_target(now, target, period);
         if (g_cut_next_ns) {
-            /* The group before this one left an image out and showed the rest back to back: this one starts one refresh
-             * before its even step, whether that step or the picture before it would have set its start. Each such
-             * group makes the queue one picture shorter. A start this picture can no longer make is not asked for.
-             * The value is used here once, at the first game picture after that group, and only for a picture shown
-             * from the queue: a group that ends early, or frame generation going off, leaves nothing behind. */
+            // The group before this one left an image out and showed the rest back to back: this one starts one refresh
+            // before its even step, whether that step or the picture before it would have set its start. Each such
+            // group makes the queue one picture shorter. A start this picture can no longer make is not asked for.
+            // The value is used here once, at the first game picture after that group, and only for a picture shown
+            // from the queue: a group that ends early, or frame generation going off, leaves nothing behind.
             if (g_showing_queued && g_cut_next_ns > earliest - period / 2) g_cadence_target_ns = target = g_cut_next_ns;
             g_cut_next_ns = 0;
         }
     }
     if (game && g_showing_queued) {
-        /* Of two pictures due in one refresh the display shows the newer alone. */
+        // Of two pictures due in one refresh the display shows the newer alone.
         static int64_t last_ns;
         if (target < last_ns + period - period / 4 && last_ns - target < 8 * period) {
             target = last_ns + period;
@@ -409,9 +409,9 @@ static void apply_present_time(ASurfaceTransaction *tx, int game) {
                                          !planned && !g_showing_queued && g_group_frames == 1);
     if (game && g_group_frames > 1 && ++g_group_index >= g_group_frames) { g_group_index = 0; g_group_frames = 1; }
     if (game && g_group_cut && g_group_index == 0) {
-        /* A group that left an image out: the next one is to start one refresh before its even step from this group's
-         * first picture. Where that refresh is this group's last picture or before it (more pictures than refreshes),
-         * the rule above puts the next group behind the last picture, as it did before. */
+        // A group that left an image out: the next one is to start one refresh before its even step from this group's
+        // first picture. Where that refresh is this group's last picture or before it (more pictures than refreshes),
+        // the rule above puts the next group behind the last picture, as it did before.
         g_cut_next_ns = g_cadence_target_ns + ((g_cadence_gap_ns + period / 2) / period - 1) * period;
     }
     if (planned > 0) {
@@ -514,7 +514,7 @@ static int prepare_cover(void) {
 }
 
 int sc_layer_prepare_fifo(void) {
-    /* A direct buffer may have no Vulkan fallback when ownership returns to the child. */
+    // A direct buffer may have no Vulkan fallback when ownership returns to the child.
     if (load_api() != 0 || prepare_cover() != 0) return 0;
     if (!g_clip_cover) g_clip_cover = api.txCreate();
     if (!g_clip_cover) return 0;
@@ -966,8 +966,8 @@ static void apply_geometry_xform(ASurfaceTransaction *tx, struct layer *l, const
     ARect srcR = {r[0], r[1], r[2], r[3]}, dstR = {r[4], r[5], r[6], r[7]};
     if (l == &g_layers[SC_LAYER_GAME]) {
         if (transform == 4 || transform == 7) {
-            /* Keep logical (post-transform) source dimensions so overlay_affordable
-             * does not mistake a 90/270-degree buffer transform for scaling. */
+            // Keep logical (post-transform) source dimensions so overlay_affordable
+            // does not mistake a 90/270-degree buffer transform for scaling.
             const int logical[8] = {r[1], r[0], r[3], r[2], r[4], r[5], r[6], r[7]};
             note_game_geometry(logical);
         } else {
@@ -1438,17 +1438,17 @@ static int show_generated(struct layer *l, const int *idx, int m, int real, cons
     return 0;
 }
 
-/* The pictures of queued frames, the oldest first. They go to the display when the GPU has finished them and not before:
- * one layer with an unfinished buffer can hold up the whole screen. */
+// The pictures of queued frames, the oldest first. They go to the display when the GPU has finished them and not before:
+// one layer with an unfinished buffer can hold up the whole screen.
 static struct queued { int idx[VKP_FG_MAX_GENERATIONS + 1], m, r[8], fd; } g_queued[VKP_QUEUE_FRAMES];
 static int g_queued_n;
 static int g_queue_w, g_queue_h;
-/* Presents the display has not reported back yet. Above this a game frame leaves one generated image out, and a game faster
- * than the panel leaves a frame out. */
+// Presents the display has not reported back yet. Above this a game frame leaves one generated image out, and a game faster
+// than the panel leaves a frame out.
 #define QUEUE_RESERVE 5
 
 static void queued_discard(struct layer *l, const struct queued *q) {
-    /* The GPU may still be writing them: the slots carry its fence on. */
+    // The GPU may still be writing them: the slots carry its fence on.
     for (int i = 0; i <= q->m; i++) {
         const int at = i < q->m ? i : VKP_FG_MAX_GENERATIONS, fd = dup(q->fd);
         if (fd >= 0) slot_keep_fence(&l->slots[q->idx[at]], fd);
@@ -1603,7 +1603,7 @@ static void t2_prepare_pool(struct layer *l, int w, int h) {
 static int t2_in_take_slot(struct layer *l, int w, int h) {
     int idx = -1, pending = -1, rfd = -1;
     pthread_mutex_lock(&g_lock);
-    /* Pass 1: already-allocated matching size */
+    // Pass 1: already-allocated matching size
     for (int i = 0; i < T2_IN_RING; i++) {
         struct t2_in_slot *s = &g_t2_in[i];
         if (i == l->cur_t2_in_slot || s->sf_busy || s->npu_refs > 0 || !vkp_queue_passed(s->gpu_mark)) continue;
@@ -1612,7 +1612,7 @@ static int t2_in_take_slot(struct layer *l, int w, int h) {
             if (pending < 0) pending = i;
         }
     }
-    /* Pass 2: empty slot */
+    // Pass 2: empty slot
     if (idx < 0) {
         for (int i = 0; i < T2_IN_RING; i++) {
             struct t2_in_slot *s = &g_t2_in[i];
@@ -1621,7 +1621,7 @@ static int t2_in_take_slot(struct layer *l, int w, int h) {
             break;
         }
     }
-    /* Pass 3: idle slot of another size */
+    // Pass 3: idle slot of another size
     if (idx < 0) {
         for (int i = 0; i < T2_IN_RING; i++) {
             struct t2_in_slot *s = &g_t2_in[i];
@@ -1695,7 +1695,7 @@ static int t2_in_take_slot(struct layer *l, int w, int h) {
     return idx;
 }
 
-/* Called on NPU worker thread: acquire up to `want` free linear RGBA8 display AHB slots of size w x h. */
+// Called on NPU worker thread: acquire up to `want` free linear RGBA8 display AHB slots of size w x h.
 static int t2_acquire_out(void *ctx, uint32_t w, uint32_t h, int want, fge_t2_buf *out) {
     struct layer *l = (struct layer *)ctx;
     if (!l || !out || want <= 0 || w == 0 || h == 0) return 0;
@@ -1758,9 +1758,9 @@ static int t2_acquire_out(void *ctx, uint32_t w, uint32_t h, int want, fge_t2_bu
             int old_fd = -1;
             pthread_mutex_lock(&g_lock);
             struct slot *s = &l->slots[idx];
-            /* A buffer the NPU may have mapped is freed by the compositor's thread, which forgets its fd first
-             * (t2_flush_retired). With no room to hand it over, keep it: freed here, its mapping would stay under a
-             * number the next buffer can get. */
+            // A buffer the NPU may have mapped is freed by the compositor's thread, which forgets its fd first
+            // (t2_flush_retired). With no room to hand it over, keep it: freed here, its mapping would stay under a
+            // number the next buffer can get.
             if (s->ahb && s->linear && s->dmabuf_fd >= 0 && g_t2_retire_n >= T2_RETIRE_MAX) {
                 s->busy = 0;
                 pthread_mutex_unlock(&g_lock);
@@ -1856,13 +1856,13 @@ static void t2_ensure_callbacks(struct layer *l) {
 
 static void rotate_t2_crop(int out_rot, int t2_w, int t2_h, const int r[8], int rr[8]) {
     if (out_rot == 1) {
-        /* 90 CW portrait buffer (t2_h x t2_w): px = t2_h - 1 - y, py = x */
+        // 90 CW portrait buffer (t2_h x t2_w): px = t2_h - 1 - y, py = x
         rr[0] = t2_h - r[3];
         rr[1] = r[0];
         rr[2] = t2_h - r[1];
         rr[3] = r[2];
     } else if (out_rot == 3) {
-        /* 270 CW portrait buffer (t2_h x t2_w): px = y, py = t2_w - 1 - x */
+        // 270 CW portrait buffer (t2_h x t2_w): px = y, py = t2_w - 1 - x
         rr[0] = r[1];
         rr[1] = t2_w - r[2];
         rr[2] = r[3];
@@ -1876,9 +1876,9 @@ static void rotate_t2_crop(int out_rot, int t2_w, int t2_h, const int r[8], int 
 static int show_generated_t2(struct layer *l, const int *gen_idx, int m, int real_idx,
                              int real_rot_idx, int out_rot, const int r[8], int t2_w, int t2_h) {
     const int use_rot = (out_rot == 1 || out_rot == 3) && real_rot_idx >= 0 && real_rot_idx < POOL_MAX;
-    /* ANATIVEWINDOW_TRANSFORM_ROTATE_270 (7) cancels 90 CW pre-rotation on a 90 deg display;
-     * ANATIVEWINDOW_TRANSFORM_ROTATE_90 (4) cancels 270 CW pre-rotation on a 270 deg display,
-     * giving HWC a 0 deg net layer transform so SDM bypasses its inline rotator (IWE). */
+    // ANATIVEWINDOW_TRANSFORM_ROTATE_270 (7) cancels 90 CW pre-rotation on a 90 deg display;
+    // ANATIVEWINDOW_TRANSFORM_ROTATE_90 (4) cancels 270 CW pre-rotation on a 270 deg display,
+    // giving HWC a 0 deg net layer transform so SDM bypasses its inline rotator (IWE).
     const int xform = use_rot ? (out_rot == 1 ? 7 : 4) : 0;
     int rr[8];
     if (use_rot) rotate_t2_crop(out_rot, t2_w, t2_h, r, rr);
@@ -1924,7 +1924,7 @@ static int show_generated_t2(struct layer *l, const int *gen_idx, int m, int rea
     return 0;
 }
 
-/* The game is shown another way now: nothing that is still on its way may follow. */
+// The game is shown another way now: nothing that is still on its way may follow.
 static void queue_drop(struct layer *l) {
     g_queue_w = 0;
     vkp_framegen_queue_drop();
@@ -1987,7 +1987,7 @@ static int place_generated(struct layer *l, int n, int rw, int rh, const struct 
         q->fd = finished;
         return m;
     }
-    /* This pass was waited for, and so is everything sent before it. */
+    // This pass was waited for, and so is everything sent before it.
     while (g_queued_n) queued_next(l, 100);
     if (show_generated(l, idx, m, real != NULL, r, color) != 0) return -1;
     if (hf && hf->color && hf->color->dataspace)
@@ -1996,8 +1996,8 @@ static int place_generated(struct layer *l, int n, int rw, int rh, const struct 
     return m;
 }
 
-/* Acquire display slots upfront and run LsfgGenerate directly into them when all have storage views.
- * Returns 1 if handled directly, 0 to fall back to the blit path, -1 if queued pass begin failed. */
+// Acquire display slots upfront and run LsfgGenerate directly into them when all have storage views.
+// Returns 1 if handled directly, 0 to fall back to the blit path, -1 if queued pass begin failed.
 static int place_queued_direct(struct layer *l, int make_room, int pw, int ph, int pngen) {
     int r[8], idx[VKP_FG_MAX_GENERATIONS + 1], m = 0, first_fd = -1, first_fd_slot = -1;
     struct vkp_image *dst[VKP_FG_MAX_GENERATIONS], *real = NULL;
@@ -2017,9 +2017,9 @@ static int place_queued_direct(struct layer *l, int make_room, int pw, int ph, i
         int fd = -1;
         idx[m] = take_free_slot(l, pw, ph, AHB_RGBA8, &fd);
         if (idx[m] < 0) { direct_ok = 0; break; }
-        /* Wait on every generated slot's release fence upfront so DispatchGenerateQueued
-         * (recorded during vkp_pass_begin_queued_direct) never writes a slot SF still reads
-         * even if pass_finish later falls into pass_fail(). */
+        // Wait on every generated slot's release fence upfront so DispatchGenerateQueued
+        // (recorded during vkp_pass_begin_queued_direct) never writes a slot SF still reads
+        // even if pass_finish later falls into pass_fail().
         if (fd >= 0) {
             if (fence_wait(fd, 100) <= 0) {
                 slot_keep_fence(&l->slots[idx[m]], fd);
@@ -2130,7 +2130,7 @@ void sc_layer_queue_pump(int make_room) {
     }
 
     while (vkp_framegen_queue_ready(make_room)) {
-        /* Before the pass begins: the map may make the swapchain again. */
+        // Before the pass begins: the map may make the swapchain again.
         const int ready = g_queue_w && ensure_sc(l) == 0 && vkp_update_map(g_queue_w, g_queue_h) == 0;
         int pw = 0, ph = 0, pngen = 0;
         if (ready && vkp_framegen_queue_peek(make_room, &pw, &ph, &pngen) &&
@@ -2396,10 +2396,9 @@ static int hide_layer(struct layer *l) {
     if (!tx) return -1;
     api.setVisibility(tx, l->sc, ASC_VISIBILITY_HIDE);
     if (add_complete(tx, l, l->cur_slot, l->cur_token, 0) != 0) {
-        /*
-         * Keep the current buffer attached when its release callback cannot
-         * be allocated. The hide can still apply without releasing the slot.
-         */
+        // Keep the current buffer attached when its release callback cannot
+        // be allocated. The hide can still apply without releasing the slot.
+        // /
         api.txApply(tx);
         api.txDelete(tx);
         l->shown = 0;
