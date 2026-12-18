@@ -17,10 +17,8 @@ import java.util.concurrent.atomic.AtomicReference
 import kotlin.concurrent.thread
 import kotlin.coroutines.resume
 
-/**
- * Carries a package's messages between the mod in the game and its page, over the transport the manifest names.
- * Messages are opaque text: one line each for TCP.
- */
+// Carries a package's messages between the mod in the game and its page, over the transport the manifest names.
+// Messages are opaque text: one line each for TCP.
 class CompanionBridge(private val link: CompanionManifest.Link, private val token: String? = null) {
     enum class Status { WAITING, CONNECTED, PORT_BUSY }
 
@@ -98,7 +96,7 @@ class CompanionBridge(private val link: CompanionManifest.Link, private val toke
         }
     }
 
-    /** Reads lines from one connection until it closes; a newer client of a listening link takes over on the next accept. */
+    //  Reads lines from one connection until it closes; a newer client of a listening link takes over on the next accept.
     private suspend fun serve(socket: Socket, onStatus: (Status) -> Unit, onMessage: (String) -> Unit) {
         socket.tcpNoDelay = true
         val trusted = AtomicBoolean(token == null || !link.listen)
@@ -156,7 +154,7 @@ class CompanionBridge(private val link: CompanionManifest.Link, private val toke
         const val TOKEN_TIMEOUT_MS = 3_000
         const val MAX_LINE = 1 shl 20
 
-        /** Splits UTF-8 lines, dropping any line longer than [MAX_LINE] rather than holding it all; [onOverflow] hears of each one. */
+        //  Splits UTF-8 lines, dropping any line longer than [MAX_LINE] rather than holding it all; [onOverflow] hears of each one.
         internal fun readLines(input: InputStream, onOverflow: () -> Unit = {}, onLine: (String) -> Unit) {
             val buffer = java.io.ByteArrayOutputStream()
             var overflow = false
