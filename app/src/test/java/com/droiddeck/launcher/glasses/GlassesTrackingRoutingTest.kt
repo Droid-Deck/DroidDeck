@@ -72,7 +72,12 @@ class GlassesTrackingRoutingTest {
 
     @Test fun usbLossKeepsSpatialOwnershipAndShowsRecoveryOnTheGlassesDisplay() {
         SpatialTracking.disconnect()
-        state("glasses", ultra.copy(connected = false, supportsSpatial = false))
+        val unavailable = ultra.copy(connected = false, supportsSpatial = false)
+        state("glasses", unavailable.copy(poseReadFailed = true))
+        updateRouting()
+        assertEquals(TrackingRecovery.READ_ERROR, recovery())
+
+        state("glasses", unavailable.copy(controllable = false))
         updateRouting()
 
         assertEquals(3, modes())

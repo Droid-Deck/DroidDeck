@@ -3734,6 +3734,7 @@
     <string name="glasses_hands_calibration_verified">測量校準已驗證</string>
     <string name="glasses_hands_calibration_required">需要驗證</string>
     <string name="glasses_hands_calibration_required_hint">測量距離檢查後，即可使用裸手操作控制器。</string>
+    <string name="tracking_recovery_read_error">眼鏡已連接，但無法讀取追蹤資料。請重試或開啟設定。</string>
     <string name="tracking_recovery_lost">追蹤遺失</string>
     <string name="tracking_recovery_restart_help">還卡住了嗎？在手機上：智慧型眼鏡→追蹤→開啟設定→顯示診斷→重新啟動追蹤。</string>
     <string name="tracking_recovery_disconnected">智慧眼鏡斷開連接</string>

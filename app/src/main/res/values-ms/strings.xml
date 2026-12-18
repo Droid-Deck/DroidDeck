@@ -3738,6 +3738,7 @@
     <string name="glasses_hands_calibration_verified">Penentukuran yang diukur disahkan</string>
     <string name="glasses_hands_calibration_required">Pengesahan diperlukan</string>
     <string name="glasses_hands_calibration_required_hint">Pengawal yang dikendalikan dengan tangan kosong akan tersedia selepas pemeriksaan jarak yang diukur lulus.</string>
+    <string name="tracking_recovery_read_error">Cermin mata disambungkan, tetapi data penjejakan tidak dapat dibaca. Cuba lagi atau buka tetapan.</string>
     <string name="tracking_recovery_lost">Penjejakan hilang</string>
     <string name="tracking_recovery_look">Lihat sekeliling perlahan-lahan di dalam bilik yang terang benderang.\nPastikan kamera penjejakan jelas dan menghadap perabot atau perincian lain yang boleh dilihat.</string>
     <string name="tracking_recovery_restart_help">Masih buntu? Pada telefon anda: cermin mata pintar → Penjejakan → Buka persediaan → Tunjukkan diagnostik → Mulakan semula penjejakan.</string>

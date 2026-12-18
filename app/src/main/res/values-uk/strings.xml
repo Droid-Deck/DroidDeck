@@ -3848,6 +3848,7 @@
     <string name="glasses_hands_calibration_verified">Виміряне калібрування перевірено</string>
     <string name="glasses_hands_calibration_required">Потрібна перевірка</string>
     <string name="glasses_hands_calibration_required_hint">Контролери, що працюють голими руками, стають доступними після проходження перевірки виміряної відстані.</string>
+    <string name="tracking_recovery_read_error">Окуляри підключено, але не вдалося прочитати дані відстеження. Спробуйте ще раз або відкрийте налаштування.</string>
     <string name="tracking_recovery_lost">Втрачено відстеження</string>
     <string name="tracking_recovery_look">Повільно озирніться навколо в добре освітленій кімнаті.\nТримайте камери відстеження чистими та повертайте їх до меблів або інших видимих ​​деталей.</string>
     <string name="tracking_recovery_restart_help">Все ще застрягли? На вашому телефоні: розумні окуляри → Відстеження → Відкрити налаштування → Показати діагностику → Перезапустити відстеження.</string>

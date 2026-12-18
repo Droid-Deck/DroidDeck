@@ -582,6 +582,8 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
     private val resumeKeysDown = mutableSetOf<Pair<Int, Int>>()
     private val drawerShortcutKeysDown = mutableSetOf<Pair<Int, Int>>()
 
+    internal var vitureSdkPickerOpen = false
+    private val drawerPickerOpen get() = vitureSdkPickerOpen || com.droiddeck.launcher.agent.AgentAttachments.picking
     private var drawerOpenState by mutableStateOf(false)
     private var typingReturnMode: SecondScreenMode? = null
     private var drawerDocked by mutableStateOf(false)
@@ -1475,12 +1477,12 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
                 if (phonePanel) GlassesPhonePanel(glasses, steamVrStatus == SteamVr.Status.RUNNING, headTracking)
                 if (trackingRecovery != null && !drawerOpen && !pcKeyboardOpen && !loading.visible) {
                     androidx.compose.ui.viewinterop.AndroidView(
-                        factory = { com.droiddeck.launcher.ui.TrackingRecoveryView(it) },
+                        factory = { com.droiddeck.launcher.ui.TrackingRecoveryView(it, onSettings = ::openGlassesSettings) },
                         modifier = Modifier.fillMaxSize(),
                         update = { it.update(trackingRecovery, !glassesOutputActive && glasses.usable && glasses.sbs) },
                     )
                 }
-                if (!phonePanel && GlassesRendering.usesGlasses(glasses, glassesOutputActive, steamVrStatus == SteamVr.Status.RUNNING) &&
+                if (!phonePanel && trackingRecovery == null && GlassesRendering.usesGlasses(glasses, glassesOutputActive, steamVrStatus == SteamVr.Status.RUNNING) &&
                     headTracking && !drawerOpen && !pcKeyboardOpen && !loading.visible) com.droiddeck.launcher.ui.GlassesRecenterButton(
                     controllerSettings?.tint ?: android.graphics.Color.rgb(90, 160, 255), controllerSettings?.opacity ?: 100,
                     onRecenterJoyCons = if (steamVrStatus == SteamVr.Status.RUNNING &&
@@ -1490,8 +1492,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
                 val showGlassesShortcut = com.droiddeck.launcher.ui.rememberShowGlassesShortcut()
                 if (!phonePanel && glasses.present && showGlassesShortcut && !drawerOpen && !pcKeyboardOpen && !loading.visible) com.droiddeck.launcher.ui.GlassesCornerButton(glassesSlot,
                     controllerSettings?.tint ?: android.graphics.Color.rgb(90, 160, 255), controllerSettings?.opacity ?: 100) {
-                    drawerPage = com.droiddeck.launcher.ui.SessionDrawerPage.VR
-                    drawerOpen = true
+                    openGlassesSettings()
                 }
                 if (!drawerOpen && !pcKeyboardOpen && !loading.visible) {
                     com.droiddeck.launcher.ui.DrawerEntryHint(SessionState.mode == SessionService.MODE_STEAM, backActionsInverted) { drawerOpen = true }
@@ -7291,11 +7292,11 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         displayManager.unregisterDisplayListener(displayListener)
         com.droiddeck.launcher.input.DualScreen.unwatchTaken(bottomScreenListener)
         contentResolver.unregisterContentObserver(refreshSettingObserver)
-        // Closing the presentation removes the docked Agent page and unregisters its picker.
+        // Closing the presentation unregisters the docked drawer’s activity result launchers.
         if (com.droiddeck.launcher.session.SessionVisibilityPolicy.shouldCloseSecondScreenOnStop(
                 screenOff = screenIsOff(),
                 dockedDrawerOpen = menuShownOnBottom(),
-                attachmentPickerOpen = com.droiddeck.launcher.agent.AgentAttachments.picking,
+                drawerPickerOpen = drawerPickerOpen,
             )
         ) closeSecondScreen(reset = false)
         sessionTextInput.stop()
@@ -7336,6 +7337,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         super.onResume()
         com.droiddeck.launcher.agent.AgentDrawer.attach(agentDrawerHost)
         SessionState.freezeScreen = { uiHandler.post { freezeSession() } }
+        vitureSdkPickerOpen = false
         com.droiddeck.launcher.agent.AgentAttachments.picking = false
         drawerGameInventoryRevision++
         com.droiddeck.launcher.input.SystemKeyCapture.attach(this, ::systemKeysToGuest) { event ->
@@ -7531,7 +7533,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         heldButtons.clear()
         if (!screenOff) {
             val menuUp = menuShownOnBottom()
-            if (!com.droiddeck.launcher.agent.AgentAttachments.picking) drawerOpen = false
+            if (!drawerPickerOpen) drawerOpen = false
             if (menuUp) SessionState.bottomMenu = true
             pcKeyboardOpen = false
             achievementsOpen = false
@@ -7764,15 +7766,21 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         headTracking = headTracker != null
     }
 
+    private fun openGlassesSettings() {
+        drawerPage = SessionDrawerPage.VR
+        drawerOpen = true
+    }
+
     private fun updateTrackingRecovery() {
         val onGlasses = GlassesRendering.usesGlasses(glasses, glassesScreen != null,
             steamVrStatus == SteamVr.Status.RUNNING)
-        val spatialView = onGlasses && SpatialTracking.selected && glassesSettings.positionalTracking &&
-            (SessionState.steamVr || steamVrStatus == SteamVr.Status.RUNNING ||
-                (glassesOutputActive && glassesSettings.headTracking && glassesSettings.picture3d == com.droiddeck.launcher.glasses.GlassesSettings.PICTURE_SCREEN))
-        val active = started && !ended && SessionState.running && !loading.visible && !pipUi && spatialView
-        if (active) SpatialTracking.refreshStatus()
-        trackingRecovery = TrackingRecovery.forSession(active, glasses.canControl, SpatialTracking.status.value)
+        val trackingView = onGlasses && (SessionState.steamVr || steamVrStatus == SteamVr.Status.RUNNING ||
+            (glassesOutputActive && glassesSettings.headTracking && glassesSettings.picture3d == com.droiddeck.launcher.glasses.GlassesSettings.PICTURE_SCREEN))
+        val spatial = SpatialTracking.selected && glassesSettings.positionalTracking
+        val active = started && !ended && SessionState.running && !loading.visible && !pipUi &&
+            trackingView && (spatial || glasses.poseReadFailed)
+        if (active && spatial) SpatialTracking.refreshStatus()
+        trackingRecovery = TrackingRecovery.forSession(active, glasses, SpatialTracking.status.value)
         glassesScreen?.trackingRecovery?.update(trackingRecovery, glasses.sbs)
     }
 
@@ -8057,7 +8065,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         }
         if (target != null) {
             bottomGame?.let { restoreTopOutput(it); runCatching { it.dismiss() } }
-            val screen = GlassesScreen(this, target, Glasses.outputHz(), this, Glasses.outputResolution())
+            val screen = GlassesScreen(this, target, Glasses.outputHz(), this, Glasses.outputResolution(), ::openGlassesSettings)
             glassesScreen = screen
             applyNotchInset()
             applyOutputPacing()

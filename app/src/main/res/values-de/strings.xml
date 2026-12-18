@@ -3768,6 +3768,7 @@
     <string name="glasses_hands_calibration_verified">Gemessene Kalibrierung verifiziert</string>
     <string name="glasses_hands_calibration_required">Validierung erforderlich</string>
     <string name="glasses_hands_calibration_required_hint">Controller, die mit bloßen Händen bedient werden, werden verfügbar, nachdem die gemessene Distanzprüfung bestanden wurde.</string>
+    <string name="tracking_recovery_read_error">Die Brille ist verbunden, aber die Trackingdaten konnten nicht gelesen werden. Versuche es erneut oder öffne die Einstellungen.</string>
     <string name="tracking_recovery_lost">Tracking verloren</string>
     <string name="tracking_recovery_look">Schauen Sie sich langsam in einem gut beleuchteten Raum um.\nHalten Sie die Tracking-Kameras frei und blicken Sie auf Möbel oder andere sichtbare Details.</string>
     <string name="tracking_recovery_restart_help">Immer noch nicht weitergekommen? Auf Ihrem Telefon: Datenbrille → Tracking → Setup öffnen → Diagnose anzeigen → Tracking neu starten.</string>

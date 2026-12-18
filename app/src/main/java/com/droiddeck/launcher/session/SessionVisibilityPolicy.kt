@@ -4,8 +4,8 @@ internal object SessionVisibilityPolicy {
     fun shouldCloseSecondScreenOnStop(
         screenOff: Boolean,
         dockedDrawerOpen: Boolean,
-        attachmentPickerOpen: Boolean,
-    ): Boolean = !screenOff && !(dockedDrawerOpen && attachmentPickerOpen)
+        drawerPickerOpen: Boolean,
+    ): Boolean = !screenOff && !(dockedDrawerOpen && drawerPickerOpen)
 
     fun isHidden(
         activityStarted: Boolean,

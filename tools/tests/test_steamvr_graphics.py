@@ -24,11 +24,12 @@ class SteamVrGraphicsTest(unittest.TestCase):
             driver.mkdir(parents=True)
             (driver / 'driver_droiddeck.so').touch()
             result = root / 'launch-env'
+            pacing = root / 'launch-pacing'
             preloads = root / 'launch-preload'
             scripts = {
                 'cat': 'if [ "$1" = /sys/class/kgsl/kgsl-3d0/gpu_model ]; then printf "%s" "$TEST_GPU_MODEL"; else exec /bin/cat "$@"; fi',
                 'pgrep': 'exit 1',
-                'setsid': 'printf "%s" "$LD_PRELOAD" > "$TEST_LAUNCH_PRELOAD"; printf "%s" "${TU_DEBUG-unset}" > "$TEST_LAUNCH_ENV"',
+                'setsid': 'printf "%s" "$DROIDDECK_VR_PACE_SUBMITS" > "$TEST_PACING"; printf "%s" "$LD_PRELOAD" > "$TEST_LAUNCH_PRELOAD"; printf "%s" "${TU_DEBUG-unset}" > "$TEST_LAUNCH_ENV"',
             }
             for name, script in scripts.items():
                 path = bindir / name
@@ -38,6 +39,8 @@ class SteamVrGraphicsTest(unittest.TestCase):
                        STEAMVR=str(root / 'steamvr'), DROIDDECK_VR_DIR=str(root / 'driver'),
                        PATH=str(bindir) + os.pathsep + os.environ['PATH'],
                        TEST_GPU_MODEL=model, TEST_LAUNCH_ENV=str(result), TEST_LAUNCH_PRELOAD=str(preloads))
+            env['TEST_PACING'] = str(pacing)
+            env.pop('DROIDDECK_VR_PACE_SUBMITS', None)
             env.pop('TU_DEBUG', None)
             env.pop('LD_PRELOAD', None)
             if debug is not None:
@@ -52,6 +55,7 @@ class SteamVrGraphicsTest(unittest.TestCase):
                 time.sleep(0.01)
             self.assertEqual(preloads.read_text(), str(root / 'driver/layer/libdroiddeck_vr_scheduling.so') +
                              (':' + preload if preload else ''))
+            self.assertEqual(pacing.read_text(), '1' if model.startswith('Adreno840') else '')
             return result.read_text()
 
     def test_adreno_840_start_removes_forced_sysmem(self):

@@ -3738,6 +3738,7 @@
     <string name="glasses_hands_calibration_verified">Đã xác minh hiệu chuẩn đo được</string>
     <string name="glasses_hands_calibration_required">Cần xác thực</string>
     <string name="glasses_hands_calibration_required_hint">Bộ điều khiển được vận hành bằng tay trần sẽ khả dụng sau khi kiểm tra khoảng cách đo được hoàn tất.</string>
+    <string name="tracking_recovery_read_error">Kính đã kết nối nhưng không đọc được dữ liệu theo dõi. Hãy thử lại hoặc mở phần cài đặt.</string>
     <string name="tracking_recovery_lost">Mất theo dõi</string>
     <string name="tracking_recovery_restart_help">Vẫn còn mắc kẹt? Trên điện thoại của bạn: kính thông minh → Theo dõi → Mở thiết lập → Hiển thị chẩn đoán → Khởi động lại theo dõi.</string>
     <string name="tracking_recovery_disconnected">Kính thông minh bị ngắt kết nối</string>

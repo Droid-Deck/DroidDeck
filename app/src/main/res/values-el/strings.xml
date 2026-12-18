@@ -3768,6 +3768,7 @@
     <string name="glasses_hands_calibration_verified">Επαληθεύτηκε η μετρούμενη βαθμονόμηση</string>
     <string name="glasses_hands_calibration_required">Απαιτείται επικύρωση</string>
     <string name="glasses_hands_calibration_required_hint">Τα χειριστήρια που λειτουργούν με γυμνά χέρια γίνονται διαθέσιμα μετά την ολοκλήρωση του ελέγχου της μετρούμενης απόστασης.</string>
+    <string name="tracking_recovery_read_error">Τα γυαλιά είναι συνδεδεμένα, αλλά δεν ήταν δυνατή η ανάγνωση των δεδομένων παρακολούθησης. Δοκιμάστε ξανά ή ανοίξτε τις ρυθμίσεις.</string>
     <string name="tracking_recovery_lost">Χάθηκε η παρακολούθηση</string>
     <string name="tracking_recovery_look">Κοιτάξτε αργά τριγύρω σε ένα καλά φωτισμένο δωμάτιο.\nΔιατηρήστε τις κάμερες παρακολούθησης καθαρές και στραμμένες προς τα έπιπλα ή άλλες ορατές λεπτομέρειες.</string>
     <string name="tracking_recovery_restart_help">Ακόμα κολλημένοι; Στο τηλέφωνό σας: έξυπνα γυαλιά → Παρακολούθηση → Άνοιγμα ρύθμισης → Εμφάνιση διαγνωστικών → Επανεκκίνηση παρακολούθησης.</string>

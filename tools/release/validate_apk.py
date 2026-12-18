@@ -32,17 +32,21 @@ def api(path, *args, attempts=3):
         time.sleep(rate_limit_wait())
 
 
-def compilation_state(run, jobs):
+def compilation_state(run, jobs, *, draft=False):
     for job in jobs:
         if job["name"] in ("Compile and test APK", "Build APK"):
             if job["status"] != "completed":
+                return "pending"
+            if draft and run.get("conclusion") == "skipped" and job["conclusion"] == "skipped":
                 return "pending"
             return "success" if job["conclusion"] == "success" else "failure"
     return "failure" if run["status"] == "completed" else "pending"
 
 
-def run_state(run):
+def run_state(run, *, draft=False):
     if run["status"] != "completed":
+        return "pending"
+    if draft and run["conclusion"] == "skipped":
         return "pending"
     return "success" if run["conclusion"] == "success" else "failure"
 
@@ -157,11 +161,12 @@ def main():
             state = "success"
             description = "Source validated; no APK source changes"
             return
+        draft = bool(pr and pr.get("draft"))
         build_state = tests_state = "pending"
         latest = latest_run(repo, "build.yml", sha, source_event)
         if latest:
             jobs = api(f"repos/{repo}/actions/runs/{latest['id']}/jobs?per_page=100")["jobs"]
-            build_state = compilation_state(latest, jobs)
+            build_state = compilation_state(latest, jobs, draft=draft)
             target = latest["html_url"]
         tests = latest_run(repo, "unit-tests.yml", sha, source_event)
         if tests:
@@ -172,10 +177,12 @@ def main():
                     state = "pending"
                     description = "APK and unit tests must run against the same main commit"
                     return
-            tests_state = run_state(tests)
+            tests_state = run_state(tests, draft=draft)
             if tests_state == "failure" and build_state != "failure":
                 target = tests["html_url"]
         state, description = combined_state(build_state, tests_state)
+        if draft and state == "pending" and latest and latest.get("conclusion") == "skipped":
+            description = "Source validated; APK build deferred while PR is draft"
     finally:
         api(f"repos/{repo}/statuses/{sha}", "--method", "POST",
             "-f", "context=Build APK", "-f", f"state={state}",

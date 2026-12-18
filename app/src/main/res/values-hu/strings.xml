@@ -3766,6 +3766,7 @@
     <string name="glasses_hands_calibration_verified">Mért kalibráció ellenőrizve</string>
     <string name="glasses_hands_calibration_required">Érvényesítés szükséges</string>
     <string name="glasses_hands_calibration_required_hint">A puszta kézzel működtetett kontrollerek a mért távolság ellenőrzésének sikeres elvégzése után válnak elérhetővé.</string>
+    <string name="tracking_recovery_read_error">A szemüveg csatlakoztatva van, de a követési adatok nem olvashatók. Próbálkozz újra, vagy nyisd meg a beállításokat.</string>
     <string name="tracking_recovery_lost">Elveszett a követés</string>
     <string name="tracking_recovery_look">Nézzen körül lassan egy jól megvilágított szobában.\nTartsa távol a követőkamerákat, és nézzen szembe a bútorokkal vagy más látható részletekkel.</string>
     <string name="tracking_recovery_restart_help">Még mindig elakad? A telefonon: okosszemüveg → Követés → Beállítás megnyitása → Diagnosztika megjelenítése → Nyomon követés újraindítása.</string>

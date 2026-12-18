@@ -28,13 +28,14 @@ class ValidateApkTest(unittest.TestCase):
     def git(self, *args):
         return subprocess.check_output(["git", "-C", self.root, *args], text=True).strip()
 
-    def validate(self, message="Source change", body="", result="success", stale=False, completed=False, filename="source.kt", permission="write", role_name="write", fork=False, tests="success", build_base="a" * 40, tests_base="a" * 40):
+    def validate(self, message="Source change", body="", result="success", stale=False, completed=False, filename="source.kt", permission="write", role_name="write", fork=False,
+                 draft=False, tests="success", build_base="a" * 40, tests_base="a" * 40):
         (self.root / filename).parent.mkdir(parents=True, exist_ok=True)
         (self.root / filename).write_text(message)
         self.git("add", filename)
         self.git("commit", "--allow-empty", "-qm", message)
         sha = self.git("rev-parse", "HEAD")
-        pr = {"number": 1, "state": "open", "head": {"sha": sha}, "user": {"login": "human", "type": "User"},
+        pr = {"number": 1, "state": "open", "draft": draft, "head": {"sha": sha}, "user": {"login": "human", "type": "User"},
               "title": "Source change", "body": body}
         event = {"number": 1, "pull_request": {"head": {"sha": "stale" if stale else sha}}}
         if completed:
@@ -57,7 +58,7 @@ class ValidateApkTest(unittest.TestCase):
                 return [pr]
             if "workflows/build.yml/runs?" in path:
                 title = f"building pr 1 on {sha}" + (f" against {build_base}" if build_base else "")
-                return {"workflow_runs": [{"id": 7, "head_sha": sha, "status": "completed",
+                return {"workflow_runs": [{"id": 7, "head_sha": sha, "status": "completed", "conclusion": result,
                                            "display_title": title, "html_url": "https://example.org/build"}]}
             if "workflows/unit-tests.yml/runs?" in path:
                 if tests is None:
@@ -93,6 +94,45 @@ class ValidateApkTest(unittest.TestCase):
         for result in ("pending", "failure"):
             self.validate(result=result)
             self.assertEqual(self.statuses[-1]["state"], result)
+
+    def test_skipped_draft_build_waits_without_claiming_compilation(self):
+        for completed in (False, True):
+            with self.subTest(completed=completed):
+                self.validate(result="skipped", draft=True, completed=completed, fork=completed)
+                self.assertEqual(self.statuses[-1]["state"], "pending")
+                self.assertEqual(self.statuses[-1]["description"],
+                                 "Source validated; APK build deferred while PR is draft")
+
+    def test_skipped_draft_workflows_defer_validation(self):
+        self.validate(result="skipped", tests="skipped", draft=True)
+        self.assertEqual(self.statuses[-1]["state"], "pending")
+        self.assertIn("deferred", self.statuses[-1]["description"])
+
+    def test_deferred_build_cannot_hide_unit_test_failure(self):
+        self.validate(result="skipped", tests="failure", draft=True)
+        self.assertEqual(self.statuses[-1]["state"], "failure")
+        self.assertEqual(self.statuses[-1]["target_url"], "https://example.org/tests")
+
+    def test_skipped_tests_only_defer_for_drafts(self):
+        for draft, state in ((True, "pending"), (False, "failure")):
+            with self.subTest(draft=draft):
+                self.validate(tests="skipped", draft=draft)
+                self.assertEqual(self.statuses[-1]["state"], state)
+
+    def test_failed_or_cancelled_draft_build_still_fails(self):
+        for result in ("failure", "cancelled", "timed_out"):
+            with self.subTest(result=result):
+                self.validate(result=result, draft=True)
+                self.assertEqual(self.statuses[-1]["state"], "failure")
+
+    def test_skipped_ready_pr_build_still_fails(self):
+        self.validate(result="skipped")
+        self.assertEqual(self.statuses[-1]["state"], "failure")
+
+    def test_draft_build_skip_cannot_hide_invalid_source(self):
+        with self.assertRaises(RuntimeError):
+            self.validate(result="skipped", draft=True, body="Co-authored-by: Claude <claude@example.org>")
+        self.assertEqual(self.statuses[-1]["state"], "failure")
 
     def test_unit_tests_must_pass_too(self):
         for tests, state in (("pending", "pending"), (None, "pending"), ("failure", "failure"), ("cancelled", "failure")):

@@ -3848,6 +3848,7 @@
     <string name="glasses_hands_calibration_verified">Zmierzona kalibracja została zweryfikowana</string>
     <string name="glasses_hands_calibration_required">Wymagana walidacja</string>
     <string name="glasses_hands_calibration_required_hint">Kontrolery obsługiwane gołymi rękami stają się dostępne po pomyślnym przejściu kontroli zmierzonej odległości.</string>
+    <string name="tracking_recovery_read_error">Okulary są połączone, ale nie udało się odczytać danych śledzenia. Spróbuj ponownie lub otwórz ustawienia.</string>
     <string name="tracking_recovery_lost">Utrata śledzenia</string>
     <string name="tracking_recovery_look">Rozejrzyj się powoli w dobrze oświetlonym pomieszczeniu.\nUtrzymuj kamery śledzące w czystości i kieruj się na meble lub inne widoczne szczegóły.</string>
     <string name="tracking_recovery_restart_help">Nadal utknąłeś? Na Twoim telefonie: inteligentne okulary → Śledzenie → Otwórz konfigurację → Pokaż diagnostykę → Uruchom ponownie śledzenie.</string>

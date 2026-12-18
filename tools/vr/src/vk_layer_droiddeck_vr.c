@@ -627,7 +627,7 @@ static PFN_vkVoidFunction display_device_hook(const char *name) {
 #define POLL_US 300
 
 static pthread_mutex_t g_submission_lock = PTHREAD_MUTEX_INITIALIZER;
-static unsigned g_producer_idle_calls;
+static unsigned g_producer_waits;
 struct producer_queue {
     VkQueue queue;
     VkDevice device;
@@ -649,7 +649,7 @@ static int producer_acquire(int64_t deadline) {
         usleep(100);
     }
     int queues = 0;
-    if (g_producer_overflow || g_producer_idle_calls) goto fail;
+    if (g_producer_overflow || g_producer_waits) goto fail;
     for (unsigned index = 0; index < MAX_OBJS; index++) {
         struct producer_queue *entry = &g_producer_queues[index];
         if (!entry->queue) continue;
@@ -1072,6 +1072,7 @@ static void trace_sem(const char *what, VkSemaphore sem, uint64_t value) {
 static pthread_mutex_t g_trk_lock = PTHREAD_MUTEX_INITIALIZER;
 static pthread_cond_t g_trk_cond = PTHREAD_COND_INITIALIZER;
 static struct tracked *g_trk;
+static int g_pace_compositor;
 static struct droiddeck_present_sync *g_sync;
 static pthread_once_t g_sync_once = PTHREAD_ONCE_INIT;
 
@@ -1120,6 +1121,9 @@ static void sync_init(void) {
     pthread_t t;
     if (pthread_create(&t, NULL, completer, s) != 0) { munmap(m, DROIDDECK_PRESENT_SYNC_SIZE); return; }
     pthread_detach(t);
+    const char *pace = getenv("DROIDDECK_VR_PACE_SUBMITS");
+    g_pace_compositor = pace && !strcmp(pace, "1");
+    if (g_pace_compositor) say("%s", "bounded compositor submit pacing enabled");
     g_sync = s;
     say("%s", "frames go to the presenter once their GPU work is done");
 }
@@ -1147,6 +1151,28 @@ static void track_forget_device(VkDevice dev) {
     pthread_mutex_unlock(&g_trk_lock);
 }
 
+static VkResult finish_submit(struct tracked *slot, VkResult result, int pace, int producer) {
+    // Keep the fence reserved until the wait ends. The completion thread can reset it once published.
+    VkResult waited = VK_SUCCESS;
+    if (result == VK_SUCCESS && pace) {
+        // A different queue may still need to signal this work. Keep capture leases out until the wait finishes.
+        if (producer) {
+            g_producer_waits++;
+            pthread_mutex_unlock(&g_submission_lock);
+        }
+        waited = slot->wait(slot->dev, 1, &slot->fence, VK_TRUE, 50000000ull);
+        if (producer) {
+            pthread_mutex_lock(&g_submission_lock);
+            g_producer_waits--;
+        }
+        static _Atomic int warned;
+        if (waited == VK_TIMEOUT && !atomic_exchange(&warned, 1))
+            say("%s", "compositor fence still pending after 50 ms, continuing asynchronously");
+    }
+    track_submitted(slot, result);
+    return waited == VK_ERROR_DEVICE_LOST ? waited : result;
+}
+
 static VkResult submit_tracked(PFN_vkQueueSubmit next, VkQueue q, uint32_t count, const VkSubmitInfo *submits, VkFence fence) {
     if (strcmp(program_invocation_short_name, "vrcompositor")) return next(q, count, submits, fence);
     pthread_once(&g_sync_once, sync_init);
@@ -1157,8 +1183,10 @@ static VkResult submit_tracked(PFN_vkQueueSubmit next, VkQueue q, uint32_t count
     const VkFence mine = slot->fence;
     VkResult r = next(q, count, submits, fence ? fence : mine);
     if (r == VK_SUCCESS && fence) r = next(q, 0, NULL, mine);
-    track_submitted(slot, r);
-    return r;
+    int pace = 0;
+    for (uint32_t i = 0; g_pace_compositor && i < count; i++)
+        if (submits[i].commandBufferCount) { pace = 1; break; }
+    return finish_submit(slot, r, pace, d->producer);
 }
 
 static VkResult submit2_tracked(PFN_vkQueueSubmit2 next, VkQueue q, uint32_t count, const VkSubmitInfo2 *submits, VkFence fence) {
@@ -1171,8 +1199,10 @@ static VkResult submit2_tracked(PFN_vkQueueSubmit2 next, VkQueue q, uint32_t cou
     const VkFence mine = slot->fence;
     VkResult r = next(q, count, submits, fence ? fence : mine);
     if (r == VK_SUCCESS && fence) r = next(q, 0, NULL, mine);
-    track_submitted(slot, r);
-    return r;
+    int pace = 0;
+    for (uint32_t i = 0; g_pace_compositor && i < count; i++)
+        if (submits[i].commandBufferInfoCount) { pace = 1; break; }
+    return finish_submit(slot, r, pace, d->producer);
 }
 
 static VkResult VKAPI_CALL QueueSubmit(VkQueue q, uint32_t count, const VkSubmitInfo *submits, VkFence fence) {
@@ -1320,13 +1350,13 @@ static VkResult VKAPI_CALL QueueWaitIdle(VkQueue queue) {
     PFN_vkQueueWaitIdle next = (PFN_vkQueueWaitIdle)device->gdpa(device->handle, "vkQueueWaitIdle");
     if (device->producer) {
         pthread_mutex_lock(&g_submission_lock);
-        g_producer_idle_calls++;
+        g_producer_waits++;
         pthread_mutex_unlock(&g_submission_lock);
     }
     VkResult result = next(queue);
     if (device->producer) {
         pthread_mutex_lock(&g_submission_lock);
-        g_producer_idle_calls--;
+        g_producer_waits--;
         pthread_mutex_unlock(&g_submission_lock);
     }
     return result;
@@ -1337,13 +1367,13 @@ static VkResult VKAPI_CALL DeviceWaitIdle(VkDevice handle) {
     PFN_vkDeviceWaitIdle next = (PFN_vkDeviceWaitIdle)device->gdpa(handle, "vkDeviceWaitIdle");
     if (device->producer) {
         pthread_mutex_lock(&g_submission_lock);
-        g_producer_idle_calls++;
+        g_producer_waits++;
         pthread_mutex_unlock(&g_submission_lock);
     }
     VkResult result = next(handle);
     if (device->producer) {
         pthread_mutex_lock(&g_submission_lock);
-        g_producer_idle_calls--;
+        g_producer_waits--;
         pthread_mutex_unlock(&g_submission_lock);
     }
     return result;

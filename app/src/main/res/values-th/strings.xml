@@ -3738,6 +3738,7 @@
     <string name="glasses_hands_calibration_verified">การวัดค่าการปรับเทียบได้รับการตรวจสอบแล้ว</string>
     <string name="glasses_hands_calibration_required">ต้องมีการตรวจสอบความถูกต้อง</string>
     <string name="glasses_hands_calibration_required_hint">ตัวควบคุมที่ใช้งานด้วยมือเปล่าจะพร้อมใช้งานหลังจากผ่านการตรวจสอบระยะทางที่วัดได้</string>
+    <string name="tracking_recovery_read_error">เชื่อมต่อแว่นตาแล้ว แต่อ่านข้อมูลการติดตามไม่ได้ ลองอีกครั้งหรือเปิดการตั้งค่า</string>
     <string name="tracking_recovery_lost">การติดตามหายไป</string>
     <string name="tracking_recovery_look">มองไปรอบๆ อย่างช้าๆ ในห้องที่มีแสงสว่างเพียงพอ\nรักษาให้กล้องติดตามอยู่ในตำแหน่งที่ชัดเจนและหันหน้าไปทางเฟอร์นิเจอร์หรือรายละเอียดอื่นๆ ที่มองเห็นได้</string>
     <string name="tracking_recovery_restart_help">ยังติดอยู่เหรอ? บนโทรศัพท์ของคุณ: แว่นตาอัจฉริยะ → การติดตาม → เปิดการตั้งค่า → แสดงการวินิจฉัย → เริ่มการติดตามอีกครั้ง</string>

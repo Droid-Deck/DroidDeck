@@ -3808,6 +3808,7 @@
     <string name="glasses_hands_calibration_verified">Calibración medida verificada</string>
     <string name="glasses_hands_calibration_required">Validación requerida</string>
     <string name="glasses_hands_calibration_required_hint">Los controladores operados con las manos desnudas estarán disponibles después de que la verificación de distancia medida sea exitosa.</string>
+    <string name="tracking_recovery_read_error">Las gafas están conectadas, pero no se han podido leer los datos de seguimiento. Vuelve a intentarlo o abre los ajustes.</string>
     <string name="tracking_recovery_lost">Seguimiento perdido</string>
     <string name="tracking_recovery_look">Mira a tu alrededor lentamente en una habitación bien iluminada.\nMantén las cámaras de seguimiento despejadas y enfoca los muebles u otros detalles visibles.</string>
     <string name="tracking_recovery_restart_help">¿Sigues estancado? En su teléfono: gafas inteligentes → Seguimiento → Abrir configuración → Mostrar diagnóstico → Reiniciar seguimiento.</string>
