@@ -51,13 +51,13 @@ import com.droiddeck.launcher.core.WirelessAdbFix
 
 private const val SPEECH_SERVICES = "com.google.android.tts"
 
-/** Whether the mic can turn speech into text: a speech service is installed, and it and DroidDeck may both use the microphone. */
+//  Whether the mic can turn speech into text: a speech service is installed, and it and DroidDeck may both use the microphone.
 internal fun voiceReady(context: Context): Boolean {
     val service = AgentVoice.service(context) ?: return false
     return appHears(context) && AgentVoice.serviceHears(context, service)
 }
 
-/** Runs [command] over the saved Wireless debugging pairing off the main thread, then [done] on it with whether it worked. */
+//  Runs [command] over the saved Wireless debugging pairing off the main thread, then [done] on it with whether it worked.
 private fun adb(context: Context, command: String, done: (Boolean) -> Unit) {
     val app = context.applicationContext
     Thread({
@@ -69,7 +69,7 @@ private fun adb(context: Context, command: String, done: (Boolean) -> Unit) {
 
 private fun appHears(context: Context) = context.checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
 
-/** Opens [intent] over DroidDeck when it can, so Back comes straight back to the setup. */
+//  Opens [intent] over DroidDeck when it can, so Back comes straight back to the setup.
 private fun open(context: Context, intent: Intent): Boolean {
     var base = context
     while (base !is Activity && base is ContextWrapper) base = base.baseContext
@@ -88,7 +88,7 @@ private fun openStore(context: Context) {
     }
 }
 
-/** What talking to the agent still needs, each step one button away, checked again whenever DroidDeck comes back. */
+//  What talking to the agent still needs, each step one button away, checked again whenever DroidDeck comes back.
 @Composable
 internal fun AgentVoiceSetup(onReady: () -> Unit, onClose: () -> Unit) {
     val context = LocalContext.current
