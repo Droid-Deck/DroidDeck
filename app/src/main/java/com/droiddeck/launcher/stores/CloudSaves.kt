@@ -67,7 +67,6 @@ object CloudSaves {
 
     private fun markSynced(context: Context, store: Store, id: String) = prefs(context, store).edit().putLong("cloud_sync_$id", System.currentTimeMillis()).apply()
 
-
     private const val TEMPLATE_NONE = "none"
     private const val UBISOFT_TEMPLATE = "ubisoft"
     internal const val TEMPLATE_NONE_TTL_MS = 24 * 60 * 60 * 1000L
@@ -191,7 +190,6 @@ object CloudSaves {
         return Status(reason != "no-cloud-saves" && reason != "not-installed", dir, lastSync(context, store, id), reason, conflicts(context, store, id, dir), signedIn(context, store))
     }
 
-
     private fun transport(context: Context, store: Store, id: String, folder: File): CloudTransport? = when (store) {
         Store.GOG -> {
             val account = StoreAccounts.read(context, Store.GOG)
@@ -240,8 +238,7 @@ object CloudSaves {
         return GogAuth.gameToken(context, clientId, secret)?.accessToken
     }
 
-
-    /** Ubisoft saves belong to an account and product, so their sync state is kept per save folder. */
+    // Ubisoft saves belong to an account and product, so their sync state is kept per save folder.
     internal fun scope(store: Store, id: String, dir: File): String =
         if (store == Store.UBISOFT) "$id:${dir.parentFile?.name.orEmpty()}:${dir.name}" else id
 
@@ -369,10 +366,8 @@ object CloudSaves {
 
     private const val PREFIX_WAIT_MS = 60_000L
 
-    /**
-     * Steam's copy of an EA game has no sidecar: the save rules and cloud key come from the offer in EA's
-     * catalogue, the prefix from Steam's compatdata for [steam]'s app id, the install folder from its guest path.
-     */
+    // Steam's copy of an EA game has no sidecar: the save rules and cloud key come from the offer in EA's
+// catalogue, the prefix from Steam's compatdata for [steam]'s app id, the install folder from its guest path.
     fun steamDownload(context: Context, id: String, steam: JSONObject, claim: () -> Boolean = { true }): Result =
         steamSync(context, id, steam, "down") { dir, cloud ->
             val scoped = steamScope(id, dir)
@@ -386,14 +381,12 @@ object CloudSaves {
     fun steamUpload(context: Context, id: String, steam: JSONObject): Result =
         steamSync(context, id, steam, "up") { dir, cloud -> upWith(context, Store.EA, steamScope(id, dir), dir, cloud, false) }
 
-    /** Sync state per save folder, so two prefixes of the same Steam copy never share a baseline. */
+    // Sync state per save folder, so two prefixes of the same Steam copy never share a baseline.
     internal fun steamScope(id: String, dir: File): String =
         "$id@steam-" + md5(runCatching { dir.canonicalPath }.getOrDefault(dir.absolutePath).toByteArray()).take(12)
 
-    /**
-     * The prefix Steam gives a launch: compatdata in the install folder's own library, which for the card and
-     * added libraries is their private root. Another library's prefix for the same app id is never used.
-     */
+    // The prefix Steam gives a launch: compatdata in the install folder's own library, which for the card and
+// added libraries is their private root. Another library's prefix for the same app id is never used.
     internal fun steamPrefix(filesDir: File, folder: File, appId: Long): File? {
         val common = folder.parentFile ?: return null
         val steamapps = common.parentFile ?: return null
@@ -403,7 +396,7 @@ object CloudSaves {
         return listOf(privateRoot, library).map { File(it, "steamapps/compatdata/$appId/pfx") }.firstOrNull { it.isDirectory }
     }
 
-    /** The save folder for an EA offer's rules in [prefix], or why there is none. */
+    // The save folder for an EA offer's rules in [prefix], or why there is none.
     internal fun steamSaveFolder(cloudSaves: String, masterTitleId: String, prefix: File, install: File): Pair<File?, String> {
         val rules = cloudSaves.takeIf { it.isNotBlank() }?.let(EaSaveRules::parse) ?: return null to "no-cloud-saves"
         if (masterTitleId.isEmpty()) return null to "unresolved"
@@ -649,7 +642,6 @@ object CloudSaves {
         return Result(if (raced.isEmpty()) "ok" else "partial", send.size, send.sumOf { files.getValue(it).length() }, reason, left.size,
             if (raced.isEmpty()) "" else raced.joinToString(prefix = "changed in the cloud: "))
     }
-
 
     private fun marks(context: Context) = context.applicationContext.getSharedPreferences("stores.cloud", Context.MODE_PRIVATE)
 
