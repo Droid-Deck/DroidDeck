@@ -35,6 +35,7 @@ public class PulseAudioComponent extends SessionPart {
     private File logFile;
     private final String micFifoPath;
     private final HostLifecycle host = new HostLifecycle(Process::killProcess);
+    public java.util.function.Consumer<String> onOutputLine;
 
     static final class HostLifecycle {
         static final int MAX_STARTUP_CRASH_RESTARTS = 4;
@@ -272,6 +273,7 @@ public class PulseAudioComponent extends SessionPart {
                 },
                 line -> {
                     Log.i(TAG, line);
+                    if (onOutputLine != null) onOutputLine.accept(line);
                     if (out != null) synchronized (out) { out.println(line); out.flush(); }
                 }))) return;
         long token = host.token();

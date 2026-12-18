@@ -1470,6 +1470,82 @@ class GameEnvironmentTest(unittest.TestCase):
                                             env=dict(base, WINE_AUDIO_DRIVER=driver), text=True, capture_output=True, check=True)
                     self.assertEqual(result.stdout.strip(), expected)
 
+    def test_live_audio_timing_file_applies_route_changes_and_respects_overrides(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            home = Path(tmp)
+            launch_dir = home / "session"
+            launch_dir.mkdir()
+            probe = home / "probe"
+            probe.write_text(
+                "#!" + sys.executable + "\nimport os\n"
+                "keys = ('AUDIO_DIRECT_MS', 'AUDIO_DIRECT_PERIOD_MS', 'BANNER_AUDIO_DIRECT_MS', "
+                "'BANNER_AUDIO_DIRECT_PERIOD_MS', 'PULSE_LATENCY_MSEC')\n"
+                "print(' '.join(f'{k}={os.environ[k]}' for k in keys if k in os.environ))\n"
+            )
+            probe.chmod(0o755)
+            timing = launch_dir / "audio-timing.json"
+            timing.write_text(json.dumps({
+                "version": 1,
+                "lowLatency": False,
+                "burstMs": 50,
+                "bufferMs": 100,
+                "env": {
+                    "AUDIO_DIRECT_PERIOD_MS": "20",
+                    "AUDIO_DIRECT_MS": "120",
+                    "PULSE_LATENCY_MSEC": "120",
+                    "UNRELATED": "ignored",
+                },
+            }))
+            base = {k: v for k, v in os.environ.items()
+                    if "AUDIO_DIRECT_" not in k and k != "PULSE_LATENCY_MSEC"}
+            base.update(HOME=tmp, DD_LAUNCH_DIR=str(launch_dir), STEAM_COMPAT_DATA_PATH="/compatdata/42")
+
+            # DirectAudio game receives live timing under both AUDIO_DIRECT_* and BANNER_AUDIO_DIRECT_* plus PULSE_LATENCY_MSEC.
+            da = subprocess.run([sys.executable, str(BIN / "droiddeck-game-env"), str(probe), "waitforexitandrun"],
+                                env=dict(base, WINE_AUDIO_DRIVER="directaudio,pulse"),
+                                text=True, capture_output=True, check=True)
+            self.assertEqual(
+                da.stdout.strip(),
+                "AUDIO_DIRECT_MS=120 AUDIO_DIRECT_PERIOD_MS=20 BANNER_AUDIO_DIRECT_MS=120 "
+                "BANNER_AUDIO_DIRECT_PERIOD_MS=20 PULSE_LATENCY_MSEC=120",
+            )
+
+            # PulseAudio-only game (DirectAudio off) still receives PULSE_LATENCY_MSEC without BANNER_AUDIO_DIRECT_*.
+            timing.write_text(json.dumps({"version": 1, "env": {"PULSE_LATENCY_MSEC": "120"}}))
+            pa = subprocess.run([sys.executable, str(BIN / "droiddeck-game-env"), str(probe), "waitforexitandrun"],
+                                env=dict(base, WINE_AUDIO_DRIVER="pulse"),
+                                text=True, capture_output=True, check=True)
+            self.assertEqual(pa.stdout.strip(), "PULSE_LATENCY_MSEC=120")
+
+            # Caller / Steam launch options override audio-timing.json.
+            caller = subprocess.run([sys.executable, str(BIN / "droiddeck-game-env"), str(probe), "waitforexitandrun"],
+                                    env=dict(base, WINE_AUDIO_DRIVER="pulse", PULSE_LATENCY_MSEC="90"),
+                                    text=True, capture_output=True, check=True)
+            self.assertEqual(caller.stdout.strip(), "PULSE_LATENCY_MSEC=90")
+
+            # Per-game / shared game-environment.json overrides audio-timing.json.
+            config = home / ".config/droiddeck/game-environment.json"
+            config.parent.mkdir(parents=True)
+            config.write_text(json.dumps({"version": 1, "games": {"42": {"PULSE_LATENCY_MSEC": "80"}}}))
+            profile = subprocess.run([sys.executable, str(BIN / "droiddeck-game-env"), str(probe), "waitforexitandrun"],
+                                     env=dict(base, WINE_AUDIO_DRIVER="pulse"),
+                                     text=True, capture_output=True, check=True)
+            self.assertEqual(profile.stdout.strip(), "PULSE_LATENCY_MSEC=80")
+            config.unlink()
+
+            # Non-launch verbs (getcompatpath) do not apply audio timing.
+            compat = subprocess.run([sys.executable, str(BIN / "droiddeck-game-env"), str(probe), "getcompatpath"],
+                                    env=dict(base, WINE_AUDIO_DRIVER="pulse"),
+                                    text=True, capture_output=True, check=True)
+            self.assertEqual(compat.stdout.strip(), "")
+
+            # Returning to low-latency speakers clears the timing overrides on the next launch.
+            timing.write_text(json.dumps({"version": 1, "lowLatency": True, "env": {}}))
+            speakers = subprocess.run([sys.executable, str(BIN / "droiddeck-game-env"), str(probe), "waitforexitandrun"],
+                                      env=dict(base, WINE_AUDIO_DRIVER="directaudio,pulse"),
+                                      text=True, capture_output=True, check=True)
+            self.assertEqual(speakers.stdout.strip(), "")
+
     def test_desktop_games_restart_on_the_gpu_with_steams_preloads_handed_back(self):
         with tempfile.TemporaryDirectory() as tmp:
             home = Path(tmp)

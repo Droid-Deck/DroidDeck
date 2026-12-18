@@ -1437,6 +1437,36 @@ def record_install_scripts(digest, env):
         print("droiddeck-game-env: install scripts not recorded (%s)" % error, file=sys.stderr)
 
 
+AUDIO_TIMING_FILE = "audio-timing.json"
+AUDIO_TIMING_KEYS = ("AUDIO_DIRECT_PERIOD_MS", "AUDIO_DIRECT_MS", "PULSE_LATENCY_MSEC")
+
+
+def apply_audio_timing(env, path=None):
+    if path is None:
+        launch_dir = env.get("DD_LAUNCH_DIR", "")
+        if not launch_dir:
+            return env
+        path = os.path.join(launch_dir, AUDIO_TIMING_FILE)
+    try:
+        with open(path, encoding="utf-8") as source:
+            data = json.load(source)
+    except (OSError, ValueError):
+        return env
+    values = data.get("env") if isinstance(data, dict) else None
+    if not isinstance(values, dict) or not values:
+        return env
+    result = env.copy()
+    applied = []
+    for name in AUDIO_TIMING_KEYS:
+        value = values.get(name)
+        if isinstance(value, str) and re.fullmatch(r"[1-9][0-9]{0,3}", value) and name not in result:
+            result[name] = value
+            applied.append("%s=%s" % (name, value))
+    if applied:
+        print("droiddeck-game-env: audio timing (%s)" % " ".join(applied), file=sys.stderr)
+    return result
+
+
 def directaudio_settings(env):
     if "directaudio" not in env.get("WINE_AUDIO_DRIVER", "").split(","):
         return env
@@ -2543,6 +2573,8 @@ def main():
     if not command:
         return 2
     env = game_gpu(os.environ.copy())
+    if len(command) > 1 and command[1] in ("waitforexitandrun", "run", "runinprefix"):
+        env = apply_audio_timing(env)
     mic_enabled = env.get("DD_MIC_ENABLED")
     debug_dir = session_debug_dir(env)
     prefix_path = env.get("STEAM_COMPAT_DATA_PATH", "").rstrip("/")

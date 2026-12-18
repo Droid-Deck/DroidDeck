@@ -1478,13 +1478,19 @@ class SessionService : Service() {
         val micFifo = if (wantsMic) File(audioDir, "mic.fifo") else null
 
         val audioLog = File(sessionDir, "audio.log")
+        val timing = com.droiddeck.launcher.audio.AudioTimingComponent(LinuxRuntime.sessionRoot(this), wantsDirectAudio)
+        timing.attach(this)
+        timing.publishInitial()
+        components.add(timing)
         val pulse = PulseAudioComponent(this, micFifo?.absolutePath)
+        pulse.onOutputLine = java.util.function.Consumer { timing.onLogLine(it) }
         pulse.setLogFile(audioLog)
         pulse.attach(this)
         guest.add("PULSE_SERVER=unix:" + pulse.socket().absolutePath)
         components.add(pulse)
         if (wantsDirectAudio || wantsMic) {
             val relay = DirectAudioRelayComponent(relaySocket, micFifo)
+            relay.onOutputLine = java.util.function.Consumer { timing.onLogLine(it) }
             val gen = sessionGen
             relay.onMicEnabled = java.util.function.Consumer { enabled ->
                 mainHandler.post {
@@ -1501,10 +1507,6 @@ class SessionService : Service() {
         if (wantsDirectAudio) {
             guest.add("DD_DIRECTAUDIO=/" + SessionFiles.DIRECTAUDIO_DIR)
             guest.add("AUDIO_DIRECT_RELAY=" + relaySocket.absolutePath)
-            val lowLatency = com.droiddeck.launcher.audio.DirectAudioTiming.lowLatencyOutput()
-            val timing = com.droiddeck.launcher.audio.DirectAudioTiming.environment(lowLatency)
-            guest.addAll(timing)
-            Log.i(TAG, "audio: Android output " + (if (lowLatency) "is low-latency; DirectAudio keeps its defaults" else "is not low-latency; DirectAudio uses " + timing.joinToString(" ")))
         }
         Log.i(TAG, "audio: client DirectAudio (in-process sink)" + (if (wantsDirectAudio) " + DirectAudio for games" else "")
             + (if (wantsMic) " + microphone" else "") +
