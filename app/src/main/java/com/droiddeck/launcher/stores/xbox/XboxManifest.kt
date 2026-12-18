@@ -6,13 +6,14 @@ import org.xmlpull.v1.XmlPullParser
 internal object XboxManifest {
     data class Info(val storeId: String, val name: String, val publisher: String, val version: String,
         val dependency: String, val related: List<String>, val executables: List<String>, val entryPoint: String,
-        val runtimeBehavior: String = "")
+        val runtimeBehavior: String = "", val titleId: String = "")
 
     /** A GameCore title describes itself with the config; a legacy package does not. */
     private const val GAME_CONFIG = "MicrosoftGame.config"
     private const val APPX_MANIFEST = "AppxManifest.xml"
     private const val FULL_TRUST = "Windows.FullTrustApplication"
     private const val APP_MODEL = "windowsApp"
+    private const val MAX_TITLE_ID_TEXT_LENGTH = 64
     private val directBehaviors = setOf("packagedClassicApp", "win32App")
 
     fun read(folder: File): Info {
@@ -29,6 +30,7 @@ internal object XboxManifest {
         val parser = android.util.Xml.newPullParser().apply { setFeature(XmlPullParser.FEATURE_PROCESS_DOCDECL, false) }
         val identities = ArrayList<List<String>>()
         val storeIds = ArrayList<String>()
+        val titleIds = ArrayList<String>()
         val dependencies = ArrayList<String>()
         val related = ArrayList<String>()
         val entries = ArrayList<String>()
@@ -39,6 +41,19 @@ internal object XboxManifest {
             .firstOrNull { parser.getAttributeName(it).substringAfterLast(':') == name }?.let(parser::getAttributeValue).orEmpty()
         var root = false
         var elements = 0
+        var inTitleId = false
+        var titleIdNested = false
+        var titleIdInvalid = false
+        val titleIdText = StringBuilder()
+        fun appendTitleId(chunk: String) {
+            if (titleIdInvalid || titleIdNested) return
+            if (titleIdText.length + chunk.length > MAX_TITLE_ID_TEXT_LENGTH) {
+                titleIdInvalid = true
+                titleIdText.setLength(0)
+            } else {
+                titleIdText.append(chunk)
+            }
+        }
         manifest.inputStream().use { input ->
             parser.setInput(input, null)
             while (true) {
@@ -48,9 +63,16 @@ internal object XboxManifest {
                     XmlPullParser.START_TAG -> {
                         require(++elements <= 10_000 && parser.depth <= 64) { "Xbox game manifest is too complex." }
                         if (parser.depth == 1) { require(!root && parser.name == rootTag); root = true }
+                        if (inTitleId) titleIdNested = true
                         when (parser.name) {
                             "Identity" -> identities.add(listOf(attribute("Name"), attribute("Publisher"), attribute("Version")))
                             "StoreId" -> storeIds.add(parser.nextText().trim())
+                            "TitleId" -> if (rootTag == "Game" && parser.depth == 2) {
+                                inTitleId = true
+                                titleIdNested = false
+                                titleIdInvalid = false
+                                titleIdText.setLength(0)
+                            }
                             "MainPackageDependency" -> dependencies.add(attribute("Name"))
                             "RelatedProduct" -> related.add(parser.nextText().trim())
                             // Both carry the launch path: an attribute on the config's
@@ -66,6 +88,22 @@ internal object XboxManifest {
                             }
                         }
                     }
+                    XmlPullParser.TEXT, XmlPullParser.CDSECT, XmlPullParser.IGNORABLE_WHITESPACE -> {
+                        if (inTitleId && parser.depth == 2) appendTitleId(parser.text.orEmpty())
+                    }
+                    XmlPullParser.ENTITY_REF -> {
+                        if (inTitleId && parser.depth == 2) {
+                            val resolved = parser.text
+                            if (resolved == null) titleIdInvalid = true else appendTitleId(resolved)
+                        }
+                    }
+                    XmlPullParser.END_TAG -> {
+                        if (inTitleId && parser.depth == 2) {
+                            titleIds.add(if (titleIdNested || titleIdInvalid) "" else titleIdText.toString())
+                            inTitleId = false
+                            titleIdText.setLength(0)
+                        }
+                    }
                 }
             }
         }
@@ -76,8 +114,15 @@ internal object XboxManifest {
         val behavior = behaviors.distinct()
         require(entry.size <= 1 && behavior.size <= 1) { "Invalid Xbox game manifest." }
         val identity = identities.singleOrNull()
+        val titleId = titleIds.singleOrNull()?.let(::parseTitleId).orEmpty()
         return Info(storeIds.singleOrNull().orEmpty(), identity?.get(0).orEmpty(), identity?.get(1).orEmpty(), identity?.get(2).orEmpty(),
-            dependencies.singleOrNull().orEmpty(), ids, entries, entry.singleOrNull().orEmpty(), behavior.singleOrNull().orEmpty())
+            dependencies.singleOrNull().orEmpty(), ids, entries, entry.singleOrNull().orEmpty(), behavior.singleOrNull().orEmpty(), titleId)
+    }
+
+    private fun parseTitleId(raw: String): String {
+        val hex = raw.trim().let { if (it.startsWith("0x", ignoreCase = true)) it.substring(2) else it }
+        if (hex.isEmpty() || hex.length > 8 || hex.any { it !in '0'..'9' && it !in 'a'..'f' && it !in 'A'..'F' }) return ""
+        return hex.toLongOrNull(16)?.takeIf { it in 1L..0xFFFF_FFFFL }?.toString().orEmpty()
     }
 
     /** Microsoft's original Xbox releases for PC, which run its emulator. */

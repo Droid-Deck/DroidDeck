@@ -60,10 +60,57 @@ internal object XboxRuntime {
             Thread(result, "xbox-launch-view").start()
             val view = result.get(90, java.util.concurrent.TimeUnit.SECONDS)
             check(renew(app, id, token) && synchronized(state) { generation == current }) { "Xbox launch was cancelled" }
+            val titleId = runCatching { XboxManifest.read(game.first).titleId }.getOrDefault("")
+            val presenceBridge = if (titleId.isNotEmpty()) {
+                val lifecycle = {
+                    val live = synchronized(state) { generation == current } &&
+                        launches.valid(token, id, account, session, SessionState.suspended) &&
+                        SessionState.running &&
+                        SessionState.sessionId == session
+                    if (!live) {
+                        XboxTitlePresence.Lifecycle.REVOKED
+                    } else {
+                        presenceLifecycle(true, account, StoreAccounts.accountState(app, Store.XBOX))
+                    }
+                }
+                val report: (String) -> Unit = { line -> StoresState.logLine("Xbox: $line") }
+                runCatching {
+                    val presence = XboxTitlePresence(lifecycle = lifecycle, suspended = { SessionState.suspended }, report = report)
+                    XboxPresenceBridge(titleId, { lifecycle() != XboxTitlePresence.Lifecycle.REVOKED }, presence)
+                }.onFailure { error ->
+                    runCatching {
+                        StoresState.logLine("Xbox: title presence unavailable (${error.javaClass.simpleName})")
+                    }
+                }.getOrNull()
+            } else null
+            if (presenceBridge != null && !launches.attach(token, presenceBridge)) {
+                presenceBridge.close()
+                error("Xbox launch was cancelled")
+            }
             return JSONObject().put("ok", true).put("socket", socket.path).put("lease", token)
                 .put("exe", view.getString("exe")).put("playfab", view.opt("playfab")).put("mountRoot", view.opt("mountRoot"))
+                .apply {
+                    if (presenceBridge != null) {
+                        put("presencePort", presenceBridge.port)
+                        put("presenceKey", presenceBridge.key)
+                    }
+                }
         } catch (e: Exception) { released(token); throw e }
     }
+
+    internal fun presenceLifecycle(
+        live: Boolean,
+        account: String,
+        signedIn: StoreAccounts.AccountState,
+    ): XboxTitlePresence.Lifecycle =
+        if (!live) XboxTitlePresence.Lifecycle.REVOKED
+        else when (signedIn) {
+            is StoreAccounts.AccountState.SignedIn ->
+                if (signedIn.name == account) XboxTitlePresence.Lifecycle.ACTIVE
+                else XboxTitlePresence.Lifecycle.REVOKED
+            StoreAccounts.AccountState.Unavailable -> XboxTitlePresence.Lifecycle.UNAVAILABLE
+            StoreAccounts.AccountState.SignedOut -> XboxTitlePresence.Lifecycle.REVOKED
+        }
 
     internal fun newServiceSocket(files: File): File =
         File(files, "xbox-runtime/s-${java.util.UUID.randomUUID().toString().replace("-", "")}/xodus.sock")
