@@ -54,7 +54,7 @@ object SettingsReset {
         context.getSharedPreferences("steam_touch", Context.MODE_PRIVATE).edit()
             .apply { STEAM_TOUCH_KEYS.forEach { remove(it) } }.commit()
         DownloadSource.reset(context)
-        
+
         if (gameProfiles) {
             val scopes = (gameScopes + runCatching { GameEnvironmentStore.read(context).games.keys }.getOrDefault(emptySet()) +
                 SessionPrefs.gameTextureFiltering(context).keys)
