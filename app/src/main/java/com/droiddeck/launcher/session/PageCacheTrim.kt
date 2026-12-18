@@ -26,7 +26,11 @@ internal object PageCacheTrim {
 
     data class Mem(val freeKb: Long, val fileKb: Long)
     internal enum class Coverage { COMPLETE, PARTIAL }
-    internal class Scan(val root: File, val at: Long, val files: List<ByteArray>, val coverage: Coverage = Coverage.COMPLETE)
+    internal class Scan(val root: File, val at: Long, val files: List<ByteArray>, val coverage: Coverage = Coverage.COMPLETE) {
+        // A write through a hard link created outside the watched directories can be invisible.
+        fun canTrustWatch(dir: File, now: Long) =
+            coverage == Coverage.COMPLETE && dir == root && now - at in 0L until 2 * RESCAN_MS
+    }
 
     internal class RecentScan {
       private var last: Scan? = null
@@ -129,12 +133,12 @@ internal object PageCacheTrim {
                             val began = SystemClock.elapsedRealtime()
                             if (!lists.needsScan(root, began)) continue
                             val card = root != localRoot
-                            if (card && watch.unchanged(root)) continue
+                            if (card && watch.unchanged(root, began)) continue
                             val collecting = untilCancelled { active.asBoolean }
                             val found = scan(root, collecting, if (card) watch.reset() else null)
                             if (!lists.publish(found, collecting)) return@Thread
                             if (card && found.coverage == Coverage.COMPLETE) {
-                                watch.root = root
+                                watch.scan = found
                                 Handler(Looper.getMainLooper()).postDelayed({
                                     library.expire(SystemClock.elapsedRealtime())
                                 }, RESCAN_MS)
@@ -225,9 +229,9 @@ internal object PageCacheTrim {
     // Owned by one list worker. A list reused across sessions has no active watch.
     private class CardWatch : AutoCloseable {
         private val state = intArrayOf(-1, 0, 0)
-        var root: File? = null
+        var scan: Scan? = null
 
-        fun unchanged(dir: File) = root == dir && state[0] >= 0 &&
+        fun unchanged(dir: File, now: Long) = scan?.canTrustWatch(dir, now) == true && state[0] >= 0 &&
             PageCacheNative.unchanged(state, dir.absolutePath.toByteArray(), MIN_FILE_BYTES)
 
         fun reset(): IntArray {
@@ -236,7 +240,7 @@ internal object PageCacheTrim {
         }
 
         override fun close() {
-            root = null
+            scan = null
             if (state[0] >= 0) PageCacheNative.closeWatch(state[0])
             state[0] = -1
         }

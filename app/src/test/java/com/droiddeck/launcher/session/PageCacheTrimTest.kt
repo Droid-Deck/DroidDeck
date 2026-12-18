@@ -45,6 +45,19 @@ class PageCacheTrimTest {
     private val recent = PageCacheTrim.RecentScan()
     private fun session() = PageCacheTrim.Lists(local, recent)
 
+    @Test fun cleanEventsCannotExtendAWatchIndefinitely() {
+        val at = 37L
+        val first = at + PageCacheTrim.RESCAN_MS
+        val next = first + PageCacheTrim.RESCAN_MS
+        val scan = Scan(card, at, emptyList())
+        assertTrue(scan.canTrustWatch(card, first))
+        assertTrue(scan.canTrustWatch(card, next - 1))
+        assertFalse(scan.canTrustWatch(card, next))
+        assertFalse(scan.canTrustWatch(card, next + 1))
+        assertFalse(scan.canTrustWatch(local, first))
+        assertFalse(Scan(card, at, emptyList(), PageCacheTrim.Coverage.PARTIAL).canTrustWatch(card, first))
+    }
+
     @Test fun aRestartCanTrimTheCardBeforeTheGuestWalkFinishes() {
       val files = listOf(byteArrayOf(0xff.toByte()))
       val previous = session()
