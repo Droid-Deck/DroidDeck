@@ -12,7 +12,7 @@ import androidx.compose.ui.unit.dp
 import com.droiddeck.launcher.R
 import com.droiddeck.launcher.input.*
 
-/** The action being edited, with what each kind of action was set to so switching kinds and back loses nothing. */
+//  The action being edited, with what each kind of action was set to so switching kinds and back loses nothing.
 internal class InputActionDraft(initial: InputAction) {
     var action by mutableStateOf(initial)
     private val drafts = mutableMapOf<String, InputAction>()
@@ -57,7 +57,7 @@ internal fun InputActionEditor(
     }
 }
 
-/** Where an action goes (the controller, DroidDeck's own input, or nowhere) and its settings. Edits [draft] in place. */
+//  Where an action goes (the controller, DroidDeck's own input, or nowhere) and its settings. Edits [draft] in place.
 @Composable
 internal fun InputActionFields(
     host: MenuHost, control: InputControl, draft: InputActionDraft,
