@@ -21,10 +21,8 @@ object GlobalSettings {
 
     fun wirelessDebuggingOn(context: Context): Boolean = isOn(context, "adb_wifi_enabled")
 
-    /**
-     * True when it was off and is now on. Quest only, where Settings has no switch for it; it needs
-     * WRITE_SECURE_SETTINGS granted over adb.
-     */
+    // True when it was off and is now on. Quest only, where Settings has no switch for it; it needs
+    // WRITE_SECURE_SETTINGS granted over adb.
     fun turnOnWirelessDebugging(context: Context): Boolean {
         if (!com.droiddeck.launcher.session.QuestExperimental.isSupported() || wirelessDebuggingOn(context)) return false
         if (context.checkSelfPermission(android.Manifest.permission.WRITE_SECURE_SETTINGS) != PackageManager.PERMISSION_GRANTED) return false
