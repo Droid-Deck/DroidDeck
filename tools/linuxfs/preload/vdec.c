@@ -673,7 +673,7 @@ static int vd_skip_scaling_list(struct vd_bits *b, unsigned size) {
     return 0;
 }
 
-/* The coded size an H.264 SPS announces, rounded up to whole macroblocks, as a V4L2 decoder reports it. */
+// The coded size an H.264 SPS announces, rounded up to whole macroblocks, as a V4L2 decoder reports it.
 static int vd_parse_sps_h264(const uint8_t *rbsp, size_t size, uint32_t *width, uint32_t *height) {
     uint8_t buf[512];
     size_t n = 0;
@@ -720,7 +720,7 @@ static int vd_parse_sps_h264(const uint8_t *rbsp, size_t size, uint32_t *width, 
     return 0;
 }
 
-/* Finds the first SPS in an Annex B access unit; returns its size in the stream through the out parameters. */
+// Finds the first SPS in an Annex B access unit; returns its size in the stream through the out parameters.
 static int vd_stream_size_h264(const uint8_t *data, size_t size, uint32_t *width, uint32_t *height) {
     for (size_t i = 0; i + 4 < size; i++) {
         if (data[i] != 0 || data[i + 1] != 0 || data[i + 2] != 1 || (data[i + 3] & 0x1f) != 7) continue;
@@ -732,7 +732,7 @@ static int vd_stream_size_h264(const uint8_t *data, size_t size, uint32_t *width
     return -1;
 }
 
-/* The same for an H.265 SPS: the luma size in samples, rounded up to 16 as the client asks for it. */
+// The same for an H.265 SPS: the luma size in samples, rounded up to 16 as the client asks for it.
 static int vd_parse_sps_h265(const uint8_t *rbsp, size_t size, uint32_t *width, uint32_t *height) {
     uint8_t buf[512];
     size_t n = 0;
@@ -776,11 +776,9 @@ static int vd_stream_size_h265(const uint8_t *data, size_t size, uint32_t *width
     return -1;
 }
 
-/*
- * A stream can change its picture size without telling the client: the host switches games or the window
- * becomes fullscreen. A V4L2 decoder reports the new size through the format of its bitstream queue, which
- * the client polls; the capture buffers it already allocated stay at the old size until it reconfigures.
- */
+// A stream can change its picture size without telling the client: the host switches games or the window
+// becomes fullscreen. A V4L2 decoder reports the new size through the format of its bitstream queue, which
+// the client polls; the capture buffers it already allocated stay at the old size until it reconfigures.
 static int vd_follow_stream_size(struct vdec *v, const uint8_t *data, size_t size) {
     uint32_t width, height;
     int found = v->fourcc == V4L2_PIX_FMT_HEVC ? vd_stream_size_h265(data, size, &width, &height)
@@ -790,7 +788,7 @@ static int vd_follow_stream_size(struct vdec *v, const uint8_t *data, size_t siz
     if (width == known_w && height == known_h) return 0;
     vd_log("the stream is now %ux%u, was %ux%u", width, height, known_w, known_h);
     if (width <= v->cap_width && height <= v->cap_height) {
-        /* The client's capture buffers already hold the new size, so only the app decoder is reopened for it. */
+// The client's capture buffers already hold the new size, so only the app decoder is reopened for it.
         v->stream_w = width;
         v->stream_h = height;
         if (v->hw) vd_close_decoder(v);
