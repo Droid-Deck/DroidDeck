@@ -2814,6 +2814,8 @@
     <string name="stores_resume">Sürdür</string>
     <string name="stores_refresh">Yenile</string>
     <string name="stores_sort">Sırala</string>
+    <string name="setup_floating_tabs">Yüzen sekmeler</string>
+    <string name="setup_floating_tabs_hint">Sekme çubuğu sayfanın üzerinde buzlu bir kapsül olarak yüzer ve sayfalar arkasında kayar.</string>
     <string name="setup_rail_labels">Kenar çubuğu etiketleri</string>
     <string name="setup_rail_labels_hint">Kenar çubuğu simgelerinin altında adları gösterir. Daha ince bir kenar çubuğu için kapatın.</string>
     <string name="setup_agent_pet">Ajan evcil hayvanı</string>
@@ -2827,6 +2829,8 @@
     <string name="library_display_smaller">Daha küçük kartlar</string>
     <string name="library_display_title">Başlığı göster</string>
     <string name="library_display_size">Boyutu göster</string>
+    <string name="library_display_row_picture">Küçük resim</string>
+    <string name="library_display_row_banner">Tam afiş</string>
     <string name="library_display_ratings">Puanları göster</string>
     <string name="stores_sort_last_played">Son oynanan</string>
     <string name="stores_sort_recently_installed">Son yüklenen</string>

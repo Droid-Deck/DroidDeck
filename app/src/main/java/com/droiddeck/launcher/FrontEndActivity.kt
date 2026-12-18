@@ -1458,7 +1458,10 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
             val appsTabShown = "android-apps" !in com.droiddeck.launcher.ui.NavTabs.hidden
             androidx.compose.runtime.LaunchedEffect(appsTabShown) { if (appsTabShown && androidApps.isEmpty()) refreshAndroidApps() }
             val frostShown = frostShown()
-            androidx.compose.runtime.LaunchedEffect(frostShown) { frost.show(frostShown) }
+            androidx.compose.runtime.LaunchedEffect(frostShown) {
+                frost.show(frostShown)
+                applyLauncherFullscreen()
+            }
             val frostChoice = if (frostShown) com.droiddeck.launcher.ui.FrostChoice(frostTransparency, frostCards, frostCardTransparency) else null
             DroidDeckTheme(theme, appScale = appScale, frost = frostChoice) {
             val palette = com.droiddeck.launcher.ui.LocalPalette.current
@@ -2264,9 +2267,10 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
         } else {
             View.SYSTEM_UI_FLAG_LAYOUT_STABLE
         }
+        frost.coverCutout(!launcherFullscreen && frostShown())
         if (Build.VERSION.SDK_INT >= 28) {
             window.attributes = window.attributes.apply {
-                layoutInDisplayCutoutMode = if (launcherFullscreen) {
+                layoutInDisplayCutoutMode = if (launcherFullscreen || frostShown()) {
                     WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
                 } else {
                     WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_DEFAULT
@@ -4003,6 +4007,7 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
                 com.droiddeck.launcher.ui.Motion.refresh(this)
                 com.droiddeck.launcher.ui.DeveloperTools.load(this)
                 com.droiddeck.launcher.ui.NavTabs.load(this)
+                com.droiddeck.launcher.ui.FloatingTabs.load(this)
                 if (!switchLauncherIcon(LauncherIcon.DARK)) restartLauncher()
             }
         }, "reset-settings").start()

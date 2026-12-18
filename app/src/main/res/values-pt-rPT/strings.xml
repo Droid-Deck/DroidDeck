@@ -2854,6 +2854,8 @@
     <string name="stores_resume">Retomar</string>
     <string name="stores_refresh">Atualizar</string>
     <string name="stores_sort">Ordenar</string>
+    <string name="setup_floating_tabs">Separadores flutuantes</string>
+    <string name="setup_floating_tabs_hint">A barra de separadores flutua sobre a página como uma cápsula fosca e as páginas deslizam por trás.</string>
     <string name="setup_rail_labels">Etiquetas da barra lateral</string>
     <string name="setup_rail_labels_hint">Mostra os nomes por baixo dos ícones da barra lateral. Desative para uma barra lateral mais estreita.</string>
     <string name="setup_agent_pet">Mascote do agente</string>
@@ -2867,6 +2869,8 @@
     <string name="library_display_smaller">Cartões mais pequenos</string>
     <string name="library_display_title">Mostrar título</string>
     <string name="library_display_size">Mostrar tamanho</string>
+    <string name="library_display_row_picture">Miniatura</string>
+    <string name="library_display_row_banner">Faixa completa</string>
     <string name="library_display_ratings">Mostrar classificações</string>
     <string name="stores_sort_last_played">Jogados recentemente</string>
     <string name="stores_sort_recently_installed">Instalados recentemente</string>

@@ -365,7 +365,7 @@ private fun NexusTile(mod: NexusMods.Mod, installed: Boolean, first: Boolean, on
             .controllerConfirm(onClick = onOpen),
     ) {
         ArtCard(
-            mod.name, wide = mod.thumbnail, tall = null, download = null, hot = hot, capsule = false, chip = null, showDetail = true,
+            "nexus:${mod.modId}", mod.name, wide = mod.thumbnail, tall = null, download = null, hot = hot, capsule = false, chip = null, showDetail = true,
             badge = if (!installed) null else ({
                 Box(Modifier.align(Alignment.TopStart).padding(6.dp).clip(RoundedCornerShape(6.dp)).background(Color.Black.copy(alpha = 0.7f))) {
                     StateChip(headingUppercase(stringResource(R.string.nexus_section_installed)), ChipTone.OK, small = true)

@@ -710,7 +710,7 @@ fun ComponentsPage(
         else Column(Modifier.fillMaxSize()) {
             AnimatedContent(l, transitionSpec = { fadeIn(Motion.tw(240)) togetherWith fadeOut(Motion.tw(160)) }, label = "inUse") { k -> bar(k) }
             val detailScroll = androidx.compose.runtime.key(l) { rememberScrollState() }
-            Column(Modifier.weight(1f).fillMaxWidth().verticalScroll(detailScroll).padding(top = 12.dp, bottom = 16.dp)) {
+            Column(Modifier.weight(1f).fillMaxWidth().verticalScroll(detailScroll).focusRoom().padding(top = 12.dp, bottom = 16.dp + railBottomRoom())) {
                 val autoNames = if (automatic(l)) compAuto[l].orEmpty().flatMap { it.protons }.distinct() else emptyList()
                 if (autoNames.isNotEmpty() && view?.proton?.name !in autoNames) Text(
                     stringResource(R.string.comp_auto_other_protons, autoNames.joinToString(", ")),
@@ -885,14 +885,14 @@ fun ComponentsPage(
             }
             if (wide) Row(
                 horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.Top,
-                modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(bottom = 16.dp),
+                modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()).focusRoom().padding(bottom = 16.dp + railBottomRoom()),
             ) {
                 Column(Modifier.weight(1f)) { driversCard(Modifier) }
                 Column(Modifier.weight(1f)) { protonCard(Modifier) }
                 Column(Modifier.weight(1f)) { gamesCard(Modifier) }
             } else Column(
                 verticalArrangement = Arrangement.spacedBy(12.dp),
-                modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(bottom = 16.dp),
+                modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()).focusRoom().padding(bottom = 16.dp + railBottomRoom()),
             ) {
                 Text(checkedLine, fontSize = 12.5.sp, color = colors.onSurfaceVariant, modifier = Modifier.align(Alignment.End))
                 driversCard(Modifier)
@@ -979,20 +979,20 @@ fun ComponentsPage(
         val open = openComp
         if (stacked) {
             if (open != null) componentPage(open, true)
-            else Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(bottom = 16.dp)) {
+            else Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).focusRoom().padding(bottom = 16.dp + railBottomRoom())) {
                 protonCards(true)
                 removeViewed(false)
                 Spacer(Modifier.height(12.dp))
                 protonExtras()
             }
         } else Row(Modifier.fillMaxSize()) {
-            Column(Modifier.width(300.dp).fillMaxHeight().verticalScroll(rememberScrollState()).padding(bottom = 16.dp)) {
+            Column(Modifier.width(300.dp).fillMaxHeight().verticalScroll(rememberScrollState()).focusRoom().padding(bottom = 16.dp + railBottomRoom())) {
                 protonCards(false)
             }
             Spacer(Modifier.width(18.dp))
             Box(Modifier.weight(1f).fillMaxHeight()) {
                 if (open != null) componentPage(open, false)
-                else Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(bottom = 16.dp)) {
+                else Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).focusRoom().padding(bottom = 16.dp + railBottomRoom())) {
                     view?.let { v ->
                         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                             Text(v.proton.name, fontSize = 19.sp, fontWeight = FontWeight.Bold, color = colors.onBackground, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
@@ -1057,7 +1057,7 @@ fun ComponentsPage(
                 },
                 modifier = Modifier.weight(1f).fillMaxWidth(),
             )
-        } else Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(bottom = 16.dp)) {
+        } else Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).focusRoom().padding(bottom = 16.dp + railBottomRoom())) {
             Text(stringResource(R.string.comp_games_hint), fontSize = 13.sp, color = colors.onSurfaceVariant, modifier = Modifier.padding(start = 4.dp, bottom = 12.dp))
             SectionLabel(stringResource(R.string.comp_games_heading), trailing = gameSummaries.size.toString())
             if (gameSummaries.isEmpty()) EmptyLine(stringResource(R.string.comp_games_none))
@@ -1337,7 +1337,7 @@ private fun GameComponentOverrides(
     val picks = remember(game.profileKey, winComponentsRevision) { WinComponents.picks(context, game.profileKey) }
     Column(
         verticalArrangement = Arrangement.spacedBy(14.dp),
-        modifier = modifier.verticalScroll(rememberScrollState()).padding(top = 14.dp, bottom = 16.dp),
+        modifier = modifier.verticalScroll(rememberScrollState()).focusRoom().padding(top = 14.dp, bottom = 16.dp + railBottomRoom()),
     ) {
         Text(
             stringResource(R.string.comp_game_hint),

@@ -389,6 +389,12 @@ object SessionPrefs {
         prefs(context).edit().putInt("libraryCardLevel", level).apply()
     }
 
+    fun libraryListBanner(context: Context): Boolean = prefs(context).getBoolean("libraryListBanner", false)
+
+    fun setLibraryListBanner(context: Context, on: Boolean) {
+        prefs(context).edit().putBoolean("libraryListBanner", on).apply()
+    }
+
     fun libraryShowTitle(context: Context): Boolean = prefs(context).getBoolean("libraryShowTitle", false)
 
     fun setLibraryShowTitle(context: Context, show: Boolean) {
@@ -423,6 +429,12 @@ object SessionPrefs {
 
     fun setRailLabels(context: Context, show: Boolean) {
         prefs(context).edit().putBoolean("railLabels", show).apply()
+    }
+
+    fun floatingTabs(context: Context): Boolean = prefs(context).getBoolean("floatingTabs", false)
+
+    fun setFloatingTabs(context: Context, on: Boolean) {
+        prefs(context).edit().putBoolean("floatingTabs", on).apply()
     }
 
     fun discordPresence(context: Context): Boolean = prefs(context).getBoolean("discordPresence", false)

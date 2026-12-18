@@ -78,6 +78,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.geometry.Offset
@@ -110,7 +111,22 @@ internal fun Pane(
     onOpenDeveloperOptions: () -> Unit, onRequestWirelessAdb: (Boolean) -> Unit, onPairWirelessDebugging: () -> Unit,
 ) {
     BoxWithConstraints(modifier = modifier) {
-      CompositionLocalProvider(LocalNarrowPane provides (maxWidth < NarrowPaneWidth)) {
+      val fullscreen = s.launcherFullscreenMode.hidesSystemBars(androidx.compose.ui.platform.LocalConfiguration.current.orientation)
+      val cutout = if (fullscreen) paneCutout(besideRail = !s.dualScreen) else PaneCutout()
+      val direction = androidx.compose.ui.platform.LocalLayoutDirection.current
+      val ltr = direction == androidx.compose.ui.unit.LayoutDirection.Ltr
+      // The window's own cutout: the rail's layout has already consumed Compose's cutout insets in fullscreen.
+      val camera = androidx.compose.ui.platform.LocalView.current.rootWindowInsets?.displayCutout
+      val cameraStartPx = camera?.let { if (ltr) it.safeInsetLeft else it.safeInsetRight } ?: 0
+      val cameraAtStart = cameraStartPx > 0
+      // In fullscreen the window pads the camera strip away from the page; a see-through rail leaves it bare.
+      val cameraStrip = if (fullscreen && !s.dualScreen) with(androidx.compose.ui.platform.LocalDensity.current) { cameraStartPx.toDp() } * RailFrost.morph else 0.dp
+      val backdropCutout = if (ltr) PaneCutout(cutout.left + cameraStrip, cutout.top, cutout.right) else PaneCutout(cutout.left, cutout.top, cutout.right + cameraStrip)
+      val edgeShade = edgeShade(
+          tall = maxHeight > maxWidth, fullscreen = fullscreen, ltr = ltr,
+          cameraAtStart = if (cameraAtStart) RailFrost.morph else 0f,
+      )
+      CompositionLocalProvider(LocalNarrowPane provides (maxWidth < NarrowPaneWidth), LocalPaneCutout provides cutout, LocalEdgeShade provides edgeShade) {
         val backdropArt: File? = when {
             s.pageKey != null && page != null -> null
             selected.startsWith("app:") -> s.steamGames.firstOrNull { "app:${it.appId}" == selected }?.art
@@ -119,7 +135,11 @@ internal fun Pane(
             selected.startsWith("rom:") -> romFor(s, selected)?.second?.art
             else -> null
         }
-        Backdrop(backdropArt)
+        val ground = MaterialTheme.colorScheme.background
+        Box(
+            Modifier.fillMaxSize().underCutout(backdropCutout)
+                .drawWithContent { drawContent(); drawEdgeShade(edgeShade, ground) },
+        ) { Backdrop(backdropArt) }
         val pal = LocalPalette.current
         val pages = remember { HashMap<String, @Composable () -> Unit>() }
         val origins = remember { HashMap<String, Origin>() }
@@ -149,7 +169,7 @@ internal fun Pane(
         }
         AnimatedContent(
             targetState = target,
-            modifier = Modifier.onGloballyPositioned { paneAt[0] = it.positionInRoot() },
+            modifier = Modifier.underCutout(cutout).onGloballyPositioned { paneAt[0] = it.positionInRoot() },
             transitionSpec = {
                 val swipe = PageSwipe.direction
                 when {
@@ -178,8 +198,11 @@ internal fun Pane(
             val hopSink by androidx.compose.animation.core.animateFloatAsState(
                 if (Hops.sinking == key) 1f else 0f, Motion.tw(260), label = "hopSink",
             )
+            val railRoom = remember { RailRoomUse() }
             val shown: @Composable () -> Unit = {
-                Box(Modifier.fillMaxSize().graphicsLayer { val k = 1f - 0.05f * hopSink; scaleX = k; scaleY = k; alpha = 1f - 0.35f * hopSink }) { drawn() }
+                Box(Modifier.fillMaxSize().graphicsLayer { val k = 1f - 0.05f * hopSink; scaleX = k; scaleY = k; alpha = 1f - 0.35f * hopSink }.clearOfCutout(cutout).clearOfRail(railRoom)) {
+                    CompositionLocalProvider(LocalRailRoom provides railRoom) { drawn() }
+                }
             }
             run {
                 DisposableEffect(key) { onDispose { if (key != livePage && key != targetNow) { pages.remove(key); origins.remove(key) } } }
@@ -290,7 +313,7 @@ private fun Content(
     if (selected == "steam") {
         Box(modifier) {
             SteamHome(s, a, Modifier.fillMaxSize())
-            SteamHomePreviewPill(Modifier.align(androidx.compose.ui.Alignment.BottomCenter).padding(bottom = 20.dp))
+            SteamHomePreviewPill(Modifier.align(androidx.compose.ui.Alignment.BottomCenter).padding(bottom = 20.dp + railBottomRoom()))
         }
         return
     }
@@ -308,7 +331,7 @@ private fun Content(
     if (selected == "games" || selected.startsWith("app:") || selected == "soundtracks" || selected.startsWith("sound:")) {
         Box(modifier) {
             LibraryPage(s, a, selected, onSelect, Modifier.fillMaxSize())
-            if (selected == "games") LibraryPreviewPill(Modifier.align(androidx.compose.ui.Alignment.BottomCenter).padding(bottom = 20.dp))
+            if (selected == "games") LibraryPreviewPill(Modifier.align(androidx.compose.ui.Alignment.BottomCenter).padding(bottom = 20.dp + railBottomRoom()))
             ManageStoresSheet()
         }
         return
@@ -336,7 +359,7 @@ private fun Content(
         AndroidAppsPage(s, a, modifier, onAndroidAppClick)
         return
     }
-    Column(modifier = modifier.verticalScroll(rememberScrollState()).padding(horizontal = padH, vertical = padV)) {
+    Column(modifier = modifier.verticalScroll(rememberScrollState()).focusRoom().padding(horizontal = padH).padding(top = padV, bottom = padV + railBottomRoom())) {
         when {
             selected.startsWith("user:") -> {
                 val app = UserAppsState.items.firstOrNull { "user:${it.key}" == selected }

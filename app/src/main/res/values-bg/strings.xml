@@ -2822,6 +2822,8 @@
     <string name="stores_resume">Продължи</string>
     <string name="stores_refresh">Обнови</string>
     <string name="stores_sort">Сортиране</string>
+    <string name="setup_floating_tabs">Плаващи раздели</string>
+    <string name="setup_floating_tabs_hint">Лентата с раздели се носи над страницата като матирана капсула, а страниците се превъртат зад нея.</string>
     <string name="setup_rail_labels">Етикети в страничната лента</string>
     <string name="setup_rail_labels_hint">Показване на имена под иконите в страничната лента. Изключете за по-тясна странична лента.</string>
     <string name="setup_agent_pet">Любимец на агента</string>
@@ -2835,6 +2837,8 @@
     <string name="library_display_smaller">По-малки карти</string>
     <string name="library_display_title">Показване на заглавието</string>
     <string name="library_display_size">Показване на размера</string>
+    <string name="library_display_row_picture">Миниатюра</string>
+    <string name="library_display_row_banner">Цял банер</string>
     <string name="library_display_ratings">Показване на оценките</string>
     <string name="stores_sort_last_played">Играни наскоро</string>
     <string name="stores_sort_recently_installed">Инсталирани наскоро</string>

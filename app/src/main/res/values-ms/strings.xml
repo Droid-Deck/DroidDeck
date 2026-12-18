@@ -2796,6 +2796,8 @@
     <string name="stores_resume">Sambung</string>
     <string name="stores_refresh">Segar semula</string>
     <string name="stores_sort">Isih</string>
+    <string name="setup_floating_tabs">Tab terapung</string>
+    <string name="setup_floating_tabs_hint">Bar tab terapung di atas halaman sebagai kapsul kabur, dan halaman menatal di belakangnya.</string>
     <string name="setup_rail_labels">Label bar sisi</string>
     <string name="setup_rail_labels_hint">Paparkan nama di bawah ikon bar sisi. Matikan untuk bar sisi yang lebih ramping.</string>
     <string name="setup_agent_pet">Haiwan peliharaan ejen</string>
@@ -2809,6 +2811,8 @@
     <string name="library_display_smaller">Kad lebih kecil</string>
     <string name="library_display_title">Paparkan tajuk</string>
     <string name="library_display_size">Paparkan saiz</string>
+    <string name="library_display_row_picture">Imej kecil</string>
+    <string name="library_display_row_banner">Sepanduk penuh</string>
     <string name="library_display_ratings">Paparkan penilaian</string>
     <string name="stores_sort_last_played">Baru dimainkan</string>
     <string name="stores_sort_recently_installed">Baru dipasang</string>

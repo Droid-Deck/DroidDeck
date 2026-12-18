@@ -100,7 +100,7 @@ fun DriverPage(
     val refreshHot = refreshSrc.collectIsFocusedAsState().value || refreshSrc.collectIsHoveredAsState().value
     SettingsPage(
         host, title = title, onBack = onBack, lede = listOf(hint, status).filter { it.isNotEmpty() }.joinToString("\n"),
-        modifier = Modifier.onFocusChanged { pageFocused = it.hasFocus }.focusGroup(),
+        modifier = Modifier.padding(bottom = railBottomRoom()).onFocusChanged { pageFocused = it.hasFocus }.focusGroup(),
         action = {
             Box(
                 contentAlignment = Alignment.Center,

@@ -342,7 +342,7 @@ internal fun ModePanel(
     }
     Column(
         verticalArrangement = Arrangement.spacedBy(14.dp),
-        modifier = Modifier.fillMaxSize().onGloballyPositioned { placed[0] = it }.verticalScroll(scroll).padding(bottom = 16.dp)
+        modifier = Modifier.fillMaxSize().onGloballyPositioned { placed[0] = it }.verticalScroll(scroll).focusRoom().padding(bottom = 16.dp + railBottomRoom())
             .focusProperties { enter = { first } }.focusGroup(),
     ) {
         inUse()

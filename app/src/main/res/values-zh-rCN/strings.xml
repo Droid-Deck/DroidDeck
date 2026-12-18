@@ -2886,6 +2886,8 @@
     <string name="stores_resume">继续</string>
     <string name="stores_refresh">刷新</string>
     <string name="stores_sort">排序</string>
+    <string name="setup_floating_tabs">悬浮标签栏</string>
+    <string name="setup_floating_tabs_hint">标签栏以磨砂胶囊的形式悬浮在页面上方，页面在其后方滚动。</string>
     <string name="setup_rail_labels">侧边栏标签</string>
     <string name="setup_rail_labels_hint">在侧边栏图标下方显示名称。关闭后侧边栏更窄。</string>
     <string name="setup_agent_pet">智能体宠物</string>
@@ -2899,6 +2901,8 @@
     <string name="library_display_smaller">较小卡片</string>
     <string name="library_display_title">显示标题</string>
     <string name="library_display_size">显示大小</string>
+    <string name="library_display_row_picture">缩略图</string>
+    <string name="library_display_row_banner">完整横幅</string>
     <string name="library_display_ratings">显示评分</string>
     <string name="stores_sort_last_played">最近游玩</string>
     <string name="stores_sort_recently_installed">最近安装</string>

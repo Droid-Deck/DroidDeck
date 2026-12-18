@@ -2822,6 +2822,8 @@
     <string name="stores_resume">Jatka</string>
     <string name="stores_refresh">Päivitä</string>
     <string name="stores_sort">Järjestä</string>
+    <string name="setup_floating_tabs">Kelluvat välilehdet</string>
+    <string name="setup_floating_tabs_hint">Välilehtipalkki kelluu sivun päällä huurrettuna kapselina, ja sivut vierivät sen takana.</string>
     <string name="setup_rail_labels">Sivupalkin nimikkeet</string>
     <string name="setup_rail_labels_hint">Näytä nimet sivupalkin kuvakkeiden alla. Poista käytöstä kapeampaa sivupalkkia varten.</string>
     <string name="setup_agent_pet">Agenttilemmikki</string>
@@ -2835,6 +2837,8 @@
     <string name="library_display_smaller">Pienemmät kortit</string>
     <string name="library_display_title">Näytä nimi</string>
     <string name="library_display_size">Näytä koko</string>
+    <string name="library_display_row_picture">Pikkukuva</string>
+    <string name="library_display_row_banner">Koko banneri</string>
     <string name="library_display_ratings">Näytä arviot</string>
     <string name="stores_sort_last_played">Viimeksi pelatut</string>
     <string name="stores_sort_recently_installed">Viimeksi asennetut</string>

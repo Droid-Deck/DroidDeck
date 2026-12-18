@@ -2840,6 +2840,8 @@
     <string name="stores_resume">Riprendi</string>
     <string name="stores_refresh">Aggiorna</string>
     <string name="stores_sort">Ordina</string>
+    <string name="setup_floating_tabs">Schede fluttuanti</string>
+    <string name="setup_floating_tabs_hint">La barra delle schede fluttua sopra la pagina come una capsula smerigliata e le pagine scorrono dietro.</string>
     <string name="setup_rail_labels">Etichette della barra laterale</string>
     <string name="setup_rail_labels_hint">Mostra i nomi sotto le icone della barra laterale. Disattivalo per una barra laterale più sottile.</string>
     <string name="setup_agent_pet">Mascotte dell\'agente</string>
@@ -2853,6 +2855,8 @@
     <string name="library_display_smaller">Schede più piccole</string>
     <string name="library_display_title">Mostra titolo</string>
     <string name="library_display_size">Mostra dimensione</string>
+    <string name="library_display_row_picture">Miniatura</string>
+    <string name="library_display_row_banner">Banner completo</string>
     <string name="library_display_ratings">Mostra valutazioni</string>
     <string name="stores_sort_last_played">Giocate di recente</string>
     <string name="stores_sort_recently_installed">Installate di recente</string>

@@ -2876,6 +2876,8 @@
     <string name="stores_resume">Pokračovat</string>
     <string name="stores_refresh">Obnovit</string>
     <string name="stores_sort">Řazení</string>
+    <string name="setup_floating_tabs">Plovoucí karty</string>
+    <string name="setup_floating_tabs_hint">Lišta karet se vznáší nad stránkou jako matná kapsle a stránky se posouvají za ní.</string>
     <string name="setup_rail_labels">Popisky postranního panelu</string>
     <string name="setup_rail_labels_hint">Zobrazovat názvy pod ikonami postranního panelu. Vypněte pro užší panel.</string>
     <string name="setup_agent_pet">Mazlíček agenta</string>
@@ -2889,6 +2891,8 @@
     <string name="library_display_smaller">Menší karty</string>
     <string name="library_display_title">Zobrazit název</string>
     <string name="library_display_size">Zobrazit velikost</string>
+    <string name="library_display_row_picture">Miniatura</string>
+    <string name="library_display_row_banner">Celý banner</string>
     <string name="library_display_ratings">Zobrazit hodnocení</string>
     <string name="stores_sort_last_played">Nedávno hrané</string>
     <string name="stores_sort_recently_installed">Nedávno nainstalované</string>

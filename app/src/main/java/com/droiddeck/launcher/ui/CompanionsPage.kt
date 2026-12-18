@@ -182,7 +182,7 @@ private fun CompanionTile(card: CompanionCard, names: Map<Long, String>, first: 
             .controllerConfirm(onClick = onOpen),
     ) {
         ArtCard(
-            offer.name, wide = offer.art, tall = null, download = null, hot = hot, capsule = false, chip = null, showDetail = true,
+            "companion:${offer.id}", offer.name, wide = offer.art, tall = null, download = null, hot = hot, capsule = false, chip = null, showDetail = true,
             badge = {
                 val state = when {
                     offer.update -> stringResource(R.string.companion_update) to ChipTone.DEAL
