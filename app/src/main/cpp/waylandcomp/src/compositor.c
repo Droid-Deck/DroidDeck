@@ -1504,7 +1504,7 @@ static void surface_drop_idle(struct surface *s) {
 }
 
 static void surface_drop_stale_dst(struct surface *s, int prev_w, int prev_h, int dst_fresh) {
-    if (dst_fresh || !s->dst_set || !prev_w || !prev_h) return;
+    if (dst_fresh || !s->dst_set || s->src_set || !prev_w || !prev_h) return;
     if (s->dst[0] != prev_w || s->dst[1] != prev_h) return;
     if (s->buf_w == prev_w && s->buf_h == prev_h) return;
     s->dst_set = 0;

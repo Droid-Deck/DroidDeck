@@ -10,10 +10,10 @@ from tools.tests.test_output_refresh import SOURCE, extract_function
 HARNESS = r'''
 #include <assert.h>
 #include <stdio.h>
-struct surface { int dst_set; int dst[2]; int buf_w, buf_h; };
+struct surface { int src_set; int dst_set; int dst[2]; int buf_w, buf_h; };
 %s
 static struct surface after(int dst_set, int dw, int dh, int pw, int ph, int bw, int bh, int fresh) {
-    struct surface s = { dst_set, { dw, dh }, bw, bh };
+    struct surface s = { 0, dst_set, { dw, dh }, bw, bh };
     surface_drop_stale_dst(&s, pw, ph, fresh);
     return s;
 }
@@ -32,6 +32,9 @@ int main(void) {
     assert(!s.dst_set);
     s = after(1, 1280, 720, 0, 0, 3120, 1440, 0);
     assert(s.dst_set);
+    s = (struct surface){ 1, 1, { 1280, 720 }, 3120, 1440 };
+    surface_drop_stale_dst(&s, 1280, 720, 0);
+    assert(s.dst_set && s.dst[0] == 1280);
     puts("PASS");
     return 0;
 }
