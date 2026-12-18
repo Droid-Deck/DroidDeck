@@ -1540,8 +1540,8 @@ static int retry_display_feedback(int fd, uint32_t mask, void *data) {
     (void)mask; (void)data;
     uint64_t ticks;
     while (read(fd, &ticks, sizeof(ticks)) < 0 && errno == EINTR) {}
-    if (g_retry_pictures && (!g_pictures_source || sc_layer_waiting_original() || sc_layer_queue_fd() < 0)) {
-        if (!g_pictures_source || sc_layer_waiting_original()) sc_layer_queue_pump(0);
+    if (g_retry_pictures && (!g_pictures_source || sc_layer_queue_needs_retry() || sc_layer_queue_fd() < 0)) {
+        if (!g_pictures_source || sc_layer_queue_needs_retry()) sc_layer_queue_pump(0);
         watch_queued_frames();
     }
     for (size_t i = 0; i < sizeof(g_queued_feedback) / sizeof(g_queued_feedback[0]); i++) {
@@ -3585,8 +3585,14 @@ static void watch_queued_frames(void) {
             return;
         } else sc_layer_wait_pictures();
     }
-    if (sc_layer_waiting_original() && ensure_feedback_retry()) g_retry_pictures = 1;
-    else if (g_retry_pictures && pictures < 0) {
+    if (sc_layer_queue_needs_retry()) {
+        if (ensure_feedback_retry()) {
+            g_retry_pictures = 1;
+            return;
+        }
+        sc_layer_wait_pictures();
+    }
+    if (g_retry_pictures && pictures < 0) {
         g_retry_pictures = 0;
         stop_unused_retry();
     }

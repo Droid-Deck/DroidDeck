@@ -72,10 +72,10 @@ int sc_layer_present_overlay(struct vkp_image *src, const int geo[8], int transl
 
 /* Shows the queued frames (vk_present.h) that can be shown. With make_room the engine's answer for the oldest one is waited
  * for when the queue is full. Pictures that the display has no place for yet hold it up for 100 ms at most. queue_fd is
- * readable when the next pictures are finished (-1 when empty or waiting for Android). */
+ * readable when the next pictures are finished (-1 when empty or waiting on the retry timer). */
 void sc_layer_queue_pump(int make_room);
 int sc_layer_queue_fd(void);
-int sc_layer_waiting_original(void);
+int sc_layer_queue_needs_retry(void);
 uint64_t sc_layer_queue_serial(void);
 void sc_layer_wait_pictures(void);
 

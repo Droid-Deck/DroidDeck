@@ -1513,7 +1513,7 @@ static struct queued {
     struct sc_layer_feedback feedback;
     uint64_t output_serial;
 } g_queued[VKP_QUEUE_FRAMES];
-static int g_queued_n;
+static int g_queued_n, g_retry_gpu;
 /* One GPU-complete original can wait for Android independently of younger GPU work. */
 static struct queued g_waiting_original;
 static uint64_t g_queue_serial;
@@ -1541,6 +1541,7 @@ static struct queued queued_pop(void) {
     const struct queued q = g_queued[0];
     memmove(&g_queued[0], &g_queued[1], sizeof(g_queued[0]) * (size_t)(VKP_QUEUE_FRAMES - 1));
     g_queued_n--;
+    g_retry_gpu = 0;
     g_queue_serial++;
     return q;
 }
@@ -1578,12 +1579,15 @@ void sc_layer_select_surface(const void *owner) {
 }
 
 /* A sync file is readable on failure too. Only a successful GPU pass can go to the display. */
-static int gpu_finished(int fd, int wait_ms, uint64_t output_serial) {
-    if (fence_wait(fd, wait_ms) <= 0) return 0;
+static VkResult queued_gpu_status(const struct queued *q, int wait_ms) {
+    const int64_t deadline = wait_ms > 0 ? now_ns() + wait_ms * 1000000LL : 0;
+    if (wait_ms >= 0 && fence_wait(q->fd, wait_ms) <= 0) return VK_TIMEOUT;
     struct sync_file_info info = {0};
     int r;
-    do { r = ioctl(fd, SYNC_IOC_FILE_INFO, &info); } while (r < 0 && errno == EINTR);
-    return r == 0 ? info.status > 0 : vkp_output_finished(output_serial);
+    do { r = ioctl(q->fd, SYNC_IOC_FILE_INFO, &info); } while (r < 0 && errno == EINTR);
+    if (r == 0 && info.status) return info.status > 0 ? VK_SUCCESS : VK_ERROR_UNKNOWN;
+    const int64_t left = deadline ? deadline - now_ns() : 0;
+    return vkp_output_status(q->output_serial, left > 0 ? (uint64_t)left : 0);
 }
 
 static void present_ready(struct layer *l, struct queued q) {
@@ -1620,15 +1624,25 @@ static void present_ready(struct layer *l, struct queued q) {
     else if (q.feedback.discard) q.feedback.discard(q.feedback.data);
 }
 
-static void queued_next(struct layer *l, int wait_ms) {
-    struct queued q = queued_pop();
-    if (q.feedback.cancelled || !gpu_finished(q.fd, wait_ms, q.output_serial) || !vkp_framegen_active()) {
-        queued_discard(l, &q);
-        return;
+/* The pump has already polled the sync file. Its semaphore may precede the Vulkan fence.
+ * In that gap keep the head and use the retry timer instead of watching a readable fd. */
+enum { QUEUE_PUMP = -1 };
+static int queued_next(struct layer *l, int wait_ms) {
+    const struct queued *head = &g_queued[0];
+    const VkResult status = head->feedback.cancelled || !vkp_framegen_active()
+        ? VK_ERROR_UNKNOWN : queued_gpu_status(head, wait_ms);
+    if (wait_ms == QUEUE_PUMP && status == VK_TIMEOUT && head->feedback.owner) {
+        g_retry_gpu = 1;
+        return 0;
     }
-    close(q.fd);
-    q.fd = -1;
-    present_ready(l, q);
+    struct queued q = queued_pop();
+    if (status != VK_SUCCESS) queued_discard(l, &q);
+    else {
+        close(q.fd);
+        q.fd = -1;
+        present_ready(l, q);
+    }
+    return 1;
 }
 
 static void pool_shrink(struct layer *l) {
@@ -2093,8 +2107,8 @@ static void queue_drop(struct layer *l) {
     pool_shrink(l);
 }
 
-int sc_layer_queue_fd(void) { return g_queued_n ? g_queued[0].fd : -1; }
-int sc_layer_waiting_original(void) { return g_waiting_original.feedback.owner != NULL; }
+int sc_layer_queue_fd(void) { return g_queued_n && !g_retry_gpu ? g_queued[0].fd : -1; }
+int sc_layer_queue_needs_retry(void) { return g_retry_gpu || g_waiting_original.feedback.owner != NULL; }
 uint64_t sc_layer_queue_serial(void) { return g_queue_serial; }
 
 static int place_generated(struct layer *l, int n, int rw, int rh, const struct vkp_hdr_frame *hf,
@@ -2264,8 +2278,10 @@ void sc_layer_queue_pump(int make_room) {
     struct layer *l = layer_of(SC_LAYER_GAME);
     int rw = 0, rh = 0, n;
     t2_flush_retired();
-    while (g_queued_n && fence_signalled(g_queued[0].fd)) queued_next(l, 0);
-    if (sc_layer_waiting_original()) {
+    while (g_queued_n && fence_signalled(g_queued[0].fd)) {
+        if (!queued_next(l, QUEUE_PUMP)) break;
+    }
+    if (g_waiting_original.feedback.owner) {
         if (!vkp_framegen_active() || vkp_framegen_lsfg_npu()) discard_waiting_original();
         else {
             pthread_mutex_lock(&g_lock);

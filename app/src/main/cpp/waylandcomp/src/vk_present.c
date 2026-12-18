@@ -4268,10 +4268,10 @@ int vkp_pass_gpu_queued(void) { return g_pass.gpu_queued; }
 uint64_t vkp_output_serial(void) { return g_flights_out; }
 
 /* A retired read mark can include device loss. Display requires positive confirmation. */
-int vkp_output_finished(uint64_t serial) {
-    if (!serial || g_dev_state != 1 || g_flights_out - serial >= FLIGHTS) return 0;
+VkResult vkp_output_status(uint64_t serial, uint64_t timeout_ns) {
+    if (!serial || g_dev_state != 1 || g_flights_out - serial >= FLIGHTS) return VK_ERROR_UNKNOWN;
     const VkFence fence = g_flight[(serial - 1) % FLIGHTS].out_done;
-    return g_vk.WaitForFences(g_dev, 1, &fence, VK_TRUE, 0) == VK_SUCCESS;
+    return g_vk.WaitForFences(g_dev, 1, &fence, VK_TRUE, timeout_ns);
 }
 
 static int send_queued_pass(VkCommandBuffer cmd, int gpu_wait) {

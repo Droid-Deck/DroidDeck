@@ -950,7 +950,7 @@ static void redraw_geometry(int waited) {
     fail_timer_arm = !!waited;
     const unsigned request = waited == 2 ? 0 : 1;
     tracked_frame(&s, request);
-    if (waited) assert(nshown == 1 && !sc_layer_waiting_original());
+    if (waited) assert(nshown == 1 && !sc_layer_queue_needs_retry());
     fail_timer_arm = 0;
     finish(1);
     sc_layer_queue_pump(0);
@@ -1041,12 +1041,34 @@ static void gpu_query_failure(void) {
     assert(presented == 1 && !discarded && nshown == 3 && !idles && !blocked);
     between(1);
     assert(nshown == 6 && !idles && !blocked);
-    assert(!vkp_output_finished(0) && !vkp_output_finished(vkp_output_serial() + 1));
+    assert(vkp_output_status(0, 0) == VK_ERROR_UNKNOWN);
+    assert(vkp_output_status(vkp_output_serial() + 1, 0) == VK_ERROR_UNKNOWN);
     tracked_frame(&s, 2);
     probe_failure = VK_ERROR_DEVICE_LOST;
     between(1);
     assert(nshown == 6 && discarded == 2 && !idles && !blocked);
     probe_failure = VK_SUCCESS;
+}
+
+static void gpu_query_pending(int request, int cancel) {
+    struct surface s = {0};
+    tracked_frame(&s, request);
+    watch_queued_frames();
+    assert(g_pictures_source && watch.callback);
+    finish(1);
+    gpu_query_error = 1;
+    probe_failure = VK_TIMEOUT;
+    watch.callback(watch.fd, WL_EVENT_READABLE, watch.data);
+    assert(!g_pictures_source && sc_layer_queue_needs_retry() && retry_scheduled());
+    retry_tick();
+    assert(!nshown && !presented && !discarded && !blocked && !idles);
+    if (cancel) sc_layer_surface_gone(&s);
+    probe_failure = VK_SUCCESS;
+    retry_tick();
+    assert(!sc_layer_queue_needs_retry() && !g_pictures_source && !blocked && !idles);
+    assert(nshown == (cancel ? 0 : 3) && !presented);
+    drain();
+    assert(!retry_scheduled() && presented == (cancel ? 0 : request) && discarded == (cancel ? request : 0));
 }
 
 static void gpu_failure(void) {
@@ -1797,7 +1819,7 @@ static void backlog_handoff(enum handoff_kind kind) {
         finish(1);
         sc_layer_queue_pump(0);
     }
-    assert(in_order() == 16 && !discarded && sc_layer_waiting_original());
+    assert(in_order() == 16 && !discarded && sc_layer_queue_needs_retry());
     drain();
     assert(in_order() == 17 && presented == (kind == REUSED_ADDRESS ? 0x1feff : 0x1ffff));
 }
@@ -1810,11 +1832,11 @@ static void feedback_backlog(void) {
         finish(1);
         sc_layer_queue_pump(0);
     }
-    assert(!presented && nshown == 8 && !discarded && sc_layer_waiting_original());
+    assert(!presented && nshown == 8 && !discarded && sc_layer_queue_needs_retry());
     watch_queued_frames();
     refresh();
     retry_tick();
-    assert(nshown == 9 && !sc_layer_waiting_original());
+    assert(nshown == 9 && !sc_layer_queue_needs_retry());
     drain();
     assert(presented == 511 && !discarded && !retry_scheduled());
 }
@@ -1835,14 +1857,14 @@ static void backlog_crop(int cancel) {
         finish(1);
         if (watch.callback) watch.callback(watch.fd, WL_EVENT_READABLE, watch.data);
         else retry_tick();
-        assert(nshown == 8 && !g_pictures_source && sc_layer_waiting_original());
+        assert(nshown == 8 && !g_pictures_source && sc_layer_queue_needs_retry());
     }
     retry_tick();
     assert(nshown == 8 && !shown_view.srcOffsets[0].x);
     if (cancel) sc_layer_surface_gone(&s);
     refresh();
     retry_tick();
-    assert(!sc_layer_waiting_original() && !retry_scheduled());
+    assert(!sc_layer_queue_needs_retry() && !retry_scheduled());
     assert(nshown == (cancel ? 8 : 9));
     assert(shown_view.srcOffsets[0].x == (cancel ? 0 : 8));
     drain();
@@ -1862,13 +1884,13 @@ static void backlog_replacement(int cancel) {
     finish(1);
     sc_layer_queue_pump(0);
     watch_queued_frames();
-    assert(sc_layer_waiting_original() && !g_pictures_source);
+    assert(sc_layer_queue_needs_retry() && !g_pictures_source);
     draw.sx = 8;
     draw.sw = 56;
     tracked_frame(&s, 2);
     watch_queued_frames();
     retry_tick();   /* The newer GPU submission is not ready. */
-    assert(nshown == 8 && sc_layer_waiting_original() && g_pictures_source && !discarded);
+    assert(nshown == 8 && sc_layer_queue_needs_retry() && g_pictures_source && !discarded);
     if (cancel) sc_layer_surface_gone(&s);
     finish(1);
     gpu_status = -EIO;
@@ -1879,7 +1901,7 @@ static void backlog_replacement(int cancel) {
     if (retry_scheduled()) retry_tick();
     assert(nshown == (cancel ? 8 : 9) && shown_view.srcOffsets[0].x == (cancel ? 0 : 2));
     drain();
-    assert(!sc_layer_waiting_original() && !retry_scheduled());
+    assert(!sc_layer_queue_needs_retry() && !retry_scheduled());
     assert(presented == (cancel ? 0 : 1) && discarded == (cancel ? 3 : 2));
 }
 
@@ -1986,6 +2008,9 @@ int main(int argc, char **argv) {
     else if (!strcmp(name, "display-mode-switch")) display_mode_switch();
     else if (!strcmp(name, "backlog-cancel")) backlog_crop(1);
     else if (!strcmp(name, "gpu-query")) gpu_query_failure();
+    else if (!strcmp(name, "gpu-pending")) gpu_query_pending(1, 0);
+    else if (!strcmp(name, "gpu-pending-no-request")) gpu_query_pending(0, 0);
+    else if (!strcmp(name, "gpu-pending-cancel")) gpu_query_pending(1, 1);
     else if (!strcmp(name, "redraw-queued")) redraw_geometry(0);
     else if (!strcmp(name, "fifo-handoff")) fifo_handoff();
     else if (!strcmp(name, "feedback")) feedback();

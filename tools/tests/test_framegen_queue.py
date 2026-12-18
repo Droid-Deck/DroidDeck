@@ -187,6 +187,11 @@ class FramegenQueueTest(unittest.TestCase):
     def test_failed_sync_file_query_checks_the_matching_vulkan_output_fence(self):
         self.check('gpu-query')
 
+    def test_readable_sync_file_with_pending_vulkan_fence_retries_without_another_render(self):
+        self.check('gpu-pending')
+        self.check('gpu-pending-no-request')
+        self.check('gpu-pending-cancel')
+
     def test_a_failed_gpu_fence_discards_the_group_before_display(self):
         self.check('gpu-failure')
 
