@@ -99,6 +99,9 @@ const install = require("fs").readFileSync(process.argv[4], "utf8");
   await c.resume();
   if (!await abandoned || c.pending.size || c.seq !== seq + 1 || peak > 8)
     throw new Error("reattachment overlapped or continued an abandoned page");
+  delete c.resume;
+  if (eval(install) !== "present" || window.__droiddeckCompat !== c || (await c.resume()).selected !== state.mapping[0])
+    throw new Error("could not reattach to the previous transport");
   await new Promise((r) => setTimeout(r, 10));
   console.log(JSON.stringify({ before, after, timedOut, log: state.log, notify: state.notify, url: state.socket.url }));
 })().catch((e) => { console.error(e.stack || String(e)); process.exit(1); });
@@ -307,7 +310,7 @@ class ReconcileTest(unittest.TestCase):
         self.assertTrue(page.sets)
 
     def test_slow_page_does_not_overwrite_a_new_steam_selection(self):
-        page = FakePage({"0": TOOL, "10": TOOL, "11": "proton_experimental"}, [TOOL, TOOL_11])
+        page = FakePage({"0": TOOL, "11": "proton_experimental"}, [TOOL, TOOL_11])
         original = page.compat
         clock = mock.Mock()
         clock.monotonic.return_value = 0
@@ -327,6 +330,10 @@ class ReconcileTest(unittest.TestCase):
         self.assertEqual(page.sets, [])
         self.assertEqual(page.mapping["11"], TOOL_11)
         self.assertFalse((self.state / "state.json").exists())
+        page.compat = original
+        state = self.reconcile(page)
+        self.assertEqual(state["auto"], {"10": TOOL})
+        self.assertEqual(page.mapping["11"], TOOL_11)
 
     def test_failed_later_read_does_not_apply_a_partial_library(self):
         page = FakePage({"0": TOOL, "10": TOOL, "11": "proton_experimental"}, [TOOL, TOOL_11])
@@ -345,6 +352,32 @@ class ReconcileTest(unittest.TestCase):
         with mock.patch.dict(COMPAT, valve_picks=lambda root: apps):
             with self.assertRaisesRegex(TimeoutError, "second page"):
                 self.reconcile(page)
+        self.assertEqual(page.sets, [])
+        self.assertFalse((self.state / "state.json").exists())
+
+    def test_slow_page_rechecks_default_and_all_writes_before_assigning(self):
+        apps = [str(i) for i in range(10000, 10128)]
+        page = FakePage({"0": TOOL}, [TOOL, TOOL_11])
+        calls = []
+        original = page.compat
+        clock = mock.Mock()
+        clock.monotonic.return_value = 0
+
+        def compat(call):
+            if call.startswith("many("):
+                self.assertEqual(page.sets, [])
+                calls.append(json.loads(call[5:-1]))
+                clock.monotonic.return_value = 31
+                if len(calls) == 4:
+                    page.mapping["0"] = TOOL_11
+            return original(call)
+
+        page.compat = compat
+        with mock.patch.dict(COMPAT, valve_picks=lambda root: apps), mock.patch.dict(
+                self.helper.reconcile.__globals__, time=clock):
+            with self.assertRaisesRegex(RuntimeError, "selection changed"):
+                self.reconcile(page)
+        self.assertEqual([len(ids) for ids in calls], [128, 2, 128, 3])
         self.assertEqual(page.sets, [])
         self.assertFalse((self.state / "state.json").exists())
 

@@ -94,7 +94,12 @@ def hdr_request(payload, directory=CONTROLS_DIR):
 
 INSTALL_JS = r"""
 (() => {
-  if (window.__droiddeckCompat) return "present";
+  const existing = window.__droiddeckCompat;
+  if (existing) {
+    // An older transport in a surviving Steam context has only serial reads.
+    existing.resume ??= () => existing.get(0);
+    return "present";
+  }
   const enc = new TextEncoder(), dec = new TextDecoder();
   const varint = (value, out) => { let n = BigInt(value); do { let b = Number(n & 0x7fn); n >>= 7n; if (n) b |= 0x80; out.push(b); } while (n); };
   const key = (field, wire, out) => varint(field * 8 + wire, out);
@@ -1680,9 +1685,13 @@ class Helper:
             apps = sorted(set(apps) | set(asked) | set(linux) | set(recorded), key=COMPAT["app_order"])
             # A single Runtime.evaluate deadline for the whole library can expire
             # while Steam is still replying, restarting reconciliation from scratch.
-            current = {}
-            for offset in range(0, len(apps), 128):
-                current.update(page.compat("many(%s)" % json.dumps(apps[offset:offset + 128])))
+            def selections(ids):
+                result = {}
+                for offset in range(0, len(ids), 128):
+                    result.update(page.compat("many(%s)" % json.dumps(ids[offset:offset + 128])))
+                return result
+
+            current = selections(apps)
             live_tools = dict(current)
             refused = set(apps) - set(current)
             refused_native = native_choices & refused
@@ -1734,14 +1743,17 @@ class Helper:
                 needs_fex=lambda app: live_tools.get(app) not in self.known - {COMPAT["FEX_TOOL"]} and
                 COMPAT["linux_build_needs_fex"](self.steam_root, app))
             changes = dict(moved, **changes)
-            for app, tool in sorted(changes.items(), key=lambda item: COMPAT["app_order"](item[0])):
-                if tool == COMPAT["FEX_TOOL"] and live_tools.get(app) == tool:
-                    continue
-                # A paged scan can outlive the old single-call deadline. Steam's picker ignores our lock.
-                if time.monotonic() - started >= 30:
-                    sampled = top["selected"] if app == "0" else live_tools.get(app, "")
-                    if page.compat("get(%d)" % int(app))["selected"] != sampled:
-                        raise RuntimeError("Steam selection changed during compatibility scan for %s" % app)
+            writes = [app for app in sorted(changes, key=COMPAT["app_order"])
+                      if changes[app] != COMPAT["FEX_TOOL"] or live_tools.get(app) != changes[app]]
+            # Steam's picker ignores our lock. Validate slow scans before the first write
+            # so a changed selection cannot leave earlier assignments without ownership.
+            if writes and time.monotonic() - started >= 30:
+                sampled = {app: live_tools.get(app, "") for app in writes}
+                sampled["0"] = top["selected"]
+                if selections(list(sampled)) != sampled:
+                    raise RuntimeError("Steam selection changed during compatibility scan")
+            for app in writes:
+                tool = changes[app]
                 page.compat("set(%d, %s)" % (int(app), json.dumps(tool if tool is not None else "")))
                 say("%s -> %s" % ("default" if app == "0" else "app %s" % app,
                                    tool if tool is not None else "Steam native default"))
