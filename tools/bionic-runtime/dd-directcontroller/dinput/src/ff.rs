@@ -95,8 +95,6 @@ pub const FULL: u32 = 0xFFFF;
 pub const LEVEL_MAX: i32 = 0x7FFF;
 pub const GAIN_DEFAULT: u16 = 0xFFFF;
 
-
-// ---------------------------------------------------------------------------------------------
 // the C structure and its decoding
 
 /// `struct bannerin_ff_envelope`: lengths in ms, levels absolute 0..0x7FFF.
@@ -270,7 +268,6 @@ pub fn pump(lock: &mut dyn FnMut(&mut dyn FnMut(&mut Engine)), now: u64, send: &
     wake
 }
 
-// ---------------------------------------------------------------------------------------------
 // evaluation
 
 /// One cycle of `wave` at phase `x` (0..0x10000 = one cycle), -LEVEL_MAX..=LEVEL_MAX. Square
@@ -633,7 +630,6 @@ pub struct Datagram {
     /// The high-frequency motor.
     pub weak: u16,
 }
-
 
 /// What one tick produced.
 #[derive(Clone, Copy, Debug, Default)]
