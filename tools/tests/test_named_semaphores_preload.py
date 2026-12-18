@@ -79,7 +79,8 @@ if __name__ == "__main__":
 '''
 
 
-@unittest.skipUnless(platform.machine() == "x86_64" and shutil.which("cc"), "needs an x86-64 compiler and host")
+@unittest.skipUnless(platform.system() == "Linux" and platform.machine() == "x86_64" and shutil.which("cc"),
+                     "needs a Linux x86-64 host with a compiler")
 class NamedSemaphoresPreloadTest(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
