@@ -69,7 +69,10 @@ object SelfInstaller {
     ): Boolean {
         if (!target.isFile || apk.sha256.isBlank()) return false
         if (apk.size > 0 && target.length() != apk.size) return false
-        if (!apk.sha256.equals(Hashes.sha256(target), ignoreCase = true)) return false
+        val actual = runCatching { Hashes.sha256(target) }
+            .onFailure { FileUtils.delete(target) }
+            .getOrNull() ?: return false
+        if (!apk.sha256.equals(actual, ignoreCase = true)) return false
         return runCatching { validate(context, target, apk) }
             .onFailure { FileUtils.delete(target) }
             .isSuccess
