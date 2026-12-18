@@ -30,9 +30,9 @@ class PageCacheNativeTest(unittest.TestCase):
 
 FILE *__real_fopen(const char *, const char *);
 FILE *__wrap_fopen(const char *path, const char *mode) {
-  if (!strcmp(path, "/proc/sys/fs/inotify/max_user_watches") && !access("deny-limit", F_OK)) {
-    errno = EACCES;
-    return NULL;
+  if (!strcmp(path, "/proc/sys/fs/inotify/max_user_watches")) {
+    if (!access("zero-limit", F_OK)) return __real_fopen("zero-limit", mode);
+    if (!access("deny-limit", F_OK)) { errno = EACCES; return NULL; }
   }
   return __real_fopen(path, mode);
 }
@@ -116,6 +116,51 @@ class PageCacheNative {
         try (var files = Files.list(Path.of("/proc/self/fd"))) { return files.count(); }
     }
 
+    static void testWatch() throws Exception {
+        Files.createFile(Path.of("deny-limit"));
+        Path capped = Files.createDirectory(Path.of("capped"));
+        int[] limited = {-1, 0, 0};
+        if (collect("capped".getBytes(), 4, new ArrayList<>(), () -> true, limited) != COMPLETE || limited[0] < 0)
+            throw new AssertionError("blocked sysctl disabled small library watches");
+        closeWatch(limited[0]);
+        limited[0] = -1;
+        for (int i = 0; i < 512; i++) Files.createDirectory(capped.resolve("d" + i));
+        Files.writeString(capped.resolve("large"), "1234");
+        var full = new ArrayList<byte[]>();
+        if (collect("capped".getBytes(), 4, full, () -> true, limited) != COMPLETE || limited[0] >= 0 || full.size() != 1)
+            throw new AssertionError("watch budget must fall back to a full list");
+        Files.delete(Path.of("deny-limit"));
+        Path apps = Files.createDirectories(Path.of("card/steamapps"));
+        Path dir = Files.createDirectories(apps.resolve("common/game"));
+        Path small = Files.writeString(dir.resolve("small"), "1");
+        Path manifest = apps.resolve("appmanifest.acf");
+        byte[] card = "card".getBytes();
+        for (String change : new String[]{"grow", "new", "rename", "manifest", "remove", "moveRoot"}) {
+            int[] watch = {-1, 0, 0};
+            if (collect(card, 4, new ArrayList<>(), () -> true, watch) != COMPLETE || watch[0] < 0)
+                throw new AssertionError("incomplete watch");
+            try {
+                if (!unchanged(watch, card, 4)) throw new AssertionError("idle " + change);
+                Files.writeString(manifest, "a");
+                Files.move(manifest, apps.resolve("temp"));
+                Files.delete(apps.resolve("temp"));
+                if (!unchanged(watch, card, 4)) throw new AssertionError("small manifest");
+                switch (change) {
+                    case "grow" -> Files.writeString(small, "1234");
+                    case "new" -> Files.writeString(dir.resolve("extra"), "1234");
+                    case "rename" -> Files.move(dir.resolve("extra"), dir.resolve("other"));
+                    case "manifest" -> Files.writeString(manifest, "1234");
+                    case "remove" -> Files.delete(small);
+                    case "moveRoot" -> Files.move(Path.of("card"), Path.of("old"));
+                }
+                if (unchanged(watch, card, 4)) throw new AssertionError(change);
+            } finally {
+                closeWatch(watch[0]);
+                Files.deleteIfExists(manifest);
+            }
+        }
+    }
+
     public static void main(String[] args) throws Exception {
         System.loadLibrary("sdnative");
         ArrayList<byte[]> paths = new ArrayList<>();
@@ -166,47 +211,16 @@ class PageCacheNative {
         expect("deep", PARTIAL, "deep/first", deep.resolve("leaf").toString());
 
         long fds = openCount();
-        Files.createFile(Path.of("deny-limit"));
-        Path capped = Files.createDirectory(Path.of("capped"));
-        int[] limited = {-1, 0, 0};
-        if (collect("capped".getBytes(), 4, new ArrayList<>(), () -> true, limited) != COMPLETE || limited[0] < 0)
-            throw new AssertionError("blocked sysctl disabled small library watches");
-        closeWatch(limited[0]);
-        limited[0] = -1;
-        for (int i = 0; i < 512; i++) Files.createDirectory(capped.resolve("d" + i));
-        Files.writeString(capped.resolve("large"), "1234");
-        var full = new ArrayList<byte[]>();
-        if (collect("capped".getBytes(), 4, full, () -> true, limited) != COMPLETE || limited[0] >= 0 || full.size() != 1)
-            throw new AssertionError("watch budget must fall back to a full list");
-        Files.delete(Path.of("deny-limit"));
-        Path apps = Files.createDirectories(Path.of("card/steamapps"));
-        Path dir = Files.createDirectories(apps.resolve("common/game"));
-        Path small = Files.writeString(dir.resolve("small"), "1");
-        Path manifest = apps.resolve("appmanifest.acf");
-        byte[] card = "card".getBytes();
-        for (String change : new String[]{"grow", "new", "rename", "manifest", "remove", "moveRoot"}) {
-            int[] watch = {-1, 0, 0};
-            if (collect(card, 4, new ArrayList<>(), () -> true, watch) != COMPLETE || watch[0] < 0)
-                throw new AssertionError("incomplete watch");
-            try {
-                if (!unchanged(watch, card, 4)) throw new AssertionError("idle " + change);
-                Files.writeString(manifest, "a");
-                Files.move(manifest, apps.resolve("temp"));
-                Files.delete(apps.resolve("temp"));
-                if (!unchanged(watch, card, 4)) throw new AssertionError("small manifest");
-                switch (change) {
-                    case "grow" -> Files.writeString(small, "1234");
-                    case "new" -> Files.writeString(dir.resolve("extra"), "1234");
-                    case "rename" -> Files.move(dir.resolve("extra"), dir.resolve("other"));
-                    case "manifest" -> Files.writeString(manifest, "1234");
-                    case "remove" -> Files.delete(small);
-                    case "moveRoot" -> Files.move(Path.of("card"), Path.of("old"));
-                }
-                if (unchanged(watch, card, 4)) throw new AssertionError(change);
-            } finally {
-                closeWatch(watch[0]);
-                Files.deleteIfExists(manifest);
-            }
+        Files.writeString(Path.of("zero-limit"), "0");
+        int[] disabled = {-1, 0, 0};
+        var unmonitored = new ArrayList<byte[]>();
+        if (collect("outside".getBytes(), 4, unmonitored, () -> true, disabled) != COMPLETE ||
+                disabled[0] >= 0 || unmonitored.size() != 1) throw new AssertionError("zero watch budget");
+        Files.delete(Path.of("zero-limit"));
+        if (Boolean.getBoolean("sdnative.watch")) {
+            testWatch();
+        } else {
+            System.out.println("Skipping watch scenarios: insufficient host inotify budget");
         }
         Files.writeString(Path.of("faults/disappeared"), "1234");
         for (String rootName : new String[]{"deep", "fallback", "faults"}) {
@@ -226,5 +240,11 @@ class PageCacheNative {
 }
 """)
             subprocess.run(["javac", "-d", work, source], check=True)
-            subprocess.run(["java", "-Xcheck:jni", "-Djava.library.path=.", "com.droiddeck.launcher.session.PageCacheNative"],
+            try:
+                # The deepest watched sample has four directories. The worker uses one eighth of the quota.
+                watches = int(Path("/proc/sys/fs/inotify/max_user_watches").read_text()) >= 32
+            except (OSError, ValueError):
+                watches = False
+            subprocess.run(["java", "-Xcheck:jni", "-Djava.library.path=.", f"-Dsdnative.watch={str(watches).lower()}",
+                            "com.droiddeck.launcher.session.PageCacheNative"],
                            cwd=work, check=True, timeout=10)
