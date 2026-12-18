@@ -312,7 +312,7 @@ object ProtonExtras {
     }
 
     internal fun installedAlready(context: Context, tool: Tool, tag: String): Boolean =
-        versionKey(tag).let { wanted -> installedTags(context, tool).any { versionKey(it) == wanted } }
+        versionKey(tag).let { wanted -> installedTags(context, tool).any { if (wanted.isEmpty()) it == tag else versionKey(it) == wanted } }
 
     private fun replaceOlder(context: Context, tool: Tool) {
         if (heldBySave(context)) return
