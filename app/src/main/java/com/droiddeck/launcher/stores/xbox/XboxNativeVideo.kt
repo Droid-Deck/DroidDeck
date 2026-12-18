@@ -20,7 +20,32 @@ import org.webrtc.VideoSink
 import java.io.File
 import java.util.ArrayDeque
 
-internal class XboxNativeVideo(private val context: Context, eglBase: EglBase, private val log: (String) -> Unit) : VideoSink {
+internal class XboxNativeVideo internal constructor(
+    private val context: Context,
+    private val log: (String) -> Unit,
+    private val releaseEglSurface: (Runnable) -> Unit,
+    private val createEglSurface: (Surface) -> Unit,
+    private val renderFrame: (VideoFrame) -> Unit,
+    private val releaseEgl: () -> Unit,
+    private val openReader: (Int, Int) -> ImageReader = { w, h ->
+        ImageReader.newInstance(w, h, PixelFormat.RGBA_8888, 4,
+            HardwareBuffer.USAGE_GPU_SAMPLED_IMAGE or HardwareBuffer.USAGE_GPU_COLOR_OUTPUT)
+    },
+) : VideoSink {
+    constructor(context: Context, eglBase: EglBase, log: (String) -> Unit) : this(
+        context,
+        EglRenderer("xcloud-native").apply { init(eglBase.eglBaseContext, EglBase.CONFIG_RGBA, GlRectDrawer()) },
+        log,
+    )
+
+    private constructor(context: Context, egl: EglRenderer, log: (String) -> Unit) : this(
+        context = context,
+        log = log,
+        releaseEglSurface = { done -> egl.releaseEglSurface(done) },
+        createEglSurface = { surface -> egl.createEglSurface(surface) },
+        renderFrame = { frame -> egl.onFrame(frame) },
+        releaseEgl = { egl.release() },
+    )
     companion object {
         const val FG_OFF = "off"
         const val FG_DDFG = "ddfg"
@@ -47,14 +72,22 @@ internal class XboxNativeVideo(private val context: Context, eglBase: EglBase, p
         private const val ALIGN_CENTER = 0
     }
 
+    private class RetiredReader(val reader: ImageReader, val images: List<Image>) {
+        fun close() {
+            images.forEach { runCatching { it.close() } }
+            runCatching { reader.close() }
+        }
+    }
+
     private val lock = Any()
-    private val egl = EglRenderer("xcloud-native").apply { init(eglBase.eglBaseContext, EglBase.CONFIG_RGBA, GlRectDrawer()) }
     private val readerThread = HandlerThread("xcloud-frames").apply { start() }
     private val readerHandler = Handler(readerThread.looper)
     private var reader: ImageReader? = null
     private var readerW = 0
     private var readerH = 0
     private val held = ArrayDeque<Image>()
+    private val retiring = LinkedHashSet<RetiredReader>()
+    private var released = false
     private var surface: Surface? = null
     private var attached = false
     @Volatile private var frameGen = FG_OFF
@@ -106,28 +139,43 @@ internal class XboxNativeVideo(private val context: Context, eglBase: EglBase, p
 
     override fun onFrame(frame: VideoFrame) {
         val w = frame.rotatedWidth; val h = frame.rotatedHeight
-        synchronized(lock) { if (w != readerW || h != readerH) startReader(w, h) }
-        egl.onFrame(frame)
+        synchronized(lock) {
+            if (released) return
+            if (w != readerW || h != readerH) startReader(w, h)
+        }
+        renderFrame(frame)
     }
 
     private fun startReader(w: Int, h: Int) {
         val old = reader
-        if (old != null) egl.releaseEglSurface { }
-        held.forEach { runCatching { it.close() } }; held.clear()
-        old?.close()
+        val oldHeld = if (held.isEmpty()) emptyList() else ArrayList(held).also { held.clear() }
         readerW = w; readerH = h
-        val next = ImageReader.newInstance(w, h, PixelFormat.RGBA_8888, 4,
-            HardwareBuffer.USAGE_GPU_SAMPLED_IMAGE or HardwareBuffer.USAGE_GPU_COLOR_OUTPUT)
+        val next = openReader(w, h)
         next.setOnImageAvailableListener({ r -> onImage(r) }, readerHandler)
         reader = next
-        egl.createEglSurface(next.surface)
+        if (old != null) {
+            old.setOnImageAvailableListener(null, null)
+            val retired = RetiredReader(old, oldHeld)
+            retiring.add(retired)
+            // EglRenderer releases the old surface asynchronously on its render thread; closing the
+            // ImageReader before that callback runs frees the native window underneath EGL.
+            releaseEglSurface(Runnable { closeRetired(retired) })
+        } else {
+            oldHeld.forEach { runCatching { it.close() } }
+        }
+        createEglSurface(next.surface)
         log("native video ${w}x$h")
+    }
+
+    private fun closeRetired(retired: RetiredReader) {
+        val shouldClose = synchronized(lock) { retiring.remove(retired) }
+        if (shouldClose) retired.close()
     }
 
     private fun onImage(r: ImageReader) {
         val image = runCatching { r.acquireLatestImage() }.getOrNull() ?: return
         synchronized(lock) {
-            if (r !== reader) { image.close(); return }
+            if (r !== reader) { runCatching { image.close() }; return }
             val buffer = image.hardwareBuffer
             val now = System.nanoTime()
             val target = fpsTarget
@@ -169,13 +217,21 @@ internal class XboxNativeVideo(private val context: Context, eglBase: EglBase, p
     fun frameGenProblem(): Int = synchronized(lock) { if (attached) WaylandCompositor.nativeFrameGenProblem() else -1 }
 
     fun release() {
-        egl.release()
+        synchronized(lock) { released = true }
+        releaseEgl()
+        val leftover: List<RetiredReader>
+        val activeImages: List<Image>
+        val activeReader: ImageReader?
         synchronized(lock) {
             if (attached) { WaylandCompositor.nativeStreamMode(false); letGo() }
             attached = false; surface = null
-            held.forEach { runCatching { it.close() } }; held.clear()
-            reader?.close(); reader = null
+            leftover = ArrayList(retiring).also { retiring.clear() }
+            activeImages = ArrayList(held).also { held.clear() }
+            activeReader = reader.also { reader = null }
         }
+        leftover.forEach { it.close() }
+        activeImages.forEach { runCatching { it.close() } }
+        activeReader?.let { runCatching { it.close() } }
         readerThread.quitSafely()
     }
 }

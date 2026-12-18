@@ -1,7 +1,9 @@
 package com.droiddeck.launcher.stores.xbox
 
 import android.content.Context
+import android.util.Log
 import org.json.JSONObject
+import java.io.File
 
 data class XboxCloudSettings(
     val resolution: String = "1080p",
@@ -58,9 +60,18 @@ data class XboxCloudSettings(
     companion object {
         private const val PREFS = "xbox_cloud"
         private const val KEY = "settings"
+        private const val FILE_NAME = "xbox_cloud_settings.json"
 
-        fun load(context: Context): XboxCloudSettings =
-            decode(context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString(KEY, null))
+        // Player activities run in :xcloudnative and :xboxcloud while Settings runs in the main process,
+        // so SharedPreferences' per-process memory cache goes stale across processes.
+        private fun settingsFile(context: Context) = File(context.filesDir, FILE_NAME)
+
+        fun load(context: Context): XboxCloudSettings {
+            val file = settingsFile(context)
+            val text = runCatching { if (file.isFile) file.readText() else null }.getOrNull()
+                ?: context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString(KEY, null)
+            return decode(text)
+        }
 
         internal fun decode(text: String?): XboxCloudSettings = runCatching {
             val json = JSONObject(text ?: return XboxCloudSettings())
@@ -94,7 +105,25 @@ data class XboxCloudSettings(
         }.getOrDefault(XboxCloudSettings())
 
         fun save(context: Context, settings: XboxCloudSettings) {
-            context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putString(KEY, settings.toJson()).apply()
+            val json = settings.toJson()
+            val dir = context.filesDir
+            val target = File(dir, FILE_NAME)
+            val savedFile = runCatching {
+                dir.mkdirs()
+                val tmp = File.createTempFile("$FILE_NAME.", ".tmp", dir)
+                try {
+                    tmp.writeText(json)
+                    if (!tmp.renameTo(target)) {
+                        target.writeText(json)
+                        tmp.delete()
+                    }
+                } catch (e: Exception) {
+                    tmp.delete()
+                    throw e
+                }
+            }.isSuccess
+            context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putString(KEY, json).apply()
+            if (!savedFile) Log.w("XboxCloudSettings", "could not write ${target.path}")
         }
 
         val LANGUAGES = listOf("" to "Device language", "en-US" to "English (US)", "en-GB" to "English (UK)", "de-DE" to "Deutsch",

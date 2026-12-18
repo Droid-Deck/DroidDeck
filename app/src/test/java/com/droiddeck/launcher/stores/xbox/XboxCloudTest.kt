@@ -26,6 +26,32 @@ class XboxCloudTest {
         assertEquals("tizen", XboxCloudSettings(resolution = "1080p_hq").osName)
     }
 
+    @Test fun settingsLoadPrefersDiskFileOverStaleSharedPreferencesCache() {
+        val context = androidx.test.core.app.ApplicationProvider.getApplicationContext<android.content.Context>()
+        val prefs = context.getSharedPreferences("xbox_cloud", android.content.Context.MODE_PRIVATE)
+        prefs.edit().putString("settings", XboxCloudSettings(resolution = "1080p").toJson()).commit()
+
+        XboxCloudSettings.save(context, XboxCloudSettings(resolution = "1080p_hq", bitrateMbps = 15))
+        // Simulate another process holding a stale SharedPreferences cache from before save().
+        prefs.edit().putString("settings", XboxCloudSettings(resolution = "1080p", bitrateMbps = 0).toJson()).commit()
+
+        val loaded = XboxCloudSettings.load(context)
+        assertEquals("1080p_hq", loaded.resolution)
+        assertEquals("tizen", loaded.osName)
+        assertEquals(15, loaded.bitrateMbps)
+    }
+
+    @Test fun settingsLoadFallsBackToLegacySharedPreferencesWhenFileMissing() {
+        val context = androidx.test.core.app.ApplicationProvider.getApplicationContext<android.content.Context>()
+        java.io.File(context.filesDir, "xbox_cloud_settings.json").delete()
+        context.getSharedPreferences("xbox_cloud", android.content.Context.MODE_PRIVATE)
+            .edit().putString("settings", XboxCloudSettings(resolution = "720p").toJson()).commit()
+
+        val loaded = XboxCloudSettings.load(context)
+        assertEquals("720p", loaded.resolution)
+        assertEquals("android", loaded.osName)
+    }
+
     @Test fun addedCloudGamesKeepValidRowsOnly() {
         val list = listOf(XboxCloudGames.Entry("9AAAAAAAAAAA", "A game", "https://store-images.s-microsoft.com/p", null))
         val decoded = XboxCloudGames.decode(XboxCloudGames.encode(list))
