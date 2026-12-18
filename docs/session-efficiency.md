@@ -36,6 +36,8 @@ pending handoff or queued waiter. Admission leaves the expiry unchanged and requ
 90 seconds remaining to cover the first one-minute heartbeat. A valid `reserve --human` token
 works for its owner. The probe is unpacked, verified and cleaned up
 inside one device command, so a later handoff does not require a second command to delete it.
+If the session changes or a handoff prevents final verification, the completed trace is retained
+with an endpoint error. Capture and replay suppress display and efficiency results for that trace.
 Use a stripped binary if the encoded command exceeds the size limit. Replay reports `lab` as
 null for older traces without that field and captures without an active Lab label.
 

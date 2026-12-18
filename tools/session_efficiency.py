@@ -155,6 +155,8 @@ def analyze(record):
     result = scheduler(lines, record["uid"], record["game"], host)
     flags = []
     try:
+        if record.get("endpoint_error"):
+            raise ValueError(record["endpoint_error"])
         result.update(display(lines, len(record["layers"]), start, end))
     except ValueError as error:
         flags.append(str(error))
@@ -304,10 +306,14 @@ def capture(args):
     trace = shell(command, timeout=args.seconds + 100)
     if not trace.endswith("\nDONE"):
         raise ValueError("incomplete capture")
-    if (build, lab, session) != check_session(args.appid, package) or layers != game_layers(package):
-        raise ValueError("build, session or layer set changed")
+    endpoint_error = None
+    try:
+        if (build, lab, session) != check_session(args.appid, package) or layers != game_layers(package):
+            endpoint_error = "build, session or layer set changed"
+    except (OSError, ValueError, KeyError, TypeError, subprocess.TimeoutExpired):
+        endpoint_error = "session endpoint unverified"
     return dict(build=build, lab=lab, package=package, appid=args.appid, uid=uid, game=args.game, scene=args.scene,
-                hud=args.hud, seconds=args.seconds, layers=layers, trace=trace)
+                hud=args.hud, seconds=args.seconds, layers=layers, trace=trace, endpoint_error=endpoint_error)
 
 
 def main():

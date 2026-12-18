@@ -138,13 +138,27 @@ class SessionEfficiencyTest(unittest.TestCase):
                     patch.object(meter, "game_layers", side_effect=[["live"], layers]), \
                     patch.object(meter, "shell") as shell:
                 shell.side_effect = [f"package:{meter.PACKAGE} uid:10001", "trace\nDONE"]
-                with self.assertRaisesRegex(ValueError, "changed"):
-                    meter.capture(args)
+                self.assertIn("changed", meter.capture(args)["endpoint_error"])
                 self.assertEqual(shell.call_count, 2)
                 command = shell.call_args.args[0]
                 self.assertLess(command.index("trap "), command.index("base64 -d"))
                 self.assertIn(hashlib.sha256(args.meter.read_bytes()).hexdigest(), command)
                 self.assertNotIn("ddmeter-", command)
+
+    def test_handoff_after_probe_preserves_unverified_trace(self):
+        args = SimpleNamespace(appid=42, meter=Path(__file__), seconds=1, game="game", scene="title", hud="off")
+        trace = sample()["trace"] + "\nDONE"
+        with patch.dict("os.environ", ADB_SERIAL="device", DD_LEASE="lease"), \
+                patch.object(meter, "check_session", side_effect=[("abc", None, "id"), ValueError("handoff")]), \
+                patch.object(meter, "game_layers", return_value=["live", "old"]) as layers, \
+                patch.object(meter, "shell", side_effect=[f"package:{meter.PACKAGE} uid:10001", trace]):
+            record = meter.capture(args)
+            layers.assert_called_once()
+        self.assertEqual(record["trace"], trace)
+        result = meter.analyze(json.loads(json.dumps(record)))
+        self.assertIn("session endpoint unverified", result["flags"])
+        self.assertIsNone(result["frames"])
+        self.assertIsNone(result["frames_per_usb_j"])
 
     def test_alternate_package_record_survives_replay(self):
         package = "com.droiddeck.launcher.debug"
