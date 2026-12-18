@@ -23,14 +23,17 @@ inline bool xr_gpu_dimensions(uint32_t width, uint32_t height) {
 }
 
 enum class XrGpuFrameState { Invalid, Stale, Ready };
+enum class XrGpuClock { Monotonic, SuspendAdjusted };
 inline XrGpuFrameState xr_gpu_frame_state(const XrGpuFrame &frame, uint32_t width, uint32_t height,
-                                         uint64_t previous, int64_t now) {
+                                         uint64_t previous, int64_t now, XrGpuClock clock = XrGpuClock::Monotonic) {
     if (frame.slot >= XR_GPU_SLOTS || (frame.flags & ~XR_GPU_BGRA) || !xr_frame_valid(frame.header)
         || frame.header.width != width || frame.header.height != height || frame.header.frame_id <= previous)
         return XrGpuFrameState::Invalid;
-    // Suspension can shift the guest clock after a frame has already been captured.
-    return frame.header.captured_ns > now + 100000000LL || now - frame.header.captured_ns > 200000000LL
-        ? XrGpuFrameState::Stale : XrGpuFrameState::Ready;
+    const int64_t age = now - frame.header.captured_ns;
+    // A suspend adjustment can move the guest clock behind an in-flight frame.
+    if (age < -100000000LL)
+        return clock == XrGpuClock::SuspendAdjusted ? XrGpuFrameState::Stale : XrGpuFrameState::Invalid;
+    return age > 200000000LL ? XrGpuFrameState::Stale : XrGpuFrameState::Ready;
 }
 
 inline bool xr_gpu_send(int socket, const void *data, size_t size, const int *fds = nullptr, unsigned count = 0) {

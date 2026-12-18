@@ -84,7 +84,7 @@ public:
         }
         XrGpuFrame frame;
         if (!xr_gpu_receive(peer_, &frame, sizeof(frame))) { Disconnect(); return false; }
-        auto state = xr_gpu_frame_state(frame, width_, height_, lastFrame_, now_());
+        auto state = xr_gpu_frame_state(frame, width_, height_, lastFrame_, now_(), XrGpuClock::SuspendAdjusted);
         if (state == XrGpuFrameState::Invalid) {
             rejected_++; Disconnect(); return false;
         }

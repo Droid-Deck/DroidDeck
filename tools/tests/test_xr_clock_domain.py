@@ -97,14 +97,22 @@ static void tracking_and_gpu(int control) {
 
         XrGpuFrame gpu;
         gpu.header = frame(1, guest_now);
-        assert(xr_gpu_frame_state(gpu, 8, 4, 0, guest_now) == XrGpuFrameState::Ready);
+        auto guest_state = [&](uint64_t previous = 0) {
+            return xr_gpu_frame_state(gpu, 8, 4, previous, guest_now, XrGpuClock::SuspendAdjusted);
+        };
+        assert(guest_state() == XrGpuFrameState::Ready);
         if (shift) assert(xr_gpu_frame_state(gpu, 8, 4, 0, host_now) == XrGpuFrameState::Stale);
         gpu.header.captured_ns = guest_now - 1000000000LL;
-        assert(xr_gpu_frame_state(gpu, 8, 4, 0, guest_now) == XrGpuFrameState::Stale);
-        gpu.header.captured_ns = guest_now + 1000000000LL;
-        assert(xr_gpu_frame_state(gpu, 8, 4, 0, guest_now) == XrGpuFrameState::Stale);
-        gpu.header.width = 10;
+        assert(guest_state() == XrGpuFrameState::Stale);
+        gpu.header.captured_ns = guest_now + 100000000LL;
+        assert(guest_state() == XrGpuFrameState::Ready);
+        assert(xr_gpu_frame_state(gpu, 8, 4, 0, guest_now) == XrGpuFrameState::Ready);
+        gpu.header.captured_ns++;
+        assert(guest_state() == XrGpuFrameState::Stale);
         assert(xr_gpu_frame_state(gpu, 8, 4, 0, guest_now) == XrGpuFrameState::Invalid);
+        assert(guest_state(1) == XrGpuFrameState::Invalid);
+        gpu.header.width = 10;
+        assert(guest_state() == XrGpuFrameState::Invalid);
     }
 }
 
