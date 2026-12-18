@@ -94,7 +94,7 @@ data class PairRow(
     val complete: Boolean,
     val installed: Boolean,
     val active: Boolean,
-    /** A newer build of this installed pair (its build date), or null. */
+    //  A newer build of this installed pair (its build date), or null.
     val update: String? = null,
 )
 
@@ -118,7 +118,7 @@ class GpuDriversState(
     val unsupported: Boolean = false,
     val auto: Boolean = true,
     val powerVr: Boolean = false,
-    /** The selected runtime supplies DXVK for PowerVR game launches. */
+    //  The selected runtime supplies DXVK for PowerVR game launches.
     val systemPowerVr: Boolean = false,
     val pairs: List<PairRow> = emptyList(),
     val busy: String? = null,
