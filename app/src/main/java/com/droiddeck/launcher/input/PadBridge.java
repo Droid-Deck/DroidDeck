@@ -12,6 +12,7 @@ import com.droiddeck.launcher.session.SessionState;
 
 import java.io.File;
 import java.util.Arrays;
+import java.util.BitSet;
 import java.util.HashMap;
 import java.util.Map;
 import java.util.concurrent.atomic.AtomicIntegerArray;
@@ -537,11 +538,48 @@ public final class PadBridge {
         return Math.max(Math.abs(x), Math.abs(y)) >= DEAD_ZONE;
     }
 
-    static final class XrAxes {
+    static final class XrCapture {
         static final int LEFT_TRIGGER = 4, RIGHT_TRIGGER = 8, HAT_X = 16, HAT_Y = 32;
         private int held, blocked;
+        private final BitSet heldKeys = new BitSet();
+        private final BitSet blockedKeys = new BitSet();
 
-        void capture() { blocked = held; }
+        void capture() {
+            blocked = held;
+            blockedKeys.or(heldKeys);
+        }
+
+        boolean suppressKey(KeyEvent event, boolean menu) {
+            int code = event.getKeyCode();
+            if (event.getAction() == KeyEvent.ACTION_UP) {
+                boolean captured = blockedKeys.get(code);
+                heldKeys.clear(code);
+                blockedKeys.clear(code);
+                return menu || captured;
+            }
+            if (event.getAction() == KeyEvent.ACTION_DOWN) {
+                heldKeys.set(code);
+                if (menu || blocked(axisForKey(code))) blockedKeys.set(code);
+            }
+            return menu || blockedKeys.get(code);
+        }
+
+        // Some pads report the same physical control as both a key and an axis.
+        private static int axisForKey(int code) {
+            switch (code) {
+                case KeyEvent.KEYCODE_BUTTON_L2: return LEFT_TRIGGER;
+                case KeyEvent.KEYCODE_BUTTON_R2: return RIGHT_TRIGGER;
+                case KeyEvent.KEYCODE_DPAD_LEFT:
+                case KeyEvent.KEYCODE_DPAD_RIGHT: return HAT_X;
+                case KeyEvent.KEYCODE_DPAD_UP:
+                case KeyEvent.KEYCODE_DPAD_DOWN: return HAT_Y;
+                default: return 0;
+            }
+        }
+
+        boolean suppressAxis(int key, boolean active, boolean menu) {
+            return suppress(axisForKey(key), active, menu || blockedKeys.get(key));
+        }
 
         boolean blocked(int control) { return (blocked & control) != 0; }
 
@@ -565,7 +603,7 @@ public final class PadBridge {
         return onMotionEvent(event, null, false);
     }
 
-    synchronized boolean onMotionEvent(MotionEvent event, XrAxes capture, boolean menu) {
+    synchronized boolean onMotionEvent(MotionEvent event, XrCapture capture, boolean menu) {
         InputDevice device = event.getDevice();
         if (!isControllerMotionEvent(event, device) || isExcluded(event.getDeviceId())) return false;
         if (event.getAction() != MotionEvent.ACTION_MOVE) return false;
@@ -593,10 +631,12 @@ public final class PadBridge {
         if (capture != null) {
             if (capture.suppressStick(LEFT_STICK, lx, ly, stickDeadZone, menu)) lx = ly = 0f;
             if (side < 0 && capture.suppressStick(RIGHT_STICK, rx, ry, stickDeadZone, menu)) rx = ry = 0f;
-            if (hasLeft && capture.suppress(XrAxes.LEFT_TRIGGER, lt != 0f, menu)) lt = 0f;
-            if (hasRight && capture.suppress(XrAxes.RIGHT_TRIGGER, rt != 0f, menu)) rt = 0f;
-            if (capture.suppress(XrAxes.HAT_X, Math.abs(hatX) > .5f, menu)) hatX = 0f;
-            if (capture.suppress(XrAxes.HAT_Y, Math.abs(hatY) > .5f, menu)) hatY = 0f;
+            if (hasLeft && capture.suppressAxis(KeyEvent.KEYCODE_BUTTON_L2, lt != 0f, menu)) lt = 0f;
+            if (hasRight && capture.suppressAxis(KeyEvent.KEYCODE_BUTTON_R2, rt != 0f, menu)) rt = 0f;
+            if (capture.suppressAxis(hatX < 0f ? KeyEvent.KEYCODE_DPAD_LEFT : KeyEvent.KEYCODE_DPAD_RIGHT,
+                    Math.abs(hatX) > .5f, menu)) hatX = 0f;
+            if (capture.suppressAxis(hatY < 0f ? KeyEvent.KEYCODE_DPAD_UP : KeyEvent.KEYCODE_DPAD_DOWN,
+                    Math.abs(hatY) > .5f, menu)) hatY = 0f;
             if (menu) return true;
         }
         int slot = slotFor(device);
@@ -914,6 +954,15 @@ public final class PadBridge {
     }
 
     public synchronized void releaseAll() {
+        releaseAll(inputRouter == null);
+    }
+
+    synchronized void releaseForXrMenu() {
+        // XR tracks physical releases itself, so the router won't see captured key-up events.
+        releaseAll(true);
+    }
+
+    private void releaseAll(boolean clearPhysical) {
         guideTapGeneration++;
         vrStickTapPressed = false;
         vrStickTapGeneration++;
@@ -929,15 +978,15 @@ public final class PadBridge {
         if (inputRouter == null) for (TouchSource source : touchSources.values()) source.raw.clear();
         routedTouch.clear();
         DeckControls.INSTANCE.suspend();
-        if (inputRouter == null) clearPlayerState(0);
+        if (clearPhysical) clearPlayerState(0);
         homeGuidePressed = false;
         homeGuideSlot = -1;
         clearBackQamWrites();
         backQamPressed = false;
-        if (inputRouter == null) releaseBackPaddles();
+        if (clearPhysical) releaseBackPaddles();
         publish();
         for (int slot = 1; slot < SLOTS; slot++) {
-            if (inputRouter == null) clearPlayerState(slot);
+            if (clearPhysical) clearPlayerState(slot);
             if (playerWriters[slot] == null) continue;
             publish(slot);
         }

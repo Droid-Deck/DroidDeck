@@ -242,8 +242,13 @@ class XrGamepadInputTest {
         input.setMenuOpen(false)
         assertFalse(pad().isDown(PadState.A))
         assertFalse(pad().isDown(PadState.B))
+        assertTrue(key(KeyEvent.KEYCODE_BUTTON_A, repeat = 1))
+        assertTrue(key(KeyEvent.KEYCODE_BUTTON_B, repeat = 1))
+        assertFalse(pad().isDown(PadState.A))
+        assertFalse(pad().isDown(PadState.B))
         assertTrue(key(KeyEvent.KEYCODE_BUTTON_B, KeyEvent.ACTION_UP))
         assertFalse(pad().isDown(PadState.B))
+        assertTrue(key(KeyEvent.KEYCODE_BUTTON_A, KeyEvent.ACTION_UP))
         assertTrue(key(KeyEvent.KEYCODE_BUTTON_A))
         assertTrue(joyMotion(device, MotionEvent.AXIS_X to -.75f))
         assertEquals(0f, pad().leftX)
@@ -253,6 +258,91 @@ class XrGamepadInputTest {
         assertTrue(joyMotion(device, MotionEvent.AXIS_X to -.75f))
         assertTrue(pad().isDown(PadState.A))
         assertEquals(-.75f, pad().leftX)
+    }
+
+    @Test fun routedButtonReleasedInsideMenuAcceptsTheNextPhysicalPress() {
+        bridge.setInputRouter(InputRouter(object : InputOutput {
+            override fun key(code: Int, down: Boolean) {}
+            override fun button(code: Int, down: Boolean) {}
+            override fun pointer(dx: Float, dy: Float) {}
+            override fun scroll(steps: Int) {}
+            override fun command(command: InputCommand) {}
+            override fun requestMotion() {}
+        }))
+        assertTrue(key(KeyEvent.KEYCODE_BUTTON_A))
+        assertTrue(pad().isDown(PadState.A))
+        input.setMenuOpen(true)
+        bridge.setInputEnabled(false)
+        assertTrue(key(KeyEvent.KEYCODE_BUTTON_A, KeyEvent.ACTION_UP))
+        assertTrue(key(KeyEvent.KEYCODE_BUTTON_B))
+        bridge.setInputEnabled(true)
+        input.setMenuOpen(false)
+        assertTrue(key(KeyEvent.KEYCODE_BUTTON_B, repeat = 1))
+        assertFalse(pad().isDown(PadState.B))
+        assertTrue(key(KeyEvent.KEYCODE_BUTTON_A))
+        assertTrue(pad().isDown(PadState.A))
+    }
+
+    @Test fun menuKeysStayCapturedAcrossFocusAndDeviceChangesUntilReleaseOrDisconnect() {
+        input.setMenuOpen(true)
+        assertTrue(key(KeyEvent.KEYCODE_DPAD_UP))
+        assertTrue(key(KeyEvent.KEYCODE_BUTTON_MODE))
+        input.focus(false)
+        input.setMenuOpen(false)
+        input.focus(true)
+        input.onInputDeviceChanged(device.id)
+        assertTrue(key(KeyEvent.KEYCODE_DPAD_UP, repeat = 2))
+        assertFalse(pad().up)
+        assertTrue(key(KeyEvent.KEYCODE_BUTTON_MODE))
+        assertEquals(0, input.menuSequence)
+        assertTrue(key(KeyEvent.KEYCODE_DPAD_UP, KeyEvent.ACTION_UP))
+        assertTrue(key(KeyEvent.KEYCODE_DPAD_UP))
+        assertTrue(pad().up)
+        input.onInputDeviceRemoved(device.id)
+        input.onInputDeviceAdded(device.id)
+        assertTrue(key(KeyEvent.KEYCODE_BUTTON_MODE))
+        assertEquals(1, input.menuSequence)
+    }
+
+    @Test fun menuCaptureIsIndependentForEachGamepad() {
+        val second = InputDeviceBuilder.newBuilder().setId(92).setName("Second gamepad")
+            .setDescriptor("xr-second").setExternal(true).setSources(InputDevice.SOURCE_GAMEPAD).build()
+        shadowOf(RuntimeEnvironment.getApplication().getSystemService(InputManager::class.java)).addInputDevice(second)
+        input.onInputDeviceAdded(second.id)
+        input.setMenuOpen(true)
+        assertTrue(key(KeyEvent.KEYCODE_BUTTON_A))
+        input.setMenuOpen(false)
+        assertTrue(joyKey(second, 0, code = KeyEvent.KEYCODE_BUTTON_A))
+        assertTrue(JoyConPadTest.RecordingWriter.pads[1]!!.isDown(PadState.A))
+        assertTrue(key(KeyEvent.KEYCODE_BUTTON_A, repeat = 1))
+        assertFalse(pad().isDown(PadState.A))
+    }
+
+    @Test fun delayedTriggerAndDpadReportsCannotBypassCapturedControls() {
+        input.setMenuOpen(true)
+        assertTrue(joyMotion(device, MotionEvent.AXIS_LTRIGGER to .8f, MotionEvent.AXIS_HAT_X to 1f))
+        assertTrue(key(KeyEvent.KEYCODE_BUTTON_R2))
+        assertTrue(key(KeyEvent.KEYCODE_DPAD_UP))
+        input.setMenuOpen(false)
+        assertTrue(key(KeyEvent.KEYCODE_BUTTON_L2))
+        assertTrue(key(KeyEvent.KEYCODE_DPAD_RIGHT))
+        assertEquals(0f, pad().leftTrigger)
+        assertFalse(pad().right)
+        assertTrue(joyMotion(device, MotionEvent.AXIS_LTRIGGER to .7f, MotionEvent.AXIS_RTRIGGER to .9f,
+            MotionEvent.AXIS_HAT_X to 1f, MotionEvent.AXIS_HAT_Y to -1f))
+        assertEquals(0f, pad().leftTrigger)
+        assertEquals(0f, pad().rightTrigger)
+        assertFalse(pad().right || pad().up)
+        for (code in listOf(KeyEvent.KEYCODE_BUTTON_L2, KeyEvent.KEYCODE_BUTTON_R2,
+                KeyEvent.KEYCODE_DPAD_UP, KeyEvent.KEYCODE_DPAD_RIGHT)) {
+            assertTrue(key(code, KeyEvent.ACTION_UP))
+        }
+        assertTrue(joyMotion(device, MotionEvent.AXIS_LTRIGGER to 0f))
+        assertTrue(key(KeyEvent.KEYCODE_BUTTON_L2))
+        assertEquals(1f, pad().leftTrigger)
+        assertTrue(joyMotion(device, MotionEvent.AXIS_RTRIGGER to .9f, MotionEvent.AXIS_HAT_Y to -1f))
+        assertEquals(.9f, pad().rightTrigger)
+        assertTrue(pad().up)
     }
 
     @Test fun stickFirstMovedInsideTheMenuMustReturnToCenterBeforeGameplay() {
