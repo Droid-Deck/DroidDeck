@@ -19,10 +19,8 @@ import com.droiddeck.launcher.runtime.LinuxRuntime
 import com.droiddeck.launcher.wayland.BottomDesktopCompositorService as Comp
 import java.io.File
 
-/**
- * KDE Plasma on the bottom screen while the session keeps the top one: its own compositor process
- * ([Comp]) and a second guest started with the session's environment, like the bottom-screen terminal.
- */
+// KDE Plasma on the bottom screen while the session keeps the top one: its own compositor process
+// ([Comp]) and a second guest started with the session's environment, like the bottom-screen terminal.
 object BottomDesktop {
     private const val TAG = "BottomDesktop"
     const val SCRIPT = "/usr/local/bin/droiddeck-bottom-desktop"
@@ -57,17 +55,17 @@ object BottomDesktop {
     private var service: Messenger? = null
     private var binding: ServiceConnection? = null
     private var pendingAttach: Message? = null
-    /** The desktop guest's proot: -1 when there is none, 0 while it is being started. */
+    //  The desktop guest's proot: -1 when there is none, 0 while it is being started.
     @Volatile private var guestPid = -1
 
-    /** The proot to freeze with the session when it pauses. */
+    //  The proot to freeze with the session when it pauses.
     val suspendPid: Int get() = guestPid
     private var guestGeneration = 0
     var outputSize = 0 to 0
         private set
     private var attachedSurface: Surface? = null
     private var cursorShown = false
-    /** The session generation whose launch the running compositor and guest belong to; -1 when none. */
+    //  The session generation whose launch the running compositor and guest belong to; -1 when none.
     private var owner = -1
 
     private val replies = Messenger(object : Handler(Looper.getMainLooper()) {
@@ -110,7 +108,7 @@ object BottomDesktop {
 
     fun removeListener(listener: () -> Unit) { listeners.remove(listener) }
 
-    /** Called on the main thread when a text field in the desktop gains or loses focus (droiddeck-ime's report). */
+    //  Called on the main thread when a text field in the desktop gains or loses focus (droiddeck-ime's report).
     fun setTextInputListener(listener: ((Boolean) -> Unit)?) { onTextInput = listener }
 
     private fun watchIme(dir: File) {
@@ -196,7 +194,7 @@ object BottomDesktop {
         send(target, Message.obtain(null, Comp.MSG_POINTER, x, y))
     }
 
-    /** Button, wheel and finger-scroll input, using the `WaylandCompositor.SCENE_*` types `nativeSendSceneInput` takes. */
+    //  Button, wheel and finger-scroll input, using the `WaylandCompositor.SCENE_*` types `nativeSendSceneInput` takes.
     fun sendScene(type: Int, a: Int, b: Int = 0) {
         val target = service ?: return
         send(target, Message.obtain(null, Comp.MSG_SCENE, type, a).apply {
@@ -209,7 +207,7 @@ object BottomDesktop {
         service?.let { send(it, Message.obtain(null, Comp.MSG_CURSOR, if (on) 1 else 0, 0)) }
     }
 
-    /** False when the next attach starts a new compositor process, which needs a surface no earlier one used. */
+    //  False when the next attach starts a new compositor process, which needs a surface no earlier one used.
     val connected: Boolean get() = service != null
 
     fun sendKey(evdev: Int, down: Boolean) {
