@@ -265,8 +265,10 @@ sample_layers() {{
 }}
 condition
 sample_layers > "$tmp/display"
-"$tmp/meter" {uid} {seconds} > "$tmp/sample" &
+exec 3>"$tmp/sample"
+"$tmp/meter" {uid} {seconds} >&3 3>&- &
 pid=$!
+exec 3>&-
 for i in $(seq 1 {2 * seconds + 10}); do
     kill -0 "$pid" 2>/dev/null || break
     sleep .5

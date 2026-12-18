@@ -32,7 +32,8 @@ Capture checks the APK commit, active Lab label, session, foreground app, game a
 ends. It runs for 8–120 seconds plus setup and final checks. It never launches a game, resets
 SurfaceFlinger statistics or changes charging. Release the device after restoring your session
 and settings. Guarded preflight and probe commands use `droiddeckctl --new-work` to decline a
-pending handoff or queued waiter before extending the lease. A valid `reserve --human` token
+pending handoff or queued waiter. Admission leaves the expiry unchanged and requires at least
+90 seconds remaining to cover the first one-minute heartbeat. A valid `reserve --human` token
 works for its owner. The probe is unpacked, verified and cleaned up
 inside one device command, so a later handoff does not require a second command to delete it.
 Use a stripped binary if the encoded command exceeds the size limit. Replay reports `lab` as

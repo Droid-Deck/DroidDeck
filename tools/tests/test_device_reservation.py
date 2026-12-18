@@ -25,10 +25,25 @@ class ReservationTest(unittest.TestCase):
         self.assertNotIn("id", lease.public(self.state, 110, 900))
 
     def test_new_work_checks_the_admitting_touch(self):
-        with patch.object(lease, "guard") as guard:
+        with patch.object(lease, "guard", return_value={"status": "reserved"}) as guard:
             with lease.working("adb", "device", "package", new_work=True):
                 pass
             guard.assert_called_once_with("adb", "device", "package", "admit")
+
+    def test_handoff_during_admission_commit_prevents_work(self):
+        self.state["lease"]["id"] = lease.hashlib.sha256(b"owner").hexdigest()
+        with patch.dict(lease.os.environ, DD_LEASE="owner"), \
+                patch.object(lease, "snapshot", return_value=("rev", self.state, 400, 1000)), \
+                patch.object(lease, "commit") as save:
+            def request(*args):
+                self.state["_requested"] = True
+                return True
+
+            save.side_effect = request
+            with self.assertRaisesRegex(lease.LeaseError, "handoff"):
+                with lease.working("adb", "device", "package", new_work=True):
+                    self.fail("started after handoff")
+            self.assertEqual(self.state["lease"]["until"], 1000)
 
     def test_new_work_refusal_leaves_expiry_and_heartbeat_alone(self):
         for reason in ({"_requested": True}, {"queue": [{"owner": "next"}]}, {"_personal": {}}):
@@ -39,7 +54,9 @@ class ReservationTest(unittest.TestCase):
             self.assertEqual(before, state["lease"])
         self.state["lease"]["human"] = True
         self.assertTrue(lease.change(self.state, 900, 1800, "windows", "admit"))
-        self.assertEqual(self.state["lease"]["until"], 1800)
+        self.assertEqual(self.state["lease"]["until"], 1000)
+        with self.assertRaisesRegex(lease.LeaseError, "ending soon"):
+            lease.change(self.state, 911, 1811, "windows", "admit")
 
     def test_watermark_shows_task_without_changing_cli_identity(self):
         self.state["lease"].update(owner="Claude@desktop/abc", purpose="  Library\nratings ", pr=4114, hidden=140)

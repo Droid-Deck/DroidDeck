@@ -179,6 +179,7 @@ class SessionEfficiencyTest(unittest.TestCase):
             exe = path / "probe"
             subprocess.run(["cc", Path(meter.__file__).with_name("session_meter.c"), "-o", exe], check=True)
             script = meter.script_for(exe.read_bytes(), 10001, 8, ["surface"])
+            self.assertLess(script.index('exec 3>"$tmp/sample"'), script.index('"$tmp/meter" 10001 8 >&3'))
             script = script.replace("/data/local/tmp/", "./")
             demo = """settings() { echo 57; }
 dumpsys() {
