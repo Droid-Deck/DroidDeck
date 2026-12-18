@@ -126,6 +126,19 @@ private val OtherApps = Color(0xFF3A3F48)
 private val Shape22 = RoundedCornerShape(18.dp)
 
 private fun gb(bytes: Long) = StorageState.format(bytes)
+\nprivate fun showSkippedCleanup(context: Context, items: Set<CleanItem>) {
+    if (items.isEmpty()) return
+    val labels = items.sortedBy { it.ordinal }.map { item ->
+        context.getString(when (item) {
+            CleanItem.LEFTOVERS -> R.string.storage_item_leftovers
+            CleanItem.LEFTOVERS_UNSURE -> R.string.storage_item_leftovers_unsure
+            CleanItem.SHADERS -> R.string.storage_item_shaders
+            else -> R.string.storage_item_leftovers
+        })
+    }
+    Toast.makeText(context, context.getString(R.string.storage_cleanup_skipped, labels.joinToString()), Toast.LENGTH_LONG).show()
+}
+
 private const val ONE_MB = 1024L * 1024
 
 @OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
@@ -600,7 +613,7 @@ private fun CleanUpDialog(report: StorageReport, sessionRunning: Boolean, onDism
         confirmButton = {
             if (selected.isNotEmpty() && !sessionRunning && !StorageState.busy) {
                 FocusText(stringResource(R.string.storage_free_button, gb(total)), pal.signal) {
-                    StorageState.clean(ctx, selected) { onDismiss() }
+                    StorageState.clean(ctx, selected) { result ->\n                        showSkippedCleanup(ctx, result.skippedItems)\n                        onDismiss()\n                    }
                 }
             }
         },
@@ -1110,7 +1123,7 @@ private fun GameDataView(report: StorageReport, sessionRunning: Boolean, onBack:
                         SecondaryButton(stringResource(R.string.storage_clean_up), compact = true, enabled = !busy) { onOpenCleanup() }
                     } else {
                         SecondaryButton(stringResource(R.string.storage_remove), compact = true, enabled = !busy && !StorageState.preserveGameFiles) {
-                            if (!StorageState.preserveGameFiles) StorageState.clean(ctx, setOf(CleanItem.LEFTOVERS)) { }
+                            if (!StorageState.preserveGameFiles) StorageState.clean(ctx, setOf(CleanItem.LEFTOVERS)) { result -> showSkippedCleanup(ctx, result.skippedItems) }
                         }
                     }
                 },
