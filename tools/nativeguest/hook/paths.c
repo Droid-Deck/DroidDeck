@@ -1,6 +1,6 @@
 // Part of libddnatv-hook.so, included by ddnatv-hook.c (one translation unit, so the
 // parts share their static functions and are built with the same command as before).
-//
+
 // Path translation: Ubuntu paths (/usr, /etc, ...) mapped into the rootfs, Android's own mounts
 // left alone, and the library directories of the rootfs.
 
@@ -1305,4 +1305,4 @@ static const char *map_at(int dirfd, const char *rel, char *buf, size_t size) {
         (pathname) = buf;                                                         \
     }
 #define DDNATV_AT_REMAP(dirfd, pathname) DDNATV_AT_REMAP_NAMED(dirfd, pathname, ddnatv_at_buf)
-#endif /* !DDNATV_HOST_TEST */
+#endif // !DDNATV_HOST_TEST
