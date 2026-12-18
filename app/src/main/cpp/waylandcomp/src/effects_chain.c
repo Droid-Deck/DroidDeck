@@ -277,6 +277,7 @@ static VkSampler g_sampler;
 enum { P_SGSR, P_SGSR_HQ, P_NIS, P_EASU, P_RCAS, P_CAS, P_COLOR, P_FXAA, P_FXAA_TOON, P_SMAA_EDGE, P_SMAA_WEIGHTS, P_SMAA_BLEND, P_TOON, P_TOON_COLOR, P_HDR, P_NTSC, P_CRT, P_CRT_GLOW_H, P_CRT_GLOW_V, P_CRT_NEW_PIXIE, P_CRT_GUEST, P_CRT_LOTTES, P_CRT_PVM, P_CRT_LCD, P_CRT_HYLLIAN, P_CRT_GEOM, P_DEBAND, P_NIS_LUMA, P_COUNT };
 static VkPipeline g_pipe[P_COUNT];
 static unsigned char g_crt_pipe_attempted[P_COUNT];
+static int g_crt_pipe_mode;
 
 static int crt_needs_glow(int crt) { return (crt >= 2 && crt <= 5) || crt == 7 || crt == 8; }
 static int crt_variant_slot(int crt) {
@@ -390,33 +391,49 @@ static int target_ensure_format(struct fx_target *t, int w, int h,
                             .arrayLayers = 1, .samples = VK_SAMPLE_COUNT_1_BIT, .tiling = VK_IMAGE_TILING_OPTIMAL,
                             .usage = usage,
                             .sharingMode = VK_SHARING_MODE_EXCLUSIVE, .initialLayout = VK_IMAGE_LAYOUT_UNDEFINED};
-    VkResult r = g_vk.CreateImage(g_dev, &ii, NULL, &t->img);
-    if (r != VK_SUCCESS) { droiddeck_log("error", "effects: %s image %dx%d: vkCreateImage %d", what, w, h, (int)r); return -1; }
+    VkImage img = VK_NULL_HANDLE;
+    VkDeviceMemory mem = VK_NULL_HANDLE;
+    VkImageView view = VK_NULL_HANDLE;
+    VkFramebuffer fb = VK_NULL_HANDLE;
+    VkDescriptorSet ds = VK_NULL_HANDLE;
+    VkResult r = g_vk.CreateImage(g_dev, &ii, NULL, &img);
+    if (r != VK_SUCCESS) {
+        droiddeck_log("error", "effects: %s image %dx%d: vkCreateImage %d", what, w, h, (int)r);
+        return -1;
+    }
     VkMemoryRequirements req;
-    g_vk.GetImageMemoryRequirements(g_dev, t->img, &req);
+    g_vk.GetImageMemoryRequirements(g_dev, img, &req);
     int idx = memtype(req.memoryTypeBits, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT);
     if (idx < 0) idx = memtype(req.memoryTypeBits, 0);
     VkMemoryAllocateInfo mai = {.sType = VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO, .allocationSize = req.size,
                                 .memoryTypeIndex = (uint32_t)(idx < 0 ? 0 : idx)};
-    r = g_vk.AllocateMemory(g_dev, &mai, NULL, &t->mem);
+    r = g_vk.AllocateMemory(g_dev, &mai, NULL, &mem);
     if (r != VK_SUCCESS) {
         droiddeck_log("error", "effects: %s image %dx%d (%llu bytes): vkAllocateMemory %d", what, w, h,
                    (unsigned long long)req.size, (int)r);
-        target_destroy(t); return -1;
+        mem = VK_NULL_HANDLE;
+        goto fail;
     }
-    r = g_vk.BindImageMemory(g_dev, t->img, t->mem, 0);
+    r = g_vk.BindImageMemory(g_dev, img, mem, 0);
     if (r != VK_SUCCESS) {
         droiddeck_log("error", "effects: %s image %dx%d: vkBindImageMemory %d", what, w, h, (int)r);
-        target_destroy(t); return -1;
+        goto fail;
     }
-    if (!(t->view = make_view(t->img, format))) { target_destroy(t); return -1; }
+    if (!(view = make_view(img, format))) goto fail;
     VkFramebufferCreateInfo fi = {.sType = VK_STRUCTURE_TYPE_FRAMEBUFFER_CREATE_INFO, .renderPass = render_pass,
-                                  .attachmentCount = 1, .pAttachments = &t->view, .width = (uint32_t)w,
+                                  .attachmentCount = 1, .pAttachments = &view, .width = (uint32_t)w,
                                   .height = (uint32_t)h, .layers = 1};
-    if (render_pass && g_vk.CreateFramebuffer(g_dev, &fi, NULL, &t->fb) != VK_SUCCESS) { target_destroy(t); return -1; }
-    if (!(t->ds = alloc_ds(t->view))) { target_destroy(t); return -1; }
-    t->w = w; t->h = h;
+    if (render_pass && g_vk.CreateFramebuffer(g_dev, &fi, NULL, &fb) != VK_SUCCESS) { fb = VK_NULL_HANDLE; goto fail; }
+    if (!(ds = alloc_ds(view))) goto fail;
+    *t = (struct fx_target){.img = img, .mem = mem, .view = view, .fb = fb, .ds = ds, .w = w, .h = h};
     return 0;
+fail:
+    if (ds) g_vk.FreeDescriptorSets(g_dev, g_dpool, 1, &ds);
+    if (fb) g_vk.DestroyFramebuffer(g_dev, fb, NULL);
+    if (view) g_vk.DestroyImageView(g_dev, view, NULL);
+    if (img) g_vk.DestroyImage(g_dev, img, NULL);
+    if (mem) g_vk.FreeMemory(g_dev, mem, NULL);
+    return -1;
 }
 
 static int target_ensure(struct fx_target *t, int w, int h,
@@ -686,6 +703,7 @@ static void objects_destroy(void) {
     g_smaa_edge_rp = VK_NULL_HANDLE; g_smaa_weights_rp = VK_NULL_HANDLE;
     g_nis_fast = 0; g_nis_attempted = 0; g_upscale_half = 0;
     memset(g_crt_pipe_attempted, 0, sizeof(g_crt_pipe_attempted));
+    g_crt_pipe_mode = 0;
     g_ready = 0;
 }
 
@@ -774,6 +792,7 @@ static int objects_ensure(void) {
     g_nis_fast = 0;
     g_nis_attempted = 0;
     memset(g_crt_pipe_attempted, 0, sizeof(g_crt_pipe_attempted));
+    g_crt_pipe_mode = 0;
     g_ready = 1;
     droiddeck_log("effects", "shared resources ready on %s; effect pipelines are created when needed", vkp_gpu_name());
     return 0;
@@ -863,14 +882,27 @@ static int pipelines_ensure(int spatial, const struct fx_settings *s) {
     if (s->hdr_on) MK(1, P_HDR, hdr_code, "hdr");
     if (s->ntsc) MK(1, P_NTSC, ntsc_code, "ntsc");
     if (s->crt) MK(1, P_CRT, crt_code, "crt");
+    if (s->crt != g_crt_pipe_mode) {
+        memset(g_crt_pipe_attempted, 0, sizeof(g_crt_pipe_attempted));
+        g_crt_pipe_mode = s->crt;
+    }
     if (s->crt >= 2 && s->crt <= 8) {
+        int vert_failed = 0;
 #define MK_OPT(slot, code, name) do { \
         if (!g_pipe[slot] && !g_crt_pipe_attempted[slot]) { \
             g_crt_pipe_attempted[slot] = 1; \
-            if (!vert && !(vert = shader(upscale_vert_code, sizeof(upscale_vert_code)))) goto fail; \
-            g_pipe[slot] = post_pipeline_for_renderpass(vert, code, sizeof(code), g_rp, name, g_pl); \
-            if (!g_pipe[slot]) \
-                droiddeck_log("error", "effects: optional CRT pipeline %s failed to build; falling back to Classic CRT", name); \
+            if (!vert && !vert_failed) { \
+                vert = shader(upscale_vert_code, sizeof(upscale_vert_code)); \
+                if (!vert) { \
+                    vert_failed = 1; \
+                    droiddeck_log("error", "effects: vertex shader failed for optional CRT pipeline %s; falling back to Classic CRT", name); \
+                } \
+            } \
+            if (vert) { \
+                g_pipe[slot] = post_pipeline_for_renderpass(vert, code, sizeof(code), g_rp, name, g_pl); \
+                if (!g_pipe[slot]) \
+                    droiddeck_log("error", "effects: optional CRT pipeline %s failed to build; falling back to Classic CRT", name); \
+            } \
         } \
     } while (0)
         if (crt_needs_glow(s->crt)) {
