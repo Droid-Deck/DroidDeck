@@ -6575,6 +6575,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
     private fun updatePointerCapture() {
         if (!::surfaceView.isInitialized) return
         applyKeyboardCapture()
+        applyPlatformPointer(appUiOwnsPointer())
         val view = window.decorView
         val want = (pointerLocked || relativeMouseAttached()) && sessionOwnsInput() && hasWindowFocus() && pointerAttached()
         releaseDesktopMouseGrab()
@@ -6654,7 +6655,11 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
     private fun otherUiOwnsPointer(): Boolean =
         pcKeyboardOpen || achievementsOpen || inputSettingsOpen || pipUi || glassesOutputActive || bottomOutputActive || touchEditorOpen || wowChatOnTop
 
-    private fun appUiOwnsPointer(): Boolean = drawerOpen || otherUiOwnsPointer()
+    private fun appUiOwnsPointer(): Boolean =
+        drawerOpen || otherUiOwnsPointer() && !(glassesOutputActive && !otherPanelOwnsPointer() && mouseAttached())
+
+    private fun otherPanelOwnsPointer(): Boolean =
+        pcKeyboardOpen || achievementsOpen || inputSettingsOpen || pipUi || bottomOutputActive || touchEditorOpen || wowChatOnTop
 
     /** A touch-only docked menu leaves the game cursor alone, so controller pointer moves stay visible. */
     private fun cursorHiddenByUi(): Boolean = menuOwnsController || otherUiOwnsPointer()
