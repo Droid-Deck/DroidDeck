@@ -43,7 +43,7 @@ import com.droiddeck.launcher.power.PowerPause
 import com.droiddeck.launcher.power.PowerUiState
 import java.util.Locale
 
-/** The Power page of the in-session drawer. Everything it shows comes from [PowerManager.ui]. */
+// The Power page of the in-session drawer. Everything it shows comes from [PowerManager.ui].
 @Composable
 internal fun DrawerPowerPage(host: MenuHost, a: DrawerActions, track: (String) -> Modifier) {
     val context = LocalContext.current
@@ -506,7 +506,7 @@ private fun foreignName(limit: ForeignLimit): String = when (limit.kind) {
     ForeignLimit.Kind.GPU_MAX -> stringResource(R.string.power_foreign_gpu_max)
 }
 
-/** The Power status for the Performance HUD's header; null while DroidDeck is not managing power. */
+// The Power status for the Performance HUD's header; null while DroidDeck is not managing power.
 @Composable
 internal fun powerHudLabel(): String? {
     val ui = PowerManager.ui
