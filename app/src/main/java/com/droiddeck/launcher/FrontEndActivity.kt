@@ -1059,6 +1059,7 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
     private fun beginUiLaunch(): LaunchTicket {
         val dropped = launchCoordinator.pendingLink()
         val ticket = launchCoordinator.beginLaunch()
+        clearUncommittedUiLaunch()
         if (dropped != null) {
             gameLinkReading = false
             if (intent === dropped.owner) clearGameLinkIntent(dropped.owner)
@@ -2186,6 +2187,10 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
     /** A replacement activity intent supersedes anything this activity has not dispatched yet. */
     private fun supersedeUncommittedLaunch() {
         launchCoordinator.cancelAll()
+        clearUncommittedUiLaunch()
+    }
+
+    private fun clearUncommittedUiLaunch() {
         queuedLaunch.clear()
         showPhantomGate = false
         pendingSwitch = null
