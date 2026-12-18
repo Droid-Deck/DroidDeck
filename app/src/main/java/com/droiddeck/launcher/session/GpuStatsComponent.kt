@@ -192,10 +192,8 @@ class GpuStatsComponent(
         runCatching { com.droiddeck.launcher.wayland.WaylandCompositor.nativeSetGpuTiming(on) }
     }
 
-    /**
-     * Busy time the layer (tools/gpuload) writes per process, plus [extra] (the compositor's own GPU time), as a share
-     * of wall time between two reads.
-     */
+    // Busy time the layer (tools/gpuload) writes per process, plus [extra] (the compositor's own GPU time), as a share
+    // of wall time between two reads.
     internal class LayerLoad(
         private val dir: File,
         private val clock: () -> Long = System::nanoTime,
@@ -252,11 +250,9 @@ class GpuStatsComponent(
         }
     }
 
-    /**
-     * Busy share over the last [WINDOW] reads from [KgslBusy] running totals (busy samples, samples, samples with
-     * new ringbuffer work). Not [working] until new work has been seen; [failed] once [GIVE_UP_SAMPLES] samples
-     * passed without any.
-     */
+    // Busy share over the last [WINDOW] reads from [KgslBusy] running totals (busy samples, samples, samples with
+    // new ringbuffer work). Not [working] until new work has been seen; [failed] once [GIVE_UP_SAMPLES] samples
+    // passed without any.
     internal class MemstoreLoad(private val counts: () -> LongArray?) {
         var working = false
             private set
@@ -287,7 +283,7 @@ class GpuStatsComponent(
             return ((now[0] - base[0]) * 100 / (now[1] - base[1])).coerceIn(0, 100)
         }
 
-        /** The totals stop while sampling is off; the next reading starts a new window. */
+        //  The totals stop while sampling is off; the next reading starts a new window.
         fun pause() {
             window.clear()
         }
@@ -358,10 +354,10 @@ class GpuStatsComponent(
         const val GUEST_LOAD_DIR = "/run/droiddeck-hud/gpu-load"
         private const val LAYER_SOURCE = "Vulkan timing: games ($GUEST_LOAD_DIR) + DroidDeck compositor"
 
-        /** Where the running session's GPU feeds come from, for the HUD diagnostics export. */
+        //  Where the running session's GPU feeds come from, for the HUD diagnostics export.
         @Volatile var sources = ""
 
-        /** Why the no-root GPU readers work or not, for the HUD diagnostics export; empty where they were not needed. */
+        //  Why the no-root GPU readers work or not, for the HUD diagnostics export; empty where they were not needed.
         fun readerStatus(): String =
             if (KgslBusy.status == "not tried" && KgslClock.status == "not tried") ""
             else "kgsl memstore ${KgslBusy.status}; GPU cycle counter ${KgslClock.status}"
@@ -374,10 +370,10 @@ class GpuStatsComponent(
         // the whole session.
         internal fun createMissing(files: List<File>) = files.forEach { runCatching { it.createNewFile() } }
 
-        /** True when this app can see kgsl but none of its GPU load nodes (SELinux-blocked, e.g. the Retroid Pocket Duo). */
+        //  True when this app can see kgsl but none of its GPU load nodes (SELinux-blocked, e.g. the Retroid Pocket Duo).
         fun loadBlocked(): Boolean = File(KGSL).exists() && !File(GPUBUSY).canRead() && LOAD_SOURCES.none { File(it).canRead() }
 
-        /** Turns on the in-game layer (tools/gpuload) where the load is blocked; empty elsewhere. */
+        //  Turns on the in-game layer (tools/gpuload) where the load is blocked; empty elsewhere.
         private fun noLoadNode(): Boolean = noLoadNode(File(KGSL).exists(), HudMetrics::gpuUsagePaths)
 
         internal fun noLoadNode(kgsl: Boolean, loadNodes: () -> List<String>): Boolean =
