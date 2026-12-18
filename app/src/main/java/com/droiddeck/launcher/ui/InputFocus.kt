@@ -23,7 +23,7 @@ import androidx.compose.ui.semantics.toggleableState
 import androidx.compose.ui.state.ToggleableState
 import androidx.compose.ui.unit.dp
 
-/** A row that shows focus and answers the controller's A button, like the rest of the settings widgets. */
+//  A row that shows focus and answers the controller's A button, like the rest of the settings widgets.
 @Composable
 internal fun Modifier.focusRow(shape: Shape = RoundedCornerShape(10.dp), role: Role = Role.Button, enabled: Boolean = true, checked: Boolean? = null, onClick: () -> Unit): Modifier {
     val source = remember { MutableInteractionSource() }
