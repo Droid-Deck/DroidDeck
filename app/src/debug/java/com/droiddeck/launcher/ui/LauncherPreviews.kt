@@ -20,7 +20,7 @@ import androidx.compose.ui.graphics.Color
 import com.droiddeck.launcher.R
 import com.droiddeck.launcher.input.SecondScreenMode
 
-/** The launcher as a whole: rail and page, opened on each tab through FrontEndState.navigate. */
+// The launcher as a whole: rail and page, opened on each tab through FrontEndState.navigate.
 @Composable
 private fun Launcher(tab: String, games: List<com.droiddeck.launcher.frontend.Library.SteamGame> = sampleGames, ready: Boolean = true) =
     PreviewHost { FrontEndScreen(sampleState(games = games, navigate = tab, ready = ready), sampleActions) }
@@ -31,7 +31,7 @@ private fun Launcher(tab: String, games: List<com.droiddeck.launcher.frontend.Li
 @DroidDeckPreviews @Composable private fun LibraryEmptyPreview() = Launcher("games", games = emptyList())
 @DroidDeckPreviews @Composable private fun LibraryRatingsPreview() = RatedLibrary()
 
-/** The Library sorted by Metacritic score with ratings on the cards; the scores are seeded so nothing is looked up. */
+// The Library sorted by Metacritic score with ratings on the cards; the scores are seeded so nothing is looked up.
 @Composable
 private fun RatedLibrary() {
     val context = androidx.compose.ui.platform.LocalContext.current
@@ -57,7 +57,7 @@ private fun RatedLibrary() {
 @DroidDeckPreviews @Composable private fun SettingsPreview() = Launcher("setup")
 @DroidDeckPreviews @Composable private fun RuntimeMissingPreview() = Launcher("setup", ready = false)
 
-/** [content] over a stand-in wallpaper as the frost shows it, with see-through [cards] or solid ones. */
+// [content] over a stand-in wallpaper as the frost shows it, with see-through [cards] or solid ones.
 @Composable
 private fun Frosted(transparency: Int = FROST_WALLPAPER_DEFAULT, cards: Boolean = false, cardTransparency: Int = FROST_DEFAULT, content: @Composable () -> Unit) =
     DroidDeckTheme(frost = FrostChoice(transparency, cards, cardTransparency)) {
@@ -69,7 +69,7 @@ private fun Frosted(transparency: Int = FROST_WALLPAPER_DEFAULT, cards: Boolean 
 private fun FrostedLauncher(tab: String, transparency: Int = FROST_WALLPAPER_DEFAULT, cards: Boolean = false, cardTransparency: Int = FROST_DEFAULT) =
     Frosted(transparency, cards, cardTransparency) { FrontEndScreen(sampleState(navigate = tab), sampleActions) }
 
-/** A settings step opened over frosted page text with see-through cards: the step is solid, so none of the text shows through it. */
+// A settings step opened over frosted page text with see-through cards: the step is solid, so none of the text shows through it.
 @Composable
 private fun FrostedStepOut() = Frosted(cards = true) {
     val text: @Composable (Int) -> String = { androidx.compose.ui.res.stringResource(it) }
@@ -101,7 +101,7 @@ private fun FrostedStepOut() = Frosted(cards = true) {
 @DroidDeckPreviews @Composable private fun FrostedSettingsClearestPreview() = FrostedLauncher("setup", transparency = FROST_MAX, cards = true, cardTransparency = FROST_MAX)
 @DroidDeckPreviews @Composable private fun FrostedStepOutPreview() = FrostedStepOut()
 
-/** The in-game menu on one page, as a session shows it. */
+// The in-game menu on one page, as a session shows it.
 @Composable
 private fun SessionMenu(page: SessionDrawerPage, steam: Boolean = true, desktop: Boolean = false, saveStates: Boolean = false) = PreviewHost {
     SessionDrawer(true, page, controllerActive = true, onPageChange = {}, a = sampleDrawerActions(steam, desktop, snapshotsOn = saveStates))
@@ -114,14 +114,14 @@ private fun SessionMenu(page: SessionDrawerPage, steam: Boolean = true, desktop:
 @DroidDeckPreviews @Composable private fun SessionMenuSaveStatePreview() = SessionMenu(SessionDrawerPage.SESSION, saveStates = true)
 @DroidDeckPreviews @Composable private fun SessionMenuDesktopPreview() = SessionMenu(SessionDrawerPage.CONTROLLER, steam = false, desktop = true)
 
-/** The in-game menu docked on the bottom screen, with the screen picker in its header. */
+// The in-game menu docked on the bottom screen, with the screen picker in its header.
 @Composable
 private fun DockedMenu(page: SessionDrawerPage) = PreviewHost {
     SessionDrawer(true, page, controllerActive = false, onPageChange = {},
         a = sampleDrawerActions(secondScreen = SecondScreenMode.KEYBOARD_TRACKPAD), docked = true)
 }
 
-/** The bottom screen's bar on a panel: the panel's name is the screen picker. */
+// The bottom screen's bar on a panel: the panel's name is the screen picker.
 @Composable
 private fun BottomPanelBar() = PreviewHost {
     val modes = secondScreenModes(false, deckPad = false, sessionPanels = true, desktop = false)
@@ -132,7 +132,7 @@ private fun BottomPanelBar() = PreviewHost {
     }
 }
 
-/** Settings › Performance as the launcher embeds it, with the Steam interface choices on Auto. */
+// Settings › Performance as the launcher embeds it, with the Steam interface choices on Auto.
 @Composable
 private fun Performance() = PreviewHost {
     Column(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background).verticalScroll(rememberScrollState())) {
@@ -156,11 +156,11 @@ private fun Performance() = PreviewHost {
 @DroidDeckPreviews @Composable private fun SessionMenuDockedDisplayPreview() = DockedMenu(SessionDrawerPage.DISPLAY)
 @DroidDeckPreviews @Composable private fun BottomPanelBarPreview() = BottomPanelBar()
 
-/** Controller settings as the launcher opens them: profiles, what they are used for, and touch control size. */
+// Controller settings as the launcher opens them: profiles, what they are used for, and touch control size.
 @Composable
 private fun ControllerSettings() = PreviewHost { InputSettingsPage(onBack = {}) }
 
-/** Buttons and sticks: the controller drawing with A picked, and what it does. */
+// Buttons and sticks: the controller drawing with A picked, and what it does.
 @Composable
 private fun ControllerButtons() = PreviewHost {
     val context = androidx.compose.ui.platform.LocalContext.current
@@ -169,7 +169,7 @@ private fun ControllerButtons() = PreviewHost {
         profileLabel(context, library.profile(com.droiddeck.launcher.input.InputProfile.GAME)), null, {}, {})
 }
 
-/** The on-screen layout editor with the D-pad's down arm picked, its panel docked away from it. */
+// The on-screen layout editor with the D-pad's down arm picked, its panel docked away from it.
 @Composable
 private fun LayoutEditorSelected() = PreviewHost {
     val context = androidx.compose.ui.platform.LocalContext.current
@@ -201,7 +201,7 @@ private val sampleOffers = listOf(
     sampleOffer("source-console", "Source Console", "Quick save and load, the current map and the console. No mod needed.", 620, installed = false),
 )
 
-/** The bottom screen's companion list, as the Packages button opens it over a game, on the game's tab or the full list. */
+// The bottom screen's companion list, as the Packages button opens it over a game, on the game's tab or the full list.
 @Composable
 private fun BottomCompanionPackages(game: String?, allTab: Boolean = false) = PreviewHost {
     val state = CompanionPackagesState(
@@ -221,10 +221,10 @@ private fun BottomCompanionPackages(game: String?, allTab: Boolean = false) = Pr
 
 @DroidDeckPreviews @Composable private fun BottomCompanionPackagesPreview() = BottomCompanionPackages("Stardew Valley")
 
-/** The Library and Stores tabs read store accounts, which load on a background thread. */
+// The Library and Stores tabs read store accounts, which load on a background thread.
 private val storesLoaded = { com.droiddeck.launcher.stores.StoresState.accountsLoaded }
 
-/** Every preview above, for the render test. Add a case when adding a preview. */
+// Every preview above, for the render test. Add a case when adding a preview.
 internal val previewCases: List<PreviewCase> = portsPreviewCases + componentsPreviewCases + nexusPreviewCases + listOf(
     PreviewCase("steam-tab") { Launcher("steam") },
     PreviewCase("library", storesLoaded) { Launcher("games") },
@@ -260,7 +260,7 @@ internal val previewCases: List<PreviewCase> = portsPreviewCases + componentsPre
     PreviewCase("bottom-companion-all") { BottomCompanionPackages(null, allTab = true) },
 ) + powerPreviewCases
 
-/** A stand-in for a game's picture: sky, hills and a sun. */
+// A stand-in for a game's picture: sky, hills and a sun.
 private fun samplePicture(): androidx.compose.ui.graphics.ImageBitmap {
     val bitmap = android.graphics.Bitmap.createBitmap(960, 540, android.graphics.Bitmap.Config.ARGB_8888)
     val canvas = android.graphics.Canvas(bitmap)
