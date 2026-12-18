@@ -118,6 +118,8 @@ class FakePage:
     def compat(self, call):
         name, _, args = call.partition("(")
         args = json.loads("[%s]" % args[:-1])
+        if name == "resume":
+            return self.compat("get(0)")
         if name == "get":
             return {"selected": self.mapping.get(str(args[0]), ""), "fallback": "proton_experimental", "tools": self.known}
         if name == "many":
@@ -879,7 +881,7 @@ class ReconcileTest(unittest.TestCase):
             with self.assertRaises(StopIteration):
                 LIVE["Helper"].serve(helper, watcher)
         self.assertEqual(helper.reconcile.call_count, 2)
-        helper.ensure_tools.assert_called_once()
+        self.assertEqual(helper.ensure_tools.call_count, 2)
         helper.close_chooser.assert_not_called()
         helper.page.ws.close.assert_not_called()
 
@@ -910,6 +912,86 @@ class ReconcileTest(unittest.TestCase):
         self.reconcile(page)
         self.assertEqual(page.sets, [])
         self.assertEqual(page.mapping["10"], TOOL_11)
+
+    def test_validation_timeout_retries_and_drains_the_previous_read(self):
+        page = FakePage({"0": TOOL}, [TOOL, TOOL_11])
+        original = page.compat
+        clock = mock.Mock()
+        clock.monotonic.return_value = 0
+        calls = []
+
+        def compat(call):
+            calls.append(call)
+            if call.startswith("many("):
+                if clock.monotonic.return_value == 31:
+                    clock.monotonic.return_value = 32
+                    raise TimeoutError("validation")
+                clock.monotonic.return_value = 31
+            return original(call)
+
+        page.compat = compat
+        self.helper.page = page
+        with mock.patch.dict(self.helper.reconcile.__globals__, time=clock):
+            self.assertFalse(self.helper.reconcile())
+            self.assertEqual(page.sets, [])
+            self.assertFalse((self.state / "state.json").exists())
+            calls.clear()
+            self.assertTrue(self.helper.reconcile())
+        self.assertEqual(calls[0], "resume()")
+        self.assertTrue(page.sets)
+
+    def test_failed_steam_write_does_not_commit_a_slow_mirror(self):
+        page = FakePage({"0": TOOL, "10": TOOL, "11": TOOL}, [TOOL, TOOL_11])
+        self.write_games({"10": {"valve": True, "dir": "Proton 11.0 (ARM64)"}})
+        state = self.reconcile(page)
+        page.mapping.update({"10": TOOL, "11": ""})
+        original = page.compat
+        clock = mock.Mock()
+        clock.monotonic.return_value = 0
+
+        def compat(call):
+            if call.startswith("many("):
+                clock.monotonic.return_value = 31
+            if call.startswith("set("):
+                raise RuntimeError("assignment")
+            return original(call)
+
+        page.compat = compat
+        with mock.patch.dict(self.helper.reconcile.__globals__, time=clock):
+            with self.assertRaisesRegex(RuntimeError, "assignment"):
+                self.helper.reconcile()
+        self.assertEqual(self.games(), state["games_applied"])
+        page.compat = original
+        page.mapping["10"] = TOOL_11
+        self.reconcile(page)
+        self.assertEqual(page.mapping["10"], TOOL_11)
+
+    def test_edit_during_steam_write_preserves_the_edit_and_completed_assignments(self):
+        page = FakePage({"0": TOOL, "10": TOOL, "11": TOOL}, [TOOL, TOOL_11])
+        picked = {"valve": True, "dir": "Proton 11.0 (ARM64)"}
+        self.write_games({"10": picked})
+        self.reconcile(page)
+        page.mapping.update({"10": TOOL, "11": ""})
+        original = page.compat
+        clock = mock.Mock()
+        clock.monotonic.return_value = 0
+
+        def compat(call):
+            if call.startswith("many("):
+                clock.monotonic.return_value = 31
+            if call.startswith("set("):
+                self.write_games({"11": picked})
+            return original(call)
+
+        page.compat = compat
+        with mock.patch.dict(self.helper.reconcile.__globals__, time=clock):
+            self.assertFalse(self.helper.reconcile())
+        self.assertEqual(self.games(), {"11": picked})
+        self.assertEqual(json.loads((self.state / "state.json").read_text())["auto"]["11"], TOOL)
+        page.compat = original
+        state = self.reconcile(page)
+        self.assertEqual(state["games_applied"], self.games())
+        self.assertEqual(page.mapping["11"], TOOL_11)
 
     def test_a_steam_pick_of_our_proton_becomes_the_app_choice_live(self):
         page = FakePage({"0": TOOL, "10": TOOL, "11": TOOL}, [TOOL, TOOL_11])
