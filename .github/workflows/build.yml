@@ -49,10 +49,8 @@ jobs:
         with:
           ref: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.sha || github.sha }}
           fetch-depth: 0
-          sparse-checkout: |
-            /*
-            !/docs/releases/media/
-          sparse-checkout-cone-mode: false
+          # Inventory reads every tracked file. Fetch the working tree together and keep history blobless.
+          filter: blob:none
           persist-credentials: false
       - name: Pin and merge the APK source
         id: merge
@@ -77,7 +75,10 @@ jobs:
           git fetch --no-tags origin main
           echo "base-sha=$(git rev-parse origin/main)" >> "$GITHUB_OUTPUT"
       - name: Verify checked-in binary provenance
-        run: python3 tools/provenance/check.py
+        run: |
+          # With the blobs local, use the index for media so checkout filters cannot change the bytes verified.
+          git sparse-checkout set --no-cone '/*' '!/docs/releases/media/'
+          python3 tools/provenance/check.py
       - name: Record pinned source tree
         id: source
         run: echo "tree-sha=$(git rev-parse 'HEAD^{tree}')" >> "$GITHUB_OUTPUT"
