@@ -94,7 +94,7 @@ internal fun DrawerEntryHint(steam: Boolean, inverted: Boolean, onOpen: () -> Un
     }
 }
 
-/** A Quest has no system Back gesture, so a laser drag in from the right edge stands in for it. */
+//  A Quest has no system Back gesture, so a laser drag in from the right edge stands in for it.
 @Composable
 internal fun DrawerEdgeSwipe(onBack: () -> Unit) {
     val density = LocalDensity.current
