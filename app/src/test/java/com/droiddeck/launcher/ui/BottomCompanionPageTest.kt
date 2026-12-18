@@ -1,5 +1,6 @@
 package com.droiddeck.launcher.ui
 
+import com.droiddeck.launcher.companion.CompanionStore
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -94,19 +95,46 @@ class BottomCompanionPageTest {
     }
 
     @Test
-    fun changingSessionsInvalidatesAppRunsEvenIfTheAppIdIsTheSame() {
+    fun exitingBeforeInstallFinishesKeepsThePreferenceWithoutAStaleNotice() {
         val panel = CompanionPanelState()
         panel.updateSession("old", running = true)
         panel.updateGame(stardew, null)
-        val old = panel.view.game
-        panel.changePackage(old, keepLibraryOpen = true, restartNeeded = true) {}
+        val initiatingGame = panel.view.game
+        panel.updateSession(null, running = false)
+        var saved = false
+        panel.changePackage(initiatingGame, keepLibraryOpen = true, restartNeeded = true) { saved = true }
         panel.updateSession("new", running = true)
         panel.updateGame(stardew, null)
-        panel.changePackage(old, keepLibraryOpen = true, restartNeeded = true) {
-            error("Old job must not enable itself in a new run")
-        }
+        assertTrue(saved)
         assertFalse(panel.view.restartNeeded)
         assertFalse(panel.view.libraryOpen)
+    }
+
+    @Test
+    fun relaunchBeforeTheChangeFinishesGetsTheRestartNotice() {
+        val panel = CompanionPanelState()
+        panel.updateGame(stardew, setOf(stardew))
+        val initiatingGame = panel.view.game
+        panel.changePackage(initiatingGame, keepLibraryOpen = true, restartNeeded = true) {
+            panel.updateGame(null, emptySet())
+            panel.updateGame(stardew, setOf(stardew))
+        }
+        assertTrue(panel.view.restartNeeded)
+        assertTrue(panel.view.libraryOpen)
+    }
+
+    @Test
+    fun launchPublicationErrorStillShowsRestartIfThePackageChanged() {
+        val panel = CompanionPanelState()
+        panel.updateGame(stardew, setOf(stardew))
+        val result = runCatching {
+            panel.changePackage(panel.view.game, keepLibraryOpen = true, restartNeeded = true) {
+                throw CompanionStore.LaunchPublishException(IllegalStateException("Publish failed"))
+            }
+        }
+        assertTrue(result.isFailure)
+        assertTrue(panel.view.restartNeeded)
+        assertTrue(panel.view.libraryOpen)
     }
 
     @Test

@@ -71,14 +71,19 @@ object CompanionStore {
     /** The catalog hash [id] was installed from, or null when it was imported from a file. */
     fun catalogSha(context: Context, id: String): String? = prefs(context).getString("catalog.$id", null)
 
+    /** The saved choice and files changed, but the guest launch configuration did not publish. */
+    internal class LaunchPublishException(cause: Exception) : IllegalStateException(cause.message, cause)
+
     /** Turns [id] on for [appId], or every package off with null, and installs or removes its game files. */
     fun setEnabled(context: Context, appId: Long, id: String?): Unit = synchronized(lock) {
         val next = id?.let { requireNotNull(get(context, it)) { "No companion package '$it'" } }
         if (next != null) require(appId in next.manifest.steamApps) { "${next.manifest.name} is not made for app $appId" }
         CompanionGameFiles.remove(context, appId)
         prefs(context).edit().apply { if (next == null) remove("app.$appId") else putString("app.$appId", next.manifest.id) }.commit()
+        var applied = false
         try {
             if (next != null) CompanionGameFiles.apply(context, next, appId)
+            applied = true
         } catch (error: Exception) {
             runCatching { CompanionGameFiles.remove(context, appId) }
             prefs(context).edit().remove("app.$appId").commit()
@@ -86,6 +91,9 @@ object CompanionStore {
         } finally {
             try {
                 publishLaunch(context)
+            } catch (error: Exception) {
+                if (applied) throw LaunchPublishException(error)
+                throw error
             } finally {
                 revision.intValue++
             }
