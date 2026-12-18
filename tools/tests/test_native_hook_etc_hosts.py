@@ -114,51 +114,66 @@ static void test_hosts_parsing(void) {
 static void test_nsswitch_parsing(void) {
     ddnatv_hosts_nss_t nss;
 
-    parse_hosts_nss_spec("files dns", &nss);
+    assert(parse_hosts_nss_spec("files dns", &nss) == 1);
     assert(nss.count == 2 && nss.order[0] == DDNATV_HOSTS_SRC_FILES && nss.order[1] == DDNATV_HOSTS_SRC_DNS);
     assert(nss.action[0][DDNATV_NSS_ST_SUCCESS] == DDNATV_NSS_ACT_RETURN);
     assert(nss.action[0][DDNATV_NSS_ST_NOTFOUND] == DDNATV_NSS_ACT_CONTINUE);
     assert(nss.action[0][DDNATV_NSS_ST_UNAVAIL] == DDNATV_NSS_ACT_CONTINUE);
     assert(nss.action[0][DDNATV_NSS_ST_TRYAGAIN] == DDNATV_NSS_ACT_CONTINUE);
 
-    parse_hosts_nss_spec("files [NOTFOUND=return] dns", &nss);
+    assert(parse_hosts_nss_spec("files [NOTFOUND=return] dns", &nss) == 1);
     assert(nss.count == 2 && nss.order[0] == DDNATV_HOSTS_SRC_FILES && nss.order[1] == DDNATV_HOSTS_SRC_DNS);
     assert(nss.action[0][DDNATV_NSS_ST_NOTFOUND] == DDNATV_NSS_ACT_RETURN);
     assert(nss.action[0][DDNATV_NSS_ST_UNAVAIL] == DDNATV_NSS_ACT_CONTINUE);
     assert(nss.action[1][DDNATV_NSS_ST_NOTFOUND] == DDNATV_NSS_ACT_CONTINUE);
 
-    parse_hosts_nss_spec("files [!UNAVAIL=return] dns", &nss);
+    assert(parse_hosts_nss_spec("files [!UNAVAIL=return] dns", &nss) == 1);
     assert(nss.count == 2 && nss.order[0] == DDNATV_HOSTS_SRC_FILES && nss.order[1] == DDNATV_HOSTS_SRC_DNS);
     assert(nss.action[0][DDNATV_NSS_ST_SUCCESS] == DDNATV_NSS_ACT_RETURN);
     assert(nss.action[0][DDNATV_NSS_ST_NOTFOUND] == DDNATV_NSS_ACT_RETURN);
     assert(nss.action[0][DDNATV_NSS_ST_TRYAGAIN] == DDNATV_NSS_ACT_RETURN);
     assert(nss.action[0][DDNATV_NSS_ST_UNAVAIL] == DDNATV_NSS_ACT_CONTINUE);
 
-    parse_hosts_nss_spec("files [SUCCESS=continue UNAVAIL=return] dns", &nss);
+    assert(parse_hosts_nss_spec("files [SUCCESS=continue UNAVAIL=return] dns", &nss) == 1);
     assert(nss.count == 2 && nss.action[0][DDNATV_NSS_ST_SUCCESS] == DDNATV_NSS_ACT_CONTINUE);
     assert(nss.action[0][DDNATV_NSS_ST_UNAVAIL] == DDNATV_NSS_ACT_RETURN);
 
-    parse_hosts_nss_spec("files", &nss);
+    assert(parse_hosts_nss_spec("files [NOTFOUND=continue] files [NOTFOUND=return] dns", &nss) == 1);
+    assert(nss.count == 3);
+    assert(nss.order[0] == DDNATV_HOSTS_SRC_FILES && nss.action[0][DDNATV_NSS_ST_NOTFOUND] == DDNATV_NSS_ACT_CONTINUE);
+    assert(nss.order[1] == DDNATV_HOSTS_SRC_FILES && nss.action[1][DDNATV_NSS_ST_NOTFOUND] == DDNATV_NSS_ACT_RETURN);
+    assert(nss.order[2] == DDNATV_HOSTS_SRC_DNS);
+
+    // Malformed rules are rejected without modifying the caller's configuration.
+    assert(parse_hosts_nss_spec("files dns", &nss) == 1);
+    assert(parse_hosts_nss_spec("files [NOTFOUND=return", &nss) == 0);
+    assert(nss.count == 2 && nss.order[0] == DDNATV_HOSTS_SRC_FILES && nss.order[1] == DDNATV_HOSTS_SRC_DNS);
+    assert(parse_hosts_nss_spec("files [NOTFOUND=bogus] dns", &nss) == 0);
+    assert(parse_hosts_nss_spec("[NOTFOUND=return] files", &nss) == 0);
+    assert(parse_nsswitch_hosts("hosts: files [NOTFOUND=return\n", &nss) == 0);
+    assert(nss.count == 2 && nss.order[0] == DDNATV_HOSTS_SRC_FILES && nss.order[1] == DDNATV_HOSTS_SRC_DNS);
+
+    assert(parse_hosts_nss_spec("files", &nss) == 1);
     assert(nss.count == 1 && nss.order[0] == DDNATV_HOSTS_SRC_FILES);
 
-    parse_hosts_nss_spec("dns", &nss);
+    assert(parse_hosts_nss_spec("dns", &nss) == 1);
     assert(nss.count == 1 && nss.order[0] == DDNATV_HOSTS_SRC_DNS);
 
-    parse_hosts_nss_spec("dns files", &nss);
+    assert(parse_hosts_nss_spec("dns files", &nss) == 1);
     assert(nss.count == 2 && nss.order[0] == DDNATV_HOSTS_SRC_DNS && nss.order[1] == DDNATV_HOSTS_SRC_FILES);
 
-    parse_hosts_nss_spec("resolve [!UNAVAIL=return] files myhostname dns", &nss);
+    assert(parse_hosts_nss_spec("resolve [!UNAVAIL=return] files myhostname dns", &nss) == 1);
     assert(nss.count == 2 && nss.order[0] == DDNATV_HOSTS_SRC_FILES && nss.order[1] == DDNATV_HOSTS_SRC_DNS);
     assert(nss.action[0][DDNATV_NSS_ST_NOTFOUND] == DDNATV_NSS_ACT_CONTINUE);
 
-    parse_hosts_nss_spec("files mdns4_minimal [NOTFOUND=return] droiddeck_android", &nss);
+    assert(parse_hosts_nss_spec("files mdns4_minimal [NOTFOUND=return] droiddeck_android", &nss) == 1);
     assert(nss.count == 2 && nss.order[0] == DDNATV_HOSTS_SRC_FILES && nss.order[1] == DDNATV_HOSTS_SRC_DNS);
     assert(nss.action[0][DDNATV_NSS_ST_NOTFOUND] == DDNATV_NSS_ACT_CONTINUE);
 
-    parse_hosts_nss_spec("unknown_only", &nss);
+    assert(parse_hosts_nss_spec("unknown_only", &nss) == 1);
     assert(nss.count == 0);
 
-    parse_hosts_nss_spec("", &nss);
+    assert(parse_hosts_nss_spec("", &nss) == 1);
     assert(nss.count == 0);
 
     assert(parse_nsswitch_hosts("passwd: files\n# hosts: dns\nhosts : files # comment\n", &nss) == 1);
@@ -288,6 +303,25 @@ int main(int argc, char **argv) {
         for (struct gaih_addrtuple *p = out; p; p = p->next) {
             char text[INET6_ADDRSTRLEN];
             printf("%s %s\n", inet_ntop(p->family, p->addr, text, sizeof(text)), p->name ? p->name : "-");
+        }
+        return 0;
+    }
+
+    if (!strcmp(mode, "nss2")) {
+        typedef enum nss_status (*fn_t)(const char *, int, struct hostent *, char *, size_t, int *, int *);
+        fn_t fn = (fn_t)dlsym(RTLD_DEFAULT, "_nss_droiddeck_android_gethostbyname2_r");
+        if (!fn) { puts("missing-sym"); return 0; }
+        struct hostent he;
+        char buf[4096];
+        int err = 0, herr = 0;
+        enum nss_status st = fn(node, AF_INET, &he, buf, sizeof(buf), &err, &herr);
+        if (st != NSS_STATUS_SUCCESS) {
+            printf("nss %d %d\n", (int)st, herr);
+            return 0;
+        }
+        for (char **ip = he.h_addr_list; *ip; ip++) {
+            char text[INET6_ADDRSTRLEN];
+            printf("%s %s\n", inet_ntop(he.h_addrtype, *ip, text, sizeof(text)), he.h_name ? he.h_name : "-");
         }
         return 0;
     }
@@ -655,6 +689,80 @@ class NativeHookEtcHostsTest(unittest.TestCase):
             self.assertEqual(["::ffff:192.0.2.3 v4fallback.test.invalid"], res.stdout.splitlines())
             self.assertEqual(["v4fallback-alias.test.invalid"], dns.requests)
             self.assertEqual([], dns.errors)
+
+    def test_nsswitch_malformed_repeated_errors_and_status(self):
+        # Malformed hosts: rule keeps the default files dns order rather than dropping DNS.
+        root_bad = self.make_root(
+            hosts_text="127.0.0.10 present.test.invalid\n",
+            nsswitch_text="hosts: files [NOTFOUND=return\n",
+        )
+        with MockDnsServer(root_bad / "run/nscd/socket", {"dns-only.test.invalid": ("192.0.2.55",)}) as dns:
+            res = self.run_hooked(root_bad, [str(self.probe_bin), "v4", "dns-only.test.invalid"])
+            self.assertEqual(["192.0.2.55 -"], res.stdout.splitlines())
+            self.assertEqual(["dns-only.test.invalid"], dns.requests)
+            self.assertEqual([], dns.errors)
+
+        # Repeated files occurrences keep distinct actions so the second stops before DNS.
+        root_rep = self.make_root(
+            hosts_text="127.0.0.10 present.test.invalid\n",
+            nsswitch_text="hosts: files [NOTFOUND=continue] files [NOTFOUND=return] dns\n",
+        )
+        with MockDnsServer(root_rep / "run/nscd/socket", {"dns-only.test.invalid": ("192.0.2.55",)}) as dns:
+            res = self.run_hooked(root_rep, [str(self.probe_bin), "v4", "dns-only.test.invalid"])
+            self.assertEqual(["noname"], res.stdout.splitlines())
+            self.assertEqual([], dns.requests)
+            self.assertEqual([], dns.errors)
+
+        # Unreadable /etc/hosts (directory -> getline EISDIR) is UNAVAIL, so [!UNAVAIL=return] falls through.
+        root_dir = self.make_root(
+            hosts_text=None,
+            nsswitch_text="hosts: files [!UNAVAIL=return] dns\n",
+        )
+        (root_dir / "etc/hosts").mkdir()
+        with MockDnsServer(root_dir / "run/nscd/socket", {"dns-only.test.invalid": ("192.0.2.55",)}) as dns:
+            res = self.run_hooked(root_dir, [str(self.probe_bin), "v4", "dns-only.test.invalid"])
+            self.assertEqual(["192.0.2.55 -"], res.stdout.splitlines())
+            self.assertEqual(["dns-only.test.invalid"], dns.requests)
+            self.assertEqual([], dns.errors)
+
+        # Terminal UNAVAIL is preserved for both NSS entry points (NSS_STATUS_UNAVAIL == -1).
+        root_term_unavail = self.make_root(
+            hosts_text=None,
+            nsswitch_text="hosts: files [UNAVAIL=return] dns\n",
+        )
+        with MockDnsServer(root_term_unavail / "run/nscd/socket", {"dns-only.test.invalid": ("192.0.2.55",)}) as dns:
+            res4 = self.run_hooked(root_term_unavail, [str(self.probe_bin), "nss4", "dns-only.test.invalid"])
+            self.assertEqual(["nss -1 3"], res4.stdout.splitlines())
+            res2 = self.run_hooked(root_term_unavail, [str(self.probe_bin), "nss2", "dns-only.test.invalid"])
+            self.assertEqual(["nss -1 3"], res2.stdout.splitlines())
+            self.assertEqual([], dns.requests)
+            self.assertEqual([], dns.errors)
+
+        # Clean files-only miss still returns NSS_STATUS_NOTFOUND (0) and HOST_NOT_FOUND (1).
+        root_clean_miss = self.make_root(
+            hosts_text="127.0.0.10 present.test.invalid\n",
+            nsswitch_text="hosts: files\n",
+        )
+        res4 = self.run_hooked(root_clean_miss, [str(self.probe_bin), "nss4", "absent.test.invalid"])
+        self.assertEqual(["nss 0 1"], res4.stdout.splitlines())
+        res2 = self.run_hooked(root_clean_miss, [str(self.probe_bin), "nss2", "absent.test.invalid"])
+        self.assertEqual(["nss 0 1"], res2.stdout.splitlines())
+
+        # Final status comes from the last evaluated source: dns TRYAGAIN followed by files NOTFOUND -> EAI_NONAME.
+        root_df_miss = self.make_root(
+            hosts_text="127.0.0.10 present.test.invalid\n",
+            nsswitch_text="hosts: dns files\n",
+        )
+        res = self.run_hooked(root_df_miss, [str(self.probe_bin), "v4", "absent.test.invalid"])
+        self.assertEqual(["noname"], res.stdout.splitlines())
+
+        # Conversely, files NOTFOUND followed by dns TRYAGAIN -> EAI_AGAIN.
+        root_fd_retry = self.make_root(
+            hosts_text="127.0.0.10 present.test.invalid\n",
+            nsswitch_text="hosts: files dns\n",
+        )
+        res = self.run_hooked(root_fd_retry, [str(self.probe_bin), "v4", "absent.test.invalid"])
+        self.assertEqual(["again"], res.stdout.splitlines())
 
 
 if __name__ == "__main__":
