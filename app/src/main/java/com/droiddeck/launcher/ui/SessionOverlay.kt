@@ -1814,7 +1814,6 @@ private val DRAWER_TWO_COLUMN_WIDTH = DRAWER_MIN_WIDTH * 2 + DRAWER_COLUMN_GAP
 private val SessionDrawerPage.inColumns: Boolean
     get() = this != SessionDrawerPage.MORE && this != SessionDrawerPage.ACHIEVEMENTS
 
-
 // On a wide sheet, lays a page's groups out in two columns, the first half on the left. The split is by count, not
 // height, so a group keeps its column while others fold and unfold.
 @Composable
@@ -2019,7 +2018,6 @@ private fun TextureFilteringGroup(host: MenuHost, a: DrawerActions, track: (Stri
             chipModifier = track("texture-sharpness"), onPick = a.onTextureLodBias)
     }
 }
-
 
 // The selected game's in-game upscaler. Mode (Auto / Off / FSR and XeSS / DLSS / Native) applies at the next launch;
 // engine and sharpness switch live (the layer polls its control file); Prepare NPU builds the NPU graphs. Shown while a
