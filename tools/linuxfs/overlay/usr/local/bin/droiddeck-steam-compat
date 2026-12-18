@@ -1760,24 +1760,54 @@ class Helper:
                     verified = selections(list(sampled))
                 except (RuntimeError, TimeoutError) as e:
                     say("rechecking Steam selections failed, retrying (%s)" % e)
+                    self.valve_names = None
                     return False
                 if verified != sampled:
+                    self.valve_names = None
                     return False
                 if request != COMPAT["read_json"](COMPAT["state_path"]("request.json")):
+                    self.valve_names = None
                     return False
                 if original != COMPAT["read_game_requests"]()[1]:
+                    self.valve_names = None
                     return False
-            for app in writes:
-                tool = changes[app]
-                page.compat("set(%d, %s)" % (int(app), json.dumps(tool if tool is not None else "")))
-                say("%s -> %s" % ("default" if app == "0" else "app %s" % app,
-                                   tool if tool is not None else "Steam native default"))
+            completed = []
+            try:
+                for app in writes:
+                    tool = changes[app]
+                    page.compat("set(%d, %s)" % (int(app), json.dumps(tool if tool is not None else "")))
+                    completed.append(app)
+                    say("%s -> %s" % ("default" if app == "0" else "app %s" % app,
+                                       tool if tool is not None else "Steam native default"))
+            except Exception:
+                # Keep ownership aligned with Steam if a later assignment fails.
+                owned = dict(state.get("auto", {})) if isinstance(state.get("auto"), dict) else {}
+                native_owned = set(state.get("native_choices", ()))
+                for app in completed:
+                    if auto.get(app) is COMPAT["NATIVE_CHOICE"]:
+                        owned.pop(app, None)
+                        native_owned.add(app)
+                    elif app in auto:
+                        owned[app] = auto[app]
+                        native_owned.discard(app)
+                    else:
+                        owned.pop(app, None)
+                        native_owned.discard(app)
+                state.update(auto=owned, native_choices=sorted(native_owned),
+                             picked=COMPAT["picked_after"](current, {app: changes[app] for app in completed}))
+                COMPAT["write_json"](state_file, state)
+                raise
             names = set(dict(current, **changes).values()) | {default}
             if COMPAT["uses_valve_proton"](names) and not COMPAT["uses_valve_proton"](self.valve_names or ()):
                 self.tools_checked = None
             self.valve_names = names
-            # A failed Steam write must not turn a mirrored Steam pick into a new request.
-            retry = slow and mirror and not COMPAT["write_game_requests"](requests, original)
+            # A failed mirror must not turn a mirrored Steam pick into a new request.
+            try:
+                mirrored = COMPAT["write_game_requests"](requests, original) if slow and mirror else True
+            except OSError as e:
+                say("could not mirror game requests, retrying (%s)" % e)
+                mirrored = False
+            retry = slow and mirror and not mirrored
             state.update(
                 auto={app: tool for app, tool in auto.items() if tool is not COMPAT["NATIVE_CHOICE"]},
                 native_choices=sorted(refused_native | {app for app, tool in auto.items() if tool is COMPAT["NATIVE_CHOICE"]}),
