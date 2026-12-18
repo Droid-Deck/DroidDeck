@@ -11,6 +11,8 @@ import android.util.Log
 import com.droiddeck.launcher.gpu.SocNames
 import com.droiddeck.launcher.wayland.WaylandCompositor
 import java.io.File
+import java.io.FileInputStream
+import java.io.IOException
 import kotlin.math.abs
 
 object GameThreadHints {
@@ -168,12 +170,42 @@ object GameThreadHints {
             return busy
         }
 
+        private val stat = ByteArray(2048)
+
         private fun cpuTicks(path: String): Long? = try {
-            val line = File(path).readText()
-            val fields = line.substring(line.lastIndexOf(')') + 2).split(' ')
-            fields[11].toLong() + fields[12].toLong()
-        } catch (_: Exception) {
+            val size = FileInputStream(path).use { it.read(stat) }
+            parseCpuTicks(stat, size)
+        } catch (_: IOException) {
+            null
+        } catch (_: SecurityException) {
             null
         }
+    }
+
+    internal fun parseCpuTicks(stat: ByteArray, size: Int): Long? {
+        if (size <= 0 || size > stat.size) return null
+        // The task name can contain spaces and closing parentheses. Fields 14 and 15 are utime and stime.
+        var pos = size - 1
+        while (pos >= 0 && stat[pos] != ')'.code.toByte()) pos--
+        if (pos < 0) return null
+        pos += 2
+        repeat(11) {
+            while (pos < size && stat[pos] != ' '.code.toByte()) pos++
+            pos++
+        }
+        var total = 0L
+        repeat(2) {
+            val start = pos
+            var ticks = 0L
+            while (pos < size && stat[pos] != ' '.code.toByte()) {
+                val digit = stat[pos++].toInt() - '0'.code
+                if (digit !in 0..9 || ticks > (Long.MAX_VALUE - digit) / 10) return null
+                ticks = ticks * 10 + digit
+            }
+            if (pos == start || pos >= size || total > Long.MAX_VALUE - ticks) return null
+            total += ticks
+            pos++
+        }
+        return total
     }
 }
