@@ -197,13 +197,13 @@ INSTALL_JS = r"""
   self.many = async (apps) => {
     const out = {};
     for (let i = 0; i < apps.length; i += 8) {
-      await Promise.all(apps.slice(i, i + 8).map(async (app) => {
-        try {
-          out[app] = (await self.get(Number(app))).selected;
-        } catch (e) {
-          if (e.eresult !== 128) throw e;
-        }
-      }));
+      const batch = apps.slice(i, i + 8);
+      // A reattached helper can reuse this socket. Drain siblings before reporting an error.
+      const replies = await Promise.allSettled(batch.map((app) => self.get(Number(app))));
+      for (const [index, reply] of replies.entries()) {
+        if (reply.status === "fulfilled") out[batch[index]] = reply.value.selected;
+        else if (reply.reason?.eresult !== 128) throw reply.reason;
+      }
     }
     return out;
   };

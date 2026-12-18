@@ -65,7 +65,7 @@ class FakeSocket {
       state.mapping[app] = name; state.log.push(app + "=" + name);
       setTimeout(() => this.onmessage({ data: reply(1, null, new Uint8Array(0), "CompatManager.NotifyStateChanged#1") }), 0);
     } else result = 2;
-    const delay = method === "CompatManager.GetCompatTools#1" ? 8 - Number(jobid % 8n) : 0;
+    const delay = method === "CompatManager.GetCompatTools#1" && result !== 16 ? 8 - Number(jobid % 8n) : 0;
     setTimeout(() => this.onmessage({ data: reply(result, jobid, Uint8Array.from(out)) }), delay);
   }
   close() {}
@@ -90,7 +90,8 @@ const install = require("fs").readFileSync(process.argv[4], "utf8");
   const selected = await c.many(ids);
   if (peak !== 8 || c.pending.size || ids.some(id => selected[id] !== state.mapping[id]))
     throw new Error("incorrect batching or reply attribution");
-  const timedOut = await c.many(["0", "16"]).then(() => null, (e) => e.eresult);
+  const timedOut = await c.many(["16", ...ids]).then(() => null, (e) => e.eresult);
+  if (c.pending.size) throw new Error("a failed batch left sibling reads in flight");
   await new Promise((r) => setTimeout(r, 10));
   console.log(JSON.stringify({ before, after, timedOut, log: state.log, notify: state.notify, url: state.socket.url }));
 })().catch((e) => { console.error(e.stack || String(e)); process.exit(1); });
