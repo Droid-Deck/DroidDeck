@@ -70,7 +70,7 @@ import java.util.Locale
 // More > NPU: the in-game upscaler of every game in one place (on or off, engine, render size), the phone's NPU and
 // what runs now. Settings are the same per-game profile entries the game page and Components use.
 
-/** Set to a game's profile key to open that game here the next time the NPU tab shows (Components > Upscaler). */
+// Set to a game's profile key to open that game here the next time the NPU tab shows (Components > Upscaler).
 internal object NpuPageNav {
     var openGame by mutableStateOf<String?>(null)
 }
@@ -84,12 +84,12 @@ private fun npuTabStep(current: String, by: Int): String =
 
 private enum class NpuFilter { ALL, ACTIVE, OFF }
 
-/** The NPU now: usable, switched off for now (the Odin 3 Portal at stock), or none these files serve. */
+// The NPU now: usable, switched off for now (the Odin 3 Portal at stock), or none these files serve.
 private enum class NpuState { READY, OFF, NONE }
 
 private data class NpuInfo(val state: NpuState, val arch: String?, val chip: String, val device: String)
 
-/** "AYN Odin3 Portal": maker and model, the maker left out when the model already starts with it. */
+// "AYN Odin3 Portal": maker and model, the maker left out when the model already starts with it.
 private fun deviceName(): String {
     val maker = android.os.Build.MANUFACTURER.orEmpty().trim()
     val model = android.os.Build.MODEL.orEmpty().trim()
@@ -104,7 +104,7 @@ private fun readNpuInfo(): NpuInfo {
     return NpuInfo(if (on != null) NpuState.READY else if (off != null) NpuState.OFF else NpuState.NONE, on ?: off, chip, deviceName())
 }
 
-/** The Proton a game starts with, by its shown name, and whether that is the default (the game has no pick). */
+// The Proton a game starts with, by its shown name, and whether that is the default (the game has no pick).
 private data class ProtonShown(val name: String, val isDefault: Boolean)
 
 private fun protonShown(context: android.content.Context, scope: String): ProtonShown? {
@@ -115,18 +115,16 @@ private fun protonShown(context: android.content.Context, scope: String): Proton
     return name.takeIf { it.isNotEmpty() }?.let { ProtonShown(it, own == null) }
 }
 
-/**
- * The game's folder scan is finished, or there is none to wait for (DroidDeck does not know the folder). Until then a
- * game that is off cannot be switched on: the scan decides whether it ships an upscaler the bridges replace.
- */
+// The game's folder scan is finished, or there is none to wait for (DroidDeck does not know the folder). Until then a
+// game that is off cannot be switched on: the scan decides whether it ships an upscaler the bridges replace.
 private fun scanDone(game: Library.SteamGame, scans: Map<String, Set<UpscalerDllScan.Kind>?>): Boolean =
     game.gameFiles == null || scans.containsKey(game.profileKey)
 
-/** A game that is off can be switched on: its scan is done and did not find "none". */
+// A game that is off can be switched on: its scan is done and did not find "none".
 private fun canSwitchOn(game: Library.SteamGame, scans: Map<String, Set<UpscalerDllScan.Kind>?>): Boolean =
     scanDone(game, scans) && scans[game.profileKey]?.isEmpty() != true
 
-/** The layer's status while a game runs with the upscaler, and that game's profile key. */
+// The layer's status while a game runs with the upscaler, and that game's profile key.
 private data class NpuLive(val status: GameUpscaler.Status, val scope: String)
 
 private fun Library.SteamGame.upscalerShown(): Boolean = !soundtrack && library != Library.EPIC_LAUNCHER
@@ -159,7 +157,7 @@ internal fun upscaleEngineLabel(engine: GameUpscaler.Engine): String = stringRes
     },
 )
 
-/** The engine a game's choice shows: what it runs here, marked when it waits for a switched-off NPU. */
+// The engine a game's choice shows: what it runs here, marked when it waits for a switched-off NPU.
 @Composable
 private fun engineShown(engine: GameUpscaler.Engine, npu: NpuState): String = when {
     engine.npu && npu == NpuState.OFF -> upscaleEngineLabel(engine) + " · " + stringResource(R.string.game_upscaler_npu_off)
@@ -289,7 +287,7 @@ internal fun NpuTabPage(s: FrontEndState, a: FrontEndActions, modifier: Modifier
     }
 }
 
-/** Two columns side by side when the page is wide enough, else one under the other. */
+// Two columns side by side when the page is wide enough, else one under the other.
 @Composable
 private fun TwoColumns(first: @Composable ColumnScope.() -> Unit, second: @Composable ColumnScope.() -> Unit) {
     BoxWithConstraints(Modifier.fillMaxWidth()) {
@@ -344,7 +342,7 @@ private fun ValueText(text: String, dim: Boolean = false, lines: Int = 1) {
     )
 }
 
-/** The upscaler files for [engine] (and the Prepare NPU row when it runs on the NPU here). */
+// The upscaler files for [engine] (and the Prepare NPU row when it runs on the NPU here).
 @Composable
 private fun FilesRows(engine: GameUpscaler.Engine, npu: NpuState) {
     val appContext = LocalContext.current.applicationContext
