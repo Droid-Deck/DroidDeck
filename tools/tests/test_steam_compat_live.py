@@ -63,6 +63,7 @@ class FakeSocket {
       lenField(4, enc.encode("proton_experimental"), out);
     } else if (method === "CompatManager.SpecifyCompatTool#1") {
       const app = String(body[1] ? body[1][0] : 0n), name = body[2] ? dec.decode(body[2][0]) : "";
+      if (app === "17") { setTimeout(() => this.onclose(), 0); return; }
       state.mapping[app] = name; state.log.push(app + "=" + name);
       setTimeout(() => this.onmessage({ data: reply(1, null, new Uint8Array(0), "CompatManager.NotifyStateChanged#1") }), 0);
     } else result = 2;
@@ -80,7 +81,14 @@ const install = require("fs").readFileSync(process.argv[4], "utf8");
   if (eval(install) !== "installed" || eval(install) !== "present") throw new Error("install is not idempotent");
   const c = window.__droiddeckCompat;
   const before = await c.get(0);
-  await c.set(0, "droiddeck-proton-11-arm64");
+  const sendAssignment = state.socket.send.bind(state.socket);
+  let overlap = false;
+  state.socket.send = data => { if (c.pending.size > 1) overlap = true; sendAssignment(data); };
+  const assigning = c.set(0, "droiddeck-proton-11-arm64");
+  await c.resume();
+  await assigning;
+  if (overlap) throw new Error("reattachment read before the assignment settled");
+  state.socket.send = sendAssignment;
   await c.set(42, "");
   const after = await c.many(["0", "42", "43", "128"]);
   const ids = Array.from({length: 19}, (_, i) => String(200 + i));
@@ -100,6 +108,8 @@ const install = require("fs").readFileSync(process.argv[4], "utf8");
   await c.resume();
   if (!await abandoned || c.pending.size || c.seq !== seq + 1 || peak > 8)
     throw new Error("reattachment overlapped or continued an abandoned page");
+  if (await c.set(17, "missing-reply") !== false || c.pending.size || (await c.resume()).selected !== state.mapping[0])
+    throw new Error("closed transport did not report an uncertain assignment");
   delete c.resume;
   if (eval(install) !== "present" || window.__droiddeckCompat !== c || (await c.resume()).selected !== state.mapping[0])
     throw new Error("could not reattach to the previous transport");
@@ -490,6 +500,70 @@ class ReconcileTest(unittest.TestCase):
         state = self.reconcile(page)
         self.assertEqual(state["auto"], {"10": TOOL_11, "11": TOOL_11})
         self.assertEqual(page.sets, [("0", TOOL_11), ("10", TOOL_11), ("11", TOOL_11)])
+
+    def test_lost_assignment_reply_rechecks_ownership_after_reattaching(self):
+        for failed, error in (("10", TimeoutError), ("11", LIVE["Closed"]), ("11", ConnectionResetError)):
+            with self.subTest(failed=failed, error=error):
+                (self.state / "state.json").unlink(missing_ok=True)
+                (self.state / "request.json").unlink(missing_ok=True)
+                page = FakePage({"0": TOOL, "10": TOOL, "11": TOOL}, [TOOL, TOOL_11])
+                self.reconcile(page)
+                (self.state / "request.json").write_text(json.dumps({"seq": 7, "valve": True, "dir": "Proton 11.0 (ARM64)"}))
+                original = page.compat
+
+                def compat(call):
+                    result = original(call)
+                    if call.startswith("set(" + failed + ","):
+                        raise error("reply lost")
+                    return result
+
+                page.compat = compat
+                with self.assertRaisesRegex(error, "reply lost"):
+                    self.reconcile(page)
+                self.assertEqual(page.mapping[failed], TOOL_11)
+                resumed = FakePage(page.mapping, page.known)
+                state = self.reconcile(resumed)
+                self.assertEqual(state["auto"], {"10": TOOL_11, "11": TOOL_11})
+                self.assertNotIn((failed, TOOL_11), resumed.sets)
+                resumed.mapping["0"] = TOOL
+                self.reconcile(resumed)
+                self.assertEqual((resumed.mapping["10"], resumed.mapping["11"]), (TOOL, TOOL))
+
+    def test_unconfirmed_assignment_that_never_arrived_is_retried(self):
+        page = FakePage({"0": TOOL, "10": TOOL, "11": TOOL}, [TOOL, TOOL_11])
+        self.reconcile(page)
+        (self.state / "request.json").write_text(json.dumps({"seq": 7, "valve": True, "dir": "Proton 11.0 (ARM64)"}))
+        original = page.compat
+        page.compat = lambda call: False if call.startswith("set(11,") else original(call)
+        with self.assertRaises(LIVE["Closed"]):
+            self.reconcile(page)
+        page.compat = original
+        self.assertEqual(page.mapping["11"], TOOL)
+        self.assertEqual(self.reconcile(page)["auto"]["11"], TOOL_11)
+        self.assertEqual(page.sets.count(("11", TOOL_11)), 1)
+
+    def test_failed_assignment_does_not_take_ownership_of_a_different_selection(self):
+        page = FakePage({"0": TOOL, "10": TOOL, "11": TOOL}, [TOOL, TOOL_11, "GE-Proton11-7"])
+        self.reconcile(page)
+        (self.state / "request.json").write_text(json.dumps({"seq": 7, "valve": True, "dir": "Proton 11.0 (ARM64)"}))
+        original = page.compat
+
+        def compat(call):
+            if call.startswith("set(11,"):
+                raise TimeoutError("reply lost")
+            return original(call)
+
+        page.compat = compat
+        with self.assertRaisesRegex(TimeoutError, "reply lost"):
+            self.reconcile(page)
+        page.compat = original
+        page.mapping["11"] = "GE-Proton11-7"
+        state = self.reconcile(page)
+        self.assertNotIn("11", state["auto"])
+        self.assertEqual(page.mapping["11"], "GE-Proton11-7")
+        page.mapping.update({"11": TOOL_11, "0": TOOL})
+        self.reconcile(page)
+        self.assertEqual(page.mapping["11"], TOOL_11)
 
     def test_timeout_after_first_assignment_retries_without_losing_ownership(self):
         page = FakePage({"0": TOOL}, [TOOL, TOOL_11])

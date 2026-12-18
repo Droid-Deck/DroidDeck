@@ -190,14 +190,21 @@ INSTALL_JS = r"""
     if (!r.ok) throw Object.assign(new Error("GetCompatTools " + appid + " failed (" + r.eresult + " " + r.error + ")"), { eresult: r.eresult });
     return { selected: text(r.body, 3), fallback: text(r.body, 4), tools: (r.body[1] || []).map((t) => text(parse(t), 1)) };
   };
-  self.set = async (appid, name) => {
+  const assign = async (appid, name) => {
     await ready();
     const body = [];
     uint(1, appid, body);
     str(2, name, body);
-    const r = await send("CompatManager.SpecifyCompatTool#1", body);
+    const r = await send("CompatManager.SpecifyCompatTool#1", body).catch(() => null);
+    if (!r || (!r.ok && !r.eresult)) return false;
     if (!r.ok) throw new Error("SpecifyCompatTool " + appid + " " + name + " failed (" + r.eresult + " " + r.error + ")");
     return true;
+  };
+  self.set = async (appid, name) => {
+    const job = assign(appid, name);
+    self.active = { replies: Promise.allSettled([job]) };
+    try { return await job; }
+    finally { self.active = null; }
   };
   self.resume = async () => {
     // A DevTools disconnect leaves the evaluation running in SharedJSContext.
@@ -1254,6 +1261,7 @@ class Helper:
         self.tools_asked = {}
         self.tools_checked = None
         self.valve_names = None
+        self.unconfirmed = {}
         self.vr_launch = None
         self.chooser = None
         self.controls_state = None
@@ -1683,7 +1691,7 @@ class Helper:
             listed_linux = COMPAT["linux_shortcuts"]()
             linux = listed_linux or {}
             recorded = state.get("linux") if isinstance(state.get("linux"), list) else []
-            apps = sorted(set(apps) | set(asked) | set(linux) | set(recorded), key=COMPAT["app_order"])
+            apps = sorted(set(apps) | set(asked) | set(linux) | set(recorded) | set(self.unconfirmed), key=COMPAT["app_order"])
             # A single Runtime.evaluate deadline for the whole library can expire
             # while Steam is still replying, restarting reconciliation from scratch.
             def selections(ids):
@@ -1694,6 +1702,15 @@ class Helper:
 
             current = selections(apps)
             live_tools = dict(current)
+            # A dropped reply doesn't say whether Steam applied the assignment.
+            recovered = {}
+            for app, (tool, owner) in list(self.unconfirmed.items()):
+                if current.get(app) != tool:
+                    del self.unconfirmed[app]
+                elif owner is COMPAT["NATIVE_CHOICE"]:
+                    native_choices.add(app)
+                else:
+                    recovered[app] = owner
             refused = set(apps) - set(current)
             refused_native = native_choices & refused
             if refused:
@@ -1742,6 +1759,8 @@ class Helper:
                 overrides.update(COMPAT["released_linux"](state, linux, current))
             overrides = {app: tool for app, tool in overrides.items() if app not in refused}
             following = COMPAT["followers"](state, current)
+            if recovered:
+                following = dict(following, **recovered) if isinstance(following, dict) else recovered
             changes, auto = COMPAT["plan_mapping"](
                 current, installed, listed, default,
                 following, native, picks, overrides,
@@ -1782,7 +1801,14 @@ class Helper:
                         if selected != expected:
                             return False
                     tool = changes[app]
-                    page.compat("set(%d, %s)" % (int(app), json.dumps(tool if tool is not None else "")))
+                    try:
+                        if page.compat("set(%d, %s)" % (int(app), json.dumps(tool or ""))) is False:
+                            raise Closed("Steam did not acknowledge the assignment")
+                    except (OSError, Closed):
+                        if app in auto:
+                            self.unconfirmed[app] = tool, auto[app]
+                        raise
+                    self.unconfirmed.pop(app, None)
                     completed[app] = tool
                     say("%s -> %s" % ("default" if app == "0" else "app %s" % app,
                                        tool if tool is not None else "Steam native default"))
@@ -1836,6 +1862,7 @@ class Helper:
             else:
                 state.pop("pending", None)
             COMPAT["write_json"](state_file, state)
+            self.unconfirmed.clear()
             return not retry
 
     def ensure_tools(self, refresh=False):
