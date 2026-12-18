@@ -498,4 +498,15 @@ class GogGameExeTest {
             assertTrue(text.contains("-savedir ^\"C:\\My Saves\\\\^\" -windowed"))
         }
     }
+
+    @Test
+    fun emptyTaskArgumentsKeepTheirPlace() {
+        withFolder { root ->
+            root.exe("game/Game.exe", 4096)
+            val sidecar = StoreGameSidecar(Store.GOG, "1", "Game", "game/Game.exe", args = listOf("-name", "", "-windowed"))
+            StoreLaunch.writeLauncher(root, sidecar)
+            val text = File(root, StoreLaunch.LAUNCHER).readText()
+            assertTrue(text.contains("-name ^\"^\" -windowed"))
+        }
+    }
 }
