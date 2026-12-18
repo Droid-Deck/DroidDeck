@@ -1,5 +1,5 @@
-/* framegen_bridge.c as it is, with the engine and the presenter replaced by counters: what a Tier 2 check that
- * refuses a size does on each frame, and what it leaves for the Tier 1 frame that follows it. */
+// framegen_bridge.c as it is, with the engine and the presenter replaced by counters: what a Tier 2 check that
+// refuses a size does on each frame, and what it leaves for the Tier 1 frame that follows it.
 #include <assert.h>
 #include <stdarg.h>
 #include <stdio.h>
@@ -9,18 +9,18 @@
 #define RGBA8 VK_FORMAT_R8G8B8A8_UNORM
 #define FRAMES 600
 
-/* ---- the engine ---- */
+// the engine
 static struct counts {
-    int engine;             /* every call into the engine */
+    int engine;             // every call into the engine
     int start, configure, prepare, rebuilt, frame, queued_image, t2_rot, t2_asked, t2_submit, t2_other, forget;
-    int lines;              /* droiddeck_log */
-    int images;             /* generation ring images made */
-    int generated;          /* frames Tier 1 generated */
+    int lines;              // droiddeck_log
+    int images;             // generation ring images made
+    int generated;          // frames Tier 1 generated
 } n;
 static uint32_t eng_mult, eng_w, eng_h, eng_frame_capacity, eng_frame_planned;
 static int eng_npu, eng_rot = -1, eng_started;
 static uint32_t admit_w = 1280, admit_h = 720;
-static char said_text[4096];      /* the log lines of the frame in hand */
+static char said_text[4096];      // the log lines of the frame in hand
 static const char *prop;
 static int images_alive;
 
@@ -112,7 +112,7 @@ int fge_lsfg_npu_answer_fd(void) { n.engine++; return -1; }
 void fge_lsfg_npu_set_t2_callbacks(const fge_t2_callbacks *cb) { (void)cb; n.engine++; n.t2_other++; }
 void fge_lsfg_npu_set_hud_hold(int on) { (void)on; n.engine++; }
 void fge_lsfg_npu_t2_set_rot(int rot) { n.engine++; n.t2_rot++; eng_rot = rot; }
-/* The engine's own check asks for a chain of this size, and for the rotation to have been said first. */
+// The engine's own check asks for a chain of this size, and for the rotation to have been said first.
 int fge_lsfg_npu_t2_supported(uint32_t w, uint32_t h) {
     assert(eng_started && eng_npu && w == eng_w && h == eng_h && eng_rot >= 0);
     n.engine++; n.t2_asked++;
@@ -131,7 +131,7 @@ void fge_idle(void) { n.engine++; }
 const char *fge_engine_name(int kind) { (void)kind; return "LSFG Native"; }
 const char *fge_build_info(void) { return "harness"; }
 
-/* ---- the presenter, the log, the GPU ---- */
+// the presenter, the log, the GPU
 int vkp_queue_supported(void) { return 1; }
 int vkp_completion_unknown(void) { return 0; }
 int vkp_framegen_wait_idle(void) { return 1; }
@@ -160,10 +160,10 @@ int __system_property_get(const char *name, char *value) {
     return (int)strlen(value);
 }
 
-/* ---- the size the presenter names for the Tier 2 check ----
- * vkp_pass_t2_size and upscale_after_generation as vk_present.c has them (the test copies both from the source into
- * t2_size_source.c), on a 1920x1080 screen that fits the scene into it. The screen effects are those effects_chain.c
- * reports for an upscaling filter alone (scaling mode 4, no sharpening, no other effect). */
+// the size the presenter names for the Tier 2 check
+// vkp_pass_t2_size and upscale_after_generation as vk_present.c has them (the test copies both from the source into
+// t2_size_source.c), on a 1920x1080 screen that fits the scene into it. The screen effects are those effects_chain.c
+// reports for an upscaling filter alone (scaling mode 4, no sharpening, no other effect).
 static int g_dev_state = 1;
 static struct { float kx, ky; } g_map;
 int vkp_update_map(int scene_w, int scene_h) {
@@ -176,12 +176,12 @@ int vkp_effects_upscaling(void) { return 1; }
 int vkp_effects_sharpening(void) { return 1; }
 int vkp_effects_postprocessing(void) { return 0; }
 int vkp_effects_light_upscaler(void) { return 0; }
-/* Upscale order Auto: the rule for LSFG on the NPU decides, as before the setting existed. */
+// Upscale order Auto: the rule for LSFG on the NPU decides, as before the setting existed.
 int vkp_effects_framegen_order(void) { return 0; }
 int vkp_effects_prepare_generated(int in_w, int in_h, int out_w, int out_h) {
     (void)in_w; (void)in_h; (void)out_w; (void)out_h; return 1;
 }
-/* No source draw: the game's picture fills the scene, so the input is the scene's own size. */
+// No source draw: the game's picture fills the scene, so the input is the scene's own size.
 static int effects_source_draw(int scene_w, int scene_h, const struct vkp_draw *draws, int count, struct vkp_draw *out) {
     (void)scene_w; (void)scene_h; (void)draws; (void)count; (void)out; return 0;
 }
@@ -240,16 +240,16 @@ static void memory_properties(VkPhysicalDevice pd, VkPhysicalDeviceMemoryPropert
     props->memoryTypes[0].propertyFlags = VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT;
 }
 
-/* ---- one composed frame, in the order sc_layer.c and vk_present.c ask ---- */
+// one composed frame, in the order sc_layer.c and vk_present.c ask
 static struct VkImage_T *const SCENE = (struct VkImage_T *)(uintptr_t)0x5ce7e;
 static struct VkCommandBuffer_T *const CMD = (struct VkCommandBuffer_T *)(uintptr_t)0xc0de;
 
 struct frame {
-    int tier2;              /* the check admitted the size and the frame went to Tier 2 */
-    int lent;               /* Tier 1 drew into the engine's own image */
-    int gens;               /* generated frames Tier 1 handed back */
-    struct counts check;    /* what vkp_framegen_t2_set_rot and vkp_framegen_t2_supported did */
-    struct counts tier1;    /* what the Tier 1 frame after them did */
+    int tier2;              // the check admitted the size and the frame went to Tier 2
+    int lent;               // Tier 1 drew into the engine's own image
+    int gens;               // generated frames Tier 1 handed back
+    struct counts check;    // what vkp_framegen_t2_set_rot and vkp_framegen_t2_supported did
+    struct counts tier1;    // what the Tier 1 frame after them did
 };
 
 static struct counts since(struct counts before) {
@@ -266,7 +266,7 @@ static void add(struct counts *sum, struct counts more) {
     for (size_t i = 0; i < sizeof(*sum) / sizeof(int); i++) a[i] += b[i];
 }
 
-/* t2_w x t2_h is the size the presenter names for Tier 2 (vkp_pass_t2_size), w x h the picture Tier 1 is handed. */
+// t2_w x t2_h is the size the presenter names for Tier 2 (vkp_pass_t2_size), w x h the picture Tier 1 is handed.
 static struct frame frame_sized(int t2_w, int t2_h, int w, int h) {
     struct frame f = {0};
     VkImage gens[VKP_FG_MAX_GENERATIONS] = {0};
@@ -293,8 +293,8 @@ static struct frame frame_sized(int t2_w, int t2_h, int w, int h) {
 
 static struct frame frame(int w, int h) { return frame_sized(w, h, w, h); }
 
-/* debug.droiddeck.lsfg.tier2 is read when frame generation is turned on: "0" turns Tier 2 off, anything else (not set
- * included) tries it. */
+// debug.droiddeck.lsfg.tier2 is read when frame generation is turned on: "0" turns Tier 2 off, anything else (not set
+// included) tries it.
 static void start(int multiplier, const char *property) {
     g_vk.GetDeviceProcAddr = device_proc;
     g_vk.GetPhysicalDeviceMemoryProperties = memory_properties;
@@ -307,7 +307,7 @@ static void start(int multiplier, const char *property) {
     vkp_framegen_set_armed(1, multiplier, 0);
 }
 
-/* Frame generation turned off and on again with the property as given. */
+// Frame generation turned off and on again with the property as given.
 static void rearm(int multiplier, const char *property) {
     vkp_framegen_set_armed(0, multiplier, 0);
     prop = property;
@@ -320,7 +320,7 @@ static void print_counts(const char *what, struct counts c, int frames) {
            c.prepare, c.configure, c.start, c.rebuilt, c.images, c.lines, c.generated);
 }
 
-/* What Tier 1 does on a frame of its own once it runs, the same whether a refused check came before it or none did. */
+// What Tier 1 does on a frame of its own once it runs, the same whether a refused check came before it or none did.
 static void assert_tier1_frame(struct frame f, int multiplier, int lent) {
     assert(!f.tier2 && f.lent == lent && f.gens == multiplier - 1);
     assert(f.tier1.frame == 1 && eng_frame_planned == (uint32_t)(multiplier - 1));
@@ -329,12 +329,12 @@ static void assert_tier1_frame(struct frame f, int multiplier, int lent) {
     assert(f.tier1.t2_rot == 0 && f.tier1.t2_asked == 0 && f.tier1.t2_submit == 0 && f.tier1.t2_other == 0);
 }
 
-/* A size the check refuses, frame after frame, with Tier 1 running behind it. */
+// A size the check refuses, frame after frame, with Tier 1 running behind it.
 static int refused(void) {
     start(3, NULL);
 
-    /* The first frame: the check starts the engine, configures it and builds the chain, and is refused. Tier 1 then
-     * makes its ring and shows that frame as it is, as it does on its first frame without Tier 2. */
+// The first frame: the check starts the engine, configures it and builds the chain, and is refused. Tier 1 then
+// makes its ring and shows that frame as it is, as it does on its first frame without Tier 2.
     struct frame f = frame(1920, 1080);
     assert(!f.tier2 && !f.lent && f.gens == 0);
     assert(f.check.start == 1 && f.check.configure == 1 && f.check.prepare == 1 && f.check.rebuilt == 1);
@@ -346,7 +346,7 @@ static int refused(void) {
     f = frame(1920, 1080);
     assert(f.gens == 2 && f.lent && f.check.lines == 0 && f.tier1.lines == 1 && said("generating: LSFG Native x3"));
 
-    /* Every frame after it. */
+// Every frame after it.
     struct counts check = {0}, tier1 = {0};
     for (int i = 0; i < FRAMES; i++) {
         f = frame(1920, 1080);
@@ -363,8 +363,8 @@ static int refused(void) {
     print_counts("tier 1 behind a refused check", tier1, FRAMES);
     assert(!g_t2_active && g_ring_n == 2 && images_alive == 2 && n.t2_submit == 0 && n.t2_other == 0);
 
-    /* A larger multiplier: the check takes the change and hands it to the engine once. Tier 1 is lent nothing until a
-     * frame it drew itself has grown the ring, shows that one frame as it is, and then generates three. */
+// A larger multiplier: the check takes the change and hands it to the engine once. Tier 1 is lent nothing until a
+// frame it drew itself has grown the ring, shows that one frame as it is, and then generates three.
     vkp_framegen_set_armed(1, 4, 0);
     f = frame(1920, 1080);
     assert(!f.tier2 && !f.lent && f.gens == 0);
@@ -377,9 +377,9 @@ static int refused(void) {
         assert(eng_frame_capacity == 3 && f.check.configure == 0);
     }
 
-    /* A smaller one: taken by the check the same way. Tier 1 alone would draw the next frame itself and make its ring
-     * again at one image (the case with Tier 2 off); behind the check its frames stay lent, the ring stays at three and
-     * the engine plans one. */
+// A smaller one: taken by the check the same way. Tier 1 alone would draw the next frame itself and make its ring
+// again at one image (the case with Tier 2 off); behind the check its frames stay lent, the ring stays at three and
+// the engine plans one.
     vkp_framegen_set_armed(1, 2, 0);
     f = frame(1920, 1080);
     assert(f.check.configure == 1 && eng_mult == 2 && f.tier1.configure == 0 && f.tier1.lines == 1 && said("now x2"));
@@ -388,7 +388,7 @@ static int refused(void) {
     assert_tier1_frame(f, 2, 1);
     assert(eng_frame_capacity == 3 && g_ring_n == 3 && images_alive == 3);
 
-    /* A size the engine admits is admitted on its first frame: one chain, no ring, nothing asked of Tier 1. */
+// A size the engine admits is admitted on its first frame: one chain, no ring, nothing asked of Tier 1.
     f = frame(1280, 720);
     assert(f.tier2 && f.check.prepare == 1 && f.check.rebuilt == 1 && f.check.t2_asked == 1 && f.check.images == 0);
     assert(g_t2_active && n.t2_submit == 1);
@@ -397,8 +397,8 @@ static int refused(void) {
         assert(f.tier2 && f.check.prepare == 0 && f.check.rebuilt == 0 && f.check.t2_asked == 1 && f.check.lines == 0);
     }
 
-    /* Back at the refused size (sc_layer.c drops what Tier 2 had on its way first): asked at once, refused at once,
-     * and Tier 1 generates on that same frame into the ring it kept. */
+// Back at the refused size (sc_layer.c drops what Tier 2 had on its way first): asked at once, refused at once,
+// and Tier 1 generates on that same frame into the ring it kept.
     vkp_framegen_queue_drop();
     f = frame(1920, 1080);
     assert(!f.tier2 && f.check.prepare == 1 && f.check.rebuilt == 1 && f.check.t2_asked == 1 && !g_t2_active);
@@ -410,11 +410,11 @@ static int refused(void) {
     return 0;
 }
 
-/* Tier 2 off, and the property that turns it off, read only when frame generation is turned on. */
+// Tier 2 off, and the property that turns it off, read only when frame generation is turned on.
 static int off(void) {
     start(3, "0");
 
-    /* Off: the check asks the engine nothing and says so once; Tier 1 starts the engine and does all of it. */
+// Off: the check asks the engine nothing and says so once; Tier 1 starts the engine and does all of it.
     struct frame f = frame(1280, 720);
     assert(!f.tier2 && f.check.engine == 0 && f.check.lines == 1);
     assert(said("Tier 2 off (debug.droiddeck.lsfg.tier2=0; anything else turns it on from the next time"));
@@ -432,7 +432,7 @@ static int off(void) {
     print_counts("tier 1 with tier 2 off", tier1, FRAMES);
     assert(check.engine == 0 && check.lines == 0);
 
-    /* A change of the multiplier with Tier 2 off is Tier 1's to take, on a frame it draws itself. */
+// A change of the multiplier with Tier 2 off is Tier 1's to take, on a frame it draws itself.
     vkp_framegen_set_armed(1, 4, 0);
     f = frame(1280, 720);
     assert(f.check.engine == 0 && f.tier1.configure == 1 && eng_mult == 4 && !f.lent && g_ring_n == 3);
@@ -440,21 +440,21 @@ static int off(void) {
     f = frame(1280, 720);
     assert(f.check.engine == 0 && f.tier1.configure == 1 && eng_mult == 2 && !f.lent && g_ring_n == 1 && images_alive == 1);
 
-    /* The property cleared while frame generation runs changes nothing until it is turned on again. */
+// The property cleared while frame generation runs changes nothing until it is turned on again.
     prop = NULL;
     for (int i = 0; i < 4; i++) {
         f = frame(1280, 720);
         assert(!f.tier2 && f.check.engine == 0 && f.check.lines == 0);
     }
 
-    /* Turned on again with the property not set: admitted on the next frame, said once. */
+// Turned on again with the property not set: admitted on the next frame, said once.
     rearm(2, NULL);
     f = frame(1280, 720);
     assert(f.tier2 && f.check.lines == 1 && said("Tier 2 on (debug.droiddeck.lsfg.tier2=0 turns it off)"));
     f = frame(1280, 720);
     assert(f.tier2 && f.check.lines == 0);
 
-    /* Set to 0 while it runs: still on. Turned on again with it at 0: off. Empty or any other value: on. */
+// Set to 0 while it runs: still on. Turned on again with it at 0: off. Empty or any other value: on.
     prop = "0";
     f = frame(1280, 720);
     assert(f.tier2 && f.check.lines == 0);
@@ -473,9 +473,9 @@ static int off(void) {
     return 0;
 }
 
-/* The bridge builds one chain, at the size of whoever asked last. Handed one size for the Tier 2 check and another for
- * Tier 1's picture, a refused check and Tier 1 rebuild it in turn on every frame, and no frame is generated: the
- * presenter has to name the same size for both. Without the check (Tier 2 off) Tier 1 is alone and generates. */
+// The bridge builds one chain, at the size of whoever asked last. Handed one size for the Tier 2 check and another for
+// Tier 1's picture, a refused check and Tier 1 rebuild it in turn on every frame, and no frame is generated: the
+// presenter has to name the same size for both. Without the check (Tier 2 off) Tier 1 is alone and generates.
 static int two_sizes(void) {
     start(2, NULL);
     admit_w = admit_h = 0;
@@ -506,11 +506,11 @@ static int two_sizes(void) {
     return 0;
 }
 
-/* The size the presenter names, for a picture larger than the area it is shown in (a custom resolution of 2560x1440 on
- * the 1920x1080 screen) with an upscaling filter alone. The effects run builds no chain for a picture it would not
- * enlarge and hands it back at 2560x1440 (test_effects_source_resolution.py holds that against effects_run), so Tier 1
- * generates at that size. At a size the engine refuses, the check has to be asked at the same size, so that it and
- * Tier 1 keep the one chain: nothing rebuilt, no line a frame, and Tier 1 generates as it does with Tier 2 off. */
+// The size the presenter names, for a picture larger than the area it is shown in (a custom resolution of 2560x1440 on
+// the 1920x1080 screen) with an upscaling filter alone. The effects run builds no chain for a picture it would not
+// enlarge and hands it back at 2560x1440 (test_effects_source_resolution.py holds that against effects_run), so Tier 1
+// generates at that size. At a size the engine refuses, the check has to be asked at the same size, so that it and
+// Tier 1 keep the one chain: nothing rebuilt, no line a frame, and Tier 1 generates as it does with Tier 2 off.
 static int presenter_size(void) {
     const struct vkp_draw draw = {.sw = 2560, .sh = 1440, .dw = 2560, .dh = 1440};
     int t2_w = 0, t2_h = 0;
