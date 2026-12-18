@@ -1197,7 +1197,7 @@ private fun DrawerGamePage(host: MenuHost, a: DrawerActions, track: (String) -> 
 private fun DrawerVrPage(host: MenuHost, a: DrawerActions, glasses: com.droiddeck.launcher.glasses.GlassesState,
     glassesSettings: com.droiddeck.launcher.glasses.GlassesSettings, track: (String) -> Modifier) {
     val running = a.steamVr == SteamVr.Status.RUNNING
-    if (a.glassesPresent) {
+    if (a.glassesPresent || com.droiddeck.launcher.xr.XrPlatform.isAuraPuck()) {
         GlassesGroups(host, glasses, glassesSettings, track, onRecenter = a.onGlassesRecenter,
             outputActive = a.glassesOutput, steamVrRunning = running)
         VrControllerGroups(host, track)
