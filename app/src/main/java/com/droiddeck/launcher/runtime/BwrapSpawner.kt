@@ -204,11 +204,9 @@ object BwrapSpawner {
 
     private val ROOTFS_PIPEWIRE = listOf("PIPEWIRE_MODULE_DIR", "SPA_PLUGIN_DIR", "PIPEWIRE_CONFIG_DIR")
 
-    /**
-     * The session's Flatpak passes settings for the session's own root on: the native hook's,
-     * DroidDeck's PipeWire build, which a runtime does not have (its apps found no PipeWire plugins),
-     * and the session's video driver for SDL.
-     */
+    // The session's Flatpak passes settings for the session's own root on: the native hook's,
+// DroidDeck's PipeWire build, which a runtime does not have (its apps found no PipeWire plugins),
+// and the session's video driver for SDL.
     internal fun withoutRootfsSettings(env: MutableMap<String, String>, rootfs: String) {
         env.keys.removeAll { it.startsWith("DDNATV_") }
         for (key in ROOTFS_PIPEWIRE) if (env[key]?.startsWith("/usr/local/lib/droiddeck-pipewire") == true) env.remove(key)
@@ -409,10 +407,8 @@ object BwrapSpawner {
     private val SANDBOX_LIB_DIRS = listOf("/app/lib/aarch64-linux-gnu", "/app/lib", "/usr/lib/aarch64-linux-gnu", "/usr/lib")
     private val seccompPatched = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
 
-    /**
-     * The sandbox started by the runtime's own glibc loader with the native hook, which maps the
-     * sandbox's mounts; null when the runtime cannot load the hook (older glibc), so proot runs it.
-     */
+    // The sandbox started by the runtime's own glibc loader with the native hook, which maps the
+// sandbox's mounts; null when the runtime cannot load the hook (older glibc), so proot runs it.
     private fun nativeLaunch(context: Context, plan: Plan): Pair<List<String>, Map<String, String>>? {
         val rootfs = LinuxRuntime.rootDir(context)
         val sandbox = plan.root.path
@@ -464,11 +460,9 @@ object BwrapSpawner {
 
     private val runpathDirs = java.util.concurrent.ConcurrentHashMap<String, List<String>>()
 
-    /**
-     * ld.so opens a library's absolute RUNPATH (libpulse's pulseaudio/ directory) without the hook,
-     * on Android's own filesystem, so those directories are listed for the hook in the sandbox's
-     * ld.so.conf too, as [NativeGuest.syncLibraryDirs] does for the rootfs. A checkout never changes.
-     */
+    // ld.so opens a library's absolute RUNPATH (libpulse's pulseaudio/ directory) without the hook,
+// on Android's own filesystem, so those directories are listed for the hook in the sandbox's
+// ld.so.conf too, as [NativeGuest.syncLibraryDirs] does for the rootfs. A checkout never changes.
     private fun writeRunpathConf(plan: Plan, host: (String) -> File) {
         val confDir = inRoot(plan.root, "/run/flatpak/ld.so.conf.d")?.takeIf { it.isDirectory } ?: return
         val dirs = sortedSetOf<String>()
@@ -486,7 +480,7 @@ object BwrapSpawner {
         runCatching { File(confDir, "runtime-999-droiddeck-runpath.conf").writeText(dirs.joinToString("\n", postfix = "\n")) }
     }
 
-    /** A runtime extension's apply_extra runs in a sandbox with nothing but the extension itself. */
+    // A runtime extension's apply_extra runs in a sandbox with nothing but the extension itself.
     private fun hasEnvTool(plan: Plan): Boolean =
         File(hostPath(plan.binds, plan.root.path, plan.envTool)).let { it.exists() || Files.isSymbolicLink(it.toPath()) }
 
@@ -509,13 +503,11 @@ object BwrapSpawner {
         false
     }
 
-    /**
-     * The kernel follows paths the hook does not see (ld.so, symbolic links), so each top-level
-     * mount of the sandbox is also a link to its source in the sandbox's own root, and the
-     * sandbox's links with absolute guest targets are made relative, which reaches them through those.
-     * False when a mount's place could not be made; proot then runs the sandbox, whose mounts hide
-     * whatever was left at their places.
-     */
+    // The kernel follows paths the hook does not see (ld.so, symbolic links), so each top-level
+// mount of the sandbox is also a link to its source in the sandbox's own root, and the
+// sandbox's links with absolute guest targets are made relative, which reaches them through those.
+// False when a mount's place could not be made; proot then runs the sandbox, whose mounts hide
+// whatever was left at their places.
     private fun linkMounts(plan: Plan): Boolean {
         val root = plan.root.toPath()
         plan.root.walkTopDown().onEnter { !Files.isSymbolicLink(it.toPath()) }.map { it.toPath() }
