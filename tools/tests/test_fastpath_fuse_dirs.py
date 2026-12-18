@@ -350,6 +350,17 @@ class FastPathFuseDirsTest(unittest.TestCase):
         self.assertEqual("ok", out[0])
         self.assertGreater(int(out[1]), 0)
 
+    def test_a_bind_that_failed_canonicalization_while_unrelated_does_not_block_its_own_cached_lookups(self):
+        stale = self.card.parent / "stale"
+        data = "/mnt/card/Games/steamapps/common/Game/Data"
+        out = self.ask("fuse",
+                       "touch", f"{data}/a",
+                       "host-mkdir", str(stale),
+                       "touch", "/mnt/stale/b", "fds",
+                       binds=(str(stale), "/mnt/stale"))
+        self.assertEqual(["ok", "ok", "ok"], out[:3])
+        self.assertGreater(int(out[3]), 1)
+
     def test_a_call_the_filesystem_does_not_implement_leaves_the_fast_path_on(self):
         data = "/mnt/card/Games/steamapps/common/Game/Data"
         out = self.ask("fuse", "no-symlinks", "touch", f"{data}/a", "symlink", f"{data}/link", "on",

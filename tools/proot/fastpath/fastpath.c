@@ -426,13 +426,15 @@ struct near { long fd; int slot, own; const char *name; };
 static int covering_bind(const char *h) {
   int best = -1;
   for (int i = 0; i < nbinds; i++) {
+    if (!under(h, binds[i].host, strlen(binds[i].host))) continue;
     int r = held(&binds[i]);
     if (r < 0) return -2;
     if (!r) {
       if (under(h, binds[i].host, strlen(binds[i].host))) return -2;
       continue;
     }
-    if (under(h, binds[i].host, binds[i].hlen) && (best < 0 || binds[i].hlen > binds[best].hlen)) best = i;
+    if (!under(h, binds[i].host, binds[i].hlen)) continue;
+    if (best < 0 || binds[i].hlen > binds[best].hlen) best = i;
   }
   return best;
 }
