@@ -8,6 +8,10 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.ui.Alignment
+import com.droiddeck.launcher.gpu.FrameGen
+import com.droiddeck.launcher.gpu.LsfgNpu
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.ui.unit.dp
@@ -27,6 +31,21 @@ import com.droiddeck.launcher.session.SessionPrefs
 @Composable
 private fun Launcher(tab: String, games: List<com.droiddeck.launcher.frontend.Library.SteamGame> = sampleGames, ready: Boolean = true) =
     PreviewHost { FrontEndScreen(sampleState(games = games, navigate = tab, ready = ready), sampleActions) }
+
+@DroidDeckPreviews @Composable private fun NpuFlowPreview() = NpuFlow(80)
+@DroidDeckPreviews @Composable private fun NpuResolutionPreview() = NpuFlow(60)
+
+@Composable
+private fun NpuFlow(percent: Int) = PreviewHost {
+    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+        Column(Modifier.widthIn(max = 440.dp).padding(16.dp)) {
+            LsfgFlowSettings(
+                FrameGen.Mode(FrameGen.ENGINE_LSFG, 2, npu = true), {}, percent, {}, true,
+                LsfgNpu.State(LsfgNpu.FLOW_MEMORY),
+            )
+        }
+    }
+}
 
 @DroidDeckPreviews @Composable private fun SteamTabPreview() = Launcher("steam")
 @DroidDeckPreviews @Composable private fun SteamEmptyPreview() = Launcher("steam", games = emptyList())
@@ -244,6 +263,8 @@ private val storesLoaded = { com.droiddeck.launcher.stores.StoresState.accountsL
 internal val previewCases: List<PreviewCase> = portsPreviewCases + componentsPreviewCases + nexusPreviewCases + listOf(
     PreviewCase("more-grid") { MoreLayout(rows = false) },
     PreviewCase("more-list") { MoreLayout(rows = true) },
+    PreviewCase("npu-flow") { NpuFlowPreview() },
+    PreviewCase("npu-resolution") { NpuResolutionPreview() },
     PreviewCase("steam-tab") { Launcher("steam") },
     PreviewCase("library", storesLoaded) { Launcher("games") },
     PreviewCase("library-empty", storesLoaded) { Launcher("games", games = emptyList()) },

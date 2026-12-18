@@ -47,7 +47,10 @@ public:
     // LSFG_NPU_LOCAL_FAILED.
     static constexpr int kBusy = -1;
     static constexpr int kDllRefused = -3;
-    static int probe(const char* dspDir, const char* paramsDir, char* reason, size_t n);
+    // A positive liveFlow reads only the active pipeline. It never starts a DSP session.
+    static constexpr int kIdle = -4;
+    static int probe(const char* dspDir, const char* paramsDir, char* reason, size_t n, int liveFlow = 0);
+    void setFlowPercent(int percent);
 
     void init(const Device& device) { device_ = &device; }
     void configure(bool on, const char* dspDir, const char* paramsDir);
@@ -247,6 +250,7 @@ private:
     int t2MapTimeouts_{}, t2MapRefusals_{};
     double t2CooldownUntilMs_{}, t2RefusedUntilMs_{};
     uint64_t t2ConnId_{};   // the READY connection the refusal state above belongs to
+    int flowPercent_{100};
     uint32_t budgetMult_{2};
     uint32_t budgetTarget_{};
     float budgetRefreshHz_{};

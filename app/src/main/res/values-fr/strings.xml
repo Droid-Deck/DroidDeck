@@ -64,6 +64,8 @@
     <string name="lsfg_npu_unavailable">Les applications ne peuvent pas utiliser le NPU de cet appareil</string>
     <string name="lsfg_npu_dll">Cette version de Lossless Scaling ne fonctionne pas avec le NPU</string>
     <string name="lsfg_npu_failed">Le moteur du NPU n\'a pas démarré</string>
+    <string name="lsfg_npu_lower_flow">Mémoire insuffisante pour générer des images avec le NPU. Essayez de réduire l’échelle du flux à %1$d %%.</string>
+    <string name="lsfg_npu_lower_resolution">Mémoire insuffisante pour générer des images avec le NPU. Essayez de réduire la résolution du jeu.</string>
     <string name="lsfg_npu_hud_hold_title">Maintien du HUD (BacterIA)</string>
     <string name="lsfg_npu_hud_hold_hint">Protège les éléments statiques du HUD contre la déformation grâce au modèle neuronal BacterIA sur le NPU.</string>
     <string name="lsfg_flow_scale">Échelle du flux %1$d %%</string>

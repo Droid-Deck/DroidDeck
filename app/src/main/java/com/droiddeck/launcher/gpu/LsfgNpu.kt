@@ -2,9 +2,6 @@ package com.droiddeck.launcher.gpu
 
 import android.content.Context
 import android.util.Log
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.setValue
 import com.droiddeck.launcher.R
 import java.io.File
 import java.io.FileNotFoundException
@@ -22,7 +19,11 @@ object LsfgNpu {
     const val DSP_UNSUITABLE = 4
     const val UNCHECKED = -2
     const val DLL_REFUSED = -3
+    const val FLOW_MEMORY = 0x7f02
     private const val BUSY = -1
+    private const val IDLE = -4
+
+    fun lowerFlow(percent: Int) = FrameGen.LSFG_FLOW_PERCENTS.filter { it < percent }.maxOrNull()
 
     data class State(val status: Int, val detail: String = "") {
         val usable: Boolean get() = status == OK
@@ -42,14 +43,13 @@ object LsfgNpu {
     private const val DSP_LIBRARY = "libthorflow_skel.so"
     private const val ASSET = "lsfg-npu/$DSP_LIBRARY"
 
-    var state by mutableStateOf(State.NONE)
-        private set
+    @Volatile private var state = State.NONE
 
     fun dspDir(context: Context) = File(context.filesDir, "lsfg/npu/dsp")
     fun paramsDir(context: Context) = File(context.filesDir, "lsfg/npu/params")
 
     fun blocked(context: Context, state: State): String? = when (state.status) {
-        OK -> null
+        OK, FLOW_MEMORY -> null
         UNCHECKED -> context.getString(R.string.lsfg_npu_checking)
         NO_TRANSPORT, NO_DSP, DSP_UNSUITABLE -> context.getString(R.string.lsfg_npu_unavailable)
         DLL_REFUSED -> context.getString(R.string.lsfg_npu_dll)
@@ -78,27 +78,35 @@ object LsfgNpu {
         return Check(State(prefs.getInt(KEY_STATUS, UNCHECKED), prefs.getString(KEY_DETAIL, null).orEmpty()), prefs.getLong(KEY_AT, 0L))
     }
 
-    /**
-     * Asks the engine. It opens a session on the DSP, and decodes a Lossless.dll it has not seen, which takes seconds:
-     * never on the main thread. False: an engine is just starting and can't be asked, so the last answer stands.
-     */
-    fun refresh(context: Context): Boolean {
-        install(context)
+    // Only a capability check opens a DSP session and may decode Lossless.dll.
+    internal fun check(context: Context, liveFlow: Int, probeIfIdle: Boolean): State? {
+        if (liveFlow == 0) install(context)
         val detail = arrayOfNulls<String>(1)
         val status = try {
-            LsfgNative.nativeNpuStatus(dspDir(context).path, paramsDir(context).path, detail)
+            LsfgNative.nativeNpuStatus(dspDir(context).path, paramsDir(context).path, detail, liveFlow)
         } catch (t: Throwable) {
             Log.w(TAG, "no engine in this build", t)
             NO_TRANSPORT
         }
-        if (status == BUSY) return false
-        val found = State(status, detail[0].orEmpty())
-        if (found != state) {
-            Log.i(TAG, "engine status ${found.status}: ${found.detail}")
-            remember(context, Check(found, System.currentTimeMillis()))
+        return when (status) {
+            BUSY -> null
+            IDLE -> if (probeIfIdle) check(context, 0, false) else State.NONE
+            else -> State(status, detail[0].orEmpty())
         }
+    }
+
+    // The host keeps a memory failure across retries. Once it stops reporting it the hint has expired.
+    internal fun updated(current: State, answer: State?): State = when {
+        answer != null && answer != State.NONE -> answer
+        current.status == FLOW_MEMORY -> State.NONE
+        else -> current
+    }
+
+    internal fun record(context: Context, found: State) {
+        if (found == State.NONE || found == state) return
+        Log.i(TAG, "engine status ${found.status}: ${found.detail}")
+        remember(context, Check(found, System.currentTimeMillis()))
         state = found
-        return true
     }
 
     /** Copies the DSP library out of the APK. Without one in the APK, what is there stays. */

@@ -29,6 +29,32 @@ class LsfgNpuTest {
         assertFalse(LsfgNpu.State(99, "a state a later engine added").usable)
     }
 
+    @Test fun suggestOnlyTheNextLowerFlow() {
+        assertEquals(80, LsfgNpu.lowerFlow(100))
+        assertEquals(60, LsfgNpu.lowerFlow(80))
+        assertNull(LsfgNpu.lowerFlow(60))
+    }
+
+    @Test fun aFlowFailureDoesNotBlockTheSwitchOrCountAsSuccess() {
+        val memory = LsfgNpu.State(LsfgNpu.FLOW_MEMORY)
+        assertFalse(memory.usable)
+        assertNull(LsfgNpu.blocked(context, memory))
+        for (status in listOf(5, 0x7f04)) {
+            assertEquals(context.getString(com.droiddeck.launcher.R.string.lsfg_npu_failed),
+                LsfgNpu.blocked(context, LsfgNpu.State(status)))
+        }
+    }
+
+    @Test fun clearTheHintWhenTheHostMovesOn() {
+        val memory = LsfgNpu.State(LsfgNpu.FLOW_MEMORY)
+        val ok = LsfgNpu.State(LsfgNpu.OK)
+        assertEquals(memory, LsfgNpu.updated(memory, memory))
+        assertEquals(LsfgNpu.State.NONE, LsfgNpu.updated(memory, null))
+        assertEquals(LsfgNpu.State.NONE, LsfgNpu.updated(memory, LsfgNpu.State.NONE))
+        assertEquals(ok, LsfgNpu.updated(memory, ok))
+        assertEquals(ok, LsfgNpu.updated(ok, null))
+    }
+
     @Test fun neverCheckedSaysSo() {
         assertNull(LsfgNpu.lastCheck(context))
         assertEquals("not checked", LsfgNpu.report(LsfgNpu.State.NONE, null))

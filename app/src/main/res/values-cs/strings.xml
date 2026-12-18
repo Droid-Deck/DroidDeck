@@ -64,6 +64,8 @@
     <string name="lsfg_npu_unavailable">Aplikace nemohou používat NPU tohoto zařízení</string>
     <string name="lsfg_npu_dll">Tato verze Lossless Scaling s NPU nefunguje</string>
     <string name="lsfg_npu_failed">Modul NPU se nespustil</string>
+    <string name="lsfg_npu_lower_flow">Nedostatek paměti pro generování snímků na NPU. Zkuste snížit měřítko toku na %1$d %%.</string>
+    <string name="lsfg_npu_lower_resolution">Nedostatek paměti pro generování snímků na NPU. Zkuste snížit rozlišení hry.</string>
     <string name="lsfg_npu_hud_hold_title">Uchování HUD (BacterIA)</string>
     <string name="lsfg_npu_hud_hold_hint">Chrání statické prvky HUD před zkreslením pomocí neuronového modelu BacterIA na NPU.</string>
     <string name="lsfg_flow_scale">Měřítko toku %1$d%%</string>

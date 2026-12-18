@@ -8,12 +8,14 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import com.droiddeck.launcher.R
 import com.droiddeck.launcher.gpu.FrameGen
 import com.droiddeck.launcher.gpu.Lossless
+import com.droiddeck.launcher.gpu.LsfgNpu
 import org.junit.Assert.assertEquals
 import org.junit.Before
 import org.junit.Rule
@@ -66,6 +68,42 @@ class FrameGenMenuTest {
             assertEquals(60, FrameGen.lsfgFlowPercent(context))
             assertEquals(1, applied)
         }
+    }
+
+    @Test fun flowFailureWaitsForThePlayerAndForANewAnswer() {
+        val mode = mutableStateOf(FrameGen.Mode(FrameGen.ENGINE_LSFG, 2, npu = true))
+        val flow = mutableStateOf(80)
+        val failure = LsfgNpu.State(LsfgNpu.FLOW_MEMORY)
+        val answer = mutableStateOf(failure)
+        compose.setContent {
+            DroidDeckTheme {
+                Column {
+                    LsfgFlowSettings(mode.value, { mode.value = it }, flow.value, {
+                        flow.value = it
+                        answer.value = LsfgNpu.State.NONE
+                    }, true, answer.value)
+                }
+            }
+        }
+        val lower = context.getString(R.string.lsfg_npu_lower_flow, 60)
+        val resolution = context.getString(R.string.lsfg_npu_lower_resolution)
+        compose.onNodeWithText(lower).assertExists()
+        compose.onNodeWithTag("setting-lsfg-npu").assertIsEnabled()
+        compose.runOnIdle { assertEquals(80, flow.value) }
+        compose.onNodeWithText(context.getString(R.string.lsfg_flow_scale, 60)).performClick()
+        compose.onNodeWithText(lower).assertDoesNotExist()
+        compose.onNodeWithText(resolution).assertDoesNotExist()
+        compose.runOnIdle { answer.value = failure }
+        compose.onNodeWithText(resolution).assertExists()
+        compose.runOnIdle { answer.value = LsfgNpu.State(LsfgNpu.OK) }
+        compose.onNodeWithText(resolution).assertDoesNotExist()
+        compose.onNodeWithText(context.getString(R.string.lsfg_npu_hint)).assertExists()
+        compose.runOnIdle {
+            answer.value = failure
+            mode.value = mode.value.copy(npu = false)
+        }
+        compose.onNodeWithText(resolution).assertDoesNotExist()
+        compose.onNodeWithTag("setting-lsfg-npu").assertIsEnabled()
     }
 
     @Test fun legacyButtonsSaveFlowScaleAndNotifyCallback() {

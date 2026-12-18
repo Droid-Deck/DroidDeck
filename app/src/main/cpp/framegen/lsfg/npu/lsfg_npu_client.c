@@ -68,7 +68,10 @@ int lsfg_npu_ready(lsfg_npu *n) {
         if (p != MAP_FAILED) { n->mem = p; n->mem_fd = fd; n->lay = m; return n->ready = 1; }
         close(fd);
     } else if (fd >= 0) close(fd);
-    if (r == 0 && m.type == LSFG_NPU_FAIL) { n->offer_w = m.w; n->offer_h = m.h; }   // (refused: what it has instead)
+    if (r == 0 && m.type == LSFG_NPU_FAIL) {
+        if (m.status == LSFG_NPU_FAIL_FLOW_MEMORY) return n->ready = LSFG_NPU_READY_FLOW_MEMORY;
+        n->offer_w = m.w; n->offer_h = m.h;
+    }
     return n->ready = -1;
 }
 void lsfg_npu_offer(const lsfg_npu *n, uint32_t *w, uint32_t *h) { *w = n->offer_w; *h = n->offer_h; }

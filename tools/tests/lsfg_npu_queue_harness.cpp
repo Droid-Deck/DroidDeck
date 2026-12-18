@@ -206,7 +206,8 @@ lsfg_npu* lsfg_npu_local_open(void*, uint32_t w, uint32_t h) {
     opened++;
     return n;
 }
-int lsfg_npu_ready(lsfg_npu*) { return 1; }
+static int helloResult = 1;
+int lsfg_npu_ready(lsfg_npu*) { return helloResult; }
 void lsfg_npu_offer(const lsfg_npu*, uint32_t* w, uint32_t* h) { *w = *h = 0; }
 const lsfg_npu_msg* lsfg_npu_layout(const lsfg_npu* n) { return &n->layout; }
 uint8_t* lsfg_npu_mem(const lsfg_npu* n) { return n->mem; }
@@ -405,7 +406,7 @@ static void motion() {
             x[k].mot[0][i] = images[k][i].data();
         }
     }
-    assert(lsfg_npu_pipe_service(p, &x[0], 1, nullptr, nullptr) && lsfg_npu_pipe_start(p));
+    assert(lsfg_npu_pipe_service(p, &x[0], 1, nullptr, nullptr, nullptr) && lsfg_npu_pipe_start(p));
     lsfg_npu_pipe_post(p, 0, 1, &x[1], 0, 1000, 0, 1);
     for (uint32_t n = 1; n <= 300; n++) {
         while (!lsfg_npu_pipe_room(p)) usleep(20);
@@ -478,6 +479,23 @@ static void between() {
 /* An engine that does not open: the switch's row is told so once it has had the time to, and asks again later. */
 static void unopened() {
     char why[192];
+    host.setFlowPercent(80);
+    helloResult = LSFG_NPU_READY_FLOW_MEMORY;
+    assert(!frame());
+    assert(NpuHost::probe("/dsp", "/params", why, sizeof why, 80) == LSFG_NPU_FAIL_FLOW_MEMORY);
+    assert(std::strstr(why, "80%") && std::strstr(why, "0x7f02"));
+    assert(!frame());   // still in backoff
+    assert(NpuHost::probe("/dsp", "/params", why, sizeof why, 80) == LSFG_NPU_FAIL_FLOW_MEMORY);
+    assert(NpuHost::probe("/dsp", "/params", why, sizeof why, 60) == NpuHost::kBusy);
+    host.setFlowPercent(60);
+    assert(NpuHost::probe("/dsp", "/params", why, sizeof why, 60) == NpuHost::kBusy);
+    host.release();
+    assert(NpuHost::probe("/dsp", "/params", why, sizeof why, 60) == NpuHost::kIdle);
+    helloResult = -1;
+    assert(!frame());
+    assert(NpuHost::probe("/dsp", "/params", why, sizeof why, 60) == NpuHost::kBusy);
+    host.release();
+    helloResult = 1;
     openable = 0;
     assert(!frame());
     assert(NpuHost::probe("/dsp", "/params", why, sizeof why) == NpuHost::kBusy);

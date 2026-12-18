@@ -28,6 +28,11 @@ The switch is greyed out when the NPU can't be used:
 | This version of Lossless Scaling doesn't work with the NPU | The engine can't read this `Lossless.dll`. |
 | The NPU engine didn't start | Anything else. The reason is in the log under `LsfgNpu`, and the last check's status and reason are in `graphics-report.txt` (`lsfg on the npu:`) of every later session's shared logs. |
 
+If the NPU runs out of memory while opening the frame pipeline (`0x7f02`),
+the in-game menu suggests the next lower **Flow scale**. Select it to try it
+across all games. At the lowest scale, try reducing the game's resolution.
+The switch stays on and the engine keeps retrying with your settings.
+
 DroidDeck checks by opening a session on the NPU while the switch is on screen.
 There is no list of chips to keep up to date.
 

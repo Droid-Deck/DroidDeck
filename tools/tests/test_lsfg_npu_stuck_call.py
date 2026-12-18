@@ -48,6 +48,7 @@ static int allocs, frees, runs, dead_calls;
 static int hang_next, hanging, release;   /* the next frame call hangs until a kill (or release) */
 static int pause_open, open_paused, open_go;   /* the next open waits, before it looks at the session, until open_go */
 static int open_calls;                         /* opens begun (counted as they enter, before any pause) */
+static int pipeline_rc;
 static int fail_alloc;                         /* the next shared block is refused */
 static int pause_alloc, alloc_paused, alloc_go;   /* the next shared block waits until alloc_go (the server has counted its handle) */
 static int unsigned_rc, unsigned_calls;        /* the unsigned-module session control's answer, and how often it was asked */
@@ -122,6 +123,7 @@ static int handle_invoke(uint64_t h, uint32_t scalars, lsfg_npu_rpc_arg *args) {
     assert(h > 0 && h < (uint64_t)next_h && h_open[h]);
     int rc = 0;
     if (h_session[h] != session) { dead_calls++; rc = LSFG_NPU_AEE_ECONNREFUSED; }   /* the killed session answers nothing */
+    else if (method == LSFG_NPU_MID_EOPEN) rc = pipeline_rc;
     else if (method == LSFG_NPU_MID_FRUN) {
         runs++;
         if (hang_next) {
@@ -526,6 +528,28 @@ int main(int argc, char **argv) {
     config.params_dir = argv[1];
     config.rpc = &transport;
     config.log = log_line;
+
+    const struct { int session, pipeline, ready; } cases[] = {
+        {0, 0x7f02, LSFG_NPU_READY_FLOW_MEMORY}, {0, 0x7f04, -1}, {0x7f02, 0, -1},
+    };
+    for (size_t i = 0; i < sizeof cases / sizeof cases[0]; i++) {
+        pthread_mutex_lock(&mu);
+        pipeline_rc = cases[i].pipeline;
+        unsigned_rc = cases[i].session;
+        pthread_mutex_unlock(&mu);
+        lsfg_npu *n = lsfg_npu_open_fd(connect_slot(), 256, 256);
+        assert(n);
+        const long long end = ms() + 3000;
+        int ready;
+        while (!(ready = lsfg_npu_ready(n)) && ms() < end) nap(5);
+        assert(ready == cases[i].ready);
+        uint32_t w, h;
+        lsfg_npu_offer(n, &w, &h);
+        assert(!w && !h);
+        lsfg_npu_close(n);
+        assert(wait_for(settled, 2000));
+    }
+    pthread_mutex_lock(&mu); unsigned_rc = pipeline_rc = 0; pthread_mutex_unlock(&mu);
 
     /* an ordinary client: the engine opened at HELLO, closed when the client leaves */
     int a = connect_hello();

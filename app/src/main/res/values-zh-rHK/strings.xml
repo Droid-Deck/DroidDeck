@@ -64,6 +64,8 @@
     <string name="lsfg_npu_unavailable">應用程式無法使用此裝置的 NPU</string>
     <string name="lsfg_npu_dll">此版本的 Lossless Scaling 不支援 NPU</string>
     <string name="lsfg_npu_failed">NPU 引擎未能啟動</string>
+    <string name="lsfg_npu_lower_flow">可用記憶體不足，NPU 補幀未能啟動。建議嘗試將光流比例降至 %1$d%%。</string>
+    <string name="lsfg_npu_lower_resolution">可用記憶體不足，NPU 補幀未能啟動。建議嘗試降低遊戲解像度。</string>
     <string name="lsfg_npu_hud_hold_title">HUD 鎖定（BacterIA）</string>
     <string name="lsfg_npu_hud_hold_hint">使用 NPU 上的 BacterIA 神經網絡模型保護靜態 HUD 元素免受變形。</string>
     <string name="lsfg_flow_scale">光流比例 %1$d%%</string>

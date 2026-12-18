@@ -52,7 +52,8 @@ lsfg_npu_pipe *lsfg_npu_pipe_new(const lsfg_npu_host *host);   // lives as long 
 // seconds however often it failed; the other modes back off to a minute).
 // 1: connected and prepared for x's flow size (lsfg_npu_pipe_motion_ok: its motion can be used). 0: not (yet). When it refused the size and offers another
 // (lsfg_npu.h, FAIL to a HELLO), *offer_w and *offer_h are that size and the connection is closed: the host makes its chain again with that flow and asks again
-int lsfg_npu_pipe_service(lsfg_npu_pipe *p, const lsfg_npu_xfer *x, int only, uint32_t *offer_w, uint32_t *offer_h);
+// hello: lsfg_npu_ready result, 0 while waiting (including backoff), -1 on connect failure or timeout.
+int lsfg_npu_pipe_service(lsfg_npu_pipe *p, const lsfg_npu_xfer *x, int only, uint32_t *offer_w, uint32_t *offer_h, int *hello);
 int lsfg_npu_pipe_connected(const lsfg_npu_pipe *p);    // a service is connected and has said READY
 int lsfg_npu_pipe_motion_ok(const lsfg_npu_pipe *p);
 int lsfg_npu_pipe_out_f16(const lsfg_npu_pipe *p);      // 1 when READY.plan advertises LSFG_NPU_PLAN_F16

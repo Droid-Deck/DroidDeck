@@ -64,6 +64,8 @@
     <string name="lsfg_npu_unavailable">Az alkalmazások nem használhatják az eszköz NPU-ját</string>
     <string name="lsfg_npu_dll">A Lossless Scaling ezen verziója nem működik az NPU-val</string>
     <string name="lsfg_npu_failed">Az NPU-motor nem indult el</string>
+    <string name="lsfg_npu_lower_flow">Nincs elég memória az NPU-s képkockageneráláshoz. Próbáld az áramlási léptéket %1$d%%-ra csökkenteni.</string>
+    <string name="lsfg_npu_lower_resolution">Nincs elég memória az NPU-s képkockageneráláshoz. Próbáld csökkenteni a játék felbontását.</string>
     <string name="lsfg_npu_hud_hold_title">HUD rögzítése (BacterIA)</string>
     <string name="lsfg_npu_hud_hold_hint">Megvédi a statikus HUD-elemeket a torzulástól az NPU-n futó BacterIA neurális modellel.</string>
     <string name="lsfg_flow_scale">Áramlási lépték %1$d%%</string>

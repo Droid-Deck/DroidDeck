@@ -64,6 +64,8 @@
     <string name="lsfg_npu_unavailable">Sovellukset eivät voi käyttää tämän laitteen NPU:ta</string>
     <string name="lsfg_npu_dll">Tämä Lossless Scaling -versio ei toimi NPU:n kanssa</string>
     <string name="lsfg_npu_failed">NPU-moottori ei käynnistynyt</string>
+    <string name="lsfg_npu_lower_flow">Muisti ei riitä kuvien luomiseen NPU:lla. Kokeile pienentää vuon skaalausta arvoon %1$d %%.</string>
+    <string name="lsfg_npu_lower_resolution">Muisti ei riitä kuvien luomiseen NPU:lla. Kokeile pienentää pelin resoluutiota.</string>
     <string name="lsfg_npu_hud_hold_title">HUD-vakautus (BacterIA)</string>
     <string name="lsfg_npu_hud_hold_hint">Suojaa staattisia HUD-elementtejä vääristymiseltä NPU:lla ajettavalla BacterIA-neuroverkolla.</string>
     <string name="lsfg_flow_scale">Vuon skaalaus %1$d%%</string>

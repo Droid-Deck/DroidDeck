@@ -1034,6 +1034,7 @@ private fun DrawerFrameGenSettings(host: MenuHost, a: DrawerActions, track: (Str
             hasGameOverride = a.hasGameOverride,
             onResetGame = a.onFrameGenReset,
             onLsfgFlowScale = a.onLsfgFlowScale,
+            liveMode = a.liveFrameGen,
             focusModifier = track("frame-generation"),
             sessionHost = host,
         )

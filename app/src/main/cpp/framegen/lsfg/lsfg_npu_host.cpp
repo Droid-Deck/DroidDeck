@@ -59,6 +59,8 @@ VkFence g_t2InputsDone[NpuHost::kFlights]{};
 std::atomic<bool> g_engaged{false};
 // The engine of this process has answered.
 std::atomic<bool> g_open{false};
+// Keep a refused preset through the retry delay, but never recommend a second reduction for the first failure.
+std::atomic<int> g_memoryFlow{0};
 // Since when an engaged engine has not been open (nowMs()), 0 while it is. The time it may take to open: the DSP
 // process's start, the first decoding of Lossless.dll and a retry.
 std::atomic<double> g_closedSince{0};
@@ -179,17 +181,29 @@ constexpr VkPipelineStageFlags kAll = VK_PIPELINE_STAGE_ALL_COMMANDS_BIT;
 
 NpuHost::~NpuHost() { detach(); }
 
-int NpuHost::probe(const char* dspDir, const char* paramsDir, char* reason, size_t n) {
+void NpuHost::setFlowPercent(int percent) {
+    if (flowPercent_ != percent) g_memoryFlow.store(0);
+    flowPercent_ = percent;
+}
+
+int NpuHost::probe(const char* dspDir, const char* paramsDir, char* reason, size_t n, int liveFlow) {
     if (reason && n) reason[0] = 0;
     std::unique_lock<std::mutex> lock(g_gate, std::try_to_lock);
     if (!lock.owns_lock()) return kBusy;
     if (g_engaged.load()) {
         if (g_open.load()) return (int)LSFG_NPU_LOCAL_OK;
+        const int failed = g_memoryFlow.load();
+        if (failed) {
+            if (failed != liveFlow) return kBusy;
+            if (reason && n) std::snprintf(reason, n, "Frame pipeline allocation failed at %d%% flow (0x7f02).", failed);
+            return LSFG_NPU_FAIL_FLOW_MEMORY;
+        }
         const double closed = g_closedSince.load();
         if (closed == 0 || nowMs() - closed < kOpenMs) return kBusy;
         if (reason && n) std::snprintf(reason, n, "The engine has not opened for %.0f s.", (nowMs() - closed) / 1e3);
         return (int)LSFG_NPU_LOCAL_FAILED;
     }
+    if (liveFlow) return kIdle;
     lsfg_npu_local_config config;
     lsfg_npu_local_config_init(&config);
     config.dsp_dir = dspDir;
@@ -546,8 +560,11 @@ bool NpuHost::ensureBacQueued() {
 bool NpuHost::engineReady() {
     if (!engage()) return false;
     uint32_t ow = 0, oh = 0;
-    const bool ready = lsfg_npu_pipe_service(g_pipe, &x_, 1, &ow, &oh) && lsfg_npu_pipe_motion_ok(g_pipe)
+    int hello = 0;
+    const bool ready = lsfg_npu_pipe_service(g_pipe, &x_, 1, &ow, &oh, &hello) && lsfg_npu_pipe_motion_ok(g_pipe)
         && lsfg_npu_pipe_start(g_pipe);
+    if (hello == LSFG_NPU_READY_FLOW_MEMORY) g_memoryFlow.store(flowPercent_);
+    else if (hello && g_memoryFlow.load()) g_memoryFlow.store(0);
     setOpen(ready);
     if (ready) {
         lsfg_npu_pipe_set_bacteria(g_pipe, hudHold_ ? 1 : 0);
@@ -582,6 +599,7 @@ void NpuHost::release() {
     if (!g_engaged.load()) return;
     quiesce();
     lsfg_npu_pipe_close(g_pipe);
+    g_memoryFlow.store(0);
     g_open.store(false);
     g_closedSince.store(0);
     g_engaged.store(false);

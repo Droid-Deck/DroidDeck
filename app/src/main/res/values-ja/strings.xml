@@ -64,6 +64,8 @@
     <string name="lsfg_npu_unavailable">このデバイスのNPUはアプリから使用できません</string>
     <string name="lsfg_npu_dll">このバージョンのLossless ScalingはNPUに対応していません</string>
     <string name="lsfg_npu_failed">NPUエンジンを起動できませんでした</string>
+    <string name="lsfg_npu_lower_flow">メモリ不足のため、NPU でのフレーム生成を開始できません。フロースケールを %1$d%% に下げてみてください。</string>
+    <string name="lsfg_npu_lower_resolution">メモリ不足のため、NPU でのフレーム生成を開始できません。ゲームの解像度を下げてみてください。</string>
     <string name="lsfg_npu_hud_hold_title">HUD固定 (BacterIA)</string>
     <string name="lsfg_npu_hud_hold_hint">NPU上のBacterIAニューラルモデルで静止したHUD要素の歪みを防ぎます。</string>
     <string name="lsfg_flow_scale">フロースケール %1$d%%</string>

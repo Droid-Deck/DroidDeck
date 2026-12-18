@@ -137,7 +137,8 @@ void lsfg_npu_pipe_drop(lsfg_npu_pipe *p, const char *why, int only) {
     say(p, "frame generation: NPU service dropped (%s); %s, next try in %d s", why, only ? "no frame is generated until it answers (NPU mode)" : "the GPU computes everything", p->fails > 3 && !only ? 60 : 3);
 }
 void lsfg_npu_pipe_set_connect(lsfg_npu_pipe *p, lsfg_npu_connect_fn fn, void *ctx) { p->connect = fn; p->connect_ctx = ctx; }
-int lsfg_npu_pipe_service(lsfg_npu_pipe *p, const lsfg_npu_xfer *x, int only, uint32_t *offer_w, uint32_t *offer_h) {
+int lsfg_npu_pipe_service(lsfg_npu_pipe *p, const lsfg_npu_xfer *x, int only, uint32_t *offer_w, uint32_t *offer_h, int *hello) {
+    if (hello) *hello = 0;
     if (offer_w) *offer_w = 0;
     if (offer_h) *offer_h = 0;
     if (p->n && (p->w != x->w[0] || p->h != x->h[0])) close_conn(p);
@@ -146,7 +147,7 @@ int lsfg_npu_pipe_service(lsfg_npu_pipe *p, const lsfg_npu_xfer *x, int only, ui
         if (t < p->retry_at) return 0;
         p->retry_at = t + 2.0;
         lsfg_npu *conn = p->connect ? p->connect(p->connect_ctx, x->w[0], x->h[0]) : NULL;
-        if (!conn) return 0;
+        if (!conn) { if (hello) *hello = -1; return 0; }
         pthread_mutex_lock(&p->mu);
         p->n = conn;
         pthread_mutex_unlock(&p->mu);
@@ -155,7 +156,9 @@ int lsfg_npu_pipe_service(lsfg_npu_pipe *p, const lsfg_npu_xfer *x, int only, ui
         say(p, "frame generation: NPU service found, asked for a %ux%u flow input", p->w, p->h);
     }
     int r = lsfg_npu_ready(p->n);
+    if (hello) *hello = r;
     if (!r && mono_s() >= p->hello_deadline) {
+        if (hello) *hello = -1;
         lsfg_npu_pipe_drop(p, "the NPU did not finish opening", only);
         return 0;
     }

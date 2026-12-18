@@ -64,6 +64,8 @@
     <string name="lsfg_npu_unavailable">Aplikasi tidak boleh menggunakan NPU peranti ini</string>
     <string name="lsfg_npu_dll">Versi Lossless Scaling ini tidak berfungsi dengan NPU</string>
     <string name="lsfg_npu_failed">Enjin NPU tidak bermula</string>
+    <string name="lsfg_npu_lower_flow">Memori tidak mencukupi untuk menjana bingkai dengan NPU. Cuba turunkan skala aliran kepada %1$d%%.</string>
+    <string name="lsfg_npu_lower_resolution">Memori tidak mencukupi untuk menjana bingkai dengan NPU. Cuba turunkan resolusi permainan.</string>
     <string name="lsfg_npu_hud_hold_title">Tahan HUD (BacterIA)</string>
     <string name="lsfg_npu_hud_hold_hint">Melindungi elemen HUD statik daripada herotan menggunakan model neural BacterIA pada NPU.</string>
     <string name="lsfg_flow_scale">Skala aliran %1$d%%</string>
