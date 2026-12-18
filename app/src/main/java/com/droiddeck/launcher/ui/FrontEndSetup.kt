@@ -1104,10 +1104,9 @@ internal fun LaunchSettings(s: FrontEndState, a: FrontEndActions, host: MenuHost
     }
 }
 
-/**
- * An NPU engine was switched on for [scope]: the game moves to DroidDeck-Bionic (installed first when missing), the only
- * Proton the NPU engines run in. Off the main thread; a toast says when the game moved or why it could not.
- */
+//
+// An NPU engine was switched on for [scope]: the game moves to DroidDeck-Bionic (installed first when missing), the only
+// Proton the NPU engines run in. Off the main thread; a toast says when the game moved or why it could not.
 internal fun moveToBionicForNpu(context: android.content.Context, scope: String) {
     val app = context.applicationContext
     val main = android.os.Handler(android.os.Looper.getMainLooper())
@@ -1140,7 +1139,7 @@ private fun reportBionicMove(app: android.content.Context, scope: String?, resul
     }
 }
 
-/** Moves to DroidDeck-Bionic that had to wait for a session to end ([moveToBionicForNpu] got BUSY), off the main thread. */
+// Moves to DroidDeck-Bionic that had to wait for a session to end ([moveToBionicForNpu] got BUSY), off the main thread.
 internal fun runPendingBionicMoves(context: android.content.Context) {
     val app = context.applicationContext
     val main = android.os.Handler(android.os.Looper.getMainLooper())
