@@ -164,21 +164,28 @@ object ProtonExtras {
     fun checkLatest(context: Context, force: Boolean = false, now: Long = System.currentTimeMillis()): Boolean {
         cleanRemoved(toolsDir(context))
         keepBionicCurrent(context)
+        val file = latestFile(context)
+        val seen: Map<String, String>
+        val due: List<Tool>
         synchronized(checkLock) {
-            val file = latestFile(context)
             val cache = readJson(file)
-            val due = offered(context).filter { tool ->
+            due = offered(context).filter { tool ->
                 val at = cache.optJSONObject(tool.id)?.optLong("at", 0L) ?: 0L
                 force || (now - at) !in 0 until CHECK_EVERY_MS
             }
             if (due.isEmpty() || !force && (now - lastAttempt) in 0 until RETRY_MS) return false
             lastAttempt = now
-            for (tool in due) {
-                updateLatest(cache, tool, releases(tool), now)
+            seen = due.associate { it.id to cache.optJSONObject(it.id).toString() }
+        }
+        val fetched = due.map { it to releases(it) }
+        synchronized(checkLock) {
+            val cache = readJson(file)
+            for ((tool, array) in fetched) {
+                if (cache.optJSONObject(tool.id).toString() == seen[tool.id]) updateLatest(cache, tool, array, now)
             }
             runCatching { file.writeText(cache.toString()) }
-            return true
         }
+        return true
     }
 
     internal fun recordLatest(latest: JSONObject, tool: Tool, tag: String, now: Long): Boolean {
