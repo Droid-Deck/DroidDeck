@@ -1777,7 +1777,7 @@ object ComponentsManager {
                     (replaces.isNotEmpty() && current && activeFile in replaces && (legacyDefault || mayAdvanceAuto)))
             }
             if (targets.isEmpty()) continue
-            val followsAutoNightly = dxvkAuto && gpu.family == GpuInfo.Family.A6XX &&
+            val followsAutoNightly = auto && dxvkAuto && gpu.family == GpuInfo.Family.A6XX &&
                 rule.release == DD_NIGHTLY && rule.file.startsWith("DD-dxvk-")
             val incompatibleArm64ecNightly = followsAutoNightly && rule.file.startsWith("DD-dxvk-arm64ec-") &&
                 ComponentUpdates.needsArm64x(ComponentUpdates.line("dxvk", true), targets.map { arm64x(context, it, "dxvk") }) &&
