@@ -259,7 +259,6 @@ object ComponentsManager {
     // Sets a game's component to a listed package, fetching it first when it is not stored. [expected] is the component
     // the caller read when it decided: if the game's component is something else once the package is ready (the player
     // chose one during the download), nothing is written. [onSet] runs under the same lock as the write.
-    // /
     internal fun assignGameComponent(context: Context, scope: String, comp: String, file: String, release: String,
                                      expected: String?, onSet: () -> Unit = {}): Assigned {
         val wcp = File(packagesDir(context), safeName(file))
@@ -618,7 +617,6 @@ object ComponentsManager {
 
     // The sha256 of an unpacked bundle's files, kept beside them. A bundle is unpacked once and never edited, so a
     // session start reads these instead of every file of every bundle; a file whose size or time changed is read again.
-    // /
     internal class StoreHashes(base: File) {
         private val file = File(base, ".sha256")
         private val known = HashMap<String, Triple<Long, Long, String>>()
