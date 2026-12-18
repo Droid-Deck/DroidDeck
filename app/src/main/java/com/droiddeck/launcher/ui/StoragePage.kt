@@ -126,7 +126,8 @@ private val OtherApps = Color(0xFF3A3F48)
 private val Shape22 = RoundedCornerShape(18.dp)
 
 private fun gb(bytes: Long) = StorageState.format(bytes)
-\nprivate fun showSkippedCleanup(context: Context, items: Set<CleanItem>) {
+
+private fun showSkippedCleanup(context: Context, items: Set<CleanItem>) {
     if (items.isEmpty()) return
     val labels = items.sortedBy { it.ordinal }.map { item ->
         context.getString(when (item) {
@@ -613,7 +614,10 @@ private fun CleanUpDialog(report: StorageReport, sessionRunning: Boolean, onDism
         confirmButton = {
             if (selected.isNotEmpty() && !sessionRunning && !StorageState.busy) {
                 FocusText(stringResource(R.string.storage_free_button, gb(total)), pal.signal) {
-                    StorageState.clean(ctx, selected) { result ->\n                        showSkippedCleanup(ctx, result.skippedItems)\n                        onDismiss()\n                    }
+                    StorageState.clean(ctx, selected) { result ->
+                        showSkippedCleanup(ctx, result.skippedItems)
+                        onDismiss()
+                    }
                 }
             }
         },
