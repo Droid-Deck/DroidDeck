@@ -1477,8 +1477,6 @@ public:
         if (!xrMode_ && pose_.Read(&hp) && hp.display_hz >= 24.0f) hz = hp.display_hz;
         Vsync::SetRate(hz);
         sentHz_ = hz;
-        sentTan_ = tanHalf_;
-        sentAspect_ = eyeAspect_;
         VRProperties()->SetStringProperty(c, Prop_ModelNumber_String, androidXr_ ? "DroidDeck Android XR" : xrMode_ ? "DroidDeck Quest OpenXR" : "DroidDeck Cardboard");
         VRProperties()->SetStringProperty(c, Prop_ManufacturerName_String, "DroidDeck");
         VRProperties()->SetStringProperty(c, Prop_TrackingSystemName_String, TrackingSystemName(xrMode_));
@@ -1582,8 +1580,6 @@ public:
         if (ok) {
             p.qRotation = QuatFromMatrix(hp.rot);
             p.poseTimeOffset = 0;
-            if (hp.tan_half_fov > 0.0f) tanHalf_ = hp.tan_half_fov;
-            if (hp.eye_aspect > 0.0f) eyeAspect_ = hp.eye_aspect;
         }
         p.poseIsValid = true;
         p.result = TrackingResult_Running_OK;
@@ -1649,8 +1645,8 @@ public:
 
 private:
     void UpdateEye(const droiddeck_headpose &hp) {
-        sentTan_ = tanHalf_ = hp.tan_half_fov;
-        sentAspect_ = eyeAspect_ = hp.eye_aspect;
+        tanHalf_ = hp.tan_half_fov;
+        eyeAspect_ = hp.eye_aspect;
         sentMono_ = (hp.flags & DROIDDECK_HEADPOSE_MONO) != 0;
         renderHeight_ = hp.render_height;
         panelHeight_ = hp.eye_h;
@@ -1687,6 +1683,7 @@ private:
     }
     void PoseLoop() {
         uint32_t lastSeq = 0;
+        droiddeck::ProjectionChange projection({tanHalf_, eyeAspect_, renderHeight_, panelHeight_, sentMono_});
         droiddeck_joycon joyCons = {};
         bool haveJoyCons = false;
         auto lastSent = std::chrono::steady_clock::now();
@@ -1760,7 +1757,8 @@ private:
                 continue;
             }
             droiddeck_headpose hp;
-            bool fresh = pose_.Read(&hp) && hp.seq != lastSeq;
+            const bool havePose = pose_.Read(&hp);
+            bool fresh = havePose && hp.seq != lastSeq;
             auto now = std::chrono::steady_clock::now();
             PadState pad;
             const bool havePad = pad_.Read(&pad);
@@ -1773,13 +1771,11 @@ private:
             const bool joyConsChanged = haveJoyCons && joyCons.seq != lastJoyConSeq_;
             if ((fresh || padChanged || joyConsChanged || now - lastSent > std::chrono::milliseconds(10)) && id_ != k_unTrackedDeviceIndexInvalid) {
                 if (joyConsChanged) lastJoyConSeq_ = joyCons.seq;
+                if (havePose && hp.eye_w && projection.ready({hp.tan_half_fov, hp.eye_aspect,
+                        hp.render_height, hp.eye_h, (hp.flags & DROIDDECK_HEADPOSE_MONO) != 0}, now))
+                    UpdateEye(hp);
                 if (fresh) {
                     lastSeq = hp.seq;
-                    if (hp.eye_w > 0 && hp.tan_half_fov > 0.0f && hp.eye_aspect > 0.0f &&
-                        (fabsf(hp.tan_half_fov - sentTan_) > 1e-3f || fabsf(hp.eye_aspect - sentAspect_) > 1e-3f ||
-                         ((hp.flags & DROIDDECK_HEADPOSE_MONO) != 0) != sentMono_ ||
-                         hp.render_height != renderHeight_ || hp.eye_h != panelHeight_))
-                        UpdateEye(hp);
                     if (hp.display_hz >= 24.0f && fabsf(hp.display_hz - sentHz_) > 0.5f) UpdateRate(hp.display_hz);
                     const bool worn = (hp.flags & DROIDDECK_HEADPOSE_ENABLED) != 0;
                     if (worn != worn_) {
@@ -1908,7 +1904,7 @@ private:
     int32_t width_ = 1920, height_ = 1080;
     std::atomic<float> tanHalf_{1.0f}, eyeAspect_{0.889f};
     std::atomic<uint32_t> renderHeight_{720}, panelHeight_{0};
-    float sentTan_ = 0.0f, sentAspect_ = 0.0f, sentHz_ = 0.0f;
+    float sentHz_ = 0.0f;
     bool sentMono_ = false;
     PropertyContainerHandle_t container_ = k_ulInvalidPropertyContainer;
 public:
