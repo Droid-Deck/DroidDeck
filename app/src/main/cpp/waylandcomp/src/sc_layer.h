@@ -54,6 +54,10 @@ void sc_layer_queue_pump(int make_room);
 int sc_layer_queue_fd(void);
 
 void sc_layer_hide(void);
+int sc_layer_prepare_fifo(void);
+void sc_layer_begin_scene(void);
+int sc_layer_needs_backdrop(void);
+int sc_layer_scene_queued(void);
 int sc_layer_base_black(int width, int height);
 void sc_layer_hide_base(void);
 void sc_layer_hide_overlay(void);
