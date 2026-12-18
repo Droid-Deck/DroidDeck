@@ -849,15 +849,14 @@ class ForcedPackageTest {
     @Test fun aFailedFetchIsLeftForTheSessionToLog() {
         proton("proton-exp")
         val applied = mutableListOf<String>()
-        val error = assertThrows(IllegalStateException::class.java) {
-            install(
-                gpu(650, GpuInfo.Family.A6XX),
-                lookup = { file, release -> item(file, release) },
-                fetch = { throw IllegalStateException("Download failed") },
-                apply = { id, _ -> applied += id; "" },
-            )
-        }
-        assertEquals("Download failed", error.message)
+        val result = install(
+            gpu(650, GpuInfo.Family.A6XX),
+            lookup = { file, release -> item(file, release) },
+            fetch = { throw IllegalStateException("Download failed") },
+            apply = { id, _ -> applied += id; "" },
+        )
+        assertNotNull(result)
+        assertTrue(result!!.contains("Download failed"))
         assertTrue(applied.isEmpty())
     }
 
