@@ -426,7 +426,12 @@ struct near { long fd; int slot, own; const char *name; };
 static int covering_bind(const char *h) {
   int best = -1;
   for (int i = 0; i < nbinds; i++) {
-    if (!under(h, binds[i].host, strlen(binds[i].host))) continue;
+    if (!__atomic_load_n(&binds[i].canon, __ATOMIC_ACQUIRE)) {
+      if (pthread_mutex_trylock(&bind_lock) != 0) return -2;
+      int covers = under(h, binds[i].host, strlen(binds[i].host));
+      pthread_mutex_unlock(&bind_lock);
+      if (!covers) continue;
+    }
     int r = held(&binds[i]);
     if (r < 0) return -2;
     if (!r) {
