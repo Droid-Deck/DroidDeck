@@ -2,6 +2,8 @@
 set -u
 dir=${1:?usage: droiddeck-appimage-run <imported AppImage directory> [args...]}
 shift
+[ "$dir" != "/" ] && dir=${dir%/}
+export DROIDDECK_APP_DIR=$dir
 export APPDIR=$dir/app
 unset APPIMAGE
 export ARGV0=$(cat "$dir/name" 2>/dev/null || basename "$dir")

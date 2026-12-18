@@ -8,6 +8,7 @@ import importlib.util
 import json
 import os
 import re
+import shlex
 import shutil
 import struct
 import sys
@@ -133,10 +134,53 @@ REMOVABLE_FAMILIES = ("/mnt/droiddeck-lib", "/mnt/droiddeck-stores", "/root/Game
 # Guest trees the app always has, whatever storage is in the device. A target that is
 # missing from one of these is gone even when its whole folder was removed.
 INTERNAL_ROOTS = ("/root/Games/Stores", "/root/.local/share/Steam")
+APPIMAGE_USER_ROOT = "/opt/appimages/user"
+APPIMAGE_LAUNCHER = "/usr/local/bin/droiddeck-appimage-run"
 
 
 def unquoted(value):
     return value.strip().strip('"') if isinstance(value, str) else ""
+
+
+def _vdf_key(entry, canonical):
+    for key in entry:
+        if key.lower() == canonical.lower():
+            return key
+    return canonical
+
+
+def rewrite_appimage_shortcut(entry):
+    exe_key = _vdf_key(entry, "Exe")
+    exe = unquoted(entry.get(exe_key))
+    if not exe:
+        return entry
+    norm = os.path.normpath(exe)
+    root = os.path.normpath(APPIMAGE_USER_ROOT)
+    prefix = root + "/"
+    if not norm.startswith(prefix):
+        return entry
+    parts = norm[len(prefix):].split("/")
+    if len(parts) < 3 or parts[1] != "app":
+        return entry
+    entry_dir = os.path.join(root, parts[0])
+    if not os.access(os.path.join(entry_dir, "app", "AppRun"), os.X_OK):
+        return entry
+    updated = dict(entry)
+    updated[exe_key] = '"%s"' % APPIMAGE_LAUNCHER
+    start_key = _vdf_key(entry, "StartDir")
+    start_dir = unquoted(entry.get(start_key))
+    if not start_dir or os.path.normpath(start_dir) == entry_dir or os.path.normpath(start_dir).startswith(entry_dir + "/"):
+        updated[start_key] = '"%s"' % entry_dir
+    opts_key = _vdf_key(entry, "LaunchOptions")
+    opts = entry.get(opts_key).strip() if isinstance(entry.get(opts_key), str) else ""
+    quoted_dir = shlex.quote(entry_dir)
+    if "%command%" in opts:
+        updated[opts_key] = opts.replace("%command%", "%command% " + quoted_dir, 1)
+    elif opts:
+        updated[opts_key] = "%s %s" % (quoted_dir, opts)
+    else:
+        updated[opts_key] = quoted_dir
+    return updated
 
 
 def read_record(path):
@@ -246,8 +290,9 @@ def reconcile(existing, wanted, seen, record):
             continue
         tags = value.get("tags")
         if not isinstance(tags, dict) or TAG not in tags.values():
-            if (unquoted(value.get("Exe")), value.get("AppName")) not in claimed:
-                kept.append(value)
+            entry = rewrite_appimage_shortcut(value)
+            if (unquoted(entry.get(_vdf_key(entry, "Exe"))), entry.get(_vdf_key(entry, "AppName"))) not in claimed:
+                kept.append(entry)
             continue
         appid = value.get("appid")
         if not isinstance(appid, int) or appid in placed:

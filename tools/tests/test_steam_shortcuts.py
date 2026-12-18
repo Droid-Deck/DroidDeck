@@ -368,6 +368,83 @@ class ShortcutsTest(unittest.TestCase):
         entry = self.run_writer(dict(self.game(), launch='-safe'))[APPID]
         self.assertEqual('-safe', entry['LaunchOptions'])
 
+    def make_appimage_entry(self, name='obsidianlauncher', executable=True):
+        root = self.root / 'appimages-user'
+        entry_dir = root / name
+        apprun = entry_dir / 'app' / 'AppRun'
+        apprun.parent.mkdir(parents=True, exist_ok=True)
+        apprun.write_text('#!/bin/sh\n')
+        apprun.chmod(0o755 if executable else 0o644)
+        self.patched(APPIMAGE_USER_ROOT=str(root))
+        return entry_dir
+
+    def test_user_shortcut_pointing_into_imported_appimage_is_routed_through_runner(self):
+        entry_dir = self.make_appimage_entry()
+        binary = entry_dir / 'app/usr/bin/Obsidian'
+        existing = {
+            '0': {
+                'appid': 12345,
+                'AppName': 'Obsidian',
+                'Exe': f'"{binary}"',
+                'StartDir': f'"{binary.parent}"',
+                'LaunchOptions': '',
+                'tags': {},
+            },
+        }
+        kept, _, _ = shortcuts.reconcile(existing, {}, {}, {'games': {}, 'away': {}})
+        self.assertEqual(1, len(kept))
+        self.assertEqual(12345, kept[0]['appid'])
+        self.assertEqual(f'"{shortcuts.APPIMAGE_LAUNCHER}"', kept[0]['Exe'])
+        self.assertEqual(f'"{entry_dir}"', kept[0]['StartDir'])
+        self.assertEqual(str(entry_dir), kept[0]['LaunchOptions'])
+
+        # Running reconcile again leaves the rewritten shortcut unchanged.
+        kept_again, _, _ = shortcuts.reconcile({'0': kept[0]}, {}, {}, {'games': {}, 'away': {}})
+        self.assertEqual(kept[0], kept_again[0])
+
+    def test_appimage_shortcut_rewrite_preserves_launch_options_command_and_external_start_dir(self):
+        entry_dir = self.make_appimage_entry()
+        binary = entry_dir / 'app/usr/bin/Obsidian'
+
+        with_args = shortcuts.rewrite_appimage_shortcut({
+            'AppName': 'Obsidian',
+            'Exe': f'"{binary}"',
+            'StartDir': '"/root/Documents"',
+            'LaunchOptions': '--vault notes',
+        })
+        self.assertEqual('"/root/Documents"', with_args['StartDir'])
+        self.assertEqual(f'{entry_dir} --vault notes', with_args['LaunchOptions'])
+
+        with_command = shortcuts.rewrite_appimage_shortcut({
+            'appname': 'Obsidian',
+            'exe': f'"{binary}"',
+            'startdir': f'"{binary.parent}"',
+            'launchoptions': 'FOO=1 %command% --vault notes',
+        })
+        self.assertEqual(f'"{shortcuts.APPIMAGE_LAUNCHER}"', with_command['exe'])
+        self.assertEqual(f'"{entry_dir}"', with_command['startdir'])
+        self.assertEqual(f'FOO=1 %command% {entry_dir} --vault notes', with_command['launchoptions'])
+        self.assertNotIn('Exe', with_command)
+        self.assertNotIn('LaunchOptions', with_command)
+
+    def test_appimage_shortcut_rewrite_skips_missing_apprun_and_non_app_paths(self):
+        entry_dir = self.make_appimage_entry(executable=False)
+        no_apprun = {
+            'AppName': 'Broken',
+            'Exe': f'"{entry_dir}/app/usr/bin/Broken"',
+            'StartDir': f'"{entry_dir}/app/usr/bin"',
+            'LaunchOptions': '',
+        }
+        self.assertEqual(no_apprun, shortcuts.rewrite_appimage_shortcut(no_apprun))
+
+        outside = {
+            'AppName': 'Other',
+            'Exe': '"/usr/bin/firefox"',
+            'StartDir': '"/usr/bin"',
+            'LaunchOptions': '',
+        }
+        self.assertEqual(outside, shortcuts.rewrite_appimage_shortcut(outside))
+
 
 if __name__ == '__main__':
     unittest.main()
