@@ -1185,7 +1185,8 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         refreshInputProfile()
         bridge.setOnChordInput(backQamInput::onChordInput)
         SessionState.padBridge = bridge
-        if (Build.VERSION.SDK_INT >= 31) {
+        if (Build.VERSION.SDK_INT >= 31 &&
+            com.droiddeck.launcher.xr.XrPlatform.current(this) != com.droiddeck.xr.XrPlatform.ANDROID_XR) {
             val vr = com.droiddeck.launcher.input.JoyConVr(this, File(filesDir, ".wayland-rt/${com.droiddeck.launcher.input.JoyConVr.FILE}")) { taken, released ->
                 if (joyConVr == null) return@JoyConVr
                 taken.forEach(bridge::onDeviceRemoved)

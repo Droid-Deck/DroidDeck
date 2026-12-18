@@ -1,6 +1,7 @@
 package com.droiddeck.launcher.input
 
 import android.content.Context
+import android.content.SharedPreferences
 import android.hardware.input.InputManager
 import android.os.Handler
 import android.os.Looper
@@ -68,7 +69,11 @@ internal class XrGamepadInput(
     private val orientation: XrJoyConMotionSource = XrJoyConMotion(context, nowNs),
     private val bridge: () -> PadBridge?,
 ) : InputManager.InputDeviceListener {
-    private val auraJoyCons = XrPlatform.isAuraPuck()
+    private val auraPuck = XrPlatform.isAuraPuck()
+    private var auraJoyCons = false
+    private val controllerListener = SharedPreferences.OnSharedPreferenceChangeListener { _, _ ->
+        refreshJoyConMode()
+    }
     private val preferencesContext = context.applicationContext
     private val manager = context.getSystemService(InputManager::class.java)
     private val handler = Handler(Looper.getMainLooper())
@@ -95,7 +100,7 @@ internal class XrGamepadInput(
     val menuSequence: Int get() = sequence.get()
 
     @Synchronized fun setMenuOpen(open: Boolean) {
-        if (!auraJoyCons || menuOpen == open) return
+        if (!auraPuck || menuOpen == open) return
         menuOpen = open
         release()
     }
@@ -103,6 +108,10 @@ internal class XrGamepadInput(
     @Synchronized fun resume() {
         if (resumed) return
         resumed = true
+        if (auraPuck) {
+            ControllerPrefs.prefs(preferencesContext).registerOnSharedPreferenceChangeListener(controllerListener)
+            auraJoyCons = ControllerPrefs.joyConVr(preferencesContext)
+        }
         manager.registerInputDeviceListener(this, handler)
         syncControllers()
         logDevices()
@@ -112,16 +121,31 @@ internal class XrGamepadInput(
         if (!resumed) return
         resumed = false
         manager.unregisterInputDeviceListener(this)
+        if (auraPuck) ControllerPrefs.prefs(preferencesContext).unregisterOnSharedPreferenceChangeListener(controllerListener)
         release()
+        releaseJoyCons()
+    }
+
+    @Synchronized private fun refreshJoyConMode() {
+        if (!resumed) return
+        val enabled = ControllerPrefs.joyConVr(preferencesContext)
+        if (enabled == auraJoyCons) return
+        if (!enabled) releaseJoyCons()
+        auraJoyCons = enabled
+        syncControllers()
+    }
+
+    private fun releaseJoyCons() {
         if (auraJoyCons) orientation.devices(arrayOfNulls(2))
+        joyCons.fill(null)
         joyConBridge?.releaseXrJoyCons(this)
         joyConBridge = null
     }
 
-    @Synchronized fun close() { pause(); if (auraJoyCons) orientation.close() }
+    @Synchronized fun close() { pause(); if (auraPuck) orientation.close() }
 
     @Synchronized fun nativeJoyConState(): IntArray? =
-        if (auraJoyCons && (!resumed || !focused)) null else joyConState()
+        if (auraPuck && (!resumed || !focused)) null else joyConState()
 
     @Synchronized fun focus(active: Boolean) {
         if (focused == active) return
@@ -258,7 +282,7 @@ internal class XrGamepadInput(
         pad.syncConnectedControllers { isController(it) && hybridSide(it) < 0 }
     }
 
-    private fun hybridSide(device: InputDevice?): Int = if (auraJoyCons) JoyCon.side(device) else -1
+    @Synchronized fun hybridSide(device: InputDevice?): Int = if (auraJoyCons) JoyCon.side(device) else -1
 
     private fun joyCon(deviceId: Int, side: Int): JoyConState? {
         if (joyCons[side]?.deviceId != deviceId) syncControllers()

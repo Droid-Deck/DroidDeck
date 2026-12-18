@@ -302,6 +302,29 @@ class XrGamepadInputTest {
         assertFalse(chord.key(1, KeyEvent.KEYCODE_BUTTON_SELECT, KeyEvent.ACTION_DOWN, 0).request)
     }
 
+    @Test fun auraHonorsTheControllerPreferenceOnResumeAndWhilePlaying() {
+        val app = RuntimeEnvironment.getApplication()
+        input.pause()
+        ControllerPrefs.setJoyConVr(app, false)
+        val right = joyCon(102, JoyCon.RIGHT)
+        input.resume()
+        assertNull(orientation.owned[JoyCon.RIGHT])
+        assertEquals(right.id, PadBridge.joyConForSlot(1, JoyCon.RIGHT))
+        assertTrue(joyKey(right, 0x130))
+        assertTrue(JoyConPadTest.RecordingWriter.pads[1]!!.isDown(PadState.A))
+        assertArrayEquals(IntArray(XrJoyConSnapshot.SIZE), input.joyConState())
+
+        ControllerPrefs.setJoyConVr(app, true)
+        assertEquals(right.id, orientation.owned[JoyCon.RIGHT])
+        assertEquals(PadBridge.NO_CONTROLLER, PadBridge.joyConForSlot(1, JoyCon.RIGHT))
+        assertEquals(CONNECTED, input.joyConState()[RIGHT])
+
+        ControllerPrefs.setJoyConVr(app, false)
+        assertNull(orientation.owned[JoyCon.RIGHT])
+        assertEquals(right.id, PadBridge.joyConForSlot(1, JoyCon.RIGHT))
+        assertArrayEquals(IntArray(XrJoyConSnapshot.SIZE), input.joyConState())
+    }
+
     @Test fun sensorlessJoyConsOwnControlsWithoutDuplicateGamepadOrMenuEvents() {
         input.pause()
         val left = joyCon(101, JoyCon.LEFT, MotionEvent.AXIS_X, MotionEvent.AXIS_Y)

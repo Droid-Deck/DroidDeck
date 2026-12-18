@@ -42,6 +42,8 @@ Holding both runtime pinch values requests a system-button pulse after releasing
 
 ## AURA Joy-Con settings and heading stabilization
 
+The **Joy-Cons as VR controllers** setting controls whether Android XR takes over Joy-Con
+input. Turning it off releases the motion sensors and restores ordinary gamepad routing.
 The Android XR Joy-Con path is enabled only on the XREAL AURA Android XR puck, matching
 `Build.MANUFACTURER=XREAL`, `Build.MODEL=Android XR Puck` and `Build.DEVICE=axrpuck`
 (case-insensitively). Other devices retain ordinary Joy-Con gamepad routing. They do not

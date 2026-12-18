@@ -153,7 +153,7 @@ open class AndroidXrActivity : NativeActivity() {
         if (code == KeyEvent.KEYCODE_BACK && JoyCon.side(event.device) < 0) return false
         gamepad.key(event)
         val key = JoyCon.normalize(event)
-        val trigger = JoyCon.vrButton(JoyCon.side(event.device), scan) == JoyCon.VR_TRIGGER
+        val trigger = JoyCon.vrButton(gamepad.hybridSide(event.device), scan) == JoyCon.VR_TRIGGER
         val target = menuPresentation
         if (!trigger && target != null) runOnUiThread {
             if (menuPresentation === target && menuRequested.get()) target.dispatchKey(key)
