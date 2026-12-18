@@ -367,7 +367,6 @@ internal fun InputSurfaceDialog(profile: String, onDismiss: () -> Unit, onChange
             (host as? SessionActivity)?.inputWindowClosed(target.displayId)
         }
     }
-    // The primary editor on the session display must match its live viewport, including visible bars.
     val editorFullscreen = if (host is SessionActivity && role == InputRole.PRIMARY && !remote)
         host.hidesSessionSystemBars(LocalConfiguration.current.orientation) else true
     // Compose 1.6 custom dialog sizing subtracts system bars even when they are hidden.
