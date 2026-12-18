@@ -140,6 +140,20 @@ class BottomCompanionPageTest {
     }
 
     @Test
+    fun publicationFailureBeforeTheAtomicWriteAlsoKeepsTheRestartNotice() {
+        val panel = CompanionPanelState()
+        panel.updateGame(stardew, setOf(stardew))
+        val result = runCatching {
+            panel.changePackage(panel.view.game, keepLibraryOpen = true, restartNeeded = true) {
+                throw CompanionStore.LaunchPublishException(IllegalStateException("Cannot prepare launch file"))
+            }
+        }
+        assertTrue(result.isFailure)
+        assertTrue(panel.view.restartNeeded)
+        assertTrue(panel.view.libraryOpen)
+    }
+
+    @Test
     fun relaunchAfterPublicationDoesNotInheritAnOldRunNotice() {
         val panel = CompanionPanelState()
         panel.updateGame(stardew, setOf(stardew))

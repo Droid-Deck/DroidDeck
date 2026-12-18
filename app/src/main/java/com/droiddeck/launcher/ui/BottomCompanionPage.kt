@@ -83,7 +83,9 @@ internal class CompanionPanelState {
         try {
             change { affectedRun = runningId(game) }
         } catch (error: CompanionStore.LaunchPublishException) {
-            finishPackageChange(game, keepLibraryOpen = true, restartNeeded = restartNeeded, run = affectedRun)
+            // The files changed but nothing was published. Even a run that started
+            // while the write was failing can still be using the old configuration.
+            finishPackageChange(game, keepLibraryOpen = true, restartNeeded = restartNeeded, run = runningId(game))
             throw error
         }
         finishPackageChange(game, keepLibraryOpen, restartNeeded, affectedRun)
