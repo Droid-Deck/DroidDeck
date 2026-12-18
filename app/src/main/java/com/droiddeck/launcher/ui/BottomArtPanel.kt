@@ -49,7 +49,7 @@ private const val ART_POLL_MS = 2_000L
 private const val RESCAN_MS = 30_000L
 private const val DRIFT_MS = 28_000
 
-/** The game's art filling the bottom screen with a slow pan and zoom, for the running game or the one selected in Steam. */
+//  The game's art filling the bottom screen with a slow pan and zoom, for the running game or the one selected in Steam.
 @Composable
 internal fun ArtPanel(runningGame: () -> String?) {
     val context = LocalContext.current.applicationContext
