@@ -943,7 +943,7 @@ struct ddh_spawn_action {
 };
 
 static int join_spawn_dir(char *dir, size_t cap, int *changed, const char *p) {
-    if (!p || !*p) return 0;
+    if (!p || !*p) return -1;
     if (p[0] == '/') {
         ddnatv_copy_cstr(dir, cap, p);
         *changed = 1;
@@ -965,19 +965,35 @@ static int join_spawn_dir(char *dir, size_t cap, int *changed, const char *p) {
 static int resolve_spawn_dir(const struct ddh_spawn_action *a, int count,
                              char *dir, size_t cap, int *changed) {
     *changed = 0;
-    for (int i = 0; a && i < count; i++) {
+    if (!a || count <= 0) return 0;
+    char **open_paths = NULL;
+    int rc = 0;
+    for (int i = 0; i < count; i++) {
         if (a[i].tag == DDH_DO_CHDIR) {
-            if (join_spawn_dir(dir, cap, changed, a[i].action.chdir_action.path) != 0) return -1;
+            if (join_spawn_dir(dir, cap, changed, a[i].action.chdir_action.path) != 0) { rc = -1; break; }
+        } else if (a[i].tag == DDH_DO_OPEN) {
+            const char *p = a[i].action.open_action.path;
+            if (p && *p) {
+                if (!open_paths) {
+                    open_paths = (char **)calloc((size_t)count, sizeof(*open_paths));
+                    if (!open_paths) { rc = -1; break; }
+                }
+                char tmp[PATH_MAX];
+                int tmp_changed = *changed;
+                if (tmp_changed) ddnatv_copy_cstr(tmp, sizeof(tmp), dir);
+                if (join_spawn_dir(tmp, sizeof(tmp), &tmp_changed, p) == 0) {
+                    open_paths[i] = strdup(tmp);
+                    if (!open_paths[i]) { rc = -1; break; }
+                }
+            }
         } else if (a[i].tag == DDH_DO_FCHDIR) {
             int fd = a[i].action.fchdir_action.fd;
-            const char *opened = NULL;
             int opened_at = -1;
             int closed = 0;
             for (int j = i - 1; j >= 0; j--) {
                 if (a[j].tag == DDH_DO_DUP2 && a[j].action.dup2_action.newfd == fd) {
                     fd = a[j].action.dup2_action.fd;
                 } else if (a[j].tag == DDH_DO_OPEN && a[j].action.open_action.fd == fd) {
-                    opened = a[j].action.open_action.path;
                     opened_at = j;
                     break;
                 } else if ((a[j].tag == DDH_DO_CLOSE && a[j].action.close_action.fd == fd) ||
@@ -986,32 +1002,28 @@ static int resolve_spawn_dir(const struct ddh_spawn_action *a, int count,
                     break;
                 }
             }
-            if (closed) return -1;
-            if (opened) {
-                if (opened[0] == '/') {
-                    ddnatv_copy_cstr(dir, cap, opened);
-                    *changed = 1;
-                } else {
-                    char base[PATH_MAX];
-                    int base_changed = 0;
-                    if (resolve_spawn_dir(a, opened_at, base, sizeof(base), &base_changed) != 0) return -1;
-                    if (join_spawn_dir(base, sizeof(base), &base_changed, opened) != 0) return -1;
-                    ddnatv_copy_cstr(dir, cap, base);
-                    *changed = 1;
-                }
+            if (closed) { rc = -1; break; }
+            if (opened_at >= 0) {
+                if (!open_paths || !open_paths[opened_at]) { rc = -1; break; }
+                ddnatv_copy_cstr(dir, cap, open_paths[opened_at]);
+                *changed = 1;
             } else {
                 char link[64], target[PATH_MAX];
                 snprintf(link, sizeof(link), "/proc/self/fd/%d", fd);
                 ssize_t (*rl)(int, const char *, char *, size_t) = real_readlinkat_fn();
                 ssize_t n = rl ? rl(AT_FDCWD, link, target, sizeof(target) - 1) : -1;
-                if (n <= 0 || target[0] != '/') return -1;
+                if (n <= 0 || target[0] != '/') { rc = -1; break; }
                 target[n] = '\0';
                 ddnatv_copy_cstr(dir, cap, target);
                 *changed = 1;
             }
         }
     }
-    return 0;
+    if (open_paths) {
+        for (int k = 0; k < count; k++) free(open_paths[k]);
+        free(open_paths);
+    }
+    return rc;
 }
 
 static const char *absolutize_spawn_path(const char *path, const posix_spawn_file_actions_t *fa,

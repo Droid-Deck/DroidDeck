@@ -219,6 +219,23 @@ int main(int argc, char **argv) {
   if (posix_spawn_file_actions_addfchdir_np(&fa, 10) != 0) return 19;
   printf("open_fchdir\t%s\n", absolutize_spawn_path("./helper", &fa, abs_buf, sizeof(abs_buf)));
   posix_spawn_file_actions_destroy(&fa);
+
+  // Repeated relative open+fchdir pairs must resolve in linear time (no exponential replay)
+  if (posix_spawn_file_actions_init(&fa) != 0) return 20;
+  if (posix_spawn_file_actions_addchdir_np(&fa, "/root/work/sub") != 0) return 21;
+  for (int k = 0; k < 30; k++) {
+    if (posix_spawn_file_actions_addopen(&fa, 10, ".", O_RDONLY | O_DIRECTORY, 0) != 0) return 22;
+    if (posix_spawn_file_actions_addfchdir_np(&fa, 10) != 0) return 23;
+  }
+  printf("repeat_fchdir\t%s\n", absolutize_spawn_path("./helper", &fa, abs_buf, sizeof(abs_buf)));
+  posix_spawn_file_actions_destroy(&fa);
+
+  // Empty open path followed by fchdir must fail resolution cleanly without uninitialized reads
+  if (posix_spawn_file_actions_init(&fa) != 0) return 24;
+  if (posix_spawn_file_actions_addopen(&fa, 10, "", O_RDONLY, 0) != 0) return 25;
+  if (posix_spawn_file_actions_addfchdir_np(&fa, 10) != 0) return 26;
+  printf("empty_open_fchdir\t%s\n", absolutize_spawn_path("./helper", &fa, abs_buf, sizeof(abs_buf)));
+  posix_spawn_file_actions_destroy(&fa);
   return 0;
 }
 """)
@@ -243,6 +260,9 @@ int main(int argc, char **argv) {
             self.assertEqual("2", rows.get("nofollow"))
             self.assertEqual(f"{target}/./helper", rows.get("dup_fchdir"))
             self.assertEqual(f"{target}/./helper", rows.get("open_fchdir"))
+            self.assertTrue((rows.get("repeat_fchdir") or "").startswith(f"{target}/") and
+                            (rows.get("repeat_fchdir") or "").endswith("/./helper"), rows.get("repeat_fchdir"))
+            self.assertEqual("./helper", rows.get("empty_open_fchdir"))
             self.assertEqual(str(target), (target / "out.txt").read_text().strip())
 
 
