@@ -4,7 +4,6 @@
 
 - Comments should be rare,short, factual, in English and explain only non-obvious external constraints, compatibility requirements or business invariants. ( MOST IMPORTANT RULE FOR COMMENTS ) 
 - Prefer `//` for comments in source files. Do not introduce `/* ... */`, `/** ... */`, or language-specific block documentation comments when an equivalent `//` comment is valid.
-l
 - Do not narrate the code, repeat a function or variable name in prose, state the obvious, or add speculative, conversational, promotional, or commentary.
 - Do not use empty comments, comment-only blank lines, decorative separator bars, and redundant section banner for decoration and formatting.
 - Preserve legally required copyright and license notices, attribution/provenance notices, required tool directives, test markers, and comments consumed by scripts or generators. Verify their purpose before changing them.
