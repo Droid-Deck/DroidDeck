@@ -64,7 +64,7 @@ internal object PageCacheTrim {
 
     internal fun stale(listedAt: Long, now: Long) = now - listedAt >= RESCAN_MS
 
-    /** Files no trim has advised: those new in a refreshed list, or a whole list a trim needed before it was made. */
+    //  Files no trim has advised: those new in a refreshed list, or a whole list a trim needed before it was made.
     internal fun unadvised(old: List<ByteArray>?, new: List<ByteArray>, missed: Boolean): List<ByteArray> {
         if (missed) return new
         if (old == null) return emptyList()
