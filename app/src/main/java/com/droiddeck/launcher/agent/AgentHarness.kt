@@ -7,67 +7,65 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
 
-/** One coding agent CLI in the Linux userland, run as a process that takes its turns over stdin (see [AgentProtocol]). */
+// One coding agent CLI in the Linux userland, run as a process that takes its turns over stdin (see [AgentProtocol]).
 interface AgentHarness {
     val id: String
     val name: String
-    /** Absolute guest path of the CLI. */
+    // Absolute guest path of the CLI.
     val binary: String
-    /** Guest paths of everything the CLI needs installed, [binary] included. */
+    // Guest paths of everything the CLI needs installed, [binary] included.
     val files: List<String> get() = listOf(binary)
-    /** A guest shell script that installs the CLI. */
+    // A guest shell script that installs the CLI.
     val install: String
-    /** A guest command whose exit status is 0 when the CLI is signed in. */
+    // A guest command whose exit status is 0 when the CLI is signed in.
     val signedIn: List<String>
-    /** A guest command that signs in through $BROWSER. */
+    // A guest command that signs in through $BROWSER.
     val signIn: List<String>
-    /** The CLI command that clears its saved credentials, without touching its other data. */
+    // The CLI command that clears its saved credentials, without touching its other data.
     val signOut: List<String>? get() = null
-    /**
-     * APIs the CLI reaches with a key pasted into DroidDeck, for a CLI whose own sign-in is a terminal
-     * prompt; empty when it signs in through [signIn].
-     */
+    // APIs the CLI reaches with a key pasted into DroidDeck, for a CLI whose own sign-in is a terminal
+    // prompt; empty when it signs in through [signIn].
+    // /
     val providers: List<Provider> get() = emptyList()
-    /** Ids of the [providers] with a key saved under [rootfs]. */
+    // Ids of the [providers] with a key saved under [rootfs].
     fun keys(rootfs: File): Set<String> = emptySet()
-    /**
-     * Saves [key] for [provider]. A [Provider.custom] one also takes the [endpoint] it is served from, and
-     * [get] fetches a URL from the userland, with the key as a bearer token when it is not null.
-     */
+    // Saves [key] for [provider]. A [Provider.custom] one also takes the [endpoint] it is served from, and
+    // [get] fetches a URL from the userland, with the key as a bearer token when it is not null.
+    // /
     fun saveKey(rootfs: File, provider: Provider, key: String, endpoint: String? = null, get: (String, String?) -> String = { url, _ -> error("Cannot reach $url") }) {}
     fun removeKey(rootfs: File, provider: Provider) {}
-    /** Whether the CLI has models that need no account; [useFree] then counts as signed in. */
+    // Whether the CLI has models that need no account; [useFree] then counts as signed in.
     val free: Boolean get() = false
     fun useFree(rootfs: File) {}
-    /** Usage reports the conversation's whole cost rather than the turn's. */
+    // Usage reports the conversation's whole cost rather than the turn's.
     val sessionCost: Boolean get() = false
-    /** Whether [Options.plan] means anything to this CLI. */
+    // Whether [Options.plan] means anything to this CLI.
     val plans: Boolean
-    /** Reasoning effort levels the CLI accepts, lowest first; empty when it has none. */
+    // Reasoning effort levels the CLI accepts, lowest first; empty when it has none.
     val efforts: List<String>
-    /** Models to offer besides the CLI's default; [rootfs] is where the CLI's own files can be read. */
+    // Models to offer besides the CLI's default; [rootfs] is where the CLI's own files can be read.
     fun models(rootfs: File): List<Model>
-    /** How the CLI may run its tools, the one that asks before each action first and the default. */
+    // How the CLI may run its tools, the one that asks before each action first and the default.
     val permissions: List<Permission>
-    /** The guest command of the process that runs the conversation's turns; [conversation] is null for a new one. */
+    // The guest command of the process that runs the conversation's turns; [conversation] is null for a new one.
     fun turn(message: String, conversation: String?, options: Options): List<String>
-    /** A new reader for one [turn] process; it keeps what that process has said so far. */
+    // A new reader for one [turn] process; it keeps what that process has said so far.
     fun protocol(): AgentProtocol
-    /** The folder, under the userland's root, where the CLI loads user skills (`<name>/SKILL.md`). */
+    // The folder, under the userland's root, where the CLI loads user skills (`<name>/SKILL.md`).
     val skills: String
-    /** The CLI's global instructions file under the userland's root, where DroidDeck keeps its rules in a marked block. */
+    // The CLI's global instructions file under the userland's root, where DroidDeck keeps its rules in a marked block.
     val instructions: String
-    /** Sets the CLI's own defaults in the userland before it runs; [rootfs] is the userland's root. */
+    // Sets the CLI's own defaults in the userland before it runs; [rootfs] is the userland's root.
     fun prepare(rootfs: File) {}
-    /** Context and plan limits the CLI keeps on disk rather than printing, read once a turn of [conversation] is done. */
+    // Context and plan limits the CLI keeps on disk rather than printing, read once a turn of [conversation] is done.
     fun usage(rootfs: File, conversation: String?): AgentEvent? = null
 
     data class Model(val id: String, val label: String)
 
-    /** An API reached with a key; [keyPage] is where the key is made, and a [custom] one is any OpenAI-compatible server. */
+    // An API reached with a key; [keyPage] is where the key is made, and a [custom] one is any OpenAI-compatible server.
     data class Provider(val id: String, val name: String, val keyPage: String? = null, val custom: Boolean = false)
 
-    /** A permission mode; [id] is DroidDeck's own name for it, which each CLI maps to its flags. */
+    // A permission mode; [id] is DroidDeck's own name for it, which each CLI maps to its flags.
     data class Permission(val id: String, @StringRes val label: Int, @StringRes val hint: Int)
 
     data class Options(
@@ -87,47 +85,46 @@ interface AgentHarness {
     }
 }
 
-/** What goes to one CLI process's stdin, and what its output lines mean. */
+// What goes to one CLI process's stdin, and what its output lines mean.
 interface AgentProtocol {
-    /**
-     * The lines that start a turn of [message]; [started] is true for a process that has just been started. The
-     * process stays open between turns, so work it started in the background can wake it.
-     */
+    // The lines that start a turn of [message]; [started] is true for a process that has just been started. The
+    // process stays open between turns, so work it started in the background can wake it.
+    // /
     fun input(message: String, conversation: String?, options: AgentHarness.Options, started: Boolean): List<String>
-    /** One line of the process's output, or null when it carries nothing to show. */
+    // One line of the process's output, or null when it carries nothing to show.
     fun parse(line: String): AgentEvent?
-    /** The line that answers [approval]. */
+    // The line that answers [approval].
     fun answer(approval: AgentHost.Approval, allow: Boolean): String
 }
 
-/** The message a CLI tells its model when the user denies a tool call. */
+// The message a CLI tells its model when the user denies a tool call.
 internal const val DENIED = "The user denied this tool call."
 
-/** What one line of output carries: whole entries, or text still being written. */
+// What one line of output carries: whole entries, or text still being written.
 data class AgentEvent(
     val conversation: String? = null,
     val entries: List<AgentHost.Entry> = emptyList(),
     val text: String? = null,
     val thinking: String? = null,
-    /** Tokens the conversation's context holds after this step. */
+    // Tokens the conversation's context holds after this step.
     val context: Long? = null,
-    /** Tokens the model's context can hold. */
+    // Tokens the model's context can hold.
     val window: Long? = null,
     val limits: List<AgentHost.Limit>? = null,
     val usage: AgentHost.Usage? = null,
-    /** This ends a turn the CLI started itself, such as the answer to a finished background task. */
+    // This ends a turn the CLI started itself, such as the answer to a finished background task.
     val background: Boolean = false,
-    /** The error a background turn ended with, if it failed. */
+    // The error a background turn ended with, if it failed.
     val backgroundError: String? = null,
-    /** Lines to write to the process's stdin right away, the next step of a request it has answered. */
+    // Lines to write to the process's stdin right away, the next step of a request it has answered.
     val reply: List<String> = emptyList(),
-    /** A tool call that waits for the user to allow it. */
+    // A tool call that waits for the user to allow it.
     val approval: AgentHost.Approval? = null,
-    /** The id of an approval the CLI no longer waits for. */
+    // The id of an approval the CLI no longer waits for.
     val resolved: String? = null,
 )
 
-/** Claude Code: `claude -p` with stream-json input and output, resumed by session id. */
+// Claude Code: `claude -p` with stream-json input and output, resumed by session id.
 object ClaudeCode : AgentHarness {
     override val id = "claude"
     override val name = "Claude Code"
@@ -139,10 +136,9 @@ object ClaudeCode : AgentHarness {
     override val plans = true
     override val efforts = listOf("low", "medium", "high", "xhigh", "max")
 
-    /**
-     * Commits and pull requests the agent makes carry no Claude Code credit or co-author line by
-     * default. Only keys the user has not set are written, so their own choice stays.
-     */
+    // Commits and pull requests the agent makes carry no Claude Code credit or co-author line by
+    // default. Only keys the user has not set are written, so their own choice stays.
+    // /
     override val skills = "root/.claude/skills"
     override val instructions = "root/.claude/CLAUDE.md"
     override fun prepare(rootfs: File) {
@@ -180,10 +176,9 @@ object ClaudeCode : AgentHarness {
         AgentHarness.DONT_ASK to "dontAsk", AgentHarness.FULL to "bypassPermissions",
     )
 
-    /**
-     * Prompts reach DroidDeck as can_use_tool requests on stdout (the SDK's stdio prompt tool). Plan mode keeps
-     * answering none, so a turn that would leave plan mode ends on its plan.
-     */
+    // Prompts reach DroidDeck as can_use_tool requests on stdout (the SDK's stdio prompt tool). Plan mode keeps
+    // answering none, so a turn that would leave plan mode ends on its plan.
+    // /
     override fun turn(message: String, conversation: String?, options: AgentHarness.Options) = buildList {
         addAll(listOf(binary, "-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose", "--include-partial-messages"))
         val mode = if (options.plan) "plan" else MODES[options.permission] ?: "manual"
@@ -302,7 +297,7 @@ object ClaudeCode : AgentHarness {
         }.takeIf { it.isNotEmpty() }
     }
 
-    /** The context window of the model that did most of the turn; subagents may run a smaller one. */
+    // The context window of the model that did most of the turn; subagents may run a smaller one.
     private fun window(models: JSONObject?): Long? {
         models ?: return null
         return models.keys().asSequence().mapNotNull { models.optJSONObject(it) }
@@ -350,7 +345,7 @@ object ClaudeCode : AgentHarness {
     }.joinToString("\n")
 }
 
-/** OpenAI Codex: `codex app-server`, its JSON-RPC protocol over stdio, resumed by thread id. */
+// OpenAI Codex: `codex app-server`, its JSON-RPC protocol over stdio, resumed by thread id.
 object Codex : AgentHarness {
     override val id = "codex"
     override val name = "Codex"
@@ -384,7 +379,7 @@ object Codex : AgentHarness {
         AgentHarness.Permission(AgentHarness.FULL, R.string.agent_permission_full, R.string.agent_permission_full_hint),
     )
 
-    /** Codex keeps the models its account can use in `~/.codex/models_cache.json` once it has run. */
+    // Codex keeps the models its account can use in `~/.codex/models_cache.json` once it has run.
     override fun models(rootfs: File): List<AgentHarness.Model> = runCatching {
         val o = JSONObject(File(rootfs, "root/.codex/models_cache.json").readText())
         val list = o.optJSONArray("models") ?: JSONArray()
@@ -404,7 +399,7 @@ object Codex : AgentHarness {
     internal class Protocol : AgentProtocol {
         private var next = 1
         private var thread: String? = null
-        /** The initialize request, the thread/start or thread/resume sent once it succeeds, and the turn that waits for its thread. */
+        // The initialize request, the thread/start or thread/resume sent once it succeeds, and the turn that waits for its thread.
         private var initializing = -1
         private var initialized = false
         private var open: String? = null
@@ -412,7 +407,7 @@ object Codex : AgentHarness {
         private var waiting: JSONObject? = null
         private var starting = -1
         private var turnId = ""
-        /** Each file change's paths and diffs, from its start; an approval for it names only the item. */
+        // Each file change's paths and diffs, from its start; an approval for it names only the item.
         private val changes = mutableMapOf<String, JSONArray>()
         private var input = 0L
         private var output = 0L
@@ -593,7 +588,7 @@ object Codex : AgentHarness {
         }
     }
 
-    /** One Edit per changed file: its path, then the diff as lines led by ' ', '-' or '+'. */
+    // One Edit per changed file: its path, then the diff as lines led by ' ', '-' or '+'.
     private fun fileEntries(id: String, changes: JSONArray) = (0 until changes.length()).mapNotNull { i ->
         val change = changes.optJSONObject(i) ?: return@mapNotNull null
         val path = change.optString("path")
@@ -619,7 +614,7 @@ object Codex : AgentHarness {
     }
 }
 
-/** OpenCode: `opencode acp`, the Agent Client Protocol over stdio, resumed by session id. */
+// OpenCode: `opencode acp`, the Agent Client Protocol over stdio, resumed by session id.
 object OpenCode : AgentHarness {
     override val id = "opencode"
     override val name = "OpenCode"
@@ -631,7 +626,7 @@ object OpenCode : AgentHarness {
     private const val CONFIG = "root/.config/opencode/opencode.json"
     private const val FREE = "root/.config/opencode/.droiddeck-free"
     private const val MODELS = "root/.cache/droiddeck/opencode-models"
-    /** The provider id DroidDeck gives a server the user names, in opencode's config and auth. */
+    // The provider id DroidDeck gives a server the user names, in opencode's config and auth.
     private const val CUSTOM = "droiddeck"
 
     // `opencode models` lists only what the saved keys reach, so the check that runs it keeps the model list current.
@@ -659,10 +654,9 @@ object OpenCode : AgentHarness {
         return providers.filter { auth?.has(it.id) == true || (it.custom && custom) }.map { it.id }.toSet()
     }
 
-    /**
-     * Saves the key as opencode's own `auth login` would. A custom server also gets a provider in
-     * opencode's config with the models its `/models` lists, since opencode does not list them itself.
-     */
+    // Saves the key as opencode's own `auth login` would. A custom server also gets a provider in
+    // opencode's config with the models its `/models` lists, since opencode does not list them itself.
+    // /
     override fun saveKey(rootfs: File, provider: AgentHarness.Provider, key: String, endpoint: String?, get: (String, String?) -> String) {
         val token = key.trim().takeIf { it.isNotEmpty() }
         // Both files are read before either is written, so one that cannot be read changes nothing.
@@ -701,7 +695,7 @@ object OpenCode : AgentHarness {
         if (provider.custom && File(rootfs, CONFIG).exists()) editJson(File(rootfs, CONFIG)) { it.optJSONObject("provider")?.remove(CUSTOM) }
     }
 
-    /** A server address as typed, made into the OpenAI-compatible base URL opencode calls. */
+    // A server address as typed, made into the OpenAI-compatible base URL opencode calls.
     @VisibleForTesting
     internal fun endpoint(typed: String): String {
         val url = typed.trim().trimEnd('/').let { if ("://" in it) it else "http://$it" }
@@ -723,7 +717,7 @@ object OpenCode : AgentHarness {
     private fun editJson(file: File, private: Boolean = false, edit: (JSONObject) -> Unit) =
         writeJson(file, readJson(file).also(edit), private)
 
-    /** Writes beside [file] and moves it into place, so a write that stops partway leaves the old file. */
+    // Writes beside [file] and moves it into place, so a write that stops partway leaves the old file.
     private fun writeJson(file: File, json: JSONObject, private: Boolean = false) = writeFile(file, json.toString(2) + "\n", private)
 
     private fun writeFile(file: File, text: String, private: Boolean = false) {
@@ -757,7 +751,7 @@ object OpenCode : AgentHarness {
 
     override fun models(rootfs: File) = listed(rootfs)?.models.orEmpty()
 
-    /** `opencode models --verbose` prints each model's id on a line of its own, then its details as JSON. */
+    // `opencode models --verbose` prints each model's id on a line of its own, then its details as JSON.
     @VisibleForTesting
     internal fun listModels(output: String): Pair<List<AgentHarness.Model>, Map<String, Long>> {
         val models = mutableListOf<AgentHarness.Model>()
@@ -793,10 +787,9 @@ object OpenCode : AgentHarness {
         AgentHarness.Permission(AgentHarness.FULL, R.string.agent_permission_full, R.string.agent_permission_full_hint),
     )
 
-    /**
-     * Rules merged over the user's opencode config. OpenCode applies the last rule that matches in key order, so the
-     * asking modes name each permission rather than "*", which could land after a rule of the user's and override it.
-     */
+    // Rules merged over the user's opencode config. OpenCode applies the last rule that matches in key order, so the
+    // asking modes name each permission rather than "*", which could land after a rule of the user's and override it.
+    // /
     @VisibleForTesting
     internal fun rules(permission: String): JSONObject {
         val asks = listOf("bash", "webfetch", "websearch", "codesearch")
@@ -810,12 +803,12 @@ object OpenCode : AgentHarness {
     override fun turn(message: String, conversation: String?, options: AgentHarness.Options) =
         withoutStderr("opencode", listOf("/usr/bin/env", "OPENCODE_PERMISSION=${rules(options.permission)}", binary, "acp"))
 
-    /** The conversation's cost so far; DroidDeck takes the turn's share from what its chat has recorded. */
+    // The conversation's cost so far; DroidDeck takes the turn's share from what its chat has recorded.
     override val sessionCost = true
 
     override fun protocol(): AgentProtocol = Protocol()
 
-    /** `opencode acp`: the Agent Client Protocol, JSON-RPC over stdio. */
+    // `opencode acp`: the Agent Client Protocol, JSON-RPC over stdio.
     @VisibleForTesting
     internal class Protocol : AgentProtocol {
         private enum class Stage { INIT, SESSION, CONFIG, PROMPT, IDLE }
@@ -826,11 +819,11 @@ object OpenCode : AgentHarness {
         private var session: String? = null
         private var resume: String? = null
         private var cwd = "/root"
-        /** Requests for the session still to send, each once the one before it has been answered. */
+        // Requests for the session still to send, each once the one before it has been answered.
         private val queue = ArrayDeque<(String) -> JSONObject>()
         private val said = StringBuilder()
         private val thought = StringBuilder()
-        /** Each tool call's name, which only its first update carries, and its latest entry. */
+        // Each tool call's name, which only its first update carries, and its latest entry.
         private val names = mutableMapOf<String, String>()
         private val used = mutableMapOf<String, AgentHost.Entry.Used>()
         private var cost = 0.0
@@ -863,7 +856,7 @@ object OpenCode : AgentHarness {
             return JSONObject().put("jsonrpc", "2.0").put("id", pending).put("method", method).put("params", params).toString()
         }
 
-        /** The next queued request: the prompt once nothing else is left. */
+        // The next queued request: the prompt once nothing else is left.
         private fun advance(id: String): String {
             val make = queue.removeFirst()
             val params = make(id)
@@ -872,9 +865,9 @@ object OpenCode : AgentHarness {
             return if (queue.isEmpty()) send(Stage.PROMPT, "session/prompt", params) else send(Stage.CONFIG, "session/set_config_option", params)
         }
 
-        /** The config option the pending set_config_option sets. */
+        // The config option the pending set_config_option sets.
         private var configuring = ""
-        /** The session's model, effort and mode were all set, so a later prompt can go straight to it. */
+        // The session's model, effort and mode were all set, so a later prompt can go straight to it.
         private var configured = false
 
         override fun answer(approval: AgentHost.Approval, allow: Boolean): String = JSONObject(approval.payload).put("jsonrpc", "2.0")
@@ -974,7 +967,7 @@ object OpenCode : AgentHarness {
 
         private fun chunk(u: JSONObject) = u.optJSONObject("content")?.takeIf { it.optString("type") == "text" }?.optString("text")?.takeIf { it.isNotEmpty() }
 
-        /** What was written since the last entry, as whole entries. */
+        // What was written since the last entry, as whole entries.
         private fun flush(): List<AgentHost.Entry> = buildList {
             thought.toString().trim().takeIf { it.isNotEmpty() }?.let { add(AgentHost.Entry.Thought(it)) }
             said.toString().trim().takeIf { it.isNotEmpty() }?.let { add(AgentHost.Entry.Said(it)) }
@@ -1035,19 +1028,17 @@ object OpenCode : AgentHarness {
 @VisibleForTesting
 internal fun firstLine(text: String) = text.lineSequence().first().take(160)
 
-/**
- * [command] with its stderr in a log of its own under /root/.cache/droiddeck. The agent's stdout and stderr share one
- * pipe, and a log line written in the middle of a long JSON line would make that line unreadable.
- */
+// [command] with its stderr in a log of its own under /root/.cache/droiddeck. The agent's stdout and stderr share one
+// pipe, and a log line written in the middle of a long JSON line would make that line unreadable.
+// /
 internal fun withoutStderr(log: String, command: List<String>) =
     listOf("/bin/sh", "-c", "mkdir -p /root/.cache/droiddeck; exec \"\$@\" 2>/root/.cache/droiddeck/$log.log", "sh") + command
 
 private const val DIFF_CONTEXT = 2
 
-/**
- * [old] against [new], one line per changed or nearby line, each led by ' ', '-' or '+'. Edits
- * replace a short span, so the lines both share at the start and end are cut to [DIFF_CONTEXT].
- */
+// [old] against [new], one line per changed or nearby line, each led by ' ', '-' or '+'. Edits
+// replace a short span, so the lines both share at the start and end are cut to [DIFF_CONTEXT].
+// /
 @VisibleForTesting
 internal fun lineDiff(old: String, new: String): String {
     val a = if (old.isEmpty()) emptyList() else old.removeSuffix("\n").lines()
@@ -1064,7 +1055,7 @@ internal fun lineDiff(old: String, new: String): String {
     }.joinToString("\n")
 }
 
-/** A unified diff's hunks without their headers; an added or deleted file's diff is its whole content. */
+// A unified diff's hunks without their headers; an added or deleted file's diff is its whole content.
 @VisibleForTesting
 internal fun patchLines(diff: String, kind: String): String {
     val lines = diff.removeSuffix("\n").lines()
@@ -1078,6 +1069,6 @@ internal fun patchLines(diff: String, kind: String): String {
 
 private val SHELL_WRAPPER = Regex("^/bin/(?:ba)?sh -l?c '(.*)'$", RegexOption.DOT_MATCHES_ALL)
 
-/** Codex runs each command as `/bin/bash -lc '<command>'`; the command is what the user wants to read. */
+// Codex runs each command as `/bin/bash -lc '<command>'`; the command is what the user wants to read.
 @VisibleForTesting
 internal fun shellCommand(command: String) = SHELL_WRAPPER.find(command)?.groupValues?.get(1)?.replace("'\''", "'") ?: command
