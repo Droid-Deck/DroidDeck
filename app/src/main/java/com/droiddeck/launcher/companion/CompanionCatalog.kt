@@ -6,6 +6,7 @@ import android.util.Log
 import com.droiddeck.launcher.core.Downloader
 import org.json.JSONObject
 import java.io.File
+import java.net.URI
 
 /**
  * The curated list of companion packages (Droid-Deck/DroidDeck-Companions). An entry's zip is pinned by sha256, which the
@@ -16,6 +17,8 @@ object CompanionCatalog {
     const val URL = "https://raw.githubusercontent.com/Droid-Deck/DroidDeck-Companions/main/companions.json"
     const val SCREENSHOT_BASE = "https://raw.githubusercontent.com/Droid-Deck/DroidDeck-Companions/main/"
     private const val CACHE = "catalog.json"
+    private const val CATALOG_REPO = "Droid-Deck/DroidDeck-Companions"
+    private val githubReleaseAsset = Regex("/([a-zA-Z0-9-]+)/([a-zA-Z0-9_.-]+)/releases/download/([^/]+)/[^/]+")
 
     data class Entry(
         val id: String, val name: String, val version: String, val author: String, val description: String,
@@ -93,6 +96,19 @@ object CompanionCatalog {
 
     /** Whether [pkg] was installed from the catalog; the record lives in the app's preferences, out of the package's reach. */
     fun verified(context: Context, pkg: CompanionStore.Installed): Boolean = CompanionStore.catalogSha(context, pkg.manifest.id) != null
+
+    /** An external publisher owns its project page. Shared-catalog assets link to their specific release. */
+    fun projectUrl(entry: Entry): String? {
+        val asset = runCatching { URI(entry.url) }.getOrNull() ?: return null
+        if (!asset.scheme.equals("https", ignoreCase = true) || !asset.host.equals("github.com", ignoreCase = true) ||
+            asset.userInfo != null || asset.port != -1
+        ) return null
+        val (owner, repo, tag) = githubReleaseAsset.matchEntire(asset.rawPath ?: return null)?.destructured ?: return null
+        if (repo == "." || repo == ".." || tag == "." || tag == "..") return null
+        val path = "$owner/$repo"
+        return if (path.equals(CATALOG_REPO, ignoreCase = true)) "https://github.com/$path/releases/tag/$tag"
+        else "https://github.com/$path"
+    }
 
     fun screenshotUrl(entry: Entry): String? = entry.screenshot?.let { SCREENSHOT_BASE + it }
 }
