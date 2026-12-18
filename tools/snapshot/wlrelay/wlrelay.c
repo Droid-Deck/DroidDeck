@@ -1,6 +1,6 @@
 // ddwlrelay: a Wayland relay between the session's clients (gamescope) and DroidDeck's compositor that can
 // rebuild a client's connection on a new compositor.
-//
+
 // It forwards every message unchanged and keeps what it takes to recreate the client's objects: the
 // requests that created live objects, the latest of each state-setting request and everything a live
 // object was built from (a dma-buf wl_buffer keeps its params). When a session is restored from a
@@ -9,7 +9,7 @@
 // feedback, delete_id) so the client carries on unaware. A compositor only takes new ids next to the
 // ones in use, and the client's have gaps where objects died: on a new compositor every client id is
 // translated to one the relay hands out densely.
-//
+
 // Usage: ddwlrelay LISTEN_NAME [UPSTREAM_NAME]
 // Names are sockets in $XDG_RUNTIME_DIR; the upstream defaults to $WAYLAND_DISPLAY.
 #define _GNU_SOURCE
@@ -60,7 +60,7 @@ static void *xcalloc(size_t n, size_t s) {
   return p;
 }
 
-/* ------------------------------------------------------------- objects */
+// objects
 
 struct rec;
 
@@ -190,7 +190,7 @@ static struct obj *obj_new(struct conn *k, uint32_t id, const struct wlp_iface *
   return o;
 }
 
-/* ------------------------------------------------------------- records */
+// records
 
 static void release_obj(struct conn *k, struct obj *o);
 
@@ -270,7 +270,7 @@ static struct rec *rec_add(struct conn *k, struct obj *target, uint16_t opcode, 
   return r;
 }
 
-/* ------------------------------------------------------------- wire */
+// wire
 
 struct parsed {
   uint32_t new_id;           // created object, 0 if none
@@ -441,7 +441,7 @@ static void side_take_fds(struct side *sd, int n, int *out) {
   sd->ninfds -= took;
 }
 
-/* ------------------------------------------------- server-range id translation */
+// server-range id translation
 
 static uint32_t to_client(struct conn *k, uint32_t sid) {
   if (sid < SERVER_ID_START || !k->s2c) return sid;
@@ -489,7 +489,7 @@ static uint32_t map_server_new(struct conn *k, uint32_t sid) {
   return cid;
 }
 
-/* ------------------------------------------------- client-range id translation */
+// client-range id translation
 
 // The lowest upstream id not in use, for the client's object cid (or RELAY_OWNED).
 static uint32_t up_alloc(struct conn *k, uint32_t cid) {
@@ -532,7 +532,7 @@ static uint32_t cl_of(struct conn *k, uint32_t u) {
   return cid == RELAY_OWNED ? 0 : cid;
 }
 
-/* ------------------------------------------------------------- requests */
+// requests
 
 // A dma-buf is known by its inode number, which the kernel counts from one again after a restart: the buffers
 // of a session saved before it and the ones made after it then share numbers, and a restore pairs the wrong
@@ -717,7 +717,7 @@ static uint32_t glob_fresh_cname(struct obj *reg) {
   return n;
 }
 
-/* ------------------------------------------------------------- events */
+// events
 
 static void queue_client(struct conn *k, uint32_t *w, size_t nwords, int *fds, int nfds) {
   side_queue(&k->c, w, nwords, fds, nfds);
@@ -803,7 +803,7 @@ static void on_event(struct conn *k, uint32_t *w, size_t nwords, int *fds, int n
   queue_client(k, w, nwords, fds, nfds);
 }
 
-/* ------------------------------------------------------------- reconnecting */
+// reconnecting
 
 static int connect_upstream(void) {
   const char *dir = getenv("XDG_RUNTIME_DIR");
@@ -1098,7 +1098,7 @@ static int replay(struct conn *k) {
   return 0;
 }
 
-/* ------------------------------------------------------------- main loop */
+// main loop
 
 static void conn_free(struct conn *k) {
   close(k->c.fd);
