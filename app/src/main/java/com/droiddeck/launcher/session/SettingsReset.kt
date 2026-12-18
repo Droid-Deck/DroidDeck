@@ -49,7 +49,6 @@ object SettingsReset {
         InputProfiles.resetAll(context)
         context.getSharedPreferences("app-ui", Context.MODE_PRIVATE).edit().clear().commit()
         com.droiddeck.launcher.agent.AgentAccess.setCommandsEnabled(context, false)
-        if (!com.droiddeck.launcher.storage.StorageState.resetGameFilePreservation(context)) ok = false
         context.getSharedPreferences("frame_gen", Context.MODE_PRIVATE).edit().clear().commit()
         context.getSharedPreferences("steam_touch", Context.MODE_PRIVATE).edit()
             .apply { STEAM_TOUCH_KEYS.forEach { remove(it) } }.commit()
@@ -73,6 +72,7 @@ object SettingsReset {
             .onFailure { ok = false; Log.w(TAG, "Could not reset offline mode", it) }
         runCatching { GameEnvironmentStore.publish(context) }
             .onFailure { ok = false; Log.w(TAG, "Could not update game environment", it) }
+        if (!com.droiddeck.launcher.storage.StorageState.resetGameFilePreservation(context)) ok = false
         Log.i(TAG, "settings reset (game profiles: $gameProfiles, ok: $ok)")
         return ok
     }
