@@ -43,6 +43,7 @@ class GuestLayoutTest {
         chars[KeyEvent.KEYCODE_Q] = intArrayOf('q'.code, 'Q'.code, '@'.code, 0)
         chars[KeyEvent.KEYCODE_LEFT_BRACKET] = intArrayOf(0xfc, 0xdc, 0, 0)
         chars[KeyEvent.KEYCODE_EQUALS] = intArrayOf(0xb4 or KeyCharacterMap.COMBINING_ACCENT, 0x2cb or KeyCharacterMap.COMBINING_ACCENT, 0, 0)
+        chars[KeyEvent.KEYCODE_2] = intArrayOf('2'.code, '"'.code, 0xb2, 0)
         chars[KeyEvent.KEYCODE_8] = intArrayOf('8'.code, '('.code, '['.code, 0)
         chars[KeyEvent.KEYCODE_PLUS] = intArrayOf('<'.code, '>'.code, '|'.code, 0)
         chars[KeyEvent.KEYCODE_GRAVE] = intArrayOf(0x2c6 or KeyCharacterMap.COMBINING_ACCENT, 0xb0, 0, 0)
@@ -114,7 +115,7 @@ class GuestLayoutTest {
         sent.clear()
         assertTrue(GuestKeys.send(event(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_LEFT_BRACKET, virtual)) { c, d -> sent += c to d })
         assertTrue(GuestKeys.send(event(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_LEFT_BRACKET, virtual)) { c, d -> sent += c to d })
-        assertEquals(listOf(100 to true, 9 to true, 9 to false, 100 to false), sent)
+        assertEquals(listOf(100 to true, 9 to true, 100 to false, 9 to false), sent)
     }
 
     @Test fun aReleaseUndoesWhatItsPressSentEvenAfterShiftLifts() {
@@ -124,7 +125,36 @@ class GuestLayoutTest {
         val shift = KeyEvent.META_SHIFT_ON or KeyEvent.META_SHIFT_LEFT_ON
         assertTrue(GuestKeys.send(event(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_9, virtual, shift)) { c, d -> sent += c to d })
         assertTrue(GuestKeys.send(event(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_9, virtual)) { c, d -> sent += c to d })
-        assertEquals(listOf(42 to true, 9 to true, 9 to false, 42 to false), sent)
+        assertEquals(listOf(42 to true, 9 to true, 42 to false, 9 to false), sent)
+    }
+
+    @Test fun aSecondKeyboardKeepsItsOwnHeldShift() {
+        GuestLayout.active = german().build(deviceId = 7)!!
+        val sent = mutableListOf<Pair<Int, Boolean>>()
+        val shift = KeyEvent.META_SHIFT_ON or KeyEvent.META_SHIFT_LEFT_ON
+        assertTrue(GuestKeys.send(event(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_Y, 9, shift)) { c, d -> sent += c to d })
+        assertTrue(GuestKeys.send(event(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_Y, 9, shift)) { c, d -> sent += c to d })
+        assertEquals(listOf(44 to true, 44 to false), sent)
+        sent.clear()
+        assertTrue(GuestKeys.send(event(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_2, 9, shift)) { c, d -> sent += c to d })
+        assertEquals(listOf(42 to false, 100 to true, 16 to true, 100 to false, 42 to true), sent)
+    }
+
+    @Test fun capsLockOnASecondKeyboardIsLeftToTheGuest() {
+        GuestLayout.active = german().build(deviceId = 7)!!
+        val sent = mutableListOf<Pair<Int, Boolean>>()
+        assertTrue(GuestKeys.send(event(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_Y, 9, KeyEvent.META_CAPS_LOCK_ON)) { c, d -> sent += c to d })
+        assertEquals(listOf(44 to true), sent)
+    }
+
+    @Test fun layoutNamesStayAsciiInAnyLocale() {
+        val saved = java.util.Locale.getDefault()
+        java.util.Locale.setDefault(java.util.Locale.forLanguageTag("ar"))
+        try {
+            assertTrue(german().build()!!.symbols.contains("key <AD01>"))
+        } finally {
+            java.util.Locale.setDefault(saved)
+        }
     }
 
     @Test fun keysWithoutLayoutCharactersKeepTheirUsualCodes() {

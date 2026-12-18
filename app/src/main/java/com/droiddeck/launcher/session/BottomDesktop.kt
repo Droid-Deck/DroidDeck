@@ -321,11 +321,12 @@ object BottomDesktop {
             }
             val dir = File(current.sessionDir, "bottom-desktop").apply { mkdirs() }
             val runtime = runtimeDir(context).apply { mkdirs() }
-            com.droiddeck.launcher.input.GuestLayout.active?.writeTo(runtime)
+            val layoutWritten = runCatching { com.droiddeck.launcher.input.GuestLayout.active?.writeTo(runtime) }
+                .onFailure { Log.w(TAG, "could not write the keyboard layout", it) }.isSuccess
             val imeDir = File(current.sessionRoot, "bottom-desktop-ime")
             main.post { if (generation == guestGeneration) watchIme(imeDir) }
             val binds = LinuxRuntime.binds(context, current.sessionRoot, runtime, current.sharedStorage, current.binds)
-            val guest = ArrayList(current.guest).apply {
+            val guest = ArrayList(current.guest.filter { layoutWritten || !it.startsWith("XKB_") }).apply {
                 add("DD_WIDTH=$width")
                 add("DD_HEIGHT=$height")
                 add("DD_DEBUG_DIR=" + dir.path)

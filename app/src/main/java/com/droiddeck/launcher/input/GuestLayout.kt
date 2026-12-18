@@ -7,6 +7,7 @@ import android.view.InputDevice
 import android.view.KeyCharacterMap
 import android.view.KeyEvent
 import java.io.File
+import java.util.Locale
 
 class GuestLayout private constructor(
     val deviceId: Int,
@@ -38,20 +39,21 @@ class GuestLayout private constructor(
             val digits = listOf(KeyEvent.KEYCODE_1, KeyEvent.KEYCODE_2, KeyEvent.KEYCODE_3, KeyEvent.KEYCODE_4, KeyEvent.KEYCODE_5,
                 KeyEvent.KEYCODE_6, KeyEvent.KEYCODE_7, KeyEvent.KEYCODE_8, KeyEvent.KEYCODE_9, KeyEvent.KEYCODE_0,
                 KeyEvent.KEYCODE_MINUS, KeyEvent.KEYCODE_EQUALS)
-            digits.forEachIndexed { i, k -> add(Location(k, 2 + i, "AE%02d".format(i + 1))) }
+            digits.forEachIndexed { i, k -> add(Location(k, 2 + i, "AE%02d".format(Locale.ROOT, i + 1))) }
             val top = "QWERTYUIOP".map { letter(it) } + listOf(KeyEvent.KEYCODE_LEFT_BRACKET, KeyEvent.KEYCODE_RIGHT_BRACKET)
-            top.forEachIndexed { i, k -> add(Location(k, 16 + i, "AD%02d".format(i + 1))) }
+            top.forEachIndexed { i, k -> add(Location(k, 16 + i, "AD%02d".format(Locale.ROOT, i + 1))) }
             val home = "ASDFGHJKL".map { letter(it) } + listOf(KeyEvent.KEYCODE_SEMICOLON, KeyEvent.KEYCODE_APOSTROPHE)
-            home.forEachIndexed { i, k -> add(Location(k, 30 + i, "AC%02d".format(i + 1))) }
+            home.forEachIndexed { i, k -> add(Location(k, 30 + i, "AC%02d".format(Locale.ROOT, i + 1))) }
             add(Location(KeyEvent.KEYCODE_BACKSLASH, 43, "BKSL"))
             val bottom = "ZXCVBNM".map { letter(it) } + listOf(KeyEvent.KEYCODE_COMMA, KeyEvent.KEYCODE_PERIOD, KeyEvent.KEYCODE_SLASH)
-            bottom.forEachIndexed { i, k -> add(Location(k, 44 + i, "AB%02d".format(i + 1))) }
+            bottom.forEachIndexed { i, k -> add(Location(k, 44 + i, "AB%02d".format(Locale.ROOT, i + 1))) }
             add(Location(KeyEvent.KEYCODE_RO, 89, "AB11"))
             add(Location(KeyEvent.KEYCODE_YEN, 124, "AE13"))
         }
 
         private const val LSGT_EVDEV = 86
         private const val KEY_LEFTSHIFT = 42
+        private const val KEY_RIGHTSHIFT = 54
         private const val KEY_RIGHTALT = 100
 
         private val LEVELS = intArrayOf(
@@ -136,7 +138,7 @@ class GuestLayout private constructor(
 
         fun forKeyboard(device: InputDevice): GuestLayout? {
             val kcm = device.keyCharacterMap
-            val keyCodeAt: (Int) -> Int = if (Build.VERSION.SDK_INT >= 34) { k -> device.getKeyCodeForKeyLocation(k) } else { k -> k }
+            val keyCodeAt: (Int) -> Int = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) { k -> device.getKeyCodeForKeyLocation(k) } else { k -> k }
             return build(device.id, device.descriptor, keyCodeAt) { keyCode, meta -> kcm.get(keyCode, meta) }
         }
 
@@ -148,27 +150,49 @@ class GuestLayout private constructor(
             }
         }
 
-        fun prepare(context: Context): GuestLayout? =
-            runCatching { physicalKeyboard(context)?.let(::forKeyboard) }.getOrNull().also { active = it }
+        fun prepare(context: Context, runtimeDir: File, environment: List<String>): GuestLayout? = runCatching {
+            if (environment.any { it.startsWith("XKB_") }) null
+            else physicalKeyboard(context)?.let(::forKeyboard)?.also { it.writeTo(runtimeDir) }
+        }.getOrNull().also { active = it }
 
         fun sendTyped(layout: GuestLayout, event: KeyEvent, sendKey: (code: Int, down: Boolean) -> Unit): Boolean {
-            val down = event.action == KeyEvent.ACTION_DOWN
             val id = event.deviceId.toLong() shl 32 or event.keyCode.toLong()
-            val keys = if (down) layout.keysFor(event)?.also { synchronized(layout.held) { layout.held[id] = it } }
-                else synchronized(layout.held) { layout.held.remove(id) }
-            keys ?: return false
-            if (down) keys.forEach { sendKey(it, true) } else keys.asReversed().forEach { sendKey(it, false) }
+            if (event.action != KeyEvent.ACTION_DOWN) {
+                val evdev = synchronized(layout.held) { layout.held.remove(id) } ?: return false
+                sendKey(evdev, false)
+                return true
+            }
+            val press = layout.pressFor(event) ?: return false
+            synchronized(layout.held) { layout.held[id] = press.evdev }
+            press.toggles.forEach { (code, down) -> sendKey(code, down) }
+            sendKey(press.evdev, true)
+            press.toggles.asReversed().forEach { (code, down) -> sendKey(code, !down) }
             return true
         }
     }
 
-    private val held = HashMap<Long, List<Int>>()
+    private class Press(val evdev: Int, val toggles: List<Pair<Int, Boolean>>)
 
-    private fun keysFor(event: KeyEvent): List<Int>? {
-        if (fromLayoutKeyboard(event)) return position(event.keyCode).takeIf { it > 0 }?.let { listOf(it) }
-        val ch = event.getUnicodeChar(event.metaState and (KeyEvent.META_SHIFT_MASK or KeyEvent.META_CAPS_LOCK_ON))
+    private val held = HashMap<Long, Int>()
+
+    private fun pressFor(event: KeyEvent): Press? {
+        if (fromLayoutKeyboard(event)) return position(event.keyCode).takeIf { it > 0 }?.let { Press(it, emptyList()) }
+        val meta = event.metaState
+        val physical = event.deviceId > 0
+        val ralt = physical && meta and KeyEvent.META_ALT_RIGHT_ON != 0
+        val lookup = (meta and KeyEvent.META_SHIFT_MASK) or
+            (if (physical) 0 else meta and KeyEvent.META_CAPS_LOCK_ON) or
+            (if (ralt) KeyEvent.META_ALT_ON or KeyEvent.META_ALT_RIGHT_ON else 0)
+        val ch = event.getUnicodeChar(lookup)
         if (ch <= 0 || ch and KeyCharacterMap.COMBINING_ACCENT != 0) return null
         val (evdev, level) = typing(ch) ?: return null
-        return listOfNotNull(KEY_LEFTSHIFT.takeIf { level and 1 != 0 }, KEY_RIGHTALT.takeIf { level and 2 != 0 }, evdev)
+        val shifts = if (!physical) emptyList() else listOfNotNull(
+            KEY_LEFTSHIFT.takeIf { meta and KeyEvent.META_SHIFT_LEFT_ON != 0 },
+            KEY_RIGHTSHIFT.takeIf { meta and KeyEvent.META_SHIFT_RIGHT_ON != 0 },
+        )
+        val toggles = ArrayList<Pair<Int, Boolean>>()
+        if (level and 1 == 0) shifts.forEach { toggles += it to false } else if (shifts.isEmpty()) toggles += KEY_LEFTSHIFT to true
+        if (level and 2 == 0) { if (ralt) toggles += KEY_RIGHTALT to false } else if (!ralt) toggles += KEY_RIGHTALT to true
+        return Press(evdev, toggles)
     }
 }
