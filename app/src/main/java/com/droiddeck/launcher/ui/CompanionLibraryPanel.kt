@@ -217,8 +217,8 @@ internal fun CompanionLibraryPanel(panel: CompanionPanelState, view: CompanionPa
                 val before = CompanionStore.enabledFor(appContext, game)?.manifest
                 val next = offer?.let { CompanionStore.get(appContext, it.id)?.manifest }
                 val restart = next?.needsRestart == true || before?.needsRestart == true
-                panel.changePackage(view.game, restart || offer == null, restart) { beforePublish ->
-                    CompanionStore.setEnabled(appContext, game, offer?.id, beforePublish)
+                panel.changePackage(view.game, restart || offer == null, restart) { beforePublish, afterFilesApplied ->
+                    CompanionStore.setEnabled(appContext, game, offer?.id, beforePublish, afterFilesApplied)
                 }
                 null
             }
@@ -233,8 +233,8 @@ internal fun CompanionLibraryPanel(panel: CompanionPanelState, view: CompanionPa
                 // A fresh install for the running game turns on; an update keeps whatever the player had chosen.
                 if (appId == null || appId !in pkg.manifest.steamApps || (offer.installed && !offer.on)) return@work imported
                 val restart = pkg.manifest.needsRestart || before?.needsRestart == true
-                panel.changePackage(view.game, restart, restart) { beforePublish ->
-                    CompanionStore.setEnabled(appContext, appId, pkg.manifest.id, beforePublish)
+                panel.changePackage(view.game, restart, restart) { beforePublish, afterFilesApplied ->
+                    CompanionStore.setEnabled(appContext, appId, pkg.manifest.id, beforePublish, afterFilesApplied)
                 }
                 imported
             }

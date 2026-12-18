@@ -15,7 +15,7 @@ class BottomCompanionPageTest {
     fun restartNoticeDoesNotCoverTheCompanionOnRelaunch() {
         val panel = CompanionPanelState()
         panel.updateGame(stardew, setOf(stardew))
-        panel.changePackage(panel.view.game, keepLibraryOpen = true, restartNeeded = true) { it() }
+        panel.changePackage(panel.view.game, keepLibraryOpen = true, restartNeeded = true) { publish, _ -> publish() }
         assertTrue(panel.view.restartNeeded)
         assertTrue(panel.view.libraryOpen)
 
@@ -40,7 +40,7 @@ class BottomCompanionPageTest {
         assertEquals(portal, panel.view.game.appId)
         assertFalse(panel.view.libraryOpen)
         assertFalse(panel.isCurrent(oldGame))
-        panel.changePackage(oldGame, keepLibraryOpen = true, restartNeeded = true) { it() }
+        panel.changePackage(oldGame, keepLibraryOpen = true, restartNeeded = true) { publish, _ -> publish() }
         assertFalse(panel.view.libraryOpen)
 
         panel.updateGame(stardew, setOf(stardew, portal))
@@ -51,7 +51,7 @@ class BottomCompanionPageTest {
     fun focusSwitchDoesNotDismissTheRestartNoticeOfAStillOpenGame() {
         val panel = CompanionPanelState()
         panel.updateGame(stardew, setOf(stardew))
-        panel.changePackage(panel.view.game, keepLibraryOpen = true, restartNeeded = true) { it() }
+        panel.changePackage(panel.view.game, keepLibraryOpen = true, restartNeeded = true) { publish, _ -> publish() }
         panel.updateGame(portal, setOf(stardew, portal))
         assertFalse(panel.view.libraryOpen)
         panel.updateGame(stardew, setOf(stardew, portal))
@@ -66,7 +66,7 @@ class BottomCompanionPageTest {
         val key = panel.jobKey(old)
         panel.updateGame(portal, setOf(stardew, portal))
         assertFalse(panel.jobKey(panel.view.game) == key)
-        panel.changePackage(old, keepLibraryOpen = true, restartNeeded = true) { it() }
+        panel.changePackage(old, keepLibraryOpen = true, restartNeeded = true) { publish, _ -> publish() }
         assertFalse(panel.view.libraryOpen)
         assertFalse(panel.view.restartNeeded)
         panel.updateGame(stardew, setOf(stardew, portal))
@@ -81,7 +81,7 @@ class BottomCompanionPageTest {
         panel.updateGame(stardew, setOf(stardew))
         fun fail() {
             val result = runCatching {
-                panel.changePackage(panel.view.game, keepLibraryOpen = true, restartNeeded = true) {
+                panel.changePackage(panel.view.game, keepLibraryOpen = true, restartNeeded = true) { _, _ ->
                     error("Missing game files")
                 }
             }
@@ -89,7 +89,7 @@ class BottomCompanionPageTest {
         }
         fail()
         assertFalse(panel.view.restartNeeded)
-        panel.changePackage(panel.view.game, keepLibraryOpen = true, restartNeeded = true) { it() }
+        panel.changePackage(panel.view.game, keepLibraryOpen = true, restartNeeded = true) { publish, _ -> publish() }
         fail()
         assertTrue(panel.view.restartNeeded)
     }
@@ -102,7 +102,7 @@ class BottomCompanionPageTest {
         val initiatingGame = panel.view.game
         panel.updateSession(null, running = false)
         var saved = false
-        panel.changePackage(initiatingGame, keepLibraryOpen = true, restartNeeded = true) { publish -> publish(); saved = true }
+        panel.changePackage(initiatingGame, keepLibraryOpen = true, restartNeeded = true) { publish, _ -> publish(); saved = true }
         panel.updateSession("new", running = true)
         panel.updateGame(stardew, null)
         assertTrue(saved)
@@ -115,7 +115,7 @@ class BottomCompanionPageTest {
         val panel = CompanionPanelState()
         panel.updateGame(stardew, setOf(stardew))
         val initiatingGame = panel.view.game
-        panel.changePackage(initiatingGame, keepLibraryOpen = true, restartNeeded = true) { publish ->
+        panel.changePackage(initiatingGame, keepLibraryOpen = true, restartNeeded = true) { publish, _ ->
             panel.updateGame(null, emptySet())
             panel.updateGame(stardew, setOf(stardew))
             publish()
@@ -129,9 +129,9 @@ class BottomCompanionPageTest {
         val panel = CompanionPanelState()
         panel.updateGame(stardew, setOf(stardew))
         val result = runCatching {
-            panel.changePackage(panel.view.game, keepLibraryOpen = true, restartNeeded = true) { publish ->
+            panel.changePackage(panel.view.game, keepLibraryOpen = true, restartNeeded = true) { publish, _ ->
                 publish()
-                throw CompanionStore.LaunchPublishException(IllegalStateException("Publish failed"))
+                throw CompanionStore.LaunchPublishException(IllegalStateException("Publish failed"), affectsLaunch = true)
             }
         }
         assertTrue(result.isFailure)
@@ -144,8 +144,8 @@ class BottomCompanionPageTest {
         val panel = CompanionPanelState()
         panel.updateGame(stardew, setOf(stardew))
         val result = runCatching {
-            panel.changePackage(panel.view.game, keepLibraryOpen = true, restartNeeded = true) {
-                throw CompanionStore.LaunchPublishException(IllegalStateException("Cannot prepare launch file"))
+            panel.changePackage(panel.view.game, keepLibraryOpen = true, restartNeeded = true) { _, _ ->
+                throw CompanionStore.LaunchPublishException(IllegalStateException("Cannot prepare launch file"), affectsLaunch = true)
             }
         }
         assertTrue(result.isFailure)
@@ -154,10 +154,28 @@ class BottomCompanionPageTest {
     }
 
     @Test
+    fun filesOnlyPublicationFailureDoesNotWarnAFreshRunUnlessLaunchConfigIsStale() {
+        for (affectsLaunch in listOf(false, true)) {
+            val panel = CompanionPanelState()
+            panel.updateGame(stardew, setOf(stardew))
+            val result = runCatching {
+                panel.changePackage(panel.view.game, keepLibraryOpen = true, restartNeeded = true) { _, filesApplied ->
+                    filesApplied()
+                    panel.updateGame(null, emptySet())
+                    panel.updateGame(stardew, setOf(stardew))
+                    throw CompanionStore.LaunchPublishException(IllegalStateException("Publish failed"), affectsLaunch)
+                }
+            }
+            assertTrue(result.isFailure)
+            assertEquals(affectsLaunch, panel.view.restartNeeded)
+        }
+    }
+
+    @Test
     fun relaunchAfterPublicationDoesNotInheritAnOldRunNotice() {
         val panel = CompanionPanelState()
         panel.updateGame(stardew, setOf(stardew))
-        panel.changePackage(panel.view.game, keepLibraryOpen = true, restartNeeded = true) { publish ->
+        panel.changePackage(panel.view.game, keepLibraryOpen = true, restartNeeded = true) { publish, _ ->
             publish()
             panel.updateGame(null, emptySet())
             panel.updateGame(stardew, setOf(stardew))

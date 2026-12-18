@@ -64,18 +64,22 @@ object CompanionStore {
 
     /** Whether [appId] has a package on, game files from one, or launch changes still published, as after a failed turn-off. */
     fun needsCleanup(context: Context, appId: Long): Boolean =
-        enabledId(context, appId) != null || CompanionGameFiles.hasRecord(context, appId) ||
-            runCatching { JSONObject(File(LinuxRuntime.rootDir(context), GUEST_FILE).readText()).getJSONObject("games").has(appId.toString()) }
-                .getOrDefault(false)
+        enabledId(context, appId) != null || CompanionGameFiles.hasRecord(context, appId) || hasPublishedLaunch(context, appId)
+
+    private fun hasPublishedLaunch(context: Context, appId: Long): Boolean =
+        runCatching { JSONObject(File(LinuxRuntime.rootDir(context), GUEST_FILE).readText()).getJSONObject("games").has(appId.toString()) }
+            .getOrDefault(false)
 
     /** The catalog hash [id] was installed from, or null when it was imported from a file. */
     fun catalogSha(context: Context, id: String): String? = prefs(context).getString("catalog.$id", null)
 
     /** The saved choice and files changed, but the guest launch configuration did not publish. */
-    internal class LaunchPublishException(cause: Exception) : IllegalStateException(cause.message, cause)
+    internal class LaunchPublishException(cause: Exception, val affectsLaunch: Boolean) : IllegalStateException(cause.message, cause)
 
     /** Turns [id] on for [appId], or every package off with null, and installs or removes its game files. */
-    fun setEnabled(context: Context, appId: Long, id: String?, beforePublish: () -> Unit = {}): Unit = synchronized(lock) {
+    fun setEnabled(
+        context: Context, appId: Long, id: String?, beforePublish: () -> Unit = {}, afterFilesApplied: () -> Unit = {},
+    ): Unit = synchronized(lock) {
         val next = id?.let { requireNotNull(get(context, it)) { "No companion package '$it'" } }
         if (next != null) require(appId in next.manifest.steamApps) { "${next.manifest.name} is not made for app $appId" }
         CompanionGameFiles.remove(context, appId)
@@ -84,6 +88,7 @@ object CompanionStore {
         try {
             if (next != null) CompanionGameFiles.apply(context, next, appId)
             applied = true
+            afterFilesApplied()
         } catch (error: Exception) {
             runCatching { CompanionGameFiles.remove(context, appId) }
             prefs(context).edit().remove("app.$appId").commit()
@@ -92,7 +97,7 @@ object CompanionStore {
             try {
                 publishLaunch(context, beforePublish)
             } catch (error: Exception) {
-                if (applied) throw LaunchPublishException(error)
+                if (applied) throw LaunchPublishException(error, next?.manifest?.changesLaunch == true || hasPublishedLaunch(context, appId))
                 throw error
             } finally {
                 revision.intValue++
