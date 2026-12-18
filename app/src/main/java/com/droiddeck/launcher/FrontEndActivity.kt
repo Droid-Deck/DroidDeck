@@ -1060,6 +1060,7 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
         val dropped = launchCoordinator.pendingLink()
         val ticket = launchCoordinator.beginLaunch()
         if (dropped != null) {
+            gameLinkReading = false
             if (intent === dropped.owner) clearGameLinkIntent(dropped.owner)
             syncDualPanel()
         }
@@ -2187,6 +2188,10 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
         launchCoordinator.cancelAll()
         queuedLaunch.clear()
         showPhantomGate = false
+        pendingSwitch = null
+        switchPoll?.let { ui.removeCallbacks(it) }
+        switchPoll = null
+        switchingTo = null
         cancelCompatLaunch()
         if (flood != null) {
             flood = null
