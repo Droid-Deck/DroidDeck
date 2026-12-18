@@ -1,6 +1,6 @@
 // DroidDeck in-game upscaler Vulkan layer: VK_LAYER_DROIDDECK_upscale
 // Ported from VK_LAYER_WINLATOR_fsr4_npu (michaelisomer-cyber/Winlator-NeuralScale, GPL-3.0).
-//
+
 // Responsibilities:
 //  1. Transparently enables required Vulkan extensions & features on Adreno 840 / Turnip
 //     for zero-copy AHardwareBuffer + VK_EXT_descriptor_buffer FSR 4.1.1 execution.
