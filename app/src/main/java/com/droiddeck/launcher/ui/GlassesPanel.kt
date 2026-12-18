@@ -199,7 +199,7 @@ internal fun GlassesGroups(
                 chipModifier = track("glasses-shortcut")) { SessionPrefs.setShowGlassesShortcut(context, it) }
         }
     }
-    if (display && deviceDisplay) SettingsRow(stringResource(R.string.glasses_display_mode), stringResource(R.string.viture_device_display_hint)) {}
+    if (tab == GlassesTab.DISPLAY && deviceDisplay) SettingsRow(stringResource(R.string.glasses_display_mode), stringResource(R.string.viture_device_display_hint)) {}
     if (display && !deviceDisplay && g.canControl && g.supportsDisplayModeControl && (inSession || g.sbs || g.sbsSupport == GlassesState.SBS_FAILS)) {
         SettingsGroup(stringResource(R.string.glasses_display_mode), key = "vr-glasses-mode") {
             if (g.sbsSupport == GlassesState.SBS_FAILS && !g.sbs) {

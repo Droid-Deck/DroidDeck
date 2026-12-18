@@ -31,10 +31,10 @@ internal fun VitureDeviceControls(host: MenuHost, g: GlassesState, track: (Strin
     val enabled = !d.busy
     d.error?.let { SettingsRow(stringResource(R.string.glasses_control), it, hintLines = 4) {} }
     if (d.supportsNative && d.nativeMode in 0..1) {
-        SettingsGroup(stringResource(R.string.viture_device_display)) {
+        SettingsGroup(stringResource(R.string.viture_device_display), key = "vr-viture-display") {
             ToggleRow(host, "viture-native-mode", stringResource(R.string.viture_native_mode),
                 stringResource(R.string.viture_native_mode_hint), d.nativeMode == 1, enabled,
-                track("viture-native-mode"), actions.nativeMode)
+                track("viture-native-mode"), onChange = actions.nativeMode)
             ChoiceRow(host, "viture-device-display", stringResource(R.string.glasses_display_mode), null,
                 d.displayModes.map { it.code to displayLabel(it) }, d.displayMode ?: -1,
                 enabled = enabled, chipModifier = track("viture-device-display"), onPick = actions.displayMode)
@@ -77,7 +77,7 @@ internal fun VitureDeviceControls(host: MenuHost, g: GlassesState, track: (Strin
         }
     }
     if (d.supportsDefaultDisplay || d.supportsDisplayButton || d.dutyCycle != null || d.worn != null) {
-        SettingsGroup(stringResource(R.string.viture_device_preferences)) {
+        SettingsGroup(stringResource(R.string.viture_device_preferences), key = "vr-viture-preferences") {
             if (d.supportsDefaultDisplay) DeviceAction(stringResource(R.string.viture_power_on_display),
                 stringResource(if (d.defaultDisplay != null) R.string.viture_power_on_saved else R.string.viture_power_on_hint),
                 stringResource(R.string.viture_save_current), "viture-default-display", enabled, actions.saveDisplay)
@@ -101,7 +101,7 @@ internal fun VitureDeviceControls(host: MenuHost, g: GlassesState, track: (Strin
         }
     }
     if (d.rates.size > 1 || d.supportsExposure || d.supportsReset) {
-        SettingsGroup(stringResource(R.string.viture_device_tracking)) {
+        SettingsGroup(stringResource(R.string.viture_device_tracking), key = "vr-viture-tracking") {
             if (d.rates.size > 1 && d.imuRate != null) ChoiceRow(host, "viture-imu-rate", stringResource(R.string.viture_tracking_rate),
                 stringResource(R.string.viture_tracking_rate_hint), d.rates.map { it to "${VitureDeviceState.RATE_HZ[it]} Hz" },
                 d.imuRate, enabled = enabled && !d.nativeTracking, chipModifier = track("viture-imu-rate")) {

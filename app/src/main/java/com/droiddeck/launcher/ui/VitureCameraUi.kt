@@ -49,7 +49,7 @@ internal fun VitureCameraControls(glasses: GlassesState) {
     val device = glasses.viture ?: return
     if (!glasses.canControl || device.cameraVid <= 0 || device.cameraPid <= 0) return
     var preview by remember(device.cameraVid, device.cameraPid) { mutableStateOf(false) }
-    SettingsGroup(stringResource(R.string.viture_camera_title)) {
+    SettingsGroup(stringResource(R.string.viture_camera_title), key = "vr-viture-camera") {
         ActionRow(stringResource(R.string.viture_camera_live_view), stringResource(R.string.viture_camera_hint),
             stringResource(R.string.viture_camera_open), { preview = true }, modifier = Modifier.testTag("viture-camera-open"))
     }

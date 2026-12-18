@@ -83,7 +83,7 @@ internal fun VitureSdkImportControls(glasses: GlassesState, visible: Boolean) {
             }
         }
     }
-    if (visible && glasses.vitureDetected) SettingsGroup(stringResource(R.string.viture_sdk_title)) {
+    if (visible && glasses.vitureDetected) SettingsGroup(stringResource(R.string.viture_sdk_title), key = "vr-viture-sdk") {
         VitureSdkImportRow(glasses.vitureDetected, glasses.vitureSdkAvailable, busy, installing, onGetSdk = {
             error = null
             runCatching {
