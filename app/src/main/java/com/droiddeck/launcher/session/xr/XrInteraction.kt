@@ -3,10 +3,8 @@ package com.droiddeck.launcher.session.xr
 import kotlin.math.PI
 import kotlin.math.abs
 
-/**
- * [barButton]: the grab bar has a button at its left end; the menu has its own close button instead.
- * [tilt]: how far the panel leans back from upright, in radians, as a keyboard lies on a desk.
- */
+// [barButton]: the grab bar has a button at its left end; the menu has its own close button instead.
+// [tilt]: how far the panel leans back from upright, in radians, as a keyboard lies on a desk.
 internal enum class XrPanelKind(
     val key: String, val resizable: Boolean, val chrome: Boolean, val barButton: Boolean = false, val tilt: Float = 0f,
 ) {
@@ -15,15 +13,15 @@ internal enum class XrPanelKind(
     PET_CHAT("pet_chat", resizable = true, chrome = true, barButton = true),
     KEYBOARD("keyboard_desk", resizable = true, chrome = true, barButton = true, tilt = (PI / 4).toFloat());
 
-    /** Turned towards [head] about the vertical axis, then leant back by [tilt]. */
+    // Turned towards [head] about the vertical axis, then leant back by [tilt].
     fun orient(position: Vec3, head: Vec3): Quat = facing(position, head) * Quat.pitch(-tilt)
 }
 
-/** Where a panel is and how big, in metres; [pixelWidth] and [pixelHeight] are its surface's size. */
+// Where a panel is and how big, in metres; [pixelWidth] and [pixelHeight] are its surface's size.
 internal class XrPanelState(val kind: XrPanelKind, var pose: Pose, var width: Float, var height: Float) {
     var pixelWidth = XrUnits.pixels(width)
     var pixelHeight = XrUnits.pixels(height)
-    /** 0 while it opens or closes from [animationFrom], 1 when it is in place and takes input. */
+    // 0 while it opens or closes from [animationFrom], 1 when it is in place and takes input.
     var scale = 1f
     var animationFrom: Vec3? = null
 
@@ -32,7 +30,7 @@ internal class XrPanelState(val kind: XrPanelKind, var pose: Pose, var width: Fl
 
     fun hit(ray: Pose): XrHit? = hitPlane(ray, bounded = true)
 
-    /** Where [ray] meets this panel's plane; [bounded] limits it to the panel itself. */
+    // Where [ray] meets this panel's plane; [bounded] limits it to the panel itself.
     fun hitPlane(ray: Pose, bounded: Boolean, plane: Pose = pose, w: Float = width, h: Float = height): XrHit? {
         val normal = plane.orientation.rotate(Vec3(0f, 0f, 1f))
         val direction = ray.forward
@@ -50,7 +48,7 @@ internal class XrPanelState(val kind: XrPanelKind, var pose: Pose, var width: Fl
     fun pixelX(localX: Float) = u(localX) * pixelWidth
     fun pixelY(localY: Float) = v(localY) * pixelHeight
 
-    /** The grab bar runs along the bottom, as under Quest's own windows, with its button at the left end. */
+    // The grab bar runs along the bottom, as under Quest's own windows, with its button at the left end.
     fun inBar(hit: XrHit) = kind.chrome && hit.y + 0.5f * height <= XrUnits.BAR_METRES
     fun inBarButtons(hit: XrHit) = kind.barButton && inBar(hit) && hit.x + 0.5f * width <= XrUnits.BAR_BUTTONS_METRES
     fun inResizeGrip(hit: XrHit) = kind.resizable &&
@@ -91,7 +89,7 @@ internal class XrInteractionOut {
     val masks = BooleanArray(2)
     val lasers = FloatArray(2)
     val ticks = BooleanArray(2)
-    /** Where each controller points on each panel, in its pixels, left hand first; panels with no entry show none. */
+    // Where each controller points on each panel, in its pixels, left hand first; panels with no entry show none.
     val cursors = mutableMapOf<XrPanelState, MutableList<Pair<Float, Float>>>()
 
     fun point(panel: XrPanelState, x: Float, y: Float) {
@@ -99,11 +97,9 @@ internal class XrInteractionOut {
     }
 }
 
-/**
- * What the two controllers do to the panels each frame. A controller acts on a panel only while it
- * points at one, or while it holds one it picked up, pressed or is resizing; only then is its input
- * taken from the game.
- */
+// What the two controllers do to the panels each frame. A controller acts on a panel only while it
+// points at one, or while it holds one it picked up, pressed or is resizing; only then is its input
+// taken from the game.
 internal class XrInteraction {
     private sealed class Hold {
         object None : Hold()
@@ -128,7 +124,7 @@ internal class XrInteraction {
         Hold.None -> null
     }
 
-    /** Lets go of everything, as when the immersive view goes. A button still held counts only once let go and pressed again. */
+    // Lets go of everything, as when the immersive view goes. A button still held counts only once let go and pressed again.
     fun reset() {
         holds.fill(Hold.None)
         trigger.fill(true)
@@ -136,7 +132,7 @@ internal class XrInteraction {
         secondary.fill(true)
     }
 
-    /** Cancels a press and ends a move or resize where it is, as when the headset loses focus; then [reset]. */
+    // Cancels a press and ends a move or resize where it is, as when the headset loses focus; then [reset].
     fun cancel(out: XrInteractionOut) {
         for ((hand, hold) in holds.withIndex()) when (hold) {
             is Hold.Press -> out.events += XrPointerEvent.Cancel(hold.panel, hand)
@@ -147,7 +143,7 @@ internal class XrInteraction {
         reset()
     }
 
-    /** Lets go of [panel], as when it closes. */
+    // Lets go of [panel], as when it closes.
     fun release(panel: XrPanelState, out: XrInteractionOut) {
         for (hand in 0..1) if (held(holds[hand]) === panel) {
             if (holds[hand] is Hold.Press) out.events += XrPointerEvent.Cancel(panel, hand)
