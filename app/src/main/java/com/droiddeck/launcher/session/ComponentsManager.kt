@@ -100,15 +100,30 @@ object ComponentsManager {
         return sha256String(guest)
     }
 
-    private fun selectorStateDir(context: Context, proton: Proton) =
-        File(root(context), "$LAUNCH_DIR/applied/${componentWriteKey(context, proton)}/${sha256String(proton.version)}")
+    private fun selectorStateDirs(context: Context, proton: Proton): List<File> {
+        val build = sha256String(proton.version)
+        val raw = proton.guestPath
+        val variants = linkedSetOf(componentWriteKey(context, proton))
+        listOf(raw, raw.trimEnd('/'), raw.trimEnd('/') + "/", raw + "/").forEach { guest ->
+            if (guest.isNotEmpty()) variants += sha256String(guest)
+        }
+        return variants.map { File(root(context), "$LAUNCH_DIR/applied/$it/$build") }
+    }
+
+    private fun selectorJournalDir(context: Context, proton: Proton): File? {
+        val journals = selectorStateDirs(context, proton).filter { dir ->
+            val journal = File(dir, "files.tsv")
+            journal.exists() || java.nio.file.Files.isSymbolicLink(journal.toPath())
+        }
+        check(journals.size <= 1) { "Conflicting pending component journals for ${proton.name}" }
+        return journals.firstOrNull()
+    }
 
     // The launch selector keeps its own rollback journal beside the Manager's active package. A
     // pending marker stops launch and manual recovery while the Manager installs and publishes.
-    private fun beginComponentHandoff(context: Context, proton: Proton): File? {
-        val dir = selectorStateDir(context, proton)
-        if (!File(dir, "files.tsv").isFile) return null
-        val marker = File(dir, "manager-pending")
+    private fun beginComponentHandoff(context: Context, proton: Proton, comp: String): File? {
+        val dir = selectorJournalDir(context, proton) ?: return null
+        val marker = File(dir, "manager-pending.$comp")
         val tmp = File(dir, marker.name + ".tmp")
         writeSynced(tmp, "pending\n")
         check(tmp.renameTo(marker)) { "Could not record pending component ownership handoff" }
@@ -120,8 +135,7 @@ object ComponentsManager {
     }
 
     private fun recordComponentHandoff(context: Context, proton: Proton, comp: String, rels: Collection<String>) {
-        val dir = selectorStateDir(context, proton)
-        if (!File(dir, "files.tsv").isFile) return
+        val dir = selectorJournalDir(context, proton) ?: return
         val marker = File(dir, "manager-handoff.tsv")
         val lines = LinkedHashSet<String>()
         if (marker.isFile) runCatching { marker.readLines() }.getOrDefault(emptyList()).forEach { if (it.isNotEmpty()) lines += it }
@@ -131,8 +145,9 @@ object ComponentsManager {
         check(tmp.renameTo(marker)) { "Could not record component ownership handoff" }
     }
 
-    private fun pendingComponentRecovery(context: Context, proton: Proton): Boolean =
-        listOf("updating", "recovery-plan.json").any { File(selectorStateDir(context, proton), it).exists() }
+    private fun pendingComponentRecovery(context: Context, proton: Proton): Boolean = selectorStateDirs(context, proton).any { dir ->
+        listOf("updating", "recovery-plan.json").any { File(dir, it).exists() }
+    }
 
     // The wrapper lease uses flock; Python manual recovery uses a POSIX write lock on the same
     // file so Components Manager swaps and restores cannot overlap a recovery writer.
@@ -146,6 +161,7 @@ object ComponentsManager {
                     check(!pendingComponentRecovery(context, proton)) {
                         context.getString(R.string.cmgr_recovery_pending, proton.name)
                     }
+                    selectorJournalDir(context, proton)
                     return block()
                 } finally {
                     held.release()
@@ -885,7 +901,7 @@ object ComponentsManager {
     private fun applyPackage(context: Context, p: Proton, info: Package, wcp: File, state: JSONObject, auto: Boolean = false): File? {
         requireFits(p, info)
         ensureOriginal(context, p, info.comp, state)
-        val pending = beginComponentHandoff(context, p)
+        val pending = beginComponentHandoff(context, p, info.comp)
         val installed = installFiles(context, p.dir, info.comp, wcp)
         recordComponentHandoff(context, p, info.comp, installed.rels)
         state.sub("active").sub(p.id).put(info.comp, JSONObject()
@@ -926,7 +942,7 @@ object ComponentsManager {
     private fun applyOriginal(context: Context, p: Proton, comp: String, protonVersion: String, wcp: File, state: JSONObject): File? {
         val current = protonVersion == safeName(p.version)
         if (!current) ensureOriginal(context, p, comp, state)
-        val pending = beginComponentHandoff(context, p)
+        val pending = beginComponentHandoff(context, p, comp)
         val installed = installFiles(context, p.dir, comp, wcp)
         recordComponentHandoff(context, p, comp, installed.rels)
         val active = state.sub("active").sub(p.id)
@@ -1166,6 +1182,19 @@ object ComponentsManager {
         }.filter { it.name !in used }
         if (unpacked.any { File(it, ".complete").delete(); !it.deleteRecursively() && it.exists() }) return false
         originals.deleteRecursively()
+        val guestRoot = runCatching { root(context).canonicalPath }.getOrDefault(root(context).absolutePath)
+        val guests = linkedSetOf(
+            "/root/.local/share/Steam/compatibilitytools.d/$dirName",
+            "/root/.local/share/Steam/steamapps/common/$dirName",
+        )
+        for (library in libraryRoots(context)) {
+            val real = runCatching { library.canonicalPath }.getOrDefault(library.absolutePath)
+            if (real.startsWith(guestRoot.trimEnd('/') + "/")) guests += real.removePrefix(guestRoot.trimEnd('/')) + "/steamapps/common/$dirName"
+        }
+        val applied = File(root(context), "$LAUNCH_DIR/applied")
+        for (guest in guests) for (path in setOf(guest, guest.trimEnd('/'), guest.trimEnd('/') + "/", guest + "/")) {
+            if (path.isNotEmpty()) File(applied, sha256String(path)).deleteRecursively()
+        }
         true
     }
 

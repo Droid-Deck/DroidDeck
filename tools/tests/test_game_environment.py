@@ -2790,7 +2790,7 @@ while [ ! -f "$DD_HOLD/stop" ]; do sleep 0.05; done
             self.assertEqual(result.returncode, 0, result.stderr)
             state = next(components.glob("applied/*/*/files.tsv")).parent
             (state / "manager-handoff.tsv").write_text("dxvk\t%s\n" % rel)
-            (state / "manager-pending").write_text("pending\n")
+            (state / "manager-pending.dxvk").write_text("pending\n")
             with mock.patch.dict(os.environ, {"HOME": str(home)}):
                 self.assertFalse(COMPAT["recover_components"](str(base)))
             refused = subprocess.run(["bash", "-c", self._component_script(), "test", str(base)],
@@ -2798,7 +2798,7 @@ while [ ! -f "$DD_HOLD/stop" ]; do sleep 0.05; done
             self.assertNotEqual(refused.returncode, 0)
             self.assertIn("pending Components Manager change", refused.stderr)
             self.assertEqual(target.read_text(), "override")
-            (state / "manager-pending").unlink()
+            (state / "manager-pending.dxvk").unlink()
             with mock.patch.dict(os.environ, {"HOME": str(home)}):
                 self.assertTrue(COMPAT["recover_components"](str(base)))
             self.assertEqual(target.read_text(), "override")
@@ -3323,6 +3323,40 @@ dd_components "$1"
             finally:
                 os.close(fd)
 
+    def test_the_writer_lock_stays_held_after_dd_components_returns(self):
+        rel = "files/lib/wine/dxvk/aarch64-windows/d3d11.dll"
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            source = root / "game.dll"
+            source.write_text("game")
+            rows = ["42\tproton\tbuild-1\tdxvk\t%s\t%s\t%s\n" % (
+                rel, hashlib.sha256(source.read_bytes()).hexdigest(), source)]
+            home, components, base = self._component_environment(root, rows)
+            target = base / rel
+            target.parent.mkdir(parents=True)
+            target.write_text("stock")
+            result_file = root / "writer-lock-after-return"
+            lock_path = components / "locks" / (hashlib.sha256(os.path.realpath(base).encode()).hexdigest() + ".write.lock")
+            script = COMPAT["DD_COMPONENTS_SETUP"] + '''
+verb=waitforexitandrun
+dd_components "$1"
+python3 - "$DD_WRITER_LOCK" "$DD_WRITER_RESULT" <<'PY'
+import fcntl, os, sys
+fd = os.open(sys.argv[1], os.O_RDWR | os.O_CREAT, 0o644)
+try:
+    fcntl.lockf(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    open(sys.argv[2], "w").write("free")
+except BlockingIOError:
+    open(sys.argv[2], "w").write("busy")
+os.close(fd)
+PY
+'''
+            env = component_env(home, "42", DD_WRITER_LOCK=str(lock_path), DD_WRITER_RESULT=str(result_file))
+            result = subprocess.run(["bash", "-c", script, "test", str(base)],
+                env=env, capture_output=True, text=True)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(result_file.read_text(), "busy")
+
     def test_manual_recovery_finds_a_physical_trailing_slash_journal_through_a_symlink(self):
         rel = "files/lib/wine/dxvk/aarch64-windows/d3d11.dll"
         with tempfile.TemporaryDirectory() as tmp:
@@ -3748,10 +3782,7 @@ while [ ! -f "$DD_HOLD/stop" ]; do sleep 0.05; done
                     for extra, expected in (({"SteamGameId": str(42 << 32 | 0x02000000)}, "42"),
                                             ({}, "2929927072")):
                         with self.subTest(selector=selector, value=value, extra=extra):
-                            env = {key: item for key, item in os.environ.items()
-                                   if key not in ("DROIDDECK_TITLE_ID", "DROIDDECK_APPID", "SteamAppId", "SteamGameId")}
-                            env.update(HOME=str(root), STEAM_COMPAT_DATA_PATH="/steam/compatdata/2929927072",
-                                       **{selector: value}, **extra)
+                            env = component_env(root, "2929927072", **{selector: value}, **extra)
                             target.write_text("untouched")
                             subprocess.run(["bash", "-c", script, "test", str(base)], env=env,
                                            check=True, capture_output=True)
@@ -3805,10 +3836,7 @@ while [ ! -f "$DD_HOLD/stop" ]; do sleep 0.05; done
                     ))
                 (component_dir / "desired.tsv").write_text("".join(rows))
                 script = COMPAT["DD_COMPONENTS_SETUP"] + '\nverb=waitforexitandrun; dd_components "$1"\n'
-                env = {key: value for key, value in os.environ.items()
-                       if key not in ("SteamAppId", "SteamGameId", "DROIDDECK_TITLE_ID", "DROIDDECK_APPID")}
-                env.update(HOME=str(root), STEAM_COMPAT_DATA_PATH="/steam/compatdata/2929927072",
-                           SteamAppId="0", SteamGameId=str(42 << 32 | 0x02000000), **{name: "2929927072"})
+                env = component_env(root, "2929927072", SteamAppId="0", SteamGameId=str(42 << 32 | 0x02000000), **{name: "2929927072"})
                 target.write_text("untouched")
                 subprocess.run(["bash", "-c", script, "test", str(base)], env=env, check=True, capture_output=True)
                 self.assertEqual(MODULE["game_id"](env), "42")
