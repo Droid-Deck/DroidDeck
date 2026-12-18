@@ -9,6 +9,9 @@ static VkDevice device;
 static VkResult submit_result = VK_SUCCESS, completion = VK_SUCCESS, marker_result = VK_SUCCESS;
 static unsigned submits_seen, waits_seen, markers_seen, freed;
 static int create_fails;
+static VkQueue signal_queue;
+static const VkSubmitInfo *during_wait;
+static const VkSubmitInfo2 *during_wait2;
 static VkFence caller_fence = (VkFence)(uintptr_t)99;
 
 static struct fake_fence *fake(VkFence f) { return (struct fake_fence *)(uintptr_t)f; }
@@ -25,6 +28,15 @@ static VkResult VKAPI_CALL wait_fence(VkDevice d, uint32_t n, const VkFence *f, 
     if (timeout) {
         assert(g_pace_compositor && timeout == 50000000ull);
         assert(g_trk->state == TRACK_RESERVED && g_trk->fence == *f);
+        if (during_wait || during_wait2) {
+            assert(pthread_mutex_trylock(&g_submission_lock) == 0);
+            assert(g_producer_waits == 1);
+            pthread_mutex_unlock(&g_submission_lock);
+            assert(!producer_acquire(droiddeck_producer_now() + 1000000));
+            assert((during_wait ? QueueSubmit(signal_queue, 1, during_wait, VK_NULL_HANDLE)
+                                : QueueSubmit2(signal_queue, 1, during_wait2, VK_NULL_HANDLE)) == VK_SUCCESS);
+            assert(fake(*f)->result == VK_SUCCESS);
+        }
     }
     waits_seen++;
     return fake(*f)->result;
@@ -157,7 +169,13 @@ static VkResult VKAPI_CALL dependent_submit2(VkQueue q, uint32_t n, const VkSubm
     return dependency_submit(q, fence, info->waitSemaphoreInfoCount ? info->pWaitSemaphoreInfos[0].value : 0,
         info->signalSemaphoreInfoCount ? info->pSignalSemaphoreInfos[0].value : 0);
 }
-static void wait_before_signal(int modern) {
+static PFN_vkVoidFunction VKAPI_CALL dependency_gdpa(VkDevice d, const char *name) {
+    if (!strcmp(name, "vkQueueSubmit")) return (PFN_vkVoidFunction)dependent_submit1;
+    if (!strcmp(name, "vkQueueSubmit2")) return (PFN_vkVoidFunction)dependent_submit2;
+    return gdpa(d, name);
+}
+
+static void wait_before_signal(int modern, int with_commands) {
     uintptr_t dispatch = *(uintptr_t *)device;
     VkQueue signalling = (VkQueue)&dispatch;
     dependency_queue = (VkQueue)device;
@@ -180,14 +198,33 @@ static void wait_before_signal(int modern) {
         .waitSemaphoreInfoCount = 1, .pWaitSemaphoreInfos = &dependency };
     VkSubmitInfo2 signal2 = { .sType = VK_STRUCTURE_TYPE_SUBMIT_INFO_2,
         .signalSemaphoreInfoCount = 1, .pSignalSemaphoreInfos = &dependency };
-    assert((modern ? submit2_tracked(dependent_submit2, dependency_queue, 1, &wait2, VK_NULL_HANDLE)
-                   : submit_tracked(dependent_submit1, dependency_queue, 1, &wait, VK_NULL_HANDLE)) == VK_SUCCESS);
-    assert(!waits_seen);
+    VkCommandBuffer cmd = (VkCommandBuffer)(uintptr_t)1;
+    VkCommandBufferSubmitInfo cb = { .sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_SUBMIT_INFO, .commandBuffer = cmd };
+    if (with_commands) {
+        wait.commandBufferCount = wait2.commandBufferInfoCount = 1;
+        wait.pCommandBuffers = &cmd;
+        wait2.pCommandBufferInfos = &cb;
+        signal_queue = signalling;
+        if (modern) during_wait2 = &signal2; else during_wait = &signal;
+    }
+    g_dev[0].gdpa = dependency_gdpa;
+    g_dev[0].producer = 1;
+    g_producer_retry_at = INT64_MAX;
+    assert((modern ? QueueSubmit2(dependency_queue, 1, &wait2, VK_NULL_HANDLE)
+                   : QueueSubmit(dependency_queue, 1, &wait, VK_NULL_HANDLE)) == VK_SUCCESS);
+    assert(waits_seen == (unsigned)with_commands && !g_producer_waits);
     uint32_t done;
-    assert(track_pool_reap(g_trk, g_sync->issued, &done));
-    assert(done == g_sync->issued - 1);
-    assert((modern ? submit2_tracked(dependent_submit2, signalling, 1, &signal2, VK_NULL_HANDLE)
-                   : submit_tracked(dependent_submit1, signalling, 1, &signal, VK_NULL_HANDLE)) == VK_SUCCESS);
+    if (!with_commands) {
+        assert(track_pool_reap(g_trk, g_sync->issued, &done));
+        assert(done == g_sync->issued - 1);
+        assert((modern ? QueueSubmit2(signalling, 1, &signal2, VK_NULL_HANDLE)
+                       : QueueSubmit(signalling, 1, &signal, VK_NULL_HANDLE)) == VK_SUCCESS);
+    }
+    during_wait = NULL;
+    during_wait2 = NULL;
+    g_dev[0].producer = 0;
+    g_dev[0].gdpa = gdpa;
+    memset(g_producer_queues, 0, sizeof(g_producer_queues));
     assert(!track_pool_reap(g_trk, g_sync->issued, &done));
     assert(done == g_sync->issued);
     track_pool_forget(&g_trk, device);
@@ -213,8 +250,10 @@ int main(void) {
         }
         assert(freed == 12u * (pace + 1));
     }
-    wait_before_signal(0);
-    wait_before_signal(1);
+    for (int modern = 0; modern < 2; modern++) {
+        wait_before_signal(modern, 0);
+        wait_before_signal(modern, 1);
+    }
     for (int modern = 0; modern < 2; modern++) {
         for (int missing_sync = 0; missing_sync < 2; missing_sync++) {
             unavailable_tracking(modern, missing_sync, VK_NULL_HANDLE, VK_SUCCESS);

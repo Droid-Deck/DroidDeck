@@ -124,7 +124,7 @@ static void check_queue_lock(void) {
     int acquired = pthread_mutex_trylock(&g_submission_lock);
     assert(acquired == 0);
     if (!acquired) pthread_mutex_unlock(&g_submission_lock);
-    assert(g_producer_idle_calls == (unsigned)expect_queue_lock);
+    assert(g_producer_waits == (unsigned)expect_queue_lock);
     if (expect_queue_lock) assert(!producer_acquire(droiddeck_producer_now() + 10000000LL));
 }
 
@@ -193,7 +193,7 @@ int main(void) {
         expect_queue_lock = producer;
         assert(queue_idle(queue) == VK_ERROR_DEVICE_LOST);
         assert(device_idle(device) == VK_ERROR_DEVICE_LOST);
-        assert(g_producer_idle_calls == 0);
+        assert(g_producer_waits == 0);
     }
     g_dev[0].producer = 0;
     VkExportSemaphoreCreateInfo export_info = {VK_STRUCTURE_TYPE_EXPORT_SEMAPHORE_CREATE_INFO, NULL,
