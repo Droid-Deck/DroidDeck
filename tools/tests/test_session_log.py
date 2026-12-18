@@ -35,5 +35,41 @@ class SessionLogTest(unittest.TestCase):
         self.assertEqual("abcde", self.log.read_text())
 
 
+class SessionWriterTest(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        tmp = tempfile.TemporaryDirectory()
+        cls.addClassCleanup(tmp.cleanup)
+        cls.writer = Path(tmp.name) / "droiddeck-log-writer"
+        src = SESSION.parents[4] / "log-writer/log_writer.c"
+        subprocess.run(["cc", "-O2", "-Wall", "-Wextra", "-Werror", str(src), "-o", str(cls.writer)], check=True)
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.log = Path(tmp.name) / "log"
+
+    def run_writer(self, dest, cap, data, code=0):
+        with subprocess.Popen([self.writer, dest, str(cap)], stdin=subprocess.PIPE) as writer:
+            writer.stdin.write(data)
+            writer.stdin.close()
+            self.assertEqual(writer.wait(timeout=5), code)
+
+    def test_binary_append_and_drain_past_pipe_capacity(self):
+        data = bytes(range(256)) * 8192
+        self.log.write_bytes(b"previous")
+        self.run_writer(self.log, 65539, data)
+        self.assertEqual(self.log.read_bytes(), b"previous" + data[:65539])
+
+    def test_zero_cap_drains(self):
+        self.run_writer(self.log, 0, b"x" * 2097152)
+        self.assertEqual(self.log.read_bytes(), b"")
+
+    def test_output_failures_still_drain(self):
+        for path in (self.log.parent, "/dev/full"):
+            with self.subTest(path=path):
+                self.run_writer(path, 1024, b"x" * 2097152, 1)
+
+
 if __name__ == "__main__":
     unittest.main()

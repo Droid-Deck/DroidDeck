@@ -129,7 +129,7 @@ if [ -n "${DD_LOG:-}" ] && [ -z "${DD_INSIDE:-}" ]; then
   if [ "$(stat -c %s "$DD_LOG" 2>/dev/null || echo 0)" -gt 8388608 ]; then
     mv -f "$DD_LOG" "$DD_LOG.1"
   fi
-  if [ -x /usr/local/bin/droiddeck-log-writer ]; then
+  if [ -x /usr/local/bin/droiddeck-log-writer ] && [[ ${DD_LOG_CAP:-0} =~ ^[0-9]+$ ]]; then
     exec > >(exec /usr/local/bin/droiddeck-log-writer "$DD_LOG" "${DD_LOG_CAP:-268435456}") 2>&1
   else
     dd=$(command -v gnudd || echo dd)
