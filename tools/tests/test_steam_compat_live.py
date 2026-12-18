@@ -463,6 +463,98 @@ class ReconcileTest(unittest.TestCase):
         self.assertEqual((state["default"], state["source"], state["applied"]), (TOOL_11, "app", 7))
         self.assertEqual(page.mapping["11"], "GE-Proton11-7")
 
+    def test_rejected_first_write_keeps_the_default_request_pending(self):
+        page = FakePage({"0": TOOL, "10": TOOL}, [TOOL, TOOL_11], ["0"])
+        (self.state / "request.json").write_text(json.dumps({"seq": 7, "valve": True, "dir": "Proton 11.0 (ARM64)"}))
+        with self.assertRaisesRegex(RuntimeError, "SpecifyCompatTool 0"):
+            self.reconcile(page)
+        page.refused.clear()
+        state = self.reconcile(page)
+        self.assertEqual((page.mapping["0"], page.mapping["10"], state["applied"]), (TOOL_11, TOOL_11, 7))
+
+    def test_failed_later_write_keeps_inferred_followers_for_retry(self):
+        page = FakePage({"0": TOOL, "10": TOOL, "11": TOOL}, [TOOL, TOOL_11])
+        (self.state / "request.json").write_text(json.dumps({"seq": 7, "valve": True, "dir": "Proton 11.0 (ARM64)"}))
+        original = page.compat
+
+        def compat(call):
+            if call.startswith("set(11,"):
+                raise RuntimeError("last write")
+            return original(call)
+
+        page.compat = compat
+        with self.assertRaisesRegex(RuntimeError, "last write"):
+            self.reconcile(page)
+        self.assertEqual(json.loads((self.state / "state.json").read_text())["auto"], {"10": TOOL_11, "11": TOOL})
+        page.compat = original
+        state = self.reconcile(page)
+        self.assertEqual(state["auto"], {"10": TOOL_11, "11": TOOL_11})
+        self.assertEqual(page.sets, [("0", TOOL_11), ("10", TOOL_11), ("11", TOOL_11)])
+
+    def test_timeout_after_first_assignment_retries_without_losing_ownership(self):
+        page = FakePage({"0": TOOL}, [TOOL, TOOL_11])
+        original = page.compat
+        clock = mock.Mock()
+        clock.monotonic.return_value = 0
+
+        def compat(call):
+            if call.startswith("set(10,"):
+                clock.monotonic.return_value = 32
+            if call == "get(11)":
+                raise TimeoutError("Steam is busy")
+            return original(call)
+
+        self.helper.page = page
+        page.compat = compat
+        with mock.patch.dict(self.helper.reconcile.__globals__, time=clock):
+            self.assertIs(self.helper.reconcile(), False)
+        self.assertEqual(page.sets, [("10", TOOL)])
+        self.assertEqual(json.loads((self.state / "state.json").read_text())["auto"], {"10": TOOL})
+        page.compat = original
+        self.assertEqual(self.reconcile(page)["auto"], {"10": TOOL, "11": TOOL})
+
+    def test_planning_time_counts_toward_validation(self):
+        page = FakePage({"0": TOOL}, [TOOL, TOOL_11])
+        clock = mock.Mock()
+        clock.monotonic.return_value = 0
+        plan = COMPAT["plan_mapping"]
+
+        def slow_plan(*args, **kwargs):
+            clock.monotonic.return_value = 31
+            page.mapping["11"] = TOOL_11
+            return plan(*args, **kwargs)
+
+        with mock.patch.dict(COMPAT, plan_mapping=slow_plan), mock.patch.dict(
+                self.helper.reconcile.__globals__, time=clock):
+            self.helper.page = page
+            self.assertIs(self.helper.reconcile(), False)
+        self.assertEqual(page.sets, [])
+        self.assertEqual(page.mapping["11"], TOOL_11)
+
+    def test_slow_recheck_detects_selection_changed_after_first_validation_page(self):
+        page = FakePage({"0": TOOL}, [TOOL, TOOL_11])
+        original = page.compat
+        clock = mock.Mock()
+        clock.monotonic.return_value = 0
+        batches = []
+
+        def compat(call):
+            if call.startswith("many("):
+                batches.append(json.loads(call[5:-1]))
+                clock.monotonic.return_value = 31
+                if len(batches) == 4:
+                    page.mapping["10"] = TOOL_11
+            return original(call)
+
+        page.compat = compat
+        apps = [str(i) for i in range(10000, 10128)]
+        with mock.patch.dict(COMPAT, valve_picks=lambda root: apps), mock.patch.dict(
+                self.helper.reconcile.__globals__, time=clock):
+            self.helper.page = page
+            self.assertIs(self.helper.reconcile(), False)
+        self.assertEqual(page.mapping["10"], TOOL_11)
+        self.assertEqual(page.sets, [])
+
     def test_a_steam_menu_change_is_mirrored(self):
         page = FakePage({"0": TOOL_11, "10": TOOL}, [TOOL, TOOL_11])
         (self.state / "state.json").write_text(json.dumps({"default": TOOL, "auto": {"10": TOOL}}))
@@ -1075,15 +1167,16 @@ with open(sys.argv[1], "a") as lock:
         self.assertEqual(try_lock(), 0)
         self.assertEqual(self.games(), {})
 
-    def test_an_app_rewriting_its_choices_during_both_tries_applies_none_of_them_live(self):
+    def test_an_app_rewriting_its_choices_during_mirroring_applies_none_of_them_live(self):
         page = FakePage({"0": TOOL, "10": TOOL, "11": TOOL}, [TOOL, TOOL_11, COMPAT["FEX_TOOL"]])
         self.write_games({"10": {"valve": True, "dir": "Proton 11.0 (ARM64)"}})
         self.reconcile(page)
         page.sets.clear()
         page.mapping["10"] = COMPAT["FEX_TOOL"]
         self.write_games({"10": {"valve": True, "dir": "Proton 11.0 (ARM64)"}, "11": None})
-        with mock.patch.dict(COMPAT["settled_game_requests"].__globals__, write_game_requests=lambda *_: False):
-            state = self.reconcile(page)
+        with mock.patch.dict(COMPAT, write_game_requests=lambda *_: False):
+            self.assertIs(self.helper.reconcile(), False)
+        state = json.loads((self.state / "state.json").read_text())
         self.assertEqual(page.sets, [])
         self.assertEqual(state["games_applied"], {"10": {"valve": True, "dir": "Proton 11.0 (ARM64)"}})
 

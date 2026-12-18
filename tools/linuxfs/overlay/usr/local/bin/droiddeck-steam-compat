@@ -1656,6 +1656,7 @@ class Helper:
             state = COMPAT["read_json"](state_file)
             request = COMPAT["read_json"](COMPAT["state_path"]("request.json"))
             catalog = COMPAT["tool_catalog"](self.steam_root)
+            started = time.monotonic()
             top = page.compat("resume()")
             self.known = set(top["tools"])
             live = [t for t in catalog if t["name"] in self.known]
@@ -1691,9 +1692,7 @@ class Helper:
                     result.update(page.compat("many(%s)" % json.dumps(ids[offset:offset + 128])))
                 return result
 
-            started = time.monotonic()
             current = selections(apps)
-            slow = time.monotonic() - started >= 30
             live_tools = dict(current)
             refused = set(apps) - set(current)
             refused_native = native_choices & refused
@@ -1733,17 +1732,15 @@ class Helper:
                 state["auto"] = {app: name for app, name in following.items() if app not in moved} if isinstance(following, dict) else {}
                 prior_auto = {app: name for app, name in prior_auto.items() if app not in moved}
                 current.update(moved)
-            if slow:
-                requests, mirror = COMPAT["settle_game_requests"](game_requests, state, current, catalog)
-            else:
-                requests = COMPAT["settled_game_requests"](state, current, catalog)
+            requests, mirror = COMPAT["settle_game_requests"](game_requests, state, current, catalog)
             overrides = COMPAT["requested_games"](requests or {}, catalog, listed)
             if listed_linux is not None:
                 overrides.update(COMPAT["released_linux"](state, linux, current))
             overrides = {app: tool for app, tool in overrides.items() if app not in refused}
+            following = COMPAT["followers"](state, current)
             changes, auto = COMPAT["plan_mapping"](
                 current, installed, listed, default,
-                COMPAT["followers"](state, current), native, picks, overrides,
+                following, native, picks, overrides,
                 prior_auto.keys(), native_choices, tools,
                 needs_fex=lambda app: live_tools.get(app) not in self.known - {COMPAT["FEX_TOOL"]} and
                 COMPAT["linux_build_needs_fex"](self.steam_root, app))
@@ -1752,6 +1749,7 @@ class Helper:
                       if changes[app] != COMPAT["FEX_TOOL"] or live_tools.get(app) != changes[app]]
             # Steam's picker ignores our lock. Validate slow scans before the first write
             # so a changed selection cannot leave earlier assignments without ownership.
+            slow = time.monotonic() - started >= 30
             if slow:
                 sampled = {app: live_tools.get(app, "") for app in writes}
                 sampled.update({app: live_tools[app] for app in asked if app in live_tools})
@@ -1765,49 +1763,59 @@ class Helper:
                 if verified != sampled:
                     self.valve_names = None
                     return False
-                if request != COMPAT["read_json"](COMPAT["state_path"]("request.json")):
-                    self.valve_names = None
-                    return False
-                if original != COMPAT["read_game_requests"]()[1]:
-                    self.valve_names = None
-                    return False
-            completed = []
+            if (request != COMPAT["read_json"](COMPAT["state_path"]("request.json")) or
+                    original != COMPAT["read_game_requests"]()[1]):
+                self.valve_names = None
+                return False
+            completed = {}
             try:
                 for app in writes:
+                    # A later validation page or write can outlive an earlier selection.
+                    if slow or time.monotonic() - started >= 30:
+                        expected = top["selected"] if app == "0" else live_tools.get(app, "")
+                        try:
+                            selected = page.compat("get(%d)" % int(app))["selected"]
+                        except (RuntimeError, TimeoutError) as e:
+                            say("rechecking app %s failed, retrying (%s)" % (app, e))
+                            self.valve_names = None
+                            return False
+                        if selected != expected:
+                            self.valve_names = None
+                            return False
                     tool = changes[app]
                     page.compat("set(%d, %s)" % (int(app), json.dumps(tool if tool is not None else "")))
-                    completed.append(app)
+                    completed[app] = tool
                     say("%s -> %s" % ("default" if app == "0" else "app %s" % app,
                                        tool if tool is not None else "Steam native default"))
-            except Exception:
-                # Keep ownership aligned with Steam if a later assignment fails.
-                owned = dict(state.get("auto", {})) if isinstance(state.get("auto"), dict) else {}
-                native_owned = set(state.get("native_choices", ()))
-                for app in completed:
-                    if auto.get(app) is COMPAT["NATIVE_CHOICE"]:
-                        owned.pop(app, None)
-                        native_owned.add(app)
-                    elif app in auto:
-                        owned[app] = auto[app]
-                        native_owned.discard(app)
-                    else:
+            finally:
+                # The default sorts first. If it failed, its request is still pending on disk.
+                if completed and len(completed) < len(writes):
+                    owned = dict(following) if isinstance(following, dict) else {}
+                    native_owned = native_choices | refused_native
+                    for app in completed:
                         owned.pop(app, None)
                         native_owned.discard(app)
-                state.update(auto=owned, native_choices=sorted(native_owned),
-                             picked=COMPAT["picked_after"](current, {app: changes[app] for app in completed}))
-                COMPAT["write_json"](state_file, state)
-                raise
+                        if auto.get(app) is COMPAT["NATIVE_CHOICE"]:
+                            native_owned.add(app)
+                        elif app in auto:
+                            owned[app] = auto[app]
+                    state.update(auto=owned, native_choices=sorted(native_owned),
+                                 picked=COMPAT["picked_after"](current, completed))
+                    COMPAT["write_json"](state_file, state)
             names = set(dict(current, **changes).values()) | {default}
             if COMPAT["uses_valve_proton"](names) and not COMPAT["uses_valve_proton"](self.valve_names or ()):
                 self.tools_checked = None
             self.valve_names = names
             # A failed mirror must not turn a mirrored Steam pick into a new request.
             try:
-                mirrored = COMPAT["write_game_requests"](requests, original) if slow and mirror else True
+                retry = mirror and not COMPAT["write_game_requests"](requests, original)
             except OSError as e:
                 say("could not mirror game requests, retrying (%s)" % e)
-                mirrored = False
-            retry = slow and mirror and not mirrored
+                retry = True
+            if retry:
+                self.valve_names = None
+                if not completed:
+                    return False
             state.update(
                 auto={app: tool for app, tool in auto.items() if tool is not COMPAT["NATIVE_CHOICE"]},
                 native_choices=sorted(refused_native | {app for app, tool in auto.items() if tool is COMPAT["NATIVE_CHOICE"]}),
