@@ -1,0 +1,111 @@
+// Host-driven Android lab probe. This file is not linked into the launcher.
+#include <dirent.h>
+#include <errno.h>
+#include <inttypes.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/stat.h>
+#include <time.h>
+#include <unistd.h>
+
+static int64_t now(void) {
+    struct timespec ts;
+    if (clock_gettime(CLOCK_MONOTONIC, &ts)) exit(2);
+    return (int64_t)ts.tv_sec * 1000000000 + ts.tv_nsec;
+}
+
+static int line(const char *path, char *out, size_t size) {
+    FILE *f = fopen(path, "r");
+    if (!f) return 0;
+    int ok = fgets(out, size, f) != NULL;
+    fclose(f);
+    return ok;
+}
+
+static long reading(const char *path) {
+    char buf[64], *end;
+    if (!line(path, buf, sizeof(buf))) return -1;
+    errno = 0;
+    long v = strtol(buf, &end, 10);
+    return errno || end == buf || (*end && *end != '\n') ? -1 : v;
+}
+
+static uint64_t birth(int pid, int tid) {
+    char path[96], buf[2048];
+    snprintf(path, sizeof(path), "/proc/%d/task/%d/stat", pid, tid);
+    if (!line(path, buf, sizeof(buf))) return 0;
+    char *field = strrchr(buf, ')');
+    if (!field) return 0;
+    // comm (field 2) can itself contain spaces and parentheses.
+    for (int i = 3; i <= 22; i++) {
+        field = strchr(field, ' ');
+        if (!field) return 0;
+        ++field;
+    }
+    return strtoull(field, NULL, 10);
+}
+
+static int service(int pid) {
+    char path[64], name[128];
+    snprintf(path, sizeof(path), "/proc/%d/cmdline", pid);
+    if (!line(path, name, sizeof(name))) return 0;
+    const char *base = strrchr(name, '/');
+    base = base ? base + 1 : name;
+    return !strcmp(base, "surfaceflinger") || !strcmp(base, "system_server") ||
+           !strcmp(base, "audioserver") || !strcmp(base, "com.android.providers.media.module");
+}
+
+static void snapshot(uid_t uid, int mark) {
+    DIR *procs = opendir("/proc");
+    if (!procs) exit(3);
+    struct dirent *p, *t;
+    while ((p = readdir(procs))) {
+        int pid = atoi(p->d_name);
+        if (pid < 1) continue;
+        char path[96], buf[128];
+        struct stat st;
+        snprintf(path, sizeof(path), "/proc/%d/task", pid);
+        if (stat(path, &st) || (st.st_uid != uid && !service(pid))) continue;
+        DIR *tasks = opendir(path);
+        if (!tasks) continue;
+        while ((t = readdir(tasks))) {
+            int tid = atoi(t->d_name);
+            if (tid < 1) continue;
+            uint64_t start = birth(pid, tid), cpu, runs;
+            snprintf(path, sizeof(path), "/proc/%d/task/%d/schedstat", pid, tid);
+            if (!start || !line(path, buf, sizeof(buf))) continue;
+            int64_t stamp = now();
+            if (sscanf(buf, "%" SCNu64 " %*s %" SCNu64, &cpu, &runs) != 2) continue;
+            snprintf(path, sizeof(path), "/proc/%d/task/%d/comm", pid, tid);
+            if (!line(path, buf, sizeof(buf)) || birth(pid, tid) != start) continue;
+            buf[strcspn(buf, "\r\n")] = 0;
+            printf("T %d %u %d %d %" PRIu64 " %" PRId64 " %" PRIu64 " %" PRIu64 " %s\n",
+                   mark, (unsigned)st.st_uid, pid, tid, start, stamp, cpu, runs, *buf ? buf : "?");
+        }
+        closedir(tasks);
+    }
+    closedir(procs);
+}
+
+int main(int argc, char **argv) {
+    if (argc != 3) return 1;
+    int uid = atoi(argv[1]), seconds = atoi(argv[2]);
+    if (uid < 10000 || seconds < 8 || seconds > 120) return 1;
+    snapshot(uid, 0);
+    int64_t start = now();
+    for (int i = 0; i <= seconds * 16; ++i) {
+        int64_t at = start + (int64_t)i * 62500000;
+        struct timespec ts = {at / 1000000000, at % 1000000000};
+        int rc;
+        do { rc = clock_nanosleep(CLOCK_MONOTONIC, TIMER_ABSTIME, &ts, NULL); } while (rc == EINTR);
+        if (rc) return 4;
+        int64_t before = now();
+        long uv = reading("/sys/class/power_supply/usb/voltage_now");
+        long ua = reading("/sys/class/power_supply/usb/current_now");
+        long battery = reading("/sys/class/power_supply/battery/current_now");
+        printf("W %" PRId64 " %ld %ld %ld\n", (before + now()) / 2, uv, ua, battery);
+    }
+    snapshot(uid, 1);
+    return fflush(stdout) ? 5 : 0;
+}

@@ -1,0 +1,71 @@
+# Measuring Steam session efficiency
+
+Use this probe to check whether a change reduces work outside a running game and how many displayed
+frames the device delivers per joule at the USB input. Capture requires an ARM64 lab device with
+working `su -c`, access to procfs scheduler counters and SurfaceFlinger latency history. The app needs
+no extra permissions. Replay needs only Python 3.10 or newer and a saved capture.
+
+## Capture
+
+1. [Reserve the device](device-reservations.md) and set `ADB_SERIAL` and `DD_LEASE`.
+2. Build the probe yourself. The command below uses a Linux NDK host. Choose the corresponding
+   host directory and compiler wrapper on macOS or Windows. Capture runs this executable as root.
+   Only pass a binary you trust.
+3. Start the game using the [agent controls](agent-control.md). On a shared account verify offline
+   mode before launching. Verify local focus, scene, effective resolution, quality, HUD contents,
+   target rate, panel mode, brightness, power source and temperature. Let the scene stabilize.
+4. Get the process leader name from `/proc/<pid>/comm`. Linux may truncate it to 15 bytes.
+   The example uses a title screen. Scene and HUD are labels you supply after visually checking.
+
+```sh
+"$NDK/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android29-clang" \
+    -O2 -Wall -Wextra -Werror -Wl,-z,max-page-size=16384 tools/session_meter.c -o /tmp/session-meter
+python3 tools/session_efficiency.py capture /tmp/title-1.json.gz \
+    --meter /tmp/session-meter --appid 413150 --game StardewModdingA \
+    --scene title --hud off --seconds 30
+python3 tools/session_efficiency.py replay /tmp/title-1.json.gz
+```
+
+Capture checks the build, session, foreground app, focused game and candidate surfaces at both
+ends. It runs for 8–120 seconds plus setup and final checks. It never launches a game, resets
+SurfaceFlinger statistics or changes charging. Release the device after restoring your session
+and settings. A request for a handoff can arrive while the bounded command is running.
+
+Use a fresh path per measurement. A compressed file contains raw scheduler samples, process and
+thread names, layer names, sensor values and your labels. Keep it private. Review the JSON summary
+before publishing. Local replay performs no ADB calls. A flagged sample exits with status 2 and
+withholds the efficiency ratio. Failed setup or incomplete data can also exit with status 2 and
+an error message. A completed trace is saved before analysis.
+
+## Read the measurements
+
+- **Displayed FPS** uses unique actual presentation times from the middle column of
+  `dumpsys SurfaceFlinger --latency`. The probe samples all initial game surfaces about twice per
+  second. Exactly one may advance inside the power interval. The history must overlap and bracket
+  both endpoints. A gap over 500 ms, no advancing surface or a switch between surfaces invalidates
+  the frame count. A switch can be normal compositor behavior. Inspect the session log before
+  treating a rejected capture as a stall. Very short transient layers can evade endpoint checks.
+- **USB input joules** integrate voltage in µV times current in µA at 16 Hz using the actual
+  monotonic sample timestamps. The frame window starts at the first power reading and excludes
+  the final timestamp. The ratio includes the screens, radio, OS, conversion losses and probe.
+  Verify that the device reports measured input current and voltage in these units. Some devices
+  report a negotiated limit or a different scale. A zero battery current reading alone cannot
+  establish sensor accuracy. Any nonzero battery current or missing power input blocks the ratio.
+- **CPU** uses scheduler runtime and dispatch deltas for threads present at both snapshots with
+  stable start times. Each thread uses its own elapsed time. Snapshot reads bracket the power
+  interval and add a little overhead. Short-lived work can be missed. 100 core percent means
+  one busy core. The outside totals exclude the entire game process. Names and thread roles
+  identify Steam, audio, the display server and helpers on a best-effort basis. Selected OS
+  service totals include unrelated work and stay separate. Unavailable services are omitted.
+- **Flags** also identify elevated or unavailable thermal status, unknown or changing panel
+  conditions, a file-list scan above 1% of a core or media provider work above 5%. These are
+  diagnostic filters for steady scenes. Keep the rejected windows to study intermittent costs.
+
+## Compare
+
+Test both builds on one device in A, B, B, A order with independent launches, equal warmup and
+equal measurement duration. Match the game build, depots, mods and storage path. Run each HUD
+condition separately. Use the same frame target for efficiency and a separate uncapped run for
+throughput. Keep menus, gameplay, downloads and compilation in separate groups. Record the total
+attempts and reasons for exclusions. Compare changes in each order and divide total accepted
+frames by total accepted joules. Check frame tails and controls even if CPU time goes down.

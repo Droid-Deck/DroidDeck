@@ -318,6 +318,9 @@ the present-to-present histogram and the share of intervals off the usual cadenc
 counter counts frames handed over, not frames shown, so it can read 60 while one frame in four
 stays on screen for two refreshes.
 
+For paired tests on a rooted lab device, [session efficiency](session-efficiency.md) measures displayed
+frames, USB input energy and CPU time outside the game in one capture. Replay works without a device.
+
 `thermal` reports the battery temperature (`dumpsys battery`), the thermal status
 (`dumpsys thermalservice`, 0 NONE to 6 SHUTDOWN) and each CPU policy's `scaling_max_freq` against
 its `cpuinfo_max_freq`, with `capped` when the first is lower. `wait cool --below <°C>` polls it

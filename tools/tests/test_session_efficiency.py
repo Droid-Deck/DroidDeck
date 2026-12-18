@@ -1,0 +1,144 @@
+import gzip
+import json
+from pathlib import Path
+from types import SimpleNamespace
+import shutil
+import subprocess
+import sys
+import tempfile
+import unittest
+from unittest.mock import patch
+
+from tools import session_efficiency as meter
+
+
+def sample():
+    logs = ["P 57 activeModeId=1", "Thermal Status: 0"] * 2
+    for m in (0, 1):
+        for uid, pid, tid, name, cpu, runs in (
+            (10001, 1, 1, meter.HOST, 100, 15), (10001, 2, 2, "game", 200, 10),
+            (10001, 3, 3, "linker64", 30, 4), (10001, 3, 4, "Xwayland:0", 10, 2),
+            (10001, 5, 5, "steam", 20, 5), (10001, 6, 6, "libdirectaudior", 40, 6),
+            (1000, 7, 7, "system_server", 70, 42),
+        ):
+            logs.append(f"T {m} {uid} {pid} {tid} 12 {m*10**9} {m*cpu*10**6} {runs*m} {name}")
+    for i in range(17):
+        logs.append(f"W {1000000000 + i*62500000} 5000000 1000000 0")
+    for start in (8, 12, 16):
+        logs.append("L 0")
+        logs.extend(f"1 {t*100000000} 3" for t in range(start, start+7))
+        logs.extend(("1 9223372036854775807 3", "L 1", "1 300000000 3"))
+    return dict(build="abc", scene="title", hud="off", appid=42, uid=10001,
+                layers=["live", "old"], game="game", seconds=1, trace="\n".join(logs))
+
+
+class SessionEfficiencyTest(unittest.TestCase):
+    def test_aligned_window(self):
+        result = meter.analyze(sample())
+        self.assertEqual(result["flags"], [])
+        self.assertEqual(result["frames"], 10)
+        self.assertEqual(result["p99_ms"], 100)
+        self.assertAlmostEqual(result["usb_j"], 5)
+        self.assertAlmostEqual(result["frames_per_usb_j"], 2)
+        self.assertAlmostEqual(result["outside_core_pct"], 20)
+        self.assertEqual(result["outside_dispatch_s"], 32)
+        self.assertEqual(result["groups"]["display"]["core_pct"], 4)
+        self.assertEqual(result["services"]["system_server"]["core_pct"], 7)
+
+    def test_integrates_samples_not_mean_voltage_times_mean_current(self):
+        record = sample()
+        record["trace"] = record["trace"].replace("1000000000 5000000 1000000", "1000000000 4000000 2000000")
+        self.assertAlmostEqual(meter.analyze(record)["usb_j"], 5 + 3 / 32)
+
+    def test_rejects_unstable_counter_identities(self):
+        for old, new in (("2 2 12", "2 2 99"), ("200000000 10 game", "-1 10 game")):
+            record = sample()
+            record["trace"] = record["trace"].replace(old, new, 1)
+            with self.assertRaises(ValueError):
+                meter.analyze(record)
+        record = sample()
+        record["trace"] += "\nT 0 10001 2 2 12 0 0 0 game"
+        with self.assertRaises(ValueError):
+            meter.analyze(record)
+
+    def test_flags_conditions_and_preserves_cpu(self):
+        for old, new in (("5000000 1000000 0", "5000000 1000000 1"),
+                         ("5000000 1000000 0", "-1 1000000 0"),
+                         ("P 57", "P 58"), ("Status: 0", "Status: 1"),
+                         ("steam", "page-cache-list"), ("system_server", "rs.media.module")):
+            record = sample()
+            record["trace"] = record["trace"].replace(old, new, 1 if old.startswith("P") else -1)
+            result = meter.analyze(record)
+            self.assertTrue(result["flags"], old)
+            self.assertIsNone(result["frames_per_usb_j"])
+            self.assertEqual(result["frames"], 10)
+            self.assertAlmostEqual(result["outside_core_pct"], 20)
+
+    def test_no_frame_count_for_mixed_or_stale_layers(self):
+        for old, new in (("1 300000000 3", "1 1200000000 3"),
+                         ("L 0", "L 1"), ("L 1", "L 0"), ("L 0\n", "L 0\nL 0\n")):
+            record = sample()
+            record["trace"] = record["trace"].replace(old, new)
+            result = meter.analyze(record)
+            self.assertIsNone(result["frames"])
+            self.assertIsNone(result["frames_per_usb_j"])
+            self.assertTrue(result["flags"])
+
+    def test_power_sample_loss(self):
+        record = sample()
+        record["trace"] = record["trace"].replace("W 1000000000", "missing")
+        with self.assertRaises(ValueError):
+            meter.analyze(record)
+
+    def test_replay_without_device(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "trial.gz"
+            path.write_bytes(gzip.compress(json.dumps(sample()).encode()))
+            out = subprocess.check_output([sys.executable, meter.__file__, "replay", path])
+            self.assertEqual(json.loads(out)["frames"], 10)
+
+    def test_capture_requires_lease(self):
+        with patch.dict("os.environ", {}, clear=True), patch.object(meter, "ctl") as ctl:
+            with self.assertRaises(ValueError):
+                meter.capture(None)
+            ctl.assert_not_called()
+
+    def test_handoff_or_missing_focus_rejected(self):
+        with patch.object(meter, "ctl") as ctl:
+            ctl.return_value = json.dumps({"reservation": {"waiting": True}})
+            with self.assertRaisesRegex(ValueError, "handoff"):
+                meter.check_session(42)
+            ctl.side_effect = [json.dumps({"reservation": {}}),
+                               json.dumps({"session": {"phase": "READY", "focus": None}})]
+            with self.assertRaisesRegex(ValueError, "in focus"):
+                meter.check_session(42)
+
+    def test_changed_session_or_layers_rejected(self):
+        args = SimpleNamespace(appid=42, meter=Path(__file__), seconds=8, game="game", scene="title", hud="off")
+        for last, layers in ((("abc", "new"), ["live"]), (("abc", "old"), ["replacement"])):
+            with patch.dict("os.environ", ADB_SERIAL="device", DD_LEASE="lease"), \
+                    patch.object(meter, "check_session", side_effect=[("abc", "old"), last]), \
+                    patch.object(meter, "game_layers", side_effect=[["live"], layers]), \
+                    patch.object(meter, "ctl"), patch.object(meter, "shell") as shell:
+                shell.side_effect = [f"package:{meter.PACKAGE} uid:10001", "trace\nDONE", ""]
+                with self.assertRaisesRegex(ValueError, "changed"):
+                    meter.capture(args)
+                self.assertTrue(shell.call_args.args[0].startswith("rm -f /data/local/tmp/ddmeter-"))
+
+    def test_invalid_history_keeps_cpu_for_replay(self):
+        record = sample()
+        record["trace"] = record["trace"].replace("1 1200000000 3", "1 0 3")
+        record["trace"] = record["trace"].replace("1 1300000000 3", "1 0 3")
+        record["trace"] = record["trace"].replace("1 1400000000 3", "1 0 3")
+        result = meter.analyze(record)
+        self.assertIsNone(result["fps"])
+        self.assertTrue(result["flags"])
+        self.assertEqual(result["outside_dispatch_s"], 32)
+
+    @unittest.skipUnless(sys.platform.startswith("linux") and shutil.which("cc"), "requires Linux C compiler")
+    def test_native_probe_builds(self):
+        with tempfile.TemporaryDirectory() as folder:
+            exe = Path(folder) / "probe"
+            subprocess.run(["cc", "-Wall", "-Wextra", "-Werror",
+                            Path(meter.__file__).with_name("session_meter.c"), "-o", exe], check=True)
+            self.assertNotEqual(subprocess.run([exe, "10001", "-1"]).returncode, 0)
