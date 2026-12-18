@@ -1071,11 +1071,16 @@ private fun StoreAbout(text: String, height: Dp, modifier: Modifier = Modifier) 
 @Composable
 private fun LaunchTab(game: Library.SteamGame, s: FrontEndState, a: FrontEndActions, hopRail: String?) {
     val host = rememberMenuHost()
+    val app = LocalContext.current.applicationContext
     val folder = game.gameFiles
     val suggestions by produceState<List<LaunchOptionSuggestions.Suggestion>>(
-        emptyList(), game.appId, game.source, game.storeId, folder?.path,
+        emptyList(), game.appId, game.source, game.storeId, folder?.path, GamesDialogState.editing,
     ) {
-        value = withContext(Dispatchers.IO) { LaunchOptionSuggestions.forGame(game) }
+        value = withContext(Dispatchers.IO) {
+            val selectedExe = folder?.takeIf { game.library == Library.ADDED && game.source == Library.ADDED }
+                ?.let { SessionPrefs.addedGameExe(app, it.path) }
+            LaunchOptionSuggestions.forGame(game, selectedExe)
+        }
     }
     Column(verticalArrangement = Arrangement.spacedBy(12.dp), modifier = Modifier.fillMaxWidth()) {
         LaunchSettings(s, a, host, game, hopRail ?: GameRef.key(game))
@@ -1097,25 +1102,39 @@ private fun StoreLaunchOptions(
     val app = LocalContext.current.applicationContext
     val scope = rememberCoroutineScope()
     var saved by remember(folder.path) { mutableStateOf(SessionPrefs.addedGameLaunch(app, folder.path)) }
+    var saving by remember(folder.path) { mutableStateOf(false) }
     var editing by remember(folder.path) { mutableStateOf(false) }
-    fun save(value: String) {
+    fun save(next: (String) -> String) {
+        if (saving) return
+        saving = true
         scope.launch {
-            withContext(Dispatchers.IO) { AddedGameEdits.setLaunchOptions(app, folder.path, value) }
-            saved = value
-            a.onAddedGamesChanged(listOf(folder.path))
+            try {
+                val updated = withContext(Dispatchers.IO) {
+                    val value = next(SessionPrefs.addedGameLaunch(app, folder.path))
+                    AddedGameEdits.setLaunchOptions(app, folder.path, value)
+                    value
+                }
+                saved = updated
+                a.onAddedGamesChanged(listOf(folder.path))
+            } finally {
+                saving = false
+            }
         }
     }
     Column(Modifier.fillMaxWidth().tabPanel(), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-        MenuItem(stringResource(R.string.edit_launch_options), checked = false, detail = saved.ifEmpty { "—" }) { editing = true }
+        MenuItem(
+            stringResource(R.string.edit_launch_options), checked = false, enabled = !saving,
+            detail = if (saving) "…" else saved.ifEmpty { "—" },
+        ) { if (!saving) editing = true }
         for (suggestion in suggestions) {
             val checked = LaunchOptionSuggestions.isEnabled(saved, suggestion.flag)
-            MenuItem(stringResource(suggestion.labelRes), checked = checked, detail = suggestion.flag) {
-                save(LaunchOptionSuggestions.toggle(saved, suggestion.flag))
+            MenuItem(stringResource(suggestion.labelRes), checked = checked, enabled = !saving, detail = suggestion.flag) {
+                save { current -> LaunchOptionSuggestions.toggle(current, suggestion.flag) }
             }
         }
     }
     if (editing) TextEntryDialog(stringResource(R.string.edit_launch_options), saved, onDismiss = { editing = false }) { value ->
-        save(value)
+        save { value }
     }
 }
 
@@ -1133,22 +1152,38 @@ private fun ShortcutFields(
     val app = ctx.applicationContext
     val scope = rememberCoroutineScope()
     var savedLaunch by remember(folder.path, GamesDialogState.editing) { mutableStateOf(SessionPrefs.addedGameLaunch(app, folder.path)) }
+    var saving by remember(folder.path) { mutableStateOf(false) }
     val preview = remember(game.gameId, game.name, GamesDialogState.editing, savedLaunch) { EditPreview.of(ctx, game, folder.path) }
-    fun edit(target: Boolean) { GamesDialogState.editing = EditRequest(folder.path, openTarget = target, fromSummary = false, preview = EditPreview.of(ctx, game, folder.path)) }
+    fun edit(target: Boolean) {
+        if (saving) return
+        GamesDialogState.editing = EditRequest(folder.path, openTarget = target, fromSummary = false, preview = EditPreview.of(ctx, game, folder.path))
+    }
     Column(Modifier.fillMaxWidth().tabPanel(), verticalArrangement = Arrangement.spacedBy(2.dp)) {
         SectionLabel(stringResource(R.string.game_launch_shortcut))
-        MenuItem(stringResource(R.string.edit_name), checked = false, detail = preview.name) { edit(false) }
-        MenuItem(stringResource(R.string.edit_target), checked = false, detail = preview.exeName ?: "—") { edit(true) }
-        MenuItem(stringResource(R.string.edit_start_in), checked = false, detail = preview.startIn ?: "—") { edit(false) }
-        MenuItem(stringResource(R.string.edit_launch_options), checked = false, detail = savedLaunch.ifEmpty { "—" }) { edit(false) }
+        MenuItem(stringResource(R.string.edit_name), checked = false, enabled = !saving, detail = preview.name) { edit(false) }
+        MenuItem(stringResource(R.string.edit_target), checked = false, enabled = !saving, detail = preview.exeName ?: "—") { edit(true) }
+        MenuItem(stringResource(R.string.edit_start_in), checked = false, enabled = !saving, detail = preview.startIn ?: "—") { edit(false) }
+        MenuItem(
+            stringResource(R.string.edit_launch_options), checked = false, enabled = !saving,
+            detail = if (saving) "…" else savedLaunch.ifEmpty { "—" },
+        ) { edit(false) }
         for (suggestion in suggestions) {
             val checked = LaunchOptionSuggestions.isEnabled(savedLaunch, suggestion.flag)
-            MenuItem(stringResource(suggestion.labelRes), checked = checked, detail = suggestion.flag) {
-                val updated = LaunchOptionSuggestions.toggle(savedLaunch, suggestion.flag)
+            MenuItem(stringResource(suggestion.labelRes), checked = checked, enabled = !saving, detail = suggestion.flag) {
+                if (saving) return@MenuItem
+                saving = true
                 scope.launch {
-                    withContext(Dispatchers.IO) { AddedGameEdits.setLaunchOptions(app, folder.path, updated) }
-                    savedLaunch = updated
-                    a.onAddedGamesChanged(listOf(folder.path))
+                    try {
+                        val updated = withContext(Dispatchers.IO) {
+                            val value = LaunchOptionSuggestions.toggle(SessionPrefs.addedGameLaunch(app, folder.path), suggestion.flag)
+                            AddedGameEdits.setLaunchOptions(app, folder.path, value)
+                            value
+                        }
+                        savedLaunch = updated
+                        a.onAddedGamesChanged(listOf(folder.path))
+                    } finally {
+                        saving = false
+                    }
                 }
             }
         }

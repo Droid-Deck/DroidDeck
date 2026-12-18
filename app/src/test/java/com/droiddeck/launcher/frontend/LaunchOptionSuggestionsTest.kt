@@ -28,6 +28,18 @@ class LaunchOptionSuggestionsTest {
         val manual = Library.SteamGame(888, "BioShock 2", null, Library.ADDED, source = Library.ADDED, gameFiles = manualDir)
         assertEquals(listOf("-nointro"), LaunchOptionSuggestions.forGame(manual).map { it.flag })
 
+        val exeParentDir = tmp.newFolder("bs2-exe-parent")
+        File(exeParentDir, "Bioshock2HD.exe").writeText("exe")
+        val exeParent = Library.SteamGame(889, "BioShock 2", null, Library.ADDED, source = Library.ADDED, gameFiles = exeParentDir)
+        assertEquals(listOf("-nointro"), LaunchOptionSuggestions.forGame(exeParent).map { it.flag })
+
+        val selectedOnlyDir = tmp.newFolder("bs-selected")
+        val selectedOnly = Library.SteamGame(890, "BioShock", null, Library.ADDED, source = Library.ADDED, gameFiles = selectedOnlyDir)
+        assertEquals(
+            listOf("-nointro"),
+            LaunchOptionSuggestions.forGame(selectedOnly, selectedExe = "${selectedOnlyDir.path}/BioshockHD.exe").map { it.flag },
+        )
+
         val other = Library.SteamGame(42, "Other Game", null, "main", source = Library.SOURCE_STEAM)
         assertTrue(LaunchOptionSuggestions.forGame(other).isEmpty())
     }
@@ -46,11 +58,37 @@ class LaunchOptionSuggestionsTest {
         assertEquals("DXVK_HUD=fps %command% -dx11", LaunchOptionSuggestions.toggle(enabled, "-nointro"))
     }
 
-    @Test fun preservesQuotedArgumentsAndDoesNotMatchSubstringsOrWrapperTokens() {
+    @Test fun preservesQuotedAndEscapedArgumentsAndOriginalSeparators() {
         val quoted = """-path "-nointro" -nointro2"""
         assertFalse(LaunchOptionSuggestions.isEnabled(quoted, "-nointro"))
         assertEquals("""-path "-nointro" -nointro2 -nointro""", LaunchOptionSuggestions.toggle(quoted, "-nointro"))
         assertEquals(quoted, LaunchOptionSuggestions.toggle("""-path "-nointro" -nointro2 -nointro""", "-nointro"))
+
+        val escapedQuote = """-path "a\"b" -nointro"""
+        assertTrue(LaunchOptionSuggestions.isEnabled(escapedQuote, "-nointro"))
+        assertEquals("""-path "a\"b"""", LaunchOptionSuggestions.toggle(escapedQuote, "-nointro"))
+
+        val escapedBackslashBeforeQuote = """-path "a\\" -nointro"""
+        assertTrue(LaunchOptionSuggestions.isEnabled(escapedBackslashBeforeQuote, "-nointro"))
+        assertEquals("""-path "a\\"""", LaunchOptionSuggestions.toggle(escapedBackslashBeforeQuote, "-nointro"))
+
+        val escapedSpaceArg = """-label=keep\ -nointro -windowed"""
+        assertFalse(LaunchOptionSuggestions.isEnabled(escapedSpaceArg, "-nointro"))
+        val escapedSpaceEnabled = LaunchOptionSuggestions.toggle(escapedSpaceArg, "-nointro")
+        assertEquals("""-label=keep\ -nointro -windowed -nointro""", escapedSpaceEnabled)
+        assertEquals(escapedSpaceArg, LaunchOptionSuggestions.toggle(escapedSpaceEnabled, "-nointro"))
+
+        val escapedSpaceEnv = """FOO=a\  %command% -nointro"""
+        assertTrue(LaunchOptionSuggestions.isEnabled(escapedSpaceEnv, "-nointro"))
+        assertEquals("""FOO=a\  %command%""", LaunchOptionSuggestions.toggle(escapedSpaceEnv, "-nointro"))
+
+        val trailingEscapedSpace = """FOO=a\ """
+        val appended = LaunchOptionSuggestions.toggle(trailingEscapedSpace, "-nointro")
+        assertEquals("""FOO=a\  -nointro""", appended)
+        assertEquals(trailingEscapedSpace, LaunchOptionSuggestions.toggle(appended, "-nointro"))
+
+        assertEquals("-dx11   -windowed", LaunchOptionSuggestions.toggle("-dx11   -nointro -windowed", "-nointro"))
+        assertEquals("-windowed", LaunchOptionSuggestions.toggle("-nointro  -windowed", "-nointro"))
 
         val beforeCommand = "-nointro %command% -windowed"
         assertFalse(LaunchOptionSuggestions.isEnabled(beforeCommand, "-nointro"))

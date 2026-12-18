@@ -36,7 +36,7 @@ object LaunchOptionSuggestions {
         "Build/Final/BioshockHD.exe" to "bioshockhd.exe",
     )
 
-    fun forGame(game: Library.SteamGame): List<Suggestion> {
+    fun forGame(game: Library.SteamGame, selectedExe: String? = null): List<Suggestion> {
         if (game.source == Library.SOURCE_STEAM && game.library != Library.ADDED) {
             BY_STEAM_APP_ID[game.appId]?.let { return it }
         }
@@ -44,7 +44,7 @@ object LaunchOptionSuggestions {
             BY_STORE_ID[game.source to id]?.let { return it }
         }
         val folder = game.gameFiles ?: return emptyList()
-        return forFolder(folder)
+        return forFolder(folder, selectedExe)
     }
 
     internal fun forExePath(exePath: String): List<Suggestion> {
@@ -52,7 +52,10 @@ object LaunchOptionSuggestions {
         return BY_EXE_NAME[name].orEmpty()
     }
 
-    internal fun forFolder(folder: File): List<Suggestion> {
+    internal fun forFolder(folder: File, selectedExe: String? = null): List<Suggestion> {
+        if (!selectedExe.isNullOrEmpty()) {
+            forExePath(selectedExe).takeIf { it.isNotEmpty() }?.let { return it }
+        }
         val sidecarExe = runCatching { StoreGameSidecar.read(folder)?.exe }.getOrNull()
         if (sidecarExe != null) {
             forExePath(sidecarExe).takeIf { it.isNotEmpty() }?.let { return it }
@@ -60,10 +63,12 @@ object LaunchOptionSuggestions {
         for ((rel, name) in KNOWN_REL_EXES) {
             if (File(folder, rel).isFile) return BY_EXE_NAME.getValue(name)
         }
+        val direct = folder.listFiles()?.firstOrNull { it.isFile && it.name.lowercase() in BY_EXE_NAME }
+        if (direct != null) return BY_EXE_NAME.getValue(direct.name.lowercase())
         return emptyList()
     }
 
-    private data class Token(val raw: String, val start: Int, val end: Int, val quoted: Boolean)
+    private data class Token(val raw: String, val start: Int, val end: Int, val plain: Boolean)
 
     private fun tokenize(options: String): List<Token> {
         val tokens = mutableListOf<Token>()
@@ -75,10 +80,22 @@ object LaunchOptionSuggestions {
             val start = i
             var quote: Char? = null
             var hasQuotes = false
+            var hasEscape = false
             while (i < n) {
                 val c = options[i]
-                if (quote != null) {
-                    if (c == quote) quote = null
+                if (quote == '"') {
+                    if (c == '\\' && i + 1 < n && (options[i + 1] == '"' || options[i + 1] == '\\')) {
+                        hasEscape = true
+                        i += 2
+                        continue
+                    }
+                    if (c == '"') quote = null
+                } else if (quote == '\'') {
+                    if (c == '\'') quote = null
+                } else if (c == '\\' && i + 1 < n) {
+                    hasEscape = true
+                    i += 2
+                    continue
                 } else if (c == '"' || c == '\'') {
                     quote = c
                     hasQuotes = true
@@ -87,13 +104,13 @@ object LaunchOptionSuggestions {
                 }
                 i++
             }
-            tokens += Token(options.substring(start, i), start, i, hasQuotes)
+            tokens += Token(options.substring(start, i), start, i, !hasQuotes && !hasEscape)
         }
         return tokens
     }
 
     private fun argStartIndex(tokens: List<Token>): Int {
-        val cmd = tokens.indexOfFirst { !it.quoted && it.raw == "%command%" }
+        val cmd = tokens.indexOfFirst { it.plain && it.raw == "%command%" }
         return if (cmd >= 0) cmd + 1 else 0
     }
 
@@ -102,21 +119,38 @@ object LaunchOptionSuggestions {
         val from = argStartIndex(tokens)
         for (i in from until tokens.size) {
             val token = tokens[i]
-            if (!token.quoted && token.raw.equals(flag, ignoreCase = true)) return true
+            if (token.plain && token.raw.equals(flag, ignoreCase = true)) return true
         }
         return false
     }
 
     fun toggle(options: String, flag: String): String {
-        val trimmed = options.trim()
-        val tokens = tokenize(trimmed)
+        val tokens = tokenize(options)
+        if (tokens.isEmpty()) return flag
         val from = argStartIndex(tokens)
-        val kept = tokens.filterIndexed { index, token ->
-            index < from || token.quoted || !token.raw.equals(flag, ignoreCase = true)
+        val remove = HashSet<Int>()
+        for (i in from until tokens.size) {
+            val token = tokens[i]
+            if (token.plain && token.raw.equals(flag, ignoreCase = true)) remove += i
         }
-        if (kept.size != tokens.size) {
-            return kept.joinToString(" ") { it.raw }
+        if (remove.isEmpty()) {
+            return "${options.substring(0, tokens.last().end)} $flag"
         }
-        return if (trimmed.isEmpty()) flag else "$trimmed $flag"
+        val kept = tokens.indices.filter { it !in remove }
+        if (kept.isEmpty()) return ""
+        val out = StringBuilder(options.length)
+        if (kept.first() == 0) out.append(options, 0, tokens[0].start)
+        for (k in kept.indices) {
+            val idx = kept[k]
+            val token = tokens[idx]
+            if (k > 0) {
+                val prevIdx = kept[k - 1]
+                val gapEnd = if (idx == prevIdx + 1) token.start else tokens[prevIdx + 1].start
+                out.append(options, tokens[prevIdx].end, gapEnd)
+            }
+            out.append(options, token.start, token.end)
+        }
+        if (kept.last() == tokens.lastIndex) out.append(options, tokens.last().end, options.length)
+        return out.toString()
     }
 }
