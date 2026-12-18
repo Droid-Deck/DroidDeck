@@ -582,6 +582,8 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
     private val resumeKeysDown = mutableSetOf<Pair<Int, Int>>()
     private val drawerShortcutKeysDown = mutableSetOf<Pair<Int, Int>>()
 
+    internal var vitureSdkPickerOpen = false
+    private val drawerPickerOpen get() = vitureSdkPickerOpen || com.droiddeck.launcher.agent.AgentAttachments.picking
     private var drawerOpenState by mutableStateOf(false)
     private var typingReturnMode: SecondScreenMode? = null
     private var drawerDocked by mutableStateOf(false)
@@ -7291,11 +7293,11 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         displayManager.unregisterDisplayListener(displayListener)
         com.droiddeck.launcher.input.DualScreen.unwatchTaken(bottomScreenListener)
         contentResolver.unregisterContentObserver(refreshSettingObserver)
-        // Closing the presentation removes the docked Agent page and unregisters its picker.
+        // Closing the presentation unregisters the docked drawer’s activity result launchers.
         if (com.droiddeck.launcher.session.SessionVisibilityPolicy.shouldCloseSecondScreenOnStop(
                 screenOff = screenIsOff(),
                 dockedDrawerOpen = menuShownOnBottom(),
-                attachmentPickerOpen = com.droiddeck.launcher.agent.AgentAttachments.picking,
+                drawerPickerOpen = drawerPickerOpen,
             )
         ) closeSecondScreen(reset = false)
         sessionTextInput.stop()
@@ -7336,6 +7338,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         super.onResume()
         com.droiddeck.launcher.agent.AgentDrawer.attach(agentDrawerHost)
         SessionState.freezeScreen = { uiHandler.post { freezeSession() } }
+        vitureSdkPickerOpen = false
         com.droiddeck.launcher.agent.AgentAttachments.picking = false
         drawerGameInventoryRevision++
         com.droiddeck.launcher.input.SystemKeyCapture.attach(this, ::systemKeysToGuest) { event ->
@@ -7531,7 +7534,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         heldButtons.clear()
         if (!screenOff) {
             val menuUp = menuShownOnBottom()
-            if (!com.droiddeck.launcher.agent.AgentAttachments.picking) drawerOpen = false
+            if (!drawerPickerOpen) drawerOpen = false
             if (menuUp) SessionState.bottomMenu = true
             pcKeyboardOpen = false
             achievementsOpen = false

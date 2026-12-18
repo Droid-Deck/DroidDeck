@@ -5,18 +5,18 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class SessionVisibilityPolicyTest {
-    @Test fun attachmentPickerKeepsTheDockedDrawerAliveDuringActivityStop() {
+    @Test fun drawerPickerKeepsTheDockedDrawerAliveDuringActivityStop() {
         assertFalse(SessionVisibilityPolicy.shouldCloseSecondScreenOnStop(
-            screenOff = false, dockedDrawerOpen = true, attachmentPickerOpen = true,
+            screenOff = false, dockedDrawerOpen = true, drawerPickerOpen = true,
         ))
         assertTrue(SessionVisibilityPolicy.shouldCloseSecondScreenOnStop(
-            screenOff = false, dockedDrawerOpen = true, attachmentPickerOpen = false,
+            screenOff = false, dockedDrawerOpen = true, drawerPickerOpen = false,
         ))
         assertTrue(SessionVisibilityPolicy.shouldCloseSecondScreenOnStop(
-            screenOff = false, dockedDrawerOpen = false, attachmentPickerOpen = true,
+            screenOff = false, dockedDrawerOpen = false, drawerPickerOpen = true,
         ))
         assertFalse(SessionVisibilityPolicy.shouldCloseSecondScreenOnStop(
-            screenOff = true, dockedDrawerOpen = false, attachmentPickerOpen = false,
+            screenOff = true, dockedDrawerOpen = false, drawerPickerOpen = false,
         ))
     }
 

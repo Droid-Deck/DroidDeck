@@ -31,10 +31,12 @@ internal object VitureSdkImport {
     )
 
     private val libraries = listOf("libglasses.so", "libcarina_vio.so", "libcloud_protocol.so")
-    private val paths = libraries.associateBy { "android/arm64-v8a/$it" } + mapOf(
-        "android/LICENSE" to "LICENSE", "android/NOTICE" to "NOTICE",
-        "include/viture_version.h" to "viture_version.h",
-    )
+    const val USB_LIBRARY = "libusb-1.0.so"
+    private const val HEADER = "include/viture_version.h"
+    private val notices = listOf("LICENSE", "NOTICE")
+    private val requiredFiles = libraries + notices + "viture_version.h"
+    private val paths = (libraries + USB_LIBRARY).associateBy { "android/arm64-v8a/$it" } +
+        (HEADER to "viture_version.h")
     private val installLock = Any()
     private val activeStages = mutableSetOf<File>()
     private val activatedRoots = mutableSetOf<File>()
@@ -68,9 +70,14 @@ internal object VitureSdkImport {
                 zip.entries().asSequence().map { it.name }.toList()
             }
             if (archiveEntries.toSet().size != archiveEntries.size) invalid("The SDK archive contains duplicate files.")
+            val prefix = archiveEntries.singleOrNull { it == HEADER || it.endsWith("/$HEADER") }
+                ?.removeSuffix(HEADER) ?: invalid("Select one complete VITURE Android SDK ZIP with a version header.")
+            val noticeDirs = listOf(prefix, "${prefix}android/")
+            val noticeDir = noticeDirs.singleOrNull { dir -> notices.any { dir + it in archiveEntries } }
+                ?: invalid("The SDK must contain one set of LICENSE and NOTICE files.")
+            val noticePaths = notices.associateBy { noticeDir + it }
             val found = mutableSetOf<String>()
             val seen = mutableSetOf<String>()
-            var prefix: String? = null
             var expanded = 0L
             var entries = 0
             ZipInputStream(archive.inputStream()).use { zip ->
@@ -83,14 +90,10 @@ internal object VitureSdkImport {
                     if (!safePath(name)) invalid("The SDK archive contains an unsafe path.")
                     if (!seen.add(name)) invalid("The SDK archive contains duplicate files.")
                     val expected = paths.keys.singleOrNull { name == it || name.endsWith("/$it") }
-                    val outputName = expected?.let(paths::getValue)
-                    if (expected != null) {
-                        val parent = name.removeSuffix(expected)
-                        if (prefix != null && prefix != parent) invalid("SDK files must belong to one SDK folder.")
-                        prefix = parent
-                        if (!found.add(outputName!!)) invalid("The SDK archive contains duplicate SDK files.")
-                    }
-                    val limit = if (outputName in libraries) limits.libraryBytes
+                    if (expected != null && name != prefix + expected) invalid("SDK files must belong to one SDK folder.")
+                    val outputName = expected?.let(paths::getValue) ?: noticePaths[name]
+                    if (outputName != null && !found.add(outputName)) invalid("The SDK archive contains duplicate SDK files.")
+                    val limit = if (outputName in libraries || outputName == USB_LIBRARY) limits.libraryBytes
                         else if (outputName != null) 1024L * 1024 else limits.expandedBytes
                     var size = 0L
                     val output = outputName?.let { File(stage, it).outputStream() }
@@ -111,21 +114,27 @@ internal object VitureSdkImport {
             }
             if (seen != archiveEntries.toSet()) invalid("The SDK archive directory is inconsistent.")
             if (!archive.delete()) throw IOException("Could not clear the staged SDK archive.")
-            if (found != paths.values.toSet()) invalid("Select the complete VITURE Android SDK ZIP with ARM64 libraries, headers, LICENSE and NOTICE.")
+            if (!found.containsAll(requiredFiles)) invalid("Select the complete VITURE Android SDK ZIP with ARM64 libraries, headers, LICENSE and NOTICE.")
             val version = version(File(stage, "viture_version.h").readText())
             if (!version.startsWith("2.4.")) invalid("This app supports VITURE Android SDK 2.4.x.")
             if (!File(stage, "LICENSE").readText().contains("VITURE") || File(stage, "NOTICE").length() == 0L)
                 invalid("The SDK license or notices are missing.")
-            libraries.forEach { Elf.validate(File(stage, it), limits.elfMetadataBytes) }
+            val dependencies = libraries.flatMap { Elf.validate(File(stage, it), limits.elfMetadataBytes) }
+            if (USB_LIBRARY in dependencies) {
+                if (USB_LIBRARY !in found) invalid("This SDK requires the Android ARM64 $USB_LIBRARY library.")
+                Elf.validate(File(stage, USB_LIBRARY), limits.elfMetadataBytes)
+            } else if (found.remove(USB_LIBRARY) && !File(stage, USB_LIBRARY).delete()) {
+                throw IOException("Could not remove the unused USB library.")
+            }
             val manifest = Properties().apply {
                 setProperty("version", version)
-                for (name in paths.values) setProperty(name, digest(File(stage, name)))
+                for (name in found) setProperty(name, digest(File(stage, name)))
             }
             File(stage, "manifest.properties").outputStream().use { output ->
                 manifest.store(output, null)
                 output.fd.sync()
             }
-            return Prepared(root, stage, version, libraries.sumOf { File(stage, it).length() })
+            return Prepared(root, stage, version, found.filter { it.endsWith(".so") }.sumOf { File(stage, it).length() })
         } catch (error: Throwable) {
             synchronized(installLock) {
                 activeStages.remove(stage)
@@ -202,7 +211,8 @@ internal object VitureSdkImport {
         val record = File(directory, "manifest.properties")
         if (!record.isFile || record.length() > 8192) return false
         val manifest = Properties().apply { record.inputStream().use { load(it) } }
-        manifest.getProperty("version")?.matches(Regex("2\\.4\\.\\d+")) == true && paths.values.all { name ->
+        val files = if (manifest.containsKey(USB_LIBRARY)) requiredFiles + USB_LIBRARY else requiredFiles
+        manifest.getProperty("version")?.matches(Regex("2\\.4\\.\\d+")) == true && files.all { name ->
             val file = File(directory, name)
             file.isFile && file.length() in 1..(64L * 1024 * 1024) && manifest.getProperty(name) == digest(file)
         }
@@ -346,6 +356,7 @@ internal object VitureSdkImport {
                 "xr_camera_provider_destroy",
                 "xr_camera_provider_is_streaming",
             ),
+            USB_LIBRARY to setOf("libusb_init", "libusb_exit"),
             "libcarina_vio.so" to setOf("carina_init", "carina_start", "carina_stop", "carina_vio_get_gl_pose"),
         )
 
@@ -430,18 +441,24 @@ internal object VitureSdkImport {
                 }
             }
             if (!hasSymbols || required.isNotEmpty()) invalid("${file.name} does not provide the required VITURE SDK functions.")
+            val dependencies = mutableSetOf<String>()
             var soname: String? = null
             for (section in sections.filter { it.type == 6 }) {
                 if (section.stride != 16L || section.size % 16 != 0L) invalid("${file.name} has invalid dynamic metadata.")
                 val dynamic = bytes(section)
                 val names = strings(section)
-                for (offset in 0 until dynamic.limit() step 16) if (dynamic.getLong(offset) == 14L) {
+                for (offset in 0 until dynamic.limit() step 16) {
+                    val tag = dynamic.getLong(offset)
+                    if (tag == 0L) break
+                    if (tag != 1L && tag != 14L) continue
                     val index = dynamic.getLong(offset + 8)
                     if (index !in 0..Int.MAX_VALUE.toLong()) invalid("${file.name} has an invalid library name.")
-                    soname = string(names, index.toInt())
+                    val name = string(names, index.toInt())
+                    if (tag == 14L) soname = name else dependencies.add(name)
                 }
             }
             if (soname != file.name) invalid("${file.name} has an unexpected library identity.")
+            dependencies
         }
     }
 }

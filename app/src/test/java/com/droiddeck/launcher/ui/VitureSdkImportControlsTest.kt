@@ -1,19 +1,25 @@
 package com.droiddeck.launcher.ui
 
+import android.app.Activity
 import android.content.Intent
+import androidx.activity.compose.LocalActivityResultRegistryOwner
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.foundation.layout.Column
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import com.droiddeck.launcher.R
+import com.droiddeck.launcher.SessionActivity
 import com.droiddeck.launcher.glasses.GlassesState
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
+import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.Shadows.shadowOf
@@ -42,6 +48,24 @@ class VitureSdkImportControlsTest {
         assertEquals(Intent.ACTION_OPEN_DOCUMENT, intent.action)
         assertEquals("*/*", intent.type)
         assertTrue(intent.getStringArrayExtra(Intent.EXTRA_MIME_TYPES)!!.contains("application/zip"))
+    }
+
+    @Test fun sessionPreservesTheDrawerUntilThePickerReturns() {
+        val session = Robolectric.buildActivity(SessionActivity::class.java).get()
+        compose.setContent {
+            CompositionLocalProvider(LocalActivityResultRegistryOwner provides session) {
+                VitureSdkImportControls(GlassesState(vitureDetected = true), visible = true)
+            }
+        }
+        compose.renderPendingChanges()
+        compose.onNodeWithTag("viture-sdk-import").performClick()
+        compose.runOnIdle {
+            assertTrue(session.vitureSdkPickerOpen)
+            val request = shadowOf(session).nextStartedActivityForResult
+            session.activityResultRegistry.dispatchResult(request.requestCode, Activity.RESULT_CANCELED, null)
+            assertFalse(session.vitureSdkPickerOpen)
+        }
+        compose.onNodeWithTag("viture-sdk-import").assertExists()
     }
 
     @Test fun importAppearsOnlyForDetectedVitureWithoutAnSdk() {

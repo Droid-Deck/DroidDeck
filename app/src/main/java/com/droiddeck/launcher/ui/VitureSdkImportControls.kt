@@ -3,6 +3,7 @@ package com.droiddeck.launcher.ui
 import android.content.Intent
 import android.net.Uri
 import android.text.format.Formatter
+import androidx.activity.compose.LocalActivityResultRegistryOwner
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
@@ -24,6 +25,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import com.droiddeck.launcher.R
+import com.droiddeck.launcher.SessionActivity
 import com.droiddeck.launcher.glasses.Glasses
 import com.droiddeck.launcher.glasses.GlassesState
 import com.droiddeck.launcher.glasses.VitureSdkImport
@@ -39,6 +41,7 @@ import kotlinx.coroutines.withContext
 @Composable
 internal fun VitureSdkImportControls(glasses: GlassesState, visible: Boolean) {
     val context = LocalContext.current
+    val session = LocalActivityResultRegistryOwner.current as? SessionActivity
     val scope = rememberCoroutineScope()
     var pending by remember { mutableStateOf<VitureSdkImport.Prepared?>(null) }
     var busy by remember { mutableStateOf(false) }
@@ -59,6 +62,7 @@ internal fun VitureSdkImportControls(glasses: GlassesState, visible: Boolean) {
         }
     }
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        session?.vitureSdkPickerOpen = false
         if (uri != null && !busy) {
             busy = true
             error = null
@@ -96,8 +100,12 @@ internal fun VitureSdkImportControls(glasses: GlassesState, visible: Boolean) {
         }) {
             error = null
             errorTitle = R.string.viture_sdk_import_failed
+            session?.vitureSdkPickerOpen = true
             runCatching { picker.launch(arrayOf("application/zip", "application/x-zip-compressed", "application/octet-stream")) }
-                .onFailure { error = it.localizedMessage ?: fallbackError }
+                .onFailure {
+                    session?.vitureSdkPickerOpen = false
+                    error = it.localizedMessage ?: fallbackError
+                }
         }
     }
     pending?.let { candidate ->

@@ -50,6 +50,37 @@ class VitureSdkImportTest {
         assertTrue(installed.exists())
     }
 
+    private fun sdk243() = entries().apply {
+        put("LICENSE", remove("android/LICENSE")!!)
+        put("NOTICE", remove("android/NOTICE")!!)
+        put("include/viture_version.h", version("2", "4", "3"))
+        put("android/arm64-v8a/libglasses.so", elf("libglasses.so", glassesSymbols, needsUsb = true))
+        put("android/arm64-v8a/libusb-1.0.so", elf("libusb-1.0.so", listOf("libusb_init", "libusb_exit")))
+    }
+
+    @Test fun importsRootNoticesAndChecksTheUsbDependencyAcrossActivation() {
+        for (prefix in listOf("", "VITURE/")) {
+            val sdk = sdk243()
+            prepare(sdk.mapKeys { prefix + it.key }).use { prepared ->
+                assertEquals("2.4.3", prepared.version)
+                assertEquals(sdk.filterKeys { it.endsWith(".so") }.values.sumOf { it.size.toLong() }, prepared.libraryBytes)
+                for (name in listOf("LICENSE", "NOTICE"))
+                    assertArrayEquals(sdk.getValue(name), File(prepared.directory, name).readBytes())
+                val installed = prepared.install { File(it, "libusb-1.0.so").isFile }
+                assertEquals(installed, VitureSdkImport.installedDirectory(root))
+                File(installed, "libusb-1.0.so").appendText("changed")
+                assertNull(VitureSdkImport.installedDirectory(root))
+            }
+        }
+    }
+
+    @Test fun rejectsAmbiguousNoticesAndMissingOrInvalidUsbDependencies() {
+        rejected(sdk243().apply { put("android/LICENSE", getValue("LICENSE")) })
+        rejected(sdk243().apply { put("android/NOTICE", remove("NOTICE")!!) })
+        rejected(sdk243().apply { remove("android/arm64-v8a/libusb-1.0.so") })
+        rejected(sdk243().apply { put("android/arm64-v8a/libusb-1.0.so", elf("libusb-1.0.so", listOf("other"))) })
+    }
+
     @Test fun unsupportedVersionsAreRejectedBeforeActivation() {
         val files = entries().apply { put("include/viture_version.h", version("3", "0", "0")) }
         rejected(files)
@@ -496,14 +527,16 @@ class VitureSdkImportTest {
         } }
     }.toByteArray()
 
-    private fun elf(name: String, exports: List<String>, defined: Boolean = true, symbolTables: Int = 1): ByteArray {
-        val names = listOf(name) + exports
+    private fun elf(name: String, exports: List<String>, defined: Boolean = true, symbolTables: Int = 1,
+        needsUsb: Boolean = false): ByteArray {
+        val names = listOf(name) + exports + if (needsUsb) listOf("libusb-1.0.so") else emptyList()
         val strings = ("\u0000" + names.joinToString("\u0000") + "\u0000").toByteArray()
         val stringOffset = 128
         val symbolOffset = (stringOffset + strings.size + 7) / 8 * 8
         val symbolSize = (exports.size + 1) * 24
         val dynamicOffset = symbolOffset + symbolSize
-        val sectionOffset = dynamicOffset + 32
+        val dynamicSize = if (needsUsb) 48 else 32
+        val sectionOffset = dynamicOffset + dynamicSize
         val sectionCount = 3 + symbolTables
         val data = ByteBuffer.allocate(sectionOffset + sectionCount * 64).order(ByteOrder.LITTLE_ENDIAN)
         data.putInt(0, 0x464c457f).put(4, 2).put(5, 1).put(6, 1)
@@ -519,6 +552,7 @@ class VitureSdkImportTest {
             nameOffset += export.toByteArray().size + 1
         }
         data.putLong(dynamicOffset, 14).putLong(dynamicOffset + 8, 1)
+        if (needsUsb) data.putLong(dynamicOffset + 16, 1).putLong(dynamicOffset + 24, nameOffset.toLong())
         fun section(index: Int, type: Int, offset: Int, size: Int, link: Int, stride: Int) {
             val at = sectionOffset + index * 64
             data.putInt(at + 4, type).putLong(at + 24, offset.toLong()).putLong(at + 32, size.toLong())
@@ -526,7 +560,7 @@ class VitureSdkImportTest {
         }
         section(1, 3, stringOffset, strings.size, 0, 0)
         section(2, 11, symbolOffset, symbolSize, 1, 24)
-        section(3, 6, dynamicOffset, 32, 1, 16)
+        section(3, 6, dynamicOffset, dynamicSize, 1, 16)
         for (index in 4 until sectionCount) section(index, 11, symbolOffset, symbolSize, 1, 24)
         return data.array()
     }

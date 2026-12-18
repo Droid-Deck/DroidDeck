@@ -3,7 +3,7 @@
 #include <cstdio>
 #include <cstring>
 
-bool VitureSdkLoader::load(const std::string& directory, std::string& error, const std::string& expected_version) {
+bool VitureSdkLoader::load(const std::string& directory, std::string& error, const std::string& expected_version, bool needs_usb) {
     if (loaded()) {
         if (!expected_version.empty() && expected_version != api.GetVersionString()) {
             error = "The active VITURE SDK does not match the imported version";
@@ -23,7 +23,9 @@ bool VitureSdkLoader::load(const std::string& directory, std::string& error, con
         for (auto it = pending.rbegin(); it != pending.rend(); ++it) dlclose(*it);
         return false;
     };
-    for (const char* name : {"libcloud_protocol.so", "libcarina_vio.so", "libglasses.so"}) {
+    std::vector<const char*> libraries = {"libcloud_protocol.so", "libcarina_vio.so", "libglasses.so"};
+    if (needs_usb) libraries.insert(libraries.begin(), "libusb-1.0.so");
+    for (const char* name : libraries) {
         const auto path = directory.empty() ? std::string(name) : directory + "/" + name;
         auto handle = dlopen(path.c_str(), RTLD_NOW | RTLD_LOCAL);
         if (!handle) {

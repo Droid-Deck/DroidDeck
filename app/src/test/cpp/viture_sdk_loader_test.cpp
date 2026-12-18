@@ -16,7 +16,7 @@ const char* version = "2.4.0";
 std::vector<std::string> opened;
 std::vector<void*> closed;
 std::vector<std::string> resolved;
-std::array<int, 3> handles{};
+std::array<int, 4> handles{};
 
 const char* sdk_version() { return version; }
 int unused_function() { return 0; }
@@ -67,7 +67,7 @@ extern "C" void* dlopen(const char* path, int flags) {
 }
 
 extern "C" void* dlsym(void* handle, const char* name) {
-    assert(handle == &handles[2]);
+    assert(handle == &handles[opened.size() - 1]);
     resolved.emplace_back(name);
     if (name == missing_symbol) return nullptr;
     if (missing_optional) for (const char* optional : optional_functions)
@@ -101,6 +101,27 @@ int main() {
         assert(loader.load("/private/sdk", error));
         assert(error.empty());
         assert(loader.loaded());
+    }
+    {
+        reset();
+        VitureSdkLoader loader;
+        missing_library = "libusb-1.0.so";
+        assert(!loader.load("/private/sdk", error, "2.4.3", true));
+        assert(error.find(missing_library) != std::string::npos);
+        expect_unloaded(loader);
+        expect_closed(0);
+        reset();
+        missing_library = "libglasses.so";
+        assert(!loader.load("/private/sdk", error, "2.4.3", true));
+        expect_unloaded(loader);
+        expect_closed(3);
+        reset();
+        version = "2.4.3";
+        assert(loader.load("/private/sdk", error, version, true));
+        assert(opened.size() == 4);
+        assert(opened[0] == "/private/sdk/libusb-1.0.so");
+        for (size_t i = 0; i < libraries.size(); ++i)
+            assert(opened[i + 1] == std::string("/private/sdk/") + libraries[i]);
     }
     for (const char* function : functions) {
         reset();

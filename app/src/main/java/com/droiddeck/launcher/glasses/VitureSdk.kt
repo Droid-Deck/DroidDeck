@@ -33,7 +33,7 @@ internal object VitureSdk {
             val manifest = Properties().apply { record.inputStream().use { load(it) } }
             val expectedVersion = manifest.getProperty("version") ?: return@runCatching false
             if (!expectedVersion.matches(Regex("2\\.4\\.\\d+"))) return@runCatching false
-            nativeLoad(directory.absolutePath, expectedVersion)
+            nativeLoad(directory.absolutePath, expectedVersion, manifest.containsKey(VitureSdkImport.USB_LIBRARY))
         }
             .onFailure { Log.w("VitureSdk", "Could not load imported VITURE SDK", it) }.getOrDefault(false)
         if (accepted) { loaded = true; bundledChecked = true }
@@ -42,7 +42,7 @@ internal object VitureSdk {
 
     fun marketName(pid: Int): String? = if (available) nativeMarketName(pid) else null
     external fun nativeAvailable(): Boolean
-    private external fun nativeLoad(directory: String, expectedVersion: String): Boolean
+    private external fun nativeLoad(directory: String, expectedVersion: String, needsUsb: Boolean): Boolean
     external fun nativeMarketName(pid: Int): String?
     external fun nativeOpen(pid: Int, fd: Int, cacheDirectory: String, spatial: Boolean = false): Long
     external fun nativeSpatialPose(token: Long, pose: FloatArray, state: IntArray): Long

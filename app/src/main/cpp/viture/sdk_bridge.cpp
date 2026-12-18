@@ -327,7 +327,7 @@ extern "C" JNIEXPORT jboolean JNICALL JNI_METHOD(nativeAvailable)(JNIEnv*, jobje
     return JNI_TRUE;
 }
 
-extern "C" JNIEXPORT jboolean JNICALL JNI_METHOD(nativeLoad)(JNIEnv* env, jobject, jstring directory, jstring expectedVersion) {
+extern "C" JNIEXPORT jboolean JNICALL JNI_METHOD(nativeLoad)(JNIEnv* env, jobject, jstring directory, jstring expectedVersion, jboolean needsUsb) {
     if (!directory || !expectedVersion) return JNI_FALSE;
     const char* path = env->GetStringUTFChars(directory, nullptr);
     if (!path) return JNI_FALSE;
@@ -341,7 +341,7 @@ extern "C" JNIEXPORT jboolean JNICALL JNI_METHOD(nativeLoad)(JNIEnv* env, jobjec
     if (expected.empty()) return JNI_FALSE;
     std::lock_guard<std::mutex> lock(api_mutex);
     std::string error;
-    if (!sdk.load(value, error, expected)) {
+    if (!sdk.load(value, error, expected, needsUsb == JNI_TRUE)) {
         __android_log_print(ANDROID_LOG_WARN, "VitureSdk", "%s", error.c_str());
         return JNI_FALSE;
     }

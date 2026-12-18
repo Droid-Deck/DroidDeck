@@ -14,10 +14,12 @@ An enclosing release directory inside the ZIP is supported.
 
 The importer requires the three Android ARM64 libraries (`libglasses.so`,
 `libcarina_vio.so`, and `libcloud_protocol.so`), the SDK version header, and
-Android LICENSE and NOTICE. It checks the archive paths, size limits, ELF
-architecture, and required exported symbols before confirmation. These checks
-establish format compatibility, not publisher authenticity: obtain the SDK
-directly from VITURE. No SDK code runs during archive validation.
+a matching pair of LICENSE and NOTICE files at the SDK root or under `android/`.
+SDK 2.4.3 also needs the included ARM64 `libusb-1.0.so`. Select the original
+download, leaving the inner `viture_glasses_sdk.zip` inside it. DroidDeck checks
+paths, size limits, ARM64 library identities, USB dependencies and required
+exports before confirmation. Download directly from VITURE because these
+checks cannot verify the publisher. No SDK code runs during archive validation.
 
 Confirmed libraries and notices are stored in the app's private, non-backed-up
 storage. Failed validation or activation does not replace an existing install.
