@@ -59,8 +59,8 @@ an error message. A completed trace is saved before analysis.
 
 ### Interrupted captures
 
-A disconnect or host timeout does not confirm that the device has finished. Keep the lease
-until you verify completion. The controller waits ten seconds beyond the device budget, which
+A disconnect or host timeout does not confirm that the device has finished. Do not release
+early without checking completion. The controller waits ten seconds beyond the device budget, which
 includes room for the three-second kill grace period after timeout. The capture client allows
 another fifty seconds for startup and transport.
 
@@ -69,12 +69,15 @@ another fifty seconds for startup and transport.
    the current holder before accessing the device. Never touch a successor's work.
 2. Under the same lease, use `droiddeckctl adb shell cat /proc/uptime` to establish a fresh
    reservation revision. This invalidates an older dispatch that has not yet checked the lease.
-   For a lost acknowledgment, allow the full printed device budget plus five seconds from
-   this point, unless the device rebooted. An ordinary release does not wait for the meter.
+   Check for the probe immediately. An ordinary release does not wait for the meter.
 3. Use a privileged shell through `droiddeckctl adb shell` to inspect
-   `ps -A -o PID,ARGS` and `ls -ld /data/local/tmp/ddscan.<id>.*` for the exact identifier.
-   Do not release early if the probe or its shell is still running. Never signal a saved PID.
-4. A reboot or forced stop can skip the cleanup trap. For a leftover directory, verify the
+   `ps -A -o PID,ARGS` and `ls -ld /dev/ddscan.<id>.*` for the exact identifier.
+   Check again after five seconds. Never signal a saved PID. If a personal request prevents
+   renewal, do not assume recovery extends the lease. The device enforces the command timeout
+   within the original lease. If ownership expires before verification, stop and pass the
+   identifier and unverified status to the next authorized operator.
+4. The probe requires writable, executable tmpfs at `/dev`. A reboot discards all probe files.
+   A forced stop can skip the cleanup trap. For a leftover directory, verify the
    full path, root ownership and private permissions. Check that it is a real directory,
    no process uses it and it contains only the expected files. Remove only the specific
    `meter`, `sample` and `display` files present there and use `rmdir` on that exact directory.

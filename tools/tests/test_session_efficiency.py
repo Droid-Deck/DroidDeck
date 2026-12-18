@@ -195,8 +195,10 @@ class SessionEfficiencyTest(unittest.TestCase):
             subprocess.run(["cc", Path(meter.__file__).with_name("session_meter.c"), "-o", exe], check=True)
             script = meter.script_for(exe.read_bytes(), 10001, 8, ["surface"])
             self.assertLess(script.index('exec 3>"$tmp/sample"'), script.index('"$tmp/meter" 10001 8 >&3'))
-            script = script.replace("/data/local/tmp/", "./")
-            demo = """settings() { echo 57; }
+            self.assertLess(script.index("stat -f -c %t /dev"), script.index("mktemp"))
+            script = script.replace("/dev/ddscan.", "./ddscan.")
+            demo = """stat() { echo 1021994; }
+settings() { echo 57; }
 dumpsys() {
     case "${2:-}" in
         --displays) echo activeModeId=1 ;;
@@ -205,6 +207,11 @@ dumpsys() {
     esac
 }
 """
+            denied = subprocess.run(["sh", "-c", demo.replace("echo 1021994", "echo ef53") + script],
+                                    cwd=path, timeout=4, capture_output=True)
+            self.assertNotEqual(denied.returncode, 0)
+            self.assertFalse((path / "pid").exists())
+            self.assertFalse(list(path.glob("ddscan.*")))
             result = subprocess.run(["sh", "-c", demo + script], cwd=path, timeout=4, capture_output=True)
             self.assertNotEqual(result.returncode, 0)
             self.assertFalse(list(path.glob("ddscan.*")))

@@ -249,7 +249,8 @@ def script_for(binary, uid, seconds, layers, run_id=None):
                         for i, name in enumerate(layers))
     return f"""set -eu
 umask 077
-tmp=$(mktemp -d /data/local/tmp/ddscan.{run_id}.XXXXXXXX)
+test "$(stat -f -c %t /dev)" = 1021994
+tmp=$(mktemp -d /dev/ddscan.{run_id}.XXXXXXXX)
 pid=
 cleanup_meter() {{
     rm -f "$tmp/sample"
