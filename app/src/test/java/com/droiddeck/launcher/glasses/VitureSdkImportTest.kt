@@ -327,6 +327,16 @@ class VitureSdkImportTest {
             true
         }
         replacement.close()
+        assertTrue(replacement.persisted)
+        val restarted = File(temporary.root, "restart")
+        root.copyRecursively(restarted)
+        val recovered = VitureSdkImport.installedDirectory(restarted)
+        assertEquals(File(restarted, "current"), recovered)
+        assertArrayEquals(replacementLicense, File(recovered, "LICENSE").readBytes())
+        assertTrue(File(restarted, "activation.pending").deleteRecursively())
+        assertEquals(recovered, VitureSdkImport.installedDirectory(restarted))
+        assertFalse(File(restarted, "previous").exists())
+        assertFalse(File(recovered, "activation.committed").exists())
         repeat(2) {
             assertEquals(installed.canonicalFile, VitureSdkImport.installedDirectory(File(root, "."))?.canonicalFile)
             assertArrayEquals(replacementLicense, File(installed, "LICENSE").readBytes())
@@ -349,6 +359,22 @@ class VitureSdkImportTest {
         rejected.close()
         assertEquals(installed, VitureSdkImport.installedDirectory(root))
         assertArrayEquals(replacementLicense, File(installed, "LICENSE").readBytes())
+    }
+
+    @Test fun activationReportsWhenNeitherCommitNorCleanupIsPossible() {
+        val pending = File(root, "activation.pending")
+        val candidate = prepare()
+        val installed = candidate.install {
+            assertTrue(pending.delete())
+            assertTrue(pending.mkdir())
+            File(pending, "blocked").writeText("cleanup failure")
+            assertTrue(File(it, "activation.committed").mkdir())
+            true
+        }
+        assertFalse(candidate.persisted)
+        assertEquals(installed, VitureSdkImport.installedDirectory(root))
+        assertTrue(pending.deleteRecursively())
+        assertEquals(installed, VitureSdkImport.installedDirectory(root))
     }
 
     @Test fun committedActivationSurvivesStartupRecoveryWithOrWithoutABackup() {

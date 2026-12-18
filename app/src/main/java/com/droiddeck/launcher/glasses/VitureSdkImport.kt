@@ -147,7 +147,7 @@ internal object VitureSdkImport {
         val current = File(root, "current")
         val backup = File(root, "previous")
         val pending = File(root, "activation.pending")
-        val committed = runCatching {
+        val committed = File(current, "activation.committed").isFile || runCatching {
             pending.isFile && pending.length() == 1L && pending.inputStream().use { it.read() == 0 }
         }.getOrDefault(false)
         val activated = root.canonicalFile in activatedRoots || committed
@@ -164,18 +164,20 @@ internal object VitureSdkImport {
             ?.forEach(::deleteStage)
     }
 
-    private fun finishActivation(root: File, committed: Boolean = false) {
-        runCatching {
-            val pending = File(root, "activation.pending")
-            if (pending.exists()) {
-                if (!committed) pending.outputStream().use { output -> output.write(0); output.fd.sync() }
-                pending.delete()
-            }
-            if (!pending.exists()) {
-                activatedRoots.remove(root.canonicalFile)
-                File(root, "previous").deleteRecursively()
-            }
+    private fun finishActivation(root: File, committed: Boolean = false): Boolean {
+        val pending = File(root, "activation.pending")
+        val receipt = File(root, "current/activation.committed")
+        if (pending.exists()) {
+            val marked = committed || runCatching {
+                pending.outputStream().use { output -> output.write(0); output.fd.sync() }
+            }.isSuccess
+            // Keep a fallback receipt with this SDK so it cannot commit a later replacement.
+            if (!pending.delete()) return marked || runCatching { receipt.createNewFile() }.getOrDefault(false)
         }
+        activatedRoots.remove(root.canonicalFile)
+        receipt.delete()
+        File(root, "previous").deleteRecursively()
+        return true
     }
 
     private fun deleteStage(directory: File) {
@@ -213,6 +215,8 @@ internal object VitureSdkImport {
         val libraryBytes: Long,
     ) : Closeable {
         private var consumed = false
+        var persisted = false
+            private set
 
         fun install(activate: (File) -> Boolean): File = synchronized(installLock) {
             check(!consumed) { "This SDK import has already been used." }
@@ -240,7 +244,7 @@ internal object VitureSdkImport {
             }
             consumed = true
             activatedRoots.add(canonicalRoot)
-            finishActivation(root)
+            persisted = finishActivation(root)
             current
         }
 

@@ -109,6 +109,51 @@ class GlassesVitureControlsTest {
         assertEquals(error, state.value.viture!!.error)
     }
 
+    private fun rejectTrackingRestore() {
+        device.nativeDof = 2f
+        state.value = state.value.copy(viture = state.value.viture!!.copy(nativeDof = 2))
+        Glasses.setVrActive(true)
+        shadowOf(Looper.getMainLooper()).idle()
+        assertTrue(state.value.vrActive)
+        assertEquals(0, state.value.viture!!.nativeDof)
+
+        device.failRestore = true
+        Glasses.setVrActive(false)
+        shadowOf(Looper.getMainLooper()).idle()
+        assertFalse(state.value.vrActive)
+        assertNotNull(state.value.viture!!.error)
+        assertEquals(0, state.value.viture!!.nativeDof)
+        device.failRestore = false
+    }
+
+    @Test fun repeatedSteamVrStopRetriesRejectedNativeTrackingUntilAccepted() {
+        rejectTrackingRestore()
+        repeat(2) {
+            Glasses.setVrActive(false)
+            shadowOf(Looper.getMainLooper()).idle()
+        }
+        assertEquals(2, device.controls.count { it == VitureSdk.CONTROL_NATIVE_DOF to 2f })
+        assertEquals(2, state.value.viture!!.nativeDof)
+        assertNull(state.value.viture!!.error)
+    }
+
+    @Test fun explicitNativeTrackingChoiceSupersedesRejectedRestore() {
+        rejectTrackingRestore()
+        Glasses.setVitureControl(VitureSdk.CONTROL_NATIVE_DOF, 1f)
+        Glasses.setVrActive(false)
+        shadowOf(Looper.getMainLooper()).idle()
+        assertEquals(1, state.value.viture!!.nativeDof)
+    }
+
+    @Test fun explicitHostTrackingChoiceSupersedesRejectedRestore() {
+        rejectTrackingRestore()
+        Glasses.setHeadTracking(true)
+        Glasses.setVrActive(false)
+        shadowOf(Looper.getMainLooper()).idle()
+        assertEquals(0, state.value.viture!!.nativeDof)
+        assertTrue(settings.value.headTracking)
+    }
+
     @Test fun nativeRefreshPreservesAdvancedResolutionOverSavedProfiles() {
         for (vr in listOf(false, true)) {
             state.value = state.value.copy(vrActive = vr, viture = state.value.viture!!.copy(displayMode = 0x34))
@@ -267,6 +312,8 @@ class GlassesVitureControlsTest {
         var failStop = false
         var failStart = false
         var nativeMode = 1f
+        var nativeDof = 0f
+        var failRestore = false
         var nativeDisplay = 0x34
         var stateReads = 0
         var trackingDuringRead: Boolean? = null
@@ -283,7 +330,7 @@ class GlassesVitureControlsTest {
 
         override fun deviceValue(key: Int): Float = when (key) {
             VitureSdk.VALUE_NATIVE_MODE -> nativeMode
-            VitureSdk.VALUE_NATIVE_DOF -> 0f
+            VitureSdk.VALUE_NATIVE_DOF -> nativeDof
             VitureSdk.VALUE_NATIVE_DISPLAY -> nativeDisplay.toFloat()
             else -> -4f
         }
@@ -292,6 +339,10 @@ class GlassesVitureControlsTest {
 
         override fun deviceControl(command: Int, value: Float, extra: Int): Int {
             controls += command to value
+            if (command == VitureSdk.CONTROL_NATIVE_DOF) {
+                if (failRestore && value > 0f) return -7
+                nativeDof = value
+            }
             return 0
         }
 

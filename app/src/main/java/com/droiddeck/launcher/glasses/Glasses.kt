@@ -212,6 +212,9 @@ object Glasses {
                     Log.w(TAG, "SDK imported but glasses reconnection failed", it)
                     publish { state -> state.copy(controlError = app.getString(R.string.glasses_connection_failed)) }
                 }
+                check(prepared.persisted) {
+                    "The VITURE SDK is active, but could not be saved for the next launch."
+                }
                 result.resume(Unit)
             } catch (error: Exception) {
                 result.resumeWithException(error)
@@ -331,16 +334,13 @@ object Glasses {
                 handler.postAtTime(resumeSteamVrSpatial, it)
             }
         }
+        if (s.vrActive != on) publish { it.copy(vrActive = on) }
+        if (!on) vrNativeDof?.let { controlViture(VitureSdk.CONTROL_NATIVE_DOF, it.toFloat()) }
         if (s.vrActive == on) {
             if (trackingChanged) updateSpatialMode()
             return@post
         }
         val previous = GlassesDisplayModes.selected(_settings.value, s)
-        publish { it.copy(vrActive = on) }
-        if (!on) vrNativeDof?.let {
-            vrNativeDof = null
-            controlViture(VitureSdk.CONTROL_NATIVE_DOF, it.toFloat())
-        }
         val restore2d = !on && modeState.stopVr()
         val stereo = (s.sbs || modeState.pendingStereo) && !restore2d
         val selected = GlassesDisplayModes.selected(_settings.value, _state.value, stereo)
@@ -461,6 +461,7 @@ object Glasses {
         }
         if (rc == 0) {
             if (command == VitureSdk.CONTROL_NATIVE_MODE && value == 0f) vrNativeDof = null
+            if (command == VitureSdk.CONTROL_NATIVE_DOF && !_state.value.vrActive) vrNativeDof = null
             val next = when (command) {
                 VitureSdk.CONTROL_DISPLAY_BUTTON -> old.copy(displayButtonEnabled = value != 0f)
                 VitureSdk.CONTROL_DEFAULT_DISPLAY -> old.copy(defaultDisplay = value.toInt())
@@ -508,8 +509,9 @@ object Glasses {
     }
 
     private fun useHostTracking(): Boolean {
-        if (_state.value.viture?.nativeTracking != true) return true
-        return controlViture(VitureSdk.CONTROL_NATIVE_DOF, 0f)
+        if (_state.value.viture?.nativeTracking == true) return controlViture(VitureSdk.CONTROL_NATIVE_DOF, 0f)
+        if (!_state.value.vrActive) vrNativeDof = null
+        return true
     }
 
     fun setSbsSupport(support: Int) = post {
