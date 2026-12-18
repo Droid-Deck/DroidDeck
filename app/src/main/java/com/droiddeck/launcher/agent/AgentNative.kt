@@ -7,7 +7,7 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.util.concurrent.TimeUnit
 
-/** Runs a guest program without proot (`droiddeckctl native`), for testing the native userland. */
+//  Runs a guest program without proot (`droiddeckctl native`), for testing the native userland.
 object AgentNative {
     private const val OUTPUT_CAP = 256 * 1024
 
