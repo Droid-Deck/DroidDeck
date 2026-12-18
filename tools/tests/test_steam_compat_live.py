@@ -65,7 +65,8 @@ class FakeSocket {
       state.mapping[app] = name; state.log.push(app + "=" + name);
       setTimeout(() => this.onmessage({ data: reply(1, null, new Uint8Array(0), "CompatManager.NotifyStateChanged#1") }), 0);
     } else result = 2;
-    setTimeout(() => this.onmessage({ data: reply(result, jobid, Uint8Array.from(out)) }), 0);
+    const delay = method === "CompatManager.GetCompatTools#1" ? 8 - Number(jobid % 8n) : 0;
+    setTimeout(() => this.onmessage({ data: reply(result, jobid, Uint8Array.from(out)) }), delay);
   }
   close() {}
 }
@@ -81,6 +82,14 @@ const install = require("fs").readFileSync(process.argv[4], "utf8");
   await c.set(0, "droiddeck-proton-11-arm64");
   await c.set(42, "");
   const after = await c.many(["0", "42", "43", "128"]);
+  const ids = Array.from({length: 19}, (_, i) => String(200 + i));
+  for (const id of ids) state.mapping[id] = "tool-" + id;
+  let peak = 0;
+  const send = state.socket.send.bind(state.socket);
+  state.socket.send = data => { peak = Math.max(peak, c.pending.size); send(data); };
+  const selected = await c.many(ids);
+  if (peak !== 8 || c.pending.size || ids.some(id => selected[id] !== state.mapping[id]))
+    throw new Error("incorrect batching or reply attribution");
   const timedOut = await c.many(["0", "16"]).then(() => null, (e) => e.eresult);
   await new Promise((r) => setTimeout(r, 10));
   console.log(JSON.stringify({ before, after, timedOut, log: state.log, notify: state.notify, url: state.socket.url }));
@@ -269,6 +278,45 @@ class ReconcileTest(unittest.TestCase):
         self.assertEqual(state["auto"], {"10": TOOL, "11": TOOL})
         self.assertTrue(state["live"])
         self.assertEqual(self.helper.installed, ["10", "11"])
+
+    def test_large_library_reads_all_pages_before_writing(self):
+        apps = [str(i) for i in range(10000, 10300)]
+        page = FakePage({"0": TOOL, "10": TOOL, "11": TOOL}, [TOOL, TOOL_11])
+        reads = []
+        original = page.compat
+
+        def compat(call):
+            if call.startswith("many("):
+                self.assertEqual(page.sets, [])
+                reads.append(json.loads(call[5:-1]))
+            return original(call)
+
+        page.compat = compat
+        with mock.patch.dict(COMPAT, valve_picks=lambda root: apps):
+            self.reconcile(page)
+        self.assertEqual([len(batch) for batch in reads], [128, 128, 46])
+        self.assertEqual([app for batch in reads for app in batch], ["10", "11"] + apps)
+        self.assertTrue(page.sets)
+
+    def test_failed_later_read_does_not_apply_a_partial_library(self):
+        page = FakePage({"0": TOOL, "10": TOOL, "11": "proton_experimental"}, [TOOL, TOOL_11])
+        original = page.compat
+        pages = []
+
+        def compat(call):
+            if call.startswith("many("):
+                pages.append(call)
+                if len(pages) == 2:
+                    raise TimeoutError("second page")
+            return original(call)
+
+        page.compat = compat
+        apps = [str(i) for i in range(10000, 10128)]
+        with mock.patch.dict(COMPAT, valve_picks=lambda root: apps):
+            with self.assertRaisesRegex(TimeoutError, "second page"):
+                self.reconcile(page)
+        self.assertEqual(page.sets, [])
+        self.assertFalse((self.state / "state.json").exists())
 
     def test_a_linux_store_shortcut_stays_on_the_linux_tool_live(self):
         listing = Path(self.tmp.name) / "added.json"
