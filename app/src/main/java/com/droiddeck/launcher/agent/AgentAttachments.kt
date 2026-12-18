@@ -11,18 +11,16 @@ import androidx.compose.runtime.setValue
 import com.droiddeck.launcher.runtime.LinuxRuntime
 import java.io.File
 
-/**
- * Files the user attaches to a message, copied into the Linux userland so the agent's own tools
- * can read them (Claude Code's Read shows images and PDFs to the model).
- */
+// Files the user attaches to a message, copied into the Linux userland so the agent's own tools
+// can read them (Claude Code's Read shows images and PDFs to the model).
 object AgentAttachments {
-    /** Guest paths waiting to go with the next message. */
+    //  Guest paths waiting to go with the next message.
     val pending = mutableStateListOf<String>()
 
-    /** True while the file picker is open over a session: it answers the drawer's agent page, so the drawer must stay. */
+    //  True while the file picker is open over a session: it answers the drawer's agent page, so the drawer must stay.
     @Volatile var picking = false
 
-    /** Launches a system screen that answers the agent page, keeping the drawer for it; the result callback clears [picking]. */
+    //  Launches a system screen that answers the agent page, keeping the drawer for it; the result callback clears [picking].
     fun pick(launch: () -> Unit) {
         picking = true
         if (runCatching(launch).isFailure) picking = false
@@ -38,7 +36,7 @@ object AgentAttachments {
 
     fun isImage(path: String) = path.substringAfterLast('.', "").lowercase() in IMAGE
 
-    /** Copies [uris] for [chat] (or a new conversation) on the calling thread; returns their guest paths. */
+    //  Copies [uris] for [chat] (or a new conversation) on the calling thread; returns their guest paths.
     fun copy(context: Context, chat: String?, uris: List<Uri>): List<String> {
         val app = context.applicationContext
         val folder = chat ?: NEW
@@ -58,7 +56,7 @@ object AgentAttachments {
         }
     }
 
-    /** Moves files attached before [chat] existed into its folder, so deleting the chat removes them; returns their new guest paths. */
+    //  Moves files attached before [chat] existed into its folder, so deleting the chat removes them; returns their new guest paths.
     fun adopt(context: Context, chat: String, files: List<String>): List<String> = files.map { path ->
         if (!path.startsWith("$GUEST_DIR/$NEW/")) return@map path
         val dir = File(hostDir(context), chat).apply { mkdirs() }
@@ -66,10 +64,10 @@ object AgentAttachments {
         if (host(context, path).renameTo(moved)) "$GUEST_DIR/$chat/${moved.name}" else path
     }
 
-    /** Copies the running game's frame; set while a session is open. */
+    //  Copies the running game's frame; set while a session is open.
     var gameFrame by mutableStateOf<(((Bitmap?) -> Unit) -> Unit)?>(null)
 
-    /** Saves [frame] for [chat] (or a new conversation) on the calling thread; returns its guest path. */
+    //  Saves [frame] for [chat] (or a new conversation) on the calling thread; returns its guest path.
     fun saveFrame(context: Context, chat: String?, frame: Bitmap): String? = runCatching {
         val folder = chat ?: NEW
         val dir = File(hostDir(context), folder).apply { mkdirs() }
@@ -82,10 +80,10 @@ object AgentAttachments {
         "$GUEST_DIR/$folder/${target.name}"
     }.getOrNull()
 
-    /** Deletes copies that will not be sent. */
+    //  Deletes copies that will not be sent.
     fun discard(context: Context, files: List<String>) = files.forEach { host(context, it).delete() }
 
-    /** The message the CLI gets: the user's text, then where the attached files are. */
+    //  The message the CLI gets: the user's text, then where the attached files are.
     fun prompt(text: String, files: List<String>): String {
         if (files.isEmpty()) return text
         val list = files.joinToString("\n") { "- $it" }
