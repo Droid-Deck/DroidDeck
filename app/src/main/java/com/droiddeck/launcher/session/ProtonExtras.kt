@@ -191,8 +191,10 @@ object ProtonExtras {
 
     private fun record(context: Context, tool: Tool, dir: String?, tag: String) {
         runCatching {
-            val latest = readJson(latestFile(context))
-            if (recordLatest(latest, tool, tag, System.currentTimeMillis())) latestFile(context).writeText(latest.toString())
+            synchronized(checkLock) {
+                val latest = readJson(latestFile(context))
+                if (recordLatest(latest, tool, tag, System.currentTimeMillis())) latestFile(context).writeText(latest.toString())
+            }
             if (dir != null) {
                 val releases = readJson(releasesFile(context))
                 val present = toolsDir(context).list()?.toSet() ?: emptySet()
@@ -295,8 +297,10 @@ object ProtonExtras {
 
     internal fun settleLatest(context: Context, tool: Tool, tag: String) {
         runCatching {
-            val latest = readJson(latestFile(context))
-            latestFile(context).writeText(latest.put(tool.id, JSONObject().put("tag", tag).put("at", System.currentTimeMillis())).toString())
+            synchronized(checkLock) {
+                val latest = readJson(latestFile(context))
+                latestFile(context).writeText(latest.put(tool.id, JSONObject().put("tag", tag).put("at", System.currentTimeMillis())).toString())
+            }
         }.onFailure { Log.w(TAG, "latest ${tool.id}", it) }
     }
 
