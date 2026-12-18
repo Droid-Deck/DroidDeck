@@ -83,8 +83,8 @@ static struct ahb_buf *find_buf(uint64_t id) {
 }
 
 static void buf_free(struct ahb_buf *ab) {
-    /* A display release does not prove the compositor's Vulkan reads finished.
-     * Keep the AHB reference and its DMA-BUF record even if the client is gone. */
+// A display release does not prove the compositor's Vulkan reads finished.
+// Keep the AHB reference and its DMA-BUF record even if the client is gone.
     if (vkp_completion_unknown()) return;
     if (ab->resource) { wl_list_remove(&ab->resource_destroy.link); ab->resource = NULL; }
     if (ab->fence_src) { wl_event_source_remove(ab->fence_src); ab->fence_src = NULL; }
@@ -107,7 +107,6 @@ static void on_buffer_resource_destroyed(struct wl_listener *l, void *data) {
     ab->release_pending = 0;
     maybe_free(ab);
 }
-
 
 static void send_deferred_release(struct ahb_buf *ab) {
     if (vkp_completion_unknown()) return;
@@ -192,7 +191,6 @@ void ahb_swapchain_layer_released(void *token, int release_fd) {
     pthread_mutex_unlock(&g_rel_lock);
     if (g_rel_pipe[1] >= 0) { char c = 1; if (write(g_rel_pipe[1], &c, 1) < 0) {} }
 }
-
 
 int ahb_swapchain_has_ahb(const struct dmabuf_buffer *b) {
     return b && *droiddeck_dmabuf_ahb_slot((struct dmabuf_buffer *)b) != NULL;
@@ -294,7 +292,6 @@ uint32_t ahb_swapchain_ahb_format(const struct dmabuf_buffer *b) {
     struct ahb_buf *ab = b ? *droiddeck_dmabuf_ahb_slot((struct dmabuf_buffer *)b) : NULL;
     return ab ? ab->format : 0;
 }
-
 
 static int adopt(struct wl_client *c, struct wl_resource *buffer, struct dmabuf_buffer *b, AHardwareBuffer *ahb,
                  uint32_t stride, uint32_t image_count, uint64_t modifier) {
