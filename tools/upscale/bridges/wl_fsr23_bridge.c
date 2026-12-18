@@ -500,9 +500,7 @@ static void destroy_ctx_common(void *opaque_ctx) {
     memset(opaque_ctx, 0, sizeof(WlFsrContextHeader));
 }
 
-// ============================================================================
 // AMD FSR 3 Upscaler Exports (ffx_fsr3upscaler_x64.dll)
-// ============================================================================
 
 __declspec(dllexport) FfxErrorCode ffxFsr3UpscalerContextCreate(void *pContext, const void *pContextDescription) {
     if (!pContext || !pContextDescription) return FFX_ERROR_INVALID_POINTER;
@@ -716,9 +714,7 @@ __declspec(dllexport) uint32_t ffxFsr3UpscalerGetEffectVersion(void) {
     return (3u << 22) | (1u << 12) | 0u;
 }
 
-// ============================================================================
 // AMD FSR 2 Core Exports (ffx_fsr2_api_x64.dll)
-// ============================================================================
 
 __declspec(dllexport) FfxErrorCode ffxFsr2ContextCreate(void *pContext, const void *pContextDescription) {
     if (!pContext || !pContextDescription) return FFX_ERROR_INVALID_POINTER;
