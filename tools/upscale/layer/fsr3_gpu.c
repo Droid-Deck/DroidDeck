@@ -45,13 +45,13 @@ typedef struct {
     uint32_t pad0;
 } F3PC;
 
-/* Views of game images. A view is destroyed only once every recording up to the newest one that bound it is done;
- * while no cached view is free, the cache grows past F3_VIEW_CACHE up to F3_VIEW_MAX. */
+// Views of game images. A view is destroyed only once every recording up to the newest one that bound it is done;
+// while no cached view is free, the cache grows past F3_VIEW_CACHE up to F3_VIEW_MAX.
 #define F3_VIEW_CACHE 64
 #define F3_VIEW_MAX 256
-/* The passes are recorded into the game's command buffers, so each recording binds its own descriptor sets and a set
- * is written again only once that recording is done. Sets come F3_DS_RING (an even count) per pool, up to F3_DS_MAX:
- * index parity selects the history image pair. */
+// The passes are recorded into the game's command buffers, so each recording binds its own descriptor sets and a set
+// is written again only once that recording is done. Sets come F3_DS_RING (an even count) per pool, up to F3_DS_MAX:
+// index parity selects the history image pair.
 #define F3_DS_RING 8
 #define F3_DS_MAX 64
 typedef struct {
@@ -59,16 +59,16 @@ typedef struct {
     VkFormat fmt;
     VkImageAspectFlags aspect;
     VkImageView view;
-    uint64_t last_use;       /* g->dispatches when last returned */
-    WlRetireToken tok;       /* newest recording that bound it */
+    uint64_t last_use;       // g->dispatches when last returned
+    WlRetireToken tok;       // newest recording that bound it
 } F3ViewEnt;
-/* Replaced targets, kept until no recording that can still run used a set written for one of their generations
- * (another recording the game keeps executable does not hold them). With F3_OLD_MAX groups waiting, the targets are
- * not replaced and the frame falls back. */
+// Replaced targets, kept until no recording that can still run used a set written for one of their generations
+// (another recording the game keeps executable does not hold them). With F3_OLD_MAX groups waiting, the targets are
+// not replaced and the frame falls back.
 #define F3_OLD_MAX 16
 typedef struct {
     F3Img img[3];
-    uint32_t gen_lo, gen_hi; /* targets_gen values of the sets that may reference them */
+    uint32_t gen_lo, gen_hi; // targets_gen values of the sets that may reference them
 } F3OldTargets;
 
 struct WlFsr3Gpu {
@@ -85,10 +85,10 @@ struct WlFsr3Gpu {
 
     VkDescriptorPool dpool[F3_DS_MAX / F3_DS_RING];
     int ds_n;
-    uint32_t ds_cursor[2];   /* per parity: pair index to try first */
+    uint32_t ds_cursor[2];   // per parity: pair index to try first
     VkDescriptorSet ds_prep[F3_DS_MAX], ds_accum[F3_DS_MAX], ds_rcas[F3_DS_MAX];
-    WlRetireToken ds_tok[F3_DS_MAX];   /* recording that bound the set last */
-    uint32_t ds_gen[F3_DS_MAX];        /* targets_gen the set's target bindings were written for */
+    WlRetireToken ds_tok[F3_DS_MAX];   // recording that bound the set last
+    uint32_t ds_gen[F3_DS_MAX];        // targets_gen the set's target bindings were written for
 
     // Dynamically sized per-render-res & per-output-res GPU images
     F3Img dilated_mv;
@@ -96,9 +96,9 @@ struct WlFsr3Gpu {
     F3Img hist_img[2];
     F3Img out_img;
     F3Img dummy_img;
-    int targets_ok;          /* every target above exists */
-    uint32_t targets_gen;    /* bumped whenever the targets are replaced */
-    uint32_t lr_gen, hr_gen; /* first targets_gen of the render-size / output-size targets */
+    int targets_ok;          // every target above exists
+    uint32_t targets_gen;    // bumped whenever the targets are replaced
+    uint32_t lr_gen, hr_gen; // first targets_gen of the render-size / output-size targets
     F3OldTargets old[F3_OLD_MAX];
     int nold;
 
@@ -110,7 +110,7 @@ struct WlFsr3Gpu {
 
     F3ViewEnt vcache[F3_VIEW_MAX];
     int vcache_n;
-    int vcache_full;         /* a view was refused this dispatch: every cached one is still in use */
+    int vcache_full;         // a view was refused this dispatch: every cached one is still in use
     WlGpuTimer timer;
 };
 
