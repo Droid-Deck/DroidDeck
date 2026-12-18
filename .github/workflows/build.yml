@@ -227,6 +227,7 @@ jobs:
             !app/src/main/assets/linuxfs/libfakeinput.so
             !app/src/main/assets/linuxfs/libssbs.so
             !app/src/main/assets/linuxfs/usr/local/bin/droiddeck-clipboard
+            !app/src/main/assets/linuxfs/usr/local/bin/droiddeck-log-writer
             !app/src/main/assets/linuxfs/x86_64/libddsession.so
             !app/src/main/assets/linuxfs/x86_64/libfakeinput.so
             !app/src/main/assets/linuxfs/x86_64/libfaultreport.so

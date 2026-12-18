@@ -233,6 +233,8 @@ else
             bash tools/venus/build-layer.sh build build/layer-deps "$d"
             aarch64-linux-gnu-gcc -O2 -Wall -Wextra -o "$d/usr/local/bin/droiddeck-clipboard" tools/linuxfs/clipboard/clipboard.c -ldl
             aarch64-linux-gnu-strip --strip-unneeded "$d/usr/local/bin/droiddeck-clipboard"
+            aarch64-linux-gnu-gcc -O2 -Wall -Wextra -o "$d/usr/local/bin/droiddeck-log-writer" tools/linuxfs/log-writer/log_writer.c
+            aarch64-linux-gnu-strip --strip-unneeded "$d/usr/local/bin/droiddeck-log-writer"
             for script in tools/linuxfs/overlay/usr/local/bin/droiddeck-* tools/linuxfs/overlay/usr/local/bin/steam-compatibility; do
                 put "$script" "$d/usr/local/bin/$(basename "$script")"
             done
