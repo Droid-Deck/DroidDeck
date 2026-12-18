@@ -92,6 +92,13 @@ const install = require("fs").readFileSync(process.argv[4], "utf8");
     throw new Error("incorrect batching or reply attribution");
   const timedOut = await c.many(["16", ...ids]).then(() => null, (e) => e.eresult);
   if (c.pending.size) throw new Error("a failed batch left sibling reads in flight");
+  const abandoned = c.many(ids).then(() => false, () => true);
+  await Promise.resolve();
+  if (c.pending.size !== 8) throw new Error("abandoned page did not start");
+  const seq = c.seq;
+  await c.resume();
+  if (!await abandoned || c.pending.size || c.seq !== seq + 1 || peak > 8)
+    throw new Error("reattachment overlapped or continued an abandoned page");
   await new Promise((r) => setTimeout(r, 10));
   console.log(JSON.stringify({ before, after, timedOut, log: state.log, notify: state.notify, url: state.socket.url }));
 })().catch((e) => { console.error(e.stack || String(e)); process.exit(1); });
@@ -298,6 +305,28 @@ class ReconcileTest(unittest.TestCase):
         self.assertEqual([len(batch) for batch in reads], [128, 128, 46])
         self.assertEqual([app for batch in reads for app in batch], ["10", "11"] + apps)
         self.assertTrue(page.sets)
+
+    def test_slow_page_does_not_overwrite_a_new_steam_selection(self):
+        page = FakePage({"0": TOOL, "10": TOOL, "11": "proton_experimental"}, [TOOL, TOOL_11])
+        original = page.compat
+        clock = mock.Mock()
+        clock.monotonic.return_value = 0
+
+        def compat(call):
+            if call.startswith("many(") and "11" not in json.loads(call[5:-1]):
+                page.mapping["11"] = TOOL_11
+                clock.monotonic.return_value = 31
+            return original(call)
+
+        page.compat = compat
+        apps = [str(i) for i in range(10000, 10128)]
+        with mock.patch.dict(COMPAT, valve_picks=lambda root: apps), mock.patch.dict(
+                self.helper.reconcile.__globals__, time=clock):
+            with self.assertRaisesRegex(RuntimeError, "selection changed"):
+                self.reconcile(page)
+        self.assertEqual(page.sets, [])
+        self.assertEqual(page.mapping["11"], TOOL_11)
+        self.assertFalse((self.state / "state.json").exists())
 
     def test_failed_later_read_does_not_apply_a_partial_library(self):
         page = FakePage({"0": TOOL, "10": TOOL, "11": "proton_experimental"}, [TOOL, TOOL_11])

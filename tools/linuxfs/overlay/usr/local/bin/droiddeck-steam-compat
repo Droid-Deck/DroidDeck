@@ -194,12 +194,23 @@ INSTALL_JS = r"""
     if (!r.ok) throw new Error("SpecifyCompatTool " + appid + " " + name + " failed (" + r.eresult + " " + r.error + ")");
     return true;
   };
+  self.resume = async () => {
+    // A DevTools disconnect leaves the evaluation running in SharedJSContext.
+    if (self.active) {
+      self.active.cancelled = true;
+      await self.active.replies;
+    }
+    return self.get(0);
+  };
   self.many = async (apps) => {
     const out = {};
     for (let i = 0; i < apps.length; i += 8) {
       const batch = apps.slice(i, i + 8);
-      // A reattached helper can reuse this socket. Drain siblings before reporting an error.
-      const replies = await Promise.allSettled(batch.map((app) => self.get(Number(app))));
+      const active = { replies: Promise.allSettled(batch.map((app) => self.get(Number(app)))) };
+      self.active = active;
+      const replies = await active.replies;
+      self.active = null;
+      if (active.cancelled) throw new Error("compatibility read superseded");
       for (const [index, reply] of replies.entries()) {
         if (reply.status === "fulfilled") out[batch[index]] = reply.value.selected;
         else if (reply.reason?.eresult !== 128) throw reply.reason;
@@ -1618,7 +1629,7 @@ class Helper:
             if not self.steamos:
                 page.call("Runtime.addBinding", {"name": SWITCH_BINDING})
                 page.evaluate(SWITCH_JS)
-            page.compat("get(0)")
+            page.compat("resume()")
         except Exception:
             page.ws.close()
             raise
@@ -1640,6 +1651,7 @@ class Helper:
             state = COMPAT["read_json"](state_file)
             request = COMPAT["read_json"](COMPAT["state_path"]("request.json"))
             catalog = COMPAT["tool_catalog"](self.steam_root)
+            started = time.monotonic()
             top = page.compat("get(0)")
             self.known = set(top["tools"])
             live = [t for t in catalog if t["name"] in self.known]
@@ -1725,6 +1737,11 @@ class Helper:
             for app, tool in sorted(changes.items(), key=lambda item: COMPAT["app_order"](item[0])):
                 if tool == COMPAT["FEX_TOOL"] and live_tools.get(app) == tool:
                     continue
+                # A paged scan can outlive the old single-call deadline. Steam's picker ignores our lock.
+                if time.monotonic() - started >= 30:
+                    sampled = top["selected"] if app == "0" else live_tools.get(app, "")
+                    if page.compat("get(%d)" % int(app))["selected"] != sampled:
+                        raise RuntimeError("Steam selection changed during compatibility scan for %s" % app)
                 page.compat("set(%d, %s)" % (int(app), json.dumps(tool if tool is not None else "")))
                 say("%s -> %s" % ("default" if app == "0" else "app %s" % app,
                                    tool if tool is not None else "Steam native default"))
