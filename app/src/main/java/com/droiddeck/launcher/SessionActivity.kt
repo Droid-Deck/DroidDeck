@@ -3793,8 +3793,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         // Display.refreshRate reports a per-app frame rate override (Game Mode FPS) instead of the panel's mode.
         val running = if (panelHeld) panelHeldHz else display?.mode?.refreshRate?.takeIf { it > 1f }
         val hz = listOfNotNull(requested, running).minOrNull() ?: 60f
-        val mirrorCap = mirrorRefreshLimit().takeIf { it > 0 }?.toFloat() ?: Float.POSITIVE_INFINITY
-        val capped = minOf(hz, PerfMode.peakRefreshCap(this), mirrorCap)
+        val capped = minOf(hz, PerfMode.peakRefreshCap(this), mirrorRefreshCap())
         return if (capped > 1f) capped else 60f
     }
 
@@ -3850,8 +3849,10 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         }
     }
 
+    private fun mirrorRefreshCap(): Float = mirrorRefreshLimit().takeIf { it > 0 }?.toFloat() ?: Float.POSITIVE_INFINITY
+
     private fun outputFrameRateVote(hz: Float): Float =
-        if (glassesScreen == null && !bottomOutputActive && !panelHeld) PerfMode.frameRateVote(this, hz) else hz
+        if (glassesScreen == null && !bottomOutputActive && !panelHeld) minOf(PerfMode.frameRateVote(this, hz), PerfMode.peakRefreshCap(this), mirrorRefreshCap()) else hz
 
     private fun applyOutputPacing() {
         if (panelHeld) panelHeldHz = PerfMode.heldRate(this, panelHeldHz)
