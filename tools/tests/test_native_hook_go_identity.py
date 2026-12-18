@@ -138,10 +138,8 @@ class NativeHookGoIdentityTest(unittest.TestCase):
     def test_static_go_program_sees_the_session_identity(self):
         self.check_identity(self.static)
 
-    def test_dynamic_go_buildinfo_works_without_the_go_note(self):
-        if self.dynamic is None:
-            self.skipTest("no dynamic Go fixture")
-        image = bytearray(self.dynamic.read_bytes())
+    def test_go_buildinfo_works_without_the_go_note(self):
+        image = bytearray(self.static.read_bytes())
         phoff = struct.unpack_from("<Q", image, 32)[0]
         size, count = struct.unpack_from("<HH", image, 54)
         hits = 0
@@ -158,7 +156,7 @@ class NativeHookGoIdentityTest(unittest.TestCase):
                     hits += 1
                 off += 12 + ((namesz + 3) & ~3) + ((descsz + 3) & ~3)
         self.assertGreater(hits, 0, "fixture must carry a Go note before stripping")
-        stripped = self.dynamic.with_name("go-buildinfo-only")
+        stripped = self.static.with_name("go-buildinfo-only")
         stripped.write_bytes(image)
         stripped.chmod(0o755)
         self.check_identity(stripped)
