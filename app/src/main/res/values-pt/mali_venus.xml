@@ -1,0 +1,4 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="drivers_mali_venus_auto">A ponte Mali não exibiu imagem neste celular: o Mali (Venus) foi ativado no lugar dela.</string>
+</resources>

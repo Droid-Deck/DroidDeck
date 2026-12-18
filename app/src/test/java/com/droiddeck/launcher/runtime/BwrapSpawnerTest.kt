@@ -132,6 +132,28 @@ class BwrapSpawnerPlanTest {
         runtime.deleteRecursively()
     }
 
+    @Test fun anEnvToolStoredAsALinkStandInKeepsItsOwnName() {
+        val bin = File(dir, "usr/bin").apply { mkdirs() }
+        val coreutils = File(bin, "coreutils").apply { writeText("multicall") }
+        val env = File(bin, "env")
+        assertTrue(LinuxRuntimeInstaller.l2sLink(coreutils, env))
+        val program = env.canonicalFile
+        assertTrue(program.name.startsWith(".l2s.coreutils"))
+        val plan = BwrapSpawner.Plan(dir, listOf(Bind(env.path, "/run/droiddeck-fex/bin/env")), "/",
+            listOf("/run/droiddeck-fex/bin/FEX", "/usr/bin/ldconfig"), mapOf("A" to "1"), "/run/droiddeck-fex/bin/env")
+        val loader = File(dir, "usr/lib/ld-linux-aarch64.so.1")
+        assertEquals(listOf(loader.path, "--argv0", "env", program.path, "-i", "A=1", "/run/droiddeck-fex/bin/FEX", "/usr/bin/ldconfig"),
+            BwrapSpawner.envToolLaunch(loader, program, plan))
+    }
+
+    @Test fun anEnvToolStoredAsAPlainFileStartsAsBefore() {
+        val program = File(dir, "usr/bin/env").apply { parentFile?.mkdirs(); writeText("env") }
+        val plan = BwrapSpawner.Plan(dir, emptyList(), "/", listOf("/app/bin/game"), emptyMap())
+        val loader = File(dir, "usr/lib/ld-linux-aarch64.so.1")
+        assertEquals(listOf(loader.path, "--argv0", "env", program.canonicalPath, "-i", "/app/bin/game"),
+            BwrapSpawner.envToolLaunch(loader, program.canonicalFile, plan))
+    }
+
     private fun op(vararg pairs: Pair<String, Any>) = JSONObject().apply { pairs.forEach { (k, v) -> put(k, v) } }
 
     private fun request(vararg ops: JSONObject) = JSONObject()
@@ -251,6 +273,52 @@ class BwrapSpawnerPlanTest {
         }
     }
 
+    @Test fun sandboxesSwitchOnTheLseEmulatorWhenItIsPreloaded() {
+        val context = RuntimeEnvironment.getApplication()
+        val rootfs = LinuxRuntime.rootDir(context)
+        val emu = File(rootfs, "usr/local/lib/droiddeck-lse/liblse_emu.so").apply { parentFile?.mkdirs(); writeText("") }
+        val preload = File(rootfs, "etc/ld.so.preload").apply { parentFile?.mkdirs(); writeText("/usr/local/lib/droiddeck-lse/liblse_emu.so\n") }
+        try {
+            val plan = BwrapSpawner.plan(context, request(op("t" to "dir", "dest" to "/tmp")), dir)
+            assertEquals("/run/droiddeck-preload/liblse_emu.so", plan.env["LD_PRELOAD"])
+            assertEquals("1", plan.env["LSE_EMU"])
+            assertFalse(plan.env.containsKey("LSE_EMU_PATCH"))
+            val chosen = BwrapSpawner.plan(context, request(op("t" to "dir", "dest" to "/tmp"))
+                .apply { getJSONObject("env").put("LSE_EMU_PATCH", "0") }, dir)
+            assertEquals("0", chosen.env["LSE_EMU_PATCH"])
+            assertEquals("1", chosen.env["LSE_EMU"])
+            for (inherited in listOf(
+                "/run/droiddeck-preload/liblse_emu.so /custom.so",
+                "/custom.so:/run/droiddeck-preload/liblse_emu.so",
+            )) {
+                val disabled = BwrapSpawner.plan(context, request(op("t" to "dir", "dest" to "/tmp"))
+                    .apply {
+                        getJSONObject("env").put("LSE_EMU", "0")
+                        getJSONObject("env").put("LD_PRELOAD", inherited)
+                    }, dir)
+                assertEquals("0", disabled.env["LSE_EMU"])
+                assertEquals("/custom.so", disabled.env["LD_PRELOAD"])
+                assertFalse(disabled.binds.any { it.guest == "/run/droiddeck-preload/liblse_emu.so" })
+            }
+        } finally {
+            listOf(emu, preload).forEach { it.delete() }
+        }
+    }
+
+    @Test fun sandboxesLeaveTheLseSwitchesAloneWithoutTheEmulator() {
+        val context = RuntimeEnvironment.getApplication()
+        val rootfs = LinuxRuntime.rootDir(context)
+        val lib = File(rootfs, "usr/local/lib/libddsession.so").apply { parentFile?.mkdirs(); writeText("") }
+        val preload = File(rootfs, "etc/ld.so.preload").apply { parentFile?.mkdirs(); writeText("/usr/local/lib/libddsession.so\n") }
+        try {
+            val plan = BwrapSpawner.plan(context, request(op("t" to "dir", "dest" to "/tmp")), dir)
+            assertFalse(plan.env.containsKey("LSE_EMU"))
+            assertFalse(plan.env.containsKey("LSE_EMU_PATCH"))
+        } finally {
+            listOf(lib, preload).forEach { it.delete() }
+        }
+    }
+
     @Test fun zypakLaunchesTheBrowserWithoutItsSandbox() {
         val context = RuntimeEnvironment.getApplication()
         val app = File(runtime, "app").apply { File(this, "bin").mkdirs() }
@@ -263,6 +331,21 @@ class BwrapSpawnerPlanTest {
         val shim = plan.binds.single { it.guest == "/app/bin/zypak-wrapper.sh" }
         assertTrue(shim.host.startsWith(dir.path))
         assertTrue(File(shim.host).readText().contains("exec \"\$program\" --no-sandbox \"\$@\""))
+        fun runShim(mode: String?, program: String): List<String> {
+            val executable = File(dir, program).apply { writeText("#!/bin/sh\nprintf '%s\\n' \"\$@\"\n"); setExecutable(true) }
+            val process = ProcessBuilder("/bin/sh", shim.host, executable.path, "argument with spaces", "--user-flag")
+            if (mode == null) process.environment().remove("ELECTRON_RUN_AS_NODE")
+            else process.environment()["ELECTRON_RUN_AS_NODE"] = mode
+            val child = process.start()
+            val output = child.inputStream.bufferedReader().readLines()
+            assertEquals(0, child.waitFor())
+            return output
+        }
+        val args = listOf("argument with spaces", "--user-flag")
+        assertEquals(args, runShim("1", "code"))
+        assertEquals(args, runShim("0", "another-electron-app"))
+        assertEquals(listOf("--no-sandbox") + args, runShim(null, "code"))
+        assertEquals(listOf("--no-sandbox") + args, runShim("", "another-electron-app"))
         assertFalse(plan.binds.any { it.guest == "/app/bin/zypak-wrapper" })
         assertTrue(File(app, "bin/zypak-wrapper.sh").readText().contains("zypak-helper"))
     }

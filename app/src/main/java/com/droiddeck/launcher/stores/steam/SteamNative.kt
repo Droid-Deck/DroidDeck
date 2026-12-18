@@ -6,6 +6,8 @@ object SteamNative {
     @JvmStatic external fun nativeLibrary(): String
     @JvmStatic external fun nativePlan(appId: Int, language: String): String
     @JvmStatic external fun nativeStart(appId: Int, language: String, steamRoot: String, gameLibraryHost: String, gameLibraryGuest: String, libraryRootsJson: String, journalDir: String, caBundlePath: String, maxWorkers: Int, processWorkers: Int, listener: Any): Long
+    @JvmStatic external fun nativePlanFor(appId: Int, language: String, os: String, branch: String): String
+    @JvmStatic external fun nativeExport(appId: Int, language: String, os: String, branch: String, targetDir: String, journalDir: String, caBundlePath: String, maxWorkers: Int, processWorkers: Int, listener: Any): Long
     @JvmStatic external fun nativeCancel(handle: Long)
     @JvmStatic external fun nativeRelease(handle: Long)
     @JvmStatic external fun nativeUninstall(appId: Int, steamRoot: String, gameLibraryHost: String, gameLibraryGuest: String, libraryRootsJson: String): String
