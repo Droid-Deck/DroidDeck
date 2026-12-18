@@ -1,19 +1,27 @@
 # Rules
 
-- Comments should be rare, factual, and explain only non-obvious external constraints or business invariants.
+# Comments 
 
-
-# Comment style
+- Comments should be rare, factual, and explain only non-obvious external constraints or business invariants. ( MOST IMPORTANT RULE ) 
 
 - Prefer `//` for comments in source files. Do not introduce `/* ... */`, `/** ... */`, or language-specific block documentation comments when an equivalent `//` comment is valid.
+
 - When editing existing code, convert standalone block comments and documentation comments to consecutive `//` lines, preserving their meaning only when the information is useful.
+
 - Do not convert inline block comments mechanically. A block comment embedded between tokens, inside an expression, or inside a macro may be required for valid syntax; keep it if replacing it with `//` would change parsing or behavior.
+
 - Keep comments rare, short, factual, and in English. Explain only non-obvious behavior, external constraints, compatibility requirements, or invariants that cannot be understood clearly from the code.
+
 - Do not narrate the code, repeat a function or variable name in prose, state the obvious, or add speculative, conversational, promotional, or AI-generated commentary.
+
 - Remove empty comments, comment-only blank lines, decorative separator bars, and redundant section banners. Do not replace them with other decorative formatting.
+
 - Preserve legally required copyright and license notices, attribution/provenance notices, required tool directives, test markers, and comments consumed by scripts or generators. Verify their purpose before changing them.
+
 - Do not add a comment merely to describe a simple implementation. Prefer clearer code or naming when that is sufficient.
+
 - Keep comment-only cleanup separate from functional changes where practical. Do not alter executable code, formatting unrelated to the comment, or behavior during a comment-style pass.
+
 - Before finishing, inspect the diff for malformed comments, accidental code changes, duplicated explanations, trailing whitespace, and empty or decorative comment lines. Run `git diff --check` when a local checkout is available.
 
 # Building and testing
