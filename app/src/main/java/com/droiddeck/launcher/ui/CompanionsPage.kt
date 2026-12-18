@@ -67,7 +67,7 @@ internal object CompanionsView {
     val grid = LazyGridState()
 }
 
-/** One tile of the Companions tab: a package and, for each of its games, which package that game has on. */
+// One tile of the Companions tab: a package and, for each of its games, which package that game has on.
 internal data class CompanionCard(val offer: CompanionOffer, val author: String, val version: String, val description: String, val onFor: List<Long>)
 
 internal fun CompanionCard.matches(filter: CompanionFilter, owned: Set<Long>): Boolean = when (filter) {
