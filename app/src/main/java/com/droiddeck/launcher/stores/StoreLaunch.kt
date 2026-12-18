@@ -157,7 +157,16 @@ object StoreLaunch {
         val file = File(folder, LAUNCHER)
         val text = launcherText(sidecar)
         if (runCatching { file.readText() }.getOrNull() != text) {
-            file.writeText(text)
+            val tmp = File(folder, "$LAUNCHER.tmp")
+            try {
+                tmp.writeText(text)
+                if (!tmp.renameTo(file)) {
+                    java.nio.file.Files.move(tmp.toPath(), file.toPath(), java.nio.file.StandardCopyOption.REPLACE_EXISTING)
+                }
+            } catch (e: Throwable) {
+                tmp.delete()
+                throw e
+            }
             Log.i(TAG, "launcher rewritten for ${sidecar.id}")
         }
     }
