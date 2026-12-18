@@ -4,6 +4,7 @@ from pathlib import Path
 import runpy
 import shutil
 import subprocess
+import sys
 import tempfile
 import unittest
 from unittest import mock
@@ -881,7 +882,7 @@ class ReconcileTest(unittest.TestCase):
             with self.assertRaises(StopIteration):
                 LIVE["Helper"].serve(helper, watcher)
         self.assertEqual(helper.reconcile.call_count, 2)
-        self.assertEqual(helper.ensure_tools.call_count, 2)
+        self.assertEqual(helper.ensure_tools.call_args_list, [mock.call(refresh=True), mock.call(refresh=False)])
         helper.close_chooser.assert_not_called()
         helper.page.ws.close.assert_not_called()
 
@@ -1047,6 +1048,32 @@ class ReconcileTest(unittest.TestCase):
         self.reconcile(page)
         self.assertEqual(page.sets, [])
         self.assertEqual(page.mapping["10"], COMPAT["FEX_TOOL"])
+
+    def test_picker_cannot_replace_games_between_compare_and_rename(self):
+        self.write_games({"10": None})
+        original = COMPAT["read_game_requests"]()[1]
+        probe = """
+import fcntl, sys
+with open(sys.argv[1], "a") as lock:
+    try:
+        fcntl.lockf(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except BlockingIOError:
+        sys.exit(7)
+"""
+
+        def try_lock():
+            return subprocess.run([sys.executable, "-c", probe, str(self.state / "games.lock")],
+                                  timeout=5).returncode
+
+        def write_json(path, value):
+            self.assertEqual(try_lock(), 7)
+            return COMPAT["write_json"](path, value)
+
+        write = COMPAT["write_game_requests"]
+        with mock.patch.dict(write.__globals__, write_json=write_json):
+            self.assertTrue(write({}, original))
+        self.assertEqual(try_lock(), 0)
+        self.assertEqual(self.games(), {})
 
     def test_an_app_rewriting_its_choices_during_both_tries_applies_none_of_them_live(self):
         page = FakePage({"0": TOOL, "10": TOOL, "11": TOOL}, [TOOL, TOOL_11, COMPAT["FEX_TOOL"]])

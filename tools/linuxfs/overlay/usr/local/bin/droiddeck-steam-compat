@@ -1794,14 +1794,14 @@ class Helper:
             COMPAT["write_json"](state_file, state)
             return not retry
 
-    def ensure_tools(self):
+    def ensure_tools(self, refresh=False):
         now = time.monotonic()
         if self.tools_checked is not None and now - self.tools_checked < TOOL_CHECK_SECONDS:
             return
         self.tools_checked = now
         if COMPAT["game_running"]():
             return
-        needed = COMPAT["valve_proton_needed"](self.steam_root, self.valve_names)
+        needed = COMPAT["valve_proton_needed"](self.steam_root, None if refresh else self.valve_names)
         for app, action in COMPAT["tool_downloads"](self.steam_root, needed):
             if now - self.tools_asked.get(app, -TOOL_RETRY_SECONDS) < TOOL_RETRY_SECONDS:
                 continue
@@ -1869,7 +1869,7 @@ class Helper:
             f.write("%d\n" % os.getpid())
         say("attached to the client on port %d" % self.port)
         retry = not self.reconcile()
-        self.ensure_tools()
+        self.ensure_tools(refresh=retry)
         while True:
             self.sync_controls()
             self.sync_frame_limit()
@@ -1897,7 +1897,7 @@ class Helper:
                     watcher.changed()
                 self.drain()
                 retry = not self.reconcile()
-            self.ensure_tools()
+            self.ensure_tools(refresh=retry)
 
 
 def detach():
