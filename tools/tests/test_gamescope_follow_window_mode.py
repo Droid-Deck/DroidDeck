@@ -73,6 +73,8 @@ int main()
     printf( "decorations-only-off %s\n", check( 5, 0x2, 0x0, 0x0 ) );
     printf( "functions-only-min-max %s\n", check( 5, 0x1, 0x18, 0x0 ) );
     printf( "functions-only-move %s\n", check( 5, 0x1, 0x4, 0x0 ) );
+    printf( "functions-all %s\n", check( 5, 0x1, 0x1, 0x0 ) );
+    printf( "functions-all-but-min-max %s\n", check( 5, 0x1, 0x19, 0x0 ) );
     printf( "no-hints %s\n", check( 0, 0, 0, 0 ) );
     return 0;
 }
@@ -96,6 +98,8 @@ class FrameControlsRuleTest(unittest.TestCase):
                 "decorations-only-off none",
                 "functions-only-min-max frame",
                 "functions-only-move none",
+                "functions-all frame",
+                "functions-all-but-min-max none",
                 "no-hints none",
             ])
 

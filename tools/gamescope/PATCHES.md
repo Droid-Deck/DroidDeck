@@ -353,7 +353,7 @@ work in every window.
 With `--follow-game-window-mode`, the outer window of a nested SDL gamescope follows the focused game window. A window
 asking for `_NET_WM_STATE_FULLSCREEN`, or a Steam game covering the X screen without a frame, makes the outer window fullscreen
 on the desktop. A frame is read from the decorations in `_MOTIF_WM_HINTS`; minimise or maximise functions count only when the
-hints carry no decorations field, since Wine keeps those functions on undecorated borderless and fullscreen windows. Anything else makes it a normal window of the
+hints carry no decorations field (a functions field with `MWM_FUNC_ALL` offers every function it does not list), since Wine keeps those functions on undecorated borderless and fullscreen windows. Anything else makes it a normal window of the
 game window's size, or a maximised one when that size does not fit the desktop with its title bar and panel. A change is applied only when the wanted mode changes, so a manual resize or Super+F stays.
 
 ## 0133 steamcompmgr, wlserver: a pointer constraint is relative only while the game holds the X pointer
