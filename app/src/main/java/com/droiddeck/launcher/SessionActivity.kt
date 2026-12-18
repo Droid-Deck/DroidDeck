@@ -1519,6 +1519,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
                     endedDetail = loading.endedDetail,
                     onRetry = { retrySession() },
                     onRepair = if (repairOffered) ({ repairRuntime() }) else null,
+                    onAppInfo = if (appInfoOffered) ({ openAppInfo() }) else null,
                     onShareLogs = { shareCurrentSessionLogs() },
                     onClose = { finish() },
                     flood = floodColor?.let { androidx.compose.ui.graphics.Color(it) },
@@ -3254,6 +3255,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
     private var localInstalling = false
     private val installingRuntime get() = localInstalling || SessionState.installing != null
     private var repairOffered by mutableStateOf(false)
+    private var appInfoOffered by mutableStateOf(false)
 
     private fun installThenStart(runtime: Boolean, desktop: Boolean, proton: Boolean = false, resume: Boolean = false) {
         if (SessionState.stopRequested) return
@@ -4164,6 +4166,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
             else -> getString(R.string.session_ended_named, "Steam")
         }
         repairOffered = hint?.repair == true
+        appInfoOffered = hint?.appInfo == true
         loading.showEnded(
             hint?.text ?: stopped,
             getString(R.string.session_ended_detail, status,
@@ -4196,6 +4199,10 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         startActivity(again)
     }
 
+    private fun openAppInfo() {
+        runCatching { startActivity(com.droiddeck.launcher.core.SteamIntegration.appInfo(this).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
+    }
+
     private fun retrySession() {
         val again = Intent(intent)
         closeAtOnce = true
@@ -4203,7 +4210,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         startActivity(again)
     }
 
-    private class EndHint(val text: String, val evenOnSuccess: Boolean = false, val repair: Boolean = false)
+    private class EndHint(val text: String, val evenOnSuccess: Boolean = false, val repair: Boolean = false, val appInfo: Boolean = false)
 
     private fun runtimeDamageHint(): EndHint? {
         val broken = runCatching { com.droiddeck.launcher.runtime.RuntimeHealth.brokenLibraryLinks(this) }.getOrDefault(emptyList())
@@ -4239,7 +4246,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         val code = SessionState.failureCode ?: return null
         if (code == "GUEST_EXIT") return null
         val message = SessionState.failureMessage ?: return null
-        return EndHint(message)
+        return EndHint(message, appInfo = code == com.droiddeck.launcher.session.InetSocketProbe.FAILURE_CODE)
     }
 
     private fun presentationFaultHint(): EndHint? = presentationFault()?.let {
@@ -4332,6 +4339,8 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
                 val message = getString(if (steamSetup.download) R.string.session_end_steam_download else R.string.session_end_steam_setup)
                 val x64Kernel = if (SessionState.steamClientArch == "x86_64") fexKernel else null
                 EndHint(listOfNotNull(message, steamSetup.curlError, x64Kernel).joinToString("\n"))
+            } else if (launchFailure == com.droiddeck.launcher.session.SessionLaunchFailure.INET_SOCKET_BLOCKED) {
+                EndHint(getString(R.string.session_end_inet_blocked), appInfo = true)
             } else if (launchFailure == com.droiddeck.launcher.session.SessionLaunchFailure.STEAM_ILLEGAL_INSTRUCTION) {
                 val message = getString(R.string.session_end_steam_sigill)
                 val fallback = when (SessionState.steamClientArch) {

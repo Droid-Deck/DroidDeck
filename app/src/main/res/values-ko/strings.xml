@@ -3919,6 +3919,7 @@
     <string name="session_end_fex_kernel">x86 프로그램과 x86-64 Steam 클라이언트는 FEX로 실행되지만, Linux 커널(%1$s)이 CPU ID 레지스터(cpuid)를 노출하지 않아 이 기기에서 FEX를 실행할 수 없습니다.</string>
     <string name="session_end_vulkan_device">Linux 그래픽 드라이버가 사용 가능한 Vulkan 장치를 찾지 못했습니다. 선택한 Linux GPU 드라이버가 이 GPU를 지원하는지 확인하세요.</string>
     <string name="session_end_gpu_unsupported">현재 설정에 이 GPU와 호환되는 Linux Vulkan 드라이버가 없어 세션을 시작할 수 없습니다. Adreno Turnip 드라이버로는 MediaTek/Mali GPU를 지원할 수 없습니다.</string>
+    <string name="session_end_inet_blocked">Android가 DroidDeck의 네트워크 액세스를 차단하여 Steam의 내부 로컬 연결도 중단되었습니다. 앱 정보에서 DroidDeck의 네트워크 또는 모바일 데이터 액세스를 허용한 뒤 다시 시도하세요.</string>
     <string name="glasses_6dof">6DoF 가상 화면</string>
     <string name="tracking_recovery_look">조명이 밝은 방에서 천천히 주변을 둘러보세요.\n추적 카메라를 가리지 말고 가구처럼 특징이 뚜렷한 곳을 바라보세요.</string>
     <string name="tracking_recovery_restart_help">아직도 막혔나요? 휴대폰에서: 스마트 안경 → 추적 → 설정 열기 → 진단 표시 → 추적 다시 시작.</string>

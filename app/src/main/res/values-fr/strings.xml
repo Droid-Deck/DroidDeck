@@ -4072,6 +4072,7 @@
     <string name="session_end_steam_try_x64">Vous pouvez essayer Paramètres Steam → Client Steam → x86-64 (expérimental). Cela nécessite un téléchargement supplémentaire et peut être plus lent.</string>
     <string name="session_end_vulkan_device">Le pilote graphique Linux n\'a trouvé aucun périphérique Vulkan utilisable. Vérifiez que le pilote GPU Linux sélectionné prend en charge ce GPU.</string>
     <string name="session_end_gpu_unsupported">Cette session ne peut pas démarrer, car ce GPU n\'a aucun pilote Vulkan Linux compatible dans la configuration actuelle. Les pilotes Adreno Turnip ne peuvent pas prendre en charge les GPU MediaTek/Mali.</string>
+    <string name="session_end_inet_blocked">Android bloque l\'accès réseau de DroidDeck, ce qui empêche aussi les connexions locales internes de Steam. Autorisez l\'accès au réseau ou aux données mobiles pour DroidDeck dans Infos sur l\'appli, puis réessayez.</string>
     <string name="setup_group_memory">Mémoire</string>
     <string name="setup_clear_cached">Fermer les applis en cache avant une session</string>
     <string name="setup_clear_cached_hint">Au début d\'une session, ferme les applis qu\'Android garde en arrière-plan, pour laisser plus de mémoire au jeu. Le débogage sans fil doit être activé.</string>

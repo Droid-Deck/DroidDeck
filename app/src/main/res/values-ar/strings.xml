@@ -4194,6 +4194,7 @@
     <string name="session_end_fex_kernel">تعمل برامج x86 وعميل Steam بإصدار x86-64 عبر FEX، الذي لا يمكنه العمل على نواة Linux في هذا الجهاز (%1$s).</string>
     <string name="session_end_vulkan_device">تعذّر على برنامج تشغيل رسومات Linux العثور على جهاز Vulkan صالح للاستخدام. تحقّق من أن برنامج تشغيل GPU المحدد لـ Linux يدعم هذا الـ GPU.</string>
     <string name="session_end_gpu_unsupported">لا يمكن بدء هذه الجلسة لأن هذا الـ GPU ليس له برنامج تشغيل Vulkan متوافق لـ Linux في الإعداد الحالي. لا يمكن لبرامج تشغيل Adreno Turnip تفعيل دعم وحدات MediaTek/Mali GPU.</string>
+    <string name="session_end_inet_blocked">يحظر Android وصول DroidDeck إلى الشبكة، مما يوقف أيضًا اتصالات Steam المحلية الداخلية. اسمح لتطبيق DroidDeck بالوصول إلى الشبكة أو بيانات الجوّال في معلومات التطبيق، ثم حاول مرة أخرى.</string>
     <string name="setup_group_memory">الذاكرة</string>
     <string name="setup_clear_cached">إغلاق التطبيقات المخزّنة مؤقتًا قبل الجلسة</string>
     <string name="setup_clear_cached_hint">عند بدء الجلسة، يُغلق DroidDeck التطبيقات التي يُبقيها Android في الخلفية، لتحصل اللعبة على ذاكرة أكبر. يجب تفعيل تصحيح الأخطاء اللاسلكي.</string>

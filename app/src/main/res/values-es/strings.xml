@@ -4074,6 +4074,7 @@
     <string name="session_end_fex_kernel">Los programas x86 y el cliente de Steam x86-64 se ejecutan mediante FEX, que no puede funcionar porque el kernel de Linux de este dispositivo (%1$s) no expone los registros de identificación de CPU (falta cpuid).</string>
     <string name="session_end_vulkan_device">El controlador gráfico de Linux no ha encontrado un dispositivo Vulkan utilizable. Comprueba que el controlador de GPU de Linux seleccionado sea compatible con esta GPU.</string>
     <string name="session_end_gpu_unsupported">Esta sesión no puede iniciarse porque esta GPU no tiene un controlador Vulkan de Linux compatible en la configuración actual. Los controladores Turnip de Adreno no pueden habilitar la compatibilidad con GPU MediaTek/Mali.</string>
+    <string name="session_end_inet_blocked">Android está bloqueando el acceso a la red de DroidDeck, lo que también impide las conexiones locales internas de Steam. Permite el acceso a la red o a los datos móviles para DroidDeck en Información de la aplicación e inténtalo de nuevo.</string>
     <string name="setup_group_memory">Memoria</string>
     <string name="setup_clear_cached">Cerrar apps en caché antes de una sesión</string>
     <string name="setup_clear_cached_hint">Al empezar una sesión, cierra las apps que Android mantiene en segundo plano para que el juego tenga más memoria. La depuración inalámbrica debe estar activada.</string>

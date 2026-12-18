@@ -4005,6 +4005,7 @@
     <string name="session_end_fex_kernel">Kernel Linux pada perangkat ini (%1$s) tidak menyediakan register identifikasi CPU (cpuid), sehingga FEX tidak dapat menjalankan program x86 dan klien Steam x86-64.</string>
     <string name="session_end_vulkan_device">Driver grafis Linux tidak dapat menemukan perangkat Vulkan yang dapat digunakan. Pastikan driver GPU Linux yang dipilih mendukung GPU ini.</string>
     <string name="session_end_gpu_unsupported">Sesi ini tidak dapat dimulai karena GPU ini tidak memiliki driver Vulkan Linux yang kompatibel dalam konfigurasi saat ini. Driver Adreno Turnip tidak dapat mengaktifkan dukungan untuk GPU MediaTek/Mali.</string>
+    <string name="session_end_inet_blocked">Android memblokir akses jaringan DroidDeck, yang juga menghentikan koneksi lokal internal Steam. Izinkan akses jaringan atau data seluler untuk DroidDeck di Info aplikasi, lalu coba lagi.</string>
     <string name="setup_group_memory">Memori</string>
     <string name="setup_clear_cached">Tutup aplikasi dalam cache sebelum sesi</string>
     <string name="setup_clear_cached_hint">Saat sesi dimulai, DroidDeck menutup aplikasi yang disimpan Android di latar belakang agar gim mendapat lebih banyak memori. Debugging nirkabel harus aktif.</string>

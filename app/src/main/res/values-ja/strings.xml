@@ -4002,6 +4002,7 @@
     <string name="session_end_fex_kernel">x86プログラムとx86-64版SteamクライアントはFEXで動作しますが、このデバイスのLinuxカーネル（%1$s）はCPU IDレジスタ（cpuid）を公開しないため、FEXは動作できません。</string>
     <string name="session_end_vulkan_device">Linuxグラフィックスドライバーが使用可能なVulkanデバイスを見つけられませんでした。選択したLinux GPUドライバーがこのGPUに対応しているか確認してください。</string>
     <string name="session_end_gpu_unsupported">現在の構成ではこのGPUに対応するLinux Vulkanドライバーがないため、このセッションを開始できません。Adreno TurnipドライバーではMediaTek/Mali GPUに対応させることはできません。</string>
+    <string name="session_end_inet_blocked">Android が DroidDeck のネットワークアクセスをブロックしているため、Steam の内部ローカル接続も停止しています。アプリ情報で DroidDeck のネットワークまたはモバイルデータ通信を許可してから、もう一度お試しください。</string>
     <string name="tracking_recovery_look">明るい部屋でゆっくりと周囲を見回してください。\nトラッキングカメラを遮るものがないように、家具などの見えるものに顔を向けてください。</string>
     <string name="spatial_print_job">DroidDeck ChArUco 30 mm</string>
     <string name="setup_group_memory">メモリ</string>

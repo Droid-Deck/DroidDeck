@@ -4034,6 +4034,7 @@
     <string name="session_end_fex_kernel">x86-ohjelmat ja x86-64-Steam-asiakasohjelma toimivat FEXin kautta, mutta FEX ei toimi tämän laitteen Linux-ytimellä (%1$s), koska ydin ei tarjoa CPU:n tunnisterekistereitä (cpuid).</string>
     <string name="session_end_vulkan_device">Linux-grafiikka-ajuri ei löytänyt käyttökelpoista Vulkan-laitetta. Tarkista, että valittu Linux-GPU-ajuri tukee tätä GPU:ta.</string>
     <string name="session_end_gpu_unsupported">Tätä istuntoa ei voi käynnistää, koska tälle GPU:lle ei ole yhteensopivaa Linux Vulkan -ajuria nykyisissä asetuksissa. Adreno Turnip -ajurit eivät voi tuoda tukea MediaTek/Mali-GPU:ille.</string>
+    <string name="session_end_inet_blocked">Android estää DroidDeckin verkkoyhteyden, mikä estää myös Steamin sisäiset paikalliset yhteydet. Salli DroidDeckille verkko- tai mobiilidatayhteys kohdassa Sovelluksen tiedot ja yritä uudelleen.</string>
     <string name="setup_group_memory">Muisti</string>
     <string name="setup_clear_cached">Sulje välimuistissa olevat sovellukset ennen istuntoa</string>
     <string name="setup_clear_cached_hint">Kun istunto alkaa, DroidDeck sulkee sovellukset, joita Android pitää taustalla, jotta pelillä on enemmän muistia. Langattoman virheenkorjauksen on oltava päällä.</string>

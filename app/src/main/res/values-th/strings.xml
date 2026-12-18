@@ -4003,6 +4003,7 @@
     <string name="session_end_fex_kernel">โปรแกรม x86 และไคลเอนต์ Steam x86-64 ทำงานผ่าน FEX ซึ่งไม่สามารถทำงานได้ เนื่องจากเคอร์เนล Linux ของอุปกรณ์นี้ (%1$s) ไม่เปิดเผยรีจิสเตอร์ระบุ CPU (ไม่มี cpuid)</string>
     <string name="session_end_vulkan_device">ไดรเวอร์กราฟิก Linux ไม่พบอุปกรณ์ Vulkan ที่ใช้งานได้ ตรวจสอบว่าไดรเวอร์ GPU ของ Linux ที่เลือกรองรับ GPU นี้</string>
     <string name="session_end_gpu_unsupported">เซสชันนี้เริ่มไม่ได้เพราะ GPU นี้ไม่มีไดรเวอร์ Linux Vulkan ที่เข้ากันได้ในการตั้งค่าปัจจุบัน ไดรเวอร์ Adreno Turnip ไม่สามารถเปิดการรองรับ GPU ของ MediaTek/Mali ได้</string>
+    <string name="session_end_inet_blocked">Android กำลังบล็อกการเข้าถึงเครือข่ายของ DroidDeck ซึ่งหยุดการเชื่อมต่อภายในเครื่องของ Steam ด้วย อนุญาตการเข้าถึงเครือข่ายหรือข้อมูลมือถือสำหรับ DroidDeck ในข้อมูลแอป แล้วลองอีกครั้ง</string>
     <string name="setup_group_memory">หน่วยความจำ</string>
     <string name="setup_clear_cached">ปิดแอปที่แคชไว้ก่อนเริ่มเซสชัน</string>
     <string name="setup_clear_cached_hint">เมื่อเซสชันเริ่ม DroidDeck จะปิดแอปที่ Android พักไว้ในพื้นหลัง เพื่อให้เกมมีหน่วยความจำมากขึ้น ต้องเปิด Wireless debugging ไว้</string>

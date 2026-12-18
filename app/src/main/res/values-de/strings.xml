@@ -4034,6 +4034,7 @@
     <string name="session_end_fex_kernel">x86-Programme und der x86-64-Steam-Client laufen über FEX, das nicht gestartet werden kann, weil der Linux-Kernel dieses Geräts (%1$s) keine CPU-ID-Register bereitstellt (cpuid fehlt).</string>
     <string name="session_end_vulkan_device">Der Linux-Grafiktreiber hat kein nutzbares Vulkan-Gerät gefunden. Prüfe, ob der ausgewählte Linux-GPU-Treiber diese GPU unterstützt.</string>
     <string name="session_end_gpu_unsupported">Diese Sitzung kann nicht starten, weil es für diese GPU in der aktuellen Konfiguration keinen kompatiblen Linux-Vulkan-Treiber gibt. Adreno-Turnip-Treiber können keine Unterstützung für MediaTek/Mali-GPUs aktivieren.</string>
+    <string name="session_end_inet_blocked">Android blockiert den Netzwerkzugriff von DroidDeck, wodurch auch interne lokale Verbindungen von Steam verhindert werden. Erlaube DroidDeck in App-Info den Netzwerk- oder Mobilfunkzugriff und versuche es erneut.</string>
     <string name="setup_group_memory">Arbeitsspeicher</string>
     <string name="setup_clear_cached">Apps im Cache vor einer Sitzung schließen</string>
     <string name="setup_clear_cached_hint">Beim Start einer Sitzung schließt DroidDeck die Apps, die Android im Hintergrund vorhält, damit das Spiel mehr Arbeitsspeicher hat. „Debugging über WLAN“ muss aktiviert sein.</string>
