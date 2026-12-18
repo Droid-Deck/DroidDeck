@@ -680,8 +680,6 @@ else
   [ $back -gt 0 ] && echo "$(date +%H:%M:%S) dd-directcontroller off: Wine's xinput again"
 fi
 # dd-directcontroller end
-# A Windows path (an Xbox game on its own drive letter) starts in the folder Steam gave.
-case "$EXE" in [A-Za-z]:[\\/]*) ;; *) cd "$(dirname "$EXE")" || exit 1 ;; esac
 
 if [ "$verb" = runinprefix ]; then
   wine_ "$EXE" "$@"
