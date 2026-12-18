@@ -324,6 +324,7 @@ class AgentSecurityTest {
     @Test fun preferencesCannotWriteTheGateOrUsePathAliases() {
         AgentAccess.setCommandsEnabled(context, true)
         refused("PROTECTED_PREFS") { AgentPrefs.set(context, "agent", "commands", "bool", "true") }
+        refused("PROTECTED_PREFS") { AgentPrefs.set(context, "storage-cleanup", "preserve_game_files", "bool", "false") }
         for (name in listOf("../agent", "./agent", "/agent", "agent/../agent")) {
             refused("INVALID_PREF") { AgentPrefs.set(context, name, "commands", "bool", "true") }
             refused("INVALID_PREF") { AgentPrefs.get(context, name) }
