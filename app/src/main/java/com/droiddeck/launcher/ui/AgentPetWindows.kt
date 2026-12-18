@@ -80,12 +80,10 @@ import kotlin.math.abs
 import kotlin.math.hypot
 import kotlin.math.roundToInt
 
-/**
- * Where the pet is on the screen and how it moves: dragged anywhere, then settling against the
- * nearer side edge, or dropped on the close target to turn it off. While its chat is open it is
- * docked at the top corner, the way a chat head hops up when its conversation opens, and goes home
- * when the chat closes. Positions are screen pixels.
- */
+// Where the pet is on the screen and how it moves: dragged anywhere, then settling against the
+// nearer side edge, or dropped on the close target to turn it off. While its chat is open it is
+// docked at the top corner, the way a chat head hops up when its conversation opens, and goes home
+// when the chat closes. Positions are screen pixels.
 internal class PetMotion(private val context: Context) {
     var x by mutableFloatStateOf(0f)
         private set
@@ -99,7 +97,7 @@ internal class PetMotion(private val context: Context) {
         private set
     var height by mutableFloatStateOf(0f)
         private set
-    /** Docked for the chat; where to go back to is kept as a side and a relative height. */
+    // Docked for the chat; where to go back to is kept as a side and a relative height.
     var docked by mutableStateOf(false)
         private set
     private val density = context.resources.displayMetrics.density
@@ -116,14 +114,14 @@ internal class PetMotion(private val context: Context) {
     val dockX get() = width - size - margin
 
     private companion object {
-        /** The share of the pet that hangs past the edge it rests against. */
+        // The share of the pet that hangs past the edge it rests against.
         const val TUCK = 0.2f
     }
     val dockY get() = inset
     val target get() = Pair(width / 2, height - 72 * density)
     val overTarget get() = dragging && hypot(x + size / 2 - target.first, y + size / 2 - target.second) < size
 
-    /** Fits the pet into a [w] by [h] screen, keeping its side and relative height, as after a rotation. */
+    // Fits the pet into a [w] by [h] screen, keeping its side and relative height, as after a rotation.
     fun fit(w: Float, h: Float) {
         if (w <= 0 || h <= 0 || (w == width && h == height)) return
         val first = width == 0f
@@ -145,10 +143,10 @@ internal class PetMotion(private val context: Context) {
     private var home = 0f
     private fun travel() = (height - size - inset * 2).coerceAtLeast(0f)
     private fun fractionOf(at: Float) = if (travel() > 0) ((at - inset) / travel()).coerceIn(0f, 1f) else 0f
-    /** At rest the pet tucks part of itself past the screen edge, as a chat head does. */
+    // At rest the pet tucks part of itself past the screen edge, as a chat head does.
     private fun edge(side: Boolean) = if (side) width - size * (1f - TUCK) else -size * TUCK
 
-    /** Hops up to the top corner for the chat. */
+    // Hops up to the top corner for the chat.
     fun dock() {
         if (docked) return
         home = fractionOf(y)
@@ -156,7 +154,7 @@ internal class PetMotion(private val context: Context) {
         glide(dockX, dockY, 260, OvershootInterpolator(0.9f))
     }
 
-    /** Goes back to where it was before the chat opened. */
+    // Goes back to where it was before the chat opened.
     fun undock() {
         if (!docked) return
         docked = false
@@ -175,7 +173,7 @@ internal class PetMotion(private val context: Context) {
         y += dy
     }
 
-    /** A drag the system took away: the pet goes back to an edge, never to the close target. */
+    // A drag the system took away: the pet goes back to an edge, never to the close target.
     fun cancel() {
         if (!dragging) return
         dragging = false
@@ -185,7 +183,7 @@ internal class PetMotion(private val context: Context) {
         spring.start(x, y, 0f, 0f, edge(right), toY)
     }
 
-    /** Ends a drag let go at [vx], [vy] pixels per second; true when the pet was dropped on the close target. */
+    // Ends a drag let go at [vx], [vy] pixels per second; true when the pet was dropped on the close target.
     fun end(vx: Float = 0f, vy: Float = 0f): Boolean {
         val dismissed = overTarget
         dragging = false
@@ -216,7 +214,7 @@ internal class PetMotion(private val context: Context) {
     }
 }
 
-/** Lets a ComposeView live in a window no activity owns. */
+// Lets a ComposeView live in a window no activity owns.
 private class OverlayOwner : LifecycleOwner, SavedStateRegistryOwner {
     private val registry = LifecycleRegistry(this)
     private val saved = SavedStateRegistryController.create(this)
@@ -233,22 +231,20 @@ private class OverlayOwner : LifecycleOwner, SavedStateRegistryOwner {
     }
 }
 
-/**
- * The pet over every app, in windows of its own: the pet, its message preview, the close target
- * while it is dragged, and the chat it opens. Needs the "display over other apps" permission.
- */
+// The pet over every app, in windows of its own: the pet, its message preview, the close target
+// while it is dragged, and the chat it opens. Needs the "display over other apps" permission.
 @SuppressLint("ClickableViewAccessibility")
 internal class PetWindows(private val context: Context) {
     private val windows = context.getSystemService(WindowManager::class.java)
     private val owner = OverlayOwner()
     private val motion = PetMotion(context)
     private val scope = MainScope()
-    /** The chat is open, or opening; its window stays up until it has shrunk back into the pet. */
+    // The chat is open, or opening; its window stays up until it has shrunk back into the pet.
     private var chatOpen by mutableStateOf(false)
     private var bubble by mutableStateOf<String?>(null)
     private var bubbleWidth by mutableFloatStateOf(0f)
     private var bubbleHeight by mutableFloatStateOf(0f)
-    /** The windows are in the window manager, so moving one goes through it. */
+    // The windows are in the window manager, so moving one goes through it.
     private var added = false
     private val turns = object : android.content.ComponentCallbacks {
         override fun onConfigurationChanged(newConfig: android.content.res.Configuration) = fitScreen()
@@ -340,11 +336,9 @@ internal class PetWindows(private val context: Context) {
         return Window(frame, params, touchable)
     }
 
-    /**
-     * The system otherwise eases a moved overlay from where it last placed it, so the pet trails behind
-     * the finger, lags the chat as it opens, or flashes at an old spot. setCanPlayMoveAnimation sets the
-     * same flag but makes some ROMs refuse the window, so the flag is set directly.
-     */
+    // The system otherwise eases a moved overlay from where it last placed it, so the pet trails behind
+// the finger, lags the chat as it opens, or flashes at an old spot. setCanPlayMoveAnimation sets the
+// same flag but makes some ROMs refuse the window, so the flag is set directly.
     private fun noMoveAnimation(params: WindowManager.LayoutParams) {
         runCatching {
             val field = WindowManager.LayoutParams::class.java.getField("privateFlags")
@@ -352,7 +346,7 @@ internal class PetWindows(private val context: Context) {
         }
     }
 
-    /** A hidden overlay window still owns its frame, which the system can stretch over the screen, so it also stops taking touches. */
+    // A hidden overlay window still owns its frame, which the system can stretch over the screen, so it also stops taking touches.
     private fun setVisible(window: Window, shown: Boolean) {
         window.view.visibility = if (shown) View.VISIBLE else View.GONE
         setTouchable(window, shown && window.touchable)
@@ -396,12 +390,10 @@ internal class PetWindows(private val context: Context) {
         motion.undock()
     }
 
-    /**
-     * The chat window is always drawn; closed, it waits off the screen and takes neither touches nor
-     * keys, so opening it is a move and not a first layout. Only FLAG_LAYOUT_NO_LIMITS keeps it off the
-     * screen: without it the system moves the window back over the app below, where every touch reaches
-     * that app marked obscured, and apps that filter obscured touches, such as GitHub, ignore them all.
-     */
+    // The chat window is always drawn; closed, it waits off the screen and takes neither touches nor
+// keys, so opening it is a move and not a first layout. Only FLAG_LAYOUT_NO_LIMITS keeps it off the
+// screen: without it the system moves the window back over the app below, where every touch reaches
+// that app marked obscured, and apps that filter obscured touches, such as GitHub, ignore them all.
     private fun showChat(on: Boolean) {
         chat.params.x = if (on) 0 else OFFSCREEN
         val quiet = WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE or
@@ -410,7 +402,7 @@ internal class PetWindows(private val context: Context) {
         if (added) runCatching { windows.updateViewLayout(chat.view, chat.params) }
     }
 
-    /** The whole screen, the status and navigation bars included, since overlay windows can cover them. */
+    // The whole screen, the status and navigation bars included, since overlay windows can cover them.
     private fun fitScreen() {
         val bounds = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) windows.maximumWindowMetrics.bounds
         else android.graphics.Point().also { @Suppress("DEPRECATION") windows.defaultDisplay.getRealSize(it) }.let { android.graphics.Rect(0, 0, it.x, it.y) }
@@ -424,7 +416,7 @@ internal class PetWindows(private val context: Context) {
         owner.destroy()
     }
 
-    /** Drags and taps on the pet, in screen coordinates, since its window moves under the finger. */
+    // Drags and taps on the pet, in screen coordinates, since its window moves under the finger.
     private inner class DragTouch : View.OnTouchListener {
         private val slop = ViewConfiguration.get(context).scaledTouchSlop
         private var downX = 0f
@@ -434,7 +426,7 @@ internal class PetWindows(private val context: Context) {
         private var moved = false
         private var tracker: android.view.VelocityTracker? = null
 
-        /** The window moves under the finger, so velocity is measured on the screen. */
+        // The window moves under the finger, so velocity is measured on the screen.
         private fun track(e: MotionEvent) {
             val onScreen = MotionEvent.obtain(e).apply { setLocation(e.rawX, e.rawY) }
             (tracker ?: android.view.VelocityTracker.obtain().also { tracker = it }).addMovement(onScreen)
@@ -489,12 +481,10 @@ internal class PetWindows(private val context: Context) {
     }
 }
 
-/**
- * The floating chat, opened the way a chat head opens its conversation: the pet hops into the top
- * corner while the whole conversation scales up out of it and fades in, and closing shrinks it back
- * into the pet as the pet glides home. In landscape it sits beside the docked pet, in portrait
- * under it. Its contents are built while it is closed, so opening only animates.
- */
+// The floating chat, opened the way a chat head opens its conversation: the pet hops into the top
+// corner while the whole conversation scales up out of it and fades in, and closing shrinks it back
+// into the pet as the pet glides home. In landscape it sits beside the docked pet, in portrait
+// under it. Its contents are built while it is closed, so opening only animates.
 @Composable
 internal fun PetChat(
     open: Boolean, motion: PetMotion, onClose: () -> Unit,
