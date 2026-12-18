@@ -33,7 +33,8 @@ ends. It runs for 8–120 seconds plus setup and final checks. It never launches
 SurfaceFlinger statistics or changes charging. Release the device after restoring your session
 and settings. Guarded preflight and probe commands use `droiddeckctl --new-work` to decline a
 pending handoff or queued waiter. Admission leaves the expiry unchanged and requires at least
-90 seconds remaining to cover the first one-minute heartbeat. A valid `reserve --human` token
+four minutes remaining. This covers the 120-second probe and its 100-second command timeout
+margin even if a handoff stops renewal immediately. A valid `reserve --human` token
 works for its owner. The probe is unpacked, verified and cleaned up
 inside one device command, so a later handoff does not require a second command to delete it.
 If the session changes or a handoff prevents final verification, the completed trace is retained

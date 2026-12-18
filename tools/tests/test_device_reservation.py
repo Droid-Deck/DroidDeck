@@ -53,10 +53,12 @@ class ReservationTest(unittest.TestCase):
                 lease.change(state, 900, 1800, "windows", "admit")
             self.assertEqual(before, state["lease"])
         self.state["lease"]["human"] = True
-        self.assertTrue(lease.change(self.state, 900, 1800, "windows", "admit"))
+        self.assertTrue(lease.change(self.state, 760, 1660, "windows", "admit"))
         self.assertEqual(self.state["lease"]["until"], 1000)
-        with self.assertRaisesRegex(lease.LeaseError, "ending soon"):
-            lease.change(self.state, 911, 1811, "windows", "admit")
+        for now in (761, 880, 910):
+            with self.assertRaisesRegex(lease.LeaseError, "ending soon"):
+                lease.change(self.state, now, now + 900, "windows", "admit")
+            self.assertEqual(self.state["lease"]["until"], 1000)
 
     def test_watermark_shows_task_without_changing_cli_identity(self):
         self.state["lease"].update(owner="Claude@desktop/abc", purpose="  Library\nratings ", pr=4114, hidden=140)

@@ -241,8 +241,8 @@ def change(state, now, wall, key, action, *, info=None, seconds=900, queue=False
     elif action == "admit" and (line or state.get("_requested") or "_personal" in state):
         raise LeaseError("Device handoff requested. Release before starting new work.")
     elif action == "admit":
-        # Leave room for the first one-minute heartbeat without extending a racing handoff.
-        if lease["until"] - now < 90:
+        # A handoff stops renewal. Cover the longest probe command (120 s + 100 s timeout margin).
+        if lease["until"] - now < 240:
             raise LeaseError("Reservation ending soon. Use hold before starting new work.")
         lease["beat"] = now
     elif action == "release":
