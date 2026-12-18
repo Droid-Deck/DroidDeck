@@ -44,7 +44,6 @@
 // DD_DIRECTCONTROLLER_PATHMODE      auto (default) | wine | unix | z: which DOS path form to use
 // DD_DIRECTCONTROLLER_SOURCE        auto (default) | steam | droiddeck: which pads XInput reads
 // DD_DIRECTCONTROLLER_MEASURE=1     the lag measurement above
-// /
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
 
