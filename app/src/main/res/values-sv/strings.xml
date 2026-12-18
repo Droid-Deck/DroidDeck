@@ -3767,6 +3767,7 @@
     <string name="glasses_hands_calibration_verified">Uppmätt kalibrering verifierad</string>
     <string name="glasses_hands_calibration_required">Validering krävs</string>
     <string name="glasses_hands_calibration_required_hint">Kontroller som används med bara händer blir tillgängliga efter att den uppmätta avståndskontrollen har godkänts.</string>
+    <string name="tracking_recovery_read_error">Glasögonen är anslutna, men spårningsdata kunde inte läsas. Försök igen eller öppna inställningarna.</string>
     <string name="tracking_recovery_lost">Spårning förlorad</string>
     <string name="tracking_recovery_look">Titta långsamt omkring i ett väl upplyst rum.\nHåll spårningskamerorna borta och vänd dig mot möbler eller andra synliga detaljer.</string>
     <string name="tracking_recovery_restart_help">Fortfarande fast? På din telefon: smarta glasögon → Spårning → Öppna inställning → Visa diagnostik → Starta om spårning.</string>

@@ -6,6 +6,15 @@ import org.junit.Test
 class TrackingRecoveryTest {
     private val connected = GlassesState(present = true, connected = true, controllable = true)
 
+    @Test fun failedReadsOfferRetryOnlyWhileTheGlassesArePresent() {
+        val failed = connected.copy(connected = false, poseReadFailed = true)
+        val status = SpatialTrackingStatus(headFresh = true, trackingValid = true)
+        assertEquals(TrackingRecovery.READ_ERROR, TrackingRecovery.forSession(true, failed, status))
+        assertEquals(TrackingRecovery.DISCONNECTED, TrackingRecovery.forSession(true, failed.copy(present = false), status))
+        assertNull(TrackingRecovery.forSession(false, failed, status))
+        assertNull(TrackingRecovery.forSession(true, connected, status))
+    }
+
     @Test fun restartingTheControlLinkWithGlassesPresentIsNotAnUnplug() {
         val restarting = connected.copy(connected = false)
         val previous = SpatialTrackingStatus(trackingValid = true, headFresh = true)

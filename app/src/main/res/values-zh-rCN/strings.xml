@@ -3737,6 +3737,7 @@
     <string name="glasses_hands_calibration_verified">测量校准已验证</string>
     <string name="glasses_hands_calibration_required">需要验证</string>
     <string name="glasses_hands_calibration_required_hint">通过测量距离检查后，即可使用裸手操作控制器。</string>
+    <string name="tracking_recovery_read_error">眼镜已连接，但无法读取追踪数据。请重试或打开设置。</string>
     <string name="tracking_recovery_lost">追踪丢失</string>
     <string name="tracking_recovery_restart_help">还卡住了吗？在手机上：智能眼镜→跟踪→打开设置→显示诊断→重新启动跟踪。</string>
     <string name="tracking_recovery_disconnected">智能眼镜断开连接</string>

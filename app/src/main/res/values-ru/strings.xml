@@ -3848,6 +3848,7 @@
     <string name="glasses_hands_calibration_verified">Калибровка измерена и подтверждена</string>
     <string name="glasses_hands_calibration_required">Требуется проверка</string>
     <string name="glasses_hands_calibration_required_hint">Контроллеры, управляемые голыми руками, становятся доступны после успешного прохождения проверки расстояния.</string>
+    <string name="tracking_recovery_read_error">Очки подключены, но не удалось прочитать данные отслеживания. Повторите попытку или откройте настройки.</string>
     <string name="tracking_recovery_lost">Отслеживание потеряно</string>
     <string name="tracking_recovery_look">Медленно осмотритесь в хорошо освещённой комнате.\nНе закрывайте камеры слежения и смотрите на мебель или другие хорошо различимые детали.</string>
     <string name="tracking_recovery_restart_help">Все еще застряли? На телефоне: умные очки → Отслеживание → Открыть настройку → Показать диагностику → Перезапустить отслеживание.</string>

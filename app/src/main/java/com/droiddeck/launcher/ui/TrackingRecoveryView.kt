@@ -16,12 +16,15 @@ import android.widget.Button
 import android.widget.FrameLayout
 import androidx.compose.ui.graphics.toArgb
 import com.droiddeck.launcher.R
+import com.droiddeck.launcher.glasses.Glasses
 import com.droiddeck.launcher.glasses.TrackingRecovery
 import com.droiddeck.launcher.glasses.SpatialTracking
 import kotlin.math.roundToInt
 
 internal class TrackingRecoveryView(
     context: Context,
+    private val onSettings: () -> Unit,
+    private val onRetry: () -> Unit = { Glasses.retryPoseReads() },
     private val onRecenter: () -> Unit = { SpatialTracking.recenter(false) },
 ) : FrameLayout(context) {
     private var recovery: TrackingRecovery? = null
@@ -51,6 +54,7 @@ internal class TrackingRecoveryView(
         blocks = state?.let {
             val (title, body, help) = when (it) {
                 TrackingRecovery.DISCONNECTED -> Triple(R.string.tracking_recovery_disconnected, R.string.tracking_recovery_connect, R.string.tracking_recovery_usb_help)
+                TrackingRecovery.READ_ERROR -> Triple(R.string.tracking_recovery_lost, R.string.tracking_recovery_read_error, R.string.tracking_recovery_automatic)
                 TrackingRecovery.LOST -> Triple(R.string.tracking_recovery_lost, R.string.tracking_recovery_look, R.string.tracking_recovery_restart_help)
                 TrackingRecovery.RECENTER -> Triple(R.string.tracking_recovery_recenter, R.string.tracking_recovery_recenter_steps, R.string.tracking_recovery_recenter_help)
                 TrackingRecovery.STABILIZING -> Triple(R.string.tracking_recovery_stabilizing, R.string.tracking_recovery_hold, R.string.tracking_recovery_automatic)
@@ -69,18 +73,30 @@ internal class TrackingRecoveryView(
         } ?: emptyList()
         if (state == null) contentDescription = null
         removeAllViews()
-        if (state == TrackingRecovery.RECENTER) repeat(eyes) { eye ->
-            addView(Button(context).apply {
-                setText(R.string.glasses_phone_recenter)
-                isAllCaps = false
-                setPadding(0, 0, 0, 0)
-                setTextColor(palette.onPrimary.toArgb())
-                typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
-                background = RippleDrawable(ColorStateList.valueOf(palette.onPrimary.copy(alpha = 0.18f).toArgb()),
-                    GradientDrawable().apply { setColor(palette.primary.toArgb()); cornerRadius = 1000f }, null)
-                if (eye > 0) importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO
-                setOnClickListener { if (recovery == TrackingRecovery.RECENTER) onRecenter() }
-            }, LayoutParams(0, 0, Gravity.TOP or Gravity.LEFT))
+        val actions = when (state) {
+            TrackingRecovery.RECENTER -> listOf(R.string.glasses_phone_recenter to onRecenter)
+            TrackingRecovery.READ_ERROR -> listOf(R.string.sync_failed_retry to onRetry, R.string.drawer_page_settings to onSettings)
+            else -> emptyList()
+        }
+        repeat(eyes) { eye ->
+            actions.forEachIndexed { index, (label, action) ->
+                val primary = index == 0
+                addView(Button(context).apply {
+                    setText(label)
+                    isAllCaps = false
+                    setPadding(0, 0, 0, 0)
+                    val ink = if (primary) palette.onPrimary else palette.primary
+                    setTextColor(ink.toArgb())
+                    typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
+                    background = RippleDrawable(ColorStateList.valueOf(ink.copy(alpha = 0.18f).toArgb()),
+                        GradientDrawable().apply {
+                            setColor(palette.primary.copy(alpha = if (primary) 1f else 0.12f).toArgb())
+                            cornerRadius = 1000f
+                        }, null)
+                    if (eye > 0) importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO
+                    setOnClickListener { if (recovery == state && parent === this@TrackingRecoveryView) action() }
+                }, LayoutParams(0, 0, Gravity.TOP or Gravity.LEFT))
+            }
         }
         requestLayout()
         invalidate()
@@ -96,13 +112,21 @@ internal class TrackingRecoveryView(
         if (action) scale = minOf(scale, (height - minButton) / (textHeight + 120f))
         val buttonHeight = if (action) maxOf(64f * scale, minButton) else 0f
         cardHeight = textHeight * scale + buttonHeight
-        for (eye in 0 until childCount) {
-            val button = getChildAt(eye) as Button
-            button.setTextSize(TypedValue.COMPLEX_UNIT_PX, minOf(26f * scale, buttonHeight * 0.44f))
+        val columns = childCount / eyes
+        for (index in 0 until childCount) {
+            val button = getChildAt(index) as Button
+            val eye = index / columns
+            val column = index % columns
+            val slot = 680f * scale / columns
+            val size = minOf(26f * scale, buttonHeight * 0.44f)
+            button.setTextSize(TypedValue.COMPLEX_UNIT_PX, size)
+            val labelWidth = button.paint.measureText(button.text.toString())
+            if (labelWidth > slot - 48f * scale && labelWidth > 0)
+                button.setTextSize(TypedValue.COMPLEX_UNIT_PX, size * (slot - 48f * scale) / labelWidth)
             (button.layoutParams as LayoutParams).apply {
-                width = (660f * scale).roundToInt()
+                width = (slot - 20f * scale).roundToInt()
                 this.height = buttonHeight.roundToInt()
-                leftMargin = (eye * eyeWidth + (eyeWidth - width) / 2f).roundToInt()
+                leftMargin = (eye * eyeWidth + (eyeWidth - 660f * scale) / 2f + column * slot).roundToInt()
                 topMargin = ((MeasureSpec.getSize(heightMeasureSpec) + cardHeight) / 2f - 40f * scale - buttonHeight).roundToInt()
             }
         }

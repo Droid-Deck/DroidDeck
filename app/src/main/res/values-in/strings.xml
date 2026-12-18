@@ -3739,6 +3739,7 @@
     <string name="glasses_hands_calibration_verified">Kalibrasi terukur terverifikasi</string>
     <string name="glasses_hands_calibration_required">Validasi diperlukan</string>
     <string name="glasses_hands_calibration_required_hint">Pengontrol yang dioperasikan dengan tangan kosong tersedia setelah pemeriksaan jarak terukur berhasil.</string>
+    <string name="tracking_recovery_read_error">Kacamata terhubung, tetapi data pelacakan tidak dapat dibaca. Coba lagi atau buka setelan.</string>
     <string name="tracking_recovery_lost">Pelacakan hilang</string>
     <string name="tracking_recovery_look">Lihat sekeliling perlahan di ruangan yang terang.\nJaga agar kamera pelacak tetap bersih dan menghadap ke furnitur atau detail lain yang terlihat.</string>
     <string name="tracking_recovery_restart_help">Masih buntu? Di ponsel Anda: kacamata pintar → Pelacakan → Buka pengaturan → Tampilkan diagnostik → Mulai ulang pelacakan.</string>

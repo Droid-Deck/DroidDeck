@@ -3928,6 +3928,7 @@
     <string name="glasses_hands_calibration_verified">تم التحقق من صحة المعايرة المقاسة</string>
     <string name="glasses_hands_calibration_required">يلزم التحقق</string>
     <string name="glasses_hands_calibration_required_hint">تصبح وحدات التحكم التي يتم تشغيلها باليدين متاحة بعد اجتياز فحص المسافة المقاسة.</string>
+    <string name="tracking_recovery_read_error">النظارة متصلة، لكن تعذّرت قراءة بيانات التتبع. حاول مرة أخرى أو افتح الإعدادات.</string>
     <string name="tracking_recovery_lost">فقد التتبع</string>
     <string name="tracking_recovery_look">انظر حولك ببطء في غرفة مضاءة جيدًا.\nحافظ على خلو مجال رؤية كاميرات التتبع، ووجه نظرك نحو الأثاث أو أي تفاصيل مرئية أخرى.</string>
     <string name="tracking_recovery_restart_help">لا تزال عالقة؟ على هاتفك: النظارات الذكية → التتبع → فتح الإعداد → إظهار التشخيص → إعادة تشغيل التتبع.</string>

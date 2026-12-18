@@ -3737,6 +3737,7 @@
     <string name="glasses_hands_calibration_verified">측정된 보정 확인됨</string>
     <string name="glasses_hands_calibration_required">검증 필요</string>
     <string name="glasses_hands_calibration_required_hint">측정 거리 확인이 완료되면 맨손으로 조작하는 컨트롤러를 사용할 수 있습니다.</string>
+    <string name="tracking_recovery_read_error">안경이 연결되어 있지만 추적 데이터를 읽을 수 없습니다. 다시 시도하거나 설정을 여세요.</string>
     <string name="tracking_recovery_lost">추적 실패</string>
     <string name="tracking_recovery_disconnected">스마트 안경 연결이 끊어졌습니다.</string>
     <string name="spatial_capturing">캡처하는 중…</string>

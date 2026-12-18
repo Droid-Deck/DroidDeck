@@ -3832,6 +3832,7 @@
     <string name="glasses_hands_calibration_verified">Calibração medida verificada</string>
     <string name="glasses_hands_calibration_required">Validação necessária</string>
     <string name="glasses_hands_calibration_required_hint">Controladores operados com as mãos nuas ficam disponíveis após a verificação da distância medida ser aprovada.</string>
+    <string name="tracking_recovery_read_error">Os óculos estão conectados, mas não foi possível ler os dados de rastreamento. Tente novamente ou abra as configurações.</string>
     <string name="tracking_recovery_lost">Rastreamento perdido</string>
     <string name="tracking_recovery_restart_help">Ainda preso? No seu telefone: óculos inteligentes → Rastreamento → Abrir configuração → Mostrar diagnóstico → Reiniciar rastreamento.</string>
     <string name="tracking_recovery_disconnected">Óculos inteligentes desconectados</string>

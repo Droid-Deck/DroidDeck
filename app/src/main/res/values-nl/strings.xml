@@ -3767,6 +3767,7 @@
     <string name="glasses_hands_calibration_verified">Gemeten kalibratie geverifieerd</string>
     <string name="glasses_hands_calibration_required">Validatie vereist</string>
     <string name="glasses_hands_calibration_required_hint">Bedieningselementen die met de blote handen worden bediend, worden beschikbaar nadat de controle van de gemeten afstand is geslaagd.</string>
+    <string name="tracking_recovery_read_error">De bril is verbonden, maar de trackinggegevens konden niet worden gelezen. Probeer het opnieuw of open de instellingen.</string>
     <string name="tracking_recovery_lost">Tracking verloren</string>
     <string name="tracking_recovery_look">Kijk langzaam rond in een goed verlichte ruimte.\nHoud de trackingcamera\'s vrij en richt ze op meubels of andere zichtbare details.</string>
     <string name="tracking_recovery_restart_help">Zit je nog steeds vast? Op uw telefoon: slimme bril → Volgen → Open instellingen → Diagnose weergeven → Volg opnieuw starten.</string>

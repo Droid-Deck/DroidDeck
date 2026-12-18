@@ -3768,6 +3768,7 @@
     <string name="glasses_hands_calibration_verified">Mitattu kalibrointi vahvistettu</string>
     <string name="glasses_hands_calibration_required">Vahvistus vaaditaan</string>
     <string name="glasses_hands_calibration_required_hint">Paljain käsin käytettävät ohjaimet tulevat saataville, kun mitattu etäisyystarkistus on suoritettu.</string>
+    <string name="tracking_recovery_read_error">Lasit on yhdistetty, mutta seurantatietoja ei voitu lukea. Yritä uudelleen tai avaa asetukset.</string>
     <string name="tracking_recovery_lost">Seuranta menetetty</string>
     <string name="tracking_recovery_look">Katsele hitaasti ympärillesi hyvin valaistussa huoneessa.\nPidä seurantakameroiden näkymä esteettömänä ja katso huonekaluja tai muita näkyviä yksityiskohtia kohti.</string>
     <string name="tracking_recovery_restart_help">Oletko edelleen jumissa? Puhelimessa: älylasit → Seuranta → Avaa asetukset → Näytä diagnostiikka → Aloita seuranta uudelleen.</string>

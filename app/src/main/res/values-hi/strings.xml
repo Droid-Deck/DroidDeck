@@ -3768,6 +3768,7 @@
     <string name="glasses_hands_calibration_verified">मापे गए कैलिब्रेशन को वेरिफ़ाई किया गया</string>
     <string name="glasses_hands_calibration_required">वैलिडेशन ज़रूरी है</string>
     <string name="glasses_hands_calibration_required_hint">मापी गई दूरी की जाँच पास होने के बाद, नंगे हाथों से ऑपरेट किए जाने वाले कंट्रोलर उपलब्ध हो जाते हैं।</string>
+    <string name="tracking_recovery_read_error">चश्मा कनेक्ट है, लेकिन ट्रैकिंग डेटा पढ़ा नहीं जा सका। फिर से कोशिश करें या सेटिंग खोलें।</string>
     <string name="tracking_recovery_lost">ट्रैकिंग खो गई</string>
     <string name="tracking_recovery_look">अच्छी रोशनी वाले कमरे में धीरे-धीरे चारों ओर देखें।\nट्रैकिंग कैमरे साफ़ रखें और फ़र्नीचर या दूसरी दिखने वाली डिटेल की ओर मुँह करके रखें।</string>
     <string name="tracking_recovery_restart_help">अभी भी अटके हुए हैं? आपके फ़ोन पर: स्मार्ट चश्मा → ट्रैकिंग → सेटअप खोलें → डायग्नोस्टिक्स दिखाएँ → ट्रैकिंग पुनरारंभ करें।</string>

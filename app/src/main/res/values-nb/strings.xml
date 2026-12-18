@@ -3768,6 +3768,7 @@
     <string name="glasses_hands_calibration_verified">Målt kalibrering bekreftet</string>
     <string name="glasses_hands_calibration_required">Validering kreves</string>
     <string name="glasses_hands_calibration_required_hint">Kontrollere som betjenes med bare hender blir tilgjengelige etter at den målte avstandskontrollen er bestått.</string>
+    <string name="tracking_recovery_read_error">Brillene er tilkoblet, men sporingsdataene kunne ikke leses. Prøv på nytt eller åpne innstillingene.</string>
     <string name="tracking_recovery_lost">Sporing tapt</string>
     <string name="tracking_recovery_look">Se deg sakte rundt i et godt opplyst rom.\nHold sikten til sporingskameraene fri og vend deg mot møbler eller andre synlige detaljer.</string>
     <string name="tracking_recovery_restart_help">Fortsatt fast? På telefonen: smartbriller → Sporing → Åpne oppsett → Vis diagnostikk → Start sporing på nytt.</string>

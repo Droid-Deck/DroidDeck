@@ -4221,6 +4221,7 @@
     <string name="glasses_hands_calibration_verified">Measured calibration verified</string>
     <string name="glasses_hands_calibration_required">Validation required</string>
     <string name="glasses_hands_calibration_required_hint">Hand controllers become available after the measured distance check passes.</string>
+    <string name="tracking_recovery_read_error">The glasses are connected, but we couldn’t read tracking data. Try again or open settings.</string>
     <string name="tracking_recovery_lost">Tracking lost</string>
     <string name="tracking_recovery_look">Look around slowly in a well-lit room.\nKeep the tracking cameras clear and face furniture or other visible detail.</string>
     <string name="tracking_recovery_restart_help">Still stuck? On your phone: Glasses → Tracking → Open setup → Show diagnostics → Restart tracking.</string>

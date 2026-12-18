@@ -3768,6 +3768,7 @@
     <string name="glasses_hands_calibration_verified">Измереното калибриране е потвърдено</string>
     <string name="glasses_hands_calibration_required">Изисква се валидиране</string>
     <string name="glasses_hands_calibration_required_hint">Контролери, управлявани с голи ръце, стават достъпни след преминаване на проверката на измереното разстояние.</string>
+    <string name="tracking_recovery_read_error">Очилата са свързани, но данните за проследяване не могат да се прочетат. Опитайте отново или отворете настройките.</string>
     <string name="tracking_recovery_lost">Загуба на проследяване</string>
     <string name="tracking_recovery_look">Огледайте се бавно в добре осветена стая.\nДръжте камерите за проследяване чисти и ги насочвайте към мебели или други видими детайли.</string>
     <string name="tracking_recovery_restart_help">Все още сте заседнали? На вашия телефон: смарт очила → Проследяване → Отворете настройката → Показване на диагностика → Рестартиране на проследяването.</string>

@@ -3768,6 +3768,7 @@
     <string name="glasses_hands_calibration_verified">Ölçülen kalibrasyon doğrulandı</string>
     <string name="glasses_hands_calibration_required">Doğrulama gerekli</string>
     <string name="glasses_hands_calibration_required_hint">Ölçülen mesafe kontrolü geçtikten sonra çıplak elle çalıştırılan kumandalar kullanılabilir hale gelir.</string>
+    <string name="tracking_recovery_read_error">Gözlük bağlı ancak takip verileri okunamadı. Tekrar deneyin veya ayarları açın.</string>
     <string name="tracking_recovery_lost">İzleme kayboldu</string>
     <string name="tracking_recovery_restart_help">Hala takılıp kaldınız mı? Telefonunuzda: akıllı gözlük → İzleme → Kurulumu aç → Tanılamayı göster → İzlemeyi yeniden başlatın.</string>
     <string name="tracking_recovery_disconnected">Akıllı gözlük bağlantısı kesildi</string>

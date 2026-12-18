@@ -3808,6 +3808,7 @@
     <string name="glasses_hands_calibration_verified">Calibrare măsurată verificată</string>
     <string name="glasses_hands_calibration_required">Validare necesară</string>
     <string name="glasses_hands_calibration_required_hint">Controlerele acționate cu mâinile goale devin disponibile după trecerea verificării distanței măsurate.</string>
+    <string name="tracking_recovery_read_error">Ochelarii sunt conectați, dar datele de urmărire nu au putut fi citite. Încearcă din nou sau deschide setările.</string>
     <string name="tracking_recovery_lost">Urmărire pierdută</string>
     <string name="tracking_recovery_look">Privește încet în jur într-o cameră bine luminată.\nNu acoperi camerele de urmărire și privește spre mobilier sau alte detalii vizibile.</string>
     <string name="tracking_recovery_restart_help">Încă blocat? Pe telefon: Ochelari inteligenți → Urmărire → Deschide configurarea → Afișează diagnostice → Repornește urmărirea.</string>

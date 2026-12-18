@@ -3807,6 +3807,7 @@
     <string name="glasses_hands_calibration_verified">Calibrage mesuré vérifié</string>
     <string name="glasses_hands_calibration_required">Validation requise</string>
     <string name="glasses_hands_calibration_required_hint">Les manettes utilisables à mains nues sont disponibles une fois la vérification de distance effectuée.</string>
+    <string name="tracking_recovery_read_error">Les lunettes sont connectées, mais la lecture des données de suivi a échoué. Réessayez ou ouvrez les paramètres.</string>
     <string name="tracking_recovery_lost">Suivi perdu</string>
     <string name="tracking_recovery_look">Regardez lentement autour de vous dans une pièce bien éclairée.\nAssurez-vous que les caméras de suivi sont dégagées et que vous êtes face à des meubles ou à d\'autres éléments visibles.</string>
     <string name="tracking_recovery_restart_help">Toujours bloqué ? Sur votre téléphone : lunettes intelligentes → Suivi → Ouvrir la configuration → Afficher les diagnostics → Redémarrer le suivi.</string>

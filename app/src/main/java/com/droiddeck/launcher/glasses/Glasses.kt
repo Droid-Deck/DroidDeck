@@ -50,6 +50,7 @@ data class GlassesState(
     val supportsDisplayModeControl: Boolean = true,
     val hasSunblock: Boolean = true,
     val controlError: String? = null,
+    val poseReadFailed: Boolean = false,
     val tracking: Boolean = false,
     val diagonalFovDeg: Float = 46f,
     val noSignal: Boolean = false,
@@ -196,6 +197,10 @@ object Glasses {
     }
 
     fun rescan() = post { refresh() }
+
+    fun retryPoseReads() = post {
+        if (_state.value.poseReadFailed && link == null) refresh(ask = true)
+    }
 
     internal suspend fun installVitureSdk(prepared: VitureSdkImport.Prepared): Unit = suspendCoroutine { result ->
         if (!::handler.isInitialized) {
@@ -803,6 +808,7 @@ object Glasses {
                     else -> Permission.NONE
                 },
                 connected = link?.ready == true,
+                poseReadFailed = it.poseReadFailed && device?.vendorId == VitureProtocol.VENDOR_ID && link == null,
                 controlError = when {
                     m is VitureProtocol.Model && m.needsSdk && !VitureSdk.available -> app.getString(R.string.viture_sdk_required)
                     device == null || link?.ready == true -> null
@@ -971,7 +977,7 @@ object Glasses {
         glassesMode = 0
         autoModeSent = false
         Log.i(TAG, "opened ${model?.name} pid=0x%04X imu=%s".format(device.productId, opened.hasImu))
-        publish { it.copy(connected = opened.ready, controlError = null) }
+        publish { it.copy(connected = opened.ready, controlError = null, poseReadFailed = false) }
         if (opened is VitureSdkLink) readVitureDevice(opened)
         listOf(VitureProtocol.MSG_GET_BRIGHTNESS, VitureProtocol.MSG_GET_VOLUME, VitureProtocol.MSG_GET_DISPLAY).forEachIndexed { i, msg ->
             handler.postDelayed({ if (link === opened) opened.send(msg) }, VitureLink.COMMAND_GAP_MS * (i + 1))
@@ -1108,7 +1114,7 @@ object Glasses {
         override fun onLost() = post {
             if (generation != linkGeneration) return@post
             closeLink()
-            publish { it.copy(controlError = app.getString(R.string.glasses_connection_failed)) }
+            publish { it.copy(poseReadFailed = true, controlError = app.getString(R.string.tracking_recovery_read_error)) }
         }
     }
 

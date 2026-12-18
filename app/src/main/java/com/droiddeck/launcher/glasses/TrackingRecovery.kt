@@ -1,12 +1,13 @@
 package com.droiddeck.launcher.glasses
 
 internal enum class TrackingRecovery {
-    DISCONNECTED, LOST, RECENTER, STABILIZING;
+    DISCONNECTED, READ_ERROR, LOST, RECENTER, STABILIZING;
 
     companion object {
         fun forSession(active: Boolean, glasses: GlassesState, status: SpatialTrackingStatus): TrackingRecovery? = when {
             !active -> null
             !glasses.present -> DISCONNECTED
+            glasses.poseReadFailed && !glasses.canControl -> READ_ERROR
             !glasses.canControl -> LOST
             status.trackingValid -> null
             !status.headFresh -> LOST

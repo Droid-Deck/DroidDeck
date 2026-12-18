@@ -3848,6 +3848,7 @@
     <string name="glasses_hands_calibration_verified">Naměřená kalibrace ověřena</string>
     <string name="glasses_hands_calibration_required">Vyžadováno ověření</string>
     <string name="glasses_hands_calibration_required_hint">Ovladače ovládané holýma rukama budou k dispozici po úspěšném provedení kontroly naměřené vzdálenosti.</string>
+    <string name="tracking_recovery_read_error">Brýle jsou připojené, ale data sledování se nepodařilo načíst. Zkuste to znovu nebo otevřete nastavení.</string>
     <string name="tracking_recovery_lost">Sledování ztraceno</string>
     <string name="tracking_recovery_look">Pomalu se rozhlédněte v dobře osvětlené místnosti.\nUdržujte sledovací kamery v dostatečné vzdálenosti a natočte je k nábytku nebo jiným viditelným detailům.</string>
     <string name="tracking_recovery_restart_help">Stále se zasekl? Na telefonu: chytré brýle → Sledování → Otevřít nastavení → Zobrazit diagnostiku → Restartovat sledování.</string>

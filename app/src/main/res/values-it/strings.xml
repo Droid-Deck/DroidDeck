@@ -3806,6 +3806,7 @@
     <string name="glasses_hands_calibration_verified">Calibrazione misurata verificata</string>
     <string name="glasses_hands_calibration_required">Validazione richiesta</string>
     <string name="glasses_hands_calibration_required_hint">I controller azionati a mani nude saranno disponibili dopo il superamento del controllo della distanza misurata.</string>
+    <string name="tracking_recovery_read_error">Gli occhiali sono connessi, ma non è stato possibile leggere i dati di tracciamento. Riprova o apri le impostazioni.</string>
     <string name="tracking_recovery_lost">Tracciamento perso</string>
     <string name="tracking_recovery_look">Guardati intorno lentamente in una stanza ben illuminata.\nMantieni le telecamere di tracciamento libere e rivolte verso mobili o altri dettagli visibili.</string>
     <string name="tracking_recovery_restart_help">Ancora bloccato? Sul tuo telefono: occhiali intelligenti → Monitoraggio → Apri configurazione → Mostra diagnostica → Riavvia monitoraggio.</string>

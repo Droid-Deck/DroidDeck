@@ -3722,6 +3722,7 @@
     <string name="glasses_hands_calibration_verified">測定されたキャリブレーションが検証されました</string>
     <string name="glasses_hands_calibration_required">検証が必要です</string>
     <string name="glasses_hands_calibration_required_hint">測定距離チェックに合格すると、素手で操作できるコントローラーが使用可能になります。</string>
+    <string name="tracking_recovery_read_error">グラスは接続されていますが、トラッキングデータを読み取れませんでした。もう一度試すか、設定を開いてください。</string>
     <string name="tracking_recovery_lost">トラッキングが失われました</string>
     <string name="glasses_experimental">Luma Ultraカメラ - 実験的機能</string>
     <string name="glasses_joycons">Joy-Conの位置追跡</string>

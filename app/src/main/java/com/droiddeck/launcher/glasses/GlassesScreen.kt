@@ -13,9 +13,16 @@ import android.view.WindowManager
 import android.widget.FrameLayout
 import kotlin.math.abs
 
-class GlassesScreen(context: Context, display: Display, refreshHz: Int, private val callback: SurfaceHolder.Callback, resolution: GlassesResolution? = null) : Presentation(context, display) {
+class GlassesScreen(
+    context: Context,
+    display: Display,
+    refreshHz: Int,
+    private val callback: SurfaceHolder.Callback,
+    resolution: GlassesResolution? = null,
+    onSettings: () -> Unit = {},
+) : Presentation(context, display) {
     val surfaceView = SurfaceView(getContext())
-    internal val trackingRecovery = com.droiddeck.launcher.ui.TrackingRecoveryView(getContext())
+    internal val trackingRecovery = com.droiddeck.launcher.ui.TrackingRecoveryView(getContext(), onSettings = onSettings)
     val holder: SurfaceHolder get() = surfaceView.holder
     private var wantHz = refreshHz
     private var wantResolution = resolution
