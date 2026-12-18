@@ -142,6 +142,7 @@ void clipboard_init(struct wl_display *d) { (void)d; }
 void text_input_init(struct wl_display *d) { (void)d; }
 void toplevel_icon_init(struct wl_display *d) { (void)d; }
 void single_pixel_init(struct wl_display *d) { (void)d; }
+void tablet_init(struct wl_display *d) { (void)d; }
 void ahb_swapchain_set_mode(int a, int b) { (void)a; (void)b; }
 void droiddeck_color_set_output(int a) { (void)a; g_hdr_count++; }
 void droiddeck_set_mirror_capture(int on) { g_mirror_capture = on; g_mirror_count++; }
