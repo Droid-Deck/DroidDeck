@@ -5,9 +5,11 @@ import android.graphics.LinearGradient
 import android.graphics.Paint
 import android.graphics.Shader
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
@@ -45,6 +47,7 @@ import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
@@ -99,6 +102,7 @@ internal class HudData(
     val redC: (HudMetrics.TempSensor) -> Int?,
     val historySeconds: Int = 0,
     val graphEnd: Long = 0L,
+    val steamClient: Boolean = false,
 ) {
     val frametimeMs: Float? get() = fps?.takeIf { it > 0f }?.let { 1000f / it }
     val hz: Int get() = if (refreshHz > 0) refreshHz else 60
@@ -540,33 +544,70 @@ private fun ColumnScope.Heat(d: HudData) {
     }
 }
 
+private const val GAME_CAPSULE_RATIO = 2f / 3f
+
+internal fun gameCapsuleWidth(width: Dp, height: Dp): Dp =
+    minOf(width * 0.40f, height * GAME_CAPSULE_RATIO, 228.dp)
+
 @Composable
 private fun ColumnScope.GameCard(d: HudData, accent: Color) {
-    Row(Modifier.weight(1f).fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(20.dp)) {
-        Box(
-            Modifier.width(150.dp).fillMaxHeight().clip(RoundedCornerShape(10.dp))
-                .background(Brush.linearGradient(listOf(lerp(accent, Color.Black, 0.55f), Color(0xFF0B0D10)))),
-            contentAlignment = Alignment.BottomStart,
+    BoxWithConstraints(Modifier.weight(1f).fillMaxWidth()) {
+        val artWidth = gameCapsuleWidth(maxWidth, maxHeight)
+        val gap = if (maxWidth < 420.dp) 12.dp else 20.dp
+        val detailWidth = maxWidth - artWidth - gap
+        val scale = min(maxHeight / 222.dp, detailWidth / 235.dp).coerceIn(0.60f, 1.12f)
+        if (artWidth > 0.dp) Row(
+            Modifier.fillMaxSize(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(gap),
         ) {
-            if (d.cover != null) AsyncImage(model = d.cover, contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
-            else Text(d.title.orEmpty(), fontSize = 20.sp, fontWeight = FontWeight.Bold, color = Color.White.copy(alpha = 0.85f), maxLines = 3,
-                modifier = Modifier.padding(12.dp))
-        }
-        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            Text(d.title.orEmpty(), fontSize = 26.sp, fontWeight = FontWeight.Bold, color = Color.White, maxLines = 2, overflow = TextOverflow.Ellipsis)
-            d.played?.let { Small(stringResource(R.string.stats_hud_playing_for, it), 13.5.sp) }
-            Line(buildAnnotatedString {
-                withStyle(SpanStyle(color = accent)) { append(d.engine) }
-                if (d.engine.isNotEmpty() && d.proton != null) withStyle(SpanStyle(color = HudInk.dim)) { append(" · ") }
-                d.proton?.let { withStyle(SpanStyle(color = HudInk.vram)) { append(it) } }
-            }, 13.5.sp)
-            if (d.resolution.isNotEmpty()) Small(d.resolution, 13.5.sp)
-            Big(f1(d.fps), "fps", 60.sp, accent, glow = true, unitScale = 0.3f, modifier = Modifier.padding(top = 6.dp))
-            Line(lowsText(d, 14.sp, accent, deep = false), 14.sp)
+            GameCapsule(d, accent, Modifier.width(artWidth).aspectRatio(GAME_CAPSULE_RATIO))
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp * scale)) {
+                Text(d.title.orEmpty(), fontSize = (26 * scale).sp, fontWeight = FontWeight.Bold, color = Color.White,
+                    maxLines = 2, overflow = TextOverflow.Ellipsis)
+                val detailSize = (13.5f * scale).sp
+                d.played?.let { Small(stringResource(R.string.stats_hud_playing_for, it), detailSize) }
+                if (d.engine.isNotEmpty() || d.proton != null) Line(buildAnnotatedString {
+                    withStyle(SpanStyle(color = accent)) { append(d.engine) }
+                    if (d.engine.isNotEmpty() && d.proton != null) withStyle(SpanStyle(color = HudInk.dim)) { append(" · ") }
+                    d.proton?.let { withStyle(SpanStyle(color = HudInk.vram)) { append(it) } }
+                }, detailSize)
+                if (d.resolution.isNotEmpty()) Small(d.resolution, detailSize)
+                Big(f1(d.fps), "fps", (60 * scale).sp, accent, glow = true, unitScale = 0.3f,
+                    modifier = Modifier.padding(top = 6.dp * scale))
+                val lowSize = (14 * scale).sp
+                Line(lowsText(d, lowSize, accent, deep = false), lowSize)
+            }
         }
     }
     Spacer(Modifier.height(10.dp))
     FrameGraph(d, accent, 40.dp)
+}
+
+@Composable
+private fun GameCapsule(d: HudData, accent: Color, modifier: Modifier) {
+    val colors = if (d.steamClient) listOf(Color(0xFF182A44), Color(0xFF0A1630), Color(0xFF1C547C))
+        else listOf(lerp(accent, Color.Black, 0.55f), Color(0xFF0B0D10))
+    Box(modifier.clip(RoundedCornerShape(10.dp)).background(Brush.linearGradient(colors))) {
+        when {
+            d.steamClient -> {
+                Canvas(Modifier.fillMaxSize()) {
+                    val center = Offset(size.width * 0.5f, size.height * 0.5f)
+                    for (radius in listOf(0.38f, 0.55f, 0.74f)) {
+                        drawCircle(Color(0xFF62BFFC).copy(alpha = 0.16f), size.width * radius,
+                            center, style = Stroke(1.dp.toPx()))
+                    }
+                }
+                Image(painterResource(R.drawable.ic_input_steam), contentDescription = null,
+                    modifier = Modifier.align(Alignment.Center).fillMaxWidth(0.64f).aspectRatio(1f))
+            }
+            d.cover != null -> AsyncImage(model = d.cover, contentDescription = null, contentScale = ContentScale.Fit,
+                modifier = Modifier.fillMaxSize())
+            else -> Text(d.title.orEmpty(), fontSize = 18.sp, fontWeight = FontWeight.Bold,
+                color = Color.White.copy(alpha = 0.85f), maxLines = 3, overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.align(Alignment.BottomStart).padding(12.dp))
+        }
+    }
 }
 
 @Composable
