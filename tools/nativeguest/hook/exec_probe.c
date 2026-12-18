@@ -1,6 +1,6 @@
 // Part of libddnatv-hook.so, included by ddnatv-hook.c (one translation unit, so the
 // parts share their static functions and are built with the same command as before).
-//
+
 // What execve() and posix_spawn() need to know about a program: its ld.so, whether it is a
 // dynamic ELF, a script and its interpreter, and the argument lists built from that.
 
@@ -557,7 +557,7 @@ static int ldso_program_index(char *const argv[], int *has_library_path) {
     return -1;
 }
 
-// ---- dlopen() of a library with a RUNPATH ---------------------------------------------------
+// dlopen() of a library with a RUNPATH
 // A library that a program loads with dlopen() looks for its own dependencies in its RUNPATH, which ld.so
 // opens without the hook: PulseAudio's modules (RUNPATH /usr/lib/aarch64-linux-gnu/pulseaudio) and many
 // plugins did not load. Before the real dlopen(), the dependencies found in the rootfs copies of those
@@ -613,7 +613,7 @@ static int dlopen_preload_deps(const char *path, void *(*orig_dlopen)(const char
     return loaded;
 }
 
-// ---- /etc/ld.so.conf -------------------------------------------------------------------------
+// /etc/ld.so.conf
 // The library directories of /etc/ld.so.conf and the files it includes (/etc/ld.so.conf.d/*.conf),
 // mapped into the rootfs. On Linux, ldconfig turns them into /etc/ld.so.cache, which ld.so reads.
 // Here ld.so would read Android's /etc/ld.so.cache, and the paths in the cache are not mapped into
