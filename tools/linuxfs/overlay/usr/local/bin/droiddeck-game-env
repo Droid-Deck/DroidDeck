@@ -1194,10 +1194,11 @@ def bridge_feature_level(env):
 
 def sync_config(config, app_id):
     games = config.get("games", {})
+    keep = set(SYNC_KEYS) | set(AUDIO_TIMING_KEYS)
     return {
         "version": config.get("version"),
-        "shared": {name: value for name, value in config.get("shared", {}).items() if name in SYNC_KEYS},
-        "games": {app_id: {name: value for name, value in games.get(app_id, {}).items() if name in SYNC_KEYS}},
+        "shared": {name: value for name, value in config.get("shared", {}).items() if name in keep},
+        "games": {app_id: {name: value for name, value in games.get(app_id, {}).items() if name in keep}},
     }
 
 

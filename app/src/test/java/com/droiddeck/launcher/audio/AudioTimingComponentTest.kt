@@ -183,4 +183,67 @@ class AudioTimingComponentTest {
         )
         assertFalse(File(dir, DirectAudioTiming.FILE_NAME).exists())
     }
+
+    @Test
+    fun exactLowLatencyObservationUpdatesBurstAndBufferMetadataEvenWhenEnvStaysEmpty() {
+        val dir = temp.newFolder("session")
+        val component = AudioTimingComponent(
+            sessionRoot = dir,
+            directAudio = true,
+            probe = { DirectAudioTiming.Output(lowLatency = true) },
+            debounceMs = 20L,
+        )
+        component.publishInitial()
+        val initial = File(dir, DirectAudioTiming.FILE_NAME).readText()
+        assertTrue(initial.contains("\"burstMs\":0,\"bufferMs\":0"))
+
+        component.onLogLine(
+            "directaudio-native-sink: open #1: device buffer 576 frames (12 ms), burst 192, capacity 4800, performance mode 12 (asked 12), ring target 576 frames"
+        )
+        val updated = File(dir, DirectAudioTiming.FILE_NAME).readText()
+        assertTrue(updated.contains("\"burstMs\":4,\"bufferMs\":12"))
+        assertTrue(readEnv(dir).isEmpty())
+        component.stop()
+    }
+
+    @Test
+    fun failedObservationWriteKeepsPendingRouteProbeAlive() {
+        val dir = temp.newFolder("session")
+        val fallbackWritten = CountDownLatch(1)
+        val probeCount = AtomicInteger(0)
+        val component = AudioTimingComponent(
+            sessionRoot = dir,
+            directAudio = true,
+            probe = {
+                if (probeCount.incrementAndGet() == 1) {
+                    DirectAudioTiming.Output(lowLatency = true)
+                } else {
+                    fallbackWritten.countDown()
+                    DirectAudioTiming.Output(lowLatency = false, bufferFrames = 4800)
+                }
+            },
+            debounceMs = 80L,
+        )
+        component.publishInitial()
+        component.start()
+        try {
+            component.onDevicesAdded(listOf(99))
+            // Block the exact observation write with a non-empty directory at the temp path.
+            val blocker = File(dir, "${DirectAudioTiming.FILE_NAME}.tmp")
+            blocker.mkdir()
+            File(blocker, "hold").writeText("x")
+            component.onLogLine(
+                "directaudio-native-sink: open #2: device buffer 4800 frames (100 ms), burst 2400, capacity 4800, performance mode 10 (asked 12), ring target 4800 frames"
+            )
+            // Exact write failed; remove the blocker so the still-pending route probe can persist.
+            blocker.deleteRecursively()
+            assertTrue(fallbackWritten.await(2, TimeUnit.SECONDS))
+            val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(2)
+            while (readEnv(dir)["AUDIO_DIRECT_MS"] != "100" && System.nanoTime() < deadline) Thread.sleep(10L)
+            assertEquals("100", readEnv(dir)["AUDIO_DIRECT_MS"])
+            assertEquals("100", readEnv(dir)["PULSE_LATENCY_MSEC"])
+        } finally {
+            component.stop()
+        }
+    }
 }

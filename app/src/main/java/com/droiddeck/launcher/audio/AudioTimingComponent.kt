@@ -26,6 +26,7 @@ class AudioTimingComponent(
     private var routeVersion = 0L
     private var observedVersion = -1L
     private var lastEnv: Map<String, String>? = null
+    private var lastOutput: DirectAudioTiming.Output? = null
     private val knownSinkIds = HashSet<Int>()
     private var executor: ScheduledExecutorService? = null
     private var pendingProbe: ScheduledFuture<*>? = null
@@ -48,10 +49,10 @@ class AudioTimingComponent(
     internal fun onOutputObserved(output: DirectAudioTiming.Output) {
         synchronized(lock) {
             if (stopped) return
+            if (!applyLocked(output, "AAudio")) return
             observedVersion = routeVersion
             pendingProbe?.cancel(false)
             pendingProbe = null
-            applyLocked(output, "AAudio")
         }
     }
 
@@ -94,19 +95,28 @@ class AudioTimingComponent(
         }
     }
 
-    private fun applyLocked(output: DirectAudioTiming.Output, source: String) {
+    private fun applyLocked(output: DirectAudioTiming.Output, source: String): Boolean {
         val env = DirectAudioTiming.sessionVariables(output, directAudio)
-        val first = lastEnv == null
-        if (!first && env == lastEnv) return
-        if (!DirectAudioTiming.write(sessionRoot, output, directAudio)) return
+        val prevEnv = lastEnv
+        val prevOutput = lastOutput
+        val sameMetadata = prevOutput != null &&
+            prevOutput.lowLatency == output.lowLatency &&
+            prevOutput.burstMs == output.burstMs &&
+            prevOutput.bufferMs == output.bufferMs
+        if (prevEnv != null && env == prevEnv && sameMetadata) return true
+        if (!DirectAudioTiming.write(sessionRoot, output, directAudio)) return false
         lastEnv = env
-        val detail = buildString {
-            append(if (output.lowLatency) "low-latency" else "non-low-latency")
-            if (output.burstMs > 0) append(", burst ${output.burstMs} ms")
-            if (output.bufferMs > 0) append(", buffer ${output.bufferMs} ms")
+        lastOutput = output
+        if (prevEnv == null || env != prevEnv) {
+            val detail = buildString {
+                append(if (output.lowLatency) "low-latency" else "non-low-latency")
+                if (output.burstMs > 0) append(", burst ${output.burstMs} ms")
+                if (output.bufferMs > 0) append(", buffer ${output.bufferMs} ms")
+            }
+            val summary = if (env.isEmpty()) "keeps defaults" else env.entries.joinToString(" ") { (k, v) -> "$k=$v" }
+            Log.i(TAG, "audio: output ($source: $detail); timing $summary")
         }
-        val summary = if (env.isEmpty()) "keeps defaults" else env.entries.joinToString(" ") { (k, v) -> "$k=$v" }
-        Log.i(TAG, "audio: output ($source: $detail); timing $summary")
+        return true
     }
 
     override fun start() {

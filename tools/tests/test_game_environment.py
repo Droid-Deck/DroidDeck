@@ -1523,14 +1523,19 @@ class GameEnvironmentTest(unittest.TestCase):
                                     text=True, capture_output=True, check=True)
             self.assertEqual(caller.stdout.strip(), "PULSE_LATENCY_MSEC=90")
 
-            # Per-game / shared game-environment.json overrides audio-timing.json.
+            # Per-game / shared game-environment.json overrides audio-timing.json across all launch verbs.
             config = home / ".config/droiddeck/game-environment.json"
             config.parent.mkdir(parents=True)
-            config.write_text(json.dumps({"version": 1, "games": {"42": {"PULSE_LATENCY_MSEC": "80"}}}))
-            profile = subprocess.run([sys.executable, str(BIN / "droiddeck-game-env"), str(probe), "waitforexitandrun"],
-                                     env=dict(base, WINE_AUDIO_DRIVER="pulse"),
-                                     text=True, capture_output=True, check=True)
-            self.assertEqual(profile.stdout.strip(), "PULSE_LATENCY_MSEC=80")
+            config.write_text(json.dumps({
+                "version": 1,
+                "shared": {"AUDIO_DIRECT_MS": "75"},
+                "games": {"42": {"PULSE_LATENCY_MSEC": "80"}},
+            }))
+            for verb in ("waitforexitandrun", "run", "runinprefix"):
+                profile = subprocess.run([sys.executable, str(BIN / "droiddeck-game-env"), str(probe), verb],
+                                         env=dict(base, WINE_AUDIO_DRIVER="pulse"),
+                                         text=True, capture_output=True, check=True)
+                self.assertEqual(profile.stdout.strip(), "AUDIO_DIRECT_MS=75 PULSE_LATENCY_MSEC=80", verb)
             config.unlink()
 
             # Non-launch verbs (getcompatpath) do not apply audio timing.
