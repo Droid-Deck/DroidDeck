@@ -50,7 +50,7 @@ if ! command -v docker >/dev/null 2>&1; then
     echo "Docker is required to cross-compile the glibc ARM64 preload libraries." >&2
     exit 1
 fi
-for tool in curl tar zstd shasum unzip python3 go; do
+for tool in curl tar zstd shasum unzip python3 go rpm2cpio cpio; do
     if ! command -v "${tool}" >/dev/null 2>&1; then
         echo "${tool} is required to build the CI-equivalent APK." >&2
         exit 1
@@ -185,12 +185,14 @@ fetch_ci_xbox() {
 
 git_common=$(git -C "${repo_root}" rev-parse --path-format=absolute --git-common-dir)
 proot_out="${repo_root}/app/src/main/jniLibs/arm64-v8a"
+python3 "${repo_root}/tools/release/runtime_inputs.py" mali-sources "${staging_dir}/mali-sources.json"
 if reuse_ci_components; then
     ci_components=1
     echo "components: every recipe identity matches main CI run ${ci_run}; reusing its prepared components (DROIDDECK_CI_COMPONENTS=0 builds them here)"
 else
     rm -rf -- "${linuxfs_dir}"
     mkdir -p "${linuxfs_dir}"
+    bash "${repo_root}/tools/venus/build-layer.sh" headers "${repo_root}/build/layer-deps"
 
     docker run --rm --platform "${docker_platform}" \
         --user "$(id -u):$(id -g)" \
@@ -200,7 +202,7 @@ else
             mkdir -p "$d"
             put() { mkdir -p "$(dirname "$2")" && cat "$1" > "$2"; }
             aarch64-linux-gnu-g++ -shared -fPIC -O2 -Wall -Wno-attributes -Wno-nonnull-compare \
-                -pthread -std=c++17 -static-libstdc++ -static-libgcc -Wl,--exclude-libs,ALL \
+                -pthread -std=c++17 -fno-exceptions -static-libstdc++ -static-libgcc -Wl,--exclude-libs,ALL \
                 -o "$d/libfakeinput.so" app/src/main/cpp/fakeinput_steam.cpp -ldl
             aarch64-linux-gnu-strip --strip-unneeded "$d/libfakeinput.so"
             aarch64-linux-gnu-gcc -shared -fPIC -O2 -Wall -pthread \
@@ -225,8 +227,14 @@ else
             external/MaliBridge/scripts/build-client-linux.sh "$d" aarch64-linux-gnu-gcc
             aarch64-linux-gnu-gcc -O2 -Wall -o "$d/usr/local/bin/droiddeck-glprobe" tools/venus/glprobe.c -ldl
             aarch64-linux-gnu-strip --strip-unneeded "$d/usr/local/bin/droiddeck-glprobe"
+            bash tools/linuxfs/lse-emu/build.sh "$d"
+            bash tools/snapshot/build.sh "$d"
+            bash tools/fossilize/build.sh "$d"
+            bash tools/venus/build-layer.sh build build/layer-deps "$d"
             aarch64-linux-gnu-gcc -O2 -Wall -Wextra -o "$d/usr/local/bin/droiddeck-clipboard" tools/linuxfs/clipboard/clipboard.c -ldl
             aarch64-linux-gnu-strip --strip-unneeded "$d/usr/local/bin/droiddeck-clipboard"
+            aarch64-linux-gnu-gcc -O2 -Wall -Wextra -o "$d/usr/local/bin/droiddeck-log-writer" tools/linuxfs/log-writer/log_writer.c
+            aarch64-linux-gnu-strip --strip-unneeded "$d/usr/local/bin/droiddeck-log-writer"
             for script in tools/linuxfs/overlay/usr/local/bin/droiddeck-* tools/linuxfs/overlay/usr/local/bin/steam-compatibility; do
                 put "$script" "$d/usr/local/bin/$(basename "$script")"
             done
@@ -240,10 +248,12 @@ else
             put tools/linuxfs/desktop/firefox-droiddeck.js \
                 "$d/usr/lib/firefox/defaults/pref/droiddeck.js"
 
+            bash tools/tegra/prepare-virgl.sh app/src/main/jniLibs/arm64-v8a "$d/usr/local/share/licenses/droiddeck-tegra"
             READELF=aarch64-linux-gnu-readelf bash tools/linuxfs/check-preloads.sh "$d"
         '
 
-    x86_key=$(inputs_hash bullseye tools/linuxfs/build-x86-preloads.sh tools/linuxfs/preload tools/linuxfs/fex \
+    . "${repo_root}/tools/linuxfs/debian-image.env"
+    x86_key=$(inputs_hash "$DEBIAN_IMAGE" tools/linuxfs/build-x86-preloads.sh tools/linuxfs/preload tools/linuxfs/fex \
         app/src/main/cpp/fakeinput_steam.cpp)
     x86_stage="${staging_dir}/x86-preloads"
     if restore_step x86-preloads "${x86_key}" "${linuxfs_dir}"; then :; else
@@ -256,7 +266,7 @@ else
             x86_cross=1
         fi
         docker run --rm --platform "${x86_platform}" -e X86_CROSS="${x86_cross}" -e X86_PACKAGES="${x86_packages}" \
-            -v "${repo_root}:/src" -v "${git_common}:${git_common}" -w /src public.ecr.aws/docker/library/debian:bullseye bash -c '
+            -v "${repo_root}:/src" -v "${git_common}:${git_common}" -w /src "$DEBIAN_IMAGE" bash -c '
                 set -euo pipefail
                 printf "deb http://archive.debian.org/debian bullseye main\ndeb http://archive.debian.org/debian-security bullseye-security main\n" > /etc/apt/sources.list
                 apt-get -o Acquire::Check-Valid-Until=false update -qq
@@ -270,7 +280,7 @@ else
     fi
 
     vr_out="${linuxfs_dir}/usr/local/lib/droiddeck-vr"
-    vr_key=$(inputs_hash "${image_id} ${ndk_version} ${VK_INCLUDE:-}" tools/vr app/src/main/cpp/waylandcomp/generated/xdg-shell-protocol.c)
+    vr_key=$(inputs_hash "${image_id} ${ndk_version} ${VK_INCLUDE:-}" tools/vr xr-core/src/main/cpp app/src/main/cpp/waylandcomp/generated/xdg-shell-protocol.c)
     if ! restore_step vr "${vr_key}" "${vr_out}"; then
         DROIDDECK_BUILD_IMAGE="${image_name}" "${repo_root}/tools/vr/build.sh" "${vr_out}"
         save_step vr "${vr_key}" "${vr_out}"
@@ -284,17 +294,27 @@ else
     fi
 
     cached() {
-        local sha=$1 name=$2 out
+        local sha=$1 name=$2 out part
         shift 2
         out="${cache_dir}/${sha}-${name}"
         if [[ -f "${out}" ]] && printf '%s  %s\n' "${sha}" "${out}" | shasum -a 256 -c - >/dev/null 2>&1; then
             echo "${out}"
             return 0
         fi
-        rm -f "${out}.part"
-        out="${out}.part" "$@" >&2
-        printf '%s  %s\n' "${sha}" "${out}.part" | shasum -a 256 -c - >&2
-        mv "${out}.part" "${out}"
+        part="${out}.part"
+        rm -f "${part}"
+        if ! out="${part}" "$@" >&2; then
+            rm -f "${part}"
+            return 1
+        fi
+        if ! printf '%s  %s\n' "${sha}" "${part}" | shasum -a 256 -c - >&2; then
+            rm -f "${part}"
+            return 1
+        fi
+        if ! mv "${part}" "${out}"; then
+            rm -f "${part}"
+            return 1
+        fi
         echo "${out}"
     }
 
@@ -435,6 +455,35 @@ if [[ -f "${repo_root}/tools/droiddeck-esync/release.env" ]]; then
     rm -f "${sync_index}"
 fi
 
+cached() {
+    local sha=$1 name=$2 out
+    shift 2
+    out="${cache_dir}/${sha}-${name}"
+    if [[ -f "${out}" ]] && printf '%s  %s\n' "${sha}" "${out}" | shasum -a 256 -c - >/dev/null 2>&1; then
+        echo "${out}"
+        return 0
+    fi
+    rm -f "${out}.part"
+    out="${out}.part" "$@" >&2
+    printf '%s  %s\n' "${sha}" "${out}.part" | shasum -a 256 -c - >&2
+    mv "${out}.part" "${out}"
+    echo "${out}"
+}
+
+    if [[ -f "${repo_root}/tools/venus/release.env" ]]; then
+        . "${repo_root}/tools/venus/release.env"
+        if [[ -n "${DROIDDECK_VENUS_TZST:-}" ]]; then
+            venus_archive=${DROIDDECK_VENUS_TZST}
+            echo "venus: using ${venus_archive} instead of ${VENUS_TAG}"
+        else
+            venus_archive=$(cached "${VENUS_SHA256}" venus.tzst \
+                bash -c 'gh release download "$0" -R "$1" -p venus.tzst -O "$out"' "${VENUS_TAG}" "${VENUS_REPO}")
+        fi
+        bash "${repo_root}/tools/venus/build-layer.sh" extract "${venus_archive}" "${repo_root}/app/src/main"
+        test -f "${repo_root}/app/src/main/jniLibs/arm64-v8a/libvirgl_test_server.so"
+        test -f "${repo_root}/app/src/main/assets/venus/libvulkan_virtio.so"
+    fi
+
 syncthing_src="${repo_root}/tools/syncthing/syncthing-android/syncthing/src/github.com/syncthing/syncthing"
 git -C "${repo_root}" submodule update --init --recursive tools/syncthing/syncthing-android
 syncthing_inputs=$(printf '%s\n' "$(cd "${repo_root}" && shasum -a 256 tools/syncthing/build.sh \
@@ -469,6 +518,10 @@ if [[ "${ci_components}" != 1 ]]; then
         "${bundle_dir}/modules/arm64/module-aaudio-sink.so"
     install -m755 "${sink_output}/module-directaudio-native-sink.so" \
         "${bundle_dir}/modules/arm64/module-directaudio-native-sink.so"
+    install -m755 "${sink_output}/module-null-sink.so" \
+        "${bundle_dir}/modules/arm64/module-null-sink.so"
+    install -m755 "${sink_output}/module-suspend-on-idle.so" \
+        "${bundle_dir}/modules/arm64/module-suspend-on-idle.so"
     tar -cf - -C "${bundle_dir}" . | zstd -19 -T0 -c > "${staging_dir}/pulseaudio.tzst"
     mkdir -p "${repo_root}/app/build/prepared-assets"
     mv "${staging_dir}/pulseaudio.tzst" "${repo_root}/app/build/prepared-assets/pulseaudio.tzst"
@@ -510,6 +563,13 @@ if [[ "${ci_components}" != 1 ]]; then
         DROIDDECK_BUILD_IMAGE="${image_name}" bash tools/comet/build-local.sh
         save_step comet "${comet_key}" "${comet_out}"
     fi
+    # The NPU library is pinned by its hash (tools/lsfg-npu/release.env), so the image does not change it.
+    lsfg_npu_out="${repo_root}/app/build/prepared-assets/lsfg-npu"
+    lsfg_npu_key=$(inputs_hash "clang-18" tools/lsfg-npu tools/components/recipes/lsfg-npu.sh)
+    if ! restore_step lsfg-npu "${lsfg_npu_key}" "${lsfg_npu_out}"; then
+        DROIDDECK_BUILD_IMAGE="${image_name}" bash tools/lsfg-npu/build-local.sh
+        save_step lsfg-npu "${lsfg_npu_key}" "${lsfg_npu_out}"
+    fi
 fi
 if [[ "${DROIDDECK_SKIP_RUST:-0}" != 1 ]]; then
     upc_out="${linuxfs_dir}/usr/local/lib/droiddeck-ubisoft"
@@ -540,7 +600,9 @@ if [[ "${DROIDDECK_SKIP_RUST:-0}" != 1 ]]; then
 fi
 python3 tools/powervr/fetch.py
 bash tools/packs/build.sh app/build/packs
-python3 tools/release/runtime_inputs.py record
+mkdir -p "${cache_dir}/ime"
+python3 "${repo_root}/tools/ime/prepare.py" --packages "${cache_dir}/ime" --download --output "${linuxfs_dir}"
+python3 tools/release/runtime_inputs.py record "${staging_dir}/mali-sources.json"
 ./gradlew "${gradle_task}" --console=plain -PndkVersion="${ndk_version}" ${gradle_rust_arg}
 python3 tools/release/check_session_assets.py "app/build/outputs/apk/${build_variant}/app-${build_variant}.apk"
 python3 tools/release/runtime_inputs.py apk "app/build/outputs/apk/${build_variant}/app-${build_variant}.apk"
@@ -552,7 +614,9 @@ unzip -p "${apk}" assets/pulseaudio.tzst | zstd -dc | tar -xf - -C "${audio_chec
 for audio_file in \
     pactl \
     modules/arm64/module-aaudio-sink.so \
-    modules/arm64/module-directaudio-native-sink.so; do
+    modules/arm64/module-directaudio-native-sink.so \
+    modules/arm64/module-null-sink.so \
+    modules/arm64/module-suspend-on-idle.so; do
     if [[ ! -f "${audio_check}/${audio_file}" ]]; then
         echo "APK audio bundle is missing ${audio_file}." >&2
         exit 1

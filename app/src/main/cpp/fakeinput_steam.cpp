@@ -329,16 +329,28 @@ static constexpr int kWatchedFds = 1 << 16;
 static constexpr int kWatchedBits = sizeof(unsigned long) * 8;
 static std::atomic<unsigned long> watched_fds[kWatchedFds / kWatchedBits];
 static std::atomic<bool> watched_beyond{false};
+static std::atomic<int> watched_count{0};
 
 static void watch_fd(int fd) {
   if (fd < 0) return;
-  if (fd >= kWatchedFds) watched_beyond.store(true, std::memory_order_release);
-  else watched_fds[fd / kWatchedBits].fetch_or(1UL << (fd % kWatchedBits), std::memory_order_release);
+  if (fd >= kWatchedFds) {
+    watched_beyond.store(true, std::memory_order_release);
+    return;
+  }
+  const unsigned long bit = 1UL << (fd % kWatchedBits);
+  if (!(watched_fds[fd / kWatchedBits].fetch_or(bit, std::memory_order_acq_rel) & bit))
+    watched_count.fetch_add(1, std::memory_order_acq_rel);
 }
 
 static void unwatch_fd(int fd) {
-  if (fd >= 0 && fd < kWatchedFds)
-    watched_fds[fd / kWatchedBits].fetch_and(~(1UL << (fd % kWatchedBits)), std::memory_order_release);
+  if (fd < 0 || fd >= kWatchedFds) return;
+  const unsigned long bit = 1UL << (fd % kWatchedBits);
+  if (watched_fds[fd / kWatchedBits].fetch_and(~bit, std::memory_order_acq_rel) & bit)
+    watched_count.fetch_sub(1, std::memory_order_acq_rel);
+}
+
+static bool any_watched() {
+  return watched_count.load(std::memory_order_acquire) > 0 || watched_beyond.load(std::memory_order_acquire);
 }
 
 static bool watched(int fd) {
@@ -1349,6 +1361,7 @@ static constexpr uint32_t SNAPSHOT_QAM_BIT = 1u << 11;
 
 struct DeckHidraw {
   int peer = -1;
+  unsigned full_reports = 0;
   FakeInputRingHeader *ring = nullptr;
   size_t mapping_size = 0;
   uint8_t pending_feature = 0;
@@ -1356,6 +1369,16 @@ struct DeckHidraw {
   bool triton = false;
   bool emulated = false;
   uint8_t sony = 0;
+
+  void close_peer() {
+    int fd = __atomic_exchange_n(&peer, -1, __ATOMIC_ACQ_REL);
+    if (fd >= 0) syscall(SYS_close, fd);
+  }
+
+  ~DeckHidraw() {
+    close_peer();
+    if (ring) munmap(ring, mapping_size);
+  }
 };
 
 struct DeckImu {
@@ -1561,6 +1584,51 @@ report_wait(const FakeInputRingHeader *ring, bool fresh, uint64_t seen, int us) 
   else sleep_us(us);
 }
 
+enum class ReportWait { Ready, Timeout, Fallback, Closed };
+
+static ReportWait wait_for_report_space(int fd) {
+  int limit;
+  socklen_t len = sizeof(limit);
+  if (getsockopt(fd, SOL_SOCKET, SO_SNDBUF, &limit, &len) < 0 ||
+      limit <= 0 || limit > INT_MAX / 4 || (limit & 1))
+    return ReportWait::Fallback;
+
+  // Linux AF_UNIX signals POLLOUT at a quarter of SO_SNDBUF and doubles the
+  // requested size. Move the threshold to the normal send limit only while
+  // the sole writer waits, so even a single read can wake it.
+  int waiting = limit * 2, original = limit / 2;
+  if (setsockopt(fd, SOL_SOCKET, SO_SNDBUF, &waiting, sizeof(waiting)) < 0)
+    return ReportWait::Fallback;
+  int actual;
+  struct pollfd p = {fd, POLLOUT, 0};
+  int ready = -1;
+  if (getsockopt(fd, SOL_SOCKET, SO_SNDBUF, &actual, &len) == 0 && actual == limit * 4)
+    ready = next_symbol<decltype(&::poll)>(Next::poll)(&p, 1, 32);
+  if (setsockopt(fd, SOL_SOCKET, SO_SNDBUF, &original, sizeof(original)) < 0)
+    return ReportWait::Closed;
+  if (ready < 0) return ReportWait::Fallback;
+  if (p.revents & (POLLHUP | POLLERR | POLLNVAL)) return ReportWait::Closed;
+  return ready ? ReportWait::Ready : ReportWait::Timeout;
+}
+
+static bool send_pad_report(DeckHidraw &pad, const uint8_t *report, size_t size,
+                            bool fresh, uint64_t seen, int interval_us) {
+  constexpr unsigned stall_threshold = 32;
+  if (send(pad.peer, report, size, MSG_DONTWAIT | MSG_NOSIGNAL) >= 0) {
+    pad.full_reports = 0;
+  } else {
+    if (errno != EAGAIN && errno != EWOULDBLOCK) return false;
+    if (++pad.full_reports >= stall_threshold) {
+      auto result = wait_for_report_space(pad.peer);
+      pad.full_reports = result == ReportWait::Timeout ? stall_threshold - 1 : 0;
+      if (result == ReportWait::Closed) return false;
+      if (result != ReportWait::Fallback) return true;
+    }
+  }
+  report_wait(pad.ring, fresh, seen, controller_report_interval_us(interval_us));
+  return true;
+}
+
 __attribute__((visibility("hidden"))) static uint64_t monotonic_us() {
   struct timespec now;
   clock_gettime(CLOCK_MONOTONIC, &now);
@@ -1741,13 +1809,9 @@ __attribute__((visibility("hidden"))) static void *deck_report_thread(void *arg)
     read_deck_extras(*self, extras);
     uint8_t report[DECK_REPORT_BYTES];
     build_deck_report(report, ++packet, buttons, axes, extras);
-    if (send(self->peer, report, sizeof(report), MSG_DONTWAIT | MSG_NOSIGNAL) < 0 &&
-        errno != EAGAIN && errno != EWOULDBLOCK)
-      break;
-    report_wait(self->ring, fresh, snap.write_seq, controller_report_interval_us(DECK_REPORT_INTERVAL_US));
+    if (!send_pad_report(*self, report, sizeof(report), fresh, snap.write_seq, DECK_REPORT_INTERVAL_US)) break;
   }
-  syscall(SYS_close, self->peer);
-  munmap(self->ring, self->mapping_size);
+  self->close_peer();
   return nullptr;
 }
 
@@ -1858,13 +1922,9 @@ __attribute__((visibility("hidden"))) static void *sony_report_thread(void *arg)
     read_deck_extras(*self, extras);
     uint8_t report[SONY_REPORT_BYTES];
     build_sony_report(report, self->sony, ++packet, monotonic_us() - start_us, buttons, axes, extras, touch);
-    if (send(self->peer, report, sizeof(report), MSG_DONTWAIT | MSG_NOSIGNAL) < 0 &&
-        errno != EAGAIN && errno != EWOULDBLOCK)
-      break;
-    report_wait(self->ring, fresh, snap.write_seq, controller_report_interval_us(DECK_REPORT_INTERVAL_US));
+    if (!send_pad_report(*self, report, sizeof(report), fresh, snap.write_seq, DECK_REPORT_INTERVAL_US)) break;
   }
-  syscall(SYS_close, self->peer);
-  munmap(self->ring, self->mapping_size);
+  self->close_peer();
   return nullptr;
 }
 
@@ -1926,8 +1986,6 @@ __attribute__((visibility("hidden"))) static int open_deck_hidraw(int flags, uin
     deck_map().erase(pair[0]);
     unwatch_fd(pair[0]);
     syscall(SYS_close, pair[0]);
-    syscall(SYS_close, pair[1]);
-    munmap(mapping, mapping_size);
     errno = ENOMEM;
     return -1;
   }
@@ -1977,8 +2035,7 @@ __attribute__((visibility("hidden"))) static void *triton_report_thread(void *ar
     }
     sleep_us(controller_report_interval_us(TRITON_REPORT_INTERVAL_US));
   }
-  syscall(SYS_close, self->peer);
-  munmap(self->ring, self->mapping_size);
+  self->close_peer();
   return nullptr;
 }
 
@@ -2069,13 +2126,9 @@ __attribute__((visibility("hidden"))) static void *triton_pad_thread(void *arg) 
     uint8_t report[TRITON_REPORT_ID_BYTES + TRITON_STATE_BYTES];
     report[0] = TRITON_STATE_WIRED;
     build_triton_report(report + 1, ++packet, monotonic_us() - start_us, buttons, axes, extras);
-    if (send(self->peer, report, sizeof(report), MSG_DONTWAIT | MSG_NOSIGNAL) < 0 &&
-        errno != EAGAIN && errno != EWOULDBLOCK)
-      break;
-    report_wait(self->ring, fresh, snap.write_seq, controller_report_interval_us(TRITON_REPORT_INTERVAL_US));
+    if (!send_pad_report(*self, report, sizeof(report), fresh, snap.write_seq, TRITON_REPORT_INTERVAL_US)) break;
   }
-  syscall(SYS_close, self->peer);
-  munmap(self->ring, self->mapping_size);
+  self->close_peer();
   return nullptr;
 }
 
@@ -2136,8 +2189,6 @@ __attribute__((visibility("hidden"))) static int open_triton_hidraw(int flags, b
     deck_map().erase(pair[0]);
     unwatch_fd(pair[0]);
     syscall(SYS_close, pair[0]);
-    syscall(SYS_close, pair[1]);
-    munmap(mapping, mapping_size);
     errno = ENOMEM;
     return -1;
   }
@@ -2317,7 +2368,7 @@ __attribute__((visibility("hidden"))) static void *touch_report_thread(void *arg
       break;
     sleep_us(low_latency(LATENCY_TOUCH) ? LOW_LATENCY_REPORT_INTERVAL_US : TOUCH_REPORT_INTERVAL_US);
   }
-  syscall(SYS_close, self->peer);
+  self->close_peer();
   touch_state([](TouchRingFile &r) { if (r.opened) r.opened--; });
   return nullptr;
 }
@@ -2350,7 +2401,6 @@ __attribute__((visibility("hidden"))) static int open_touch_hidraw(int flags) {
     deck_map().erase(pair[0]);
     unwatch_fd(pair[0]);
     syscall(SYS_close, pair[0]);
-    syscall(SYS_close, pair[1]);
     touch_state([](TouchRingFile &r) { if (r.opened) r.opened--; });
     errno = ENOMEM;
     return -1;
@@ -4130,13 +4180,20 @@ EXPORT ssize_t read(int fd, void *buf, size_t count) {
   return read_input(fd, buf, count);
 }
 
+// glibc's fortify failure; bionic (DroidDeck-Bionic preloads this library into its Wine processes) has no
+// __chk_fail, and a library naming it there cannot be loaded, which stops every Wine program from starting.
+#if defined(__BIONIC__)
+[[noreturn]] static void fakeinput_chk_fail(void) { abort(); }
+#else
 extern "C" [[noreturn]] void __chk_fail(void);
+[[noreturn]] static void fakeinput_chk_fail(void) { __chk_fail(); }
+#endif
 
 /* Programs built with _FORTIFY_SOURCE (Flatpak runtimes among them) call these instead of read, poll
  * and ppoll, and glibc's versions go straight to the kernel. */
 EXPORT ssize_t __read_chk(int fd, void *buf, size_t count, size_t buflen) {
   static auto next_read_chk = reinterpret_cast<ssize_t (*)(int, void *, size_t, size_t)>(dlsym(RTLD_NEXT, "__read_chk"));
-  if (count > buflen) __chk_fail();
+  if (count > buflen) fakeinput_chk_fail();
   if (next_read_chk && !is_fake_input_fd(fd)) return next_read_chk(fd, buf, count, buflen);
   return read_input(fd, buf, count);
 }
@@ -4190,11 +4247,14 @@ EXPORT ssize_t write(int fd, const void *buf, size_t count) {
   std::unique_lock<std::recursive_mutex> guard(controller_mutex());
   auto made = uinput_map().find(fd);
   if (made != uinput_map().end()) return write_uinput(*made->second, buf, count);
-  if (deck_map().count(fd)) {
-    if (deck_map()[fd]->touch) touch_output(static_cast<const uint8_t *>(buf), count);
-    else if (deck_map()[fd]->sony) sony_output(*deck_map()[fd], static_cast<const uint8_t *>(buf), count);
-    else if (deck_map()[fd]->emulated) triton_pad_output(static_cast<const uint8_t *>(buf), count);
-    else if (deck_map()[fd]->triton) triton_queue_output(*deck_map()[fd], static_cast<const uint8_t *>(buf), count, false);
+  auto deck = deck_map().find(fd);
+  if (deck != deck_map().end()) {
+    auto device = deck->second;
+    guard.unlock();
+    if (device->touch) touch_output(static_cast<const uint8_t *>(buf), count);
+    else if (device->sony) sony_output(*device, static_cast<const uint8_t *>(buf), count);
+    else if (device->emulated) triton_pad_output(static_cast<const uint8_t *>(buf), count);
+    else if (device->triton) triton_queue_output(*device, static_cast<const uint8_t *>(buf), count, false);
     return static_cast<ssize_t>(count);
   }
   auto controller = controller_map().find(fd);
@@ -4216,9 +4276,11 @@ EXPORT ssize_t write(int fd, const void *buf, size_t count) {
 EXPORT ssize_t writev(int fd, const struct iovec *iov, int iovcnt) {
   if (!watched(fd)) return syscall(SYS_writev, fd, iov, iovcnt);
   std::unique_lock<std::recursive_mutex> guard(controller_mutex());
-  if (deck_map().count(fd)) {
+  auto deck = deck_map().find(fd);
+  if (deck != deck_map().end()) {
     ssize_t total = 0;
-    auto device = deck_map()[fd];
+    auto device = deck->second;
+    guard.unlock();
     for (int i = 0; i < iovcnt; i++) {
       if (device->touch) touch_output(static_cast<const uint8_t *>(iov[i].iov_base), iov[i].iov_len);
       else if (device->sony) sony_output(*device, static_cast<const uint8_t *>(iov[i].iov_base), iov[i].iov_len);
@@ -4262,28 +4324,28 @@ static int poll_fake(struct pollfd *fds, nfds_t nfds, int timeout,
   const auto my_poll = next_symbol<decltype(&::poll)>(Next::poll);
   const auto my_ppoll = next_symbol<decltype(&::ppoll)>(Next::ppoll);
 
-  nfds_t first = 0;
+  nfds_t first = any_watched() ? 0 : nfds;
   while (first < nfds && !watched(fds[first].fd)) first++;
-  bool has_fake_fds = false;
   std::vector<struct pollfd> real_fds;
   std::vector<std::shared_ptr<FakeController>> fake_fds;
   if (first < nfds) {
-    real_fds.reserve(nfds);
-    fake_fds.resize(nfds);
     std::lock_guard<std::recursive_mutex> guard(controller_mutex());
     for (nfds_t i = 0; i < nfds; i++) {
-      real_fds.push_back(fds[i]);
       auto it = controller_map().find(fds[i].fd);
       if (it != controller_map().end()) {
+        // Watched HID sockets can go straight to poll. Only ring readers need a shadow set.
+        if (fake_fds.empty()) {
+          real_fds.assign(fds, fds + nfds);
+          fake_fds.resize(nfds);
+        }
         fake_fds[i] = it->second;
-        has_fake_fds = true;
         real_fds[i].fd = -1;
         real_fds[i].revents = 0;
       }
     }
   }
 
-  if (!has_fake_fds) {
+  if (fake_fds.empty()) {
     if (sigmask) {
       struct timespec wait = {timeout / 1000, (timeout % 1000) * 1000000L};
       return my_ppoll(fds, nfds, timeout < 0 ? nullptr : &wait, sigmask);
@@ -4365,12 +4427,12 @@ EXPORT int poll(struct pollfd *fds, nfds_t nfds, int timeout) {
 EXPORT int ppoll(struct pollfd *fds, nfds_t nfds,
                  const struct timespec *timeout, const sigset_t *sigmask) {
   const auto my_ppoll = next_symbol<decltype(&::ppoll)>(Next::ppoll);
-  if (timeout && (timeout->tv_sec < 0 || timeout->tv_nsec < 0 || timeout->tv_nsec >= 1000000000L)) {
-    errno = EINVAL;
-    return -1;
-  }
-  for (nfds_t i = 0; i < nfds; ++i) {
+  for (nfds_t i = 0; any_watched() && i < nfds; ++i) {
     if (!is_fake_input_fd(fds[i].fd)) continue;
+    if (timeout && (timeout->tv_sec < 0 || timeout->tv_nsec < 0 || timeout->tv_nsec >= 1000000000L)) {
+      errno = EINVAL;
+      return -1;
+    }
     if (!sigmask)
       return poll_fake(fds, nfds, static_cast<int>(timespec_to_ms(timeout)), nullptr);
     sigset_t all_signals, original_mask;
@@ -4390,19 +4452,21 @@ EXPORT int ppoll(struct pollfd *fds, nfds_t nfds,
 }
 
 EXPORT int __poll_chk(struct pollfd *fds, nfds_t nfds, int timeout, size_t fdslen) {
-  if (fdslen / sizeof(*fds) < nfds) __chk_fail();
+  if (fdslen / sizeof(*fds) < nfds) fakeinput_chk_fail();
   return poll(fds, nfds, timeout);
 }
 
 EXPORT int __ppoll_chk(struct pollfd *fds, nfds_t nfds, const struct timespec *timeout,
                        const sigset_t *sigmask, size_t fdslen) {
-  if (fdslen / sizeof(*fds) < nfds) __chk_fail();
+  if (fdslen / sizeof(*fds) < nfds) fakeinput_chk_fail();
   return ppoll(fds, nfds, timeout, sigmask);
 }
 
 EXPORT int select(int nfds, fd_set *readfds, fd_set *writefds,
                   fd_set *exceptfds, struct timeval *timeout) {
   const auto my_select = next_symbol<decltype(&::select)>(Next::select);
+  if (!any_watched())
+    return my_select ? my_select(nfds, readfds, writefds, exceptfds, timeout) : -1;
 
   fd_set original_readfds;
   fd_set original_writefds;

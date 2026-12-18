@@ -366,6 +366,165 @@ FRAME_LIMIT_JS = r"""
   return "installed";
 })()
 """.replace("__SET_SETTING__", SET_SETTING_JS)
+# Valve's UI blurs panels and backgrounds (CSS filter and backdrop-filter) and runs decorative animations of
+# 10 s and more (the hero art zoom, a focus pulse repeated 20 times after every move). A software-drawn UI
+# pays for both in every frame. Endless animations (spinners) and short ones keep running. The animation
+# rules are built from Steam's own stylesheets, so they follow its renamed classes.
+UI_LITE_JS = r"""
+(() => {
+  if (window.__droiddeckUiLite) return "present";
+  window.__droiddeckUiLite = true;
+  const BLUR = "*,*::before,*::after{backdrop-filter:none!important;-webkit-backdrop-filter:none!important;filter:none!important}";
+  // One entry per animation name: CSS repeats shorter duration and count lists to match the names.
+  const total = s => {
+    const names = s.animationName.split(","), d = s.animationDuration.split(","), n = s.animationIterationCount.split(",");
+    return names.map((_, i) => {
+      const x = d[i % d.length].trim(), it = n[i % n.length].trim();
+      return parseFloat(x) * (x.endsWith("ms") ? 0.001 : 1) * (it === "infinite" ? Infinity : (parseFloat(it) || 1));
+    });
+  };
+  const longAnimations = () => {
+    const out = new Set();
+    const walk = (rules, conds) => {
+      for (const r of rules) {
+        if (r instanceof CSSStyleRule) {
+          const s = r.style;
+          if (!s.animationName || s.animationName === "none") continue;
+          const long = total(s).map(x => x >= 10 && x !== Infinity);
+          let decl = null;
+          if (long.length === 1 && long[0]) decl = "animation:none!important";
+          else if (long.some(Boolean)) decl = "animation-play-state:" + long.map(x => x ? "paused" : "running").join(",") + "!important";
+          if (decl) out.add(conds.reduceRight((body, c) => `${c}{${body}}`, `${r.selectorText}{${decl}}`));
+        } else if (r.cssRules && !(r instanceof CSSKeyframesRule)) {
+          const c = r instanceof CSSMediaRule ? "@media " + r.conditionText : r instanceof CSSSupportsRule ? "@supports " + r.conditionText : null;
+          walk(r.cssRules, c ? [...conds, c] : conds);
+        }
+      }
+    };
+    for (const sheet of document.styleSheets) {
+      if (sheet.ownerNode && (sheet.ownerNode.id || "").startsWith("droiddeck-lite")) continue;
+      try { walk(sheet.cssRules, []); } catch (e) {}
+    }
+    return [...out].join("\n");
+  };
+  const style = (id, text) => {
+    let s = document.getElementById(id);
+    if (!s) {
+      s = document.createElement("style");
+      s.id = id;
+      (document.head || document.documentElement).appendChild(s);
+    }
+    if (s.textContent !== text) s.textContent = text;
+  };
+  const add = () => { style("droiddeck-lite-blur", BLUR); style("droiddeck-lite-anim", longAnimations()); };
+  let pending = 0;
+  const later = () => { if (!pending) pending = setTimeout(() => { pending = 0; add(); }, 300); };
+  const watch = () => {
+    new MutationObserver(ms => {
+      for (const m of ms) for (const n of m.addedNodes)
+        if ((n.tagName === "STYLE" || n.tagName === "LINK") && !(n.id || "").startsWith("droiddeck-lite")) return later();
+    }).observe(document.head, { childList: true });
+    document.addEventListener("load", e => { if (e.target && e.target.tagName === "LINK") later(); }, true);
+  };
+  add();
+  if (document.head) watch(); else document.addEventListener("DOMContentLoaded", () => { add(); watch(); });
+  return "installed";
+})()
+"""
+# A running download leaves a software-drawn Big Picture too short of processor and memory to follow the controls.
+# Downloads pause, with Steam's own Pause, at the first button press and continue 30 s after the last. Left alone:
+# the Downloads page, a download the user resumed (that app only), and anything already paused. Steam reports a pause
+# late under load, so the user counts as having resumed only once the pause has shown and gone; Steam's download
+# updates are watched for that, so a resume between two ticks is seen too. The shared context's own timers run
+# minutes late (Chromium's budget for a hidden page), so the helper drives the resume through tick().
+DOWNLOAD_PAUSE_JS = r"""
+(() => {
+  if (window.__droiddeckDlPause) return "present";
+  const overview = () => {
+    const o = typeof downloadsStore === "object" ? downloadsStore.m_DownloadOverview : null;
+    return o && o.get ? o.get("0") : null;
+  };
+  if (typeof SteamClient?.Downloads?.EnableAllDownloads !== "function" ||
+      typeof SteamClient?.Input?.RegisterForControllerInputMessages !== "function" || !overview()) return "unavailable";
+  const IDLE = 30000, KEY = "droiddeckDownloadsPaused";
+  const self = { last: 0, ours: false, sawPaused: false, appid: 0, left: 0, note: "" };
+  const downloadsPage = () => [...(window.g_PopupManager?.GetPopups?.() || [])]
+    .some(p => (p?.window?.location?.pathname || "").includes("/downloads"));
+  const enable = on => {
+    SteamClient.Downloads.EnableAllDownloads(on, "0");
+    self.ours = !on;
+    self.sawPaused = false;
+    try { on ? localStorage.removeItem(KEY) : localStorage.setItem(KEY, "1"); } catch (e) {}
+  };
+  const watch = () => {
+    const o = overview();
+    if (!self.ours || !o) return;
+    if (o.paused) self.sawPaused = true;
+    else if (self.sawPaused) {
+      self.ours = false;
+      self.left = self.appid;
+      self.note = "left to the user";
+      try { localStorage.removeItem(KEY); } catch (e) {}
+    }
+  };
+  let flag = null;
+  try { flag = localStorage.getItem(KEY); } catch (e) {}
+  if (flag) enable(true);
+  // Steam's own handler updates the store for the same message; the check runs after it.
+  SteamClient.Downloads.RegisterForDownloadOverview?.(() => Promise.resolve().then(watch));
+  SteamClient.Input.RegisterForControllerInputMessages(() => {
+    self.last = Date.now();
+    const o = overview();
+    if (!o || !o.update_appid || self.ours || o.update_appid === self.left || o.paused ||
+        !(o.update_network_bytes_per_second > 0) || downloadsPage()) return;
+    self.appid = o.update_appid;
+    enable(false);
+  });
+  self.tick = () => {
+    watch();
+    if (self.note) { const note = self.note; self.note = ""; return note; }
+    if (!self.ours) return "";
+    if (Date.now() - self.last > IDLE || downloadsPage()) { enable(true); return "resumed"; }
+    return "paused";
+  };
+  window.__droiddeckDlPause = self;
+  return "installed";
+})()
+"""
+DOWNLOAD_PAUSE_TICK_JS = "window.__droiddeckDlPause ? window.__droiddeckDlPause.tick() : 'missing'"
+DOWNLOAD_PAUSE_UNDO_JS = r"""
+(() => {
+  let flag = null;
+  try { flag = localStorage.getItem("droiddeckDownloadsPaused"); } catch (e) {}
+  if (!flag) return "";
+  if (typeof SteamClient?.Downloads?.EnableAllDownloads !== "function") return "unavailable";
+  SteamClient.Downloads.EnableAllDownloads(true, "0");
+  try { localStorage.removeItem("droiddeckDownloadsPaused"); } catch (e) {}
+  return "resumed";
+})()
+"""
+# Big Picture, Quick Access and the other UI windows are popups of the shared context, opened as about:blank.
+STEAM_UI_PAGES = ("https://steamloopback.host/", "about:blank?")
+
+
+def software_ui(proc="/proc"):
+    """Whether the web helper's browser process runs with --disable-gpu; None until it runs. The session and the
+    x86-64 client each pick software drawing in their own way, so the running process is what counts."""
+    try:
+        pids = [p for p in os.listdir(proc) if p.isdigit()]
+    except OSError:
+        return None
+    for pid in pids:
+        try:
+            with open(os.path.join(proc, pid, "cmdline"), "rb") as f:
+                args = f.read().split(b"\0")
+        except OSError:
+            continue
+        # argv[0], or argv[1] under FEX for the x86-64 client's helper
+        if not any(a.startswith(b"/") and a.endswith(b"/steamwebhelper") for a in args[:2]) or any(a.startswith(b"--type=") for a in args):
+            continue
+        return b"--disable-gpu" in args
+    return None
 WINDOW_BINDING = "droiddeckWindowAction"
 WINDOW_TARGET = "createflags=18"
 WINDOW_MOVES = {"nw": 0, "n": 1, "ne": 2, "e": 3, "se": 4, "s": 5, "sw": 6, "w": 7, "move": 8}
@@ -554,6 +713,116 @@ def launch_steamvr():
                                     stdout=log, stderr=subprocess.STDOUT, start_new_session=True)
     except OSError as e:
         say("SteamVR library launch failed: %s" % e)
+
+
+# Steam cannot place a Mac build's Windows saves itself, so its own sync leaves such a game "Out of sync". The saves
+# helper does that sync when Steam reports the game out of sync and when the player asks Steam to retry.
+CLOUD_BINDING = "droiddeckCloudSync"
+CLOUD_HELPER = "/usr/local/bin/droiddeck-machlator-cloud"
+CLOUD_AUTO_GAP = 300
+CLOUD_RETRY_GAP = 60
+CLOUD_RETRY_MAX = 900
+CLOUD_PLAYING = "windows-cloud.playing."
+CLOUD_OWED = "windows-cloud.owed"
+CLOUD_JS = r"""
+(() => {
+  if (window.__droiddeckCloud) return "present";
+  const cloud = SteamClient.Cloud, apps = SteamClient.Apps;
+  if (typeof cloud?.RetryAppSync !== "function" || typeof apps?.RegisterForAppDetails !== "function") return "unavailable";
+  // 8 is what Steam shows after an upload of its own was refused, as while a stopped sync's upload was still open.
+  const OUT_OF_SYNC = 5, FAILED = 8;
+  const self = { watched: new Map(), status: new Map() };
+  const ask = (why, appid) => {
+    if (typeof window.__BINDING__ === "function") window.__BINDING__(why + ":" + appid);
+  };
+  const retry = cloud.RetryAppSync;
+  const wrapped = function (appid, ...args) {
+    if (self.watched.has(Number(appid))) ask("retry", Number(appid));
+    return retry.call(this, appid, ...args);
+  };
+  cloud.RetryAppSync = wrapped;
+  if (cloud.RetryAppSync !== wrapped) return "unavailable";
+  self.watch = appids => {
+    for (const appid of appids) {
+      if (self.watched.has(appid)) continue;
+      self.watched.set(appid, apps.RegisterForAppDetails(appid, details => {
+        const status = details?.eCloudStatus, was = self.status.get(appid);
+        self.status.set(appid, status);
+        if ((status === OUT_OF_SYNC || status === FAILED) && was !== status) ask("status", appid);
+      }));
+    }
+    return self.watched.size;
+  };
+  // Called by the helper after its sync: Steam sends what it could not, by its own retry, which asks for no further
+  // sync here.
+  self.settle = appid => {
+    if (self.status.get(appid) !== FAILED) return false;
+    retry.call(cloud, appid);
+    return true;
+  };
+  window.__droiddeckCloud = self;
+  return "installed";
+})()
+""".replace("__BINDING__", CLOUD_BINDING)
+
+
+def machlator_cloud_dirs(steam_root):
+    """Machlator data folders whose Windows saves the helper has synced at a launch: app -> SteamID64 -> folder.
+    Only a verified legacy home or the matching SteamID64 directory can be synced."""
+    found = {}
+    for library in COMPAT["libraries"](steam_root):
+        base = os.path.join(library, "steamapps", "compatdata")
+        try:
+            names = os.listdir(base)
+        except OSError:
+            continue
+        for name in names:
+            if name != "1091500":
+                continue
+            try:
+                folders = sorted(os.listdir(os.path.join(base, name)))
+            except OSError:
+                continue
+            for folder in folders:
+                if folder != "machlator" and not folder.startswith("machlator-"):
+                    continue
+                data = os.path.join(base, name, folder)
+                try:
+                    with open(os.path.join(data, "windows-cloud", "account")) as source:
+                        account = source.read().strip()
+                except OSError:
+                    continue
+                if account.isascii() and account.isdigit() and len(account) == 17 and folder in ("machlator", "machlator-" + account):
+                    found.setdefault(int(name), {}).setdefault(account, data)
+    return found
+
+
+def process_start(pid):
+    """The kernel's start time of a process (/proc/<pid>/stat field 22), which with the pid names one process."""
+    try:
+        with open("/proc/%d/stat" % int(pid)) as source:
+            return source.read().rsplit(")", 1)[1].split()[19]
+    except (OSError, ValueError, IndexError):
+        return None
+
+
+def cloud_request(payload):
+    """(asked by the player, appid) of a sync request from Steam's UI, or None."""
+    why, _, appid = payload.partition(":") if isinstance(payload, str) else ("", "", "")
+    if why not in ("retry", "status") or not (appid.isascii() and appid.isdecimal() and len(appid) <= 10):
+        return None
+    return why == "retry", int(appid)
+
+
+def start_cloud_sync(data, appid):
+    try:
+        os.makedirs(os.path.join(data, "logs"), exist_ok=True)
+        with open(os.path.join(data, "logs", "windows-cloud.txt"), "a") as log:
+            return subprocess.Popen([CLOUD_HELPER, "sync", "--if-free", data, str(appid)], stdin=subprocess.DEVNULL,
+                                    stdout=log, stderr=subprocess.STDOUT, start_new_session=True,
+                                    env={**os.environ, "LD_PRELOAD": ""})
+    except OSError as e:
+        say("Windows saves of app %d not synced: %s" % (appid, e))
 
 
 def choose_file(options):
@@ -978,6 +1247,123 @@ class Helper:
         self.hdr_retry = 0
         self.windows = {}
         self.windows_retry = 0
+        self.ui_lite = os.environ.get("DD_STEAM_UI_LITE", "auto")
+        self.lite_pages = {}
+        self.lite_retry = 0
+        self.download_pause = os.environ.get("DD_STEAM_DOWNLOAD_PAUSE", "auto")
+        self.software_ui = None
+        self.download_pause_undone = False
+        self.download_pause_state = None
+        self.download_pause_next = 0
+        self.cloud_page = None
+        self.cloud_next = 0
+        self.cloud_dirs = {}
+        self.cloud_runs = {}
+        self.cloud_retry = {}
+        self.cloud_run_dirs = {}
+        self.cloud_wanted = {}
+        self.cloud_auto = {}
+
+    def sync_cloud(self):
+        if time.monotonic() < self.cloud_next:
+            return
+        self.cloud_next = time.monotonic() + 15
+        found = machlator_cloud_dirs(self.steam_root)
+        self.cloud_dirs = {}
+        if not found:
+            return
+        try:
+            account = self.page.evaluate("String((window.App && App.m_CurrentUser || {}).strSteamID || '')")
+            self.cloud_dirs = {appid: folders[account] for appid, folders in found.items() if account in folders}
+            if not self.cloud_dirs:
+                return
+            for appid, data in self.cloud_dirs.items():
+                self.sync_after_game(appid, data)
+                self.start_wanted(appid)
+            if self.cloud_page is not self.page:
+                self.page.call("Runtime.addBinding", {"name": CLOUD_BINDING})
+                if self.page.evaluate(CLOUD_JS) not in ("installed", "present"):
+                    return
+                self.cloud_page = self.page
+            self.page.evaluate("window.__droiddeckCloud.watch(%s)" % json.dumps(sorted(self.cloud_dirs)))
+        except RuntimeError as e:
+            say("Windows saves: Steam's sync requests are not followed (%s)" % e)
+
+    def sync_after_game(self, appid, data):
+        """Steam stops a game's launcher with the game, so the saves go up from here once that launcher is gone. Each
+        launch leaves a file of its own, named after its launcher's pid and start time. What is owed after it stays on
+        disk until a sync of the folder succeeds, so a restart of this helper does not forget it."""
+        # Keep later launches separate until the prior sync has cleared its own marker.
+        if appid in self.cloud_runs:
+            return
+        logs = os.path.join(data, "logs")
+        try:
+            names = os.listdir(logs)
+        except OSError:
+            return
+        for name in names:
+            if not name.startswith(CLOUD_PLAYING):
+                continue
+            pid, _, start = name[len(CLOUD_PLAYING):].partition(".")
+            if process_start(pid) == start:
+                continue
+            try:
+                os.replace(os.path.join(logs, name), os.path.join(logs, CLOUD_OWED))
+            except OSError:
+                continue
+        if CLOUD_OWED in names or os.path.exists(os.path.join(logs, CLOUD_OWED)):
+            if appid not in self.cloud_wanted and appid not in self.cloud_runs:
+                self.cloud_sync(True, appid, "the game ended")
+
+    def cloud_sync(self, asked, appid, why=None, at=None):
+        """Asks for one sync of an app. It starts once no other runs for the app; one Steam's status asked for also
+        waits out the gap, as Steam reports the same state again whenever the cloud changes."""
+        data = self.cloud_dirs.get(appid)
+        if data is None:
+            return
+        if at is None:
+            at = 0 if asked else self.cloud_auto.get(appid, 0)
+        wanted = self.cloud_wanted.get(appid)
+        # A request is for the folder of the account signed in when it was made, and for no other.
+        if wanted is None or at < wanted[0] or wanted[2] != data:
+            self.cloud_wanted[appid] = (at, why or ("retry in Steam" if asked else "Steam reports it out of sync"), data)
+        self.start_wanted(appid)
+
+    def start_wanted(self, appid):
+        run = self.cloud_runs.get(appid)
+        if run is not None:
+            code = run.poll()
+            if code is None:
+                return
+            del self.cloud_runs[appid]
+            synced = self.cloud_run_dirs.pop(appid, None)
+            if code == 0:
+                self.cloud_retry.pop(appid, None)
+                try:
+                    os.unlink(os.path.join(synced, "logs", CLOUD_OWED))
+                except (OSError, TypeError):
+                    pass
+            elif synced == self.cloud_dirs.get(appid):
+                # Steam not signed in online, the saves held by a launch, a save held back: again, less and less often.
+                gap = self.cloud_retry[appid] = min(2 * self.cloud_retry.get(appid, CLOUD_RETRY_GAP // 2), CLOUD_RETRY_MAX)
+                self.cloud_sync(True, appid, "the last sync did not finish", time.monotonic() + gap)
+                return
+        data, wanted = self.cloud_dirs.get(appid), self.cloud_wanted.get(appid)
+        if wanted is None or data is None or time.monotonic() < wanted[0]:
+            return
+        if wanted[2] != data:
+            # Another account signed in since: its folder was not what the request was for.
+            del self.cloud_wanted[appid]
+            return
+        run = start_cloud_sync(data, appid)
+        if run is None:
+            self.cloud_wanted[appid] = (time.monotonic() + CLOUD_RETRY_GAP, wanted[1], data)
+            return
+        del self.cloud_wanted[appid]
+        self.cloud_auto[appid] = time.monotonic() + CLOUD_AUTO_GAP
+        say("syncing the Windows saves of app %d (%s)" % (appid, wanted[1]))
+        self.cloud_runs[appid] = run
+        self.cloud_run_dirs[appid] = data
 
     def sync_controls(self):
         try:
@@ -1035,6 +1421,74 @@ class Helper:
                         window_action(event.get("params", {}).get("payload"))
             except (Closed, OSError, ValueError):
                 del self.windows[ident]
+
+    def wants(self, setting):
+        """An explicit 1 or 0, or automatic: on once the web helper turns out to draw without the GPU."""
+        if setting in ("0", "1"):
+            return setting == "1"
+        if self.software_ui is None:
+            self.software_ui = software_ui()
+            if self.software_ui is not None:
+                say("Steam's web helper draws %s" % ("in software" if self.software_ui else "on the GPU"))
+        return bool(self.software_ui)
+
+    def sync_ui_lite(self):
+        if time.monotonic() < self.lite_retry:
+            return
+        self.lite_retry = time.monotonic() + 2
+        if not self.wants(self.ui_lite):
+            return
+        try:
+            targets = http_get(self.port, "/json/list")
+        except (OSError, ValueError):
+            return
+        seen = set()
+        for target in targets:
+            url = target.get("webSocketDebuggerUrl")
+            if target.get("type") != "page" or not target.get("url", "").startswith(STEAM_UI_PAGES) or not url:
+                continue
+            seen.add(target.get("id"))
+            try:
+                page = self.lite_pages.get(target.get("id"))
+                if page is None:
+                    page = Page(self.port, "/" + url.split("/", 3)[3])
+                    self.lite_pages[target.get("id")] = page
+                if page.evaluate(UI_LITE_JS, timeout=5) == "installed":
+                    say("lighter Steam UI: %s" % (target.get("title") or target.get("url")))
+            except (Closed, OSError, RuntimeError, ValueError):
+                page = self.lite_pages.pop(target.get("id"), None)
+                if page is not None:
+                    page.ws.close()
+        for ident in set(self.lite_pages) - seen:
+            self.lite_pages.pop(ident).ws.close()
+
+    def sync_download_pause(self):
+        if time.monotonic() < self.download_pause_next:
+            return
+        self.download_pause_next = time.monotonic() + 6
+        if not self.wants(self.download_pause):
+            # Off (or Auto on the GPU): still undo a pause an earlier session left behind, once.
+            decided = self.download_pause == "0" or self.software_ui is not None
+            if decided and not self.download_pause_undone:
+                try:
+                    undo = self.page.evaluate(DOWNLOAD_PAUSE_UNDO_JS)
+                    if undo == "resumed":
+                        say("download pause: resumed a pause left by an earlier session")
+                    self.download_pause_undone = undo != "unavailable"
+                except RuntimeError:
+                    pass
+            return
+        try:
+            state = self.page.evaluate(DOWNLOAD_PAUSE_JS)
+            if state == "installed":
+                say("downloads pause while the controls are in use")
+            if state in ("installed", "present"):
+                state = self.page.evaluate(DOWNLOAD_PAUSE_TICK_JS)
+        except RuntimeError as e:
+            state = "failed (%s)" % e
+        if state != self.download_pause_state and state not in ("", "paused"):
+            say("download pause: %s" % state)
+        self.download_pause_state = state
 
     def sync_hdr(self):
         try:
@@ -1206,8 +1660,12 @@ class Helper:
             runnable = {t["name"].lower() for t in live}
             apps = sorted(set(installed) | set(picks) | set(prior_auto) | native_choices | set(tools), key=COMPAT["app_order"])
             asked = [app for app, request in COMPAT["game_requests"]().items() if COMPAT["valid_game_request"](app, request)]
-            apps = sorted(set(apps) | set(asked), key=COMPAT["app_order"])
+            listed_linux = COMPAT["linux_shortcuts"]()
+            linux = listed_linux or {}
+            recorded = state.get("linux") if isinstance(state.get("linux"), list) else []
+            apps = sorted(set(apps) | set(asked) | set(linux) | set(recorded), key=COMPAT["app_order"])
             current = dict(page.compat("many(%s)" % json.dumps(apps)) or {})
+            live_tools = dict(current)
             refused = set(apps) - set(current)
             refused_native = native_choices & refused
             if refused:
@@ -1221,6 +1679,7 @@ class Helper:
                 tools = {app: platforms for app, platforms in tools.items() if app not in refused}
             current["0"] = top["selected"]
             native = COMPAT["native_targets"](self.steam_root, apps)
+            native.update({app: tool for app, tool in linux.items() if app not in refused})
             raw_mapping = COMPAT["read_config_mapping"](
                 os.path.join(self.steam_root, "config", "config.vdf"))
             if raw_mapping is None:
@@ -1247,13 +1706,19 @@ class Helper:
                 current.update(moved)
             requests = COMPAT["settled_game_requests"](state, current, catalog)
             overrides = COMPAT["requested_games"](requests or {}, catalog, listed)
+            if listed_linux is not None:
+                overrides.update(COMPAT["released_linux"](state, linux, current))
             overrides = {app: tool for app, tool in overrides.items() if app not in refused}
             changes, auto = COMPAT["plan_mapping"](
                 current, installed, listed, default,
                 COMPAT["followers"](state, current), native, picks, overrides,
-                prior_auto.keys(), native_choices, tools)
+                prior_auto.keys(), native_choices, tools,
+                needs_fex=lambda app: live_tools.get(app) not in self.known - {COMPAT["FEX_TOOL"]} and
+                COMPAT["linux_build_needs_fex"](self.steam_root, app))
             changes = dict(moved, **changes)
             for app, tool in sorted(changes.items(), key=lambda item: COMPAT["app_order"](item[0])):
+                if tool == COMPAT["FEX_TOOL"] and live_tools.get(app) == tool:
+                    continue
                 page.compat("set(%d, %s)" % (int(app), json.dumps(tool if tool is not None else "")))
                 say("%s -> %s" % ("default" if app == "0" else "app %s" % app,
                                    tool if tool is not None else "Steam native default"))
@@ -1266,6 +1731,8 @@ class Helper:
                 native_choices=sorted(refused_native | {app for app, tool in auto.items() if tool is COMPAT["NATIVE_CHOICE"]}),
                 picked=COMPAT["picked_after"](current, changes), tools=catalog, live=True, written=default,
                 games_applied=COMPAT["applied_game_requests"](requests, overrides, state))
+            if listed_linux is not None:
+                state["linux"] = sorted({app for app in linux if app not in refused} | (set(recorded) & refused), key=COMPAT["app_order"])
             state.pop("native", None)
             if waiting:
                 state["pending"] = wanted
@@ -1319,6 +1786,10 @@ class Helper:
                 hdr_request(e.get("params", {}).get("payload"))
             if called(e, FILE_BINDING) and isinstance(e.get("params", {}).get("payload"), str):
                 self.open_chooser(e["params"]["payload"])
+            if called(e, CLOUD_BINDING):
+                request = cloud_request(e.get("params", {}).get("payload"))
+                if request:
+                    self.cloud_sync(*request)
         return events
 
     def serve_files(self):
@@ -1326,6 +1797,9 @@ class Helper:
         while True:
             self.sync_controls()
             self.sync_windows()
+            self.sync_ui_lite()
+            self.sync_download_pause()
+            self.sync_cloud()
             sources = [self.page.ws] + ([self.chooser[1].stdout] if self.chooser is not None else [])
             sources += [page.ws for page in self.windows.values()]
             queued = self.page.ws.pending() or bool(self.page.events)
@@ -1348,6 +1822,9 @@ class Helper:
             self.sync_frame_limit()
             self.sync_hdr()
             self.sync_windows()
+            self.sync_ui_lite()
+            self.sync_download_pause()
+            self.sync_cloud()
             sources = [self.page.ws] + ([watcher] if watcher.fileno() >= 0 else [])
             sources += [page.ws for page in self.windows.values()]
             if self.chooser is not None:
