@@ -851,7 +851,7 @@ static void test_depth_compare_op(void)
     const VkDynamicState op_only[] = {VK_DYNAMIC_STATE_DEPTH_COMPARE_OP};
     const VkDynamicState test_only[] = {VK_DYNAMIC_STATE_DEPTH_TEST_ENABLE};
 
-    /* The test enable and the compare op are both dynamic: the layer follows the application. */
+// The test enable and the compare op are both dynamic: the layer follows the application.
     VkPipeline dynamic_both = create_depth_pipeline(device, &depth, both, 2);
     assert(driver_pipeline_depth_op == VK_COMPARE_OP_NEVER);
     assert(begin(cmd, &begin_info) == VK_SUCCESS);
@@ -869,7 +869,7 @@ static void test_depth_compare_op(void)
     set_op(cmd, VK_COMPARE_OP_GREATER);
     assert(driver_depth_op == VK_COMPARE_OP_GREATER);
 
-    /* A static compare op must never be set by the layer, whatever the application does with the test enable. */
+// A static compare op must never be set by the layer, whatever the application does with the test enable.
     VkPipeline static_op = create_depth_pipeline(device, &depth, test_only, 1);
     assert(begin(cmd, &begin_info) == VK_SUCCESS);
     bind(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, static_op);
@@ -877,17 +877,17 @@ static void test_depth_compare_op(void)
     set_test(cmd, VK_FALSE);
     set_test(cmd, VK_TRUE);
     assert(driver_depth_op_calls == 0);
-    /* Without any pipeline bound the compare op is not dynamic either. */
+// Without any pipeline bound the compare op is not dynamic either.
     assert(begin(cmd, &begin_info) == VK_SUCCESS);
     set_test(cmd, VK_FALSE);
     assert(driver_depth_op_calls == 0);
-    /* Compute binds do not matter. */
+// Compute binds do not matter.
     bind(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, dynamic_both);
     set_test(cmd, VK_FALSE);
     assert(driver_depth_op_calls == 0);
 
-    /* A static test enable that is off: binding a pipeline with a dynamic compare op forwards ALWAYS, and a later
-     * application op is kept off the driver until a pipeline with the test on binds. */
+// A static test enable that is off: binding a pipeline with a dynamic compare op forwards ALWAYS, and a later
+// application op is kept off the driver until a pipeline with the test on binds.
     VkPipeline off_static = create_depth_pipeline(device, &depth, op_only, 1);
     depth.depthTestEnable = VK_TRUE;
     VkPipeline on_static = create_depth_pipeline(device, &depth, op_only, 1);
@@ -904,14 +904,14 @@ static void test_depth_compare_op(void)
     bind(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, off_static);
     assert(driver_depth_op == VK_COMPARE_OP_ALWAYS);
 
-    /* A pipeline with a dynamic test enable makes the enable a dynamic value again: unknown until the application
-     * sets it, so an application op passes through. */
+// A pipeline with a dynamic test enable makes the enable a dynamic value again: unknown until the application
+// sets it, so an application op passes through.
     assert(begin(cmd, &begin_info) == VK_SUCCESS);
     bind(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, off_static);
     bind(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, dynamic_both);
     set_op(cmd, VK_COMPARE_OP_GREATER);
     assert(driver_depth_op == VK_COMPARE_OP_GREATER);
-    /* A test enable set through the dynamic command is not replaced by binding another dynamic pipeline. */
+// A test enable set through the dynamic command is not replaced by binding another dynamic pipeline.
     set_test(cmd, VK_FALSE);
     assert(driver_depth_op == VK_COMPARE_OP_ALWAYS);
     bind(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, dynamic_both);
@@ -919,7 +919,7 @@ static void test_depth_compare_op(void)
     set_test(cmd, VK_TRUE);
     assert(driver_depth_op == VK_COMPARE_OP_GREATER);
 
-    /* A pipeline without depth/stencil state leaves the enable alone; the enable set before it still applies. */
+// A pipeline without depth/stencil state leaves the enable alone; the enable set before it still applies.
     VkPipeline no_depth_state = create_depth_pipeline(device, NULL, NULL, 0);
     assert(begin(cmd, &begin_info) == VK_SUCCESS);
     bind(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, dynamic_both);
@@ -930,7 +930,7 @@ static void test_depth_compare_op(void)
     bind(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, dynamic_both);
     assert(driver_depth_op == VK_COMPARE_OP_LESS);
 
-    /* A pipeline library takes its depth state from elsewhere: the layer leaves such a pipeline alone. */
+// A pipeline library takes its depth state from elsewhere: the layer leaves such a pipeline alone.
     depth_pipeline_flags = VK_PIPELINE_CREATE_LIBRARY_BIT_KHR;
     VkPipeline library = create_depth_pipeline(device, &depth, op_only, 1);
     depth_pipeline_flags = 0;
@@ -940,7 +940,7 @@ static void test_depth_compare_op(void)
     set_test(cmd, VK_FALSE);
     assert(driver_depth_op_calls == 0);
 
-    /* A destroyed pipeline is forgotten and reaches the driver. */
+// A destroyed pipeline is forgotten and reaches the driver.
     destroy(device, on_static, NULL);
     assert(driver_destroyed_pipeline == on_static);
     assert(begin(cmd, &begin_info) == VK_SUCCESS);
@@ -948,7 +948,7 @@ static void test_depth_compare_op(void)
     bind(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, on_static);
     assert(driver_depth_op_calls == 0);
 
-    /* Pipeline creation still rewrites a static compare op while the static test is off. */
+// Pipeline creation still rewrites a static compare op while the static test is off.
     depth.depthTestEnable = VK_FALSE;
     depth.depthCompareOp = VK_COMPARE_OP_NEVER;
     create_depth_pipeline(device, &depth, NULL, 0);
@@ -1088,7 +1088,7 @@ static void test_bc_decode(void)
         seed = seed * 1664525u + 1013904223u;
         src[i] = (uint8_t)(seed >> 24);
     }
-    /* Force a BC1 block with c0 <= c1 and 1-bit transparent indices to test opaque RGB vs RGBA. */
+// Force a BC1 block with c0 <= c1 and 1-bit transparent indices to test opaque RGB vs RGBA.
     src[0] = 0x00; src[1] = 0x00; src[2] = 0xff; src[3] = 0xff;
     src[4] = 0xff; src[5] = 0xff; src[6] = 0xff; src[7] = 0xff;
 
