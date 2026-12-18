@@ -1,26 +1,42 @@
 package com.droiddeck.launcher.ui
 
 import android.content.Context
+import android.content.res.ColorStateList
 import android.graphics.Canvas
 import android.graphics.Paint
 import android.graphics.Typeface
+import android.graphics.drawable.GradientDrawable
+import android.graphics.drawable.RippleDrawable
 import android.text.Layout
 import android.text.StaticLayout
 import android.text.TextPaint
-import android.view.View
+import android.util.TypedValue
+import android.view.Gravity
+import android.widget.Button
+import android.widget.FrameLayout
 import androidx.compose.ui.graphics.toArgb
 import com.droiddeck.launcher.R
 import com.droiddeck.launcher.glasses.TrackingRecovery
-import com.droiddeck.launcher.session.SessionPrefs
+import com.droiddeck.launcher.glasses.SpatialTracking
+import kotlin.math.roundToInt
 
-internal class TrackingRecoveryView(context: Context) : View(context) {
+internal class TrackingRecoveryView(
+    context: Context,
+    private val onRecenter: () -> Unit = { SpatialTracking.recenter(false) },
+) : FrameLayout(context) {
     private var recovery: TrackingRecovery? = null
     private var stereo = false
     private var palette = Themes.current(context)
     private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
     private var blocks = emptyList<StaticLayout>()
 
+    private val gaps = floatArrayOf(14f, 24f, 32f, 0f)
+    private val eyes get() = if (stereo) 2 else 1
+    private var scale = 1f
+    private var cardHeight = 0f
+
     init {
+        setWillNotDraw(false)
         visibility = GONE
         isClickable = true
         importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_YES
@@ -52,18 +68,54 @@ internal class TrackingRecoveryView(context: Context) : View(context) {
             }
         } ?: emptyList()
         if (state == null) contentDescription = null
+        removeAllViews()
+        if (state == TrackingRecovery.RECENTER) repeat(eyes) { eye ->
+            addView(Button(context).apply {
+                setText(R.string.glasses_phone_recenter)
+                isAllCaps = false
+                setPadding(0, 0, 0, 0)
+                setTextColor(palette.onPrimary.toArgb())
+                typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
+                background = RippleDrawable(ColorStateList.valueOf(palette.onPrimary.copy(alpha = 0.18f).toArgb()),
+                    GradientDrawable().apply { setColor(palette.primary.toArgb()); cornerRadius = 1000f }, null)
+                if (eye > 0) importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO
+                setOnClickListener { if (recovery == TrackingRecovery.RECENTER) onRecenter() }
+            }, LayoutParams(0, 0, Gravity.TOP or Gravity.LEFT))
+        }
+        requestLayout()
         invalidate()
+    }
+
+    override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
+        val eyeWidth = MeasureSpec.getSize(widthMeasureSpec).toFloat() / eyes
+        val height = MeasureSpec.getSize(heightMeasureSpec)
+        val action = childCount > 0
+        val textHeight = blocks.sumOf { it.height } + gaps.sum() + 80f + if (action) 28f else 0f
+        val minButton = minOf(48f * resources.displayMetrics.density, height * 0.18f)
+        scale = minOf(eyeWidth / 860f, height / (textHeight + 120f + if (action) 64f else 0f))
+        if (action) scale = minOf(scale, (height - minButton) / (textHeight + 120f))
+        val buttonHeight = if (action) maxOf(64f * scale, minButton) else 0f
+        cardHeight = textHeight * scale + buttonHeight
+        for (eye in 0 until childCount) {
+            val button = getChildAt(eye) as Button
+            button.setTextSize(TypedValue.COMPLEX_UNIT_PX, minOf(26f * scale, buttonHeight * 0.44f))
+            (button.layoutParams as LayoutParams).apply {
+                width = (660f * scale).roundToInt()
+                this.height = buttonHeight.roundToInt()
+                leftMargin = (eye * eyeWidth + (eyeWidth - width) / 2f).roundToInt()
+                topMargin = ((MeasureSpec.getSize(heightMeasureSpec) + cardHeight) / 2f - 40f * scale - buttonHeight).roundToInt()
+            }
+        }
+        super.onMeasure(widthMeasureSpec, heightMeasureSpec)
     }
 
     override fun onDraw(canvas: Canvas) {
         super.onDraw(canvas)
         if (recovery == null) return
         canvas.drawColor(palette.background.toArgb())
-        val eyes = if (stereo) 2 else 1
+        if (scale <= 0f) return
         val eyeWidth = width.toFloat() / eyes
-        val gaps = floatArrayOf(14f, 24f, 32f, 0f)
-        val cardHeight = blocks.sumOf { it.height } + gaps.sum() + 80f
-        val scale = minOf(eyeWidth / 860f, height / (cardHeight + 120f))
+        val cardHeight = this.cardHeight / scale
         repeat(eyes) { eye ->
             val saved = canvas.save()
             canvas.clipRect(eye * eyeWidth, 0f, (eye + 1) * eyeWidth, height.toFloat())

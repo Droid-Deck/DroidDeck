@@ -3,6 +3,7 @@ package com.droiddeck.launcher.ui
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.view.View
+import android.widget.Button
 import androidx.compose.ui.graphics.toArgb
 import com.droiddeck.launcher.glasses.TrackingRecovery
 import org.junit.Assert.*
@@ -50,6 +51,34 @@ class TrackingRecoveryViewTest {
             assertTrue(view.contentDescription.contains(instruction))
             render(view,1080,600).also { save(it,"phone-${state.name.lowercase()}");it.recycle() }
         }
+    }
+
+    @Test fun recenterIsAvailableInBothEyesOnlyWhenTrackingRequiresIt() {
+        var taps = 0
+        val view = TrackingRecoveryView(RuntimeEnvironment.getApplication()) { taps++ }
+        for (stereo in listOf(false, true)) {
+            view.update(TrackingRecovery.RECENTER, stereo)
+            val width = if (stereo) 3840 else 2520
+            val bitmap = render(view, width, 1080)
+            save(bitmap, if (stereo) "recenter-stereo" else "recenter-phone")
+            bitmap.recycle()
+            val eyes = if (stereo) 2 else 1
+            assertEquals(eyes, view.childCount)
+            for (eye in 0 until eyes) {
+                val button = view.getChildAt(eye) as Button
+                assertEquals("Recenter", button.text.toString())
+                assertTrue(button.left >= eye * width / eyes && button.right <= (eye + 1) * width / eyes)
+                assertTrue(button.height >= 48 && button.bottom <= view.height)
+                assertTrue(button.performClick())
+            }
+            val stale = view.getChildAt(0)
+            for (state in listOf(TrackingRecovery.STABILIZING, TrackingRecovery.LOST, TrackingRecovery.DISCONNECTED, null)) {
+                view.update(state, stereo)
+                assertEquals(0, view.childCount)
+                stale.performClick()
+            }
+        }
+        assertEquals(3, taps)
     }
 
     @Test fun stereoDuplicatesTheWholeMessageForEachEyeAndMatchesMono() {
