@@ -16,6 +16,14 @@ def run_program_function():
     return match.group(0)
 
 
+def _has_signal(num):
+    try:
+        signal.getsignal(num)
+        return True
+    except (OSError, ValueError):
+        return False
+
+
 class RunStatusTest(unittest.TestCase):
     def setUp(self):
         self.dir = Path(tempfile.mkdtemp())
@@ -68,6 +76,31 @@ class RunStatusTest(unittest.TestCase):
                    % (self.dir / "ready"))
         self.assertEqual(130, self.signalled(signal.SIGINT, program))
         self.assertEqual("130\n", (self.dir / "run-status").read_text())
+
+    @unittest.skipUnless(_has_signal(36), "host does not support signal 36")
+    def test_session_ignores_android_profiler_signal_across_exec(self):
+        text = SESSION.read_text()
+        preamble = text[:text.index("export HOME=")]
+        ready = self.dir / "sig36-ready"
+        child_py = (
+            "import signal, sys, time; "
+            "assert signal.getsignal(36) == signal.SIG_IGN, signal.getsignal(36); "
+            "open(sys.argv[1], 'w').close(); "
+            "time.sleep(0.3)"
+        )
+        proc = subprocess.Popen(
+            ["bash", "-c", preamble + '\nexec python3 -c "$1" "$2"\n', "session", child_py, str(ready)],
+            stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+            preexec_fn=lambda: signal.signal(36, signal.SIG_DFL),
+        )
+        self.addCleanup(proc.kill)
+        deadline = time.monotonic() + 10
+        while not ready.exists() and time.monotonic() < deadline:
+            time.sleep(0.02)
+        self.assertTrue(ready.exists(), proc.stderr.read() if proc.poll() is not None else "child did not start")
+        proc.send_signal(36)
+        out, err = proc.communicate(timeout=10)
+        self.assertEqual(0, proc.returncode, err or out)
 
 
 if __name__ == "__main__":
