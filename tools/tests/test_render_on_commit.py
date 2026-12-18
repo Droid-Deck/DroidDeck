@@ -52,6 +52,10 @@ static int wl_event_source_timer_update(struct wl_event_source *source, int ms) 
 static int vkp_framegen_active(void) { return framegen; }
 static int vkp_apply_window_request(void) { return window_requests; }
 static void vkp_retry_backdrop(int64_t now) {}
+static int parked, idle_ticks, retry_pending;
+static int vkp_backdrop_pending(void) { return retry_pending; }
+static int droiddeck_vsync_wake(void) { int resumed = parked; parked = 0; return resumed; }
+static void droiddeck_vsync_idle_tick(void) { idle_ticks++; }
 static int vkp_effects_sync(void) { return effects_changes; }
 static int vkp_cardboard_pose_changed(void) { return pose_changes; }
 static int g_zero_copy;
@@ -100,6 +104,7 @@ int main(void) {
     g_refresh_ns = refresh;
     tick(t);
     assert(renders == 0);
+    assert(idle_ticks == 1);
 
     /* a new frame is drawn when it arrives */
     arrive(2 * ms);
@@ -327,6 +332,21 @@ int main(void) {
         on_vsync(stamp);
         assert(scene_clock == clock_ns);
     }
+    g_bfi = g_bfi_running = cardboard = framegen = g_stream_on = g_dirty = 0;
+    g_release_unpaced = g_render_on_commit = 1;
+    retry_pending = 1;
+    idle_ticks = 0;
+    tick(clock_ns + refresh);
+    assert(!idle_ticks);
+    retry_pending = 0;
+    tick(clock_ns + refresh);
+    assert(idle_ticks == 1);
+    parked = 1;
+    r0 = renders;
+    arrive(500 * ms);
+    assert(!parked && idle_func);
+    run_idle();
+    assert(renders == r0 + 1);
     puts("PASS");
     return 0;
 }
