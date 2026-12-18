@@ -942,8 +942,14 @@ struct ddh_spawn_action {
     } action;
 };
 
+static int is_proc_fd_alias(const char *p) {
+    return strncmp(p, "/proc/self/fd/", 14) == 0 ||
+           strncmp(p, "/proc/thread-self/fd/", 21) == 0 ||
+           strncmp(p, "/dev/fd/", 8) == 0;
+}
+
 static int join_spawn_dir(char *dir, size_t cap, int *changed, const char *p) {
-    if (!p || !*p) return -1;
+    if (!p || !*p || is_proc_fd_alias(p)) return -1;
     if (p[0] == '/') {
         ddnatv_copy_cstr(dir, cap, p);
         *changed = 1;
@@ -957,7 +963,7 @@ static int join_spawn_dir(char *dir, size_t cap, int *changed, const char *p) {
     while (len > 1 && dir[len - 1] == '/') dir[--len] = '\0';
     char joined[PATH_MAX];
     int n = snprintf(joined, sizeof(joined), "%s%s%s", dir, (len == 1 && dir[0] == '/') ? "" : "/", p);
-    if (n < 0 || (size_t)n >= sizeof(joined) || (size_t)n >= cap) return -1;
+    if (n < 0 || (size_t)n >= sizeof(joined) || (size_t)n >= cap || is_proc_fd_alias(joined)) return -1;
     memcpy(dir, joined, (size_t)n + 1);
     return 0;
 }
