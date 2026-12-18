@@ -54,7 +54,7 @@ import coil.compose.AsyncImage
 import com.droiddeck.launcher.runtime.LinuxRuntime
 import java.io.File
 
-/** Part of an agent's reply: Markdown text, or an image the agent named on a line of its own. */
+//  Part of an agent's reply: Markdown text, or an image the agent named on a line of its own.
 internal sealed interface ReplyPart {
     data class Prose(val text: String) : ReplyPart
     data class Picture(val alt: String, val path: String) : ReplyPart
@@ -63,7 +63,7 @@ internal sealed interface ReplyPart {
 private val PICTURE_LINE = Regex("""^\s*!\[([^\]]*)]\(\s*(?:<(?:file://)?(/[^>]*)>|(?:file://)?(/[^)<>]*?))\s*\)\s*$""")
 private val FENCE = Regex("""^ {0,3}(`{3,}|~{3,})(.*)$""")
 
-/** Splits [text] at lines that hold only an image of a local absolute path, outside code fences. */
+//  Splits [text] at lines that hold only an image of a local absolute path, outside code fences.
 internal fun replyParts(text: String): List<ReplyPart> {
     val parts = mutableListOf<ReplyPart>()
     val prose = StringBuilder()
@@ -93,10 +93,8 @@ internal fun replyParts(text: String): List<ReplyPart> {
     return parts
 }
 
-/**
- * Where the app reads a file the agent named by its guest path: the app's own folders and shared
- * storage are bound at the same paths in the guest, everything else lives in the rootfs.
- */
+// Where the app reads a file the agent named by its guest path: the app's own folders and shared
+// storage are bound at the same paths in the guest, everything else lives in the rootfs.
 internal fun agentHostFile(context: Context, guestPath: String): File {
     val app = context.applicationContext
     val same = listOfNotNull(app.filesDir.path, app.cacheDir.path, LinuxRuntime.sharedStorage(app)?.path)
@@ -104,7 +102,7 @@ internal fun agentHostFile(context: Context, guestPath: String): File {
     else File(LinuxRuntime.rootDir(app), guestPath.removePrefix("/"))
 }
 
-/** An agent's reply, with the images it names shown in place. */
+//  An agent's reply, with the images it names shown in place.
 @Composable
 internal fun AgentReply(text: String, modifier: Modifier) {
     val parts = remember(text) { replyParts(text) }
