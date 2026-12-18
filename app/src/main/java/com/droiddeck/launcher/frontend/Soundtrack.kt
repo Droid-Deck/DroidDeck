@@ -121,7 +121,8 @@ object Soundtrack {
                 r.durationMs, r.size,
             )
         }
-        val adoptedFolders = raws.filterIndexed { i, r -> ids[i] != identity(r) }.map { it.folder }
+        val fallbackDisc = raws.groupBy { identity(it) }.mapValues { (_, g) -> g.any { it.tagDisc != null } }
+        val adoptedFolders = raws.filterIndexed { i, r -> ids[i] != identity(r) && fallbackDisc[identity(r)] != true }.map { it.folder }
         val folders = (kept.filter { it.tagDisc == null }.map { it.folder } + adoptedFolders).distinct().sortedWith(naturalOrder)
         val noTags = kept.none { it.tagDisc != null }
         val discs = kept.groupBy { r ->
