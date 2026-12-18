@@ -172,7 +172,7 @@ class ForcedPackageTest {
         installAuto(
             gpu(644, GpuInfo.Family.A6XX),
             fetch = { assertEquals(plainNightly.file, it.file) },
-            apply = refuseApply,
+            apply = ::refuseApply,
             applyAuto = { id, file -> applied += "$id $file"; "" },
         )
 
