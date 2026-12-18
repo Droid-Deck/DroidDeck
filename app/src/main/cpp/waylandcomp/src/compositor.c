@@ -169,8 +169,8 @@ static void on_client_destroyed(struct wl_listener *l, void *data) {
     free(ci);
 }
 
-/* libwayland's own reasons for dropping a client (a failed read or flush, an invalid object, a
- * malformed request) go through wl_log, which on Android writes to a closed stderr. */
+// libwayland's own reasons for dropping a client (a failed read or flush, an invalid object, a
+// malformed request) go through wl_log, which on Android writes to a closed stderr.
 static void wl_log_to_session(const char *fmt, va_list ap) {
     char line[512];
     vsnprintf(line, sizeof(line), fmt, ap);
@@ -378,8 +378,8 @@ static void tell_overlay_planes(int64_t now) {
     } else if (planes == 0) {
         retry_delay = g_overlay_retry_pending ? 60000000000LL : 2000000000LL;
     } else if (g_overlay_planes_told == 0) {
-        /* Gamescope's combined image is output-sized even while the game is scaled.
-         * Retrying immediately makes the two compositors alternate on every update. */
+        // Gamescope's combined image is output-sized even while the game is scaled.
+        // Retrying immediately makes the two compositors alternate on every update.
         if (!affordable_since || now < affordable_since) affordable_since = now;
         if (now - affordable_since < retry_delay) return;
         g_overlay_retry_pending = 1;
@@ -445,18 +445,18 @@ static void perf_note_release(int64_t since_ns) {
 }
 
 
-/* Completion-unknown is terminal for externally owned DMA-BUF contents too.
- * Keeping a VkImage alone cannot stop the client from overwriting its backing
- * memory after wl_buffer.release. All paths (including cursors and idle roles)
- * use this gate; copied SHM buffers retain their normal release behaviour. */
+// Completion-unknown is terminal for externally owned DMA-BUF contents too.
+// Keeping a VkImage alone cannot stop the client from overwriting its backing
+// memory after wl_buffer.release. All paths (including cursors and idle roles)
+// use this gate; copied SHM buffers retain their normal release behaviour.
 static struct dmabuf_buffer *get_dmabuf(struct wl_resource *buffer);
 static int buffer_release_blocked(struct wl_resource *buffer) {
     return vkp_completion_unknown() && get_dmabuf(buffer) != NULL;
 }
-/* Buffer tracing on a GPU that is not an Adreno (no KGSL node): every attach and release of the
- * first 400 buffer events, by wl_buffer id and the line that sent it, and any release of a buffer
- * already released and not attached again since (gamescope: "Compositor released us but we were
- * not acquired"). Off on an Adreno. */
+// Buffer tracing on a GPU that is not an Adreno (no KGSL node): every attach and release of the
+// first 400 buffer events, by wl_buffer id and the line that sent it, and any release of a buffer
+// already released and not attached again since (gamescope: "Compositor released us but we were
+// not acquired"). Off on an Adreno.
 static int g_buf_trace = -1;
 static int g_buf_trace_left = 400;
 static uint32_t g_released_ids[128];
@@ -488,11 +488,11 @@ static void send_buffer_release_at(struct wl_resource *buffer, int line) {
     if (!buffer_release_blocked(buffer)) { buf_trace_release(buffer, line); wl_buffer_send_release(buffer); }
 }
 
-/* Whether a surface other than `except` is showing this buffer right now. gamescope's Wayland
- * backend moves one buffer between its planes (the game's frame goes from the window to a
- * subsurface above a black backing while a Steam notification is up): releasing it when the first
- * surface lets go handed gamescope a buffer still on screen ("Compositor released us but we were
- * not acquired"). Only the last surface to let go releases it. */
+// Whether a surface other than `except` is showing this buffer right now. gamescope's Wayland
+// backend moves one buffer between its planes (the game's frame goes from the window to a
+// subsurface above a black backing while a Steam notification is up): releasing it when the first
+// surface lets go handed gamescope a buffer still on screen ("Compositor released us but we were
+// not acquired"). Only the last surface to let go releases it.
 static int buffer_shown_elsewhere(struct wl_resource *buffer, const struct surface *except) {
     struct surface *o;
     if (!buffer) return 0;
@@ -586,7 +586,7 @@ static void release_due_buffers(void) {
     int64_t now = now_ns() + 300000;
     wl_list_for_each_safe(pr, tmp, &g_pending_releases, link) {
         if (!pr->held_by && pr->at_ns <= now && !buffer_release_blocked(pr->buffer) && vkp_queue_passed(pr->mark)) {
-            /* Attached again since (to its surface or another): that surface releases it later. */
+            // Attached again since (to its surface or another): that surface releases it later.
             if (buffer_shown_elsewhere(pr->buffer, NULL)) {
                 pending_release_free(pr);
                 continue;
@@ -610,8 +610,8 @@ static int on_release_timer(int fd, uint32_t mask, void *data) {
 static void describe(const struct surface *s, char *out, size_t size);
 
 static void release_buffer(struct surface *s, struct wl_resource *buffer, int64_t since_ns, struct surface *holder) {
-    /* No allocation or immediate-release fallback is allowed for a quarantined
-     * DMA-BUF. Existing queued releases stay held; their timer is disarmed. */
+    // No allocation or immediate-release fallback is allowed for a quarantined
+    // DMA-BUF. Existing queued releases stay held; their timer is disarmed.
     if (buffer_release_blocked(buffer)) return;
     const int limit = g_fps_limit;
     const int64_t interval = limit > 0 ? 1000000000LL / limit : g_refresh_ns;
@@ -768,9 +768,9 @@ static void constraints_focus_entered(struct wl_resource *target, struct wl_clie
 
 
 void dmabuf_buffer_unref(struct dmabuf_buffer *b) {
-    /* Surface/client destruction must not close the backing FDs or free the
-     * imported-buffer record while a GPU read may still be pending. Retain the
-     * reference without allocating a quarantine node; process exit reclaims it. */
+    // Surface/client destruction must not close the backing FDs or free the
+    // imported-buffer record while a GPU read may still be pending. Retain the
+    // reference without allocating a quarantine node; process exit reclaims it.
     if (!b || vkp_completion_unknown() || --b->refs > 0) return;
     vkp_image_destroy(b->img);
     for (int i = 0; i < b->n_planes; i++)
@@ -1209,7 +1209,7 @@ static void track_copy_cadence(struct copy_cadence *c, int64_t now, int64_t peri
         return;
     }
     c->last = now;
-    /* Once locked, count a miss only if the interval rounds to a different tick count. */
+    // Once locked, count a miss only if the interval rounds to a different tick count.
     const int64_t tolerance = c->steady ? period / 2 : period / 4;
     if (llabs(gap - 2 * period) > tolerance) c->misses++;
     if (c->misses >= 8) c->steady = 0;
@@ -2877,7 +2877,7 @@ static struct surface *surface_for_image(const struct vkp_image *img) {
 static void note_overlay_result(int ov, struct surface *game, const struct vkp_image *image) {
     if (ov <= 0) sc_layer_hide_overlay();
     if (ov != SC_OVERLAY_SHOWN || !g_overlay_retry_pending || !game || !image) return;
-    /* A different Wayland client can draw over Gamescope's still-combined frame. */
+    // A different Wayland client can draw over Gamescope's still-combined frame.
     struct surface *overlay = surface_for_image(image);
     if (overlay && overlay != game && wl_resource_get_client(overlay->resource) == wl_resource_get_client(game->resource))
         g_overlay_retry_pending = 0;
@@ -3314,7 +3314,7 @@ static void render_scene(int64_t scene_clock_ns) {
     const int cardboard = vkp_cardboard_active();
     struct hdr_scene hs;
     int hdr_route = hdr_plan(&dl, w, h, fx_on, framegen, &hs);
-    /* Mirror's PixelCopy cannot see the separate game layer. Keep unimportable frames visible on top. */
+    // Mirror's PixelCopy cannot see the separate game layer. Keep unimportable frames visible on top.
     if (g_mirror_capture && hdr_route != 3 && hs.n_hdr > 0) {
         hdr_route = 2;
         hs.why = "Mirror needs the screen swapchain";
@@ -3329,7 +3329,7 @@ static void render_scene(int64_t scene_clock_ns) {
     struct surface *layer_only = ahb_only ? ahb_only : hdr_unimported_fullscreen(&dl, w, h);
     g_scene_layer_only = hdr_route == 3 || layer_only;
     const int bfi = g_bfi_running && !g_scene_layer_only;
-    /* The compositor pass BFI needs is route 2; a fullscreen HDR scene on route 0 would lose its HDR there too. */
+    // The compositor pass BFI needs is route 2; a fullscreen HDR scene on route 0 would lose its HDR there too.
     if (bfi && (hdr_route == 1 || (hdr_route == 0 && hs.n_hdr > 0))) hdr_route = 2;
     const int cursor_on = hdr_route == 3 || layer_only ? 0 : add_cursor(&dl, w);
     static int cursor_layer_said;
@@ -3394,7 +3394,7 @@ static void render_scene(int64_t scene_clock_ns) {
     const int fg_layer = framegen && !g_mirror_capture && hdr_route == 0 &&
                          (vkp_framegen_queues() || framegen_fits_layer());
     g_framegen_layer = fg_layer;
-    /* Linear with the ZeroFG pacer: composed through a plain copy, so the pacer times the game's frames too. */
+    // Linear with the ZeroFG pacer: composed through a plain copy, so the pacer times the game's frames too.
     const int fg_linear = fg_layer && !fx_on && vkp_effects_linear_pass() && vkp_framegen_pacer_needs_pass();
     const int fx_pass = fx_on || fg_linear;
     int li = (g_zero_copy && !g_mirror_capture && (!framegen || fg_layer) && !bfi && !cardboard && !cursor_on) ? layer_candidate(&dl, w, h) : -1;
@@ -3472,8 +3472,8 @@ static void render_scene(int64_t scene_clock_ns) {
         if (r == 0 && !fg_pass) g_zero_copy_shown = ls;
         else settle_unwaited();
         int ov = 0, ov_done = 0;
-        /* At half refresh an independently latched copy can alternate between one
-         * and three ticks. Keep direct buffers first, then use the FIFO swapchain. */
+        // At half refresh an independently latched copy can alternate between one
+        // and three ticks. Keep direct buffers first, then use the FIFO swapchain.
         const int fifo_copy = r != 0 && li >= 0 && !pass_on && !hs.n_hdr && !vkp_quest_layer_presentation() &&
                               vkp_fifo_available() && ls && ls == g_hud_surface &&
                               ls->copy_cadence.steady && ls->copy_cadence.period == nominal_refresh_ns() &&
@@ -3610,12 +3610,12 @@ static void on_commit_idle(void *data) {
     render_scene(now_ns());
 }
 
-/* Black frame insertion strobes on the display's refresh tick and paces the game to the lit refresh,
- * the design of BFI Presenter by artzox (https://github.com/artzox/BFI-Presenter, GPL-3.0), after Blur Busters'
- * research on MPRT and motion blur (https://blurbusters.com). No BFI Presenter code is used. */
-/* The panel's refresh from its display mode, not the measured tick rate: BFI's own presents can make ticks run
- * late under load, and a measured rate would then dip under the limit and switch BFI off and on many times a
- * second. 99 Hz lets panels that report 99.9 Hz for 100 Hz through. */
+// Black frame insertion strobes on the display's refresh tick and paces the game to the lit refresh,
+// the design of BFI Presenter by artzox (https://github.com/artzox/BFI-Presenter, GPL-3.0), after Blur Busters'
+// research on MPRT and motion blur (https://blurbusters.com). No BFI Presenter code is used.
+// The panel's refresh from its display mode, not the measured tick rate: BFI's own presents can make ticks run
+// late under load, and a measured rate would then dip under the limit and switch BFI off and on many times a
+// second. 99 Hz lets panels that report 99.9 Hz for 100 Hz through.
 #define BFI_MIN_REFRESH_MHZ 99000
 
 static const char *bfi_blocked(void) {
@@ -3643,14 +3643,14 @@ static void bfi_update(void) {
         droiddeck_log("bfi", "black frame insertion on: %.0f Hz screen, a black refresh after every picture, "
                    "the game is paced to %.0f fps", mhz / 1000.0, mhz / 2000.0);
     } else {
-        /* Lit refreshes advanced the frame deadline without being held to it; a stale one would stall rendering. */
+        // Lit refreshes advanced the frame deadline without being held to it; a stale one would stall rendering.
         g_scene_due_ns = 0;
         droiddeck_log("bfi", "black frame insertion off");
     }
 }
 
 static void bfi_tick(void) {
-    /* A capture copies the surface's last buffer: present pictures only, still composed into that surface. */
+    // A capture copies the surface's last buffer: present pictures only, still composed into that surface.
     if (g_bfi_picture_hold) {
         g_bfi_phase = 0;
         g_bfi_stats.lit++;
@@ -3705,7 +3705,7 @@ static void on_vsync(int64_t frame_time_ns) {
         return;
     }
     int64_t clock_ns = now;
-    /* A late callback must not move a capped composition deadline off its display tick. */
+    // A late callback must not move a capped composition deadline off its display tick.
     if (g_fps_limit > 0 && !g_release_unpaced && !g_zero_copy && !atomic_load(&g_stream_on) &&
         !vkp_framegen_active() && frame_time_ns > 0 && frame_time_ns <= now &&
         now - frame_time_ns < nominal_refresh_ns())
@@ -5382,8 +5382,8 @@ int droiddeck_wayland_run(void) {
     droiddeck_log("display", "Wayland compositor listening on %s/wayland-0", rt ? rt : "?");
     wl_log_set_handler_server(wl_log_to_session);
     wl_display_add_protocol_logger(display, log_protocol_error, NULL);
-    /* A client that falls behind reading (gamescope at a few fps) must not be dropped for a full
-     * event buffer: libwayland's default is 4 KB per direction. */
+    // A client that falls behind reading (gamescope at a few fps) must not be dropped for a full
+    // event buffer: libwayland's default is 4 KB per direction.
     wl_display_set_default_max_buffer_size(display, 1u << 20);
     wl_display_add_client_created_listener(display, &g_client_created);
 
