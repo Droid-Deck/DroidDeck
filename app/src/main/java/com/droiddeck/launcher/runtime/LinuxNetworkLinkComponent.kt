@@ -252,10 +252,8 @@ class LinuxNetworkLinkComponent(
         }
     }
 
-    /**
-     * Writes [text] to [file] through a staged copy. The copy is synced before the rename, or a
-     * crash or power cut can keep the rename and lose the data, leaving a file of NUL bytes.
-     */
+    // Writes [text] to [file] through a staged copy. The copy is synced before the rename, or a
+// crash or power cut can keep the rename and lose the data, leaving a file of NUL bytes.
     private fun replace(file: File, text: String) {
         synchronized(WRITES) {
             if (runCatching { file.isFile && file.readText() == text }.getOrDefault(false)) return
