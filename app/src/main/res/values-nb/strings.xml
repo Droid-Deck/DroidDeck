@@ -3732,10 +3732,10 @@
     <string name="aura_joycon_6dof">Eksperimentell 6DoF for Joy-Con</string>
     <string name="aura_joycon_6dof_hint">Håndsporing bestemmer kontrollerens posisjon, og bevegelsene til Joy-Con styrer rotasjonen. Når dette er av, spores rotasjonen med 3DoF, og posisjonen anslås uten kamera.</string>
     <string name="aura_camera_calibration">Kamerastyrt kalibrering</string>
-    <string name="aura_camera_calibration_hint">Bruk en referanse fra håndsporingen til å korrigere retningsdrift på Joy-Con. Hold inne Capture (venstre) eller Home (høyre) med hånden synlig og i ro for å lagre referansen.</string>
+    <string name="aura_camera_calibration_hint">Bruk en referanse fra håndsporingen til å korrigere retningsdrift på Joy-Con. Hold inne Capture (venstre) eller Home (høyre) i 0,8 sekunder. Hold hånden synlig og i ro i 0,5 sekunder til.</string>
     <string name="aura_camera_calibration_requires_6dof">Krever eksperimentell 6DoF for Joy-Con. Kamerastyrt kalibrering er inaktiv når 6DoF er av.</string>
     <string name="aura_joycon_recenter">Sentrer Joy-Con på nytt</string>
-    <string name="aura_joycon_recenter_hint">Du kan alltid peke Joy-Con fremover og holde inne Capture (venstre) eller Home (høyre) i 0,8 sekunder. Hold også hånden synlig og i ro når kamerastyrt kalibrering er på.</string>
+    <string name="aura_joycon_recenter_hint">Du kan alltid peke Joy-Con fremover og holde inne Capture (venstre) eller Home (høyre) i 0,8 sekunder. Når kamerastyrt kalibrering er på, må du holde hånden synlig og i ro i 0,5 sekunder til.</string>
     <string name="glasses_vr">VR</string>
     <string name="glasses_display_mode">Skjermmodus</string>
     <string name="glasses_output_2d">2D-utgang</string>

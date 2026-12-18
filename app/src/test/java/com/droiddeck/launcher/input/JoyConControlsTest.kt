@@ -44,6 +44,8 @@ class JoyConControlsTest {
             buttons.key(scan, false, 1_100_000_000L, failRecenter)
             assertEquals(JoyCon.VR_SYSTEM, buttons.buttons(1_100_000_000L, failRecenter))
             assertEquals(120L, buttons.nextUpdateMs(1_100_000_000L))
+            buttons.key(scan, true, 1_110_000_000L, failRecenter)
+            buttons.cancel(scan)
             assertEquals(JoyCon.VR_SYSTEM, buttons.buttons(1_219_999_999L, failRecenter))
             assertEquals(1L, buttons.nextUpdateMs(1_219_999_999L))
             assertEquals(0, buttons.buttons(1_220_000_000L, failRecenter))

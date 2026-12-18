@@ -3703,10 +3703,10 @@
     <string name="aura_joycon_6dof">6DoF Joy-Con eksperimental</string>
     <string name="aura_joycon_6dof_hint">Pelacakan tangan menentukan posisi kontroler, sedangkan gerakan Joy-Con menentukan rotasi. Jika dinonaktifkan, rotasi dilacak dengan 3DoF dan posisi diperkirakan tanpa kamera.</string>
     <string name="aura_camera_calibration">Kalibrasi dengan kamera</string>
-    <string name="aura_camera_calibration_hint">Gunakan acuan pelacakan tangan untuk mengoreksi pergeseran arah Joy-Con. Tahan Capture (kiri) atau Home (kanan) sambil menjaga tangan tetap diam dan terlihat untuk merekam acuan.</string>
+    <string name="aura_camera_calibration_hint">Gunakan acuan pelacakan tangan untuk mengoreksi pergeseran arah Joy-Con. Tahan Capture (kiri) atau Home (kanan) selama 0,8 detik. Jaga agar tangan tetap diam dan terlihat selama 0,5 detik lagi.</string>
     <string name="aura_camera_calibration_requires_6dof">Memerlukan 6DoF Joy-Con eksperimental. Kalibrasi dengan kamera tidak aktif jika 6DoF mati.</string>
     <string name="aura_joycon_recenter">Pusatkan ulang Joy-Con</string>
-    <string name="aura_joycon_recenter_hint">Kapan saja, arahkan Joy-Con ke depan dan tahan Capture (kiri) atau Home (kanan) selama 0,8 detik. Jika kalibrasi dengan kamera aktif, jaga agar tangan tetap diam dan terlihat.</string>
+    <string name="aura_joycon_recenter_hint">Kapan saja, arahkan Joy-Con ke depan dan tahan Capture (kiri) atau Home (kanan) selama 0,8 detik. Jika kalibrasi kamera aktif, jaga agar tangan tetap diam dan terlihat selama 0,5 detik lagi.</string>
     <string name="glasses_vr">VR</string>
     <string name="glasses_display_mode">Mode tampilan</string>
     <string name="glasses_output_2d">Output 2D</string>

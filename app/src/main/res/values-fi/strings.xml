@@ -3732,10 +3732,10 @@
     <string name="aura_joycon_6dof">Kokeellinen Joy-Conin 6DoF</string>
     <string name="aura_joycon_6dof_hint">Käsiseuranta määrittää ohjaimen sijainnin ja Joy-Conin liike sen kierron. Kun asetus on pois käytöstä, kiertoa seurataan 3DoF-tilassa ja sijainti arvioidaan ilman kameraa.</string>
     <string name="aura_camera_calibration">Kamera-avusteinen kalibrointi</string>
-    <string name="aura_camera_calibration_hint">Korjaa Joy-Conin suunnan ajautumista käsiseurannan vertailuasennon avulla. Tallenna asento pitämällä Capture (vasen) tai Home (oikea) pohjassa ja käsi paikallaan näkyvissä.</string>
+    <string name="aura_camera_calibration_hint">Korjaa Joy-Conin suunnan ajautumista käsiseurannan vertailuasennon avulla. Pidä Capture- (vasen) tai Home-painiketta (oikea) pohjassa 0,8 sekuntia. Pidä käsi paikallaan näkyvissä vielä 0,5 sekuntia.</string>
     <string name="aura_camera_calibration_requires_6dof">Vaatii kokeellisen Joy-Conin 6DoF-tilan. Kamera-avusteinen kalibrointi ei toimi, kun 6DoF on pois käytöstä.</string>
     <string name="aura_joycon_recenter">Keskitä Joy-Conit uudelleen</string>
-    <string name="aura_joycon_recenter_hint">Voit aina osoittaa Joy-Conilla eteenpäin ja pitää Capture- (vasen) tai Home-painiketta (oikea) pohjassa 0,8 sekuntia. Jos kamerakalibrointi on käytössä, pidä myös käsi paikallaan näkyvissä.</string>
+    <string name="aura_joycon_recenter_hint">Voit aina osoittaa Joy-Conilla eteenpäin ja pitää Capture- (vasen) tai Home-painiketta (oikea) pohjassa 0,8 sekuntia. Jos kamerakalibrointi on käytössä, pidä käsi paikallaan näkyvissä vielä 0,5 sekuntia.</string>
     <string name="glasses_vr">VR</string>
     <string name="glasses_display_mode">Näyttötila</string>
     <string name="glasses_output_2d">2D-ulostulo</string>

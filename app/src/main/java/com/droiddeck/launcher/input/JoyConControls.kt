@@ -47,7 +47,7 @@ internal class JoyConButtons(private val side: Int) {
     fun cancel(scan: Int) {
         pressed.remove(scan)
         if (JoyCon.vrButton(side, scan) == JoyCon.VR_SYSTEM && !systemDown()) {
-            systemAtNs = 0L; systemHeld = false; tapUntilNs = 0L
+            systemAtNs = 0L; systemHeld = false
         }
     }
 

@@ -36,6 +36,7 @@ import androidx.savedstate.SavedStateRegistry
 import androidx.savedstate.SavedStateRegistryController
 import androidx.savedstate.SavedStateRegistryOwner
 import androidx.savedstate.setViewTreeSavedStateRegistryOwner
+import androidx.core.view.doOnPreDraw
 import com.droiddeck.launcher.R
 import com.droiddeck.launcher.ui.KeyWindows
 import java.util.concurrent.CountDownLatch
@@ -55,7 +56,10 @@ class AuraXrMenuPresentation private constructor(
 ) : Presentation(context, output.display, R.style.SessionTheme) {
     private val outputLock = Any()
     private var released = false
-    private var detached = false
+    @Volatile var detached = false
+        private set
+    @Volatile var frameReady = false
+        private set
     private var closed = false
     private val owner = MenuOwner(onBack)
     private var compose: ComposeView? = null
@@ -79,6 +83,13 @@ class AuraXrMenuPresentation private constructor(
         compose = view
         frame.addView(view, FrameLayout.LayoutParams(-1, -1))
         setContentView(frame)
+        frame.doOnPreDraw {
+            if (android.os.Build.VERSION.SDK_INT >= 29 && frame.isHardwareAccelerated) {
+                frame.viewTreeObserver.registerFrameCommitCallback { frameReady = true }
+            } else {
+                frame.post { frameReady = true }
+            }
+        }
         setCancelable(false)
         setCanceledOnTouchOutside(false)
         setOnDismissListener { close() }
@@ -127,7 +138,7 @@ class AuraXrMenuPresentation private constructor(
         }
     }
 
-    fun detachSurface(): Boolean {
+    fun detachSurface(timeoutMs: Long = 0): Boolean {
         synchronized(outputLock) {
             if (!released && !detached) {
                 detached = true
@@ -135,7 +146,7 @@ class AuraXrMenuPresentation private constructor(
                 output.surface = null
             }
         }
-        return displayCallbacks.awaitPaused(500)
+        return displayCallbacks.awaitPaused(timeoutMs)
     }
 
     fun close() {

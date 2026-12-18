@@ -41,6 +41,17 @@ class AuraXrMenuTest {
         SessionState.mode = originalMode
     }
 
+    @Test fun unavailableMenuFallsBackToExitOnlyForUncancelledBack() {
+        val activity = AuraXrActivity()
+        assertTrue(activity.onXrMenuSupported())
+        assertFalse(activity.onXrBack())
+        assertTrue(activity.onXrBack(canceled = true))
+        activity.onXrMenuAvailable(true)
+        activity.onXrMenuAvailable(false)
+        assertFalse(activity.onXrBack())
+        assertFalse(activity.onXrMenuRequested())
+    }
+
     @Test fun menuRequiresItsCurrentNonemptySession() {
         assertTrue(AuraXrMenu.matchesSession(SessionState.sessionId))
         assertFalse(AuraXrMenu.matchesSession(null))

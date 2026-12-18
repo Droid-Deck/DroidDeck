@@ -40,6 +40,6 @@ internal fun AuraXrSettingsPanel(host: MenuHost, track: (String) -> Modifier = {
             stringResource(if (settings.joyCon6Dof) R.string.aura_camera_calibration_hint else R.string.aura_camera_calibration_requires_6dof),
             settings.joyCon6Dof && settings.cameraGuidedCalibration, enabled = settings.joyCon6Dof,
             chipModifier = track("aura-camera-calibration")) { AuraXrSettings.setCameraGuidedCalibration(context, it) }
-        SettingsRow(stringResource(R.string.aura_joycon_recenter), stringResource(R.string.aura_joycon_recenter_hint), hintLines = 5) {}
+        SettingsRow(stringResource(R.string.aura_joycon_recenter), stringResource(R.string.aura_joycon_recenter_hint)) {}
     }
 }

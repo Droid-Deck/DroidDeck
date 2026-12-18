@@ -172,6 +172,8 @@ class AuraXrMenuPresentationTest {
         val shown = open()
         val id = shown.display.displayId
         assertFalse(shown.detachSurface())
+        assertTrue(shown.detached)
+        assertFalse(shown.detachSurface())
         acknowledgeDetach(shown)
         assertTrue(shown.detachSurface())
         assertTrue(shown.detachSurface())

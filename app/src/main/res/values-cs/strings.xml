@@ -3812,10 +3812,10 @@
     <string name="aura_joycon_6dof">Experimentální 6DoF pro Joy-Con</string>
     <string name="aura_joycon_6dof_hint">Polohu ovladače určuje sledování ruky, natočení pohyb ovladače Joy-Con. Po vypnutí se sleduje natočení ve 3DoF a poloha se odhaduje bez kamery.</string>
     <string name="aura_camera_calibration">Kalibrace pomocí kamery</string>
-    <string name="aura_camera_calibration_hint">Referenční poloha ruky pomáhá korigovat odchylku směru ovladače Joy-Con. Pro její uložení podržte Capture (vlevo) nebo Home (vpravo) a držte ruku nehybně v záběru.</string>
+    <string name="aura_camera_calibration_hint">Referenční poloha ruky pomáhá korigovat odchylku směru ovladače Joy-Con. Podržte Capture (vlevo) nebo Home (vpravo) po dobu 0,8 s. Držte ruku nehybně v záběru ještě 0,5 s.</string>
     <string name="aura_camera_calibration_requires_6dof">Vyžaduje experimentální 6DoF pro Joy-Con. Při vypnutém 6DoF je kalibrace pomocí kamery neaktivní.</string>
     <string name="aura_joycon_recenter">Vycentrovat ovladače Joy-Con</string>
-    <string name="aura_joycon_recenter_hint">Kdykoli namiřte Joy-Con dopředu a podržte Capture (vlevo) nebo Home (vpravo) po dobu 0,8 s. Při zapnuté kalibraci kamerou držte ruku nehybně v záběru.</string>
+    <string name="aura_joycon_recenter_hint">Kdykoli namiřte Joy-Con dopředu a podržte Capture (vlevo) nebo Home (vpravo) po dobu 0,8 s. Při kalibraci kamerou držte ruku nehybně v záběru ještě 0,5 s.</string>
     <string name="glasses_vr">VR</string>
     <string name="glasses_display_mode">Režim zobrazení</string>
     <string name="glasses_output_2d">2D výstup</string>

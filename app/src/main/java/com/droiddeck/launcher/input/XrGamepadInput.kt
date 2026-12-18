@@ -97,12 +97,17 @@ internal class XrGamepadInput(
     private var resumed = false
     private var focused = false
     private var menuOpen = false
+    private val sticks = HashMap<Int, PadBridge.XrSticks>()
     val menuSequence: Int get() = sequence.get()
 
     @Synchronized fun setMenuOpen(open: Boolean) {
         if (!auraPuck || menuOpen == open) return
         menuOpen = open
-        release()
+        menu.clear()
+        if (open) sticks.values.forEach { it.capture() }
+        // Native menu suppression needs physical stick positions until the user lets go.
+        joyCons.forEach { it?.buttons?.clear() }
+        bridge()?.releaseAll()
     }
 
     @Synchronized fun resume() {
@@ -154,6 +159,7 @@ internal class XrGamepadInput(
     }
 
     private fun release() {
+        sticks.clear()
         menu.clear()
         joyCons.forEach { it?.release() }
         bridge()?.releaseAll()
@@ -207,7 +213,6 @@ internal class XrGamepadInput(
         if (!resumed || !focused) return true
         if (menuOpen) return true
         val pad = bridge() ?: return true
-        if (JoyCon.side(normalized.device) >= 0) return pad.onKeyEvent(normalized)
         val result = menu.key(normalized.deviceId, normalized.keyCode, normalized.action, normalized.repeatCount)
         if (result.request) {
             // The first chord key may already be in the guest; release it before the VR menu pulse.
@@ -235,8 +240,9 @@ internal class XrGamepadInput(
         }
         if (!PadBridge.isControllerMotionEvent(event) || !isController(event.device)) return false
         if (!resumed || !focused) return true
-        if (menuOpen) return true
-        return bridge()?.onMotionEvent(event) ?: true
+        val pad = bridge() ?: return true
+        if (!auraPuck) return pad.onMotionEvent(event)
+        return pad.onMotionEvent(event, sticks.getOrPut(event.deviceId) { PadBridge.XrSticks() }, menuOpen)
     }
 
     @Synchronized override fun onInputDeviceAdded(deviceId: Int) {
@@ -247,12 +253,14 @@ internal class XrGamepadInput(
     @Synchronized override fun onInputDeviceRemoved(deviceId: Int) {
         if (!resumed) return
         menu.remove(deviceId)
+        sticks.remove(deviceId)
         removeJoyCon(deviceId)
         bridge()?.onDeviceRemoved(deviceId)
     }
     @Synchronized override fun onInputDeviceChanged(deviceId: Int) {
         if (!resumed) return
         menu.remove(deviceId)
+        sticks.remove(deviceId)
         joyCons.filterNotNull().filter { it.deviceId == deviceId }.forEach { it.release() }
         bridge()?.onDeviceRemoved(deviceId)
         syncControllers()

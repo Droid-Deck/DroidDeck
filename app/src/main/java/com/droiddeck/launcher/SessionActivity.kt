@@ -1538,6 +1538,21 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
                         runCatching { WaylandCompositor.nativeSetZoom(1.0f) }
                     }
                 }
+                val keyboardRequestsSeen = androidx.compose.runtime.remember { intArrayOf(AgentGuest.keyboardRequests) }
+                androidx.compose.runtime.LaunchedEffect(AgentGuest.keyboardRequests) {
+                    if (AgentGuest.keyboardRequests != keyboardRequestsSeen[0]) {
+                        keyboardRequestsSeen[0] = AgentGuest.keyboardRequests
+                        openBottomKeyboard()
+                    }
+                }
+                val keyboardDismissalsSeen = androidx.compose.runtime.remember { intArrayOf(AgentGuest.keyboardDismissals) }
+                androidx.compose.runtime.LaunchedEffect(AgentGuest.keyboardDismissals) {
+                    if (AgentGuest.keyboardDismissals != keyboardDismissalsSeen[0]) {
+                        keyboardDismissalsSeen[0] = AgentGuest.keyboardDismissals
+                        secondScreenPresentation?.closeFieldKeyboard()
+                        dismissFieldKeyboard()
+                    }
+                }
             }
             if (!presentationMode && auraMenuPresentation != null) return@setContent
             androidx.compose.runtime.CompositionLocalProvider(
@@ -1582,21 +1597,6 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
             androidx.compose.runtime.LaunchedEffect(AgentGuest.gameTextField, AgentGuest.gameProgram) { onGameTextField(AgentGuest.gameTextField) }
             androidx.compose.runtime.LaunchedEffect(wowChat.request) { placeWowChat() }
             androidx.compose.runtime.LaunchedEffect(pipUi, pcKeyboardOpen) { updateDesktopKeyboardButton() }
-            val keyboardRequestsSeen = androidx.compose.runtime.remember { intArrayOf(AgentGuest.keyboardRequests) }
-            androidx.compose.runtime.LaunchedEffect(AgentGuest.keyboardRequests) {
-                if (AgentGuest.keyboardRequests != keyboardRequestsSeen[0]) {
-                    keyboardRequestsSeen[0] = AgentGuest.keyboardRequests
-                    openBottomKeyboard()
-                }
-            }
-            val keyboardDismissalsSeen = androidx.compose.runtime.remember { intArrayOf(AgentGuest.keyboardDismissals) }
-            androidx.compose.runtime.LaunchedEffect(AgentGuest.keyboardDismissals) {
-                if (AgentGuest.keyboardDismissals != keyboardDismissalsSeen[0]) {
-                    keyboardDismissalsSeen[0] = AgentGuest.keyboardDismissals
-                    secondScreenPresentation?.closeFieldKeyboard()
-                    dismissFieldKeyboard()
-                }
-            }
             androidx.compose.runtime.LaunchedEffect(picturePosition, integerScaling, SessionState.running, pipUi, cardboard.enabled) { applyGameAlignment() }
             }
             DroidDeckTheme {
@@ -4847,6 +4847,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         }
         val now = SystemClock.uptimeMillis()
         if (keyCode == drawerDirectionKey) return
+        if (keyCode == KeyEvent.KEYCODE_UNKNOWN && event.deviceId != drawerDirectionDeviceId) return
 
         Log.i(TAG, "drawer axis source=${event.source} x=$x y=$y direction=$keyCode")
         releaseDrawerDirection()

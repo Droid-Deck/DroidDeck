@@ -3732,10 +3732,10 @@
     <string name="aura_joycon_6dof">Експериментален режим 6DoF за Joy-Con</string>
     <string name="aura_joycon_6dof_hint">Проследяването на ръката определя позицията на контролера, а движението на Joy-Con определя завъртането. При изключен режим се следи завъртането с 3DoF и позицията се изчислява без камера.</string>
     <string name="aura_camera_calibration">Калибриране с камера</string>
-    <string name="aura_camera_calibration_hint">Използвайте опорна поза на ръката за корекция на отклонението в посоката на Joy-Con. За запис задръжте Capture (ляв) или Home (десен), като държите ръката неподвижна и видима.</string>
+    <string name="aura_camera_calibration_hint">Използвайте опорна поза на ръката за корекция на отклонението в посоката на Joy-Con. Задръжте Capture (ляв) или Home (десен) за 0,8 секунди. Дръжте ръката видима и неподвижна още 0,5 секунди.</string>
     <string name="aura_camera_calibration_requires_6dof">Изисква експериментален режим 6DoF за Joy-Con. Калибрирането с камера е неактивно при изключен 6DoF.</string>
     <string name="aura_joycon_recenter">Повторно центриране на Joy-Con</string>
-    <string name="aura_joycon_recenter_hint">По всяко време насочете Joy-Con напред и задръжте Capture (ляв) или Home (десен) за 0,8 секунди. При включено калибриране с камера дръжте ръката неподвижна и видима.</string>
+    <string name="aura_joycon_recenter_hint">По всяко време насочете Joy-Con напред и задръжте Capture (ляв) или Home (десен) за 0,8 секунди. При включено калибриране с камера дръжте ръката видима и неподвижна още 0,5 секунди.</string>
     <string name="glasses_vr">VR</string>
     <string name="glasses_display_mode">Режим на показване</string>
     <string name="glasses_output_2d">2D изход</string>

@@ -3772,10 +3772,10 @@
     <string name="aura_joycon_6dof">6DoF experimental para Joy-Con</string>
     <string name="aura_joycon_6dof_hint">El seguimiento de manos determina la posición del control y el movimiento del Joy-Con controla la rotación. Si se desactiva, se sigue la rotación en 3DoF y se estima la posición sin cámara.</string>
     <string name="aura_camera_calibration">Calibración con cámara</string>
-    <string name="aura_camera_calibration_hint">Usa una referencia del seguimiento de manos para corregir la deriva de orientación del Joy-Con. Para registrarla, mantén presionado Capture (izquierdo) o Home (derecho) con la mano visible y quieta.</string>
+    <string name="aura_camera_calibration_hint">Usa una referencia del seguimiento de manos para corregir la deriva de orientación del Joy-Con. Mantén presionado Capture (izquierdo) o Home (derecho) durante 0.8 segundos. Mantén la mano visible y quieta otros 0.5 segundos.</string>
     <string name="aura_camera_calibration_requires_6dof">Requiere 6DoF experimental para Joy-Con. La calibración con cámara se desactiva al desactivar 6DoF.</string>
     <string name="aura_joycon_recenter">Volver a centrar los Joy-Con</string>
-    <string name="aura_joycon_recenter_hint">En cualquier momento, apunta hacia adelante con el Joy-Con y mantén presionado Capture (izquierdo) o Home (derecho) durante 0.8 segundos. Con la calibración por cámara activa, mantén también la mano visible y quieta.</string>
+    <string name="aura_joycon_recenter_hint">En cualquier momento, apunta hacia adelante con el Joy-Con y mantén presionado Capture (izquierdo) o Home (derecho) durante 0.8 segundos. Con la calibración por cámara activa, mantén la mano visible y quieta otros 0.5 segundos.</string>
     <string name="glasses_vr">RV</string>
     <string name="glasses_display_mode">Modo de visualización</string>
     <string name="glasses_output_2d">Salida 2D</string>

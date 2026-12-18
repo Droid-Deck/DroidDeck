@@ -3732,10 +3732,10 @@
     <string name="aura_joycon_6dof">Deneysel Joy-Con 6DoF</string>
     <string name="aura_joycon_6dof_hint">Kumandanın konumunu el takibi, dönüşünü Joy-Con hareketleri belirler. Kapalıyken dönüş 3DoF ile izlenir ve konum kamera olmadan tahmin edilir.</string>
     <string name="aura_camera_calibration">Kamera destekli kalibrasyon</string>
-    <string name="aura_camera_calibration_hint">Joy-Con yönündeki kaymayı düzeltmek için el takibinden bir referans alın. Kaydetmek için elinizi görünür ve sabit tutarken Capture (sol) veya Home (sağ) düğmesini basılı tutun.</string>
+    <string name="aura_camera_calibration_hint">Joy-Con yönündeki kaymayı düzeltmek için el takibinden bir referans alın. Capture (sol) veya Home (sağ) düğmesini 0,8 saniye basılı tutun. Elinizi 0,5 saniye daha kameranın görüş alanında sabit tutun.</string>
     <string name="aura_camera_calibration_requires_6dof">Deneysel Joy-Con 6DoF gerekir. 6DoF kapalıyken kamera destekli kalibrasyon devre dışıdır.</string>
     <string name="aura_joycon_recenter">Joy-Con kumandalarını yeniden ortala</string>
-    <string name="aura_joycon_recenter_hint">İstediğiniz zaman Joy-Con’u ileri doğrultup Capture (sol) veya Home (sağ) düğmesini 0,8 saniye basılı tutun. Kamera destekli kalibrasyon açıksa elinizi de görünür ve sabit tutun.</string>
+    <string name="aura_joycon_recenter_hint">İstediğiniz zaman Joy-Con’u ileri doğrultup Capture (sol) veya Home (sağ) düğmesini 0,8 saniye basılı tutun. Kamera destekli kalibrasyon açıksa elinizi 0,5 saniye daha kameranın görüş alanında sabit tutun.</string>
     <string name="glasses_vr">VR</string>
     <string name="glasses_display_mode">Görüntüleme modu</string>
     <string name="glasses_output_2d">2B çıktı</string>

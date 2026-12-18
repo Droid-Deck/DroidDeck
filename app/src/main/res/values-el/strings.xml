@@ -3732,10 +3732,10 @@
     <string name="aura_joycon_6dof">Πειραματικό 6DoF για Joy-Con</string>
     <string name="aura_joycon_6dof_hint">Η παρακολούθηση του χεριού καθορίζει τη θέση του χειριστηρίου και η κίνηση του Joy-Con την περιστροφή. Όταν είναι ανενεργό, η περιστροφή παρακολουθείται σε 3DoF και η θέση εκτιμάται χωρίς κάμερα.</string>
     <string name="aura_camera_calibration">Βαθμονόμηση με κάμερα</string>
-    <string name="aura_camera_calibration_hint">Ένα σημείο αναφοράς από την παρακολούθηση του χεριού διορθώνει την απόκλιση κατεύθυνσης του Joy-Con. Για καταγραφή, κρατήστε πατημένο το Capture (αριστερά) ή το Home (δεξιά) με το χέρι ορατό και ακίνητο.</string>
+    <string name="aura_camera_calibration_hint">Ένα σημείο αναφοράς από την παρακολούθηση του χεριού διορθώνει την απόκλιση κατεύθυνσης του Joy-Con. Κρατήστε πατημένο το Capture (αριστερά) ή το Home (δεξιά) για 0,8 δευτερόλεπτα. Κρατήστε το χέρι ορατό και ακίνητο για άλλα 0,5 δευτερόλεπτα.</string>
     <string name="aura_camera_calibration_requires_6dof">Απαιτεί πειραματικό 6DoF για Joy-Con. Η βαθμονόμηση με κάμερα είναι ανενεργή όταν το 6DoF είναι απενεργοποιημένο.</string>
     <string name="aura_joycon_recenter">Επανακεντράρισμα Joy-Con</string>
-    <string name="aura_joycon_recenter_hint">Ανά πάσα στιγμή, στρέψτε το Joy-Con μπροστά και κρατήστε πατημένο το Capture (αριστερά) ή το Home (δεξιά) για 0,8 δευτερόλεπτα. Με ενεργή τη βαθμονόμηση με κάμερα, κρατήστε και το χέρι ορατό και ακίνητο.</string>
+    <string name="aura_joycon_recenter_hint">Ανά πάσα στιγμή, στρέψτε το Joy-Con μπροστά και κρατήστε πατημένο το Capture (αριστερά) ή το Home (δεξιά) για 0,8 δευτερόλεπτα. Με ενεργή τη βαθμονόμηση με κάμερα, κρατήστε το χέρι ορατό και ακίνητο για άλλα 0,5 δευτερόλεπτα.</string>
     <string name="glasses_vr">VR (Εικονική πραγματικότητα)</string>
     <string name="glasses_display_mode">Λειτουργία οθόνης</string>
     <string name="glasses_output_2d">Έξοδος 2D</string>

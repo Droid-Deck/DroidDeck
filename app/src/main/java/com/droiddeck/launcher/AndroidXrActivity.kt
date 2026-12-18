@@ -36,6 +36,7 @@ open class AndroidXrActivity : NativeActivity() {
     @Volatile private var steamVrStatus = SteamVr.Status.UNAVAILABLE
     private var sessionId: String? = null
     private val menuRequested = AtomicBoolean()
+    @Volatile private var menuAvailable = false
     private val menuLock = Any()
     @Volatile private var menuPresentation: AuraXrMenuPresentation? = null
     @Volatile private var menuRevision = 0
@@ -73,11 +74,12 @@ open class AndroidXrActivity : NativeActivity() {
     fun onXrViewZoom(): Float = AuraXrSettings.read(this).viewZoomPercent / 100f
 
     fun onXrBack(canceled: Boolean = false): Boolean {
-        if (!auraMenu) return false
         if (canceled) return true
-        if (closing || !sessionAlive()) return false
+        if (!auraMenu || !menuAvailable || closing || !sessionAlive()) return false
         runOnUiThread {
             if (closing || isFinishing || isDestroyed || !sessionAlive()) return@runOnUiThread
+            if (!menuAvailable) { finish(); return@runOnUiThread }
+            if (menuPresentation?.detached == true) return@runOnUiThread
             if (menuRequested.get()) {
                 val presentation = menuPresentation
                 if (presentation != null) presentation.back() else onXrMenuClosed()
@@ -91,15 +93,16 @@ open class AndroidXrActivity : NativeActivity() {
     }
 
     fun onXrMenuSupported(): Boolean = auraMenu
+    fun onXrMenuAvailable(available: Boolean) { menuAvailable = available }
     fun onXrMenuRequested(): Boolean = auraMenu && menuRequested.get() && !closing && sessionAlive()
 
-    fun onXrMenuSurface(surface: Surface?, width: Int, height: Int): Boolean {
+    fun onXrMenuSurface(surface: Surface?, width: Int, height: Int, timeoutMs: Int = 0): Boolean {
         if (surface == null) {
             val previous = synchronized(menuLock) {
                 menuRevision++
                 menuPending = false
                 menuPresentation.also {
-                    if (it != null && !it.detachSurface()) return false
+                    if (it != null && !it.detachSurface(timeoutMs.toLong())) return false
                     menuPresentation = null
                 }
             }
@@ -108,7 +111,7 @@ open class AndroidXrActivity : NativeActivity() {
         }
         if (!onXrMenuRequested()) return false
         val revision = synchronized(menuLock) {
-            if (menuPresentation != null) return true
+            menuPresentation?.let { return !it.detached && it.frameReady }
             if (menuPending) return false
             menuPending = true
             menuRevision
@@ -122,7 +125,10 @@ open class AndroidXrActivity : NativeActivity() {
                     }
                 }.onFailure { Log.e("DroidDeckXR", "Could not create the immersive menu", it) }.getOrNull()
                 menuPending = false
-                if (menuPresentation == null) onXrMenuClosed()
+                if (menuPresentation == null) {
+                    menuAvailable = false
+                    onXrMenuClosed()
+                }
             }
         }
         return false

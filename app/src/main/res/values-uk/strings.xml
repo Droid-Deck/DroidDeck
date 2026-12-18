@@ -3812,10 +3812,10 @@
     <string name="aura_joycon_6dof">Експериментальний режим 6DoF для Joy-Con</string>
     <string name="aura_joycon_6dof_hint">Положення контролера визначається за рукою, а обертання — за рухом Joy-Con. Коли режим вимкнено, обертання відстежується в 3DoF, а положення оцінюється без камери.</string>
     <string name="aura_camera_calibration">Калібрування за допомогою камери</string>
-    <string name="aura_camera_calibration_hint">Зразок положення руки допомагає виправити дрейф напрямку Joy-Con. Для запису утримуйте Capture (ліворуч) або Home (праворуч), тримаючи руку нерухомо в полі зору камери.</string>
+    <string name="aura_camera_calibration_hint">Зразок положення руки допомагає виправити дрейф напрямку Joy-Con. Утримуйте Capture (ліворуч) або Home (праворуч) протягом 0,8 секунди. Тримайте руку нерухомо в полі зору камери ще 0,5 секунди.</string>
     <string name="aura_camera_calibration_requires_6dof">Потрібен експериментальний режим 6DoF для Joy-Con. Коли 6DoF вимкнено, калібрування за допомогою камери неактивне.</string>
     <string name="aura_joycon_recenter">Повторно центрувати Joy-Con</string>
-    <string name="aura_joycon_recenter_hint">Будь-коли спрямуйте Joy-Con уперед і утримуйте Capture (ліворуч) або Home (праворуч) протягом 0,8 секунди. Якщо ввімкнено калібрування за допомогою камери, тримайте руку нерухомо в полі зору камери.</string>
+    <string name="aura_joycon_recenter_hint">Будь-коли спрямуйте Joy-Con уперед і утримуйте Capture (ліворуч) або Home (праворуч) протягом 0,8 секунди. Якщо ввімкнено калібрування за допомогою камери, тримайте руку нерухомо в полі зору камери ще 0,5 секунди.</string>
     <string name="glasses_vr">VR</string>
     <string name="glasses_display_mode">Режим відображення</string>
     <string name="glasses_output_2d">Вихід 2D</string>

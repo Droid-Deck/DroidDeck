@@ -26,7 +26,7 @@ class XrJoyConMotionTest {
     private val still = FloatArray(3)
     private var now = 1_000_000_000L
 
-    @Test fun gravityInitialisesOrientationAndRawArrivalControlsFreshness() {
+    @Test fun gravityInitialisesOrientationAndCaptureTimeControlsFreshness() {
         assertFalse(state.snapshot().fresh(now))
         state.add(faceUp, still, now)
         state.flush()
@@ -181,6 +181,21 @@ class XrJoyConMotionTest {
         assertTrue(events.last().contains("reset reason=invalid_sample epoch=3 manual=1 resets=2 gaps=1 samples=11"))
     }
 
+    @Test fun delayedDeliveryDoesNotExtendTheLifetimeOfAnObservation() {
+        val fixture = Collector()
+        try {
+            fixture.delayNs = 80_000_000L
+            fixture.report()
+            val sample = fixture.motion.snapshot(JoyCon.LEFT)
+            assertEquals(now - fixture.delayNs, sample.timeNs)
+            now += 21_000_000L
+            assertFalse(sample.fresh(now))
+            fixture.delayNs = 101_000_000L
+            fixture.report()
+            assertEquals(sample, fixture.motion.snapshot(JoyCon.LEFT))
+        } finally { fixture.motion.close() }
+    }
+
     @Test fun equivalentDeviceAndSensorRefreshPreservesHeadingBiasAndManualSequence() {
         val fixture = Collector()
         try {
@@ -303,7 +318,8 @@ class XrJoyConMotionTest {
         var sensors = sensors()
         var available = true
         var sensorTimestamp = 0L
-        val motion = XrJoyConMotion(context, { now }, { if (available) sensors else null })
+        var delayNs = 0L
+        val motion = XrJoyConMotion(context, { now }, { if (available) sensors else null }, { sensorTimestamp + delayNs })
 
         init { connect() }
 

@@ -537,10 +537,47 @@ public final class PadBridge {
         return Math.max(Math.abs(x), Math.abs(y)) >= DEAD_ZONE;
     }
 
-    public synchronized boolean onMotionEvent(MotionEvent event) {
+    static final class XrSticks {
+        private int held, blocked;
+
+        void capture() { blocked = held; }
+
+        boolean suppress(int stick, float x, float y, boolean menu) {
+            if (Math.max(Math.abs(x), Math.abs(y)) > DEAD_ZONE) {
+                held |= stick;
+                if (menu) blocked |= stick;
+            } else {
+                held &= ~stick;
+                blocked &= ~stick;
+            }
+            return (blocked & stick) != 0;
+        }
+    }
+
+    public boolean onMotionEvent(MotionEvent event) {
+        return onMotionEvent(event, null, false);
+    }
+
+    synchronized boolean onMotionEvent(MotionEvent event, XrSticks sticks, boolean menu) {
         InputDevice device = event.getDevice();
         if (!isControllerMotionEvent(event, device) || isExcluded(event.getDeviceId())) return false;
         if (event.getAction() != MotionEvent.ACTION_MOVE) return false;
+        int side = JoyCon.side(device);
+        boolean rxRyStick = side < 0 && Boolean.TRUE.equals(rightStickUsesRxRy(event, device, rightStickLayouts));
+        float lx = event.getAxisValue(MotionEvent.AXIS_X);
+        float ly = event.getAxisValue(MotionEvent.AXIS_Y);
+        float rx = event.getAxisValue(rxRyStick ? MotionEvent.AXIS_RX : MotionEvent.AXIS_Z);
+        float ry = event.getAxisValue(rxRyStick ? MotionEvent.AXIS_RY : MotionEvent.AXIS_RZ);
+        if (side >= 0) {
+            int[] axes = JoyCon.stickAxes(side, device, event.getSource());
+            lx = event.getAxisValue(axes[0]);
+            ly = event.getAxisValue(axes[1]);
+        }
+        if (sticks != null) {
+            if (sticks.suppress(LEFT_STICK, lx, ly, menu)) lx = ly = 0f;
+            if (side < 0 && sticks.suppress(RIGHT_STICK, rx, ry, menu)) rx = ry = 0f;
+            if (menu) return true;
+        }
         int slot = slotFor(device);
         if (slot < 0) return false;
         long timing = InputTiming.begin();
@@ -548,11 +585,9 @@ public final class PadBridge {
         noteDevice(device, slot);
         statAxes++;
         scheduleStats();
-        int side = JoyCon.side(device);
         if (side >= 0) {
-            int[] stick = JoyCon.stickAxes(side, device, event.getSource());
-            float x = event.getAxisValue(stick[0]);
-            float y = event.getAxisValue(stick[1]);
+            float x = lx;
+            float y = ly;
             boolean chordStickInput = hasChordStickInput(x, y);
             retainStick(slot, side, x, y);
             projectSticks(slot);
@@ -562,12 +597,7 @@ public final class PadBridge {
             InputTiming.end(timing);
             return true;
         }
-        float lx = event.getAxisValue(MotionEvent.AXIS_X);
-        float ly = event.getAxisValue(MotionEvent.AXIS_Y);
         boolean wired = wiredXboxLayout(device, event.getSource());
-        boolean rxRyStick = Boolean.TRUE.equals(rightStickUsesRxRy(event, device, rightStickLayouts));
-        float rx = event.getAxisValue(rxRyStick ? MotionEvent.AXIS_RX : MotionEvent.AXIS_Z);
-        float ry = event.getAxisValue(rxRyStick ? MotionEvent.AXIS_RY : MotionEvent.AXIS_RZ);
         retainStick(slot, JoyCon.LEFT, lx, ly);
         retainStick(slot, JoyCon.RIGHT, rx, ry);
         projectSticks(slot);
@@ -1228,6 +1258,9 @@ public final class PadBridge {
     private void free(int slot) {
         if (physicalRoutes[slot] != null) physicalRoutes[slot].release();
         Log.i(TAG, "player " + (slot + 1) + " (id " + owners[slot] + ") left");
+        if (activeControllerId == owners[slot] || activeControllerId == partners[slot]) {
+            activeControllerId = NO_CONTROLLER;
+        }
         owners[slot] = NO_CONTROLLER;
         partners[slot] = NO_CONTROLLER;
         clearJoyCons(slot);

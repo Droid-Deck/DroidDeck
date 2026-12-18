@@ -9,6 +9,7 @@ import android.os.Build
 import android.os.Handler
 import android.os.HandlerThread
 import android.os.Process
+import android.os.SystemClock
 import android.util.Log
 import android.view.InputDevice
 import com.droiddeck.launcher.glasses.Quaternion
@@ -36,7 +37,7 @@ internal class XrJoyConMotionState(private val diagnostic: (String) -> Unit = {}
     private var filter = JoyConOrientation()
     private var reports = JoyConReports()
     private var calibration = JoyConAccelCalibration()
-    private var arrivalNs = 0L
+    private var captureNs = 0L
     private var current = XrJoyConOrientation()
     private var resetCount = 0L
     private var gapCount = 0L
@@ -46,7 +47,7 @@ internal class XrJoyConMotionState(private val diagnostic: (String) -> Unit = {}
         filter = JoyConOrientation()
         reports = JoyConReports()
         calibration = JoyConAccelCalibration().apply { restore(savedCalibration) }
-        arrivalNs = 0L
+        captureNs = 0L
         current = XrJoyConOrientation(epoch = current.epoch + 1, recenterSequence = current.recenterSequence)
         resetCount++
         report("reset reason=$reason")
@@ -71,14 +72,14 @@ internal class XrJoyConMotionState(private val diagnostic: (String) -> Unit = {}
             reset(reason = "invalid_sample")
             return 0
         }
-        if (arrivalNs != 0L && nowNs < arrivalNs) reset(reason = "clock_reversed")
-        else if (arrivalNs != 0L && nowNs - arrivalNs > XrJoyConOrientation.MAX_AGE_NS) {
+        if (captureNs != 0L && nowNs < captureNs) reset(reason = "clock_reversed")
+        else if (captureNs != 0L && nowNs - captureNs > XrJoyConOrientation.MAX_AGE_NS) {
             reports = JoyConReports()
             current = current.copy(timeNs = 0L)
             gapCount++
-            report("sample_gap durationNs=${nowNs - arrivalNs}")
+            report("sample_gap durationNs=${nowNs - captureNs}")
         }
-        arrivalNs = nowNs
+        captureNs = nowNs
         sampleCount++
         reports.add(accel, gyro, nowNs)
         return reports.size
@@ -97,7 +98,7 @@ internal class XrJoyConMotionState(private val diagnostic: (String) -> Unit = {}
             reset(reason = "invalid_filter")
             return
         }
-        if (filter.ready) current = current.copy(rotation = q, timeNs = arrivalNs, angularSpeed = speed)
+        if (filter.ready) current = current.copy(rotation = q, timeNs = captureNs, angularSpeed = speed)
     }
 }
 
@@ -126,6 +127,7 @@ internal class XrJoyConMotion(
             if (accel == null || gyro == null) null else XrJoyConSensors(manager, accel, gyro)
         }
     },
+    private val elapsedNs: () -> Long = SystemClock::elapsedRealtimeNanos,
 ) : XrJoyConMotionSource {
     private data class DeviceIdentity(val id: Int, val descriptor: String, val side: Int)
     private val identities = arrayOfNulls<DeviceIdentity>(2)
@@ -217,7 +219,6 @@ internal class XrJoyConMotion(
     ) : SensorEventListener {
         private val accel = FloatArray(3)
         private var accelStamp = Long.MIN_VALUE
-        private var accelAtNs = 0L
         private var live = true
         private val flush = Runnable { synchronized(this) { if (live) state.flush() } }
 
@@ -226,22 +227,23 @@ internal class XrJoyConMotion(
 
         @Synchronized override fun onSensorChanged(event: SensorEvent) {
             if (!live) return
-            val now = nowNs()
+            val age = elapsedNs() - event.timestamp
+            if (event.timestamp <= 0 || age !in 0..XrJoyConOrientation.MAX_AGE_NS) return
             when (event.sensor.type) {
                 Sensor.TYPE_ACCELEROMETER -> {
                     if (event.timestamp == accelStamp) return
                     if (event.values.size < 3 || (0..2).any { !event.values[it].isFinite() }) {
-                        accelAtNs = 0L
+                        accelStamp = Long.MIN_VALUE
                         state.reset(reason = "invalid_accel")
                         return
                     }
                     accelStamp = event.timestamp
                     event.values.copyInto(accel, 0, 0, 3)
-                    accelAtNs = now
                 }
                 Sensor.TYPE_GYROSCOPE -> {
-                    if (accelAtNs == 0L || now - accelAtNs !in 0..XrJoyConOrientation.MAX_AGE_NS) return
-                    val size = state.add(accel, event.values, now)
+                    if (accelStamp == Long.MIN_VALUE || event.timestamp - accelStamp !in 0..XrJoyConOrientation.MAX_AGE_NS) return
+                    // Sensor timestamps include suspend time. OpenXR uses the monotonic clock.
+                    val size = state.add(accel, event.values, nowNs() - age)
                     handler.removeCallbacks(flush)
                     if (size >= JoyConReports.SAMPLES_PER_REPORT) state.flush()
                     else if (size > 0) handler.postDelayed(flush, 3L)

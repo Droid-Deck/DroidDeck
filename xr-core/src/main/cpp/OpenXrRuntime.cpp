@@ -80,8 +80,9 @@ public:
         viewZoom_ = env_->GetMethodID(type, "onXrViewZoom", "()F");
         back_ = env_->GetMethodID(type, "onXrBack", "(Z)Z");
         menuSupported_ = env_->GetMethodID(type, "onXrMenuSupported", "()Z");
+        menuAvailable_ = env_->GetMethodID(type, "onXrMenuAvailable", "(Z)V");
         menuRequested_ = env_->GetMethodID(type, "onXrMenuRequested", "()Z");
-        menuSurface_ = env_->GetMethodID(type, "onXrMenuSurface", "(Landroid/view/Surface;II)Z");
+        menuSurface_ = env_->GetMethodID(type, "onXrMenuSurface", "(Landroid/view/Surface;III)Z");
         menuPointer_ = env_->GetMethodID(type, "onXrMenuPointer", "(IFF)V");
         menuClosed_ = env_->GetMethodID(type, "onXrMenuClosed", "()V");
         env_->DeleteLocalRef(type);
@@ -131,11 +132,14 @@ public:
     bool menuSupported() {
         const bool value = env_->CallBooleanMethod(app_->activity->clazz, menuSupported_); checked(); return value;
     }
+    void menuAvailable(bool available) {
+        env_->CallVoidMethod(app_->activity->clazz, menuAvailable_, jboolean(available)); checked();
+    }
     bool menuRequested() {
         const bool value = env_->CallBooleanMethod(app_->activity->clazz, menuRequested_); checked(); return value;
     }
-    bool menuSurface(jobject surface) {
-        const bool ready = env_->CallBooleanMethod(app_->activity->clazz, menuSurface_, surface, kMenuWidth, kMenuHeight);
+    bool menuSurface(jobject surface, int timeoutMs = 0) {
+        const bool ready = env_->CallBooleanMethod(app_->activity->clazz, menuSurface_, surface, kMenuWidth, kMenuHeight, jint(timeoutMs));
         checked(); return ready;
     }
     void menuPointer(int action, float x, float y) {
@@ -199,7 +203,8 @@ private:
     jmethodID handModel_ = nullptr, showHands_ = nullptr, joyConState_ = nullptr;
     jmethodID viewZoom_ = nullptr;
     jmethodID back_ = nullptr;
-    jmethodID menuSupported_ = nullptr, menuRequested_ = nullptr, menuSurface_ = nullptr, menuPointer_ = nullptr, menuClosed_ = nullptr;
+    jmethodID menuSupported_ = nullptr, menuAvailable_ = nullptr;
+    jmethodID menuRequested_ = nullptr, menuSurface_ = nullptr, menuPointer_ = nullptr, menuClosed_ = nullptr;
     jmethodID active_ = nullptr, frame_ = nullptr, status_ = nullptr, error_ = nullptr;
 };
 }
@@ -235,6 +240,7 @@ public:
                 pollTimeout = 0;
             }
             pollEvents();
+            if (menuClosing_) closeMenu();
             if (!app_->destroyRequested && !exit_) {
                 if (running_) frame();
                 // SteamVR can still present while Android prepares to suspend the guest.
@@ -381,7 +387,7 @@ private:
     uint32_t gpuChecksum_ = 0;
     GLuint sourceTexture_ = 0, sourceProgram_ = 0;
     float viewZoom_ = 1;
-    bool menuEnabled_ = false, menuVisible_ = false;
+    bool menuEnabled_ = false, menuVisible_ = false, menuCapturing_ = false, menuClosing_ = false;
     uint64_t menuFrames_ = 0;
     XrSwapchain menuSwapchain_ = XR_NULL_HANDLE;
     jobject menuSurface_ = nullptr;
@@ -593,8 +599,12 @@ private:
         runtimeName_ = runtimeProperties.runtimeName;
         runtimeVersion_ = std::to_string(XR_VERSION_MAJOR(runtimeProperties.runtimeVersion)) + "." +
             std::to_string(XR_VERSION_MINOR(runtimeProperties.runtimeVersion)) + "." + std::to_string(XR_VERSION_PATCH(runtimeProperties.runtimeVersion));
-        if (menuEnabled_) check(xrGetInstanceProcAddr(instance_, "xrCreateSwapchainAndroidSurfaceKHR",
-            reinterpret_cast<PFN_xrVoidFunction *>(&createMenuSurface_)), "menu surface entrypoint");
+        if (menuEnabled_) {
+            const auto result = xrGetInstanceProcAddr(instance_, "xrCreateSwapchainAndroidSurfaceKHR",
+                reinterpret_cast<PFN_xrVoidFunction *>(&createMenuSurface_));
+            menuEnabled_ = XR_SUCCEEDED(result) && createMenuSurface_;
+        }
+        callbacks_->menuAvailable(menuEnabled_);
         if (performanceSupported_) {
             XrResult result = xrGetInstanceProcAddr(instance_, "xrPerfSettingsSetPerformanceLevelEXT",
                 reinterpret_cast<PFN_xrVoidFunction *>(&setPerformance_));
@@ -1091,7 +1101,7 @@ private:
         if (joyConsReady) updateMenuPointer(packet);
         else menuPointer_.cancel([&](int action, float x, float y) { callbacks_->menuPointer(action, x, y); });
         auto guestInput = handPacket_;
-        menuInput_.filter(guestInput, packet, menuSwapchain_ != XR_NULL_HANDLE);
+        menuInput_.filter(guestInput, packet, menuCapturing_);
         if (!inputAdapter_.publishInput(guestInput)) throw std::runtime_error("Hand input publication failed");
         uint32_t sequence = __atomic_load_n(&tracking_->seq, __ATOMIC_RELAXED);
         __atomic_store_n(&tracking_->seq, sequence | 1u, __ATOMIC_SEQ_CST);
@@ -1199,27 +1209,29 @@ private:
         if (verifyPixels_ || uploadedFrames_ % 72 == 1) health();
     }
 
-    void closeMenu() {
-        if (!menuSwapchain_ && !menuSurface_) return;
-        menuPointer_.cancel([&](int action, float x, float y) { callbacks_->menuPointer(action, x, y); });
-        if (!callbacks_->menuSurface(nullptr)) throw std::runtime_error("Menu surface producer did not stop");
+    void closeMenu(int timeoutMs = 0) {
+        if (!menuCapturing_ && !menuClosing_) return;
+        if (!menuClosing_) {
+            menuVisible_ = menuCapturing_ = false;
+            menuClosing_ = true;
+            menuPointer_.cancel([&](int action, float x, float y) { callbacks_->menuPointer(action, x, y); });
+            for (auto &pose : menuHandPoses_) pose.reset();
+            for (auto &pinch : menuPinches_) pinch.reset();
+            callbacks_->menuClosed();
+        }
+        if (!callbacks_->menuSurface(nullptr, timeoutMs)) return;
         if (menuSwapchain_) check(xrDestroySwapchain(menuSwapchain_), "destroy menu swapchain");
         menuSwapchain_ = XR_NULL_HANDLE;
         if (menuSurface_) env_->DeleteGlobalRef(menuSurface_);
         menuSurface_ = nullptr;
-        menuVisible_ = false;
-        for (auto &pose : menuHandPoses_) pose.reset();
-        for (auto &pinch : menuPinches_) pinch.reset();
-        callbacks_->menuClosed();
+        menuClosing_ = false;
     }
 
     void updateMenu() {
+        if (menuClosing_) return;
         if (!callbacks_->menuRequested()) { closeMenu(); return; }
-        if (!menuEnabled_ || state_ != XR_SESSION_STATE_FOCUSED) {
-            if (menuSwapchain_) closeMenu();
-            else callbacks_->menuClosed();
-            return;
-        }
+        menuCapturing_ = true;
+        if (!menuEnabled_ || state_ != XR_SESSION_STATE_FOCUSED) { closeMenu(); return; }
         if (!menuSwapchain_) {
             menuPose_ = menuPlacement(posePacket(head_.pose, head_.locationFlags));
             if (!poseValid(menuPose_)) return;
@@ -1230,10 +1242,9 @@ private:
             XrResult result = createMenuSurface_(session_, &create, &menuSwapchain_, &surface);
             if (XR_FAILED(result) || !surface || !menuSwapchain_) {
                 __android_log_print(ANDROID_LOG_ERROR, "DroidDeckXR", "menu surface creation failed: %d", result);
-                if (menuSwapchain_) xrDestroySwapchain(menuSwapchain_);
-                menuSwapchain_ = XR_NULL_HANDLE;
                 menuEnabled_ = false;
-                callbacks_->menuClosed();
+                callbacks_->menuAvailable(false);
+                closeMenu();
                 return;
             }
             const auto reference = env_->GetObjectRefType(surface);
@@ -1535,7 +1546,10 @@ private:
     }
 
     void cleanup() {
-        try { closeMenu(); } catch (const std::exception &error) {
+        try {
+            if (callbacks_) callbacks_->menuAvailable(false);
+            closeMenu(500);
+        } catch (const std::exception &error) {
             __android_log_print(ANDROID_LOG_ERROR, "DroidDeckXR", "menu cleanup: %s", error.what());
         }
         releaseHands();
@@ -1561,6 +1575,7 @@ private:
         for (auto tracker : trackers_) if (tracker && destroyTracker_) destroyTracker_(tracker);
         if (view_) xrDestroySpace(view_); if (world_) xrDestroySpace(world_);
         if (session_) xrDestroySession(session_);
+        if (menuSurface_) env_->DeleteGlobalRef(menuSurface_);
         if (actions_) xrDestroyActionSet(actions_);
         if (instance_) xrDestroyInstance(instance_);
         if (display_ != EGL_NO_DISPLAY) {

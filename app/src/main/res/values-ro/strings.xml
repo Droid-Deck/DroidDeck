@@ -3772,10 +3772,10 @@
     <string name="aura_joycon_6dof">6DoF experimental pentru Joy-Con</string>
     <string name="aura_joycon_6dof_hint">Urmărirea mâinii determină poziția controlerului, iar mișcarea Joy-Con controlează rotația. Dacă dezactivezi opțiunea, rotația este urmărită în 3DoF, iar poziția este estimată fără cameră.</string>
     <string name="aura_camera_calibration">Calibrare cu camera</string>
-    <string name="aura_camera_calibration_hint">Folosește un reper din urmărirea mâinii pentru a corecta deriva direcției Joy-Con. Pentru a înregistra reperul, ține apăsat Capture (stânga) sau Home (dreapta) cu mâna vizibilă și nemișcată.</string>
+    <string name="aura_camera_calibration_hint">Folosește un reper din urmărirea mâinii pentru a corecta deriva direcției Joy-Con. Ține apăsat Capture (stânga) sau Home (dreapta) timp de 0,8 secunde. Ține mâna vizibilă și nemișcată încă 0,5 secunde.</string>
     <string name="aura_camera_calibration_requires_6dof">Necesită 6DoF experimental pentru Joy-Con. Calibrarea cu camera este inactivă când 6DoF este dezactivat.</string>
     <string name="aura_joycon_recenter">Recentrează controlerele Joy-Con</string>
-    <string name="aura_joycon_recenter_hint">Poți oricând să îndrepți Joy-Con înainte și să ții apăsat Capture (stânga) sau Home (dreapta) timp de 0,8 secunde. Dacă este activă calibrarea cu camera, ține și mâna vizibilă și nemișcată.</string>
+    <string name="aura_joycon_recenter_hint">Poți oricând să îndrepți Joy-Con înainte și să ții apăsat Capture (stânga) sau Home (dreapta) timp de 0,8 secunde. Dacă este activă calibrarea cu camera, ține mâna vizibilă și nemișcată încă 0,5 secunde.</string>
     <string name="glasses_vr">VR</string>
     <string name="glasses_display_mode">Mod de afișare</string>
     <string name="glasses_output_2d">Ieșire 2D</string>

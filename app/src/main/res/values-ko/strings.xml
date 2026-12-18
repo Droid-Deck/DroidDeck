@@ -3702,10 +3702,10 @@
     <string name="aura_joycon_6dof">Joy-Con 6DoF 실험 기능</string>
     <string name="aura_joycon_6dof_hint">손 추적으로 컨트롤러 위치를 파악하고 Joy-Con 움직임으로 회전을 제어합니다. 끄면 3DoF로 회전을 추적하고 카메라 없이 위치를 추정합니다.</string>
     <string name="aura_camera_calibration">카메라 보정</string>
-    <string name="aura_camera_calibration_hint">손 추적 기준 자세로 Joy-Con 방향의 쏠림을 보정합니다. 기준 자세를 기록하려면 손이 카메라에 보이도록 가만히 두고 캡처 버튼(왼쪽) 또는 HOME 버튼(오른쪽)을 길게 누르세요.</string>
+    <string name="aura_camera_calibration_hint">손 추적 기준 자세로 Joy-Con 방향의 쏠림을 보정합니다. 캡처 버튼(왼쪽) 또는 HOME 버튼(오른쪽)을 0.8초간 누르세요. 이후 0.5초 동안 손이 카메라에 보이도록 가만히 두세요.</string>
     <string name="aura_camera_calibration_requires_6dof">Joy-Con 6DoF 실험 기능이 필요합니다. 6DoF를 끄면 카메라 보정이 작동하지 않습니다.</string>
     <string name="aura_joycon_recenter">Joy-Con 중심 재설정</string>
-    <string name="aura_joycon_recenter_hint">언제든지 Joy-Con을 정면으로 향하고 캡처 버튼(왼쪽) 또는 HOME 버튼(오른쪽)을 0.8초간 누르세요. 카메라 보정이 켜져 있으면 해당 손이 카메라에 보이도록 가만히 두세요.</string>
+    <string name="aura_joycon_recenter_hint">언제든지 Joy-Con을 정면으로 향하고 캡처 버튼(왼쪽) 또는 HOME 버튼(오른쪽)을 0.8초간 누르세요. 카메라 보정이 켜져 있으면 이후 0.5초 동안 손이 카메라에 보이도록 가만히 두세요.</string>
     <string name="glasses_vr">VR</string>
     <string name="glasses_display_mode">표시 모드</string>
     <string name="glasses_output_2d">2D 출력</string>

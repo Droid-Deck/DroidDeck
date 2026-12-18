@@ -3702,10 +3702,10 @@
     <string name="aura_joycon_6dof">Joy-Con 6DoF（实验性）</string>
     <string name="aura_joycon_6dof_hint">通过手部追踪确定手柄位置，通过 Joy-Con 动作控制旋转。关闭后，使用 3DoF 追踪旋转，无需摄像头即可估算手柄位置。</string>
     <string name="aura_camera_calibration">摄像头辅助校准</string>
-    <string name="aura_camera_calibration_hint">使用手部追踪的参考姿势修正 Joy-Con 的方向漂移。让摄像头看到这只手并保持不动，长按截图键（左）或 HOME 键（右）以记录参考姿势。</string>
+    <string name="aura_camera_calibration_hint">使用手部追踪的参考姿势修正 Joy-Con 的方向漂移。按住截图键（左）或 HOME 键（右）0.8 秒。随后让这只手在摄像头视野内再保持静止 0.5 秒。</string>
     <string name="aura_camera_calibration_requires_6dof">需要启用 Joy-Con 6DoF（实验性）。关闭 6DoF 时，摄像头辅助校准也会停用。</string>
     <string name="aura_joycon_recenter">重置 Joy-Con 朝向</string>
-    <string name="aura_joycon_recenter_hint">随时将 Joy-Con 指向正前方，按住截图键（左）或 HOME 键（右）0.8 秒。若已开启摄像头辅助校准，还需让摄像头看到这只手并保持不动。</string>
+    <string name="aura_joycon_recenter_hint">随时将 Joy-Con 指向正前方，按住截图键（左）或 HOME 键（右）0.8 秒。若已开启摄像头辅助校准，随后让这只手在摄像头视野内再保持静止 0.5 秒。</string>
     <string name="glasses_vr">VR</string>
     <string name="glasses_display_mode">显示模式</string>
     <string name="glasses_output_2d">2D 输出</string>

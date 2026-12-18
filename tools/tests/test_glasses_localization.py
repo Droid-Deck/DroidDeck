@@ -60,7 +60,7 @@ class GlassesLocalizationTest(unittest.TestCase):
                     self.assertEqual(source.count(r"\n"), target.count(r"\n"))
 
     def test_guidance_preserves_measurements(self):
-        keys = ("aura_view_zoom_hint", "aura_joycon_recenter_hint",
+        keys = ("aura_view_zoom_hint", "aura_joycon_recenter_hint", "aura_camera_calibration_hint",
                 "spatial_print_hint", "spatial_print_scale", "spatial_print_check", "spatial_distance_12in",
                 "spatial_distance_30cm", "spatial_distance_20in", "spatial_distance_50cm",
                 "spatial_distance_hint", "spatial_distance_corners")
