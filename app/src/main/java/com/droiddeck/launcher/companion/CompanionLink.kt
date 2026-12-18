@@ -79,7 +79,7 @@ class CompanionLink(private val port: Int, private val path: String = "/") {
 
 private const val MAX_PENDING_SENDS = 64
 
-/** One sending thread with a short queue: a mod that stops reading makes sends fail instead of piling up. */
+//  One sending thread with a short queue: a mod that stops reading makes sends fail instead of piling up.
 internal fun sender(name: String) = ThreadPoolExecutor(1, 1, 0, TimeUnit.MILLISECONDS, ArrayBlockingQueue(MAX_PENDING_SENDS)) { r ->
     Thread(r, name).apply { isDaemon = true }
 }
