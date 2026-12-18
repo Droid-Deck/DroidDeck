@@ -3399,7 +3399,7 @@ static int render_impl(int scene_w, int scene_h, const struct vkp_draw *draws, i
             if (history_staged) zfg_discard_history_update();
             if (marker == VK_ERROR_DEVICE_LOST) device_lost("frame completion submit");
             else quarantine_pending_work(marker, "frame completion submit");
-            return -1; /* no fence was submitted; never wait on its unsignalled state */
+            return -1; // no fence was submitted; never wait on its unsignalled state
         }
         if (history_staged) {
             zfg_discard_history_update();
@@ -3947,7 +3947,7 @@ VkFence vkp_pass_queue(void) {
 int vkp_queue_passed(uint64_t mark) {
     if (!mark || !g_unsettled || g_dev_state != 1 || g_flights_in - mark >= FLIGHTS) return 1;
     const VkResult r = g_vk.WaitForFences(g_dev, 1, &g_flight[(mark - 1) % FLIGHTS].in_done, VK_TRUE, 0);
-    return r == VK_SUCCESS || r == VK_ERROR_DEVICE_LOST;   /* any other error is no answer */
+    return r == VK_SUCCESS || r == VK_ERROR_DEVICE_LOST;   // any other error is no answer
 }
 
 uint64_t vkp_queue_mark(void) { return vkp_queue_passed(g_flights_in) ? 0 : g_flights_in; }
@@ -4272,7 +4272,7 @@ static int send_queued_pass(VkCommandBuffer cmd, int gpu_wait) {
                                         .handleType = VK_EXTERNAL_SEMAPHORE_HANDLE_TYPE_SYNC_FD_BIT};
     if (g_export_sem_fd(g_dev, &gi, &g_pass.finished_fd) != VK_SUCCESS) {
         g_pass.finished_fd = -1;
-        refuse_queue();   /* waits for the pass */
+        refuse_queue();   // waits for the pass
         if (vkp_completion_unknown()) return -1;
     }
     return 0;
