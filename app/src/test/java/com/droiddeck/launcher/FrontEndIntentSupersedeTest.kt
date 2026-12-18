@@ -132,6 +132,26 @@ class FrontEndIntentSupersedeTest {
         assertEquals("/usr/bin/app", launched?.getStringExtra(SessionService.EXTRA_PROGRAM))
     }
 
+    @Test
+    fun staleThawTicketDoesNotRestoreSnapshot() {
+        val thawTicket = coordinator.beginLaunch()
+        coordinator.beginLaunch()
+        assertFalse(coordinator.isCurrent(thawTicket))
+
+        val started = ReflectionHelpers.callInstanceMethod<Boolean>(
+            activity,
+            "thawSession",
+            ReflectionHelpers.ClassParameter.from(String::class.java, "slot-1"),
+            ReflectionHelpers.ClassParameter.from(
+                com.droiddeck.launcher.session.LaunchTicket::class.java,
+                thawTicket,
+            ),
+        )
+
+        assertFalse(started)
+        assertNull(shadowOf(activity).nextStartedActivity)
+    }
+
     private fun supersede() {
         ReflectionHelpers.callInstanceMethod<Void>(activity, "supersedeUncommittedLaunch")
     }

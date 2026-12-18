@@ -122,7 +122,12 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
     private var compatLaunchVisible = false
     private var returning by mutableStateOf<ReturningFlood?>(null)
     /** A frozen session tile lifting out of the Frozen tab to be thawed. */
-    private class ThawFlight(val slot: String, val image: androidx.compose.ui.graphics.ImageBitmap?, val from: androidx.compose.ui.geometry.Rect)
+    private class ThawFlight(
+        val slot: String,
+        val image: androidx.compose.ui.graphics.ImageBitmap?,
+        val from: androidx.compose.ui.geometry.Rect,
+        val ticket: com.droiddeck.launcher.session.LaunchTicket,
+    )
     private var thawFlight by mutableStateOf<ThawFlight?>(null)
     // Counts session windows opened: a start can be put off (a compatibility tool installing) or refused.
     private var sessionLaunches = 0
@@ -2076,10 +2081,15 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
                 )
                 thawFlight?.let { t ->
                     com.droiddeck.launcher.ui.FrozenThawFlight(t.image, t.from) {
+                        if (!launchCoordinator.isCurrent(t.ticket)) {
+                            thawFlight = null
+                            com.droiddeck.launcher.ui.FrozenHandoff.inFlight = null
+                            return@FrozenThawFlight
+                        }
                         com.droiddeck.launcher.ui.FrozenHandoff.handThaw(t.slot, t.image)
                         val opened = sessionLaunches
                         // the card stays up only for a session window that opens now
-                        if (!thawSession(t.slot) || sessionLaunches == opened) { thawFlight = null; com.droiddeck.launcher.ui.FrozenHandoff.inFlight = null }
+                        if (!thawSession(t.slot, t.ticket) || sessionLaunches == opened) { thawFlight = null; com.droiddeck.launcher.ui.FrozenHandoff.inFlight = null }
                     }
                 }
                 com.droiddeck.launcher.ui.FrozenHandoff.landing?.let { l ->
@@ -2168,6 +2178,10 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
             flood = null
             floodProgress = 0f
             com.droiddeck.launcher.ui.LaunchOrigin.flooding = null
+        }
+        if (thawFlight != null) {
+            thawFlight = null
+            com.droiddeck.launcher.ui.FrozenHandoff.inFlight = null
         }
     }
 
@@ -3819,6 +3833,7 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
     private fun thawFrom(slot: String) {
         // a card already in the air owns the launch: a second Thaw (a pad can still press one) waits for it
         if (thawFlight != null) return
+        val ticket = launchCoordinator.beginLaunch()
         // the Thaw button marked itself as a launch to flood from: this is the card, not a play button
         com.droiddeck.launcher.ui.LaunchOrigin.take()
         com.droiddeck.launcher.ui.LaunchOrigin.flooding = null
@@ -3826,11 +3841,11 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
         val image = frozenSessions.firstOrNull { it.id == slot }?.let { frozenPictures["${it.id}@${it.savedAt}"] }
         if (tile == null || image == null || com.droiddeck.launcher.ui.Motion.scale == 0f) {
             com.droiddeck.launcher.ui.FrozenHandoff.handThaw(slot, image)
-            thawSession(slot)
+            thawSession(slot, ticket)
             return
         }
         com.droiddeck.launcher.ui.FrozenHandoff.inFlight = slot
-        thawFlight = ThawFlight(slot, image, tile)
+        thawFlight = ThawFlight(slot, image, tile, ticket)
     }
 
     /**
@@ -3846,8 +3861,15 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
         android.graphics.BitmapFactory.decodeFile(path, options)?.asImageBitmap()
     }.getOrNull()
 
-    private fun thawSession(slot: String? = frozenSessions.firstOrNull()?.id): Boolean {
-        launchCoordinator.beginLaunch()
+    private fun thawSession(
+        slot: String? = frozenSessions.firstOrNull()?.id,
+        ticket: com.droiddeck.launcher.session.LaunchTicket? = null,
+    ): Boolean {
+        if (ticket != null) {
+            if (!launchCoordinator.isCurrent(ticket)) return false
+        } else {
+            launchCoordinator.beginLaunch()
+        }
         return startSession(Intent(this, SessionActivity::class.java)
             .putExtra(SessionService.EXTRA_MODE, SessionService.MODE_STEAM)
             .putExtra(SessionService.EXTRA_RESTORE_SNAPSHOT, true)
