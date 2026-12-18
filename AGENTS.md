@@ -2,10 +2,8 @@
 
 # Comments 
 
-- Comments should be rare, factual, and explain only non-obvious external constraints or business invariants. ( MOST IMPORTANT RULE ) 
+- Comments should be rare, minimal, factual, and explain only non-obvious external constraints or business invariants. ( MOST IMPORTANT RULE FOR COMMENTS ) 
 - Prefer `//` for comments in source files. Do not introduce `/* ... */`, `/** ... */`, or language-specific block documentation comments when an equivalent `//` comment is valid.
-- When editing existing code, convert standalone block comments and documentation comments to consecutive `//` lines, preserving their meaning only when the information is useful.
-- Do not convert inline block comments mechanically. A block comment embedded between tokens, inside an expression, or inside a macro may be required for valid syntax; keep it if replacing it with `//` would change parsing or behavior.
 - Keep comments rare, short, factual, and in English. Explain only non-obvious behavior, external constraints, compatibility requirements, or invariants that cannot be understood clearly from the code.
 - Do not narrate the code, repeat a function or variable name in prose, state the obvious, or add speculative, conversational, promotional, or AI-generated commentary.
 - Remove empty comments, comment-only blank lines, decorative separator bars, and redundant section banners. Do not replace them with other decorative formatting.
