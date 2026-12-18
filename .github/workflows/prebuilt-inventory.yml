@@ -28,4 +28,7 @@ jobs:
           # The checker reads every tracked file, including release media.
           persist-credentials: false
       - name: Verify checked-in binary provenance
-        run: python3 tools/provenance/check.py
+        run: |
+          # With the blobs local, use the index for media so checkout filters cannot change the bytes verified.
+          git sparse-checkout set --no-cone '/*' '!/docs/releases/media/'
+          python3 tools/provenance/check.py
