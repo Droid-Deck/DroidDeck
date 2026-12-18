@@ -91,7 +91,7 @@ static const GUID k_IID_IDXGIFactory1 = {
 
 static CRITICAL_SECTION g_cs;
 static int g_cs_ready = 0;
-static int g_dxgi_probed = 0; /* 1 once GetDesc1 answered: g_luid is DXGI adapter 0's LUID */
+static int g_dxgi_probed = 0; // 1 once GetDesc1 answered: g_luid is DXGI adapter 0's LUID
 static LUID g_luid;
 static uint32_t g_vendor_id = 0x10DEu;
 static uint32_t g_device_id = 0x1F08u;
@@ -186,7 +186,7 @@ typedef struct {
     uint32_t version;
     uint32_t driverVersion;
     char     szBuildBranch[NVAPI_SHORT_STRING_MAX];
-    uint32_t flags; /* bit0=DCH, bit1=Studio, bit2=GameReady, bit3=RTXProd, bit4=RTXNFB */
+    uint32_t flags; // bit0=DCH, bit1=Studio, bit2=GameReady, bit3=RTXProd, bit4=RTXNFB
     char     szBuildBaseBranch[NVAPI_SHORT_STRING_MAX];
     uint32_t reservedEx;
 } WlNvDisplayDriverInfoV2;
@@ -312,7 +312,7 @@ static NvAPI_Status __cdecl impl_GPU_GetAdapterIdFromPhysicalGpu(void *gpu, void
     (void)gpu;
     if (!pOSAdapterId) return NVAPI_INVALID_ARGUMENT;
     LUID luid;
-    if (!get_adapter_luid(&luid)) return NVAPI_ERROR; /* as dxvk-nvapi does without a LUID */
+    if (!get_adapter_luid(&luid)) return NVAPI_ERROR; // as dxvk-nvapi does without a LUID
     memcpy(pOSAdapterId, &luid, sizeof(luid));
     return NVAPI_OK;
 }
@@ -352,7 +352,7 @@ static NvAPI_Status __cdecl impl_GPU_GetArchInfo(void *gpu, void *info) {
 }
 static NvAPI_Status __cdecl impl_GPU_GetGPUType(void *gpu, uint32_t *type) {
     (void)gpu;
-    if (type) *type = 2u; /* NV_SYSTEM_TYPE_DISCRETE */
+    if (type) *type = 2u; // NV_SYSTEM_TYPE_DISCRETE
     return NVAPI_OK;
 }
 static NvAPI_Status __cdecl impl_GPU_GetMemoryInfo(void *gpu, uint32_t *info) {
@@ -407,16 +407,16 @@ static NvAPI_Status __cdecl impl_GPU_CudaEnumComputeCapableGpus(WlNvComputeGpuTo
     if (!topo) return NVAPI_INVALID_ARGUMENT;
     topo->gpuCount = 1u;
     topo->computeGpus[0].hPhysicalGpu = k_fake_gpu;
-    topo->computeGpus[0].flags = 0x7u; /* CAPABLE | ENABLE | RECOMMENDED */
+    topo->computeGpus[0].flags = 0x7u; // CAPABLE | ENABLE | RECOMMENDED
     return NVAPI_OK;
 }
 static NvAPI_Status __cdecl impl_GPU_GetAllClockFrequencies(void *gpu, WlNvGpuClockFrequencies *clk) {
     (void)gpu;
     if (!clk) return NVAPI_INVALID_ARGUMENT;
     memset(clk->domain, 0, sizeof clk->domain);
-    clk->domain[0].bIsPresent = 1; clk->domain[0].frequency = 1680000u; /* Graphics */
-    clk->domain[4].bIsPresent = 1; clk->domain[4].frequency = 7000000u; /* Memory */
-    clk->domain[7].bIsPresent = 1; clk->domain[7].frequency = 1400000u; /* Video */
+    clk->domain[0].bIsPresent = 1; clk->domain[0].frequency = 1680000u; // Graphics
+    clk->domain[4].bIsPresent = 1; clk->domain[4].frequency = 7000000u; // Memory
+    clk->domain[7].bIsPresent = 1; clk->domain[7].frequency = 1400000u; // Video
     return NVAPI_OK;
 }
 static NvAPI_Status __cdecl impl_Disp_GetDisplayIdByDisplayName(const char *name, uint32_t *id) {
@@ -430,7 +430,7 @@ static NvAPI_Status __cdecl impl_Disp_GetGDIPrimaryDisplayId(uint32_t *id) {
 }
 static NvAPI_Status __cdecl impl_Disp_OutputMode(uint32_t dispId, uint32_t *mode) {
     (void)dispId;
-    if (mode) *mode = 0u; /* SDR */
+    if (mode) *mode = 0u; // SDR
     return NVAPI_OK;
 }
 static NvAPI_Status __cdecl impl_SYS_GetDisplayIdFromGpuAndOutputId(void *gpu, uint32_t outId, uint32_t *dispId) {
@@ -480,9 +480,9 @@ static NvAPI_Status __cdecl impl_DRS_GetBaseProfile(void *sess, void **prof) {
 static NvAPI_Status __cdecl impl_D3D_GetSleepStatus(void *dev, uint32_t *params) {
     (void)dev;
     if (params) {
-        params[1] = 0u; /* bLowLatencyMode */
-        params[2] = 0u; /* bFsVrr */
-        params[3] = 0u; /* bCplVsyncOn */
+        params[1] = 0u; // bLowLatencyMode
+        params[2] = 0u; // bFsVrr
+        params[3] = 0u; // bCplVsyncOn
     }
     return NVAPI_OK;
 }
