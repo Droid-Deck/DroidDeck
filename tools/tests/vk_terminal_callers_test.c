@@ -1,5 +1,5 @@
-/* Compiled with the complete, unmodified production translation unit. The
- * compositor's take_shm/take_pixel functions are inserted verbatim by Python. */
+// Compiled with the complete, unmodified production translation unit. The
+// compositor's take_shm/take_pixel functions are inserted verbatim by Python.
 #include "vk_present.c"
 #include <assert.h>
 
@@ -17,8 +17,8 @@ static unsigned fail_acquire_at, fence_timeouts;
 static uint64_t last_timeout;
 static int generated;
 
-/* Every work-issuing callback is an oracle: no GPU operation after a terminal
- * result. Object destruction is counted separately for genuine device loss. */
+// Every work-issuing callback is an oracle: no GPU operation after a terminal
+// result. Object destruction is counted separately for genuine device loss.
 static void live(void) { assert(g_dev_state == 1); ++operations; }
 static VkResult acquire(VkDevice d, VkSwapchainKHR s, uint64_t t, VkSemaphore a, VkFence f, uint32_t *i) {
     live(); ++acquires; *i = 0; last_timeout = t;
@@ -59,8 +59,8 @@ static void destroy_image(VkDevice d, VkImage i, const VkAllocationCallbacks *a)
 static void free_memory(VkDevice d, VkDeviceMemory m, const VkAllocationCallbacks *a) { ++destroys; }
 static void unmap(VkDevice d, VkDeviceMemory m) { ++destroys; }
 
-/* External modules are not the subject of this fault injection. Their declared
- * signatures remain checked by the production headers. */
+// External modules are not the subject of this fault injection. Their declared
+// signatures remain checked by the production headers.
 int __android_log_print(int p, const char *t, const char *f, ...) { return 0; }
 void droiddeck_log(const char *t, const char *f, ...) {}
 void droiddeck_on_first_frame(void) {}
@@ -159,7 +159,7 @@ struct surface {
     struct vkp_image *shm_img;
     struct wl_resource *resource;
     int buf_w, buf_h, buf_alpha, has_content, black_fill;
-    /* Read by take_shm's game-frame detection; with no damage it stays off here. */
+// Read by take_shm's game-frame detection; with no damage it stays off here.
     int src_set; float src[4];
     struct damage_list damage_buf, damage_local;
     struct surface *parent; enum surface_role role; int mapped;
@@ -195,7 +195,7 @@ static struct dmabuf_buffer *get_dmabuf(struct wl_resource *buffer) {
     assert(buffer);
     return buffer->dmabuf ? &dmabuf_fixture : NULL;
 }
-/* COMPOSITOR_CALLERS */
+// COMPOSITOR_CALLERS
 
 static void setup(int extra) {
     g_vk = (struct vk_api){.AcquireNextImageKHR = acquire, .DeviceWaitIdle = idle,
@@ -217,7 +217,7 @@ static void setup(int extra) {
     g_images = calloc(1, sizeof(*g_images)); assert(g_images);
     *g_images = (VkImage)(uintptr_t)4; g_nimg = 1;
     g_extent = g_caps_extent = (VkExtent2D){64, 64};
-    g_surface_checked_ns = INT64_MAX; /* no simulated geometry change */
+    g_surface_checked_ns = INT64_MAX; // no simulated geometry change
     g_scene.img = (VkImage)(uintptr_t)5; g_scene.mem = (VkDeviceMemory)(uintptr_t)6;
     g_scene.w = g_scene.h = 64;
     g_rnds = calloc(MAX_PRESENTS, sizeof(*g_rnds)); assert(g_rnds);
@@ -230,8 +230,8 @@ static void setup(int extra) {
     g_fence = (VkFence)(uintptr_t)40;
 }
 
-/* Probe the public GPU entry points after a terminal result. This includes an
- * active off-screen pass and consumed release fds, not just the render guard. */
+// Probe the public GPU entry points after a terminal result. This includes an
+// active off-screen pass and consumed release fds, not just the render guard.
 static int blit_one(struct vkp_image *src, struct vkp_image *dst, int wait_fd) {
     const struct vkp_blit b = {.src = src, .dst = dst, .wait_fd = wait_fd};
     return vkp_blit_images(&b, 1);
@@ -278,7 +278,7 @@ static void acquire_failure(int later, VkResult result) {
     assert(destroys == 0 && g_images == retained && g_nimg == 1);
     assert(g_swapchain && g_surface && g_fence && g_scene.img && g_scene.mem);
     assert_stopped();
-    free(g_images); /* test-owned fake resources only */
+    free(g_images); // test-owned fake resources only
 }
 
 static void upload_wait_error(int single_pixel) {
@@ -315,7 +315,7 @@ static void upload_wait_error(int single_pixel) {
     assert(!buffer_release_blocked(&dmabuf));
     send_buffer_release(&dmabuf);
     assert(releases == 3);
-    free(img); free(g_images); /* fake resources only, not production cleanup */
+    free(img); free(g_images); // fake resources only, not production cleanup
 }
 
 int main(int argc, char **argv) {
@@ -458,7 +458,7 @@ int main(int argc, char **argv) {
         assert(idle_calls == 1 && lost_notifications == 0 && waits == 0);
         assert(g_images == retained && g_nimg == 1 && g_swapchain && g_surface && destroys == 0);
         assert_stopped();
-        free(g_images); /* test-owned fake resources only */
+        free(g_images); // test-owned fake resources only
     } else if (!strcmp(name, "acquire-device-lost") || !strcmp(name, "present-device-lost")) {
         setup(1);
         if (!strcmp(name, "acquire-device-lost")) { fail_acquire_at = 2; acquire_answer = VK_ERROR_DEVICE_LOST; }
