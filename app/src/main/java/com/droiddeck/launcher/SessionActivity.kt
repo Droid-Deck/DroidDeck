@@ -473,14 +473,19 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
                 if (pointerLocked) return
                 alignCursorToGuest()
                 if (!clientHidesCursor) cursorVisible = true
-                uiHandler.postDelayed(this, 60)
+                uiHandler.postDelayed(this, CURSOR_RESYNC_ACTIVE_MS)
                 return
             }
-            if (touchDrivesPointer()) return
-            cursorResyncIdle = if (alignCursorToGuest()) 0 else cursorResyncIdle + 1
             if (!cursorVisible || pointerLocked) return
-            if (cursorResyncIdle > CURSOR_RESYNC_IDLE_TICKS) return
-            uiHandler.postDelayed(this, 60)
+            if (touchDrivesPointer()) {
+                uiHandler.postDelayed(this, CURSOR_RESYNC_IDLE_MS)
+                return
+            }
+            cursorResyncIdle = if (alignCursorToGuest()) 0 else cursorResyncIdle + 1
+            // Keep checking cursor serial at a low cadence while visible so delayed client
+            // autohide (e.g. fullscreen video players hiding the cursor after 3+ s) takes effect.
+            val delay = if (cursorResyncIdle > CURSOR_RESYNC_IDLE_TICKS) CURSOR_RESYNC_IDLE_MS else CURSOR_RESYNC_ACTIVE_MS
+            uiHandler.postDelayed(this, delay)
         }
     }
 
@@ -5085,6 +5090,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         if (inputUsesPointer && !pointerLocked) return
         lastPadInputMs = android.os.SystemClock.uptimeMillis()
         uiHandler.removeCallbacks(cursorHide)
+        uiHandler.removeCallbacks(cursorResync)
         mouseOwnsCursor = false
         cursorVisible = false
     }
@@ -5106,11 +5112,15 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         mouseOwnsCursor = fromMouse
         uiHandler.removeCallbacks(cursorResync)
         cursorResyncIdle = 0
-        if (fromMouse || !touchDrivesPointer()) uiHandler.postDelayed(cursorResync, 60)
-        if (clientHidesCursor) { cursorVisible = false; return }
+        if (clientHidesCursor) {
+            cursorVisible = false
+            if (fromMouse) uiHandler.postDelayed(cursorResync, CURSOR_RESYNC_ACTIVE_MS)
+            return
+        }
         if (!inputUsesPointer && !fromMouse && directTouchCursorHidden()) { cursorVisible = false; return }
         if (!inputUsesPointer && android.os.SystemClock.uptimeMillis() - lastPadInputMs < CURSOR_PAD_HOLD_MS) return
         cursorVisible = true
+        uiHandler.postDelayed(cursorResync, if (fromMouse || !touchDrivesPointer()) CURSOR_RESYNC_ACTIVE_MS else CURSOR_RESYNC_IDLE_MS)
         uiHandler.removeCallbacks(cursorHide)
         if (!fromMouse && SessionState.mode == SessionService.MODE_STEAM && SessionState.steamUi != "desktop") uiHandler.postDelayed(cursorHide, 2500)
     }
@@ -7407,6 +7417,10 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         refreshControls()
         if (::pip.isInitialized) pip.resumed()
         if (CompositorHost.isStarted) applyFrameGen()
+        if ((cursorVisible || mouseOwnsCursor) && !pointerLocked) {
+            uiHandler.removeCallbacks(cursorResync)
+            uiHandler.postDelayed(cursorResync, if (mouseOwnsCursor) CURSOR_RESYNC_ACTIVE_MS else CURSOR_RESYNC_IDLE_MS)
+        }
         SessionPrefs.sessionPrefs(this).registerOnSharedPreferenceChangeListener(cardboardPrefListener)
     }
 
@@ -8375,6 +8389,8 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         private const val FEX_KERNEL_REJECTED = "DROIDDECK_FEX_KERNEL_REJECTED"
         private const val UNBUFFERED_SOURCES = InputDevice.SOURCE_CLASS_JOYSTICK or InputDevice.SOURCE_CLASS_TRACKBALL or InputDevice.SOURCE_CLASS_POSITION
         private const val CURSOR_PAD_HOLD_MS = 1200L
+        private const val CURSOR_RESYNC_ACTIVE_MS = 60L
+        private const val CURSOR_RESYNC_IDLE_MS = 250L
         private const val CURSOR_RESYNC_IDLE_TICKS = 33
         private const val PAD_MOUSE_CHECK_MS = 500L
         private const val PAD_SCROLL_POINTER_X = 0.985f
