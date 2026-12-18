@@ -415,6 +415,8 @@ internal class FrontFocus {
     var primaryAttached by mutableStateOf(0)
     var focusedRail by mutableStateOf<String?>(null)
     fun railFor(key: String): FocusRequester = rail.getOrPut(key) { FocusRequester() }
+    val railAttached = HashMap<String, Int>()
+    fun railEntry(key: String): FocusRequester = if ((railAttached[key] ?: 0) > 0) railFor(key) else FocusRequester.Default
     val items = HashMap<String, FocusRequester>()
     val attached = HashMap<String, Int>()
     var last by mutableStateOf<String?>(null)
@@ -827,14 +829,14 @@ private fun FrontEndScreenBody(s: FrontEndState, a: FrontEndActions, page: (@Com
                 // Let Compose find an attached target until the new pane's explicit focus pass.
                 enter = { if (s.dualScreen) FocusRequester.Default else frontFocus.paneEntry() }
                 exit = { direction ->
-                    if (!s.dualScreen && bottomNavigation && direction == FocusDirection.Down) frontFocus.railFor(railSelection)
+                    if (!s.dualScreen && bottomNavigation && direction == FocusDirection.Down) frontFocus.railEntry(railSelection)
                     else FocusRequester.Default
                 }
             }
             .focusGroup()
         val railFocus = Modifier
             .focusProperties {
-                enter = { frontFocus.railFor(railSelection) }
+                enter = { frontFocus.railEntry(railSelection) }
                 if (bottomNavigation) up = frontFocus.paneEntry()
             }
             .focusGroup()
