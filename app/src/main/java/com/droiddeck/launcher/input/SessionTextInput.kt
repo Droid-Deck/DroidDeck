@@ -332,12 +332,22 @@ private class SessionTextDelivery(private val appContext: Context) {
                 // Legacy helpers do not read this sidecar; a failed write must not block software input.
                 publishExpectedRecipient(recipient)
             }
-            val recipientTagged = published && helperSupportsRecipientTag(frameIdentity ?: attemptedIdentity)
+            val helperId = frameIdentity ?: attemptedIdentity
+            val recipientTagged = published && helperSupportsRecipientTag(helperId)
+            val generationTagged = recipientTagged && helperSupportsRecipientGeneration(helperId)
             watch = RecipientWatch(live, received, recipient)
             watch.start()
             val ack = try {
                 val out = live.outputStream
-                out.write(lengthPrefix(bytes.size, recipientTagged))
+                out.write(lengthPrefix(bytes.size, recipientTagged, generationTagged))
+                if (generationTagged) {
+                    out.write(byteArrayOf(
+                        (recipient ushr 24).toByte(),
+                        (recipient ushr 16).toByte(),
+                        (recipient ushr 8).toByte(),
+                        recipient.toByte(),
+                    ))
+                }
                 requested = true
                 out.write(bytes)
                 out.flush()
@@ -591,7 +601,7 @@ private class SessionTextDelivery(private val appContext: Context) {
     /** An older helper without the recipient guard must not receive physical text frames. */
     private fun fallbackCapabilityMatches(identity: SocketIdentity): Boolean {
         val version = fallbackCapabilityVersion(identity) ?: return false
-        return version == "recipient-v1" || version == "recipient-v2"
+        return version == "recipient-v1" || version == "recipient-v2" || version == "recipient-v3"
     }
 
     private fun fallbackCapabilityVersion(identity: SocketIdentity): String? {
@@ -606,8 +616,13 @@ private class SessionTextDelivery(private val appContext: Context) {
         }
     }
 
-    private fun helperSupportsRecipientTag(identity: SocketIdentity?): Boolean =
-        identity != null && fallbackCapabilityVersion(identity) == "recipient-v2"
+    private fun helperSupportsRecipientTag(identity: SocketIdentity?): Boolean {
+        val version = identity?.let { fallbackCapabilityVersion(it) } ?: return false
+        return version == "recipient-v2" || version == "recipient-v3"
+    }
+
+    private fun helperSupportsRecipientGeneration(identity: SocketIdentity?): Boolean =
+        identity != null && fallbackCapabilityVersion(identity) == "recipient-v3"
 
     /** The helper refuses frames without the recipient sidecars, so do not consume a key for it. */
     private fun fallbackPrerequisites(): Boolean {
@@ -618,9 +633,11 @@ private class SessionTextDelivery(private val appContext: Context) {
 
     private fun endpoint(): File = File(LinuxRuntime.sessionRoot(appContext), "text-input.sock")
 
-    private fun lengthPrefix(size: Int, recipientTagged: Boolean = false): ByteArray {
+    private fun lengthPrefix(size: Int, recipientTagged: Boolean = false,
+                             generationTagged: Boolean = false): ByteArray {
         var flagged = if (size == 0) size else size or Int.MIN_VALUE
         if (recipientTagged && size != 0) flagged = flagged or RECIPIENT_TAG
+        if (generationTagged && size != 0) flagged = flagged or RECIPIENT_GEN_TAG
         return byteArrayOf(
             (flagged ushr 24).toByte(),
             (flagged ushr 16).toByte(),
@@ -648,6 +665,7 @@ private class SessionTextDelivery(private val appContext: Context) {
         const val FALLBACK_CHECK_MS = 500L
         const val FALLBACK_REFRESH_MS = 250L
         const val RECIPIENT_TAG = 1 shl 30
+        const val RECIPIENT_GEN_TAG = 1 shl 29
         const val RECIPIENT_WATCH_MS = 5L
         const val INITIAL_DELAY_MS = 500L
         const val MAX_DELAY_MS = 5000L

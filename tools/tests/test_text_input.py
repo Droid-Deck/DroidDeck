@@ -841,6 +841,37 @@ class TextInputTest(unittest.TestCase):
             self.assertFalse(bridge.partial_delivery)
             self.assertEqual([], taps)
 
+    def test_a_tagged_frame_uses_its_captured_generation_not_the_sidecar(self):
+        helper = runpy.run_path(str(HELPER))
+        bridge_type = helper["XBridge"]
+        taps = []
+        with tempfile.TemporaryDirectory() as directory:
+            (Path(directory) / "text-input-expected").write_text("7\n")
+            (Path(directory) / "text-input-generation").write_text("8\n")
+
+            class FakeBridge:
+                type_text = bridge_type.type_text
+                control_dir = directory
+
+                def state(self, name):
+                    return SimpleNamespace(handle=None, codes={ord("a"): 1, ord("b"): 2})
+
+                def held_keys(self, handle):
+                    return set()
+
+                def _tap(self, handle, keycode):
+                    taps.append(keycode)
+                    return True
+
+            self.assertTrue(bridge_type.type_text(FakeBridge(), FakeBridge().state(None), "ab",
+                                                  recipient_tagged=True, recipient_generation=8))
+            self.assertEqual([1, 2], taps)
+            taps.clear()
+            self.assertFalse(bridge_type.type_text(FakeBridge(), FakeBridge().state(None), "a",
+                                                   recipient_tagged=True, recipient_generation=9))
+            self.assertEqual([], taps,
+                             "a frame whose captured generation moved must not tap")
+
     def test_an_untagged_frame_ignores_a_stale_expected_sidecar(self):
         helper = runpy.run_path(str(HELPER))
         bridge_type = helper["XBridge"]

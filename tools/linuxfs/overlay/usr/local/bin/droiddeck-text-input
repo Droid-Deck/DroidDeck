@@ -14,10 +14,11 @@ import sys
 MAX_TEXT = 65536
 CANCELLABLE = 1 << 31
 RECIPIENT_TAG = 1 << 30
+RECIPIENT_GEN_TAG = 1 << 29
 ACK_OK = b'\x01'
 ACK_FAILED = b'\x00'
 ACK_PARTIAL = b'\x02'
-CAPABILITY = "recipient-v2"
+CAPABILITY = "recipient-v3"
 CLIENT_TIMEOUT = 2.0
 PROBE_TIMEOUT = 0.5
 FOCUS_PROPERTY = b'GAMESCOPE_KEYBOARD_FOCUS_DISPLAY'
@@ -275,7 +276,7 @@ class XBridge:
         lib.XSync(state.handle, 0)
 
     def type_text(self, state, text, cancelled=None, focus_window=None, recipient_tagged=True,
-                  expected_display=None):
+                  expected_display=None, recipient_generation=None):
         """Reserve all required mappings before injecting any part of a frame."""
         handle = state.handle
         self.partial_delivery = False
@@ -303,9 +304,16 @@ class XBridge:
             return focus_getter(handle) == focus_window
 
         if recipient_tagged:
-            # The sender captured the recipient and published it in the shared sidecar.
-            def recipient_unchanged():
-                return _recipient_unchanged(self)
+            if recipient_generation is not None:
+                # v3 frames carry the generation captured with the request itself.
+                frame_generation = str(recipient_generation)
+
+                def recipient_unchanged():
+                    return _recipient_unchanged(self, frame_generation)
+            else:
+                # v2 frames fall back to the expected-recipient sidecar.
+                def recipient_unchanged():
+                    return _recipient_unchanged(self)
         else:
             # No sidecar was published (legacy software path): bind the frame to the generation current now.
             snapshot = _read_control_number(self, "text-input-generation")
@@ -450,16 +458,23 @@ def read_request(connection):
     raw = struct.unpack('>I', header)[0]
     cancellable = bool(raw & CANCELLABLE)
     recipient_tagged = bool(raw & RECIPIENT_TAG)
-    length = raw & ~(CANCELLABLE | RECIPIENT_TAG)
+    generation_tagged = bool(raw & RECIPIENT_GEN_TAG)
+    length = raw & ~(CANCELLABLE | RECIPIENT_TAG | RECIPIENT_GEN_TAG)
     if length < 1 or length > MAX_TEXT:
         return None
+    recipient_generation = None
+    if generation_tagged:
+        encoded = _recv_exact(connection, 4)
+        if encoded is None:
+            return None
+        recipient_generation = struct.unpack('>I', encoded)[0]
     body = _recv_exact(connection, length)
     if body is None:
         return None
     if b'\0' in body:
         return None
     try:
-        return body.decode('utf-8'), cancellable, recipient_tagged
+        return body.decode('utf-8'), cancellable, recipient_tagged, recipient_generation
     except UnicodeDecodeError:
         return None
 
@@ -492,7 +507,7 @@ def _cancellation_probe(connection):
     return lambda: bool(poller.poll(0))
 
 
-def deliver(bridge, text, cancelled=None, recipient_tagged=True):
+def deliver(bridge, text, cancelled=None, recipient_tagged=True, recipient_generation=None):
     if cancelled is not None and cancelled():
         return 0
     target = bridge.target_display()
@@ -503,7 +518,8 @@ def deliver(bridge, text, cancelled=None, recipient_tagged=True):
         return 0
     get_focus = getattr(bridge, "focused_window", None)
     focus_window = get_focus(state.handle) if get_focus is not None else None
-    if bridge.type_text(state, text, cancelled, focus_window, recipient_tagged, target):
+    if bridge.type_text(state, text, cancelled, focus_window, recipient_tagged, target,
+                        recipient_generation):
         return 1
     return 2 if getattr(bridge, "partial_delivery", False) else 0
 
@@ -513,10 +529,10 @@ def serve_connection(connection, bridge):
     request = read_request(connection)
     accepted = 0
     if request is not None:
-        text, cancellable, recipient_tagged = request
+        text, cancellable, recipient_tagged, recipient_generation = request
         cancelled = _cancellation_probe(connection) if cancellable else None
         try:
-            accepted = deliver(bridge, text, cancelled, recipient_tagged)
+            accepted = deliver(bridge, text, cancelled, recipient_tagged, recipient_generation)
         except Exception:
             accepted = 0
     answer(connection, accepted)

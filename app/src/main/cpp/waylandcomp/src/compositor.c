@@ -867,8 +867,8 @@ static void unmap_toplevel(struct surface *s) {
     wl_list_remove(&s->toplevel_link);
     wl_list_init(&s->toplevel_link);
     if (g_ime_click == s) g_ime_click = NULL;
-    note_key_target();
     text_input_begin_state_transition();
+    note_key_target();
     droiddeck_text_input_refocus();
     note_ime_target();
     text_input_end_state_transition();
@@ -2471,10 +2471,10 @@ static void desktop_set_zorder(struct wl_client *c, struct wl_resource *r, struc
     free(g_zorder);
     g_zorder = copy;
     g_zorder_count = count;
+    if (owns_desktop) text_input_begin_state_transition();
     apply_zorder();
     /* Only the desktop owner may redirect typed text via a global stacking report. */
     if (owns_desktop) {
-        text_input_begin_state_transition();
         droiddeck_text_input_refocus();
         note_ime_target();
         text_input_end_state_transition();
@@ -4423,8 +4423,8 @@ static void pointer_input(double x, double y, int relative, uint32_t button, int
     if (button && pressed && !(k && k->is_lock)) {
         struct surface *clicked = toplevel_at(g_ptr_x, g_ptr_y);
         if (clicked) g_ime_click = clicked;
-        note_key_target();
         text_input_begin_state_transition();
+        note_key_target();
         droiddeck_text_input_refocus();
         note_ime_target();
         text_input_end_state_transition();

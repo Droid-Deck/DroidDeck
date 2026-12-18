@@ -366,11 +366,11 @@ static int tap_unheld_control(uint32_t code, uint32_t generation, uint32_t targe
     return 1;
 }
 
-/* Software editing controls stay with the Wayland text receiver even when the raw key target moved. */
-static int tap_unheld_control_receiver(uint32_t code, uint32_t generation, uint32_t target_epoch) {
-    if (text_input_generation() != generation || droiddeck_ime_target_epoch() != target_epoch) return 0;
+/* Software editing controls stay with the unchanged Wayland receiver across raw-target changes. */
+static int tap_unheld_control_receiver(uint32_t code, uint32_t generation) {
+    if (text_input_generation() != generation) return 0;
     droiddeck_dispatch_pending_input();
-    if (text_input_generation() != generation || droiddeck_ime_target_epoch() != target_epoch) return 0;
+    if (text_input_generation() != generation) return 0;
     struct text_input *ti = active_input();
     if (!ti) return 0;
     if (droiddeck_key_is_down(code)) return 1;
@@ -390,7 +390,8 @@ int text_input_host_commit(const char *utf8, size_t len, uint32_t generation, ui
         return 1;
     }
     if (len > 0 && all_controls(utf8, len)) {
-        if (text_input_generation() != generation || droiddeck_ime_target_epoch() != target_epoch) {
+        if (text_input_generation() != generation ||
+            (hardware && droiddeck_ime_target_epoch() != target_epoch)) {
             droiddeck_log("text-input", "dropped stale soft controls after the guest target changed");
             return 1;
         }
@@ -398,7 +399,7 @@ int text_input_host_commit(const char *utf8, size_t len, uint32_t generation, ui
         for (size_t i = 0; i < len; i++) {
             uint32_t code = (uint32_t)control_evdev((unsigned char)utf8[i]);
             int tapped = hardware ? tap_unheld_control(code, generation, target_epoch)
-                                  : tap_unheld_control_receiver(code, generation, target_epoch);
+                                  : tap_unheld_control_receiver(code, generation);
             if (!tapped) {
                 droiddeck_log("text-input", "stopped soft controls after the guest text recipient changed");
                 return 1;
