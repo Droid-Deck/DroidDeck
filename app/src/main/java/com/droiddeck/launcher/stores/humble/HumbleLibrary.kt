@@ -15,10 +15,8 @@ import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 
-/**
- * The account's DRM-free games. Humble's library list does not say which entries are games, so each entry's page is read
- * once for its downloads (as Heroic does) and kept in [detailsFile]; later syncs read only entries not seen before.
- */
+// The account's DRM-free games. Humble's library list does not say which entries are games, so each entry's page is read
+// once for its downloads (as Heroic does) and kept in [detailsFile]; later syncs read only entries not seen before.
 internal object HumbleLibrary {
     private const val THROTTLE_MS = 10 * 60 * 1000L
     private const val REFRESH_MS = 7 * 24 * 60 * 60 * 1000L
@@ -41,7 +39,7 @@ internal object HumbleLibrary {
 
     fun loadDetails(context: Context): MutableMap<String, Cached> = readDetailsFile(context) ?: LinkedHashMap()
 
-    /** The cached download lists; null when the file exists but could not be read, so callers can keep what they know. */
+    // The cached download lists; null when the file exists but could not be read, so callers can keep what they know.
     private fun readDetailsFile(context: Context): MutableMap<String, Cached>? = synchronized(lock) {
         val out = LinkedHashMap<String, Cached>()
         val f = detailsFile(context)
@@ -54,16 +52,14 @@ internal object HumbleLibrary {
         out
     }
 
-    /** Best effort: a cache that cannot be written (storage full) only means those pages are read again. */
+    // Best effort: a cache that cannot be written (storage full) only means those pages are read again.
     internal fun saveDetails(context: Context, details: Map<String, Cached>, session: Int) = synchronized(lock) {
         if (session != HumbleAuth.generation) return@synchronized
         runCatching { writeDetails(context, details) }.onFailure { StoresState.logLine("Humble: could not keep the download lists: ${it.javaClass.simpleName}") }
     }
 
-    /**
-     * Writes [updates] into the latest cached download lists under the details lock, keeping a newer record a [refresh]
-     * wrote meanwhile (and any poster already found). Returns the merged lists, also when they could not be written.
-     */
+    // Writes [updates] into the latest cached download lists under the details lock, keeping a newer record a [refresh]
+// wrote meanwhile (and any poster already found). Returns the merged lists, also when they could not be written.
     internal fun mergeDetails(context: Context, updates: Map<String, Cached>, session: Int, base: Map<String, Cached> = emptyMap()): Map<String, Cached> = synchronized(lock) {
         val latest = readDetailsFile(context) ?: LinkedHashMap(base)
         for ((id, c) in updates) {
@@ -83,10 +79,10 @@ internal object HumbleLibrary {
         if (session == HumbleAuth.generation) HumblePrefs.get(context).edit().putStringSet(RETRY, ids).commit()
     }
 
-    /** Tests only: runs inside the details lock just before a write, to hold a write in progress. */
+    // Tests only: runs inside the details lock just before a write, to hold a write in progress.
     @Volatile internal var beforeWrite: (() -> Unit)? = null
 
-    /** Tests only: runs when an account switch starts dropping the old library, before it takes the details lock. */
+    // Tests only: runs when an account switch starts dropping the old library, before it takes the details lock.
     @Volatile internal var beforeForget: (() -> Unit)? = null
 
     private fun writeDetails(context: Context, details: Map<String, Cached>) {
@@ -105,11 +101,9 @@ internal object HumbleLibrary {
         synchronized(lock) { detailsFile(context).delete() }
     }
 
-    /**
-     * Drops another account's library after a sign-in replaced it, for the session that sign-in started only: a later
-     * sign-in makes this a no-op, so a delayed cleanup never removes a newer account's data. It runs under the lock the
-     * writers check the session under, so a write of the old account either lands before this or not at all.
-     */
+    // Drops another account's library after a sign-in replaced it, for the session that sign-in started only: a later
+// sign-in makes this a no-op, so a delayed cleanup never removes a newer account's data. It runs under the lock the
+// writers check the session under, so a write of the old account either lands before this or not at all.
     fun forgetAccount(context: Context, session: Int) {
         beforeForget?.invoke()
         synchronized(lock) {
@@ -131,7 +125,7 @@ internal object HumbleLibrary {
         syncedAt = 0L
     }
 
-    /** One sync at a time; a request that arrives meanwhile runs once the current one ends, never lost between the two. */
+    // One sync at a time; a request that arrives meanwhile runs once the current one ends, never lost between the two.
     fun sync(context: Context, force: Boolean) {
         val app = context.applicationContext
         synchronized(runLock) {
@@ -245,10 +239,8 @@ internal object HumbleLibrary {
         }
     }
 
-    /**
-     * Reads the stale entries' pages into [details]. COMPLETE only when every page was read; a refused session stops the
-     * sync (EXPIRED), and a page that failed or a pool that ran out of time leaves the sync INCOMPLETE.
-     */
+    // Reads the stale entries' pages into [details]. COMPLETE only when every page was read; a refused session stops the
+// sync (EXPIRED), and a page that failed or a pool that ran out of time leaves the sync INCOMPLETE.
     private fun readDetails(
         app: Context, entries: List<HumbleEntry>, stale: List<HumbleEntry>, cached: Map<String, Cached>, session: Int,
     ): Pair<Details, Map<String, Cached>> {
@@ -300,7 +292,7 @@ internal object HumbleLibrary {
         return outcome to merged
     }
 
-    /** Rereads one entry's downloads, for an install or an update check; null when they could not be read for this session. */
+    // Rereads one entry's downloads, for an install or an update check; null when they could not be read for this session.
     fun refresh(context: Context, itemId: String): List<HumbleVariant>? {
         val app = context.applicationContext
         val session = HumbleAuth.generation
@@ -340,10 +332,8 @@ internal object HumbleLibrary {
         )
     }
 
-    /**
-     * Stores found posters into the latest cached entries, so a poster lookup that ran alongside a [refresh] keeps the
-     * newer download list and its time.
-     */
+    // Stores found posters into the latest cached entries, so a poster lookup that ran alongside a [refresh] keeps the
+// newer download list and its time.
     internal fun savePosters(context: Context, posters: Map<String, String>, session: Int) = synchronized(lock) {
         if (posters.isEmpty() || session != HumbleAuth.generation) return@synchronized
         val latest = loadDetails(context)
@@ -353,10 +343,10 @@ internal object HumbleLibrary {
 
     private const val POSTER_RETRY_MS = 6 * 60 * 60 * 1000L
 
-    /** Games whose cover lookup failed, and when; they wait [POSTER_RETRY_MS] so the next ones in line get their turn. */
+    // Games whose cover lookup failed, and when; they wait [POSTER_RETRY_MS] so the next ones in line get their turn.
     private val posterFailed = java.util.concurrent.ConcurrentHashMap<String, Long>()
 
-    /** Tall covers from SteamGridDB for games without one, a few at a time after the list is shown. */
+    // Tall covers from SteamGridDB for games without one, a few at a time after the list is shown.
     private fun posters(app: Context, items: List<CatalogItem>, details: Map<String, Cached>, session: Int) {
         val now = System.currentTimeMillis()
         val missing = items.filter { item ->
