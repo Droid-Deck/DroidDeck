@@ -780,10 +780,11 @@ class ForcedPackageTest {
         writeGameProfile("42", "dxvk", nightly.file)
         writeCatalogItems(listOf(nightly))
 
-        val result = install(
-            gpu(650, GpuInfo.Family.A6XX),
+        val result = ComponentsManager.ensureForcedPackages(
+            context, gpu(650, GpuInfo.Family.A6XX),
             lookup = { file, release -> if (file == nightly.file && release == nightly.release) nightly else null },
             fetch = { fail("Must not replace a referenced archive") },
+            apply = ::refuseApply, dxvkAuto = true, follows = { it.id.startsWith("dd-") },
         )
 
         assertTrue(result!!.startsWith("${nightly.file} is referenced by an existing selection; refusing to replace it"))
