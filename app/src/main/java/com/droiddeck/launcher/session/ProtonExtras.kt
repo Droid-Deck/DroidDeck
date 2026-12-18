@@ -312,7 +312,7 @@ object ProtonExtras {
     }
 
     internal fun keepsSavedBuild(context: Context, tool: Tool, tag: String): Boolean =
-        heldBySave(context) && tag in installedTags(context, tool)
+        heldBySave(context) && versionKey(tag).let { wanted -> installedTags(context, tool).any { versionKey(it) == wanted } }
 
     private fun replaceOlder(context: Context, tool: Tool) {
         if (heldBySave(context)) return

@@ -59,6 +59,11 @@ class AgentStartActivity : Activity() {
             finish()
             return
         }
+        if (com.droiddeck.launcher.session.ProtonExtras.installInProgress) {
+            Log.w(TAG, "a Proton build is being installed")
+            finish()
+            return
+        }
         try {
             AgentAccess.requireStart(this, request)
         } catch (e: AgentException) {

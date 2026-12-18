@@ -305,6 +305,8 @@ class ProtonMenuAutoTest {
         val slot = savedSession("fB")
         assertTrue(ProtonExtras.keepsSavedBuild(activity, tool, "DroidDeck-Proton-11-11.1"))
         assertFalse(ProtonExtras.keepsSavedBuild(activity, tool, "DroidDeck-Proton-11-12"))
+        install("DroidDeck-Proton 11-7.5")
+        assertTrue(ProtonExtras.keepsSavedBuild(activity, tool, "DroidDeck-Proton-11-7.5"))
         assertEquals("DroidDeck-Proton-11-12", ProtonExtras.update(activity, tool))
         ProtonExtras.settleLatest(activity, tool, "DroidDeck-Proton-11-11.1")
         assertNull(ProtonExtras.update(activity, tool))
