@@ -70,7 +70,7 @@ class ProtonMenuAutoTest {
         menu.protonStage = null
         menu.protonPercent = -1
         menu.experimentalRefresh = { emptyList() }
-        menu.installer = { tool, progress ->
+        menu.installer = { tool, _, progress ->
             progress("Installing ${tool.name}", 50)
             install("${tool.prefix}-11-12")
             null
@@ -191,16 +191,19 @@ class ProtonMenuAutoTest {
 
     @Test fun downloadsWaitForTheSessionNetworkPowerAndOtherInstallWork() {
         install("DroidDeck-Proton-11-11.1")
-        menu.installer = { tool, _ -> attempts.add(tool.id); "failed" }
+        menu.installer = { tool, _, _ -> attempts.add(tool.id); "failed" }
         SessionState.running = true
         menu.ensureAutoUpdates()
         SessionState.running = false
+        SessionState.phase = SessionPhase.STOPPING
+        menu.ensureAutoUpdates()
+        SessionState.phase = SessionPhase.IDLE
         AutoComponents.online = { false }
         menu.ensureAutoUpdates()
         AutoComponents.online = { true }
-        AutoComponents.unfavourable = { true }
+        AutoComponents.firstRunHeldBack = { true }
         menu.ensureAutoUpdates()
-        AutoComponents.unfavourable = { false }
+        AutoComponents.firstRunHeldBack = { false }
         idle = false
         menu.ensureAutoUpdates()
         assertNull(menu.protonBusyId)
@@ -211,6 +214,44 @@ class ProtonMenuAutoTest {
         assertEquals(listOf("droiddeck"), attempts)
     }
 
+    @Test fun aWarmDeviceStillUpdates() {
+        install("DroidDeck-Proton-11-11.1")
+        AutoComponents.unfavourable = { true }
+        menu.ensureAutoUpdates()
+        waitUntil { menu.protonBusyId == null && ProtonExtras.installedAll(activity, ProtonExtras.tools.first { it.id == "droiddeck" }) == listOf("DroidDeck-Proton-11-12") }
+    }
+
+    @Test fun anUpdateHeldBackRetriesByItselfOnceTheHoldClears() {
+        install("DroidDeck-Proton-11-11.1")
+        menu.installer = { tool, _, _ -> attempts.add(tool.id); install("${tool.prefix}-11-12"); null }
+        SessionState.running = true
+        menu.ensureAutoUpdates()
+        shadowOf(Looper.getMainLooper()).idleFor(java.time.Duration.ofMillis(ProtonMenu.AUTO_UPDATE_RETRY_MS))
+        assertTrue(attempts.isEmpty())
+        SessionState.running = false
+        AutoComponents.firstRunHeldBack = { true }
+        shadowOf(Looper.getMainLooper()).idleFor(java.time.Duration.ofMillis(ProtonMenu.AUTO_UPDATE_RETRY_MS))
+        assertTrue(attempts.isEmpty())
+        AutoComponents.firstRunHeldBack = { false }
+        shadowOf(Looper.getMainLooper()).idleFor(java.time.Duration.ofMillis(ProtonMenu.AUTO_UPDATE_RETRY_MS))
+        waitUntil { menu.protonBusyId == null && attempts.isNotEmpty() }
+        assertEquals(listOf("droiddeck"), attempts)
+    }
+
+    @Test fun nothingToUpdateStopsTheRetries() {
+        install("DroidDeck-Proton-11-12")
+        val checks = AtomicInteger()
+        AutoComponents.firstRunHeldBack = { checks.incrementAndGet(); false }
+        SessionState.running = true
+        menu.ensureAutoUpdates()
+        SessionState.running = false
+        shadowOf(Looper.getMainLooper()).idleFor(java.time.Duration.ofMillis(ProtonMenu.AUTO_UPDATE_RETRY_MS))
+        assertEquals(1, checks.get())
+        shadowOf(Looper.getMainLooper()).idleFor(java.time.Duration.ofMillis(3 * ProtonMenu.AUTO_UPDATE_RETRY_MS))
+        assertEquals(1, checks.get())
+        assertNull(menu.protonBusyId)
+    }
+
     private fun savedSession(id: String) = File(SessionSnapshots.hostDir(activity), id).apply {
         mkdirs()
         File(this, "set").writeText("saved")
@@ -219,14 +260,14 @@ class ProtonMenuAutoTest {
 
     @Test fun aSavedSessionKeepsItsProtonBuildUntilItIsGone() {
         val older = install("DroidDeck-Proton-11-11.1")
-        menu.installer = { tool, _ -> attempts.add(tool.id); install("${tool.prefix}-11-12"); null }
+        menu.installer = { tool, _, _ -> attempts.add(tool.id); install("${tool.prefix}-11-12"); null }
         val slot = savedSession("fA")
         assertTrue(SessionSnapshots.any(activity))
+        // the update installs beside the saved session's build, and the tidy waits
         menu.ensureAutoUpdates()
-        assertNull(menu.protonBusyId)
-        assertTrue(attempts.isEmpty())
-        // a build installed by hand meanwhile stays beside the saved session's one, and the tidy waits too
-        install("DroidDeck-Proton-11-12")
+        waitUntil { menu.protonBusyId == null && attempts.isNotEmpty() }
+        assertEquals(listOf("droiddeck"), attempts)
+        assertTrue(older.isDirectory)
         menu.ensureAutoUpdates()
         assertNull(menu.protonBusyId)
         assertTrue(older.isDirectory)
@@ -237,10 +278,10 @@ class ProtonMenuAutoTest {
         assertNull(menu.protonBusyId)
         assertTrue(older.isDirectory)
         SessionState.savingSnapshot = false
-        menu.ensureAutoUpdates()
+        shadowOf(Looper.getMainLooper()).idleFor(java.time.Duration.ofMillis(ProtonMenu.AUTO_UPDATE_RETRY_MS))
         waitUntil { menu.protonBusyId == null && !older.exists() }
         assertEquals(listOf("DroidDeck-Proton-11-12"), ProtonExtras.installedAll(activity, ProtonExtras.tools.first { it.id == "droiddeck" }))
-        assertTrue(attempts.isEmpty())
+        assertEquals(listOf("droiddeck"), attempts)
     }
 
     @Test fun aTidyThatCannotFinishDoesNotHoldBackUpdatesOrRepeat() {
@@ -250,7 +291,7 @@ class ProtonMenuAutoTest {
         java.nio.file.Files.createSymbolicLink(File(install("DroidDeck-Proton-11-12"), "user_settings.py").toPath(),
             File(root, "missing/dir/user_settings.py").toPath())
         install("GE-Proton11-11")
-        menu.installer = { tool, _ -> attempts.add(tool.id); "failed" }
+        menu.installer = { tool, _, _ -> attempts.add(tool.id); "failed" }
         menu.ensureAutoUpdates()
         waitUntil { menu.protonBusyId == null && attempts.isNotEmpty() }
         assertTrue(older.isDirectory)
@@ -268,11 +309,11 @@ class ProtonMenuAutoTest {
         NativeGuest.hook(root).apply { parentFile!!.mkdirs(); writeText("") }
         File(root, "usr/lib/ld-linux-aarch64.so.1").writeText("")
         Onboarding.fail(Onboarding.Step.PROTON, "download failed")
-        menu.installer = { _, _ -> "failed" }
+        menu.installer = { _, _, _ -> "failed" }
         menu.installProton(ProtonExtras.BIONIC)
         waitUntil { menu.protonBusyId == null }
         assertEquals("download failed", Onboarding.failed.value[Onboarding.Step.PROTON])
-        menu.installer = { tool, _ -> install("${tool.prefix}-14.1-r223"); null }
+        menu.installer = { tool, _, _ -> install("${tool.prefix}-14.1-r223"); null }
         menu.installProton(ProtonExtras.BIONIC)
         waitUntil { menu.protonBusyId == null }
         assertFalse(Onboarding.Step.PROTON in Onboarding.failed.value)
@@ -282,11 +323,11 @@ class ProtonMenuAutoTest {
     @Test fun aFinishedInstallStartsTheComponentCheckAndAFailedOneDoesNot() {
         var checks = 0
         val watched = ProtonMenu(activity, Handler(Looper.getMainLooper()), onInstalled = { checks++ }) { idle }
-        watched.installer = { tool, _ -> install("${tool.prefix}-11-12"); null }
+        watched.installer = { tool, _, _ -> install("${tool.prefix}-11-12"); null }
         watched.installProton("droiddeck")
         waitUntil { watched.protonBusyId == null && checks == 1 }
         assertEquals(1, checks)
-        watched.installer = { _, _ -> "failed" }
+        watched.installer = { _, _, _ -> "failed" }
         watched.installProton("ge")
         waitUntil { watched.protonBusyId == null }
         assertEquals(1, checks)
@@ -295,7 +336,7 @@ class ProtonMenuAutoTest {
     @Test fun aFailedUpdateDoesNotLoopOrBlockOtherInstalledFamilies() {
         val ge = install("GE-Proton11-11")
         install("DroidDeck-Proton-11-11.1")
-        menu.installer = { tool, _ ->
+        menu.installer = { tool, _, _ ->
             attempts.add(tool.id)
             if (tool.id == "ge") throw IllegalStateException("download failed")
             install("${tool.prefix}-11-12")
@@ -314,7 +355,7 @@ class ProtonMenuAutoTest {
 
     @Test fun anUninstalledRuntimeOrCurrentProtonDoesNotStartADownload() {
         install("DroidDeck-Proton-11-12")
-        menu.installer = { tool, _ -> attempts.add(tool.id); null }
+        menu.installer = { tool, _, _ -> attempts.add(tool.id); null }
         menu.ensureAutoUpdates()
         assertTrue(attempts.isEmpty())
         install("GE-Proton11-11")
@@ -326,12 +367,12 @@ class ProtonMenuAutoTest {
 
     @Test fun aFailedReleaseIsNotRetriedAfterRecreatingTheLauncher() {
         install("DroidDeck-Proton-11-11.1")
-        menu.installer = { tool, _ -> attempts.add(tool.id); "failed" }
+        menu.installer = { tool, _, _ -> attempts.add(tool.id); "failed" }
         menu.ensureAutoUpdates()
         waitUntil { menu.protonBusyId == null }
         val recreated = Robolectric.buildActivity(Activity::class.java).setup().get()
         val next = ProtonMenu(recreated, Handler(Looper.getMainLooper()))
-        next.installer = { tool, _ -> attempts.add(tool.id); "failed" }
+        next.installer = { tool, _, _ -> attempts.add(tool.id); "failed" }
         next.ensureAutoUpdates()
         assertNull(next.protonBusyId)
         assertEquals(listOf("droiddeck"), attempts)
@@ -351,7 +392,7 @@ class ProtonMenuAutoTest {
     }
 
     @Test fun droidDeckProtonIsInstalledWhenMissingUnlessTheUserRemovedIt() {
-        menu.installer = { tool, _ -> attempts.add(tool.id); install("${tool.prefix}-11-12"); null }
+        menu.installer = { tool, _, _ -> attempts.add(tool.id); install("${tool.prefix}-11-12"); null }
         ProtonExtras.setDeclined(activity, true)
         menu.ensureAutoUpdates()
         assertNull(menu.protonBusyId)
@@ -365,11 +406,11 @@ class ProtonMenuAutoTest {
         menu.removeProton("droiddeck")
         waitUntil { menu.protonBusyId == null }
         assertTrue(ProtonExtras.declined(activity))
-        menu.installer = { _, _ -> "failed" }
+        menu.installer = { _, _, _ -> "failed" }
         menu.installProton("droiddeck")
         waitUntil { menu.protonBusyId == null }
         assertTrue(ProtonExtras.declined(activity))
-        menu.installer = { tool, _ -> install("${tool.prefix}-11-12"); null }
+        menu.installer = { tool, _, _ -> install("${tool.prefix}-11-12"); null }
         menu.installProton("droiddeck")
         waitUntil { menu.protonBusyId == null }
         assertFalse(ProtonExtras.declined(activity))
@@ -379,7 +420,7 @@ class ProtonMenuAutoTest {
         install("DroidDeck-Proton-11-11.1")
         val launcher = Robolectric.buildActivity(FrontEndActivity::class.java).get()
         val protons = ReflectionHelpers.getField<ProtonMenu>(launcher, "protons")
-        protons.installer = { tool, _ -> attempts.add(tool.id); "failed" }
+        protons.installer = { tool, _, _ -> attempts.add(tool.id); "failed" }
         Motion.refresh(launcher)
         LaunchOrigin.mark(Rect(0f, 0f, 100f, 100f), "game")
         launcher.startActivity(Intent(launcher, SessionActivity::class.java))

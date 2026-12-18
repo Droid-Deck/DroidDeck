@@ -798,6 +798,7 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
             }
             com.droiddeck.launcher.ui.LaunchOrigin.flooding = null
             if (compat) {
+                protons.yieldToLaunch()
                 waitForCompat(intent)
                 return
             }

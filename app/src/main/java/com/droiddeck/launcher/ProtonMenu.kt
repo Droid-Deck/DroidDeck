@@ -45,6 +45,7 @@ internal class ProtonMenu(
     var experimentalReleases by Operation.experimentalReleases
     companion object {
         const val EXPERIMENTAL = "experimental"
+        @VisibleForTesting internal const val AUTO_UPDATE_RETRY_MS = 60_000L
         private val REMEMBERED = setOf(ProtonExtras.OWN, ProtonExtras.ANTICHEAT)
         // The older builds the last tidy could not remove (a step that carries their settings over failed): it is
         // not tried again for the same builds, and they do not hold back the updates.
@@ -52,20 +53,24 @@ internal class ProtonMenu(
     }
     @VisibleForTesting internal var latestCheck: (Boolean) -> Boolean = { force -> ProtonExtras.checkLatest(activity, force) }
     @VisibleForTesting internal var experimentalRefresh: () -> List<ExperimentalProtons.Release>? = { ExperimentalProtons.refresh(activity) }
-    @VisibleForTesting internal var installer: (ProtonExtras.Tool, (String, Int) -> Unit) -> String? =
-        { tool, progress -> ProtonExtras.install(activity, tool, onProgress = progress) }
+    @VisibleForTesting internal var installer: (ProtonExtras.Tool, java.util.function.BooleanSupplier, (String, Int) -> Unit) -> String? =
+        { tool, cancelled, progress -> ProtonExtras.install(activity, tool, cancelled, onProgress = progress) }
+    @Volatile private var yielding = false
+    private var automaticId: String? = null
 
     fun installProton(id: String, automatic: Boolean = false) {
         val tool = ProtonExtras.tools.firstOrNull { it.id == id } ?: return
         if (protonBusyId != null || ProtonExtras.installInProgress || SessionState.running) return
         ProtonExtras.unqueue(activity, tool)
+        yielding = false
+        automaticId = if (automatic) id else null
         protonBusyId = id
         protonProblem = null
         protonStage = activity.getString(R.string.store_starting)
         protonPercent = -1
         Thread({
             val problem = runCatching {
-                installer(tool) { label, value ->
+                installer(tool, { yielding }) { label, value ->
                     if (tool.id == ProtonExtras.OWN) Onboarding.report(Onboarding.Step.PROTON, label, value)
                     ui.post { protonStage = label; protonPercent = value }
                 }
@@ -78,8 +83,12 @@ internal class ProtonMenu(
                 Onboarding.finish(Onboarding.Step.PROTON)
                 Onboarding.recheck(activity)
             }
+            val yielded = automatic && yielding
+            if (yielded) activity.getSharedPreferences("proton-auto-updates", android.content.Context.MODE_PRIVATE).edit()
+                .remove("${tool.id}.tag").remove("${tool.id}.at").apply()
             ui.post {
-                protonProblem = problem
+                protonProblem = problem.takeUnless { yielded }
+                automaticId = null
                 protonBusyId = null
                 protonStage = null
                 protonPercent = -1
@@ -217,15 +226,22 @@ internal class ProtonMenu(
         )
     }
 
+    private val retryAutoUpdates = Runnable { ensureAutoUpdates() }
+
     internal fun ensureAutoUpdates(now: Long = System.currentTimeMillis()) {
-        if (activity.isFinishing || activity.isDestroyed || !idle() || protonBusyId != null ||
-            ProtonExtras.installInProgress || ProtonExtras.prefetching || SessionState.running || LinuxRuntimeInstaller.isBusy() ||
-            SessionState.phase !in setOf(SessionPhase.IDLE, SessionPhase.FAILED) ||
-            !LinuxRuntime.isInstalled(activity) || !AutoComponents.online(activity) || ProtonExtras.heldBySave(activity)) return
-        val firstInstall = !ProtonExtras.declined(activity) && ProtonExtras.installedAll(activity, ProtonExtras.tools.first { it.id == ProtonExtras.OWN }).isEmpty()
-        if (if (firstInstall) AutoComponents.firstRunHeldBack(activity) else AutoComponents.unfavourable(activity)) return
+        if (activity.isFinishing || activity.isDestroyed) return
+        ui.removeCallbacks(retryAutoUpdates)
+        if (!LinuxRuntime.isInstalled(activity)) return
+        if (!idle() || protonBusyId != null || ProtonExtras.installInProgress || ProtonExtras.prefetching || SessionState.running ||
+            LinuxRuntimeInstaller.isBusy() || SessionState.phase !in setOf(SessionPhase.IDLE, SessionPhase.FAILED) ||
+            !AutoComponents.online(activity) || AutoComponents.firstRunHeldBack(activity)) {
+            retryAutoUpdatesLater()
+            return
+        }
         val untidy = ProtonExtras.untidy(activity)
-        if (untidy.isNotEmpty() && untidy != tidyLeft) {
+        val held = ProtonExtras.heldBySave(activity)
+        if (held && untidy.isNotEmpty() && untidy != tidyLeft) retryAutoUpdatesLater()
+        if (!held && untidy.isNotEmpty() && untidy != tidyLeft) {
             protonBusyId = ProtonExtras.OWN
             protonProblem = null
             Thread({
@@ -246,8 +262,26 @@ internal class ProtonMenu(
             val update = ProtonExtras.update(activity, tool) ?: ProtonExtras.missing(activity, tool) ?: return@firstNotNullOfOrNull null
             val previous = attempts.getLong("${tool.id}.at", 0L)
             if (attempts.getString("${tool.id}.tag", null) != update || now - previous !in 0 until 15L * 60 * 1000) tool to update else null
-        } ?: return
+        } ?: run {
+            if (autoUpdatePending()) retryAutoUpdatesLater()
+            return
+        }
         attempts.edit().putString("${tool.id}.tag", update).putLong("${tool.id}.at", now).apply()
         installProton(tool.id, automatic = true)
     }
+
+    fun yieldToLaunch() {
+        val id = automaticId ?: return
+        if (protonBusyId != id) return
+        val tool = ProtonExtras.tools.firstOrNull { it.id == id } ?: return
+        if (ProtonExtras.installedAll(activity, tool).isNotEmpty()) yielding = true
+    }
+
+    private fun retryAutoUpdatesLater() {
+        ui.removeCallbacks(retryAutoUpdates)
+        ui.postDelayed(retryAutoUpdates, AUTO_UPDATE_RETRY_MS)
+    }
+
+    private fun autoUpdatePending(): Boolean =
+        ProtonExtras.tools.any { ProtonExtras.update(activity, it) != null || ProtonExtras.missing(activity, it) != null }
 }
