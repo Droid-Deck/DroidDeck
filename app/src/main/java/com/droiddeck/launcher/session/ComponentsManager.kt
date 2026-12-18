@@ -1816,10 +1816,14 @@ object ComponentsManager {
                                 val current = latest.optJSONObject("active")?.optJSONObject(p.id)?.optJSONObject(rule.comp)
                                 val currentFallback = current?.optString("file") == fallback.file && current.optString("protonVersion") == p.version
                                 if (!verified || currentFallback) null
-                                else if (SessionPrefs.componentMode(context, "dxvk") != ComponentUpdates.AUTO) {
+                                else if ((auto || followsAutoNightly) &&
+                                    SessionPrefs.componentMode(context, "dxvk") != ComponentUpdates.AUTO) {
                                     Log.i(TAG, "${p.name}: automatic DXVK fallback cancelled after switching to Manual")
                                     null
-                                } else each(p) { applyAuto(p.id, fallback.file) }
+                                } else each(p) {
+                                    if (auto || followsAutoNightly) applyAuto(p.id, fallback.file)
+                                    else apply(p.id, fallback.file)
+                                }
                             }
                         }
                     }
