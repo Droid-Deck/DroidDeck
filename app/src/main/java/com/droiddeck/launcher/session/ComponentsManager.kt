@@ -1836,6 +1836,11 @@ object ComponentsManager {
                             val current = protons(context).firstOrNull { it.id == target.id }
                             val queued = actualQueued?.let { runCatching { JSONObject(it) }.getOrNull() }
                             val active = latest.optJSONObject("active")?.optJSONObject(target.id)?.optJSONObject(rule.comp)
+                            val currentNeedsArm64x = current?.let {
+                                ComponentUpdates.needsArm64x(
+                                    ComponentUpdates.line("dxvk", true), listOf(arm64x(context, it, "dxvk")),
+                                )
+                            }
                             val wcp = File(packagesDir(context), safeName(fallback.file))
                             val verified = runCatching {
                                 packageInfo(context, wcp).comp == fallback.comp &&
@@ -1845,8 +1850,10 @@ object ComponentsManager {
                                 queued != null && (!queued.optBoolean("auto") || queued.optBoolean("rollback")) ||
                                 current == null || current.version != target.version ||
                                 current.dir.absolutePath != target.dir.absolutePath || !covers(current) ||
+                                currentNeedsArm64x != true ||
                                 SessionPrefs.componentMode(context, "dxvk") != ComponentUpdates.AUTO ||
-                                !verified || active?.optString("file") == fallback.file && active.optString("protonVersion") == current.version) null
+                                !verified || active != null && active.optString("file") == fallback.file &&
+                                    active.optString("protonVersion") == current.version) null
                             else each(current) { applyAuto(current.id, fallback.file) }
                         }
                         if (result != null) lines.add(result)
