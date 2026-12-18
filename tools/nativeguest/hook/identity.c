@@ -1,6 +1,6 @@
 // Part of libddnatv-hook.so, included by ddnatv-hook.c (one translation unit, so the
 // parts share their static functions and are built with the same command as before).
-//
+
 // Fake root: user and group ids, the shadow lock, and passwd/group lookups from the rootfs.
 
 #ifndef DDNATV_HOST_TEST
@@ -91,7 +91,7 @@ int gethostname(char *name, size_t len) {
     return 0;
 }
 
-#endif /* !DDNATV_HOST_TEST */
+#endif // !DDNATV_HOST_TEST
 
 static uid_t real_uid(void) {
 #ifdef DDNATV_HOST_TEST
@@ -208,7 +208,6 @@ int DDNATV_SHADOW_SYM(ulckpwdf)(void) {
 #endif
     return 0;
 }
-
 
 // Group lookup helper: reads $DDNATV_ROOT/etc/group or falls back to known entries
 static int ddnatv_lookup_group(const char *search_name, gid_t search_gid, int by_name,
@@ -670,7 +669,7 @@ struct spwd *getspnam(const char *name) {
     }
     return found;
 }
-#endif /* !DDNATV_HOST_TEST */
+#endif // !DDNATV_HOST_TEST
 
 // In app user mode the app's ids are an ordinary user, "deck", whose home is root's (where the
 // session keeps everything). The rootfs lists the app's uid as root's for proot, so these come first.
@@ -814,7 +813,7 @@ int DDNATV_NSS_SYM(getgrnam_r)(const char *name, struct group *grp, char *buf, s
 // setgid() only pretend to), and sshd's unprivileged part checks after dropping them that it cannot
 // take them back, which ended it ("permanently_set_uid: was able to restore old [e]gid"). Like apt's
 // sandbox user (APT::Sandbox::User "root"), it then runs as the rest does.
-//
+
 // The app's own ids are root's as well: the rootfs lists root with them for proot, and a server
 // that allows "localuser:root" compares getpwnam("root") with a peer's credentials, which the hook
 // reports as 0. Xwayland refused gamescope's own connection when the two disagreed.
