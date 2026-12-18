@@ -72,7 +72,7 @@ private fun agentPanelFrame(): Modifier =
     Modifier.fillMaxWidth().clip(Shape14).background(MaterialTheme.colorScheme.surface)
         .border(1.dp, LocalPalette.current.line, Shape14).padding(horizontal = 14.dp, vertical = 10.dp)
 
-/** The model, reasoning effort, permissions and plan mode for the next turns; a conversation keeps going with whatever is chosen. */
+// The model, reasoning effort, permissions and plan mode for the next turns; a conversation keeps going with whatever is chosen.
 @Composable
 internal fun AgentModelPicker() {
     val context = LocalContext.current
@@ -218,7 +218,7 @@ private fun AgentHistoryRow(chat: AgentChats.Chat, working: Boolean, onOpened: (
     }
 }
 
-/** Processes in the Linux userland, the agent's own first, each with a way to end it. */
+// Processes in the Linux userland, the agent's own first, each with a way to end it.
 @Composable
 internal fun AgentProcessList(modifier: Modifier) {
     val context = LocalContext.current
@@ -270,7 +270,7 @@ internal fun AgentProcessList(modifier: Modifier) {
     }
 }
 
-/** How full the conversation's context is, how much of the plan's limits is used, and what this conversation cost. */
+// How full the conversation's context is, how much of the plan's limits is used, and what this conversation cost.
 @Composable
 internal fun AgentUsage() {
     val context = LocalContext.current
@@ -326,7 +326,7 @@ private fun UsageRow(label: String, value: String, fraction: Float) {
     }
 }
 
-/** A reset later today shows its time; one further off shows the day too. */
+// A reset later today shows its time; one further off shows the day too.
 private fun resetTime(context: android.content.Context, epochSeconds: Long): String {
     val ms = epochSeconds * 1000
     val flags = if (ms - System.currentTimeMillis() < 20 * 3_600_000L) DateUtils.FORMAT_SHOW_TIME
@@ -334,7 +334,7 @@ private fun resetTime(context: android.content.Context, epochSeconds: Long): Str
     return DateUtils.formatDateTime(context, ms, flags)
 }
 
-/** Claude Code's MCP servers, with a way to add and remove them, and the skills in its skills folder. */
+// Claude Code's MCP servers, with a way to add and remove them, and the skills in its skills folder.
 @Composable
 internal fun AgentToolsPanel(modifier: Modifier) {
     val context = LocalContext.current
