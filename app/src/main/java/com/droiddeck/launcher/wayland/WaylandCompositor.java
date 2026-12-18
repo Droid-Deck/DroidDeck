@@ -141,6 +141,10 @@ public final class WaylandCompositor {
         if (l != null) l.onRefreshTarget((int) (target >> 32), (int) target);
     }
 
+    public static int refreshTargetFrameRate() {
+        return (int) refreshTarget;
+    }
+
     public static void clearRefreshTargetListener(RefreshTargetListener l) {
         if (refreshTargetListener == l) refreshTargetListener = null;
     }
@@ -297,6 +301,9 @@ public final class WaylandCompositor {
 
     public static native void nativeVsync(long frameTimeNanos);
 
+    static native boolean nativeStartVsync();
+    static native void nativeStopVsync();
+
     public static native void nativeFrameTimeline(long presentNanos, long deadlineNanos, long periodNanos);
 
     public static native void nativeSetClockControl(String path);
@@ -423,6 +430,8 @@ public final class WaylandCompositor {
 
     public static native void nativeSetUpscaleSharpness(int sharpness);
 
+    public static native void nativeSetUpscaleFrameGenOrder(int order);
+
     public static native void nativeSetCas(boolean enabled, int sharpness);
 
     public static native void nativeSetHdr(boolean enabled);
@@ -473,6 +482,8 @@ public final class WaylandCompositor {
     public static native void nativeSetLsfgCachePath(String path);
 
     public static native void nativeSetLsfgNpu(boolean on, String dspDir, String paramsDir);
+
+    public static native void nativeSetLsfgNpuHudHold(boolean on);
 
     public static native void nativeSetFrameGenTuning(float flowScale, float refreshHz);
 

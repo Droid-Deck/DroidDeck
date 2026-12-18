@@ -14,9 +14,10 @@ use crate::steam::cdn;
 use crate::steam::content_manifest::{ChunkData, ContentManifest};
 use crate::steam::depot_chunk::{process_depot_chunk, steam_adler_hash};
 use crate::steam::pb::ccontentserverdirectory::CContentServerDirectoryServerInfo;
+use crate::steam::safe_fs::Root;
 use sha1::{Digest, Sha1};
 use std::collections::HashMap;
-use std::fs::{self, File, OpenOptions};
+use std::fs::{self, File};
 use std::path::{Component, Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
@@ -112,6 +113,8 @@ struct FileSlot {
     remaining: AtomicUsize,
     size: u64,
     path: PathBuf,
+    /// `path` below the install folder, as the manifest names it.
+    rel: PathBuf,
     mode: u32,
     front: GrowFront,
 }
@@ -119,8 +122,8 @@ struct FileSlot {
 struct DepotFiles {
     slots: Vec<FileSlot>,
     open_count: AtomicUsize,
-    /// The canonical target folder; every write must resolve beneath it.
-    root: PathBuf,
+    /// The install folder; every file is opened below it without following symlinks.
+    root: Root,
 }
 
 impl DepotFiles {
@@ -130,14 +133,9 @@ impl DepotFiles {
         if let Some(file) = handle.as_ref() {
             return Ok(Arc::clone(file));
         }
-        make_parent_dirs(&self.root, &slot.path)?;
-        check_file_target(&self.root, &slot.path)?;
-        let file = OpenOptions::new()
-            .create(true)
-            .write(true)
-            .read(true)
-            .truncate(false)
-            .open(&slot.path)
+        let file = self
+            .root
+            .open_rw(&slot.rel, slot.mode)
             .map_err(|err| format!("open '{}': {err}", slot.path.display()))?;
         set_file_mode(&file, &slot.path, slot.mode)?;
         let file = Arc::new(file);
@@ -188,13 +186,9 @@ impl DepotFiles {
     /// Files with nothing left to fetch (zero chunks, or every chunk already correct on disk).
     fn finalize_untouched(&self, idx: usize, cancel: &AtomicBool) -> Result<(), String> {
         let slot = &self.slots[idx];
-        make_parent_dirs(&self.root, &slot.path)?;
-        check_file_target(&self.root, &slot.path)?;
-        let file = OpenOptions::new()
-            .create(true)
-            .write(true)
-            .truncate(false)
-            .open(&slot.path)
+        let file = self
+            .root
+            .open_write(&slot.rel, slot.mode)
             .map_err(|err| format!("open '{}': {err}", slot.path.display()))?;
         set_file_mode(&file, &slot.path, slot.mode)?;
         let current = file.metadata().map(|m| m.len()).unwrap_or(u64::MAX);
@@ -284,30 +278,25 @@ fn prepare(
             bad.filename
         )));
     }
-    if let Err(err) = fs::create_dir_all(request.target_dir) {
-        return Err(DepotWriteOutcome::fail(format!(
-            "mkdir '{}': {err}",
-            request.target_dir.display()
-        )));
-    }
-    let root = match fs::canonicalize(request.target_dir) {
+    let root = match Root::open(request.target_dir, true) {
         Ok(root) => root,
         Err(err) => {
             return Err(DepotWriteOutcome::fail(format!(
-                "resolve '{}': {err}",
+                "open '{}': {err}",
                 request.target_dir.display()
             )))
         }
     };
 
-    let holes = holes_supported(&root);
+    let holes = holes_supported(root.path());
     let mut slots = Vec::with_capacity(manifest.files.len());
     let mut existing = Vec::with_capacity(manifest.files.len());
     for file in &manifest.files {
         let path = request.target_dir.join(&file.filename);
+        let rel = PathBuf::from(&file.filename);
         let regular = is_regular(file.flags, &file.linktarget);
         let len = if regular {
-            fs::metadata(&path).map(|m| m.len()).unwrap_or(0)
+            root.file_len(&rel).ok().flatten().unwrap_or(0)
         } else {
             0
         };
@@ -317,6 +306,7 @@ fn prepare(
             remaining: AtomicUsize::new(0),
             size: file.size,
             path,
+            rel,
             mode: if (file.flags & DEPOT_FILE_FLAG_EXECUTABLE) != 0 {
                 0o755
             } else {
@@ -345,11 +335,21 @@ fn prepare(
     }
 
     for file in &manifest.files {
-        let path = request.target_dir.join(&file.filename);
+        let rel = Path::new(&file.filename);
         let result = if !file.linktarget.is_empty() {
-            if request.skip_symlinks { Ok(()) } else { create_symlink(&root, &path, &file.linktarget) }
+            if request.skip_symlinks {
+                Ok(())
+            } else {
+                root.symlink(rel, &file.linktarget)
+                    .map_err(|err| format!("symlink '{}': {err}", file.filename))
+            }
         } else if (file.flags & DEPOT_FILE_FLAG_DIRECTORY) != 0 {
-            make_dirs(&root, &path)
+            // A record naming the install folder itself ("." or empty) has nothing to create.
+            if rel.components().all(|c| matches!(c, std::path::Component::CurDir)) {
+                continue;
+            }
+            root.make_dirs(rel)
+                .map_err(|err| format!("mkdir '{}': {err}", file.filename))
         } else {
             Ok(())
         };
@@ -563,7 +563,7 @@ fn verify_existing(
     manifest: &ContentManifest,
     slots: &[FileSlot],
     existing: &[u64],
-    root: &Path,
+    root: &Root,
     workers: usize,
     cancel: &AtomicBool,
 ) -> Vec<Vec<bool>> {
@@ -592,10 +592,7 @@ fn verify_existing(
                     let Some(idx) = next else {
                         return;
                     };
-                    if check_file_target(root, &slots[idx].path).is_err() {
-                        continue;
-                    }
-                    let Ok(file) = File::open(&slots[idx].path) else {
+                    let Ok(file) = root.open_read(&slots[idx].rel) else {
                         continue;
                     };
                     let chunks = &manifest.files[idx].chunks;
@@ -635,76 +632,20 @@ pub fn existing_chunk_matches(file: &File, file_len: u64, chunk: &ChunkData) -> 
     steam_adler_hash(&buf) == chunk.crc
 }
 
-/// Fails unless `path` (which must exist) resolves beneath `root`, so a symlink in the game folder
-/// cannot carry a write outside it.
-fn check_inside(root: &Path, path: &Path) -> Result<(), String> {
-    match fs::canonicalize(path) {
-        Ok(real) if real.starts_with(root) => Ok(()),
-        Ok(real) => Err(format!(
-            "'{}' resolves outside the install folder ({})",
-            path.display(),
-            real.display()
-        )),
-        Err(err) => Err(format!("resolve '{}': {err}", path.display())),
-    }
-}
-
-/// Creates `dir` and its missing parents, refusing when an existing ancestor or the result
-/// resolves outside `root`.
-fn make_dirs(root: &Path, dir: &Path) -> Result<(), String> {
-    let mut existing = dir;
-    while fs::symlink_metadata(existing).is_err() {
-        match existing.parent() {
-            Some(parent) if !parent.as_os_str().is_empty() => existing = parent,
-            _ => break,
-        }
-    }
-    check_inside(root, existing)?;
-    fs::create_dir_all(dir).map_err(|err| format!("mkdir '{}': {err}", dir.display()))?;
-    check_inside(root, dir)
-}
-
-fn make_parent_dirs(root: &Path, path: &Path) -> Result<(), String> {
-    match path.parent() {
-        Some(parent) if !parent.as_os_str().is_empty() => make_dirs(root, parent),
-        _ => Ok(()),
-    }
-}
-
-/// A file about to be opened: its folder must be inside `root`, and if the path itself is a symlink
-/// it must resolve inside `root` too (a dangling one would create its target wherever it points).
-fn check_file_target(root: &Path, path: &Path) -> Result<(), String> {
-    if let Some(parent) = path.parent() {
-        check_inside(root, parent)?;
-    }
-    match fs::symlink_metadata(path) {
-        Ok(meta) if meta.file_type().is_symlink() => check_inside(root, path),
-        _ => Ok(()),
-    }
-}
-
-fn create_symlink(root: &Path, path: &Path, target: &str) -> Result<(), String> {
-    make_parent_dirs(root, path)?;
-    if fs::symlink_metadata(path).is_ok() {
-        fs::remove_file(path).map_err(|err| format!("unlink '{}': {err}", path.display()))?;
-    }
-    #[cfg(unix)]
-    {
-        std::os::unix::fs::symlink(target, path)
-            .map_err(|err| format!("symlink '{}': {err}", path.display()))
-    }
-    #[cfg(not(unix))]
-    {
-        let _ = target;
-        Err(format!("symlink '{}': unsupported", path.display()))
-    }
-}
-
 #[cfg(unix)]
 fn set_file_mode(file: &File, path: &Path, mode: u32) -> Result<(), String> {
     use std::os::unix::fs::PermissionsExt;
-    file.set_permissions(fs::Permissions::from_mode(mode))
-        .map_err(|err| format!("chmod '{}': {err}", path.display()))
+    mode_result(file.set_permissions(fs::Permissions::from_mode(mode)), path)
+}
+
+#[cfg(unix)]
+fn mode_result(result: std::io::Result<()>, path: &Path) -> Result<(), String> {
+    match result {
+        Err(err) if !matches!(err.raw_os_error(), Some(libc::EPERM | libc::EOPNOTSUPP)) => {
+            Err(format!("chmod '{}': {err}", path.display()))
+        }
+        _ => Ok(()),
+    }
 }
 
 #[cfg(not(unix))]
@@ -795,10 +736,11 @@ mod tests {
             remaining: AtomicUsize::new(0),
             size: 10,
             path: path.clone(),
+            rel: PathBuf::from(path.file_name().unwrap()),
             mode: 0o644,
             front: GrowFront::new(true),
         }];
-        let root = fs::canonicalize(&dir).unwrap();
+        let root = Root::open(&dir, false).unwrap();
         let flags = verify_existing(&manifest, &slots, &[10], &root, 2, &AtomicBool::new(false));
         assert_eq!(flags, vec![vec![true, false]]);
         let cancelled = verify_existing(&manifest, &slots, &[10], &root, 2, &AtomicBool::new(true));
@@ -987,6 +929,11 @@ mod tests {
         }
         drop(prepared);
 
+        // A completed depot needs no CDN request when all of its output still matches.
+        let complete = write_depot(&request, &cancel, &|_| {}, &|_| {});
+        assert!(complete.ok());
+        assert_eq!(complete.bytes_verified, 15);
+
         // A resumed run reads back what is on disk and fetches only what is wrong or missing.
         fs::write(dir.join("bin/game.exe"), b"helloWORLD").unwrap();
         let again = prepare(&request, &cancel).unwrap();
@@ -999,6 +946,56 @@ mod tests {
                 offset: 5
             }]
         );
+        drop(again);
+        fs::remove_file(dir.join("data/copy.bin")).unwrap();
+        let missing = prepare(&request, &cancel).unwrap();
+        assert_eq!(missing.bytes_verified, 5);
+        assert_eq!(missing.chunks.len(), 1);
+        assert_eq!(missing.chunks[0].targets.len(), 2);
+        drop(missing);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_card_that_refuses_file_modes_does_not_fail_the_write() {
+        let path = Path::new("/mnt/media_rw/card/game/boot/idmaplist.idm");
+        for errno in [libc::EPERM, libc::EOPNOTSUPP] {
+            assert_eq!(
+                mode_result(Err(std::io::Error::from_raw_os_error(errno)), path),
+                Ok(())
+            );
+        }
+        assert_eq!(mode_result(Ok(()), path), Ok(()));
+        for errno in [libc::EIO, libc::EROFS, libc::ENOSPC, libc::EACCES] {
+            let err = mode_result(Err(std::io::Error::from_raw_os_error(errno)), path).unwrap_err();
+            assert!(err.starts_with("chmod '/mnt/media_rw/card/game/boot/idmaplist.idm': "));
+        }
+    }
+
+    #[test]
+    fn a_directory_record_naming_the_install_folder_is_accepted() {
+        let dir = std::env::temp_dir().join(format!("droiddeck_steam_dot_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        let key = [5u8; 32];
+        let manifest = ContentManifest {
+            files: vec![
+                FileMapping { filename: ".".into(), flags: DEPOT_FILE_FLAG_DIRECTORY, ..Default::default() },
+                FileMapping { filename: "sub".into(), flags: DEPOT_FILE_FLAG_DIRECTORY, ..Default::default() },
+            ],
+            ..Default::default()
+        };
+        let request = DepotWriteRequest {
+            manifest: &manifest,
+            depot_key: &key,
+            servers: &[],
+            target_dir: &dir,
+            ca_bundle_path: "",
+            max_workers: 1,
+            process_workers: 1,
+            skip_symlinks: false,
+        };
+        assert!(prepare(&request, &AtomicBool::new(false)).is_ok());
+        assert!(dir.join("sub").is_dir());
         let _ = fs::remove_dir_all(&dir);
     }
 
@@ -1017,15 +1014,13 @@ mod tests {
         fs::create_dir_all(&dir).unwrap();
         fs::create_dir_all(&outside).unwrap();
         std::os::unix::fs::symlink(&outside, dir.join("link")).unwrap();
-        std::os::unix::fs::symlink("../game", dir.join("inner")).unwrap();
-        let root = fs::canonicalize(&dir).unwrap();
-        assert!(make_parent_dirs(&root, &dir.join("link/sub/f.bin")).is_err());
-        assert!(!outside.join("sub").exists());
-        assert!(check_file_target(&root, &dir.join("link/f.bin")).is_err());
-        assert!(make_parent_dirs(&root, &dir.join("inner/sub/f.bin")).is_ok());
-        assert!(check_file_target(&root, &dir.join("inner/sub/f.bin")).is_ok());
         std::os::unix::fs::symlink(outside.join("x"), dir.join("dangling")).unwrap();
-        assert!(check_file_target(&root, &dir.join("dangling")).is_err());
+        let root = Root::open(&dir, false).unwrap();
+        assert!(root.make_dirs(Path::new("link/sub")).is_err());
+        assert!(root.open_rw(Path::new("link/f.bin"), 0o644).is_err());
+        assert!(root.open_rw(Path::new("dangling"), 0o644).is_err());
+        assert!(!outside.join("sub").exists() && !outside.join("f.bin").exists() && !outside.join("x").exists());
+        assert!(root.open_rw(Path::new("sub/f.bin"), 0o644).is_ok());
         let _ = fs::remove_dir_all(&base);
     }
 }

@@ -50,6 +50,18 @@ struct ddh_table {
     struct ddh_entry e[DDH_SLOTS];
 };
 
+// Claims try every slot in order. Even a failed handoff sets gen before freeing its slot,
+// so only a free slot with no generation rules out all later entries.
+static int ddh_scan_limit(const struct ddh_table *t) {
+    if (!t) return 0;
+    for (int i = 0; i < DDH_SLOTS; i = 2 * i + 1) {
+        const struct ddh_entry *e = &t->e[i];
+        if (__atomic_load_n(&e->state, __ATOMIC_ACQUIRE) == DDH_FREE &&
+            __atomic_load_n(&e->gen, __ATOMIC_RELAXED) == 0) return i;
+    }
+    return DDH_SLOTS;
+}
+
 static struct ddh_table *g_ddh;   // this process's table, for the children it forks
 // A table given up while a close from before it was kept may still be under way: open, unkept, and
 // tried again (not another made) until that close is over, so a close that never ends costs one fd.
@@ -481,6 +493,8 @@ static void ddh_drop_worker_binder(void) {
     g_ddh_nbinder = 0;
     g_cloexec_kept_count = 0;
 }
+
+static pid_t ddh_worker_pid(void) { return g_ddh_worker; }
 
 static void ddh_find_worker_binder(void) {
     const char *worker = getenv("DDH_WORKER_PID");
@@ -1137,9 +1151,41 @@ static int ddh_all_utf8(char *const v[]) {
     return 1;
 }
 
+static int ddh_wine_loader(const char *path) {
+    static const char *const loaders[] = {"wine", "wine64", "wine-preloader", "wine64-preloader"};
+    const char *prog = ddh_base(path);
+    for (size_t k = 0; prog && k < sizeof(loaders) / sizeof(loaders[0]); k++)
+        if (strcmp(prog, loaders[k]) == 0) return 1;
+    return 0;
+}
+
+// A Wine loader starting a Windows program from outside C:\windows: a game, its launcher or its tools,
+// as opposed to Wine's own services and Proton's steam.exe. Wine execs its loader with the program's
+// command line after the loader paths (dlls/ntdll/unix/process.c), so the first argument that is not a
+// loader's absolute path names the program ("wine /games/Game.exe" names one too). Such a program stays a
+// child of the Wine process that started it: Android samples an app process's RSS on its own, and some
+// ROMs kill a background app process past a fixed size whatever its importance (ZTE's
+// DefendManagerService: 3.2 GB on a 16 GB device, checked every 5 minutes), while a child's memory is in
+// no app process's sample.
+static int ddh_windows_program_outside_wine(const char *filename, char *const argv[]) {
+    static const char windir[] = "c:\\windows\\";
+    if (!ddh_wine_loader(filename) && !ddh_wine_loader(argv ? argv[0] : NULL)) return 0;
+    for (int i = 1; argv && argv[i]; i++) {
+        const char *arg = argv[i];
+        if (arg[0] == '/' && ddh_wine_loader(arg)) continue;
+        for (size_t j = 0; j < sizeof(windir) - 1; j++) {
+            char c = arg[j] >= 'A' && arg[j] <= 'Z' ? (char)(arg[j] - 'A' + 'a') : arg[j] == '/' ? '\\' : arg[j];
+            if (c != windir[j]) return 1;
+        }
+        return 0;
+    }
+    return 0;
+}
+
 static int ddh_program_listed(const char *list, const char *filename, char *const argv[]) {
     char shebang[256];
     const char *interp;
+    if (ddh_windows_program_outside_wine(filename, argv)) return 0;
     // "python3 SCRIPT" and "sh SCRIPT" are matched by the script's name too (and only an
     // interpreter's: "pidof wineserver" is not wineserver)
     const char *prog = ddh_base(filename);
@@ -1253,6 +1299,8 @@ static int ddh_waiter(pid_t pid) {
 // (droiddeck-seed-redists alone about 17 within a second), and each would be an app process of its own,
 // a zygote fork and a bind, for a few milliseconds of work while the game starts. Counted for those
 // milliseconds instead. Only tools that end on their own: not tail (-f), tee, sleep, timeout or env.
+//
+// Nor a Windows program from outside C:\windows (ddh_windows_program_outside_wine).
 static int ddh_pressure_keeps(const char *filename, char *const argv[]) {
     static const char *const kept[] = {"steam", "steam.sh", "steamwebhelper", "droiddeck-steam-x64", "reaper",
                                        "steam-launch-wrapper", "pw-audio-namespace", "gamescope", "gamescopereaper"};
@@ -1260,6 +1308,7 @@ static int ddh_pressure_keeps(const char *filename, char *const argv[]) {
                                         "gawk", "grep", "head", "id", "jq", "ls", "mawk", "mkdir", "mktemp", "pgrep",
                                         "pidof", "printf", "ps", "readlink", "realpath", "rm", "sed", "seq", "sort",
                                         "stat", "touch", "tr", "uname", "uniq", "wc", "xprop"};
+    if (ddh_windows_program_outside_wine(filename, argv)) return 1;
     if (filename) {
         for (size_t k = 0; k < sizeof(quick) / sizeof(quick[0]); k++) {
             if (strcmp(ddh_base(filename), quick[k]) == 0) return 1;
@@ -1424,7 +1473,7 @@ static void ddh_try_as(const char *filename, char *const argv[], char *const env
     int slot = -1;
     for (int i = 0; i < DDH_SLOTS; i++) {
         int expected = DDH_FREE;
-        if (__atomic_compare_exchange_n(&table->e[i].state, &expected, DDH_CLAIMED, 0, __ATOMIC_ACQ_REL, __ATOMIC_RELAXED)) {
+        if (__atomic_compare_exchange_n(&table->e[i].state, &expected, DDH_CLAIMED, 0, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE)) {
             slot = i;
             break;
         }
@@ -1658,7 +1707,7 @@ static void ddh_try(const char *filename, char *const argv[], char *const envp[]
 static struct ddh_entry *ddh_find(pid_t child) {
     if (!__atomic_load_n(&g_ddh, __ATOMIC_ACQUIRE) || child <= 0) return NULL;
     pid_t me = getpid();
-    for (int i = 0; i < DDH_SLOTS; i++) {
+    for (int i = 0, n = ddh_scan_limit(g_ddh); i < n; i++) {
         struct ddh_entry *e = &g_ddh->e[i];
         int st = __atomic_load_n(&e->state, __ATOMIC_ACQUIRE);
         if ((st == DDH_HANDED || st == DDH_EXITED || st == DDH_TAKEN) && e->parent == me && e->child == child) return e;
@@ -1771,9 +1820,11 @@ static int ddh_proc_state(pid_t pid, char *state, long *start, pid_t *ppid) {
     return 1;
 }
 
-// Reaps child if no wait will come for it: the forked child of a handed-off program (its program's
-// exit stays in the table for the program's own waits, as when a wait reaps it), or a child this
-// process adopted. 1 when it did.
+// Reaps child if no wait will come for it: the forked child of a handed-off program whose program
+// has already exited (its exit stays in the table for the program's own waits, as when a wait reaps
+// it; while the program is still running, the forked child stays in /proc so parents such as
+// gamescope can find and signal their live children on shutdown), or a child this process adopted.
+// 1 when it did.
 static int ddh_reap_unwaited(pid_t me, pid_t child) {
     char state = 0;
     long start = 0;
@@ -1782,7 +1833,19 @@ static int ddh_reap_unwaited(pid_t me, pid_t child) {
     struct ddh_entry *e = ddh_find(child);
     int32_t gen = e ? ddh_gen_of(e, child) : 0;
     if (gen) {
-        if (ddh_reaped(e) || call_orig_syscall(SYS_wait4, (unsigned long)child, 0, WNOHANG, 0, 0, 0) != child) return 0;
+        if (ddh_reaped(e)) return 0;
+        int st = __atomic_load_n(&e->state, __ATOMIC_ACQUIRE);
+        int gone = st == DDH_EXITED;
+        if (!gone && st == DDH_HANDED) {
+            int32_t report[2];
+            uint64_t both = __atomic_load_n((uint64_t *)e->app, __ATOMIC_ACQUIRE);
+            memcpy(report, &both, sizeof(report));
+            int32_t real = __atomic_load_n(&e->real, __ATOMIC_ACQUIRE);
+            gone = (report[1] == child && report[1] != 0) ||
+                   (real > 0 && call_orig_syscall(SYS_kill, (unsigned long)real, 0, 0, 0, 0, 0) < 0 && errno == ESRCH);
+        }
+        if (!gone || ddh_gen_of(e, child) != gen) return 0;
+        if (call_orig_syscall(SYS_wait4, (unsigned long)child, 0, WNOHANG, 0, 0, 0) != child) return 0;
         ddh_mark_reaped(e, gen);
         return 1;
     }
@@ -1967,7 +2030,7 @@ static int ddh_take_for(struct ddh_entry *e, pid_t pid) {
 static int ddh_any_live(pid_t pid) {
     if (!__atomic_load_n(&g_ddh, __ATOMIC_ACQUIRE)) return 0;
     pid_t me = getpid();
-    for (int i = 0; i < DDH_SLOTS; i++) {
+    for (int i = 0, n = ddh_scan_limit(g_ddh); i < n; i++) {
         struct ddh_entry *e = &g_ddh->e[i];
         int st = __atomic_load_n(&e->state, __ATOMIC_ACQUIRE);
         if ((st == DDH_HANDED || st == DDH_EXITED || st == DDH_TAKEN || st == DDH_CLAIMED) && e->parent == me && ddh_selects(e, pid)) return 1;
@@ -1979,7 +2042,7 @@ static int ddh_any_live(pid_t pid) {
 static struct ddh_entry *ddh_claiming(pid_t child) {
     if (!__atomic_load_n(&g_ddh, __ATOMIC_ACQUIRE) || child <= 0) return NULL;
     pid_t me = getpid();
-    for (int i = 0; i < DDH_SLOTS; i++) {
+    for (int i = 0, n = ddh_scan_limit(g_ddh); i < n; i++) {
         struct ddh_entry *e = &g_ddh->e[i];
         if (__atomic_load_n(&e->state, __ATOMIC_ACQUIRE) == DDH_CLAIMED && e->parent == me && e->child == child) return e;
     }
@@ -1993,7 +2056,7 @@ static void ddh_check_gone(void) {
     struct ddh_table *t = __atomic_load_n(&g_ddh, __ATOMIC_ACQUIRE);
     if (!t) return;
     pid_t me = getpid();
-    for (int i = 0; i < DDH_SLOTS; i++) {
+    for (int i = 0, n = ddh_scan_limit(t); i < n; i++) {
         struct ddh_entry *e = &t->e[i];
         if (__atomic_load_n(&e->state, __ATOMIC_ACQUIRE) != DDH_HANDED || e->parent != me) continue;
         pid_t child = e->child;
@@ -2129,7 +2192,7 @@ static int ddh_reap_shim(ddh_wait4_f real, struct ddh_entry *e, pid_t child, int
 // later pass does) and the next one may be ready.
 static pid_t ddh_reap_exited(ddh_wait4_f real, pid_t pid, int *status, int keep, int flags) {
     struct ddh_table *t = __atomic_load_n(&g_ddh, __ATOMIC_ACQUIRE);
-    for (int i = 0; t && i < DDH_SLOTS; i++) {
+    for (int i = 0, n = ddh_scan_limit(t); i < n; i++) {
         struct ddh_entry *e = &t->e[i];
         if (__atomic_load_n(&e->state, __ATOMIC_ACQUIRE) != DDH_EXITED || !ddh_take_for(e, pid)) continue;
         pid_t child = e->child;
@@ -2149,17 +2212,25 @@ static pid_t ddh_reap_exited(ddh_wait4_f real, pid_t pid, int *status, int keep,
     return 0;
 }
 
-// 20 ms, or -1 (EINTR) when a signal's handler interrupted it. The read of a timerfd restarts, as a
-// wait does, after a handler installed with SA_RESTART; nanosleep() never does.
-static int ddh_nap(void) {
+// A pause between two looks of a wait, or -1 (EINTR) when a signal's handler interrupted it: 1 ms at
+// first, doubled every second pause up to 20 ms (*naps counts this wait's pauses). A shell that has one
+// handed-off child running waits for every other child here, and most of those end within a few
+// milliseconds: a fixed 20 ms made each command of the session's scripts last 20 ms or a multiple.
+// The read of a timerfd restarts, as a wait does, after a handler installed with SA_RESTART;
+// nanosleep() never does.
+static int ddh_nap(int *naps) {
     pthread_testcancel();  // as the wait it stands for would be: nothing is held here
+    int step = *naps / 2;
+    long ns = step >= 5 ? 20L * 1000 * 1000 : (1L << step) * 1000 * 1000;
+    if (ns > 20L * 1000 * 1000) ns = 20L * 1000 * 1000;
+    if (*naps < 64) (*naps)++;
     int fd = (int)syscall(SYS_timerfd_create, CLOCK_MONOTONIC, O_CLOEXEC);
     if (fd < 0) {
-        struct timespec ts = {0, 20 * 1000 * 1000};
+        struct timespec ts = {0, ns};
         nanosleep(&ts, NULL);
         return 0;
     }
-    struct itimerspec when = {{0, 0}, {0, 20 * 1000 * 1000}};
+    struct itimerspec when = {{0, 0}, {0, ns}};
     uint64_t ticks;
     long r = syscall(SYS_timerfd_settime, fd, 0, &when, NULL) == 0 ? syscall(SYS_read, fd, &ticks, sizeof(ticks)) : 0;
     int err = errno;
@@ -2185,7 +2256,7 @@ static pid_t ddh_wait(pid_t pid, int *status, int options, struct rusage *ru) {
         return real(pid, status, options, ru);
     // After a nap a signal interrupted, one more look before EINTR: the signal may be the SIGCHLD
     // that reports an exit.
-    int interrupted = 0;
+    int interrupted = 0, naps = 0;
     for (;;) {
         ddh_check_gone();
         // with __WNOTHREAD, another thread's child is not one this wait may take (ddh_selects())
@@ -2211,7 +2282,7 @@ static pid_t ddh_wait(pid_t pid, int *status, int options, struct rusage *ru) {
                 errno = EINTR;
                 return -1;
             }
-            interrupted = ddh_nap() != 0;
+            interrupted = ddh_nap(&naps) != 0;
             continue;
         }
         pid_t done = pid <= 0 ? ddh_reap_exited(real, pid, status, 0, options & (__WALL | __WNOTHREAD)) : 0;
@@ -2290,7 +2361,7 @@ static pid_t ddh_wait(pid_t pid, int *status, int options, struct rusage *ru) {
             errno = EINTR;
             return -1;
         }
-        interrupted = ddh_nap() != 0;
+        interrupted = ddh_nap(&naps) != 0;
     }
 }
 
@@ -2345,7 +2416,7 @@ static int ddh_waitid(idtype_t idtype, id_t id, siginfo_t *info, int options) {
     // Each event is looked at (WNOWAIT) before it is taken: the forked child of a handed-off program
     // exits once the program has started, and that exit is reaped here and never reported. Any other
     // event is then taken from that child alone, so the caller gets the kernel's siginfo for it.
-    int interrupted = 0;
+    int interrupted = 0, naps = 0;
     for (;;) {
         ddh_check_gone();
         int status = 0;
@@ -2422,7 +2493,7 @@ static int ddh_waitid(idtype_t idtype, id_t id, siginfo_t *info, int options) {
             errno = EINTR;
             return -1;
         }
-        interrupted = ddh_nap() != 0;
+        interrupted = ddh_nap(&naps) != 0;
     }
 }
 

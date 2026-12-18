@@ -29,6 +29,36 @@ def load(name):
 ctl = load("droiddeckctl")
 scenario = load("droiddeck-scenario")
 
+
+class CommandBudgetTest(unittest.TestCase):
+    def test_admission_and_adb_use_same_budget(self):
+        with unittest.mock.patch.object(ctl, "adb_path", return_value="adb"), \
+                unittest.mock.patch.object(ctl, "resolve_serial", return_value="device"), \
+                unittest.mock.patch.object(ctl.leases, "bounded_shell") as call, \
+                contextlib.redirect_stdout(io.StringIO()):
+            call.return_value.returncode = 17
+            self.assertEqual(ctl.main(["--new-work-seconds", "480", "adb", "shell", "exit 17"]), 17)
+            call.assert_called_once_with("adb", "device", "exit 17", 480)
+
+    def test_bounded_state_never_uses_broadcast(self):
+        with unittest.mock.patch.object(ctl, "adb_path", return_value="adb"), \
+                unittest.mock.patch.object(ctl, "resolve_serial", return_value="device"), \
+                unittest.mock.patch.object(ctl.leases, "bounded_shell") as call, \
+                unittest.mock.patch.object(ctl, "receiver_call") as receiver, contextlib.redirect_stdout(io.StringIO()):
+            call.return_value.returncode = 127
+            self.assertNotEqual(ctl.main(["--new-work-seconds", "60", "state"]), 0)
+            call.assert_called_once_with("adb", "device", f"content call --uri {ctl.AUTHORITY} --method state", 60,
+                                         capture=True)
+            receiver.assert_not_called()
+
+    def test_invalid_budget_cannot_dispatch(self):
+        with unittest.mock.patch.object(ctl, "adb_path") as adb, contextlib.redirect_stdout(io.StringIO()):
+            for args in (["0", "adb", "shell", "true"], ["1", "state"], ["60", "adb", "shell"],
+                         ["30", "adb", "logcat"], ["300", "install", "foo.apk"]):
+                self.assertNotEqual(ctl.main(["--new-work-seconds", *args]), 0)
+            adb.assert_not_called()
+
+
 FAKE_ADB = textwrap.dedent('''\
     #!/usr/bin/env python3
     import base64, json, os, sys
@@ -189,6 +219,9 @@ class FakeAdbTest(unittest.TestCase):
         self.addCleanup(self.temp.cleanup)
         self.dir = Path(self.temp.name)
         self.adb = self.dir / "adb"
+        guard = unittest.mock.patch("device_reservation.guard")
+        guard.start()
+        self.addCleanup(guard.stop)
         self.adb.write_text(FAKE_ADB)
         self.adb.chmod(self.adb.stat().st_mode | stat.S_IEXEC)
         self.config = self.dir / "config.json"
@@ -960,11 +993,34 @@ class ProviderFallbackTest(unittest.TestCase):
         calls, patch = self.adb([
             (["shell", "content"], (127, "", self.MISSING)),
             (["shell", "pidof"], (1, "", "")),
+            (["shell", "am", "start"], (0, "Status: ok", "")),
         ])
-        with patch, self.assertRaises(ctl.ControlError) as raised:
+        with patch, unittest.mock.patch.object(ctl, "APP_START_SECONDS", 0), \
+                unittest.mock.patch.object(ctl.time, "sleep"), self.assertRaises(ctl.ControlError) as raised:
             ctl.provider_call("adb", "s", "state")
         self.assertEqual("APP_NOT_RUNNING", raised.exception.code)
+        self.assertTrue(any(c[:3] == ("shell", "am", "start") for c in calls))
         self.assertFalse(any(c[:3] == ("shell", "am", "broadcast") for c in calls))
+
+    def test_the_broadcast_opens_the_app_first(self):
+        pids = iter(["", "4940\n"])
+        calls = []
+
+        def run(adb, serial, *args, timeout=None):
+            calls.append(args)
+            line = " ".join(args)
+            if line.startswith("shell content"):
+                return unittest.mock.Mock(returncode=127, stdout=b"", stderr=self.MISSING.encode())
+            if line.startswith("shell pidof"):
+                return unittest.mock.Mock(returncode=0, stdout=next(pids, "4940\n").encode(), stderr=b"")
+            if line.startswith("shell cat"):
+                return unittest.mock.Mock(returncode=0, stdout=b'{"ok": true}', stderr=b"")
+            return unittest.mock.Mock(returncode=0, stdout=b"Status: ok", stderr=b"")
+        with unittest.mock.patch.object(ctl, "run_adb", run), unittest.mock.patch.object(ctl.time, "sleep"), \
+                contextlib.redirect_stderr(io.StringIO()):
+            self.assertTrue(ctl.provider_call("adb", "s", "state")["ok"])
+        self.assertEqual(("shell", "am", "start"), calls[2][:3])
+        self.assertTrue(any(c[:3] == ("shell", "am", "broadcast") for c in calls))
 
 
 if __name__ == "__main__":
