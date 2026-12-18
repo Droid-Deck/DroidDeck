@@ -31,12 +31,12 @@ object StorageState {
         context.applicationContext.getSharedPreferences("storage-cleanup", Context.MODE_PRIVATE)
 
     fun loadGameFilePreservation(context: Context) = synchronized(preservationLock) {
-        preserveGameFiles = preservationPreferences(context).getBoolean("preserve_game_files", true)
+        preserveGameFiles = preservationPreferences(context).all["preserve_game_files"] as? Boolean ?: true
     }
 
     fun setGameFilePreservation(context: Context, enabled: Boolean): Boolean = synchronized(preservationLock) {
         val preferences = preservationPreferences(context)
-        val previous = preferences.getBoolean("preserve_game_files", true)
+        val previous = preferences.all["preserve_game_files"] as? Boolean ?: true
         if (preferences.edit().putBoolean("preserve_game_files", enabled).commit()) {
             preserveGameFiles = enabled
             return@synchronized true
