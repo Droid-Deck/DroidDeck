@@ -366,6 +366,19 @@ static int tap_unheld_control(uint32_t code, uint32_t generation, uint32_t targe
     return 1;
 }
 
+/* Software editing controls stay with the Wayland text receiver even when the raw key target moved. */
+static int tap_unheld_control_receiver(uint32_t code, uint32_t generation, uint32_t target_epoch) {
+    if (text_input_generation() != generation || droiddeck_ime_target_epoch() != target_epoch) return 0;
+    droiddeck_dispatch_pending_input();
+    if (text_input_generation() != generation || droiddeck_ime_target_epoch() != target_epoch) return 0;
+    struct text_input *ti = active_input();
+    if (!ti) return 0;
+    if (droiddeck_key_is_down(code)) return 1;
+    droiddeck_inject_key_on(ti->entered, code, 1);
+    droiddeck_inject_key_on(ti->entered, code, 0);
+    return 1;
+}
+
 int text_input_host_commit(const char *utf8, size_t len, uint32_t generation, uint32_t target_epoch,
                            int hardware) {
     struct text_input *ti = active_input();
@@ -384,8 +397,10 @@ int text_input_host_commit(const char *utf8, size_t len, uint32_t generation, ui
         }
         /* Keep editing keys on the compositor queue so they cannot overtake text commits. */
         for (size_t i = 0; i < len; i++) {
-            if (!tap_unheld_control((uint32_t)control_evdev((unsigned char)utf8[i]),
-                                    generation, target_epoch)) {
+            uint32_t code = (uint32_t)control_evdev((unsigned char)utf8[i]);
+            int tapped = hardware ? tap_unheld_control(code, generation, target_epoch)
+                                  : tap_unheld_control_receiver(code, generation, target_epoch);
+            if (!tapped) {
                 droiddeck_log("text-input", "stopped soft controls after the guest text recipient changed");
                 return 1;
             }

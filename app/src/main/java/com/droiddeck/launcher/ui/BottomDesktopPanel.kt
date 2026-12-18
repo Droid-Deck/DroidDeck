@@ -48,6 +48,8 @@ class BottomDesktopPanel(
     }
     private var activeTargetEpoch: Int? = null
     private var lastTextState: BottomDesktop.TextInputState? = null
+    private data class RawKeyHold(val pressKey: Long, val downTime: Long)
+    private val rawKeyHolds = mutableMapOf<Int, RawKeyHold>()
 
     /** Reads the current snapshot, remembering the last valid value for transient read failures. */
     private fun freshTextState(): BottomDesktop.TextInputState? {
@@ -258,6 +260,15 @@ class BottomDesktopPanel(
                 if (event.repeatCount == 0 && keyboardHost.visible && keyboardHost.handlesHardwareKey(event)) {
                     val state = if (BottomDesktop.textInputActive(context)) freshTextState() else null
                     if (state != null && state.live) {
+                        val evdev = GuestKeys.evdevKey(event)
+                        val held = if (evdev > 0) rawKeyHolds[evdev] else null
+                        if (held != null) {
+                            if (held.pressKey == id && held.downTime == event.downTime) return true
+                            // Another keyboard already delivered this raw key to the guest. Swallow
+                            // the duplicate text press through its own release, never the original hold.
+                            textPresses[id] = TextPress(state.generation, state.epoch, event.downTime, false)
+                            return true
+                        }
                         textPresses[id] = TextPress(state.generation, state.epoch, event.downTime, true)
                         withTargetEpoch(state.epoch) {
                             keyboardHost.typeHardwareKey(event, state.generation)
@@ -281,7 +292,21 @@ class BottomDesktopPanel(
 
     private fun sendKey(event: KeyEvent): Boolean {
         if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount > 0) return true
-        if (GuestKeys.send(event) { code, down -> BottomDesktop.sendKey(code, down) }) return true
+        val id = pressId(event)
+        val evdev = GuestKeys.evdevKey(event)
+        if (GuestKeys.send(event) { code, down -> BottomDesktop.sendKey(code, down) }) {
+            if (evdev > 0) {
+                if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0) {
+                    val prior = rawKeyHolds[evdev]
+                    // Only the first keyboard owns a held raw key; a stale same-device press replaces it.
+                    if (prior == null || prior.pressKey == id) rawKeyHolds[evdev] = RawKeyHold(id, event.downTime)
+                } else if (event.action == KeyEvent.ACTION_UP) {
+                    val held = rawKeyHolds[evdev]
+                    if (held != null && held.pressKey == id && held.downTime == event.downTime) rawKeyHolds.remove(evdev)
+                }
+            }
+            return true
+        }
         val ch = event.unicodeChar
         if (event.action == KeyEvent.ACTION_DOWN && ch > 0) {
             BottomDesktop.sendText(String(Character.toChars(ch)))

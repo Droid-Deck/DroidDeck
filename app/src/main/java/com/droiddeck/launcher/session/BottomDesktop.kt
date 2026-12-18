@@ -261,7 +261,10 @@ object BottomDesktop {
 
     fun sendText(text: String, recipient: Int = -1, targetEpoch: Int = -1, hardware: Boolean = false) {
         val target = service ?: return
-        if (text.isNotEmpty() && text.all { it == '\r' || it == '\n' || it == '\b' || it == '\u007f' || it == '\t' }) {
+        val controls = text.isNotEmpty() &&
+            text.all { it == '\r' || it == '\n' || it == '\b' || it == '\u007f' || it == '\t' }
+        val legacySoftwareControls = !hardware && (recipient < 0 || targetEpoch < 0)
+        if (controls && (hardware || legacySoftwareControls)) {
             for (c in text) {
                 val evdev = when (c) {
                     '\r', '\n' -> 28

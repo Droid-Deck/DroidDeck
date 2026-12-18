@@ -79,6 +79,7 @@ static int g_fallback_accept;
 static int g_fallback_token;
 static uint32_t g_text_generation;
 static uint32_t g_target_epoch;
+static uint32_t g_target_serial;
 static int g_target_live = 1;
 static int g_dispatch_bumps_generation;
 static int g_dispatch_count;
@@ -134,6 +135,11 @@ uint32_t text_input_generation(void)
 uint32_t droiddeck_ime_target_epoch(void)
 {
     return g_target_epoch;
+}
+
+uint32_t droiddeck_ime_target_serial(void)
+{
+    return g_target_serial;
 }
 
 int text_input_target_is_live(void)
@@ -740,6 +746,22 @@ int main(void)
     droiddeck_host_key_from_epoch(KEY_ENTER, 0, 80, 50, 13);
     CHECK(on_wake(g_wake[0], 0, NULL) == 0);
     CHECK(g_n == 0 && !droiddeck_key_is_down(KEY_ENTER));
+
+    /* Queued selection and legacy keys stop when the receiving raw target changes. */
+    g_n = 0;
+    g_text_generation = 101;
+    g_target_epoch = 70;
+    g_target_serial = 5;
+    droiddeck_host_select_game_field(0);
+    g_target_serial = 6;
+    CHECK(on_wake(g_wake[0], 0, NULL) == 0);
+    CHECK(g_n == 0);
+    g_n = 0;
+    droiddeck_host_key(KEY_ENTER, 1);
+    g_target_serial = 7;
+    CHECK(on_wake(g_wake[0], 0, NULL) == 0);
+    CHECK(g_n == 0 && !droiddeck_key_is_down(KEY_ENTER));
+    g_target_serial = 0;
 
     /* Desktop-only selection still runs when no text target is live. */
     g_n = 0;

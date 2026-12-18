@@ -761,6 +761,25 @@ class TextInputTest(unittest.TestCase):
         self.assertFalse(bridge._tap(None, 12),
                          "a tap suppressed for a held key was acknowledged as delivered")
 
+    def test_a_failed_release_keeps_the_delivered_key_down(self):
+        helper = runpy.run_path(str(HELPER))
+        bridge_type = helper["XBridge"]
+        bridge = bridge_type.__new__(bridge_type)
+        bridge.held_keys = lambda handle: set()
+        calls = []
+
+        class FakeXtst:
+            def XTestFakeKeyEvent(self, handle, keycode, pressed, delay):
+                calls.append((keycode, pressed))
+                return pressed == 1  # the first release fails; the finally retry also fails
+
+        bridge.xtst = FakeXtst()
+        bridge.lib = SimpleNamespace(XSync=lambda handle, flags: 0)
+        self.assertTrue(bridge._tap(None, 9),
+                        "a tap whose key-down succeeded was not counted as delivered")
+        self.assertEqual([(9, 1), (9, 0), (9, 0)], calls,
+                         "the failed release was not retried and no second key was tapped")
+
     def test_a_recipient_change_stops_before_the_next_character(self):
         helper = runpy.run_path(str(HELPER))
         bridge_type = helper["XBridge"]

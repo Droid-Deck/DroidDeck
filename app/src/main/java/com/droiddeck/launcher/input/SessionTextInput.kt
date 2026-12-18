@@ -129,7 +129,9 @@ private class SessionTextDelivery(private val appContext: Context) {
             generation += 1
             val queue = executor
             val open = socket
-            val token = if (runningToken == 0 && failedToken == 0) pendingToken else 0
+            // A stopped owner cannot resolve a running or failed delivery later; release the
+            // native fallback barrier now so later input is not deferred behind an orphan token.
+            val token = pendingToken
             executor = null
             probesToStop = probeExecutor
             probeExecutor = null
@@ -282,13 +284,24 @@ private class SessionTextDelivery(private val appContext: Context) {
         val attemptedIdentity = socketIdentity()
         var watch: RecipientWatch? = null
         try {
-            when (connectBounded(live, endpoint().path, CONNECT_TIMEOUT_MS)) {
-                ConnectOutcome.CONNECTED -> {}
-                ConnectOutcome.BUSY -> return TextDelivery.NOT_DELIVERED
-                ConnectOutcome.FAILED -> {
-                    if (attemptedIdentity != null) invalidateFallback(attemptedIdentity, received)
+            val busyDeadline = SystemClock.uptimeMillis() + CONNECT_BUSY_WAIT_MS
+            var outcome: ConnectOutcome
+            while (true) {
+                if (!isCurrent(received) || WaylandCompositor.textInputGeneration() != recipient)
+                    return TextDelivery.NOT_DELIVERED
+                outcome = connectBounded(live, endpoint().path, CONNECT_TIMEOUT_MS)
+                if (outcome != ConnectOutcome.BUSY) break
+                if (SystemClock.uptimeMillis() >= busyDeadline) return TextDelivery.NOT_DELIVERED
+                try {
+                    Thread.sleep(CONNECT_RETRY_MS)
+                } catch (e: InterruptedException) {
+                    Thread.currentThread().interrupt()
                     return TextDelivery.NOT_DELIVERED
                 }
+            }
+            if (outcome == ConnectOutcome.FAILED) {
+                if (attemptedIdentity != null) invalidateFallback(attemptedIdentity, received)
+                return TextDelivery.NOT_DELIVERED
             }
             live.soTimeout = TIMEOUT_MS
             if (!isCurrent(received) || WaylandCompositor.textInputGeneration() != recipient) {
@@ -475,11 +488,11 @@ private class SessionTextDelivery(private val appContext: Context) {
             active && generation == received && identity != null && identity != fallbackRejectedId &&
                 fallbackPrerequisites() && fallbackCapabilityMatches(identity)
         }
-        var alive = false
+        var outcome = ConnectOutcome.FAILED
         if (usable && identity != null) {
             val live = LocalSocket()
             try {
-                alive = connectBounded(live, endpoint().path, CONNECT_TIMEOUT_MS) == ConnectOutcome.CONNECTED
+                outcome = connectBounded(live, endpoint().path, CONNECT_TIMEOUT_MS)
             } finally {
                 close(live)
             }
@@ -487,6 +500,17 @@ private class SessionTextDelivery(private val appContext: Context) {
         synchronized(lock) {
             fallbackProbePending = false
             if (!active || generation != received) return
+            if (outcome == ConnectOutcome.BUSY) {
+                // Another connector owned the slot: keep the identity-matched result until its
+                // existing expiry instead of turning connector contention into a probe failure.
+                if (identity != fallbackProbeIdentity) {
+                    fallbackPresent = false
+                    fallbackProbeIdentity = null
+                }
+                scheduleFallbackProbeLocked(CONNECT_BUSY_RETRY_MS)
+                return
+            }
+            val alive = outcome == ConnectOutcome.CONNECTED
             fallbackPresent = usable && alive
             fallbackProbeIdentity = if (usable && alive) identity else null
             fallbackCheckedAt = SystemClock.uptimeMillis()
@@ -607,6 +631,9 @@ private class SessionTextDelivery(private val appContext: Context) {
         const val MAX_BYTES = 65536
         const val TIMEOUT_MS = 3000
         const val CONNECT_TIMEOUT_MS = 250L
+        const val CONNECT_BUSY_WAIT_MS = 1000L
+        const val CONNECT_RETRY_MS = 20L
+        const val CONNECT_BUSY_RETRY_MS = 100L
         const val FALLBACK_CHECK_MS = 500L
         const val FALLBACK_REFRESH_MS = 250L
         const val RECIPIENT_TAG = 1 shl 30

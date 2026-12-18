@@ -11,6 +11,17 @@
 #include "ahb_swapchain.h"
 #include "droiddeck_color.h"
 
+#if defined(__GNUC__)
+extern uint32_t droiddeck_ime_target_serial(void) __attribute__((weak));
+#endif
+
+static uint32_t current_target_serial(void) {
+#if defined(__GNUC__)
+    if (droiddeck_ime_target_serial) return droiddeck_ime_target_serial();
+#endif
+    return 0;
+}
+
 enum host_kind { HOST_CLIPBOARD = 1, HOST_TEXT_COMMIT, HOST_TEXT_PREEDIT, HOST_TEXT_DELETE, HOST_ZERO_COPY, HOST_HDR_OUTPUT, HOST_KEY, HOST_SELECT_GAME_FIELD, HOST_MIRROR_CAPTURE };
 
 struct host_msg {
@@ -21,6 +32,7 @@ struct host_msg {
     uint32_t generation;
     uint32_t batch;
     uint32_t target_epoch;
+    uint32_t target_serial;
     uint32_t key_token;
     int hardware;
     int deferred;
@@ -34,6 +46,7 @@ static int g_wake[2] = {-1, -1};
 /* Compositor-thread-only fallback ordering state. */
 static int g_pending_token, g_pending_submit;
 static uint32_t g_pending_submit_generation, g_pending_batch, g_pending_submit_target_epoch;
+static uint32_t g_pending_submit_target_serial;
 static int g_fallback_failed;
 static int g_next_token = 1;
 static struct host_msg *g_deferred_head, *g_deferred_tail;
@@ -68,6 +81,7 @@ static void host_post_from_epoch(enum host_kind kind, const char *text, size_t l
     m->a = a; m->b = b;
     m->batch = batch;
     m->key_token = key_token;
+    m->target_serial = current_target_serial();
     m->hardware = hardware;
     if (kind == HOST_TEXT_COMMIT || kind == HOST_TEXT_PREEDIT || kind == HOST_TEXT_DELETE ||
         kind == HOST_KEY || kind == HOST_SELECT_GAME_FIELD)
@@ -192,12 +206,14 @@ static int tap_unheld_key_from(uint32_t key, uint32_t generation, uint32_t targe
     return tap_unheld_key_checked(key, generation, target_epoch);
 }
 
-static void select_game_field(int copy, uint32_t generation, uint32_t target_epoch) {
+static void select_game_field(int copy, uint32_t generation, uint32_t target_epoch,
+                              uint32_t target_serial) {
     /* Apply pending raw input before taking temporary Ctrl: draining while Ctrl is held can
        swallow a physical Ctrl press that cleanup would then release. */
     droiddeck_dispatch_pending_input();
     if (text_input_generation() != generation) return;
     if (droiddeck_ime_target_epoch() != target_epoch) return;
+    if (target_serial != current_target_serial()) return;
     int temporary_ctrl = !droiddeck_key_is_down(KEY_LEFTCTRL) && !droiddeck_key_is_down(KEY_RIGHTCTRL);
     if (temporary_ctrl) droiddeck_inject_key(KEY_LEFTCTRL, 1);
     if (tap_unheld_key_checked(KEY_A, generation, target_epoch) && copy)
@@ -294,7 +310,7 @@ static int on_wake(int fd, uint32_t mask, void *data) {
     while (read(fd, buf, sizeof(buf)) > 0) {}
     for (;;) {
         int deferred = 0, submit = 0;
-        uint32_t submit_generation = 0, submit_target_epoch = 0;
+        uint32_t submit_generation = 0, submit_target_epoch = 0, submit_target_serial = 0;
         pthread_mutex_lock(&g_mu);
         if (g_pending_token != 0 && g_completed_token == g_pending_token) {
             int result = g_completed_result;
@@ -310,10 +326,12 @@ static int on_wake(int fd, uint32_t mask, void *data) {
                     submit = g_pending_submit;
                     submit_generation = g_pending_submit_generation;
                     submit_target_epoch = g_pending_submit_target_epoch;
+                    submit_target_serial = g_pending_submit_target_serial;
                 }
                 g_pending_submit = 0;
                 g_pending_submit_generation = 0;
                 g_pending_submit_target_epoch = 0;
+                g_pending_submit_target_serial = 0;
                 g_pending_batch = 0;
                 g_pending_token = 0;
                 g_fallback_failed = 0;
@@ -323,7 +341,12 @@ static int on_wake(int fd, uint32_t mask, void *data) {
         struct host_msg *m = g_head;
         if (m) { g_head = m->next; if (!g_head) g_tail = NULL; m->next = NULL; }
         pthread_mutex_unlock(&g_mu);
-        if (submit) (void)tap_unheld_key_from(KEY_ENTER, submit_generation, submit_target_epoch);
+        if (submit) {
+            if (submit_target_serial == current_target_serial())
+                (void)tap_unheld_key_from(KEY_ENTER, submit_generation, submit_target_epoch);
+            else
+                droiddeck_log("text-input", "dropped fallback submit after the raw key target changed");
+        }
         if (!m) break;
         if (g_pending_token != 0 &&
             (m->kind == HOST_TEXT_COMMIT || m->kind == HOST_TEXT_PREEDIT ||
@@ -374,6 +397,7 @@ static int on_wake(int fd, uint32_t mask, void *data) {
                     g_pending_submit = m->a;
                     g_pending_submit_generation = generation;
                     g_pending_submit_target_epoch = m->target_epoch;
+                    g_pending_submit_target_serial = m->target_serial;
                     g_pending_batch = m->batch;
                 } else {
                     droiddeck_log("text-input", "fallback had no accepting Android listener");
@@ -392,7 +416,8 @@ static int on_wake(int fd, uint32_t mask, void *data) {
             break;
         case HOST_TEXT_DELETE:
             if (stale_recipient(m)) break;
-            if (m->target_epoch != droiddeck_ime_target_epoch()) {
+            if (m->target_epoch != droiddeck_ime_target_epoch() ||
+                m->target_serial != current_target_serial()) {
                 droiddeck_log("text-input", "dropped queued deletion after the guest text target changed");
                 break;
             }
@@ -409,18 +434,20 @@ static int on_wake(int fd, uint32_t mask, void *data) {
             break;
         case HOST_SELECT_GAME_FIELD:
             if (m->generation != text_input_generation() ||
-                m->target_epoch != droiddeck_ime_target_epoch()) {
+                m->target_epoch != droiddeck_ime_target_epoch() ||
+                m->target_serial != current_target_serial()) {
                 droiddeck_log("text-input", "dropped queued selection after the guest text recipient changed");
                 break;
             }
-            select_game_field(m->a, m->generation, m->target_epoch);
+            select_game_field(m->a, m->generation, m->target_epoch, m->target_serial);
             break;
         case HOST_KEY: {
             int k = m->a;
             int valid = k >= 0 && k < DROIDDECK_EVDEV_KEY_MAX;
             uint32_t token = m->key_token;
             if (m->generation != text_input_generation() ||
-                m->target_epoch != droiddeck_ime_target_epoch()) {
+                m->target_epoch != droiddeck_ime_target_epoch() ||
+                m->target_serial != current_target_serial()) {
                 if (valid && m->b == 0) {
                     if (token != 0 && g_tagged_key_owner[k] == token) {
                         g_tagged_key_owner[k] = 0;

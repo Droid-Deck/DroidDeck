@@ -371,7 +371,9 @@ class XBridge:
             pressed = True
             self.lib.XSync(handle, 0)
             if not self.xtst.XTestFakeKeyEvent(handle, keycode, 0, 0):
-                return False
+                # The key-down already reached the server, so the character may have been
+                # delivered; count it and let the finally block retry the release.
+                return True
             pressed = False
             self.lib.XSync(handle, 0)
         finally:

@@ -735,8 +735,12 @@ static struct surface *g_key_target;
 static struct surface *g_ime_click;
 static struct wl_resource *g_ime_target_seen;
 static uint32_t g_ime_target_epoch;
+static struct wl_resource *g_key_target_seen;
+static uint32_t g_key_target_serial;
 
 static void note_ime_target(void);
+static void note_key_target(void);
+uint32_t droiddeck_ime_target_serial(void);
 static int g_input_pipe[2] = {-1, -1};
 struct input_msg { int type; int p1; int p2; int p3; int p4; };
 static atomic_int g_zoom_request_percent = 100;
@@ -819,6 +823,7 @@ static void apply_zorder(void) {
         wl_list_insert(g_toplevels.prev, &s->toplevel_link);
     }
     raise_kept_on_top();
+    note_key_target();
 }
 
 static void raise_kept_on_top(void) {
@@ -862,6 +867,7 @@ static void unmap_toplevel(struct surface *s) {
     wl_list_remove(&s->toplevel_link);
     wl_list_init(&s->toplevel_link);
     if (g_ime_click == s) g_ime_click = NULL;
+    note_key_target();
     text_input_begin_state_transition();
     droiddeck_text_input_refocus();
     note_ime_target();
@@ -2422,6 +2428,7 @@ static void desktop_set_desktop(struct wl_client *c, struct wl_resource *r, stru
     s->role = ROLE_DESKTOP;
     g_desktop = s;
     droiddeck_log("desktop", "Windows virtual desktop created by %s", client_name(c));
+    note_key_target();
     text_input_refresh_live_target();
     text_input_publish_state();
     schedule_render();
@@ -2472,6 +2479,7 @@ static void desktop_set_zorder(struct wl_client *c, struct wl_resource *r, struc
         note_ime_target();
         text_input_end_state_transition();
     } else {
+        note_ime_target();
         text_input_refresh_live_target();
         text_input_publish_state();
     }
@@ -4404,6 +4412,7 @@ static void pointer_input(double x, double y, int relative, uint32_t button, int
     if (button && pressed && !(k && k->is_lock)) {
         struct surface *clicked = toplevel_at(g_ptr_x, g_ptr_y);
         if (clicked) g_ime_click = clicked;
+        note_key_target();
         text_input_begin_state_transition();
         droiddeck_text_input_refocus();
         note_ime_target();
@@ -4897,7 +4906,7 @@ static int update_modifiers(uint32_t evdev, int pressed) {
     return 1;
 }
 
-static void key_event(uint32_t evdev, int pressed) {
+static void key_event_on(struct wl_resource *forced_surface, uint32_t evdev, int pressed) {
     if (evdev < 0x300) {
         uint8_t bit = (uint8_t)(1u << (evdev & 7));
         if (pressed && (g_keys_down[evdev >> 3] & bit)) return;
@@ -4905,8 +4914,11 @@ static void key_event(uint32_t evdev, int pressed) {
     }
     int mods_changed = update_modifiers(evdev, pressed);
     struct surface *target = NULL;
-    struct wl_resource *ime = droiddeck_ime_target();
-    if (ime) target = wl_resource_get_user_data(ime);
+    if (forced_surface) target = wl_resource_get_user_data(forced_surface);
+    if (!target) {
+        struct wl_resource *ime = droiddeck_ime_target();
+        if (ime) target = wl_resource_get_user_data(ime);
+    }
     if (!target && g_key_target && g_key_target->mapped && g_key_target != g_desktop) target = g_key_target;
     if (!target) target = g_desktop;
     if (!target) {
@@ -5152,6 +5164,18 @@ struct wl_resource *droiddeck_ime_target(void) {
     return NULL;
 }
 
+/* Identifies the surface raw keys currently reach, independent of text recipient epochs. */
+static void note_key_target(void) {
+    struct wl_resource *t = droiddeck_ime_target();
+    if (t == g_key_target_seen) return;
+    g_key_target_seen = t;
+    __atomic_add_fetch(&g_key_target_serial, 1, __ATOMIC_RELEASE);
+}
+
+uint32_t droiddeck_ime_target_serial(void) {
+    return __atomic_load_n(&g_key_target_serial, __ATOMIC_ACQUIRE);
+}
+
 static void note_ime_target(void) {
     struct wl_resource *t = droiddeck_ime_target();
     text_input_refresh_live_target();
@@ -5171,7 +5195,11 @@ void droiddeck_surface_scene_origin(struct wl_resource *surface, int *x, int *y)
     if (s && s->placed) { *x = s->x; *y = s->y; }
 }
 
-void droiddeck_inject_key(uint32_t evdev, int pressed) { key_event(evdev, pressed); }
+static void key_event(uint32_t evdev, int pressed) { key_event_on(NULL, evdev, pressed); }
+void droiddeck_inject_key(uint32_t evdev, int pressed) { key_event_on(NULL, evdev, pressed); }
+void droiddeck_inject_key_on(struct wl_resource *surface, uint32_t evdev, int pressed) {
+    key_event_on(surface, evdev, pressed);
+}
 
 int droiddeck_key_is_down(uint32_t evdev) {
     return evdev < sizeof(g_keys_down) * 8 &&
