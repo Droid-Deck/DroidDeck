@@ -7,7 +7,7 @@ import com.droiddeck.launcher.runtime.LinuxRuntimeInstaller
 import com.droiddeck.launcher.runtime.RuntimeInstallService
 import kotlinx.coroutines.flow.MutableStateFlow
 
-/** What first run installs by itself, in the order it is needed, and how far each part has got. */
+//  What first run installs by itself, in the order it is needed, and how far each part has got.
 object Onboarding {
     enum class Step { RUNTIME, PROTON, STEAM }
 
@@ -26,10 +26,10 @@ object Onboarding {
     @Volatile private var appContext: Context? = null
     private var hold: (() -> Unit)? = null
 
-    /** The setup screens belong to the first run; later runtime, Proton and Steam client updates keep the usual Play button. */
+    //  The setup screens belong to the first run; later runtime, Proton and Steam client updates keep the usual Play button.
     val firstRun = MutableStateFlow(true)
 
-    /** Called once, when this process finishes the first-run downloads itself; not when everything was already in place. */
+    //  Called once, when this process finishes the first-run downloads itself; not when everything was already in place.
     @Volatile var onFirstRunReady: (() -> Unit)? = null
     @Volatile private var worked = false
 
@@ -44,7 +44,7 @@ object Onboarding {
         firstRun.value = !done
     }
 
-    /** Everything first run installs is in place, with the same Proton rule as [recheck]. */
+    //  Everything first run installs is in place, with the same Proton rule as [recheck].
     private fun installedAndReady(context: Context): Boolean =
         LinuxRuntime.isInstalled(context) && !SteamClientPrefetch.pending(context) &&
             (ProtonExtras.declined(context) || ProtonExtras.ownProtonInstalled(context))
@@ -60,7 +60,7 @@ object Onboarding {
         if (live) onFirstRunReady?.invoke()
     }
 
-    /** Keeps the process in the foreground, with one notification, while a step downloads and the runtime installer is not already doing so. */
+    //  Keeps the process in the foreground, with one notification, while a step downloads and the runtime installer is not already doing so.
     @Synchronized private fun keepAlive() {
         val context = appContext ?: return
         val running = active.value
@@ -84,7 +84,7 @@ object Onboarding {
         settle()
     }
 
-    /** A new attempt starts from zero once everything is ready, whichever screen is showing. */
+    //  A new attempt starts from zero once everything is ready, whichever screen is showing.
     @Synchronized fun settle() {
         if (!pending(rows(active.value, failed.value, facts.value))) {
             resetProgress()
@@ -124,17 +124,15 @@ object Onboarding {
 
     fun pending(rows: List<Row>): Boolean = rows.any { it.state != State.DONE }
 
-    /** Whether first-run downloads are under way, as the home screen decides it. */
+    //  Whether first-run downloads are under way, as the home screen decides it.
     fun settling(): Boolean = firstRun.value && active.value.isNotEmpty() && pending(rows(active.value, failed.value, facts.value))
 
     @Volatile private var highWater = 0
 
     @Synchronized internal fun resetProgress() { highWater = 0 }
 
-    /**
-     * The aggregate fraction of the whole first-run work, weighting each step by what it downloads: about 290 MB, 630 MB and 1,050 MB.
-     * Steps download first and install later, restarting their own percent, so the figure only moves forward until everything is done.
-     */
+    // The aggregate fraction of the whole first-run work, weighting each step by what it downloads: about 290 MB, 630 MB and 1,050 MB.
+    // Steps download first and install later, restarting their own percent, so the figure only moves forward until everything is done.
     @Synchronized fun overall(rows: List<Row>): Int {
         val measured = measure(rows)
         if (!pending(rows)) {
