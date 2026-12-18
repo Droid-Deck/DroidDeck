@@ -6,8 +6,12 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsFocused
+import androidx.compose.ui.test.getUnclippedBoundsInRoot
+import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.onNodeWithTag
@@ -15,6 +19,8 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performKeyPress
 import androidx.compose.ui.test.requestFocus
 import androidx.compose.ui.unit.dp
+import com.droiddeck.launcher.R
+import com.droiddeck.launcher.session.SessionPrefs
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -59,6 +65,55 @@ class NavTabsUiTest : NavTabsFixture() {
         compose.onNodeWithTag("more-downloads").assertIsDisplayed()
         compose.onNodeWithTag("more-components").assertIsDisplayed()
         compose.onNode(hasText("4") and hasParentTag("more-downloads"), useUnmergedTree = true).assertIsDisplayed()
+    }
+
+    @Test fun moreLayoutPersistsAndItsControlsWorkByTouchAndController() {
+        place("downloads", TabPlace.MORE)
+        place("components", TabPlace.MORE)
+        val visible = mutableStateOf(true)
+        var opened: String? = null
+        val state = state(downloads = 4)
+        compose.setContent {
+            DroidDeckTheme {
+                CompositionLocalProvider(LocalFrontFocus provides FrontFocus()) {
+                    FocusGlideHost {
+                        if (visible.value) MorePage(state, actions(), { opened = it }, Modifier.fillMaxSize())
+                    }
+                }
+            }
+        }
+        val toggle = compose.onNodeWithTag("more-layout")
+        val edit = compose.onNodeWithTag("more-edit-tabs")
+        val downloads = compose.onNodeWithTag("more-downloads")
+        val original = downloads.getUnclippedBoundsInRoot()
+        assertFalse(SessionPrefs.moreTabRows(ctx))
+        compose.onNode(hasTestTag("more-layout") and hasContentDescription(ctx.getString(R.string.stores_view_list))).assertExists()
+        toggle.performClick()
+        val row = downloads.getUnclippedBoundsInRoot()
+        assertTrue(row.right - row.left > original.right - original.left)
+        assertTrue(row.bottom - row.top < original.bottom - original.top)
+        compose.onNode(hasText("4") and hasParentTag("more-downloads"), useUnmergedTree = true).assertIsDisplayed()
+        downloads.performClick()
+        compose.runOnIdle { assertEquals("downloads", opened) }
+        compose.runOnIdle { visible.value = false }
+        compose.waitForIdle()
+        compose.runOnIdle {
+            assertTrue(SessionPrefs.moreTabRows(ctx))
+            visible.value = true
+        }
+        assertEquals(row, downloads.getUnclippedBoundsInRoot())
+        toggle.requestFocus()
+        toggle.assertIsFocused()
+        toggle.performKeyPress(pad(android.view.KeyEvent.KEYCODE_BUTTON_A))
+        compose.runOnIdle { assertFalse(SessionPrefs.moreTabRows(ctx)) }
+        assertEquals(original, downloads.getUnclippedBoundsInRoot())
+        compose.onNode(hasTestTag("more-edit-tabs") and hasContentDescription(ctx.getString(R.string.more_edit_tabs))).assertExists()
+        try {
+            edit.performClick()
+            compose.runOnIdle { assertTrue(MoreTabs.editing) }
+        } finally {
+            compose.runOnIdle { MoreTabs.editing = false }
+        }
     }
 
     @Test fun backFromAShelvedTabReturnsToMore() {
