@@ -149,6 +149,13 @@ brightness, volume, and sunblock. Unsupported hardware tabs are hidden. Recenter
 is the first action on every session tab while head tracking is enabled for a
 3DoF/6DoF virtual screen or SteamVR.
 
+If the glasses are attached and DroidDeck cannot read tracking data, tap
+**Try again** to reopen the USB connection without leaving SteamVR, or
+**Settings** to open the glasses controls. Luma Ultra can report a burst of
+failed pose reads while its tracking engine starts. DroidDeck allows up to
+two seconds for those reads to recover. A USB detach still triggers a scan
+immediately.
+
 If reconnecting the glasses changes the tracking origin, the phone and glasses
 can both show **Recenter needed**. Look straight ahead and tap **Recenter** on
 the phone. The recovery screen closes once tracking stabilizes.

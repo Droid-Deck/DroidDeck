@@ -6,7 +6,7 @@ internal enum class TrackingRecovery {
     companion object {
         fun forSession(active: Boolean, glasses: GlassesState, status: SpatialTrackingStatus): TrackingRecovery? = when {
             !active -> null
-            !glasses.present -> DISCONNECTED
+            !glasses.present || !glasses.controllable -> DISCONNECTED
             glasses.poseReadFailed && !glasses.canControl -> READ_ERROR
             !glasses.canControl -> LOST
             status.trackingValid -> null

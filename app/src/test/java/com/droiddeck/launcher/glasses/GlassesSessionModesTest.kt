@@ -99,7 +99,10 @@ class GlassesSessionModesTest {
             assertEquals(launch.name, TrackingRecovery.LOST, recovery(activity))
 
             SpatialTracking.disconnect()
-            state(activity, "glasses", glasses().copy(connected = false, supportsSpatial = false))
+            val unavailable = glasses().copy(connected = false, supportsSpatial = false)
+            state(activity, "glasses", unavailable.copy(poseReadFailed = true))
+            assertEquals(launch.name, TrackingRecovery.READ_ERROR, recovery(activity))
+            state(activity, "glasses", unavailable.copy(controllable = false))
             assertEquals(launch.name, TrackingRecovery.DISCONNECTED, recovery(activity))
 
             state(activity, "glassesSettings", saved.copy(positionalTracking = true, headTracking = false))
