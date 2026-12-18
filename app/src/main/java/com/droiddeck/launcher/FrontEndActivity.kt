@@ -121,7 +121,7 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
     private var compatLaunchPoll: Runnable? = null
     private var compatLaunchVisible = false
     private var returning by mutableStateOf<ReturningFlood?>(null)
-    /** A frozen session tile lifting out of the Frozen tab to be thawed. */
+    // A frozen session tile lifting out of the Frozen tab to be thawed.
     private class ThawFlight(val slot: String, val image: androidx.compose.ui.graphics.ImageBitmap?, val from: androidx.compose.ui.geometry.Rect)
     private var thawFlight by mutableStateOf<ThawFlight?>(null)
     // Counts session windows opened: a start can be put off (a compatibility tool installing) or refused.
@@ -2170,7 +2170,7 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
         startSteamAtStartupIfEnabled()
     }
 
-    /** A replacement activity intent supersedes anything this activity has not dispatched yet. */
+    // A replacement activity intent supersedes anything this activity has not dispatched yet.
     private fun supersedeUncommittedLaunch() {
         launchCoordinator.cancelAll()
     }
@@ -2443,7 +2443,7 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
     @Volatile private var inFront = false
     private var autoSteamPending = false
 
-    /** Runs on the worker thread that finishes setup, so the foreground state is read as setup completes, not when the UI thread gets to it. */
+    // Runs on the worker thread that finishes setup, so the foreground state is read as setup completes, not when the UI thread gets to it.
     private val firstRunReady: () -> Unit = {
         val front = inFront
         runOnUiThread { if (front) autoStartSteam() }
@@ -3810,7 +3810,7 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
         install(release)
     }
 
-    /** Thaws [slot] out of its tile: the tile picture flies up into the card the session thaws from. */
+    // Thaws [slot] out of its tile: the tile picture flies up into the card the session thaws from.
     private fun thawFrom(slot: String) {
         // a card already in the air owns the launch: a second Thaw (a pad can still press one) waits for it
         if (thawFlight != null) return
@@ -3828,10 +3828,9 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
         thawFlight = ThawFlight(slot, image, tile)
     }
 
-    /**
-     * A frozen session's picture for the list and the card it flies out of, kept decoded for every slot while
-     * the launcher lives: read at 1024 px or less on its long edge, a quarter of what a full-size one holds.
-     */
+    //
+    // A frozen session's picture for the list and the card it flies out of, kept decoded for every slot while
+    // the launcher lives: read at 1024 px or less on its long edge, a quarter of what a full-size one holds.
     private fun decodeFrozenPicture(path: String): androidx.compose.ui.graphics.ImageBitmap? = runCatching {
         val bounds = android.graphics.BitmapFactory.Options().apply { inJustDecodeBounds = true }
         android.graphics.BitmapFactory.decodeFile(path, bounds)
@@ -3857,7 +3856,7 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
         }, "snapshot-discard").start()
     }
 
-    /** The name a frozen session goes by: the game that was in front, else the session itself. */
+    // The name a frozen session goes by: the game that was in front, else the session itself.
     private fun frozenName(saved: com.droiddeck.launcher.session.SessionSnapshots.Saved): String =
         steamGames.firstOrNull { it.gameIdString == saved.gameId || Integer.toUnsignedString(it.appId) == saved.gameId }?.name ?: "Steam"
 
@@ -3937,7 +3936,7 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
         retryMs = GATE_LAUNCH_RETRY_MS,
     )
 
-    /** The conditions under which a Steam start waits instead of being refused: setup, a runtime or desktop install, a storage cleanup, or a Steam store download. */
+    // The conditions under which a Steam start waits instead of being refused: setup, a runtime or desktop install, a storage cleanup, or a Steam store download.
     private fun steamStartBusy(): Boolean = busy || LinuxRuntimeInstaller.isBusy() || com.droiddeck.launcher.session.Onboarding.settling() ||
         (SessionState.installing != null && !SessionState.running) || com.droiddeck.launcher.storage.StorageState.cleaning ||
         (!SessionState.running && com.droiddeck.launcher.stores.steam.SteamStore.downloading())
@@ -4078,7 +4077,7 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
     }
 
     companion object {
-        /** Frozen sessions whose picture is kept decoded (about 2 MiB each); older ones show the snowflake. */
+        // Frozen sessions whose picture is kept decoded (about 2 MiB each); older ones show the snowflake.
         private const val MAX_FROZEN_PICTURES = 8
 
         private val PROCESS = java.util.UUID.randomUUID().toString()
