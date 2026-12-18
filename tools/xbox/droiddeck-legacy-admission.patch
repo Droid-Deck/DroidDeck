@@ -1,0 +1,1480 @@
+diff --git a/crates/xodus-cli/src/commands/extract_eappx.rs b/crates/xodus-cli/src/commands/extract_eappx.rs
+index e236002..c4b4a00 100644
+--- a/crates/xodus-cli/src/commands/extract_eappx.rs
++++ b/crates/xodus-cli/src/commands/extract_eappx.rs
+@@ -151,11 +151,17 @@ pub fn run_blocking(
+         Err(e) => return report_failure(&Failure::at("open", origin, &e.to_string()), ExitCode::FAILURE),
+     };
+     let release = release.then(|| Release::open(origin, &container));
++    if release.as_ref().is_some_and(|release| release.file.is_none()) {
++        return report_failure(&Failure::at("reclaim-space", origin, "the package cannot release blocks during unpacking"), ExitCode::FAILURE);
++    }
+     let source = Source { file: &container, origin, name: origin.to_path_buf(), start: 0, len };
+     match derive(&source, Path::new(&destination), &key_collection, 0, meter, release.as_ref()) {
+         Ok(()) => {
+             if let Some(release) = &release {
+-                release.finish();
++                // The install loop confirms deletion before crediting this
++                // archive to another container. The final archive can be
++                // cleaned up after recording the extracted output.
++                let _ = remove_unpacked_container(&release.origin);
+             }
+             ExitCode::SUCCESS
+         }
+@@ -271,19 +277,21 @@ impl<'r> Window<'r> {
+         self.spend = Some((release.align_up(from), to));
+     }
+ 
+-    fn settle(&mut self) {
++    fn settle(&mut self) -> std::io::Result<()> {
+         if let (Some(release), Some((from, to))) = (self.release, self.spend.take()) {
+-            release.give_back(from, release.align_down(to));
++            release.give_back(from, release.align_down(to))?;
+         }
++        Ok(())
+     }
+ 
+-    fn advance(&mut self) {
+-        let (Some(release), Some((from, to))) = (self.release, self.spend) else { return };
++    fn advance(&mut self) -> std::io::Result<()> {
++        let (Some(release), Some((from, to))) = (self.release, self.spend) else { return Ok(()) };
+         let reached = release.align_down(self.start.saturating_add(self.pos).min(to));
+         if reached >= from.saturating_add(SPEND_STEP) {
+-            release.give_back(from, reached);
++            release.give_back(from, reached)?;
+             self.spend = Some((reached, to));
+         }
++        Ok(())
+     }
+ }
+ 
+@@ -296,7 +304,7 @@ impl std::io::Read for Window<'_> {
+         }
+         let read = self.file.read_at(&mut buf[..wanted], self.start + self.pos)?;
+         self.pos += read as u64;
+-        self.advance();
++        self.advance()?;
+         Ok(read)
+     }
+ }
+@@ -316,6 +324,24 @@ impl std::io::Seek for Window<'_> {
+ const SPEND_STEP: u64 = 64 << 20;
+ const SPENT_SUFFIX: &str = ".unpacking";
+ 
++fn spent_path(origin: &Path) -> PathBuf {
++    let mut spent = origin.as_os_str().to_owned();
++    spent.push(SPENT_SUFFIX);
++    PathBuf::from(spent)
++}
++
++pub fn remove_unpacked_container(origin: &Path) -> std::io::Result<()> {
++    let spent = spent_path(origin);
++    for path in [origin, spent.as_path()] {
++        match std::fs::remove_file(path) {
++            Ok(()) => (),
++            Err(error) if error.kind() == std::io::ErrorKind::NotFound => (),
++            Err(error) => return Err(error),
++        }
++    }
++    Ok(())
++}
++
+ #[derive(Clone, Copy, PartialEq, Eq)]
+ enum Spent {
+     Intact,
+@@ -335,13 +361,11 @@ struct Release {
+ 
+ impl Release {
+     fn open(origin: &Path, container: &std::fs::File) -> Self {
+-        let mut spent = origin.as_os_str().to_owned();
+-        spent.push(SPENT_SUFFIX);
+         let file = std::fs::OpenOptions::new().write(true).open(origin).ok();
+         let state = if file.is_some() { Spent::Intact } else { Spent::Kept };
+         Self {
+             origin: origin.to_path_buf(),
+-            spent: PathBuf::from(spent),
++            spent: spent_path(origin),
+             file,
+             block: block_size(container),
+             state: std::sync::Mutex::new(state),
+@@ -356,35 +380,36 @@ impl Release {
+         at - at % self.block
+     }
+ 
+-    fn give_back(&self, from: u64, to: u64) {
++    fn give_back(&self, from: u64, to: u64) -> std::io::Result<()> {
+         if to <= from {
+-            return;
++            return Ok(());
+         }
+-        let Some(file) = &self.file else { return };
+         let mut state = self.state.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
++        let stopped = || std::io::Error::other("could not release the space needed to unpack the package");
++        let file = self.file.as_ref().ok_or_else(stopped)?;
+         if *state == Spent::Intact {
+             *state = if std::fs::rename(&self.origin, &self.spent).is_ok() { Spent::Moved } else { Spent::Kept };
+         }
+         if !matches!(*state, Spent::Moved | Spent::Punched) {
+-            return;
++            return Err(stopped());
+         }
+         let mode = rustix::fs::FallocateFlags::PUNCH_HOLE | rustix::fs::FallocateFlags::KEEP_SIZE;
+-        *state = match (rustix::fs::fallocate(file, mode, from, to - from).is_ok(), *state) {
+-            (true, _) => Spent::Punched,
+-            (false, Spent::Moved) => self.restore(),
+-            (false, _) => Spent::Spoiled,
+-        };
++        match rustix::fs::fallocate(file, mode, from, to - from) {
++            Ok(()) => {
++                *state = Spent::Punched;
++                Ok(())
++            }
++            Err(_) => {
++                *state = if *state == Spent::Moved { self.restore() } else { Spent::Spoiled };
++                Err(stopped())
++            }
++        }
+     }
+ 
+     fn restore(&self) -> Spent {
+         if std::fs::rename(&self.spent, &self.origin).is_ok() { Spent::Kept } else { Spent::Spoiled }
+     }
+ 
+-    fn finish(&self) {
+-        std::fs::remove_file(&self.origin).ok();
+-        std::fs::remove_file(&self.spent).ok();
+-    }
+-
+     fn abandon(&self) {
+         let mut state = self.state.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+         if *state == Spent::Moved {
+@@ -430,8 +455,24 @@ impl Layout {
+         Self { bounds, len }
+     }
+ 
++    fn contains(&self, info: &eappx::FileInfo) -> bool {
++        let size = Self::entry_size(info);
++        size > 0 && self.stored(info) == size
++    }
++
++    fn contains_disjoint<'a>(&self, entries: impl IntoIterator<Item = &'a eappx::FileInfo>) -> bool {
++        // contains() rejects overlap with the next distinct boundary. Equal
++        // nonempty origins still need rejecting before any member is reclaimed.
++        let mut origins = std::collections::HashSet::new();
++        entries.into_iter().all(|entry| self.contains(entry) && origins.insert(entry.offset_to_file))
++    }
++
++    fn entry_size(info: &eappx::FileInfo) -> u64 {
++        if info.compression_type == 1 { info.compressed_length } else { info.uncompressed_length }
++    }
++
+     fn stored(&self, info: &eappx::FileInfo) -> u64 {
+-        let size = if info.compression_type == 1 { info.compressed_length } else { info.uncompressed_length };
++        let size = Self::entry_size(info);
+         let next = self
+             .bounds
+             .get(self.bounds.partition_point(|&bound| bound <= info.offset_to_file))
+@@ -478,7 +519,7 @@ fn save(
+     stream.get_mut().spend(info.offset_to_file, layout.stored(&info));
+     let saved = eappx.save_file_to_fs(stream, info, outdir, name);
+     if saved.is_ok() {
+-        stream.get_mut().settle();
++        stream.get_mut().settle().map_err(|error| eappx::error::Error::DataError(error.to_string()))?;
+     } else {
+         stream.get_mut().spend = None;
+     }
+@@ -562,36 +603,40 @@ fn derive(
+         return Err(Failure::at("nesting", infile, "bundle nesting exceeds the limit"));
+     }
+ 
+-    let opened = nested
+-        .into_iter()
+-        .map(|path| {
+-            let file = std::fs::File::open(&path).map_err(|e| Failure::at("open", &path, &e.to_string()))?;
+-            let len = file.metadata().map_err(|e| Failure::at("open", &path, &e.to_string()))?.len();
+-            Ok((path, file, len))
+-        })
+-        .collect::<Result<Vec<_>, Failure>>()?;
+-    let children: Vec<Source> = opened
+-        .iter()
+-        .map(|(path, file, len)| Source { file, origin: source.origin, name: path.clone(), start: 0, len: *len })
+-        .collect();
+-
+     if let Some(meter) = meter {
+-        meter.expect(inner.iter().map(package_size).sum::<u64>() + children.iter().map(package_size).sum::<u64>());
++        let planned = nested.iter().try_fold(0u64, |total, path| {
++            with_copied_member(path, source.origin, |child| Ok(total.saturating_add(package_size(child))))
++        })?;
++        meter.expect(inner.iter().map(package_size).sum::<u64>().saturating_add(planned));
+     }
+     for member in &inner {
+         derive(member, &outdir.join(stem(&member.name)?), keys, depth + 1, meter, release)?;
+     }
+-    for child in &children {
+-        derive(child, &outdir.join(stem(&child.name)?), keys, depth + 1, meter, None)?;
++    for path in nested {
++        with_copied_member(&path, source.origin, |child| {
++            derive(child, &outdir.join(stem(&child.name)?), keys, depth + 1, meter, None)
++        })?;
+         // The member's bytes are no longer needed once its contents are on disk.
+         // A bundle of a full title holds tens of gigabytes, and keeping every
+         // member beside the decrypted copy doubles what the install occupies.
+-        std::fs::remove_file(&child.name).ok();
++        std::fs::remove_file(&path).ok();
+     }
+ 
+     Ok(())
+ }
+ 
++// Keep the descriptor scoped to this one read or extraction so unlinking a
++// completed copy actually frees its blocks before the next member starts.
++fn with_copied_member<T>(
++    path: &Path,
++    origin: &Path,
++    f: impl FnOnce(&Source<'_>) -> Result<T, Failure>,
++) -> Result<T, Failure> {
++    let file = std::fs::File::open(path).map_err(|e| Failure::at("open", path, &e.to_string()))?;
++    let len = file.metadata().map_err(|e| Failure::at("open", path, &e.to_string()))?.len();
++    f(&Source { file: &file, origin, name: path.to_path_buf(), start: 0, len })
++}
++
+ fn unbundle<'a>(
+     source: &Source<'a>,
+     eappx: &EAppxFile,
+@@ -601,6 +646,10 @@ fn unbundle<'a>(
+ ) -> Result<Vec<Source<'a>>, Failure> {
+     let infile = source.name.as_path();
+     let members = bundle_members(eappx, reader).map_err(|e| Failure::at("extract", infile, &e))?;
++    let layout = Layout::of(eappx, source.len);
++    if !layout.contains_disjoint(members.iter().map(|member| &member.info)) {
++        return Err(Failure::at("extract", infile, "a bundle member overlaps another entry or extends outside the package"));
++    }
+     let shared: Vec<u64> = members.iter().map(|member| member.info.offset_to_file).collect();
+ 
+     let mut written = Vec::new();
+@@ -632,7 +681,6 @@ fn unbundle<'a>(
+     if let Some(meter) = meter {
+         meter.roll(written.iter().map(|(info, _)| info.uncompressed_length).sum());
+     }
+-    let layout = Layout::of(eappx, source.len);
+     for (info, name) in written {
+         save(eappx, &layout, reader, info, outdir, &name).map_err(|e| Failure::at("extract", infile, &e.to_string()))?;
+     }
+@@ -662,9 +710,15 @@ impl Footprint {
+         self.files = self.files.saturating_add(other.files);
+     }
+ 
++    pub fn allocated(&self) -> u64 {
++        // Upper bound for data blocks retained by the output after this container
++        // is gone. The planner must carry this allowance into later containers.
++        self.unpacked.saturating_add(self.files.saturating_mul(self.block.saturating_sub(1)))
++    }
++
+     pub fn extra(&self, releases: bool) -> u64 {
+         if !releases {
+-            return self.unpacked;
++            return self.allocated();
+         }
+         self.growth
+             .saturating_add(self.files.saturating_mul(2).saturating_mul(self.block))
+@@ -702,6 +756,9 @@ fn measure(source: &Source, depth: usize) -> Option<Footprint> {
+     let mut written = Vec::new();
+     if header.is_bundle() {
+         let members = bundle_members(&eappx, &mut reader).ok()?;
++        if !layout.contains_disjoint(members.iter().map(|member| &member.info)) {
++            return None;
++        }
+         let shared: Vec<u64> = members.iter().map(|member| member.info.offset_to_file).collect();
+         for file in &eappx.blockmap.files {
+             let footer = eappx.find_footer_for_file(file.id())?;
+@@ -934,6 +991,19 @@ mod release_tests {
+         std::fs::remove_dir_all(&root).ok();
+     }
+ 
++    #[test]
++    fn bundle_members_must_end_before_the_next_entry() {
++        let layout = Layout { bounds: vec![0, 100, 300, 1000], len: 1200 };
++        assert!(layout.contains(&info(100, 200, 0, 0)));
++        assert!(!layout.contains(&info(100, 201, 0, 0)));
++        assert!(layout.contains(&info(100, 1000, 200, 1)));
++        assert!(!layout.contains(&info(100, 1000, 201, 1)));
++        assert!(!layout.contains(&info(1000, 201, 0, 0)));
++        let first = info(100, 200, 0, 0);
++        assert!(!layout.contains_disjoint([&first, &info(100, 200, 0, 0)]));
++        assert!(layout.contains_disjoint([&first, &info(300, 200, 0, 0)]));
++    }
++
+     #[test]
+     fn a_file_never_claims_bytes_past_the_next_entry() {
+         let layout = Layout { bounds: vec![0, 100, 300, 1000], len: 1200 };
+@@ -961,7 +1031,7 @@ mod release_tests {
+         window.seek(SeekFrom::Start(100)).unwrap();
+         let mut consumed = vec![0u8; usize::try_from(3 * block).unwrap()];
+         window.read_exact(&mut consumed).unwrap();
+-        window.settle();
++        window.settle().unwrap();
+ 
+         assert!(!path.exists(), "a container that lost bytes no longer looks like a finished download");
+         let spent = std::fs::read(&release.spent).unwrap();
+@@ -986,7 +1056,7 @@ mod release_tests {
+         let release = Release::open(&path, &file);
+         release.abandon();
+         assert_eq!(std::fs::read(&path).unwrap(), pattern(1 << 16));
+-        release.finish();
++        super::remove_unpacked_container(&path).unwrap();
+         assert!(!path.exists());
+         std::fs::remove_dir_all(&root).ok();
+     }
+@@ -1005,7 +1075,8 @@ mod release_tests {
+         window.spend(0, 3 * block);
+         let mut consumed = vec![0u8; usize::try_from(3 * block).unwrap()];
+         window.read_exact(&mut consumed).unwrap();
+-        window.settle();
++        assert!(window.settle().is_err(), "reduced admission requires reclaim");
++        assert!(release.give_back(0, block).is_err());
+ 
+         assert!(!release.spent.exists());
+         release.abandon();
+@@ -1013,6 +1084,42 @@ mod release_tests {
+         std::fs::remove_dir_all(&root).ok();
+     }
+ 
++    #[test]
++    fn a_refused_punch_fails_the_read_without_spending_the_download() {
++        let root = scratch("reclaim-required");
++        let path = root.join("game.eappx");
++        let len = super::SPEND_STEP * 2;
++        std::fs::File::create(&path).unwrap().set_len(len).unwrap();
++        let file = std::fs::File::open(&path).unwrap();
++        let mut release = Release::open(&path, &file);
++        release.file = Some(file.try_clone().unwrap()); // Hole punching a read-only handle fails.
++        let source = Source { file: &file, origin: &path, name: path.clone(), start: 0, len };
++        let mut window = Window::open(&source, Some(&release)).unwrap();
++        window.spend(0, len);
++        let block = release.block;
++        window.seek(SeekFrom::Start(super::SPEND_STEP - block)).unwrap();
++        assert!(window.read(&mut vec![0; block as usize]).is_err());
++        release.abandon();
++        assert_eq!(std::fs::metadata(&path).unwrap().len(), len);
++        assert!(!release.spent.exists());
++        std::fs::remove_dir_all(&root).unwrap();
++    }
++
++    #[test]
++    fn a_spent_container_is_not_counted_as_freed_when_removal_fails() {
++        let root = scratch("container-finish-failed");
++        let path = root.join("game.eappx");
++        std::fs::write(&path, pattern(16384)).unwrap();
++        let file = std::fs::File::open(&path).unwrap();
++        let release = Release::open(&path, &file);
++        std::fs::create_dir(&release.spent).unwrap();
++        assert!(super::remove_unpacked_container(&path).is_err());
++        assert!(release.spent.is_dir());
++        std::fs::remove_dir(&release.spent).unwrap();
++        super::remove_unpacked_container(&path).unwrap(); // Missing names were already freed.
++        std::fs::remove_dir_all(&root).unwrap();
++    }
++
+     #[test]
+     fn reading_without_a_release_leaves_the_container_alone() {
+         let root = scratch("plain");
+@@ -1024,7 +1131,7 @@ mod release_tests {
+         window.spend(0, 1 << 16);
+         let mut all = Vec::new();
+         window.read_to_end(&mut all).unwrap();
+-        window.settle();
++        window.settle().unwrap();
+         assert_eq!(std::fs::read(&path).unwrap(), pattern(1 << 16));
+         std::fs::remove_dir_all(&root).ok();
+     }
+@@ -1032,7 +1139,8 @@ mod release_tests {
+     #[test]
+     fn the_extra_space_depends_on_whether_bytes_are_given_back() {
+         let footprint = Footprint { unpacked: 80_000_000_000, growth: 1_000, files: 10, block: 4096 };
+-        assert_eq!(footprint.extra(false), 80_000_000_000);
++        assert_eq!(footprint.allocated(), 80_000_000_000 + 10 * 4095);
++        assert_eq!(footprint.extra(false), footprint.allocated());
+         assert_eq!(footprint.extra(true), 1_000 + 10 * 2 * 4096 + in_flight());
+     }
+ }
+diff --git a/crates/xodus-cli/src/commands/legacy_install.rs b/crates/xodus-cli/src/commands/legacy_install.rs
+index a98d0fd..81510a3 100755
+--- a/crates/xodus-cli/src/commands/legacy_install.rs
++++ b/crates/xodus-cli/src/commands/legacy_install.rs
+@@ -25,6 +25,20 @@ use xodus::tokens::TokenManager;
+ /// Downloaded containers live here until extraction succeeds. They are large and
+ /// useless afterwards, so they are removed on success and kept on failure.
+ const CONTAINER_DIR: &str = ".xodus-container";
++/// Extraction output is kept separate from both downloads and the live install.
++const UNPACK_DIR: &str = ".droiddeck-legacy-unpack";
++const UNPACK_MARKER: &str = ".owned-by-droiddeck";
++const UNPACK_CONTENT: &str = "output";
++const UNPACK_MARKER_VALUE: &[u8] = b"DroidDeck legacy install staging v1\n";
++const PUBLISH_EXTRACTED: &str = ".publish-extracted";
++const PUBLISH_READY: &str = ".publish-ready";
++const PUBLISH_COMPLETE: &str = ".publish-complete";
++const PUBLISH_PENDING: &str = ".publish-pending";
++const PUBLISH_BACKUPS: &str = ".publish-backups";
++const HOIST_NEW: &str = ".hoist-new";
++const HOIST_UPDATE: &str = ".hoist-update";
++const HOIST_BACKUPS: &str = ".hoist-backups";
++const INSTALL_LOCK: &str = ".nexus-streaming.lock";
+ /// Content keys for the containers above, removed alongside them.
+ const KEYS_DIR: &str = ".xodus-keys";
+ /// The manifest the launcher resolves executables against, expected at the root.
+@@ -43,6 +57,80 @@ fn is_legacy_name(name: &str) -> bool {
+     name.ends_with(".eappx") || name.ends_with(".eappxbundle")
+ }
+ 
++fn is_directory(path: &Path) -> std::io::Result<bool> {
++    match std::fs::symlink_metadata(path) {
++        Ok(meta) if meta.is_dir() => Ok(true),
++        Ok(_) => Err(std::io::Error::other("expected a directory, not a link or file")),
++        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(false),
++        Err(error) => Err(error),
++    }
++}
++
++fn unpack_owner(work: &Path) -> std::io::Result<Option<bool>> {
++    let marker = work.join(UNPACK_MARKER);
++    match std::fs::symlink_metadata(&marker) {
++        Ok(meta) if meta.is_dir() && std::fs::read_dir(&marker)?.next().is_none() => Ok(Some(true)),
++        Ok(meta) if meta.is_file() && meta.len() == UNPACK_MARKER_VALUE.len() as u64
++            && std::fs::read(&marker)? == UNPACK_MARKER_VALUE => Ok(Some(false)),
++        Ok(_) => Err(std::io::Error::other("unrecognised extraction marker")),
++        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
++        Err(error) => Err(error),
++    }
++}
++
++/// Called under the destination lock, before measuring free space.
++fn discard_unpack_output(store: &Path) -> std::io::Result<()> {
++    let work = store.join(UNPACK_DIR);
++    if !is_directory(store)? || !is_directory(&work)? {
++        return Ok(());
++    }
++    let Some(directory_marker) = unpack_owner(&work)? else {
++        // An interruption can leave just the directory. Never recursively remove
++        // anything without a valid ownership marker.
++        return std::fs::remove_dir(&work);
++    };
++    // The only owned children are the marker and the extracted output. Leave
++    // any unexpected siblings untouched and fail rather than clearing the work dir.
++    for entry in std::fs::read_dir(&work)? {
++        let name = entry?.file_name();
++        if ![UNPACK_MARKER, UNPACK_CONTENT, PUBLISH_PENDING, PUBLISH_EXTRACTED,
++            HOIST_NEW, HOIST_UPDATE, HOIST_BACKUPS].iter().any(|allowed| name == *allowed)
++        {
++            return Err(std::io::Error::other("unexpected file in extraction directory"));
++        }
++    }
++    for name in [PUBLISH_PENDING, PUBLISH_EXTRACTED] {
++        match std::fs::remove_file(work.join(name)) {
++            Ok(()) => (),
++            Err(error) if error.kind() == std::io::ErrorKind::NotFound => (),
++            Err(error) => return Err(error),
++        }
++    }
++    for name in [UNPACK_CONTENT, HOIST_NEW, HOIST_UPDATE, HOIST_BACKUPS] {
++        let path = work.join(name);
++        if is_directory(&path)? {
++            std::fs::remove_dir_all(path)?;
++        }
++    }
++    let marker = work.join(UNPACK_MARKER);
++    if directory_marker {
++        std::fs::remove_dir(marker)?;
++    } else {
++        std::fs::remove_file(marker)?;
++    }
++    std::fs::remove_dir(work)
++}
++
++fn prepare_unpack_output(store: &Path) -> std::io::Result<PathBuf> {
++    let work = store.join(UNPACK_DIR);
++    std::fs::create_dir(&work)?;
++    let marker = work.join(UNPACK_MARKER);
++    std::fs::create_dir(marker)?;
++    let output = work.join(UNPACK_CONTENT);
++    std::fs::create_dir(&output)?;
++    Ok(output)
++}
++
+ /// Free bytes on the filesystem holding `path`, or `None` when it cannot be read.
+ ///
+ /// The install runs inside the device's own Linux environment, where `df -P -k` is
+@@ -323,6 +411,7 @@ pub async fn run(
+     store_id: Option<String>,
+     progress_json: bool,
+     resolve_only: bool,
++    host_registration: bool,
+ ) -> ExitCode {
+     let destination = PathBuf::from(destination);
+     if let Err(error) = tokio::fs::create_dir_all(&destination).await {
+@@ -332,7 +421,7 @@ pub async fn run(
+         .write(true)
+         .create(true)
+         .truncate(false)
+-        .open(destination.join(".nexus-streaming.lock"))
++        .open(destination.join(INSTALL_LOCK))
+         .and_then(|file| fs2::FileExt::try_lock_exclusive(&file).map(|()| file))
+     {
+         Ok(file) => file,
+@@ -347,6 +436,53 @@ pub async fn run(
+         Ok(client) => client,
+         Err(error) => return fail("update-client-failed", &error),
+     };
++    let store = destination.join(CONTAINER_DIR);
++    let work = store.join(UNPACK_DIR);
++    let keys = destination.join(KEYS_DIR);
++    let key_file = keys.join("eappx-keys.txt");
++    let title = store_id.as_deref().unwrap_or(&product);
++    let license_market = market.clone().unwrap_or("neutral".into());
++    let refused = xodus::licensing::content::LicenseContentError::DeviceUnregistrable.to_string();
++    if !resolve_only {
++        match pending_publication(&store, title, &product, selected_content_id.as_deref()) {
++            Ok(Some(pending)) => {
++                let mut can_publish = true;
++                if pending.extracted {
++                    // No live files have moved yet. If this build was permanently
++                    // refused, discard only its staging and let normal resolution try
++                    // the alternatives. On transient failures retain the extraction.
++                    match crate::commands::license::dump(
++                        client, tokens, pending.content_id.clone(), license_market.clone(), keys.display().to_string(),
++                    ).await {
++                        Ok(()) if key_file.is_file() => (),
++                        Ok(()) => return fail("no-keys", "The license contained no content keys for this title"),
++                        Err(error) if error == refused => {
++                            if let Err(error) = discard_unpack_output(&store) {
++                                return fail("staging-failed", &format!("Could not clear the refused staged build: {error}"));
++                            }
++                            can_publish = false;
++                        }
++                        Err(error) => {
++                            eprintln!("{error}");
++                            return fail("license-failed", "No license for the staged build; its extraction is kept for a retry");
++                        }
++                    }
++                }
++                if can_publish {
++                    // Ready/complete means this exact title and build already passed
++                    // licensing and entered publication. Only finish those local
++                    // file moves/registration; never fetch or decrypt another build.
++                    progress.phase("installing");
++                    if let Err(error) = resume_publication(&work, &destination, pending.updating) {
++                        return fail("hoist-failed", &error);
++                    }
++                    return finish_install(&store, &keys, &delivery_client, &destination, &region, &mut progress, host_registration).await;
++                }
++            }
++            Ok(None) => (),
++            Err(error) => return fail("staging-failed", &error),
++        }
++    }
+     let mut update = None;
+     let mut builds: Vec<Install> = match from_xbox_service(client, tokens, &product, &region, selected_content_id.as_deref()).await {
+         Ok(install) => vec![install],
+@@ -397,15 +533,12 @@ pub async fn run(
+ 
+     // The license verb already writes the [Keys] text eappx reads, so reuse it
+     // rather than re-deriving the content keys here.
+-    let keys = destination.join(KEYS_DIR);
+     if let Err(error) = tokio::fs::create_dir_all(&keys).await {
+         return fail("keys-folder-failed", &format!("Could not prepare the key folder: {error}"));
+     }
+     // The standalone verb defaults to "neutral" and that is the market this path
+     // was proven against, so default the same way rather than forwarding a
+     // region the license service may not accept.
+-    let license_market = market.clone().unwrap_or("neutral".into());
+-    let refused = xodus::licensing::content::LicenseContentError::DeviceUnregistrable.to_string();
+     let install = loop {
+         let mut candidate = builds.remove(0);
+         match crate::commands::license::dump(
+@@ -453,11 +586,20 @@ pub async fn run(
+         let Some(name) = Path::new(&container.name).file_name() else {
+             return fail("unusable-name", "Microsoft returned an unusable package name");
+         };
++        if name.eq_ignore_ascii_case(UNPACK_DIR) {
++            return fail("unusable-name", "Microsoft returned a reserved package name");
++        }
+         if !names.insert(name.to_string_lossy().to_ascii_lowercase()) {
+             return fail("duplicate-container", "Microsoft listed two packages under one name");
+         }
+     }
+-    if let Ok(entries) = std::fs::read_dir(destination.join(CONTAINER_DIR)) {
++    if !key_file.is_file() {
++        return fail("no-keys", "The license contained no content keys for this title");
++    }
++    if let Err(error) = discard_unpack_output(&store) {
++        return fail("staging-failed", &format!("Could not clear incomplete extraction output: {error}"));
++    }
++    if let Ok(entries) = std::fs::read_dir(&store) {
+         for entry in entries.flatten() {
+             let name = entry.file_name().to_string_lossy().to_ascii_lowercase();
+             if !names.contains(&name) && entry.file_type().is_ok_and(|kind| kind.is_file()) {
+@@ -468,7 +610,7 @@ pub async fn run(
+     let mut held = 0u64;
+     for container in &install.containers {
+         let Some(name) = Path::new(&container.name).file_name() else { continue };
+-        let staged = destination.join(CONTAINER_DIR).join(name);
++        let staged = store.join(name);
+         let Ok(meta) = std::fs::symlink_metadata(&staged) else { continue };
+         if meta.is_file() && container.size > 0 && meta.len() == container.size {
+             held = held.saturating_add(meta.len());
+@@ -498,12 +640,6 @@ pub async fn run(
+             );
+         }
+     }
+-    let key_file = keys.join("eappx-keys.txt");
+-    if !key_file.is_file() {
+-        return fail("no-keys", "The license contained no content keys for this title");
+-    }
+-
+-    let store = destination.join(CONTAINER_DIR);
+     if let Err(error) = tokio::fs::create_dir_all(&store).await {
+         return fail("staging-folder-failed", &format!("Could not prepare the staging folder: {error}"));
+     }
+@@ -555,13 +691,18 @@ pub async fn run(
+         downloaded.push(target);
+     }
+ 
++    // Reuse a complete staged download for the network phase regardless of
++    // writability. Reclaiming its bytes during extraction is a separate decision.
++    let release_plan: Vec<bool> = downloaded.iter().map(|path| {
++        releases && std::fs::OpenOptions::new().write(true).open(path).is_ok()
++    }).collect();
+     if let Some(free) = free_bytes(&destination) {
+         let steps: Vec<Step> = downloaded
+-            .iter()
+-            .map(|container| {
++            .iter().zip(release_plan.iter().copied())
++            .map(|(container, releases)| {
+                 let size = std::fs::metadata(container).map_or(0, |meta| meta.len());
+                 match crate::commands::extract_eappx::footprint(container) {
+-                    Some(footprint) => Step { container: size, during: footprint.extra(releases), after: footprint.unpacked },
++                    Some(footprint) => Step { container: size, during: footprint.extra(releases), after: footprint.allocated() },
+                     None => Step { container: size, during: size.saturating_add(size / 10), after: size },
+                 }
+             })
+@@ -579,26 +720,33 @@ pub async fn run(
+         }
+     }
+ 
++    let unpack_output = match prepare_unpack_output(&store) {
++        Ok(path) => path,
++        Err(error) => return fail("staging-folder-failed", &format!("Could not prepare extraction output: {error}")),
++    };
+     progress.phase("installing");
+     let key_file_text = key_file.display().to_string();
+     let meter = std::sync::Arc::new(crate::commands::extract_eappx::Meter::default());
+     // Taken before the first byte is written, so growth of the folder is the
+     // progress of the unpack and not the container that was already downloaded.
+-    let baseline = crate::commands::extract_eappx::tree_size(&destination);
+     let mut high = 0u64;
+-    for container in &downloaded {
++    for (index, (container, releases)) in downloaded.iter().zip(release_plan).enumerate() {
++        // When the full allocation fits there is no need to modify the input.
++        // Otherwise releasing blocks is required, not an optional optimization.
++        let releases = releases && !free_bytes(&destination).zip(crate::commands::extract_eappx::footprint(container))
++            .is_some_and(|(free, footprint)| free >= footprint.extra(false));
+         let source = container.display().to_string();
+         // Unpacking never yields, so it runs on a blocking thread and this task
+         // reports the counter while it works. Without that, the phase would only
+         // be visible once it had finished.
+         let unpacking = tokio::task::spawn_blocking({
+-            let destination = destination.clone();
++            let unpack_output = unpack_output.clone();
+             let key_file_text = key_file_text.clone();
+             let meter = meter.clone();
+             move || {
+                 crate::commands::extract_eappx::run_blocking(
+                     source,
+-                    destination.display().to_string(),
++                    unpack_output.display().to_string(),
+                     Some(key_file_text),
+                     Some(&meter),
+                     // A full title is tens of gigabytes. Holding the container
+@@ -618,7 +766,7 @@ pub async fn run(
+             }
+             // A bundle member is one file, so its bytes are only visible on disk.
+             if meter.written.load(std::sync::atomic::Ordering::Relaxed) == 0 {
+-                let on_disk = crate::commands::extract_eappx::tree_size(&destination).saturating_sub(baseline);
++                let on_disk = crate::commands::extract_eappx::tree_size(&unpack_output);
+                 done = done.max(on_disk);
+             }
+             // Deleting the container takes bytes off the disk, so the reported
+@@ -632,31 +780,62 @@ pub async fn run(
+             }
+             return fail("extract-failed", "Could not unpack the package; resume to download it again");
+         }
+-        // Drop each container as soon as it is unpacked: a full title is tens of
+-        // gigabytes, and holding the archive and its contents at once can fill
+-        // the device mid-install.
+-        tokio::fs::remove_file(container).await.ok();
++        // Must release the earlier containers before unpacking the next one.
++        // Keep the final intact container until the extraction receipt is recorded.
++        if index + 1 < downloaded.len() {
++            if let Err(error) = crate::commands::extract_eappx::remove_unpacked_container(container) {
++                return fail("staging-failed", &format!("Could not free the unpacked container before continuing: {error}"));
++            }
++        }
++    }
++    let updating = match record_extraction(&work, &destination, title, &install.content_id) {
++        Ok(updating) => updating,
++        Err(error) => return fail("staging-failed", &error),
++    };
++    // No later extraction depends on this space. If deletion fails, cleanup
++    // can retry after publication without losing the completed extraction.
++    if let Some(last) = downloaded.last() {
++        let _ = crate::commands::extract_eappx::remove_unpacked_container(last);
+     }
+ 
+-    // A bundle extracts each member into its own directory, so the manifest ends
+-    // up one level down. The launcher resolves executables relative to the game
+-    // folder and requires the manifest at its root, so lift a lone member up.
+-    if let Err(error) = hoist(&destination) {
++    if let Err(error) = resume_publication(&work, &destination, updating) {
+         return fail("hoist-failed", &error);
+     }
++    finish_install(&store, &keys, &delivery_client, &destination, &region, &mut progress, host_registration).await
++}
+ 
+-    tokio::fs::remove_dir_all(&store).await.ok();
++async fn finish_install(
++    store: &Path,
++    keys: &Path,
++    delivery_client: &reqwest::Client,
++    destination: &Path,
++    region: &str,
++    progress: &mut Progress,
++    host_registration: bool,
++) -> ExitCode {
++    let work = store.join(UNPACK_DIR);
++    // Leave the completion marker in place through cleanup and dependency setup so
++    // a stopped install can finish without downloading its containers again.
++    if let Err(error) = clean_published_store(store) {
++        return fail("staging-failed", &format!("Could not clear published downloads: {error}"));
++    }
+ 
+     // An installed package gets its frameworks from the package graph. Nothing
+     // puts them there for an unpacked folder, and a title that needs one refuses
+     // to load without it, so they are fetched and unpacked beside the title.
+     progress.phase("frameworks");
+-    if let Err(error) = ensure_frameworks(&delivery_client, &destination, &region).await {
++    if let Err(error) = ensure_frameworks(delivery_client, destination, region).await {
+         progress.phase("frameworks");
+         eprintln!("NEXUS_LEGACY_INSTALL_DETAIL_V1 {}", bounded(&format!("dependency skipped; {}", plain(&error))));
+     }
+ 
+-    tokio::fs::remove_dir_all(&keys).await.ok();
++    tokio::fs::remove_dir_all(keys).await.ok();
++    // Android acknowledges the receipt after its install record is committed.
++    if !host_registration {
++        if let Err(error) = retire_publication(store, &work) {
++            return fail("staging-failed", &format!("Could not clear the publication marker: {error}"));
++        }
++    }
+     progress.complete(true);
+     ExitCode::SUCCESS
+ }
+@@ -1022,7 +1201,8 @@ fn copy_libraries_into(from: &Path, to: &Path, copied: &mut Vec<String>) -> Resu
+     Ok(())
+ }
+ 
+-fn has_manifest(folder: &Path) -> bool {    std::fs::read_dir(folder).is_ok_and(|entries| {
++fn has_manifest(folder: &Path) -> bool {
++    std::fs::read_dir(folder).is_ok_and(|entries| {
+         entries.filter_map(Result::ok).any(|entry| {
+             let name = entry.file_name();
+             let named = name.eq_ignore_ascii_case(MANIFEST) || name.eq_ignore_ascii_case(LEGACY_MANIFEST);
+@@ -1039,11 +1219,10 @@ fn has_manifest(folder: &Path) -> bool {    std::fs::read_dir(folder).is_ok_and(
+ /// An install over a folder that already holds a manifest is an update: the new
+ /// package is lifted over the old one file by file, since leaving it nested would
+ /// report success while the previous version stayed in place.
+-fn hoist(destination: &Path) -> Result<(), String> {
+-    let updating = has_manifest(destination);
++fn choose_hoist_member(destination: &Path) -> Result<Option<PathBuf>, String> {
+     let mut candidates = nested_packages(destination);
+     if candidates.is_empty() {
+-        return Ok(());
++        return Ok(None);
+     }
+     let found = candidates.len();
+     let applications = application_packages(candidates.clone());
+@@ -1055,11 +1234,281 @@ fn hoist(destination: &Path) -> Result<(), String> {
+             "Extraction left {found} package folders; expected exactly one application package"
+         ));
+     }
+-    let inner = candidates.remove(0);
+-    let entries: Vec<_> = std::fs::read_dir(&inner)
++    Ok(candidates.pop())
++}
++
++#[cfg(test)]
++fn hoist(destination: &Path) -> Result<(), String> {
++    let Some(inner) = choose_hoist_member(destination)? else { return Ok(()) };
++    move_package_entries(&inner, destination, has_manifest(destination), destination)?;
++    std::fs::remove_dir(&inner).map_err(|error| format!("Could not remove the package folder: {error}"))
++}
++
++fn stage_hoist(work: &Path, output: &Path) -> Result<(), String> {
++    let fresh = work.join(HOIST_NEW);
++    let update = work.join(HOIST_UPDATE);
++    let (member, updating) = match (is_directory(&fresh), is_directory(&update)) {
++        (Ok(true), Ok(false)) => (fresh, false),
++        (Ok(false), Ok(true)) => (update, true),
++        (Ok(false), Ok(false)) => {
++            let Some(selected) = choose_hoist_member(output)? else { return Ok(()) };
++            let updating = has_manifest(output);
++            let target = if updating { update } else { fresh };
++            // Record the chosen member and merge mode in one rename. The
++            // receipt survives even after the member's manifest was moved.
++            std::fs::rename(selected, &target).map_err(|e| e.to_string())?;
++            (target, updating)
++        }
++        _ => return Err("Invalid staged member selection".into()),
++    };
++    let backups = work.join(HOIST_BACKUPS);
++    if !is_directory(&backups).map_err(|e| e.to_string())? {
++        std::fs::create_dir(&backups).map_err(|e| e.to_string())?;
++    }
++    // Any backups in this dedicated directory are copies of staged bundle
++    // output, not installed files. The selected member remains until commit.
++    for entry in std::fs::read_dir(&backups).map_err(|e| e.to_string())? {
++        let entry = entry.map_err(|e| e.to_string())?;
++        if entry.file_type().map_err(|e| e.to_string())?.is_dir() {
++            std::fs::remove_dir_all(entry.path()).map_err(|e| e.to_string())?;
++        } else {
++            std::fs::remove_file(entry.path()).map_err(|e| e.to_string())?;
++        }
++    }
++    move_package_entries(&member, output, updating, &backups)
++}
++
++struct PendingPublication {
++    extracted: bool,
++    updating: bool,
++    content_id: String,
++}
++
++fn pending_publication(
++    store: &Path,
++    title: &str,
++    product: &str,
++    selected: Option<&str>,
++) -> Result<Option<PendingPublication>, String> {
++    let work = store.join(UNPACK_DIR);
++    if !is_directory(store).map_err(|e| e.to_string())?
++        || !is_directory(&work).map_err(|e| e.to_string())?
++    {
++        return Ok(None);
++    }
++    let mut marker = work.join(PUBLISH_COMPLETE);
++    let mut extracted = false;
++    if !publication_marker_exists(&marker)? {
++        marker = work.join(PUBLISH_READY);
++        if !publication_marker_exists(&marker)? {
++            marker = work.join(PUBLISH_EXTRACTED);
++            if !publication_marker_exists(&marker)? {
++                return Ok(None);
++            }
++            extracted = true;
++        }
++    }
++    if unpack_owner(&work).map_err(|e| e.to_string())?.is_none() {
++        return Err("Install publication has no owner marker".into());
++    }
++    let stored = std::fs::read_to_string(marker).map_err(|e| e.to_string())?;
++    let (mode, identity) = stored.split_once('\n').ok_or("Invalid install publication marker")?;
++    let updating = match mode {
++        "new" => false,
++        "update" => true,
++        _ => return Err("Invalid install publication mode".into()),
++    };
++    let content_id = match identity.split_once('\n') {
++        Some((saved_title, id)) if saved_title.eq_ignore_ascii_case(title) => id,
++        // Older test builds stored only a content ID. Resume one only if the
++        // request explicitly names that same content.
++        None if identity.eq_ignore_ascii_case(product)
++            || selected.is_some_and(|id| identity.eq_ignore_ascii_case(id)) => identity,
++        _ => return Err("Staged publication does not match the requested title".into()),
++    };
++    if content_id.is_empty() || content_id.contains(['\n', '\r']) {
++        return Err("Invalid staged content ID".into());
++    }
++    Ok(Some(PendingPublication { extracted, updating, content_id: content_id.to_string() }))
++}
++
++fn publication_marker_exists(marker: &Path) -> Result<bool, String> {
++    match marker.symlink_metadata() {
++        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(false),
++        Ok(meta) if meta.is_file() && meta.len() <= 256 => Ok(true),
++        _ => Err("Invalid install publication marker".into()),
++    }
++}
++
++fn record_extraction(work: &Path, destination: &Path, title: &str, content_id: &str) -> Result<bool, String> {
++    if title.is_empty() || title.contains(['\n', '\r']) || content_id.is_empty() || content_id.contains(['\n', '\r']) {
++        return Err("Invalid publication identity".into());
++    }
++    let updating = has_manifest(destination);
++    let pending = work.join(PUBLISH_PENDING);
++    let mode = if updating { "update" } else { "new" };
++    std::fs::write(&pending, format!("{mode}\n{title}\n{content_id}")).map_err(|e| e.to_string())?;
++    std::fs::rename(pending, work.join(PUBLISH_EXTRACTED)).map_err(|e| e.to_string())?;
++    Ok(updating)
++}
++
++fn start_publication(work: &Path, destination: &Path, updating: bool) -> Result<(), String> {
++    let output = work.join(UNPACK_CONTENT);
++    stage_hoist(work, &output)?;
++    publication_moves(&output, destination, updating)?;
++    std::fs::rename(work.join(PUBLISH_EXTRACTED), work.join(PUBLISH_READY)).map_err(|e| e.to_string())
++}
++
++#[cfg(test)]
++fn begin_publication(work: &Path, destination: &Path, title: &str, content_id: &str) -> Result<bool, String> {
++    let updating = record_extraction(work, destination, title, content_id)?;
++    start_publication(work, destination, updating)?;
++    Ok(updating)
++}
++
++struct PublicationMove {
++    source: PathBuf,
++    target: PathBuf,
++    existing: Vec<PathBuf>,
++    manifest: bool,
++}
++
++fn publication_moves(output: &Path, destination: &Path, updating: bool) -> Result<Vec<PublicationMove>, String> {
++    if !is_directory(output).map_err(|e| e.to_string())? {
++        return Err("Missing staged install output".into());
++    }
++    let mut moves = Vec::new();
++    let mut folders = vec![(output.to_path_buf(), destination.to_path_buf(), true)];
++    while let Some((from, to, root)) = folders.pop() {
++        for entry in std::fs::read_dir(from).map_err(|e| e.to_string())? {
++            let entry = entry.map_err(|e| e.to_string())?;
++            let name = entry.file_name();
++            if root && [CONTAINER_DIR, KEYS_DIR, INSTALL_LOCK, FRAMEWORK_DIR].iter().any(|reserved| name.eq_ignore_ascii_case(reserved)) {
++                return Err("Extraction would overwrite installer state".into());
++            }
++            let target = to.join(&name);
++            let source_type = entry.file_type().map_err(|e| e.to_string())?;
++            if !(source_type.is_file() || source_type.is_dir()) {
++                return Err(format!("Extraction contains an unsupported file type: {}", entry.path().display()));
++            }
++            let source_dir = source_type.is_dir();
++            let target_meta = match target.symlink_metadata() {
++                Ok(meta) => Some(meta),
++                Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
++                Err(e) => return Err(e.to_string()),
++            };
++            let metadata = root && is_package_metadata(&name);
++            let existing = if metadata {
++                std::fs::read_dir(&to).and_then(|entries| entries.collect::<Result<Vec<_>, _>>())
++                    .map_err(|e| e.to_string())?.into_iter()
++                    .filter(|other| other.file_name().eq_ignore_ascii_case(&name))
++                    .map(|other| other.path()).collect::<Vec<_>>()
++            } else if target_meta.is_some() {
++                vec![target.clone()]
++            } else {
++                Vec::new()
++            };
++            for path in &existing {
++                let kind = path.symlink_metadata().map_err(|e| e.to_string())?.file_type();
++                if (source_dir && !kind.is_dir()) || (!source_dir && !kind.is_file()) {
++                    return Err(format!("Extraction would change the type of an installed entry: {}", path.display()));
++                }
++            }
++            if !updating && !existing.is_empty() {
++                return Err(format!("Extraction would overwrite {}", target.display()));
++            }
++            if source_dir && !existing.is_empty() {
++                if existing.len() != 1 {
++                    return Err(format!("Extraction matches multiple installed directories: {}", target.display()));
++                }
++                // Even AppxMetadata can contain local files. Only merge staged
++                // children into the single real directory during publication.
++                folders.push((entry.path(), existing[0].clone(), false));
++                continue;
++            }
++            let manifest = root && (name.eq_ignore_ascii_case(MANIFEST) || name.eq_ignore_ascii_case(LEGACY_MANIFEST));
++            moves.push(PublicationMove { source: entry.path(), target, existing, manifest });
++        }
++    }
++    moves.sort_by_key(|entry| entry.manifest);
++    Ok(moves)
++}
++
++// Both sides are on the destination filesystem. A staged name disappears only
++// once its rename succeeds, so retries need neither another copy nor a download.
++fn resume_publication(work: &Path, destination: &Path, updating: bool) -> Result<(), String> {
++    let output = work.join(UNPACK_CONTENT);
++    let backups = work.join(PUBLISH_BACKUPS);
++    let complete = work.join(PUBLISH_COMPLETE);
++    if publication_marker_exists(&complete)? {
++        return clear_published_output(work);
++    }
++    if publication_marker_exists(&work.join(PUBLISH_EXTRACTED))? {
++        start_publication(work, destination, updating)?;
++    }
++    if !publication_marker_exists(&work.join(PUBLISH_READY))? {
++        return Err("Missing ready publication marker".into());
++    }
++    let moves = publication_moves(&output, destination, updating)?;
++    if !is_directory(&backups).map_err(|e| e.to_string())? {
++        std::fs::create_dir(&backups).map_err(|e| e.to_string())?;
++    }
++    for PublicationMove { source, target, existing, .. } in moves {
++        for old in existing {
++            let relative = old.strip_prefix(destination).map_err(|e| e.to_string())?;
++            let backup = backups.join(relative);
++            let parent = backup.parent().ok_or("Invalid backup path")?;
++            std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
++            match backup.symlink_metadata() {
++                Err(e) if e.kind() == std::io::ErrorKind::NotFound => (),
++                _ => return Err(format!("Cannot preserve a second copy of {}", old.display())),
++            }
++            std::fs::rename(&old, &backup).map_err(|e| format!("Could not preserve installed entry: {e}"))?;
++        }
++        std::fs::rename(&source, &target).map_err(|e| format!("Could not publish staged entry: {e}"))?;
++    }
++    std::fs::rename(work.join(PUBLISH_READY), &complete).map_err(|e| e.to_string())?;
++    clear_published_output(work)
++}
++
++fn clear_published_output(work: &Path) -> Result<(), String> {
++    for name in [PUBLISH_BACKUPS, UNPACK_CONTENT, HOIST_NEW, HOIST_UPDATE, HOIST_BACKUPS] {
++        let path = work.join(name);
++        if is_directory(&path).map_err(|e| e.to_string())? {
++            std::fs::remove_dir_all(path).map_err(|e| e.to_string())?;
++        }
++    }
++    Ok(())
++}
++
++fn clean_published_store(store: &Path) -> std::io::Result<()> {
++    for entry in std::fs::read_dir(store)? {
++        let entry = entry?;
++        if entry.file_name() == UNPACK_DIR {
++            continue;
++        }
++        if entry.file_type()?.is_dir() {
++            std::fs::remove_dir_all(entry.path())?;
++        } else {
++            std::fs::remove_file(entry.path())?;
++        }
++    }
++    Ok(())
++}
++
++fn retire_publication(store: &Path, work: &Path) -> std::io::Result<()> {
++    std::fs::remove_file(work.join(PUBLISH_COMPLETE))?;
++    // Only empty staging directories remain once the completion marker is gone.
++    let _ = discard_unpack_output(store);
++    let _ = std::fs::remove_dir(store);
++    Ok(())
++}
++
++fn move_package_entries(inner: &Path, destination: &Path, updating: bool, backup_root: &Path) -> Result<(), String> {
++    let entries: Vec<_> = std::fs::read_dir(inner)
+         .map_err(|error| format!("Could not list the package folder: {error}"))?
+-        .filter_map(Result::ok)
+-        .collect();
++        .collect::<Result<_, _>>()
++        .map_err(|error| format!("Could not read a package entry: {error}"))?;
+     if !updating {
+         for entry in &entries {
+             let name = entry.file_name();
+@@ -1090,7 +1539,7 @@ fn hoist(destination: &Path) -> Result<(), String> {
+         }
+         let mut backups: Vec<(PathBuf, PathBuf)> = Vec::new();
+         for (index, old) in existing.iter().enumerate() {
+-            let backup = destination.join(format!(".droiddeck-replace-backup-{}-{}", std::process::id(), index));
++            let backup = backup_root.join(format!(".droiddeck-replace-backup-{}-{}", std::process::id(), index));
+             if let Err(error) = std::fs::rename(old, &backup) {
+                 let mut restore_error = None;
+                 for (original, saved) in backups.iter().rev() {
+@@ -1124,7 +1573,6 @@ fn hoist(destination: &Path) -> Result<(), String> {
+             removed.map_err(|error| format!("Could not remove replaced backup: {error}"))?;
+         }
+     }
+-    std::fs::remove_dir(&inner).map_err(|error| format!("Could not remove the package folder: {error}"))?;
+     Ok(())
+ }
+ 
+@@ -1238,6 +1686,344 @@ mod tests {
+         path
+     }
+ 
++    #[test]
++    fn retry_discards_only_attempt_output_and_keeps_download_and_existing_game() {
++        let root = scratch("retry-output");
++        let store = root.join(CONTAINER_DIR);
++        std::fs::create_dir(&store).unwrap();
++        std::fs::write(root.join("installed.exe"), b"installed").unwrap();
++        std::fs::write(store.join("held.eappx"), b"download").unwrap();
++        let output = prepare_unpack_output(&store).unwrap();
++        std::fs::write(output.join("partial.exe"), b"partial").unwrap();
++
++        discard_unpack_output(&store).unwrap();
++        assert!(!output.exists());
++        assert_eq!(std::fs::read(root.join("installed.exe")).unwrap(), b"installed");
++        assert_eq!(std::fs::read(store.join("held.eappx")).unwrap(), b"download");
++        assert!(prepare_unpack_output(&store).unwrap().is_dir());
++        std::fs::remove_dir_all(&root).ok();
++    }
++
++    #[test]
++    fn retry_can_remove_an_empty_unmarked_work_directory() {
++        let root = scratch("empty-work");
++        let work = root.join(UNPACK_DIR);
++        std::fs::create_dir(&work).unwrap();
++        discard_unpack_output(&root).unwrap();
++        assert!(!work.exists());
++        assert!(prepare_unpack_output(&root).unwrap().is_dir());
++        std::fs::remove_dir_all(&root).unwrap();
++    }
++
++    #[test]
++    fn publishing_resumes_after_moving_a_new_install_file_before_the_manifest() {
++        let root = scratch("resume-new");
++        let store = root.join(CONTAINER_DIR);
++        std::fs::create_dir(&store).unwrap();
++        let work = store.join(UNPACK_DIR);
++        let output = prepare_unpack_output(&store).unwrap();
++        std::fs::write(output.join("game.exe"), b"game").unwrap();
++        std::fs::write(output.join(LEGACY_MANIFEST), b"<Package/>").unwrap();
++        assert!(!begin_publication(&work, &root, "title", "pkg").unwrap());
++        std::fs::rename(output.join("game.exe"), root.join("game.exe")).unwrap();
++        assert!(!has_manifest(&root));
++        assert!(discard_unpack_output(&store).is_err());
++        assert!(pending_publication(&store, "other", "other", None).is_err());
++        let updating = pending_publication(&store, "title", "title", None).unwrap().unwrap().updating;
++        resume_publication(&work, &root, updating).unwrap();
++        assert!(has_manifest(&root));
++        assert_eq!(std::fs::read(root.join("game.exe")).unwrap(), b"game");
++        assert!(work.join(PUBLISH_COMPLETE).is_file());
++        std::fs::remove_dir_all(&root).unwrap();
++    }
++
++    #[test]
++    fn fresh_publication_refuses_an_unrelated_collision() {
++        let root = scratch("publish-collision");
++        let store = root.join(CONTAINER_DIR);
++        std::fs::create_dir(&store).unwrap();
++        let work = store.join(UNPACK_DIR);
++        let output = prepare_unpack_output(&store).unwrap();
++        std::fs::write(output.join("game.exe"), b"staged").unwrap();
++        std::fs::write(root.join("game.exe"), b"unrelated").unwrap();
++        assert!(begin_publication(&work, &root, "title", "pkg").is_err());
++        let recovery = pending_publication(&store, "title", "title", None).unwrap().unwrap();
++        assert!(recovery.extracted);
++        assert_eq!(std::fs::read(root.join("game.exe")).unwrap(), b"unrelated");
++        std::fs::rename(root.join("game.exe"), root.join("unrelated.exe")).unwrap();
++        resume_publication(&work, &root, recovery.updating).unwrap();
++        assert_eq!(std::fs::read(root.join("game.exe")).unwrap(), b"staged");
++        assert_eq!(std::fs::read(root.join("unrelated.exe")).unwrap(), b"unrelated");
++        std::fs::remove_dir_all(&root).unwrap();
++    }
++
++    #[test]
++    fn publishing_resumes_after_backing_up_an_updated_entry() {
++        let root = scratch("resume-update");
++        let store = root.join(CONTAINER_DIR);
++        std::fs::create_dir(&store).unwrap();
++        let work = store.join(UNPACK_DIR);
++        let output = prepare_unpack_output(&store).unwrap();
++        std::fs::write(output.join("game.exe"), b"new").unwrap();
++        std::fs::write(output.join(LEGACY_MANIFEST), b"<Package/>").unwrap();
++        std::fs::write(root.join("game.exe"), b"old").unwrap();
++        std::fs::write(root.join(LEGACY_MANIFEST), b"<Old/>").unwrap();
++        std::fs::write(root.join("notes"), b"keep").unwrap();
++        assert!(begin_publication(&work, &root, "title", "pkg").unwrap());
++        let backups = work.join(PUBLISH_BACKUPS);
++        std::fs::create_dir(&backups).unwrap();
++        std::fs::rename(root.join("game.exe"), backups.join("game.exe")).unwrap();
++        let updating = pending_publication(&store, "title", "title", None).unwrap().unwrap().updating;
++        resume_publication(&work, &root, updating).unwrap();
++        assert_eq!(std::fs::read(root.join("game.exe")).unwrap(), b"new");
++        assert_eq!(std::fs::read(root.join("notes")).unwrap(), b"keep");
++        assert!(work.join(PUBLISH_COMPLETE).is_file());
++        std::fs::remove_dir_all(&root).unwrap();
++    }
++
++    #[test]
++    fn retry_preserves_unrecognized_extraction_directories() {
++        let root = scratch("unknown-output");
++        let work = root.join(UNPACK_DIR);
++        std::fs::create_dir(&work).unwrap();
++        std::fs::write(work.join("unrelated"), b"keep").unwrap();
++
++        assert!(discard_unpack_output(&root).is_err());
++        assert_eq!(std::fs::read(work.join("unrelated")).unwrap(), b"keep");
++        std::fs::remove_dir_all(&root).ok();
++    }
++
++    #[test]
++    fn retry_does_not_follow_a_download_directory_symlink() {
++        let root = scratch("retry-link");
++        let actual = root.join("other");
++        std::fs::create_dir(&actual).unwrap();
++        let output = prepare_unpack_output(&actual).unwrap();
++        std::fs::write(output.join("partial.exe"), b"keep").unwrap();
++        let link = root.join(CONTAINER_DIR);
++        std::os::unix::fs::symlink(actual, &link).unwrap();
++
++        assert!(discard_unpack_output(&link).is_err());
++        assert_eq!(std::fs::read(output.join("partial.exe")).unwrap(), b"keep");
++        std::fs::remove_dir_all(&root).ok();
++    }
++
++    #[test]
++    fn publishing_a_staged_update_preserves_unrelated_game_files() {
++        let root = scratch("publish-output");
++        let store = root.join(CONTAINER_DIR);
++        std::fs::create_dir(&store).unwrap();
++        std::fs::write(root.join(LEGACY_MANIFEST), b"<Package/>").unwrap();
++        std::fs::write(root.join("game.exe"), b"old").unwrap();
++        std::fs::write(root.join("unrelated"), b"keep").unwrap();
++        let output = prepare_unpack_output(&store).unwrap();
++        let member = output.join("member");
++        std::fs::create_dir(&member).unwrap();
++        std::fs::write(member.join(LEGACY_MANIFEST), b"<Package/>").unwrap();
++        std::fs::write(member.join("game.exe"), b"new").unwrap();
++
++        let work = store.join(UNPACK_DIR);
++        let updating = begin_publication(&work, &root, "title", "pkg").unwrap();
++        resume_publication(&work, &root, updating).unwrap();
++        assert_eq!(std::fs::read(root.join("game.exe")).unwrap(), b"new");
++        assert_eq!(std::fs::read(root.join("unrelated")).unwrap(), b"keep");
++        assert!(root.join(LEGACY_MANIFEST).is_file());
++        std::fs::remove_dir_all(&root).ok();
++    }
++
++    #[test]
++    fn retry_uses_the_recorded_build_for_the_same_title_not_the_current_selection() {
++        let root = scratch("recorded-build");
++        let store = root.join(CONTAINER_DIR);
++        std::fs::create_dir(&store).unwrap();
++        let work = store.join(UNPACK_DIR);
++        let output = prepare_unpack_output(&store).unwrap();
++        std::fs::write(output.join(LEGACY_MANIFEST), b"<Package/>").unwrap();
++        begin_publication(&work, &root, "title", "build-a").unwrap();
++
++        let pending = pending_publication(&store, "TITLE", "title", Some("build-b")).unwrap().unwrap();
++        assert_eq!(pending.content_id, "build-a");
++        assert!(!pending.updating);
++        assert!(pending_publication(&store, "other-title", "other-title", Some("build-a")).is_err());
++        std::fs::remove_dir_all(&root).unwrap();
++    }
++
++    #[test]
++    fn retry_after_publication_cleanup_finishes_without_reextracting() {
++        let root = scratch("finish-resume");
++        let store = root.join(CONTAINER_DIR);
++        std::fs::create_dir(&store).unwrap();
++        let work = store.join(UNPACK_DIR);
++        let output = prepare_unpack_output(&store).unwrap();
++        std::fs::write(output.join("addon.dat"), b"addon").unwrap();
++        std::fs::write(store.join("spent.eappx"), b"download").unwrap();
++        let updating = begin_publication(&work, &root, "title", "build-a").unwrap();
++        std::fs::rename(output.join("addon.dat"), root.join("addon.dat")).unwrap();
++        std::fs::rename(work.join(PUBLISH_READY), work.join(PUBLISH_COMPLETE)).unwrap();
++        // Crash immediately after marking completion, before cleanup begins.
++        assert!(output.exists());
++        assert!(pending_publication(&store, "title", "title", None).unwrap().is_some());
++        resume_publication(&work, &root, updating).unwrap();
++        clean_published_store(&store).unwrap();
++        assert!(!store.join("spent.eappx").exists());
++        assert!(!output.exists());
++
++        let pending = pending_publication(&store, "title", "title", Some("build-b")).unwrap().unwrap();
++        assert_eq!(pending.content_id, "build-a");
++        resume_publication(&work, &root, pending.updating).unwrap();
++        assert_eq!(std::fs::read(root.join("addon.dat")).unwrap(), b"addon");
++        retire_publication(&store, &work).unwrap();
++        assert!(pending_publication(&store, "title", "title", Some("build-b")).unwrap().is_none());
++        std::fs::remove_dir_all(&root).unwrap();
++    }
++
++    #[test]
++    fn updating_a_nested_directory_retains_unmentioned_files_across_retries() {
++        let root = scratch("nested-update");
++        let store = root.join(CONTAINER_DIR);
++        std::fs::create_dir(&store).unwrap();
++        let work = store.join(UNPACK_DIR);
++        let output = prepare_unpack_output(&store).unwrap();
++        for folder in ["Content", "Data"] {
++            std::fs::create_dir(root.join(folder)).unwrap();
++            std::fs::create_dir(output.join(folder)).unwrap();
++            std::fs::write(root.join(folder).join("mod.txt"), b"keep").unwrap();
++            std::fs::write(root.join(folder).join("game.dat"), b"old").unwrap();
++            std::fs::write(output.join(folder).join("game.dat"), b"new").unwrap();
++        }
++        std::fs::write(root.join(LEGACY_MANIFEST), b"<Old/>").unwrap();
++        std::fs::write(output.join(LEGACY_MANIFEST), b"<New/>").unwrap();
++        assert!(begin_publication(&work, &root, "title", "pkg").unwrap());
++        let parked = work.join(PUBLISH_BACKUPS).join("Content");
++        std::fs::create_dir_all(&parked).unwrap();
++        std::fs::rename(root.join("Content/game.dat"), parked.join("game.dat")).unwrap();
++
++        let updating = pending_publication(&store, "title", "title", None).unwrap().unwrap().updating;
++        resume_publication(&work, &root, updating).unwrap();
++        for folder in ["Content", "Data"] {
++            assert_eq!(std::fs::read(root.join(folder).join("mod.txt")).unwrap(), b"keep");
++            assert_eq!(std::fs::read(root.join(folder).join("game.dat")).unwrap(), b"new");
++        }
++        assert_eq!(std::fs::read(root.join(LEGACY_MANIFEST)).unwrap(), b"<New/>");
++        std::fs::remove_dir_all(&root).unwrap();
++    }
++
++    #[test]
++    fn updating_refuses_to_replace_a_real_directory_with_a_file() {
++        let root = scratch("directory-collision");
++        let store = root.join(CONTAINER_DIR);
++        std::fs::create_dir(&store).unwrap();
++        let work = store.join(UNPACK_DIR);
++        let output = prepare_unpack_output(&store).unwrap();
++        std::fs::write(root.join(LEGACY_MANIFEST), b"<Old/>").unwrap();
++        std::fs::create_dir(root.join("Content")).unwrap();
++        std::fs::write(root.join("Content/mod.txt"), b"keep").unwrap();
++        std::fs::write(output.join("Content"), b"not a directory").unwrap();
++        assert!(begin_publication(&work, &root, "title", "pkg").is_err());
++        assert_eq!(std::fs::read(root.join("Content/mod.txt")).unwrap(), b"keep");
++        std::fs::remove_dir_all(&root).unwrap();
++    }
++
++    #[test]
++    fn metadata_files_cannot_overwrite_a_directory_even_with_different_casing() {
++        let root = scratch("metadata-dir-collision");
++        let store = root.join(CONTAINER_DIR);
++        std::fs::create_dir(&store).unwrap();
++        let output = prepare_unpack_output(&store).unwrap();
++        std::fs::write(root.join(LEGACY_MANIFEST), b"<Old/>").unwrap();
++        let unrelated = root.join("APPXBLOCKMAP.XML");
++        std::fs::create_dir(&unrelated).unwrap();
++        std::fs::write(unrelated.join("friend.txt"), b"keep").unwrap();
++        std::fs::write(output.join("AppxBlockMap.xml"), b"metadata").unwrap();
++        let work = store.join(UNPACK_DIR);
++        assert!(begin_publication(&work, &root, "title", "pkg").is_err());
++        assert_eq!(std::fs::read(unrelated.join("friend.txt")).unwrap(), b"keep");
++        std::fs::remove_dir_all(&root).unwrap();
++    }
++
++    #[test]
++    fn refusing_an_unpublished_build_clears_only_its_staging() {
++        let root = scratch("refused-staged-build");
++        let store = root.join(CONTAINER_DIR);
++        std::fs::create_dir(&store).unwrap();
++        let output = prepare_unpack_output(&store).unwrap();
++        std::fs::write(root.join(LEGACY_MANIFEST), b"<Old/>").unwrap();
++        std::fs::write(output.join(LEGACY_MANIFEST), b"<New/>").unwrap();
++        record_extraction(&store.join(UNPACK_DIR), &root, "title", "build-a").unwrap();
++        assert!(pending_publication(&store, "title", "title", None).unwrap().unwrap().extracted);
++        discard_unpack_output(&store).unwrap();
++        assert!(pending_publication(&store, "title", "title", Some("build-b")).unwrap().is_none());
++        assert_eq!(std::fs::read(root.join(LEGACY_MANIFEST)).unwrap(), b"<Old/>");
++        std::fs::remove_dir_all(&root).unwrap();
++    }
++
++    #[test]
++    fn publication_recovers_the_chosen_member_after_its_manifest_was_moved() {
++        let root = scratch("hoist-resume-member");
++        let store = root.join(CONTAINER_DIR);
++        std::fs::create_dir(&store).unwrap();
++        let work = store.join(UNPACK_DIR);
++        let output = prepare_unpack_output(&store).unwrap();
++        let game = output.join("game.x64");
++        let resource = output.join("game.language-de");
++        std::fs::create_dir(&game).unwrap();
++        std::fs::create_dir(&resource).unwrap();
++        let manifest = b"<Package><Applications><Application Id='test'/></Applications></Package>";
++        std::fs::write(game.join(LEGACY_MANIFEST), manifest).unwrap();
++        std::fs::write(resource.join(LEGACY_MANIFEST), b"<Package><Resources/></Package>").unwrap();
++        std::fs::write(game.join("game.exe"), b"app").unwrap();
++        let updating = record_extraction(&work, &root, "title", "id").unwrap();
++        let selected = work.join(HOIST_NEW);
++        std::fs::rename(game, &selected).unwrap();
++        std::fs::rename(selected.join(LEGACY_MANIFEST), output.join(LEGACY_MANIFEST)).unwrap();
++        resume_publication(&work, &root, updating).unwrap();
++        assert_eq!(std::fs::read(root.join("game.exe")).unwrap(), b"app");
++        assert_eq!(std::fs::read(root.join(LEGACY_MANIFEST)).unwrap(), manifest);
++        assert!(root.join("game.language-de").is_dir());
++        assert!(!selected.exists());
++        std::fs::remove_dir_all(root).unwrap();
++    }
++
++    #[test]
++    fn live_metadata_directory_merges_without_removing_local_files() {
++        let root = scratch("metadata-dir-merge");
++        let store = root.join(CONTAINER_DIR);
++        std::fs::create_dir(&store).unwrap();
++        let work = store.join(UNPACK_DIR);
++        let output = prepare_unpack_output(&store).unwrap();
++        std::fs::write(root.join(LEGACY_MANIFEST), b"<Old/>").unwrap();
++        let old = root.join("appxmetadata");
++        let new = output.join("AppxMetadata");
++        std::fs::create_dir(&old).unwrap();
++        std::fs::create_dir(&new).unwrap();
++        std::fs::write(old.join("local.txt"), b"keep").unwrap();
++        std::fs::write(old.join("game.dat"), b"old").unwrap();
++        std::fs::write(new.join("game.dat"), b"new").unwrap();
++        let updating = record_extraction(&work, &root, "title", "id").unwrap();
++        resume_publication(&work, &root, updating).unwrap();
++        assert_eq!(std::fs::read(old.join("local.txt")).unwrap(), b"keep");
++        assert_eq!(std::fs::read(old.join("game.dat")).unwrap(), b"new");
++        std::fs::remove_dir_all(root).unwrap();
++    }
++
++    #[test]
++    fn updating_refuses_to_replace_an_installed_file_with_a_directory() {
++        let root = scratch("reject-dir-over-file");
++        let store = root.join(CONTAINER_DIR);
++        std::fs::create_dir(&store).unwrap();
++        let work = store.join(UNPACK_DIR);
++        let output = prepare_unpack_output(&store).unwrap();
++        std::fs::write(root.join(LEGACY_MANIFEST), b"<Old/>").unwrap();
++        std::fs::write(root.join("Content"), b"keep").unwrap();
++        std::fs::create_dir(output.join("Content")).unwrap();
++        std::fs::write(output.join("Content/game.dat"), b"new").unwrap();
++        let updating = record_extraction(&work, &root, "title", "id").unwrap();
++        assert!(resume_publication(&work, &root, updating).is_err());
++        assert_eq!(std::fs::read(root.join("Content")).unwrap(), b"keep");
++        assert_eq!(std::fs::read(output.join("Content/game.dat")).unwrap(), b"new");
++        std::fs::remove_dir_all(root).unwrap();
++    }
++
+     #[test]
+     fn only_eappx_containers_are_treated_as_legacy() {
+         for name in ["a.eappx", "A.EAPPX", "game.eappxbundle", "Game.EAppxBundle"] {
+diff --git a/crates/xodus-cli/src/main.rs b/crates/xodus-cli/src/main.rs
+index 855f667..fea8aef 100644
+--- a/crates/xodus-cli/src/main.rs
++++ b/crates/xodus-cli/src/main.rs
+@@ -188,6 +188,8 @@ enum SubCommand {
+             help = "Resolve the download locations and stop without downloading"
+         )]
+         resolve_only: bool,
++        #[arg(long, help = "Retain the install receipt until the host records the install")]
++        host_registration: bool,
+     },
+     #[cfg(unix)]
+     #[command(about = "Run a Game with xodus wine")]
+@@ -466,6 +468,7 @@ async fn main() -> ExitCode {
+             store_id,
+             progress_json,
+             resolve_only,
++            host_registration,
+         } => {
+             commands::legacy_install::run(
+                 &client,
+@@ -477,6 +480,7 @@ async fn main() -> ExitCode {
+                 store_id,
+                 progress_json,
+                 resolve_only,
++                host_registration,
+             )
+             .await
+         }
