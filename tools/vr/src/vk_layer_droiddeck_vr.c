@@ -1154,8 +1154,12 @@ static void track_forget_device(VkDevice dev) {
 static VkResult finish_submit(struct tracked *slot, VkResult result, int pace) {
     // Keep the fence reserved until the wait ends. The completion thread can reset it once published.
     VkResult waited = VK_SUCCESS;
-    if (result == VK_SUCCESS && pace)
-        waited = slot->wait(slot->dev, 1, &slot->fence, VK_TRUE, 10000000ull);
+    if (result == VK_SUCCESS && pace) {
+        waited = slot->wait(slot->dev, 1, &slot->fence, VK_TRUE, 50000000ull);
+        static _Atomic int warned;
+        if (waited == VK_TIMEOUT && !atomic_exchange(&warned, 1))
+            say("%s", "compositor fence still pending after 50 ms, continuing asynchronously");
+    }
     track_submitted(slot, result);
     return waited == VK_ERROR_DEVICE_LOST ? waited : result;
 }
@@ -1170,9 +1174,9 @@ static VkResult submit_tracked(PFN_vkQueueSubmit next, VkQueue q, uint32_t count
     const VkFence mine = slot->fence;
     VkResult r = next(q, count, submits, fence ? fence : mine);
     if (r == VK_SUCCESS && fence) r = next(q, 0, NULL, mine);
-    int pace = g_pace_compositor && count;
-    for (uint32_t i = 0; pace && i < count; i++)
-        if (submits[i].waitSemaphoreCount) pace = 0;
+    int pace = 0;
+    for (uint32_t i = 0; g_pace_compositor && i < count; i++)
+        if (submits[i].commandBufferCount) { pace = 1; break; }
     return finish_submit(slot, r, pace);
 }
 
@@ -1186,9 +1190,9 @@ static VkResult submit2_tracked(PFN_vkQueueSubmit2 next, VkQueue q, uint32_t cou
     const VkFence mine = slot->fence;
     VkResult r = next(q, count, submits, fence ? fence : mine);
     if (r == VK_SUCCESS && fence) r = next(q, 0, NULL, mine);
-    int pace = g_pace_compositor && count;
-    for (uint32_t i = 0; pace && i < count; i++)
-        if (submits[i].waitSemaphoreInfoCount) pace = 0;
+    int pace = 0;
+    for (uint32_t i = 0; g_pace_compositor && i < count; i++)
+        if (submits[i].commandBufferInfoCount) { pace = 1; break; }
     return finish_submit(slot, r, pace);
 }
 

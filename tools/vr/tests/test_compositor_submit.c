@@ -23,7 +23,7 @@ static VkResult VKAPI_CALL create(VkDevice d, const VkFenceCreateInfo *ci, const
 static VkResult VKAPI_CALL wait_fence(VkDevice d, uint32_t n, const VkFence *f, VkBool32 all, uint64_t timeout) {
     assert(d == device && n == 1 && all);
     if (timeout) {
-        assert(g_pace_compositor && timeout == 10000000ull);
+        assert(g_pace_compositor && timeout == 50000000ull);
         assert(g_trk->state == TRACK_RESERVED && g_trk->fence == *f);
     }
     waits_seen++;
@@ -99,8 +99,15 @@ static void unavailable_tracking(int modern, int missing_sync, VkFence fence, Vk
 static void scenario(int modern, VkFence fence, VkResult submitStatus, VkResult markerStatus, VkResult completeStatus) {
     submit_result = submitStatus; marker_result = markerStatus; completion = completeStatus;
     submits_seen = waits_seen = markers_seen = 0;
-    VkSubmitInfo info = { .sType = VK_STRUCTURE_TYPE_SUBMIT_INFO };
-    VkSubmitInfo2 info2 = { .sType = VK_STRUCTURE_TYPE_SUBMIT_INFO_2 };
+    VkCommandBuffer cmd = (VkCommandBuffer)(uintptr_t)1;
+    VkCommandBufferSubmitInfo cb = { .sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_SUBMIT_INFO, .commandBuffer = cmd };
+    VkSemaphore ready = (VkSemaphore)(uintptr_t)2;
+    VkSemaphoreSubmitInfo sem = { .sType = VK_STRUCTURE_TYPE_SEMAPHORE_SUBMIT_INFO, .semaphore = ready };
+    VkPipelineStageFlags stage = VK_PIPELINE_STAGE_ALL_COMMANDS_BIT;
+    VkSubmitInfo info = { .sType = VK_STRUCTURE_TYPE_SUBMIT_INFO, .commandBufferCount = 1, .pCommandBuffers = &cmd,
+        .waitSemaphoreCount = 1, .pWaitSemaphores = &ready, .pWaitDstStageMask = &stage };
+    VkSubmitInfo2 info2 = { .sType = VK_STRUCTURE_TYPE_SUBMIT_INFO_2, .commandBufferInfoCount = 1, .pCommandBufferInfos = &cb,
+        .waitSemaphoreInfoCount = 1, .pWaitSemaphoreInfos = &sem };
     VkResult r = modern ? submit2_tracked(submit2, (VkQueue)device, 1, &info2, fence)
                         : submit_tracked(submit1, (VkQueue)device, 1, &info, fence);
     VkResult tracking = submitStatus == VK_SUCCESS && fence ? markerStatus : submitStatus;
