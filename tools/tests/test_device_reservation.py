@@ -24,6 +24,19 @@ class ReservationTest(unittest.TestCase):
         self.assertFalse(self.take("linux"))
         self.assertNotIn("id", lease.public(self.state, 110, 900))
 
+    def test_new_work_checks_the_admitting_touch(self):
+        for status in ({"handoffRequested": True}, {"human": True}, {"waiting": ["other"]}, None):
+            with patch.object(lease, "guard", return_value=status) as guard:
+                with self.assertRaises(lease.LeaseError):
+                    with lease.working("adb", "device", "package", new_work=True):
+                        self.fail("started new work during handoff")
+                guard.assert_called_once()
+                with lease.working("adb", "device", "package"):
+                    pass
+        with patch.object(lease, "guard", return_value={"status": "reserved", "waiting": []}):
+            with lease.working("adb", "device", "package", new_work=True):
+                pass
+
     def test_watermark_shows_task_without_changing_cli_identity(self):
         self.state["lease"].update(owner="Claude@desktop/abc", purpose="  Library\nratings ", pr=4114, hidden=140)
         self.take("linux", queue=True)

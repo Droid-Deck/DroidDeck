@@ -136,16 +136,57 @@ class SessionEfficiencyTest(unittest.TestCase):
             with patch.dict("os.environ", ADB_SERIAL="device", DD_LEASE="lease"), \
                     patch.object(meter, "check_session", side_effect=[initial, last]), \
                     patch.object(meter, "game_layers", side_effect=[["live"], layers]), \
-                    patch.object(meter, "check_handoff") as handoff, patch.object(meter, "shell") as shell:
+                    patch.object(meter, "shell") as shell:
                 shell.side_effect = [f"package:{meter.PACKAGE} uid:10001", "trace\nDONE"]
                 with self.assertRaisesRegex(ValueError, "changed"):
                     meter.capture(args)
-                handoff.assert_called_once()
+                self.assertTrue(shell.call_args.kwargs["new_work"])
                 self.assertEqual(shell.call_count, 2)
                 command = shell.call_args.args[0]
                 self.assertLess(command.index("trap "), command.index("base64 -d"))
                 self.assertIn(hashlib.sha256(args.meter.read_bytes()).hexdigest(), command)
                 self.assertNotIn("ddmeter-", command)
+
+    def test_alternate_package_record_survives_replay(self):
+        package = "com.droiddeck.launcher.debug"
+        args = SimpleNamespace(appid=42, meter=Path(__file__), seconds=8, game="game", scene="title", hud="off")
+        with patch.dict("os.environ", ADB_SERIAL="d", DD_LEASE="lease", DROIDDECK_PACKAGE=package), \
+                patch.object(meter, "check_session", return_value=("abc", None, "session")) as check, \
+                patch.object(meter, "game_layers", return_value=["live"]) as layers, \
+                patch.object(meter, "shell", side_effect=[f"package:{package} uid:10001", "trace\nDONE"]):
+            record = meter.capture(args)
+            check.assert_called_with(42, package)
+            layers.assert_called_with(package)
+        self.assertEqual(record["package"], package)
+        record.update(uid=10001, seconds=1, layers=["a", "b"],
+                      trace=sample()["trace"].replace(meter.HOST, package[-15:]))
+        self.assertAlmostEqual(meter.analyze(record)["groups"]["host"]["core_pct"], 10)
+
+    def test_new_probe_admitted_by_controller(self):
+        with patch.object(meter, "ctl") as ctl:
+            meter.shell("measure", new_work=True)
+            ctl.assert_called_once_with("adb", "--new-work", "shell", "measure", timeout=60)
+
+    @unittest.skipUnless(sys.platform.startswith("linux"), "requires POSIX shell utilities")
+    def test_display_failure_reaps_running_meter(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder)
+            script = meter.script_for(b'#!/bin/sh\necho $$ > pid\nexec sleep 8\n', 10001, 8, ["surface"])
+            script = script.replace("/data/local/tmp/", "./")
+            demo = """settings() { echo 57; }
+dumpsys() {
+    case "${2:-}" in
+        --displays) echo activeModeId=1 ;;
+        --latency) test ! -f pid ;;
+        *) echo 'Thermal Status: 0' ;;
+    esac
+}
+"""
+            result = subprocess.run(["sh", "-c", demo + script], cwd=path, timeout=4, capture_output=True)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertFalse(list(path.glob("ddscan.*")))
+            with self.assertRaises(ProcessLookupError):
+                meter.os.kill(int((path / "pid").read_text()), 0)
 
     def test_timeout_stops_only_the_controller_tree(self):
         with patch.object(subprocess, "Popen") as popen, patch.object(subprocess, "run") as run, \

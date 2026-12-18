@@ -20,7 +20,7 @@ PACKAGE = "com.droiddeck.launcher"
 HOST = PACKAGE[-15:]
 
 
-def scheduler(lines, uid, game):
+def scheduler(lines, uid, game, host=HOST):
     marks = [{}, {}]
     for line in lines:
         if not line.startswith("T "):
@@ -34,7 +34,7 @@ def scheduler(lines, uid, game):
     stable = {k for k in first.keys() & last.keys() if first[k][0] == last[k][0]}
     leaders = {(u, p): first[u, p, t][-1] for u, p, t in stable
                if p == t and first[u, p, t][-1] == last[u, p, t][-1]}
-    for expected in (HOST, game):
+    for expected in (host, game):
         if sum(u == uid and name == expected for (u, _), name in leaders.items()) != 1:
             raise ValueError(f"expected one stable {expected} process")
     roles = {}
@@ -61,7 +61,7 @@ def scheduler(lines, uid, game):
             group = proc
         elif proc == game:
             group = "game"
-        elif proc == HOST:
+        elif proc == host:
             group = "host"
         elif proc.startswith("steam"):
             group = "steam"
@@ -149,9 +149,10 @@ def analyze(record):
     seconds = (end - start) * 1e-9
     if abs(seconds - record["seconds"]) > .15:
         raise ValueError("invalid measurement duration")
-    if record["game"] == HOST:
+    host = record.get("package", PACKAGE)[-15:]
+    if record["game"] == host:
         raise ValueError("game and launcher must be distinct")
-    result = scheduler(lines, record["uid"], record["game"])
+    result = scheduler(lines, record["uid"], record["game"], host)
     flags = []
     try:
         result.update(display(lines, len(record["layers"]), start, end))
@@ -202,8 +203,9 @@ def ctl(*args, timeout=60):
         return out.strip()
 
 
-def shell(script, timeout=60):
-    return ctl("adb", "shell", script, timeout=timeout)
+def shell(script, timeout=60, *, new_work=False):
+    options = ["--new-work"] if new_work else []
+    return ctl("adb", *options, "shell", script, timeout=timeout)
 
 
 def check_handoff():
@@ -212,22 +214,23 @@ def check_handoff():
         raise ValueError("device handoff requested")
 
 
-def check_session(appid):
+def check_session(appid, package=PACKAGE):
     check_handoff()
     state = json.loads(ctl("state"))
     session = state["session"]
     if session["phase"] != "READY" or (session.get("focus") or {}).get("focusedApp") != appid:
         raise ValueError("expected the requested Steam game in focus")
-    if PACKAGE + "/" not in shell("dumpsys activity activities | grep -m1 topResumedActivity"):
+    foreground = shell("dumpsys activity activities | grep -m1 topResumedActivity")
+    if not re.search(rf"(?<![\w.]){re.escape(package)}/", foreground):
         raise ValueError("launcher not in foreground")
     return state["apkCommit"], state.get("lab"), session["id"]
 
 
-def game_layers():
+def game_layers(package):
     names = shell("dumpsys SurfaceFlinger --list").splitlines()
     layers = sorted(n for n in names if re.search(r"#\d+$", n) and
                     (n.startswith("droiddeck_wayland_game#") or
-                     (n.startswith(f"SurfaceView[{PACKAGE}/") and "(BLAST)" in n)))
+                     (n.startswith(f"SurfaceView[{package}/") and "(BLAST)" in n)))
     if not 1 <= len(layers) <= 5:
         raise ValueError("no bounded game surface set")
     return layers
@@ -241,7 +244,16 @@ def script_for(binary, uid, seconds, layers):
     return f"""set -eu
 umask 077
 tmp=$(mktemp -d /data/local/tmp/ddscan.XXXXXXXX)
-trap 'rm -f "$tmp/meter" "$tmp/sample" "$tmp/display"; rmdir "$tmp"' EXIT
+pid=
+cleanup_meter() {{
+    if [ -n "$pid" ]; then
+        kill "$pid" 2>/dev/null || true
+        wait "$pid" 2>/dev/null || true
+    fi
+    rm -f "$tmp/meter" "$tmp/sample" "$tmp/display"
+    rmdir "$tmp"
+}}
+trap cleanup_meter EXIT
 echo {payload} | base64 -d | gzip -dc > "$tmp/meter"
 test "$(sha256sum "$tmp/meter" | cut -d' ' -f1)" = {digest}
 chmod 700 "$tmp/meter"
@@ -260,7 +272,10 @@ while kill -0 "$pid" 2>/dev/null; do
     sleep .5
     sample_layers >> "$tmp/display"
 done
-wait "$pid"
+result=0
+wait "$pid" || result=$?
+pid=
+test "$result" = 0
 sample_layers >> "$tmp/display"
 condition
 cat "$tmp/sample" "$tmp/display"
@@ -270,24 +285,26 @@ echo DONE"""
 def capture(args):
     if not os.environ.get("ADB_SERIAL") or not os.environ.get("DD_LEASE"):
         raise ValueError("set ADB_SERIAL and DD_LEASE for a reserved device")
-    build, lab, session = check_session(args.appid)
-    info = shell(f"cmd package list packages -U {PACKAGE}")
-    match = re.search(rf"(?m)^package:{re.escape(PACKAGE)} uid:(\d+)$", info)
+    package = os.environ.get("DROIDDECK_PACKAGE", PACKAGE)
+    if not re.fullmatch(r"[A-Za-z]\w*(?:\.[A-Za-z]\w*)+", package, re.ASCII) or args.game == package[-15:]:
+        raise ValueError("invalid launcher package or game name")
+    build, lab, session = check_session(args.appid, package)
+    info = shell(f"cmd package list packages -U {package}")
+    match = re.search(rf"(?m)^package:{re.escape(package)} uid:(\d+)$", info)
     if not match:
         raise ValueError("missing package UID")
     uid = int(match[1])
-    layers = game_layers()
+    layers = game_layers(package)
     script = script_for(args.meter.read_bytes(), uid, args.seconds, layers)
     command = "su -c " + shlex.quote(script)
     if len(command.encode()) > 24000:
         raise ValueError("probe command too large, use a stripped release binary")
-    check_handoff()
-    trace = shell(command, timeout=args.seconds + 100)
+    trace = shell(command, timeout=args.seconds + 100, new_work=True)
     if not trace.endswith("\nDONE"):
         raise ValueError("incomplete capture")
-    if (build, lab, session) != check_session(args.appid) or layers != game_layers():
+    if (build, lab, session) != check_session(args.appid, package) or layers != game_layers(package):
         raise ValueError("build, session or layer set changed")
-    return dict(build=build, lab=lab, appid=args.appid, uid=uid, game=args.game, scene=args.scene,
+    return dict(build=build, lab=lab, package=package, appid=args.appid, uid=uid, game=args.game, scene=args.scene,
                 hud=args.hud, seconds=args.seconds, layers=layers, trace=trace)
 
 
@@ -307,7 +324,7 @@ def main():
     args = parser.parse_args()
     try:
         if args.command == "capture":
-            if not 8 <= args.seconds <= 120 or args.appid <= 0 or args.game == HOST:
+            if not 8 <= args.seconds <= 120 or args.appid <= 0:
                 parser.error("invalid duration, app ID or game name")
             if args.output.exists():
                 parser.error("choose a new output path")
@@ -319,7 +336,7 @@ def main():
                 record = json.load(f)
         result = analyze(record)
         metadata = {k: record[k] for k in ("build", "appid", "game", "scene", "hud")}
-        print(json.dumps(metadata | {"lab": record.get("lab")} | result))
+        print(json.dumps(metadata | {"lab": record.get("lab"), "package": record.get("package", PACKAGE)} | result))
         return 2 if result["flags"] else 0
     except subprocess.TimeoutExpired:
         parser.error("device command timed out")

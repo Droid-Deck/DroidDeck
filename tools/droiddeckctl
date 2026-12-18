@@ -2400,7 +2400,7 @@ def main(argv: list[str] | None = None) -> int:
             if args.command in ("reservation", "release", "hold", "hide", "displays", "thermal", "screenshot"):
                 result = execute(args, adb, serial)
             else:
-                with leases.working(adb, serial, PACKAGE):
+                with leases.working(adb, serial, PACKAGE, new_work=args.command == "adb" and args.new_work):
                     if args.command == "adb":
                         return subprocess.call([adb, "-s", serial, *args.arguments])
                     if args.command == "install":

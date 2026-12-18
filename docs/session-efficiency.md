@@ -8,6 +8,8 @@ no extra permissions. Replay needs only Python 3.10 or newer and a saved capture
 ## Capture
 
 1. [Reserve the device](device-reservations.md) and set `ADB_SERIAL` and `DD_LEASE`.
+   Set `DROIDDECK_PACKAGE` for an alternate build as with `droiddeckctl`. The package is
+   stored in the trace so replay can identify the launcher without the original environment.
 2. Build the probe yourself. The command below uses a Linux NDK host. Choose the corresponding
    host directory and compiler wrapper on macOS or Windows. Capture runs this executable as root.
    Only pass a binary you trust.
@@ -29,7 +31,8 @@ python3 tools/session_efficiency.py replay /tmp/title-1.json.gz
 Capture checks the APK commit, active Lab label, session, foreground app, game and candidate surfaces at both
 ends. It runs for 8–120 seconds plus setup and final checks. It never launches a game, resets
 SurfaceFlinger statistics or changes charging. Release the device after restoring your session
-and settings. Pending handoffs block a new capture. The probe is unpacked, verified and cleaned up
+and settings. The probe uses `droiddeckctl adb --new-work` to check the admitting lease for a
+pending handoff. The probe is unpacked, verified and cleaned up
 inside one device command, so a later handoff does not require a second command to delete it.
 Use a stripped binary if the encoded command exceeds the size limit. Replay reports `lab` as
 null for older traces without that field and captures without an active Lab label.
