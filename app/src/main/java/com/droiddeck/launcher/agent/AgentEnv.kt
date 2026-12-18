@@ -248,7 +248,7 @@ object AgentPrefs {
             .put("types", JSONObject(all.mapValues { typeName(it.value) }))
     }
 
-    /** JSON numbers lose Int/Long/Float, so `get` reports each stored type for `set` to keep. */
+    //  JSON numbers lose Int/Long/Float, so `get` reports each stored type for `set` to keep.
     internal fun typeName(value: Any?): String = when (value) {
         is Boolean -> "bool"
         is Int -> "int"
