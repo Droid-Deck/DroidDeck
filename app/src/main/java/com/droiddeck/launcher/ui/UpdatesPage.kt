@@ -203,7 +203,7 @@ private fun SectionLabel(text: String, top: androidx.compose.ui.unit.Dp = 4.dp) 
     )
 }
 
-/** What is installed: which kind of build, its version and versionCode, and its commit, as the first thing on the page. */
+// What is installed: which kind of build, its version and versionCode, and its commit, as the first thing on the page.
 @Composable
 private fun InstalledCard(s: FrontEndState, u: UpdatesState, me: AppUpdates.Installed) {
     val colors = MaterialTheme.colorScheme
@@ -401,7 +401,7 @@ private fun StatusPanel(s: FrontEndState, u: UpdatesState, ua: UpdatesActions, m
     }
 }
 
-/** A switch that installs a build made before the installed one; Android keeps the app's data across it. */
+// A switch that installs a build made before the installed one; Android keeps the app's data across it.
 @Composable
 private fun OlderNote(installedAt: Long) {
     val context = LocalContext.current
