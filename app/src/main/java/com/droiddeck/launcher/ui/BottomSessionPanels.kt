@@ -28,7 +28,7 @@ import androidx.compose.ui.unit.sp
 import com.droiddeck.launcher.input.SecondScreenMode
 
 @Composable
-internal fun BottomSessionPanel(mode: SecondScreenMode, actions: BottomPageActions) {
+internal fun BottomSessionPanel(mode: SecondScreenMode, actions: BottomPageActions, companion: CompanionPanelState) {
     val colors = MaterialTheme.colorScheme
     Box(Modifier.fillMaxSize().background(colors.background)) {
         if (mode.dashboardPanel) {
@@ -45,7 +45,7 @@ internal fun BottomSessionPanel(mode: SecondScreenMode, actions: BottomPageActio
             when (mode) {
                 SecondScreenMode.GUIDES -> GuidesPanel(actions.runningGame)
                 SecondScreenMode.MIRROR -> MirrorPanel(actions)
-                SecondScreenMode.COMPANION -> CompanionPanel()
+                SecondScreenMode.COMPANION -> CompanionPanel(companion)
                 SecondScreenMode.STEAM_QAM -> SteamQamPanel()
                 SecondScreenMode.ART -> ArtPanel(actions.runningGame)
                 else -> Unit

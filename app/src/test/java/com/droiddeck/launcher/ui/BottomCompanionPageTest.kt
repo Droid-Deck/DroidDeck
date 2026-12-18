@@ -3,6 +3,7 @@ package com.droiddeck.launcher.ui
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
+import org.junit.Assert.assertNull
 import org.junit.Test
 
 class BottomCompanionPageTest {
@@ -55,5 +56,64 @@ class BottomCompanionPageTest {
         panel.updateGame(stardew, setOf(stardew, portal))
         assertTrue(panel.view.libraryOpen)
         assertTrue(panel.view.restartNeeded)
+    }
+    @Test
+    fun lateOperationRecordsRestartForItsRunningGameButDoesNotOpenAnotherGamesList() {
+        val panel = CompanionPanelState()
+        panel.updateGame(stardew, setOf(stardew))
+        val old = panel.view.game
+        val key = panel.jobKey(old)
+        panel.updateGame(portal, setOf(stardew, portal))
+        assertFalse(panel.jobKey(panel.view.game) == key)
+        panel.changePackage(old, keepLibraryOpen = true, restartNeeded = true) {}
+        assertFalse(panel.view.libraryOpen)
+        assertFalse(panel.view.restartNeeded)
+        panel.updateGame(stardew, setOf(stardew, portal))
+        assertEquals(key, panel.jobKey(panel.view.game))
+        assertTrue(panel.view.libraryOpen)
+        assertTrue(panel.view.restartNeeded)
+    }
+
+    @Test
+    fun failedEnableDoesNotCreateOrClearARealRestartNotice() {
+        val panel = CompanionPanelState()
+        panel.updateGame(stardew, setOf(stardew))
+        fun fail() {
+            val result = runCatching {
+                panel.changePackage(panel.view.game, keepLibraryOpen = true, restartNeeded = true) {
+                    error("Missing game files")
+                }
+            }
+            assertTrue(result.isFailure)
+        }
+        fail()
+        assertFalse(panel.view.restartNeeded)
+        panel.changePackage(panel.view.game, keepLibraryOpen = true, restartNeeded = true) {}
+        fail()
+        assertTrue(panel.view.restartNeeded)
+    }
+
+    @Test
+    fun changingSessionsInvalidatesAppRunsEvenIfTheAppIdIsTheSame() {
+        val panel = CompanionPanelState()
+        panel.updateSession("old", running = true)
+        panel.updateGame(stardew, null)
+        val old = panel.view.game
+        panel.changePackage(old, keepLibraryOpen = true, restartNeeded = true) {}
+        panel.updateSession("new", running = true)
+        panel.updateGame(stardew, null)
+        panel.changePackage(old, keepLibraryOpen = true, restartNeeded = true) {
+            error("Old job must not enable itself in a new run")
+        }
+        assertFalse(panel.view.restartNeeded)
+        assertFalse(panel.view.libraryOpen)
+    }
+
+    @Test
+    fun unrelatedStatusDoesNotHideOrDuplicateRestartNotice() {
+        assertEquals("Restart · Imported", companionPackageStatus("Imported", "Restart"))
+        assertEquals("Restart", companionPackageStatus("Restart", "Restart"))
+        assertEquals("Imported", companionPackageStatus("Imported", null))
+        assertNull(companionPackageStatus(null, null))
     }
 }

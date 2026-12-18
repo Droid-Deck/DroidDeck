@@ -1527,7 +1527,9 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
                         window.setBackgroundDrawable(android.graphics.drawable.ColorDrawable(android.graphics.Color.BLACK))
                     },
                 )
-                LaunchedEffect(AgentGuest.focusRevision, secondScreenDisplays.isNotEmpty(), drawerGameInventoryRevision) {
+                LaunchedEffect(AgentGuest.focusRevision, secondScreenDisplays.isNotEmpty(), drawerGameInventoryRevision, SessionState.running) {
+                    val companionSessionId = SessionState.sessionId
+                    companionPanel.updateSession(companionSessionId, SessionState.running)
                     val startingActiveEffectsProfileId =
                         SessionPrefs.activeScreenEffectsProfileId(this@SessionActivity)
                     val (nextGame, visibleSteamApps) = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
@@ -1585,7 +1587,9 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
                         }
                         frameGenActiveGameName = target.second?.name
                     }
-                    com.droiddeck.launcher.ui.CompanionUi.panel.updateGame(nextGame?.toLongOrNull(), visibleSteamApps)
+                    if (SessionState.running && companionSessionId == SessionState.sessionId) {
+                        companionPanel.updateGame(nextGame?.toLongOrNull(), visibleSteamApps)
+                    }
                     if (nextGame != gestureGame) {
                         gestureGame = nextGame
                         refreshGestureConfig()
@@ -5534,8 +5538,10 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         onDeckPanel = ::selectDeckPanel,
     )
 
+    internal val companionPanel = com.droiddeck.launcher.ui.CompanionPanelState()
+
     private fun bottomPanel(mode: SecondScreenMode): (@androidx.compose.runtime.Composable () -> Unit)? =
-        if (!mode.sessionPanel) null else ({ DroidDeckTheme { com.droiddeck.launcher.ui.BottomSessionPanel(mode, bottomActions()) } })
+        if (!mode.sessionPanel) null else ({ DroidDeckTheme { com.droiddeck.launcher.ui.BottomSessionPanel(mode, bottomActions(), companionPanel) } })
 
     private fun bottomActions() = BottomPageActions(
         takeScreenshot = ::captureScreenshot,
@@ -7993,7 +7999,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
                 secondScreenMode.sessionPanel -> androidx.compose.foundation.layout.Column(Modifier.fillMaxSize()) {
                     com.droiddeck.launcher.ui.BottomScreenBar(bar(getString(secondScreenMode.label)))
                     androidx.compose.foundation.layout.Box(Modifier.fillMaxWidth().weight(1f)) {
-                        com.droiddeck.launcher.ui.BottomSessionPanel(secondScreenMode, bottomActions())
+                        com.droiddeck.launcher.ui.BottomSessionPanel(secondScreenMode, bottomActions(), companionPanel)
                     }
                 }
                 else -> com.droiddeck.launcher.ui.BottomScreenBar(bar(null))
@@ -8201,6 +8207,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
     }
 
     override fun onDestroy() {
+        companionPanel.updateSession(null, running = false)
         com.droiddeck.launcher.session.KeepTopActivity.end()
         com.droiddeck.launcher.agent.AgentDrawer.detach(agentDrawerHost)
         com.droiddeck.launcher.power.PowerManager.setTargetListener {}
