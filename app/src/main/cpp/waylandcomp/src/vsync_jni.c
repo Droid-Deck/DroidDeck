@@ -2,6 +2,7 @@
 #include <android/choreographer.h>
 #include <jni.h>
 #include <stdatomic.h>
+#include <time.h>
 #include "sc_layer.h"
 
 extern void droiddeck_wayland_vsync(int64_t frame_time_ns);
@@ -17,10 +18,18 @@ static void on_vsync(const AChoreographerFrameCallbackData *data, void *token) {
         const int64_t period = count > 1 ?
             AChoreographerFrameCallbackData_getFrameTimelineExpectedPresentationTimeNanos(data, 1) -
             AChoreographerFrameCallbackData_getFrameTimelineExpectedPresentationTimeNanos(data, 0) : 0;
+        int64_t frame = AChoreographerFrameCallbackData_getFrameTimeNanos(data);
+        // Match Java Choreographer.doFrame when a stalled looper misses whole refreshes.
+        struct timespec ts;
+        if (period > 0 && frame > 0 && clock_gettime(CLOCK_MONOTONIC, &ts) == 0) {
+            const int64_t now = (int64_t)ts.tv_sec * 1000000000 + ts.tv_nsec;
+            const int64_t late = now - frame;
+            if (late >= period) frame = now - late % period;
+        }
         sc_layer_frame_timeline(
             AChoreographerFrameCallbackData_getFrameTimelineExpectedPresentationTimeNanos(data, index),
             AChoreographerFrameCallbackData_getFrameTimelineDeadlineNanos(data, index), period);
-        droiddeck_wayland_vsync(AChoreographerFrameCallbackData_getFrameTimeNanos(data));
+        droiddeck_wayland_vsync(frame);
         AChoreographer_postVsyncCallback(AChoreographer_getInstance(), on_vsync, token);
     }
 }
