@@ -403,12 +403,12 @@ class ExperimentalProtonsTest {
     }
 
     @Test
-    fun aReplacedBuildIsForgottenWhileNeitherBuildIsInstalled() {
+    fun aReplacedBuildIsForgottenAfterTheNewBuildIsPlaced() {
         val tools = temp.newFolder("tools")
         build(File(tools, "Experimental-A"), "old")
         val forgotten = ArrayList<String>()
         assertTrue(ExperimentalProtons.placeTree(build(File(tools, "staged"), "new"), tools, "Experimental-A") {
-            assertFalse(File(tools, it).exists())
+            assertEquals("new", File(File(tools, it), "marker").readText())
             forgotten.add(it)
         })
         assertEquals(listOf("Experimental-A"), forgotten)

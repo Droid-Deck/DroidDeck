@@ -88,27 +88,33 @@ object ComponentsManager {
     private fun sha256String(value: String): String =
         MessageDigest.getInstance("SHA-256").digest(value.toByteArray()).joinToString("") { "%02x".format(it.toInt() and 0xff) }
 
-    private fun componentWriteKey(context: Context, proton: Proton): String {
+    private fun canonicalGuest(context: Context, proton: Proton): String {
         val base = runCatching { root(context).canonicalFile }.getOrElse { root(context).absoluteFile }
         val real = runCatching { proton.dir.canonicalFile }.getOrNull()
-        val guest = when {
+        return when {
             real == null -> proton.guestPath
             real.path == base.path -> "/"
             real.path.startsWith(base.path.trimEnd('/') + "/") -> real.path.removePrefix(base.path.trimEnd('/'))
             else -> proton.guestPath
         }.trimEnd('/').ifEmpty { "/" }
-        return sha256String(guest)
     }
+
+    private fun componentWriteKey(context: Context, proton: Proton): String = sha256String(canonicalGuest(context, proton))
 
     private fun selectorStateDirs(context: Context, proton: Proton): List<File> {
         val build = sha256String(proton.version)
         val raw = proton.guestPath
+        val canonical = canonicalGuest(context, proton)
         val variants = linkedSetOf(componentWriteKey(context, proton))
-        listOf(raw, raw.trimEnd('/'), raw.trimEnd('/') + "/", raw + "/").forEach { guest ->
+        listOf(canonical, canonical.trimEnd('/'), canonical.trimEnd('/') + "/", canonical + "/",
+            raw, raw.trimEnd('/'), raw.trimEnd('/') + "/", raw + "/").forEach { guest ->
             if (guest.isNotEmpty()) variants += sha256String(guest)
         }
         return variants.map { File(root(context), "$LAUNCH_DIR/applied/$it/$build") }
     }
+
+    private fun canonicalSelectorStateDir(context: Context, proton: Proton) =
+        File(root(context), "$LAUNCH_DIR/applied/${componentWriteKey(context, proton)}/${sha256String(proton.version)}")
 
     private fun selectorJournalDir(context: Context, proton: Proton): File? {
         val journals = selectorStateDirs(context, proton).filter { dir ->
@@ -121,8 +127,9 @@ object ComponentsManager {
 
     // The launch selector keeps its own rollback journal beside the Manager's active package. A
     // pending marker stops launch and manual recovery while the Manager installs and publishes.
-    private fun beginComponentHandoff(context: Context, proton: Proton, comp: String): File? {
-        val dir = selectorJournalDir(context, proton) ?: return null
+    private fun beginComponentHandoff(context: Context, proton: Proton, comp: String): File {
+        val dir = selectorJournalDir(context, proton) ?: canonicalSelectorStateDir(context, proton)
+        check(dir.isDirectory || dir.mkdirs()) { "Could not create the component state directory" }
         val marker = File(dir, "manager-pending.$comp")
         val tmp = File(dir, marker.name + ".tmp")
         writeSynced(tmp, "pending\n")
@@ -131,7 +138,12 @@ object ComponentsManager {
     }
 
     private fun finishComponentHandoff(markers: Collection<File>) {
-        markers.forEach { marker -> runCatching { marker.delete() }.onFailure { Log.w(TAG, "clear component handoff", it) } }
+        markers.forEach { marker ->
+            runCatching {
+                marker.delete()
+                File(marker.parentFile, "manager-pending").delete()
+            }.onFailure { Log.w(TAG, "clear component handoff", it) }
+        }
     }
 
     private fun recordComponentHandoff(context: Context, proton: Proton, comp: String, rels: Collection<String>) {
@@ -151,17 +163,29 @@ object ComponentsManager {
 
     // The wrapper lease uses flock; Python manual recovery uses a POSIX write lock on the same
     // file so Components Manager swaps and restores cannot overlap a recovery writer.
-    private fun <T> withComponentWriteLock(context: Context, proton: Proton, block: () -> T): T {
+    private fun checkWritable(context: Context, proton: Proton) {
+        check(!pendingComponentRecovery(context, proton)) {
+            context.getString(R.string.cmgr_recovery_pending, proton.name)
+        }
+        selectorJournalDir(context, proton)
+    }
+
+    private fun <T> withComponentWriteLock(context: Context, proton: Proton, busy: (() -> T)? = null, block: () -> T): T {
         val locks = File(root(context), "$LAUNCH_DIR/locks").apply { mkdirs() }
         val key = componentWriteKey(context, proton)
         RandomAccessFile(File(locks, "$key.write.lock"), "rw").use { file ->
             file.channel.use { channel ->
-                val held = channel.lock()
+                val held = if (busy == null) channel.lock() else try {
+                    channel.tryLock()
+                } catch (_: java.nio.channels.OverlappingFileLockException) {
+                    null
+                }
+                if (held == null) {
+                    checkWritable(context, proton)
+                    return busy!!()
+                }
                 try {
-                    check(!pendingComponentRecovery(context, proton)) {
-                        context.getString(R.string.cmgr_recovery_pending, proton.name)
-                    }
-                    selectorJournalDir(context, proton)
+                    checkWritable(context, proton)
                     return block()
                 } finally {
                     held.release()
@@ -169,6 +193,10 @@ object ComponentsManager {
             }
         }
     }
+
+    private fun protonIdentity(p: Proton): String = runCatching {
+        sha256String(p.version + ":" + Hashes.sha256(File(p.dir, "version")) + ":" + Hashes.sha256(File(p.dir, "proton")))
+    }.getOrDefault(p.version)
 
 
     private fun root(context: Context) = LinuxRuntime.rootDir(context)
@@ -539,9 +567,10 @@ object ComponentsManager {
         ?.sortedWith(newestFirst { it.version.ifEmpty { it.file } })
         ?: emptyList()
 
-    private data class InstalledFiles(val hashes: Map<String, String>, val rels: List<String>)
+    private data class InstalledFiles(val hashes: Map<String, String>, val rels: List<String>, val pending: File)
 
-    private fun installFiles(context: Context, dir: File, comp: String, wcp: File): InstalledFiles {
+    private fun installFiles(context: Context, p: Proton, comp: String, wcp: File): InstalledFiles {
+        val dir = p.dir
         val staged = File(dataDir(context), "staging-${System.nanoTime()}")
         val touched = LinkedHashSet<String>()
         try {
@@ -557,6 +586,8 @@ object ComponentsManager {
                 }
             }
             require(File(staged, "files").isDirectory) { "${wcp.name} has no files/" }
+            // Stage first: a verified no-write failure must not leave a launch-blocking marker.
+            val pending = beginComponentHandoff(context, p, comp)
             if (comp == "fex" && !bionicTool(dir.name)) {
                 FEX_FILES.filter { it.endsWith(".so") && !File(staged, it).isFile }.forEach {
                     File(dir, it).delete()
@@ -587,7 +618,7 @@ object ComponentsManager {
                 hashes[rel] = Hashes.sha256(dst)
                 touched += rel
             }
-            return InstalledFiles(hashes, touched.toList())
+            return InstalledFiles(hashes, touched.toList(), pending)
         } finally {
             staged.deleteRecursively()
         }
@@ -879,30 +910,35 @@ object ComponentsManager {
         val info = packageInfo(context, wcp)
         requireSelectable(context, info.comp)
         requireFits(p, info)
-        return withComponentWriteLock(context, p) {
+        val queued = {
+            val state = loadState(context)
+            state.sub("queued").sub(p.id).put(info.comp, JSONObject().put("kind", "package").put("file", wcp.name).put("label", info.version)
+                .put("target", protonIdentity(p)).apply { if (auto) put("auto", true) })
+            saveState(context, state)
+            context.getString(R.string.cmgr_swap_queued, LABEL[info.comp], info.version, p.name)
+        }
+        if (inUse(context, p)) return queued()
+        return withComponentWriteLock(context, p, busy = queued) {
             val state = loadState(context)
             if (inUse(context, p)) {
-                state.sub("queued").sub(p.id).put(info.comp, JSONObject().put("kind", "package").put("file", wcp.name).put("label", info.version)
-                    .apply { if (auto) put("auto", true) })
+                queued()
+            } else {
+                val pending = applyPackage(context, p, info, wcp, state, auto)
+                state.sub("queued").optJSONObject(p.id)?.remove(info.comp)
                 saveState(context, state)
-                return@withComponentWriteLock context.getString(R.string.cmgr_swap_queued, LABEL[info.comp], info.version, p.name)
+                finishComponentHandoff(listOf(pending))
+                context.getString(R.string.cmgr_swap_done, LABEL[info.comp], info.version, p.name)
             }
-            val pending = applyPackage(context, p, info, wcp, state, auto)
-            state.sub("queued").optJSONObject(p.id)?.remove(info.comp)
-            saveState(context, state)
-            finishComponentHandoff(listOfNotNull(pending))
-            context.getString(R.string.cmgr_swap_done, LABEL[info.comp], info.version, p.name)
         }
     }
 
     private fun requireFits(p: Proton, info: Package) =
         check(info.comp != "fex" || fexFits(p.dir.name, info.file)) { "${info.file} is not a FEX build for ${p.name}" }
 
-    private fun applyPackage(context: Context, p: Proton, info: Package, wcp: File, state: JSONObject, auto: Boolean = false): File? {
+    private fun applyPackage(context: Context, p: Proton, info: Package, wcp: File, state: JSONObject, auto: Boolean = false): File {
         requireFits(p, info)
         ensureOriginal(context, p, info.comp, state)
-        val pending = beginComponentHandoff(context, p, info.comp)
-        val installed = installFiles(context, p.dir, info.comp, wcp)
+        val installed = installFiles(context, p, info.comp, wcp)
         recordComponentHandoff(context, p, info.comp, installed.rels)
         state.sub("active").sub(p.id).put(info.comp, JSONObject()
             .put("file", wcp.name).put("label", info.version).put("protonVersion", p.version)
@@ -910,7 +946,7 @@ object ComponentsManager {
             .put("at", System.currentTimeMillis() / 1000)
             .apply { if (auto) put("auto", true) })
         Log.i(TAG, "swapped ${info.comp} ${info.version} into ${p.name} ${p.version}")
-        return pending
+        return installed.pending
     }
 
     fun restore(context: Context, protonId: String, comp: String, protonVersion: String): String = synchronized(lock) {
@@ -918,18 +954,25 @@ object ComponentsManager {
         val p = proton(context, protonId)
         val wcp = File(originalsDir(context), "$protonId/${safeName(protonVersion)}/$comp.wcp")
         check(wcp.isFile) { context.getString(R.string.cmgr_original_missing) }
-        return withComponentWriteLock(context, p) {
+        val queued = {
+            val state = loadState(context)
+            state.sub("queued").sub(p.id).put(comp, JSONObject().put("kind", "original").put("protonVersion", protonVersion)
+                .put("label", "Original $protonVersion").put("target", protonIdentity(p)))
+            saveState(context, state)
+            context.getString(R.string.cmgr_restore_queued, LABEL[comp], p.name)
+        }
+        if (inUse(context, p)) return queued()
+        return withComponentWriteLock(context, p, busy = queued) {
             val state = loadState(context)
             if (inUse(context, p)) {
-                state.sub("queued").sub(p.id).put(comp, JSONObject().put("kind", "original").put("protonVersion", protonVersion).put("label", "Original $protonVersion"))
+                queued()
+            } else {
+                val pending = applyOriginal(context, p, comp, protonVersion, wcp, state)
+                state.sub("queued").optJSONObject(p.id)?.remove(comp)
                 saveState(context, state)
-                return@withComponentWriteLock context.getString(R.string.cmgr_restore_queued, LABEL[comp], p.name)
+                finishComponentHandoff(listOf(pending))
+                context.getString(R.string.cmgr_restore_done, LABEL[comp], p.name, protonVersion)
             }
-            val pending = applyOriginal(context, p, comp, protonVersion, wcp, state)
-            state.sub("queued").optJSONObject(p.id)?.remove(comp)
-            saveState(context, state)
-            finishComponentHandoff(listOfNotNull(pending))
-            context.getString(R.string.cmgr_restore_done, LABEL[comp], p.name, protonVersion)
         }
     }
 
@@ -939,17 +982,16 @@ object ComponentsManager {
         true
     }
 
-    private fun applyOriginal(context: Context, p: Proton, comp: String, protonVersion: String, wcp: File, state: JSONObject): File? {
+    private fun applyOriginal(context: Context, p: Proton, comp: String, protonVersion: String, wcp: File, state: JSONObject): File {
         val current = protonVersion == safeName(p.version)
         if (!current) ensureOriginal(context, p, comp, state)
-        val pending = beginComponentHandoff(context, p, comp)
-        val installed = installFiles(context, p.dir, comp, wcp)
+        val installed = installFiles(context, p, comp, wcp)
         recordComponentHandoff(context, p, comp, installed.rels)
         val active = state.sub("active").sub(p.id)
         if (current) active.remove(comp)
         else active.put(comp, JSONObject().put("file", "original $protonVersion").put("label", "Original from $protonVersion")
             .put("protonVersion", p.version).put("files", JSONObject(fingerprint(p.dir, comp) as Map<*, *>)).put("at", System.currentTimeMillis() / 1000))
-        return pending
+        return installed.pending
     }
 
     /** Runs the swaps that waited for a game to close. Cheap when nothing is queued. */
@@ -966,11 +1008,17 @@ object ComponentsManager {
             val p = all.firstOrNull { it.id == pid } ?: run { queued.remove(pid); null } ?: continue
             val comps = queued.optJSONObject(pid) ?: continue
             runCatching {
-                withComponentWriteLock(context, p) {
+                withComponentWriteLock(context, p, busy = {}) {
                     if (inUse(context, p)) return@withComponentWriteLock
+                    val identity = protonIdentity(p)
                     for (comp in comps.keys().asSequence().toList()) {
                         val q = comps.optJSONObject(comp) ?: continue
                         if (managed(comp)) continue
+                        val target = q.optString("target")
+                        if (target.isNotEmpty() && target != identity) {
+                            comps.remove(comp)
+                            continue
+                        }
                         var pending: File? = null
                         val applied = runCatching {
                             if (q.optString("kind") == "original") {

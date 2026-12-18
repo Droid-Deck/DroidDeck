@@ -150,7 +150,7 @@ class ComponentsRepublishTest {
         assertEquals("d2rfix28 wow64", File(dir, dll).readText())
     }
 
-    @Test fun aGuestRecoveryWriterLockBlocksAManagerSwap() {
+    @Test fun aQueuedSwapDoesNotWaitForTheLaunchWriterLock() {
         proton("DroidDeck-Proton 11-11.8", "DroidDeck-Proton-11-11.8")
         packageFile()
         val dir = protonDir("DroidDeck-Proton 11-11.8")
@@ -162,29 +162,43 @@ class ComponentsRepublishTest {
         val holder = ProcessBuilder("python3", "-c",
             "import fcntl,sys; f=open(sys.argv[1],'a+'); fcntl.lockf(f,fcntl.LOCK_EX); print('locked',flush=True); sys.stdin.read()",
             lockFile.path).redirectErrorStream(true).start()
-        var worker: Thread? = null
         try {
             assertEquals("locked", holder.inputStream.bufferedReader().readLine())
-            var result: String? = null
-            var failure: Throwable? = null
-            worker = Thread {
-                try { result = ComponentsManager.swap(context, "DroidDeck-Proton_11-11.8", fex) }
-                catch (error: Throwable) { failure = error }
-            }
-            worker.start()
-            Thread.sleep(300)
-            assertTrue(worker.isAlive)
+            assertTrue(ComponentsManager.swap(context, "DroidDeck-Proton_11-11.8", fex).contains("FEX"))
+            assertEquals("bundled FEX DroidDeck-Proton-11-11.8", File(dir, dll).readText())
             holder.outputStream.close()
             holder.waitFor()
-            worker.join(5000)
-            assertFalse(worker.isAlive)
-            assertNull(failure)
-            assertTrue(result.orEmpty().contains("FEX"))
+            assertTrue(ComponentsManager.applyQueued(context).any { it.contains("FEX") })
             assertEquals("d2rfix28 wow64", File(dir, dll).readText())
         } finally {
             holder.outputStream.close()
             holder.destroy()
-            worker?.interrupt()
+        }
+    }
+
+    @Test fun aQueuedRetryIsDroppedWhenTheToolInstanceChanges() {
+        proton("DroidDeck-Proton 11-11.8", "DroidDeck-Proton-11-11.8")
+        packageFile()
+        val dir = protonDir("DroidDeck-Proton 11-11.8")
+        val guest = "/root/.local/share/Steam/steamapps/common/DroidDeck-Proton 11-11.8"
+        val digest = java.security.MessageDigest.getInstance("SHA-256")
+            .digest(guest.toByteArray()).joinToString("") { "%02x".format(it.toInt() and 0xff) }
+        val lockFile = File(LinuxRuntime.rootDir(context), "root/.local/share/droiddeck-components/locks/$digest.write.lock")
+        lockFile.parentFile!!.mkdirs()
+        val holder = ProcessBuilder("python3", "-c",
+            "import fcntl,sys; f=open(sys.argv[1],'a+'); fcntl.lockf(f,fcntl.LOCK_EX); print('locked',flush=True); sys.stdin.read()",
+            lockFile.path).redirectErrorStream(true).start()
+        try {
+            assertEquals("locked", holder.inputStream.bufferedReader().readLine())
+            ComponentsManager.swap(context, "DroidDeck-Proton_11-11.8", fex)
+            File(dir, "version").writeText("1 DroidDeck-Proton-11-11.9\n")
+            holder.outputStream.close()
+            holder.waitFor()
+            assertTrue(ComponentsManager.applyQueued(context).isEmpty())
+            assertEquals("bundled FEX DroidDeck-Proton-11-11.8", File(dir, dll).readText())
+        } finally {
+            holder.outputStream.close()
+            holder.destroy()
         }
     }
 
@@ -199,6 +213,7 @@ class ComponentsRepublishTest {
         val state = File(LinuxRuntime.rootDir(context), "root/.local/share/droiddeck-components/applied/$digest/$build").apply { mkdirs() }
         val journal = File(state, "files.tsv")
         journal.writeText("fex\t$dll\tf\t${java.security.MessageDigest.getInstance("SHA-256").digest("d2rfix28 wow64".toByteArray()).joinToString("") { "%02x".format(it.toInt() and 0xff) }}\tbackup\n")
+        val legacy = File(state, "manager-pending").apply { writeText("pending\n") }
         assertTrue(ComponentsManager.swap(context, "DroidDeck-Proton_11-11.8", fex).contains("FEX"))
         val marker = File(state, "manager-handoff.tsv")
         assertTrue(marker.isFile)
@@ -207,6 +222,7 @@ class ComponentsRepublishTest {
         assertTrue(lines.any { it == "fex\t$so" })
         assertTrue(journal.isFile)
         assertFalse(File(state, "manager-pending.fex").exists())
+        assertFalse(legacy.exists())
         state.deleteRecursively()
     }
 
