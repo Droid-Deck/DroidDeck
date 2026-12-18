@@ -1015,10 +1015,6 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         val output = bottomGame?.takeIf { bottomOutputActive }?.display ?: glassesScreen?.display
             ?: (if (Build.VERSION.SDK_INT >= 30) display else windowManager.defaultDisplay) ?: return
         if (output.displayId != displayId) return
-        if (glassesScreen == null && !bottomOutputActive &&
-            panelHold.onAvailableRatesChanged(PerfMode.panelRates(this, mirrorRefreshLimit()))) {
-            uiHandler.removeCallbacks(panelHeldRetry)
-        }
         applyOutputPacing()
     }
     private var isHomeApp by mutableStateOf(false)
@@ -3861,6 +3857,10 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         if (glassesScreen == null && !(if (holder != null) bottomGame?.holder === holder else bottomOutputActive) && !panelHeld) minOf(PerfMode.frameRateVote(this, hz), PerfMode.peakRefreshCap(this), mirrorRefreshCap()) else hz
 
     private fun applyOutputPacing() {
+        if (glassesScreen == null && !bottomOutputActive && panelHold.hasHoldState &&
+            panelHold.onAvailableRatesChanged(PerfMode.panelRates(this, mirrorRefreshLimit()))) {
+            uiHandler.removeCallbacks(panelHeldRetry)
+        }
         if (panelHeld) panelHold.updateRunning(PerfMode.heldRate(this, panelHeldHz))
         val frameGen = appliedFrameGenMode
         pacedFrameGenMode = frameGen
