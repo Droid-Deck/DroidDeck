@@ -741,13 +741,9 @@ static const char *rewrite_path_in_root(const char *path, char *buffer, size_t b
         }
     }
 
-    // Programs can pass the lexical Android spelling even though init stored the
-    // kernel spelling. Route both through the same guest path and bind handling.
+    // The primary user's lexical and kernel spellings refer to the same rooted file.
     const char *alias = ddnatv_root_alias_suffix(path, g_ddnatv_root);
-    if (alias) return rewrite_path_in_root(*alias ? alias : "/", buffer, bufsize);
-
-    // Already inside The native userland rootfs
-    const char *sub = get_rootfs_subpath(path);
+    const char *sub = alias ? alias : get_rootfs_subpath(path);
     if (sub != NULL) {
         if (sub[0] == '/' && t_bind_link_depth < 8) {
             for (int i = 0; i < g_nbinds; i++) {
@@ -761,6 +757,11 @@ static const char *rewrite_path_in_root(const char *path, char *buffer, size_t b
                 t_bind_link_depth--;
                 return buffer;
             }
+        }
+        if (alias) {
+            size_t len = ddnatv_append(buffer, bufsize, 0, g_ddnatv_root, g_ddnatv_root_len);
+            ddnatv_append(buffer, bufsize, len, alias, strlen(alias));
+            return resolve_drive_links(buffer, buffer, bufsize);
         }
         return resolve_drive_links(path, buffer, bufsize);
     }

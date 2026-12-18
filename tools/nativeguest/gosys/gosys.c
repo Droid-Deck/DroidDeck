@@ -432,8 +432,8 @@ static i64 with_execve(const struct gosys_hdr *h, u32 *held, i64 a0, i64 a1, i64
     } else {
         v[n++] = (char *)"--";
     }
-    const char *alias = ddnatv_root_alias_suffix(path, h->root);
-    v[n++] = (char *)(alias && *alias ? alias : path);
+    // Pass the same rooted file we checked, not the suffix of an Android alias.
+    v[n++] = (char *)(ddnatv_root_alias_suffix(path, h->root) ? p : path);
     for (u32 i = 1; i < argc; i++) v[n++] = argv[i];
     v[n] = 0;
     return sc(NR_EXECVE, (i64)h->ldso, (i64)v, (i64)env, 0, 0, 0);
