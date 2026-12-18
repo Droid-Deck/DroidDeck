@@ -25,7 +25,7 @@ void lnp_wr32(uint8_t* p, int64_t v) {
     p[0] = (uint8_t)u; p[1] = (uint8_t)(u >> 8); p[2] = (uint8_t)(u >> 16); p[3] = (uint8_t)(u >> 24);
 }
 
-// ------------------------------------------------------------------------------------------------ PE resources
+// PE resources
 static int rd16(const uint8_t* d, size_t n, size_t o, uint32_t* v) { if (o > n || n - o < 2) return -1; *v = (uint32_t)d[o] | (uint32_t)d[o + 1] << 8; return 0; }
 static int rd32(const uint8_t* d, size_t n, size_t o, uint32_t* v) {
     if (o > n || n - o < 4) return -1;
@@ -87,7 +87,7 @@ static int pe_resource(const uint8_t* d, size_t n, uint32_t id, const uint8_t** 
     return lnp_fail(e, ERR_FMT, "no RCDATA resource %u", id);
 }
 
-// ------------------------------------------------------------------------------------------------ DAG queries
+// DAG queries
 typedef struct { const lnp_term* t; int n; } P;
 static int poly(lnp_spv* s, int node, P* p, lnp_err* e) {
     int rc = lnp_poly_of(s, node, e);
@@ -364,12 +364,12 @@ static int clamp_corr(lnp_spv* s, int node, const corr_roles* R, double* gain, d
     for (int t = 0; t < p.n; t++) {
         int a, b, vv, base_a, base_b;
         if (!mlen(s, p.t[t].mono)) { k0 += p.t[t].c; continue; }
-        if (R->beta) {   /* beta0: frame n-2 / n-1 against the newest frame */
+        if (R->beta) {   // beta0: frame n-2 / n-1 against the newest frame
             if (sample_pair(s, p.t[t].mono, R->b, 2, &a, &b)) return lnp_fail(e, ERR_SH, "a term that is not a product of two samples");
             int ia = index_of(R->a, 4, simg(s, a)), ib = index_of(R->b, 2, simg(s, b));
             if (ia < 0 || ib < 0 || sdx(s, a) || sdy(s, a)) return lnp_fail(e, ERR_SH, "an unexpected pairing of images");
             vv = ia / 2; base_a = 4 * (ia % 2); base_b = 4 * ib;
-        } else {         /* delta5: one warped sample, one fixed */
+        } else {         // delta5: one warped sample, one fixed
             if (sample_pair(s, p.t[t].mono, NULL, 0, &a, &b)) return lnp_fail(e, ERR_SH, "a product that is not warped x fixed");
             int wb = moving(s, b);
             if (moving(s, a) == wb) return lnp_fail(e, ERR_SH, "a product that is not warped x fixed");
@@ -433,8 +433,8 @@ static int corr_mix(lnp_spv* s, const lnp_store* const* st, int nst, const corr_
     return cnt == nvol * 9 ? 0 : lnp_fail(e, ERR_SH, "%d correlations, expected %d", cnt, nvol * 9);
 }
 
-// ------------------------------------------------------------------------------------------------ rounding
-static double ra(double v) { return v > 0 ? floor(v + 0.5) : v < 0 ? -floor(-v + 0.5) : v; }        /* half away */
+// rounding
+static double ra(double v) { return v > 0 ? floor(v + 0.5) : v < 0 ? -floor(-v + 0.5) : v; }        // half away
 static double np_max(double a, double b) { return a != a || b != b ? NAN : a > b ? a : b; }
 static int fits(double v, double lim) { return v == v && fabs(v) < lim; }
 
@@ -521,7 +521,7 @@ static int layer(const lnp_conv* cv, double in_scale, double out_scale, int offs
     return lnp_conv_params(out, wq, cv->cin, cv->cout, bq, &rq, qmax16, u16, e);
 }
 
-// ------------------------------------------------------------------------------------------------ the decode
+// the decode
 typedef struct { const uint8_t* dll; size_t n; lnp_err* e; lsfg_npu_model* m; unsigned flags; int mid; } dec;
 
 // Every sample that is not warped reads one coordinate, the texel centre (stride gid + 0.5) / size, and every store
@@ -566,8 +566,8 @@ static int analyse(dec* d, int mid, double T, int first, lnp_spv* s) {
     const lnp_set sets[3] = {{"Timestamp", T}, {"FirstIter", first}, {"FirstIterS", 0}};
     const uint8_t* p = NULL;
     size_t len = 0;
-    d->mid = mid;   /* (the reason of a refusal names it) */
-    int rc = pe_resource(d->dll, d->n, (uint32_t)mid + 49, &p, &len, d->e);   /* the native-FP16 twin */
+    d->mid = mid;   // (the reason of a refusal names it)
+    int rc = pe_resource(d->dll, d->n, (uint32_t)mid + 49, &p, &len, d->e);   // the native-FP16 twin
     if (rc) return rc;
     rc = lnp_spv_analyse(p, len, sets, first < 0 ? 0 : 3, mid == 302, s, d->e);
     if (!rc && (rc = check_grid(s, mid == 290 || mid == 292 ? 2 : 1, d->e))) lnp_spv_free(s);
@@ -591,7 +591,7 @@ static int conv_module(dec* d, int mid, int keep, int cin, int cout, lnp_conv* c
 }
 
 static int gen_convs(dec* d) {
-    for (int k = 0; k < 9; k++) {   /* gamma1..3 (282..284), delta1..3 (286..288), delta6..8 (294..296) */
+    for (int k = 0; k < 9; k++) {   // gamma1..3 (282..284), delta1..3 (286..288), delta6..8 (294..296)
         int g = k / 3, i = k % 3, n = g == 2 ? 4 : 8;
         lnp_conv cv;
         int rc = conv_module(d, (g == 0 ? 282 : g == 1 ? 286 : 294) + i, g < 2 && !i ? 9 : 0, g < 2 && !i ? 9 : n, n, &cv);
@@ -608,7 +608,7 @@ static int pass0(dec* d) {
     rc = corr_volume(&s, gain, cst, d->e);
     lnp_spv_free(&s);
     if (rc) return rc;
-    for (int o = 0; o < 9; o++) {   /* the 72 -> 9 reduction as an 8-bit layer, then Pass0Params' m and c */
+    for (int o = 0; o < 9; o++) {   // the 72 -> 9 reduction as an 8-bit layer, then Pass0Params' m and c
         if (!(gain[o] >= 0)) return lnp_fail(d->e, ERR_RANGE, "a negative correlation gain");
         double ws = lnp_f32(np_max(gain[o], 1e-9) / 127.0), bs = (double)((float)ws * (float)STEP), b = ra(cst[o] / bs);
         double m = nearbyint(255.0 * (127.0 * ws) / 16646400.0 * 4294967296.0), c = nearbyint(255.0 * (b * bs) * 65536.0);
@@ -616,7 +616,7 @@ static int pass0(dec* d) {
         d->m->p0_m[o] = (int32_t)m;
         d->m->p0_c[o] = (int32_t)c;
     }
-    for (int k = 0; k < 2; k++) {   /* the warps the kernels assume: prev at p + T m.xy, cur at p + (1 - T) m.zw */
+    for (int k = 0; k < 2; k++) {   // the warps the kernels assume: prev at p + T m.xy, cur at p + (1 - T) m.zw
         double T = k ? 0.25 : 0.5;
         int32_t ins[LNP_MAX_IMAGES];
         chsum a[2], b[2];
@@ -633,7 +633,7 @@ static int pass0(dec* d) {
 }
 
 static int motion(dec* d) {
-    for (int g = 0; g < 2; g++) {   /* gamma4 (285), delta4 (289): the weights do not move with T, the mask lookups do */
+    for (int g = 0; g < 2; g++) {   // gamma4 (285), delta4 (289): the weights do not move with T, the mask lookups do
         lnp_conv cv[2];
         for (int k = 0; k < 2; k++) {
             lnp_spv s;
@@ -803,7 +803,7 @@ static int alpha(dec* d) {
         if ((rc = lnp_requant(q[a].ws, cout[a], 0, 24, &rq, d->e))) break;
         if (!rq.exact) return lnp_fail(d->e, ERR_RANGE, "an inexact requantisation");
         if ((rc = lnp_conv_params(out, q[a].wq, cin[a], cout[a], q[a].bq, &rq, 0, 0, d->e)) || a) continue;
-        memset(out + 32, 0, 2304);   /* alpha0 reads space-to-depth words: tap (ky, kx) goes to byte at[ky * 3 + kx] */
+        memset(out + 32, 0, 2304);   // alpha0 reads space-to-depth words: tap (ky, kx) goes to byte at[ky * 3 + kx]
         static const uint8_t at[9] = {3, 18, 19, 33, 48, 49, 35, 50, 51};
         for (int o = 0; o < 4; o++) for (int t = 0; t < 9; t++) out[32 + 144 * o + at[t]] = (uint8_t)(int8_t)q[a].wq[t * 4 + o];
     }
@@ -836,7 +836,7 @@ static int beta0(dec* d, uint8_t* o) {
         lnp_wr32(o + 72 + 4 * k, (int64_t)c + (1 << (sh - 1)));
     }
     int64_t wq[8][18], B[8];
-    for (ms = 19; ms > 8; ms--) {   /* the finest mix scale whose weights fit int16 and whose sums fit int32 */
+    for (ms = 19; ms > 8; ms--) {   // the finest mix scale whose weights fit int16 and whose sums fit int32
         int ok = 1;
         for (int c = 0; c < 8; c++) {
             double b = nearbyint(mix_b[c] * 255.0 * (1 << ms));
@@ -908,7 +908,7 @@ static int beta4(dec* d, uint8_t* o) {
     free(mark);
     lnp_spv_free(&s);
     if (rc || (rc = layer(&cv, STEP, LOGIT_SCALE, 1, 0, 0, o, d->e))) return rc;
-    for (int q = 0; q < 256; q++) {   /* the 8-bit sigmoid of each logit code */
+    for (int q = 0; q < 256; q++) {   // the 8-bit sigmoid of each logit code
         double v = floor(1.0 / (1.0 + exp(-(lnp_f32(LOGIT_SCALE) * (q - 1)))) / lnp_f32(STEP) + 0.5);
         o[LNP_CONV_BYTES + q] = (uint8_t)(v > 255 ? 255 : v);
     }
@@ -918,7 +918,7 @@ static int beta4(dec* d, uint8_t* o) {
 static int beta(dec* d) {
     uint8_t* o = d->m->beta;
     int rc = beta0(d, o);
-    for (int k = 0; k < 3 && !rc; k++) {   /* beta1..3 (299..301) */
+    for (int k = 0; k < 3 && !rc; k++) {   // beta1..3 (299..301)
         lnp_conv cv;
         rc = conv_module(d, 299 + k, 0, 8, 8, &cv);
         if (!rc) rc = layer(&cv, STEP, STEP, 0, 0, 0, o + 472 + k * LNP_CONV_BYTES, d->e);
@@ -939,7 +939,7 @@ static uint64_t hash64(const void* data, size_t n, uint64_t h) {
     }
     return h;
 }
-#define MODEL_VERSION 2   /* raise it when the decoded model's layout or values change */
+#define MODEL_VERSION 2   // raise it when the decoded model's layout or values change
 static uint64_t model_key(const void* dll, size_t n, unsigned flags) { return hash64(dll, n, (uint64_t)n * 256 + MODEL_VERSION * 16 + flags); }
 
 int lsfg_npu_model_save(const lsfg_npu_model* m, uint8_t** out, size_t* out_len) {
