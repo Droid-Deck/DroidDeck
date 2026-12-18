@@ -594,7 +594,17 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
     private var drawerXr by mutableStateOf(false)
     private var drawerPinned by mutableStateOf(false)
     private var drawerLayerOpen = false
+    private var keepDrawerPageOnOpen = false
     private var drawerBackRequests by mutableIntStateOf(0)
+    private fun openDrawer(page: SessionDrawerPage) {
+        drawerPage = page
+        keepDrawerPageOnOpen = true
+        try {
+            drawerOpen = true
+        } finally {
+            keepDrawerPageOnOpen = false
+        }
+    }
     private var drawerOpen: Boolean
         get() = drawerOpenState
         set(value) {
@@ -606,9 +616,13 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
                 }
                 return
             }
+            val wasPinned = drawerPinned
             drawerLayerOpen = false
             drawerPinned = false
             if (value) {
+                if (!keepDrawerPageOnOpen && !wasPinned) {
+                    drawerPage = com.droiddeck.launcher.ui.defaultDrawerPage(achievementsInFront != null)
+                }
                 // Reopened before a pending reclaim ran: it waits for this close instead.
                 uiHandler.removeCallbacks(focusReclaim)
                 directController = com.droiddeck.launcher.session.DirectControllerSwitch.state(this)
@@ -738,11 +752,16 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
     private val agentDrawerHost = object : com.droiddeck.launcher.agent.AgentDrawer.Host {
         override fun drawer(open: Boolean?, page: String?): org.json.JSONObject {
             val offered = com.droiddeck.launcher.ui.offeredDrawerPages(achievementsInFront != null)
-            if (page != null) drawerPage = com.droiddeck.launcher.agent.AgentDrawer.pageNamed(page, offered)
+            val targetPage = page?.let { com.droiddeck.launcher.agent.AgentDrawer.pageNamed(it, offered) }
             when (open) {
-                true -> if (!drawerOpen) { releasePads(); drawerOpen = true }
+                true -> if (!drawerOpen) {
+                    releasePads()
+                    if (targetPage != null) openDrawer(targetPage) else drawerOpen = true
+                } else if (targetPage != null) {
+                    drawerPage = targetPage
+                }
                 false -> drawerOpen = false
-                null -> {}
+                null -> if (targetPage != null) drawerPage = targetPage
             }
             return org.json.JSONObject().put("open", drawerOpen).put("docked", drawerDocked)
                 .put("page", drawerPage.name.lowercase())
@@ -788,7 +807,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
     )
     private var drawerGameProfileRefresh by mutableStateOf(GameProfileRefreshState<DrawerGameProfileResult>())
     private val drawerGameProfileRefreshes = LatestRequestCoordinator<DrawerGameProfileRefresh>()
-    private var drawerPage by mutableStateOf(SessionDrawerPage.CONTROLLER)
+    private var drawerPage by mutableStateOf(com.droiddeck.launcher.ui.defaultDrawerPage())
     private var drawerControllerActive by mutableStateOf(false)
     private var backHold by mutableStateOf(true)
     private var dockedMenuController by mutableStateOf(false)
@@ -1495,8 +1514,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
                 val showGlassesShortcut = com.droiddeck.launcher.ui.rememberShowGlassesShortcut()
                 if (!phonePanel && glasses.present && showGlassesShortcut && !drawerOpen && !pcKeyboardOpen && !loading.visible) com.droiddeck.launcher.ui.GlassesCornerButton(glassesSlot,
                     controllerSettings?.tint ?: android.graphics.Color.rgb(90, 160, 255), controllerSettings?.opacity ?: 100) {
-                    drawerPage = com.droiddeck.launcher.ui.SessionDrawerPage.VR
-                    drawerOpen = true
+                    openDrawer(com.droiddeck.launcher.ui.SessionDrawerPage.VR)
                 }
                 if (!drawerOpen && !pcKeyboardOpen && !loading.visible) {
                     com.droiddeck.launcher.ui.DrawerEntryHint(SessionState.mode == SessionService.MODE_STEAM, backActionsInverted) { drawerOpen = true }
@@ -5253,8 +5271,11 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
 
     private fun menuShownOnBottom() = drawerDocked && (drawerOpen || drawerPinned)
 
-    private fun pinDockedMenu() {
+    private fun pinDockedMenu(preservePage: Boolean = false) {
         if (!dockDrawer()) return
+        if (!preservePage && !menuShownOnBottom()) {
+            drawerPage = com.droiddeck.launcher.ui.defaultDrawerPage(achievementsInFront != null)
+        }
         drawerLayerOpen = false
         if (!openDockedMenu()) return
         drawerDocked = true
@@ -5358,12 +5379,12 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         if (mode == com.droiddeck.launcher.input.DualScreen.MODE_OFF) {
             if (gameOnBottom) putGameOnBottom(false)
             if (secondScreenMode != SecondScreenMode.NONE || menuOnBottom) closeSecondScreen(reset = true)
-            if (menuOnBottom) drawerOpen = true
+            if (menuOnBottom) openDrawer(drawerPage)
         } else if (menuOnTop) {
             // The menu moves to the second screen as the menu itself, not as one of the control panels.
             SessionState.secondScreenAutoOpened = true
             refreshSecondScreenDisplays()
-            pinDockedMenu()
+            pinDockedMenu(preservePage = true)
             return
         }
         refreshSecondScreenDisplays()
