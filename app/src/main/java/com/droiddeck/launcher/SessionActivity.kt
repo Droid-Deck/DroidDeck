@@ -1204,7 +1204,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
             }
             root.addView(controls)
         }
-        keyboard = KeyboardHost(this, sendKeyEvent = ::dispatchImeKeyEvent, sendText = WaylandCompositor::textInputCommit).also { host ->
+        keyboard = KeyboardHost(this, sendKeyEvent = ::dispatchImeKeyEvent, sendText = ::sendImeText).also { host ->
             host.onImeChanged = ::onPrimaryImeChanged
             root.addView(host)
         }
@@ -4361,6 +4361,18 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
 
     internal fun dispatchImeKeyEvent(event: KeyEvent): Boolean = dispatchKeyEvent(event, orderedImeKey = true)
 
+    internal fun sendImeText(text: String) {
+        val keys = if (SessionState.mode == SessionService.MODE_DESKTOP) com.droiddeck.launcher.input.GuestKeys.softControlKeys(text) else null
+        if (keys == null) {
+            WaylandCompositor.textInputCommit(text)
+            return
+        }
+        for (evdev in keys) {
+            sendGuestKey(evdev, true, 16, orderedImeKey = true)
+            sendGuestKey(evdev, false, 16, orderedImeKey = true)
+        }
+    }
+
     override fun dispatchKeyEvent(event: KeyEvent): Boolean = dispatchKeyEvent(event, orderedImeKey = false)
 
     private fun dispatchKeyEvent(event: KeyEvent, orderedImeKey: Boolean): Boolean {
@@ -6197,6 +6209,8 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
     private var lockedSwipeY = 0f
     private var dismissTouch = false
     private var sessionTouchDown = false
+    private var mouseTouchStream = false
+    private var mouseTouchLogged = false
     private var screenTapsClick = true
 
     private fun inputSurfaces() = listOfNotNull(
@@ -6219,8 +6233,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
     private fun handleTouch(event: MotionEvent): Boolean {
         val pen = PenStream.penIndex(event)
         val penRouted = if (pen >= 0) routePen(event, pen).takeIf { it != PenRouter.Route.TOUCH } else null
-        if (penRouted == null && (event.isFromSource(android.view.InputDevice.SOURCE_MOUSE) ||
-                event.isFromSource(android.view.InputDevice.SOURCE_TOUCHPAD))) return onMouse(event)
+        if (penRouted == null && touchFromMouse(event)) return onMouse(event)
         when (event.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
                 sessionTouchDown = true
@@ -6254,7 +6267,8 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
             if (::scrollTouch.isInitialized) scrollTouch.clicks = screenTapsClick
         }
         if (route != touchRoute) {
-            Log.i(TAG, "touch route $touchRoute -> $route (mode=$routedTouchMode steamUi=${SessionState.steamUi} scrollLayer=$scrollTouchGesture)")
+            Log.i(TAG, "touch route $touchRoute -> $route (mode=$routedTouchMode steamUi=${SessionState.steamUi} scrollLayer=$scrollTouchGesture " +
+                "source=0x${Integer.toHexString(event.source)} tool=${event.getToolType(0)} device=${event.deviceId})")
             touchRoute = route
         }
         return when (route) {
@@ -6285,6 +6299,22 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
                 }
             }
         }
+    }
+
+    private fun touchFromMouse(event: MotionEvent): Boolean {
+        if (event.isFromSource(InputDevice.SOURCE_MOUSE) || event.isFromSource(InputDevice.SOURCE_TOUCHPAD)) return true
+        if (event.actionMasked == MotionEvent.ACTION_DOWN) {
+            val origin = com.droiddeck.launcher.input.MousePress.origin(event)
+            mouseTouchStream = origin != com.droiddeck.launcher.input.MousePress.Origin.NONE
+            if (mouseTouchStream && !mouseTouchLogged) {
+                mouseTouchLogged = true
+                Log.i(TAG, String.format(java.util.Locale.ROOT, "mouse press on the touch path (source 0x%x, tool %d, device %d, by %s): handled as the mouse",
+                    event.source, event.getToolType(0), event.deviceId, origin.name.lowercase(java.util.Locale.ROOT)))
+            }
+        }
+        val mouse = mouseTouchStream
+        if (event.actionMasked == MotionEvent.ACTION_UP || event.actionMasked == MotionEvent.ACTION_CANCEL) mouseTouchStream = false
+        return mouse
     }
 
     private fun uiBlocksTouch(): Boolean =

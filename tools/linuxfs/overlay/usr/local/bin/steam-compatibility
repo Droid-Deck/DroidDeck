@@ -2112,6 +2112,17 @@ def build_fex_tool(tool_dir):
     write_changed(os.path.join(tool_dir, FEX_LAUNCHER), FEX_LAUNCHER_SH, 0o755)
 
 
+def mac_tool_name(runtime):
+    """Machlator macOS and the version MacGames staged beside the runtime ("<version> <pack>")."""
+    try:
+        with open(os.path.join(os.path.dirname(runtime), "version"), encoding="utf-8") as f:
+            words = f.read().split()
+    except OSError:
+        words = []
+    version = "".join(c for c in words[0] if c.isalnum() or c in ".-+_") if words else ""
+    return "Machlator macOS " + version if version else "Machlator macOS"
+
+
 def build_mac_tool(tool_dir, runtime=MAC_RUNTIME):
     """Registers Machlator while its runtime is staged, and takes the tool away once it is not."""
     if os.path.islink(tool_dir):
@@ -2124,7 +2135,7 @@ def build_mac_tool(tool_dir, runtime=MAC_RUNTIME):
         return False
     os.makedirs(tool_dir, exist_ok=True)
     write_changed(os.path.join(tool_dir, "toolmanifest.vdf"), MAC_MANIFEST_VDF)
-    write_changed(os.path.join(tool_dir, "compatibilitytool.vdf"), MAC_COMPAT_TOOL_VDF % (MAC_TOOL, display_name("Machlator macOS")))
+    write_changed(os.path.join(tool_dir, "compatibilitytool.vdf"), MAC_COMPAT_TOOL_VDF % (MAC_TOOL, display_name(mac_tool_name(runtime))))
     write_changed(os.path.join(tool_dir, MAC_LAUNCHER), MAC_LAUNCHER_SH, 0o755)
     return True
 

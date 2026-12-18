@@ -823,9 +823,11 @@ private fun FrontEndScreenBody(s: FrontEndState, a: FrontEndActions, page: (@Com
         val paneFocus = Modifier
             .focusRequester(paneRequester)
             .focusProperties {
-                enter = { frontFocus.paneEntry() }
+                // Bottom-screen taps can trigger window focus search midway through a page swap.
+                // Let Compose find an attached target until the new pane's explicit focus pass.
+                enter = { if (s.dualScreen) FocusRequester.Default else frontFocus.paneEntry() }
                 exit = { direction ->
-                    if (bottomNavigation && direction == FocusDirection.Down) frontFocus.railFor(railSelection)
+                    if (!s.dualScreen && bottomNavigation && direction == FocusDirection.Down) frontFocus.railFor(railSelection)
                     else FocusRequester.Default
                 }
             }

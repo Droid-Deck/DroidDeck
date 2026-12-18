@@ -444,8 +444,7 @@ object BwrapSpawner {
         val program = host(plan.envTool).canonicalFile.takeIf { it.isFile } ?: return null
         if (!linkMounts(plan)) return null
         writeRunpathConf(plan, ::host)
-        val launch = listOf(loader.path, "--argv0", program.name, program.path, "-i") +
-            plan.env.map { (k, v) -> "$k=$v" } + plan.argv
+        val launch = envToolLaunch(loader, program, plan)
         val env = linkedMapOf(
             "DDNATV_ROOT" to sandbox,
             "DDNATV_EXEC" to NativeGuest.execLoader.orEmpty(),
@@ -458,6 +457,10 @@ object BwrapSpawner {
         ).filterValues { it.isNotEmpty() }
         return (NativeGuest.simulator(rootfs)?.let { it + launch } ?: (NativeGuest.execPrefix(loader.path) + launch)) to env
     }
+
+    internal fun envToolLaunch(loader: File, program: File, plan: Plan): List<String> =
+        listOf(loader.path, "--argv0", File(plan.envTool).name, program.path, "-i") +
+            plan.env.map { (k, v) -> "$k=$v" } + plan.argv
 
     private val runpathDirs = java.util.concurrent.ConcurrentHashMap<String, List<String>>()
 
