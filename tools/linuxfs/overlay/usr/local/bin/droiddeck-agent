@@ -100,6 +100,9 @@ class X:
 
     def request(self, data):
         self.s.sendall(data)
+        return self.reply()
+
+    def reply(self):
         while True:
             head = self._read(32)
             if head[0] == 0:
@@ -148,11 +151,17 @@ class X:
         r = self.request(struct.pack("<BxHI", 14, 2, window))
         return struct.unpack_from("<hhHH", r, 12) if r else None
 
-    def prop(self, window, name, length=1024):
-        atom = self.atom(name)
-        if not atom:
-            return None
-        r = self.request(struct.pack("<BBHIIIII", 20, 0, 6, window, atom, 0, 0, length))
+    def properties(self, window, names):
+        # Resolve atoms before pipelining GetProperty so no InternAtom consumes a pending reply.
+        atoms = {name: self.atom(name) for name in names}
+        requests = b"".join(struct.pack("<BBHIIIII", 20, 0, 6, window, atom, 0, 0, 1024)
+                            for atom in atoms.values() if atom)
+        if requests:
+            self.s.sendall(requests)
+        return {name: self.property_value(self.reply()) if atom else None for name, atom in atoms.items()}
+
+    @staticmethod
+    def property_value(r):
         if not r or r[1] == 0:
             return None
         fmt, n = r[1], struct.unpack_from("<I", r, 16)[0]
@@ -195,9 +204,13 @@ def windows(x):
         attrs = x.attributes(win)
         if not attrs:
             continue
-        props = {name: x.prop(win, name) for name in WINDOW_PROPS}
-        if attrs[0] != 2 and not props["STEAM_GAME"]:
-            continue
+        if attrs[0] == 2:
+            props = x.properties(win, WINDOW_PROPS)
+        else:
+            props = x.properties(win, ("STEAM_GAME",))
+            if not props["STEAM_GAME"]:
+                continue
+            props.update(x.properties(win, (name for name in WINDOW_PROPS if name != "STEAM_GAME")))
         geo = x.geometry(win) or (0, 0, 0, 0)
         cls = props["WM_CLASS"]
         state = props["WM_STATE"]
@@ -241,7 +254,7 @@ def focus_snapshot():
         x = X(d)
         try:
             if i == 0:
-                values = {name: x.prop(x.root, name) for name in FOCUS_PROPS}
+                values = x.properties(x.root, FOCUS_PROPS)
                 trip = values["GAMESCOPE_FOCUSABLE_WINDOWS"] or []
                 snap["focusedApp"] = (values["GAMESCOPE_FOCUSED_APP"] or [None])[0]
                 snap["focusedWindow"] = (values["GAMESCOPE_FOCUSED_WINDOW"] or [None])[0]

@@ -256,6 +256,47 @@ class AgentTest(unittest.TestCase):
                 {"window": 15, "map": "viewable", "class": "steam_app_12200", "pid": 21}]
         self.assertEqual(self.tag(wins), (True, ["2565121641"]))
 
+    def test_property_batch_keeps_replies_aligned_across_events_errors_and_missing_atoms(self):
+        x = object.__new__(agent.X)
+        x.s, server = socket.socketpair()
+        self.addCleanup(x.close)
+        self.addCleanup(server.close)
+        x.s.settimeout(2)
+        server.settimeout(2)
+        x.events = []
+        x._atoms = {"bad": 3, "missing": 0, "title": 4, "empty": 5, "ids": 6}
+        event = bytes([28]) + bytes(31)
+        error = bytes(32)
+        title = struct.pack("<BBHIIII12x4s", 1, 8, 2, 1, 31, 0, 3, b"abc\0")
+        empty = bytes([1]) + bytes(31)
+        ids = struct.pack("<BBHIIII12xII", 1, 32, 4, 2, 6, 0, 2, 15, 23)
+        server.sendall(event + error + title + empty + ids)
+        self.assertEqual(x.properties(9, x._atoms),
+                         {"bad": None, "missing": None, "title": b"abc", "empty": None, "ids": [15, 23]})
+        self.assertEqual(x.next_event(), event)
+        expected = b"".join(struct.pack("<BBHIIIII", 20, 0, 6, 9, a, 0, 0, 1024) for a in (3, 4, 5, 6))
+        x.s.shutdown(socket.SHUT_WR)
+        with server.makefile("rb") as stream:
+            self.assertEqual(stream.read(), expected)
+
+    def test_unmapped_windows_only_need_full_properties_when_tagged(self):
+        x = object.__new__(agent.X)
+        x.root = 1
+        x.children = lambda w: [2, 3]
+        x.attributes = lambda w: (0, 0, 1)
+        x.geometry = lambda w: None
+        calls = []
+
+        def properties(win, names):
+            names = tuple(names)
+            calls.append((win, names))
+            return {name: [42] if win == 3 and name == "STEAM_GAME" else None for name in names}
+
+        x.properties = properties
+        self.assertEqual([(w["window"], w["appId"]) for w in agent.windows(x)], [(3, 42)])
+        self.assertEqual(calls, [(2, ("STEAM_GAME",)), (3, ("STEAM_GAME",)),
+                                 (3, tuple(n for n in agent.WINDOW_PROPS if n != "STEAM_GAME"))])
+
     def test_a_window_without_net_wm_pid_takes_its_client_pid_from_the_server(self):
         x = object.__new__(agent.X)
         sent = []
@@ -272,7 +313,7 @@ class AgentTest(unittest.TestCase):
         x.children = lambda w: [0x600004]
         x.attributes = lambda w: (2, 0, 1)
         x.geometry = lambda w: (0, 0, 1280, 720)
-        x.prop = lambda w, name: None
+        x.properties = lambda w, names: dict.fromkeys(names)
         self.assertEqual(18054, agent.windows(x)[0]["pid"])
         self.assertEqual((147, 4), (sent[-1][0], sent[-1][1]))
         self.assertEqual((1, 0x600004, 2), struct.unpack_from("<III", sent[-1], 4))
