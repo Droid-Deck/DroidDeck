@@ -75,7 +75,7 @@ object CompanionStore {
     internal class LaunchPublishException(cause: Exception) : IllegalStateException(cause.message, cause)
 
     /** Turns [id] on for [appId], or every package off with null, and installs or removes its game files. */
-    fun setEnabled(context: Context, appId: Long, id: String?): Unit = synchronized(lock) {
+    fun setEnabled(context: Context, appId: Long, id: String?, beforePublish: () -> Unit = {}): Unit = synchronized(lock) {
         val next = id?.let { requireNotNull(get(context, it)) { "No companion package '$it'" } }
         if (next != null) require(appId in next.manifest.steamApps) { "${next.manifest.name} is not made for app $appId" }
         CompanionGameFiles.remove(context, appId)
@@ -90,7 +90,7 @@ object CompanionStore {
             throw error
         } finally {
             try {
-                publishLaunch(context)
+                publishLaunch(context, beforePublish)
             } catch (error: Exception) {
                 if (applied) throw LaunchPublishException(error)
                 throw error
@@ -185,7 +185,7 @@ object CompanionStore {
     }
 
     /** Writes the exe, argument and environment changes of every enabled package where the guest's game wrapper reads them. */
-    fun publishLaunch(context: Context) {
+    fun publishLaunch(context: Context, beforeCommit: () -> Unit = {}) {
         val games = JSONObject()
         for ((appId, id) in enabledGames(context)) {
             val pkg = get(context, id) ?: continue
@@ -197,6 +197,7 @@ object CompanionStore {
         val out = atomic.startWrite()
         try {
             out.write(JSONObject().put("version", 1).put("games", games).toString().toByteArray(Charsets.UTF_8))
+            beforeCommit()
             atomic.finishWrite(out)
         } catch (error: Exception) {
             atomic.failWrite(out)

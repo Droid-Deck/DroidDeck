@@ -145,9 +145,19 @@ internal class CompanionJobs(private val scope: CoroutineScope) {
     var note by mutableStateOf<String?>(null)
         private set
     private var owner by mutableStateOf<Any?>(null)
+    private var failed by mutableStateOf(false)
     val status: String? get() = busy ?: note
 
     fun isBusyFor(key: Any): Boolean = owner == key && busy != null
+
+    fun failedFor(key: Any): Boolean = owner == key && failed
+
+    fun dismissFailure(key: Any): Boolean {
+        if (!failedFor(key)) return false
+        failed = false
+        note = null
+        return true
+    }
 
     fun statusFor(key: Any): String? = busy ?: note.takeIf { owner == key }
 
@@ -156,10 +166,12 @@ internal class CompanionJobs(private val scope: CoroutineScope) {
         owner = key
         busy = label
         note = null
+        failed = false
         scope.launch {
             note = try {
                 withContext(Dispatchers.IO) { body() }
             } catch (error: Exception) {
+                failed = true
                 error.message ?: error.javaClass.simpleName
             } finally {
                 busy = null
@@ -205,8 +217,8 @@ internal fun CompanionLibraryPanel(panel: CompanionPanelState, view: CompanionPa
                 val before = CompanionStore.enabledFor(appContext, game)?.manifest
                 val next = offer?.let { CompanionStore.get(appContext, it.id)?.manifest }
                 val restart = next?.needsRestart == true || before?.needsRestart == true
-                panel.changePackage(view.game, restart || offer == null, restart) {
-                    CompanionStore.setEnabled(appContext, game, offer?.id)
+                panel.changePackage(view.game, restart || offer == null, restart) { beforePublish ->
+                    CompanionStore.setEnabled(appContext, game, offer?.id, beforePublish)
                 }
                 null
             }
@@ -221,8 +233,8 @@ internal fun CompanionLibraryPanel(panel: CompanionPanelState, view: CompanionPa
                 // A fresh install for the running game turns on; an update keeps whatever the player had chosen.
                 if (appId == null || appId !in pkg.manifest.steamApps || (offer.installed && !offer.on)) return@work imported
                 val restart = pkg.manifest.needsRestart || before?.needsRestart == true
-                panel.changePackage(view.game, restart, restart) {
-                    CompanionStore.setEnabled(appContext, appId, pkg.manifest.id)
+                panel.changePackage(view.game, restart, restart) { beforePublish ->
+                    CompanionStore.setEnabled(appContext, appId, pkg.manifest.id, beforePublish)
                 }
                 imported
             }

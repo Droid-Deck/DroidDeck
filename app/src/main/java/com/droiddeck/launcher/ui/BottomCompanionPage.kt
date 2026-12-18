@@ -15,7 +15,8 @@ internal class CompanionPanelState {
 
     var view by mutableStateOf(View())
         private set
-    private val runningApps = mutableSetOf<Long>()
+    private val runningApps = mutableMapOf<Long, Long>()
+    private var nextRun = 0L
     private val pendingRestarts = mutableSetOf<Long>()
     private var session: Pair<Boolean, String?> = false to null
 
@@ -24,11 +25,12 @@ internal class CompanionPanelState {
         // A focus switch is not an exit if the other game still has a window.
         visibleApps?.let {
             val running = it + listOfNotNull(appId)
-            runningApps.retainAll(running)
+            runningApps.keys.retainAll(running)
+            running.forEach { runningApps.getOrPut(it) { ++nextRun } }
             pendingRestarts.retainAll(running)
         }
         if (appId == view.game.appId) return
-        appId?.let(runningApps::add)
+        appId?.let { runningApps.getOrPut(it) { ++nextRun } }
         val restart = appId != null && appId in pendingRestarts
         view = View(Game(appId, view.game.generation + 1), libraryOpen = restart, restartNeeded = restart)
     }
@@ -52,10 +54,13 @@ internal class CompanionPanelState {
     fun isCurrent(game: Game): Boolean = view.game == game
 
     @Synchronized
-    fun finishPackageChange(game: Game, keepLibraryOpen: Boolean, restartNeeded: Boolean) {
+    private fun runningId(game: Game): Long? = game.appId?.let(runningApps::get)
+
+    @Synchronized
+    private fun finishPackageChange(game: Game, keepLibraryOpen: Boolean, restartNeeded: Boolean, run: Long?) {
         val appId = game.appId ?: return
-        // The choice belongs to the app; only an observed run at completion needs a restart.
-        if (appId !in runningApps) return
+        // A game that exits after publication must not hand its notice to the next run.
+        if (run == null || runningApps[appId] != run) return
         if (restartNeeded) pendingRestarts.add(appId)
         when {
             view.game == game -> view = view.copy(
@@ -69,16 +74,26 @@ internal class CompanionPanelState {
 
     fun jobKey(game: Game): Any = this to game.appId
 
-    fun changePackage(game: Game, keepLibraryOpen: Boolean, restartNeeded: Boolean, change: () -> Unit) {
-        // Once accepted, an install/toggle still changes the saved preference if the game exits.
-        // Never hold the panel monitor during disk I/O; evaluate live restart state at completion.
+    fun changePackage(
+        game: Game, keepLibraryOpen: Boolean, restartNeeded: Boolean, change: (() -> Unit) -> Unit,
+    ) {
+        // Save the player's choice even after exit. Snapshot the observed run at publication,
+        // not at download start or when the job finally hands the result back to the panel.
+        var affectedRun: Long? = null
         try {
-            change()
+            change { affectedRun = runningId(game) }
         } catch (error: CompanionStore.LaunchPublishException) {
-            finishPackageChange(game, keepLibraryOpen = true, restartNeeded = restartNeeded)
+            finishPackageChange(game, keepLibraryOpen = true, restartNeeded = restartNeeded, run = affectedRun)
             throw error
         }
-        finishPackageChange(game, keepLibraryOpen, restartNeeded)
+        finishPackageChange(game, keepLibraryOpen, restartNeeded, affectedRun)
+    }
+
+    fun libraryVisible(): Boolean = view.libraryOpen || CompanionUi.bottomJobs.failedFor(jobKey(view.game))
+
+    fun togglePackages() {
+        if (CompanionUi.bottomJobs.dismissFailure(jobKey(view.game)) && !view.libraryOpen) return
+        toggleLibrary()
     }
 }
 
@@ -90,7 +105,7 @@ internal fun CompanionPanel(panel: CompanionPanelState) {
     val context = LocalContext.current
     val revision = CompanionStore.revision.intValue
     val pkg = remember(appId, revision) { appId?.let { CompanionStore.enabledFor(context, it) } }
-    if (appId != null && pkg != null && !view.libraryOpen && !jobs.isBusyFor(panel.jobKey(view.game))) {
+    if (appId != null && pkg != null && !panel.libraryVisible() && !jobs.isBusyFor(panel.jobKey(view.game))) {
         key(pkg.manifest.id, pkg.manifest.version, revision, view.game) { CompanionWebPage(pkg, appId) }
     } else {
         key(view.game) { CompanionLibraryPanel(panel, view, jobs) }
