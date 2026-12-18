@@ -24,8 +24,18 @@ class PageCacheNativeTest(unittest.TestCase):
 #include <errno.h>
 #include <fcntl.h>
 #include <fts.h>
+#include <stdio.h>
 #include <string.h>
 #include <unistd.h>
+
+FILE *__real_fopen(const char *, const char *);
+FILE *__wrap_fopen(const char *path, const char *mode) {
+  if (!strcmp(path, "/proc/sys/fs/inotify/max_user_watches")) {
+    if (!access("test-limit", F_OK)) return __real_fopen("test-limit", mode);
+    if (!access("deny-limit", F_OK)) { errno = EACCES; return NULL; }
+  }
+  return __real_fopen(path, mode);
+}
 
 struct dirent *__real_readdir(DIR *);
 struct dirent *__wrap_readdir(DIR *dir) {
@@ -58,7 +68,7 @@ FTSENT *__wrap_fts_read(FTS *tree) {
 }
 """)
             subprocess.run(["cc", "-shared", "-fPIC", "-I", include, "-I", include / "linux",
-                            NATIVE, fault, "-Wl,--wrap=fts_read,--wrap=openat,--wrap=readdir",
+                            NATIVE, fault, "-Wl,--wrap=fts_read,--wrap=openat,--wrap=readdir,--wrap=fopen",
                             "-o", work / "libsdnative.so"], check=True)
             root = work / "root"
             sub = root / "nested"
@@ -85,7 +95,12 @@ import java.util.Set;
 
 class PageCacheNative {
     static final int FALLBACK = 0, COMPLETE = 1, PARTIAL = 2;
-    static native int collect(byte[] root, long minimum, ArrayList<byte[]> results, java.util.function.BooleanSupplier active);
+    static native int collect(byte[] root, long minimum, ArrayList<byte[]> results, java.util.function.BooleanSupplier active, int[] watch);
+    static native boolean unchanged(int[] watch, byte[] root, long minimum);
+    static native void closeWatch(int fd);
+    static int collect(byte[] root, long minimum, ArrayList<byte[]> results, java.util.function.BooleanSupplier active) {
+        return collect(root, minimum, results, active, null);
+    }
     static native int fadviseDontNeed(byte[] path);
 
     static void expect(String root, int status, String... expected) {
@@ -99,6 +114,73 @@ class PageCacheNative {
 
     static long openCount() throws Exception {
         try (var files = Files.list(Path.of("/proc/self/fd"))) { return files.count(); }
+    }
+
+    static boolean canWatch(Path... paths) {
+        try (var limit = Files.newBufferedReader(Path.of("/proc/sys/fs/inotify/max_user_watches"));
+             var watcher = Path.of(".").getFileSystem().newWatchService()) {
+            int quota = Integer.parseInt(limit.readLine());
+            if (quota / 8 < paths.length) return false;
+            for (var path : paths) path.register(watcher, java.nio.file.StandardWatchEventKinds.ENTRY_CREATE);
+            return true;
+        } catch (java.io.IOException | NumberFormatException | UnsupportedOperationException e) {
+            return false;
+        }
+    }
+
+    static void testWatch() throws Exception {
+        Files.createFile(Path.of("deny-limit"));
+        Path capped = Files.createDirectory(Path.of("capped"));
+        int[] limited = {-1, 0, 0};
+        if (collect("capped".getBytes(), 4, new ArrayList<>(), () -> true, limited) != COMPLETE || limited[0] >= 0)
+            throw new AssertionError("blocked sysctl must disable watches");
+        Files.delete(Path.of("deny-limit"));
+        Files.writeString(Path.of("test-limit"), "32");
+        for (int i = 0; i < 4; i++) Files.createDirectory(capped.resolve("d" + i));
+        Files.writeString(capped.resolve("large"), "1234");
+        var full = new ArrayList<byte[]>();
+        if (collect("capped".getBytes(), 4, full, () -> true, limited) != COMPLETE || limited[0] >= 0 || full.size() != 1)
+            throw new AssertionError("watch budget must fall back to a full list");
+        Files.delete(Path.of("test-limit"));
+        Path apps = Files.createDirectories(Path.of("card/steamapps"));
+        Path dir = Files.createDirectories(apps.resolve("common/game"));
+        Path small = Files.writeString(dir.resolve("small"), "1");
+        Path manifest = apps.resolve("appmanifest.acf");
+        byte[] card = "card".getBytes();
+        for (String change : new String[]{"grow", "new", "rename", "inPlace", "manifest", "remove", "moveRoot"}) {
+            int[] watch = {-1, 0, 0};
+            if (collect(card, 4, new ArrayList<>(), () -> true, watch) != COMPLETE)
+                throw new AssertionError("incomplete walk");
+            if (watch[0] < 0) {
+                if (canWatch(Path.of("card"), apps, dir.getParent(), dir))
+                    throw new AssertionError("incomplete watch on a capable host");
+                System.out.println("Skipping watch scenarios: no inotify coverage on this host");
+                return;
+            }
+            try {
+                if (!unchanged(watch, card, 4)) throw new AssertionError("idle " + change);
+                Files.writeString(manifest, "a");
+                Files.move(manifest, apps.resolve("temp"));
+                Files.delete(apps.resolve("temp"));
+                if (!unchanged(watch, card, 4)) throw new AssertionError("small manifest");
+                Files.move(Files.writeString(apps.resolve("temp"), "a"), manifest);
+                if (!unchanged(watch, card, 4)) throw new AssertionError("atomic manifest");
+                switch (change) {
+                    case "grow" -> Files.writeString(small, "1234");
+                    case "new" -> Files.writeString(dir.resolve("extra"), "1234");
+                    case "rename" -> Files.move(dir.resolve("extra"), dir.resolve("other"));
+                    case "inPlace" -> Files.writeString(manifest, "ab");
+                    case "manifest" -> Files.move(Files.writeString(apps.resolve("temp"), "1234"),
+                            manifest, java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+                    case "remove" -> Files.delete(small);
+                    case "moveRoot" -> Files.move(Path.of("card"), Path.of("old"));
+                }
+                if (unchanged(watch, card, 4)) throw new AssertionError(change);
+            } finally {
+                closeWatch(watch[0]);
+                Files.deleteIfExists(manifest);
+            }
+        }
     }
 
     public static void main(String[] args) throws Exception {
@@ -151,6 +233,19 @@ class PageCacheNative {
         expect("deep", PARTIAL, "deep/first", deep.resolve("leaf").toString());
 
         long fds = openCount();
+        Files.writeString(Path.of("test-limit"), "0");
+        int[] disabled = {-1, 0, 0};
+        var unmonitored = new ArrayList<byte[]>();
+        if (collect("outside".getBytes(), 4, unmonitored, () -> true, disabled) != COMPLETE ||
+                disabled[0] >= 0 || unmonitored.size() != 1) throw new AssertionError("zero watch budget");
+        Files.delete(Path.of("test-limit"));
+        testWatch();
+        Files.writeString(Path.of("faults/disappeared"), "1234");
+        for (String rootName : new String[]{"deep", "fallback", "faults"}) {
+            int[] watch = {-1, 0, 0};
+            collect(rootName.getBytes(), 4, new ArrayList<>(), () -> true, watch);
+            if (watch[0] >= 0) throw new AssertionError("partial or fallback watch " + rootName);
+        }
         for (int i = 0; i < 4; i++) {
             paths.clear();
             int[] calls = {0};
@@ -164,4 +259,36 @@ class PageCacheNative {
 """)
             subprocess.run(["javac", "-d", work, source], check=True)
             subprocess.run(["java", "-Xcheck:jni", "-Djava.library.path=.", "com.droiddeck.launcher.session.PageCacheNative"],
+                           cwd=work, check=True, timeout=10)
+
+    def test_thread_signals_ignore_signal_across_exec(self):
+        with tempfile.TemporaryDirectory() as temp:
+            work = Path(temp)
+            include = Path(shutil.which("javac")).resolve().parents[1] / "include"
+            subprocess.run(["cc", "-shared", "-fPIC", "-Wall", "-Wextra", "-Werror",
+                            "-I", include, "-I", include / "linux",
+                            NATIVE, "-o", work / "libsdnative.so"], check=True)
+            source = work / "ThreadSignals.java"
+            source.write_text("""
+package com.droiddeck.launcher.session;
+
+class ThreadSignals {
+    static native int ignoreSignal(int signal);
+
+    public static void main(String[] args) throws Exception {
+        System.loadLibrary("sdnative");
+        if (ignoreSignal(0) == 0 || ignoreSignal(9) == 0 || ignoreSignal(65) == 0)
+            throw new AssertionError("invalid signal accepted");
+        int rc = ignoreSignal(36);
+        if (rc != 0) throw new AssertionError("ignoreSignal(36) failed: " + rc);
+        Process child = new ProcessBuilder(
+            "python3", "-c",
+            "import signal; assert signal.getsignal(36) == signal.SIG_IGN, signal.getsignal(36)"
+        ).inheritIO().start();
+        if (child.waitFor() != 0) throw new AssertionError("SIG_IGN not inherited across exec");
+    }
+}
+""")
+            subprocess.run(["javac", "-d", work, source], check=True)
+            subprocess.run(["java", "-Xcheck:jni", "-Djava.library.path=.", "com.droiddeck.launcher.session.ThreadSignals"],
                            cwd=work, check=True, timeout=10)

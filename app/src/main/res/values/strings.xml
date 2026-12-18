@@ -2639,6 +2639,9 @@
     <string name="companions_section_games">Games</string>
     <string name="companions_section_about">About</string>
     <string name="companions_game_missing">Not installed</string>
+    <string name="companions_install_package">Install companion</string>
+    <string name="companions_install_game_first">Install the game in Steam before turning on this companion</string>
+    <string name="companions_view_on_steam">View on Steam</string>
     <string name="companions_game_uses">Uses %1$s</string>
     <string name="companions_steam_app">Steam app %1$d</string>
     <string name="companions_turn_on">Turn on</string>
