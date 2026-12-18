@@ -586,7 +586,7 @@ internal fun CountPill(count: Int) {
 
 
 @Composable
-/** [inert]: shown in a Library preview, where signing in would act on the real account; the button only says so. */
+// [inert]: shown in a Library preview, where signing in would act on the real account; the button only says so.
 internal fun SignInCard(store: Store, height: Dp, inert: Boolean = false) {
     val ctx = LocalContext.current
     LaunchedEffect(store) { StoresState.preview(ctx, store) }
@@ -600,7 +600,7 @@ internal fun SignInCard(store: Store, height: Dp, inert: Boolean = false) {
     HeroWallCard(store.label, art, sourceColours(store.id), height) { SignInButton(store, large = true, inert = inert) }
 }
 
-/** Repeats a short cover list so the wall has enough tiles to drift; too few covers leave it to the blank capsules. */
+// Repeats a short cover list so the wall has enough tiles to drift; too few covers leave it to the blank capsules.
 internal fun wallTiles(urls: List<Any>): List<Any> {
     val u = urls.distinct().take(48)
     return when {
@@ -610,7 +610,7 @@ internal fun wallTiles(urls: List<Any>): List<Any> {
     }
 }
 
-/** Full-height splash used where a tab has nothing to list yet: a drifting cover wall, the shared wall fade, a title and one action. */
+// Full-height splash used where a tab has nothing to list yet: a drifting cover wall, the shared wall fade, a title and one action.
 @Composable
 internal fun HeroWallCard(title: String, art: List<Any>, c: SourceColours, height: Dp, modifier: Modifier = Modifier, action: @Composable () -> Unit) {
     val colors = MaterialTheme.colorScheme
