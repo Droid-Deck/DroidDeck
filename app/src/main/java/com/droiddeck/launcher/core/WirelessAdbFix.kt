@@ -35,7 +35,7 @@ object WirelessAdbFix {
 
     private data class SavedConnection(val host: String, val port: Int?)
 
-    private enum class KeyProbe { ACCEPTED, REJECTED, UNREACHABLE }
+    internal enum class KeyProbe { ACCEPTED, REJECTED, UNREACHABLE }
 
     internal data class LoopbackLookup(val port: Int?, val rejected: Boolean = false)
 
@@ -146,6 +146,7 @@ object WirelessAdbFix {
         savePairing(app, LOOPBACK)
     }
 
+    @Synchronized
     private fun savedConnection(context: Context): SavedConnection? {
         val directory = context.applicationContext.noBackupFilesDir
         if (!File(directory, CERT_FILE).isFile || !File(directory, KEY_FILE).isFile) return null
@@ -223,15 +224,29 @@ object WirelessAdbFix {
                 }
             }.apply { start() }
         }.forEach { it.join() }
-        for (port in open.sorted()) {
-            when (probeKey(app, LOOPBACK, port)) {
+        return selectLoopbackPort(
+            ports = open.sorted(),
+            probe = { port -> probeKey(app, LOOPBACK, port) },
+            onRejected = { clearSavedPairingIfUnchanged(app, expectedVersion) },
+        )
+    }
+
+    internal fun selectLoopbackPort(
+        ports: List<Int>,
+        probe: (Int) -> KeyProbe,
+        onRejected: () -> Unit,
+    ): LoopbackLookup {
+        var rejected = false
+        for (port in ports) {
+            when (probe(port)) {
                 KeyProbe.ACCEPTED -> return LoopbackLookup(port)
-                KeyProbe.REJECTED -> {
-                    clearSavedPairingIfUnchanged(app, expectedVersion)
-                    return LoopbackLookup(null, rejected = true)
-                }
+                KeyProbe.REJECTED -> rejected = true
                 KeyProbe.UNREACHABLE -> Unit
             }
+        }
+        if (rejected) {
+            onRejected()
+            return LoopbackLookup(null, rejected = true)
         }
         return LoopbackLookup(null)
     }

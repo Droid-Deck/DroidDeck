@@ -203,4 +203,33 @@ class WirelessAdbFixTest {
         assertEquals(41234, foundPort)
         assertEquals(3, missingAttempts)
     }
+
+    @Test
+    fun selectLoopbackPortTriesRemainingPortsBeforeClearingPairing() {
+        var cleared = false
+        val accepted = WirelessAdbFix.selectLoopbackPort(
+            ports = listOf(35000, 36000, 37000),
+            probe = { port ->
+                when (port) {
+                    35000 -> WirelessAdbFix.KeyProbe.REJECTED
+                    36000 -> WirelessAdbFix.KeyProbe.UNREACHABLE
+                    else -> WirelessAdbFix.KeyProbe.ACCEPTED
+                }
+            },
+            onRejected = { cleared = true },
+        )
+        assertEquals(WirelessAdbFix.LoopbackLookup(37000, rejected = false), accepted)
+        assertFalse(cleared)
+
+        val rejected = WirelessAdbFix.selectLoopbackPort(
+            ports = listOf(35000, 36000),
+            probe = { port ->
+                if (port == 35000) WirelessAdbFix.KeyProbe.REJECTED
+                else WirelessAdbFix.KeyProbe.UNREACHABLE
+            },
+            onRejected = { cleared = true },
+        )
+        assertEquals(WirelessAdbFix.LoopbackLookup(null, rejected = true), rejected)
+        assertTrue(cleared)
+    }
 }
