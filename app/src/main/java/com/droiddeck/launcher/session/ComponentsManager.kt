@@ -1005,11 +1005,11 @@ object ComponentsManager {
                         if (reconciled) comps.remove(comp)
                         continue
                     }
-                    if (comp == "dxvk" && auto && file.startsWith("DD-dxvk-arm64ec-") &&
+                    if (comp == "dxvk" && auto && file.startsWith("DD-dxvk-") &&
                         GpuInfo.detect().family == GpuInfo.Family.A6XX &&
                         ComponentUpdates.needsArm64x(ComponentUpdates.line("dxvk", true), listOf(arm64x(context, p, "dxvk"))) &&
-                        !packageArm64x(context, file, "dxvk")) {
-                        Log.w(TAG, "${p.name}: refusing carried ARM64EC nightly without required ARM64X DXVK DLLs")
+                        (!file.startsWith("DD-dxvk-arm64ec-") || !packageArm64x(context, file, "dxvk"))) {
+                        Log.w(TAG, "${p.name}: refusing carried nightly without required ARM64X DXVK DLLs")
                         comps.remove(comp)
                         continue
                     }
@@ -1781,17 +1781,18 @@ object ComponentsManager {
                 rule.release == DD_NIGHTLY && rule.file.startsWith("DD-dxvk-")
             val packageMissing = runCatching { missingPackage(context, rule, lookup, fetch) }
                 .getOrElse { "${rule.file}: ${it.message ?: it.javaClass.simpleName}" }
-            val incompatibleArm64ecNightly = packageMissing == null && followsAutoNightly &&
-                rule.file.startsWith("DD-dxvk-arm64ec-") &&
+            val incompatibleNightly = packageMissing == null && followsAutoNightly &&
                 ComponentUpdates.needsArm64x(ComponentUpdates.line("dxvk", true), targets.map { arm64x(context, it, "dxvk") }) &&
-                !packageArm64x(context, rule.file, "dxvk")
-            val missing = if (incompatibleArm64ecNightly) {
-                "${rule.file} lacks required ARM64X DXVK DLLs"
+                (!rule.file.startsWith("DD-dxvk-arm64ec-") || !packageArm64x(context, rule.file, "dxvk"))
+            val missing = if (incompatibleNightly) {
+                "${rule.file} is incompatible with the targets' ARM64X DXVK requirements"
             } else packageMissing
             if (missing != null) {
                 val fallback = FORCED_PACKAGES.firstOrNull { it.matches(gpu) && it.comp == rule.comp }
                     ?.let { base ->
-                        if (rule.comp == "dxvk" && rule.file.startsWith("DD-dxvk-arm64ec-")) base.autoRule() else base
+                        if (rule.comp == "dxvk" && ComponentUpdates.needsArm64x(
+                                ComponentUpdates.line("dxvk", true), targets.map { arm64x(context, it, "dxvk") },
+                            )) base.autoRule() ?: base else base
                     }
                     ?.takeIf { rule.comp == "dxvk" && rule.release == DD_NIGHTLY }
                 val fallbackMissing = fallback?.let {
@@ -1810,21 +1811,39 @@ object ComponentsManager {
                             val queuedEntry = actualQueued?.let { runCatching { JSONObject(it) }.getOrNull() }
                             val queuedRollback = queuedEntry?.optBoolean("rollback") == true
                             val queuedManual = queuedEntry != null && !queuedEntry.optBoolean("auto")
-                            if (expectedActive != actualActive || expectedQueued != actualQueued || queuedRollback || queuedManual) {
+                            val currentProton = protons(context).firstOrNull { it.id == p.id }
+                            val currentFallback = currentProton?.takeIf {
+                                it.version == p.version && it.dir.absolutePath == p.dir.absolutePath && covers(it)
+                            }?.let { currentTarget ->
+                                FORCED_PACKAGES.firstOrNull { it.matches(gpu) && it.comp == rule.comp }?.let { base ->
+                                    if (rule.comp == "dxvk" && ComponentUpdates.needsArm64x(
+                                            ComponentUpdates.line("dxvk", true), listOf(arm64x(context, currentTarget, "dxvk")),
+                                        )) base.autoRule() ?: base else base
+                                }
+                            }?.takeIf { it.file == fallback.file }
+                            if (expectedActive != actualActive || expectedQueued != actualQueued || queuedRollback || queuedManual ||
+                                currentProton == null || currentFallback == null) {
                                 null
                             } else {
                                 val wcp = File(packagesDir(context), safeName(fallback.file))
-                                val verified = runCatching { packageInfo(context, wcp).comp == fallback.comp }.getOrDefault(false)
-                                val current = latest.optJSONObject("active")?.optJSONObject(p.id)?.optJSONObject(rule.comp)
-                                val currentFallback = current?.optString("file") == fallback.file && current.optString("protonVersion") == p.version
-                                if (!verified || currentFallback) null
+                                val verified = runCatching {
+                                    val info = packageInfo(context, wcp)
+                                    info.comp == fallback.comp &&
+                                        (!ComponentUpdates.needsArm64x(
+                                            ComponentUpdates.line("dxvk", true), listOf(arm64x(context, currentProton, "dxvk")),
+                                        ) || fallback.file.startsWith("DD-dxvk-arm64ec-") && packageArm64x(context, fallback.file, "dxvk"))
+                                }.getOrDefault(false)
+                                val active = latest.optJSONObject("active")?.optJSONObject(p.id)?.optJSONObject(rule.comp)
+                                val alreadyFallback = active?.optString("file") == fallback.file &&
+                                    active.optString("protonVersion") == currentProton.version
+                                if (!verified || alreadyFallback) null
                                 else if ((auto || followsAutoNightly) &&
                                     SessionPrefs.componentMode(context, "dxvk") != ComponentUpdates.AUTO) {
                                     Log.i(TAG, "${p.name}: automatic DXVK fallback cancelled after switching to Manual")
                                     null
-                                } else each(p) {
-                                    if (auto || followsAutoNightly) applyAuto(p.id, fallback.file)
-                                    else apply(p.id, fallback.file)
+                                } else each(currentProton) {
+                                    if (auto || followsAutoNightly) applyAuto(currentProton.id, fallback.file)
+                                    else apply(currentProton.id, fallback.file)
                                 }
                             }
                         }
