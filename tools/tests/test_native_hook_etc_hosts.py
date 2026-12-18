@@ -116,6 +116,27 @@ static void test_nsswitch_parsing(void) {
 
     parse_hosts_nss_spec("files dns", &nss);
     assert(nss.count == 2 && nss.order[0] == DDNATV_HOSTS_SRC_FILES && nss.order[1] == DDNATV_HOSTS_SRC_DNS);
+    assert(nss.action[0][DDNATV_NSS_ST_SUCCESS] == DDNATV_NSS_ACT_RETURN);
+    assert(nss.action[0][DDNATV_NSS_ST_NOTFOUND] == DDNATV_NSS_ACT_CONTINUE);
+    assert(nss.action[0][DDNATV_NSS_ST_UNAVAIL] == DDNATV_NSS_ACT_CONTINUE);
+    assert(nss.action[0][DDNATV_NSS_ST_TRYAGAIN] == DDNATV_NSS_ACT_CONTINUE);
+
+    parse_hosts_nss_spec("files [NOTFOUND=return] dns", &nss);
+    assert(nss.count == 2 && nss.order[0] == DDNATV_HOSTS_SRC_FILES && nss.order[1] == DDNATV_HOSTS_SRC_DNS);
+    assert(nss.action[0][DDNATV_NSS_ST_NOTFOUND] == DDNATV_NSS_ACT_RETURN);
+    assert(nss.action[0][DDNATV_NSS_ST_UNAVAIL] == DDNATV_NSS_ACT_CONTINUE);
+    assert(nss.action[1][DDNATV_NSS_ST_NOTFOUND] == DDNATV_NSS_ACT_CONTINUE);
+
+    parse_hosts_nss_spec("files [!UNAVAIL=return] dns", &nss);
+    assert(nss.count == 2 && nss.order[0] == DDNATV_HOSTS_SRC_FILES && nss.order[1] == DDNATV_HOSTS_SRC_DNS);
+    assert(nss.action[0][DDNATV_NSS_ST_SUCCESS] == DDNATV_NSS_ACT_RETURN);
+    assert(nss.action[0][DDNATV_NSS_ST_NOTFOUND] == DDNATV_NSS_ACT_RETURN);
+    assert(nss.action[0][DDNATV_NSS_ST_TRYAGAIN] == DDNATV_NSS_ACT_RETURN);
+    assert(nss.action[0][DDNATV_NSS_ST_UNAVAIL] == DDNATV_NSS_ACT_CONTINUE);
+
+    parse_hosts_nss_spec("files [SUCCESS=continue UNAVAIL=return] dns", &nss);
+    assert(nss.count == 2 && nss.action[0][DDNATV_NSS_ST_SUCCESS] == DDNATV_NSS_ACT_CONTINUE);
+    assert(nss.action[0][DDNATV_NSS_ST_UNAVAIL] == DDNATV_NSS_ACT_RETURN);
 
     parse_hosts_nss_spec("files", &nss);
     assert(nss.count == 1 && nss.order[0] == DDNATV_HOSTS_SRC_FILES);
@@ -128,9 +149,11 @@ static void test_nsswitch_parsing(void) {
 
     parse_hosts_nss_spec("resolve [!UNAVAIL=return] files myhostname dns", &nss);
     assert(nss.count == 2 && nss.order[0] == DDNATV_HOSTS_SRC_FILES && nss.order[1] == DDNATV_HOSTS_SRC_DNS);
+    assert(nss.action[0][DDNATV_NSS_ST_NOTFOUND] == DDNATV_NSS_ACT_CONTINUE);
 
     parse_hosts_nss_spec("files mdns4_minimal [NOTFOUND=return] droiddeck_android", &nss);
     assert(nss.count == 2 && nss.order[0] == DDNATV_HOSTS_SRC_FILES && nss.order[1] == DDNATV_HOSTS_SRC_DNS);
+    assert(nss.action[0][DDNATV_NSS_ST_NOTFOUND] == DDNATV_NSS_ACT_CONTINUE);
 
     parse_hosts_nss_spec("unknown_only", &nss);
     assert(nss.count == 0);
@@ -274,6 +297,8 @@ int main(int argc, char **argv) {
     if (!strcmp(mode, "v4")) hints.ai_family = AF_INET;
     else if (!strcmp(mode, "v6")) hints.ai_family = AF_INET6;
     else if (!strcmp(mode, "v4mapped")) { hints.ai_family = AF_INET6; hints.ai_flags = AI_V4MAPPED; }
+    else if (!strcmp(mode, "v4mapped_canon")) { hints.ai_family = AF_INET6; hints.ai_flags = AI_V4MAPPED | AI_CANONNAME; }
+    else if (!strcmp(mode, "v4mapped_all_canon")) { hints.ai_family = AF_INET6; hints.ai_flags = AI_V4MAPPED | AI_ALL | AI_CANONNAME; }
     else if (!strcmp(mode, "canon")) hints.ai_flags = AI_CANONNAME;
 
     int rc = getaddrinfo(node, NULL, &hints, &list);
@@ -358,8 +383,26 @@ class MockDnsServer:
         self.socket_path.unlink(missing_ok=True)
 
 
-@unittest.skipUnless(platform.system() == "Linux" and platform.libc_ver()[0] == "glibc" and shutil.which("cc"),
-                     "requires Linux glibc and cc")
+def _supported_warning_suppressions(compiler: str, names: tuple[str, ...]) -> list[str]:
+    flags: list[str] = []
+    for name in names:
+        probe = subprocess.run(
+            [compiler, "-x", "c", "-fsyntax-only", "-Werror", f"-W{name}", "-"],
+            input="",
+            text=True,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+        )
+        if probe.returncode == 0:
+            flags.append(f"-Wno-{name}")
+    return flags
+
+
+CC = os.environ.get("CC") or "cc"
+
+
+@unittest.skipUnless(platform.system() == "Linux" and platform.libc_ver()[0] == "glibc" and shutil.which(CC),
+                     "requires Linux glibc and a C compiler")
 class NativeHookEtcHostsTest(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
@@ -367,22 +410,26 @@ class NativeHookEtcHostsTest(unittest.TestCase):
         cls.work = tempfile.TemporaryDirectory(prefix="dd-hosts-", dir="/tmp")
         cls.addClassCleanup(cls.work.cleanup)
         base = Path(cls.work.name)
+        cc = CC
 
         cls.unit_bin = base / "unit"
         unit_src = base / "unit.c"
         unit_src.write_text(UNIT_HARNESS)
         subprocess.run([
-            "cc", "-std=gnu11", "-Wall", "-Wextra", "-Werror",
+            cc, "-std=gnu11", "-Wall", "-Wextra", "-Werror",
             "-I", str(cls.repo_root), str(unit_src), "-o", str(cls.unit_bin),
         ], check=True)
 
         cls.hook_so = base / "net-hook.so"
         shim_src = base / "shim.c"
         shim_src.write_text(HOOK_SHIM)
+        shim_warnings = _supported_warning_suppressions(
+            cc,
+            ("nonnull-compare", "format-truncation", "stringop-truncation", "unused-function"),
+        )
         subprocess.run([
-            "cc", "-std=gnu11", "-shared", "-fPIC", "-O2", "-fno-delete-null-pointer-checks",
-            "-Wall", "-Wextra", "-Werror", "-Wno-nonnull-compare", "-Wno-format-truncation",
-            "-Wno-stringop-truncation", "-Wno-unused-function",
+            cc, "-std=gnu11", "-shared", "-fPIC", "-O2", "-fno-delete-null-pointer-checks",
+            "-Wall", "-Wextra", "-Werror", *shim_warnings,
             "-I", str(cls.repo_root), str(shim_src), "-o", str(cls.hook_so), "-ldl",
         ], check=True)
 
@@ -390,7 +437,7 @@ class NativeHookEtcHostsTest(unittest.TestCase):
         probe_src = base / "probe.c"
         probe_src.write_text(PROBE)
         subprocess.run([
-            "cc", "-std=gnu11", "-O2", "-Wall", "-Wextra", "-Werror",
+            cc, "-std=gnu11", "-O2", "-Wall", "-Wextra", "-Werror",
             str(probe_src), "-o", str(cls.probe_bin), "-ldl",
         ], check=True)
 
@@ -544,6 +591,69 @@ class NativeHookEtcHostsTest(unittest.TestCase):
             res = self.run_hooked(root, ["getent", "-s", "dns", "hosts", "droiddeck-hosts-test.invalid"])
             self.assertEqual(["192.0.2.99", "droiddeck-hosts-test.invalid"], res.stdout.split())
             self.assertIn("droiddeck-hosts-test.invalid", dns.requests)
+            self.assertEqual([], dns.errors)
+
+    def test_nsswitch_actions_and_v4mapped_precedence(self):
+        # files [NOTFOUND=return] dns must stop after a hosts miss without querying DNS.
+        root_nf = self.make_root(
+            hosts_text="127.0.0.10 present.test.invalid\n",
+            nsswitch_text="hosts: files [NOTFOUND=return] dns\n",
+        )
+        with MockDnsServer(root_nf / "run/nscd/socket", {"dns-only.test.invalid": ("192.0.2.55",)}) as dns:
+            res = self.run_hooked(root_nf, [str(self.probe_bin), "v4", "dns-only.test.invalid"])
+            self.assertEqual(["noname"], res.stdout.splitlines())
+            self.assertEqual([], dns.requests)
+            self.assertEqual([], dns.errors)
+
+        # files [!UNAVAIL=return] dns stops when /etc/hosts exists and misses, but falls back when missing.
+        root_unavail = self.make_root(
+            hosts_text=None,
+            nsswitch_text="hosts: files [!UNAVAIL=return] dns\n",
+        )
+        with MockDnsServer(root_unavail / "run/nscd/socket", {"dns-only.test.invalid": ("192.0.2.55",)}) as dns:
+            res = self.run_hooked(root_unavail, [str(self.probe_bin), "v4", "dns-only.test.invalid"])
+            self.assertEqual(["192.0.2.55 -"], res.stdout.splitlines())
+            self.assertEqual(["dns-only.test.invalid"], dns.requests)
+            self.assertEqual([], dns.errors)
+
+        # AI_V4MAPPED selects IPv6 + its canonical name first, and checks DNS AAAA before mapped IPv4.
+        root_v6 = self.make_root(
+            hosts_text=(
+                "192.0.2.1 canon4.test.invalid mixed.test.invalid\n"
+                "2001:db8::1 canon6.test.invalid mixed.test.invalid\n"
+                "192.0.2.2 v4host.test.invalid v4only.test.invalid\n"
+                "192.0.2.3 v4fallback.test.invalid v4fallback-alias.test.invalid\n"
+            ),
+            nsswitch_text="hosts: files dns\n",
+        )
+        records = {
+            "v4only.test.invalid": ("192.0.2.99", "2001:db8::53"),
+            "v4fallback-alias.test.invalid": ("192.0.2.88",),
+        }
+        with MockDnsServer(root_v6 / "run/nscd/socket", records) as dns:
+            # IPv4 line appears first in /etc/hosts, but AF_INET6|AI_V4MAPPED|AI_CANONNAME drops IPv4 -> canon6.
+            res = self.run_hooked(root_v6, [str(self.probe_bin), "v4mapped_canon", "mixed.test.invalid"])
+            self.assertEqual(["2001:db8::1 canon6.test.invalid"], res.stdout.splitlines())
+            self.assertEqual([], dns.requests)
+
+            # With AI_ALL, both IPv6 and mapped IPv4 are returned, with IPv6's canonical name first.
+            res = self.run_hooked(root_v6, [str(self.probe_bin), "v4mapped_all_canon", "mixed.test.invalid"])
+            self.assertEqual(
+                ["2001:db8::1 canon6.test.invalid", "::ffff:192.0.2.1 -"],
+                res.stdout.splitlines(),
+            )
+            self.assertEqual([], dns.requests)
+
+            # /etc/hosts has only IPv4, DNS has AAAA: AF_INET6|AI_V4MAPPED returns DNS AAAA, not mapped IPv4.
+            res = self.run_hooked(root_v6, [str(self.probe_bin), "v4mapped", "v4only.test.invalid"])
+            self.assertEqual(["2001:db8::53 -"], res.stdout.splitlines())
+            self.assertEqual(["v4only.test.invalid"], dns.requests)
+
+            # When DNS also has no AAAA, fall back to mapped IPv4 from /etc/hosts with its canonical name.
+            dns.requests.clear()
+            res = self.run_hooked(root_v6, [str(self.probe_bin), "v4mapped_canon", "v4fallback-alias.test.invalid"])
+            self.assertEqual(["::ffff:192.0.2.3 v4fallback.test.invalid"], res.stdout.splitlines())
+            self.assertEqual(["v4fallback-alias.test.invalid"], dns.requests)
             self.assertEqual([], dns.errors)
 
 

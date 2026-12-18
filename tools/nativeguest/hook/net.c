@@ -96,10 +96,30 @@ enum {
     DDNATV_HOSTS_SRC_DNS = 2,
 };
 
+enum {
+    DDNATV_NSS_ST_SUCCESS = 0,
+    DDNATV_NSS_ST_NOTFOUND = 1,
+    DDNATV_NSS_ST_UNAVAIL = 2,
+    DDNATV_NSS_ST_TRYAGAIN = 3,
+};
+
+enum {
+    DDNATV_NSS_ACT_CONTINUE = 0,
+    DDNATV_NSS_ACT_RETURN = 1,
+};
+
 typedef struct {
     unsigned char order[2];
+    unsigned char action[2][4];
     int count;
 } ddnatv_hosts_nss_t;
+
+static void ddnatv_nss_init_actions(unsigned char actions[4]) {
+    actions[DDNATV_NSS_ST_SUCCESS] = DDNATV_NSS_ACT_RETURN;
+    actions[DDNATV_NSS_ST_NOTFOUND] = DDNATV_NSS_ACT_CONTINUE;
+    actions[DDNATV_NSS_ST_UNAVAIL] = DDNATV_NSS_ACT_CONTINUE;
+    actions[DDNATV_NSS_ST_TRYAGAIN] = DDNATV_NSS_ACT_CONTINUE;
+}
 
 static int ddnatv_ascii_ieq_n(const char *a, size_t alen, const char *b, size_t blen) {
     if (alen != blen) return 0;
@@ -182,19 +202,72 @@ static void parse_hosts_line(const char *line, const char *wanted, int family_fi
     }
 }
 
+static void parse_hosts_nss_actions(const char *start, const char *end, unsigned char actions[4]) {
+    const char *p = start;
+    while (p < end) {
+        while (p < end && (*p == ' ' || *p == '\t')) p++;
+        if (p >= end) break;
+        int negated = 0;
+        if (*p == '!') {
+            negated = 1;
+            p++;
+            while (p < end && (*p == ' ' || *p == '\t')) p++;
+        }
+        const char *st_start = p;
+        while (p < end && *p != '=' && *p != ' ' && *p != '\t') p++;
+        size_t st_len = (size_t)(p - st_start);
+        const char *after_st = p;
+        while (after_st < end && (*after_st == ' ' || *after_st == '\t')) after_st++;
+        if (after_st >= end || *after_st != '=') continue;
+        p = after_st + 1;
+        while (p < end && (*p == ' ' || *p == '\t')) p++;
+        const char *act_start = p;
+        while (p < end && *p != ' ' && *p != '\t') p++;
+        size_t act_len = (size_t)(p - act_start);
+
+        int st = -1;
+        if (ddnatv_ascii_ieq_n(st_start, st_len, "success", 7)) st = DDNATV_NSS_ST_SUCCESS;
+        else if (ddnatv_ascii_ieq_n(st_start, st_len, "notfound", 8)) st = DDNATV_NSS_ST_NOTFOUND;
+        else if (ddnatv_ascii_ieq_n(st_start, st_len, "unavail", 7)) st = DDNATV_NSS_ST_UNAVAIL;
+        else if (ddnatv_ascii_ieq_n(st_start, st_len, "tryagain", 8)) st = DDNATV_NSS_ST_TRYAGAIN;
+
+        int act = -1;
+        if (ddnatv_ascii_ieq_n(act_start, act_len, "return", 6)) act = DDNATV_NSS_ACT_RETURN;
+        else if (ddnatv_ascii_ieq_n(act_start, act_len, "continue", 8)) act = DDNATV_NSS_ACT_CONTINUE;
+
+        if (st >= 0 && act >= 0) {
+            if (negated) {
+                for (int i = 0; i < 4; i++) {
+                    if (i != st) actions[i] = (unsigned char)act;
+                }
+            } else {
+                actions[st] = (unsigned char)act;
+            }
+        }
+    }
+}
+
 static void parse_hosts_nss_spec(const char *spec, ddnatv_hosts_nss_t *out) {
     out->count = 0;
     out->order[0] = DDNATV_HOSTS_SRC_NONE;
     out->order[1] = DDNATV_HOSTS_SRC_NONE;
+    ddnatv_nss_init_actions(out->action[0]);
+    ddnatv_nss_init_actions(out->action[1]);
     if (!spec) return;
+    int last_idx = -1;
     const char *p = spec;
     while (*p && *p != '\r' && *p != '\n' && *p != '#') {
         while (*p == ' ' || *p == '\t') p++;
         if (!*p || *p == '\r' || *p == '\n' || *p == '#') break;
         if (*p == '[') {
             p++;
+            const char *act_start = p;
             while (*p && *p != ']' && *p != '\r' && *p != '\n' && *p != '#') p++;
-            if (*p == ']') p++;
+            const char *act_end = p;
+            if (*p == ']') {
+                p++;
+                if (last_idx >= 0) parse_hosts_nss_actions(act_start, act_end, out->action[last_idx]);
+            }
             continue;
         }
         const char *start = p;
@@ -208,12 +281,17 @@ static void parse_hosts_nss_spec(const char *spec, ddnatv_hosts_nss_t *out) {
                    ddnatv_ascii_ieq_n(start, len, "droiddeck_proot", 15)) {
             src = DDNATV_HOSTS_SRC_DNS;
         }
+        last_idx = -1;
         if (src != DDNATV_HOSTS_SRC_NONE) {
             int dup = 0;
             for (int i = 0; i < out->count; i++) {
                 if (out->order[i] == (unsigned char)src) { dup = 1; break; }
             }
-            if (!dup && out->count < 2) out->order[out->count++] = (unsigned char)src;
+            if (!dup && out->count < 2) {
+                last_idx = out->count++;
+                out->order[last_idx] = (unsigned char)src;
+                ddnatv_nss_init_actions(out->action[last_idx]);
+            }
         }
     }
 }
@@ -501,6 +579,8 @@ static ddnatv_hosts_nss_t get_hosts_nss(void) {
     ddnatv_hosts_nss_t nss;
     nss.order[0] = DDNATV_HOSTS_SRC_FILES;
     nss.order[1] = DDNATV_HOSTS_SRC_DNS;
+    ddnatv_nss_init_actions(nss.action[0]);
+    ddnatv_nss_init_actions(nss.action[1]);
     nss.count = 2;
 
     int saved = errno;
@@ -524,7 +604,7 @@ static int lookup_guest_hosts(const char *name, int family_filter,
                               struct guest_dns_address *out, int max,
                               char *canon_out, size_t canon_cap) {
     if (canon_out && canon_cap > 0) canon_out[0] = '\0';
-    if (!name || !out || max <= 0) return 0;
+    if (!name || !out || max <= 0) return -1;
 
     int saved = errno;
     char path_buf[PATH_MAX];
@@ -532,7 +612,7 @@ static int lookup_guest_hosts(const char *name, int family_filter,
     FILE *f = path ? fopen(path, "re") : NULL;
     if (!f) {
         errno = saved;
-        return 0;
+        return -1;
     }
 
     ddnatv_host_addr_t found[DDNATV_HOSTS_MAX_ADDRS];
@@ -560,44 +640,109 @@ static int dns_lookup(const char *name, struct guest_dns_address *out, int *coun
     return dd_guest_dns_lookup(g_ddnatv_root, name, out, count, real_connect);
 }
 
-static int resolve_guest_host(const char *node, int family, int include_mapped4,
+typedef struct {
+    int queried;
+    int status;
+    int count;
+    struct guest_dns_address addresses[GUEST_DNS_MAX_ADDRS];
+} ddnatv_dns_cache_t;
+
+static void ddnatv_copy_str(char *dst, size_t cap, const char *src) {
+    if (!dst || cap == 0) return;
+    size_t n = src ? strnlen(src, cap - 1) : 0;
+    if (n > 0) memcpy(dst, src, n);
+    dst[n] = '\0';
+}
+
+static int resolve_guest_host_pass(const ddnatv_hosts_nss_t *nss, const char *node, int family,
+                                   ddnatv_dns_cache_t *dns_cache,
+                                   struct guest_dns_address *addresses, int *count,
+                                   char *canon, size_t canon_cap) {
+    if (canon && canon_cap > 0) canon[0] = '\0';
+    *count = 0;
+    int have_hit = 0;
+    int retry = 0;
+    for (int step = 0; step < nss->count; step++) {
+        int nss_st = DDNATV_NSS_ST_NOTFOUND;
+        if (nss->order[step] == DDNATV_HOSTS_SRC_FILES) {
+            struct guest_dns_address tmp[GUEST_DNS_MAX_ADDRS];
+            char tmp_canon[256];
+            int n = lookup_guest_hosts(node, family, tmp, GUEST_DNS_MAX_ADDRS, tmp_canon, sizeof(tmp_canon));
+            if (n > 0) {
+                memcpy(addresses, tmp, (size_t)n * sizeof(*addresses));
+                *count = n;
+                ddnatv_copy_str(canon, canon_cap, tmp_canon);
+                have_hit = 1;
+                nss_st = DDNATV_NSS_ST_SUCCESS;
+            } else if (n < 0) {
+                nss_st = DDNATV_NSS_ST_UNAVAIL;
+            }
+        } else if (nss->order[step] == DDNATV_HOSTS_SRC_DNS) {
+            if (!dns_cache->queried) {
+                dns_cache->queried = 1;
+                dns_cache->count = 0;
+                dns_cache->status = dns_lookup(node, dns_cache->addresses, &dns_cache->count);
+            }
+            if (dns_cache->status == DNS_HIT) {
+                struct guest_dns_address tmp[GUEST_DNS_MAX_ADDRS];
+                int matched = 0;
+                for (int i = 0; i < dns_cache->count && matched < GUEST_DNS_MAX_ADDRS; i++) {
+                    if (family == AF_UNSPEC || family == dns_cache->addresses[i].family) {
+                        tmp[matched++] = dns_cache->addresses[i];
+                    }
+                }
+                if (matched > 0) {
+                    memcpy(addresses, tmp, (size_t)matched * sizeof(*addresses));
+                    *count = matched;
+                    if (canon && canon_cap > 0) canon[0] = '\0';
+                    have_hit = 1;
+                    nss_st = DDNATV_NSS_ST_SUCCESS;
+                }
+            } else if (dns_cache->status == DNS_RETRY) {
+                retry = 1;
+                nss_st = DDNATV_NSS_ST_TRYAGAIN;
+            }
+        }
+        if (nss->action[step][nss_st] == DDNATV_NSS_ACT_RETURN) break;
+    }
+    if (have_hit) return DNS_HIT;
+    return retry ? DNS_RETRY : DNS_MISS;
+}
+
+static int resolve_guest_host(const char *node, int family, int include_mapped4, int include_all,
                               struct guest_dns_address *addresses, int *count,
                               char *canon, size_t canon_cap) {
     if (canon && canon_cap > 0) canon[0] = '\0';
     *count = 0;
     ddnatv_hosts_nss_t nss = get_hosts_nss();
-    int retry = 0;
-    for (int step = 0; step < nss.count; step++) {
-        if (nss.order[step] == DDNATV_HOSTS_SRC_FILES) {
-            int want_family = (family == AF_UNSPEC || include_mapped4) ? AF_UNSPEC : family;
-            int n = lookup_guest_hosts(node, want_family, addresses, GUEST_DNS_MAX_ADDRS, canon, canon_cap);
-            if (n > 0) {
-                *count = n;
-                return DNS_HIT;
-            }
-        } else if (nss.order[step] == DDNATV_HOSTS_SRC_DNS) {
-            int n = 0;
-            int st = dns_lookup(node, addresses, &n);
-            if (st == DNS_HIT) {
-                int matched = 0;
-                for (int i = 0; i < n; i++) {
-                    if (family == AF_UNSPEC || family == addresses[i].family ||
-                        (include_mapped4 && addresses[i].family == AF_INET)) {
-                        matched = 1;
-                        break;
-                    }
-                }
-                if (matched) {
-                    *count = n;
-                    if (canon && canon_cap > 0) canon[0] = '\0';
-                    return DNS_HIT;
-                }
-            } else if (st == DNS_RETRY) {
-                retry = 1;
+    ddnatv_dns_cache_t dns_cache = {0};
+
+    if (!include_mapped4) {
+        return resolve_guest_host_pass(&nss, node, family, &dns_cache, addresses, count, canon, canon_cap);
+    }
+
+    int st6 = resolve_guest_host_pass(&nss, node, AF_INET6, &dns_cache, addresses, count, canon, canon_cap);
+    if (st6 == DNS_HIT && !include_all) return DNS_HIT;
+
+    struct guest_dns_address v4_addrs[GUEST_DNS_MAX_ADDRS];
+    char v4_canon[256];
+    int v4_count = 0;
+    int st4 = resolve_guest_host_pass(&nss, node, AF_INET, &dns_cache, v4_addrs, &v4_count, v4_canon, sizeof(v4_canon));
+    if (st6 == DNS_HIT) {
+        if (st4 == DNS_HIT) {
+            for (int i = 0; i < v4_count && *count < GUEST_DNS_MAX_ADDRS; i++) {
+                addresses[(*count)++] = v4_addrs[i];
             }
         }
+        return DNS_HIT;
     }
-    return retry ? DNS_RETRY : DNS_MISS;
+    if (st4 == DNS_HIT) {
+        memcpy(addresses, v4_addrs, (size_t)v4_count * sizeof(*addresses));
+        *count = v4_count;
+        ddnatv_copy_str(canon, canon_cap, v4_canon);
+        return DNS_HIT;
+    }
+    return (st6 == DNS_RETRY || st4 == DNS_RETRY) ? DNS_RETRY : DNS_MISS;
 }
 
 // glibc reads /etc/services with an open() of its own, which the path hooks never see, so a service
@@ -758,11 +903,12 @@ int getaddrinfo(const char *node, const char *service,
 
     const int family = effective.ai_family;
     int include_mapped4 = family == AF_INET6 && (effective.ai_flags & AI_V4MAPPED);
+    int include_all = (effective.ai_flags & AI_ALL) != 0;
 
     struct guest_dns_address addresses[GUEST_DNS_MAX_ADDRS];
     char canon_buf[256];
     int count;
-    int status = resolve_guest_host(node, family, include_mapped4, addresses, &count, canon_buf, sizeof(canon_buf));
+    int status = resolve_guest_host(node, family, include_mapped4, include_all, addresses, &count, canon_buf, sizeof(canon_buf));
     if (status != DNS_HIT) return status == DNS_RETRY ? EAI_AGAIN : EAI_NONAME;
 
     if (include_mapped4 && !(effective.ai_flags & AI_ALL))
@@ -1027,7 +1173,7 @@ enum nss_status _nss_droiddeck_android_gethostbyname4_r(const char *name, struct
     struct guest_dns_address addresses[GUEST_DNS_MAX_ADDRS];
     char canon_buf[256];
     int count = 0;
-    int result = resolve_guest_host(name, AF_UNSPEC, 0, addresses, &count, canon_buf, sizeof(canon_buf));
+    int result = resolve_guest_host(name, AF_UNSPEC, 0, 0, addresses, &count, canon_buf, sizeof(canon_buf));
     if (result != DNS_HIT) {
         *err = result == DNS_RETRY ? EAGAIN : ENOENT;
         *herr = result == DNS_RETRY ? TRY_AGAIN : HOST_NOT_FOUND;
