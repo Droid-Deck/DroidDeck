@@ -4,7 +4,7 @@ import androidx.annotation.VisibleForTesting
 import org.json.JSONObject
 import java.io.File
 
-/** A Lab build in progress, as dd-lab-build reports it in `~/.cache/dd-lab-build.json`. */
+//  A Lab build in progress, as dd-lab-build reports it in `~/.cache/dd-lab-build.json`.
 data class LabProgress(
     val stage: String, val prepare: Boolean, val permille: Int, val task: String,
     val done: Int, val total: Int, val etaSeconds: Int, val elapsedSeconds: Int, val pid: Int,
@@ -15,10 +15,10 @@ data class LabProgress(
     companion object {
         private val RUNNING = setOf("checking", "fetching", "sdk", "planning", "building", "packaging", "restarting")
         private const val PATH = "root/.cache/dd-lab-build.json"
-        /** A finished build stays on screen this long. */
+        //  A finished build stays on screen this long.
         private const val SHOW_DONE_MS = 60_000L
 
-        /** The build, while it runs and shortly after; null when there is none to show. */
+        //  The build, while it runs and shortly after; null when there is none to show.
         fun read(rootfs: File): LabProgress? {
             val file = File(rootfs, PATH)
             if (!file.isFile) return null
@@ -32,7 +32,7 @@ data class LabProgress(
             return progress.takeIf { it.running || System.currentTimeMillis() - file.lastModified() < SHOW_DONE_MS }
         }
 
-        /** Ends the build and Gradle's daemon, which keeps compiling after its client is gone. */
+        //  Ends the build and Gradle's daemon, which keeps compiling after its client is gone.
         fun cancel(rootfs: File, progress: LabProgress) {
             AgentProcesses.killTree(progress.pid)
             AgentProcesses.find("GradleDaemon").forEach(AgentProcesses::killTree)
