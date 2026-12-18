@@ -195,7 +195,7 @@ static struct dmabuf_buffer *get_dmabuf(struct wl_resource *buffer) {
     assert(buffer);
     return buffer->dmabuf ? &dmabuf_fixture : NULL;
 }
-// COMPOSITOR_CALLERS
+/* COMPOSITOR_CALLERS */
 
 static void setup(int extra) {
     g_vk = (struct vk_api){.AcquireNextImageKHR = acquire, .DeviceWaitIdle = idle,
