@@ -18,8 +18,10 @@ a matching pair of LICENSE and NOTICE files at the SDK root or under `android/`.
 SDK 2.4.3 also needs the included ARM64 `libusb-1.0.so`. Select the original
 download, leaving the inner `viture_glasses_sdk.zip` inside it. DroidDeck checks
 paths, size limits, ARM64 library identities, USB dependencies and required
-exports before confirmation. Download directly from VITURE because these
-checks cannot verify the publisher. No SDK code runs during archive validation.
+exports before confirmation. Each library must have an in-file `PT_DYNAMIC`
+segment matching the dynamic section used for those checks. Download directly
+from VITURE because these checks cannot verify the publisher. No SDK code runs
+during archive validation.
 
 Confirmed libraries and notices are stored in the app's private, non-backed-up
 storage. Failed validation or activation does not replace an existing install.
@@ -61,6 +63,9 @@ loading and no link dependency on proprietary libraries. Vendor headers and
 binaries are not stored in the repository or required for an ordinary build.
 Without an imported SDK, legacy VITURE and the experimental Pro 2
 USB transports remain available, alongside the other glasses integrations.
+If the SDK cannot open a Pro 2 with USB product ID `0x1301`, DroidDeck tries
+the direct V2 transport for orientation. SDK-only controls stay hidden on
+that connection.
 
 Builds do not bundle the proprietary SDK. Non-empty legacy SDK-directory build
 options are rejected; users supply the official Android SDK ZIP after installing
@@ -102,8 +107,14 @@ until stop/shutdown/destroy finish. A generation token rejects callbacks from an
 old connection. Device brightness, volume and dimming events update the app.
 Beast native and standard display codes have separate meanings; they are mapped
 explicitly. Host tracking suspends native DOF to prevent applying rotation twice
-and restores the previous native DOF on stop. Older firmware rejecting a bypass
-mode can fall back to the native table, with rollback on failure.
+and restores the previous native DOF on stop. If the glasses reconnect during
+SteamVR, DroidDeck requests the same handoff when the device reports its
+tracking mode. If the glasses reject it, SteamVR stays active and the glasses
+keep tracking until a successful handoff. Choosing **Off** for host tracking
+while native tracking is active also changes the saved preference.
+
+Older firmware rejecting a bypass mode can fall back to the native table,
+with rollback on failure.
 
 `Game on glasses` uses Android's existing Presentation output. USB control alone
 does not create a video display: the phone, cable and adapter must expose a usable
