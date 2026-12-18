@@ -3828,7 +3828,7 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
         thawFlight = ThawFlight(slot, image, tile)
     }
 
-    //
+
     // A frozen session's picture for the list and the card it flies out of, kept decoded for every slot while
     // the launcher lives: read at 1024 px or less on its long edge, a quarter of what a full-size one holds.
     private fun decodeFrozenPicture(path: String): androidx.compose.ui.graphics.ImageBitmap? = runCatching {
