@@ -1057,7 +1057,10 @@ object ComponentsManager {
                         }
                         done += "${LABEL[comp]} ${q.optString("label")} → ${p.name}"
                         applied = true
-                    }.onFailure { Log.w(TAG, "queued $comp for ${p.name}", it) }
+                    }.onFailure {
+                        if (q.optString("kind") == "package") q.put("replayFailed", true)
+                        Log.w(TAG, "queued $comp for ${p.name}", it)
+                    }
                     if (applied) comps.remove(comp)
                 }
                 if (comps.length() == 0) queued.remove(pid)
@@ -1245,7 +1248,8 @@ object ComponentsManager {
         state.optJSONObject("queued")?.optJSONObject(from)?.let { queued ->
             queued.keys().forEach { comp ->
                 val entry = queued.optJSONObject(comp) ?: return@forEach
-                if (comp in COMPONENTS && entry.optString("kind") == "package" && present(entry.optString("file"))) put(comp, entry)
+                if (comp in COMPONENTS && entry.optString("kind") == "package" &&
+                    !entry.optBoolean("replayFailed") && present(entry.optString("file"))) put(comp, entry)
             }
         }
     }
