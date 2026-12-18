@@ -467,6 +467,16 @@ object GuestWorkers {
         "if [ -n \"\${${GuestWorker.BASH_ENV_VAR}+x}\" ]; then export BASH_ENV=\"\$${GuestWorker.BASH_ENV_VAR}\"; " +
         // as bash's own startup: a file that is not there is skipped, and errexit does not end the shell in it
         "unset ${GuestWorker.BASH_ENV_VAR}; if [ -r \"\$BASH_ENV\" ]; then . \"\$BASH_ENV\" || :; fi; fi;"
+
+    // Workers fork from Android's zygote and handoff.c only carries signals 1..31, so ignore
+    // Android's platform profiler signal 36 here before execing the guest program.
+    internal fun spawnArgs(cwd: String, file: String, argv: List<String>): List<String> =
+        if (file.isNotEmpty()) {
+            listOf("-c", "$PLACE_FDS trap '' 36; unset DDH_WRAPPER; cd -- \"\$1\" 2>/dev/null; a=\$2; f=\$3; shift 3; exec -a \"\$a\" \"\$f\" \"\$@\"",
+                "droiddeck-spawn", cwd, argv[0], file) + argv.drop(1)
+        } else {
+            listOf("-c", "$PLACE_FDS trap '' 36; unset DDH_WRAPPER; cd -- \"\$1\" 2>/dev/null; shift; exec \"\$@\"", "droiddeck-spawn", cwd) + argv
+        }
     private val receiving = java.util.concurrent.atomic.AtomicInteger()
     private val connections = java.util.concurrent.Executors.newSingleThreadExecutor { Thread(it, "guest-worker-binder").apply { isDaemon = true } }
     @Volatile private var server: Thread? = null
@@ -1016,12 +1026,7 @@ object GuestWorkers {
                 return
             }
             val shell = listOf("/usr/bin/bash", "/bin/bash").first { File(root, it.removePrefix("/")).isFile }
-            val args = if (file.isNotEmpty()) {
-                listOf("-c", "$PLACE_FDS unset DDH_WRAPPER; cd -- \"\$1\" 2>/dev/null; a=\$2; f=\$3; shift 3; exec -a \"\$a\" \"\$f\" \"\$@\"",
-                    "droiddeck-spawn", cwd, argv[0], file) + argv.drop(1)
-            } else {
-                listOf("-c", "$PLACE_FDS unset DDH_WRAPPER; cd -- \"\$1\" 2>/dev/null; shift; exec \"\$@\"", "droiddeck-spawn", cwd) + argv
-            }
+            val args = spawnArgs(cwd, file, argv)
             val command = NativeGuest.command(root, shell, args)
             env["DDNATV_REAL_EXE"] = File(root, shell.removePrefix("/")).path
             // The hook restores these in the program (tools/nativeguest/hook/handoff.c).

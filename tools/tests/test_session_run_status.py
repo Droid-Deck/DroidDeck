@@ -82,6 +82,7 @@ class RunStatusTest(unittest.TestCase):
         proc = subprocess.Popen(
             ["bash", "-c", preamble + '\nexec python3 -c "$1" "$2"\n', "session", child_py, str(ready)],
             stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+            preexec_fn=lambda: signal.signal(36, signal.SIG_DFL),
         )
         self.addCleanup(proc.kill)
         deadline = time.monotonic() + 10

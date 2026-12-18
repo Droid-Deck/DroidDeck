@@ -152,6 +152,7 @@ class FakeSteamClient(threading.Thread):
 
 class AgentTest(unittest.TestCase):
     def setUp(self):
+        self.addCleanup(signal.signal, 36, signal.getsignal(36))
         self.temp = tempfile.TemporaryDirectory()
         self.addCleanup(self.temp.cleanup)
         self.dir = Path(self.temp.name)
@@ -774,6 +775,7 @@ class AgentTest(unittest.TestCase):
 
 class SteamKeyboardTest(unittest.TestCase):
     def setUp(self):
+        self.addCleanup(signal.signal, 36, signal.getsignal(36))
         self.temp = tempfile.TemporaryDirectory()
         self.addCleanup(self.temp.cleanup)
         self.dir = Path(self.temp.name)
