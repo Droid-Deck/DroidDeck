@@ -56,13 +56,10 @@ object Soundtrack {
 
     private fun identities(raws: List<Raw>): List<String> {
         val ids = raws.map { identity(it) }
-        val folders = raws.filter { it.tagDisc == null }.map { it.folder }.distinct().sortedWith(naturalOrder)
         val noTags = raws.none { it.tagDisc != null }
-        val single = folders.size <= 1 && noTags
-        fun derivedDisc(r: Raw): Int = r.tagDisc ?: if (single) 0 else folders.indexOf(r.folder) + 1
         val allFolders = raws.map { it.folder }.distinct().sortedWith(naturalOrder)
         val allSingle = allFolders.size <= 1 && noTags
-        fun derivedDiscAll(r: Raw): Int = r.tagDisc ?: if (allSingle) 0 else allFolders.indexOf(r.folder) + 1
+        fun derivedDisc(r: Raw): Int = r.tagDisc ?: if (allSingle) 0 else allFolders.indexOf(r.folder) + 1
 
         val tagged = HashMap<String, String>()
         val ambiguous = HashSet<String>()
@@ -70,11 +67,13 @@ object Soundtrack {
             val id = ids[i]
             if (!id.startsWith("n:")) return@forEachIndexed
             val d = r.tagDisc ?: return@forEachIndexed
-            val t = r.tagTrack ?: return@forEachIndexed
+            if (r.tagTrack == null) return@forEachIndexed
             val tk = titleKey(r)
             if (tk.isEmpty()) return@forEachIndexed
-            val key = "$tk|$d|$t"
-            if (tagged.containsKey(key)) ambiguous += key else tagged[key] = id
+            val ln = leadingNumber(r.file.name) ?: return@forEachIndexed
+            val key = "$tk|$d|$ln"
+            val known = tagged[key]
+            if (known == null) tagged[key] = id else if (known != id) ambiguous += key
         }
         return raws.mapIndexed { i, r ->
             val id = ids[i]
@@ -85,7 +84,7 @@ object Soundtrack {
             if (tk.isEmpty()) return@mapIndexed id
             val disc = derivedDisc(r)
             val key = "$tk|$disc|$ln"
-            if (key in ambiguous || derivedDiscAll(r) != disc) return@mapIndexed id
+            if (key in ambiguous) return@mapIndexed id
             tagged[key] ?: id
         }
     }
@@ -122,9 +121,11 @@ object Soundtrack {
                 r.durationMs, r.size,
             )
         }
-        val folders = kept.filter { it.tagDisc == null }.map { it.folder }.distinct().sortedWith(naturalOrder)
+        val originals = unique.values.toList()
+        val folders = kept.filterIndexed { i, _ -> originals[i].tagDisc == null }.map { it.folder }.distinct().sortedWith(naturalOrder)
+        val noTags = originals.none { it.tagDisc != null }
         val discs = kept.groupBy { r ->
-            r.tagDisc ?: if (folders.size <= 1 && kept.none { it.tagDisc != null }) 0 else folders.indexOf(r.folder) + 1
+            r.tagDisc ?: if (folders.size <= 1 && noTags) 0 else folders.indexOf(r.folder) + 1
         }
         return discs.toSortedMap().mapValues { (disc, list) ->
             list.sortedWith(
