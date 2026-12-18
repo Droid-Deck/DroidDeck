@@ -2,8 +2,11 @@ import json
 import os
 import runpy
 import shutil
+import socket
 import subprocess
 import tempfile
+import threading
+import time
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -188,12 +191,18 @@ class HelperTest(unittest.TestCase):
         """Neither feature starts; returns the scripts run in the shared context (twice, six seconds apart)."""
         helper.page = mock.Mock(evaluate=mock.Mock(return_value="resumed"))
         with mock.patch.dict(helper.sync_ui_lite.__globals__, {"http_get": mock.Mock(side_effect=AssertionError),
-                                                               "software_ui": mock.Mock(return_value=software), "say": mock.Mock()}):
+                                                               "software_ui": mock.Mock(return_value=software), "say": mock.Mock(),
+                                                               "gpu_compositing": mock.Mock(return_value=True)}):
             for _ in range(2):
                 helper.sync_ui_lite()
                 helper.sync_download_pause()
                 helper.lite_retry = helper.download_pause_next = 0
+                self.finish_probe(helper)
         return [c.args[0] for c in helper.page.evaluate.call_args_list]
+
+    def finish_probe(self, helper):
+        if helper.compositing_probe is not None:
+            helper.compositing_probe[0].join(5)
 
     def test_off_when_the_user_turns_them_off(self):
         ran = self.assert_idle(self.helper(DD_STEAM_UI_LITE="0", DD_STEAM_DOWNLOAD_PAUSE="0"), software=True)
@@ -219,6 +228,198 @@ class HelperTest(unittest.TestCase):
             self.assertTrue(helper.wants(helper.ui_lite))
             self.assertTrue(helper.wants(helper.download_pause))
         self.assertTrue(helper.wants("auto"), "the answer is kept once the web helper has run")
+
+    def test_auto_turns_both_on_when_chrome_composites_on_the_cpu(self):
+        helper = self.helper()
+        said = mock.Mock()
+        with mock.patch.dict(helper.wants.__globals__, {"software_ui": mock.Mock(return_value=False), "say": said,
+                                                        "gpu_compositing": mock.Mock(return_value=False)}):
+            self.assertFalse(helper.wants(helper.ui_lite), "undecided while Chrome is being asked")
+            self.finish_probe(helper)
+            self.assertTrue(helper.wants(helper.ui_lite))
+            self.assertTrue(helper.wants(helper.download_pause))
+        self.assertIn(mock.call("Steam's web helper runs on the GPU but composites on the CPU"), said.call_args_list)
+
+    def test_auto_stays_off_when_chrome_composites_on_the_gpu(self):
+        helper = self.helper()
+        with mock.patch.dict(helper.wants.__globals__, {"software_ui": mock.Mock(return_value=False), "say": mock.Mock(),
+                                                        "gpu_compositing": mock.Mock(return_value=True)}):
+            self.assertFalse(helper.wants(helper.ui_lite))
+            self.finish_probe(helper)
+            self.assertFalse(helper.wants(helper.ui_lite))
+        self.assertIs(helper.software_ui, False)
+
+    def test_auto_asks_chrome_again_until_it_answers(self):
+        helper = self.helper()
+        answers = mock.Mock(side_effect=[None, False])
+        with mock.patch.dict(helper.wants.__globals__, {"software_ui": mock.Mock(return_value=False), "say": mock.Mock(),
+                                                        "gpu_compositing": answers}):
+            self.assertFalse(helper.wants(helper.ui_lite))
+            self.finish_probe(helper)
+            self.assertFalse(helper.wants(helper.ui_lite))
+            self.assertIsNone(helper.software_ui, "undecided while DevTools gives no answer")
+            self.assertFalse(helper.wants(helper.download_pause))
+            self.assertEqual(answers.call_count, 1, "not asked again within five seconds")
+            helper.compositing_next = 0
+            self.assertFalse(helper.wants(helper.ui_lite))
+            self.finish_probe(helper)
+            self.assertTrue(helper.wants(helper.ui_lite))
+        self.assertEqual(answers.call_count, 2)
+
+    def test_auto_decides_again_for_a_new_browser_only(self):
+        helper = self.helper()
+        a, b = ({"webSocketDebuggerUrl": "ws://127.0.0.1:1/devtools/browser/" + i} for i in "ab")
+        version = mock.Mock(side_effect=[a, a, OSError("refused"), TimeoutError("trickled"), b])
+        answers = mock.Mock(side_effect=[False, True])
+        old = mock.Mock()
+        with mock.patch.dict(helper.wants.__globals__, {"http_get": version, "software_ui": mock.Mock(return_value=False),
+                                                        "say": mock.Mock(), "gpu_compositing": answers}):
+            helper.note_browser()
+            self.assertFalse(helper.wants(helper.ui_lite))
+            self.finish_probe(helper)
+            self.assertTrue(helper.wants(helper.ui_lite), "the first browser composites on the CPU")
+            helper.lite_pages, helper.download_pause_undone = {"w": old}, True
+            helper.note_browser()
+            helper.note_browser()
+            helper.note_browser()
+            self.assertTrue(helper.software_ui, "kept for the same browser, and while DevTools gives no answer in time")
+            self.assertEqual(helper.lite_pages, {"w": old})
+            helper.note_browser()
+            self.assertIsNone(helper.software_ui, "Steam started a new browser")
+            self.assertEqual(helper.lite_pages, {})
+            old.ws.close.assert_called_once()
+            self.assertFalse(helper.download_pause_undone, "a leftover pause is checked again")
+            self.assertFalse(helper.wants(helper.ui_lite))
+            self.finish_probe(helper)
+            self.assertFalse(helper.wants(helper.ui_lite), "the new browser composites on the GPU")
+            self.assertTrue(helper.wants("1"))
+        self.assertEqual(answers.call_count, 2)
+        for call in version.call_args_list:
+            self.assertEqual(call.args[1], "/json/version")
+            self.assertLessEqual(call.args[2] - time.monotonic(), 5, "a trickling DevTools cannot hold attach")
+
+    def test_the_serve_loops_do_not_wait_for_chrome(self):
+        helper = self.helper()
+        entered, release = threading.Event(), threading.Event()
+
+        def silent(port):
+            entered.set()
+            release.wait(5)
+            return False
+
+        slow = mock.Mock(side_effect=silent)
+        try:
+            with mock.patch.dict(helper.wants.__globals__, {"software_ui": mock.Mock(return_value=False), "say": mock.Mock(),
+                                                            "gpu_compositing": slow}):
+                start = time.monotonic()
+                for _ in range(3):
+                    self.assertFalse(helper.wants(helper.ui_lite))
+                    self.assertFalse(helper.wants(helper.download_pause))
+                self.assertLess(time.monotonic() - start, 1, "both features answer while Chrome is silent")
+                self.assertTrue(entered.wait(5), "the probe asks Chrome")
+                self.assertEqual(slow.call_count, 1, "one question shared by both features")
+                release.set()
+                self.finish_probe(helper)
+                self.assertTrue(helper.wants(helper.ui_lite))
+        finally:
+            release.set()
+            self.finish_probe(helper)
+
+    def trickle(self, start):
+        """A DevTools that sends `start`, then one header byte every 50 ms and never ends its headers."""
+        server = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        server.bind(("127.0.0.1", 0))
+        server.listen(1)
+        stop = threading.Event()
+
+        def serve():
+            try:
+                conn, _ = server.accept()
+            except OSError:
+                return
+            with conn:
+                try:
+                    conn.sendall(start)
+                    while not stop.wait(0.05):
+                        conn.sendall(b"x")
+                except OSError:
+                    pass
+
+        thread = threading.Thread(target=serve, daemon=True)
+        thread.start()
+
+        def close():
+            stop.set()
+            server.close()
+            thread.join(5)
+
+        self.addCleanup(close)
+        return server.getsockname()[1]
+
+    def test_slow_discovery_ends_at_the_deadline(self):
+        port = self.trickle(b"HTTP/1.1 200 OK\r\nX: ")
+        start = time.monotonic()
+        with self.assertRaises(OSError):
+            LIVE["http_get"](port, "/json/version", time.monotonic() + 0.3)
+        self.assertLess(time.monotonic() - start, 2)
+
+    def test_a_slow_handshake_ends_at_the_deadline_and_closes(self):
+        port = self.trickle(b"HTTP/1.1 101 Switching Protocols\r\nX: ")
+        opened = []
+        real = LIVE["connect"]
+        start = time.monotonic()
+        with mock.patch.dict(LIVE["WebSocket"].__init__.__globals__,
+                             {"connect": lambda *a: opened.append(real(*a)) or opened[-1]}):
+            with self.assertRaises(OSError):
+                LIVE["WebSocket"](port, "/devtools/browser/x", time.monotonic() + 0.3)
+        self.assertLess(time.monotonic() - start, 2)
+        self.assertEqual(opened[0].fileno(), -1, "the connection is closed")
+
+    def test_a_half_sent_answer_ends_at_the_deadline(self):
+        ours, chrome = socket.socketpair()
+        try:
+            ws = LIVE["WebSocket"].__new__(LIVE["WebSocket"])
+            ws.sock, ws.buffer = ours, b""
+            ws.deadline = time.monotonic() + 0.3
+            chrome.sendall(bytes([0x81, 126, 0x01]))  # a text frame whose length never finishes
+            start = time.monotonic()
+            with self.assertRaises(OSError):
+                ws.recv()
+            self.assertLess(time.monotonic() - start, 2)
+        finally:
+            ours.close()
+            chrome.close()
+
+    def test_chromes_compositing_status_is_read_from_devtools(self):
+        version = {"webSocketDebuggerUrl": "ws://127.0.0.1:8080/devtools/browser/abc"}
+        cases = {"enabled": True, "enabled_on": True, "disabled_software": False, "unavailable_software": False}
+        for value, expected in cases.items():
+            page = mock.Mock()
+            page.call.return_value = {"gpu": {"featureStatus": {"gpu_compositing": value}}}
+            get, opened = mock.Mock(return_value=version), mock.Mock(return_value=page)
+            with mock.patch.dict(LIVE["gpu_compositing"].__globals__, {"http_get": get, "Page": opened}):
+                self.assertIs(LIVE["gpu_compositing"](8080), expected, value)
+            deadline = get.call_args.args[2]
+            self.assertEqual(opened.call_args.args, (8080, "/devtools/browser/abc", deadline), "one deadline throughout")
+            self.assertEqual(page.call.call_args.args, ("SystemInfo.getInfo",))
+            self.assertTrue(0 < page.call.call_args.kwargs["timeout"] <= 10)
+            page.ws.close.assert_called_once()
+
+    def test_chromes_compositing_status_is_unknown_without_an_answer(self):
+        page = mock.Mock()
+        page.call.return_value = {"gpu": {"featureStatus": {}}}
+        g = LIVE["gpu_compositing"].__globals__
+        with mock.patch.dict(g, {"http_get": mock.Mock(side_effect=OSError("refused"))}):
+            self.assertIsNone(LIVE["gpu_compositing"](8080))
+        with mock.patch.dict(g, {"http_get": mock.Mock(return_value={}), "Page": mock.Mock(return_value=page)}):
+            self.assertIsNone(LIVE["gpu_compositing"](8080))
+        with mock.patch.dict(g, {"http_get": mock.Mock(return_value={"webSocketDebuggerUrl": "ws://127.0.0.1:1/devtools/browser/x"}),
+                                 "Page": mock.Mock(return_value=page)}):
+            self.assertIsNone(LIVE["gpu_compositing"](8080))
+        page.call.side_effect = RuntimeError("SystemInfo.getInfo: not found")
+        with mock.patch.dict(g, {"http_get": mock.Mock(return_value={"webSocketDebuggerUrl": "ws://127.0.0.1:1/devtools/browser/x"}),
+                                 "Page": mock.Mock(return_value=page)}):
+            self.assertIsNone(LIVE["gpu_compositing"](8080))
 
     def test_every_steam_ui_window_gets_the_lighter_ui(self):
         helper = self.helper(DD_STEAM_UI_LITE="1")

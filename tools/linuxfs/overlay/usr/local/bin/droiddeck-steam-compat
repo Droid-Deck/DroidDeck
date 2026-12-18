@@ -11,6 +11,7 @@ import socket
 import struct
 import subprocess
 import sys
+import threading
 import time
 
 HERE = os.path.dirname(os.path.realpath(__file__))
@@ -913,13 +914,22 @@ def connect(port, timeout=5):
     return sock
 
 
-def http_get(port, path):
-    sock = connect(port)
+def time_left(deadline):
+    left = deadline - time.monotonic()
+    if left <= 0:
+        raise TimeoutError("devtools did not finish its answer in time")
+    return left
+
+
+def http_get(port, path, deadline=None):
+    sock = connect(port) if deadline is None else connect(port, time_left(deadline))
     try:
         sock.sendall(("GET %s HTTP/1.1\r\nHost: 127.0.0.1:%d\r\nConnection: close\r\n\r\n" % (path, port)).encode())
         data = b""
         length = None
         while length is None or len(data) < length:
+            if deadline is not None:
+                sock.settimeout(time_left(deadline))
             chunk = sock.recv(65536)
             if not chunk:
                 break
@@ -941,23 +951,30 @@ def http_get(port, path):
 
 
 class WebSocket:
-    def __init__(self, port, path):
-        self.sock = connect(port)
-        key = base64.b64encode(os.urandom(16)).decode()
-        self.sock.sendall(("GET %s HTTP/1.1\r\nHost: 127.0.0.1:%d\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n"
-                           "Sec-WebSocket-Key: %s\r\nSec-WebSocket-Version: 13\r\n\r\n" % (path, port, key)).encode())
-        self.buffer = b""
-        while b"\r\n\r\n" not in self.buffer:
-            self.fill()
-        head, _, self.buffer = self.buffer.partition(b"\r\n\r\n")
-        if not head.startswith(b"HTTP/1.1 101"):
-            raise OSError("devtools refused the websocket: %r" % head[:60])
+    def __init__(self, port, path, deadline=None):
+        self.sock = connect(port) if deadline is None else connect(port, time_left(deadline))
+        self.deadline = deadline
+        try:
+            key = base64.b64encode(os.urandom(16)).decode()
+            self.sock.sendall(("GET %s HTTP/1.1\r\nHost: 127.0.0.1:%d\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n"
+                               "Sec-WebSocket-Key: %s\r\nSec-WebSocket-Version: 13\r\n\r\n" % (path, port, key)).encode())
+            self.buffer = b""
+            while b"\r\n\r\n" not in self.buffer:
+                self.fill()
+            head, _, self.buffer = self.buffer.partition(b"\r\n\r\n")
+            if not head.startswith(b"HTTP/1.1 101"):
+                raise OSError("devtools refused the websocket: %r" % head[:60])
+        except BaseException:
+            self.sock.close()
+            raise
         self.sock.settimeout(None)
 
     def fileno(self):
         return self.sock.fileno()
 
     def fill(self):
+        if self.deadline is not None:
+            self.sock.settimeout(time_left(self.deadline))
         chunk = self.sock.recv(65536)
         if not chunk:
             raise Closed("devtools closed the connection")
@@ -1017,8 +1034,8 @@ class WebSocket:
 
 
 class Page:
-    def __init__(self, port, path):
-        self.ws = WebSocket(port, path)
+    def __init__(self, port, path, deadline=None):
+        self.ws = WebSocket(port, path, deadline)
         self.next_id = 0
         self.events = []
 
@@ -1062,6 +1079,29 @@ class Page:
                 self.events.append(message)
         events, self.events = self.events, []
         return events
+
+
+def gpu_compositing(port):
+    """Chrome's own word on its compositor: True on the GPU, False on the CPU, None while it cannot tell. A web helper
+    started without --disable-gpu can still composite on the CPU: on the Mali bridge its EGL window surface fails
+    (EGL_BAD_CONFIG) and every frame, blur included, is put together by one CPU thread."""
+    # One deadline for discovery, the handshake and every read: a DevTools that trickles out half an answer cannot
+    # hold the probe, so Auto gets to ask again.
+    deadline = time.monotonic() + 10
+    try:
+        url = http_get(port, "/json/version", deadline).get("webSocketDebuggerUrl") or ""
+        page = Page(port, "/" + url.split("/", 3)[3], deadline)
+    except (OSError, ValueError, IndexError, Closed):
+        return None
+    try:
+        answer = page.call("SystemInfo.getInfo", timeout=deadline - time.monotonic())
+        status = (answer.get("gpu") or {}).get("featureStatus") or {}
+    except (OSError, ValueError, RuntimeError, Closed):
+        return None
+    finally:
+        page.ws.close()
+    value = status.get("gpu_compositing")
+    return value.startswith("enabled") if isinstance(value, str) and value else None
 
 
 def shared_context(port):
@@ -1252,6 +1292,9 @@ class Helper:
         self.lite_retry = 0
         self.download_pause = os.environ.get("DD_STEAM_DOWNLOAD_PAUSE", "auto")
         self.software_ui = None
+        self.compositing_probe = None
+        self.compositing_next = 0
+        self.browser = None
         self.download_pause_undone = False
         self.download_pause_state = None
         self.download_pause_next = 0
@@ -1423,14 +1466,60 @@ class Helper:
                 del self.windows[ident]
 
     def wants(self, setting):
-        """An explicit 1 or 0, or automatic: on once the web helper turns out to draw without the GPU."""
+        """An explicit 1 or 0, or automatic: on once the web helper turns out to draw without the GPU, either started
+        with --disable-gpu or compositing on the CPU by Chrome's own account."""
         if setting in ("0", "1"):
             return setting == "1"
         if self.software_ui is None:
-            self.software_ui = software_ui()
-            if self.software_ui is not None:
-                say("Steam's web helper draws %s" % ("in software" if self.software_ui else "on the GPU"))
+            software = software_ui()
+            if software is False:
+                software = self.cpu_compositing()
+            self.software_ui = software
+            if software is not None:
+                say("Steam's web helper draws %s" % ("in software" if software else "on the GPU"))
         return bool(self.software_ui)
+
+    def cpu_compositing(self):
+        """Whether Chrome composites on the CPU by its own account; None until it answers. Asked on a thread: Chrome can
+        take seconds to answer, and the serve loops keep handling file dialogs and the controls meanwhile. A question
+        left without an answer is asked again five seconds later."""
+        if self.compositing_probe is None:
+            if time.monotonic() < self.compositing_next:
+                return None
+            answer = []
+            probe = threading.Thread(target=lambda ask=gpu_compositing: answer.append(ask(self.port)), daemon=True)
+            self.compositing_probe = (probe, answer)
+            probe.start()
+            return None
+        probe, answer = self.compositing_probe
+        if probe.is_alive():
+            return None
+        self.compositing_probe = None
+        gpu = answer[0] if answer else None
+        if gpu is None:
+            self.compositing_next = time.monotonic() + 5
+            return None
+        if not gpu:
+            say("Steam's web helper runs on the GPU but composites on the CPU")
+        return not gpu
+
+    def note_browser(self):
+        """Auto's answer holds for one browser process. When Steam starts a new one, forget it, a pending question and
+        the windows lightened in the old one, and undo a leftover download pause again if the new answer is off."""
+        try:
+            browser = http_get(self.port, "/json/version", time.monotonic() + 5).get("webSocketDebuggerUrl") or None
+        except (OSError, ValueError, AttributeError):
+            return
+        if browser is None or browser == self.browser:
+            return
+        self.browser = browser
+        self.software_ui = None
+        self.compositing_probe = None
+        self.compositing_next = 0
+        self.download_pause_undone = False
+        for page in self.lite_pages.values():
+            page.ws.close()
+        self.lite_pages = {}
 
     def sync_ui_lite(self):
         if time.monotonic() < self.lite_retry:
@@ -1599,6 +1688,7 @@ class Helper:
                 page.evaluate(FILE_JS)
                 page.evaluate(LIBRARY_ART_JS)
                 self.page = page
+                self.note_browser()
                 self.controls_state = None
                 self.controls_installed = False
                 self.sync_controls()
@@ -1621,6 +1711,7 @@ class Helper:
             page.ws.close()
             raise
         self.page = page
+        self.note_browser()
         self.controls_state = None
         self.controls_installed = False
         self.frame_limit_state = None
