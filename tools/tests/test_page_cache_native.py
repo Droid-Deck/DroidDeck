@@ -24,8 +24,18 @@ class PageCacheNativeTest(unittest.TestCase):
 #include <errno.h>
 #include <fcntl.h>
 #include <fts.h>
+#include <stdio.h>
 #include <string.h>
 #include <unistd.h>
+
+FILE *__real_fopen(const char *, const char *);
+FILE *__wrap_fopen(const char *path, const char *mode) {
+  if (!strcmp(path, "/proc/sys/fs/inotify/max_user_watches") && !access("deny-limit", F_OK)) {
+    errno = EACCES;
+    return NULL;
+  }
+  return __real_fopen(path, mode);
+}
 
 struct dirent *__real_readdir(DIR *);
 struct dirent *__wrap_readdir(DIR *dir) {
@@ -58,7 +68,7 @@ FTSENT *__wrap_fts_read(FTS *tree) {
 }
 """)
             subprocess.run(["cc", "-shared", "-fPIC", "-I", include, "-I", include / "linux",
-                            NATIVE, fault, "-Wl,--wrap=fts_read,--wrap=openat,--wrap=readdir",
+                            NATIVE, fault, "-Wl,--wrap=fts_read,--wrap=openat,--wrap=readdir,--wrap=fopen",
                             "-o", work / "libsdnative.so"], check=True)
             root = work / "root"
             sub = root / "nested"
@@ -156,6 +166,19 @@ class PageCacheNative {
         expect("deep", PARTIAL, "deep/first", deep.resolve("leaf").toString());
 
         long fds = openCount();
+        Files.createFile(Path.of("deny-limit"));
+        Path capped = Files.createDirectory(Path.of("capped"));
+        int[] limited = {-1, 0, 0};
+        if (collect("capped".getBytes(), 4, new ArrayList<>(), () -> true, limited) != COMPLETE || limited[0] < 0)
+            throw new AssertionError("blocked sysctl disabled small library watches");
+        closeWatch(limited[0]);
+        limited[0] = -1;
+        for (int i = 0; i < 512; i++) Files.createDirectory(capped.resolve("d" + i));
+        Files.writeString(capped.resolve("large"), "1234");
+        var full = new ArrayList<byte[]>();
+        if (collect("capped".getBytes(), 4, full, () -> true, limited) != COMPLETE || limited[0] >= 0 || full.size() != 1)
+            throw new AssertionError("watch budget must fall back to a full list");
+        Files.delete(Path.of("deny-limit"));
         Path apps = Files.createDirectories(Path.of("card/steamapps"));
         Path dir = Files.createDirectories(apps.resolve("common/game"));
         Path small = Files.writeString(dir.resolve("small"), "1");

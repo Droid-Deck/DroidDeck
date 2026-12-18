@@ -102,7 +102,8 @@ static void subscribe(struct watches *w, int dir, int slot) {
 static unsigned watch_budget(void) {
     // Wine and Steam share the same per-UID quota.
     FILE *file = fopen("/proc/sys/fs/inotify/max_user_watches", "re");
-    if (!file) return 0;
+    // Some Android builds allow inotify but deny access to its sysctl.
+    if (!file) return errno == EACCES || errno == EPERM ? 512 : 0;
     unsigned limit;
     int ok = fscanf(file, "%u", &limit);
     fclose(file);
