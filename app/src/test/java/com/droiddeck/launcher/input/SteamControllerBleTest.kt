@@ -1,6 +1,8 @@
 package com.droiddeck.launcher.input
 
+import android.Manifest
 import android.bluetooth.BluetoothAdapter
+import android.bluetooth.BluetoothDevice
 import android.bluetooth.BluetoothGatt
 import android.bluetooth.BluetoothGattCallback
 import android.bluetooth.BluetoothGattCharacteristic
@@ -17,8 +19,9 @@ import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.Implementation
 import org.robolectric.annotation.Implements
-import org.robolectric.util.ReflectionHelpers
+import org.robolectric.shadows.ShadowBluetoothAdapter
 import org.robolectric.shadows.ShadowBluetoothGatt
+import org.robolectric.util.ReflectionHelpers
 import java.util.UUID
 
 @RunWith(RobolectricTestRunner::class)
@@ -150,6 +153,53 @@ class SteamControllerBleTest {
         } finally {
             unused.stop()
             drain(ReflectionHelpers.getField<Handler>(unused, "handler").looper)
+        }
+    }
+
+    @Test fun withoutBluetoothConnectPermissionPollingPausesUntilPermissionIsGranted() {
+        val app = RuntimeEnvironment.getApplication()
+        val adapter = BluetoothAdapter.getDefaultAdapter()
+        shadowOf(adapter).setEnabled(true)
+        shadowOf(app).denyPermissions(Manifest.permission.BLUETOOTH_CONNECT)
+
+        assertFalse(SteamControllerBle.hasPairedController(app))
+        shadowOf(handler.looper).idle()
+        assertTrue(ReflectionHelpers.getField<Boolean>(controller, "awaitingPermission"))
+        assertFalse(handler.hasMessages(0))
+
+        // Still denied: retryIfPermitted does not resume polling.
+        controller.retryIfPermitted()
+        assertFalse(handler.hasMessages(0))
+
+        // Once granted, retryIfPermitted resumes lookup and normal retry polling.
+        shadowOf(app).grantPermissions(Manifest.permission.BLUETOOTH_CONNECT)
+        controller.retryIfPermitted()
+        shadowOf(handler.looper).idle()
+        assertFalse(ReflectionHelpers.getField<Boolean>(controller, "awaitingPermission"))
+        assertTrue(handler.hasMessages(0))
+    }
+
+    @Config(shadows = [ThrowingBondedAdapter::class])
+    @Test fun securityExceptionFromBondedDevicesStopsPolling() {
+        val app = RuntimeEnvironment.getApplication()
+        shadowOf(app).grantPermissions(Manifest.permission.BLUETOOTH_CONNECT)
+        ThrowingBondedAdapter.calls = 0
+
+        shadowOf(handler.looper).idle()
+        assertEquals(1, ThrowingBondedAdapter.calls)
+        assertTrue(ReflectionHelpers.getField<Boolean>(controller, "awaitingPermission"))
+        assertFalse(handler.hasMessages(0))
+    }
+
+    @Implements(BluetoothAdapter::class)
+    class ThrowingBondedAdapter : ShadowBluetoothAdapter() {
+        @Implementation override fun isEnabled(): Boolean = true
+        @Implementation override fun getBondedDevices(): Set<BluetoothDevice> {
+            calls++
+            throw SecurityException("Need android.permission.BLUETOOTH_CONNECT permission")
+        }
+        companion object {
+            var calls = 0
         }
     }
 

@@ -7397,6 +7397,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         refreshSecondScreenDisplays()
         if (SessionState.guestPid > 1) padBridge?.syncConnectedControllers()
         joyConVr?.refresh()
+        steamController?.retryIfPermitted()
         onScreenControls?.reload()
         controllerSettings = ControllerPrefs.read(this)
         applyOnScreenOpacity()

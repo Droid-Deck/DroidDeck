@@ -1,5 +1,6 @@
 package com.droiddeck.launcher.input
 
+import android.Manifest
 import android.annotation.SuppressLint
 import android.bluetooth.BluetoothAdapter
 import android.bluetooth.BluetoothDevice
@@ -10,6 +11,8 @@ import android.bluetooth.BluetoothGattDescriptor
 import android.bluetooth.BluetoothManager
 import android.bluetooth.BluetoothProfile
 import android.content.Context
+import android.content.pm.PackageManager
+import android.os.Build
 import android.os.Handler
 import android.os.HandlerThread
 import android.util.Log
@@ -35,6 +38,7 @@ class SteamControllerBle(private val context: Context, router: InputRouter? = nu
     private var reportId = 0
     private var lizardOffSent = false
     private var reportedNone = false
+    @Volatile private var awaitingPermission = false
     private var discoveries = 0
     private var outputSequence = 0L
     private var outputWritePending = false
@@ -86,16 +90,38 @@ class SteamControllerBle(private val context: Context, router: InputRouter? = nu
         }
     }
 
+    fun retryIfPermitted() {
+        if (stopped || !awaitingPermission || !hasBluetoothConnectPermission(context)) return
+        handler.post(::connect)
+    }
+
     private fun connect() {
         if (stopped || slotOwner !== this || !running || gatt != null) return
         if (SessionState.suspended) {
             handler.postDelayed(::connect, RETRY_MS)
             return
         }
+        if (!hasBluetoothConnectPermission(context)) {
+            if (!awaitingPermission) {
+                awaitingPermission = true
+                Log.i(TAG, "BLUETOOTH_CONNECT permission not granted; pausing Steam Controller BLE lookup")
+            }
+            return
+        }
+        awaitingPermission = false
         val adapter = (context.getSystemService(Context.BLUETOOTH_SERVICE) as? BluetoothManager)?.adapter
-        val bonded = runCatching { adapter?.takeIf(BluetoothAdapter::isEnabled)?.bondedDevices }
-            .onFailure { Log.w(TAG, "paired devices unreadable", it) }
-            .getOrNull()
+        val bonded = try {
+            adapter?.takeIf(BluetoothAdapter::isEnabled)?.bondedDevices
+        } catch (e: SecurityException) {
+            if (!awaitingPermission) {
+                awaitingPermission = true
+                Log.w(TAG, "paired devices unreadable (${e.message ?: "SecurityException"}); pausing Steam Controller BLE lookup")
+            }
+            return
+        } catch (t: Throwable) {
+            Log.w(TAG, "paired devices unreadable", t)
+            null
+        }
         val device = bonded?.firstOrNull(::isSteamController)
         if (device == null) {
             if (!reportedNone) {
@@ -374,8 +400,13 @@ class SteamControllerBle(private val context: Context, router: InputRouter? = nu
             device.type and BluetoothDevice.DEVICE_TYPE_LE != 0 &&
                 (device.name ?: "").let { it.startsWith("Steam Ctrl") || it.startsWith("SteamController") }
 
+        internal fun hasBluetoothConnectPermission(context: Context): Boolean =
+            Build.VERSION.SDK_INT < Build.VERSION_CODES.S ||
+                context.checkSelfPermission(Manifest.permission.BLUETOOTH_CONNECT) == PackageManager.PERMISSION_GRANTED
+
         @JvmStatic
         fun hasPairedController(context: Context): Boolean {
+            if (!hasBluetoothConnectPermission(context)) return false
             val adapter = (context.getSystemService(Context.BLUETOOTH_SERVICE) as? BluetoothManager)?.adapter ?: return false
             return runCatching { adapter.isEnabled && adapter.bondedDevices.any(::isSteamController) }
                 .onFailure { Log.w(TAG, "paired devices unreadable", it) }
