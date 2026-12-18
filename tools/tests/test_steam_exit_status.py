@@ -7,14 +7,12 @@ import unittest
 
 
 SESSION = Path(__file__).resolve().parents[1] / 'linuxfs/overlay/usr/local/bin/droiddeck-session'
+RUN_GAMESCOPE = re.search(r'^run_gamescope\(\) \{\n.*?^\}\n', SESSION.read_text(), re.M | re.S).group()
 
 
 class SteamExitStatusTest(unittest.TestCase):
     def run_session(self, child_status, compositor_status=0, report=True, report_value=None,
                     stale_status=None, diagnostics=False, output=False):
-        source = SESSION.read_text()
-        function = re.search(r'^run_gamescope\(\) \(\n.*?^\)\n', source, re.M | re.S)
-        self.assertIsNotNone(function)
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             stale_file = root / 'droiddeck-steam-exit.stale'
@@ -32,7 +30,7 @@ class SteamExitStatusTest(unittest.TestCase):
             env = dict(os.environ, PATH=str(root) + os.pathsep + os.environ['PATH'],
                        XDG_RUNTIME_DIR=str(root))
             env['DROIDDECK_ENHANCED_DIAGNOSTICS'] = '1' if diagnostics else '0'
-            result = subprocess.run(['bash', '-c', function.group() + '\nrun_gamescope "$@"',
+            result = subprocess.run(['bash', '-c', RUN_GAMESCOPE + '\nrun_gamescope "$@"',
                                      'session', str(child), str(child_status),
                                      str(report_value) if report_value is not None else ''], env=env,
                                     capture_output=True, text=True, timeout=10)
@@ -40,6 +38,34 @@ class SteamExitStatusTest(unittest.TestCase):
             if stale_status is not None:
                 self.assertEqual(stale_file.read_text(), str(stale_status) + '\n')
             return result if output else result.returncode
+
+    def test_no_intermediate_shell_and_caller_traps_survive(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            compositor = root / 'gamescope'
+            compositor.write_text('#!/bin/bash\n'
+                                  '[[ $PPID == "$session_pid" ]] || exit 55\n'
+                                  'kill -TERM "$PPID"\n'
+                                  'printf "139\\n" > "$DD_STEAM_EXIT_FILE"\n')
+            compositor.chmod(0o755)
+            script = RUN_GAMESCOPE + """
+set -u
+export session_pid=$BASHPID
+trap 'echo stopping' TERM
+trap 'echo diagnostics' EXIT
+run_gamescope
+echo "cleanup $?"
+"""
+            env = dict(os.environ, PATH=str(root) + os.pathsep + os.environ['PATH'],
+                       XDG_RUNTIME_DIR=directory, DROIDDECK_ENHANCED_DIAGNOSTICS='0')
+            result = subprocess.run(['bash', '-c', script], env=env, check=True, timeout=5,
+                                    text=True, capture_output=True)
+            self.assertEqual(result.stdout.splitlines(), ['stopping', 'cleanup 139', 'diagnostics'])
+            self.assertFalse(list(root.glob('droiddeck-steam-exit.*')))
+
+    def test_mktemp_failure_returns_to_caller_for_cleanup(self):
+        script = RUN_GAMESCOPE + '\nmktemp() { return 1; }\nrun_gamescope\necho "cleanup $?"'
+        self.assertEqual(subprocess.check_output(['bash', '-c', script], text=True), 'cleanup 73\n')
 
     def test_steam_crash_survives_successful_compositor_shutdown(self):
         self.assertEqual(self.run_session(139), 139)

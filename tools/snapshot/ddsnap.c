@@ -2205,7 +2205,7 @@ static int32_t seen_as(int32_t real) {
 }
 #define ROOT_NAME "ddroot:"  // a restore's coordinator, named after the restored root it stands for
 
-// The session log's writer (droiddeck-log-writer, a bash script, and the gnudd it runs) stays out too: a
+// The session log's writer (including gnudd in older sessions) stays out too: a
 // restored session's output goes to the restorer's log.
 static int log_writer(pid_t pid) {
   char path[64], text[512] = "";
