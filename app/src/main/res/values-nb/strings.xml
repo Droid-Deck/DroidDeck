@@ -3725,6 +3725,17 @@
     <string name="setup_tab_glasses">Smartbriller</string>
     <string name="setup_glasses_scope">Innstillinger for skjerm- og hodesporing deles på tvers av DroidDeck-menyer, spill og skrivebordsøkter.</string>
     <string name="setup_glasses_connect">Koble til smartbriller for å endre skjerm- og sporingsinnstillingene. De lagrede innstillingene dine beholdes når du kobler fra.</string>
+    <string name="aura_settings_scope">Innstillinger for SteamVR-visning og Joy-Con-sporing på dette AURA-hodesettet. Endringer trer i kraft mens SteamVR kjører.</string>
+    <string name="aura_view_zoom">Zoom i SteamVR</string>
+    <string name="aura_view_zoom_hint" formatted="false">Forstørr SteamVR-visningen. 100 % gir normalt synsfelt.</string>
+    <string name="aura_joycon_group">Joy-Con for AURA</string>
+    <string name="aura_joycon_6dof">Eksperimentell 6DoF for Joy-Con</string>
+    <string name="aura_joycon_6dof_hint">Håndsporing bestemmer kontrollerens posisjon, og bevegelsene til Joy-Con styrer rotasjonen. Når dette er av, spores rotasjonen med 3DoF, og posisjonen anslås uten kamera.</string>
+    <string name="aura_camera_calibration">Kamerastyrt kalibrering</string>
+    <string name="aura_camera_calibration_hint">Bruk en referanse fra håndsporingen til å korrigere retningsdrift på Joy-Con. Hold inne Capture (venstre) eller Home (høyre) med hånden synlig og i ro for å lagre referansen.</string>
+    <string name="aura_camera_calibration_requires_6dof">Krever eksperimentell 6DoF for Joy-Con. Kamerastyrt kalibrering er inaktiv når 6DoF er av.</string>
+    <string name="aura_joycon_recenter">Sentrer Joy-Con på nytt</string>
+    <string name="aura_joycon_recenter_hint">Du kan alltid peke Joy-Con fremover og holde inne Capture (venstre) eller Home (høyre) i 0,8 sekunder. Hold også hånden synlig og i ro når kamerastyrt kalibrering er på.</string>
     <string name="glasses_vr">VR</string>
     <string name="glasses_display_mode">Skjermmodus</string>
     <string name="glasses_output_2d">2D-utgang</string>

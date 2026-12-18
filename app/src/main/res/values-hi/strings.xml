@@ -3725,6 +3725,17 @@
     <string name="setup_tab_glasses">स्मार्ट ग्लास</string>
     <string name="setup_glasses_scope">डिस्प्ले और हेड-ट्रैकिंग सेटिंग्स DroidDeck मेनू, गेम्स और डेस्कटॉप सेशन में शेयर की जाती हैं।</string>
     <string name="setup_glasses_connect">स्मार्ट ग्लास को उनकी डिस्प्ले और ट्रैकिंग सेटिंग्स बदलने के लिए कनेक्ट करें। जब आप डिस्कनेक्ट करते हैं तो आपकी सेव की गई सेटिंग्स रखी जाती हैं।</string>
+    <string name="aura_settings_scope">इस AURA हेडसेट के लिए SteamVR दृश्य और Joy-Con ट्रैकिंग की सेटिंग। बदलाव SteamVR चलते समय ही लागू हो जाते हैं।</string>
+    <string name="aura_view_zoom">SteamVR दृश्य का ज़ूम</string>
+    <string name="aura_view_zoom_hint" formatted="false">SteamVR का दृश्य बड़ा करें। 100% पर देखने का सामान्य क्षेत्र बना रहता है।</string>
+    <string name="aura_joycon_group">AURA के Joy-Con</string>
+    <string name="aura_joycon_6dof">प्रयोगात्मक Joy-Con 6DoF</string>
+    <string name="aura_joycon_6dof_hint">हाथ की ट्रैकिंग से कंट्रोलर की स्थिति तय होती है और Joy-Con की गति से उसका घुमाव। इसे बंद करने पर 3DoF से घुमाव ट्रैक होता है और कैमरे के बिना स्थिति का अनुमान लगाया जाता है।</string>
+    <string name="aura_camera_calibration">कैमरे की मदद से कैलिब्रेशन</string>
+    <string name="aura_camera_calibration_hint">Joy-Con की दिशा में भटकाव सुधारने के लिए हाथ की संदर्भ स्थिति का इस्तेमाल करें। इसे दर्ज करने के लिए हाथ स्थिर और कैमरे की नज़र में रखकर Capture (बायाँ) या Home (दायाँ) दबाए रखें।</string>
+    <string name="aura_camera_calibration_requires_6dof">प्रयोगात्मक Joy-Con 6DoF ज़रूरी है। 6DoF बंद होने पर कैमरे की मदद से कैलिब्रेशन निष्क्रिय रहता है।</string>
+    <string name="aura_joycon_recenter">Joy-Con को फिर से केंद्र में लाएँ</string>
+    <string name="aura_joycon_recenter_hint">कभी भी Joy-Con को सामने की ओर करके Capture (बायाँ) या Home (दायाँ) 0.8 सेकंड तक दबाए रखें। कैमरे की मदद से कैलिब्रेशन चालू हो तो हाथ को स्थिर और कैमरे की नज़र में भी रखें।</string>
     <string name="glasses_vr">VR</string>
     <string name="glasses_display_mode">डिस्प्ले मोड</string>
     <string name="glasses_output_2d">2D आउटपुट</string>

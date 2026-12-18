@@ -3765,6 +3765,17 @@
     <string name="setup_tab_glasses">Gafas inteligentes</string>
     <string name="setup_glasses_scope">La configuración de pantalla y seguimiento de cabeza se comparte entre los menús de DroidDeck, los juegos y las sesiones de escritorio.</string>
     <string name="setup_glasses_connect">Conecta las gafas inteligentes para cambiar su configuración de pantalla y seguimiento. Tu configuración guardada se conserva al desconectarlas.</string>
+    <string name="aura_settings_scope">Configuración de la vista de SteamVR y seguimiento de los Joy-Con para este visor AURA. Los cambios se aplican con SteamVR en ejecución.</string>
+    <string name="aura_view_zoom">Zoom de la vista de SteamVR</string>
+    <string name="aura_view_zoom_hint" formatted="false">Amplía la vista de SteamVR. El 100 % mantiene el campo de visión normal.</string>
+    <string name="aura_joycon_group">Joy-Con de AURA</string>
+    <string name="aura_joycon_6dof">6DoF experimental para Joy-Con</string>
+    <string name="aura_joycon_6dof_hint">El seguimiento de manos determina la posición del control y el movimiento del Joy-Con controla la rotación. Si se desactiva, se sigue la rotación en 3DoF y se estima la posición sin cámara.</string>
+    <string name="aura_camera_calibration">Calibración con cámara</string>
+    <string name="aura_camera_calibration_hint">Usa una referencia del seguimiento de manos para corregir la deriva de orientación del Joy-Con. Para registrarla, mantén presionado Capture (izquierdo) o Home (derecho) con la mano visible y quieta.</string>
+    <string name="aura_camera_calibration_requires_6dof">Requiere 6DoF experimental para Joy-Con. La calibración con cámara se desactiva al desactivar 6DoF.</string>
+    <string name="aura_joycon_recenter">Volver a centrar los Joy-Con</string>
+    <string name="aura_joycon_recenter_hint">En cualquier momento, apunta hacia adelante con el Joy-Con y mantén presionado Capture (izquierdo) o Home (derecho) durante 0.8 segundos. Con la calibración por cámara activa, mantén también la mano visible y quieta.</string>
     <string name="glasses_vr">RV</string>
     <string name="glasses_display_mode">Modo de visualización</string>
     <string name="glasses_output_2d">Salida 2D</string>

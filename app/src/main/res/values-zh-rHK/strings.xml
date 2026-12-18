@@ -3692,6 +3692,17 @@
     <string name="setup_tab_glasses">智慧眼鏡</string>
     <string name="setup_glasses_scope">顯示和頭部追蹤設定可在 DroidDeck 選單、遊戲和桌面會話之間共用。</string>
     <string name="setup_glasses_connect">連接智慧眼鏡以變更其顯示和追蹤設定。斷開連線後，您儲存的設定將被保留。</string>
+    <string name="aura_settings_scope">此 AURA 頭戴式裝置的 SteamVR 畫面及 Joy-Con 追蹤設定。變更會在 SteamVR 運行時生效。</string>
+    <string name="aura_view_zoom">SteamVR 畫面縮放</string>
+    <string name="aura_view_zoom_hint" formatted="false">放大 SteamVR 畫面。100% 為正常視野。</string>
+    <string name="aura_joycon_group">AURA 的 Joy-Con 控制器</string>
+    <string name="aura_joycon_6dof">Joy-Con 6DoF（實驗功能）</string>
+    <string name="aura_joycon_6dof_hint">透過手部追蹤確定控制器位置，並以 Joy-Con 的動作控制旋轉。關閉後，會以 3DoF 追蹤旋轉，毋須鏡頭協助即可估算控制器位置。</string>
+    <string name="aura_camera_calibration">鏡頭輔助校準</string>
+    <string name="aura_camera_calibration_hint">利用手部追蹤的參考姿勢修正 Joy-Con 的方向偏移。將手保持在鏡頭範圍內並維持不動，長按拍攝鍵（左）或 HOME 鍵（右）以記錄參考姿勢。</string>
+    <string name="aura_camera_calibration_requires_6dof">須啟用 Joy-Con 6DoF（實驗功能）。關閉 6DoF 時，鏡頭輔助校準亦會停用。</string>
+    <string name="aura_joycon_recenter">重新置中 Joy-Con</string>
+    <string name="aura_joycon_recenter_hint">隨時將 Joy-Con 指向正前方，按住拍攝鍵（左）或 HOME 鍵（右）0.8 秒。如已開啟鏡頭輔助校準，請同時將手保持在鏡頭範圍內並維持不動。</string>
     <string name="glasses_vr">VR</string>
     <string name="glasses_display_mode">顯示模式</string>
     <string name="glasses_output_2d">2D 輸出</string>

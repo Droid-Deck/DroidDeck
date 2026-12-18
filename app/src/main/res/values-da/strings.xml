@@ -3725,6 +3725,17 @@
     <string name="setup_tab_glasses">Smartglass</string>
     <string name="setup_glasses_scope">Indstillinger for skærm- og hovedsporing deles på tværs af DroidDeck-menuer, spil og desktopsessioner.</string>
     <string name="setup_glasses_connect">Tilslut smartglass for at ændre deres skærm- og sporingsindstillinger. Dine gemte indstillinger gemmes, når du afbryder forbindelsen.</string>
+    <string name="aura_settings_scope">Indstillinger for SteamVR-visning og Joy-Con-sporing på dette AURA-headset. Ændringer træder i kraft, mens SteamVR kører.</string>
+    <string name="aura_view_zoom">Zoom i SteamVR</string>
+    <string name="aura_view_zoom_hint" formatted="false">Forstør visningen i SteamVR. 100 % giver det normale synsfelt.</string>
+    <string name="aura_joycon_group">Joy-Con til AURA</string>
+    <string name="aura_joycon_6dof">Eksperimentel 6DoF til Joy-Con</string>
+    <string name="aura_joycon_6dof_hint">Håndsporing bestemmer controllerens position, og Joy-Con-bevægelser styrer rotationen. Når funktionen er slået fra, spores rotation med 3DoF, og positionen anslås uden kamera.</string>
+    <string name="aura_camera_calibration">Kamerastyret kalibrering</string>
+    <string name="aura_camera_calibration_hint">Brug en reference fra håndsporing til at korrigere retningsdrift på Joy-Con. Hold Capture (venstre) eller Home (højre) nede med hånden synlig og i ro for at gemme referencen.</string>
+    <string name="aura_camera_calibration_requires_6dof">Kræver eksperimentel 6DoF til Joy-Con. Kamerastyret kalibrering er inaktiv, når 6DoF er slået fra.</string>
+    <string name="aura_joycon_recenter">Centrer Joy-Con igen</string>
+    <string name="aura_joycon_recenter_hint">Du kan altid pege Joy-Con fremad og holde Capture (venstre) eller Home (højre) nede i 0,8 sekunder. Hold også hånden synlig og i ro, når kamerastyret kalibrering er aktiv.</string>
     <string name="glasses_vr">VR</string>
     <string name="glasses_display_mode">Visningstilstand</string>
     <string name="glasses_output_2d">2D-output</string>

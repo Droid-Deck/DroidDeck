@@ -3725,6 +3725,17 @@
     <string name="setup_tab_glasses">Okosszemüveg</string>
     <string name="setup_glasses_scope">A kijelző és a fejkövetés beállításai megoszlanak a DroidDeck menükben, játékokban és asztali munkamenetekben.</string>
     <string name="setup_glasses_connect">Csatlakoztasd az okosszemüveget a kijelző és a követés beállításainak módosításához. A mentett beállítások a leválasztáskor is megmaradnak.</string>
+    <string name="aura_settings_scope">A SteamVR nézetének és a Joy-Con követésének beállításai ezen az AURA headseten. A módosítások a SteamVR futása közben is érvényesülnek.</string>
+    <string name="aura_view_zoom">SteamVR-nézet nagyítása</string>
+    <string name="aura_view_zoom_hint" formatted="false">A SteamVR nézetének nagyítása. A normál látómező 100%-nál marad meg.</string>
+    <string name="aura_joycon_group">AURA Joy-Con vezérlők</string>
+    <string name="aura_joycon_6dof">Kísérleti Joy-Con 6DoF</string>
+    <string name="aura_joycon_6dof_hint">A vezérlő helyzetét a kézkövetés, az elfordulását a Joy-Con mozgása határozza meg. Kikapcsolva a rendszer 3DoF módban követi az elfordulást, a helyzetet kamera nélkül becsüli.</string>
+    <string name="aura_camera_calibration">Kamerás kalibrálás</string>
+    <string name="aura_camera_calibration_hint">A kézkövetés referenciája korrigálja a Joy-Con irányának elcsúszását. A rögzítéshez tartsd lenyomva a Capture (bal) vagy a Home (jobb) gombot, miközben a kezed látható és mozdulatlan.</string>
+    <string name="aura_camera_calibration_requires_6dof">Kísérleti Joy-Con 6DoF szükséges. Kikapcsolt 6DoF mellett a kamerás kalibrálás inaktív.</string>
+    <string name="aura_joycon_recenter">Joy-Con újraközpontosítása</string>
+    <string name="aura_joycon_recenter_hint">Bármikor irányítsd előre a Joy-Cont, és tartsd nyomva a Capture (bal) vagy a Home (jobb) gombot 0,8 másodpercig. Kamerás kalibrálásnál a kezed maradjon látható és mozdulatlan.</string>
     <string name="glasses_vr">VR</string>
     <string name="glasses_display_mode">Kijelző mód</string>
     <string name="glasses_output_2d">2D kimenet</string>

@@ -3725,6 +3725,17 @@
     <string name="setup_tab_glasses">Smartbril</string>
     <string name="setup_glasses_scope">Weergave- en hoofdtrackinginstellingen worden gedeeld tussen DroidDeck-menu\'s, games en desktopsessies.</string>
     <string name="setup_glasses_connect">Verbind een smartbril om de weergave- en trackinginstellingen te wijzigen. Je opgeslagen instellingen blijven behouden wanneer je de verbinding verbreekt.</string>
+    <string name="aura_settings_scope">Instellingen voor de SteamVR-weergave en Joy-Con-tracking op deze AURA-headset. Wijzigingen worden ook toegepast terwijl SteamVR actief is.</string>
+    <string name="aura_view_zoom">Zoom van SteamVR-weergave</string>
+    <string name="aura_view_zoom_hint" formatted="false">Vergroot de SteamVR-weergave. Bij 100% blijft het normale gezichtsveld behouden.</string>
+    <string name="aura_joycon_group">Joy-Cons voor AURA</string>
+    <string name="aura_joycon_6dof">Experimentele 6DoF voor Joy-Cons</string>
+    <string name="aura_joycon_6dof_hint">Handtracking bepaalt de positie van de controller en bewegingen van de Joy-Con bepalen de rotatie. Als dit uitstaat, wordt de rotatie in 3DoF gevolgd en de positie zonder camera geschat.</string>
+    <string name="aura_camera_calibration">Kalibratie met camera</string>
+    <string name="aura_camera_calibration_hint">Gebruik een referentie uit handtracking om afwijkingen in de richting van de Joy-Con te corrigeren. Houd Capture (links) of Home (rechts) ingedrukt met je hand stil in beeld om de referentie vast te leggen.</string>
+    <string name="aura_camera_calibration_requires_6dof">Vereist experimentele 6DoF voor Joy-Cons. Kalibratie met camera is inactief als 6DoF uitstaat.</string>
+    <string name="aura_joycon_recenter">Joy-Cons opnieuw centreren</string>
+    <string name="aura_joycon_recenter_hint">Je kunt altijd de Joy-Con naar voren richten en Capture (links) of Home (rechts) 0,8 seconden ingedrukt houden. Houd bij kalibratie met camera ook je hand stil in beeld.</string>
     <string name="glasses_vr">VR</string>
     <string name="glasses_display_mode">Weergavemodus</string>
     <string name="glasses_output_2d">2D-uitvoer</string>

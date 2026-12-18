@@ -3885,6 +3885,17 @@
     <string name="setup_tab_glasses">النظارات الذكية</string>
     <string name="setup_glasses_scope">تتم مشاركة إعدادات العرض وتتبع الرأس بين قوائم DroidDeck والألعاب وجلسات سطح المكتب.</string>
     <string name="setup_glasses_connect">وصّل النظارات الذكية لتغيير إعدادات العرض والتتبع. يتم الاحتفاظ بإعداداتك المحفوظة عند فصلها.</string>
+    <string name="aura_settings_scope">إعدادات عرض SteamVR وتتبع وحدات Joy-Con لنظارة AURA هذه. تسري التغييرات أثناء تشغيل SteamVR.</string>
+    <string name="aura_view_zoom">تكبير عرض SteamVR</string>
+    <string name="aura_view_zoom_hint" formatted="false">كبّر عرض SteamVR. يحافظ مستوى 100% على مجال الرؤية العادي.</string>
+    <string name="aura_joycon_group">وحدات Joy-Con لنظارة AURA</string>
+    <string name="aura_joycon_6dof">وضع 6DoF التجريبي لوحدات Joy-Con</string>
+    <string name="aura_joycon_6dof_hint">يحدد تتبع اليد موضع وحدة التحكم وتحدد حركة Joy-Con دورانها. عند إيقاف الخيار، يُتتبع الدوران بوضع 3DoF ويُقدّر الموضع دون كاميرا.</string>
+    <string name="aura_camera_calibration">المعايرة بمساعدة الكاميرا</string>
+    <string name="aura_camera_calibration_hint">استخدم وضعًا مرجعيًا لليد لتصحيح انحراف اتجاه Joy-Con. لتسجيله، اضغط مطولًا على Capture (اليسرى) أو Home (اليمنى) مع إبقاء اليد ظاهرة وثابتة.</string>
+    <string name="aura_camera_calibration_requires_6dof">يتطلب وضع 6DoF التجريبي لوحدات Joy-Con. تتوقف المعايرة بمساعدة الكاميرا عند إيقاف 6DoF.</string>
+    <string name="aura_joycon_recenter">إعادة توسيط وحدات Joy-Con</string>
+    <string name="aura_joycon_recenter_hint">يمكنك في أي وقت توجيه Joy-Con إلى الأمام والضغط على Capture (اليسرى) أو Home (اليمنى) لمدة 0.8 ثانية. عند تفعيل المعايرة بمساعدة الكاميرا، أبقِ اليد ظاهرة وثابتة أيضًا.</string>
     <string name="glasses_vr">الواقع الافتراضي</string>
     <string name="glasses_display_mode">وضع العرض</string>
     <string name="glasses_output_2d">إخراج ثنائي الأبعاد</string>

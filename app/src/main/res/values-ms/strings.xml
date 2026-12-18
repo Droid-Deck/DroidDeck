@@ -3695,6 +3695,17 @@
     <string name="setup_tab_glasses">Cermin mata pintar</string>
     <string name="setup_glasses_scope">Tetapan penjejakan paparan dan kepala dikongsi merentasi menu, permainan dan sesi desktop DroidDeck.</string>
     <string name="setup_glasses_connect">Sambungkan cermin mata pintar untuk menukar tetapan paparan dan penjejakannya. Tetapan anda yang disimpan disimpan apabila anda memutuskan sambungan.</string>
+    <string name="aura_settings_scope">Tetapan paparan SteamVR dan penjejakan Joy-Con untuk set kepala AURA ini. Perubahan berkuat kuasa semasa SteamVR berjalan.</string>
+    <string name="aura_view_zoom">Zum paparan SteamVR</string>
+    <string name="aura_view_zoom_hint" formatted="false">Besarkan paparan SteamVR. Medan pandangan biasa ialah 100%.</string>
+    <string name="aura_joycon_group">Joy-Con AURA</string>
+    <string name="aura_joycon_6dof">6DoF Joy-Con percubaan</string>
+    <string name="aura_joycon_6dof_hint">Penjejakan tangan menentukan kedudukan pengawal dan gerakan Joy-Con menentukan putaran. Jika dimatikan, putaran dijejak dengan 3DoF dan kedudukan dianggarkan tanpa kamera.</string>
+    <string name="aura_camera_calibration">Penentukuran berpandukan kamera</string>
+    <string name="aura_camera_calibration_hint">Gunakan rujukan penjejakan tangan untuk membetulkan hanyutan arah Joy-Con. Untuk merekod rujukan, tahan Capture (kiri) atau Home (kanan) sambil memastikan tangan pegun dan kelihatan.</string>
+    <string name="aura_camera_calibration_requires_6dof">Memerlukan 6DoF Joy-Con percubaan. Penentukuran berpandukan kamera tidak aktif apabila 6DoF dimatikan.</string>
+    <string name="aura_joycon_recenter">Pusatkan semula Joy-Con</string>
+    <string name="aura_joycon_recenter_hint">Pada bila-bila masa, halakan Joy-Con ke hadapan dan tahan Capture (kiri) atau Home (kanan) selama 0.8 saat. Jika penentukuran kamera aktif, pastikan tangan pegun dan kelihatan.</string>
     <string name="glasses_vr">VR</string>
     <string name="glasses_display_mode">Mod paparan</string>
     <string name="glasses_output_2d">Output 2D</string>

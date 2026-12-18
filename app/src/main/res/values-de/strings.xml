@@ -3725,6 +3725,17 @@
     <string name="setup_tab_glasses">Intelligente Brille</string>
     <string name="setup_glasses_scope">Anzeige- und Head-Tracking-Einstellungen werden in allen DroidDeck-Menüs, Spielen und Desktop-Sitzungen gemeinsam genutzt.</string>
     <string name="setup_glasses_connect">Schließen Sie Datenbrillen an, um deren Anzeige- und Tracking-Einstellungen zu ändern. Ihre gespeicherten Einstellungen bleiben erhalten, wenn Sie die Verbindung trennen.</string>
+    <string name="aura_settings_scope">SteamVR-Ansicht und Joy-Con-Tracking für dieses AURA-Headset. Änderungen wirken sich auch bei laufendem SteamVR aus.</string>
+    <string name="aura_view_zoom">Zoom der SteamVR-Ansicht</string>
+    <string name="aura_view_zoom_hint" formatted="false">Vergrößert die SteamVR-Ansicht. 100 % entsprechen dem normalen Sichtfeld.</string>
+    <string name="aura_joycon_group">Joy-Con für AURA</string>
+    <string name="aura_joycon_6dof">Experimentelles 6DoF für Joy-Con</string>
+    <string name="aura_joycon_6dof_hint">Handtracking bestimmt die Controllerposition, die Bewegung des Joy-Con die Drehung. Bei deaktivierter Option wird die Drehung mit 3DoF erfasst und die Position ohne Kamera geschätzt.</string>
+    <string name="aura_camera_calibration">Kameragestützte Kalibrierung</string>
+    <string name="aura_camera_calibration_hint">Eine Referenz aus dem Handtracking korrigiert die Richtungsdrift des Joy-Con. Zum Erfassen Capture (links) oder Home (rechts) gedrückt halten und die Hand ruhig im Sichtfeld lassen.</string>
+    <string name="aura_camera_calibration_requires_6dof">Erfordert experimentelles 6DoF für Joy-Con. Bei deaktiviertem 6DoF ist die kameragestützte Kalibrierung inaktiv.</string>
+    <string name="aura_joycon_recenter">Joy-Con neu zentrieren</string>
+    <string name="aura_joycon_recenter_hint">Jederzeit den Joy-Con nach vorn richten und Capture (links) oder Home (rechts) 0,8 Sekunden gedrückt halten. Bei kameragestützter Kalibrierung die Hand dabei ruhig im Sichtfeld lassen.</string>
     <string name="glasses_vr">VR</string>
     <string name="glasses_display_mode">Anzeigemodus</string>
     <string name="glasses_output_2d">2D-Ausgabe</string>

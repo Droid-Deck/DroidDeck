@@ -3695,6 +3695,17 @@
     <string name="setup_tab_glasses">스마트 안경</string>
     <string name="setup_glasses_scope">디스플레이 및 헤드 트래킹 설정은 DroidDeck 메뉴, 게임 및 데스크톱 세션에서 공유됩니다.</string>
     <string name="setup_glasses_connect">스마트 안경을 연결하여 디스플레이 및 추적 설정을 변경하십시오. 연결을 해제해도 저장된 설정이 유지됩니다.</string>
+    <string name="aura_settings_scope">이 AURA 헤드셋의 SteamVR 화면 및 Joy-Con 추적 설정입니다. SteamVR 실행 중에도 변경 사항이 적용됩니다.</string>
+    <string name="aura_view_zoom">SteamVR 화면 확대</string>
+    <string name="aura_view_zoom_hint" formatted="false">SteamVR 화면을 확대합니다. 100%에서는 기본 시야각이 유지됩니다.</string>
+    <string name="aura_joycon_group">AURA용 Joy-Con</string>
+    <string name="aura_joycon_6dof">Joy-Con 6DoF 실험 기능</string>
+    <string name="aura_joycon_6dof_hint">손 추적으로 컨트롤러 위치를 파악하고 Joy-Con 움직임으로 회전을 제어합니다. 끄면 3DoF로 회전을 추적하고 카메라 없이 위치를 추정합니다.</string>
+    <string name="aura_camera_calibration">카메라 보정</string>
+    <string name="aura_camera_calibration_hint">손 추적 기준 자세로 Joy-Con 방향의 쏠림을 보정합니다. 기준 자세를 기록하려면 손이 카메라에 보이도록 가만히 두고 캡처 버튼(왼쪽) 또는 HOME 버튼(오른쪽)을 길게 누르세요.</string>
+    <string name="aura_camera_calibration_requires_6dof">Joy-Con 6DoF 실험 기능이 필요합니다. 6DoF를 끄면 카메라 보정이 작동하지 않습니다.</string>
+    <string name="aura_joycon_recenter">Joy-Con 중심 재설정</string>
+    <string name="aura_joycon_recenter_hint">언제든지 Joy-Con을 정면으로 향하고 캡처 버튼(왼쪽) 또는 HOME 버튼(오른쪽)을 0.8초간 누르세요. 카메라 보정이 켜져 있으면 해당 손이 카메라에 보이도록 가만히 두세요.</string>
     <string name="glasses_vr">VR</string>
     <string name="glasses_display_mode">표시 모드</string>
     <string name="glasses_output_2d">2D 출력</string>

@@ -3805,6 +3805,17 @@
     <string name="setup_tab_glasses">Inteligentne okulary</string>
     <string name="setup_glasses_scope">Ustawienia wyświetlacza i śledzenia głowy są współdzielone w menu DroidDeck, grach i sesjach na komputerze.</string>
     <string name="setup_glasses_connect">Podłącz inteligentne okulary, aby zmienić ich ustawienia wyświetlacza i śledzenia. Zapisane ustawienia zostaną zachowane po rozłączeniu.</string>
+    <string name="aura_settings_scope">Ustawienia widoku SteamVR i śledzenia kontrolerów Joy-Con dla tych gogli AURA. Zmiany są stosowane podczas działania SteamVR.</string>
+    <string name="aura_view_zoom">Powiększenie widoku SteamVR</string>
+    <string name="aura_view_zoom_hint" formatted="false">Powiększa widok SteamVR. Przy 100% pole widzenia pozostaje standardowe.</string>
+    <string name="aura_joycon_group">Kontrolery Joy-Con w AURA</string>
+    <string name="aura_joycon_6dof">Eksperymentalne 6DoF dla Joy-Con</string>
+    <string name="aura_joycon_6dof_hint">Śledzenie dłoni określa położenie kontrolera, a ruch Joy-Con określa obrót. Po wyłączeniu obrót jest śledzony w 3DoF, a położenie szacowane bez kamery.</string>
+    <string name="aura_camera_calibration">Kalibracja z użyciem kamery</string>
+    <string name="aura_camera_calibration_hint">Punkt odniesienia ze śledzenia dłoni koryguje dryf kierunku Joy-Con. Aby go zapisać, przytrzymaj Capture (lewy) lub Home (prawy), trzymając dłoń nieruchomo w polu widzenia kamery.</string>
+    <string name="aura_camera_calibration_requires_6dof">Wymaga eksperymentalnego 6DoF dla Joy-Con. Po wyłączeniu 6DoF kalibracja z użyciem kamery jest nieaktywna.</string>
+    <string name="aura_joycon_recenter">Wyśrodkuj ponownie Joy-Con</string>
+    <string name="aura_joycon_recenter_hint">W dowolnym momencie skieruj Joy-Con do przodu i przytrzymaj Capture (lewy) lub Home (prawy) przez 0,8 s. Przy włączonej kalibracji kamerą trzymaj też dłoń nieruchomo w kadrze.</string>
     <string name="glasses_vr">VR</string>
     <string name="glasses_display_mode">Tryb wyświetlania</string>
     <string name="glasses_output_2d">Wyjście 2D</string>

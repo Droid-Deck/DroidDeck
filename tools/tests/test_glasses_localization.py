@@ -23,9 +23,13 @@ class GlassesLocalizationTest(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.english = strings(RES / "values/strings.xml")
+        cls.unformatted = {
+            element.get("name") for element in ET.parse(RES / "values/strings.xml").getroot()
+            if element.get("formatted") == "false"
+        }
         cls.required = {
             key: value for key, value in cls.english.items()
-            if key.startswith(("glasses_", "spatial_", "tracking_recovery_", "setup_glasses_", "phone_camera_tracking_"))
+            if key.startswith(("aura_", "glasses_", "spatial_", "tracking_recovery_", "setup_glasses_", "phone_camera_tracking_"))
             or key in ("setup_tab_glasses", "hand_camera_prompt_title", "hand_camera_prompt_body", "hand_camera_setting_hint")
         }
         language_source = (ROOT / "app/src/main/java/com/droiddeck/launcher/core/AppLanguage.kt").read_text(encoding="utf-8")
@@ -49,11 +53,15 @@ class GlassesLocalizationTest(unittest.TestCase):
             for key, source in self.required.items():
                 with self.subTest(locale=locale, key=key):
                     target = translated.get(key, "")
-                    self.assertEqual(collections.Counter(FORMAT.findall(source)), collections.Counter(FORMAT.findall(target)))
+                    if key in self.unformatted:
+                        self.assertEqual(source.count("%"), target.count("%"))
+                    else:
+                        self.assertEqual(collections.Counter(FORMAT.findall(source)), collections.Counter(FORMAT.findall(target)))
                     self.assertEqual(source.count(r"\n"), target.count(r"\n"))
 
-    def test_printed_board_and_distance_guidance_preserve_measurements(self):
-        keys = ("spatial_print_hint", "spatial_print_scale", "spatial_print_check", "spatial_distance_12in",
+    def test_guidance_preserves_measurements(self):
+        keys = ("aura_view_zoom_hint", "aura_joycon_recenter_hint",
+                "spatial_print_hint", "spatial_print_scale", "spatial_print_check", "spatial_distance_12in",
                 "spatial_distance_30cm", "spatial_distance_20in", "spatial_distance_50cm",
                 "spatial_distance_hint", "spatial_distance_corners")
 

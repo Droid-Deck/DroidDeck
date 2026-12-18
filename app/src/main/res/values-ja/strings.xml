@@ -3690,6 +3690,17 @@
     <string name="boot_movie_repo_preview_failed">プレビューを再生できませんでした</string>
     <string name="setup_tab_glasses">スマートグラス</string>
     <string name="setup_glasses_connect">スマートグラスを接続して、ディスプレイと追跡の設定を変更してください。接続を解除しても、保存された設定は保持されます。</string>
+    <string name="aura_settings_scope">この AURA ヘッドセットの SteamVR 表示と Joy-Con トラッキングの設定です。SteamVR の実行中でも変更が反映されます。</string>
+    <string name="aura_view_zoom">SteamVR の表示倍率</string>
+    <string name="aura_view_zoom_hint" formatted="false">SteamVR の映像を拡大します。100% で通常の視野角になります。</string>
+    <string name="aura_joycon_group">AURA の Joy-Con</string>
+    <string name="aura_joycon_6dof">Joy-Con の 6DoF（試験機能）</string>
+    <string name="aura_joycon_6dof_hint">ハンドトラッキングでコントローラーの位置を、Joy-Con の動きで回転を検出します。オフの場合は 3DoF で回転を検出し、カメラを使わずに位置を推定します。</string>
+    <string name="aura_camera_calibration">カメラによる補正</string>
+    <string name="aura_camera_calibration_hint">手の基準姿勢を使って Joy-Con の向きのずれを補正します。基準を記録するには、手をカメラに映したまま動かさず、キャプチャーボタン（左）または HOME ボタン（右）を長押しします。</string>
+    <string name="aura_camera_calibration_requires_6dof">Joy-Con の 6DoF（試験機能）が必要です。6DoF がオフの間はカメラによる補正も無効になります。</string>
+    <string name="aura_joycon_recenter">Joy-Con の向きをリセット</string>
+    <string name="aura_joycon_recenter_hint">いつでも Joy-Con を正面に向け、キャプチャーボタン（左）または HOME ボタン（右）を 0.8 秒間長押しします。カメラによる補正がオンの場合は、その手をカメラに映したまま動かさないでください。</string>
     <string name="glasses_vr">VR</string>
     <string name="glasses_display_mode">表示モード</string>
     <string name="glasses_output_2d">2D出力</string>

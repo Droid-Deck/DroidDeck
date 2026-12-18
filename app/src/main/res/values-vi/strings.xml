@@ -3695,6 +3695,17 @@
     <string name="setup_tab_glasses">Kính thông minh</string>
     <string name="setup_glasses_scope">Cài đặt hiển thị và theo dõi đầu được chia sẻ trên các menu, trò chơi và phiên máy tính để bàn của DroidDeck.</string>
     <string name="setup_glasses_connect">Kết nối kính thông minh để thay đổi cài đặt hiển thị và theo dõi của chúng. Các cài đặt đã lưu của bạn sẽ được giữ lại khi bạn ngắt kết nối.</string>
+    <string name="aura_settings_scope">Cài đặt chế độ xem SteamVR và theo dõi Joy-Con cho kính AURA này. Thay đổi có hiệu lực ngay khi SteamVR đang chạy.</string>
+    <string name="aura_view_zoom">Thu phóng chế độ xem SteamVR</string>
+    <string name="aura_view_zoom_hint" formatted="false">Phóng to hình ảnh SteamVR. Mức 100% giữ nguyên trường nhìn bình thường.</string>
+    <string name="aura_joycon_group">Joy-Con trên AURA</string>
+    <string name="aura_joycon_6dof">6DoF thử nghiệm cho Joy-Con</string>
+    <string name="aura_joycon_6dof_hint">Tính năng theo dõi tay xác định vị trí tay cầm, còn chuyển động Joy-Con điều khiển góc xoay. Khi tắt, hệ thống theo dõi góc xoay theo 3DoF và ước tính vị trí mà không dùng camera.</string>
+    <string name="aura_camera_calibration">Hiệu chỉnh bằng camera</string>
+    <string name="aura_camera_calibration_hint">Dùng mốc theo dõi tay để sửa độ trôi hướng của Joy-Con. Để ghi mốc, nhấn giữ Capture (trái) hoặc Home (phải) và giữ yên tay đó trong tầm nhìn của camera.</string>
+    <string name="aura_camera_calibration_requires_6dof">Cần bật 6DoF thử nghiệm cho Joy-Con. Hiệu chỉnh bằng camera không hoạt động khi tắt 6DoF.</string>
+    <string name="aura_joycon_recenter">Đặt lại tâm Joy-Con</string>
+    <string name="aura_joycon_recenter_hint">Bạn luôn có thể hướng Joy-Con về phía trước và nhấn giữ Capture (trái) hoặc Home (phải) trong 0,8 giây. Khi bật hiệu chỉnh bằng camera, hãy giữ yên tay đó trong tầm nhìn của camera.</string>
     <string name="glasses_vr">Thực tế ảo (VR)</string>
     <string name="glasses_display_mode">Chế độ hiển thị</string>
     <string name="glasses_output_2d">Đầu ra 2D</string>

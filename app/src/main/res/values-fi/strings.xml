@@ -3725,6 +3725,17 @@
     <string name="setup_tab_glasses">Älylasit</string>
     <string name="setup_glasses_scope">Näyttö- ja päänseuranta-asetukset jaetaan DroidDeck-valikoiden, pelien ja työpöytäistuntojen välillä.</string>
     <string name="setup_glasses_connect">Yhdistä älylasit muuttaaksesi niiden näyttö- ja seuranta-asetuksia. Tallennetut asetuksesi säilyvät, kun irrotat yhteyden.</string>
+    <string name="aura_settings_scope">Tämän AURA-laitteen SteamVR-näkymän ja Joy-Con-seurannan asetukset. Muutokset tulevat voimaan myös SteamVR:n ollessa käynnissä.</string>
+    <string name="aura_view_zoom">SteamVR-näkymän suurennus</string>
+    <string name="aura_view_zoom_hint" formatted="false">Suurenna SteamVR-näkymää. Normaali näkökenttä säilyy arvolla 100 %.</string>
+    <string name="aura_joycon_group">AURAn Joy-Con-ohjaimet</string>
+    <string name="aura_joycon_6dof">Kokeellinen Joy-Conin 6DoF</string>
+    <string name="aura_joycon_6dof_hint">Käsiseuranta määrittää ohjaimen sijainnin ja Joy-Conin liike sen kierron. Kun asetus on pois käytöstä, kiertoa seurataan 3DoF-tilassa ja sijainti arvioidaan ilman kameraa.</string>
+    <string name="aura_camera_calibration">Kamera-avusteinen kalibrointi</string>
+    <string name="aura_camera_calibration_hint">Korjaa Joy-Conin suunnan ajautumista käsiseurannan vertailuasennon avulla. Tallenna asento pitämällä Capture (vasen) tai Home (oikea) pohjassa ja käsi paikallaan näkyvissä.</string>
+    <string name="aura_camera_calibration_requires_6dof">Vaatii kokeellisen Joy-Conin 6DoF-tilan. Kamera-avusteinen kalibrointi ei toimi, kun 6DoF on pois käytöstä.</string>
+    <string name="aura_joycon_recenter">Keskitä Joy-Conit uudelleen</string>
+    <string name="aura_joycon_recenter_hint">Voit aina osoittaa Joy-Conilla eteenpäin ja pitää Capture- (vasen) tai Home-painiketta (oikea) pohjassa 0,8 sekuntia. Jos kamerakalibrointi on käytössä, pidä myös käsi paikallaan näkyvissä.</string>
     <string name="glasses_vr">VR</string>
     <string name="glasses_display_mode">Näyttötila</string>
     <string name="glasses_output_2d">2D-ulostulo</string>

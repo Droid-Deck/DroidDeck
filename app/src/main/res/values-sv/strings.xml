@@ -3725,6 +3725,17 @@
     <string name="setup_tab_glasses">Smarta glasögon</string>
     <string name="setup_glasses_scope">Skärm- och huvudspårningsinställningar delas mellan DroidDeck-menyer, spel och skrivbordssessioner.</string>
     <string name="setup_glasses_connect">Anslut smartglasögon för att ändra deras skärm- och spårningsinställningar. Dina sparade inställningar sparas när du kopplar från.</string>
+    <string name="aura_settings_scope">Inställningar för SteamVR-vyn och Joy-Con-spårning på det här AURA-headsetet. Ändringar tillämpas medan SteamVR körs.</string>
+    <string name="aura_view_zoom">Zoom i SteamVR</string>
+    <string name="aura_view_zoom_hint" formatted="false">Förstora SteamVR-vyn. 100 % ger normalt synfält.</string>
+    <string name="aura_joycon_group">Joy-Con för AURA</string>
+    <string name="aura_joycon_6dof">Experimentell 6DoF för Joy-Con</string>
+    <string name="aura_joycon_6dof_hint">Handspårning avgör handkontrollens position och Joy-Con-rörelser styr rotationen. När funktionen är avstängd spåras rotationen med 3DoF och positionen uppskattas utan kamera.</string>
+    <string name="aura_camera_calibration">Kamerastyrd kalibrering</string>
+    <string name="aura_camera_calibration_hint">Använd en referens från handspårningen för att korrigera riktningsdrift hos Joy-Con. Håll Capture (vänster) eller Home (höger) intryckt med handen stilla och synlig för att spara referensen.</string>
+    <string name="aura_camera_calibration_requires_6dof">Kräver experimentell 6DoF för Joy-Con. Kamerastyrd kalibrering är inaktiv när 6DoF är avstängt.</string>
+    <string name="aura_joycon_recenter">Centrera Joy-Con igen</string>
+    <string name="aura_joycon_recenter_hint">Du kan alltid rikta Joy-Con framåt och hålla Capture (vänster) eller Home (höger) intryckt i 0,8 sekunder. Håll även handen stilla och synlig när kamerastyrd kalibrering är på.</string>
     <string name="glasses_vr">VR</string>
     <string name="glasses_display_mode">Visningsläge</string>
     <string name="glasses_output_2d">2D-utgång</string>

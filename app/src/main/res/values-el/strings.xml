@@ -3725,6 +3725,17 @@
     <string name="setup_tab_glasses">Έξυπνα γυαλιά</string>
     <string name="setup_glasses_scope">Οι ρυθμίσεις οθόνης και παρακολούθησης κεφαλιού είναι κοινές σε όλα τα μενού, τα παιχνίδια και τις συνεδρίες επιφάνειας εργασίας του DroidDeck.</string>
     <string name="setup_glasses_connect">Συνδέστε τα έξυπνα γυαλιά για να αλλάξετε τις ρυθμίσεις οθόνης και παρακολούθησης. Οι αποθηκευμένες ρυθμίσεις σας διατηρούνται όταν αποσυνδεθείτε.</string>
+    <string name="aura_settings_scope">Ρυθμίσεις προβολής SteamVR και παρακολούθησης Joy-Con για αυτή τη συσκευή AURA. Οι αλλαγές εφαρμόζονται ενώ εκτελείται το SteamVR.</string>
+    <string name="aura_view_zoom">Ζουμ προβολής SteamVR</string>
+    <string name="aura_view_zoom_hint" formatted="false">Μεγεθύνει την προβολή SteamVR. Στο 100% διατηρείται το κανονικό οπτικό πεδίο.</string>
+    <string name="aura_joycon_group">Joy-Con για AURA</string>
+    <string name="aura_joycon_6dof">Πειραματικό 6DoF για Joy-Con</string>
+    <string name="aura_joycon_6dof_hint">Η παρακολούθηση του χεριού καθορίζει τη θέση του χειριστηρίου και η κίνηση του Joy-Con την περιστροφή. Όταν είναι ανενεργό, η περιστροφή παρακολουθείται σε 3DoF και η θέση εκτιμάται χωρίς κάμερα.</string>
+    <string name="aura_camera_calibration">Βαθμονόμηση με κάμερα</string>
+    <string name="aura_camera_calibration_hint">Ένα σημείο αναφοράς από την παρακολούθηση του χεριού διορθώνει την απόκλιση κατεύθυνσης του Joy-Con. Για καταγραφή, κρατήστε πατημένο το Capture (αριστερά) ή το Home (δεξιά) με το χέρι ορατό και ακίνητο.</string>
+    <string name="aura_camera_calibration_requires_6dof">Απαιτεί πειραματικό 6DoF για Joy-Con. Η βαθμονόμηση με κάμερα είναι ανενεργή όταν το 6DoF είναι απενεργοποιημένο.</string>
+    <string name="aura_joycon_recenter">Επανακεντράρισμα Joy-Con</string>
+    <string name="aura_joycon_recenter_hint">Ανά πάσα στιγμή, στρέψτε το Joy-Con μπροστά και κρατήστε πατημένο το Capture (αριστερά) ή το Home (δεξιά) για 0,8 δευτερόλεπτα. Με ενεργή τη βαθμονόμηση με κάμερα, κρατήστε και το χέρι ορατό και ακίνητο.</string>
     <string name="glasses_vr">VR (Εικονική πραγματικότητα)</string>
     <string name="glasses_display_mode">Λειτουργία οθόνης</string>
     <string name="glasses_output_2d">Έξοδος 2D</string>

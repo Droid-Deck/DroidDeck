@@ -3696,6 +3696,17 @@
     <string name="setup_tab_glasses">Kacamata pintar</string>
     <string name="setup_glasses_scope">Pengaturan tampilan dan pelacakan kepala dibagikan di seluruh menu DroidDeck, game, dan sesi desktop.</string>
     <string name="setup_glasses_connect">Hubungkan kacamata pintar untuk mengubah pengaturan tampilan dan pelacakannya. Pengaturan yang Anda simpan akan tetap ada saat Anda memutuskan sambungan.</string>
+    <string name="aura_settings_scope">Pengaturan tampilan SteamVR dan pelacakan Joy-Con untuk headset AURA ini. Perubahan langsung berlaku saat SteamVR berjalan.</string>
+    <string name="aura_view_zoom">Zoom tampilan SteamVR</string>
+    <string name="aura_view_zoom_hint" formatted="false">Perbesar tampilan SteamVR. Bidang pandang normal pada 100%.</string>
+    <string name="aura_joycon_group">Joy-Con AURA</string>
+    <string name="aura_joycon_6dof">6DoF Joy-Con eksperimental</string>
+    <string name="aura_joycon_6dof_hint">Pelacakan tangan menentukan posisi kontroler, sedangkan gerakan Joy-Con menentukan rotasi. Jika dinonaktifkan, rotasi dilacak dengan 3DoF dan posisi diperkirakan tanpa kamera.</string>
+    <string name="aura_camera_calibration">Kalibrasi dengan kamera</string>
+    <string name="aura_camera_calibration_hint">Gunakan acuan pelacakan tangan untuk mengoreksi pergeseran arah Joy-Con. Tahan Capture (kiri) atau Home (kanan) sambil menjaga tangan tetap diam dan terlihat untuk merekam acuan.</string>
+    <string name="aura_camera_calibration_requires_6dof">Memerlukan 6DoF Joy-Con eksperimental. Kalibrasi dengan kamera tidak aktif jika 6DoF mati.</string>
+    <string name="aura_joycon_recenter">Pusatkan ulang Joy-Con</string>
+    <string name="aura_joycon_recenter_hint">Kapan saja, arahkan Joy-Con ke depan dan tahan Capture (kiri) atau Home (kanan) selama 0,8 detik. Jika kalibrasi dengan kamera aktif, jaga agar tangan tetap diam dan terlihat.</string>
     <string name="glasses_vr">VR</string>
     <string name="glasses_display_mode">Mode tampilan</string>
     <string name="glasses_output_2d">Output 2D</string>

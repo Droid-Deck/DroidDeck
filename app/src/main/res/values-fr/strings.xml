@@ -3764,6 +3764,17 @@
     <string name="setup_tab_glasses">Lunettes connectées</string>
     <string name="setup_glasses_scope">Les paramètres d\'affichage et de suivi de la tête sont partagés entre les menus DroidDeck, les jeux et les sessions de bureau.</string>
     <string name="setup_glasses_connect">Connectez vos lunettes connectées pour modifier leurs paramètres d\'affichage et de suivi. Vos paramètres enregistrés sont conservés lors de la déconnexion.</string>
+    <string name="aura_settings_scope">Réglages de la vue SteamVR et du suivi des Joy-Con pour ce casque AURA. Les changements prennent effet pendant l’utilisation de SteamVR.</string>
+    <string name="aura_view_zoom">Zoom de la vue SteamVR</string>
+    <string name="aura_view_zoom_hint" formatted="false">Agrandit la vue SteamVR. Le champ de vision normal correspond à 100 %.</string>
+    <string name="aura_joycon_group">Joy-Con sur AURA</string>
+    <string name="aura_joycon_6dof">6DoF expérimental pour Joy-Con</string>
+    <string name="aura_joycon_6dof_hint">Le suivi des mains détermine la position de la manette et les mouvements du Joy-Con contrôlent la rotation. Si cette option est désactivée, la rotation est suivie en 3DoF et la position estimée sans caméra.</string>
+    <string name="aura_camera_calibration">Étalonnage par caméra</string>
+    <string name="aura_camera_calibration_hint">Utilisez une référence de suivi de la main pour corriger la dérive du cap du Joy-Con. Pour l’enregistrer, maintenez Capture (gauche) ou Home (droite) en gardant la main visible et immobile.</string>
+    <string name="aura_camera_calibration_requires_6dof">Nécessite le 6DoF expérimental pour Joy-Con. L’étalonnage par caméra est inactif quand le 6DoF est désactivé.</string>
+    <string name="aura_joycon_recenter">Recentrer les Joy-Con</string>
+    <string name="aura_joycon_recenter_hint">À tout moment, pointez le Joy-Con vers l’avant et maintenez Capture (gauche) ou Home (droite) pendant 0,8 seconde. Si l’étalonnage par caméra est activé, gardez aussi la main visible et immobile.</string>
     <string name="glasses_vr">VR</string>
     <string name="glasses_display_mode">Mode d\'affichage</string>
     <string name="glasses_output_2d">Sortie 2D</string>

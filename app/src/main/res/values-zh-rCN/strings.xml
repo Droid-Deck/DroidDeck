@@ -3695,6 +3695,17 @@
     <string name="setup_tab_glasses">智能眼镜</string>
     <string name="setup_glasses_scope">显示和头部追踪设置可在 DroidDeck 菜单、游戏和桌面会话之间共享。</string>
     <string name="setup_glasses_connect">连接智能眼镜以更改其显示和追踪设置。断开连接后，您保存的设置将被保留。</string>
+    <string name="aura_settings_scope">此 AURA 头显的 SteamVR 画面和 Joy-Con 追踪设置。更改在 SteamVR 运行时即可生效。</string>
+    <string name="aura_view_zoom">SteamVR 画面缩放</string>
+    <string name="aura_view_zoom_hint" formatted="false">放大 SteamVR 画面。100% 为正常视野。</string>
+    <string name="aura_joycon_group">AURA 的 Joy-Con 手柄</string>
+    <string name="aura_joycon_6dof">Joy-Con 6DoF（实验性）</string>
+    <string name="aura_joycon_6dof_hint">通过手部追踪确定手柄位置，通过 Joy-Con 动作控制旋转。关闭后，使用 3DoF 追踪旋转，无需摄像头即可估算手柄位置。</string>
+    <string name="aura_camera_calibration">摄像头辅助校准</string>
+    <string name="aura_camera_calibration_hint">使用手部追踪的参考姿势修正 Joy-Con 的方向漂移。让摄像头看到这只手并保持不动，长按截图键（左）或 HOME 键（右）以记录参考姿势。</string>
+    <string name="aura_camera_calibration_requires_6dof">需要启用 Joy-Con 6DoF（实验性）。关闭 6DoF 时，摄像头辅助校准也会停用。</string>
+    <string name="aura_joycon_recenter">重置 Joy-Con 朝向</string>
+    <string name="aura_joycon_recenter_hint">随时将 Joy-Con 指向正前方，按住截图键（左）或 HOME 键（右）0.8 秒。若已开启摄像头辅助校准，还需让摄像头看到这只手并保持不动。</string>
     <string name="glasses_vr">VR</string>
     <string name="glasses_display_mode">显示模式</string>
     <string name="glasses_output_2d">2D 输出</string>

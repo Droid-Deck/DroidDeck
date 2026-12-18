@@ -3778,6 +3778,17 @@
     <string name="setup_tab_glasses">Óculos inteligentes</string>
     <string name="setup_glasses_scope">As definições de visualização e rastreio de cabeça são partilhadas entre os menus do DroidDeck, jogos e sessões da área de trabalho.</string>
     <string name="setup_glasses_connect">Ligue os óculos inteligentes para alterar as suas definições de visualização e rastreio. As suas configurações guardadas são mantidas ao desconectar.</string>
+    <string name="aura_settings_scope">Definições da vista do SteamVR e de seguimento dos Joy-Con neste visor AURA. As alterações aplicam-se mesmo com o SteamVR em execução.</string>
+    <string name="aura_view_zoom">Zoom da vista do SteamVR</string>
+    <string name="aura_view_zoom_hint" formatted="false">Amplia a vista do SteamVR. A 100%, mantém-se o campo de visão normal.</string>
+    <string name="aura_joycon_group">Joy-Con do AURA</string>
+    <string name="aura_joycon_6dof">6DoF experimental para Joy-Con</string>
+    <string name="aura_joycon_6dof_hint">O seguimento das mãos determina a posição do comando e o movimento do Joy-Con controla a rotação. Com a opção desativada, a rotação é seguida em 3DoF e a posição é estimada sem câmara.</string>
+    <string name="aura_camera_calibration">Calibração com câmara</string>
+    <string name="aura_camera_calibration_hint">Utilize uma referência do seguimento da mão para corrigir o desvio de direção do Joy-Con. Para a registar, mantenha premido Capture (esquerdo) ou Home (direito) com a mão visível e imóvel.</string>
+    <string name="aura_camera_calibration_requires_6dof">Requer 6DoF experimental para Joy-Con. A calibração com câmara fica inativa quando o 6DoF está desativado.</string>
+    <string name="aura_joycon_recenter">Voltar a centrar os Joy-Con</string>
+    <string name="aura_joycon_recenter_hint">A qualquer momento, aponte o Joy-Con para a frente e mantenha premido Capture (esquerdo) ou Home (direito) durante 0,8 segundos. Com a calibração por câmara ativa, mantenha também a mão visível e imóvel.</string>
     <string name="glasses_vr">VR</string>
     <string name="glasses_display_mode">Modo de visualização</string>
     <string name="glasses_output_2d">Saída 2D</string>
