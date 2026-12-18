@@ -104,13 +104,14 @@ object ComponentUpdater {
         if (!ComponentsManager.supports(proton, "dxvk")) return@synchronized
         val line = ComponentUpdates.line("dxvk", target.startsWith("DD-dxvk-arm64ec-"))
         val ls = state.obj("lines").obj(line.key)
-        if (ls.strings("bad").contains(target) || ls.optLong("generation", -1L) >= generation) return@synchronized
+        if (ls.strings("bad").contains(target)) return@synchronized
         if (ls.optString("current") == target) {
-            ls.put("generation", generation)
+            ls.put("generation", maxOf(ls.optLong("generation", -1L), generation))
             ls.obj("previousByProton").put(proton.id, previous.ifEmpty { ComponentUpdates.ORIGINAL })
             save(context, state)
             return@synchronized
         }
+        if (ls.optLong("generation", -1L) >= generation) return@synchronized
         ls.put("generation", generation).put("previous", previous.ifEmpty { ComponentUpdates.ORIGINAL })
             .put("current", target).put("since", latestStamp(context)).put("failed", JSONObject())
             .put("previousByProton", JSONObject().put(proton.id, previous.ifEmpty { ComponentUpdates.ORIGINAL }))
