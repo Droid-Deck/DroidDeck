@@ -35,6 +35,7 @@ int sc_layer_present_pass(const struct vkp_draw *draws, int n, int scene_w, int 
 struct sc_layer_feedback {
     const void *owner;
     int cancelled, redraw;
+    uint64_t revision;   /* changes with the selected buffer or its geometry */
     void (*discard)(void *data);
     void (*complete)(void *data, uint64_t serial, int64_t completed_ns, int fence);
     uint64_t serial;
@@ -48,7 +49,8 @@ struct sc_layer_submission {
     struct sc_layer_feedback feedback;
     struct sc_layer_feedback *queued;
     int submitted;   /* the original went straight to Android with its completion callback */
-    int dropped;   /* set before submission if even a waited original cannot be tracked */
+    int dropped;
+    int use_compositor;   /* use the full scene if the display layer cannot track an original */
 };
 int sc_layer_present_generated(const struct vkp_draw *draws, int n_draws, const struct vkp_hdr_frame *hf,
                                int scene_w, int scene_h, int composed, const struct droiddeck_color *color,

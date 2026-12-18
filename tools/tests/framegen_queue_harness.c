@@ -327,7 +327,7 @@ static VkResult bind_memory(VkDevice d, VkImage i, VkDeviceMemory m, VkDeviceSiz
 
 /* ---------- the display ---------- */
 static int shown[4096], nshown, pending_slot;
-static int32_t dataspace;
+static int32_t dataspace, shown_space[4096];
 static int64_t previous_ns;
 void display_dataspace(int32_t ds) { dataspace = ds; }
 enum { PERIOD = 8333333 };
@@ -344,6 +344,7 @@ void display_time(int64_t ns) { pending_ns = ns; }
 void display_apply(void) {
     if (pending_slot >= 0) {
         assert(last_use[LAYER + pending_slot] <= completed);   /* a finished picture */
+        shown_space[nshown] = dataspace;
         shown[nshown++] = tags[LAYER + pending_slot];
         close_presents += pending_ns - last_ns < PERIOD * 3 / 4;
         previous_ns = last_ns;
@@ -529,7 +530,7 @@ static void cut_colour(void) {
     sc_layer_queue_pump(0);
     assert(nshown == 8 && shown[6] == 31 && shown[7] == 39);
     assert(last_ns - previous_ns == PERIOD);
-    assert(dataspace == DROIDDECK_ADATASPACE_BT2020_PQ);
+    assert(shown_space[6] == DROIDDECK_ADATASPACE_BT2020_PQ && shown_space[7] == DROIDDECK_ADATASPACE_BT2020_PQ);
     frame();
     drain();
     assert(dataspace == DROIDDECK_ADATASPACE_UNKNOWN);
@@ -777,9 +778,10 @@ static unsigned feedback_discard_all(struct wl_list *list) {
 static atomic_int g_output_refresh_mhz = 60000;
 static int g_fps_limit = 30, g_release_unpaced;
 static uint32_t feedback_period;
+static int full_scene;
 static void feedback_present_all(struct wl_list *list, int64_t t, uint32_t refresh_ns) {
     if (wl_list_empty(list)) return;
-    assert(nshown && shown[nshown - 1] % 10 == 9);
+    assert(full_scene || (nshown && shown[nshown - 1] % 10 == 9));
     assert(!(list->requests & (presented | discarded)));
     presented |= list->requests;
     feedback_period = refresh_ns;
@@ -895,7 +897,16 @@ static void tracked_frame(struct surface *s, uint64_t requests) {
     frame_number++;
     struct queued_feedback *reserved = reserve_layer_feedback(s, &submission, 1);
     const int waits_before = blocked;
-    assert(sc_layer_present_generated(&draw, 1, NULL, 64, 64, 1, NULL, &submission) >= 0);
+    const int result = sc_layer_present_generated(&draw, 1, NULL, 64, 64, 1, NULL, &submission);
+    if (submission.use_compositor) {
+        assert(result < 0 && !reserved && !submission.dropped && !submission.submitted && !submission.queued);
+        assert(s->feedback.requests == requests && !((presented | discarded) & requests));
+        full_scene = 1;   /* render_scene's successful swapchain branch */
+        feedback_present_all(&s->feedback, now, feedback_refresh_ns());
+        full_scene = 0;
+        return;
+    }
+    assert(result >= 0);
     layer_feedback(s, submission, reserved);
     if (submission.dropped) {
         assert(!reserved && !submission.queued && !submission.submitted);
@@ -908,6 +919,37 @@ static void tracked_frame(struct surface *s, uint64_t requests) {
     assert(wl_list_empty(&s->feedback));
 }
 
+static void queue_redraw(struct surface *s) {
+    generations = 0;
+    struct sc_layer_submission submission = {0};
+    assert(!reserve_layer_feedback(s, &submission, 1));
+    submission.feedback.redraw = 1;
+    assert(sc_layer_present_generated(&draw, 1, NULL, 64, 64, 1, NULL, &submission) == 0);
+    assert(submission.queued);
+    layer_feedback(s, submission, NULL);
+}
+
+static void redraw_geometry(int waited) {
+    struct surface s = {0};
+    generations = 0;
+    fail_timer_arm = waited;
+    tracked_frame(&s, 1);
+    fail_timer_arm = 0;
+    finish(1);
+    sc_layer_queue_pump(0);
+    assert(nshown == 1 && !presented);
+    for (int i = 0; i < 5; i++) {
+        if (i == 1) { draw.sx = 8; draw.sw = 56; }
+        if (i == 3) { draw.dx = 2; draw.dw = 62; }
+        queue_redraw(&s);
+        finish(1);
+        sc_layer_queue_pump(0);
+        assert(nshown == 1 + (i >= 1) + (i >= 3) && !presented);
+    }
+    drain();
+    assert(presented == 1 && !discarded && nshown == 3);
+}
+
 static void redraw(void) {
     struct surface s = {0};
     for (int tick = 0; tick < 60; ++tick) {
@@ -915,10 +957,7 @@ static void redraw(void) {
             generations = 1;
             tracked_frame(&s, 1ull << (tick / 2));
         } else {
-            generations = 0;
-            struct sc_layer_submission submission = {.feedback.redraw = 1};
-            assert(sc_layer_present_generated(&draw, 1, NULL, 64, 64, 1, NULL, &submission) == 0);
-            layer_feedback(&s, submission, NULL);
+            queue_redraw(&s);
         }
         finish(1);
         sc_layer_queue_pump(0);
@@ -1055,14 +1094,14 @@ static void display_full(void) {
     sc_layer_select_surface(&c);
     tracked_frame(&c, overflow);
     between(1);
-    assert(nshown == before && !presented && discarded == overflow);
+    assert(nshown == before && presented == overflow && !discarded);
     assert(eventfd_write(display_fence, 1) == 0);
     close(display_fence);
     display_fence = -1;
     tracked_frame(&c, overflow << 1);   /* one ready slot is enough before dispatch */
-    assert(presented == 1 && discarded == overflow);
+    assert(presented == (1 | overflow) && !discarded);
     between(1);
-    assert(presented == ((overflow << 2) - 1 - overflow) && discarded == overflow);
+    assert(presented == ((overflow << 2) - 1) && !discarded);
     for (int i = 0; i < 64; i++) assert(!events[i].callback);
 }
 
@@ -1247,18 +1286,18 @@ static void display_unavailable(void) {
     struct surface s = {0};
     fail_wake = fail_timer_arm = 1;
     tracked_frame(&s, 1);
-    assert(!nshown && !presented && discarded == 1 && !g_feedback_pending);
+    assert(!nshown && presented == 1 && !discarded && !g_feedback_pending);
     fail_timer_arm = 0;
     display_fence = eventfd(0, EFD_CLOEXEC | EFD_NONBLOCK);
     assert(display_fence >= 0);
     tracked_frame(&s, 2);
     between(1);
     retry_tick();
-    assert(nshown == 3 && !presented && discarded == 1);
+    assert(nshown == 3 && presented == 1 && !discarded);
     fence_timestamp = now - PERIOD;
     assert(eventfd_write(display_fence, 1) == 0);
     retry_tick();
-    assert(presented == 2 && discarded == 1 && when == fence_timestamp && !retry_scheduled());
+    assert(presented == 3 && !discarded && when == fence_timestamp && !retry_scheduled());
     close(display_fence);
 }
 
@@ -1609,13 +1648,21 @@ static void reserve_without_feedback(void) {
 static int budget_wait;
 int test_poll(struct pollfd *fds, nfds_t n, int timeout) {
     if (!budget_wait || timeout <= 0) return poll(fds, n, timeout);
-    if (budget_wait++ == 1) {
+    ++budget_wait;
+    if (budget_wait == 2) {
         assert(timeout == 100);
-        now += 63000000;
+        now += 21000000;
+        errno = EINTR;
+        return -1;
+    } else if (budget_wait == 3) {
+        assert(timeout == 79);
+        now += 42000000;
         finish(1);
     } else {
-        assert(budget_wait == 3 && timeout == 37);
+        assert(budget_wait == 4 && timeout == 37);
         now += 37000000;
+        errno = EINTR;
+        return -1;
     }
     return poll(fds, n, 0);
 }
@@ -1630,7 +1677,7 @@ static void watch_no_timer(void) {
     frame();
     budget_wait = fail_dup = 1;
     watch_queued_frames();   /* first fence takes 63 ms, second is still busy at the deadline */
-    assert(budget_wait == 3 && completed == 2 && in_order() == 2 && !idles && sc_layer_queue_fd() < 0);
+    assert(budget_wait == 4 && completed == 2 && in_order() == 2 && !idles && sc_layer_queue_fd() < 0);
     budget_wait = fail_watch = fail_timer_watch = fail_dup = 0;
     drain();
     frame();
@@ -1801,6 +1848,8 @@ int main(int argc, char **argv) {
     refresh();
     if (!strcmp(name, "order")) order();
     else if (!strcmp(name, "redraw")) redraw();
+    else if (!strcmp(name, "redraw-waited")) redraw_geometry(1);
+    else if (!strcmp(name, "redraw-queued")) redraw_geometry(0);
     else if (!strcmp(name, "fifo-handoff")) fifo_handoff();
     else if (!strcmp(name, "feedback")) feedback();
     else if (!strcmp(name, "feedback-drop")) feedback_drop();

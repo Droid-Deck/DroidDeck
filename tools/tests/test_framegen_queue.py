@@ -152,8 +152,13 @@ class FramegenQueueTest(unittest.TestCase):
     def test_eventfd_failure_collects_android_completion_on_the_retry_timer(self):
         self.check('display-wake-unavailable')
 
-    def test_no_timer_or_wake_source_declines_the_frame_before_submission(self):
+    def test_no_timer_or_wake_source_keeps_the_update_for_full_scene_composition(self):
         self.check('display-unavailable')
+        scene = function((SRC / 'compositor.c').read_text(), 'render_scene')
+        fallback = scene[scene.index('if (fg_pass && ls && generated >= 0)'):]
+        self.assertIn('r = generated >= 0 ? 0 : -1;', fallback)
+        self.assertIn('vkp_render(w, h, dl.d, dl.n)', fallback)
+        self.assertIn('feedback_present_all(&s->feedback', fallback)
 
     def test_retry_timer_failure_waits_for_the_gpu_and_recovers(self):
         self.check('display-retry-unavailable')
@@ -182,7 +187,7 @@ class FramegenQueueTest(unittest.TestCase):
     def test_a_new_window_gets_feedback_even_if_previous_display_fences_stall(self):
         self.check('display-handoff')
 
-    def test_full_feedback_pool_preserves_waited_fences_and_limits_inflight_updates(self):
+    def test_full_feedback_pool_preserves_waited_fences_and_falls_back_to_composition(self):
         self.check('display-full')
 
     def test_reusing_a_feedback_slot_honours_the_fence_before_wayland_dispatch(self):
@@ -297,6 +302,10 @@ class FramegenQueueTest(unittest.TestCase):
     def test_frames_are_waited_for_after_the_gpu_refuses_one(self):
         self.check('refused-pass')
         self.check('refused-fence')
+
+    def test_redraw_preserves_crop_and_destination_changes_while_an_original_is_pending(self):
+        self.check('redraw-queued')
+        self.check('redraw-waited')
 
     def test_generation_cadence_tracks_selected_draws_instead_of_hud_commits(self):
         scene = function((SRC / 'compositor.c').read_text(), 'render_scene')

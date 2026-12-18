@@ -244,8 +244,16 @@ static int g_pending_cb;
 /* Only the compositor compares surface pointers. Android callbacks use the
  * generation so late completions cannot debit the next window's originals. */
 static const void *g_original_owner;
-static uint64_t g_original_generation;
+static uint64_t g_original_generation, g_original_revision;
 static int g_pending_originals;
+
+static void select_original_locked(const void *owner) {
+    if (!owner || owner == g_original_owner) return;
+    g_original_owner = owner;
+    g_original_generation++;
+    g_pending_originals = 0;
+}
+
 static unsigned g_stat_layer_frames;
 static pthread_mutex_t g_timeline_lock = PTHREAD_MUTEX_INITIALIZER;
 static int64_t g_timeline_present_ns, g_timeline_deadline_ns, g_timeline_period_ns;
@@ -488,6 +496,8 @@ static int add_complete_on(ASurfaceTransaction *tx, struct layer *l, ASurfaceCon
     }
     ctx->prev_token = prev_token; ctx->retire = retire;
     if (feedback && feedback->owner) {
+        select_original_locked(feedback->owner);
+        g_original_revision = feedback->revision;
         ctx->original_generation = g_original_generation;
         g_pending_originals++;
     }
@@ -880,9 +890,15 @@ static int alloc_slot(struct layer *l, struct slot *s, int w, int h, uint32_t fm
 
 static int fence_wait(int fd, int timeout_ms) {
     struct pollfd p = {.fd = fd, .events = POLLIN};
-    int r;
-    do { r = poll(&p, 1, timeout_ms); } while (r < 0 && errno == EINTR);
-    return r;
+    const int64_t deadline = timeout_ms > 0 ? now_ns() + timeout_ms * 1000000LL : 0;
+    for (;;) {
+        const int r = poll(&p, 1, timeout_ms);
+        if (r >= 0 || errno != EINTR) return r;
+        if (timeout_ms > 0) {
+            const int64_t left = deadline - now_ns();
+            timeout_ms = left > 0 ? (int)((left + 999999) / 1000000) : 0;
+        }
+    }
 }
 
 static int fence_signalled(int fd) {
@@ -1566,11 +1582,8 @@ static void queued_next(struct layer *l, int wait_ms) {
     }
     close(q.fd);
     pthread_mutex_lock(&g_lock);
-    if (q.feedback.owner && q.feedback.owner != g_original_owner) {
-        g_original_owner = q.feedback.owner;
-        g_original_generation++;
-        g_pending_originals = 0;
-    }
+    select_original_locked(q.feedback.owner);
+    const int redundant = q.feedback.redraw && q.feedback.revision == g_original_revision;
     const int waiting = l->pending_callbacks;
     const int originals = q.feedback.owner ? g_pending_originals : waiting;
     pthread_mutex_unlock(&g_lock);
@@ -1580,7 +1593,7 @@ static void queued_next(struct layer *l, int wait_ms) {
         slots_idle(l, q.idx, q.m, q.m + 1);
         cut = 1;
     } else if (q.m == 0 && (originals > QUEUE_RESERVE + 2 ||
-                            (originals && q.feedback.redraw && !q.feedback.complete))) {
+                            (originals && redundant && !q.feedback.complete))) {
         slots_idle(l, q.idx, VKP_FG_MAX_GENERATIONS, VKP_FG_MAX_GENERATIONS + 1);
         if (q.feedback.discard) q.feedback.discard(q.feedback.data);
         return;
@@ -2286,6 +2299,18 @@ void sc_layer_queue_pump(int make_room) {
     }
 }
 
+/* A crop or destination change needs a new display transaction even on the same buffer.
+ * Compare the revision with the last submitted original, since an earlier queued draw may have failed. */
+static uint64_t draw_revision(const struct vkp_draw *d, int redraw) {
+    static struct vkp_draw last;
+    static uint64_t revision;
+    if (!redraw || d->sx != last.sx || d->sy != last.sy || d->sw != last.sw || d->sh != last.sh ||
+        d->dx != last.dx || d->dy != last.dy || d->dw != last.dw || d->dh != last.dh || d->blend != last.blend)
+        revision++;
+    last = *d;
+    return revision;
+}
+
 int sc_layer_present_generated(const struct vkp_draw *draws, int n_draws, const struct vkp_hdr_frame *hf,
                                int scene_w, int scene_h, int composed, const struct droiddeck_color *color,
                                struct sc_layer_submission *submission) {
@@ -2293,7 +2318,8 @@ int sc_layer_present_generated(const struct vkp_draw *draws, int n_draws, const 
     if (!submission) submission = &untracked;
     submission->queued = NULL;
     submission->submitted = 0;
-    if (submission->dropped) return 0;
+    submission->dropped = 0;
+    if (submission->use_compositor) return -1;
     struct layer *l = layer_of(SC_LAYER_GAME);
     int rw = 0, rh = 0;
     sc_layer_queue_pump(1);
@@ -2301,6 +2327,8 @@ int sc_layer_present_generated(const struct vkp_draw *draws, int n_draws, const 
     g_group_frames = 1;
     if (!draws || n_draws <= 0 || ensure_sc(l) != 0) return -1;
     if (vkp_update_map(scene_w, scene_h) != 0) return -1;
+    if (submission->feedback.owner)
+        submission->feedback.revision = draw_revision(draws, submission->feedback.redraw);
     if (hf) composed = 1;
     vkp_framegen_set_paced_route(composed);
     if (hf && hf->tonemap) color = NULL;

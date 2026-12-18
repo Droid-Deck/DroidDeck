@@ -1622,6 +1622,7 @@ static struct queued_feedback *feedback_slot(struct surface *s) {
 
 static struct queued_feedback *reserve_layer_feedback(struct surface *s, struct sc_layer_submission *submission,
                                                         int queues) {
+    submission->feedback.owner = s;
     if (!queues) goto synchronous;
     if (wl_list_empty(&s->feedback)) {
         /* Keep a timer for the entire queue, even while its first fence has a watch.
@@ -1654,15 +1655,14 @@ static struct queued_feedback *reserve_layer_feedback(struct surface *s, struct 
     f->owner = s;
     wl_list_init(&f->list);
     submission->feedback = (struct sc_layer_feedback){
-        .discard = discard_queued_feedback, .complete = picture_completed, .serial = serial, .data = f,
+        .owner = s, .discard = discard_queued_feedback, .complete = picture_completed, .serial = serial, .data = f,
     };
     return f;
 synchronous:
     submission->wait_for_gpu = 1;
     return NULL;
 unavailable:
-    /* With no way to collect a result, decline the update before sending any part of it. */
-    submission->dropped = 1;
+    submission->use_compositor = 1;
     return NULL;
 }
 
@@ -1672,10 +1672,7 @@ static void layer_feedback(struct surface *s, struct sc_layer_submission submiss
         if (submission.dropped) g_pace.undrawn += feedback_discard_all(&s->feedback);
         return;
     }
-    if (submission.queued) {
-        *submission.queued = submission.feedback;
-        submission.queued->owner = s;
-    }
+    if (submission.queued) *submission.queued = submission.feedback;
     if (!f) return;
     wl_list_insert_list(&f->list, &s->feedback);
     wl_list_init(&s->feedback);
