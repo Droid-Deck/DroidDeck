@@ -38,22 +38,22 @@ import java.nio.ByteBuffer
 import java.util.concurrent.ConcurrentLinkedQueue
 import kotlin.math.PI
 
-/** The 2D session window, which hands its menu to the immersive view while that is open. */
+// The 2D session window, which hands its menu to the immersive view while that is open.
 internal interface XrMenuHost {
     @Composable
     fun XrMenuContent()
     fun xrSetMenuOpen(open: Boolean)
     fun xrMenuBack()
-    /** A key of DroidDeck's PC keyboard, by Linux key code, to the game. */
+    // A key of DroidDeck's PC keyboard, by Linux key code, to the game.
     fun xrSendKey(code: Int, down: Boolean)
-    /** Text from the laser keyboard to the game, as the Android keyboard sends it. */
+    // Text from the laser keyboard to the game, as the Android keyboard sends it.
     fun xrTypeText(text: String)
     fun xrTapKey(keyCode: Int)
-    /** The immersive view opened or closed; Steam's screen, which SteamVR mirrors as its Steam window, sizes for it. */
+    // The immersive view opened or closed; Steam's screen, which SteamVR mirrors as its Steam window, sizes for it.
     fun xrImmersiveChanged(active: Boolean)
 }
 
-/** What the immersive view's native loop offers: surface-backed layers it composites in front of the game. */
+// What the immersive view's native loop offers: surface-backed layers it composites in front of the game.
 internal interface XrLayerSource {
     val context: Context
     fun createLayer(width: Int, height: Int): Int
@@ -63,29 +63,27 @@ internal interface XrLayerSource {
     fun leave()
 }
 
-/**
- * DroidDeck's own windows inside the immersive Quest view: the session menu, opened by holding the
- * controllers together, and the agent pet with its chat. Quest only. [frame] runs on the XR thread
- * each frame; the rest runs on the main thread.
- */
+// DroidDeck's own windows inside the immersive Quest view: the session menu, opened by holding the
+// controllers together, and the agent pet with its chat. Quest only. [frame] runs on the XR thread
+// each frame; the rest runs on the main thread.
 internal object XrPanels {
     private const val TAG = "XrPanels"
     private const val OPEN_MS = 350f
     private const val CLOSE_MS = 250f
     private const val BURST_MS = 400f
 
-    /** The immersive view is up, so the menu and pet belong in it. Always false off Quest. */
+    // The immersive view is up, so the menu and pet belong in it. Always false off Quest.
     @Volatile
     var immersiveActive = false
 
-    /** Counts attachments, so work posted from one immersive view is dropped once a later one, or none, is up. */
+    // Counts attachments, so work posted from one immersive view is dropped once a later one, or none, is up.
     @Volatile
     private var attachment = 0
         private set
 
     private val main = Handler(Looper.getMainLooper())
 
-    /** Whether the headset shows the session; panels draw into their layers only then. */
+    // Whether the headset shows the session; panels draw into their layers only then.
     @Volatile
     private var drawing = false
     private val lock = Any()
@@ -116,7 +114,7 @@ internal object XrPanels {
     private var lastTick = 0
     private var menuFrom: Vec3? = null
     private val typing = mutableStateOf<TypingRequest?>(null)
-    /** The keyboard was opened for the game, from the session menu; a panel's text field takes it over while it types. */
+    // The keyboard was opened for the game, from the session menu; a panel's text field takes it over while it types.
     private val gameKeyboard = mutableStateOf(false)
     private val pcKeyboard = mutableStateOf(false)
 
@@ -132,7 +130,7 @@ internal object XrPanels {
         if (menuHost?.get() === menu) menuHost = null
     }
 
-    /** Main thread: the immersive view handed over its buffers. */
+    // Main thread: the immersive view handed over its buffers.
     fun attach(layers: XrLayerSource, state: ByteBuffer, control: ByteBuffer) {
         if (!QuestExperimental.isSupported()) return
         synchronized(lock) {
@@ -159,11 +157,9 @@ internal object XrPanels {
         }
     }
 
-    /**
-     * XR thread, as the session becomes visible or stops being so. OpenXR allows writing into a surface
-     * swapchain only while the session is visible or focused, and requires the writes to have stopped
-     * before xrEndSession, so this returns once the panels have stopped or started drawing.
-     */
+    // XR thread, as the session becomes visible or stops being so. OpenXR allows writing into a surface
+// swapchain only while the session is visible or focused, and requires the writes to have stopped
+// before xrEndSession, so this returns once the panels have stopped or started drawing.
     fun setDrawing(visible: Boolean) {
         val done = java.util.concurrent.CountDownLatch(1)
         val apply = Runnable {
@@ -179,7 +175,7 @@ internal object XrPanels {
             Log.w(TAG, "panels did not ${if (visible) "start" else "stop"} drawing within a second")
     }
 
-    /** Main thread: the immersive view is going; every panel goes with it. */
+    // Main thread: the immersive view is going; every panel goes with it.
     fun detach() {
         if (!immersiveActive) return
         immersiveActive = false
@@ -200,7 +196,7 @@ internal object XrPanels {
         menuHost?.get()?.xrImmersiveChanged(false)
     }
 
-    /** Main thread, from the session window's menu state. */
+    // Main thread, from the session window's menu state.
     fun showMenu(): Boolean {
         if (!immersiveActive) return false
         open(XrPanelKind.MENU, menuFrom)
@@ -210,12 +206,12 @@ internal object XrPanels {
 
     fun hideMenu() = close(XrPanelKind.MENU)
 
-    /** Main thread: closes the immersive view, as a stop chosen in its menu asks. */
+    // Main thread: closes the immersive view, as a stop chosen in its menu asks.
     fun leaveImmersive() {
         synchronized(lock) { source }?.leave()
     }
 
-    /** Main thread: a text field in a panel wants typing, so the laser keyboard opens. */
+    // Main thread: a text field in a panel wants typing, so the laser keyboard opens.
     fun startTyping(request: TypingRequest) {
         if (!immersiveActive) return
         typing.value = request
@@ -228,10 +224,8 @@ internal object XrPanels {
         if (!gameKeyboard.value) close(XrPanelKind.KEYBOARD)
     }
 
-    /**
-     * Main thread: the session menu's keyboards. [pc] picks DroidDeck's PC keyboard over the Android-style one;
-     * asking again for the one already open closes it. False off the immersive view, where the 2D keyboards stay.
-     */
+    // Main thread: the session menu's keyboards. [pc] picks DroidDeck's PC keyboard over the Android-style one;
+// asking again for the one already open closes it. False off the immersive view, where the 2D keyboards stay.
     fun toggleGameKeyboard(pc: Boolean): Boolean {
         if (!immersiveActive) return false
         if (gameKeyboard.value && pcKeyboard.value == pc && shown(XrPanelKind.KEYBOARD)) hideKeyboard()
@@ -270,7 +264,7 @@ internal object XrPanels {
         }
     }
 
-    /** XR thread. */
+    // XR thread.
     private fun create(kind: XrPanelKind, from: Vec3?) {
         val layers = source ?: return
         panels.firstOrNull { it.state.kind == kind }?.let { existing ->
@@ -344,7 +338,7 @@ internal object XrPanels {
         }
     }
 
-    /** A panel's text field takes the keyboard while it types; otherwise its keys go to the game. */
+    // A panel's text field takes the keyboard while it types; otherwise its keys go to the game.
     @Composable
     private fun KeyboardContent() {
         val request = typing.value
@@ -373,7 +367,7 @@ internal object XrPanels {
         open(XrPanelKind.PET_CHAT, from)
     }
 
-    /** XR thread, once per frame, from QuestXrActivity.onXrHostFrame. */
+    // XR thread, once per frame, from QuestXrActivity.onXrHostFrame.
     fun frame() = synchronized(lock) {
         val host = host ?: return
         val layers = source ?: return
@@ -467,7 +461,7 @@ internal object XrPanels {
 
     private fun easeOut(t: Float) = 1f - (1f - t) * (1f - t) * (1f - t)
 
-    /** XR thread: hands each panel its input on the main thread and follows up on moves and resizes. */
+    // XR thread: hands each panel its input on the main thread and follows up on moves and resizes.
     private fun dispatch(out: XrInteractionOut) {
         val layers = source ?: return
         for (panel in panels) {
@@ -503,7 +497,7 @@ internal object XrPanels {
         }
     }
 
-    /** XR thread: the place a move or resize ended at, read together now and saved on the main thread. */
+    // XR thread: the place a move or resize ended at, read together now and saved on the main thread.
     private fun savePlacement(panel: Panel, layers: XrLayerSource) {
         val state = panel.state
         val kind = state.kind
@@ -515,7 +509,7 @@ internal object XrPanels {
         main.post { XrPlacement.save(context, kind, head, pose, width, height) }
     }
 
-    /** XR thread: gives a resized panel a surface of its new size once its content has moved over to it. */
+    // XR thread: gives a resized panel a surface of its new size once its content has moved over to it.
     private fun resize(panel: Panel, layers: XrLayerSource) {
         val state = panel.state
         val width = XrUnits.pixels(state.width)
@@ -542,7 +536,7 @@ internal object XrPanels {
         }
     }
 
-    /** Main thread. */
+    // Main thread.
     private fun toggleMenu(from: Vec3) {
         val menu = menuHost?.get() ?: return
         if (shown(XrPanelKind.MENU)) menu.xrSetMenuOpen(false)
@@ -552,7 +546,7 @@ internal object XrPanels {
         }
     }
 
-    /** Main thread: B on a panel goes back a step, as Back does in the 2D window. */
+    // Main thread: B on a panel goes back a step, as Back does in the 2D window.
     private fun back(kind: XrPanelKind) {
         when (kind) {
             XrPanelKind.MENU -> menuHost?.get()?.xrMenuBack()
@@ -563,7 +557,7 @@ internal object XrPanels {
     }
 }
 
-/** Where each panel kind was left, relative to where the user faced, so it comes back there. */
+// Where each panel kind was left, relative to where the user faced, so it comes back there.
 internal object XrPlacement {
     class Placed(val pose: Pose, val width: Float, val height: Float)
 
