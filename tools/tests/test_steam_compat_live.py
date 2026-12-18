@@ -978,6 +978,87 @@ class ReconcileTest(unittest.TestCase):
         helper.close_chooser.assert_not_called()
         helper.page.ws.close.assert_not_called()
 
+    def test_repeated_retries_yield_to_the_event_loop_until_a_change(self):
+        helper = mock.Mock(port=1, files_only=False, windows={}, chooser=None)
+        helper.reconcile.side_effect = [False, False, True]
+        helper.page.ws.pending.return_value = False
+        helper.page.events = []
+        helper.drain.return_value = []
+        watcher = mock.Mock()
+        watcher.fileno.return_value = -1
+        watcher.changed.side_effect = [False, False, False, True]
+        poll, clock = mock.Mock(), mock.Mock()
+        clock.monotonic.return_value = 1
+        poll.select.side_effect = [([], [], [])] * 4 + [StopIteration]
+        with mock.patch.dict(self.helper.serve.__globals__, select=poll, time=clock):
+            with self.assertRaises(StopIteration):
+                LIVE["Helper"].serve(helper, watcher)
+        self.assertEqual(helper.ensure_tools.call_args_list, [mock.call(refresh=x) for x in (True, True, True, True, False)])
+
+    def test_partial_assignment_tracks_only_completed_game_requests(self):
+        page = FakePage({"0": TOOL, "10": TOOL, "11": TOOL}, [TOOL, TOOL_11])
+        old = {"valve": True, "dir": "Proton Experimental (ARM64)"}
+        pick = {"valve": True, "dir": "Proton 11.0 (ARM64)"}
+        self.write_games({"10": old, "11": old})
+        self.reconcile(page)
+        self.write_games({"10": pick, "11": pick})
+        original = page.compat
+
+        def compat(call):
+            if call.startswith("set(11,"):
+                self.write_games({"10": old, "11": pick})
+                raise RuntimeError("last write")
+            return original(call)
+
+        page.compat = compat
+        with self.assertRaisesRegex(RuntimeError, "last write"):
+            self.helper.reconcile()
+        applied = json.loads((self.state / "state.json").read_text())["games_applied"]
+        self.assertEqual(applied, {"10": pick, "11": old})
+        page.compat = original
+        self.reconcile(page)
+        self.assertEqual((page.mapping["10"], page.mapping["11"]), (TOOL, TOOL_11))
+
+    def test_partial_exit_preserves_legacy_choices_until_the_mirror_runs(self):
+        (self.state / "state.json").write_text(json.dumps({"default": TOOL, "tools": []}))
+        self.write_games({"12": {"valve": True, "dir": "Proton 11.0 (ARM64)"}})
+        page = FakePage({"0": TOOL, "12": TOOL}, [TOOL, TOOL_11])
+        original = page.compat
+
+        def compat(call):
+            if call.startswith("set(11,"):
+                raise RuntimeError("last write")
+            return original(call)
+
+        page.compat = compat
+        with self.assertRaisesRegex(RuntimeError, "last write"):
+            self.reconcile(page)
+        self.assertEqual(json.loads((self.state / "state.json").read_text())["games_applied"], self.games())
+        page.compat = original
+        self.reconcile(page)
+        self.assertEqual(page.mapping["12"], TOOL)
+
+    def test_steam_edit_during_other_assignment_invalidates_a_pending_mirror(self):
+        page = FakePage({"0": TOOL, "10": TOOL, "11": TOOL}, [TOOL, TOOL_11])
+        pick = {"valve": True, "dir": "Proton 11.0 (ARM64)"}
+        self.write_games({"10": pick})
+        self.reconcile(page)
+        page.mapping.update({"10": TOOL, "11": ""})
+        original = page.compat
+
+        def compat(call):
+            if call.startswith("set(11,"):
+                page.mapping["10"] = TOOL_11
+            return original(call)
+
+        page.compat = compat
+        self.assertFalse(self.helper.reconcile())
+        self.assertEqual(self.games(), {"10": pick})
+        self.assertEqual(json.loads((self.state / "state.json").read_text())["auto"]["11"], TOOL)
+        page.compat = original
+        self.assertTrue(self.helper.reconcile())
+        self.assertEqual(page.mapping["10"], TOOL_11)
+
     def test_slow_scan_conflict_leaves_both_request_and_state_alone(self):
         page = FakePage({"0": TOOL, "10": TOOL, "11": TOOL}, [TOOL, TOOL_11])
         self.write_games({"10": {"valve": True, "dir": "Proton 11.0 (ARM64)"}})

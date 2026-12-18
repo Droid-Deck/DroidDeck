@@ -1792,14 +1792,18 @@ class Helper:
                 if completed and len(completed) < len(writes):
                     owned = dict(following) if isinstance(following, dict) else {}
                     native_owned = native_choices | refused_native
+                    applied = COMPAT["previous_game_requests"](game_requests, state)
                     for app in completed:
                         owned.pop(app, None)
                         native_owned.discard(app)
+                        if (app in overrides and overrides[app] is not COMPAT["DEFERRED_GAME_TOOL"] and
+                                app in requests and requests[app] == game_requests.get(app)):
+                            applied[app] = requests[app]
                         if auto.get(app) is COMPAT["NATIVE_CHOICE"]:
                             native_owned.add(app)
                         elif app in auto:
                             owned[app] = auto[app]
-                    state.update(auto=owned, native_choices=sorted(native_owned),
+                    state.update(auto=owned, native_choices=sorted(native_owned), games_applied=applied,
                                  picked=COMPAT["picked_after"](current, completed))
                     COMPAT["write_json"](state_file, state)
             names = set(dict(current, **changes).values()) | {default}
@@ -1807,11 +1811,16 @@ class Helper:
                 self.tools_checked = None
             self.valve_names = names
             # A failed mirror must not turn a mirrored Steam pick into a new request.
-            try:
-                retry = mirror and not COMPAT["write_game_requests"](requests, original)
-            except OSError as e:
-                say("could not mirror game requests, retrying (%s)" % e)
-                retry = True
+            retry = False
+            if mirror:
+                # Steam can change a mirrored pick while we assign a different game.
+                expected = {app: completed.get(app, live_tools[app]) or "" for app in game_requests
+                            if app in live_tools and (app not in requests or requests[app] != game_requests[app])}
+                try:
+                    retry = selections(list(expected)) != expected or not COMPAT["write_game_requests"](requests, original)
+                except (OSError, RuntimeError) as e:
+                    say("could not mirror game requests, retrying (%s)" % e)
+                    retry = True
             if retry:
                 self.valve_names = None
                 if not completed:
@@ -1907,6 +1916,7 @@ class Helper:
             f.write("%d\n" % os.getpid())
         say("attached to the client on port %d" % self.port)
         retry = not self.reconcile()
+        retry_at, delay = 0, 1
         self.ensure_tools(refresh=retry)
         while True:
             self.sync_controls()
@@ -1924,7 +1934,7 @@ class Helper:
             ready = [self.page.ws] if queued else select.select(sources, [], [], 0.25)[0]
             if self.chooser is not None and self.chooser[1].stdout in ready:
                 self.chooser_done()
-            due = retry
+            due = retry and (not retry_at or time.monotonic() >= retry_at)
             if self.page.ws in ready:
                 due |= any(called(e, BINDING) for e in self.drain())
             if (watcher in ready or watcher.fileno() < 0) and watcher.changed():
@@ -1935,6 +1945,11 @@ class Helper:
                     watcher.changed()
                 self.drain()
                 retry = not self.reconcile()
+                if retry:
+                    retry_at = time.monotonic() + delay
+                    delay = min(30, delay * 2)
+                else:
+                    retry_at, delay = 0, 1
             self.ensure_tools(refresh=retry)
 
 

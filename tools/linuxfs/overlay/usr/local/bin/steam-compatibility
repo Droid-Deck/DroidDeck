@@ -1664,12 +1664,15 @@ def valid_game_request(app, request):
              request["dir"] != "" and isinstance(request.get("valve"), bool)))
 
 
-def settle_game_requests(requests, state, current, catalog, missing_is_cleared=False, removed=()):
+def previous_game_requests(requests, state):
     recorded = state.get("games_applied")
     if isinstance(recorded, dict):
-        applied = dict(recorded)
-    else:
-        applied = dict(requests) if "tools" in state else {}
+        return dict(recorded)
+    return dict(requests) if "tools" in state else {}
+
+
+def settle_game_requests(requests, state, current, catalog, missing_is_cleared=False, removed=()):
+    applied = previous_game_requests(requests, state)
     by_name = {t["name"]: t for t in catalog}
     gone = removed_dirs(state, removed)
     out = dict(requests)
