@@ -89,6 +89,45 @@ object PerfMode {
         display(a)?.mode?.refreshRate?.let { heldRate(heldHz, it) } ?: heldHz
     } catch (t: Throwable) { Log.w(TAG, "held rate", t); heldHz }
 
+    internal class PanelHold(
+        private val retryDelayMs: Long = 60_000L,
+        private val maxRetries: Int = 1,
+    ) {
+        var heldHz: Float = 0f
+            private set
+        val isHeld: Boolean get() = heldHz > 1f
+        private var consecutiveHolds: Int = 0
+
+        fun noteHeld(activeHz: Float): Long? {
+            if (activeHz <= 1f) return null
+            heldHz = activeHz
+            consecutiveHolds++
+            return if (consecutiveHolds <= maxRetries) retryDelayMs else null
+        }
+
+        fun noteAccepted() {
+            heldHz = 0f
+            consecutiveHolds = 0
+        }
+
+        fun beginRetry(): Boolean {
+            if (!isHeld) return false
+            heldHz = 0f
+            return true
+        }
+
+        fun updateRunning(runningHz: Float) {
+            if (isHeld) heldHz = heldRate(heldHz, runningHz)
+        }
+
+        fun reset(): Boolean {
+            val hadState = isHeld || consecutiveHolds > 0
+            heldHz = 0f
+            consecutiveHolds = 0
+            return hadState
+        }
+    }
+
     private fun display(a: Activity): Display? =
         if (Build.VERSION.SDK_INT >= 30) a.display else @Suppress("DEPRECATION") a.windowManager.defaultDisplay
 

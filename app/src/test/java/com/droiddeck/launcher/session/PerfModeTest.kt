@@ -145,4 +145,53 @@ class PerfModeTest {
         assertEquals(120, PerfMode.pacedRate(0, 120, 120, 0))
         assertEquals(60, PerfMode.pacedRate(0, 60, 0, 45))
     }
+
+    @Test
+    fun aPersistentlyHeldPanelRetriesOnceThenStopsUntilReset() {
+        val hold = PerfMode.PanelHold(retryDelayMs = 60_000L, maxRetries = 1)
+        assertFalse(hold.isHeld)
+
+        // First refusal schedules a single retry.
+        assertEquals(60_000L, hold.noteHeld(60f))
+        assertTrue(hold.isHeld)
+        assertEquals(60f, hold.heldHz, 0f)
+
+        // Retry releases the hold while retaining refusal history.
+        assertTrue(hold.beginRetry())
+        assertFalse(hold.isHeld)
+
+        // Second refusal keeps the panel held and stops scheduling further retries.
+        assertEquals(null, hold.noteHeld(60f))
+        assertTrue(hold.isHeld)
+        assertEquals(60f, hold.heldHz, 0f)
+
+        // An external reset (e.g. display setting change or resume) allows trying again.
+        assertTrue(hold.reset())
+        assertFalse(hold.isHeld)
+        assertEquals(60_000L, hold.noteHeld(60f))
+    }
+
+    @Test
+    fun aPanelThatAcceptsAfterARetryClearsItsRefusalHistory() {
+        val hold = PerfMode.PanelHold(retryDelayMs = 60_000L, maxRetries = 1)
+        assertEquals(60_000L, hold.noteHeld(60f))
+        assertTrue(hold.beginRetry())
+        hold.noteAccepted()
+
+        // A later unrelated hold gets its single retry again.
+        assertEquals(60_000L, hold.noteHeld(60f))
+        assertTrue(hold.beginRetry())
+        assertEquals(null, hold.noteHeld(90f))
+    }
+
+    @Test
+    fun updateRunningTracksUpwardRateChangesWithoutClearingHold() {
+        val hold = PerfMode.PanelHold(retryDelayMs = 60_000L, maxRetries = 1)
+        hold.noteHeld(60f)
+        hold.updateRunning(30f)
+        assertEquals(60f, hold.heldHz, 0f)
+        hold.updateRunning(90f)
+        assertEquals(90f, hold.heldHz, 0f)
+        assertTrue(hold.isHeld)
+    }
 }
