@@ -61,48 +61,44 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
 
-/** A DroidDeck window the pet can live in when it may not float over other apps. */
+//  A DroidDeck window the pet can live in when it may not float over other apps.
 internal interface AgentPetHost {
-    /** Something already covers the pet's place, such as the session drawer. */
+    //  Something already covers the pet's place, such as the session drawer.
     val petBlocked: Boolean
 }
 
-/**
- * DeeDee, the agent's pet: shows what the agent is doing and opens a chat with it. With the
- * "display over other apps" permission it floats over every app in windows of its own
- * ([PetWindows]); without it, it lives in DroidDeck's own windows. Either way it opens the same
- * chat, growing out of it.
- */
+// DeeDee, the agent's pet: shows what the agent is doing and opens a chat with it. With the
+// "display over other apps" permission it floats over every app in windows of its own
+// ([PetWindows]); without it, it lives in DroidDeck's own windows. Either way it opens the same
+// chat, growing out of it.
 internal object AgentPet {
     var enabled by mutableStateOf(false)
         private set
-    /** May draw over other apps. */
+    //  May draw over other apps.
     var allowed by mutableStateOf(false)
         private set
-    /** Agent pages on screen; the pet steps aside while the conversation itself is in view. */
+    //  Agent pages on screen; the pet steps aside while the conversation itself is in view.
     var agentOnScreen by mutableIntStateOf(0)
     var now by mutableLongStateOf(SystemClock.elapsedRealtime())
         private set
-    /** When the agent last changed what it was doing. */
+    //  When the agent last changed what it was doing.
     var since by mutableLongStateOf(SystemClock.elapsedRealtime())
         private set
-    /** The floating windows could not be made, so the pet stays in DroidDeck's own windows instead. */
+    //  The floating windows could not be made, so the pet stays in DroidDeck's own windows instead.
     private var floatFailed by mutableStateOf(false)
     val floating get() = enabled && allowed && !floatFailed && usesOverlayWindows(onQuest)
-    /** Quest's shell turns overlay windows into system panels that take input from the VR view. */
+    //  Quest's shell turns overlay windows into system panels that take input from the VR view.
     private val onQuest = com.droiddeck.launcher.session.QuestExperimental.isSupported()
 
     internal fun usesOverlayWindows(quest: Boolean) = !quest
 
-    /** On Quest the chat opens as its own panel window, which Horizon moves, resizes and closes. */
+    //  On Quest the chat opens as its own panel window, which Horizon moves, resizes and closes.
     internal fun chatInOwnWindow(quest: Boolean = onQuest) = quest
-    /** How to close the chat open inside each DroidDeck window that has one. */
+    //  How to close the chat open inside each DroidDeck window that has one.
     private val closeInWindow = java.util.WeakHashMap<AgentPetHost, () -> Unit>()
 
-    /**
-     * B and Back close a chat open inside [host] before the window acts on them, since the window's
-     * own keys (leaving a session, going back a page) would otherwise run under it.
-     */
+    // B and Back close a chat open inside [host] before the window acts on them, since the window's
+    // own keys (leaving a session, going back a page) would otherwise run under it.
     fun handleBack(host: AgentPetHost, event: android.view.KeyEvent): Boolean {
         val close = closeInWindow[host] ?: return false
         if (event.keyCode != android.view.KeyEvent.KEYCODE_BACK && event.keyCode != android.view.KeyEvent.KEYCODE_BUTTON_B) return false
@@ -129,7 +125,7 @@ internal object AgentPet {
         }
     }
 
-    /** Opens the system page where the user lets DroidDeck draw over other apps. */
+    //  Opens the system page where the user lets DroidDeck draw over other apps.
     fun requestFloating(context: Context) {
         val intent = Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:${context.packageName}"))
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
@@ -198,7 +194,7 @@ private const val SLEEP_AFTER_MS = 5 * 60_000L
 private const val CHEER_MS = 10_000L
 internal const val PREVIEW_MS = 6_000L
 
-/** What the agent is up to, as the pet shows it; [since] is when the agent last changed what it was doing. */
+//  What the agent is up to, as the pet shows it; [since] is when the agent last changed what it was doing.
 internal fun petState(now: Long, since: Long): PetState {
     if (AgentHost.state == AgentHost.State.WORKING || AgentHost.lab?.running == true) return PetState.WORKING
     val last = AgentHost.entries.lastOrNull { it is AgentHost.Entry.Finished } as? AgentHost.Entry.Finished
@@ -213,7 +209,7 @@ internal fun petState(now: Long, since: Long): PetState {
 
 internal fun petStateNow() = petState(AgentPet.now, AgentPet.since)
 
-/** The line the preview bubble shows while the pet has news, or null when it has none. */
+//  The line the preview bubble shows while the pet has news, or null when it has none.
 internal fun petBubbleText(): String? {
     if (!AgentHost.unseen) return null
     val state = petStateNow()
@@ -224,7 +220,7 @@ internal fun petBubbleText(): String? {
     return said.text.lineSequence().map { it.trim().trimStart('#', '*', '-', ' ') }.firstOrNull { it.isNotEmpty() }
 }
 
-/** DeeDee in [state], with a dot while a reply waits to be read. */
+//  DeeDee in [state], with a dot while a reply waits to be read.
 @Composable
 internal fun PetFigure(state: PetState, modifier: Modifier) {
     Box(modifier.testTag("agent-pet")) {
@@ -246,7 +242,7 @@ internal fun PetPreview(text: String, modifier: Modifier, onTap: () -> Unit) {
     )
 }
 
-/** The pet inside one DroidDeck window, for when it may not float over other apps. */
+//  The pet inside one DroidDeck window, for when it may not float over other apps.
 @Composable
 private fun PetLayer(host: AgentPetHost) {
     var chatOpen by remember { mutableStateOf(false) }
