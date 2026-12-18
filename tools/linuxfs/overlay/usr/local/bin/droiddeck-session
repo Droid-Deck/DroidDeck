@@ -1,5 +1,8 @@
 #!/bin/bash
 set -u
+# Android reserves SIGRTMIN+4 (36) for platform profilers (traced_perf/heapprofd).
+# A glibc guest has no handler and the default action kills it; SIG_IGN is inherited across fork/exec.
+trap '' 36
 # A GPU that is not an Adreno (DD_RAISE_NOFILE=1): the open-files limit goes up to the hard limit
 # for the whole session tree (gamescope, Steam, games). A Mali PanVK session ran out after ten
 # minutes ("Too many open files" importing sync files and dma-bufs) and froze.

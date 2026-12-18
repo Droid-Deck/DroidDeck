@@ -252,3 +252,35 @@ class PageCacheNative {
             subprocess.run(["java", "-Xcheck:jni", "-Djava.library.path=.", f"-Dsdnative.watch={str(watches).lower()}",
                             "com.droiddeck.launcher.session.PageCacheNative"],
                            cwd=work, check=True, timeout=10)
+
+    def test_thread_signals_ignore_signal_across_exec(self):
+        with tempfile.TemporaryDirectory() as temp:
+            work = Path(temp)
+            include = Path(shutil.which("javac")).resolve().parents[1] / "include"
+            subprocess.run(["cc", "-shared", "-fPIC", "-Wall", "-Wextra", "-Werror",
+                            "-I", include, "-I", include / "linux",
+                            NATIVE, "-o", work / "libsdnative.so"], check=True)
+            source = work / "ThreadSignals.java"
+            source.write_text("""
+package com.droiddeck.launcher.session;
+
+class ThreadSignals {
+    static native int ignoreSignal(int signal);
+
+    public static void main(String[] args) throws Exception {
+        System.loadLibrary("sdnative");
+        if (ignoreSignal(0) == 0 || ignoreSignal(9) == 0 || ignoreSignal(65) == 0)
+            throw new AssertionError("invalid signal accepted");
+        int rc = ignoreSignal(36);
+        if (rc != 0) throw new AssertionError("ignoreSignal(36) failed: " + rc);
+        Process child = new ProcessBuilder(
+            "python3", "-c",
+            "import signal; assert signal.getsignal(36) == signal.SIG_IGN, signal.getsignal(36)"
+        ).inheritIO().start();
+        if (child.waitFor() != 0) throw new AssertionError("SIG_IGN not inherited across exec");
+    }
+}
+""")
+            subprocess.run(["javac", "-d", work, source], check=True)
+            subprocess.run(["java", "-Xcheck:jni", "-Djava.library.path=.", "com.droiddeck.launcher.session.ThreadSignals"],
+                           cwd=work, check=True, timeout=10)
