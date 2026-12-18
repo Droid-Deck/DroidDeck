@@ -11,7 +11,7 @@ import com.droiddeck.launcher.FrontEndActivity
 import com.droiddeck.launcher.R
 import com.droiddeck.launcher.ui.AgentPet
 
-/** Tells the user a turn has ended when nothing on screen already does. */
+//  Tells the user a turn has ended when nothing on screen already does.
 internal object AgentNotice {
     private const val CHANNEL_ID = "agent_done"
     private const val NOTIFICATION_ID = 4108
@@ -50,7 +50,7 @@ internal object AgentNotice {
         context.getSystemService(NotificationManager::class.java)?.cancel(NOTIFICATION_ID)
     }
 
-    /** The chat in a DroidDeck window in front, or the pet, which shows the reply in its own bubble but has no way to answer an approval. */
+    //  The chat in a DroidDeck window in front, or the pet, which shows the reply in its own bubble but has no way to answer an approval.
     private fun onScreen(context: Context, kind: Kind): Boolean {
         if (AgentPet.floating && kind != Kind.APPROVAL) return true
         val state = ActivityManager.RunningAppProcessInfo().also { ActivityManager.getMyMemoryState(it) }
