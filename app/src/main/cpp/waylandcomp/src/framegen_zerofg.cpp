@@ -438,7 +438,7 @@ int zfg_start(void) {
     info.capabilities.effective_api_version = g_api_version;
     info.capabilities.synchronization2_enabled = g_synchronization2;
     info.capabilities.shader_storage_image_extended_formats_enabled = g_extended_formats;
-    /* Auto resolves to Modern, whose subgroup reductions need the device's subgroup facts (core since Vulkan 1.1/1.3). */
+    //  Auto resolves to Modern, whose subgroup reductions need the device's subgroup facts (core since Vulkan 1.1/1.3).
     auto properties2 = reinterpret_cast<PFN_vkGetPhysicalDeviceProperties2>(
         g_gipa(g_instance, "vkGetPhysicalDeviceProperties2"));
     if (properties2) {
@@ -457,7 +457,7 @@ int zfg_start(void) {
     zerofg::Status status = zerofg::Status::kSuccess;
     g_interpolator = zerofg::Interpolator::Create(info, &status);
     if (!g_interpolator) {
-        /* ZeroFG's contract: if Auto fails, try once more on Compat, the portable form that uses no optional feature. */
+        //  ZeroFG's contract: if Auto fails, try once more on Compat, the portable form that uses no optional feature.
         ZFG_ERR("interpolator creation on Auto failed (%d); retrying on Compat", (int)status);
         info.backend = zerofg::Backend::kCompat;
         g_interpolator = zerofg::Interpolator::Create(info, &status);
@@ -474,8 +474,8 @@ int zfg_start(void) {
         ZFG_LOG("ReallyZero engine ready: Compat (fallback after Auto failed)");
         return 1;
     }
-    /* The pinned ZeroFG resolves Auto to Modern and picks ReallyZero's patch pass from these facts
-     * (src/df/df_context.cc): quad shuffle (q8), else subgroup arithmetic (sg), else workgroup (wg, Compat's form). */
+    //  The pinned ZeroFG resolves Auto to Modern and picks ReallyZero's patch pass from these facts
+    // (src/df/df_context.cc): quad shuffle (q8), else subgroup arithmetic (sg), else workgroup (wg, Compat's form).
     const zerofg::Capabilities &caps = info.capabilities;
     const bool compute = (caps.subgroup_supported_stages & VK_SHADER_STAGE_COMPUTE_BIT) != 0;
     const bool quad = compute && caps.subgroup_size >= 8 && (caps.subgroup_min_size == 0 || caps.subgroup_min_size >= 8) &&
@@ -534,7 +534,7 @@ int zfg_prepare(uint32_t width, uint32_t height, VkFormat format) {
     destroy_history();
     zerofg::Status resized = g_interpolator->Resize(width, height, format, format);
     if (resized != zerofg::Status::kSuccess && g_create_info.backend == zerofg::Backend::kAuto) {
-        /* Same contract as at creation: a Resize that fails on Auto gets one more try on a Compat engine. */
+        //  Same contract as at creation: a Resize that fails on Auto gets one more try on a Compat engine.
         ZFG_ERR("resize on Auto failed (%d); recreating the engine on Compat", (int)resized);
         g_interpolator.reset();
         g_create_info.backend = zerofg::Backend::kCompat;
