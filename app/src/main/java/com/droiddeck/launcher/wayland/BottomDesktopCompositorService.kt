@@ -52,8 +52,13 @@ class BottomDesktopCompositorService : Service() {
                     data.getString(KEY_TEXT)?.let { text ->
                         val generation = data.getInt(KEY_GENERATION, -1)
                         val targetEpoch = data.getInt(KEY_TARGET_EPOCH, -1)
+                        val hardware = data.getBoolean(KEY_HARDWARE, false)
                         if (generation >= 0 && targetEpoch >= 0) {
-                            WaylandCompositor.textInputCommit(text, generation, targetEpoch, 0)
+                            if (hardware) {
+                                WaylandCompositor.textInputCommit(text, generation, targetEpoch, 0, true)
+                            } else {
+                                WaylandCompositor.textInputCommit(text, generation, targetEpoch, 0)
+                            }
                         } else if (generation < 0 && targetEpoch < 0) {
                             WaylandCompositor.textInputCommit(text)
                         }
@@ -169,6 +174,7 @@ class BottomDesktopCompositorService : Service() {
         const val KEY_GENERATION = "generation"
         const val KEY_TARGET_EPOCH = "targetEpoch"
         const val KEY_TOKEN = "keyToken"
+        const val KEY_HARDWARE = "hardware"
         const val KEY_B = "b"
         private const val SCALE_FIT = 1
         private const val ALIGN_CENTER = 0

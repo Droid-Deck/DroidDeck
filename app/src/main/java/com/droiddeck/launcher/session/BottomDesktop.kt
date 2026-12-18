@@ -259,7 +259,7 @@ object BottomDesktop {
         return TextInputState(generation, epoch, live)
     }
 
-    fun sendText(text: String, recipient: Int = -1, targetEpoch: Int = -1) {
+    fun sendText(text: String, recipient: Int = -1, targetEpoch: Int = -1, hardware: Boolean = false) {
         val target = service ?: return
         if (text.isNotEmpty() && text.all { it == '\r' || it == '\n' || it == '\b' || it == '\u007f' || it == '\t' }) {
             for (c in text) {
@@ -280,6 +280,7 @@ object BottomDesktop {
                 putString(Comp.KEY_TEXT, text)
                 if (recipient >= 0) putInt(Comp.KEY_GENERATION, recipient)
                 if (targetEpoch >= 0) putInt(Comp.KEY_TARGET_EPOCH, targetEpoch)
+                if (hardware) putBoolean(Comp.KEY_HARDWARE, true)
             }
         })
     }

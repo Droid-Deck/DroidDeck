@@ -79,6 +79,7 @@ static int g_fallback_accept;
 static int g_fallback_token;
 static uint32_t g_text_generation;
 static uint32_t g_target_epoch;
+static int g_target_live = 1;
 static int g_dispatch_bumps_generation;
 static int g_dispatch_count;
 static int g_hdr_count;
@@ -133,6 +134,11 @@ uint32_t text_input_generation(void)
 uint32_t droiddeck_ime_target_epoch(void)
 {
     return g_target_epoch;
+}
+
+int text_input_target_is_live(void)
+{
+    return g_target_live;
 }
 
 void droiddeck_inject_key(uint32_t k, int s)
@@ -669,6 +675,21 @@ int main(void)
     CHECK(on_wake(g_wake[0], 0, NULL) == 0);
     CHECK(g_n == 1 && g_ev[0].kind == 1 && strcmp(g_ev[0].text, "\t") == 0);
 
+    /* A failed composition frame also suppresses the same batch's queued Tab. */
+    g_n = 0;
+    g_fallback_accept = 1;
+    g_text_generation = 75;
+    g_target_epoch = 40;
+    droiddeck_host_text_commit_from("x11", 3, 75, 33);
+    CHECK(on_wake(g_wake[0], 0, NULL) == 0);
+    CHECK(g_fallback_token > 0);
+    int tab_token = g_fallback_token;
+    droiddeck_host_text_commit_from("\t", 1, 75, 33);
+    CHECK(on_wake(g_wake[0], 0, NULL) == 0);
+    droiddeck_host_text_input_fallback_complete(tab_token, DROIDDECK_TEXT_NOT_DELIVERED);
+    CHECK(on_wake(g_wake[0], 0, NULL) == 0);
+    CHECK(g_n == 0);
+
     /* A deletion queued for one live target is dropped when mapping changes the target. */
     g_delete_count = 0;
     g_text_generation = 71;
@@ -710,6 +731,24 @@ int main(void)
     droiddeck_host_key_from_epoch(KEY_TAB, 0, 80, 50, 11);
     CHECK(on_wake(g_wake[0], 0, NULL) == 0);
     CHECK(g_n == 2 && !droiddeck_key_is_down(KEY_TAB));
+
+    /* A tagged control press is dropped when only the live key target changes. */
+    g_n = 0;
+    g_target_live = 1;
+    droiddeck_host_key_from_epoch(KEY_ENTER, 1, 80, 50, 13);
+    g_target_live = 0;
+    droiddeck_host_key_from_epoch(KEY_ENTER, 0, 80, 50, 13);
+    CHECK(on_wake(g_wake[0], 0, NULL) == 0);
+    CHECK(g_n == 0 && !droiddeck_key_is_down(KEY_ENTER));
+
+    /* Selection also stops when only the live key target changes. */
+    g_n = 0;
+    g_text_generation = 90;
+    g_target_epoch = 60;
+    droiddeck_host_select_game_field(0);
+    CHECK(on_wake(g_wake[0], 0, NULL) == 0);
+    CHECK(g_n == 0);
+    g_target_live = 1;
 
     close(g_wake[0]);
     close(g_wake[1]);

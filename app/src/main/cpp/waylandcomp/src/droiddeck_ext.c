@@ -120,6 +120,12 @@ void droiddeck_host_text_commit_from_epoch(const char *utf8, int len, uint32_t g
                          generation, batch, target_epoch, 0, 0);
 }
 
+void droiddeck_host_text_commit_from_epoch_hardware(const char *utf8, int len, uint32_t generation,
+                                                    uint32_t target_epoch, uint32_t batch, int hardware) {
+    host_post_from_epoch(HOST_TEXT_COMMIT, utf8, len > 0 ? (size_t)len : 0, 0, 0,
+                         generation, batch, target_epoch, 0, hardware);
+}
+
 void droiddeck_host_text_commit_from_hardware(const char *utf8, int len, uint32_t generation,
                                               uint32_t batch, int hardware) {
     host_post_from_epoch(HOST_TEXT_COMMIT, utf8, len > 0 ? (size_t)len : 0, 0, 0, generation, batch,
@@ -192,6 +198,7 @@ static void select_game_field(int copy, uint32_t generation, uint32_t target_epo
     droiddeck_dispatch_pending_input();
     if (text_input_generation() != generation) return;
     if (droiddeck_ime_target_epoch() != target_epoch) return;
+    if (!text_input_target_is_live()) return;
     int temporary_ctrl = !droiddeck_key_is_down(KEY_LEFTCTRL) && !droiddeck_key_is_down(KEY_RIGHTCTRL);
     if (temporary_ctrl) droiddeck_inject_key(KEY_LEFTCTRL, 1);
     if (tap_unheld_key_checked(KEY_A, generation, target_epoch) && copy)
@@ -229,8 +236,8 @@ static void discard_queued_submit(uint32_t batch) {
             size_t i = 0;
             for (; i < m->len; i++) {
                 char c = m->text[i];
-                if (c != '\r' && c != '\n') soft_submit = 0;
-                if (c != '\r' && c != '\n' && c != '\b' && c != '\t' && c != 0x7f) break;
+                if (c != '\r' && c != '\n' && c != '\t') soft_submit = 0;
+                if (c != '\r' && c != '\n' && c != '\t' && c != '\b' && c != 0x7f) break;
             }
             if (i != m->len) break;
         }
@@ -425,6 +432,10 @@ static int on_wake(int fd, uint32_t mask, void *data) {
                     }
                 }
                 droiddeck_log("text-input", "dropped queued key after the guest text recipient changed");
+                break;
+            }
+            if (m->b == 1 && token != 0 && !text_input_target_is_live()) {
+                droiddeck_log("text-input", "dropped tagged control press after the live key target changed");
                 break;
             }
             if (m->b == 1) {

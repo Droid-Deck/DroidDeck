@@ -272,7 +272,12 @@ private class SessionTextDelivery(private val appContext: Context) {
                     return TextDelivery.NOT_DELIVERED
                 }
             }
-            if (!publishExpectedRecipient(recipient)) return TextDelivery.NOT_DELIVERED
+            if (hardware) {
+                if (!publishExpectedRecipient(recipient)) return TextDelivery.NOT_DELIVERED
+            } else {
+                // Legacy helpers do not read this sidecar; a failed write must not block software input.
+                publishExpectedRecipient(recipient)
+            }
             watch = RecipientWatch(live, received, recipient)
             watch.start()
             val ack = try {

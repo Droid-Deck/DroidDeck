@@ -291,6 +291,13 @@ public final class WaylandCompositor {
             nativeTextInputCommitHardware(utf8(text), generation, batch, hardware ? 1 : 0);
     }
 
+    /** Sends physical text tagged with the sender's recipient generation, target epoch and batch. */
+    public static void textInputCommit(String text, int generation, int targetEpoch, int batch,
+                                       boolean hardware) {
+        if (text != null && !text.isEmpty())
+            nativeTextInputCommitFromHardware(utf8(text), generation, targetEpoch, batch, hardware ? 1 : 0);
+    }
+
     public static void textInputCommitAndSubmit(String text) {
         if (text != null && !text.isEmpty()) nativeTextInputCommitAndSubmit(utf8(text), -1);
     }
@@ -323,6 +330,8 @@ public final class WaylandCompositor {
     private static native void nativeTextInputCommit(byte[] utf8, int generation, int batch);
     private static native void nativeTextInputCommitFrom(byte[] utf8, int generation, int targetEpoch, int batch);
     private static native void nativeTextInputCommitHardware(byte[] utf8, int generation, int batch, int hardware);
+    private static native void nativeTextInputCommitFromHardware(byte[] utf8, int generation,
+                                                                 int targetEpoch, int batch, int hardware);
     private static native void nativeTextInputCommitAndSubmit(byte[] utf8, int generation);
     private static native void nativeTextInputPreedit(byte[] utf8, int cursorBegin, int cursorEnd, int generation);
     private static native void nativeTextInputDelete(int before, int after, int generation);

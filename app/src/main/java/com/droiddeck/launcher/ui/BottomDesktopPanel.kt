@@ -61,7 +61,7 @@ class BottomDesktopPanel(
     private val keyboardHost = KeyboardHost(
         context,
         sendKeyEvent = { event -> sendKey(event) },
-        sendText = sendText@{ text, recipient, _, _ ->
+        sendText = sendText@{ text, recipient, hardware, _ ->
             val capturedEpoch = activeTargetEpoch
             val state = when {
                 recipient < 0 -> null
@@ -78,7 +78,7 @@ class BottomDesktopPanel(
             }
             // Once a recipient was captured, never emit an untagged edit that could follow a successor.
             if (recipient >= 0 && state == null) return@sendText
-            BottomDesktop.sendText(text, state?.generation ?: -1, state?.epoch ?: -1)
+            BottomDesktop.sendText(text, state?.generation ?: -1, state?.epoch ?: -1, hardware)
         },
         recipientGeneration = { cachedTextState()?.generation ?: -1 },
     )
