@@ -1104,7 +1104,7 @@ internal fun LaunchSettings(s: FrontEndState, a: FrontEndActions, host: MenuHost
     }
 }
 
-//
+
 // An NPU engine was switched on for [scope]: the game moves to DroidDeck-Bionic (installed first when missing), the only
 // Proton the NPU engines run in. Off the main thread; a toast says when the game moved or why it could not.
 internal fun moveToBionicForNpu(context: android.content.Context, scope: String) {
