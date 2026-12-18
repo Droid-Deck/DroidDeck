@@ -1529,11 +1529,9 @@ object ComponentsManager {
         val (plainNightly, arm64ecNightly) = adreno6xxNightlies(catalog(context, false).items, rejected)
         val followers = runCatching { protons(context) }.getOrDefault(emptyList())
             .filter { ComponentUpdates.follows(it) && supports(it, "dxvk") }
-        val requiresArm64x = ComponentUpdates.needsArm64x(
-            ComponentUpdates.line("dxvk", true), followers.map { arm64x(context, it, "dxvk") },
-        )
-        val latest = if (requiresArm64x) arm64ecNightly else plainNightly
-        val fallback = if (requiresArm64x) autoDxvk(gpu)?.file else forcedDxvk(gpu)?.file
+        val followsArm64ecRule = followers.isNotEmpty()
+        val latest = if (followsArm64ecRule) arm64ecNightly else plainNightly
+        val fallback = if (followsArm64ecRule) autoDxvk(gpu)?.file else forcedDxvk(gpu)?.file
         if (latest != null && fallback != null) {
             val wcp = File(packagesDir(context), safeName(latest.file))
             val verifiedNightly = wcp.isFile && runCatching {
