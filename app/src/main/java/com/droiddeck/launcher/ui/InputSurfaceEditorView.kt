@@ -38,10 +38,10 @@ internal class InputSurfaceEditorView(context: Context) : FrameLayout(context) {
         set(value) { field = value; updatePreviewStyle() }
     var snap = true
         set(value) { field = value; if (!value) clearGuides() }
-    /** Grid spacing as a fraction of the width; 0 for no grid. */
+    //  Grid spacing as a fraction of the width; 0 for no grid.
     var grid = 0f
         set(value) { field = value; invalidate() }
-    /** Taps select a control; nothing moves. */
+    //  Taps select a control; nothing moves.
     var selectOnly = false
     private val gridPaint = Paint().apply { color = Color.argb(40, 255, 255, 255); strokeWidth = 1f }
     private var guideX: Float? = null
