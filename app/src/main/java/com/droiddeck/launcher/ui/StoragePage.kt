@@ -341,7 +341,7 @@ private fun OverviewContent(report: StorageSummary, sessionRunning: Boolean, wid
     val pal = LocalPalette.current
     val used = report.total - report.free
     val preserveGameFiles = StorageState.preserveGameFiles
-    val safe = (report.safe - if (preserveGameFiles) report.safeLeftovers else 0L).coerceAtLeast(0L)
+    val safe = if (preserveGameFiles && report.safeLeftovers == null) null else (report.safe - if (preserveGameFiles) report.safeLeftovers!! else 0L).coerceAtLeast(0L)
     val low = report.free < StorageState.LOW_SPACE_BYTES
     ActionStatus()
     val summary = Modifier.fillMaxWidth().padding(top = 8.dp).clip(Shape14).background(colors.surface).border(1.dp, pal.line, Shape14)
@@ -366,7 +366,7 @@ private fun OverviewContent(report: StorageSummary, sessionRunning: Boolean, wid
         } }
     val freeable: @Composable (Modifier) -> Unit = { m -> Column(m) {
         Text(stringResource(R.string.storage_safe_now), fontSize = 13.sp, color = colors.onSurfaceVariant)
-        Text(gb(safe), fontSize = 26.sp, fontWeight = FontWeight.Bold, color = if (safe > 0) pal.good else colors.onBackground)
+        Text(safe?.let(::gb) ?: "—", fontSize = 26.sp, fontWeight = FontWeight.Bold, color = if (safe != null && safe > 0) pal.good else colors.onBackground)
         Text(stringResource(if (preserveGameFiles) R.string.storage_safe_hint_protected else R.string.storage_safe_hint), fontSize = 12.sp, color = colors.onSurfaceVariant, modifier = Modifier.padding(bottom = 10.dp))
         PrimaryButton(stringResource(R.string.storage_clean_up), enabled = !sessionRunning && !StorageState.busy && StorageState.report != null, compact = true, onClick = onCleanUp)
     } }
