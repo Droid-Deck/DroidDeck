@@ -6,8 +6,12 @@ import sys
 import tempfile
 import unittest
 
-from test_output_refresh import SOURCE, extract_function
-from test_scene_limit_hold import extract_function as extract_timer
+if __package__:
+    from .test_output_refresh import SOURCE, extract_function
+    from .test_scene_limit_hold import extract_function as extract_timer
+else:
+    from test_output_refresh import SOURCE, extract_function
+    from test_scene_limit_hold import extract_function as extract_timer
 
 
 PREAMBLE = r'''
@@ -47,6 +51,7 @@ static struct wl_event_source *wl_event_loop_add_timer(void *loop, int (*func)(v
 static int wl_event_source_timer_update(struct wl_event_source *source, int ms) { timers_armed++; return 0; }
 static int vkp_framegen_active(void) { return framegen; }
 static int vkp_apply_window_request(void) { return window_requests; }
+static void vkp_retry_backdrop(int64_t now) {}
 static int vkp_effects_sync(void) { return effects_changes; }
 static int vkp_cardboard_pose_changed(void) { return pose_changes; }
 static int g_zero_copy;

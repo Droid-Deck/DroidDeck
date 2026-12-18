@@ -10,6 +10,7 @@ add_library(droiddeckwayland SHARED
         src/ahb_swapchain.c
         src/display_buffers.c
         src/waylandcomp_jni.c
+        src/vsync_jni.c
         src/gpu_clock_pin.c
         src/droiddeck_ext.c
         src/wl_dmabuf.c
