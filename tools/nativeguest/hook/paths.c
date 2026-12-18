@@ -759,8 +759,11 @@ static const char *rewrite_path_in_root(const char *path, char *buffer, size_t b
             }
         }
         if (alias) {
+            size_t suffix_len = strlen(alias);
+            // Keep the original path if reconstruction cannot preserve it in full.
+            if (g_ddnatv_root_len >= bufsize || suffix_len >= bufsize - g_ddnatv_root_len) return path;
             size_t len = ddnatv_append(buffer, bufsize, 0, g_ddnatv_root, g_ddnatv_root_len);
-            ddnatv_append(buffer, bufsize, len, alias, strlen(alias));
+            ddnatv_append(buffer, bufsize, len, alias, suffix_len);
             return resolve_drive_links(buffer, buffer, bufsize);
         }
         return resolve_drive_links(path, buffer, bufsize);
