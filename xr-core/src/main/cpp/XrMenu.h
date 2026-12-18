@@ -106,11 +106,21 @@ inline void menuSuppressInput(DroidDeckXrHand &hand) {
 
 class MenuInputSuppression {
 public:
-    void filter(DroidDeckXrInputV2 &input, DroidDeckXrTracking &tracking, bool open) {
+    void filter(DroidDeckXrInputV2 &input, DroidDeckXrTracking &tracking, bool open, bool controlsReady = true) {
         if (generation_ != input.session_generation || epoch_ != input.origin_epoch) {
             held_ = buttons_ = {}; controller_ = {};
+            wasOpen_ = false;
             generation_ = input.session_generation; epoch_ = input.origin_epoch;
         }
+        // Unfocused packets contain synthetic zeros, not physical releases.
+        if (!controlsReady || !(input.flags & DROIDDECK_XR_INPUT_FOCUSED)) {
+            wasOpen_ |= open;
+            menuSuppressInput(input);
+            for (auto &hand : tracking.hands) menuSuppressInput(hand);
+            return;
+        }
+        const bool captureSticks = open || wasOpen_;
+        wasOpen_ = open;
         for (int side = 0; side < 2; ++side) {
             auto &hand = tracking.hands[side];
             auto &optical = input.hands[side];
@@ -124,7 +134,13 @@ public:
             };
             if (controller) {
                 suppress(hand.trigger, 1, .25f); suppress(hand.squeeze, 2, .25f);
-                suppress(hand.stick[0], 4, .1f); suppress(hand.stick[1], 8, .1f);
+                const float x = hand.stick[0], y = hand.stick[1];
+                if (x*x + y*y <= .1f*.1f) held_[side] &= ~4u;
+                else if (captureSticks) held_[side] |= 4u;
+                if (held_[side] & 4u) {
+                    hand.stick[0] = hand.stick[1] = 0;
+                    hand.buttons &= ~DROIDDECK_XR_STICK_TOUCH;
+                }
                 buttons_[side] &= hand.buttons;
                 if (open) buttons_[side] |= hand.buttons & ~DROIDDECK_XR_JOYCON_6DOF;
                 hand.buttons &= ~buttons_[side];
@@ -143,6 +159,7 @@ public:
 private:
     std::array<uint32_t, 2> held_{}, buttons_{};
     std::array<bool, 2> controller_{};
+    bool wasOpen_ = false;
     uint64_t generation_ = 0, epoch_ = 0;
 };
 

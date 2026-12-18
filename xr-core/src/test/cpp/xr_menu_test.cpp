@@ -159,6 +159,36 @@ static void testInputSuppression() {
     assert(input.hands[0].grasp == 1);
 }
 
+static void testStickHandoff() {
+    MenuInputSuppression filter;
+    auto input = droiddeck_xr_input_v2_neutral(1, 1);
+    input.flags = DROIDDECK_XR_INPUT_FOCUSED;
+    const auto sample = [&](bool open, float x, float y, bool ready = true) {
+        DroidDeckXrTracking packet{};
+        auto &hand = packet.hands[0];
+        hand.active = ready ? DROIDDECK_XR_JOYCON_ACTIVE : 0;
+        hand.stick[0] = x; hand.stick[1] = y;
+        hand.buttons = DROIDDECK_XR_STICK_TOUCH;
+        filter.filter(input, packet, open, ready);
+        return hand;
+    };
+    sample(true, 0, 0);
+    assert(sample(false, .8f, 0).stick[0] == 0);
+    const auto rotated = sample(false, 0, .8f);
+    assert(rotated.stick[1] == 0 && !(rotated.buttons & DROIDDECK_XR_STICK_TOUCH));
+    sample(false, 0, 0, false);
+    assert(sample(false, .08f, .08f).stick[0] == 0);
+    input.flags = 0;
+    sample(false, 0, 0);
+    input.flags = DROIDDECK_XR_INPUT_FOCUSED;
+    assert(sample(false, .8f, 0).stick[0] == 0);
+    sample(false, 0, 0);
+    assert(sample(false, 0, .8f).stick[1] == .8f);
+    sample(true, .8f, 0);
+    sample(false, 0, 0);
+    assert(sample(false, .8f, 0).stick[0] == .8f);
+}
+
 static void testJoyConRayUsesExistingPose() {
     auto input = droiddeck_xr_input_v2_neutral(1, 1);
     input.sample_monotonic_ns = 1000000000;
@@ -187,5 +217,5 @@ static void testJoyConRayUsesExistingPose() {
 }
 
 int main() {
-    testGeometry(); testPointer(); testDelayedDetach(); testInputSuppression(); testJoyConRayUsesExistingPose();
+    testGeometry(); testPointer(); testDelayedDetach(); testInputSuppression(); testStickHandoff(); testJoyConRayUsesExistingPose();
 }

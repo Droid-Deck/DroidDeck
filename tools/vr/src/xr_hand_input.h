@@ -45,9 +45,11 @@ inline JoyConHandControls joyConHandControls(const DroidDeckXrTracking *tracking
             || tracking->hands[hand].active != DROIDDECK_XR_JOYCON_ACTIVE) return {};
     auto pose = tracking->hands[hand].pose;
     pose.flags &= 15u;
+    const auto sampled = joyConSampleTime(*tracking, hand);
+    if (sampled <= 0 || sampled > now || now - sampled > 100000000LL) pose.flags = 0;
     return {true, xr_touch_input(tracking->hands[hand], false), pose,
             XrTrackingFile::Tracked(tracking->head) ? tracking->head : DroidDeckXrPose{},
-            (tracking->hands[hand].buttons & DROIDDECK_XR_JOYCON_6DOF) != 0, joyConSampleTime(*tracking, hand)};
+            (tracking->hands[hand].buttons & DROIDDECK_XR_JOYCON_6DOF) != 0, sampled};
 }
 
 inline bool poseValid(const DroidDeckXrPoseV2 &pose) {

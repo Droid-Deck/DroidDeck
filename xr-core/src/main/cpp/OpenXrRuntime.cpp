@@ -1105,7 +1105,7 @@ private:
         if (joyConsReady) updateMenuPointer(packet);
         else menuPointer_.cancel([&](int action, float x, float y) { callbacks_->menuPointer(action, x, y); });
         auto guestInput = handPacket_;
-        menuInput_.filter(guestInput, packet, menuLifecycle_.capturing());
+        menuInput_.filter(guestInput, packet, menuLifecycle_.capturing(), joyConsReady);
         if (!inputAdapter_.publishInput(guestInput)) throw std::runtime_error("Hand input publication failed");
         uint32_t sequence = __atomic_load_n(&tracking_->seq, __ATOMIC_RELAXED);
         __atomic_store_n(&tracking_->seq, sequence | 1u, __ATOMIC_SEQ_CST);
@@ -1553,6 +1553,7 @@ private:
         try {
             if (callbacks_) callbacks_->menuAvailable(false);
             closeMenu(500);
+            if (menuLifecycle_.closing()) closeMenu(500);
         } catch (const std::exception &error) {
             __android_log_print(ANDROID_LOG_ERROR, "DroidDeckXR", "menu cleanup: %s", error.what());
         }
