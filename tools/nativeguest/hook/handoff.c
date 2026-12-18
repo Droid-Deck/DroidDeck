@@ -2226,31 +2226,41 @@ static void ddh_close_timer(void *arg) {
 // The read of a timerfd restarts, as a wait does, after a handler installed with SA_RESTART;
 // nanosleep() never does.
 static int ddh_nap(int *naps, int *timer) {
+    // Do not retain a descriptor number across child scans: close_range() may close it and
+    // another thread may reuse the number for an application file before the next pause.
     pthread_testcancel();
     int step = *naps / 2;
     long ns = step >= 5 ? 20L * 1000 * 1000 : (1L << step) * 1000 * 1000;
     if (ns > 20L * 1000 * 1000) ns = 20L * 1000 * 1000;
     if (*naps < 64) (*naps)++;
-    if (*timer < 0) *timer = (int)syscall(SYS_timerfd_create, CLOCK_MONOTONIC, O_CLOEXEC);
-    int fd = *timer;
+    int fd = (int)syscall(SYS_timerfd_create, CLOCK_MONOTONIC, O_CLOEXEC);
     if (fd < 0) {
         struct timespec ts = {0, ns};
         nanosleep(&ts, NULL);
         return 0;
     }
+    *timer = fd;
     struct itimerspec when = {{0, 0}, {0, ns}};
     uint64_t ticks;
+    long r;
     if (syscall(SYS_timerfd_settime, fd, 0, &when, NULL) < 0) {
-        if (errno == EBADF || errno == EINVAL) *timer = -1;
-        else {
-            ddh_close_timer(timer);
-            *timer = -1;
-        }
+        int err = errno;
+        // A failed operation may mean another thread closed and replaced fd. Do not close
+        // a descriptor number whose ownership is no longer certain.
+        *timer = -1;
+        errno = err;
         return 0;
     }
-    long r = syscall(SYS_read, fd, &ticks, sizeof(ticks));
-    if (r < 0 && errno == EINTR) return -1;
-    if (r < 0 && errno == EBADF) *timer = -1;
+    r = syscall(SYS_read, fd, &ticks, sizeof(ticks));
+    int err = errno;
+    // The next scan must never inherit this descriptor. Clear the cleanup slot before close,
+    // so cancellation cleanup cannot later close a reused number.
+    *timer = -1;
+    syscall(SYS_close, fd);
+    if (r < 0 && err == EINTR) {
+        errno = EINTR;
+        return -1;
+    }
     return 0;
 }
 
