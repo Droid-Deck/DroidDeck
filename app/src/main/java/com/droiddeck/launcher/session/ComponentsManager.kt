@@ -1015,7 +1015,24 @@ object ComponentsManager {
                     }
                     if (comp == "dxvk" && auto && file.startsWith("DD-dxvk-") &&
                         file in ComponentUpdater.rejectedDxvkNightlies(context)) {
-                        comps.remove(comp)
+                        val active = state.optJSONObject("active")?.optJSONObject(pid)?.optJSONObject(comp)
+                        val selected = active?.optString("file").orEmpty()
+                        val selectedPackage = File(packagesDir(context), selected)
+                        val original = File(originalsDir(context), "${pid}/${safeName(p.version)}/$comp.wcp")
+                        val reconciled = runCatching {
+                            when {
+                                active?.optString("protonVersion") == p.version && selected.endsWith(".wcp") && selectedPackage.isFile -> {
+                                    installFiles(context, p.dir, comp, selectedPackage)
+                                    active.put("files", JSONObject(fingerprint(p.dir, comp) as Map<*, *>))
+                                }
+                                original.isFile -> {
+                                    installFiles(context, p.dir, comp, original)
+                                    state.optJSONObject("active")?.optJSONObject(pid)?.remove(comp)
+                                }
+                                else -> error("No recorded DXVK package or original is available to reconcile rejected nightly")
+                            }
+                        }.onFailure { Log.w(TAG, "reconcile rejected DXVK nightly for ${p.name}", it) }.isSuccess
+                        if (reconciled) comps.remove(comp)
                         continue
                     }
                     var applied = false
@@ -1788,21 +1805,27 @@ object ComponentsManager {
                 "${rule.file} is incompatible with the targets' ARM64X DXVK requirements"
             } else packageMissing
             if (missing != null) {
-                val fallback = FORCED_PACKAGES.firstOrNull { it.matches(gpu) && it.comp == rule.comp }
-                    ?.let { base ->
-                        if (rule.comp == "dxvk" && ComponentUpdates.needsArm64x(
-                                ComponentUpdates.line("dxvk", true), targets.map { arm64x(context, it, "dxvk") },
-                            )) base.autoRule() ?: base else base
-                    }
+                val fallbackBase = FORCED_PACKAGES.firstOrNull { it.matches(gpu) && it.comp == rule.comp }
                     ?.takeIf { rule.comp == "dxvk" && rule.release == DD_NIGHTLY }
-                val fallbackMissing = fallback?.let {
-                    runCatching { missingPackage(context, it, lookup, fetch) }.getOrElse { error ->
-                        "${it.file}: ${error.message ?: error.javaClass.simpleName}"
-                    }
+                val fallbackGroups = targets.groupBy { target ->
+                    ComponentUpdates.needsArm64x(
+                        ComponentUpdates.line("dxvk", true), listOf(arm64x(context, target, "dxvk")),
+                    )
                 }
-                if (fallback != null && fallbackMissing == null) {
-                    val fallbackApplied = targets.mapNotNull { p ->
-                        synchronized(lock) {
+                val fallbackErrors = mutableListOf<String>()
+                val fallbackApplied = mutableListOf<String>()
+                for ((needsArm64x, group) in fallbackGroups) {
+                    val fallback = fallbackBase?.let { base ->
+                        if (needsArm64x) base.autoRule() ?: base else base
+                    } ?: continue
+                    val fallbackMissing = runCatching { missingPackage(context, fallback, lookup, fetch) }
+                        .getOrElse { error -> "${fallback.file}: ${error.message ?: error.javaClass.simpleName}" }
+                    if (fallbackMissing != null) {
+                        fallbackErrors.add(fallbackMissing)
+                        continue
+                    }
+                    for (p in group) {
+                        val result = synchronized(lock) {
                             val latest = loadState(context)
                             val expectedActive = state.optJSONObject("active")?.optJSONObject(p.id)?.optJSONObject(rule.comp)?.toString()
                             val actualActive = latest.optJSONObject("active")?.optJSONObject(p.id)?.optJSONObject(rule.comp)?.toString()
@@ -1812,14 +1835,16 @@ object ComponentsManager {
                             val queuedRollback = queuedEntry?.optBoolean("rollback") == true
                             val queuedManual = queuedEntry != null && !queuedEntry.optBoolean("auto")
                             val currentProton = protons(context).firstOrNull { it.id == p.id }
+                            val currentNeedsArm64x = currentProton?.let {
+                                ComponentUpdates.needsArm64x(
+                                    ComponentUpdates.line("dxvk", true), listOf(arm64x(context, it, "dxvk")),
+                                )
+                            }
                             val currentFallback = currentProton?.takeIf {
-                                it.version == p.version && it.dir.absolutePath == p.dir.absolutePath && covers(it)
-                            }?.let { currentTarget ->
-                                FORCED_PACKAGES.firstOrNull { it.matches(gpu) && it.comp == rule.comp }?.let { base ->
-                                    if (rule.comp == "dxvk" && ComponentUpdates.needsArm64x(
-                                            ComponentUpdates.line("dxvk", true), listOf(arm64x(context, currentTarget, "dxvk")),
-                                        )) base.autoRule() ?: base else base
-                                }
+                                it.version == p.version && it.dir.absolutePath == p.dir.absolutePath && covers(it) &&
+                                    currentNeedsArm64x == needsArm64x
+                            }?.let {
+                                fallbackBase?.let { base -> if (needsArm64x) base.autoRule() ?: base else base }
                             }?.takeIf { it.file == fallback.file }
                             if (expectedActive != actualActive || expectedQueued != actualQueued || queuedRollback || queuedManual ||
                                 currentProton == null || currentFallback == null) {
@@ -1829,9 +1854,7 @@ object ComponentsManager {
                                 val verified = runCatching {
                                     val info = packageInfo(context, wcp)
                                     info.comp == fallback.comp &&
-                                        (!ComponentUpdates.needsArm64x(
-                                            ComponentUpdates.line("dxvk", true), listOf(arm64x(context, currentProton, "dxvk")),
-                                        ) || packageArm64x(context, fallback.file, "dxvk"))
+                                        (!needsArm64x || packageArm64x(context, fallback.file, "dxvk"))
                                 }.getOrDefault(false)
                                 val active = latest.optJSONObject("active")?.optJSONObject(p.id)?.optJSONObject(rule.comp)
                                 val alreadyFallback = active?.optString("file") == fallback.file &&
@@ -1847,13 +1870,12 @@ object ComponentsManager {
                                 }
                             }
                         }
-                    }
-                    if (fallbackApplied.isNotEmpty()) {
-                        lines.add(fallbackApplied.joinToString("; "))
-                        continue
+                        if (result != null) fallbackApplied.add(result)
                     }
                 }
-                lines.add(if (fallbackMissing != null) "$missing; fallback unavailable: $fallbackMissing" else missing)
+                if (fallbackApplied.isNotEmpty()) lines.add(fallbackApplied.joinToString("; "))
+                if (fallbackErrors.isNotEmpty()) lines.add("$missing; fallback unavailable: ${fallbackErrors.distinct().joinToString("; ")}")
+                else if (fallbackApplied.isEmpty()) lines.add(missing)
                 continue
             }
             if (label != null) lines.add(label)
