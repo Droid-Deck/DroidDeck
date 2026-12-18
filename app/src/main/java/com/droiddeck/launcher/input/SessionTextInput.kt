@@ -325,15 +325,21 @@ private class SessionTextDelivery(private val appContext: Context) {
                     return TextDelivery.NOT_DELIVERED
                 }
             }
+            val helperId = frameIdentity ?: attemptedIdentity
+            val recipientAware = helperSupportsRecipientTag(helperId)
             val published = if (hardware) {
                 if (!publishExpectedRecipient(recipient)) return TextDelivery.NOT_DELIVERED
                 true
             } else {
+                val ok = publishExpectedRecipient(recipient)
+                if (!ok && recipientAware) {
+                    Log.w(TAG, "refusing software text frame for a recipient-aware helper")
+                    return TextDelivery.NOT_DELIVERED
+                }
                 // Legacy helpers do not read this sidecar; a failed write must not block software input.
-                publishExpectedRecipient(recipient)
+                ok
             }
-            val helperId = frameIdentity ?: attemptedIdentity
-            val recipientTagged = published && helperSupportsRecipientTag(helperId)
+            val recipientTagged = published && recipientAware
             val generationTagged = recipientTagged && helperSupportsRecipientGeneration(helperId)
             watch = RecipientWatch(live, received, recipient)
             watch.start()
@@ -601,7 +607,7 @@ private class SessionTextDelivery(private val appContext: Context) {
     /** An older helper without the recipient guard must not receive physical text frames. */
     private fun fallbackCapabilityMatches(identity: SocketIdentity): Boolean {
         val version = fallbackCapabilityVersion(identity) ?: return false
-        return version == "recipient-v1" || version == "recipient-v2" || version == "recipient-v3"
+        return version == "recipient-v2" || version == "recipient-v3"
     }
 
     private fun fallbackCapabilityVersion(identity: SocketIdentity): String? {

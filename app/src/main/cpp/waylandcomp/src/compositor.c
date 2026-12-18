@@ -645,6 +645,49 @@ static int g_nkbs;
 static uint32_t g_mods_depressed, g_mods_locked;
 static uint32_t g_mod_keys_held;
 static uint8_t g_keys_down[0x300 / 8];
+
+#define MAX_KEY_CLIENT_HOLDS 32
+struct key_client_hold {
+    struct wl_client *client;
+    struct wl_listener destroy;
+    uint8_t down[sizeof(g_keys_down)];
+};
+static struct key_client_hold g_key_client_holds[MAX_KEY_CLIENT_HOLDS];
+
+static void on_key_client_destroyed(struct wl_listener *l, void *data) {
+    (void)data;
+    struct key_client_hold *hold = wl_container_of(l, hold, destroy);
+    hold->client = NULL;
+    memset(hold->down, 0, sizeof(hold->down));
+}
+
+static void note_key_owner(struct wl_client *client, uint32_t evdev, int pressed) {
+    if (evdev >= sizeof(g_keys_down) * 8) return;
+    uint8_t bit = (uint8_t)(1u << (evdev & 7));
+    if (!pressed) {
+        for (int i = 0; i < MAX_KEY_CLIENT_HOLDS; i++) {
+            if (g_key_client_holds[i].client)
+                g_key_client_holds[i].down[evdev >> 3] &= (uint8_t)~bit;
+        }
+        return;
+    }
+    if (!client) return;
+    struct key_client_hold *free_slot = NULL;
+    for (int i = 0; i < MAX_KEY_CLIENT_HOLDS; i++) {
+        if (g_key_client_holds[i].client == client) {
+            g_key_client_holds[i].down[evdev >> 3] |= bit;
+            return;
+        }
+        if (!g_key_client_holds[i].client && !free_slot) free_slot = &g_key_client_holds[i];
+    }
+    if (!free_slot) return;
+    free_slot->client = client;
+    memset(free_slot->down, 0, sizeof(free_slot->down));
+    free_slot->destroy.notify = on_key_client_destroyed;
+    wl_client_add_destroy_listener(client, &free_slot->destroy);
+    free_slot->down[evdev >> 3] |= bit;
+}
+
 static struct seat_touch g_touches[MAX_PTRS];
 static int g_ntouches;
 
@@ -3876,10 +3919,14 @@ static void keyboard_focus_impl(struct wl_resource *target, int notify_clipboard
     struct wl_array keys;
     wl_array_init(&keys);
     if (include_held) {
-        for (uint32_t code = 0; code < (uint32_t)(sizeof(g_keys_down) * 8); code++) {
-            if (!(g_keys_down[code >> 3] & (1u << (code & 7)))) continue;
-            uint32_t *held = wl_array_add(&keys, sizeof(*held));
-            if (held) *held = code;
+        for (int i = 0; i < MAX_KEY_CLIENT_HOLDS; i++) {
+            if (g_key_client_holds[i].client != client) continue;
+            for (uint32_t code = 0; code < (uint32_t)(sizeof(g_keys_down) * 8); code++) {
+                if (!(g_key_client_holds[i].down[code >> 3] & (1u << (code & 7)))) continue;
+                uint32_t *held = wl_array_add(&keys, sizeof(*held));
+                if (held) *held = code;
+            }
+            break;
         }
     }
     for_each_keyboard_of(client, sk) {
@@ -4939,8 +4986,10 @@ static void key_event_on(struct wl_resource *forced_surface, uint32_t evdev, int
     }
     if (!target) return;
     struct wl_client *client = wl_resource_get_client(target->resource);
-    struct seat_keyboard *sk;
-    if (!keyboard_for(client)) return;
+    struct seat_keyboard *sk = keyboard_for(client);
+    if (!pressed) note_key_owner(NULL, evdev, 0);
+    else if (sk) note_key_owner(client, evdev, 1);
+    if (!sk) return;
     if (notify_clipboard) keyboard_focus(target->resource);
     else keyboard_focus_impl(target->resource, 0, 0);
     for_each_keyboard_of(client, sk) {
