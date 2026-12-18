@@ -256,7 +256,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
     private var airTriggerMenu by mutableStateOf<com.droiddeck.launcher.ui.AirTriggerMenu?>(null)
     private var airTriggerGlow: com.droiddeck.launcher.ui.AirTriggerGlow? = null
     private var inputSettingsOpen by mutableStateOf(false)
-    /** Which editor the input window shows; none means the full controller settings. */
+    // Which editor the input window shows; none means the full controller settings.
     private var inputEditor by mutableStateOf<com.droiddeck.launcher.ui.InputEditorTarget?>(null)
     @Volatile private var inputUsesLocalActions = false
     private var inputUsesPointer = false
@@ -585,7 +585,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
     private var drawerOpenState by mutableStateOf(false)
     private var typingReturnMode: SecondScreenMode? = null
     private var drawerDocked by mutableStateOf(false)
-    /** The menu is open as a floating panel in the immersive Quest view instead of over this window. */
+    // The menu is open as a floating panel in the immersive Quest view instead of over this window.
     private var drawerXr by mutableStateOf(false)
     private var drawerPinned by mutableStateOf(false)
     private var drawerLayerOpen = false
@@ -620,18 +620,17 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
             if (!value) reclaimFocusAfterMenu()
         }
 
-    /** The menu or a panel on the other display was touched, which moves system focus to that display. */
+    // The menu or a panel on the other display was touched, which moves system focus to that display.
     private var menuTouchedElsewhere = false
     private var dockedMenuClosedAt = 0L
-    /** The last touch on this activity's window on the other display (the docked menu or a panel). */
+    // The last touch on this activity's window on the other display (the docked menu or a panel).
     private var otherDisplayTouchedAt = 0L
     private var menuAppLaunchedAt = 0L
 
-    /**
-     * Focus left this window. A touch on the menu or a panel on the other display takes it there: while they are up,
-     * that is answered when they close. The touch on a close button is reported only after they have gone, so a loss
-     * right after a close that a touch there caused is answered at once.
-     */
+    //
+    // Focus left this window. A touch on the menu or a panel on the other display takes it there: while they are up,
+    // that is answered when they close. The touch on a close button is reported only after they have gone, so a loss
+    // right after a close that a touch there caused is answered at once.
     private fun focusLeftForOtherDisplay() {
         val now = SystemClock.uptimeMillis()
         if (now - otherDisplayTouchedAt >= FOCUS_RECLAIM_WINDOW_MS || now - menuAppLaunchedAt < FOCUS_RECLAIM_WINDOW_MS) return
@@ -643,24 +642,22 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         }
     }
 
-    /**
-     * A page on the other display (a companion, the stats) stays up for the whole game, so its touches are answered
-     * right away instead of when it closes: until then the session would sit at adj 50, which lmkd's critical level
-     * kills, and run at about half its frame rate.
-     */
+    //
+    // A page on the other display (a companion, the stats) stays up for the whole game, so its touches are answered
+    // right away instead of when it closes: until then the session would sit at adj 50, which lmkd's critical level
+    // kills, and run at about half its frame rate.
     private fun pageTouched() {
         if (menuShownOnBottom() || secondScreenPresentation?.isShowing != true) return
         menuTouchedElsewhere = true
         reclaimFocusAfterMenu()
     }
 
-    /**
-     * Touching the menu on the other display gives that display system focus, and when the menu closes the activity
-     * left on top there (the device's own launcher on the Thor) keeps it. The session then drops out of Android's
-     * top-app group and the game runs at about half its frame rate at the same clocks. So once the menu closes, focus
-     * comes back here when the menu's own touch moved it. An app the user opened over there is answered by
-     * [otherAppTookFocus] instead.
-     */
+    //
+    // Touching the menu on the other display gives that display system focus, and when the menu closes the activity
+    // left on top there (the device's own launcher on the Thor) keeps it. The session then drops out of Android's
+    // top-app group and the game runs at about half its frame rate at the same clocks. So once the menu closes, focus
+    // comes back here when the menu's own touch moved it. An app the user opened over there is answered by
+    // [otherAppTookFocus] instead.
     private fun reclaimFocusAfterMenu() {
         if (!menuTouchedElsewhere) return
         // A short wait lets the focus change from the same touch land before it is checked.
@@ -688,13 +685,12 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
     private var otherAppReclaimedAt = 0L
     private var otherAppBackedOff = false
 
-    /**
-     * An app on the other display (Cocoon, a browser) took the focus with a touch there. Until the session has it back
-     * it sits at adj 50, which the Thor's lmkd kills on any critical event, and runs at about half its frame rate.
-     * So it takes the focus back after a few seconds; touches on that app keep working, as each one moves the focus
-     * there again. A touch within [OTHER_APP_BACKOFF_MS] of taking it back means the app is in use (a keyboard
-     * open there closes when the focus leaves), so then it keeps the focus until the session is next in front.
-     */
+    //
+    // An app on the other display (Cocoon, a browser) took the focus with a touch there. Until the session has it back
+    // it sits at adj 50, which the Thor's lmkd kills on any critical event, and runs at about half its frame rate.
+    // So it takes the focus back after a few seconds; touches on that app keep working, as each one moves the focus
+    // there again. A touch within [OTHER_APP_BACKOFF_MS] of taking it back means the app is in use (a keyboard
+    // open there closes when the focus leaves), so then it keeps the focus until the session is next in front.
     private fun otherAppTookFocus() {
         uiHandler.removeCallbacks(otherAppReclaim)
         // In split screen the focus can go to the app beside the session on its own display.
@@ -722,7 +718,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         com.droiddeck.launcher.ui.DualScreenPanel.moveTaskToFront(this, taskId)
     }
 
-    /** The menu closed to open an app, or the session is leaving: nothing is taken back. */
+    // The menu closed to open an app, or the session is leaving: nothing is taken back.
     private fun cancelFocusReclaim() {
         uiHandler.removeCallbacks(focusReclaim)
         uiHandler.removeCallbacks(otherAppReclaim)
@@ -888,7 +884,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
             startActivity(android.content.Intent(this, AndroidXrActivity::class.java))
     }
     private var frameGen by mutableStateOf(FrameGen.Mode.OFF)
-    /** [appliedFrameGenMode] as the menu sees it: what the compositor was last given, null before that or after a failure. */
+    // [appliedFrameGenMode] as the menu sees it: what the compositor was last given, null before that or after a failure.
     private var liveFrameGen by mutableStateOf<FrameGen.Mode?>(null)
     private var frameGenActiveGameId by mutableStateOf<Long?>(null)
     private var frameGenActiveGameName by mutableStateOf<String?>(null)
@@ -1381,7 +1377,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         watchSession()
     }
 
-    /** The keyboard's height in pixels: while this window fits the system bars, Compose inside it sees no keyboard. */
+    // The keyboard's height in pixels: while this window fits the system bars, Compose inside it sees no keyboard.
     private var windowKeyboard by androidx.compose.runtime.mutableIntStateOf(0)
 
     private fun createSessionOverlay(): ComposeView = ComposeView(this).apply {
@@ -1797,10 +1793,9 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         if (open != drawerOpen) drawerOpen = open
     }
 
-    /**
-     * In the immersive Quest view, Stop takes the user back to this window with the session still
-     * running, and Stop SteamVR leaves at once instead of after the stop is noticed.
-     */
+    //
+    // In the immersive Quest view, Stop takes the user back to this window with the session still
+    // running, and Stop SteamVR leaves at once instead of after the stop is noticed.
     private fun leaveXrMenu() {
         if (!drawerXr) return
         drawerOpen = false
@@ -1829,12 +1824,12 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         else resizeOutputForWindow(surfaceW, surfaceH)
     }
 
-    /** The output's size when the immersive view opened; this window may have no surface while it is up. */
+    // The output's size when the immersive view opened; this window may have no surface while it is up.
     private var immersiveFlatSize: Pair<Int, Int>? = null
 
     override fun xrTapKey(keyCode: Int) = xrKeys.tap(keyCode)
 
-    /** The VR keyboard's keys go straight to the game, past the menu and pad handling a real key passes through. */
+    // The VR keyboard's keys go straight to the game, past the menu and pad handling a real key passes through.
     private val xrKeys by lazy {
         KeyboardHost(
             this,
@@ -3616,12 +3611,12 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         else if (glassesScreen == null) outputSize() else null
     }
 
-    /** These editors draw in this window, which the immersive view hides, so they open after leaving it. */
+    // These editors draw in this window, which the immersive view hides, so they open after leaving it.
     private fun leaveImmersiveForDialog() {
         if (com.droiddeck.launcher.session.xr.XrPanels.immersiveActive) com.droiddeck.launcher.session.xr.XrPanels.leaveImmersive()
     }
 
-    /** Steam's own screen is up with no game holding a window; with no focus report, a game may be running. */
+    // Steam's own screen is up with no game holding a window; with no focus report, a game may be running.
     private fun steamScreenShown(): Boolean {
         if (SessionState.mode != SessionService.MODE_STEAM) return false
         val focus = com.droiddeck.launcher.agent.AgentGuest.focus(this) ?: return false
@@ -3631,11 +3626,10 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         )
     }
 
-    /**
-     * SteamVR shows Steam's own screen as its floating Steam window, so in the headset that screen is drawn
-     * tall enough for the window to stay sharp. A flat game keeps the flat size, so the output keeps it
-     * while one is running.
-     */
+    //
+    // SteamVR shows Steam's own screen as its floating Steam window, so in the headset that screen is drawn
+    // tall enough for the window to stay sharp. A flat game keeps the flat size, so the output keeps it
+    // while one is running.
     private fun vrOutputSize(flat: Pair<Int, Int>): Pair<Int, Int> {
         if (flat.second >= VR_OUTPUT_HEIGHT) return flat
         val width = (flat.first.toLong() * VR_OUTPUT_HEIGHT / flat.second.coerceAtLeast(1)).toInt() and 1.inv()
@@ -4059,7 +4053,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         }, "lossless-sync").start()
     }
 
-    /** A game set to LSFG before Lossless Scaling was installed gets it installed, then LSFG turns on by itself. */
+    // A game set to LSFG before Lossless Scaling was installed gets it installed, then LSFG turns on by itself.
     private fun watchLosslessInstall() {
         if (!lsfgAwaitsInstall || !SessionState.running || !losslessCheck.compareAndSet(false, true)) return
         Thread({
@@ -4259,8 +4253,8 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         return EndHint(getString(R.string.session_end_bridge_crashed, why, getString(R.string.report_problem)), evenOnSuccess = true)
     }
 
-    /** The bridge server killed by the system while the session ran (MaliBridge#18): the game ended with it,
-     *  so say why instead of closing as if it had ended by itself. */
+    // The bridge server killed by the system while the session ran (MaliBridge#18): the game ended with it,
+    // so say why instead of closing as if it had ended by itself.
     private fun bridgeKilledHint(killed: com.droiddeck.launcher.gpu.VkBridgeComponent.Killed?): EndHint? {
         if (killed == null) return null
         return EndHint(if (killed.lowMemory) getString(R.string.session_end_bridge_low_memory)
@@ -5268,17 +5262,16 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         drawerOpen = true
     }
 
-    /** What bottom-screen memory is kept under: the game id in direct-run mode when there is one, else the focused game. */
+    // What bottom-screen memory is kept under: the game id in direct-run mode when there is one, else the focused game.
     private fun bottomGameKey(): String? =
         if (SessionState.mode == SessionService.MODE_RUN) SessionState.gameId?.takeIf { it.isNotBlank() }?.let { "game:$it" } ?: gestureGame
         else gestureGame
 
     private fun inputGameKey(): String? = bottomGameKey()?.let(::boundedInputGameKey)
 
-    /**
-     * Opens the effective controls. Button changes for a game are stored as overrides on top of them; an on-screen part is
-     * copied for the game only when the editor saves an actual change.
-     */
+    //
+    // Opens the effective controls. Button changes for a game are stored as overrides on top of them; an on-screen part is
+    // copied for the game only when the editor saves an actual change.
     private fun openInputEditor(role: InputRole) {
         val desktop = activeSessionMode() == SessionService.MODE_DESKTOP
         val game = inputGameKey()?.takeUnless { SessionState.inputForAllGames }
@@ -5560,7 +5553,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
 
     private val gameFrame: ((android.graphics.Bitmap?) -> Unit) -> Unit = { copyGameFrame(it) }
 
-    /** The game's own surface, without anything DroidDeck draws over it; the caller recycles the bitmap. */
+    // The game's own surface, without anything DroidDeck draws over it; the caller recycles the bitmap.
     private fun copyGameFrame(onFrame: (android.graphics.Bitmap?) -> Unit) {
         val source = if (glassesOutputActive) glassesScreen?.surfaceView else if (bottomOutputActive) bottomGame?.surfaceView
             else if (::surfaceView.isInitialized) surfaceView else null
@@ -5633,7 +5626,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         }
     }
 
-    /** PixelCopy reads the last queued buffer, which black frame insertion makes black every other refresh. */
+    // PixelCopy reads the last queued buffer, which black frame insertion makes black every other refresh.
     private fun withPictureFrame(copy: (done: () -> Unit) -> Unit) {
         if (!CompositorHost.holdPicture()) return copy {}
         uiHandler.postDelayed({
@@ -5657,7 +5650,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
             secondScreenDisplays.map { it.id }, com.droiddeck.launcher.input.DualScreen::taken).firstNotNullOfOrNull(displayManager::getDisplay)
     }
 
-    /** Where the primary on-screen controls sit on screen, or null when they are docked or on another display. */
+    // Where the primary on-screen controls sit on screen, or null when they are docked or on another display.
     fun inputEditorFrame(): android.graphics.Rect? {
         if (bottomGame != null || unfoldedPanel != null) return null
         // The controls fill this container's padded area, which stays laid out while settings hide them.
@@ -5668,7 +5661,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
             .takeIf { it.width() > 0 && it.height() > 0 }
     }
 
-    /** Calls [onChange] whenever [inputEditorFrame] may have moved or resized; the returned function stops it. */
+    // Calls [onChange] whenever [inputEditorFrame] may have moved or resized; the returned function stops it.
     fun watchInputEditorFrame(onChange: () -> Unit): () -> Unit {
         val container = onScreenControls?.parent as? View ?: return {}
         val listener = View.OnLayoutChangeListener { _, _, _, _, _, _, _, _, _ -> onChange() }
@@ -6191,11 +6184,10 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         return android.graphics.RectF(left, top, left + drawnW, top + drawnH)
     }
 
-    /**
-     * Where the pointer can travel on this view. With the glasses owning the output the view is
-     * not showing the picture, so the whole view is the touchpad; using the letterboxed picture
-     * rect there would leave the pointer unable to reach the scene edges.
-     */
+    //
+    // Where the pointer can travel on this view. With the glasses owning the output the view is
+    // not showing the picture, so the whole view is the touchpad; using the letterboxed picture
+    // rect there would leave the pointer unable to reach the scene edges.
     private fun pointerSurfaceRect(): android.graphics.RectF? {
         val view = outputView()
         return PointerSpace.area(view.width, view.height, glassesOutputActive, drawnRect())
@@ -6502,7 +6494,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
     private fun isTouchpad(d: InputDevice?): Boolean =
         d?.supportsSource(InputDevice.SOURCE_TOUCHPAD) == true
 
-    /** Android also sends the Back and Forward buttons as key events, so they are handled as keys. */
+    // Android also sends the Back and Forward buttons as key events, so they are handled as keys.
     private fun guestMouseButton(actionButton: Int): Int? = when (actionButton) {
         MotionEvent.BUTTON_SECONDARY -> PointerGestures.BTN_RIGHT
         MotionEvent.BUTTON_TERTIARY -> PointerGestures.BTN_MIDDLE
@@ -6625,7 +6617,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
 
     private fun appUiOwnsPointer(): Boolean = drawerOpen || otherUiOwnsPointer()
 
-    /** A touch-only docked menu leaves the game cursor alone, so controller pointer moves stay visible. */
+    // A touch-only docked menu leaves the game cursor alone, so controller pointer moves stay visible.
     private fun cursorHiddenByUi(): Boolean = menuOwnsController || otherUiOwnsPointer()
 
     private fun applyPlatformPointer(shown: Boolean) {
@@ -7055,7 +7047,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
     private var freezeHold = false
     private var freezeHoldAttempt = 0
 
-    /** Releases the freeze's hold on the composed output; [attempt] limits it to that freeze's own fallback timer. */
+    // Releases the freeze's hold on the composed output; [attempt] limits it to that freeze's own fallback timer.
     private fun releaseFreezeHold(attempt: Int = freezeHoldAttempt) {
         if (!freezeHold || attempt != freezeHoldAttempt) return
         freezeHold = false
@@ -7087,7 +7079,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         return lit >= 3
     }
 
-    /** Saves the session to storage: its picture is taken first, to freeze over while the save runs and to show for it later. */
+    // Saves the session to storage: its picture is taken first, to freeze over while the save runs and to show for it later.
     private fun freezeSession() {
         if (freezing || SessionState.savingSnapshot || !SessionState.running) return
         freezing = true
@@ -7146,7 +7138,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         uiHandler.postDelayed(begin, FREEZE_FRAME_WAIT_MS)
     }
 
-    /** Where the frozen card will stand as this window closes, for the launcher to drop it into its tile from there. */
+    // Where the frozen card will stand as this window closes, for the launcher to drop it into its tile from there.
     private fun rememberFrozenCard() {
         val frame = pausedFrame ?: run {
             com.droiddeck.launcher.ui.FrozenHandoff.cardLeft(null, null)
@@ -7428,7 +7420,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         updateKeepTop()
     }
 
-    /** Raised only while the session's activity holds the focus, since that is when it can take the audio focus for the first display. */
+    // Raised only while the session's activity holds the focus, since that is when it can take the audio focus for the first display.
     private fun updateKeepTop() {
         val keepTop = com.droiddeck.launcher.session.KeepTopActivity
         if (!started || !resumed || ended || pipUi || isInPictureInPictureMode || isFinishing || runtimeRemovalBlocked) {
@@ -7476,12 +7468,11 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         com.droiddeck.launcher.ui.DualScreenPanel.moveTaskToFront(this, taskId)
     }
 
-    /**
-     * The page on the other display lies over every activity there, so only a touch on the page itself moves the
-     * focus there on purpose (answered by [pageTouched]). Any other move is Android restarting that display's
-     * launcher after lmkd killed it: on the Thor the focus goes 35 ms after the kill, with no PSI stall to show for
-     * it, and the session at 50 is killed 100 to 200 ms later.
-     */
+    //
+    // The page on the other display lies over every activity there, so only a touch on the page itself moves the
+    // focus there on purpose (answered by [pageTouched]). Any other move is Android restarting that display's
+    // launcher after lmkd killed it: on the Thor the focus goes 35 ms after the kill, with no PSI stall to show for
+    // it, and the session at 50 is killed 100 to 200 ms later.
     private fun bottomPageCovers() = secondScreenPresentation?.isShowing == true && !menuShownOnBottom() &&
         SystemClock.uptimeMillis() - otherDisplayTouchedAt >= FOCUS_RECLAIM_WINDOW_MS
 
