@@ -126,6 +126,8 @@ static int unchanged(int fd, int root, int apps, const char *path, jlong minimum
         if (len < 0 || (size_t)len >= sizeof file) return 0;
         struct stat st;
         if (lstat(file, &st) == 0) {
+            // In-place writes through the backing volume can leave FUSE reporting the old size.
+            if (e->mask != IN_MOVED_TO) return 0;
             if (!S_ISREG(st.st_mode) || st.st_size >= minimum || st.st_nlink != 1) return 0;
         } else if (errno != ENOENT) return 0;
     }

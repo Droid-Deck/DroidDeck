@@ -14,6 +14,7 @@ import java.nio.file.attribute.BasicFileAttributes
 import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicLong
+import java.util.concurrent.atomic.AtomicReference
 import java.util.function.BooleanSupplier
 
 internal object PageCacheTrim {
@@ -22,6 +23,7 @@ internal object PageCacheTrim {
     private const val POLL_MS = 500L
     internal const val RESCAN_MS = 120_000L
     private val generation = AtomicLong()
+    private val watchOwner = AtomicReference<CardWatch>()
     private val library = RecentScan()
 
     data class Mem(val freeKb: Long, val fileKb: Long)
@@ -137,16 +139,21 @@ internal object PageCacheTrim {
                             val collecting = untilCancelled { active.asBoolean }
                             val found = scan(root, collecting, if (card) watch.reset() else null)
                             if (!lists.publish(found, collecting)) return@Thread
+                            if (card) watch.finish(found)
                             if (card && found.coverage == Coverage.COMPLETE) {
-                                watch.scan = found
                                 Handler(Looper.getMainLooper()).postDelayed({
                                     library.expire(SystemClock.elapsedRealtime())
                                 }, RESCAN_MS)
                             }
                             Log.i(TAG, "scan: ${found.files.size} files, ${found.at - began} ms")
                         }
-                    }.onFailure { Log.w(TAG, "scan failed: $it") }
-                    while (active.asBoolean && refresh.poll(1, TimeUnit.SECONDS) == null) Unit
+                    }.onFailure {
+                        watch.close()
+                        Log.w(TAG, "scan failed: $it")
+                    }
+                    do {
+                        watch.expire(SystemClock.elapsedRealtime())
+                    } while (active.asBoolean && refresh.poll(1, TimeUnit.SECONDS) == null)
                 }
             }
         }, "page-cache-list").apply { isDaemon = true }.start()
@@ -227,22 +234,33 @@ internal object PageCacheTrim {
     }
 
     // Owned by one list worker. A list reused across sessions has no active watch.
-    private class CardWatch : AutoCloseable {
+    internal class CardWatch : AutoCloseable {
         private val state = intArrayOf(-1, 0, 0)
         var scan: Scan? = null
 
         fun unchanged(dir: File, now: Long) = scan?.canTrustWatch(dir, now) == true && state[0] >= 0 &&
             PageCacheNative.unchanged(state, dir.absolutePath.toByteArray(), MIN_FILE_BYTES)
 
-        fun reset(): IntArray {
+        fun reset(): IntArray? {
             close()
-            return state
+            // A cancelled worker can still hold the previous session's watch budget.
+            return if (watchOwner.compareAndSet(null, this)) state else null
+        }
+
+        fun finish(found: Scan) {
+            if (state[0] < 0 || found.coverage != Coverage.COMPLETE) close() else scan = found
+        }
+
+        fun expire(now: Long) {
+            val last = scan ?: return
+            if (!last.canTrustWatch(last.root, now)) close()
         }
 
         override fun close() {
             scan = null
             if (state[0] >= 0) PageCacheNative.closeWatch(state[0])
             state[0] = -1
+            watchOwner.compareAndSet(this, null)
         }
     }
 

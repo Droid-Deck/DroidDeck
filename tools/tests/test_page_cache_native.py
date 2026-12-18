@@ -135,7 +135,7 @@ class PageCacheNative {
         Path small = Files.writeString(dir.resolve("small"), "1");
         Path manifest = apps.resolve("appmanifest.acf");
         byte[] card = "card".getBytes();
-        for (String change : new String[]{"grow", "new", "rename", "manifest", "remove", "moveRoot"}) {
+        for (String change : new String[]{"grow", "new", "rename", "inPlace", "manifest", "remove", "moveRoot"}) {
             int[] watch = {-1, 0, 0};
             if (collect(card, 4, new ArrayList<>(), () -> true, watch) != COMPLETE || watch[0] < 0)
                 throw new AssertionError("incomplete watch");
@@ -145,11 +145,15 @@ class PageCacheNative {
                 Files.move(manifest, apps.resolve("temp"));
                 Files.delete(apps.resolve("temp"));
                 if (!unchanged(watch, card, 4)) throw new AssertionError("small manifest");
+                Files.move(Files.writeString(apps.resolve("temp"), "a"), manifest);
+                if (!unchanged(watch, card, 4)) throw new AssertionError("atomic manifest");
                 switch (change) {
                     case "grow" -> Files.writeString(small, "1234");
                     case "new" -> Files.writeString(dir.resolve("extra"), "1234");
                     case "rename" -> Files.move(dir.resolve("extra"), dir.resolve("other"));
-                    case "manifest" -> Files.writeString(manifest, "1234");
+                    case "inPlace" -> Files.writeString(manifest, "ab");
+                    case "manifest" -> Files.move(Files.writeString(apps.resolve("temp"), "1234"),
+                            manifest, java.nio.file.StandardCopyOption.REPLACE_EXISTING);
                     case "remove" -> Files.delete(small);
                     case "moveRoot" -> Files.move(Path.of("card"), Path.of("old"));
                 }
