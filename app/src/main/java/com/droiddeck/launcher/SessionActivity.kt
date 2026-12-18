@@ -8158,6 +8158,8 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         if (!hasFocus) {
             cancelTouchGestures()
             releaseHeldGuestInput()
+            touchpadButtonOnPad = false
+            padBridge?.cancelTouchpadButtons()
             airTriggerInput?.release()
         }
         // Game Space clears the distribute state when the launcher or Game Space itself comes to the front.
