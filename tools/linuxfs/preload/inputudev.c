@@ -1,6 +1,4 @@
-/*
- * Ported from WinNative (maxjivi05, feature/wayland-gamescope, 2026-09-18/19), GPL-3.0.
- */
+// Ported from WinNative (maxjivi05, feature/wayland-gamescope, 2026-09-18/19), GPL-3.0.
 
 #define _GNU_SOURCE
 #include <dlfcn.h>
@@ -62,8 +60,8 @@ static int pad_count;
 static pthread_mutex_t virtual_lock = PTHREAD_MUTEX_INITIALIZER;
 static pthread_mutex_t enumerate_lock = PTHREAD_MUTEX_INITIALIZER;
 
-/* The event device's parent has to answer as a separate device so that its syspath differs from
- * the child's: consumers compare parent syspaths to tell gamepads apart. */
+// The event device's parent has to answer as a separate device so that its syspath differs from
+// the child's: consumers compare parent syspaths to tell gamepads apart.
 static void make_parent(int node, const struct pad *pad, struct pad *parent) {
   snprintf(parent->syspath, sizeof(parent->syspath), PARENT_SYSPATH_FORMAT, node, node);
   snprintf(parent->sysname, sizeof(parent->sysname), PARENT_NAME "%d", node);
@@ -217,7 +215,7 @@ static int match_numbered(const char **cursor, const char *literal, int node) {
   return 1;
 }
 
-/* Returns the pad node behind one of our syspaths, -1 for anything else. */
+// Returns the pad node behind one of our syspaths, -1 for anything else.
 static int node_from_syspath(const char *syspath, int *child) {
   static const char virtual_prefix[] = "/sys/devices/virtual/input/droiddeck";
   static const char child_prefix[] = "/sys/devices/droiddeck";
@@ -273,8 +271,8 @@ static int sysname_pad(const char *sysname, struct pad *out) {
   return node >= 0 && *cursor == '\0' && snapshot_pad(node, parent, out);
 }
 
-/* Each construction hands out its own handle bound to the context that built it, so one consumer
- * releasing its libudev context can never leave another consumer's device with a dangling one. */
+// Each construction hands out its own handle bound to the context that built it, so one consumer
+// releasing its libudev context can never leave another consumer's device with a dangling one.
 #define HANDLE_MAX 256
 
 static const char *const property_keys[] = {"DEVNAME", "DEVPATH", "ID_INPUT", "ID_INPUT_JOYSTICK"};
@@ -368,7 +366,7 @@ static struct pad *device_pad(void *device) {
   return handle != NULL ? &handle->info : NULL;
 }
 
-/* The parent belongs to the child that handed it out and goes away with it, as in libudev. */
+// The parent belongs to the child that handed it out and goes away with it, as in libudev.
 static void *parent_device(void *device, struct pad *pad) {
   struct handle *handle;
   struct handle *parent = NULL;
@@ -424,8 +422,8 @@ static int syslink_pad(const char *path, struct pad *out) {
 
 static void *real_dlsym(void);
 
-/* libudev is often opened with RTLD_LOCAL, which keeps it out of the global scope that RTLD_NEXT
- * searches, so the handle the program opened is the only way back to the real implementation. */
+// libudev is often opened with RTLD_LOCAL, which keeps it out of the global scope that RTLD_NEXT
+// searches, so the handle the program opened is the only way back to the real implementation.
 static _Atomic(void *) udev_handle;
 
 __attribute__((visibility("hidden"))) void bl_inputudev_note_dlopen(const char *path, void *handle,
@@ -1054,8 +1052,8 @@ int udev_enumerate_scan_devices(void *enumerate) {
   state->real_listed = rc == 0 && parent_node < 0;
   state->real_head = NULL;
   pthread_mutex_unlock(&enumerate_lock);
-  /* Both browsers abandon the enumeration when the scan reports an error, and the real scan always
-     fails here because Android hides /sys/class from readdir. */
+// Both browsers abandon the enumeration when the scan reports an error, and the real scan always
+// fails here because Android hides /sys/class from readdir.
   if (added > 0 && rc < 0) rc = 0;
   return rc;
 }
@@ -1230,8 +1228,8 @@ static void *dlvsym_any(const char *name) {
   return resolved;
 }
 
-/* A versioned lookup only ever finds libc, so the next dlsym in line is asked for by plain name to
- * keep another preload's dlsym in the chain. */
+// A versioned lookup only ever finds libc, so the next dlsym in line is asked for by plain name to
+// keep another preload's dlsym in the chain.
 static void *real_dlsym(void) {
   static void *resolved;
 
@@ -1260,8 +1258,8 @@ static int steam_runtime_path(const char *path) {
   return 0;
 }
 
-/* The Steam client reads the pads straight from /dev/input and hands whatever the udev enumeration
- * gives it back to the real libudev, which cannot read these synthetic devices. */
+// The Steam client reads the pads straight from /dev/input and hands whatever the udev enumeration
+// gives it back to the real libudev, which cannot read these synthetic devices.
 static int steam_client_process(void) {
   static _Atomic int cached = -1;
   char path[PATH_MAX];
@@ -1290,9 +1288,9 @@ static void *own_dlsym(void *handle, const char *name) {
   return own_udev_symbol(name);
 }
 
-/* Returns what dlsym jumps to. Anything outside the udev_ names has to reach the real dlsym without
- * a single interposable call on the way, because other preloads resolve their own symbols from
- * inside one-time initialisers that those calls would re-enter. */
+// Returns what dlsym jumps to. Anything outside the udev_ names has to reach the real dlsym without
+// a single interposable call on the way, because other preloads resolve their own symbols from
+// inside one-time initialisers that those calls would re-enter.
 __attribute__((visibility("hidden"), used)) void *inputudev_dlsym_target(void *handle, const char *name) {
   void *forward = real_dlsym();
 
@@ -1306,9 +1304,9 @@ __attribute__((visibility("hidden"), used)) void *inputudev_dlsym_target(void *h
   return forward != NULL ? forward : (void *)missing_dlsym;
 }
 
-/* Browsers resolve libudev through dlopen and dlsym, which skips symbol interposition, so the
- * devices have to be handed out from here as well. The real dlsym is entered with a jump so that it
- * still sees the original caller, which is what RTLD_NEXT and RTLD_DEFAULT lookups are relative to. */
+// Browsers resolve libudev through dlopen and dlsym, which skips symbol interposition, so the
+// devices have to be handed out from here as well. The real dlsym is entered with a jump so that it
+// still sees the original caller, which is what RTLD_NEXT and RTLD_DEFAULT lookups are relative to.
 #if defined(__aarch64__)
 __asm__(".text\n"
         ".globl dlsym\n"
