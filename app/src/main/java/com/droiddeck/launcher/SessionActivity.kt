@@ -627,7 +627,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
     private var otherDisplayTouchedAt = 0L
     private var menuAppLaunchedAt = 0L
 
-    //
+
     // Focus left this window. A touch on the menu or a panel on the other display takes it there: while they are up,
     // that is answered when they close. The touch on a close button is reported only after they have gone, so a loss
     // right after a close that a touch there caused is answered at once.
@@ -642,7 +642,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         }
     }
 
-    //
+
     // A page on the other display (a companion, the stats) stays up for the whole game, so its touches are answered
     // right away instead of when it closes: until then the session would sit at adj 50, which lmkd's critical level
     // kills, and run at about half its frame rate.
@@ -652,7 +652,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         reclaimFocusAfterMenu()
     }
 
-    //
+
     // Touching the menu on the other display gives that display system focus, and when the menu closes the activity
     // left on top there (the device's own launcher on the Thor) keeps it. The session then drops out of Android's
     // top-app group and the game runs at about half its frame rate at the same clocks. So once the menu closes, focus
@@ -685,7 +685,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
     private var otherAppReclaimedAt = 0L
     private var otherAppBackedOff = false
 
-    //
+
     // An app on the other display (Cocoon, a browser) took the focus with a touch there. Until the session has it back
     // it sits at adj 50, which the Thor's lmkd kills on any critical event, and runs at about half its frame rate.
     // So it takes the focus back after a few seconds; touches on that app keep working, as each one moves the focus
@@ -1793,7 +1793,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         if (open != drawerOpen) drawerOpen = open
     }
 
-    //
+
     // In the immersive Quest view, Stop takes the user back to this window with the session still
     // running, and Stop SteamVR leaves at once instead of after the stop is noticed.
     private fun leaveXrMenu() {
@@ -3626,7 +3626,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         )
     }
 
-    //
+
     // SteamVR shows Steam's own screen as its floating Steam window, so in the headset that screen is drawn
     // tall enough for the window to stay sharp. A flat game keeps the flat size, so the output keeps it
     // while one is running.
@@ -5269,7 +5269,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
 
     private fun inputGameKey(): String? = bottomGameKey()?.let(::boundedInputGameKey)
 
-    //
+
     // Opens the effective controls. Button changes for a game are stored as overrides on top of them; an on-screen part is
     // copied for the game only when the editor saves an actual change.
     private fun openInputEditor(role: InputRole) {
@@ -6184,7 +6184,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         return android.graphics.RectF(left, top, left + drawnW, top + drawnH)
     }
 
-    //
+
     // Where the pointer can travel on this view. With the glasses owning the output the view is
     // not showing the picture, so the whole view is the touchpad; using the letterboxed picture
     // rect there would leave the pointer unable to reach the scene edges.
@@ -7468,7 +7468,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         com.droiddeck.launcher.ui.DualScreenPanel.moveTaskToFront(this, taskId)
     }
 
-    //
+
     // The page on the other display lies over every activity there, so only a touch on the page itself moves the
     // focus there on purpose (answered by [pageTouched]). Any other move is Android restarting that display's
     // launcher after lmkd killed it: on the Thor the focus goes 35 ms after the kill, with no PSI stall to show for
