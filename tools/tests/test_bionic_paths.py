@@ -170,6 +170,17 @@ class ToolArguments(unittest.TestCase):
         result = subprocess.run(['sh', '-c', block + 'env\n'], env=env, text=True, capture_output=True, check=True)
         self.assertIn('DROIDDECK_NO_STEAM=1', result.stdout.splitlines())
 
+    def test_ubwc_feature_hint_reaches_wine(self):
+        text = LAUNCH.read_text()
+        block = text[text.index('KEEP="'):text.index('export PATH=/system/bin')]
+        for value in ('enable_tp_ubwc_flag_hint=1', 'enable_tp_ubwc_flag_hint=0'):
+            with self.subTest(value=value):
+                env = dict(PATH=os.environ['PATH'], DROIDDECK_BIONIC_KEEP='PATH', FD_DEV_FEATURES=value, OTHER='x')
+                result = subprocess.run(['sh', '-c', block + 'env\n'], env=env, text=True, capture_output=True, check=True)
+                lines = result.stdout.splitlines()
+                self.assertIn(f'FD_DEV_FEATURES={value}', lines)
+                self.assertNotIn('OTHER=x', lines)
+
 
 def lsteamclient(**env):
     text = LAUNCH.read_text()
