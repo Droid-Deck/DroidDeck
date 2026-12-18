@@ -1790,7 +1790,7 @@ object ComponentsManager {
         }
         for ((rule, auto, covers, replaces, label, bridgeOwned) in rules) {
             val state = loadState(context)
-            val targets = installed.filter { p ->
+            var targets = installed.filter { p ->
                 val active = state.optJSONObject("active")?.optJSONObject(p.id)?.optJSONObject(rule.comp)
                 val queued = state.optJSONObject("queued")?.optJSONObject(p.id)?.optJSONObject(rule.comp)
                 val current = active?.optString("protonVersion") == p.version
@@ -1807,9 +1807,59 @@ object ComponentsManager {
                 rule.release == DD_NIGHTLY && rule.file.startsWith("DD-dxvk-")
             val packageMissing = runCatching { missingPackage(context, rule, lookup, fetch) }
                 .getOrElse { "${rule.file}: ${it.message ?: it.javaClass.simpleName}" }
-            val incompatibleNightly = packageMissing == null && followsAutoNightly &&
-                ComponentUpdates.needsArm64x(ComponentUpdates.line("dxvk", true), targets.map { arm64x(context, it, "dxvk") }) &&
-                (!rule.file.startsWith("DD-dxvk-arm64ec-") || !packageArm64x(context, rule.file, "dxvk"))
+            if (packageMissing == null && followsAutoNightly) {
+                val incompatible = targets.filter { target ->
+                    ComponentUpdates.needsArm64x(
+                        ComponentUpdates.line("dxvk", true), listOf(arm64x(context, target, "dxvk")),
+                    ) && (!rule.file.startsWith("DD-dxvk-arm64ec-") || !packageArm64x(context, rule.file, "dxvk"))
+                }
+                if (incompatible.isNotEmpty() && incompatible.size < targets.size) {
+                    val fallbackBase = FORCED_PACKAGES.firstOrNull { it.matches(gpu) && it.comp == "dxvk" }
+                    for (target in incompatible) {
+                        val fallback = fallbackBase?.autoRule() ?: fallbackBase
+                        if (fallback == null) {
+                            lines.add("${target.name}: ${rule.file} is incompatible with its ARM64X DXVK requirements; stable fallback unavailable")
+                            continue
+                        }
+                        val fallbackMissing = runCatching { missingPackage(context, fallback, lookup, fetch) }
+                            .getOrElse { "${fallback.file}: ${it.message ?: it.javaClass.simpleName}" }
+                        if (fallbackMissing != null) {
+                            lines.add("${target.name}: ${rule.file} is incompatible with its ARM64X DXVK requirements; fallback unavailable: $fallbackMissing")
+                            continue
+                        }
+                        val result = synchronized(lock) {
+                            val latest = loadState(context)
+                            val expectedActive = state.optJSONObject("active")?.optJSONObject(target.id)?.optJSONObject(rule.comp)?.toString()
+                            val actualActive = latest.optJSONObject("active")?.optJSONObject(target.id)?.optJSONObject(rule.comp)?.toString()
+                            val expectedQueued = state.optJSONObject("queued")?.optJSONObject(target.id)?.optJSONObject(rule.comp)?.toString()
+                            val actualQueued = latest.optJSONObject("queued")?.optJSONObject(target.id)?.optJSONObject(rule.comp)?.toString()
+                            val current = protons(context).firstOrNull { it.id == target.id }
+                            val queued = actualQueued?.let { runCatching { JSONObject(it) }.getOrNull() }
+                            val active = latest.optJSONObject("active")?.optJSONObject(target.id)?.optJSONObject(rule.comp)
+                            val wcp = File(packagesDir(context), safeName(fallback.file))
+                            val verified = runCatching {
+                                packageInfo(context, wcp).comp == fallback.comp &&
+                                    packageArm64x(context, fallback.file, "dxvk")
+                            }.getOrDefault(false)
+                            if (expectedActive != actualActive || expectedQueued != actualQueued ||
+                                queued != null && (!queued.optBoolean("auto") || queued.optBoolean("rollback")) ||
+                                current == null || current.version != target.version ||
+                                current.dir.absolutePath != target.dir.absolutePath || !covers(current) ||
+                                SessionPrefs.componentMode(context, "dxvk") != ComponentUpdates.AUTO ||
+                                !verified || active?.optString("file") == fallback.file && active.optString("protonVersion") == current.version) null
+                            else each(current) { applyAuto(current.id, fallback.file) }
+                        }
+                        if (result != null) lines.add(result)
+                    }
+                    targets = targets.filterNot { it in incompatible }
+                }
+            }
+            val incompatibleNightly = packageMissing == null && followsAutoNightly && targets.isNotEmpty() &&
+                targets.all { target ->
+                    ComponentUpdates.needsArm64x(
+                        ComponentUpdates.line("dxvk", true), listOf(arm64x(context, target, "dxvk")),
+                    ) && (!rule.file.startsWith("DD-dxvk-arm64ec-") || !packageArm64x(context, rule.file, "dxvk"))
+                }
             val missing = if (incompatibleNightly) {
                 "${rule.file} is incompatible with the targets' ARM64X DXVK requirements"
             } else packageMissing
