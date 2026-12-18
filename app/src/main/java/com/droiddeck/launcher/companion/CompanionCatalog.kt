@@ -6,6 +6,7 @@ import android.util.Log
 import com.droiddeck.launcher.core.Downloader
 import org.json.JSONObject
 import java.io.File
+import java.net.URI
 
 /**
  * The curated list of companion packages (Droid-Deck/DroidDeck-Companions). An entry's zip is pinned by sha256, which the
@@ -16,11 +17,14 @@ object CompanionCatalog {
     const val URL = "https://raw.githubusercontent.com/Droid-Deck/DroidDeck-Companions/main/companions.json"
     const val SCREENSHOT_BASE = "https://raw.githubusercontent.com/Droid-Deck/DroidDeck-Companions/main/"
     private const val CACHE = "catalog.json"
+    private const val CATALOG_REPO = "Droid-Deck/DroidDeck-Companions"
+    private val githubReleaseAsset = Regex("/([a-zA-Z0-9-]+)/([a-zA-Z0-9_.-]+)/releases/download/([^/]+)/[^/]+")
 
     data class Entry(
         val id: String, val name: String, val version: String, val author: String, val description: String,
         val games: List<Long>, val permissions: Set<String>, val url: String, val sha256: String, val size: Long,
         val screenshot: String?,
+        val gameNames: Map<Long, String> = emptyMap(),
     )
 
     fun parse(text: String): List<Entry> {
@@ -30,13 +34,17 @@ object CompanionCatalog {
         return (0 until packages.length()).mapNotNull { i ->
             runCatching {
                 val o = packages.getJSONObject(i)
-                val games = o.getJSONArray("games")
+                val gameIds = o.getJSONArray("games").let { array -> (0 until array.length()).map { array.getLong(it) } }
+                val names = o.optJSONObject("gameNames")
                 val permissions = o.optJSONArray("permissions")
                 Entry(
                     id = o.getString("id").also { CompanionManifest.relative(it, "id") },
                     name = o.getString("name"), version = o.getString("version"),
                     author = o.optString("author"), description = o.optString("description"),
-                    games = (0 until games.length()).map { games.getLong(it) },
+                    games = gameIds,
+                    gameNames = gameIds.mapNotNull { id ->
+                        (names?.opt(id.toString()) as? String)?.trim()?.takeIf { it.isNotEmpty() }?.let { id to it }
+                    }.toMap(),
                     permissions = permissions?.let { a -> (0 until a.length()).map { a.getString(it) }.toSet() }.orEmpty(),
                     url = o.getString("url").also { require(it.startsWith("https://")) },
                     sha256 = o.getString("sha256").lowercase().also { require(Regex("[0-9a-f]{64}").matches(it)) },
@@ -88,6 +96,19 @@ object CompanionCatalog {
 
     /** Whether [pkg] was installed from the catalog; the record lives in the app's preferences, out of the package's reach. */
     fun verified(context: Context, pkg: CompanionStore.Installed): Boolean = CompanionStore.catalogSha(context, pkg.manifest.id) != null
+
+    /** An external publisher owns its project page. Shared-catalog assets link to their specific release. */
+    fun projectUrl(entry: Entry): String? {
+        val asset = runCatching { URI(entry.url) }.getOrNull() ?: return null
+        if (!asset.scheme.equals("https", ignoreCase = true) || !asset.host.equals("github.com", ignoreCase = true) ||
+            asset.userInfo != null || asset.port != -1
+        ) return null
+        val (owner, repo, tag) = githubReleaseAsset.matchEntire(asset.rawPath ?: return null)?.destructured ?: return null
+        if (repo == "." || repo == ".." || tag == "." || tag == "..") return null
+        val path = "$owner/$repo"
+        return if (path.equals(CATALOG_REPO, ignoreCase = true)) "https://github.com/$path/releases/tag/$tag"
+        else "https://github.com/$path"
+    }
 
     fun screenshotUrl(entry: Entry): String? = entry.screenshot?.let { SCREENSHOT_BASE + it }
 }
