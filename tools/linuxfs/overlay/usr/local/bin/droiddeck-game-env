@@ -22,6 +22,7 @@ GAME_SPLIT_KEYS = ("TU_DEBUG", "MESA_NO_ERROR", "DROIDDECK_GAME_FRAME_ACQUIRE")
 CHROMIUM_FILES = {"chrome-sandbox", "chrome_100_percent.pak", "v8_context_snapshot.bin"}
 SYNC_KEYS = ("DD_SYNC", "DD_SYNC_FALLBACK", "DD_FSYNC_FIRST", "DD_SYNC_MIN_NOFILE", "PROTON_NO_ESYNC", "PROTON_NO_FSYNC", "PROTON_NO_NTSYNC", "WINEESYNC",
              "WINEDLLOVERRIDES")
+AUTOMATIC_OVERRIDES = "DROIDDECK_AUTOMATIC_OVERRIDES"
 SEED_REDISTS = "/usr/local/bin/droiddeck-seed-redists"
 PACK_KEYS = ("WINESERVER", "DD_SYNC_PACK", "WINEESYNC", "PROTON_NO_ESYNC", "PROTON_NO_FSYNC", "DD_SEMPOOL")
 GAME_DEBUG = runpy.run_path(str(Path(__file__).with_name("droiddeck-game-debug")))
@@ -585,10 +586,30 @@ def dot_local_dll_redirection(game):
         return {"WINEPATH": local}, [], "Dot-local DLL redirection: added %s.local to WINEPATH" % os.path.basename(game.exe)
 
 
-def names_module(overrides, names):
+def override_key(name):
+    return re.sub(r"^\*|\.dll$", "", name.strip().lower())
+
+
+def named_override_keys(value):
+    keys = set()
+    for entry in (value or "").split(";"):
+        if "=" not in entry:
+            continue
+        for part in re.split(r"[, \t]+", entry.split("=", 1)[0]):
+            if "\"" not in part and part:
+                keys.add(override_key(part))
+    return keys
+
+
+def names_module(overrides, names, automatic=""):
+    automatic = {override_key(name) for name in (automatic or "").split(";") if name.strip()}
     for entry in (overrides or "").split(";"):
-        if "=" in entry and names & {re.sub(r"^\*|\.dll$", "", name.lower()) for name in re.split(r"[, \t]", entry.split("=", 1)[0])}:
-            return True
+        if "=" not in entry:
+            continue
+        for name in re.split(r"[, \t]", entry.split("=", 1)[0]):
+            key = override_key(name)
+            if key in names and key not in automatic:
+                return True
     return False
 
 
@@ -612,7 +633,8 @@ def mono_code_tracking(exe, env):
 
 
 def keyboard_helper_off(env):
-    if env.get("SteamDeck") == "1" or names_module(env.get("WINEDLLOVERRIDES"), {"tabtip.exe"}):
+    if env.get("SteamDeck") == "1" or names_module(env.get("WINEDLLOVERRIDES"), {"tabtip.exe"},
+                                                      env.get(AUTOMATIC_OVERRIDES, "")):
         return None
     own = env.get("WINEDLLOVERRIDES")
     env["WINEDLLOVERRIDES"] = own + ";tabtip.exe=d" if own else "tabtip.exe=d"
@@ -893,7 +915,7 @@ def merge_overrides(*values):
             if not entry:
                 continue
             name, equals, mode = entry.partition("=")
-            if equals and '"' in mode:
+            if equals and ("\0" in mode or all('"' in part for part in re.split(r"[, \t]+", mode.strip()) if part)):
                 continue
             if not equals or not name:
                 if '"' not in entry:
@@ -1169,6 +1191,10 @@ def apply_config(env, config, app_id, fixes=None):
     if "WINEDLLOVERRIDES" in entries and entries["WINEDLLOVERRIDES"] in (None, ""):
         result.pop("WINEDLLOVERRIDES", None)
     shared_raw = entries.get("WINEDLLOVERRIDES")
+    explicit_keys = set()
+    for section in (config.get("shared", {}), config.get("games", {}).get(app_id, {})):
+        if isinstance(section, dict):
+            explicit_keys |= named_override_keys(section.get("WINEDLLOVERRIDES"))
     fixed = None
     for name, value in (fixes or {}).items():
         if name == "WINEDLLOVERRIDES" and isinstance(value, str):
@@ -1202,6 +1228,7 @@ def apply_config(env, config, app_id, fixes=None):
             candidates.append(raw)
         if fixed is not None:
             # No shared combination fits; drop the shared layer but keep the automatic fix.
+            candidates.append(merge_overrides(fixed, own))
             candidates.append(fixed + ";" + own)
         combined = first_fitting(candidates)
         if combined is None:
@@ -1231,8 +1258,10 @@ def apply_config(env, config, app_id, fixes=None):
                 candidates = [merge_overrides(inherited, value), inherited + ";" + value]
                 if raw:
                     candidates.append(inherited + ";" + raw)
-                if lower_raw and lower_raw != raw:
-                    candidates.append(inherited + ";" + lower_raw)
+                if lower_raw:
+                    candidates.append(merge_overrides(inherited, lower_raw))
+                    if lower_raw != raw:
+                        candidates.append(inherited + ";" + lower_raw)
                 candidates.append(value)
                 combined = first_fitting(candidates)
                 if combined is None:
@@ -1242,6 +1271,12 @@ def apply_config(env, config, app_id, fixes=None):
             result[name] = value
         else:
             raise ValueError("invalid environment value")
+    automatic = {override_key(name) for name in str(env.get(AUTOMATIC_OVERRIDES, "")).split(";") if name.strip()}
+    automatic -= explicit_keys
+    if automatic:
+        result[AUTOMATIC_OVERRIDES] = ";".join(sorted(automatic))
+    else:
+        result.pop(AUTOMATIC_OVERRIDES, None)
     game_dxvk = config.get("dxvkConfigGames", {})
     if not isinstance(game_dxvk, dict):
         raise ValueError("invalid game dxvk configuration")

@@ -27,6 +27,14 @@ COMPAT["main"].__globals__["COMPAT_DIR"] = STATE.name
 MODULE["sha_ni_openssl"].__globals__["OPENSSL_SCAN_CACHE"] = Path(STATE.name) / "openssl-sha-ni.json"
 
 
+def component_env(home, app="42", **extra):
+    env = dict(os.environ)
+    env.pop("DROIDDECK_POWERVR_RUNTIME", None)
+    env.update(HOME=str(home), STEAM_COMPAT_DATA_PATH="/steam/compatdata/" + str(app))
+    env.update(extra)
+    return env
+
+
 def loader(path, resources=b"", machine=0x14C, section=b".rsrc", legacy=False, tail=b"", pe=0x80, data=0x400):
     dos = bytearray(pe)
     dos[:2] = b"MZ"
@@ -1925,7 +1933,7 @@ class GameEnvironmentTest(unittest.TestCase):
                 % (digest(general), general, digest(game), game)
             )
             script = COMPAT["DD_COMPONENTS_SETUP"] + '\nverb=waitforexitandrun; dd_components "$1"\n'
-            env = dict(os.environ, HOME=str(home), STEAM_COMPAT_DATA_PATH="/steam/compatdata/42")
+            env = component_env(home)
             subprocess.run(["bash", "-c", script, "test", str(base)], env=env, check=True)
             self.assertEqual(target.read_text(), "game")
             self.assertFalse(leftover.exists())
@@ -1954,7 +1962,7 @@ class GameEnvironmentTest(unittest.TestCase):
                 "42\tproton\tbuild-1\tdxvk\tfiles/lib/wine/dxvk/aarch64-windows/d3d8.dll\t-\t-\n"
                 % (hashlib.sha256(game.read_bytes()).hexdigest(), game))
             script = COMPAT["DD_COMPONENTS_SETUP"] + '\nverb=waitforexitandrun; dd_components "$1"\n'
-            env = dict(os.environ, HOME=str(home), STEAM_COMPAT_DATA_PATH="/steam/compatdata/42")
+            env = component_env(home)
             subprocess.run(["bash", "-c", script, "test", str(base)], env=env, check=True)
             self.assertEqual(target.read_text(), "game")
             self.assertFalse(removed.exists())
@@ -1990,8 +1998,7 @@ mv() {
 verb=waitforexitandrun
 dd_components "$1"
 '''
-            env = dict(os.environ, HOME=str(home), STEAM_COMPAT_DATA_PATH="/steam/compatdata/42",
-                       FAKE_FAIL_JOURNAL="1")
+            env = component_env(home, FAKE_FAIL_JOURNAL="1")
             result = subprocess.run(["bash", "-c", script, "test", str(base)], env=env)
             self.assertNotEqual(result.returncode, 0)
             self.assertEqual(target.read_text(), "stock")
@@ -2018,7 +2025,7 @@ dd_components "$1"
                 "42\tproton\tbuild-1\tvkd3d\t%s\t%s\t%s\n"
                 % (rel, digest(dxvk), dxvk, rel, digest(vkd3d), vkd3d))
             script = COMPAT["DD_COMPONENTS_SETUP"] + '\nverb=waitforexitandrun; dd_components "$1"\n'
-            env = dict(os.environ, HOME=str(home), STEAM_COMPAT_DATA_PATH="/steam/compatdata/42")
+            env = component_env(home)
             subprocess.run(["bash", "-c", script, "test", str(base)], env=env, check=True)
             self.assertEqual(target.read_text(), "vkd3d-game")
 
@@ -2064,8 +2071,7 @@ mv() {
 verb=waitforexitandrun
 dd_components "$1"
 '''
-            env = dict(os.environ, HOME=str(home), STEAM_COMPAT_DATA_PATH="/steam/compatdata/42",
-                       FAKE_FAIL_JOURNAL_AFTER="1")
+            env = component_env(home, FAKE_FAIL_JOURNAL_AFTER="1")
             result = subprocess.run(["bash", "-c", script, "test", str(base)], env=env)
             self.assertNotEqual(result.returncode, 0)
             self.assertEqual(targets[0].read_text(), "stock-0")
@@ -2073,14 +2079,11 @@ dd_components "$1"
 
             for index, target in enumerate(targets):
                 target.write_text("stock-%d" % index)
-            env["FAKE_FAIL_JOURNAL_AFTER"] = "2"
+            env.pop("FAKE_FAIL_JOURNAL_AFTER")
             result = subprocess.run(["bash", "-c", script, "test", str(base)], env=env)
-            if result.returncode == 0:
-                self.assertEqual(targets[0].read_text(), "game-0")
-                self.assertEqual(targets[1].read_text(), "game-1")
-            else:
-                self.assertEqual(targets[0].read_text(), "stock-0")
-                self.assertEqual(targets[1].read_text(), "stock-1")
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(targets[0].read_text(), "game-0")
+            self.assertEqual(targets[1].read_text(), "game-1")
 
     def test_a_failed_restore_keeps_the_record_and_a_retry_succeeds(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -2108,7 +2111,7 @@ mv() {
 verb=waitforexitandrun
 dd_components "$1"
 '''
-            env = dict(os.environ, HOME=str(home), STEAM_COMPAT_DATA_PATH="/steam/compatdata/42")
+            env = component_env(home)
             subprocess.run(["bash", "-c", script, "test", str(base)], env=env, check=True)
             self.assertEqual(target.read_text(), "game")
 
@@ -2152,8 +2155,7 @@ verb=waitforexitandrun
 dd_components "$1"
 '''
             result = subprocess.run(["bash", "-c", script, "test", str(base)],
-                env=dict(os.environ, HOME=str(home), STEAM_COMPAT_DATA_PATH="/steam/compatdata/42"),
-                capture_output=True, text=True)
+                env=component_env(home), capture_output=True, text=True)
             self.assertNotEqual(result.returncode, 0)
             self.assertEqual(target.read_text(), "stock")
             self.assertEqual(list(target.parent.glob("*.dd-new.*")), [])
@@ -2172,8 +2174,7 @@ dd_components "$1"
             target.write_text("stock")
             script = self._component_script()
             run = lambda app: subprocess.run(["bash", "-c", script, "test", str(base)],
-                env=dict(os.environ, HOME=str(home), STEAM_COMPAT_DATA_PATH="/steam/compatdata/" + app),
-                capture_output=True)
+                env=component_env(home, app), capture_output=True)
             self.assertEqual(run("42").returncode, 0)
             self.assertEqual(target.read_text(), "game")
             backup = list(components.glob("applied/*/*/original/*"))
@@ -2200,7 +2201,7 @@ dd_components "$1"
             target.parent.mkdir(parents=True)
             target.write_text("stock")
             script = self._component_script()
-            env = dict(os.environ, HOME=str(home), STEAM_COMPAT_DATA_PATH="/steam/compatdata/42")
+            env = component_env(home)
             self.assertEqual(subprocess.run(["bash", "-c", script, "test", str(base)], env=env).returncode, 0)
             fake_bin = root / "bin"
             fake_bin.mkdir()
@@ -2231,7 +2232,7 @@ dd_components "$1"
             target.parent.mkdir(parents=True)
             target.write_text("stock")
             script = self._component_script()
-            env = dict(os.environ, HOME=str(home), STEAM_COMPAT_DATA_PATH="/steam/compatdata/42")
+            env = component_env(home)
             self.assertEqual(subprocess.run(["bash", "-c", script, "test", str(base)], env=env).returncode, 0)
             journal = next(components.glob("applied/*/*/files.tsv"))
             backup = next(components.glob("applied/*/*/original/*"))
@@ -2287,8 +2288,7 @@ dd_components "$1"
 
             def run(home, base, app="42"):
                 return subprocess.run(["bash", "-c", self._component_script(), "test", str(base)],
-                    env=dict(os.environ, HOME=str(home), STEAM_COMPAT_DATA_PATH="/steam/compatdata/" + app),
-                    capture_output=True)
+                    env=component_env(home, app), capture_output=True)
 
             for name, mode in (("journal", "journal"), ("backup", "backup"),
                                ("inherit", "inherit"), ("restore", "restore"), ("install", "install")):
@@ -2347,8 +2347,7 @@ dd_components "$1"
             target2.write_text("stock2")
             script = self._component_script()
             run = lambda app: subprocess.run(["bash", "-c", script, "test", str(base)],
-                env=dict(os.environ, HOME=str(home), STEAM_COMPAT_DATA_PATH="/steam/compatdata/" + app),
-                capture_output=True)
+                env=component_env(home, app), capture_output=True)
             self.assertEqual(run("42").returncode, 0)
             self.assertEqual((target1.read_text(), target2.read_text()), ("a1", "a2"))
             self.assertEqual(run("43").returncode, 0)
@@ -2380,8 +2379,7 @@ dd_components "$1"
                     target1.write_text("stock1")
                     target2.write_text("stock2")
                     result = subprocess.run(["bash", "-c", self._component_script(), "test", str(base)],
-                        env=dict(os.environ, HOME=str(home), STEAM_COMPAT_DATA_PATH="/steam/compatdata/42"),
-                        capture_output=True)
+                        env=component_env(home), capture_output=True)
                     self.assertNotEqual(result.returncode, 0)
                     self.assertEqual((target1.read_text(), target2.read_text()), ("stock1", "stock2"))
                     self.assertEqual(list(components.glob(".stage.*")), [])
@@ -2404,8 +2402,7 @@ dd_components "$1"
             target1.parent.mkdir(parents=True)
             target1.write_text("stock1")
             first = subprocess.run(["bash", "-c", self._component_script(), "test", str(base)],
-                env=dict(os.environ, HOME=str(home), STEAM_COMPAT_DATA_PATH="/steam/compatdata/42"),
-                capture_output=True)
+                env=component_env(home), capture_output=True)
             self.assertEqual(first.returncode, 0, first.stderr)
             self.assertEqual((target1.read_text(), target2.read_text()), ("game1", "game2"))
             # An interrupted restore put one file back; the journal still owns the second file.
@@ -2423,6 +2420,241 @@ dd_components "$1"
             state = list((components / "applied").glob("*/*/files.tsv"))
             self.assertEqual(state, [])
 
+    def test_overlapping_component_rows_keep_the_final_target_state(self):
+        rel = "files/lib/wine/dxvk/aarch64-windows/d3d11.dll"
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            source = root / "same.dll"
+            source.write_text("same")
+            digest = hashlib.sha256(source.read_bytes()).hexdigest()
+            rows = [
+                "42\tproton\tbuild-1\tdxvk\t%s\t-\t-\n" % rel,
+                "42\tproton\tbuild-1\tvkd3d\t%s\t%s\t%s\n" % (rel, digest, source),
+            ]
+            home, components, base = self._component_environment(root, rows)
+            target = base / rel
+            target.parent.mkdir(parents=True)
+            target.write_text("same")
+            result = subprocess.run(["bash", "-c", self._component_script(), "test", str(base)],
+                env=component_env(home), capture_output=True)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(target.read_text(), "same")
+
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            source = root / "same.dll"
+            source.write_text("same")
+            digest = hashlib.sha256(source.read_bytes()).hexdigest()
+            rows = ["42\tproton\tbuild-1\tvkd3d\t%s\t%s\t%s\n" % (rel, digest, source)]
+            home, components, base = self._component_environment(root, rows)
+            target = base / rel
+            target.parent.mkdir(parents=True)
+            target.write_text("same")
+            source.unlink()
+            result = subprocess.run(["bash", "-c", self._component_script(), "test", str(base)],
+                env=component_env(home), capture_output=True)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(target.read_text(), "same")
+
+    def test_component_rollback_normalizes_the_tool_path_and_finds_legacy_journals(self):
+        rel = "files/lib/wine/dxvk/aarch64-windows/d3d11.dll"
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            source = root / "game.dll"
+            source.write_text("game")
+            rows = ["42\tproton\tbuild-1\tdxvk\t%s\t%s\t%s\n" % (
+                rel, hashlib.sha256(source.read_bytes()).hexdigest(), source)]
+            home, components, base = self._component_environment(root, rows)
+            target = base / rel
+            target.parent.mkdir(parents=True)
+            target.write_text("stock")
+            subprocess.run(["bash", "-c", self._component_script(), "test", str(base)],
+                env=component_env(home), check=True)
+            self.assertEqual(target.read_text(), "game")
+            state = next(components.glob("applied/*/*/files.tsv")).parent
+            canonical = hashlib.sha256(os.path.realpath(base).encode()).hexdigest()
+            self.assertEqual(state.parent.name, canonical)
+            steam = root / "Steam"
+            steam.mkdir()
+            run = lambda path, home_dir: subprocess.run(
+                [sys.executable, str(BIN / "steam-compatibility"), str(steam),
+                 "--recover-components", path],
+                env=component_env(home_dir), capture_output=True, text=True)
+            result = run(str(base) + "/", home)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(target.read_text(), "stock")
+            self.assertFalse(state.exists())
+
+            # A journal written by the old raw-path key is still found from the canonical path.
+            target.write_text("stock")
+            (components / "desired.tsv").write_text(rows[0])
+            subprocess.run(["bash", "-c", self._component_script(), "test", str(base)],
+                env=component_env(home), check=True)
+            state = next(components.glob("applied/*/*/files.tsv")).parent
+            legacy = str(base) + "/"
+            legacy_key = hashlib.sha256(legacy.encode()).hexdigest()
+            state.parent.rename(state.parent.parent / legacy_key)
+            result = run(str(base), home)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(target.read_text(), "stock")
+
+    def test_component_rollback_waits_for_the_per_tool_lock(self):
+        rel = "files/lib/wine/dxvk/aarch64-windows/d3d11.dll"
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            source = root / "game.dll"
+            source.write_text("game")
+            rows = ["42\tproton\tbuild-1\tdxvk\t%s\t%s\t%s\n" % (
+                rel, hashlib.sha256(source.read_bytes()).hexdigest(), source)]
+            home, components, base = self._component_environment(root, rows)
+            target = base / rel
+            target.parent.mkdir(parents=True)
+            target.write_text("stock")
+            subprocess.run(["bash", "-c", self._component_script(), "test", str(base)],
+                env=component_env(home), check=True)
+            steam = root / "Steam"
+            steam.mkdir()
+            lock = components / "locks" / (hashlib.sha256(os.path.realpath(base).encode()).hexdigest() + ".lock")
+            lock.parent.mkdir(parents=True, exist_ok=True)
+            descriptor = os.open(lock, os.O_RDWR | os.O_CREAT, 0o644)
+            fcntl.flock(descriptor, fcntl.LOCK_EX)
+            try:
+                process = subprocess.Popen(
+                    [sys.executable, str(BIN / "steam-compatibility"), str(steam),
+                     "--recover-components", str(base)],
+                    env=component_env(home), stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+                time.sleep(0.4)
+                self.assertIsNone(process.poll(), "recovery did not wait for the component lock")
+            finally:
+                fcntl.flock(descriptor, fcntl.LOCK_UN)
+                os.close(descriptor)
+            _, error = process.communicate(timeout=10)
+            self.assertEqual(process.returncode, 0, error)
+            self.assertEqual(target.read_text(), "stock")
+
+    def test_component_rollback_keeps_backups_when_journal_retirement_fails(self):
+        rel = "files/lib/wine/dxvk/aarch64-windows/d3d11.dll"
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            source = root / "game.dll"
+            source.write_text("game")
+            rows = ["42\tproton\tbuild-1\tdxvk\t%s\t%s\t%s\n" % (
+                rel, hashlib.sha256(source.read_bytes()).hexdigest(), source)]
+            home, components, base = self._component_environment(root, rows)
+            target = base / rel
+            target.parent.mkdir(parents=True)
+            target.write_text("stock")
+            subprocess.run(["bash", "-c", self._component_script(), "test", str(base)],
+                env=component_env(home), check=True)
+            state = next(components.glob("applied/*/*/files.tsv")).parent
+            journal = state / "files.tsv"
+            backup = next((state / "original").iterdir())
+            real_remove = os.remove
+
+            def fail_journal(path, *args, **kwargs):
+                if os.fspath(path) == str(journal):
+                    raise OSError(5, "simulated journal retirement failure")
+                return real_remove(path, *args, **kwargs)
+
+            with mock.patch.dict(os.environ, {"HOME": str(home)}), \
+                    mock.patch("os.remove", side_effect=fail_journal):
+                self.assertFalse(COMPAT["recover_components"](str(base)))
+            self.assertEqual(target.read_text(), "stock")
+            self.assertTrue(journal.exists())
+            self.assertTrue(backup.exists())
+            with mock.patch.dict(os.environ, {"HOME": str(home)}):
+                self.assertTrue(COMPAT["recover_components"](str(base)))
+            self.assertEqual(target.read_text(), "stock")
+            self.assertFalse(state.exists())
+
+    def test_the_run_verb_waits_for_the_tool_lock_and_refuses_a_partial_change(self):
+        rel1 = "files/lib/wine/dxvk/aarch64-windows/d3d11.dll"
+        rel2 = "files/lib/wine/dxvk/aarch64-windows/openvr_api_dxvk.dll"
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            digest = lambda path: hashlib.sha256(path.read_bytes()).hexdigest()
+            source1, source2 = root / "game1.dll", root / "game2.dll"
+            source1.write_text("game1")
+            source2.write_text("game2")
+            rows = [
+                "42\tproton\tbuild-1\tdxvk\t%s\t%s\t%s\n" % (rel1, digest(source1), source1),
+                "42\tproton\tbuild-1\tdxvk\t%s\t%s\t%s\n" % (rel2, digest(source2), source2),
+            ]
+            home, components, base = self._component_environment(root, rows)
+            target1, target2 = base / rel1, base / rel2
+            target1.parent.mkdir(parents=True)
+            target1.write_text("stock1")
+            target2.write_text("stock2")
+            script = self._component_script()
+            fail_script = COMPAT["DD_COMPONENTS_SETUP"] + '''
+mv() {
+  local last=
+  for last in "$@"; do :; done
+  if [ -n "${FAKE_FAIL_TARGET:-}" ] && [ "$last" = "$FAKE_FAIL_TARGET" ]; then return 1; fi
+  command mv "$@"
+}
+verb=waitforexitandrun
+dd_components "$1"
+'''
+            run_script = COMPAT["DD_COMPONENTS_SETUP"] + '\nverb=run; dd_components "$1"\n'
+            subprocess.run(["bash", "-c", script, "test", str(base)],
+                env=component_env(home), check=True)
+
+            # A failed restore must leave a marker that refuses a run-verb reader.
+            (components / "desired.tsv").write_text(rows[0])
+            failed = component_env(home, "43", FAKE_FAIL_TARGET=str(target2))
+            result = subprocess.run(["bash", "-c", fail_script, "test", str(base)], env=failed,
+                capture_output=True, text=True)
+            self.assertNotEqual(result.returncode, 0)
+            marker = components / "applied" / hashlib.sha256(
+                os.path.realpath(base).encode()).hexdigest() / hashlib.sha256(b"build-1").hexdigest() / "updating"
+            self.assertTrue(marker.exists())
+            result = subprocess.run(["bash", "-c", run_script, "test", str(base)],
+                env=component_env(home, "44"), capture_output=True, text=True)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn("incomplete component change", result.stderr)
+
+            result = subprocess.run(["bash", "-c", fail_script, "test", str(base)],
+                env=component_env(home, "43"), capture_output=True, text=True)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertFalse(marker.exists())
+            self.assertEqual((target1.read_text(), target2.read_text()), ("stock1", "stock2"))
+            result = subprocess.run(["bash", "-c", run_script, "test", str(base)],
+                env=component_env(home, "44"), capture_output=True, text=True)
+            self.assertEqual(result.returncode, 0, result.stderr)
+
+            # A run-verb launch during an active waiting launch waits for the same lock.
+            (components / "desired.tsv").write_text(rows[0])
+            hold = root / "hold"
+            hold.mkdir()
+            waiting_script = COMPAT["DD_COMPONENTS_SETUP"] + '''
+verb=waitforexitandrun
+dd_components "$1" || exit 1
+touch "$DD_HOLD/ready"
+while [ ! -f "$DD_HOLD/stop" ]; do sleep 0.05; done
+'''
+            waiting_env = component_env(home, "42", DD_HOLD=str(hold))
+            waiting = subprocess.Popen(["bash", "-c", waiting_script, "test", str(base)],
+                env=waiting_env, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+            try:
+                deadline = time.time() + 10
+                while not (hold / "ready").exists() and time.time() < deadline:
+                    time.sleep(0.05)
+                self.assertTrue((hold / "ready").exists())
+                reader = subprocess.Popen(["bash", "-c", run_script, "test", str(base)],
+                    env=component_env(home, "44"), stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+                time.sleep(0.4)
+                self.assertIsNone(reader.poll(), "run verb did not wait for the component lock")
+                (hold / "stop").write_text("")
+                waiting.communicate(timeout=10)
+                _, error = reader.communicate(timeout=10)
+                self.assertEqual(waiting.returncode, 0)
+                self.assertEqual(reader.returncode, 0, error)
+            finally:
+                if waiting.poll() is None:
+                    waiting.kill()
+
     def test_a_component_lock_failure_stops_the_launch(self):
         rel = "files/lib/wine/dxvk/aarch64-windows/d3d11.dll"
         with tempfile.TemporaryDirectory() as tmp:
@@ -2439,7 +2671,7 @@ dd_components "$1"
                     target = base / rel
                     target.parent.mkdir(parents=True)
                     target.write_text("stock")
-                    env = dict(os.environ, HOME=str(home), STEAM_COMPAT_DATA_PATH="/steam/compatdata/42")
+                    env = component_env(home)
                     if mode == "open":
                         (components / "locks").write_text("not a folder")
                     else:
@@ -2471,7 +2703,7 @@ dd_components "$1"
                 "42\tproton\tbuild-1\tdxvk\tfiles/lib/wine/dxvk/aarch64-windows/d3d11.dll\t%s\t%s\n"
                 % (hashlib.sha256(game.read_bytes()).hexdigest(), game))
             script = COMPAT["DD_COMPONENTS_SETUP"] + '\nverb=waitforexitandrun; dd_components "$1"\n'
-            env = dict(os.environ, HOME=str(home), STEAM_COMPAT_DATA_PATH="/steam/compatdata/42")
+            env = component_env(home)
             subprocess.run(["bash", "-c", script, "test", str(base)], env=env, check=True)
             self.assertEqual(target.read_text(), "game")
 
@@ -2501,7 +2733,7 @@ dd_components "$1"
                 "42\tproton\tbuild-1\tdxvk\tfiles/lib/wine/dxvk/aarch64-windows/d3d8.dll\t-\t-\n"
                 % (hashlib.sha256(game.read_bytes()).hexdigest(), game))
             script = COMPAT["DD_COMPONENTS_SETUP"] + '\nverb=waitforexitandrun; dd_components "$1"\n'
-            env = dict(os.environ, HOME=str(home), STEAM_COMPAT_DATA_PATH="/steam/compatdata/42")
+            env = component_env(home)
             subprocess.run(["bash", "-c", script, "test", str(base)], env=env, check=True)
             self.assertEqual(target.read_text(), "game")
             self.assertFalse(removed.exists())
@@ -2542,8 +2774,7 @@ dd_components "$1"
             selection.write_text("".join(rows))
             saved = selection.read_bytes()
             script = COMPAT["DD_COMPONENTS_SETUP"] + '\nverb=waitforexitandrun; dd_components "$1"\n'
-            env = dict(os.environ, HOME=str(home), STEAM_COMPAT_DATA_PATH="/steam/compatdata/42",
-                       DROIDDECK_POWERVR_RUNTIME="/system_vulkan/runtime")
+            env = component_env(home, DROIDDECK_POWERVR_RUNTIME="/system_vulkan/runtime")
 
             subprocess.run(["bash", "-c", script, "test", str(base)], env=env, check=True)
 
@@ -2600,7 +2831,7 @@ dd_components "$1"
             script = COMPAT["DD_COMPONENTS_SETUP"] + '\nverb=waitforexitandrun; dd_components "$1"\n'
             run = lambda tool, app: subprocess.run(
                 ["bash", "-c", script, "test", str(root / tool)], check=True, capture_output=True,
-                env=dict(os.environ, HOME=str(home), STEAM_COMPAT_DATA_PATH="/steam/compatdata/" + app))
+                            env = component_env(home, app))
 
             run(bionic, "42")
             self.assertEqual((root / bionic / unix).read_text(), "bundled " + unix)
@@ -2640,7 +2871,7 @@ dd_components "$1"
                 "999999999999999999999999999", "not-an-id", "1+1", "",
             ):
                 with self.subTest(prefix=value):
-                    env = dict(os.environ, HOME=str(root), STEAM_COMPAT_DATA_PATH="/steam/compatdata/" + value)
+                    env = component_env(root, value)
                     target.write_text("untouched")
                     subprocess.run(["bash", "-c", script, "test", str(base)], env=env, check=True, capture_output=True)
                     scope = MODULE["game_id"](env)
@@ -2648,7 +2879,7 @@ dd_components "$1"
                     self.assertEqual(target.read_text(), expected)
             for app, expected in (("42", "42"), ("4294967295", "4294967295"), ("43", "*"), ("", "*"), ("x", "*")):
                 with self.subTest(shared=app):
-                    env = dict(os.environ, HOME=str(root), STEAM_COMPAT_DATA_PATH="/steam/compatdata/2929927072", SteamAppId=app)
+                    env = component_env(root, "2929927072", SteamAppId=app)
                     target.write_text("untouched")
                     subprocess.run(["bash", "-c", script, "test", str(base)], env=env, check=True, capture_output=True)
                     self.assertEqual(MODULE["game_id"](env), app if app in {"42", "4294967295", "43"} else "2929927072")
@@ -2658,7 +2889,7 @@ dd_components "$1"
                 (str(42 << 32 | 0x02000001), "*"), (str(42 << 32 | 0x02000000 | 1 << 64), "*"), ("33554432", "*"), ("x", "*"),
             ):
                 with self.subTest(direct=game):
-                    env = dict(os.environ, HOME=str(root), STEAM_COMPAT_DATA_PATH="/steam/compatdata/2929927072", SteamAppId="0", SteamGameId=game)
+                    env = component_env(root, "2929927072", SteamAppId="0", SteamGameId=game)
                     target.write_text("untouched")
                     subprocess.run(["bash", "-c", script, "test", str(base)], env=env, check=True, capture_output=True)
                     self.assertEqual(MODULE["game_id"](env), expected if expected != "*" else "2929927072")
@@ -2784,7 +3015,7 @@ fi
 '''
 
             def env(app, hold_dir=None):
-                values = dict(os.environ, HOME=str(root), STEAM_COMPAT_DATA_PATH="/steam/compatdata/" + app)
+                values = component_env(root, app)
                 if hold_dir:
                     values["DD_HOLD"] = str(hold_dir)
                 return values
@@ -3993,6 +4224,56 @@ fi
         result = MODULE["apply_config"]({}, config, "42", {"WINEDLLOVERRIDES": "d3dgear64=d"})
         self.assertEqual(result["WINEDLLOVERRIDES"], "d3dgear64=d;" + own)
 
+    def test_normalized_fix_and_game_merge_deduplicates_repeated_entries_before_dropping_the_shared_layer(self):
+        compact = ",".join("d%04d" % i for i in range(1300)) + "=n"
+        distinct = ["g%04d=b" % i for i in range(1000)]
+        own = ";".join(distinct + ["g0000=b"] * 24)
+        self.assertEqual(len(own), 8191)
+        self.assertGreater(len("d3dgear64=d;" + own), 8192)
+        config = {"version": 1, "shared": {"WINEDLLOVERRIDES": compact},
+                  "games": {"42": {"WINEDLLOVERRIDES": own}}}
+        result = MODULE["apply_config"]({}, config, "42", {"WINEDLLOVERRIDES": "d3dgear64=d"})
+        value = result["WINEDLLOVERRIDES"]
+        self.assertEqual(value, "d3dgear64=d;" + ";".join(distinct))
+        self.assertLessEqual(len(value), 8192)
+        self.assertEqual(value.count("g0000=b"), 1)
+
+    def test_normalized_launcher_and_game_merge_keeps_launcher_overrides_before_the_stored_value(self):
+        shared = "s" + "x" * 187 + "=d"
+        distinct = ["g%04d=b" % i for i in range(1000)]
+        own = ";".join(distinct + ["g0000=b"] * 23)
+        self.assertEqual(len(shared), 190)
+        self.assertEqual(len(own), 8183)
+        inherited = "steam_api64=n,b;lsteamclient=d"
+        config = {"version": 1, "shared": {"WINEDLLOVERRIDES": shared},
+                  "games": {"42": {"WINEDLLOVERRIDES": own}}}
+        result = MODULE["apply_config"]({"WINEDLLOVERRIDES": inherited}, config, "42")
+        value = result["WINEDLLOVERRIDES"]
+        self.assertEqual(value, inherited + ";" + ";".join(distinct))
+        self.assertLessEqual(len(value), 8192)
+        self.assertEqual(value.count("g0000=b"), 1)
+
+    def test_a_quoted_mode_token_keeps_the_unquoted_mode_of_the_same_override(self):
+        self.assertEqual(MODULE["merge_overrides"]("d3d11=b", 'd3d11=n,"unused"'), 'd3d11=n,"unused"')
+        config = {"version": 1, "shared": {},
+                  "games": {"42": {"WINEDLLOVERRIDES": 'd3d11=n,"unused"'}}}
+        result = MODULE["apply_config"]({"WINEDLLOVERRIDES": "d3d11=b"}, config, "42")
+        self.assertEqual(result["WINEDLLOVERRIDES"], 'd3d11=n,"unused"')
+
+    def test_automatic_overrides_do_not_opt_out_of_the_keyboard_helper_but_explicit_ones_do(self):
+        env = {"WINEDLLOVERRIDES": "tabtip.exe=n,b;lsteamclient=d",
+               "DROIDDECK_AUTOMATIC_OVERRIDES": "tabtip.exe;lsteamclient"}
+        self.assertIsNotNone(MODULE["keyboard_helper_off"](env))
+        self.assertEqual(env["WINEDLLOVERRIDES"], "tabtip.exe=n,b;lsteamclient=d;tabtip.exe=d")
+        env = {"WINEDLLOVERRIDES": "tabtip.exe=n,b;lsteamclient=d",
+               "DROIDDECK_AUTOMATIC_OVERRIDES": "tabtip.exe;lsteamclient"}
+        config = {"version": 1, "shared": {},
+                  "games": {"42": {"WINEDLLOVERRIDES": "tabtip.exe=b"}}}
+        result = MODULE["apply_config"](env, config, "42")
+        self.assertEqual(result["WINEDLLOVERRIDES"], "tabtip.exe=b;lsteamclient=d")
+        self.assertEqual(result["DROIDDECK_AUTOMATIC_OVERRIDES"], "lsteamclient")
+        self.assertIsNone(MODULE["keyboard_helper_off"](result))
+
     def test_the_inherited_merge_keeps_the_launcher_overrides_by_using_the_compact_form(self):
         compact = ",".join("d%04d" % i for i in range(1022)) + "=n"
         config = {"version": 1, "shared": {"WINEDLLOVERRIDES": compact}}
@@ -4037,22 +4318,24 @@ fi
     def test_the_inherited_merge_keeps_launcher_overrides_before_the_stored_value(self):
         shared = ",".join("d%04d" % i for i in range(1300)) + "=n"
         own = ",".join("g%04d" % i for i in range(60)) + "=b"
+        expanded = ";".join("g%04d=b" % i for i in range(60))
         config = {"version": 1, "shared": {"WINEDLLOVERRIDES": shared},
                   "games": {"42": {"WINEDLLOVERRIDES": own}}}
         result = MODULE["apply_config"]({"WINEDLLOVERRIDES": "steam_api64=n,b;lsteamclient=d"},
                                         config, "42", {"WINEDLLOVERRIDES": "d3dgear64=d"})
         self.assertEqual(result["WINEDLLOVERRIDES"],
-                         "steam_api64=n,b;lsteamclient=d;d3dgear64=d;" + own)
+                         "steam_api64=n,b;lsteamclient=d;d3dgear64=d;" + expanded)
 
     def test_the_inherited_merge_keeps_launcher_overrides_without_an_automatic_fix(self):
         shared = ",".join("d%04d" % i for i in range(1300)) + "=n"
         own = ",".join("g%04d" % i for i in range(60)) + "=b"
+        expanded = ";".join("g%04d=b" % i for i in range(60))
         config = {"version": 1, "shared": {"WINEDLLOVERRIDES": shared},
                   "games": {"42": {"WINEDLLOVERRIDES": own}}}
         result = MODULE["apply_config"]({"WINEDLLOVERRIDES": "steam_api64=n,b;lsteamclient=d"},
                                         config, "42")
         self.assertEqual(result["WINEDLLOVERRIDES"],
-                         "steam_api64=n,b;lsteamclient=d;" + own)
+                         "steam_api64=n,b;lsteamclient=d;" + expanded)
 
     def test_the_raw_candidate_is_skipped_when_it_contains_a_nul(self):
         compact = ",".join("d%04d" % i for i in range(1022)) + '=n;bad="\0"'

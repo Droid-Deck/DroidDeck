@@ -150,12 +150,22 @@ dd_components() {
   base=$1
   cm_dir="${HOME:-/root}/.local/share/droiddeck-components"
   cm_list="$cm_dir/desired.tsv"
-  [ "${verb:-}" = waitforexitandrun ] || return 0
-  case "${STEAM_COMPAT_DATA_PATH:-}" in ''|*/compatdata/0|*/compatdata/0/|*/compatdata/0-*) return 0 ;; esac
-  [ -f "$cm_list" ] || return 0
+  if [ "${verb:-}" != waitforexitandrun ]; then
+    [ -f "$cm_list" ] || [ -d "$cm_dir/applied" ] || return 0
+  else
+    case "${STEAM_COMPAT_DATA_PATH:-}" in ''|*/compatdata/0|*/compatdata/0/|*/compatdata/0-*) return 0 ;; esac
+    [ -f "$cm_list" ] || return 0
+  fi
   # Hold the shared tool for selection and the whole launch: another launch with a different
-  # saved profile must not replace or remove files under this one.
-  cm_lock=$(printf '%s' "$base" | sha256sum | cut -d' ' -f1)
+  # saved profile must not replace or remove files under this one. Paths that differ only by a
+  # trailing slash or symlink name share one journal key; a legacy raw-path journal is still read.
+  cm_tool=${base##*/}
+  cm_build=$(awk 'NR == 1 { print $2 }' "$base/version" 2>/dev/null)
+  cm_build_key=$(printf '%s' "$cm_build" | sha256sum | cut -d' ' -f1)
+  cm_base_norm=$(cd "$base" 2>/dev/null && pwd -P)
+  [ -n "$cm_base_norm" ] || cm_base_norm=${base%/}
+  cm_lock=$(printf '%s' "$cm_base_norm" | sha256sum | cut -d' ' -f1)
+  cm_lock_raw=$(printf '%s' "$base" | sha256sum | cut -d' ' -f1)
   if command -v flock >/dev/null 2>&1; then
     if ! mkdir -p "$cm_dir/locks" 2>/dev/null || ! { exec 9>>"$cm_dir/locks/$cm_lock.lock"; } 2>/dev/null; then
       echo "droiddeck-proton: components: could not open the component lock" >&2
@@ -165,6 +175,18 @@ dd_components() {
       echo "droiddeck-proton: components: could not lock the component selection" >&2
       return 1
     fi
+  fi
+  cm_state="$cm_dir/applied/$cm_lock/$cm_build_key"
+  cm_legacy_state="$cm_dir/applied/$cm_lock_raw/$cm_build_key"
+  if [ "${verb:-}" != waitforexitandrun ]; then
+    if [ -e "$cm_state/updating" ] || { [ "$cm_legacy_state" != "$cm_state" ] && [ -e "$cm_legacy_state/updating" ]; }; then
+      echo "droiddeck-proton: components: $cm_tool has an incomplete component change; refusing the shared-tool launch" >&2
+      return 1
+    fi
+    return 0
+  fi
+  if [ ! -e "$cm_state/files.tsv" ] && [ "$cm_legacy_state" != "$cm_state" ] && [ -e "$cm_legacy_state/files.tsv" ]; then
+    cm_state="$cm_legacy_state"
   fi
   cm_app=${STEAM_COMPAT_DATA_PATH}
   while [[ "$cm_app" == */ ]]; do cm_app=${cm_app%/}; done
@@ -202,8 +224,6 @@ dd_components() {
     echo "droiddeck-proton: components: invalid game prefix, left as it is" >&2
     return 0
   fi
-  cm_tool=${base##*/}
-  cm_build=$(awk 'NR == 1 { print $2 }' "$base/version" 2>/dev/null)
   cm_fixed=0
   cm_checked=0
   cm_selected=$(awk -F '\\t' -v app="$cm_app" -v tool="$cm_tool" -v build="$cm_build" '
@@ -223,6 +243,7 @@ dd_components() {
   }
   local cm_rows=() cm_files=() row h p cm_tmp
   local -A cm_sums=()
+  local -A cm_cur=()
   local -A cm_taken=()
   local -A cm_owned=()
   local -A cm_staged_src=()
@@ -243,13 +264,11 @@ dd_components() {
   fi
   # An absent component row means the tool's stock files: keep the first state seen before an
   # override, tied to the installed build, and put it back when a later title selects no row.
-  local cm_build_key cm_state cm_orig cm_backup cm_key cm_hash cm_c cm_r cm_s cm_f cm_tmp cm_mode
+  local cm_backup cm_key cm_hash cm_c cm_r cm_s cm_f cm_tmp cm_mode
   local cm_ok=1 comp rel sum src cm_stage="" cm_new cm_i=0
   local -A cm_saved=()
   local -A cm_done=()
   local -a cm_staged=() cm_added=()
-  cm_build_key=$(printf '%s' "$cm_build" | sha256sum | cut -d' ' -f1)
-  cm_state="$cm_dir/applied/$cm_lock/$cm_build_key"
   cm_orig="$cm_state/files.tsv"
   cm_backup="$cm_state/original"
   [ -n "${DROIDDECK_POWERVR_RUNTIME:-}" ] && cm_owned[dxvk]=1
@@ -294,9 +313,12 @@ dd_components() {
   for row in "${cm_rows[@]}"; do
     IFS=$'\\t' read -r comp rel sum src <<< "$row"
     cm_i=$((cm_i + 1))
-    [ "$src" = "-" ] && continue
+    if [ -z "${cm_cur[$rel]+x}" ]; then
+      if [ -f "$base/$rel" ]; then cm_cur["$rel"]="${cm_sums[$base/$rel]:-missing}"; else cm_cur["$rel"]="-"; fi
+    fi
+    if [ "$src" = "-" ]; then cm_cur["$rel"]="-"; continue; fi
+    if [ "${cm_cur[$rel]}" = "$sum" ]; then continue; fi
     cm_f="$base/$rel"
-    if [ -f "$cm_f" ] && [ "${cm_sums[$cm_f]:-}" = "$sum" ]; then continue; fi
     if [ ! -f "$src" ]; then
       [ -n "$cm_stage" ] && rm -rf "$cm_stage"
       echo "droiddeck-proton: components: $comp source missing ($src), refusing the partial selection" >&2
@@ -315,6 +337,7 @@ dd_components() {
       return 1
     fi
     cm_staged_src["$cm_i"]="$cm_new"
+    cm_cur["$rel"]="$sum"
   done
   # Plan every new recovery record and its backup before any component file changes. One
   # journal commit covers all rows, so a failure leaves the live files and journal intact.
@@ -377,6 +400,13 @@ dd_components() {
     [ -n "$cm_stage" ] && rm -rf "$cm_stage"
     echo "droiddeck-proton: components: could not save the original component state" >&2
     return 1
+  fi
+  if [ ${#cm_saved[@]} -gt 0 ] || [ -f "$cm_orig" ]; then
+    if ! mkdir -p "$cm_state" || ! : > "$cm_state/updating"; then
+      [ -n "$cm_stage" ] && rm -rf "$cm_stage"
+      echo "droiddeck-proton: components: could not record the component change" >&2
+      return 1
+    fi
   fi
   for row in "${!cm_saved[@]}"; do
     cm_c=${row%%$'\\t'*}
@@ -474,6 +504,8 @@ dd_components() {
     echo "droiddeck-proton: components: re-applied $cm_fixed of $cm_checked file(s) in $cm_tool before this launch" >&2
     printf '%s\\t%s\\t%s\\n' "$(date +%s)" "$cm_tool" "$cm_fixed" >> "$cm_dir/reapplied.log"
   fi
+  rm -f "$cm_state/updating"
+  rmdir "$cm_backup" "$cm_state" 2>/dev/null || true
   return 0
 }
 """
@@ -2457,18 +2489,39 @@ def x64_repoint(steam_root, tool, live=False, arm_root=None):
     return moved
 
 
+def component_lock(base):
+    return hashlib.sha256(os.path.realpath(base).encode()).hexdigest()
+
+
 def recover_components(base):
+    import fcntl
+    raw_base = base
+    base = os.path.realpath(base)
     cm_dir = os.path.join(os.environ.get("HOME", "/root"), ".local/share/droiddeck-components")
+    lock = component_lock(base)
+    lock_path = os.path.join(cm_dir, "locks", lock + ".lock")
+    lock_fd = None
     try:
+        os.makedirs(os.path.dirname(lock_path), exist_ok=True)
+        lock_fd = os.open(lock_path, os.O_RDWR | os.O_CREAT, 0o644)
+        fcntl.flock(lock_fd, fcntl.LOCK_EX)
         with open(os.path.join(base, "version"), encoding="utf-8", errors="replace") as f:
             fields = f.readline().split()
         build = fields[1] if len(fields) > 1 else ""
-        lock = hashlib.sha256(base.encode()).hexdigest()
         build_key = hashlib.sha256(build.encode()).hexdigest()
-        state = os.path.join(cm_dir, "applied", lock, build_key)
-        journal = os.path.join(state, "files.tsv")
-        if not os.path.lexists(journal):
-            print("steam-compatibility: no pending component restore for %s" % base)
+        legacy_paths = [raw_base, os.path.normpath(raw_base), raw_base.rstrip(os.sep), raw_base.rstrip(os.sep) + os.sep]
+        locks = [lock] + [hashlib.sha256(path.encode()).hexdigest()
+                          for path in legacy_paths if path]
+        state = None
+        journal = None
+        for key in dict.fromkeys(locks):
+            candidate = os.path.join(cm_dir, "applied", key, build_key)
+            candidate_journal = os.path.join(candidate, "files.tsv")
+            if os.path.lexists(candidate_journal):
+                state, journal = candidate, candidate_journal
+                break
+        if state is None:
+            print("steam-compatibility: no pending component restore for %s" % raw_base)
             return True
         with open(journal, encoding="utf-8", errors="replace") as f:
             lines = f.read().splitlines()
@@ -2492,8 +2545,8 @@ def recover_components(base):
                     return False
                 parent = os.path.dirname(target)
                 os.makedirs(parent, exist_ok=True)
-                descriptor, temp = tempfile.mkstemp(prefix=os.path.basename(target) + ".dd-orig.", dir=parent)
-                os.close(descriptor)
+                temp_fd, temp = tempfile.mkstemp(prefix=os.path.basename(target) + ".dd-orig.", dir=parent)
+                os.close(temp_fd)
                 try:
                     shutil.copyfile(backup, temp)
                     shutil.copystat(backup, temp)
@@ -2511,12 +2564,25 @@ def recover_components(base):
                 except OSError as error:
                     print("steam-compatibility: could not remove %s (%s)" % (rel, error), file=sys.stderr)
                     return False
-        shutil.rmtree(state)
+        # Retire the journal before its backups: a cleanup failure must not leave a journal that
+        # names deleted backups.
+        try:
+            os.remove(journal)
+        except OSError as error:
+            print("steam-compatibility: could not retire component journal for %s (%s)" % (base, error), file=sys.stderr)
+            return False
+        try:
+            shutil.rmtree(state)
+        except OSError as error:
+            print("steam-compatibility: could not remove component backups for %s (%s)" % (base, error), file=sys.stderr)
         print("steam-compatibility: completed pending component restore for %s" % base)
         return True
     except OSError as error:
         print("steam-compatibility: could not recover component state (%s)" % error, file=sys.stderr)
         return False
+    finally:
+        if lock_fd is not None:
+            os.close(lock_fd)
 
 
 def main():
