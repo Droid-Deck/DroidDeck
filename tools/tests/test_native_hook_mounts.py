@@ -29,6 +29,19 @@ int main(int argc, char **argv) {
       printf("%s\t%s\n", argv[i], value ? value : "-");
       continue;
     }
+    if (strcmp(argv[i], "sibling-policy") == 0) {
+      int fd = open("/mnt/card/bin", O_RDONLY | O_DIRECTORY);
+      int can_run = fd >= 0 && faccessat(fd, "tool", X_OK, 0) == 0;
+      int removed = fd >= 0 && unlinkat(fd, "discard", 0) == 0;
+      int moved = rename("/mnt/card/bin", "/mnt/card/old") == 0 &&
+                  rename("/mnt/card/new", "/mnt/card/bin") == 0;
+      int replacement = moved && fstatat(fd, "replacement", &st, 0) == 0;
+      int child = moved ? openat(fd, "replacement", O_RDONLY) : -1;
+      printf("%s\t%d\t%d\t%d\t%d\n", argv[i], can_run, removed, replacement, child >= 0);
+      if (child >= 0) close(child);
+      if (fd >= 0) close(fd);
+      continue;
+    }
     if (strncmp(argv[i], "parent:", 7) == 0) {
       char dir[4096];
       snprintf(dir, sizeof(dir), "%s", argv[i] + 7);
@@ -232,7 +245,7 @@ class NativeHookMountTest(unittest.TestCase):
             if syscalls and not shutil.which("strace"):
                 self.skipTest("no strace")
             if syscalls:
-                cmd = ["strace", "-f", "-qq", "-e", "trace=openat,readlinkat,newfstatat,fstatat64,statx"]
+                cmd = ["strace", "-f", "-qq", "-e", "trace=openat,readlinkat,newfstatat,fstatat64,statx,unlinkat"]
                 cmd += [arg for key, value in hook_env.items() for arg in ("-E", f"{key}={value}")]
             else:
                 cmd = []
@@ -620,6 +633,19 @@ class NativeHookMountTest(unittest.TestCase):
             for path in ("sub/file.txt", "sub/no-such-file"):
                 self.assertEqual(path in stats, relative, table)
             self.assertNotIn("runtime/Some Game/game.txt", stats)
+
+    def test_sibling_lookup_keeps_policy_paths_and_rechecks_a_moved_directory(self):
+        card = Path(self.tmp.name) / "policy-card"
+        (card / "bin").mkdir(parents=True)
+        (card / "new").mkdir()
+        (card / "bin/tool").write_text("tool")
+        (card / "bin/discard").touch()
+        (card / "new/replacement").touch()
+        binds = f"{card}:/mnt/card|{self.library}:/mnt/card/bin/runtime"
+        table = [("/", "ext4", "/dev/root"), (str(card.resolve()), "exfat", "/dev/sdb1")]
+        result, log = self.run_probe("sibling-policy", binds=binds, mounts=table, syscalls=True)
+        self.assertEqual(result["sibling-policy"], ["1", "1", "1", "1"])
+        self.assertIn(f'"{card.resolve()}/bin/discard"', log)
 
     def test_relative_parent_walks_inside_mounts_without_links_stay_relative(self):
         real, _, _ = self.links_volume()

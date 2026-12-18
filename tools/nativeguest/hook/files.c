@@ -372,7 +372,7 @@ int openat(int dirfd, const char *pathname, int flags, ...) {
     static int (*orig_openat)(int, const char *, int, ...) = NULL;
     if (!orig_openat) orig_openat = (int (*)(int, const char *, int, ...))dlsym(RTLD_NEXT, "openat");
     init_ddnatv_hook();
-    DDNATV_AT_REMAP(dirfd, pathname);
+    DDNATV_AT_LOOKUP(dirfd, pathname, (flags & (O_ACCMODE | O_TRUNC)) == O_RDONLY && !open_needs_mode(flags));
     char exe_buf[PATH_MAX];
     if (is_proc_self_exe(pathname)) {
         if (g_real_exe[0] != '\0') {
@@ -813,7 +813,7 @@ int fstatat(int dirfd, const char *pathname, struct stat *statbuf, int flags) {
     static int (*orig_fstatat)(int, const char *, struct stat *, int) = NULL;
     if (!orig_fstatat) orig_fstatat = (int (*)(int, const char *, struct stat *, int))dlsym(RTLD_NEXT, "fstatat");
     const char *given = pathname;
-    DDNATV_AT_REMAP(dirfd, pathname);
+    DDNATV_AT_LOOKUP(dirfd, pathname, 1);
     char buf[PATH_MAX];
     const char *target = (pathname && pathname[0] == '/') ? ((flags & AT_SYMLINK_NOFOLLOW) ? rewrite_path : rewrite_path_follow)(pathname, buf, sizeof(buf)) : pathname;
     int ret = orig_fstatat ? orig_fstatat(dirfd, target, statbuf, flags) : -1;
