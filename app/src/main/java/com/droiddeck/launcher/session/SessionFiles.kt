@@ -767,7 +767,6 @@ object SessionFiles {
     // download speeds in bytes rather than bits, and the library sorted by recently played. A value is written once per account and only when the key is
     // absent, so a later choice made in Steam is never overridden. Runs while Steam is stopped, as it keeps the
     // file in memory and rewrites it.
-    // /
     internal fun seedUserDefaults(steamHome: File) {
         val users = File(steamHome, "userdata").listFiles { f -> f.isDirectory && f.name.all(Char::isDigit) && f.name != "0" } ?: return
         for (user in users) {
@@ -968,7 +967,6 @@ object SessionFiles {
 
     // A session bus admits only its owner, and with droiddeck-user (the native hook's ordinary
     // user) a root process and a user's share the bus while the kernel sees one Android uid.
-    // /
     private fun writeSessionBusPolicy(etc: File) {
         val xml = """<!DOCTYPE busconfig PUBLIC "-//freedesktop//DTD D-Bus Bus Configuration 1.0//EN"
  "http://www.freedesktop.org/standards/dbus/1.0/busconfig.dtd">
