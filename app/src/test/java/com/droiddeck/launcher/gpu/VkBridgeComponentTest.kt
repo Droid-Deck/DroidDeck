@@ -203,4 +203,21 @@ class VkBridgeComponentTest {
     fun noSessionsServerKilledMeansNoReason() {
         assertEquals(null, VkBridgeComponent.killedDuringSession(waitMs = 0L))
     }
+
+    @Test
+    fun bridgeSessionsKeepAngleOffProtectedQueues() {
+        assertEquals(listOf("ANGLE_FEATURE_OVERRIDES_DISABLED=supportsProtectedMemory"), VkBridgeComponent.GUEST_ENV)
+    }
+
+    @Test
+    fun onlyTheBridgePathAddsTheAngleOverride() {
+        var dir: File? = File("").absoluteFile
+        val rel = "app/src/main/java/com/droiddeck/launcher/session/SessionService.kt"
+        while (dir != null && !File(dir, rel).isFile) dir = dir.parentFile
+        val src = File(dir!!, rel).readText()
+        val bridge = src.substringAfter("private fun startVkBridge(").substringBefore("\n    private fun ")
+        assertTrue(bridge.contains("VkBridgeComponent.GUEST_ENV"))
+        assertEquals(2, src.split("VkBridgeComponent.GUEST_ENV").size)
+        assertFalse(src.contains("ANGLE_FEATURE_OVERRIDES"))
+    }
 }

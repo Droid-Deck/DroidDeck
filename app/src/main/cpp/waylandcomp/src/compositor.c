@@ -1133,6 +1133,7 @@ static void take_dmabuf(struct surface *s, struct dmabuf_buffer *b, struct wl_re
                   b->format, (unsigned long long)b->modifier);
         }
     }
+    vkp_image_note_commit(b->img);
     if (s->shm_img) { vkp_image_destroy(s->shm_img); s->shm_img = NULL; }
     if (s->announced_vulkan && s->buf_w && s->buf_h &&
         (s->buf_w != b->width || s->buf_h != b->height)) {
@@ -1435,6 +1436,7 @@ static void cursor_publish_buffer(struct surface *s, struct wl_resource *buffer)
             if (!db->img) db->import_failed = 1;
         }
         if (!db->img) return;
+        vkp_image_note_commit(db->img);
         struct pollfd p = {.fd = db->fd[0], .events = POLLIN};
         int r;
         do { r = poll(&p, 1, 100); } while (r < 0 && errno == EINTR);
