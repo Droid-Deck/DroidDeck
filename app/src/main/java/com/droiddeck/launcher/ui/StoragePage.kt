@@ -63,6 +63,8 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -134,7 +136,7 @@ internal fun StoragePanel(s: FrontEndState, a: FrontEndActions) {
     var cleanup by remember { mutableStateOf(false) }
     val report = StorageState.report
     val summary = report?.let { remember(it) { StorageSummary.of(it) } } ?: StorageState.saved
-    LaunchedEffect(ctx) { StorageState.loadGameFilePreservation(ctx) }
+    LaunchedEffect(ctx) { withContext(Dispatchers.IO) { StorageState.loadGameFilePreservation(ctx) } }
     LaunchedEffect(Unit) { StorageState.refresh(ctx); AgentStorage.measure(ctx) }
     LaunchedEffect(s.sessionRunning) { if (!s.sessionRunning) StorageState.refresh(ctx, force = report != null) }
     if (summary == null) {
@@ -157,7 +159,7 @@ internal fun StoragePanel(s: FrontEndState, a: FrontEndActions) {
     } else if (report == null) Overview(summary, s.sessionRunning, onCleanUp = { cleanup = true }, onOpen = { view = it })
     else when (view) {
         "games" -> GamesView(report, s.sessionRunning, a) { view = "overview" }
-        "data" -> GameDataView(report, s.sessionRunning) { view = "overview" }
+        "data" -> GameDataView(report, s.sessionRunning, onBack = { view = "overview" }, onOpenCleanup = { cleanup = true })
         "components" -> ComponentsView(report, s.sessionRunning) { view = "overview" }
         "desktop" -> DesktopView(report, s.sessionRunning) { view = "overview" }
         "stores" -> StoreGamesView(report, s.sessionRunning) { view = "overview" }
@@ -884,7 +886,7 @@ private fun ToolList(tools: List<ToolUsage>, sessionRunning: Boolean, onRemove: 
 @Composable
 internal fun LowSpaceDialog(free: Long, warn: Boolean, onWarnChange: (Boolean) -> Unit, onFreeUp: () -> Unit, onPlay: () -> Unit, onDismiss: () -> Unit) {
     val ctx = LocalContext.current
-    LaunchedEffect(ctx) { StorageState.loadGameFilePreservation(ctx) }
+    LaunchedEffect(ctx) { withContext(Dispatchers.IO) { StorageState.loadGameFilePreservation(ctx) } }
     val colors = MaterialTheme.colorScheme
     val pal = LocalPalette.current
     val report = StorageState.report
@@ -1039,7 +1041,7 @@ private fun ConfirmDialog(title: String, body: String, confirm: String, danger: 
 private class DataTarget(val key: String, val label: String, val prefixes: List<Pair<java.io.File, Long>>, val shaders: List<Pair<java.io.File, Long>>)
 
 @Composable
-private fun GameDataView(report: StorageReport, sessionRunning: Boolean, onBack: () -> Unit) {
+private fun GameDataView(report: StorageReport, sessionRunning: Boolean, onBack: () -> Unit, onOpenCleanup: () -> Unit) {
     val ctx = LocalContext.current
     val busy = sessionRunning || StorageState.busy
     var confirm by remember { mutableStateOf<com.droiddeck.launcher.storage.Leftover?>(null) }
@@ -1103,7 +1105,15 @@ private fun GameDataView(report: StorageReport, sessionRunning: Boolean, onBack:
                 safeLabel, null, safe.sumOf { it.bytes }, unsure.isEmpty(),
                 pill = { Pill(stringResource(R.string.storage_tag_safe), LocalPalette.current.good) },
                 selected = "safe" in picked, selectable = !busy, onSelect = { toggle("safe") },
-                action = { SecondaryButton(stringResource(R.string.storage_remove), compact = true, enabled = !busy) { StorageState.clean(ctx, setOf(CleanItem.LEFTOVERS)) { } } },
+                action = {
+                    if (StorageState.preserveGameFiles) {
+                        SecondaryButton(stringResource(R.string.storage_clean_up), compact = true, enabled = !busy) { onOpenCleanup() }
+                    } else {
+                        SecondaryButton(stringResource(R.string.storage_remove), compact = true, enabled = !busy && !StorageState.preserveGameFiles) {
+                            if (!StorageState.preserveGameFiles) StorageState.clean(ctx, setOf(CleanItem.LEFTOVERS)) { }
+                        }
+                    }
+                },
             )
             unsure.forEachIndexed { i, l ->
                 val key = "left:${leftoverKey(l)}"
