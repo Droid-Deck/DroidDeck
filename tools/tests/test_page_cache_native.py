@@ -85,7 +85,12 @@ import java.util.Set;
 
 class PageCacheNative {
     static final int FALLBACK = 0, COMPLETE = 1, PARTIAL = 2;
-    static native int collect(byte[] root, long minimum, ArrayList<byte[]> results, java.util.function.BooleanSupplier active);
+    static native int collect(byte[] root, long minimum, ArrayList<byte[]> results, java.util.function.BooleanSupplier active, int[] watch);
+    static native boolean unchanged(int[] watch, byte[] root, long minimum);
+    static native void closeWatch(int fd);
+    static int collect(byte[] root, long minimum, ArrayList<byte[]> results, java.util.function.BooleanSupplier active) {
+        return collect(root, minimum, results, active, null);
+    }
     static native int fadviseDontNeed(byte[] path);
 
     static void expect(String root, int status, String... expected) {
@@ -151,6 +156,41 @@ class PageCacheNative {
         expect("deep", PARTIAL, "deep/first", deep.resolve("leaf").toString());
 
         long fds = openCount();
+        Path apps = Files.createDirectories(Path.of("card/steamapps"));
+        Path dir = Files.createDirectories(apps.resolve("common/game"));
+        Path small = Files.writeString(dir.resolve("small"), "1");
+        Path manifest = apps.resolve("appmanifest.acf");
+        byte[] card = "card".getBytes();
+        for (String change : new String[]{"grow", "new", "rename", "manifest", "remove", "moveRoot"}) {
+            int[] watch = {-1, 0, 0};
+            if (collect(card, 4, new ArrayList<>(), () -> true, watch) != COMPLETE || watch[0] < 0)
+                throw new AssertionError("incomplete watch");
+            try {
+                if (!unchanged(watch, card, 4)) throw new AssertionError("idle " + change);
+                Files.writeString(manifest, "a");
+                Files.move(manifest, apps.resolve("temp"));
+                Files.delete(apps.resolve("temp"));
+                if (!unchanged(watch, card, 4)) throw new AssertionError("small manifest");
+                switch (change) {
+                    case "grow" -> Files.writeString(small, "1234");
+                    case "new" -> Files.writeString(dir.resolve("extra"), "1234");
+                    case "rename" -> Files.move(dir.resolve("extra"), dir.resolve("other"));
+                    case "manifest" -> Files.writeString(manifest, "1234");
+                    case "remove" -> Files.delete(small);
+                    case "moveRoot" -> Files.move(Path.of("card"), Path.of("old"));
+                }
+                if (unchanged(watch, card, 4)) throw new AssertionError(change);
+            } finally {
+                closeWatch(watch[0]);
+                Files.deleteIfExists(manifest);
+            }
+        }
+        Files.writeString(Path.of("faults/disappeared"), "1234");
+        for (String rootName : new String[]{"deep", "fallback", "faults"}) {
+            int[] watch = {-1, 0, 0};
+            collect(rootName.getBytes(), 4, new ArrayList<>(), () -> true, watch);
+            if (watch[0] >= 0) throw new AssertionError("partial or fallback watch " + rootName);
+        }
         for (int i = 0; i < 4; i++) {
             paths.clear();
             int[] calls = {0};
