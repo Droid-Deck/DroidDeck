@@ -35,6 +35,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -50,11 +51,18 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.repeatOnLifecycle
 import coil.compose.AsyncImage
 import com.droiddeck.launcher.R
 import com.droiddeck.launcher.companion.CompanionCatalog
+import com.droiddeck.launcher.companion.CompanionGameFiles
 import com.droiddeck.launcher.companion.CompanionStore
 import com.droiddeck.launcher.files.InAppFilePicker
+import com.droiddeck.launcher.frontend.SteamAppInfo
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 
 internal const val COMPANIONS_TAB = "companions"
 
@@ -205,6 +213,16 @@ private fun CompanionTile(card: CompanionCard, names: Map<Long, String>, first: 
     }
 }
 
+internal data class CompanionGameDetail(val name: String?, val ready: Boolean)
+
+internal fun companionGameDetails(
+    games: List<Long>, localNames: Map<Long, String>, cachedNames: Map<Long, String>,
+    catalogNames: Map<Long, String>, hasGameFiles: (Long) -> Boolean,
+): Map<Long, CompanionGameDetail> = games.associateWith { id ->
+    val name = sequenceOf(localNames[id], catalogNames[id], cachedNames[id]).firstOrNull { !it.isNullOrBlank() }
+    CompanionGameDetail(name, ready = hasGameFiles(id))
+}
+
 @Composable
 private fun CompanionDetail(card: CompanionCard, library: CompanionLibrary, jobs: CompanionJobs, enabled: Map<Long, String>, modifier: Modifier) {
     val context = LocalContext.current
@@ -213,12 +231,31 @@ private fun CompanionDetail(card: CompanionCard, library: CompanionLibrary, jobs
     val entry = library.catalog?.firstOrNull { it.id == offer.id }
     val pkg = library.installed.firstOrNull { it.manifest.id == offer.id }
     val busy = jobs.busy != null
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    val gameDetails by produceState<Map<Long, CompanionGameDetail>>(
+        emptyMap(), lifecycle, offer.games, entry?.gameNames,
+    ) {
+        lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
+            value = withContext(Dispatchers.IO) {
+                val installedNames = offer.games.mapNotNull { id ->
+                    CompanionGameFiles.gameName(context, id)?.let { id to it }
+                }.toMap()
+                val missingIds = offer.games.filterNot { it in installedNames || entry?.gameNames?.containsKey(it) == true }
+                    .mapNotNull { id -> id.takeIf { it in 1..Int.MAX_VALUE.toLong() }?.toInt() }
+                val cachedNames = SteamAppInfo.infos(context, missingIds)
+                    .mapKeys { (id, _) -> id.toLong() }.mapValues { (_, info) -> info.name }
+                companionGameDetails(offer.games, installedNames, cachedNames, entry?.gameNames.orEmpty()) { id ->
+                    CompanionGameFiles.gameDir(context, id) != null
+                }
+            }
+        }
+    }
     fun get() {
         if (entry != null) jobs.run(entry.name) {
             val installed = CompanionCatalog.install(context, entry)
             // A first install turns on for each installed game that has no package on yet; an update keeps what was chosen.
             if (!offer.installed) for (game in installed.manifest.steamApps) {
-                if (game in library.names && CompanionStore.enabledId(context, game) == null) CompanionStore.setEnabled(context, game, installed.manifest.id)
+                if (CompanionGameFiles.gameDir(context, game) != null && CompanionStore.enabledId(context, game) == null) CompanionStore.setEnabled(context, game, installed.manifest.id)
             }
             null
         }
@@ -232,7 +269,7 @@ private fun CompanionDetail(card: CompanionCard, library: CompanionLibrary, jobs
                     when {
                         offer.update -> PrimaryButton(stringResource(R.string.companion_update), enabled = !busy, modifier = Modifier.testTag("companion-update")) { get() }
                         !offer.installed && entry != null ->
-                            PrimaryButton(stringResource(R.string.companion_install), enabled = !busy, modifier = Modifier.testTag("companion-install")) { get() }
+                            PrimaryButton(stringResource(R.string.companions_install_package), enabled = !busy, modifier = Modifier.testTag("companion-install")) { get() }
                     }
                     if (offer.installed) SecondaryButton(stringResource(R.string.companion_remove), enabled = !busy, modifier = Modifier.testTag("companion-remove")) {
                         jobs.run(offer.name) {
@@ -262,17 +299,26 @@ private fun CompanionDetail(card: CompanionCard, library: CompanionLibrary, jobs
             jobs.status?.let { Box(Modifier.padding(top = 12.dp).testTag("companion-status")) { Note(it) } }
             SettingsGroup(stringResource(R.string.companions_section_games)) {
                 for (game in offer.games) {
-                    val name = library.names[game]
+                    val detail = gameDetails[game]
                     val on = enabled[game] == offer.id
                     val other = enabled[game]?.takeIf { it != offer.id }?.let { id -> library.installed.firstOrNull { it.manifest.id == id }?.manifest?.name }
                     val hint = when {
-                        name == null -> stringResource(R.string.companions_game_missing)
+                        detail == null -> null
+                        !detail.ready -> stringResource(R.string.companions_install_game_first)
                         on -> stringResource(R.string.companion_on)
                         other != null -> stringResource(R.string.companions_game_uses, other)
                         else -> stringResource(R.string.companion_off)
                     }
-                    SettingsRow(name ?: stringResource(R.string.companions_steam_app, game), hint) {
-                        if (pkg != null && name != null) SecondaryButton(
+                    val title = detail?.name ?: entry?.gameNames?.get(game)
+                        ?: stringResource(R.string.companions_steam_app, game)
+                    SettingsRow(title, hint) {
+                        if (detail?.ready == false) SecondaryButton(
+                            stringResource(R.string.companions_view_on_steam), compact = true,
+                            modifier = Modifier.testTag("companion-steam-$game"),
+                        ) {
+                            openUrl(context, "https://store.steampowered.com/app/$game/")
+                        }
+                        if (pkg != null && detail?.ready == true) SecondaryButton(
                             stringResource(if (on) R.string.companions_turn_off else R.string.companions_turn_on), enabled = !busy, compact = true,
                             modifier = Modifier.testTag("companion-toggle-$game"),
                         ) {
@@ -287,17 +333,17 @@ private fun CompanionDetail(card: CompanionCard, library: CompanionLibrary, jobs
             pkg?.let { CompanionNeedsGroup(it.manifest, library.names) }
             SettingsGroup(stringResource(R.string.companions_section_about)) {
                 pkg?.let { companionChanges(it.manifest, library.labels.gameFiles) }?.let { SettingsRow(stringResource(R.string.companions_when_on), it) {} }
-                if (entry != null) SettingsRow(stringResource(R.string.ports_project), (CATALOG_PAGES + offer.id).removePrefix("https://")) {
-                    SecondaryButton(stringResource(R.string.ports_project), compact = true, modifier = Modifier.testTag("companion-project")) {
-                        openUrl(context, CATALOG_PAGES + offer.id)
+                entry?.let(CompanionCatalog::projectUrl)?.let { url ->
+                    SettingsRow(stringResource(R.string.ports_project), url.removePrefix("https://")) {
+                        SecondaryButton(stringResource(R.string.ports_project), compact = true, modifier = Modifier.testTag("companion-project")) {
+                            openUrl(context, url)
+                        }
                     }
                 }
             }
         }
     }
 }
-
-private const val CATALOG_PAGES = "https://github.com/Droid-Deck/DroidDeck-Companions/tree/main/packages/"
 
 @Composable
 private fun CompanionImport(library: CompanionLibrary, jobs: CompanionJobs) {

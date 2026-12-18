@@ -47,6 +47,48 @@ class CompanionCatalogTest {
     }
 
     @Test
+    fun optionalCatalogTitlesOnlyApplyToTheListedAppIds() {
+        val row = """{"id":"queens-domain-ds","name":"Queen's Domain DS","version":"1",
+            "url":"https://example.invalid/package.ddcompanion","sha256":"${"a".repeat(64)}","size":1,
+            "games":[1799840,620,7],"gameNames":{"1799840":" Queen's Domain ","620":5,"7":" ","999":"Not supported"}}"""
+        val entry = CompanionCatalog.parse("""{"version":1,"packages":[$row]}""").single()
+        assertEquals(listOf(1799840L, 620L, 7L), entry.games)
+        assertEquals(mapOf(1799840L to "Queen's Domain"), entry.gameNames)
+    }
+
+    @Test
+    fun projectPageUsesTheContributorRepositoryForExternallyHostedCompanions() {
+        assertEquals(
+            "https://github.com/TheCDJohnson/Queens-Domain-DS",
+            CompanionCatalog.projectUrl(projectEntry(
+                "https://github.com/TheCDJohnson/Queens-Domain-DS/releases/download/v0.3.0/queens-domain-ds-0.3.0.ddcompanion",
+            )),
+        )
+    }
+
+    @Test
+    fun projectPageUsesTheExactReleaseForSharedCatalogAssets() {
+        assertEquals(
+            "https://github.com/Droid-Deck/DroidDeck-Companions/releases/tag/isaac-duo-1.0.1",
+            CompanionCatalog.projectUrl(projectEntry(
+                "https://github.com/Droid-Deck/DroidDeck-Companions/releases/download/isaac-duo-1.0.1/isaac-duo-1.0.1.ddcompanion",
+            )),
+        )
+    }
+
+    @Test
+    fun doesNotInventAProjectPageForOtherDownloadLinks() {
+        assertNull(CompanionCatalog.projectUrl(projectEntry("https://example.org/pack.ddcompanion")))
+        assertNull(CompanionCatalog.projectUrl(projectEntry("https://github.com.example.org/user/repo/releases/download/v1/pack")))
+        assertNull(CompanionCatalog.projectUrl(projectEntry("https://github.com/user/repo/raw/main/pack.ddcompanion")))
+    }
+
+    private fun projectEntry(url: String) = CompanionCatalog.Entry(
+        id = "pack", name = "Pack", version = "1", author = "", description = "",
+        games = listOf(620L), permissions = emptySet(), url = url, sha256 = sha, size = 1, screenshot = null,
+    )
+
+    @Test
     fun refusesAnUnknownCatalogVersion() {
         assertThrows(IllegalArgumentException::class.java) { CompanionCatalog.parse("""{"version":2,"packages":[]}""") }
     }
