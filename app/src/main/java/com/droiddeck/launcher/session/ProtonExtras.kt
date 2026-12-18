@@ -497,14 +497,7 @@ object ProtonExtras {
                 if (tool.id in REPLACED) replaceOlder(context, tool)
                 // SessionService fetches these in the background once startup reaches the service.
                 // The optional network fetch should not hold the startup worker or its install lock.
-                if (!startingSession && cancelled?.asBoolean != true && EsyncPacks.enabled(context)) {
-                    onProgress(context.getString(R.string.esync_fetching), -1)
-                    try {
-                        EsyncPacks.fetchWanted(context, root, onProgress)
-                    } catch (t: Throwable) {
-                        Log.w(TAG, "sync pack for ${tool.name}", t)
-                    }
-                }
+                if (!startingSession && EsyncPacks.enabled(context)) EsyncPacks.fetchInBackground(context, root)
                 null
             }
         } catch (e: Exception) {
