@@ -287,12 +287,19 @@ public final class PadBridge {
                 && "Microsoft X-Box 360 Pad".equals(device.getName()));
     }
 
+    private static boolean isDigitizer(InputDevice device) {
+        return device.supportsSource(InputDevice.SOURCE_TOUCHSCREEN)
+                || device.supportsSource(InputDevice.SOURCE_STYLUS)
+                || device.supportsSource(InputDevice.SOURCE_BLUETOOTH_STYLUS);
+    }
+
     public static boolean isFromController(InputDevice device) {
         if (device == null) return false;
         if (isVirtualInput(device)) return false;
-        int sources = device.getSources();
-        if ((sources & InputDevice.SOURCE_GAMEPAD) == InputDevice.SOURCE_GAMEPAD) return true;
-        if ((sources & InputDevice.SOURCE_JOYSTICK) != InputDevice.SOURCE_JOYSTICK) return false;
+        if (device.supportsSource(InputDevice.SOURCE_GAMEPAD)) return true;
+        // Touch/stylus digitizers (e.g. Xiaomi tablet stylus nodes) can also advertise SOURCE_JOYSTICK.
+        if (isDigitizer(device)) return false;
+        if (!device.supportsSource(InputDevice.SOURCE_JOYSTICK)) return false;
         if (device.getKeyboardType() != InputDevice.KEYBOARD_TYPE_ALPHABETIC) return true;
         for (int axis : JOYSTICK_AXES) {
             InputDevice.MotionRange range = device.getMotionRange(axis, InputDevice.SOURCE_JOYSTICK);
@@ -312,7 +319,7 @@ public final class PadBridge {
         if (device == null || isVirtualInput(device)) return false;
         if (KeyEvent.isGamepadButton(event.getKeyCode())) {
             return device.supportsSource(InputDevice.SOURCE_GAMEPAD)
-                    || device.supportsSource(InputDevice.SOURCE_JOYSTICK);
+                    || (device.supportsSource(InputDevice.SOURCE_JOYSTICK) && !isDigitizer(device));
         }
         switch (event.getKeyCode()) {
             case KeyEvent.KEYCODE_DPAD_UP:
@@ -339,7 +346,7 @@ public final class PadBridge {
     static boolean isControllerMotionEvent(MotionEvent event, InputDevice device) {
         return event.isFromSource(InputDevice.SOURCE_JOYSTICK) && device != null && !isVirtualInput(device)
                 && (device.supportsSource(InputDevice.SOURCE_GAMEPAD)
-                || device.supportsSource(InputDevice.SOURCE_JOYSTICK));
+                || (device.supportsSource(InputDevice.SOURCE_JOYSTICK) && !isDigitizer(device)));
     }
 
     public static boolean isPadKey(int keyCode, int keyboardType) {
