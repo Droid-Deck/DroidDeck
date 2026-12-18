@@ -238,6 +238,12 @@ def change(state, now, wall, key, action, *, info=None, seconds=900, queue=False
                               generation=state.get("_generation", ""), claim=secrets.token_hex(12))
     elif not lease or lease["id"] != key:
         raise LeaseError(f"Reservation missing, expired or owned by another session: {public(state, now, wall)}")
+    elif action == "admit" and (line or state.get("_requested") or "_personal" in state):
+        raise LeaseError("Device handoff requested. Release before starting new work.")
+    elif action == "admit":
+        # The original lease must cover dispatch and the command even if a handoff stops renewal.
+        if lease["until"] - now < seconds + 20:
+            raise LeaseError("Reservation ending soon. Use hold before starting new work.")
     elif action == "release":
         state.pop("lease")
         state["releasedWorkers"] = list(state.get("workers", []))
@@ -392,6 +398,27 @@ def add_commands(commands):
 
 def guard(adb, serial, package, action="touch", seconds=900):
     return update(adb, serial, package, os.getenv("DD_LEASE", ""), action, seconds=seconds)
+
+
+def bounded_shell(adb, serial, command, seconds, *, capture=False):
+    revision, state, now, wall = snapshot(adb, serial)
+    key = hashlib.sha256(os.getenv("DD_LEASE", "").encode()).hexdigest()
+    change(state, now, wall, key, "admit", seconds=seconds)
+    # Check the original snapshot on the device immediately before dispatch, including after a host sleep.
+    latest = state["lease"]["until"] - seconds - 5
+    script = f"""set -e
+test "$(cat /proc/sys/kernel/random/boot_id)" = {shlex.quote(state['boot'])}
+read revision < {ROOT}/state
+test "$revision" = {shlex.quote(revision)}
+test "$(if [ -f {CONTROL} ]; then cat {CONTROL}; fi)" = {shlex.quote(state.get('_control', ''))}
+read up rest < /proc/uptime
+test "${{up%%.*}}" -le {latest}
+exec timeout -k 3 {seconds} sh -c {shlex.quote(command)}"""
+    try:
+        return subprocess.run([adb, "-s", serial, "shell", script], stdin=subprocess.DEVNULL,
+                              capture_output=capture, timeout=seconds + 10)
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        raise DeviceResolutionError("No completion confirmation from bounded device command") from exc
 
 
 @contextmanager
