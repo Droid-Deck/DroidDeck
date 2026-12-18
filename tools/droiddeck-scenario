@@ -111,7 +111,10 @@ class Runner:
     def ctl(self, words: list) -> dict:
         args = self.parser.parse_args(self.global_args + [str(w) for w in words])
         try:
-            return ctl.execute(args, self.adb, self.serial)
+            with ctl.leases.working(self.adb, self.serial, ctl.PACKAGE):
+                return ctl.execute(args, self.adb, self.serial)
+        except ctl.DeviceResolutionError as exc:
+            raise StepFailed(str(exc)) from exc
         except ctl.ControlError as exc:
             raise StepFailed(f"droiddeckctl {' '.join(map(str, words))}: {exc.code}: {exc}") from exc
 
@@ -185,6 +188,7 @@ def main(argv: list[str] | None = None) -> int:
 
     adb = ctl.adb_path(args.adb)
     serial = ctl.resolve_serial(adb, args.serial, log=True)
+    ctl.leases.guard(adb, serial, ctl.PACKAGE)
     out = Path(args.out).expanduser().resolve() / f"{scenario.get('name', 'scenario')}-{time.strftime('%Y%m%d-%H%M%S')}"
     out.mkdir(parents=True, exist_ok=True, mode=0o700)
     global_args = (["--adb", adb] if args.adb else []) + ["--serial", serial]
