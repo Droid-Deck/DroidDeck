@@ -196,6 +196,19 @@ class XrJoyConMotionTest {
         } finally { fixture.motion.close() }
     }
 
+    @Test fun preemptionBetweenClockReadsCannotRefreshAnOldObservation() {
+        val fixture = Collector()
+        try {
+            fixture.delayNs = 10_000_000L
+            fixture.clockReadDelayNs = 150_000_000L
+            fixture.report()
+            assertFalse(fixture.motion.snapshot(JoyCon.LEFT).fresh(now))
+            fixture.clockReadDelayNs = 0L
+            fixture.report()
+            assertEquals(now - fixture.delayNs, fixture.motion.snapshot(JoyCon.LEFT).timeNs)
+        } finally { fixture.motion.close() }
+    }
+
     @Test fun equivalentDeviceAndSensorRefreshPreservesHeadingBiasAndManualSequence() {
         val fixture = Collector()
         try {
@@ -319,7 +332,11 @@ class XrJoyConMotionTest {
         var available = true
         var sensorTimestamp = 0L
         var delayNs = 0L
-        val motion = XrJoyConMotion(context, { now }, { if (available) sensors else null }, { sensorTimestamp + delayNs })
+        var clockReadDelayNs = 0L
+        val motion = XrJoyConMotion(context, { now }, { if (available) sensors else null }, {
+            now += clockReadDelayNs
+            sensorTimestamp + delayNs
+        })
 
         init { connect() }
 

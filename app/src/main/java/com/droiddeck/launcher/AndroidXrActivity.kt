@@ -79,14 +79,15 @@ open class AndroidXrActivity : NativeActivity() {
         runOnUiThread {
             if (closing || isFinishing || isDestroyed || !sessionAlive()) return@runOnUiThread
             if (!menuAvailable) { finish(); return@runOnUiThread }
-            if (menuPresentation?.detached == true) return@runOnUiThread
-            if (menuRequested.get()) {
+            synchronized(menuLock) {
                 val presentation = menuPresentation
-                if (presentation != null) presentation.back() else onXrMenuClosed()
-            }
-            else {
-                gamepad.setMenuOpen(true)
-                menuRequested.set(true)
+                if (presentation?.detached == true) return@runOnUiThread
+                if (menuRequested.get()) {
+                    if (presentation != null) presentation.back() else onXrMenuClosed()
+                } else {
+                    gamepad.setMenuOpen(true)
+                    menuRequested.set(true)
+                }
             }
         }
         return true
@@ -101,12 +102,13 @@ open class AndroidXrActivity : NativeActivity() {
             val previous = synchronized(menuLock) {
                 menuRevision++
                 menuPending = false
-                menuPresentation.also {
-                    if (it != null && !it.detachSurface(timeoutMs.toLong())) return false
-                    menuPresentation = null
-                }
+                menuPresentation
+            } ?: return true
+            if (!previous.detachSurface(timeoutMs.toLong())) return false
+            synchronized(menuLock) {
+                if (menuPresentation === previous) menuPresentation = null
             }
-            if (previous != null) runOnUiThread { previous.close() }
+            runOnUiThread { previous.close() }
             return true
         }
         if (!onXrMenuRequested()) return false
@@ -135,9 +137,11 @@ open class AndroidXrActivity : NativeActivity() {
     }
 
     fun onXrMenuClosed() {
-        menuRequested.set(false)
-        onXrMenuSurface(null, 0, 0)
-        gamepad.setMenuOpen(false)
+        synchronized(menuLock) {
+            menuRequested.set(false)
+            gamepad.setMenuOpen(false)
+            onXrMenuSurface(null, 0, 0)
+        }
     }
 
     fun onXrMenuPointer(action: Int, x: Float, y: Float) {

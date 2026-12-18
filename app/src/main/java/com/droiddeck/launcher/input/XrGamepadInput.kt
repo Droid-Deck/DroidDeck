@@ -97,15 +97,15 @@ internal class XrGamepadInput(
     private var resumed = false
     private var focused = false
     private var menuOpen = false
-    private val sticks = HashMap<Int, PadBridge.XrSticks>()
+    private val capturedAxes = HashMap<Int, PadBridge.XrAxes>()
+    private fun axesFor(deviceId: Int) = capturedAxes.getOrPut(deviceId) { PadBridge.XrAxes() }
     val menuSequence: Int get() = sequence.get()
 
     @Synchronized fun setMenuOpen(open: Boolean) {
         if (!auraPuck || menuOpen == open) return
         menuOpen = open
         menu.clear()
-        if (open) sticks.values.forEach { it.capture() }
-        // Native menu suppression needs physical stick positions until the user lets go.
+        if (open) capturedAxes.values.forEach { it.capture() }
         joyCons.forEach { it?.buttons?.clear() }
         bridge()?.releaseAll()
     }
@@ -159,7 +159,6 @@ internal class XrGamepadInput(
     }
 
     private fun release() {
-        sticks.clear()
         menu.clear()
         joyCons.forEach { it?.release() }
         bridge()?.releaseAll()
@@ -176,8 +175,10 @@ internal class XrGamepadInput(
             val hand = joyCons[side] ?: continue
             val base = side * XrJoyConSnapshot.STRIDE
             state[base + XrJoyConSnapshot.BUTTONS] = JOYCON_CONNECTED or options or hand.buttons.buttons(now) { orientation.recenter(side) }
-            state[base + XrJoyConSnapshot.STICK_X] = hand.stickX
-            state[base + XrJoyConSnapshot.STICK_Y] = hand.stickY
+            if (menuOpen || capturedAxes[hand.deviceId]?.blocked(PadBridge.LEFT_STICK) != true) {
+                state[base + XrJoyConSnapshot.STICK_X] = hand.stickX
+                state[base + XrJoyConSnapshot.STICK_Y] = hand.stickY
+            }
             val sample = orientation.snapshot(side)
             state[base + XrJoyConSnapshot.EPOCH] = sample.epoch
             state[base + XrJoyConSnapshot.TIME_LOW] = sample.timeNs.toInt()
@@ -236,13 +237,14 @@ internal class XrGamepadInput(
             val hand = joyCon(event.deviceId, side) ?: return true
             val axes = JoyCon.stickAxes(side, device!!, event.source)
             hand.stick(event.getAxisValue(axes[0]), -event.getAxisValue(axes[1]))
+            axesFor(event.deviceId).suppress(PadBridge.LEFT_STICK, hand.stickX != 0 || hand.stickY != 0, menuOpen)
             return true
         }
         if (!PadBridge.isControllerMotionEvent(event) || !isController(event.device)) return false
         if (!resumed || !focused) return true
         val pad = bridge() ?: return true
         if (!auraPuck) return pad.onMotionEvent(event)
-        return pad.onMotionEvent(event, sticks.getOrPut(event.deviceId) { PadBridge.XrSticks() }, menuOpen)
+        return pad.onMotionEvent(event, axesFor(event.deviceId), menuOpen)
     }
 
     @Synchronized override fun onInputDeviceAdded(deviceId: Int) {
@@ -253,21 +255,21 @@ internal class XrGamepadInput(
     @Synchronized override fun onInputDeviceRemoved(deviceId: Int) {
         if (!resumed) return
         menu.remove(deviceId)
-        sticks.remove(deviceId)
-        removeJoyCon(deviceId)
+        capturedAxes.remove(deviceId)
         bridge()?.onDeviceRemoved(deviceId)
+        if (joyCons.any { it?.deviceId == deviceId }) syncControllers(deviceId)
     }
     @Synchronized override fun onInputDeviceChanged(deviceId: Int) {
         if (!resumed) return
         menu.remove(deviceId)
-        sticks.remove(deviceId)
         joyCons.filterNotNull().filter { it.deviceId == deviceId }.forEach { it.release() }
         bridge()?.onDeviceRemoved(deviceId)
         syncControllers()
     }
 
-    private fun syncControllers() {
-        val devices = manager.inputDeviceIds.map(manager::getInputDevice).filterNotNull()
+    private fun syncControllers(removedId: Int? = null) {
+        val devices = manager.inputDeviceIds.filter { it != removedId }.mapNotNull(manager::getInputDevice)
+        capturedAxes.keys.retainAll(devices.map { it.id }.toSet())
         val pad = bridge()
         if (auraJoyCons) {
             for (side in joyCons.indices) {
@@ -287,7 +289,7 @@ internal class XrGamepadInput(
         for (device in devices) {
             if (!isController(device) || hybridSide(device) >= 0) pad.onDeviceRemoved(device.id)
         }
-        pad.syncConnectedControllers { isController(it) && hybridSide(it) < 0 }
+        pad.syncConnectedControllers { it.id != removedId && isController(it) && hybridSide(it) < 0 }
     }
 
     @Synchronized fun hybridSide(device: InputDevice?): Int = if (auraJoyCons) JoyCon.side(device) else -1
@@ -295,12 +297,6 @@ internal class XrGamepadInput(
     private fun joyCon(deviceId: Int, side: Int): JoyConState? {
         if (joyCons[side]?.deviceId != deviceId) syncControllers()
         return joyCons[side]?.takeIf { it.deviceId == deviceId }
-    }
-
-    private fun removeJoyCon(deviceId: Int) {
-        if (!auraJoyCons) return
-        for (side in joyCons.indices) if (joyCons[side]?.deviceId == deviceId) joyCons[side] = null
-        orientation.devices(Array(2) { side -> joyCons[side]?.deviceId?.let(manager::getInputDevice) })
     }
 
     private fun logDevices() {

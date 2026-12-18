@@ -46,7 +46,11 @@ class XrGamepadInputTest {
             .setKeyboardType(InputDevice.KEYBOARD_TYPE_NON_ALPHABETIC)
             .setKeyCharacterMap(KeyCharacterMap.load(KeyCharacterMap.VIRTUAL_KEYBOARD))
             .addMotionRange(MotionEvent.AXIS_X, InputDevice.SOURCE_JOYSTICK, -1f, 1f, 0f, 0f, 0f)
-            .addMotionRange(MotionEvent.AXIS_Y, InputDevice.SOURCE_JOYSTICK, -1f, 1f, 0f, 0f, 0f).build()
+            .addMotionRange(MotionEvent.AXIS_Y, InputDevice.SOURCE_JOYSTICK, -1f, 1f, 0f, 0f, 0f)
+            .addMotionRange(MotionEvent.AXIS_LTRIGGER, InputDevice.SOURCE_JOYSTICK, 0f, 1f, 0f, 0f, 0f)
+            .addMotionRange(MotionEvent.AXIS_RTRIGGER, InputDevice.SOURCE_JOYSTICK, 0f, 1f, 0f, 0f, 0f)
+            .addMotionRange(MotionEvent.AXIS_HAT_X, InputDevice.SOURCE_JOYSTICK, -1f, 1f, 0f, 0f, 0f)
+            .addMotionRange(MotionEvent.AXIS_HAT_Y, InputDevice.SOURCE_JOYSTICK, -1f, 1f, 0f, 0f, 0f).build()
         shadowOf(manager).addInputDevice(device)
         bridge = PadBridge(dir)
         input = XrGamepadInput(app, { now }, orientation) { bridge }
@@ -207,7 +211,7 @@ class XrGamepadInputTest {
         assertEquals(CONNECTED or JoyCon.VR_A, controls()[3])
         joyKey(right, 0x13c)
         input.setMenuOpen(false)
-        assertArrayEquals(intArrayOf(0, 0, 0, CONNECTED, 0, 32767), controls())
+        assertArrayEquals(intArrayOf(0, 0, 0, CONNECTED, 0, 0), controls())
         assertArrayEquals(motion, input.nativeJoyConState()!!.copyOfRange(RIGHT + XrJoyConSnapshot.QUATERNION_X, XrJoyConSnapshot.SIZE))
         joyKey(right, 0x130, KeyEvent.ACTION_UP)
         joyKey(right, 0x130, repeat = 1)
@@ -260,6 +264,72 @@ class XrGamepadInputTest {
         assertTrue(joyMotion(device, MotionEvent.AXIS_X to 0f))
         assertTrue(joyMotion(device, MotionEvent.AXIS_X to .7f))
         assertEquals(.7f, pad().leftX)
+    }
+
+    @Test fun triggersAndHatAxesReleaseIndependentlyAfterMenuCapture() {
+        fun report(left: Float, right: Float, x: Float, y: Float) {
+            assertTrue(joyMotion(device, MotionEvent.AXIS_LTRIGGER to left, MotionEvent.AXIS_RTRIGGER to right,
+                MotionEvent.AXIS_HAT_X to x, MotionEvent.AXIS_HAT_Y to y))
+        }
+        input.setMenuOpen(true)
+        report(.9f, .7f, 1f, -1f)
+        input.setMenuOpen(false)
+        report(.8f, .6f, 1f, -1f)
+        assertEquals(0f, pad().leftTrigger)
+        assertEquals(0f, pad().rightTrigger)
+        assertFalse(pad().right || pad().up)
+        report(0f, .6f, 0f, -1f)
+        report(.5f, .6f, -1f, -1f)
+        assertEquals(.5f, pad().leftTrigger)
+        assertEquals(0f, pad().rightTrigger)
+        assertTrue(pad().left && !pad().up)
+        report(0f, 0f, 0f, 0f)
+        report(0f, .8f, 0f, 1f)
+        assertEquals(.8f, pad().rightTrigger)
+        assertTrue(pad().down)
+    }
+
+    @Test fun captureSurvivesFocusAndDeviceRefreshUntilPhysicalRadialNeutral() {
+        input.setMenuOpen(true)
+        joyMotion(device, MotionEvent.AXIS_X to .9f)
+        input.focus(false)
+        input.setMenuOpen(false)
+        input.focus(true)
+        input.onInputDeviceChanged(device.id)
+        joyMotion(device, MotionEvent.AXIS_X to .10f, MotionEvent.AXIS_Y to .10f)
+        assertEquals(0f, pad().leftX)
+        joyMotion(device, MotionEvent.AXIS_Y to .7f)
+        assertEquals(0f, pad().leftY)
+        joyMotion(device, MotionEvent.AXIS_Y to 0f)
+        joyMotion(device, MotionEvent.AXIS_Y to .7f)
+        assertEquals(.7f, pad().leftY)
+    }
+
+    @Test fun hybridStickRequiresPhysicalNeutralAcrossFocusAndSameDeviceChanges() {
+        val left = joyCon(101, JoyCon.LEFT, MotionEvent.AXIS_X, MotionEvent.AXIS_Y)
+        input.onInputDeviceAdded(left.id)
+        input.setMenuOpen(true)
+        joyMotion(left, MotionEvent.AXIS_X to 1f)
+        input.focus(false)
+        input.setMenuOpen(false)
+        input.focus(true)
+        input.onInputDeviceChanged(left.id)
+        joyMotion(left, MotionEvent.AXIS_Y to -1f)
+        assertEquals(0, controls()[2])
+        joyMotion(left, MotionEvent.AXIS_Y to 0f)
+        joyMotion(left, MotionEvent.AXIS_Y to -1f)
+        assertEquals(32767, controls()[2])
+    }
+
+    @Test fun removingTheSelectedJoyConImmediatelyActivatesItsReplacement() {
+        val first = joyCon(101, JoyCon.LEFT)
+        input.onInputDeviceAdded(first.id)
+        val second = joyCon(103, JoyCon.LEFT)
+        input.onInputDeviceAdded(second.id)
+        assertEquals(first.id, orientation.owned[0])
+        input.onInputDeviceRemoved(first.id)
+        assertEquals(second.id, orientation.owned[0])
+        assertEquals(CONNECTED, controls()[0])
     }
 
     @Test fun menuCaptureIsIgnoredOutsideAuraIncludingHeldOrdinaryJoyCons() {

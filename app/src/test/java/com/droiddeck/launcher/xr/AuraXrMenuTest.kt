@@ -3,6 +3,7 @@ package com.droiddeck.launcher.xr
 import android.content.Intent
 import com.droiddeck.launcher.AndroidXrActivity
 import com.droiddeck.launcher.AuraXrActivity
+import com.droiddeck.launcher.input.XrGamepadInput
 import com.droiddeck.launcher.session.SessionService
 import com.droiddeck.launcher.session.SessionState
 import org.junit.After
@@ -10,7 +11,9 @@ import org.junit.Assert.*
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
+import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.util.ReflectionHelpers
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
 import org.robolectric.shadows.ShadowBuild
@@ -42,12 +45,21 @@ class AuraXrMenuTest {
     }
 
     @Test fun unavailableMenuFallsBackToExitOnlyForUncancelledBack() {
-        val activity = AuraXrActivity()
+        val activity = Robolectric.buildActivity(AuraXrActivity::class.java).get()
+        val pad = XrGamepadInput(context) { null }
+        ReflectionHelpers.setField(activity, "sessionId", SessionState.sessionId)
+        ReflectionHelpers.setField(activity, "gamepad", pad)
         assertTrue(activity.onXrMenuSupported())
         assertFalse(activity.onXrBack())
         assertTrue(activity.onXrBack(canceled = true))
         activity.onXrMenuAvailable(true)
+        assertTrue(activity.onXrBack())
+        assertTrue(activity.onXrMenuRequested())
+        assertTrue(ReflectionHelpers.getField<Boolean>(pad, "menuOpen"))
+        activity.onXrMenuClosed()
+        assertFalse(ReflectionHelpers.getField<Boolean>(pad, "menuOpen"))
         activity.onXrMenuAvailable(false)
+        pad.close()
         assertFalse(activity.onXrBack())
         assertFalse(activity.onXrMenuRequested())
     }

@@ -567,6 +567,10 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
     private val drawerDirectionRepeat = object : Runnable {
         override fun run() {
             if (drawerDirectionKey == KeyEvent.KEYCODE_UNKNOWN) return
+            if (auraMenuPresentation != null && InputDevice.getDevice(drawerDirectionDeviceId) == null) {
+                releaseDrawerDirection()
+                return
+            }
 
             val now = SystemClock.uptimeMillis()
             val heldMs = now - drawerDirectionDownTime
@@ -1019,6 +1023,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
             refreshSecondScreenDisplays()
         }
         override fun onInputDeviceRemoved(deviceId: Int) {
+            if (deviceId == drawerDirectionDeviceId) releaseDrawerDirection()
             physicalShortcuts.onDeviceRemoved(deviceId)
             penStream.deviceRemoved(deviceId)
             Log.i(TAG, "input device $deviceId disconnected")

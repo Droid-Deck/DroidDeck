@@ -227,8 +227,10 @@ internal class XrJoyConMotion(
 
         @Synchronized override fun onSensorChanged(event: SensorEvent) {
             if (!live) return
+            val before = nowNs()
             val age = elapsedNs() - event.timestamp
-            if (event.timestamp <= 0 || age !in 0..XrJoyConOrientation.MAX_AGE_NS) return
+            if (event.timestamp <= 0 || age !in 0..XrJoyConOrientation.MAX_AGE_NS ||
+                nowNs() - before !in 0..1_000_000L) return
             when (event.sensor.type) {
                 Sensor.TYPE_ACCELEROMETER -> {
                     if (event.timestamp == accelStamp) return
@@ -243,7 +245,7 @@ internal class XrJoyConMotion(
                 Sensor.TYPE_GYROSCOPE -> {
                     if (accelStamp == Long.MIN_VALUE || event.timestamp - accelStamp !in 0..XrJoyConOrientation.MAX_AGE_NS) return
                     // Sensor timestamps include suspend time. OpenXR uses the monotonic clock.
-                    val size = state.add(accel, event.values, nowNs() - age)
+                    val size = state.add(accel, event.values, before - age)
                     handler.removeCallbacks(flush)
                     if (size >= JoyConReports.SAMPLES_PER_REPORT) state.flush()
                     else if (size > 0) handler.postDelayed(flush, 3L)

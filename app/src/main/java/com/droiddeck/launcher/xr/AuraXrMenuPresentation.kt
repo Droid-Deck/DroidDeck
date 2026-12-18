@@ -66,6 +66,7 @@ class AuraXrMenuPresentation private constructor(
     private val cursor = MenuCursor()
     private var pointerDownTime = 0L
     private var pointerTarget: View? = null
+    private var hoverTarget: View? = null
 
     override fun onCreate(state: Bundle?) {
         super.onCreate(state)
@@ -118,7 +119,21 @@ class AuraXrMenuPresentation private constructor(
             pointerDownTime = now
             pointerTarget = topWindow()
         }
-        val target = pointerTarget ?: topWindow() ?: return false
+        val target = pointerTarget ?: topWindow()
+        if (hoverTarget != null && (actual != MotionEvent.ACTION_HOVER_MOVE || target !== hoverTarget)) {
+            val previous = hoverTarget!!
+            hoverTarget = null
+            val location = IntArray(2).also(previous::getLocationOnScreen)
+            val exit = MotionEvent.obtain(now, now, MotionEvent.ACTION_HOVER_EXIT,
+                px - location[0], py - location[1], 0).apply { source = android.view.InputDevice.SOURCE_MOUSE }
+            try { previous.dispatchGenericMotionEvent(exit) } finally { exit.recycle() }
+        }
+        if (actual == MotionEvent.ACTION_CANCEL && pointerTarget == null) {
+            cursor.clear()
+            return true
+        }
+        target ?: return false
+        if (actual == MotionEvent.ACTION_HOVER_MOVE) hoverTarget = target
         val location = IntArray(2).also(target::getLocationOnScreen)
         cursor.move(target, px - location[0], py - location[1], action != MotionEvent.ACTION_CANCEL)
         val event = MotionEvent.obtain(pointerDownTime.takeIf { it > 0 } ?: now, now, actual,
@@ -144,6 +159,12 @@ class AuraXrMenuPresentation private constructor(
                 detached = true
                 output.surface = null
                 // Process any queued resume before accepting a standby pause as acknowledgment.
+                displayCallbacks.whenPaused {
+                    Handler(Looper.getMainLooper()).post {
+                        close()
+                        releaseDisplay()
+                    }
+                }
                 callbackHandler.post { displayCallbacks.beginDetach() }
             }
         }
@@ -154,17 +175,22 @@ class AuraXrMenuPresentation private constructor(
         check(Looper.myLooper() == Looper.getMainLooper())
         if (closed) return
         closed = true
-        detachSurface()
+        hoverTarget = null
         pointerTarget = null
+        val paused = detachSurface()
         cursor.clear()
         owner.destroy()
         compose?.disposeComposition()
         compose = null
         dismiss()
+        if (paused) releaseDisplay()
+        onClosed()
+    }
+
+    private fun releaseDisplay() {
         synchronized(outputLock) {
             if (!released) { released = true; output.release() }
         }
-        onClosed()
     }
 
     companion object {
@@ -199,18 +225,31 @@ internal class MenuDisplayCallbacks : VirtualDisplay.Callback() {
     private var detaching = false
     private var displayPaused = false
 
+    private var completion: (() -> Unit)? = null
+
+    @Synchronized fun whenPaused(action: () -> Unit) {
+        if (paused.count == 0L) action() else completion = action
+    }
+
     @Synchronized fun beginDetach() {
         detaching = true
-        if (displayPaused) paused.countDown()
+        if (displayPaused) acknowledge()
+    }
+
+    private fun acknowledge() {
+        paused.countDown()
+        val done = completion
+        completion = null
+        done?.invoke()
     }
 
     @Synchronized override fun onPaused() {
         displayPaused = true
-        if (detaching) paused.countDown()
+        if (detaching) acknowledge()
     }
 
     @Synchronized override fun onResumed() { displayPaused = false }
-    override fun onStopped() { paused.countDown() }
+    @Synchronized override fun onStopped() { acknowledge() }
 
     fun awaitPaused(timeoutMs: Long): Boolean = try {
         paused.await(timeoutMs, TimeUnit.MILLISECONDS)

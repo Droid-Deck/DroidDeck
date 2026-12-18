@@ -133,10 +133,42 @@ class AuraXrMenuPresentationTest {
         assertTrue(shown.dispatchPointer(MotionEvent.ACTION_MOVE, 0.5f, 0.75f))
         assertTrue(shown.dispatchPointer(MotionEvent.ACTION_UP, 0.5f, 0.75f))
         assertEquals(listOf(MotionEvent.ACTION_HOVER_ENTER, MotionEvent.ACTION_HOVER_MOVE,
-            MotionEvent.ACTION_DOWN, MotionEvent.ACTION_MOVE, MotionEvent.ACTION_UP), touches.map { it.first })
+            MotionEvent.ACTION_HOVER_EXIT, MotionEvent.ACTION_DOWN, MotionEvent.ACTION_MOVE, MotionEvent.ACTION_UP), touches.map { it.first })
         assertEquals(1279f / 4, touches.first().second, 0.01f)
         assertEquals(959f / 2, touches.first().third, 0.01f)
         assertFalse(shown.dispatchPointer(MotionEvent.ACTION_DOWN, Float.NaN, 0.5f))
+    }
+
+    @Test fun losingTheRayExitsHoverWithoutSendingATouchCancel() {
+        val shown = open()
+        shown.dispatchPointer(MotionEvent.ACTION_HOVER_MOVE, .25f, .5f)
+        shown.dispatchPointer(MotionEvent.ACTION_CANCEL, .25f, .5f)
+        shown.dispatchPointer(MotionEvent.ACTION_CANCEL, .25f, .5f)
+        assertEquals(listOf(MotionEvent.ACTION_HOVER_ENTER, MotionEvent.ACTION_HOVER_MOVE,
+            MotionEvent.ACTION_HOVER_EXIT), touches.map { it.first })
+    }
+
+    @Test fun lateAcknowledgmentClosesTheMenuWithoutAnotherNativePoll() {
+        val shown = open()
+        val id = shown.display.displayId
+        assertFalse(shown.detachSurface())
+        Thread { acknowledgeDetach(shown) }.apply { start(); join() }
+        shadowOf(Looper.getMainLooper()).idle()
+        assertEquals(1, closes)
+        assertFalse(shown.isShowing)
+        assertNull(activity.get().getSystemService(DisplayManager::class.java).getDisplay(id))
+    }
+
+    @Test fun shortcutClosesImmediatelyButKeepsDisplayUntilAcknowledged() {
+        val shown = open()
+        val id = shown.display.displayId
+        shown.close()
+        assertEquals(1, closes)
+        assertNotNull(activity.get().getSystemService(DisplayManager::class.java).getDisplay(id))
+        acknowledgeDetach(shown)
+        shadowOf(Looper.getMainLooper()).idle()
+        assertNull(activity.get().getSystemService(DisplayManager::class.java).getDisplay(id))
+        assertEquals(1, closes)
     }
 
     @Test fun nestedWindowGetsKeysAndPointerBeforeTheMenuRoot() {

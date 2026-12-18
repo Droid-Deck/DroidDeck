@@ -537,20 +537,27 @@ public final class PadBridge {
         return Math.max(Math.abs(x), Math.abs(y)) >= DEAD_ZONE;
     }
 
-    static final class XrSticks {
+    static final class XrAxes {
+        static final int LEFT_TRIGGER = 4, RIGHT_TRIGGER = 8, HAT_X = 16, HAT_Y = 32;
         private int held, blocked;
 
         void capture() { blocked = held; }
 
-        boolean suppress(int stick, float x, float y, boolean menu) {
-            if (Math.max(Math.abs(x), Math.abs(y)) > DEAD_ZONE) {
-                held |= stick;
-                if (menu) blocked |= stick;
+        boolean blocked(int control) { return (blocked & control) != 0; }
+
+        boolean suppress(int control, boolean active, boolean menu) {
+            if (active) {
+                held |= control;
+                if (menu) blocked |= control;
             } else {
-                held &= ~stick;
-                blocked &= ~stick;
+                held &= ~control;
+                blocked &= ~control;
             }
-            return (blocked & stick) != 0;
+            return blocked(control);
+        }
+
+        boolean suppressStick(int stick, float x, float y, float deadZone, boolean menu) {
+            return suppress(stick, (x != 0f || y != 0f) && !inStickDeadZone(x, y, deadZone), menu);
         }
     }
 
@@ -558,7 +565,7 @@ public final class PadBridge {
         return onMotionEvent(event, null, false);
     }
 
-    synchronized boolean onMotionEvent(MotionEvent event, XrSticks sticks, boolean menu) {
+    synchronized boolean onMotionEvent(MotionEvent event, XrAxes capture, boolean menu) {
         InputDevice device = event.getDevice();
         if (!isControllerMotionEvent(event, device) || isExcluded(event.getDeviceId())) return false;
         if (event.getAction() != MotionEvent.ACTION_MOVE) return false;
@@ -573,9 +580,23 @@ public final class PadBridge {
             lx = event.getAxisValue(axes[0]);
             ly = event.getAxisValue(axes[1]);
         }
-        if (sticks != null) {
-            if (sticks.suppress(LEFT_STICK, lx, ly, menu)) lx = ly = 0f;
-            if (side < 0 && sticks.suppress(RIGHT_STICK, rx, ry, menu)) rx = ry = 0f;
+        int source = event.getSource();
+        boolean wired = side < 0 && wiredXboxLayout(device, source);
+        boolean hasLeft = side < 0 && (signedZTriggers(event, device, wired, rxRyStick, true)
+                || hasAxis(device, source, MotionEvent.AXIS_LTRIGGER, MotionEvent.AXIS_BRAKE));
+        boolean hasRight = side < 0 && (signedZTriggers(event, device, wired, rxRyStick, false)
+                || hasAxis(device, source, MotionEvent.AXIS_RTRIGGER, MotionEvent.AXIS_GAS));
+        float lt = hasLeft ? triggerValue(event, device, wired, rxRyStick, true) : 0f;
+        float rt = hasRight ? triggerValue(event, device, wired, rxRyStick, false) : 0f;
+        float hatX = event.getAxisValue(MotionEvent.AXIS_HAT_X);
+        float hatY = event.getAxisValue(MotionEvent.AXIS_HAT_Y);
+        if (capture != null) {
+            if (capture.suppressStick(LEFT_STICK, lx, ly, stickDeadZone, menu)) lx = ly = 0f;
+            if (side < 0 && capture.suppressStick(RIGHT_STICK, rx, ry, stickDeadZone, menu)) rx = ry = 0f;
+            if (hasLeft && capture.suppress(XrAxes.LEFT_TRIGGER, lt != 0f, menu)) lt = 0f;
+            if (hasRight && capture.suppress(XrAxes.RIGHT_TRIGGER, rt != 0f, menu)) rt = 0f;
+            if (capture.suppress(XrAxes.HAT_X, Math.abs(hatX) > .5f, menu)) hatX = 0f;
+            if (capture.suppress(XrAxes.HAT_Y, Math.abs(hatY) > .5f, menu)) hatY = 0f;
             if (menu) return true;
         }
         int slot = slotFor(device);
@@ -597,30 +618,22 @@ public final class PadBridge {
             InputTiming.end(timing);
             return true;
         }
-        boolean wired = wiredXboxLayout(device, event.getSource());
         retainStick(slot, JoyCon.LEFT, lx, ly);
         retainStick(slot, JoyCon.RIGHT, rx, ry);
         projectSticks(slot);
-        int source = event.getSource();
-        float lt = 0f;
-        float rt = 0f;
-        boolean signedLeft = signedZTriggers(event, device, wired, rxRyStick, true);
-        boolean signedRight = signedZTriggers(event, device, wired, rxRyStick, false);
-        if (signedLeft || hasAxis(device, source, MotionEvent.AXIS_LTRIGGER, MotionEvent.AXIS_BRAKE)) {
-            lt = axisTrigger(triggerValue(event, device, wired, rxRyStick, true), keyTriggers[slot], 0);
+        if (hasLeft) {
+            lt = axisTrigger(lt, keyTriggers[slot], 0);
             pad.leftTrigger = lt;
         }
-        if (signedRight || hasAxis(device, source, MotionEvent.AXIS_RTRIGGER, MotionEvent.AXIS_GAS)) {
-            rt = axisTrigger(triggerValue(event, device, wired, rxRyStick, false), keyTriggers[slot], 1);
+        if (hasRight) {
+            rt = axisTrigger(rt, keyTriggers[slot], 1);
             pad.rightTrigger = rt;
         }
         if (hasAxis(device, source, MotionEvent.AXIS_HAT_X)) {
-            float hatX = event.getAxisValue(MotionEvent.AXIS_HAT_X);
             pad.right = hatX > 0.5f;
             pad.left = hatX < -0.5f;
         }
         if (hasAxis(device, source, MotionEvent.AXIS_HAT_Y)) {
-            float hatY = event.getAxisValue(MotionEvent.AXIS_HAT_Y);
             pad.up = hatY < -0.5f;
             pad.down = hatY > 0.5f;
         }
