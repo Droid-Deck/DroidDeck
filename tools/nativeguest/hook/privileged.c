@@ -1,6 +1,6 @@
 // Part of libddnatv-hook.so, included by ddnatv-hook.c (one translation unit, so the
 // parts share their static functions and are built with the same command as before).
-//
+
 // Calls an app may not make (chown, mknod, capabilities, prctl, landlock, seccomp, namespaces,
 // close_range) and the generic syscall() entry point.
 
@@ -9,7 +9,7 @@
 // ndk_translation's file is "/memfd:child"; any memory file counts in a process whose executable is
 // a translator's runner (houdini). ndk_translation shows a program its own path as /proc/self/exe,
 // so the name is what tells there.
-//
+
 // This runs at the start of every program, so it costs three system calls on a phone that runs ARM
 // code itself: the descriptors that are open (/proc/self/fd, read at once) are all that are asked
 // about, where asking about each of the numbers from 3 to 63 was 61 readlink() calls in every
@@ -984,4 +984,4 @@ long syscall(long number, ...) {
     return call_orig_syscall(number, arg1, arg2, arg3, arg4, arg5, arg6);
 }
 
-#endif /* !DDNATV_HOST_TEST */
+#endif // !DDNATV_HOST_TEST
