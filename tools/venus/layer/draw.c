@@ -1,23 +1,19 @@
-/*
- * The Mali compatibility layer's draw and descriptor emulation (added to David Cimo's layer):
- *
- * - multiDrawIndirect: an indirect draw with drawCount > 1 is recorded as drawCount single draws
- *   at offset + i * stride. Mali-G57 (Bifrost/Valhall v9) has none, and DXVK refuses the device.
- * - robustness2's nullDescriptor: VK_NULL_HANDLE buffers, image views and vertex buffers in
- *   descriptor writes (plain, template and push) and vertex-buffer binds are replaced with small
- *   stand-ins the layer owns. robustBufferAccess2 itself maps to robustBufferAccess (layer.c).
- *   A null texel-buffer view gets an RGBA8 (uniform) or R32_UINT (storage) view of the stand-in
- *   buffer: its format is not known here, but Zink leaves them unbound and never reads them.
- * - depthCompareOp with the depth test off (GAP_DEPTH_OP): the driver is given ALWAYS while a
- *   command buffer has the test off, and the application's op again once it turns the test on.
- */
+// The Mali compatibility layer's draw and descriptor emulation (added to David Cimo's layer):
+// - multiDrawIndirect: an indirect draw with drawCount > 1 is recorded as drawCount single draws
+// at offset + i * stride. Mali-G57 (Bifrost/Valhall v9) has none, and DXVK refuses the device.
+// - robustness2's nullDescriptor: VK_NULL_HANDLE buffers, image views and vertex buffers in
+// descriptor writes (plain, template and push) and vertex-buffer binds are replaced with small
+// stand-ins the layer owns. robustBufferAccess2 itself maps to robustBufferAccess (layer.c).
+// A null texel-buffer view gets an RGBA8 (uniform) or R32_UINT (storage) view of the stand-in
+// buffer: its format is not known here, but Zink leaves them unbound and never reads them.
+// - depthCompareOp with the depth test off (GAP_DEPTH_OP): the driver is given ALWAYS while a
+// command buffer has the test off, and the application's op again once it turns the test on.
 #include <stdlib.h>
 #include <string.h>
 
 #include "mali_compat.h"
 
-/* --- multiDrawIndirect --- */
-
+// multiDrawIndirect
 VKAPI_ATTR void VKAPI_CALL CmdDrawIndirect(VkCommandBuffer cmd, VkBuffer buffer, VkDeviceSize offset,
                                            uint32_t draw_count, uint32_t stride)
 {
@@ -42,13 +38,12 @@ VKAPI_ATTR void VKAPI_CALL CmdDrawIndexedIndirect(VkCommandBuffer cmd, VkBuffer 
         dev->CmdDrawIndexedIndirect(cmd, buffer, offset + (VkDeviceSize)i * stride, 1, stride);
 }
 
-/* --- nullDescriptor stand-ins --- */
-
-/* A template's entries, to find the null handles in the data it is given. */
+// nullDescriptor stand-ins
+// A template's entries, to find the null handles in the data it is given.
 struct template_info {
     uint32_t count;
     VkDescriptorUpdateTemplateEntry *entries;
-    size_t size; /* bytes the data spans */
+    size_t size; // bytes the data spans
 };
 
 #define NULL_BUFFER_SIZE 65536
@@ -64,7 +59,7 @@ static uint32_t memory_type(const struct device *dev, uint32_t bits, VkMemoryPro
     return 0;
 }
 
-/* Made once per device, under its lock, the first time a null descriptor is seen. */
+// Made once per device, under its lock, the first time a null descriptor is seen.
 static bool null_resources(struct device *dev)
 {
     if (dev->null_ready)
@@ -92,7 +87,7 @@ static bool null_resources(struct device *dev)
     if (dev->AllocateMemory(dev->handle, &balloc, NULL, &dev->null_buffer_memory) != VK_SUCCESS)
         return false;
     dev->BindBufferMemory(dev->handle, dev->null_buffer, dev->null_buffer_memory, 0);
-    /* A null buffer reads as zeros. */
+// A null buffer reads as zeros.
     void *data = NULL;
     if ((dev->memory_properties.memoryTypes[balloc.memoryTypeIndex].propertyFlags & VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT) &&
         dev->MapMemory(dev->handle, dev->null_buffer_memory, 0, VK_WHOLE_SIZE, 0, &data) == VK_SUCCESS) {
@@ -134,7 +129,7 @@ static bool null_resources(struct device *dev)
     };
     if (dev->CreateImageView(dev->handle, &vinfo, NULL, &dev->null_view) != VK_SUCCESS)
         return false;
-    /* Texel views are optional: a write that needs one and has none keeps its null. */
+// Texel views are optional: a write that needs one and has none keeps its null.
     VkBufferViewCreateInfo tinfo = {
         .sType = VK_STRUCTURE_TYPE_BUFFER_VIEW_CREATE_INFO,
         .buffer = dev->null_buffer,
@@ -210,7 +205,7 @@ static void fix_image(struct device *dev, VkDescriptorImageInfo *info)
     info->imageView = dev->null_view;
 }
 
-/* Copies of the writes with stand-ins for null handles; NULL when nothing needed changing. */
+// Copies of the writes with stand-ins for null handles; NULL when nothing needed changing.
 static VkWriteDescriptorSet *fix_writes(struct device *dev, uint32_t count, const VkWriteDescriptorSet *writes,
                                         void ***scratch, uint32_t *scratch_count)
 {
@@ -348,7 +343,7 @@ VKAPI_ATTR void VKAPI_CALL DestroyDescriptorUpdateTemplate(VkDevice device, VkDe
     dev->DestroyDescriptorUpdateTemplate(device, tmpl, allocator);
 }
 
-/* A copy of the template's data with stand-ins for null handles; NULL when nothing changed. */
+// A copy of the template's data with stand-ins for null handles; NULL when nothing changed.
 static void *fix_template_data(struct device *dev, VkDescriptorUpdateTemplate tmpl, const void *data)
 {
     pthread_mutex_lock(&dev->lock);
@@ -405,7 +400,7 @@ VKAPI_ATTR void VKAPI_CALL CmdPushDescriptorSetWithTemplate(VkCommandBuffer cmd,
     free(fixed);
 }
 
-/* Null vertex buffers read as zeros: bound to the stand-in at offset 0. */
+// Null vertex buffers read as zeros: bound to the stand-in at offset 0.
 VKAPI_ATTR void VKAPI_CALL CmdBindVertexBuffers(VkCommandBuffer cmd, uint32_t first, uint32_t count,
                                                 const VkBuffer *buffers, const VkDeviceSize *offsets)
 {
@@ -453,13 +448,12 @@ VKAPI_ATTR void VKAPI_CALL CmdBindVertexBuffers2(VkCommandBuffer cmd, uint32_t f
     dev->CmdBindVertexBuffers2(cmd, first, count, fixed, fixed_offsets, sizes ? fixed_sizes : NULL, strides);
 }
 
-/* --- depthCompareOp while the depth test is off --- */
-
-/* Per command buffer, packed into the map's value pointer so it is never NULL: bit 0 always set,
- * bit 1 the test enable is known, bit 2 the test is on, bit 3 an op was set, bit 4 the bound
- * pipeline has the compare op dynamic, bit 5 the known enable came from a pipeline's static state,
- * bits 8 and up the op. The layer only issues compare-op commands while the bound pipeline has it
- * dynamic: on a static one they would be invalid. */
+// depthCompareOp while the depth test is off
+// Per command buffer, packed into the map's value pointer so it is never NULL: bit 0 always set,
+// bit 1 the test enable is known, bit 2 the test is on, bit 3 an op was set, bit 4 the bound
+// pipeline has the compare op dynamic, bit 5 the known enable came from a pipeline's static state,
+// bits 8 and up the op. The layer only issues compare-op commands while the bound pipeline has it
+// dynamic: on a static one they would be invalid.
 enum {
     DEPTH_VALID = 1,
     DEPTH_KNOWN = 2,
@@ -470,7 +464,7 @@ enum {
     DEPTH_OP_SHIFT = 8,
 };
 
-/* Per pipeline, same packing: bit 0 always set. */
+// Per pipeline, same packing: bit 0 always set.
 enum { PIPE_VALID = 1, PIPE_TEST_DYNAMIC = 2, PIPE_OP_DYNAMIC = 4, PIPE_TEST_ON = 8, PIPE_DEPTH_STATE = 16 };
 
 static uintptr_t depth_state(struct device *dev, VkCommandBuffer cmd)
@@ -488,8 +482,8 @@ void depth_state_forget(struct device *dev, VkCommandBuffer cmd)
 
 void depth_pipeline_record(struct device *dev, VkPipeline pipeline, const VkGraphicsPipelineCreateInfo *info)
 {
-    /* A pipeline library, or an executable linked from libraries, takes its depth state from the libraries. Leave it
-     * unrecorded: the layer then neither tracks nor sets anything for it, as for a pipeline it never saw. */
+// A pipeline library, or an executable linked from libraries, takes its depth state from the libraries. Leave it
+// unrecorded: the layer then neither tracks nor sets anything for it, as for a pipeline it never saw.
     if (info->flags & VK_PIPELINE_CREATE_LIBRARY_BIT_KHR)
         return;
     for (const VkBaseInStructure *link = info->pNext; link; link = link->pNext) {
@@ -505,7 +499,7 @@ void depth_pipeline_record(struct device *dev, VkPipeline pipeline, const VkGrap
         else if (state == VK_DYNAMIC_STATE_DEPTH_COMPARE_OP)
             flags |= PIPE_OP_DYNAMIC;
     }
-    /* Without depth/stencil state (rasterizer discard, no depth attachment) the pipeline specifies no static enable. */
+// Without depth/stencil state (rasterizer discard, no depth attachment) the pipeline specifies no static enable.
     if (info->pDepthStencilState) {
         flags |= PIPE_DEPTH_STATE;
         if (info->pDepthStencilState->depthTestEnable)
@@ -541,7 +535,7 @@ VKAPI_ATTR void VKAPI_CALL CmdBindPipeline(VkCommandBuffer cmd, VkPipelineBindPo
     if ((flags & PIPE_DEPTH_STATE) && !(flags & PIPE_TEST_DYNAMIC)) {
         next = (next & ~(uintptr_t)DEPTH_ON) | DEPTH_KNOWN | DEPTH_FROM_PIPELINE | ((flags & PIPE_TEST_ON) ? DEPTH_ON : 0);
     } else if ((flags & PIPE_TEST_DYNAMIC) && (next & DEPTH_FROM_PIPELINE)) {
-        /* A static enable made the dynamic value undefined until the application sets it again. */
+// A static enable made the dynamic value undefined until the application sets it again.
         next &= ~(uintptr_t)(DEPTH_KNOWN | DEPTH_ON | DEPTH_FROM_PIPELINE);
     }
     map_put(&dev->depth_states, (uint64_t)(uintptr_t)cmd, (void *)next);
