@@ -3862,7 +3862,7 @@ static void pointer_focus(struct wl_resource *target, wl_fixed_t fx, wl_fixed_t 
     if (entered) constraints_focus_entered(target, client);
 }
 
-static void keyboard_focus_impl(struct wl_resource *target, int notify_clipboard) {
+static void keyboard_focus_impl(struct wl_resource *target, int notify_clipboard, int include_held) {
     struct wl_client *client = wl_resource_get_client(target);
     struct seat_keyboard *sk;
     int need = 0;
@@ -3875,6 +3875,13 @@ static void keyboard_focus_impl(struct wl_resource *target, int notify_clipboard
     }
     struct wl_array keys;
     wl_array_init(&keys);
+    if (include_held) {
+        for (uint32_t code = 0; code < (uint32_t)(sizeof(g_keys_down) * 8); code++) {
+            if (!(g_keys_down[code >> 3] & (1u << (code & 7)))) continue;
+            uint32_t *held = wl_array_add(&keys, sizeof(*held));
+            if (held) *held = code;
+        }
+    }
     for_each_keyboard_of(client, sk) {
         if (sk->focus == target) continue;
         sk->focus = target;
@@ -3887,7 +3894,7 @@ static void keyboard_focus_impl(struct wl_resource *target, int notify_clipboard
 }
 
 static void keyboard_focus(struct wl_resource *target) {
-    keyboard_focus_impl(target, 1);
+    keyboard_focus_impl(target, 1, 0);
 }
 
 
@@ -4935,7 +4942,7 @@ static void key_event_on(struct wl_resource *forced_surface, uint32_t evdev, int
     struct seat_keyboard *sk;
     if (!keyboard_for(client)) return;
     if (notify_clipboard) keyboard_focus(target->resource);
-    else keyboard_focus_impl(target->resource, 0);
+    else keyboard_focus_impl(target->resource, 0, 0);
     for_each_keyboard_of(client, sk) {
         wl_keyboard_send_key(sk->kb, wl_display_next_serial(g_display), now_ms(), evdev,
                              pressed ? WL_KEYBOARD_KEY_STATE_PRESSED : WL_KEYBOARD_KEY_STATE_RELEASED);
@@ -5172,7 +5179,8 @@ struct wl_resource *droiddeck_ime_target(void) {
 
 /* Identifies the surface raw keys currently reach, independent of text recipient epochs. */
 static void note_key_target(void) {
-    struct wl_resource *t = droiddeck_ime_target();
+    struct wl_resource *ime = droiddeck_ime_target();
+    struct wl_resource *t = ime;
     if (!t && g_key_target && g_key_target->mapped && g_key_target != g_desktop) t = g_key_target->resource;
     if (!t && g_desktop) t = g_desktop->resource;
     if (!t) {
@@ -5181,7 +5189,10 @@ static void note_key_target(void) {
     }
     if (t == g_key_target_seen) return;
     g_key_target_seen = t;
+    g_ime_target_seen = ime;
     __atomic_add_fetch(&g_key_target_serial, 1, __ATOMIC_RELEASE);
+    uint32_t epoch = __atomic_add_fetch(&g_ime_target_epoch, 1, __ATOMIC_RELEASE);
+    text_input_publish_target_epoch(epoch);
 }
 
 uint32_t droiddeck_ime_target_serial(void) {
@@ -5219,7 +5230,7 @@ void droiddeck_inject_key_tap_on(struct wl_resource *surface, uint32_t evdev) {
     key_event_on(surface, evdev, 1, 0);
     key_event_on(surface, evdev, 0, 0);
     if (previous) {
-        keyboard_focus_impl(previous, 0);
+        keyboard_focus_impl(previous, 0, 1);
     } else {
         for (int i = 0; i < g_nkbs; i++) {
             if (!g_kbs[i].focus) continue;

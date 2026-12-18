@@ -220,14 +220,16 @@ object BottomDesktop {
     /** False when the next attach starts a new compositor process, which needs a surface no earlier one used. */
     val connected: Boolean get() = service != null
 
-    fun sendKey(evdev: Int, down: Boolean, recipient: Int = -1, targetEpoch: Int = -1, keyToken: Int = 0) {
+    fun sendKey(evdev: Int, down: Boolean, recipient: Int = -1, targetEpoch: Int = -1, keyToken: Int = 0,
+                hardware: Boolean = false) {
         val target = service ?: return
         val msg = Message.obtain(null, Comp.MSG_KEY, evdev, if (down) 1 else 0)
-        if (recipient >= 0 || targetEpoch >= 0 || keyToken > 0) {
+        if (recipient >= 0 || targetEpoch >= 0 || keyToken > 0 || hardware) {
             msg.data = Bundle().apply {
                 if (recipient >= 0) putInt(Comp.KEY_GENERATION, recipient)
                 if (targetEpoch >= 0) putInt(Comp.KEY_TARGET_EPOCH, targetEpoch)
                 if (keyToken > 0) putInt(Comp.KEY_TOKEN, keyToken)
+                if (hardware) putBoolean(Comp.KEY_HARDWARE, true)
             }
         }
         send(target, msg)
@@ -266,7 +268,7 @@ object BottomDesktop {
             text.all { it == '\r' || it == '\n' || it == '\b' || it == '\u007f' || it == '\t' }
         val receiverDelivery = !hardware && textReceiver && recipient >= 0 && targetEpoch >= 0
         if (controls && !receiverDelivery) {
-            val tagged = hardware && recipient >= 0 && targetEpoch >= 0
+            val tagged = recipient >= 0 && targetEpoch >= 0
             for (c in text) {
                 val evdev = when (c) {
                     '\r', '\n' -> 28
@@ -275,8 +277,10 @@ object BottomDesktop {
                     else -> 15
                 }
                 val keyToken = if (tagged) nextKeyToken() else 0
-                sendKey(evdev, true, if (tagged) recipient else -1, if (tagged) targetEpoch else -1, keyToken)
-                sendKey(evdev, false, if (tagged) recipient else -1, if (tagged) targetEpoch else -1, keyToken)
+                val gen = if (tagged) recipient else -1
+                val epoch = if (tagged) targetEpoch else -1
+                sendKey(evdev, true, gen, epoch, keyToken, hardware)
+                sendKey(evdev, false, gen, epoch, keyToken, hardware)
             }
             return
         }

@@ -409,6 +409,14 @@ Java_com_droiddeck_launcher_wayland_WaylandCompositor_nativeSendKeyOrderedFrom(
 }
 
 JNIEXPORT void JNICALL
+Java_com_droiddeck_launcher_wayland_WaylandCompositor_nativeSendKeyOrderedFromHardware(
+        JNIEnv *env, jclass clazz, jint evdev, jint state, jint generation, jint target_epoch, jint key_token) {
+    (void)env; (void)clazz;
+    droiddeck_host_key_from_epoch_hardware(evdev, state, (uint32_t)generation, (uint32_t)target_epoch,
+                                           (uint32_t)key_token, 1);
+}
+
+JNIEXPORT void JNICALL
 Java_com_droiddeck_launcher_wayland_WaylandCompositor_nativeSelectGameField(
         JNIEnv *env, jclass clazz, jboolean copy) {
     droiddeck_host_select_game_field(copy);

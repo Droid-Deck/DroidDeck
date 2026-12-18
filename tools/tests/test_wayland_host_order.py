@@ -738,14 +738,27 @@ int main(void)
     CHECK(on_wake(g_wake[0], 0, NULL) == 0);
     CHECK(g_n == 2 && !droiddeck_key_is_down(KEY_TAB));
 
-    /* A tagged control press is dropped when only the live key target changes. */
+    /* A hardware tagged control press is dropped when only the live key target changes. */
     g_n = 0;
     g_target_live = 1;
-    droiddeck_host_key_from_epoch(KEY_ENTER, 1, 80, 50, 13);
+    droiddeck_host_key_from_epoch_hardware(KEY_ENTER, 1, 80, 50, 13, 1);
     g_target_live = 0;
-    droiddeck_host_key_from_epoch(KEY_ENTER, 0, 80, 50, 13);
+    droiddeck_host_key_from_epoch_hardware(KEY_ENTER, 0, 80, 50, 13, 1);
     CHECK(on_wake(g_wake[0], 0, NULL) == 0);
     CHECK(g_n == 0 && !droiddeck_key_is_down(KEY_ENTER));
+
+    /* Software tagged controls keep working without a live text target when identity matches. */
+    g_n = 0;
+    g_text_generation = 81;
+    g_target_epoch = 51;
+    g_target_live = 0;
+    droiddeck_host_key_from_epoch(KEY_ENTER, 1, 81, 51, 14);
+    CHECK(on_wake(g_wake[0], 0, NULL) == 0);
+    CHECK(g_n == 1 && droiddeck_key_is_down(KEY_ENTER));
+    droiddeck_host_key_from_epoch(KEY_ENTER, 0, 81, 51, 14);
+    CHECK(on_wake(g_wake[0], 0, NULL) == 0);
+    CHECK(g_n == 2 && !droiddeck_key_is_down(KEY_ENTER));
+    g_target_live = 1;
 
     /* Queued selection and legacy keys stop when the receiving raw target changes. */
     g_n = 0;

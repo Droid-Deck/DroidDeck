@@ -186,6 +186,12 @@ void droiddeck_host_key_from_epoch(int evdev, int state, uint32_t generation, ui
     host_post_from_epoch(HOST_KEY, NULL, 0, evdev, state, generation, 0, target_epoch, key_token, 0);
 }
 
+void droiddeck_host_key_from_epoch_hardware(int evdev, int state, uint32_t generation,
+                                            uint32_t target_epoch, uint32_t key_token, int hardware) {
+    host_post_from_epoch(HOST_KEY, NULL, 0, evdev, state, generation, 0, target_epoch, key_token,
+                         hardware ? 1 : 0);
+}
+
 void droiddeck_host_select_game_field(int copy) {
     host_post(HOST_SELECT_GAME_FIELD, NULL, 0, copy, 0);
 }
@@ -464,7 +470,7 @@ static int on_wake(int fd, uint32_t mask, void *data) {
                 droiddeck_log("text-input", "dropped queued key after the guest text recipient changed");
                 break;
             }
-            if (m->b == 1 && token != 0 && !text_input_target_is_live()) {
+            if (m->b == 1 && token != 0 && m->hardware && !text_input_target_is_live()) {
                 droiddeck_log("text-input", "dropped tagged control press after the live key target changed");
                 break;
             }

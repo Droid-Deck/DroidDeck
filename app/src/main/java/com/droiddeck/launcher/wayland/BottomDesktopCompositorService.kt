@@ -36,10 +36,16 @@ class BottomDesktopCompositorService : Service() {
                     val generation = msg.data?.getInt(KEY_GENERATION, -1) ?: -1
                     val targetEpoch = msg.data?.getInt(KEY_TARGET_EPOCH, -1) ?: -1
                     val keyToken = msg.data?.getInt(KEY_TOKEN, 0) ?: 0
+                    val hardware = msg.data?.getBoolean(KEY_HARDWARE, false) ?: false
                     if (generation >= 0 || targetEpoch >= 0 || keyToken > 0) {
-                        if (generation >= 0 && targetEpoch >= 0 && keyToken > 0)
-                            WaylandCompositor.nativeSendKeyOrderedFrom(msg.arg1, msg.arg2, generation,
-                                targetEpoch, keyToken)
+                        if (generation >= 0 && targetEpoch >= 0 && keyToken > 0) {
+                            if (hardware)
+                                WaylandCompositor.nativeSendKeyOrderedFromHardware(msg.arg1, msg.arg2,
+                                    generation, targetEpoch, keyToken)
+                            else
+                                WaylandCompositor.nativeSendKeyOrderedFrom(msg.arg1, msg.arg2, generation,
+                                    targetEpoch, keyToken)
+                        }
                     } else {
                         WaylandCompositor.nativeSendKeyOrdered(msg.arg1, msg.arg2)
                     }

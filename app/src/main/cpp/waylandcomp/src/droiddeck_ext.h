@@ -63,6 +63,8 @@ void text_input_publish_state(void);
 void text_input_begin_state_transition(void);
 void text_input_end_state_transition(void);
 void droiddeck_host_key_from_epoch(int evdev, int state, uint32_t generation, uint32_t target_epoch, uint32_t key_token);
+void droiddeck_host_key_from_epoch_hardware(int evdev, int state, uint32_t generation, uint32_t target_epoch,
+                                            uint32_t key_token, int hardware);
 void droiddeck_host_text_commit_from_epoch(const char *utf8, int len, uint32_t generation, uint32_t target_epoch, uint32_t batch);
 void droiddeck_host_text_commit_from_epoch_hardware(const char *utf8, int len, uint32_t generation,
                                                     uint32_t target_epoch, uint32_t batch, int hardware);

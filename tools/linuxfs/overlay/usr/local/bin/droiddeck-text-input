@@ -274,7 +274,8 @@ class XBridge:
                 del state.codes[keysym]
         lib.XSync(state.handle, 0)
 
-    def type_text(self, state, text, cancelled=None, focus_window=None, recipient_tagged=True):
+    def type_text(self, state, text, cancelled=None, focus_window=None, recipient_tagged=True,
+                  expected_display=None):
         """Reserve all required mappings before injecting any part of a frame."""
         handle = state.handle
         self.partial_delivery = False
@@ -282,6 +283,12 @@ class XBridge:
         allocated = []
         delivered_keysyms = set()
         focus_getter = getattr(self, "focused_window", None)
+        display_getter = getattr(self, "target_display", None)
+
+        def display_unchanged():
+            if expected_display is None or display_getter is None:
+                return True
+            return display_getter() == expected_display
 
         def abort_frame():
             # Keep mappings for keysyms already tapped so delayed clients can decode them.
@@ -308,7 +315,7 @@ class XBridge:
                     return True
                 return _recipient_unchanged(self, snapshot)
 
-        if not focus_unchanged():
+        if not focus_unchanged() or not display_unchanged():
             return False
         needed = []
         seen = set()
@@ -349,7 +356,7 @@ class XBridge:
             if cancelled is not None and cancelled():
                 abort_frame()
                 return False
-            if not recipient_unchanged() or not focus_unchanged():
+            if not recipient_unchanged() or not focus_unchanged() or not display_unchanged():
                 abort_frame()
                 return False
             # Re-sample after the recipient/focus reread so a shutdown that arrived while the
@@ -496,7 +503,7 @@ def deliver(bridge, text, cancelled=None, recipient_tagged=True):
         return 0
     get_focus = getattr(bridge, "focused_window", None)
     focus_window = get_focus(state.handle) if get_focus is not None else None
-    if bridge.type_text(state, text, cancelled, focus_window, recipient_tagged):
+    if bridge.type_text(state, text, cancelled, focus_window, recipient_tagged, target):
         return 1
     return 2 if getattr(bridge, "partial_delivery", False) else 0
 
