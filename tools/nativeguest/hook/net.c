@@ -1,6 +1,6 @@
 // Part of libddnatv-hook.so, included by ddnatv-hook.c (one translation unit, so the
 // parts share their static functions and are built with the same command as before).
-//
+
 // Name resolution: read the guest configuration, and hand ordinary host lookups to Android
 // over the guest’s private name-service socket.
 
@@ -797,4 +797,4 @@ __attribute__((constructor)) static void ddnatv_configure_browser_dns(void) {
     if (configure) configure("hosts", "droiddeck_android");
 }
 
-#endif /* !DDNATV_HOST_TEST */
+#endif // !DDNATV_HOST_TEST

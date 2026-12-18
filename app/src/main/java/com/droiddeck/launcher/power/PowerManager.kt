@@ -21,7 +21,7 @@ import java.util.concurrent.ScheduledFuture
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
 
-/** One second of what the chip is doing, for the page. */
+// One second of what the chip is doing, for the page.
 class PowerLive(
     val fps: Double = 0.0,
     val socC: Double? = null, // Conservative raw sensor maximum for power control, not display.
@@ -34,7 +34,7 @@ class PowerLive(
     val displayChipC: Int? = null,
 )
 
-/** Why DroidDeck stopped writing while the session carries on. */
+// Why DroidDeck stopped writing while the session carries on.
 enum class PowerPause { SOMETHING_ELSE, REFUSED }
 
 class PowerUiState {
@@ -62,11 +62,9 @@ class PowerUiState {
     var foreignChoice: ForeignChoice? by mutableStateOf(null)
 }
 
-/**
- * Owns the Power feature while a session runs. It writes nothing until the user has switched Power on for the game,
- * records the device's state before the first write, puts it back when the game or the session ends, and stops writing
- * the moment something else changes a limit it set.
- */
+// Owns the Power feature while a session runs. It writes nothing until the user has switched Power on for the game,
+// records the device's state before the first write, puts it back when the game or the session ends, and stops writing
+// the moment something else changes a limit it set.
 object PowerManager {
     private const val TAG = "PowerManager"
     private const val TICK_MS = 250L
@@ -85,13 +83,11 @@ object PowerManager {
 
     val ui = PowerUiState()
 
-    /** Previews fill [ui] by hand; this keeps a page opening in one from reading the real device over it. */
+    // Previews fill [ui] by hand; this keeps a page opening in one from reading the real device over it.
     @Volatile internal var previewing = false
 
-    /**
-     * Every read and write runs on this one thread, so the device service is never asked two things at once and the UI
-     * thread never waits on it: the page only posts here and reads [ui].
-     */
+    // Every read and write runs on this one thread, so the device service is never asked two things at once and the UI
+// thread never waits on it: the page only posts here and reads [ui].
     private val worker = Executors.newSingleThreadScheduledExecutor { r -> Thread(r, "power").apply { isDaemon = true } }
     private val frameClock = Executors.newSingleThreadScheduledExecutor { r -> Thread(r, "power-frames").apply { isDaemon = true } }
     private val scheduleLock = Any()
@@ -136,12 +132,12 @@ object PowerManager {
         worker.execute { runCatching(block).onFailure { Log.w(TAG, "power", it) } }
     }
 
-    /** How an Auto frame target reaches the session's frame limit; 0 hands the saved limit back. */
+    // How an Auto frame target reaches the session's frame limit; 0 hands the saved limit back.
     fun setTargetListener(listener: (Int) -> Unit) {
         targetListener = listener
     }
 
-    /** The game with focus inside a Steam session, as the session screen sees it; null on the Steam menu. */
+    // The game with focus inside a Steam session, as the session screen sees it; null on the Steam menu.
     fun setSteamGame(id: String?) {
         steamGame = id
         appContext?.let { GameSpaceFan.update(it, gameRunning()) }
@@ -151,7 +147,7 @@ object PowerManager {
         GameSpaceFan.update(context, gameRunning(), now = true)
     }
 
-    /** Steam's menus count as between games; any other session is treated as a game. */
+    // Steam's menus count as between games; any other session is treated as a game.
     private fun gameRunning(): Boolean =
         SessionState.running && (SessionState.mode != SessionService.MODE_STEAM || steamGame != null)
 
@@ -238,7 +234,7 @@ object PowerManager {
         syncSchedules()
     }
 
-    /** Puts everything back before the session goes; waits a few seconds at most for the device service. */
+    // Puts everything back before the session goes; waits a few seconds at most for the device service.
     fun onSessionStop(context: Context) {
         steamGame = null
         GameSpaceFan.update(context, gameRunning = false, now = true)
@@ -267,7 +263,7 @@ object PowerManager {
         if (suspended && ui.sleep) post { step() }
     }
 
-    /** Tracks when the Power drawer page is visible so live telemetry and frame counting run only when needed. */
+    // Tracks when the Power drawer page is visible so live telemetry and frame counting run only when needed.
     fun setPageVisible(context: Context, visible: Boolean) {
         if (previewing) return
         if (visible) {
@@ -285,7 +281,7 @@ object PowerManager {
         }
     }
 
-    /** Opens the page: reads what is there so the page is right before the first tick. */
+    // Opens the page: reads what is there so the page is right before the first tick.
     fun refresh(context: Context) {
         if (previewing) return
         appContext = context.applicationContext
@@ -360,7 +356,7 @@ object PowerManager {
         }
     }
 
-    /** Starts over from what is there now: a fresh baseline and watchdog, as at the start of a game. */
+    // Starts over from what is there now: a fresh baseline and watchdog, as at the start of a game.
     fun resume() {
         post {
             val context = appContext ?: return@post
@@ -368,7 +364,7 @@ object PowerManager {
         }
     }
 
-    /** Root is never asked for on its own: the page offers it and this runs once the user taps. */
+    // Root is never asked for on its own: the page offers it and this runs once the user taps.
     fun allowRoot(context: Context) {
         context.getSharedPreferences("power", Context.MODE_PRIVATE).edit().putBoolean("root.allowed", true).apply()
         post { probe(context) }
@@ -420,7 +416,7 @@ object PowerManager {
         recover(context, w, hw)
     }
 
-    /** Restores a snapshot an earlier restore left behind. True when nothing is left over. */
+    // Restores a snapshot an earlier restore left behind. True when nothing is left over.
     private fun recover(context: Context, w: PowerWriter, hw: Hardware): Boolean {
         val stale = PowerSnapshot.decode(PowerStore.snapshot(context)) ?: return true
         var ok = w.run(PowerScripts.restore(hw, stale).joinToString("\n")) && restored(w, hw, stale, limits = true)
@@ -436,7 +432,7 @@ object PowerManager {
         return true
     }
 
-    /** Any display that is on counts, so a game shown on an external display is not put to sleep with the phone. */
+    // Any display that is on counts, so a game shown on an external display is not put to sleep with the phone.
     private fun screenOn(context: Context): Boolean {
         screenOnOverride?.let { return it(context) }
         if (context.getSystemService(android.os.PowerManager::class.java)?.isInteractive != false) return true
@@ -574,7 +570,7 @@ object PowerManager {
         return false
     }
 
-    /** Records everything that is about to change. False when it could not be read, and then nothing is written. */
+    // Records everything that is about to change. False when it could not be read, and then nothing is written.
     private fun begin(context: Context, hw: Hardware, w: PowerWriter): Boolean {
         // An earlier restore that did not finish goes first, or its leftovers would become the new baseline.
         if (PowerStore.snapshot(context) != null) {
@@ -599,10 +595,8 @@ object PowerManager {
         return true
     }
 
-    /**
-     * DroidDeck's own GPU pin and performance hints push clocks up, which works against limits that hold them down, so
-     * they rest while Power is managing the game and come back after.
-     */
+    // DroidDeck's own GPU pin and performance hints push clocks up, which works against limits that hold them down, so
+// they rest while Power is managing the game and come back after.
     private fun pauseOwnBoosts(context: Context) {
         pausedBoosts = true
         runCatching { com.droiddeck.launcher.session.GameThreadHints.stop() }
@@ -640,11 +634,9 @@ object PowerManager {
         return limitsFor(hw, outer, g.ceilings)
     }
 
-    /**
-     * The lowest ceiling Auto may try. On chips with three or more clusters the efficiency cluster is left at its
-     * ceiling: it saves little and slows the threads Android parks there. The busiest clusters keep at least half their
-     * range so a quiet scene cannot leave the next busy one short.
-     */
+    // The lowest ceiling Auto may try. On chips with three or more clusters the efficiency cluster is left at its
+// ceiling: it saves little and slows the threads Android parks there. The busiest clusters keep at least half their
+// range so a quiet scene cannot leave the next busy one short.
     private fun autoFloor(hw: Hardware, i: Int, bound: Int): Int = when {
         i >= hw.clusters.size -> (bound * GPU_FLOOR).toInt()
         hw.clusters.size >= 3 && i == 0 -> bound
@@ -674,10 +666,8 @@ object PowerManager {
         if (i < hw.clusters.size) hw.clusters[i].indexAtOrBelow(outer.cpu[hw.clusters[i].policy]?.maxKhz ?: hw.clusters[i].highest)
         else hw.gpu!!.indexOf(outer.gpu?.maxLevel ?: 0)
 
-    /**
-     * Ceilings become limits. Floors stay where the device has them; when a ceiling has to go below one, the floor drops
-     * to the lowest step instead of following the ceiling, so the cores can still rest rather than being pinned.
-     */
+    // Ceilings become limits. Floors stay where the device has them; when a ceiling has to go below one, the floor drops
+// to the lowest step instead of following the ceiling, so the cores can still rest rather than being pinned.
     private fun limitsFor(hw: Hardware, outer: Limits, ceilings: IntArray): Limits {
         val base = saved?.limits ?: outer
         val cpu = hw.clusters.mapIndexed { i, c ->
@@ -794,7 +784,7 @@ object PowerManager {
         fanApplied = percent
     }
 
-    /** Reads the restored nodes back: a write the shell reported as done is not trusted on its own. */
+    // Reads the restored nodes back: a write the shell reported as done is not trusted on its own.
     private fun restored(w: PowerWriter, hw: Hardware, saved: Saved, limits: Boolean): Boolean {
         val expected = PowerScripts.expected(hw, saved, limits)
         val wrong = PowerScripts.mismatches(

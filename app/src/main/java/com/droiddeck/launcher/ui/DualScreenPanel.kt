@@ -151,11 +151,9 @@ object DualScreenPanel {
         }.onFailure { launching = false; displayId = -1 }
     }
 
-    /**
-     * The panel on a presentation window sits above every activity on its screen, so an app launched there stays hidden behind it.
-     * Swapping the panel for a task of its own puts the app above it, and closing the app shows the panel again.
-     * Launches requested while the swap is under way wait for it and run in the order they were asked for.
-     */
+    // The panel on a presentation window sits above every activity on its screen, so an app launched there stays hidden behind it.
+    // Swapping the panel for a task of its own puts the app above it, and closing the app shows the panel again.
+    // Launches requested while the swap is under way wait for it and run in the order they were asked for.
     fun makeRoomForApp(context: Context, display: Int, launch: () -> Unit) {
         pendingLaunches?.let { it.add(launch); return }
         val shown = presentation

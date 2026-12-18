@@ -199,7 +199,7 @@ internal class ProtonMenu(
         }, "proton-updates").start()
     }
 
-    /** Downloads the DroidDeck Proton archive while the runtime installs; the install step later finds it whole. */
+    //  Downloads the DroidDeck Proton archive while the runtime installs; the install step later finds it whole.
     fun prefetchOwn() {
         val tool = ProtonExtras.tools.first { it.id == ProtonExtras.OWN }
         if (ProtonExtras.declined(activity) || ProtonExtras.installedAll(activity, tool).isNotEmpty() ||
@@ -214,7 +214,7 @@ internal class ProtonMenu(
         }, "proton-prefetch").start()
     }
 
-    /** Fetches Steam's client in the background once the runtime exists, so the first Play does not wait for it. */
+    //  Fetches Steam's client in the background once the runtime exists, so the first Play does not wait for it.
     fun ensureSteamClient() {
         if (activity.isFinishing || activity.isDestroyed || !idle() || SessionState.running || LinuxRuntimeInstaller.isBusy() ||
             SessionState.phase !in setOf(SessionPhase.IDLE, SessionPhase.FAILED) || !LinuxRuntime.isInstalled(activity) ||

@@ -43,7 +43,7 @@ internal class SettingsEntry(
     val gameSpaceFan: Boolean = false,
     val discordPresence: Boolean = false,
 ) {
-    /** Settings that only some devices or choices draw: [frost] is whether the frosted launcher is on. */
+    //  Settings that only some devices or choices draw: [frost] is whether the frosted launcher is on.
     fun shown(frost: Boolean): Boolean =
         (!developer || DeveloperTools.on) && (!this.frost || frost) &&
             (!gameSpaceFan || com.droiddeck.launcher.power.GameSpaceFan.listed) &&

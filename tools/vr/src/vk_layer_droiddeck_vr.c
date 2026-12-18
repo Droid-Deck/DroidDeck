@@ -1405,9 +1405,9 @@ static VkResult VKAPI_CALL CreateImage(VkDevice d, const VkImageCreateInfo *ci, 
     return r;
 }
 
-/* vrcompositor renders both eyes through one shared texture and warps each into its half of the output in the
- * same command buffer. On Turnip its barrier before the right eye's warp left the texture cache holding the
- * left eye, so blocks of the left eye showed in the right one. A full barrier before each warp pass fixes it. */
+// vrcompositor renders both eyes through one shared texture and warps each into its half of the output in the
+// same command buffer. On Turnip its barrier before the right eye's warp left the texture cache holding the
+// left eye, so blocks of the left eye showed in the right one. A full barrier before each warp pass fixes it.
 #define WARP_PASSES 32
 static struct { VkDevice device; VkRenderPass pass; } g_warp_passes[WARP_PASSES];
 static pthread_mutex_t g_warp_lock = PTHREAD_MUTEX_INITIALIZER;

@@ -22,7 +22,7 @@ object AgentGuest {
     var focusRevision by mutableIntStateOf(0)
         @androidx.annotation.VisibleForTesting internal set
 
-    /** Called on the observer's thread whenever the window in front of the session changes. */
+    //  Called on the observer's thread whenever the window in front of the session changes.
     @Volatile var focusChanged: (() -> Unit)? = null
     var steamKeyboard by mutableStateOf(false)
         private set
@@ -47,11 +47,9 @@ object AgentGuest {
 
     fun dir(context: Context) = File(LinuxRuntime.sessionRoot(context), "agent")
 
-    /**
-     * Starts watching the session's agent. [onGameFocus] is told the app id of the program the Steam client reports
-     * in front, each time that changes; it belongs to this observer alone, so an earlier session's observer, still
-     * reading, cannot reach a later session's.
-     */
+    // Starts watching the session's agent. [onGameFocus] is told the app id of the program the Steam client reports
+    // in front, each time that changes; it belongs to this observer alone, so an earlier session's observer, still
+    // reading, cannot reach a later session's.
     fun reset(context: Context, onGameFocus: ((Long) -> Unit)? = null) {
         synchronized(lock) {
             observer?.stopWatching()

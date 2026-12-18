@@ -34,7 +34,7 @@ import com.droiddeck.launcher.R
 import com.droiddeck.launcher.nexus.NexusFomod
 import com.droiddeck.launcher.nexus.NexusInstaller
 
-/** The steps of a mod's installer, one at a time, each option a switch; Install places the files the picks name. */
+//  The steps of a mod's installer, one at a time, each option a switch; Install places the files the picks name.
 @Composable
 internal fun NexusFomodChoices(choice: NexusInstaller.Choice) {
     val context = LocalContext.current

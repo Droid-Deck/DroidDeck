@@ -1,16 +1,12 @@
-/*
- * FusionHUD — a lightweight in-game performance HUD for Android / Winlator overlays.
- * Copyright (C) The412Banner  <https://github.com/The412Banner>
- *
- * Licensed under the GNU General Public License v3.0 (see LICENSE), with an
- * ADDITIONAL attribution requirement under GPL-3.0 §7(b) (see ATTRIBUTION.md):
- * any use, fork, or distribution must preserve credit to "The412Banner" and a
- * link to https://github.com/The412Banner/FusionHUD in the project documentation
- * AND in the in-app credits/about screen.
- *
- * Ported to DroidDeck from FusionHUD (Bannerlator's HUD) and modified for DroidDeck.
- * Metric readers from @xXJSONDeruloXx's work.
- */
+// FusionHUD — a lightweight in-game performance HUD for Android / Winlator overlays.
+// Copyright (C) The412Banner  <https://github.com/The412Banner>
+// Licensed under the GNU General Public License v3.0 (see LICENSE), with an
+// ADDITIONAL attribution requirement under GPL-3.0 §7(b) (see ATTRIBUTION.md):
+// any use, fork, or distribution must preserve credit to "The412Banner" and a
+// link to https://github.com/The412Banner/FusionHUD in the project documentation
+// AND in the in-app credits/about screen.
+// Ported to DroidDeck from FusionHUD (Bannerlator's HUD) and modified for DroidDeck.
+// Metric readers from @xXJSONDeruloXx's work.
 
 package com.droiddeck.launcher.hud;
 
@@ -191,7 +187,7 @@ public class HudMetrics {
         "gpu", "mali", "g3d", "kgsl", "panfrost", "pvr", "powervr", "xclipse", "sgpu",
     };
 
-    /** Reject identity-only gpuinfo files while retaining cumulative-counter formats. */
+    // Reject identity-only gpuinfo files while retaining cumulative-counter formats.
     public static boolean isGpuUsagePathSupported(String path) {
         if (!path.endsWith("/gpuinfo")) return true;
         String line = readNthLine(path, 1);
@@ -934,7 +930,7 @@ public class HudMetrics {
     private long[] lastCoreTotal = null;
     private long[] lastCoreIdle = null;
     private static final int PER_CORE_STAT = 1, PER_CORE_ESTIMATE = 2;
-    /** Sources of the last per-core reading: PER_CORE_STAT and/or PER_CORE_ESTIMATE (clock speed); 0 when no core was read. */
+    // Sources of the last per-core reading: PER_CORE_STAT and/or PER_CORE_ESTIMATE (clock speed); 0 when no core was read.
     private volatile int perCoreSources = 0;
 
     public int[] readPerCorePercent() {

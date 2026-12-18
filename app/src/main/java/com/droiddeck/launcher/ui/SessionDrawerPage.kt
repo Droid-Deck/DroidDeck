@@ -6,7 +6,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import com.droiddeck.launcher.session.SessionPrefs
 
-/** HUD holds the Performance page and GAMES the Game page; the names stay because saved page orders use them. */
+//  HUD holds the Performance page and GAMES the Game page; the names stay because saved page orders use them.
 internal enum class SessionDrawerPage(val firstControl: String) {
     CONTROLLER("section-controller-input"),
     HUD("section-performance-pacing"),
@@ -33,7 +33,7 @@ internal object DrawerPages {
     var hidden by mutableStateOf(emptySet<SessionDrawerPage>())
         private set
 
-    /** The order captured when a page row was grabbed in Arrange pages; Back restores it. */
+    //  The order captured when a page row was grabbed in Arrange pages; Back restores it.
     var heldFrom: List<SessionDrawerPage>? = null
 
     fun hideable(page: SessionDrawerPage) = page != SessionDrawerPage.SESSION && page != SessionDrawerPage.MORE
@@ -60,7 +60,7 @@ internal object DrawerPages {
         if (DevPreview.drawer == null) SessionPrefs.setDrawerPageHidden(context, hidden.map { it.name }.toSet())
     }
 
-    /** [placed] holds the pages on offer in their new order; pages not on offer keep their slots. */
+    //  [placed] holds the pages on offer in their new order; pages not on offer keep their slots.
     fun rearrange(context: Context, placed: List<SessionDrawerPage>) {
         if (placed.isEmpty() || !order.containsAll(placed)) return
         val next = placed.iterator()
@@ -91,19 +91,19 @@ internal fun sessionDrawerPages(
     hasAchievements: Boolean = false, hasAgent: Boolean = com.droiddeck.launcher.agent.AgentTab.shown,
 ): List<SessionDrawerPage> = offeredDrawerPages(hasAchievements, hasAgent).filter { it !in DrawerPages.hidden }
 
-/** The pages shown as tabs: everything up to and including the More tab. */
+//  The pages shown as tabs: everything up to and including the More tab.
 internal fun List<SessionDrawerPage>.strip(): List<SessionDrawerPage> {
     val more = indexOf(SessionDrawerPage.MORE)
     return if (more < 0) this else subList(0, more + 1)
 }
 
-/** The pages kept inside More: those after the More tab. */
+//  The pages kept inside More: those after the More tab.
 internal fun List<SessionDrawerPage>.inMore(): List<SessionDrawerPage> {
     val more = indexOf(SessionDrawerPage.MORE)
     return if (more < 0) emptyList() else subList(more + 1, size)
 }
 
-/** The tab that stands for [page]: the More tab for a page kept inside More. */
+//  The tab that stands for [page]: the More tab for a page kept inside More.
 internal fun List<SessionDrawerPage>.tabFor(page: SessionDrawerPage): SessionDrawerPage =
     if (page in inMore()) SessionDrawerPage.MORE else page
 

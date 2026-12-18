@@ -103,7 +103,7 @@ internal class UpdatesMenu(
         }, "app-updates").start()
     }
 
-    /** Follows the linked build and installs it, after reading the newest catalog so a test link gets the PR's latest push. */
+    //  Follows the linked build and installs it, after reading the newest catalog so a test link gets the PR's latest push.
     fun open(link: UpdateLink) {
         // A link that arrives during an install waits for it, so an install the user started is never replaced.
         request++
@@ -148,7 +148,7 @@ internal class UpdatesMenu(
         if (stage == null && saveStateWarning == null) linked?.let { linked = null; open(it) }
     }
 
-    /** A channel the user picks ends a link still being looked up, so the link cannot override it. */
+    //  A channel the user picks ends a link still being looked up, so the link cannot override it.
     private fun pick(f: AppUpdates.Follow) {
         request++
         checking = false

@@ -359,7 +359,7 @@ internal fun SessionAchievementsPanel(label: String, state: AchievementsState, t
     }
 }
 
-/** The Achievements page of the session menu: the same list as the full panel, inside the menu's own scroll. */
+// The Achievements page of the session menu: the same list as the full panel, inside the menu's own scroll.
 @Composable
 internal fun DrawerAchievementsPage(game: StoreAchievements.Game, title: String?, track: (String) -> Modifier) {
     val colors = MaterialTheme.colorScheme
@@ -445,7 +445,6 @@ internal fun DrawerAchievementsRow(progress: Pair<Int, Int>?, modifier: Modifier
         }
     }
 }
-
 
 private val previewList = listOf(
     Achievement("first", "First Steps", "Finish the tutorial.", hidden = false, unlocked = true, unlockedAt = 1_759_000_000, icon = null, iconLocked = null),

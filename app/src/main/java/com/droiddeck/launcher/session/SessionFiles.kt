@@ -55,14 +55,14 @@ object SessionFiles {
         AddonPack.DIRT to "usr/local/lib/droiddeck-dirt",
     )
 
-    /** Fetches the Ubisoft pack and, once it lands, stages the service so a running session gets it without restarting. */
+    // Fetches the Ubisoft pack and, once it lands, stages the service so a running session gets it without restarting.
     fun ensureUbisoftService(context: Context) = ensureStoreService(context, AddonPack.UBISOFT)
 
     fun ensureRockstarService(context: Context) = ensureStoreService(context, AddonPack.ROCKSTAR)
 
     fun ensureEpicParent(context: Context) = ensureStoreService(context, AddonPack.EPIC)
 
-    /** The DiRT 3 / DiRT Showdown ws2_32 stand-in; droiddeck-game-env applies it only when it is staged. */
+    // The DiRT 3 / DiRT Showdown ws2_32 stand-in; droiddeck-game-env applies it only when it is staged.
     fun ensureDirtStandIn(context: Context) = ensureStoreService(context, AddonPack.DIRT)
 
     private fun ensureStoreService(context: Context, pack: AddonPack) {
@@ -72,7 +72,7 @@ object SessionFiles {
         }
     }
 
-    /** Blocks until the store's service pack is installed and staged in [root]; false when it could not be fetched. */
+    // Blocks until the store's service pack is installed and staged in [root]; false when it could not be fetched.
     fun awaitStoreService(context: Context, store: String, root: File): Boolean {
         val pack = SERVICE_PACKS.keys.firstOrNull { it.name == store } ?: return false
         if (!pack.await(context)) return false
@@ -763,12 +763,10 @@ object SessionFiles {
     private const val LIBRARY_BIG_ART = "LibraryHomeBigArt"
     private const val BATTERY_PERCENT_ON = "{\\\"bShowBatteryPercentage\\\":true}"
 
-    /**
-     * Seeds opinionated first-run defaults into each Steam account's localconfig.vdf: battery percentage shown and
-     * download speeds in bytes rather than bits, and the library sorted by recently played. A value is written once per account and only when the key is
-     * absent, so a later choice made in Steam is never overridden. Runs while Steam is stopped, as it keeps the
-     * file in memory and rewrites it.
-     */
+    // Seeds opinionated first-run defaults into each Steam account's localconfig.vdf: battery percentage shown and
+    // download speeds in bytes rather than bits, and the library sorted by recently played. A value is written once per account and only when the key is
+    // absent, so a later choice made in Steam is never overridden. Runs while Steam is stopped, as it keeps the
+    // file in memory and rewrites it.
     internal fun seedUserDefaults(steamHome: File) {
         val users = File(steamHome, "userdata").listFiles { f -> f.isDirectory && f.name.all(Char::isDigit) && f.name != "0" } ?: return
         for (user in users) {
@@ -967,10 +965,8 @@ object SessionFiles {
         }
     }
 
-    /**
-     * A session bus admits only its owner, and with droiddeck-user (the native hook's ordinary
-     * user) a root process and a user's share the bus while the kernel sees one Android uid.
-     */
+    // A session bus admits only its owner, and with droiddeck-user (the native hook's ordinary
+    // user) a root process and a user's share the bus while the kernel sees one Android uid.
     private fun writeSessionBusPolicy(etc: File) {
         val xml = """<!DOCTYPE busconfig PUBLIC "-//freedesktop//DTD D-Bus Bus Configuration 1.0//EN"
  "http://www.freedesktop.org/standards/dbus/1.0/busconfig.dtd">

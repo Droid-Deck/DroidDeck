@@ -58,7 +58,7 @@ private const val MAX_BATCH = 256
 private const val MAX_QUEUED_CHARS = 4L * 1024 * 1024
 private const val PAGE_CSP = "connect-src 'self'"
 
-/** A package's page, drawn in a WebView that can reach only the package, the game's files (if allowed) and the bridge. */
+//  A package's page, drawn in a WebView that can reach only the package, the game's files (if allowed) and the bridge.
 @SuppressLint("SetJavaScriptEnabled")
 @Composable
 internal fun CompanionWebPage(pkg: CompanionStore.Installed, appId: Long) {
@@ -123,10 +123,8 @@ private fun CompanionWebView(pkg: CompanionStore.Installed, appId: Long, onStopp
     }
 }
 
-/**
- * Hands messages to the page in batches, at most once per frame, so a chatty mod cannot flood the main thread. A page
- * that falls more than [MAX_QUEUED_CHARS] behind loses the oldest messages: mods send state, so the newest matter most.
- */
+// Hands messages to the page in batches, at most once per frame, so a chatty mod cannot flood the main thread. A page
+// that falls more than [MAX_QUEUED_CHARS] behind loses the oldest messages: mods send state, so the newest matter most.
 private class Inbox(private val web: WebView) {
     private val queue = ConcurrentLinkedQueue<String>()
     private val queued = AtomicLong()
@@ -145,7 +143,7 @@ private class Inbox(private val web: WebView) {
         main.postDelayed(::flush, 16)
     }
 
-    /** Empty lines are messages too, so each one costs something. */
+    //  Empty lines are messages too, so each one costs something.
     private fun cost(message: String) = message.length + 64L
 
     fun close() {

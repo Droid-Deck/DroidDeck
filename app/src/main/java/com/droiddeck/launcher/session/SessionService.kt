@@ -554,14 +554,14 @@ class SessionService : Service() {
         return lines
     }
 
-    /** Whether a kernel release ("6.1.157-android14-11") is older than [major].[minor]; false if unreadable. */
+    // Whether a kernel release ("6.1.157-android14-11") is older than [major].[minor]; false if unreadable.
     internal fun kernelBefore(release: String, major: Int, minor: Int): Boolean {
         val m = Regex("""^(\d+)\.(\d+)""").find(release) ?: return false
         val (a, b) = m.destructured
         return a.toInt() < major || (a.toInt() == major && b.toInt() < minor)
     }
 
-    /** Whether the newest finished session's log shows Xwayland itself crashing. */
+    // Whether the newest finished session's log shows Xwayland itself crashing.
     private fun lastXwaylandCrashed(): Boolean = runCatching {
         val last = SessionPaths.sessionFolders(this).filter { it != SessionPaths.current() }.lastOrNull() ?: return false
         val log = File(last, "session.log").takeIf { it.isFile } ?: return false
@@ -1201,8 +1201,8 @@ class SessionService : Service() {
         }
     }
 
-    /** [bridgeLater]: the bridge server is not stopped here but returned, for the caller to stop after the guest's
-     *  programs (VkBridgeComponent.stopOrder); otherwise nothing is returned. */
+    // [bridgeLater]: the bridge server is not stopped here but returned, for the caller to stop after the guest's
+    // programs (VkBridgeComponent.stopOrder); otherwise nothing is returned.
     private fun abandonStart(
         gen: Int, sessionDir: File, started: List<SessionPart> = emptyList(), bridgeLater: Boolean = false,
     ): List<SessionPart> {
@@ -1512,7 +1512,7 @@ class SessionService : Service() {
         return pulse
     }
 
-    /** False when a thawed session's virtual pads could not be put back: its programs need them. */
+    // False when a thawed session's virtual pads could not be put back: its programs need them.
     private fun addControllerEnvironment(guest: MutableList<String>, fakeInputDir: File, sessionDir: File): Boolean {
         DirectControllerSwitch.clear(this)
         FakeInputWriter.prepareRingSlots(fakeInputDir, 5)
@@ -2742,7 +2742,7 @@ class SessionService : Service() {
         }.onFailure { Log.w(TAG, "could not request Steam wake", it) }
     }
 
-    /** Background-only: preserve old runtimes until all earlier guest processes are gone. */
+    // Background-only: preserve old runtimes until all earlier guest processes are gone.
     private fun pruneSystemVulkanRuntime() {
         runCatching { SystemVulkanDriver.pruneUnused(this, !OrphanReaper.hasOtherProcesses()) }
             .onFailure { Log.w(TAG, "could not prune unused system Vulkan runtimes", it) }
@@ -3225,9 +3225,9 @@ class SessionService : Service() {
         private const val ACTION_CANCEL_THAW = "com.droiddeck.launcher.CANCEL_THAW"
         const val ACTION_RESUME = "com.droiddeck.launcher.RESUME_SESSION"
         private const val ACTION_SAVE_SNAPSHOT = "com.droiddeck.launcher.SAVE_SESSION"
-        /** Restores the session saved to storage (SessionSnapshots) instead of starting a new one. */
+        // Restores the session saved to storage (SessionSnapshots) instead of starting a new one.
         const val EXTRA_RESTORE_SNAPSHOT = "com.droiddeck.launcher.RESTORE_SNAPSHOT"
-        /** Which frozen session to restore; the newest without it. */
+        // Which frozen session to restore; the newest without it.
         const val EXTRA_SNAPSHOT_SLOT = "com.droiddeck.launcher.SNAPSHOT_SLOT"
         private const val STEAM_UI_APP = 769L
         private const val SNAPSHOT_SEALED_MS = 900L
@@ -3319,8 +3319,8 @@ class SessionService : Service() {
             else context.startService(intent)
         }
 
-        /** Saves the running Steam session to storage and ends it. */
-        /** Saves the session to storage: through its screen when it has one up (which takes its picture first). */
+        // Saves the running Steam session to storage and ends it.
+        // Saves the session to storage: through its screen when it has one up (which takes its picture first).
         fun saveToStorage(context: Context) {
             val screen = SessionState.freezeScreen
             if (screen != null) screen() else saveNow(context)
@@ -3339,7 +3339,7 @@ class SessionService : Service() {
             context.startService(Intent(context, SessionService::class.java).setAction(ACTION_STOP))
         }
 
-        /** Gives up a start that has not come up: a thaw keeps its frozen session, any other start is stopped as by [stop]. */
+        // Gives up a start that has not come up: a thaw keeps its frozen session, any other start is stopped as by [stop].
         fun cancelThaw(context: Context) {
             if (!SessionState.running) return stop(context)
             context.startService(Intent(context, SessionService::class.java).setAction(ACTION_CANCEL_THAW))

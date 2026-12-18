@@ -54,7 +54,7 @@ object ProtonDefault {
 
     internal fun runnable(state: State, proton: ComponentsManager.Proton): Boolean = listed(state, GameChoice(proton.valve, proton.dir.name))
 
-    /** The guest resolves a pick against the tools it lists; before it has listed any, nothing counts as missing. */
+    //  The guest resolves a pick against the tools it lists; before it has listed any, nothing counts as missing.
     internal fun listed(state: State, choice: GameChoice): Boolean =
         state.tools.isEmpty() || state.tools.any { it.valve == choice.valve && it.dir == choice.dir }
 
@@ -87,7 +87,7 @@ object ProtonDefault {
         }
     }
 
-    /** The Proton the default points at now (a newer request first): (Valve tool, folder name). */
+    //  The Proton the default points at now (a newer request first): (Valve tool, folder name).
     fun defaultChoice(context: Context): Pair<Boolean, String>? {
         val d = dir(context)
         return chosen(parseState(read(File(d, "state.json"))), parseRequest(read(File(d, "request.json"))))
@@ -96,7 +96,7 @@ object ProtonDefault {
     fun gameChoice(context: Context, scope: String): GameChoice? =
         parseGames(read(File(dir(context), GAMES)))[scope]
 
-    /** A request to follow the default (a null choice) counts too. */
+    //  A request to follow the default (a null choice) counts too.
     fun hasGameRequest(context: Context, scope: String): Boolean =
         scope in parseGames(read(File(dir(context), GAMES)))
 
@@ -161,7 +161,7 @@ object ProtonDefault {
         return if (stale == newest) null else Request(nextSeq(now, state, request), false, newest)
     }
 
-    /** The default and the per-game picks that name a DroidDeck-Bionic build other than [newest] move to it. */
+    //  The default and the per-game picks that name a DroidDeck-Bionic build other than [newest] move to it.
     @Synchronized
     fun keepBionicCurrent(context: Context, prefix: String, newest: String) {
         val d = dir(context)
@@ -201,7 +201,7 @@ object ProtonDefault {
         }
     }
 
-    /** Writes a follow-the-default request only when the game has none, so a pick saved meanwhile is kept. */
+    //  Writes a follow-the-default request only when the game has none, so a pick saved meanwhile is kept.
     @Synchronized
     fun requestDefaultIfAbsent(context: Context, scope: String): Boolean {
         require(GameEnvironment.validScope(scope))

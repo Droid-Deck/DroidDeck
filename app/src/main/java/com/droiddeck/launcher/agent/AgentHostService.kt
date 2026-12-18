@@ -12,7 +12,7 @@ import android.os.SystemClock
 import com.droiddeck.launcher.FrontEndActivity
 import com.droiddeck.launcher.R
 
-/** Keeps the app process alive while the agent works, and says what it is doing, with a way to stop it. */
+//  Keeps the app process alive while the agent works, and says what it is doing, with a way to stop it.
 class AgentHostService : Service() {
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -34,12 +34,10 @@ class AgentHostService : Service() {
         private const val ACTION_STOP = "com.droiddeck.launcher.agent.STOP"
         private var lastText: String? = null
         @Volatile private var started = false
-        /**
-         * startForegroundService calls not yet answered by onStartCommand. Stopping the service
-         * before it calls startForeground crashes the app, so it then stops itself instead.
-         */
+        // startForegroundService calls not yet answered by onStartCommand. Stopping the service
+        // before it calls startForeground crashes the app, so it then stops itself instead.
         private var awaiting = 0
-        /** Setup steps that keep the app alive while they run, besides the agent's turn. */
+        //  Setup steps that keep the app alive while they run, besides the agent's turn.
         private var setupSteps = 0
 
         fun start(context: Context): Throwable? {
@@ -56,10 +54,8 @@ class AgentHostService : Service() {
             if (awaiting == 0) context.stopService(Intent(context, AgentHostService::class.java))
         }
 
-        /**
-         * The turn has ended but its CLI process stays open with background work that can wake it; the app must stay
-         * alive to read that answer, so the service keeps running until the process is dropped.
-         */
+        // The turn has ended but its CLI process stays open with background work that can wake it; the app must stay
+        // alive to read that answer, so the service keeps running until the process is dropped.
         @Volatile private var waiting = false
 
         fun waitForBackground(context: Context): Throwable? {
@@ -83,7 +79,7 @@ class AgentHostService : Service() {
             if (AgentHost.state != AgentHost.State.WORKING) stop(context)
         }
 
-        /** Refreshes the notification with the current step; unchanged text is not re-posted. */
+        //  Refreshes the notification with the current step; unchanged text is not re-posted.
         fun update(context: Context) {
             if (!started) return
             val text = describe(context)

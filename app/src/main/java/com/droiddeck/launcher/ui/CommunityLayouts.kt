@@ -37,7 +37,7 @@ private fun fetchText(url: String): String? = runCatching {
     }
 }.getOrNull()
 
-/** Shared Winlator layouts: the list, a preview of one as it would sit on this screen, and Use. */
+//  Shared Winlator layouts: the list, a preview of one as it would sit on this screen, and Use.
 @Composable
 internal fun CommunityLayouts(role: InputRole, onUse: (Pair<SavedInputLayout, SavedInputBindings>) -> Unit) {
     val context = LocalContext.current

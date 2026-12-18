@@ -1,6 +1,6 @@
 // Part of libddnatv-hook.so, included by ddnatv-hook.c (one translation unit, so the
 // parts share their static functions and are built with the same command as before).
-//
+
 // Sockets: Unix socket paths in the rootfs, the redirected DNS queries of loopback DNS, and the
 // TCP servers programs start (the app offers to open them in the browser).
 
@@ -389,4 +389,4 @@ int socket(int domain, int type, int protocol) {
     return fd;
 }
 
-#endif /* !DDNATV_HOST_TEST */
+#endif // !DDNATV_HOST_TEST

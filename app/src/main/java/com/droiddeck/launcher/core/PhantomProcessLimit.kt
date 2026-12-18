@@ -7,7 +7,7 @@ import com.droiddeck.launcher.R
 
 enum class PhantomProcessStatus {
     NOT_APPLICABLE,
-    /** The limit is on, but the session keeps its programs out of Android's count (GuestWorkers). */
+    //  The limit is on, but the session keeps its programs out of Android's count (GuestWorkers).
     UNCOUNTED,
     DISABLED,
     ENABLED,

@@ -1,15 +1,11 @@
-/*
- * FusionHUD — a lightweight in-game performance HUD for Android / Winlator overlays.
- * Copyright (C) The412Banner  <https://github.com/The412Banner>
- *
- * Licensed under the GNU General Public License v3.0 (see LICENSE), with an
- * ADDITIONAL attribution requirement under GPL-3.0 §7(b) (see ATTRIBUTION.md):
- * any use, fork, or distribution must preserve credit to "The412Banner" and a
- * link to https://github.com/The412Banner/FusionHUD in the project documentation
- * AND in the in-app credits/about screen.
- *
- * Ported to DroidDeck from FusionHUD (Bannerlator's HUD) and modified for DroidDeck.
- */
+// FusionHUD — a lightweight in-game performance HUD for Android / Winlator overlays.
+// Copyright (C) The412Banner  <https://github.com/The412Banner>
+// Licensed under the GNU General Public License v3.0 (see LICENSE), with an
+// ADDITIONAL attribution requirement under GPL-3.0 §7(b) (see ATTRIBUTION.md):
+// any use, fork, or distribution must preserve credit to "The412Banner" and a
+// link to https://github.com/The412Banner/FusionHUD in the project documentation
+// AND in the in-app credits/about screen.
+// Ported to DroidDeck from FusionHUD (Bannerlator's HUD) and modified for DroidDeck.
 
 package com.droiddeck.launcher.hud
 
@@ -281,7 +277,7 @@ class DroidDeckHudView(context: Context) : View(context) {
     fun setEngineLabel(s: String?) { if ((s ?: "") != engineLabel) { engineLabel = s ?: ""; post { rebuildAndInvalidate() } } }
     fun setGpuModel(s: String?) { if ((s ?: "") != gpuModel) { gpuModel = s ?: ""; post { rebuildAndInvalidate() } } }
     fun setWineVersion(s: String?) { if ((s ?: "") != wineVersion) { wineVersion = s ?: ""; post { rebuildAndInvalidate() } } }
-    /** The in-game upscaler's backend and its time per frame (empty: not running). */
+    // The in-game upscaler's backend and its time per frame (empty: not running).
     fun setUpscale(s: String?) { if ((s ?: "") != upscaleText) { upscaleText = s ?: ""; post { rebuildAndInvalidate() } } }
 
     fun setResolution(s: String?) { resolution = s ?: "" }
@@ -666,11 +662,9 @@ class DroidDeckHudView(context: Context) : View(context) {
         return Pair(dDividerTop + max(1f, density), x)
     }
 
-    /**
-     * Moves a size's content, laid out from [pad] at the origin, into the panel: under the header, or after
-     * the logo chip on the Pill. Lines that start on the content's left edge are lined up by their ink, so
-     * the logo, labels and numbers share one edge.
-     */
+    // Moves a size's content, laid out from [pad] at the origin, into the panel: under the header, or after
+    // the logo chip on the Pill. Lines that start on the content's left edge are lined up by their ink, so
+    // the logo, labels and numbers share one edge.
     private fun intoPanel(pad: Float, header: Boolean, halfRound: Boolean = !header) {
         if (contentW <= 0f || contentH <= 0f) return
         for (i in glyphs.indices) {

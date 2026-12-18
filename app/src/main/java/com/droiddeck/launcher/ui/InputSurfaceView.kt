@@ -181,7 +181,7 @@ class InputSurfaceView(
         elementSources.forEach { it.release() }
     }
 
-    /** Presses a button as a finger would, for input from outside the screen; [holder] tells holds apart. */
+// Presses a button as a finger would, for input from outside the screen; [holder] tells holds apart.
     fun hold(elementId: String, holder: Int, held: Boolean, cancelled: Boolean = false): Boolean {
         val canvas = customCanvas ?: return false
         for (i in 0 until canvas.childCount) {
@@ -844,7 +844,6 @@ class InputSurfaceView(
         private const val HIT_SLACK = 0.25f
         private const val ADAPTIVE_CLEARANCE_PX = 5f
         private val ADAPTIVE_REACH = 1.4f * kotlin.math.sqrt(1.5f)
-
 
         private const val CORNER = 20f
         private const val CORNER_PILL = 22f

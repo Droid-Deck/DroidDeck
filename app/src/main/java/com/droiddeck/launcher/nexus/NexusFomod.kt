@@ -4,10 +4,8 @@ import org.w3c.dom.Element
 import java.io.File
 import javax.xml.parsers.DocumentBuilderFactory
 
-/**
- * A FOMOD installer: the `fomod/ModuleConfig.xml` script some mods ship, which asks its user to pick options over a few
- * steps and installs the files those options name. [root] is the folder holding `fomod`.
- */
+// A FOMOD installer: the `fomod/ModuleConfig.xml` script some mods ship, which asks its user to pick options over a few
+// steps and installs the files those options name. [root] is the folder holding `fomod`.
 internal class NexusFomod(
     val name: String,
     val image: String?,
@@ -16,14 +14,14 @@ internal class NexusFomod(
     val steps: List<Step>,
     val conditional: List<Pair<Condition, List<Entry>>>,
 ) {
-    /** What an option is to the user: [REQUIRED] is always on, [NOT_USABLE] can't be turned on, the rest are a free choice. */
+    // What an option is to the user: [REQUIRED] is always on, [NOT_USABLE] can't be turned on, the rest are a free choice.
     enum class Kind { REQUIRED, RECOMMENDED, OPTIONAL, NOT_USABLE, COULD_BE_USABLE }
 
     enum class Rule { AT_LEAST_ONE, AT_MOST_ONE, EXACTLY_ONE, ALL, ANY }
 
     enum class FileState { MISSING, INACTIVE, ACTIVE }
 
-    /** A file or folder to copy: [source] in the archive, [destination] in the game's mod folder. */
+    // A file or folder to copy: [source] in the archive, [destination] in the game's mod folder.
     data class Entry(
         val source: String, val destination: String, val folder: Boolean, val priority: Int,
         val always: Boolean = false, val ifUsable: Boolean = false,
@@ -40,7 +38,7 @@ internal class NexusFomod(
 
     class Step(val name: String, val visible: Condition, val groups: List<Group>)
 
-    /** What a condition reads: the flags the options picked so far set, and the state of files in the game. */
+    // What a condition reads: the flags the options picked so far set, and the state of files in the game.
     class State(val flags: Map<String, String>, val file: (String) -> FileState)
 
     sealed interface Condition {
@@ -63,12 +61,12 @@ internal class NexusFomod(
         override fun test(state: State) = if (any) parts.any { it.test(state) } else parts.all { it.test(state) }
     }
 
-    /** The user's picks, step by step. Steps whose condition fails given the earlier picks are skipped. */
+    // The user's picks, step by step. Steps whose condition fails given the earlier picks are skipped.
     class Session(val fomod: NexusFomod, private val file: (String) -> FileState) {
         private val picked = fomod.steps.map { s -> s.groups.map { HashSet<Int>() } }
         private val started = BooleanArray(fomod.steps.size)
 
-        /** Flags set by the options picked on the visible steps before [step]. */
+        // Flags set by the options picked on the visible steps before [step].
         fun state(step: Int = fomod.steps.size): State {
             val flags = HashMap<String, String>()
             for (i in 0 until step) {
@@ -89,13 +87,11 @@ internal class NexusFomod(
 
         fun first(): Int? = next(-1)
 
-        /** An option's type, which can depend on flags set by earlier steps and by the picks on its own step. */
+        // An option's type, which can depend on flags set by earlier steps and by the picks on its own step.
         fun kind(step: Int, group: Int, option: Int): Kind = fomod.steps[step].groups[group].options[option].kind(state(step + 1))
 
-        /**
-         * Turns on options that are now required (or usable, in a group that takes every option) and turns off ones that are
-         * now unusable, until nothing changes.
-         */
+        // Turns on options that are now required (or usable, in a group that takes every option) and turns off ones that are
+// now unusable, until nothing changes.
         private fun settle(step: Int) {
             repeat(fomod.steps[step].groups.sumOf { it.options.size } + 1) {
                 var changed = false
@@ -117,10 +113,8 @@ internal class NexusFomod(
 
         fun isPicked(step: Int, group: Int, option: Int) = option in picked[step][group]
 
-        /**
-         * Picks a step's defaults the first time it is shown: required and recommended options, within each group's rule.
-         * Later visits keep the user's picks but follow what earlier steps now make required or unusable.
-         */
+        // Picks a step's defaults the first time it is shown: required and recommended options, within each group's rule.
+// Later visits keep the user's picks but follow what earlier steps now make required or unusable.
         private fun start(step: Int) {
             if (started[step]) return settle(step)
             started[step] = true
@@ -139,7 +133,7 @@ internal class NexusFomod(
             settle(step)
         }
 
-        /** Whether the user may change [option]: required options, a group that takes every option, and unusable ones are fixed. */
+        // Whether the user may change [option]: required options, a group that takes every option, and unusable ones are fixed.
         fun canChange(step: Int, group: Int, option: Int): Boolean {
             val g = fomod.steps[step].groups[group]
             val k = kind(step, group, option)
@@ -162,7 +156,7 @@ internal class NexusFomod(
             settle(step)
         }
 
-        /** Whether every group on [step] meets its rule, so the user can go on. */
+        // Whether every group on [step] meets its rule, so the user can go on.
         fun ready(step: Int): Boolean = fomod.steps[step].groups.indices.all { g ->
             val n = picked[step][g].size
             when (fomod.steps[step].groups[g].rule) {
@@ -172,7 +166,7 @@ internal class NexusFomod(
             }
         }
 
-        /** The files to install, lowest priority first, so a later entry for the same destination wins. */
+        // The files to install, lowest priority first, so a later entry for the same destination wins.
         fun entries(): List<Entry> {
             val out = ArrayList(fomod.required)
             for (i in fomod.steps.indices) {
@@ -196,7 +190,7 @@ internal class NexusFomod(
     companion object {
         private val PLUGIN = Regex(".*\\.(esp|esm|esl)", RegexOption.IGNORE_CASE)
 
-        /** Where `fomod/ModuleConfig.xml` is among [paths], as the folder that holds `fomod` ("" at the top), or null. */
+        // Where `fomod/ModuleConfig.xml` is among [paths], as the folder that holds `fomod` ("" at the top), or null.
         fun root(paths: List<String>): String? = paths.map { it.replace('\\', '/') }
             .filter { p -> p.endsWith("/ModuleConfig.xml", true) && p.split('/').let { it.size >= 2 && it[it.size - 2].equals("fomod", true) } }
             .minByOrNull { it.length }
@@ -226,11 +220,9 @@ internal class NexusFomod(
             )
         }
 
-        /**
-         * [entries] as archive path to game path pairs. [files] are the archive's files relative to the installer's root;
-         * [base] is where the game reads mods from ("Data/" for Bethesda games). A destination named again later replaces
-         * the earlier one.
-         */
+        // [entries] as archive path to game path pairs. [files] are the archive's files relative to the installer's root;
+// [base] is where the game reads mods from ("Data/" for Bethesda games). A destination named again later replaces
+// the earlier one.
         fun place(entries: List<Entry>, files: List<String>, base: String): List<Pair<String, String>> {
             val byLower = files.associateBy { it.lowercase() }
             val out = LinkedHashMap<String, Pair<String, String>>()
@@ -255,7 +247,7 @@ internal class NexusFomod(
             return out.values.toList()
         }
 
-        /** The plugins among installed paths: plugin files directly in [base]. */
+        // The plugins among installed paths: plugin files directly in [base].
         fun plugins(placed: List<Pair<String, String>>, base: String): List<String> = placed.map { it.second }
             .filter { it.startsWith(base, true) && '/' !in it.substring(base.length) && PLUGIN.matches(it) }
             .map { it.substring(base.length) }
@@ -272,7 +264,7 @@ internal class NexusFomod(
 
         private fun child(e: Element, tag: String) = children(e, tag).firstOrNull()
 
-        /** Sorts [items] by the `order` attribute of [parent]: by name unless it says Explicit, which keeps the file's order. */
+        // Sorts [items] by the `order` attribute of [parent]: by name unless it says Explicit, which keeps the file's order.
         private fun <T> ordered(items: List<T>, parent: Element, name: (T) -> String): List<T> = when (parent.getAttribute("order")) {
             "Explicit" -> items
             "Descending" -> items.sortedByDescending { name(it).lowercase() }

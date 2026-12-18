@@ -41,7 +41,7 @@ object GameFacts {
             write = { o, v -> o.put("score", v.score).put("url", v.url) },
         ) { if (steamAppId != null && steamAppId > 0) steamAppScore(steamAppId) else searchSteamScore(title) }
 
-    /** Remembered answers without going to the network: a stale score still counts, a stale miss does not. */
+    // Remembered answers without going to the network: a stale score still counts, a stale miss does not.
     fun cachedMetacritic(context: Context, title: String): Lookup<Metacritic>? = cached(context, "metacritic", title, readMetacritic(title))
 
     private val readSteamApp: (JSONObject) -> Long? = { o -> o.optLong("appid").takeIf { it > 0 } }

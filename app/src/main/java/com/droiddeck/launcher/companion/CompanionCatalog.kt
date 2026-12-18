@@ -7,10 +7,8 @@ import com.droiddeck.launcher.core.Downloader
 import org.json.JSONObject
 import java.io.File
 
-/**
- * The curated list of companion packages (Droid-Deck/DroidDeck-Companions). An entry's zip is pinned by sha256, which the
- * catalog's CI checks against the package's own companion.json, so a package installed from here is marked verified.
- */
+// The curated list of companion packages (Droid-Deck/DroidDeck-Companions). An entry's zip is pinned by sha256, which the
+// catalog's CI checks against the package's own companion.json, so a package installed from here is marked verified.
 object CompanionCatalog {
     private const val TAG = "CompanionCatalog"
     const val URL = "https://raw.githubusercontent.com/Droid-Deck/DroidDeck-Companions/main/companions.json"
@@ -47,7 +45,7 @@ object CompanionCatalog {
         }
     }
 
-    /** The catalog from the network, or the last copy fetched when offline; null if neither is there. */
+    //  The catalog from the network, or the last copy fetched when offline; null if neither is there.
     fun load(context: Context): List<Entry>? {
         val cache = AtomicFile(File(CompanionStore.root(context), CACHE))
         val fresh = Downloader.downloadString(URL)?.takeIf { runCatching { parse(it) }.isSuccess }
@@ -67,7 +65,7 @@ object CompanionCatalog {
         return runCatching { parse(cache.readFully().toString(Charsets.UTF_8)) }.getOrNull()
     }
 
-    /** Downloads [entry], checks it against the catalog's hash, installs it and marks it verified. */
+    //  Downloads [entry], checks it against the catalog's hash, installs it and marks it verified.
     fun install(context: Context, entry: Entry, progress: (Float) -> Unit = {}): CompanionStore.Installed {
         val dir = File(context.cacheDir, "companion-downloads").apply { mkdirs() }
         val file = File(dir, "${entry.sha256}.ddcompanion")
@@ -86,7 +84,7 @@ object CompanionCatalog {
         }
     }
 
-    /** Whether [pkg] was installed from the catalog; the record lives in the app's preferences, out of the package's reach. */
+    //  Whether [pkg] was installed from the catalog; the record lives in the app's preferences, out of the package's reach.
     fun verified(context: Context, pkg: CompanionStore.Installed): Boolean = CompanionStore.catalogSha(context, pkg.manifest.id) != null
 
     fun screenshotUrl(entry: Entry): String? = entry.screenshot?.let { SCREENSHOT_BASE + it }

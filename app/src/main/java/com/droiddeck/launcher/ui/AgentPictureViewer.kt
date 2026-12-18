@@ -43,11 +43,9 @@ import kotlin.math.abs
 private const val MAX_ZOOM = 5f
 private const val TAP_ZOOM = 2.5f
 
-/**
- * A picture over the whole window: pinch or double-tap to zoom, drag to pan. A tap, a swipe down,
- * Back or B close it. It is a popup, not a dialog, because the pet's chat lives in an overlay window,
- * which has no activity token to show a dialog with.
- */
+// A picture over the whole window: pinch or double-tap to zoom, drag to pan. A tap, a swipe down,
+// Back or B close it. It is a popup, not a dialog, because the pet's chat lives in an overlay window,
+// which has no activity token to show a dialog with.
 @Composable
 internal fun PictureViewer(model: Any, description: String?, onDismiss: () -> Unit) {
     Popup(

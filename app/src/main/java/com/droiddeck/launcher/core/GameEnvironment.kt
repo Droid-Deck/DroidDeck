@@ -50,7 +50,7 @@ object GameEnvironment {
         return withScopeValue(config, scope, NO_STEAM, if (on) "1" else null)
     }
 
-    /** dd-directcontroller on DroidDeck-Bionic: "0" starts the game in pass-through (Wine's own xinput); unset = the pad state. */
+    //  dd-directcontroller on DroidDeck-Bionic: "0" starts the game in pass-through (Wine's own xinput); unset = the pad state.
     const val DIRECT_CONTROLLER = "DD_DIRECTCONTROLLER"
 
     fun gameDirectController(config: Config, scope: String): Boolean =
@@ -74,19 +74,17 @@ object GameEnvironment {
     fun effective(config: Config, preset: String, scope: String, forceSsbs: Boolean = false): Map<String, String?> =
         defaults(preset, forceSsbs) + config.shared + if (scope.isEmpty()) emptyMap() else knownGames[scope].orEmpty() + config.games[scope].orEmpty()
 
-    /**
-     * What some Steam games need here whatever the shared settings say; the game's own settings still win.
-     * GTA III dies at 0042A703 when a new game starts with FEX's reduced x87 precision, as the Rockstar store copy does.
-     * Blasphemous never leaves its title screen with FEX's Mono hacks: they stop FEX seeing Mono reuse a freed delegate
-     * wrapper's code, so FEX runs the stale wrapper and calls Rewired's window hook without its object.
-     */
+    // What some Steam games need here whatever the shared settings say; the game's own settings still win.
+    // GTA III dies at 0042A703 when a new game starts with FEX's reduced x87 precision, as the Rockstar store copy does.
+    // Blasphemous never leaves its title screen with FEX's Mono hacks: they stop FEX seeing Mono reuse a freed delegate
+    // wrapper's code, so FEX runs the stale wrapper and calls Rewired's window hook without its object.
     val knownGames: Map<String, Map<String, String?>> = mapOf(
         "12100" to mapOf("FEX_X87REDUCEDPRECISION" to "0"),
         "15100" to mapOf("FEX_X87REDUCEDPRECISION" to "0"),
         "774361" to mapOf("FEX_MONOHACKS" to "0"),
     )
 
-    /** [config] with [knownGames] folded under each game's own settings, for the guest to read. */
+    //  [config] with [knownGames] folded under each game's own settings, for the guest to read.
     fun withKnownGames(config: Config): Config =
         config.copy(games = config.games + knownGames.mapValues { (scope, known) -> known + config.games[scope].orEmpty() })
 
@@ -121,7 +119,7 @@ object GameEnvironment {
         return config.withEntries(scope, entries)
     }
 
-    /** A FEX preset as a game gets it: picking one never undoes a fix the game is known to need. */
+    //  A FEX preset as a game gets it: picking one never undoes a fix the game is known to need.
     private fun presetFor(scope: String, preset: String): Map<String, String?> =
         FexPreset.environment(preset) + knownGames[scope].orEmpty().filterKeys { it in FexPreset.environmentKeys }
 

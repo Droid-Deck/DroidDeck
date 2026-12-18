@@ -100,7 +100,7 @@ public class DirectAudioRelayComponent extends SessionPart {
                 + (withMic ? " mic=" + micFifoPath : " (no microphone)"));
     }
 
-    /** Waits up to [timeoutMs] for the helper to accept connections: a thawed game's ring is handed to it at once. */
+    //  Waits up to [timeoutMs] for the helper to accept connections: a thawed game's ring is handed to it at once.
     public boolean awaitListening(long timeoutMs) {
         if (pid <= 0) return false;
         long deadline = android.os.SystemClock.elapsedRealtime() + timeoutMs;

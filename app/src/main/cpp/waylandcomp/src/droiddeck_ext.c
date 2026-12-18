@@ -25,7 +25,7 @@ static pthread_mutex_t g_mu = PTHREAD_MUTEX_INITIALIZER;
 static struct host_msg *g_head, *g_tail;
 static int g_wake[2] = {-1, -1};
 
-/* Compositor-thread-only fallback ordering state. */
+//  Compositor-thread-only fallback ordering state.
 static int g_pending_token, g_pending_submit;
 static int g_fallback_failed;
 static int g_next_token = 1;
@@ -112,7 +112,7 @@ static void tap_unheld_key(uint32_t key) {
 }
 
 static void select_game_field(int copy) {
-    /* Apply pending raw releases before using the compositor's held-key state. */
+    //  Apply pending raw releases before using the compositor's held-key state.
     droiddeck_dispatch_pending_input();
     int temporary_ctrl = !droiddeck_key_is_down(KEY_LEFTCTRL) && !droiddeck_key_is_down(KEY_RIGHTCTRL);
     if (temporary_ctrl) droiddeck_inject_key(KEY_LEFTCTRL, 1);
@@ -131,7 +131,7 @@ static void restore_deferred_to_front(void) {
     }
 }
 
-/* Only suppress the queued submit for this commit, not a later commit or a held-key release. */
+//  Only suppress the queued submit for this commit, not a later commit or a held-key release.
 static void discard_queued_submit(void) {
     struct host_msg *prev = NULL;
     struct host_msg *m = g_head;
@@ -222,7 +222,7 @@ static int on_wake(int fd, uint32_t mask, void *data) {
                 g_deferred_count == DROIDDECK_TEXT_DEFERRED_LIMIT ||
                 m->len > DROIDDECK_TEXT_DEFERRED_BYTES - g_deferred_bytes) {
                 if (!released_during_recovery) {
-                    /* An incomplete queue could replay a submit or lose a paired release. */
+                    //  An incomplete queue could replay a submit or lose a paired release.
                     if (!g_deferred_overflow)
                         droiddeck_log("text-input", "deferred input exceeded the recovery queue limit");
                     discard_deferred_input();

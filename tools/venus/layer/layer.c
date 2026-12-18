@@ -23,8 +23,8 @@ void layer_log(const char *format, ...)
     fprintf(stderr, "droiddeck-mali-compat: %s\n", line);
 }
 
-/* The loader's dispatch table pointer: shared by an instance and its physical devices, and by a
- * device and its queues and command buffers. */
+// The loader's dispatch table pointer: shared by an instance and its physical devices, and by a
+// device and its queues and command buffers.
 static void *dispatch_key(const void *dispatchable)
 {
     return *(void *const *)dispatchable;
@@ -60,8 +60,8 @@ static uint64_t hash(uint64_t key)
     return key;
 }
 
-/* Key 0 marks an empty slot, so VK_NULL_HANDLE is never looked up, stored or removed. Destroying a
- * null handle is valid Vulkan, and map_remove(0) would otherwise match an empty slot and drop count. */
+// Key 0 marks an empty slot, so VK_NULL_HANDLE is never looked up, stored or removed. Destroying a
+// null handle is valid Vulkan, and map_remove(0) would otherwise match an empty slot and drop count.
 void *map_get(const struct handle_map *map, uint64_t key)
 {
     if (!map->capacity || !key)
@@ -118,7 +118,7 @@ void *map_remove(struct handle_map *map, uint64_t key)
     }
     void *value = map->values[i];
     map->count--;
-    /* Backward-shift deletion keeps every remaining key reachable from its home slot. */
+// Backward-shift deletion keeps every remaining key reachable from its home slot.
     for (uint32_t j = (i + 1) & mask; map->keys[j]; j = (j + 1) & mask) {
         uint32_t home = hash(map->keys[j]) & mask;
         if (((j - home) & mask) >= ((j - i) & mask)) {
@@ -139,9 +139,9 @@ void map_free(struct handle_map *map)
     *map = (struct handle_map){0};
 }
 
-/* Wine processes by default. DROIDDECK_MALI_COMPAT=1 (the app's Venus route) turns it on everywhere
- * but gamescope, so Zink in the Steam client and Xwayland gets robustness2's nullDescriptor, which it
- * requires; gamescope runs fine on the driver's own features. =all includes gamescope too. */
+// Wine processes by default. DROIDDECK_MALI_COMPAT=1 (the app's Venus route) turns it on everywhere
+// but gamescope, so Zink in the Steam client and Xwayland gets robustness2's nullDescriptor, which it
+// requires; gamescope runs fine on the driver's own features. =all includes gamescope too.
 static bool wanted(void)
 {
     const char *setting = getenv("DROIDDECK_MALI_COMPAT");
@@ -155,8 +155,8 @@ static bool wanted(void)
     return getenv("WINEPREFIX") != NULL;
 }
 
-/* DROIDDECK_MALI_COMPAT_TRACE=1: what an application asks before it creates a device (Zink on a
- * Mali-G615 through Venus gave up before vkCreateDevice without a word). */
+// DROIDDECK_MALI_COMPAT_TRACE=1: what an application asks before it creates a device (Zink on a
+// Mali-G615 through Venus gave up before vkCreateDevice without a word).
 static bool tracing(void)
 {
     static int on = -1;
@@ -220,8 +220,8 @@ uint32_t physical_device_gaps(struct instance *inst, VkPhysicalDevice physical_d
         gaps |= GAP_DUAL_SRC_BLEND;
     if (!has_extension(inst, physical_device, VK_EXT_DEPTH_CLIP_ENABLE_EXTENSION_NAME))
         gaps |= GAP_DEPTH_CLIP;
-    /* No robustness2 at all: the extension is offered with robustBufferAccess2 (as robustBufferAccess)
-     * and nullDescriptor (stand-ins, draw.c). */
+// No robustness2 at all: the extension is offered with robustBufferAccess2 (as robustBufferAccess)
+// and nullDescriptor (stand-ins, draw.c).
     if (!robustness2)
         gaps |= GAP_ROBUSTNESS2 | GAP_NULL_DESCRIPTOR;
 
@@ -234,8 +234,8 @@ uint32_t physical_device_gaps(struct instance *inst, VkPhysicalDevice physical_d
     return gaps;
 }
 
-/* Structures of extensions the driver does not have are taken out of a chain for the call down and
- * put back after it: the driver (and Venus) must not see them. */
+// Structures of extensions the driver does not have are taken out of a chain for the call down and
+// put back after it: the driver (and Venus) must not see them.
 struct unlinked {
     VkBaseOutStructure *prev, *node;
 };
@@ -294,7 +294,7 @@ static void report_features(VkPhysicalDeviceFeatures *features, uint32_t gaps)
         features->dualSrcBlend = VK_TRUE;
 }
 
-/* Which made-up features the application asked for, and off with them before the driver sees them. */
+// Which made-up features the application asked for, and off with them before the driver sees them.
 static uint32_t take_features(VkPhysicalDeviceFeatures *features, uint32_t gaps)
 {
     uint32_t requested = 0;
@@ -350,11 +350,11 @@ static void report_limits(VkPhysicalDeviceProperties *properties, uint32_t gaps)
     }
 }
 
-/* Mali's driver crashes compiling Zink's geometry shaders (SIGSEGV at 0x40 in
- * cmpbe_v2_compile_multiple_shaders) and takes the render server and the application with it; a plain
- * one draws nothing. Zink draws GL_QUADS through one; without the feature Mesa splits quads into
- * triangles itself. DXVK needs the feature for D3D10 and 11, so only Zink loses it.
- * DROIDDECK_MALI_COMPAT_NO_GS=0 keeps it for Zink, =1 hides it from every application. */
+// Mali's driver crashes compiling Zink's geometry shaders (SIGSEGV at 0x40 in
+// cmpbe_v2_compile_multiple_shaders) and takes the render server and the application with it; a plain
+// one draws nothing. Zink draws GL_QUADS through one; without the feature Mesa splits quads into
+// triangles itself. DXVK needs the feature for D3D10 and 11, so only Zink loses it.
+// DROIDDECK_MALI_COMPAT_NO_GS=0 keeps it for Zink, =1 hides it from every application.
 static bool hide_geometry_shader(struct instance *inst, VkPhysicalDevice physical_device)
 {
     const char *setting = getenv("DROIDDECK_MALI_COMPAT_NO_GS");
@@ -364,7 +364,7 @@ static bool hide_geometry_shader(struct instance *inst, VkPhysicalDevice physica
         return false;
     VkPhysicalDeviceProperties properties;
     inst->GetPhysicalDeviceProperties(physical_device, &properties);
-    return properties.vendorID == 0x13b5; /* ARM */
+    return properties.vendorID == 0x13b5; // ARM
 }
 
 static VKAPI_ATTR void VKAPI_CALL GetPhysicalDeviceFeatures(VkPhysicalDevice physical_device,
@@ -428,7 +428,7 @@ static VKAPI_ATTR void VKAPI_CALL GetPhysicalDeviceProperties2(VkPhysicalDevice 
                   VK_API_VERSION_PATCH(properties->properties.apiVersion), (int)properties->properties.deviceType);
 }
 
-/* The extensions the layer stands in for, added to the driver's list. */
+// The extensions the layer stands in for, added to the driver's list.
 static VKAPI_ATTR VkResult VKAPI_CALL EnumerateDeviceExtensionProperties(VkPhysicalDevice physical_device,
                                                                          const char *layer_name, uint32_t *count,
                                                                          VkExtensionProperties *properties)
@@ -517,7 +517,7 @@ static VKAPI_ATTR VkResult VKAPI_CALL CreateInstance(const VkInstanceCreateInfo 
 #undef LOAD_KHR
     if (tracing())
         trace_load(inst);
-    /* Without the Vulkan 1.1 queries there is no way to answer the chained ones. */
+// Without the Vulkan 1.1 queries there is no way to answer the chained ones.
     if (!inst->GetPhysicalDeviceFeatures2 || !inst->GetPhysicalDeviceProperties2 ||
         !inst->GetPhysicalDeviceFormatProperties2 || !inst->GetPhysicalDeviceImageFormatProperties2)
         inst->active = false;
@@ -563,8 +563,8 @@ static VKAPI_ATTR VkResult VKAPI_CALL CreateDevice(VkPhysicalDevice physical_dev
     PFN_vkCreateDevice create = (PFN_vkCreateDevice)gipa(inst->handle, "vkCreateDevice");
     uint32_t gaps = inst->active ? physical_device_gaps(inst, physical_device) : 0;
 
-    /* The application's own structures are put back after the call: DXVK reads its enabled
-     * features again later, and must keep seeing what it asked for. */
+// The application's own structures are put back after the call: DXVK reads its enabled
+// features again later, and must keep seeing what it asked for.
     VkDeviceCreateInfo copy = *info;
     VkPhysicalDeviceFeatures features;
     VkPhysicalDeviceFeatures2 *features2 = NULL;
@@ -590,12 +590,12 @@ static VKAPI_ATTR VkResult VKAPI_CALL CreateDevice(VkPhysicalDevice physical_dev
     if (robust && (gaps & GAP_ROBUSTNESS2) && robust->robustBufferAccess2) {
         requested |= GAP_ROBUSTNESS2;
         robust->robustBufferAccess2 = VK_FALSE;
-        /* The first version of robust buffer access is the nearest the driver has. */
+// The first version of robust buffer access is the nearest the driver has.
         if (enabled)
             enabled->robustBufferAccess = VK_TRUE;
     }
 
-    /* The extensions the layer stands in for leave the list, and their structures the chain. */
+// The extensions the layer stands in for leave the list, and their structures the chain.
     const char **names = NULL;
     if (gaps & (GAP_DEPTH_CLIP | GAP_NULL_DESCRIPTOR)) {
         names = malloc((info->enabledExtensionCount ? info->enabledExtensionCount : 1) * sizeof(*names));
@@ -852,7 +852,7 @@ static VKAPI_ATTR PFN_vkVoidFunction VKAPI_CALL GetInstanceProcAddr(VkInstance i
         return NULL;
     if (!strcmp(name, "vkDestroyInstance"))
         return (PFN_vkVoidFunction)DestroyInstance;
-    /* Always ours, even when inactive: each layer moves the device chain one link on. */
+// Always ours, even when inactive: each layer moves the device chain one link on.
     if (!strcmp(name, "vkCreateDevice"))
         return (PFN_vkVoidFunction)CreateDevice;
     PFN_vkVoidFunction next = inst->gipa(instance, name);

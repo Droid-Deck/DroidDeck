@@ -150,7 +150,7 @@ private sealed interface AppEntry : AppEntryKey {
     }
 }
 
-/** The focus id of the tile an entry is shown as. */
+// The focus id of the tile an entry is shown as.
 private fun tileId(entry: AppEntry): String = "tile:" + if (entry is AppEntry.App) entry.app.key else entry.key
 
 private fun indexLetter(label: String): String {
@@ -587,7 +587,7 @@ private fun HeaderChoiceButton(
     }
 }
 
-/** Scrolls the least that shows item [index] whole inside the padding, a row at a time while it is still outside the laid out items. */
+// Scrolls the least that shows item [index] whole inside the padding, a row at a time while it is still outside the laid out items.
 private suspend fun LazyGridState.reveal(index: Int) {
     repeat(4) {
         val info = layoutInfo

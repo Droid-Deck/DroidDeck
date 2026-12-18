@@ -38,7 +38,7 @@ import androidx.compose.ui.unit.sp
 import com.droiddeck.launcher.R
 import com.droiddeck.launcher.session.SessionPrefs
 
-/** What was searched for in Settings, newest first. */
+//  What was searched for in Settings, newest first.
 internal object SettingsSearchHistory {
     const val MAX = 8
 

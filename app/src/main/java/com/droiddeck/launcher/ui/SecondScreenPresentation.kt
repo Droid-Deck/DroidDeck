@@ -540,10 +540,10 @@ internal enum class BottomScreenLight(val brightness: Float) {
     OFF(WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_OFF);
 
     companion object {
-        /** The bottom screen's light, so panels can drop live connections while it is off. */
+        //  The bottom screen's light, so panels can drop live connections while it is off.
         val current = androidx.compose.runtime.mutableStateOf(ON)
     }
 }
 
-/** Modes drawn with the bottom bar, which the pull tab can bring back. */
+//  Modes drawn with the bottom bar, which the pull tab can bring back.
 internal val SecondScreenMode.hasBar: Boolean get() = this != SecondScreenMode.NONE && this != SecondScreenMode.MENU && this != SecondScreenMode.DESKTOP

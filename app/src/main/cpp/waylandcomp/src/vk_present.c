@@ -35,7 +35,7 @@
 #define LOGE(...) droiddeck_log("error", __VA_ARGS__)
 #define MOD_INVALID VKP_MOD_INVALID
 #include "../../adrenotools/include/adrenotools/driver.h"
-/* KGSL: 1 highest .. 15 lowest, default 8. */
+// KGSL: 1 highest .. 15 lowest, default 8.
 #define VKP_KGSL_PRIORITY 4
 
 enum vkp_image_source {
@@ -133,8 +133,8 @@ static int dev_init(void);
 static void device_lost(const char *where);
 static const char *vk_result_name(VkResult r);
 
-/* Why the compositor cannot present ("" while it can). Logged as a DD_PRESENT_FAULT line, read
- * back over JNI, and shown on the session-ended screen instead of a silent black one. */
+// Why the compositor cannot present ("" while it can). Logged as a DD_PRESENT_FAULT line, read
+// back over JNI, and shown on the session-ended screen instead of a silent black one.
 static char g_fault[256];
 static char g_swap_reason[160];
 static pthread_mutex_t g_fault_lock = PTHREAD_MUTEX_INITIALIZER;
@@ -168,7 +168,7 @@ const char *vkp_fault(void) {
     return copy;
 }
 
-/* The driver that answered for the display, as the driver itself reports it. */
+// The driver that answered for the display, as the driver itself reports it.
 static char g_display_driver[320];
 const char *vkp_display_driver(void) { return g_display_driver; }
 static VkInstance g_inst;
@@ -226,8 +226,8 @@ static int g_black_state;
 static PFN_vkImportSemaphoreFdKHR g_import_sem_fd;
 static VkSemaphore g_wait_sem;
 
-/* Frames sent to the GPU without a wait (framegen_bridge.h). What one of them uses changes places with the presenter's own
- * when it is sent, so that g_cmds[0] and g_wait_sem are always ones the GPU is through with. */
+// Frames sent to the GPU without a wait (framegen_bridge.h). What one of them uses changes places with the presenter's own
+// when it is sent, so that g_cmds[0] and g_wait_sem are always ones the GPU is through with.
 #define FLIGHTS VKP_QUEUE_FRAMES
 static PFN_vkGetSemaphoreFdKHR g_export_sem_fd;
 static struct {
@@ -238,7 +238,7 @@ static struct {
 static int g_flights_state;
 static int g_unsettled;
 static uint64_t g_flights_in, g_flights_out;
-/* Queued frames of the size w x h are upscaled to ow x oh when they are shown. */
+// Queued frames of the size w x h are upscaled to ow x oh when they are shown.
 static struct queued_upscale { int w, h, ow, oh; } g_queued_upscale;
 
 #define VKP_VENDOR_QUALCOMM 0x5143
@@ -271,8 +271,8 @@ static VkResult timed_wait(VkFence fence, uint64_t timeout) {
     VkResult r = g_vk.WaitForFences(g_dev, 1, &fence, VK_TRUE, timeout);
     if (r == VK_TIMEOUT) {
         droiddeck_log("gpu", "GPU fence delayed: retaining frame resources until completion");
-        /* A scheduling delay does not invalidate the device. Keep this submission's
-         * resources and call stack alive, as the main render path already does. */
+        // A scheduling delay does not invalidate the device. Keep this submission's
+        // resources and call stack alive, as the main render path already does.
         do {
             r = g_vk.WaitForFences(g_dev, 1, &fence, VK_TRUE, UINT64_MAX);
         } while (r == VK_TIMEOUT);
@@ -844,7 +844,7 @@ static VkResult create_device(const VkDeviceCreateInfo *dci, VkDeviceQueueCreate
         .sType = VK_STRUCTURE_TYPE_DEVICE_QUEUE_GLOBAL_PRIORITY_CREATE_INFO_EXT,
         .globalPriority = VK_QUEUE_GLOBAL_PRIORITY_HIGH_EXT};
     qci->pNext = *high_priority ? &gp : NULL;
-    /* Turnip on KGSL accepts the request without acting on it. */
+    // Turnip on KGSL accepts the request without acting on it.
     adrenotools_set_context_priority(*high_priority ? VKP_KGSL_PRIORITY : 0);
     VkResult dr = g_vk.CreateDevice(g_pd, dci, NULL, &g_dev);
     if (dr == VK_ERROR_NOT_PERMITTED_EXT && *high_priority) {
@@ -869,8 +869,8 @@ static int is_proprietary(VkDriverId id) {
            id == VK_DRIVER_ID_BROADCOM_PROPRIETARY;
 }
 
-/* What really loaded: adrenotools falls back to the vendor driver when the requested one fails
- * to load (hook_impl.cpp), so the name asked for is not proof of the driver in use. */
+// What really loaded: adrenotools falls back to the vendor driver when the requested one fails
+// to load (hook_impl.cpp), so the name asked for is not proof of the driver in use.
 static void log_display_driver(void) {
     PFN_vkGetPhysicalDeviceProperties2 props2 = g_vk.GetPhysicalDeviceProperties2;
     VkPhysicalDeviceDriverProperties drv = {.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DRIVER_PROPERTIES};
@@ -1019,7 +1019,7 @@ static int dev_init_once(void) {
     if (want_sem_fd) dev_exts[n_dev_exts++] = VK_KHR_EXTERNAL_SEMAPHORE_FD_EXTENSION_NAME;
     g_ahb_import = has_ext(exts, ne, VK_ANDROID_EXTERNAL_MEMORY_ANDROID_HARDWARE_BUFFER_EXTENSION_NAME) &&
                    has_ext(exts, ne, VK_EXT_QUEUE_FAMILY_FOREIGN_EXTENSION_NAME);
-    /* The present path's own AHB import (#561) stays on the phone's own driver. */
+    // The present path's own AHB import (#561) stays on the phone's own driver.
     const int want_ahb = !g_library_name && g_ahb_import;
     if (g_ahb_import) {
         dev_exts[n_dev_exts++] = VK_ANDROID_EXTERNAL_MEMORY_ANDROID_HARDWARE_BUFFER_EXTENSION_NAME;
@@ -1703,10 +1703,10 @@ static int foreign_image(const struct vkp_image *img) {
     return vkp_linear_dmabuf_foreign_image(img->dmabuf, img->staged);
 }
 
-/* Return client sources to FOREIGN after their final read. The consuming paths
- * wait for our fence before Wayland can release an ordinary dma-buf or an
- * android_wlegl AHardwareBuffer. Producer-fence synchronization is separate from
- * these image-layout and ownership transfers. */
+// Return client sources to FOREIGN after their final read. The consuming paths
+// wait for our fence before Wayland can release an ordinary dma-buf or an
+// android_wlegl AHardwareBuffer. Producer-fence synchronization is separate from
+// these image-layout and ownership transfers.
 static void release_external_client_image(VkCommandBuffer cmd, struct vkp_image *img) {
     struct vkp_external_client_barrier_pair pair;
     if (!img || !vkp_external_client_barrier_pair(
@@ -1803,7 +1803,7 @@ struct vkp_image *vkp_image_from_android_buffer(AHardwareBuffer *buffer) {
         .sharingMode = VK_SHARING_MODE_EXCLUSIVE, .initialLayout = VK_IMAGE_LAYOUT_UNDEFINED};
     result = g_vk.CreateImage(g_dev, &create, NULL, &img->image);
     if (result != VK_SUCCESS) goto fail;
-    /* AHB image requirements are not queryable before binding. The AHB query supplies them. */
+    // AHB image requirements are not queryable before binding. The AHB query supplies them.
     uint32_t memory_type = 0;
     while (!(props.memoryTypeBits & (1u << memory_type))) memory_type++;
     VkImportAndroidHardwareBufferInfoANDROID import = {
@@ -1973,8 +1973,8 @@ struct vkp_image *vkp_image_import_dmabuf(int fd, uint32_t drm_format, uint64_t 
     const int modifier_sampled = !as_blit_dst && g_drm_modifiers && g_vk.GetPhysicalDeviceImageFormatProperties2 &&
                                  modifier_importable(img->fmt, modifier, sampled_usage);
     img->sampled = !as_blit_dst && (through_buffer ? optimal_sampled(img->fmt) : modifier_sampled);
-    /* Each new format/modifier/size a client hands over, once, for the graphics report: a colour
-     * or swizzle mismatch on a non-Adreno driver shows up as the pair it arrived as. */
+    // Each new format/modifier/size a client hands over, once, for the graphics report: a colour
+    // or swizzle mismatch on a non-Adreno driver shows up as the pair it arrived as.
     {
         static struct { uint32_t fmt; uint64_t mod; int w, h; } seen[32];
         static int nseen;
@@ -1991,9 +1991,9 @@ struct vkp_image *vkp_image_import_dmabuf(int fd, uint32_t drm_format, uint64_t 
         }
     }
 
-    /* Venus reports a row pitch of 0 for gamescope's 1x1 root buffer, and a zero pitch fails
-     * vkCreateImage, which left the whole window unshown (David Cimo). One packed, 64-byte aligned
-     * row is what a linear buffer that small holds. */
+    // Venus reports a row pitch of 0 for gamescope's 1x1 root buffer, and a zero pitch fails
+    // vkCreateImage, which left the whole window unshown (David Cimo). One packed, 64-byte aligned
+    // row is what a linear buffer that small holds.
     if (stride == 0 && modifier == 0) stride = ((uint32_t)w * 4 + 63) & ~63u;
     if (through_buffer) {
         VkBufferImageCopy linear_copy;
@@ -2538,8 +2538,8 @@ static int scene_fully_replaced(const struct vkp_draw *draws, int n, int w, int 
            blit.dstOffsets[1].x == w && blit.dstOffsets[1].y == h;
 }
 
-/* The NPU's work grows with the picture: in Auto mode a light filter runs on each image shown, a heavy one once
- * on the game's. The user can explicitly place the spatial upscaler before or after frame generation. */
+// The NPU's work grows with the picture: in Auto mode a light filter runs on each image shown, a heavy one once
+// on the game's. The user can explicitly place the spatial upscaler before or after frame generation.
 static int upscale_after_generation(void) {
     const int order = vkp_effects_framegen_order();
     if (order == VKP_FX_FG_ORDER_BEFORE) return 0;
@@ -3039,7 +3039,7 @@ static int render_impl(int scene_w, int scene_h, const struct vkp_draw *draws, i
                        const struct vkp_hdr_frame *hf, int *how, int fifo_copy) {
     if (how) *how = 0;
     if (g_dev_state == -1 || g_dev_state == -3) return -1;
-    /* A child or retry belongs to the window selected at the start of its scene. */
+    // A child or retry belongs to the window selected at the start of its scene.
     if (!fifo_copy && g_plain_frame != PLAIN_BACKDROP) vkp_apply_window_request();
     if (fifo_copy) {
         check_surface_changed(1);
@@ -3054,7 +3054,7 @@ static int render_impl(int scene_w, int scene_h, const struct vkp_draw *draws, i
                    1 + vkp_framegen_extra_images(), vkp_framegen_extra_images() ? "s" : "");
         destroy_swapchain();
     }
-    /* A black refresh carries no HDR frame; it keeps the swapchain's colour mode rather than flipping it. */
+    // A black refresh carries no HDR frame; it keeps the swapchain's colour mode rather than flipping it.
     const int want_hdr = (g_plain_frame && !hf) ? (g_swapchain && g_swap_is_hdr)
                                                 : (hf && !hf->tonemap && g_colorspace_ext && !g_swap_hdr_unavailable);
     if (g_swapchain && want_hdr != g_swap_is_hdr) {
@@ -3134,9 +3134,9 @@ static int render_impl(int scene_w, int scene_h, const struct vkp_draw *draws, i
         }
     }
     const int pass = deep || ((fx || fg || cb || (hf && n > 0)) && ensure_scene_image(input_w, input_h) == 0);
-    /* Preparing the scene image may settle the queued frames, and a wait that fails there leaves the GPU's completion
-     * unknown: nothing more is recorded or submitted. A scene image that cannot be allocated on a ready device still
-     * falls back to drawing straight to the screen. */
+    // Preparing the scene image may settle the queued frames, and a wait that fails there leaves the GPU's completion
+    // unknown: nothing more is recorded or submitted. A scene image that cannot be allocated on a ready device still
+    // falls back to drawing straight to the screen.
     if (g_dev_state != 1) return -1;
     const int draw_n = pass ? pass_n : n;
     if (pass && fx && !hf && vkp_effects_upscaling())
@@ -3303,12 +3303,12 @@ static int render_impl(int scene_w, int scene_h, const struct vkp_draw *draws, i
         if (k > 0) {
             VkResult ark;
             if (acquire_image(k, 0, &img, &ark, 0) != 0) {
-                /* Teardown may have retained this frame's pending work, or
-                 * acquire may have reported real device loss. Neither permits
-                 * a completion-marker submit or another fence wait. */
+                // Teardown may have retained this frame's pending work, or
+                // acquire may have reported real device loss. Neither permits
+                // a completion-marker submit or another fence wait.
                 if (g_dev_state != 1) {
-                    /* A failed acquire for a generated present terminates this
-                     * frame's timing interval even if no history update was staged. */
+                    // A failed acquire for a generated present terminates this
+                    // frame's timing interval even if no history update was staged.
                     vkp_framegen_timing_aborted();
                     if (history_staged) zfg_discard_history_update();
                     return -1;
@@ -3336,8 +3336,8 @@ static int render_impl(int scene_w, int scene_h, const struct vkp_draw *draws, i
         }
         const int last = (k + 1 == presents);
         VkPipelineStageFlags wait = VK_PIPELINE_STAGE_TRANSFER_BIT;
-        /* A present-wait semaphore is reused only after this exact swapchain image
-         * has been acquired again; a frame-slot fence cannot prove present completion. */
+        // A present-wait semaphore is reused only after this exact swapchain image
+        // has been acquired again; a frame-slot fence cannot prove present completion.
         if (img >= g_rnd_count || !g_rnds[img]) {
             droiddeck_log("error", "present: image index %u exceeds semaphore count %u",
                           img, g_rnd_count);
@@ -3401,7 +3401,7 @@ static int render_impl(int scene_w, int scene_h, const struct vkp_draw *draws, i
             if (history_staged) zfg_discard_history_update();
             if (marker == VK_ERROR_DEVICE_LOST) device_lost("frame completion submit");
             else quarantine_pending_work(marker, "frame completion submit");
-            return -1; /* no fence was submitted; never wait on its unsignalled state */
+            return -1; // no fence was submitted; never wait on its unsignalled state
         }
         if (history_staged) {
             zfg_discard_history_update();
@@ -3493,7 +3493,7 @@ int vkp_fifo_backdrop_size(int *width, int *height) {
 }
 
 static int cover_fifo_backdrop(void) {
-    /* Keep idle retries out of Vulkan, including swapchain recreation on resize. */
+    // Keep idle retries out of Vulkan, including swapchain recreation on resize.
     int r = sc_layer_base_black((int)g_extent.width, (int)g_extent.height);
     g_backdrop_retry_ns = r ? perf_now() + 16000000LL : 0;
     return r;
@@ -3502,7 +3502,7 @@ static int cover_fifo_backdrop(void) {
 int vkp_child_backdrop(int scene_w, int scene_h) {
     if (!g_fifo_backdrop) return current_base_black(scene_w, scene_h);
     if (g_dev_state != 1 || !g_window) return -1;
-    /* Preserve queue acceptance. Its first child transaction carries the cover. */
+    // Preserve queue acceptance. Its first child transaction carries the cover.
     if (!sc_layer_needs_backdrop()) return sc_layer_scene_queued() ? 0 : -1;
     return cover_fifo_backdrop();
 }
@@ -3823,7 +3823,7 @@ static struct {
     int active;
     VkImage result;
     int rw, rh;
-    /* The layer buffers' size: rw x rh, or the spatial filter's output when it runs on each frame after generation. */
+    // The layer buffers' size: rw x rh, or the spatial filter's output when it runs on each frame after generation.
     int ow, oh;
     int post_upscale;
     int ngen;
@@ -3867,7 +3867,7 @@ void vkp_queue_settle(void) {
     if (!g_unsettled) return;
     g_unsettled = 0;
     if (g_dev_state != 1) return;
-    /* A lost device is reported by the next submission: an engine may be among the callers, and recovery destroys it. */
+    // A lost device is reported by the next submission: an engine may be among the callers, and recovery destroys it.
     const VkResult idle = g_vk.DeviceWaitIdle(g_dev);
     if (idle != VK_SUCCESS && idle != VK_ERROR_DEVICE_LOST) quarantine_pending_work(idle, "queued frames");
 }
@@ -3921,7 +3921,7 @@ int vkp_queue_supported(void) {
 
 int vkp_pass_can_queue(void) { return g_pass.queueable && vkp_queue_supported(); }
 
-/* Orders everything sent later after what is recorded here: none of it has been waited for, and its images are reused. */
+// Orders everything sent later after what is recorded here: none of it has been waited for, and its images are reused.
 static void barrier_all(VkCommandBuffer cmd) {
     const VkMemoryBarrier all = {.sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER, .srcAccessMask = VK_ACCESS_MEMORY_WRITE_BIT,
                                  .dstAccessMask = VK_ACCESS_MEMORY_READ_BIT | VK_ACCESS_MEMORY_WRITE_BIT};
@@ -3951,7 +3951,7 @@ VkFence vkp_pass_queue(void) {
 int vkp_queue_passed(uint64_t mark) {
     if (!mark || !g_unsettled || g_dev_state != 1 || g_flights_in - mark >= FLIGHTS) return 1;
     const VkResult r = g_vk.WaitForFences(g_dev, 1, &g_flight[(mark - 1) % FLIGHTS].in_done, VK_TRUE, 0);
-    return r == VK_SUCCESS || r == VK_ERROR_DEVICE_LOST;   /* any other error is no answer */
+    return r == VK_SUCCESS || r == VK_ERROR_DEVICE_LOST;   // any other error is no answer
 }
 
 uint64_t vkp_queue_mark(void) { return vkp_queue_passed(g_flights_in) ? 0 : g_flights_in; }
@@ -4075,7 +4075,7 @@ int vkp_pass_t2_size(int scene_w, int scene_h, const struct vkp_draw *draws, int
     int ow = input_w, oh = input_h;
     if (fx) {
         if (!vkp_effects_sharpening()) { ow = scene_w; oh = scene_h; }
-        /* An upscaling filter alone runs no chain on a picture it would not enlarge: that picture stays at its input size. */
+        // An upscaling filter alone runs no chain on a picture it would not enlarge: that picture stays at its input size.
         else if (vkp_effects_postprocessing() || mapped_w > input_w || mapped_h > input_h) {
             ow = mapped_w > 0 ? mapped_w : input_w; oh = mapped_h > 0 ? mapped_h : input_h;
         }
@@ -4276,7 +4276,7 @@ static int send_queued_pass(VkCommandBuffer cmd, int gpu_wait) {
                                         .handleType = VK_EXTERNAL_SEMAPHORE_HANDLE_TYPE_SYNC_FD_BIT};
     if (g_export_sem_fd(g_dev, &gi, &g_pass.finished_fd) != VK_SUCCESS) {
         g_pass.finished_fd = -1;
-        refuse_queue();   /* waits for the pass */
+        refuse_queue();   // waits for the pass
         if (vkp_completion_unknown()) return -1;
     }
     return 0;
@@ -4468,7 +4468,7 @@ static int pass_begin_impl(int scene_w, int scene_h, const struct vkp_draw *draw
     return 0;
 }
 
-/* A queued pass that is not shown is still sent: the next frame's generated images need the picture it copies. */
+// A queued pass that is not shown is still sent: the next frame's generated images need the picture it copies.
 static int pass_fail(VkCommandBuffer cmd, int from_queue) {
     zfg_discard_history_update();
     const int direct_gens = g_pass.direct_gens;

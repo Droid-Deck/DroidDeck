@@ -1,5 +1,5 @@
-/* The presenter (vk_present.c) and the display layer (sc_layer.c), both unmodified, with a GPU and a display that stop the
- * test at every misuse. test_queued_frames.py compiles this file once for each part. */
+// The presenter (vk_present.c) and the display layer (sc_layer.c), both unmodified, with a GPU and a display that stop the
+// test at every misuse. test_queued_frames.py compiles this file once for each part.
 #define _GNU_SOURCE
 #include <stdint.h>
 
@@ -283,7 +283,7 @@ int layer_queue_reserve(void) { return QUEUE_RESERVE; }
 
 struct vk_api g_vk;
 
-/* ---------- the GPU ---------- */
+// the GPU
 enum { SCENE = 5, GAME = 6, RING = 500, PICTURE = 600, T2_IMG = 800, LAYER = 1000, IMAGES = 1200, HANDLES = 256, SUBMITS = 8192 };
 static struct { int recording, pending; } cmds[HANDLES];
 static struct { int signalled, pending; } fences[HANDLES];
@@ -432,17 +432,17 @@ static VkResult create_view(VkDevice d, const VkImageViewCreateInfo *i, const Vk
 }
 static void destroy_view(VkDevice d, VkImageView v, const VkAllocationCallbacks *a) { destroyed_views++; }
 
-/* ---------- the display ---------- */
+// the display
 static int shown[4096], nshown, pending_t2_fd = -1, auto_complete;
 static uintptr_t pending_img;
 static int t2_fd_tags[1024];
 enum { PERIOD = 8333333 };
 static int64_t now = 1000000000LL, pending_ns, last_ns, close_presents;
-/* For each picture: the refresh it was asked for, when it was handed over, and how many presents were not reported back. */
+// For each picture: the refresh it was asked for, when it was handed over, and how many presents were not reported back.
 static int64_t shown_at[4096], shown_asked[4096];
 static int shown_waiting[4096];
-/* At or above 0 the display reports a picture this many refreshes after the refresh it was asked for, as a panel does;
- * below 0 it reports one picture a refresh, whenever it was asked for. For the next `deaf` refreshes it reports nothing. */
+// At or above 0 the display reports a picture this many refreshes after the refresh it was asked for, as a panel does;
+// below 0 it reports one picture a refresh, whenever it was asked for. For the next `deaf` refreshes it reports nothing.
 static int timed = -1, deaf;
 int test_clock(clockid_t id, struct timespec *t) {
     *t = (struct timespec){now / 1000000000LL, now % 1000000000LL};
@@ -498,13 +498,13 @@ static void refresh(void) {
     }
 }
 
-/* ---------- the engine: the order and the limit of lsfg_npu_host.cpp ---------- */
+// the engine: the order and the limit of lsfg_npu_host.cpp
 static int engine_on, bare, direct_every, generations = 2, frame_number, outs, forced;
 static int direct_compose_on, direct_compose_hits, direct_gen_hits;
 static struct { int number, w, h; VkFence inputs; } flights[8];
 static int nflights;
 
-/* ---------- Tier 2 simulated engine ---------- */
+// Tier 2 simulated engine
 static int t2_on, t2_decline_submit, t2_abort_next, t2_not_ready_next;
 static fge_t2_callbacks t2_cb;
 static int t2_submits, t2_takes, t2_aborts, t2_forgets;
@@ -662,7 +662,7 @@ void vkp_framegen_queue_drop(void) { nflights = 0; t2_qn = 0; }
 void vkp_framegen_queue_shown(int n) {}
 void vkp_framegen_presented(int n) {}
 
-/* ---------- what is not the subject ---------- */
+// what is not the subject
 int __android_log_print(int p, const char *t, const char *f, ...) { return 0; }
 void droiddeck_log(const char *t, const char *f, ...) {}
 void droiddeck_on_first_frame(void) {}
@@ -744,7 +744,7 @@ float droiddeck_color_desired_headroom(const struct droiddeck_color *c, char *wh
 void droiddeck_color_note_headroom_request(float r) {}
 void droiddeck_color_frame_shown(const struct droiddeck_color *c, int path, uint32_t f) {}
 
-/* ---------- the cases ---------- */
+// the cases
 static struct vkp_draw draw;
 static void frame(void) {
     frame_number++;
@@ -754,7 +754,7 @@ static void drain(void) {
     for (int i = 0; i < 200; i++) { finish(1); sc_layer_queue_pump(0); refresh(); }
     assert(!nflights && !t2_qn && sc_layer_queue_fd() < 0);
 }
-/* Nothing is shown twice or after something newer. */
+// Nothing is shown twice or after something newer.
 static int in_order(void) {
     int reals = 0;
     for (int i = 0; i < nshown; i++) {
@@ -782,7 +782,7 @@ static void order(int gpu_keeps_up) {
     else assert(reals > 380 && forced > 0);
 }
 
-/* The engine has no part in the frames: they leave at once, and only the GPU holds them up. */
+// The engine has no part in the frames: they leave at once, and only the GPU holds them up.
 static void no_engine(void) {
     bare = 1;
     generations = 0;
@@ -797,7 +797,7 @@ static void no_engine(void) {
     assert(in_order() == 200 && blocked > 0);
 }
 
-/* A game whose frames come after two or three refreshes, out of step with the number of images it gets. */
+// A game whose frames come after two or three refreshes, out of step with the number of images it gets.
 static void uneven(void) {
     for (int i = 0; i < 300; i++) {
         generations = 1 + i % 2;
@@ -808,7 +808,7 @@ static void uneven(void) {
     assert(in_order() == 300 && close_presents == 0 && blocked == 0);
 }
 
-/* A light filter runs on every picture shown, a heavy one once, before generation; switched while frames are on their way. */
+// A light filter runs on every picture shown, a heavy one once, before generation; switched while frames are on their way.
 static void upscale(void) {
     test_game_size(draw.img, 32);
     draw.sw = draw.sh = 32;
@@ -826,7 +826,7 @@ static void upscale(void) {
     assert(upscaled == 309 && idles == 0 && in_order() == 124);
 }
 
-/* Tier 1 direct-compose into Queued(k) + direct-to-display-AHB LsfgGenerate skips g_scene and generated blits. */
+// Tier 1 direct-compose into Queued(k) + direct-to-display-AHB LsfgGenerate skips g_scene and generated blits.
 static void direct_tier1(void) {
     direct_compose_on = 1;
     layer_storage_ok(1);
@@ -837,12 +837,12 @@ static void direct_tier1(void) {
     drain();
     assert(outs == 60 && direct_compose_hits == 60 && direct_gen_hits == 120);
     assert(scene_blits == 0);
-    /* Only the 60 real frames blitted to layer slots; all 120 generated frames were written directly! */
+    // Only the 60 real frames blitted to layer slots; all 120 generated frames were written directly!
     assert(layer_blits == 60);
     assert(created_views > 0 && blocked == 0 && idles == 0 && close_presents == 0);
     assert(nshown == 180 && in_order() == 60);
 
-    /* Turning Snapdragon GSR (post-upscale) on cleanly falls back from direct-generate to post-upscale path. */
+    // Turning Snapdragon GSR (post-upscale) on cleanly falls back from direct-generate to post-upscale path.
     test_game_size(draw.img, 32);
     draw.sw = draw.sh = 32;
     filter = LIGHT;
@@ -855,7 +855,7 @@ static void direct_tier1(void) {
     assert(in_order() == 70);
 }
 
-/* Tier 2: single GPU detile submit per game frame, zero 2nd GPU pass, refcounted linear input ring, clean teardown. */
+// Tier 2: single GPU detile submit per game frame, zero 2nd GPU pass, refcounted linear input ring, clean teardown.
 static void tier2(void) {
     layer_enable_t2_alloc(1);
     t2_on = 1;
@@ -867,12 +867,12 @@ static void tier2(void) {
     }
     drain();
     assert(t2_submits == 80 && t2_takes == 80 && t2_aborts == 1);
-    /* ZERO 2nd GPU pass: exactly 1 GPU submission per game frame, zero semaphore exports! */
+    // ZERO 2nd GPU pass: exactly 1 GPU submission per game frame, zero semaphore exports!
     assert(submitted == 80 && exports == 0 && outs == 0 && layer_blits == 0);
     assert(blocked == 0 && idles == 0 && close_presents == 0);
-    /* 78 normal frames x 3 + 1 aborted x 1 (real only) + 1 real_ready=0 x 0 (skipped) = 235 shown, 79 reals! */
+    // 78 normal frames x 3 + 1 aborted x 1 (real only) + 1 real_ready=0 x 0 (skipped) = 235 shown, 79 reals!
     assert(nshown == 78 * 3 + 1 && in_order() == 79);
-    /* Exactly 1 input slot still holds ref=1 as prev for the next frame; all others have ref=0. */
+    // Exactly 1 input slot still holds ref=1 as prev for the next frame; all others have ref=0.
     int ref_sum = 0;
     for (int i = 0; i < 8; i++) {
         assert(layer_t2_in_refs(i) >= 0 && layer_t2_in_refs(i) <= 1);
@@ -881,7 +881,7 @@ static void tier2(void) {
     assert(ref_sum == 1);
     assert(layer_t2_live_ahbs() > 0);
 
-    /* Teardown drops queues, forgets all registered linear DMA-BUF fds, and releases every dynamic AHB! */
+    // Teardown drops queues, forgets all registered linear DMA-BUF fds, and releases every dynamic AHB!
     auto_complete = 1;
     drain_completions_now();
     sc_layer_window_gone();
@@ -891,9 +891,9 @@ static void tier2(void) {
     assert(layer_t2_out_busy_count() == 0);
 }
 
-/* Tier 2 portrait pre-rotation preserves mapped source crops (zoom=1, zoom=2, and asymmetric crops for 90/270 deg). */
+// Tier 2 portrait pre-rotation preserves mapped source crops (zoom=1, zoom=2, and asymmetric crops for 90/270 deg).
 static void tier2_rot_crop(void) {
-    /* Asymmetric crop check: distinguishes out_rot=1 (90 CW -> ROT_270) from out_rot=3 (270 CW -> ROT_90). */
+    // Asymmetric crop check: distinguishes out_rot=1 (90 CW -> ROT_270) from out_rot=3 (270 CW -> ROT_90).
     const int asym[8] = {100, 40, 500, 240, 10, 20, 1910, 1060};
     int rr[8];
     layer_test_rotate_t2_crop(1, 1280, 720, asym, rr);
@@ -903,7 +903,7 @@ static void tier2_rot_crop(void) {
     assert(rr[0] == 40 && rr[1] == 780 && rr[2] == 240 && rr[3] == 1180);
     assert(rr[4] == 10 && rr[5] == 20 && rr[6] == 1910 && rr[7] == 1060);
 
-    /* End-to-end presenter + display layer check at 1280x720 -> 1920x1080 with zoom=1 and zoom=2 on 90/270 panels. */
+    // End-to-end presenter + display layer check at 1280x720 -> 1920x1080 with zoom=1 and zoom=2 on 90/270 panels.
     layer_enable_t2_alloc(1);
     t2_on = 1;
     win_w = 1920; win_h = 1080;
@@ -933,12 +933,12 @@ static void tier2_rot_crop(void) {
         assert(src[0] == cases[c].want_src[0] && src[1] == cases[c].want_src[1] &&
                src[2] == cases[c].want_src[2] && src[3] == cases[c].want_src[3]);
         assert(dst[0] == 0 && dst[1] == 0 && dst[2] == 1920 && dst[3] == 1080);
-        /* 1280x720 -> 1920x1080 is genuinely scaled, so overlay_affordable must reject it. */
+        // 1280x720 -> 1920x1080 is genuinely scaled, so overlay_affordable must reject it.
         assert(sc_layer_overlay_affordable() == 0);
     }
 
-    /* Unscaled 1280x720 -> 1280x720 on 90/270 panels: buffer is rotated 720x1280, but logical source matches
-     * destination so overlay_affordable must allow a separate overlay layer; zoom=2 still counts as scaling. */
+    // Unscaled 1280x720 -> 1280x720 on 90/270 panels: buffer is rotated 720x1280, but logical source matches
+    // destination so overlay_affordable must allow a separate overlay layer; zoom=2 still counts as scaling.
     win_w = 1280; win_h = 720;
     present_set_extent(1280, 720);
     const struct { int deg; float zoom; int want_affordable; } ov_cases[] = {
@@ -965,7 +965,7 @@ static void tier2_rot_crop(void) {
     assert(layer_t2_live_ahbs() == 0);
 }
 
-/* Tier 2 fallback: declining submit or enabling post-upscale falls seamlessly back to Tier 1 without drops or reorder. */
+// Tier 2 fallback: declining submit or enabling post-upscale falls seamlessly back to Tier 1 without drops or reorder.
 static void tier2_fallback(void) {
     layer_enable_t2_alloc(1);
     t2_on = 1;
@@ -976,7 +976,7 @@ static void tier2_fallback(void) {
     drain();
     assert(t2_submits == 20 && outs == 0);
 
-    /* Decline Tier 2 submit -> seamlessly falls back to Tier 1 queued path! */
+    // Decline Tier 2 submit -> seamlessly falls back to Tier 1 queued path!
     t2_decline_submit = 1;
     for (int i = 0; i < 15; i++) {
         frame();
@@ -985,7 +985,7 @@ static void tier2_fallback(void) {
     drain();
     assert(t2_submits == 20 && outs == 15);
 
-    /* Re-enable Tier 2, then turn on Snapdragon GSR (LIGHT post-upscale) -> Tier 2 declines cleanly for GSR! */
+    // Re-enable Tier 2, then turn on Snapdragon GSR (LIGHT post-upscale) -> Tier 2 declines cleanly for GSR!
     t2_decline_submit = 0;
     test_game_size(draw.img, 32);
     draw.sw = draw.sh = 32;
@@ -998,7 +998,7 @@ static void tier2_fallback(void) {
     drain();
     assert(t2_submits == 20 && outs == 25 && upscaled == 30 && upscaled_real == 10);
 
-    /* Explicit BEFORE moves GSR before frame generation -> Tier 2 becomes eligible again at the upscaled size! */
+    // Explicit BEFORE moves GSR before frame generation -> Tier 2 becomes eligible again at the upscaled size!
     fg_order = VKP_FX_FG_ORDER_BEFORE;
     for (int i = 0; i < 6; i++) {
         frame();
@@ -1007,7 +1007,7 @@ static void tier2_fallback(void) {
     drain();
     assert(t2_submits == 26 && outs == 25 && upscaled == 30);
 
-    /* Explicit AFTER moves heavy upscaler (FSR/NIS) after frame generation -> Tier 2 declines for post-upscale! */
+    // Explicit AFTER moves heavy upscaler (FSR/NIS) after frame generation -> Tier 2 declines for post-upscale!
     filter = HEAVY;
     fg_order = VKP_FX_FG_ORDER_AFTER;
     for (int i = 0; i < 6; i++) {
@@ -1025,7 +1025,7 @@ static void tier2_fallback(void) {
     assert(layer_t2_live_ahbs() == 0);
 }
 
-/* Some frames cannot be queued: they never overtake a queued one that is still shown. */
+// Some frames cannot be queued: they never overtake a queued one that is still shown.
 static void mixed(void) {
     direct_every = 7;
     srand(3);
@@ -1037,7 +1037,7 @@ static void mixed(void) {
     assert(in_order() > 150);
 }
 
-/* Shown another way from now on: nothing on its way follows, and the extra layer pictures go. */
+// Shown another way from now on: nothing on its way follows, and the extra layer pictures go.
 static void stopped(void) {
     for (int i = 0; i < 40; i++) { frame(); finish(3); sc_layer_queue_pump(0); refresh(); }
     assert(layer_pool() == 16);
@@ -1067,7 +1067,7 @@ static void stopped(void) {
     in_order();
 }
 
-/* With no frame queued there is nothing of it: no objects, no idle wait, the stock pool, one submission and one wait a frame. */
+// With no frame queued there is nothing of it: no objects, no idle wait, the stock pool, one submission and one wait a frame.
 static void off(void) {
     engine_on = 0;
     const int c = next_cmd, f = next_fence, s = next_sem;
@@ -1077,7 +1077,7 @@ static void off(void) {
     assert(vkp_queue_mark() == 0 && vkp_queue_passed(0) && sc_layer_queue_fd() < 0);
 }
 
-/* A client's picture is marked until the GPU has read it. */
+// A client's picture is marked until the GPU has read it.
 static void marks(void) {
     assert(vkp_queue_supported() && !vkp_pass_can_queue());   /* only while a frame for the display layer is recorded */
     frame();
@@ -1101,7 +1101,7 @@ static void marks(void) {
     drain();
 }
 
-/* The GPU refuses a frame, the pass that shows one, or that pass's fence: frames are waited for from then on. */
+// The GPU refuses a frame, the pass that shows one, or that pass's fence: frames are waited for from then on.
 static void refused(const char *what) {
     for (int i = 0; i < 20; i++) { frame(); finish(3); sc_layer_queue_pump(0); refresh(); }
     if (!strcmp(what, "frame")) fail_submit = 1;
@@ -1120,7 +1120,7 @@ static void refused(const char *what) {
     assert(in_order() > 35 && shown[nshown - 1] == frame_number * 10 + 9);
 }
 
-/* A queued frame that cannot be drawn to the layer is not shown, but its copy into the engine's pictures still runs. */
+// A queued frame that cannot be drawn to the layer is not shown, but its copy into the engine's pictures still runs.
 static void undrawable(void) {
     for (int i = 0; i < 10; i++) { frame(); finish(3); sc_layer_queue_pump(0); refresh(); }
     frame();
@@ -1147,8 +1147,8 @@ static void recording_refused(void) {
     assert(!fail_end && submitted == before && !vkp_queue_supported());
 }
 
-/* The wait for the queued frames fails while the screen's scene image is resized: completion is unknown, so nothing more
-   is recorded or submitted, and the frame is not drawn straight to the screen instead. */
+// The wait for the queued frames fails while the screen's scene image is resized: completion is unknown, so nothing more
+// is recorded or submitted, and the frame is not drawn straight to the screen instead.
 static void scene_quarantine(void) {
     for (int i = 0; i < 5; i++) { frame(); finish(3); sc_layer_queue_pump(0); refresh(); }
     frame();
@@ -1169,10 +1169,10 @@ static void framegen_resize_quarantine(void) {
     assert(present_render(64, 64, &draw) == -1 && submitted == before);
 }
 
-/* ---------- the queue rule: a game frame that leaves a generated image out ---------- */
-/* A game frame every `gap` refreshes with `gens` generated images. Frame `late_at` comes `late` refreshes late and the
-   one after it on time; after frame `extra_at` the game sends one more a refresh later, and the next one on time. Before
-   frame `stall_at` the game sends nothing for `stall` refreshes while the queue goes on being shown. */
+// the queue rule: a game frame that leaves a generated image out
+// A game frame every `gap` refreshes with `gens` generated images. Frame `late_at` comes `late` refreshes late and the
+// one after it on time; after frame `extra_at` the game sends one more a refresh later, and the next one on time. Before
+// frame `stall_at` the game sends nothing for `stall` refreshes while the queue goes on being shown.
 static int stall_at = -1, stall;
 static void play(int t2, int gens, int gap, int frames, int late_at, int late, int extra_at) {
     if (t2) { layer_enable_t2_alloc(1); t2_on = 1; }
@@ -1189,14 +1189,14 @@ static void play(int t2, int gens, int gap, int frames, int late_at, int late, i
     drain();
 }
 static int64_t refresh_of(int i) { return (shown_at[i] - 1000000000LL) / PERIOD; }
-/* The pictures of one game frame are shown[i] up to shown[frame_end(i) - 1]. */
+// The pictures of one game frame are shown[i] up to shown[frame_end(i) - 1].
 static int frame_end(int i) {
     int j = i;
     while (j < nshown && shown[j] / 10 == shown[i] / 10) j++;
     return j;
 }
 
-/* Where no image is left out: a frame's pictures at these refreshes from its first, the next frame `gap` after it. */
+// Where no image is left out: a frame's pictures at these refreshes from its first, the next frame `gap` after it.
 static const int *plain_schedule(int gens, int gap) {
     static const struct { int gens, gap, at[4]; } schedules[] = {
         {1, 4, {0, 2}}, {2, 4, {0, 1, 3}}, {3, 4, {0, 1, 2, 3}}, {1, 2, {0, 1}}, {2, 3, {0, 1, 2}},
@@ -1207,25 +1207,25 @@ static const int *plain_schedule(int gens, int gap) {
     return NULL;
 }
 
-/* A game frame every `gap` refreshes with `gens` generated images (x4 and x3 at 30 fps, x3 at 40, x2 at 60), on a
-   display that reports a picture `delay` refreshes after its refresh. One frame `late` refreshes late with the next one
-   on time, or with `extra` one game frame more a refresh after another (frames one and three refreshes apart, as seen
-   on the device when a stretch began), can leave the queue deeper than the rule allows. While it is, a frame leaves an
-   image out, shows its other pictures back to back, and the next frame starts exactly one refresh before its even step,
-   whichever sets that start: the even cadence (after a late frame) or the picture before it (after the extra frame).
-   From the deepest such frame on, a take a step later finds fewer waiting: one fewer where each refresh shows a picture
-   (x4 at 30 fps, x3 at 40, x2 at 60), one or two fewer at x3 and 30 fps; before the deepest, at report delays of 3 and
-   4, it can find as many, or more. With every such frame's earlier start used, how many frames leave an image out
-   depends on the report delay: steady + rise - QUEUE_RESERVE (sc_layer.c), or none, where steady is `waiting` at a take
-   with the frames on time and rise is `late` (`late` * 3 / 4, rounded down, at x3 and 30 fps) or, for the extra frame,
-   a frame's pictures. After the last of them every frame is on its plain schedule again. */
+// A game frame every `gap` refreshes with `gens` generated images (x4 and x3 at 30 fps, x3 at 40, x2 at 60), on a
+// display that reports a picture `delay` refreshes after its refresh. One frame `late` refreshes late with the next one
+// on time, or with `extra` one game frame more a refresh after another (frames one and three refreshes apart, as seen
+// on the device when a stretch began), can leave the queue deeper than the rule allows. While it is, a frame leaves an
+// image out, shows its other pictures back to back, and the next frame starts exactly one refresh before its even step,
+// whichever sets that start: the even cadence (after a late frame) or the picture before it (after the extra frame).
+// From the deepest such frame on, a take a step later finds fewer waiting: one fewer where each refresh shows a picture
+// (x4 at 30 fps, x3 at 40, x2 at 60), one or two fewer at x3 and 30 fps; before the deepest, at report delays of 3 and
+// 4, it can find as many, or more. With every such frame's earlier start used, how many frames leave an image out
+// depends on the report delay: steady + rise - QUEUE_RESERVE (sc_layer.c), or none, where steady is `waiting` at a take
+// with the frames on time and rise is `late` (`late` * 3 / 4, rounded down, at x3 and 30 fps) or, for the extra frame,
+// a frame's pictures. After the last of them every frame is on its plain schedule again.
 static void cut(int t2, int gens, int gap, int delay, int late, int extra) {
     const int *at = plain_schedule(gens, gap);
     timed = delay;
     play(t2, gens, gap, 40, 5, late, extra ? 10 : -1);
     in_order();
     assert(close_presents == 0);
-    /* The queue with the frames on time: `waiting` at the take of frame 4, before any frame is late or extra. */
+    // The queue with the frames on time: `waiting` at the take of frame 4, before any frame is late or extra.
     int steady = -1;
     for (int i = 0; i < nshown && steady < 0; i++)
         if (shown[i] / 10 == 4) steady = shown_waiting[i];
@@ -1265,10 +1265,10 @@ static void cut(int t2, int gens, int gap, int delay, int late, int extra) {
     assert(plain >= 15);
 }
 
-/* x4 at 30 fps: a frame leaves an image out, and the game's next frame comes `n` refreshes late. While the refresh one
-   before the even step can still be made the next frame starts there; from the first stall that is too long for it, it
-   starts on the first refresh it can make and is not asked for one that has passed. No picture is asked for a refresh
-   before the next one it can make, or for one that another picture already has. */
+// x4 at 30 fps: a frame leaves an image out, and the game's next frame comes `n` refreshes late. While the refresh one
+// before the even step can still be made the next frame starts there; from the first stall that is too long for it, it
+// starts on the first refresh it can make and is not asked for one that has passed. No picture is asked for a refresh
+// before the next one it can make, or for one that another picture already has.
 static void cut_stall(int t2, int n) {
     timed = 1;
     stall_at = 8;
@@ -1292,9 +1292,9 @@ static void cut_stall(int t2, int n) {
     }
 }
 
-/* x4 at 30 fps: frame 8 leaves an image out, and frame 9 is shown without the queue (the engine gave no generated images
-   for it). The start kept for the next queued frame is not for such a picture: it is asked for the first refresh it can
-   make, as it was before frames that leave an image out kept a start. */
+// x4 at 30 fps: frame 8 leaves an image out, and frame 9 is shown without the queue (the engine gave no generated images
+// for it). The start kept for the next queued frame is not for such a picture: it is asked for the first refresh it can
+// make, as it was before frames that leave an image out kept a start.
 static void cut_then_direct(void) {
     timed = 1;
     direct_every = 9;
@@ -1311,10 +1311,10 @@ static void cut_then_direct(void) {
     assert(seen);
 }
 
-/* The rule counts presents the display has not reported, not how far ahead they were asked for: while the display
-   reports nothing, frames leave an image out although their refreshes are near. Then x4 at 40 fps, more pictures than
-   refreshes, where the rule acts at every frame and the next frame cannot start a refresh sooner. No picture is asked
-   for a refresh before the next one it can make, or for one that another picture already has. */
+// The rule counts presents the display has not reported, not how far ahead they were asked for: while the display
+// reports nothing, frames leave an image out although their refreshes are near. Then x4 at 40 fps, more pictures than
+// refreshes, where the rule acts at every frame and the next frame cannot start a refresh sooner. No picture is asked
+// for a refresh before the next one it can make, or for one that another picture already has.
 static void cut_floor(int t2) {
     timed = 1;
     if (t2) { layer_enable_t2_alloc(1); t2_on = 1; }
@@ -1344,8 +1344,8 @@ static void cut_floor(int t2) {
     }
 }
 
-/* Where the rule does not act the schedule is what it was before frames that leave an image out started the next one
-   sooner: a frame's pictures at these refreshes from its first, and the next frame `gap` refreshes after the first. */
+// Where the rule does not act the schedule is what it was before frames that leave an image out started the next one
+// sooner: a frame's pictures at these refreshes from its first, and the next frame `gap` refreshes after the first.
 static void unchanged(int t2, int gens, int gap) {
     const int *at = plain_schedule(gens, gap);
     timed = 1;

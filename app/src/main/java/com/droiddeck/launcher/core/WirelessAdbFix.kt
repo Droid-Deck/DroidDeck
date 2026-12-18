@@ -58,11 +58,9 @@ object WirelessAdbFix {
         writeAtomically(context, File(context.noBackupFilesDir, CONNECTION_FILE), ByteArray(0))
     }
 
-    /**
-     * Quest has no pairing screen. adbd in TCP mode (`adb tcpip 5555`) asks "Allow debugging?" for an
-     * unknown key, and Wireless debugging accepts a key allowed there, so this stands in for pairing.
-     * Blocks until the prompt is answered or times out.
-     */
+    // Quest has no pairing screen. adbd in TCP mode (`adb tcpip 5555`) asks "Allow debugging?" for an
+    // unknown key, and Wireless debugging accepts a key allowed there, so this stands in for pairing.
+    // Blocks until the prompt is answered or times out.
     fun trustOnDevice(context: Context) {
         val app = context.applicationContext
         // Already trusted, as after a reboot: Wireless debugging takes the key, and port 5555 is closed by then.
@@ -91,10 +89,8 @@ object WirelessAdbFix {
         "$host:${saved.port ?: ""}"
     }
 
-    /**
-     * The saved pairing's connect address, looked up again when it no longer answers: Wireless
-     * debugging moves to another port whenever it restarts.
-     */
+    // The saved pairing's connect address, looked up again when it no longer answers: Wireless
+    // debugging moves to another port whenever it restarts.
     fun liveConnectAddress(context: Context): String? {
         val app = context.applicationContext
         val saved = savedConnection(app) ?: return null
@@ -114,11 +110,9 @@ object WirelessAdbFix {
         return "$host:$port"
     }
 
-    /**
-     * Wireless debugging's port on this device. Apps can read neither service.adb.tls.port nor the
-     * socket table, and mDNS often advertises nothing, so the ephemeral range Linux gives adbd is
-     * scanned on loopback (closed ports refuse at once) and the open ports are tried with our key.
-     */
+    // Wireless debugging's port on this device. Apps can read neither service.adb.tls.port nor the
+    // socket table, and mDNS often advertises nothing, so the ephemeral range Linux gives adbd is
+    // scanned on loopback (closed ports refuse at once) and the open ports are tried with our key.
     private fun loopbackAdbPort(app: Context, exclude: Int? = null): Int? {
         val open = java.util.concurrent.ConcurrentLinkedQueue<Int>()
         val workers = 32
@@ -190,7 +184,7 @@ object WirelessAdbFix {
             .invoke(null, "service.adb.tls.port") as? String
     }.getOrNull()?.trim()?.toIntOrNull()?.takeIf { it in 1..65535 }
 
-    /** [accept] can pass over stale services that still advertise a port Wireless debugging left. */
+    //  [accept] can pass over stale services that still advertise a port Wireless debugging left.
     fun findConnectPort(context: Context, pairedHost: String, timeoutSeconds: Long = 12, accept: (Int) -> Boolean = { true }): Int? {
         val manager = context.applicationContext.getSystemService(Context.NSD_SERVICE) as NsdManager
         val paired = runCatching { InetAddress.getByName(pairedHost) }.getOrNull() ?: return null

@@ -3,7 +3,7 @@ package com.droiddeck.launcher.companion
 import org.json.JSONArray
 import org.json.JSONObject
 
-/** `companion.json` at the root of a `.ddcompanion` package. */
+//  `companion.json` at the root of a `.ddcompanion` package.
 data class CompanionManifest(
     val id: String,
     val name: String,
@@ -18,21 +18,17 @@ data class CompanionManifest(
     val minDroidDeck: String?,
     val requires: List<Need> = emptyList(),
 ) {
-    /**
-     * A mod the package needs that it cannot ship, found on Nexus Mods as [domain]/mods/[modId]: the newest main, optional
-     * or miscellaneous file (never an update file) whose name contains [file]. Any path in [present] existing in the game folder means it is installed already.
-     */
+    // A mod the package needs that it cannot ship, found on Nexus Mods as [domain]/mods/[modId]: the newest main, optional
+    // or miscellaneous file (never an update file) whose name contains [file]. Any path in [present] existing in the game folder means it is installed already.
     data class Need(val name: String, val domain: String, val modId: Int, val file: String?, val present: List<String>)
 
     enum class Transport { TCP, WS }
     enum class Framing { LINES }
 
-    /** How DroidDeck reaches the mod running in the game. [listen] means DroidDeck is the server. */
-    /**
-     * With [token], DroidDeck keeps a secret for the package and gives it to the game in `DROIDDECK_COMPANION_TOKEN` and
-     * wherever `{token}` appears in its arguments. A listening link then needs it as the mod's first line; a connect link
-     * can send it in [hello], the first line DroidDeck writes after connecting.
-     */
+    //  How DroidDeck reaches the mod running in the game. [listen] means DroidDeck is the server.
+    // With [token], DroidDeck keeps a secret for the package and gives it to the game in `DROIDDECK_COMPANION_TOKEN` and
+    // wherever `{token}` appears in its arguments. A listening link then needs it as the mod's first line; a connect link
+    // can send it in [hello], the first line DroidDeck writes after connecting.
     data class Link(
         val listen: Boolean, val transport: Transport, val port: Int, val path: String, val framing: Framing,
         val token: Boolean = false, val hello: String? = null,
@@ -40,13 +36,11 @@ data class CompanionManifest(
 
     data class FileCopy(val from: String, val to: String)
 
-    /**
-     * A file fetched at install time and pinned by hash; [unzip] extracts it into [to]. [from] picks a folder inside the
-     * zip, or a zip inside the zip (SMAPI ships its files as `internal/windows/install.dat`), and extracts only that.
-     */
+    // A file fetched at install time and pinned by hash; [unzip] extracts it into [to]. [from] picks a folder inside the
+    // zip, or a zip inside the zip (SMAPI ships its files as `internal/windows/install.dat`), and extracts only that.
     data class Download(val url: String, val sha256: String, val to: String, val unzip: Boolean, val ifMissing: String?, val from: String? = null)
 
-    /** A copy of a file already in the game folder, made after the files and downloads (SMAPI's copy of the game's deps.json). */
+    //  A copy of a file already in the game folder, made after the files and downloads (SMAPI's copy of the game's deps.json).
     data class GameCopy(val from: String, val to: String, val ifMissing: String?)
 
     data class ExeSwap(val replace: String, val with: String)
@@ -73,10 +67,10 @@ data class CompanionManifest(
         if (env.isNotEmpty()) put("env", JSONObject(env as Map<*, *>))
     }
 
-    /** Whether enabling the package changes how the game starts, and so needs an entry in the guest's launch file. */
+    //  Whether enabling the package changes how the game starts, and so needs an entry in the guest's launch file.
     val changesLaunch: Boolean get() = install.changesLaunch || link?.token == true
 
-    /** Whether a running game only sees the package after a restart: launch changes, or files put in its folder. */
+    //  Whether a running game only sees the package after a restart: launch changes, or files put in its folder.
     val needsRestart: Boolean get() = changesLaunch || writesGameFiles
 
     val writesGameFiles: Boolean get() = install.files.isNotEmpty() || install.downloads.isNotEmpty() || install.copies.isNotEmpty()
@@ -191,7 +185,7 @@ data class CompanionManifest(
 
         private fun JSONArray?.objects(): List<JSONObject> = if (this == null) emptyList() else (0 until length()).map { getJSONObject(it) }
 
-        /** A package or game relative path: forward slashes, no `..`, no absolute paths. */
+        //  A package or game relative path: forward slashes, no `..`, no absolute paths.
         fun relative(path: String, field: String): String {
             val clean = path.trim().trim('/')
             val parts = clean.split('/')

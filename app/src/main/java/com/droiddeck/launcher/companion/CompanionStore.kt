@@ -9,7 +9,7 @@ import java.io.File
 import java.io.InputStream
 import java.util.zip.ZipInputStream
 
-/** Installed companion packages, which game each one is on for, and the launch changes the game wrapper applies. */
+//  Installed companion packages, which game each one is on for, and the launch changes the game wrapper applies.
 object CompanionStore {
     private const val DIR = "companions"
     private const val PACKAGES = "packages"
@@ -22,13 +22,13 @@ object CompanionStore {
         val page: File get() = File(dir, manifest.page)
     }
 
-    /** Held by every change to packages, their game files and the published launch changes; the UI and agent both make them. */
+    //  Held by every change to packages, their game files and the published launch changes; the UI and agent both make them.
     private val lock = Any()
 
-    /** Token reads happen while a page composes, so they must not wait behind installs and downloads holding [lock]. */
+    //  Token reads happen while a page composes, so they must not wait behind installs and downloads holding [lock].
     private val tokenLock = Any()
 
-    /** Bumped whenever packages or their game choices change, so open pages reload. */
+    //  Bumped whenever packages or their game choices change, so open pages reload.
     val revision = mutableIntStateOf(0)
 
     fun root(context: Context) = File(context.filesDir, DIR)
@@ -51,7 +51,7 @@ object CompanionStore {
         key.removePrefix("app.").takeIf { key.startsWith("app.") }?.toLongOrNull()?.let { it to value as String }
     }.toMap()
 
-    /** The secret a token link expects as the mod's first line; the game gets it in its environment. */
+    //  The secret a token link expects as the mod's first line; the game gets it in its environment.
     fun token(context: Context, manifest: CompanionManifest): String? {
         if (manifest.link?.token != true) return null
         return synchronized(tokenLock) {
@@ -62,16 +62,16 @@ object CompanionStore {
         }
     }
 
-    /** Whether [appId] has a package on, game files from one, or launch changes still published, as after a failed turn-off. */
+    //  Whether [appId] has a package on, game files from one, or launch changes still published, as after a failed turn-off.
     fun needsCleanup(context: Context, appId: Long): Boolean =
         enabledId(context, appId) != null || CompanionGameFiles.hasRecord(context, appId) ||
             runCatching { JSONObject(File(LinuxRuntime.rootDir(context), GUEST_FILE).readText()).getJSONObject("games").has(appId.toString()) }
                 .getOrDefault(false)
 
-    /** The catalog hash [id] was installed from, or null when it was imported from a file. */
+    //  The catalog hash [id] was installed from, or null when it was imported from a file.
     fun catalogSha(context: Context, id: String): String? = prefs(context).getString("catalog.$id", null)
 
-    /** Turns [id] on for [appId], or every package off with null, and installs or removes its game files. */
+    //  Turns [id] on for [appId], or every package off with null, and installs or removes its game files.
     fun setEnabled(context: Context, appId: Long, id: String?): Unit = synchronized(lock) {
         val next = id?.let { requireNotNull(get(context, it)) { "No companion package '$it'" } }
         if (next != null) require(appId in next.manifest.steamApps) { "${next.manifest.name} is not made for app $appId" }
@@ -92,10 +92,8 @@ object CompanionStore {
         }
     }
 
-    /**
-     * Unpacks a `.ddcompanion` zip, replacing an older copy of the same package. Games it is on for get the new game files.
-     * [expect] can reject the manifest before anything installed changes; [catalogSha] records a catalog install.
-     */
+    // Unpacks a `.ddcompanion` zip, replacing an older copy of the same package. Games it is on for get the new game files.
+    // [expect] can reject the manifest before anything installed changes; [catalogSha] records a catalog install.
     fun import(
         context: Context, input: InputStream, expect: (CompanionManifest) -> Unit = {}, catalogSha: String? = null,
     ): Installed = synchronized(lock) {
@@ -136,10 +134,8 @@ object CompanionStore {
         revision.intValue++
     }
 
-    /**
-     * Extracts [input] into [target]. A package zipped with its folder (as GitHub's source archives are) has that one
-     * top folder dropped, so `companion.json` always ends up at the root.
-     */
+    // Extracts [input] into [target]. A package zipped with its folder (as GitHub's source archives are) has that one
+    // top folder dropped, so `companion.json` always ends up at the root.
     internal fun unzip(input: InputStream, target: File) {
         check(target.mkdirs() || target.isDirectory)
         val canonical = target.canonicalFile
@@ -176,7 +172,7 @@ object CompanionStore {
         }
     }
 
-    /** Writes the exe, argument and environment changes of every enabled package where the guest's game wrapper reads them. */
+    //  Writes the exe, argument and environment changes of every enabled package where the guest's game wrapper reads them.
     fun publishLaunch(context: Context) {
         val games = JSONObject()
         for ((appId, id) in enabledGames(context)) {

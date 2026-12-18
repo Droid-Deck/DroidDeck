@@ -18,25 +18,23 @@ import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 
-/**
- * Dictation into the Agent editor: what is heard so far follows the text already typed, until the user edits the draft.
- * Listening carries on across pauses until [finish], which can send once the last words are written.
- */
+// Dictation into the Agent editor: what is heard so far follows the text already typed, until the user edits the draft.
+// Listening carries on across pauses until [finish], which can send once the last words are written.
 internal class AgentVoice(private val context: Context, private val draft: () -> String, private val onText: (String) -> Unit) {
     var listening by mutableStateOf(false)
         private set
-    /** Whether listening goes on without the button held. */
+    //  Whether listening goes on without the button held.
     var locked by mutableStateOf(false)
-    /** How loud the speech is, from 0 to 1. */
+    //  How loud the speech is, from 0 to 1.
     var level by mutableFloatStateOf(0f)
         private set
-    /** Set when the speech service could not open the microphone, which a fresh install of Speech Services by Google cannot until allowed. */
+    //  Set when the speech service could not open the microphone, which a fresh install of Speech Services by Google cannot until allowed.
     var serviceMicBlocked by mutableStateOf(false)
     private var recognizer: SpeechRecognizer? = null
     private var typed = ""
     private var base = ""
     private var written = ""
-    /** Set between [finish] and the final result, while a send may still be waiting on the last words. */
+    //  Set between [finish] and the final result, while a send may still be waiting on the last words.
     var finishing by mutableStateOf(false)
         private set
     private var then: (() -> Unit)? = null
@@ -106,7 +104,7 @@ internal class AgentVoice(private val context: Context, private val draft: () ->
         onText(written)
     }
 
-    /** Ends listening but keeps the recognizer until its final result arrives, then runs [then]. */
+    //  Ends listening but keeps the recognizer until its final result arrives, then runs [then].
     fun finish(then: (() -> Unit)? = null) {
         val speech = recognizer ?: return
         finishing = true
@@ -125,12 +123,12 @@ internal class AgentVoice(private val context: Context, private val draft: () ->
         next?.invoke()
     }
 
-    /** Stops listening, but a send already waiting on the last words goes ahead with what was heard. */
+    //  Stops listening, but a send already waiting on the last words goes ahead with what was heard.
     fun settle() {
         if (finishing) done() else stop()
     }
 
-    /** Stops and puts back the text typed before listening began. */
+    //  Stops and puts back the text typed before listening began.
     fun cancel() {
         val restore = draft() == written
         stop()
@@ -171,7 +169,7 @@ internal class AgentVoice(private val context: Context, private val draft: () ->
 
         fun available(context: Context) = SpeechRecognizer.isRecognitionAvailable(context)
 
-        /** The package that turns speech into text, if one is installed. */
+        //  The package that turns speech into text, if one is installed.
         fun service(context: Context): String? = component(context)?.packageName
 
         const val DEFAULT_SETTING = "voice_recognition_service"
@@ -189,10 +187,8 @@ internal class AgentVoice(private val context: Context, private val draft: () ->
             return installed.firstOrNull { it == chosen } ?: installed.firstOrNull()
         }
 
-        /**
-         * Whether the installed service is the system's chosen one. Android only passes DroidDeck's right to the microphone on to that one;
-         * any other service hears silence once DroidDeck is in front.
-         */
+        // Whether the installed service is the system's chosen one. Android only passes DroidDeck's right to the microphone on to that one;
+        // any other service hears silence once DroidDeck is in front.
         fun isDefault(context: Context): Boolean {
             val chosen = chosen(context) ?: return false
             return chosen in installed(context)

@@ -29,7 +29,7 @@
 #define MAP_FIXED_NOREPLACE 0x100000
 #endif
 
-/* ======================= raw syscalls (no PLT in handler) ================= */
+// raw syscalls (no PLT in handler)
 
 static long sc(long n, long a, long b, long c, long d, long e, long f) {
     register long x8 asm("x8") = n,  x0 asm("x0") = a, x1 asm("x1") = b;
@@ -40,7 +40,7 @@ static long sc(long n, long a, long b, long c, long d, long e, long f) {
     return x0;
 }
 
-/* ======================= slow path: emulation ============================= */
+// ======================= slow path: emulation =============================
 
 #define DEFINE_RMW(NAME, UT, ST)                                              \
 static UT NAME(void *p, unsigned op, UT v) {                                  \
@@ -110,9 +110,9 @@ static int emulate(ucontext_t *uc, uint32_t i) {
 #define RD(r)    ((r) >= 31 ? 0 : x[r])
 #define WR(r, v) do { if ((r) < 31) x[r] = (v); } while (0)
 
-    /* LDAPR is not covered by the LD<op>/SWP encoding mask below. Emulate it
-       as an acquire load so patch mode can safely fall back if stub allocation
-       or code modification is unavailable. */
+// LDAPR is not covered by the LD<op>/SWP encoding mask below. Emulate it
+// as an acquire load so patch mode can safely fall back if stub allocation
+// or code modification is unavailable.
     if ((i & 0x3FFFFC00u) == 0x38BFC000u) {
         uint64_t v;
         switch (size) {
@@ -180,7 +180,7 @@ static int emulate(ucontext_t *uc, uint32_t i) {
     return 0;
 }
 
-/* ======================= fast path: stub generator ======================== */
+// ======================= fast path: stub generator ========================
 
 #define STP2(a,b)  (0xA9BE0000u | ((b) << 10) | (31u << 5) | (a))  // stp a,b,[sp,#-32]!
 #define LDP2(a,b)  (0xA8C20000u | ((b) << 10) | (31u << 5) | (a))  // ldp a,b,[sp],#32
@@ -322,7 +322,7 @@ static int gen(uint32_t *w, uintptr_t stub, uintptr_t ret, uint32_t i) {
     return n;
 }
 
-/* ---- stub arenas (must sit within +-128 MiB of the patched code) ---- */
+// stub arenas (must sit within +-128 MiB of the patched code)
 
 #define ARENA_SZ   0x10000
 #define SLOT       68
@@ -421,9 +421,9 @@ static uintptr_t alloc_slot(uintptr_t pc) {
         return arena[idx].base;
     }
 
-    /* The cached map snapshot may not expose a usable gap (e.g. under QEMU).
-       An advisory mapping is safe: the kernel chooses a free address, and we
-       keep it only if the generated branch can reach it. */
+// The cached map snapshot may not expose a usable gap (e.g. under QEMU).
+// An advisory mapping is safe: the kernel chooses a free address, and we
+// keep it only if the generated branch can reach it.
     uintptr_t hint = pc & ~(uintptr_t)0xFFFF;
     long r = sc(SYS_mmap, hint, ARENA_SZ, PROT_READ | PROT_WRITE | PROT_EXEC,
                 MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
@@ -439,7 +439,7 @@ static uintptr_t alloc_slot(uintptr_t pc) {
     return arena[idx].base;
 }
 
-/* ---- known executable file-backed ranges (parsed from /proc/self/maps) ---- */
+// known executable file-backed ranges (parsed from /proc/self/maps)
 
 #define MAX_RANGES 512
 struct file_range {
@@ -505,8 +505,8 @@ static int same_file_at(const struct file_range *first, const struct file_range 
            first->offset + (pc - first->lo) == now->offset + (pc - now->lo);
 }
 
-/* The constructor records candidates. The patch lock serializes live reads
-   in the signal handler. Never treat a failed live read as a match. */
+// The constructor records candidates. The patch lock serializes live reads
+// in the signal handler. Never treat a failed live read as a match.
 static int read_ranges(const struct file_range *wanted, uintptr_t pc) {
     static char buf[4096], line[512];
     long fd = sc(SYS_openat, -100, (long)"/proc/self/maps", O_RDONLY | O_CLOEXEC, 0, 0, 0);
@@ -536,7 +536,7 @@ static void refresh_ranges(void) {
     (void)read_ranges(NULL, 0);
 }
 
-/* ---- debug log (LSE_EMU_LOG=1) ---- */
+// debug log (LSE_EMU_LOG=1)
 
 static int add_str(char *b, int n, const char *s);
 static int add_dec(char *b, int n, unsigned long v);
@@ -593,11 +593,11 @@ static void logstats(const char *tag) {
     logwrite(b, n);
 }
 
-/* ---- patching ---- */
+// patching
 
 static volatile int plock, patch_enabled, stats;
 static volatile int seccomp_filter_installed;
-/* A per-thread guard prevents recursive acquisition from a nested SIGILL. */
+// A per-thread guard prevents recursive acquisition from a nested SIGILL.
 static __thread volatile sig_atomic_t patching;
 
 #define FUTEX_WAIT_PRIVATE 128
@@ -637,12 +637,12 @@ static void try_patch(uintptr_t pc, uint32_t insn) {
     if ((insn & 0x3FFFFC00u) != 0x38BFC000u) return;
 
     if (patching) return;
-    /* Mark this thread before touching the lock: the lock operation itself
-       can fault and re-enter this handler on CPUs without native LSE. */
+// Mark this thread before touching the lock: the lock operation itself
+// can fault and re-enter this handler on CPUs without native LSE.
     patching = 1;
     if (!trylock()) {
-        /* Nested faults return at the function entry while this thread
-           owns or waits for the patch operation. */
+// Nested faults return at the function entry while this thread
+// owns or waits for the patch operation.
         for (;;) {
             (void)sc(SYS_futex, (long)&plock, FUTEX_WAIT_PRIVATE, 1, 0, 0, 0);
             if (trylock()) break;
@@ -684,7 +684,7 @@ out:
     patching = 0;
 }
 
-/* ======================= libc hooks (unchanged logic) ===================== */
+// libc hooks (unchanged logic)
 
 static int  (*real_sigaction)(int, const struct sigaction *, struct sigaction *);
 static int  (*real_sigprocmask)(int, const sigset_t *, sigset_t *);
@@ -700,9 +700,9 @@ static void resolve(void) {
 
 static volatile int active, app_replaced;
 struct app_action { void *h; unsigned long f; sigset_t mask; int valid; };
-/* Retire a slot only after taking it out of current_app_action. A reader
-   that still holds it must have entered before that exchange. After claiming
-   the retired slot, a zero reader count therefore permits reuse. */
+// Retire a slot only after taking it out of current_app_action. A reader
+// that still holds it must have entered before that exchange. After claiming
+// the retired slot, a zero reader count therefore permits reuse.
 #define APP_ACTION_SLOTS 256
 enum { ACTION_FREE, ACTION_IN_USE, ACTION_RETIRED };
 static struct app_action default_app_action;
@@ -715,9 +715,9 @@ struct ksa { void *h; unsigned long f; void *restorer; uint64_t mask; };
 static struct ksa early_previous;
 static volatile int early_saved_valid, early_disabled;
 
-/* fork() can be called from an unrelated signal handler. Prevent that handler
-   from interrupting this thread inside a snapshot or slot publication. This
-   does not run on the ordinary LSE emulation path. */
+// fork() can be called from an unrelated signal handler. Prevent that handler
+// from interrupting this thread inside a snapshot or slot publication. This
+// does not run on the ordinary LSE emulation path.
 static long block_action_signals(uint64_t *previous) {
     uint64_t all = UINT64_MAX;
     return sc(SYS_rt_sigprocmask, SIG_BLOCK, (long)&all, (long)previous, 8, 0, 0);
@@ -727,8 +727,8 @@ static void restore_action_signals(long blocked, const uint64_t *previous) {
         (void)sc(SYS_rt_sigprocmask, SIG_SETMASK, (long)previous, 0, 8, 0, 0);
 }
 
-/* Only the forking thread survives. Its live action is the last published
-   complete slot, not an unpublished write or the old process's reader count. */
+// Only the forking thread survives. Its live action is the last published
+// complete slot, not an unpublished write or the old process's reader count.
 static void reset_after_fork(void) {
     uint64_t previous = 0;
     long blocked = block_action_signals(&previous);
@@ -766,7 +766,7 @@ static int publish_app_action(void *h, unsigned long flags, const sigset_t *mask
                               struct app_action *old_out) {
     uint64_t previous = 0;
     long blocked = block_action_signals(&previous);
-    /* Never wait for a suspended publisher or reader in a nested handler. */
+// Never wait for a suspended publisher or reader in a nested handler.
     for (int reclaim = 0; reclaim <= 1; reclaim++) {
         unsigned char state = reclaim ? ACTION_RETIRED : ACTION_FREE;
         for (int i = 0; i < APP_ACTION_SLOTS; i++) {
@@ -789,8 +789,8 @@ static int publish_app_action(void *h, unsigned long flags, const sigset_t *mask
     errno = ENOMEM;
     return -1;
 }
-/* Keep the publication pinned across snapshot and conditional consumption.
-   Slot reclamation cannot reuse that address while our reader is live. */
+// Keep the publication pinned across snapshot and conditional consumption.
+// Slot reclamation cannot reuse that address while our reader is live.
 static void select_app_action(struct app_action *out) {
     uint64_t previous = 0;
     long blocked = block_action_signals(&previous);
@@ -906,7 +906,7 @@ long syscall(long n, ...) {
                     memcpy(&old->mask, &snapshot.mask, sizeof old->mask);
                 }
             }
-            /* act was staged before old was written, so aliased buffers are safe. */
+// act was staged before old was written, so aliased buffers are safe.
             return 0;
         }
         if (n == SYS_rt_sigprocmask && a[1] && a[3] == 8 && a[0] != SIG_UNBLOCK) {
@@ -930,7 +930,7 @@ long syscall(long n, ...) {
     return result;
 }
 
-/* TLS keeps re-entry state isolated between threads and signal-safe. */
+// TLS keeps re-entry state isolated between threads and signal-safe.
 static __thread volatile sig_atomic_t forwarding_app_handler;
 static __thread uintptr_t forwarding_app_stack;
 
@@ -956,7 +956,7 @@ static void forward_app_sigill(void *h, unsigned long flags, const sigset_t *mas
         (void)sc(SYS_rt_sigprocmask, SIG_SETMASK, (long)&oldmask, 0, 8, 0, 0);
 }
 
-/* ======================= handler ========================================== */
+// handler
 
 static void put_hex(uint64_t v) {
     char b[18]; b[0] = '0'; b[1] = 'x';
@@ -967,14 +967,14 @@ static void put_hex(uint64_t v) {
 static void on_sigill(int sig, siginfo_t *si, void *ctx) {
     if (!si || si->si_code <= 0) {
         uintptr_t marker = (uintptr_t)&marker;
-        /* A siglongjmp can abandon the forwarding frame; detect the stale TLS
-           state when execution later resumes at a shallower stack address. */
+// A siglongjmp can abandon the forwarding frame; detect the stale TLS
+// state when execution later resumes at a shallower stack address.
         if (forwarding_app_handler && marker >= forwarding_app_stack) {
             forwarding_app_handler = 0;
             forwarding_app_stack = 0;
         }
-        /* With SA_NODEFER, a nested application-generated SIGILL may be
-           delivered recursively; otherwise the forwarded mask keeps it pending. */
+// With SA_NODEFER, a nested application-generated SIGILL may be
+// delivered recursively; otherwise the forwarded mask keeps it pending.
         struct app_action snapshot; select_app_action(&snapshot);
         void *h = snapshot.h; unsigned long flags = snapshot.f;
         if (snapshot.valid && h == (void *)SIG_IGN) return;
@@ -1013,7 +1013,7 @@ static void on_sigill(int sig, siginfo_t *si, void *ctx) {
     put_hex(insn);
     (void)!write(2, "\n", 1);
 
-    /* A nested synchronous fault gets one emulation attempt, never re-forwarding. */
+// A nested synchronous fault gets one emulation attempt, never re-forwarding.
     if (forwarding_app_handler) {
         (void)sc(SYS_exit_group, 128 + SIGILL, 0, 0, 0, 0, 0);
         return;
@@ -1029,13 +1029,13 @@ static void on_sigill(int sig, siginfo_t *si, void *ctx) {
     sc(SYS_rt_sigaction, SIGILL, (long)&dfl, 0, 8, 0, 0);
 }
 
-/* ======================= early install ==================================== */
+// early install
 
 // A dependency may execute LSE in its constructor before this preload's constructor.
 static void early_target(void) {}
 static void (*early_install(uint64_t hwcap))(void) {
-    /* IFUNC resolution may happen more than once; never save our own handler
-       as the original action or re-enable emulation after init disables it. */
+// IFUNC resolution may happen more than once; never save our own handler
+// as the original action or re-enable emulation after init disables it.
     if (!(hwcap & HWCAP_ATOMICS) && !early_saved_valid && !early_disabled) {
         unsigned long restart = early_saved_valid ? (early_previous.f & SA_RESTART) : 0;
         struct ksa k = { (void *)on_sigill, SA_SIGINFO | SA_ONSTACK | SA_NODEFER | restart, 0, 0 };
@@ -1054,7 +1054,7 @@ static void (*early_install(uint64_t hwcap))(void) {
 __attribute__((visibility("hidden"))) void lse_emu_early(void) __attribute__((ifunc("early_install")));
 void (*volatile lse_emu_early_ref)(void) = lse_emu_early;
 
-/* ======================= init / fini ====================================== */
+// init / fini
 
 static int add_str(char *b, int n, const char *s) { while (*s) b[n++] = *s++; return n; }
 static int add_dec(char *b, int n, unsigned long v) {
@@ -1143,11 +1143,11 @@ __attribute__((constructor)) static void init(void) {
 
     const char *p = getenv("LSE_EMU_PATCH");
     stats = getenv("LSE_EMU_STATS") != NULL;
-    /* LSE_EMU_PATCH=1 is an explicit opt-in to code modification. If a
-       restrictive seccomp filter was inherited, patching may fail or the
-       process may be terminated when mmap/mprotect is denied. Trap-only mode
-       remains the default; hooks veto patching when this process installs a
-       filter later. */
+// LSE_EMU_PATCH=1 is an explicit opt-in to code modification. If a
+// restrictive seccomp filter was inherited, patching may fail or the
+// process may be terminated when mmap/mprotect is denied. Trap-only mode
+// remains the default; hooks veto patching when this process installs a
+// filter later.
     if (p && p[0] == '1' && !skipped() &&
         !__atomic_load_n(&seccomp_filter_installed, __ATOMIC_ACQUIRE)) {
         refresh_ranges();

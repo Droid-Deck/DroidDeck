@@ -47,7 +47,7 @@ internal object LibraryHidden {
         }
     }
 
-    /** The Steam client's own id for a game it lists, or for an owned Steam game it has not installed ([key] `steamstore:<appid>`). */
+    //  The Steam client's own id for a game it lists, or for an owned Steam game it has not installed ([key] `steamstore:<appid>`).
     fun steamId(game: Library.SteamGame?, key: String = ""): Long? =
         game?.takeIf { Library.fromSteamClient(it) }?.appId?.toLong()
             ?: key.takeIf { game == null && it.startsWith("${Store.STEAM.id}:") }?.substringAfter(':')?.toLongOrNull()

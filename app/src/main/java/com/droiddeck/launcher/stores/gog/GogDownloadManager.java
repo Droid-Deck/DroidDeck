@@ -66,7 +66,7 @@ public final class GogDownloadManager {
         public List<String> dependencies = new ArrayList<>();
         public boolean dependenciesRead = false;
         public String language;
-        /** GOG's working directory for the exe: "" is the install root, null when no task declared it. */
+// GOG's working directory for the exe: "" is the install root, null when no task declared it.
         public String workDir;
         Result(String exeRelative, String buildId, long bytes) { this.exeRelative = exeRelative; this.buildId = buildId; this.bytes = bytes; }
     }
@@ -116,7 +116,6 @@ public final class GogDownloadManager {
         return runInstaller(ctx, game, token, installPath, cb, cancelled);
     }
 
-
     private static final class Gen2Outcome {
         Result result; String error; boolean hardStop;
     }
@@ -144,7 +143,6 @@ public final class GogDownloadManager {
             return Collections.emptyList();
         }
     }
-
 
     private static final class Gen1Outcome { Result result; String error; }
 
@@ -257,7 +255,6 @@ public final class GogDownloadManager {
             return out;
         }
     }
-
 
     private static Result runInstaller(Context ctx, GogGame game, String token, File installPath, Callback cb, AtomicBoolean cancelled) throws InstallException {
         try {
@@ -473,7 +470,6 @@ public final class GogDownloadManager {
         }
     }
 
-
     private static void runNativeEngine(Context ctx, int kind, String verifiedMsg, List<String> depotJsons, File installPath,
                                         int maxWorkers, int processWorkers,
                                         boolean sortLargestFirst, String label, AtomicBoolean cancelled, AtomicBoolean anyFailed,
@@ -537,7 +533,6 @@ public final class GogDownloadManager {
             return;
         }
     }
-
 
     static java.util.List<String> parseCdnUrls(String json) {
         java.util.List<String> out = new ArrayList<>();
@@ -750,12 +745,10 @@ public final class GogDownloadManager {
         dir.delete();
     }
 
-    /**
-     * GOG's own manifest names the game's play task: Blood Omen's is kain.exe while dxconfig.exe is
-     * its separate tool task (#680). The product's own {@code goggame-<id>.info} decides when it has
-     * one; any other {@code goggame-*.info} in the folder is only the fallback. Builds without a
-     * manifest fall through to the hint and search below.
-     */
+// GOG's own manifest names the game's play task: Blood Omen's is kain.exe while dxconfig.exe is
+// its separate tool task (#680). The product's own {@code goggame-<id>.info} decides when it has
+// one; any other {@code goggame-*.info} in the folder is only the fallback. Builds without a
+// manifest fall through to the hint and search below.
     private static GameTask declaredGameTask(File installPath, String gameId) {
         File own = gameId == null || gameId.isEmpty() ? null : new File(installPath, "goggame-" + gameId + ".info");
         if (own != null && !own.isFile()) own = null;
@@ -782,13 +775,13 @@ public final class GogDownloadManager {
 
     static final class GameTask {
         final String path;
-        /** GOG's working directory for the task: "" is the install root, null when no task declared it. */
+// GOG's working directory for the task: "" is the install root, null when no task declared it.
         final String workDir;
         final int rank;
         GameTask(String path, String workDir, int rank) { this.path = path; this.workDir = workDir; this.rank = rank; }
     }
 
-    /** The task this manifest would be played from, or null when it names none that exists. */
+// The task this manifest would be played from, or null when it names none that exists.
     private static GameTask bestGameTask(File installPath, File manifest) {
         JSONArray tasks;
         try {
@@ -813,13 +806,11 @@ public final class GogDownloadManager {
         return best;
     }
 
-    /**
-     * GOG runs a task from its declared working directory, and from the installation root when the
-     * task declares none. The Witcher's play task is {@code System\witcher.exe}; started from
-     * {@code System} hand-built shortcuts cannot find the game's {@code Data} folder, so the root is
-     * recorded as "" and reaches the shortcut's Start In. A directory that leaves the folder, or is
-     * not there, falls back to the root rather than to a guess.
-     */
+// GOG runs a task from its declared working directory, and from the installation root when the
+// task declares none. The Witcher's play task is {@code System\witcher.exe}; started from
+// {@code System} hand-built shortcuts cannot find the game's {@code Data} folder, so the root is
+// recorded as "" and reaches the shortcut's Start In. A directory that leaves the folder, or is
+// not there, falls back to the root rather than to a guess.
     private static String taskWorkDir(File installPath, JSONObject task) {
         String dir = task.optString("workingDir", "").replace('\\', '/').replaceAll("/+", "/").trim();
         while (dir.startsWith("./")) dir = dir.substring(2);
@@ -829,12 +820,10 @@ public final class GogDownloadManager {
         return folder.isDirectory() && inside(installPath, folder) ? dir : "";
     }
 
-    /**
-     * GOG's categories that launch the game: a primary task wins, and a primary {@code launcher} is
-     * how GOG ships games that start through one. Only a primary {@code launcher} counts: GOG files
-     * the configuration tool beside a game as a non-primary {@code launcher}, so that one falls to
-     * the search rather than becoming the game. {@code tool} and {@code document} name no game.
-     */
+// GOG's categories that launch the game: a primary task wins, and a primary {@code launcher} is
+// how GOG ships games that start through one. Only a primary {@code launcher} counts: GOG files
+// the configuration tool beside a game as a non-primary {@code launcher}, so that one falls to
+// the search rather than becoming the game. {@code tool} and {@code document} name no game.
     private static int taskRank(JSONObject task) {
         String category = task.optString("category").toLowerCase(Locale.ROOT);
         boolean primary = task.optBoolean("isPrimary", false);
@@ -843,18 +832,16 @@ public final class GogDownloadManager {
         return 0;
     }
 
-    /**
-     * GOG's Galaxy support executables sit in the game folder but install or patch its Galaxy files,
-     * never play the game. The Witcher: Enhanced Edition ships
-     * {@code galaxy_the_witcher_enhanced_edition_2.1.0.15.exe}, and its build metadata even names
-     * that file as the temp executable: launching it is the same 32-bit Inno Setup stub that stops
-     * at "Path not found" under ARM64 FEX (#694). Play tasks and the name search both step over it.
-     */
+// GOG's Galaxy support executables sit in the game folder but install or patch its Galaxy files,
+// never play the game. The Witcher: Enhanced Edition ships
+// {@code galaxy_the_witcher_enhanced_edition_2.1.0.15.exe}, and its build metadata even names
+// that file as the temp executable: launching it is the same 32-bit Inno Setup stub that stops
+// at "Path not found" under ARM64 FEX (#694). Play tasks and the name search both step over it.
     private static boolean gogSupportExe(String path) {
         return new File(path.replace('\\', '/')).getName().toLowerCase(Locale.ROOT).startsWith("galaxy_");
     }
 
-    /** Whether the canonical path of {@code file} stays below {@code root}. */
+// Whether the canonical path of {@code file} stays below {@code root}.
     private static boolean inside(File root, File file) {
         try {
             return file.getCanonicalPath().startsWith(root.getCanonicalPath() + File.separator);
@@ -863,7 +850,7 @@ public final class GogDownloadManager {
         }
     }
 
-    /** Exe names that belong to the config or tool shims around the game, not to the game. */
+// Exe names that belong to the config or tool shims around the game, not to the game.
     private static final String[] TOOL_STEM_PARTS = {
             "config", "setting", "setup", "install", "unins", "touchup", "crashreport",
             "report", "editor", "launcher", "diagnostic",
@@ -904,12 +891,10 @@ public final class GogDownloadManager {
         return task == null ? "" : task.path;
     }
 
-    /**
-     * A word of the game's title in the exe name is the strongest hint: Blood Omen's kain.exe beats
-     * the dxconfig.exe beside it (#680). Config and tool exes lose even when their name is the only
-     * one resembling the title, and the depth penalty keeps a bundled tool below the game's own
-     * folder. Before this, whatever the folder listing returned first was kept.
-     */
+// A word of the game's title in the exe name is the strongest hint: Blood Omen's kain.exe beats
+// the dxconfig.exe beside it (#680). Config and tool exes lose even when their name is the only
+// one resembling the title, and the depth penalty keeps a bundled tool below the game's own
+// folder. Before this, whatever the folder listing returned first was kept.
     private static int exeScore(File f, String key, List<String> words) {
         String stem = f.getName().toLowerCase(Locale.ROOT).replaceAll("\\.exe$", "").replaceAll("[^a-z0-9]", "");
         int score = 0;

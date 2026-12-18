@@ -78,7 +78,7 @@ import java.text.NumberFormat
 
 internal const val NEXUS_TAB = "nexus"
 
-/** A game of the user's that Nexus Mods has, and where its files are. */
+// A game of the user's that Nexus Mods has, and where its files are.
 internal data class NexusTarget(val game: NexusGames.Game, val target: NexusInstaller.Target, val art: Any?)
 
 internal object NexusView {
@@ -86,17 +86,17 @@ internal object NexusView {
     var query by mutableStateOf("")
     var sort by mutableStateOf(NexusMods.Sort.POPULAR)
     var installedOnly by mutableStateOf(false)
-    /** The mod whose page is open, and the game it was opened for. */
+    // The mod whose page is open, and the game it was opened for.
     var open by mutableStateOf<Pair<NexusMods.Mod, Long>?>(null)
     val grid = LazyGridState()
-    /** Set while the browser is scrolled down, when the title, search and chips give their room to the grid. */
+    // Set while the browser is scrolled down, when the title, search and chips give their room to the grid.
     var tucked by mutableStateOf(false)
-    /** Steam app id to its Nexus game, filled as each is looked up; a game Nexus lacks maps to null, a failed lookup stays out. */
+    // Steam app id to its Nexus game, filled as each is looked up; a game Nexus lacks maps to null, a failed lookup stays out.
     val games = mutableStateMapOf<Long, NexusGames.Game?>()
 }
 
-/** The user's games on Nexus Mods found so far; [done] once every installed game has been looked up. */
-/** [failed] is set while some game could not be looked up, which is not the same as it having no Nexus page. */
+// The user's games on Nexus Mods found so far; [done] once every installed game has been looked up.
+// [failed] is set while some game could not be looked up, which is not the same as it having no Nexus page.
 internal data class NexusTargets(val list: List<NexusTarget>, val done: Boolean, val failed: Boolean = false)
 
 private val NexusTileWidth = 200.dp
@@ -106,7 +106,7 @@ internal fun Library.SteamGame.nexusTarget(game: NexusGames.Game): NexusTarget? 
     return NexusTarget(game, NexusInstaller.Target(gameId, name, dir, protonPrefix), art)
 }
 
-/** The user's installed games, from Steam or a store, that are on Nexus Mods, looked up in the background on first use. */
+// The user's installed games, from Steam or a store, that are on Nexus Mods, looked up in the background on first use.
 @Composable
 internal fun rememberNexusTargets(games: List<Library.SteamGame>): NexusTargets {
     val context = LocalContext.current
@@ -206,7 +206,7 @@ internal fun NexusPage(s: FrontEndState, modifier: Modifier) {
     }
 }
 
-/** Messages that outlive a page visit, such as a site link for a game that is not installed. */
+// Messages that outlive a page visit, such as a site link for a game that is not installed.
 internal object NexusPageNotes {
     var note by mutableStateOf<String?>(null)
 }
@@ -316,7 +316,7 @@ private fun sortLabel(sort: NexusMods.Sort) = stringResource(when (sort) {
     NexusMods.Sort.NEW -> R.string.nexus_sort_new
 })
 
-/** What the installer is doing, or what it last did for [game]. */
+// What the installer is doing, or what it last did for [game].
 @Composable
 internal fun NexusStatus(game: Long) {
     val busy = NexusInstaller.busy

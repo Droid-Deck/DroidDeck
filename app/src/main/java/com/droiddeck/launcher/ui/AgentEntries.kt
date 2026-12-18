@@ -97,7 +97,7 @@ internal fun AgentEntry(
     }
 }
 
-/** The options a reply ends with; picking one sends it, while the reply is still the latest. */
+//  The options a reply ends with; picking one sends it, while the reply is still the latest.
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun AgentChoices(options: List<String>, answerable: Boolean, onSent: () -> Unit) {
@@ -110,7 +110,7 @@ private fun AgentChoices(options: List<String>, answerable: Boolean, onSent: () 
     }
 }
 
-/** A plan turn changed nothing; Go carries the plan out with plan mode off, Revise asks for another. */
+//  A plan turn changed nothing; Go carries the plan out with plan mode off, Revise asks for another.
 @Composable
 private fun AgentPlanActions(onRevise: () -> Unit, onSent: () -> Unit) {
     val context = LocalContext.current
@@ -130,10 +130,10 @@ private fun AgentPlanActions(onRevise: () -> Unit, onSent: () -> Unit) {
     }
 }
 
-/** What a turn's edits added up to: files touched and lines added and removed. */
+//  What a turn's edits added up to: files touched and lines added and removed.
 internal data class Changes(val files: Int, val added: Int, val removed: Int)
 
-/** The edits of the turn that ends at [end], or null when it changed no file. */
+//  The edits of the turn that ends at [end], or null when it changed no file.
 internal fun turnChanges(entries: List<Entry>, end: Int): Changes? {
     val start = entries.subList(0, end).indexOfLast { it is Entry.Asked }
     val edits = turnEdits(entries.subList(start + 1, end))
@@ -141,11 +141,11 @@ internal fun turnChanges(entries: List<Entry>, end: Int): Changes? {
     return Changes(edits.map { it.path }.distinct().size, edits.sumOf { it.added }, edits.sumOf { it.removed })
 }
 
-/** The edits in [turn] that took, in order. Plan mode saves its plan as a file of its own, which is not a change to anything. */
+//  The edits in [turn] that took, in order. Plan mode saves its plan as a file of its own, which is not a change to anything.
 internal fun turnEdits(turn: List<Entry>): List<Diff> =
     turn.filterIsInstance<Entry.Used>().filter { !it.failed }.mapNotNull { diffOf(it) }.filter { !it.path.contains("/.claude/plans/") }
 
-/** What the agent said in [turn], to copy as one text. */
+//  What the agent said in [turn], to copy as one text.
 internal fun turnReply(turn: List<Entry>): String = turn.filterIsInstance<Entry.Said>().joinToString("\n\n") { it.text }
 
 internal class Diff(val path: String, val lines: List<String>) {
@@ -153,7 +153,7 @@ internal class Diff(val path: String, val lines: List<String>) {
     val removed = lines.count { it.startsWith("-") }
 }
 
-/** The diff an Edit or Write carries: its path, then lines led by ' ', '-' or '+'. */
+//  The diff an Edit or Write carries: its path, then lines led by ' ', '-' or '+'.
 internal fun diffOf(entry: Entry.Used): Diff? {
     if (entry.tool != "Edit" && entry.tool != "Write") return null
     val lines = entry.input.lines()
@@ -271,7 +271,7 @@ private fun AgentTodos(list: String) {
     }
 }
 
-/** A tool call: one line with its status, opening to the full input and output, or to the diff of an edit. */
+//  A tool call: one line with its status, opening to the full input and output, or to the diff of an edit.
 @Composable
 private fun AgentToolCall(entry: Entry.Used, running: Boolean, children: List<Entry.Used> = emptyList()) {
     val colors = MaterialTheme.colorScheme
@@ -372,7 +372,7 @@ private fun CodeBox(label: String, text: String, color: Color) {
     }
 }
 
-/** An attached file: a thumbnail for images, the name otherwise; [onRemove] adds a remove mark. */
+//  An attached file: a thumbnail for images, the name otherwise; [onRemove] adds a remove mark.
 @Composable
 internal fun AttachmentChip(path: String, onRemove: (() -> Unit)?) {
     val context = LocalContext.current

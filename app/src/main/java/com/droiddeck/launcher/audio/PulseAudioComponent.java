@@ -96,7 +96,7 @@ public class PulseAudioComponent extends SessionPart {
             return expected == generation;
         }
 
-        /** The latest launch; a sink guard holds it so it never reconfigures a host started after its own. */
+        //  The latest launch; a sink guard holds it so it never reconfigures a host started after its own.
         synchronized long token() {
             return launches;
         }
@@ -126,11 +126,9 @@ public class PulseAudioComponent extends SessionPart {
             return true;
         }
 
-        /**
-         * Decides whether a dead host should be restarted and after how many milliseconds.
-         * Returns 0 for immediate recovery of a host that had a working sink, a positive backoff
-         * while falling back to standard AAudio mode after a startup crash, or -1 to stop retrying.
-         */
+        // Decides whether a dead host should be restarted and after how many milliseconds.
+        // Returns 0 for immediate recovery of a host that had a working sink, a positive backoff
+        // while falling back to standard AAudio mode after a startup crash, or -1 to stop retrying.
         synchronized long nextRestartDelayMs(long expected) {
             if (expected != generation) return -1L;
             if (sinkReady) {
@@ -366,7 +364,7 @@ public class PulseAudioComponent extends SessionPart {
         }
     }
 
-    /** A timestamped line in the session's audio log. */
+    //  A timestamped line in the session's audio log.
     private void note(java.io.PrintWriter out, String what) {
         String line = "== " + new java.text.SimpleDateFormat("HH:mm:ss.SSS", java.util.Locale.US).format(new java.util.Date()) + " " + what;
         Log.i(TAG, line);
@@ -386,7 +384,7 @@ public class PulseAudioComponent extends SessionPart {
         process.waitFor(2, TimeUnit.SECONDS);
     }
 
-    /** Runs pactl against this daemon; its stdout when captured (empty otherwise), or null when it failed or timed out. */
+    //  Runs pactl against this daemon; its stdout when captured (empty otherwise), or null when it failed or timed out.
     private String pactl(boolean capture, String... args) {
         File pactl = new File(workingDir, "pactl");
         if (!pactl.isFile() || host.pid <= 1) return null;

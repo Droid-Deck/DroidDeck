@@ -4,16 +4,14 @@ import android.view.Choreographer
 import kotlin.math.abs
 import kotlin.math.sqrt
 
-/**
- * Where something dragged and let go against the side edges, like a chat head, comes to rest:
- * a quick sideways flick sends it to the side it was thrown toward from wherever it is; a slower
- * release goes to the side its coasting would carry it to; and its height carries on with the
- * throw. Velocities are pixels per second.
- */
+// Where something dragged and let go against the side edges, like a chat head, comes to rest:
+// a quick sideways flick sends it to the side it was thrown toward from wherever it is; a slower
+// release goes to the side its coasting would carry it to; and its height carries on with the
+// throw. Velocities are pixels per second.
 internal object EdgeFling {
-    /** How far a throw coasts, in seconds of its release velocity. */
+    //  How far a throw coasts, in seconds of its release velocity.
     const val COAST_S = 0.18f
-    /** A sideways speed past this many dp per second picks its side outright. */
+    //  A sideways speed past this many dp per second picks its side outright.
     private const val FLICK_DP_S = 600f
 
     fun toRight(centerX: Float, span: Float, vx: Float, density: Float): Boolean {
@@ -24,10 +22,8 @@ internal object EdgeFling {
     fun restY(y: Float, vy: Float, min: Float, max: Float) = (y + vy * COAST_S).coerceIn(min, max.coerceAtLeast(min))
 }
 
-/**
- * A spring in two dimensions that starts with the velocity it was let go with, stepped on each
- * display frame, so a throw flows into its settle instead of starting over from rest.
- */
+// A spring in two dimensions that starts with the velocity it was let go with, stepped on each
+// display frame, so a throw flows into its settle instead of starting over from rest.
 internal class FlingSpring(
     private val stiffness: Float = 340f,
     dampingRatio: Float = 0.74f,

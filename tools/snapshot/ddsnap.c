@@ -80,7 +80,7 @@
 // Android's limit on an app's descriptors (RLIMIT_NOFILE, soft and hard): every number the restorer uses is below it
 _Static_assert(RESTORER_FD_BASE + MAX_FDS + 128 <= 32768, "the restorer's descriptors exceed an app's limit");
 
-/* ------------------------------------------------------------- raw calls */
+// ------------------------------------------------------------- raw calls
 
 // The guest's preloads interpose libc's syscall(); the restore closes the descriptors they rely on.
 long rsys(long n, long a, long b, long c, long d, long e, long f);
@@ -103,7 +103,7 @@ __asm__(".text\n"
 #undef syscall
 #define syscall(...) RS(__VA_ARGS__)
 
-/* ---------------------------------------------------------- the format */
+// ---------------------------------------------------------- the format
 
 enum vma_kind { VMA_ANON, VMA_FILE_PRIVATE, VMA_FILE_SHARED, VMA_SHARED_OBJ, VMA_VDSO, VMA_VVAR, VMA_SKIP, VMA_PRIVATE_OBJ };
 enum fd_kind { FD_FILE, FD_OBJ, FD_NULL };
@@ -317,7 +317,7 @@ static size_t runs_cap;
 static struct snap_fd fds[MAX_FDS];
 static int nthreads, nvmas, nfds, nruns;
 
-/* --------------------------------------------------------------- output */
+// --------------------------------------------------------------- output
 
 // A restoring process that fails says so on the barrier: its parent may be another restoring process,
 // and the coordinator would otherwise wait for it forever.
@@ -622,7 +622,7 @@ static int read_text(const char *path, char *buf, size_t len) {
   return (int)have;
 }
 
-/* ----------------------------------------------- ELF symbol of a file */
+// ----------------------------------------------- ELF symbol of a file
 
 // Address of a dynamic symbol in a library mapped at base (the start of its offset-0 mapping).
 static uint64_t elf_symbol(const char *path, uint64_t base, const char *want) {
@@ -659,7 +659,7 @@ out:
   return found;
 }
 
-/* ================================================================ dump */
+// ================================================================ dump
 
 static pid_t target;
 static int mem_fd = -1, pid_fd = -1;
@@ -1181,7 +1181,7 @@ static int add_run(uint64_t addr, uint64_t len, uint64_t off) {
   return nruns - 1;
 }
 
-/* ------------------------------------------------------------- objects */
+// ------------------------------------------------------------- objects
 
 static int obj_find(uint64_t dev, uint64_t ino) {
   for (int i = 0; i < set.nobjs; i++)
@@ -2611,7 +2611,7 @@ static int cmd_dump(const char *dir, int kill_after, pid_t *roots, int nroots) {
   return 0;
 }
 
-/* ============================================================= restore */
+// ============================================================= restore
 
 struct frame {
   uint64_t robust_head, robust_len;
@@ -2874,7 +2874,7 @@ static int cmd_info(void) {
   return 0;
 }
 
-/* -------------------------------------------- the coordinator's objects */
+// -------------------------------------------- the coordinator's objects
 
 static int obj_fd(int id) { return OBJ_FD_BASE + id; }
 
@@ -3217,7 +3217,7 @@ static void resume_directaudio(void) {
   }
 }
 
-/* ------------------------------------------------- one process's restore */
+// ------------------------------------------------- one process's restore
 
 // Opens a file a process had open or mapped. The app's own native libraries move to a new directory with
 // every install of it: one that is gone is looked for beside the current libddexec.so, which every guest
@@ -3963,7 +3963,7 @@ static void spawn_process(int index) {
   }
 }
 
-/* ------------------------------------------------------ dma-buf broker */
+// ------------------------------------------------------ dma-buf broker
 
 // The Vulkan shims of restored processes exchange dma-bufs through this: an exporter offers its new buffer
 // under the old buffer's inode, an importer asks for it and may have to wait for the offer.
@@ -4212,7 +4212,7 @@ static void broker_run(int ls, int rootfd) {
   say("broker: %d buffers offered", noffers);
 }
 
-/* ------------------------------------------------- object service */
+// ------------------------------------------------- object service
 
 // Processes restored in app workers are not the coordinator's children, so they fetch their descriptors
 // from it: a restore-proc connects, names its process, and gets every object its descriptors and shared
@@ -4337,7 +4337,7 @@ static void fetch_objects(int index) {
   say("fetched %d descriptors for process %d", got, index);
 }
 
-/* ------------------------------------------------- app workers */
+// ------------------------------------------------- app workers
 
 
 static void json_str(char **at, char *end, const char *s) {

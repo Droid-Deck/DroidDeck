@@ -25,10 +25,10 @@ import java.io.File
 import java.io.RandomAccessFile
 import java.lang.ref.WeakReference
 
-/** The session drawer, for agents: SessionActivity attaches while it exists. */
+//  The session drawer, for agents: SessionActivity attaches while it exists.
 object AgentDrawer {
     interface Host {
-        /** Opens or closes the drawer and turns to [page] when given; answers the drawer's state. */
+        //  Opens or closes the drawer and turns to [page] when given; answers the drawer's state.
         fun drawer(open: Boolean?, page: String?): JSONObject
     }
 
@@ -51,13 +51,13 @@ object AgentDrawer {
         return AgentUi.onMain { h.drawer(open, if (open == false) null else page) }.put("ok", true).put("command", "drawer")
     }
 
-    /** The page named [name] (case-insensitive enum name) among [offered], or a clear error listing them. */
+    //  The page named [name] (case-insensitive enum name) among [offered], or a clear error listing them.
     internal fun <T : Enum<T>> pageNamed(name: String, offered: List<T>): T =
         offered.firstOrNull { it.name.equals(name.trim(), ignoreCase = true) }
             ?: throw AgentException("INVALID_PAGE", "No drawer page '$name'; pages: ${offered.joinToString { it.name.lowercase() }}")
 }
 
-/** Settings by their on-screen label or test tag, through the same controls a person uses. */
+//  Settings by their on-screen label or test tag, through the same controls a person uses.
 object AgentSettings {
     private const val MENU_SETTLE_MS = 450L
     private const val APPLY_SETTLE_MS = 150L
@@ -160,7 +160,7 @@ object AgentSettings {
         throw AgentException("NO_SUCH_SETTING", "No setting labelled '$want' on screen; open its page first (settings open, drawer page)")
     }
 
-    /** A row's control sits beside its label or under it with the hint, never rows further down. */
+    //  A row's control sits beside its label or under it with the hint, never rows further down.
     internal fun controlBelongs(labelTop: Float, labelBottom: Float, controlTop: Float): Boolean =
         controlTop <= labelBottom + (labelBottom - labelTop).coerceAtLeast(1f) * 6f
 
@@ -235,7 +235,7 @@ object AgentSettings {
         return result.put("previous", before.opt("value")).put("setting", after).put("changed", changed)
     }
 
-    /** A choice chip's text without the menu arrow drawn after it. */
+    //  A choice chip's text without the menu arrow drawn after it.
     internal fun chipText(text: String): String = text.trim().trimEnd('▾', '▼', '⌄').trim()
 
     private fun click(hit: Hit) {
@@ -268,7 +268,7 @@ object AgentSettings {
         }
     }
 
-    /** The option a value names: an exact label, else the only label containing it. */
+    //  The option a value names: an exact label, else the only label containing it.
     internal fun optionIndex(labels: List<String>, value: String): Int? {
         val want = value.trim()
         labels.indexOfFirst { it.trim().equals(want, ignoreCase = true) }.takeIf { it >= 0 }?.let { return it }
@@ -283,7 +283,7 @@ object AgentSettings {
     }
 }
 
-/** Steam's offline mode and what its logs say about sign-in and cloud sync. */
+//  Steam's offline mode and what its logs say about sign-in and cloud sync.
 object AgentSteam {
     private const val TAIL_BYTES = 256 * 1024L
     private const val TAIL_LINES = 40

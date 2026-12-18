@@ -143,7 +143,7 @@ internal class LibraryEntry(
     val game: Library.SteamGame?, val item: CatalogItem?, val installed: Boolean,
 ) {
     val storeKey: String? get() = item?.key ?: game?.storeId?.let { "${game.source}:$it" }
-    /** A Steam game keeps the key it has once the Steam client lists it, so favoriting it before the install carries over. */
+    // A Steam game keeps the key it has once the Steam client lists it, so favoriting it before the install carries over.
     val favoriteKey: String get() = if (item?.store == Store.STEAM) "app:${item.id}" else storeKey ?: key
 }
 
@@ -1515,7 +1515,7 @@ internal fun DisplayButton(ratings: Boolean = false) {
     }
 }
 
-/** The sort the Library uses: Soundtracks have no ratings, so a saved rating sort falls back to the first sort there. */
+// The sort the Library uses: Soundtracks have no ratings, so a saved rating sort falls back to the first sort there.
 internal fun librarySort(saved: String, ratings: Boolean): String =
     saved.takeIf { ratings || it !in SessionPrefs.RATING_SORTS } ?: SessionPrefs.STORES_SORTS.first()
 

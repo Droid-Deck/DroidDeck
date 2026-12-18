@@ -22,7 +22,7 @@ class GameUsage(
     val x64: Boolean = false, val prefixDir: File? = null,
     val gameDir: File? = null, val workshopDir: File? = null, val sizeKey: String? = null,
 ) {
-    /** False while the install folder on removable storage is still being measured: [game] and [workshop] are then -1. */
+    // False while the install folder on removable storage is still being measured: [game] and [workshop] are then -1.
     val sized: Boolean get() = game >= 0
     val data: Long get() = prefix + shaders + workshop.coerceAtLeast(0)
     val total: Long get() = game.coerceAtLeast(0) + data
@@ -103,7 +103,7 @@ object StorageScan {
     ) {
         private val seen = HashSet<Long>()
         val known = HashMap<String, Long>()
-        /** Something other than an entry vanishing mid-walk could not be read, so the total is short. */
+        // Something other than an entry vanishing mid-walk could not be read, so the total is short.
         var failed = false
             private set
 
@@ -134,7 +134,7 @@ object StorageScan {
 
     fun measure(file: File): Long = Walker().measure(file)
 
-    /** Null when [dir] or anything in it could not be read, so an unreadable or ejected card is not taken for a smaller folder. */
+    // Null when [dir] or anything in it could not be read, so an unreadable or ejected card is not taken for a smaller folder.
     // File.exists() is also false when the check itself fails, so only ENOENT counts as gone.
     internal fun vanished(file: File, lstat: (String) -> Unit = { Os.lstat(it) }): Boolean = try {
         lstat(file.path)
@@ -154,7 +154,7 @@ object StorageScan {
 
     fun sizeKey(manifest: SteamStorage.Manifest) = "${manifest.file.path}|${manifest.file.lastModified()}"
 
-    /** [known] holds the game and workshop bytes of removable-storage games already measured, by [sizeKey]. */
+    // [known] holds the game and workshop bytes of removable-storage games already measured, by [sizeKey].
     fun scan(context: Context, known: Map<String, LongArray> = emptyMap()): StorageReport {
         val phases = ArrayList<String>()
         var mark = android.os.SystemClock.elapsedRealtime()

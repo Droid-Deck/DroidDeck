@@ -8,32 +8,26 @@ import org.json.JSONObject
 import java.io.File
 import java.util.concurrent.TimeUnit
 
-/**
- * Whole Steam sessions saved to storage (tools/snapshot, docs/development/session-snapshots.md): every
- * guest process with its memory, open files and GPU state. Each freeze of a new session gets a slot of its
- * own, kept until the user discards it; a thawed session frozen again takes the place of the slot it came
- * from.
- */
+// Whole Steam sessions saved to storage (tools/snapshot, docs/development/session-snapshots.md): every
+// guest process with its memory, open files and GPU state. Each freeze of a new session gets a slot of its
+// own, kept until the user discards it; a thawed session frozen again takes the place of the slot it came
+// from.
 object SessionSnapshots {
     private const val TAG = "SessionSnapshots"
-    /** Where snapshots live, as the guest sees it (ddsnap takes guest paths). */
+    // Where snapshots live, as the guest sees it (ddsnap takes guest paths).
     const val GUEST_DIR = "/var/lib/droiddeck-snapshots"
     private const val DUMP_TIMEOUT_MS = 10 * 60_000L
     private const val PROGRESS = "ddsnap: progress "
     private const val FRAME = "frame.jpg"
 
-    /**
-     * Where the Vulkan shim of each process keeps the GPU memory it copied: the running session's programs
-     * were started with this path. A frozen session's copy is kept in its slot, and this is a link to it
-     * while that session is thawed.
-     */
+    // Where the Vulkan shim of each process keeps the GPU memory it copied: the running session's programs
+// were started with this path. A frozen session's copy is kept in its slot, and this is a link to it
+// while that session is thawed.
     private const val STAGE = "vk"
     private val lock = Any()
 
-    /**
-     * The slot the running session was thawed from. Its files are read while the session comes up, and its
-     * staged GPU memory is where the session's programs write at the next freeze: it cannot be discarded.
-     */
+    // The slot the running session was thawed from. Its files are read while the session comes up, and its
+// staged GPU memory is where the session's programs write at the next freeze: it cannot be discarded.
     @Volatile var held: String? = null
         set(value) {
             synchronized(lock) {
@@ -47,7 +41,7 @@ object SessionSnapshots {
     // Counts the thaws and the slots put in place: a mark made for an earlier one is not made.
     @Volatile private var thawGen = 0
 
-    /** What a mark for the slot held now is made for; read where its first frame is seen. */
+    // What a mark for the slot held now is made for; read where its first frame is seen.
     fun thawGeneration(): Int = thawGen
 
     // The held slot whose thaw was cancelled: a frame that arrives afterwards does not consume it.
@@ -70,7 +64,7 @@ object SessionSnapshots {
         val bytes: Long, val frame: File?,
     )
 
-    /** The session's last picture (JPEG), set before a save is asked for; the save keeps it beside the snapshot. */
+    // The session's last picture (JPEG), set before a save is asked for; the save keeps it beside the snapshot.
     @Volatile var pendingFrame: ByteArray? = null
 
     fun hostDir(context: Context): File = File(LinuxRuntime.rootDir(context), GUEST_DIR.removePrefix("/"))
@@ -83,25 +77,23 @@ object SessionSnapshots {
         "usr/local/lib/droiddeck-snapshot/libvkshim.so", "usr/local/lib/droiddeck-snapshot/vkshim_icd.json",
     )
 
-    /** Whether the guest has what a save and a thaw run: without them a session cannot be frozen. */
+    // Whether the guest has what a save and a thaw run: without them a session cannot be frozen.
     fun toolsStaged(context: Context): Boolean = LinuxRuntime.rootDir(context).let { root -> TOOLS.all { File(root, it).isFile } }
 
-    /** Marked by the session script when the Wayland relay did not start: a thaw of the session could not show it. */
+    // Marked by the session script when the Wayland relay did not start: a thaw of the session could not show it.
     const val NO_RELAY = "wlrelay-failed"
 
-    /** Marked by the session script when Vulkan runs without the snapshot shim: its GPU state could not be saved. */
+    // Marked by the session script when Vulkan runs without the snapshot shim: its GPU state could not be saved.
     const val NO_VKSHIM = "vkshim-failed"
 
-    /** A slot for a session that was not thawed from one. */
+    // A slot for a session that was not thawed from one.
     fun newSlot(): String = "f" + System.currentTimeMillis().toString(36)
 
     private const val USED = ".used"
 
-    /**
-     * A thawed game writes its GPU memory into its slot's own staging directory, so once it has run the slot is
-     * no longer what was frozen. Freezing again replaces the slot and ending the session deletes it; this mark
-     * is what remains if the app is killed in between, and the slot is then gone at the next start.
-     */
+    // A thawed game writes its GPU memory into its slot's own staging directory, so once it has run the slot is
+// no longer what was frozen. Freezing again replaces the slot and ending the session deletes it; this mark
+// is what remains if the app is killed in between, and the slot is then gone at the next start.
     fun markUsed(context: Context, generation: Int = thawGen) {
         synchronized(lock) {
             val id = held ?: return
@@ -118,10 +110,10 @@ object SessionSnapshots {
 
     private const val ASIDE = "meta.json.aside"
 
-    /** Makes the mark file; replaced where a test needs the write to fail. */
+    // Makes the mark file; replaced where a test needs the write to fail.
     internal var createMark: (File) -> Boolean = { it.createNewFile() }
 
-    /** The thaw of the held slot was cancelled: it stays whole, and a mark an earlier first frame made is taken back. */
+    // The thaw of the held slot was cancelled: it stays whole, and a mark an earlier first frame made is taken back.
     fun thawCancelled(context: Context) {
         synchronized(lock) {
             val id = held ?: return
@@ -150,30 +142,26 @@ object SessionSnapshots {
         }.getOrNull()
     }
 
-    /** The frozen sessions that can be thawed, newest first. */
+    // The frozen sessions that can be thawed, newest first.
     fun all(context: Context): List<Saved> =
         (hostDir(context).listFiles() ?: emptyArray()).filter { it.isDirectory && it.name != STAGE && !it.name.endsWith(".new") }
             .mapNotNull { read(it) }.sortedByDescending { it.savedAt }
 
-    /** The frozen session in slot [id], or the newest one. A slot a save is replacing is not there to thaw. */
+    // The frozen session in slot [id], or the newest one. A slot a save is replacing is not there to thaw.
     fun saved(context: Context, id: String? = null): Saved? =
         if (id == null) all(context).firstOrNull { it.id != saving } else if (id == saving) null else read(File(hostDir(context), id))
 
-    /**
-     * [saved], and the slot held in the same step: a Discard that runs between choosing a slot and holding it
-     * would delete what the thaw is about to read. If the discard came first the slot is not there, and the
-     * discard that comes after is refused.
-     */
+    // [saved], and the slot held in the same step: a Discard that runs between choosing a slot and holding it
+// would delete what the thaw is about to read. If the discard came first the slot is not there, and the
+// discard that comes after is refused.
     fun reserve(context: Context, id: String? = null): Saved? = synchronized(lock) {
         saved(context, id).also { held = it?.id }
     }
 
     fun any(context: Context): Boolean = all(context).isNotEmpty()
 
-    /**
-     * Deletes the frozen session in slot [id] (discarded, moved on from, or thawed and not frozen again).
-     * False when the slot is in use: the running session was thawed from it, or a save is writing it.
-     */
+    // Deletes the frozen session in slot [id] (discarded, moved on from, or thawed and not frozen again).
+// False when the slot is in use: the running session was thawed from it, or a save is writing it.
     fun purge(context: Context, id: String): Boolean {
         synchronized(lock) {
             if (id == held || id == saving) {
@@ -196,11 +184,9 @@ object SessionSnapshots {
         }
     }
 
-    /**
-     * Deletes the frozen sessions of [gameId], a game that was just started afresh: it changes caches in the
-     * game's Wine prefix that the frozen processes have mapped, and their restore fails on the missing files.
-     * The slot a running session was thawed from and one being saved stay. The ids deleted.
-     */
+    // Deletes the frozen sessions of [gameId], a game that was just started afresh: it changes caches in the
+// game's Wine prefix that the frozen processes have mapped, and their restore fails on the missing files.
+// The slot a running session was thawed from and one being saved stay. The ids deleted.
     fun discardForGame(context: Context, gameId: String, generation: Int = thawGen): List<String> = synchronized(lock) {
         // under the lock that ending the session (held = null) takes: a deletion for a session that has ended
         // since, or for an earlier one, is refused whole
@@ -211,7 +197,7 @@ object SessionSnapshots {
         gone
     }
 
-    /** Deletes what this build of the app cannot thaw: slots of other builds and saves that never finished. */
+    // Deletes what this build of the app cannot thaw: slots of other builds and saves that never finished.
     fun sweep(context: Context) = synchronized(lock) {
         val kept = all(context).map { it.id }.toSet()
         val busy = saving
@@ -232,7 +218,7 @@ object SessionSnapshots {
     private fun isLink(file: File): Boolean =
         runCatching { android.system.OsConstants.S_ISLNK(android.system.Os.lstat(file.path).st_mode) }.getOrDefault(false)
 
-    /** A new session starts with no GPU memory staged: a frozen session's copy stays in its slot. */
+    // A new session starts with no GPU memory staged: a frozen session's copy stays in its slot.
     fun clearStage(context: Context) {
         synchronized(lock) {
             val stage = File(hostDir(context), STAGE)
@@ -255,7 +241,7 @@ object SessionSnapshots {
         }
     }
 
-    /** Puts slot [id]'s staged GPU memory where its programs look for it. */
+    // Puts slot [id]'s staged GPU memory where its programs look for it.
     fun linkStage(context: Context, id: String): Boolean = synchronized(lock) {
         clearStage(context)
         val base = hostDir(context)
@@ -263,16 +249,14 @@ object SessionSnapshots {
         runCatching { android.system.Os.symlink(kept.path, File(base, STAGE).path) }.isSuccess
     }
 
-    /**
-     * A controller a program of the session made (the client's own virtual pad, which games read) is three
-     * files in the session's input directory. Its ring is memory of the saved processes and comes back
-     * with them; the node and its description are plain files a new session clears.
-     */
+    // A controller a program of the session made (the client's own virtual pad, which games read) is three
+// files in the session's input directory. Its ring is memory of the saved processes and comes back
+// with them; the node and its description are plain files a new session clears.
     private const val INPUT = "input"
     private const val INPUT_SUFFIX = ".input"
     private val VIRTUAL_PAD_FILE = Regex("""\.uinput-event\d+\.uevent|event(1[6-9]|[2-9]\d)""")
 
-    /** Copies the virtual pads in [nodes] into [kept]; returns why it could not, else null. */
+    // Copies the virtual pads in [nodes] into [kept]; returns why it could not, else null.
     private fun keepInput(kept: File, nodes: File): String? {
         if (!kept.mkdirs() && !kept.isDirectory) return "the controllers could not be saved"
         nodes.listFiles()?.filter { it.isFile && VIRTUAL_PAD_FILE.matches(it.name) }?.forEach { file ->
@@ -286,10 +270,8 @@ object SessionSnapshots {
         return null
     }
 
-    /**
-     * Brings [kept] to the virtual pads in [nodes] once the session's processes are stopped for good: killed,
-     * they leave these files as they were. A pad that cannot be copied keeps its earlier copy.
-     */
+    // Brings [kept] to the virtual pads in [nodes] once the session's processes are stopped for good: killed,
+// they leave these files as they were. A pad that cannot be copied keeps its earlier copy.
     private fun refreshInput(kept: File, nodes: File) {
         val now = nodes.listFiles()?.filter { it.isFile && VIRTUAL_PAD_FILE.matches(it.name) } ?: return
         val names = now.mapTo(HashSet()) { it.name }
@@ -306,17 +288,15 @@ object SessionSnapshots {
         }
     }
 
-    /** Puts the virtual pads of slot [id] back into [nodes], before its processes are restored; false when one could not be. */
+    // Puts the virtual pads of slot [id] back into [nodes], before its processes are restored; false when one could not be.
     fun putBackInput(context: Context, id: String, nodes: File): Boolean =
         File(hostDir(context), "$id/$INPUT").listFiles().orEmpty().all { file ->
             runCatching { file.copyTo(File(nodes, file.name), overwrite = true) }
                 .onFailure { Log.w(TAG, "controller ${file.name} of slot $id could not be put back", it) }.isSuccess
         }
 
-    /**
-     * Why a save failed; [untouched]: it failed before ddsnap ended anything, and the session runs on as it was;
-     * [final]: trying again cannot help (the session cannot be saved, or the storage is short).
-     */
+    // Why a save failed; [untouched]: it failed before ddsnap ended anything, and the session runs on as it was;
+// [final]: trying again cannot help (the session cannot be saved, or the storage is short).
     class Failure(val why: String, val untouched: Boolean, val final: Boolean = false)
 
     // ddsnap's exit status when it gave the save up before it saved or ended anything: the session runs on.
@@ -334,21 +314,19 @@ object SessionSnapshots {
     internal fun noRoomFailure(usableBytes: Long): Failure =
         Failure("not enough storage to freeze: ${usableBytes shr 20} MB free, ${MIN_FREE_BYTES shr 20} MB needed", untouched = true, final = true)
 
-    /** Why a ddsnap dump that ended with [exit] (null: timed out) failed, from its [output]. */
+    // Why a ddsnap dump that ended with [exit] (null: timed out) failed, from its [output].
     internal fun dumpFailure(exit: Int?, output: String): Failure {
         val why = output.lines().lastOrNull { it.startsWith("ddsnap:") } ?: "exit ${exit ?: "timeout"}"
         return Failure(why, untouched = exit == DDSNAP_UNTOUCHED || exit == DDSNAP_REFUSED, final = exit == DDSNAP_REFUSED)
     }
 
-    /** How a second attempt after [first] ended: a session the first one partly ended is not left as it was. */
+    // How a second attempt after [first] ended: a session the first one partly ended is not left as it was.
     fun retried(first: Failure, second: Failure?): Failure? =
         if (second != null && second.untouched && !first.untouched) Failure(second.why, untouched = false) else second
 
-    /**
-     * Saves the running session into slot [id] and ends its processes. [root] is the pid the session was
-     * started as, [spawnSession] the number its programs name when they ask the app for workers. Returns
-     * null on success, else why it failed (the session is then still running, or partly ended).
-     */
+    // Saves the running session into slot [id] and ends its processes. [root] is the pid the session was
+// started as, [spawnSession] the number its programs name when they ask the app for workers. Returns
+// null on success, else why it failed (the session is then still running, or partly ended).
     fun save(
         context: Context, id: String, root: Int, spawnSession: Int, gameId: String?, gameTitle: String?,
         inputDir: File?, onProgress: (Float) -> Unit = {}, frame: ByteArray? = null,
@@ -366,10 +344,8 @@ object SessionSnapshots {
         }
     }
 
-    /**
-     * Marks slot [id] as being saved; returns where the session's programs stage, as it is now: a session
-     * started while this save finishes puts its own stage under the name.
-     */
+    // Marks slot [id] as being saved; returns where the session's programs stage, as it is now: a session
+// started while this save finishes puts its own stage under the name.
     internal fun beginSave(base: File, id: String): File = synchronized(lock) {
         saving = id
         stageLost = false
@@ -440,7 +416,7 @@ object SessionSnapshots {
         return failure
     }
 
-    /** Puts what ddsnap wrote to `[id].new` in place as slot [id], with the staged GPU memory and the pads. */
+    // Puts what ddsnap wrote to `[id].new` in place as slot [id], with the staged GPU memory and the pads.
     internal fun place(
         base: File, staged: File, id: String, startedAt: Long, spawnSession: Int, gameId: String?, gameTitle: String?,
         input: File, frame: ByteArray? = null,

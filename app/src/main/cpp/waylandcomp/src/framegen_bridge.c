@@ -28,9 +28,9 @@ static _Atomic int   g_preset = 3;
 static _Atomic int   g_cfg_dirty = 1;
 static _Atomic int   g_lsfg_npu;
 static _Atomic int   g_lsfg_npu_hud_hold;
-/* Tier 2 (all of LSFG on the NPU) is on unless debug.droiddeck.lsfg.tier2 is 0 when frame generation
- * is turned on. Off, the Tier 2 check answers no before it builds or asks anything, and a change of the multiplier
- * (g_cfg_dirty) is left to Tier 1. */
+// Tier 2 (all of LSFG on the NPU) is on unless debug.droiddeck.lsfg.tier2 is 0 when frame generation
+// is turned on. Off, the Tier 2 check answers no before it builds or asks anything, and a change of the multiplier
+// (g_cfg_dirty) is left to Tier 1.
 static _Atomic int   g_t2_on, g_t2_said;
 static _Atomic int   g_t2_rot;
 static char *g_npu_dsp_dir, *g_npu_params_dir;
@@ -62,7 +62,6 @@ static struct {
     PFN_vkCmdPipelineBarrier CmdPipelineBarrier;
 } vk;
 
-
 static int g_engine_kind = -1;
 static int g_engine_cache_gen = -1;
 static _Atomic int g_engine_flow_gen = -1;
@@ -91,7 +90,6 @@ static int format_refused(VkFormat f) {
     for (int i = 0; i < g_refused_n; i++) if (g_refused_fmt[i] == f) return 1;
     return 0;
 }
-
 
 static _Atomic unsigned g_stat_generated;
 static uint64_t g_total_generated;
@@ -122,8 +120,8 @@ static int64_t now_ns(void) {
     return (int64_t)ts.tv_sec * 1000000000LL + ts.tv_nsec;
 }
 
-/* The pair the last run made, for the display probe and the pacer: when its real frame reached the
- * compositor, the game moment each generated frame shows, and the refresh the pacer timed each for. */
+// The pair the last run made, for the display probe and the pacer: when its real frame reached the
+// compositor, the game moment each generated frame shows, and the refresh the pacer timed each for.
 static _Atomic int g_pacer_on;
 static int g_layer_path;
 static int g_out_gens;
@@ -166,7 +164,6 @@ void vkp_framegen_timing_completed(void) { g_run_pending = 0; fge_timing_complet
 void vkp_framegen_timing_aborted(void) { g_run_pending = 0; fge_timing_aborted(); }
 
 void vkp_framegen_real_shown(int64_t planned_ns, int64_t shown_ns) { fge_pacer_shown(planned_ns, shown_ns); }
-
 
 void vkp_framegen_set_engine(int kind) {
     if (kind != VKP_FG_ENGINE_LSFG && kind != VKP_FG_ENGINE_DDFG && kind != VKP_FG_ENGINE_ZEROFG) kind = VKP_FG_ENGINE_LSFG;
@@ -303,7 +300,6 @@ void vkp_framegen_stats(float out[6]) {
 
 unsigned vkp_framegen_stats_take(void) { return atomic_exchange(&g_stat_generated, 0u); }
 
-
 const void *vkp_framegen_device_features(VkInstance inst, PFN_vkGetInstanceProcAddr gipa,
                                          VkPhysicalDevice pd) {
     g_pd = pd; g_inst = inst; g_gipa = gipa;
@@ -381,7 +377,6 @@ void vkp_framegen_device_lost(void) {
     g_qfam = 0;
 }
 
-
 static int destroy_ring(void) {
     if (vkp_completion_unknown()) return 0;
     if (!g_ring_n) return 1;
@@ -439,7 +434,6 @@ static int ensure_ring(uint32_t w, uint32_t h, VkFormat fmt, uint32_t n) {
     LOGD("framegen: generation ring %ux%u x%u", w, h, n);
     return 2;
 }
-
 
 static int engine_usable(void) {
     int kind = atomic_load(&g_kind);
@@ -683,8 +677,8 @@ int vkp_framegen_run(VkCommandBuffer cmd, VkImage scene, VkImageView scene_view,
         }
     }
     g_planned = n_gen;
-    /* On the compute DSP path the frames shown now were asked for a game frame ago: their number is the
-     * engine's to say. */
+// On the compute DSP path the frames shown now were asked for a game frame ago: their number is the
+// engine's to say.
     const int npu = fge_lsfg_npu_active();
     const uint32_t n_ring = npu ? g_ring_n : n_gen;
 
@@ -768,8 +762,8 @@ VkImage vkp_framegen_queued_image(int w, int h, VkFormat fmt) {
         g_built_w != (uint32_t)w || g_built_h != (uint32_t)h || g_built_fmt != fmt ||
         g_built_flow_gen != atomic_load(&g_engine_flow_gen))
         return VK_NULL_HANDLE;
-    /* A lent frame keeps the generation ring at its size, and the Tier 2 check may already have taken the
-     * multiplier change (g_cfg_dirty) above: lend nothing until a drawn frame has grown the ring to the multiplier. */
+// A lent frame keeps the generation ring at its size, and the Tier 2 check may already have taken the
+// multiplier change (g_cfg_dirty) above: lend nothing until a drawn frame has grown the ring to the multiplier.
     if (g_ring_n < (uint32_t)vkp_framegen_extra_images()) return VK_NULL_HANDLE;
     VkImage img = fge_lsfg_npu_queued_image((uint32_t)w, (uint32_t)h, fmt);
     if (img != VK_NULL_HANDLE) g_direct_lent_img = img;
@@ -842,7 +836,7 @@ int vkp_framegen_t2_supported(int w, int h) {
     if (!armed || !engine_usable() || kind != VKP_FG_ENGINE_LSFG ||
         !atomic_load(&g_lsfg_npu) || w <= 0 || h <= 0)
         return 0;
-    /* Before anything that builds or asks: off, Tier 1 alone runs, as if this were never called. */
+// Before anything that builds or asks: off, Tier 1 alone runs, as if this were never called.
     if (!atomic_load(&g_t2_on)) {
         if (!atomic_exchange(&g_t2_said, 1))
             FGLOG("LSFG Native: Tier 2 off (debug.droiddeck.lsfg.tier2=0; anything else turns it on from the next time "
@@ -913,8 +907,8 @@ void vkp_framegen_queue_drop(void) {
 
 int vkp_framegen_answer_fd(void) { return fge_lsfg_npu_answer_fd(); }
 
-/* On the compute DSP path vkp_framegen_run queues the frame or leaves the previous one in the scene image. The picture to
- * show as the real frame is never the game's own buffer. */
+// On the compute DSP path vkp_framegen_run queues the frame or leaves the previous one in the scene image. The picture to
+// show as the real frame is never the game's own buffer.
 int vkp_framegen_late_real(void) { return g_engine_ok && fge_lsfg_npu_active(); }
 
 void vkp_framegen_idle(void) {

@@ -39,44 +39,40 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
 
-/**
- * A frozen session as the screen it was frozen at, as fractions of the window: where the session's card
- * (its picture, shrunk and iced) stood when the session left, and for which slot.
- */
+// A frozen session as the screen it was frozen at, as fractions of the window: where the session's card
+// (its picture, shrunk and iced) stood when the session left, and for which slot.
 internal class Landing(val image: ImageBitmap?, val slot: String, val card: Rect)
 
-/**
- * What the launcher and the session activity hand each other so that freezing and thawing read as one motion
- * across the two windows: the picture of the session, where its card stands, and where its tile is.
- */
+// What the launcher and the session activity hand each other so that freezing and thawing read as one motion
+// across the two windows: the picture of the session, where its card stands, and where its tile is.
 object FrozenHandoff {
-    /** The Frozen tab's tiles in the launcher's root, by slot; they follow their page while it slides. */
+    //  The Frozen tab's tiles in the launcher's root, by slot; they follow their page while it slides.
     internal val tiles = mutableStateMapOf<String, Rect>()
 
-    /** The slot whose tile is hidden because its card is in the air (thawing out of it, or landing in it). */
+    //  The slot whose tile is hidden because its card is in the air (thawing out of it, or landing in it).
     internal var inFlight by mutableStateOf<String?>(null)
 
-    /** How far the launcher's own chrome has come back, 0 (off screen) to 1 (in place); more while it bounces. */
+    //  How far the launcher's own chrome has come back, 0 (off screen) to 1 (in place); more while it bounces.
     internal var enter by mutableFloatStateOf(1f)
 
-    /** A frozen session landing in its tile. */
+    //  A frozen session landing in its tile.
     internal var landing by mutableStateOf<Landing?>(null)
 
-    /** Counts requests to show the Frozen tab; [openPending] until the newest one was acted on. */
+    //  Counts requests to show the Frozen tab; [openPending] until the newest one was acted on.
     internal var openRequests by mutableIntStateOf(0)
     @Volatile internal var openPending = false
 
-    /** The picture of the session being thawed, for the session activity's overlay to start from. */
+    //  The picture of the session being thawed, for the session activity's overlay to start from.
     @Volatile private var thawImage: ImageBitmap? = null
     @Volatile private var thawSlot: String? = null
 
-    /** Hands the session activity [image] for the thaw of [slot]; null hands nothing. */
+    //  Hands the session activity [image] for the thaw of [slot]; null hands nothing.
     internal fun handThaw(slot: String?, image: ImageBitmap?) {
         thawSlot = slot
         thawImage = image
     }
 
-    /** The picture handed for the thaw of [slot], if that is the thaw it was handed for. */
+    //  The picture handed for the thaw of [slot], if that is the thaw it was handed for.
     internal fun thawImageFor(slot: String?): ImageBitmap? = thawImage?.takeIf { thawSlot == slot }
 
     internal fun takeThawImage(slot: String?): ImageBitmap? = thawImageFor(slot).also { handThaw(null, null) }
@@ -88,21 +84,21 @@ object FrozenHandoff {
 
     @Volatile private var pending = false
 
-    /** A save into [slot] has begun: the session will leave as a frozen card once it is done. */
+    //  A save into [slot] has begun: the session will leave as a frozen card once it is done.
     fun freezing(slot: String) {
         exitSlot = slot
         exitAt = SystemClock.uptimeMillis()
         pending = true
     }
 
-    /** The save into [slot] finished; [image] and [card] are what the session showed. */
+    //  The save into [slot] finished; [image] and [card] are what the session showed.
     fun frozen(slot: String) {
         exitSlot = slot
         exitAt = SystemClock.uptimeMillis()
         pending = false
     }
 
-    /** The save failed: the session does not leave as a frozen card. */
+    //  The save failed: the session does not leave as a frozen card.
     fun failed() {
         exitSlot = null
         exitImage = null
@@ -110,7 +106,7 @@ object FrozenHandoff {
         pending = false
     }
 
-    /** Whether a save is still being finished (the session processes are gone by then, the slot is not yet in place). */
+    //  Whether a save is still being finished (the session processes are gone by then, the slot is not yet in place).
     fun saving(): Boolean = pending
 
     internal fun cardLeft(image: ImageBitmap?, card: Rect?) {
@@ -118,7 +114,7 @@ object FrozenHandoff {
         exitCard = card
     }
 
-    /** Whether a session was just frozen: the activity then leaves without its quit flood, for the launcher to land the card. */
+    //  Whether a session was just frozen: the activity then leaves without its quit flood, for the launcher to land the card.
     fun justFroze(): Boolean = exitSlot != null && (saving() || SystemClock.uptimeMillis() - exitAt < 8_000)
 
     internal fun takeExit(): Landing? {
@@ -133,7 +129,7 @@ object FrozenHandoff {
     }
 }
 
-/** The card the thaw overlay starts from: the picture fitted to the page, then shrunk about the centre. */
+//  The card the thaw overlay starts from: the picture fitted to the page, then shrunk about the centre.
 internal fun thawCardRect(image: ImageBitmap?, page: Size): Rect {
     val aspect = image?.let { it.width.toFloat() / it.height } ?: (page.width / page.height)
     var w = page.width
@@ -149,10 +145,8 @@ internal fun thawCardRect(image: ImageBitmap?, page: Size): Rect {
 
 private fun lerp(a: Rect, b: Rect, t: Float) = Rect(lerp(a.left, b.left, t), lerp(a.top, b.top, t), lerp(a.right, b.right, t), lerp(a.bottom, b.bottom, t))
 
-/**
- * [from] brought down onto the smaller [to] by [t]. A spring's overshoot past 1 only dips the card a little about
- * [to]: carried on along the way it came, a card many times the tile's size would shrink far below it.
- */
+// [from] brought down onto the smaller [to] by [t]. A spring's overshoot past 1 only dips the card a little about
+// [to]: carried on along the way it came, a card many times the tile's size would shrink far below it.
 private fun settle(from: Rect, to: Rect, t: Float): Rect {
     if (t <= 1f) return lerp(from, to, t)
     val k = 1f - 0.5f * (t - 1f)
@@ -176,11 +170,9 @@ private fun CardAt(image: ImageBitmap?, rect: Rect, corner: Dp, shadow: Dp, alph
     if (image != null) FrozenPicture(image, placed) else Box(placed.background(IceDeep.copy(alpha = 0.35f)))
 }
 
-/**
- * A frozen session's tile lifting out of its page as the session is thawed: the tile's picture grows into the
- * card the thaw overlay starts from, over the same dark backdrop, so the session window opens on the same frame.
- * [onLanded] when it has arrived (start the session then).
- */
+// A frozen session's tile lifting out of its page as the session is thawed: the tile's picture grows into the
+// card the thaw overlay starts from, over the same dark backdrop, so the session window opens on the same frame.
+// [onLanded] when it has arrived (start the session then).
 @Composable
 internal fun FrozenThawFlight(image: ImageBitmap?, from: Rect, onLanded: () -> Unit) {
     val progress = remember { Animatable(0f) }
@@ -199,10 +191,8 @@ internal fun FrozenThawFlight(image: ImageBitmap?, from: Rect, onLanded: () -> U
     }
 }
 
-/**
- * A session that was just frozen arriving in the launcher: its card, as the session left it, drops into its
- * tile on the Frozen tab with a bounce while the launcher's chrome slides back in from the edges of the screen.
- */
+// A session that was just frozen arriving in the launcher: its card, as the session left it, drops into its
+// tile on the Frozen tab with a bounce while the launcher's chrome slides back in from the edges of the screen.
 @Composable
 internal fun FrozenLanding(landing: Landing, onLanded: () -> Unit) {
     val progress = remember { Animatable(0f) }

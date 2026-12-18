@@ -16,35 +16,33 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
-/**
- * graphics-report.txt in each session's folder: which graphics path the session drew with and why,
- * the GPU and its device nodes, the environment the guest got, and at the end what the compositor
- * said about its driver. Written for a non-Adreno test report, where a black screen otherwise comes
- * with nothing to read; the Share logs zip takes the whole folder, so it travels with the logs.
- * Read-only: nothing here opens a GPU node or changes a setting.
- */
+// graphics-report.txt in each session's folder: which graphics path the session drew with and why,
+// the GPU and its device nodes, the environment the guest got, and at the end what the compositor
+// said about its driver. Written for a non-Adreno test report, where a black screen otherwise comes
+// with nothing to read; the Share logs zip takes the whole folder, so it travels with the logs.
+// Read-only: nothing here opens a GPU node or changes a setting.
 object GraphicsReport {
     const val FILE = "graphics-report.txt"
     const val GAMES_DIR = "games"
 
-    /** One file in games/ past this is cut to its first part at the session's end. */
+    //  One file in games/ past this is cut to its first part at the session's end.
     private const val GAME_FILE_MAX = 20L * 1024 * 1024
-    /** All of games/ past this loses its oldest launches. */
+    //  All of games/ past this loses its oldest launches.
     private const val GAMES_TOTAL_MAX = 120L * 1024 * 1024
 
-    /** The guest keys the report repeats: everything that decides which Vulkan driver loads. */
+    //  The guest keys the report repeats: everything that decides which Vulkan driver loads.
     private val ENV_PREFIXES = listOf(
         "VK_", "DD_VK", "DD_DRM", "DD_VKBRIDGE", "VKBRIDGE", "MESA_", "GALLIUM_", "ZINK", "TU_", "PANVK",
         "DROIDDECK_POWERVR", "DROIDDECK_HYBRIS", "DD_GAME_LOGS", "LIBGL_", "GAMESCOPE_DISABLE", "XWAYLAND",
     )
 
-    /** Per-game graphics logs and the guest's Vulkan summary: on for a non-Adreno GPU, or by Setup's switch. */
+    //  Per-game graphics logs and the guest's Vulkan summary: on for a non-Adreno GPU, or by Setup's switch.
     fun detailed(context: Context): Boolean = !DeviceSupport.adreno() || SessionPrefs.detailedGraphicsLogs(context)
 
-    /** For finish(), which runs from the session's end without a context of its own. */
+    //  For finish(), which runs from the session's end without a context of its own.
     @Volatile private var appContext: Context? = null
 
-    /** Writes the start of the report; never throws. */
+    //  Writes the start of the report; never throws.
     fun begin(context: Context, dir: File, guest: List<String>) {
         appContext = context.applicationContext
         runCatching { File(dir, FILE).writeText(start(context, guest)) }
@@ -126,7 +124,7 @@ object GraphicsReport {
         appendLine()
     }
 
-    /** Which backend this session's Vulkan goes through, as the session decides it. */
+    //  Which backend this session's Vulkan goes through, as the session decides it.
     private fun path(context: Context): String = when {
         DeviceSupport.adreno() -> "Turnip (Adreno, KGSL)"
         VenusComponent.wanted(context) -> "Mali (Venus): Mesa Venus over vtest to the phone's own Vulkan driver, with the Mali compatibility layer"
@@ -138,7 +136,7 @@ object GraphicsReport {
         else -> "none for this GPU (no Adreno, no system HAL, no pair, bridge off)"
     }
 
-    /** The release tag and download a pair bundle came from, when the last release check knows it. */
+    //  The release tag and download a pair bundle came from, when the last release check knows it.
     private fun release(context: Context, bundleId: String): String? {
         val bundles = TurnipReleases.cached(context)?.assets?.filter { it.bundle }.orEmpty()
         val asset = bundles.firstOrNull { it.name.removeSuffix("-Pair.zip") == bundleId }
@@ -161,7 +159,7 @@ object GraphicsReport {
         return "$path: $access$numbers" + (label?.let { " $it" } ?: "")
     }
 
-    /** Linux's dev_t split (glibc's gnu_dev_major / gnu_dev_minor). */
+    //  Linux's dev_t split (glibc's gnu_dev_major / gnu_dev_minor).
     internal fun major(dev: Long): Long = ((dev ushr 8) and 0xfff) or ((dev ushr 32) and 0xfffff000L)
     internal fun minor(dev: Long): Long = (dev and 0xff) or ((dev ushr 12) and 0xffffff00L)
 
@@ -174,7 +172,7 @@ object GraphicsReport {
         }
     }.getOrNull()
 
-    /** The compositor's driver lines from the app's own log. */
+    //  The compositor's driver lines from the app's own log.
     internal val COMPOSITOR = Regex(
         """vk_present|waylandcomp|vk_loader|compositor|vkCreateDevice|extension|adrenotools|hook_impl|TurnipDriver|""" +
             """graphics driver|display driver|DD_PRESENT_FAULT|SystemVulkan|vkbridge|VkBridge|mali_gralloc|panvk|PanVK|radv|MESA|native buffer|first frame|present|""" +
@@ -182,13 +180,11 @@ object GraphicsReport {
         RegexOption.IGNORE_CASE,
     )
 
-    /** The session script's driver lines: what it exported, the bridge's self-test, vulkaninfo, gamescope's Vulkan errors. */
+    //  The session script's driver lines: what it exported, the bridge's self-test, vulkaninfo, gamescope's Vulkan errors.
     private val GUEST = Regex("""== vulkan driver|== vkbridge|== vulkaninfo|vulkan:|panvk|PanVK|radv|primary node|No compatible|DRM format|kbase|AAUDIO|client sink|Xwayland|\(EE\)|glamor|XWAYLAND_NO_GLAMOR""", RegexOption.IGNORE_CASE)
 
-    /**
-     * The end of the report, from the finished folder: the compositor's driver lines out of
-     * app.log, and games/ held to its size limits. Never throws.
-     */
+    // The end of the report, from the finished folder: the compositor's driver lines out of
+    // app.log, and games/ held to its size limits. Never throws.
     fun finish(dir: File) {
         runCatching {
             val report = File(dir, FILE)
@@ -247,7 +243,7 @@ object GraphicsReport {
         }.onFailure { android.util.Log.w("GraphicsReport", "could not finish $FILE", it) }
     }
 
-    /** Cuts each file in [games] to [GAME_FILE_MAX] and drops the oldest launches past [GAMES_TOTAL_MAX]. */
+    //  Cuts each file in [games] to [GAME_FILE_MAX] and drops the oldest launches past [GAMES_TOTAL_MAX].
     internal fun capGames(games: File, fileMax: Long = GAME_FILE_MAX, totalMax: Long = GAMES_TOTAL_MAX) {
         if (!games.isDirectory) return
         games.walkTopDown().filter { it.isFile && it.length() > fileMax }.forEach { f ->

@@ -538,11 +538,9 @@ object SessionArtifacts {
         return true
     }
 
-    /**
-     * Finishes the folders of sessions whose process died without its teardown. Returns true when
-     * the newest of them ended because Android killed the app for memory, so the app can say so
-     * (a game "crashing" on a phone with little free RAM is usually this, not a driver fault).
-     */
+    // Finishes the folders of sessions whose process died without its teardown. Returns true when
+// the newest of them ended because Android killed the app for memory, so the app can say so
+// (a game "crashing" on a phone with little free RAM is usually this, not a driver fault).
     @Synchronized
     fun finishAbandoned(context: Context, beforeGuestStart: Boolean = false): Boolean {
         val stopWhenSessionStarts = !beforeGuestStart
@@ -660,7 +658,7 @@ object SessionArtifacts {
         return killedForMemory
     }
 
-    /** Android's newest record for this app's main process says it was killed for memory. */
+    // Android's newest record for this app's main process says it was killed for memory.
     private fun lastExitForMemory(context: Context): Boolean {
         if (android.os.Build.VERSION.SDK_INT < 30) return false
         return runCatching {

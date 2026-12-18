@@ -68,7 +68,7 @@ private val PAGE_TAB_LABELS = mapOf(
     PROTON_TAB to R.string.comp_proton, COMP_GAMES_TAB to R.string.content_games,
 )
 
-/** The pill tab row of Components; [tabs], [labels] and [step] let another page (NPU) use the same row. */
+//  The pill tab row of Components; [tabs], [labels] and [step] let another page (NPU) use the same row.
 @Composable
 internal fun PageTabs(
     selected: String, focus: Map<String, FocusRequester>, fill: Boolean, modifier: Modifier = Modifier,
@@ -139,7 +139,7 @@ internal fun SectionLabel(text: String, modifier: Modifier = Modifier, trailing:
     }
 }
 
-/** A rounded card; clickable when [onClick] is set. */
+//  A rounded card; clickable when [onClick] is set.
 @Composable
 internal fun TabCard(
     modifier: Modifier = Modifier,
@@ -182,7 +182,7 @@ internal fun Chevron() {
     )
 }
 
-/** Title and detail on two lines, with optional trailing content and a chevron when it opens something. */
+//  Title and detail on two lines, with optional trailing content and a chevron when it opens something.
 @Composable
 internal fun TwoLine(
     title: String, detail: String?, modifier: Modifier = Modifier, titleSize: Int = 15, chevron: Boolean = true,
@@ -202,7 +202,7 @@ internal fun TwoLine(
     }
 }
 
-/** One component of a Proton: name, what is in use, its update mode. */
+//  One component of a Proton: name, what is in use, its update mode.
 @Composable
 internal fun ComponentLine(
     label: String, value: String, mode: String?, swapped: Boolean, modifier: Modifier = Modifier, divider: Boolean = true, onClick: (() -> Unit)?,
@@ -237,7 +237,7 @@ internal fun ComponentLine(
     }
 }
 
-/** Small rounded label for a per-game setting. */
+//  Small rounded label for a per-game setting.
 @Composable
 internal fun SettingChip(text: String) {
     val colors = MaterialTheme.colorScheme
@@ -247,7 +247,7 @@ internal fun SettingChip(text: String) {
     )
 }
 
-/** A dashed-looking outline button, used for "add" actions. */
+//  A dashed-looking outline button, used for "add" actions.
 @Composable
 internal fun AddButton(text: String, modifier: Modifier = Modifier, onClick: () -> Unit) {
     val pal = LocalPalette.current

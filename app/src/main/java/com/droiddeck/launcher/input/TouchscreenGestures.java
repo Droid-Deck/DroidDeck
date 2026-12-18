@@ -1,7 +1,5 @@
-/*
- * SPDX-License-Identifier: GPL-3.0
- * Modified for DroidDeck on 2026-10-15.
- */
+// SPDX-License-Identifier: GPL-3.0
+// Modified for DroidDeck on 2026-10-15
 package com.droiddeck.launcher.input;
 
 import android.os.Handler;

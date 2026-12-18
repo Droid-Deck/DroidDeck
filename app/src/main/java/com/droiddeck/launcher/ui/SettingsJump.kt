@@ -21,7 +21,7 @@ import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.onPlaced
 
-/** The row a settings search result opens, so the page it lands on can scroll to it and flash it. */
+//  The row a settings search result opens, so the page it lands on can scroll to it and flash it.
 internal object SettingsJump {
     class Target(val label: String, val at: Long = SystemClock.uptimeMillis())
 
@@ -32,14 +32,14 @@ internal object SettingsJump {
 
 private const val JUMP_WINDOW_MS = 5_000L
 
-/** False in the search results, whose rows carry the same labels as the rows they open. */
+//  False in the search results, whose rows carry the same labels as the rows they open.
 internal val LocalSearchTargets = staticCompositionLocalOf { true }
 
-/** How far a page has to be scrolled to show a row in its middle, or as near to it as the page's ends allow. */
+//  How far a page has to be scrolled to show a row in its middle, or as near to it as the page's ends allow.
 internal fun centeredScroll(rowTop: Float, rowHeight: Float, page: Float, content: Float): Float =
     (rowTop + rowHeight / 2f - page / 2f).coerceIn(0f, (content - page).coerceAtLeast(0f))
 
-/** The part of the page to show around a row to have it in the middle, relative to the row. Null when nothing around it scrolls. */
+//  The part of the page to show around a row to have it in the middle, relative to the row. Null when nothing around it scrolls.
 private fun pageAround(row: LayoutCoordinates): Rect? {
     var content = row
     while (true) {

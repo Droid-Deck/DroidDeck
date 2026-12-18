@@ -12,7 +12,7 @@ object HostProcess {
     private const val WORKER_CD = "cd \"\$1\" || exit 126; shift; " +
         "while [ \$# -gt 0 ] && [ \"\$1\" != -- ]; do export \"\$1\"; shift; done; shift; exec \"\$@\""
 
-    /** Android 10+ refuses to execute app data files for targetSdk 29+; its linker still loads them. */
+    //  Android 10+ refuses to execute app data files for targetSdk 29+; its linker still loads them.
     @JvmStatic
     fun dataExecutable(path: String): List<String> =
         if (android.os.Build.VERSION.SDK_INT >= 29) listOf(LINKER, path) else listOf(path)
@@ -69,12 +69,10 @@ object HostProcess {
         }
     }
 
-    /**
-     * As [start], but the program runs as the main process of one of the app's worker processes,
-     * which Android does not count against the app's child processes (docs/phantom-processes.md).
-     * Falls back to [start] when no worker is available. The exit status is the program's exit
-     * code, or 128 plus the signal that ended it, as Process.waitFor() reports it.
-     */
+    // As [start], but the program runs as the main process of one of the app's worker processes,
+    // which Android does not count against the app's child processes (docs/phantom-processes.md).
+    // Falls back to [start] when no worker is available. The exit status is the program's exit
+    // code, or 128 plus the signal that ended it, as Process.waitFor() reports it.
     @JvmStatic
     @JvmOverloads
     fun startUncounted(command: String, env: Array<String>?, dir: File?, onExit: Consumer<Int>?, onLine: Consumer<String>?,

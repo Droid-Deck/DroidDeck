@@ -1,5 +1,5 @@
 // Winlator Ludashi AMD FSR 4.1.2 Lite INT8 Pipeline (GPU DP4a + Hexagon HTP v81 NPU)
-//
+
 // Ported cleanly to C99 from Vela's verified Adreno-compatible LiteContext recorder
 // using AMD's genuine FidelityFX SDK v2.4.0 FSR 4.1.2 Lite SPIR-V shaders (0000..0010, 0013)
 // and genuine 27,392-byte weights.bin.

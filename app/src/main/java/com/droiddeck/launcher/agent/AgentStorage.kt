@@ -14,11 +14,9 @@ import java.nio.file.Path
 import java.nio.file.SimpleFileVisitor
 import java.nio.file.attribute.BasicFileAttributes
 
-/**
- * What the agent adds to the Linux userland, measured and removable piece by piece. Sign-ins
- * (~/.claude, ~/.codex, ~/.local/share/opencode, gh's config) are left alone, so removing a CLI
- * and installing it again does not sign out.
- */
+// What the agent adds to the Linux userland, measured and removable piece by piece. Sign-ins
+// (~/.claude, ~/.codex, ~/.local/share/opencode, gh's config) are left alone, so removing a CLI
+// and installing it again does not sign out.
 object AgentStorage {
     enum class Item(val paths: List<String>) {
         CLAUDE_CODE(listOf("/root/.local/share/claude", "/root/.local/bin/claude", "/root/cc")),
@@ -29,7 +27,7 @@ object AgentStorage {
         CACHES(listOf("/root/.cache", "/root/.npm")),
     }
 
-    /** Bytes per item; missing while it is being measured. */
+    //  Bytes per item; missing while it is being measured.
     val sizes = mutableStateMapOf<Item, Long>()
     val removing = mutableStateMapOf<Item, Boolean>()
 
@@ -60,7 +58,7 @@ object AgentStorage {
         }, "agent-storage-remove").start()
     }
 
-    /** Walks without following links, so a link out of the rootfs (into /sdcard, say) counts and removes only itself. */
+    //  Walks without following links, so a link out of the rootfs (into /sdcard, say) counts and removes only itself.
     @VisibleForTesting
     internal fun size(path: Path): Long {
         if (!Files.exists(path, java.nio.file.LinkOption.NOFOLLOW_LINKS)) return 0

@@ -279,7 +279,7 @@ Java_com_droiddeck_launcher_wayland_WaylandCompositor_nativeCompositorTid(JNIEnv
     return (jint)g_comp_tid;
 }
 
-/* Why presenting failed ("" while it works), for the session-ended screen and the report. */
+// Why presenting failed ("" while it works), for the session-ended screen and the report.
 JNIEXPORT jstring JNICALL
 Java_com_droiddeck_launcher_wayland_WaylandCompositor_nativeCompositorFault(JNIEnv *env, jclass clazz) {
     (void)clazz;
@@ -288,7 +288,7 @@ Java_com_droiddeck_launcher_wayland_WaylandCompositor_nativeCompositorFault(JNIE
     return (*env)->NewStringUTF(env, f ? f : "");
 }
 
-/* The display driver as the driver itself reports it ("" before the compositor's device exists). */
+// The display driver as the driver itself reports it ("" before the compositor's device exists).
 JNIEXPORT jstring JNICALL
 Java_com_droiddeck_launcher_wayland_WaylandCompositor_nativeDisplayDriver(JNIEnv *env, jclass clazz) {
     (void)clazz;
@@ -556,7 +556,6 @@ Java_com_droiddeck_launcher_wayland_WaylandCompositor_nativeSetZoom(JNIEnv *env,
     droiddeck_wayland_set_zoom((int)(zoom * 100.0f + 0.5f));
 }
 
-
 JNIEXPORT jboolean JNICALL
 Java_com_droiddeck_launcher_wayland_WaylandCompositor_nativeGamePictureRect(JNIEnv *env, jclass clazz, jfloatArray out) {
     if (!out || (*env)->GetArrayLength(env, out) < 4) return JNI_FALSE;
@@ -655,7 +654,6 @@ Java_com_droiddeck_launcher_wayland_WaylandCompositor_nativeLogPerf(JNIEnv *env,
     if (s) droiddeck_log("perf", "%s", s);
     free(s);
 }
-
 
 JNIEXPORT void JNICALL
 Java_com_droiddeck_launcher_wayland_WaylandCompositor_nativeSetHdrRequest(JNIEnv *env, jclass clazz, jint mode,
@@ -813,7 +811,6 @@ Java_com_droiddeck_launcher_wayland_WaylandCompositor_nativeSetSurface(
     }
 }
 
-
 static char *dup_bytes(JNIEnv *env, jbyteArray arr, int *len) {
     *len = 0;
     if (!arr) return NULL;
@@ -928,7 +925,6 @@ JNIEXPORT jint JNICALL
 Java_com_droiddeck_launcher_wayland_WaylandCompositor_nativeStreamFrames(JNIEnv *env, jclass clazz) {
     return (jint)droiddeck_stream_frames();
 }
-
 
 #ifdef DROIDDECK_FRAME_ACQUIRE_PROBE
 extern int droiddeck_frame_worker_grant(int owner, pid_t pid, uint64_t expires, const char *path,

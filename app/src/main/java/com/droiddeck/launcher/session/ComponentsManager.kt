@@ -29,7 +29,7 @@ object ComponentsManager {
     internal const val DD_COMPONENTS = "Droid-Deck/DroidDeck-Components"
     internal const val DD_NIGHTLY = "linux-nightly"
     internal const val DD_BIONIC = "bionic-stable"
-    /** FEX for original Xbox games on DroidDeck-Bionic: kept apart from [DD_BIONIC] so automatic FEX updates never pick it. */
+    // FEX for original Xbox games on DroidDeck-Bionic: kept apart from [DD_BIONIC] so automatic FEX updates never pick it.
     internal const val DD_XBOX = "bionic-xbox"
     private val RELEASES = linkedMapOf(
         "FexCore-Linux" to "fex",
@@ -256,11 +256,9 @@ object ComponentsManager {
 
     internal enum class Assigned { SET, NOT_LISTED, CHANGED }
 
-    /**
-     * Sets a game's component to a listed package, fetching it first when it is not stored. [expected] is the component
-     * the caller read when it decided: if the game's component is something else once the package is ready (the player
-     * chose one during the download), nothing is written. [onSet] runs under the same lock as the write.
-     */
+    // Sets a game's component to a listed package, fetching it first when it is not stored. [expected] is the component
+    // the caller read when it decided: if the game's component is something else once the package is ready (the player
+    // chose one during the download), nothing is written. [onSet] runs under the same lock as the write.
     internal fun assignGameComponent(context: Context, scope: String, comp: String, file: String, release: String,
                                      expected: String?, onSet: () -> Unit = {}): Assigned {
         val wcp = File(packagesDir(context), safeName(file))
@@ -617,10 +615,8 @@ object ComponentsManager {
 
     private data class PreparedLaunchState(val text: String, val keep: Set<String>)
 
-    /**
-     * The sha256 of an unpacked bundle's files, kept beside them. A bundle is unpacked once and never edited, so a
-     * session start reads these instead of every file of every bundle; a file whose size or time changed is read again.
-     */
+    // The sha256 of an unpacked bundle's files, kept beside them. A bundle is unpacked once and never edited, so a
+    // session start reads these instead of every file of every bundle; a file whose size or time changed is read again.
     internal class StoreHashes(base: File) {
         private val file = File(base, ".sha256")
         private val known = HashMap<String, Triple<Long, Long, String>>()
@@ -840,7 +836,7 @@ object ComponentsManager {
             .put("protonVersion", p.version).put("files", JSONObject(fingerprint(p.dir, comp) as Map<*, *>)).put("at", System.currentTimeMillis() / 1000))
     }
 
-    /** Runs the swaps that waited for a game to close. Cheap when nothing is queued. */
+    // Runs the swaps that waited for a game to close. Cheap when nothing is queued.
     fun applyQueued(context: Context): List<String> = applyQueued(context) { runtimeManaged(context, it) }
 
     internal fun applyQueued(context: Context, managed: (String) -> Boolean): List<String> = synchronized(lock) {

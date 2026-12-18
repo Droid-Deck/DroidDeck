@@ -924,12 +924,12 @@ static void rt_teardown_locked(void) {
     pthread_mutex_unlock(&g_htp_arch_mu);
 }
 
-/* From Winlator-NeuralScale a7f33821 (michaelisomer-cyber, GPL-3.0). libcdsprpc's FastRPC listener installs its own
- * SIGUSR1 handler (sigaction(SIGUSR1), flags 0) and only uses it to interrupt its own threads via pthread_kill. Under
- * Wine, SIGUSR1 is how wineserver delivers system APCs (async I/O completion: sockets, HID reads) to a thread. With
- * FastRPC's handler in place those APCs never run, so async I/O in the game freezes: controller input stops after the
- * first press, online logins hang. Fix: chain. pthread_kill from inside this process (SI_TKILL, si_pid == getpid())
- * goes to FastRPC's handler, everything else (tgkill from wineserver) goes to Wine's original handler. */
+// From Winlator-NeuralScale a7f33821 (michaelisomer-cyber, GPL-3.0). libcdsprpc's FastRPC listener installs its own
+// SIGUSR1 handler (sigaction(SIGUSR1), flags 0) and only uses it to interrupt its own threads via pthread_kill. Under
+// Wine, SIGUSR1 is how wineserver delivers system APCs (async I/O completion: sockets, HID reads) to a thread. With
+// FastRPC's handler in place those APCs never run, so async I/O in the game freezes: controller input stops after the
+// first press, online logins hang. Fix: chain. pthread_kill from inside this process (SI_TKILL, si_pid == getpid())
+// goes to FastRPC's handler, everything else (tgkill from wineserver) goes to Wine's original handler.
 static struct sigaction g_wine_usr1, g_frpc_usr1;
 static int g_wine_usr1_saved, g_usr1_checks;
 
@@ -950,8 +950,8 @@ static void usr1_save_wine(void) {
     if (sigaction(SIGUSR1, NULL, &g_wine_usr1) == 0) g_wine_usr1_saved = 1;
 }
 
-/* Cheap (one rt_sigaction); called after init and after the first executes, since FastRPC may set its handler lazily
- * when its listener starts. */
+// Cheap (one rt_sigaction); called after init and after the first executes, since FastRPC may set its handler lazily
+// when its listener starts.
 static void usr1_guard(void) {
     if (!g_wine_usr1_saved) return;
     struct sigaction cur;

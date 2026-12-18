@@ -6,7 +6,7 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
 
-/** `droiddeckctl companion`: install packages pushed to the agent inbox and turn them on for a game. */
+//  `droiddeckctl companion`: install packages pushed to the agent inbox and turn them on for a game.
 internal object AgentCompanion {
     fun handle(context: Context, request: JSONObject): JSONObject {
         AgentAccess.requireCommands(context)

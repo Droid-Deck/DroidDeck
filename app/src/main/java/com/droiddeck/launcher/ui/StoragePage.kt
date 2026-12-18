@@ -1251,7 +1251,7 @@ private fun StoreGamesView(report: StorageReport, sessionRunning: Boolean, onBac
     }
 }
 
-/** What the Agent tab added to the Linux userland, with sizes once measured. */
+// What the Agent tab added to the Linux userland, with sizes once measured.
 private fun agentBytes(): List<Pair<AgentStorage.Item, Long>> =
     AgentStorage.Item.entries.mapNotNull { item -> AgentStorage.sizes[item]?.takeIf { it >= ONE_MB }?.let { item to it } }
 
@@ -1262,10 +1262,8 @@ private fun cacheName(kind: SystemCache) = when (kind) {
     SystemCache.STEAM_CORRUPT -> R.string.storage_cache_steam_corrupt
 }
 
-/**
- * The Linux system bucket opened up: caches that come back on their own, what the Agent tab installed, and the rest,
- * which runs everything and stays.
- */
+// The Linux system bucket opened up: caches that come back on their own, what the Agent tab installed, and the rest,
+// which runs everything and stays.
 @Composable
 private fun SystemView(report: StorageReport, sessionRunning: Boolean, onBack: () -> Unit) {
     val ctx = LocalContext.current

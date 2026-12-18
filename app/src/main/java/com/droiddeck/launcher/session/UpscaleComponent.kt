@@ -16,21 +16,19 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 
-/**
- * The in-game upscaler's files on the device (see [GameUpscaler]):
- * - the bridge DLLs, built from tools/upscale/bridges, come in the "upscale" add-on pack;
- * - the Vulkan layer is in the APK (bionic games) and in the Linux runtime (PRoot games);
- * - the parts with no source to build from (AMD's FSR 4 SPIR-V and weights, Intel's XeSS 3 runtime, Qualcomm's
- *   QNN libraries for the Hexagon NPU) are fetched from Winlator-NeuralScale at a pinned commit and checked against
- *   the SHA-256 listed here, or copied from a folder of the same files under Download.
- * Everything lands under [GUEST_ROOT] in the rootfs, where both PRoot and bionic games read it.
- */
+// The in-game upscaler's files on the device (see [GameUpscaler]):
+// - the bridge DLLs, built from tools/upscale/bridges, come in the "upscale" add-on pack;
+// - the Vulkan layer is in the APK (bionic games) and in the Linux runtime (PRoot games);
+// - the parts with no source to build from (AMD's FSR 4 SPIR-V and weights, Intel's XeSS 3 runtime, Qualcomm's
+// QNN libraries for the Hexagon NPU) are fetched from Winlator-NeuralScale at a pinned commit and checked against
+// the SHA-256 listed here, or copied from a folder of the same files under Download.
+// Everything lands under [GUEST_ROOT] in the rootfs, where both PRoot and bionic games read it.
 object UpscaleComponent {
     private const val TAG = "UpscaleComponent"
     const val UPSTREAM = "michaelisomer-cyber/Winlator-NeuralScale"
     const val UPSTREAM_COMMIT = "71c140d9e5586f659251c3ebc602f2d21923655c"
     const val XESS_COMMIT = "a0ab6b0f770e1a6786b4e68def46b4edb8baafd0"
-    /** Qualcomm QAIRT 2.48.40.260702 runtime files (NeuralScale's version) with the v73/v75 ones NeuralScale lacks. */
+    // Qualcomm QAIRT 2.48.40.260702 runtime files (NeuralScale's version) with the v73/v75 ones NeuralScale lacks.
     const val NPU_RELEASE = "https://github.com/Droid-Deck/DroidDeck-Components/releases/download/npu-qairt-2.48.40.260702"
     const val GUEST_ROOT = "/usr/local/lib/droiddeck-upscale"
     const val GUEST_RUN = "/run/droiddeck-hud/upscale"
@@ -43,9 +41,9 @@ object UpscaleComponent {
     data class DataFile(
         val group: Group, val relative: String, val upstreamPath: String, val sha256: String, val size: Long,
         val commit: String = UPSTREAM_COMMIT,
-        /** Fetched from here instead of the upstream tree. */
+        // Fetched from here instead of the upstream tree.
         val directUrl: String? = null,
-        /** The HTP generation this file serves; null = every one. */
+        // The HTP generation this file serves; null = every one.
         val arch: String? = null,
     ) {
         val url get() = directUrl ?: "https://raw.githubusercontent.com/$UPSTREAM/$commit/$upstreamPath"
@@ -163,7 +161,7 @@ object UpscaleComponent {
     val state: StateFlow<State> = mutableState.asStateFlow()
     private val lock = Any()
     @Volatile private var busy = false
-    /** Asked for while a fetch ran; the running worker fetches them next. Guarded by [lock]. */
+    // Asked for while a fetch ran; the running worker fetches them next. Guarded by [lock].
     private var queued: Set<Group> = emptySet()
     private val queuedDone = mutableListOf<(Boolean) -> Unit>()
 
@@ -172,16 +170,14 @@ object UpscaleComponent {
     fun bridgesDir(context: Context) = File(root(context), "bridges")
     fun runDir(context: Context) = File(LinuxRuntime.rootDir(context), GUEST_RUN.removePrefix("/"))
 
-    /** The NPU this phone has: its Hexagon HTP generation and whether its own QNN libraries run it. */
+    // The NPU this phone has: its Hexagon HTP generation and whether its own QNN libraries run it.
     data class Npu(val arch: String, val systemLibs: Boolean)
 
     private val SYSTEM_QNN = listOf("libQnnHtp.so", "libQnnHtpPrepare.so", "libQnnSystem.so")
     private val SYSTEM_STUB = Regex("libQnnHtpV(\\d{2,3})Stub\\.so")
 
-    /**
-     * The HTP generation of the phone's own QNN runtime, when the vendor offers it to apps (listed in
-     * public.libraries.txt): named by its one libQnnHtpV<NN>Stub.so. Null when absent or ambiguous.
-     */
+    // The HTP generation of the phone's own QNN runtime, when the vendor offers it to apps (listed in
+// public.libraries.txt): named by its one libQnnHtpV<NN>Stub.so. Null when absent or ambiguous.
     internal fun systemNpuArch(libDir: File = File("/vendor/lib64"), publicList: File = File("/vendor/etc/public.libraries.txt")): String? {
         val listed = runCatching {
             publicList.readLines().map { it.trim() }.filter { it.isNotEmpty() && !it.startsWith("#") }.map { it.substringBefore(' ') }.toSet()
@@ -193,12 +189,10 @@ object UpscaleComponent {
 
     private val systemNpu: String? by lazy { runCatching { systemNpuArch() }.getOrNull() }
 
-    /**
-     * The HTP generation the bundled QNN files serve on this chip: v73 on the Snapdragon 8 Gen 2 (also QCS8550, AYN
-     * Odin 2 / Odin 2 Portal) and 8s Gen 3, v75 on the 8 Gen 3, 8s Gen 4 and G3 Gen 3 (SG8350P, AYANEO Pocket FIT), v79
-     * on the 8 Elite and the Dragonwing Q-8750 (CQ8725S, AYN Odin 3 / Odin 3 Portal), v81 on the 8 Elite Gen 5 / 8 Gen 5.
-     * The platform names the chip only when the model is empty (other chips share "sun").
-     */
+    // The HTP generation the bundled QNN files serve on this chip: v73 on the Snapdragon 8 Gen 2 (also QCS8550, AYN
+// Odin 2 / Odin 2 Portal) and 8s Gen 3, v75 on the 8 Gen 3, 8s Gen 4 and G3 Gen 3 (SG8350P, AYANEO Pocket FIT), v79
+// on the 8 Elite and the Dragonwing Q-8750 (CQ8725S, AYN Odin 3 / Odin 3 Portal), v81 on the 8 Elite Gen 5 / 8 Gen 5.
+// The platform names the chip only when the model is empty (other chips share "sun").
     internal fun packArch(model: String, platform: String): String? {
         val soc = SocNames.normalizedModel(model)
         if (soc.isEmpty()) return PLATFORM_ARCH[platform.lowercase()]
@@ -213,29 +207,25 @@ object UpscaleComponent {
     )
     private val PLATFORM_ARCH = mapOf("kalama" to "v73", "cliffs" to "v73", "pineapple" to "v75", "sun" to "v79", "canoe" to "v81")
 
-    /** The NPU files [groups] need here: the shared runtime plus the stub and skel of [arch]; all of them when it is unknown. */
+    // The NPU files [groups] need here: the shared runtime plus the stub and skel of [arch]; all of them when it is unknown.
     internal fun wantedFiles(groups: Set<Group>, arch: String?): List<DataFile> =
         FILES.filter { it.group in groups && (it.arch == null || arch == null || it.arch == arch) }
 
-    /** The HTP generation whose files to fetch: the working NPU's, or the one a switched-off NPU would use. */
+    // The HTP generation whose files to fetch: the working NPU's, or the one a switched-off NPU would use.
     private fun fileArch(): String? = runCatching { npuArch() ?: npuOffArch() }.getOrNull()
 
     private val FASTRPC_NODES = listOf("/dev/fastrpc-cdsp", "/dev/fastrpc-cdsp-secure", "/dev/adsprpc-smd")
     private val CDSPRPC_LIBS = listOf("/vendor/lib64/libcdsprpc.so", "/system/vendor/lib64/libcdsprpc.so")
 
-    /**
-     * FastRPC to the compute DSP is there now. Checked on every call, never kept: the Odin 3 Portal's NPU is off at
-     * stock and its device node only appears once a kernel module switches it on, possibly after the app started.
-     */
+    // FastRPC to the compute DSP is there now. Checked on every call, never kept: the Odin 3 Portal's NPU is off at
+// stock and its device node only appears once a kernel module switches it on, possibly after the app started.
     internal fun fastRpcNow(nodes: List<String> = FASTRPC_NODES, libs: List<String> = CDSPRPC_LIBS): Boolean =
         nodes.any { File(it).exists() } && libs.any { File(it).isFile }
 
     private fun platform(): String = runCatching { GpuInfo.systemProperty("ro.board.platform") }.getOrDefault("")
 
-    /**
-     * This phone's NPU, or null. The phone's own QNN runtime first (any HTP generation, nothing to download);
-     * else the bundled QNN files ([packArch]). Either way only while FastRPC is there ([fastRpcNow]).
-     */
+    // This phone's NPU, or null. The phone's own QNN runtime first (any HTP generation, nothing to download);
+// else the bundled QNN files ([packArch]). Either way only while FastRPC is there ([fastRpcNow]).
     fun npu(model: String = SocNames.model(), fastRpc: Boolean = fastRpcNow()): Npu? {
         if (!fastRpc) return null
         systemNpu?.let { return Npu(it, systemLibs = true) }
@@ -244,14 +234,12 @@ object UpscaleComponent {
 
     fun npuArch(model: String = SocNames.model()): String? = npu(model)?.arch
 
-    /** The chip has an NPU these files serve but it is switched off now (the Odin 3 Portal at stock). */
+    // The chip has an NPU these files serve but it is switched off now (the Odin 3 Portal at stock).
     fun npuSwitchedOff(model: String = SocNames.model(), fastRpc: Boolean = fastRpcNow()): Boolean =
         npu(model, fastRpc) == null && npuOffArch(model, fastRpc) != null
 
-    /**
-     * The chip has an NPU these files serve but FastRPC is missing: the NPU is switched off (the Odin 3 Portal at
-     * stock). Null when the NPU works or the chip has none.
-     */
+    // The chip has an NPU these files serve but FastRPC is missing: the NPU is switched off (the Odin 3 Portal at
+// stock). Null when the NPU works or the chip has none.
     fun npuOffArch(model: String = SocNames.model(), fastRpc: Boolean = fastRpcNow()): String? =
         if (fastRpc) null else systemNpu ?: packArch(model, platform())
 
@@ -261,7 +249,7 @@ object UpscaleComponent {
         if (engine.npu && npu && UpscaleComponent.npu()?.systemLibs != true) add(Group.NPU)
     }
 
-    /** The bridge DLLs (tools/upscale/bridges/build.sh), each in both Wine PE folders. */
+    // The bridge DLLs (tools/upscale/bridges/build.sh), each in both Wine PE folders.
     private val BRIDGE_NAMES = listOf(
         "_nvngx.dll", "amd_fidelityfx_dx12.dll", "amd_fidelityfx_loader_dx12.dll", "amd_fidelityfx_upscaler_dx12.dll",
         "amd_fidelityfx_upscaler_vk.dll", "amd_fidelityfx_vk.dll", "ffx_fsr2_api_x64.dll", "ffx_fsr3upscaler_x64.dll",
@@ -275,13 +263,11 @@ object UpscaleComponent {
     fun bridgesReady(context: Context): Boolean =
         BRIDGE_FILES.all { File(bridgesDir(context), it).let { f -> f.isFile && f.length() > 0 } }
 
-    /** Everything a game with [groups] needs: the data files and the bridge DLLs. */
+    // Everything a game with [groups] needs: the data files and the bridge DLLs.
     fun ready(context: Context, groups: Set<Group>): Boolean = filesReady(context, groups) && bridgesReady(context)
 
-    /**
-     * Fetches what [groups] still lack (data files, then the bridge DLLs) in the background. Asked for while another
-     * fetch runs, [groups] are fetched right after it.
-     */
+    // Fetches what [groups] still lack (data files, then the bridge DLLs) in the background. Asked for while another
+// fetch runs, [groups] are fetched right after it.
     fun ensure(context: Context, groups: Set<Group>, onDone: (Boolean) -> Unit = {}) {
         val app = context.applicationContext
         if (ready(app, groups)) {
@@ -367,16 +353,14 @@ object UpscaleComponent {
         return true
     }
 
-    /**
-     * Folders that may hold a local copy (same layout as the upstream tree): the app's own external
-     * files folders, readable without any storage permission, then Download/droiddeck-upscale.
-     */
+    // Folders that may hold a local copy (same layout as the upstream tree): the app's own external
+// files folders, readable without any storage permission, then Download/droiddeck-upscale.
     @Suppress("DEPRECATION")
     private fun localRoots(context: Context): List<File> =
         context.getExternalFilesDirs(null).orEmpty().filterNotNull().map { File(it, LOCAL_COPY) } +
             File(Environment.getExternalStorageDirectory(), "Download/$LOCAL_COPY")
 
-    /** A local copy of [f] (see [localRoots]), used when its SHA-256 matches. */
+    // A local copy of [f] (see [localRoots]), used when its SHA-256 matches.
     private fun copyLocal(context: Context, f: DataFile, part: File): Boolean = localRoots(context).any { root ->
         runCatching {
             val local = File(root, f.relative)
@@ -399,14 +383,14 @@ object UpscaleComponent {
         return digest.digest().joinToString("") { "%02x".format(it) }
     }
 
-    /** The add-on pack's bridges/ (fetched now when there is no local copy), staged into the rootfs. */
+    // The add-on pack's bridges/ (fetched now when there is no local copy), staged into the rootfs.
     private fun fetchBridges(context: Context): Boolean {
         val pack = AddonPack.UPSCALE
         if (!pack.installed(context) && localBridges(context) == null && pack.available) pack.await(context)
         return stageBridges(context)
     }
 
-    /** Content hash of a local bridges/ tree: CI builds every DLL with the same date, and sizes often stay the same. */
+    // Content hash of a local bridges/ tree: CI builds every DLL with the same date, and sizes often stay the same.
     internal fun localVersion(source: File): String {
         val digest = MessageDigest.getInstance("SHA-256")
         for (name in BRIDGE_FILES) {
@@ -416,15 +400,13 @@ object UpscaleComponent {
         return digest.digest().take(8).joinToString("") { "%02x".format(it) }
     }
 
-    /** A complete, readable bridges/ tree in one of [localRoots]: builds without a published pack. */
+    // A complete, readable bridges/ tree in one of [localRoots]: builds without a published pack.
     private fun localBridges(context: Context): File? = localRoots(context).map { File(it, "bridges") }.firstOrNull { dir ->
         runCatching { BRIDGE_FILES.all { File(dir, it).let { f -> f.isFile && f.canRead() && f.length() > 0 } } }.getOrDefault(false)
     }
 
-    /**
-     * Copies the bridge DLLs from the add-on pack (or the local tree) into the rootfs, once per version. True only
-     * when every one of [BRIDGE_FILES] is in place afterwards.
-     */
+    // Copies the bridge DLLs from the add-on pack (or the local tree) into the rootfs, once per version. True only
+// when every one of [BRIDGE_FILES] is in place afterwards.
     @Synchronized
     fun stageBridges(context: Context): Boolean {
         val packDir = AddonPack.UPSCALE.takeIf { it.installed(context) }?.dir(context)
@@ -458,7 +440,7 @@ object UpscaleComponent {
         return ok
     }
 
-    /** The bionic layer's manifest (the layer itself is the APK's native library). */
+    // The bionic layer's manifest (the layer itself is the APK's native library).
     fun bionicLayerDir(context: Context): File {
         val dir = File(context.filesDir, "upscale/layer")
         val library = File(context.applicationInfo.nativeLibraryDir, LAYER_LIBRARY)
@@ -484,7 +466,7 @@ object UpscaleComponent {
         return dir
     }
 
-    /** Session-wide guest variables: whether NPU engines can run here (and its HTP generation), and the bionic layer's manifest folder. */
+    // Session-wide guest variables: whether NPU engines can run here (and its HTP generation), and the bionic layer's manifest folder.
     fun guestEnv(context: Context): List<String> {
         runCatching { runDir(context).mkdirs() }
         val fastRpc = fastRpcNow()
@@ -498,11 +480,9 @@ object UpscaleComponent {
         )
     }
 
-    /**
-     * Fetches what the games' upscaler settings need, at session start; nothing while no game has the upscaler on (it is
-     * opt-in). Then the NPU graph caches are linked and, when a game uses an NPU engine, built in their own process
-     * ([UpscaleNpuCache]).
-     */
+    // Fetches what the games' upscaler settings need, at session start; nothing while no game has the upscaler on (it is
+// opt-in). Then the NPU graph caches are linked and, when a game uses an NPU engine, built in their own process
+// ([UpscaleNpuCache]).
     fun prepare(context: Context) {
         val config = runCatching { GameEnvironmentStore.read(context) }.getOrNull() ?: return
         val choices = config.games.keys.mapNotNull { GameUpscaler.choice(config, it) }
@@ -517,17 +497,15 @@ object UpscaleComponent {
         }
     }
 
-    /** What droiddeck-game-env found at the last launch (UPSCALE_RUN/game), or null. */
+    // What droiddeck-game-env found at the last launch (UPSCALE_RUN/game), or null.
     fun launchScan(context: Context): GameUpscaler.LaunchScan? {
         val file = File(runDir(context), "game")
         if (!file.isFile) return null
         return runCatching { GameUpscaler.parseLaunchScan(file.readText(), file.lastModified()) }.getOrNull()
     }
 
-    /**
-     * The layer runs for the game started last but has had no frame from it yet (the game's own DLSS / XeSS / FSR option
-     * is off): the status file is from after that launch, switched on, not active.
-     */
+    // The layer runs for the game started last but has had no frame from it yet (the game's own DLSS / XeSS / FSR option
+// is off): the status file is from after that launch, switched on, not active.
     fun waiting(context: Context): Boolean {
         val scan = launchScan(context)?.takeIf { it.on } ?: return false
         val file = File(runDir(context), "status")
@@ -536,14 +514,14 @@ object UpscaleComponent {
         return st.enabled && !st.active
     }
 
-    /** The in-game menu's changes, one after another in the order picked: the last pick sets both the live engine and the saved choice. */
+    // The in-game menu's changes, one after another in the order picked: the last pick sets both the live engine and the saved choice.
     private val liveChanges = java.util.concurrent.Executors.newSingleThreadExecutor { Thread(it, "upscale-live") }
 
     fun inOrder(change: () -> Unit) {
         liveChanges.execute { runCatching(change).onFailure { Log.w(TAG, "upscaler change failed", it) } }
     }
 
-    /** Live switch while a game runs: the layer polls this file (fsr4_layer.c read_live_ctrl). */
+    // Live switch while a game runs: the layer polls this file (fsr4_layer.c read_live_ctrl).
     fun writeControl(context: Context, engine: GameUpscaler.Engine, sharpness: Int, npuSync: Boolean, enabled: Boolean = true) {
         runCatching {
             val dir = runDir(context).apply { mkdirs() }
@@ -559,22 +537,20 @@ object UpscaleComponent {
         }.onFailure { Log.w(TAG, "could not write the upscaler control file", it) }
     }
 
-    /** The engine in the control file now: droiddeck-game-env's at launch, or the in-game menu's since. */
+    // The engine in the control file now: droiddeck-game-env's at launch, or the in-game menu's since.
     fun liveEngine(context: Context): GameUpscaler.Engine? = runCatching {
         File(runDir(context), "ctrl").readLines().firstOrNull { it.startsWith("backend=") }
             ?.substringAfter('=')?.let { GameUpscaler.Engine.byId(it) }
     }.getOrNull()
 
-    /**
-     * Intel's XeSS runtime is in the system32 of the game started last, where droiddeck-game-env (upscale_xess) puts it
-     * at launch. A running game only loads it from there: one fetched later reaches the game at its next launch.
-     * droiddeck-game-env checks the prefix the game started from (a game can have one in several libraries).
-     */
+    // Intel's XeSS runtime is in the system32 of the game started last, where droiddeck-game-env (upscale_xess) puts it
+// at launch. A running game only loads it from there: one fetched later reaches the game at its next launch.
+// droiddeck-game-env checks the prefix the game started from (a game can have one in several libraries).
     fun xessPlaced(context: Context): Boolean = launchScan(context)?.xess == true
 
     private const val OUTPUT_PREFS = "upscaler-output"
 
-    /** "1280x720" as 1280 to 720; null for anything else. */
+    // "1280x720" as 1280 to 720; null for anything else.
     internal fun parseSize(text: String?): Pair<Int, Int>? {
         val parts = text?.trim()?.split('x', 'X', '×') ?: return null
         if (parts.size != 2) return null
@@ -583,10 +559,8 @@ object UpscaleComponent {
         return if (w > 0 && h > 0) w to h else null
     }
 
-    /**
-     * Remembers the size the layer upscales the last launched game to, so that game's Render size choices can be
-     * labelled with real sizes (the game's own resolution, which DroidDeck does not know before it runs).
-     */
+    // Remembers the size the layer upscales the last launched game to, so that game's Render size choices can be
+// labelled with real sizes (the game's own resolution, which DroidDeck does not know before it runs).
     fun noteOutput(context: Context, status: GameUpscaler.Status?) {
         if (status == null || !status.active) return
         val size = parseSize(status.output) ?: return
@@ -596,11 +570,9 @@ object UpscaleComponent {
         if (prefs.getString(app, null) != text) prefs.edit().putString(app, text).apply()
     }
 
-    /**
-     * The output size the layer last upscaled [scope] to, if known. For the game launched last it is read from the
-     * layer's status file, which keeps its last values after the game ends: so it is known even when neither the HUD
-     * row nor the drawer was open while the game ran ([noteOutput] only runs from those).
-     */
+    // The output size the layer last upscaled [scope] to, if known. For the game launched last it is read from the
+// layer's status file, which keeps its last values after the game ends: so it is known even when neither the HUD
+// row nor the drawer was open while the game ran ([noteOutput] only runs from those).
     fun lastOutput(context: Context, scope: String): Pair<Int, Int>? {
         val prefs = context.getSharedPreferences(OUTPUT_PREFS, Context.MODE_PRIVATE)
         val scan = launchScan(context)
@@ -618,10 +590,8 @@ object UpscaleComponent {
         return parseSize(prefs.getString(scope, null))
     }
 
-    /**
-     * The size Render size labels use before the game has run with the upscaler: the session's output (the running one,
-     * else the one the launch would pick from the display settings), or the game resolution DroidDeck sets on it.
-     */
+    // The size Render size labels use before the game has run with the upscaler: the session's output (the running one,
+// else the one the launch would pick from the display settings), or the game resolution DroidDeck sets on it.
     fun gameOutputGuess(context: Context, config: GameEnvironment.Config?, scope: String): Pair<Int, Int> {
         val noSteam = config?.let { GameEnvironment.gameNoSteam(it, scope) } == true
         val output = if (SessionState.running) SessionState.outputSize else launchOutput(context, noSteam)
@@ -629,7 +599,7 @@ object UpscaleComponent {
         return if (noSteam && resolution != null) com.droiddeck.launcher.core.GameResolution.resolve(resolution, output) else output
     }
 
-    /** The output a new session gets from the display settings (SessionActivity.outputSize, landscape). */
+    // The output a new session gets from the display settings (SessionActivity.outputSize, landscape).
     private fun launchOutput(context: Context, noSteam: Boolean): Pair<Int, Int> = runCatching {
         val panel = SessionDisplay.panelSize(context)
         val mode = SessionPrefs.displayMode(context, if (noSteam) SessionService.MODE_RUN else SessionService.MODE_STEAM,
@@ -637,11 +607,11 @@ object UpscaleComponent {
         SessionDisplay.resolveChoice(panel, SessionPrefs.resolutionChoice(context, mode, panel, nativeSteamDefault = !noSteam))
     }.getOrElse { SessionDisplay.screenSize(SessionDisplay.panelSize(context)) }
 
-    /** What the layer reports, if it wrote in the last few seconds and since the last launch scan. */
+    // What the layer reports, if it wrote in the last few seconds and since the last launch scan.
     fun status(context: Context, nowMs: Long = System.currentTimeMillis()): GameUpscaler.Status? =
         freshStatus(File(runDir(context), "status"), launchScan(context)?.timestampMs, nowMs)
 
-    /** A status written before [launchedMs] is the previous game's: droiddeck-game-env leaves it at the next launch. */
+    // A status written before [launchedMs] is the previous game's: droiddeck-game-env leaves it at the next launch.
     internal fun freshStatus(file: File, launchedMs: Long?, nowMs: Long): GameUpscaler.Status? {
         val modified = file.lastModified()
         if (!file.isFile || nowMs - modified > 5000 || (launchedMs != null && modified < launchedMs)) return null

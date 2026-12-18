@@ -85,7 +85,7 @@ internal object StoreTabsState {
         libraryHidden = SessionPrefs.libraryTabsHidden(context) + listOfNotNull(LIBRARY_HIDDEN.takeUnless { SessionPrefs.libraryShowHidden(context) })
     }
 
-    /** [ids] may hold the Library's own tabs among the stores; each one's place is kept as the tab it follows. */
+    //  [ids] may hold the Library's own tabs among the stores; each one's place is kept as the tab it follows.
     fun reorder(context: android.content.Context, ids: List<String>) {
         if (ids.any { it in LIBRARY_OWN_TABS }) {
             val places = libraryPlacesOf(ids)
@@ -118,18 +118,16 @@ internal object StoreTabsState {
         SessionPrefs.saveStoresTabs(context, tabs.map { it.store.id }, tabs.filterNot { it.shown }.map { it.store.id }.toSet(), arranged)
 }
 
-/** The Library tabs that are not stores but sort among them in Manage stores. Only Favorites, Custom games and Hidden can be turned off; Hidden starts off. */
+//  The Library tabs that are not stores but sort among them in Manage stores. Only Favorites, Custom games and Hidden can be turned off; Hidden starts off.
 internal val LIBRARY_OWN_TABS = listOf(LIBRARY_FAVORITES, Library.SOURCE_STEAM, Library.ADDED, LIBRARY_HIDDEN)
 internal val LIBRARY_HIDEABLE_TABS = setOf(LIBRARY_FAVORITES, Library.ADDED, LIBRARY_HIDDEN)
 
-/** Favorites, then Steam, ahead of the stores; Custom games and Hidden after them (null: the end). */
+//  Favorites, then Steam, ahead of the stores; Custom games and Hidden after them (null: the end).
 internal val DEFAULT_LIBRARY_PLACES: List<Pair<String, String?>> =
     listOf(LIBRARY_FAVORITES to "", Library.SOURCE_STEAM to LIBRARY_FAVORITES, Library.ADDED to null, LIBRARY_HIDDEN to null)
 
-/**
- * Puts the Library's own tabs into a store tab order. Each goes after the tab it follows ("" for first; null or a tab that is gone
- * for last), in [places] order, so a place may name a tab placed before it. A tab [places] misses keeps its default place.
- */
+// Puts the Library's own tabs into a store tab order. Each goes after the tab it follows ("" for first; null or a tab that is gone
+// for last), in [places] order, so a place may name a tab placed before it. A tab [places] misses keeps its default place.
 internal fun placeLibraryTabs(stores: List<String>, places: List<Pair<String, String?>>): List<String> {
     var out = stores.filterNot { it in LIBRARY_OWN_TABS }
     for ((id, after) in places.filter { it.first in LIBRARY_OWN_TABS } + DEFAULT_LIBRARY_PLACES) {
@@ -144,13 +142,13 @@ internal fun placeLibraryTabs(stores: List<String>, places: List<Pair<String, St
     return out
 }
 
-/** The places that rebuild [order] with [placeLibraryTabs]. */
+//  The places that rebuild [order] with [placeLibraryTabs].
 internal fun libraryPlacesOf(order: List<String>): List<Pair<String, String>> =
     order.mapIndexedNotNull { i, id -> if (id in LIBRARY_OWN_TABS) id to (order.getOrNull(i - 1) ?: "") else null }
 
 internal object ManageStores {
     var open by mutableStateOf(false)
-    /** Opened from the Library, which also lists the Custom games tab. */
+    //  Opened from the Library, which also lists the Custom games tab.
     var custom by mutableStateOf(false)
     var returnTo: FocusRequester? = null
 }

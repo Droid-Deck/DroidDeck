@@ -1,6 +1,6 @@
 // DroidDeck: modified from michaelisomer-cyber/Winlator-NeuralScale 71c140d9 (see README.md).
 // Winlator Ludashi OptiScaler-style NVIDIA NGX (DLSS) -> AMD FSR 4.1.1 Hexagon HTP NPU Bridge
-//
+
 // Exports the full 89-symbol NVIDIA NGX ABI (Vulkan + D3D12 + D3D11) so DLSS-capable Windows
 // games (such as Red Dead Redemption 2 on Vulkan, Rise of the Tomb Raider / Cyberpunk on DX12)
 // unlock DLSS in-game and route every EvaluateFeature call zero-copy into our native Android

@@ -22,7 +22,7 @@ import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.sin
 
-/** The on-screen controls' shared drawing: one glass material, shaped per virtual controller. */
+//  The on-screen controls' shared drawing: one glass material, shaped per virtual controller.
 internal class PadArt(context: Context) {
     private val density = context.resources.displayMetrics.density
     private val body = Paint(Paint.ANTI_ALIAS_FLAG)
@@ -149,7 +149,7 @@ internal class PadArt(context: Context) {
         text(canvas, kit.label(control), w / 2f, h / 2f, (b - t) * .46f, if (pressed) ON_ACCENT else INK, (r - l) * .8f)
     }
 
-    /** A back grip: a capsule along the long side of its box, at most 2.2 times as long as it is thick. */
+    //  A back grip: a capsule along the long side of its box, at most 2.2 times as long as it is thick.
     fun grip(canvas: Canvas, w: Float, h: Float, label: String, pressed: Boolean) {
         val inset = dp(3f)
         val thick = (min(w, h) - 2 * inset).coerceAtLeast(1f)
@@ -252,7 +252,7 @@ internal class PadArt(context: Context) {
         chevron(canvas, cx, cy, dx, dy, s * .3f, if (pressed) ON_ACCENT else INK, s * .14f)
     }
 
-    /** [held] bits: up 1, right 2, down 4, left 8. */
+    //  [held] bits: up 1, right 2, down 4, left 8.
     fun dpad(canvas: Canvas, w: Float, h: Float, kit: PadKit, held: Int, chevrons: Boolean = true, ink: Int = INK) {
         val cx = w / 2f; val cy = h / 2f
         val s = min(w, h) / 2f - dp(3f)

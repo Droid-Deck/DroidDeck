@@ -126,7 +126,7 @@ class CompanionPackageTest {
         assertEquals(0, state.listFiles()!!.size)
     }
 
-    /** SMAPI's installer zip holds its files in a zip of their own, and a mod's zip holds them in its own folder. */
+    // SMAPI's installer zip holds its files in a zip of their own, and a mod's zip holds them in its own folder.
     @Test
     fun downloadsUnpackAZipInsideTheZipOrOneFolderAndCopiesUseGameFiles() {
         val inner = zip("StardewModdingAPI.exe" to "smapi", "smapi-internal/config.json" to "{}").readBytes()

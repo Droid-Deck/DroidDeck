@@ -30,23 +30,23 @@ import androidx.compose.ui.unit.dp
 import com.droiddeck.launcher.R
 import com.droiddeck.launcher.session.SessionPrefs
 
-/** The bottom screen's own brightness, in percent. It never goes below [MIN] so the slider cannot leave the screen dark. */
+//  The bottom screen's own brightness, in percent. It never goes below [MIN] so the slider cannot leave the screen dark.
 internal object BottomBrightness {
     const val MIN = 5
     const val STEP = 5
 
-    /** The window brightness to use while the screen is on, or null to follow the system. */
+    //  The window brightness to use while the screen is on, or null to follow the system.
     fun level(context: Context): Float? = SessionPrefs.bottomBrightness(context)?.let { clamp(it) / 100f }
 
     fun clamp(percent: Int): Int = percent.coerceIn(MIN, 100)
 
-    /** Where the slider starts: the saved level, else the system brightness as a percentage. */
+    //  Where the slider starts: the saved level, else the system brightness as a percentage.
     fun initial(context: Context): Int = clamp(SessionPrefs.bottomBrightness(context) ?: runCatching {
         Settings.System.getInt(context.contentResolver, Settings.System.SCREEN_BRIGHTNESS) * 100 / 255
     }.getOrDefault(60))
 }
 
-/** A dropdown under the bottom bar: a brightness slider and the screen-off button. A tap outside closes it. */
+//  A dropdown under the bottom bar: a brightness slider and the screen-off button. A tap outside closes it.
 @Composable
 internal fun BrightnessDrop(percent: Int, onChange: (Int) -> Unit, onScreenOff: () -> Unit, onDismiss: () -> Unit) {
     val colors = MaterialTheme.colorScheme

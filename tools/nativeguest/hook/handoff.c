@@ -1,5 +1,5 @@
 // Part of libddnatv-hook.so, included by ddnatv-hook.c after exec.c.
-//
+
 // Exec handoff. Android counts every process in the app's cgroup against its child-process limit,
 // but not the app's own processes (docs/phantom-processes.md). A program a guest starts with
 // fork() + execve() can instead run as the main process of one of the app's worker processes: the
@@ -8,7 +8,7 @@
 // wait*(), kill() and SIGCHLD treat the pid fork() returned as that program until it exits; its exit
 // status reaches the table from the program's hook, or for a signal from the app's report (see
 // ddh_check_gone()), and the parent gets SIGCHLD.
-//
+
 // Only programs named in DD_HANDOFF (basenames separated by ':', or "*") are handed off, and, once
 // the app is near Android's limit, a shell's children (ddh_pressed). The child's
 // side runs where vfork() children run too, so it allocates nothing and writes no globals.
@@ -118,7 +118,6 @@ static int ddh_is_binder(const char *target) {
 // The table the children write to, in a process of a session that hands programs off (DD_SPAWN).
 // One thread makes it; a fork() while another thread is making it goes without (its child runs here).
 static int g_ddh_preparing;
-
 
 // Set by the waits with __WNOTHREAD: only children this thread forked are selected.
 static __thread pid_t t_ddh_only_thread;
@@ -368,7 +367,6 @@ static int ddh_new_table(int *made_fd, struct ddh_table **made) {
     *made = p;
     return 1;
 }
-
 
 // Whether fd is still this table: a program may have put a file of its own at that number.
 static int ddh_is_table(int fd, const struct ddh_table *t) {
@@ -1294,12 +1292,12 @@ static int ddh_waiter(pid_t pid) {
 // Never handed off for want of room: the Steam client and its launch chain, which the client tracks
 // as its own processes (see the docs' "Not handed off" and "Tried and dropped"), however started (the
 // arm64 client directly or through env, the x86-64 one through droiddeck-steam-x64).
-//
+
 // Nor the quick tools a shell runs for their output: the session's scripts run dozens at a game's start
 // (droiddeck-seed-redists alone about 17 within a second), and each would be an app process of its own,
 // a zygote fork and a bind, for a few milliseconds of work while the game starts. Counted for those
 // milliseconds instead. Only tools that end on their own: not tail (-f), tee, sleep, timeout or env.
-//
+
 // Nor a Windows program from outside C:\windows (ddh_windows_program_outside_wine).
 static int ddh_pressure_keeps(const char *filename, char *const argv[]) {
     static const char *const kept[] = {"steam", "steam.sh", "steamwebhelper", "droiddeck-steam-x64", "reaper",
@@ -1733,8 +1731,7 @@ static int32_t ddh_gen_of(const struct ddh_entry *e, pid_t child) {
     return (st == DDH_HANDED || st == DDH_EXITED || st == DDH_TAKEN) && e->child == child ? gen : 0;
 }
 
-// ---- children no wait will come for ------------------------------------------------------------
-//
+// Children not waited for
 // Every session process is a child subreaper (tools/linuxfs/preload/subreaper.c): a process whose
 // parent exits goes to its nearest ancestor in the session, not to init, which some vendor kernels
 // kill. Most programs never wait for a child they did not fork, so what they adopt stays a zombie (the

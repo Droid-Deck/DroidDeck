@@ -1,5 +1,5 @@
 // Winlator NeuralScale Multi-Backend Upscaler Dispatcher
-//
+
 // 6-mode architecture (a legacy Automatic request maps to Full NPU or FSR 3.1 statically):
 //   1. FSR 3.1 (GPU)                 — AMD FidelityFX FSR 3.1 temporal upscaling (safe universal fallback)
 //   2. Snapdragon GSR 2 (Adreno GPU) — Qualcomm 3-pass packed YCoCg temporal upscaling (fastest)
@@ -41,21 +41,21 @@ struct WlFsr4Pipeline {
     WlSgsr2Gpu *sgsr2_gpu;
     int sgsr2_gpu_tried;
     int last_engine;
-    int history_stale;       /* frames went out unscaled (Off): the next upscaled frame starts a new history */
-    int turnip;              /* -1 = not asked yet */
+    int history_stale;       // frames went out unscaled (Off): the next upscaled frame starts a new history
+    int turnip;              // -1 = not asked yet
     int full_dx12_logged;
-    /* Game threads can record dispatches into different command buffers at the same time. */
+// Game threads can record dispatches into different command buffers at the same time.
     pthread_mutex_t mu;
 
-    /* Stand-in depth for callers that send none (XeSS makes depth optional): D32, cleared to "far". */
+// Stand-in depth for callers that send none (XeSS makes depth optional): D32, cleared to "far".
     VkImage blank_depth; VkDeviceMemory blank_depth_mem; uint32_t blank_depth_w, blank_depth_h; int blank_depth_far_zero;
-    WlRetireToken blank_depth_tok;   /* newest recording that used it */
-    /* Until a recording that clears it has run, every recording that uses it clears it again: a recording can be
-     * thrown away unsubmitted, or run before the one that cleared it first. */
+    WlRetireToken blank_depth_tok;   // newest recording that used it
+// Until a recording that clears it has run, every recording that uses it clears it again: a recording can be
+// thrown away unsubmitted, or run before the one that cleared it first.
     int blank_depth_ready;
     uint32_t blank_depth_gen, blank_depth_watch_gen;
-    WlRetireToken blank_depth_clear_tok;   /* newest recording that recorded the clear */
-    WlRetireWatch blank_depth_watch;       /* one recording that recorded the clear, for image blank_depth_watch_gen */
+    WlRetireToken blank_depth_clear_tok;   // newest recording that recorded the clear
+    WlRetireWatch blank_depth_watch;       // one recording that recorded the clear, for image blank_depth_watch_gen
 };
 
 // "" when no data dir is set: every backend then fails to load its files and frames take the blit fallback.
@@ -76,9 +76,9 @@ static void blank_depth_free(WlFsr4Pipeline *p) {
     p->blank_depth_w = p->blank_depth_h = 0;
 }
 
-/* The work is recorded into the game's command buffers, which may not have run (or been submitted) yet: a replaced
- * image goes once every recording that used it is done. The engines drop their views of it first. 0 = the release
- * could not be queued (out of memory): the image stays. */
+// The work is recorded into the game's command buffers, which may not have run (or been submitted) yet: a replaced
+// image goes once every recording that used it is done. The engines drop their views of it first. 0 = the release
+// could not be queued (out of memory): the image stays.
 static int blank_depth_retire(WlFsr4Pipeline *p) {
     wl_fsr3_gpu_forget_image(p->fsr3_gpu, p->blank_depth);
     if (p->fsr412_lite) wl_fsr412_lite_forget_image(p->fsr412_lite, p->blank_depth);
@@ -94,8 +94,8 @@ static int blank_depth_retire(WlFsr4Pipeline *p) {
     return 1;
 }
 
-/* Clears to the far plane (0 with inverted depth, 1 otherwise) and leaves it in SHADER_READ_ONLY_OPTIMAL, after any
- * earlier recording's reads or clear of it on the queue. */
+// Clears to the far plane (0 with inverted depth, 1 otherwise) and leaves it in SHADER_READ_ONLY_OPTIMAL, after any
+// earlier recording's reads or clear of it on the queue.
 static void blank_depth_clear(WlFsr4Pipeline *p, VkCommandBuffer cb) {
     VkImageSubresourceRange range = {VK_IMAGE_ASPECT_DEPTH_BIT, 0, 1, 0, 1};
     VkImageMemoryBarrier to_dst = {VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER, .srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT,
@@ -133,9 +133,9 @@ static VkImage blank_depth_use(WlFsr4Pipeline *p, VkCommandBuffer cb) {
     return p->blank_depth;
 }
 
-/* A render-sized D32 depth image cleared to the far plane (0 with inverted depth, 1 otherwise), left in
- * SHADER_READ_ONLY_OPTIMAL like a game's depth input. Only for callers that pass no depth at all: FSR 4
- * then reconstructs from colour and motion alone instead of being skipped. */
+// A render-sized D32 depth image cleared to the far plane (0 with inverted depth, 1 otherwise), left in
+// SHADER_READ_ONLY_OPTIMAL like a game's depth input. Only for callers that pass no depth at all: FSR 4
+// then reconstructs from colour and motion alone instead of being skipped.
 static VkImage blank_depth_get(WlFsr4Pipeline *p, VkCommandBuffer cb, uint32_t w, uint32_t h, int inverted) {
     if (p->blank_depth && p->blank_depth_w == w && p->blank_depth_h == h && p->blank_depth_far_zero == inverted)
         return blank_depth_use(p, cb);
@@ -172,11 +172,9 @@ static VkImage blank_depth_get(WlFsr4Pipeline *p, VkCommandBuffer cb, uint32_t w
     return blank_depth_use(p, cb);
 }
 
-/*
- * HUD string for a frame an NPU engine left to the GPU, from that frame's reason: the NPU still starting (graph
- * load, first job), busy, a failed job, a game image the NPU cannot be given, or no NPU at all (its start failed;
- * always so in the PRoot/glibc build, which has no QNN). Replaces the single "(NPU warmup)", which also showed when the NPU never ran.
- */
+// HUD string for a frame an NPU engine left to the GPU, from that frame's reason: the NPU still starting (graph
+// load, first job), busy, a failed job, a game image the NPU cannot be given, or no NPU at all (its start failed;
+// always so in the PRoot/glibc build, which has no QNN). Replaces the single "(NPU warmup)", which also showed when the NPU never ran.
 static const char *npu_gpu_tag(int full, const char *reason) {
 #ifdef DD_UPSCALE_NO_ANDROID
     (void)reason;
@@ -594,7 +592,7 @@ static int pipe_dispatch_locked(WlFsr4Pipeline *p, VkCommandBuffer cb,
     VkFormat exp_fmt = (VkFormat)frame->exposure.vk_format;
     VkFormat dst_fmt = (VkFormat)frame->output.vk_format;
     VkImageUsageFlags dst_usage = 0u;
-    int dst_no_xfer = 0;     /* tracked output without TRANSFER_DST: no copy into it may be recorded */
+    int dst_no_xfer = 0;     // tracked output without TRANSFER_DST: no copy into it may be recorded
     if (!rw || !rh || src_fmt == VK_FORMAT_UNDEFINED) {
         uint32_t w = 0, h = 0; VkFormat f = VK_FORMAT_UNDEFINED;
         if (wl_fsr4_lookup_image_info(p->vk.device, src_img, &f, &w, &h, NULL)) {

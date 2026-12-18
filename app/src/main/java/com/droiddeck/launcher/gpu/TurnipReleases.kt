@@ -23,14 +23,14 @@ object TurnipReleases {
     class Asset(val source: String, val tag: String, val name: String, val url: String, val size: Long, val linux: Boolean, val label: String,
                 val sha256: String = "", val pair: String = "", val bundle: Boolean = false,
                 val assetId: Long = 0, val updatedAt: String = "") {
-        /** "2026-10-15" from GitHub's updated_at; empty when the check did not record it. */
+        // "2026-10-15" from GitHub's updated_at; empty when the check did not record it.
         val builtOn: String get() = updatedAt.take(10)
     }
     class Check(val assets: List<Asset>, val latest: List<Pair<String, String>>, val failed: List<String>, val checkedAt: Long)
 
     private class Kind(val linux: Boolean, val label: String, val pair: String, val bundle: Boolean = false)
 
-    /** [prerelease]: a source whose bundles are all test builds offers them from pre-releases too. */
+    // [prerelease]: a source whose bundles are all test builds offers them from pre-releases too.
     private class Source(val label: String, val repo: String, val prerelease: Boolean = false, val classify: (name: String, tag: String) -> Kind?)
 
     private val SOURCES = listOf(
@@ -204,14 +204,12 @@ object TurnipReleases {
     private const val ASSET_ID_PREFIX = "asset:"
     private const val UPDATED_PREFIX = "updated:"
 
-    /** The id an open non-Adreno pair's asset was installed as, whichever build of it that was. */
+    // The id an open non-Adreno pair's asset was installed as, whichever build of it that was.
     fun installedIdAnyBuild(context: Context, asset: Asset, isInstalled: (String) -> Boolean): String? =
         downloads(context).optString(asset.name, "").takeIf { it.isNotEmpty() && isInstalled(it) }
 
-    /**
-     * An open non-Adreno pair is rebuilt in place under the same tag: a different digest, asset id
-     * or upload time than the one installed means a newer build.
-     */
+    // An open non-Adreno pair is rebuilt in place under the same tag: a different digest, asset id
+// or upload time than the one installed means a newer build.
     fun updateAvailable(context: Context, asset: Asset): Boolean {
         if (!DriverPairs.isNonAdreno(asset.pair)) return false
         val d = downloads(context)
@@ -224,7 +222,7 @@ object TurnipReleases {
             (updated.isNotEmpty() && asset.updatedAt.isNotEmpty() && updated != asset.updatedAt)
     }
 
-    /** When the installed build of [asset] was uploaded, as recorded at download ("" if unknown). */
+    // When the installed build of [asset] was uploaded, as recorded at download ("" if unknown).
     fun installedBuiltOn(context: Context, asset: Asset): String = downloads(context).optString(UPDATED_PREFIX + asset.name, "").take(10)
 
     fun isDownloaded(context: Context, id: String): Boolean {

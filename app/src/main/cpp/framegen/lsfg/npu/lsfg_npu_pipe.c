@@ -476,7 +476,7 @@ static void pipe_run_t2(lsfg_npu_pipe *p, uint64_t token, uint64_t count, int pr
         }
         if (ok && total_got > 0) {
             if (out_rot) {
-                /* Reserve last acquired slot for the rotated real frame; preceding slots are generated frames. */
+// Reserve last acquired slot for the rotated real frame; preceding slots are generated frames.
                 real_rot_buf = out_bufs[total_got - 1];
                 real_rot_slot = out_slots[total_got - 1];
                 got = total_got - 1;
@@ -490,8 +490,8 @@ static void pipe_run_t2(lsfg_npu_pipe *p, uint64_t token, uint64_t count, int pr
         int32_t t2[16];
         memset(t2, 0, sizeof t2);
         const int do_gen = got >= 1 && prev_slot >= 1 && out_slots[0] >= 1;
-        /* The HUD hold only where READY offered it, the rule t2Supported's budget counts it by: a service that offers Tier 2
-         * but not BacterIA (its slot 0 did not map) is never asked for work the budget left out. */
+// The HUD hold only where READY offered it, the rule t2Supported's budget counts it by: a service that offers Tier 2
+// but not BacterIA (its slot 0 did not map) is never asked for work the budget left out.
         const int do_bac = do_gen && atomic_load(&p->bacteria) && lsfg_npu_pipe_bac_ok(p) &&
                            ((img_w & 3u) == 0) && ((img_h & 3u) == 0);
         int flags = TFG_DO_MIPMAPS | TFG_CACHE_INV_CUR;

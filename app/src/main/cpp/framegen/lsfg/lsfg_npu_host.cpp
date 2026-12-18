@@ -1195,7 +1195,7 @@ bool NpuHost::t2Supported(VkExtent2D extent) {
     // 0.36 ms of cache work a frame call and 0.18 ms a further call. When BacterIA HUD hold is on (and supported
     // by the engine), add 5.3 ms for pool + micro-CNN + first fused blend and 1.2 ms per additional generated
     // frame (scaled by pixels and 4 / threads; measured +2.35 / +2.99 / +3.37 ms at 720p x2/x3/x4 on 4 HVX).
-    //
+
     // A game frame is one frame call (mipmaps, flow, the first generation, the rotated real frame) and one further
     // call for each generation after the first, and below 1280x720 a call takes longer than its costs. Timed in
     // the app, a frame call takes 8.6 to 9.1 ms at 960x540 and a further call 7.6 to 8.0 ms, where the costs above

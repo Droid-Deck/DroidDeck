@@ -935,12 +935,11 @@ int wl_fsr4_builtin_dispatch(WlFsr4Builtin *b, VkCommandBuffer cb,
         return 1;
     }
 
-    // =========================================================================
-    // STEP A: Finish Frame N-1 FIRST (post_a[prev] -> post_b[prev] -> dst_img)
+    // Finish frame N-1 before frame N.
     // Uses 100% Frame N-1 inputs: color_copy[prev] (full native rw x rh!),
     // ahb_out[prev] (Hexagon HTP NPU mask), rpj_buf[prev], and slot_meta[prev].
     // Updates hist_buf[prev] & rec_buf[prev] BEFORE pre_pass[cur] reads them!
-    // =========================================================================
+
     if (prev_ready) {
         const BiSlotMeta *pm = &b->slot_meta[prev];
         bi_buf_barrier(vk, cb, b->ahb_buf.buf,
@@ -1000,9 +999,8 @@ int wl_fsr4_builtin_dispatch(WlFsr4Builtin *b, VkCommandBuffer cb,
                        VK_ACCESS_TRANSFER_WRITE_BIT, VK_ACCESS_MEMORY_READ_BIT | VK_ACCESS_MEMORY_WRITE_BIT);
     }
 
-    // =========================================================================
-    // STEP B: Run Pre-Pass for Frame N (reads JUST-UPDATED hist[prev]/rec[prev]!)
-    // =========================================================================
+    // Run frame N's pre-pass after updating frame N-1 history.
+
     VkDescriptorImageInfo c_ii   = { b->sampler_linear,  color_v, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL };
     VkDescriptorImageInfo mv_ii  = { b->sampler_nearest, mv_v,    VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL };
     VkDescriptorImageInfo dep_ii = { b->sampler_nearest, dep_v,   VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL };
@@ -1075,10 +1073,9 @@ int wl_fsr4_builtin_dispatch(WlFsr4Builtin *b, VkCommandBuffer cb,
     vk->CmdPushConstants(cb, b->pl_pre, VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof pre_pc, &pre_pc);
     vk->CmdDispatch(cb, (BI_LR_W + 7u) / 8u, (BI_LR_H + 7u) / 8u, 1u);
 
-    // =========================================================================
-    // STEP C: Snapshot Frame N's native rw x rh color into color_copy[cur]
+    // Snapshot frame N's native-resolution color for the next frame.
     // so Frame N+1's post_a[cur] has exact temporally matched native pixels!
-    // =========================================================================
+
     bi_img_barrier(vk, cb, color_img, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
                    VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT,
                    VK_ACCESS_SHADER_READ_BIT, VK_ACCESS_TRANSFER_READ_BIT);
@@ -1126,9 +1123,8 @@ int wl_fsr4_builtin_dispatch(WlFsr4Builtin *b, VkCommandBuffer cb,
         .valid = 1,
     };
 
-    // =========================================================================
-    // STEP D: Signal GPU retire & wake Hexagon HTP NPU worker for slot[cur]
-    // =========================================================================
+    // Signal GPU retirement and wake the NPU worker.
+
     bi_buf_barrier(vk, cb, b->ahb_buf.buf, (VkDeviceSize)cur * WL_FSR4_BUILTIN_IN_BYTES, WL_FSR4_BUILTIN_IN_BYTES,
                    VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT | VK_PIPELINE_STAGE_HOST_BIT,
                    VK_ACCESS_SHADER_WRITE_BIT, VK_ACCESS_TRANSFER_WRITE_BIT | VK_ACCESS_HOST_READ_BIT);

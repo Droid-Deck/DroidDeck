@@ -1,25 +1,22 @@
-/*
- * VK_LAYER_DROIDDECK_xclipse: workarounds for Samsung's Xclipse driver loaded through libhybris.
- *
- * 1. bionic environ. A glibc process never initializes bionic's `environ`; the driver's
- *    AMD-derived shader compiler walks it for AMD_SC_* settings and crashed on the NULL.
- *    Once instance creation has loaded the driver, point it at a snapshot of ours.
- * 2. YCbCr immutable samplers in compute. Compute pipelines whose layout binds an array of
- *    immutable YCbCr-conversion samplers fail to compile (VK_ERROR_UNKNOWN); gamescope's
- *    composite shaders all bind one. Such bindings get a plain linear sampler instead, so only
- *    multi-planar (NV12) layers sample incorrectly.
- * 3. Calibrated timestamps. The driver has only VK_EXT_calibrated_timestamps, but the bridge
- *    lists the KHR names too, and Wine calls those; the loader then aborts (it took down Wine's
- *    explorer.exe and with it every game window). The KHR entry points forward to the EXT ones.
- * 4. BC4/BC5 filtering. The libhybris compat layer emulates BC textures; BC4/BC5 decode into
- *    R16/R16G16 images, for which this driver advertises no linear filtering, so DXVK would
- *    treat them as unfilterable. The layer reports linear filtering for BC4/BC5 where they are
- *    sampled at all (RDNA filters 16-bit normalized formats; at worst they sample unfiltered).
- * 5. textureCompressionBC. The compat layer emulates BC formats but keeps the feature bit off;
- *    DXVK before 3.0 (the last that fits this driver's 128 bytes of push constants) requires
- *    it. The layer reports it while BC formats are sampleable and clears it at device creation.
- * Everything else passes straight through.
- */
+// VK_LAYER_DROIDDECK_xclipse: workarounds for Samsung's Xclipse driver loaded through libhybris.
+// 1. bionic environ. A glibc process never initializes bionic's `environ`; the driver's
+// AMD-derived shader compiler walks it for AMD_SC_* settings and crashed on the NULL.
+// Once instance creation has loaded the driver, point it at a snapshot of ours.
+// 2. YCbCr immutable samplers in compute. Compute pipelines whose layout binds an array of
+// immutable YCbCr-conversion samplers fail to compile (VK_ERROR_UNKNOWN); gamescope's
+// composite shaders all bind one. Such bindings get a plain linear sampler instead, so only
+// multi-planar (NV12) layers sample incorrectly.
+// 3. Calibrated timestamps. The driver has only VK_EXT_calibrated_timestamps, but the bridge
+// lists the KHR names too, and Wine calls those; the loader then aborts (it took down Wine's
+// explorer.exe and with it every game window). The KHR entry points forward to the EXT ones.
+// 4. BC4/BC5 filtering. The libhybris compat layer emulates BC textures; BC4/BC5 decode into
+// R16/R16G16 images, for which this driver advertises no linear filtering, so DXVK would
+// treat them as unfilterable. The layer reports linear filtering for BC4/BC5 where they are
+// sampled at all (RDNA filters 16-bit normalized formats; at worst they sample unfiltered).
+// 5. textureCompressionBC. The compat layer emulates BC formats but keeps the feature bit off;
+// DXVK before 3.0 (the last that fits this driver's 128 bytes of push constants) requires
+// it. The layer reports it while BC formats are sampleable and clears it at device creation.
+// Everything else passes straight through.
 #define _GNU_SOURCE
 #include <vulkan/vk_layer.h>
 #include <vulkan/vulkan.h>
@@ -34,8 +31,8 @@
 
 extern char **environ;
 
-/* The loader's dispatch table pointer heads every dispatchable object: an instance shares it
- * with its physical devices, a device with its queues and command buffers. */
+// The loader's dispatch table pointer heads every dispatchable object: an instance shares it
+// with its physical devices, a device with its queues and command buffers.
 typedef void *dispatch_key;
 static dispatch_key key_of(const void *object) { return *(dispatch_key *)object; }
 
@@ -65,7 +62,7 @@ struct device_data {
 };
 static struct instance_data instances[MAX_OBJECTS];
 static struct device_data devices[MAX_OBJECTS];
-/* The live YCbCr samplers each device created, so set layouts can recognise them. Guarded by lock. */
+// The live YCbCr samplers each device created, so set layouts can recognise them. Guarded by lock.
 static struct ycbcr_sampler { VkDevice device; VkSampler sampler; } *ycbcr_samplers;
 static size_t ycbcr_count, ycbcr_capacity;
 
@@ -81,7 +78,7 @@ static struct device_data *device_by_key(dispatch_key key) {
     return NULL;
 }
 
-/* Entries are never freed while their object lives, so a looked-up copy of the pointers is safe. */
+// Entries are never freed while their object lives, so a looked-up copy of the pointers is safe.
 static struct instance_data instance_of(const void *object) {
     struct instance_data copy = {0};
     pthread_mutex_lock(&lock);
@@ -102,7 +99,7 @@ static struct device_data device_of(const void *object) {
 
 static void fix_bionic_environ(void) {
     void *common = dlopen("libhybris-common.so.1", RTLD_NOW | RTLD_NOLOAD);
-    if (!common) return; /* not a libhybris driver */
+    if (!common) return; // not a libhybris driver
     void *(*h_dlopen)(const char *, int) = (void *(*)(const char *, int))dlsym(common, "hybris_dlopen");
     void *(*h_dlsym)(void *, const char *) = (void *(*)(void *, const char *))dlsym(common, "hybris_dlsym");
     if (!h_dlopen || !h_dlsym) return;
@@ -118,8 +115,7 @@ static void fix_bionic_environ(void) {
     if (debug) fprintf(stderr, "xclipse layer: bionic environ set (%zu entries)\n", count);
 }
 
-/* ---- instance ---- */
-
+// instance
 static VkResult VKAPI_CALL create_instance(const VkInstanceCreateInfo *info, const VkAllocationCallbacks *allocator,
                                            VkInstance *instance) {
     VkLayerInstanceCreateInfo *chain = (VkLayerInstanceCreateInfo *)info->pNext;
@@ -167,7 +163,7 @@ static VkResult VKAPI_CALL time_domains_khr(VkPhysicalDevice physical, uint32_t 
     return ext(physical, count, domains);
 }
 
-/* BC formats sampleable below us although the driver's feature bit is off: the compat layer emulates them. */
+// BC formats sampleable below us although the driver's feature bit is off: the compat layer emulates them.
 static int bc_emulated(VkPhysicalDevice physical) {
     struct instance_data data = instance_of(physical);
     if (!data.features || !data.format_properties) return 0;
@@ -217,10 +213,9 @@ static void VKAPI_CALL get_format_properties2(VkPhysicalDevice physical, VkForma
     }
 }
 
-/* ---- device ---- */
-
-/* The size of each structure a VkDeviceCreateInfo chain may hold (device_chain.inc, generated from the
- * Vulkan registry), plus the loader's own; 0 for anything else. */
+// device
+// The size of each structure a VkDeviceCreateInfo chain may hold (device_chain.inc, generated from the
+// Vulkan registry), plus the loader's own; 0 for anything else.
 static size_t chain_size(VkStructureType type) {
     switch (type) {
 #define DEVICE_CHAIN(stype, name) case stype: return sizeof(name);
@@ -240,10 +235,10 @@ static void free_chain_copy(struct chain_copy *copy) {
     copy->count = 0;
 }
 
-/* The chain with textureCompressionBC cleared in a copy of the VkPhysicalDeviceFeatures2 that enables
- * it: every structure up to it is copied into [copy], the rest is shared. The caller's structures are
- * never written. *head_out stays [head] when nothing needs clearing, or when a structure ahead of it
- * is unknown to this build (newer than its Vulkan headers); the compat layer then refuses the bit. */
+// The chain with textureCompressionBC cleared in a copy of the VkPhysicalDeviceFeatures2 that enables
+// it: every structure up to it is copied into [copy], the rest is shared. The caller's structures are
+// never written. *head_out stays [head] when nothing needs clearing, or when a structure ahead of it
+// is unknown to this build (newer than its Vulkan headers); the compat layer then refuses the bit.
 static VkResult chain_without_bc(const void *head, struct chain_copy *copy, const void **head_out) {
     *head_out = head;
     const VkBaseInStructure *target = NULL;
@@ -267,7 +262,7 @@ static VkResult chain_without_bc(const void *head, struct chain_copy *copy, cons
         last = node;
         if (p == target) {
             ((VkPhysicalDeviceFeatures2 *)node)->features.textureCompressionBC = VK_FALSE;
-            *head_out = first; /* its pNext still leads to the caller's remaining structures */
+            *head_out = first; // its pNext still leads to the caller's remaining structures
             return VK_SUCCESS;
         }
     }
@@ -286,7 +281,7 @@ static VkResult VKAPI_CALL create_device(VkPhysicalDevice physical, const VkDevi
     if (!next_create) return VK_ERROR_INITIALIZATION_FAILED;
 
     VkDeviceCreateInfo patched = *info;
-    /* An emulated textureCompressionBC never reaches the compat layer, which refuses the bit. */
+// An emulated textureCompressionBC never reaches the compat layer, which refuses the bit.
     int strip_bc = bc_emulated(physical);
     VkPhysicalDeviceFeatures plain_features;
     if (strip_bc && info->pEnabledFeatures && info->pEnabledFeatures->textureCompressionBC) {
@@ -367,7 +362,7 @@ static VkResult VKAPI_CALL create_sampler(VkDevice device, const VkSamplerCreate
         struct ycbcr_sampler *grown = realloc(ycbcr_samplers, capacity * sizeof(*grown));
         if (!grown) {
             pthread_mutex_unlock(&lock);
-            /* An untracked YCbCr sampler would reach a compute layout unreplaced: fail instead. */
+// An untracked YCbCr sampler would reach a compute layout unreplaced: fail instead.
             PFN_vkDestroySampler destroy = device_of(device).destroy_sampler;
             if (destroy) destroy(device, *sampler, allocator);
             *sampler = VK_NULL_HANDLE;
@@ -393,7 +388,7 @@ static void VKAPI_CALL destroy_sampler(VkDevice device, VkSampler sampler, const
     if (next) next(device, sampler, allocator);
 }
 
-/* Called with lock held. */
+// Called with lock held.
 static int is_ycbcr(VkDevice device, VkSampler sampler) {
     for (size_t k = 0; sampler && k < ycbcr_count; k++)
         if (ycbcr_samplers[k].device == device && ycbcr_samplers[k].sampler == sampler) return 1;
@@ -422,7 +417,7 @@ static VkResult VKAPI_CALL create_set_layout(VkDevice device, const VkDescriptor
     for (uint32_t b = 0; b < info->bindingCount; b++) {
         bindings[b] = info->pBindings[b];
         if (!(bindings[b].stageFlags & VK_SHADER_STAGE_COMPUTE_BIT) || !bindings[b].pImmutableSamplers) continue;
-        /* Without the replacement the driver would see the samplers it cannot compile: fail instead. */
+// Without the replacement the driver would see the samplers it cannot compile: fail instead.
         if (!(arrays[b] = malloc(bindings[b].descriptorCount * sizeof(VkSampler)))) goto done;
         pthread_mutex_lock(&lock);
         for (uint32_t s = 0; s < bindings[b].descriptorCount; s++) {
@@ -443,10 +438,9 @@ done:
     return result;
 }
 
-/* ---- dispatch ---- */
-
+// dispatch
 static PFN_vkVoidFunction device_hook(const char *name) {
-    if (!strcmp(name, "vkGetDeviceProcAddr")) return NULL; /* handled by the caller */
+    if (!strcmp(name, "vkGetDeviceProcAddr")) return NULL; // handled by the caller
     if (!strcmp(name, "vkDestroyDevice")) return (PFN_vkVoidFunction)destroy_device;
     if (!strcmp(name, "vkCreateSampler")) return (PFN_vkVoidFunction)create_sampler;
     if (!strcmp(name, "vkDestroySampler")) return (PFN_vkVoidFunction)destroy_sampler;

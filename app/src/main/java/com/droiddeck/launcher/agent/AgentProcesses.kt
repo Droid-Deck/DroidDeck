@@ -5,10 +5,8 @@ import android.os.SystemClock
 import androidx.annotation.VisibleForTesting
 import java.io.File
 
-/**
- * Linux userland processes, read from /proc: proot runs them as real processes under the app's
- * own uid, so the app can list and end them without a shell.
- */
+// Linux userland processes, read from /proc: proot runs them as real processes under the app's
+// own uid, so the app can list and end them without a shell.
 object AgentProcesses {
     data class Proc(
         val pid: Int, val ppid: Int, val name: String, val args: String,
@@ -22,7 +20,7 @@ object AgentProcesses {
     @VisibleForTesting
     internal class Stat(val pid: Int, val ppid: Int, val ticks: Long, val startTicks: Long, val rssPages: Long)
 
-    /** Guest processes, those under [turnPid] (the agent's current turn) first. */
+    //  Guest processes, those under [turnPid] (the agent's current turn) first.
     @Synchronized
     fun snapshot(turnPid: Int): List<Proc> {
         val me = Process.myPid()
@@ -62,7 +60,7 @@ object AgentProcesses {
         return out.sortedWith(compareByDescending<Proc> { it.agent }.thenBy { it.seconds })
     }
 
-    /** Ends [pid] and everything it started, children first so none is left to be re-parented. */
+    //  Ends [pid] and everything it started, children first so none is left to be re-parented.
     fun killTree(pid: Int) {
         if (pid <= 0) return
         val children = HashMap<Int, MutableList<Int>>()
@@ -82,7 +80,7 @@ object AgentProcesses {
 
     fun alive(pid: Int) = pid > 0 && File("/proc/$pid").exists()
 
-    /** Processes whose command line contains [text], for ending a build the app did not start. */
+    //  Processes whose command line contains [text], for ending a build the app did not start.
     fun find(text: String): List<Int> = File("/proc").listFiles().orEmpty().mapNotNull { dir ->
         val pid = dir.name.toIntOrNull() ?: return@mapNotNull null
         if (pid == Process.myPid()) return@mapNotNull null
@@ -94,7 +92,7 @@ object AgentProcesses {
         File(dir, "status").useLines { lines -> lines.first { it.startsWith("Uid:") }.split(Regex("\\s+"))[1].toInt() == uid }
     }.getOrDefault(false)
 
-    /** `/proc/<pid>/stat`: the name in parentheses may hold spaces, so fields count from its end. */
+    //  `/proc/<pid>/stat`: the name in parentheses may hold spaces, so fields count from its end.
     @VisibleForTesting
     internal fun parseStat(text: String): Stat {
         val pid = text.substringBefore(' ').toInt()
@@ -102,7 +100,7 @@ object AgentProcesses {
         return Stat(pid, f[1].toInt(), f[11].toLong() + f[12].toLong(), f[19].toLong(), f[21].toLong())
     }
 
-    /** The pid of a [java.lang.Process] the app started. */
+    //  The pid of a [java.lang.Process] the app started.
     fun pidOf(process: java.lang.Process): Int =
         com.droiddeck.launcher.core.HostProcess.pidOf(process).coerceAtLeast(0)
 }

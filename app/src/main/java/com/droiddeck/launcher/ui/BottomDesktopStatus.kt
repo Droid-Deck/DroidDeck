@@ -23,7 +23,7 @@ import androidx.compose.ui.unit.sp
 import com.droiddeck.launcher.R
 import com.droiddeck.launcher.session.BottomDesktop
 
-/** What the bottom screen shows while the desktop is not drawing: the session loading screen's throbber and a line of text. */
+//  What the bottom screen shows while the desktop is not drawing: the session loading screen's throbber and a line of text.
 @Composable
 internal fun BottomDesktopStatus(state: BottomDesktop.State, onStart: () -> Unit) {
     val colors = MaterialTheme.colorScheme

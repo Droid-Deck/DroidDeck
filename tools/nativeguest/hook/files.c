@@ -1,6 +1,6 @@
 // Part of libddnatv-hook.so, included by ddnatv-hook.c (one translation unit, so the
 // parts share their static functions and are built with the same command as before).
-//
+
 // Opening, creating and inspecting files: open, fopen, temporary files, directories, the stat family.
 
 #ifndef DDNATV_HOST_TEST
@@ -547,7 +547,6 @@ int fchmodat2(int dirfd, const char *pathname, mode_t mode, int flags) {
     return fchmodat(dirfd, target, mode, 0);
 }
 
-
 // Hook fopen
 FILE *fopen(const char *pathname, const char *mode) {
     static FILE *(*orig_fopen)(const char *, const char *) = NULL;
@@ -985,4 +984,4 @@ int statx(int dirfd, const char *pathname, int flags, unsigned int mask, struct 
     return ret;
 }
 
-#endif /* !DDNATV_HOST_TEST */
+#endif // !DDNATV_HOST_TEST

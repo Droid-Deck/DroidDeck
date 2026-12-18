@@ -113,7 +113,7 @@ const val PROTON_TAB = "proton"
 
 const val FEX_TAB = "fexBuilds"
 
-/** The rows under a Proton: its DXVK and VKD3D-Proton, and the device's FEX builds that every Proton runs with. */
+// The rows under a Proton: its DXVK and VKD3D-Proton, and the device's FEX builds that every Proton runs with.
 internal val COMPONENT_LINES = listOf("dxvk", "vkd3d", FEX_TAB)
 
 private class InstalledItem(

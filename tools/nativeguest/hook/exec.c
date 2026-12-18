@@ -1,6 +1,6 @@
 // Part of libddnatv-hook.so, included by ddnatv-hook.c (one translation unit, so the
 // parts share their static functions and are built with the same command as before).
-//
+
 // execve() and posix_spawn(): rootfs programs through ld.so with the hook, scripts through their
 // interpreter, Android programs with Android's environment.
 

@@ -184,7 +184,7 @@ internal fun AgentSetupView(modifier: Modifier, firstControl: Modifier = Modifie
     }
 }
 
-/** Picks one of [harness]'s providers and saves its key, or a custom server's address. */
+// Picks one of [harness]'s providers and saves its key, or a custom server's address.
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun KeyPanel(harness: AgentHarness, onSaved: () -> Unit) {
@@ -307,7 +307,7 @@ private fun action(step: Step): Int = when (step) {
     Step.PREPARE -> R.string.agent_action_prepare
 }
 
-/** The pairing DroidDeck already uses for the phantom process fix; the agent reuses its key. */
+// The pairing DroidDeck already uses for the phantom process fix; the agent reuses its key.
 private fun pair(context: android.content.Context) {
     if (QuestExperimental.isSupported()) return AgentSetup.trustOnDevice(context)
     if (!WirelessAdbPairingService.notificationsEnabled(context)) {

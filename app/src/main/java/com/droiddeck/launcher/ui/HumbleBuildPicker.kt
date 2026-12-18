@@ -62,7 +62,7 @@ internal fun HumbleVersionButton(installed: InstalledStoreGame, enabled: Boolean
     }
 }
 
-/** Humble lists a download per platform, often several files each (32/64-bit, archive or installer); this picks one. */
+//  Humble lists a download per platform, often several files each (32/64-bit, archive or installer); this picks one.
 @Composable
 internal fun HumbleBuildPicker(requested: CatalogItem, onDismiss: () -> Unit) {
     val ctx = LocalContext.current

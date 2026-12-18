@@ -264,7 +264,7 @@ public final class WaylandCompositor {
 
     public static native void nativeStart(String xdgRuntimeDir);
 
-    /** Nanoseconds of the compositor's own GPU work while timing is on, or -1 when it is not timed. */
+    // Nanoseconds of the compositor's own GPU work while timing is on, or -1 when it is not timed.
     public static native long nativeGpuBusyNs();
     public static native void nativeSetGpuTiming(boolean on);
 
@@ -314,7 +314,7 @@ public final class WaylandCompositor {
 
     private static native String nativeDisplayDriver();
 
-    /** Why the compositor cannot present, or "" while it can (or before the library is loaded). */
+    // Why the compositor cannot present, or "" while it can (or before the library is loaded).
     public static String compositorFault() {
         try {
             return nativeCompositorFault();
@@ -323,7 +323,7 @@ public final class WaylandCompositor {
         }
     }
 
-    /** The driver that answered for the display, as it reports itself; "" when not known yet. */
+    // The driver that answered for the display, as it reports itself; "" when not known yet.
     public static String displayDriver() {
         try {
             return nativeDisplayDriver();
@@ -378,7 +378,6 @@ public final class WaylandCompositor {
 
     public static native void nativeResetFirstFrame();
 
-
     public static final int HDR_MODE_OFF = 0, HDR_MODE_ON = 1, HDR_MODE_FORCE = 2, HDR_MODE_TONEMAP = 3;
 
     public static native void nativeSetHdrRequest(int mode, String source, boolean dxvkHdr, boolean zeroCopyForced);
@@ -424,7 +423,6 @@ public final class WaylandCompositor {
 
     public static native void nativeSetScaleMode(int fullscreenMode, int screenAlignment);
     public static native void nativeSetZoom(float zoom);
-
 
     public static native void nativeSetUpscaler(int mode);
 

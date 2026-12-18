@@ -61,7 +61,7 @@ object ProtonExtras {
         Tool(BIONIC, "DroidDeck-Bionic", "DroidDeck-Bionic", "Droid-Deck/DroidDeck-Proton", Regex("^DroidDeck-Bionic-.*aarch64\\.tar\\.(gz|xz)$"), prereleases = true),
     )
 
-    /** The sources offered on this device: DroidDeck-Bionic only with Run without proot on. */
+    // The sources offered on this device: DroidDeck-Bionic only with Run without proot on.
     fun offered(context: Context): List<Tool> = tools.filter { it.id != BIONIC || NativeGuest.enabled(context) }
 
     private fun home(context: Context) = File(LinuxRuntime.rootDir(context), "root")
@@ -74,7 +74,7 @@ object ProtonExtras {
 
     fun installedAll(context: Context, tool: Tool): List<String> = installedIn(toolsDir(context), tool)
 
-    /** DroidDeck-Bionic counts only without proot: with proot its launches fall back to DroidDeck-Proton. */
+    // DroidDeck-Bionic counts only without proot: with proot its launches fall back to DroidDeck-Proton.
     fun ownProtonInstalled(context: Context): Boolean =
         installedAll(context, tools.first { it.id == OWN }).isNotEmpty() ||
             NativeGuest.enabled(context) && installedAll(context, tools.first { it.id == BIONIC }).isNotEmpty()
@@ -346,7 +346,7 @@ object ProtonExtras {
     // leaves them for this.
     private val REPLACED = setOf(OWN, BIONIC, ANTICHEAT)
 
-    /** The older builds an install left in place, which [tidy] removes. */
+    // The older builds an install left in place, which [tidy] removes.
     fun untidy(context: Context): Set<String> =
         tools.filter { it.id in REPLACED }.flatMapTo(HashSet()) { installedAll(context, it).dropLast(1) }
 
@@ -405,7 +405,7 @@ object ProtonExtras {
         return null
     }
 
-    /** Downloads the newest build of [tool] ahead of the runtime it installs into; [install] verifies and unpacks it later. */
+    // Downloads the newest build of [tool] ahead of the runtime it installs into; [install] verifies and unpacks it later.
     fun prefetch(context: Context, tool: Tool, onProgress: (String, Int) -> Unit): String? {
         installLock.lock()
         return try {

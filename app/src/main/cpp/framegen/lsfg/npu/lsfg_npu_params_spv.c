@@ -1,13 +1,13 @@
-/* SPDX-License-Identifier: GPL-3.0-or-later */
+// SPDX-License-Identifier: GPL-3.0-or-later
 
-/* lsfg_npu_params: a symbolic evaluator for the SPIR-V compute shaders of the frame-generation passes.
- *
- * Every value becomes a node of a hash-consed expression DAG whose leaves are texture samples, invocation ids,
- * image sizes, uniform fields and constants; constants fold at the node's own precision (half or float). A node can
- * be read back as a Laurent polynomial over leaves, whose coefficients are float64 sums in insertion order. Only
- * the instructions these passes use are accepted; anything else, and any branch that does not fold to a constant,
- * is a refusal. Compile with -ffp-contract=off. */
-/* "The reference" in these files' comments is the Python packer whose bytes this code reproduces. */
+//  lsfg_npu_params: a symbolic evaluator for the SPIR-V compute shaders of the frame-generation passes.
+
+// Every value becomes a node of a hash-consed expression DAG whose leaves are texture samples, invocation ids,
+// image sizes, uniform fields and constants; constants fold at the node's own precision (half or float). A node can
+// be read back as a Laurent polynomial over leaves, whose coefficients are float64 sums in insertion order. Only
+// the instructions these passes use are accepted; anything else, and any branch that does not fold to a constant,
+// is a refusal. Compile with -ffp-contract=off.
+// "The reference" in these files' comments is the Python packer whose bytes this code reproduces.
 #include "lsfg_npu_params_int.h"
 
 #include <math.h>
@@ -16,8 +16,8 @@
 #include <stdlib.h>
 #include <string.h>
 
-/* Budgets, so that no file can make the evaluator run away (the real modules need about 23 KB, an id bound of 1200,
-   2200 nodes and 16000 polynomial terms). */
+//  Budgets, so that no file can make the evaluator run away (the real modules need about 23 KB, an id bound of 1200,
+//    2200 nodes and 16000 polynomial terms).
 #define MAX_BYTES (1 << 17)
 #define MAX_BOUND (1 << 14)
 #define MAX_NODES (1 << 13)
@@ -47,7 +47,7 @@ int lnp_grow(void** p, int* cap, int need, size_t elem) {
 
 double lnp_f32(double v) { return (double)(float)v; }
 
-/* double to the nearest half (ties to even), as numpy's float16 of a double */
+// double to the nearest half (ties to even), as numpy's float16 of a double
 double lnp_half(double v) {
     if (v != v || v == 0.0 || isinf(v)) return v;
     int ex;
@@ -68,7 +68,7 @@ static double half_bits(uint32_t h) {
 
 static float f32_bits(uint32_t w) { float f; memcpy(&f, &w, 4); return f; }
 
-/* ------------------------------------------------------------------------------------------------ the DAG */
+// ------------------------------------------------------------------------------------------------ the DAG
 static uint64_t mix64(uint64_t h, uint64_t v) {
     h ^= v + 0x9e3779b97f4a7c15ULL + (h << 6) + (h >> 2);
     return h * 0xff51afd7ed558ccdULL;
@@ -78,7 +78,7 @@ static uint64_t node_hash(const lnp_node* n) {
     uint64_t h = mix64(n->op, ((uint64_t)n->dt << 8) | n->na);
     for (int k = 0; k < n->na; k++) h = mix64(h, (uint64_t)(uint32_t)n->a[k]);
     if (n->op == OP_CONST && n->dt <= DT_F32) {
-        double f = n->fv == 0.0 ? 0.0 : n->fv;     /* 0.0 == -0.0 */
+        double f = n->fv == 0.0 ? 0.0 : n->fv;     // 0.0 == -0.0
         uint64_t b;
         memcpy(&b, &f, 8);
         return mix64(h, b);
@@ -90,14 +90,14 @@ static uint64_t node_hash(const lnp_node* n) {
 static int node_eq(const lnp_node* x, const lnp_node* y) {
     if (x->op != y->op || x->dt != y->dt || x->na != y->na) return 0;
     for (int k = 0; k < x->na; k++) if (x->a[k] != y->a[k]) return 0;
-    if (x->op == OP_CONST && x->dt <= DT_F32) return x->fv == y->fv;   /* NaN never equal */
+    if (x->op == OP_CONST && x->dt <= DT_F32) return x->fv == y->fv;   // NaN never equal
     for (int k = 0; k < 5; k++) if (x->iv[k] != y->iv[k]) return 0;
     return 1;
 }
 
 static int is_commutative(int op) { return op == OP_ADD || op == OP_MUL || op == OP_IADD || op == OP_IMUL || op == OP_EQ || op == OP_NE; }
 
-/* returns the node id, or -1 when out of memory */
+// returns the node id, or -1 when out of memory
 static int mk(lnp_spv* s, lnp_node n) {
     if (is_commutative(n.op) && n.na == 2 && n.a[0] > n.a[1]) { int t = n.a[0]; n.a[0] = n.a[1]; n.a[1] = t; }
     if (s->nnode * 2 >= s->hcap) {
@@ -128,10 +128,10 @@ static int mk(lnp_spv* s, lnp_node n) {
 
 static int is_const(const lnp_spv* s, int i) { return s->node[i].op == OP_CONST; }
 static int is_float(int dt) { return dt == DT_F16 || dt == DT_F32; }
-/* a constant's value as a double (Python's float() of it) */
+// a constant's value as a double (Python's float() of it)
 static double cval(const lnp_spv* s, int i) { return is_float(s->node[i].dt) ? s->node[i].fv : (double)s->node[i].iv[0]; }
 
-/* a constant of type dt from a double or an integer (is_int), normalised as the reference does */
+// a constant of type dt from a double or an integer (is_int), normalised as the reference does
 static int mk_const(lnp_spv* s, int dt, double f, int64_t iv, int is_int) {
     lnp_node n;
     memset(&n, 0, sizeof n);
@@ -142,8 +142,8 @@ static int mk_const(lnp_spv* s, int dt, double f, int64_t iv, int is_int) {
     else if (dt == DT_B) n.iv[0] = is_int ? iv != 0 : f != 0.0;
     else {
         if (!is_int) {
-            if (!(fabs(f) < 9.2e18)) return -2;   /* int() of inf / nan: refused */
-            iv = (int64_t)f;                       /* truncation */
+            if (!(fabs(f) < 9.2e18)) return -2;   // int() of inf / nan: refused
+            iv = (int64_t)f;                       // truncation
         }
         uint32_t u = (uint32_t)(uint64_t)iv;
         n.iv[0] = dt == DT_U32 ? (int64_t)u : (int64_t)(int32_t)u;
@@ -165,13 +165,13 @@ static int un(lnp_spv* s, int op, int x, int dt) {
     if (s->node[x].dt != dt || !is_float(dt)) return -2;
     if (is_const(s, x)) {
         double v = s->node[x].fv, r = op == OP_NEG ? -v : exp(v);
-        if (!isinf(r) || isinf(v)) return mk_const(s, dt, r, 0, 0);   /* an overflowing exp is not folded */
+        if (!isinf(r) || isinf(v)) return mk_const(s, dt, r, 0, 0);   // an overflowing exp is not folded
     }
     if (op == OP_NEG && s->node[x].op == OP_NEG) return s->node[x].a[0];
     return mk_op(s, op, dt, 1, x, 0, 0);
 }
 
-/* -2: operands that are not of the result's type */
+// -2: operands that are not of the result's type
 static int bin(lnp_spv* s, int op, int x, int y, int dt) {
     if (x < 0 || y < 0) return x < y ? x : y;
     if (s->node[x].dt != dt || s->node[y].dt != dt || is_float(dt) == (op == OP_IADD || op == OP_ISUB || op == OP_IMUL)) return -2;
@@ -186,7 +186,7 @@ static int bin(lnp_spv* s, int op, int x, int y, int dt) {
             if (op == OP_ADD) r = a + b;
             else if (op == OP_SUB) r = a - b;
             else if (op == OP_MUL) r = a * b;
-            else if (op == OP_DIV) r = b != 0.0 ? a / b : INFINITY;   /* the reference folds x / 0 to +inf */
+            else if (op == OP_DIV) r = b != 0.0 ? a / b : INFINITY;   // the reference folds x / 0 to +inf
             else if (op == OP_STEP) r = b < a ? 0.0 : 1.0;
             else goto nofold;
             int k = mk_const(s, dt, r, 0, 0);
@@ -223,14 +223,14 @@ static int cvt(lnp_spv* s, int x, int dt, int kind) {
     return mk_op(s, kind, dt, 1, x, 0, 0);
 }
 
-/* ------------------------------------------------------------------------------------------------ polynomials */
+// ------------------------------------------------------------------------------------------------ polynomials
 static uint64_t mono_hash(const int32_t* p, int n) {
     uint64_t h = 1469598103934665603ULL;
     for (int k = 0; k < 2 * n; k++) h = mix64(h, (uint64_t)(uint32_t)p[k]);
     return h;
 }
 
-/* interns the monomial of n (leaf, power) pairs (sorted by leaf, no zero power); returns its id or -1 */
+// interns the monomial of n (leaf, power) pairs (sorted by leaf, no zero power); returns its id or -1
 static int mono_id(lnp_spv* s, const int32_t* p, int n) {
     if (s->nmono * 2 >= s->mhcap) {
         int cap = s->mhcap ? s->mhcap * 2 : 4096;
@@ -261,7 +261,7 @@ static int mono_id(lnp_spv* s, const int32_t* p, int n) {
     return s->nmono - 1;
 }
 
-/* the scratch accumulator: an ordered list of (monomial, coefficient) with a lookup table */
+// the scratch accumulator: an ordered list of (monomial, coefficient) with a lookup table
 static int acc_reset(lnp_spv* s, int max) {
     int need = 16;
     while (need < 2 * max) need *= 2;
@@ -287,7 +287,7 @@ static int acc_find(lnp_spv* s, int mono, size_t* slot) {
     return -1;
 }
 
-/* r[k] = r.get(k, 0.0) + v, keeping first-insertion order */
+// r[k] = r.get(k, 0.0) + v, keeping first-insertion order
 static void acc_add(lnp_spv* s, int* n, int mono, double v) {
     size_t slot;
     int k = acc_find(s, mono, &slot);
@@ -297,7 +297,7 @@ static void acc_add(lnp_spv* s, int* n, int mono, double v) {
     s->atab[slot] = ++*n;
 }
 
-/* stores the accumulator (zero coefficients dropped) as node i's polynomial */
+// stores the accumulator (zero coefficients dropped) as node i's polynomial
 static int acc_store(lnp_spv* s, int i, int n) {
     if (LNP_GROW(s->term, s->cterm, s->nterm + n)) return -1;
     int off = s->nterm, m = 0;
@@ -317,8 +317,8 @@ static int leaf_poly(lnp_spv* s, int i) {
     return acc_store(s, i, 1);
 }
 
-#define MAX_POWER (1 << 20)   /* far above any shader's; sums and negations of powers stay in range */
-/* the product of polynomials p and q into the accumulator; returns its size, -2 if over the reference's caps */
+#define MAX_POWER (1 << 20)   // far above any shader's; sums and negations of powers stay in range
+// the product of polynomials p and q into the accumulator; returns its size, -2 if over the reference's caps
 static int pmul(lnp_spv* s, const lnp_term* p, int np, const lnp_term* q, int nq) {
     if ((int64_t)np * nq > 4096) return -2;
     if (acc_reset(s, np * nq > 0 ? np * nq : 1)) return -1;
@@ -342,7 +342,7 @@ static int pmul(lnp_spv* s, const lnp_term* p, int np, const lnp_term* q, int nq
             acc_add(s, &n, m, p[a].c * q[b].c);
         }
     }
-    return n;   /* entries; zero ones are dropped when stored */
+    return n;   // entries; zero ones are dropped when stored
 }
 
 static int live_count(const lnp_spv* s, int n) {
@@ -351,7 +351,7 @@ static int live_count(const lnp_spv* s, int n) {
     return live;
 }
 
-/* node i's polynomial from its arguments' (all computed) */
+// node i's polynomial from its arguments' (all computed)
 static int poly_node(lnp_spv* s, int i) {
     const lnp_node* nd = &s->node[i];
     int op = nd->op, n;
@@ -401,7 +401,7 @@ static int poly_node(lnp_spv* s, int i) {
             qt = &inv;
             nq = 1;
         }
-        /* p may live in the term pool that pmul's mono_id never moves; the accumulator is separate */
+        // p may live in the term pool that pmul's mono_id never moves; the accumulator is separate
         n = pmul(s, s->term + p.off, p.n, qt, nq);
         if (n == -1) return -1;
         if (n == -2 || live_count(s, n) > 1024) return leaf_poly(s, i);
@@ -425,7 +425,7 @@ int lnp_poly_of(lnp_spv* s, int node, lnp_err* e) {
 }
 
 int lnp_cone(const lnp_spv* s, const int32_t* roots, int n, uint8_t* mark) {
-    /* arguments are older than their node: one sweep from the newest root down marks the whole cone */
+    // arguments are older than their node: one sweep from the newest root down marks the whole cone
     int top = -1;
     for (int k = 0; k < n; k++) if (roots[k] >= 0 && roots[k] < s->nnode) { mark[roots[k]] = 1; if (roots[k] > top) top = roots[k]; }
     int count = 0;
@@ -470,14 +470,14 @@ void lnp_spv_free(lnp_spv* s) {
     memset(s, 0, sizeof *s);
 }
 
-/* ------------------------------------------------------------------------------------------------ the interpreter */
+// ------------------------------------------------------------------------------------------------ the interpreter
 enum { V_NONE, V_NODE, V_COMP, V_VAR, V_CHAIN, V_IMG, V_SMP, V_SI };
 typedef struct { uint8_t k; int32_t n, x, y; } sv;
 
 enum { T_NONE, T_VOID, T_BOOL, T_INT, T_FLOAT, T_VEC, T_MAT, T_IMAGE, T_SAMPLER, T_SI, T_ARR, T_STRUCT, T_PTR, T_FUNC };
-typedef struct { uint8_t k; int32_t a, b, c; } ty;   /* int: width, signed; float: width; vec/mat: elem, count;
-                                                      image: sampled (1 or 2); arr: elem, length id; struct: first
-                                                      member in ip, count; ptr: storage class, pointee */
+typedef struct { uint8_t k; int32_t a, b, c; } ty;   //  int: width, signed; float: width; vec/mat: elem, count;
+//                                                       image: sampled (1 or 2); arr: elem, length id; struct: first
+//                                                       member in ip, count; ptr: storage class, pointee
 
 typedef struct {
     lnp_spv* s;
@@ -486,16 +486,16 @@ typedef struct {
     int nw, bound;
     ty* t;
     sv* val;
-    int32_t *cop, *cty, *coff, *ccnt;         /* constants: opcode, type, operand offset in w, count */
-    int32_t *gvar_ty, *gvar_sc;               /* globals: pointer type (0: none), storage class */
+    int32_t *cop, *cty, *coff, *ccnt;         // constants: opcode, type, operand offset in w, count
+    int32_t *gvar_ty, *gvar_sc;               // globals: pointer type (0: none), storage class
     int32_t *binding, *builtin;
-    int32_t* ip; int nip, cip;                /* int pool: struct members, chain indices, member names */
-    sv* vp; int nvp, cvp;                     /* value pool: composite children */
+    int32_t* ip; int nip, cip;                // int pool: struct members, chain indices, member names
+    sv* vp; int nvp, cvp;                     // value pool: composite children
     int32_t *reach, *merge;
-    int32_t* edge; int nedge, cedge;          /* (from, to, cond) triples */
+    int32_t* edge; int nedge, cedge;          // (from, to, cond) triples
     const lnp_set* sets; int nsets;
     int glsl, ubo_var, ubo_ty;
-    int32_t* mnames; int nmn, cmn;            /* (struct type, member, name string offset) */
+    int32_t* mnames; int nmn, cmn;            // (struct type, member, name string offset)
 } ctx;
 
 #define FAIL(...) lnp_fail(c->e, LSFG_NPU_PARAMS_ESHADER, __VA_ARGS__)
@@ -616,7 +616,7 @@ static int set_nodes(ctx* c, int id, const int* nodes, int n, int vec) {
     return set_val(c, id, v);
 }
 
-/* the scalar components of a value: 1 for a scalar node, n for a vector of nodes; -1 otherwise */
+// the scalar components of a value: 1 for a scalar node, n for a vector of nodes; -1 otherwise
 static int comps(ctx* c, sv v, int* out, int max) {
     if (v.k == V_NODE) { out[0] = v.x; return 1; }
     if (v.k != V_COMP || v.n > max) return -1;
@@ -627,7 +627,7 @@ static int comps(ctx* c, sv v, int* out, int max) {
     return v.n;
 }
 
-/* componentwise binary op with scalar broadcast (the reference's ew) */
+// componentwise binary op with scalar broadcast (the reference's ew)
 static int ew2(ctx* c, int id, int op, int a, int b, int dt) {
     sv va = {0}, vb = {0};
     int r = get(c, a, &va, 0);
@@ -722,12 +722,12 @@ static int add_edge(ctx* c, int from, int to, int cond) {
 static int find_edge(ctx* c, int from, int to) {
     int cond = -1;
     for (int k = 0; k < c->nedge; k++) if (c->edge[3 * k] == from && c->edge[3 * k + 1] == to) cond = c->edge[3 * k + 2];
-    return cond;   /* the last assignment wins, as a dict update */
+    return cond;   // the last assignment wins, as a dict update
 }
 
 static int bool_const(ctx* c, int v) { return mk_const(c->s, DT_B, 0, v, 1); }
 
-/* land / lor of constants only (a branch on anything else is refused) */
+// land / lor of constants only (a branch on anything else is refused)
 static int land2(ctx* c, int x, int y) {
     int xs[2] = {x, y};
     for (int k = 0; k < 2; k++) {
@@ -749,8 +749,8 @@ static int interpret(ctx* c, const uint32_t* body, int nbody, int stop_after) {
         int na = n - 1, r = 0;
         pc += n;
 #define NEED(k) do { if (na < (k)) return FAIL("instruction %d too short", op); } while (0)
-        if (op == 56 || op == 253) continue;                               /* FunctionEnd, Return */
-        if (op == 248) {                                                   /* Label */
+        if (op == 56 || op == 253) continue;                               // FunctionEnd, Return
+        if (op == 248) {                                                   // Label
             NEED(1);
             int lab = (int)a[0];
             if (lab <= 0 || lab >= c->bound) return FAIL("label out of bound");
@@ -774,7 +774,7 @@ static int interpret(ctx* c, const uint32_t* body, int nbody, int stop_after) {
         if (cur < 0) return FAIL("an instruction before the first label");
         if (op == 247) { NEED(1); if ((int)a[0] <= 0 || (int)a[0] >= c->bound) return FAIL("merge out of bound"); c->merge[a[0]] = cur; continue; }
         if (op == 249) { NEED(1); if ((r = add_edge(c, cur, (int)a[0], c->reach[cur]))) return r; continue; }
-        if (op == 250) {                                                   /* BranchConditional */
+        if (op == 250) {                                                   // BranchConditional
             NEED(3);
             int cnd;
             if ((r = get_node(c, (int)a[0], &cnd))) return r;
@@ -787,7 +787,7 @@ static int interpret(ctx* c, const uint32_t* body, int nbody, int stop_after) {
             if ((r = add_edge(c, cur, (int)a[2], land2(c, c->reach[cur], nc)))) return r;
             continue;
         }
-        if (op == 245) {                                                   /* Phi */
+        if (op == 245) {                                                   // Phi
             NEED(4);
             if (na % 2) return FAIL("malformed phi");
             sv pv[16];
@@ -815,13 +815,13 @@ static int interpret(ctx* c, const uint32_t* body, int nbody, int stop_after) {
         sv x = {0}, y = {0};
         int nodes[16], xs[16], ys[16];
         switch (op) {
-        case 61: {                                                         /* Load */
+        case 61: {                                                         // Load
             NEED(3);
             if ((r = get(c, (int)a[2], &x, 0))) return r;
             if ((r = load(c, (int)a[1], x))) return r;
             break;
         }
-        case 65: case 66: {                                                /* AccessChain */
+        case 65: case 66: {                                                // AccessChain
             NEED(3);
             if ((r = get(c, (int)a[2], &x, 0))) return r;
             if (x.k != V_VAR && x.k != V_CHAIN) return FAIL("access chain on a non-pointer");
@@ -836,7 +836,7 @@ static int interpret(ctx* c, const uint32_t* body, int nbody, int stop_after) {
             if ((r = set_val(c, (int)a[1], v))) return r;
             break;
         }
-        case 86: {                                                         /* SampledImage */
+        case 86: {                                                         // SampledImage
             NEED(4);
             if ((r = get(c, (int)a[2], &x, 0)) || (r = get(c, (int)a[3], &y, 0))) return r;
             if (x.k != V_IMG || y.k != V_SMP) return FAIL("sampled image of a non-image");
@@ -844,11 +844,11 @@ static int interpret(ctx* c, const uint32_t* body, int nbody, int stop_after) {
             if ((r = set_val(c, (int)a[1], v))) return r;
             break;
         }
-        case 103: case 104: {                                              /* ImageQuerySize(Lod) */
+        case 103: case 104: {                                              // ImageQuerySize(Lod)
             NEED(3);
             if ((r = get(c, (int)a[2], &x, 0))) return r;
             if (x.k != V_IMG) return FAIL("size query of a non-image");
-            if (op == 103) {                                               /* level 0 only: the node has no level */
+            if (op == 103) {                                               // level 0 only: the node has no level
                 int lod;
                 NEED(4);
                 if ((r = get_node(c, (int)a[3], &lod))) return r;
@@ -865,7 +865,7 @@ static int interpret(ctx* c, const uint32_t* body, int nbody, int stop_after) {
             if ((r = set_nodes(c, (int)a[1], nodes, cnt, vecn > 0))) return r;
             break;
         }
-        case 87: case 88: {                                                /* ImageSample(Explicit|Implicit)Lod */
+        case 87: case 88: {                                                // ImageSample(Explicit|Implicit)Lod
             NEED(4);
             if ((r = get(c, (int)a[2], &x, 0)) || (r = get(c, (int)a[3], &y, 0))) return r;
             if (x.k != V_SI || comps(c, y, ys, 16) < 2) return FAIL("an unsupported sample");
@@ -899,7 +899,7 @@ static int interpret(ctx* c, const uint32_t* body, int nbody, int stop_after) {
             if ((r = set_nodes(c, (int)a[1], nodes, 4, 1))) return r;
             break;
         }
-        case 99: {                                                         /* ImageWrite */
+        case 99: {                                                         // ImageWrite
             NEED(3);
             sv im = {0}, co = {0}, v = {0};
             if ((r = get(c, (int)a[0], &im, 0)) || (r = get(c, (int)a[1], &co, 0)) || (r = get(c, (int)a[2], &v, 0))) return r;
@@ -913,7 +913,7 @@ static int interpret(ctx* c, const uint32_t* body, int nbody, int stop_after) {
             if (stop_after && s->nstore >= stop_after) return 0;
             break;
         }
-        case 81: {                                                         /* CompositeExtract */
+        case 81: {                                                         // CompositeExtract
             NEED(3);
             if ((r = get(c, (int)a[2], &x, 0))) return r;
             for (int k = 3; k < na; k++) {
@@ -923,7 +923,7 @@ static int interpret(ctx* c, const uint32_t* body, int nbody, int stop_after) {
             if ((r = set_val(c, (int)a[1], x))) return r;
             break;
         }
-        case 82: {                                                         /* CompositeInsert (one level) */
+        case 82: {                                                         // CompositeInsert (one level)
             NEED(5);
             if (na != 5) return FAIL("a nested composite insert");
             if ((r = get(c, (int)a[2], &x, 0)) || (r = get(c, (int)a[3], &y, 0))) return r;
@@ -935,7 +935,7 @@ static int interpret(ctx* c, const uint32_t* body, int nbody, int stop_after) {
             if ((r = set_val(c, (int)a[1], v))) return r;
             break;
         }
-        case 80: {                                                         /* CompositeConstruct */
+        case 80: {                                                         // CompositeConstruct
             NEED(2);
             sv parts[16];
             int np = na - 2, total = 0;
@@ -955,7 +955,7 @@ static int interpret(ctx* c, const uint32_t* body, int nbody, int stop_after) {
             if ((r = set_val(c, (int)a[1], v))) return r;
             break;
         }
-        case 79: {                                                         /* VectorShuffle */
+        case 79: {                                                         // VectorShuffle
             NEED(4);
             if ((r = get(c, (int)a[2], &x, 0)) || (r = get(c, (int)a[3], &y, 0))) return r;
             int nx = comps(c, x, xs, 16), ny = comps(c, y, ys, 16), cnt = na - 4;
@@ -969,11 +969,11 @@ static int interpret(ctx* c, const uint32_t* body, int nbody, int stop_after) {
             if ((r = set_nodes(c, (int)a[1], nodes, cnt, 1))) return r;
             break;
         }
-        case 83:                                                           /* CopyObject */
+        case 83:                                                           // CopyObject
             NEED(3);
             if ((r = get(c, (int)a[2], &x, 0)) || (r = set_val(c, (int)a[1], x))) return r;
             break;
-        case 115: case 112: {                                              /* FConvert, ConvertUToF */
+        case 115: case 112: {                                              // FConvert, ConvertUToF
             NEED(3);
             if ((r = get(c, (int)a[2], &x, 0))) return r;
             int cnt = comps(c, x, xs, 16);
@@ -988,7 +988,7 @@ static int interpret(ctx* c, const uint32_t* body, int nbody, int stop_after) {
             if ((r = ew2(c, (int)a[1], o, (int)a[2], (int)a[3], dt))) return r;
             break;
         }
-        case 127: {                                                        /* FNegate */
+        case 127: {                                                        // FNegate
             NEED(3);
             if ((r = get(c, (int)a[2], &x, 0))) return r;
             int cnt = comps(c, x, xs, 16);
@@ -997,9 +997,9 @@ static int interpret(ctx* c, const uint32_t* body, int nbody, int stop_after) {
             if ((r = set_nodes(c, (int)a[1], nodes, cnt, x.k == V_COMP))) return r;
             break;
         }
-        case 142: {                                                        /* VectorTimesScalar */
+        case 142: {                                                        // VectorTimesScalar
             NEED(4);
-            int sc;   /* the scalar first: the reference evaluates it before the vector */
+            int sc;   // the scalar first: the reference evaluates it before the vector
             if ((r = get_node(c, (int)a[3], &sc)) || (r = get(c, (int)a[2], &x, 0))) return r;
             int cnt = comps(c, x, xs, 16);
             if (cnt < 0 || x.k != V_COMP) return FAIL("an unsupported vector times scalar");
@@ -1007,7 +1007,7 @@ static int interpret(ctx* c, const uint32_t* body, int nbody, int stop_after) {
             if ((r = set_nodes(c, (int)a[1], nodes, cnt, 1))) return r;
             break;
         }
-        case 145: {                                                        /* MatrixTimesVector */
+        case 145: {                                                        // MatrixTimesVector
             NEED(4);
             if ((r = get(c, (int)a[2], &x, 0)) || (r = get(c, (int)a[3], &y, 0))) return r;
             int nv = comps(c, y, ys, 16);
@@ -1031,7 +1031,7 @@ static int interpret(ctx* c, const uint32_t* body, int nbody, int stop_after) {
             if ((r = set_nodes(c, (int)a[1], nodes, rows, 1))) return r;
             break;
         }
-        case 148: {                                                        /* Dot */
+        case 148: {                                                        // Dot
             NEED(4);
             if ((r = get(c, (int)a[2], &x, 0)) || (r = get(c, (int)a[3], &y, 0))) return r;
             int nx = comps(c, x, xs, 16), ny = comps(c, y, ys, 16), acc = -1;
@@ -1045,7 +1045,7 @@ static int interpret(ctx* c, const uint32_t* body, int nbody, int stop_after) {
             if ((r = set_nodes(c, (int)a[1], &acc, 1, 0))) return r;
             break;
         }
-        case 170: case 171: {                                              /* IEqual, INotEqual */
+        case 170: case 171: {                                              // IEqual, INotEqual
             NEED(4);
             if ((r = get(c, (int)a[2], &x, 0)) || (r = get(c, (int)a[3], &y, 0))) return r;
             int nx = comps(c, x, xs, 16), ny = comps(c, y, ys, 16);
@@ -1056,7 +1056,7 @@ static int interpret(ctx* c, const uint32_t* body, int nbody, int stop_after) {
             if ((r = set_nodes(c, (int)a[1], &k, 1, 0))) return r;
             break;
         }
-        case 168: {                                                        /* LogicalNot */
+        case 168: {                                                        // LogicalNot
             NEED(3);
             int v;
             if ((r = get_node(c, (int)a[2], &v))) return r;
@@ -1065,11 +1065,11 @@ static int interpret(ctx* c, const uint32_t* body, int nbody, int stop_after) {
             if ((r = set_nodes(c, (int)a[1], &k, 1, 0))) return r;
             break;
         }
-        case 12: {                                                         /* ExtInst GLSL.std.450 */
+        case 12: {                                                         // ExtInst GLSL.std.450
             NEED(4);
             if ((int)a[2] != c->glsl || c->glsl <= 0) return FAIL("an extended instruction set other than GLSL.std.450");
             int fn = (int)a[3];
-            if (fn == 43 || fn == 81) {                                    /* FClamp, NClamp */
+            if (fn == 43 || fn == 81) {                                    // FClamp, NClamp
                 NEED(7);
                 sv v3[3];
                 int cn[3], cc[3][16];
@@ -1084,19 +1084,19 @@ static int interpret(ctx* c, const uint32_t* body, int nbody, int stop_after) {
                     if (s->node[p0].dt != dt || s->node[p1].dt != dt || s->node[p2].dt != dt) return bad(c, -2);
                     if (is_const(s, p0) && is_const(s, p1) && is_const(s, p2)) {
                         double v = cval(s, p0), lo = cval(s, p1), hi = cval(s, p2);
-                        double m = lo > v ? lo : v;                         /* max(v, lo), min(., hi) as Python's */
+                        double m = lo > v ? lo : v;                         // max(v, lo), min(., hi) as Python's
                         nodes[j] = mk_const(s, dt, hi < m ? hi : m, 0, 0);
                     } else nodes[j] = mk_op(s, OP_CLAMP, dt, 3, p0, p1, p2);
                 }
                 if ((r = set_nodes(c, (int)a[1], nodes, cnt, vk >= 0))) return r;
-            } else if (fn == 27) {                                         /* Exp */
+            } else if (fn == 27) {                                         // Exp
                 NEED(5);
                 if ((r = get(c, (int)a[4], &x, 0))) return r;
                 int cnt = comps(c, x, xs, 16);
                 if (cnt < 1) return FAIL("an unsupported exp");
                 for (int k = 0; k < cnt; k++) nodes[k] = un(s, OP_EXP, xs[k], dt);
                 if ((r = set_nodes(c, (int)a[1], nodes, cnt, x.k == V_COMP))) return r;
-            } else if (fn == 48) {                                         /* Step */
+            } else if (fn == 48) {                                         // Step
                 NEED(6);
                 if ((r = ew2(c, (int)a[1], OP_STEP, (int)a[4], (int)a[5], dt))) return r;
             } else return FAIL("GLSL.std.450 instruction %d", fn);
@@ -1127,7 +1127,7 @@ int lnp_spv_analyse(const uint8_t* bytes, size_t nbytes, const lnp_set* sets, in
     if (nbytes % 4 || nbytes < 20 || nbytes > MAX_BYTES) return FAIL("not SPIR-V, or over %d bytes", MAX_BYTES);
     uint32_t* w = (uint32_t*)malloc(nbytes);
     if (!w) return NOMEM();
-    memcpy(w, bytes, nbytes);           /* aligned copy; SPIR-V is little endian like both targets */
+    memcpy(w, bytes, nbytes);           // aligned copy; SPIR-V is little endian like both targets
     c->w = w;
     c->nw = (int)(nbytes / 4);
     int rc = 0, fn_start = -1;
@@ -1143,30 +1143,30 @@ int lnp_spv_analyse(const uint8_t* bytes, size_t nbytes, const lnp_set* sets, in
     if (!c->t || !c->val || !c->cop || !c->cty || !c->coff || !c->ccnt || !c->gvar_ty || !c->gvar_sc || !c->binding ||
         !c->builtin || !c->reach || !c->merge) { rc = NOMEM(); goto done; }
     for (size_t k = 0; k < B; k++) c->binding[k] = c->builtin[k] = -1;
-    /* the module's declarations, then the one function */
+    // the module's declarations, then the one function
     for (int i = 5; i < c->nw;) {
         int op = (int)(w[i] & 0xFFFF), n = (int)(w[i] >> 16);
         if (n == 0 || i + n > c->nw) { rc = FAIL("malformed instruction stream"); goto done; }
         const uint32_t* a = w + i + 1;
         int na = n - 1;
-        if (op == 54) { fn_start = i + n; break; }                         /* Function */
+        if (op == 54) { fn_start = i + n; break; }                         // Function
         int id = op == 43 || op == 41 || op == 42 || op == 44 || op == 46 || op == 59 ? (na >= 2 ? (int)a[1] : -1)
                : (op >= 19 && op <= 33) || op == 11 ? (na >= 1 ? (int)a[0] : -1) : 0;
         if (id < 0 || id >= c->bound) { rc = FAIL("a declaration outside the id bound"); goto done; }
-        if (op == 6 && na >= 3) {                                                          /* MemberName */
+        if (op == 6 && na >= 3) {                                                          // MemberName
             const char* p;
             if (!read_string(a, na, 2, &p)) {
                 if (LNP_GROW(c->mnames, c->cmn, 3 * c->nmn + 3)) { rc = NOMEM(); goto done; }
                 c->mnames[3 * c->nmn] = (int32_t)a[0]; c->mnames[3 * c->nmn + 1] = (int32_t)a[1]; c->mnames[3 * c->nmn + 2] = (int32_t)(a + 2 - w);
                 c->nmn++;
             }
-        } else if (op == 11 && na >= 2) {                                                         /* ExtInstImport */
+        } else if (op == 11 && na >= 2) {                                                         // ExtInstImport
             const char* p;
             if (!read_string(a, na, 1, &p) && !strcmp(p, "GLSL.std.450")) c->glsl = (int)a[0];
-        } else if (op == 71 && na >= 3 && (int)a[0] > 0 && (int)a[0] < c->bound) {                /* Decorate */
+        } else if (op == 71 && na >= 3 && (int)a[0] > 0 && (int)a[0] < c->bound) {                // Decorate
             if (a[1] == 33) c->binding[a[0]] = (int32_t)a[2];
             if (a[1] == 11) c->builtin[a[0]] = (int32_t)a[2];
-        } else if (op >= 19 && op <= 33) {                                                        /* types */
+        } else if (op >= 19 && op <= 33) {                                                        // types
             ty* y = &c->t[id];
             if (y->k) { rc = FAIL("type %d declared twice", id); goto done; }
             switch (op) {
@@ -1186,13 +1186,13 @@ int lnp_spv_analyse(const uint8_t* bytes, size_t nbytes, const lnp_set* sets, in
                 break;
             case 32: if (na < 3) goto short_; y->k = T_PTR; y->a = (int)a[1]; y->b = (int)a[2]; break;
             case 33: y->k = T_FUNC; break;
-            default: break;   /* runtime arrays and others: not used by a load */
+            default: break;   // runtime arrays and others: not used by a load
             }
             if ((y->k == T_VEC || y->k == T_MAT) && (y->b < 1 || y->b > 16)) { rc = FAIL("a vector of %d components", y->b); goto done; }
-        } else if (op == 43 || op == 41 || op == 42 || op == 44 || op == 46) {                   /* constants */
+        } else if (op == 43 || op == 41 || op == 42 || op == 44 || op == 46) {                   // constants
             if (c->cop[id]) { rc = FAIL("constant %d declared twice", id); goto done; }
             c->cop[id] = op; c->cty[id] = (int)a[0]; c->coff[id] = (int32_t)(a + 2 - w); c->ccnt[id] = na - 2;
-        } else if (op == 59) {                                                                    /* global variable */
+        } else if (op == 59) {                                                                    // global variable
             if (na < 3 || a[0] == 0 || a[0] >= (uint32_t)c->bound) goto short_;
             c->gvar_ty[id] = (int)a[0]; c->gvar_sc[id] = (int)a[2];
         }
@@ -1203,7 +1203,7 @@ int lnp_spv_analyse(const uint8_t* bytes, size_t nbytes, const lnp_set* sets, in
         goto done;
     }
     if (fn_start < 0) { rc = FAIL("no function"); goto done; }
-    /* images, samplers and the uniform block */
+    // images, samplers and the uniform block
     for (int id = 1; id < c->bound; id++) {
         if (!c->gvar_ty[id]) continue;
         const ty* pt = &c->t[c->gvar_ty[id]];

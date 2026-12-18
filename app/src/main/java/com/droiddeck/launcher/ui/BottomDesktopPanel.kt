@@ -57,7 +57,7 @@ class BottomDesktopPanel(
         desktop = true
     }
     private var attached = false
-    /** The surface was given to a compositor process; a new process cannot connect to it again. */
+    //  The surface was given to a compositor process; a new process cannot connect to it again.
     private var surfaceUsed = false
     private var fullWidth = 0
     private var fullHeight = 0

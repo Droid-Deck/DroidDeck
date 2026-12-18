@@ -20,7 +20,7 @@
 #include <unistd.h>
 #include <vulkan/vk_icd.h>
 
-/* ------------------------------------------------------------------ log */
+// log
 
 static int log_on = -1;
 
@@ -41,7 +41,7 @@ void shim_log(const char *fmt, ...) {
   if (f) fclose(f);
 }
 
-/* ------------------------------------------------------ deep copy arena */
+// deep copy arena
 
 struct dc_chunk {
   struct dc_chunk *next;
@@ -101,7 +101,7 @@ void dc_free(struct dc *a) {
   a->left = 0;
 }
 
-/* ------------------------------------------------------------ call gate */
+// call gate
 
 // Each thread counts its calls in progress; a checkpoint stops new calls and waits for those counts.
 struct gate {
@@ -177,7 +177,7 @@ static void gate_open(void) {
   futex_wake(&gate_stop);
 }
 
-/* ------------------------------------------------------------- allocator */
+// allocator
 
 // Every allocation the driver makes through its callbacks comes from one arena. The arena is part of the
 // process image, so after a restore an object can be put back at the address it had.
@@ -331,7 +331,7 @@ static const VkAllocationCallbacks callbacks = {NULL, shim_alloc_fn, shim_reallo
 
 const VkAllocationCallbacks *shim_allocator(void) { return &callbacks; }
 
-/* ------------------------------------------------------ records and objects */
+// records and objects
 
 static pthread_mutex_t recs_lock = PTHREAD_MUTEX_INITIALIZER;
 static struct shim_rec *recs_head, *recs_tail;
@@ -449,7 +449,7 @@ static uint64_t dmabuf_identity(uint64_t ino) {
   return (ino & 0xffffffffULL) | ((uint64_t)boot << 32);
 }
 
-/* ------------------------------------------------- checkpoint staging */
+// checkpoint staging
 
 // Device memory copied at a checkpoint goes to a file, past the page cache. Held in the process instead, a
 // game's gigabyte of buffers exists twice while it is saved, and a device's low-memory killer ends the session.
@@ -1251,7 +1251,7 @@ void shim_recorded(struct shim_rec *r, VkResult res) {
   if (!keep) rec_free(r);
 }
 
-/* ------------------------------------------------------ real driver */
+// real driver
 
 static void *real_lib;
 static PFN_vkGetInstanceProcAddr real_gipa;
@@ -1283,7 +1283,7 @@ static int load_driver(void) {
   return 0;
 }
 
-/* ------------------------------------------------------ control */
+// control
 
 // ddsnap writes request 1 (checkpoint) before it stops the process, and request 2 (restore) into the
 // restored process before it lets it run; request 3 rebuilds in a process that was never stopped (a failed
@@ -1356,7 +1356,7 @@ static void control_start(void) {
   pthread_create(&t, &a, control_thread, NULL);
 }
 
-/* ------------------------------------------------- manual entry points */
+// manual entry points
 
 VKAPI_ATTR VkResult VKAPI_CALL shim_vkCreateInstance(const VkInstanceCreateInfo *ci, const VkAllocationCallbacks *a,
                                                      VkInstance *out) {
@@ -1514,7 +1514,7 @@ __attribute__((visibility("default"))) VKAPI_ATTR PFN_vkVoidFunction VKAPI_CALL 
   return f ? f : real_gpdpa(instance, name);
 }
 
-/* ------------------------------------------------------ checkpoint */
+// checkpoint
 
 struct helper {
   VkDevice device;
@@ -1780,7 +1780,7 @@ static int checkpoint(void) {
   return lost ? -1 : 0;
 }
 
-/* -------------------------------------------------- dma-buf broker */
+// dma-buf broker
 
 // During a restore the snapshot coordinator brokers dma-bufs between processes: the process that exported
 // memory offers the new buffer under the old buffer's inode, the processes that imported it ask for it.
@@ -1923,7 +1923,7 @@ static void reexport(struct shim_rec *r) {
   }
 }
 
-/* ------------------------------------------------- presentation */
+// presentation
 
 static int swapchain_lost(VkSwapchainKHR sc) {
   pthread_mutex_lock(&recs_lock);
@@ -1995,7 +1995,7 @@ VKAPI_ATTR VkResult VKAPI_CALL shim_vkQueuePresentKHR(VkQueue queue, const VkPre
   return VK_ERROR_OUT_OF_DATE_KHR;
 }
 
-/* ------------------------------------------------------- waits */
+// waits
 
 
 // Calls that wait wait in slices, each its own call through the gate. A thread waiting on another
@@ -2057,7 +2057,7 @@ static int device_queues(uint64_t device, VkQueue *out, int max) {
   return n;
 }
 
-/* ------------------------------------------------------- restore */
+// restore
 
 static int dispatchable(VkObjectType t) {
   return t == VK_OBJECT_TYPE_INSTANCE || t == VK_OBJECT_TYPE_PHYSICAL_DEVICE || t == VK_OBJECT_TYPE_DEVICE ||

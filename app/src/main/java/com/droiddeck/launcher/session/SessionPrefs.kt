@@ -84,7 +84,7 @@ object SessionPrefs {
         prefs(context).edit().putInt(key, orientation).apply()
     }
 
-    /** The session menu's width in dp the user dragged it to; null keeps the default. */
+    // The session menu's width in dp the user dragged it to; null keeps the default.
     fun drawerWidthDp(context: Context): Int? = prefs(context).getInt("drawerWidthDp", 0).takeIf { it > 0 }
 
     fun setDrawerWidthDp(context: Context, dp: Int) {
@@ -242,7 +242,7 @@ object SessionPrefs {
         prefs(context).edit().putString("secondScreenPanel.app.$game", mode).apply()
     }
 
-    /** The bottom screen's brightness in percent, or null to follow the system. */
+    // The bottom screen's brightness in percent, or null to follow the system.
     fun bottomBrightness(context: Context): Int? = prefs(context).getInt("bottomBrightness", -1).takeIf { it >= 0 }
 
     fun setBottomBrightness(context: Context, percent: Int) {
@@ -261,7 +261,7 @@ object SessionPrefs {
         prefs(context).edit().putString("mirrorHide.app.$game", mode).apply()
     }
 
-    /** How Steam's Quick Access menu sits on the bottom screen: full, left, center or right. */
+    // How Steam's Quick Access menu sits on the bottom screen: full, left, center or right.
     fun quickAccessLayout(context: Context): String? = prefs(context).getString("bottomQamLayout", null)
 
     fun setQuickAccessLayout(context: Context, id: String) {
@@ -273,7 +273,7 @@ object SessionPrefs {
             .remove("mirrorHide.app.$game").apply()
     }
 
-    /** The bottom-screen desktop takes touch as a trackpad unless the user switched it to direct touch. */
+    // The bottom-screen desktop takes touch as a trackpad unless the user switched it to direct touch.
     fun bottomDesktopDirectTouch(context: Context): Boolean = prefs(context).getBoolean("bottomDesktopDirectTouch", false)
 
     fun setBottomDesktopDirectTouch(context: Context, on: Boolean) {
@@ -491,7 +491,7 @@ object SessionPrefs {
 
     fun storesTabOrder(context: Context): List<String> = idList(prefs(context).getString("storesTabOrder", null))
 
-    /** An order nobody arranged stays unsaved, so it keeps following the default. */
+    // An order nobody arranged stays unsaved, so it keeps following the default.
     fun saveStoresTabs(context: Context, order: List<String>, hidden: Set<String>, arranged: Boolean) {
         if (arranged) setStoresTabOrderCustomized(context, true)
         if (storesTabOrderCustomized(context)) setStoresTabOrder(context, order)
@@ -500,10 +500,8 @@ object SessionPrefs {
 
     private val LEGACY_STORES_TAB_ORDER = listOf("gog", "epic", "amazon", "xbox", "itch", "gamejolt", "battlenet", "ubisoft", "ea", "rockstar")
 
-    /**
-     * Forgets an order the user never arranged, so the Stores tabs and Library pills follow whatever the default is now.
-     * Earlier versions saved the default of their day, which is why a saved order alone does not mean the user chose it.
-     */
+    // Forgets an order the user never arranged, so the Stores tabs and Library pills follow whatever the default is now.
+    // Earlier versions saved the default of their day, which is why a saved order alone does not mean the user chose it.
     fun settleStoresTabOrder(context: Context, defaults: List<String>) {
         if (storesTabOrderCustomized(context)) return
         val saved = storesTabOrder(context)
@@ -516,10 +514,8 @@ object SessionPrefs {
         prefs(context).edit().putString("storesTabOrder", order.joinToString(",")).apply()
     }
 
-    /**
-     * Where the Library's own tabs (Favorites, Steam, Custom games) sit among the store tabs, as "tab=the tab it follows" pairs in
-     * strip order ("" follows nothing, i.e. first). Null until arranged.
-     */
+    // Where the Library's own tabs (Favorites, Steam, Custom games) sit among the store tabs, as "tab=the tab it follows" pairs in
+    // strip order ("" follows nothing, i.e. first). Null until arranged.
     fun libraryTabPlaces(context: Context): List<Pair<String, String>>? =
         prefs(context).getString("libraryTabPlaces", null)?.split(',')?.mapNotNull { pair ->
             pair.split('=', limit = 2).takeIf { it.size == 2 && it[0].isNotEmpty() }?.let { it[0] to it[1] }
@@ -1034,20 +1030,18 @@ object SessionPrefs {
 
     fun returnAfterGame(context: Context): Boolean = prefs(context).getBoolean("returnAfterGame", true)
 
-    /** Sleep to storage is withdrawn until it is reliable: the setting is hidden and a stored choice has no effect. */
+    // Sleep to storage is withdrawn until it is reliable: the setting is hidden and a stored choice has no effect.
     const val DISK_SPILL_AVAILABLE = false
 
-    /** A sleeping session writes its memory to storage instead of zram. */
+    // A sleeping session writes its memory to storage instead of zram.
     fun diskSpill(context: Context): Boolean = DISK_SPILL_AVAILABLE && prefs(context).getBoolean("diskSpill", false)
 
     fun setDiskSpill(context: Context, on: Boolean) {
         prefs(context).edit().putBoolean("diskSpill", on).apply()
     }
 
-    /**
-     * Steam sessions can be saved to storage and resumed later (SessionSnapshots). It routes the session's
-     * Vulkan through the snapshot shim and its Wayland through a relay, so it takes effect at the next start.
-     */
+    // Steam sessions can be saved to storage and resumed later (SessionSnapshots). It routes the session's
+    // Vulkan through the snapshot shim and its Wayland through a relay, so it takes effect at the next start.
     fun sessionSnapshots(context: Context): Boolean = prefs(context).getBoolean("sessionSnapshots", false)
 
     fun setSessionSnapshots(context: Context, on: Boolean) {
@@ -1060,7 +1054,7 @@ object SessionPrefs {
         prefs(context).edit().putBoolean("valveProtonOnDemand", on).apply()
     }
 
-    /** DroidDeck-Proton is the Proton placed before the client starts; Valve's ARM64 Proton waits for a title that needs it. */
+    // DroidDeck-Proton is the Proton placed before the client starts; Valve's ARM64 Proton waits for a title that needs it.
     fun ownProtonFirst(context: Context): Boolean = valveProtonOnDemand(context) && !ProtonExtras.declined(context)
 
     fun setReturnAfterGame(context: Context, on: Boolean) {
@@ -1250,7 +1244,7 @@ object SessionPrefs {
 
     fun gameThreadHints(context: Context): Boolean = prefs(context).getBoolean("gameThreadHints", true)
 
-    /** Whether the phone's shared storage (/sdcard) is mounted into the Linux container. */
+    // Whether the phone's shared storage (/sdcard) is mounted into the Linux container.
     @JvmStatic
     fun mountSharedStorage(context: Context): Boolean = prefs(context).getBoolean("mountSharedStorage", true)
 
@@ -1258,10 +1252,10 @@ object SessionPrefs {
         prefs(context).edit().putBoolean("mountSharedStorage", on).apply()
     }
 
-    /** The session's long-lived programs run in worker processes Android does not count (GuestWorkers). */
+    // The session's long-lived programs run in worker processes Android does not count (GuestWorkers).
     fun childProcessHandoff(context: Context): Boolean = prefs(context).getBoolean("childProcessHandoff", true)
 
-    /** Whether the Plasma desktop, and so its apps and shells, runs as an ordinary user instead of root (native userland only). */
+    // Whether the Plasma desktop, and so its apps and shells, runs as an ordinary user instead of root (native userland only).
     fun desktopAsUser(context: Context): Boolean = prefs(context).getBoolean("desktopAsUser", false)
 
     fun setDesktopAsUser(context: Context, on: Boolean) {
@@ -1341,7 +1335,7 @@ object SessionPrefs {
         if (api != hostVulkanApi(context)) prefs(context).edit().putString("hostVulkanApi", api).apply()
     }
 
-    /** Auto can avoid a Mali bridge that ran for a minute without presenting its first frame. */
+    // Auto can avoid a Mali bridge that ran for a minute without presenting its first frame.
     fun bridgeNoFrame(context: Context): Boolean = prefs(context).getBoolean("bridgeNoFrame", false)
 
     fun setBridgeNoFrame(context: Context, on: Boolean) {
@@ -1374,7 +1368,7 @@ object SessionPrefs {
     fun systemDriverSteamPath(context: Context): Boolean =
         systemDriverSteamPath(com.droiddeck.launcher.core.DeviceSupport.vkBridge(context), VenusComponent.wanted(context), linuxDriver(context))
 
-    /** The same decision from values a session already captured, so its environment and ICD choice cannot disagree. */
+    // The same decision from values a session already captured, so its environment and ICD choice cannot disagree.
     fun systemDriverSteamPath(bridge: Boolean, venus: Boolean, linuxDriverId: String): Boolean =
         !bridge && !venus && com.droiddeck.launcher.gpu.SystemVulkanDriver.usesDefault(linuxDriverId)
 
@@ -1382,7 +1376,7 @@ object SessionPrefs {
         !com.droiddeck.launcher.core.DeviceSupport.adreno() && (!com.droiddeck.launcher.core.DeviceSupport.mali() ||
             com.droiddeck.launcher.gpu.GpuInfo.maliNumber(com.droiddeck.launcher.gpu.GpuInfo.detect().name) in MALI_GPU_COMPOSITING)
 
-    /** Mali GPUs checked with PanVK GPU web compositing; keep the G615 excluded. */
+    // Mali GPUs checked with PanVK GPU web compositing; keep the G615 excluded.
     private val MALI_GPU_COMPOSITING = setOf(715)
 
     fun setSteamGpuCompositing(context: Context, on: Boolean) {
@@ -1401,17 +1395,17 @@ object SessionPrefs {
         prefs(context).edit().putString(key, value).apply()
     }
 
-    /** Steam's blur and long decorative animations; automatic turns them off where its UI draws in software. */
+    // Steam's blur and long decorative animations; automatic turns them off where its UI draws in software.
     fun steamUiLite(context: Context): String = steamUiChoice(context, "steamUiLite")
 
     fun setSteamUiLite(context: Context, value: String) = setSteamUiChoice(context, "steamUiLite", value)
 
-    /** Steam downloads pausing while the controls are in use; automatic does so where its UI draws in software. */
+    // Steam downloads pausing while the controls are in use; automatic does so where its UI draws in software.
     fun steamDownloadPause(context: Context): String = steamUiChoice(context, "steamDownloadPause")
 
     fun setSteamDownloadPause(context: Context, value: String) = setSteamUiChoice(context, "steamDownloadPause", value)
 
-    /** The session's environment for [steamUiLite] and [steamDownloadPause]: nothing when automatic. */
+    // The session's environment for [steamUiLite] and [steamDownloadPause]: nothing when automatic.
     fun steamUiEnvironment(context: Context): List<String> = listOfNotNull(
         steamUiLite(context).takeIf { it != STEAM_UI_AUTO }?.let { "DD_STEAM_UI_LITE=" + if (it == STEAM_UI_ON) "1" else "0" },
         steamDownloadPause(context).takeIf { it != STEAM_UI_AUTO }?.let { "DD_STEAM_DOWNLOAD_PAUSE=" + if (it == STEAM_UI_ON) "1" else "0" },
@@ -1439,7 +1433,7 @@ object SessionPrefs {
         prefs(context).edit().putBoolean("venus", on).apply()
     }
 
-    /** Venus off with no choice stored, so that Auto turning it off does not read as the user's own choice. */
+    // Venus off with no choice stored, so that Auto turning it off does not read as the user's own choice.
     fun clearVenus(context: Context) {
         prefs(context).edit().remove("venus").apply()
     }
@@ -1514,7 +1508,7 @@ object SessionPrefs {
         ).also { if (it) BuildWatermarkSetting.notifyChanged(context) }
     }
 
-    /** The setting lasts for the session that started with it on; the next session's start republishes the environment. */
+    // The setting lasts for the session that started with it on; the next session's start republishes the environment.
     internal fun expireGameDebugLogs(context: Context) {
         prefs(context).edit().putBoolean("gameDebugLogsEnabled", false).apply()
         runCatching { BuildWatermarkSetting.notifyChanged(context) }
@@ -2040,7 +2034,7 @@ object SessionPrefs {
         prefs(context).edit().putBoolean(hdrKey(mode), on).apply()
     }
 
-    /** Restart-scoped opt-in; not inferred from Zero-copy (which defaults on). */
+    // Restart-scoped opt-in; not inferred from Zero-copy (which defaults on).
     fun producerAcquireFences(context: Context): Boolean = prefs(context).getBoolean("producerAcquireFences", false)
 
     fun setProducerAcquireFences(context: Context, on: Boolean) {
@@ -2064,7 +2058,7 @@ object SessionPrefs {
     fun layerFrameRate(ownLimit: Int, refreshHz: Float, blackFrameInsertion: Boolean): Float =
         if (ownLimit > 0 && !blackFrameInsertion) ownLimit.toFloat() else refreshHz
 
-    /** The per-app rate Android holds this window to (Game Mode's FPS override), or 0 when the panel's rate applies. */
+    // The per-app rate Android holds this window to (Game Mode's FPS override), or 0 when the panel's rate applies.
     fun hostFrameCap(overrideHz: Float, panelHz: Float): Int =
         if (overrideHz > 1f && panelHz - overrideHz > 1f) Math.round(overrideHz) else 0
 
@@ -2115,18 +2109,16 @@ object SessionPrefs {
         ).apply()
     }
 
-    /** Mirrors vk_present.c upscale_after_generation() for Auto mode. */
+    // Mirrors vk_present.c upscale_after_generation() for Auto mode.
     fun autoUpscaleAfterFrameGen(upscaler: Int, lsfgNpu: Boolean): Boolean {
         val m = canonicalUpscaler(upscaler)
         return !lsfgNpu || m == 3 || m == 8
     }
 
-    /**
-     * The order the row may name for Auto: true after frame generation, false before, null for neither.
-     * The compositor upscales after frame generation only with no screen effect and no Cardboard pass
-     * (vkp_effects_prepare_generated(), post_upscale in vk_present.c), so "after" is not named where one may be on.
-     * Neither is named when the filter and effects given are not the ones the live output uses.
-     */
+    // The order the row may name for Auto: true after frame generation, false before, null for neither.
+    // The compositor upscales after frame generation only with no screen effect and no Cardboard pass
+    // (vkp_effects_prepare_generated(), post_upscale in vk_present.c), so "after" is not named where one may be on.
+    // Neither is named when the filter and effects given are not the ones the live output uses.
     fun autoUpscaleOrderHint(
         upscaler: Int,
         lsfgNpu: Boolean,
@@ -2139,10 +2131,8 @@ object SessionPrefs {
         else -> true
     }
 
-    /**
-     * The same from the frame generation the compositor was last given, which need not be the mode the menu is
-     * editing. Neither order is named while none runs: not applied, off, or held off for picture-in-picture.
-     */
+    // The same from the frame generation the compositor was last given, which need not be the mode the menu is
+    // editing. Neither order is named while none runs: not applied, off, or held off for picture-in-picture.
     fun autoUpscaleOrderHint(
         upscaler: Int,
         liveFrameGen: FrameGen.Mode?,
@@ -2155,11 +2145,9 @@ object SessionPrefs {
         appliesToLiveOutput = appliesToLiveOutput,
     )
 
-    /**
-     * The settings dialog's line for Auto. That dialog reads no session's state, and a game may bring its own
-     * filter, effects and frame generation, so the line states Auto's rule for the default filter and frame
-     * generation, with what overrides it, and never one of the in-game menu's two lines, which name the order in use.
-     */
+    // The settings dialog's line for Auto. That dialog reads no session's state, and a game may bring its own
+    // filter, effects and frame generation, so the line states Auto's rule for the default filter and frame
+    // generation, with what overrides it, and never one of the in-game menu's two lines, which name the order in use.
     @StringRes
     fun autoUpscaleOrderRule(upscaler: Int, frameGen: FrameGen.Mode): Int =
         if (autoUpscaleAfterFrameGen(upscaler, frameGen.engine == FrameGen.ENGINE_LSFG && frameGen.npu)) {

@@ -120,7 +120,7 @@ class LoopbackWebSocket(port: Int, path: String = "/", connectTimeoutMs: Int = 1
         }
     }
 
-    /** Closes the socket without a close frame and without waiting for a send that is blocked on a peer that stopped reading. */
+    //  Closes the socket without a close frame and without waiting for a send that is blocked on a peer that stopped reading.
     fun abort() {
         runCatching { socket.close() }
     }

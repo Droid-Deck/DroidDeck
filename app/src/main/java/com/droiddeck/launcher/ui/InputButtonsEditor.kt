@@ -30,14 +30,12 @@ import androidx.compose.ui.window.DialogProperties
 import com.droiddeck.launcher.R
 import com.droiddeck.launcher.input.*
 
-/**
- * A game edit reads what the game uses now. Button changes become the game's overrides on top of the shared bindings; an
- * on-screen part is copied for the game when the editor saves a real change.
- */
+// A game edit reads what the game uses now. Button changes become the game's overrides on top of the shared bindings; an
+// on-screen part is copied for the game when the editor saves a real change.
 internal data class GameInputEdit(val desktop: Boolean, val game: String, val name: String, val role: InputRole) {
     fun part(library: InputLibrary) = library.activePart(desktop, role, game)
     fun inheritedPart(library: InputLibrary) = library.inheritedGamePart(desktop, role, game)
-    /** The bindings the game uses now, with its own button overrides on top. */
+    //  The bindings the game uses now, with its own button overrides on top.
     fun effective(library: InputLibrary) = library.activeBindings(desktop, role, game)
 
     fun setPhysicalAction(library: InputLibrary, control: InputControl, action: InputAction): InputLibrary {
@@ -81,24 +79,20 @@ private val controllerKeys = mapOf(
     KeyEvent.KEYCODE_DPAD_DOWN to InputControl.DOWN, KeyEvent.KEYCODE_DPAD_LEFT to InputControl.LEFT,
 )
 
-/** The control a controller key press stands for, when it is one of the standard gamepad keys. */
+//  The control a controller key press stands for, when it is one of the standard gamepad keys.
 internal fun controlForKey(keyCode: Int): InputControl? = controllerKeys[keyCode]
 
-/**
- * The button binder while it waits for a press. Activities offer it every key before their own shoulder and trigger
- * shortcuts, because a touch tap on Press a button leaves focus outside the editor.
- */
+// The button binder while it waits for a press. Activities offer it every key before their own shoulder and trigger
+// shortcuts, because a touch tap on Press a button leaves focus outside the editor.
 object ButtonCapture {
     internal var listener: ((KeyEvent) -> Boolean)? = null
 
     fun offer(event: KeyEvent): Boolean = event.keyCode != KeyEvent.KEYCODE_BACK && listener?.invoke(event) == true
 }
 
-/**
- * Buttons and sticks: tap a control on a drawing of the controller, or press it, then set what it does. Saves into the
- * bindings [bindingsId], or as the game's overrides on top of the bindings it uses ([gameEdit]); [baseId] is the bindings a
- * control can go back to.
- */
+// Buttons and sticks: tap a control on a drawing of the controller, or press it, then set what it does. Saves into the
+// bindings [bindingsId], or as the game's overrides on top of the bindings it uses ([gameEdit]); [baseId] is the bindings a
+// control can go back to.
 @Composable
 internal fun InputButtonsPane(bindingsId: String, scope: String, baseId: String?, onBack: () -> Unit, onChanged: () -> Unit,
     onMore: (() -> Unit)? = null, gameEdit: GameInputEdit? = null) {
@@ -228,7 +222,7 @@ internal fun InputButtonsPane(bindingsId: String, scope: String, baseId: String?
 @Composable
 private fun BackHandlerCompat(onBack: () -> Unit) = androidx.activity.compose.BackHandler(onBack = onBack)
 
-/** What an editor saves into and for which orientation, since portrait and landscape keep their own positions. */
+//  What an editor saves into and for which orientation, since portrait and landscape keep their own positions.
 @Composable
 internal fun editingLabel(scope: String, aspect: Float): String = stringResource(R.string.flow_editing,
     scope + " · " + stringResource(if (aspect > 0f && aspect < 1f) R.string.flow_portrait else R.string.flow_landscape))
@@ -239,7 +233,7 @@ internal fun ScopePill(text: String) {
         modifier = Modifier.clip(RoundedCornerShape(8.dp)).background(MaterialTheme.colorScheme.primary.copy(alpha = .14f)).padding(horizontal = 8.dp, vertical = 4.dp))
 }
 
-/** The standard pad, drawn with the selected virtual controller's art; tapping a control picks it. */
+//  The standard pad, drawn with the selected virtual controller's art; tapping a control picks it.
 @Composable
 private fun ControllerDrawing(selected: InputControl, modifier: Modifier, onPick: (InputControl) -> Unit) {
     val context = LocalContext.current
@@ -265,7 +259,7 @@ private fun ControllerDrawing(selected: InputControl, modifier: Modifier, onPick
         })
 }
 
-/** Controls the drawing doesn't show: back buttons, Steam and Quick Access, stick clicks and trackpads. */
+//  Controls the drawing doesn't show: back buttons, Steam and Quick Access, stick clicks and trackpads.
 @Composable
 private fun OtherControls(selected: InputControl, showTitle: Boolean = true, onPick: (InputControl) -> Unit) {
     val others = listOf(InputControl.L3, InputControl.R3, InputControl.L4, InputControl.R4, InputControl.L5, InputControl.R5,

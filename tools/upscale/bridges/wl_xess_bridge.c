@@ -1,10 +1,10 @@
 // DroidDeck: modified from michaelisomer-cyber/Winlator-NeuralScale 71c140d9 (see README.md).
 // Winlator Ludashi Intel XeSS (libxess.dll) -> AMD FSR 4 INT8 Hexagon HTP NPU Bridge
-//
+
 // Implements the full Intel XeSS 1.3 / 2.0 C ABI for BOTH:
 //   - DirectX 12 (via vkd3d-proton ID3D12DXVKInteropDevice1 zero-copy interop)
 //   - Vulkan (direct VkImage / VkCommandBuffer)
-//
+
 // Requires ZERO GPU spoofing and ZERO driver signature checks — works cleanly on
 // Adreno / Turnip in No-GPU-Spoof mode as well as RTX/RDNA4 spoof modes.
 #include <windows.h>
@@ -18,7 +18,7 @@
 #include "wl_vkd3d_interop.h"
 #include "wl_xess3_direct.h"
 
-// ---- Official Intel XeSS C ABI (verified from intel/xess xess.h, xess_d3d12.h, xess_vk.h) ----
+// Official Intel XeSS C ABI (verified from intel/xess xess.h, xess_d3d12.h, xess_vk.h)
 #pragma pack(push, 8)
 
 typedef struct _xess_context_handle_t *xess_context_handle_t;
@@ -190,8 +190,8 @@ _Static_assert(sizeof(xess_result_t) == 4, "xess_result_t size");
 _Static_assert(sizeof(xess_properties_t) == 24, "xess_properties_t size");
 _Static_assert(sizeof(xess_vk_image_view_info) == 48, "xess_vk_image_view_info size");
 
-// ---- Internal context ----
-#define WL_XESS_MAGIC 0x58455353u /* "XESS" */
+// Internal context
+#define WL_XESS_MAGIC 0x58455353u // "XESS"
 
 typedef struct WlXessCtx {
     uint32_t magic;
@@ -229,7 +229,7 @@ static WlXessCtx *xess_unwrap(xess_context_handle_t h) {
 
 static float xess_quality_ratio(xess_quality_settings_t q, int legacy) {
     (void)legacy;
-    float forced = dd_render_scale(); /* DroidDeck Render size */
+    float forced = dd_render_scale(); // DroidDeck Render size
     if (forced > 0.0f) return forced;
     switch (q) {
         case XESS_QUALITY_SETTING_ULTRA_PERFORMANCE:  return 3.0f;
@@ -311,8 +311,7 @@ static void xess_set_base(WlFsr4ImageRef *dst, xess_coord_t base, uint32_t regio
     if (dst->height < base.y + region_h) dst->height = base.y + region_h;
 }
 
-// ---- Core XeSS Exports ----
-
+// Core XeSS Exports
 __declspec(dllexport) xess_result_t xessGetVersion(xess_version_t *pVersion) {
     if (!pVersion) return XESS_RESULT_ERROR_INVALID_ARGUMENT;
     pVersion->major = 1;
@@ -532,8 +531,7 @@ __declspec(dllexport) xess_result_t xessSetContextParameterF(xess_context_handle
     return XESS_RESULT_SUCCESS;
 }
 
-// ---- DirectX 12 XeSS Exports ----
-
+// DirectX 12 XeSS Exports
 __declspec(dllexport) xess_result_t xessD3D12CreateContext(void *pDevice, xess_context_handle_t *phContext) {
     if (!pDevice || !phContext) return XESS_RESULT_ERROR_INVALID_ARGUMENT;
 
@@ -687,14 +685,13 @@ __declspec(dllexport) xess_result_t xessD3D12Execute(xess_context_handle_t hCont
     return ok ? XESS_RESULT_SUCCESS : XESS_RESULT_ERROR_DEVICE;
 }
 
-// ---- Vulkan XeSS Exports ----
-
+// Vulkan XeSS Exports
 __declspec(dllexport) xess_result_t xessVKGetRequiredInstanceExtensions(uint32_t *instanceExtensionsCount,
                                                                         const char *const **instanceExtensions,
                                                                         uint32_t *minVkApiVersion) {
     if (instanceExtensionsCount) *instanceExtensionsCount = 0;
     if (instanceExtensions)      *instanceExtensions = NULL;
-    if (minVkApiVersion)         *minVkApiVersion = (1u << 22) | (1u << 12); /* VK_API_VERSION_1_1 */
+    if (minVkApiVersion)         *minVkApiVersion = (1u << 22) | (1u << 12); // VK_API_VERSION_1_1
     return XESS_RESULT_SUCCESS;
 }
 

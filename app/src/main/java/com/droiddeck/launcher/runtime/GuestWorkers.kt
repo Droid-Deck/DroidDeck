@@ -26,14 +26,11 @@ import java.io.File
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 
-/**
- * A guest program run as the main process of its own Android process.
- *
- * Android counts the processes in an app process's cgroup against its child-process limit, but not
- * the app processes themselves. The worker execs the program in place; its binder fd stays open
- * across the exec, so the system keeps the process as a live service process. The program's own
- * children are still counted. See docs/phantom-processes.md.
- */
+// A guest program run as the main process of its own Android process.
+// Android counts the processes in an app process's cgroup against its child-process limit, but not
+// the app processes themselves. The worker execs the program in place; its binder fd stays open
+// across the exec, so the system keeps the process as a live service process. The program's own
+// children are still counted. See docs/phantom-processes.md.
 open class GuestWorker : Service() {
     private val binder = object : Binder() {
         override fun onTransact(code: Int, data: Parcel, reply: Parcel?, flags: Int): Boolean {
@@ -153,11 +150,9 @@ open class GuestWorker : Service() {
         Process.killProcess(Process.myPid())
     }
 
-    /**
-     * Binder fds stay open across the exec, at [from] or above, where no fd of the program goes.
-     * Returns the highest fd used, the one on /dev/binder, whose closing Android takes for
-     * the death of this process, and the numbers of the binder fds copied.
-     */
+    // Binder fds stay open across the exec, at [from] or above, where no fd of the program goes.
+    // Returns the highest fd used, the one on /dev/binder, whose closing Android takes for
+    // the death of this process, and the numbers of the binder fds copied.
     private fun keepBinderOpen(from: Int): Triple<Int, Int, Set<Int>> {
         var highest = from - 1
         var binder = -1
@@ -179,13 +174,13 @@ open class GuestWorker : Service() {
 
     companion object {
         const val RUN = IBinder.FIRST_CALL_TRANSACTION
-        /** An argument, or a variable's whole value, in an app launch: replaced by the number of its kept binder fd. */
+        // An argument, or a variable's whole value, in an app launch: replaced by the number of its kept binder fd.
         const val BINDER_FD_TOKEN = "@DDH_WORKER_BINDER_FD@"
-        /** "target:fd ...": fds a guest's spawn shell moves into place after the exec. */
+        // "target:fd ...": fds a guest's spawn shell moves into place after the exec.
         const val FD_MOVES_VAR = "DDH_FD_MOVES"
-        /** BASH_ENV, held back from the spawn shell until its fds are in place. */
+        // BASH_ENV, held back from the spawn shell until its fds are in place.
         const val BASH_ENV_VAR = "DDH_BASH_ENV"
-        /** A guest handoff whose shell places every fd, not the worker before its exec. */
+        // A guest handoff whose shell places every fd, not the worker before its exec.
         const val DEFER_FDS_VAR = "DDH_DEFER_FDS"
         // Longer than the app may wait for the hook's "go" (GuestWorkers.ACK_TIMEOUT_MS) before it commits
         private const val GO_TIMEOUT_MS = 15000
@@ -330,7 +325,7 @@ class GuestWorker125 : GuestWorker()
 class GuestWorker126 : GuestWorker()
 class GuestWorker127 : GuestWorker()
 
-/** The pool of [GuestWorker] processes, and the socket guests ask it through (`droiddeck-spawn`). */
+// The pool of [GuestWorker] processes, and the socket guests ask it through (`droiddeck-spawn`).
 object GuestWorkers {
     private const val TAG = "GuestWorkers"
     private val classes: List<Class<out GuestWorker>> = listOf(
@@ -385,16 +380,16 @@ object GuestWorkers {
         @Volatile var service: IBinder? = null
         @Volatile var pid = -1
         @Volatile var guest = false
-        /** The session it runs a program for ([serve]'s number). */
+        // The session it runs a program for ([serve]'s number).
         @Volatile var session = 0
         @Volatile var onExit: ((Int) -> Unit)? = null
-        /** The priority it runs its program at: the asker's (a guest, or the app thread that started it). */
+        // The priority it runs its program at: the asker's (a guest, or the app thread that started it).
         @Volatile var nice = 0
-        /** Set once its program was handed over: only then does its end count as the program's. */
+        // Set once its program was handed over: only then does its end count as the program's.
         @Volatile var started = false
-        /** Between the pid and the last word of a launch (under the slots lock): its end is held back. */
+        // Between the pid and the last word of a launch (under the slots lock): its end is held back.
         var launching = false
-        /** It ended while launching: reported once the launch turns out to have run, never otherwise. */
+        // It ended while launching: reported once the launch turns out to have run, never otherwise.
         var endedLaunching = false
     }
 
@@ -420,7 +415,7 @@ object GuestWorkers {
     // Held for a launch's last word, for marking a session stopped, and for registering an alias
     private val authorizing = Any()
 
-    /** Treats requests naming [old] (a restored session's number when it was saved) as [current]'s. */
+    // Treats requests naming [old] (a restored session's number when it was saved) as [current]'s.
     fun alias(old: Int, current: Int) {
         if (old <= 0 || old == current) return
         synchronized(authorizing) {
@@ -439,7 +434,7 @@ object GuestWorkers {
 
     internal fun ownerOf(named: Int): Int = aliases[named] ?: named
 
-    /** The next session's number: never one a restored session's requests name. */
+    // The next session's number: never one a restored session's requests name.
     internal fun nextSession(): Int = synchronized(slots) {
         do ++session while (aliases.containsKey(session))
         issued += session
@@ -459,7 +454,7 @@ object GuestWorkers {
     // argv and the environment of one exec, with room: Linux caps them at a quarter of the stack
     private const val MAX_REQUEST_BYTES = 8 shl 20
     private const val MAX_RECEIVING = 32
-    /** The spawn shell's first step: the fds the worker could not place before its exec (GuestWorker.FD_MOVES_VAR). */
+    // The spawn shell's first step: the fds the worker could not place before its exec (GuestWorker.FD_MOVES_VAR).
     // Its own names are DDH_ ones, which a request cannot set: the program keeps the environment it asked for.
     private const val PLACE_FDS = "for DDH_FD_MOVE in \${${GuestWorker.FD_MOVES_VAR}-}; do " +
         "eval \"exec \${DDH_FD_MOVE%%:*}<&\${DDH_FD_MOVE#*:} \${DDH_FD_MOVE#*:}<&-\"; done; " +
@@ -475,50 +470,44 @@ object GuestWorkers {
     private const val PRIORITY_CHECK_MS = 2000L
     @Volatile private var keeper: Thread? = null
 
-    /** The app, once [attach] or [serve] ran in its main process; null before. */
+    // The app, once [attach] or [serve] ran in its main process; null before.
     @Volatile var context: Context? = null
         private set
 
-    /** Whether the session runs its programs in workers: the native userland, and not turned off. */
+    // Whether the session runs its programs in workers: the native userland, and not turned off.
     fun enabled(context: Context): Boolean = handoffAllowed(context) && NativeGuest.enabled(context)
 
     private fun handoffAllowed(context: Context): Boolean =
         android.os.Build.VERSION.SDK_INT >= 30 && com.droiddeck.launcher.session.SessionPrefs.childProcessHandoff(context)
 
-    /** How the running session's root was started: in a worker (true) or counted (false); null with none running. */
+    // How the running session's root was started: in a worker (true) or counted (false); null with none running.
     @Volatile var sessionRootUncounted: Boolean? = null
 
-    /**
-     * Whether Android's child-process limit is out of the session's way: as the running session
-     * started (a proot session, or one whose root fell back to a counted start, is not), else as
-     * the next one would start.
-     */
+    // Whether Android's child-process limit is out of the session's way: as the running session
+    // started (a proot session, or one whose root fell back to a counted start, is not), else as
+    // the next one would start.
     fun limitHandled(context: Context): Boolean =
         sessionRootUncounted ?: (NativeGuest.sessionMode != false && handoffAllowed(context) && NativeGuest.nextSession(context))
 
-    /** Whether pid is a program running in one of the workers. */
+    // Whether pid is a program running in one of the workers.
     fun runsInWorker(pid: Int): Boolean = pid > 0 && synchronized(slots) { slots.any { it != null && it.started && it.pid == pid } }
 
     fun socketName(context: Context): String = "droiddeck-spawn." + context.packageName + "." + Process.myUid()
 
-    /**
-     * Runs [argv] (a host command line) as the main process of a free worker with [env] and the
-     * fds in [stdio] as its 0, 1 and 2. Returns its pid, or -1. Blocks: not for the main thread.
-     * [onExit] runs once the process is gone.
-     */
+    // Runs [argv] (a host command line) as the main process of a free worker with [env] and the
+    // fds in [stdio] as its 0, 1 and 2. Returns its pid, or -1. Blocks: not for the main thread.
+    // [onExit] runs once the process is gone.
     fun start(context: Context, argv: List<String>, env: List<String>, stdio: List<ParcelFileDescriptor>, onExit: (Int) -> Unit): Int =
         start(context, argv, env, stdio, IntArray(stdio.size) { it }, onExit)
 
-    /** As [start], with the fds in [fds] placed at the numbers in [targets]. */
+    // As [start], with the fds in [fds] placed at the numbers in [targets].
     fun start(context: Context, argv: List<String>, env: List<String>, fds: List<ParcelFileDescriptor>, targets: IntArray,
               onExit: (Int) -> Unit): Int = start(context, argv, env, fds, targets, false, onExit)
 
-    /**
-     * [guest]: one of the session's guest programs, which [guestPids] lists and [stopGuests] ends.
-     * [commit] runs with the pid before the worker may run the program; false, and it does not.
-     * [confirmed] runs once the worker has taken it on, just before it is told to run it; false, and it does not.
-     * [owner]: the session asking (the one a guest's request names), else the latest.
-     */
+    // [guest]: one of the session's guest programs, which [guestPids] lists and [stopGuests] ends.
+    // [commit] runs with the pid before the worker may run the program; false, and it does not.
+    // [confirmed] runs once the worker has taken it on, just before it is told to run it; false, and it does not.
+    // [owner]: the session asking (the one a guest's request names), else the latest.
     private fun start(context: Context, argv: List<String>, env: List<String>, fds: List<ParcelFileDescriptor>, targets: IntArray,
                       guest: Boolean, onExit: (Int) -> Unit, commit: (Int) -> Boolean = { true },
                       confirmed: () -> Boolean = { true }, owner: Int = session,
@@ -635,7 +624,7 @@ object GuestWorkers {
         return slot.pid
     }
 
-    /** Binds a free worker; its [Slot.connected] opens once it is up. Null when all are in use. */
+    // Binds a free worker; its [Slot.connected] opens once it is up. Null when all are in use.
     private fun bind(app: Context): Slot? {
         val slot = synchronized(slots) {
             val index = slots.indexOfFirst { it == null }
@@ -676,7 +665,7 @@ object GuestWorkers {
         null
     }
 
-    /** Brings the warm workers back up to [warmTarget], one at a time, off the caller's thread. */
+    // Brings the warm workers back up to [warmTarget], one at a time, off the caller's thread.
     private fun refill(app: Context) {
         if (warmTarget == 0 || !warming.compareAndSet(false, true)) return
         Thread({
@@ -705,7 +694,7 @@ object GuestWorkers {
         }, "guest-worker-warm").apply { isDaemon = true; start() }
     }
 
-    /** A game is about to start: [LAUNCH_WORKERS] bound ahead, back to [WARM_WORKERS] once it is up. */
+    // A game is about to start: [LAUNCH_WORKERS] bound ahead, back to [WARM_WORKERS] once it is up.
     fun expectLaunch(context: Context) {
         val app = context.applicationContext
         val raised = synchronized(slots) { (warmTarget > 0).also { if (it) warmTarget = LAUNCH_WORKERS } }
@@ -779,12 +768,10 @@ object GuestWorkers {
         else -> "signal ${status and 0x7f}"
     }
 
-    /**
-     * A wait status from an exit record, or null while Android may still complete it. Android records
-     * the death first and the zygote's status later: as UNKNOWN, 0, or, when the app unbound the worker
-     * before Android saw its program exit, as its own kill of an empty process (OTHER, "too many
-     * empty", 0), and then EXIT_SELF with the exit code or the signal.
-     */
+    // A wait status from an exit record, or null while Android may still complete it. Android records
+    // the death first and the zygote's status later: as UNKNOWN, 0, or, when the app unbound the worker
+    // before Android saw its program exit, as its own kill of an empty process (OTHER, "too many
+    // empty", 0), and then EXIT_SELF with the exit code or the signal.
     internal fun waitStatus(reason: Int, status: Int): Int? = when {
         // an exit code only when the process exited itself; a signal number otherwise (a native crash)
         reason == android.app.ApplicationExitInfo.REASON_EXIT_SELF -> (status and 0xff) shl 8
@@ -792,7 +779,7 @@ object GuestWorkers {
         else -> null
     }
 
-    /** The worker's exit as a wait status (exit code << 8, or the signal), -1 when unknown. */
+    // The worker's exit as a wait status (exit code << 8, or the signal), -1 when unknown.
     private fun exitStatus(app: Context, pid: Int): Int {
         if (pid <= 0 || android.os.Build.VERSION.SDK_INT < 30) return -1
         val am = app.getSystemService(ActivityManager::class.java)
@@ -808,11 +795,11 @@ object GuestWorkers {
         return if (recorded) OsConstants.SIGKILL else -1
     }
 
-    /** The pids of session [of]'s guest programs running in workers. */
+    // The pids of session [of]'s guest programs running in workers.
     fun guestPids(of: Int = session): List<Int> =
         synchronized(slots) { slots.mapNotNull { s -> s?.takeIf { it.guest && it.session == of }?.pid?.takeIf { it > 0 } } }
 
-    /** Ends session [of]'s guest programs at once: asked to end, a Python bundle deletes the files a frozen session still maps. */
+    // Ends session [of]'s guest programs at once: asked to end, a Python bundle deletes the files a frozen session still maps.
     fun killGuests(of: Int = session) {
         // Stopped first: no launch of the session is authorized after this, and one authorized before
         // already has its pid recorded, so the list below has it.
@@ -820,7 +807,7 @@ object GuestWorkers {
         guestPids(of).forEach { Process.killProcess(it) }
     }
 
-    /** Ends session [of]'s guest programs that are still running, and, for the latest session, the warm workers. */
+    // Ends session [of]'s guest programs that are still running, and, for the latest session, the warm workers.
     fun stopGuests(of: Int = session) {
         // the check and the reset together: a new session's serve() may be under way
         val drained = synchronized(authorizing) {
@@ -843,12 +830,12 @@ object GuestWorkers {
         }
     }
 
-    /** Listens for `droiddeck-spawn` requests from the session's guests. */
+    // Listens for `droiddeck-spawn` requests from the session's guests.
     fun attach(context: Context) {
         this.context = context.applicationContext
     }
 
-    /** Puts a running program's main thread back to its asker's priority after Android boosted it (once started, never stops). */
+    // Puts a running program's main thread back to its asker's priority after Android boosted it (once started, never stops).
     private fun keepPriorities() {
         synchronized(this) {
             if (keeper != null) return
@@ -870,7 +857,7 @@ object GuestWorkers {
         }
     }
 
-    /** Starts a session's use of the workers (and the spawn socket, once); returns its number. */
+    // Starts a session's use of the workers (and the spawn socket, once); returns its number.
     fun serve(context: Context): Int {
         val app = context.applicationContext
         this.context = app

@@ -9,7 +9,7 @@ import org.json.JSONObject
 import java.io.File
 import java.util.UUID
 
-/** Only the main process writes personal policy. Host tools own the independent lease mirror. */
+//  Only the main process writes personal policy. Host tools own the independent lease mirror.
 internal class DeviceReservation(
     val boot: Int,
     val now: Long,

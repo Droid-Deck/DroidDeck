@@ -7,14 +7,11 @@ import subprocess
 import tempfile
 import unittest
 
-
 REPO = Path(__file__).resolve().parents[2]
-
 
 def function(source, signature):
     start = source.rindex(signature)
     return source[start:source.index('\n}\n', start) + 3]
-
 
 class EffectsSourceResolutionTest(unittest.TestCase):
     @classmethod
@@ -136,7 +133,6 @@ class EffectsSourceResolutionTest(unittest.TestCase):
     def test_explicit_scaler_order_moves_spatial_upscaler_before_or_after_framegen(self):
         self.check_case('framegen-order')
 
-
 TYPES = r'''
 #include <assert.h>
 #include <stdint.h>
@@ -207,7 +203,6 @@ enum vkp_image_source {
 };
 typedef struct AHardwareBuffer AHardwareBuffer;
 '''
-
 
 STUBS = r'''
 static void zfg_discard_history_update(void) {}
@@ -384,7 +379,6 @@ static const char *vk_result_name(int result) { return "success"; }
 static void droiddeck_on_first_frame(void) {}
 static void vkp_pass_abort(void) { g_pass.active = 0; }
 '''
-
 
 CASES = r'''
 static struct vkp_image image = {.image = 10, .w = 1280, .h = 720, .sampled = 1};
@@ -777,7 +771,7 @@ static void check_framegen_order(void) {
     int rw = 0, rh = 0;
     const int spatials[] = {3, 4, 5, 7, 8};
 
-    /* Explicit BEFORE moves every spatial upscaler before frame generation on both GPU and NPU. */
+// Explicit BEFORE moves every spatial upscaler before frame generation on both GPU and NPU.
     for (int use_npu = 0; use_npu <= 1; use_npu++) {
         for (int i = 0; i < 5; i++) {
             reset(); framegen = 1; npu = use_npu;
@@ -791,7 +785,7 @@ static void check_framegen_order(void) {
         }
     }
 
-    /* Explicit AFTER moves every spatial upscaler after frame generation on both GPU and NPU. */
+// Explicit AFTER moves every spatial upscaler after frame generation on both GPU and NPU.
     for (int use_npu = 0; use_npu <= 1; use_npu++) {
         for (int i = 0; i < 5; i++) {
             reset(); framegen = 1; npu = use_npu; generations = 2;
@@ -805,16 +799,16 @@ static void check_framegen_order(void) {
         }
     }
 
-    /* Post-processing effects still keep the combined chain before framegen even with AFTER. */
+// Post-processing effects still keep the combined chain before framegen even with AFTER.
     reset(); framegen = 1; npu = 1; postprocessing = 1;
     g_cur = (struct fx_settings){4, 0, 0, VKP_FX_FG_ORDER_AFTER};
     run_path(0, &draw, 1, NULL);
     assert(post_count == 0);
     npu = 0;
 }
-/* The bridge builds one chain. vkp_pass_t2_size names the size the Tier 2 check asks it for; when the engine refuses,
- * Tier 1 generates from the picture the effects run hands back. Two sizes for one frame rebuild the chain twice on
- * every frame and nothing is generated, so the two have to agree whatever the screen effects are. */
+// The bridge builds one chain. vkp_pass_t2_size names the size the Tier 2 check asks it for; when the engine refuses,
+// Tier 1 generates from the picture the effects run hands back. Two sizes for one frame rebuild the chain twice on
+// every frame and nothing is generated, so the two have to agree whatever the screen effects are.
 static void check_tier2_size(void) {
     static const int scenes[][2] = {{1920, 1080}, {1280, 720}, {960, 540}, {2560, 1440}, {1920, 1200}, {3840, 2160}};
     static const int buffers[][2] = {{0, 0}, {1280, 720}, {960, 540}, {2560, 1440}};
@@ -874,7 +868,6 @@ int main(int argc, char **argv) {
     puts("PASS");
 }
 '''
-
 
 if __name__ == '__main__':
     unittest.main()

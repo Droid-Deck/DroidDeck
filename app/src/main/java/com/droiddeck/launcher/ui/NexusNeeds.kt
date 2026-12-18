@@ -37,15 +37,13 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
 
-/** The newest main, optional or miscellaneous file of a mod whose name contains [pattern]; update files only patch a main file, so they are left out. */
+//  The newest main, optional or miscellaneous file of a mod whose name contains [pattern]; update files only patch a main file, so they are left out.
 internal fun pickNeedFile(files: List<NexusMods.File>, pattern: String?): NexusMods.File? =
     files.filter { it.current && it.category != "UPDATE" && (pattern == null || it.name.contains(pattern, true)) }.maxByOrNull { it.date }
 
-/**
- * The Nexus mods a companion package needs in each of its installed games. Shown in the package's page on the
- * Companions tab. With DroidDeck's own Nexus Mods access each installs with one press; either way the user can instead
- * download the file from the mod's page and have DroidDeck install that file, asking Nexus Mods nothing.
- */
+// The Nexus mods a companion package needs in each of its installed games. Shown in the package's page on the
+// Companions tab. With DroidDeck's own Nexus Mods access each installs with one press; either way the user can instead
+// download the file from the mod's page and have DroidDeck install that file, asking Nexus Mods nothing.
 @Composable
 internal fun CompanionNeedsGroup(manifest: CompanionManifest, names: Map<Long, String>) {
     if (manifest.requires.isEmpty()) return

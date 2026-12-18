@@ -1,5 +1,5 @@
 // Winlator NeuralScale AMD FSR 4.1.1 Full INT8 Pipeline (Zero-Copy Hexagon HTP NPU + Optimized GPU DP4a)
-//
+
 // NPU Mode:
 //   - Lazy background on-device QNN HTP compile of fsr411_full_zc_s8.wpack (109 ops, pure SFIXED_POINT_8,
 //     with automatic fallback to fsr411_full_zc_i8.wpack).

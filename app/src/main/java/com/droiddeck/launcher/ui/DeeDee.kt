@@ -46,13 +46,13 @@ private val Pop: Easing = CubicBezierEasing(0.3f, 1.6f, 0.5f, 1f)
 private val Linear = Easing { it }
 private val Step = Easing { 0f }
 
-/** Where 0..1 of a loop [period] seconds long is at [time]; [lead] starts it that many seconds early. */
+//  Where 0..1 of a loop [period] seconds long is at [time]; [lead] starts it that many seconds early.
 private fun loop(time: Float, period: Float, lead: Float = 0f): Float {
     val t = (time + lead) % period
     return (if (t < 0) t + period else t) / period
 }
 
-/** A CSS-style keyframe track: [stops] holds (position, value) pairs, eased per segment. */
+//  A CSS-style keyframe track: [stops] holds (position, value) pairs, eased per segment.
 private fun track(p: Float, easing: Easing, vararg stops: Float): Float {
     if (p <= stops[0]) return stops[1]
     var i = 0
@@ -72,7 +72,7 @@ private fun mix(a: Color, b: Color, t: Float) = Color(
     a.red + (b.red - a.red) * t, a.green + (b.green - a.green) * t, a.blue + (b.blue - a.blue) * t, a.alpha + (b.alpha - a.alpha) * t,
 )
 
-/** The DroidDeck mark the head is drawn from, in its own 128 by 223.72 space. */
+//  The DroidDeck mark the head is drawn from, in its own 128 by 223.72 space.
 private val headMark: Path by lazy {
     val d = Path().apply {
         moveTo(-31.98f, 0f)
@@ -106,7 +106,7 @@ private val sparks = listOf(
     Spark(312f, 200f, 10f, White, 0.4f), Spark(250f, 40f, 8f, White, 0f),
 ).map { it to star(it.x, it.y, it.size) }
 
-/** The rig of the DeeDee mock (a 400 by 360 view box) looping through [state]; [crop] is the part of the view box shown. */
+//  The rig of the DeeDee mock (a 400 by 360 view box) looping through [state]; [crop] is the part of the view box shown.
 @Composable
 internal fun DeeDee(state: PetState, modifier: Modifier, crop: Rect = Rect(35f, 15f, 365f, 345f)) {
     val time by produceState(0f) {
@@ -207,7 +207,7 @@ private fun DrawScope.terminal(t: Float) {
     drawRoundRect(White.copy(alpha = cursor), Offset(224f, 276f), Size(10f, 5f), CornerRadius(2f))
 }
 
-/** One arm: from the shoulder through a curve to the hand, turned about the shoulder. */
+//  One arm: from the shoulder through a curve to the hand, turned about the shoulder.
 private fun DrawScope.arm(shoulder: Offset, control: Offset, hand: Offset, degrees: Float) {
     rotate(degrees, shoulder) {
         val path = Path().apply {

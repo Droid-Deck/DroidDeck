@@ -124,11 +124,9 @@ object AgentUi {
         return JSONObject().put("matches", matches.size).put("node", describe(node, origin))
     }
 
-    /**
-     * The node a click on [node] means: itself when it has a click action, else its first clickable descendant (a
-     * tagged row whose switch or button holds the action), else its nearest clickable ancestor (a label inside a
-     * button).
-     */
+    // The node a click on [node] means: itself when it has a click action, else its first clickable descendant (a
+    // tagged row whose switch or button holds the action), else its nearest clickable ancestor (a label inside a
+    // button).
     internal fun clickTarget(node: SemanticsNode): SemanticsNode {
         if (node.config.contains(SemanticsActions.OnClick)) return node
         val queue = ArrayDeque(node.children)

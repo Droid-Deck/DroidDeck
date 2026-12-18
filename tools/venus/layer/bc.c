@@ -1,9 +1,7 @@
-/*
- * BC1-BC7 textures on a GPU without them: each BC image is created in an uncompressed format, and
- * every upload into one is decoded on the CPU while the copy is recorded. The decoded texels go
- * through a staging buffer of the layer's own, which lives until the command buffer is reset.
- * Uploads must come from memory the application has mapped, as DXVK's staging memory always is.
- */
+// BC1-BC7 textures on a GPU without them: each BC image is created in an uncompressed format, and
+// every upload into one is decoded on the CPU while the copy is recorded. The decoded texels go
+// through a staging buffer of the layer's own, which lives until the command buffer is reset.
+// Uploads must come from memory the application has mapped, as DXVK's staging memory always is.
 #include "mali_compat.h"
 
 #include <stdlib.h>
@@ -31,7 +29,7 @@ struct bc_format {
     uint32_t block_bytes;
     uint32_t texel_bytes;
     bool is_signed;
-    /* BC1's RGB formats have no alpha; its 1-bit transparency must read as opaque. */
+// BC1's RGB formats have no alpha; its 1-bit transparency must read as opaque.
     bool opaque;
 };
 
@@ -69,7 +67,7 @@ VkFormat bc_substitute(VkFormat format)
     return bc ? bc->substitute : VK_FORMAT_UNDEFINED;
 }
 
-/* What a real BC format allows: sampling and copies. */
+// What a real BC format allows: sampling and copies.
 #define BC_FEATURES \
     (VK_FORMAT_FEATURE_SAMPLED_IMAGE_BIT | VK_FORMAT_FEATURE_SAMPLED_IMAGE_FILTER_LINEAR_BIT | \
      VK_FORMAT_FEATURE_SAMPLED_IMAGE_FILTER_MINMAX_BIT | VK_FORMAT_FEATURE_TRANSFER_SRC_BIT | \
@@ -138,7 +136,7 @@ VKAPI_ATTR VkResult VKAPI_CALL GetPhysicalDeviceImageFormatProperties(
                                                        properties);
 }
 
-/* A view format list naming BC formats, as one naming their substitutes. */
+// A view format list naming BC formats, as one naming their substitutes.
 struct format_list {
     VkImageFormatListCreateInfo *list;
     const VkFormat *original;
@@ -156,7 +154,7 @@ static void substitute_format_list(const void *chain, VkFormat substitute, struc
         saved->formats[count++] = substitute;
         for (uint32_t i = 0; i < list->viewFormatCount && count < 16; i++) {
             VkFormat format = bc_substitute(list->pViewFormats[i]);
-            /* Uncompressed views of the compressed blocks have nothing to alias any more. */
+// Uncompressed views of the compressed blocks have nothing to alias any more.
             if (format == VK_FORMAT_UNDEFINED)
                 continue;
             bool seen = false;
@@ -377,7 +375,7 @@ VKAPI_ATTR void VKAPI_CALL DestroyBuffer(VkDevice device, VkBuffer buffer, const
     dev->DestroyBuffer(device, buffer, allocator);
 }
 
-/* The memory's start as the application sees it mapped. */
+// The memory's start as the application sees it mapped.
 static void track_mapping(struct device *dev, VkDeviceMemory memory, VkDeviceSize offset, void *data)
 {
     pthread_mutex_lock(&dev->lock);
@@ -496,7 +494,7 @@ static struct staging_block *create_block(struct device *dev, VkDeviceSize size)
     return block;
 }
 
-/* Called with the device lock held: the command buffer is done with its staging. */
+// Called with the device lock held: the command buffer is done with its staging.
 static void recycle_staging(struct device *dev, struct command_buffer *state)
 {
     VkDeviceSize kept = 0;
@@ -516,7 +514,7 @@ static void recycle_staging(struct device *dev, struct command_buffer *state)
     }
 }
 
-/* Room for `size` bytes in a staging buffer that lives as long as the command buffer's recording. */
+// Room for `size` bytes in a staging buffer that lives as long as the command buffer's recording.
 static struct staging_block *staging_for(struct device *dev, VkCommandBuffer cmd, VkDeviceSize size,
                                          VkDeviceSize *offset)
 {
@@ -550,7 +548,7 @@ static struct staging_block *staging_for(struct device *dev, VkCommandBuffer cmd
     return block;
 }
 
-/* Where the application has the buffer's contents mapped, or NULL. */
+// Where the application has the buffer's contents mapped, or NULL.
 static const uint8_t *mapped_buffer(struct device *dev, VkBuffer buffer)
 {
     pthread_mutex_lock(&dev->lock);
@@ -727,7 +725,7 @@ static void decode_strip(const struct bc_job *job, uint32_t strip_idx, struct bc
         out_strip = sc->out_strip;
     }
 
-    /* Venus HOST_COHERENT memory is uncached; stage each block row in L1 before decoding and flush whole scanlines. */
+// Venus HOST_COHERENT memory is uncached; stage each block row in L1 before decoding and flush whole scanlines.
     memcpy(in_row, job->in + (size_t)s * job->source_slice + (size_t)by * job->source_row, in_bytes);
 
     uint32_t full_blocks = job->width / 4;
@@ -1019,7 +1017,7 @@ VKAPI_ATTR void VKAPI_CALL CmdCopyBufferToImage2(VkCommandBuffer cmd, const VkCo
     }
 }
 
-/* Reading compressed blocks back would hand out decoded texels the buffer has no room for. */
+// Reading compressed blocks back would hand out decoded texels the buffer has no room for.
 VKAPI_ATTR void VKAPI_CALL CmdCopyImageToBuffer(VkCommandBuffer cmd, VkImage image, VkImageLayout layout,
                                                 VkBuffer buffer, uint32_t count, const VkBufferImageCopy *regions)
 {
@@ -1041,7 +1039,7 @@ VKAPI_ATTR void VKAPI_CALL CmdCopyImageToBuffer2(VkCommandBuffer cmd, const VkCo
     dev->CmdCopyImageToBuffer2(cmd, info);
 }
 
-/* Between two BC images the texels line up; between BC and anything else they cannot. */
+// Between two BC images the texels line up; between BC and anything else they cannot.
 VKAPI_ATTR void VKAPI_CALL CmdCopyImage(VkCommandBuffer cmd, VkImage src, VkImageLayout src_layout, VkImage dst,
                                         VkImageLayout dst_layout, uint32_t count, const VkImageCopy *regions)
 {
@@ -1110,7 +1108,7 @@ VKAPI_ATTR VkResult VKAPI_CALL BeginCommandBuffer(VkCommandBuffer cmd, const VkC
     struct device *dev = device_from_handle(cmd);
     if (dev->emulated & GAP_BC)
         recycle_command_buffer(dev, cmd);
-    /* Dynamic state does not carry over from one recording to the next. */
+// Dynamic state does not carry over from one recording to the next.
     if (dev->emulated & GAP_DEPTH_OP)
         depth_state_forget(dev, cmd);
     return dev->BeginCommandBuffer(cmd, info);
@@ -1123,7 +1121,7 @@ VKAPI_ATTR VkResult VKAPI_CALL ResetCommandBuffer(VkCommandBuffer cmd, VkCommand
     return dev->ResetCommandBuffer(cmd, flags);
 }
 
-/* Every command buffer of the pool is done with its staging; `forget` drops them as well. */
+// Every command buffer of the pool is done with its staging; `forget` drops them as well.
 static void recycle_pool(struct device *dev, VkCommandPool pool, bool forget)
 {
     pthread_mutex_lock(&dev->lock);
@@ -1136,7 +1134,7 @@ static void recycle_pool(struct device *dev, VkCommandPool pool, bool forget)
         }
         recycle_staging(dev, state);
         if (forget) {
-            /* Removal shifts a later entry into this slot, so look at it again. */
+// Removal shifts a later entry into this slot, so look at it again.
             free(map_remove(map, map->keys[i]));
             continue;
         }

@@ -23,7 +23,7 @@ import com.droiddeck.launcher.R
 import com.droiddeck.launcher.input.*
 import com.droiddeck.launcher.session.SessionPrefs
 
-/** The library as it is saved now, re-read whenever something else saves it. */
+//  The library as it is saved now, re-read whenever something else saves it.
 @Composable
 internal fun rememberInputLibrary(): State<InputLibrary> {
     val context = LocalContext.current
@@ -37,14 +37,14 @@ internal fun rememberInputLibrary(): State<InputLibrary> {
     return library
 }
 
-/** A profile's name as players see it: the two built-in profiles keep their stored names in data but read as the standard ones. */
+//  A profile's name as players see it: the two built-in profiles keep their stored names in data but read as the standard ones.
 internal fun profileLabel(context: Context, profile: SavedInputProfile): String = when {
     profile.id == InputProfile.GAME && profile.name == "Game" -> context.getString(R.string.flow_profile_game)
     profile.id == InputProfile.DESKTOP && profile.name == "Desktop" -> context.getString(R.string.flow_profile_desktop)
     else -> profile.name
 }
 
-/** The session menu's Controls section: which profile applies, whether changes are for this game, and the two editors. */
+//  The session menu's Controls section: which profile applies, whether changes are for this game, and the two editors.
 @Composable
 internal fun DrawerControlsGroup(host: MenuHost, a: DrawerActions, track: (String) -> Modifier) {
     val context = LocalContext.current
@@ -126,7 +126,7 @@ internal fun DrawerControlsGroup(host: MenuHost, a: DrawerActions, track: (Strin
     }
 }
 
-/** A docked drawer can live in a presentation window; it cannot host a platform dialog. */
+//  A docked drawer can live in a presentation window; it cannot host a platform dialog.
 @OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
 @Composable
 internal fun DrawerInputPrompt(

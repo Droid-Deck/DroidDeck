@@ -269,7 +269,7 @@ internal class DriverMenus(private val activity: Activity, private val ui: Handl
             (!DeviceSupport.adreno() && cached.assets.none { DriverPairs.isNonAdreno(it.pair) })
     }
 
-    /** A frozen session has the driver mapped by path, so it holds drivers in place like a running one. */
+// A frozen session has the driver mapped by path, so it holds drivers in place like a running one.
     private fun held() = SessionState.running || com.droiddeck.launcher.session.SessionSnapshots.any(activity)
 
     fun ensureAuto(force: Boolean) {
@@ -426,15 +426,13 @@ internal class DriverMenus(private val activity: Activity, private val ui: Handl
     private fun venusExplicit(): Boolean =
         MaliAutoRoute.userChoice(SessionPrefs.venusExplicit(activity), SessionPrefs.maliFallbackByAuto(activity), MaliAutoRoute.VENUS)
 
-    /**
-     * A Mali with no open driver pair to install ([missing] names the unpublished pair, or null when
-     * no PanVK build covers this GPU) runs through the phone's own driver: Mali (Venus) where this
-     * apk carries it (Steam runs on it from the G57 to the G1 series), the Mali bridge otherwise.
-     * Venus needs Vulkan 1.2 from the phone's driver; the bridge raises a Vulkan 1.1 driver
-     * (r32p1 on the G77, G78 and G610) for gamescope itself, so there the bridge stands in.
-     * The Linux driver choice is left alone (it is the bridge's fallback), and Auto
-     * switches only its own choice off again once a pair is installed ([endMaliFallback]).
-     */
+// A Mali with no open driver pair to install ([missing] names the unpublished pair, or null when
+// no PanVK build covers this GPU) runs through the phone's own driver: Mali (Venus) where this
+// apk carries it (Steam runs on it from the G57 to the G1 series), the Mali bridge otherwise.
+// Venus needs Vulkan 1.2 from the phone's driver; the bridge raises a Vulkan 1.1 driver
+// (r32p1 on the G77, G78 and G610) for gamescope itself, so there the bridge stands in.
+// The Linux driver choice is left alone (it is the bridge's fallback), and Auto
+// switches only its own choice off again once a pair is installed ([endMaliFallback]).
     private fun useMaliFallback(missing: String?): String {
         val oldVulkan = com.droiddeck.launcher.session.VenusComponent.hostVulkanTooOld(activity)
         val venusByUser = venusExplicit()
@@ -471,7 +469,7 @@ internal class DriverMenus(private val activity: Activity, private val ui: Handl
         else activity.getString(R.string.drivers_mali_unpublished_auto, missing, route)
     }
 
-    /** Neither an installed open Linux driver nor Venus or the bridge: the runtime's Turnip would run. */
+// Neither an installed open Linux driver nor Venus or the bridge: the runtime's Turnip would run.
     private fun maliHasNoRoute(): Boolean {
         if (SessionPrefs.vkBridge(activity)) return false
         // Venus on a Vulkan 1.1 driver does not start (VenusComponent.wanted), so it is no route.
@@ -480,7 +478,7 @@ internal class DriverMenus(private val activity: Activity, private val ui: Handl
         return linux.isEmpty() || !LinuxVulkanDriverManager(activity).isInstalled(linux)
     }
 
-    /** A pair is installed for this Mali: the route Auto switched on in its place goes off again. */
+// A pair is installed for this Mali: the route Auto switched on in its place goes off again.
     private fun endMaliFallback() {
         when (SessionPrefs.maliFallbackByAuto(activity)) {
             "venus" -> SessionPrefs.clearVenus(activity)
@@ -499,7 +497,7 @@ internal class DriverMenus(private val activity: Activity, private val ui: Handl
         installPair(pair, auto = false)
     }
 
-    /** A newer build of an installed open non-Adreno pair: replaced in place, still selected if it was. */
+// A newer build of an installed open non-Adreno pair: replaced in place, still selected if it was.
     fun updatePair(key: String) {
         if (pairBusy != null) return
         val pair = DriverPairs.from(TurnipReleases.cached(activity)).firstOrNull { it.key == key && it.complete } ?: return
