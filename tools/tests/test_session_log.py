@@ -2,6 +2,7 @@ import re
 import shutil
 import subprocess
 import tempfile
+import time
 import unittest
 from pathlib import Path
 
@@ -64,6 +65,28 @@ class SessionWriterTest(unittest.TestCase):
     def test_zero_cap_drains(self):
         self.run_writer(self.log, 0, b"x" * 2097152)
         self.assertEqual(self.log.read_bytes(), b"")
+
+    def test_file_size_limit_does_not_kill_the_drainer(self):
+        cmd = ["bash", "-c", 'ulimit -f 1 && exec "$@"', "test", self.writer, self.log, "4096"]
+        with subprocess.Popen(cmd, stdin=subprocess.PIPE) as writer:
+            writer.stdin.write(b"x" * 2097152)
+            writer.stdin.close()
+            self.assertEqual(writer.wait(timeout=5), 1)
+        self.assertEqual(self.log.read_bytes(), b"x" * 1024)
+
+    def test_dd_suffix_keeps_the_snapshot_exclusion_path(self):
+        with subprocess.Popen([self.writer, self.log, "1K"], stdin=subprocess.PIPE) as writer:
+            for _ in range(200):
+                if self.log.exists():
+                    break
+                time.sleep(.01)
+            self.assertTrue(self.log.exists())
+            args = Path(f"/proc/{writer.pid}/cmdline").read_bytes().split(b"\0")
+            self.assertIn(str(self.writer).encode(), args)
+            writer.stdin.write(b"y" * 2097152)
+            writer.stdin.close()
+            self.assertEqual(writer.wait(timeout=5), 0)
+        self.assertEqual(self.log.read_bytes(), b"y" * 1024)
 
     def test_output_failures_still_drain(self):
         for path in (self.log.parent, "/dev/full"):

@@ -1,5 +1,6 @@
 #include <errno.h>
 #include <fcntl.h>
+#include <signal.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <unistd.h>
@@ -10,7 +11,16 @@ int main(int argc, char **argv) {
     errno = 0;
     unsigned long long left = strtoull(argv[2], &end, 10);
     int fd = -1;
-    if (!errno && end != argv[2] && !*end && argv[2][0] != '-') {
+    if (errno || *end || argv[2][0] < '0' || argv[2][0] > '9') {
+        // Preserve dd's count syntax and the writer path that excludes its tree from snapshots.
+        execl("/bin/bash", "bash", "-c",
+              "dd=$(command -v gnudd || echo dd)\n"
+              "\"$dd\" of=\"$1\" oflag=append conv=notrunc iflag=count_bytes count=\"$2\" bs=65536 status=none\n"
+              "exec -a \"$0\" cat >/dev/null", argv[0], argv[1], argv[2], (char *)NULL);
+        perror("/bin/bash");
+    } else {
+        signal(SIGXFSZ, SIG_IGN);
+        signal(SIGPIPE, SIG_IGN);
         fd = open(argv[1], O_WRONLY | O_CREAT | O_APPEND | O_CLOEXEC, 0666);
         if (fd < 0) perror(argv[1]);
     }
