@@ -236,25 +236,28 @@ object StorageState {
 
     fun safeBytes(report: StorageReport): Long = SAFE.sumOf { bytes(report, it) }
 
-    fun clean(context: Context, items: Set<CleanItem>, onDone: (Long?) -> Unit) {
-        if (busy || SessionState.running) { onDone(null); return }
+    fun clean(context: Context, items: Set<CleanItem>, onDone: (CleanResult) -> Unit) {
+        if (busy || SessionState.running) { onDone(CleanResult(null)); return }
         val app = context.applicationContext
         appContext = app
         cleaning = true
         Thread({
             val before = freeBytes(app)
             val fresh = runCatching { scan(app) }.onFailure { Log.w(TAG, "storage scan before cleanup failed", it) }.getOrNull()
+            val skipped = mutableSetOf<CleanItem>()
             if (fresh != null && !SessionState.running) {
                 val protectedItems = setOf(CleanItem.LEFTOVERS, CleanItem.LEFTOVERS_UNSURE, CleanItem.SHADERS)
                 for (item in items) synchronized(preservationLock) {
-                    if (!preserveGameFiles || item !in protectedItems) {
+                    if (preserveGameFiles && item in protectedItems) {
+                        skipped += item
+                    } else {
                         runCatching { cleanItem(fresh, item) }.onFailure { Log.w(TAG, "could not clean $item", it) }
                     }
                 }
             }
             val freed = if (fresh == null) null else (freeBytes(app) - before).coerceAtLeast(0)
             Log.i(TAG, "cleaned ${items.joinToString()} and freed $freed bytes")
-            finish(app, freed, onDone)
+            finish(app, freed) { onDone(CleanResult(it, skipped)) }
         }, "storage-clean").start()
     }
 
