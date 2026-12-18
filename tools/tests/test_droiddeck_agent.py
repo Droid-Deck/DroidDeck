@@ -6,6 +6,7 @@ import json
 import os
 from pathlib import Path
 import shutil
+import signal
 import socket
 import struct
 import subprocess
@@ -1171,6 +1172,13 @@ class VrFocusTest(unittest.TestCase):
             self.assertIsNone(agent.vr_scene_app(state, root))
             (root / '100/comm').unlink()
             self.assertIsNone(agent.vr_scene_app(state, root))
+
+    def test_ignore_profiler_signal_sets_sig_ign_for_signal_36(self):
+        previous = signal.getsignal(36)
+        self.addCleanup(signal.signal, 36, previous)
+        signal.signal(36, signal.SIG_DFL)
+        agent.ignore_profiler_signal()
+        self.assertEqual(signal.SIG_IGN, signal.getsignal(36))
 
 
 if __name__ == "__main__":
