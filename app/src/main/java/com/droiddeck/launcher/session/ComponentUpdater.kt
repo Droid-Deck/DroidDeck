@@ -126,7 +126,16 @@ object ComponentUpdater {
             val saved = savedLines.optJSONObject(key) ?: continue
             val current = currentLines.optJSONObject(key) ?: currentLines.obj(key)
             val generation = saved.optLong("generation", -1L)
-            if (generation <= current.optLong("generation", -1L)) continue
+            val currentGeneration = current.optLong("generation", -1L)
+            if (generation < currentGeneration) continue
+            if (generation == currentGeneration) {
+                val savedPrevious = saved.optJSONObject("previousByProton")
+                if (savedPrevious != null) {
+                    val previous = current.obj("previousByProton")
+                    for (id in savedPrevious.keys()) previous.put(id, savedPrevious.get(id))
+                }
+                continue
+            }
             for (field in listOf("generation", "current", "previous", "previousByProton", "since", "failed", "note")) {
                 if (saved.has(field)) current.put(field, saved.get(field)) else current.remove(field)
             }
