@@ -566,6 +566,7 @@ private fun CleanUpDialog(report: StorageReport, sessionRunning: Boolean, onDism
                         modifier = Modifier.semantics {
                             contentDescription = ctx.getString(R.string.storage_keep_game_files)
                         },
+                        enabled = !StorageState.busy,
                         checked = preserveGameFiles,
                         onCheckedChange = { checked ->
                             if (!StorageState.setGameFilePreservation(ctx, checked)) {
