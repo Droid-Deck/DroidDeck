@@ -226,18 +226,6 @@ def run_patch(folder, appid, installer, game):
             journal = read(root / "operation.json")
             if journal.get("phase") != "patch-starting":
                 raise ValueError("The patch is already running or needs recovery")
-            journal["phase"] = "patch-applying"
-            write(root / "operation.json", journal)
-            sidecar_path = Path(folder) / ".droiddeck-store.json"
-            sidecar = read(sidecar_path)
-            sidecar["state"] = "updating"
-            write(sidecar_path, sidecar)
-            installed_path = root / "installed.json"
-            if installed_path.is_file():
-                installed = read(installed_path)
-                installed.update(verified=False, manifest={}, files=[])
-                write(installed_path, installed)
-            write(root / "patch-status.json", {"state": "running", "pid": os.getpid(), "generation": generation(os.getpid())})
             os.makedirs(prefix, exist_ok=True)
             setup = runpy.run_path(str(BIN / "droiddeck-store-launch"))["main"].__globals__
             previous = dict(os.environ)
@@ -255,6 +243,18 @@ def run_patch(folder, appid, installer, game):
                 prepare_setup(folder, command, env)
             finally:
                 os.environ.clear(); os.environ.update(previous)
+            journal["phase"] = "patch-applying"
+            write(root / "operation.json", journal)
+            sidecar_path = Path(folder) / ".droiddeck-store.json"
+            sidecar = read(sidecar_path)
+            sidecar["state"] = "updating"
+            write(sidecar_path, sidecar)
+            installed_path = root / "installed.json"
+            if installed_path.is_file():
+                installed = read(installed_path)
+                installed.update(verified=False, manifest={}, files=[])
+                write(installed_path, installed)
+            write(root / "patch-status.json", {"state": "running", "pid": os.getpid(), "generation": generation(os.getpid())})
             proc = subprocess.Popen([command, "run", str(path), *installer_arguments(path)], cwd=str(path.parent), env=env)
             code = proc.wait()
             quiet_at = time.monotonic()
@@ -271,6 +271,13 @@ def run_patch(folder, appid, installer, game):
             write(root / "patch-status.json", {"state": "done", "exitCode": code})
         return 0
     except Exception as error:
+        try:
+            journal = read(root / "operation.json")
+            if journal.get("phase") == "patch-starting":
+                journal["phase"] = "patch-ready"
+                write(root / "operation.json", journal)
+        except Exception:
+            pass
         write(root / "patch-status.json", {"state": "failed", "reason": str(error)})
         return 1
 

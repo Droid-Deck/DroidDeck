@@ -166,12 +166,14 @@ dd_components() {
   [ -n "$cm_base_norm" ] || cm_base_norm=${base%/}
   cm_lock=$(printf '%s' "$cm_base_norm" | sha256sum | cut -d' ' -f1)
   cm_lock_raw=$(printf '%s' "$base" | sha256sum | cut -d' ' -f1)
+  cm_lock_flag=-x
+  [ "${verb:-}" = waitforexitandrun ] || cm_lock_flag=-s
   if command -v flock >/dev/null 2>&1; then
     if ! mkdir -p "$cm_dir/locks" 2>/dev/null || ! { exec 9>>"$cm_dir/locks/$cm_lock.lock"; } 2>/dev/null; then
       echo "droiddeck-proton: components: could not open the component lock" >&2
       return 1
     fi
-    if ! flock 9; then
+    if ! flock "$cm_lock_flag" 9; then
       echo "droiddeck-proton: components: could not lock the component selection" >&2
       return 1
     fi
@@ -264,11 +266,13 @@ dd_components() {
   fi
   # An absent component row means the tool's stock files: keep the first state seen before an
   # override, tied to the installed build, and put it back when a later title selects no row.
-  local cm_backup cm_key cm_hash cm_c cm_r cm_s cm_f cm_tmp cm_mode
+  local cm_backup cm_key cm_hash cm_c cm_r cm_s cm_f cm_tmp cm_mode cm_apply_key cm_a cm_now cm_backup_path cm_used
   local cm_ok=1 comp rel sum src cm_stage="" cm_new cm_i=0
   local -A cm_saved=()
   local -A cm_done=()
-  local -a cm_staged=() cm_added=()
+  local -A cm_applied=()
+  local -A cm_seen_rel=()
+  local -a cm_staged=() cm_added=() cm_superseded=()
   cm_orig="$cm_state/files.tsv"
   cm_backup="$cm_state/original"
   [ -n "${DROIDDECK_POWERVR_RUNTIME:-}" ] && cm_owned[dxvk]=1
@@ -286,7 +290,7 @@ dd_components() {
     for _k in "${!cm_saved[@]}"; do
       _c=${_k%%$'\\t'*}
       _r=${_k#*$'\\t'}
-      printf '%s\\t%s\\t%s\\n' "$_c" "$_r" "${cm_saved[$_k]}" >> "$_tmp" || { rm -f "$_tmp"; return 1; }
+      printf '%s\\t%s\\t%s\\t%s\\n' "$_c" "$_r" "${cm_saved[$_k]}" "${cm_applied[$_k]:--}" >> "$_tmp" || { rm -f "$_tmp"; return 1; }
     done
     if ! mv -fT "$_tmp" "$cm_orig"; then
       rm -f "$_tmp"
@@ -299,20 +303,51 @@ dd_components() {
       echo "droiddeck-proton: components: could not read the saved component state" >&2
       return 1
     fi
-    while IFS=$'\\t' read -r cm_c cm_r cm_s; do
+    while IFS=$'\\t' read -r cm_c cm_r cm_s cm_a; do
       if [ -n "$cm_c" ] && [ -n "$cm_r" ] && { [ "$cm_s" = "f" ] || [ "$cm_s" = "-" ]; }; then
-        cm_saved["$cm_c"$'\\t'"$cm_r"]=$cm_s
+        cm_apply_key="$cm_c"$'\\t'"$cm_r"
+        cm_saved["$cm_apply_key"]=$cm_s
+        [ -n "$cm_a" ] && cm_applied["$cm_apply_key"]=$cm_a
       fi
     done < "$cm_orig"
   elif [ -e "$cm_orig" ] || [ -L "$cm_orig" ]; then
     echo "droiddeck-proton: components: could not read the saved component state" >&2
     return 1
   fi
+  # A writer that changed a restored file while the tool was idle (Components Manager restoring
+  # its own stock package) supersedes that saved baseline; do not put the older package back.
+  for cm_apply_key in "${!cm_saved[@]}"; do
+    cm_r=${cm_apply_key#*$'\\t'}
+    cm_c=${cm_apply_key%%$'\\t'*}
+    cm_a=${cm_applied[$cm_apply_key]:-}
+    [ -n "$cm_a" ] || continue
+    cm_f="$base/$cm_r"
+    if [ -f "$cm_f" ]; then
+      cm_now=$(sha256sum -- "$cm_f" 2>/dev/null | cut -d' ' -f1)
+    elif [ -e "$cm_f" ] || [ -L "$cm_f" ]; then
+      cm_now="other"
+    else
+      cm_now="-"
+    fi
+    [ "$cm_now" = "$cm_a" ] && continue
+    [ "$cm_now" = "other" ] && continue
+    if [ "${cm_saved[$cm_apply_key]}" = "-" ]; then
+      [ "$cm_now" = "-" ] && continue
+    else
+      cm_backup_path="$cm_backup/$(cm_backup_hash "$cm_c" "$cm_r")"
+      if [ -f "$cm_backup_path" ] && [ "$cm_now" != "other" ]; then
+        [ "$cm_now" = "$(sha256sum -- "$cm_backup_path" 2>/dev/null | cut -d' ' -f1)" ] && continue
+      fi
+    fi
+    unset "cm_saved[$cm_apply_key]" "cm_applied[$cm_apply_key]"
+    cm_superseded+=("$cm_apply_key")
+  done
   # Stage and verify every source this selection will copy before any live file or journal changes,
   # so a publisher pruning an old bundle cannot leave a partial selection for Proton to start.
   for row in "${cm_rows[@]}"; do
     IFS=$'\\t' read -r comp rel sum src <<< "$row"
     cm_i=$((cm_i + 1))
+    cm_seen_rel["$rel"]=1
     if [ -z "${cm_cur[$rel]+x}" ]; then
       if [ -f "$base/$rel" ]; then cm_cur["$rel"]="${cm_sums[$base/$rel]:-missing}"; else cm_cur["$rel"]="-"; fi
     fi
@@ -393,13 +428,39 @@ dd_components() {
     cm_saved["$cm_key"]="$cm_s"
     cm_added+=("$cm_key")
   done
-  if [ "$cm_ok" = 0 ] || { [ ${#cm_added[@]} -gt 0 ] && ! cm_persist; }; then
+  for cm_apply_key in "${!cm_saved[@]}"; do
+    cm_r=${cm_apply_key#*$'\\t'}
+    cm_c=${cm_apply_key%%$'\\t'*}
+    if [ -n "${cm_seen_rel[$cm_r]:-}" ]; then
+      cm_applied["$cm_apply_key"]="${cm_cur[$cm_r]:--}"
+    elif [ "${cm_saved[$cm_apply_key]}" = "f" ]; then
+      cm_backup_path="$cm_backup/$(cm_backup_hash "$cm_c" "$cm_r")"
+      cm_applied["$cm_apply_key"]=$(sha256sum -- "$cm_backup_path" 2>/dev/null | cut -d' ' -f1)
+    else
+      cm_applied["$cm_apply_key"]="-"
+    fi
+  done
+  if [ "$cm_ok" = 0 ] || { { [ ${#cm_added[@]} -gt 0 ] || [ ${#cm_superseded[@]} -gt 0 ]; } && ! cm_persist; }; then
     for cm_r in "${cm_added[@]}"; do unset "cm_saved[$cm_r]"; done
     for cm_r in "${cm_staged[@]}"; do rm -f "$cm_r"; done
     rmdir "$cm_backup" "$cm_state" 2>/dev/null || true
     [ -n "$cm_stage" ] && rm -rf "$cm_stage"
     echo "droiddeck-proton: components: could not save the original component state" >&2
     return 1
+  fi
+  if [ ${#cm_superseded[@]} -gt 0 ]; then
+    for cm_apply_key in "${cm_superseded[@]}"; do
+      cm_r=${cm_apply_key#*$'\\t'}
+      cm_c=${cm_apply_key%%$'\\t'*}
+      cm_hash=$(cm_backup_hash "$cm_c" "$cm_r")
+      cm_used=0
+      for cm_key in "${!cm_saved[@]}"; do
+        [ "${cm_key#*$'\\t'}" = "$cm_r" ] || continue
+        [ "$(cm_backup_hash "${cm_key%%$'\\t'*}" "$cm_r")" = "$cm_hash" ] && { cm_used=1; break; }
+      done
+      [ "$cm_used" = 0 ] && rm -f "$cm_backup/$cm_hash"
+    done
+    rmdir "$cm_backup" "$cm_state" 2>/dev/null || true
   fi
   if [ ${#cm_saved[@]} -gt 0 ] || [ -f "$cm_orig" ]; then
     if ! mkdir -p "$cm_state" || ! : > "$cm_state/updating"; then
@@ -424,7 +485,7 @@ dd_components() {
         cm_checked=$((cm_checked + 1))
         cm_fixed=$((cm_fixed + 1))
         cm_done["$row"]=$cm_s
-        unset "cm_saved[$row]"
+        unset "cm_saved[$row]" "cm_applied[$row]"
       else
         rm -f "$cm_tmp"
         cm_ok=0
@@ -435,7 +496,7 @@ dd_components() {
         cm_checked=$((cm_checked + 1))
         cm_fixed=$((cm_fixed + 1))
         cm_done["$row"]=$cm_s
-        unset "cm_saved[$row]"
+        unset "cm_saved[$row]" "cm_applied[$row]"
       else
         cm_ok=0
         break
@@ -504,8 +565,19 @@ dd_components() {
     echo "droiddeck-proton: components: re-applied $cm_fixed of $cm_checked file(s) in $cm_tool before this launch" >&2
     printf '%s\\t%s\\t%s\\n' "$(date +%s)" "$cm_tool" "$cm_fixed" >> "$cm_dir/reapplied.log"
   fi
-  rm -f "$cm_state/updating"
+  if [ -e "$cm_state/updating" ] || [ -L "$cm_state/updating" ]; then
+    if ! rm -f "$cm_state/updating"; then
+      echo "droiddeck-proton: components: could not clear the component change marker for $cm_tool" >&2
+      return 1
+    fi
+  fi
   rmdir "$cm_backup" "$cm_state" 2>/dev/null || true
+  if command -v flock >/dev/null 2>&1; then
+    if ! flock -s 9; then
+      echo "droiddeck-proton: components: could not hold the component selection" >&2
+      return 1
+    fi
+  fi
   return 0
 }
 """
@@ -2512,25 +2584,47 @@ def recover_components(base):
         legacy_paths = [raw_base, os.path.normpath(raw_base), raw_base.rstrip(os.sep), raw_base.rstrip(os.sep) + os.sep]
         locks = [lock] + [hashlib.sha256(path.encode()).hexdigest()
                           for path in legacy_paths if path]
-        state = None
-        journal = None
-        for key in dict.fromkeys(locks):
-            candidate = os.path.join(cm_dir, "applied", key, build_key)
-            candidate_journal = os.path.join(candidate, "files.tsv")
-            if os.path.lexists(candidate_journal):
-                state, journal = candidate, candidate_journal
-                break
+        states = list(dict.fromkeys(
+            os.path.join(cm_dir, "applied", key, build_key) for key in locks))
+        state = next((candidate for candidate in states
+                      if os.path.lexists(os.path.join(candidate, "files.tsv"))), None)
+        marker_states = [candidate for candidate in states
+                         if os.path.lexists(os.path.join(candidate, "updating"))]
         if state is None:
-            print("steam-compatibility: no pending component restore for %s" % raw_base)
+            if not marker_states:
+                print("steam-compatibility: no pending component restore for %s" % raw_base)
+                return True
+            for candidate in marker_states:
+                marker = os.path.join(candidate, "updating")
+                try:
+                    os.remove(marker)
+                except OSError as error:
+                    print("steam-compatibility: could not clear incomplete component marker for %s (%s)" % (base, error), file=sys.stderr)
+                    return False
+                if os.path.lexists(candidate):
+                    try:
+                        shutil.rmtree(candidate)
+                    except OSError as error:
+                        print("steam-compatibility: could not clean component state for %s (%s)" % (base, error), file=sys.stderr)
+                        return False
+            print("steam-compatibility: cleared incomplete component marker for %s" % base)
             return True
+        journal = os.path.join(state, "files.tsv")
         with open(journal, encoding="utf-8", errors="replace") as f:
             lines = f.read().splitlines()
+        marker = os.path.join(state, "updating")
+        try:
+            with open(marker, "a", encoding="utf-8"):
+                pass
+        except OSError as error:
+            print("steam-compatibility: could not record component recovery for %s (%s)" % (base, error), file=sys.stderr)
+            return False
         backups = os.path.join(state, "original")
         for line in lines:
             parts = line.split("\t")
-            if len(parts) != 3:
+            if len(parts) not in (3, 4):
                 continue
-            comp, rel, saved = parts
+            comp, rel, saved = parts[:3]
             if not comp or not rel or saved not in ("f", "-"):
                 continue
             target = os.path.normpath(os.path.join(base, rel))
@@ -2564,17 +2658,34 @@ def recover_components(base):
                 except OSError as error:
                     print("steam-compatibility: could not remove %s (%s)" % (rel, error), file=sys.stderr)
                     return False
-        # Retire the journal before its backups: a cleanup failure must not leave a journal that
-        # names deleted backups.
+        # Retire the journal before its backups: a failure leaves a marker and intact backups for
+        # retry, while the marker keeps run-verb readers out until recovery succeeds.
         try:
             os.remove(journal)
         except OSError as error:
             print("steam-compatibility: could not retire component journal for %s (%s)" % (base, error), file=sys.stderr)
             return False
-        try:
-            shutil.rmtree(state)
-        except OSError as error:
-            print("steam-compatibility: could not remove component backups for %s (%s)" % (base, error), file=sys.stderr)
+        if os.path.lexists(backups):
+            try:
+                shutil.rmtree(backups)
+            except OSError as error:
+                print("steam-compatibility: could not remove component backups for %s (%s)" % (base, error), file=sys.stderr)
+                return False
+        cleanup = list(dict.fromkeys([state] + marker_states))
+        for candidate in cleanup:
+            marker = os.path.join(candidate, "updating")
+            if os.path.lexists(marker):
+                try:
+                    os.remove(marker)
+                except OSError as error:
+                    print("steam-compatibility: could not clear incomplete component marker for %s (%s)" % (base, error), file=sys.stderr)
+                    return False
+            if os.path.lexists(candidate):
+                try:
+                    shutil.rmtree(candidate)
+                except OSError as error:
+                    print("steam-compatibility: could not clean component state for %s (%s)" % (base, error), file=sys.stderr)
+                    return False
         print("steam-compatibility: completed pending component restore for %s" % base)
         return True
     except OSError as error:

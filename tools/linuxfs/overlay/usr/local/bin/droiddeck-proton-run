@@ -681,9 +681,11 @@ def pe_layout(content):
     offset = struct.unpack_from("<I", content, 0x3C)[0]
     if offset + 24 > len(content) or content[offset:offset + 4] != b"PE\0\0":
         return None
+    size = struct.unpack_from("<H", content, offset + 20)[0]
     optional = offset + 24
-    if optional + 2 > len(content):
+    if size < 2 or optional + size > len(content):
         return None
+    end = optional + size
     magic = struct.unpack_from("<H", content, optional)[0]
     if magic == 0x10B:
         count, directories = optional + 92, optional + 96
@@ -691,9 +693,9 @@ def pe_layout(content):
         count, directories = optional + 108, optional + 112
     else:
         return None
-    if count + 4 > len(content) or directories > len(content):
+    if count + 4 > end or directories > end:
         return None
-    return count, directories
+    return count, directories, end
 
 
 def valid_pe(content):
@@ -705,11 +707,11 @@ def managed_pe(content):
     layout = pe_layout(content)
     if layout is None:
         return False
-    count, directories = layout
+    count, directories, end = layout
     if struct.unpack_from("<I", content, count)[0] <= 14:
         return False
     entry = directories + 14 * 8
-    return entry + 8 <= len(content) and struct.unpack_from("<II", content, entry) != (0, 0)
+    return entry + 8 <= end and struct.unpack_from("<II", content, entry) != (0, 0)
 
 
 # steam_api[64].dll spells the interfaces as flat exports, SteamAPI_ISteamClient_GetISteamApps, which
@@ -1028,7 +1030,8 @@ def merge_overrides(*values):
             if not entry:
                 continue
             name, equals, mode = entry.partition("=")
-            if equals and ("\0" in mode or all('"' in part for part in re.split(r"[, \t]+", mode.strip()) if part)):
+            parts = [part for part in re.split(r"[, \t]+", mode.strip()) if part]
+            if equals and ("\0" in mode or (parts and all('"' in part for part in parts))):
                 continue
             if not equals or not name:
                 if '"' not in entry:
@@ -1044,11 +1047,13 @@ def merge_overrides(*values):
 
 
 ENV_STRING_LIMIT = 131072
+# The keyboard helper can append ;tabtip.exe=d after this runner has exec'd Proton.
+ENV_KEYBOARD_RESERVE = len(";tabtip.exe=d")
 AUTOMATIC_OVERRIDES = "DROIDDECK_AUTOMATIC_OVERRIDES"
 
 
-def env_string_fits(name, value):
-    return len((name + "=" + value + "\0").encode("utf-8", errors="surrogateescape")) <= ENV_STRING_LIMIT
+def env_string_fits(name, value, reserve=0):
+    return len((name + "=" + value + "\0").encode("utf-8", errors="surrogateescape")) + reserve <= ENV_STRING_LIMIT
 
 
 def override_key(name):
@@ -1078,11 +1083,11 @@ def prefer_game_steam_client(env, state):
     expanded = merge_overrides(entries, defaults)
     compact = (caller + ";" if caller else "") + defaults
     candidates = [compact, expanded] if len(compact) < len(expanded) else [expanded, compact]
-    chosen = next((value for value in candidates if env_string_fits("WINEDLLOVERRIDES", value)), None)
+    chosen = next((value for value in candidates if env_string_fits("WINEDLLOVERRIDES", value, ENV_KEYBOARD_RESERVE)), None)
     if chosen is None:
         return
     env["WINEDLLOVERRIDES"] = chosen
-    automatic = {override_key(name) for name in env.get(AUTOMATIC_OVERRIDES, "").split(";") if name.strip()}
+    automatic = {name.strip() for name in env.get(AUTOMATIC_OVERRIDES, "").split(";") if name.strip()}
     automatic.update(override_key(entry.partition("=")[0]) for entry in added)
     env[AUTOMATIC_OVERRIDES] = ";".join(sorted(automatic))
 

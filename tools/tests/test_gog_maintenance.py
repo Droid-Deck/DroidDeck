@@ -183,6 +183,28 @@ class GogMaintenance(unittest.TestCase):
         G["status"](str(self.folder))
         self.assertEqual({"state": "done", "exitCode": 0}, G["read"](self.control / "patch-status.json"))
 
+    def test_wrapper_refusal_during_prefix_preparation_leaves_the_patch_retryable(self):
+        download = self.control / "downloads"; download.mkdir()
+        patch = download / "patch.exe"; patch.write_bytes(b"MZtest")
+        G["write"](self.control / "operation.json", {"phase": "patch-starting", "before": {"id": "1"}})
+        sidecar = self.folder / ".droiddeck-store.json"
+        sidecar.write_text(json.dumps({"store": "gog", "id": "1", "state": "installed"}))
+        installed = {"verified": True, "manifest": {"product": {"id": "1"}}, "files": [{"path": "game.exe"}]}
+        (self.control / "installed.json").write_text(json.dumps(installed))
+        setup_main = lambda: None
+        refusal = subprocess.CalledProcessError(1, ["/proton", "run", "wineboot.exe", "-u"], stderr=b"incomplete component change")
+        with mock.patch.dict(G, {"runner": lambda *a: ("/proton", {"STEAM_COMPAT_DATA_PATH": str(self.folder / "prefix"), "DROIDDECK_GOG_MAINTENANCE": "1"}, str(self.folder / "prefix")),
+                                 "active": lambda *a: []}), \
+             mock.patch.object(G["runpy"], "run_path", return_value={"main": setup_main}), \
+             mock.patch.object(G["subprocess"], "run", side_effect=refusal), \
+             mock.patch.object(G["subprocess"], "Popen") as spawn:
+            self.assertEqual(1, G["run_patch"](str(self.folder), "1", str(patch), "game.exe"))
+            spawn.assert_not_called()
+        self.assertEqual("patch-ready", G["read"](self.control / "operation.json")["phase"])
+        self.assertEqual({"store": "gog", "id": "1", "state": "installed"}, G["read"](sidecar))
+        self.assertEqual(installed, G["read"](self.control / "installed.json"))
+        self.assertEqual("failed", G["read"](self.control / "patch-status.json")["state"])
+
     def test_registry_and_installer_use_same_prefix_without_cloud_launch(self):
         download = self.control / "downloads"; download.mkdir()
         patch = download / "patch.exe"; patch.write_bytes(b"MZtest")

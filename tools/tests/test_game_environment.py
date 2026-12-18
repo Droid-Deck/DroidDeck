@@ -29,7 +29,8 @@ MODULE["sha_ni_openssl"].__globals__["OPENSSL_SCAN_CACHE"] = Path(STATE.name) / 
 
 def component_env(home, app="42", **extra):
     env = dict(os.environ)
-    env.pop("DROIDDECK_POWERVR_RUNTIME", None)
+    for name in ("DROIDDECK_POWERVR_RUNTIME", "DROIDDECK_TITLE_ID", "DROIDDECK_APPID", "SteamAppId", "SteamGameId"):
+        env.pop(name, None)
     env.update(HOME=str(home), STEAM_COMPAT_DATA_PATH="/steam/compatdata/" + str(app))
     env.update(extra)
     return env
@@ -2624,8 +2625,24 @@ dd_components "$1"
                 env=component_env(home, "44"), capture_output=True, text=True)
             self.assertEqual(result.returncode, 0, result.stderr)
 
-            # A run-verb launch during an active waiting launch waits for the same lock.
+            # A run-verb reader waits while a mutation owns the exclusive lock.
             (components / "desired.tsv").write_text(rows[0])
+            lock = components / "locks" / (hashlib.sha256(os.path.realpath(base).encode()).hexdigest() + ".lock")
+            lock.parent.mkdir(parents=True, exist_ok=True)
+            descriptor = os.open(lock, os.O_RDWR | os.O_CREAT, 0o644)
+            fcntl.flock(descriptor, fcntl.LOCK_EX)
+            try:
+                reader = subprocess.Popen(["bash", "-c", run_script, "test", str(base)],
+                    env=component_env(home, "44"), stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+                time.sleep(0.4)
+                self.assertIsNone(reader.poll(), "run verb did not wait for an in-progress mutation")
+            finally:
+                fcntl.flock(descriptor, fcntl.LOCK_UN)
+                os.close(descriptor)
+            _, error = reader.communicate(timeout=10)
+            self.assertEqual(reader.returncode, 0, error)
+
+            # A run-verb launch starts beside an active waiting launch once its profile is complete.
             hold = root / "hold"
             hold.mkdir()
             waiting_script = COMPAT["DD_COMPONENTS_SETUP"] + '''
@@ -2644,16 +2661,169 @@ while [ ! -f "$DD_HOLD/stop" ]; do sleep 0.05; done
                 self.assertTrue((hold / "ready").exists())
                 reader = subprocess.Popen(["bash", "-c", run_script, "test", str(base)],
                     env=component_env(home, "44"), stdout=subprocess.PIPE, stderr=subprocess.PIPE)
-                time.sleep(0.4)
-                self.assertIsNone(reader.poll(), "run verb did not wait for the component lock")
+                deadline = time.time() + 10
+                while reader.poll() is None and time.time() < deadline:
+                    time.sleep(0.05)
+                self.assertEqual(reader.returncode, 0, reader.communicate()[1])
+                self.assertIsNone(waiting.poll(), "the active waiting launch ended unexpectedly")
+                self.assertEqual(target1.read_text(), "game1")
                 (hold / "stop").write_text("")
                 waiting.communicate(timeout=10)
-                _, error = reader.communicate(timeout=10)
                 self.assertEqual(waiting.returncode, 0)
-                self.assertEqual(reader.returncode, 0, error)
             finally:
                 if waiting.poll() is None:
                     waiting.kill()
+
+    def test_a_component_writer_change_supersedes_the_saved_baseline(self):
+        rel = "files/lib/wine/dxvk/aarch64-windows/d3d11.dll"
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            source = root / "game.dll"
+            source.write_text("override")
+            rows = ["42\tproton\tbuild-1\tdxvk\t%s\t%s\t%s\n" % (
+                rel, hashlib.sha256(source.read_bytes()).hexdigest(), source)]
+            home, components, base = self._component_environment(root, rows)
+            target = base / rel
+            target.parent.mkdir(parents=True)
+            target.write_text("global-package")
+            subprocess.run(["bash", "-c", self._component_script(), "test", str(base)],
+                env=component_env(home), check=True)
+            self.assertEqual(target.read_text(), "override")
+            self.assertTrue(list(components.glob("applied/*/*/files.tsv")))
+
+            # Components Manager restored its own stock file while the tool was idle and published
+            # a new selection with no row for the next title.
+            target.write_text("stock")
+            (components / "desired.tsv").write_text("")
+            result = subprocess.run(["bash", "-c", self._component_script(), "test", str(base)],
+                env=component_env(home, "43"), capture_output=True, text=True)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(target.read_text(), "stock")
+            self.assertEqual(list(components.glob("applied/*/*/files.tsv")), [])
+
+    def test_removing_the_updating_marker_failure_stops_the_launch(self):
+        rel = "files/lib/wine/dxvk/aarch64-windows/d3d11.dll"
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            source = root / "game.dll"
+            source.write_text("game")
+            rows = ["42\tproton\tbuild-1\tdxvk\t%s\t%s\t%s\n" % (
+                rel, hashlib.sha256(source.read_bytes()).hexdigest(), source)]
+            home, components, base = self._component_environment(root, rows)
+            target = base / rel
+            target.parent.mkdir(parents=True)
+            target.write_text("stock")
+            marker = components / "applied" / hashlib.sha256(
+                os.path.realpath(base).encode()).hexdigest() / hashlib.sha256(b"build-1").hexdigest() / "updating"
+            script = COMPAT["DD_COMPONENTS_SETUP"] + '''
+rm() {
+  local last=
+  for last in "$@"; do :; done
+  if [ -n "${FAKE_FAIL_MARKER:-}" ] && [ "$last" = "$FAKE_FAIL_MARKER" ]; then return 1; fi
+  command rm "$@"
+}
+verb=waitforexitandrun
+dd_components "$1"
+'''
+            failed = component_env(home, FAKE_FAIL_MARKER=str(marker))
+            result = subprocess.run(["bash", "-c", script, "test", str(base)], env=failed,
+                capture_output=True, text=True)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertTrue(marker.exists())
+            self.assertEqual(target.read_text(), "game")
+            result = subprocess.run(["bash", "-c", script, "test", str(base)],
+                env=component_env(home, "43"), capture_output=True, text=True)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertFalse(marker.exists())
+            self.assertEqual(target.read_text(), "stock")
+
+    def test_recovery_clears_a_marker_only_state_and_reports_cleanup_errors(self):
+        rel = "files/lib/wine/dxvk/aarch64-windows/d3d11.dll"
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            source = root / "game.dll"
+            source.write_text("game")
+            rows = ["42\tproton\tbuild-1\tdxvk\t%s\t%s\t%s\n" % (
+                rel, hashlib.sha256(source.read_bytes()).hexdigest(), source)]
+            home, components, base = self._component_environment(root, rows)
+            target = base / rel
+            target.parent.mkdir(parents=True)
+            target.write_text("stock")
+            subprocess.run(["bash", "-c", self._component_script(), "test", str(base)],
+                env=component_env(home), check=True)
+            state = next(components.glob("applied/*/*/files.tsv")).parent
+            marker = state / "updating"
+            target.write_text("stock")
+            (state / "files.tsv").unlink()
+            marker.write_text("")
+            run_script = COMPAT["DD_COMPONENTS_SETUP"] + '\nverb=run; dd_components "$1"\n'
+            refused = subprocess.run(["bash", "-c", run_script, "test", str(base)],
+                env=component_env(home, "44"), capture_output=True, text=True)
+            self.assertNotEqual(refused.returncode, 0)
+            with mock.patch.dict(os.environ, {"HOME": str(home)}):
+                self.assertTrue(COMPAT["recover_components"](str(base)))
+            self.assertFalse(state.exists())
+            accepted = subprocess.run(["bash", "-c", run_script, "test", str(base)],
+                env=component_env(home, "44"), capture_output=True, text=True)
+            self.assertEqual(accepted.returncode, 0, accepted.stderr)
+
+            state.mkdir(parents=True)
+            marker.write_text("")
+            with mock.patch.dict(os.environ, {"HOME": str(home)}), \
+                    mock.patch("os.remove", side_effect=OSError(5, "simulated marker cleanup failure")):
+                self.assertFalse(COMPAT["recover_components"](str(base)))
+            self.assertTrue(marker.exists())
+            shutil.rmtree(state)
+
+    def test_a_partial_manual_recovery_keeps_readers_out_until_retry(self):
+        rel1 = "files/lib/wine/dxvk/aarch64-windows/d3d11.dll"
+        rel2 = "files/lib/wine/dxvk/aarch64-windows/openvr_api_dxvk.dll"
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            digest = lambda path: hashlib.sha256(path.read_bytes()).hexdigest()
+            source1, source2 = root / "game1.dll", root / "game2.dll"
+            source1.write_text("game1")
+            source2.write_text("game2")
+            rows = [
+                "42\tproton\tbuild-1\tdxvk\t%s\t%s\t%s\n" % (rel1, digest(source1), source1),
+                "42\tproton\tbuild-1\tdxvk\t%s\t%s\t%s\n" % (rel2, digest(source2), source2),
+            ]
+            home, components, base = self._component_environment(root, rows)
+            target1, target2 = base / rel1, base / rel2
+            target1.parent.mkdir(parents=True)
+            target1.write_text("stock1")
+            target2.write_text("stock2")
+            subprocess.run(["bash", "-c", self._component_script(), "test", str(base)],
+                env=component_env(home), check=True)
+            state = next(components.glob("applied/*/*/files.tsv")).parent
+            marker = state / "updating"
+            real_replace = os.replace
+            calls = []
+
+            def fail_second(source, target):
+                calls.append(target)
+                if len(calls) == 2:
+                    raise OSError(5, "simulated partial restore")
+                return real_replace(source, target)
+
+            with mock.patch.dict(os.environ, {"HOME": str(home)}), \
+                    mock.patch("os.replace", side_effect=fail_second):
+                self.assertFalse(COMPAT["recover_components"](str(base)))
+            self.assertTrue(marker.exists())
+            self.assertIn(sorted((target1.read_text(), target2.read_text())),
+                          (["game1", "stock2"], ["game2", "stock1"]))
+            run_script = COMPAT["DD_COMPONENTS_SETUP"] + '\nverb=run; dd_components "$1"\n'
+            refused = subprocess.run(["bash", "-c", run_script, "test", str(base)],
+                env=component_env(home, "44"), capture_output=True, text=True)
+            self.assertNotEqual(refused.returncode, 0)
+
+            with mock.patch.dict(os.environ, {"HOME": str(home)}):
+                self.assertTrue(COMPAT["recover_components"](str(base)))
+            self.assertFalse(marker.exists())
+            self.assertEqual((target1.read_text(), target2.read_text()), ("stock1", "stock2"))
+            accepted = subprocess.run(["bash", "-c", run_script, "test", str(base)],
+                env=component_env(home, "44"), capture_output=True, text=True)
+            self.assertEqual(accepted.returncode, 0, accepted.stderr)
 
     def test_a_component_lock_failure_stops_the_launch(self):
         rel = "files/lib/wine/dxvk/aarch64-windows/d3d11.dll"
@@ -4259,6 +4429,38 @@ fi
                   "games": {"42": {"WINEDLLOVERRIDES": 'd3d11=n,"unused"'}}}
         result = MODULE["apply_config"]({"WINEDLLOVERRIDES": "d3d11=b"}, config, "42")
         self.assertEqual(result["WINEDLLOVERRIDES"], 'd3d11=n,"unused"')
+
+    def test_an_explicit_empty_mode_survives_config_merge_and_dropped_explicit_keeps_automatic(self):
+        config = {"version": 1, "shared": {"WINEDLLOVERRIDES": "steam_api64="}}
+        result = MODULE["apply_config"]({"WINEDLLOVERRIDES": "steam_api64=n,b"}, config, "42")
+        self.assertEqual(result["WINEDLLOVERRIDES"], "steam_api64=")
+        inherited = {"WINEDLLOVERRIDES": "tabtip.exe=n,b;lsteamclient=d",
+                     "DROIDDECK_AUTOMATIC_OVERRIDES": "tabtip.exe;lsteamclient"}
+        dropped = {"version": 1,
+                   "shared": {"WINEDLLOVERRIDES": "tabtip.exe=b;" + "s" * 8177 + "=n"},
+                   "games": {"42": {"WINEDLLOVERRIDES": "foo=n"}}}
+        result = MODULE["apply_config"](inherited, dropped, "42")
+        self.assertIn("tabtip.exe", result["DROIDDECK_AUTOMATIC_OVERRIDES"].split(";"))
+        self.assertIsNotNone(MODULE["keyboard_helper_off"](result))
+        self.assertTrue(result["WINEDLLOVERRIDES"].endswith("tabtip.exe=d"))
+
+    def test_automatic_marker_keys_are_read_canonically_without_renormalizing(self):
+        env = {"WINEDLLOVERRIDES": "tabtip.exe=b;tabtip.exe.dll.dll=n,b;lsteamclient=d",
+               "DROIDDECK_AUTOMATIC_OVERRIDES": "tabtip.exe.dll;lsteamclient"}
+        self.assertIsNone(MODULE["keyboard_helper_off"](env))
+        self.assertIn("tabtip.exe=b", env["WINEDLLOVERRIDES"])
+        env = {"WINEDLLOVERRIDES": "tabtip.exe=n,b;lsteamclient=d",
+               "DROIDDECK_AUTOMATIC_OVERRIDES": "tabtip.exe;lsteamclient"}
+        self.assertIsNotNone(MODULE["keyboard_helper_off"](env))
+
+    def test_component_env_clears_inherited_title_selectors_before_extra(self):
+        base = {"HOME": "/host", "DROIDDECK_TITLE_ID": "43", "DROIDDECK_APPID": "44",
+                "SteamAppId": "45", "SteamGameId": "46"}
+        with mock.patch.dict(os.environ, base, clear=True):
+            env = component_env("/tmp/home", "42", SteamAppId="99")
+        for name in ("DROIDDECK_TITLE_ID", "DROIDDECK_APPID", "SteamGameId"):
+            self.assertNotIn(name, env)
+        self.assertEqual(env["SteamAppId"], "99")
 
     def test_automatic_overrides_do_not_opt_out_of_the_keyboard_helper_but_explicit_ones_do(self):
         env = {"WINEDLLOVERRIDES": "tabtip.exe=n,b;lsteamclient=d",

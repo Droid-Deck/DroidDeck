@@ -34,11 +34,12 @@ class Temp(unittest.TestCase):
         path.chmod(mode)
         return path
 
-    def pe_bytes(self, markers=(b"ISteamClient", b"ISteamApps"), managed=False, size=None):
+    def pe_bytes(self, markers=(b"ISteamClient", b"ISteamApps"), managed=False, size=None, optional_size=224):
         data = bytearray(0x200)
         data[0:2] = b"MZ"
         struct.pack_into("<I", data, 0x3C, 0x40)
         data[0x40:0x44] = b"PE\0\0"
+        struct.pack_into("<H", data, 0x40 + 20, optional_size)
         struct.pack_into("<H", data, 0x58, 0x10B)
         struct.pack_into("<I", data, 0x58 + 92, 16)
         if managed:
@@ -187,6 +188,9 @@ class SteamLibraryTest(Temp):
     def test_a_file_with_interface_markers_but_an_invalid_pe_header_is_not_a_library(self):
         folder = self.game()
         self.write("Game/steam_api64.dll", b"MZ" + b"\0" * 0x40 + b"ISteamClient\0ISteamApps")
+        self.assertEqual(RUN["steam_libraries"](self.target(folder)), set())
+        self.write("Game/steam_api64.dll", self.pe_bytes(optional_size=0))
+        self.assertFalse(RUN["valid_pe"](self.pe_bytes(optional_size=0)))
         self.assertEqual(RUN["steam_libraries"](self.target(folder)), set())
 
     def test_a_folder_link_into_a_sibling_game_is_not_searched(self):
@@ -996,6 +1000,38 @@ class OverrideTest(Temp):
         env = {"WINEDLLOVERRIDES": names}
         RUN["prefer_game_steam_client"](env, (set(), False, True))
         self.assertEqual(env["WINEDLLOVERRIDES"], names)
+
+    def test_runner_defaults_leave_room_for_the_keyboard_append(self):
+        names = "a" * 131017
+        self.assertEqual(len(("WINEDLLOVERRIDES=" + names + "\0").encode()), 131035)
+        env = {"WINEDLLOVERRIDES": names}
+        RUN["prefer_game_steam_client"](env, ({"steam_api64"}, False, True))
+        self.assertEqual(env["WINEDLLOVERRIDES"], names)
+        self.assertIsNotNone(GAME_ENV["keyboard_helper_off"](env))
+        self.assertLessEqual(len(("WINEDLLOVERRIDES=" + env["WINEDLLOVERRIDES"] + "\0").encode()), 131072)
+
+    def test_an_explicit_empty_mode_is_kept_by_both_parsers(self):
+        for parser in (RUN["merge_overrides"], GAME_ENV["merge_overrides"]):
+            with self.subTest(parser=parser):
+                self.assertEqual(parser("foo=b", "steam_api64="), "foo=b;steam_api64=")
+                self.assertEqual(parser("steam_api64=", "foo=b"), "steam_api64=;foo=b")
+                self.assertEqual(parser('foo="bad";bar=d'), "bar=d")
+        env = {"WINEDLLOVERRIDES": "steam_api64="}
+        RUN["prefer_game_steam_client"](env, self.state())
+        self.assertEqual(env["WINEDLLOVERRIDES"], "steam_api64=;lsteamclient=d")
+
+    def test_a_double_dll_automatic_key_does_not_cover_an_explicit_key(self):
+        folder = self.game()
+        self.dll("Game/tabtip.exe.dll.dll")
+        state = RUN["steam_state"](self.target(folder))
+        self.assertEqual(state[0], {"tabtip.exe.dll"})
+        env = {"WINEDLLOVERRIDES": "tabtip.exe=b"}
+        RUN["prefer_game_steam_client"](env, state)
+        self.assertIn("tabtip.exe.dll", env["DROIDDECK_AUTOMATIC_OVERRIDES"].split(";"))
+        self.assertNotIn("tabtip.exe", env["DROIDDECK_AUTOMATIC_OVERRIDES"].split(";"))
+        self.assertIn("tabtip.exe.dll.dll=n,b", env["WINEDLLOVERRIDES"])
+        self.assertIsNone(GAME_ENV["keyboard_helper_off"](env))
+        self.assertIn("tabtip.exe=b", env["WINEDLLOVERRIDES"])
 
     def test_a_bare_name_list_still_gets_the_defaults(self):
         env = {"WINEDLLOVERRIDES": "steam_api64;lsteamclient"}

@@ -590,19 +590,20 @@ def override_key(name):
     return re.sub(r"^\*|\.dll$", "", name.strip().lower())
 
 
-def named_override_keys(value):
-    keys = set()
+def named_override_modes(value):
+    modes = {}
     for entry in (value or "").split(";"):
         if "=" not in entry:
             continue
-        for part in re.split(r"[, \t]+", entry.split("=", 1)[0]):
+        name, _, mode = entry.partition("=")
+        for part in re.split(r"[, \t]+", name):
             if "\"" not in part and part:
-                keys.add(override_key(part))
-    return keys
+                modes.setdefault(override_key(part), set()).add(mode.strip())
+    return modes
 
 
 def names_module(overrides, names, automatic=""):
-    automatic = {override_key(name) for name in (automatic or "").split(";") if name.strip()}
+    automatic = {name.strip() for name in (automatic or "").split(";") if name.strip()}
     for entry in (overrides or "").split(";"):
         if "=" not in entry:
             continue
@@ -915,7 +916,8 @@ def merge_overrides(*values):
             if not entry:
                 continue
             name, equals, mode = entry.partition("=")
-            if equals and ("\0" in mode or all('"' in part for part in re.split(r"[, \t]+", mode.strip()) if part)):
+            parts = [part for part in re.split(r"[, \t]+", mode.strip()) if part]
+            if equals and ("\0" in mode or (parts and all('"' in part for part in parts))):
                 continue
             if not equals or not name:
                 if '"' not in entry:
@@ -1191,10 +1193,11 @@ def apply_config(env, config, app_id, fixes=None):
     if "WINEDLLOVERRIDES" in entries and entries["WINEDLLOVERRIDES"] in (None, ""):
         result.pop("WINEDLLOVERRIDES", None)
     shared_raw = entries.get("WINEDLLOVERRIDES")
-    explicit_keys = set()
+    explicit_modes = {}
     for section in (config.get("shared", {}), config.get("games", {}).get(app_id, {})):
         if isinstance(section, dict):
-            explicit_keys |= named_override_keys(section.get("WINEDLLOVERRIDES"))
+            for key, modes in named_override_modes(section.get("WINEDLLOVERRIDES")).items():
+                explicit_modes.setdefault(key, set()).update(modes)
     fixed = None
     for name, value in (fixes or {}).items():
         if name == "WINEDLLOVERRIDES" and isinstance(value, str):
@@ -1271,8 +1274,9 @@ def apply_config(env, config, app_id, fixes=None):
             result[name] = value
         else:
             raise ValueError("invalid environment value")
-    automatic = {override_key(name) for name in str(env.get(AUTOMATIC_OVERRIDES, "")).split(";") if name.strip()}
-    automatic -= explicit_keys
+    automatic = {name.strip() for name in str(env.get(AUTOMATIC_OVERRIDES, "")).split(";") if name.strip()}
+    final_modes = named_override_modes(result.get("WINEDLLOVERRIDES"))
+    automatic -= {key for key, modes in explicit_modes.items() if final_modes.get(key, set()) & modes}
     if automatic:
         result[AUTOMATIC_OVERRIDES] = ";".join(sorted(automatic))
     else:
