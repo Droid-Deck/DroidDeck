@@ -29,7 +29,7 @@
 #include "ntsc_frag.h"
 #include "crt_frag.h"
 #include "deband_frag.h"
-/* Half-precision upscaler/CAS set (shaders/gen_shaders.sh -DDD_HALF=1), ported from Bannerlator. */
+// Half-precision upscaler/CAS set (shaders/gen_shaders.sh -DDD_HALF=1), ported from Bannerlator.
 #include "sgsr_half_frag.h"
 #include "sgsr_quality_half_frag.h"
 #include "nis_luma_half_frag.h"
@@ -197,7 +197,7 @@ int vkp_effects_postprocessing(void) {
 
 int vkp_effects_linear_pass(void) {
     vkp_effects_sync();
-    /* The menu's Linear is mode 0 (canonicalUpscaler folds 1 into it). */
+    // The menu's Linear is mode 0 (canonicalUpscaler folds 1 into it).
     return (g_cur.scaling == 0 || g_cur.scaling == 1) && effect_count(&g_cur) == 0;
 }
 
@@ -268,10 +268,10 @@ static int g_context;
 static struct fx_target g_smaa_edges, g_smaa_weights, g_smaa_area, g_smaa_search;
 static VkBuffer g_smaa_buf;
 static VkDeviceMemory g_smaa_mem;
-/* Half set: NIS = nis_luma prepass (scene rgb + luma in alpha, scene size) into g_nissrc, then
- * nis3 gathers its luma from that alpha, its coefficient banks (nis_coef.h) in a uniform buffer
- * at descriptor set 1 (g_pl_nis = {g_dsl, g_coef_dsl}, same push-constant range as g_pl).
- * Old set (or no buffer): nis.frag on the scene, P_NIS_LUMA unused. */
+// Half set: NIS = nis_luma prepass (scene rgb + luma in alpha, scene size) into g_nissrc, then
+// nis3 gathers its luma from that alpha, its coefficient banks (nis_coef.h) in a uniform buffer
+// at descriptor set 1 (g_pl_nis = {g_dsl, g_coef_dsl}, same push-constant range as g_pl).
+// Old set (or no buffer): nis.frag on the scene, P_NIS_LUMA unused.
 static int g_nis_fast;
 static int g_nis_attempted;
 static int g_upscale_half;
@@ -283,7 +283,7 @@ static VkBuffer g_coef_buf;
 static VkDeviceMemory g_coef_mem;
 
 #define g_scene (g_contexts[g_context].scene)
-/* Queued frames come round in a ring of pictures. Their views are kept: the GPU may still use them. */
+// Queued frames come round in a ring of pictures. Their views are kept: the GPU may still use them.
 static struct fx_scene g_queued[VKP_QUEUE_FRAMES];
 
 void vkp_effects_bind_device(VkDevice dev, VkPhysicalDevice pd,
@@ -343,10 +343,10 @@ static int target_ensure_format(struct fx_target *t, int w, int h,
     if (t->img && t->w == w && t->h == h) return 0;
     target_destroy(t);
     if (t->img || vkp_completion_unknown()) return -1;
-    /* The overlay draws and cardboard view the chain's result as 8-bit RGBA, so the HDR formats need the
-     * flag. An 8-bit RGBA image needs no other view, and without the flag the driver can keep it compressed. */
+    // The overlay draws and cardboard view the chain's result as 8-bit RGBA, so the HDR formats need the
+    // flag. An 8-bit RGBA image needs no other view, and without the flag the driver can keep it compressed.
     VkImageCreateInfo ii = {.sType = VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO,
-                            /* SMAA's own images need no views in other formats, and the GPU is faster without the flag. */
+                            // SMAA's own images need no views in other formats, and the GPU is faster without the flag.
                             .flags = render_pass == g_rp && format != FX_FORMAT ? VK_IMAGE_CREATE_MUTABLE_FORMAT_BIT : 0,
                             .imageType = VK_IMAGE_TYPE_2D, .format = format, .extent = {(uint32_t)w, (uint32_t)h, 1}, .mipLevels = 1,
                             .arrayLayers = 1, .samples = VK_SAMPLE_COUNT_1_BIT, .tiling = VK_IMAGE_TILING_OPTIMAL,
@@ -436,9 +436,9 @@ VkImageView vkp_effects_framegen_image_view(VkImage img, int w, int h, VkFormat 
     if (g_smaa_edges.img == img && g_smaa_edges.view) return g_smaa_edges.view;
     if (g_smaa_weights.img == img && g_smaa_weights.view) return g_smaa_weights.view;
 
-    /* The effects chain can bypass every pass and return the compositor's scene image
-     * directly. Keep a view for that image in the existing per-context cache so the
-     * normal image-forget path destroys it before the image itself. */
+    // The effects chain can bypass every pass and return the compositor's scene image
+    // directly. Keep a view for that image in the existing per-context cache so the
+    // normal image-forget path destroys it before the image itself.
     int saved = g_context;
     g_context = 0;
     if (g_scene.img != img || g_scene.view == VK_NULL_HANDLE ||
@@ -519,7 +519,7 @@ static VkPipeline post_pipeline_for_renderpass(VkShaderModule vert,
     return p;
 }
 
-/* The mapped memory of a new host-visible buffer. On failure: NULL, and the caller frees what there is. */
+// The mapped memory of a new host-visible buffer. On failure: NULL, and the caller frees what there is.
 static void *host_buffer(VkDeviceSize size, VkBufferUsageFlags usage, VkBuffer *buf, VkDeviceMemory *mem) {
     VkBufferCreateInfo bci = {.sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO, .size = size,
                               .usage = usage, .sharingMode = VK_SHARING_MODE_EXCLUSIVE};
@@ -545,7 +545,7 @@ static void coef_destroy(void) {
     g_coef_mem = VK_NULL_HANDLE; g_pl_nis = VK_NULL_HANDLE; g_coef_dsl = VK_NULL_HANDLE;
 }
 
-/* nis3's coefficient banks: a 4 KB host-visible uniform buffer (scale then usm), filled once. 0 = ok. */
+// nis3's coefficient banks: a 4 KB host-visible uniform buffer (scale then usm), filled once. 0 = ok.
 static int coef_create(void) {
     VkDescriptorSetLayoutBinding b = {.binding = 0, .descriptorType = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER,
                                       .descriptorCount = 1, .stageFlags = VK_SHADER_STAGE_FRAGMENT_BIT};
@@ -601,15 +601,15 @@ static int smaa_tables_ensure(void) {
     return 0;
 }
 
-/* nis_luma keeps luma in the target's alpha: only formats with at least 8 alpha bits (not the
- * 2-bit alpha of the 10-bit HDR composition format) can hold it. */
+// nis_luma keeps luma in the target's alpha: only formats with at least 8 alpha bits (not the
+// 2-bit alpha of the 10-bit HDR composition format) can hold it.
 static int fx_alpha_holds_luma(VkFormat f) {
     return f == VK_FORMAT_R8G8B8A8_UNORM || f == VK_FORMAT_B8G8R8A8_UNORM ||
            f == VK_FORMAT_R16G16B16A16_SFLOAT || f == VK_FORMAT_R16G16B16A16_UNORM;
 }
 
-/* The half-precision upscaler set unless debug.droiddeck.upscale.shaders is "old" (the fp32
- * shaders, for A/B comparisons). */
+// The half-precision upscaler set unless debug.droiddeck.upscale.shaders is "old" (the fp32
+// shaders, for A/B comparisons).
 static int upscale_half_set(void) {
 #ifdef __ANDROID__
     char v[PROP_VALUE_MAX] = {0};
@@ -843,7 +843,7 @@ static void barrier(VkCommandBuffer cmd, VkImage img, VkImageLayout from, VkImag
     g_vk.CmdPipelineBarrier(cmd, src_stage, dst_stage, 0, 0, NULL, 0, NULL, 1, &b);
 }
 
-/* The tables are copied into place in every frame: a recorded frame can be dropped before it is submitted. */
+// The tables are copied into place in every frame: a recorded frame can be dropped before it is submitted.
 static void smaa_tables_copy(VkCommandBuffer cmd) {
     const VkBufferImageCopy area = {.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1},
                                     .imageExtent = {SMAA_AREA_W, SMAA_AREA_ROWS, 1}};
@@ -890,7 +890,7 @@ struct fx_source_state {
     VkAccessFlags access;
 };
 
-/* NIS here is the SDR implementation and is documented for <=2x upscales: other outputs run FSR instead. */
+// NIS here is the SDR implementation and is documented for <=2x upscales: other outputs run FSR instead.
 static int nis_falls_back(int scene_w, int scene_h, int cw, int ch) {
     return g_scene_is_pq || cw < scene_w || ch < scene_h || (double)cw > (double)scene_w * 2.0 ||
            (double)ch > (double)scene_h * 2.0;
@@ -985,15 +985,15 @@ static VkImage effects_run(VkCommandBuffer cmd, VkImage scene, int scene_w, int 
                 if (spatial == 7 && g_nis_fast &&
                     target_ensure(&g_nissrc, scene_w, scene_h, FX_SCRATCH_USAGE, "NIS luma") != 0) {
                     if (vkp_completion_unknown()) return VK_NULL_HANDLE;
-                    /* nis3 needs the prepass image; without it this frame takes SGSR from the scene
-                     * instead of dropping every effect */
+                    // nis3 needs the prepass image; without it this frame takes SGSR from the scene
+                    // instead of dropping every effect
                     static int warned;
                     if (!__atomic_exchange_n(&warned, 1, __ATOMIC_RELAXED))
                         droiddeck_log("error", "effects: NIS luma target allocation failed; SGSR instead");
                     nis_pipe = P_SGSR;
                     pc.edge = 0.5f + sharp01 * 4.0f;
                 } else if (spatial == 7 && g_nis_fast) {
-                    /* NIS prepass: scene -> g_nissrc 1:1 (rgb + luma in alpha); only ndc is read. */
+                    // NIS prepass: scene -> g_nissrc 1:1 (rgb + luma in alpha); only ndc is read.
                     struct pc_res pl = {0};
                     SET_NDC(pl);
                     VkViewport scene_vp = {0, 0, (float)scene_w, (float)scene_h, 0, 1};
@@ -1170,10 +1170,10 @@ int vkp_effects_prepare_generated(int in_w, int in_h, int out_w, int out_h) {
     pthread_mutex_unlock(&g_lock);
     int spatial = g_generated_settings.scaling;
     if (!spatial_mode(spatial) || spatial == 6 || effect_count(&g_generated_settings) != 0) return 0;
-    /* Build the spatial filter's pipelines now, before frame generation records commands that sample the
-     * chain's views: one failing later in the same pass would tear the chain down (chain_failed) under a
-     * recorded command buffer. Build only what effects_run will use for this output, as it decides it:
-     * NIS on an output it hands to FSR builds FSR, so a NIS that cannot build here costs nothing. */
+    // Build the spatial filter's pipelines now, before frame generation records commands that sample the
+    // chain's views: one failing later in the same pass would tear the chain down (chain_failed) under a
+    // recorded command buffer. Build only what effects_run will use for this output, as it decides it:
+    // NIS on an output it hands to FSR builds FSR, so a NIS that cannot build here costs nothing.
     int cw = out_w > FX_MAX_DIM ? FX_MAX_DIM : out_w < 1 ? 1 : out_w;
     int ch = out_h > FX_MAX_DIM ? FX_MAX_DIM : out_h < 1 ? 1 : out_h;
     if (cw <= in_w && ch <= in_h) return 1;  /* clamped, it no longer upscales: effects_run builds no filter */
