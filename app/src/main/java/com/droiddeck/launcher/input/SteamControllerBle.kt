@@ -92,7 +92,7 @@ class SteamControllerBle(private val context: Context, router: InputRouter? = nu
     }
 
     fun retryIfPermitted() {
-        if (stopped || !awaitingPermission || !hasBluetoothConnectPermission(context)) return
+        if (stopped) return
         handler.removeCallbacks(connectRetry)
         handler.post(connectRetry)
     }

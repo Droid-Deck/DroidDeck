@@ -167,11 +167,28 @@ class SteamControllerBleTest {
         assertTrue(ReflectionHelpers.getField<Boolean>(controller, "awaitingPermission"))
         assertFalse(handler.hasMessages(0))
 
-        // Still denied: retryIfPermitted does not resume polling.
+        // Still denied: retryIfPermitted rechecks on the handler thread and stays paused.
         controller.retryIfPermitted()
+        shadowOf(handler.looper).idle()
+        assertTrue(ReflectionHelpers.getField<Boolean>(controller, "awaitingPermission"))
         assertFalse(handler.hasMessages(0))
 
         // Once granted, retryIfPermitted resumes lookup and normal retry polling.
+        shadowOf(app).grantPermissions(Manifest.permission.BLUETOOTH_CONNECT)
+        controller.retryIfPermitted()
+        shadowOf(handler.looper).idle()
+        assertFalse(ReflectionHelpers.getField<Boolean>(controller, "awaitingPermission"))
+        assertTrue(handler.hasMessages(0))
+    }
+
+    @Test fun retryIfPermittedBeforeAwaitingPermissionIsSetStillResumesAfterGrant() {
+        val app = RuntimeEnvironment.getApplication()
+        val adapter = BluetoothAdapter.getDefaultAdapter()
+        shadowOf(adapter).setEnabled(true)
+        shadowOf(app).denyPermissions(Manifest.permission.BLUETOOTH_CONNECT)
+
+        // Grant and resume before connect() has set awaitingPermission on the handler thread.
+        assertFalse(ReflectionHelpers.getField<Boolean>(controller, "awaitingPermission"))
         shadowOf(app).grantPermissions(Manifest.permission.BLUETOOTH_CONNECT)
         controller.retryIfPermitted()
         shadowOf(handler.looper).idle()
