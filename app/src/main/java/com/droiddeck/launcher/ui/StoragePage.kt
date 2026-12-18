@@ -1264,7 +1264,6 @@ private fun cacheName(kind: SystemCache) = when (kind) {
 
 // The Linux system bucket opened up: caches that come back on their own, what the Agent tab installed, and the rest,
 // which runs everything and stays.
-// /
 @Composable
 private fun SystemView(report: StorageReport, sessionRunning: Boolean, onBack: () -> Unit) {
     val ctx = LocalContext.current
