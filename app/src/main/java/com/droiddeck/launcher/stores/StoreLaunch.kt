@@ -162,6 +162,15 @@ object StoreLaunch {
         }
     }
 
+    fun refreshExistingLauncher(folder: File) {
+        val file = File(folder, LAUNCHER)
+        if (!file.isFile || java.nio.file.Files.isSymbolicLink(file.toPath())) return
+        val sidecar = StoreGameSidecar.read(folder) ?: return
+        if (sidecar.isInstalled && sidecar.store.supportsLaunchOptions) {
+            runCatching { refreshLauncher(folder, sidecar) }
+        }
+    }
+
     fun prepare(context: Context, store: Store, id: String, onReady: () -> Unit) {
         if (store != Store.EPIC) { onReady(); return }
         val app = context.applicationContext
@@ -208,6 +217,16 @@ object StoreLaunch {
         val store = Store.byId(game.source)
         val id = game.storeId
         if (store == null || id == null) { onReady(); return }
+        if (store != Store.EPIC && store.supportsLaunchOptions) {
+            val folder = game.gameFiles
+            if (folder != null) {
+                Thread({
+                    refreshExistingLauncher(folder)
+                    StoresState.post(onReady)
+                }, "stores-launch-prep").start()
+                return
+            }
+        }
         prepare(context, store, id, onReady)
     }
 }
