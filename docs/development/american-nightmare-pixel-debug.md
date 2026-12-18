@@ -20,7 +20,7 @@ path; it does not identify the precise faulty operation or prove a vendor bug.
 The override also changes effective surface descriptors, so the application may
 select different AA-aware shader/rendering paths.
 
-`tools/dxvk/patches/0004-d3d9-force-single-sample.patch` adds an explicit per-game
+`tools/dxvk/patches/0016-d3d9-force-single-sample.patch` adds an explicit per-game
 `d3d9.forceSingleSample` option, default **False**. After validating the original
 sample request, D3D9 surface normalization selects `D3DMULTISAMPLE_NONE` and quality
 0. GetDesc, image creation, resolves and sample-dependent state use this effective

@@ -32,4 +32,21 @@ class GameScreenSwapTest {
         assertFalse(wanted(glassesOutput = true))
         assertFalse(wanted(bottomScreenFree = false))
     }
+
+    @Test fun theGameOnAMonitorKeepsTheMouseAndKeyboard() {
+        assertFalse(GameScreenSwap.panelOwnsInput(gameOnOtherScreen = true, otherScreenBuiltIn = false))
+    }
+
+    @Test fun aDesktopOnThePhoneSharesTheMouseWithTheMonitor() {
+        assertTrue(GameScreenSwap.panelOwnsInput(gameOnOtherScreen = true, otherScreenBuiltIn = false, panelIsDesktop = true))
+    }
+
+    @Test fun theGameOnABuiltInSecondScreenLeavesInputWithThePanel() {
+        assertTrue(GameScreenSwap.panelOwnsInput(gameOnOtherScreen = true, otherScreenBuiltIn = true))
+    }
+
+    @Test fun theGameOnItsOwnScreenLeavesNothingToThePanel() {
+        assertFalse(GameScreenSwap.panelOwnsInput(gameOnOtherScreen = false, otherScreenBuiltIn = true))
+        assertFalse(GameScreenSwap.panelOwnsInput(gameOnOtherScreen = false, otherScreenBuiltIn = false))
+    }
 }

@@ -128,4 +128,6 @@
     <string name="input_diagonal_neighbors">الاتجاهات المجاورة</string>
     <string name="input_imported_keys_hint">تم حفظ مفاتيح الشاشة القديمة كملفات تعريف مستوردة أدناه. اختر واحدًا لاستخدامه أو تحريره. تم الاحتفاظ بتحديدات ملف التعريف الحالية.</string>
     <string name="input_import_failed">لم نتمكن من استيراد مفاتيح الشاشة القديمة تلقائيًا. تم الاحتفاظ بالإعدادات الأصلية.</string>
+    <string name="input_adaptive_capture">منطقة لمس تكيفية</string>
+    <string name="input_library_recovery_saved">تم حفظ إعدادات وحدة التحكم السابقة في نسخة استرداد. يمكنك متابعة تحرير ملفاتك الشخصية الحالية.</string>
 </resources>

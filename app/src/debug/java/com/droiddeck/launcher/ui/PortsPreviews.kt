@@ -2,8 +2,10 @@ package com.droiddeck.launcher.ui
 
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
+import androidx.compose.ui.platform.LocalContext
 import com.droiddeck.launcher.ports.PortApk
 import com.droiddeck.launcher.ports.PortCatalog
+import com.droiddeck.launcher.ports.PortData
 import com.droiddeck.launcher.ports.PortMatch
 import com.droiddeck.launcher.ports.PortsState
 import com.droiddeck.launcher.stores.CatalogItem
@@ -78,10 +80,29 @@ private fun seed() {
     put(PortsState, "loading", true)
 }
 
+private fun seedOpenSa2(cache: File, zipped: Boolean) {
+    val need = need("game", "Sonic Adventure 2 for PC", "", null, picker = true)
+    val build = apk("kittycache9/OpenSA2", "v0.1.0-alpha.7", "com.sa2recomp.app")
+    val port = port("opensa2", "OpenSA2", "Sonic Adventure 2", "pc", listOf(build), listOf(need), 9_000)
+    val folder = File(cache, if (zipped) "OpenSA2 ZIP sample" else "OpenSA2 folder sample")
+    folder.resolve("resource").mkdirs()
+    folder.resolve("sonic2app.exe").writeText("preview")
+    folder.resolve("resource/sample.txt").writeText("preview")
+    val input = if (zipped) PortData.copy(PortData.Plan(folder, File(cache, "Sonic Adventure 2.zip"), PortData.Shape.ZIP)) else folder
+    val installed = PortApk.Installed(build.pkg!!, "0.1.0-alpha.7", build.tag, build.repo)
+    put(PortsState, "ports", listOf(port))
+    put(PortsState, "found", emptyMap<String, List<PortMatch.Found>>())
+    put(PortsState, "installed", mapOf(port.id to installed))
+    put(PortsState, "installedAll", mapOf(port.id to listOf(installed)))
+    put(PortsState, "delivered", mapOf(PortsState.deliveryKey(port.id, need) to input.path))
+}
+
 @Composable
-private fun Recomps(open: String? = null, only: Pair<String, Set<String>>? = null) = PreviewHost {
+private fun Recomps(open: String? = null, only: Pair<String, Set<String>>? = null, openSa2Zip: Boolean? = null) = PreviewHost {
+    val ctx = LocalContext.current
     remember {
         seed()
+        openSa2Zip?.let { seedOpenSa2(ctx.cacheDir, it) }
         PortsView.open = open; PortsView.filter = PortFilter.ALL; PortsView.query = ""; PortsView.only = only; PortsView.sort = PortSort.SUGGESTED
         true
     }
@@ -109,4 +130,6 @@ internal val portsPreviewCases: List<PreviewCase> = listOf(
     PreviewCase("recomps-port-picker") { Recomps("celeste") },
     PreviewCase("recomps-port-owned-elsewhere") { Recomps("sonic") },
     PreviewCase("recomps-port-failed") { Recomps("pizza") },
+    PreviewCase("recomps-sa2-folder") { Recomps("opensa2", openSa2Zip = false) },
+    PreviewCase("recomps-sa2-zip") { Recomps("opensa2", openSa2Zip = true) },
 )
