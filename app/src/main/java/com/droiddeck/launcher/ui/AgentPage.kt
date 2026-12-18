@@ -138,15 +138,13 @@ import kotlinx.coroutines.launch
 
 internal enum class AgentPanel { NONE, MODEL, USAGE, HISTORY, PROCESSES, TOOLS }
 
-/** Slash commands the app handles itself; others go to the CLI, which has its own. */
+// Slash commands the app handles itself; others go to the CLI, which has its own.
 private val LOCAL_COMMANDS = listOf("/new", "/model", "/permissions", "/plan", "/history", "/processes", "/stop")
 private val CLI_COMMANDS = listOf("/compact", "/cost", "/review", "/init")
 
-/**
- * The chat with the model, usage and menu on top and the editor at the bottom. Scrolling back
- * through older messages hides the editor behind a small pill and stops following new output.
- * [inputModifier] goes on the first control, where a controller lands without raising the keyboard.
- */
+// The chat with the model, usage and menu on top and the editor at the bottom. Scrolling back
+// through older messages hides the editor behind a small pill and stops following new output.
+// [inputModifier] goes on the first control, where a controller lands without raising the keyboard.
 @Suppress("UNUSED_PARAMETER")
 @Composable
 internal fun AgentPage(
@@ -154,14 +152,14 @@ internal fun AgentPage(
     menuSlot: AgentMenuSlot? = null,
 ) = AgentPageContent(modifier, inputModifier, visible, hidesPet, menuSlot)
 
-/** The keyboard's height in pixels, given by a host window whose Compose content sees no keyboard; null in other windows. */
+// The keyboard's height in pixels, given by a host window whose Compose content sees no keyboard; null in other windows.
 internal val LocalWindowKeyboard = androidx.compose.runtime.compositionLocalOf<Int?> { null }
 
 @Composable
 private fun keyboardHeight(): Int =
     WindowInsets.ime.getBottom(LocalDensity.current).takeIf { it > 0 } ?: LocalWindowKeyboard.current ?: 0
 
-/** [imePadding], or where the host window gives the keyboard's height instead, room for the part of this node it covers. */
+// [imePadding], or where the host window gives the keyboard's height instead, room for the part of this node it covers.
 private fun Modifier.keyboardPadding(): Modifier = composed {
     val keyboard = LocalWindowKeyboard.current
     if (keyboard == null || WindowInsets.ime.getBottom(LocalDensity.current) > 0) imePadding() else {
@@ -181,7 +179,7 @@ internal fun AgentPageWithControls(
     showControlsWithoutKeyboard: Boolean,
 ) = AgentPageContent(modifier, inputModifier, visible, hidesPet = true, drawer = true)
 
-/** Whether the session drawer's chat keeps the model, usage and menu in the editor's row, giving the conversation that row's height. */
+// Whether the session drawer's chat keeps the model, usage and menu in the editor's row, giving the conversation that row's height.
 internal object AgentDrawerLayout {
     private const val KEY = "drawer_inline_controls"
     var inline by mutableStateOf(true)
@@ -366,14 +364,14 @@ private fun AgentPageContent(
     }
 }
 
-/** Whether the editor has the cursor; [open] puts it there. */
+// Whether the editor has the cursor; [open] puts it there.
 @Stable
 private class ComposerState {
     var focused by mutableStateOf(false)
-    /** The photo tray stands in for the keyboard, at the height the keyboard last had. */
+    // The photo tray stands in for the keyboard, at the height the keyboard last had.
     var tray by mutableStateOf(false)
     var keyboardHeight by mutableStateOf(0.dp)
-    /** Tray photos copied, or being copied, for this conversation, so reopening the tray keeps their marks and copies nothing twice. */
+    // Tray photos copied, or being copied, for this conversation, so reopening the tray keeps their marks and copies nothing twice.
     val photoCopies = mutableStateMapOf<android.net.Uri, String>()
     val photosCopying = mutableStateMapOf<android.net.Uri, Any>()
     var focusRequests by mutableIntStateOf(0)
@@ -392,13 +390,13 @@ private class ComposerState {
     }
 }
 
-/** Where a host with its own title bar shows the conversation's menu. */
+// Where a host with its own title bar shows the conversation's menu.
 @Stable
 internal class AgentMenuSlot {
     var content by mutableStateOf<(@Composable () -> Unit)?>(null)
 }
 
-/** The model and how full the context is, then the [menu]. */
+// The model and how full the context is, then the [menu].
 @Composable
 private fun AgentTopBar(panel: AgentPanel, onPanel: (AgentPanel) -> Unit, firstControl: Modifier, menu: @Composable () -> Unit) {
     Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
@@ -410,7 +408,7 @@ private fun AgentTopBar(panel: AgentPanel, onPanel: (AgentPanel) -> Unit, firstC
     }
 }
 
-/** The harness, model, effort, a permission mode other than asking first and plan mode, opening the model picker; [compact] names only the model. */
+// The harness, model, effort, a permission mode other than asking first and plan mode, opening the model picker; [compact] names only the model.
 @Composable
 private fun ModelChip(panel: AgentPanel, onPanel: (AgentPanel) -> Unit, firstControl: Modifier, modifier: Modifier = Modifier, compact: Boolean = false) {
     val context = LocalContext.current
@@ -433,7 +431,7 @@ private fun ModelChip(panel: AgentPanel, onPanel: (AgentPanel) -> Unit, firstCon
     }
 }
 
-/** History, processes, a new conversation, the pet and setup, folded behind one button. */
+// History, processes, a new conversation, the pet and setup, folded behind one button.
 @Composable
 private fun AgentMenu(open: Boolean, onOpen: (Boolean) -> Unit, onPanel: (AgentPanel) -> Unit, onSetup: () -> Unit) {
     val context = LocalContext.current
@@ -542,7 +540,7 @@ private fun AgentConversation(modifier: Modifier, list: LazyListState, following
     }
 }
 
-/** Where the composer was, while it is hidden for reading back: what the agent is doing, and the way to the latest message. */
+// Where the composer was, while it is hidden for reading back: what the agent is doing, and the way to the latest message.
 @Composable
 private fun AgentJumpPill(onClick: () -> Unit) {
     val colors = MaterialTheme.colorScheme
@@ -558,7 +556,7 @@ private fun AgentJumpPill(onClick: () -> Unit) {
     }
 }
 
-/** The reply being written, and what the agent is doing right now. */
+// The reply being written, and what the agent is doing right now.
 @Composable
 private fun AgentLive() {
     val pal = LocalPalette.current
@@ -586,7 +584,7 @@ internal fun clock(seconds: Long): String {
     }
 }
 
-/** The oldest tool call that waits for the user; tapping its input shows all of it. */
+// The oldest tool call that waits for the user; tapping its input shows all of it.
 @Composable
 private fun AgentApprovalCard(approval: AgentHost.Approval, more: Int) {
     val context = LocalContext.current
@@ -671,7 +669,7 @@ private fun labStage(lab: com.droiddeck.launcher.agent.LabProgress) = when (lab.
 private fun hasActivity() = AgentHost.lab != null || AgentHost.queue.isNotEmpty() || currentTodo() != null ||
     com.droiddeck.launcher.agent.AgentSetup.problems.isNotEmpty()
 
-/** The todo item in progress and how many are done, while the agent works through a list. */
+// The todo item in progress and how many are done, while the agent works through a list.
 private fun currentTodo(): String? {
     if (AgentHost.state != AgentHost.State.WORKING) return null
     val todos = AgentHost.todos()?.lines()?.filter { it.isNotBlank() }.orEmpty()
@@ -679,7 +677,7 @@ private fun currentTodo(): String? {
     return "${todos.count { it.startsWith("[x]") }}/${todos.size} · ${doing.drop(4)}"
 }
 
-/** A Lab build, the todo item in progress and queued messages, one chip each. */
+// A Lab build, the todo item in progress and queued messages, one chip each.
 @Composable
 private fun AgentActivity(labOpen: Boolean, onLab: () -> Unit) {
     val context = LocalContext.current
@@ -727,7 +725,7 @@ private fun AgentChip(selected: Boolean = false, warn: Boolean = false, tag: Str
     ) { content() }
 }
 
-/** How full the context is, or failing that the plan limit nearest its end; amber when little is left. */
+// How full the context is, or failing that the plan limit nearest its end; amber when little is left.
 @Composable
 private fun ContextRing(tag: String, onClick: () -> Unit) {
     val pal = LocalPalette.current
@@ -748,14 +746,14 @@ private fun ContextRing(tag: String, onClick: () -> Unit) {
     }
 }
 
-/** The context's fill, unless a plan limit is nearly reached: that is the wall the user meets first. */
+// The context's fill, unless a plan limit is nearly reached: that is the wall the user meets first.
 internal fun usagePercent(): Int? {
     val limit = AgentHost.limits.maxOfOrNull { liveUsed(it) }
     val context = if (AgentHost.window > 0 && AgentHost.context > 0) (AgentHost.context * 100 / AgentHost.window).toInt().coerceIn(0, 100) else null
     return if (limit != null && (limit >= 90 || context == null)) maxOf(limit, context ?: 0) else context
 }
 
-/** A limit whose window has passed since it was reported is back to nothing used. */
+// A limit whose window has passed since it was reported is back to nothing used.
 internal fun liveUsed(limit: AgentHost.Limit) = if (limit.resetsAt > 0 && limit.resetsAt * 1000 < System.currentTimeMillis()) 0 else limit.usedPercent
 
 @Composable
@@ -799,7 +797,7 @@ private fun AgentComposer(
     }
 }
 
-/** The text with attach, stop and send beside it, and [controls] while the text is not being typed in. */
+// The text with attach, stop and send beside it, and [controls] while the text is not being typed in.
 @Composable
 private fun AgentEditor(composer: ComposerState, draftState: MutableState<String>, visible: Boolean, controls: (@Composable () -> Unit)?, send: () -> Unit, hideAttach: Boolean = false) {
     val context = LocalContext.current
@@ -942,14 +940,13 @@ private fun AgentEditor(composer: ComposerState, draftState: MutableState<String
     AnimatedVisibility(composer.tray, enter = expandVertically() + fadeIn(), exit = shrinkVertically() + fadeOut()) {
         val most = LocalConfiguration.current.screenHeightDp.dp * 0.45f
         val height = (if (composer.keyboardHeight > 0.dp) composer.keyboardHeight else 280.dp).coerceAtLeast(160.dp).coerceAtMost(most)
-        AgentPhotoTray(height, composer.photoCopies, composer.photosCopying, files?.let { { AgentAttachments.pick { it.launch(arrayOf("*/*")) } } })
-    }
-}
+        AgentPhotoTray(height, composer.photoCopies, composer.photosCopying, files?.let { { AgentAttachments.pick { it.launch(arrayOf("*// ")) } } })
+//     }
+// }
 
-/**
- * Held, it listens until let go and then sends; slid up, it keeps listening hands-free; slid left, it puts the text back.
- * A tap or a controller press also listens hands-free.
- */
+// /**
+// Held, it listens until let go and then sends; slid up, it keeps listening hands-free; slid left, it puts the text back.
+// A tap or a controller press also listens hands-free.
 @Composable
 private fun VoiceButton(voice: AgentVoice, onStart: () -> Unit, onSend: () -> Unit, onSetup: () -> Unit) {
     val context = LocalContext.current
@@ -1039,7 +1036,7 @@ private fun VoiceButton(voice: AgentVoice, onStart: () -> Unit, onSend: () -> Un
     }
 }
 
-/** Opens the photo tray in place of the keyboard; while it is open, brings the keyboard back. */
+// Opens the photo tray in place of the keyboard; while it is open, brings the keyboard back.
 @Composable
 private fun AttachButton(trayOpen: Boolean, onClick: () -> Unit) {
     val pal = LocalPalette.current
