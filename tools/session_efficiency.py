@@ -183,7 +183,8 @@ def analyze(record):
 
 
 def ctl(*args, timeout=60):
-    with subprocess.Popen([sys.executable, str(CTL), "--new-work", *map(str, args)], stdin=subprocess.DEVNULL,
+    budget = [] if args[0] == "reservation" else ["--new-work-seconds", str(timeout)]
+    with subprocess.Popen([sys.executable, str(CTL), *budget, *map(str, args)], stdin=subprocess.DEVNULL,
                           stdout=subprocess.PIPE, stderr=subprocess.PIPE, encoding="utf-8",
                           errors="replace", start_new_session=os.name != "nt") as proc:
         try:

@@ -183,8 +183,9 @@ class SessionEfficiencyTest(unittest.TestCase):
             meter.check_handoff()
             meter.ctl("state")
             meter.shell("measure")
-            self.assertEqual([a.args[0][2:4] for a in popen.call_args_list],
-                             [["--new-work", cmd] for cmd in ("reservation", "state", "adb")])
+            self.assertEqual([a.args[0][2:5] for a in popen.call_args_list],
+                             [["reservation"], ["--new-work-seconds", "60", "state"],
+                              ["--new-work-seconds", "60", "adb"]])
 
     @unittest.skipUnless(sys.platform.startswith("linux") and shutil.which("cc"), "requires Linux C compiler")
     def test_display_failure_reaps_running_meter(self):

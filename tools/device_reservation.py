@@ -241,8 +241,8 @@ def change(state, now, wall, key, action, *, info=None, seconds=900, queue=False
     elif action == "admit" and (line or state.get("_requested") or "_personal" in state):
         raise LeaseError("Device handoff requested. Release before starting new work.")
     elif action == "admit":
-        # A handoff stops renewal. Cover the longest probe command (120 s + 100 s timeout margin).
-        if lease["until"] - now < 240:
+        # The original lease must cover dispatch and the command even if a handoff stops renewal.
+        if lease["until"] - now < seconds + 20:
             raise LeaseError("Reservation ending soon. Use hold before starting new work.")
         lease["beat"] = now
     elif action == "release":
@@ -402,10 +402,13 @@ def guard(adb, serial, package, action="touch", seconds=900):
 
 
 @contextmanager
-def working(adb, serial, package, *, new_work=False):
-    status = guard(adb, serial, package, "admit" if new_work else "touch")
-    if new_work and (not status or status.get("handoffRequested") or status.get("waiting")):
-        raise LeaseError("Device handoff requested. Release before starting new work.")
+def working(adb, serial, package, *, new_work_seconds=None):
+    if new_work_seconds is None:
+        guard(adb, serial, package, "touch")
+    else:
+        status = guard(adb, serial, package, "admit", seconds=new_work_seconds)
+        if not status or status.get("handoffRequested") or status.get("waiting"):
+            raise LeaseError("Device handoff requested. Release before starting new work.")
     stop = threading.Event()
 
     def heartbeat():

@@ -26,9 +26,9 @@ class ReservationTest(unittest.TestCase):
 
     def test_new_work_checks_the_admitting_touch(self):
         with patch.object(lease, "guard", return_value={"status": "reserved"}) as guard:
-            with lease.working("adb", "device", "package", new_work=True):
+            with lease.working("adb", "device", "package", new_work_seconds=480):
                 pass
-            guard.assert_called_once_with("adb", "device", "package", "admit")
+            guard.assert_called_once_with("adb", "device", "package", "admit", seconds=480)
 
     def test_handoff_during_admission_commit_prevents_work(self):
         self.state["lease"]["id"] = lease.hashlib.sha256(b"owner").hexdigest()
@@ -41,7 +41,7 @@ class ReservationTest(unittest.TestCase):
 
             save.side_effect = request
             with self.assertRaisesRegex(lease.LeaseError, "handoff"):
-                with lease.working("adb", "device", "package", new_work=True):
+                with lease.working("adb", "device", "package", new_work_seconds=220):
                     self.fail("started after handoff")
             self.assertEqual(self.state["lease"]["until"], 1000)
 
@@ -53,11 +53,13 @@ class ReservationTest(unittest.TestCase):
                 lease.change(state, 900, 1800, "windows", "admit")
             self.assertEqual(before, state["lease"])
         self.state["lease"]["human"] = True
-        self.assertTrue(lease.change(self.state, 760, 1660, "windows", "admit"))
+        self.assertTrue(lease.change(self.state, 760, 1660, "windows", "admit", seconds=220))
+        with self.assertRaisesRegex(lease.LeaseError, "ending soon"):
+            lease.change(self.state, 760, 1660, "windows", "admit", seconds=480)
         self.assertEqual(self.state["lease"]["until"], 1000)
         for now in (761, 880, 910):
             with self.assertRaisesRegex(lease.LeaseError, "ending soon"):
-                lease.change(self.state, now, now + 900, "windows", "admit")
+                lease.change(self.state, now, now + 900, "windows", "admit", seconds=220)
             self.assertEqual(self.state["lease"]["until"], 1000)
 
     def test_watermark_shows_task_without_changing_cli_identity(self):
