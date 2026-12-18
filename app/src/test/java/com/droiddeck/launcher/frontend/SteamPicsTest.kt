@@ -142,7 +142,29 @@ class SteamPicsTest {
         file.writeBytes(head + recBytes + table)
     }
 
-    private fun writeInlineAppinfo(file: File, version: Int, entries: List<Pair<Int, String>>) {
+    @Test fun macBuildFlagRefreshesBothWaysWhenSteamAppinfoChanges() {
+        val file = SteamAppInfo.appinfoFile(app)
+        val id = 1562430
+        val start = System.currentTimeMillis() - 20_000
+        fun write(oslist: String, mtime: Long) {
+            writeInlineAppinfo(file, 0x28, listOf(id to "DREDGE"), oslist)
+            assertTrue(file.setLastModified(mtime))
+        }
+        fun flag() = SteamAppInfo.infos(app, listOf(id), requireMacBuild = true)[id]?.hasMacBuild
+
+        write("windows", start)
+        assertEquals(false, flag())
+        write("windows,macos", start + 2_000)
+        assertEquals(true, flag())
+        file.writeBytes(byteArrayOf(1))
+        assertTrue(file.setLastModified(start + 4_000))
+        assertEquals(true, flag())
+        write("windows", start + 6_000)
+        assertEquals(false, flag())
+        assertEquals(listOf("228986"), SteamAppInfo.info(app, id)?.sharedDepots)
+    }
+
+    private fun writeInlineAppinfo(file: File, version: Int, entries: List<Pair<Int, String>>, oslist: String? = null) {
         val fixed = if (version >= 0x28) 60 else 40
         val recs = ByteArrayOutputStream()
         for ((appId, name) in entries) {
@@ -150,7 +172,7 @@ class SteamPicsTest {
                 fun map(k: String) { write(0x00); write(k.toByteArray()); write(0) }
                 fun str(k: String, v: String) { write(0x01); write(k.toByteArray()); write(0); write(v.toByteArray()); write(0) }
                 fun end() = write(0x08)
-                map("appinfo"); map("common"); str("name", name); end()
+                map("appinfo"); map("common"); str("name", name); oslist?.let { str("oslist", it) }; end()
                 map("depots"); map("228986"); str("depotfromapp", "228980"); end(); end()
                 end(); end()
             }.toByteArray()

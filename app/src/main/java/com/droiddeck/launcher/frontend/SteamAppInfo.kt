@@ -69,7 +69,9 @@ object SteamAppInfo {
                     if (!known.optBoolean("miss")) {
                         val mac = known.opt("mac") as? Boolean
                         result[appId] = Info(known.optString("name"), known.optJSONArray("depots").strings(), mac)
-                        if (!requireMacBuild || mac != null || known.optLong("macScanMtime", -1) == mtime) continue
+                        val lastMacScan = known.optLong("macScanMtime", -1)
+                        val recordedAt = known.optLong("mtime", -1)
+                        if (!requireMacBuild || lastMacScan == mtime || (mac != null && recordedAt == mtime)) continue
                         previousEntries[appId] = known
                     } else {
                         if (now - known.optLong("at") < RETRY_AFTER_MS && known.optLong("mtime") == mtime) continue
