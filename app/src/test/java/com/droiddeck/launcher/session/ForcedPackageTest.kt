@@ -172,7 +172,8 @@ class ForcedPackageTest {
         installAuto(
             gpu(644, GpuInfo.Family.A6XX),
             fetch = { assertEquals(plainNightly.file, it.file) },
-            apply = { id, file -> applied += "$id $file"; "" },
+            apply = refuseApply,
+            applyAuto = { id, file -> applied += "$id $file"; "" },
         )
 
         assertEquals(listOf("valve ${plainNightly.file}"), applied)
