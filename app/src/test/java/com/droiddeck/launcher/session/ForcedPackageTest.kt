@@ -786,7 +786,8 @@ class ForcedPackageTest {
             fetch = { fail("Must not replace a referenced archive") },
         )
 
-        assertEquals("${nightly.file} is referenced by an existing selection; refusing to replace it", result)
+        assertTrue(result!!.startsWith("${nightly.file} is referenced by an existing selection; refusing to replace it"))
+        assertTrue(result.contains("fallback unavailable:"))
         assertEquals("locally imported bytes", archive.readText())
     }
 
