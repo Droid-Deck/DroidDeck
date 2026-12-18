@@ -168,12 +168,13 @@ internal fun rememberCompanionJobs(): CompanionJobs {
 }
 
 @Composable
-internal fun CompanionLibraryPanel(appId: Long?) {
+internal fun CompanionLibraryPanel(view: CompanionPanelState.View) {
+    val appId = view.game.appId
     val context = LocalContext.current
     val revision = CompanionStore.revision.intValue
     val jobs = rememberCompanionJobs()
     // Tapping Packages rereads the import folder, even when the list was already showing.
-    val library = rememberCompanionLibrary(appId, CompanionUi.panel.libraryOpen)
+    val library = rememberCompanionLibrary(appId, view.libraryOpen)
     val catalog = library.catalog
     val files = library.files
     val names = library.names
@@ -183,27 +184,26 @@ internal fun CompanionLibraryPanel(appId: Long?) {
     }
 
     // Turning a package on shows its page, unless the list must stay to say the game needs a restart.
-    fun work(label: String, body: (Long) -> String?) {
-        val launch = CompanionUi.panel.gameLaunch
-        jobs.run(label) { body(launch) }
+    fun work(label: String, body: () -> String?) {
+        if (CompanionUi.panel.isCurrent(view.game)) jobs.run(label, body)
     }
     val restartNote = stringResource(R.string.companion_restart_game)
     val offLabel = stringResource(R.string.companion_off)
     val actions = CompanionPackagesActions(
         pick = { offer ->
             val game = appId
-            if (game != null && offer?.id != enabled) work(offer?.name ?: offLabel) { launch ->
+            if (game != null && offer?.id != enabled) work(offer?.name ?: offLabel) {
                 val before = CompanionStore.enabledFor(context, game)?.manifest
                 val next = offer?.let { CompanionStore.get(context, it.id)?.manifest }
                 val restart = next?.needsRestart == true || before?.needsRestart == true
-                CompanionUi.panel.finishPackageChange(launch, restart || offer == null)
+                CompanionUi.panel.finishPackageChange(view.game, restart || offer == null, restart)
                 CompanionStore.setEnabled(context, game, offer?.id)
                 if (restart) restartNote else null
             }
         },
         get = { offer ->
             val entry = catalog?.firstOrNull { it.id == offer.id }
-            if (entry != null) work(entry.name) { launch ->
+            if (entry != null) work(entry.name) {
                 // Read before the install, which may replace this very package with its update.
                 val before = appId?.let { CompanionStore.enabledFor(context, it)?.manifest }
                 val pkg = CompanionCatalog.install(context, entry)
@@ -211,7 +211,7 @@ internal fun CompanionLibraryPanel(appId: Long?) {
                 // A fresh install for the running game turns on; an update keeps whatever the player had chosen.
                 if (appId == null || appId !in pkg.manifest.steamApps || (offer.installed && !offer.on)) return@work imported
                 val restart = pkg.manifest.needsRestart || before?.needsRestart == true
-                CompanionUi.panel.finishPackageChange(launch, restart)
+                CompanionUi.panel.finishPackageChange(view.game, restart, restart)
                 CompanionStore.setEnabled(context, appId, pkg.manifest.id)
                 if (restart) restartNote else imported
             }
@@ -236,7 +236,7 @@ internal fun CompanionLibraryPanel(appId: Long?) {
             forGame = appId?.let { id -> offers.filter { id in it.games } }.orEmpty(),
             all = offers,
             files = files.map { it.name to android.text.format.Formatter.formatShortFileSize(context, it.length()) },
-            status = jobs.status,
+            status = jobs.status ?: restartNote.takeIf { view.restartNeeded },
             busy = jobs.busy != null,
             catalogOffline = library.catalogFailed,
         ),

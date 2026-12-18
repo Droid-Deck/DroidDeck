@@ -1530,16 +1530,17 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
                 LaunchedEffect(AgentGuest.focusRevision, secondScreenDisplays.isNotEmpty(), drawerGameInventoryRevision) {
                     val startingActiveEffectsProfileId =
                         SessionPrefs.activeScreenEffectsProfileId(this@SessionActivity)
-                    val nextGame = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
-                        if (SessionState.mode == SessionService.MODE_RUN) SessionState.program?.let { "program:$it" }
-                        else {
+                    val (nextGame, visibleSteamApps) = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                        if (SessionState.mode == SessionService.MODE_RUN) {
+                            SessionState.program?.let { "program:$it" } to emptySet<Long>()
+                        } else {
                             val snapshot = AgentGuest.focus(this@SessionActivity)
                             val focused = snapshot?.optLong("focusedApp")?.takeIf { it > 0 && it != 769L }
-                            val windows = snapshot?.optJSONArray("focusableApps")
-                            focused?.toString() ?: windows?.let { values ->
+                            val windows = snapshot?.optJSONArray("focusableApps")?.let { values ->
                                 (0 until values.length()).map { values.optLong(it) }
-                                    .filter { it > 0 && it != 769L }.distinct().singleOrNull()?.toString()
+                                    .filter { it > 0 && it != 769L }.toSet()
                             }
+                            (focused ?: windows?.singleOrNull())?.toString() to windows
                         }
                     }
                     if (SessionState.mode == SessionService.MODE_STEAM) {
@@ -1584,8 +1585,8 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
                         }
                         frameGenActiveGameName = target.second?.name
                     }
+                    com.droiddeck.launcher.ui.CompanionUi.panel.updateGame(nextGame?.toLongOrNull(), visibleSteamApps)
                     if (nextGame != gestureGame) {
-                        com.droiddeck.launcher.ui.CompanionUi.panel.onGameChanged()
                         gestureGame = nextGame
                         refreshGestureConfig()
                         val inputChanges = inputGameKey() != SessionState.inputGame
