@@ -30,7 +30,7 @@ static void AChoreographer_postVsyncCallback(AChoreographer *c,
     posted = token;
     posts++;
 }
-#define AChoreographerFrameCallbackData_getFrameTimelinesLength(d) 1
+#define AChoreographerFrameCallbackData_getFrameTimelinesLength(d) 2
 #define AChoreographerFrameCallbackData_getPreferredFrameTimelineIndex(d) 0
 #define AChoreographerFrameCallbackData_getFrameTimeNanos(d) 0
 #define AChoreographerFrameCallbackData_getFrameTimelineExpectedPresentationTimeNanos(d,i) ((i) * 8333333LL)
