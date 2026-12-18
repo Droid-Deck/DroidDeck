@@ -28,7 +28,7 @@ internal object ScreenTaps {
     var count by mutableStateOf(0)
 }
 
-/** A field that opens on a heavy page can take focus after the next tap has already finished. */
+//  A field that opens on a heavy page can take focus after the next tap has already finished.
 @Composable
 internal fun CancelPendingFocus(pending: Boolean, askedAtTap: Int, focused: Boolean, cancel: () -> Unit) {
     val focusedNow by rememberUpdatedState(focused)
@@ -40,10 +40,8 @@ internal fun CancelPendingFocus(pending: Boolean, askedAtTap: Int, focused: Bool
     }
 }
 
-/**
- * Tapped controls do not take focus in touch mode, so a text field would otherwise keep it, and its highlight.
- * [x] and [y] share coordinates with [origin], the field's own position.
- */
+// Tapped controls do not take focus in touch mode, so a text field would otherwise keep it, and its highlight.
+// [x] and [y] share coordinates with [origin], the field's own position.
 internal fun releaseTextField(field: EditText, origin: IntArray, x: Float, y: Float) {
     val margin = 12 * field.resources.displayMetrics.density
     val insideX = x >= origin[0] - margin && x <= origin[0] + field.width + margin
@@ -61,7 +59,7 @@ internal fun releaseFocusedTextField(view: View) {
     (view.rootView.findFocus() as? EditText)?.let(::releaseTextField)
 }
 
-/** A dialog's touches never reach the activity, so a dialog holding a search field counts its taps and releases the field itself. */
+//  A dialog's touches never reach the activity, so a dialog holding a search field counts its taps and releases the field itself.
 internal fun Modifier.releaseTextFieldOnTap(): Modifier = composed {
     val view = LocalView.current
     val placed = remember { arrayOfNulls<LayoutCoordinates>(1) }
