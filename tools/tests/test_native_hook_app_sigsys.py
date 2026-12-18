@@ -52,6 +52,9 @@ static const char *guest_path_of_host_dir(const char *dir, char *out, size_t siz
 MAIN = r"""
 static char g_seen[4][PATH_MAX];
 static int g_nest;
+static int g_edit;
+static char g_edited[] = "/edited";
+static unsigned long long g_last_r1;
 
 static void show(char *out, unsigned long long reg) {
   if (!reg) snprintf(out, PATH_MAX, "-");
@@ -71,6 +74,7 @@ static void app_handler(int sig, siginfo_t *info, void *ctx) {
     return;
   }
   for (int i = 0; i < 4; i++) show(g_seen[i], regs[i]);
+  if (g_edit) regs[1] = (unsigned long long)g_edited;
   regs[0] = (unsigned long long)-13;
 }
 
@@ -107,6 +111,7 @@ static void trap(const char *name, int nr, unsigned arch, const char *r0, const 
   const char *in[4] = { r0, r1, r2, r3 };
   for (int i = 0; i < 4; i++) uc.uc_mcontext.regs[i] = (unsigned long long)in[i];
   call_app_sigsys(SIGSYS, &info, &uc);
+  g_last_r1 = uc.uc_mcontext.regs[1];
   printf("%s seen=%s,%s,%s,%s", name, g_seen[0], g_seen[1], g_seen[2], g_seen[3]);
   printf(" kept=%d,%d,%d", uc.uc_mcontext.regs[1] == (unsigned long long)r1, uc.uc_mcontext.regs[2] == (unsigned long long)r2,
          uc.uc_mcontext.regs[3] == (unsigned long long)r3);
@@ -131,6 +136,12 @@ int main(void) {
   g_nest = 1;
   trap("nested", 56, DDNATV_HOST_AUDIT_ARCH, NULL, font, NULL, NULL, SA_NODEFER);
   g_nest = 0;
+  g_edit = 1;
+  trap("edited", 56, DDNATV_HOST_AUDIT_ARCH, NULL, font, NULL, NULL, 0);
+  printf("edited-r1 %d\n", g_last_r1 == (unsigned long long)g_edited);
+  trap("edited-outside", 56, DDNATV_HOST_AUDIT_ARCH, NULL, g_unix, NULL, NULL, 0);
+  printf("edited-outside-r1 %d\n", g_last_r1 == (unsigned long long)g_edited);
+  g_edit = 0;
   return 0;
 }
 """
@@ -181,6 +192,10 @@ class AppSigsysForwardingTest(unittest.TestCase):
     def test_a_nested_trap_leaves_the_outer_path_intact(self):
         self.assertEqual("seen=-,/usr/share/fonts/a.ttf,-,- kept=1,1,1 x0=-13 mask=unblock,unblock,block,block",
                          self.lines["nested"])
+
+    def test_a_handler_that_rewrites_a_path_register_keeps_its_value(self):
+        self.assertEqual("1", self.lines["edited-r1"])
+        self.assertEqual("1", self.lines["edited-outside-r1"])
 
 
 if __name__ == "__main__":

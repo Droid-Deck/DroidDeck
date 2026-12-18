@@ -90,6 +90,7 @@ static void call_app_sigsys(int sig, siginfo_t *info, void *ctx) {
     unsigned long long *regs = ((ucontext_t *)ctx)->uc_mcontext.regs;
     int which[2] = {0, 0};
     unsigned long long saved[2] = {0, 0};
+    unsigned long long placed[2] = {0, 0};
     int n = info->si_arch == DDNATV_HOST_AUDIT_ARCH ? sigsys_path_regs(info->si_syscall, which) : 0;
     for (int i = 0; i < n; i++) {
         const char *host = (const char *)regs[which[i]];
@@ -101,6 +102,7 @@ static void call_app_sigsys(int sig, siginfo_t *info, void *ctx) {
         char *guest = __builtin_alloca(len);
         memcpy(guest, g_sigsys_scratch, len);
         regs[which[i]] = (unsigned long long)guest;
+        placed[i] = (unsigned long long)guest;
     }
 #endif
     uint64_t sigsys = 1ULL << (SIGSYS - 1);
@@ -111,7 +113,7 @@ static void call_app_sigsys(int sig, siginfo_t *info, void *ctx) {
     if (nodefer) call_orig_syscall(SYS_rt_sigprocmask, SIG_BLOCK, (unsigned long)&sigsys, 0, sizeof(sigsys), 0, 0);
 #if defined(__aarch64__)
     for (int i = 0; i < n; i++)
-        if (which[i] != 0) regs[which[i]] = saved[i];
+        if (placed[i] && regs[which[i]] == placed[i]) regs[which[i]] = saved[i];
 #endif
 }
 
