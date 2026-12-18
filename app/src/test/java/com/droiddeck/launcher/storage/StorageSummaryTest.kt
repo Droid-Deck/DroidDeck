@@ -4,6 +4,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Test
 import org.junit.runner.RunWith
+import org.json.JSONObject
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 
@@ -19,6 +20,13 @@ class StorageSummaryTest {
         assertEquals(buckets, back.buckets)
         assertEquals(s.droiddeck, back.droiddeck)
         assertEquals(s.safeLeftovers, back.safeLeftovers)
+    }
+
+    @Test fun legacySummaryKeepsLeftoverSizeUnknown() {
+        val legacy = """{"v":1,"at":42,"total":100,"free":50,"safe":20,"buckets":{},"games":0,"gamesOnSd":0,"prefixes":0,"workshop":0,"shaders":0,"tools":0,"unusedTools":0,"components":0,"unusedComponents":0,"storeGames":0,"flatpakApps":0,"flatpakShared":0,"logBytes":0,"systemClearable":0}"""
+        val summary = StorageSummary.fromJson(legacy)!!
+        assertEquals(null, summary.safeLeftovers)
+        assertNull(JSONObject(summary.toJson()).opt("safeLeftovers"))
     }
 
     @Test fun anOtherVersionOrDamagedFileReadsAsNone() {
