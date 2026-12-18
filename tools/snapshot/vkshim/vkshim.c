@@ -51,7 +51,9 @@ struct dc_chunk {
 void *dc_alloc(struct dc *a, size_t n) {
   n = (n + 15) & ~(size_t)15;
   if (n > a->left) {
-    size_t size = n > 4096 ? n : 4096;
+    // Keep ordinary chunks in glibc's 1 KiB bin, including the header and alignment slack.
+    const size_t payload = 1024 - 32;
+    size_t size = n > payload ? n : payload;
     struct dc_chunk *c = malloc(sizeof(*c) + size + 16);
     if (!c) {
       a->failed = 1;
@@ -337,7 +339,7 @@ static pthread_mutex_t recs_lock = PTHREAD_MUTEX_INITIALIZER;
 static struct shim_rec *recs_head, *recs_tail;
 static uint64_t recs_seq;
 // A call that succeeded without a complete record (out of memory): a restore could not rebuild its object.
-static int recs_incomplete;
+static _Atomic int recs_incomplete;
 
 // handle -> the record that made it (open addressing)
 struct hent {
@@ -403,7 +405,7 @@ struct obj_state {
   uint64_t saved_at;       // device memory: where the staging file has them, plus one
   int64_t status;          // fences and events: signaled; timeline semaphores: value
   int sem_signaled;
-  struct shim_rec *cb_first, *cb_last;  // command buffers: commands since begin
+  struct shim_commands *commands;
   struct shim_rec *begin;
   int ended;
   uint64_t pool;           // command buffers and descriptor sets: their pool
@@ -877,12 +879,35 @@ static uint64_t create_info_pool(struct shim_rec *r) {
   return 0;
 }
 
-static void cb_clear(struct obj_state *st) {
-  for (struct shim_rec *c = st->cb_first, *n; c; c = n) {
-    n = c->cb_next;
-    rec_free(c);
+void *shim_cmd_new(int cmd, size_t size, uint64_t owner, struct shim_commands **commands) {
+  // Vulkan requires external synchronization of a command buffer. Only the handle table can move
+  // under us. The begin record and its arena stay put until the buffer is reset or freed.
+  pthread_mutex_lock(&recs_lock);
+  struct obj_state *st = state_get(owner, 0);
+  *commands = st ? st->commands : NULL;
+  pthread_mutex_unlock(&recs_lock);
+  if (!*commands) return NULL;
+  struct shim_rec *r = dc_alloc((*commands)->arena, size);
+  if (!r) return NULL;
+  memset(r, 0, size);
+  r->cmd = cmd;
+  r->owner = owner;
+  return r;
+}
+
+void shim_cmd_recorded(struct shim_commands *commands, struct shim_rec *r, VkResult res) {
+  if (res < 0) return;
+  if (!r || commands->arena->failed) {
+    recs_incomplete = 1;
+    return;
   }
-  st->cb_first = st->cb_last = NULL;
+  if (commands->last) commands->last->cb_next = r;
+  else commands->first = r;
+  commands->last = r;
+}
+
+static void cb_clear(struct obj_state *st) {
+  st->commands = NULL;
   rec_free(st->begin);
   st->begin = NULL;
   st->ended = 0;
@@ -1165,6 +1190,9 @@ void shim_recorded(struct shim_rec *r, VkResult res) {
       struct obj_state *st = state_get(r->owner, 1);
       cb_clear(st);
       st->begin = r;
+      st->commands = dc_alloc(&r->dc, sizeof(*st->commands));
+      if (st->commands) *st->commands = (struct shim_commands){.arena = &r->dc};
+      else recs_incomplete = 1;
       keep = 1;
       break;
     }
@@ -1233,17 +1261,6 @@ void shim_recorded(struct shim_rec *r, VkResult res) {
       updates_tail = r;
       keep = 1;
       if (++updates_count >= updates_prune_at) updates_prune();
-      break;
-    }
-    default: {
-      if (shim_cmd_kind[r->cmd] == SHIM_CMD) {
-        struct obj_state *st = state_get(r->owner, 1);
-        r->cb_next = NULL;
-        if (st->cb_last) st->cb_last->cb_next = r;
-        else st->cb_first = r;
-        st->cb_last = r;
-        keep = 1;
-      }
       break;
     }
   }
@@ -2501,13 +2518,17 @@ static int restore(int alone) {
       if (!stab[i].handle || !hget(stab[i].handle)) continue;
       struct obj_state *st = &stab[i].st;
       if (!st->begin) continue;
+      if (!st->commands) {
+        failures++;
+        break;
+      }
       shim_replay(st->begin);
       if (st->begin->replay_result < 0) {
         shim_log("restore: command buffer %llx did not begin: %d", (unsigned long long)stab[i].handle, st->begin->replay_result);
         failures++;
         break;
       }
-      for (struct shim_rec *c = st->cb_first; c; c = c->cb_next) shim_replay(c);
+      for (struct shim_rec *c = st->commands->first; c; c = c->cb_next) shim_replay(c);
       VkResult end = st->ended ? down.vkEndCommandBuffer((VkCommandBuffer)(uintptr_t)stab[i].handle) : VK_SUCCESS;
       if (end < 0) {
         shim_log("restore: command buffer %llx did not end: %d", (unsigned long long)stab[i].handle, end);

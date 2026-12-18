@@ -409,6 +409,10 @@ def copies(c):
 INNER_LEN = {'ppBuildRangeInfos': 'pInfos[k].geometryCount', 'ppMaxPrimitiveCounts': 'pInfos[k].geometryCount'}
 
 
+def arena(c):
+    return 'commands->arena' if kind(c) == 'CMD' else '&r->base.dc'
+
+
 def param_copy(c, p):
     """Expression giving the copy of parameter p (stored in the record)."""
     t = resolve(p.type)
@@ -416,7 +420,7 @@ def param_copy(c, p):
         if p.array:
             # a fixed-size array parameter (blendConstants[4]) is the caller's storage
             size = re.search(r'\[\s*(\w+)\s*\]', p.decl).group(1)
-            return f'dc_bytes(&r->base.dc, {p.name}, sizeof({p.type}) * (size_t)({size}))'
+            return f'dc_bytes({arena(c)}, {p.name}, sizeof({p.type}) * (size_t)({size}))'
         return f'{p.name}'
     if t == 'VkAllocationCallbacks':
         return 'NULL'
@@ -427,23 +431,23 @@ def param_copy(c, p):
         # lengths referring to other parameters, possibly through a struct
         n = re.sub(r'\b([a-zA-Z_][a-zA-Z0-9_]*)\b', lambda x: x.group(1), n)
     if t == 'void':
-        return f'dc_bytes(&r->base.dc, {p.name}, (size_t)({n}))' if n else p.name
+        return f'dc_bytes({arena(c)}, {p.name}, (size_t)({n}))' if n else p.name
     if t == 'char':
-        return f'dc_str(&r->base.dc, {p.name})'
+        return f'dc_str({arena(c)}, {p.name})'
     if not p.const:
         return f'{p.name}'
     if p.ptr == 2 and p.name in INNER_LEN and n:
         inner = INNER_LEN[p.name]
         if t in structs and t not in unions and needs_copy(t):
-            one = f'dc_{t}(&r->base.dc, {p.name}[k], (size_t)({inner}))'
+            one = f'dc_{t}({arena(c)}, {p.name}[k], (size_t)({inner}))'
         else:
-            one = f'dc_bytes(&r->base.dc, {p.name}[k], sizeof({p.type}) * (size_t)({inner}))'
-        return (f'({{ {p.type} **pp = {p.name} ? dc_alloc(&r->base.dc, sizeof(*pp) * (size_t)({n})) : NULL; '
+            one = f'dc_bytes({arena(c)}, {p.name}[k], sizeof({p.type}) * (size_t)({inner}))'
+        return (f'({{ {p.type} **pp = {p.name} ? dc_alloc({arena(c)}, sizeof(*pp) * (size_t)({n})) : NULL; '
                 f'for (size_t k = 0; pp && k < (size_t)({n}); k++) pp[k] = {one}; pp; }})')
     cnt = n or '1'
     if t in structs and t not in unions and needs_copy(t):
-        return f'dc_{t}(&r->base.dc, {p.name}, (size_t)({cnt}))'
-    return f'dc_bytes(&r->base.dc, {p.name}, sizeof({p.type}) * (size_t)({cnt}))'
+        return f'dc_{t}({arena(c)}, {p.name}, (size_t)({cnt}))'
+    return f'dc_bytes({arena(c)}, {p.name}, sizeof({p.type}) * (size_t)({cnt}))'
 
 
 def out_copy(c, p):
@@ -462,7 +466,7 @@ def out_copy(c, p):
         n = f'*{n}'
     elif not re.fullmatch(r'[A-Za-z0-9_]+', n):
         n = '1'
-    return f'{p.name} ? dc_bytes(&r->base.dc, {p.name}, sizeof(*{p.name}) * (size_t)({n})) : NULL'
+    return f'{p.name} ? dc_bytes({arena(c)}, {p.name}, sizeof(*{p.name}) * (size_t)({n})) : NULL'
 
 
 def proto(c, prefix):
@@ -560,7 +564,11 @@ for n in core_names:
         out_h.append(proto(c, 'shim_') + ';')
     out_c.append(f'  shim_enter_cmd(SHIM_{n});')
     if copies(c):
-        out_c.append(f'  struct rec_{n} *r = shim_rec_new(SHIM_{n}, sizeof(*r), {owner});')
+        if k == 'CMD':
+            out_c.append('  struct shim_commands *commands;')
+            out_c.append(f'  struct rec_{n} *r = shim_cmd_new(SHIM_{n}, sizeof(*r), {owner}, &commands);')
+        else:
+            out_c.append(f'  struct rec_{n} *r = shim_rec_new(SHIM_{n}, sizeof(*r), {owner});')
         out_c.append('  if (r) {')
         for p in c.params:
             out_c.append(f'    r->{p.name} = {param_copy(c, p)};')
@@ -601,7 +609,9 @@ for n in core_names:
                 out_c.insert(down_at, f'  {{ uint64_t h = (uint64_t)(uintptr_t){h.name}; shim_destroyed({owner}, &h, sizeof(h), 1); }}')
         elif c.params and resolve(first_t) in handles:
             out_c.insert(down_at, f'  {{ uint64_t h = (uint64_t)(uintptr_t){first}; shim_destroyed(0, &h, sizeof(h), 1); }}')
-    elif k in ('CMD', 'STATE'):
+    elif k == 'CMD':
+        out_c.append(f'  shim_cmd_recorded(commands, r ? &r->base : NULL, {res});')
+    elif k == 'STATE':
         out_c.append(f'  shim_recorded(r ? &r->base : NULL, {res});')
     if n in HANDS_OUT:
         out_c[-1] = out_c[-1]  # recorded through shim_created above
