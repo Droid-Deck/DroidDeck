@@ -322,6 +322,7 @@ object WirelessAdbFix {
             val cachedResult = runCatching { action(appContext, saved.host, cachedPort) }
             if (cachedResult.isSuccess) return
             val discoveredPort = discoverConnectPort(appContext, saved.host, exclude = cachedPort)
+                ?: liveConnectAddress(appContext)?.substringAfterLast(':')?.toIntOrNull()
             if (discoveredPort != null && discoveredPort != cachedPort) {
                 action(appContext, saved.host, discoveredPort)
             } else {
