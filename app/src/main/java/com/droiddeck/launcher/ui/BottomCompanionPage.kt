@@ -64,7 +64,7 @@ internal class CompanionPanelState {
         if (restartNeeded) pendingRestarts.add(appId)
         when {
             view.game == game -> view = view.copy(
-                libraryOpen = keepLibraryOpen || view.restartNeeded,
+                libraryOpen = keepLibraryOpen || view.restartNeeded || restartNeeded,
                 restartNeeded = view.restartNeeded || restartNeeded,
             )
             restartNeeded && view.game.appId == appId ->

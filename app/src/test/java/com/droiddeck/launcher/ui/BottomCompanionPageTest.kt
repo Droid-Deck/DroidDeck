@@ -172,6 +172,21 @@ class BottomCompanionPageTest {
     }
 
     @Test
+    fun staleLaunchEntryKeepsPackagesOpenForAPageOnlySelection() {
+        for (affectsLaunch in listOf(false, true)) {
+            val panel = CompanionPanelState()
+            panel.updateGame(stardew, setOf(stardew))
+            panel.toggleLibrary()
+            panel.changePackage(panel.view.game, keepLibraryOpen = false, restartNeeded = false) { publish, filesApplied ->
+                filesApplied()
+                publish(affectsLaunch)
+            }
+            assertEquals(affectsLaunch, panel.view.restartNeeded)
+            assertEquals(affectsLaunch, panel.view.libraryOpen)
+        }
+    }
+
+    @Test
     fun successfulFilesOnlyChangeDoesNotWarnAfterRelaunchBeforePublication() {
         for (affectsLaunch in listOf(false, true)) {
             val panel = CompanionPanelState()
