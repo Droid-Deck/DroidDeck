@@ -590,6 +590,11 @@ def override_key(name):
     return re.sub(r"^\*|\.dll$", "", name.strip().lower())
 
 
+def exact_override_key(name):
+    name = name.strip().lower()
+    return name[:-4] if name.endswith(".dll") else name
+
+
 def named_override_modes(value):
     modes = {}
     for entry in (value or "").split(";"):
@@ -598,7 +603,7 @@ def named_override_modes(value):
         name, _, mode = entry.partition("=")
         for part in re.split(r"[, \t]+", name):
             if "\"" not in part and part:
-                modes.setdefault(override_key(part), set()).add(mode.strip())
+                modes.setdefault(exact_override_key(part), set()).add(mode.strip())
     return modes
 
 
@@ -608,8 +613,7 @@ def names_module(overrides, names, automatic=""):
         if "=" not in entry:
             continue
         for name in re.split(r"[, \t]", entry.split("=", 1)[0]):
-            key = override_key(name)
-            if key in names and key not in automatic:
+            if override_key(name) in names and exact_override_key(name) not in automatic:
                 return True
     return False
 
@@ -917,7 +921,8 @@ def merge_overrides(*values):
                 continue
             name, equals, mode = entry.partition("=")
             parts = [part for part in re.split(r"[, \t]+", mode.strip()) if part]
-            if equals and ("\0" in mode or (parts and all('"' in part for part in parts))):
+            if equals and ("\0" in mode or (parts and all('"' in part for part in parts)
+                                            and not any(part[0] in "nNbBdD" for part in parts))):
                 continue
             if not equals or not name:
                 if '"' not in entry:

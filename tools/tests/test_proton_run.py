@@ -1016,6 +1016,8 @@ class OverrideTest(Temp):
                 self.assertEqual(parser("foo=b", "steam_api64="), "foo=b;steam_api64=")
                 self.assertEqual(parser("steam_api64=", "foo=b"), "steam_api64=;foo=b")
                 self.assertEqual(parser('foo="bad";bar=d'), "bar=d")
+                self.assertEqual(parser("d3d11=b", 'd3d11=n"unused"'), 'd3d11=n"unused"')
+                self.assertEqual(parser('d3d11=n"unused"'), 'd3d11=n"unused"')
         env = {"WINEDLLOVERRIDES": "steam_api64="}
         RUN["prefer_game_steam_client"](env, self.state())
         self.assertEqual(env["WINEDLLOVERRIDES"], "steam_api64=;lsteamclient=d")
@@ -1032,6 +1034,15 @@ class OverrideTest(Temp):
         self.assertIn("tabtip.exe.dll.dll=n,b", env["WINEDLLOVERRIDES"])
         self.assertIsNone(GAME_ENV["keyboard_helper_off"](env))
         self.assertIn("tabtip.exe=b", env["WINEDLLOVERRIDES"])
+
+    def test_a_wildcard_opt_out_survives_runner_defaults(self):
+        env = {"WINEDLLOVERRIDES": "*tabtip.exe=b"}
+        RUN["prefer_game_steam_client"](env, ({"tabtip.exe"}, False, True))
+        self.assertIn("*tabtip.exe=b", env["WINEDLLOVERRIDES"])
+        self.assertIn("tabtip.exe=n,b", env["WINEDLLOVERRIDES"])
+        self.assertIn("tabtip.exe", env["DROIDDECK_AUTOMATIC_OVERRIDES"].split(";"))
+        self.assertNotIn("*tabtip.exe", env["DROIDDECK_AUTOMATIC_OVERRIDES"].split(";"))
+        self.assertIsNone(GAME_ENV["keyboard_helper_off"](env))
 
     def test_a_bare_name_list_still_gets_the_defaults(self):
         env = {"WINEDLLOVERRIDES": "steam_api64;lsteamclient"}

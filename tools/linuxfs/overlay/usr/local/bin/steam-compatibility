@@ -150,22 +150,48 @@ dd_components() {
   base=$1
   cm_dir="${HOME:-/root}/.local/share/droiddeck-components"
   cm_list="$cm_dir/desired.tsv"
-  if [ "${verb:-}" != waitforexitandrun ]; then
-    [ -f "$cm_list" ] || [ -d "$cm_dir/applied" ] || return 0
-  else
-    case "${STEAM_COMPAT_DATA_PATH:-}" in ''|*/compatdata/0|*/compatdata/0/|*/compatdata/0-*) return 0 ;; esac
-    [ -f "$cm_list" ] || return 0
-  fi
   # Hold the shared tool for selection and the whole launch: another launch with a different
   # saved profile must not replace or remove files under this one. Paths that differ only by a
-  # trailing slash or symlink name share one journal key; a legacy raw-path journal is still read.
+  # trailing slash or symlink name share one journal key; legacy raw-path journals are still read.
   cm_tool=${base##*/}
   cm_build=$(awk 'NR == 1 { print $2 }' "$base/version" 2>/dev/null)
   cm_build_key=$(printf '%s' "$cm_build" | sha256sum | cut -d' ' -f1)
   cm_base_norm=$(cd "$base" 2>/dev/null && pwd -P)
   [ -n "$cm_base_norm" ] || cm_base_norm=${base%/}
   cm_lock=$(printf '%s' "$cm_base_norm" | sha256sum | cut -d' ' -f1)
-  cm_lock_raw=$(printf '%s' "$base" | sha256sum | cut -d' ' -f1)
+  cm_trim=${base%/}
+  local cm_seen_lock=() cm_candidate_lock cm_states=() cm_cand
+  for cm_candidate_lock in "$cm_lock" \
+      "$(printf '%s' "$base" | sha256sum | cut -d' ' -f1)" \
+      "$(printf '%s' "${cm_base_norm%/}" | sha256sum | cut -d' ' -f1)" \
+      "$(printf '%s' "${cm_base_norm%/}/" | sha256sum | cut -d' ' -f1)" \
+      "$(printf '%s' "$cm_trim" | sha256sum | cut -d' ' -f1)" \
+      "$(printf '%s' "$cm_trim/" | sha256sum | cut -d' ' -f1)"; do
+    [[ " ${cm_seen_lock[*]} " == *" $cm_candidate_lock "* ]] && continue
+    cm_seen_lock+=("$cm_candidate_lock")
+    cm_states+=("$cm_dir/applied/$cm_candidate_lock/$cm_build_key")
+  done
+  cm_state=${cm_states[0]}
+  cm_marker_present() {
+    for cm_cand in "${cm_states[@]}"; do
+      if [ -e "$cm_cand/updating" ] || [ -L "$cm_cand/updating" ]; then return 0; fi
+    done
+    return 1
+  }
+  local cm_early=0
+  if [ "${verb:-}" != waitforexitandrun ]; then
+    [ -f "$cm_list" ] || [ -d "$cm_dir/applied" ] || cm_early=1
+  else
+    case "${STEAM_COMPAT_DATA_PATH:-}" in ''|*/compatdata/0|*/compatdata/0/|*/compatdata/0-*) cm_early=1 ;; esac
+    [ -f "$cm_list" ] || cm_early=1
+  fi
+  if [ "$cm_early" = 1 ]; then
+    if cm_marker_present; then
+      echo "droiddeck-proton: components: $cm_tool has an incomplete component change; refusing the shared-tool launch" >&2
+      return 1
+    fi
+    return 0
+  fi
   cm_lock_flag=-x
   [ "${verb:-}" = waitforexitandrun ] || cm_lock_flag=-s
   if command -v flock >/dev/null 2>&1; then
@@ -178,17 +204,26 @@ dd_components() {
       return 1
     fi
   fi
-  cm_state="$cm_dir/applied/$cm_lock/$cm_build_key"
-  cm_legacy_state="$cm_dir/applied/$cm_lock_raw/$cm_build_key"
+  local cm_journal_count=0 cm_journal_state=""
+  for cm_cand in "${cm_states[@]}"; do
+    if [ -e "$cm_cand/files.tsv" ] || [ -L "$cm_cand/files.tsv" ]; then
+      cm_journal_count=$((cm_journal_count + 1))
+      cm_journal_state=$cm_cand
+    fi
+  done
+  if [ "$cm_journal_count" -gt 1 ]; then
+    echo "droiddeck-proton: components: $cm_tool has conflicting saved component state; run manual recovery" >&2
+    return 1
+  fi
   if [ "${verb:-}" != waitforexitandrun ]; then
-    if [ -e "$cm_state/updating" ] || { [ "$cm_legacy_state" != "$cm_state" ] && [ -e "$cm_legacy_state/updating" ]; }; then
+    if cm_marker_present; then
       echo "droiddeck-proton: components: $cm_tool has an incomplete component change; refusing the shared-tool launch" >&2
       return 1
     fi
     return 0
   fi
-  if [ ! -e "$cm_state/files.tsv" ] && [ "$cm_legacy_state" != "$cm_state" ] && [ -e "$cm_legacy_state/files.tsv" ]; then
-    cm_state="$cm_legacy_state"
+  if [ "$cm_journal_count" = 1 ]; then
+    cm_state=$cm_journal_state
   fi
   cm_app=${STEAM_COMPAT_DATA_PATH}
   while [[ "$cm_app" == */ ]]; do cm_app=${cm_app%/}; done
@@ -223,6 +258,10 @@ dd_components() {
     cm_app=$(( (10#$SteamGameId >> 32) & 0xFFFFFFFF ))
   fi
   if [ -z "$cm_app" ]; then
+    if cm_marker_present; then
+      echo "droiddeck-proton: components: $cm_tool has an incomplete component change; refusing the shared-tool launch" >&2
+      return 1
+    fi
     echo "droiddeck-proton: components: invalid game prefix, left as it is" >&2
     return 0
   fi
@@ -266,18 +305,24 @@ dd_components() {
   fi
   # An absent component row means the tool's stock files: keep the first state seen before an
   # override, tied to the installed build, and put it back when a later title selects no row.
-  local cm_backup cm_key cm_hash cm_c cm_r cm_s cm_f cm_tmp cm_mode cm_apply_key cm_a cm_now cm_backup_path cm_used
-  local cm_ok=1 comp rel sum src cm_stage="" cm_new cm_i=0
+  local cm_backup cm_key cm_hash cm_c cm_r cm_s cm_f cm_tmp cm_mode cm_apply_key cm_a cm_now cm_backup_path cm_backup_sum cm_used
+  local cm_ok=1 comp rel sum src cm_stage="" cm_new cm_i=0 cm_had_marker=0 cm_changed=0
   local -A cm_saved=()
   local -A cm_done=()
   local -A cm_applied=()
-  local -A cm_seen_rel=()
   local -a cm_staged=() cm_added=() cm_superseded=()
   cm_orig="$cm_state/files.tsv"
   cm_backup="$cm_state/original"
   [ -n "${DROIDDECK_POWERVR_RUNTIME:-}" ] && cm_owned[dxvk]=1
   cm_backup_hash() {
     printf '%s' "$1"$'\\t'"$2" | sha256sum | cut -d' ' -f1
+  }
+  cm_read_hash() {
+    local _out
+    _out=$(sha256sum -- "$1" 2>/dev/null) || return 1
+    _out=${_out%% *}
+    [ -n "$_out" ] || return 1
+    printf '%s' "$_out"
   }
   cm_persist() {
     local _k _c _r _tmp
@@ -314,40 +359,51 @@ dd_components() {
     echo "droiddeck-proton: components: could not read the saved component state" >&2
     return 1
   fi
+  if [ -e "$cm_state/updating" ] || [ -L "$cm_state/updating" ]; then cm_had_marker=1; fi
   # A writer that changed a restored file while the tool was idle (Components Manager restoring
-  # its own stock package) supersedes that saved baseline; do not put the older package back.
-  for cm_apply_key in "${!cm_saved[@]}"; do
-    cm_r=${cm_apply_key#*$'\\t'}
-    cm_c=${cm_apply_key%%$'\\t'*}
-    cm_a=${cm_applied[$cm_apply_key]:-}
-    [ -n "$cm_a" ] || continue
-    cm_f="$base/$cm_r"
-    if [ -f "$cm_f" ]; then
-      cm_now=$(sha256sum -- "$cm_f" 2>/dev/null | cut -d' ' -f1)
-    elif [ -e "$cm_f" ] || [ -L "$cm_f" ]; then
-      cm_now="other"
-    else
-      cm_now="-"
-    fi
-    [ "$cm_now" = "$cm_a" ] && continue
-    [ "$cm_now" = "other" ] && continue
-    if [ "${cm_saved[$cm_apply_key]}" = "-" ]; then
-      [ "$cm_now" = "-" ] && continue
-    else
-      cm_backup_path="$cm_backup/$(cm_backup_hash "$cm_c" "$cm_r")"
-      if [ -f "$cm_backup_path" ] && [ "$cm_now" != "other" ]; then
-        [ "$cm_now" = "$(sha256sum -- "$cm_backup_path" 2>/dev/null | cut -d' ' -f1)" ] && continue
+  # its own stock package) supersedes that completed baseline; an interrupted change (marker)
+  # keeps its baseline so the next launch or recovery can restore it.
+  if [ "$cm_had_marker" = 0 ]; then
+    for cm_apply_key in "${!cm_saved[@]}"; do
+      cm_r=${cm_apply_key#*$'\\t'}
+      cm_c=${cm_apply_key%%$'\\t'*}
+      cm_a=${cm_applied[$cm_apply_key]:-}
+      [ -n "$cm_a" ] || continue
+      cm_f="$base/$cm_r"
+      cm_backup_sum=""
+      if [ "${cm_saved[$cm_apply_key]}" = "f" ]; then
+        cm_backup_path="$cm_backup/$(cm_backup_hash "$cm_c" "$cm_r")"
+        if [ ! -f "$cm_backup_path" ] || ! cm_backup_sum=$(cm_read_hash "$cm_backup_path"); then
+          echo "droiddeck-proton: components: could not read the saved original of $cm_r" >&2
+          return 1
+        fi
       fi
-    fi
-    unset "cm_saved[$cm_apply_key]" "cm_applied[$cm_apply_key]"
-    cm_superseded+=("$cm_apply_key")
-  done
+      if [ -f "$cm_f" ]; then
+        if ! cm_now=$(cm_read_hash "$cm_f"); then
+          echo "droiddeck-proton: components: could not read $cm_r to verify the saved state" >&2
+          return 1
+        fi
+      elif [ -e "$cm_f" ] || [ -L "$cm_f" ]; then
+        cm_now="other"
+      else
+        cm_now="-"
+      fi
+      [ "$cm_now" = "$cm_a" ] && continue
+      [ "$cm_now" = "other" ] && continue
+      if [ "${cm_saved[$cm_apply_key]}" = "-" ]; then
+        [ "$cm_now" = "-" ] && continue
+      elif [ "$cm_now" = "$cm_backup_sum" ]; then
+        continue
+      fi
+      unset "cm_saved[$cm_apply_key]" "cm_applied[$cm_apply_key]"
+      cm_superseded+=("$cm_apply_key")
+    done
+  fi
   # Stage and verify every source this selection will copy before any live file or journal changes,
   # so a publisher pruning an old bundle cannot leave a partial selection for Proton to start.
   for row in "${cm_rows[@]}"; do
     IFS=$'\\t' read -r comp rel sum src <<< "$row"
     cm_i=$((cm_i + 1))
-    cm_seen_rel["$rel"]=1
     if [ -z "${cm_cur[$rel]+x}" ]; then
       if [ -f "$base/$rel" ]; then cm_cur["$rel"]="${cm_sums[$base/$rel]:-missing}"; else cm_cur["$rel"]="-"; fi
     fi
@@ -425,20 +481,15 @@ dd_components() {
         cm_s="-"
       fi
     fi
-    cm_saved["$cm_key"]="$cm_s"
-    cm_added+=("$cm_key")
-  done
-  for cm_apply_key in "${!cm_saved[@]}"; do
-    cm_r=${cm_apply_key#*$'\\t'}
-    cm_c=${cm_apply_key%%$'\\t'*}
-    if [ -n "${cm_seen_rel[$cm_r]:-}" ]; then
-      cm_applied["$cm_apply_key"]="${cm_cur[$cm_r]:--}"
-    elif [ "${cm_saved[$cm_apply_key]}" = "f" ]; then
-      cm_backup_path="$cm_backup/$(cm_backup_hash "$cm_c" "$cm_r")"
-      cm_applied["$cm_apply_key"]=$(sha256sum -- "$cm_backup_path" 2>/dev/null | cut -d' ' -f1)
+    if [ -f "$cm_f" ]; then
+      if ! cm_a=$(cm_read_hash "$cm_f"); then cm_ok=0; break; fi
+      cm_apply_key=$cm_a
     else
-      cm_applied["$cm_apply_key"]="-"
+      cm_apply_key="-"
     fi
+    cm_saved["$cm_key"]="$cm_s"
+    cm_applied["$cm_key"]=$cm_apply_key
+    cm_added+=("$cm_key")
   done
   if [ "$cm_ok" = 0 ] || { { [ ${#cm_added[@]} -gt 0 ] || [ ${#cm_superseded[@]} -gt 0 ]; } && ! cm_persist; }; then
     for cm_r in "${cm_added[@]}"; do unset "cm_saved[$cm_r]"; done
@@ -560,6 +611,19 @@ dd_components() {
     return 1
   fi
   [ -n "$cm_stage" ] && rm -rf "$cm_stage"
+  cm_changed=0
+  for cm_apply_key in "${!cm_saved[@]}"; do
+    cm_r=${cm_apply_key#*$'\\t'}
+    [ -n "${cm_cur[$cm_r]+x}" ] || continue
+    if [ "${cm_applied[$cm_apply_key]:-}" != "${cm_cur[$cm_r]}" ]; then
+      cm_applied["$cm_apply_key"]="${cm_cur[$cm_r]}"
+      cm_changed=1
+    fi
+  done
+  if [ "$cm_changed" = 1 ] && ! cm_persist; then
+    echo "droiddeck-proton: components: could not save the applied component state" >&2
+    return 1
+  fi
   [ "$cm_checked" -gt 0 ] && echo "droiddeck-proton: components: checked $cm_checked file(s) in $cm_tool for app $cm_app" >&2
   if [ "$cm_fixed" -gt 0 ]; then
     echo "droiddeck-proton: components: re-applied $cm_fixed of $cm_checked file(s) in $cm_tool before this launch" >&2
@@ -2586,10 +2650,14 @@ def recover_components(base):
                           for path in legacy_paths if path]
         states = list(dict.fromkeys(
             os.path.join(cm_dir, "applied", key, build_key) for key in locks))
-        state = next((candidate for candidate in states
-                      if os.path.lexists(os.path.join(candidate, "files.tsv"))), None)
+        journal_states = [candidate for candidate in states
+                          if os.path.lexists(os.path.join(candidate, "files.tsv"))]
         marker_states = [candidate for candidate in states
                          if os.path.lexists(os.path.join(candidate, "updating"))]
+        if len(journal_states) > 1:
+            print("steam-compatibility: conflicting pending component journals for %s; preserving all recovery data" % base, file=sys.stderr)
+            return False
+        state = journal_states[0] if journal_states else None
         if state is None:
             if not marker_states:
                 print("steam-compatibility: no pending component restore for %s" % raw_base)
@@ -2613,6 +2681,7 @@ def recover_components(base):
         with open(journal, encoding="utf-8", errors="replace") as f:
             lines = f.read().splitlines()
         marker = os.path.join(state, "updating")
+        had_marker = os.path.lexists(marker)
         try:
             with open(marker, "a", encoding="utf-8"):
                 pass
@@ -2625,12 +2694,27 @@ def recover_components(base):
             if len(parts) not in (3, 4):
                 continue
             comp, rel, saved = parts[:3]
+            applied = parts[3] if len(parts) > 3 else ""
             if not comp or not rel or saved not in ("f", "-"):
                 continue
             target = os.path.normpath(os.path.join(base, rel))
             if os.path.isabs(rel) or target == base or not target.startswith(base.rstrip(os.sep) + os.sep):
                 print("steam-compatibility: invalid pending component path %s" % rel, file=sys.stderr)
                 return False
+            if not had_marker and applied:
+                if os.path.isfile(target):
+                    try:
+                        with open(target, "rb") as live:
+                            now = hashlib.sha256(live.read()).hexdigest()
+                    except OSError as error:
+                        print("steam-compatibility: could not read %s (%s)" % (rel, error), file=sys.stderr)
+                        return False
+                elif os.path.lexists(target):
+                    now = "other"
+                else:
+                    now = "-"
+                if now != applied:
+                    continue
             if saved == "f":
                 key = hashlib.sha256((comp + "\t" + rel).encode()).hexdigest()
                 backup = os.path.join(backups, key)

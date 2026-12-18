@@ -226,6 +226,7 @@ def run_patch(folder, appid, installer, game):
             journal = read(root / "operation.json")
             if journal.get("phase") != "patch-starting":
                 raise ValueError("The patch is already running or needs recovery")
+            write(root / "patch-status.json", {"state": "running", "pid": os.getpid(), "generation": generation(os.getpid())})
             os.makedirs(prefix, exist_ok=True)
             setup = runpy.run_path(str(BIN / "droiddeck-store-launch"))["main"].__globals__
             previous = dict(os.environ)
@@ -254,7 +255,6 @@ def run_patch(folder, appid, installer, game):
                 installed = read(installed_path)
                 installed.update(verified=False, manifest={}, files=[])
                 write(installed_path, installed)
-            write(root / "patch-status.json", {"state": "running", "pid": os.getpid(), "generation": generation(os.getpid())})
             proc = subprocess.Popen([command, "run", str(path), *installer_arguments(path)], cwd=str(path.parent), env=env)
             code = proc.wait()
             quiet_at = time.monotonic()

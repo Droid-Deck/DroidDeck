@@ -1031,7 +1031,8 @@ def merge_overrides(*values):
                 continue
             name, equals, mode = entry.partition("=")
             parts = [part for part in re.split(r"[, \t]+", mode.strip()) if part]
-            if equals and ("\0" in mode or (parts and all('"' in part for part in parts))):
+            if equals and ("\0" in mode or (parts and all('"' in part for part in parts)
+                                            and not any(part[0] in "nNbBdD" for part in parts))):
                 continue
             if not equals or not name:
                 if '"' not in entry:
