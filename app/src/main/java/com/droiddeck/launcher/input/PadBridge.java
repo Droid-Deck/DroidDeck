@@ -431,10 +431,10 @@ public final class PadBridge {
             case KeyEvent.KEYCODE_HOME:
             case KeyEvent.KEYCODE_MOVE_HOME: pad.press(PadState.GUIDE, pressed); break;
             case KeyEvent.KEYCODE_BUTTON_Z:
-                if (isPrimary(event)) DeckControls.INSTANCE.setGrip(isNovaController(device) ? DeckControls.R4 : DeckControls.L4, pressed);
+                if (isPrimary(event)) DeckControls.INSTANCE.setGrip(hasSwappedBackPaddles(device) ? DeckControls.R4 : DeckControls.L4, pressed);
                 break;
             case KeyEvent.KEYCODE_BUTTON_C:
-                if (isPrimary(event)) DeckControls.INSTANCE.setGrip(isNovaController(device) ? DeckControls.L4 : DeckControls.R4, pressed);
+                if (isPrimary(event)) DeckControls.INSTANCE.setGrip(hasSwappedBackPaddles(device) ? DeckControls.L4 : DeckControls.R4, pressed);
                 break;
             case KeyEvent.KEYCODE_BUTTON_L2:
                 pad.leftTrigger = keyTrigger(pad.leftTrigger, pressed, event.getRepeatCount(),
@@ -1169,10 +1169,16 @@ public final class PadBridge {
         return slot == 0 ? state : playerStates[slot];
     }
 
-    private static boolean isNovaController(InputDevice device) {
-        return "Retroid Pocket Nova".equalsIgnoreCase(Build.MODEL)
-                && device.getVendorId() == 0x2022
-                && (device.getProductId() == 0x3001 || device.getProductId() == 0x3002);
+    private static boolean hasSwappedBackPaddles(InputDevice device) {
+        int vendor = device.getVendorId();
+        int product = device.getProductId();
+        if ("Retroid Pocket Nova".equalsIgnoreCase(Build.MODEL)) {
+            return vendor == 0x2022 && (product == 0x3001 || product == 0x3002);
+        }
+        if ("Odin3".equalsIgnoreCase(Build.MODEL)) {
+            return vendor == 0x2020 && (product == 0x0111 || product == 0x0112);
+        }
+        return false;
     }
 
     private boolean isPrimary(KeyEvent event) {
