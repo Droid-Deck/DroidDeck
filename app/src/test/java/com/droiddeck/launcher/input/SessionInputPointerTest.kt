@@ -8,6 +8,7 @@ import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.ui.geometry.Offset
 import com.droiddeck.launcher.SessionActivity
+import com.droiddeck.launcher.gpu.Cardboard
 import com.droiddeck.launcher.session.SessionService
 import com.droiddeck.launcher.session.SessionState
 import com.droiddeck.launcher.wayland.WaylandCompositor
@@ -50,7 +51,9 @@ class SessionInputPointerTest {
         CompositorShadow.events.clear()
         CompositorShadow.keys.clear()
         CompositorShadow.ordered.clear()
+        CompositorShadow.pointerCountsAtButton.clear()
         WriterShadow.mouse.clear()
+        WriterShadow.canOpen = true
         WriterShadow.beforeWheel = null
     }
 
@@ -226,6 +229,39 @@ class SessionInputPointerTest {
         assertTrue(state<Boolean>("drawerOpenState").value)
     }
 
+    @Test fun overlappingMiddleHoldsHaveIndependentTimersAndOneGuestButton() {
+        showMainSurface()
+        grantCapture()
+        val clock = shadowOf(Looper.getMainLooper())
+        val half = Duration.ofMillis(MouseMenuHold.HOLD_MS / 2)
+        assertTrue(captured(MotionEvent.ACTION_BUTTON_PRESS, MotionEvent.BUTTON_TERTIARY, device = 6))
+        clock.idleFor(half)
+        assertTrue(captured(MotionEvent.ACTION_BUTTON_PRESS, MotionEvent.BUTTON_TERTIARY, device = 7))
+        assertTrue(captured(MotionEvent.ACTION_BUTTON_RELEASE, MotionEvent.BUTTON_TERTIARY, device = 6))
+        clock.idleFor(half)
+        assertFalse(state<Boolean>("drawerOpenState").value)
+        assertEquals(listOf(Triple(3, PointerGestures.BTN_MIDDLE, 1)), CompositorShadow.events)
+        clock.idleFor(half)
+        assertTrue(state<Boolean>("drawerOpenState").value)
+    }
+
+    @Test fun anotherMousesTravelDoesNotCancelACapturedMenuHold() {
+        showMainSurface()
+        grantCapture()
+        assertTrue(captured(MotionEvent.ACTION_BUTTON_PRESS, MotionEvent.BUTTON_TERTIARY, device = 6))
+        assertTrue(captured(MotionEvent.ACTION_MOVE, x = MouseMenuHold.SLOP + 1f, device = 7))
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(MouseMenuHold.HOLD_MS))
+        assertTrue(state<Boolean>("drawerOpenState").value)
+    }
+
+    @Test fun losingPointerCaptureCancelsTheMiddleButtonMenuHold() {
+        assertTrue(captured(MotionEvent.ACTION_BUTTON_PRESS, MotionEvent.BUTTON_TERTIARY))
+        ReflectionHelpers.callInstanceMethod<Unit>(activity, "onSessionPointerCaptureChanged",
+            ReflectionHelpers.ClassParameter.from(Boolean::class.javaPrimitiveType!!, false))
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(MouseMenuHold.HOLD_MS))
+        assertFalse(state<Boolean>("drawerOpenState").value)
+    }
+
     @Test fun movingTheCapturedMouseWhileHoldingTheMiddleButtonKeepsTheMenuClosed() {
         assertTrue(captured(MotionEvent.ACTION_BUTTON_PRESS, MotionEvent.BUTTON_TERTIARY))
         assertTrue(captured(MotionEvent.ACTION_MOVE, x = MouseMenuHold.SLOP + 1f))
@@ -255,6 +291,198 @@ class SessionInputPointerTest {
         output.scrollHorizontal(2)
         assertEquals(listOf("wheel:0:2:120"), WriterShadow.mouse)
         assertTrue(CompositorShadow.events.isEmpty())
+    }
+
+    private fun showMainSurface() {
+        val view = object : SurfaceView(activity) { override fun isShown() = true }
+        view.layout(0, 0, 1000, 600)
+        ReflectionHelpers.setField(activity, "surfaceView", view)
+    }
+
+    private fun surfaceButton(device: Int, down: Boolean, x: Float = 400f, button: Int = MotionEvent.BUTTON_PRIMARY) {
+        val action = if (down) MotionEvent.ACTION_BUTTON_PRESS else MotionEvent.ACTION_BUTTON_RELEASE
+        val props = arrayOf(MotionEvent.PointerProperties().apply { id = 0; toolType = MotionEvent.TOOL_TYPE_MOUSE })
+        val coords = arrayOf(MotionEvent.PointerCoords().apply { this.x = x; y = 300f })
+        val event = MotionEvent.obtain(0, 1, action, 1, props, coords, 0, if (down) button else 0,
+            1f, 1f, device, 0, InputDevice.SOURCE_MOUSE, 0)
+        try {
+            ReflectionHelpers.callInstanceMethod<Unit>(event, "setActionButton",
+                ReflectionHelpers.ClassParameter.from(Int::class.javaPrimitiveType!!, button))
+            assertTrue(activity.dispatchGenericMotionEvent(event))
+        } finally {
+            event.recycle()
+        }
+    }
+
+    @Test fun surfaceButtonsReachTheGuestAfterTheirPointerPositions() {
+        showMainSurface()
+        surfaceButton(1, true, 1100f)
+        surfaceButton(1, false, 500f)
+        assertTrue(CompositorShadow.pointers.isEmpty())
+        assertTrue(CompositorShadow.events.isEmpty())
+        surfaceButton(1, true, 300f)
+        surfaceButton(1, false, 700f)
+        assertEquals(listOf(1, 2), CompositorShadow.pointerCountsAtButton)
+        assertTrue(CompositorShadow.pointers[0].second < CompositorShadow.pointers[1].second)
+    }
+
+    private fun grantCapture() {
+        ReflectionHelpers.callInstanceMethod<Unit>(activity, "onSessionPointerCaptureChanged",
+            ReflectionHelpers.ClassParameter.from(Boolean::class.javaPrimitiveType!!, true))
+    }
+
+    private fun usbListener(): UsbMouse.Listener {
+        val usb = ReflectionHelpers.getField<UsbMouse>(activity, "usbMouse")
+        return ReflectionHelpers.getField(usb, "listener")
+    }
+
+    @Test fun capturedReleaseFollowsThePressAcrossOpticalViewportChanges() {
+        showMainSurface()
+        grantCapture()
+        for (enabled in listOf(true, false)) {
+            ReflectionHelpers.setField(activity, "activeCardboard", Cardboard(enabled = enabled))
+            assertTrue(captured(MotionEvent.ACTION_BUTTON_PRESS, MotionEvent.BUTTON_PRIMARY))
+            assertEquals(listOf(Triple(3, PointerGestures.BTN_LEFT, 1)), CompositorShadow.events)
+            ReflectionHelpers.setField(activity, "activeCardboard", Cardboard(enabled = !enabled))
+            assertTrue(captured(MotionEvent.ACTION_BUTTON_RELEASE, MotionEvent.BUTTON_PRIMARY))
+            assertEquals(listOf(1, 0), CompositorShadow.events.map { it.third })
+            CompositorShadow.events.clear()
+        }
+    }
+
+    @Test fun switchingOpticalModeNeverPromotesARejectedPress() {
+        showMainSurface()
+        surfaceButton(6, true, 1100f)
+        grantCapture()
+        ReflectionHelpers.setField(activity, "activeCardboard", Cardboard(enabled = true))
+        assertTrue(captured(MotionEvent.ACTION_BUTTON_PRESS, MotionEvent.BUTTON_PRIMARY))
+        assertTrue(captured(MotionEvent.ACTION_BUTTON_RELEASE, MotionEvent.BUTTON_PRIMARY))
+        assertTrue(CompositorShadow.events.isEmpty())
+    }
+
+    @Test fun capturedMouseContinuesTheSurfaceDragWithoutInterruptingAnotherMouse() {
+        showMainSurface()
+        surfaceButton(6, true)
+        surfaceButton(7, true)
+        grantCapture()
+        assertEquals(listOf(1), CompositorShadow.events.map { it.third })
+        assertTrue(captured(MotionEvent.ACTION_BUTTON_PRESS, MotionEvent.BUTTON_PRIMARY))
+        assertTrue(captured(MotionEvent.ACTION_BUTTON_RELEASE, MotionEvent.BUTTON_PRIMARY))
+        assertEquals(listOf(1), CompositorShadow.events.map { it.third })
+        assertTrue(captured(MotionEvent.ACTION_BUTTON_RELEASE, MotionEvent.BUTTON_PRIMARY, device = 7))
+        assertEquals(listOf(1, 0), CompositorShadow.events.map { it.third })
+    }
+
+    @Test fun captureDoesNotTurnAnOutsideHoldIntoAClickOrMenu() {
+        showMainSurface()
+        surfaceButton(6, true, 1100f, MotionEvent.BUTTON_TERTIARY)
+        grantCapture()
+        assertTrue(captured(MotionEvent.ACTION_BUTTON_PRESS, MotionEvent.BUTTON_TERTIARY))
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(MouseMenuHold.HOLD_MS))
+        assertFalse(state<Boolean>("drawerOpenState").value)
+        assertTrue(captured(MotionEvent.ACTION_BUTTON_RELEASE, MotionEvent.BUTTON_TERTIARY))
+        assertTrue(CompositorShadow.events.isEmpty())
+    }
+
+    @Test fun capturePreservesASurfaceMiddleHoldAndOpensTheMenu() {
+        showMainSurface()
+        surfaceButton(6, true, button = MotionEvent.BUTTON_TERTIARY)
+        grantCapture()
+        assertEquals(listOf(Triple(3, PointerGestures.BTN_MIDDLE, 1)), CompositorShadow.events)
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(MouseMenuHold.HOLD_MS))
+        assertTrue(state<Boolean>("drawerOpenState").value)
+    }
+
+    @Test fun usbClaimWaitsForAcceptedAndRejectedButtonsToFinish() {
+        showMainSurface()
+        val listener = usbListener()
+        surfaceButton(1, true)
+        surfaceButton(2, true, 1100f)
+        assertFalse(listener.canClaim(setOf(1)))
+        assertFalse(listener.canClaim(setOf(2)))
+        assertTrue(listener.canClaim(setOf(3)))
+        surfaceButton(1, false)
+        assertTrue(listener.canClaim(setOf(1)))
+        assertFalse(listener.canClaim(setOf(1, 2)))
+        surfaceButton(2, false)
+        assertTrue(listener.canClaim(setOf(1, 2)))
+    }
+
+    @Test fun usbHandoffArmsTheMenuOnlyForAnAcceptedMiddleButton() {
+        showMainSurface()
+        val listener = usbListener()
+        surfaceButton(2, true, 1100f, MotionEvent.BUTTON_TERTIARY)
+        assertEquals(MotionEvent.BUTTON_TERTIARY, listener.onReady(2))
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(MouseMenuHold.HOLD_MS))
+        assertFalse(state<Boolean>("drawerOpenState").value)
+        listener.onButton(MouseMenuHold.MIDDLE, false)
+        assertTrue(CompositorShadow.events.isEmpty())
+        surfaceButton(2, true, button = MotionEvent.BUTTON_TERTIARY)
+        assertEquals(MotionEvent.BUTTON_TERTIARY, listener.onReady(2))
+        assertEquals(listOf(Triple(3, PointerGestures.BTN_MIDDLE, 1)), CompositorShadow.events)
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(MouseMenuHold.HOLD_MS))
+        assertTrue(state<Boolean>("drawerOpenState").value)
+    }
+
+    @Test fun usbHandoffKeepsTheMatchingDragUntilItsPhysicalRelease() {
+        showMainSurface()
+        val listener = usbListener()
+        surfaceButton(1, true)
+        assertEquals(0, listener.onReady(null))
+        assertEquals(0, listener.onReady(2))
+        assertEquals(listOf(Triple(3, 272, 1)), CompositorShadow.events)
+        surfaceButton(1, false)
+        surfaceButton(2, true)
+        assertEquals(MotionEvent.BUTTON_PRIMARY, listener.onReady(2))
+        assertEquals(listOf(1, 0, 1), CompositorShadow.events.map { it.third })
+        surfaceButton(2, false)
+        assertEquals(listOf(1, 0, 1), CompositorShadow.events.map { it.third })
+        listener.onButton(0, false)
+        assertEquals(listOf(1, 0, 1, 0), CompositorShadow.events.map { it.third })
+    }
+
+    @Test fun usbHandoffPreservesSharedHoldsAndReleasesOnReaderLoss() {
+        showMainSurface()
+        val listener = usbListener()
+        surfaceButton(1, true)
+        surfaceButton(2, true)
+        assertEquals(MotionEvent.BUTTON_PRIMARY, listener.onReady(2))
+        surfaceButton(1, false)
+        assertEquals(listOf(1), CompositorShadow.events.map { it.third })
+        listener.onLost()
+        assertEquals(listOf(1, 0), CompositorShadow.events.map { it.third })
+    }
+
+    @Test fun anOutsidePressDoesNotBecomeAGuestClickOnUsbHandoff() {
+        showMainSurface()
+        val listener = usbListener()
+        surfaceButton(2, true, 1100f)
+        assertEquals(MotionEvent.BUTTON_PRIMARY, listener.onReady(2))
+        listener.onButton(0, false)
+        assertTrue(CompositorShadow.events.isEmpty())
+    }
+
+    @Test fun switchingMouseBackendsLetsAnotherDevicePressBeforeCapture() {
+        showMainSurface()
+        state<Boolean>("evdevMouseOn").value = true
+        surfaceButton(1, true)
+        WriterShadow.canOpen = false
+        invoke("openEvdevMouse")
+        assertEquals(listOf(Triple(3, 272, 1)), CompositorShadow.events)
+        WriterShadow.canOpen = true
+        invoke("openEvdevMouse")
+        assertEquals(listOf(Triple(3, 272, 1), Triple(3, 272, 0)), CompositorShadow.events)
+        surfaceButton(2, true)
+        invoke("closeEvdevMouse")
+        assertEquals(listOf("button:272:true", "button:272:false", "release"), WriterShadow.mouse)
+        surfaceButton(3, true)
+        assertEquals(Triple(3, 272, 1), CompositorShadow.events.last())
+        invoke("openEvdevMouse")
+        surfaceButton(4, true)
+        invoke("releaseEvdevMouse")
+        assertEquals(listOf("button:272:true", "button:272:false", "destroy"), WriterShadow.mouse.takeLast(3))
+        surfaceButton(5, true)
+        assertEquals(Triple(3, 272, 1), CompositorShadow.events.last())
     }
 
     @Test fun leavingRawMouseReleasesItsHoldBeforeReturningToTheWaylandSeat() {
@@ -341,11 +569,12 @@ class SessionInputPointerTest {
         }
     }
 
-    private fun captured(action: Int, button: Int = 0, x: Float = 0f, source: Int = InputDevice.SOURCE_MOUSE_RELATIVE): Boolean {
+    private fun captured(action: Int, button: Int = 0, x: Float = 0f, source: Int = InputDevice.SOURCE_MOUSE_RELATIVE,
+                         device: Int = 6): Boolean {
         val tool = if (source == InputDevice.SOURCE_TOUCHPAD) MotionEvent.TOOL_TYPE_FINGER else MotionEvent.TOOL_TYPE_MOUSE
         val properties = arrayOf(MotionEvent.PointerProperties().apply { id = 0; toolType = tool })
         val coords = arrayOf(MotionEvent.PointerCoords().apply { this.x = x })
-        val event = MotionEvent.obtain(0, 0, action, 1, properties, coords, 0, button, 1f, 1f, 6, 0,
+        val event = MotionEvent.obtain(0, 0, action, 1, properties, coords, 0, button, 1f, 1f, device, 0,
             source, 0)
         ReflectionHelpers.callInstanceMethod<Unit>(event, "setActionButton",
             ReflectionHelpers.ClassParameter.from(Int::class.javaPrimitiveType, button))
@@ -364,12 +593,16 @@ class SessionInputPointerTest {
     class CompositorShadow {
         companion object {
             val pointers = mutableListOf<Triple<Int, Int, Int>>()
+            val pointerCountsAtButton = mutableListOf<Int>()
             val events = mutableListOf<Triple<Int, Int, Int>>()
             val keys = mutableListOf<Pair<Int, Int>>()
             val ordered = mutableListOf<String>()
             @JvmStatic @Implementation fun __staticInitializer__() {}
             @JvmStatic @Implementation fun nativeSendPointer(action: Int, x: Int, y: Int) { pointers += Triple(action, x, y) }
-            @JvmStatic @Implementation fun nativeSendSceneInput(type: Int, code: Int, value: Int) { events += Triple(type, code, value) }
+            @JvmStatic @Implementation fun nativeSendSceneInput(type: Int, code: Int, value: Int) {
+                if (type == 3) pointerCountsAtButton += pointers.size
+                events += Triple(type, code, value)
+            }
             @JvmStatic @Implementation fun nativeSendKey(code: Int, value: Int) { keys += code to value }
             @JvmStatic @Implementation fun nativeSendKeyOrdered(code: Int, value: Int) { ordered += "key:$code:$value" }
             @JvmStatic @Implementation fun nativeSelectGameField(copy: Boolean) { ordered += "select:$copy" }
@@ -380,6 +613,7 @@ class SessionInputPointerTest {
 
     @Implements(value = FakeInputWriter::class, isInAndroidSdk = false)
     class WriterShadow {
+        @Implementation fun open(): Boolean = canOpen
         @Implementation fun writeMouseButton(code: Short, down: Boolean) { mouse += "button:$code:$down" }
         @Implementation fun writeMouseDelta(dx: Float, dy: Float) { mouse += "delta:$dx:$dy" }
         @Implementation fun writeMouseWheel(vertical: Int, horizontal: Int, value120: Int) {
@@ -390,6 +624,7 @@ class SessionInputPointerTest {
         @Implementation fun destroy() { mouse += "destroy" }
         companion object {
             val mouse: MutableList<String> = Collections.synchronizedList(mutableListOf())
+            var canOpen = true
             @Volatile var beforeWheel: (() -> Unit)? = null
             @JvmStatic @Implementation fun __staticInitializer__() {}
             @JvmStatic @Implementation fun writeDeckControls(index: Int, mask: Int, pads: ShortArray, pressure: ShortArray) {}

@@ -581,13 +581,13 @@ class DroidDeckHudView(context: Context) : View(context) {
 
     private val inkRect = android.graphics.Rect()
 
-    private fun rebuild() {
+    private fun rebuild(stripWidth: Float? = null) {
         glyphs.clear(); tileRects.clear(); graphRect = null
         headerMark = null; headerWordmark = null; chipRect = null; dPanel = null; dDividerTop = -1f; tabRect = null; stripRect = null
         val s = snap
         if (s == null) { contentW = 0f; contentH = 0f; return }
         if (dock != DroidDeckHudDock.NONE) { buildDockTab(); return }
-        if (size == DroidDeckHudSize.STRIP) { buildStrip(s); return }
+        if (size == DroidDeckHudSize.STRIP) { buildStrip(s, stripWidth ?: availableStripWidth()); return }
         if (size == DroidDeckHudSize.SIDE_STRIP) { buildSideStrip(s); return }
         buildRows(s)
         if (contentW <= 0f || contentH <= 0f) return
@@ -1005,11 +1005,17 @@ class DroidDeckHudView(context: Context) : View(context) {
         finishPanel(panel, halfRound = false, maxRadius = sp(11f), inset = inset)
     }
 
-    private fun buildStrip(s: HudMetrics.Snapshot) {
+    private fun availableStripWidth(): Float {
+        val owner = parent as? View
+        val width = owner?.width?.takeIf { it > 0 } ?: resources.displayMetrics.widthPixels
+        val available = (width - (owner?.paddingLeft ?: 0) - (owner?.paddingRight ?: 0)).coerceAtLeast(0)
+        return minOf(available.toFloat(), viewportW)
+    }
+
+    private fun buildStrip(s: HudMetrics.Snapshot, w: Float) {
         val rowPx = sp(11.5f); val unitPx = rowPx * 0.8f; val fpsPx = sp(15f)
         val padX = sp(10f); val groupGap = sp(13f)
         val h = sp(26f)
-        val w = ((parent as? View)?.width?.takeIf { it > 0 } ?: resources.displayMetrics.widthPixels).toFloat()
         val mid = h / 2f
         val baseline = mid + capHeight(fpsPx) / 2f
 
@@ -1069,7 +1075,14 @@ class DroidDeckHudView(context: Context) : View(context) {
     override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
         viewportW = viewportLimit(widthMeasureSpec)
         viewportH = viewportLimit(heightMeasureSpec)
-        if (stripRect != null) { setMeasuredDimension(contentW.roundToInt(), resolveSize(contentH.roundToInt(), heightMeasureSpec)); return }
+        if (stripRect != null) {
+            // FrameLayout already removed its padding from the spec. Its own width still
+            // describes the previous layout during a resize.
+            val available = if (viewportW.isFinite()) viewportW else availableStripWidth()
+            if (contentW != available) rebuild(available)
+            setMeasuredDimension(contentW.roundToInt(), resolveSize(contentH.roundToInt(), heightMeasureSpec))
+            return
+        }
         val fit = panelFit
         setMeasuredDimension(
             resolveSize((contentW * fit).roundToInt(), widthMeasureSpec),
