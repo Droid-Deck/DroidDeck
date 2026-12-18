@@ -1831,7 +1831,7 @@ object ComponentsManager {
                                     info.comp == fallback.comp &&
                                         (!ComponentUpdates.needsArm64x(
                                             ComponentUpdates.line("dxvk", true), listOf(arm64x(context, currentProton, "dxvk")),
-                                        ) || fallback.file.startsWith("DD-dxvk-arm64ec-") && packageArm64x(context, fallback.file, "dxvk"))
+                                        ) || packageArm64x(context, fallback.file, "dxvk"))
                                 }.getOrDefault(false)
                                 val active = latest.optJSONObject("active")?.optJSONObject(p.id)?.optJSONObject(rule.comp)
                                 val alreadyFallback = active?.optString("file") == fallback.file &&
