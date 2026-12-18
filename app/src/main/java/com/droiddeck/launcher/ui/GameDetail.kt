@@ -1128,8 +1128,9 @@ private fun StoreLaunchOptions(
         ) { if (!saving) editing = true }
         for (suggestion in suggestions) {
             val checked = LaunchOptionSuggestions.isEnabled(saved, suggestion.flag)
+            val desired = !checked
             MenuItem(stringResource(suggestion.labelRes), checked = checked, enabled = !saving, detail = suggestion.flag) {
-                save { current -> LaunchOptionSuggestions.toggle(current, suggestion.flag) }
+                save { current -> LaunchOptionSuggestions.setEnabled(current, suggestion.flag, desired) }
             }
         }
     }
@@ -1169,13 +1170,14 @@ private fun ShortcutFields(
         ) { edit(false) }
         for (suggestion in suggestions) {
             val checked = LaunchOptionSuggestions.isEnabled(savedLaunch, suggestion.flag)
+            val desired = !checked
             MenuItem(stringResource(suggestion.labelRes), checked = checked, enabled = !saving, detail = suggestion.flag) {
                 if (saving) return@MenuItem
                 saving = true
                 scope.launch {
                     try {
                         val updated = withContext(Dispatchers.IO) {
-                            val value = LaunchOptionSuggestions.toggle(SessionPrefs.addedGameLaunch(app, folder.path), suggestion.flag)
+                            val value = LaunchOptionSuggestions.setEnabled(SessionPrefs.addedGameLaunch(app, folder.path), suggestion.flag, desired)
                             AddedGameEdits.setLaunchOptions(app, folder.path, value)
                             value
                         }

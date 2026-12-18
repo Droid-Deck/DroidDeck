@@ -85,7 +85,9 @@ class LaunchOptionSuggestionsTest {
         val trailingEscapedSpace = """FOO=a\ """
         val appended = LaunchOptionSuggestions.toggle(trailingEscapedSpace, "-nointro")
         assertEquals("""FOO=a\  -nointro""", appended)
-        assertEquals(trailingEscapedSpace, LaunchOptionSuggestions.toggle(appended, "-nointro"))
+        val removed = LaunchOptionSuggestions.toggle(appended, "-nointro")
+        assertEquals("""FOO=a" """", removed)
+        assertEquals(removed, removed.trim())
 
         assertEquals("-dx11   -windowed", LaunchOptionSuggestions.toggle("-dx11   -nointro -windowed", "-nointro"))
         assertEquals("-windowed", LaunchOptionSuggestions.toggle("-nointro  -windowed", "-nointro"))
@@ -93,5 +95,12 @@ class LaunchOptionSuggestionsTest {
         val beforeCommand = "-nointro %command% -windowed"
         assertFalse(LaunchOptionSuggestions.isEnabled(beforeCommand, "-nointro"))
         assertEquals("-nointro %command% -windowed -nointro", LaunchOptionSuggestions.toggle(beforeCommand, "-nointro"))
+
+        val quotedCommand = """-nointro "%command%" -windowed"""
+        assertFalse(LaunchOptionSuggestions.isEnabled(quotedCommand, "-nointro"))
+        assertEquals("""-nointro "%command%" -windowed -nointro""", LaunchOptionSuggestions.toggle(quotedCommand, "-nointro"))
+
+        assertEquals("-dx11 -nointro", LaunchOptionSuggestions.setEnabled("-dx11 -nointro", "-nointro", enabled = true))
+        assertEquals("-dx11", LaunchOptionSuggestions.setEnabled("-dx11", "-nointro", enabled = false))
     }
 }

@@ -68,7 +68,7 @@ object LaunchOptionSuggestions {
         return emptyList()
     }
 
-    private data class Token(val raw: String, val start: Int, val end: Int, val plain: Boolean)
+    private data class Token(val raw: String, val decoded: String, val start: Int, val end: Int, val plain: Boolean)
 
     private fun tokenize(options: String): List<Token> {
         val tokens = mutableListOf<Token>()
@@ -78,6 +78,7 @@ object LaunchOptionSuggestions {
             while (i < n && options[i].isWhitespace()) i++
             if (i >= n) break
             val start = i
+            val decoded = StringBuilder()
             var quote: Char? = null
             var hasQuotes = false
             var hasEscape = false
@@ -86,14 +87,16 @@ object LaunchOptionSuggestions {
                 if (quote == '"') {
                     if (c == '\\' && i + 1 < n && (options[i + 1] == '"' || options[i + 1] == '\\')) {
                         hasEscape = true
+                        decoded.append(options[i + 1])
                         i += 2
                         continue
                     }
-                    if (c == '"') quote = null
+                    if (c == '"') quote = null else decoded.append(c)
                 } else if (quote == '\'') {
-                    if (c == '\'') quote = null
+                    if (c == '\'') quote = null else decoded.append(c)
                 } else if (c == '\\' && i + 1 < n) {
                     hasEscape = true
+                    decoded.append(options[i + 1])
                     i += 2
                     continue
                 } else if (c == '"' || c == '\'') {
@@ -101,16 +104,18 @@ object LaunchOptionSuggestions {
                     hasQuotes = true
                 } else if (c.isWhitespace()) {
                     break
+                } else {
+                    decoded.append(c)
                 }
                 i++
             }
-            tokens += Token(options.substring(start, i), start, i, !hasQuotes && !hasEscape)
+            tokens += Token(options.substring(start, i), decoded.toString(), start, i, !hasQuotes && !hasEscape)
         }
         return tokens
     }
 
     private fun argStartIndex(tokens: List<Token>): Int {
-        val cmd = tokens.indexOfFirst { it.plain && it.raw == "%command%" }
+        val cmd = tokens.indexOfFirst { it.decoded == "%command%" }
         return if (cmd >= 0) cmd + 1 else 0
     }
 
@@ -124,19 +129,55 @@ object LaunchOptionSuggestions {
         return false
     }
 
-    fun toggle(options: String, flag: String): String {
+    private fun protectTrailingEscapedSpace(text: String): String {
+        if (text.isEmpty() || !text.last().isWhitespace()) return text
+        val last = tokenize(text).lastOrNull() ?: return text
+        if (last.end != text.length) return text
+        var pos = last.start
+        var quote: Char? = null
+        val escapedWs = mutableListOf<Pair<Int, Char>>()
+        while (pos < last.end) {
+            val c = text[pos]
+            if (quote == '"') {
+                if (c == '\\' && pos + 1 < last.end && (text[pos + 1] == '"' || text[pos + 1] == '\\')) {
+                    pos += 2; continue
+                }
+                if (c == '"') quote = null
+            } else if (quote == '\'') {
+                if (c == '\'') quote = null
+            } else if (c == '\\' && pos + 1 < last.end) {
+                if (text[pos + 1].isWhitespace()) escapedWs += pos to text[pos + 1]
+                else escapedWs.clear()
+                pos += 2; continue
+            } else {
+                escapedWs.clear()
+                if (c == '"' || c == '\'') quote = c
+            }
+            pos++
+        }
+        if (escapedWs.isEmpty() || escapedWs.last().first + 2 != last.end) return text
+        var firstIdx = escapedWs.lastIndex
+        while (firstIdx > 0 && escapedWs[firstIdx - 1].first + 2 == escapedWs[firstIdx].first) firstIdx--
+        val cut = escapedWs[firstIdx].first
+        val ws = buildString { for (k in firstIdx..escapedWs.lastIndex) append(escapedWs[k].second) }
+        return "${text.substring(0, cut)}\"$ws\""
+    }
+
+    fun setEnabled(options: String, flag: String, enabled: Boolean): String {
         val tokens = tokenize(options)
-        if (tokens.isEmpty()) return flag
         val from = argStartIndex(tokens)
-        val remove = HashSet<Int>()
+        val matches = HashSet<Int>()
         for (i in from until tokens.size) {
             val token = tokens[i]
-            if (token.plain && token.raw.equals(flag, ignoreCase = true)) remove += i
+            if (token.plain && token.raw.equals(flag, ignoreCase = true)) matches += i
         }
-        if (remove.isEmpty()) {
+        if (enabled) {
+            if (matches.isNotEmpty()) return options
+            if (tokens.isEmpty()) return flag
             return "${options.substring(0, tokens.last().end)} $flag"
         }
-        val kept = tokens.indices.filter { it !in remove }
+        if (matches.isEmpty()) return options
+        val kept = tokens.indices.filter { it !in matches }
         if (kept.isEmpty()) return ""
         val out = StringBuilder(options.length)
         if (kept.first() == 0) out.append(options, 0, tokens[0].start)
@@ -151,6 +192,9 @@ object LaunchOptionSuggestions {
             out.append(options, token.start, token.end)
         }
         if (kept.last() == tokens.lastIndex) out.append(options, tokens.last().end, options.length)
-        return out.toString()
+        return protectTrailingEscapedSpace(out.toString())
     }
+
+    fun toggle(options: String, flag: String): String =
+        setEnabled(options, flag, !isEnabled(options, flag))
 }
