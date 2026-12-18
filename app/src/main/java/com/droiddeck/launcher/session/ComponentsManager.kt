@@ -1045,6 +1045,9 @@ object ComponentsManager {
     }
 
     fun cancelQueued(context: Context, protonId: String, comp: String) = synchronized(lock) {
+        val p = protons(context).firstOrNull { it.id == protonId }
+        val pending = p != null && selectorStateDirs(context, p).any { File(it, "manager-pending.$comp").exists() }
+        if (pending) return@synchronized
         val state = loadState(context)
         state.sub("queued").optJSONObject(protonId)?.remove(comp)
         saveState(context, state)
@@ -1184,7 +1187,7 @@ object ComponentsManager {
             wanted.forEach { (comp, entry) ->
                 if (comp == "fex" && !fexFits(target.dir.name, entry.optString("file"))) return@forEach
                 if (active?.has(comp) != true && !queued.has(comp)) {
-                    queued.put(comp, entry)
+                    queued.put(comp, JSONObject(entry.toString()).put("target", protonIdentity(target)))
                     changed = true
                 }
             }
@@ -1211,9 +1214,9 @@ object ComponentsManager {
         }
     }
 
-    fun forgetProton(context: Context, dirName: String): Boolean = synchronized(lock) {
+    fun forgetProton(context: Context, dirName: String, force: Boolean = false): Boolean = synchronized(lock) {
         val id = safeName(dirName)
-        if (protons(context).any { it.id == id }) return true
+        if (!force && protons(context).any { it.id == id }) return true
         val state = loadState(context)
         val selected = listOf("active", "queued").map { state.sub(it).remove(id) != null }.any { it }
         val published = File(launchDir(context), "desired.tsv")

@@ -189,7 +189,7 @@ object ExperimentalProtons {
     private fun install(context: Context, archive: File, label: String, source: String, releaseTag: String?, onProgress: (String, Int) -> Unit, downloaded: Boolean): String? {
         val tools = toolsDir(context).apply { mkdirs() }
         val staging = File(tools, STAGING)
-        val forget = { name: String -> ComponentsManager.forgetProton(context, name) }
+        val forget = { name: String -> ComponentsManager.forgetProton(context, name, force = true) }
         restoreInterrupted(tools, forget)
         deleteTree(staging)
         staging.mkdirs()
@@ -290,9 +290,13 @@ object ExperimentalProtons {
         // fails, put the old tree and its journal back together.
         if (backup.exists() && !forget(name)) {
             val failed = File(incomingDir, name)
-            deleteTree(failed)
-            if (final.renameTo(failed)) {
-                if (backup.renameTo(final)) deleteTree(failed) else final.renameTo(backup)
+            if (deleteTree(failed) && final.renameTo(failed)) {
+                if (backup.renameTo(final)) {
+                    deleteTree(failed)
+                } else if (!failed.renameTo(final)) {
+                    // Keep both recovery trees when neither can return to the install path.
+                    return false
+                }
             }
             return false
         }
@@ -303,7 +307,11 @@ object ExperimentalProtons {
     internal fun restoreInterrupted(tools: File, forget: (String) -> Boolean) {
         deleteTree(File(tools, REMOVED))
         File(tools, INCOMING).listFiles()?.forEach { finishPlacing(tools, it.name, forget) }
-        File(tools, BACKUPS).listFiles()?.forEach { if (File(tools, it.name).exists()) deleteTree(it) else it.renameTo(File(tools, it.name)) }
+        File(tools, BACKUPS).listFiles()?.forEach {
+            if (File(tools, it.name).exists()) {
+                if (forget(it.name)) deleteTree(it)
+            } else it.renameTo(File(tools, it.name))
+        }
     }
 
     internal fun archiveType(file: File): ArchiveType {

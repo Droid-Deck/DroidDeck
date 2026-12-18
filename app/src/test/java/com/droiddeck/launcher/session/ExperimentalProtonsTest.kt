@@ -430,7 +430,7 @@ class ExperimentalProtonsTest {
         build(File(tools, "Experimental-D"), "new")
         val forgotten = ArrayList<String>()
         ExperimentalProtons.restoreInterrupted(tools) { forgotten.add(it) }
-        assertEquals(listOf("Experimental-A", "Experimental-B"), forgotten.sorted())
+        assertEquals(listOf("Experimental-A", "Experimental-B", "Experimental-D"), forgotten.sorted())
         assertEquals(listOf("new", "new", "old", "new"), listOf("A", "B", "C", "D").map { File(tools, "Experimental-$it/marker").readText() })
         assertTrue(File(tools, ".droiddeck-experimental-old").listFiles().isNullOrEmpty())
         assertTrue(File(tools, ".droiddeck-experimental-new").listFiles().isNullOrEmpty())
