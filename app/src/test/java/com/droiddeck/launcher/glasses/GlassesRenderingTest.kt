@@ -125,7 +125,7 @@ class GlassesRenderingTest {
         assertTrue(projection.enabled)
         assertTrue(projection.mono)
         assertTrue(projection.headTracking)
-        assertEquals(Cardboard.SOURCE_SBS, projection.source)
+        assertEquals(Cardboard.SOURCE_VR, projection.source)
     }
 
     @Test fun automatic2dIsFlatSoVirtualScreenSettingsDoNotApply() {
@@ -160,7 +160,7 @@ class GlassesRenderingTest {
         assertFalse(render(settings, stereo).headTracking)
         assertFalse(render(settings, stereo).mono)
         assertEquals(GlassesRendering.Picture.STEREO, GlassesRendering.picture(settings, true, true))
-        assertEquals(Cardboard.SOURCE_SBS, render(settings, stereo, steamVr = true).source)
+        assertEquals(Cardboard.SOURCE_VR, render(settings, stereo, steamVr = true).source)
         assertTrue(render(settings, stereo, steamVr = true).headTracking)
     }
 
@@ -210,7 +210,7 @@ class GlassesRenderingTest {
                 val state = ultra.copy(sbs = stereo, width = if (stereo) 3840 else 1920)
                 val projection = GlassesRendering.cardboard(base, settings, state, outputActive, true)
                 assertEquals(GlassesRendering.Picture.STEREO, GlassesRendering.picture(settings, stereo, true))
-                assertEquals(Cardboard.SOURCE_SBS, projection.source)
+                assertEquals(Cardboard.SOURCE_VR, projection.source)
                 assertEquals(!stereo, projection.mono)
                 assertTrue(projection.enabled)
                 assertTrue(projection.headTracking)
@@ -223,7 +223,7 @@ class GlassesRenderingTest {
             screenWidthDm = 18, screenDistanceDm = 30)
         val before = render(settings)
         assertEquals(Cardboard.SOURCE_SCREEN, before.source)
-        assertEquals(Cardboard.SOURCE_SBS, render(settings, steamVr = true).source)
+        assertEquals(Cardboard.SOURCE_VR, render(settings, steamVr = true).source)
         assertEquals(before, render(settings))
         assertEquals(GlassesSettings.PICTURE_SCREEN, settings.picture3d)
     }
@@ -242,7 +242,7 @@ class GlassesRenderingTest {
             val preview = GlassesRendering.cardboard(base, settings, state, false, true)
             assertTrue(preview.enabled)
             assertTrue(preview.mono)
-            assertEquals(Cardboard.SOURCE_SBS, preview.source)
+            assertEquals(Cardboard.SOURCE_VR, preview.source)
             assertEquals(Cardboard.Viewer.NONE.id, preview.viewer)
             assertTrue(preview.headTracking)
             assertFalse(base.enabled)
@@ -260,7 +260,7 @@ class GlassesRenderingTest {
         assertTrue(glasses.enabled)
         assertFalse(glasses.mono)
         assertEquals(Cardboard.Viewer.VITURE.id, glasses.viewer)
-        assertEquals(Cardboard.SOURCE_SBS, glasses.source)
+        assertEquals(Cardboard.SOURCE_VR, glasses.source)
     }
 
     @Test fun steamVrMirroringKeepsTheSameGlassesPictureAndSensorSource() {

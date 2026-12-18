@@ -69,7 +69,7 @@ internal object GlassesRendering {
         if (!usesGlasses(state, outputActive, steamVrRunning)) {
             return if (steamVrRunning && !base.enabled) base.copy(
                 enabled = true,
-                source = Cardboard.SOURCE_SBS,
+                source = Cardboard.SOURCE_VR,
                 viewer = Cardboard.Viewer.NONE.id,
                 mono = true,
             ) else base
@@ -79,7 +79,7 @@ internal object GlassesRendering {
         return Cardboard(
             enabled = true,
             source = when (picture) {
-                Picture.STEREO -> Cardboard.SOURCE_SBS
+                Picture.STEREO -> if (steamVrRunning) Cardboard.SOURCE_VR else Cardboard.SOURCE_SBS
                 Picture.DUPLICATED -> Cardboard.SOURCE_FLAT
                 else -> Cardboard.SOURCE_SCREEN
             },
