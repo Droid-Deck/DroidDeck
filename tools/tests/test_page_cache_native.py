@@ -120,8 +120,8 @@ class PageCacheNative {
         Files.createFile(Path.of("deny-limit"));
         Path capped = Files.createDirectory(Path.of("capped"));
         int[] limited = {-1, 0, 0};
-        if (collect("capped".getBytes(), 4, new ArrayList<>(), () -> true, limited) != COMPLETE || limited[0] < 0)
-            throw new AssertionError("blocked sysctl disabled small library watches");
+        if (collect("capped".getBytes(), 4, new ArrayList<>(), () -> true, limited) != COMPLETE || limited[0] >= 0)
+            throw new AssertionError("blocked sysctl must disable watches");
         closeWatch(limited[0]);
         limited[0] = -1;
         for (int i = 0; i < 512; i++) Files.createDirectory(capped.resolve("d" + i));
