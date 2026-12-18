@@ -1133,6 +1133,8 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
             override fun dispatchPointerCaptureChanged(hasCapture: Boolean) {
                 super.dispatchPointerCaptureChanged(hasCapture)
                 capturedTouchpad.cancel()
+                touchpadButtonOnPad = false
+                padBridge?.cancelTouchpadButtons()
                 capturedMenuHold.reset()
                 heldButtons.release(64)
                 Log.i(TAG, "pointer capture " + if (hasCapture) "on" else "off")

@@ -465,9 +465,21 @@ public final class PadBridge {
         boolean pressed = action == MotionEvent.ACTION_BUTTON_PRESS;
         touchpadSelect[slot] = pressed;
         stateFor(slot).press(6, pressed || physicalSelect[slot]);
-        if (pressed) notePlayerInput();
+        if (pressed) {
+            noteChordInput(slot);
+            notePlayerInput();
+        }
         publish(slot);
         return true;
+    }
+
+    public synchronized void cancelTouchpadButtons() {
+        for (int slot = 0; slot < SLOTS; slot++) {
+            if (!touchpadSelect[slot]) continue;
+            touchpadSelect[slot] = false;
+            stateFor(slot).press(6, physicalSelect[slot]);
+            publish(slot);
+        }
     }
 
     static boolean sameControllerFamily(InputDevice pad, InputDevice owner) {
