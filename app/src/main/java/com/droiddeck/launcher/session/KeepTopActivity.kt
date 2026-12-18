@@ -14,11 +14,9 @@ import android.util.Log
 import android.view.MotionEvent
 import android.view.WindowManager
 
-/**
- * Sits under DroidDeck's page on the other display while a session runs there, so that display's home is not
- * its top activity. lmkd's critical event kills that home first; restarted on top it takes the focus, which
- * drops the session to adj 50, and the same event kills the session next.
- */
+// Sits under DroidDeck's page on the other display while a session runs there, so that display's home is not
+// its top activity. lmkd's critical event kills that home first; restarted on top it takes the focus, which
+// drops the session to adj 50, and the same event kills the session next.
 class KeepTopActivity : Activity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -65,15 +63,15 @@ class KeepTopActivity : Activity() {
 
         val up get() = guard?.isFinishing == false || SystemClock.uptimeMillis() - startedAt < START_TIMEOUT_MS
 
-        /** Android has created the guard, not just been asked to. */
+        //  Android has created the guard, not just been asked to.
         val created get() = guard?.isFinishing == false
 
-        /** The page moved to another display: a guard left on the old one would take the first touch there. */
+        //  The page moved to another display: a guard left on the old one would take the first touch there.
         fun releaseUnless(displayId: Int) {
             if (guardDisplay != -1 && guardDisplay != displayId) release()
         }
 
-        /** Returns whether the guard was started; only once [holdAudioFocus] has succeeded. */
+        //  Returns whether the guard was started; only once [holdAudioFocus] has succeeded.
         fun show(context: Context, displayId: Int): Boolean {
             if (stoodDown || (audioFocus == null && gameAssistant(context)) || !canStart(context)) return false
             if (up) {
@@ -97,7 +95,7 @@ class KeepTopActivity : Activity() {
         private fun canStart(context: Context) = android.os.Build.VERSION.SDK_INT >= 29 &&
             context.packageManager.hasSystemFeature(PackageManager.FEATURE_ACTIVITIES_ON_SECONDARY_DISPLAYS)
 
-        /** The page was shown again: a guard that stood down for a touch or a lost audio focus may return. */
+        //  The page was shown again: a guard that stood down for a touch or a lost audio focus may return.
         fun rearm() {
             stoodDown = false
         }
@@ -109,7 +107,7 @@ class KeepTopActivity : Activity() {
             guard?.takeIf { !it.isFinishing }?.finishAndRemoveTask()
         }
 
-        /** The session left the front: the guard goes, and so does the audio focus. Coming back starts afresh. */
+        //  The session left the front: the guard goes, and so does the audio focus. Coming back starts afresh.
         fun end() {
             release()
             dropAudioFocus()
