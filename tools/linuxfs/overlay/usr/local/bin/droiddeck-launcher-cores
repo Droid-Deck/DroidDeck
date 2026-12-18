@@ -77,11 +77,31 @@ class Holder:
             if name.isdigit() and is_one_of(image(self.proc, name), HELPERS):
                 yield int(name)
 
-    def hold(self):
+    def started(self, pid):
+        try:
+            with open(self.proc / str(pid) / "stat", "rb") as stream:
+                return int(stream.read().rsplit(b")", 1)[1].split()[19])
+        except (OSError, ValueError, IndexError):
+            return None
+
+    def serves_game(self, pid, since):
+        if since is None or pid in self.held:
+            return False
+        start = self.started(pid)
+        if start is None or start < since:
+            return False
+        try:
+            return self.cores.get(pid) != ({self.core}, NICE)
+        except OSError:
+            return True
+
+    def hold(self, since=None):
         if self.core is None:
             self.core = self.slow_core()
         hold = ({self.core}, NICE)
         for pid in self.helpers():
+            if self.serves_game(pid, since):
+                continue
             before = self.held.setdefault(pid, {})
             for tid in tasks(self.proc, pid):
                 try:
@@ -132,6 +152,7 @@ class Governor:
         self.seen = None
         self.app = self.pid = None
         self.scanned = None
+        self.since = None
         self.reported = None
 
     def read_focus(self):
@@ -163,7 +184,9 @@ class Governor:
         now = self.clock()
         if changed or self.scanned is None or now - self.scanned >= RESCAN:
             self.scanned = now
-            self.holder.hold()
+            if self.app not in (None, 0, STEAM_CLIENT):
+                self.since = self.holder.started(self.pid)
+            self.holder.hold(self.since)
             if self.holder.held:
                 self.report(f"{len(self.holder.held)} SocialClubHelper process(es) on core {self.holder.core} "
                             f"at nice {NICE} while the launcher is hidden")

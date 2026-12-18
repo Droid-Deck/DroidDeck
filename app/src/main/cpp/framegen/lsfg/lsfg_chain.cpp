@@ -22,8 +22,8 @@ constexpr uint32_t DESCRIPTOR_SETS_PER_SLOT = 112;
 }
 
 LsfgChain::LsfgChain(const Device& device, const LsfgShaders& shaders, VkExtent2D extent,
-                     VkFormat format, float flow_scale)
-    : resources{device, flow_scale}, owner{device.Handle()} {
+                     VkFormat format, float flow_scale, VkExtent2D flow_override, bool npu_only)
+    : resources{device, flow_scale}, owner{device.Handle()}, npu_only_{npu_only} {
     descriptor_pool = CreateLsfgDescriptorPool(
         device, FIXED_DESCRIPTOR_SETS +
                     DESCRIPTOR_SETS_PER_SLOT * static_cast<uint32_t>(LSFG_GENERATION_SLOTS));
@@ -34,8 +34,26 @@ LsfgChain::LsfgChain(const Device& device, const LsfgShaders& shaders, VkExtent2
         if (!image.Valid()) return;
     }
 
-    mipmaps = LsfgMipmaps(device, shaders, resources, descriptor_pool, frames, flow_scale);
+    mipmaps = LsfgMipmaps(device, shaders, resources, descriptor_pool, frames, flow_scale,
+                          flow_override, npu_only);
     if (!mipmaps.Valid()) return;
+
+    if (npu_only) {
+        const VkExtent2D flow = mipmaps.FlowExtent();
+        const VkExtent2D mot_extent{
+            ((flow.width + 1u) / 2u + 1u) / 2u,
+            ((flow.height + 1u) / 2u + 1u) / 2u,
+        };
+        for (auto& img : npu_motion) {
+            img = LsfgImage(device, mot_extent, LSFG_MOTION_FORMAT);
+            if (!img.Valid()) return;
+        }
+        generate = LsfgGenerate(device, shaders, resources, descriptor_pool, frames,
+                                npu_motion[0], npu_motion[1], npu_motion[2]);
+        if (!generate.Valid()) return;
+        valid = true;
+        return;
+    }
 
     alpha_passes = LsfgAlphaPasses(device, shaders);
     if (!alpha_passes.Valid()) return;
@@ -78,7 +96,56 @@ LsfgChain::LsfgChain(const Device& device, const LsfgShaders& shaders, VkExtent2
     valid = true;
 }
 
+bool LsfgChain::MakeQueue(const Device& device, const LsfgShaders& shaders, VkFormat format) {
+    for (const bool allow_linear : {true, false}) {
+        DropQueue();
+        const uint32_t queue_sets = static_cast<uint32_t>(
+            queue_frames.size() * 2 +
+            LSFG_GENERATION_SLOTS * LsfgGenerate::kQueueFlights * LsfgGenerate::kQueueTargets);
+        queue_pool = CreateLsfgDescriptorPool(device, queue_sets);
+        if (!queue_pool) return false;
+        bool ok = true;
+        for (size_t pair = 0; pair < queue_frames.size() && ok; ++pair) {
+            for (auto& image : queue_frames[pair]) {
+                image = LsfgImage(device, frames[0].Extent(), format);
+                if (!image.Valid()) { ok = false; break; }
+            }
+            if (!ok) break;
+            queue_mipmaps[pair] = LsfgMipmaps(device, shaders, resources, queue_pool,
+                                              queue_frames[pair], 1.0f, mipmaps.Output(0).Extent(),
+                                              allow_linear);
+            if (!queue_mipmaps[pair].Valid()) ok = false;
+        }
+        if (!ok) {
+            DropQueue();
+            return false;
+        }
+        if (allow_linear) {
+            const bool any_linear = std::any_of(
+                queue_mipmaps.begin(), queue_mipmaps.end(),
+                [](const LsfgMipmaps& m) { return m.IsLinearHost(); });
+            if (any_linear && !HasLinearQueuedMips()) continue;
+        }
+        if (!generate.InitQueue(device, queue_pool, queue_frames)) {
+            DropQueue();
+            return false;
+        }
+        return true;
+    }
+    return false;
+}
+
+void LsfgChain::DropQueue() {
+    generate.DropQueue();
+    if (!queue_pool) return;
+    vkd.DestroyDescriptorPool(owner, queue_pool, nullptr);
+    queue_pool = VK_NULL_HANDLE;
+    queue_mipmaps = {};
+    queue_frames = {};
+}
+
 LsfgChain::~LsfgChain() {
+    DropQueue();
     if (descriptor_pool != VK_NULL_HANDLE) {
         vkd.DestroyDescriptorPool(owner, descriptor_pool, nullptr);
         descriptor_pool = VK_NULL_HANDLE;
@@ -86,6 +153,7 @@ LsfgChain::~LsfgChain() {
 }
 
 void LsfgChain::DispatchShared(VkCommandBuffer cmdbuf, uint64_t frame_count) {
+    if (npu_only_) return;
     resources.PrepareDummies(cmdbuf);
 
     mipmaps.Dispatch(cmdbuf, frame_count);
@@ -109,6 +177,7 @@ void LsfgChain::DispatchShared(VkCommandBuffer cmdbuf, uint64_t frame_count) {
 void LsfgChain::DispatchGeneration(VkCommandBuffer cmdbuf, uint64_t frame_count,
                                    size_t generation_count, size_t generation, uint32_t target,
                                    VkImage image, VkExtent2D extent) {
+    if (npu_only_) return;
     const size_t slot = LsfgGenerationSlot(generation_count, generation);
     constexpr size_t PAIRED_STEPS =
         LSFG_GAMMA_STAGES > LSFG_DELTA_STAGES ? LSFG_GAMMA_STAGES : LSFG_DELTA_STAGES;

@@ -7,7 +7,18 @@ import java.io.File
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
-internal class MangoReadings(private val sessionDir: File, private val rootDir: File) {
+internal fun hotterHudTemperature(cpuC: Int?, gpuC: Int?): Int? =
+    when {
+        cpuC == null -> gpuC
+        gpuC == null -> cpuC
+        else -> maxOf(cpuC, gpuC)
+    }
+
+internal class MangoReadings(
+    private val sessionDir: File,
+    private val rootDir: File,
+    private val gpuSampleAfterMs: Long = 0L,
+) {
     class Cpu(val percent: Int, val perCore: IntArray)
     class Memory(val usedBytes: Long, val totalBytes: Long, val swapUsedBytes: Long, val swapTotalBytes: Long)
     class Battery(val percent: Int?, val watts: Float, val charging: Boolean, val runtimeText: String?)
@@ -17,6 +28,18 @@ internal class MangoReadings(private val sessionDir: File, private val rootDir: 
 
     private val cpuTimes = HashMap<String, LongArray>()
     private val cpuPercents = HashMap<String, Int>()
+    private var primeCpu = false
+
+    fun pauseCpu() {
+        cpuTimes.clear()
+        cpuPercents.clear()
+        primeCpu = true
+    }
+
+    fun pauseBattery() {
+        batteryRuntimeEstimator.reset()
+        lastBatteryDischarging = null
+    }
 
     @JvmOverloads
     fun cpu(stat: File = statFile()): Cpu? {
@@ -30,6 +53,10 @@ internal class MangoReadings(private val sessionDir: File, private val rootDir: 
             val values = LongArray(10) { parts[it + 1].toLongOrNull() ?: 0L }
             val percent = cpuPercent(parts[0], values)
             if (parts[0] == "cpu") total = percent else cores.add(percent)
+        }
+        if (primeCpu && total != null) {
+            primeCpu = false
+            return null
         }
         return total?.let { Cpu(it, cores.toIntArray()) }
     }
@@ -54,8 +81,9 @@ internal class MangoReadings(private val sessionDir: File, private val rootDir: 
         return busy.coerceIn(0f, 100f).toInt().also { cpuPercents[key] = it }
     }
 
-    fun cpuTempC(): Int? {
-        externalCpuTemp()?.let { return it }
+    fun cpuTempC(): Int? = externalCpuTemp() ?: hardwareCpuTempC()
+
+    private fun hardwareCpuTempC(): Int? {
         var sum = 0f
         var count = 0
         for (zone in LinuxRuntime.cpuTempZones()) {
@@ -74,7 +102,7 @@ internal class MangoReadings(private val sessionDir: File, private val rootDir: 
     }
 
     fun gpuPercent(): Int? {
-        val feed = fresh(File(sessionDir, "sys/kgsl-3d0/perf_now"))
+        val feed = fresh(File(sessionDir, "sys/kgsl-3d0/perf_now"), afterMs = gpuSampleAfterMs)
         val source = feed ?: LinuxRuntime.gpuLoadSource()?.let(::File) ?: return null
         return leadingNumber(source)?.toInt()?.coerceIn(0, 100)
     }
@@ -90,6 +118,9 @@ internal class MangoReadings(private val sessionDir: File, private val rootDir: 
         val milli = LinuxRuntime.gpuTempSource()?.let { readLong(File(it)) } ?: return null
         return (milli / 1000.0).toInt()
     }
+
+    /** Reuse the HUD's hardware sensors, not its optional external ADB file on the power worker. */
+    fun chipTempC(): Int? = hotterHudTemperature(hardwareCpuTempC(), gpuTempC())
 
     fun memory(): Memory? {
         val kb = HashMap<String, Long>()
@@ -220,8 +251,11 @@ internal class MangoReadings(private val sessionDir: File, private val rootDir: 
         return Battery(percent, if (anyDischarging) watts.toFloat() else 0f, charging, runtimeText)
     }
 
-    private fun fresh(file: File, maxAgeMs: Long = FEED_FRESH_MS): File? =
-        file.takeIf { it.isFile && System.currentTimeMillis() - it.lastModified() < maxAgeMs }
+    private fun fresh(file: File, maxAgeMs: Long = FEED_FRESH_MS, afterMs: Long = 0L): File? {
+        if (!file.isFile) return null
+        val modified = file.lastModified()
+        return file.takeIf { modified > afterMs && System.currentTimeMillis() - modified < maxAgeMs }
+    }
 
 
     companion object {
