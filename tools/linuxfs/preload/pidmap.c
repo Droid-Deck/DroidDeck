@@ -110,9 +110,7 @@ static long pm_waited(long r, int *status) {
   (void)status;
   return r > 0 ? pm_to_virtual((int32_t)r) : r;
 }
-
-/* ------------------------------------------------- the interposed calls */
-
+// the interposed calls
 // Each call translates its ids and goes on to the next definition, libc's. The calls the native hook
 // emulates for programs handed off to app workers (kill, killpg, getppid and the waits) are not here: the
 // hook works in the ids programs see, and its own system calls are translated where they reach the
