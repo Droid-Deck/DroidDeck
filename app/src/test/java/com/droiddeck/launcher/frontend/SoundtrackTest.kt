@@ -194,6 +194,43 @@ class SoundtrackTest {
         assertEquals(listOf("flac", "flac"), tracks.map { it.file.extension })
     }
 
+    @Test fun partialTagDuplicateInOneFolderKeepsAlbumOnOneDisc() {
+        val groups = Soundtrack.group(
+            listOf(
+                raw("a", "01 Theme.mp3", disc = 1, size = 900L),
+                raw("a", "01 Theme.flac", size = 5_000L),
+                raw("a", "02 Other.flac", size = 5_000L),
+            ),
+        )
+        assertEquals(setOf(1), groups.keys)
+        assertEquals(2, groups.getValue(1).size)
+    }
+
+    @Test fun partialTagDuplicateKeepsOtherFolderDiscs() {
+        val groups = Soundtrack.group(
+            listOf(
+                raw("a", "01 Theme.mp3", disc = 1, size = 900L),
+                raw("a", "01 Theme.flac", size = 5_000L),
+                raw("b", "02 Other.flac", size = 5_000L),
+                raw("c", "03 Third.mp3", disc = 3, track = 3, title = "Third", size = 900L),
+            ),
+        )
+        assertEquals(setOf(1, 3), groups.keys)
+        assertEquals("Other", groups.getValue(1).single { it.title == "Other" }.title)
+    }
+
+    @Test fun adoptedTaggedCopyKeepsUntaggedFolderReserved() {
+        val groups = Soundtrack.group(
+            listOf(
+                raw("1", "01 Song.flac", disc = 1, track = 1, title = "Song", size = 5_000L),
+                raw("1", "01 Song.mp3", size = 900L),
+                raw("2", "01 Other.flac", size = 5_000L),
+            ),
+        )
+        assertEquals(setOf(1, 2), groups.keys)
+        assertEquals("Other", groups.getValue(2).single().title)
+    }
+
     @Test fun emptyInputGivesNothing() {
         assertTrue(Soundtrack.group(emptyList()).isEmpty())
     }
