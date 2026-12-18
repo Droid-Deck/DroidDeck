@@ -256,11 +256,11 @@ private fun EndedActions(
     ) {
         var firstUsed = false
         fun claim(): Modifier = if (firstUsed) Modifier else { firstUsed = true; Modifier.focusRequester(first) }
-        if (onRepair != null) PrimaryButton(stringResource(R.string.runtime_repair), modifier = claim(), onClick = onRepair)
-        if (onAppInfo != null) PrimaryButton(stringResource(R.string.integration_app_info), modifier = claim(), onClick = onAppInfo)
+        if (onRepair != null) PrimaryButton(stringResource(R.string.runtime_repair), modifier = claim().controllerConfirm(onClick = onRepair), onClick = onRepair)
+        if (onAppInfo != null) PrimaryButton(stringResource(R.string.integration_app_info), modifier = claim().controllerConfirm(onClick = onAppInfo), onClick = onAppInfo)
         if (onRetry != null) {
             if (hasPrimaryAction) SecondaryButton(stringResource(R.string.store_try_again), modifier = claim(), onClick = onRetry)
-            else PrimaryButton(stringResource(R.string.store_try_again), modifier = claim(), onClick = onRetry)
+            else PrimaryButton(stringResource(R.string.store_try_again), modifier = claim().controllerConfirm(onClick = onRetry), onClick = onRetry)
         }
         if (onShareLogs != null) SecondaryButton(stringResource(R.string.report_problem), modifier = claim(),
             progress = com.droiddeck.launcher.session.SessionLogShare.progress, onClick = onShareLogs)
