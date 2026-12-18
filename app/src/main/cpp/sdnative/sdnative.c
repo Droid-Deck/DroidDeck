@@ -5,6 +5,7 @@
 #include <jni.h>
 #include <limits.h>
 #include <linux/futex.h>
+#include <signal.h>
 #include <stdatomic.h>
 #include <stdint.h>
 #include <string.h>
@@ -31,6 +32,29 @@ Java_com_droiddeck_launcher_session_ThreadSignals_tgkill(JNIEnv *env, jclass cla
     (void)env;
     (void)clazz;
     return syscall(SYS_tgkill, tgid, tid, signal) == 0 ? 0 : errno;
+}
+
+JNIEXPORT jint JNICALL
+Java_com_droiddeck_launcher_session_ThreadSignals_ignoreSignal(JNIEnv *env, jclass clazz, jint sig) {
+    (void)env;
+    (void)clazz;
+    if (sig <= 0 || sig > 64 || sig == SIGKILL || sig == SIGSTOP) return EINVAL;
+#if defined(__aarch64__) || defined(__x86_64__)
+    // Bypass Bionic's sigaction wrapper (which rejects reserved Android RT signals like 36)
+    // so the kernel disposition is SIG_IGN across the immediately following execve.
+    struct {
+        void (*handler)(int);
+        unsigned long flags;
+        void (*restorer)(void);
+        uint64_t mask;
+    } ksa = { SIG_IGN, 0, NULL, 0 };
+    return syscall(SYS_rt_sigaction, sig, &ksa, NULL, sizeof(ksa.mask)) == 0 ? 0 : errno;
+#else
+    struct sigaction sa;
+    memset(&sa, 0, sizeof(sa));
+    sa.sa_handler = SIG_IGN;
+    return sigaction(sig, &sa, NULL) == 0 ? 0 : errno;
+#endif
 }
 
 static int copy_path(JNIEnv *env, jbyteArray bytes, char *path) {
