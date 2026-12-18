@@ -579,16 +579,30 @@ def game_boundary(target, folder):
     return folder
 
 
-def game_entry_boundary(target, folder, path):
-    """The root an entry in a folder must stay under: an entry directly in a shared start folder
-    counts only when it is stored at that root or resolves inside the exe's folder."""
+def shared_start_folder(target, folder):
+    """Whether a folder is the shared start folder or a container on the way from it to the exe."""
     start = os.path.realpath(target.start) if target.start else None
     install = os.path.realpath(target.install) if target.install else None
     folder = os.path.realpath(folder)
-    if start and folder == start and start != install:
+    if not (start and install and start != install) or folder == install:
+        return False
+    if folder == start:
+        return True
+    return (folder.startswith(start.rstrip(os.sep) + os.sep)
+            and install.startswith(folder.rstrip(os.sep) + os.sep))
+
+
+def game_entry_boundary(target, folder, path):
+    """The root an entry in a shared start folder or its intermediate container must stay under:
+    an entry directly in that folder counts only when it is stored there or resolves inside the
+    exe's folder."""
+    start = os.path.realpath(target.start) if target.start else None
+    install = os.path.realpath(target.install) if target.install else None
+    folder = os.path.realpath(folder)
+    if shared_start_folder(target, folder):
         resolved = os.path.realpath(path)
-        if os.path.dirname(resolved) == start and resolved != start:
-            return start
+        if os.path.dirname(resolved) == folder and resolved != folder:
+            return folder
         if install and (resolved == install or resolved.startswith(install.rstrip(os.sep) + os.sep)):
             return install
         return None
@@ -611,6 +625,8 @@ def steam_folders(target, budget=None):
         root = os.path.realpath(root)
         if not os.path.isdir(root) or root in seen:
             continue
+        if len(folders) >= STEAM_SCAN_FOLDERS:
+            return folders
         seen.add(root)
         folders.append(root)
         restricted = bool(install and root != install and not root.startswith(install.rstrip(os.sep) + os.sep))
@@ -658,50 +674,61 @@ def steam_folders(target, budget=None):
     return folders
 
 
-def managed_pe(content):
-    """A .NET assembly can carry the interface names in its metadata, but cannot replace the native client."""
+def pe_layout(content):
+    """The address of the optional-header directory count and the data directories, for a PE header."""
     if not content.startswith(b"MZ") or len(content) < 0x40:
-        return False
+        return None
     offset = struct.unpack_from("<I", content, 0x3C)[0]
     if offset + 24 > len(content) or content[offset:offset + 4] != b"PE\0\0":
-        return False
+        return None
     optional = offset + 24
     if optional + 2 > len(content):
-        return False
+        return None
     magic = struct.unpack_from("<H", content, optional)[0]
     if magic == 0x10B:
         count, directories = optional + 92, optional + 96
     elif magic == 0x20B:
         count, directories = optional + 108, optional + 112
     else:
+        return None
+    if count + 4 > len(content) or directories > len(content):
+        return None
+    return count, directories
+
+
+def valid_pe(content):
+    return pe_layout(content) is not None
+
+
+def managed_pe(content):
+    """A .NET assembly can carry the interface names in its metadata, but cannot replace the native client."""
+    layout = pe_layout(content)
+    if layout is None:
         return False
-    if count + 4 > len(content):
-        return False
+    count, directories = layout
     if struct.unpack_from("<I", content, count)[0] <= 14:
         return False
     entry = directories + 14 * 8
     return entry + 8 <= len(content) and struct.unpack_from("<II", content, entry) != (0, 0)
 
 
-STEAM_IDENTIFIER = frozenset(b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_")
 # steam_api[64].dll spells the interfaces as flat exports, SteamAPI_ISteamClient_GetISteamApps, which
 # names the client on the machine rather than one beside the game.
 STEAM_FLAT_API = b"SteamAPI_"
+STEAM_FLAT_RUN = rb"(?<![A-Za-z0-9_])" + re.escape(STEAM_FLAT_API) + rb"[A-Za-z0-9_]+"
+STEAM_SCAN_PATTERNS = {}
 
 
 def steam_interface(content, marker):
     """Whether a marker appears outside a flat-API export name: the stock Steamworks wrapper carries
     both interface names only there, and still loads the client on the machine."""
-    start = 0
-    while (index := content.find(marker, start)) >= 0:
-        begin, end = index, index + len(marker)
-        while begin and content[begin - 1] in STEAM_IDENTIFIER:
-            begin -= 1
-        while end < len(content) and content[end] in STEAM_IDENTIFIER:
-            end += 1
-        if not content[begin:end].startswith(STEAM_FLAT_API):
+    pattern = STEAM_SCAN_PATTERNS.get(marker)
+    if pattern is None:
+        pattern = re.compile(STEAM_FLAT_RUN + rb"|" + re.escape(marker))
+        STEAM_SCAN_PATTERNS[marker] = pattern
+    for match in pattern.finditer(content):
+        if match.group(0) == marker:
             return True
-        start = end
     return False
 
 
@@ -766,7 +793,7 @@ def implements_steam_client(entry, budget, root=None):
     spent = len(content)
     if spent > limit or managed_pe(content):
         return False, max(0, budget - spent)
-    found = content.startswith(b"MZ") and all(steam_interface(content, marker) for marker in STEAM_CLIENT_MARKERS)
+    found = valid_pe(content) and all(steam_interface(content, marker) for marker in STEAM_CLIENT_MARKERS)
     return found, max(0, budget - spent)
 
 
@@ -936,7 +963,7 @@ def own_steam_id(target):
                 if boundary is None:
                     continue
                 resolved = os.path.realpath(candidate)
-                if start and folder == start and boundary == start and install and boundary != install:
+                if boundary == folder and shared_start_folder(target, folder):
                     if resolved == install or resolved.startswith(install.rstrip(os.sep) + os.sep):
                         allowed = install
                     else:
@@ -970,9 +997,9 @@ def steam_state(target):
     libraries = steam_libraries(target, folders, entries)
     own_id = own_steam_id(target)
     family = steam_family(target, folders, entries)
-    # A game naming its own app id beside a Steam wrapper is the same case: the wrapper answers that file,
-    # not the client on the machine.
-    emulator = steam_emulator(target, folders, entries) or bool(libraries) or (own_id and bool(family))
+    # A stock Steamworks wrapper with an app id file still loads the client on the machine; only an
+    # emulator or a replacement client takes the game's own libraries.
+    emulator = steam_emulator(target, folders, entries) or bool(libraries)
     if emulator:
         libraries |= family
     return libraries, own_id, emulator
@@ -1001,7 +1028,7 @@ def merge_overrides(*values):
             if not entry:
                 continue
             name, equals, mode = entry.partition("=")
-            if equals and '"' in mode:
+            if equals and ("\0" in mode or all('"' in part for part in re.split(r"[, \t]+", mode.strip()) if part)):
                 continue
             if not equals or not name:
                 if '"' not in entry:
@@ -1017,10 +1044,15 @@ def merge_overrides(*values):
 
 
 ENV_STRING_LIMIT = 131072
+AUTOMATIC_OVERRIDES = "DROIDDECK_AUTOMATIC_OVERRIDES"
 
 
 def env_string_fits(name, value):
     return len((name + "=" + value + "\0").encode("utf-8", errors="surrogateescape")) <= ENV_STRING_LIMIT
+
+
+def override_key(name):
+    return re.sub(r"^\*|\.dll$", "", name.strip().lower())
 
 
 def prefer_game_steam_client(env, state):
@@ -1044,12 +1076,15 @@ def prefer_game_steam_client(env, state):
         return
     defaults = ";".join(added)
     expanded = merge_overrides(entries, defaults)
-    if env_string_fits("WINEDLLOVERRIDES", expanded):
-        env["WINEDLLOVERRIDES"] = expanded
-        return
     compact = (caller + ";" if caller else "") + defaults
-    if env_string_fits("WINEDLLOVERRIDES", compact):
-        env["WINEDLLOVERRIDES"] = compact
+    candidates = [compact, expanded] if len(compact) < len(expanded) else [expanded, compact]
+    chosen = next((value for value in candidates if env_string_fits("WINEDLLOVERRIDES", value)), None)
+    if chosen is None:
+        return
+    env["WINEDLLOVERRIDES"] = chosen
+    automatic = {override_key(name) for name in env.get(AUTOMATIC_OVERRIDES, "").split(";") if name.strip()}
+    automatic.update(override_key(entry.partition("=")[0]) for entry in added)
+    env[AUTOMATIC_OVERRIDES] = ";".join(sorted(automatic))
 
 
 def environment(env, target, tool_folder, root, window=False, game_id=None, state=None):

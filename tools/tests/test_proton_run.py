@@ -4,6 +4,7 @@ from pathlib import Path
 import runpy
 import shlex
 import shutil
+import stat
 import struct
 import subprocess
 import sys
@@ -33,13 +34,7 @@ class Temp(unittest.TestCase):
         path.chmod(mode)
         return path
 
-    def dll(self, relative, markers=(b"ISteamClient", b"ISteamApps"), size=None):
-        data = b"MZ" + b"".join(markers)
-        if size:
-            data = data.ljust(size, b"\0")
-        return self.write(relative, data)
-
-    def pe_dll(self, relative, managed=False):
+    def pe_bytes(self, markers=(b"ISteamClient", b"ISteamApps"), managed=False, size=None):
         data = bytearray(0x200)
         data[0:2] = b"MZ"
         struct.pack_into("<I", data, 0x3C, 0x40)
@@ -48,10 +43,32 @@ class Temp(unittest.TestCase):
         struct.pack_into("<I", data, 0x58 + 92, 16)
         if managed:
             struct.pack_into("<II", data, 0x58 + 96 + 14 * 8, 1, 1)
-        return self.write(relative, bytes(data) + b"ISteamClient\0ISteamApps")
+        content = bytes(data) + b"\0".join(markers)
+        return content.ljust(size, b"\0") if size else content
+
+    def dll(self, relative, markers=(b"ISteamClient", b"ISteamApps"), size=None):
+        return self.write(relative, self.pe_bytes(markers, size=size))
+
+    def pe_dll(self, relative, managed=False):
+        return self.write(relative, self.pe_bytes(managed=managed))
 
     def managed_dll(self, relative):
         return self.pe_dll(relative, managed=True)
+
+    def assert_no_fifo_reaches_fdopen(self, call):
+        opened = []
+        real_fdopen = os.fdopen
+
+        def spy(descriptor, *args, **kwargs):
+            if stat.S_ISFIFO(os.fstat(descriptor).st_mode):
+                opened.append(descriptor)
+            return real_fdopen(descriptor, *args, **kwargs)
+
+        with mock.patch("builtins.open", side_effect=AssertionError("opened a non-regular file")), \
+                mock.patch("os.fdopen", side_effect=spy):
+            result = call()
+        self.assertEqual(opened, [], "a FIFO descriptor reached os.fdopen")
+        return result
 
     def target(self, install, start=None, appid="2150000000", kind="shortcut"):
         return RUN["Target"](appid, str(self.tmp / "compat"), str(install), str(self.root), kind,
@@ -113,8 +130,8 @@ class SteamLibraryTest(Temp):
     def test_a_non_regular_library_is_not_opened(self):
         folder = self.game()
         os.mkfifo(str(folder / "steam_api64.dll"))
-        with mock.patch("builtins.open", side_effect=AssertionError("opened a non-regular file")):
-            self.assertEqual(RUN["steam_libraries"](self.target(folder)), set())
+        self.assertEqual(self.assert_no_fifo_reaches_fdopen(
+            lambda: RUN["steam_libraries"](self.target(folder))), set())
 
     def test_a_non_pe_file_is_not_a_library(self):
         folder = self.game()
@@ -128,6 +145,13 @@ class SteamLibraryTest(Temp):
 
     def test_a_plain_game_has_no_library(self):
         self.assertEqual(RUN["steam_libraries"](self.target(self.game())), set())
+
+    def test_a_flat_export_does_not_hide_a_separate_interface_marker(self):
+        flat = b"SteamAPI_" + b"A" * (2 << 20) + b"_ISteamClient_GetISteamApps"
+        self.assertFalse(RUN["steam_interface"](flat, b"ISteamClient"))
+        self.assertTrue(RUN["steam_interface"](flat + b"\0ISteamClient", b"ISteamClient"))
+        self.assertFalse(RUN["steam_interface"](
+            b"SteamAPI_ISteamClient_GetISteamApps", b"ISteamApps"))
 
     def test_a_symlinked_start_does_not_adopt_a_sibling_library(self):
         start = self.tmp / "Shelf"
@@ -156,7 +180,13 @@ class SteamLibraryTest(Temp):
 
     def test_a_stock_wrapper_keeps_the_client_on_the_machine(self):
         folder = self.game()
-        self.write("Game/steam_api64.dll", b"MZ SteamAPI_ISteamClient_GetISteamApps SteamAPI_Init")
+        self.write("Game/steam_api64.dll",
+                   self.pe_bytes((b"SteamAPI_ISteamClient_GetISteamApps SteamAPI_Init",)))
+        self.assertEqual(RUN["steam_libraries"](self.target(folder)), set())
+
+    def test_a_file_with_interface_markers_but_an_invalid_pe_header_is_not_a_library(self):
+        folder = self.game()
+        self.write("Game/steam_api64.dll", b"MZ" + b"\0" * 0x40 + b"ISteamClient\0ISteamApps")
         self.assertEqual(RUN["steam_libraries"](self.target(folder)), set())
 
     def test_a_folder_link_into_a_sibling_game_is_not_searched(self):
@@ -189,7 +219,7 @@ class SteamLibraryTest(Temp):
         folder = self.game()
         (folder / "bin").mkdir()
         (folder / "assets").mkdir()
-        self.write("Game/assets/client.payload", b"MZ" + b"ISteamClient" + b"ISteamApps")
+        self.write("Game/assets/client.payload", self.pe_bytes())
         os.symlink(folder / "assets/client.payload", folder / "bin/steamclient64.dll")
         self.assertEqual(RUN["steam_state"](self.target(folder)), ({"steamclient64"}, False, True))
 
@@ -224,9 +254,8 @@ class SteamLibraryTest(Temp):
                 elif reach == "root":
                     self.dll("Shelf-root/steam_api64.dll")
                 else:
-                    (folder / "redist").mkdir()
-                    self.dll("Shelf-game/A/redist/steam_api64.dll")
-                    os.symlink(folder / "redist/steam_api64.dll", start / "steam_api64.dll")
+                    self.dll("Shelf-game/A/assets/deep/steam_api64.dll")
+                    os.symlink(folder / "assets/deep/steam_api64.dll", start / "steam_api64.dll")
                 target = self.target(folder, start)
                 self.assertEqual(RUN["steam_libraries"](target), expected)
                 if reach == "neighbor":
@@ -259,10 +288,10 @@ class SteamLibraryTest(Temp):
     def test_a_library_swapped_after_containment_is_not_read_from_outside(self):
         folder = self.game()
         (folder / "assets").mkdir()
-        self.write("Game/assets/client.payload", b"MZ" + b"ISteamClient" + b"ISteamApps")
+        self.write("Game/assets/client.payload", self.pe_bytes())
         link = folder / "steam_api64.dll"
         os.symlink(folder / "assets/client.payload", link)
-        outside = self.write("Other/steam_api64.dll", b"MZ" + b"ISteamClient" + b"ISteamApps")
+        outside = self.write("Other/steam_api64.dll", self.pe_bytes())
         real_game_folder = RUN["game_folder"]
         swapped = []
 
@@ -291,6 +320,71 @@ class SteamLibraryTest(Temp):
         (start / "bin" / "B").mkdir()
         self.dll("Shelf/bin/B/steam_api64.dll")
         self.assertEqual(RUN["steam_libraries"](self.target(folder, start)), set())
+
+    def test_an_intermediate_container_link_into_a_sibling_is_not_counted(self):
+        start = self.tmp / "Shelf"
+        container = start / "bin"
+        folder = container / "A"
+        sibling = container / "B"
+        folder.mkdir(parents=True)
+        sibling.mkdir(parents=True)
+        (folder / "A.exe").write_bytes(b"MZ")
+        self.dll("Shelf/bin/B/steam_api64.dll")
+        self.write("Shelf/bin/B/steamclient.dll", b"MZ")
+        self.write("Shelf/bin/B/steam_appid.txt", "456")
+        self.write("Shelf/bin/B/steam_settings/steam_appid.txt", "456")
+        self.write("Shelf/bin/B/steam_emu.ini", "AppId=456")
+        for name in ("steam_api64.dll", "steamclient.dll", "steam_appid.txt", "steam_settings"):
+            os.symlink(sibling / name, container / name)
+        target = self.target(folder, start)
+        self.assertEqual(RUN["steam_libraries"](target), set())
+        self.assertEqual(RUN["steam_family"](target), set())
+        self.assertFalse(RUN["steam_emulator"](target))
+        self.assertEqual(RUN["steam_state"](target), (set(), False, False))
+
+    def test_intermediate_container_stored_and_game_linked_files_count(self):
+        start = self.tmp / "Shelf-direct"
+        container = start / "bin"
+        folder = container / "A"
+        folder.mkdir(parents=True)
+        (folder / "A.exe").write_bytes(b"MZ")
+        self.dll("Shelf-direct/bin/steam_api64.dll")
+        self.write("Shelf-direct/bin/steam_appid.txt", "123")
+        self.write("Shelf-direct/bin/steam_settings/steam_appid.txt", "123")
+        target = self.target(folder, start)
+        self.assertEqual(RUN["steam_libraries"](target), {"steam_api64"})
+        self.assertTrue(RUN["own_steam_id"](target))
+        self.assertEqual(RUN["steam_state"](target), ({"steam_api64"}, True, True))
+
+    def test_intermediate_container_links_into_the_game_count(self):
+        start = self.tmp / "Shelf-links"
+        container = start / "bin"
+        folder = container / "A"
+        folder.mkdir(parents=True)
+        (folder / "A.exe").write_bytes(b"MZ")
+        self.write("Shelf-links/bin/A/assets/deep/steam_api64.dll", self.pe_bytes())
+        self.write("Shelf-links/bin/A/assets/steam_appid.txt", "123")
+        os.symlink(folder / "assets/deep/steam_api64.dll", container / "steam_api64.dll")
+        os.symlink(folder / "assets/steam_appid.txt", container / "steam_appid.txt")
+        (container / "steam_settings").mkdir()
+        os.symlink(folder / "assets/steam_appid.txt", container / "steam_settings/steam_appid.txt")
+        target = self.target(folder, start)
+        self.assertEqual(RUN["steam_libraries"](target), {"steam_api64"})
+        self.assertTrue(RUN["own_steam_id"](target))
+        self.assertTrue(RUN["steam_emulator"](target))
+        self.assertEqual(RUN["steam_state"](target), ({"steam_api64"}, True, True))
+
+    def test_the_folder_cap_includes_the_start_root(self):
+        start = self.tmp / "Shelf"
+        install = self.tmp / "Install"
+        start.mkdir()
+        install.mkdir()
+        (install / "Game.exe").write_bytes(b"MZ")
+        for index in range(63):
+            (install / ("dir%02d" % index)).mkdir()
+        folders = RUN["steam_folders"](self.target(install, start))
+        self.assertLessEqual(len(folders), RUN["STEAM_SCAN_FOLDERS"])
+        self.assertNotIn(str(start.resolve()), folders)
 
     def test_a_neighboring_games_container_under_a_shared_start_is_not_searched(self):
         start = self.tmp / "Shelf"
@@ -411,8 +505,8 @@ class OwnSteamIdTest(Temp):
                     os.symlink(start / "B/steam_appid.txt", start / "steam_appid.txt")
                     expected = False
                 elif reach == "game":
-                    self.write("Shelf-game/A/steam_appid.txt", "123")
-                    os.symlink(folder / "steam_appid.txt", start / "steam_appid.txt")
+                    self.write("Shelf-game/A/assets/steam_appid.txt", "123")
+                    os.symlink(folder / "assets/steam_appid.txt", start / "steam_appid.txt")
                     expected = True
                 else:
                     (start / "steam_appid.txt").write_text("123")
@@ -426,38 +520,38 @@ class OwnSteamIdTest(Temp):
                 folder = start / "A"
                 folder.mkdir(parents=True)
                 (folder / "A.exe").write_bytes(b"MZ")
-                if reach.startswith("neighbor") or reach.startswith("inner"):
-                    self.write("Shelf-%s/B/steam_appid.txt" % reach, "456")
-                if reach.startswith("inner"):
-                    self.write("Shelf-%s/B/steam_settings/keep" % reach, "")
+                if reach.startswith("neighbor"):
+                    self.write("Shelf-%s/B/steam_settings/steam_appid.txt" % reach, "456")
+                if reach == "inner-neighbor":
+                    self.write("Shelf-inner-neighbor/B/steam_settings/steam_appid.txt", "456")
                 if reach == "neighbor":
                     os.symlink(start / "B/steam_settings", start / "steam_settings")
                     expected = False
                 elif reach == "game":
-                    self.write("Shelf-game/A/steam_settings/steam_appid.txt", "123")
-                    os.symlink(folder / "steam_settings", start / "steam_settings")
+                    self.write("Shelf-game/A/assets/settings/steam_appid.txt", "123")
+                    os.symlink(folder / "assets/settings", start / "steam_settings")
                     expected = True
                 elif reach == "root":
                     self.write("Shelf-root/steam_settings/steam_appid.txt", "123")
                     expected = True
                 elif reach == "inner-neighbor":
                     self.write("Shelf-inner-neighbor/steam_settings/keep", "")
-                    os.symlink(start / "B/steam_appid.txt", start / "steam_settings/steam_appid.txt")
+                    os.symlink(start / "B/steam_settings/steam_appid.txt", start / "steam_settings/steam_appid.txt")
                     expected = False
                 else:
-                    self.write("Shelf-inner-game/A/steam_settings/keep", "")
-                    self.write("Shelf-inner-game/A/steam_settings/steam_appid.txt", "123")
+                    self.write("Shelf-inner-game/A/assets/steam_appid.txt", "123")
                     (start / "steam_settings").mkdir()
-                    os.symlink(folder / "steam_settings/steam_appid.txt", start / "steam_settings/steam_appid.txt")
+                    os.symlink(folder / "assets/steam_appid.txt", start / "steam_settings/steam_appid.txt")
                     expected = True
                 self.assertEqual(RUN["own_steam_id"](self.target(folder, start)), expected)
 
     def test_an_app_id_between_the_exe_and_the_start_folder_counts(self):
-        folder = self.tmp / "Game"
-        (folder / "bin").mkdir(parents=True)
-        (folder / "bin/Game.exe").write_bytes(b"MZ")
-        self.write("Game/bin/steam_appid.txt", "123")
-        self.assertTrue(RUN["own_steam_id"](self.target(folder / "bin", folder)))
+        start = self.tmp / "Shelf"
+        folder = start / "bin" / "A"
+        folder.mkdir(parents=True)
+        (folder / "A.exe").write_bytes(b"MZ")
+        self.write("Shelf/bin/steam_appid.txt", "123")
+        self.assertTrue(RUN["own_steam_id"](self.target(folder, start)))
 
     def test_a_sibling_games_app_id_does_not_count(self):
         start = self.tmp / "Shelf"
@@ -496,8 +590,8 @@ class OwnSteamIdTest(Temp):
     def test_a_non_regular_app_id_is_not_opened(self):
         folder = self.game(app_id=None)
         os.mkfifo(str(folder / "steam_appid.txt"))
-        with mock.patch("builtins.open", side_effect=AssertionError("opened a non-regular file")):
-            self.assertFalse(RUN["own_steam_id"](self.target(folder)))
+        self.assertFalse(self.assert_no_fifo_reaches_fdopen(
+            lambda: RUN["own_steam_id"](self.target(folder))))
 
     def test_an_app_id_file_swapped_after_containment_is_not_read_from_outside(self):
         folder = self.game()
@@ -525,7 +619,7 @@ class OwnSteamIdTest(Temp):
         app_id = folder / "steam_appid.txt"
         app_id.write_text("620")
         client = folder / "steamclient64.dll"
-        client.write_bytes(b"MZ" + b"ISteamClient" + b"ISteamApps")
+        client.write_bytes(self.pe_bytes())
         other = rootfs / "root/Games/Other/steam_appid.txt"
         other.parent.mkdir(parents=True)
         other.write_text("456")
@@ -683,12 +777,34 @@ class SteamEmulatorTest(Temp):
 
     def test_a_stock_wrapper_does_not_disable_the_bridge(self):
         folder = self.game()
-        self.write("Game/steam_api64.dll", b"MZ SteamAPI_ISteamClient_GetISteamApps SteamAPI_Init")
+        self.write("Game/steam_api64.dll",
+                   self.pe_bytes((b"SteamAPI_ISteamClient_GetISteamApps SteamAPI_Init",)))
         self.assertEqual(RUN["steam_state"](self.target(folder)), (set(), False, False))
+
+    def test_a_stock_wrapper_with_an_app_id_keeps_the_machine_bridge(self):
+        folder = self.game()
+        self.write("Game/steam_api64.dll",
+                   self.pe_bytes((b"SteamAPI_ISteamClient_GetISteamApps SteamAPI_Init",)))
+        self.write("Game/steam_appid.txt", "123")
+        state = RUN["steam_state"](self.target(folder))
+        self.assertEqual(state, (set(), True, False))
+        env = {}
+        RUN["prefer_game_steam_client"](env, state)
+        self.assertNotIn("lsteamclient=d", env.get("WINEDLLOVERRIDES", ""))
+
+    def test_an_own_app_id_with_a_replacement_client_still_disables_the_bridge(self):
+        folder = self.game()
+        self.pe_dll("Game/steam_api64.dll")
+        self.write("Game/steam_appid.txt", "123")
+        state = RUN["steam_state"](self.target(folder))
+        self.assertEqual(state, ({"steam_api64"}, True, True))
+        env = {}
+        RUN["prefer_game_steam_client"](env, state)
+        self.assertIn("lsteamclient=d", env["WINEDLLOVERRIDES"])
 
     def test_a_replacement_client_disables_the_bridge(self):
         folder = self.game()
-        self.write("Game/steamclient64.dll", b"MZ ISteamClient020 ISteamApps008")
+        self.write("Game/steamclient64.dll", self.pe_bytes((b"ISteamClient020", b"ISteamApps008")))
         self.assertEqual(RUN["steam_state"](self.target(folder)), ({"steamclient64"}, False, True))
 
     def test_a_steam_title_never_reports_an_emulator(self):
@@ -846,6 +962,34 @@ class OverrideTest(Temp):
         self.assertIn("lsteamclient=d", value)
         self.assertLessEqual(len(("WINEDLLOVERRIDES=" + value + "\0").encode()), 131072)
 
+    def test_a_long_compact_group_is_passed_compact_to_the_stored_merge(self):
+        names = ",".join("dll%05d" % i for i in range(700)) + "=n,b"
+        self.assertGreater(len(RUN["merge_overrides"](names, "steam_api64=n,b;lsteamclient=d")), 8192)
+        env = {"WINEDLLOVERRIDES": names}
+        RUN["prefer_game_steam_client"](env, ({"steam_api64"}, False, True))
+        self.assertEqual(env["WINEDLLOVERRIDES"], names + ";steam_api64=n,b;lsteamclient=d")
+        self.assertLessEqual(len(env["WINEDLLOVERRIDES"]), 8192)
+        result = GAME_ENV["apply_config"](
+            env, {"version": 1, "games": {"2150000000": {"WINEDLLOVERRIDES": "foo=n"}}}, "2150000000")
+        overrides = result["WINEDLLOVERRIDES"]
+        self.assertIn(names, overrides)
+        self.assertIn("lsteamclient=d", overrides)
+        self.assertTrue(overrides.endswith(";foo=n"))
+        self.assertLessEqual(len(overrides), 8192)
+
+    def test_an_automatic_shortcut_default_does_not_satisfy_the_keyboard_helper_opt_out(self):
+        env = {}
+        RUN["prefer_game_steam_client"](env, ({"tabtip.exe"}, False, True))
+        self.assertIn("tabtip.exe=n,b", env["WINEDLLOVERRIDES"])
+        self.assertIn("tabtip.exe", env["DROIDDECK_AUTOMATIC_OVERRIDES"].split(";"))
+        note = GAME_ENV["keyboard_helper_off"](env)
+        self.assertIsNotNone(note)
+        self.assertTrue(env["WINEDLLOVERRIDES"].endswith("tabtip.exe=d"))
+        explicit = {"WINEDLLOVERRIDES": "tabtip.exe=b"}
+        RUN["prefer_game_steam_client"](explicit, ({"tabtip.exe"}, False, True))
+        self.assertEqual(explicit["WINEDLLOVERRIDES"], "tabtip.exe=b;lsteamclient=d")
+        self.assertIsNone(GAME_ENV["keyboard_helper_off"](explicit))
+
     def test_a_compact_override_that_cannot_take_defaults_keeps_the_caller_value(self):
         names = ",".join("s%07d" % i for i in range(14561)) + "=n,b"
         self.assertLessEqual(len(("WINEDLLOVERRIDES=" + names + "\0").encode()), 131072)
@@ -918,6 +1062,12 @@ class OverrideTest(Temp):
                 self.assertEqual(parser('dxgi,"d3d11"=n'), "dxgi=n")
                 self.assertEqual(parser("dxgi=b", 'dxgi, "d3d11"\td3d9=n'), "dxgi=n;d3d9=n")
                 self.assertEqual(parser('foo="bad";bar=d'), "bar=d")
+
+    def test_a_nul_free_mode_is_kept_when_another_token_is_quoted(self):
+        for parser in (RUN["merge_overrides"], GAME_ENV["merge_overrides"]):
+            with self.subTest(parser=parser):
+                self.assertEqual(parser('d3d11=n,"unused"'), 'd3d11=n,"unused"')
+                self.assertEqual(parser("d3d11=b", 'd3d11=n,"unused"'), 'd3d11=n,"unused"')
 
     def test_a_stored_override_is_appended_once(self):
         result = GAME_ENV["apply_config"](
