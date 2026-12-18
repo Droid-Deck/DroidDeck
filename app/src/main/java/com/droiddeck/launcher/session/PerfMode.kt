@@ -96,6 +96,7 @@ object PerfMode {
         var heldHz: Float = 0f
             private set
         val isHeld: Boolean get() = heldHz > 1f
+        val hasHoldState: Boolean get() = isHeld || consecutiveHolds > 0
         private var consecutiveHolds: Int = 0
         private var heldAvailableRates: IntArray? = null
 
