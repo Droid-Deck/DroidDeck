@@ -1760,12 +1760,16 @@ class Helper:
                     verified = selections(list(sampled))
                 except (RuntimeError, TimeoutError) as e:
                     say("rechecking Steam selections failed, retrying (%s)" % e)
+                    self.valve_names = None
                     return False
                 if verified != sampled:
+                    self.valve_names = None
                     return False
                 if request != COMPAT["read_json"](COMPAT["state_path"]("request.json")):
+                    self.valve_names = None
                     return False
                 if original != COMPAT["read_game_requests"]()[1]:
+                    self.valve_names = None
                     return False
             completed = []
             try:
