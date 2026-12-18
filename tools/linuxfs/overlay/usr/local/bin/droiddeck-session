@@ -1723,7 +1723,7 @@ case $mode in
     }
     [ -n "${DD_DESKTOP:-}" ] || dd_job _dd_job_properties
     steam_hold_launch() {
-      local game=$1 appid=$1 shortcut= waited=0 status=0
+      local game=$1 appid=$1 shortcut= waited=0 status=0 continued=
       _dd_focused() { xprop -root GAMESCOPE_FOCUSED_APP 2>/dev/null | sed -n 's/.*= *//p'; }
       _dd_starting() { pgrep -f "reaper SteamLaunch AppId=$appid( |$)" >/dev/null 2>&1; }
       _dd_hand_off() {
@@ -1750,6 +1750,7 @@ case $mode in
       while [ "$(_dd_focused)" = 769 ] && [ "$waited" -lt 120 ]; do
         if /usr/local/bin/droiddeck-agent --steam-clear-pending-interstitial "$appid" >/dev/null 2>&1; then
           echo "== steam: continued a pending launch step for $game"
+          continued=1
         fi
         sleep 1
         waited=$((waited + 1))
@@ -1767,7 +1768,9 @@ case $mode in
             return 0
           elif [ "$(_dd_focused)" = 769 ]; then
             echo "== steam: clearing the pending launch interstitial for $game (overview status $status)"
-            if ! /usr/local/bin/droiddeck-agent --steam-clear-pending-interstitial "$appid" >/dev/null 2>&1; then
+            if /usr/local/bin/droiddeck-agent --steam-clear-pending-interstitial "$appid" >/dev/null 2>&1; then
+              continued=1
+            elif [ -z "$continued" ]; then
               echo "== steam: launching the requested game again $game"
               _dd_hand_off
             fi
