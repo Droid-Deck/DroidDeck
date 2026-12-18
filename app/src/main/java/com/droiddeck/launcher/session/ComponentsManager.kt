@@ -85,6 +85,9 @@ object ComponentsManager {
 
     private val lock = Any()
 
+    private fun sha256String(value: String): String =
+        MessageDigest.getInstance("SHA-256").digest(value.toByteArray()).joinToString("") { "%02x".format(it.toInt() and 0xff) }
+
     private fun componentWriteKey(context: Context, proton: Proton): String {
         val base = runCatching { root(context).canonicalFile }.getOrElse { root(context).absoluteFile }
         val real = runCatching { proton.dir.canonicalFile }.getOrNull()
@@ -94,7 +97,22 @@ object ComponentsManager {
             real.path.startsWith(base.path.trimEnd('/') + "/") -> real.path.removePrefix(base.path.trimEnd('/'))
             else -> proton.guestPath
         }.trimEnd('/').ifEmpty { "/" }
-        return MessageDigest.getInstance("SHA-256").digest(guest.toByteArray()).joinToString("") { "%02x".format(it.toInt() and 0xff) }
+        return sha256String(guest)
+    }
+
+    // The launch selector keeps its own rollback journal beside the Manager's active package. Record
+    // the paths the Manager writes so the selector retires older baselines explicitly, even when the
+    // new package has the same bytes as the selector's applied file.
+    private fun recordComponentHandoff(context: Context, proton: Proton, comp: String, rels: Collection<String>) {
+        val dir = File(root(context), "$LAUNCH_DIR/applied/${componentWriteKey(context, proton)}/${sha256String(proton.version)}")
+        if (!File(dir, "files.tsv").isFile) return
+        val marker = File(dir, "manager-handoff.tsv")
+        val lines = LinkedHashSet<String>()
+        if (marker.isFile) runCatching { marker.readLines() }.getOrDefault(emptyList()).forEach { if (it.isNotEmpty()) lines += it }
+        rels.forEach { rel -> if (rel.isNotEmpty() && '\t' !in rel) lines += "$comp\t$rel" }
+        val tmp = File(dir, marker.name + ".tmp")
+        writeSynced(tmp, lines.joinToString("\n", postfix = "\n"))
+        check(tmp.renameTo(marker)) { "Could not record component ownership handoff" }
     }
 
     private fun pendingComponentRecovery(context: Context, proton: Proton): Boolean {
@@ -842,6 +860,7 @@ object ComponentsManager {
         requireFits(p, info)
         ensureOriginal(context, p, info.comp, state)
         val hashes = installFiles(context, p.dir, info.comp, wcp)
+        recordComponentHandoff(context, p, info.comp, hashes.keys)
         state.sub("active").sub(p.id).put(info.comp, JSONObject()
             .put("file", wcp.name).put("label", info.version).put("protonVersion", p.version)
             .put("files", JSONObject(hashes.filterKeys { owned(info.comp, it) } as Map<*, *>))
@@ -878,7 +897,8 @@ object ComponentsManager {
     private fun applyOriginal(context: Context, p: Proton, comp: String, protonVersion: String, wcp: File, state: JSONObject) {
         val current = protonVersion == safeName(p.version)
         if (!current) ensureOriginal(context, p, comp, state)
-        installFiles(context, p.dir, comp, wcp)
+        val hashes = installFiles(context, p.dir, comp, wcp)
+        recordComponentHandoff(context, p, comp, hashes.keys)
         val active = state.sub("active").sub(p.id)
         if (current) active.remove(comp)
         else active.put(comp, JSONObject().put("file", "original $protonVersion").put("label", "Original from $protonVersion")

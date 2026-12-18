@@ -200,7 +200,7 @@ class GogMaintenance(unittest.TestCase):
             raise subprocess.CalledProcessError(1, ["/proton", "run", "wineboot.exe", "-u"], stderr=b"incomplete component change")
 
         with mock.patch.dict(G, {"runner": lambda *a: ("/proton", {"STEAM_COMPAT_DATA_PATH": str(self.folder / "prefix"), "DROIDDECK_GOG_MAINTENANCE": "1"}, str(self.folder / "prefix")),
-                                 "active": lambda *a: []}), \
+                                 "active": lambda *a: [], "component_admission_supported": lambda *a: True}), \
              mock.patch.object(G["runpy"], "run_path", return_value={"main": setup_main}), \
              mock.patch.object(G["subprocess"], "run", side_effect=refuse), \
              mock.patch.object(G["subprocess"], "Popen") as spawn:
@@ -234,7 +234,7 @@ class GogMaintenance(unittest.TestCase):
             return mock.Mock(returncode=1, stderr="droiddeck-proton: components: proton has an incomplete component change")
 
         with mock.patch.dict(G, {"runner": lambda *a: ("/proton", {"STEAM_COMPAT_DATA_PATH": str(self.folder / "prefix"), "DROIDDECK_GOG_MAINTENANCE": "1"}, str(self.folder / "prefix")),
-                                 "active": lambda *a: []}), \
+                                 "active": lambda *a: [], "component_admission_supported": lambda *a: True}), \
              mock.patch.object(G["runpy"], "run_path", return_value={"main": setup_main}), \
              mock.patch.object(G["subprocess"], "run", side_effect=refuse), \
              mock.patch.object(G["subprocess"], "Popen") as spawn:
@@ -267,7 +267,7 @@ class GogMaintenance(unittest.TestCase):
             calls.append(("patch", kwargs["env"]["STEAM_COMPAT_DATA_PATH"]))
             return fake
         with mock.patch.dict(G, {"runner": lambda *a: ("/proton", {"STEAM_COMPAT_DATA_PATH": str(self.folder / "prefix"), "DROIDDECK_GOG_MAINTENANCE": "1"}, str(self.folder / "prefix")),
-                                 "active": lambda *a: []}), \
+                                 "active": lambda *a: [], "component_admission_supported": lambda *a: True}), \
              mock.patch.object(G["runpy"], "run_path", return_value={"main": setup_main}), \
              mock.patch.object(G["subprocess"], "run", return_value=mock.Mock(returncode=0)) as admit, \
              mock.patch.object(G["subprocess"], "Popen", side_effect=spawn):
@@ -304,7 +304,7 @@ class GogMaintenance(unittest.TestCase):
                 return mock.Mock(returncode=0, stdout="DROIDDECK_COMPONENTS_ADMISSION=ok\n", stderr="")
             return mock.Mock(returncode=1, stdout="", stderr="")
         with mock.patch.dict(G, {"runner": lambda *a: ("/proton", {"STEAM_COMPAT_DATA_PATH": str(self.folder / "prefix"), "DROIDDECK_GOG_MAINTENANCE": "1"}, str(self.folder / "prefix")),
-                                 "active": lambda *a: []}), \
+                                 "active": lambda *a: [], "component_admission_supported": lambda *a: True}), \
              mock.patch.object(G["runpy"], "run_path", return_value={"main": setup_main}), \
              mock.patch.object(G["subprocess"], "run", side_effect=run_command), \
              mock.patch.object(G["subprocess"], "Popen") as spawn:
@@ -331,13 +331,25 @@ class GogMaintenance(unittest.TestCase):
         self.assertEqual(original_status, G["read"](self.control / "patch-status.json"))
 
     def test_unsupported_component_admission_does_not_block_the_patch(self):
-        with mock.patch.object(G["subprocess"], "run", return_value=mock.Mock(
-                returncode=1, stdout="", stderr="droiddeck-fex: unknown verb component-admission-check")):
-            G["check_component_gate"]({"/proton": None}, {})
-        with mock.patch.object(G["subprocess"], "run", return_value=mock.Mock(
-                returncode=1, stdout="", stderr="droiddeck-proton: components: proton has an incomplete component change")):
-            with self.assertRaises(ValueError):
+        with mock.patch.dict(G, {"component_admission_supported": lambda *a: True}):
+            with mock.patch.object(G["subprocess"], "run", return_value=mock.Mock(
+                    returncode=1, stdout="", stderr="droiddeck-fex: unknown verb component-admission-check")):
                 G["check_component_gate"]({"/proton": None}, {})
+            with mock.patch.object(G["subprocess"], "run", return_value=mock.Mock(
+                    returncode=1, stdout="", stderr="droiddeck-proton: components: proton has an incomplete component change")):
+                with self.assertRaises(ValueError):
+                    G["check_component_gate"]({"/proton": None}, {})
+
+    def test_component_gate_skips_older_commands_and_bounds_supported_checks(self):
+        tool = self.folder / "tool"; tool.mkdir()
+        command = tool / "proton"
+        with mock.patch.object(G["subprocess"], "run") as run:
+            G["check_component_gate"](str(command), {})
+            run.assert_not_called()
+        (tool / "component-admission").write_text("components-v1\n")
+        with mock.patch.object(G["subprocess"], "run", side_effect=subprocess.TimeoutExpired([str(command)], 30)) as run:
+            G["check_component_gate"](str(command), {})
+            self.assertEqual(30, run.call_args.kwargs["timeout"])
 
 
 if __name__ == "__main__":

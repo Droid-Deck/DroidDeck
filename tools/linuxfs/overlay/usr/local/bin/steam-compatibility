@@ -41,7 +41,9 @@ UPDATE_REQUIRED = 2
 REQUEST_HANDOFF_SECONDS = 30
 PLAYABLE_TYPES = frozenset(("game", "demo", "application", "beta"))
 COMPAT_DIR = os.path.join(os.environ.get("HOME", "/root"), ".local", "share", "droiddeck-compat")
-OWN_FILES = ("toolmanifest.vdf", "compatibilitytool.vdf", LAUNCHER)
+ADMISSION_FILE = "component-admission"
+ADMISSION_SUPPORTED = "components-v1\n"
+OWN_FILES = ("toolmanifest.vdf", "compatibilitytool.vdf", LAUNCHER, ADMISSION_FILE)
 COMPAT_TOOL_VDF = """"compatibilitytools"
 {
 	"compat_tools"
@@ -390,7 +392,8 @@ finally:
   local -A cm_old_applied=()
   local -A cm_old_ref=()
   local -A cm_latest_backup=()
-  local -a cm_staged=() cm_added=() cm_superseded=()
+  local -a cm_staged=() cm_added=() cm_superseded=() cm_handoff_refs=()
+  local cm_handoff_removed=0
   cm_orig="$cm_state/files.tsv"
   cm_backup="$cm_state/original"
   [ -n "${DROIDDECK_POWERVR_RUNTIME:-}" ] && cm_owned[dxvk]=1
@@ -478,6 +481,43 @@ finally:
     return 1
   fi
   if [ -e "$cm_state/updating" ] || [ -L "$cm_state/updating" ]; then cm_had_marker=1; fi
+  # Components Manager writes this file under the same writer lock when it installs a package or
+  # restore. It hands ownership of those paths over explicitly even when the bytes are unchanged,
+  # so a later launch must not replay the selector's older baseline over the Manager selection.
+  if [ -f "$cm_state/manager-handoff.tsv" ]; then
+    if ! { : < "$cm_state/manager-handoff.tsv"; } 2>/dev/null; then
+      echo "droiddeck-proton: components: could not read the manager handoff for $cm_tool" >&2
+      return 1
+    fi
+    while IFS=$'\\t' read -r cm_c cm_r; do
+      [ -n "$cm_c" ] && [ -n "$cm_r" ] || continue
+      cm_apply_key="$cm_c"$'\\t'"$cm_r"
+      [ -n "${cm_saved[$cm_apply_key]+x}" ] || continue
+      if [ "${cm_saved[$cm_apply_key]}" = f ]; then
+        cm_handoff_refs+=("${cm_backup_ref[$cm_apply_key]:-$(cm_backup_hash "$cm_c" "$cm_r")}")
+      fi
+      unset "cm_saved[$cm_apply_key]" "cm_applied[$cm_apply_key]" "cm_backup_ref[$cm_apply_key]"
+      cm_handoff_removed=1
+    done < "$cm_state/manager-handoff.tsv"
+    if [ "$cm_handoff_removed" = 1 ]; then
+      if ! cm_persist; then
+        echo "droiddeck-proton: components: could not save the original component state after the manager handoff" >&2
+        return 1
+      fi
+      for cm_ref in "${cm_handoff_refs[@]}"; do
+        cm_used=0
+        for cm_key in "${!cm_saved[@]}"; do
+          [ "${cm_backup_ref[$cm_key]:-}" = "$cm_ref" ] && { cm_used=1; break; }
+        done
+        [ "$cm_used" = 0 ] && rm -f "$cm_backup/$cm_ref"
+      done
+    fi
+    if ! rm -f "$cm_state/manager-handoff.tsv"; then
+      echo "droiddeck-proton: components: could not clear the manager handoff for $cm_tool" >&2
+      return 1
+    fi
+    [ "$cm_handoff_removed" = 1 ] && rmdir "$cm_backup" "$cm_state" 2>/dev/null || true
+  fi
   # A writer that changed a restored file while the tool was idle (Components Manager restoring
   # its own stock package) supersedes that completed baseline; an interrupted change (marker)
   # keeps its baseline so the next launch or recovery can restore it.
@@ -1502,6 +1542,7 @@ def adopt_extras(tools):
         wrapper = os.path.join(tool_dir, EXTRA_WRAPPER)
         try:
             write_changed(wrapper, extra_wrapper_sh(entry_point), 0o755)
+            write_changed(os.path.join(tool_dir, ADMISSION_FILE), ADMISSION_SUPPORTED)
             write_changed(manifest, EXTRA_MANIFEST_VDF)
             write_changed(compat_vdf, EXTRA_COMPAT_TOOL_VDF % (name, display_name(entry)))
             legacy_wrapper = os.path.join(tool_dir, LEGACY_EXTRA_WRAPPER)
@@ -2634,6 +2675,7 @@ def build_tool(tool_dir, depot, sources=SOURCES, name=TOOL):
     write_changed(os.path.join(tool_dir, "compatibilitytool.vdf"), COMPAT_TOOL_VDF % (name, display_name(
         os.path.basename(depot).replace(" (ARM64)", " ARM64") if depot else "Proton ARM64")))
     write_changed(os.path.join(tool_dir, LAUNCHER), launcher_sh(sources), 0o755)
+    write_changed(os.path.join(tool_dir, ADMISSION_FILE), ADMISSION_SUPPORTED)
 
 
 def build_fex_tool(tool_dir):

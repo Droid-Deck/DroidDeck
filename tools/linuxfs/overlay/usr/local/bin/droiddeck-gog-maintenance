@@ -217,12 +217,18 @@ def status(folder):
     return 0
 
 
+def component_admission_supported(command):
+    return (Path(command).parent / "component-admission").is_file()
+
+
 def check_component_gate(command, env):
+    if not component_admission_supported(command):
+        return
     probe = dict(env)
     probe["DROIDDECK_COMPONENTS_CHECK_ONLY"] = "1"
     try:
-        result = subprocess.run([command, "run", "component-admission-check"], env=probe, capture_output=True, text=True)
-    except OSError:
+        result = subprocess.run([command, "run", "component-admission-check"], env=probe, capture_output=True, text=True, timeout=30)
+    except (OSError, subprocess.TimeoutExpired):
         return
     if result.returncode:
         stderr = result.stderr if isinstance(result.stderr, str) else ""

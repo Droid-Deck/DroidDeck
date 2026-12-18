@@ -188,6 +188,25 @@ class ComponentsRepublishTest {
         }
     }
 
+    @Test fun aManagerSwapRecordsAnExplicitSelectorOwnershipHandoff() {
+        proton("DroidDeck-Proton 11-11.8", "DroidDeck-Proton-11-11.8")
+        packageFile()
+        val guest = "/root/.local/share/Steam/steamapps/common/DroidDeck-Proton 11-11.8"
+        val digest = java.security.MessageDigest.getInstance("SHA-256")
+            .digest(guest.toByteArray()).joinToString("") { "%02x".format(it.toInt() and 0xff) }
+        val build = java.security.MessageDigest.getInstance("SHA-256")
+            .digest("DroidDeck-Proton-11-11.8".toByteArray()).joinToString("") { "%02x".format(it.toInt() and 0xff) }
+        val state = File(LinuxRuntime.rootDir(context), "root/.local/share/droiddeck-components/applied/$digest/$build").apply { mkdirs() }
+        val journal = File(state, "files.tsv")
+        journal.writeText("fex\t$dll\tf\t${java.security.MessageDigest.getInstance("SHA-256").digest("d2rfix28 wow64".toByteArray()).joinToString("") { "%02x".format(it.toInt() and 0xff) }}\tbackup\n")
+        assertTrue(ComponentsManager.swap(context, "DroidDeck-Proton_11-11.8", fex).contains("FEX"))
+        val marker = File(state, "manager-handoff.tsv")
+        assertTrue(marker.isFile)
+        assertTrue(marker.readText().lines().any { it == "fex\t$dll" })
+        assertTrue(journal.isFile)
+        state.deleteRecursively()
+    }
+
     @Test fun withNoSelectionsNothingIsPublished() {
         proton("DroidDeck-Proton 11-11.8", "DroidDeck-Proton-11-11.8")
 
