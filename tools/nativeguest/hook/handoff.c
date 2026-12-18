@@ -2212,19 +2212,27 @@ static pid_t ddh_reap_exited(ddh_wait4_f real, pid_t pid, int *status, int keep,
     return 0;
 }
 
+// A nested wait from a signal handler needs its own timer. Rearm a one-shot so a
+// slow scan never leaves periodic expirations queued for the next look.
+static void ddh_close_timer(void *arg) {
+    int fd = *(int *)arg;
+    if (fd >= 0) syscall(SYS_close, fd);
+}
+
 // A pause between two looks of a wait, or -1 (EINTR) when a signal's handler interrupted it: 1 ms at
 // first, doubled every second pause up to 20 ms (*naps counts this wait's pauses). A shell that has one
 // handed-off child running waits for every other child here, and most of those end within a few
 // milliseconds: a fixed 20 ms made each command of the session's scripts last 20 ms or a multiple.
 // The read of a timerfd restarts, as a wait does, after a handler installed with SA_RESTART;
 // nanosleep() never does.
-static int ddh_nap(int *naps) {
-    pthread_testcancel();  // as the wait it stands for would be: nothing is held here
+static int ddh_nap(int *naps, int *timer) {
+    pthread_testcancel();
     int step = *naps / 2;
     long ns = step >= 5 ? 20L * 1000 * 1000 : (1L << step) * 1000 * 1000;
     if (ns > 20L * 1000 * 1000) ns = 20L * 1000 * 1000;
     if (*naps < 64) (*naps)++;
-    int fd = (int)syscall(SYS_timerfd_create, CLOCK_MONOTONIC, O_CLOEXEC);
+    if (*timer < 0) *timer = (int)syscall(SYS_timerfd_create, CLOCK_MONOTONIC, O_CLOEXEC);
+    int fd = *timer;
     if (fd < 0) {
         struct timespec ts = {0, ns};
         nanosleep(&ts, NULL);
@@ -2232,17 +2240,21 @@ static int ddh_nap(int *naps) {
     }
     struct itimerspec when = {{0, 0}, {0, ns}};
     uint64_t ticks;
-    long r = syscall(SYS_timerfd_settime, fd, 0, &when, NULL) == 0 ? syscall(SYS_read, fd, &ticks, sizeof(ticks)) : 0;
-    int err = errno;
-    syscall(SYS_close, fd);
-    if (r < 0 && err == EINTR) {
-        errno = EINTR;
-        return -1;
+    if (syscall(SYS_timerfd_settime, fd, 0, &when, NULL) < 0) {
+        if (errno == EBADF || errno == EINVAL) *timer = -1;
+        else {
+            ddh_close_timer(timer);
+            *timer = -1;
+        }
+        return 0;
     }
+    long r = syscall(SYS_read, fd, &ticks, sizeof(ticks));
+    if (r < 0 && errno == EINTR) return -1;
+    if (r < 0 && errno == EBADF) *timer = -1;
     return 0;
 }
 
-static pid_t ddh_wait(pid_t pid, int *status, int options, struct rusage *ru) {
+static pid_t ddh_wait(pid_t pid, int *status, int options, struct rusage *ru, int *timer) {
     ddh_wait4_f real = ddh_real_wait4();
     if (!real) {
         errno = ENOSYS;
@@ -2282,7 +2294,7 @@ static pid_t ddh_wait(pid_t pid, int *status, int options, struct rusage *ru) {
                 errno = EINTR;
                 return -1;
             }
-            interrupted = ddh_nap(&naps) != 0;
+            interrupted = ddh_nap(&naps, timer) != 0;
             continue;
         }
         pid_t done = pid <= 0 ? ddh_reap_exited(real, pid, status, 0, options & (__WALL | __WNOTHREAD)) : 0;
@@ -2361,7 +2373,7 @@ static pid_t ddh_wait(pid_t pid, int *status, int options, struct rusage *ru) {
             errno = EINTR;
             return -1;
         }
-        interrupted = ddh_nap(&naps) != 0;
+        interrupted = ddh_nap(&naps, timer) != 0;
     }
 }
 
@@ -2370,8 +2382,17 @@ static pid_t ddh_wait(pid_t pid, int *status, int options, struct rusage *ru) {
 static pid_t ddh_wait_as_thread(pid_t pid, int *status, int options, struct rusage *ru) {
     pid_t outer = t_ddh_only_thread;
     t_ddh_only_thread = (options & __WNOTHREAD) ? (pid_t)syscall(SYS_gettid) : 0;
-    pid_t r = ddh_wait(pid, status, options, ru);
-    int saved = errno;
+    int timer = -1, saved;
+    pid_t r;
+    if (options & WNOHANG) {
+        r = ddh_wait(pid, status, options, ru, &timer);
+        saved = errno;
+    } else {
+        pthread_cleanup_push(ddh_close_timer, &timer);
+        r = ddh_wait(pid, status, options, ru, &timer);
+        saved = errno;
+        pthread_cleanup_pop(1);
+    }
     t_ddh_only_thread = outer;
     errno = saved;
     return r;
@@ -2388,7 +2409,7 @@ static int ddh_translated_waitid(idtype_t idtype, id_t id, siginfo_t *info, int 
     return ddh_waitid_ids(ddh_libc_waitid, idtype, id, info, options);
 }
 
-static int ddh_waitid(idtype_t idtype, id_t id, siginfo_t *info, int options) {
+static int ddh_waitid(idtype_t idtype, id_t id, siginfo_t *info, int options, int *timer) {
     typedef int (*f_t)(idtype_t, id_t, siginfo_t *, int);
     if (!ddh_libc_waitid) ddh_libc_waitid = (ddh_waitid_f)dlsym(RTLD_NEXT, "waitid");
     f_t real = ddh_libc_waitid ? ddh_translated_waitid : NULL;
@@ -2493,15 +2514,23 @@ static int ddh_waitid(idtype_t idtype, id_t id, siginfo_t *info, int options) {
             errno = EINTR;
             return -1;
         }
-        interrupted = ddh_nap(&naps) != 0;
+        interrupted = ddh_nap(&naps, timer) != 0;
     }
 }
 
 int waitid(idtype_t idtype, id_t id, siginfo_t *info, int options) {
     pid_t outer = t_ddh_only_thread;
     t_ddh_only_thread = (options & __WNOTHREAD) ? (pid_t)syscall(SYS_gettid) : 0;
-    int r = ddh_waitid(idtype, id, info, options);
-    int saved = errno;
+    int timer = -1, saved, r;
+    if (options & WNOHANG) {
+        r = ddh_waitid(idtype, id, info, options, &timer);
+        saved = errno;
+    } else {
+        pthread_cleanup_push(ddh_close_timer, &timer);
+        r = ddh_waitid(idtype, id, info, options, &timer);
+        saved = errno;
+        pthread_cleanup_pop(1);
+    }
     t_ddh_only_thread = outer;
     errno = saved;
     return r;
