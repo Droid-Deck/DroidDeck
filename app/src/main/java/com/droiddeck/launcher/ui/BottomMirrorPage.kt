@@ -188,7 +188,7 @@ internal fun MirrorPanel(actions: BottomPageActions) {
     }
 }
 
-/** Whether the mirror's options card is open, toggled from the bar so the mirror keeps the whole panel. */
+//  Whether the mirror's options card is open, toggled from the bar so the mirror keeps the whole panel.
 internal object MirrorOptions {
     val open = androidx.compose.runtime.mutableStateOf(false)
 }
