@@ -4580,6 +4580,8 @@
     <string name="epic_client_install">Install</string>
     <string name="library_filter_added">Added</string>
     <string name="library_filter">Filter</string>
+    <string name="library_filter_mac_build">Has a Mac build</string>
+    <string name="library_no_known_mac_builds">No Steam games with a known Mac build.</string>
     <string name="library_random">Random game</string>
     <string name="library_filter_installed">Installed only</string>
     <string name="library_filter_all_owned">All owned games</string>

@@ -13,6 +13,22 @@ import org.junit.Test
 class LibraryEntriesTest {
     private fun owned(store: Store, id: String, title: String = id) = CatalogItem(store, id, title, imageUrl = null, owned = true)
 
+    @Test fun macBuildFilterUsesOnlyRealSteamAppIdsOnSteamAndAllGames() {
+        val rows = libraryEntries(
+            listOf(
+                Library.SteamGame(1562430, "DREDGE", null, "internal"),
+                Library.SteamGame(123, "Soundtrack", null, "internal", soundtrack = true),
+                Library.SteamGame(456, "Shortcut", null, Library.ADDED),
+            ),
+            mapOf(Store.STEAM to listOf(owned(Store.STEAM, "1091500")), Store.GOG to listOf(owned(Store.GOG, "1091500"))),
+            emptySet(),
+        )
+        assertEquals(listOf(1562430, 1091500), rows.mapNotNull { it.macFilterAppId() })
+        assertTrue(supportsMacBuildFilter(LIBRARY_ALL))
+        assertTrue(supportsMacBuildFilter(Library.SOURCE_STEAM))
+        assertFalse(supportsMacBuildFilter(Store.GOG.id))
+    }
+
     @Test fun anInstalledStoreGameClaimsItsOwnedProductSoItShowsOnce() {
         val games = listOf(
             Library.SteamGame(440, "Team Fortress 2", null, "Steam library"),

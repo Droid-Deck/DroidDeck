@@ -33,6 +33,30 @@ class SteamPicsTest {
         assertEquals(listOf("vcredist2019_dll" to "VC++ 2019"), WinCompSources.steamDepots(info.sharedDepots))
     }
 
+    @Test fun macBuildFilterUsesThePlatformTokenNotAnArmCompatibilityClaim() {
+        fun flag(systems: String) =
+            SteamAppInfo.infoOf(mapOf("common" to mapOf("oslist" to systems))).hasMacBuild
+        assertEquals(true, flag("windows,macos"))
+        assertEquals(true, flag(" macos , linux "))
+        assertEquals(false, flag("windows,linux"))
+        assertEquals(false, flag("notmacos"))
+    }
+
+    @Test fun filterBackfillsOldCacheWithoutDroppingSharedDepotMetadata() {
+        File(app.filesDir, "steam-appinfo.json").writeText(
+            """{"1562430":{"name":"DREDGE","depots":["228988"]}}"""
+        )
+        SteamAppInfo.pics = { ids ->
+            assertEquals(listOf(1562430), ids)
+            mapOf(1562430 to SteamAppInfo.Info("DREDGE", emptyList(), true))
+        }
+        assertNull(SteamAppInfo.info(app, 1562430)?.hasMacBuild)
+        assertTrue(SteamAppInfo.lookup(app, listOf(1562430), requireMacBuild = true))
+        assertEquals(true, SteamAppInfo.info(app, 1562430)?.hasMacBuild)
+        assertEquals(listOf("228988"), SteamAppInfo.info(app, 1562430)?.sharedDepots)
+        assertFalse(SteamAppInfo.lookup(app, listOf(1562430), requireMacBuild = true))
+    }
+
     private fun message(emsg: Int, body: ByteArray): ByteArray =
         ByteBuffer.allocate(8 + body.size).order(ByteOrder.LITTLE_ENDIAN).putInt(emsg or 0x80000000.toInt()).putInt(0).put(body).array()
 
