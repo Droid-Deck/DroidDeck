@@ -196,6 +196,34 @@ class SteamControllerBleTest {
         assertTrue(handler.hasMessages(0))
     }
 
+    @Test fun suspendedSessionDoesNotScheduleRetriesWhenPermissionIsDenied() {
+        val app = RuntimeEnvironment.getApplication()
+        val adapter = BluetoothAdapter.getDefaultAdapter()
+        shadowOf(adapter).setEnabled(true)
+        shadowOf(app).denyPermissions(Manifest.permission.BLUETOOTH_CONNECT)
+
+        val prevSuspended = com.droiddeck.launcher.session.SessionState.suspended
+        com.droiddeck.launcher.session.SessionState.suspended = true
+        try {
+            shadowOf(handler.looper).idle()
+            assertTrue(ReflectionHelpers.getField<Boolean>(controller, "awaitingPermission"))
+            assertFalse(handler.hasMessages(0))
+
+            controller.retryIfPermitted()
+            shadowOf(handler.looper).idle()
+            assertTrue(ReflectionHelpers.getField<Boolean>(controller, "awaitingPermission"))
+            assertFalse(handler.hasMessages(0))
+
+            shadowOf(app).grantPermissions(Manifest.permission.BLUETOOTH_CONNECT)
+            controller.retryIfPermitted()
+            shadowOf(handler.looper).idle()
+            assertFalse(ReflectionHelpers.getField<Boolean>(controller, "awaitingPermission"))
+            assertTrue(handler.hasMessages(0))
+        } finally {
+            com.droiddeck.launcher.session.SessionState.suspended = prevSuspended
+        }
+    }
+
     @Config(shadows = [ThrowingBondedAdapter::class])
     @Test fun securityExceptionFromBondedDevicesStopsPolling() {
         val app = RuntimeEnvironment.getApplication()

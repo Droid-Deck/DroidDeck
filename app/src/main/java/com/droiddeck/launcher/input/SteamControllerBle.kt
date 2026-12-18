@@ -104,16 +104,16 @@ class SteamControllerBle(private val context: Context, router: InputRouter? = nu
 
     private fun connect() {
         if (stopped || slotOwner !== this || !running || gatt != null) return
-        if (SessionState.suspended) {
-            awaitingPermission = false
-            scheduleRetry()
-            return
-        }
         if (!hasBluetoothConnectPermission(context)) {
             if (!awaitingPermission) {
                 awaitingPermission = true
                 Log.i(TAG, "BLUETOOTH_CONNECT permission not granted; pausing Steam Controller BLE lookup")
             }
+            return
+        }
+        if (SessionState.suspended) {
+            awaitingPermission = false
+            scheduleRetry()
             return
         }
         val adapter = (context.getSystemService(Context.BLUETOOTH_SERVICE) as? BluetoothManager)?.adapter
