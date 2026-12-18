@@ -488,7 +488,7 @@ object ComponentUpdater {
         val restoredByProton = mutableMapOf<String, String>()
         for (p in candidates) {
             val previousByProton = ls.optJSONObject("previousByProton")
-            val recordedPrevious = previousByProton?.optString(p.id)?.takeIf { it.isNotEmpty() }
+            val recordedPrevious = previousByProton?.takeIf { it.has(p.id) }?.optString(p.id)
             val targetBack = if (recordedPrevious == null) back else recordedPrevious.takeIf { previous ->
                 previous == ComponentUpdates.ORIGINAL || (ComponentsManager.isStored(context, previous) &&
                     (!ComponentUpdates.needsArm64x(line, listOf(ComponentsManager.arm64x(context, p, comp))) ||
@@ -520,8 +520,17 @@ object ComponentUpdater {
             .put("since", latestStamp(context)).put("failed", JSONObject())
         if (back == ComponentUpdates.ORIGINAL) ls.obj("restore").let { restore -> unfinished.forEach { restore.put(it.id, bad) } }
         val label = ComponentsManager.LABEL[comp]
-        val shown = back.ifEmpty { context.getString(R.string.comp_tag_original) }.removeSuffix(".wcp")
-        val note = context.getString(R.string.comp_auto_rolled_back, label, bad.removeSuffix(".wcp"), shown)
+        val destinations = restoredByProton.values.toSet()
+        val shown = (destinations.singleOrNull() ?: back).ifEmpty { context.getString(R.string.comp_tag_original) }.removeSuffix(".wcp")
+        val note = if (destinations.size <= 1) {
+            context.getString(R.string.comp_auto_rolled_back, label, bad.removeSuffix(".wcp"), shown)
+        } else {
+            val details = restoredByProton.entries.joinToString("; ") { (id, target) ->
+                val name = protons.firstOrNull { it.id == id }?.name ?: id
+                "$name: ${target.ifEmpty { context.getString(R.string.comp_tag_original) }.removeSuffix(".wcp")}"
+            }
+            "${context.getString(R.string.comp_auto_rolled_back, label, bad.removeSuffix(".wcp"), shown)} ($details)"
+        }
         Log.w(TAG, note)
         if (unfinished.isNotEmpty()) {
             ls.put("pendingNote", note)
