@@ -2406,18 +2406,19 @@ def main(argv: list[str] | None = None) -> int:
             result = {"ok": True, **leases.reserve(adb, args, PACKAGE)}
         else:
             serial = resolve_serial(adb, args.serial, log=True)
-            if args.command in ("reservation", "release", "hold", "hide", "displays", "thermal", "screenshot"):
+            if budget is not None:
+                if args.command == "adb":
+                    print(leases.bounded_shell(adb, serial, " ".join(args.arguments[1:]), budget))
+                    return 0
+                command = f"content call --uri {AUTHORITY} --method state"
+                response = _content_result(leases.bounded_shell(adb, serial, command, budget))
+                result = add_serial(checked(response, "STATE_FAILED"), serial)
+            elif args.command in ("reservation", "release", "hold", "hide", "displays", "thermal", "screenshot"):
                 result = execute(args, adb, serial)
             else:
-                with leases.working(adb, serial, PACKAGE, new_work_seconds=budget):
+                with leases.working(adb, serial, PACKAGE):
                     if args.command == "adb":
-                        command = [adb, "-s", serial, *args.arguments]
-                        if budget is None:
-                            return subprocess.call(command)
-                        try:
-                            return subprocess.call(command, timeout=budget, stdin=subprocess.DEVNULL)
-                        except subprocess.TimeoutExpired:
-                            raise ControlError("ADB command exceeded its time budget", "TIMEOUT") from None
+                        return subprocess.call([adb, "-s", serial, *args.arguments])
                     if args.command == "install":
                         return subprocess.call([adb, "-s", serial, "install", "-r", "--no-incremental", args.apk])
                     result = execute(args, adb, serial)

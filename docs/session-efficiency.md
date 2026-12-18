@@ -33,11 +33,12 @@ ends. It runs for 8–120 seconds plus setup and final checks. It never launches
 SurfaceFlinger statistics or changes charging. Release the device after restoring your session
 and settings. Guarded preflight and probe commands use `droiddeckctl --new-work-seconds N`
 to decline a pending handoff or queued waiter. Admission leaves the expiry unchanged and requires
-the declared duration plus 20 seconds for dispatch. The longest capture requires four minutes
-remaining (120 seconds sampling, 100 seconds command margin and 20 seconds dispatch).
-The option covers state checks and bounded, noninteractive ADB shell commands. The host times
-out ADB at the declared limit. Only use commands that also stop on the device within the budget,
-since disconnecting a host cannot cancel detached device work. A valid `reserve --human` token
+the declared duration plus 20 seconds for dispatch. Allow time for preflight in addition to
+the four minutes needed at probe admission for a 120-second measurement. Before dispatch the
+device checks the lease revision, boot, personal policy and remaining time again. Both the host
+and the device apply a timeout. Bounded state checks require Android's `content` command and
+never fall back to broadcasts. Use only foreground text commands that finish within their budget.
+Detached processes can outlive shell timeouts. A valid `reserve --human` token
 works for its owner. The probe is unpacked, verified and cleaned up
 inside one device command, so a later handoff does not require a second command to delete it.
 If the session changes or a handoff prevents final verification, the completed trace is retained

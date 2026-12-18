@@ -62,10 +62,10 @@ command -v su || echo no
 """
 
 
-def shell(adb, serial, script):
+def shell(adb, serial, script, timeout=12):
     try:
         result = subprocess.run([adb, "-s", serial, "shell", script], capture_output=True,
-                                encoding="utf-8", timeout=12)
+                                encoding="utf-8", timeout=timeout, stdin=subprocess.DEVNULL)
     except (OSError, subprocess.TimeoutExpired) as exc:
         raise DeviceResolutionError(str(exc)) from exc
     if result.returncode:
@@ -244,7 +244,6 @@ def change(state, now, wall, key, action, *, info=None, seconds=900, queue=False
         # The original lease must cover dispatch and the command even if a handoff stops renewal.
         if lease["until"] - now < seconds + 20:
             raise LeaseError("Reservation ending soon. Use hold before starting new work.")
-        lease["beat"] = now
     elif action == "release":
         state.pop("lease")
         state["releasedWorkers"] = list(state.get("workers", []))
@@ -401,14 +400,26 @@ def guard(adb, serial, package, action="touch", seconds=900):
     return update(adb, serial, package, os.getenv("DD_LEASE", ""), action, seconds=seconds)
 
 
+def bounded_shell(adb, serial, command, seconds):
+    revision, state, now, wall = snapshot(adb, serial)
+    key = hashlib.sha256(os.getenv("DD_LEASE", "").encode()).hexdigest()
+    change(state, now, wall, key, "admit", seconds=seconds)
+    # Check the original snapshot on the device immediately before dispatch, including after a host sleep.
+    latest = state["lease"]["until"] - seconds - 5
+    script = f"""set -e
+test "$(cat /proc/sys/kernel/random/boot_id)" = {shlex.quote(state['boot'])}
+read revision < {ROOT}/state
+test "$revision" = {shlex.quote(revision)}
+test "$(if [ -f {CONTROL} ]; then cat {CONTROL}; fi)" = {shlex.quote(state.get('_control', ''))}
+read up rest < /proc/uptime
+test "${{up%%.*}}" -le {latest}
+exec timeout -k 3 {seconds} sh -c {shlex.quote(command)}"""
+    return shell(adb, serial, script, timeout=seconds)
+
+
 @contextmanager
-def working(adb, serial, package, *, new_work_seconds=None):
-    if new_work_seconds is None:
-        guard(adb, serial, package, "touch")
-    else:
-        status = guard(adb, serial, package, "admit", seconds=new_work_seconds)
-        if not status or status.get("handoffRequested") or status.get("waiting"):
-            raise LeaseError("Device handoff requested. Release before starting new work.")
+def working(adb, serial, package):
+    guard(adb, serial, package)
     stop = threading.Event()
 
     def heartbeat():
