@@ -1732,6 +1732,10 @@ class Helper:
                 state["auto"] = {app: name for app, name in following.items() if app not in moved} if isinstance(following, dict) else {}
                 prior_auto = {app: name for app, name in prior_auto.items() if app not in moved}
                 current.update(moved)
+            if "tools" in state and not isinstance(state.get("games_applied"), dict):
+                # Legacy requests predate the mirror. Only runnable choices could have been applied.
+                prior = COMPAT["requested_games"](game_requests, catalog, listed)
+                state["games_applied"] = COMPAT["applied_game_requests"](game_requests, prior, state)
             requests, mirror = COMPAT["settle_game_requests"](game_requests, state, current, catalog)
             overrides = COMPAT["requested_games"](requests or {}, catalog, listed)
             if listed_linux is not None:
@@ -1758,14 +1762,11 @@ class Helper:
                     verified = selections(list(sampled))
                 except (RuntimeError, TimeoutError) as e:
                     say("rechecking Steam selections failed, retrying (%s)" % e)
-                    self.valve_names = None
                     return False
                 if verified != sampled:
-                    self.valve_names = None
                     return False
             if (request != COMPAT["read_json"](COMPAT["state_path"]("request.json")) or
                     original != COMPAT["read_game_requests"]()[1]):
-                self.valve_names = None
                 return False
             completed = {}
             try:
@@ -1777,10 +1778,8 @@ class Helper:
                             selected = page.compat("get(%d)" % int(app))["selected"]
                         except (RuntimeError, TimeoutError) as e:
                             say("rechecking app %s failed, retrying (%s)" % (app, e))
-                            self.valve_names = None
                             return False
                         if selected != expected:
-                            self.valve_names = None
                             return False
                     tool = changes[app]
                     page.compat("set(%d, %s)" % (int(app), json.dumps(tool if tool is not None else "")))
@@ -1803,7 +1802,7 @@ class Helper:
                             native_owned.add(app)
                         elif app in auto:
                             owned[app] = auto[app]
-                    state.update(auto=owned, native_choices=sorted(native_owned), games_applied=applied,
+                    state.update(auto=owned, native_choices=sorted(native_owned), games_applied=applied, written=default,
                                  picked=COMPAT["picked_after"](current, completed))
                     COMPAT["write_json"](state_file, state)
             names = set(dict(current, **changes).values()) | {default}
@@ -1821,10 +1820,8 @@ class Helper:
                 except (OSError, RuntimeError) as e:
                     say("could not mirror game requests, retrying (%s)" % e)
                     retry = True
-            if retry:
-                self.valve_names = None
-                if not completed:
-                    return False
+            if retry and not completed:
+                return False
             state.update(
                 auto={app: tool for app, tool in auto.items() if tool is not COMPAT["NATIVE_CHOICE"]},
                 native_choices=sorted(refused_native | {app for app, tool in auto.items() if tool is COMPAT["NATIVE_CHOICE"]}),

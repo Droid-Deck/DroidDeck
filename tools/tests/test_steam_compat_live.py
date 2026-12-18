@@ -1038,6 +1038,84 @@ class ReconcileTest(unittest.TestCase):
         self.reconcile(page)
         self.assertEqual(page.mapping["12"], TOOL)
 
+    def test_partial_exit_does_not_seed_an_unavailable_legacy_choice(self):
+        (self.state / "state.json").write_text(json.dumps({"default": TOOL, "tools": []}))
+        self.write_games({"12": {"valve": True, "dir": "Proton 11.0 (ARM64)"}})
+        page = FakePage({"0": TOOL, "12": TOOL}, [TOOL])
+        original = page.compat
+
+        def compat(call):
+            if call.startswith("set(11,"):
+                raise RuntimeError("last write")
+            return original(call)
+
+        page.compat = compat
+        with self.assertRaisesRegex(RuntimeError, "last write"):
+            self.reconcile(page)
+        self.assertNotIn("12", json.loads((self.state / "state.json").read_text())["games_applied"])
+        page.compat = original
+        self.reconcile(page)
+        page.known.append(TOOL_11)
+        self.reconcile(page)
+        self.assertEqual(page.mapping["12"], TOOL_11)
+
+    def test_partial_exit_tracks_the_live_default_even_if_already_selected(self):
+        for selected in (TOOL, TOOL_11):
+            with self.subTest(selected=selected):
+                page = FakePage({"0": TOOL, "10": TOOL, "11": TOOL}, [TOOL, TOOL_11])
+                (self.state / "request.json").unlink(missing_ok=True)
+                (self.state / "state.json").unlink(missing_ok=True)
+                self.reconcile(page)
+                page.mapping["0"] = selected
+                (self.state / "request.json").write_text(json.dumps({"seq": 7, "valve": True, "dir": "Proton 11.0 (ARM64)"}))
+                original = page.compat
+
+                def compat(call):
+                    if call.startswith("set(11,"):
+                        raise RuntimeError("last write")
+                    return original(call)
+
+                page.compat = compat
+                with self.assertRaisesRegex(RuntimeError, "last write"):
+                    self.reconcile(page)
+                page.compat = original
+                page.mapping["0"] = TOOL
+                state = self.reconcile(page)
+                self.assertEqual((page.mapping["0"], state["source"]), (TOOL, "steam"))
+
+    def test_failed_mirror_keeps_the_last_tool_check(self):
+        page = FakePage({"0": TOOL, "10": TOOL, "11": TOOL}, [TOOL, TOOL_11])
+        self.write_games({"10": {"valve": True, "dir": "Proton 11.0 (ARM64)"}})
+        self.reconcile(page)
+        page.mapping["10"] = TOOL
+        needed = mock.Mock(return_value=True)
+        with mock.patch.dict(COMPAT, write_game_requests=lambda *a: False, game_running=lambda: False,
+                             valve_proton_needed=needed, tool_downloads=lambda *a: []):
+            for _ in range(3):
+                self.assertFalse(self.helper.reconcile())
+                self.helper.ensure_tools(refresh=True)
+        needed.assert_called_once_with(str(self.steam), None)
+
+    def test_failed_mirror_does_not_replay_a_legacy_reset(self):
+        (self.state / "state.json").write_text(json.dumps({"default": TOOL, "tools": []}))
+        self.write_games({"12": None})
+        page = FakePage({"0": TOOL, "12": COMPAT["FEX_TOOL"]}, [TOOL, TOOL_11, COMPAT["FEX_TOOL"]])
+        original = page.compat
+
+        def compat(call):
+            if call.startswith("set(11,"):
+                page.mapping["12"] = TOOL_11
+            return original(call)
+
+        page.compat = compat
+        self.helper.page = page
+        self.assertFalse(self.helper.reconcile())
+        self.assertEqual(self.games(), {"12": None})
+        page.compat = original
+        self.assertTrue(self.helper.reconcile())
+        self.assertEqual(page.mapping["12"], TOOL_11)
+        self.assertEqual(self.games(), {})
+
     def test_steam_edit_during_other_assignment_invalidates_a_pending_mirror(self):
         page = FakePage({"0": TOOL, "10": TOOL, "11": TOOL}, [TOOL, TOOL_11])
         pick = {"valve": True, "dir": "Proton 11.0 (ARM64)"}
