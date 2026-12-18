@@ -56,10 +56,10 @@ import androidx.compose.ui.unit.sp
 import com.droiddeck.launcher.R
 import kotlin.math.roundToInt
 
-/** A session saved to storage, as the Frozen tab lists it. */
+//  A session saved to storage, as the Frozen tab lists it.
 data class FrozenEntry(val id: String, val name: String, val savedAt: Long, val bytes: Long, val picture: ImageBitmap?, val gameId: String? = null, val held: Boolean = false)
 
-/** The frozen sessions: each with its last picture, when it was frozen and what it takes, to thaw or discard. */
+//  The frozen sessions: each with its last picture, when it was frozen and what it takes, to thaw or discard.
 @Composable
 internal fun FrozenTabPage(s: FrontEndState, a: FrontEndActions, modifier: Modifier) {
     val context = LocalContext.current
@@ -106,10 +106,8 @@ internal fun FrozenTabPage(s: FrontEndState, a: FrontEndActions, modifier: Modif
     }
 }
 
-/**
- * One frozen session. [shattering] breaks its ice off and drops the picture, then folds the row away and calls
- * [onShattered].
- */
+// One frozen session. [shattering] breaks its ice off and drops the picture, then folds the row away and calls
+// [onShattered].
 @Composable
 private fun FrozenRow(
     entry: FrozenEntry, divider: Boolean, thawEnabled: Boolean, discardEnabled: Boolean, busyHint: Boolean, shattering: Boolean,
