@@ -269,7 +269,7 @@ class DrawerActions(
     val frameGenTargetGameName: String? = null,
     val hasGameOverride: Boolean = false,
     val lossless: Lossless.State,
-    /** Opening frame generation installs Lossless Scaling when it is missing; previews leave it off. */
+    // Opening frame generation installs Lossless Scaling when it is missing; previews leave it off.
     val installLossless: Boolean = true,
     val oscMode: String,
     val suspendPolicy: String,
@@ -387,9 +387,9 @@ class DrawerActions(
     val onTouch: (String) -> Unit,
     val onInputSettings: () -> Unit = {},
     val onInputSelection: (com.droiddeck.launcher.input.InputRole?) -> Unit = {},
-    /** The game in front, as its key and name, when its controls can differ from the profile's. */
+    // The game in front, as its key and name, when its controls can differ from the profile's.
     val inputGame: Pair<String, String>? = null,
-    /** The game in front's own stick dead zone; null follows the global one. */
+    // The game in front's own stick dead zone; null follows the global one.
     val gameDeadZone: Int? = null,
     val onGameDeadZone: (Int?) -> Unit = {},
     val gesturesForGame: Boolean = false,
@@ -425,11 +425,11 @@ class DrawerActions(
     val onPip: () -> Unit = {},
     val onPause: () -> Unit = {},
     val paused: Boolean = false,
-    /** The session can be saved to storage (it started with snapshots on); null hides it. */
+    // The session can be saved to storage (it started with snapshots on); null hides it.
     val snapshotsOn: Boolean = false,
     val savingSnapshot: Boolean = false,
     val onSaveToStorage: () -> Unit = {},
-    /** The snapshots setting, for Steam sessions; null hides it. */
+    // The snapshots setting, for Steam sessions; null hides it.
     val orientation: Int = android.content.pm.ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE,
     val onOrientation: (Int) -> Unit = {},
     val fullscreenMode: FullscreenMode = FullscreenMode.ALWAYS,
@@ -439,7 +439,7 @@ class DrawerActions(
     val unfoldedControls: Boolean? = null,
     val adaptiveSticks: Boolean? = null,
     val onAdaptiveSticks: (Boolean) -> Unit = {},
-    /** dd-directcontroller's mode for the running game; null = the game does not use it. */
+    // dd-directcontroller's mode for the running game; null = the game does not use it.
     val directController: Boolean? = null,
     val onDirectController: (Boolean) -> Unit = {},
     val showFloatingSteamControls: Boolean = false,
@@ -1299,7 +1299,7 @@ internal const val TOUCH_STEAM = "steam"
 internal const val TOUCH_DROIDDECK = "droiddeck"
 internal const val TOUCH_OFF = "off"
 
-/** Which touch controls a stored mode draws: Steam's, DroidDeck's, or none. How DroidDeck's show is the rest of the mode. */
+// Which touch controls a stored mode draws: Steam's, DroidDeck's, or none. How DroidDeck's show is the rest of the mode.
 internal fun touchSource(mode: String) = when (mode) {
     SessionPrefs.OSC_STEAM_TOUCH -> TOUCH_STEAM
     SessionPrefs.OSC_NEVER -> TOUCH_OFF
@@ -1474,7 +1474,7 @@ private fun DrawerPageTabs(page: SessionDrawerPage, pages: List<SessionDrawerPag
 
 private const val LOOK_CUSTOM = "custom"
 
-/** The row above a page kept inside More, or a panel inside a page, that goes back to where it was opened from. */
+// The row above a page kept inside More, or a panel inside a page, that goes back to where it was opened from.
 @Composable
 private fun DrawerMoreBack(title: String, modifier: Modifier, parent: String = stringResource(R.string.drawer_page_more), onBack: () -> Unit) {
     val colors = MaterialTheme.colorScheme
@@ -1595,7 +1595,7 @@ private fun MenuGlyphButton(glyph: String, description: String, modifier: Modifi
     }
 }
 
-/** The pages kept inside More, and the way into arranging which pages sit on the strip and which here. */
+// The pages kept inside More, and the way into arranging which pages sit on the strip and which here.
 @Composable
 private fun DrawerMorePage(host: MenuHost, pages: List<SessionDrawerPage>, a: DrawerActions, onOpen: (SessionDrawerPage) -> Unit, onEdit: () -> Unit, track: (String) -> Modifier) {
     val colors = MaterialTheme.colorScheme
@@ -1814,10 +1814,9 @@ private val DRAWER_TWO_COLUMN_WIDTH = DRAWER_MIN_WIDTH * 2 + DRAWER_COLUMN_GAP
 private val SessionDrawerPage.inColumns: Boolean
     get() = this != SessionDrawerPage.MORE && this != SessionDrawerPage.ACHIEVEMENTS
 
-/**
- * On a wide sheet, lays a page's groups out in two columns, the first half on the left. The split is by count, not
- * height, so a group keeps its column while others fold and unfold.
- */
+//
+// On a wide sheet, lays a page's groups out in two columns, the first half on the left. The split is by count, not
+// height, so a group keeps its column while others fold and unfold.
 @Composable
 internal fun DrawerColumns(two: Boolean, content: @Composable () -> Unit) {
     // Keep a single composition so resizing only remeasures existing children.
@@ -1846,7 +1845,7 @@ internal fun DrawerColumns(two: Boolean, content: @Composable () -> Unit) {
     }
 }
 
-/** A grip on the sheet's left edge: dragging it, or pressing left and right on a controller, resizes the sheet. */
+// A grip on the sheet's left edge: dragging it, or pressing left and right on a controller, resizes the sheet.
 @Composable
 private fun DrawerResizeHandle(width: Dp, min: Dp, max: Dp, onWidth: (Dp) -> Unit, onCommit: () -> Unit, modifier: Modifier) {
     val pal = LocalPalette.current
@@ -1941,10 +1940,10 @@ private fun SecondScreenGroup(host: MenuHost, a: DrawerActions, track: (String) 
             chipModifier = track("second-screen-display"), onPick = a.onSecondScreenDisplay)
     }
 }
-/** A launcher program (emulator, Proton run, Flatpak) keys the gestures of every game it runs; only a Steam app id is one game. */
+// A launcher program (emulator, Proton run, Flatpak) keys the gestures of every game it runs; only a Steam app id is one game.
 internal fun gesturesBelongToOneGame(gestureKey: String?) = gestureKey != null && !gestureKey.startsWith("program:")
 
-/** Touch gestures are saved per game while one runs, unlike the rest of the touch settings beside them. */
+// Touch gestures are saved per game while one runs, unlike the rest of the touch settings beside them.
 @Composable
 private fun perGame(a: DrawerActions, hint: String?): String? =
     if (!a.gesturesForGame) hint else listOfNotNull(hint, stringResource(R.string.flow_scope_this_game)).joinToString(" ")
@@ -2021,12 +2020,11 @@ private fun TextureFilteringGroup(host: MenuHost, a: DrawerActions, track: (Stri
     }
 }
 
-/**
- * The selected game's in-game upscaler. Mode (Auto / Off / FSR and XeSS / DLSS / Native) applies at the next launch;
- * engine and sharpness switch live (the layer polls its control file); Prepare NPU builds the NPU graphs. Shown while a
- * game runs with the upscaler, when it is switched on for this game, or when droiddeck-game-env's launch scan found
- * DLSS / XeSS / FSR files in its folder, also when it started without the upscaler (ported from Bannerlator b9c9800c).
- */
+//
+// The selected game's in-game upscaler. Mode (Auto / Off / FSR and XeSS / DLSS / Native) applies at the next launch;
+// engine and sharpness switch live (the layer polls its control file); Prepare NPU builds the NPU graphs. Shown while a
+// game runs with the upscaler, when it is switched on for this game, or when droiddeck-game-env's launch scan found
+// DLSS / XeSS / FSR files in its folder, also when it started without the upscaler (ported from Bannerlator b9c9800c).
 @Composable
 private fun DrawerUpscalerGroup(host: MenuHost, a: DrawerActions, track: (String) -> Modifier) {
     val appId = a.selectedGameProfileId ?: return
@@ -2117,7 +2115,7 @@ private fun DrawerUpscalerGroup(host: MenuHost, a: DrawerActions, track: (String
                 render to render.size(renderOutput).let { (w, h) -> "$w×$h · $name" }
             }
     val waitingText = stringResource(R.string.game_upscaler_waiting)
-    /** Saved for the game; when it is the game running, its layer follows engine and sharpness at once, and stays on in Auto. */
+    // Saved for the game; when it is the game running, its layer follows engine and sharpness at once, and stays on in Auto.
     fun applyChoice(next: com.droiddeck.launcher.core.GameUpscaler.Choice?) {
         // An NPU engine switched on moves the game to DroidDeck-Bionic from its next start (the only Proton it runs in).
         if (next != null && next.engine.npu && (npuHere || npuOff) && current?.engine?.npu != true) moveToBionicForNpu(context, scope)
