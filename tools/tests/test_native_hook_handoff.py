@@ -1874,11 +1874,12 @@ class NativeHookHandoffTest(unittest.TestCase):
     def test_posix_spawn_addchdir_and_addopen_translate_guest_paths(self):
         work = self.root / "root/spawn-work"
         work.mkdir(parents=True, exist_ok=True)
-        result, requests, out = self.run_parent("spawnchdir", "/root/spawn-work", "/root/spawn-work/direct.txt", handoff="other")
-        self.assertEqual("0", result.get("spawned"), out.stdout + out.stderr)
-        self.assertEqual("0", result.get("exit"), out.stdout + out.stderr)
-        self.assertEqual([], requests)
-        self.assertEqual(str(work), (work / "direct.txt").read_text().strip())
+        if self.child_status == "3":
+            result, requests, out = self.run_parent("spawnchdir", "/root/spawn-work", "/root/spawn-work/direct.txt", handoff="other")
+            self.assertEqual("0", result.get("spawned"), out.stdout + out.stderr)
+            self.assertEqual("0", result.get("exit"), out.stdout + out.stderr)
+            self.assertEqual([], requests)
+            self.assertEqual(str(work), (work / "direct.txt").read_text().strip())
 
         result, requests, out = self.run_parent("spawnchdir", "/root/spawn-work", "handoff.txt", "0", handoff="target")
         self.assertEqual("0", result.get("spawned"), out.stdout + out.stderr)

@@ -187,14 +187,37 @@ int main(int argc, char **argv) {
   int st = 0;
   if (rc != 0 || waitpid(pid, &st, 0) != pid || !WIFEXITED(st) || WEXITSTATUS(st) != 0) return 8;
 
-  // Absolute addopen: without O_NOFOLLOW uses follow, with O_NOFOLLOW uses nofollow
+  // Absolute addopen: plain uses follow, O_NOFOLLOW and O_CREAT|O_EXCL use nofollow
   g_follow_calls = 0;
   g_nofollow_calls = 0;
   if (posix_spawn_file_actions_init(&fa) != 0) return 9;
   if (posix_spawn_file_actions_addopen(&fa, 1, "/root/work/a.txt", O_WRONLY | O_CREAT | O_TRUNC, 0644) != 0) return 10;
   if (posix_spawn_file_actions_addopen(&fa, 2, "/root/work/b.txt", O_RDONLY | O_NOFOLLOW, 0) != 0) return 11;
+  if (posix_spawn_file_actions_addopen(&fa, 3, "/root/work/c.txt", O_WRONLY | O_CREAT | O_EXCL, 0644) != 0) return 12;
   printf("follow\t%d\n", g_follow_calls);
   printf("nofollow\t%d\n", g_nofollow_calls);
+  posix_spawn_file_actions_destroy(&fa);
+
+  // dup2(fdB, fdA) followed by fchdir(fdA) must resolve relative exe against fdB
+  char dir_a[PATH_MAX + 32], dir_b[PATH_MAX + 32];
+  snprintf(dir_a, sizeof(dir_a), "%s/root/work", g_root);
+  snprintf(dir_b, sizeof(dir_b), "%s/root/work/sub", g_root);
+  int fda = open(dir_a, O_RDONLY | O_DIRECTORY);
+  int fdb = open(dir_b, O_RDONLY | O_DIRECTORY);
+  if (fda < 0 || fdb < 0) return 13;
+  if (posix_spawn_file_actions_init(&fa) != 0) return 14;
+  if (posix_spawn_file_actions_adddup2(&fa, fdb, fda) != 0) return 15;
+  if (posix_spawn_file_actions_addfchdir_np(&fa, fda) != 0) return 16;
+  printf("dup_fchdir\t%s\n", absolutize_spawn_path("./helper", &fa, abs_buf, sizeof(abs_buf)));
+  posix_spawn_file_actions_destroy(&fa);
+  close(fda);
+  close(fdb);
+
+  // open(fd, dir) followed by fchdir(fd) must resolve against the opened path
+  if (posix_spawn_file_actions_init(&fa) != 0) return 17;
+  if (posix_spawn_file_actions_addopen(&fa, 10, "/root/work/sub", O_RDONLY | O_DIRECTORY, 0) != 0) return 18;
+  if (posix_spawn_file_actions_addfchdir_np(&fa, 10) != 0) return 19;
+  printf("open_fchdir\t%s\n", absolutize_spawn_path("./helper", &fa, abs_buf, sizeof(abs_buf)));
   posix_spawn_file_actions_destroy(&fa);
   return 0;
 }
@@ -217,7 +240,9 @@ int main(int argc, char **argv) {
             rows = dict(line.split("\t", 1) for line in out.stdout.splitlines() if "\t" in line)
             self.assertEqual(f"{target}/./helper", rows.get("resolved"))
             self.assertEqual("1", rows.get("follow"))
-            self.assertEqual("1", rows.get("nofollow"))
+            self.assertEqual("2", rows.get("nofollow"))
+            self.assertEqual(f"{target}/./helper", rows.get("dup_fchdir"))
+            self.assertEqual(f"{target}/./helper", rows.get("open_fchdir"))
             self.assertEqual(str(target), (target / "out.txt").read_text().strip())
 
 

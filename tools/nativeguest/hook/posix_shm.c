@@ -218,7 +218,8 @@ int posix_spawn_file_actions_addopen(posix_spawn_file_actions_t *actions, int fd
     static int (*orig)(posix_spawn_file_actions_t *, int, const char *, int, mode_t) = NULL;
     if (!orig) orig = (int (*)(posix_spawn_file_actions_t *, int, const char *, int, mode_t))dlsym(RTLD_NEXT, "posix_spawn_file_actions_addopen");
     char buf[PATH_MAX];
-    const char *target = rewrite_spawn_action_path(path, !(oflag & O_NOFOLLOW), buf, sizeof(buf));
+    int follow = !(oflag & O_NOFOLLOW) && ((oflag & (O_CREAT | O_EXCL)) != (O_CREAT | O_EXCL));
+    const char *target = rewrite_spawn_action_path(path, follow, buf, sizeof(buf));
     int ret = orig ? orig(actions, fd, target, oflag, mode) : ENOSYS;
     if (ret == 0) closefrom_note_target(actions, fd);
     return ret;
