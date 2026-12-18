@@ -484,6 +484,11 @@ object ComponentUpdater {
             (!ComponentUpdates.needsArm64x(line, onLine.map { ComponentsManager.arm64x(context, it, comp) }) || ComponentsManager.packageArm64x(context, prev, comp))) }
             ?: ComponentUpdates.ORIGINAL
         val candidates = onLine.filter { choices.fileOf(it, comp) == bad }
+        val previousByProton = ls.optJSONObject("previousByProton")
+        if (onlyAutoOwned && candidates.any { previousByProton?.has(it.id) != true }) {
+            Log.i(TAG, "deferring DXVK rollback until every active trial predecessor is recorded")
+            return
+        }
         val targets = mutableListOf<ComponentsManager.Proton>()
         val restoredByProton = mutableMapOf<String, String>()
         for (p in candidates) {
