@@ -84,7 +84,13 @@ object SteamAppInfo {
             val scan = scanAll(appinfo, toRead)
             var cacheChanged = false
             for (appId in toRead) {
-                val info = scan.infos[appId]
+                val info = scan.infos[appId]?.let { fresh ->
+                    val known = result[appId]
+                    // A platform-only record may omit the Windows prerequisites we already know.
+                    if (known != null && fresh.sharedDepots.isEmpty() && known.sharedDepots.isNotEmpty()) {
+                        Info(fresh.name, known.sharedDepots, fresh.hasMacBuild)
+                    } else fresh
+                }
                 if (info != null) result[appId] = info
                 if (!loaded.writable) continue
                 if (info == null && !scan.complete) continue
@@ -123,6 +129,8 @@ object SteamAppInfo {
     }
 
     fun lookup(context: Context, appIds: List<Int>, requireMacBuild: Boolean = false): Boolean = synchronized(picsLock) {
+        // Only cache a miss against the file we checked, not one Steam wrote during the request.
+        val mtime = appinfoFile(context).lastModified()
         val need = needLookup(context, appIds, requireMacBuild)
         if (need.isEmpty()) return false
         val answers = pics(need) ?: return false
@@ -131,7 +139,6 @@ object SteamAppInfo {
             if (!loaded.writable) return false
             val cache = loaded.json
             val now = System.currentTimeMillis()
-            val mtime = appinfoFile(context).lastModified()
             var changed = false
             for (id in need) {
                 val existing = cache.optJSONObject(id.toString())

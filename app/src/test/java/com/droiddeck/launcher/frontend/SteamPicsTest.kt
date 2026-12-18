@@ -164,7 +164,39 @@ class SteamPicsTest {
         assertEquals(listOf("228986"), SteamAppInfo.info(app, id)?.sharedDepots)
     }
 
-    private fun writeInlineAppinfo(file: File, version: Int, entries: List<Pair<Int, String>>, oslist: String? = null) {
+    @Test fun macRefreshRetainsCachedWindowsPrerequisitesWhenDepotsAreMissing() {
+        val file = SteamAppInfo.appinfoFile(app)
+        val id = 1562430
+        SteamAppInfo.pics = { mapOf(id to SteamAppInfo.Info("DREDGE", listOf("228988"))) }
+        assertTrue(SteamAppInfo.lookup(app, listOf(id)))
+
+        writeInlineAppinfo(file, 0x28, listOf(id to "DREDGE"), "windows,macos", withDepots = false)
+        val refreshed = SteamAppInfo.infos(app, listOf(id), requireMacBuild = true).getValue(id)
+        assertEquals(true, refreshed.hasMacBuild)
+        assertEquals(listOf("228988"), refreshed.sharedDepots)
+        assertEquals(listOf("228988"), SteamAppInfo.info(app, id)?.sharedDepots)
+    }
+
+    @Test fun negativePicsReplyDoesNotHideLocalAppinfoWrittenDuringLookup() {
+        val file = SteamAppInfo.appinfoFile(app)
+        val id = 1562430
+        SteamAppInfo.pics = {
+            writeInlineAppinfo(file, 0x28, listOf(id to "DREDGE"), "windows,macos")
+            emptyMap()
+        }
+        SteamAppInfo.lookup(app, listOf(id), requireMacBuild = true)
+        val refreshed = SteamAppInfo.infos(app, listOf(id), requireMacBuild = true).getValue(id)
+        assertEquals(true, refreshed.hasMacBuild)
+        assertEquals(listOf("228986"), refreshed.sharedDepots)
+    }
+
+    private fun writeInlineAppinfo(
+        file: File,
+        version: Int,
+        entries: List<Pair<Int, String>>,
+        oslist: String? = null,
+        withDepots: Boolean = true,
+    ) {
         val fixed = if (version >= 0x28) 60 else 40
         val recs = ByteArrayOutputStream()
         for ((appId, name) in entries) {
@@ -173,7 +205,7 @@ class SteamPicsTest {
                 fun str(k: String, v: String) { write(0x01); write(k.toByteArray()); write(0); write(v.toByteArray()); write(0) }
                 fun end() = write(0x08)
                 map("appinfo"); map("common"); str("name", name); oslist?.let { str("oslist", it) }; end()
-                map("depots"); map("228986"); str("depotfromapp", "228980"); end(); end()
+                if (withDepots) { map("depots"); map("228986"); str("depotfromapp", "228980"); end(); end() }
                 end(); end()
             }.toByteArray()
             val body = ByteArray(fixed) + kv
