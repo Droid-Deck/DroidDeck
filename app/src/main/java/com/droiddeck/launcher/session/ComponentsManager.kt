@@ -1029,6 +1029,11 @@ object ComponentsManager {
                                     installFiles(context, p.dir, comp, original)
                                     state.optJSONObject("active")?.optJSONObject(pid)?.remove(comp)
                                 }
+                                active != null && active.optString("protonVersion") == p.version &&
+                                    active.optJSONObject("files")?.let { recorded ->
+                                        val current = fingerprint(p.dir, comp)
+                                        current.size == recorded.length() && current.all { (path, hash) -> recorded.optString(path) == hash }
+                                    } == true -> Unit
                                 else -> error("No recorded DXVK package or original is available to reconcile rejected nightly")
                             }
                         }.onFailure { Log.w(TAG, "reconcile rejected DXVK nightly for ${p.name}", it) }.isSuccess
@@ -1740,8 +1745,8 @@ object ComponentsManager {
         val (plainNightly, arm64ecNightly) = adreno6xxNightlies(catalogItems, rejectedDxvkNightlies)
         val family = FORCED_PACKAGES.filter { it.matches(gpu) }.map { base ->
             if (gpu.family == GpuInfo.Family.A6XX) base.copy(
-                file = plainNightly?.file ?: base.file,
-                release = plainNightly?.release ?: base.release,
+                file = if (dxvkAuto) plainNightly?.file ?: base.file else base.file,
+                release = if (dxvkAuto) plainNightly?.release ?: base.release else base.release,
                 autoFile = arm64ecNightly?.file ?: base.autoFile,
                 autoRelease = arm64ecNightly?.release ?: base.autoRelease,
             ) else base
