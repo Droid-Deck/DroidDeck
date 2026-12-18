@@ -40,6 +40,7 @@
 #include "pointer-constraints-unstable-v1-server-protocol.h"
 #include "relative-pointer-unstable-v1-server-protocol.h"
 #include "vk_present.h"
+#include "vsync_idle.h"
 #include "framegen_bridge.h"
 #include <pthread.h>
 #include "effects_chain.h"
@@ -3586,7 +3587,8 @@ static void schedule_render(void) {
     if (!g_dirty && !g_dirty_since_ns) g_dirty_since_ns = now_ns();
     g_dirty = 1;
     if (!g_display) return;
-    if (g_last_vsync_ns && now_ns() - g_last_vsync_ns < 100000000LL) {
+    const int resumed = droiddeck_vsync_wake();
+    if ((resumed && render_on_commit()) || (g_last_vsync_ns && now_ns() - g_last_vsync_ns < 100000000LL)) {
         if (render_on_commit())
             g_render_idle = wl_event_loop_add_idle(wl_display_get_event_loop(g_display), on_commit_idle, NULL);
         return;
@@ -3703,6 +3705,7 @@ static void on_vsync(int64_t frame_time_ns) {
     }
     if (!g_dirty) {
         vkp_retry_backdrop(now);
+        if (!g_bfi && !vkp_cardboard_active() && !vkp_backdrop_pending()) droiddeck_vsync_idle_tick();
         return;
     }
     int64_t clock_ns = now;
