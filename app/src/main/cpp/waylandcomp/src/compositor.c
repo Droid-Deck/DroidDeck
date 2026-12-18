@@ -2445,7 +2445,8 @@ static void desktop_set_zorder(struct wl_client *c, struct wl_resource *r, struc
     uint32_t *copy = count ? malloc(count * sizeof(uint32_t)) : NULL;
     if (count && !copy) return;
     if (count) memcpy(copy, hwnds->data, count * sizeof(uint32_t));
-    if (!caller_owns_desktop(c)) {
+    int owns_desktop = caller_owns_desktop(c);
+    if (!owns_desktop) {
         int owns_reported = 0;
         for (size_t i = 0; i < count; i++) {
             struct surface *s = toplevel_by_hwnd(copy[i]);
@@ -2457,7 +2458,8 @@ static void desktop_set_zorder(struct wl_client *c, struct wl_resource *r, struc
     g_zorder = copy;
     g_zorder_count = count;
     apply_zorder();
-    droiddeck_text_input_refocus();
+    /* Only the desktop owner may redirect typed text via a global stacking report. */
+    if (owns_desktop) droiddeck_text_input_refocus();
     note_ime_target();
     schedule_render();
 }

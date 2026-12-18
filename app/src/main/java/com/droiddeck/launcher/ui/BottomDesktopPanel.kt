@@ -47,19 +47,40 @@ class BottomDesktopPanel(
         setContent { DroidDeckTheme { BottomDesktopStatus(state.value, ::startAgain) } }
     }
     private var activeTargetEpoch: Int? = null
+    private var lastTextState: Pair<Int, Int>? = null
+
+    /** Reads the current snapshot, remembering the last valid pair for transient read failures. */
+    private fun freshTextState(): Pair<Int, Int>? {
+        val state = BottomDesktop.textInputState(context) ?: return null
+        lastTextState = state
+        return state
+    }
+
+    private fun cachedTextState(): Pair<Int, Int>? = freshTextState() ?: lastTextState
+
     private val keyboardHost = KeyboardHost(
         context,
         sendKeyEvent = { event -> sendKey(event) },
-        sendText = { text, recipient, _, _ ->
-            val captured = activeTargetEpoch
-            val state = if (captured != null && recipient >= 0) {
-                recipient to captured
-            } else {
-                BottomDesktop.textInputState(context)
+        sendText = sendText@{ text, recipient, _, _ ->
+            val capturedEpoch = activeTargetEpoch
+            val state = when {
+                recipient < 0 -> null
+                capturedEpoch != null -> recipient to capturedEpoch
+                else -> {
+                    val fresh = BottomDesktop.textInputState(context)
+                    if (fresh != null) {
+                        lastTextState = fresh
+                        if (fresh.first == recipient) fresh else null
+                    } else {
+                        lastTextState?.takeIf { it.first == recipient }
+                    }
+                }
             }
+            // Once a recipient was captured, never emit an untagged edit that could follow a successor.
+            if (recipient >= 0 && state == null) return@sendText
             BottomDesktop.sendText(text, state?.first ?: -1, state?.second ?: -1)
         },
-        recipientGeneration = { BottomDesktop.textInputState(context)?.first ?: -1 },
+        recipientGeneration = { cachedTextState()?.first ?: -1 },
     )
     private var directTouch = SessionPrefs.bottomDesktopDirectTouch(context)
     private val touchMode = mutableStateOf(directTouch)
@@ -194,7 +215,7 @@ class BottomDesktopPanel(
             }
             if (event.action == KeyEvent.ACTION_DOWN && press != null) {
                 if (press.active && keyboardHost.visible && keyboardHost.handlesHardwareKey(event)) {
-                    val state = if (BottomDesktop.textInputActive(context)) BottomDesktop.textInputState(context) else null
+                    val state = if (BottomDesktop.textInputActive(context)) freshTextState() else null
                     if (state != null && state.first == press.recipient && state.second == press.targetEpoch) {
                         withTargetEpoch(press.targetEpoch) {
                             keyboardHost.typeHardwareKey(event, press.recipient)
@@ -207,7 +228,7 @@ class BottomDesktopPanel(
             }
             if (keyboardHost.visible && event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0 &&
                 keyboardHost.handlesHardwareKey(event)) {
-                val state = if (BottomDesktop.textInputActive(context)) BottomDesktop.textInputState(context) else null
+                val state = if (BottomDesktop.textInputActive(context)) freshTextState() else null
                 if (state != null) {
                     textPresses[id] = TextPress(state.first, state.second, true)
                     withTargetEpoch(state.second) {
