@@ -333,17 +333,17 @@ private fun CompanionDetail(card: CompanionCard, library: CompanionLibrary, jobs
             pkg?.let { CompanionNeedsGroup(it.manifest, library.names) }
             SettingsGroup(stringResource(R.string.companions_section_about)) {
                 pkg?.let { companionChanges(it.manifest, library.labels.gameFiles) }?.let { SettingsRow(stringResource(R.string.companions_when_on), it) {} }
-                if (entry != null) SettingsRow(stringResource(R.string.ports_project), (CATALOG_PAGES + offer.id).removePrefix("https://")) {
-                    SecondaryButton(stringResource(R.string.ports_project), compact = true, modifier = Modifier.testTag("companion-project")) {
-                        openUrl(context, CATALOG_PAGES + offer.id)
+                entry?.let(CompanionCatalog::projectUrl)?.let { url ->
+                    SettingsRow(stringResource(R.string.ports_project), url.removePrefix("https://")) {
+                        SecondaryButton(stringResource(R.string.ports_project), compact = true, modifier = Modifier.testTag("companion-project")) {
+                            openUrl(context, url)
+                        }
                     }
                 }
             }
         }
     }
 }
-
-private const val CATALOG_PAGES = "https://github.com/Droid-Deck/DroidDeck-Companions/tree/main/packages/"
 
 @Composable
 private fun CompanionImport(library: CompanionLibrary, jobs: CompanionJobs) {
