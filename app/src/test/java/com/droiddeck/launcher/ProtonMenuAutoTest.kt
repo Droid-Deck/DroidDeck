@@ -298,20 +298,19 @@ class ProtonMenuAutoTest {
         File(this, "meta.json").writeText(JSONObject().put("build", BuildConfig.SOURCE_COMMIT).put("savedAt", 1L).toString())
     }
 
-    @Test fun aSavedSessionsBuildIsNeverPlacedAgain() {
+    @Test fun anInstalledBuildIsNeverPlacedAgain() {
         install("DroidDeck-Proton-11-11.1")
         val tool = ProtonExtras.tools.first { it.id == "droiddeck" }
-        assertFalse(ProtonExtras.keepsSavedBuild(activity, tool, "DroidDeck-Proton-11-11.1"))
-        val slot = savedSession("fB")
-        assertTrue(ProtonExtras.keepsSavedBuild(activity, tool, "DroidDeck-Proton-11-11.1"))
-        assertFalse(ProtonExtras.keepsSavedBuild(activity, tool, "DroidDeck-Proton-11-12"))
+        assertTrue(ProtonExtras.installedAlready(activity, tool, "DroidDeck-Proton-11-11.1"))
+        assertFalse(ProtonExtras.installedAlready(activity, tool, "DroidDeck-Proton-11-12"))
         install("DroidDeck-Proton 11-7.5")
-        assertTrue(ProtonExtras.keepsSavedBuild(activity, tool, "DroidDeck-Proton-11-7.5"))
+        assertTrue(ProtonExtras.installedAlready(activity, tool, "DroidDeck-Proton-11-7.5"))
+        val broken = install("DroidDeck-Proton-11-9")
+        assertTrue(File(broken, "proton").delete())
+        assertFalse(ProtonExtras.installedAlready(activity, tool, "DroidDeck-Proton-11-9"))
         assertEquals("DroidDeck-Proton-11-12", ProtonExtras.update(activity, tool))
         ProtonExtras.settleLatest(activity, tool, "DroidDeck-Proton-11-11.1")
         assertNull(ProtonExtras.update(activity, tool))
-        assertTrue(File(slot, "set").delete() && File(slot, "meta.json").delete() && slot.delete())
-        assertFalse(ProtonExtras.keepsSavedBuild(activity, tool, "DroidDeck-Proton-11-11.1"))
     }
 
     @Test fun aSavedSessionKeepsItsProtonBuildUntilItIsGone() {

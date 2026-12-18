@@ -311,8 +311,8 @@ object ProtonExtras {
         }.onFailure { Log.w(TAG, "latest ${tool.id}", it) }
     }
 
-    internal fun keepsSavedBuild(context: Context, tool: Tool, tag: String): Boolean =
-        heldBySave(context) && versionKey(tag).let { wanted -> installedTags(context, tool).any { versionKey(it) == wanted } }
+    internal fun installedAlready(context: Context, tool: Tool, tag: String): Boolean =
+        versionKey(tag).let { wanted -> installedTags(context, tool).any { versionKey(it) == wanted } }
 
     private fun replaceOlder(context: Context, tool: Tool) {
         if (heldBySave(context)) return
@@ -440,7 +440,7 @@ object ProtonExtras {
         val asset = releases(tool, cancelled)?.let { pickAsset(tool, it) }
         if (cancelled?.asBoolean == true) return context.getString(R.string.pextra_interrupted)
         if (asset == null) return context.getString(R.string.pextra_no_release, tool.name, tool.arch)
-        if (keepsSavedBuild(context, tool, asset.tag)) {
+        if (installedAlready(context, tool, asset.tag)) {
             settleLatest(context, tool, asset.tag)
             return null
         }
