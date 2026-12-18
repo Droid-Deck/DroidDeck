@@ -621,6 +621,58 @@ class AgentTest(unittest.TestCase):
         self.assertEqual("JS_EXCEPTION", answer["error"]["code"])
         self.assertIn("ReferenceError", answer["error"]["message"])
 
+    def test_request_scans_fall_back_to_short_poll_if_unavailable(self):
+        with patch.object(agent, "request_watch", return_value=-1), patch.object(agent.time, "sleep") as sleep:
+            scans = agent.request_scans(self.dir, 0.1)
+            next(scans)
+            sleep.assert_not_called()
+            next(scans)
+            sleep.assert_called_once_with(0.1)
+
+    @unittest.skipUnless(sys.platform.startswith("linux"), "needs inotify")
+    def test_request_watch_follows_publication_and_directory_replacement(self):
+        req = self.dir / "req"
+        req.mkdir()
+        hello = self.dir / "hello.json"
+        hello.touch()
+        staged = req / "a.json.tmp"
+        staged.write_text("{}")
+        for publish in (lambda: staged.rename(req / "a.json"), hello.unlink,
+                        lambda: req.rename(self.dir / "old"), lambda: (req / "b.json").write_text("{}")):
+            req.mkdir(exist_ok=True)
+            fd = agent.request_watch(self.dir)
+            self.assertGreaterEqual(fd, 0)
+            try:
+                poll = agent.select.poll()
+                poll.register(fd, agent.select.POLLIN)
+                self.assertEqual([], poll.poll(0))
+                publish()
+                self.assertEqual([(fd, agent.select.POLLIN)], poll.poll(500))
+            finally:
+                os.close(fd)
+
+    @unittest.skipUnless(sys.platform.startswith("linux"), "needs inotify")
+    def test_request_scans_rearm_after_timeout_and_close_old_descriptor(self):
+        (self.dir / "req").mkdir()
+        with patch.object(agent.select, "poll") as poll:
+            poll.return_value.poll.return_value = []
+            scans = agent.request_scans(self.dir, 0.1)
+            next(scans)
+            poll.return_value.poll.assert_not_called()
+            next(scans)
+            poll.return_value.poll.assert_called_once_with(2000)
+            self.assertEqual(2, poll.return_value.register.call_count)
+            fd = poll.return_value.register.call_args.args[0]
+            scans.close()
+            with self.assertRaises(OSError):
+                os.fstat(fd)
+
+    def test_request_watch_checks_invalidation_after_variable_length_names(self):
+        change = struct.pack("iIII16s", 1, 0x80, 1, 16, b"one.json")
+        self.assertFalse(agent.watch_invalidated(change * 2))
+        for mask in (agent.IN_DELETE_SELF, agent.IN_MOVE_SELF, agent.IN_Q_OVERFLOW, agent.IN_IGNORED):
+            self.assertTrue(agent.watch_invalidated(change + struct.pack("iIII", 1, mask, 0, 0)))
+
     def test_serve_answers_request_files(self):
         server = subprocess.Popen([sys.executable, str(SCRIPT), "--no-focus"],
                                   env=dict(os.environ, DD_LAUNCH_DIR=str(self.dir)),
