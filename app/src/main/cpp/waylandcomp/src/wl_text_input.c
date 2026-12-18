@@ -356,19 +356,26 @@ static int all_controls(const char *utf8, size_t len) {
  * Draining raw input can move the guest recipient or live target; both identities must still match. */
 static int tap_unheld_control(uint32_t code, uint32_t generation, uint32_t target_epoch) {
     if (text_input_generation() != generation || droiddeck_ime_target_epoch() != target_epoch) return 0;
+    if (!text_input_target_is_live()) return 0;
     droiddeck_dispatch_pending_input();
     if (text_input_generation() != generation || droiddeck_ime_target_epoch() != target_epoch) return 0;
+    if (!text_input_target_is_live()) return 0;
     if (droiddeck_key_is_down(code)) return 1;
     droiddeck_inject_key(code, 1);
     droiddeck_inject_key(code, 0);
     return 1;
 }
 
-int text_input_host_commit(const char *utf8, size_t len, uint32_t generation, uint32_t target_epoch) {
+int text_input_host_commit(const char *utf8, size_t len, uint32_t generation, uint32_t target_epoch,
+                           int hardware) {
     struct text_input *ti = active_input();
     if (!ti) {
         droiddeck_log("text-input", "typed text (%zu chars): no program accepts Wayland text input", utf8_chars(utf8, len));
         return 0;
+    }
+    if (hardware && !text_input_target_is_live()) {
+        droiddeck_log("text-input", "dropped physical commit after the live key target changed");
+        return 1;
     }
     if (len > 0 && all_controls(utf8, len)) {
         if (text_input_generation() != generation || droiddeck_ime_target_epoch() != target_epoch) {

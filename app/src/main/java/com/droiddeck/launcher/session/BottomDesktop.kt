@@ -269,7 +269,7 @@ object BottomDesktop {
                     '\u007f' -> 111
                     else -> 15
                 }
-                val keyToken = nextKeyToken()
+                val keyToken = if (recipient >= 0 && targetEpoch >= 0) nextKeyToken() else 0
                 sendKey(evdev, true, recipient, targetEpoch, keyToken)
                 sendKey(evdev, false, recipient, targetEpoch, keyToken)
             }

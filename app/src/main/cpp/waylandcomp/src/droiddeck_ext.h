@@ -51,7 +51,7 @@ void droiddeck_host_text_input_fallback_complete(int token, int result);
 void clipboard_init(struct wl_display *display);
 void clipboard_host_text(char *utf8, size_t len);
 void text_input_init(struct wl_display *display);
-int text_input_host_commit(const char *utf8, size_t len, uint32_t generation, uint32_t target_epoch);
+int text_input_host_commit(const char *utf8, size_t len, uint32_t generation, uint32_t target_epoch, int hardware);
 uint32_t text_input_generation(void);
 int text_input_target_is_live(void);
 void text_input_refresh_live_target(void);

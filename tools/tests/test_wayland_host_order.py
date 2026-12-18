@@ -85,9 +85,9 @@ static int g_hdr_count;
 static int g_delete_count;
 static int g_mirror_count, g_mirror_capture;
 
-int text_input_host_commit(const char *u, size_t n, uint32_t generation, uint32_t target_epoch)
+int text_input_host_commit(const char *u, size_t n, uint32_t generation, uint32_t target_epoch, int hardware)
 {
-    (void)generation; (void)target_epoch;
+    (void)generation; (void)target_epoch; (void)hardware;
     struct ev *e;
     if (n == 3 && memcmp(u, "x11", 3) == 0)
         return 0;

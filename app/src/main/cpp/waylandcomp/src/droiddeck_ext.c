@@ -357,7 +357,7 @@ static int on_wake(int fd, uint32_t mask, void *data) {
             if (stale_recipient(m)) break;
             uint32_t generation = text_input_generation();
             if (!text_input_host_commit(m->text ? m->text : "", m->len,
-                                        m->generation, m->target_epoch)) {
+                                        m->generation, m->target_epoch, m->hardware)) {
                 int token = 0;
                 if (g_next_token == INT_MAX) g_next_token = 1;
                 else g_next_token++;
