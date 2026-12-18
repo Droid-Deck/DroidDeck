@@ -236,6 +236,17 @@ object BottomDesktop {
     fun textInputTargetEpoch(context: Context): Int? =
         runCatching { File(runtimeDir(context), "text-input-generation.target").readText().trim().toInt() }.getOrNull()
 
+    /** Atomic generation/epoch pair so a sender never tags with only half of its recipient decision. */
+    fun textInputState(context: Context): Pair<Int, Int>? {
+        val parts = runCatching {
+            File(runtimeDir(context), "text-input-generation.state").readText().trim().split(Regex("\\s+"))
+        }.getOrNull() ?: return null
+        if (parts.size != 2) return null
+        val generation = parts[0].toIntOrNull() ?: return null
+        val epoch = parts[1].toIntOrNull() ?: return null
+        return generation to epoch
+    }
+
     fun sendText(text: String, recipient: Int = -1, targetEpoch: Int = -1) {
         val target = service ?: return
         if (text.isNotEmpty() && text.all { it == '\r' || it == '\n' || it == '\b' || it == '\u007f' || it == '\t' }) {

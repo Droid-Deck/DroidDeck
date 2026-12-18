@@ -51,9 +51,15 @@ class BottomDesktopPanel(
         context,
         sendKeyEvent = { event -> sendKey(event) },
         sendText = { text, recipient, _, _ ->
-            BottomDesktop.sendText(text, recipient, activeTargetEpoch ?: BottomDesktop.textInputTargetEpoch(context) ?: -1)
+            val captured = activeTargetEpoch
+            val state = if (captured != null && recipient >= 0) {
+                recipient to captured
+            } else {
+                BottomDesktop.textInputState(context)
+            }
+            BottomDesktop.sendText(text, state?.first ?: -1, state?.second ?: -1)
         },
-        recipientGeneration = { BottomDesktop.textInputGeneration(context) ?: 0 },
+        recipientGeneration = { BottomDesktop.textInputState(context)?.first ?: -1 },
     )
     private var directTouch = SessionPrefs.bottomDesktopDirectTouch(context)
     private val touchMode = mutableStateOf(directTouch)
@@ -188,9 +194,8 @@ class BottomDesktopPanel(
             }
             if (event.action == KeyEvent.ACTION_DOWN && press != null) {
                 if (press.active && keyboardHost.visible && keyboardHost.handlesHardwareKey(event)) {
-                    if (BottomDesktop.textInputActive(context) &&
-                        BottomDesktop.textInputGeneration(context) == press.recipient &&
-                        BottomDesktop.textInputTargetEpoch(context) == press.targetEpoch) {
+                    val state = if (BottomDesktop.textInputActive(context)) BottomDesktop.textInputState(context) else null
+                    if (state != null && state.first == press.recipient && state.second == press.targetEpoch) {
                         withTargetEpoch(press.targetEpoch) {
                             keyboardHost.typeHardwareKey(event, press.recipient)
                         }
@@ -202,13 +207,11 @@ class BottomDesktopPanel(
             }
             if (keyboardHost.visible && event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0 &&
                 keyboardHost.handlesHardwareKey(event)) {
-                val active = BottomDesktop.textInputActive(context)
-                val recipient = if (active) BottomDesktop.textInputGeneration(context) else null
-                val targetEpoch = if (active) BottomDesktop.textInputTargetEpoch(context) else null
-                if (recipient != null && targetEpoch != null) {
-                    textPresses[id] = TextPress(recipient, targetEpoch, true)
-                    withTargetEpoch(targetEpoch) {
-                        keyboardHost.typeHardwareKey(event, recipient)
+                val state = if (BottomDesktop.textInputActive(context)) BottomDesktop.textInputState(context) else null
+                if (state != null) {
+                    textPresses[id] = TextPress(state.first, state.second, true)
+                    withTargetEpoch(state.second) {
+                        keyboardHost.typeHardwareKey(event, state.first)
                     }
                     return true
                 }

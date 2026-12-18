@@ -50,10 +50,11 @@ class BottomDesktopCompositorService : Service() {
                     data.getString(KEY_TEXT)?.let { text ->
                         val generation = data.getInt(KEY_GENERATION, -1)
                         val targetEpoch = data.getInt(KEY_TARGET_EPOCH, -1)
-                        if (generation >= 0 && targetEpoch >= 0)
+                        if (generation >= 0 && targetEpoch >= 0) {
                             WaylandCompositor.textInputCommit(text, generation, targetEpoch, 0)
-                        else if (generation >= 0) WaylandCompositor.textInputCommit(text, generation)
-                        else if (targetEpoch < 0) WaylandCompositor.textInputCommit(text)
+                        } else if (generation < 0 && targetEpoch < 0) {
+                            WaylandCompositor.textInputCommit(text)
+                        }
                     }
                 }
                 MSG_STOP -> {

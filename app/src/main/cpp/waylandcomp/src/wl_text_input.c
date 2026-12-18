@@ -49,8 +49,9 @@ static struct text_input *g_recipient;
 static uint32_t g_generation;
 static char g_generation_path[PATH_MAX];
 static char g_target_epoch_path[PATH_MAX];
+static char g_state_path[PATH_MAX];
 
-static void publish_number(const char *path, uint32_t value) {
+static void publish_value(const char *path, const char *value) {
     if (!path || !path[0]) return;
     char tmp[PATH_MAX + 5];
     if (snprintf(tmp, sizeof(tmp), "%s.tmp", path) >= (int)sizeof(tmp)) {
@@ -59,11 +60,10 @@ static void publish_number(const char *path, uint32_t value) {
     }
     int fd = open(tmp, O_WRONLY | O_CREAT | O_TRUNC, 0600);
     if (fd < 0) { unlink(path); return; }
-    char buf[16];
-    int len = snprintf(buf, sizeof(buf), "%u\n", value);
-    ssize_t written = write(fd, buf, (size_t)len);
+    size_t len = strlen(value);
+    ssize_t written = write(fd, value, len);
     close(fd);
-    if (written != len) {
+    if (written != (ssize_t)len) {
         unlink(tmp);
         /* Without a current value readers must refuse frames instead of trusting a stale file. */
         unlink(path);
@@ -75,18 +75,34 @@ static void publish_number(const char *path, uint32_t value) {
     }
 }
 
+static void publish_number(const char *path, uint32_t value) {
+    char buf[16];
+    snprintf(buf, sizeof(buf), "%u\n", value);
+    publish_value(path, buf);
+}
+
+static void publish_state(void) {
+    if (!g_state_path[0]) return;
+    char buf[32];
+    snprintf(buf, sizeof(buf), "%u %u\n", text_input_generation(), droiddeck_ime_target_epoch());
+    publish_value(g_state_path, buf);
+}
+
 static void publish_generation(uint32_t generation) {
     publish_number(g_generation_path, generation);
+    publish_state();
 }
 
 void text_input_publish_target_epoch(uint32_t epoch) {
     publish_number(g_target_epoch_path, epoch);
+    publish_state();
 }
 
 void text_input_set_generation_path(const char *path) {
     if (!path) {
         g_generation_path[0] = '\0';
         g_target_epoch_path[0] = '\0';
+        g_state_path[0] = '\0';
         return;
     }
     size_t len = strlen(path);
@@ -95,6 +111,10 @@ void text_input_set_generation_path(const char *path) {
     if (snprintf(g_target_epoch_path, sizeof(g_target_epoch_path), "%s.target", path) >=
         (int)sizeof(g_target_epoch_path)) {
         g_target_epoch_path[0] = '\0';
+    }
+    if (snprintf(g_state_path, sizeof(g_state_path), "%s.state", path) >=
+        (int)sizeof(g_state_path)) {
+        g_state_path[0] = '\0';
     }
     publish_generation(text_input_generation());
     text_input_publish_target_epoch(droiddeck_ime_target_epoch());

@@ -264,6 +264,12 @@ private class SessionTextDelivery(private val appContext: Context) {
             if (!isCurrent(received) || WaylandCompositor.textInputGeneration() != recipient) {
                 return TextDelivery.NOT_DELIVERED
             }
+            val frameIdentity = socketIdentity()
+            if ((attemptedIdentity != null && !fallbackCapabilityMatches(attemptedIdentity)) ||
+                (frameIdentity != null && !fallbackCapabilityMatches(frameIdentity))) {
+                Log.w(TAG, "refusing text frame for a helper without recipient support")
+                return TextDelivery.NOT_DELIVERED
+            }
             if (!publishExpectedRecipient(recipient)) return TextDelivery.NOT_DELIVERED
             watch = RecipientWatch(live, received, recipient)
             watch.start()
