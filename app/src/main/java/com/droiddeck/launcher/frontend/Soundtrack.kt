@@ -56,10 +56,37 @@ object Soundtrack {
 
     private fun identities(raws: List<Raw>): List<String> {
         val ids = raws.map { identity(it) }
-        val byTitle = HashMap<String, String>()
-        raws.forEachIndexed { i, r -> if (ids[i].startsWith("n:")) byTitle.putIfAbsent(titleKey(r), ids[i]) }
+        val folders = raws.filter { it.tagDisc == null }.map { it.folder }.distinct().sortedWith(naturalOrder)
+        val noTags = raws.none { it.tagDisc != null }
+        val single = folders.size <= 1 && noTags
+        fun derivedDisc(r: Raw): Int = r.tagDisc ?: if (single) 0 else folders.indexOf(r.folder) + 1
+        val allFolders = raws.map { it.folder }.distinct().sortedWith(naturalOrder)
+        val allSingle = allFolders.size <= 1 && noTags
+        fun derivedDiscAll(r: Raw): Int = r.tagDisc ?: if (allSingle) 0 else allFolders.indexOf(r.folder) + 1
+
+        val tagged = HashMap<String, String>()
+        val ambiguous = HashSet<String>()
+        raws.forEachIndexed { i, r ->
+            val id = ids[i]
+            if (!id.startsWith("n:")) return@forEachIndexed
+            val d = r.tagDisc ?: return@forEachIndexed
+            val t = r.tagTrack ?: return@forEachIndexed
+            val tk = titleKey(r)
+            if (tk.isEmpty()) return@forEachIndexed
+            val key = "$tk|$d|$t"
+            if (tagged.containsKey(key)) ambiguous += key else tagged[key] = id
+        }
         return raws.mapIndexed { i, r ->
-            if (ids[i].startsWith("n:")) ids[i] else byTitle[titleKey(r)]?.takeIf { titleKey(r).isNotEmpty() } ?: ids[i]
+            val id = ids[i]
+            if (id.startsWith("n:")) return@mapIndexed id
+            if (r.tagDisc != null || r.tagTrack != null) return@mapIndexed id
+            val tk = titleKey(r)
+            val ln = leadingNumber(r.file.name) ?: return@mapIndexed id
+            if (tk.isEmpty()) return@mapIndexed id
+            val disc = derivedDisc(r)
+            val key = "$tk|$disc|$ln"
+            if (key in ambiguous || derivedDiscAll(r) != disc) return@mapIndexed id
+            tagged[key] ?: id
         }
     }
 

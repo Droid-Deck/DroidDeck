@@ -95,6 +95,83 @@ class SoundtrackTest {
         assertEquals(2, disc.values.flatten().size)
     }
 
+    @Test fun taggedAndUntaggedCopiesOfOneTrackCollapse() {
+        val disc = Soundtrack.group(
+            listOf(
+                raw("", "01 Once Upon a Time.flac", size = 5_000L),
+                raw("", "toby fox - UNDERTALE Soundtrack - 01 Once Upon a Time.mp3", disc = 1, track = 1, title = "Once Upon a Time", size = 900L),
+            ),
+        )
+        val tracks = disc.values.flatten()
+        assertEquals(1, tracks.size)
+        assertEquals("flac", tracks.single().file.extension)
+        assertEquals("Once Upon a Time", tracks.single().title)
+    }
+
+    @Test fun untaggedCopyWithDifferentNumberThanTaggedTrackStaysSeparate() {
+        val disc = Soundtrack.group(
+            listOf(
+                raw("", "01 Fanfare.mp3", disc = 1, track = 1, title = "Fanfare", size = 900L),
+                raw("", "07 Fanfare.flac", size = 5_000L),
+            ),
+        )
+        val tracks = disc.values.flatten()
+        assertEquals(2, tracks.size)
+        assertTrue(tracks.any { it.file.extension == "mp3" })
+        assertTrue(tracks.any { it.file.extension == "flac" })
+    }
+
+    @Test fun taggedTrackDoesNotAdoptUntaggedCopyFromDifferentDisc() {
+        val disc = Soundtrack.group(
+            listOf(
+                raw("disc1", "01 Theme.mp3", disc = 1, track = 1, title = "Theme", size = 900L),
+                raw("disc2", "01 Theme.flac", size = 5_000L),
+            ),
+        )
+        val tracks = disc.values.flatten()
+        assertEquals(2, tracks.size)
+        assertTrue(tracks.any { it.file.extension == "mp3" })
+        assertTrue(tracks.any { it.file.extension == "flac" })
+    }
+
+    @Test fun partiallyTaggedDiscOnlyRowDoesNotAdoptTaggedIdentity() {
+        val disc = Soundtrack.group(
+            listOf(
+                raw("", "01 Theme.mp3", disc = 1, track = 1, title = "Theme", size = 900L),
+                raw("", "01 Theme.flac", disc = 1, track = null, title = "Theme", size = 5_000L),
+            ),
+        )
+        val tracks = disc.values.flatten()
+        assertEquals(2, tracks.size)
+        assertTrue(tracks.any { it.file.extension == "mp3" })
+        assertTrue(tracks.any { it.file.extension == "flac" })
+    }
+
+    @Test fun partiallyTaggedTrackOnlyRowDoesNotAdoptTaggedIdentity() {
+        val disc = Soundtrack.group(
+            listOf(
+                raw("", "01 Theme.mp3", disc = 1, track = 1, title = "Theme", size = 900L),
+                raw("", "01 Theme.flac", disc = null, track = 1, title = "Theme", size = 5_000L),
+            ),
+        )
+        val tracks = disc.values.flatten()
+        assertEquals(2, tracks.size)
+        assertTrue(tracks.any { it.file.extension == "mp3" })
+        assertTrue(tracks.any { it.file.extension == "flac" })
+    }
+
+    @Test fun untaggedCopyWithNoLeadingNumberIsNotAdoptedByTitle() {
+        val disc = Soundtrack.group(
+            listOf(
+                raw("", "01 Theme.mp3", disc = 1, track = 1, title = "Theme", size = 900L),
+                raw("", "02 Theme.mp3", disc = 1, track = 2, title = "Theme", size = 900L),
+                raw("", "Theme.flac", size = 5_000L),
+            ),
+        )
+        val tracks = disc.values.flatten()
+        assertEquals(3, tracks.size)
+    }
+
     @Test fun folderDiscsKeepTheirFolderNameAsLabel() {
         val disc = Soundtrack.group(
             listOf(raw("3+4", "088 A.mp3", track = 1), raw("3+4", "165 B.mp3", track = 78), raw("5", "166 C.mp3", track = 1), raw("Bonus", "300 D.mp3")),
