@@ -164,21 +164,28 @@ object ProtonExtras {
     fun checkLatest(context: Context, force: Boolean = false, now: Long = System.currentTimeMillis()): Boolean {
         cleanRemoved(toolsDir(context))
         keepBionicCurrent(context)
+        val file = latestFile(context)
+        val seen: Map<String, String>
+        val due: List<Tool>
         synchronized(checkLock) {
-            val file = latestFile(context)
             val cache = readJson(file)
-            val due = offered(context).filter { tool ->
+            due = offered(context).filter { tool ->
                 val at = cache.optJSONObject(tool.id)?.optLong("at", 0L) ?: 0L
                 force || (now - at) !in 0 until CHECK_EVERY_MS
             }
             if (due.isEmpty() || !force && (now - lastAttempt) in 0 until RETRY_MS) return false
             lastAttempt = now
-            for (tool in due) {
-                updateLatest(cache, tool, releases(tool), now)
+            seen = due.associate { it.id to cache.optJSONObject(it.id).toString() }
+        }
+        val fetched = due.map { it to releases(it) }
+        synchronized(checkLock) {
+            val cache = readJson(file)
+            for ((tool, array) in fetched) {
+                if (cache.optJSONObject(tool.id).toString() == seen[tool.id]) updateLatest(cache, tool, array, now)
             }
             runCatching { file.writeText(cache.toString()) }
-            return true
         }
+        return true
     }
 
     internal fun recordLatest(latest: JSONObject, tool: Tool, tag: String, now: Long): Boolean {
@@ -191,8 +198,10 @@ object ProtonExtras {
 
     private fun record(context: Context, tool: Tool, dir: String?, tag: String) {
         runCatching {
-            val latest = readJson(latestFile(context))
-            if (recordLatest(latest, tool, tag, System.currentTimeMillis())) latestFile(context).writeText(latest.toString())
+            synchronized(checkLock) {
+                val latest = readJson(latestFile(context))
+                if (recordLatest(latest, tool, tag, System.currentTimeMillis())) latestFile(context).writeText(latest.toString())
+            }
             if (dir != null) {
                 val releases = readJson(releasesFile(context))
                 val present = toolsDir(context).list()?.toSet() ?: emptySet()
@@ -292,6 +301,18 @@ object ProtonExtras {
     // thawed (as ComponentsManager.inUse): while one is saved, or a save is putting its slot in place, no build is
     // replaced or deleted automatically. The next tidy once the saves are gone removes the older builds.
     fun heldBySave(context: Context): Boolean = SessionState.savingSnapshot || SessionSnapshots.any(context)
+
+    internal fun settleLatest(context: Context, tool: Tool, tag: String) {
+        runCatching {
+            synchronized(checkLock) {
+                val latest = readJson(latestFile(context))
+                latestFile(context).writeText(latest.put(tool.id, JSONObject().put("tag", tag).put("at", System.currentTimeMillis())).toString())
+            }
+        }.onFailure { Log.w(TAG, "latest ${tool.id}", it) }
+    }
+
+    internal fun installedAlready(context: Context, tool: Tool, tag: String): Boolean =
+        versionKey(tag).let { wanted -> installedTags(context, tool).any { if (wanted.isEmpty()) it == tag else versionKey(it) == wanted } }
 
     private fun replaceOlder(context: Context, tool: Tool) {
         if (heldBySave(context)) return
@@ -419,6 +440,10 @@ object ProtonExtras {
         val asset = releases(tool, cancelled)?.let { pickAsset(tool, it) }
         if (cancelled?.asBoolean == true) return context.getString(R.string.pextra_interrupted)
         if (asset == null) return context.getString(R.string.pextra_no_release, tool.name, tool.arch)
+        if (installedAlready(context, tool, asset.tag)) {
+            settleLatest(context, tool, asset.tag)
+            return null
+        }
         val downloads = File(context.filesDir, "proton-downloads").apply { mkdirs() }
         val archive = File(downloads, "${tool.id}-${asset.name}")
         if (asset.size > 0 && archive.length() > asset.size) archive.delete()
@@ -493,14 +518,7 @@ object ProtonExtras {
                 if (tool.id in REPLACED) replaceOlder(context, tool)
                 // SessionService fetches these in the background once startup reaches the service.
                 // The optional network fetch should not hold the startup worker or its install lock.
-                if (!startingSession && EsyncPacks.enabled(context)) {
-                    onProgress(context.getString(R.string.esync_fetching), -1)
-                    try {
-                        EsyncPacks.fetchWanted(context, root, onProgress)
-                    } catch (t: Throwable) {
-                        Log.w(TAG, "sync pack for ${tool.name}", t)
-                    }
-                }
+                if (!startingSession && EsyncPacks.enabled(context)) EsyncPacks.fetchInBackground(context, root)
                 null
             }
         } catch (e: Exception) {
