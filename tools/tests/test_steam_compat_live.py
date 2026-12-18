@@ -325,8 +325,8 @@ class ReconcileTest(unittest.TestCase):
         apps = [str(i) for i in range(10000, 10128)]
         with mock.patch.dict(COMPAT, valve_picks=lambda root: apps), mock.patch.dict(
                 self.helper.reconcile.__globals__, time=clock):
-            with self.assertRaisesRegex(RuntimeError, "selection changed"):
-                self.reconcile(page)
+            self.helper.page = page
+            self.assertIs(self.helper.reconcile(), False)
         self.assertEqual(page.sets, [])
         self.assertEqual(page.mapping["11"], TOOL_11)
         self.assertFalse((self.state / "state.json").exists())
@@ -375,8 +375,8 @@ class ReconcileTest(unittest.TestCase):
         page.compat = compat
         with mock.patch.dict(COMPAT, valve_picks=lambda root: apps), mock.patch.dict(
                 self.helper.reconcile.__globals__, time=clock):
-            with self.assertRaisesRegex(RuntimeError, "selection changed"):
-                self.reconcile(page)
+            self.helper.page = page
+            self.assertIs(self.helper.reconcile(), False)
         self.assertEqual([len(ids) for ids in calls], [128, 2, 128, 3])
         self.assertEqual(page.sets, [])
         self.assertFalse((self.state / "state.json").exists())
@@ -863,6 +863,53 @@ class ReconcileTest(unittest.TestCase):
         self.write_games({"10": {"valve": True, "dir": "Proton 11.0 (ARM64)"}})
         self.reconcile(page)
         self.assertEqual(page.sets, [("10", TOOL_11)])
+
+    def test_conflict_retries_on_same_page_and_preserves_chooser(self):
+        helper = mock.Mock(port=1, files_only=False, windows={}, chooser=("id", mock.Mock()))
+        helper.reconcile.side_effect = [False, True]
+        helper.page.ws.pending.return_value = False
+        helper.page.events = []
+        helper.drain.return_value = []
+        watcher = mock.Mock()
+        watcher.fileno.return_value = -1
+        watcher.changed.return_value = False
+        poll = mock.Mock()
+        poll.select.side_effect = [([], [], []), StopIteration]
+        with mock.patch.dict(self.helper.serve.__globals__, select=poll, time=mock.Mock()):
+            with self.assertRaises(StopIteration):
+                LIVE["Helper"].serve(helper, watcher)
+        self.assertEqual(helper.reconcile.call_count, 2)
+        helper.ensure_tools.assert_called_once()
+        helper.close_chooser.assert_not_called()
+        helper.page.ws.close.assert_not_called()
+
+    def test_slow_scan_conflict_leaves_both_request_and_state_alone(self):
+        page = FakePage({"0": TOOL, "10": TOOL, "11": TOOL}, [TOOL, TOOL_11])
+        self.write_games({"10": {"valve": True, "dir": "Proton 11.0 (ARM64)"}})
+        state = self.reconcile(page)
+        page.sets.clear()
+        page.mapping.update({"10": TOOL, "11": ""})
+        original = page.compat
+        clock = mock.Mock()
+        clock.monotonic.return_value = 0
+
+        def compat(call):
+            result = original(call)
+            if call.startswith("many(") and not clock.monotonic.return_value:
+                page.mapping.update({"10": TOOL_11, "11": TOOL_11})
+                clock.monotonic.return_value = 31
+            return result
+
+        page.compat = compat
+        with mock.patch.dict(self.helper.reconcile.__globals__, time=clock):
+            self.assertIs(self.helper.reconcile(), False)
+        self.assertEqual(self.games(), state["games_applied"])
+        self.assertEqual(json.loads((self.state / "state.json").read_text()), state)
+        self.assertEqual(page.sets, [])
+        page.compat = original
+        self.reconcile(page)
+        self.assertEqual(page.sets, [])
+        self.assertEqual(page.mapping["10"], TOOL_11)
 
     def test_a_steam_pick_of_our_proton_becomes_the_app_choice_live(self):
         page = FakePage({"0": TOOL, "10": TOOL, "11": TOOL}, [TOOL, TOOL_11])

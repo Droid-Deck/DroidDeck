@@ -1678,7 +1678,8 @@ class Helper:
             picked = COMPAT["picked_apps"](state)
             runnable = {t["name"].lower() for t in live}
             apps = sorted(set(installed) | set(picks) | set(prior_auto) | native_choices | set(tools), key=COMPAT["app_order"])
-            asked = [app for app, request in COMPAT["game_requests"]().items() if COMPAT["valid_game_request"](app, request)]
+            game_requests, original = COMPAT["read_game_requests"]()
+            asked = [app for app, choice in game_requests.items() if COMPAT["valid_game_request"](app, choice)]
             listed_linux = COMPAT["linux_shortcuts"]()
             linux = listed_linux or {}
             recorded = state.get("linux") if isinstance(state.get("linux"), list) else []
@@ -1731,7 +1732,11 @@ class Helper:
                 state["auto"] = {app: name for app, name in following.items() if app not in moved} if isinstance(following, dict) else {}
                 prior_auto = {app: name for app, name in prior_auto.items() if app not in moved}
                 current.update(moved)
-            requests = COMPAT["settled_game_requests"](state, current, catalog)
+            slow = time.monotonic() - started >= 30
+            if slow:
+                requests, mirror = COMPAT["settle_game_requests"](game_requests, state, current, catalog)
+            else:
+                requests = COMPAT["settled_game_requests"](state, current, catalog)
             overrides = COMPAT["requested_games"](requests or {}, catalog, listed)
             if listed_linux is not None:
                 overrides.update(COMPAT["released_linux"](state, linux, current))
@@ -1747,11 +1752,19 @@ class Helper:
                       if changes[app] != COMPAT["FEX_TOOL"] or live_tools.get(app) != changes[app]]
             # Steam's picker ignores our lock. Validate slow scans before the first write
             # so a changed selection cannot leave earlier assignments without ownership.
-            if writes and time.monotonic() - started >= 30:
+            if slow:
                 sampled = {app: live_tools.get(app, "") for app in writes}
+                sampled.update({app: live_tools[app] for app in asked if app in live_tools})
                 sampled["0"] = top["selected"]
                 if selections(list(sampled)) != sampled:
-                    raise RuntimeError("Steam selection changed during compatibility scan")
+                    return False
+                if request != COMPAT["read_json"](COMPAT["state_path"]("request.json")):
+                    return False
+                if mirror:
+                    if not COMPAT["write_game_requests"](requests, original):
+                        return False
+                elif game_requests != COMPAT["game_requests"]():
+                    return False
             for app in writes:
                 tool = changes[app]
                 page.compat("set(%d, %s)" % (int(app), json.dumps(tool if tool is not None else "")))
@@ -1775,6 +1788,7 @@ class Helper:
             else:
                 state.pop("pending", None)
             COMPAT["write_json"](state_file, state)
+            return True
 
     def ensure_tools(self):
         now = time.monotonic()
@@ -1850,8 +1864,9 @@ class Helper:
         with open(COMPAT["state_path"]("live.pid"), "w") as f:
             f.write("%d\n" % os.getpid())
         say("attached to the client on port %d" % self.port)
-        self.reconcile()
-        self.ensure_tools()
+        retry = not self.reconcile()
+        if not retry:
+            self.ensure_tools()
         while True:
             self.sync_controls()
             self.sync_frame_limit()
@@ -1868,9 +1883,9 @@ class Helper:
             ready = [self.page.ws] if queued else select.select(sources, [], [], 0.25)[0]
             if self.chooser is not None and self.chooser[1].stdout in ready:
                 self.chooser_done()
-            due = False
+            due = retry
             if self.page.ws in ready:
-                due = any(called(e, BINDING) for e in self.drain())
+                due |= any(called(e, BINDING) for e in self.drain())
             if (watcher in ready or watcher.fileno() < 0) and watcher.changed():
                 due = True
             if due:
@@ -1878,8 +1893,9 @@ class Helper:
                 if watcher.fileno() >= 0 and select.select([watcher], [], [], 0)[0]:
                     watcher.changed()
                 self.drain()
-                self.reconcile()
-            self.ensure_tools()
+                retry = not self.reconcile()
+            if not retry:
+                self.ensure_tools()
 
 
 def detach():
