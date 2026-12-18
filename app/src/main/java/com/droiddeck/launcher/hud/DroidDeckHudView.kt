@@ -6,7 +6,6 @@
 // link to https://github.com/The412Banner/FusionHUD in the project documentation
 // AND in the in-app credits/about screen.
 // Ported to DroidDeck from FusionHUD (Bannerlator's HUD) and modified for DroidDeck.
-// /
 
 package com.droiddeck.launcher.hud
 
@@ -666,7 +665,6 @@ class DroidDeckHudView(context: Context) : View(context) {
     // Moves a size's content, laid out from [pad] at the origin, into the panel: under the header, or after
     // the logo chip on the Pill. Lines that start on the content's left edge are lined up by their ink, so
     // the logo, labels and numbers share one edge.
-    // /
     private fun intoPanel(pad: Float, header: Boolean, halfRound: Boolean = !header) {
         if (contentW <= 0f || contentH <= 0f) return
         for (i in glyphs.indices) {
