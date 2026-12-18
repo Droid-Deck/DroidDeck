@@ -515,6 +515,49 @@ class FakeinputRingTest(unittest.TestCase):
                 self.assertEqual(run.returncode, 0, run.stderr)
                 self.assertEqual(run.stdout, want)
 
+    def test_watched_socket_poll_only_allocates_for_a_mixed_ring_set(self):
+        probe = self.tmp / "socket_poll.cpp"
+        probe.write_text(r"""
+#include <cassert>
+static int allocations;
+void *operator new(size_t n) {
+    ++allocations;
+    if (void *p = malloc(n)) return p;
+    throw std::bad_alloc();
+}
+void operator delete(void *p) noexcept { free(p); }
+void operator delete(void *p, size_t) noexcept { free(p); }
+
+int main() {
+    int pair[2];
+    assert(socketpair(AF_UNIX, SOCK_SEQPACKET, 0, pair) == 0);
+    watch_fd(pair[0]);
+    pollfd fds[] = {{pair[0], POLLIN, 0}, {pair[1], POLLIN, 0}, {pair[0], POLLIN, 0}};
+    assert(poll(fds, 1, 0) == 0);
+    allocations = 0;
+    assert(poll(fds, 1, 0) == 0);
+    assert(allocations == 0);
+    assert(send(pair[1], "x", 1, 0) == 1);
+    assert(poll(fds, 1, 0) == 1 && fds[0].revents == POLLIN);
+
+    auto fake = std::make_shared<FakeController>();
+    fake->closed = true;
+    controller_map()[pair[1]] = fake;
+    watch_fd(pair[1]);
+    assert(poll(fds, 3, 0) == 3);
+    assert(fds[0].revents == POLLIN && fds[1].revents == POLLNVAL && fds[2].revents == POLLIN);
+    controller_map().erase(pair[1]);
+    unwatch_fd(pair[1]);
+    unwatch_fd(pair[0]);
+    close(pair[0]);
+    close(pair[1]);
+}
+""")
+        binary = self.tmp / "socket_poll"
+        subprocess.run(["g++", "-std=c++17", "-O2", "-Wno-attributes", "-pthread", "-include",
+                        str(SOURCE), str(probe), "-ldl", "-o", str(binary)], check=True)
+        subprocess.run([str(binary)], check=True, timeout=5)
+
     def test_stalled_pad_resumes_after_one_raw_read_without_growing_the_queue(self):
         probe = self.tmp / "stalled.cpp"
         probe.write_text(r"""

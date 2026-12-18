@@ -4326,26 +4326,26 @@ static int poll_fake(struct pollfd *fds, nfds_t nfds, int timeout,
 
   nfds_t first = any_watched() ? 0 : nfds;
   while (first < nfds && !watched(fds[first].fd)) first++;
-  bool has_fake_fds = false;
   std::vector<struct pollfd> real_fds;
   std::vector<std::shared_ptr<FakeController>> fake_fds;
   if (first < nfds) {
-    real_fds.reserve(nfds);
-    fake_fds.resize(nfds);
     std::lock_guard<std::recursive_mutex> guard(controller_mutex());
     for (nfds_t i = 0; i < nfds; i++) {
-      real_fds.push_back(fds[i]);
       auto it = controller_map().find(fds[i].fd);
       if (it != controller_map().end()) {
+        // Watched HID sockets can go straight to poll. Only ring readers need a shadow set.
+        if (fake_fds.empty()) {
+          real_fds.assign(fds, fds + nfds);
+          fake_fds.resize(nfds);
+        }
         fake_fds[i] = it->second;
-        has_fake_fds = true;
         real_fds[i].fd = -1;
         real_fds[i].revents = 0;
       }
     }
   }
 
-  if (!has_fake_fds) {
+  if (fake_fds.empty()) {
     if (sigmask) {
       struct timespec wait = {timeout / 1000, (timeout % 1000) * 1000000L};
       return my_ppoll(fds, nfds, timeout < 0 ? nullptr : &wait, sigmask);
