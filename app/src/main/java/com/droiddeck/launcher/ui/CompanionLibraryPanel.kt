@@ -44,16 +44,16 @@ import kotlinx.coroutines.withContext
 import java.io.File
 
 internal object CompanionUi {
-    /** The package list, opened from the bar over a running companion page. */
+    //  The package list, opened from the bar over a running companion page.
     val libraryOpen = mutableStateOf(false)
 
     fun importDir(): File = File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS), "DroidDeck/Companions")
 
-    /** The import folder as players find it in a file manager. */
+    //  The import folder as players find it in a file manager.
     const val IMPORT_DIR_LABEL = "Download/DroidDeck/Companions"
 }
 
-/** One companion as the list shows it: installed, offered by the catalog, or both. */
+//  One companion as the list shows it: installed, offered by the catalog, or both.
 internal data class CompanionOffer(
     val id: String,
     val name: String,
@@ -65,7 +65,7 @@ internal data class CompanionOffer(
     val on: Boolean,
 )
 
-/** Everything the list draws, so previews can show it without packages, a catalog or a game. */
+//  Everything the list draws, so previews can show it without packages, a catalog or a game.
 internal data class CompanionPackagesState(
     val game: String?,
     val forGame: List<CompanionOffer>,
@@ -85,7 +85,7 @@ internal class CompanionPackagesActions(
 
 internal data class OfferLabels(val verified: String, val imported: String, val gameFiles: String)
 
-/** What the bottom-screen list and the Companions tab both read. */
+//  What the bottom-screen list and the Companions tab both read.
 internal class CompanionLibrary(
     val installed: List<CompanionStore.Installed>,
     val catalog: List<CompanionCatalog.Entry>?,
@@ -98,7 +98,7 @@ internal class CompanionLibrary(
     val games: Set<Long> get() = (installed.flatMap { it.manifest.steamApps } + catalog.orEmpty().flatMap { it.games }).toSet()
 }
 
-/** Installed packages, the catalog, game names and the import folder; [rereadFiles] changing rereads the folder. */
+//  Installed packages, the catalog, game names and the import folder; [rereadFiles] changing rereads the folder.
 @Composable
 internal fun rememberCompanionLibrary(extraGame: Long? = null, rereadFiles: Any? = null): CompanionLibrary {
     val context = LocalContext.current
@@ -138,7 +138,7 @@ internal fun rememberCompanionLibrary(extraGame: Long? = null, rereadFiles: Any?
     return CompanionLibrary(installed, catalog, catalogFailed, names, verified, files, labels)
 }
 
-/** Runs one package change at a time off the main thread and keeps what it said, or its error, to show. */
+//  Runs one package change at a time off the main thread and keeps what it said, or its error, to show.
 internal class CompanionJobs(private val scope: CoroutineScope) {
     var busy by mutableStateOf<String?>(null)
         private set
@@ -242,7 +242,7 @@ internal fun CompanionLibraryPanel(appId: Long?) {
     )
 }
 
-/** Installed packages and catalog entries merged by id, installed ones first, each part sorted by name. */
+//  Installed packages and catalog entries merged by id, installed ones first, each part sorted by name.
 internal fun companionOffers(
     installed: List<CompanionStore.Installed>, catalog: List<CompanionCatalog.Entry>, on: Set<String>,
     names: Map<Long, String>, verified: Set<String>, labels: OfferLabels,
@@ -343,7 +343,7 @@ private fun OfferArt(offer: CompanionOffer) {
     }
 }
 
-/** What turning a package on changes, in one line, so the player sees it before agreeing. */
+//  What turning a package on changes, in one line, so the player sees it before agreeing.
 internal fun companionChanges(m: CompanionManifest, gameFiles: String): String? = buildList {
     m.install.exe?.let { add("${it.replace} → ${it.with.substringAfterLast('/')}") }
     if (m.install.args.isNotEmpty()) add(m.install.args.joinToString(" "))
