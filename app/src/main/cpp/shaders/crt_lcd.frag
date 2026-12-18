@@ -22,11 +22,6 @@ vec2 curveUV(vec2 uv) {
 
 void main() {
     vec2 uv = curveUV(fragTexCoord);
-    if (uv.x < 0.0 || uv.x > 1.0 || uv.y < 0.0 || uv.y > 1.0) {
-        outColor = vec4(0.0, 0.0, 0.0, 1.0);
-        return;
-    }
-
     vec2 srcRes = max(pc.srcResolution, vec2(1.0));
     vec2 outRes = max(pc.resolution, vec2(1.0));
 
@@ -35,11 +30,16 @@ void main() {
     float cellPitch = max(floor(outRes.y / targetY / 3.0 + 0.5) * 3.0, 3.0);
     vec2 gridRes = outRes / cellPitch;
 
-    vec3 col = texture(InputTexture, uv).rgb;
-
     vec2 gridPos = uv * gridRes;
-    vec2 f = fract(gridPos);
     vec2 fw = max(fwidth(gridPos), vec2(1.0) / outRes);
+
+    if (uv.x < 0.0 || uv.x > 1.0 || uv.y < 0.0 || uv.y > 1.0) {
+        outColor = vec4(0.0, 0.0, 0.0, 1.0);
+        return;
+    }
+
+    vec3 col = texture(InputTexture, uv).rgb;
+    vec2 f = fract(gridPos);
 
     // Crisp anti-aliased inter-pixel LCD gridlines.
     vec2 border = min(f, 1.0 - f);

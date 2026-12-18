@@ -276,6 +276,21 @@ static VkDescriptorPool g_dpool;
 static VkSampler g_sampler;
 enum { P_SGSR, P_SGSR_HQ, P_NIS, P_EASU, P_RCAS, P_CAS, P_COLOR, P_FXAA, P_FXAA_TOON, P_SMAA_EDGE, P_SMAA_WEIGHTS, P_SMAA_BLEND, P_TOON, P_TOON_COLOR, P_HDR, P_NTSC, P_CRT, P_CRT_GLOW_H, P_CRT_GLOW_V, P_CRT_NEW_PIXIE, P_CRT_GUEST, P_CRT_LOTTES, P_CRT_PVM, P_CRT_LCD, P_CRT_HYLLIAN, P_CRT_GEOM, P_DEBAND, P_NIS_LUMA, P_COUNT };
 static VkPipeline g_pipe[P_COUNT];
+static unsigned char g_crt_pipe_attempted[P_COUNT];
+
+static int crt_needs_glow(int crt) { return (crt >= 2 && crt <= 5) || crt == 7 || crt == 8; }
+static int crt_variant_slot(int crt) {
+    switch (crt) {
+    case 2: return P_CRT_NEW_PIXIE;
+    case 3: return P_CRT_GUEST;
+    case 4: return P_CRT_LOTTES;
+    case 5: return P_CRT_PVM;
+    case 6: return P_CRT_LCD;
+    case 7: return P_CRT_HYLLIAN;
+    case 8: return P_CRT_GEOM;
+    default: return P_CRT;
+    }
+}
 struct fx_scene { VkImage img; VkImageView view; VkDescriptorSet ds; int w, h; };
 struct fx_context {
     struct fx_target targets[2], mid, nissrc;
@@ -670,6 +685,7 @@ static void objects_destroy(void) {
     g_sampler = VK_NULL_HANDLE; g_rp = VK_NULL_HANDLE;
     g_smaa_edge_rp = VK_NULL_HANDLE; g_smaa_weights_rp = VK_NULL_HANDLE;
     g_nis_fast = 0; g_nis_attempted = 0; g_upscale_half = 0;
+    memset(g_crt_pipe_attempted, 0, sizeof(g_crt_pipe_attempted));
     g_ready = 0;
 }
 
@@ -757,6 +773,7 @@ static int objects_ensure(void) {
     g_upscale_half = upscale_half_set();
     g_nis_fast = 0;
     g_nis_attempted = 0;
+    memset(g_crt_pipe_attempted, 0, sizeof(g_crt_pipe_attempted));
     g_ready = 1;
     droiddeck_log("effects", "shared resources ready on %s; effect pipelines are created when needed", vkp_gpu_name());
     return 0;
@@ -846,17 +863,29 @@ static int pipelines_ensure(int spatial, const struct fx_settings *s) {
     if (s->hdr_on) MK(1, P_HDR, hdr_code, "hdr");
     if (s->ntsc) MK(1, P_NTSC, ntsc_code, "ntsc");
     if (s->crt) MK(1, P_CRT, crt_code, "crt");
-    if ((s->crt >= 2 && s->crt <= 5) || s->crt == 7 || s->crt == 8) {
-        MK(1, P_CRT_GLOW_H, crt_glow_h_code, "crt_glow_h");
-        MK(1, P_CRT_GLOW_V, crt_glow_v_code, "crt_glow_v");
-        if (s->crt == 2) MK(1, P_CRT_NEW_PIXIE, crt_new_pixie_code, "crt_new_pixie");
-        else if (s->crt == 3) MK(1, P_CRT_GUEST, crt_guest_code, "crt_guest");
-        else if (s->crt == 4) MK(1, P_CRT_LOTTES, crt_lottes_code, "crt_lottes");
-        else if (s->crt == 5) MK(1, P_CRT_PVM, crt_pvm_code, "crt_pvm");
-        else if (s->crt == 7) MK(1, P_CRT_HYLLIAN, crt_hyllian_code, "crt_hyllian");
-        else MK(1, P_CRT_GEOM, crt_geom_code, "crt_geom");
-    } else if (s->crt == 6) {
-        MK(1, P_CRT_LCD, crt_lcd_code, "crt_lcd");
+    if (s->crt >= 2 && s->crt <= 8) {
+#define MK_OPT(slot, code, name) do { \
+        if (!g_pipe[slot] && !g_crt_pipe_attempted[slot]) { \
+            g_crt_pipe_attempted[slot] = 1; \
+            if (!vert && !(vert = shader(upscale_vert_code, sizeof(upscale_vert_code)))) goto fail; \
+            g_pipe[slot] = post_pipeline_for_renderpass(vert, code, sizeof(code), g_rp, name, g_pl); \
+            if (!g_pipe[slot]) \
+                droiddeck_log("error", "effects: optional CRT pipeline %s failed to build; falling back to Classic CRT", name); \
+        } \
+    } while (0)
+        if (crt_needs_glow(s->crt)) {
+            MK_OPT(P_CRT_GLOW_H, crt_glow_h_code, "crt_glow_h");
+            MK_OPT(P_CRT_GLOW_V, crt_glow_v_code, "crt_glow_v");
+            if (s->crt == 2) MK_OPT(P_CRT_NEW_PIXIE, crt_new_pixie_code, "crt_new_pixie");
+            else if (s->crt == 3) MK_OPT(P_CRT_GUEST, crt_guest_code, "crt_guest");
+            else if (s->crt == 4) MK_OPT(P_CRT_LOTTES, crt_lottes_code, "crt_lottes");
+            else if (s->crt == 5) MK_OPT(P_CRT_PVM, crt_pvm_code, "crt_pvm");
+            else if (s->crt == 7) MK_OPT(P_CRT_HYLLIAN, crt_hyllian_code, "crt_hyllian");
+            else MK_OPT(P_CRT_GEOM, crt_geom_code, "crt_geom");
+        } else if (s->crt == 6) {
+            MK_OPT(P_CRT_LCD, crt_lcd_code, "crt_lcd");
+        }
+#undef MK_OPT
     }
     if (deband_active(s)) MK(1, P_DEBAND, deband_code, "deband");
 #undef MK
@@ -992,10 +1021,20 @@ static VkImage effects_run(VkCommandBuffer cmd, VkImage scene, int scene_w, int 
             snapshot.aa_mode = 1;
             s = &snapshot;
         }
+        if (s->crt >= 2 && s->crt <= 8) {
+            int p = crt_variant_slot(s->crt);
+            int ready = g_pipe[p] != VK_NULL_HANDLE &&
+                (!crt_needs_glow(s->crt) || (g_pipe[P_CRT_GLOW_H] != VK_NULL_HANDLE && g_pipe[P_CRT_GLOW_V] != VK_NULL_HANDLE));
+            if (!ready) {
+                snapshot.crt = 1;
+                s = &snapshot;
+            }
+        }
         int glow_w = cw > 1 ? cw / 2 : 1, glow_h = ch > 1 ? ch / 2 : 1;
-        if (((s->crt >= 2 && s->crt <= 5) || s->crt == 7 || s->crt == 8) &&
+        if (crt_needs_glow(s->crt) &&
             (target_ensure(&g_crt_glow_a, glow_w, glow_h, FX_SCRATCH_USAGE, "CRT glow A") != 0 ||
              target_ensure(&g_crt_glow_b, glow_w, glow_h, FX_SCRATCH_USAGE, "CRT glow B") != 0)) {
+            if (vkp_completion_unknown()) return VK_NULL_HANDLE;
             droiddeck_log("error", "effects: CRT glow scratch allocation failed; falling back to Classic CRT");
             snapshot.crt = 1;
             s = &snapshot;
@@ -1172,7 +1211,7 @@ static VkImage effects_run(VkCommandBuffer cmd, VkImage scene, int scene_w, int 
                 pc.res[0] = (float)cw; pc.res[1] = (float)ch;
                 pc.src_res[0] = (float)scene_w; pc.src_res[1] = (float)scene_h;
                 pc.curvature = s->crt_curvature ? 1.0f : 0.0f;
-                if ((s->crt >= 2 && s->crt <= 5) || s->crt == 7 || s->crt == 8) {
+                if (crt_needs_glow(s->crt)) {
                     struct pc_res gpr = {0};
                     SET_NDC(gpr);
                     gpr.res[0] = (float)g_crt_glow_a.w;
@@ -1185,11 +1224,7 @@ static VkImage effects_run(VkCommandBuffer cmd, VkImage scene, int scene_w, int 
                     pass(cmd, g_pipe[P_CRT_GLOW_V], &g_crt_glow_b, g_crt_glow_a.ds, &gpr, sizeof(gpr));
                     g_vk.CmdSetViewport(cmd, 0, 1, &chain_vp);
                     g_vk.CmdSetScissor(cmd, 0, 1, &chain_sc);
-                    int p = (s->crt == 2) ? P_CRT_NEW_PIXIE :
-                            (s->crt == 3) ? P_CRT_GUEST :
-                            (s->crt == 4) ? P_CRT_LOTTES :
-                            (s->crt == 5) ? P_CRT_PVM :
-                            (s->crt == 7) ? P_CRT_HYLLIAN : P_CRT_GEOM;
+                    int p = crt_variant_slot(s->crt);
                     VkDescriptorSet crt_sets[2] = {cur_ds, g_crt_glow_b.ds};
                     pass_sets(cmd, g_rp, g_pipe[p], dst, crt_sets, 2, &pc, sizeof(pc));
                 } else if (s->crt == 6) {

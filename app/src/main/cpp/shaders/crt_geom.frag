@@ -28,7 +28,7 @@ float cornerMask(vec2 uv) {
     float corner = 0.032;
     vec2 d = max(vec2(corner) - c, vec2(0.0));
     float dist = length(d);
-    return smoothstep(corner + 0.004, corner - 0.004, dist);
+    return 1.0 - smoothstep(corner - 0.004, corner + 0.004, dist);
 }
 
 vec3 toLinear(vec3 c) {

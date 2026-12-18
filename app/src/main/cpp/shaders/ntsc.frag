@@ -29,7 +29,9 @@ vec3 applyNTSC(vec2 uv) {
 
 vec3 applyScanlines(vec2 uv, vec3 col) {
     float srcH = max(pc.srcResolution.y, 1.0);
-    float scanline = abs(cos(uv.y * srcH * PI)) * SCANLINE_INTENSITY;
+    float outH = max(pc.resolution.y, 1.0);
+    float scanLines = min(srcH, max(outH / 3.0, 1.0));
+    float scanline = abs(cos(uv.y * scanLines * PI)) * SCANLINE_INTENSITY;
     col *= 1.0 - (scanline * SCANLINE_DARKEN);
     return col;
 }
