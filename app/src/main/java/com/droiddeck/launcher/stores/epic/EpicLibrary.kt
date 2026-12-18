@@ -68,7 +68,6 @@ object EpicLibrary {
         val games = (0 until array.length()).mapNotNull { array.optJSONObject(it) }.mapNotNull { o ->
             val appName = o.optString("appName", "").ifEmpty { return@mapNotNull null }
             val title = o.optString("title", "")
-            // Older cache entries have no provenance. Keep human-looking titles and drop opaque fallbacks.
             val knownTitle = o.optBoolean("catalogTitleKnown", legacyTitleKnown(title, appName))
             EpicGame(
                 appName = appName,
