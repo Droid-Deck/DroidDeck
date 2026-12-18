@@ -775,8 +775,8 @@ class TextInputTest(unittest.TestCase):
 
         bridge.xtst = FakeXtst()
         bridge.lib = SimpleNamespace(XSync=lambda handle, flags: 0)
-        self.assertTrue(bridge._tap(None, 9),
-                        "a tap whose key-down succeeded was not counted as delivered")
+        self.assertIsNone(bridge._tap(None, 9),
+                          "an unresolved release was reported as a clean tap")
         self.assertEqual([(9, 1), (9, 0), (9, 0)], calls,
                          "the failed release was not retried and no second key was tapped")
 

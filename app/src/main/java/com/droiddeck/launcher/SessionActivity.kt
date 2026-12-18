@@ -4609,7 +4609,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         windowFocusProvider?.invoke(view) ?: (view != null && view.isAttachedToWindow && view.hasWindowFocus())
 
     private fun textInputDeliveryReady(): Boolean =
-        if (guestTextInputActive) WaylandCompositor.textInputTargetLive() else sessionTextInput.fallbackAvailable()
+        guestTextInputActive && WaylandCompositor.textInputTargetLive()
 
     private fun sendToTopDesktop(event: KeyEvent): Boolean {
         val key = event.deviceId to event.keyCode

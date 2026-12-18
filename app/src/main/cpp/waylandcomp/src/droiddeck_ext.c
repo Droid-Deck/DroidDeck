@@ -387,6 +387,10 @@ static int on_wake(int fd, uint32_t mask, void *data) {
             uint32_t generation = text_input_generation();
             if (!text_input_host_commit(m->text ? m->text : "", m->len,
                                         m->generation, m->target_epoch, m->hardware)) {
+                if (m->hardware) {
+                    droiddeck_log("text-input", "dropped physical commit without a live Wayland receiver");
+                    break;
+                }
                 int token = 0;
                 if (g_next_token == INT_MAX) g_next_token = 1;
                 else g_next_token++;

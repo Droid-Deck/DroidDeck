@@ -84,7 +84,8 @@ class BottomDesktopPanel(
             }
             // Once a recipient was captured, never emit an untagged edit that could follow a successor.
             if (recipient >= 0 && state == null) return@sendText
-            BottomDesktop.sendText(text, state?.generation ?: -1, state?.epoch ?: -1, hardware)
+            BottomDesktop.sendText(text, state?.generation ?: -1, state?.epoch ?: -1, hardware,
+                BottomDesktop.textInputActive(context))
         },
         recipientGeneration = { cachedTextState()?.generation ?: -1 },
     )
@@ -264,10 +265,18 @@ class BottomDesktopPanel(
                         val held = if (evdev > 0) rawKeyHolds[evdev] else null
                         if (held != null) {
                             if (held.pressKey == id && held.downTime == event.downTime) return true
-                            // Another keyboard already delivered this raw key to the guest. Swallow
-                            // the duplicate text press through its own release, never the original hold.
-                            textPresses[id] = TextPress(state.generation, state.epoch, event.downTime, false)
-                            return true
+                            if (held.pressKey == id) {
+                                // The same device lost the earlier key-up; release its stale guest
+                                // hold and swallow any late event before taking the fresh press.
+                                BottomDesktop.sendKey(evdev, false)
+                                rawKeyHolds.remove(evdev)
+                                cancelledPresses.getOrPut(id) { HashSet() }.add(held.downTime)
+                            } else {
+                                // Another keyboard already delivered this raw key to the guest.
+                                // Swallow the duplicate through its own release, not the original hold.
+                                textPresses[id] = TextPress(state.generation, state.epoch, event.downTime, false)
+                                return true
+                            }
                         }
                         textPresses[id] = TextPress(state.generation, state.epoch, event.downTime, true)
                         withTargetEpoch(state.epoch) {

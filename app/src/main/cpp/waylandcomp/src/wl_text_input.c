@@ -374,8 +374,7 @@ static int tap_unheld_control_receiver(uint32_t code, uint32_t generation, uint3
     struct text_input *ti = active_input();
     if (!ti) return 0;
     if (droiddeck_key_is_down(code)) return 1;
-    droiddeck_inject_key_on(ti->entered, code, 1);
-    droiddeck_inject_key_on(ti->entered, code, 0);
+    droiddeck_inject_key_tap_on(ti->entered, code);
     return 1;
 }
 

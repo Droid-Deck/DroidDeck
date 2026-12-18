@@ -280,7 +280,15 @@ class XBridge:
         self.partial_delivery = False
         typed = 0
         allocated = []
+        delivered_keysyms = set()
         focus_getter = getattr(self, "focused_window", None)
+
+        def abort_frame():
+            # Keep mappings for keysyms already tapped so delayed clients can decode them.
+            unused = [entry for entry in allocated if entry[0] not in delivered_keysyms]
+            if unused:
+                self.release_mappings(state, unused)
+            self.partial_delivery = typed > 0
 
         def focus_unchanged():
             if focus_window is None or focus_getter is None:
@@ -336,30 +344,35 @@ class XBridge:
             return False
         for character in text:
             if _STOP:
-                if typed == 0:
-                    self.release_mappings(state, allocated)
-                self.partial_delivery = typed > 0
+                abort_frame()
                 return False
             if cancelled is not None and cancelled():
-                if typed == 0:
-                    self.release_mappings(state, allocated)
-                self.partial_delivery = typed > 0
+                abort_frame()
                 return False
             if not recipient_unchanged() or not focus_unchanged():
-                if typed == 0:
-                    self.release_mappings(state, allocated)
-                self.partial_delivery = typed > 0
+                abort_frame()
                 return False
-            keycode = state.codes[_character_keysym(character)]
-            if not self._tap(handle, keycode):
-                if typed == 0:
-                    self.release_mappings(state, allocated)
-                self.partial_delivery = typed > 0
+            # Re-sample after the recipient/focus reread so a shutdown that arrived while the
+            # sidecar changed still stops before the next tap.
+            if cancelled is not None and cancelled():
+                abort_frame()
+                return False
+            keysym = _character_keysym(character)
+            keycode = state.codes[keysym]
+            status = self._tap(handle, keycode)
+            if status is False:
+                abort_frame()
                 return False
             typed += 1
+            delivered_keysyms.add(keysym)
+            if status is None:
+                # Key-down landed but key ownership is unresolved; report partial, not success.
+                abort_frame()
+                return False
         return True
 
     def _tap(self, handle, keycode):
+        """Return True when released, False before key-down, None when release is unresolved."""
         if keycode in self.held_keys(handle):
             # Another source still holds this key; a tap's release would end that hold,
             # so nothing was delivered and the frame must not be acknowledged.
@@ -370,17 +383,15 @@ class XBridge:
                 return False
             pressed = True
             self.lib.XSync(handle, 0)
-            if not self.xtst.XTestFakeKeyEvent(handle, keycode, 0, 0):
-                # The key-down already reached the server, so the character may have been
-                # delivered; count it and let the finally block retry the release.
-                return True
-            pressed = False
-            self.lib.XSync(handle, 0)
+            if self.xtst.XTestFakeKeyEvent(handle, keycode, 0, 0):
+                pressed = False
+                self.lib.XSync(handle, 0)
         finally:
             if pressed:
-                self.xtst.XTestFakeKeyEvent(handle, keycode, 0, 0)
-                self.lib.XSync(handle, 0)
-        return True
+                if self.xtst.XTestFakeKeyEvent(handle, keycode, 0, 0):
+                    pressed = False
+                    self.lib.XSync(handle, 0)
+        return None if pressed else True
 
 
 def _character_keysym(character):

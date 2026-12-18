@@ -259,12 +259,14 @@ object BottomDesktop {
         return TextInputState(generation, epoch, live)
     }
 
-    fun sendText(text: String, recipient: Int = -1, targetEpoch: Int = -1, hardware: Boolean = false) {
+    fun sendText(text: String, recipient: Int = -1, targetEpoch: Int = -1, hardware: Boolean = false,
+                 textReceiver: Boolean = false) {
         val target = service ?: return
         val controls = text.isNotEmpty() &&
             text.all { it == '\r' || it == '\n' || it == '\b' || it == '\u007f' || it == '\t' }
-        val legacySoftwareControls = !hardware && (recipient < 0 || targetEpoch < 0)
-        if (controls && (hardware || legacySoftwareControls)) {
+        val receiverDelivery = !hardware && textReceiver && recipient >= 0 && targetEpoch >= 0
+        if (controls && !receiverDelivery) {
+            val tagged = hardware && recipient >= 0 && targetEpoch >= 0
             for (c in text) {
                 val evdev = when (c) {
                     '\r', '\n' -> 28
@@ -272,9 +274,9 @@ object BottomDesktop {
                     '\u007f' -> 111
                     else -> 15
                 }
-                val keyToken = if (recipient >= 0 && targetEpoch >= 0) nextKeyToken() else 0
-                sendKey(evdev, true, recipient, targetEpoch, keyToken)
-                sendKey(evdev, false, recipient, targetEpoch, keyToken)
+                val keyToken = if (tagged) nextKeyToken() else 0
+                sendKey(evdev, true, if (tagged) recipient else -1, if (tagged) targetEpoch else -1, keyToken)
+                sendKey(evdev, false, if (tagged) recipient else -1, if (tagged) targetEpoch else -1, keyToken)
             }
             return
         }

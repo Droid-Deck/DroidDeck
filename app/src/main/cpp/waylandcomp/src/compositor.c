@@ -3862,7 +3862,7 @@ static void pointer_focus(struct wl_resource *target, wl_fixed_t fx, wl_fixed_t 
     if (entered) constraints_focus_entered(target, client);
 }
 
-static void keyboard_focus(struct wl_resource *target) {
+static void keyboard_focus_impl(struct wl_resource *target, int notify_clipboard) {
     struct wl_client *client = wl_resource_get_client(target);
     struct seat_keyboard *sk;
     int need = 0;
@@ -3883,7 +3883,11 @@ static void keyboard_focus(struct wl_resource *target) {
                                    g_mods_depressed, 0, g_mods_locked, 0);
     }
     wl_array_release(&keys);
-    droiddeck_clipboard_keyboard_focus(client);
+    if (notify_clipboard) droiddeck_clipboard_keyboard_focus(client);
+}
+
+static void keyboard_focus(struct wl_resource *target) {
+    keyboard_focus_impl(target, 1);
 }
 
 
@@ -4906,7 +4910,8 @@ static int update_modifiers(uint32_t evdev, int pressed) {
     return 1;
 }
 
-static void key_event_on(struct wl_resource *forced_surface, uint32_t evdev, int pressed) {
+static void key_event_on(struct wl_resource *forced_surface, uint32_t evdev, int pressed,
+                         int notify_clipboard) {
     if (evdev < 0x300) {
         uint8_t bit = (uint8_t)(1u << (evdev & 7));
         if (pressed && (g_keys_down[evdev >> 3] & bit)) return;
@@ -4929,7 +4934,8 @@ static void key_event_on(struct wl_resource *forced_surface, uint32_t evdev, int
     struct wl_client *client = wl_resource_get_client(target->resource);
     struct seat_keyboard *sk;
     if (!keyboard_for(client)) return;
-    keyboard_focus(target->resource);
+    if (notify_clipboard) keyboard_focus(target->resource);
+    else keyboard_focus_impl(target->resource, 0);
     for_each_keyboard_of(client, sk) {
         wl_keyboard_send_key(sk->kb, wl_display_next_serial(g_display), now_ms(), evdev,
                              pressed ? WL_KEYBOARD_KEY_STATE_PRESSED : WL_KEYBOARD_KEY_STATE_RELEASED);
@@ -5167,6 +5173,12 @@ struct wl_resource *droiddeck_ime_target(void) {
 /* Identifies the surface raw keys currently reach, independent of text recipient epochs. */
 static void note_key_target(void) {
     struct wl_resource *t = droiddeck_ime_target();
+    if (!t && g_key_target && g_key_target->mapped && g_key_target != g_desktop) t = g_key_target->resource;
+    if (!t && g_desktop) t = g_desktop->resource;
+    if (!t) {
+        struct surface *s;
+        wl_list_for_each_reverse(s, &g_toplevels, toplevel_link) { t = s->resource; break; }
+    }
     if (t == g_key_target_seen) return;
     g_key_target_seen = t;
     __atomic_add_fetch(&g_key_target_serial, 1, __ATOMIC_RELEASE);
@@ -5195,10 +5207,27 @@ void droiddeck_surface_scene_origin(struct wl_resource *surface, int *x, int *y)
     if (s && s->placed) { *x = s->x; *y = s->y; }
 }
 
-static void key_event(uint32_t evdev, int pressed) { key_event_on(NULL, evdev, pressed); }
-void droiddeck_inject_key(uint32_t evdev, int pressed) { key_event_on(NULL, evdev, pressed); }
-void droiddeck_inject_key_on(struct wl_resource *surface, uint32_t evdev, int pressed) {
-    key_event_on(surface, evdev, pressed);
+static void key_event(uint32_t evdev, int pressed) { key_event_on(NULL, evdev, pressed, 1); }
+void droiddeck_inject_key(uint32_t evdev, int pressed) { key_event_on(NULL, evdev, pressed, 1); }
+/* Delivers a tap to a specific text receiver without transferring clipboard focus or leaving it focused. */
+void droiddeck_inject_key_tap_on(struct wl_resource *surface, uint32_t evdev) {
+    if (!surface) return;
+    struct wl_resource *previous = NULL;
+    for (int i = 0; i < g_nkbs; i++) {
+        if (g_kbs[i].focus) { previous = g_kbs[i].focus; break; }
+    }
+    key_event_on(surface, evdev, 1, 0);
+    key_event_on(surface, evdev, 0, 0);
+    if (previous) {
+        keyboard_focus_impl(previous, 0);
+    } else {
+        for (int i = 0; i < g_nkbs; i++) {
+            if (!g_kbs[i].focus) continue;
+            wl_keyboard_send_leave(g_kbs[i].kb, wl_display_next_serial(g_display), g_kbs[i].focus);
+            g_kbs[i].focus = NULL;
+        }
+    }
+    wl_display_flush_clients(g_display);
 }
 
 int droiddeck_key_is_down(uint32_t evdev) {
