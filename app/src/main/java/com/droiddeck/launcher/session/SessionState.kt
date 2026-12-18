@@ -47,7 +47,7 @@ object SessionState {
 
     @Volatile
     var running = false
-    /** Zoom level retained across activity recreation for the active session. */
+    //  Zoom level retained across activity recreation for the active session.
     @Volatile
     var gameZoom = 1.0f
     @Volatile
@@ -59,22 +59,22 @@ object SessionState {
     var suspended by mutableStateOf(false)
     var resumeRequested by mutableStateOf(false)
     var resuming by mutableStateOf(false)
-    /** A freeze has begun and has not finished; it already chose which processes it stops. */
+    //  A freeze has begun and has not finished; it already chose which processes it stops.
     @Volatile var suspending = false
     var resumeFailures by mutableIntStateOf(0)
     var resumeFailed by mutableStateOf(false)
     var manualPause by mutableStateOf(false)
-    /** The session is being saved to storage (SessionSnapshots). */
+    //  The session is being saved to storage (SessionSnapshots).
     var savingSnapshot by mutableStateOf(false)
-    /** How far the save has got, 0..1, and whether it finished (until the session it ended is gone). */
+    //  How far the save has got, 0..1, and whether it finished (until the session it ended is gone).
     var snapshotProgress by mutableStateOf(0f)
     var snapshotSealed by mutableStateOf(false)
-    /** The session's screen, while it is up: asked to save, it takes the session's picture and then saves. */
+    //  The session's screen, while it is up: asked to save, it takes the session's picture and then saves.
     @Volatile var freezeScreen: (() -> Unit)? = null
-    /** Saves to storage that have finished, and why the last one failed (null when it worked). */
+    //  Saves to storage that have finished, and why the last one failed (null when it worked).
     var snapshotSaves by mutableIntStateOf(0)
     @Volatile var snapshotFailure: String? = null
-    /** The running session can be saved to storage: it started with snapshots on, or from a snapshot. */
+    //  The running session can be saved to storage: it started with snapshots on, or from a snapshot.
     var snapshotsOn by mutableStateOf(false)
     @Volatile var pipActive = false
     @Volatile
@@ -150,9 +150,9 @@ object SessionState {
     @Volatile var secondScreenMode = com.droiddeck.launcher.input.SecondScreenMode.NONE
     @Volatile var bottomMenu = false
     @Volatile var secondScreenDisplay = -1
-    /** The game whose own controls apply now, keyed like its other per-game session settings. */
+    //  The game whose own controls apply now, keyed like its other per-game session settings.
     @Volatile var inputGame: String? = null
-    /** Whether control edits made in a game go to the shared profile; every session starts with edits for the game alone. */
+    //  Whether control edits made in a game go to the shared profile; every session starts with edits for the game alone.
     @Volatile var inputForAllGames = false
     @Volatile var secondScreenAutoOpened = false
     @Volatile var secondScreenProvisional = false
