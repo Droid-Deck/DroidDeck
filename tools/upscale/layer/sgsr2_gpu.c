@@ -71,9 +71,9 @@ typedef struct {
     int inited;
 } S2Img;
 
-/* Views of game images. A view is destroyed only once every recording up to the newest one that bound it is done, and
- * never by the evaluation that took it; while no cached view is free, the cache grows past S2_VIEW_CACHE up to
- * S2_VIEW_MAX. */
+// Views of game images. A view is destroyed only once every recording up to the newest one that bound it is done, and
+// never by the evaluation that took it; while no cached view is free, the cache grows past S2_VIEW_CACHE up to
+// S2_VIEW_MAX.
 #define S2_VIEW_CACHE 64
 #define S2_VIEW_MAX 256
 typedef struct {
@@ -84,14 +84,14 @@ typedef struct {
     uint64_t last_eval;      /* g->evals when last returned */
     WlRetireToken tok;       /* newest recording that bound it */
 } S2ViewEnt;
-/* The passes are recorded into the game's command buffers, so each recording binds its own descriptor sets and uniform
- * slot, and a slot is written again only once that recording is done. Slots come S2_DS_RING (an even count) per pool,
- * up to S2_DS_MAX; index parity selects the history image pair. */
+// The passes are recorded into the game's command buffers, so each recording binds its own descriptor sets and uniform
+// slot, and a slot is written again only once that recording is done. Slots come S2_DS_RING (an even count) per pool,
+// up to S2_DS_MAX; index parity selects the history image pair.
 #define S2_DS_RING 8
 #define S2_DS_MAX 64
 #define S2_UBO_STRIDE 256u   /* the largest minUniformBufferOffsetAlignment Vulkan allows */
-/* Replaced targets, kept until no recording that can still run used a slot written for one of their generations. With
- * S2_OLD_MAX groups waiting, the targets are not replaced and the frame falls back. */
+// Replaced targets, kept until no recording that can still run used a slot written for one of their generations. With
+// S2_OLD_MAX groups waiting, the targets are not replaced and the frame falls back.
 #define S2_OLD_MAX 16
 typedef struct {
     S2Img img[5];
@@ -290,7 +290,7 @@ static int s2_create_layout(const WlVkDispatch *vk, const VkDescriptorSetLayoutB
     return 1;
 }
 
-/* Consumes sm. */
+// Consumes sm.
 static int s2_create_compute(const WlVkDispatch *vk, VkShaderModule sm, VkPipelineLayout pl, VkPipeline *out_pipe) {
     if (!sm) return 0;
     VkComputePipelineCreateInfo cpci = {
@@ -328,8 +328,8 @@ static const S2Pass s2_passes[3] = {
     { "sgsr2_upscale.spv",  sgsr2_upscale_spv,  sizeof sgsr2_upscale_spv },
 };
 
-/* The built-in passes (sgsr2_spv.h) and the downloaded ones pack color and mark unusable motion differently, so all
- * three always come from the same set. */
+// The built-in passes (sgsr2_spv.h) and the downloaded ones pack color and mark unusable motion differently, so all
+// three always come from the same set.
 static int s2_create_passes(WlSgsr2Gpu *g, int builtin) {
     const VkPipelineLayout pls[3] = { g->pl_conv, g->pl_act, g->pl_up };
     VkPipeline *pipes[3] = { &g->pipe_conv, &g->pipe_act, &g->pipe_up };
