@@ -43,8 +43,9 @@ static void testOpticalRecenterLifecycle() {
         optical.sampledNs = now;
         return tracker.update(values, headPose(head), session, origin, optical, now);
     };
+    values[12] = 1;
     for (int i = 0; i < 30; ++i) expectRotation(update(), {});
-    assert(!tracker.correction().calibrated());
+    assert(tracker.correction().calibrated());
     assert(tracker.sampleTimeNs() == now && tracker.alignmentCount() == 1);
     const auto calibrate = [&] {
         ++values[8]; ++values[12];

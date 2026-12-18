@@ -18,6 +18,31 @@ inline DroidDeckXrPoseV2 menuPlacement(const DroidDeckXrPose &head) {
         {float(rotation.x), float(rotation.y), float(rotation.z), float(rotation.w)}, 3};
 }
 
+class MenuLifecycle {
+public:
+    bool capturing() const { return state_ == Waiting || state_ == Visible; }
+    bool visible() const { return state_ == Visible; }
+    bool closing() const { return state_ == Detaching; }
+
+    void request() { if (state_ == Closed) state_ = Waiting; }
+    void frameReady(bool ready) { if (capturing()) state_ = ready ? Visible : Waiting; }
+
+    template<class Hide, class Detached, class Destroy>
+    void close(Hide hide, Detached detached, Destroy destroy) {
+        if (state_ == Closed) return;
+        if (state_ != Detaching) {
+            state_ = Detaching;
+            hide();
+        }
+        if (!detached()) return;
+        destroy();
+        state_ = Closed;
+    }
+
+private:
+    enum { Closed, Waiting, Visible, Detaching } state_ = Closed;
+};
+
 struct MenuHit { bool valid = false; float x = 0, y = 0; };
 
 inline MenuHit menuHit(const DroidDeckXrPoseV2 &panel, const DroidDeckXrPoseV2 &ray) {

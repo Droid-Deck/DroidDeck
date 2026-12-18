@@ -68,7 +68,8 @@ public:
         const bool opticalHeading = joyConOpticalHeadingEnabled(values[0]);
         if (opticalHeading_ != opticalHeading) correction_.reset();
         opticalHeading_ = opticalHeading;
-        const bool recentered = connected_ && session_ == session && origin_ == origin && recenter_ != values[12];
+        const bool recentered = recenter_ != values[12] &&
+            (!connected_ || (session_ == session && origin_ == origin));
         if (!connected_ || epoch_ != values[8] || session_ != session || origin_ != origin || recentered) {
             alignmentReason_ = !connected_ ? "connected" : session_ != session ? "session" :
                 origin_ != origin ? "origin" : recentered ? "recenter" : "motion-reset";

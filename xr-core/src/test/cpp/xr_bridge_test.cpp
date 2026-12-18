@@ -34,6 +34,18 @@ static void testHybridHandControls() {
     auto controls = [&](int hand) { return joyConHandControls(&tracking, packet, hand, now); };
     assert(controls(0).active && controls(0).input.triggerClick && controls(0).input.stickX == .5f);
     assert(!controls(0).opticalPosition);
+    auto &joyCon = tracking.hands[0];
+    joyCon.pose.flags = 5;
+    const int64_t shift = 5000000000LL;
+    for (int frame = 0; frame < 3; ++frame) {
+        tracking.sampled_ns = now - 20000000LL + frame * 10000000LL;
+        const auto observation = frame == 2 ? now : now - 20000000LL;
+        setJoyConSampleAge(joyCon, tracking.sampled_ns + shift, observation + shift);
+        assert(controls(0).sampledNs == observation);
+        assert(controls(0).pose.flags == 5);
+    }
+    setJoyConSampleAge(joyCon, now, now - 100000001);
+    assert(controls(0).active && !controls(0).pose.flags);
     tracking.hands[0].buttons |= DROIDDECK_XR_JOYCON_6DOF;
     assert(controls(0).opticalPosition && controls(0).input.triggerClick && controls(0).input.stickX == .5f);
     assert(!controls(0).input.primaryClick && !controls(0).input.systemClick && !controls(0).input.thumbrestTouch);

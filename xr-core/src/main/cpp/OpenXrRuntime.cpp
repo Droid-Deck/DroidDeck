@@ -240,7 +240,7 @@ public:
                 pollTimeout = 0;
             }
             pollEvents();
-            if (menuClosing_) closeMenu();
+            if (menuLifecycle_.closing()) closeMenu();
             if (!app_->destroyRequested && !exit_) {
                 if (running_) frame();
                 // SteamVR can still present while Android prepares to suspend the guest.
@@ -304,7 +304,7 @@ public:
                 orientation.alignmentReason());
         }
         std::fprintf(file, "],\"viewZoomPercent\":%g,\"menuSupported\":%s,\"menuVisible\":%s,\"menuFrames\":%llu}\n",
-            viewZoom_ * 100.f, menuEnabled_ ? "true" : "false", menuVisible_ ? "true" : "false", (unsigned long long)menuFrames_);
+            viewZoom_ * 100.f, menuEnabled_ ? "true" : "false", menuLifecycle_.visible() ? "true" : "false", (unsigned long long)menuFrames_);
         std::fclose(file);
         std::rename(temp.c_str(), path.c_str());
     }
@@ -387,7 +387,8 @@ private:
     uint32_t gpuChecksum_ = 0;
     GLuint sourceTexture_ = 0, sourceProgram_ = 0;
     float viewZoom_ = 1;
-    bool menuEnabled_ = false, menuVisible_ = false, menuCapturing_ = false, menuClosing_ = false;
+    bool menuEnabled_ = false;
+    MenuLifecycle menuLifecycle_;
     uint64_t menuFrames_ = 0;
     XrSwapchain menuSwapchain_ = XR_NULL_HANDLE;
     jobject menuSurface_ = nullptr;
@@ -1096,12 +1097,15 @@ private:
             packet.hands[eye] = inputs_[eye];
             packet.hands[eye].pose = posePacket(handLocations_[eye].pose, handLocations_[eye].locationFlags);
             packet.hands[eye].active = handMode_ ? false : handActive_[eye];
-            if (handMode_) packet.hands[eye] = joyConHands_[eye];
+            if (handMode_) {
+                packet.hands[eye] = joyConHands_[eye];
+                setJoyConSampleAge(packet.hands[eye], sampled, orientation.sampleTimeNs());
+            }
         }
         if (joyConsReady) updateMenuPointer(packet);
         else menuPointer_.cancel([&](int action, float x, float y) { callbacks_->menuPointer(action, x, y); });
         auto guestInput = handPacket_;
-        menuInput_.filter(guestInput, packet, menuCapturing_);
+        menuInput_.filter(guestInput, packet, menuLifecycle_.capturing());
         if (!inputAdapter_.publishInput(guestInput)) throw std::runtime_error("Hand input publication failed");
         uint32_t sequence = __atomic_load_n(&tracking_->seq, __ATOMIC_RELAXED);
         __atomic_store_n(&tracking_->seq, sequence | 1u, __ATOMIC_SEQ_CST);
@@ -1210,27 +1214,25 @@ private:
     }
 
     void closeMenu(int timeoutMs = 0) {
-        if (!menuCapturing_ && !menuClosing_) return;
-        if (!menuClosing_) {
-            menuVisible_ = menuCapturing_ = false;
-            menuClosing_ = true;
+        menuLifecycle_.close([&] {
             menuPointer_.cancel([&](int action, float x, float y) { callbacks_->menuPointer(action, x, y); });
             for (auto &pose : menuHandPoses_) pose.reset();
             for (auto &pinch : menuPinches_) pinch.reset();
             callbacks_->menuClosed();
-        }
-        if (!callbacks_->menuSurface(nullptr, timeoutMs)) return;
-        if (menuSwapchain_) check(xrDestroySwapchain(menuSwapchain_), "destroy menu swapchain");
-        menuSwapchain_ = XR_NULL_HANDLE;
-        if (menuSurface_) env_->DeleteGlobalRef(menuSurface_);
-        menuSurface_ = nullptr;
-        menuClosing_ = false;
+        }, [&] {
+            return callbacks_->menuSurface(nullptr, timeoutMs);
+        }, [&] {
+            if (menuSwapchain_) check(xrDestroySwapchain(menuSwapchain_), "destroy menu swapchain");
+            menuSwapchain_ = XR_NULL_HANDLE;
+            if (menuSurface_) env_->DeleteGlobalRef(menuSurface_);
+            menuSurface_ = nullptr;
+        });
     }
 
     void updateMenu() {
-        if (menuClosing_) return;
+        if (menuLifecycle_.closing()) return;
         if (!callbacks_->menuRequested()) { closeMenu(); return; }
-        menuCapturing_ = true;
+        menuLifecycle_.request();
         if (!menuEnabled_ || state_ != XR_SESSION_STATE_FOCUSED) { closeMenu(); return; }
         if (!menuSwapchain_) {
             menuPose_ = menuPlacement(posePacket(head_.pose, head_.locationFlags));
@@ -1252,11 +1254,11 @@ private:
             if (reference == JNILocalRefType) env_->DeleteLocalRef(surface);
             if (!menuSurface_) throw std::runtime_error("Menu surface reference unavailable");
         }
-        menuVisible_ = callbacks_->menuSurface(menuSurface_);
+        menuLifecycle_.frameReady(callbacks_->menuSurface(menuSurface_));
     }
 
     void updateMenuPointer(const DroidDeckXrTracking &tracking) {
-        if (!menuVisible_) return;
+        if (!menuLifecycle_.visible()) return;
         std::array<MenuHit, 2> hits{};
         std::array<bool, 2> pressed{};
         const auto now = tracking.sampled_ns;
@@ -1266,7 +1268,7 @@ private:
             if (joyCon.active) {
                 menuPinches_[hand].reset();
                 JoyConHandControls controls{true, xr_touch_input(joyCon, false), joyCon.pose, tracking.head,
-                    bool(joyCon.buttons & DROIDDECK_XR_JOYCON_6DOF), now};
+                    bool(joyCon.buttons & DROIDDECK_XR_JOYCON_6DOF), joyConSampleTime(tracking, hand)};
                 ray = menuHandPoses_[hand].update(controls, handPacket_, skeleton_, hand, now);
                 pressed[hand] = joyCon.trigger > .6f;
             } else if (handMode_) {
@@ -1398,6 +1400,8 @@ private:
                         [&](XrTime change) { return change <= frameState.predictedDisplayTime; })) {
             closeMenu();
             releaseHands();
+            // Publish tracking in the new space before accepting grip positions in that space.
+            neutralFrames_ = std::max(neutralFrames_, 1u);
             ++runtimeSession_.originEpoch;
             if (!inputAdapter_.resetOrigin(runtimeSession_.originEpoch))
                 throw std::runtime_error("XR input origin reset failed");
@@ -1527,7 +1531,7 @@ private:
         const XrCompositionLayerBaseHeader *layers[2]{};
         uint32_t layerCount = 0;
         if (valid) layers[layerCount++] = reinterpret_cast<XrCompositionLayerBaseHeader *>(&layer);
-        const bool showMenu = menuVisible_ && frameState.shouldRender && state_ == XR_SESSION_STATE_FOCUSED;
+        const bool showMenu = menuLifecycle_.visible() && frameState.shouldRender && state_ == XR_SESSION_STATE_FOCUSED;
         if (showMenu) layers[layerCount++] = reinterpret_cast<XrCompositionLayerBaseHeader *>(&menu);
         XrFrameEndInfo end{XR_TYPE_FRAME_END_INFO}; end.displayTime = frameState.predictedDisplayTime;
         end.environmentBlendMode = blendMode_; end.layerCount = layerCount; end.layers = layers;

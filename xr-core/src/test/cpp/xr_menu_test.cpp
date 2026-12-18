@@ -82,6 +82,31 @@ static void testPointer() {
     assert(events.size() == after);
 }
 
+static void testDelayedDetach() {
+    MenuLifecycle menu;
+    int hidden = 0, destroyed = 0;
+    bool paused = false;
+    const auto close = [&] {
+        menu.close([&] { ++hidden; }, [&] { return paused; }, [&] { ++destroyed; });
+    };
+    menu.request();
+    assert(menu.capturing() && !menu.visible());
+    menu.frameReady(true);
+    assert(menu.visible());
+    close();
+    assert(menu.closing() && !menu.visible() && !menu.capturing());
+    menu.request();
+    menu.frameReady(true);
+    close();
+    assert(menu.closing() && !menu.visible() && hidden == 1 && destroyed == 0);
+    paused = true;
+    close();
+    close();
+    assert(!menu.closing() && hidden == 1 && destroyed == 1);
+    menu.request();
+    assert(menu.capturing() && !menu.visible());
+}
+
 static void testInputSuppression() {
     auto raw = droiddeck_xr_input_v2_neutral(1, 1);
     raw.sample_monotonic_ns = 1000000000;
@@ -112,6 +137,7 @@ static void testInputSuppression() {
     assert(std::memcmp(&packet.hands[1].pose, &tracking.hands[1].pose, sizeof(DroidDeckXrPose)) == 0);
     assert(std::memcmp(&input.hands[0].aim, &raw.hands[0].aim, sizeof(DroidDeckXrPoseV2)) == 0);
     input = raw; packet = tracking;
+    packet.hands[1].stick[0] = .7f;
     packet.hands[1].buttons |= DROIDDECK_XR_SECONDARY_CLICK;
     suppression.filter(input, packet, false);
     assert(input.hands[0].pinch == 0 && input.hands[0].grasp == 0);
@@ -122,11 +148,12 @@ static void testInputSuppression() {
     tracking.hands[1].buttons = DROIDDECK_XR_JOYCON_6DOF;
     input = raw; packet = tracking; suppression.filter(input, packet, false);
     raw.hands[0].pinch = raw.hands[0].select = 1;
+    tracking.hands[1].stick[0] = .6f;
     tracking.hands[1].trigger = 1; tracking.hands[1].buttons |= DROIDDECK_XR_PRIMARY_CLICK;
     input = raw; packet = tracking; suppression.filter(input, packet, false);
     assert(input.hands[0].pinch == 1 && input.hands[0].grasp == 0);
     assert(packet.hands[1].trigger == 1 && (packet.hands[1].buttons & DROIDDECK_XR_PRIMARY_CLICK));
-    assert(input.hands[1].grasp == 1);
+    assert(input.hands[1].grasp == 1 && packet.hands[1].stick[0] == .6f);
     ++raw.origin_epoch;
     input = raw; packet = tracking; suppression.filter(input, packet, false);
     assert(input.hands[0].grasp == 1);
@@ -160,5 +187,5 @@ static void testJoyConRayUsesExistingPose() {
 }
 
 int main() {
-    testGeometry(); testPointer(); testInputSuppression(); testJoyConRayUsesExistingPose();
+    testGeometry(); testPointer(); testDelayedDetach(); testInputSuppression(); testJoyConRayUsesExistingPose();
 }
