@@ -52,7 +52,7 @@ object GameLinks {
         )
     }
 
-    /** Site slugs to try for a game name, longest first: "Bully: Scholarship Edition" gives bully-scholarship-edition, then bully. */
+    //  Site slugs to try for a game name, longest first: "Bully: Scholarship Edition" gives bully-scholarship-edition, then bully.
     internal fun slugs(name: String): List<String> {
         fun slug(s: String) = s.lowercase().replace("&", "and").replace(Regex("['’™®©]"), "")
             .replace(Regex("[^a-z0-9]+"), "-").trim('-')
@@ -60,11 +60,11 @@ object GameLinks {
         return listOf(slug(name), slug(short)).filter { it.isNotEmpty() }.distinct()
     }
 
-    /** Direct pages for what Wikidata has no ID for, found from each site's own routes rather than a web search. */
+    //  Direct pages for what Wikidata has no ID for, found from each site's own routes rather than a web search.
     internal fun direct(name: String, found: List<Link>, exists: (String) -> Boolean, strategyWiki: (String) -> String?): List<Link> =
         merge(found, discover(name, found, exists, strategyWiki))
 
-    /** Wikidata's links with the discovered ones; a discovered IGN wiki replaces Wikidata's IGN game page. */
+    //  Wikidata's links with the discovered ones; a discovered IGN wiki replaces Wikidata's IGN game page.
     internal fun merge(found: List<Link>, extra: List<Link>): List<Link> =
         found.filterNot { it.kind == Kind.IGN && extra.any { e -> e.kind == Kind.IGN } } +
             extra.filterNot { e -> e.kind != Kind.IGN && found.any { it.kind == e.kind } }
@@ -93,7 +93,7 @@ object GameLinks {
         (0 until titles.length()).firstOrNull { titles.getString(it).equals(title, ignoreCase = true) }?.let { urls.getString(it) }
     }.getOrNull()
 
-    /** Whether the page exists, or null when the site could not be asked. */
+    //  Whether the page exists, or null when the site could not be asked.
     private fun exists(url: String): Boolean? = runCatching {
         val c = URL(url).openConnection() as HttpURLConnection
         c.instanceFollowRedirects = false
@@ -147,7 +147,7 @@ object GameLinks {
     internal fun parseTier(json: String): String? =
         JSONObject(json).optString("tier").takeIf { it in TIERS }
 
-    /** Searches on the sites themselves, for what has no direct page. */
+    //  Searches on the sites themselves, for what has no direct page.
     fun searches(name: String, found: List<Link>): List<Search> {
         val q = URLEncoder.encode(name, "UTF-8")
         return listOfNotNull(
@@ -219,7 +219,7 @@ object GuideLibrary {
         runCatching { File(map.path + ".markers.json").writeText(JSONArray(markers.map { JSONArray(listOf(it.first.toDouble(), it.second.toDouble())) }).toString()) }
     }
 
-    /** Follows redirects itself so the page's cookies reach only the host they were read for. */
+    //  Follows redirects itself so the page's cookies reach only the host they were read for.
     private const val MAX_REDIRECTS = 5
 
     private fun openMap(url: String, cookies: String?): HttpURLConnection? {
