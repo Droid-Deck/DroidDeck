@@ -10,13 +10,14 @@ class StorageSummary(
     val games: Int, val gamesOnSd: Int, val prefixes: Long, val workshop: Long, val shaders: Long,
     val tools: Int, val unusedTools: Long, val components: Int, val unusedComponents: Long,
     val storeGames: Int, val flatpakApps: Int, val flatpakShared: Long, val logBytes: Long, val systemClearable: Long,
-    val safeLeftovers: Long = 0L,
+    val safeLeftovers: Long? = null,
 ) {
     val droiddeck: Long get() = buckets.values.sum()
 
     fun toJson(): String = JSONObject().apply {
         put("v", VERSION)
-        put("at", at); put("total", total); put("free", free); put("safe", safe); put("safeLeftovers", safeLeftovers)
+        put("at", at); put("total", total); put("free", free); put("safe", safe)
+        safeLeftovers?.let { put("safeLeftovers", it) }
         put("buckets", JSONObject().apply { buckets.forEach { (b, v) -> put(b.name, v) } })
         put("games", games); put("gamesOnSd", gamesOnSd); put("prefixes", prefixes); put("workshop", workshop); put("shaders", shaders)
         put("tools", tools); put("unusedTools", unusedTools); put("components", components); put("unusedComponents", unusedComponents)
@@ -36,7 +37,7 @@ class StorageSummary(
             StorageState.bytes(r, CleanItem.LEFTOVERS),
         )
 
-        // A summary another version wrote, or a damaged file, reads as none, so the page measures as before.
+        // Legacy summaries cannot distinguish safe leftovers from the other safe categories.
         fun fromJson(text: String): StorageSummary? = runCatching {
             val o = JSONObject(text)
             val version = o.optInt("v")
@@ -47,7 +48,7 @@ class StorageSummary(
                 o.getInt("games"), o.getInt("gamesOnSd"), o.getLong("prefixes"), o.getLong("workshop"), o.getLong("shaders"),
                 o.getInt("tools"), o.getLong("unusedTools"), o.getInt("components"), o.getLong("unusedComponents"),
                 o.getInt("storeGames"), o.getInt("flatpakApps"), o.getLong("flatpakShared"), o.getLong("logBytes"), o.getLong("systemClearable"),
-                if (version >= 2) o.optLong("safeLeftovers") else o.getLong("safe"),
+                if (version >= 2 && o.has("safeLeftovers") && !o.isNull("safeLeftovers")) o.getLong("safeLeftovers") else null,
             )
         }.getOrNull()
 
