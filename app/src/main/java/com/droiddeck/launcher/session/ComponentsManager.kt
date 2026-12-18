@@ -915,7 +915,20 @@ object ComponentsManager {
                     val q = comps.optJSONObject(comp) ?: continue
                     val file = q.optString("file")
                     val auto = q.optBoolean("auto")
-                    if (q.has("expectedProtonVersion") && q.optString("expectedProtonVersion") != p.version) {
+                    if (!q.has("expectedProtonVersion")) {
+                        val legacyBridge = comp == "dxvk" && q.optString("kind") == "package" &&
+                            com.droiddeck.launcher.core.DeviceSupport.vkBridge(context) &&
+                            !SessionPrefs.bridgeProtonDxvk(context) &&
+                            AppVulkan.detect(context)?.let { bridgeDxvk(it)?.file == file } == true
+                        if (legacyBridge) {
+                            q.put("bridge", true).put("expectedProtonVersion", p.version)
+                        } else {
+                            Log.w(TAG, "dropping unversioned queued $comp for ${p.name}")
+                            comps.remove(comp)
+                            continue
+                        }
+                    }
+                    if (q.optString("expectedProtonVersion") != p.version) {
                         comps.remove(comp)
                         continue
                     }
