@@ -5,7 +5,7 @@ import java.util.UUID
 
 private const val MAX_INPUT_GAME_KEY_LENGTH = 128
 
-/** Keep existing keys intact; long ad-hoc launch paths have no stable short game ID. */
+// Keep existing keys intact; long ad-hoc launch paths have no stable short game ID.
 internal fun boundedInputGameKey(key: String): String {
     if (key.length <= MAX_INPUT_GAME_KEY_LENGTH || !key.startsWith("program:")) return key
     val digest = MessageDigest.getInstance("SHA-256").digest(key.toByteArray(Charsets.UTF_8))
@@ -81,10 +81,8 @@ data class SavedInputProfile(val id: String, val name: String, val base: String,
     fun binding(role: InputRole) = parts.getValue(role).bindings
 }
 
-/**
- * One game's own controls: a profile it always uses, the button actions it sets on top of whatever bindings it would otherwise
- * use, on-screen parts copied for it alone, and its own stick dead zone.
- */
+// One game's own controls: a profile it always uses, the button actions it sets on top of whatever bindings it would otherwise
+// use, on-screen parts copied for it alone, and its own stick dead zone.
 data class GameInput(val name: String, val profile: String? = null, val parts: Map<InputRole, InputPart> = emptyMap(),
     val deadZone: Int? = null, val controls: Map<InputControl, InputAction> = emptyMap()) {
     val empty get() = profile == null && parts.isEmpty() && deadZone == null && controls.isEmpty()
@@ -115,7 +113,7 @@ data class InputLibrary(
         val previous = selection(isDesktop)
         return copy(selections = selections + (mode(isDesktop) to previous.copy(parts = previous.parts + (role to bindingsId))))
     }
-    /** Whether the mode's picked parts differ from its profile; older migrations left picks that name the profile's own parts. */
+    // Whether the mode's picked parts differ from its profile; older migrations left picks that name the profile's own parts.
     fun mixed(isDesktop: Boolean): Boolean {
         val profile = profile(activeId(isDesktop))
         return selection(isDesktop).parts.keys.any { activePart(isDesktop, it) != profile.parts.getValue(it) }
@@ -125,13 +123,13 @@ data class InputLibrary(
         val binding = selection(isDesktop).parts[role]?.takeIf { games[game]?.profile == null }?.let(::preset)
         return if (binding != null) InputPart(binding.id, binding.layoutId) else profile(activeId(isDesktop, game)).parts.getValue(role)
     }
-    /** The part the game would use without its own copy, including the live shared mix when unpinned. */
+    // The part the game would use without its own copy, including the live shared mix when unpinned.
     fun inheritedGamePart(isDesktop: Boolean, role: InputRole, game: String): InputPart {
         val current = games[game] ?: return activePart(isDesktop, role)
         return copy(games = games + (game to current.copy(parts = current.parts - role))).activePart(isDesktop, role, game)
     }
 
-    /** The bindings [role] uses, with [game]'s own button actions on top for the physical controller. */
+    // The bindings [role] uses, with [game]'s own button actions on top for the physical controller.
     fun activeBindings(isDesktop: Boolean, role: InputRole, game: String? = null): SavedInputBindings {
         val preset = preset(activePart(isDesktop, role, game).bindings)
         val own = games[game]?.controls.orEmpty()
@@ -164,7 +162,6 @@ data class InputLibrary(
         return result.selectProfile(isDesktop, id)
     }
 
-
     fun compile(id: String): InputProfile {
         val profile = profile(id)
         val parts = InputRole.entries.associateWith { preset(profile.binding(it)) }
@@ -182,7 +179,7 @@ data class InputLibrary(
     fun usersOfBindings(id: String) = profiles.filter { p -> p.parts.values.any { it.bindings == id } }
     fun selectedBindings(id: String) = selections.values.any { id in it.parts.values } || games.values.any { g -> g.parts.values.any { it.bindings == id } }
     fun usersOfLayout(id: String) = profiles.filter { p -> p.parts.values.any { it.layout == id } }
-    /** Game-owned editable copies are not reusable shared defaults; built-in layouts can still be used by both. */
+    // Game-owned editable copies are not reusable shared defaults; built-in layouts can still be used by both.
     fun isGameOwnedLayout(id: String) = layouts.any { it.id == id && it.editable } && gamesUsingLayout(id)
 
     fun sharedLayouts(role: InputRole): List<SavedInputLayout> {
@@ -192,7 +189,7 @@ data class InputLibrary(
 
     private fun gamesUsingLayout(id: String) = games.values.any { g -> g.parts.values.any { it.layout == id } }
 
-    /** Gives [game] its own copy of the on-screen part it uses for [role], so edits made for it leave the profile alone. */
+    // Gives [game] its own copy of the on-screen part it uses for [role], so edits made for it leave the profile alone.
     fun withGamePart(isDesktop: Boolean, game: String, name: String, role: InputRole,
         bindingsId: String = newInputId(), layoutId: String = newInputId()): InputLibrary {
         require(role != InputRole.PHYSICAL)
@@ -208,10 +205,8 @@ data class InputLibrary(
             .copy(games = games + (game to current.copy(parts = current.parts + (role to part))))
     }
 
-    /**
-     * Sets what [control] does in [game] alone. An action equal to the one the game would otherwise use drops the override,
-     * so the control follows the shared bindings again.
-     */
+    // Sets what [control] does in [game] alone. An action equal to the one the game would otherwise use drops the override,
+// so the control follows the shared bindings again.
     fun withGameControl(isDesktop: Boolean, game: String, name: String, control: InputControl, action: InputAction): InputLibrary {
         require(action.validFor(control))
         val current = games[game] ?: GameInput(inputName(name))
@@ -219,7 +214,7 @@ data class InputLibrary(
         return withGame(game, current.copy(controls = if (action == base) current.controls - control else current.controls + (control to action)))
     }
 
-    /** Sets [game]'s own stick dead zone, or with null lets it follow the global one. */
+    // Sets [game]'s own stick dead zone, or with null lets it follow the global one.
     fun withGameDeadZone(game: String, name: String, percent: Int?): InputLibrary {
         require(percent == null || percent in ControllerPrefs.deadZones)
         return withGame(game, (games[game] ?: GameInput(inputName(name))).copy(deadZone = percent))
@@ -232,7 +227,7 @@ data class InputLibrary(
 
     private fun withGame(key: String, game: GameInput) = copy(games = if (game.empty) games - key else games + (key to game))
 
-    /** Drops [game]'s own controls (its button overrides, one on-screen part, or all of them) and the copies nothing else uses. */
+    // Drops [game]'s own controls (its button overrides, one on-screen part, or all of them) and the copies nothing else uses.
     fun resetGame(game: String, role: InputRole? = null): InputLibrary {
         val current = games[game] ?: return this
         val dropped = if (role == null) current.parts.values.toList() else listOfNotNull(current.parts[role])
@@ -257,10 +252,8 @@ data class InputLibrary(
         return result
     }
 
-    /**
-     * Turns each game's copied button bindings (libraries before version 19) into the actions it sets differently from the
-     * bindings it would otherwise use in game mode, and drops the copies.
-     */
+    // Turns each game's copied button bindings (libraries before version 19) into the actions it sets differently from the
+// bindings it would otherwise use in game mode, and drops the copies.
     internal fun withGameControlOverrides(): InputLibrary {
         var result = this
         for ((key, game) in games) {
@@ -275,7 +268,7 @@ data class InputLibrary(
         return result
     }
 
-    /** How many controls [game] sets for itself: one per button override, and per element its on-screen copies change. */
+    // How many controls [game] sets for itself: one per button override, and per element its on-screen copies change.
     fun gameChanges(isDesktop: Boolean, game: String, only: InputRole? = null): Int {
         val current = games[game] ?: return 0
         val buttons = if (only == null || only == InputRole.PHYSICAL) current.controls.size else 0
