@@ -92,6 +92,14 @@ class GlassesSessionModesTest {
         }
     }
 
+    @Test fun poseReadFailureOffersRetryWithoutPositionalTracking() {
+        val activity = activity(launches.first(), saved.copy(positionalTracking = false), output = true)
+        state(activity, "glasses", glasses().copy(connected = false, poseReadFailed = true))
+        assertEquals(TrackingRecovery.READ_ERROR, recovery(activity))
+        state(activity, "glasses", glasses())
+        assertNull(recovery(activity))
+    }
+
     @Test fun positionalRecoverySurvivesUsbLossInEveryGuestSessionAndHonorsTrackingOff() {
         for (launch in launches) {
             val activity = activity(launch, saved.copy(positionalTracking = true), output = true)

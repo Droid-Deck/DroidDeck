@@ -118,6 +118,19 @@ class VitureSdkImportTest {
         })
     }
 
+    @Test fun dynamicSectionRequiresAMatchingInFileProgramHeader() {
+        for (damage in listOf<(ByteBuffer) -> Unit>(
+            { it.putShort(56, 1) },
+            { it.putLong(128, Long.MAX_VALUE) },
+            { it.putLong(128, 0) },
+            { it.putLong(152, 0) },
+        )) {
+            rejected(entries().apply {
+                damage(ByteBuffer.wrap(getValue("android/arm64-v8a/libglasses.so")).order(ByteOrder.LITTLE_ENDIAN))
+            })
+        }
+    }
+
     @Test fun rejectsRenamedLibrariesAndTruncatedLoadSegments() {
         rejected(entries().apply { put("android/arm64-v8a/libcloud_protocol.so", elf("libfake.so", listOf("function"))) })
         rejected(entries().apply {
@@ -531,7 +544,7 @@ class VitureSdkImportTest {
         needsUsb: Boolean = false): ByteArray {
         val names = listOf(name) + exports + if (needsUsb) listOf("libusb-1.0.so") else emptyList()
         val strings = ("\u0000" + names.joinToString("\u0000") + "\u0000").toByteArray()
-        val stringOffset = 128
+        val stringOffset = 176
         val symbolOffset = (stringOffset + strings.size + 7) / 8 * 8
         val symbolSize = (exports.size + 1) * 24
         val dynamicOffset = symbolOffset + symbolSize
@@ -542,8 +555,9 @@ class VitureSdkImportTest {
         data.putInt(0, 0x464c457f).put(4, 2).put(5, 1).put(6, 1)
         data.putShort(16, 3).putShort(18, 183).putInt(20, 1)
         data.putLong(32, 64).putLong(40, sectionOffset.toLong())
-        data.putShort(52, 64).putShort(54, 56).putShort(56, 1).putShort(58, 64).putShort(60, sectionCount.toShort())
+        data.putShort(52, 64).putShort(54, 56).putShort(56, 2).putShort(58, 64).putShort(60, sectionCount.toShort())
         data.putInt(64, 1).putLong(64 + 8, 0).putLong(64 + 32, data.capacity().toLong()).putLong(64 + 40, data.capacity().toLong())
+        data.putInt(120, 2).putLong(128, dynamicOffset.toLong()).putLong(152, dynamicSize.toLong()).putLong(160, dynamicSize.toLong())
         strings.copyInto(data.array(), stringOffset)
         var nameOffset = 1 + name.toByteArray().size + 1
         for ((index, export) in exports.withIndex()) {

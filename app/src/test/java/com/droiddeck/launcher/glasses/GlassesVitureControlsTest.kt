@@ -1,6 +1,7 @@
 package com.droiddeck.launcher.glasses
 
 import android.content.Context
+import android.hardware.usb.UsbDevice
 import android.os.Handler
 import android.os.Looper
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -14,6 +15,8 @@ import org.robolectric.RuntimeEnvironment
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.LooperMode
+import org.robolectric.shadow.api.Shadow
+import org.robolectric.util.ReflectionHelpers
 import java.time.Duration
 
 @RunWith(RobolectricTestRunner::class)
@@ -33,7 +36,7 @@ class GlassesVitureControlsTest {
     @Before fun prepare() {
         val context = RuntimeEnvironment.getApplication()
         context.getSharedPreferences("glasses", Context.MODE_PRIVATE).edit().clear().commit()
-        for (name in listOf("app", "handler", "model", "link", "sink", "nativeHostTracking", "vrNativeDof")) {
+        for (name in listOf("app", "handler", "model", "link", "linkDevice", "sink", "nativeHostTracking", "vrNativeDof")) {
             fieldsBefore[name] = field(name).get(null)
         }
         field("app").set(null, context)
@@ -42,6 +45,8 @@ class GlassesVitureControlsTest {
         field("nativeHostTracking").set(null, null)
         field("vrNativeDof").set(null, null)
         field("sink").set(null, null)
+        field("linkDevice").set(null, null)
+        (field("steamVrSpatialGate").get(null) as SteamVrSpatialGate).cancel()
         @Suppress("UNCHECKED_CAST")
         state = field("_state").get(null) as MutableStateFlow<GlassesState>
         @Suppress("UNCHECKED_CAST")
@@ -61,6 +66,7 @@ class GlassesVitureControlsTest {
 
     @After fun cleanUp() {
         handler.removeCallbacksAndMessages(null)
+        (field("steamVrSpatialGate").get(null) as SteamVrSpatialGate).cancel()
         (field("modeState").get(null) as GlassesModeState).manualDisplayAccepted()
         for ((name, value) in fieldsBefore) field(name).set(null, value)
         state.value = stateBefore
@@ -107,6 +113,92 @@ class GlassesVitureControlsTest {
         assertTrue(device.trackingEnabled)
         assertTrue(state.value.tracking)
         assertEquals(error, state.value.viture!!.error)
+    }
+
+    @Test fun rejectedHandoffKeepsRuntimeActiveAndNativeTrackingUntilRetry() {
+        device.nativeDof = 2f
+        device.failHandoff = true
+        field("sink").set(null, Glasses.PoseSink { _, _, _, _, _ -> })
+        state.value = state.value.copy(viture = state.value.viture!!.copy(nativeDof = 2))
+        Glasses.setVrActive(true)
+        shadowOf(Looper.getMainLooper()).idle()
+        assertTrue(state.value.vrActive)
+        assertNotNull((field("steamVrSpatialGate").get(null) as SteamVrSpatialGate).deadline)
+        assertNotNull(state.value.viture!!.error)
+        assertFalse(state.value.tracking)
+        assertFalse(settings.value.headTracking)
+        assertEquals(listOf(VitureSdk.CONTROL_NATIVE_DOF to 0f), device.controls)
+        device.failHandoff = false
+        finishInitialization()
+        assertTrue(state.value.tracking)
+        assertTrue(settings.value.headTracking)
+        assertNull(state.value.viture!!.error)
+        Glasses.setVrActive(false)
+        shadowOf(Looper.getMainLooper()).idle()
+        assertEquals(2f, device.nativeDof)
+    }
+
+    @Test fun nativeTrackingDiscoveredDuringVrIsSuspendedAndRestoredOnStop() {
+        prepareUnknownNativeMode()
+        state.value = state.value.copy(vrActive = true)
+        finishInitialization()
+        assertTrue(device.controls.isEmpty())
+        device.nativeMode = 1f
+        device.nativeDof = 2f
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(300))
+        assertEquals(listOf(VitureSdk.CONTROL_NATIVE_DOF to 0f), device.controls)
+        assertTrue(state.value.tracking)
+        Glasses.setVrActive(false)
+        shadowOf(Looper.getMainLooper()).idle()
+        assertEquals(2f, device.nativeDof)
+        assertFalse(state.value.tracking)
+    }
+
+    @Test fun explicitOffDuringNativeTrackingOverridesSavedPreference() {
+        device.nativeDof = 2f
+        finishInitialization()
+        assertFalse(settings.value.headTracking)
+        Glasses.setHeadTracking(false)
+        shadowOf(Looper.getMainLooper()).idle()
+        assertTrue(device.controls.isEmpty())
+        val prefs = RuntimeEnvironment.getApplication().getSharedPreferences("glasses", Context.MODE_PRIVATE)
+        assertFalse(prefs.getBoolean("headTracking", true))
+        device.nativeDof = 0f
+        finishInitialization()
+        assertFalse(settings.value.headTracking)
+    }
+
+    @Test fun carinaRecenterInvalidatesTheOriginOnlyWhenAccepted() {
+        val session = SpatialTracking.session
+        session.reset(42, 1.6f)
+        val before = session.originGeneration
+        try {
+            device.failRecenter = true
+            Glasses.setVitureControl(VitureSdk.CONTROL_CARINA_RECENTER)
+            shadowOf(Looper.getMainLooper()).idle()
+            assertNotNull(state.value.viture!!.error)
+            assertEquals(before, session.originGeneration)
+            assertFalse(session.needsRecenter)
+            device.failRecenter = false
+            Glasses.setVitureControl(VitureSdk.CONTROL_CARINA_RECENTER)
+            shadowOf(Looper.getMainLooper()).idle()
+            assertEquals(before + 1, session.originGeneration)
+            assertTrue(session.recenterPending)
+        } finally {
+            session.reset(43, 1.6f)
+            SpatialTracking.refreshStatus()
+        }
+    }
+
+    @Test fun pro2FallsBackOnlyWhenTheSdkCannotOpen() {
+        val pid = VitureProtocol.PRO2_PRODUCT_ID
+        val fallback = RecordingDevice()
+        val unexpected = { error("unexpected transport") }
+        assertSame(device, Glasses.openVitureLink(pid, true, { device }, unexpected, unexpected))
+        assertSame(fallback, Glasses.openVitureLink(pid, true, { null }, { fallback }, unexpected))
+        assertSame(fallback, Glasses.openVitureLink(pid, false, unexpected, { fallback }, unexpected))
+        assertNull(Glasses.openVitureLink(0x1104, true, { null }, unexpected, unexpected))
+        assertSame(device, Glasses.openVitureLink(0x1019, false, unexpected, unexpected, { device }))
     }
 
     private fun rejectTrackingRestore() {
@@ -244,6 +336,25 @@ class GlassesVitureControlsTest {
         assertFalse(state.value.tracking)
     }
 
+    @Test fun delayedStereoConfirmationClearsFailureForThisDeviceOnly() {
+        prepareUnknownNativeMode()
+        val usb = Shadow.newInstanceOf(UsbDevice::class.java)
+        ReflectionHelpers.setField(usb, "mProductId", 0x1104)
+        field("linkDevice").set(null, usb)
+        val prefs = RuntimeEnvironment.getApplication().getSharedPreferences("glasses", Context.MODE_PRIVATE)
+        prefs.edit().putStringSet("sbsFailed", setOf("1104", "1019")).commit()
+        state.value = state.value.copy(width = 3840, sbsSupport = GlassesState.SBS_FAILS, supportsDisplayModeControl = true)
+        device.nativeDisplay = 0x37
+        finishInitialization()
+        assertFalse(state.value.can3d)
+        device.nativeMode = 1f
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(300))
+        assertTrue(state.value.sbs)
+        assertTrue(state.value.can3d)
+        assertEquals(GlassesState.SBS_WORKS, state.value.sbsSupport)
+        assertEquals(setOf("1019"), prefs.getStringSet("sbsFailed", null))
+    }
+
     @Test fun delayedNativeDisplayReadCorrectsStereoClassification() {
         for (code in listOf(0x37, 0x40)) {
             prepareUnknownNativeMode()
@@ -314,6 +425,8 @@ class GlassesVitureControlsTest {
         var nativeMode = 1f
         var nativeDof = 0f
         var failRestore = false
+        var failHandoff = false
+        var failRecenter = false
         var nativeDisplay = 0x34
         var stateReads = 0
         var trackingDuringRead: Boolean? = null
@@ -339,8 +452,10 @@ class GlassesVitureControlsTest {
 
         override fun deviceControl(command: Int, value: Float, extra: Int): Int {
             controls += command to value
+            if (command == VitureSdk.CONTROL_CARINA_RECENTER && failRecenter) return -10
             if (command == VitureSdk.CONTROL_NATIVE_DOF) {
                 if (failRestore && value > 0f) return -7
+                if (failHandoff && value == 0f) return -7
                 nativeDof = value
             }
             return 0

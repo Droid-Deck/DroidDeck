@@ -385,17 +385,27 @@ internal object VitureSdkImport {
             val programCount = header.getShort(56).toInt() and 0xffff
             if (programStride != 56 || programCount !in 1..256) invalid("${file.name} has invalid program headers.")
             var loadable = false
+            var dynamicOffset = -1L
+            var dynamicSize = 0L
             repeat(programCount) { index ->
                 val program = read(programOffset + index.toLong() * programStride, programStride)
-                if (program.getInt(0) == 1) {
+                val type = program.getInt(0)
+                if (type == 1 || type == 2) {
                     val offset = program.getLong(8)
                     val size = program.getLong(32)
                     if (offset < 0 || size < 0 || offset > input.length() - size || program.getLong(40) < size)
-                        invalid("${file.name} has invalid load segments.")
-                    loadable = true
+                        invalid("${file.name} has invalid program segments.")
+                    if (type == 1) loadable = true
+                    else {
+                        if (dynamicOffset >= 0 || size < 16 || size % 16 != 0L)
+                            invalid("${file.name} has an invalid dynamic segment.")
+                        dynamicOffset = offset
+                        dynamicSize = size
+                    }
                 }
             }
             if (!loadable) invalid("${file.name} has no loadable code.")
+            if (dynamicOffset < 0) invalid("${file.name} has no dynamic segment.")
             val sectionOffset = header.getLong(40)
             val sectionStride = header.getShort(58).toInt() and 0xffff
             val sectionCount = header.getShort(60).toInt() and 0xffff
@@ -444,7 +454,7 @@ internal object VitureSdkImport {
             val dependencies = mutableSetOf<String>()
             var soname: String? = null
             for (section in sections.filter { it.type == 6 }) {
-                if (section.stride != 16L || section.size % 16 != 0L) invalid("${file.name} has invalid dynamic metadata.")
+                if (section.offset != dynamicOffset || section.size != dynamicSize || section.stride != 16L) invalid("${file.name} has invalid dynamic metadata.")
                 val dynamic = bytes(section)
                 val names = strings(section)
                 for (offset in 0 until dynamic.limit() step 16) {

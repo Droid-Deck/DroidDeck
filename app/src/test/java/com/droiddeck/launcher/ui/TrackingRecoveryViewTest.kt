@@ -53,6 +53,24 @@ class TrackingRecoveryViewTest {
         }
     }
 
+    @Test fun paletteChangesKeepPressedActionsAttached() {
+        for (state in listOf(TrackingRecovery.RECENTER, TrackingRecovery.READ_ERROR)) {
+            var taps = 0
+            val view = TrackingRecoveryView(RuntimeEnvironment.getApplication(),
+                onSettings = { taps++ }, onRetry = { taps++ }, onRecenter = { taps++ })
+            view.update(state, true, Themes.byId(Themes.ELECTRIC))
+            val actions = List(view.childCount) { view.getChildAt(it) }
+            actions.forEach { it.isPressed = true }
+            view.update(state, true, Themes.byId(Themes.PAPER))
+            actions.forEachIndexed { index, action ->
+                assertSame(action, view.getChildAt(index))
+                assertTrue(action.isPressed)
+                assertTrue(action.performClick())
+            }
+            assertEquals(actions.size, taps)
+        }
+    }
+
     @Test fun failedReadsOfferRetryAndSettingsWithoutRecentering() {
         var retries = 0
         var settings = 0

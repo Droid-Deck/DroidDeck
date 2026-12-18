@@ -327,10 +327,6 @@ object Glasses {
 
     fun setVrActive(on: Boolean) = post {
         val s = _state.value
-        if (on && s.viture?.nativeTracking == true) {
-            if (!useHostTracking()) return@post
-            vrNativeDof = s.viture.nativeDof
-        }
         val trackingChanged = steamVrSpatialGate.setRunning(on, SystemClock.uptimeMillis())
         if (trackingChanged) {
             handler.removeCallbacks(resumeSteamVrSpatial)
@@ -340,6 +336,7 @@ object Glasses {
             }
         }
         if (s.vrActive != on) publish { it.copy(vrActive = on) }
+        if (on && s.viture?.nativeTracking == true) syncVitureTracking(s.viture)
         if (!on) vrNativeDof?.let { controlViture(VitureSdk.CONTROL_NATIVE_DOF, it.toFloat()) }
         if (s.vrActive == on) {
             if (trackingChanged) updateSpatialMode()
@@ -445,17 +442,18 @@ object Glasses {
         }
         publish { it.copy(viture = old.copy(busy = true, error = null)) }
         val originReset = command == VitureSdk.CONTROL_CARINA_RESET || command == VitureSdk.CONTROL_CARINA_RECENTER
+        val allowHandoff = command != VitureSdk.CONTROL_NATIVE_DOF
         val pause = originReset || command == VitureSdk.CONTROL_NATIVE_MODE || command == VitureSdk.CONTROL_NATIVE_DOF
         if (pause && sdk.trackingEnabled) {
             val paused = sdk.send(VitureProtocol.MSG_IMU, byteArrayOf(0))
             publish { it.copy(tracking = sdk.trackingEnabled) }
             if (!paused) {
-                readVitureDevice(sdk, old.copy(busy = false))
+                readVitureDevice(sdk, old.copy(busy = false), allowHandoff)
                 vitureError(-10)
                 return false
             }
         }
-        if (originReset) SpatialTracking.invalidateOrigin(_settings.value.eyeHeightCm / 100f)
+        if (command == VitureSdk.CONTROL_CARINA_RESET) SpatialTracking.invalidateOrigin(_settings.value.eyeHeightCm / 100f)
         var rc = sdk.deviceControl(command, value, extra)
         if (rc == 0 && command == VitureSdk.CONTROL_NATIVE_MODE && value == 1f && !old.nativeTracking) {
             rc = sdk.deviceControl(VitureSdk.CONTROL_NATIVE_DOF, 0f)
@@ -476,33 +474,42 @@ object Glasses {
                 VitureSdk.CONTROL_NATIVE_MODE, VitureSdk.CONTROL_NATIVE_DISPLAY -> old.copy(displaySelected = true)
                 else -> old
             }
-            readVitureDevice(sdk, next.copy(busy = false, error = null))
+            readVitureDevice(sdk, next.copy(busy = false, error = null), allowHandoff)
             if (command == VitureSdk.CONTROL_FILM) update { it.copy(sunblock = null) }
+            if (command == VitureSdk.CONTROL_CARINA_RECENTER) SpatialTracking.invalidateOrigin(_settings.value.eyeHeightCm / 100f)
             if (originReset) SpatialTracking.recenter(false)
             if (command == VitureSdk.CONTROL_NATIVE_MODE || command == VitureSdk.CONTROL_NATIVE_DISPLAY) {
                 modeState.manualDisplayAccepted()
                 refresh()
             }
         } else {
-            readVitureDevice(sdk, old.copy(busy = false))
+            readVitureDevice(sdk, old.copy(busy = false), allowHandoff)
             vitureError(rc)
         }
         updateImu()
         return rc == 0
     }
 
-    private fun readVitureDevice(sdk: VitureDeviceLink, previous: VitureDeviceState? = _state.value.viture) {
+    private fun readVitureDevice(sdk: VitureDeviceLink, previous: VitureDeviceState? = _state.value.viture,
+        allowHandoff: Boolean = true) {
         val device = VitureDeviceState.read(sdk, previous, (model as? VitureProtocol.Model)?.family)
         if (link !== sdk) return
+        val stereo = isStereoDisplay(_state.value.width, device)
+        if (stereo) confirmStereo(linkDevice?.productId)
         publish { it.copy(viture = device, brightnessMax = device.brightnessMax ?: it.brightnessMax,
             volumeMax = device.volumeMax ?: it.volumeMax, hasSunblock = (device.filmMax ?: 0) > 0,
-            sbs = isStereoDisplay(it.width, device),
+            sbs = stereo, switching3d = modeState.pendingStereo,
             sunblock = device.film?.let { voltage -> voltage > 0 } ?: it.sunblock) }
-        syncVitureTracking(device)
+        syncVitureTracking(device, allowHandoff)
     }
 
-    private fun syncVitureTracking(device: VitureDeviceState) {
+    private fun syncVitureTracking(device: VitureDeviceState, allowHandoff: Boolean = true) {
         if (!device.nativeTrackingKnown) return
+        if (allowHandoff && _state.value.vrActive && device.nativeTracking) {
+            vrNativeDof = device.nativeDof
+            controlViture(VitureSdk.CONTROL_NATIVE_DOF, 0f)
+            return
+        }
         if (device.nativeTracking) {
             if (nativeHostTracking == null) nativeHostTracking = _settings.value.headTracking
             if (_settings.value.headTracking) update { it.copy(headTracking = false) }
@@ -580,6 +587,7 @@ object Glasses {
 
     fun setHeadTracking(on: Boolean) = post {
         if (on && !useHostTracking()) return@post
+        if (!on && nativeHostTracking != null) nativeHostTracking = false
         update { it.copy(headTracking = on) }
         updateImu()
     }
@@ -760,9 +768,9 @@ object Glasses {
         }
         val selected = known.firstOrNull { canOpenModel(it.second) } ?: known.firstOrNull()
         val device = selected?.first
-        val m = selected?.second
-        val controllable = m?.let(::canOpenModel) == true
-        val permitted = controllable && device != null && (m is XrealModel || usb.hasPermission(device))
+        val detected = selected?.second
+        val controllable = detected?.let(::canOpenModel) == true
+        val permitted = controllable && device != null && (detected is XrealModel || usb.hasPermission(device))
         val identity = device?.let {
             GlassesModeState.Device(it.productId, if (permitted) runCatching { it.serialNumber }.getOrNull() else null)
         }
@@ -770,26 +778,22 @@ object Glasses {
             rememberSbs(if (identity != null && sbsFailed(identity.productId)) GlassesState.SBS_FAILS else GlassesState.SBS_UNKNOWN)
         }
         if (device == null || (linkDevice != null && linkDevice?.deviceName != device.deviceName)) closeLink()
-        model = m
+        model = detected
         val display = findDisplay(devices.isNotEmpty())
         val mode = display?.mode
         val width = mode?.physicalWidth ?: 0
         val height = mode?.physicalHeight ?: 0
         if (controllable && device != null && !permitted && (ask || !asked) && _state.value.permission != Permission.ASKING) askPermission(device)
         if (device != null && permitted && link == null) openLink(device)
+        val m = if (link is VitureV2Link) VitureProtocol.model(VitureProtocol.PRO2_PRODUCT_ID, null) else detected
+        model = m
         val sbsByDisplay = isStereoDisplay(width, _state.value.viture)
         val noSignal = display != null && width in 1 until 1280
-        when (modeState.observe(sbsByDisplay, SystemClock.uptimeMillis())) {
-            GlassesModeState.Confirmation.FAILED -> {
-                Log.w(TAG, "3D signal was not confirmed at ${width}x$height; restoring 2D")
-                if (noSignal) markSbsFailed(device?.productId, true)
-                rememberSbs(GlassesState.SBS_FAILS)
-            }
-            else -> Unit
-        }
-        if (sbsByDisplay) {
-            markSbsFailed(device?.productId, false)
-            rememberSbs(GlassesState.SBS_WORKS)
+        if (sbsByDisplay) confirmStereo(device?.productId)
+        else if (modeState.observe(false, SystemClock.uptimeMillis()) == GlassesModeState.Confirmation.FAILED) {
+            Log.w(TAG, "3D signal was not confirmed at ${width}x$height; restoring 2D")
+            if (noSignal) markSbsFailed(device?.productId, true)
+            rememberSbs(GlassesState.SBS_FAILS)
         }
         publish {
             it.copy(
@@ -934,19 +938,25 @@ object Glasses {
             device != null && linkDevice?.deviceName == device.deviceName) SpatialTracking.recenter(false)
     }
 
+    internal fun openVitureLink(productId: Int, sdkAvailable: Boolean, openSdk: () -> GlassesLink?,
+        openV2: () -> GlassesLink?, openLegacy: () -> GlassesLink?): GlassesLink? {
+        if (sdkAvailable) openSdk()?.let { return it }
+        if (productId == VitureProtocol.PRO2_PRODUCT_ID) return openV2()
+        return if (sdkAvailable) null else openLegacy()
+    }
+
     private fun openLink(device: UsbDevice) {
         val generation = ++linkGeneration
         val spatial = steamVrSpatialGate.spatialEnabled(_settings.value.positionalTracking, SystemClock.uptimeMillis())
         calibrationKey = calibrationStore.key(device.vendorId, device.productId,
             runCatching { device.serialNumber }.getOrNull(), model?.name.orEmpty())
         val l = if (device.vendorId == VitureProtocol.VENDOR_ID) {
-            if (device.productId == VitureProtocol.PRO2_PRODUCT_ID && !VitureSdk.available) {
-                VitureV2Link.open(usb, device, v2Listener(generation))
-            } else if (VitureSdk.available) {
+            openVitureLink(device.productId, VitureSdk.available, openSdk = {
                 Log.i(TAG, "opening VITURE SDK pid=0x%04X spatial=%s".format(device.productId, spatial))
                 VitureSdkLink.open(usb, device, File(app.noBackupFilesDir, "viture"), sdkListener(generation),
                     (model as? VitureProtocol.Model)?.family, spatial)
-            } else VitureLink.open(usb, device, linkListener(generation))
+            }, openV2 = { VitureV2Link.open(usb, device, v2Listener(generation)) },
+                openLegacy = { VitureLink.open(usb, device, linkListener(generation)) })
         } else if (model is XrealModel) {
             XrealLink.open(app, model as XrealModel, xrealListener(generation))
         } else if (model is RokidModel) {
@@ -1084,11 +1094,6 @@ object Glasses {
                 7 -> current.copy(size = value)
                 else -> return@post
             }
-            if (id == 4 && _state.value.vrActive && next.nativeTracking) {
-                vrNativeDof = next.nativeDof
-                controlViture(VitureSdk.CONTROL_NATIVE_DOF, 0f)
-                return@post
-            }
             publish { it.copy(viture = next) }
             if (id == 4) syncVitureTracking(next)
             if (id == 2) refresh()
@@ -1210,6 +1215,12 @@ object Glasses {
         vrNativeDof = null
         publish { it.copy(connected = false, tracking = false, supportsScreen3dof = false, supportsSpatial = false, viture = null) }
         Log.i(TAG, "link closed")
+    }
+
+    private fun confirmStereo(productId: Int?) {
+        modeState.observe(true, SystemClock.uptimeMillis())
+        markSbsFailed(productId, false)
+        rememberSbs(GlassesState.SBS_WORKS)
     }
 
     private fun rememberSbs(support: Int) {

@@ -46,7 +46,8 @@ internal class TrackingRecoveryView(
     }
 
     fun update(state: TrackingRecovery?, stereo: Boolean, palette: Palette = Themes.current(context)) {
-        if (recovery == state && this.stereo == stereo && this.palette == palette) return
+        val rebuild = recovery != state || this.stereo != stereo
+        if (!rebuild && this.palette == palette) return
         recovery = state
         this.stereo = stereo
         this.palette = palette
@@ -72,7 +73,7 @@ internal class TrackingRecoveryView(
             }
         } ?: emptyList()
         if (state == null) contentDescription = null
-        removeAllViews()
+        if (rebuild) removeAllViews()
         val actions = when (state) {
             TrackingRecovery.RECENTER -> listOf(R.string.glasses_phone_recenter to onRecenter)
             TrackingRecovery.READ_ERROR -> listOf(R.string.sync_failed_retry to onRetry, R.string.drawer_page_settings to onSettings)
@@ -80,22 +81,23 @@ internal class TrackingRecoveryView(
         }
         repeat(eyes) { eye ->
             actions.forEachIndexed { index, (label, action) ->
-                val primary = index == 0
-                addView(Button(context).apply {
+                val button = if (rebuild) Button(context).apply {
                     setText(label)
                     isAllCaps = false
                     setPadding(0, 0, 0, 0)
-                    val ink = if (primary) palette.onPrimary else palette.primary
-                    setTextColor(ink.toArgb())
                     typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
-                    background = RippleDrawable(ColorStateList.valueOf(ink.copy(alpha = 0.18f).toArgb()),
-                        GradientDrawable().apply {
-                            setColor(palette.primary.copy(alpha = if (primary) 1f else 0.12f).toArgb())
-                            cornerRadius = 1000f
-                        }, null)
                     if (eye > 0) importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO
                     setOnClickListener { if (recovery == state && parent === this@TrackingRecoveryView) action() }
-                }, LayoutParams(0, 0, Gravity.TOP or Gravity.LEFT))
+                    addView(this, LayoutParams(0, 0, Gravity.TOP or Gravity.LEFT))
+                } else getChildAt(eye * actions.size + index) as Button
+                val primary = index == 0
+                val ink = if (primary) palette.onPrimary else palette.primary
+                button.setTextColor(ink.toArgb())
+                button.background = RippleDrawable(ColorStateList.valueOf(ink.copy(alpha = 0.18f).toArgb()),
+                    GradientDrawable().apply {
+                        setColor(palette.primary.copy(alpha = if (primary) 1f else 0.12f).toArgb())
+                        cornerRadius = 1000f
+                    }, null)
             }
         }
         requestLayout()
