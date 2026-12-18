@@ -3,12 +3,10 @@ package com.droiddeck.launcher.core
 import java.io.File
 import java.util.concurrent.ConcurrentHashMap
 
-/**
- * Which upscalers a game folder ships, found like droiddeck-game-env upscale_scan does at launch (same DLL names and
- * skipped data folders): the game folder [GAME_DEPTH] levels down, and Unreal plugin folders (Engine/Plugins and
- * <Game>/Plugins) [PLUGIN_DEPTH] levels down; at most [MAX_DIRS] folders or [BUDGET_MS] in all.
- * Results are kept per folder for the app's lifetime; the launch scan still decides what a launch uses.
- */
+// Which upscalers a game folder ships, found like droiddeck-game-env upscale_scan does at launch (same DLL names and
+// skipped data folders): the game folder [GAME_DEPTH] levels down, and Unreal plugin folders (Engine/Plugins and
+// <Game>/Plugins) [PLUGIN_DEPTH] levels down; at most [MAX_DIRS] folders or [BUDGET_MS] in all.
+// Results are kept per folder for the app's lifetime; the launch scan still decides what a launch uses.
 object UpscalerDllScan {
     enum class Kind(val label: String) { DLSS("DLSS"), FSR("FSR"), XESS("XeSS") }
 
@@ -29,10 +27,8 @@ object UpscalerDllScan {
 
     private val cache = ConcurrentHashMap<String, Set<Kind>>()
 
-    /**
-     * The kinds in [root]; null when it is not a folder or the scan ran out of folders or time before it found any
-     * (unknown, not "none"). Blocks: call it off the main thread.
-     */
+    // The kinds in [root]; null when it is not a folder or the scan ran out of folders or time before it found any
+    // (unknown, not "none"). Blocks: call it off the main thread.
     fun scan(root: File, now: () -> Long = System::currentTimeMillis): Set<Kind>? {
         if (!root.isDirectory) return null
         val found = sortedSetOf<Kind>()
@@ -65,6 +61,6 @@ object UpscalerDllScan {
 
     fun cached(root: File): Set<Kind>? = cache[root.path]
 
-    /** [scan], kept per folder; an unknown result is not kept, so the next call scans again. */
+    //  [scan], kept per folder; an unknown result is not kept, so the next call scans again.
     fun scanCached(root: File): Set<Kind>? = cache[root.path] ?: scan(root)?.also { cache[root.path] = it }
 }
