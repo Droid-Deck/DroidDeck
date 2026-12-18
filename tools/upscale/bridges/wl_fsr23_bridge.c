@@ -1,7 +1,7 @@
 // DroidDeck: modified from michaelisomer-cyber/Winlator-NeuralScale 71c140d9 (see README.md).
 // Winlator Ludashi AMD FSR 3 (ffx_fsr3upscaler_x64.dll) & External FSR 2 (ffx_fsr2_api_x64.dll)
 // -> AMD FSR 4 INT8 Hexagon HTP NPU Bridge
-//
+
 // Supports BOTH DirectX 12 (via vkd3d-proton zero-copy interop) and Vulkan,
 // auto-detecting FSR 3.0 vs FSR 3.1 and FSR 2.0 vs FSR 2.1/2.2 struct layouts.
 // Requires ZERO GPU spoofing — runs cleanly on Adreno/Turnip in No-GPU-Spoof mode.
@@ -16,7 +16,7 @@
 #include "wl_vkd3d_interop.h"
 #include "wl_xess3_direct.h"
 
-// ---- Common FFX error & basic types ----
+// Common FFX error & basic types
 typedef int32_t FfxErrorCode;
 #define FFX_OK                              0
 #define FFX_ERROR_INVALID_POINTER           (-2147483647 - 1)
@@ -36,7 +36,7 @@ typedef int32_t FfxErrorCode;
 typedef struct { uint32_t width, height; } WlFfxDim2D;
 typedef struct { float x, y; }             WlFfxFloat2D;
 
-// ---- FSR 3 ABI structs (verified from FidelityFX SDK 1.0/1.1 fsr3 & fsr31) ----
+// FSR 3 ABI structs (verified from FidelityFX SDK 1.0/1.1 fsr3 & fsr31)
 typedef struct {
     uint32_t type;
     uint32_t format;
@@ -148,7 +148,7 @@ typedef struct {
     uint32_t       flags;
 } WlFfxFsr31DispatchDesc;
 
-// ---- FSR 2 ABI structs (verified from FidelityFX FSR 2.0 / 2.1.2 / 2.2.1) ----
+// FSR 2 ABI structs (verified from FidelityFX FSR 2.0 / 2.1.2 / 2.2.1)
 typedef struct {
     uint32_t type;
     uint32_t format;
@@ -240,8 +240,8 @@ typedef struct {
     PFN_wlVkGetDeviceProcAddr vkDeviceProcAddr;
 } WlFfxVkDevCtx3;
 
-// ---- Shared Helpers ----
-#define WL_FSR23_MAGIC 0x574C4632u /* "WLF2" */
+// Shared Helpers
+#define WL_FSR23_MAGIC 0x574C4632u // "WLF2"
 
 typedef struct WlFsr23Ctx {
     uint32_t magic;
@@ -276,14 +276,14 @@ static float fsr_halton(int32_t index, int32_t base) {
 }
 
 static float fsr_quality_ratio(uint32_t mode) {
-    float forced = dd_render_scale(); /* DroidDeck Render size */
+    float forced = dd_render_scale(); // DroidDeck Render size
     if (forced > 0.0f && mode <= 4u) return forced;
     switch (mode) {
-        case 0: return 1.0f; /* Native AA */
-        case 1: return 1.5f; /* Quality */
-        case 2: return 1.7f; /* Balanced */
-        case 3: return 2.0f; /* Performance */
-        case 4: return 3.0f; /* Ultra Performance */
+        case 0: return 1.0f; // Native AA
+        case 1: return 1.5f; // Quality
+        case 2: return 1.7f; // Balanced
+        case 3: return 2.0f; // Performance
+        case 4: return 3.0f; // Ultra Performance
         default: return 0.0f;
     }
 }
@@ -301,35 +301,35 @@ static uint32_t fsr_infer_quality(uint32_t rw, uint32_t ow) {
 
 static uint32_t fsr_fmt_to_vk(uint32_t f) {
     switch (f) {
-        case 3:  return 109; /* R32G32B32A32_SFLOAT */
-        case 4:  return 97;  /* R16G16B16A16_SFLOAT */
-        case 5:  return 103; /* R32G32_SFLOAT */
-        case 8:  return 64;  /* A2B10G10R10_UNORM_PACK32 */
-        case 10: return 37;  /* R8G8B8A8_UNORM */
-        case 12: return 43;  /* R8G8B8A8_SRGB */
-        case 13: return 122; /* B10G11R11_UFLOAT_PACK32 */
-        case 14: return 83;  /* R16G16_SFLOAT */
-        case 24: return 100; /* R32_SFLOAT */
-        default: return 0;   /* layer resolves from vkCreateImage table */
+        case 3:  return 109; // R32G32B32A32_SFLOAT
+        case 4:  return 97;  // R16G16B16A16_SFLOAT
+        case 5:  return 103; // R32G32_SFLOAT
+        case 8:  return 64;  // A2B10G10R10_UNORM_PACK32
+        case 10: return 37;  // R8G8B8A8_UNORM
+        case 12: return 43;  // R8G8B8A8_SRGB
+        case 13: return 122; // B10G11R11_UFLOAT_PACK32
+        case 14: return 83;  // R16G16_SFLOAT
+        case 24: return 100; // R32_SFLOAT
+        default: return 0;   // layer resolves from vkCreateImage table
     }
 }
 
 static uint32_t fsr_state_to_vk_layout(uint32_t st, int is_depth) {
-    if (st & (1u << 1)) return 1u; /* UNORDERED_ACCESS -> GENERAL */
-    if (st & ((1u << 2) | (1u << 3))) return is_depth ? 4u : 5u; /* COMPUTE/PIXEL_READ */
-    if (st & (1u << 4)) return 6u; /* COPY_SRC */
-    if (st & (1u << 5)) return 7u; /* COPY_DEST */
-    if (st & (1u << 8)) return 2u; /* RENDER_TARGET */
+    if (st & (1u << 1)) return 1u; // UNORDERED_ACCESS -> GENERAL
+    if (st & ((1u << 2) | (1u << 3))) return is_depth ? 4u : 5u; // COMPUTE/PIXEL_READ
+    if (st & (1u << 4)) return 6u; // COPY_SRC
+    if (st & (1u << 5)) return 7u; // COPY_DEST
+    if (st & (1u << 8)) return 2u; // RENDER_TARGET
     return 1u;
 }
 
 static uint32_t fsr_state_to_d3d12(uint32_t st) {
-    if (st & (1u << 1)) return 0x8u;   /* UNORDERED_ACCESS */
-    if (st & (1u << 2)) return 0x40u;  /* NON_PIXEL_SHADER_RESOURCE */
-    if (st & (1u << 3)) return 0x80u;  /* PIXEL_SHADER_RESOURCE */
-    if (st & (1u << 4)) return 0x800u; /* COPY_SOURCE */
-    if (st & (1u << 5)) return 0x400u; /* COPY_DEST */
-    if (st & (1u << 8)) return 0x4u;   /* RENDER_TARGET */
+    if (st & (1u << 1)) return 0x8u;   // UNORDERED_ACCESS
+    if (st & (1u << 2)) return 0x40u;  // NON_PIXEL_SHADER_RESOURCE
+    if (st & (1u << 3)) return 0x80u;  // PIXEL_SHADER_RESOURCE
+    if (st & (1u << 4)) return 0x800u; // COPY_SOURCE
+    if (st & (1u << 5)) return 0x400u; // COPY_DEST
+    if (st & (1u << 8)) return 0x4u;   // RENDER_TARGET
     return 0x40u;
 }
 
@@ -558,22 +558,22 @@ __declspec(dllexport) FfxErrorCode ffxFsr3UpscalerGetSharedResourceDescriptions(
     uint32_t h = ctx->max_rh ? ctx->max_rh : 720;
 
     // reconstructedPrevNearestDepth: R32_UINT, UAV
-    sr->reconstructedPrevNearestDepth.resourceDescription.type   = 2; /* TEXTURE2D */
-    sr->reconstructedPrevNearestDepth.resourceDescription.format = 7; /* R32_UINT */
+    sr->reconstructedPrevNearestDepth.resourceDescription.type   = 2; // TEXTURE2D
+    sr->reconstructedPrevNearestDepth.resourceDescription.format = 7; // R32_UINT
     sr->reconstructedPrevNearestDepth.resourceDescription.width  = w;
     sr->reconstructedPrevNearestDepth.resourceDescription.height = h;
     sr->reconstructedPrevNearestDepth.resourceDescription.depth  = 1;
     sr->reconstructedPrevNearestDepth.resourceDescription.mipCount = 1;
-    sr->reconstructedPrevNearestDepth.resourceDescription.usage  = 2; /* UAV */
-    sr->reconstructedPrevNearestDepth.initialState = 2; /* UNORDERED_ACCESS */
+    sr->reconstructedPrevNearestDepth.resourceDescription.usage  = 2; // UAV
+    sr->reconstructedPrevNearestDepth.initialState = 2; // UNORDERED_ACCESS
 
     // dilatedDepth: R32_FLOAT, UAV
     sr->dilatedDepth = sr->reconstructedPrevNearestDepth;
-    sr->dilatedDepth.resourceDescription.format = 24; /* R32_FLOAT */
+    sr->dilatedDepth.resourceDescription.format = 24; // R32_FLOAT
 
     // dilatedMotionVectors: R16G16_FLOAT, UAV
     sr->dilatedMotionVectors = sr->reconstructedPrevNearestDepth;
-    sr->dilatedMotionVectors.resourceDescription.format = 14; /* R16G16_FLOAT */
+    sr->dilatedMotionVectors.resourceDescription.format = 14; // R16G16_FLOAT
     return FFX_OK;
 }
 
@@ -628,7 +628,7 @@ __declspec(dllexport) FfxErrorCode ffxFsr3UpscalerContextDispatch(void *pContext
     if (want_reset) f.flags |= WLFSR4_FLAG_RESET;
 
     f.api_source   = ctx->is_dx12 ? WLFSR4_API_FSR3_DX12 : WLFSR4_API_FSR3_VK;
-    f.quality_mode = fsr_infer_quality(rw, ow); /* from this frame's sizes, not the last mode a game queried */
+    f.quality_mode = fsr_infer_quality(rw, ow); // from this frame's sizes, not the last mode a game queried
     if (f.quality_mode == WLFSR4_QUALITY_ULTRA_PERF) f.preset_hint = WLFSR4_PRESET_ULTRAPERF;
 
     int high_res_mv = (ctx->flags & (1u << 1)) ? 1 : 0;
@@ -800,7 +800,7 @@ __declspec(dllexport) FfxErrorCode ffxFsr2ContextDispatch(void *pContext, const 
     if (want_reset) f.flags |= WLFSR4_FLAG_RESET;
 
     f.api_source   = ctx->is_dx12 ? WLFSR4_API_FSR2_DX12 : WLFSR4_API_FSR2_VK;
-    f.quality_mode = fsr_infer_quality(rw, ow); /* from this frame's sizes, not the last mode a game queried */
+    f.quality_mode = fsr_infer_quality(rw, ow); // from this frame's sizes, not the last mode a game queried
     if (f.quality_mode == WLFSR4_QUALITY_ULTRA_PERF) f.preset_hint = WLFSR4_PRESET_ULTRAPERF;
 
     if (use_21) {
@@ -841,7 +841,7 @@ __declspec(dllexport) FfxErrorCode ffxFsr2ContextDispatch(void *pContext, const 
                                  use_21 ? d21->depth.resource : d20->depth.resource,
                                  use_21 ? d21->motionVectors.resource : d20->motionVectors.resource,
                                  use_21 ? d21->output.resource : d20->output.resource, &temporal);
-    ctx->needs_reset = want_reset && !temporal; /* see ffxFsr3UpscalerContextDispatch */
+    ctx->needs_reset = want_reset && !temporal; // see ffxFsr3UpscalerContextDispatch
     return ok ? FFX_OK : FFX_ERROR_NULL_DEVICE;
 }
 
