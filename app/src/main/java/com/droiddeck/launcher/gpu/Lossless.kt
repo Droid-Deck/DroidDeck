@@ -4,12 +4,13 @@ import android.content.Context
 import android.util.Log
 import com.droiddeck.launcher.runtime.LinuxRuntime
 import com.droiddeck.launcher.session.GameStorage
+import com.droiddeck.launcher.stores.steam.SteamClient
 import java.io.File
 import java.security.DigestOutputStream
 import java.security.MessageDigest
 
 object Lossless {
-    data class State(val owned: Boolean, val ready: Boolean) {
+    data class State(val owned: Boolean, val ready: Boolean, val installing: Boolean = false) {
         companion object {
             val NONE = State(owned = false, ready = false)
         }
@@ -25,8 +26,20 @@ object Lossless {
     private const val STEAM_MANIFEST = "steamapps/appmanifest_993090.acf"
     private const val STEAM_DLL = "steamapps/common/Lossless Scaling/Lossless.dll"
     private const val UNCHANGED = -1
+    private const val FULLY_INSTALLED = 4L
+    private const val UPDATE_RUNNING = 256L
+    private const val UPDATE_STARTED = 1024L
+    private const val UNINSTALLING = 2048L
+    private val STATE_FLAGS = Regex("\"StateFlags\"\\s*\"(\\d+)\"", RegexOption.IGNORE_CASE)
 
-    fun state(context: Context) = State(owned(context), cacheFile(context)?.isFile == true)
+    fun state(context: Context): State {
+        val ready = cacheFile(context)?.isFile == true
+        return State(owned(context), ready, installing = !ready && LosslessInstall.installing(context))
+    }
+
+    /** Steam has an app manifest for Lossless Scaling whose install or update has not finished, paused or not. */
+    fun steamInstallPending(context: Context): Boolean =
+        libraries(context).any { File(it, STEAM_MANIFEST).let { acf -> acf.isFile && !fullyInstalled(acf) } }
 
     fun owned(context: Context): Boolean {
         if (prefs(context).getBoolean(KEY_OWNED, false)) return true
@@ -128,19 +141,33 @@ object Lossless {
             ?.forEach { it.delete() }
     }
 
-    private fun steamDll(context: Context): File? {
+    private fun steamDll(context: Context): File? = installedSteamDll(libraries(context))
+
+    private fun libraries(context: Context): List<File> {
         val libraries = listOfNotNull(
             File(LinuxRuntime.rootDir(context), "root/.local/share/Steam"),
             File(LinuxRuntime.rootDir(context), "root/.droiddeck-x64/.local/share/Steam"),
             GameStorage.effective(context)?.path?.let(::File),
             GameStorage.x64CardLibrary(context),
-        ) + com.droiddeck.launcher.frontend.AddedGames.roots(context).map { it.host }
-        return installedSteamDll(libraries)
+        ) + com.droiddeck.launcher.frontend.AddedGames.roots(context).map { it.host } + registeredLibraries(context)
+        return libraries.distinctBy { it.absolutePath }
+    }
+
+    /** Libraries either client lists in libraryfolders.vdf, such as one added from Steam's storage settings. */
+    private fun registeredLibraries(context: Context): List<File> = listOf("arm64", SteamClient.X86_64).flatMap { arch ->
+        runCatching { SteamClient.libraries(context, arch).map { it.host } }.getOrDefault(emptyList())
     }
 
     internal fun installedSteamDll(libraries: List<File>): File? =
-        libraries.asSequence().filter { File(it, STEAM_MANIFEST).isFile }
+        libraries.asSequence().filter { fullyInstalled(File(it, STEAM_MANIFEST)) }
             .map { File(it, STEAM_DLL) }.filter { it.isFile }.maxByOrNull { it.lastModified() }
+
+    /** Steam and DroidDeck's store mark an install in progress in StateFlags, while its files are still being written. */
+    private fun fullyInstalled(manifest: File): Boolean {
+        val flags = runCatching { manifest.readText() }.getOrNull()
+            ?.let { STATE_FLAGS.find(it)?.groupValues?.get(1)?.toLongOrNull() } ?: return false
+        return flags and FULLY_INSTALLED != 0L && flags and (UPDATE_RUNNING or UPDATE_STARTED or UNINSTALLING) == 0L
+    }
 
     private fun markOwned(context: Context) {
         if (!prefs(context).getBoolean(KEY_OWNED, false)) prefs(context).edit().putBoolean(KEY_OWNED, true).apply()

@@ -4,7 +4,9 @@ import com.droiddeck.launcher.R
 import android.text.Editable
 import android.text.InputType
 import android.text.TextWatcher
+import android.view.View
 import android.view.inputmethod.EditorInfo
+import android.view.inputmethod.InputConnection
 import android.widget.EditText
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
@@ -117,7 +119,7 @@ internal fun AdbTextField(
             AndroidView(
                 modifier = Modifier.fillMaxSize(),
                 factory = { viewContext ->
-                    EditText(viewContext).apply {
+                    (if (imeAction == ImeAction.Search) SearchEditText(viewContext) else EditText(viewContext)).apply {
                         isSingleLine = true
                         setHorizontallyScrolling(true)
                         background = null
@@ -224,6 +226,25 @@ internal fun AdbTextField(
     }
 }
 
+
+internal class SearchEditText(context: android.content.Context) : EditText(context) {
+    private var creatingInputConnection = false
+
+    override fun onCreateInputConnection(outAttrs: EditorInfo): InputConnection? {
+        creatingInputConnection = true
+        return try {
+            super.onCreateInputConnection(outAttrs)
+        } finally {
+            creatingInputConnection = false
+        }
+    }
+
+    override fun focusSearch(direction: Int): View? {
+        // TextView probes for adjacent editors when opening the IME, which can traverse the entire lazy game grid.
+        if (creatingInputConnection && (direction == View.FOCUS_UP || direction == View.FOCUS_DOWN)) return null
+        return super.focusSearch(direction)
+    }
+}
 
 private fun showKeyboardHere(editText: EditText) {
     (editText.context.getSystemService(android.content.Context.INPUT_METHOD_SERVICE) as? android.view.inputmethod.InputMethodManager)

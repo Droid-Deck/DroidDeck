@@ -155,6 +155,21 @@ int lsfg_npu_t2_send(lsfg_npu *n, uint32_t plan, uint32_t frame, uint32_t ts, co
     return send(n->fd, &m, sizeof m, MSG_NOSIGNAL | MSG_DONTWAIT) == (ssize_t)sizeof m;
 }
 
+int lsfg_npu_bac_t1(lsfg_npu *n, uint32_t img_w, uint32_t img_h, int reset, int timeout_ms, lsfg_npu_msg *done) {
+    if (!n || n->ready != 1 || !((n->lay.plan >> LSFG_NPU_PLAN_BACTERIA) & 1u)) return 0;
+    lsfg_npu_msg m = {.magic = LSFG_NPU_MAGIC, .version = LSFG_NPU_VERSION, .type = LSFG_NPU_BAC_T1, .seq = ++n->seq,
+                      .w = img_w, .h = img_h, .status = reset ? 1u : 0u};
+    if (send(n->fd, &m, sizeof m, MSG_NOSIGNAL | MSG_DONTWAIT) != (ssize_t)sizeof m) return -1;
+    lsfg_npu_msg r; int rfd = -1;
+    if (take(n, &r, &rfd, timeout_ms)) return -1;
+    if (rfd >= 0) close(rfd);
+    if (r.seq != n->seq) return -1;
+    if (r.type == LSFG_NPU_FAIL) return 0;
+    if (r.type != LSFG_NPU_DONE) return -1;
+    if (done) *done = r;
+    return 1;
+}
+
 void lsfg_npu_close(lsfg_npu *n) {
     if (!n) return;
     if (n->mem) munmap(n->mem, (size_t)n->lay.mem_size);
