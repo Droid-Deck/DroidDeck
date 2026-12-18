@@ -62,20 +62,15 @@ steam_ui_priority() {
     return "$status"
 }
 
-register_openvr() {
-    installed || { unregister_openvr; return 0; }
-    [ -f "$driver/bin/linuxarm64/driver_droiddeck.so" ] || { unregister_openvr; return 0; }
-    if [ "${1:-}" != force ] && [ -f "$HOME/.config/openvr/openvrpaths.vrpath" ] && \
-        ! grep -qF "\"$steamvr\"" "$HOME/.config/openvr/openvrpaths.vrpath" 2>/dev/null; then
-        return 0
-    fi
+edit_openvr_paths() {
     mkdir -p "$HOME/.config/openvr"
-    python3 - "$HOME/.config/openvr/openvrpaths.vrpath" "$HOME/.local/share/Steam/config" "$driver" "$logs" "$steamvr" <<'PY'
+    python3 - "$1" "$HOME/.config/openvr/openvrpaths.vrpath" "$HOME/.local/share/Steam/config" "$driver" "$logs" "$steamvr" <<'PY'
 import json
 import os
 import sys
+import tempfile
 
-path, config, driver, logs, steamvr = sys.argv[1:]
+mode, path, config, driver, logs, steamvr = sys.argv[1:]
 try:
     with open(path) as f:
         data = json.load(f)
@@ -85,32 +80,66 @@ if not isinstance(data, dict):
     data = {}
 
 
-def merged(key, value):
+def items(key):
     current = data.get(key)
-    items = [x for x in current if isinstance(x, str)] if isinstance(current, list) else []
-    if value not in items:
-        items.append(value)
-    data[key] = items
+    return [x for x in current if isinstance(x, str)] if isinstance(current, list) else []
 
 
-merged('config', config)
-merged('external_drivers', driver)
-merged('log', logs)
-merged('runtime', steamvr)
-data['jsonid'] = 'vrpathreg'
-data['version'] = 1
-temporary = path + '.tmp'
-with open(temporary, 'w') as f:
-    json.dump(data, f, indent=2, sort_keys=True)
-    f.write('\n')
-os.replace(temporary, path)
+def merged(key, value, first=False):
+    current = items(key)
+    if first and value in current:
+        current.remove(value)
+    if value not in current:
+        current.insert(0, value) if first else current.append(value)
+    data[key] = current
+
+
+if mode == 'unregister':
+    if steamvr not in items('runtime'):
+        sys.exit(0)
+    data['runtime'] = [x for x in items('runtime') if x != steamvr]
+    data['external_drivers'] = [x for x in items('external_drivers') if x != driver]
+    if not data['runtime']:
+        try:
+            os.unlink(path)
+        except FileNotFoundError:
+            pass
+        sys.exit(0)
+else:
+    merged('config', config)
+    merged('external_drivers', driver)
+    merged('log', logs)
+    merged('runtime', steamvr, mode == 'force')
+    data['jsonid'] = 'vrpathreg'
+    data['version'] = 1
+handle, temporary = tempfile.mkstemp(prefix='.openvrpaths.', dir=os.path.dirname(path))
+try:
+    with os.fdopen(handle, 'w') as f:
+        json.dump(data, f, indent=2, sort_keys=True)
+        f.write('\n')
+    os.replace(temporary, path)
+except BaseException:
+    try:
+        os.unlink(temporary)
+    except FileNotFoundError:
+        pass
+    raise
 PY
 }
 
-unregister_openvr() {
-    if grep -qF "\"$steamvr\"" "$HOME/.config/openvr/openvrpaths.vrpath" 2>/dev/null; then
-        rm -f "$HOME/.config/openvr/openvrpaths.vrpath"
+register_openvr() {
+    installed || { unregister_openvr; return 0; }
+    [ -f "$driver/bin/linuxarm64/driver_droiddeck.so" ] || { unregister_openvr; return 0; }
+    if [ "${1:-}" != force ] && [ -f "$HOME/.config/openvr/openvrpaths.vrpath" ] && \
+        ! grep -qF "\"$steamvr\"" "$HOME/.config/openvr/openvrpaths.vrpath" 2>/dev/null; then
+        return 0
     fi
+    edit_openvr_paths "${1:-register}"
+}
+
+unregister_openvr() {
+    [ -f "$HOME/.config/openvr/openvrpaths.vrpath" ] || return 0
+    edit_openvr_paths unregister
 }
 
 unregister_openxr() {

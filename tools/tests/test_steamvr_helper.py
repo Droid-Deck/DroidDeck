@@ -310,12 +310,35 @@ class SteamVrHelperTest(unittest.TestCase):
                 }))
                 self.helper_action(action)
                 data = json.loads(vrpath.read_text())
-                self.assertEqual(sorted(data['runtime']), sorted(order), (action, order))
+                self.assertEqual(data['runtime'], list(order), (action, order))
                 self.assertIn('/opt/other-driver', data['external_drivers'])
                 self.assertIn('/opt/other-config', data['config'])
                 self.assertIn('/opt/other-log', data['log'])
                 self.assertEqual(len(data['external_drivers']), 2)
-                self.assertFalse(vrpath.with_name(vrpath.name + '.tmp').exists())
+                self.assertEqual([p.name for p in vrpath.parent.iterdir()], [vrpath.name])
+
+    def test_missing_driver_removes_only_the_owned_registration(self):
+        vrpath, xr = self.registration()
+        vrpath.parent.mkdir(parents=True)
+        vrpath.write_text(json.dumps({
+            'runtime': [str(self.steamvr), '/opt/other-runtime'],
+            'external_drivers': [str(self.root / 'driver/droiddeck'), '/opt/other-driver'],
+            'config': ['/opt/other-config'],
+        }))
+        (self.driver / 'driver_droiddeck.so').unlink()
+        self.helper_action('status')
+        data = json.loads(vrpath.read_text())
+        self.assertEqual(data['runtime'], ['/opt/other-runtime'])
+        self.assertEqual(data['external_drivers'], ['/opt/other-driver'])
+        self.assertEqual(data['config'], ['/opt/other-config'])
+        self.assertEqual([p.name for p in vrpath.parent.iterdir()], [vrpath.name])
+
+    def test_forced_start_puts_steamvr_first_among_runtimes(self):
+        vrpath, xr = self.registration()
+        vrpath.parent.mkdir(parents=True)
+        vrpath.write_text(json.dumps({'runtime': ['/opt/other-runtime']}))
+        self.start()
+        self.assertEqual(json.loads(vrpath.read_text())['runtime'], [str(self.steamvr), '/opt/other-runtime'])
 
     def test_status_removes_owned_openvr_path_when_driver_is_missing(self):
         vrpath, xr = self.registration()
