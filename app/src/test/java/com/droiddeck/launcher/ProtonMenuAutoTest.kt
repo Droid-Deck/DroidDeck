@@ -305,6 +305,9 @@ class ProtonMenuAutoTest {
         val slot = savedSession("fB")
         assertTrue(ProtonExtras.keepsSavedBuild(activity, tool, "DroidDeck-Proton-11-11.1"))
         assertFalse(ProtonExtras.keepsSavedBuild(activity, tool, "DroidDeck-Proton-11-12"))
+        assertEquals("DroidDeck-Proton-11-12", ProtonExtras.update(activity, tool))
+        ProtonExtras.settleLatest(activity, tool, "DroidDeck-Proton-11-11.1")
+        assertNull(ProtonExtras.update(activity, tool))
         assertTrue(File(slot, "set").delete() && File(slot, "meta.json").delete() && slot.delete())
         assertFalse(ProtonExtras.keepsSavedBuild(activity, tool, "DroidDeck-Proton-11-11.1"))
     }
