@@ -1,6 +1,6 @@
 // Part of libddnatv-hook.so, included by ddnatv-hook.c (one translation unit, so the
 // parts share their static functions and are built with the same command as before).
-//
+
 // Hard links: link() falls back to a copy that reports the link count of a real link, in every
 // process of the rootfs.
 
@@ -10,14 +10,14 @@
 // that look for files linked to each other (tar, rsync -H, du, find -samefile), are shown what a
 // real link would give: every copy of one emulated link reports the inode number of the original
 // and the number of copies as its link count.
-//
+
 // The copies are recorded in a table that every process of the rootfs maps
 // ($DDNATV_ROOT/var/lib/ddnatv/hardlinks), so "ln a b" in one process and "stat a" in the next
 // agree, also after the app restarts. Copies are recorded by device and inode, so a relative name,
 // an absolute name and an open descriptor of the same file all match, and with their modification
 // time: a copy written to since (it no longer shares the original's content) or a new file that got
 // the inode number of a removed copy (removed outside the hook, e.g. in root mode) do not match.
-//
+
 // Readers (every stat) take no lock: a sequence number that writers make odd while they change the
 // table tells them to read again. Writers (link, unlink, rename) take an fcntl lock on the file.
 // Without a rootfs (or when the file cannot be made) the table is private to the process and its
