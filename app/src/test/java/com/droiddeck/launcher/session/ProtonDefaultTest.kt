@@ -24,6 +24,27 @@ class ProtonDefaultTest {
         ComponentsManager.Proton(dir, dir, File("/x/$dir"), "/x/$dir", "1", valve)
 
     @Test
+    fun defaultPickerOmitsPendingPlacementsEvenBeforeGuestCatalogExists() {
+        val context = RuntimeEnvironment.getApplication()
+        val root = LinuxRuntime.rootDir(context)
+        val directory = File(root, "root/.local/share/Steam/compatibilitytools.d/Test-Proton")
+        File(directory, "files/lib/wine").mkdirs()
+        File(directory, "proton").writeText("#!/bin/sh\n")
+        val proton = ComponentsManager.protons(context).single { it.dir == directory }
+        val marker = File(directory, ".droiddeck-registration-pending").apply { createNewFile() }
+        val request = File(root, "root/.local/share/droiddeck-compat/request.json")
+        request.parentFile?.deleteRecursively()
+
+        assertFalse(ComponentsManager.protons(context).contains(proton))
+        assertEquals(ProtonDefault.Outcome.NOT_RUNNABLE, ProtonDefault.request(context, proton))
+        assertFalse(request.exists())
+        assertTrue(marker.delete())
+        assertTrue(ComponentsManager.protons(context).contains(proton))
+        assertEquals(ProtonDefault.Outcome.NEXT_START, ProtonDefault.request(context, proton))
+        assertTrue(request.exists())
+    }
+
+    @Test
     fun theGuestAnswerNamesTheProtonGamesUse() {
         val parsed = ProtonDefault.parseState(state)
         assertEquals(true to "Proton 11.0 (ARM64)", ProtonDefault.chosen(parsed, null))
@@ -198,6 +219,25 @@ class ProtonDefaultTest {
         val before = File(d, "request.json").readText() + File(d, "games.json").readText()
         ProtonDefault.keepBionicCurrent(context, "DroidDeck-Bionic", "DroidDeck-Bionic-12.8-r37")
         assertEquals(before, File(d, "request.json").readText() + File(d, "games.json").readText())
+    }
+
+    @Test
+    fun officialUpdatesMoveOnlyExplicitChoicesForTheRetiringDirectory() {
+        val old = "DroidDeck-Proton-v1"
+        val next = "DroidDeck-Proton-v2"
+        val state = ProtonDefault.State("old", 5, false, null, listOf(ProtonDefault.Tool("old", "v1", old, false)))
+        fun move(source: String?, request: ProtonDefault.Request? = null) =
+            ProtonDefault.movedDefault(state.copy(source = source), request, setOf(old), next, 1, explicitOnly = true)
+        for (source in listOf(null, "update", "fallback")) {
+            assertNull(move(source))
+            assertNull(move(source, ProtonDefault.Request(5, false, old)))
+            assertEquals(ProtonDefault.Request(7, false, next), move(source, ProtonDefault.Request(6, false, old)))
+        }
+        for (source in listOf("app", "steam")) {
+            assertEquals(ProtonDefault.Request(6, false, next), move(source))
+            assertNull(move(source, ProtonDefault.Request(6, true, old)))
+            assertNull(move(source, ProtonDefault.Request(6, false, "other")))
+        }
     }
 
     @Test

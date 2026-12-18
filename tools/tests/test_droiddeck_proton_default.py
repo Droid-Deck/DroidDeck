@@ -1,3 +1,4 @@
+import hashlib
 import json
 import runpy
 import tempfile
@@ -39,6 +40,46 @@ class DroidDeckProtonDefaultTest(unittest.TestCase):
                 default = COMPAT["register_default"](str(config), list(apps), catalog=catalog, directory=str(directory),
                                                      settle=settle, owned=owned)
             return default, COMPAT["read_config_mapping"](str(config)), json.loads((directory / "state.json").read_text())
+
+    def test_qualified_build_uses_the_receipt_not_the_directory_prefix_for_defaults(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            tools = Path(tmp) / "compatibilitytools.d"
+            entries = {}
+            for repo, version, tool_id in (("droid-deck/droiddeck-proton", "11-18", "droiddeck"),
+                                           ("example/proton", "99-99", "source-droiddeck")):
+                source_id = hashlib.sha256(repo.encode()).hexdigest()
+                digest = "a" * 64
+                name = "DroidDeck-Proton-%s-aarch64--dd-%s-%s" % (version, source_id, digest)
+                entry = tools / name
+                entry.mkdir(parents=True)
+                receipt = {"schema": 1, "repository": repo, "sourceId": source_id, "sha256": digest,
+                           "toolId": tool_id, "baseId": "droiddeck"}
+                (entry / ".droiddeck-source.json").write_text(json.dumps(receipt))
+                entries[tool_id] = name
+            catalog = COMPAT["tool_catalog"](tmp, entries)
+            default, _, _ = self.run_default({"default": TOOL}, [("0", TOOL)], catalog)
+            self.assertEqual(default, "droiddeck")
+            default, _, _ = self.run_default({"default": TOOL}, [("0", TOOL)], catalog,
+                                              request={"name": "source-droiddeck", "seq": 1})
+            self.assertEqual(default, "source-droiddeck")
+
+    def test_only_official_qualified_bionic_counts_as_own_proton_for_native_guest(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            entries = {}
+            for repo in ("droid-deck/droiddeck-proton", "example/proton"):
+                source_id = hashlib.sha256(repo.encode()).hexdigest()
+                digest = "b" * 64
+                name = "DroidDeck-Bionic-14.1-aarch64--dd-%s-%s" % (source_id, digest)
+                path = Path(tmp) / "compatibilitytools.d" / name
+                path.mkdir(parents=True)
+                receipt = {"schema": 1, "repository": repo, "sourceId": source_id, "sha256": digest,
+                           "toolId": "bionic", "baseId": "bionic"}
+                (path / ".droiddeck-source.json").write_text(json.dumps(receipt))
+                entries[repo] = name
+            catalog = COMPAT["tool_catalog"](tmp, entries)
+            self.assertEqual([], COMPAT["own_builds"](catalog))
+            self.assertEqual(["droid-deck/droiddeck-proton"],
+                             [tool["name"] for tool in COMPAT["own_builds"](catalog, bionic=True)])
 
     def test_a_replacement_seen_while_steam_runs_still_moves_the_default_later(self):
         _, mapping, state = self.run_default(

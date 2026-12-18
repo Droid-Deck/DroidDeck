@@ -1,6 +1,7 @@
 package com.droiddeck.launcher.session
 
 import android.content.Context
+import com.droiddeck.launcher.artifact.RepositorySources
 import com.droiddeck.launcher.gpu.GpuInfo
 import com.droiddeck.launcher.core.Hashes
 import com.droiddeck.launcher.runtime.LinuxRuntime
@@ -150,9 +151,18 @@ class ForcedPackageTest {
         val wanted = item(dxvk2, "Dxvk-gplasync-Linux")
         val otherRelease = item(dxvk2, "Dxvk-Linux")
         val otherFile = item("dxvk-3.1-linux.wcp", "Dxvk-Linux")
-        assertEquals(wanted, ComponentsManager.catalogMatch(listOf(otherFile, otherRelease, wanted), dxvk2, "Dxvk-gplasync-Linux"))
+        val fork = wanted.copy(repository = "owner/nightlies")
+        assertEquals(wanted, ComponentsManager.catalogMatch(listOf(fork, otherFile, otherRelease, wanted), dxvk2, "Dxvk-gplasync-Linux"))
+        assertNull(ComponentsManager.catalogMatch(listOf(fork), dxvk2, "Dxvk-gplasync-Linux"))
         assertNull(ComponentsManager.catalogMatch(listOf(otherFile, otherRelease), dxvk2, "Dxvk-gplasync-Linux"))
         assertNull(ComponentsManager.catalogMatch(emptyList(), dxvk2, "Dxvk-gplasync-Linux"))
+    }
+
+    @Test fun componentArchivePathsStayInsideTheirStagingDirectory() {
+        assertEquals("files/lib/good.dll", ComponentsManager.safeArchivePath("./files/lib/good.dll"))
+        for (path in listOf("/files/escape", "../escape", "files/../escape", "files/./escape", "files//escape", "files\\escape")) {
+            assertThrows(IllegalArgumentException::class.java) { ComponentsManager.safeArchivePath(path) }
+        }
     }
 
     @Test fun thisMachineIsNotForced() {
@@ -564,7 +574,15 @@ class ForcedPackageTest {
 
     @Test fun theCachedListingIsUsedBeforeRefreshing() {
         writeCatalog()
-        assertEquals(cachedUrl, ComponentsManager.catalogItem(context, dxvk2, "Dxvk-gplasync-Linux")?.url)
+        val refresher = ComponentsManager.catalogRefresher
+        var refreshes = 0
+        try {
+            ComponentsManager.catalogRefresher = { _, _, _, _ -> refreshes++; emptyList() }
+            assertEquals(cachedUrl, ComponentsManager.catalogItem(context, dxvk2, "Dxvk-gplasync-Linux")?.url)
+            assertEquals(0, refreshes)
+        } finally {
+            ComponentsManager.catalogRefresher = refresher
+        }
     }
 
     @Test fun aCacheMissReadsTheRefreshedListingOnce() {
@@ -666,28 +684,30 @@ class ForcedPackageTest {
         state.writeText(JSONObject().put("active", active).put("queued", JSONObject()).toString())
     }
 
-    private val cachedUrl = "https://github.com/Droid-Deck/DroidDeck-Components/releases/download/Dxvk-gplasync-Linux/$dxvk2?cached=1"
+    private val cachedUrl = "https://github.com/Droid-Deck/DroidDeck-Components/releases/download/Dxvk-gplasync-Linux/$dxvk2"
 
-    @Test fun aCachedListingFromAnotherRepositoryIsNotUsedAndIsReplacedOnceOnline() {
-        val listing = ComponentsManager.releaseListing
-        FexCatalog.refreshedAt = System.currentTimeMillis()
-        val cache = File(context.filesDir, "components/catalog.json")
+    @Test fun aCachedListingFromAnotherRepositoryIsNotUsedAndCanBeRefreshedFromTheOfficialSource() {
+        val refresher = ComponentsManager.catalogRefresher
         try {
             writeCatalog("https://github.com/The412Banner/Nightlies/releases/download/Dxvk-gplasync-Linux/$dxvk2")
-            ComponentsManager.releaseListing = { null }
-            assertTrue(ComponentsManager.catalog(context, false).items.isEmpty())
-            assertTrue(cache.readText().contains("The412Banner"))
-            ComponentsManager.releaseListing = { url ->
-                if (!url.endsWith("/Dxvk-gplasync-Linux")) null
-                else JSONObject().put("assets", JSONArray().put(JSONObject().put("name", dxvk2).put("size", 4)
-                    .put("digest", "sha256:" + "ab".repeat(32))
-                    .put("browser_download_url", "https://github.com/Droid-Deck/DroidDeck-Components/releases/download/Dxvk-gplasync-Linux/$dxvk2"))).toString()
+            ComponentsManager.catalogRefresher = { _, _, _, _ -> error("offline") }
+            assertTrue(ComponentsManager.catalog(context, false, setOf("dxvk")).items.isEmpty())
+            assertTrue(ComponentsManager.catalog(context, true, setOf("dxvk")).items.isEmpty())
+            ComponentsManager.catalogRefresher = { _, comp, source, _ ->
+                assertEquals(ComponentsManager.DD_COMPONENTS, source.repository)
+                val builtIns = ComponentsManager.sourceBuiltIns(comp)
+                val scope = ComponentsManager.sourceScope(comp)
+                val generation = RepositorySources.generation(context, scope, builtIns)
+                val bound = RepositorySources.bind(context, scope, builtIns, source, 42, generation)
+                listOf(item(dxvk2, "Dxvk-gplasync-Linux").copy(
+                    sourceId = bound.id, repository = bound.repository, repositoryId = 42, releaseId = 123, assetId = 456,
+                ))
             }
-            assertEquals(listOf(dxvk2), ComponentsManager.catalog(context, false).items.map { it.file })
-            assertFalse(cache.readText().contains("The412Banner"))
+            val refreshed = ComponentsManager.catalog(context, true, setOf("dxvk")).items.single()
+            assertEquals(cachedUrl, refreshed.url)
+            assertEquals(refreshed, ComponentsManager.catalog(context, false, setOf("dxvk")).items.single())
         } finally {
-            ComponentsManager.releaseListing = listing
-            FexCatalog.refreshedAt = 0L
+            ComponentsManager.catalogRefresher = refresher
         }
     }
 
@@ -704,5 +724,6 @@ class ForcedPackageTest {
 
     private fun item(file: String, release: String) = ComponentsManager.CatalogItem(
         file, "dxvk", release, "https://github.com/Droid-Deck/DroidDeck-Components/releases/download/$release/$file", 4, "sha256:" + "ab".repeat(32),
+        repository = ComponentsManager.DD_COMPONENTS,
     )
 }

@@ -65,7 +65,7 @@ object ComponentUpdater {
 
     private fun JSONObject?.ints(): Map<String, Int> = this?.keys()?.asSequence()?.associateWith { optInt(it) } ?: emptyMap()
 
-    private fun JSONObject?.texts(): Map<String, String> = this?.keys()?.asSequence()?.associateWith { optString(it) } ?: emptyMap()
+    private fun JSONObject?.texts(): Map<String, String> = this?.let { j -> j.keys().asSequence().associateWith { j.optString(it) } }.orEmpty()
 
     fun settle(context: Context) {
         val owned = load(context).optJSONObject("lines")?.let { lines -> lines.keys().asSequence().flatMap { lines.optJSONObject(it).strings("owned") }.toSet() } ?: emptySet()
@@ -84,10 +84,26 @@ object ComponentUpdater {
     private fun managed(context: Context, comp: String): Boolean =
         comp == "fex" || SessionPrefs.componentMode(context, comp) == ComponentUpdates.AUTO && !(comp == "dxvk" && ComponentsManager.hardwareDxvk(context))
 
-    private fun fexWindowsChoice(context: Context, ls: JSONObject): String? {
-        val choice = SessionPrefs.fexChoice(context)
-        if (choice.mode == FexCatalog.AUTO) return null
-        return FexCatalog.windows(FexCatalog.cachedBuilds(context), choice, ls.strings("bad"))
+    internal fun requestedWindows(
+        catalog: List<ComponentsManager.CatalogItem>, builds: List<FexCatalog.Build>, choice: FexCatalog.Choice, bad: Set<String>,
+        rejectedThrough: Map<String, String> = emptyMap(),
+    ): ComponentsManager.CatalogItem? {
+        if (choice.mode == FexCatalog.MIX && choice.windows.isNotEmpty()) {
+            return catalog.firstOrNull {
+                it.comp == "fex" && it.localFile == choice.windows && !ComponentsManager.bionicFex(it.file)
+            }
+        }
+        val build = if (choice.mode == FexCatalog.PAIR) builds.firstOrNull { it.tag == choice.pair } else {
+            FexCatalog.windows(builds, choice, bad)?.let { FexCatalog.seriesOf(builds, it) }
+        } ?: return null
+        val windows = build.windows ?: return null
+        val target = catalog.firstOrNull {
+            it.comp == "fex" && it.repository == ComponentsManager.DD_COMPONENTS && it.release == build.tag &&
+                it.file == windows.file && it.digest == "sha256:${windows.sha256}"
+        } ?: return null
+        if (choice.mode != FexCatalog.AUTO) return target
+        val line = ComponentUpdates.line("fex", false).copy(release = build.tag)
+        return ComponentUpdates.pick(listOf(target), line, bad, rejectedThrough)
     }
 
     internal fun pinned(choice: String?, stored: (String) -> Boolean): String? = when {
@@ -95,12 +111,25 @@ object ComponentUpdater {
         else -> null
     }
 
-    private fun pinFexWindows(context: Context, state: JSONObject) {
+    private fun pinFexWindows(context: Context, state: JSONObject, choice: FexCatalog.Choice): ComponentsManager.CatalogItem? {
+        if (choice.mode == FexCatalog.AUTO) return null
         val ls = state.obj("lines").obj(FEX_WINDOWS)
-        val want = pinned(fexWindowsChoice(context, ls)) { ComponentsManager.isStored(context, it) } ?: return
-        if (ls.has("current") && ls.optString("current") == want) return
-        ls.put("previous", ls.optString("current")).put("current", want).put("since", latestStamp(context)).put("failed", JSONObject())
-        ls.remove("note")
+        val pair = if (choice.mode == FexCatalog.PAIR) {
+            if (!ComponentsManager.officialSourceVisible(context, "fex") && FexCatalog.installedLinuxTag(context) != choice.pair) return null
+            val build = FexCatalog.cachedBuilds(context).firstOrNull { it.tag == choice.pair } ?: return null
+            ComponentsManager.fexWindowsItem(context, build)?.takeIf { ComponentsManager.storedFexWindows(context, it) } ?: return null
+        } else null
+        val want = pair?.localFile ?: pinned(choice.windows.takeIf { it.isNotEmpty() }) { ComponentsManager.isStored(context, it) } ?: return null
+        val current = ls.optString("current")
+        if (current != want) {
+            ls.put("previous", current).put("previousRelease", currentRelease(context, ls, current))
+                .put("previousRepository", currentRepository(context, ls, current))
+                .put("current", want).put("since", latestStamp(context)).put("failed", JSONObject())
+            ls.remove("note")
+        }
+        ls.put("currentRelease", pair?.file ?: ComponentsManager.storedReleaseName(context, want))
+            .put("currentRepository", pair?.repository ?: ComponentsManager.storedReleaseRepository(context, want))
+        return pair
     }
 
     private fun logLines(context: Context, dir: File = ComponentsManager.steamLogs(context)): Sequence<String> {
@@ -133,7 +162,6 @@ object ComponentUpdater {
         if (found != null) handBack(context, state, found)
         judge(context, state, protons, notes)
         trialFexLinux(context, state, notes)
-        pinFexWindows(context, state)
         ComponentsManager.pinnedAutoDxvk(context)?.let { pinned ->
             runCatching { ComponentsManager.ensureForcedPackages(context) }
                 .onSuccess { if (it != null) Log.i(TAG, it) }.onFailure { Log.w(TAG, "pinned DXVK", it) }
@@ -159,6 +187,12 @@ object ComponentUpdater {
         notes
     }
 
+    internal fun hasUpdateOffers(catalog: List<ComponentsManager.CatalogItem>, choice: FexCatalog.Choice): Boolean {
+        if (catalog.any { it.release == ComponentsManager.DD_NIGHTLY || it.comp == "fex" && it.release.startsWith("fex-") }) return true
+        return choice.mode == FexCatalog.MIX && choice.windows.isNotEmpty() &&
+            requestedWindows(catalog, emptyList(), choice, emptySet()) != null
+    }
+
     private fun check(
         context: Context, state: JSONObject, protons: List<ComponentsManager.Proton>, wanted: List<String>, force: Boolean, notes: MutableList<String>,
     ): Boolean {
@@ -168,7 +202,7 @@ object ComponentUpdater {
         }
         val catalog = runCatching { ComponentsManager.catalog(context, true).items }
             .onFailure { Log.w(TAG, "catalog", it) }.getOrDefault(emptyList())
-        if (catalog.none { it.release == ComponentsManager.DD_NIGHTLY }) {
+        if (!hasUpdateOffers(catalog, SessionPrefs.fexChoice(context))) {
             state.put("note", context.getString(R.string.comp_auto_check_failed))
             return false
         }
@@ -183,9 +217,11 @@ object ComponentUpdater {
                 complete = false
                 continue
             }
-            val current = ls.optString("current")
-            val missing = current.isNotEmpty() && !ComponentsManager.isStored(context, current)
-            val relisted = if (missing) catalog.firstOrNull { it.file == current } else null
+            var current = ls.optString("current")
+            var missing = current.isNotEmpty() && !ComponentsManager.isStored(context, current)
+            val choice = if (line.key == FEX_WINDOWS) SessionPrefs.fexChoice(context) else null
+            val manualWindows = choice?.mode == FexCatalog.PAIR || choice?.mode == FexCatalog.MIX && choice.windows.isNotEmpty()
+            val relisted = if (missing && !manualWindows) ComponentUpdates.relist(catalog, line, current) else null
             if (relisted != null) {
                 if (holdBack) {
                     state.put("note", context.getString(R.string.comp_auto_waits_unmetered))
@@ -193,20 +229,31 @@ object ComponentUpdater {
                     continue
                 }
                 val got = runCatching { ComponentsManager.download(context, relisted) {} }
-                if (got.isFailure) {
+                val restored = got.getOrNull()
+                if (restored == null) {
                     Log.w(TAG, "download ${relisted.file} again", got.exceptionOrNull())
                     state.put("note", context.getString(R.string.comp_auto_check_failed))
                     complete = false
                     continue
                 }
+                restoreCurrent(ls, current, restored.file, relisted)
+                current = restored.file
+                missing = false
                 own(state, ls, current)
             }
-            if (line.key == FEX_WINDOWS && pinned(fexWindowsChoice(context, ls)) { ComponentsManager.isStored(context, it) } != null) continue
-            val target = (if (line.key == FEX_WINDOWS) FexCatalog.windows(FexCatalog.cachedBuilds(context), SessionPrefs.fexChoice(context), ls.strings("bad"))
-                ?.let { file -> catalog.firstOrNull { it.file == file && it.comp == comp } } else null)
-                ?: ComponentUpdates.pick(catalog, line, ls.strings("bad"))
-            if (target == null || current == target.file) continue
-            val stored = ComponentsManager.isStored(context, target.file)
+            val rejected = ls.strings("bad")
+            val cutoff = ls.optJSONObject("rejectedThrough").texts().toMutableMap()
+            val oldVersions = ls.strings("badReleases")
+            catalog.filter { it.localFile in rejected && it.file in oldVersions }.forEach { item ->
+                if (ProtonExtras.compareVersions(item.file, cutoff[item.repository].orEmpty()) > 0) cutoff[item.repository] = item.file
+            }
+            if (cutoff.isNotEmpty()) ls.put("rejectedThrough", JSONObject(cutoff as Map<*, *>))
+            val preferred = choice?.let { requestedWindows(catalog, FexCatalog.cachedBuilds(context), it, rejected, cutoff) }
+            if (manualWindows && preferred == null) continue
+            val target = preferred ?: ComponentUpdates.pick(catalog, line, rejected, cutoff) ?: continue
+            val stored = if (choice?.mode == FexCatalog.PAIR) ComponentsManager.storedFexWindows(context, target)
+                else ComponentsManager.isStored(context, target.localFile)
+            if (stored && current == target.localFile) continue
             if (!stored) {
                 if (holdBack) {
                     state.put("note", context.getString(R.string.comp_auto_waits_unmetered))
@@ -222,15 +269,18 @@ object ComponentUpdater {
                 }
             }
             val stocks = protons.filter { lineOf(context, state, it, comp)?.key == line.key }.map { ComponentsManager.arm64x(context, it, comp) }
-            if (ComponentUpdates.needsArm64x(line, stocks) && !ComponentsManager.packageArm64x(context, target.file, comp)) {
+            if (ComponentUpdates.needsArm64x(line, stocks) && !ComponentsManager.packageArm64x(context, target.localFile, comp)) {
                 Log.w(TAG, "${target.file} is not ARM64X like ${p.name}'s own ${line.key}; skipped")
-                ls.put("bad", JSONArray(ls.strings("bad") + target.file))
-                if (!stored) runCatching { ComponentsManager.deletePackage(context, target.file) }
+                reject(ls, target.localFile, target.file, target.repository)
+                if (!stored) runCatching { ComponentsManager.deletePackage(context, target.localFile) }
                 continue
             }
-            ls.put("previous", if (missing && relisted == null) ComponentUpdates.ORIGINAL else current.ifEmpty { ComponentUpdates.ORIGINAL })
-                .put("current", target.file).put("since", latestStamp(context)).put("failed", JSONObject())
-            if (!stored) own(state, ls, target.file)
+            ls.put("previous", if (missing) ComponentUpdates.ORIGINAL else current.ifEmpty { ComponentUpdates.ORIGINAL })
+                .put("previousRelease", if (missing || current.isEmpty()) "" else currentRelease(context, ls, current))
+                .put("previousRepository", if (missing || current.isEmpty()) null else currentRepository(context, ls, current))
+                .put("current", target.localFile).put("currentRelease", target.file).put("currentRepository", target.repository)
+                .put("since", latestStamp(context)).put("failed", JSONObject())
+            if (!stored) own(state, ls, target.localFile)
             ls.remove("note")
             notes += context.getString(R.string.comp_auto_updated, ComponentsManager.LABEL[comp], target.file.removeSuffix(".wcp"))
         }
@@ -239,12 +289,18 @@ object ComponentUpdater {
 
     private fun apply(context: Context, state: JSONObject, protons: List<ComponentsManager.Proton>, wanted: List<String>, notes: MutableList<String>) {
         val lines = state.obj("lines")
+        val fexChoice = SessionPrefs.fexChoice(context)
+        val verifiedPair = pinFexWindows(context, state, fexChoice)
+        val windows = lines.optJSONObject(FEX_WINDOWS)
+        windows?.remove("pairedTag")
+        windows?.remove("pairedSha256")
         val auto = placed(state)
         val choices = ComponentsManager.activeChoices(context)
         val targets = wanted.flatMap { comp ->
             protons.mapNotNull { p -> lineOf(context, state, p, comp)?.let { line -> lines.optJSONObject(line.key)?.let { Target(comp, p, line, it) } } }
         }.filterNot { t -> t.comp != "fex" && ComponentUpdates.manual(choices.choiceOf(t.p, t.comp), t.ls.optJSONObject("applied")?.optString(t.p.id), auto, t.ls.optString("current")) }
         for (t in targets) {
+            if (t.key == FEX_WINDOWS && fexChoice.mode == FexCatalog.PAIR && verifiedPair == null) continue
             val from = t.ls.optJSONObject("restore")?.optString(t.p.id).orEmpty()
             val current = t.ls.optString("current")
             if (from.isNotEmpty()) {
@@ -272,6 +328,9 @@ object ComponentUpdater {
             } else if (current.isNotEmpty()) {
                 if (after.fileOf(t.p, t.comp) == current) t.ls.obj("applied").put(t.p.id, current) else unfinished += t.key
             }
+        }
+        if (verifiedPair != null && targets.filter { it.key == FEX_WINDOWS }.all { after.fileOf(it.p, "fex") == verifiedPair.localFile }) {
+            windows?.put("pairedTag", verifiedPair.release)?.put("pairedSha256", verifiedPair.digest.substringAfter(':'))
         }
         for (key in lines.keys().asSequence().toList()) {
             val ls = lines.optJSONObject(key) ?: continue
@@ -369,6 +428,26 @@ object ComponentUpdater {
         }
     }
 
+    internal fun restoreCurrent(line: JSONObject, legacy: String, storage: String, release: ComponentsManager.CatalogItem) {
+        line.put("current", storage).put("currentRelease", release.file).put("currentRepository", release.repository)
+        if (legacy != storage) line.optJSONObject("booted")?.let { booted ->
+            booted.keys().asSequence().filter { booted.optString(it) == legacy }.toList().forEach { booted.put(it, storage) }
+        }
+    }
+
+    internal fun reject(line: JSONObject, storage: String, release: String, repository: String?) {
+        line.put("bad", JSONArray(line.strings("bad") + storage))
+        if (release.isEmpty() || repository.isNullOrEmpty()) return
+        val cutoffs = line.obj("rejectedThrough")
+        if (ProtonExtras.compareVersions(release, cutoffs.optString(repository)) > 0) cutoffs.put(repository, release)
+    }
+
+    private fun currentRelease(context: Context, line: JSONObject, current: String): String =
+        line.optString("currentRelease").ifEmpty { ComponentsManager.storedReleaseName(context, current) }
+
+    private fun currentRepository(context: Context, line: JSONObject, current: String): String? =
+        line.optString("currentRepository").takeIf(String::isNotEmpty) ?: ComponentsManager.storedReleaseRepository(context, current)
+
     private fun rollBack(context: Context, state: JSONObject, protons: List<ComponentsManager.Proton>, comp: String, key: String, notes: MutableList<String>) {
         val ls = state.obj("lines").obj(key)
         val bad = ls.optString("current")
@@ -391,8 +470,13 @@ object ComponentUpdater {
             if (back == ComponentUpdates.ORIGINAL) ls.optJSONObject("applied")?.remove(p.id)
             else if (after.fileOf(p, comp) == back) ls.obj("applied").put(p.id, back)
         }
-        ls.put("bad", JSONArray(ls.strings("bad") + bad)).put("current", back).put("previous", ComponentUpdates.ORIGINAL)
-            .put("since", latestStamp(context)).put("failed", JSONObject())
+        reject(ls, bad, currentRelease(context, ls, bad), currentRepository(context, ls, bad))
+        ls.put("current", back).put("currentRelease", if (back == ComponentUpdates.ORIGINAL) "" else ls.optString("previousRelease"))
+            .put("currentRepository", if (back == ComponentUpdates.ORIGINAL) "" else ls.optString("previousRepository"))
+            .put("previous", ComponentUpdates.ORIGINAL)
+        ls.remove("previousRelease")
+        ls.remove("previousRepository")
+        ls.put("since", latestStamp(context)).put("failed", JSONObject())
         if (back == ComponentUpdates.ORIGINAL) ls.obj("restore").let { restore -> unfinished.forEach { restore.put(it.id, bad) } }
         val label = ComponentsManager.LABEL[comp]
         val shown = back.ifEmpty { context.getString(R.string.comp_tag_original) }.removeSuffix(".wcp")
@@ -421,6 +505,7 @@ object ComponentUpdater {
         logLines(context, File(SessionPrefs.steamRoot(context, "x86_64"), "logs")) to logLines(context)
 
     private fun trialFexLinux(context: Context, state: JSONObject, notes: MutableList<String>) {
+        if (!ComponentsManager.officialSourceVisible(context, "fex")) return
         val builds = FexCatalog.cachedBuilds(context)
         if (builds.isEmpty()) return
         val ls = state.obj(FEX_LINUX)
@@ -477,8 +562,29 @@ object ComponentUpdater {
         (x64 + arm64).mapNotNull { STAMP.find(it)?.groupValues?.get(1) }.maxOrNull() ?: "0"
 
     fun fexLinux(context: Context): FexCatalog.Pick? {
-        val ls = load(context).optJSONObject(FEX_LINUX) ?: JSONObject()
-        return FexCatalog.linux(FexCatalog.cachedBuilds(context), SessionPrefs.fexChoice(context), ls.optString("current"), ls.optString("previous"), ls.strings("bad"))
+        val state = load(context)
+        val ls = state.optJSONObject(FEX_LINUX) ?: JSONObject()
+        val builds = FexCatalog.cachedBuilds(context)
+        if (!ComponentsManager.officialSourceVisible(context, "fex")) {
+            val installed = FexCatalog.installedLinuxTag(context) ?: return null
+            return builds.firstOrNull { it.tag == installed }?.let { FexCatalog.Pick(it, null) }
+        }
+        val choice = SessionPrefs.fexChoice(context)
+        // An installed-only Mix choice has no download metadata. Leave the
+        // catalog pick empty so callers can use the installed tag directly.
+        if (choice.mode == FexCatalog.MIX && choice.linux.isNotEmpty() &&
+            builds.none { it.tag == choice.linux } && FexCatalog.installedLinuxTag(context) == choice.linux) return null
+        if (choice.mode == FexCatalog.PAIR) {
+            val build = builds.firstOrNull { it.tag == choice.pair }
+            val windows = state.optJSONObject("lines")?.optJSONObject(FEX_WINDOWS)
+            if (build?.windows == null || windows == null || windows.optString("pairedTag") != build.tag ||
+                windows.optString("pairedSha256") != build.windows.sha256 ||
+                !ComponentsManager.isStored(context, windows.optString("current"))) {
+                val previous = fexHistory(context).lastOrNull()?.second ?: ls.optString("current")
+                return builds.firstOrNull { it.tag == previous }?.let { FexCatalog.Pick(it, null) }
+            }
+        }
+        return FexCatalog.linux(builds, choice, ls.optString("current"), ls.optString("previous"), ls.strings("bad"))
     }
 
     fun fexLinuxStatus(context: Context): Status? {

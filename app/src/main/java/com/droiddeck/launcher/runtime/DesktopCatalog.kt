@@ -108,8 +108,12 @@ object DesktopCatalog {
     fun installed(context: Context, id: String): String? =
         FileUtils.readString(marker(context, id))?.trim()?.takeIf { it.isNotEmpty() }
 
+    fun useOwnProtonSeed(context: Context): Boolean =
+        com.droiddeck.launcher.session.SessionPrefs.ownProtonFirst(context) &&
+            (com.droiddeck.launcher.session.ProtonExtras.ownSourceVisible(context) || !ownProtonMissing(context))
+
     fun protonSeedNeeded(context: Context): Boolean =
-        if (com.droiddeck.launcher.session.SessionPrefs.ownProtonFirst(context)) ownProtonMissing(context)
+        if (useOwnProtonSeed(context)) ownProtonMissing(context)
         else installed(context, PROTON_SEED_ID) == null &&
             !File(LinuxRuntime.rootDir(context), "root/.local/share/Steam/steamapps/appmanifest_4427310.acf").isFile
 

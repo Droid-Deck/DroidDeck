@@ -1362,7 +1362,7 @@ class SessionService : Service() {
                 SessionArtifacts.markSteamLogs(it, File(SessionPrefs.steamRoot(this, arch), "logs"))
             }
         }
-        ComponentUpdater.fexLinux(this)?.let { guest.addAll(FexCatalog.environment(it)) }
+        guest.addAll(FexCatalog.sessionEnvironment(this))
         if (SessionState.mode == MODE_STEAM) {
             guest.add("DD_GAMESCOPE_STRETCH_16X9=" + (if (SessionPrefs.stretch16x9(this)) "1" else "0"))
         }
@@ -1382,6 +1382,7 @@ class SessionService : Service() {
         guest.addAll(TurnipEnvironment.gameEnvironment(tuOverride, tuDriver, SessionPrefs.tuSysmem(this), extra))
         if (extra.none { it.startsWith("MESA_NO_ERROR=") }) guest.add("${GAME_PREFIX}MESA_NO_ERROR=")
         extra.forEach { guest.add(it) }
+        guest.add("DD_HIDDEN_PROTON_TOOLS=" + ProtonExtras.hiddenGuestTools(this))
         com.droiddeck.launcher.gpu.TpUbwcHint.forThisDevice(this)?.let { guest.add("${com.droiddeck.launcher.gpu.TpUbwcHint.ENV}=$it") }
         val clientPinned = steamHere && SessionPrefs.clientCpusOverride(this)
         if (clientPinned) {

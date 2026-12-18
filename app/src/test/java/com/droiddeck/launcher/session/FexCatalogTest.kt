@@ -6,6 +6,8 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
+import java.io.File
 import org.robolectric.annotation.Config
 
 @RunWith(RobolectricTestRunner::class)
@@ -16,6 +18,22 @@ class FexCatalogTest {
 
     private fun json(release: String = "fex-2610-r5", url: String = this.url, sha256: String = sha) =
         """{"schemaVersion": 1, "category": "fex", "release": "$release", "url": "$url", "sha256": "$sha256", "size": 4083539}"""
+
+    @Test fun hidingTheOfficialSourcePreventsForcedRefreshAndRetainsCachedLinuxBuilds() {
+        val context = RuntimeEnvironment.getApplication()
+        val original = ComponentsManager.sources(context, "fex")
+        val previousRefresh = FexCatalog.refreshedAt
+        File(context.filesDir, "fex-catalog.json").writeText(json())
+        try {
+            ComponentsManager.saveSources(context, "fex", original.map { it.copy(hidden = true) })
+            assertEquals(FexCatalog.Build("fex-2610-r5", url, sha), FexCatalog.refresh(context, force = true))
+            assertEquals(previousRefresh, FexCatalog.refreshedAt)
+            assertEquals("fex-2610-r5", FexCatalog.cachedBuilds(context).single().tag)
+        } finally {
+            ComponentsManager.saveSources(context, "fex", original)
+            FexCatalog.refreshedAt = previousRefresh
+        }
+    }
 
     @Test fun readsTheBuildComponentsNames() {
         assertEquals(FexCatalog.Build("fex-2610-r5", url, sha), FexCatalog.parse(json()))

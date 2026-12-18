@@ -187,7 +187,7 @@ def own_fex_loads():
 
 def update_own_fex():
     wanted = os.environ.get("DD_FEX_TAG")
-    if not wanted:
+    if not wanted or os.environ.get("DD_FEX_OFFLINE") == "1":
         return
     if (read_text(OWN_FEX_TAG) or "").strip() == wanted and own_fex_loads():
         return
@@ -214,7 +214,7 @@ def update_own_fex():
 
 def fex_install():
     prefixes = []
-    if os.path.isfile(OWN_FEX_TAG) and own_fex_loads():
+    if (os.path.isfile(OWN_FEX_TAG) or os.environ.get("DD_FEX_OFFLINE") == "1") and own_fex_loads():
         prefixes.append((OWN_FEX, False))
     tool = app_dir(FEX_APPID)
     if tool:

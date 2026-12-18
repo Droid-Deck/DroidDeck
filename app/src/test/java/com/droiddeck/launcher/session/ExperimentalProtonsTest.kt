@@ -1,8 +1,15 @@
 package com.droiddeck.launcher.session
 
+import java.io.ByteArrayInputStream
 import java.io.File
 import java.io.RandomAccessFile
 import java.nio.file.Files
+import java.net.HttpURLConnection
+import java.util.concurrent.FutureTask
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
+import com.droiddeck.launcher.artifact.GitHubArtifacts
+import com.droiddeck.launcher.artifact.RepositorySources
 import org.apache.commons.compress.archivers.sevenz.SevenZArchiveEntry
 import org.apache.commons.compress.archivers.sevenz.SevenZOutputFile
 import org.apache.commons.compress.archivers.zip.ZipArchiveEntry
@@ -32,6 +39,19 @@ class ExperimentalProtonsTest {
     @Before
     fun setup() {
         activity = Robolectric.buildActivity(Activity::class.java).setup().get()
+    }
+
+    @Test
+    fun hidingAndReopeningTheSourceInvalidatesAnAlreadyRenderedOffer() {
+        val generation = ProtonExtras.sourceGeneration(activity)
+        val offer = ExperimentalProtons.Release("old", "old.tar.gz", "https://example.invalid/old.tar.gz", null, 42,
+            sourceGeneration = generation)
+        val sources = ProtonExtras.sources(activity)
+        ProtonExtras.saveSources(activity, sources.map { if (it.id == ProtonExtras.ownSourceId) it.copy(hidden = true) else it })
+        val gone = activity.getString(com.droiddeck.launcher.R.string.pextra_no_release, "DroidDeck-Proton", "ARM64")
+        assertEquals(gone, ExperimentalProtons.installRelease(activity, offer) { _, _ -> error("unexpected download") })
+        ProtonExtras.saveSources(activity, sources)
+        assertEquals(gone, ExperimentalProtons.installRelease(activity, offer) { _, _ -> error("unexpected download") })
     }
 
     @Test
@@ -290,6 +310,33 @@ class ExperimentalProtonsTest {
     }
 
     @Test
+    fun supersededRemovalRechecksAfterWaitingForEitherLock() {
+        val tools = File(com.droiddeck.launcher.runtime.LinuxRuntime.rootDir(activity), "root/.local/share/Steam/compatibilitytools.d")
+        val complete = ProtonExtras.ReleaseFetch(JSONArray(), true)
+        val dir = File(tools, "Experimental-old").apply { mkdirs() }
+        File(dir, ".droiddeck-experimental.json").writeText(JSONObject().put("releaseTag", "old").toString())
+        for (lock in listOf(ExperimentalProtons, SessionState.startLock)) {
+            val current = AtomicBoolean(true)
+            val task = FutureTask {
+                ExperimentalProtons.reconcile(activity, complete, current = current::get,
+                    onRemoved = { error("superseded check detached the tool") }) { true }
+            }
+            val worker = Thread(task)
+            synchronized(lock) {
+                worker.start()
+                val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5)
+                while (worker.state != Thread.State.BLOCKED && !task.isDone && System.nanoTime() < deadline) Thread.sleep(5)
+                assertEquals(Thread.State.BLOCKED, worker.state)
+                assertTrue(worker.stackTrace.any { it.className == ExperimentalProtons::class.java.name && it.methodName == "remove" })
+                current.set(false)
+            }
+            task.get(5, TimeUnit.SECONDS)
+            assertTrue(dir.isDirectory)
+        }
+        assertTrue(ExperimentalProtons.remove(activity, dir.name))
+    }
+
+    @Test
     fun removeWaitsForAStartingSessionAndThenKeepsTheBuild() {
         val tools = File(com.droiddeck.launcher.runtime.LinuxRuntime.rootDir(activity), "root/.local/share/Steam/compatibilitytools.d")
         val dir = File(tools, "Experimental-starting").apply {
@@ -356,6 +403,64 @@ class ExperimentalProtonsTest {
     }
 
     @Test
+    fun aRefreshSupersededDuringFetchCannotDeleteAnArchive() {
+        val downloads = File(activity.filesDir, "proton-downloads").apply { mkdirs() }
+        val archive = File(downloads, "droiddeck-new-archive.tar.xz").apply { writeText("partial") }
+        val production = GitHubArtifacts.openConnection
+        var request = 1
+        try {
+            GitHubArtifacts.openConnection = { url ->
+                object : HttpURLConnection(url) {
+                    override fun connect() {}
+                    override fun disconnect() {}
+                    override fun usingProxy() = false
+                    override fun getResponseCode() = 200
+                    override fun getInputStream(): ByteArrayInputStream {
+                        if (url.path.startsWith("/repos/")) {
+                            return ByteArrayInputStream(JSONObject()
+                                .put("id", 42).put("full_name", "droid-deck/droiddeck-proton")
+                                .toString().toByteArray())
+                        }
+                        if (request == 1) {
+                            request = 2
+                            return ByteArrayInputStream("[]".toByteArray())
+                        }
+                        return ByteArrayInputStream("""[{"tag_name":"new","prerelease":true,"published_at":"2026-11-21T00:00:00Z","assets":[
+                            {"name":"new-aarch64.tar.xz","browser_download_url":"https://example/new"}]}]""".toByteArray())
+                    }
+                }
+            }
+            assertNull(ExperimentalProtons.refresh(activity) { request == 1 })
+            assertTrue(archive.exists())
+            assertEquals(listOf("new"), ExperimentalProtons.refresh(activity) { request == 2 }?.map { it.tag })
+            assertTrue(archive.exists())
+        } finally {
+            GitHubArtifacts.openConnection = production
+        }
+    }
+
+    @Test
+    fun staleDownloadCleanupSkipsAnActiveArchiveAndItsValidator() {
+        val downloads = File(activity.filesDir, "proton-downloads").apply { mkdirs() }
+        val archive = File(downloads, "droiddeck-active-archive.tar.xz").apply { writeText("partial") }
+        val validator = File(archive.path + ".resume.properties").apply { writeText("ETag") }
+        val orphan = File(downloads, "droiddeck-stale-archive.tar.xz.resume.properties").apply { writeText("ETag") }
+        assertTrue(ExperimentalProtons.claimArchive(archive))
+        try {
+            assertFalse(ExperimentalProtons.claimArchive(archive))
+            ExperimentalProtons.removeStaleDownloads(activity, emptySet())
+            assertTrue(archive.exists())
+            assertTrue(validator.exists())
+            assertFalse(orphan.exists())
+        } finally {
+            ExperimentalProtons.releaseArchive(archive)
+        }
+        ExperimentalProtons.removeStaleDownloads(activity, emptySet())
+        assertFalse(archive.exists())
+        assertFalse(validator.exists())
+    }
+
+    @Test
     fun staleDownloadCleanupOnlyDeletesItsOwnUnlistedFiles() {
         val downloads = File(activity.filesDir, "proton-downloads").apply { mkdirs() }
         val stale = File(downloads, "droiddeck-gone-archive.tar.xz").apply { writeText("partial") }
@@ -403,6 +508,177 @@ class ExperimentalProtonsTest {
     }
 
     @Test
+    fun hiddenRemoteSourceCannotPublishAnExtractedTree() {
+        val visible = ProtonExtras.saveSources(activity, ProtonExtras.sources(activity).map {
+            if (it.id == ProtonExtras.ownSourceId) it.copy(hidden = false) else it
+        })
+        val source = visible.single { it.id == ProtonExtras.ownSourceId }
+        val tools = temp.newFolder("guarded-tools")
+        val old = build(File(tools, "Experimental-A"), "old")
+        val staged = build(File(tools, "staged"), "new")
+        try {
+            ProtonExtras.saveSources(activity, visible.map {
+                if (it.id == ProtonExtras.ownSourceId) it.copy(hidden = true) else it
+            })
+            assertNull(ExperimentalProtons.placeTreeIfSourceCurrent(
+                activity, source, staged, tools, "Experimental-A",
+            ) { true })
+            assertEquals("old", File(old, "marker").readText())
+            assertFalse(staged.exists())
+            assertTrue(tools.walkTopDown().none { it.isFile && it.readText() == "new" })
+        } finally {
+            ProtonExtras.saveSources(activity, visible)
+        }
+    }
+
+    private fun visibleSource() = ProtonExtras.saveSources(activity, ProtonExtras.sources(activity).map {
+        if (it.id == ProtonExtras.ownSourceId) it.copy(hidden = false) else it
+    }).single { it.id == ProtonExtras.ownSourceId }
+
+    private fun savedChoices(name: String): File {
+        val dxvk = JSONObject().put("file", "current.wcp").put("protonVersion", "v1")
+        val byTool = JSONObject().put(name, JSONObject().put("dxvk", dxvk))
+        return File(activity.filesDir, "components/state.json").apply {
+            parentFile!!.mkdirs()
+            writeText(JSONObject().put("active", byTool).put("queued", byTool).toString())
+        }
+    }
+
+    @Test
+    fun aRemoteBuildWithTheSameNameAndVersionKeepsLocalFilesAndChoices() {
+        val tools = File(com.droiddeck.launcher.runtime.LinuxRuntime.rootDir(activity), "root/.local/share/Steam/compatibilitytools.d")
+        val old = protonTree(File(tools, "Experimental-Build-v1"))
+        File(old, "version").writeText("1 v1")
+        File(old, "user_settings.py").writeText("local settings")
+        val original = File(activity.filesDir, "components/originals/${old.name}/v1/dxvk.wcp").apply {
+            parentFile!!.mkdirs()
+            writeText("local original")
+        }
+        val state = savedChoices(old.name)
+        val before = state.readText()
+        val tree = protonTree(temp.newFolder("Build"))
+        File(tree, "version").writeText("1 v1")
+        val name = ExperimentalProtons.prepareTree(tree, tools, "v1", "v1", "v1")
+        assertEquals("Experimental-Build-v1-download", name)
+        assertEquals(true, ExperimentalProtons.placeTreeIfSourceCurrent(activity, visibleSource(), tree, tools, name) {
+            error("publishing a download must not retire a component selection")
+        })
+
+        val downloaded = File(tools, name)
+        assertEquals(ExperimentalProtons.compatVdf(name), File(downloaded, "compatibilitytool.vdf").readText())
+        assertEquals("v1", ExperimentalProtons.installed(activity).single { it.dir == name }.releaseTag)
+        assertEquals(setOf(old.name, name), ComponentsManager.protons(activity).map { it.id }.toSet())
+        assertEquals("local settings", File(old, "user_settings.py").readText())
+        assertEquals("local original", original.readText())
+        assertEquals(before, state.readText())
+    }
+
+    @Test
+    fun aClaimedNameCannotBeOverwrittenAtTheSourceGuard() {
+        val tools = temp.newFolder("occupied-tools")
+        val tree = protonTree(temp.newFolder("Build"))
+        build(File(tools, "Experimental-Build-v1"), "first")
+        build(File(tools, "Experimental-Build-v1-download"), "second")
+        val name = ExperimentalProtons.prepareTree(tree, tools, "v1", "v1", "v1")
+        assertEquals("Experimental-Build-v1-download-2", name)
+        val existing = build(File(tools, name), "claimed while staging")
+        assertEquals(false, ExperimentalProtons.placeTreeIfSourceCurrent(activity, visibleSource(), tree, tools, name) {
+            error("late collision must not retire the claimant")
+        })
+        assertEquals("claimed while staging", File(existing, "marker").readText())
+    }
+
+    @Test
+    fun aThrowingLocalRetirementRestoresTheOldBuild() {
+        val tools = temp.newFolder("throwing-tools")
+        val old = build(File(tools, "Experimental-A"), "old")
+        val staged = build(File(tools, "staged"), "new")
+        assertFalse(ExperimentalProtons.placeTree(staged, tools, old.name) {
+            assertFalse(old.exists())
+            throw java.io.IOException("desired.tsv read failed")
+        })
+        assertEquals("old", File(old, "marker").readText())
+    }
+
+    @Test
+    fun aLeftoverBackupNeverRetiresChoicesMadeAfterPublication() {
+        val tools = temp.newFolder("backup-tools")
+        val final = build(File(tools, "Experimental-A"), "new")
+        val marker = File(final, ".droiddeck-experimental.json").apply {
+            writeText(JSONObject().put("releaseTag", "v1").toString())
+            assertTrue(setLastModified(10_000))
+        }
+        val state = savedChoices(final.name)
+        val before = state.readText()
+        assertTrue(state.lastModified() > marker.lastModified())
+        repeat(2) {
+            build(File(tools, ".droiddeck-experimental-old/${final.name}"), "old")
+            ExperimentalProtons.restoreInterrupted(activity, tools) { error("replayed retirement") }
+            assertEquals("new", File(final, "marker").readText())
+            assertEquals(before, state.readText())
+            assertFalse(File(tools, ".droiddeck-experimental-old/${final.name}").exists())
+        }
+    }
+
+    @Test
+    fun anInterruptedLegacyRemoteReplacementRestoresTheOldOwnerAndSeparatesTheDownload() {
+        val tools = temp.newFolder("legacy-tools")
+        val final = build(File(tools, "Experimental-A"), "new")
+        val backup = build(File(tools, ".droiddeck-experimental-old/${final.name}"), "old")
+        val state = savedChoices(final.name)
+        val before = state.readText()
+        assertTrue(state.setLastModified(10_000))
+        File(final, ".droiddeck-experimental.json").writeText(JSONObject().put("releaseTag", "v1").toString())
+
+        ExperimentalProtons.restoreInterrupted(activity, tools) { error("legacy choices were erased") }
+
+        assertFalse(backup.exists())
+        assertEquals("old", File(final, "marker").readText())
+        val download = File(tools, "Experimental-A-download")
+        assertEquals("new", File(download, "marker").readText())
+        assertEquals(ExperimentalProtons.compatVdf(download.name), File(download, "compatibilitytool.vdf").readText())
+        assertEquals(before, state.readText())
+    }
+
+    @Test
+    fun republishingStateAfterAnInterruptedRemoteInstallKeepsEarlierOriginalsWithTheLocalBuild() {
+        val tools = temp.newFolder("republished-state")
+        val final = build(File(tools, "Experimental-A"), "new")
+        build(File(tools, ".droiddeck-experimental-old/${final.name}"), "old")
+        val original = File(activity.filesDir, "components/originals/${final.name}/v1/dxvk.wcp")
+        original.parentFile!!.mkdirs()
+        original.writeText("local original")
+        assertTrue(original.setLastModified(10_000))
+        val marker = File(final, ".droiddeck-experimental.json")
+        marker.writeText(JSONObject().put("releaseTag", "v1").toString())
+        assertTrue(marker.setLastModified(20_000))
+        val state = savedChoices(final.name)
+        assertTrue(state.lastModified() > marker.lastModified())
+
+        ExperimentalProtons.restoreInterrupted(activity, tools) { error("replayed retirement") }
+
+        assertEquals("old", File(final, "marker").readText())
+        assertEquals("new", File(tools, "Experimental-A-download/marker").readText())
+        assertEquals("local original", original.readText())
+    }
+
+    @Test
+    fun recoveryResumesALegacySplitAfterTheDownloadWasMovedAside() {
+        val tools = temp.newFolder("split-tools")
+        build(File(tools, ".droiddeck-experimental-old/Experimental-Build"), "local")
+        val remote = build(File(tools, ".droiddeck-experimental-split/Experimental-Build"), "download")
+        File(remote, ".droiddeck-experimental.json").writeText(JSONObject().put("releaseTag", "v1").toString())
+
+        ExperimentalProtons.restoreInterrupted(activity, tools) { error("unexpected component retirement") }
+
+        assertEquals("local", File(tools, "Experimental-Build/marker").readText())
+        val downloaded = File(tools, "Experimental-Build-download")
+        assertEquals("download", File(downloaded, "marker").readText())
+        assertEquals(downloaded.name, JSONObject(File(downloaded, ".droiddeck-experimental.json").readText()).getString("label"))
+        assertFalse(remote.exists())
+    }
+
+    @Test
     fun aReplacedBuildIsForgottenWhileNeitherBuildIsInstalled() {
         val tools = temp.newFolder("tools")
         build(File(tools, "Experimental-A"), "old")
@@ -429,7 +705,7 @@ class ExperimentalProtonsTest {
         build(File(tools, ".droiddeck-experimental-old/Experimental-D"), "old")
         build(File(tools, "Experimental-D"), "new")
         val forgotten = ArrayList<String>()
-        ExperimentalProtons.restoreInterrupted(tools) { forgotten.add(it) }
+        ExperimentalProtons.restoreInterrupted(activity, tools) { forgotten.add(it) }
         assertEquals(listOf("Experimental-A", "Experimental-B"), forgotten.sorted())
         assertEquals(listOf("new", "new", "old", "new"), listOf("A", "B", "C", "D").map { File(tools, "Experimental-$it/marker").readText() })
         assertTrue(File(tools, ".droiddeck-experimental-old").listFiles().isNullOrEmpty())
@@ -437,11 +713,40 @@ class ExperimentalProtonsTest {
     }
 
     @Test
+    fun recoveryDiscardsARemoteTreeThatNeverReachedTheSourceCommitGuard() {
+        val tools = temp.newFolder("remote-recovery-tools")
+        build(File(tools, "Experimental-A"), "old")
+        build(File(tools, ".droiddeck-experimental-remote/Experimental-A"), "unvalidated")
+
+        ExperimentalProtons.restoreInterrupted(activity, tools) { error("unvalidated remote tree was published") }
+
+        assertEquals("old", File(tools, "Experimental-A/marker").readText())
+        assertFalse(File(tools, ".droiddeck-experimental-remote").exists())
+        assertTrue(tools.walkTopDown().none { it.isFile && it.readText() == "unvalidated" })
+    }
+
+    @Test
+    fun recoveryDoesNotPublishALegacyRemoteTreeLeftInLocalIncoming() {
+        val tools = temp.newFolder("legacy-remote-recovery-tools")
+        build(File(tools, ".droiddeck-experimental-old/Experimental-A"), "old")
+        val incoming = build(File(tools, ".droiddeck-experimental-new/Experimental-A"), "unvalidated")
+        File(incoming, ".droiddeck-experimental.json").writeText(
+            JSONObject().put("source", "v2").put("releaseTag", "v2").toString(),
+        )
+
+        ExperimentalProtons.restoreInterrupted(activity, tools) { error("unvalidated remote tree was published") }
+
+        assertEquals("old", File(tools, "Experimental-A/marker").readText())
+        assertTrue(File(tools, ".droiddeck-experimental-new").listFiles().isNullOrEmpty())
+        assertTrue(tools.walkTopDown().none { it.isFile && it.readText() == "unvalidated" })
+    }
+
+    @Test
     fun anInterruptedReplacementKeepsTheOldBuildWhenItsStateCannotBeForgotten() {
         val tools = temp.newFolder("tools")
         build(File(tools, ".droiddeck-experimental-old/Experimental-A"), "old")
         build(File(tools, ".droiddeck-experimental-new/Experimental-A"), "new")
-        ExperimentalProtons.restoreInterrupted(tools) { false }
+        ExperimentalProtons.restoreInterrupted(activity, tools) { false }
         assertEquals("old", File(tools, "Experimental-A/marker").readText())
         assertTrue(File(tools, ".droiddeck-experimental-new").listFiles().isNullOrEmpty())
     }

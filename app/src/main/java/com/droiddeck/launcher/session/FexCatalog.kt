@@ -4,6 +4,7 @@ import android.content.Context
 import android.util.Log
 import com.droiddeck.launcher.core.DownloadSource
 import com.droiddeck.launcher.core.Downloader
+import com.droiddeck.launcher.runtime.LinuxRuntime
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
@@ -83,6 +84,23 @@ object FexCatalog {
         return if (top == null || builds.any { it.tag == top.tag }) builds else listOf(top) + builds
     }
 
+    internal fun installedLinuxTag(context: Context): String? {
+        val root = LinuxRuntime.rootDir(context)
+        val binary = File(root, "usr/local/bin/FEX")
+        if (!binary.isFile || !binary.canExecute()) return null
+        val marker = File(root, "usr/local/share/fex-emu/.droiddeck-tag")
+        return runCatching { marker.readText().trim() }.getOrNull()?.takeIf(TAG_FORMAT::matches)
+    }
+
+    internal fun sessionEnvironment(context: Context): List<String> {
+        if (!ComponentsManager.officialSourceVisible(context, "fex")) return listOf("DD_FEX_OFFLINE=1")
+        val pick = ComponentUpdater.fexLinux(context)
+        if (pick != null) return environment(pick)
+        val choice = SessionPrefs.fexChoice(context)
+        if (choice.mode == MIX && choice.linux == installedLinuxTag(context)) return listOf("DD_FEX_OFFLINE=1")
+        return emptyList()
+    }
+
     fun cached(context: Context): Build? = runCatching { parse(file(context).readText()) }.getOrNull()
 
     fun cachedBuilds(context: Context): List<Build> = runCatching { parseBuilds(file(context).readText()) }.getOrDefault(emptyList())
@@ -120,6 +138,7 @@ object FexCatalog {
 
     @Synchronized
     fun refresh(context: Context, now: Long = System.currentTimeMillis(), force: Boolean = false): Build? {
+        if (!ComponentsManager.officialSourceVisible(context, "fex")) return cached(context)
         if (!force && now - refreshedAt < REFRESH_MS) return cached(context)
         refreshedAt = now
         val text = Downloader.downloadDirect(CATALOG_URL) ?: return cached(context)

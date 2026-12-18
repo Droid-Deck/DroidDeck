@@ -73,6 +73,7 @@ import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalInputModeManager
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.semantics
@@ -89,6 +90,7 @@ import com.droiddeck.launcher.session.ExperimentalProtons
 import com.droiddeck.launcher.session.FexCatalog
 import com.droiddeck.launcher.session.ComponentsManager.CatalogItem
 import com.droiddeck.launcher.session.ComponentsManager.Snapshot
+import com.droiddeck.launcher.session.ProtonExtras
 import kotlinx.coroutines.delay
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.runtime.rememberCoroutineScope
@@ -145,7 +147,7 @@ fun ComponentsPage(
     comp: String,
     checking: Boolean,
     busy: String?,
-    downloads: Map<String, Int>,
+    downloads: Map<String, ComponentsManager.DownloadProgress>,
     onProton: (String) -> Unit,
     onComp: (String) -> Unit,
     onSwap: (String) -> Unit,
@@ -166,6 +168,7 @@ fun ComponentsPage(
     protons: ProtonsState = ProtonsState(),
     protonActions: ProtonsActions = ProtonsActions(),
     protonOptions: @Composable () -> Unit = {},
+    onSourcesChanged: (String) -> Unit = { onRefresh() },
     compModes: Map<String, String> = emptyMap(),
     compAuto: Map<String, List<ComponentUpdater.Status>> = emptyMap(),
     compAutoHeld: Set<String> = emptySet(),
@@ -629,6 +632,7 @@ fun ComponentsPage(
                     GetLine(
                         row.name,
                         when {
+                            row.retryDirectory != null -> stringResource(R.string.proton_queued)
                             row.update != null -> stringResource(R.string.proton_update_available, row.update)
                             row.queued -> stringResource(R.string.proton_queued)
                             else -> stringResource(R.string.proton_not_installed)
@@ -637,19 +641,24 @@ fun ComponentsPage(
                         stage = if (protons.busyId == row.id) protons.stage else null,
                         enabled = idle,
                         onCancel = if (row.queued && protons.busyId == null && !protons.sessionRunning) ({ protonActions.onCancel(row.id) }) else null,
-                        action = if (row.update != null) stringResource(R.string.common_update) else null,
-                    ) { protonActions.onInstall(row.id) }
+                        action = when {
+                            row.retryDirectory != null -> stringResource(R.string.stores_dl_retry)
+                            row.update != null -> stringResource(R.string.common_update)
+                            else -> null
+                        },
+                    ) { protonActions.onInstall(row) }
                 }
             }
             else -> {
                 val available = availableRows(l, catalog, snapshot, view?.proton?.dir?.name)
                 if (available.isEmpty()) EmptyLine(if (catalogAt == 0L) stringResource(R.string.comp_refresh_to_list) else stringResource(R.string.comp_nothing_new))
                 for ((stable, nightly) in available) {
-                    val d = if (nightly != null && nightlyPicked[stable.file] == true) nightly else stable
+                    val d = if (nightly != null && nightlyPicked[stable.id] == true) nightly else stable
                     GetLine(
-                        d.file.removeSuffix(".wcp"), "${d.release} · " + stringResource(R.string.common_size_mb, d.size / 1048576.0),
-                        progress = downloads[d.file], enabled = busy == null,
-                        channel = if (nightly != null) ({ ChannelToggle(d === nightly, enabled = busy == null) { nightlyPicked[stable.file] = d !== nightly } }) else null,
+                        d.file.removeSuffix(".wcp"), "${d.repository} · ${d.release} · " + stringResource(R.string.common_size_mb, d.size / 1048576.0),
+                        progress = downloads[d.id]?.percent, enabled = busy == null,
+                        channel = if (nightly != null) ({ ChannelToggle(d === nightly, enabled = busy == null,
+                            modifier = Modifier.testTag("component-channel:${stable.id}")) { nightlyPicked[stable.id] = d !== nightly } }) else null,
                     ) { onDownload(d) }
                 }
             }
@@ -1102,6 +1111,29 @@ fun ComponentsPage(
                 Spacer(Modifier.weight(1f))
                 HopBackChip(onBack)
                 val refreshing = checking || gpu.checking
+                val layer = when (tab) {
+                    GPU_TAB -> GPU_TAB
+                    PROTON_TAB -> if (openComp == FEX_TAB) "fex" else openComp ?: PROTON_TAB
+                    else -> null
+                }
+                if (layer != null) RepositorySourcesButton(
+                    scopeKey = when (layer) {
+                        GPU_TAB -> gpu.sourceKey
+                        PROTON_TAB -> ProtonExtras.SOURCE_SCOPE
+                        else -> ComponentsManager.sourceScope(layer)
+                    },
+                    builtIns = when (layer) {
+                        GPU_TAB -> gpu.sourceBuiltIns
+                        PROTON_TAB -> ProtonExtras.sourceBuiltIns()
+                        else -> ComponentsManager.sourceBuiltIns(layer)
+                    },
+                    enabled = downloads.isEmpty() &&
+                        gpu.linuxDownloads.none { it.progress != null } &&
+                        gpu.androidDownloads.none { it.progress != null } &&
+                        busy == null && gpu.busy == null &&
+                        (layer != PROTON_TAB || protons.busyId == null),
+                    onSaved = { if (layer == GPU_TAB) gpuActions.onSourcesChanged() else onSourcesChanged(layer) },
+                )
                 ToolIcon(Icons.Outlined.Refresh, stringResource(R.string.comp_check_all), busy = refreshing, enabled = !refreshing && gpu.busy == null) {
                     onRefresh(); gpuActions.onRefresh()
                 }
@@ -1130,8 +1162,13 @@ fun ComponentsPage(
                             downloads = emptyList(), status = fex.status, checking = fex.checking, checkedAt = fex.checkedAt,
                             importLabel = if (linux) null else stringResource(R.string.comp_import_wcp),
                             canRestore = !linux && fex.mode != FexCatalog.AUTO,
-                            onSelect = if (linux) fexActions.onLinux else fexActions.onWindows, onDelete = onDeletePackage, onRefresh = fexActions.onRefresh,
+                            onSelect = if (linux) fexActions.onLinux else fexActions.onWindows, onDelete = onDeletePackage,
+                            onRefresh = fexActions.onRefresh,
                             onDownload = {}, onImport = onImport, onRestore = { fexActions.onMode(FexCatalog.AUTO) }, onBack = { driverPage = null },
+                            sourceKey = if (linux) "" else ComponentsManager.sourceScope("fex"),
+                            sourceBuiltIns = ComponentsManager.sourceBuiltIns("fex"),
+                            onSourcesChanged = { onSourcesChanged("fex") },
+                            canEditSources = downloads.isEmpty() && busy == null,
                             installedTitle = stringResource(R.string.fex_builds_group), showAvailable = false,
                             restoreLabel = stringResource(R.string.common_auto),
                         )
@@ -1142,6 +1179,8 @@ fun ComponentsPage(
                         status = gpu.releaseStatus, checking = gpu.checking, checkedAt = gpu.checkedAt, importLabel = stringResource(R.string.comp_import_turnip), canRestore = false,
                         onSelect = gpuActions.onSelectLinux, onDelete = gpuActions.onRemoveLinux, onRefresh = gpuActions.onRefresh,
                         onDownload = gpuActions.onDownloadDriver, onImport = gpuActions.onImportLinux, onRestore = {}, onBack = { driverPage = null },
+                        sourceKey = gpu.sourceKey, sourceBuiltIns = gpu.sourceBuiltIns, onSourcesChanged = gpuActions.onSourcesChanged,
+                        canEditSources = gpu.busy == null && (gpu.linuxDownloads + gpu.androidDownloads).none { it.progress != null },
                     )
                     else DriverPage(
                         title = stringResource(R.string.comp_display_driver), hint = stringResource(R.string.comp_display_driver_hint),
@@ -1151,6 +1190,8 @@ fun ComponentsPage(
                         onSelect = gpuActions.onSelectAndroid, onDelete = gpuActions.onRemoveAndroid, onRefresh = gpuActions.onRefresh,
                         onDownload = gpuActions.onDownloadDriver, onImport = gpuActions.onImportAndroid, onRestore = gpuActions.onRestoreBundled,
                         onBack = { driverPage = null },
+                        sourceKey = gpu.sourceKey, sourceBuiltIns = gpu.sourceBuiltIns, onSourcesChanged = gpuActions.onSourcesChanged,
+                        canEditSources = gpu.busy == null && (gpu.linuxDownloads + gpu.androidDownloads).none { it.progress != null },
                     )
                 }
             }
@@ -1217,14 +1258,14 @@ private fun installedFor(l: String, view: ComponentsManager.ProtonView?, snapsho
             o.label.substringAfterLast(" · ", "").ifEmpty { o.label }.let { if (isCurrent) stringResource(R.string.comp_this_build, it) else stringResource(R.string.comp_earlier_build, it) },
             "ORIGINAL", activeIsOriginal && isCurrent, !isCurrent, null, o.protonVersion,
         )
-    } + ComponentsManager.forTool(l, view.proton.dir.name, (snapshot?.packages ?: emptyList()).filter { it.comp == l }, st.activeFile) { it.file }.map { s ->
+    } + ComponentsManager.forStoredTool(l, view.proton.dir.name, (snapshot?.packages ?: emptyList()).filter { it.comp == l }, st.activeFile).map { s ->
         InstalledItem(s.version, stringResource(R.string.common_size_mb, s.size / 1048576.0), "STORED", !runtimeManaged && s.file == st.activeFile, true, s.file, null)
     }
 }
 
 private fun availableFor(l: String, catalog: List<CatalogItem>, snapshot: Snapshot?, toolDir: String?): List<CatalogItem> {
     val stored = (snapshot?.packages ?: emptyList()).map { it.file }.toSet()
-    return ComponentsManager.forTool(l, toolDir, catalog.filter { it.comp == l && ComponentsManager.safeName(it.file) !in stored }) { it.file }
+    return ComponentsManager.forTool(l, toolDir, catalog.filter { it.comp == l && it.localFile !in stored }) { it.file }
 }
 
 private fun availableRows(l: String, catalog: List<CatalogItem>, snapshot: Snapshot?, toolDir: String?): List<Pair<CatalogItem, CatalogItem?>> {
@@ -1363,7 +1404,7 @@ private fun GameComponentOverrides(
             }
             GamePackageRow(
                 comp = "fex",
-                packages = ComponentsManager.forTool("fex", protonChoice?.dir ?: generalProton?.dir?.name, packages, componentChoices["fex"]) { it.file },
+                packages = ComponentsManager.forStoredTool("fex", protonChoice?.dir ?: generalProton?.dir?.name, packages, componentChoices["fex"]),
                 selectedFile = componentChoices["fex"],
                 open = componentMenu == "fex",
                 busy = busy,
@@ -1711,7 +1752,7 @@ private fun GetLine(
 }
 
 @Composable
-private fun ChannelToggle(nightly: Boolean, enabled: Boolean, other: Int = R.string.comp_channel_nightly, onFlip: () -> Unit) {
+private fun ChannelToggle(nightly: Boolean, enabled: Boolean, other: Int = R.string.comp_channel_nightly, modifier: Modifier = Modifier, onFlip: () -> Unit) {
     val colors = MaterialTheme.colorScheme
     val pal = LocalPalette.current
     val src = remember { MutableInteractionSource() }
@@ -1719,7 +1760,7 @@ private fun ChannelToggle(nightly: Boolean, enabled: Boolean, other: Int = R.str
     val state = stringResource(if (nightly) other else R.string.comp_channel_stable)
     Row(
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(2.dp),
-        modifier = Modifier.heightIn(min = 44.dp).clip(RoundedCornerShape(10.dp))
+        modifier = modifier.heightIn(min = 44.dp).clip(RoundedCornerShape(10.dp))
             .background(colors.surfaceVariant)
             .glideBorder(hot, RoundedCornerShape(10.dp), colors.onBackground, pal.line2, restWidth = 2.dp)
             .hoverable(src).toggleable(value = nightly, interactionSource = src, indication = null, enabled = enabled, role = Role.Switch, onValueChange = { onFlip() })
@@ -1837,7 +1878,7 @@ class ProtonsState(
 )
 
 class ProtonsActions(
-    val onInstall: (String) -> Unit = {},
+    val onInstall: (ProtonRow) -> Unit = {},
     val onCancel: (String) -> Unit = {},
     val onRemove: (String, String) -> Unit = { _, _ -> },
     val onRemoveOlder: (String) -> Unit = {},
@@ -1849,8 +1890,9 @@ class ProtonsActions(
 class ProtonRow(
     val id: String, val name: String, val installed: String?, val queued: Boolean,
     val installedAll: List<String> = listOfNotNull(installed), val update: String? = null,
+    val retryDirectory: String? = null,
 ) {
-    val available: Boolean get() = installed == null || update != null
+    val available: Boolean get() = installed == null || update != null || retryDirectory != null
 }
 
 @Composable

@@ -6,6 +6,7 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import android.content.Context
 import androidx.test.core.app.ApplicationProvider
+import com.droiddeck.launcher.core.Hashes
 import com.github.luben.zstd.ZstdOutputStream
 import org.apache.commons.compress.archivers.tar.TarArchiveEntry
 import org.apache.commons.compress.archivers.tar.TarArchiveOutputStream
@@ -22,7 +23,8 @@ import java.nio.file.Files
 @RunWith(RobolectricTestRunner::class)
 class ComponentUpdatesTest {
     private fun item(file: String, comp: String, release: String = ComponentsManager.DD_NIGHTLY) =
-        ComponentsManager.CatalogItem(file, comp, release, "https://github.com/Droid-Deck/DroidDeck-Components/releases/download/x/$file", 1, "sha256:" + "0".repeat(64))
+        ComponentsManager.CatalogItem(file, comp, release, "https://github.com/Droid-Deck/DroidDeck-Components/releases/download/x/$file",
+            1, "sha256:" + "0".repeat(64), repository = ComponentsManager.catalogRepository(release))
 
     private val catalog = listOf(
         item("DD-dxvk-3.1.1+188-nightly.wcp", "dxvk"),
@@ -87,6 +89,27 @@ class ComponentUpdatesTest {
         assertFalse(ComponentUpdates.arm64x(ByteArray(16)))
     }
 
+    @Test fun arm64xChecksOnlyManagedHeadersAndHandlesDistantMetadataWithoutReadingWholeDlls() {
+        val image = pe(0xaa64, true, true)
+        val distant = 4 * 1024 * 1024
+        val bytes = image.copyOf(distant + 208)
+        ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN).putInt(0x98 + 240 + 20, distant - 0x100)
+        image.copyInto(bytes, distant, 0x500, 0x500 + 208)
+        var read = 0
+        val managed = object : java.io.ByteArrayInputStream(bytes) {
+            override fun read(b: ByteArray, off: Int, len: Int): Int {
+                read += len
+                return super.read(b, off, len)
+            }
+        }
+        val unrelated = object : java.io.InputStream() {
+            override fun read(): Int = error("unmanaged file should not be probed")
+        }
+        assertTrue(ComponentUpdates.allArm64x(sequenceOf("debug.pdb" to unrelated, "D3D11.DLL" to managed), setOf("d3d11.dll")))
+        assertTrue(read in 1..512)
+        assertFalse(ComponentUpdates.arm64x(bytes.copyOf(512)))
+    }
+
     @Test fun anArm64ecLineNeedsArm64xUnlessTheProtonsOwnBuildIsKnownNotToBe() {
         val ec = ComponentUpdates.line("dxvk", true)
         assertTrue(ComponentUpdates.needsArm64x(ec, listOf(true)))
@@ -129,6 +152,21 @@ class ComponentUpdatesTest {
         ))
         assertTrue(verdict.rollBack)
         assertEquals(2, verdict.failed["100"])
+    }
+
+    @Test fun restoringALegacyBuildUnderAQualifiedNameKeepsItsRollbackHistory() {
+        val legacy = "DD-dxvk-2.0-nightly.wcp"
+        val restored = item(legacy, "dxvk").copy(repository = "droid-deck/droiddeck-components", localFile = "restored.wcp")
+        val line = JSONObject().put("current", legacy)
+            .put("booted", JSONObject().put("100", legacy).put("200", "another.wcp"))
+        ComponentUpdater.restoreCurrent(line, legacy, restored.localFile, restored)
+        assertEquals(restored.localFile, line.getString("current"))
+        assertEquals(restored.repository, line.getString("currentRepository"))
+        val history = line.getJSONObject("booted")
+        val booted = history.keys().asSequence().associateWith { history.getString(it) }
+        assertEquals(mapOf("100" to restored.localFile, "200" to "another.wcp"), booted)
+        val failed = listOf(run("100", "2026-11-05 13:00:00", 4), run("100", "2026-11-05 13:05:00", 6))
+        assertTrue(ComponentUpdates.judge(trial.copy(previous = restored.localFile, booted = booted), failed).rollBack)
     }
 
     @Test fun oneFailedBootOrAGameThatNeverBootedBeforeDoesNotRollBack() {
@@ -419,6 +457,93 @@ class ComponentUpdatesTest {
         "files/lib/wine/aarch64-windows/libwow64fex.dll" to dll.toByteArray(),
     ))
 
+    @Test fun aHiddenFexPairUsesOnlyItsVerifiedStoredWindowsPackage() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val tag = "fex-2612-r24"
+        val series = "2612.1-2612-r24"
+        val file = "DD-FEXCore-$series.wcp"
+        val tool = "DroidDeck-Proton-11-12.8"
+        fexProton(context, tool, "bundled")
+        fexPackage(context, file, "official")
+        val packageFile = File(context.filesDir, "components/packages/$file")
+        val catalog = File(context.filesDir, "fex-catalog.json")
+        fexCatalog(context)
+        val json = JSONObject(catalog.readText())
+        val url = "https://github.com/Droid-Deck/DroidDeck-Components/releases/download/$tag/$file"
+        json.getJSONArray("builds").getJSONObject(0).put("windows", JSONObject()
+            .put("file", file).put("url", url).put("size", packageFile.length()).put("sha256", Hashes.sha256(packageFile)))
+        catalog.writeText(json.toString())
+        val builds = FexCatalog.cachedBuilds(context)
+        val choice = FexCatalog.Choice(FexCatalog.PAIR, pair = tag)
+        val original = ComponentsManager.sources(context, "fex")
+        val alternate = File(packageFile.parentFile, "download-in-progress")
+        assertTrue(packageFile.renameTo(alternate))
+        val official = requireNotNull(ComponentsManager.fexWindowsItem(context, builds.first()))
+        val fork = official.copy(repository = "fork/components", localFile = "fork.wcp")
+        assertNull(ComponentUpdater.requestedWindows(listOf(fork), builds, choice, emptySet()))
+        assertEquals(official, ComponentUpdater.requestedWindows(listOf(fork, official), builds, choice, emptySet()))
+        val stored = File(packageFile.parentFile, official.localFile)
+        try {
+            ComponentsManager.saveSources(context, "fex", original.map { it.copy(hidden = true) })
+            SessionPrefs.setFexChoice(context, choice)
+            val root = com.droiddeck.launcher.runtime.LinuxRuntime.rootDir(context)
+            val marker = File(root, "usr/local/share/fex-emu/.droiddeck-tag")
+            marker.parentFile!!.mkdirs()
+            marker.writeText("fex-2612-r23")
+            File(root, "usr/local/bin/FEX").apply { parentFile!!.mkdirs(); writeText("FEX"); check(setExecutable(true)) }
+            fexHistory(context, "2026-12-01 08:00:00 fex-2612-r23")
+            ComponentUpdater.ensure(context, false)
+            assertEquals("fex-2612-r23", ComponentUpdater.fexLinux(context)?.build?.tag)
+            assertEquals("bundled", File(fexTool(context, tool), fexDll).readText())
+            assertTrue(alternate.renameTo(stored))
+            ComponentUpdater.ensure(context, false)
+            assertEquals("bundled", File(fexTool(context, tool), fexDll).readText())
+            assertEquals(listOf("DD_FEX_OFFLINE=1"), FexCatalog.sessionEnvironment(context))
+            marker.writeText(tag)
+            ComponentUpdater.ensure(context, false)
+            assertEquals(tag, ComponentUpdater.fexLinux(context)?.build?.tag)
+            assertEquals("official", File(fexTool(context, tool), fexDll).readText())
+            assertEquals(official.localFile, ComponentUpdater.status(context, "fex").single { it.line == "fex" }.current)
+            ComponentsManager.saveSources(context, "fex", original)
+            json.getJSONArray("builds").getJSONObject(0).remove("windows")
+            catalog.writeText(json.toString())
+            assertEquals("fex-2612-r23", ComponentUpdater.fexLinux(context)?.build?.tag)
+        } finally {
+            SessionPrefs.setFexChoice(context, FexCatalog.Choice())
+            ComponentsManager.saveSources(context, "fex", original)
+        }
+    }
+
+    @Test fun autoFexHonoursRepositoryRejectionsEvenWhenTheDigestChanges() {
+        val file = "DD-FEXCore-2612.1-r24.wcp"
+        val tag = "fex-2612-r24"
+        val republished = item(file, "fex", tag).copy(localFile = "new-digest.wcp")
+        val windows = FexCatalog.Windows(file, republished.url, republished.digest.substringAfter(':'), republished.size)
+        val builds = listOf(FexCatalog.Build(tag, "linux", "0".repeat(64), windows = windows))
+        fun preferred(choice: FexCatalog.Choice, cutoff: String, repository: String = republished.repository) =
+            ComponentUpdater.requestedWindows(listOf(republished), builds, choice, setOf("old-digest.wcp"), mapOf(repository to cutoff))
+
+        assertNull(preferred(FexCatalog.Choice(), file))
+        assertNull(preferred(FexCatalog.Choice(), "DD-FEXCore-2612.1-r25.wcp"))
+        assertEquals(republished, preferred(FexCatalog.Choice(), "DD-FEXCore-2612.1-r23.wcp"))
+        assertEquals(republished, preferred(FexCatalog.Choice(), file, "other/repo"))
+        assertEquals(republished, preferred(FexCatalog.Choice(FexCatalog.PAIR, pair = tag), file))
+        assertEquals(republished, preferred(FexCatalog.Choice(FexCatalog.MIX, windows = republished.localFile), file))
+    }
+
+    @Test fun anExactMixSelectionCanDownloadFromAnOtherwiseNonNightlyCatalog() {
+        val item = item("custom.wcp", "fex", "FexCore-Linux").copy(repository = "example/fex", localFile = "source-custom.wcp")
+        val choice = FexCatalog.Choice(FexCatalog.MIX, windows = item.localFile)
+        for (candidate in listOf(item, item.copy(release = "creator-v3"))) {
+            val catalog = listOf(candidate)
+            assertTrue(ComponentUpdater.hasUpdateOffers(catalog, choice))
+            assertEquals(candidate, ComponentUpdater.requestedWindows(catalog, emptyList(), choice, emptySet()))
+            assertFalse(ComponentUpdater.hasUpdateOffers(catalog, FexCatalog.Choice()))
+            assertFalse(ComponentUpdater.hasUpdateOffers(catalog, choice.copy(windows = "another-source.wcp")))
+        }
+        assertFalse(ComponentUpdater.hasUpdateOffers(listOf(item.copy(file = "custom-bionic.wcp")), choice))
+    }
+
     @Test fun aChosenWindowsFexIsPinnedWithoutTheNetwork() {
         val stored = setOf("mine.wcp")
         assertEquals("mine.wcp", ComponentUpdater.pinned("mine.wcp") { it in stored })
@@ -547,29 +672,26 @@ class ComponentUpdatesTest {
     }
 
     @Test fun aSourceThatFailsToListKeepsItsPreviousPackages() {
-        val previous = JSONArray()
-            .put(listed("DD-dxvk-arm64ec-3.1.1+198-nightly.wcp", ComponentsManager.DD_NIGHTLY))
-            .put(listed("dxvk-3.1.1-linux.wcp", "Dxvk-Linux"))
-        val into = JSONArray()
-        ComponentsManager.keepSource(previous, ComponentsManager.DD_NIGHTLY, into)
-        assertEquals(1, into.length())
-        assertEquals("DD-dxvk-arm64ec-3.1.1+198-nightly.wcp", into.getJSONObject(0).getString("file"))
-        ComponentsManager.keepSource(null, ComponentsManager.DD_NIGHTLY, into)
-        assertEquals(1, into.length())
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val release = ComponentsManager.DD_NIGHTLY
+        val file = "DD-dxvk-arm64ec-3.1.1+198-nightly.wcp"
+        val legacy = JSONObject().put("file", file).put("release", release).put("comp", "dxvk")
+            .put("url", "https://github.com/Droid-Deck/DroidDeck-Components/releases/download/$release/$file")
+            .put("size", 1).put("digest", "sha256:" + "0".repeat(64))
+        File(context.filesDir, "components/catalog.json").apply {
+            parentFile!!.mkdirs()
+            writeText(JSONObject().put("items", JSONArray().put(legacy)).put("fetchedAt", 1).toString())
+        }
+        val refresher = ComponentsManager.catalogRefresher
+        try {
+            ComponentsManager.catalogRefresher = { _, _, _, _ -> error("offline") }
+            val result = ComponentsManager.catalog(context, true, setOf("dxvk"))
+            assertEquals(listOf(file), result.items.map { it.file })
+            assertEquals(listOf("dxvk:${ComponentsManager.DD_COMPONENTS}"), result.failed)
+        } finally {
+            ComponentsManager.catalogRefresher = refresher
+        }
     }
-
-    @Test fun aListingWithPackagesFromAnotherRepositoryKeepsAskingForARefresh() {
-        val old = listed("dxvk-3.1.1-linux.wcp", "Dxvk-Linux", "https://github.com/The412Banner/Nightlies/releases/download/Dxvk-Linux/dxvk-3.1.1-linux.wcp")
-        val current = JSONArray().put(listed("dxvk-3.2.1-linux.wcp", "Dxvk-Linux"))
-        assertFalse(ComponentsManager.hasForeignItems(JSONObject().put("items", current)))
-        assertTrue(ComponentsManager.hasForeignItems(JSONObject().put("items", JSONArray().put(old))))
-        val into = JSONArray()
-        ComponentsManager.keepSource(JSONArray().put(old).put(current.getJSONObject(0)), "Dxvk-Linux", into)
-        assertTrue(ComponentsManager.hasForeignItems(JSONObject().put("items", into)))
-    }
-
-    private fun listed(file: String, release: String, url: String = "https://github.com/${ComponentsManager.DD_COMPONENTS}/releases/download/$release/$file") =
-        JSONObject().put("file", file).put("release", release).put("url", url)
 
     @Test fun everyBuildAutoEverPlacedCountsAsItsOwn() {
         val state = JSONObject().put("lines", JSONObject()
@@ -778,4 +900,51 @@ class ComponentUpdatesTest {
         assertFalse(ComponentsManager.packageArm64x(context, "hybrid.wcp", "vkd3d"))
         assertFalse(ComponentsManager.packageArm64x(context, "missing.wcp", "dxvk"))
     }
+    @Test fun sourceQualifiedRejectionsKeepTheVersionCutoffWhenTheBadReleaseDisappears() {
+        val line = ComponentUpdates.line("dxvk", false)
+        fun item(version: String) = ComponentsManager.CatalogItem("${line.prefix}$version-nightly.wcp", line.comp, line.release,
+            "", 1L, "sha256:${"a".repeat(64)}", repository = ComponentsManager.catalogRepository(line.release), localFile = "store-$version.wcp")
+        val old = item("2.0")
+        val rejected = item("2.1")
+        val newer = item("2.2")
+        assertNull(ComponentUpdates.pick(listOf(old), line, setOf(rejected.file, rejected.localFile)))
+        assertEquals(newer, ComponentUpdates.pick(listOf(old, newer), line, setOf(rejected.file, rejected.localFile)))
+    }
+
+    @Test fun aRejectedForkBuildOnlySetsACutoffForItsOwnSource() {
+        val line = ComponentUpdates.line("dxvk", true)
+        val fork = "owner/fork"
+        val official = ComponentsManager.catalogRepository(line.release)
+        fun build(repo: String, version: String) = ComponentsManager.CatalogItem(
+            "${line.prefix}$version-nightly.wcp", line.comp, line.release, "", 1L, "sha256:${"a".repeat(64)}",
+            sourceId = repo, repository = repo, localFile = "${repo.substringAfter('/')}-${version}.wcp",
+        )
+        val rejected = build(fork, "9999")
+        val oldFork = build(fork, "9998")
+        val newFork = build(fork, "10000")
+        val builtin = build(official, "2.0")
+        val saved = JSONObject()
+        ComponentUpdater.reject(saved, rejected.localFile, rejected.file, fork)
+        ComponentUpdater.reject(saved, oldFork.localFile, oldFork.file, fork)
+        val rejectedThrough = saved.getJSONObject("rejectedThrough")
+        val cutoffs = rejectedThrough.keys().asSequence().associateWith { rejectedThrough.getString(it) }
+        val bad = saved.getJSONArray("bad").let { rows -> (0 until rows.length()).mapTo(HashSet()) { rows.getString(it) } }
+        assertEquals(mapOf(fork to rejected.file), cutoffs)
+        assertEquals(setOf(rejected.localFile, oldFork.localFile), bad)
+        assertEquals(builtin, ComponentUpdates.pick(listOf(oldFork.copy(localFile = "old-fork-rebuild.wcp"), rejected, builtin), line, bad, cutoffs))
+        assertEquals(newFork, ComponentUpdates.pick(listOf(oldFork, newFork, builtin), line, bad, cutoffs))
+        assertEquals(builtin, ComponentUpdates.pick(listOf(builtin), line, bad, cutoffs))
+        assertEquals(builtin, ComponentUpdates.pick(listOf(rejected, builtin), line, bad))
+    }
+
+    @Test fun relistPrefersTheSameLineAndCanRecoverALegacyFilename() {
+        val line = ComponentUpdates.line("dxvk", false)
+        val file = "${line.prefix}2.0-nightly.wcp"
+        val item = ComponentsManager.CatalogItem(file, line.comp, line.release, "", 1L, "sha256:${"a".repeat(64)}",
+            sourceId = "official", repository = ComponentsManager.sourceBuiltIns("dxvk").last(), localFile = "qualified.wcp")
+        val duplicate = item.copy(release = "Dxvk-Linux", assetId = 8L)
+        assertEquals(item, ComponentUpdates.relist(listOf(duplicate, item), line, item.localFile))
+        assertEquals(item, ComponentUpdates.relist(listOf(item.copy(repository = "custom/source"), item), line, file))
+    }
+
 }

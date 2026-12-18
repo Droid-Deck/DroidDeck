@@ -3,11 +3,15 @@ import hashlib
 import json
 import os
 import re
+import runpy
 import shutil
 import subprocess
 import sys
 import urllib.error
 import urllib.request
+import posixpath
+import tarfile
+import tempfile
 
 RELEASES = "https://api.github.com/repos/%s/releases"
 SOURCES = {
@@ -19,6 +23,12 @@ SOURCES = {
 PRERELEASES = {"bionic"}
 USER_AGENT = "droiddeck-proton-extra"
 NEED_BYTES = 4 * 1024 * 1024 * 1024
+MAX_ENTRIES = 100000
+MAX_FILE_BYTES = 2 * 1024 * 1024 * 1024
+MAX_EXPANDED_BYTES = 8 * 1024 * 1024 * 1024
+REGISTRATION_PENDING = ".droiddeck-registration-pending"
+BIN_DIR = os.path.dirname(os.path.abspath(__file__))
+_compat = None
 
 
 def log(*args):
@@ -89,7 +99,45 @@ def verify(path, sums_url):
     log("checksum ok")
 
 
+def validate_archive(tarball):
+    seen = set()
+    links = set()
+    expanded = 0
+    with tarfile.open(tarball, "r:*") as archive:
+        for index, member in enumerate(archive, 1):
+            if index > MAX_ENTRIES:
+                raise SystemExit("droiddeck-proton-extra: archive has too many entries")
+            name = member.name.replace("\\", "/")
+            normalized = posixpath.normpath(name)
+            if (normalized == "." and member.isdir() and name and not name.startswith("/")
+                    and all(c in ("", ".") for c in name.split("/"))):
+                continue
+            if (not name or name.startswith("/") or normalized in (".", "..")
+                    or normalized.startswith("../") or normalized in seen):
+                raise SystemExit("droiddeck-proton-extra: unsafe or duplicate archive path")
+            seen.add(normalized)
+            if member.ischr() or member.isblk() or member.isfifo():
+                raise SystemExit("droiddeck-proton-extra: unsupported archive entry")
+            if member.isfile():
+                if member.size < 0 or member.size > MAX_FILE_BYTES:
+                    raise SystemExit("droiddeck-proton-extra: archive entry is too large")
+                expanded += member.size
+                if expanded > MAX_EXPANDED_BYTES:
+                    raise SystemExit("droiddeck-proton-extra: archive expands beyond its limit")
+            if member.issym() or member.islnk():
+                links.add(normalized)
+                base = "" if member.islnk() else posixpath.dirname(normalized)
+                target = posixpath.normpath(posixpath.join(base, member.linkname))
+                if (not member.linkname or member.linkname.startswith("/") or target == ".." or target.startswith("../")):
+                    raise SystemExit("droiddeck-proton-extra: unsafe archive link")
+        for name in seen:
+            parts = name.split("/")
+            if any("/".join(parts[:index]) in links for index in range(1, len(parts))):
+                raise SystemExit("droiddeck-proton-extra: archive link used as a directory")
+
+
 def extract(tarball, into):
+    validate_archive(tarball)
     os.makedirs(into, exist_ok=True)
     log("unpacking (a few minutes; nothing is shown while tar runs)")
     rc = subprocess.call(["tar", "-xf", tarball, "-C", into])
@@ -99,10 +147,205 @@ def extract(tarball, into):
     for entry in entries:
         path = os.path.join(into, entry)
         if os.path.isdir(path) and os.path.isfile(os.path.join(path, "toolmanifest.vdf")):
-            return path
+            return contained_path(into, path)
     if len(entries) == 1 and os.path.isdir(os.path.join(into, entries[0])):
-        return os.path.join(into, entries[0])
+        return contained_path(into, os.path.join(into, entries[0]))
     raise SystemExit("droiddeck-proton-extra: no Proton tree in the archive")
+
+
+def contained_path(root, path):
+    real_root = os.path.realpath(root)
+    real_path = os.path.realpath(path)
+    try:
+        contained = os.path.commonpath((real_root, real_path)) == real_root
+    except ValueError:
+        contained = False
+    if not contained:
+        raise SystemExit("droiddeck-proton-extra: archive link escapes the staging tree")
+    return real_path
+
+
+def regular_path(root, path):
+    real_path = contained_path(root, path)
+    if os.path.islink(path) or not os.path.isfile(real_path):
+        raise SystemExit("droiddeck-proton-extra: tool metadata is not a regular in-tree file")
+    return real_path
+
+
+def compat():
+    global _compat
+    if _compat is None:
+        _compat = runpy.run_path(os.path.join(BIN_DIR, "steam-compatibility"))
+    return _compat
+
+
+def manifest_entry_point(path):
+    return compat()["manifest_entry_point"](path)
+
+
+def runnable_manifest_entry(tree, manifest):
+    entry = manifest_entry_point(regular_path(tree, manifest))
+    if not entry:
+        raise SystemExit("droiddeck-proton-extra: tool manifest has no runnable command")
+    executable = contained_path(tree, os.path.join(tree, entry))
+    if not os.path.isfile(executable) or not os.access(executable, os.X_OK):
+        raise SystemExit("droiddeck-proton-extra: tool entry point is not executable")
+    return entry
+
+
+def validate_runnable_tool(tree):
+    manifest = os.path.join(tree, "toolmanifest.vdf")
+    entry = runnable_manifest_entry(tree, manifest)
+    rules = compat()
+    wrappers = (rules["EXTRA_WRAPPER"], rules["LEGACY_EXTRA_WRAPPER"])
+    for suffix in (rules["ORIGINAL_SUFFIX"], rules["LEGACY_ORIGINAL_SUFFIX"]):
+        if os.path.lexists(manifest + suffix):
+            if runnable_manifest_entry(tree, manifest + suffix) in wrappers:
+                raise SystemExit("droiddeck-proton-extra: original tool manifest points to a wrapper")
+            return
+    if entry in wrappers:
+        raise SystemExit("droiddeck-proton-extra: wrapped tool has no original manifest")
+
+
+def compatibility_identity(path):
+    try:
+        with open(path, "r", encoding="utf-8") as source:
+            text = source.read()
+    except OSError as error:
+        raise SystemExit("droiddeck-proton-extra: could not read compatibilitytool.vdf (%s)" % error)
+    pattern = re.compile(r'(\"compat_tools\"\s*\{\s*)\"([^\"]+)\"', re.DOTALL)
+    matches = list(pattern.finditer(text))
+    if len(matches) != 1:
+        raise SystemExit("droiddeck-proton-extra: expected one compatibility tool identity")
+    return text, pattern, matches[0].group(2)
+
+
+def namespace_tool(tree, identity, staging_root=None):
+    if staging_root is not None:
+        tree = contained_path(staging_root, tree)
+    path = regular_path(tree, os.path.join(tree, "compatibilitytool.vdf"))
+    text, pattern, old = compatibility_identity(path)
+    new = "%s--dd-%s" % (old, identity)
+    text = pattern.sub(lambda match: match.group(1) + '"' + new + '"', text, count=1)
+    compat()["write_tool_file"](path, text, os.stat(path).st_mode & 0o777)
+
+
+class IncompletePlacement(SystemExit):
+    """The receipt and identity match, but the tool cannot run."""
+
+
+def validate_adopted_tool(final, identity, required_prefix, expected_receipt=None):
+    if os.path.islink(final) or not os.path.isdir(final):
+        raise SystemExit("droiddeck-proton-extra: existing source-qualified tool is unsafe or incomplete")
+    receipt_path = regular_path(final, os.path.join(final, ".droiddeck-source.json"))
+    staged = os.path.join(final, compat()["PENDING_COMPAT"])
+    config_path = regular_path(final, staged if os.path.exists(staged) and
+                               os.path.lexists(os.path.join(final, REGISTRATION_PENDING))
+                               else os.path.join(final, "compatibilitytool.vdf"))
+    try:
+        with open(receipt_path, "r", encoding="utf-8") as source:
+            receipt = json.load(source)
+    except (OSError, ValueError) as error:
+        raise SystemExit("droiddeck-proton-extra: existing source receipt is unreadable (%s)" % error)
+    source_id, archive_sha, *_ = identity.split("-")
+    if (not isinstance(receipt, dict) or receipt.get("schema") != 1 or receipt.get("sourceId") != source_id
+            or receipt.get("sha256") != archive_sha
+            or receipt.get("toolPrefix") != required_prefix
+            or (expected_receipt is not None and any(receipt.get(key) != expected_receipt.get(key)
+                for key in ("repository", "toolId", "baseId")))):
+        raise SystemExit("droiddeck-proton-extra: existing source receipt does not match this archive")
+    _, _, installed_identity = compatibility_identity(config_path)
+    if not installed_identity.endswith("--dd-" + identity):
+        raise SystemExit("droiddeck-proton-extra: existing tool identity does not match this archive")
+    marker = os.path.join(final, REGISTRATION_PENDING)
+    if os.path.lexists(marker):
+        regular_path(final, marker)
+    try:
+        validate_runnable_tool(final)
+    except SystemExit as error:
+        raise IncompletePlacement(str(error)) from error
+
+
+def repair_backup(tools, name):
+    root = os.path.join(tools, ".droiddeck-repair")
+    backup = os.path.join(root, name)
+    if os.path.islink(root) or os.path.islink(backup):
+        raise OSError("Unsafe Proton repair directory")
+    return backup
+
+
+def preserve_repair_settings(previous, tree):
+    source = os.path.join(previous, "user_settings.py")
+    if not os.path.lexists(source):
+        return
+    source = regular_path(previous, source)
+    # A same-build repair restores the user's file over any packaged default.
+    # A link supplied in the replacement must never be followed by the copy.
+    fd, temporary = tempfile.mkstemp(dir=tree, prefix=".user-settings-")
+    try:
+        with os.fdopen(fd, "wb") as new, open(source, "rb") as old:
+            shutil.copyfileobj(old, new)
+            new.flush()
+            os.fsync(new.fileno())
+        os.replace(temporary, os.path.join(tree, "user_settings.py"))
+    finally:
+        if os.path.lexists(temporary):
+            os.unlink(temporary)
+
+
+def replace_incomplete(tree, final, tools, destination=None):
+    # Keep the original outside the download scratch tree through Android's
+    # approval, Steam publication and receipt write, even across process death.
+    backup = repair_backup(tools, os.path.basename(final))
+    os.makedirs(os.path.dirname(backup), exist_ok=True)
+    preserve_repair_settings(final, tree)
+    # A second failed repair must not overwrite the original recovery copy.
+    previous = (tempfile.mkdtemp(prefix=".retry-", dir=os.path.dirname(backup))
+                if os.path.lexists(backup) else backup)
+    os.replace(final, previous)
+    try:
+        os.rename(tree, destination or final)
+    except OSError:
+        os.rename(previous, final)
+        raise
+    if previous != backup:
+        shutil.rmtree(previous)
+
+
+def placement(tools, name):
+    visible = os.path.join(tools, name)
+    if os.path.lexists(os.path.join(visible, REGISTRATION_PENDING)):
+        compat()["quarantine_pending"](tools, name)
+    private = compat()["pending_path"](tools, name)
+    if os.path.lexists(private):
+        if os.path.lexists(visible):
+            raise SystemExit("droiddeck-proton-extra: conflicting pending and installed tools")
+        return private
+    backup = repair_backup(tools, name)
+    if not os.path.lexists(visible) and os.path.isdir(backup):
+        # A previous repair stopped before publishing even its private tree.
+        os.rename(backup, compat()["pending_path"](tools, name, create=True))
+        return private
+    return visible
+
+
+def qualified_name(name, identity):
+    suffix = "--dd-%s" % identity
+    safe_name = re.sub(r"[^A-Za-z0-9._+ -]+", "_", name).strip(" .") or "Proton"
+    return "%s%s" % (safe_name[:255 - len(suffix)], suffix)
+
+
+def record_receipt(tree, receipt):
+    fd, path = tempfile.mkstemp(prefix=".droiddeck-source-", dir=tree)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as output:
+            json.dump(receipt, output, ensure_ascii=False)
+            output.flush()
+            os.fsync(output.fileno())
+        os.replace(path, os.path.join(tree, ".droiddeck-source.json"))
+    finally:
+        if os.path.exists(path):
+            os.unlink(path)
 
 
 def installed(tools):
@@ -110,7 +353,9 @@ def installed(tools):
     for entry in sorted(os.listdir(tools)) if os.path.isdir(tools) else ():
         if entry.startswith("."):
             continue
-        if os.path.isfile(os.path.join(tools, entry, "toolmanifest.vdf")):
+        if (not os.path.lexists(os.path.join(tools, entry, REGISTRATION_PENDING))
+                and not os.path.lexists(os.path.join(tools, entry, ".droiddeck-publication-pending"))
+                and os.path.isfile(os.path.join(tools, entry, "toolmanifest.vdf"))):
             out.append(entry)
     return out
 
@@ -134,8 +379,42 @@ def main():
         argv.pop(0)
         tag = argv.pop(0) if argv else None
 
+    identity = None
+    required_prefix = None
+    receipt = None
+    while argv:
+        option = argv.pop(0)
+        if option == "--identity" and argv:
+            identity = argv.pop(0)
+            if not re.fullmatch(r"[0-9a-f]{64}-[0-9a-f]{64}(?:-[0-9a-f]{64})?", identity):
+                raise SystemExit("droiddeck-proton-extra: invalid source identity")
+        elif option == "--prefix" and argv:
+            required_prefix = argv.pop(0)
+            if (not required_prefix or len(required_prefix) > 100
+                    or not re.fullmatch(r"[A-Za-z0-9._+ -]+", required_prefix)):
+                raise SystemExit("droiddeck-proton-extra: invalid tool prefix")
+        elif option == "--receipt" and argv:
+            receipt = json.loads(argv.pop(0))
+        else:
+            raise SystemExit("droiddeck-proton-extra: unknown or incomplete option %r" % option)
+
+    if receipt is not None:
+        if (not isinstance(receipt, dict) or not isinstance(receipt.get("toolId"), str)
+                or not isinstance(receipt.get("repository"), str) or not required_prefix):
+            raise SystemExit("droiddeck-proton-extra: invalid source receipt")
+        tool_key = hashlib.sha256((receipt["toolId"] + ":" + required_prefix).encode()).hexdigest()
+        repo_key = hashlib.sha256(receipt["repository"].encode()).hexdigest()
+        if (receipt.get("schema") != 1 or receipt.get("sourceId") != repo_key
+                or receipt.get("toolPrefix") != required_prefix
+                or identity != "%s-%s-%s" % (repo_key, receipt.get("sha256"), tool_key)):
+            raise SystemExit("droiddeck-proton-extra: invalid source receipt")
+    elif identity and identity.count("-") != 1:
+        raise SystemExit("droiddeck-proton-extra: qualified placement requires a source receipt")
+
     local = None
     if what in SOURCES:
+        if what in os.environ.get("DD_HIDDEN_PROTON_TOOLS", "").split(":"):
+            raise SystemExit("droiddeck-proton-extra: source is hidden for %s" % what)
         tag, url, sums = release_asset(what, tag) if tag else pick_asset(what)
         if not url:
             raise SystemExit("droiddeck-proton-extra: no ARM64 build published for %s" % what)
@@ -167,18 +446,64 @@ def main():
     unpacked = os.path.join(staging, "unpacked")
     shutil.rmtree(unpacked, ignore_errors=True)
     tree = extract(tarball, unpacked)
-    name = os.path.basename(tree)
-    final = os.path.join(tools, name)
-    if os.path.exists(final):
-        shutil.rmtree(final, ignore_errors=True)
-    os.rename(tree, final)
+    validate_runnable_tool(tree)
+    original_name = os.path.basename(tree)
+    if required_prefix and not original_name.startswith(required_prefix):
+        raise SystemExit("droiddeck-proton-extra: archive tool identity does not match its manifest")
+    name = qualified_name(original_name, identity) if identity else original_name
+    final = placement(tools, name) if receipt is not None else os.path.join(tools, name)
+    adopted = False
+    repair = False
+    if os.path.lexists(final):
+        if identity:
+            try:
+                validate_adopted_tool(final, identity, required_prefix, receipt)
+            except IncompletePlacement:
+                if receipt is None:
+                    raise
+                repair = True
+            else:
+                adopted = True
+        else:
+            shutil.rmtree(final, ignore_errors=True)
+    elif receipt is not None:
+        old_identity = identity.rsplit("-", 1)[0]
+        old_name = qualified_name(original_name, old_identity)
+        previous = placement(tools, old_name)
+        if os.path.lexists(previous):
+            try:
+                validate_adopted_tool(previous, old_identity, required_prefix, receipt)
+            except IncompletePlacement:
+                name, final, identity = old_name, previous, old_identity
+                repair = True
+            except SystemExit:
+                pass
+            else:
+                name = old_name
+                final = previous
+                adopted = True
+    if adopted:
+        shutil.rmtree(tree)
+    else:
+        destination = final
+        if identity:
+            namespace_tool(tree, identity, unpacked)
+        if receipt is not None:
+            record_receipt(tree, receipt)
+            destination = compat()["pending_path"](tools, name, create=True)
+            compat()["prepare_pending"](tree, fresh=True)
+        if repair:
+            replace_incomplete(tree, final, tools, destination)
+        else:
+            os.rename(tree, destination)
     if local:
         shutil.rmtree(os.path.join(staging, "unpacked"), ignore_errors=True)
     else:
         shutil.rmtree(staging, ignore_errors=True)
-    log("installed %s" % name)
+    log(("%s %s" % ("adopted" if adopted else "installed", name)))
 
-    subprocess.call(["steam-compatibility", steam_root])
+    if receipt is None:
+        subprocess.call(["steam-compatibility", steam_root])
 
 
 if __name__ == "__main__":

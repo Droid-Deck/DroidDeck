@@ -61,6 +61,10 @@ class DownloaderResumeTest {
         }
         requests.add(range)
         val out = it.getOutputStream()
+        if ("/unavailable" in path) {
+            out.write("HTTP/1.1 503 Service Unavailable\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".toByteArray())
+            return@use
+        }
         val validator = etag?.let { tag -> "ETag: $tag\r\n" } ?: ""
         val content = if (corrupt && "/corrupt" in path) ByteArray(data.size) else data
         val from = range?.removePrefix("bytes=")?.substringBefore('-')?.toIntOrNull()
@@ -150,6 +154,19 @@ class DownloaderResumeTest {
         assertTrue(Downloader.downloadFile(second, target, true, sha256, null))
         assertArrayEquals(data, target.readBytes())
         assertEquals(listOf<String?>(null, null), requests.toList())
+    }
+
+    @Test fun anUnavailableMirrorDoesNotDiscardThePreviousPartial() {
+        val first = "http://127.0.0.1:${server.localPort}/driver"
+        val mirror = "http://127.0.0.1:${server.localPort}/unavailable"
+        val target = File(dir, "driver.zip")
+        val sha256 = MessageDigest.getInstance("SHA-256").digest(data).joinToString("") { "%02x".format(it.toInt() and 0xff) }
+
+        assertFalse(Downloader.downloadCandidates(first, listOf(first, mirror), target, true, sha256, null))
+        assertEquals(cutAt.toLong(), target.length())
+        assertTrue(Downloader.downloadCandidates(first, listOf(mirror, first), target, true, sha256, null))
+        assertArrayEquals(data, target.readBytes())
+        assertEquals(listOf(null, null, null, "bytes=$cutAt-"), requests.toList())
     }
 
     @Test fun corruptCandidateFallsBackAfterChecksumMismatch() {

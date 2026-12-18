@@ -8,6 +8,7 @@ import android.content.IntentFilter
 import android.content.pm.PackageInstaller
 import android.os.Build
 import android.os.Handler
+import android.util.Log
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -18,6 +19,9 @@ import com.droiddeck.launcher.ui.UpdatesActions
 import com.droiddeck.launcher.ui.UpdatesState
 import com.droiddeck.launcher.update.AppUpdates
 import com.droiddeck.launcher.update.SelfInstaller
+import com.droiddeck.launcher.artifact.RepositorySources
+import com.droiddeck.launcher.artifact.GitHubArtifacts
+import com.droiddeck.launcher.core.FileUtils
 import com.droiddeck.launcher.update.UpdateLink
 import com.droiddeck.launcher.update.UpdateWatch
 import java.io.File
@@ -26,7 +30,7 @@ internal class UpdatesMenu(
     private val activity: Activity,
     private val ui: Handler,
     private val lookUpLink: (Runnable) -> Unit = { Thread(it, "app-update-link").start() },
-    private val refresh: (Context) -> AppUpdates.Catalog = AppUpdates::refresh,
+    private val refresh: (Context, RepositorySources.Source, Long) -> AppUpdates.Catalog = AppUpdates::refreshCatalog,
 ) {
     var catalog by mutableStateOf<AppUpdates.Catalog?>(null)
     var follow by mutableStateOf(AppUpdates.Follow(AppUpdates.Channel.STABLE))
@@ -38,19 +42,23 @@ internal class UpdatesMenu(
         set(value) { stageState.value = value; if (value == null) ui.post(::openWaitingLink) }
     var percent by mutableIntStateOf(-1)
     var askPermission by mutableStateOf(false)
-    private var pending: AppUpdates.Release? = null
-    private data class SaveStateWarning(val file: File, val commit: String, val slots: Set<String>)
+    var sources by mutableStateOf<List<RepositorySources.Source>>(emptyList())
+    private var pending: AppUpdates.PendingInstall? = null
+    private data class Download(val file: File, val commit: String, val source: RepositorySources.Source, val generation: Long)
+    private data class SaveStateWarning(val download: Download, val slots: Set<String>)
     private val saveStateWarningState = mutableStateOf<SaveStateWarning?>(null)
     private var saveStateWarning: SaveStateWarning?
         get() = saveStateWarningState.value
         set(value) { saveStateWarningState.value = value; if (value == null) ui.post(::openWaitingLink) }
     private var lastCheck = 0L
+    private var lastRateLimitPopup = 0L
     private var started = false
     private var linked: UpdateLink? = null
     private var request = 0
     @Volatile private var session = -1
 
     fun state() = UpdatesState(catalog, follow, checking, error, stage, percent, askPermission,
+        sources = sources, selectedSourceId = follow.sourceId.ifEmpty { null },
         saveStatesAtRisk = saveStateWarning?.slots?.size ?: 0)
 
     fun actions() = UpdatesActions(
@@ -63,10 +71,12 @@ internal class UpdatesMenu(
                 .onFailure { error = activity.getString(R.string.upd_unknown_apps_failed); pending = null }
         },
         onDismissPermission = { askPermission = false; pending = null },
+        onSourcesChanged = ::sourcesChanged,
+        onSource = ::chooseSource,
         onConfirmSaveStateLoss = {
             saveStateWarning?.let { warning ->
                 saveStateWarning = null
-                installDownloaded(warning.file, warning.commit, warning.slots)
+                installDownloaded(warning.download, warning.slots)
             }
         },
         onDismissSaveStateWarning = { saveStateWarning = null },
@@ -76,8 +86,13 @@ internal class UpdatesMenu(
     val hasUpdate: Boolean get() = AppUpdates.hasUpdate(catalog, follow)
 
     fun onResume() {
-        pending?.let { r ->
-            if (SelfInstaller.canInstall(activity)) { pending = null; install(r) }
+        pending?.let { request ->
+            if (SelfInstaller.canInstall(activity)) {
+                pending = null
+                askPermission = false
+                val offered = request.resolve(catalog, follow)
+                if (offered != null) install(offered) else error = activity.getString(R.string.upd_no_download)
+            }
         }
         if (!SessionState.running) check(force = false)
     }
@@ -88,17 +103,33 @@ internal class UpdatesMenu(
         if (!force && now - lastCheck < 60_000) return
         lastCheck = now
         val id = ++request
+        val selectedSource = follow.sourceId
         checking = true
         Thread({
-            val result = runCatching { AppUpdates.refresh(activity) }
+            val result = runCatching { AppUpdates.refresh(activity, selectedSource) }
             ui.post {
                 if (id != request) return@post
                 checking = false
                 result.onSuccess {
                     catalog = it
-                    follow = AppUpdates.follow(activity, it)
+                    follow = AppUpdates.follow(activity, it).let { selected ->
+                        if (selected.sourceId.isEmpty()) selected.copy(sourceId = selectedSource) else selected
+                    }
                     error = null
-                }.onFailure { if (force) error = activity.getString(R.string.upd_couldnt_check, it.message ?: it.javaClass.simpleName) }
+                }.onFailure {
+                    Log.w("UpdatesMenu", "update source refresh", it)
+                    val rateLimited = GitHubArtifacts.isRateLimited(it)
+                    if (force || rateLimited) {
+                        error = GitHubArtifacts.failureMessage(activity, it).let { message ->
+                            if (rateLimited) message else activity.getString(R.string.upd_couldnt_check, message)
+                        }
+                        val popupAt = System.currentTimeMillis()
+                        if (rateLimited && (force || popupAt - lastRateLimitPopup >= 3 * 60_000)) {
+                            lastRateLimitPopup = popupAt
+                            android.widget.Toast.makeText(activity, error, android.widget.Toast.LENGTH_LONG).show()
+                        }
+                    }
+                }
             }
         }, "app-updates").start()
     }
@@ -113,15 +144,33 @@ internal class UpdatesMenu(
         pending = null
         askPermission = false
         val id = request
+        val sourceId = follow.sourceId
+        // Published install links identify a build in the official catalog. PR numbers
+        // and channel names can refer to unrelated releases on other sources.
+        val builtIns = AppUpdates.sourceBuiltIns()
+        val (generation, rows) = RepositorySources.listedWithGeneration(activity, AppUpdates.SOURCE_SCOPE, builtIns)
+        val source = rows.singleOrNull { it.id == sourceId }
+        if (source == null || !source.builtIn || source.hidden || source.invalidBranchText != null ||
+            AppUpdates.catalogRef(source) != BuildConfig.UPDATE_CATALOG_BRANCH) {
+            error = activity.getString(R.string.upd_switch_to_button, builtIns.single(), " (${BuildConfig.UPDATE_CATALOG_BRANCH})")
+            return
+        }
         checking = true
         error = null
         lookUpLink {
-            val result = runCatching { refresh(activity) }
+            val result = runCatching { refresh(activity, source, generation) }
             ui.post {
                 if (id != request || activity.isFinishing || activity.isDestroyed) return@post
                 checking = false
                 val fresh = result.getOrElse {
-                    error = activity.getString(R.string.upd_couldnt_check, it.message ?: it.javaClass.simpleName)
+                    val message = GitHubArtifacts.failureMessage(activity, it)
+                    error = if (GitHubArtifacts.isRateLimited(it)) message else activity.getString(R.string.upd_couldnt_check, message)
+                    return@post
+                }
+                if (fresh.sourceId != sourceId || fresh.catalogBranch != source.catalogBranch || !RepositorySources.isCurrent(
+                        activity, AppUpdates.SOURCE_SCOPE, builtIns, source, generation,
+                    )) {
+                    error = activity.getString(R.string.upd_no_download)
                     return@post
                 }
                 catalog = fresh
@@ -157,37 +206,93 @@ internal class UpdatesMenu(
     }
 
     private fun choose(f: AppUpdates.Follow) {
-        AppUpdates.setFollow(activity, f)
-        UpdateWatch.sync(activity, f, catalog?.let { AppUpdates.release(it, f) })
-        follow = f
+        val selected = f.copy(sourceId = follow.sourceId)
+        AppUpdates.setFollow(activity, selected)
+        follow = selected
+        UpdateWatch.sync(activity, selected, catalog?.let { AppUpdates.release(it, selected) })
         error = null
+    }
+
+    private fun sourcesChanged() {
+        request++
+        checking = false
+        linked = null
+        pending = null
+        saveStateWarning = null
+        askPermission = false
+        sources = RepositorySources.visible(activity, AppUpdates.SOURCE_SCOPE, AppUpdates.sourceBuiltIns())
+        if (sources.none { it.id == follow.sourceId }) {
+            catalog = null
+            error = null
+        } else {
+            catalog = AppUpdates.cached(activity, follow.sourceId)
+            error = null
+            check(force = true)
+        }
+    }
+
+    private fun chooseSource(sourceId: String) {
+        if (stage != null || sources.none { it.id == sourceId } || sourceId == follow.sourceId) return
+        request++
+        checking = false
+        linked = null
+        pending = null
+        saveStateWarning = null
+        askPermission = false
+        follow = follow.copy(sourceId = sourceId)
+        AppUpdates.setFollow(activity, follow)
+        catalog = AppUpdates.cached(activity, sourceId)
+        error = null
+        check(force = true)
     }
 
     private fun install(r: AppUpdates.Release) {
         if (stage != null || saveStateWarning != null) return
+        val selectedCatalog = catalog
+        if (selectedCatalog == null || selectedCatalog.sourceId != follow.sourceId ||
+            sources.none { it.id == follow.sourceId } || !AppUpdates.canOfferDownload(selectedCatalog, follow, r)) {
+            error = activity.getString(R.string.upd_no_download)
+            return
+        }
         val apk = r.apk ?: run { error = activity.getString(R.string.upd_no_download); return }
         AppUpdates.installBlock(r)?.let { error = it.message(activity); return }
         if (sessionBlocksInstall()) return
-        if (!SelfInstaller.canInstall(activity)) { pending = r; askPermission = true; return }
+        val sourceId = follow.sourceId
+        val builtIns = AppUpdates.sourceBuiltIns()
+        val (sourceGeneration, rows) = RepositorySources.listedWithGeneration(activity, AppUpdates.SOURCE_SCOPE, builtIns)
+        val source = rows.singleOrNull { it.id == sourceId && it.catalogBranch == selectedCatalog.catalogBranch }
+        if (source == null || source.hidden || source.invalidBranchText != null) {
+            error = activity.getString(R.string.upd_no_download)
+            return
+        }
+        if (!SelfInstaller.canInstall(activity)) {
+            pending = AppUpdates.PendingInstall(follow, selectedCatalog.catalogBranch, r)
+            askPermission = true
+            return
+        }
+        fun currentSource() = RepositorySources.isCurrent(activity, AppUpdates.SOURCE_SCOPE, builtIns, source, sourceGeneration)
         error = null
         session = -1
         stage = activity.getString(R.string.upd_stage_downloading)
         percent = 0
         Thread({
             val result = runCatching {
+                if (!currentSource()) throw java.io.IOException("Update source changed before downloading")
                 val (file, commit) = try {
                     SelfInstaller.download(activity, apk) { pct -> ui.post { percent = pct } } to r.commit
                 } catch (e: java.io.IOException) {
                     // Each push replaces a test build's APK, so a list read before the push names a file that is gone.
                     if (r.pr <= 0) throw e
-                    val fresh = runCatching { AppUpdates.refresh(activity) }.getOrNull() ?: throw e
-                    ui.post { catalog = fresh }
-                    val newer = fresh.tests.firstOrNull { it.tag == r.tag && it.apk?.url != apk.url } ?: throw e
-                    val newerApk = newer.apk ?: throw e
+                    val fresh = runCatching { AppUpdates.refreshCatalog(activity, source, sourceGeneration) }.getOrNull() ?: throw e
+                    val replacement = fresh.tests.firstOrNull { it.tag == r.tag && it.pr == r.pr } ?: throw e
+                    AppUpdates.installBlock(replacement)?.let { throw e }
+                    val newerApk = replacement.apk?.takeIf { it.url != apk.url || it.sha256 != apk.sha256 } ?: throw e
+                    if (!currentSource()) throw e
+                    ui.post { if (follow.sourceId == sourceId && currentSource()) catalog = fresh }
                     ui.post { percent = 0 }
-                    SelfInstaller.download(activity, newerApk) { pct -> ui.post { percent = pct } } to newer.commit
+                    SelfInstaller.download(activity, newerApk) { pct -> ui.post { percent = pct } } to replacement.commit
                 }
-                ui.post { installDownloaded(file, commit) }
+                ui.post { installDownloaded(Download(file, commit, source, sourceGeneration)) }
             }
             result.onFailure { e -> ui.post { stage = null; error = e.message ?: activity.getString(R.string.upd_failed) } }
         }, "app-update-download").start()
@@ -200,21 +305,35 @@ internal class UpdatesMenu(
         return true
     }
 
-    private fun installDownloaded(file: File, commit: String, confirmedSlots: Set<String> = emptySet()) {
+    private fun installDownloaded(download: Download, confirmedSlots: Set<String> = emptySet()) {
+        val (file, commit, source, generation) = download
+        fun currentSource() = RepositorySources.isCurrent(
+            activity, AppUpdates.SOURCE_SCOPE, AppUpdates.sourceBuiltIns(), source, generation,
+        )
+        if (source.id != follow.sourceId || !currentSource()) {
+            stage = null
+            error = activity.getString(R.string.upd_no_download)
+            return
+        }
         if (activity.isFinishing || activity.isDestroyed || sessionBlocksInstall()) return
         val slots = AppUpdates.saveStatesNeedingConfirmation(commit, confirmedSlots) {
             SessionSnapshots.all(activity).map { it.id }.toSet()
         }
         if (slots.isNotEmpty()) {
             stage = null
-            saveStateWarning = SaveStateWarning(file, commit, slots)
+            saveStateWarning = SaveStateWarning(download, slots)
             return
         }
         stage = activity.getString(R.string.upd_stage_installing)
         percent = -1
         Thread({
-            runCatching { SelfInstaller.install(activity, file) { id -> session = id } }
-                .onFailure { e -> ui.post { stage = null; error = e.message ?: activity.getString(R.string.upd_failed) } }
+            runCatching {
+                if (!currentSource()) {
+                    FileUtils.delete(file)
+                    throw java.io.IOException("Update source changed while downloading")
+                }
+                SelfInstaller.install(activity, file) { id -> session = id }
+            }.onFailure { e -> ui.post { stage = null; error = e.message ?: activity.getString(R.string.upd_failed) } }
         }, "app-update-install").start()
     }
 
@@ -240,7 +359,9 @@ internal class UpdatesMenu(
     }
 
     fun start() {
-        catalog = AppUpdates.cached(activity)
+        sources = RepositorySources.visible(activity, AppUpdates.SOURCE_SCOPE, AppUpdates.sourceBuiltIns())
+        follow = AppUpdates.follow(activity, null)
+        catalog = AppUpdates.cached(activity, follow.sourceId)
         follow = AppUpdates.follow(activity, catalog)
         val filter = IntentFilter(SelfInstaller.ACTION_STATUS)
         if (Build.VERSION.SDK_INT >= 33) activity.registerReceiver(receiver, filter, Context.RECEIVER_NOT_EXPORTED)
@@ -251,6 +372,8 @@ internal class UpdatesMenu(
 
     fun unregister() {
         request++
+        started = false
+        linked = null
         runCatching { activity.unregisterReceiver(receiver) }
     }
 }
