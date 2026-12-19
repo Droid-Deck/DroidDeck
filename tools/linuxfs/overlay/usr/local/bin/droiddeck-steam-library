@@ -79,12 +79,15 @@ def populated(path):
         try:
             with os.scandir(pending.pop()) as entries:
                 for entry in entries:
-                    if entry.is_symlink():
+                    try:
+                        if entry.is_symlink():
+                            continue
+                        if entry.is_dir(follow_symlinks=False):
+                            pending.append(entry.path)
+                        elif entry.is_file(follow_symlinks=False) and entry.stat(follow_symlinks=False).st_size > 0:
+                            return True
+                    except OSError:
                         continue
-                    if entry.is_dir(follow_symlinks=False):
-                        pending.append(entry.path)
-                    elif entry.is_file(follow_symlinks=False) and entry.stat(follow_symlinks=False).st_size > 0:
-                        return True
         except OSError:
             continue
     return False
