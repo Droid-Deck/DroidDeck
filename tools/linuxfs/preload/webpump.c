@@ -162,7 +162,7 @@ static void *stats_writer(void *arg) {
       }
       if (S_ISREG(st.st_mode)) regular_fd = fd;
     }
-    if (dprintf(fd, "ticks %ld held %ld by_push %ld by_x %ld by_time %ld sdl_events %ld\\n",
+    if (dprintf(fd, "ticks %ld held %ld by_push %ld by_x %ld by_time %ld sdl_events %ld\n",
                 snapshot.ticks, snapshot.held, snapshot.push, snapshot.x, snapshot.time, snapshot.events) < 0) {
       if (fd == regular_fd) {
         close(regular_fd);
