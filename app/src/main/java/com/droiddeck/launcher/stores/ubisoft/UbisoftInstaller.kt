@@ -24,10 +24,12 @@ internal class UbisoftInstaller(
     private val cancelled = AtomicBoolean(false)
 
     override fun run(handle: DownloadQueue.JobHandle): String? {
+        if (cancelled.get() || handle.isCancelled) return null
         handle.stage(DownloadStage.MANIFEST, app.getString(R.string.stores_sync_sign_in))
         val s = UbisoftAuth.current(app) ?: throw IllegalStateException("Not signed in to Ubisoft")
         val product = item.extra["productId"]?.toLongOrNull() ?: throw IllegalStateException("Ubisoft lists no download for ${item.title} on this account")
         val cover = item.tallImageUrl ?: item.imageUrl
+        if (cancelled.get() || handle.isCancelled) return null
         StoreInstalls.begin(folder, Store.UBISOFT, item.id, item.title, cover, item.imageUrl)
         if (cancelled.get()) return null
         val locale = StoreLanguage.localeFor(null, app)

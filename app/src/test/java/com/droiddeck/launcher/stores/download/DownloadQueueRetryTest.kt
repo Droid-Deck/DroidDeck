@@ -311,4 +311,28 @@ class DownloadQueueRetryTest {
             DownloadQueue.clear(app, earlyPauseItem.key)
         }
     }
+
+    @Test fun earlyCancelledStoreInstallersDoNotCreateInstallingRecord() {
+        val base = File(app.cacheDir, "early-cancel-installers-${System.nanoTime()}").apply { mkdirs() }
+        try {
+            val jobs = listOf(
+                "amazon" to { f: File -> com.droiddeck.launcher.stores.amazon.AmazonInstaller(app, CatalogItem(Store.AMAZON, "amz-1", "Amz", imageUrl = null), f) },
+                "ea" to { f: File -> com.droiddeck.launcher.stores.ea.EaInstaller(app, CatalogItem(Store.EA, "ea-1", "EA", imageUrl = null), f) },
+                "epic" to { f: File -> com.droiddeck.launcher.stores.epic.EpicInstaller(app, CatalogItem(Store.EPIC, "ep-1", "Epic", imageUrl = null), f) },
+                "ubisoft" to { f: File -> com.droiddeck.launcher.stores.ubisoft.UbisoftInstaller(app, CatalogItem(Store.UBISOFT, "ub-1", "Ubi", imageUrl = null), f) },
+                "rockstar" to { f: File -> com.droiddeck.launcher.stores.rockstar.RockstarInstaller(app, CatalogItem(Store.ROCKSTAR, "rs-1", "R*", imageUrl = null), f) },
+                "itch" to { f: File -> com.droiddeck.launcher.stores.itch.ItchInstaller(app, CatalogItem(Store.ITCH, "it-1", "Itch", imageUrl = null), f) },
+            )
+            for ((name, make) in jobs) {
+                val folder = File(base, name)
+                val job = make(folder)
+                job.cancel(deleteFiles = false)
+                val result = job.run(DownloadQueue.JobHandle("$name:1", AtomicBoolean(true)))
+                assertNull("$name must return null when cancelled before run", result)
+                assertFalse("$name must not create folder/sidecar when cancelled before run", folder.exists())
+            }
+        } finally {
+            base.deleteRecursively()
+        }
+    }
 }

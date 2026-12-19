@@ -24,11 +24,13 @@ internal class AmazonInstaller(
     private val cancelled = AtomicBoolean(false)
 
     override fun run(handle: DownloadQueue.JobHandle): String? {
+        if (cancelled.get() || handle.isCancelled) return null
         handle.stage(DownloadStage.MANIFEST, app.getString(R.string.stores_sync_sign_in))
         val token = AmazonCredentialStore.getValidAccessToken(app) ?: throw IllegalStateException("Not signed in to Amazon Games")
         val entitlementId = item.extra["entitlementId"].orEmpty()
         val sku = item.extra["sku"].orEmpty()
         val cover = item.tallImageUrl ?: item.imageUrl
+        if (cancelled.get() || handle.isCancelled) return null
         StoreInstalls.begin(folder, Store.AMAZON, item.id, item.title, cover, item.imageUrl)
         if (cancelled.get()) return null
 
