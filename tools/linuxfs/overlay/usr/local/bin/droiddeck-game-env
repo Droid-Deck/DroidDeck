@@ -2094,7 +2094,7 @@ def heal_steam_registry(prefix_path, env=None):
         return 0
     if not _dir_has_any_ci(pfx / "drive_c/Program Files (x86)/Steam", STEAM_STUB_MARKERS):
         return 0
-    if _dir_has_any_ci(pfx / "drive_c/Program Files/Steam", STEAM_STUB_MARKERS):
+    if (pfx / "drive_c/Program Files/Steam").exists():
         return 0
     if _wineserver_running(pfx, env):
         return 0
@@ -2128,16 +2128,31 @@ def heal_steam_registry(prefix_path, env=None):
                         changed += count
             out.append(line)
         if changed:
-            tmp = reg.with_name(reg.name + ".dd-new")
+            tmp = None
             try:
-                tmp.write_text("".join(out), encoding="utf-8", errors="surrogateescape")
+                fd, tmp_name = tempfile.mkstemp(dir=reg.parent, prefix=reg.name + ".", suffix=".dd-new")
+                tmp = Path(tmp_name)
+                try:
+                    handle = os.fdopen(fd, "w", encoding="utf-8", errors="surrogateescape")
+                except BaseException:
+                    os.close(fd)
+                    raise
+                with handle:
+                    handle.write("".join(out))
+                    handle.flush()
+                    os.fsync(handle.fileno())
+                try:
+                    shutil.copymode(reg, tmp)
+                except OSError:
+                    pass
                 os.replace(tmp, reg)
                 fixed += changed
             except OSError:
-                try:
-                    tmp.unlink()
-                except OSError:
-                    pass
+                if tmp is not None:
+                    try:
+                        tmp.unlink()
+                    except OSError:
+                        pass
     return fixed
 
 

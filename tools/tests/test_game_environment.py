@@ -5340,6 +5340,11 @@ class SteamRegistryHealTest(unittest.TestCase):
             env = {"DD_WINE_SERVER_BASE": str(Path(tmp) / "wine")}
             self.assertEqual(0, MODULE["heal_steam_registry"](str(compat1), env))
 
+            compat1b, pfx1b = self.make_prefix(Path(tmp) / "a-empty", with_x86=True, with_x64=False)
+            (pfx1b / "drive_c/Program Files/Steam").mkdir(parents=True)
+            (pfx1b / "system.reg").write_text('[Software\\\\Wow6432Node\\\\Valve\\\\Steam] 1\n"InstallPath"="C:\\\\Program Files\\\\Steam"\n')
+            self.assertEqual(0, MODULE["heal_steam_registry"](str(compat1b), env))
+
             compat2, pfx2 = self.make_prefix(Path(tmp) / "b", with_x86=False, with_x64=False)
             (pfx2 / "system.reg").write_text('[Software\\\\Wow6432Node\\\\Valve\\\\Steam] 1\n"InstallPath"="C:\\\\Program Files\\\\Steam"\n')
             self.assertEqual(0, MODULE["heal_steam_registry"](str(compat2), env))
