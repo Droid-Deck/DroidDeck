@@ -3,7 +3,6 @@ package com.droiddeck.launcher.input
 import android.content.Context
 import org.json.JSONArray
 import org.json.JSONObject
-import kotlin.math.roundToInt
 
 internal object InputLayoutFile {
     private val NAMES: Map<Int, String> = mapOf(
@@ -116,7 +115,7 @@ internal object InputLayoutFile {
                 else -> 4f * snap * scale
             }
             fun coordinate(name: String) = element.optDouble(name, .5).toFloat().takeIf { it.isFinite() }?.coerceIn(0f, 1f) ?: .5f
-            keys += LegacyScreenKey(codes, coordinate("x"), coordinate("y"), (sizePx / density).roundToInt().coerceIn(8, 300).toFloat(),
+            keys += LegacyScreenKey(codes, coordinate("x"), coordinate("y"), (sizePx / density).takeIf { it.isFinite() && it > 0f } ?: 8f,
                 text = element.optString("text").trim().take(24),
                 opacity = element.optDouble("opacity", 1.0).toFloat().takeIf { it.isFinite() }?.coerceIn(.2f, 1f) ?: 1f,
                 shape = shape, toggle = element.optBoolean("toggleSwitch"),

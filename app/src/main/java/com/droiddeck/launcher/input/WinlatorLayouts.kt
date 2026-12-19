@@ -122,13 +122,14 @@ object WinlatorLayouts {
         }
         fun place(kind: InputElementKind, name: String, cx: Float, cy: Float, halfW: Float, halfH: Float, action: InputAction,
             shape: InputButtonShape = InputButtonShape.ROUNDED, toggle: Boolean = false) {
-            val w = halfW * .01f; val h = halfH * .01f * aspect
+            val fit = minOf(1f, 1f / (2 * halfW * .01f))
+            val w = halfW * .01f * fit; val h = halfH * .01f * aspect * fit
             placeRect(kind, name, (cx - w).coerceIn(0f, (1f - 2 * w).coerceAtLeast(0f)), (cy - h).coerceIn(0f, (1f - 2 * h).coerceAtLeast(0f)), 2 * w, 2 * h, action, shape, toggle)
         }
         for (i in 0 until source.length()) {
             val e = source.optJSONObject(i) ?: continue
             val bindings = e.optJSONArray("bindings")?.let { a -> (0 until a.length()).map { a.optString(it) } }.orEmpty()
-            val scale = e.optDouble("scale", 1.0).toFloat().coerceIn(.2f, 5f)
+            val scale = e.optDouble("scale", 1.0).toFloat().takeIf { it.isFinite() && it > 0f } ?: 1f
             val cx = e.optDouble("x", .5).toFloat(); val cy = e.optDouble("y", .5).toFloat()
             val text = e.optString("text").trim()
             val shape = when (e.optString("shape")) { "CIRCLE" -> InputButtonShape.CIRCLE; "RECT", "SQUARE" -> InputButtonShape.RECTANGLE; else -> InputButtonShape.ROUNDED }
@@ -142,7 +143,7 @@ object WinlatorLayouts {
                         else buttonAction(binding) ?: InputAction.Disabled
                     val trigger = action is InputAction.Native && (action.target == InputControl.LT || action.target == InputControl.RT)
                     val ratio = e.optDouble("aspect", 2.0).toFloat().takeIf { it.isFinite() && it > 0f } ?: 2f
-                    val (hw, hh) = when (e.optString("shape")) { "RECT", "ROUND_RECT" -> 2f * ratio to 2f; "SQUARE" -> 2.5f to 2.5f; else -> 3f to 3f }
+                    val (hw, hh) = when (e.optString("shape")) { "", "RECT", "ROUND_RECT" -> 2f * ratio to 2f; "SQUARE" -> 2.5f to 2.5f; else -> 3f to 3f }
                     place(if (trigger) InputElementKind.TRIGGER else InputElementKind.BUTTON, text.ifEmpty { if (chord.size > 1 && chord.size == bound.size) bound.joinToString("+") { label(it) }.take(80) else label(binding) }, cx, cy, hw * scale, hh * scale,
                         action, shape, e.optBoolean("toggleSwitch"))
                 }

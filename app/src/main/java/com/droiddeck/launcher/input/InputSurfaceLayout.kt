@@ -61,8 +61,8 @@ val InputSurfaceElement.quickButton: InputCommand? get() = when {
 
 internal fun List<InputSurfaceElement>.scaled(factor: Float): List<InputSurfaceElement> = map { e ->
     fun anchor(centre: Float) = when { centre < 1f / 3f -> 0f; centre > 2f / 3f -> 1f; else -> .5f }
-    val w = (e.width * factor).coerceIn(.03f, 1f)
-    val h = (e.height * factor).coerceIn(.03f, 1f)
+    val w = (e.width * factor).coerceIn(.002f, 1f)
+    val h = (e.height * factor).coerceIn(.002f, 1f)
     val cx = e.x + e.width / 2
     val cy = e.y + e.height / 2
     val ax = anchor(cx)
