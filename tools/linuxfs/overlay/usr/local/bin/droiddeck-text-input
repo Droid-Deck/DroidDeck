@@ -305,11 +305,14 @@ class XBridge:
 
         if recipient_tagged:
             if recipient_generation is not None:
-                # v3 frames carry the generation captured with the request itself.
+                # v3 frames carry the generation captured with the request itself. The live
+                # generation file refines that check when published; cancellation covers the
+                # sender-shutdown case when it is unavailable.
                 frame_generation = str(recipient_generation)
 
                 def recipient_unchanged():
-                    return _recipient_unchanged(self, frame_generation)
+                    current = _read_control_number(self, "text-input-generation")
+                    return current is None or current == frame_generation
             else:
                 # v2 frames fall back to the expected-recipient sidecar.
                 def recipient_unchanged():

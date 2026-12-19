@@ -276,6 +276,7 @@ struct surface {
 
     int mapped;
     struct wl_list toplevel_link;
+    struct wl_list input_link;
     int keep_on_top;
     int x, y, placed;
     uint32_t hwnd;
@@ -297,6 +298,7 @@ struct surface {
 
 static struct wl_list g_surfaces;
 static struct wl_list g_toplevels;
+static struct wl_list g_input_toplevels;
 static struct surface *g_desktop;
 static uint32_t *g_zorder;
 static size_t g_zorder_count;
@@ -874,17 +876,12 @@ static struct surface *toplevel_by_hwnd(uint32_t hwnd) {
     return found;
 }
 
-static int reject_hwnd_collision(struct surface *s, uint32_t hwnd) {
+static int hwnd_claimed_elsewhere(const struct surface *s, uint32_t hwnd) {
     if (!hwnd) return 0;
-    int collision = 0;
     struct surface *other;
-    wl_list_for_each(other, &g_surfaces, link) {
-        if (other == s || other->hwnd != hwnd) continue;
-        other->hwnd = 0;
-        collision = 1;
-    }
-    if (collision) s->hwnd = 0;
-    return collision;
+    wl_list_for_each(other, &g_surfaces, link)
+        if (other != s && other->hwnd == hwnd) return 1;
+    return 0;
 }
 
 static void raise_kept_on_top(void);
@@ -897,7 +894,6 @@ static void apply_zorder(void) {
         wl_list_insert(g_toplevels.prev, &s->toplevel_link);
     }
     raise_kept_on_top();
-    note_key_target();
 }
 
 static void raise_kept_on_top(void) {
@@ -907,6 +903,17 @@ static void raise_kept_on_top(void) {
         if (s->keep_on_top && n < 4) { wl_list_remove(&s->toplevel_link); kept[n++] = s; }
     }
     for (int i = 0; i < n; i++) wl_list_insert(g_toplevels.prev, &kept[i]->toplevel_link);
+}
+
+/* Input targeting follows owner-authorized order; non-owner visual stacking cannot move it. */
+static void sync_input_toplevels(void) {
+    struct surface *s;
+    wl_list_for_each(s, &g_surfaces, link) {
+        wl_list_remove(&s->input_link);
+        wl_list_init(&s->input_link);
+    }
+    wl_list_for_each(s, &g_toplevels, toplevel_link)
+        wl_list_insert(g_input_toplevels.prev, &s->input_link);
 }
 
 static void map_toplevel(struct surface *s) {
@@ -924,6 +931,8 @@ static void map_toplevel(struct surface *s) {
     raise_kept_on_top();
     if (!g_desktop) g_key_target = s;
     apply_zorder();
+    sync_input_toplevels();
+    note_key_target();
     /* A new window changes the live raw target; the text recipient stays where it was. */
     text_input_refresh_live_target();
     text_input_publish_state();
@@ -940,6 +949,8 @@ static void unmap_toplevel(struct surface *s) {
     }
     wl_list_remove(&s->toplevel_link);
     wl_list_init(&s->toplevel_link);
+    wl_list_remove(&s->input_link);
+    wl_list_init(&s->input_link);
     if (g_ime_click == s) g_ime_click = NULL;
     text_input_begin_state_transition();
     note_key_target();
@@ -2067,7 +2078,7 @@ static void surface_resource_destroy(struct wl_resource *r) {
     if (g_ime_click == s) g_ime_click = NULL;
     if (g_pen.grab == s) g_pen.grab = NULL;
     droiddeck_text_input_surface_gone(r);
-    if (g_desktop == s) { g_desktop = NULL; droiddeck_log("desktop", "the desktop closed"); }
+    if (g_desktop == s) { g_desktop = NULL; note_key_target(); droiddeck_log("desktop", "the desktop closed"); }
     if (g_hud_surface == s) { g_hud_surface = NULL; droiddeck_on_game_surface(NULL, NULL); }
     if (g_hud_shm == s) g_hud_shm = NULL;
     constraints_surface_gone(s);
@@ -2151,6 +2162,7 @@ static void compositor_create_surface(struct wl_client *c, struct wl_resource *r
     wl_list_init(&s->children);
     wl_list_init(&s->child_link);
     wl_list_init(&s->toplevel_link);
+    wl_list_init(&s->input_link);
     wl_list_init(&s->pending_buffer_destroy.link);
     s->waiting_fd = -1;
     wl_list_init(&s->idle_buffer_destroy.link);
@@ -2518,10 +2530,9 @@ static void desktop_set_window(struct wl_client *c, struct wl_resource *r, struc
     struct surface *s = wl_resource_get_user_data(surface);
     if (!s) return;
     if (!caller_owns_desktop(c) && !caller_owns_window(c, s)) return;
-    if (reject_hwnd_collision(s, hwnd)) {
-        droiddeck_log("window", "%s tried to reuse HWND %#x already assigned to another surface",
+    if (hwnd_claimed_elsewhere(s, hwnd)) {
+        droiddeck_log("window", "%s reported a conflicting HWND %#x; keeping it ambiguous",
                    client_name(c), hwnd);
-        return;
     }
     if (s->placed && (s->x != x || s->y != y) && s->mapped && log_budget()) {
         char name[160];
@@ -2552,6 +2563,8 @@ static void desktop_set_zorder(struct wl_client *c, struct wl_resource *r, struc
     apply_zorder();
     /* Only the desktop owner may redirect typed text via a global stacking report. */
     if (owns_desktop) {
+        sync_input_toplevels();
+        note_key_target();
         droiddeck_text_input_refocus();
         note_ime_target();
         text_input_end_state_transition();
@@ -5017,7 +5030,7 @@ static void key_event_on(struct wl_resource *forced_surface, uint32_t evdev, int
     if (!target) target = g_desktop;
     if (!target) {
         struct surface *s;
-        wl_list_for_each_reverse(s, &g_toplevels, toplevel_link) { target = s; break; }
+        wl_list_for_each_reverse(s, &g_input_toplevels, input_link) { target = s; break; }
     }
     if (!target) return;
     struct wl_client *client = wl_resource_get_client(target->resource);
@@ -5255,7 +5268,7 @@ struct wl_resource *droiddeck_ime_target(void) {
     struct surface *s;
     if (g_ime_click && g_ime_click->mapped) return g_ime_click->resource;
     struct wl_client *shell = g_desktop ? wl_resource_get_client(g_desktop->resource) : NULL;
-    wl_list_for_each_reverse(s, &g_toplevels, toplevel_link)
+    wl_list_for_each_reverse(s, &g_input_toplevels, input_link)
         if (!shell || wl_resource_get_client(s->resource) != shell) return s->resource;
     return NULL;
 }
@@ -5268,7 +5281,7 @@ static void note_key_target(void) {
     if (!t && g_desktop) t = g_desktop->resource;
     if (!t) {
         struct surface *s;
-        wl_list_for_each_reverse(s, &g_toplevels, toplevel_link) { t = s->resource; break; }
+        wl_list_for_each_reverse(s, &g_input_toplevels, input_link) { t = s->resource; break; }
     }
     if (t == g_key_target_seen) return;
     g_key_target_seen = t;
@@ -5500,6 +5513,7 @@ static struct wl_listener g_client_created = { .notify = on_client_created };
 int droiddeck_wayland_run(void) {
     wl_list_init(&g_surfaces);
     wl_list_init(&g_toplevels);
+    wl_list_init(&g_input_toplevels);
     wl_list_init(&g_outputs);
     wl_list_init(&g_refresh_clients);
     wl_list_init(&g_constraints);

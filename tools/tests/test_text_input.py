@@ -872,6 +872,29 @@ class TextInputTest(unittest.TestCase):
             self.assertEqual([], taps,
                              "a frame whose captured generation moved must not tap")
 
+    def test_a_tagged_v3_frame_does_not_require_a_published_generation_file(self):
+        helper = runpy.run_path(str(HELPER))
+        bridge_type = helper["XBridge"]
+        taps = []
+        with tempfile.TemporaryDirectory() as directory:
+            class FakeBridge:
+                type_text = bridge_type.type_text
+                control_dir = directory
+
+                def state(self, name):
+                    return SimpleNamespace(handle=None, codes={ord("a"): 1})
+
+                def held_keys(self, handle):
+                    return set()
+
+                def _tap(self, handle, keycode):
+                    taps.append(keycode)
+                    return True
+
+            self.assertTrue(bridge_type.type_text(FakeBridge(), FakeBridge().state(None), "a",
+                                                  recipient_tagged=True, recipient_generation=4))
+            self.assertEqual([1], taps)
+
     def test_an_untagged_frame_ignores_a_stale_expected_sidecar(self):
         helper = runpy.run_path(str(HELPER))
         bridge_type = helper["XBridge"]
