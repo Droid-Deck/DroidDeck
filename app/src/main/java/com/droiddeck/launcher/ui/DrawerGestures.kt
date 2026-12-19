@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.Alignment.Absolute
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
@@ -24,7 +25,7 @@ internal fun DrawerEdgeSwipe(onBack: () -> Unit) {
     val density = LocalDensity.current
     val threshold = with(density) { 48.dp.toPx() }
     val strip = with(density) { 12.toDp() }
-    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.CenterEnd) {
+    Box(Modifier.fillMaxSize(), contentAlignment = Absolute.CenterRight) {
         Box(
             Modifier.fillMaxHeight().width(strip).testTag("drawer-edge")
                 .pointerInput(Unit) {
