@@ -175,10 +175,25 @@ class GuestLayout private constructor(
 
     private val held = HashMap<Long, Int>()
 
+    private val heldText = HashSet<Long>()
+
     fun untypable(event: KeyEvent): Int {
         if (fromLayoutKeyboard(event)) return 0
-        val ch = typedChar(event)
-        return if (ch > 0 && ch and KeyCharacterMap.COMBINING_ACCENT == 0 && ch !in typed) ch else 0
+        val id = event.deviceId.toLong() shl 32 or event.keyCode.toLong()
+        if (event.action == KeyEvent.ACTION_UP) return if (synchronized(held) { heldText.remove(id) }) 1 else 0
+        val meta = event.metaState
+        if (meta and (KeyEvent.META_CTRL_ON or KeyEvent.META_META_ON or KeyEvent.META_ALT_LEFT_ON) != 0) return 0
+        val typedAs = typedChar(event)
+        if (typedAs <= 0 || typedAs and KeyCharacterMap.COMBINING_ACCENT != 0 || typedAs in typed) return 0
+        val ch = if (event.deviceId > 0 && meta and KeyEvent.META_CAPS_LOCK_ON != 0) caseFlipped(typedAs) else typedAs
+        if (event.action == KeyEvent.ACTION_DOWN) synchronized(held) { heldText.add(id) }
+        return ch
+    }
+
+    private fun caseFlipped(ch: Int): Int = when {
+        Character.isLowerCase(ch) -> Character.toUpperCase(ch)
+        Character.isUpperCase(ch) -> Character.toLowerCase(ch)
+        else -> ch
     }
 
     private fun typedChar(event: KeyEvent): Int {

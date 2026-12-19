@@ -167,6 +167,31 @@ class GuestLayoutTest {
         assertEquals(emptyList<Pair<Int, Boolean>>(), sent)
     }
 
+    @Test fun shortcutsAreNotSentAsText() {
+        GuestLayout.active = russian().build(deviceId = 7)!!
+        val text = mutableListOf<String>()
+        val meta = KeyEvent.META_CTRL_ON or KeyEvent.META_CTRL_LEFT_ON
+        GuestKeys.send(event(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_A, 9, meta), sendText = { text += it }) { _, _ -> }
+        assertEquals(emptyList<String>(), text)
+    }
+
+    @Test fun capsLockAppliesToFallbackText() {
+        GuestLayout.active = russian().build(deviceId = 7)!!
+        val text = mutableListOf<String>()
+        GuestKeys.send(event(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_A, 9, KeyEvent.META_CAPS_LOCK_ON), sendText = { text += it }) { _, _ -> }
+        assertEquals(listOf("A"), text)
+    }
+
+    @Test fun aTextKeyReleaseIsSwallowedEvenAfterTheModifiersChange() {
+        GuestLayout.active = russian().build(deviceId = 7)!!
+        val sent = mutableListOf<Pair<Int, Boolean>>()
+        val text = mutableListOf<String>()
+        GuestKeys.send(event(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_A, 9), sendText = { text += it }) { c, d -> sent += c to d }
+        GuestKeys.send(event(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_A, 9, KeyEvent.META_CTRL_ON), sendText = { text += it }) { c, d -> sent += c to d }
+        assertEquals(listOf("a"), text)
+        assertEquals(emptyList<Pair<Int, Boolean>>(), sent)
+    }
+
     @Test fun aReleaseWithoutALayoutUndoesTheActiveLayoutsPress() {
         val layout = german().build(deviceId = 7)!!
         GuestLayout.active = layout
