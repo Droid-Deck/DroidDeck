@@ -4110,6 +4110,7 @@
     <string name="session_end_fex_kernel">Programy x86 i klient Steam x86-64 działają przez FEX, którego nie można uruchomić, ponieważ jądro Linuksa tego urządzenia (%1$s) nie udostępnia rejestrów identyfikacji CPU (brak cpuid).</string>
     <string name="session_end_vulkan_device">Sterownik graficzny Linux nie znalazł używalnego urządzenia Vulkan. Sprawdź, czy wybrany sterownik GPU Linux obsługuje to GPU.</string>
     <string name="session_end_gpu_unsupported">Tej sesji nie można uruchomić, bo w bieżącej konfiguracji to GPU nie ma zgodnego sterownika Vulkan dla Linux. Sterowniki Adreno Turnip nie mogą włączyć obsługi GPU MediaTek/Mali.</string>
+    <string name="session_end_inet_blocked">Android blokuje dostęp DroidDecka do sieci, co zatrzymuje także wewnętrzne połączenia lokalne Steam. Zezwól DroidDeckowi na dostęp do sieci lub danych mobilnych w Informacje o aplikacji, a następnie spróbuj ponownie.</string>
     <string name="setup_group_memory">Pamięć</string>
     <string name="setup_clear_cached">Zamykaj aplikacje z pamięci podręcznej przed sesją</string>
     <string name="setup_clear_cached_hint">Na początku sesji DroidDeck zamyka aplikacje, które Android trzyma w tle, aby gra miała więcej pamięci. Debugowanie bezprzewodowe musi być włączone.</string>

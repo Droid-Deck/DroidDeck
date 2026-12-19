@@ -4008,6 +4008,7 @@
     <string name="session_end_fex_kernel">x86 程序和 x86-64 Steam 客户端通过 FEX 运行，而 FEX 无法在此设备的 Linux 内核（%1$s）上运行。</string>
     <string name="session_end_vulkan_device">Linux 图形驱动未找到可用的 Vulkan 设备。请确认所选 Linux GPU 驱动支持这颗 GPU。</string>
     <string name="session_end_gpu_unsupported">当前配置缺少兼容这颗 GPU 的 Linux Vulkan 驱动，会话无法启动。Adreno Turnip 驱动不能为联发科／Mali GPU 增加支持。</string>
+    <string name="session_end_inet_blocked">Android 正在阻止 DroidDeck 访问网络，这也会阻断 Steam 的内部本地连接。请在“应用信息”中允许 DroidDeck 使用网络或移动数据，然后重试。</string>
     <string name="setup_group_memory">内存</string>
     <string name="setup_clear_cached">会话前关闭缓存的应用</string>
     <string name="setup_clear_cached_hint">会话开始时关闭 Android 留在后台的应用，让游戏有更多内存可用。需要开启无线调试。</string>

@@ -4031,6 +4031,7 @@
     <string name="session_end_fex_kernel">x86 programları ve x86-64 Steam istemcisi FEX üzerinden çalışır; bu cihazın Linux çekirdeği (%1$s) CPU kimlik kayıtlarını sunmadığı için FEX çalışamaz (cpuid eksik).</string>
     <string name="session_end_vulkan_device">Linux grafik sürücüsü kullanılabilir bir Vulkan cihazı bulamadı. Seçilen Linux GPU sürücüsünün bu GPU\'yu desteklediğini kontrol edin.</string>
     <string name="session_end_gpu_unsupported">Bu GPU için geçerli kurulumda uyumlu bir Linux Vulkan sürücüsü olmadığından bu oturum başlatılamıyor. Adreno Turnip sürücüleri MediaTek/Mali GPU\'lar için destek sağlayamaz.</string>
+    <string name="session_end_inet_blocked">Android, DroidDeck\'in ağ erişimini engelliyor; bu durum Steam\'in dahili yerel bağlantılarını da durduruyor. Uygulama bilgileri içinden DroidDeck için ağ veya mobil veri erişimine izin verip tekrar deneyin.</string>
     <string name="setup_group_memory">Bellek</string>
     <string name="setup_clear_cached">Oturumdan önce önbellekteki uygulamaları kapat</string>
     <string name="setup_clear_cached_hint">Bir oturum başladığında DroidDeck, Android\'in arka planda tuttuğu uygulamaları kapatır; böylece oyuna daha fazla bellek kalır. Kablosuz hata ayıklama açık olmalıdır.</string>

@@ -4002,6 +4002,7 @@
     <string name="session_end_fex_kernel">Program x86 dan klien Steam x86-64 berjalan melalui FEX, yang tidak dapat dijalankan kerana kernel Linux peranti ini (%1$s) tidak mendedahkan daftar ID CPU (cpuid tiada).</string>
     <string name="session_end_vulkan_device">Pemacu grafik Linux tidak menemui peranti Vulkan yang boleh digunakan. Pastikan pemacu GPU Linux yang dipilih menyokong GPU ini.</string>
     <string name="session_end_gpu_unsupported">Sesi ini tidak dapat bermula kerana GPU ini tiada pemacu Vulkan Linux yang serasi dalam persediaan semasa. Pemacu Adreno Turnip tidak dapat mendayakan sokongan untuk GPU MediaTek/Mali.</string>
+    <string name="session_end_inet_blocked">Android menyekat akses rangkaian DroidDeck, yang turut menghentikan sambungan setempat dalaman Steam. Benarkan akses rangkaian atau data mudah alih untuk DroidDeck dalam Maklumat apl, kemudian cuba lagi.</string>
     <string name="setup_group_memory">Memori</string>
     <string name="setup_clear_cached">Tutup apl dalam cache sebelum sesi</string>
     <string name="setup_clear_cached_hint">Apabila sesi bermula, DroidDeck menutup apl yang disimpan Android di latar belakang supaya permainan mendapat lebih banyak memori. Debugging Wayarles mesti dihidupkan.</string>

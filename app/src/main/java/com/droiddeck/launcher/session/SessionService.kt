@@ -592,6 +592,13 @@ class SessionService : Service() {
             stopSession(-1, gen)
             return
         }
+        if (SessionState.mode == MODE_STEAM && InetSocketProbe.isBlocked()) {
+            val message = getString(R.string.session_end_inet_blocked)
+            Log.e(TAG, "AF_INET socket creation blocked (EPERM/EACCES); per-app network access prevents Steam loopback IPC")
+            failSession(gen, InetSocketProbe.FAILURE_CODE, message, -1)
+            stopSession(-1, gen)
+            return
+        }
         SessionPrefs.ensurePowerVrAutoDriversAfterGpuQuery(this)
         if (!com.droiddeck.launcher.core.DeviceSupport.adreno()) {
             com.droiddeck.launcher.gpu.VulkanInfo.query()["api"]?.let { SessionPrefs.setHostVulkanApi(this, it) }

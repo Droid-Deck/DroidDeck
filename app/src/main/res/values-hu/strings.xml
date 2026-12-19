@@ -4032,6 +4032,7 @@
     <string name="session_end_fex_kernel">Az x86-os programok és az x86-64-es Steam-kliens a FEX-en keresztül futnak, amely nem indítható el, mert az eszköz Linux-kernelje (%1$s) nem teszi elérhetővé a CPU-azonosító regisztereket (hiányzik a cpuid).</string>
     <string name="session_end_vulkan_device">A Linux grafikus illesztőprogram nem talált használható Vulkan-eszközt. Ellenőrizze, hogy a kiválasztott Linux GPU-illesztőprogram támogatja-e ezt a GPU-t.</string>
     <string name="session_end_gpu_unsupported">Ez a munkamenet nem indulhat el, mert ehhez a GPU-hoz nincs kompatibilis Linux Vulkan-illesztőprogram a jelenlegi beállításban. Az Adreno Turnip illesztőprogramok nem tudják engedélyezni a MediaTek/Mali GPU-k támogatását.</string>
+    <string name="session_end_inet_blocked">Az Android blokkolja a DroidDeck hálózati hozzáférését, ami a Steam belső helyi kapcsolatait is megakadályozza. Engedélyezze a DroidDeck hálózati vagy mobiladat-hozzáférését az Alkalmazásinformáció menüben, majd próbálja újra.</string>
     <string name="setup_group_memory">Memória</string>
     <string name="setup_clear_cached">Gyorsítótárazott alkalmazások bezárása munkamenet előtt</string>
     <string name="setup_clear_cached_hint">Munkamenet indításakor a DroidDeck bezárja azokat az alkalmazásokat, amelyeket az Android a háttérben tart, így a játéknak több memória jut. A vezeték nélküli hibakeresésnek bekapcsolva kell lennie.</string>

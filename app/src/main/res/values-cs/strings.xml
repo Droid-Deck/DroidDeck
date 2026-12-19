@@ -4114,6 +4114,7 @@
     <string name="session_end_fex_kernel">Programy x86 a klient Steam x86-64 běží přes FEX, který nelze spustit, protože linuxové jádro tohoto zařízení (%1$s) nezpřístupňuje registry identifikace CPU (chybí cpuid).</string>
     <string name="session_end_vulkan_device">Grafický ovladač Linuxu nenašel použitelné zařízení Vulkan. Zkontrolujte, zda vybraný ovladač GPU pro Linux toto GPU podporuje.</string>
     <string name="session_end_gpu_unsupported">Tuto relaci nelze spustit, protože toto GPU nemá v aktuálním nastavení kompatibilní ovladač Vulkan pro Linux. Ovladače Adreno Turnip nemohou zapnout podporu GPU MediaTek/Mali.</string>
+    <string name="session_end_inet_blocked">Android blokuje síťový přístup DroidDecku, což zastavuje i interní místní připojení Steamu. Povolte DroidDecku přístup k síti nebo mobilním datům v Informace o aplikaci a zkuste to znovu.</string>
     <string name="setup_group_memory">Paměť</string>
     <string name="setup_clear_cached">Zavřít aplikace v mezipaměti před relací</string>
     <string name="setup_clear_cached_hint">Při spuštění relace DroidDeck zavře aplikace, které Android drží na pozadí, aby hra měla více paměti. Musí být zapnuté Bezdrátové ladění.</string>

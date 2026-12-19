@@ -4034,6 +4034,7 @@
     <string name="session_end_fex_kernel">x86 प्रोग्राम और x86-64 Steam क्लाइंट FEX के ज़रिए चलते हैं। FEX नहीं चल सकता, क्योंकि इस डिवाइस का Linux कर्नेल (%1$s) CPU ID रजिस्टर उपलब्ध नहीं कराता (cpuid मौजूद नहीं है)।</string>
     <string name="session_end_vulkan_device">Linux ग्राफ़िक्स ड्राइवर को इस्तेमाल लायक Vulkan डिवाइस नहीं मिला। जांचें कि चुना गया Linux GPU ड्राइवर इस GPU का समर्थन करता है।</string>
     <string name="session_end_gpu_unsupported">यह सेशन शुरू नहीं हो सकता क्योंकि मौजूदा सेटअप में इस GPU के लिए कोई कम्पैटिबल Linux Vulkan ड्राइवर नहीं है। Adreno Turnip ड्राइवर MediaTek/Mali GPU का समर्थन चालू नहीं कर सकते।</string>
+    <string name="session_end_inet_blocked">Android, DroidDeck की नेटवर्क पहुँच को ब्लॉक कर रहा है, जिससे Steam के आंतरिक लोकल कनेक्शन भी रुक जाते हैं। ऐप्लिकेशन की जानकारी में DroidDeck के लिए नेटवर्क या मोबाइल डेटा की अनुमति दें, फिर पुनः प्रयास करें।</string>
     <string name="setup_group_memory">मेमोरी</string>
     <string name="setup_clear_cached">सेशन से पहले कैश्ड ऐप बंद करें</string>
     <string name="setup_clear_cached_hint">सेशन शुरू होने पर DroidDeck उन ऐप को बंद कर देता है जिन्हें Android बैकग्राउंड में रखता है, ताकि गेम को ज़्यादा मेमोरी मिले। वायरलेस डीबगिंग चालू होनी चाहिए।</string>

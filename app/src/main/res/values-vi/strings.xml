@@ -4003,6 +4003,7 @@
     <string name="session_end_fex_kernel">Các chương trình x86 và ứng dụng Steam x86-64 chạy qua FEX, nhưng FEX không thể chạy trên nhân Linux của thiết bị này (%1$s).</string>
     <string name="session_end_vulkan_device">Driver đồ họa Linux không tìm thấy thiết bị Vulkan dùng được. Hãy kiểm tra driver GPU Linux đã chọn có hỗ trợ GPU này không.</string>
     <string name="session_end_gpu_unsupported">Không thể bắt đầu phiên vì GPU này không có driver Vulkan Linux tương thích trong thiết lập hiện tại. Driver Adreno Turnip không thể bật hỗ trợ cho GPU MediaTek/Mali.</string>
+    <string name="session_end_inet_blocked">Android đang chặn quyền truy cập mạng của DroidDeck, điều này cũng ngăn các kết nối nội bộ của Steam. Hãy cho phép DroidDeck truy cập mạng hoặc dữ liệu di động trong Thông tin ứng dụng rồi thử lại.</string>
     <string name="setup_group_memory">Bộ nhớ</string>
     <string name="setup_clear_cached">Đóng ứng dụng đã lưu đệm trước phiên</string>
     <string name="setup_clear_cached_hint">Khi phiên bắt đầu, DroidDeck đóng các ứng dụng mà Android giữ ở nền để game có thêm bộ nhớ. Phải bật Gỡ lỗi qua mạng không dây.</string>
