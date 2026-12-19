@@ -64,6 +64,8 @@ steam_ui_priority() {
 
 edit_openvr_paths() {
     mkdir -p "$HOME/.config/openvr"
+    (
+    flock 6
     python3 - "$1" "$HOME/.config/openvr/openvrpaths.vrpath" "$HOME/.local/share/Steam/config" "$driver" "$logs" "$steamvr" <<'PY'
 import json
 import os
@@ -106,6 +108,8 @@ if mode == 'unregister':
             pass
         sys.exit(0)
 else:
+    if mode == 'register' and items('runtime') and steamvr not in items('runtime'):
+        sys.exit(0)
     merged('config', config)
     merged('external_drivers', driver)
     merged('log', logs)
@@ -125,15 +129,12 @@ except BaseException:
         pass
     raise
 PY
+    ) 6>"$HOME/.config/openvr/.openvrpaths.lock"
 }
 
 register_openvr() {
     installed || { unregister_openvr; return 0; }
     [ -f "$driver/bin/linuxarm64/driver_droiddeck.so" ] || { unregister_openvr; return 0; }
-    if [ "${1:-}" != force ] && [ -f "$HOME/.config/openvr/openvrpaths.vrpath" ] && \
-        ! grep -qF "\"$steamvr\"" "$HOME/.config/openvr/openvrpaths.vrpath" 2>/dev/null; then
-        return 0
-    fi
     edit_openvr_paths "${1:-register}"
 }
 
