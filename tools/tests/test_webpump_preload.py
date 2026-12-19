@@ -252,6 +252,7 @@ class WebpumpPreloadTest(unittest.TestCase):
         if not hasattr(type(self), "browser"):
             type(self).browser = self.run_program("steamwebhelper")
         out = type(self).browser
+        self.assertGreaterEqual(int(out["idle"]), 5)
         self.assertLess(int(out["idle"]), 20)
         return out
 
