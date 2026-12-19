@@ -46,6 +46,7 @@ import androidx.compose.foundation.relocation.BringIntoViewRequester
 import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.SportsEsports
 import androidx.compose.material.icons.filled.Extension
 import androidx.compose.material.icons.filled.Build
@@ -201,6 +202,7 @@ internal fun SideRail(
 internal fun railLabelIcon(key: String): Pair<Int, ImageVector> = when (key) {
     "steam" -> R.string.rail_steam to Icons.Filled.SportsEsports
     "games" -> R.string.rail_games to Icons.Filled.GridView
+    "compatibility" -> R.string.compat_title to Icons.Filled.CheckCircle
     "frozen" -> R.string.frozen_session to Icons.Outlined.Save
     "soundtracks" -> R.string.rail_music to SoundtrackIcon
     "stores" -> R.string.rail_stores to Icons.Filled.LocalOffer

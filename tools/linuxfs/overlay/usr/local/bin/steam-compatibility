@@ -726,6 +726,10 @@ if [ "${SteamAppId:-}" = 1091500 ]; then
   fi
 fi
 mkdir -p "$data/logs"
+if [ -n "${DD_LAUNCH_DIR:-}" ] && [ -n "${SteamAppId:-}" ]; then
+  echo "$SteamAppId
+Machlator" > "$DD_LAUNCH_DIR/compat-current" || :
+fi
 if [ -z "${MACHLATOR_STEAM_LIBDIR:-}" ] && [ -f "${STEAM_COMPAT_CLIENT_INSTALL_PATH:-$HOME/.local/share/Steam}/linuxarm64/steamclient.so" ]; then
   export MACHLATOR_STEAM_LIBDIR=${STEAM_COMPAT_CLIENT_INSTALL_PATH:-$HOME/.local/share/Steam}/linuxarm64
 fi
