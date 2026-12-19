@@ -10,14 +10,16 @@ import java.nio.file.StandardCopyOption
 
 /**
  * macOS arm64 games through Steam: stages the Machlator runtime from its add-on pack into the rootfs, where
- * steam-compatibility registers it as the "Machlator macOS" compatibility tool. Machlator needs an Adreno 7xx or 8xx.
+ * steam-compatibility registers it as the "Machlator macOS" compatibility tool. Machlator runs on any Adreno (Turnip).
  */
 object MacGames {
     private const val TAG = "MacGames"
     internal const val DIR = "usr/local/lib/droiddeck-machlator"
+    private val ADRENO = setOf(
+        GpuInfo.Family.A8XX, GpuInfo.Family.A7XX, GpuInfo.Family.A7XX_LOW, GpuInfo.Family.A6XX, GpuInfo.Family.ADRENO_UNKNOWN,
+    )
 
-    internal fun supported(family: GpuInfo.Family): Boolean =
-        family == GpuInfo.Family.A7XX || family == GpuInfo.Family.A8XX
+    internal fun supported(family: GpuInfo.Family): Boolean = family in ADRENO
 
     /**
      * Before the session's steam-compatibility runs. A downloaded pack is staged as soon as it lands; the session's
@@ -52,6 +54,22 @@ object MacGames {
         // Never create the rootfs above the target: during a runtime update the root is renamed away, and recreating
         // it makes the installer's swap fail. Every write below fails instead while the root is missing.
         if (!target.isDirectory && !target.mkdir()) return false
+        // The runtime opens lib/ beside itself first (FFmpeg for movies).
+        val lib = File(target, "lib")
+        val libStaged = File(target, "lib.staged")
+        libStaged.deleteRecursively()
+        val libs = File(pack, "lib")
+        if (libs.isDirectory && !runCatching { libs.copyRecursively(libStaged, overwrite = true) }.getOrDefault(false)) {
+            libStaged.deleteRecursively()
+            Log.w(TAG, "could not stage the runtime's libraries into $target")
+            return false
+        }
+        lib.deleteRecursively()
+        if (libStaged.exists() && !libStaged.renameTo(lib)) {
+            libStaged.deleteRecursively()
+            Log.w(TAG, "could not stage the runtime's libraries into $target")
+            return false
+        }
         val staged = File(target, "machlator.staged")
         File(pack, "machlator").inputStream().use { input -> staged.outputStream().use { input.copyTo(it) } }
         staged.setExecutable(true, false)

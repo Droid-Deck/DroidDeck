@@ -155,15 +155,19 @@ object HostProcess {
     }
 
     @JvmStatic
-    fun pidOf(process: Process): Int = try {
-        val field = process.javaClass.getDeclaredField("pid")
-        field.isAccessible = true
-        val pid = field.getInt(process)
-        field.isAccessible = false
-        pid
-    } catch (e: Exception) {
-        -1
-    }
+    fun pidOf(process: Process): Int =
+        listOf<(Process) -> Int?>(::publicPid, ::fieldPid, ::printedPid).firstNotNullOfOrNull { read ->
+            runCatching { read(process) }.getOrNull()?.takeIf { it > 0 }
+        } ?: -1
+
+    private fun publicPid(process: Process): Int =
+        (Process::class.java.getMethod("pid").invoke(process) as Long).toInt()
+
+    private fun fieldPid(process: Process): Int =
+        process.javaClass.getDeclaredField("pid").apply { isAccessible = true }.getInt(process)
+
+    private fun printedPid(process: Process): Int? =
+        Regex("pid=(\\d+)").find(process.toString())?.groupValues?.get(1)?.toInt()
 
     @JvmStatic
     fun split(command: String): List<String> {

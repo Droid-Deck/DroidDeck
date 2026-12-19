@@ -86,7 +86,10 @@ open class GuestWorker : Service() {
         }
     }
 
-    override fun onBind(intent: Intent): IBinder = binder
+    override fun onBind(intent: Intent): IBinder {
+        runCatching { com.droiddeck.launcher.session.ThreadSignals.prepare() }
+        return binder
+    }
 
     private fun exec(argv: Array<String>, env: Array<String>, fds: List<ParcelFileDescriptor?>, targets: IntArray, fillBinderFd: Boolean,
                      nice: Int) {
@@ -136,6 +139,10 @@ open class GuestWorker : Service() {
             // BIND_IMPORTANT is scheduled as the top app); the program and its threads would keep it and
             // run ahead of the game. They get the asker's priority instead, as a forked child would.
             runCatching { Process.setThreadPriority(nice) }
+            // Workers fork from Android's zygote with signal 36 (Android's platform profiler signal)
+            // caught, which execve resets to SIG_DFL. Ignore it before execve so the launch shell,
+            // BASH_ENV, PLACE_FDS, and the exec'd guest program all inherit SIG_IGN.
+            runCatching { com.droiddeck.launcher.session.ThreadSignals.ignoreSignal(ANDROID_PROFILER_SIGNAL) }
             val table = tableAt?.let { at -> "DDH_TABLE=$at:" + tableSpec!!.removePrefix("DDH_TABLE=").substringAfter(':') }
             // bash reads BASH_ENV before the spawn shell's first step: with fds still to place, the shell gets it
             // under another name and reads it once they are in place.
@@ -192,6 +199,7 @@ open class GuestWorker : Service() {
         private val BINDER_DEVICES = setOf("/dev/binder", "/dev/hwbinder", "/dev/vndbinder")
         private const val BINDER_FDS = 900
         private const val MOVED_FDS = 1200
+        private const val ANDROID_PROFILER_SIGNAL = 36
         private const val TAG = "GuestWorker"
         private val kept = ArrayList<ParcelFileDescriptor>()
 
@@ -467,6 +475,16 @@ object GuestWorkers {
         "if [ -n \"\${${GuestWorker.BASH_ENV_VAR}+x}\" ]; then export BASH_ENV=\"\$${GuestWorker.BASH_ENV_VAR}\"; " +
         // as bash's own startup: a file that is not there is skipped, and errexit does not end the shell in it
         "unset ${GuestWorker.BASH_ENV_VAR}; if [ -r \"\$BASH_ENV\" ]; then . \"\$BASH_ENV\" || :; fi; fi;"
+
+    // Belt-and-suspenders alongside GuestWorker.exec ignoring signal 36 before execve; placed
+    // before PLACE_FDS so deferred BASH_ENV also runs with signal 36 ignored.
+    internal fun spawnArgs(cwd: String, file: String, argv: List<String>): List<String> =
+        if (file.isNotEmpty()) {
+            listOf("-c", "trap '' 36; $PLACE_FDS unset DDH_WRAPPER; cd -- \"\$1\" 2>/dev/null; a=\$2; f=\$3; shift 3; exec -a \"\$a\" \"\$f\" \"\$@\"",
+                "droiddeck-spawn", cwd, argv[0], file) + argv.drop(1)
+        } else {
+            listOf("-c", "trap '' 36; $PLACE_FDS unset DDH_WRAPPER; cd -- \"\$1\" 2>/dev/null; shift; exec \"\$@\"", "droiddeck-spawn", cwd) + argv
+        }
     private val receiving = java.util.concurrent.atomic.AtomicInteger()
     private val connections = java.util.concurrent.Executors.newSingleThreadExecutor { Thread(it, "guest-worker-binder").apply { isDaemon = true } }
     @Volatile private var server: Thread? = null
@@ -746,7 +764,50 @@ object GuestWorkers {
 
     private fun reportEnd(app: Context, slot: Slot) {
         val onExit = slot.onExit ?: return
-        Thread({ onExit(exitStatus(app, slot.pid)) }, "guest-worker-exit").start()
+        Thread({
+            val status = exitStatus(app, slot.pid)
+            Log.i(TAG, "worker ${slot.index} (pid ${slot.pid}) ended: ${endCause(app, slot.pid, status)}")
+            onExit(status)
+        }, "guest-worker-exit").start()
+    }
+
+    // Android's kill reports for a worker (am_kill "empty #1") come after the program is already gone:
+    // what ended it is in its exit record (the low-memory killer, a signal, its own exit).
+    private fun endCause(app: Context, pid: Int, status: Int): String {
+        if (android.os.Build.VERSION.SDK_INT < 30) return endCode(status, false)
+        val info = runCatching {
+            app.getSystemService(ActivityManager::class.java).getHistoricalProcessExitReasons(app.packageName, pid, 1).firstOrNull()
+        }.getOrNull() ?: return endCode(status, false)
+        val code = endCode(status, status == OsConstants.SIGKILL && waitStatus(info.reason, info.status) == null)
+        val reason = when (info.reason) {
+            android.app.ApplicationExitInfo.REASON_EXIT_SELF -> "exited"
+            android.app.ApplicationExitInfo.REASON_SIGNALED -> "signaled"
+            android.app.ApplicationExitInfo.REASON_LOW_MEMORY -> "low-memory killer"
+            android.app.ApplicationExitInfo.REASON_CRASH_NATIVE -> "native crash"
+            android.app.ApplicationExitInfo.REASON_OTHER -> "killed by Android"
+            else -> "reason ${info.reason}"
+        }
+        return "$code, $reason" + (info.description?.let { " ($it)" } ?: "")
+    }
+
+    internal fun endCode(status: Int, assumedKill: Boolean): String = when {
+        status < 0 -> "status unknown"
+        assumedKill -> "killed, no signal recorded"
+        status and 0x7f == 0 -> "exit ${(status shr 8) and 0xff}"
+        else -> "signal ${status and 0x7f}"
+    }
+
+    /**
+     * A wait status from an exit record, or null while Android may still complete it. Android records
+     * the death first and the zygote's status later: as UNKNOWN, 0, or, when the app unbound the worker
+     * before Android saw its program exit, as its own kill of an empty process (OTHER, "too many
+     * empty", 0), and then EXIT_SELF with the exit code or the signal.
+     */
+    internal fun waitStatus(reason: Int, status: Int): Int? = when {
+        // an exit code only when the process exited itself; a signal number otherwise (a native crash)
+        reason == android.app.ApplicationExitInfo.REASON_EXIT_SELF -> (status and 0xff) shl 8
+        status in 1..64 -> status and 0x7f
+        else -> null
     }
 
     /** The worker's exit as a wait status (exit code << 8, or the signal), -1 when unknown. */
@@ -757,12 +818,7 @@ object GuestWorkers {
         repeat(20) {
             am.getHistoricalProcessExitReasons(app.packageName, pid, 1).firstOrNull()?.let {
                 recorded = true
-                // an exit code only when the process exited itself; a signal number otherwise (a native crash)
-                if (it.reason == android.app.ApplicationExitInfo.REASON_EXIT_SELF) return (it.status and 0xff) shl 8
-                if (it.status in 1..64) return it.status and 0x7f
-                // Android records the death first and the zygote's status later (as UNKNOWN, 0, then
-                // EXIT_SELF): a reason without a status may still be completed
-                if (it.reason != android.app.ApplicationExitInfo.REASON_UNKNOWN) return OsConstants.SIGKILL
+                waitStatus(it.reason, it.status)?.let { status -> return status }
             }
             Thread.sleep(50)
         }
@@ -978,12 +1034,7 @@ object GuestWorkers {
                 return
             }
             val shell = listOf("/usr/bin/bash", "/bin/bash").first { File(root, it.removePrefix("/")).isFile }
-            val args = if (file.isNotEmpty()) {
-                listOf("-c", "$PLACE_FDS unset DDH_WRAPPER; cd -- \"\$1\" 2>/dev/null; a=\$2; f=\$3; shift 3; exec -a \"\$a\" \"\$f\" \"\$@\"",
-                    "droiddeck-spawn", cwd, argv[0], file) + argv.drop(1)
-            } else {
-                listOf("-c", "$PLACE_FDS unset DDH_WRAPPER; cd -- \"\$1\" 2>/dev/null; shift; exec \"\$@\"", "droiddeck-spawn", cwd) + argv
-            }
+            val args = spawnArgs(cwd, file, argv)
             val command = NativeGuest.command(root, shell, args)
             env["DDNATV_REAL_EXE"] = File(root, shell.removePrefix("/")).path
             // The hook restores these in the program (tools/nativeguest/hook/handoff.c).

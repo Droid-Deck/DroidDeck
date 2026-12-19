@@ -20,7 +20,11 @@ static int sc_layer_present_pass(const struct vkp_draw *draws, int n, int w, int
     return pass_result;
 }
 static int render_impl(int w, int h, const struct vkp_draw *draws, int n,
-                       const void *hdr, int *how) { fallback_calls++; return 17; }
+                       const void *hdr, int *how, int fifo_copy) {
+    assert(!fifo_copy);
+    fallback_calls++;
+    return 17;
+}
 
 #include "vkp_render_under_test.inc"
 
