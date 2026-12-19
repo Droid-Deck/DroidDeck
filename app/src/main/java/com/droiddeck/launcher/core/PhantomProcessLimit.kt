@@ -21,8 +21,6 @@ object PhantomProcessLimit {
     private const val MAX_PHANTOM = "2147483647"
     private const val PREFS = "phantom-process-limit"
     private const val PREF_ANDROID_12_OFF = "android12-off"
-    private const val PREFS = "phantom-process-limit"
-    private const val PREF_ANDROID_12_OFF = "android12-off"
 
     fun usesDeviceConfig(sdk: Int = Build.VERSION.SDK_INT): Boolean = sdk == Build.VERSION_CODES.S
 
@@ -59,22 +57,12 @@ object PhantomProcessLimit {
         context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putBoolean(PREF_ANDROID_12_OFF, off).apply()
     }
 
-    fun rememberAndroid12(context: Context, off: Boolean) {
-        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putBoolean(PREF_ANDROID_12_OFF, off).apply()
-    }
-
     fun read(context: Context, sdk: Int = Build.VERSION.SDK_INT): PhantomProcessStatus {
         if (sdk < Build.VERSION_CODES.S) return PhantomProcessStatus.NOT_APPLICABLE
         val status = readSetting(context, sdk)
         return if (status != PhantomProcessStatus.DISABLED && com.droiddeck.launcher.runtime.GuestWorkers.limitHandled(context))
             PhantomProcessStatus.UNCOUNTED else status
     }
-
-    fun setting(context: Context, sdk: Int = Build.VERSION.SDK_INT): PhantomProcessStatus =
-        if (sdk < Build.VERSION_CODES.S) PhantomProcessStatus.NOT_APPLICABLE else readSetting(context, sdk)
-
-    fun workersWanted(setting: PhantomProcessStatus, producerFences: Boolean): Boolean =
-        setting != PhantomProcessStatus.DISABLED || producerFences
 
     private fun readSetting(context: Context, sdk: Int): PhantomProcessStatus {
         if (usesDeviceConfig(sdk)) {
@@ -95,8 +83,11 @@ object PhantomProcessLimit {
     }
 
     fun android12Status(rememberedOff: Boolean, global: String?, override: String?): PhantomProcessStatus =
-        if (rememberedOff || status(global, override) == PhantomProcessStatus.DISABLED) PhantomProcessStatus.DISABLED
-        else PhantomProcessStatus.UNREADABLE
+        when (status(global, override)) {
+            PhantomProcessStatus.DISABLED -> PhantomProcessStatus.DISABLED
+            PhantomProcessStatus.ENABLED -> PhantomProcessStatus.ENABLED
+            else -> PhantomProcessStatus.UNREADABLE
+        }
 
     fun status(global: String?, override: String?): PhantomProcessStatus {
         val value = global?.trim()?.lowercase()?.takeIf { it.isNotEmpty() }
