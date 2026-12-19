@@ -3,12 +3,37 @@
 #include <assert.h>
 
 static unsigned draws, barriers, updates;
+static int fail_chunk;
+void *__real_malloc(size_t);
+void *__wrap_malloc(size_t size) {
+  if (fail_chunk && size >= 8192) {
+    fail_chunk = 0;
+    return NULL;
+  }
+  return __real_malloc(size);
+}
+
+static void *grow_table(void *unused) {
+  pthread_mutex_lock(&recs_lock);
+  size_t initial = scap;
+  for (uint64_t h = 100; scap == initial; h++) assert(state_get(h, 1) != &state_sink);
+  pthread_mutex_unlock(&recs_lock);
+  return NULL;
+}
+
+static int grow_during_draw;
 static VkResult begin(VkCommandBuffer cb, const VkCommandBufferBeginInfo *info) { return VK_SUCCESS; }
 static VkResult end(VkCommandBuffer cb) { return VK_SUCCESS; }
 static VkResult reset(VkCommandBuffer cb, VkCommandBufferResetFlags flags) { return VK_SUCCESS; }
 static VkResult reset_pool(VkDevice dev, VkCommandPool pool, VkCommandPoolResetFlags flags) { return VK_SUCCESS; }
 
 static void draw(VkCommandBuffer cb, uint32_t count, uint32_t instances, uint32_t first, uint32_t instance) {
+  if (grow_during_draw) {
+    pthread_t thread;
+    grow_during_draw = 0;
+    assert(!pthread_create(&thread, NULL, grow_table, NULL));
+    assert(!pthread_join(thread, NULL));
+  }
   assert(first == draws % 256);
   draws++;
 }
@@ -46,6 +71,7 @@ int main(void) {
     CALL(vkCmdPipelineBarrier2)(a, &dep);
     memory.srcStageMask = 0;
     dep.memoryBarrierCount = 0;
+    grow_during_draw = !cycle;
     for (unsigned i = 0; i < 256; i++) CALL(vkCmdDraw)(a, 3, 1, i, 0);
     unsigned char bytes[8192] = {0};
     bytes[8191] = 42;
@@ -81,5 +107,15 @@ int main(void) {
     assert(!state_get(2, 0)->commands && !state_get(2, 0)->begin);
     assert(!recs_incomplete);
   }
+  assert(CALL(vkBeginCommandBuffer)(a, &start) == VK_SUCCESS);
+  unsigned char data[8192] = {0};
+  data[8191] = 42;
+  fail_chunk = 1;
+  CALL(vkCmdUpdateBuffer)(a, (VkBuffer)5, 0, sizeof(data), data);
+  assert(!fail_chunk && updates == 1 && recs_incomplete);
+  assert(!state_get(1, 0)->commands->first);
+  assert(CALL(vkEndCommandBuffer)(a) == VK_SUCCESS);
+  assert(CALL(vkResetCommandBuffer)(a, 0) == VK_SUCCESS);
+  assert(!state_get(1, 0)->commands);
   return 0;
 }

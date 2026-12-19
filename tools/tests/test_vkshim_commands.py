@@ -32,5 +32,5 @@ class VkshimCommandsTest(unittest.TestCase):
             subprocess.run(["cc", "-std=gnu11", "-Wno-discarded-qualifiers", "-Wno-incompatible-pointer-types",
                             "-I", vk / "include", "-I", work / "platform", "-I", work, "-I", SHIM,
                             Path(__file__).with_name("vkshim_commands.c"), work / "vkshim_gen.c",
-                            "-pthread", "-ldl", "-o", executable], check=True)
+                            "-Wl,--wrap=malloc", "-pthread", "-ldl", "-o", executable], check=True)
             subprocess.run([executable], check=True, timeout=15)
