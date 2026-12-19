@@ -1503,19 +1503,8 @@ static void surface_drop_idle(struct surface *s) {
     if (buffer) send_buffer_release(buffer);
 }
 
-static void surface_drop_stale_dst(struct surface *s, int prev_w, int prev_h, int dst_fresh) {
-    if (dst_fresh || !s->dst_set || s->src_set || !prev_w || !prev_h) return;
-    if (s->dst[0] != prev_w || s->dst[1] != prev_h) return;
-    if (s->buf_w == prev_w && s->buf_h == prev_h) return;
-    s->dst_set = 0;
-    s->dst[0] = -1;
-    s->dst[1] = -1;
-}
-
 static void surface_state_apply(struct surface *s, struct surface_state *st) {
     struct surface *child;
-    const int dst_fresh = st->dst_set;
-    const int prev_w = s->buf_w, prev_h = s->buf_h;
 
     if (st->src_set) {
         s->src_set = st->src[2] > 0;
@@ -1571,7 +1560,6 @@ static void surface_state_apply(struct surface *s, struct surface_state *st) {
             s->has_content = 0;
             if (buffer) send_buffer_release(buffer);
         }
-        surface_drop_stale_dst(s, prev_w, prev_h, dst_fresh);
     }
     dd_frame_acquire_clear(&st->frame_acquire);
     pending_releases_apply(s);
