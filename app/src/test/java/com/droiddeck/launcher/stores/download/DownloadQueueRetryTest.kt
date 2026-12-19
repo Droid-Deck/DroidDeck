@@ -171,4 +171,70 @@ class DownloadQueueRetryTest {
         assertTrue(ran.await(5, TimeUnit.SECONDS))
         awaitFailure(entry.key, "restored")
     }
+
+    @Test fun cancellingOrPausingARunningJobUpdatesSavedQueueImmediately() {
+        val saved = File(app.filesDir, "store-queue.json")
+        fun savedRow(id: String): org.json.JSONObject? = runCatching {
+            val rows = JSONArray(saved.readText())
+            (0 until rows.length()).map(rows::getJSONObject).firstOrNull { it.optJSONObject("item")?.optString("id") == id }
+        }.getOrNull()
+        fun awaitCondition(check: () -> Boolean): Boolean {
+            val until = System.nanoTime() + TimeUnit.SECONDS.toNanos(5)
+            while (System.nanoTime() < until) {
+                if (check()) return true
+                Thread.sleep(10)
+            }
+            return false
+        }
+
+        val cancelItem = CatalogItem(Store.GOG, "running-cancel-saved", "Running cancel", imageUrl = null)
+        val cancelStarted = CountDownLatch(1)
+        val cancelRelease = CountDownLatch(1)
+        DownloadQueue.enqueue(app, DownloadEntry(cancelItem.store, cancelItem.id, cancelItem.title), { SavedQueue.remember(app, cancelItem, null) }) {
+            object : DownloadQueue.DownloadJob {
+                override fun run(handle: DownloadQueue.JobHandle): String? {
+                    cancelStarted.countDown()
+                    cancelRelease.await(5, TimeUnit.SECONDS)
+                    return null
+                }
+                override fun cancel(deleteFiles: Boolean) {}
+            }
+        }
+        try {
+            assertTrue(cancelStarted.await(5, TimeUnit.SECONDS))
+            assertTrue(awaitCondition { savedRow(cancelItem.id) != null })
+            DownloadQueue.cancel(app, cancelItem.key)
+            assertTrue("Cancelled running job must be removed from SavedQueue before worker exits",
+                awaitCondition { savedRow(cancelItem.id) == null })
+        } finally {
+            cancelRelease.countDown()
+            awaitCondition { DownloadQueue.entry(cancelItem.key)?.state != DownloadState.RUNNING }
+            DownloadQueue.clear(app, cancelItem.key)
+        }
+
+        val pauseItem = CatalogItem(Store.GOG, "running-pause-saved", "Running pause", imageUrl = null)
+        val pauseStarted = CountDownLatch(1)
+        val pauseRelease = CountDownLatch(1)
+        DownloadQueue.enqueue(app, DownloadEntry(pauseItem.store, pauseItem.id, pauseItem.title), { SavedQueue.remember(app, pauseItem, null) }) {
+            object : DownloadQueue.DownloadJob {
+                override fun run(handle: DownloadQueue.JobHandle): String? {
+                    pauseStarted.countDown()
+                    pauseRelease.await(5, TimeUnit.SECONDS)
+                    return null
+                }
+                override fun cancel(deleteFiles: Boolean) {}
+            }
+        }
+        try {
+            assertTrue(pauseStarted.await(5, TimeUnit.SECONDS))
+            assertTrue(awaitCondition { savedRow(pauseItem.id)?.optBoolean("paused") == false })
+            DownloadQueue.pause(pauseItem.key)
+            assertTrue("Paused running job must be marked paused in SavedQueue before worker exits",
+                awaitCondition { savedRow(pauseItem.id)?.optBoolean("paused") == true })
+        } finally {
+            pauseRelease.countDown()
+            awaitCondition { DownloadQueue.entry(pauseItem.key)?.state != DownloadState.RUNNING }
+            DownloadQueue.clear(app, pauseItem.key)
+        }
+    }
 }

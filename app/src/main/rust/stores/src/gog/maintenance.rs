@@ -210,25 +210,59 @@ pub fn run(req: &GogRequest, cancel: &AtomicBool, events: &dyn GogEvents) -> Gog
         let root = fs::canonicalize(&req.install_dir).map_err(|e| e.to_string())?;
         let files = array(&plan, "files");
         let mut seen = HashSet::new();
-        let mut components = HashMap::new();
+        let mut components: HashMap<String, PathBuf> = HashMap::new();
+        let mut listings: HashMap<PathBuf, Option<HashMap<String, Vec<String>>>> = HashMap::new();
+        let mut present: HashMap<PathBuf, bool> = HashMap::from([(root.clone(), true)]);
         for file in files {
-            let name = text(file, "path"); inside(&root, name)?;
-            if name.to_lowercase().starts_with(".droiddeck-") || !seen.insert(name.to_lowercase()) { return Err("ambiguous GOG path".into()); }
+            if cancel.load(Ordering::Relaxed) { return Err("cancelled".into()); }
+            let name = text(file, "path");
+            if name.is_empty() || name.contains(['\\', ':', '\0']) { return Err("invalid GOG path".into()); }
+            let lowered = name.to_lowercase();
+            if lowered.starts_with(".droiddeck-") || !seen.insert(lowered) { return Err("ambiguous GOG path".into()); }
             let mut parent = root.clone();
             let mut relative = PathBuf::new();
             for part in name.split('/') {
+                if part.is_empty() || part == "." || part == ".." { return Err("invalid GOG path".into()); }
                 relative.push(part);
                 let key = relative.to_string_lossy().to_lowercase();
-                if let Some(previous) = components.insert(key, relative.clone()) {
-                    if previous != relative { return Err("ambiguous GOG directory".into()); }
-                }
-                if let Ok(entries) = fs::read_dir(&parent) {
-                    for entry in entries.flatten() {
-                        let actual = entry.file_name().to_string_lossy().into_owned();
-                        if actual != part && actual.to_lowercase() == part.to_lowercase() { return Err("existing path differs only by case".into()); }
+                let child = parent.join(part);
+                if let Some(previous) = components.get(&key) {
+                    if previous != &relative { return Err("ambiguous GOG directory".into()); }
+                } else {
+                    components.insert(key, relative.clone());
+                    let parent_present = present.get(&parent).copied().unwrap_or(false);
+                    let matched = if parent_present {
+                        let listing = listings.entry(parent.clone()).or_insert_with(|| {
+                            fs::read_dir(&parent).ok().map(|entries| {
+                                let mut by_lower: HashMap<String, Vec<String>> = HashMap::new();
+                                for entry in entries.flatten() {
+                                    let actual = entry.file_name().to_string_lossy().into_owned();
+                                    by_lower.entry(actual.to_lowercase()).or_default().push(actual);
+                                }
+                                by_lower
+                            })
+                        });
+                        if let Some(by_lower) = listing.as_ref() {
+                            if let Some(names) = by_lower.get(&part.to_lowercase()) {
+                                if names.iter().any(|actual| actual.as_str() != part) {
+                                    return Err("existing path differs only by case".into());
+                                }
+                                !names.is_empty()
+                            } else {
+                                false
+                            }
+                        } else {
+                            false
+                        }
+                    } else {
+                        false
+                    };
+                    if matched && fs::symlink_metadata(&child).map(|m| m.file_type().is_symlink()).unwrap_or(false) {
+                        return Err("GOG path is a symbolic link".into());
                     }
+                    present.insert(child.clone(), matched);
                 }
-                parent.push(part);
+                parent = child;
             }
         }
         let map = reuse_map(&root, array(&plan, "oldFiles"))?;
@@ -499,6 +533,15 @@ mod tests {
         let server = Server::new(HashMap::new(), false);
         let result = execute(&temp.0, json!([{"path":"Game"}, {"path":"game"}]), json!([]), &server);
         assert!(!result.success); assert_eq!(server.bytes.load(Ordering::Relaxed), 0);
+        let linked_result = execute(&temp.0, json!([{"path":"linked/game"}]), json!([]), &server);
+        assert!(!linked_result.success); assert!(linked_result.error.contains("symbolic link"), "{}", linked_result.error);
+        let data = temp.0.join("Data"); fs::create_dir_all(&data).unwrap();
+        fs::write(data.join("Part0.bin"), b"x").unwrap();
+        let existing_case = execute(&temp.0, json!([{"path":"Data/part0.bin"}]), json!([]), &server);
+        assert!(!existing_case.success); assert!(existing_case.error.contains("case"), "{}", existing_case.error);
+        let plan = json!({"files": [{"path":"a/./b"}], "oldFiles": [], "patches": [], "links": {}, "downloadBytes": 0});
+        let cancelled = run(&GogRequest { install_dir: temp.0.to_string_lossy().into_owned(), depot_manifests: vec![plan.to_string()], ..Default::default() }, &AtomicBool::new(true), &Events);
+        assert!(!cancelled.success); assert!(cancelled.cancelled);
     }
 
     #[test]

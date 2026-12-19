@@ -10,6 +10,7 @@ import java.nio.file.LinkOption
 import java.nio.file.StandardCopyOption
 import java.security.MessageDigest
 import java.util.Locale
+import java.util.concurrent.atomic.AtomicBoolean
 
 internal enum class GogOperation { UPDATE, REPAIR, PATCH, REFRESH }
 
@@ -62,6 +63,10 @@ internal data class GogInstallRecord(
 }
 
 internal object GogFiles {
+    private val MD5_HEX = Regex("[a-fA-F0-9]{32}")
+
+    fun isMd5Hex(value: String): Boolean = MD5_HEX.matches(value)
+
     fun dir(folder: File): File = inside(folder, ".droiddeck-gog").apply { mkdirs() }
     fun journal(folder: File): File = File(dir(folder), "operation.json")
 
@@ -116,7 +121,7 @@ internal object GogFiles {
         val f = inside(folder, file.getString("path"))
         if (!Files.isRegularFile(f.toPath(), LinkOption.NOFOLLOW_LINKS) || f.length() != file.getLong("size")) return false
         val md5 = file.optString("md5")
-        if (md5.matches(Regex("[a-fA-F0-9]{32}"))) return hash(f).equals(md5, true)
+        if (isMd5Hex(md5)) return hash(f).equals(md5, true)
         val sha = file.optString("sha256")
         if (sha.isNotBlank()) return hash(f, "SHA-256").equals(sha, true)
         val chunks = file.optJSONArray("chunks")?.objects().orEmpty()
@@ -127,12 +132,14 @@ internal object GogFiles {
         } || f.length() == 0L
     }
 
-    fun validate(files: JSONArray, folder: File) {
+    fun validate(files: JSONArray, folder: File, cancelled: AtomicBoolean? = null) {
         val base = folder.canonicalFile
         val paths = HashSet<String>()
         val components = HashMap<String, String>()
-        val listings = HashMap<File, Map<String, List<String>>>()
+        val listings = HashMap<File, Map<String, List<String>>?>()
+        val exists = HashMap<File, Boolean>().apply { put(base, true) }
         for (file in files.objects()) {
+            if (cancelled?.get() == true) return
             val path = file.getString("path").replace('\\', '/')
             val parts = parts(path)
             require(!path.startsWith(".droiddeck-", true) && path != StoreGameSidecar.FILE_NAME) { "GOG content overlaps launcher metadata" }
@@ -145,9 +152,13 @@ internal object GogFiles {
                 val previous = components.putIfAbsent(relative.lowercase(Locale.ROOT), relative)
                 require(previous == null || previous == relative) { "GOG directory paths differ only by case: $path" }
                 if (previous == null) {
-                    require(!Files.isSymbolicLink(child.toPath())) { "GOG path is a symbolic link: $path" }
-                    val existing = listings.getOrPut(parent) { parent.list().orEmpty().groupBy { it.lowercase(Locale.ROOT) } }
-                    require(existing[part.lowercase(Locale.ROOT)].orEmpty().all { it == part }) { "An existing path differs only by case: $path" }
+                    val parentPresent = exists[parent] == true
+                    val existing = if (parentPresent) listings.getOrPut(parent) { parent.list()?.groupBy { it.lowercase(Locale.ROOT) } } else null
+                    val matched = existing?.get(part.lowercase(Locale.ROOT)).orEmpty()
+                    require(matched.all { it == part }) { "An existing path differs only by case: $path" }
+                    val childPresent = matched.isNotEmpty()
+                    if (childPresent) require(!Files.isSymbolicLink(child.toPath())) { "GOG path is a symbolic link: $path" }
+                    exists[child] = childPresent
                 }
                 parent = child
             }

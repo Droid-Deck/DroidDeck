@@ -96,7 +96,9 @@ public final class GogDownloadManager {
 
         String buildsUrl = "https://content-system.gog.com/products/" + game.gameId + "/os/windows/builds?generation=2";
         String buildsJson = httpGet(buildsUrl, null);
+        if (cancelled.get()) return null;
         if (buildsJson == null) buildsJson = httpGet(buildsUrl, token);
+        if (cancelled.get()) return null;
         if (buildsJson != null) {
             Gen2Outcome out = runGen2(ctx, game, token, buildsJson, installPath, cb, cancelled, lang);
             if (out.result != null || cancelled.get()) return out.result;
@@ -107,7 +109,9 @@ public final class GogDownloadManager {
         cb.onProgress("Trying the older build format…", 10);
         String builds1Url = "https://content-system.gog.com/products/" + game.gameId + "/os/windows/builds?generation=1";
         String builds1Json = httpGet(builds1Url, null);
+        if (cancelled.get()) return null;
         if (builds1Json == null) builds1Json = httpGet(builds1Url, token);
+        if (cancelled.get()) return null;
         if (builds1Json == null) throw new InstallException("No builds available for this game");
         Gen1Outcome one = runGen1(ctx, game, token, builds1Json, installPath, cb, cancelled, lang);
         if (one.result != null || cancelled.get()) return one.result;
@@ -162,6 +166,7 @@ public final class GogDownloadManager {
             if (manifestUrl == null || manifestUrl.isEmpty()) { out.error = "no windows manifest"; return out; }
             cb.onProgress("Fetching manifest…", 12);
             byte[] raw = fetchBytes(manifestUrl, token);
+            if (cancelled.get()) return out;
             if (raw == null) { out.error = "manifest fetch failed"; return out; }
             String manifestStr = decompressBytes(raw);
             if (manifestStr == null) { out.error = "manifest decompress failed"; return out; }

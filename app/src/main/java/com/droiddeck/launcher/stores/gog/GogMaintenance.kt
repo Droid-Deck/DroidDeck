@@ -312,18 +312,23 @@ internal object GogMaintenance {
         }
     }
 
-    private fun transfer(context: Context, proposal: Proposal, handle: DownloadQueue.JobHandle?, stop: AtomicBoolean, callback: GogDownloadManager.Callback? = null) {
+    private fun transfer(context: Context, proposal: Proposal, handle: DownloadQueue.JobHandle?, stop: AtomicBoolean,
+        callback: GogDownloadManager.Callback? = null, precheckedRequired: Long? = null) {
         val token = GogContent.token(context)
         var patches = proposal.deltas
         var previousWire = 0L
         for (attempt in 0..4) {
             if (stop.get()) return
-            val links = GogContent.links(proposal.target, GogContent.token(context))
-            val patchLinks = if (patches.length() > 0) runCatching { GogContent.links(proposal.target, token, patches = true) }.getOrElse { patches = JSONArray(); JSONObject() } else JSONObject()
+            val links = GogContent.links(proposal.target, GogContent.token(context), cancelled = stop)
+            if (stop.get()) return
+            val patchLinks = if (patches.length() > 0) runCatching { GogContent.links(proposal.target, token, patches = true, cancelled = stop) }.getOrElse { patches = JSONArray(); JSONObject() } else JSONObject()
+            if (stop.get()) return
             val plan = JSONObject().put("files", proposal.target.files).put("oldFiles", proposal.before.files)
                 .put("patches", patches).put("links", links).put("patchLinks", patchLinks).put("downloadBytes", proposal.downloadBytes)
             val optimized = GogNative.isAvailable()
-            val remaining = GogEstimate.calculate(proposal.folder, proposal.before, proposal.target, patches, reuseChunks = optimized).required
+            val remaining = if (attempt == 0 && precheckedRequired != null) precheckedRequired
+                else GogEstimate.calculate(proposal.folder, proposal.before, proposal.target, patches, reuseChunks = optimized, cancelled = stop).required
+            if (stop.get()) return
             check(!StoreInstallRoot.insufficientSpace(remaining, StoreInstallRoot.availableBytes(proposal.folder))) { "Not enough free space for remaining GOG maintenance" }
             handle?.diskSize(remaining)
             if (!optimized) {
@@ -374,20 +379,24 @@ internal object GogMaintenance {
     @JvmStatic
     fun installContent(context: Context, game: GogGame, folder: File, builds: JSONObject, language: String,
         callback: GogDownloadManager.Callback, cancelled: AtomicBoolean): GogDownloadManager.Result? {
+        if (cancelled.get()) return null
         val build = GogBuild.select(builds) ?: return null
         folder.mkdirs()
         val old = GogInstallRecord(game.gameId, "depot", language = language)
         var credentials: Pair<String, String>? = null
         val target = GogContent.snapshot(old, build, GogContent.token(context), onManifest = { manifest ->
             credentials = GogContent.clientCredentials(manifest)
-        })
-        GogFiles.validate(target.files, folder)
+        }, cancelled = cancelled)
+        if (cancelled.get()) return null
+        GogFiles.validate(target.files, folder, cancelled)
+        if (cancelled.get()) return null
         val bytes = target.files.objects().sumOf { it.optJSONArray("chunks")?.objects()?.sumOf { c -> c.optLong("compressedSize") }?.takeIf { n -> n > 0 } ?: it.optLong("size") }
         val disk = target.files.objects().sumOf { it.optLong("size") }
-        val remaining = GogEstimate.calculate(folder, old, target, JSONArray(), reuseChunks = GogNative.isAvailable()).required
+        val remaining = GogEstimate.calculate(folder, old, target, JSONArray(), reuseChunks = GogNative.isAvailable(), cancelled = cancelled).required
+        if (cancelled.get()) return null
         check(!StoreInstallRoot.insufficientSpace(remaining, StoreInstallRoot.availableBytes(folder))) { "Not enough free space for GOG installation" }
         callback.onSizes(bytes, disk)
-        transfer(context, Proposal(folder, old, target, GogOperation.UPDATE, bytes, disk), null, cancelled, callback)
+        transfer(context, Proposal(folder, old, target, GogOperation.UPDATE, bytes, disk), null, cancelled, callback, precheckedRequired = remaining)
         if (cancelled.get()) return null
         target.write(folder)
         credentials?.let { (clientId, clientSecret) ->

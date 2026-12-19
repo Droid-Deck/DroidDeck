@@ -215,8 +215,16 @@ object DownloadQueue {
     // Wait until the queue snapshot has the start boundary before the native
     // installer can create a publication receipt. Ordinary snapshots stay async.
     internal fun checkpointXboxStart() {
-        val saved = synchronized(lock) { SavedQueue.save(items.values.map { it.entry }) }
+        val saved = synchronized(lock) { SavedQueue.save(savedEntriesLocked()) }
         check(saved?.get() == true) { "Could not save Xbox install progress." }
+    }
+
+    private fun savedEntriesLocked(): List<DownloadEntry> = items.values.mapNotNull { item ->
+        when {
+            item.cancelled.get() && !item.pauseRequested -> null
+            item.cancelled.get() && item.pauseRequested -> item.entry.copy(state = DownloadState.PAUSED)
+            else -> item.entry
+        }
     }
 
     fun recordFailed(context: Context, entry: DownloadEntry, error: String, retry: (() -> Unit)? = null) {
@@ -252,6 +260,7 @@ object DownloadQueue {
             if (item.entry.state != DownloadState.RUNNING) return
             item.pauseRequested = true
             item.cancelled.set(true)
+            SavedQueue.save(savedEntriesLocked())
             item.job?.cancel(deleteFiles = false)
         }
         StoresState.logLine("paused \"${item.entry.name}\"")
@@ -292,6 +301,7 @@ object DownloadQueue {
             wasRunning = item.entry.state == DownloadState.RUNNING
             if (wasRunning) {
                 item.cancelled.set(true)
+                SavedQueue.save(savedEntriesLocked())
                 val deleting = StoreInstalls.collectingDiscards { runCatching { item.job?.cancel(deleteFiles = true) } }
                 if (deleting.isNotEmpty()) { holdCleanup(key); awaitDeletion = deleting }
             }
@@ -375,7 +385,7 @@ object DownloadQueue {
             }
         }
         lastPublishAt = now
-        if (!progressOnly) SavedQueue.save(items.values.map { it.entry })
+        if (!progressOnly) SavedQueue.save(savedEntriesLocked())
         val list = items.values.map { it.entry }.sortedByDescending { it.startedAt }
         StoresState.post { StoresState.publishDownloads(list) }
     }

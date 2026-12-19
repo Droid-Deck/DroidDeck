@@ -15,7 +15,8 @@ internal object GogFallback {
         callback: GogDownloadManager.Callback? = null) {
         val stageRoot = File(GogFiles.dir(folder), "stage").apply { mkdirs() }
         val files = plan.getJSONArray("files")
-        GogFiles.validate(files, folder)
+        GogFiles.validate(files, folder, stop)
+        if (stop.get()) return
         var wire = 0L
         fun progress(n: Int) { wire += n; handle?.progress(wire, plan.optLong("downloadBytes").coerceAtLeast(wire)); callback?.onBytes(wire, plan.optLong("downloadBytes").coerceAtLeast(wire), 0) }
         for ((index, item) in files.objects().withIndex()) {
