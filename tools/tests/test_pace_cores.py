@@ -175,7 +175,7 @@ class GovernorTest(unittest.TestCase):
         self.run_for(4, VBLANK)
         for _ in range(2):
             self.now += 0.5
-            self.feed.frames(*[VBLANK * (0.7 if i % 2 else 1.3) for i in range(30)])
+            self.feed.frames(*[VBLANK * v for _ in range(10) for v in (0.7, 1.0, 1.3)])
             self.governor.tick()
         self.assertIsNone(self.governor.parker.pid)
         self.assertTrue(all(cpus == ALL for cpus in self.cores.state.values()))
