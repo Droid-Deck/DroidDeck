@@ -1,4 +1,4 @@
-/* SPDX-License-Identifier: LGPL-2.1-or-later */
+// SPDX-License-Identifier: LGPL-2.1-or-later
 #include <stdio.h>
 #include <pulsecore/core-rtclock.h>
 #include <pulsecore/core-subscribe.h>
