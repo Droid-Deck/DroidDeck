@@ -258,6 +258,9 @@ class Governor:
         if len(intervals) < 0.5 * WINDOW * 1e9 / self.held:
             self.release(now, "frames stalled")
             return
+        if late_share(intervals, self.held) > RELEASE_LATE_SHARE or median(intervals) > SLOWER * self.held:
+            self.release(now, "frames fell behind")
+            return
         if len(latest) >= 8 and median(latest) * SLOWER < self.held:
             if uneven(latest, RELEASE_SPREAD):
                 self.uneven_polls += 1
@@ -269,8 +272,7 @@ class Governor:
             self.window, self.since = [], now
             return
         self.uneven_polls = 0
-        if (late_share(intervals, self.held) > RELEASE_LATE_SHARE or median(intervals) > SLOWER * self.held
-                or uneven(intervals, RELEASE_SPREAD)):
+        if uneven(intervals, RELEASE_SPREAD):
             self.release(now, "frames fell behind")
 
     def release(self, now, why, backoff=True):
