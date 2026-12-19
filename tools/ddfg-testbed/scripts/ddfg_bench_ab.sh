@@ -31,8 +31,14 @@ for variant in A B; do
 
   # Snapshot each input before hashing or compiling so the manifest identifies
   # the exact bytes consumed by this invocation.
-  extension="${source_shader##*.}"
-  shader="$RUN_OUT/input-$variant.$extension"
+  source_name="$(basename -- "$source_shader")"
+  if [[ "$source_name" == *.* ]]; then
+    extension=". ${source_name##*.}"
+    extension="${extension/ /}"
+  else
+    extension=""
+  fi
+  shader="$RUN_OUT/input-$variant$extension"
   cp -- "$source_shader" "$shader"
   build="$RUN_OUT/build-$variant"
   {
