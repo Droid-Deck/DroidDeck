@@ -37,9 +37,12 @@ def game_debug_channels(*values):
 
     if not any(channel == "all" for _, channel in selectors):
         base = {("", "all"): "-all", ("err", "all"): "err+all"}
-        with_base = render({**base, **selectors})
-        if len(with_base) <= 8192:
-            return with_base
+        chosen = dict(selectors)
+        while True:
+            with_base = render({**base, **chosen})
+            if len(with_base) <= 8192 or not chosen:
+                return with_base
+            del chosen[next(iter(chosen))]
     formatted = render(selectors)
     if len(formatted) > 8192:
         formatted = render({("", "all"): "-all", ("err", "all"): "err+all"})
