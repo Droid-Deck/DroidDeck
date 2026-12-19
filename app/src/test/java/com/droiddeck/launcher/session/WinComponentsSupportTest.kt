@@ -1,6 +1,7 @@
 package com.droiddeck.launcher.session
 
 import com.droiddeck.launcher.session.WinComponents.Support
+import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -30,6 +31,23 @@ class WinComponentsSupportTest {
             step("override_dll", "dll" to "msxml3", "type" to "native"), step("install_msi", "url" to "$base/msxml3.msi"))))
         assertEquals(Support.READY, support(component("powershell_core",
             step("install_msi", "url" to "$base/ps-x86.msi"), step("install_msi", "url" to "$base/ps-x64.msi"))))
+    }
+
+    @Test fun nativeOnlyOverridesReachThePackageInstaller() {
+        val msi = "/usr/local/bin/droiddeck-msi-install"
+        val bundle = WinComponents.Step("override_dll", JSONObject().put("bundle", JSONArray()
+            .put(JSONObject().put("value", "mscorees").put("data", "native"))
+            .put(JSONObject().put("value", "fusion").put("data", "builtin"))))
+        val dotnet = component("dotnet40", step("install_exe", "url" to "$base/dotNetFx40_Full_x86_x64.exe"),
+            step("override_dll", "dll" to "mscoree", "type" to "native"), bundle,
+            step("override_dll", "dll" to "mscoree", "type" to "native"))
+        assertEquals(listOf("mscoree", "mscorees"), WinComponents.nativeOnly(dotnet))
+        assertEquals(listOf(msi, "--native", "mscoree,mscorees", "/in.exe", "/out"), WinComponents.packageArgs(dotnet, "/in.exe", "/out"))
+        val vc = component("vcredist2022", step("install_exe", "url" to "$base/VC_redist.x64.exe"),
+            step("override_dll", "dll" to "vcruntime140", "type" to "native,builtin"),
+            step("override_dll", "dll" to "msvcp140", "type" to "builtin"),
+            step("override_dll", "dll" to "-x", "type" to "native"))
+        assertEquals(listOf(msi, "/in.exe", "/out"), WinComponents.packageArgs(vc, "/in.exe", "/out"))
     }
 
     @Test fun builtInArm64RuntimeInstallsTheRedistributable() {

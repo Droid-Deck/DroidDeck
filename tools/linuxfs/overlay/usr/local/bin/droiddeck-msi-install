@@ -50,6 +50,7 @@ SYSTEM_PROPERTIES = {
     "Msix64": "6", "ALLUSERS": "1", "Privileged": "1", "AdminUser": "1", "MsiNTProductType": "1",
     "UILevel": "2", "INSTALLLEVEL": "1", "ProgramFilesFolder": None, "VersionMsi": "5.00",
 }
+BEFORE_VISTA = {"VersionNT": "502", "VersionNT64": "502", "WindowsBuild": "3790", "ServicePackLevel": "2"}
 
 NATIVE_ARCHITECTURE = {"intel": "x86", "x64": "AMD64", "amd64": "AMD64", "arm64": "ARM64"}
 ARCHITECTURE_VALUE = ("system\\currentcontrolset\\control\\session manager\\environment", "processor_architecture")
@@ -132,6 +133,11 @@ class Package:
 
 def long_name(value):
     return value.split("|")[-1]
+
+
+def dll_stem(name):
+    name = name.strip().lower()
+    return name[:-4] if name.endswith(".dll") else name
 
 
 def to_int(value, default=0):
@@ -323,8 +329,9 @@ def clr_version(path):
 
 
 class Installer:
-    def __init__(self, msi, out, package=None, span=None):
+    def __init__(self, msi, out, package=None, span=None, native=()):
         self.pkg = package or Package(msi)
+        self.native = {dll_stem(name) for name in native}
         self.out = Path(out)
         self.span = span or Span()
         self.notes = []
@@ -475,13 +482,25 @@ class Installer:
         mapped = {}
         for row in self.pkg.table("FeatureComponents"):
             mapped.setdefault(row["Component_"], set()).add(row["Feature_"])
+        native_files = {}
+        if self.native:
+            for row in self.pkg.table("File"):
+                file_name = long_name(row["FileName"])
+                if file_name.lower().endswith(".dll") and dll_stem(file_name) in self.native:
+                    native_files[row["Component_"]] = file_name
+        before_vista = Conditions(dict(self.props, **BEFORE_VISTA), self.feature_state, self.component_state)
+        kept = []
         for name, row in self.components.items():
             owners = mapped.get(name)
             if owners is not None and not owners & self.included_features:
                 continue
             if not self.conditions.evaluate(row.get("Condition", ""), default=True):
-                continue
+                if name not in native_files or not before_vista.evaluate(row.get("Condition", ""), default=True):
+                    continue
+                kept.append(native_files[name])
             self.included_components.add(name)
+        if kept:
+            self.notes.append("placed for an older Windows, which did not ship them: " + ", ".join(sorted(set(kept))))
 
     def assemblies(self):
         names = {}
@@ -888,7 +907,7 @@ def choose_packages(found, root):
     return native or top
 
 
-def install_wrapper(path, out):
+def install_wrapper(path, out, native=()):
     total = {"product": "", "version": "", "counts": {"files": 0, "assemblies": 0, "registry": 0}, "notes": [], "packages": []}
     with tempfile.TemporaryDirectory(dir=str(out.parent), prefix=".unpack-") as work:
         dest = Path(work) / "x"
@@ -901,7 +920,7 @@ def install_wrapper(path, out):
             lo, hi = 0.1 + 0.9 * index / len(packages), 0.1 + 0.9 * (index + 1) / len(packages)
             progress("package %d of %d: %s" % (index + 1, len(packages), package.name), lo)
             try:
-                result = Installer(str(package), out, span=Span(lo, hi)).install()
+                result = Installer(str(package), out, span=Span(lo, hi), native=native).install()
             except MsiError as error:
                 if "installs nothing" in str(error) and len(packages) > 1:
                     total["notes"].append("%s: %s" % (package.name, error))
@@ -963,17 +982,21 @@ def main():
             return 1
         print("result " + json.dumps(result), flush=True)
         return 0
+    native = []
+    while len(args) > 2 and args[0] == "--native":
+        native += [name for name in args[1].split(",") if name.strip()]
+        args = args[2:]
     if len(args) != 2:
-        print("usage: droiddeck-msi-install <package.msi | installer.exe> <component dir>\n"
+        print("usage: droiddeck-msi-install [--native dll,...] <package.msi | installer.exe> <component dir>\n"
               "       droiddeck-msi-install --unpack <archive> <dir>", file=sys.stderr)
         return 2
     source, out = Path(args[0]), Path(args[1])
     out.mkdir(parents=True, exist_ok=True)
     try:
         if kind_of(source) == "msi":
-            result = Installer(str(source), out).install()
+            result = Installer(str(source), out, native=native).install()
         else:
-            result = install_wrapper(source, out)
+            result = install_wrapper(source, out, native)
     except MsiError as error:
         print("error " + str(error), flush=True)
         return 1

@@ -332,22 +332,7 @@ object WinComponents {
                 val sub = dest.substringAfter('/', "")
                 copyMatching(from, step.str("file_name"), File(staging, if (sub.isEmpty()) base else "$base/$sub"), arch)
             }
-            "override_dll" -> {
-                fun add(dll: String, type: String) {
-                    if (dll.isEmpty()) return
-                    overrides += when (type.ifEmpty { "native,builtin" }) {
-                        "native,builtin" -> dll
-                        "native" -> "$dll=n"
-                        "builtin" -> "$dll=b"
-                        "builtin,native" -> "$dll=b,n"
-                        else -> dll
-                    }
-                }
-                add(step.str("dll"), step.str("type"))
-                step.json.optJSONArray("bundle")?.let { b ->
-                    for (i in 0 until b.length()) b.getJSONObject(i).let { add(it.optString("value"), it.optString("data")) }
-                }
-            }
+            "override_dll" -> overrides += overrideEntries(step)
             "register_dll" -> Unit
             else -> return "unsupported step ${step.action}"
             }
@@ -375,6 +360,32 @@ object WinComponents {
         if (!staging.renameTo(target)) return "could not place the files"
         return null
     }
+
+    private fun overrideEntries(step: Step): List<String> {
+        val entries = ArrayList<String>()
+        fun add(dll: String, type: String) {
+            if (dll.isEmpty()) return
+            entries += when (type.ifEmpty { "native,builtin" }) {
+                "native,builtin" -> dll
+                "native" -> "$dll=n"
+                "builtin" -> "$dll=b"
+                "builtin,native" -> "$dll=b,n"
+                else -> dll
+            }
+        }
+        add(step.str("dll"), step.str("type"))
+        step.json.optJSONArray("bundle")?.let { b ->
+            for (i in 0 until b.length()) b.getJSONObject(i).let { add(it.optString("value"), it.optString("data")) }
+        }
+        return entries
+    }
+
+    internal fun nativeOnly(c: Component): List<String> = c.steps.filter { it.action == "override_dll" }
+        .flatMap { overrideEntries(it) }.filter { it.endsWith("=n") }.map { it.removeSuffix("=n") }.filter { validId(it) }.distinct()
+
+    internal fun packageArgs(c: Component, installer: String, out: String): List<String> =
+        listOf(MSI_INSTALL) + nativeOnly(c).takeIf { it.isNotEmpty() }?.let { listOf("--native", it.joinToString(",")) }.orEmpty() +
+            listOf(installer, out)
 
     private fun installSnapshot(context: Context, c: Component, staging: File, work: File, onProgress: (Progress) -> Unit): Pair<JSONObject?, String> {
         val root = LinuxRuntime.rootDir(context)
@@ -500,7 +511,7 @@ object WinComponents {
             onProgress(Progress(c.name, "installing", Phase.INSTALL, 0))
             var result: JSONObject? = null
             var problem: String? = null
-            val status = GuestCommand.run(context, guest(listOf(MSI_INSTALL, "/$MSI_CACHE/${file.name}", "/$STORE/${staging.name}")),
+            val status = GuestCommand.run(context, guest(packageArgs(c, "/$MSI_CACHE/${file.name}", "/$STORE/${staging.name}")),
                 logName = "wincomponents-${c.name}") { line ->
                 when {
                     line.startsWith("progress ") -> engineLine(line.removePrefix("progress ")).let { (text, pct) -> onProgress(Progress(c.name, text, Phase.INSTALL, pct)) }

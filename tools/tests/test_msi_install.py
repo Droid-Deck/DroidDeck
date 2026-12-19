@@ -1,5 +1,8 @@
+import contextlib
+import io
 import json
 import runpy
+import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -29,8 +32,8 @@ def rows(columns, *values):
     return [dict(zip(names, value)) for value in values]
 
 
-def installer(tables, out="/tmp/unused", summary=None):
-    return MSI["Installer"]("fake.msi", out, FakePackage(tables, summary))
+def installer(tables, out="/tmp/unused", summary=None, native=()):
+    return MSI["Installer"]("fake.msi", out, FakePackage(tables, summary), native=native)
 
 
 class ChoosePackagesTest(unittest.TestCase):
@@ -87,6 +90,38 @@ class InstallWrapperTest(unittest.TestCase):
     def test_a_bundle_whose_packages_all_install_nothing_is_rejected(self):
         with self.assertRaises(MSI["MsiError"]):
             self.wrap(2)
+
+    def test_native_dlls_reach_every_package_and_the_command_line(self):
+        wrap = MSI["install_wrapper"]
+        names = wrap.__globals__
+        saved = {key: names[key] for key in ("unpack_installer", "packages_in", "choose_packages", "Installer", "kind_of")}
+        given = []
+
+        class Recorder:
+            def __init__(self, msi, out, package=None, span=None, native=()):
+                given.append(list(native))
+
+            def install(self):
+                return {"product": "p", "version": "1", "counts": {"files": 1}, "notes": []}
+
+        names["unpack_installer"] = lambda path, dest: "archive"
+        names["packages_in"] = lambda dest: []
+        names["choose_packages"] = lambda found, root: [Path("a.msi"), Path("b.msi")]
+        names["Installer"] = Recorder
+        names["kind_of"] = lambda path: "exe"
+        root = Path(tempfile.mkdtemp())
+        argv = sys.argv
+        try:
+            sys.argv = ["droiddeck-msi-install", "--native", "mscoree,msxml3", str(root / "setup.exe"), str(root / "out")]
+            with contextlib.redirect_stdout(io.StringIO()):
+                self.assertEqual(MSI["main"](), 0)
+            sys.argv = ["droiddeck-msi-install", str(root / "setup.exe"), str(root / "out")]
+            with contextlib.redirect_stdout(io.StringIO()):
+                self.assertEqual(MSI["main"](), 0)
+        finally:
+            sys.argv = argv
+            names.update(saved)
+        self.assertEqual(given, [["mscoree", "msxml3"], ["mscoree", "msxml3"], [], []])
 
 
 class ToolsTest(unittest.TestCase):
@@ -173,6 +208,40 @@ class LayoutTest(unittest.TestCase):
         })
         inst.select()
         self.assertEqual(inst.included_components, {"Up", "Wide"})
+
+    def runtime_package(self, native):
+        return installer({
+            "Feature": rows("Feature Feature_Parent Level", ("Core", "", "1"), ("Off", "", "0")),
+            "Component": rows("Component Directory_ Attributes Condition",
+                              ("Shim", "TARGETDIR", "256", ""),
+                              ("Loader", "TARGETDIR", "264", "VersionNT < 600"),
+                              ("LoaderOff", "TARGETDIR", "264", "VersionNT < 600"),
+                              ("Strings", "TARGETDIR", "280", "VersionNT < 600"),
+                              ("Legacy", "TARGETDIR", "256", "(VersionNT < 600) AND Version9X"),
+                              ("Ancient", "TARGETDIR", "256", "VersionNT < 500")),
+            "FeatureComponents": rows("Feature_ Component_", ("Core", "Shim"), ("Core", "Loader"), ("Off", "LoaderOff"),
+                                      ("Core", "Strings"), ("Core", "Legacy"), ("Core", "Ancient")),
+            "File": rows("File Component_ FileName",
+                         ("shim", "Shim", "mscoreei.dll"),
+                         ("loader", "Loader", "mscoree.dll"),
+                         ("loaderoff", "LoaderOff", "mscoree.dll"),
+                         ("strings", "Strings", "mscorees.dll"),
+                         ("legacy", "Legacy", "mscoree.dll"),
+                         ("ancient", "Ancient", "abcd|mscoree.dll")),
+        }, summary={"template": "x64;1033"}, native=native)
+
+    def test_a_native_only_dll_that_windows_ships_from_vista_on_is_placed(self):
+        inst = self.runtime_package(["MSCOREE.dll"])
+        inst.select()
+        self.assertEqual(inst.included_components, {"Shim", "Loader"})
+        self.assertIn("placed for an older Windows, which did not ship them: mscoree.dll", inst.notes)
+
+    def test_version_gated_files_stay_out_unless_asked_for_native(self):
+        for native in ((), ["mscorees.dll_other"], ["vcruntime140"]):
+            inst = self.runtime_package(native)
+            inst.select()
+            self.assertEqual(inst.included_components, {"Shim"})
+            self.assertEqual(inst.notes, [])
 
     def architecture_package(self, platform, key="SYSTEM\\CurrentControlSet\\Control\\Session Manager\\Environment", name="PROCESSOR_ARCHITECTURE"):
         return installer({
