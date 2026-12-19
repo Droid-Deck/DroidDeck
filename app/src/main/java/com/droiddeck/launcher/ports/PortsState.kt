@@ -477,9 +477,11 @@ object PortsState {
                             keepExistingZip = keepExistingZip) { p ->
                             handle.progress(p.done, p.total, p.file)
                         }
-                        if (shape == PortData.Shape.FOLDER && copied.isDirectory && !stop.get() && !handle.isCancelled) {
+                        if (shape == PortData.Shape.FOLDER && copied.isDirectory) {
+                            if (stop.get() || handle.isCancelled) throw InterruptedException()
                             runCatching { PortRedistDlls.supplyMissing(app, need, source, copied, stop) }
                                 .onFailure { Log.w(TAG, "redist DLL lookup failed for ${port.id}", it) }
+                            if (stop.get() || handle.isCancelled) throw InterruptedException()
                         }
                         copied
                     } catch (e: InterruptedException) {

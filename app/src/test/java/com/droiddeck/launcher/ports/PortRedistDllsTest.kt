@@ -163,7 +163,42 @@ class PortRedistDllsTest {
             zipOk = false,
             names = listOf("Game64.exe", "d3dx9_43.dll"),
         )
-        assertFalse(PortRedistDlls.want32Bit(need, source, target))
-        assertTrue(PortRedistDlls.want32Bit(skyrimNeed(), source, target))
+        assertEquals(false, PortRedistDlls.want32Bit(need, source, target))
+        assertEquals(true, PortRedistDlls.want32Bit(skyrimNeed(), source, target))
+
+        // Instructions naming only a DLL still detect an unambiguous copied executable, and skip when unknown.
+        val dllOnlyNeed = PortCatalog.DataNeed(
+            id = "game",
+            label = "Game",
+            instructions = "Copy `d3dx9_43.dll`.",
+            delivery = PortCatalog.Delivery.IN_APP_PICKER,
+            path = null,
+            fileName = null,
+            zipOk = false,
+            names = listOf("d3dx9_43.dll"),
+        )
+        assertEquals(false, PortRedistDlls.want32Bit(dllOnlyNeed, source, target))
+        val emptySrc = temp.newFolder("unknown-src")
+        val emptyDst = temp.newFolder("unknown-dst")
+        assertEquals(null, PortRedistDlls.want32Bit(dllOnlyNeed, emptySrc, emptyDst))
+        val winComp = temp.newFolder("wincomp-unknown")
+        File(winComp, "d3dx9/syswow64").apply { mkdirs(); File(this, "d3dx9_43.dll").writeBytes(fakePe(0x014c)) }
+        assertEquals(
+            emptyList<String>(),
+            PortRedistDlls.supplyMissing(dllOnlyNeed, emptySrc, emptyDst, winComp, emptyList(), emptyList(), { _, _, _ -> null }),
+        )
+        assertFalse(File(emptyDst, "d3dx9_43.dll").exists())
+    }
+
+    @Test fun ranksXAudioAndXactFamilyCabsForVersionedDlls() {
+        val dir = temp.newFolder("cabs")
+        val xaudioCab = File(dir, "Jun2010_XAudio_x86.cab").apply { writeText("a") }
+        val xactCab = File(dir, "Jun2010_XACT_x86.cab").apply { writeText("b") }
+        val xaudio64 = File(dir, "Jun2010_XAudio_x64.cab").apply { writeText("c") }
+        val cabs = listOf(xaudioCab, xactCab, xaudio64)
+
+        assertEquals(listOf(xaudioCab), PortRedistDlls.rankCabs(cabs, "XAudio2_7.dll", want32Bit = true))
+        assertEquals(listOf(xaudio64), PortRedistDlls.rankCabs(cabs, "XAudio2_7.dll", want32Bit = false))
+        assertEquals(listOf(xactCab), PortRedistDlls.rankCabs(cabs, "xactengine3_7.dll", want32Bit = true))
     }
 }

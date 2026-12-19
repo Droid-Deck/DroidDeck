@@ -103,7 +103,7 @@ internal object PortRedistDlls {
         val missing = missingDllNames(need, target)
         if (missing.isEmpty()) return emptyList()
 
-        val prefer32 = want32Bit(need, source, target)
+        val prefer32 = want32Bit(need, source, target) ?: return emptyList()
         val supplied = mutableListOf<String>()
         val cabs = lazy { collectCabs(redistDirs) }
 
@@ -148,7 +148,7 @@ internal object PortRedistDlls {
         }
     }
 
-    internal fun want32Bit(need: PortCatalog.DataNeed, source: File, target: File): Boolean {
+    internal fun want32Bit(need: PortCatalog.DataNeed, source: File, target: File): Boolean? {
         val text = need.text
         val has32 = BIT32.containsMatchIn(text)
         val has64 = BIT64.containsMatchIn(text)
@@ -162,7 +162,16 @@ internal object PortRedistDlls {
                 MACHINE_AMD64 -> return false
             }
         }
-        return true
+        for (dir in listOf(target, source)) {
+            val machines = dir.listFiles().orEmpty()
+                .filter { it.isFile && it.name.endsWith(".exe", ignoreCase = true) }
+                .mapNotNull(::peMachine)
+                .filter { it == MACHINE_I386 || it == MACHINE_AMD64 }
+                .distinct()
+            if (machines.size == 1) return machines.single() == MACHINE_I386
+            if (machines.size > 1) return null
+        }
+        return null
     }
 
     internal fun isNativeDll(file: File, want32Bit: Boolean): Boolean {
@@ -228,7 +237,9 @@ internal object PortRedistDlls {
         val archWrong = if (want32Bit) "x64" else "x86"
         val keywords = buildList {
             add(stem)
-            if (stem.startsWith("x3daudio")) add("xaudio")
+            if (stem.startsWith("x3daudio") || stem.startsWith("xaudio") || stem.startsWith("xapofx")) add("xaudio")
+            if (stem.startsWith("xact")) add("xact")
+            if (stem.startsWith("xinput")) add("xinput")
         }
         return cabs.filter { cab ->
             val lower = cab.name.lowercase()
