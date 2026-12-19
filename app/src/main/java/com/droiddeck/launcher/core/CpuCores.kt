@@ -9,6 +9,27 @@ object CpuCores {
         FileUtils.readString(File("/sys/devices/system/cpu/cpu$core/cpufreq/cpuinfo_max_freq"))
             ?.trim()?.toLongOrNull()?.let { it / 1_000_000.0 }
 
+    private fun readFreqs(): Map<Int, Double> {
+        val freqs = HashMap<Int, Double>(all.size)
+        for (core in all) {
+            val ghz = maxGhz(core) ?: return emptyMap()
+            freqs[core] = ghz
+        }
+        return freqs
+    }
+
+    fun nonPrimeCores(freqs: Map<Int, Double> = readFreqs()): Set<Int> {
+        if (freqs.size <= 2) return emptySet()
+        if (freqs.values.any { it <= 0.0 || it.isNaN() }) return emptySet()
+        val max = freqs.values.maxOrNull() ?: return emptySet()
+        val min = freqs.values.minOrNull() ?: return emptySet()
+        if (max == min) return emptySet()
+        val nonPrime = freqs.filterValues { it < max }.keys
+        return if (nonPrime.size < 2 || nonPrime.size <= freqs.size - nonPrime.size) emptySet() else nonPrime
+    }
+
+    fun nonPrimeList(freqs: Map<Int, Double> = readFreqs()): String = format(nonPrimeCores(freqs))
+
     fun parse(list: String): Set<Int> =
         list.split(',').mapNotNull { it.trim().toIntOrNull() }.filter { it in all }.toSet()
 
