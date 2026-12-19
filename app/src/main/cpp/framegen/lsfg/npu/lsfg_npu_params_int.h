@@ -1,6 +1,6 @@
-/* SPDX-License-Identifier: GPL-3.0-or-later */
+// SPDX-License-Identifier: GPL-3.0-or-later
 
-/* Internal declarations of lsfg_npu_params (not part of the API). Compile with -ffp-contract=off. */
+// Internal declarations of lsfg_npu_params (not part of the API). Compile with -ffp-contract=off.
 #ifndef LSFG_NPU_PARAMS_INT_H
 #define LSFG_NPU_PARAMS_INT_H
 
@@ -13,13 +13,13 @@
 #pragma STDC FP_CONTRACT OFF
 #endif
 
-/* ---- errors and growable arrays */
+// ---- errors and growable arrays
 typedef struct { char* why; size_t len; } lnp_err;
 int lnp_fail(lnp_err* e, int code, const char* fmt, ...);
 int lnp_grow(void** p, int* cap, int need, size_t elem);
 #define LNP_GROW(arr, cap, need) ((need) <= (cap) ? 0 : lnp_grow((void**)&(arr), &(cap), (need), sizeof *(arr)))
 
-/* ---- the expression DAG of one shader (hash-consed, arguments always older than the node) */
+// ---- the expression DAG of one shader (hash-consed, arguments always older than the node)
 enum {
     OP_CONST, OP_GID, OP_LID, OP_WG, OP_UFIELD, OP_SIZE, OP_SAMPLE, OP_UNDEF,     /* leaves */
     OP_ADD, OP_SUB, OP_MUL, OP_DIV, OP_IADD, OP_ISUB, OP_IMUL, OP_NEG, OP_EXP, OP_STEP, OP_CLAMP,
@@ -58,8 +58,8 @@ typedef struct lnp_spv {
 
 typedef struct { const char* name; double v; } lnp_set;
 
-/* Evaluates one module. sets fold uniform fields to constants; stop_after_store: stop after that many image
-   stores (0: the whole function). */
+// Evaluates one module. sets fold uniform fields to constants; stop_after_store: stop after that many image
+// stores (0: the whole function).
 int lnp_spv_analyse(const uint8_t* bytes, size_t n, const lnp_set* sets, int nsets, int stop_after_store,
                     lnp_spv* s, lnp_err* e);
 void lnp_spv_free(lnp_spv* s);
@@ -69,7 +69,7 @@ const char* lnp_str(const lnp_spv* s, int64_t id);
 int lnp_image_index(const lnp_spv* s, int64_t var);  /* index into s->img, or -1 */
 int lnp_by_binding(const lnp_spv* s, int storage, int32_t* vars, int max);
 
-/* ---- the decoded model */
+// ---- the decoded model
 #define LNP_CONV_BYTES 2464                          /* fc::ConvParams */
 #define LNP_MOTION_BYTES 64                          /* fc::MotionParams */
 #define LNP_D5_INT_BYTES (22 * 4 + 288)              /* Delta5Params after W, H, wc, hc, rx, ry */
@@ -88,13 +88,13 @@ struct lsfg_npu_model {                              /* plain data: saved and lo
     uint8_t beta[LNP_BETA_BYTES];
 };
 
-/* ---- alpha's 8-bit layers: weights [tap * cin + c][o], biases, one float32 scale per output */
+// ---- alpha's 8-bit layers: weights [tap * cin + c][o], biases, one float32 scale per output
 typedef struct { int64_t wq[9 * 8 * 8], bq[8]; double ws[8]; } lnp_q8;
-/* chooses the rounding directions of q (nearest on entry) on npics W x H pictures, every step-th window */
+// chooses the rounding directions of q (nearest on entry) on npics W x H pictures, every step-th window
 int lnp_fit_alpha(const lnp_conv cv[4], lnp_q8 q[4], uint8_t* const* pics, int npics, int W, int H, int step, lnp_err* e);
 void lnp_fit_picture(uint8_t* img, int W, int H, uint32_t seed);
 
-/* ---- shared integer helpers */
+// ---- shared integer helpers
 typedef struct { int64_t M[16]; int n, S, pre, offset, exact; } lnp_rq;
 int lnp_requant(const double* mult, int n, int out_offset, int acc_bits, lnp_rq* rq, lnp_err* e);
 int lnp_conv_params(uint8_t out[LNP_CONV_BYTES], const int64_t* wq, int cin, int cout, const int64_t* bias,
