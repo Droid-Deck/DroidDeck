@@ -865,10 +865,26 @@ static int is_steam_client_surface(const struct surface *s) {
 }
 
 static struct surface *toplevel_by_hwnd(uint32_t hwnd) {
-    struct surface *s;
-    wl_list_for_each(s, &g_toplevels, toplevel_link)
-        if (s->hwnd == hwnd) return s;
-    return NULL;
+    struct surface *s, *found = NULL;
+    wl_list_for_each(s, &g_toplevels, toplevel_link) {
+        if (s->hwnd != hwnd) continue;
+        if (found) return NULL; /* ambiguous handle: never redirect an action to either surface */
+        found = s;
+    }
+    return found;
+}
+
+static int reject_hwnd_collision(struct surface *s, uint32_t hwnd) {
+    if (!hwnd) return 0;
+    int collision = 0;
+    struct surface *other;
+    wl_list_for_each(other, &g_surfaces, link) {
+        if (other == s || other->hwnd != hwnd) continue;
+        other->hwnd = 0;
+        collision = 1;
+    }
+    if (collision) s->hwnd = 0;
+    return collision;
 }
 
 static void raise_kept_on_top(void);
@@ -2502,6 +2518,11 @@ static void desktop_set_window(struct wl_client *c, struct wl_resource *r, struc
     struct surface *s = wl_resource_get_user_data(surface);
     if (!s) return;
     if (!caller_owns_desktop(c) && !caller_owns_window(c, s)) return;
+    if (reject_hwnd_collision(s, hwnd)) {
+        droiddeck_log("window", "%s tried to reuse HWND %#x already assigned to another surface",
+                   client_name(c), hwnd);
+        return;
+    }
     if (s->placed && (s->x != x || s->y != y) && s->mapped && log_budget()) {
         char name[160];
         describe(s, name, sizeof(name));

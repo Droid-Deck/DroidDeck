@@ -246,8 +246,8 @@ class BottomDesktopPanel(
                     if (event.repeatCount == 0) return true
                     if (current.active && keyboardHost.visible && keyboardHost.handlesHardwareKey(event)) {
                         val state = if (BottomDesktop.textInputActive(context)) freshTextState() else null
-                        if (state != null && state.live && state.generation == current.recipient &&
-                            state.epoch == current.targetEpoch) {
+                        val generation = state?.generation ?: BottomDesktop.textInputGeneration(context)
+                        if (generation == current.recipient) {
                             withTargetEpoch(current.targetEpoch) {
                                 keyboardHost.typeHardwareKey(event, current.recipient)
                             }
