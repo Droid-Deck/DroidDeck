@@ -515,6 +515,96 @@ class FakeinputRingTest(unittest.TestCase):
                 self.assertEqual(run.returncode, 0, run.stderr)
                 self.assertEqual(run.stdout, want)
 
+    def test_watched_socket_poll_only_allocates_for_a_mixed_ring_set(self):
+        probe = self.tmp / "socket_poll.cpp"
+        probe.write_text(r"""
+#include <cassert>
+static int allocations;
+void *operator new(size_t n) {
+    ++allocations;
+    if (void *p = malloc(n)) return p;
+    throw std::bad_alloc();
+}
+void operator delete(void *p) noexcept { free(p); }
+void operator delete(void *p, size_t) noexcept { free(p); }
+
+int main() {
+    int pair[2];
+    assert(socketpair(AF_UNIX, SOCK_SEQPACKET, 0, pair) == 0);
+    watch_fd(pair[0]);
+    pollfd fds[] = {{pair[0], POLLIN, 0}, {pair[1], POLLIN, 0}, {pair[0], POLLIN, 0}};
+    assert(poll(fds, 1, 0) == 0);
+    allocations = 0;
+    assert(poll(fds, 1, 0) == 0);
+    assert(allocations == 0);
+    assert(send(pair[1], "x", 1, 0) == 1);
+    assert(poll(fds, 1, 0) == 1 && fds[0].revents == POLLIN);
+
+    auto fake = std::make_shared<FakeController>();
+    fake->closed = true;
+    controller_map()[pair[1]] = fake;
+    watch_fd(pair[1]);
+    assert(poll(fds, 3, 0) == 3);
+    assert(fds[0].revents == POLLIN && fds[1].revents == POLLNVAL && fds[2].revents == POLLIN);
+    controller_map().erase(pair[1]);
+    unwatch_fd(pair[1]);
+    unwatch_fd(pair[0]);
+    close(pair[0]);
+    close(pair[1]);
+}
+""")
+        binary = self.tmp / "socket_poll"
+        subprocess.run(["g++", "-std=c++17", "-O2", "-Wno-attributes", "-pthread", "-include",
+                        str(SOURCE), str(probe), "-ldl", "-o", str(binary)], check=True)
+        subprocess.run([str(binary)], check=True, timeout=5)
+
+    def test_stalled_pad_resumes_after_one_raw_read_without_growing_the_queue(self):
+        probe = self.tmp / "stalled.cpp"
+        probe.write_text(r"""
+#include <cassert>
+int main() {
+    int pair[2];
+    assert(socketpair(AF_UNIX, SOCK_SEQPACKET | SOCK_CLOEXEC, 0, pair) == 0);
+    DeckHidraw pad;
+    pad.peer = pair[1];
+    int requested = DECK_REPORT_BYTES * 4;
+    assert(setsockopt(pad.peer, SOL_SOCKET, SO_SNDBUF, &requested, sizeof(requested)) == 0);
+    auto limit = [&] {
+        int size;
+        socklen_t len = sizeof(size);
+        assert(getsockopt(pad.peer, SOL_SOCKET, SO_SNDBUF, &size, &len) == 0);
+        return size;
+    };
+    int original = limit();
+    uint8_t packet[DECK_REPORT_BYTES] = {};
+    int queued = 0;
+    while (send(pad.peer, packet, sizeof(packet), MSG_DONTWAIT) >= 0) ++queued;
+    assert(errno == EAGAIN && queued > 1);
+    assert(wait_for_report_space(pad.peer) == ReportWait::Timeout);
+    assert(limit() == original);
+
+    int reader = dup(pair[0]);
+    assert(reader >= 0);
+    close(pair[0]);
+    assert(syscall(SYS_read, reader, packet, sizeof(packet)) == sizeof(packet));
+    assert(wait_for_report_space(pad.peer) == ReportWait::Ready);
+    assert(limit() == original);
+    packet[0] = 42;
+    assert(send_pad_report(pad, packet, sizeof(packet), false, 0, 1));
+    assert(send(pad.peer, packet, sizeof(packet), MSG_DONTWAIT) == -1 && errno == EAGAIN);
+    for (int i = 1; i <= queued; ++i) {
+        assert(recv(reader, packet, sizeof(packet), MSG_DONTWAIT) == sizeof(packet));
+        assert(packet[0] == (i == queued ? 42 : 0));
+    }
+    close(reader);
+    assert(wait_for_report_space(pad.peer) == ReportWait::Closed);
+}
+""")
+        binary = self.tmp / "stalled"
+        subprocess.run(["g++", "-std=c++17", "-O2", "-Wno-attributes", "-pthread", "-include",
+                        str(SOURCE), str(probe), "-ldl", "-o", str(binary)], check=True)
+        subprocess.run([str(binary)], check=True, timeout=5)
+
     def test_the_deck_pad_opens_in_steam_and_its_remote_play_client_only(self):
         _, env = self.pad_ring(PAD_TYPE_DECK)
         self.assert_opened_by_steam_and_remote_play_only("/dev/hidraw16", "28de:1205 report 01\n", env)

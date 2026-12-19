@@ -38,11 +38,23 @@ internal class StoreArchiveUnpacker(
     fun unpack(archive: File, filename: String, progress: (Long, Long) -> Unit, log: (String) -> Unit) {
         when (val kind = ItchArchives.kind(archive, filename)) {
             "zip" -> unzip(archive, progress, log)
-            "7z" -> try {
-                sevenZip(archive, progress, log)
-            } catch (e: MemoryLimitException) {
-                log("$label: ${archive.name} needs more memory than the app has, unpacking it in the runtime")
-                unrar(archive, progress, log, kind)
+            "7z" -> {
+                val created = mutableListOf<File>()
+                try {
+                    sevenZip(archive, progress, log, created)
+                } catch (e: MemoryLimitException) {
+                    log("$label: ${archive.name} needs more memory than the app has, unpacking it in the runtime")
+                    discard(created, log)
+                    unrar(archive, progress, log, kind)
+                } catch (e: TooLarge) {
+                    throw e
+                } catch (e: java.io.IOException) {
+                    // Commons Compress lacks some 7-Zip coders, such as the BCJ2 filter F4SE's archives use; libarchive has them.
+                    if (!LinuxRuntime.isInstalled(app)) throw e
+                    log("$label: ${archive.name} could not be read here (${e.message}), unpacking it in the runtime")
+                    discard(created, log)
+                    unrar(archive, progress, log, kind)
+                }
             }
             "rar" -> unrar(archive, progress, log, kind)
             "exe" -> copy(archive, File(work, filename.ifBlank { "game.exe" }))
@@ -69,27 +81,51 @@ internal class StoreArchiveUnpacker(
             }
         var entries = 0L
         var size = 0L
-        bsdtar(listOf("-tvf", archive.absolutePath)) { line ->
+        var unsized = 0
+        val listed = bsdtar(listOf("-tvf", archive.absolutePath)) { line ->
             entries++
-            size += LISTED_SIZE.find(line)?.groupValues?.get(1)?.toLongOrNull() ?: 0L
+            val bytes = LISTED_SIZE.find(line)?.groupValues?.get(1)?.toLongOrNull()
+            if (bytes == null) unsized++ else size += bytes
+        }
+        if (cancelled.get()) return
+        // A budget is only as good as the listing it is checked against.
+        if (limit != Long.MAX_VALUE && (listed != 0 || unsized > 0)) {
+            log("$label: could not size ${archive.name} (listing exited $listed, $unsized entries without a size)")
+            throw IllegalStateException(app.getString(extractFailed, listed))
         }
         if (size > limit) throw TooLarge()
         var done = 0L
         val tail = ArrayDeque<String>()
-        val code = bsdtar(listOf("-xvf", archive.absolutePath, "-C", work.absolutePath)) { line ->
-            if (line.startsWith("x ")) progress(++done, entries) else {
-                if (tail.size == 5) tail.removeFirst()
-                tail.addLast(line)
+        // A folder of its own, so only what the archive wrote is swept, and [work] may already hold a game's files.
+        val out = File(work, ".unpack-${System.nanoTime()}")
+        out.mkdirs()
+        try {
+            val code = bsdtar(listOf("-xvf", archive.absolutePath, "-C", out.absolutePath)) { line ->
+                if (line.startsWith("x ")) progress(++done, entries) else {
+                    if (tail.size == 5) tail.removeFirst()
+                    tail.addLast(line)
+                }
             }
-        }
-        if (cancelled.get()) return
-        if (code != 0) {
-            log("$label: bsdtar exited $code: ${tail.joinToString(" | ")}")
-            throw IllegalStateException(app.getString(extractFailed, code))
+            val links = dropLinks(out)
+            if (links > 0) log("$label: removed $links symbolic links or special files ${archive.name} unpacked")
+            if (cancelled.get()) return
+            if (code != 0) {
+                log("$label: bsdtar exited $code: ${tail.joinToString(" | ")}")
+                throw IllegalStateException(app.getString(extractFailed, code))
+            }
+            mergeInto(out, work)
+        } finally {
+            deleteTree(out)
         }
     }
 
-    private fun sevenZip(archive: File, progress: (Long, Long) -> Unit, log: (String) -> Unit) {
+    /** Deletes the files [created] lists, so a retry in the runtime does not sit beside a partial first pass. */
+    private fun discard(created: List<File>, log: (String) -> Unit) {
+        val gone = created.count { it.delete() }
+        if (gone > 0) log("$label: removed $gone files from the first attempt")
+    }
+
+    private fun sevenZip(archive: File, progress: (Long, Long) -> Unit, log: (String) -> Unit, created: MutableList<File>) {
         val total = archive.length()
         var written = 0L
         val buffer = ByteArray(64 * 1024)
@@ -109,6 +145,7 @@ internal class StoreArchiveUnpacker(
                         continue
                     }
                     file.parentFile?.mkdirs()
+                    if (!file.exists()) created += file
                     FileOutputStream(file).use { out ->
                         while (true) {
                             if (cancelled.get()) return
@@ -244,7 +281,56 @@ internal class StoreArchiveUnpacker(
         }
     }
 
-    private companion object {
-        val LISTED_SIZE = Regex("""^\S+\s+\d+\s+\S+\s+\S+\s+(\d+)\s""")
+    internal companion object {
+        private val LISTED_SIZE = Regex("""^\S+\s+\d+\s+\S+\s+\S+\s+(\d+)\s""")
+
+        /** Moves everything in [from] into [to], merging folders and replacing files and links of the same name. */
+        fun mergeInto(from: File, to: File) {
+            to.mkdirs()
+            for (child in from.listFiles() ?: throw java.io.IOException("cannot list ${from.path}")) {
+                val target = File(to, child.name)
+                val folder = child.isDirectory && !Files.isSymbolicLink(child.toPath())
+                if (folder && target.isDirectory && !Files.isSymbolicLink(target.toPath())) mergeInto(child, target)
+                else Files.move(child.toPath(), target.toPath(), java.nio.file.StandardCopyOption.REPLACE_EXISTING)
+            }
+        }
+
+        /**
+         * Deletes the symbolic links and special files under [root] without following any, and makes every folder in it
+         * writable so it can be emptied. Returns how many were deleted.
+         */
+        fun dropLinks(root: File): Int {
+            if (!root.isDirectory) return 0
+            var dropped = 0
+            Files.walkFileTree(root.toPath(), object : java.nio.file.SimpleFileVisitor<java.nio.file.Path>() {
+                override fun preVisitDirectory(dir: java.nio.file.Path, attrs: java.nio.file.attribute.BasicFileAttributes): java.nio.file.FileVisitResult {
+                    dir.toFile().run { setReadable(true, true); setWritable(true, true); setExecutable(true, true) }
+                    return java.nio.file.FileVisitResult.CONTINUE
+                }
+
+                override fun visitFile(file: java.nio.file.Path, attrs: java.nio.file.attribute.BasicFileAttributes): java.nio.file.FileVisitResult {
+                    if (attrs.isOther || attrs.isSymbolicLink) {
+                        Files.deleteIfExists(file)
+                        dropped++
+                    }
+                    return java.nio.file.FileVisitResult.CONTINUE
+                }
+
+                override fun visitFileFailed(file: java.nio.file.Path, exc: java.io.IOException): java.nio.file.FileVisitResult {
+                    if (Files.isSymbolicLink(file)) {
+                        Files.deleteIfExists(file)
+                        dropped++
+                    }
+                    return java.nio.file.FileVisitResult.CONTINUE
+                }
+            })
+            return dropped
+        }
+
+        /** Deletes [root] and everything in it without following a link out of it. */
+        fun deleteTree(root: File) {
+            dropLinks(root)
+            root.deleteRecursively()
+        }
     }
 }

@@ -78,7 +78,8 @@ What is left on the present thread (~12 ms):
 
 ## Repository entrypoints
 
-- `tools/venus/ci-build.sh`: guest ICD, compatibility layer and Android server build.
+- `tools/venus/ci-build.sh`: guest ICD and Android server build.
+- `tools/venus/build-layer.sh`: compatibility layer build, run by every APK build.
 - `tools/venus/release.env`: Venus component pin consumed by APK builds.
 - `.github/workflows/build-venus.yml`: Venus component artifact workflow.
 - `tools/gamescope/build-in-arch.sh`: patched gamescope build.
@@ -128,6 +129,12 @@ What it does, per feature:
   - Pipelines and `vkCmdSetColorBlendEquationEXT` both.
   - Why alpha: output 0's color is the paint, its alpha is the usual coverage. Per-channel coverage collapses to one value; blending stays plain alpha blending, not tinted by the paint.
 
+Limits the layer lowers:
+- `maxBoundDescriptorSets`: at most 8 on ARM's driver (vendor `0x13B5`), whatever the driver reports.
+  - The Mali-G715 driver on a Pixel 9 Pro XL accepts a vkd3d-proton pipeline layout of 10 sets and then crashes the render server in `vkCreatePipelineLayout` (`hal::halp::resource_table_layout::init`, fault address `0x900000018`).
+  - The function keeps one 32-bit value per set in an 8-entry stack array. Entries 8 and 9 overwrite the first set layout pointer with `0x0000000900000008`, which `init` then reads.
+  - vkd3d-proton checks `maxBoundDescriptorSets` before it creates a layout (`vkd3d_create_pipeline_layout`), so with 8 it fails that root signature with an error instead.
+
 The SPIR-V version the driver gets:
 - The phone's own driver compiles the guest's SPIR-V, and its compiler is old: on the MT6897
   Mali-G615 (r44p1, "Vulkan 1.3.247") it dies with a null read in `cmpbe_v2_compile_multiple_shaders`
@@ -175,9 +182,17 @@ When it is active:
 - `DROIDDECK_MALI_COMPAT=1` forces it on, `0` off. `DROIDDECK_MALI_COMPAT_DISABLE=1` keeps the loader from loading it.
 - Wine's own `explorer.exe` uses Zink, so it gets the layer too.
 - It logs one line per device: `droiddeck-mali-compat: emulating …`.
+- When active, if the driver lacks `vkGetDeviceBufferMemoryRequirements`, the layer tries the corresponding `vkGetDeviceBufferMemoryRequirementsKHR` entry.
 
 How it ships:
-- `build-apk.sh` copies `layer/` into the APK's `assets/linuxfs/usr/local/…`.
+- Every APK build compiles `layer/` with `tools/venus/build-layer.sh` into `assets/linuxfs/usr/local/…`
+  (CI's components job and `tools/build_local.sh`). `ci-build.sh` no longer packs it, and the copy in
+  older `venus.tzst` bundles is not extracted, so a merged layer change ships without a new bundle.
+- The builder verifies the Vulkan, SPIR-V and bcdec header contents against pinned hashes before compilation.
+  Local builds snapshot the layer sources and builder before selecting CI components or compiling locally.
+  If those inputs change before the runtime manifest is recorded, rerun `tools/build_local.sh`.
+- Both CI and local builds use `build-layer.sh extract` to unpack only the pinned ICD/server and
+  preserve the tree-built layer. A missing layer or mismatched manifest fails packaging.
 - `SessionFiles.kt` stages both files into the guest at every session start (its `optional` list).
   - Guest paths: `usr/local/lib/droiddeck-mali/` and `usr/local/share/vulkan/implicit_layer.d/`.
 

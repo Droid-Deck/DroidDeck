@@ -132,6 +132,28 @@ class BwrapSpawnerPlanTest {
         runtime.deleteRecursively()
     }
 
+    @Test fun anEnvToolStoredAsALinkStandInKeepsItsOwnName() {
+        val bin = File(dir, "usr/bin").apply { mkdirs() }
+        val coreutils = File(bin, "coreutils").apply { writeText("multicall") }
+        val env = File(bin, "env")
+        assertTrue(LinuxRuntimeInstaller.l2sLink(coreutils, env))
+        val program = env.canonicalFile
+        assertTrue(program.name.startsWith(".l2s.coreutils"))
+        val plan = BwrapSpawner.Plan(dir, listOf(Bind(env.path, "/run/droiddeck-fex/bin/env")), "/",
+            listOf("/run/droiddeck-fex/bin/FEX", "/usr/bin/ldconfig"), mapOf("A" to "1"), "/run/droiddeck-fex/bin/env")
+        val loader = File(dir, "usr/lib/ld-linux-aarch64.so.1")
+        assertEquals(listOf(loader.path, "--argv0", "env", program.path, "-i", "A=1", "/run/droiddeck-fex/bin/FEX", "/usr/bin/ldconfig"),
+            BwrapSpawner.envToolLaunch(loader, program, plan))
+    }
+
+    @Test fun anEnvToolStoredAsAPlainFileStartsAsBefore() {
+        val program = File(dir, "usr/bin/env").apply { parentFile?.mkdirs(); writeText("env") }
+        val plan = BwrapSpawner.Plan(dir, emptyList(), "/", listOf("/app/bin/game"), emptyMap())
+        val loader = File(dir, "usr/lib/ld-linux-aarch64.so.1")
+        assertEquals(listOf(loader.path, "--argv0", "env", program.canonicalPath, "-i", "/app/bin/game"),
+            BwrapSpawner.envToolLaunch(loader, program.canonicalFile, plan))
+    }
+
     private fun op(vararg pairs: Pair<String, Any>) = JSONObject().apply { pairs.forEach { (k, v) -> put(k, v) } }
 
     private fun request(vararg ops: JSONObject) = JSONObject()
@@ -309,6 +331,21 @@ class BwrapSpawnerPlanTest {
         val shim = plan.binds.single { it.guest == "/app/bin/zypak-wrapper.sh" }
         assertTrue(shim.host.startsWith(dir.path))
         assertTrue(File(shim.host).readText().contains("exec \"\$program\" --no-sandbox \"\$@\""))
+        fun runShim(mode: String?, program: String): List<String> {
+            val executable = File(dir, program).apply { writeText("#!/bin/sh\nprintf '%s\\n' \"\$@\"\n"); setExecutable(true) }
+            val process = ProcessBuilder("/bin/sh", shim.host, executable.path, "argument with spaces", "--user-flag")
+            if (mode == null) process.environment().remove("ELECTRON_RUN_AS_NODE")
+            else process.environment()["ELECTRON_RUN_AS_NODE"] = mode
+            val child = process.start()
+            val output = child.inputStream.bufferedReader().readLines()
+            assertEquals(0, child.waitFor())
+            return output
+        }
+        val args = listOf("argument with spaces", "--user-flag")
+        assertEquals(args, runShim("1", "code"))
+        assertEquals(args, runShim("0", "another-electron-app"))
+        assertEquals(listOf("--no-sandbox") + args, runShim(null, "code"))
+        assertEquals(listOf("--no-sandbox") + args, runShim("", "another-electron-app"))
         assertFalse(plan.binds.any { it.guest == "/app/bin/zypak-wrapper" })
         assertTrue(File(app, "bin/zypak-wrapper.sh").readText().contains("zypak-helper"))
     }

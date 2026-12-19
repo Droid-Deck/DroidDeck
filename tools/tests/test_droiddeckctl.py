@@ -29,6 +29,36 @@ def load(name):
 ctl = load("droiddeckctl")
 scenario = load("droiddeck-scenario")
 
+
+class CommandBudgetTest(unittest.TestCase):
+    def test_admission_and_adb_use_same_budget(self):
+        with unittest.mock.patch.object(ctl, "adb_path", return_value="adb"), \
+                unittest.mock.patch.object(ctl, "resolve_serial", return_value="device"), \
+                unittest.mock.patch.object(ctl.leases, "bounded_shell") as call, \
+                contextlib.redirect_stdout(io.StringIO()):
+            call.return_value.returncode = 17
+            self.assertEqual(ctl.main(["--new-work-seconds", "480", "adb", "shell", "exit 17"]), 17)
+            call.assert_called_once_with("adb", "device", "exit 17", 480)
+
+    def test_bounded_state_never_uses_broadcast(self):
+        with unittest.mock.patch.object(ctl, "adb_path", return_value="adb"), \
+                unittest.mock.patch.object(ctl, "resolve_serial", return_value="device"), \
+                unittest.mock.patch.object(ctl.leases, "bounded_shell") as call, \
+                unittest.mock.patch.object(ctl, "receiver_call") as receiver, contextlib.redirect_stdout(io.StringIO()):
+            call.return_value.returncode = 127
+            self.assertNotEqual(ctl.main(["--new-work-seconds", "60", "state"]), 0)
+            call.assert_called_once_with("adb", "device", f"content call --uri {ctl.AUTHORITY} --method state", 60,
+                                         capture=True)
+            receiver.assert_not_called()
+
+    def test_invalid_budget_cannot_dispatch(self):
+        with unittest.mock.patch.object(ctl, "adb_path") as adb, contextlib.redirect_stdout(io.StringIO()):
+            for args in (["0", "adb", "shell", "true"], ["1", "state"], ["60", "adb", "shell"],
+                         ["30", "adb", "logcat"], ["300", "install", "foo.apk"]):
+                self.assertNotEqual(ctl.main(["--new-work-seconds", *args]), 0)
+            adb.assert_not_called()
+
+
 FAKE_ADB = textwrap.dedent('''\
     #!/usr/bin/env python3
     import base64, json, os, sys
@@ -189,6 +219,9 @@ class FakeAdbTest(unittest.TestCase):
         self.addCleanup(self.temp.cleanup)
         self.dir = Path(self.temp.name)
         self.adb = self.dir / "adb"
+        guard = unittest.mock.patch("device_reservation.guard")
+        guard.start()
+        self.addCleanup(guard.stop)
         self.adb.write_text(FAKE_ADB)
         self.adb.chmod(self.adb.stat().st_mode | stat.S_IEXEC)
         self.config = self.dir / "config.json"

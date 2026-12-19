@@ -39,11 +39,11 @@ for v in $(env | sed -n 's/^\([A-Za-z_][A-Za-z0-9_]*\)=.*/\1/p'); do
   case "$v" in
     SteamAppId|SteamGameId|SteamOverlayGameId|SteamClientLaunch|SteamEnv|SteamAppUser|SteamUser|STEAM_COMPAT_*) ;;
     ANDROID_*|BOOTCLASSPATH|DEX2OATBOOTCLASSPATH|SYSTEMSERVERCLASSPATH|EXTERNAL_STORAGE|ASEC_MOUNTPOINT) ;;
-    FAKE_*|SDL_*|DD_WIDTH|DD_HEIGHT|DD_VK_DRIVER|WINEDLLOVERRIDES) ;;
-    DISPLAY|GAMESCOPE_WAYLAND_DISPLAY|FEX_*) ;;
-    TU_DEBUG|MESA_NO_ERROR|DXVK_CONFIG|DXVK_HUD|DROIDDECK_FORCE_SSBS|DROIDDECK_NO_STEAM|BANNER_AUDIO_DIRECT_*) ;;
+    FAKE_*|SDL_*|DD_WIDTH|DD_HEIGHT|DD_VK_DRIVER|WINEDLLOVERRIDES|WINEPATH) ;;
+    DISPLAY|GAMESCOPE_WAYLAND_DISPLAY|GAMESCOPE_WSI_ENSURE_MIN_IMAGE_COUNT|FEX_*) ;;
+    TU_DEBUG|FD_DEV_FEATURES|MESA_NO_ERROR|DXVK_CONFIG|DXVK_HUD|DROIDDECK_FORCE_SSBS|DROIDDECK_NO_STEAM|BANNER_AUDIO_DIRECT_*) ;;
     mesa_glthread|vblank_mode|ZINK_*|GALLIUM_HUD|GALLIUM_THREAD) ;;
-    DD_SYNC|DD_FSYNC_FIRST|DD_SYNC_FALLBACK|PROTON_NO_ESYNC|PROTON_NO_FSYNC|PROTON_NO_NTSYNC|WINEESYNC) ;;
+    DD_SYNC|DD_FSYNC_FIRST|DD_SYNC_FALLBACK|PROTON_NO_ESYNC|PROTON_NO_FSYNC|PROTON_NO_NTSYNC|WINEESYNC|DD_SEMPOOL) ;;
     PROTON_USE_D7VK) ;;
     XODUS_*|RUST_LOG) ;;
     WINE_OFFSCREEN_CHECK_MS|WINE_CPU_TOPOLOGY|WINE_LARGE_ADDRESS_AWARE|WINESTEAMNOEXEC|TZ) ;;
@@ -148,7 +148,7 @@ export XENVIRONMENT=$TOOL/bionic/Xdefaults
 # droiddeck-game-env's fix for a game that needs its own image count sets vk_x11_strict_image_count instead.
 case "${vk_x11_strict_image_count:-}" in
   true|1) ;;
-  *) export GAMESCOPE_WSI_MIN_IMAGE_COUNT=${GAMESCOPE_WSI_MIN_IMAGE_COUNT:-4} GAMESCOPE_WSI_ENSURE_MIN_IMAGE_COUNT=${GAMESCOPE_WSI_ENSURE_MIN_IMAGE_COUNT:-1} ;;
+  *) export GAMESCOPE_WSI_MIN_IMAGE_COUNT=${GAMESCOPE_WSI_MIN_IMAGE_COUNT:-4} GAMESCOPE_WSI_ENSURE_MIN_IMAGE_COUNT=${GAMESCOPE_WSI_ENSURE_MIN_IMAGE_COUNT:-0} ;;
 esac
 # FEX: DroidDeck-Proton's defaults (its share/fex-emu/Config.json: x87 in 64-bit precision, TSO without the vector
 # and memcpy parts); droiddeck-game-env's per-game choices (FEX_* in the environment, e.g. .NET, Unity) win.
@@ -201,8 +201,50 @@ case "$KEEP" in *" mesa_glthread "*) ;; *) export mesa_glthread=false ;; esac
 
 # egl/ first: the layer's own lib/ carries a Wayland-only Mesa EGL of the same names, which winex11 cannot use
 LIBS=$PACK/egl:$F/lib:$PACK/lib:/system/lib64
+# A bundled QNN stub loaded outside sphal needs FastRPC in Wine's own namespace.
+# The upscaler can switch to an NPU engine while the game is running.
+WINE_LIBS=$LIBS
+upscaler_visible() {
+  # An implicit layer path override replaces VK_ADD_IMPLICIT_LAYER_PATH.
+  case ":${VK_IMPLICIT_LAYER_PATH-$DROIDDECK_UPSCALE_LAYER}:" in
+    *:"$DROIDDECK_UPSCALE_LAYER":*|*:"$DROIDDECK_UPSCALE_LAYER/":*) ;;
+    *) return 1 ;;
+  esac
+  [ -n "${VK_LOADER_LAYERS_DISABLE:-}" ] || return 0
+  # Loader filters are comma-separated names with optional leading/trailing stars.
+  awk '
+    function matches(list, disabling, filters, n, i, p) {
+      n = split(tolower(list), filters, ",")
+      for (i = 1; i <= n; i++) {
+        p = filters[i]
+        if (p == "~all~" || (disabling && p == "~implicit~")) return 1
+        if (p == "" || p !~ /^\*?[a-z0-9_]*\*?$/) continue
+        gsub(/\*/, ".*", p)
+        if ("vk_layer_droiddeck_upscale" ~ ("^" p "$")) return 1
+      }
+      return 0
+    }
+    BEGIN {
+      exit (matches(ENVIRON["VK_LOADER_LAYERS_DISABLE"], 1) &&
+            !matches(ENVIRON["VK_LOADER_LAYERS_ALLOW"], 0) &&
+            !matches(ENVIRON["VK_LOADER_LAYERS_ENABLE"], 0))
+    }'
+}
+# Vulkan tests the enable value but the presence of the disable variable.
+if [ -n "$UPSCALE_LAYER" ] && [ "${DROIDDECK_UPSCALE_NPU:-}" = 1 ] &&
+   [ "${DROIDDECK_UPSCALE:-}" = 1 ] && [ -z "${DROIDDECK_UPSCALE_DISABLE+x}" ] &&
+   [ -r "$DROIDDECK_UPSCALE_LAYER/VK_LAYER_DROIDDECK_upscale.json" ] && upscaler_visible; then
+  for dir in /vendor/lib64 /system/vendor/lib64; do
+    [ -r "$dir/libcdsprpc.so" ] || continue
+    WINE_LIBS=$LIBS:$dir
+    break
+  done
+fi
+SEMPOOL=
+case "${DD_SEMPOOL:-}" in ""|0) ;; *) SEMPOOL=$PACK/preload/libsempool.so: ;; esac
 PRELOAD=$PACK/preload/libexecshim.so:$PACK/preload/libnotag.so:$PACK/preload/libfakeinput.so:$PACK/preload/libsteamshm.so
-wine_() { LD_LIBRARY_PATH=$LIBS LD_PRELOAD=$PRELOAD "$LINKER" "$F/lib/wine/aarch64-unix/wine" "$@"; }
+WINE_PRELOAD=$PACK/preload/libexecshim.so:$PACK/preload/libnotag.so:$SEMPOOL$PACK/preload/libfakeinput.so:$PACK/preload/libsteamshm.so
+wine_() { LD_LIBRARY_PATH=$WINE_LIBS LD_PRELOAD=$WINE_PRELOAD "$LINKER" "$F/lib/wine/aarch64-unix/wine" "$@"; }
 wineserver_() { LD_LIBRARY_PATH=$LIBS LD_PRELOAD=$PRELOAD "$LINKER" "$F/bin/wineserver" "$@"; }
 
 is_builtin() { head -c 128 "$1" 2>/dev/null | grep -q "Wine builtin DLL"; }
@@ -256,9 +298,117 @@ drive_z() {
   rm -f "$z" && ln -s / "$z" && echo "$(date +%H:%M:%S) drive z: -> / (was ${old:-missing})"
 }
 
+prefix_busy() { # a process of this prefix is running
+  for p in /proc/[0-9]*; do
+    [ "${p#/proc/}" = "$$" ] && continue
+    tr '\0' '\n' 2>/dev/null < "$p/environ" | grep -qxF "WINEPREFIX=$COMPAT/pfx" && return 0
+  done
+  return 1
+}
+
+chmod_dirs_writable() { # dir: makes real directories under dir writable without following symlinks
+  local dir e
+  dir=$1
+  chmod u+rwx "$dir" 2>/dev/null
+  for e in "$dir"/* "$dir"/.[!.]* "$dir"/..?*; do
+    [ -L "$e" ] && continue
+    [ -d "$e" ] && chmod_dirs_writable "$e"
+  done
+}
+
+merge_user_dir() { # src dst src_root: merges real dir src into dst without overwriting newer files or dereferencing links
+  local src dst src_root dst_real e name d target tmp
+  src=$1
+  dst=$2
+  src_root=$3
+  [ -r "$src" ] && [ -x "$src" ] || return 1
+  dst_real=$(cd "$dst" && pwd -P) || return 1
+  case "$dst_real" in
+    "$src_root"|"$src_root"/*) return 1 ;;
+  esac
+  for e in "$src"/* "$src"/.[!.]* "$src"/..?*; do
+    [ -e "$e" ] || [ -L "$e" ] || continue
+    name=${e##*/}
+    d=$dst/$name
+    if [ -L "$e" ]; then
+      if [ ! -e "$d" ] && [ ! -L "$d" ]; then
+        target=$(readlink "$e") || return 1
+        ln -s "$target" "$d" || return 1
+      fi
+    elif [ -d "$e" ]; then
+      if [ -L "$d" ] && [ ! -e "$d" ]; then
+        rm -f "$d" || return 1
+      fi
+      if [ ! -e "$d" ] && [ ! -L "$d" ]; then
+        mkdir -p "$d" || return 1
+      elif [ ! -d "$d" ]; then
+        return 1
+      fi
+      merge_user_dir "$e" "$d" "$src_root" || return 1
+    elif [ -f "$e" ]; then
+      if [ -L "$d" ] && [ -e "$d" ]; then
+        return 1
+      elif [ -d "$d" ]; then
+        return 1
+      elif [ -f "$d" ] && [ ! -L "$d" ]; then
+        cmp -s "$e" "$d" && continue
+        [ "$e" -nt "$d" ] || continue
+      fi
+      tmp=$d.dd-merge.$$
+      if cp -p "$e" "$tmp" && mv -f "$tmp" "$d"; then
+        :
+      else
+        rm -f "$tmp"
+        return 1
+      fi
+    fi
+  done
+  return 0
+}
+
+# This layer's Wine always uses the profile C:\users\xuser, Proton's is C:\users\steamuser: unify them so saves
+# and settings are the same whichever tool runs the game. When both exist as real directories, merge xuser into
+# steamuser without overwriting newer files, then replace xuser with a symlink to steamuser.
+unify_user_profiles() {
+  local u backup src_root
+  u=$1/drive_c/users
+  [ -d "$u" ] || return 0
+  [ -L "$u/xuser" ] && [ ! -e "$u/xuser" ] && rm -f "$u/xuser"
+  [ -L "$u/steamuser" ] && [ ! -e "$u/steamuser" ] && rm -f "$u/steamuser"
+  if [ -d "$u/steamuser" ] && [ ! -L "$u/steamuser" ] && [ -d "$u/xuser" ] && [ ! -L "$u/xuser" ]; then
+    if prefix_busy; then
+      echo "$(date +%H:%M:%S) Wine running in this prefix; deferring xuser -> steamuser merge"
+      return 0
+    fi
+    src_root=$(cd "$u/xuser" && pwd -P) || return 1
+    if ! merge_user_dir "$u/xuser" "$u/steamuser" "$src_root"; then
+      echo "$(date +%H:%M:%S) xuser -> steamuser merge failed; keeping xuser"
+      return 1
+    fi
+    backup=$u/.xuser.dd-merged.$$
+    mv "$u/xuser" "$backup" || return 1
+    if ln -s steamuser "$u/xuser"; then
+      if rm -rf "$backup" 2>/dev/null || { chmod_dirs_writable "$backup"; rm -rf "$backup"; }; then
+        echo "$(date +%H:%M:%S) merged xuser into steamuser and linked xuser -> steamuser"
+      else
+        echo "$(date +%H:%M:%S) merged xuser into steamuser and linked xuser -> steamuser (leftover backup $backup)"
+      fi
+    else
+      mv "$backup" "$u/xuser"
+      echo "$(date +%H:%M:%S) failed to link xuser -> steamuser; restored xuser"
+      return 1
+    fi
+  elif [ -d "$u/steamuser" ] && [ ! -e "$u/xuser" ] && [ ! -L "$u/xuser" ]; then
+    ln -s steamuser "$u/xuser"
+  elif [ -d "$u/xuser" ] && [ ! -L "$u/xuser" ] && [ ! -e "$u/steamuser" ] && [ ! -L "$u/steamuser" ]; then
+    ln -s xuser "$u/steamuser"
+  fi
+}
+
 prepare_prefix() {
   P=$COMPAT/pfx
   drive_z "$P"
+  unify_user_profiles "$P"
   if [ -f "$P/.droiddeck-bionic" ] && [ "$(cat "$P/.droiddeck-bionic")" = "$VERSION" ] && \
      [ "$(cat "$COMPAT/version" 2>/dev/null)" = "$VERSION" ]; then return 0; fi
   if [ ! -f "$P/system.reg" ]; then
@@ -274,11 +424,7 @@ prepare_prefix() {
     link_dir "$F/lib/wine/$c/aarch64-windows" "$W/system32"
     link_dir "$F/lib/wine/$c/i386-windows" "$W/syswow64"
   done
-  # This layer's Wine always uses the profile C:\users\xuser, Proton's is C:\users\steamuser: one links to the
-  # other so saves and settings are the same whichever tool runs the game.
-  U=$P/drive_c/users
-  if [ -d "$U/steamuser" ] && [ ! -e "$U/xuser" ]; then ln -s steamuser "$U/xuser"
-  elif [ -d "$U/xuser" ] && [ ! -L "$U/xuser" ] && [ ! -e "$U/steamuser" ]; then ln -s xuser "$U/steamuser"; fi
+  unify_user_profiles "$P"
   [ -e "$P/dosdevices/c:" ] || ln -s ../drive_c "$P/dosdevices/c:"
   [ -e "$P/dosdevices/z:" ] || ln -s / "$P/dosdevices/z:"
   wine_ regedit /S "$(winpath "$TOOL/bionic/desktop.reg")"
@@ -290,14 +436,6 @@ prepare_prefix() {
   # one from a newer Proton (which would delete its tracked files).
   [ -e "$COMPAT/tracked_files" ] || : > "$COMPAT/tracked_files"
   echo "$(date +%H:%M:%S) prefix ready"
-}
-
-prefix_busy() { # a process of this prefix is running
-  for p in /proc/[0-9]*; do
-    [ "${p#/proc/}" = "$$" ] && continue
-    tr '\0' '\n' 2>/dev/null < "$p/environ" | grep -qx "WINEPREFIX=$COMPAT/pfx" && return 0
-  done
-  return 1
 }
 
 programs_left() { # a program of this prefix is still running, apart from Wine's own services and this script's helpers
@@ -542,8 +680,6 @@ else
   [ $back -gt 0 ] && echo "$(date +%H:%M:%S) dd-directcontroller off: Wine's xinput again"
 fi
 # dd-directcontroller end
-# A Windows path (an Xbox game on its own drive letter) starts in the folder Steam gave.
-case "$EXE" in [A-Za-z]:[\\/]*) ;; *) cd "$(dirname "$EXE")" || exit 1 ;; esac
 
 if [ "$verb" = runinprefix ]; then
   wine_ "$EXE" "$@"
