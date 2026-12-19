@@ -20,6 +20,7 @@ class InputSysfsComponent(
     private val classDir = File(base, "class")
     private val shown = HashSet<Int>()
     private var observer: FileObserver? = null
+    private var shownSwitchPro = false
     private var running = false
 
     fun prepare(): Boolean = try {
@@ -62,6 +63,9 @@ class InputSysfsComponent(
     @Synchronized
     fun sync() {
         if (!running) return
+        val switchPro = deckPad && padType == FakeInputWriter.PAD_TYPE_SWITCH_PRO
+        if (shownSwitchPro != switchPro && 0 in shown) hide(0)
+        shownSwitchPro = switchPro
         val wanted = (0 until NODE_LIMIT).filter { node ->
             File(nodes, "event$node").exists() && if (node >= FIRST_VIRTUAL) File(nodes, ".uinput-event$node.uevent").isFile
             else !ringWithdrawn(deckPad, padType)
@@ -72,7 +76,7 @@ class InputSysfsComponent(
 
     private fun show(node: Int) {
         val pad = (if (node >= FIRST_VIRTUAL) runCatching { File(nodes, ".uinput-event$node.uevent").readText() }.getOrNull()?.let(::virtualPad)
-        else ringPad(node, steamVirtual)) ?: return
+        else ringPad(node, steamVirtual, shownSwitchPro)) ?: return
         try {
             val input = File(devices, "input$node")
             val event = File(input, "event$node")
@@ -153,7 +157,7 @@ class InputSysfsComponent(
             active?.let { Thread(it::sync, "input-sysfs").start() }
         }
 
-        internal fun ringWithdrawn(deckPad: Boolean, type: Int) = deckPad && type != FakeInputWriter.PAD_TYPE_XBOX
+        internal fun ringWithdrawn(deckPad: Boolean, type: Int) = deckPad && type != FakeInputWriter.PAD_TYPE_XBOX && type != FakeInputWriter.PAD_TYPE_SWITCH_PRO
 
         internal fun isPadRecord(name: String) =
             Regex("c$MAJOR:(\\d+)").matchEntire(name)?.groupValues?.get(1)?.toInt()?.let { it in MINOR_BASE until MINOR_BASE + NODE_LIMIT } == true ||
@@ -162,7 +166,9 @@ class InputSysfsComponent(
         internal fun udevRecord(initializedUs: Long) =
             "I:$initializedUs\nE:ID_INPUT=1\nE:ID_INPUT_JOYSTICK=1\nE:ID_SERIAL=noserial\nG:seat\nG:uaccess\nQ:seat\nQ:uaccess\nV:1\n"
 
-        internal fun ringPad(node: Int, steamVirtual: Boolean) = if (steamVirtual) {
+        internal fun ringPad(node: Int, steamVirtual: Boolean, switchPro: Boolean = false) = if (switchPro && node == 0) {
+            Pad(3, 0x057e, 0x2009, 0x110, "Nintendo Switch Pro Controller", "usb-fakeinput/input0", "000000000000")
+        } else if (steamVirtual) {
             Pad(3, 0x28de, 0x11ff, 0x110, "Microsoft X-Box 360 pad $node", "usb-fakeinput/input$node", "0000000000%02d".format(node))
         } else {
             Pad(3, 0x045e, 0x028e, 0x110, "Xbox 360 Controller ($node)", "usb-fakeinput/input$node", "0000000000%02d".format(node))

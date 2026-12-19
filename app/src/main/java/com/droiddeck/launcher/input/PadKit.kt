@@ -10,6 +10,7 @@ internal enum class StickCap { RINGED, DISHED, KNURLED }
 internal enum class PadKit(val face: FaceGlyphs, val dpad: DpadStyle, val stick: StickCap, private val xbox: Boolean = false) {
     STEAM_DECK(FaceGlyphs.MONO_LETTERS, DpadStyle.CROSS, StickCap.RINGED),
     STEAM_CONTROLLER(FaceGlyphs.MONO_LETTERS, DpadStyle.CROSS, StickCap.RINGED),
+    SWITCH_PRO(FaceGlyphs.MONO_LETTERS, DpadStyle.CROSS, StickCap.DISHED),
     XBOX(FaceGlyphs.COLOR_LETTERS, DpadStyle.DISC, StickCap.DISHED, xbox = true),
     DUALSHOCK(FaceGlyphs.COLOR_SYMBOLS, DpadStyle.ARROWS, StickCap.KNURLED),
     DUALSENSE(FaceGlyphs.MONO_SYMBOLS, DpadStyle.ARROWS, StickCap.KNURLED);
@@ -17,7 +18,17 @@ internal enum class PadKit(val face: FaceGlyphs, val dpad: DpadStyle, val stick:
     val steam get() = this == STEAM_DECK || this == STEAM_CONTROLLER
     val playStation get() = this == DUALSHOCK || this == DUALSENSE
 
-    fun label(control: InputControl): String = when (control) {
+    fun label(control: InputControl): String = if (this == SWITCH_PRO) when (control) {
+        InputControl.A -> "B"
+        InputControl.B -> "A"
+        InputControl.X -> "Y"
+        InputControl.Y -> "X"
+        InputControl.LB -> "L"
+        InputControl.RB -> "R"
+        InputControl.LT -> "ZL"
+        InputControl.RT -> "ZR"
+        else -> control.label
+    } else when (control) {
         InputControl.LB -> if (xbox) "LB" else "L1"
         InputControl.RB -> if (xbox) "RB" else "R1"
         InputControl.LT -> if (xbox) "LT" else "L2"
@@ -45,6 +56,7 @@ internal enum class PadKit(val face: FaceGlyphs, val dpad: DpadStyle, val stick:
             if (layout?.overlay != true) null else when (SessionPrefs.steamController(context)) {
                 SessionPrefs.CONTROLLER_DECK -> STEAM_DECK
                 SessionPrefs.CONTROLLER_STEAM -> STEAM_CONTROLLER
+                SessionPrefs.CONTROLLER_SWITCH_PRO -> SWITCH_PRO
                 SessionPrefs.CONTROLLER_XBOX360 -> XBOX
                 SessionPrefs.CONTROLLER_DS4 -> DUALSHOCK
                 SessionPrefs.CONTROLLER_DUALSENSE -> DUALSENSE

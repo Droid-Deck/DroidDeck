@@ -1,5 +1,6 @@
 package com.droiddeck.launcher.ui
 
+import android.view.InputDevice
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.pluralStringResource
@@ -29,6 +30,9 @@ import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.onGloballyPositioned
 import com.droiddeck.launcher.core.FexPreset
 import com.droiddeck.launcher.gpu.FrameGen
+import com.droiddeck.launcher.input.JoyCon
+import com.droiddeck.launcher.input.PadBridge
+import com.droiddeck.launcher.input.PhysicalInputKey
 import com.droiddeck.launcher.runtime.DeckyManager
 import com.droiddeck.launcher.session.BootMovie
 import com.droiddeck.launcher.session.SessionPrefs
@@ -53,6 +57,26 @@ internal fun driverTagLabel(tag: String): String = when (tag) {
 }
 
 class DownloadRow(val key: String, val label: String, val detail: String, val progress: Int? = null)
+
+@Composable
+internal fun SwitchProInputRow(host: MenuHost, modifier: Modifier = Modifier, onChange: () -> Unit = {}) {
+    val context = LocalContext.current
+    var selected by remember(context) { mutableStateOf(SessionPrefs.switchProInputDevice(context)) }
+    val pads = remember(host.open == "switch-pro-input") {
+        InputDevice.getDeviceIds().asList().mapNotNull { InputDevice.getDevice(it) }
+            .filter { PadBridge.isFromController(it) && JoyCon.side(it) < 0 }
+            .map { PhysicalInputKey.identity(it) to it.name }.distinctBy { it.first }
+    }
+    val options = listOf("" to stringResource(R.string.widgets_off)) + pads
+    val choices = if (options.any { it.first == selected }) options
+        else options + (selected to stringResource(R.string.spatial_disconnected))
+    ChoiceRow(host, "switch-pro-input", stringResource(R.string.switch_pro_input), stringResource(R.string.switch_pro_input_hint),
+        choices, selected, chipModifier = modifier) { device ->
+        SessionPrefs.setSwitchProInputDevice(context, device)
+        selected = device
+        onChange()
+    }
+}
 
 class ModeSettings(
     val mode: String,
@@ -375,6 +399,7 @@ fun ModeSheetRows(s: ModeSettings, a: ModeSettingsActions, tab: String, extras: 
                     SessionPrefs.CONTROLLER_STEAM to stringResource(R.string.mode_controller_steam),
                     SessionPrefs.CONTROLLER_DS4 to stringResource(R.string.mode_controller_ds4),
                     SessionPrefs.CONTROLLER_DUALSENSE to stringResource(R.string.mode_controller_dualsense),
+                    SessionPrefs.CONTROLLER_SWITCH_PRO to stringResource(R.string.mode_controller_switch_pro),
                     SessionPrefs.CONTROLLER_XBOX360 to stringResource(R.string.mode_controller_x360),
                     SessionPrefs.CONTROLLER_NONE to stringResource(R.string.second_mode_none),
                 ), s.steamController,
@@ -382,6 +407,7 @@ fun ModeSheetRows(s: ModeSettings, a: ModeSettingsActions, tab: String, extras: 
                 else stringResource(R.string.mode_controller_note),
                 onPick = a.onSteamController,
             )
+            if (steam && s.steamController == SessionPrefs.CONTROLLER_SWITCH_PRO) SwitchProInputRow(host)
             if (steam && s.unfoldedControls != null) ToggleRow(
                 host, "unfolded-controls", stringResource(R.string.unfolded_controls),
                 stringResource(R.string.unfolded_controls_hint),

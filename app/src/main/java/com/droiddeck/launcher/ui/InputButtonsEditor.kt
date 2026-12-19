@@ -29,6 +29,8 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.droiddeck.launcher.R
 import com.droiddeck.launcher.input.*
+import com.droiddeck.launcher.session.SessionPrefs
+import com.droiddeck.launcher.session.SessionState
 
 /**
  * A game edit reads what the game uses now. Button changes become the game's overrides on top of the shared bindings; an
@@ -106,6 +108,7 @@ internal fun InputButtonsPane(bindingsId: String, scope: String, baseId: String?
     val host = rememberMenuHost()
     val library by rememberInputLibrary()
     val preset = gameEdit?.effective(library) ?: library.bindings.firstOrNull { it.id == bindingsId } ?: return
+    val kit = if (SessionPrefs.steamController(context) == SessionPrefs.CONTROLLER_SWITCH_PRO) PadKit.SWITCH_PRO else null
     val base = (gameEdit?.inheritedPart(library)?.bindings ?: baseId)
         ?.let { id -> library.bindings.firstOrNull { it.id == id } }
     var selected by remember { mutableStateOf(InputControl.A) }
@@ -132,7 +135,12 @@ internal fun InputButtonsPane(bindingsId: String, scope: String, baseId: String?
     BackHandlerCompat(onBack)
     DisposableEffect(capturing) {
         val listener: (KeyEvent) -> Boolean = { key ->
-            val control = controlForKey(key.keyCode)
+            val swap = key.device?.let { device ->
+                SessionState.padBridge?.usesSwitchProButtons(device)
+                    ?: (SessionPrefs.steamController(context) == SessionPrefs.CONTROLLER_SWITCH_PRO &&
+                        SessionPrefs.switchProInputDevice(context) == PhysicalInputKey.identity(device))
+            } == true
+            val control = controlForKey(if (swap) SwitchProButtons.opposite(key.keyCode) else key.keyCode)
             if (key.action == KeyEvent.ACTION_UP) { capturing = false; unknownKey = control == null; if (control != null) selected = control }
             true
         }
@@ -190,19 +198,19 @@ internal fun InputButtonsPane(bindingsId: String, scope: String, baseId: String?
         }
         val summary: @Composable () -> Unit = {
             val summaries = mutableListOf<String>()
-            for (c in changed) summaries += "${c.label} → ${actionLabel(preset.controls[c] ?: InputAction.Native())}"
+            for (c in changed) summaries += "${kit?.label(c) ?: c.label} → ${actionLabel(preset.controls[c] ?: InputAction.Native(), kit)}"
             if (summaries.isNotEmpty()) Text(summaries.joinToString("  ·  "),
                 fontSize = 13.sp, color = MaterialTheme.colorScheme.primary, modifier = Modifier.testTag("input-buttons-changed"))
         }
         val panel: @Composable (Modifier) -> Unit = { modifier ->
             Column(if (wide) modifier.verticalScroll(rememberScrollState()) else modifier) {
-                Text(selected.label, fontSize = 20.sp, fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.onSurface)
+                Text(kit?.label(selected) ?: selected.label, fontSize = 20.sp, fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.onSurface)
                 Spacer(Modifier.height(12.dp))
-                InputActionFields(host, selected, draft)
+                InputActionFields(host, selected, draft, kit = kit)
                 Spacer(Modifier.height(12.dp))
                 val profileAction = base?.controls?.get(selected) ?: InputAction.Native()
                 if (base != null && current != profileAction) Actions {
-                    SecondaryButton(stringResource(R.string.flow_profile_binding, actionLabel(profileAction)),
+                    SecondaryButton(stringResource(R.string.flow_profile_binding, actionLabel(profileAction, kit)),
                         modifier = Modifier.testTag("input-buttons-reset")) { save(profileAction) }
                 }
             }
