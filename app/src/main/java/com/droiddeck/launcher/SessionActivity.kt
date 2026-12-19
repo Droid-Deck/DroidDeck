@@ -3853,11 +3853,14 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         val frameGen = appliedFrameGenMode
         pacedFrameGenMode = frameGen
         val ownLimit = outputFpsLimit()
+        val frameGenFactor = frameGen?.outputFactor ?: 1
+        val frameGenTarget = frameGen?.target ?: 0
         val content = PerfMode.contentRate(
             PerfMode.pacedRate(ownLimit, guestFrameRate, guestRefresh, contentCadence.rate),
-            frameGen?.outputFactor ?: 1, frameGen?.target ?: 0,
+            frameGenFactor, frameGenTarget,
         )
-        Log.i(TAG, "perf: " + PerfMode.apply(this, content, mirrorRefreshLimit(), if (ownLimit > 0) 0 else guestRefresh, panelHeld))
+        val requested = PerfMode.requestedRefresh(ownLimit, guestRefresh, frameGenFactor, frameGenTarget)
+        Log.i(TAG, "perf: " + PerfMode.apply(this, content, mirrorRefreshLimit(), requested, panelHeld))
         uiHandler.removeCallbacks(panelHeldCheck)
         if (!panelHeld) uiHandler.postDelayed(panelHeldCheck, PANEL_HELD_CHECK_MS)
         if (CompositorHost.isStarted) {
