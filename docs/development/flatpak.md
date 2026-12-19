@@ -68,7 +68,12 @@ The front end starts an app as a run-mode session of `droiddeck-flatpak-run <app
 screen under gamescope. Under gamescope it passes `--nosocket=wayland --socket=x11` and sets
 `XDG_SESSION_TYPE=x11`. Otherwise Flatpak finds the app compositor's `wayland-0` and the window
 opens behind gamescope. gamescope's own Wayland socket is no alternative: Chromium on Wayland
-asks the render node it names for a DRM version, which KGSL cannot give, and aborts. The
+asks the render node it names for a DRM version, which KGSL cannot give, and aborts. Apps that
+ship gamescope's WSI layer (Moonlight lists the host's in its manifest) run it with
+`DISABLE_GAMESCOPE_WSI=1`: the layer moves X11 swapchains onto that Wayland socket, and inside
+the sandbox it stopped Moonlight at its first swapchain with "Creating swapchain for
+non-Gamescope swapchain". Without the layer Mesa waits for Xwayland before presenting again
+(`vk_xwayland_wait_ready=true`), as gamescope turns that wait off for its children. The
 launcher also starts a session bus when there is none. On the Linux desktop, the apps' exported
 menu entries appear in Plasma's launcher. Games are wrapped through `droiddeck-gpu` like the
 rootfs's own, since the desktop composites in software.
