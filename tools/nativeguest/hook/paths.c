@@ -4,6 +4,8 @@
 // Path translation: Ubuntu paths (/usr, /etc, ...) mapped into the rootfs, Android's own mounts
 // left alone, and the library directories of the rootfs.
 
+#include "../root_alias.h"
+
 // ---- Path translation -------------------------------------------------------------------
 // Pure string functions (no syscalls), so tests/native can check them directly. They run on
 // every file-system call, so they avoid snprintf and compute the rootfs prefix length once.
@@ -739,8 +741,9 @@ static const char *rewrite_path_in_root(const char *path, char *buffer, size_t b
         }
     }
 
-    // Already inside The native userland rootfs
-    const char *sub = get_rootfs_subpath(path);
+    // The primary user's lexical and kernel spellings refer to the same rooted file.
+    const char *alias = ddnatv_root_alias_suffix(path, g_ddnatv_root);
+    const char *sub = alias ? alias : get_rootfs_subpath(path);
     if (sub != NULL) {
         if (sub[0] == '/' && t_bind_link_depth < 8) {
             for (int i = 0; i < g_nbinds; i++) {
@@ -754,6 +757,14 @@ static const char *rewrite_path_in_root(const char *path, char *buffer, size_t b
                 t_bind_link_depth--;
                 return buffer;
             }
+        }
+        if (alias) {
+            size_t suffix_len = strlen(alias);
+            // Keep the original path if reconstruction cannot preserve it in full.
+            if (g_ddnatv_root_len >= bufsize || suffix_len >= bufsize - g_ddnatv_root_len) return path;
+            size_t len = ddnatv_append(buffer, bufsize, 0, g_ddnatv_root, g_ddnatv_root_len);
+            ddnatv_append(buffer, bufsize, len, alias, suffix_len);
+            return resolve_drive_links(buffer, buffer, bufsize);
         }
         return resolve_drive_links(path, buffer, bufsize);
     }
