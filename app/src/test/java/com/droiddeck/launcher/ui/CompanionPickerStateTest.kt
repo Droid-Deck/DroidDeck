@@ -8,19 +8,21 @@ class CompanionPickerStateTest {
     @Test
     fun closesOnlyForANewConfirmedGameWithACompanionPage() {
         val picker = CompanionPickerGame()
-        assertFalse(picker.shouldClose(null, false, false))
-        assertTrue(picker.shouldClose(100, true, false))
-        assertFalse(picker.shouldClose(null, false, false))
-        assertFalse(picker.shouldClose(100, true, false))
-        assertFalse(picker.shouldClose(101, false, false))
-        assertTrue(picker.shouldClose(102, true, false))
+        assertFalse(picker.shouldClose(null, false, false, null))
+        assertTrue(picker.shouldClose(100, true, false, null))
+        assertFalse(picker.shouldClose(null, false, false, null))
+        // Returning to the Companion panel of the same session doesn't close the picker again.
+        assertFalse(picker.shouldClose(100, true, false, null))
+        assertFalse(picker.shouldClose(101, false, false, null))
+        assertTrue(picker.shouldClose(102, true, false, null))
     }
 
     @Test
-    fun preservesPackageWorkOrItsNoticeAcrossTheGameChange() {
+    fun waitsForPackageWorkThenPreservesOnlyTheCurrentGamesNotice() {
         val picker = CompanionPickerGame()
-        assertFalse(picker.shouldClose(100, true, true))
-        assertFalse(picker.shouldClose(100, true, false))
-        assertTrue(picker.shouldClose(101, true, false))
+        assertFalse(picker.shouldClose(100, true, true, null))
+        assertFalse(picker.shouldClose(100, true, false, 100))
+        assertFalse(picker.shouldClose(101, true, true, null))
+        assertTrue(picker.shouldClose(101, true, false, 100))
     }
 }

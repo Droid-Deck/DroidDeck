@@ -145,9 +145,12 @@ internal class CompanionJobs(private val scope: CoroutineScope) {
     var note by mutableStateOf<String?>(null)
         private set
     val status: String? get() = busy ?: note
+    val noticeGame: Long? get() = if (note == null) null else jobGame
+    private var jobGame: Long? = null
 
-    fun run(label: String, body: () -> String?) {
+    fun run(label: String, game: Long? = null, body: () -> String?) {
         if (busy != null) return
+        jobGame = game
         busy = label
         note = null
         scope.launch {
@@ -183,7 +186,7 @@ internal fun CompanionLibraryPanel(appId: Long?, jobs: CompanionJobs) {
     }
 
     // Turning a package on shows its page, unless the list must stay to say the game needs a restart.
-    fun work(label: String, body: () -> String?) = jobs.run(label, body)
+    fun work(label: String, body: () -> String?) = jobs.run(label, appId, body)
     val restartNote = stringResource(R.string.companion_restart_game)
     val offLabel = stringResource(R.string.companion_off)
     val actions = CompanionPackagesActions(

@@ -17,7 +17,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
-class BottomPageActions(
+internal class BottomPageActions(
+    val companionPickerGame: CompanionPickerGame = CompanionPickerGame(),
     val takeScreenshot: ((onDone: (Boolean) -> Unit) -> Unit)? = null,
     val fps: () -> Float? = { null },
     val runningGame: () -> String? = { null },

@@ -10,24 +10,24 @@ import com.droiddeck.launcher.companion.CompanionStore
 internal class CompanionPickerGame {
     private var lastGame: Long? = null
 
-    fun shouldClose(appId: Long?, hasPage: Boolean, hasPackageStatus: Boolean): Boolean {
-        if (appId == null || appId == lastGame) return false
+    fun shouldClose(appId: Long?, hasPage: Boolean, busy: Boolean, noticeGame: Long?): Boolean {
+        if (appId == null || appId == lastGame || busy) return false
         lastGame = appId
-        return hasPage && !hasPackageStatus
+        return hasPage && noticeGame != appId
     }
 }
 
 @Composable
-internal fun CompanionPanel(runningGame: () -> Long?) {
+internal fun CompanionPanel(runningGame: () -> Long?, pickerGame: CompanionPickerGame) {
     val appId = runningGame()
     val jobs = rememberCompanionJobs()
-    val pickerGame = remember { CompanionPickerGame() }
     val context = LocalContext.current
     val revision = CompanionStore.revision.intValue
     val pkg = remember(appId, revision) { appId?.let { CompanionStore.enabledFor(context, it) } }
     // Only dismiss a transient picker; busy work and its completion notice stay put.
-    LaunchedEffect(appId) {
-        if (pickerGame.shouldClose(appId, pkg != null, jobs.status != null)) {
+    val busy = jobs.busy != null
+    LaunchedEffect(appId, busy) {
+        if (pickerGame.shouldClose(appId, pkg != null, busy, jobs.noticeGame)) {
             CompanionUi.libraryOpen.value = false
         }
     }
