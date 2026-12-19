@@ -131,6 +131,23 @@ class JoyConPadTest {
         assertNull(RecordingWriter.pads[1])
     }
 
+    @Test fun thePlayerOnePadVanishesWithItsControllerWhenTheBuiltInPadIsOff() {
+        RecordingWriter.releases = 0
+        bridge.setBuiltinPad(false)
+        val first = controller(0x045e, 0x0b13)
+        tap(first, KeyEvent.KEYCODE_BUTTON_A, BTN_SOUTH)
+        bridge.onDeviceRemoved(first.id)
+        assertEquals(1, RecordingWriter.releases)
+    }
+
+    @Test fun thePlayerOnePadStaysWhenTheBuiltInPadIsOn() {
+        RecordingWriter.releases = 0
+        val first = controller(0x045e, 0x0b13)
+        tap(first, KeyEvent.KEYCODE_BUTTON_A, BTN_SOUTH)
+        bridge.onDeviceRemoved(first.id)
+        assertEquals(0, RecordingWriter.releases)
+    }
+
     @Test fun aSecondPlayerCanBeAJoyConPair() {
         val xbox = InputDeviceBuilder.newBuilder().setId(90).setName("pad").setDescriptor("pad-90").setExternal(true)
             .setVendorId(0x045e).setProductId(0x0b13).setSources(InputDevice.SOURCE_GAMEPAD or InputDevice.SOURCE_JOYSTICK)
@@ -309,6 +326,7 @@ class JoyConPadTest {
         @Implementation fun open(): Boolean = true
         @Implementation fun close() = Unit
         @Implementation fun destroy() = Unit
+        @Implementation fun release() { releases++ }
         @Implementation fun writePad(state: PadState) {
             pads[slot] = PadState().apply { copyFrom(state) }
             padWrites++
@@ -317,6 +335,7 @@ class JoyConPadTest {
         companion object {
             val pads = HashMap<Int, PadState>()
             var padWrites = 0
+            var releases = 0
             var deckWrites = 0
             var grips = 0
             var deckPads = ShortArray(4)

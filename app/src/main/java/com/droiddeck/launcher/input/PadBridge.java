@@ -1220,6 +1220,10 @@ public final class PadBridge {
         if (slot == 0) {
             clearPlayerState(0);
             publish();
+            if (!builtinPad && open) {
+                writer.release();
+                open = false;
+            }
             return;
         }
         clearPlayerState(slot);
