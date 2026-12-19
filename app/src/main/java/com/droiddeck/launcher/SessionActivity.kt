@@ -1553,18 +1553,27 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
                 LaunchedEffect(AgentGuest.focusRevision, secondScreenDisplays.isNotEmpty(), drawerGameInventoryRevision) {
                     val startingActiveEffectsProfileId =
                         SessionPrefs.activeScreenEffectsProfileId(this@SessionActivity)
-                    val nextGame = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
-                        if (SessionState.mode == SessionService.MODE_RUN) SessionState.program?.let { "program:$it" }
-                        else {
+                    val (nextGame, steamHome) = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                        if (SessionState.mode == SessionService.MODE_RUN) {
+                            SessionState.program?.let { "program:$it" } to false
+                        } else {
                             val snapshot = AgentGuest.focus(this@SessionActivity)
-                            val focused = snapshot?.optLong("focusedApp")?.takeIf { it > 0 && it != 769L }
-                            val windows = snapshot?.optJSONArray("focusableApps")
-                            focused?.toString() ?: windows?.let { values ->
-                                (0 until values.length()).map { values.optLong(it) }
-                                    .filter { it > 0 && it != 769L }.distinct().singleOrNull()?.toString()
+                            val focused = snapshot?.optLong("focusedApp")
+                            val apps = snapshot?.optJSONArray("focusableApps")?.let { values ->
+                                List(values.length()) { values.optLong(it) }
+                            }.orEmpty()
+                            val game = focused?.takeIf { it > 0 && it != 769L }
+                                ?: apps.filter { it > 0 && it != 769L }.distinct().singleOrNull()
+                            val layers = snapshot?.optJSONArray("baselayerAppIds")?.let { values ->
+                                List(values.length()) { values.optLong(it) }
                             }
+                            val home = focused == 769L && 769L in apps && game == null &&
+                                apps.none { it > 0 && it != 769L } &&
+                                layers?.none { it > 0 && it != 769L } == true
+                            game?.toString() to home
                         }
                     }
+                    companionPickerGame.observe(nextGame?.toLongOrNull(), steamHome)
                     if (SessionState.mode == SessionService.MODE_STEAM) {
                         val target = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
                             val games = LibraryCache.load(this@SessionActivity)
@@ -5525,6 +5534,11 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         onMenu = { drawerOpen = true },
         picker = ::bottomScreenPicker,
         panel = ::bottomPanel,
+        onCompanionPackagesToggle = {
+            val open = !com.droiddeck.launcher.ui.CompanionUi.libraryOpen.value
+            companionPickerGame.manualToggle()
+            com.droiddeck.launcher.ui.CompanionUi.libraryOpen.value = open
+        },
         onTouched = {
             otherDisplayTouchedAt = SystemClock.uptimeMillis()
             pageTouched()
@@ -5566,10 +5580,16 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
     private fun bottomPanel(mode: SecondScreenMode): (@androidx.compose.runtime.Composable () -> Unit)? =
         if (!mode.sessionPanel) null else ({ DroidDeckTheme { com.droiddeck.launcher.ui.BottomSessionPanel(mode, bottomActions()) } })
 
+    private val companionPickerGame = com.droiddeck.launcher.ui.CompanionPickerGame()
+
     private fun bottomActions() = BottomPageActions(
+        companionPickerGame = companionPickerGame,
         takeScreenshot = ::captureScreenshot,
         fps = { if (::hud.isInitialized) hud.liveFps else null },
         runningGame = { gestureGame },
+        companionGame = {
+            if (SessionState.mode == SessionService.MODE_STEAM) frameGenActiveGameId else gestureGame?.toLongOrNull()
+        },
         gameKey = ::bottomGameKey,
         copyRegion = ::copyGameRegion,
         sourceAspect = { gameSource()?.takeIf { it.width > 0 && it.height > 0 }?.let { it.width.toFloat() / it.height } ?: (16f / 9f) },
