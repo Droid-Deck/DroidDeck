@@ -436,6 +436,13 @@ Java_com_droiddeck_launcher_wayland_WaylandCompositor_nativeTextInputTargetLive(
     return text_input_target_is_live() ? JNI_TRUE : JNI_FALSE;
 }
 
+JNIEXPORT jint JNICALL
+Java_com_droiddeck_launcher_wayland_WaylandCompositor_nativeTextInputTargetEpoch(
+        JNIEnv *env, jclass clazz) {
+    (void)env; (void)clazz;
+    return (jint)droiddeck_ime_target_epoch();
+}
+
 JNIEXPORT void JNICALL
 Java_com_droiddeck_launcher_wayland_WaylandCompositor_nativeSetTextRecipientPath(
         JNIEnv *env, jclass clazz, jstring path) {

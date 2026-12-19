@@ -918,6 +918,12 @@ static void sync_input_toplevels(void) {
         wl_list_insert(g_input_toplevels.prev, &s->input_link);
 }
 
+static void clear_owner_zorder(void) {
+    free(g_owner_zorder);
+    g_owner_zorder = NULL;
+    g_owner_zorder_count = 0;
+}
+
 static int zorder_rank(uint32_t hwnd, size_t *rank) {
     if (!hwnd) return 0;
     for (size_t i = 0; i < g_owner_zorder_count; i++) {
@@ -2113,7 +2119,12 @@ static void surface_resource_destroy(struct wl_resource *r) {
     if (g_ime_click == s) g_ime_click = NULL;
     if (g_pen.grab == s) g_pen.grab = NULL;
     droiddeck_text_input_surface_gone(r);
-    if (g_desktop == s) { g_desktop = NULL; note_key_target(); droiddeck_log("desktop", "the desktop closed"); }
+    if (g_desktop == s) {
+        g_desktop = NULL;
+        clear_owner_zorder();
+        note_key_target();
+        droiddeck_log("desktop", "the desktop closed");
+    }
     if (g_hud_surface == s) { g_hud_surface = NULL; droiddeck_on_game_surface(NULL, NULL); }
     if (g_hud_shm == s) g_hud_shm = NULL;
     constraints_surface_gone(s);
@@ -2553,6 +2564,7 @@ static void desktop_set_desktop(struct wl_client *c, struct wl_resource *r, stru
     if (!g_desktop && !caller_is_designated_shell(c)) return;
     if (g_desktop && g_desktop != s && !caller_owns_desktop(c)) return;
     s->role = ROLE_DESKTOP;
+    if (g_desktop != s) clear_owner_zorder();
     g_desktop = s;
     droiddeck_log("desktop", "Windows virtual desktop created by %s", client_name(c));
     note_key_target();
@@ -2580,8 +2592,17 @@ static void desktop_set_window(struct wl_client *c, struct wl_resource *r, struc
     s->placed = 1;
     if (s->mapped) {
         apply_zorder();
-        text_input_refresh_live_target();
-        text_input_publish_state();
+        size_t rank;
+        if (zorder_rank(s->hwnd, &rank) && toplevel_by_hwnd(s->hwnd) == s) {
+            insert_mapped_input(s);
+            text_input_begin_state_transition();
+            note_key_target();
+            text_input_refresh_live_target();
+            text_input_end_state_transition();
+        } else {
+            text_input_refresh_live_target();
+            text_input_publish_state();
+        }
     }
     schedule_render();
 }

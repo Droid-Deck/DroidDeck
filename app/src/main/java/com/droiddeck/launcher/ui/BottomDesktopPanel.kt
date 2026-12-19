@@ -86,6 +86,7 @@ class BottomDesktopPanel(
             if (recipient >= 0 && state == null) return@sendText
             BottomDesktop.sendText(text, state?.generation ?: -1, state?.epoch ?: -1, hardware, batch)
         },
+        targetEpoch = { activeTargetEpoch ?: BottomDesktop.textInputTargetEpoch(context) ?: -1 },
         recipientGeneration = { cachedTextState()?.generation ?: -1 },
     )
     private var directTouch = SessionPrefs.bottomDesktopDirectTouch(context)

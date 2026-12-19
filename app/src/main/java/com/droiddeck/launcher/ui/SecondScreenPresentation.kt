@@ -524,6 +524,7 @@ class SecondScreenPresentation(
                 WaylandCompositor.textInputCommit(text, recipient, batch, hardware)
                 if (!hardware && fieldKeyboard && text == "\r") root.post { closeFieldKeyboard() }
             },
+            targetEpoch = { WaylandCompositor.textInputTargetEpoch() },
             recipientGeneration = { WaylandCompositor.textInputGeneration() },
         )
         host.onImeChanged = { visible -> if (!visible && keyboardShown.value) keyboardClosed() }

@@ -1159,6 +1159,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
             this,
             sendKeyEvent = ::dispatchImeKeyEvent,
             sendText = { text, recipient, hardware, batch -> WaylandCompositor.textInputCommit(text, recipient, batch, hardware) },
+            targetEpoch = { WaylandCompositor.textInputTargetEpoch() },
             recipientGeneration = { WaylandCompositor.textInputGeneration() },
         ).also { host ->
             host.onImeChanged = ::onPrimaryImeChanged
@@ -1802,6 +1803,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
             sendText = { text, recipient, hardware, batch ->
                 if (CompositorHost.isStarted) WaylandCompositor.textInputCommit(text, recipient, batch, hardware)
             },
+            targetEpoch = { WaylandCompositor.textInputTargetEpoch() },
             recipientGeneration = { WaylandCompositor.textInputGeneration() },
         )
     }
