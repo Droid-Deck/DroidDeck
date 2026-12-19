@@ -760,7 +760,7 @@ class ForcedPackageTest {
         state.getJSONObject("active").put("queued", JSONObject().put("dxvk",
             JSONObject().put("file", nightly).put("protonVersion", "experimental-11").put("auto", true)))
         state.getJSONObject("queued").put("queued", JSONObject().put("dxvk",
-            JSONObject().put("kind", "package").put("file", "manual-choice.wcp")))
+            JSONObject().put("kind", "package").put("file", "manual-choice.wcp").put("expectedProtonVersion", "experimental-11")))
         stateFile.writeText(state.toString())
 
         assertFalse(ComponentsManager.rollbackAutoSelection(context, "manual", "dxvk", nightly, "older.wcp"))
