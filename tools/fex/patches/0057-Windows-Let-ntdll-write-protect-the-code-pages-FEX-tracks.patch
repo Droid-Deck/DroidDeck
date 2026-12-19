@@ -15,13 +15,13 @@ process set stays as it is, and ntdll knows exactly which pages are
 trapped. Keep the NtProtectVirtualMemory path for Wine builds without the
 information class.
 ---
- Source/Windows/Common/InvalidationTracker.cpp | 33 ++++++++++++++++---
+ Source/Windows/Common/InvalidationTracker.cpp | 31 ++++++++++++++++---
  Source/Windows/Common/InvalidationTracker.h   |  2 ++
  Source/Windows/include/winternl.h             |  6 ++++
- 3 files changed, 37 insertions(+), 4 deletions(-)
+ 3 files changed, 35 insertions(+), 4 deletions(-)
 
 diff --git a/Source/Windows/Common/InvalidationTracker.cpp b/Source/Windows/Common/InvalidationTracker.cpp
-index 4cf1066..e3e70d6 100644
+index 4cf1066..2436435 100644
 --- a/Source/Windows/Common/InvalidationTracker.cpp
 +++ b/Source/Windows/Common/InvalidationTracker.cpp
 @@ -20,6 +20,7 @@ InvalidationTracker::InvalidationTracker(FEXCore::Context::Context& CTX, const s
@@ -40,7 +40,7 @@ index 4cf1066..e3e70d6 100644
      // IntervalsLock cannot be held during invalidation
      {
        std::scoped_lock Lock(CTX.GetCodeInvalidationMutex());
-@@ -248,10 +250,21 @@ bool InvalidationTracker::HandleRWXAccessViolation(FEXCore::Core::InternalThread
+@@ -248,10 +250,20 @@ bool InvalidationTracker::HandleRWXAccessViolation(FEXCore::Core::InternalThread
        InvalidateIntervalInternalLocked(FaultAddress & FEXCore::Utils::FEX_PAGE_MASK, FEXCore::Utils::FEX_PAGE_SIZE);
  
        // Invalidate, then unprotect the faulting page with the compilation lock held to ensure that any racing invalidations are not dropped.
@@ -48,8 +48,7 @@ index 4cf1066..e3e70d6 100644
 -      void* TmpAddress = reinterpret_cast<void*>(FaultAddress);
 -      SIZE_T TmpSize = 1;
 -      NtProtectVirtualMemory(NtCurrentProcess(), &TmpAddress, &TmpSize, UntrapProt, &TmpProt);
-+      if (NtdllWriteTraps) {
-+        SetNtdllWriteTrap(FaultAddress & FEXCore::Utils::FEX_PAGE_MASK, FEXCore::Utils::FEX_PAGE_SIZE, false);
++      if (NtdllWriteTraps && SetNtdllWriteTrap(FaultAddress & FEXCore::Utils::FEX_PAGE_MASK, FEXCore::Utils::FEX_PAGE_SIZE, false)) {
 +        MEMORY_BASIC_INFORMATION Info;
 +        if (VirtualQuery(reinterpret_cast<LPCVOID>(FaultAddress), &Info, sizeof(Info)) && !ProtIsWritable(Info.Protect)) {
 +          Writable = false;
@@ -66,7 +65,7 @@ index 4cf1066..e3e70d6 100644
      }
      DetectMonoBackpatcherBlock(Thread, HostPc);
      return true;
-@@ -437,7 +450,19 @@ ULONG InvalidationTracker::GetUntrapProt(uint64_t Address) const {
+@@ -437,7 +449,18 @@ ULONG InvalidationTracker::GetUntrapProt(uint64_t Address) const {
    return PAGE_EXECUTE_READWRITE;
  }
  
@@ -79,8 +78,7 @@ index 4cf1066..e3e70d6 100644
 +}
 +
  void InvalidationTracker::ProtectByDEPState(uint64_t Address, uint64_t End, bool Untrap) const {
-+  if (NtdllWriteTraps) {
-+    SetNtdllWriteTrap(Address, End - Address, !Untrap);
++  if (NtdllWriteTraps && SetNtdllWriteTrap(Address, End - Address, !Untrap)) {
 +    return;
 +  }
    while (Address < End) {
