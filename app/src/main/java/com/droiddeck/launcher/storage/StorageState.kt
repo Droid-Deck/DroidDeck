@@ -33,7 +33,14 @@ object StorageState {
         context.applicationContext.getSharedPreferences("storage-cleanup", Context.MODE_PRIVATE)
 
     fun loadGameFilePreservation(context: Context) = synchronized(preservationLock) {
-        preserveGameFiles = preservationPreferences(context).all["preserve_game_files"] as? Boolean ?: true
+        val preferences = preservationPreferences(context)
+        if (!preferences.getBoolean("policy_initialized", false)) {
+            // Older AgentPrefs versions could write this value without the launcher owning the policy.
+            preferences.edit().putBoolean("preserve_game_files", true).putBoolean("policy_initialized", true).commit()
+            preserveGameFiles = true
+        } else {
+            preserveGameFiles = preferences.all["preserve_game_files"] as? Boolean ?: true
+        }
     }
 
     fun setGameFilePreservation(context: Context, enabled: Boolean): Boolean = synchronized(preservationLock) {
@@ -49,16 +56,12 @@ object StorageState {
         false
     }
 
-    fun resetGameFilePreservation(context: Context): Boolean = synchronized(preservationLock) {
+    fun resetGameFilePreservation(context: Context): Boolean {
         val preferences = preservationPreferences(context)
-        val previous = preferences.all["preserve_game_files"] as? Boolean ?: true
-        if (preferences.edit().clear().putBoolean("preserve_game_files", true).commit()) {
-            preserveGameFiles = true
-            return@synchronized true
-        }
-        preferences.edit().clear().putBoolean("preserve_game_files", previous).commit()
-        preserveGameFiles = previous
-        false
+        // Restore protection immediately; do not wait for a cleanup operation holding preservationLock.
+        if (!preferences.edit().putBoolean("preserve_game_files", true).putBoolean("policy_initialized", true).commit()) return false
+        preserveGameFiles = true
+        return true
     }
 
     var report by mutableStateOf<StorageReport?>(null)
