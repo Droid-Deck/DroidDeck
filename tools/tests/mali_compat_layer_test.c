@@ -1014,6 +1014,33 @@ static void test_render_node(void)
     unsetenv("DD_DRM_STANDIN");
 }
 
+static bool advertises_drm_extension(VkPhysicalDevice physical)
+{
+    PFN_vkEnumerateDeviceExtensionProperties list = (PFN_vkEnumerateDeviceExtensionProperties)layer_gipa(
+        (VkInstance)&mock_instance, "vkEnumerateDeviceExtensionProperties");
+    uint32_t count = 0;
+    list(physical, NULL, &count, NULL);
+    VkExtensionProperties *all = calloc(count + 1, sizeof(*all));
+    list(physical, NULL, &count, all);
+    bool found = false;
+    for (uint32_t i = 0; i < count; i++)
+        found |= strcmp(all[i].extensionName, VK_EXT_PHYSICAL_DEVICE_DRM_EXTENSION_NAME) == 0;
+    free(all);
+    return found;
+}
+
+static void test_drm_extension_standin(void)
+{
+    VkPhysicalDevice lacking = (VkPhysicalDevice)&mock_lacking;
+    unsetenv("DD_DRM_STANDIN");
+    assert(!advertises_drm_extension(lacking));
+    setenv("DD_DRM_STANDIN", "/dev/null", 1);
+    assert(advertises_drm_extension(lacking));
+    setenv("DD_DRM_STANDIN", "/nonexistent/renderD128", 1);
+    assert(!advertises_drm_extension(lacking));
+    unsetenv("DD_DRM_STANDIN");
+}
+
 static void ref_decode_block(VkFormat fmt, const uint8_t *block, uint8_t *texels)
 {
     switch (fmt) {
@@ -1249,6 +1276,7 @@ int main(int argc, char **argv)
     test_descriptor_set_limit();
     test_depth_compare_op();
     test_render_node();
+    test_drm_extension_standin();
     test_promoted_command_aliases();
     test_bc_decode();
 

@@ -418,6 +418,18 @@ static VKAPI_ATTR void VKAPI_CALL GetPhysicalDeviceProperties(VkPhysicalDevice p
     report_limits(properties, physical_device_gaps(inst, physical_device));
 }
 
+static bool drm_standin(struct stat *st)
+{
+    const char *node = getenv("DD_DRM_STANDIN");
+    return node && *node && stat(node, st) == 0 && S_ISCHR(st->st_mode);
+}
+
+static bool drm_extension_standin(struct instance *inst, VkPhysicalDevice physical_device)
+{
+    struct stat st;
+    return drm_standin(&st) && !has_extension(inst, physical_device, VK_EXT_PHYSICAL_DEVICE_DRM_EXTENSION_NAME);
+}
+
 static void report_render_node(VkPhysicalDeviceProperties2 *properties)
 {
     VkPhysicalDeviceDrmPropertiesEXT *drm = NULL;
@@ -425,9 +437,8 @@ static void report_render_node(VkPhysicalDeviceProperties2 *properties)
         if (s->sType == VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DRM_PROPERTIES_EXT)
             drm = (VkPhysicalDeviceDrmPropertiesEXT *)s;
     }
-    const char *node = getenv("DD_DRM_STANDIN");
     struct stat st;
-    if (!drm || drm->hasRender || !node || !*node || stat(node, &st) != 0 || !S_ISCHR(st.st_mode))
+    if (!drm || drm->hasRender || !drm_standin(&st))
         return;
     drm->hasRender = VK_TRUE;
     drm->renderMajor = major(st.st_rdev);
@@ -456,8 +467,10 @@ static VKAPI_ATTR VkResult VKAPI_CALL EnumerateDeviceExtensionProperties(VkPhysi
     if (layer_name)
         return inst->EnumerateDeviceExtensionProperties(physical_device, layer_name, count, properties);
     uint32_t gaps = physical_device_gaps(inst, physical_device);
-    VkExtensionProperties extra[2];
+    VkExtensionProperties extra[3];
     uint32_t extra_count = 0;
+    if (drm_extension_standin(inst, physical_device))
+        extra[extra_count++] = (VkExtensionProperties){VK_EXT_PHYSICAL_DEVICE_DRM_EXTENSION_NAME, 1};
     if (gaps & GAP_DEPTH_CLIP)
         extra[extra_count++] = (VkExtensionProperties){VK_EXT_DEPTH_CLIP_ENABLE_EXTENSION_NAME, 1};
     if (gaps & GAP_NULL_DESCRIPTOR)
@@ -616,11 +629,14 @@ static VKAPI_ATTR VkResult VKAPI_CALL CreateDevice(VkPhysicalDevice physical_dev
 
     /* The extensions the layer stands in for leave the list, and their structures the chain. */
     const char **names = NULL;
-    if (gaps & (GAP_DEPTH_CLIP | GAP_NULL_DESCRIPTOR)) {
+    bool drm_extension = drm_extension_standin(inst, physical_device);
+    if (drm_extension || (gaps & (GAP_DEPTH_CLIP | GAP_NULL_DESCRIPTOR))) {
         names = malloc((info->enabledExtensionCount ? info->enabledExtensionCount : 1) * sizeof(*names));
         copy.enabledExtensionCount = 0;
         for (uint32_t i = 0; i < info->enabledExtensionCount; i++) {
             const char *name = info->ppEnabledExtensionNames[i];
+            if (drm_extension && !strcmp(name, VK_EXT_PHYSICAL_DEVICE_DRM_EXTENSION_NAME))
+                continue;
             if ((gaps & GAP_DEPTH_CLIP) && !strcmp(name, VK_EXT_DEPTH_CLIP_ENABLE_EXTENSION_NAME)) {
                 requested |= GAP_DEPTH_CLIP;
                 continue;
