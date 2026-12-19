@@ -110,6 +110,7 @@ import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
 import com.droiddeck.launcher.R
 import com.droiddeck.launcher.frontend.Library
+import com.droiddeck.launcher.frontend.SteamAppInfo
 import com.droiddeck.launcher.frontend.Soundtrack
 import com.droiddeck.launcher.frontend.SoundtrackCollections
 import com.droiddeck.launcher.frontend.SoundtrackIndex
@@ -186,6 +187,15 @@ internal fun randomGameEntries(entries: List<LibraryEntry>, hidden: (LibraryEntr
         (it.installed || it.item?.accessible == true) }
 
 internal const val LIBRARY_ALL = "all"
+
+internal fun supportsMacBuildFilter(source: String): Boolean =
+    source == LIBRARY_ALL || source == Library.SOURCE_STEAM
+
+internal fun LibraryEntry.macFilterAppId(): Int? {
+    if (source != Library.SOURCE_STEAM) return null
+    return (game?.takeIf { Library.fromSteamClient(it) && !it.soundtrack }?.appId
+        ?: item?.takeIf { game == null && it.store == Store.STEAM }?.id?.toIntOrNull())?.takeIf { it > 0 }
+}
 internal fun librarySources(
     entries: List<LibraryEntry>, order: List<String>, always: Set<String> = emptySet(), favorites: Set<String> = emptySet(),
     hidden: (LibraryEntry) -> Boolean = { false }, offStores: Set<String> = emptySet(),
@@ -312,6 +322,7 @@ internal class LevelCells(private val base: androidx.compose.ui.unit.Dp, private
 internal object LibraryView {
     var source by mutableStateOf(LIBRARY_ALL)
     var query by mutableStateOf("")
+    var macBuildOnly by mutableStateOf(false)
     var focusFirst = false
     var ownedRequest by mutableIntStateOf(0)
         private set
@@ -320,6 +331,7 @@ internal object LibraryView {
         SessionPrefs.setLibraryShowUninstalled(context, true)
         ownedRequest++
         source = store.librarySource
+        macBuildOnly = false
         query = ""
         focusFirst = true
     }
@@ -401,6 +413,32 @@ internal fun LibraryPage(s: FrontEndState, a: FrontEndActions, selected: String,
         offTabs = if (soundMode) setOf(LIBRARY_HIDDEN) else StoreTabsState.libraryHidden,
     )
     val source = LibraryView.source.takeIf { it == LIBRARY_ALL || it in sources } ?: LIBRARY_ALL
+    val showMacFilter = stores && supportsMacBuildFilter(source)
+    val macBuildOnly = showMacFilter && LibraryView.macBuildOnly
+    val macCandidates = remember(all, macBuildOnly) {
+        if (macBuildOnly) all.mapNotNull { it.macFilterAppId() }.distinct() else emptyList()
+    }
+    val macInfo by produceState<Map<Int, SteamAppInfo.Info>?>(null, macCandidates, s.steamGamesX64, ctx) {
+        value = null
+        if (macCandidates.isEmpty()) {
+            value = emptyMap()
+            return@produceState
+        }
+        value = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+            SteamAppInfo.infos(ctx, macCandidates, requireMacBuild = true)
+        }
+        val missing = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+            SteamAppInfo.needLookup(ctx, macCandidates, requireMacBuild = true)
+        }
+        for (batch in missing.chunked(100)) {
+            val fresh = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                if (SteamAppInfo.lookup(ctx, batch, requireMacBuild = true)) {
+                    SteamAppInfo.infos(ctx, batch, requireMacBuild = true)
+                } else null
+            } ?: break
+            value = value.orEmpty() + fresh
+        }
+    }
     val q = LibraryView.query.trim().lowercase()
     val xboxFilter = if (source == Store.XBOX.id) XboxLibraryFilter.current else XboxLibraryFilter.ALL
     LaunchedEffect(source, itchSignedIn, gameJoltSignedIn) {
@@ -422,7 +460,8 @@ internal fun LibraryPage(s: FrontEndState, a: FrontEndActions, selected: String,
     val collectionItems = collectionId?.let { if (source == Store.GAMEJOLT.id) GameJoltCollections.gamesOf(it) else ItchCollections.gamesOf(it) }
     val pool = if (collectionId == null) all else collectionEntries(all, collectionItems.orEmpty(), Store.byId(source) ?: Store.ITCH)
     val matching = pool.filter {
-        inLibrarySource(source, it, favorites, concealed) && (q.isEmpty() || it.title.lowercase().contains(q)) && keepsXbox(xboxFilter, it)
+        inLibrarySource(source, it, favorites, concealed) && (q.isEmpty() || it.title.lowercase().contains(q)) && keepsXbox(xboxFilter, it) &&
+            (!macBuildOnly || it.macFilterAppId()?.let { id -> macInfo?.get(id)?.hasMacBuild } == true)
     }
     val listUninstalled = if (collectionId == null) showUninstalled else collectionShows?.takeIf { it.first == collectionId }?.second ?: true
     val trackHits by produceState<List<SoundtrackIndex.Hit>>(emptyList(), soundMode, q, source, s.soundtracks) {
@@ -565,7 +604,7 @@ internal fun LibraryPage(s: FrontEndState, a: FrontEndActions, selected: String,
     val grid = remember { LazyGridState() }
     val detailScroll = rememberScrollState()
     var cycled by remember { mutableIntStateOf(0) }
-    LaunchedEffect(source, sort) { grid.scrollToItem(0) }
+    LaunchedEffect(source, sort, macBuildOnly) { grid.scrollToItem(0) }
     LaunchedEffect(cycled) {
         if (cycled == 0 || ff == null || inputMode.inputMode != androidx.compose.ui.input.InputMode.Keyboard) return@LaunchedEffect
         val chip = "libchip:$source"
@@ -583,6 +622,7 @@ internal fun LibraryPage(s: FrontEndState, a: FrontEndActions, selected: String,
                 s, a, grid, visible, split, visible.size, sources, source, sortPending, syncing,
                 showUninstalled = listUninstalled.takeIf { !s.shortcutPicker },onShowUninstalled = setShowUninstalled,
                 hiddenUninstalled = hiddenUninstalled,
+                macBuildOnly = macBuildOnly.takeIf { showMacFilter },
                 onSource = { LibraryView.source = it },
                 onCycle = { step ->
                     val ids = listOf(LIBRARY_ALL) + sources
@@ -599,6 +639,8 @@ internal fun LibraryPage(s: FrontEndState, a: FrontEndActions, selected: String,
                 soundMode = soundMode,
                 wallArt = { wallTiles(all.filterNot(concealed).mapNotNull { entryArt(it, tall = true) }) },
                 emptyText = when {
+                    macBuildOnly && macInfo == null -> R.string.game_env_loading
+                    macBuildOnly && macInfo.orEmpty().values.none { it.hasMacBuild == true } -> R.string.library_no_known_mac_builds
                     soundMode && all.isEmpty() -> R.string.soundtracks_empty
                     !soundMode && all.isEmpty() && source == LIBRARY_ALL -> R.string.games_empty
                     soundMode && source == Library.SOURCE_COLLECTION && q.isEmpty() -> R.string.soundtracks_collections_empty
@@ -653,7 +695,7 @@ private fun LibraryGrid(
     onSource: (String) -> Unit, onCycle: (Int) -> Unit, onOpen: (String) -> Unit, onFocus: (Boolean) -> Unit, searchCleared: Boolean,
     soundMode: Boolean = false, emptyText: Int = R.string.stores_nothing_matches, onAddSoundtrack: () -> Unit = {},
     onCollections: () -> Unit = {}, trackHits: List<SoundtrackIndex.Hit> = emptyList(), onPlayHit: (SoundtrackIndex.Hit) -> Unit = {},
-    signInStore: Store? = null, wallArt: () -> List<Any> = { emptyList() },
+    macBuildOnly: Boolean? = null, signInStore: Store? = null, wallArt: () -> List<Any> = { emptyList() },
 ) {
     val listMode = s.storesView == "list"
     val capsules = s.storesView == "capsules"
@@ -800,7 +842,7 @@ private fun LibraryGrid(
         contentPadding = PaddingValues(top = 4.dp, bottom = 16.dp),
     ) {
         val header: @Composable () -> Unit = {
-            LibraryHeader(s, a, if (soundMode) total else visible.size + hiddenUninstalled, searchCleared, source == Store.XBOX.id, showUninstalled, onShowUninstalled, collections = Store.byId(source)?.takeIf { it == Store.ITCH || it == Store.GAMEJOLT }, soundMode = soundMode, onAddSoundtrack = onAddSoundtrack, onCollections = onCollections, source = source,
+            LibraryHeader(s, a, if (soundMode) total else visible.size + hiddenUninstalled, searchCleared, source == Store.XBOX.id, showUninstalled, onShowUninstalled, collections = Store.byId(source)?.takeIf { it == Store.ITCH || it == Store.GAMEJOLT }, soundMode = soundMode, onAddSoundtrack = onAddSoundtrack, onCollections = onCollections, source = source, macBuildOnly = macBuildOnly,
                 canRandom = random.isNotEmpty(), onRandom = { random.randomOrNull()?.let { onOpen(it.key) } })
         }
         val filters: @Composable () -> Unit = { LibraryFilters(sources, source, onSource, manage) }
@@ -907,7 +949,7 @@ private fun LibraryHeader(
     s: FrontEndState, a: FrontEndActions, total: Int, searchCleared: Boolean, xbox: Boolean,
     showUninstalled: Boolean?, onShowUninstalled: (Boolean) -> Unit, collections: Store?,
     soundMode: Boolean = false, onAddSoundtrack: () -> Unit = {}, onCollections: () -> Unit = {}, source: String = LIBRARY_ALL,
-    canRandom: Boolean = false, onRandom: () -> Unit = {},
+    macBuildOnly: Boolean? = null, canRandom: Boolean = false, onRandom: () -> Unit = {},
 ) {
     val colors = MaterialTheme.colorScheme
     val narrow = LocalNarrowPane.current
@@ -938,6 +980,7 @@ private fun LibraryHeader(
         )
         DisplayButton(ratings = !soundMode)
         if (!soundMode && xbox) LibraryFilterButton(null, onShowUninstalled, xbox)
+        if (macBuildOnly != null) MacBuildFilterButton(macBuildOnly)
         if (collections != null) CollectionsButton(collections)
         SortButton(s, a, ratings = !soundMode)
         ViewButton(s, a)
@@ -1350,20 +1393,20 @@ private fun LibraryRow(e: LibraryEntry, first: Boolean, navigation: Modifier, ch
 }
 
 @Composable
-internal fun HeaderIconButton(description: String, icon: androidx.compose.ui.graphics.vector.ImageVector, key: String, modifier: Modifier = Modifier, enabled: Boolean = true, onClick: () -> Unit) {
+internal fun HeaderIconButton(description: String, icon: androidx.compose.ui.graphics.vector.ImageVector, key: String, modifier: Modifier = Modifier, enabled: Boolean = true, active: Boolean = false, onClick: () -> Unit) {
     val colors = MaterialTheme.colorScheme
     val pal = LocalPalette.current
     val src = remember { MutableInteractionSource() }
     val hot = rememberHot(src) && enabled
     Box(
         contentAlignment = Alignment.Center,
-        modifier = modifier.paneItem("btn:$key").size(32.dp).clip(CircleShape).background(if (hot) pal.signal.copy(alpha = 0.14f) else Color.Transparent)
+        modifier = modifier.paneItem("btn:$key").size(32.dp).clip(CircleShape).background(if (hot || active) pal.signal.copy(alpha = 0.14f) else Color.Transparent)
             .glideBorder(hot, CircleShape, pal.signal)
             .graphicsLayer { alpha = if (enabled) 1f else 0.5f }
             .hoverable(src).clickable(interactionSource = src, indication = LocalIndication.current, role = Role.Button, enabled = enabled, onClick = onClick)
             .controllerConfirm(enabled = enabled, onClick = onClick)
             .semantics { contentDescription = description },
-    ) { Icon(icon, null, tint = if (hot) pal.signal else colors.onSurfaceVariant, modifier = Modifier.size(18.dp)) }
+    ) { Icon(icon, null, tint = if (hot || active) pal.signal else colors.onSurfaceVariant, modifier = Modifier.size(18.dp)) }
 }
 
 @Composable
@@ -1425,6 +1468,37 @@ private fun LibraryFilterButton(showUninstalled: Boolean?, onShowUninstalled: (B
                             modifier = Modifier.fillMaxWidth().stepItem(offset + i).then(if (showUninstalled == null && filter == XboxLibraryFilter.current) Modifier.focusRequester(first) else Modifier),
                         ) {
                             XboxLibraryFilter.set(ctx, filter)
+                            Steps.fold()
+                        }
+                    }
+                }
+            })
+        }
+    }
+}
+
+@Composable
+private fun MacBuildFilterButton(macBuildOnly: Boolean) {
+    val pal = LocalPalette.current
+    val title = stringResource(R.string.library_filter)
+    val labels = listOf(stringResource(R.string.stores_tab_all), stringResource(R.string.library_filter_mac_build))
+    val selected = if (macBuildOnly) 1 else 0
+    var at by remember { mutableStateOf<Rect?>(null) }
+    Box(Modifier.onGloballyPositioned { at = it.boundsInRoot() }) {
+        HeaderIconButton(title + " · " + labels[selected], Icons.Filled.FilterAlt, "library-filter", active = macBuildOnly) {
+            val from = at ?: return@HeaderIconButton
+            Steps.ask(StepAsk(
+                anchor = from, side = StepSide.Left, accent = pal.signal, pillCorner = 8.dp, items = labels.size,
+                handle = { Icon(Icons.Filled.FilterAlt, null, tint = pal.signal, modifier = Modifier.size(18.dp)) },
+            ) {
+                StepTitle(title)
+                StepList {
+                    labels.forEachIndexed { i, label ->
+                        StepChoice(
+                            label, selected = i == selected, enabled = open,
+                            modifier = Modifier.fillMaxWidth().stepItem(i).then(if (i == selected) Modifier.focusRequester(first) else Modifier),
+                        ) {
+                            LibraryView.macBuildOnly = i == 1
                             Steps.fold()
                         }
                     }

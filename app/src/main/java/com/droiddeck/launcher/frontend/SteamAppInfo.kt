@@ -25,7 +25,7 @@ object SteamAppInfo {
     private const val MAX_STRING_TABLE_BYTES = 128L * 1024 * 1024
     const val SHARED_APP = "228980"
 
-    class Info(val name: String, val sharedDepots: List<String>)
+    class Info(val name: String, val sharedDepots: List<String>, val hasMacBuild: Boolean? = null)
 
     private data class FileStamp(
         val path: String,
@@ -51,7 +51,7 @@ object SteamAppInfo {
     fun info(context: Context, appId: Int, appinfo: File = appinfoFile(context)): Info? =
         infos(context, listOf(appId), appinfo)[appId]
 
-    fun infos(context: Context, appIds: Collection<Int>, appinfo: File = appinfoFile(context)): Map<Int, Info> =
+    fun infos(context: Context, appIds: Collection<Int>, appinfo: File = appinfoFile(context), requireMacBuild: Boolean = false): Map<Int, Info> =
         synchronized(cacheLock) {
             if (appIds.isEmpty()) return emptyMap()
             val loaded = loadCache(context)
@@ -67,11 +67,16 @@ object SteamAppInfo {
                 val known = cache.optJSONObject(appId.toString())
                 if (known != null) {
                     if (!known.optBoolean("miss")) {
-                        result[appId] = Info(known.optString("name"), known.optJSONArray("depots").strings())
-                        continue
+                        val mac = known.opt("mac") as? Boolean
+                        result[appId] = Info(known.optString("name"), known.optJSONArray("depots").strings(), mac)
+                        val lastMacScan = known.optLong("macScanMtime", -1)
+                        val recordedAt = known.optLong("mtime", -1)
+                        if (!requireMacBuild || lastMacScan == mtime || (mac != null && recordedAt == mtime)) continue
+                        previousEntries[appId] = known
+                    } else {
+                        if (now - known.optLong("at") < RETRY_AFTER_MS && known.optLong("mtime") == mtime) continue
+                        previousEntries[appId] = known
                     }
-                    if (now - known.optLong("at") < RETRY_AFTER_MS && known.optLong("mtime") == mtime) continue
-                    previousEntries[appId] = known
                 }
                 toRead.add(appId)
             }
@@ -79,16 +84,28 @@ object SteamAppInfo {
             val scan = scanAll(appinfo, toRead)
             var cacheChanged = false
             for (appId in toRead) {
-                val info = scan.infos[appId]
+                val info = scan.infos[appId]?.let { fresh ->
+                    val known = result[appId]
+                    // A platform-only record may omit the Windows prerequisites we already know.
+                    if (known != null && fresh.sharedDepots.isEmpty() && known.sharedDepots.isNotEmpty()) {
+                        Info(fresh.name, known.sharedDepots, fresh.hasMacBuild)
+                    } else fresh
+                }
                 if (info != null) result[appId] = info
                 if (!loaded.writable) continue
                 if (info == null && !scan.complete) continue
+                val previous = previousEntries[appId]
+                if (info == null && previous != null && !previous.optBoolean("miss")) {
+                    previous.put("macScanMtime", mtime)
+                    cacheChanged = true
+                    continue
+                }
                 val entry = JSONObject().put("at", now).put("mtime", mtime)
-                previousEntries[appId]?.optLong("picsAt")?.takeIf { it > 0 }?.let { entry.put("picsAt", it) }
+                previous?.optLong("picsAt")?.takeIf { it > 0 }?.let { entry.put("picsAt", it) }
                 if (info == null) {
                     entry.put("miss", true)
                 } else {
-                    entry.put("name", info.name).put("depots", JSONArray(info.sharedDepots))
+                    entry.put("name", info.name).put("depots", JSONArray(info.sharedDepots)).put("mac", info.hasMacBuild)
                 }
                 cache.put(appId.toString(), entry)
                 cacheChanged = true
@@ -100,19 +117,21 @@ object SteamAppInfo {
     @androidx.annotation.VisibleForTesting
     internal var pics: (List<Int>) -> Map<Int, Info?>? = { SteamPics.lookup(it) }
 
-    fun needLookup(context: Context, appIds: List<Int>): List<Int> = synchronized(cacheLock) {
+    fun needLookup(context: Context, appIds: List<Int>, requireMacBuild: Boolean = false): List<Int> = synchronized(cacheLock) {
         val distinct = appIds.distinct().filter { it > 0 }
         if (distinct.isEmpty()) return emptyList()
-        val resolved = infos(context, distinct)
-        val wanted = distinct.filter { it !in resolved }
+        val resolved = infos(context, distinct, requireMacBuild = requireMacBuild)
+        val wanted = distinct.filter { it !in resolved || (requireMacBuild && resolved[it]?.hasMacBuild == null) }
         if (wanted.isEmpty()) return emptyList()
         val cache = loadCache(context).json
         val now = System.currentTimeMillis()
         wanted.filter { now - (cache.optJSONObject(it.toString())?.optLong("picsAt") ?: 0L) >= RETRY_AFTER_MS }
     }
 
-    fun lookup(context: Context, appIds: List<Int>): Boolean = synchronized(picsLock) {
-        val need = needLookup(context, appIds)
+    fun lookup(context: Context, appIds: List<Int>, requireMacBuild: Boolean = false): Boolean = synchronized(picsLock) {
+        // Only cache a miss against the file we checked, not one Steam wrote during the request.
+        val mtime = appinfoFile(context).lastModified()
+        val need = needLookup(context, appIds, requireMacBuild)
         if (need.isEmpty()) return false
         val answers = pics(need) ?: return false
         synchronized(cacheLock) {
@@ -120,14 +139,18 @@ object SteamAppInfo {
             if (!loaded.writable) return false
             val cache = loaded.json
             val now = System.currentTimeMillis()
-            val mtime = appinfoFile(context).lastModified()
             var changed = false
             for (id in need) {
                 val existing = cache.optJSONObject(id.toString())
-                if (existing != null && !existing.optBoolean("miss")) continue
                 val info = answers[id]
+                if (existing != null && !existing.optBoolean("miss")) {
+                    if (!requireMacBuild || existing.has("mac")) continue
+                    existing.put("picsAt", now).put("mac", info?.hasMacBuild)
+                    changed = true
+                    continue
+                }
                 val entry = JSONObject().put("at", now).put("mtime", mtime).put("picsAt", now)
-                if (info == null) entry.put("miss", true) else entry.put("name", info.name).put("depots", JSONArray(info.sharedDepots)).put("source", "pics")
+                if (info == null) entry.put("miss", true) else entry.put("name", info.name).put("depots", JSONArray(info.sharedDepots)).put("mac", info.hasMacBuild).put("source", "pics")
                 cache.put(id.toString(), entry)
                 changed = true
             }
@@ -361,13 +384,17 @@ object SteamAppInfo {
 
     @Suppress("UNCHECKED_CAST")
     internal fun infoOf(app: Map<String, Any>): Info {
-        val name = (app["common"] as? Map<String, Any>)?.get("name") as? String ?: ""
+        val common = app["common"] as? Map<String, Any>
+        val name = common?.get("name") as? String ?: ""
+        val systems = common?.get("oslist") as? String
+        val hasMac = systems?.split(',')?.any { it.trim().equals("macos", ignoreCase = true) }
+            ?: false
         val depots = (app["depots"] as? Map<String, Any>).orEmpty()
         val shared = depots.mapNotNull { (key, value) ->
             val depot = value as? Map<String, Any> ?: return@mapNotNull null
             key.takeIf { (depot["depotfromapp"] as? String) == SHARED_APP || (key in SteamRedists.DEPOTS && depot["sharedinstall"] != null) }
         }
-        return Info(name, shared)
+        return Info(name, shared, hasMac)
     }
 
     private fun readStringTable(channel: FileChannel, fileLen: Long, at: Long): StringTable? {

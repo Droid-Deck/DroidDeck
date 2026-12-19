@@ -33,6 +33,30 @@ class SteamPicsTest {
         assertEquals(listOf("vcredist2019_dll" to "VC++ 2019"), WinCompSources.steamDepots(info.sharedDepots))
     }
 
+    @Test fun macBuildFilterUsesThePlatformTokenNotAnArmCompatibilityClaim() {
+        fun flag(systems: String) =
+            SteamAppInfo.infoOf(mapOf("common" to mapOf("oslist" to systems))).hasMacBuild
+        assertEquals(true, flag("windows,macos"))
+        assertEquals(true, flag(" macos , linux "))
+        assertEquals(false, flag("windows,linux"))
+        assertEquals(false, flag("notmacos"))
+    }
+
+    @Test fun filterBackfillsOldCacheWithoutDroppingSharedDepotMetadata() {
+        File(app.filesDir, "steam-appinfo.json").writeText(
+            """{"1562430":{"name":"DREDGE","depots":["228988"]}}"""
+        )
+        SteamAppInfo.pics = { ids ->
+            assertEquals(listOf(1562430), ids)
+            mapOf(1562430 to SteamAppInfo.Info("DREDGE", emptyList(), true))
+        }
+        assertNull(SteamAppInfo.info(app, 1562430)?.hasMacBuild)
+        assertTrue(SteamAppInfo.lookup(app, listOf(1562430), requireMacBuild = true))
+        assertEquals(true, SteamAppInfo.info(app, 1562430)?.hasMacBuild)
+        assertEquals(listOf("228988"), SteamAppInfo.info(app, 1562430)?.sharedDepots)
+        assertFalse(SteamAppInfo.lookup(app, listOf(1562430), requireMacBuild = true))
+    }
+
     private fun message(emsg: Int, body: ByteArray): ByteArray =
         ByteBuffer.allocate(8 + body.size).order(ByteOrder.LITTLE_ENDIAN).putInt(emsg or 0x80000000.toInt()).putInt(0).put(body).array()
 
@@ -118,7 +142,61 @@ class SteamPicsTest {
         file.writeBytes(head + recBytes + table)
     }
 
-    private fun writeInlineAppinfo(file: File, version: Int, entries: List<Pair<Int, String>>) {
+    @Test fun macBuildFlagRefreshesBothWaysWhenSteamAppinfoChanges() {
+        val file = SteamAppInfo.appinfoFile(app)
+        val id = 1562430
+        val start = System.currentTimeMillis() - 20_000
+        fun write(oslist: String, mtime: Long) {
+            writeInlineAppinfo(file, 0x28, listOf(id to "DREDGE"), oslist)
+            assertTrue(file.setLastModified(mtime))
+        }
+        fun flag() = SteamAppInfo.infos(app, listOf(id), requireMacBuild = true)[id]?.hasMacBuild
+
+        write("windows", start)
+        assertEquals(false, flag())
+        write("windows,macos", start + 2_000)
+        assertEquals(true, flag())
+        file.writeBytes(byteArrayOf(1))
+        assertTrue(file.setLastModified(start + 4_000))
+        assertEquals(true, flag())
+        write("windows", start + 6_000)
+        assertEquals(false, flag())
+        assertEquals(listOf("228986"), SteamAppInfo.info(app, id)?.sharedDepots)
+    }
+
+    @Test fun macRefreshRetainsCachedWindowsPrerequisitesWhenDepotsAreMissing() {
+        val file = SteamAppInfo.appinfoFile(app)
+        val id = 1562430
+        SteamAppInfo.pics = { mapOf(id to SteamAppInfo.Info("DREDGE", listOf("228988"))) }
+        assertTrue(SteamAppInfo.lookup(app, listOf(id)))
+
+        writeInlineAppinfo(file, 0x28, listOf(id to "DREDGE"), "windows,macos", withDepots = false)
+        val refreshed = SteamAppInfo.infos(app, listOf(id), requireMacBuild = true).getValue(id)
+        assertEquals(true, refreshed.hasMacBuild)
+        assertEquals(listOf("228988"), refreshed.sharedDepots)
+        assertEquals(listOf("228988"), SteamAppInfo.info(app, id)?.sharedDepots)
+    }
+
+    @Test fun negativePicsReplyDoesNotHideLocalAppinfoWrittenDuringLookup() {
+        val file = SteamAppInfo.appinfoFile(app)
+        val id = 1562430
+        SteamAppInfo.pics = {
+            writeInlineAppinfo(file, 0x28, listOf(id to "DREDGE"), "windows,macos")
+            emptyMap()
+        }
+        SteamAppInfo.lookup(app, listOf(id), requireMacBuild = true)
+        val refreshed = SteamAppInfo.infos(app, listOf(id), requireMacBuild = true).getValue(id)
+        assertEquals(true, refreshed.hasMacBuild)
+        assertEquals(listOf("228986"), refreshed.sharedDepots)
+    }
+
+    private fun writeInlineAppinfo(
+        file: File,
+        version: Int,
+        entries: List<Pair<Int, String>>,
+        oslist: String? = null,
+        withDepots: Boolean = true,
+    ) {
         val fixed = if (version >= 0x28) 60 else 40
         val recs = ByteArrayOutputStream()
         for ((appId, name) in entries) {
@@ -126,8 +204,8 @@ class SteamPicsTest {
                 fun map(k: String) { write(0x00); write(k.toByteArray()); write(0) }
                 fun str(k: String, v: String) { write(0x01); write(k.toByteArray()); write(0); write(v.toByteArray()); write(0) }
                 fun end() = write(0x08)
-                map("appinfo"); map("common"); str("name", name); end()
-                map("depots"); map("228986"); str("depotfromapp", "228980"); end(); end()
+                map("appinfo"); map("common"); str("name", name); oslist?.let { str("oslist", it) }; end()
+                if (withDepots) { map("depots"); map("228986"); str("depotfromapp", "228980"); end(); end() }
                 end(); end()
             }.toByteArray()
             val body = ByteArray(fixed) + kv
