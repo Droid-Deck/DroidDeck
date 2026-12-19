@@ -430,8 +430,8 @@ object DownloadQueue {
                     StoreInstalls.collectingDiscards(deleting) { runCatching { job.cancel(deleteFiles = earlyDelete) } }
                 } else {
                     StoresState.logLine("${item.entry.store.label}: fetching manifest for \"${item.entry.name}\"")
-                    StoreInstalls.collectingDiscards(deleting) { result = job.run(handle) }
                 }
+                StoreInstalls.collectingDiscards(deleting) { result = job.run(handle) }
             } finally {
                 if (deleting.isNotEmpty()) {
                     holdCleanup(item.entry.key)

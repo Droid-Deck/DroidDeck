@@ -101,6 +101,7 @@ object GogBackend : StoreBackend {
         private val cancelled = AtomicBoolean(false)
 
         override fun run(handle: DownloadQueue.JobHandle): String? {
+            if (cancelled.get() || handle.isCancelled) return null
             handle.stage(DownloadStage.MANIFEST)
             StoreInstalls.begin(folder, Store.GOG, game.gameId, game.title, item.tallImageUrl ?: item.imageUrl, item.imageUrl)
             var downloading = false

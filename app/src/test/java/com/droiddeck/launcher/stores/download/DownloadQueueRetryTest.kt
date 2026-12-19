@@ -284,15 +284,15 @@ class DownloadQueueRetryTest {
         val earlyPauseItem = CatalogItem(Store.GOG, "running-early-pause", "Early pause", imageUrl = null)
         val inFactory = CountDownLatch(1)
         val releaseFactory = CountDownLatch(1)
-        val jobRan = AtomicBoolean(false)
+        val observedCancelledInRun = AtomicBoolean(false)
         val jobCancelled = AtomicBoolean(false)
         DownloadQueue.enqueue(app, DownloadEntry(earlyPauseItem.store, earlyPauseItem.id, earlyPauseItem.title), { SavedQueue.remember(app, earlyPauseItem, null) }) {
             inFactory.countDown()
             releaseFactory.await(5, TimeUnit.SECONDS)
             object : DownloadQueue.DownloadJob {
                 override fun run(handle: DownloadQueue.JobHandle): String? {
-                    jobRan.set(true)
-                    return "/tmp/should-not-install"
+                    observedCancelledInRun.set(jobCancelled.get() && handle.isCancelled)
+                    return null
                 }
                 override fun cancel(deleteFiles: Boolean) {
                     if (!deleteFiles) jobCancelled.set(true)
@@ -304,8 +304,7 @@ class DownloadQueueRetryTest {
             assertTrue(DownloadQueue.pause(earlyPauseItem.key))
             releaseFactory.countDown()
             assertTrue(awaitCondition { DownloadQueue.entry(earlyPauseItem.key)?.state == DownloadState.PAUSED })
-            assertFalse("Job paused before assignment must not run", jobRan.get())
-            assertTrue("Job paused before assignment must receive cancel(deleteFiles = false)", jobCancelled.get())
+            assertTrue("Job paused before assignment must receive cancel(deleteFiles = false) before run()", observedCancelledInRun.get())
         } finally {
             releaseFactory.countDown()
             awaitCondition { DownloadQueue.entry(earlyPauseItem.key)?.state != DownloadState.RUNNING }
