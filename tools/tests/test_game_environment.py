@@ -4340,20 +4340,20 @@ class UnhobblexPhysxTest(unittest.TestCase):
             cfg = cfg_dir / "user.cfg"
             cfg.write_text("r_fullscreen on\nph_advanced_physX 0\n", encoding="utf-8")
 
-            exe = Path(tmp) / "metro2033.exe"
-            exe.write_bytes(b"MZ")
-            MODULE["physx_game_config"](str(exe), {"STEAM_COMPAT_DATA_PATH": str(prefix)})
-
-            text = cfg.read_text(encoding="utf-8")
-            self.assertIn("ph_advanced_physX 1", text)
-            self.assertNotIn("ph_advanced_physX 0", text)
-
-            # Also verify Metro LL nested profile directory
             ll_dir = pfx / "drive_c/users/steamuser/AppData/Local/4A Games/Metro LL/profile123"
             ll_dir.mkdir(parents=True)
             ll_cfg = ll_dir / "user.cfg"
             ll_cfg.write_text("ph_advanced_physX 0\n", encoding="utf-8")
 
+            # Running Metro 2033 should ONLY touch Metro 2033 config, preserving Metro LL
+            exe = Path(tmp) / "metro2033.exe"
+            exe.write_bytes(b"MZ")
+            MODULE["physx_game_config"](str(exe), {"STEAM_COMPAT_DATA_PATH": str(prefix)})
+
+            self.assertIn("ph_advanced_physX 1", cfg.read_text(encoding="utf-8"))
+            self.assertIn("ph_advanced_physX 0", ll_cfg.read_text(encoding="utf-8"))
+
+            # Running Metro LL should update Metro LL
             exe_ll = Path(tmp) / "MetroLL.exe"
             exe_ll.write_bytes(b"MZ")
             MODULE["physx_game_config"](str(exe_ll), {"STEAM_COMPAT_DATA_PATH": str(prefix)})
@@ -4374,4 +4374,34 @@ class UnhobblexPhysxTest(unittest.TestCase):
 
             self.assertIn("Borderlands2.exe", bat.read_text(encoding="utf-8"))
             self.assertNotIn("Launcher.exe", bat.read_text(encoding="utf-8"))
-            self.assertIn("Borderlands2.exe", sidecar.read_text(encoding="utf-8"))
+            # Sidecar is preserved as-is so store metadata / cloud settings are not overwritten
+            self.assertEqual(MODULE["store_game_exe"](str(bat)), str(bl2))
+
+            # Test direct proton launch bypass with argument preservation
+            launcher_direct = folder / "Binaries/Win32/Launcher.exe"
+            launcher_direct.write_bytes(b"MZ")
+            cmd = ["proton", "waitforexitandrun", str(launcher_direct), "-EpicPortal", "-game"]
+            MODULE["borderlands_launcher_bypass"](cmd)
+            self.assertEqual(cmd[2], str(bl2))
+            self.assertEqual(cmd[3:], ["-EpicPortal", "-game"])
+
+            # Test invalid JSON in sidecar is safely handled without raising
+            sidecar.write_text("invalid json {{{", encoding="utf-8")
+            bat.write_text('rem\r\n"%~dp0Binaries\\Win32\\Launcher.exe" %*\r\n', encoding="utf-8")
+            MODULE["borderlands_launcher_bypass"](["proton", "waitforexitandrun", str(bat)])
+
+    def test_unhobblex_atomic_backup_recovers_from_corrupted_empty_backup(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            game_dir = Path(tmp) / "Binaries/Win32"
+            game_dir.mkdir(parents=True)
+            exe = game_dir / "Borderlands2.exe"
+            exe.write_bytes(b"MZ")
+            loader = game_dir / "PhysXLoader.dll"
+            loader.write_bytes(b"valid_original_loader_bytes")
+            # Simulate interrupted 0-byte backup from previous crash
+            orig = game_dir / "PhysXLoader.dll.orig"
+            orig.write_bytes(b"")
+
+            res = MODULE["setup_local_unhobblex"](str(exe))
+            self.assertIn("UnhobbleX PhysX loader installed", res)
+            self.assertEqual(orig.read_bytes(), b"valid_original_loader_bytes")

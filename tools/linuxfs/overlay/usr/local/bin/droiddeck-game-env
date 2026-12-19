@@ -146,6 +146,10 @@ def store_game_exe(exe):
     if os.path.isabs(relative) or relative in (".", "..") or relative.startswith(".." + os.sep):
         return exe
     candidate = os.path.join(folder, relative)
+    if os.path.basename(candidate).lower() == "launcher.exe":
+        sibling = os.path.join(os.path.dirname(candidate), "Borderlands2.exe")
+        if os.path.isfile(sibling):
+            candidate = sibling
     if not os.path.isfile(candidate):
         return exe
     root = os.path.realpath(folder)
@@ -396,9 +400,9 @@ PHYSX_STEMS = {
 def unhobblex_loader_source():
     if os.path.isfile(UNHOBBLEX_LOADER):
         return UNHOBBLEX_LOADER
-    repo = Path(__file__).resolve().parents[2] / "usr/local/lib/droiddeck-unhobblex/PhysXLoader.dll"
-    if repo.is_file():
-        return str(repo)
+    sibling = Path(__file__).resolve().parent.parent / "lib/droiddeck-unhobblex/PhysXLoader.dll"
+    if sibling.is_file():
+        return str(sibling)
     return None
 
 
@@ -424,8 +428,10 @@ def setup_local_unhobblex(exe):
         if UNHOBBLEX_MARKER in head:
             return None
         orig = os.path.join(folder, "PhysXLoader.dll.orig")
-        if not os.path.exists(orig):
-            shutil.copy2(found, orig)
+        if not os.path.isfile(orig) or os.path.getsize(orig) == 0:
+            staged_orig = os.path.join(folder, ".PhysXLoader.dll.orig.tmp")
+            shutil.copy2(found, staged_orig)
+            os.replace(staged_orig, orig)
         staged = os.path.join(folder, ".PhysXLoader.dll.tmp")
         shutil.copy2(source, staged)
         os.replace(staged, found)
@@ -490,30 +496,39 @@ def keyboard_helper_off(env):
 def borderlands_launcher_bypass(command):
     if len(command) <= 2:
         return
-    bat = command[2]
-    if not bat.endswith(STORE_LAUNCHER) or not os.path.isfile(bat):
+    exe_target = command[2]
+    if os.path.basename(exe_target).lower() == "launcher.exe":
+        sibling = os.path.join(os.path.dirname(exe_target), "Borderlands2.exe")
+        if os.path.isfile(sibling):
+            command[2] = sibling
+            print("droiddeck-game-env: Borderlands 2: bypassed direct Launcher.exe -> Borderlands2.exe", file=sys.stderr)
+            return
+    if not exe_target.endswith(STORE_LAUNCHER) or not os.path.isfile(exe_target):
         return
-    folder = os.path.dirname(bat)
+    folder = os.path.dirname(exe_target)
     bl2 = os.path.join(folder, "Binaries", "Win32", "Borderlands2.exe")
     if not os.path.isfile(bl2):
         return
+    sidecar_path = os.path.join(folder, STORE_SIDECAR)
+    if os.path.isfile(sidecar_path):
+        try:
+            with open(sidecar_path, "r", encoding="utf-8") as f:
+                data = json.load(f)
+            if not isinstance(data, dict) or not isinstance(data.get("exe"), str):
+                return
+        except (OSError, ValueError):
+            return
     try:
-        with open(bat, "r", encoding="utf-8", errors="replace") as f:
+        with open(exe_target, "r", encoding="utf-8", errors="replace") as f:
             text = f.read()
         if "Binaries\\Win32\\Launcher.exe" in text or "Binaries/Win32/Launcher.exe" in text:
             fixed = text.replace("Binaries\\Win32\\Launcher.exe", "Binaries\\Win32\\Borderlands2.exe")
             fixed = fixed.replace("Binaries/Win32/Launcher.exe", "Binaries/Win32/Borderlands2.exe")
-            with open(bat, "w", encoding="utf-8") as f:
+            staged = exe_target + ".tmp.%d" % os.getpid()
+            with open(staged, "w", encoding="utf-8") as f:
                 f.write(fixed)
-            print("droiddeck-game-env: Borderlands 2: bypassed Launcher.exe -> Borderlands2.exe in %s" % os.path.basename(bat), file=sys.stderr)
-        sidecar_path = os.path.join(folder, STORE_SIDECAR)
-        if os.path.isfile(sidecar_path):
-            with open(sidecar_path, "r", encoding="utf-8") as f:
-                data = json.load(f)
-            if "Launcher.exe" in data.get("exe", ""):
-                data["exe"] = data["exe"].replace("Launcher.exe", "Borderlands2.exe")
-                with open(sidecar_path, "w", encoding="utf-8") as f:
-                    json.dump(data, f, indent=2)
+            os.replace(staged, exe_target)
+            print("droiddeck-game-env: Borderlands 2: bypassed Launcher.exe -> Borderlands2.exe in %s" % os.path.basename(exe_target), file=sys.stderr)
     except OSError:
         pass
 
@@ -586,33 +601,42 @@ def physx_game_config(exe, env):
                 except OSError as error:
                     print("droiddeck-game-env: Mirror's Edge PhysX configuration left as is (%s)" % error, file=sys.stderr)
     elif stem in ("metro2033", "metroll"):
-        for cfg in users.glob("*/AppData/Local/4A Games/**/user.cfg"):
-            if cfg.is_file():
-                try:
-                    text = cfg.read_text(encoding="utf-8", errors="replace")
-                    lines = text.splitlines()
-                    found = False
-                    new_lines = []
-                    for line in lines:
-                        if line.strip().startswith("ph_advanced_physX"):
+        patterns = (
+            ["*/AppData/Local/4A Games/Metro 2033/user.cfg"]
+            if stem == "metro2033"
+            else ["*/AppData/Local/4A Games/Metro LL/*/user.cfg", "*/AppData/Local/4A Games/Metro LL/user.cfg"]
+        )
+        for pattern in patterns:
+            for cfg in users.glob(pattern):
+                if cfg.is_file():
+                    try:
+                        text = cfg.read_text(encoding="utf-8", errors="replace")
+                        lines = text.splitlines()
+                        found = False
+                        new_lines = []
+                        for line in lines:
+                            if line.strip().startswith("ph_advanced_physX"):
+                                new_lines.append("ph_advanced_physX 1")
+                                found = True
+                            else:
+                                new_lines.append(line)
+                        if not found:
                             new_lines.append("ph_advanced_physX 1")
-                            found = True
-                        else:
-                            new_lines.append(line)
-                    if not found:
-                        new_lines.append("ph_advanced_physX 1")
-                    updated = "\n".join(new_lines) + "\n"
-                    if updated != text:
-                        cfg.write_text(updated, encoding="utf-8")
-                        print("droiddeck-game-env: Metro: ph_advanced_physX 1 set in %s" % cfg.name, file=sys.stderr)
-                except OSError as error:
-                    print("droiddeck-game-env: Metro PhysX configuration left as is (%s)" % error, file=sys.stderr)
+                        updated = "\n".join(new_lines) + "\n"
+                        if updated != text:
+                            cfg.write_text(updated, encoding="utf-8")
+                            print("droiddeck-game-env: Metro: ph_advanced_physX 1 set in %s" % cfg.name, file=sys.stderr)
+                    except OSError as error:
+                        print("droiddeck-game-env: Metro PhysX configuration left as is (%s)" % error, file=sys.stderr)
     elif stem in ("shippingpc-bmgame", "batmanac"):
-        patterns = [
-            "*/Documents/Square Enix/Batman Arkham Asylum GOTY/BmGame/Config/BmEngine.ini",
-            "*/Documents/WB Games/Batman Arkham City GOTY/BmGame/Config/UserEngine.ini",
-            "*/Documents/WB Games/Batman Arkham City GOTY/BmGame/Config/BmEngine.ini",
-        ]
+        patterns = (
+            ["*/Documents/Square Enix/Batman Arkham Asylum GOTY/BmGame/Config/BmEngine.ini"]
+            if stem == "shippingpc-bmgame"
+            else [
+                "*/Documents/WB Games/Batman Arkham City GOTY/BmGame/Config/UserEngine.ini",
+                "*/Documents/WB Games/Batman Arkham City GOTY/BmGame/Config/BmEngine.ini",
+            ]
+        )
         for pat in patterns:
             for cfg in users.glob(pat):
                 if cfg.is_file():
