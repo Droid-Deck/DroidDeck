@@ -29,7 +29,7 @@ int main(void)
     snprintf(value,sizeof(value),"%ju",(uintmax_t)st.st_rdev);
     assert(!setenv("DROIDDECK_LOW32_RDEV",value,1));
     assert(!setenv("DROIDDECK_LOW32_MODE","low32",1));
-    /* Existing low-address memory must survive device mappings. */
+    // Existing low-address memory must survive device mappings.
     uint32_t *guard=mmap((void *)0x10000000,128u*1024u*1024u,PROT_READ|PROT_WRITE,
                          MAP_PRIVATE|MAP_ANONYMOUS|MAP_FIXED_NOREPLACE,-1,0);
     assert(guard==(void *)0x10000000);guard[0]=0xdeadbeef;guard[32767]=0xcafef00d;
@@ -39,7 +39,7 @@ int main(void)
     assert(guard[0]==0xdeadbeef && guard[32767]==0xcafef00d);
     puts("PASS concurrent 32MiB mappings, full pattern readback and occupied-memory preservation");
     assert(!munmap(guard,128u*1024u*1024u));
-    /* Caller-specified address and MAP_FIXED semantics are preserved. */
+    // Caller-specified address and MAP_FIXED semantics are preserved.
     void *explicit=mmap((void *)0x30000000,4096,PROT_READ|PROT_WRITE,
                          MAP_SHARED|MAP_FIXED_NOREPLACE,zero_fd,0);
     assert(explicit==(void *)0x30000000); assert(!munmap(explicit,4096));
@@ -51,7 +51,7 @@ int main(void)
     void *bad=mmap(NULL,4096,PROT_READ|PROT_WRITE,MAP_SHARED,zero_fd,1);
     assert(bad==MAP_FAILED && errno==EINVAL);
     puts("PASS invalid device offset retains EINVAL");
-    /* Real game initialization creates many small control/buffer mappings. */
+    // Real game initialization creates many small control/buffer mappings.
     void *small[2000];
     for(unsigned i=0;i<2000;i++) {
       small[i]=mmap(NULL,4096,PROT_READ|PROT_WRITE,MAP_SHARED,zero_fd,0);
@@ -62,8 +62,8 @@ int main(void)
       assert(*(uint32_t *)small[i]==i);assert(!munmap(small[i],4096));
     }
     puts("PASS 2000 simultaneous small mappings without address-slot exhaustion");
-    /* A fragmented Wine address space has usable holes away from every
-     * 4MiB probe location. The mapping walk must find them without clobbering. */
+    // A fragmented Wine address space has usable holes away from every
+    // 4MiB probe location. The mapping walk must find them without clobbering.
     const uintptr_t lo=0x10000000u, hi=0xffff0000u;
     void *reservation=mmap((void *)lo,hi-lo,PROT_NONE,
         MAP_PRIVATE|MAP_ANONYMOUS|MAP_NORESERVE|MAP_FIXED_NOREPLACE,-1,0);
@@ -83,8 +83,8 @@ int main(void)
     for (unsigned i=0;i<64;i++) assert(!munmap(fragmented[i],4096));
     assert(!munmap(reservation,hi-lo));
     puts("PASS fragmented low32 mappings find 64 page holes beyond coarse probes");
-    /* Small allocations must consume existing page holes rather than punch
-     * coarse-grid holes into the only large interval needed by a later map. */
+    // Small allocations must consume existing page holes rather than punch
+    // coarse-grid holes into the only large interval needed by a later map.
     reservation=mmap((void *)lo,hi-lo,PROT_NONE,
         MAP_PRIVATE|MAP_ANONYMOUS|MAP_NORESERVE|MAP_FIXED_NOREPLACE,-1,0);
     assert(reservation==(void *)lo);
