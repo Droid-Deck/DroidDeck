@@ -53,7 +53,9 @@ class SessionScalingPrefsTest {
     @Test fun userAppsTakeTheDesktopResolutionOnceItIsChosen() {
         val context = RuntimeEnvironment.getApplication()
         val script = com.droiddeck.launcher.runtime.UserApps.SCRIPT_LAUNCHER
-        assertEquals("steam", SessionPrefs.displayMode(context, "run", script))
+        val defaultMode = SessionPrefs.displayMode(context, "run", script)
+        assertEquals("steam", defaultMode)
+        assertEquals("720p", SessionPrefs.resolutionChoice(context, defaultMode, 1920 to 1080, nativeSteamDefault = false))
         SessionPrefs.setResolutionChoice(context, "lxqt", SessionDisplay.MATCH_SCREEN)
         assertEquals("lxqt", SessionPrefs.displayMode(context, "run", script))
         assertEquals("lxqt", SessionPrefs.displayMode(context, "run", com.droiddeck.launcher.runtime.AppImageManager.LAUNCHER))
@@ -63,13 +65,43 @@ class SessionScalingPrefsTest {
         assertEquals("steam", SessionPrefs.displayMode(context, "steam", script))
     }
 
-    @Test fun freshSettingsUseTheConcreteDefaultAndCustomSizesAreNormalized() {
+    @Test fun freshSteamUsesThePanelAndCustomSizesAreNormalized() {
         val context = RuntimeEnvironment.getApplication()
-        assertEquals(SessionDisplay.DEFAULT_RESOLUTION, SessionPrefs.resolutionChoice(context, "steam", 2400 to 1080))
+        val panel = 2400 to 1080
+        val choice = SessionPrefs.resolutionChoice(context, "steam", panel)
+        assertEquals(SessionDisplay.MATCH_SCREEN, choice)
+        assertEquals(panel, SessionDisplay.resolveChoice(panel, choice))
         SessionPrefs.setResolutionChoice(context, "steam", "900p")
         assertEquals("900p", SessionPrefs.resolutionChoice(context, "steam", 2400 to 1080))
         SessionPrefs.setResolutionChoice(context, "steam", "1025×769")
         assertEquals("1024x768", SessionPrefs.resolutionChoice(context, "steam", 2400 to 1080))
+    }
+
+    @Test fun picturePositionDefaultsToTopInPortraitAndCenterInLandscape() {
+        val ctx = RuntimeEnvironment.getApplication()
+        assertEquals("top", SessionPrefs.picturePosition(ctx, portrait = true))
+        assertEquals("center", SessionPrefs.picturePosition(ctx, portrait = false))
+    }
+
+    @Test fun eachOrientationKeepsItsOwnPicturePosition() {
+        val ctx = RuntimeEnvironment.getApplication()
+        SessionPrefs.setPicturePosition(ctx, portrait = true, position = "bottom")
+        assertEquals("center", SessionPrefs.picturePosition(ctx, portrait = false))
+        SessionPrefs.setPicturePosition(ctx, portrait = false, position = "right")
+        assertEquals("bottom", SessionPrefs.picturePosition(ctx, portrait = true))
+        assertEquals("right", SessionPrefs.picturePosition(ctx, portrait = false))
+    }
+
+    @Test fun legacyPicturePositionIsPreservedUntilEachOrientationIsChanged() {
+        val ctx = RuntimeEnvironment.getApplication()
+        ctx.getSharedPreferences("session", Context.MODE_PRIVATE).edit().putString("picturePosition", "left").commit()
+        assertEquals("left", SessionPrefs.picturePosition(ctx, portrait = true))
+        assertEquals("left", SessionPrefs.picturePosition(ctx, portrait = false))
+        SessionPrefs.setPicturePosition(ctx, portrait = true, position = "top")
+        assertEquals("top", SessionPrefs.picturePosition(ctx, portrait = true))
+        assertEquals("left", SessionPrefs.picturePosition(ctx, portrait = false))
+        assertTrue(SettingsReset.isSessionSetting("picturePosition.portrait"))
+        assertTrue(SettingsReset.isSessionSetting("picturePosition.landscape"))
     }
 
     @Test fun legacySavedFiltersStillResolveToAVisibleEquivalentChoice() {
@@ -84,5 +116,40 @@ class SessionScalingPrefsTest {
         assertEquals(4, prefs.getInt("upscaler", -1))
         SessionPrefs.setUpscaler(context, 1)
         assertEquals(0, prefs.getInt("upscaler", -1))
+    }
+
+    @Test fun upscaleFrameGenOrderPersistsClampsAndResets() {
+        val context = RuntimeEnvironment.getApplication()
+        val prefs = context.getSharedPreferences("session", Context.MODE_PRIVATE)
+        prefs.edit().clear().commit()
+        assertEquals(SessionPrefs.UPSCALE_ORDER_AUTO, SessionPrefs.upscaleFrameGenOrder(context))
+        SessionPrefs.setUpscaleFrameGenOrder(context, SessionPrefs.UPSCALE_ORDER_BEFORE_FRAMEGEN)
+        assertEquals(SessionPrefs.UPSCALE_ORDER_BEFORE_FRAMEGEN, SessionPrefs.upscaleFrameGenOrder(context))
+        SessionPrefs.setUpscaleFrameGenOrder(context, SessionPrefs.UPSCALE_ORDER_AFTER_FRAMEGEN)
+        assertEquals(SessionPrefs.UPSCALE_ORDER_AFTER_FRAMEGEN, SessionPrefs.upscaleFrameGenOrder(context))
+        SessionPrefs.setUpscaleFrameGenOrder(context, 99)
+        assertEquals(SessionPrefs.UPSCALE_ORDER_AFTER_FRAMEGEN, SessionPrefs.upscaleFrameGenOrder(context))
+        SessionPrefs.setUpscaleFrameGenOrder(context, -5)
+        assertEquals(SessionPrefs.UPSCALE_ORDER_AUTO, SessionPrefs.upscaleFrameGenOrder(context))
+        assertTrue(SettingsReset.isSessionSetting("upscaleFrameGenOrder"))
+    }
+
+    private fun fpsContext(): Context = RuntimeEnvironment.getApplication().also {
+        it.getSharedPreferences("session", Context.MODE_PRIVATE).edit().clear().commit()
+    }
+
+    @Test fun aFrameLimitStaysWithTheGameOrDesktopItWasSetIn() {
+        val ctx = fpsContext()
+        val game = SessionPrefs.fpsLimitKey(SessionService.MODE_RUN, "123")
+        val desktop = SessionPrefs.fpsLimitKey(SessionService.MODE_DESKTOP, null)
+        SessionPrefs.saveFpsLimit(ctx, game, 45)
+        SessionPrefs.saveFpsLimit(ctx, desktop, 30)
+        assertEquals(45, SessionPrefs.savedFpsLimit(ctx, game))
+        assertEquals(30, SessionPrefs.savedFpsLimit(ctx, desktop))
+        assertEquals(0, SessionPrefs.savedFpsLimit(ctx, SessionPrefs.fpsLimitKey(SessionService.MODE_RUN, "456")))
+        assertEquals(null, SessionPrefs.fpsLimitKey(SessionService.MODE_STEAM, "123"))
+        assertEquals(null, SessionPrefs.fpsLimitKey(SessionService.MODE_RUN, "not-a-game"))
+        SessionPrefs.saveFpsLimit(ctx, game, 0)
+        assertEquals(0, SessionPrefs.savedFpsLimit(ctx, game))
     }
 }

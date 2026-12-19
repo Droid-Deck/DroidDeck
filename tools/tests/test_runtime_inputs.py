@@ -1,6 +1,7 @@
 import importlib.util
 import gzip
 import io
+import json
 from pathlib import Path, PureWindowsPath
 import subprocess
 import tarfile
@@ -63,6 +64,7 @@ class RuntimeInputsTest(unittest.TestCase):
             proot[rel] = (self.root / runtime.outputs(self.root)[name]).read_bytes()
         self.pack('proot', proot)
         self.pack('butler', {'butler': b'butler', '7z.so': b'7z', 'libc7zip.so': b'c7zip', 'version': b'15.32.0'})
+        self.pack('machlator', {'machlator': b'machlator', 'version': b'linux-0.3.58-1'})
         for prefix, name in runtime.PACKED.items():
             base = self.root / 'app/src/main' / prefix
             self.pack(name, {path.relative_to(base).as_posix(): path.read_bytes() for path in base.rglob('*') if path.is_file()})
@@ -115,12 +117,112 @@ class RuntimeInputsTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'sources changed'):
             runtime.verify(self.root)
 
+    def test_changed_mali_layer_inputs_reject_old_outputs(self):
+        for name in ('tools/venus/layer/mali_compat.c', 'tools/venus/layer/new_shader.c',
+                     'tools/venus/layer/VkLayer_droiddeck_mali_compat.json', 'tools/venus/build-layer.sh'):
+            with self.subTest(name=name):
+                source = self.root / name
+                source.parent.mkdir(parents=True, exist_ok=True)
+                source.write_text('current source')
+                runtime.record(self.root)
+                source.write_text('changed source')
+                with self.assertRaisesRegex(ValueError, 'sources changed'):
+                    runtime.verify(self.root)
+
+    def test_local_record_rejects_mali_edits_after_component_selection(self):
+        layer = self.root / 'tools/venus/layer'
+        layer.mkdir(parents=True)
+        source = layer / 'mali_compat.c'
+        builder = layer.parent / 'build-layer.sh'
+        source.write_text('compiled source')
+        builder.write_text('original build flags')
+        selected = runtime.sources(self.root, runtime.MALI_SOURCE_PATHS)
+        self.assertEqual(selected, runtime.mali_sources(runtime.sources(self.root)))
+        runtime.record(self.root, expected_mali=selected)
+        manifest = self.root / runtime.MANIFEST
+        original = manifest.read_bytes()
+        for path in (source, layer / 'new.c', builder):
+            with self.subTest(path=path):
+                previous = path.read_bytes() if path.exists() else None
+                path.write_text('edited after the layer was built')
+                with self.assertRaisesRegex(ValueError, 'Mali layer sources changed'):
+                    runtime.record(self.root, expected_mali=selected)
+                self.assertEqual(original, manifest.read_bytes())
+                if previous is None:
+                    path.unlink()
+                else:
+                    path.write_bytes(previous)
+        source.unlink()
+        with self.assertRaisesRegex(ValueError, 'Mali layer sources changed'):
+            runtime.record(self.root, expected_mali=selected)
+
+    def test_missing_mali_layer_payload_cannot_be_attested(self):
+        for name in ('assets/linuxfs/usr/local/lib/droiddeck-mali/libVkLayer_droiddeck_mali_compat.so',
+                     'assets/linuxfs/usr/local/share/vulkan/implicit_layer.d/VkLayer_droiddeck_mali_compat.json'):
+            with self.subTest(name=name):
+                path = self.root / 'app/src/main' / name
+                content = path.read_bytes()
+                path.unlink()
+                with self.assertRaisesRegex(ValueError, 'Missing runtime inputs:'):
+                    runtime.record(self.root)
+                path.write_bytes(content)
+
+    def test_stale_or_missing_mali_layer_in_apk_is_rejected(self):
+        for name in ('assets/linuxfs/usr/local/lib/droiddeck-mali/libVkLayer_droiddeck_mali_compat.so',
+                     'assets/linuxfs/usr/local/share/vulkan/implicit_layer.d/VkLayer_droiddeck_mali_compat.json'):
+            for content in (None, b'stale layer'):
+                with self.subTest(name=name, content=content):
+                    apk = self.current_apk(self.root / 'current.apk')
+                    modified = self.root / 'stale.apk'
+                    with ZipFile(apk) as source, ZipFile(modified, 'w') as package:
+                        for entry in source.namelist():
+                            if entry != name:
+                                package.writestr(entry, source.read(entry))
+                            elif content is not None:
+                                package.writestr(entry, content)
+                    with self.assertRaisesRegex(ValueError, 'APK missing|stale runtime input'):
+                        runtime.check_apk(modified, self.root)
+
     def test_dev_loop_can_reuse_assets_from_other_sources(self):
         runtime.record(self.root)
         self.source.write_text('new implementation')
         with mock.patch('sys.stderr', new_callable=io.StringIO) as stderr:
             runtime.verify(self.root, stale_sources_ok=True)
         self.assertIn('tools/linuxfs/preload/test.c', stderr.getvalue())
+
+    def helper(self, content):
+        source = self.root / 'tools/linuxfs/overlay/usr/local/bin/droiddeck-test-helper'
+        source.parent.mkdir(parents=True, exist_ok=True)
+        source.write_text(content)
+        staged = self.root / 'app/src/main/assets/linuxfs/usr/local/bin/droiddeck-test-helper'
+        staged.parent.mkdir(parents=True, exist_ok=True)
+        staged.write_text(content)
+        return source, staged
+
+    def test_an_edited_helper_script_needs_no_new_preparation(self):
+        self.helper('old helper')
+        runtime.record(self.root)
+        self.helper('new helper')
+        runtime.verify(self.root)
+
+    def test_a_staged_helper_that_lags_its_source_is_rejected(self):
+        source, _ = self.helper('old helper')
+        runtime.record(self.root)
+        source.write_text('new helper')
+        with self.assertRaisesRegex(ValueError, 'not a current copy'):
+            runtime.verify(self.root, stale_sources_ok=True)
+
+    def test_a_manifest_that_hashed_helper_scripts_still_verifies(self):
+        source, staged = self.helper('old helper')
+        runtime.record(self.root)
+        manifest = self.root / runtime.MANIFEST
+        data = json.loads(manifest.read_text())
+        data['sources']['tools/linuxfs/overlay/usr/local/bin/droiddeck-test-helper'] = 'old'
+        data['outputs']['assets/linuxfs/usr/local/bin/droiddeck-test-helper'] = {
+            'path': 'app/src/main/assets/linuxfs/usr/local/bin/droiddeck-test-helper', 'sha256': 'old'}
+        manifest.write_text(json.dumps(data))
+        self.helper('new helper')
+        runtime.verify(self.root)
 
     def test_dev_loop_still_rejects_changed_outputs(self):
         runtime.record(self.root)
@@ -134,6 +236,19 @@ class RuntimeInputsTest(unittest.TestCase):
         source.write_text('old compatibility code')
         runtime.record(self.root)
         source.write_text('new compatibility code')
+        with self.assertRaisesRegex(ValueError, 'sources changed'):
+            runtime.verify(self.root)
+
+    def test_cargo_output_beside_a_windows_helper_is_not_a_source(self):
+        crate = self.root / 'tools/epic-launcher'
+        (crate / 'src').mkdir(parents=True)
+        (crate / 'Cargo.toml').write_text('[package]\n')
+        (crate / 'src/lib.rs').write_text('old')
+        runtime.record(self.root)
+        (crate / 'target/debug').mkdir(parents=True)
+        (crate / 'target/debug/build.log').write_text('local cargo test')
+        runtime.verify(self.root)
+        (crate / 'src/lib.rs').write_text('new')
         with self.assertRaisesRegex(ValueError, 'sources changed'):
             runtime.verify(self.root)
 
@@ -247,6 +362,21 @@ class RuntimeInputsTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'dirt pack provides'):
             runtime.check_apk(apk, self.root)
         runtime.check_apk(self.current_apk(self.root / 'current.apk'), self.root)
+
+    def test_an_apk_still_carrying_the_epic_parent_stand_in_is_rejected(self):
+        epic = self.root / 'app/src/main/assets/linuxfs/usr/local/lib/droiddeck-epic'
+        epic.mkdir(parents=True)
+        (epic / 'EpicGamesLauncher.exe').write_bytes(b'MZ parent')
+        self.packs()
+        name = 'assets/linuxfs/usr/local/lib/droiddeck-epic/EpicGamesLauncher.exe'
+        self.assertIn(name, runtime.outputs(self.root))
+        apk = self.current_apk(self.root / 'bundled.apk', {name: b'MZ parent'})
+        with self.assertRaisesRegex(ValueError, 'epic pack provides'):
+            runtime.check_apk(apk, self.root)
+        runtime.check_apk(self.current_apk(self.root / 'current.apk'), self.root)
+        self.pack('epic', {'EpicGamesLauncher.exe': b'MZ older parent'})
+        with self.assertRaisesRegex(ValueError, 'epic is missing or has a stale'):
+            runtime.check_apk(self.current_apk(self.root / 'current.apk'), self.root)
 
     def test_an_apk_still_carrying_the_powervr_runtime_is_rejected(self):
         apk = self.current_apk(self.root / 'bundled.apk', {'assets/hybris/runtime.tzst': b'runtime'})

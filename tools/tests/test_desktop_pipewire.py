@@ -29,7 +29,7 @@ pipewire() {
     fi
 }
 ''' + block + ('echo "env:${PW_ENV:-unset}"\n' if probe_env else '')
-        environment = dict(os.environ, BL_BOTTOM_DESKTOP='1' if bottom else '0',
+        environment = dict(os.environ, DD_BOTTOM_DESKTOP='1' if bottom else '0',
                            PW_START_STATUS=str(start_status))
         result = subprocess.run(['bash', '-c', script], env=environment, capture_output=True,
                                 text=True, timeout=5)
@@ -46,14 +46,35 @@ pipewire() {
 
     def test_steam_session_keeps_its_pipewire_startup(self):
         self.assertEqual(1, SESSION.count(HELPER + ' start'))
-        self.assertIn('if [ "$mode" = steam ]; then\n    if ' + HELPER + ' start', SESSION)
+        start = SESSION.index(HELPER + ' start &')
+        fonts = SESSION.index('  device_fonts=', start)
+        wait = SESSION.index('if wait "$pipewire_start"; then', fonts)
+        end = SESSION.index('    run_gamescope ', wait)
+        start_block = SESSION[SESSION.index('  unset DD_ARM_SETUP'):fonts]
+        wait_block = SESSION[wait:end]
+        for mode, tegra, status, expected in [('steam', 0, 0, 'ready'), ('steam', 0, 1, 'unset'),
+                                               ('run', 0, 0, 'unset'), ('steam', 1, 0, 'unset')]:
+            script = """
+set -u
+pipewire() {
+    if [ "$1" = start ]; then sleep 0.05; return "$status"; fi
+    echo 'export PW_ENV=ready'
+}
+""" + start_block + 'if [ -n "${pipewire_start:-}" ]; then\n' + wait_block + """
+fi
+echo "${PW_ENV:-unset}"
+"""
+            env = dict(os.environ, mode=mode, DD_TEGRA_XWAYLAND=str(tegra), status=str(status),
+                       XDG_DATA_HOME='/nonexistent')
+            out = subprocess.check_output(['bash', '-c', script.replace(HELPER, 'pipewire')], env=env, text=True)
+            self.assertEqual(expected, out.splitlines()[-1])
 
     def test_bottom_desktop_starts_and_stops_its_pipewire_service(self):
-        self.assertIn('export BL_BOTTOM_DESKTOP=1', BOTTOM_DESKTOP)
-        self.assertLess(BOTTOM_DESKTOP.index('export BL_BOTTOM_DESKTOP=1'),
+        self.assertIn('export DD_BOTTOM_DESKTOP=1', BOTTOM_DESKTOP)
+        self.assertLess(BOTTOM_DESKTOP.index('export DD_BOTTOM_DESKTOP=1'),
                         BOTTOM_DESKTOP.index('exec /usr/local/bin/droiddeck-desktop'))
         self.assertIn('File(context.filesDir, ".wayland-rt-bottom")', BOTTOM_SESSION)
-        self.assertNotIn('if [ "${BL_BOTTOM_DESKTOP:-0}" != 1 ]; then', DESKTOP)
+        self.assertNotIn('if [ "${DD_BOTTOM_DESKTOP:-0}" != 1 ]; then', DESKTOP)
         for bottom in (False, True):
             self.assertEqual(['call:start'], self.run_lifecycle_block(
                 'if ! ' + HELPER + ' start',

@@ -1,0 +1,37 @@
+From: The412Banner <The412Banner@users.noreply.github.com>
+Subject: [PATCH] dxvk: Make 8-bit and 16-bit storage buffer access optional.
+
+Turnip exposes storageBuffer8BitAccess only on Adreno 7xx and later, and
+storageBuffer16BitAccess not on the first two Adreno 6xx generations
+(Mesa freedreno_devices.py: storage_8bit is set in a7xx_base only,
+storage_16bit not in a6xx_gen1 or a6xx_gen2), so DXVK refuses to create a
+device on every Adreno 6xx GPU. Neither DXVK nor dxbc-spirv emits 8-bit or 16-bit storage
+buffer access, so the device does not need them. Request them as optional
+features: they stay enabled wherever the driver supports them, and the
+device can be created on GPUs that lack them.
+
+Ported from StevenMX's Adreno 6xx DXVK build (StevenMXZ/Winlator-Contents,
+commit 6b989c5a3e5d95dc62649163e4284da241250e12).
+---
+ src/dxvk/dxvk_device_info.cpp | 4 ++--
+ 1 file changed, 2 insertions(+), 2 deletions(-)
+
+diff --git a/src/dxvk/dxvk_device_info.cpp b/src/dxvk/dxvk_device_info.cpp
+index 74f8a47..9a322da 100644
+--- a/src/dxvk/dxvk_device_info.cpp
++++ b/src/dxvk/dxvk_device_info.cpp
+@@ -930,12 +930,12 @@ namespace dxvk {
+       ENABLE_FEATURE(core.features, wideLines, false),
+ 
+       ENABLE_FEATURE(vk11, shaderDrawParameters, true),
+-      ENABLE_FEATURE(vk11, storageBuffer16BitAccess, true),
++      ENABLE_FEATURE(vk11, storageBuffer16BitAccess, false),
+       ENABLE_FEATURE(vk11, storagePushConstant16, false),
+ 
+       ENABLE_FEATURE(vk12, bufferDeviceAddress, true),
+       ENABLE_FEATURE(vk12, descriptorIndexing, true),
+-      ENABLE_FEATURE(vk12, storageBuffer8BitAccess, true),
++      ENABLE_FEATURE(vk12, storageBuffer8BitAccess, false),
+       ENABLE_FEATURE(vk12, storagePushConstant8, false),
+       ENABLE_FEATURE(vk12, shaderUniformTexelBufferArrayDynamicIndexing, false),
+       ENABLE_FEATURE(vk12, shaderStorageTexelBufferArrayDynamicIndexing, false),

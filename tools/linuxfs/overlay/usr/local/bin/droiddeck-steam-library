@@ -6,7 +6,7 @@ import runpy
 import sys
 
 BIN_DIR = os.path.dirname(os.path.abspath(__file__))
-LIBRARIES = (("/mnt/droiddeck-sd", os.environ.get("BL_LIBRARY_LABEL", "SD Card")),)
+LIBRARIES = (("/mnt/droiddeck-sd", os.environ.get("DD_LIBRARY_LABEL", "SD Card")),)
 MAIN_LABEL = "Internal Storage"
 
 
@@ -223,7 +223,7 @@ ADDED_DIR = "/mnt/droiddeck-lib/"
 
 
 def wanted():
-    listing = os.environ.get("BL_STEAM_LIBRARIES")
+    listing = os.environ.get("DD_STEAM_LIBRARIES")
     if not listing:
         return None
     try:
@@ -244,10 +244,12 @@ def registered(steam_root):
 
 def main():
     steam_root = sys.argv[1]
-    for library in RETIRED:
-        forget(steam_root, library)
-    for old, new in RENAMED:
-        rename(steam_root, old, new)
+    x64 = sys.argv[2:] == ["--x64"]
+    if not x64:
+        for library in RETIRED:
+            forget(steam_root, library)
+        for old, new in RENAMED:
+            rename(steam_root, old, new)
     relabel(steam_root, steam_root, MAIN_LABEL)
     libraries = wanted()
     managed = libraries is not None
@@ -258,7 +260,9 @@ def main():
             relabel(steam_root, library, label)
         else:
             forget(steam_root, library)
-    if managed:
+    # The x64 startup script already prunes its own mounts in both registry copies.
+    # Do not apply ARM's broader namespace rules to libraries Steam created in x64.
+    if managed and not x64:
         keep = {library for library, _ in libraries}
         for library in registered(steam_root):
             if library not in keep and (library == LIBRARIES[0][0] or library.startswith((GAMES_DIR, ADDED_DIR))):

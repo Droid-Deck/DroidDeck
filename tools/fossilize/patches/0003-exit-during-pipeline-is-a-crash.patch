@@ -1,0 +1,33 @@
+diff --git a/cli/fossilize_replay_linux.hpp b/cli/fossilize_replay_linux.hpp
+index 9c2fedb..cd54adb 100644
+--- a/cli/fossilize_replay_linux.hpp
++++ b/cli/fossilize_replay_linux.hpp
+@@ -1534,6 +1534,20 @@ static void crash_handler(int)
+ 	_exit(2);
+ }
+ 
++static void exit_during_pipeline_handler()
++{
++	if (!global_replayer)
++		return;
++
++	auto &per_thread = global_replayer->get_per_thread_data();
++	if (per_thread.current_graphics_pipeline ||
++	    per_thread.current_compute_pipeline ||
++	    per_thread.current_raytracing_pipeline)
++	{
++		crash_handler(SIGABRT);
++	}
++}
++
+ static void report_failed_pipeline()
+ {
+ 	if (global_replayer)
+@@ -1668,6 +1682,7 @@ static int run_slave_process(const VulkanDevice::Options &opts,
+ 	close(STDOUT_FILENO);
+ 
+ 	global_replayer = &replayer;
++	atexit(exit_during_pipeline_handler);
+ 
+ 	if (!replayer_opts.disable_signal_handler)
+ 	{

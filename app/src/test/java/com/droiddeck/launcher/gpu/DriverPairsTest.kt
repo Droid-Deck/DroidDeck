@@ -60,15 +60,26 @@ class DriverPairsTest {
     }
 
     @Test
-    fun autoPicksWinNativeBalancedOn8xxAndBannersElsewhere() {
-        assertEquals(DriverPairs.WN_BALANCED, DriverPairs.recommendedKey(gpu(830), emptyList()))
-        assertEquals("840 with no DD-Turnip release listed", DriverPairs.WN_BALANCED, DriverPairs.recommendedKey(gpu(840), emptyList()))
-        assertEquals(DriverPairs.WN_BALANCED, DriverPairs.recommendedKey(gpu(825), emptyList()))
-        assertEquals(DriverPairs.BANNER, DriverPairs.recommendedKey(gpu(740), emptyList()))
-        assertEquals(DriverPairs.BANNER_ONEUI, DriverPairs.recommendedKey(gpu(740, oneUi = true), emptyList()))
-        assertEquals(DriverPairs.BANNER_710, DriverPairs.recommendedKey(gpu(720), emptyList()))
-        assertEquals(DriverPairs.BANNER, DriverPairs.recommendedKey(gpu(650), emptyList()))
+    fun autoPicksOnlyDdTurnipOnAdrenoEvenWithNoReleaseListed() {
+        for (adreno in listOf(gpu(840), gpu(830), gpu(825), gpu(740), gpu(740, oneUi = true), gpu(720), gpu(650), gpu(0), gpu(540)))
+            assertEquals(adreno.name, DriverPairs.DD_TURNIP, DriverPairs.recommendedKey(adreno, emptyList()))
         assertNull(DriverPairs.recommendedKey(gpu(0, adreno = false), emptyList()))
+    }
+
+    @Test
+    fun anUnknownAdrenoGetsTheNewestDdTurnipNotAnotherPair() {
+        val pairs = DriverPairs.from(TurnipReleases.Check(
+            listOf(
+                asset("Turnip-r4.zip", "r4", false, DriverPairs.BANNER),
+                asset("Turnip-r4-Linux.zip", "r4", true, DriverPairs.BANNER),
+                TurnipReleases.Asset("DroidDeck", "DD-Turnip-v1.0.0", "DD-Turnip-v1.0.0.zip", "https://example/dd", 6_000_000,
+                    false, "Android + Linux", "0".repeat(64), DriverPairs.ddTurnip("DD-Turnip-v1.0.0"), bundle = true),
+            ),
+            emptyList(), emptyList(), 0L,
+        ))
+        assertEquals(DriverPairs.ddTurnip("DD-Turnip-v1.0.0"), DriverPairs.recommendedKey(gpu(0), pairs, sdk = 36))
+        assertEquals(DriverPairs.ddTurnip("DD-Turnip-v1.0.0"), DriverPairs.recommendedKey(gpu(0), pairs, sdk = 34))
+        assertTrue(DriverPairs.autoEligible(gpu(0)))
     }
 
     @Test
@@ -164,7 +175,7 @@ class DriverPairsTest {
         assertEquals(DriverPairs.NAD_MALI_KBASE, DriverPairs.recommendedKey(mali("Mali-G925-Immortalis MC12"), emptyList(), sdk = 36))
         assertEquals(DriverPairs.NAD_MALI_JM, DriverPairs.recommendedKey(mali("Mali-G52 MC2"), emptyList(), sdk = 36))
         assertNull("a Mali no build covers uses the bridge", DriverPairs.recommendedKey(mali("Mali-T880"), emptyList(), sdk = 36))
-        assertEquals(DriverPairs.BANNER, DriverPairs.recommendedKey(gpu(740), emptyList()))
+        assertEquals(DriverPairs.DD_TURNIP, DriverPairs.recommendedKey(gpu(740), emptyList()))
     }
 
     @Test
@@ -217,13 +228,43 @@ class DriverPairsTest {
         assertFalse(upstream.suits(GpuInfo("PowerVR", 0, Family.POWERVR, "", false)))
         assertEquals("RADV upstream · Samsung Xclipse", upstream.name)
         assertEquals(DriverPairs.NAD_RADV_XCLIPSE, DriverPairs.recommendedKey(xclipse, pairs))
-        for (name in listOf("Samsung Xclipse 530", "Samsung Xclipse 540", "Samsung Xclipse 920"))
+        assertEquals(DriverPairs.NAD_RADV_XCLIPSE, DriverPairs.recommendedKey(GpuInfo("Samsung Xclipse 920", 0, Family.POWERVR, "", false), pairs))
+        for (name in listOf("Samsung Xclipse 530"))
             assertEquals(DriverPairs.NAD_RADV_XCLIPSE, DriverPairs.recommendedKey(GpuInfo(name, 0, Family.POWERVR, "", false), pairs))
+        for (name in listOf("Samsung Xclipse 540", "Samsung Xclipse 950", "Samsung Xclipse 960", "Xclipse"))
+            assertEquals(DriverPairs.NAD_RADV_XCLIPSE_UPSTREAM, DriverPairs.recommendedKey(GpuInfo(name, 0, Family.POWERVR, "", false), pairs))
         assertTrue(DriverPairs.isNonAdreno("RADV-Xclipse-upstream"))
-        for (name in listOf("Samsung Xclipse 950", "Samsung Xclipse 960", "Xclipse")) {
-            val newer = GpuInfo(name, 0, Family.POWERVR, "", false)
-            assertEquals(DriverPairs.NAD_RADV_XCLIPSE_UPSTREAM, DriverPairs.recommendedKey(newer, pairs))
-            assertEquals(DriverPairs.NAD_RADV_XCLIPSE, DriverPairs.recommendedKey(newer, pairs.filter { it.key != DriverPairs.NAD_RADV_XCLIPSE_UPSTREAM }))
+        for (name in listOf("Samsung Xclipse 540", "Samsung Xclipse 950", "Samsung Xclipse 960", "Xclipse"))
+            assertNull(DriverPairs.recommendedKey(GpuInfo(name, 0, Family.POWERVR, "", false), pairs.filter { it.key != DriverPairs.NAD_RADV_XCLIPSE_UPSTREAM }))
+    }
+
+    @Test
+    fun autoEligibilityDoesNotDependOnPublishedXclipsePairs() {
+        fun mali(name: String) = GpuInfo(name, 0, GpuInfo.familyOf(false, 0, mali = name), "", false)
+        val xclipse540 = GpuInfo("Samsung Xclipse 540", 0, Family.POWERVR, "", false)
+        val xclipse920 = GpuInfo("Samsung Xclipse 920", 0, Family.POWERVR, "", false)
+        val upstream = TurnipReleases.Asset("Non-Adreno", "r1", "RADV-Xclipse-upstream.zip", "https://example/upstream", 9_000_000,
+            false, "label", "0".repeat(64), DriverPairs.nonAdreno("RADV-Xclipse-upstream"), bundle = true)
+        val pairs = DriverPairs.from(TurnipReleases.Check(listOf(upstream), emptyList(), emptyList(), 0L))
+        assertTrue(DriverPairs.autoEligible(xclipse540))
+        assertNull(DriverPairs.recommendedKey(xclipse540, emptyList()))
+        assertEquals(DriverPairs.NAD_RADV_XCLIPSE_UPSTREAM, DriverPairs.recommendedKey(xclipse540, pairs))
+        assertTrue(DriverPairs.autoEligible(xclipse920))
+        assertEquals(DriverPairs.NAD_RADV_XCLIPSE, DriverPairs.recommendedKey(xclipse920, emptyList()))
+        assertTrue(DriverPairs.autoEligible(gpu(740)))
+        assertTrue(DriverPairs.autoEligible(mali("Mali-G57")))
+        assertFalse(DriverPairs.autoEligible(mali("Mali-G1-Ultra")))
+        assertFalse(DriverPairs.autoEligible(GpuInfo("PowerVR", 0, Family.POWERVR, "", false)))
+    }
+
+    @Test
+    fun autoEligibilityMatchesRecommendedKeyForAdrenoAndMali() {
+        fun mali(name: String) = GpuInfo(name, 0, GpuInfo.familyOf(false, 0, mali = name), "", false)
+        for (gpu in listOf(gpu(710), gpu(740), mali("Mali-G57"), mali("Mali-G925-Immortalis MC12"))) {
+            assertEquals(
+                DriverPairs.recommendedKey(gpu, emptyList(), sdk = 34) != null,
+                DriverPairs.autoEligible(gpu, sdk = 34),
+            )
         }
     }
 

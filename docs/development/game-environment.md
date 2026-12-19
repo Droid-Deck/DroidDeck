@@ -72,6 +72,11 @@ settings file is updated, the next component read recovers the matching settings
 An interruption before publication leaves the previous selections in place.
 Unused staged packages are removed only after both files have been saved.
 
+Before Proton starts, DroidDeck checks for DLL backups in the game's Windows
+prefix. The restore pass checks file metadata only for DLLs with a matching
+`.foreign-arch` or numbered backup. The separate repair pass still checks for
+incompatible DLLs, including those without a backup.
+
 **Reset game profile** removes all overrides owned by the selected game: Proton,
 FEX preset, component packages, environment variables, texture filtering and
 Windows components. The game then inherits the Default profile again.
@@ -117,7 +122,7 @@ the UI shows a restart reminder instead of enabling logs that would be discarded
 | `PROTON_LOG` | `1` |
 | `PROTON_LOG_DIR`, `PROTON_CRASH_REPORT_DIR`, `DXVK_LOG_PATH` | The actual session log directory |
 | `DXVK_LOG_LEVEL` | `debug` |
-| `VKD3D_DEBUG` | `info` |
+| `VKD3D_DEBUG`, `VKD3D_SHADER_DEBUG` | `warn` |
 | `WINEDEBUG` | Valid custom channels plus Proton's standard diagnostic channels |
 
 Diagnostics take precedence over conflicting inherited, shared, or per-game log
@@ -133,6 +138,11 @@ spaces, quotes, or shell characters stay literal. Existing arguments and
 `%command%` are not reconstructed. Disabling the switch restores the user's normal
 settings on the next launch. It does not change Steam probes or native Linux
 programs, whose ordinary output remains in the session log.
+
+Proton's log is held to its first 64 MiB, whichever setting turned it on: a
+watcher checks `steam-<appid>.log` and `steam-proton.log` every second while the game runs and
+cuts them back, and later output continues after the cut. A game stuck in an exception loop
+otherwise writes gigabytes per run.
 
 After reproducing once, stop the session and use **Latest session logs > Share
 logs**. The archive includes the generated Wine/Proton and graphics logs. Debug
@@ -188,6 +198,32 @@ A Unity game under FEX (`UnityPlayer.dll` for Windows builds under Proton,
 turns it off: without TSO such games can deadlock or crash (seen with Megabonk
 and Crab Game). A FEX preset chosen for the game itself still applies.
 
+A Unity game that runs on Mono (`MonoBleedingEdge/EmbedRuntime/mono-2.0-bdwgc.dll`,
+or `<Game>_Data/Mono/mono.dll` in older builds) keeps FEX's code tracking: a
+`FEX_SMCCHECKS=none` from the Extreme presets, also one chosen for the game itself,
+becomes `mtrack`. Mono rewrites call sites in the code it generates. Without the
+tracking FEX does not see those writes, and FEX's Mono support needs it too, so
+calls kept going through Mono's trampolines. In ULTRAKILL that was about half of
+the main thread's emulated time, and the main thread's time per frame fell by
+about 30% with tracking on.
+
+A game that ships the PlayStation PC SDK runtime installer
+(`install_pspc_sdk_runtime.bat`, `PsPcSdkRuntimeInstaller.msi` or
+`PsPcSdkRuntimeManager.msi`, next to the executable, one folder below, or in an
+Unreal launcher's `<Project>/Binaries/Win64`) gets FEX's full x87 precision.
+The SDK's obfuscated x87 code depends on full precision; with reduced precision
+the game crashes or hangs at startup (FEX-Emu/FEX#4556, FEX-Emu/FEX#5988). A
+FEX preset or value chosen for the game itself still applies.
+
+An Inno Setup installer added as a game runs with the Stability preset's FEX
+settings (full TSO, full x87 precision, no multiblock). Under the default
+Performance + TSO preset the 32-bit setup stub corrupts its own paths and stops
+with Wine's "Path not found." dialog (#1277, #3067). The stub is found by the
+setup loader's offset-table ID in its resources, or by the `Inno` marker that
+loaders older than 5.1.5 keep at offset 0x30. GOG installs avoid the stub by
+extracting natively. A FEX preset chosen for the installer's own entry still
+applies.
+
 Games launched through Proton get `vblank_mode=0`, so OpenGL does not wait for
 each screen refresh. Wine asks for a swap interval of 1 on every OpenGL window, and WineD3D's front-buffer
 drawing (DirectDraw, Direct3D 1–7) never lowers it, so those games ran at the
@@ -198,8 +234,11 @@ gamescope's WSI layer presents every swapchain in FIFO at the limit. A
 **Remove** in the editor leaves Mesa's own default.
 
 A game launch (`waitforexitandrun`) also gets
-`GAMESCOPE_WSI_MIN_IMAGE_COUNT=8` and `GAMESCOPE_WSI_ENSURE_MIN_IMAGE_COUNT=1`,
-so an uncapped game keeps drawing while gamescope turns buffers around. The
+`GAMESCOPE_WSI_MIN_IMAGE_COUNT=8`, so a game that sizes its swapchain from the
+surface's minimum image count keeps drawing while gamescope turns buffers around.
+`GAMESCOPE_WSI_ENSURE_MIN_IMAGE_COUNT=0` keeps the count a game asks for when it
+asks for fewer: some games size their own per-image arrays from the count they
+request and write past them when the swapchain has more images. The
 session itself no longer sets them: the Steam client's UI renders through the
 same WSI layer, and with eight images and no frame limit it drew flat out
 (about 240 frames a second at 120 Hz) and heated the device. Values set in the
@@ -211,6 +250,12 @@ is `DOOMx64.exe` for a GOG install). It asks for exactly two images and stops wi
 more, so its fix removes both variables, also from its launch options, and sets
 `vk_x11_strict_image_count=true`, the option Mesa's driconf gives the game. A
 per-game value in the environment editor still wins.
+
+Dragon Quest Monsters 4 does not draw slime bodies at its default monster mesh
+detail, leaving only their tips. Before each launch, DroidDeck sets
+`r.SkeletalMeshLODBias=-4` and `r.SkeletalMeshLODRadiusScale=0.25` under
+`[SystemSettings]` in the game's `Engine.ini`. It does this every time because the
+game ignores `-ini:` overrides and deletes a writable `Engine.ini` after reading it.
 
 ## Defaults and available suggestions
 
@@ -288,10 +333,23 @@ adds `tabtip.exe=d` to `WINEDLLOVERRIDES` unless the launch has `SteamDeck=1`
 or the overrides already set `tabtip.exe` (also as `*tabtip.exe` or
 `tabtip.exe.dll`): Proton's tabtip only opens Steam's
 keyboard with `SteamDeck=1`, but it always runs UI Automation queries inside the
-focused game, which crash games that answer them (Godot 4.5 AccessKit). Malformed
+focused game, which crash games that answer them (Godot 4.5 AccessKit). A game
+launch also sets `PROTON_DISABLE_NVAPI=1` unless the launch already sets
+`PROTON_DISABLE_NVAPI`, `PROTON_FORCE_NVAPI` or `DXVK_ENABLE_NVAPI`. Proton turns
+NVAPI off itself when `/proc/modules` lists no NVIDIA driver, but Android does
+not let it read that file, so NVAPI stayed on and its `nvcuda=b` override loaded
+Wine's nvcuda stub, which exports no functions. A game that delay-loads CUDA
+then stops with `0xc06d007f` (procedure not found) instead of seeing that there
+is no nvcuda.dll, as it would on Windows without an NVIDIA driver. Malformed
 configuration falls back to the inherited environment without evaluating its
 contents. Both component and environment selection normalize signed non-Steam
 prefix IDs to unsigned IDs.
+
+A Dragon's Dogma 2 launch (Steam app 2054970) appends the game's own
+`/WineDetectionEnabled:False` switch: the game checks for Wine and its Wine path
+does not start. The switch is added only at launch, never to Steam's stored
+Launch Options, and a user's own `/WineDetectionEnabled:` value in Launch
+Options keeps priority and is not repeated.
 
 The published file also carries generated `dxvkConfig` and `dxvkConfigGames`
 values the app's own file never has. The session menu's texture filtering

@@ -10,11 +10,20 @@ import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 
-internal class XboxInstaller(private val app: Context, private val item: CatalogItem, private val folder: File) : DownloadQueue.DownloadJob {
+internal class XboxInstaller(
+    private val app: Context,
+    private val item: CatalogItem,
+    private val folder: File,
+    private val attempt: XboxInstallReceipt.Attempt,
+) : DownloadQueue.DownloadJob {
     private val cancelled = AtomicBoolean(false)
     private val paused = CountDownLatch(1)
     @Volatile private var child: Xodus.Child? = null
     @Volatile private var delete = false
+    /** A legacy container has no pause protocol: the downloader is killed instead. */
+    private val legacy = item.extra["format"]?.lowercase() in setOf("eappx", "eappxbundle")
+    /** Release builds hide logcat from adb, so the tail is reported in the failure itself. */
+    private val errors = java.util.concurrent.ConcurrentLinkedQueue<String>()
 
     override fun run(handle: DownloadQueue.JobHandle): String? {
         if (cancelled.get()) return null
@@ -28,10 +37,16 @@ internal class XboxInstaller(private val app: Context, private val item: Catalog
             check(item.id in XboxManifest.read(XboxContent.base(app, item).folder).related) { "This content is not related to the base game." }
             val base = XboxContent.base(app, item)
             require(folder.canonicalPath == base.folder.canonicalPath + "/.xbox-content/${item.id}")
-            File(folder, ".droiddeck-content.json").delete()
+            val installed = File(folder, ".droiddeck-content.json")
+            if (legacy) beginLegacyAttempt(installed.isFile, selected)
+            installed.delete()
             folder.mkdirs()
         } else {
             check(!XboxRuntime.isActive(item.id)) { "Close this Xbox game before updating it." }
+            if (legacy) {
+                val installed = StoreGameSidecar.read(folder)?.let { it.store == Store.XBOX && it.id == item.id && it.isInstalled } == true
+                beginLegacyAttempt(installed, selected)
+            }
             StoreInstalls.markUpdating(folder)
             StoreInstalls.begin(folder, Store.XBOX, item.id, item.title, item.tallImageUrl, item.imageUrl)
         }
@@ -41,13 +56,21 @@ internal class XboxInstaller(private val app: Context, private val item: Catalog
             val source = if (content) selected else item.id
             val guestFolder = StoreInstallRoot.guestPathForXodus(app, folder)
             val selection = if (content) emptyList() else listOf("--selected-content-id", selected)
-            Xodus.start(app, listOf("streaming", source, guestFolder, "--market", market,
-                "--progress-json", "--control-stdin") + selection).use { process ->
+            // Streaming rejects a legacy container outright, so dispatch on the
+            // format the catalogue recorded rather than fail after a download.
+            val command = if (legacy) "legacy-install" else "streaming"
+            Xodus.start(app, if (legacy) {
+                listOf(command, source, guestFolder, "--market", market, "--progress-json", "--store-id", item.id, "--host-registration") + selection
+            } else {
+                listOf(command, source, guestFolder, "--market", market, "--progress-json", "--control-stdin") + selection
+            }).use { process ->
                 child = process
                 val rejected = AtomicBoolean(false)
                 val rejectedLine = Regex(Xodus.SIGN_IN_REJECTED)
                 val diagnostics = Xodus.diagnostics(process) { line ->
                     StoresState.logLine("Xbox: $line")
+                    errors.add(line)
+                    while (errors.size > MAX_ERROR_LINES) errors.poll()
                     if (line.matches(rejectedLine)) rejected.set(true)
                 }
                 if (cancelled.get()) process.process.destroy()
@@ -60,7 +83,16 @@ internal class XboxInstaller(private val app: Context, private val item: Catalog
                         when (progress.getString("phase")) {
                             "complete" -> complete = true
                             "downloading", "download", "transfer" -> handle.progress(progress.getLong("completedBytes"), progress.optLong("totalBytes"))
-                            "finalizing", "installing" -> handle.stage(DownloadStage.INSTALL)
+                            // Unpacking reports files, not bytes: the frontend hands
+                            // over one container and the backend counts what it has
+                            // written, which is the only measure that moves while a
+                            // single multi-gigabyte member is decrypted.
+                            "installing" -> {
+                                handle.stage(DownloadStage.INSTALL)
+                                val total = progress.optLong("totalBytes")
+                                if (total > 0L) handle.stageProgress(progress.getLong("completedBytes"), total)
+                            }
+                            "finalizing" -> handle.stage(DownloadStage.INSTALL)
                             else -> handle.stage(DownloadStage.MANIFEST)
                         }
                     }
@@ -69,16 +101,27 @@ internal class XboxInstaller(private val app: Context, private val item: Catalog
                 diagnostics.join(2000)
                 if (cancelled.get()) return null
                 check(!rejected.get()) { app.getString(com.droiddeck.launcher.R.string.stores_xbox_sign_in_again) }
-                check(process.process.exitValue() == 0 && complete) { "Xbox download did not complete. Resume to retry with fresh licenses." }
+                val exit = process.process.exitValue()
+                if (exit != 0 || !complete) {
+                    val tail = errors.toList().takeLast(MAX_ERROR_LINES)
+                    report(command, source, market, exit, tail)
+                    licenseRefusal(tail)?.let { error(app.getString(it)) }
+                    error("Xbox download did not complete. Resume to retry with fresh licenses." +
+                        tail.takeLast(3).joinToString("") { "\n$it" })
+                }
             }
             if (content) {
                 XboxContent.complete(app, item, folder)
-                return folder.path
+            } else {
+                val exe = runCatching { executable(folder) }.onFailure {
+                    StoresState.logLine("Xbox: install folder holds ${folder.list().orEmpty().sorted().take(MAX_ERROR_LINES).joinToString()}")
+                }.getOrThrow()
+                StoreInstalls.complete(app, folder, StoreGameSidecar(Store.XBOX, item.id, item.title, exe,
+                    installVersion = XboxManifest.read(folder).version, installedAt = System.currentTimeMillis(), cover = item.tallImageUrl, hero = item.imageUrl,
+                    extra = item.extra + mapOf("contentId" to selected, "market" to market)))
             }
-            val exe = executable(folder)
-            StoreInstalls.complete(app, folder, StoreGameSidecar(Store.XBOX, item.id, item.title, exe,
-                installVersion = XboxManifest.read(folder).version, installedAt = System.currentTimeMillis(), cover = item.tallImageUrl, hero = item.imageUrl,
-                extra = item.extra + mapOf("contentId" to selected, "market" to market)))
+            if (legacy) runCatching { XboxInstallReceipt.acknowledge(folder, item.id, selected) }
+                .onFailure { StoresState.logLine("Xbox: could not retire the completed install receipt") }
             return folder.path
         } finally {
             child = null
@@ -87,25 +130,56 @@ internal class XboxInstaller(private val app: Context, private val item: Catalog
         }
     }
 
+    private fun beginLegacyAttempt(installed: Boolean, selected: String) {
+        attempt.begin(installed) { XboxInstallReceipt.acknowledge(folder, item.id, selected) }
+        DownloadQueue.checkpointXboxStart()
+    }
+
+    /** Writes the backend's words beside the app, where adb can read them. */
+    private fun report(command: String, source: String, market: String, exit: Int, tail: List<String>) {
+        val text = buildString {
+            appendLine("command: $command $source --market $market")
+            appendLine("legacy: $legacy")
+            appendLine("exit: $exit")
+            appendLine("--- stderr (last ${tail.size} lines) ---")
+            tail.forEach { appendLine(it) }
+        }
+        runCatching {
+            app.getExternalFilesDir(null)?.let { File(it, "xbox-install.log").writeText(text) }
+        }
+        StoresState.logLine("Xbox install failed (exit $exit): ${tail.lastOrNull().orEmpty()}")
+    }
+
     override fun cancel(deleteFiles: Boolean) {
         cancelled.set(true)
         delete = deleteFiles
         val process = child
         if (process == null) {
-            if (deleteFiles && !item.extra["baseId"].isNullOrBlank()) StoreInstalls.deleteTree(folder)
+            if (deleteFiles && !item.extra["baseId"].isNullOrBlank()) StoreInstalls.deleteLater(folder)
             else if (deleteFiles) StoreInstalls.discard(app, folder, emptyList())
             return
         }
         Thread({
             runCatching {
-                process.send(JSONObject().put("schema", 1).put("command", "pause"))
-                paused.await(3, TimeUnit.SECONDS)
+                if (!legacy) {
+                    process.send(JSONObject().put("schema", 1).put("command", "pause"))
+                    paused.await(3, TimeUnit.SECONDS)
+                }
+                process.close()
             }
-            process.close()
         }, "xbox-download-stop").start()
     }
 
     companion object {
+        private const val MAX_ERROR_LINES = 40
+        const val DEVICES_URL = "https://account.microsoft.com/devices/content"
+        private const val LICENSE_DIAGNOSTIC = "NEXUS_CONTENT_LICENSE_DIAGNOSTIC_V1 "
+        internal fun licenseRefusal(tail: List<String>): Int? = when (tail.lastOrNull { it.startsWith(LICENSE_DIAGNOSTIC) }
+            ?.removePrefix(LICENSE_DIAGNOSTIC)?.substringBefore(' ')) {
+            "content-device-limit" -> com.droiddeck.launcher.R.string.stores_xbox_device_group_full
+            "content-device-name" -> com.droiddeck.launcher.R.string.stores_xbox_license_refused
+            else -> null
+        }
         internal fun executable(folder: File): String = XboxManifest.executable(folder)
     }
 }
