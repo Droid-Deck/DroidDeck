@@ -194,7 +194,7 @@ object PortCatalog {
 
     private val PATH_IN_TEXT = Regex("(?i)((?:/sdcard|/storage/emulated/0)/[^`\\s,;)*]+|\\bAndroid/(?:data|media|obb)/[a-z]\\w*(?:\\.\\w+)+(?:/[^`\\s,;)*]*)?)")
     private val WANTS_ZIP = Regex("(?i)make a `?\\.?zip|compress (?:it |them |the [\\w ]+ )?(?:in)?to an? [`\\s]*\\.?zip|zipped|as an? [`\\s]*\\.?zip|a `?\\.?zip`? with|zip (?:it|the folder)")
-    private val NAMED = Regex("`([^`/\\\\]{2,48})`")
+    private val NAMED = Regex("`([^`]+)`")
     private val FILE_LIKE = Regex("[\\w .'&+-]+")
 
     // A catalog folder as a plain relative path under the storage root: no "..", "." or empty parts, nothing absolute.
@@ -263,7 +263,8 @@ object PortCatalog {
 
     // The files and folders the instructions name in code spans; the page keeps only the ones a copy really has.
     internal fun namesIn(text: String): List<String> = NAMED.findAll(text).map { it.groupValues[1].trim() }
-        .filter { FILE_LIKE.matches(it) && !it.contains("  ") && it.split(' ').size <= 3 && !it.startsWith(".") }.distinct().toList()
+        .filter { it.length in 2..48 && '/' !in it && '\\' !in it && FILE_LIKE.matches(it) && !it.contains("  ") && it.split(' ').size <= 3 && !it.startsWith(".") }
+        .distinct().toList()
 
     internal fun fromRecompa(root: JSONObject, device: List<String> = android.os.Build.SUPPORTED_ABIS.toList()): List<Port> =
         root.optJSONArray("ports").objects().mapNotNull { p ->

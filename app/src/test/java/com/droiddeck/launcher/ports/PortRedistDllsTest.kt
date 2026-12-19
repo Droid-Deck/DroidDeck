@@ -1,0 +1,169 @@
+package com.droiddeck.launcher.ports
+
+import org.junit.Assert.assertArrayEquals
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Rule
+import org.junit.Test
+import org.junit.rules.TemporaryFolder
+import java.io.File
+
+class PortRedistDllsTest {
+    @get:Rule val temp = TemporaryFolder()
+
+    private fun fakePe(machine: Int, wineMarker: String? = null): ByteArray {
+        val peOffset = 0x80
+        val out = ByteArray(peOffset + 16)
+        out[0] = 'M'.code.toByte()
+        out[1] = 'Z'.code.toByte()
+        out[0x3c] = peOffset.toByte()
+        if (wineMarker != null) {
+            val bytes = wineMarker.toByteArray(Charsets.US_ASCII)
+            System.arraycopy(bytes, 0, out, 0x40, bytes.size)
+        }
+        out[peOffset] = 'P'.code.toByte()
+        out[peOffset + 1] = 'E'.code.toByte()
+        out[peOffset + 4] = (machine and 0xff).toByte()
+        out[peOffset + 5] = ((machine ushr 8) and 0xff).toByte()
+        return out
+    }
+
+    private fun skyrimNeed(): PortCatalog.DataNeed {
+        val instructions = """
+            Everything comes from your PC Skyrim (2011, not the Special Edition). Copy to a folder outside `Android/data`, for example `Skyrim/`:
+            - `TESV.exe` (the latest Steam patch, 1.9.32.0.8) and `binkw32.dll`, from the game folder.
+            - 32-bit `d3dx9_42.dll` and `X3DAudio1_7.dll`, from the June 2010 DirectX (Steam's `_CommonRedist\DirectX` folder).
+            - The `Data` folder, next to the exe.
+        """.trimIndent()
+        return PortCatalog.DataNeed(
+            id = "game",
+            label = "PC Skyrim (2011): TESV.exe 1.9.32.0.8, the Data folder and three DLLs",
+            instructions = instructions,
+            delivery = PortCatalog.Delivery.IN_APP_PICKER,
+            path = null,
+            fileName = null,
+            zipOk = false,
+            names = PortCatalog.namesIn(instructions),
+        )
+    }
+
+    @Test fun suppliesMissingNativeDllsFromWinComponentsAndLeavesExistingGameDllsAlone() {
+        val source = temp.newFolder("skyrim-src")
+        val target = temp.newFolder("skyrim-dst")
+        val binkBytes = fakePe(0x014c) + byteArrayOf(1, 2, 3)
+        File(target, "binkw32.dll").writeBytes(binkBytes)
+        File(target, "TESV.exe").writeBytes(fakePe(0x014c))
+
+        val winComp = temp.newFolder("wincomponents")
+        val d3dxBytes = fakePe(0x014c) + byteArrayOf(4, 5, 6)
+        val x3dBytes = fakePe(0x014c) + byteArrayOf(7, 8, 9)
+        File(winComp, "d3dx9/syswow64").apply { mkdirs(); File(this, "d3dx9_42.dll").writeBytes(d3dxBytes) }
+        File(winComp, "xact/syswow64").apply { mkdirs(); File(this, "x3daudio1_7.dll").writeBytes(x3dBytes) }
+
+        val supplied = PortRedistDlls.supplyMissing(
+            need = skyrimNeed(),
+            source = source,
+            target = target,
+            winComponentsRoot = winComp,
+            prefixDirs = emptyList(),
+            redistDirs = emptyList(),
+            extractFromCab = { _, _, _ -> null },
+        )
+
+        assertEquals(listOf("d3dx9_42.dll", "X3DAudio1_7.dll"), supplied)
+        assertArrayEquals(binkBytes, File(target, "binkw32.dll").readBytes())
+        assertArrayEquals(d3dxBytes, File(target, "d3dx9_42.dll").readBytes())
+        assertArrayEquals(x3dBytes, File(target, "X3DAudio1_7.dll").readBytes())
+    }
+
+    @Test fun rejectsWineBuiltinAndWrongArchInPrefixAndFallsBackToDirectXCab() {
+        val source = temp.newFolder("skyrim-src-2")
+        val target = temp.newFolder("skyrim-dst-2")
+        File(target, "binkw32.dll").writeBytes(fakePe(0x014c))
+
+        val prefix = temp.newFolder("prefix")
+        val syswow64 = File(prefix, "drive_c/windows/syswow64").apply { mkdirs() }
+        // Wine builtin stub must be ignored so native recomp doesn't receive a Wine DLL.
+        File(syswow64, "d3dx9_42.dll").writeBytes(fakePe(0x014c, "Wine builtin DLL"))
+        // Wrong architecture (64-bit) must also be ignored.
+        File(syswow64, "X3DAudio1_7.dll").writeBytes(fakePe(0x8664))
+
+        val redist = temp.newFolder("DirectX10")
+        File(redist, "Aug2009_d3dx9_42_x64.cab").writeText("wrong arch")
+        File(redist, "Aug2009_d3dx9_42_x86.cab").writeText("right d3dx9")
+        File(redist, "Apr2010_XAudio_x64.cab").writeText("wrong arch")
+        File(redist, "Apr2010_XAudio_x86.cab").writeText("right xaudio")
+
+        val nativeD3dx = fakePe(0x014c) + byteArrayOf(11, 22)
+        val nativeX3d = fakePe(0x014c) + byteArrayOf(33, 44)
+        val inspectedCabs = mutableListOf<String>()
+
+        val supplied = PortRedistDlls.supplyMissing(
+            need = skyrimNeed(),
+            source = source,
+            target = target,
+            winComponentsRoot = null,
+            prefixDirs = listOf(prefix),
+            redistDirs = listOf(redist),
+            extractFromCab = { cab, dllName, outDir ->
+                inspectedCabs += cab.name
+                when {
+                    cab.name == "Aug2009_d3dx9_42_x86.cab" && dllName.equals("d3dx9_42.dll", true) ->
+                        File(outDir, "d3dx9_42.dll").apply { writeBytes(nativeD3dx) }
+                    cab.name == "Apr2010_XAudio_x86.cab" && dllName.equals("X3DAudio1_7.dll", true) ->
+                        File(outDir, "x3daudio1_7.dll").apply { writeBytes(nativeX3d) }
+                    else -> null
+                }
+            },
+        )
+
+        assertEquals(listOf("d3dx9_42.dll", "X3DAudio1_7.dll"), supplied)
+        assertEquals(listOf("Aug2009_d3dx9_42_x86.cab", "Apr2010_XAudio_x86.cab"), inspectedCabs)
+        assertArrayEquals(nativeD3dx, File(target, "d3dx9_42.dll").readBytes())
+        assertArrayEquals(nativeX3d, File(target, "X3DAudio1_7.dll").readBytes())
+    }
+
+    @Test fun usesNativePrefixDllWhenValid() {
+        val source = temp.newFolder("skyrim-src-3")
+        val target = temp.newFolder("skyrim-dst-3")
+        File(target, "binkw32.dll").writeBytes(fakePe(0x014c))
+
+        val prefix = temp.newFolder("prefix-native")
+        val syswow64 = File(prefix, "drive_c/windows/syswow64").apply { mkdirs() }
+        val nativeD3dx = fakePe(0x014c) + byteArrayOf(99)
+        File(syswow64, "d3dx9_42.dll").writeBytes(nativeD3dx)
+
+        val supplied = PortRedistDlls.supplyMissing(
+            need = skyrimNeed(),
+            source = source,
+            target = target,
+            winComponentsRoot = null,
+            prefixDirs = listOf(prefix),
+            redistDirs = emptyList(),
+            extractFromCab = { _, _, _ -> null },
+        )
+
+        assertEquals(listOf("d3dx9_42.dll"), supplied)
+        assertArrayEquals(nativeD3dx, File(target, "d3dx9_42.dll").readBytes())
+        assertFalse(File(target, "X3DAudio1_7.dll").exists())
+    }
+
+    @Test fun infersBitnessFromExecutableWhenInstructionsDoNotSpecify() {
+        val source = temp.newFolder("x64-src")
+        val target = temp.newFolder("x64-dst")
+        File(target, "Game64.exe").writeBytes(fakePe(0x8664))
+        val need = PortCatalog.DataNeed(
+            id = "game",
+            label = "64-bit game",
+            instructions = "Copy `Game64.exe` and `d3dx9_43.dll`.",
+            delivery = PortCatalog.Delivery.IN_APP_PICKER,
+            path = null,
+            fileName = null,
+            zipOk = false,
+            names = listOf("Game64.exe", "d3dx9_43.dll"),
+        )
+        assertFalse(PortRedistDlls.want32Bit(need, source, target))
+        assertTrue(PortRedistDlls.want32Bit(skyrimNeed(), source, target))
+    }
+}

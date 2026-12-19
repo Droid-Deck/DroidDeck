@@ -472,11 +472,16 @@ object PortsState {
                             }) throw Refused(app.getString(R.string.ports_zip_source_incomplete))
                         val record = File(app.filesDir, "ports/copies/%08x.json".format(target.absolutePath.hashCode()))
                         val plan = PortData.plan(port, need, source, target, shape, named, record, move, origin?.keep.orEmpty())
-                        PortData.copy(plan, { stop.get() || handle.isCancelled },
+                        val copied = PortData.copy(plan, { stop.get() || handle.isCancelled },
                             starting = { if (plan.result == plan.target) markPartial(app, plan.target.path) },
                             keepExistingZip = keepExistingZip) { p ->
                             handle.progress(p.done, p.total, p.file)
                         }
+                        if (shape == PortData.Shape.FOLDER && copied.isDirectory && !stop.get() && !handle.isCancelled) {
+                            runCatching { PortRedistDlls.supplyMissing(app, need, source, copied, stop) }
+                                .onFailure { Log.w(TAG, "redist DLL lookup failed for ${port.id}", it) }
+                        }
+                        copied
                     } catch (e: InterruptedException) {
                         finish(port.id, null, app)
                         return null
