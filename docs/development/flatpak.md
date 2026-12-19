@@ -93,6 +93,7 @@ comment and icon come from the image's own desktop entry. A menu entry goes to
 `droiddeck-appimage-run` starts it:
 
 - `APPIMAGE` stays unset, so apps don't offer to add themselves to the menu or update in place.
+- `DROIDDECK_APP_DIR` is exported with the imported entry directory (`/opt/appimages/user/<id>`), so an app that writes a Steam shortcut or relaunches itself can run `/usr/local/bin/droiddeck-appimage-run "$DROIDDECK_APP_DIR"`.
 - Firefox forks get the same sandbox switches as Flatpaks.
 - Electron apps (a `chrome-sandbox` beside them) get `--no-sandbox` and X11.
 - A session bus is started when the session has none.

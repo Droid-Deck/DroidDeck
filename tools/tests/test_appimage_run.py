@@ -6,7 +6,7 @@ import unittest
 from pathlib import Path
 
 RUN = Path(__file__).resolve().parents[1] / "linuxfs/overlay/usr/local/bin/droiddeck-appimage-run"
-KEYS = ("TU_DEBUG", "DROIDDECK_GAME_TU_DEBUG", "QT_QPA_PLATFORM", "WAYLAND_DISPLAY", "SDL_VIDEODRIVER", "XDG_SESSION_TYPE", "QT_WAYLAND_DISABLE_WINDOWDECORATION", "DISABLE_GAMESCOPE_WSI", "QTWEBENGINE_DISABLE_SANDBOX")
+KEYS = ("DROIDDECK_APP_DIR", "APPDIR", "APPIMAGE", "TU_DEBUG", "DROIDDECK_GAME_TU_DEBUG", "QT_QPA_PLATFORM", "WAYLAND_DISPLAY", "SDL_VIDEODRIVER", "XDG_SESSION_TYPE", "QT_WAYLAND_DISABLE_WINDOWDECORATION", "DISABLE_GAMESCOPE_WSI", "QTWEBENGINE_DISABLE_SANDBOX")
 QUICK = ("usr/lib/libQt6Quick.so.6", "usr/lib/libvulkan.so.1", "usr/plugins/platforms/libqwayland-generic.so")
 RUN_MODE = {"GAMESCOPE_WAYLAND_DISPLAY": "gamescope-0", "WAYLAND_DISPLAY": "gamescope-0", "DISPLAY": ":0",
             "QT_QPA_PLATFORM": "xcb", "SDL_VIDEODRIVER": "x11", "XDG_SESSION_TYPE": "x11"}
@@ -168,6 +168,20 @@ class AppImageRunTest(unittest.TestCase):
         self.launch(RUN_MODE)
         self.assertTrue((self.dir / "app/usr/lib/libGLESv2.so.2").exists())
         self.assertFalse((self.dir / "bundled-gl").exists())
+
+    def test_exports_droiddeck_app_dir_and_unsets_appimage(self):
+        env, _ = self.launch(dict(RUN_MODE, APPIMAGE="/tmp/old.AppImage"))
+        self.assertEqual(str(self.dir), env["DROIDDECK_APP_DIR"])
+        self.assertEqual(str(self.dir / "app"), env["APPDIR"])
+        self.assertEqual("unset", env["APPIMAGE"])
+
+        run_env = {k: v for k, v in os.environ.items() if k not in KEYS + ("GAMESCOPE_WAYLAND_DISPLAY", "DISPLAY")}
+        run_env.update(RUN_MODE, HOME=str(self.tmp / "home"), DBUS_SESSION_BUS_ADDRESS="unix:path=/dev/null")
+        result = subprocess.run(["bash", str(RUN), str(self.dir) + "/"], env=run_env, capture_output=True, text=True, timeout=30)
+        self.assertEqual(0, result.returncode, result.stderr)
+        trailing = dict(line.split("=", 1) for line in self.out.read_text().splitlines())
+        self.assertEqual(str(self.dir), trailing["DROIDDECK_APP_DIR"])
+        self.assertEqual(str(self.dir / "app"), trailing["APPDIR"])
 
 
 if __name__ == "__main__":
