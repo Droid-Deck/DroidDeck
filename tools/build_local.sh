@@ -185,12 +185,14 @@ fetch_ci_xbox() {
 
 git_common=$(git -C "${repo_root}" rev-parse --path-format=absolute --git-common-dir)
 proot_out="${repo_root}/app/src/main/jniLibs/arm64-v8a"
+python3 "${repo_root}/tools/release/runtime_inputs.py" mali-sources "${staging_dir}/mali-sources.json"
 if reuse_ci_components; then
     ci_components=1
     echo "components: every recipe identity matches main CI run ${ci_run}; reusing its prepared components (DROIDDECK_CI_COMPONENTS=0 builds them here)"
 else
     rm -rf -- "${linuxfs_dir}"
     mkdir -p "${linuxfs_dir}"
+    bash "${repo_root}/tools/venus/build-layer.sh" headers "${repo_root}/build/layer-deps"
 
     docker run --rm --platform "${docker_platform}" \
         --user "$(id -u):$(id -g)" \
@@ -228,8 +230,11 @@ else
             bash tools/linuxfs/lse-emu/build.sh "$d"
             bash tools/snapshot/build.sh "$d"
             bash tools/fossilize/build.sh "$d"
+            bash tools/venus/build-layer.sh build build/layer-deps "$d"
             aarch64-linux-gnu-gcc -O2 -Wall -Wextra -o "$d/usr/local/bin/droiddeck-clipboard" tools/linuxfs/clipboard/clipboard.c -ldl
             aarch64-linux-gnu-strip --strip-unneeded "$d/usr/local/bin/droiddeck-clipboard"
+            aarch64-linux-gnu-gcc -O2 -Wall -Wextra -o "$d/usr/local/bin/droiddeck-log-writer" tools/linuxfs/log-writer/log_writer.c
+            aarch64-linux-gnu-strip --strip-unneeded "$d/usr/local/bin/droiddeck-log-writer"
             for script in tools/linuxfs/overlay/usr/local/bin/droiddeck-* tools/linuxfs/overlay/usr/local/bin/steam-compatibility; do
                 put "$script" "$d/usr/local/bin/$(basename "$script")"
             done
@@ -474,7 +479,7 @@ cached() {
             venus_archive=$(cached "${VENUS_SHA256}" venus.tzst \
                 bash -c 'gh release download "$0" -R "$1" -p venus.tzst -O "$out"' "${VENUS_TAG}" "${VENUS_REPO}")
         fi
-        zstd -dc "${venus_archive}" | tar -xf - -C "${repo_root}/app/src/main"
+        bash "${repo_root}/tools/venus/build-layer.sh" extract "${venus_archive}" "${repo_root}/app/src/main"
         test -f "${repo_root}/app/src/main/jniLibs/arm64-v8a/libvirgl_test_server.so"
         test -f "${repo_root}/app/src/main/assets/venus/libvulkan_virtio.so"
     fi
@@ -515,6 +520,8 @@ if [[ "${ci_components}" != 1 ]]; then
         "${bundle_dir}/modules/arm64/module-directaudio-native-sink.so"
     install -m755 "${sink_output}/module-null-sink.so" \
         "${bundle_dir}/modules/arm64/module-null-sink.so"
+    install -m755 "${sink_output}/module-suspend-on-idle.so" \
+        "${bundle_dir}/modules/arm64/module-suspend-on-idle.so"
     tar -cf - -C "${bundle_dir}" . | zstd -19 -T0 -c > "${staging_dir}/pulseaudio.tzst"
     mkdir -p "${repo_root}/app/build/prepared-assets"
     mv "${staging_dir}/pulseaudio.tzst" "${repo_root}/app/build/prepared-assets/pulseaudio.tzst"
@@ -595,7 +602,7 @@ python3 tools/powervr/fetch.py
 bash tools/packs/build.sh app/build/packs
 mkdir -p "${cache_dir}/ime"
 python3 "${repo_root}/tools/ime/prepare.py" --packages "${cache_dir}/ime" --download --output "${linuxfs_dir}"
-python3 tools/release/runtime_inputs.py record
+python3 tools/release/runtime_inputs.py record "${staging_dir}/mali-sources.json"
 ./gradlew "${gradle_task}" --console=plain -PndkVersion="${ndk_version}" ${gradle_rust_arg}
 python3 tools/release/check_session_assets.py "app/build/outputs/apk/${build_variant}/app-${build_variant}.apk"
 python3 tools/release/runtime_inputs.py apk "app/build/outputs/apk/${build_variant}/app-${build_variant}.apk"
@@ -608,7 +615,8 @@ for audio_file in \
     pactl \
     modules/arm64/module-aaudio-sink.so \
     modules/arm64/module-directaudio-native-sink.so \
-    modules/arm64/module-null-sink.so; do
+    modules/arm64/module-null-sink.so \
+    modules/arm64/module-suspend-on-idle.so; do
     if [[ ! -f "${audio_check}/${audio_file}" ]]; then
         echo "APK audio bundle is missing ${audio_file}." >&2
         exit 1

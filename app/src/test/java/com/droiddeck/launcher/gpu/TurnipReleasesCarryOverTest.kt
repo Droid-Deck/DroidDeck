@@ -49,7 +49,7 @@ class TurnipReleasesCarryOverTest {
         val latest = JSONArray()
         TurnipReleases.carryOver(emptyList(), previous(), assets, latest)
         assertEquals(2, assets.length())
-        assertEquals(DriverPairs.BANNER, pick(assets, latest, emptyList()))
+        assertEquals(DriverPairs.DD_TURNIP, pick(assets, latest, emptyList()))
     }
 
     @Test fun withNoEarlierCheckAFailedRepoContributesNothing() {

@@ -1,5 +1,8 @@
 #!/bin/bash
 set -u
+# Android reserves SIGRTMIN+4 (36) for platform profilers (traced_perf/heapprofd).
+# A glibc guest has no handler and the default action kills it; SIG_IGN is inherited across fork/exec.
+trap '' 36
 # A GPU that is not an Adreno (DD_RAISE_NOFILE=1): the open-files limit goes up to the hard limit
 # for the whole session tree (gamescope, Steam, games). A Mali PanVK session ran out after ten
 # minutes ("Too many open files" importing sync files and dma-bufs) and froze.
@@ -287,23 +290,27 @@ steam_update_stuck() {
   [ "$steam_updates" -ge 3 ]
 }
 
-run_gamescope() (
+# A subshell here would poll for the handed-off compositor for the entire session.
+run_gamescope() {
   local status_file child_status compositor_status
-  status_file=$(mktemp "${XDG_RUNTIME_DIR:-/tmp}/droiddeck-steam-exit.XXXXXX") || exit 73
-  trap 'rm -f "$status_file"' EXIT
+  status_file=$(mktemp "${XDG_RUNTIME_DIR:-/tmp}/droiddeck-steam-exit.XXXXXX") || return 73
   DD_STEAM_EXIT_FILE="$status_file" gamescope "$@"
   compositor_status=$?
-  if read -r child_status < "$status_file" && [[ $child_status =~ ^[0-9]{1,3}$ ]] \
-     && [ "$child_status" -le 255 ]; then
+  read -r child_status < "$status_file" || child_status=
+  rm -f "$status_file"
+  if [[ $child_status =~ ^[0-9]{1,3}$ ]] && [ "$child_status" -le 255 ]; then
     if [ "${DROIDDECK_ENHANCED_DIAGNOSTICS:-0}" = 1 ]; then
       printf 'DROIDDECK_DIAGNOSTICS event=session_exit compositor_status=%s steam_status=%s\n' "$compositor_status" "$child_status"
     fi
-    [ "$child_status" -eq 0 ] || exit "$child_status"
-  elif [ "${DROIDDECK_ENHANCED_DIAGNOSTICS:-0}" = 1 ]; then
-    printf 'DROIDDECK_DIAGNOSTICS event=session_exit compositor_status=%s steam_status=unavailable\n' "$compositor_status"
+    [ "$child_status" -eq 0 ] || return "$child_status"
+  else
+    echo "== gamescope ended (status $compositor_status) before the Steam session reported an exit"
+    if [ "${DROIDDECK_ENHANCED_DIAGNOSTICS:-0}" = 1 ]; then
+      printf 'DROIDDECK_DIAGNOSTICS event=session_exit compositor_status=%s steam_status=unavailable\n' "$compositor_status"
+    fi
   fi
-  exit "$compositor_status"
-)
+  return "$compositor_status"
+}
 
 collect_steam_logs() {
   [ -n "${DD_DEBUG_DIR:-}" ] || return 0
@@ -1083,12 +1090,29 @@ case $mode in
       _dd_job_zram() {
         dd_proc_name() {
           _args=() _fex=0 _name=
-          mapfile -d '' -t _args 2>/dev/null < "$1/cmdline" || true
-          [ "${#_args[@]}" -gt 0 ] || return 1
-          _name=${_args[0]}
-          if [ "${#_args[@]}" -gt 1 ]; then
-            case ${_name##*/} in FEX|FEXInterpreter) _name=${_args[1]} _fex=1 ;; esac
-          fi
+          # Android pads cmdline with thousands of NULs. Only reaper and game detection need the tail.
+          {
+            mapfile -d '' -t -n 2 _args || true
+            [ "${#_args[@]}" -gt 0 ] || return 1
+            _name=${_args[0]}
+            if [ "${#_args[@]}" -gt 1 ]; then
+              case ${_name##*/} in FEX|FEXInterpreter) _name=${_args[1]} _fex=1 ;; esac
+            fi
+            case $_name in
+              reaper|*/reaper) ;;
+              [a-zA-Z]:[\\/]*)
+                local _base=${_name##*[\\/]}
+                case ${_base,,} in
+                  agent.exe|conhost.exe|explorer.exe|lsass.exe|plugplay.exe|rpcss.exe|services.exe|start.exe|\
+                  steam.exe|svchost.exe|tabtip.exe|winedevice.exe|rundll32.exe|wineboot.exe|winemenubuilder.exe)
+                    _args=()
+                    return 0 ;;
+                esac
+                ;;
+              *) return 0 ;;
+            esac
+            mapfile -d '' -t -O 2 _args || true
+          } 2>/dev/null < "$1/cmdline"
         }
         dd_zram_scan() {
           _dd_game=0 _dd_pids=() _dd_client=() _dd_others=() _dd_apps=
@@ -1122,16 +1146,10 @@ case $mode in
                 else
                   _dd_others+=("${_d##*/}")
                   [[ $_lower != [a-z]:[\\/]* || $_lower == [a-z]:[\\/]windows[\\/]* ]] || _dd_image[${_d##*/}]=$_lower
-                  if [[ $_lower == [a-z]:[\\/]* ]]; then
-                    case ${_lower##*[\\/]} in
-                      agent.exe|conhost.exe|explorer.exe|lsass.exe|plugplay.exe|rpcss.exe|services.exe|start.exe|\
-                      steam.exe|svchost.exe|tabtip.exe|winedevice.exe|rundll32.exe|wineboot.exe|winemenubuilder.exe) ;;
-                      *)
-                        for _a in "${_args[@]:1}"; do
-                          [ "${_a,,}" = -uid ] && _bnet_game=1
-                        done
-                        ;;
-                    esac
+                  if [[ $_lower == [a-z]:[\\/]* && ${_args[*],,} == *-uid* ]]; then
+                    for _a in "${_args[@]:1}"; do
+                      [ "${_a,,}" = -uid ] && _bnet_game=1
+                    done
                   fi
                 fi
                 ;;
@@ -1294,7 +1312,9 @@ case $mode in
             _dd_need=$_burst
           fi
           if [ "$_dd_psi" -ge 100 ] && [ "$_burst" -gt "$_dd_hard" ]; then
-            _dd_hard=$_burst
+            # PSI includes unrelated processes. Only the part of the burst below the floor is urgent.
+            local _headroom=$((_dd_available - _dd_floor))
+            _dd_hard=$((_burst - (_headroom > 0 ? _headroom : 0)))
           fi
           [ "$_dd_hard" -gt 0 ] || _dd_hard=0
           [ "$_dd_need" -ge "$_dd_hard" ] || _dd_need=$_dd_hard
@@ -1639,9 +1659,21 @@ case $mode in
           && echo "== scaling: applied the client's saved scaling filter $filter"
         return 0
       }
+      # Touch passthrough for Android apps and for running Mac games, whose Machlator launcher lists "app pid start":
+      # Machlator turns a finger into the mouse itself, and Steam's own mode for those games (5) drops touches. The start
+      # time (/proc/<pid>/stat field 22) must match too, so a later process given the same pid does not count.
+      machlator_apps() {
+        local list=${DD_MACHLATOR_APPS:-/tmp/droiddeck-machlator-apps} id pid start now
+        [ -f "$list" ] || return 0
+        while read -r id pid start; do
+          [ -n "$start" ] || continue
+          now=$(sed 's/.*) //' "/proc/$pid/stat" 2>/dev/null | cut -d' ' -f20)
+          [ "$now" = "$start" ] && printf '%s ' "$id"
+        done < "$list"
+      }
       android_touch_mode() {
         [ -n "$app" ] || return 0
-        case " ${DD_ANDROID_APP_IDS:-} " in
+        case " ${DD_ANDROID_APP_IDS:-} $(machlator_apps) " in
           *" $app "*) xprop -root -f STEAM_TOUCH_CLICK_MODE 32c -set STEAM_TOUCH_CLICK_MODE 4 ;;
         esac
       }

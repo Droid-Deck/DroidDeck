@@ -23,6 +23,11 @@ bool adrenotools_validate_gpu_mapping(void *handle);
 
 void adrenotools_set_turbo(bool turbo);
 
+/* KGSL: 1 highest .. 15 lowest, 0 keeps the driver's own (8). */
+void adrenotools_set_context_priority(uint32_t priority);
+
+uint32_t adrenotools_context_priority_raised(void);
+
 #ifdef __cplusplus
 }
 #endif

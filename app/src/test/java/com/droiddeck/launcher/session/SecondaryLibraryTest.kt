@@ -64,6 +64,40 @@ class SecondaryLibraryTest {
         assertEquals(library, SecondaryLibrary.verifiedAlias(library, File(tmp.root, "missing")))
     }
 
+    @Test fun aWorkingAliasReportsNoRefusal() {
+        val library = tmp.newFolder("shared")
+        val candidate = File(tmp.root, "direct")
+        Files.createSymbolicLink(candidate.toPath(), library.toPath())
+        val reasons = ArrayList<String>()
+        assertEquals(candidate, SecondaryLibrary.verifiedAlias(library, candidate, { reasons.add(it) }))
+        assertEquals(emptyList<String>(), reasons)
+    }
+
+    @Test fun eachRefusedAliasSaysWhyItFellBack() {
+        val library = tmp.newFolder("shared")
+        val missing = File(tmp.root, "missing")
+        val denied = tmp.newFolder("denied")
+        val other = tmp.newFolder("other")
+        val reasons = ArrayList<String>()
+        assertEquals(library, SecondaryLibrary.verifiedAlias(library, missing, { reasons.add(it) }))
+        assertEquals(library, SecondaryLibrary.verifiedAlias(library, denied, { reasons.add(it) }) { false })
+        assertEquals(library, SecondaryLibrary.verifiedAlias(library, other, { reasons.add(it) }))
+        assertEquals(3, reasons.size)
+        assertTrue(reasons[0], reasons[0].startsWith("$missing ") && reasons[0].contains("not a folder"))
+        assertTrue(reasons[1], reasons[1].startsWith("$denied ") && reasons[1].contains("not readable and writable"))
+        assertTrue(reasons[2], reasons[2].contains("$other") && reasons[2].contains("not the same file in $library"))
+        assertTrue(denied.listFiles()!!.isEmpty())
+        assertTrue(other.listFiles()!!.isEmpty())
+        assertTrue(library.listFiles()!!.isEmpty())
+    }
+
+    @Test fun aNonStorageLibraryReportsNoRefusal() {
+        val library = tmp.newFolder("internal")
+        val reasons = ArrayList<String>()
+        assertSame(library, SecondaryLibrary.contentPath(library) { reasons.add(it) })
+        assertEquals(emptyList<String>(), reasons)
+    }
+
     @Test fun aNonStorageLibraryKeepsItsConfiguredPath() {
         val library = tmp.newFolder("games")
         assertSame(library, SecondaryLibrary.contentPath(library))
