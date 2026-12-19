@@ -33,17 +33,24 @@ internal object LibrarySections {
         if (within in start until end) return LibraryStop.Tile(within)
         val column = local % columns
         if (direction > 0) {
-            val header = bounds.getOrNull(section) ?: return null
-            if (header.focusable) return LibraryStop.Header(header.key)
-            val next = end(bounds, section + 1, size)
-            return if (next > end) LibraryStop.Tile(end + minOf(column, next - end - 1)) else null
+            for (next in section + 1..bounds.size) {
+                val header = bounds[next - 1]
+                if (header.focusable) return LibraryStop.Header(header.key)
+                val first = start(bounds, next)
+                val count = end(bounds, next, size) - first
+                if (count > 0) return LibraryStop.Tile(first + minOf(column, count - 1))
+            }
+            return null
         }
         if (local >= columns) return null
-        val header = bounds.getOrNull(section - 1) ?: return null
-        if (header.focusable) return LibraryStop.Header(header.key)
-        val before = start(bounds, section - 1)
-        val last = start - 1 - before
-        return if (last >= 0) LibraryStop.Tile(before + (last / columns) * columns + column.coerceAtMost(last % columns)) else null
+        for (previous in section - 1 downTo 0) {
+            val header = bounds[previous]
+            if (header.focusable) return LibraryStop.Header(header.key)
+            val first = start(bounds, previous)
+            val last = end(bounds, previous, size) - 1 - first
+            if (last >= 0) return LibraryStop.Tile(first + (last / columns) * columns + column.coerceAtMost(last % columns))
+        }
+        return null
     }
 
     fun fromHeader(bounds: List<LibraryBoundary>, size: Int, columns: Int, header: Int, direction: Int): LibraryStop? {

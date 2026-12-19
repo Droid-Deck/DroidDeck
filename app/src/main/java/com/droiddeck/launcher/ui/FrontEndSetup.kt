@@ -934,13 +934,18 @@ private fun FrameGenMenu(s: FrontEndState, a: FrontEndActions, host: MenuHost) {
     FrameGenMenu(s.frameGen, s.lossless, a.onFrameGenPick, legacyButtons = true, installLossless = true)
 }
 
+internal fun windowsComponentsKey(game: com.droiddeck.launcher.frontend.Library.SteamGame?): String? = game?.takeIf {
+    if (it.library == com.droiddeck.launcher.frontend.Library.STEAM_SHORTCUT) it.shortcutDirect
+    else it.library == com.droiddeck.launcher.frontend.Library.ADDED || it.appId > 0
+}?.profileKey
+
 @Composable
 internal fun LaunchSettings(s: FrontEndState, a: FrontEndActions, host: MenuHost, game: com.droiddeck.launcher.frontend.Library.SteamGame? = null, hopRail: String = "games") {
     val columns = if (LocalNarrowPane.current) 2 else 3
     val controller = a.controller
     val context = androidx.compose.ui.platform.LocalContext.current
     val inputMode = androidx.compose.ui.platform.LocalInputModeManager.current
-    val wincompKey = game?.takeIf { it.library == com.droiddeck.launcher.frontend.Library.ADDED || (it.library == com.droiddeck.launcher.frontend.Library.STEAM_SHORTCUT && it.shortcutDirect) || it.appId > 0 }?.profileKey
+    val wincompKey = windowsComponentsKey(game)
     val frameGenProfileKey = game?.profileKey?.takeIf { it.isNotBlank() }
     var gameFrameGenMode by remember(frameGenProfileKey) {
         mutableStateOf(frameGenProfileKey?.let {

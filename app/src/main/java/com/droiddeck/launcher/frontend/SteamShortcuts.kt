@@ -34,6 +34,7 @@ object SteamShortcuts {
     /** A shortcut with its paths resolved on the host and in the guest. */
     class Resolved(
         val entry: Entry, val hostExe: File?, val hostDir: File?, val guestExe: String?, val guestDir: String?,
+        val prefix: File? = null,
     ) {
         val direct: Boolean get() = entry.windows && hostExe?.isFile == true && guestExe != null && guestDir != null
     }
@@ -113,6 +114,14 @@ object SteamShortcuts {
         return filter(entries, known).map { game(context, config, resolve(context, it, arch)) }
     }
 
+    /** Rebuilds one shortcut's library entry, for example after its artwork changed. */
+    fun reload(context: Context, game: Library.SteamGame, arch: String = SessionPrefs.activeSteamClientArch(context)): Library.SteamGame? {
+        val id = game.appId.toLong() and 0xFFFFFFFFL
+        val (config, entries) = read(context, arch) ?: return null
+        val found = entries.firstOrNull { it.id == id } ?: return null
+        return game(context, config, resolve(context, found, arch))
+    }
+
     /** Re-reads one shortcut so a launch never uses a cached exe or start folder. */
     fun entry(context: Context, game: Library.SteamGame, arch: String = SessionPrefs.activeSteamClientArch(context)): Resolved? {
         val id = game.appId.toLong() and 0xFFFFFFFFL
@@ -121,7 +130,7 @@ object SteamShortcuts {
     }
 
     fun resolve(context: Context, e: Entry, arch: String = SessionPrefs.activeSteamClientArch(context)): Resolved {
-        val prefix = Library.protonPrefix(context, e.id)
+        val prefix = Library.protonPrefix(context, e.id, libraries = Library.steamLibraries(context, arch).map { it.first })
         val exeGuest = guestOf(e.exe)
         val dirGuest = e.startDir.takeIf { it.isNotEmpty() }?.let(::guestOf) ?: exeGuest?.substringBeforeLast('/', "")?.takeIf { it.isNotEmpty() }
         var hostExe = exeGuest?.let { AddedGames.hostPath(context, it) } ?: driveFile(prefix, e.exe)
@@ -130,7 +139,7 @@ object SteamShortcuts {
         if (exeGuest == null && hostExe != null) hostExe = hostExe.takeIf { it.exists() }
         val guestExe = exeGuest ?: hostExe?.let { AddedGames.guestPath(context, it) }
         val guestDir = dirGuest ?: hostDir?.let { AddedGames.guestPath(context, it) }
-        return Resolved(e, hostExe, hostDir, guestExe, guestDir)
+        return Resolved(e, hostExe, hostDir, guestExe, guestDir, prefix)
     }
 
     /** A guest path for a Linux path or a `Z:\` path; null for other drives. */
@@ -157,7 +166,7 @@ object SteamShortcuts {
         val grid = File(config, "grid")
         fun art(suffix: String) = IMAGES.asSequence().map { File(grid, "${e.id}$suffix.$it") }.firstOrNull { it.isFile && it.length() > 0L }
         val iconFile = e.icon.takeIf { it.isNotEmpty() }?.let { icon ->
-            guestOf(icon)?.let { AddedGames.hostPath(context, it) } ?: driveFile(r.hostDir?.let { Library.protonPrefix(context, e.id) }, icon)
+            guestOf(icon)?.let { AddedGames.hostPath(context, it) } ?: driveFile(r.prefix, icon)
         }?.takeIf { it.isFile && it.extension.lowercase() in IMAGES }
         val icon = art("_icon") ?: iconFile
         val portrait = art("p") ?: art("") ?: iconFile
@@ -165,7 +174,7 @@ object SteamShortcuts {
         return SteamGameArt.withOverrides(context, Library.SteamGame(
             id, e.name, portrait, Library.STEAM_SHORTCUT, gameId(e.id),
             hero = art("_hero"), lastPlayed = maxOf(e.lastPlayed, Library.recordedPlay(context, gameId(e.id))),
-            gameFiles = r.hostDir?.takeIf { it.isDirectory }, protonPrefix = Library.protonPrefix(context, e.id),
+            gameFiles = r.hostDir?.takeIf { it.isDirectory }, protonPrefix = r.prefix,
             icon = icon, logo = art("_logo"), shortcutDirect = r.direct,
         ))
     }

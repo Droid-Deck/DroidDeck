@@ -52,8 +52,9 @@ object SteamGameArt {
 
     fun choices(context: Context, game: Library.SteamGame, slot: AddedGameArt.Slot): AddedGameArt.Choices {
         val out = ArrayList<AddedGameArt.Option>()
-        AddedGameArt.steamOption(game.appId.toString(), slot)?.let { out.add(it) }
-        val (found, status) = AddedGameArt.sgdbChoices(context, File(dir(context, game.appId), "sgdb-id"), game.appId, game.name, slot)
+        val steamId = game.appId.takeIf { game.library != Library.STEAM_SHORTCUT }
+        steamId?.let { AddedGameArt.steamOption(it.toString(), slot) }?.let { out.add(it) }
+        val (found, status) = AddedGameArt.sgdbChoices(context, File(dir(context, game.appId), "sgdb-id"), steamId, game.name, slot)
         out.addAll(found)
         return AddedGameArt.Choices(out, status)
     }

@@ -62,6 +62,10 @@ class SteamShortcutGameTest {
         assertEquals("3000000001", AutoComponents.appKey(game))
         assertNull(AutoComponents.appKey(Library.SteamGame(id.toInt(), "Linux", null, Library.STEAM_SHORTCUT, gameId = game.gameId)))
         assertTrue(WinCompSources.forGame(org.robolectric.RuntimeEnvironment.getApplication(), game).isEmpty())
+        assertEquals("3000000001", com.droiddeck.launcher.ui.windowsComponentsKey(game))
+        val positiveLinux = Library.SteamGame(12345, "Linux", null, Library.STEAM_SHORTCUT, gameId = SteamShortcuts.gameId(12345))
+        assertNull(com.droiddeck.launcher.ui.windowsComponentsKey(positiveLinux))
+        assertEquals("413150", com.droiddeck.launcher.ui.windowsComponentsKey(Library.SteamGame(413150, "Stardew Valley", null, "internal")))
     }
 
     @Test fun steamInputIsKeptUnderTheUnsignedShortcutId() {
