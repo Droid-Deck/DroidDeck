@@ -1164,13 +1164,44 @@ static void dispatch(struct conn *k, struct side *from, int requests) {
   from->inlen -= at;
 }
 
+// Let the host inspect the kernel credentials of this particular downstream connection.
+// Replay always reconnects normally, without transferring a previous worker's authority.
+static int connect_for_client(int client) {
+  const char *enabled = getenv("GAMESCOPE_DROIDDECK_PRODUCER_ACQUIRE");
+  const char *dir = getenv("XDG_RUNTIME_DIR");
+  struct sockaddr_un addr = {.sun_family = AF_UNIX};
+  if (!enabled || strcmp(enabled, "1") || !dir || strcmp(upstream_path, "wayland-0") ||
+      snprintf(addr.sun_path, sizeof(addr.sun_path), "%s/dd-frame", dir) >= (int)sizeof(addr.sun_path))
+    return connect_upstream();
+  int pair[2];
+  if (socketpair(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0, pair)) return connect_upstream();
+  int broker = socket(AF_UNIX, SOCK_DGRAM | SOCK_CLOEXEC | SOCK_NONBLOCK, 0);
+  int fds[] = {pair[1], client};
+  struct iovec iov = {.iov_base = (void *)"F", .iov_len = 1};
+  union { struct cmsghdr align; char bytes[CMSG_SPACE(sizeof(fds))]; } ctrl = {0};
+  struct msghdr msg = {.msg_iov = &iov, .msg_iovlen = 1,
+                       .msg_control = ctrl.bytes, .msg_controllen = sizeof(ctrl.bytes)};
+  struct cmsghdr *c = CMSG_FIRSTHDR(&msg);
+  c->cmsg_level = SOL_SOCKET;
+  c->cmsg_type = SCM_RIGHTS;
+  c->cmsg_len = CMSG_LEN(sizeof(fds));
+  memcpy(CMSG_DATA(c), fds, sizeof(fds));
+  int sent = broker >= 0 && !connect(broker, (struct sockaddr *)&addr, sizeof(addr)) &&
+             sendmsg(broker, &msg, MSG_NOSIGNAL) == 1;
+  if (broker >= 0) close(broker);
+  close(pair[1]);
+  if (sent) return pair[0];
+  close(pair[0]);
+  return connect_upstream();
+}
+
 static void accept_client(int ls) {
   int c = accept4(ls, NULL, NULL, SOCK_CLOEXEC | SOCK_NONBLOCK);
   if (c < 0) return;
   int slot = -1;
   for (int i = 0; i < MAX_CLIENTS; i++)
     if (!conns[i]) slot = i;
-  int s = slot >= 0 ? connect_upstream() : -1;
+  int s = slot >= 0 ? connect_for_client(c) : -1;
   if (s < 0) {
     say("no compositor to connect a client to");
     close(c);
