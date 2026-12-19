@@ -174,13 +174,13 @@ object FrameGen {
                     Log.w(TAG, "$problem (status $status)")
                     return problem
                 }
-                if (mode.npu && profileChanged) LsfgNative.nativeNpuGameChanged()
                 WaylandCompositor.nativeSetFrameGenEngine(WaylandCompositor.FG_ENGINE_LSFG)
                 WaylandCompositor.nativeSetLsfgCachePath(cachePath)
                 WaylandCompositor.nativeSetLsfgNpu(mode.npu, LsfgNpu.dspDir(context).path, LsfgNpu.paramsDir(context).path)
                 WaylandCompositor.nativeSetLsfgNpuHudHold(mode.npu && mode.npuHudHold)
                 WaylandCompositor.nativeSetFrameGenTuning(lsfgFlowPercent(context) / 100f, refreshHz)
                 WaylandCompositor.nativeSetFrameGenArmed(true, mode.multiplier, mode.target)
+                if (mode.npu && profileChanged) LsfgNative.nativeNpuGameChanged()
             }
             ENGINE_DDFG -> {
                 WaylandCompositor.nativeSetFrameGenEngine(WaylandCompositor.FG_ENGINE_DDFG)

@@ -25,6 +25,8 @@ extern "C" {
 #include "npu/lsfg_npu_local.h"
 void droiddeck_log(const char* tag, const char* fmt, ...) __attribute__((format(printf, 2, 3)));
 // framegen_bridge.h, vk_present.h
+void vkp_framegen_set_lsfg_game(unsigned generation);
+unsigned vkp_framegen_applied_lsfg_game(void);
 int vkp_queue_supported(void);
 int vkp_pass_can_queue(void);
 VkFence vkp_pass_queue(void);
@@ -60,9 +62,10 @@ std::atomic<bool> g_engaged{false};
 // The engine of this process has answered.
 std::atomic<bool> g_open{false};
 // Keep a refused preset through the retry delay, but never recommend a second reduction for the first failure.
-std::atomic<int> g_memoryFlow{0};
+struct Refusal { unsigned generation; int flow; };
+std::atomic<Refusal> g_refusal{Refusal{}};
 // A HELLO reply can arrive after focus moves to another game with the same flow preset.
-std::atomic<unsigned> g_gameGeneration{0}, g_refusedGeneration{0};
+std::atomic<unsigned> g_gameGeneration{0};
 unsigned g_connectGeneration = 0;
 // Since when an engaged engine has not been open (nowMs()), 0 while it is. The time it may take to open: the DSP
 // process's start, the first decoding of Lossless.dll and a retry.
@@ -132,7 +135,7 @@ lsfg_npu_pipe* pipe() {
         }
         g_answerFd = fd;
         lsfg_npu_pipe_set_connect(g_pipe, [](void* ctx, uint32_t w, uint32_t h) {
-            g_connectGeneration = g_gameGeneration.load();
+            g_connectGeneration = vkp_framegen_applied_lsfg_game();
             return lsfg_npu_local_open(ctx, w, h);
         }, &g_config);
     }
@@ -190,13 +193,13 @@ NpuHost::~NpuHost() { detach(); }
 void NpuHost::gameChanged() {
     double since = g_closedSince.load();
     if (since != 0) g_closedSince.compare_exchange_strong(since, nowMs());
-    g_gameGeneration.fetch_add(1);
+    vkp_framegen_set_lsfg_game(g_gameGeneration.fetch_add(1) + 1);
 }
 
 void NpuHost::setFlowPercent(int percent) {
-    if (flowPercent_ != percent && g_memoryFlow.load()) {
+    if (flowPercent_ != percent && g_refusal.load().flow) {
         g_closedSince.store(nowMs());
-        g_memoryFlow.store(0);
+        g_refusal.store({});
     }
     flowPercent_ = percent;
 }
@@ -207,10 +210,10 @@ int NpuHost::probe(const char* dspDir, const char* paramsDir, char* reason, size
     if (!lock.owns_lock()) return kBusy;
     if (g_engaged.load()) {
         if (g_open.load()) return (int)LSFG_NPU_LOCAL_OK;
-        const int failed = g_memoryFlow.load();
-        if (failed && liveFlow > 0 && g_refusedGeneration.load() == g_gameGeneration.load()) {
-            if (failed != liveFlow) return kBusy;
-            if (reason && n) std::snprintf(reason, n, "Frame pipeline allocation failed at %d%% flow (0x7f02).", failed);
+        const Refusal failed = g_refusal.load();
+        if (failed.flow && liveFlow > 0 && failed.generation == g_gameGeneration.load()) {
+            if (failed.flow != liveFlow) return kBusy;
+            if (reason && n) std::snprintf(reason, n, "Frame pipeline allocation failed at %d%% flow (0x7f02).", failed.flow);
             return LSFG_NPU_FAIL_FLOW_MEMORY;
         }
         const double closed = g_closedSince.load();
@@ -579,9 +582,8 @@ bool NpuHost::engineReady() {
     const bool ready = lsfg_npu_pipe_service(g_pipe, &x_, 1, &ow, &oh, &hello) && lsfg_npu_pipe_motion_ok(g_pipe)
         && lsfg_npu_pipe_start(g_pipe);
     if (hello == LSFG_NPU_READY_FLOW_MEMORY) {
-        g_refusedGeneration.store(g_connectGeneration);
-        g_memoryFlow.store(flowPercent_);
-    } else if (hello && g_memoryFlow.load()) g_memoryFlow.store(0);
+        g_refusal.store({g_connectGeneration, flowPercent_});
+    } else if (hello && g_refusal.load().flow) g_refusal.store({});
     setOpen(ready);
     if (ready) {
         lsfg_npu_pipe_set_bacteria(g_pipe, hudHold_ ? 1 : 0);
@@ -616,7 +618,7 @@ void NpuHost::release() {
     if (!g_engaged.load()) return;
     quiesce();
     lsfg_npu_pipe_close(g_pipe);
-    g_memoryFlow.store(0);
+    g_refusal.store({});
     g_open.store(false);
     g_closedSince.store(0);
     g_engaged.store(false);

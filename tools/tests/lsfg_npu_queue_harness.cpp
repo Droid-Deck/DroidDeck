@@ -56,7 +56,10 @@ extern "C" int clock_gettime(clockid_t, struct timespec* t) noexcept {
 static void gpu(int n) {
     for (; n > 0 && finished < sent; n--) signalled[finished++ % kPlaces + 1] = 1;
 }
+static unsigned requestedGame, appliedGame;
 extern "C" {
+void vkp_framegen_set_lsfg_game(unsigned game) { requestedGame = game; }
+unsigned vkp_framegen_applied_lsfg_game(void) { return appliedGame; }
 int vkp_queue_supported(void) { supportedAsked++; return supported; }
 int vkp_pass_can_queue(void) { return canQueue; }
 void vkp_queue_settle(void) { settles++; gpu(1000); }
@@ -483,6 +486,7 @@ static void unopened() {
     helloResult = 0;
     assert(!frame());
     NpuHost::gameChanged();
+    appliedGame = requestedGame;
     helloResult = LSFG_NPU_READY_FLOW_MEMORY;
     assert(!frame());
     assert(NpuHost::probe("/dsp", "/params", why, sizeof why, 80) == NpuHost::kBusy);
@@ -491,6 +495,11 @@ static void unopened() {
     assert(NpuHost::probe("/dsp", "/params", why, sizeof why, 80) == LSFG_NPU_FAIL_FLOW_MEMORY);
     clockMs += 11000;
     NpuHost::gameChanged();
+    assert(NpuHost::probe("/dsp", "/params", why, sizeof why, 80) == NpuHost::kBusy);
+    host.release();
+    assert(!frame());  // The old game retries before the compositor applies the new profile.
+    assert(NpuHost::probe("/dsp", "/params", why, sizeof why, 80) == NpuHost::kBusy);
+    appliedGame = requestedGame;
     assert(NpuHost::probe("/dsp", "/params", why, sizeof why, 80) == NpuHost::kBusy);
     host.release();
     assert(!frame());
