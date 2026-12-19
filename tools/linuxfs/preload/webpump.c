@@ -11,6 +11,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/eventfd.h>
+#include <sys/stat.h>
 #include <sys/mman.h>
 #include <time.h>
 #include <unistd.h>
@@ -141,6 +142,7 @@ static void queue_stats(void) {
 /* Filesystem access and formatting happen only on this dedicated writer. */
 static void *stats_writer(void *arg) {
   (void)arg;
+  int regular_fd = -1;
   for (;;) {
     pthread_mutex_lock(&stats_lock);
     while (!stats_count) pthread_cond_wait(&stats_cv, &stats_lock);
@@ -149,11 +151,25 @@ static void *stats_writer(void *arg) {
     stats_count--;
     pthread_mutex_unlock(&stats_lock);
 
-    int fd = open(stats_path, O_WRONLY | O_CREAT | O_TRUNC | O_NONBLOCK | O_CLOEXEC, 0644);
-    if (fd < 0) continue;
-    dprintf(fd, "ticks %ld held %ld by_push %ld by_x %ld by_time %ld sdl_events %ld\\n",
-            snapshot.ticks, snapshot.held, snapshot.push, snapshot.x, snapshot.time, snapshot.events);
-    close(fd);
+    int fd = regular_fd;
+    if (fd < 0) {
+      fd = open(stats_path, O_WRONLY | O_CREAT | O_NONBLOCK | O_CLOEXEC | O_NOFOLLOW, 0644);
+      if (fd < 0) continue;
+      struct stat st;
+      if (fstat(fd, &st) || (!S_ISREG(st.st_mode) && !S_ISFIFO(st.st_mode))) {
+        close(fd);
+        continue;
+      }
+      if (S_ISREG(st.st_mode)) regular_fd = fd;
+    }
+    if (dprintf(fd, "ticks %ld held %ld by_push %ld by_x %ld by_time %ld sdl_events %ld\\n",
+                snapshot.ticks, snapshot.held, snapshot.push, snapshot.x, snapshot.time, snapshot.events) < 0) {
+      if (fd == regular_fd) {
+        close(regular_fd);
+        regular_fd = -1;
+      }
+    }
+    if (fd != regular_fd) close(fd);
   }
 }
 
@@ -218,8 +234,12 @@ static int start(void) {
   pthread_detach(thread);
   if (stats_path) {
     pthread_t writer;
-    if (pthread_create(&writer, NULL, stats_writer, NULL)) return -1;
-    pthread_detach(writer);
+    if (pthread_create(&writer, NULL, stats_writer, NULL)) {
+      /* Pacing remains useful without optional diagnostics. */
+      stats_path = NULL;
+    } else {
+      pthread_detach(writer);
+    }
   }
   return 1;
 }
