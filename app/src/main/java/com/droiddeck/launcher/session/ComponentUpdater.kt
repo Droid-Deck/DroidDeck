@@ -109,9 +109,11 @@ object ComponentUpdater {
             ls.put("generation", maxOf(ls.optLong("generation", -1L), generation))
             val previousByProton = ls.obj("previousByProton")
             val sinceByProton = ls.obj("sinceByProton")
-            if (!previousByProton.has(proton.id)) {
+            val generationByProton = ls.obj("generationByProton")
+            if (generationByProton.optLong(proton.id, -1L) != generation) {
                 previousByProton.put(proton.id, previous.ifEmpty { ComponentUpdates.ORIGINAL })
                 sinceByProton.put(proton.id, latestStamp(context))
+                generationByProton.put(proton.id, generation)
             }
             save(context, state)
             return@synchronized
@@ -121,6 +123,7 @@ object ComponentUpdater {
             .put("current", target).put("since", latestStamp(context)).put("failed", JSONObject())
             .put("previousByProton", JSONObject().put(proton.id, previous.ifEmpty { ComponentUpdates.ORIGINAL }))
             .put("sinceByProton", JSONObject().put(proton.id, latestStamp(context)))
+            .put("generationByProton", JSONObject().put(proton.id, generation))
         ls.remove("note")
         save(context, state)
     }
@@ -135,14 +138,14 @@ object ComponentUpdater {
             val currentGeneration = current.optLong("generation", -1L)
             if (generation < currentGeneration) continue
             if (generation == currentGeneration) {
-                for (field in listOf("previousByProton", "sinceByProton")) {
+                for (field in listOf("previousByProton", "sinceByProton", "generationByProton")) {
                     val savedValues = saved.optJSONObject(field) ?: continue
                     val currentValues = current.obj(field)
                     for (id in savedValues.keys()) currentValues.put(id, savedValues.get(id))
                 }
                 continue
             }
-            for (field in listOf("generation", "current", "previous", "previousByProton", "sinceByProton", "since", "failed", "note")) {
+            for (field in listOf("generation", "current", "previous", "previousByProton", "sinceByProton", "generationByProton", "since", "failed", "note")) {
                 if (saved.has(field)) current.put(field, saved.get(field)) else current.remove(field)
             }
         }
