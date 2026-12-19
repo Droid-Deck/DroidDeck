@@ -1317,6 +1317,7 @@ class SessionService : Service() {
             guest.add("XWAYLAND_NO_GLAMOR=1")
             Log.w(TAG, "xwayland: the last session's Xwayland crashed; glamor off for this one (XWAYLAND_NO_GLAMOR=1)")
         }
+        if (!com.droiddeck.launcher.core.DeviceSupport.adreno()) guest.add("DD_RAISE_NOFILE=1")
         if (!com.droiddeck.launcher.core.DeviceSupport.adreno()) {
             val kernel = System.getProperty("os.version").orEmpty()
             val old = kernelBefore(kernel, 6, 6)
