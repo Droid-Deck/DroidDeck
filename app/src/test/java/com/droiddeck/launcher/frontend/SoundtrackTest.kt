@@ -231,6 +231,19 @@ class SoundtrackTest {
         assertEquals("Other", groups.getValue(2).single().title)
     }
 
+    @Test fun adoptedCopyDoesNotReserveFolderWhenFallbackGroupAlreadyHadDisc() {
+        val groups = Soundtrack.group(
+            listOf(
+                raw("a", "01 Song.mp3", disc = 1, track = 1, title = "Song", size = 900L),
+                raw("b", "01 Song.mp3", disc = 1, track = null, title = "Song", size = 900L),
+                raw("a", "01 Song.flac", size = 5_000L),
+                raw("c", "02 Other.flac", size = 5_000L),
+            ),
+        )
+        assertEquals(setOf(1), groups.keys)
+        assertEquals(listOf("Song", "Song", "Other"), groups.getValue(1).map { it.title })
+    }
+
     @Test fun emptyInputGivesNothing() {
         assertTrue(Soundtrack.group(emptyList()).isEmpty())
     }
