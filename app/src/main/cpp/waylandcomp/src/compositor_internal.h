@@ -50,6 +50,7 @@ struct client_info {
     unsigned asked_feedback : 1, shm_gl_said : 1;
     unsigned declares_opaque : 1;
     unsigned dmabuf_buffers, shm_frames;
+    uint32_t desktop_keyboard_locks;
     struct client_info *next;
 };
 
