@@ -1,5 +1,8 @@
 package com.droiddeck.launcher.input
 
+import android.hardware.input.InputManager
+import android.view.InputDevice
+import android.view.KeyCharacterMap
 import android.view.KeyEvent
 import android.view.MotionEvent
 import org.junit.Assert.assertEquals
@@ -9,7 +12,10 @@ import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
+import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
+import org.robolectric.shadows.InputDeviceBuilder
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [28], manifest = Config.NONE)
@@ -200,13 +206,30 @@ class PadMouseTest {
         assertEquals(listOf("scroll start", "key 183 down", "key 183 up"), events)
     }
 
+    @Config(sdk = [34], shadows = [PadBridgeRoutingTest.RegisteredMotionEvent::class])
+    @Test fun reinjectedTriggerMotionUnderTheVirtualKeyboardIdScrolls() {
+        val inputs = shadowOf(RuntimeEnvironment.getApplication().getSystemService(InputManager::class.java))
+        inputs.addInputDevice(InputDeviceBuilder.newBuilder().setId(KeyCharacterMap.VIRTUAL_KEYBOARD).setName("Virtual")
+            .setDescriptor("virtual").setSources(InputDevice.SOURCE_KEYBOARD)
+            .setKeyboardType(InputDevice.KEYBOARD_TYPE_ALPHABETIC).build())
+        inputs.addInputDevice(InputDeviceBuilder.newBuilder().setId(60).setName("pad").setDescriptor("pad")
+            .setExternal(true).setSources(InputDevice.SOURCE_GAMEPAD or InputDevice.SOURCE_JOYSTICK)
+            .setKeyboardType(InputDevice.KEYBOARD_TYPE_NON_ALPHABETIC)
+            .addMotionRange(MotionEvent.AXIS_X, InputDevice.SOURCE_JOYSTICK, -1f, 1f, 0f, 0f, 0f)
+            .addMotionRange(MotionEvent.AXIS_BRAKE, InputDevice.SOURCE_JOYSTICK, 0f, 1f, 0f, 0f, 0f)
+            .addMotionRange(MotionEvent.AXIS_GAS, InputDevice.SOURCE_JOYSTICK, 0f, 1f, 0f, 0f, 0f).build())
+        motion(gas = 1f, device = KeyCharacterMap.VIRTUAL_KEYBOARD)
+        pad.step(0.1f)
+        assertEquals(200f, scrolledY, 0.01f)
+    }
+
     private fun key(code: Int, down: Boolean, device: Int = 0) {
         val action = if (down) KeyEvent.ACTION_DOWN else KeyEvent.ACTION_UP
         assertTrue(pad.onKey(KeyEvent(0, 0, action, code, 0, 0, device, 0)))
     }
 
     private fun motion(leftX: Float = 0f, leftY: Float = 0f, rightX: Float = 0f, rightY: Float = 0f, hatX: Float = 0f, hatY: Float = 0f,
-                       leftTrigger: Float = 0f, rightTrigger: Float = 0f, device: Int = 0) {
+                       leftTrigger: Float = 0f, rightTrigger: Float = 0f, gas: Float = 0f, device: Int = 0) {
         val properties = arrayOf(MotionEvent.PointerProperties().apply { id = 0; toolType = MotionEvent.TOOL_TYPE_UNKNOWN })
         val coords = arrayOf(MotionEvent.PointerCoords().apply {
             setAxisValue(MotionEvent.AXIS_X, leftX)
@@ -217,6 +240,7 @@ class PadMouseTest {
             setAxisValue(MotionEvent.AXIS_HAT_Y, hatY)
             setAxisValue(MotionEvent.AXIS_LTRIGGER, leftTrigger)
             setAxisValue(MotionEvent.AXIS_RTRIGGER, rightTrigger)
+            setAxisValue(MotionEvent.AXIS_GAS, gas)
         })
         val event = MotionEvent.obtain(0, 0, MotionEvent.ACTION_MOVE, 1, properties, coords, 0, 0, 1f, 1f, device, 0,
             android.view.InputDevice.SOURCE_JOYSTICK, 0)
