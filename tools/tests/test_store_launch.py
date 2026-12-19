@@ -599,6 +599,84 @@ class SteamEa(unittest.TestCase):
                 self.assertEqual(0, store.main(link))
             self.assertFalse((data / store.STEAM_EA_LAUNCHER).exists())
 
+    def test_missing_unversioned_ea_desktop_folder_links_to_newest_versioned_dir(self):
+        with tempfile.TemporaryDirectory() as root:
+            data = Path(root) / 'compat'
+            ea_parent = data / 'pfx' / 'drive_c' / 'Program Files' / 'Electronic Arts' / 'EA Desktop'
+            old_dir = ea_parent / '13.754.0.6267-1784949191' / 'EA Desktop'
+            new_dir = ea_parent / '13.841.1.6356-1790000000' / 'EA Desktop'
+            old_dir.mkdir(parents=True)
+            new_dir.mkdir(parents=True)
+            (old_dir / 'EABackgroundService.exe').write_bytes(b'MZ')
+            (new_dir / 'EABackgroundService.exe').write_bytes(b'MZ')
+            reg = data / 'pfx' / 'system.reg'
+            reg_content = '[System\\\\CurrentControlSet\\\\Services\\\\EABackgroundService] 1\n"ImagePath"=str(2):"C:\\\\Program Files\\\\Electronic Arts\\\\EA Desktop\\\\EA Desktop\\\\EABackgroundService.exe"\n'
+            reg.write_text(reg_content)
+
+            status = store.repair_ea_desktop_dir(str(data))
+            self.assertEqual('linked EA Desktop -> 13.841.1.6356-1790000000/EA Desktop', status)
+            link = ea_parent / 'EA Desktop'
+            self.assertTrue(link.is_symlink())
+            self.assertEqual('13.841.1.6356-1790000000/EA Desktop', os.readlink(link))
+            self.assertTrue((link / 'EABackgroundService.exe').is_file())
+            self.assertEqual(reg_content, reg.read_text())
+            # Healthy link is a no-op on subsequent launches.
+            self.assertIsNone(store.repair_ea_desktop_dir(str(data)))
+
+    def test_broken_ea_desktop_symlink_is_relinked_to_current_version(self):
+        with tempfile.TemporaryDirectory() as root:
+            data = Path(root) / 'compat'
+            ea_parent = data / 'pfx' / 'drive_c' / 'Program Files' / 'Electronic Arts' / 'EA Desktop'
+            ver_dir = ea_parent / '13.841.1.6356-1790000000' / 'EA Desktop'
+            ver_dir.mkdir(parents=True)
+            (ver_dir / 'EADesktop.exe').write_bytes(b'MZ')
+            os.symlink('13.754.0.6267-1784949191/EA Desktop', ea_parent / 'EA Desktop')
+
+            status = store.repair_ea_desktop_dir(str(data))
+            self.assertEqual('linked EA Desktop -> 13.841.1.6356-1790000000/EA Desktop', status)
+            self.assertEqual('13.841.1.6356-1790000000/EA Desktop', os.readlink(ea_parent / 'EA Desktop'))
+
+    def test_ea_desktop_repair_falls_back_to_registry_rewrite_when_symlinks_fail(self):
+        with tempfile.TemporaryDirectory() as root:
+            data = Path(root) / 'compat'
+            ea_parent = data / 'pfx' / 'drive_c' / 'Program Files' / 'Electronic Arts' / 'EA Desktop'
+            ver_dir = ea_parent / '13.754.0.6267-1784949191' / 'EA Desktop'
+            ver_dir.mkdir(parents=True)
+            (ver_dir / 'EABackgroundService.exe').write_bytes(b'MZ')
+            reg = data / 'pfx' / 'system.reg'
+            reg.write_text(
+                '[Software\\\\Electronic Arts\\\\EA Desktop] 1\n'
+                '"InstallLocation"="C:\\\\Program Files\\\\Electronic Arts\\\\EA Desktop\\\\EA Desktop"\n'
+                '[System\\\\CurrentControlSet\\\\Services\\\\EABackgroundService] 1\n'
+                '"ImagePath"=str(2):"\\"C:\\\\Program Files\\\\Electronic Arts\\\\EA Desktop\\\\EA Desktop\\\\EABackgroundService.exe\\""\n'
+            )
+
+            with patch.object(store.os, 'symlink', side_effect=PermissionError('Operation not permitted')), \
+                 patch.object(store, 'wait_for_server', return_value=True):
+                status = store.repair_ea_desktop_dir(str(data))
+            self.assertEqual('rewrote 2 registry reference(s) to 13.754.0.6267-1784949191/EA Desktop', status)
+            updated = reg.read_text()
+            self.assertIn('[Software\\\\Electronic Arts\\\\EA Desktop] 1', updated)
+            self.assertIn('"InstallLocation"="C:\\\\Program Files\\\\Electronic Arts\\\\EA Desktop\\\\13.754.0.6267-1784949191\\\\EA Desktop"', updated)
+            self.assertIn('EA Desktop\\\\13.754.0.6267-1784949191\\\\EA Desktop\\\\EABackgroundService.exe', updated)
+
+            # Second pass is idempotent (already versioned paths are not rewritten again).
+            with patch.object(store.os, 'symlink', side_effect=PermissionError('Operation not permitted')), \
+                 patch.object(store, 'wait_for_server', return_value=True):
+                self.assertIsNone(store.repair_ea_desktop_dir(str(data)))
+
+    def test_main_repairs_missing_ea_desktop_dir_for_steam_launches(self):
+        with tempfile.TemporaryDirectory() as root:
+            folder, data = self.steam_copy(root)
+            ea_parent = data / 'pfx' / 'drive_c' / 'Program Files' / 'Electronic Arts' / 'EA Desktop'
+            ver_dir = ea_parent / '13.754.0.6267-1784949191' / 'EA Desktop'
+            ver_dir.mkdir(parents=True)
+            (ver_dir / 'EABackgroundService.exe').write_bytes(b'MZ')
+            env = {'STEAM_COMPAT_INSTALL_PATH': str(folder), 'STEAM_COMPAT_DATA_PATH': str(data), 'DD_LAUNCH_DIR': str(Path(root) / 'session')}
+            with patch.dict(os.environ, env), patch.object(store, 'prepare_ea', return_value={'ok': False, 'reason': 'signed-out'}):
+                self.assertEqual(0, store.main(['steam2ea://launchgame/1328670']))
+            self.assertTrue((ea_parent / 'EA Desktop' / 'EABackgroundService.exe').is_file())
+
 
 if __name__ == '__main__':
     unittest.main()

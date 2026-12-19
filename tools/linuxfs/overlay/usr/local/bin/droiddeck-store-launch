@@ -1818,6 +1818,9 @@ STEAM_EA_ENV = ".droiddeck-ea-steam-env"
 STEAM_EA_STATE = ".droiddeck-ea-steam.json"
 STEAM_EA_FALLBACK = "DROIDDECK_STEAM_EA_FALLBACK"
 STEAM_EA_CLIENT = "drive_c/Program Files/Electronic Arts/EA Desktop/EA Desktop/EADesktop.exe"
+EA_DESKTOP_PARENT = "drive_c/Program Files/Electronic Arts/EA Desktop"
+EA_DESKTOP_MARKERS = ("EABackgroundService.exe", "EADesktop.exe")
+EA_DESKTOP_REG_RE = re.compile(r'(Electronic Arts\\\\EA Desktop\\\\)EA Desktop(\\\\|\\"|")', re.IGNORECASE)
 STEAM_EA_OFFER = re.compile(r"^(Origin\.OFR\.[0-9]+\.[0-9]+)\.dat$", re.IGNORECASE)
 REPLACED = 13
 
@@ -1982,6 +1985,112 @@ def steam_ea_app_id(argv):
     link = steam_ea_link(argv)
     found = STEAM_EA_LINK.match(link.strip().strip('"')) if link else None
     return int(found.group(1)) if found else 0
+
+
+def _ea_version_key(name):
+    return tuple(int(part) for part in re.findall(r"\d+", name))
+
+
+def _ea_has_marker(folder):
+    return any(find_case(folder, marker) is not None for marker in EA_DESKTOP_MARKERS)
+
+
+def _find_versioned_ea_desktop(ea_parent):
+    candidates = []
+    try:
+        children = list(ea_parent.iterdir())
+    except OSError:
+        return None
+    for child in children:
+        if child.name.lower() == "ea desktop" or not child.is_dir():
+            continue
+        if any(ch in child.name for ch in ('\\', '"', "\n", "\r")):
+            continue
+        inner = find_case(child, "EA Desktop")
+        if inner is None or not inner.is_dir() or not _ea_has_marker(inner):
+            continue
+        try:
+            mtime = child.stat().st_mtime
+        except OSError:
+            mtime = 0.0
+        candidates.append((_ea_version_key(child.name), mtime, child.name, child, inner))
+    if not candidates:
+        return None
+    candidates.sort(key=lambda item: (item[0], item[1], item[2]), reverse=True)
+    return candidates[0][3], candidates[0][4]
+
+
+def repair_ea_desktop_dir(compat_data):
+    """EA's installer expects an unversioned EA Desktop\\EA Desktop junction pointing at the versioned folder.
+    If that junction failed to create (e.g. on an exFAT SD card), link it or rewrite system.reg/user.reg."""
+    if not compat_data:
+        return None
+    pfx = Path(compat_data) / "pfx"
+    ea_parent = pfx / EA_DESKTOP_PARENT
+    if not ea_parent.is_dir():
+        ea_parent = find_case(pfx, EA_DESKTOP_PARENT)
+        if ea_parent is None or not ea_parent.is_dir():
+            return None
+    existing = None
+    try:
+        existing = next((c for c in ea_parent.iterdir() if c.name.lower() == "ea desktop"), None)
+    except OSError:
+        return None
+    if existing is not None and existing.is_dir() and _ea_has_marker(existing):
+        return None
+    found = _find_versioned_ea_desktop(ea_parent)
+    if found is None:
+        return None
+    version_dir, inner_dir = found
+    rel_target = "%s/%s" % (version_dir.name, inner_dir.name)
+    can_link = existing is None
+    if existing is not None:
+        if existing.is_symlink() and not existing.exists():
+            try:
+                existing.unlink()
+                can_link = True
+            except OSError:
+                can_link = False
+        elif existing.is_dir() and not existing.is_symlink():
+            try:
+                if not any(existing.iterdir()):
+                    existing.rmdir()
+                    can_link = True
+            except OSError:
+                can_link = False
+    if can_link:
+        try:
+            os.symlink(rel_target, ea_parent / "EA Desktop")
+            return "linked EA Desktop -> %s" % rel_target
+        except OSError:
+            pass
+    if not wait_for_server(pfx):
+        return "server running, skipped registry repair"
+    total = 0
+    for name in ("system.reg", "user.reg"):
+        reg = pfx / name
+        if not reg.is_file():
+            continue
+        try:
+            original = reg.read_text(encoding="utf-8", errors="surrogateescape")
+        except OSError:
+            continue
+        updated, count = EA_DESKTOP_REG_RE.subn(
+            lambda m: m.group(1) + version_dir.name + "\\\\" + inner_dir.name + m.group(2),
+            original,
+        )
+        if count > 0 and updated != original:
+            tmp = reg.with_name(reg.name + ".dd-new")
+            try:
+                tmp.write_text(updated, encoding="utf-8", errors="surrogateescape")
+                os.replace(tmp, reg)
+                total += count
+            except OSError:
+                try:
+                    tmp.unlink()
+                except OSError:
+                    pass
+    return "rewrote %d registry reference(s) to %s" % (total, rel_target) if total else None
 
 
 def steam_ea_cloud(launch_dir, way, game, app_id, folder):
@@ -2191,8 +2300,17 @@ def main(argv):
         return RAN if subprocess.call(command) == 0 else RAN_FAILED
     found = find_store_game(argv)
     if found is None:
+        compat_data = os.environ.get("STEAM_COMPAT_DATA_PATH", "").rstrip("/")
         if steam_ea_link(argv):
-            return prepare_steam_ea(argv, os.environ.get("STEAM_COMPAT_DATA_PATH", "").rstrip("/"), os.environ.get("DD_LAUNCH_DIR", ""))
+            rc = prepare_steam_ea(argv, compat_data, os.environ.get("DD_LAUNCH_DIR", ""))
+            if rc == 0:
+                status = repair_ea_desktop_dir(compat_data)
+                if status:
+                    log("ea desktop: " + status)
+            return rc
+        status = repair_ea_desktop_dir(compat_data)
+        if status:
+            log("ea desktop: " + status)
         return 0
     folder, sidecar = found
     store, game = str(sidecar.get("store")), str(sidecar.get("id"))
