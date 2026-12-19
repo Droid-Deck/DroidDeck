@@ -231,7 +231,7 @@ pub fn run(req: &GogRequest, cancel: &AtomicBool, events: &dyn GogEvents) -> Gog
                 } else {
                     components.insert(key, relative.clone());
                     let parent_present = present.get(&parent).copied().unwrap_or(false);
-                    let matched = if parent_present {
+                    let child_present = if parent_present {
                         let listing = listings.entry(parent.clone()).or_insert_with(|| {
                             fs::read_dir(&parent).ok().map(|entries| {
                                 let mut by_lower: HashMap<String, Vec<String>> = HashMap::new();
@@ -247,20 +247,32 @@ pub fn run(req: &GogRequest, cancel: &AtomicBool, events: &dyn GogEvents) -> Gog
                                 if names.iter().any(|actual| actual.as_str() != part) {
                                     return Err("existing path differs only by case".into());
                                 }
-                                !names.is_empty()
+                                if !names.is_empty() {
+                                    if fs::symlink_metadata(&child).map(|m| m.file_type().is_symlink()).unwrap_or(false) {
+                                        return Err("GOG path is a symbolic link".into());
+                                    }
+                                    true
+                                } else {
+                                    false
+                                }
                             } else {
                                 false
                             }
                         } else {
-                            false
+                            match fs::symlink_metadata(&child) {
+                                Ok(meta) => {
+                                    if meta.file_type().is_symlink() {
+                                        return Err("GOG path is a symbolic link".into());
+                                    }
+                                    true
+                                }
+                                Err(_) => false,
+                            }
                         }
                     } else {
                         false
                     };
-                    if matched && fs::symlink_metadata(&child).map(|m| m.file_type().is_symlink()).unwrap_or(false) {
-                        return Err("GOG path is a symbolic link".into());
-                    }
-                    present.insert(child.clone(), matched);
+                    present.insert(child.clone(), child_present);
                 }
                 parent = child;
             }
@@ -539,6 +551,14 @@ mod tests {
         fs::write(data.join("Part0.bin"), b"x").unwrap();
         let existing_case = execute(&temp.0, json!([{"path":"Data/part0.bin"}]), json!([]), &server);
         assert!(!existing_case.success); assert!(existing_case.error.contains("case"), "{}", existing_case.error);
+        use std::os::unix::fs::PermissionsExt;
+        let opaque = temp.0.join("Opaque");
+        fs::create_dir_all(&opaque).unwrap();
+        std::os::unix::fs::symlink(&outside.0, opaque.join("linked")).unwrap();
+        fs::set_permissions(&opaque, fs::Permissions::from_mode(0o300)).unwrap();
+        let opaque_result = execute(&temp.0, json!([{"path":"Opaque/linked/game"}]), json!([]), &server);
+        fs::set_permissions(&opaque, fs::Permissions::from_mode(0o700)).unwrap();
+        assert!(!opaque_result.success); assert!(opaque_result.error.contains("symbolic link"), "{}", opaque_result.error);
         let plan = json!({"files": [{"path":"a/./b"}], "oldFiles": [], "patches": [], "links": {}, "downloadBytes": 0});
         let cancelled = run(&GogRequest { install_dir: temp.0.to_string_lossy().into_owned(), depot_manifests: vec![plan.to_string()], ..Default::default() }, &AtomicBool::new(true), &Events);
         assert!(!cancelled.success); assert!(cancelled.cancelled);

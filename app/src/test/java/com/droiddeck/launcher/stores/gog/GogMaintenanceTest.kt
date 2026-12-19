@@ -603,4 +603,40 @@ class GogMaintenanceTest {
         val links = GogContent.links(GogInstallRecord("1", "depot", products = listOf("1", "2")), "unused", cancelled = AtomicBoolean(true))
         assertEquals(0, links.length())
     }
+
+    @Test fun validateRejectsSymlinkInsideUnreadableDirectory() {
+        val folder = temporary.newFolder()
+        val outside = temporary.newFolder()
+        val opaque = File(folder, "Opaque").apply { mkdirs() }
+        java.nio.file.Files.createSymbolicLink(File(opaque, "linked").toPath(), outside.toPath())
+        val perms0300 = setOf(
+            java.nio.file.attribute.PosixFilePermission.OWNER_WRITE,
+            java.nio.file.attribute.PosixFilePermission.OWNER_EXECUTE,
+        )
+        val perms0700 = setOf(
+            java.nio.file.attribute.PosixFilePermission.OWNER_READ,
+            java.nio.file.attribute.PosixFilePermission.OWNER_WRITE,
+            java.nio.file.attribute.PosixFilePermission.OWNER_EXECUTE,
+        )
+        java.nio.file.Files.setPosixFilePermissions(opaque.toPath(), perms0300)
+        try {
+            val files = JSONArray().put(JSONObject().put("path", "Opaque/linked/game.bin").put("size", 4L))
+            val error = assertThrows(IllegalArgumentException::class.java) { GogFiles.validate(files, folder) }
+            assertTrue(error.message.orEmpty().contains("symbolic link"))
+        } finally {
+            java.nio.file.Files.setPosixFilePermissions(opaque.toPath(), perms0700)
+        }
+    }
+
+    @Test fun hashMatchesAndRangeRespectCancellation() {
+        val folder = temporary.newFolder()
+        val file = File(folder, "archive.bin").apply { writeBytes(ByteArray(256 * 1024) { 7 }) }
+        val md5 = GogFiles.hash(file)
+        val spec = JSONObject().put("path", "archive.bin").put("size", file.length()).put("md5", md5)
+        assertNull(GogFiles.hashOrNull(file, "MD5", AtomicBoolean(true)))
+        assertFalse(GogFiles.matches(folder, spec, AtomicBoolean(true)))
+        assertFalse(GogEstimate.range(file, 0L, file.length(), md5, AtomicBoolean(true)))
+        assertTrue(GogFiles.matches(folder, spec, AtomicBoolean(false)))
+        assertTrue(GogEstimate.range(file, 0L, file.length(), md5, AtomicBoolean(false)))
+    }
 }

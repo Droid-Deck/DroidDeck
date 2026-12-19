@@ -111,23 +111,37 @@ internal object GogFiles {
         catch (_: java.nio.file.AtomicMoveNotSupportedException) { Files.move(from.toPath(), to.toPath(), StandardCopyOption.REPLACE_EXISTING) }
     }
 
-    fun hash(file: File, algorithm: String = "MD5"): String {
+    fun hash(file: File, algorithm: String = "MD5"): String =
+        checkNotNull(hashOrNull(file, algorithm, null))
+
+    fun hashOrNull(file: File, algorithm: String = "MD5", cancelled: AtomicBoolean? = null): String? {
+        if (cancelled?.get() == true) return null
         val digest = MessageDigest.getInstance(algorithm)
-        file.inputStream().use { input -> val buffer = ByteArray(128 * 1024); while (true) { val n = input.read(buffer); if (n < 0) break; digest.update(buffer, 0, n) } }
+        file.inputStream().use { input ->
+            val buffer = ByteArray(128 * 1024)
+            while (true) {
+                if (cancelled?.get() == true) return null
+                val n = input.read(buffer)
+                if (n < 0) break
+                digest.update(buffer, 0, n)
+            }
+        }
         return digest.digest().joinToString("") { "%02x".format(it) }
     }
 
-    fun matches(folder: File, file: JSONObject): Boolean {
+    fun matches(folder: File, file: JSONObject, cancelled: AtomicBoolean? = null): Boolean {
+        if (cancelled?.get() == true) return false
         val f = inside(folder, file.getString("path"))
         if (!Files.isRegularFile(f.toPath(), LinkOption.NOFOLLOW_LINKS) || f.length() != file.getLong("size")) return false
         val md5 = file.optString("md5")
-        if (isMd5Hex(md5)) return hash(f).equals(md5, true)
+        if (isMd5Hex(md5)) return hashOrNull(f, "MD5", cancelled)?.equals(md5, true) == true
         val sha = file.optString("sha256")
-        if (sha.isNotBlank()) return hash(f, "SHA-256").equals(sha, true)
+        if (sha.isNotBlank()) return hashOrNull(f, "SHA-256", cancelled)?.equals(sha, true) == true
         val chunks = file.optJSONArray("chunks")?.objects().orEmpty()
         var offset = 0L
         return chunks.isNotEmpty() && chunks.all { chunk ->
-            val result = GogEstimate.range(f, offset, chunk.getLong("size"), chunk.getString("md5"))
+            if (cancelled?.get() == true) return false
+            val result = GogEstimate.range(f, offset, chunk.getLong("size"), chunk.getString("md5"), cancelled)
             offset += chunk.getLong("size"); result
         } || f.length() == 0L
     }
@@ -153,11 +167,19 @@ internal object GogFiles {
                 require(previous == null || previous == relative) { "GOG directory paths differ only by case: $path" }
                 if (previous == null) {
                     val parentPresent = exists[parent] == true
-                    val existing = if (parentPresent) listings.getOrPut(parent) { parent.list()?.groupBy { it.lowercase(Locale.ROOT) } } else null
-                    val matched = existing?.get(part.lowercase(Locale.ROOT)).orEmpty()
-                    require(matched.all { it == part }) { "An existing path differs only by case: $path" }
-                    val childPresent = matched.isNotEmpty()
-                    if (childPresent) require(!Files.isSymbolicLink(child.toPath())) { "GOG path is a symbolic link: $path" }
+                    val childPresent = if (parentPresent) {
+                        val existing = listings.getOrPut(parent) { parent.list()?.groupBy { it.lowercase(Locale.ROOT) } }
+                        if (existing != null) {
+                            val matched = existing[part.lowercase(Locale.ROOT)].orEmpty()
+                            require(matched.all { it == part }) { "An existing path differs only by case: $path" }
+                            if (matched.isNotEmpty()) require(!Files.isSymbolicLink(child.toPath())) { "GOG path is a symbolic link: $path" }
+                            matched.isNotEmpty()
+                        } else {
+                            // Directory listing failed (e.g. mode 0300); still check lstat so symlinks cannot bypass preflight.
+                            require(!Files.isSymbolicLink(child.toPath())) { "GOG path is a symbolic link: $path" }
+                            Files.exists(child.toPath(), LinkOption.NOFOLLOW_LINKS)
+                        }
+                    } else false
                     exists[child] = childPresent
                 }
                 parent = child

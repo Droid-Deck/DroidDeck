@@ -12,13 +12,19 @@ internal object GogEstimate {
     data class Size(val download: Long, val required: Long)
     private data class Chunk(val file: File, val offset: Long)
 
-    fun range(file: File, offset: Long, size: Long, md5: String): Boolean {
-        if (!file.isFile || offset < 0 || size < 0 || file.length() < offset + size || !GogFiles.isMd5Hex(md5)) return false
+    fun range(file: File, offset: Long, size: Long, md5: String, cancelled: AtomicBoolean? = null): Boolean {
+        if (cancelled?.get() == true || !file.isFile || offset < 0 || size < 0 || file.length() < offset + size || !GogFiles.isMd5Hex(md5)) return false
         return runCatching {
             RandomAccessFile(file, "r").use { input ->
                 input.seek(offset)
                 val digest = MessageDigest.getInstance("MD5"); val buffer = ByteArray(64 * 1024); var left = size
-                while (left > 0) { val n = input.read(buffer, 0, minOf(left, buffer.size.toLong()).toInt()); check(n > 0); digest.update(buffer, 0, n); left -= n }
+                while (left > 0) {
+                    if (cancelled?.get() == true) return false
+                    val n = input.read(buffer, 0, minOf(left, buffer.size.toLong()).toInt())
+                    check(n > 0)
+                    digest.update(buffer, 0, n)
+                    left -= n
+                }
                 digest.digest().joinToString("") { "%02x".format(it) }.equals(md5, true)
             }
         }.getOrDefault(false)
@@ -65,7 +71,8 @@ internal object GogEstimate {
             if (cancelled?.get() == true) return Size(download, required)
             if (file.optBoolean("directory")) continue
             val path = file.getString("path")
-            if (pathExists(path) && GogFiles.matches(folder, file)) continue
+            if (pathExists(path) && GogFiles.matches(folder, file, cancelled)) continue
+            if (cancelled?.get() == true) return Size(download, required)
             val chunks = file.optJSONArray("chunks")?.objects().orEmpty()
             var stage: File? = null
             if (md5 != null) {
@@ -74,22 +81,46 @@ internal object GogEstimate {
                 if (stamp in stagedNames) stage = File(stageDir, stamp)
             }
             var offset = 0L
-            var cost = if (chunks.isEmpty()) file.getLong("size") else chunks.sumOf { chunk ->
-                val size = chunk.getLong("size"); val hash = chunk.getString("md5")
-                val exists = reuseChunks && (
-                    (stage != null && range(stage, offset, size, hash)) ||
-                    (reusable.isNotEmpty() && reusable[hash.lowercase() to size].orEmpty().any { range(it.file, it.offset, size, hash) })
-                )
-                offset += size
-                if (exists) 0L else chunk.optLong("compressedSize")
+            var cost = if (chunks.isEmpty()) file.getLong("size") else {
+                var sum = 0L
+                for (chunk in chunks) {
+                    if (cancelled?.get() == true) return Size(download, required)
+                    val size = chunk.getLong("size"); val hash = chunk.getString("md5")
+                    var exists = false
+                    if (reuseChunks) {
+                        if (stage != null && range(stage, offset, size, hash, cancelled)) {
+                            exists = true
+                        } else if (cancelled?.get() == true) {
+                            return Size(download, required)
+                        } else if (reusable.isNotEmpty()) {
+                            for (candidate in reusable[hash.lowercase() to size].orEmpty()) {
+                                if (cancelled?.get() == true) return Size(download, required)
+                                if (range(candidate.file, candidate.offset, size, hash, cancelled)) {
+                                    exists = true
+                                    break
+                                }
+                                if (cancelled?.get() == true) return Size(download, required)
+                            }
+                        }
+                    }
+                    if (cancelled?.get() == true) return Size(download, required)
+                    offset += size
+                    if (!exists) sum += chunk.optLong("compressedSize")
+                }
+                sum
             }
             val patch = if (reuseChunks) patchByTarget[path] else null
             if (patch != null) {
+                if (cancelled?.get() == true) return Size(download, required)
                 val sourcePath = patch.optString("path_source").replace('\\', '/')
                 if (pathExists(sourcePath)) {
                     val source = GogFiles.inside(folder, sourcePath)
                     val delta = patch.getJSONArray("chunks").objects().sumOf { it.optLong("compressedSize") }
-                    if (delta < cost && source.isFile && GogFiles.hash(source).equals(patch.getString("md5_source"), true)) cost = delta
+                    if (delta < cost && source.isFile) {
+                        val sourceHash = GogFiles.hashOrNull(source, "MD5", cancelled)
+                        if (cancelled?.get() == true) return Size(download, required)
+                        if (sourceHash != null && sourceHash.equals(patch.getString("md5_source"), true)) cost = delta
+                    }
                 }
             }
             download = Math.addExact(download, cost)

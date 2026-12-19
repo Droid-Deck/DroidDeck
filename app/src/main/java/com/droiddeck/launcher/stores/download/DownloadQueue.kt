@@ -221,8 +221,8 @@ object DownloadQueue {
 
     private fun savedEntriesLocked(): List<DownloadEntry> = items.values.mapNotNull { item ->
         when {
-            item.cancelled.get() && !item.pauseRequested -> null
-            item.cancelled.get() && item.pauseRequested -> item.entry.copy(state = DownloadState.PAUSED)
+            item.entry.state == DownloadState.RUNNING && item.cancelled.get() && !item.pauseRequested -> null
+            item.entry.state == DownloadState.RUNNING && item.cancelled.get() && item.pauseRequested -> item.entry.copy(state = DownloadState.PAUSED)
             else -> item.entry
         }
     }
@@ -300,6 +300,7 @@ object DownloadQueue {
             if (!item.entry.interruptible) return
             wasRunning = item.entry.state == DownloadState.RUNNING
             if (wasRunning) {
+                item.pauseRequested = false
                 item.cancelled.set(true)
                 SavedQueue.save(savedEntriesLocked())
                 val deleting = StoreInstalls.collectingDiscards { runCatching { item.job?.cancel(deleteFiles = true) } }

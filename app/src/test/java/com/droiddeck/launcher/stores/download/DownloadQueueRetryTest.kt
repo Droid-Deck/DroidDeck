@@ -231,10 +231,48 @@ class DownloadQueueRetryTest {
             DownloadQueue.pause(pauseItem.key)
             assertTrue("Paused running job must be marked paused in SavedQueue before worker exits",
                 awaitCondition { savedRow(pauseItem.id)?.optBoolean("paused") == true })
+            // Cancelling a paused entry after the worker has exited must remove it from SavedQueue, not re-save PAUSED.
+            pauseRelease.countDown()
+            assertTrue(awaitCondition { DownloadQueue.entry(pauseItem.key)?.state == DownloadState.PAUSED })
+            DownloadQueue.cancel(app, pauseItem.key)
+            assertTrue("Cancelling a paused entry must remove it from SavedQueue",
+                awaitCondition { savedRow(pauseItem.id) == null })
+            assertEquals(DownloadState.CANCELLED, DownloadQueue.entry(pauseItem.key)?.state)
         } finally {
             pauseRelease.countDown()
             awaitCondition { DownloadQueue.entry(pauseItem.key)?.state != DownloadState.RUNNING }
             DownloadQueue.clear(app, pauseItem.key)
+        }
+
+        val pauseThenCancelItem = CatalogItem(Store.GOG, "running-pause-then-cancel", "Pause then cancel", imageUrl = null)
+        val ptcStarted = CountDownLatch(1)
+        val ptcRelease = CountDownLatch(1)
+        DownloadQueue.enqueue(app, DownloadEntry(pauseThenCancelItem.store, pauseThenCancelItem.id, pauseThenCancelItem.title), { SavedQueue.remember(app, pauseThenCancelItem, null) }) {
+            object : DownloadQueue.DownloadJob {
+                override fun run(handle: DownloadQueue.JobHandle): String? {
+                    ptcStarted.countDown()
+                    ptcRelease.await(5, TimeUnit.SECONDS)
+                    return null
+                }
+                override fun cancel(deleteFiles: Boolean) {}
+            }
+        }
+        try {
+            assertTrue(ptcStarted.await(5, TimeUnit.SECONDS))
+            assertTrue(awaitCondition { savedRow(pauseThenCancelItem.id)?.optBoolean("paused") == false })
+            DownloadQueue.pause(pauseThenCancelItem.key)
+            assertTrue(awaitCondition { savedRow(pauseThenCancelItem.id)?.optBoolean("paused") == true })
+            // Cancelling before the worker exits must clear pauseRequested so it drops from SavedQueue and finalizes as CANCELLED.
+            DownloadQueue.cancel(app, pauseThenCancelItem.key)
+            assertTrue("Cancelling a pausing job must remove it from SavedQueue",
+                awaitCondition { savedRow(pauseThenCancelItem.id) == null })
+            ptcRelease.countDown()
+            assertTrue(awaitCondition { DownloadQueue.entry(pauseThenCancelItem.key)?.state == DownloadState.CANCELLED })
+            assertNull(savedRow(pauseThenCancelItem.id))
+        } finally {
+            ptcRelease.countDown()
+            awaitCondition { DownloadQueue.entry(pauseThenCancelItem.key)?.state != DownloadState.RUNNING }
+            DownloadQueue.clear(app, pauseThenCancelItem.key)
         }
     }
 }
