@@ -40,6 +40,7 @@
 #include "pointer-constraints-unstable-v1-server-protocol.h"
 #include "relative-pointer-unstable-v1-server-protocol.h"
 #include "vk_present.h"
+#include "vsync_idle.h"
 #include "framegen_bridge.h"
 #include <pthread.h>
 #include "effects_chain.h"
@@ -226,7 +227,14 @@ enum surface_role { ROLE_NONE, ROLE_TOPLEVEL, ROLE_SUBSURFACE, ROLE_DESKTOP, ROL
 #define DAMAGE_RECTS 8
 struct damage_list { int32_t r[DAMAGE_RECTS][4]; int n; };
 
+struct copy_cadence {
+    int64_t start, last, period;
+    unsigned samples, misses;
+    int steady;
+};
+
 struct surface {
+    struct copy_cadence copy_cadence;
     struct wl_resource *resource;
     struct wl_list link;
 
@@ -1193,8 +1201,30 @@ static void take_dmabuf(struct surface *s, struct dmabuf_buffer *b, struct wl_re
     }
 }
 
+static uint32_t nominal_refresh_ns(void);
+
+static void track_copy_cadence(struct copy_cadence *c, int64_t now, int64_t period) {
+    const int64_t gap = now - c->last;
+    if (!c->last || period != c->period || gap <= 0 || gap >= 250000000LL) {
+        *c = (struct copy_cadence){.start = now, .last = now, .period = period};
+        return;
+    }
+    c->last = now;
+    /* Once locked, count a miss only if the interval rounds to a different tick count. */
+    const int64_t tolerance = c->steady ? period / 2 : period / 4;
+    if (llabs(gap - 2 * period) > tolerance) c->misses++;
+    if (c->misses >= 8) c->steady = 0;
+    if (++c->samples < 32) return;
+    const int64_t drift = llabs(now - c->start - 2 * period * c->samples);
+    if (c->misses <= 2 && drift <= period) c->steady = 1;
+    if (drift > 2 * period) c->steady = 0;
+    c->start = now;
+    c->samples = c->misses = 0;
+}
+
 static void note_game_frame_gap(void) {
     const int64_t now = now_ns();
+    track_copy_cadence(&g_hud_surface->copy_cadence, now, nominal_refresh_ns());
     if (g_game_frame_ns && g_refresh_ns > 0) {
         const int64_t gap = (now - g_game_frame_ns + g_refresh_ns / 2) / g_refresh_ns;
         g_pace.gaps[gap < 1 ? 0 : gap > 4 ? 3 : gap - 1]++;
@@ -2590,7 +2620,7 @@ static void note_zero_copy_fallback(struct surface *s, const struct dmabuf_buffe
                       name);
     } else {
         droiddeck_log("layer", "zero-copy: %s buffer %c%c%c%c %dx%d stride %u offset %u modifier 0x%llx %s; "
-                      "scene %dx%d will use the layer-copy path (direct-present result %d)",
+                      "scene %dx%d requires a copy (direct-present result %d)",
                       name, b->format & 0xff, (b->format >> 8) & 0xff, (b->format >> 16) & 0xff,
                       (b->format >> 24) & 0xff, b->width, b->height,
                       b->n_planes ? b->stride[0] : 0, b->n_planes ? b->offset[0] : 0,
@@ -3231,6 +3261,7 @@ static int on_pictures_finished(int fd, uint32_t mask, void *data) {
 }
 
 static void render_scene(int64_t scene_clock_ns) {
+    sc_layer_begin_scene();
     g_scene_due_ns = scene_next_due(scene_clock_ns, g_scene_due_ns, g_fps_limit);
     if (atomic_load(&g_stream_on)) {
         g_dirty_since_ns = 0;
@@ -3334,7 +3365,7 @@ static void render_scene(int64_t scene_clock_ns) {
             droiddeck_log("framegen", "generated frames and the composed HDR picture go on the game's display layer");
         }
         if (framegen ? generated >= 0 : sc_layer_present_hdr_scene(dl.d, dl.n, &hs.hf, w, h, hs.color) == 0) {
-            rendered = vkp_base_black(w, h) == 0;
+            rendered = vkp_child_backdrop(w, h) == 0;
             if (fell_back) { fell_back = 0; droiddeck_log("color", "the composed picture is on the game's display layer again"); }
         } else {
             hdr_route = 2;
@@ -3442,7 +3473,15 @@ static void render_scene(int64_t scene_clock_ns) {
         if (r == 0 && !fg_pass) g_zero_copy_shown = ls;
         else settle_unwaited();
         int ov = 0, ov_done = 0;
-        if (!fg_pass && generated >= 0 && r != 0 && li >= 0) {
+        /* At half refresh an independently latched copy can alternate between one
+         * and three ticks. Keep direct buffers first, then use the FIFO swapchain. */
+        const int fifo_copy = r != 0 && li >= 0 && !pass_on && !hs.n_hdr && !vkp_quest_layer_presentation() &&
+                              vkp_fifo_available() && ls && ls == g_hud_surface &&
+                              ls->copy_cadence.steady && ls->copy_cadence.period == nominal_refresh_ns() &&
+                              t_scene - ls->copy_cadence.last < 250000000LL && sc_layer_prepare_fifo();
+        const int fifo_result = fifo_copy ? vkp_try_fifo_copy(w, h, dl.d, dl.n) : VKP_FIFO_DECLINED;
+        if (fifo_copy && fifo_result != 0) ls->copy_cadence = (struct copy_cadence){0};
+        if (!fg_pass && generated >= 0 && r != 0 && li >= 0 && fifo_result == VKP_FIFO_DECLINED) {
             if (fx_on) {
                 r = sc_layer_present_pass(&dl.d[li], 1, w, h);
             } else {
@@ -3464,15 +3503,19 @@ static void render_scene(int64_t scene_clock_ns) {
                 copy = 1;
                 hdr_copy = "the overlay layer refused the window above it";
             } else {
-                rendered = vkp_base_black(w, h) == 0;
+                rendered = vkp_child_backdrop(w, h) == 0;
                 g_scene_queues = sc_layer_queues();
             }
         } else {
             settle_unwaited();
-            sc_layer_hide();
-            rendered = vkp_render(w, h, dl.d, dl.n) == 0;
+            if (!fifo_copy) sc_layer_hide();
+            rendered = (fifo_result == VKP_FIFO_DECLINED ? vkp_render(w, h, dl.d, dl.n) : fifo_result) == 0;
             copy = 1;
-            hdr_copy = "its display layer was unavailable this frame";
+            if (fifo_copy) {
+                if (rendered) sc_layer_hide();
+            } else {
+                hdr_copy = "its display layer was unavailable this frame";
+            }
         }
     } else {
         settle_unwaited();
@@ -3543,7 +3586,8 @@ static void schedule_render(void) {
     if (!g_dirty && !g_dirty_since_ns) g_dirty_since_ns = now_ns();
     g_dirty = 1;
     if (!g_display) return;
-    if (g_last_vsync_ns && now_ns() - g_last_vsync_ns < 100000000LL) {
+    const int resumed = droiddeck_vsync_wake();
+    if ((resumed && render_on_commit()) || (g_last_vsync_ns && now_ns() - g_last_vsync_ns < 100000000LL)) {
         if (render_on_commit())
             g_render_idle = wl_event_loop_add_idle(wl_display_get_event_loop(g_display), on_commit_idle, NULL);
         return;
@@ -3658,7 +3702,11 @@ static void on_vsync(int64_t frame_time_ns) {
         g_tick_held = 1;
         return;
     }
-    if (!g_dirty) return;
+    if (!g_dirty) {
+        vkp_retry_backdrop(now);
+        if (!g_bfi && !vkp_cardboard_active() && !vkp_backdrop_pending()) droiddeck_vsync_idle_tick();
+        return;
+    }
     int64_t clock_ns = now;
     /* A late callback must not move a capped composition deadline off its display tick. */
     if (g_fps_limit > 0 && !g_release_unpaced && !g_zero_copy && !atomic_load(&g_stream_on) &&
