@@ -26,7 +26,7 @@ object PerfMode {
             } else {
                 val cur = display.mode
                 val best = selectMode(display.supportedModes, cur, fpsLimit, refreshCap(a, refreshLimit), requestedRefresh)
-                if (best != null && needsChange(display.supportedModes, a.window.attributes.preferredDisplayModeId, best)) {
+                if (best != null && needsChange(display.supportedModes, a.window.attributes.preferredDisplayModeId, best, cur.refreshRate)) {
                     a.window.attributes = a.window.attributes.apply { preferredDisplayModeId = best.modeId }
                     "display ${cur.refreshRate.toInt()} → ${best.refreshRate.toInt()} Hz (mode ${best.modeId})"
                 } else "display ${cur.refreshRate.toInt()} Hz"
@@ -106,11 +106,12 @@ object PerfMode {
         else -> fps * frameGenFactor
     }
 
+    private fun sameResolution(a: Display.Mode, b: Display.Mode): Boolean =
+        (a.physicalWidth == b.physicalWidth && a.physicalHeight == b.physicalHeight) ||
+            (a.physicalWidth == b.physicalHeight && a.physicalHeight == b.physicalWidth)
+
     private fun allowedModes(modes: Array<Display.Mode>, current: Display.Mode, cap: Float): List<Display.Mode> =
-        modes.filter {
-            it.physicalWidth == current.physicalWidth && it.physicalHeight == current.physicalHeight &&
-                it.refreshRate <= cap + 0.5f
-        }
+        modes.filter { sameResolution(it, current) && it.refreshRate <= cap + 0.5f }
 
     internal fun selectMode(
         modes: Array<Display.Mode>,
@@ -119,9 +120,7 @@ object PerfMode {
         cap: Float,
         requestedRefresh: Int = 0,
     ): Display.Mode? {
-        val sameSize = modes.filter {
-            it.physicalWidth == current.physicalWidth && it.physicalHeight == current.physicalHeight
-        }
+        val sameSize = modes.filter { sameResolution(it, current) }
         val allowed = allowedModes(modes, current, cap)
         val requested = if (fpsLimit > 0 || requestedRefresh <= 0) null else allowed
             .filter { it.refreshRate >= requestedRefresh - 0.5f }.minByOrNull { it.refreshRate }
@@ -131,7 +130,13 @@ object PerfMode {
             ?: sameSize.minByOrNull { it.refreshRate }
     }
 
-    internal fun needsChange(modes: Array<Display.Mode>, preferredId: Int, best: Display.Mode): Boolean {
+    internal fun needsChange(
+        modes: Array<Display.Mode>,
+        preferredId: Int,
+        best: Display.Mode,
+        currentRate: Float = Float.NaN,
+    ): Boolean {
+        if (currentRate.isFinite() && Math.abs(currentRate - best.refreshRate) > 0.5f) return true
         val preferred = modes.firstOrNull { preferredId != 0 && it.modeId == preferredId } ?: return true
         return Math.abs(preferred.refreshRate - best.refreshRate) > 0.5f
     }
