@@ -10,6 +10,7 @@ Steam owns these shortcuts. DroidDeck reads `shortcuts.vdf` and never writes, re
 `userdata/<id>/config/shortcuts.vdf`; with no account resolved, or a missing or malformed file, it lists nothing and the scan
 carries on. Entries are dropped when:
 
+- they have no `appid`, or neither a name nor an exe to name them by;
 - `IsHidden` is set, or they carry the `droiddeck-app` tag;
 - their ID belongs to an appmanifest game, an added game, a key of the account's `.droiddeck-routes.json`, the Epic
   launcher or the Battle.net launcher;
@@ -48,6 +49,9 @@ opt-in **Start without Steam** and Windows components. That runs
 `droiddeck-proton-run --app <unsigned id> --dir <guest dir> -- <guest exe>` with the paths re-read from `shortcuts.vdf` at
 launch. It passes no `--options`: the script reads the shortcut's current launch options from `shortcuts.vdf` itself.
 
+Before Play, Windows components are prepared only for a direct shortcut. A Linux shortcut or a Windows shortcut that is not
+direct has no components, so Play starts it without waiting on them.
+
 ## Game page
 
 - The status reads **Non-Steam game**. There is no Remove or Uninstall; **Hide** only hides the tile in DroidDeck.
@@ -67,6 +71,6 @@ sort and source filter, search and Favorites or Hidden views, and its count is p
 
 ## Refresh
 
-Every full scan re-reads `shortcuts.vdf`. Steam writes a shortcut added during a session to `shortcuts.vdf` late: it was
-still missing about 20 seconds after the add and after the session was stopped. A new shortcut therefore appears in the
-Library only once Steam has saved the file and the library has been scanned again.
+Every full scan re-reads `shortcuts.vdf`. Steam does not save a shortcut added during a session right away: the entry can
+still be missing from the file 20 seconds after the add, even once the session has stopped. A new shortcut appears in the
+Library after Steam has saved the file and the library has been scanned again.

@@ -36,9 +36,9 @@ am start -n com.droiddeck.launcher/.FrontEndActivity -a android.intent.action.VI
 am start -n com.droiddeck.launcher/.FrontEndActivity -a android.intent.action.VIEW -d '<file or content URI>'
 ```
 
-A non-Steam shortcut from Steam uses its 64-bit game ID, `(shortcut id << 32) | 0x02000000`, in links and `.steam` files.
-
 The data can be `droiddeck://game/<id>`, `steam://rungameid/<id>`, a bare id, or a `file://`, `content://` or absolute path to one of the files below.
+
+A non-Steam shortcut from Steam uses its 64-bit game ID, `(shortcut id << 32) | 0x02000000`, in links and `.steam` files.
 
 ## Game files
 
