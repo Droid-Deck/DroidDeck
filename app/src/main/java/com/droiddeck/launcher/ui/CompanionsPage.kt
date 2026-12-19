@@ -94,6 +94,7 @@ private val CompanionTileWidth = 180.dp
 @Composable
 internal fun CompanionsPage(modifier: Modifier) {
     val context = LocalContext.current
+    remember { LibraryDisplay.load(context) }
     val library = rememberCompanionLibrary()
     val jobs = rememberCompanionJobs()
     val revision = CompanionStore.revision.intValue
