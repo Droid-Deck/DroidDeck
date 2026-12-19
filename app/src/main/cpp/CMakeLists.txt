@@ -52,6 +52,8 @@ target_link_libraries(sdnative log)
 
 add_library(deviceinfo SHARED deviceinfo/vkinfo.c)
 target_link_libraries(deviceinfo dl)
+add_library(hexcompiler SHARED hexcompiler.c)
+target_link_libraries(hexcompiler dl)
 
 add_library(gpuclock SHARED gpuclock/kgsl_clock.c gpuclock/kgsl_busy.c)
 

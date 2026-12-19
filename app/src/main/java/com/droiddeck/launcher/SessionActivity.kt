@@ -305,6 +305,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
     private val guestKeysDown = mutableSetOf<Int>()
     private val guestButtonsDown = mutableMapOf<Int, Boolean>()
     private lateinit var surfaceView: SurfaceView
+    private var hexen: Hexen? = null
     private lateinit var sessionOverlay: ComposeView
     private lateinit var loading: LoadingState
     private lateinit var hud: DroidDeckHudHost
@@ -1316,6 +1317,9 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
             floodColor = it
             window.setBackgroundDrawable(android.graphics.drawable.ColorDrawable(it))
         }
+        if (android.os.Build.VERSION.SDK_INT >= 28) {
+            hexen = Hexen(root, surfaceView, ::holdComposedOutput).also { lifecycle.addObserver(it) }
+        }
         sessionOverlay = createSessionOverlay()
         root.addView(object : FrameLayout(this) {
             override fun onResolvePointerIcon(event: MotionEvent, pointerIndex: Int): android.view.PointerIcon? =
@@ -2076,6 +2080,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
     ) {
         SessionDrawer(drawerOpen || (docked && drawerPinned), drawerPage, drawerControllerActive, onPageChange = { drawerPage = it }, docked = docked,
             backRequest = drawerBackRequests, onLayerChange = { drawerLayerOpen = it }, a = DrawerActions(
+            hexen = hexen,
             steam = SessionState.mode == SessionService.MODE_STEAM,
             desktop = SessionState.mode == SessionService.MODE_DESKTOP,
             systemPowerVr = com.droiddeck.launcher.gpu.SystemVulkanDriver.usesDefault(
