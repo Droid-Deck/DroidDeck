@@ -6727,8 +6727,8 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
     private fun logInputDevice(what: String, deviceId: Int) {
         val d = InputDevice.getDevice(deviceId) ?: return
         if (!PadBridge.isFromController(d)) return
-        Log.i(TAG, String.format(java.util.Locale.ROOT, "controller %s: \"%s\" (%04x:%04x, id %d, sources 0x%x)",
-            what, d.name, d.vendorId, d.productId, d.id, d.sources))
+        Log.i(TAG, String.format(java.util.Locale.ROOT, "controller %s: \"%s\" (%04x:%04x, id %d, sources 0x%x); axes %s",
+            what, d.name, d.vendorId, d.productId, d.id, d.sources, PadBridge.describeAxes(d).ifEmpty { "none" }))
     }
 
     private fun steamTouch(): com.droiddeck.launcher.input.SteamTouchControls? {

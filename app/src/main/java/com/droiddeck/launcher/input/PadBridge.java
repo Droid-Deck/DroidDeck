@@ -29,6 +29,11 @@ public final class PadBridge {
             MotionEvent.AXIS_HAT_X, MotionEvent.AXIS_HAT_Y, MotionEvent.AXIS_LTRIGGER,
             MotionEvent.AXIS_RTRIGGER, MotionEvent.AXIS_BRAKE, MotionEvent.AXIS_GAS
     };
+    static final int[] Z_RZ_STICK = {MotionEvent.AXIS_Z, MotionEvent.AXIS_RZ};
+    private static final int[] RX_RY_STICK = {MotionEvent.AXIS_RX, MotionEvent.AXIS_RY};
+    private static final int[] RIGHT_STICK_CANDIDATES = {
+            MotionEvent.AXIS_Z, MotionEvent.AXIS_RX, MotionEvent.AXIS_RY, MotionEvent.AXIS_RZ
+    };
     private static final int[] CONTROLLER_BUTTONS = {
             KeyEvent.KEYCODE_BUTTON_A, KeyEvent.KEYCODE_BUTTON_B, KeyEvent.KEYCODE_BUTTON_X,
             KeyEvent.KEYCODE_BUTTON_Y, KeyEvent.KEYCODE_BUTTON_L1, KeyEvent.KEYCODE_BUTTON_R1,
@@ -548,9 +553,12 @@ public final class PadBridge {
         float lx = event.getAxisValue(MotionEvent.AXIS_X);
         float ly = event.getAxisValue(MotionEvent.AXIS_Y);
         boolean wired = wiredXboxLayout(device, event.getSource());
-        boolean rxRyStick = Boolean.TRUE.equals(rightStickUsesRxRy(event, device, rightStickLayouts));
-        float rx = event.getAxisValue(rxRyStick ? MotionEvent.AXIS_RX : MotionEvent.AXIS_Z);
-        float ry = event.getAxisValue(rxRyStick ? MotionEvent.AXIS_RY : MotionEvent.AXIS_RZ);
+        Boolean rightLayout = rightStickUsesRxRy(event, device, rightStickLayouts);
+        boolean rxRyStick = Boolean.TRUE.equals(rightLayout);
+        int[] rightAxes = rightStickAxes(rightLayout, device, event.getSource());
+        if (rightAxes == null) rightAxes = Z_RZ_STICK;
+        float rx = event.getAxisValue(rightAxes[0]);
+        float ry = event.getAxisValue(rightAxes[1]);
         retainStick(slot, JoyCon.LEFT, lx, ly);
         retainStick(slot, JoyCon.RIGHT, rx, ry);
         projectSticks(slot);
@@ -691,6 +699,33 @@ public final class PadBridge {
         boolean useRxRy = rxRyEvidence;
         layouts.put(event.getDeviceId(), useRxRy);
         return useRxRy;
+    }
+
+    public static int[] rightStickAxes(Boolean rxRy, InputDevice device, int source) {
+        if (rxRy != null) return rxRy ? RX_RY_STICK : Z_RZ_STICK;
+        if (device == null || hasAxis(device, source, MotionEvent.AXIS_RZ) && hasAxis(device, source, MotionEvent.AXIS_Z)
+                || hasAxis(device, source, MotionEvent.AXIS_RX) && hasAxis(device, source, MotionEvent.AXIS_RY)) {
+            return null;
+        }
+        int[] axes = new int[2];
+        int found = 0;
+        for (int axis : RIGHT_STICK_CANDIDATES) {
+            if (!hasAxis(device, source, axis)) continue;
+            axes[found++] = axis;
+            if (found == axes.length) return axes;
+        }
+        return null;
+    }
+
+    public static String describeAxes(InputDevice device) {
+        StringBuilder axes = new StringBuilder();
+        for (InputDevice.MotionRange range : device.getMotionRanges()) {
+            if (!range.isFromSource(InputDevice.SOURCE_JOYSTICK)) continue;
+            if (axes.length() > 0) axes.append(", ");
+            axes.append(MotionEvent.axisToString(range.getAxis()).replace("AXIS_", ""))
+                    .append(String.format(java.util.Locale.ROOT, " %.2f..%.2f", range.getMin(), range.getMax()));
+        }
+        return axes.toString();
     }
 
     static boolean signedZTriggers(MotionEvent event, InputDevice device, boolean wired, boolean rxRyStick, boolean left) {
