@@ -228,18 +228,33 @@ class SteamShortcutsTest {
         assertTrue(SteamShortcuts.scan(context, emptyList(), listOf(added)).isEmpty())
     }
 
-    @Test fun onlyASingleVisibleEntryIsReloadedOrLaunched() {
+    @Test fun onlyASingleVisibleEntryIsLaunched() {
         val context = org.robolectric.RuntimeEnvironment.getApplication()
         val game = Library.SteamGame(3000000004L.toInt(), "Tool", null, Library.STEAM_SHORTCUT, SteamShortcuts.gameId(3000000004L))
         shortcutsFile("a" to shortcut(3000000004L, "Tool", "/y"))
         assertEquals("/y", SteamShortcuts.entry(context, game)?.entry?.exe)
-        assertEquals("Tool", SteamShortcuts.reload(context, game)?.name)
         shortcutsFile("a" to shortcut(3000000004L, "Tool", "/x", hidden = true))
         assertNull(SteamShortcuts.entry(context, game))
         assertNull(SteamShortcuts.reload(context, game))
         shortcutsFile("a" to shortcut(3000000004L, "Tool", "/x", hidden = true), "b" to shortcut(3000000004L, "Tool", "/y"))
         assertNull(SteamShortcuts.entry(context, game))
-        assertNull(SteamShortcuts.reload(context, game))
+    }
+
+    @Test fun aSharedIdIsNeverDirectButStillReloadsTheListedEntry() {
+        val context = org.robolectric.RuntimeEnvironment.getApplication()
+        val arch = com.droiddeck.launcher.session.SessionPrefs.activeSteamClientArch(context)
+        toolOnDisk()
+        val exe = "Z:\\root\\Games\\Tool\\Tool.exe"
+        shortcutsFile("a" to shortcut(3000000005L, "Tool", exe))
+        val alone = SteamShortcuts.scan(context, emptyList(), emptyList(), arch).single()
+        assertTrue(alone.shortcutDirect)
+        assertTrue(SteamShortcuts.reload(context, alone)!!.shortcutDirect)
+        shortcutsFile("a" to shortcut(3000000005L, "Hidden", "/x", hidden = true), "b" to shortcut(3000000005L, "Tool", exe))
+        val listed = SteamShortcuts.scan(context, emptyList(), emptyList(), arch).single()
+        assertFalse(listed.shortcutDirect)
+        val fresh = SteamShortcuts.reload(context, alone)!!
+        assertEquals("Tool", fresh.name)
+        assertFalse(fresh.shortcutDirect)
     }
 
     @Test fun aScanListsTheShortcutAsASteamSourceGameWithItsIconAndLastPlayed() {

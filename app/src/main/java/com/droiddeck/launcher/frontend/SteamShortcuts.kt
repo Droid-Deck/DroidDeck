@@ -115,15 +115,16 @@ object SteamShortcuts {
             addedExes = added.map { it.guestExe to it.name }.toSet(),
             addedFolders = added.flatMap { listOfNotNull(AddedGames.guestPath(context, it.folder), it.guestDir) }.toSet(),
         )
-        return filter(entries, known).map { game(context, config, resolve(context, it, arch)) }
+        val shared = sharedIds(entries)
+        return filter(entries, known).map { game(context, config, resolve(context, it, arch), it.id in shared) }
     }
 
     /** Rebuilds one shortcut's library entry, for example after its artwork changed. */
     fun reload(context: Context, game: Library.SteamGame, arch: String = SessionPrefs.activeSteamClientArch(context)): Library.SteamGame? {
         val id = game.appId.toLong() and 0xFFFFFFFFL
         val (config, entries) = read(context, arch) ?: return null
-        val found = only(entries, id) ?: return null
-        return game(context, config, resolve(context, found, arch))
+        val found = entries.firstOrNull { it.id == id && eligible(it) } ?: return null
+        return game(context, config, resolve(context, found, arch), id in sharedIds(entries))
     }
 
     /** Re-reads one shortcut so a launch never uses a cached exe or start folder. */
@@ -133,8 +134,10 @@ object SteamShortcuts {
         return resolve(context, found, arch)
     }
 
-    // droiddeck-proton-run reads launch options from the first entry with the ID, so a shared ID is never re-read.
+    // droiddeck-proton-run reads launch options from the first entry with the ID, so a shared ID is never started directly.
     private fun only(entries: List<Entry>, id: Long): Entry? = entries.filter { it.id == id }.singleOrNull()?.takeIf(::eligible)
+
+    private fun sharedIds(entries: List<Entry>): Set<Long> = entries.groupingBy { it.id }.eachCount().filterValues { it > 1 }.keys
 
     fun resolve(context: Context, e: Entry, arch: String = SessionPrefs.activeSteamClientArch(context)): Resolved {
         // droiddeck-proton-run, like Steam, keeps a shortcut's prefix under the client root only.
@@ -170,7 +173,7 @@ object SteamShortcuts {
         return File(root, rest)
     }
 
-    private fun game(context: Context, config: File, r: Resolved): Library.SteamGame {
+    private fun game(context: Context, config: File, r: Resolved, shared: Boolean): Library.SteamGame {
         val e = r.entry
         val grid = File(config, "grid")
         fun art(suffix: String) = IMAGES.asSequence().map { File(grid, "${e.id}$suffix.$it") }.firstOrNull { it.isFile && it.length() > 0L }
@@ -184,7 +187,7 @@ object SteamShortcuts {
             id, e.name, portrait, Library.STEAM_SHORTCUT, gameId(e.id),
             hero = art("_hero"), lastPlayed = maxOf(e.lastPlayed, Library.recordedPlay(context, gameId(e.id))),
             gameFiles = r.hostDir?.takeIf { it.isDirectory }, protonPrefix = r.prefix,
-            icon = icon, logo = art("_logo"), shortcutDirect = r.direct,
+            icon = icon, logo = art("_logo"), shortcutDirect = r.direct && !shared,
         ))
     }
 }
