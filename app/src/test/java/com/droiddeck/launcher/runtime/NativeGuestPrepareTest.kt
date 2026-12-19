@@ -106,4 +106,101 @@ class NativeGuestPrepareTest {
         assertArrayEquals(bytes, loader.readBytes())
         assertEquals(modified - 10_000, loader.lastModified())
     }
+
+    @Test
+    fun relinkRewritesSystemConfigRuntimeAndPrefixDriveSymlinks() {
+        val root = Files.createTempDirectory("native-relink-keep").toFile()
+        val preserved = listOf(
+            "usr/lib/libfoo.so" to "/usr/lib/libfoo.so.1",
+            "etc/localtime" to "/usr/share/zoneinfo/UTC",
+            "root/.steam/steam" to "/root/.local/share/Steam",
+            "root/.config/openxr/1/active_runtime.json" to "/root/.local/share/Steam/steamapps/common/SteamVR/steamxr.json",
+            "root/.local/share/flatpak/exports/bin/app" to "/root/.local/share/flatpak/app/org.example.App/current/active/export/bin/app",
+            "root/.local/share/Steam/compatibilitytools.d/custom/proton" to "/usr/local/bin/droiddeck-proton",
+            "root/.droiddeck-x64/.steam/root" to "/root/.droiddeck-x64/.local/share/Steam",
+            "root/.droiddeck-x64/.local/share/Steam/config/uioverrides" to "/root/.local/share/Steam/config/uioverrides",
+            "root/.local/share/Steam/steamapps/common/SharedGame" to "/root/.droiddeck-x64/.local/share/Steam/steamapps/common/SharedGame",
+            "root/.local/share/Steam/steamapps/common/SteamLinuxRuntime_sniper/files/lib/libx.so" to "/usr/lib/libx.so",
+            "root/.local/share/Steam/steamapps/common/Proton - Experimental/files/lib/liby.so" to "/usr/lib/liby.so",
+            "root/.local/share/Steam/steamapps/compatdata/1234" to "/root/.droiddeck-x64/.local/share/Steam/steamapps/compatdata/1234",
+            "root/.local/share/Steam/steamapps/compatdata/5678/pfx/dosdevices/d:" to "/root/Games/Card",
+            "root/.local/share/Steam/steamapps/compatdata/5678/pfx/drive_c/windows/system32/d3d11.dll" to "/usr/lib/d3d11.dll",
+            "root/.local/share/Steam/steamapps/compatdata/5678/pfx/drive_c/users/steamuser/Documents" to "/root/Documents",
+        )
+        val links = preserved.map { (rel, target) ->
+            val link = File(root, rel).toPath()
+            Files.createDirectories(link.parent)
+            Files.createSymbolicLink(link, java.nio.file.Paths.get(target))
+            link
+        }
+
+        val count = NativeGuest.relinkAbsoluteSymlinks(ApplicationProvider.getApplicationContext(), root) { emptySequence() }
+
+        assertEquals(preserved.size, count)
+        for (link in links) {
+            assertFalse("expected $link to be made relative", Files.readSymbolicLink(link).isAbsolute)
+        }
+    }
+
+    @Test
+    fun relinkPrunesUserDataSubtreesWithoutSkippingSimilarPrefixesOrInboundLinks() {
+        val root = Files.createTempDirectory("native-relink-prune").toFile()
+        val pruned = listOf(
+            "proc/fake/link",
+            "sys/fake/link",
+            "dev/fake/link",
+            "var/cache/apt/link",
+            "root/.cache/mesa_shader_cache/link",
+            "root/.droiddeck-x64/.cache/mesa/link",
+            "root/.local/share/flatpak/repo/objects/ab/link",
+            "root/ROMs/snes/link",
+            "root/Games/Stores/Epic/Game/link",
+            "root/.local/share/Steam/appcache/librarycache/link",
+            "root/.local/share/Steam/config/htmlcache/Cache/link",
+            "root/.local/share/Steam/steamapps/shadercache/123/link",
+            "root/.local/share/Steam/steamapps/workshop/content/123/link",
+            "root/.local/share/Steam/steamapps/downloading/123/link",
+            "root/.local/share/Steam/steamapps/temp/123/link",
+            "root/.local/share/Steam/steamapps/common/HollowKnight/data/link",
+            "root/.local/share/Steam/steamapps/compatdata/123/pfx/drive_c/Program Files/Game/link",
+            "root/.local/share/Steam/steamapps/compatdata/123/pfx/drive_c/Program Files (x86)/Launcher/link",
+            "root/.local/share/Steam/steamapps/compatdata/123/pfx/drive_c/ProgramData/App/link",
+            "root/.local/share/Steam/steamapps/compatdata/123/pfx/drive_c/users/steamuser/AppData/Local/link",
+            "root/.local/share/Steam/steamapps/compatdata/123/pfx/drive_c/users/steamuser/Documents/My Games/link",
+            "root/.local/share/Steam/steamapps/compatdata/123/pfx/drive_c/users/steamuser/Saved Games/Game/link",
+            "root/.droiddeck-x64/.local/share/Steam/appcache/librarycache/link",
+            "root/.droiddeck-x64/.local/share/Steam/config/htmlcache/link",
+            "root/.droiddeck-x64/.local/share/Steam/steamapps/shadercache/456/link",
+            "root/.droiddeck-x64/.local/share/Steam/steamapps/common/SomeGame/link",
+            "root/.droiddeck-x64/.local/share/Steam/steamapps/compatdata/456/pfx/drive_c/Program Files/App/link",
+        )
+        val prunedLinks = pruned.map { rel ->
+            val link = File(root, rel).toPath()
+            Files.createDirectories(link.parent)
+            Files.createSymbolicLink(link, java.nio.file.Paths.get("/usr/share/target"))
+            link
+        }
+        val similarAndInbound = listOf(
+            "root/.cache-other/link" to "/usr/share/target",
+            "var/cache-extra/link" to "/usr/share/target",
+            "root/.local/share/flatpak/repo-extra/link" to "/usr/share/target",
+            "root/ROMs-extra/link" to "/usr/share/target",
+            "root/.config/shader-link" to "/root/.cache/mesa_shader_cache",
+        ).map { (rel, target) ->
+            val link = File(root, rel).toPath()
+            Files.createDirectories(link.parent)
+            Files.createSymbolicLink(link, java.nio.file.Paths.get(target))
+            link
+        }
+
+        val count = NativeGuest.relinkAbsoluteSymlinks(ApplicationProvider.getApplicationContext(), root) { emptySequence() }
+
+        assertEquals(similarAndInbound.size, count)
+        for (link in prunedLinks) {
+            org.junit.Assert.assertTrue("expected pruned $link to remain untouched", Files.readSymbolicLink(link).isAbsolute)
+        }
+        for (link in similarAndInbound) {
+            assertFalse("expected non-pruned $link to be made relative", Files.readSymbolicLink(link).isAbsolute)
+        }
+    }
 }

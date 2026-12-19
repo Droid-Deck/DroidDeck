@@ -229,7 +229,16 @@ if [ "$(cat /usr/share/droiddeck/kwin-compositor 2>/dev/null)" = opengl ]; then
     done
   fi
   mkdir -p /run/droiddeck/kwin
-  printf '#!/bin/sh\nGALLIUM_THREAD=0 exec /usr/bin/kwin_wayland "$@"\n' > /run/droiddeck/kwin/kwin_wayland
+  kwin_loader_env=
+  if [ "${DD_VKBRIDGE:-0}" = 1 ] && [ -r "${DD_VKBRIDGE_FALLBACK_ICD:-}" ] &&
+     /usr/local/bin/droiddeck-kwin-vulkan; then
+    export VK_DRIVER_FILES="$DD_VKBRIDGE_FALLBACK_ICD" VK_ICD_FILENAMES="$DD_VKBRIDGE_FALLBACK_ICD"
+    export DD_VKBRIDGE=0 DD_OPEN_DRIVER=1
+    unset VKBRIDGE_SOCKET
+    kwin_loader_env='export XDG_CONFIG_DIRS="$XDG_RUNTIME_DIR/droiddeck-kwin-vulkan:${XDG_CONFIG_DIRS:-/etc/xdg}"'
+    echo "== droiddeck-desktop: KWin uses MaliBridge; desktop applications use PanVK ($VK_DRIVER_FILES)"
+  fi
+  printf '#!/bin/sh\n%s\nGALLIUM_THREAD=0 exec /usr/bin/kwin_wayland "$@"\n' "$kwin_loader_env" > /run/droiddeck/kwin/kwin_wayland
   chmod 755 /run/droiddeck/kwin/kwin_wayland
   export PATH=/run/droiddeck/kwin:$PATH
 fi
