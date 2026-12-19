@@ -172,23 +172,19 @@ class StoreGameSidecarTest {
         "if defined DD_P set DD_P=\"%DD_R%\\usr\\local\\lib\\droiddeck-epic\\EpicGamesLauncher.exe\"",
     )
 
-    @Test fun epicTitlesThatCheckTheirParentStartUnderTheStandIn() {
-        for (id in listOf("9d2d0eb64d5c44529cece33fe2a46482", "8769e24080ea413b8ebca3f1b8c50951", "Heather")) {
-            val lines = StoreLaunch.launcherText(StoreGameSidecar(Store.EPIC, id, "Rockstar title", "PlayGTAV.exe")).split("\r\n")
-            val on = lines.indexOf("set \"DD_P=1\"")
-            assertTrue(id, on > lines.indexOf("cd /d \"%~dp0\""))
-            assertEquals(parentLines, lines.subList(on + 1, on + 6))
-            assertEquals("if exist \"%~dp0.droiddeck-epic-args\" goto client", lines[on + 6])
-            assertEquals(3, lines.count { it.contains("%DD_P% \"%~dp0PlayGTAV.exe\"") })
-        }
+    @Test fun epicGamesStartUnderTheStandInByDefault() {
+        val lines = StoreLaunch.launcherText(sample).split("\r\n")
+        val on = lines.indexOf("set \"DD_P=1\"")
+        assertTrue(on > lines.indexOf("cd /d \"%~dp0\""))
+        assertEquals(parentLines, lines.subList(on + 1, on + 6))
+        assertEquals("if exist \"%~dp0.droiddeck-epic-args\" goto client", lines[on + 6])
+        assertEquals(3, lines.count { it.contains("%DD_P% \"%~dp0${sample.exe}\"") })
     }
 
-    @Test fun otherEpicGamesUseTheStandInOnlyWhenTheirEnvironmentAsksForIt() {
+    @Test fun epicGamesCanOptOutOfTheStandInWithEnvironment() {
         val lines = StoreLaunch.launcherText(sample).split("\r\n")
-        val off = lines.indexOf("set \"DD_P=\"")
-        assertTrue(off > 0)
-        assertFalse(lines.contains("set \"DD_P=1\""))
-        assertEquals(parentLines, lines.subList(off + 1, off + 6))
+        assertEquals("if \"%DD_EPIC_PARENT%\"==\"0\" set \"DD_P=\"", lines[lines.indexOf("set \"DD_P=1\"") + 2])
+        assertTrue(lines.contains("if \"%DD_EPIC_PARENT%\"==\"1\" set \"DD_P=1\""))
     }
 
     @Test fun gogLauncherHasNoEpicBlockAndIsOnlyWrittenWhenNeeded() {

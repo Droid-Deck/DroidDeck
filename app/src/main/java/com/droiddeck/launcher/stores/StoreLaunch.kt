@@ -17,14 +17,7 @@ object StoreLaunch {
     private const val ROOT_VAR = "DD_R"
     private const val UBISOFT_SERVICE = "%$ROOT_VAR%\\usr\\local\\lib\\droiddeck-ubisoft\\droiddeck-upc.exe"
     const val EPIC_PARENT = "%$ROOT_VAR%\\usr\\local\\lib\\droiddeck-epic\\EpicGamesLauncher.exe"
-    /** Per-game environment switch: 1 starts any Epic game under [EPIC_PARENT], 0 never does. */
     const val EPIC_PARENT_SWITCH = "DD_EPIC_PARENT"
-    /** Epic app names whose launchers treat the game as unowned unless a process named EpicGamesLauncher.exe started it. */
-    val EPIC_PARENT_TITLES = setOf(
-        "9d2d0eb64d5c44529cece33fe2a46482", "8769e24080ea413b8ebca3f1b8c50951", "Heather",
-        "c180bd9859624278aa20f1333918498a", "0828ecd4297c4f89bfcc45420e695b67",
-        "e5f031908d2e460b8757387d1a136e48", "afd9f29c1af44610b9e0f9b69742e257",
-    )
     const val EA_ENV = ".droiddeck-ea-env"
     /** A sleeping stand-in that the launch hook installs; older EA SDKs require a running Origin process. */
     const val EA_ORIGIN = "C:\\Program Files (x86)\\Origin\\Origin.exe"
@@ -55,7 +48,7 @@ object StoreLaunch {
             lines += "if defined $GUEST_ROOT set \"$ROOT_VAR=%$GUEST_ROOT%\""
         }
         if (sidecar.store == Store.EPIC) {
-            lines += "set \"$PARENT_VAR=${if (sidecar.id in EPIC_PARENT_TITLES) "1" else ""}\""
+            lines += "set \"$PARENT_VAR=1\""
             lines += "if \"%$EPIC_PARENT_SWITCH%\"==\"1\" set \"$PARENT_VAR=1\""
             lines += "if \"%$EPIC_PARENT_SWITCH%\"==\"0\" set \"$PARENT_VAR=\""
             lines += "if defined $PARENT_VAR set \"SteamAppId=\""
