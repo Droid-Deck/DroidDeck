@@ -1184,6 +1184,36 @@ class GogRegistry(unittest.TestCase):
             self.assertFalse((Path(root) / 'compat/pfx' / store.GOG_REGISTRY_MARK).exists())
             self.assertEqual('no-proton', store.apply_gog_registry(folder, root + '/compat', root + '/missing'))
 
+    @unittest.skipUnless(os.path.isdir('/tmp'), 'needs /tmp')
+    def test_a_native_import_names_its_file_and_the_game_by_their_guest_paths(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp) / 'data/user/0/com.droiddeck.launcher/files/linuxfs'
+            android_tmp = Path(tmp) / 'data/data/com.droiddeck.launcher/files/linuxfs/tmp'
+            android_tmp.mkdir(parents=True)
+            folder = game(root / 'root', store_id='gog', ident='7')
+            gog_script(folder, '7', [set_registry(root='HKLM', subkey='Software\\Game', valueName='Path',
+                                                  valueData='{app}', valueType='string')])
+            proton = Path(tmp) / 'proton'
+            proton.write_text('selected Proton')
+            data = root / 'root/compat'
+            imported = []
+
+            def run(argv, **kwargs):
+                source = argv[4]
+                self.assertTrue(source.startswith('Z:\\tmp\\droiddeck-gog-'), source)
+                self.assertTrue(source.endswith('\\registry.reg'), source)
+                imported.append(Path(source[2:].replace('\\', '/')).read_bytes()[2:].decode('utf-16-le'))
+                (data / 'pfx').mkdir(parents=True, exist_ok=True)
+                (data / 'pfx/system.reg').write_text('Wine registry')
+                return subprocess.CompletedProcess(argv, 0)
+
+            env = {'TMPDIR': str(android_tmp), 'DDNATV_ROOT': str(root), 'DD_STORE_PROTON': str(proton)}
+            with patch.dict(os.environ, env), patch.object(tempfile, 'tempdir', None), \
+                    patch.object(store.subprocess, 'run', side_effect=run):
+                self.assertEqual('written=1', store.apply_gog_registry(folder, str(data), str(proton)))
+            self.assertEqual(1, len(imported))
+            self.assertIn('"Path"="Z:\\\\root\\\\Games\\\\Stores\\\\Epic\\\\Metalstorm"', imported[0])
+
     def test_every_gog_launch_brings_the_registry_in(self):
         with tempfile.TemporaryDirectory() as root:
             folder = game(root, store_id='gog')
