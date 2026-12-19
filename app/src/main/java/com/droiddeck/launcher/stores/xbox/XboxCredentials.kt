@@ -68,15 +68,20 @@ internal class XboxCredentials(private val app: Context, expectedGeneration: Str
             // under proot, every guest process is traced by the proot the app started
             val tracerGroup = java.io.File("/proc/$tracer/status").readLines()
                 .first { it.startsWith("Tgid:") }.substringAfter(':').trim().toInt()
-            if (tracerGroup != root) return null
+            if (tracerGroup != root && !descendsFrom(tracerGroup, root)) return refused("tracer-outside-backend")
         } else if (!descendsFrom(pid, root)) {
             // without proot, the process the app started is the backend itself (or its parent)
-            return null
+            return refused("not-descended-from-backend")
         }
         val executable = android.system.Os.stat(binary.path)
         if (!mapsBackend(java.io.File("/proc/$pid/maps").readText(), binary.path, executable.st_ino))
-            return null
+            return refused("backend-not-mapped")
         return java.io.File("/proc/$pid/stat").readText().substringAfterLast(") ").split(' ')[19] + ":${executable.st_dev}:${executable.st_ino}"
+    }
+
+    private fun refused(reason: String): String? {
+        note("Credential peer identity refused: $reason")
+        return null
     }
 
     private fun descendsFrom(pid: Int, root: Int): Boolean {
