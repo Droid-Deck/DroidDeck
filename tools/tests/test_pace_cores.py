@@ -253,6 +253,18 @@ class GovernorTest(unittest.TestCase):
         self.assertIsNone(self.governor.parker.pid)
         self.assertTrue(all(cpus == ALL for cpus in self.cores.state.values()))
 
+    def test_faster_poll_needs_a_wide_rolling_spread_to_release(self):
+        self.run_for(4, VBLANK)
+        self.assertEqual(self.governor.parker.pid, self.PID)
+        self.now += 0.5
+        self.feed.frames(*([0.8 * VBLANK] * 4 + [VBLANK] * 26))
+        self.governor.tick()
+        self.now += 0.5
+        self.feed.frames(*([0.7 * VBLANK] * 4 + [0.9 * VBLANK] * 29))
+        self.governor.tick()
+        self.assertEqual(self.governor.parker.pid, self.PID)
+        self.assertTrue(all(cpus == EFFICIENT for cpus in self.cores.state.values()))
+
     def test_struggling_game_stays_on_every_core(self):
         for step in range(20):
             self.now += 0.5

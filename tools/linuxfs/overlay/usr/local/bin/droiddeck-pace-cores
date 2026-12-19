@@ -266,7 +266,7 @@ class Governor:
         if len(latest) >= 8 and median(latest) * SLOWER < self.held:
             if uneven(latest, RELEASE_SPREAD):
                 self.uneven_polls += 1
-                if self.uneven_polls >= 2:
+                if self.uneven_polls >= 2 and uneven(intervals, RELEASE_SPREAD):
                     self.release(now, "frames fell behind")
                 return
             self.held = median(latest)
