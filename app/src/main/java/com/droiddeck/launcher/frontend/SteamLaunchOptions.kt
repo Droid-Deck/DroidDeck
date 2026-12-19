@@ -102,7 +102,7 @@ object SteamLaunchOptions {
     }
 
     private fun appValue(text: String, appId: Int, key: String, base: List<String> = STEAM): String? {
-        val app = section(text, base + "apps" + appId.toString()) ?: return null
+        val app = section(text, base + "apps" + Integer.toUnsignedString(appId)) ?: return null
         return entries(text, app.valueStart, app.end).firstOrNull { !it.section && it.key.equals(key, true) }
             ?.let { unescape(text.substring(it.valueStart + 1, it.end)) }
     }
@@ -114,7 +114,7 @@ object SteamLaunchOptions {
         val newline = if (text.contains("\r\n")) "\r\n" else "\n"
         var updated = text
         var path = base
-        for (pathPart in listOf("apps", appId.toString())) {
+        for (pathPart in listOf("apps", Integer.toUnsignedString(appId))) {
             updated = withSection(updated, section(updated, path) ?: return null, pathPart, newline) ?: return null
             path = path + pathPart
         }
@@ -129,7 +129,7 @@ object SteamLaunchOptions {
     }
 
     private fun withoutAppValue(text: String, appId: Int, key: String, base: List<String> = STEAM): String {
-        val app = section(text, base + "apps" + appId.toString()) ?: return text
+        val app = section(text, base + "apps" + Integer.toUnsignedString(appId)) ?: return text
         val entry = entries(text, app.valueStart, app.end).firstOrNull { !it.section && it.key.equals(key, true) } ?: return text
         val lineStart = text.lastIndexOf('\n', entry.start - 1) + 1
         val lineEnd = text.indexOf('\n', entry.end + 1).let { if (it < 0) text.length else it }

@@ -54,8 +54,8 @@ launch. It passes no `--options`: the script reads the shortcut's current launch
 - Launch options live in `shortcuts.vdf`. While Steam runs they are read and written through Steam's live API; otherwise the
   stored value is shown read-only.
 - The artwork editor writes through Steam's live API and the `grid` folder under the unsigned ID.
-- The Steam Input override is not offered, because `localconfig.vdf` has not been confirmed to hold that setting for
-  shortcuts.
+- The Steam Input override is offered. Steam keeps it as `UseSteamControllerConfig` under the root `apps` section of
+  `localconfig.vdf`, keyed by the unsigned shortcut ID, the same place as for other games.
 - Windows components are listed for direct shortcuts only, keyed by the unsigned ID. Steam's app info is never queried with
   a shortcut ID.
 
@@ -67,4 +67,6 @@ sort and source filter, search and Favorites or Hidden views, and its count is p
 
 ## Refresh
 
-Every full scan re-reads `shortcuts.vdf`, so a change shows after a refresh, a restart or the end of a Steam session.
+Every full scan re-reads `shortcuts.vdf`. Steam writes a shortcut added during a session to `shortcuts.vdf` late: it was
+still missing about 20 seconds after the add and after the session was stopped. A new shortcut therefore appears in the
+Library only once Steam has saved the file and the library has been scanned again.

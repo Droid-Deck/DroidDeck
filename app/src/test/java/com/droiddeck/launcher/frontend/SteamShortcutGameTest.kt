@@ -63,4 +63,16 @@ class SteamShortcutGameTest {
         assertNull(AutoComponents.appKey(Library.SteamGame(id.toInt(), "Linux", null, Library.STEAM_SHORTCUT, gameId = game.gameId)))
         assertTrue(WinCompSources.forGame(org.robolectric.RuntimeEnvironment.getApplication(), game).isEmpty())
     }
+
+    @Test fun steamInputIsKeptUnderTheUnsignedShortcutId() {
+        val root = tmp.newFolder("Steam")
+        File(root, "config").mkdirs()
+        File(root, "config/loginusers.vdf").writeText(
+            "\"users\"\n{\n\t\"76561198352563669\"\n\t{\n\t\t\"MostRecent\"\t\t\"1\"\n\t}\n}\n")
+        val local = File(root, "userdata/392297941/config").apply { mkdirs() }.resolve("localconfig.vdf")
+        local.writeText("\"UserLocalConfigStore\"\n{\n\t\"apps\"\n\t{\n\t\t\"3000000001\"\n\t\t{\n\t\t\t\"UseSteamControllerConfig\"\t\t\"0\"\n\t\t}\n\t}\n}\n")
+        assertEquals("0", SteamLaunchOptions.steamAppSetting(root, game.appId, "UseSteamControllerConfig", "1"))
+        assertTrue(SteamLaunchOptions.writeSteamAppSetting(root, game.appId, "UseSteamControllerConfig", "0", "2", "1"))
+        assertTrue(local.readText().contains("\"3000000001\"") && local.readText().contains("\"2\""))
+    }
 }
