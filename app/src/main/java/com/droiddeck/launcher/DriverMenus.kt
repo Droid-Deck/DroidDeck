@@ -358,6 +358,9 @@ internal class DriverMenus(private val activity: Activity, private val ui: Handl
             val failure = if (force || releasesStale()) runCatching { TurnipReleases.refresh(activity) }.exceptionOrNull() else null
             val problem = failure?.message
             val checkFailed = failure != null
+            fun failureReason(message: String?, pair: DriverPairs.DriverPair?) = message
+                ?: if (pair?.key?.let { DriverPairs.isNonAdreno(it) } == true) TurnipReleases.NON_ADRENO_LABEL
+                else activity.getString(R.string.setup_offline)
             val holdBack = !force && com.droiddeck.launcher.frontend.AutoComponents.constrained(activity)
             runCatching { com.droiddeck.launcher.gpu.VulkanInfo.query() }
             ui.post {
@@ -377,7 +380,7 @@ internal class DriverMenus(private val activity: Activity, private val ui: Handl
                                 pair?.key?.let { DriverPairs.isNonAdreno(it) } == true,
                             )) endMaliFallback()
                         autoStatus = if (checkFailed || TurnipReleases.cached(activity)?.failed?.contains(TurnipReleases.NON_ADRENO_LABEL) == true)
-                            activity.getString(R.string.drivers_up_to_date_check_failed, problem ?: TurnipReleases.NON_ADRENO_LABEL)
+                            activity.getString(R.string.drivers_up_to_date_check_failed, failureReason(problem, pair))
                         else activity.getString(R.string.upd_current_status)
                     }
                     gpu.family == GpuInfo.Family.POWERVR && (pair == null || !pair.complete) &&
@@ -387,7 +390,7 @@ internal class DriverMenus(private val activity: Activity, private val ui: Handl
                         } else {
                             SessionPrefs.ensurePowerVrAutoDrivers(activity)
                         }
-                        autoStatus = activity.getString(R.string.upd_couldnt_check, problem ?: TurnipReleases.NON_ADRENO_LABEL)
+                        autoStatus = activity.getString(R.string.upd_couldnt_check, failureReason(problem, pair))
                         refreshDrivers()
                     }
                     gpu.family == GpuInfo.Family.POWERVR && (pair == null || !pair.complete) -> {
@@ -405,7 +408,7 @@ internal class DriverMenus(private val activity: Activity, private val ui: Handl
                         // The list could not be read: nothing is known to be missing, so a working route stays.
                         // With no open driver, Venus or bridge the session would run the runtime's Turnip,
                         // which finds no GPU on a Mali, so the stand-in goes on anyway.
-                        autoStatus = activity.getString(R.string.upd_couldnt_check, problem ?: TurnipReleases.NON_ADRENO_LABEL)
+                        autoStatus = activity.getString(R.string.upd_couldnt_check, failureReason(problem, pair))
                         if (maliHasNoRoute()) {
                             useMaliFallback(null)
                             refreshDrivers()
