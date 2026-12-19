@@ -73,6 +73,9 @@ object StoresState {
 
     fun backend(store: Store): StoreBackend? = backends[store]
 
+    fun resolveStoreUrl(context: Context, store: Store, item: CatalogItem): String? =
+        backends[store]?.resolveStoreUrl(context.applicationContext, item)
+
     fun register(backend: StoreBackend) { backends[backend.store] = backend }
 
     private val refreshRequests = java.util.concurrent.atomic.AtomicInteger()
@@ -446,6 +449,9 @@ interface StoreBackend {
 
     /** Adds a free game to the account; true once the store has it in the account's library. */
     fun claim(context: Context, item: CatalogItem): Boolean = false
+
+    /** Resolves a canonical store page URL when the cached library entry does not carry one yet. */
+    fun resolveStoreUrl(context: Context, item: CatalogItem): String? = null
     fun install(context: Context, item: CatalogItem, root: java.io.File)
     fun uninstall(context: Context, game: InstalledStoreGame)
 }

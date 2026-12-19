@@ -118,6 +118,17 @@ class EpicLibraryTest {
         assertEquals(null, EpicLibrary.toCatalogItem(app, plain).logoUrl)
     }
 
+    @Test fun storeUrlRoundTripsAndResolvesFromCache() {
+        val game = EpicGame("Fig", "ns", "cat", "Fig Game", storeUrl = "https://store.epicgames.com/en-US/p/fig-game")
+        assertEquals(listOf(game), EpicLibrary.fromCacheJson(EpicLibrary.toCacheJson(listOf(game))))
+        assertEquals("https://store.epicgames.com/en-US/p/fig-game", EpicLibrary.toCatalogItem(app, game).storeUrl)
+        val plain = EpicGame("Old", "ns", "c", "Old")
+        assertFalse(JSONArray(EpicLibrary.toCacheJson(listOf(plain))).getJSONObject(0).has("storeUrl"))
+        EpicPrefs.get(app).edit().putString("url_Old", "https://store.epicgames.com/en-US/p/old-game").commit()
+        assertEquals("https://store.epicgames.com/en-US/p/old-game", EpicLibrary.toCatalogItem(app, plain).storeUrl)
+        assertEquals("https://store.epicgames.com/en-US/p/old-game", EpicLibrary.resolveStoreUrl(app, EpicLibrary.toCatalogItem(app, plain)))
+    }
+
     @Test fun signOutForgetsOnlyTheLibrary() {
         EpicPrefs.get(app).edit().putString(EpicLibrary.KEY_CACHE, "[]").putLong(EpicLibrary.KEY_SYNCED_AT, 1L)
             .putString("cloud_template_Fig", "{AppData}/x").commit()

@@ -77,6 +77,11 @@ fn dispatch(op: &str, req: &Value) -> Value {
             None => error("no build information"),
         },
         "shop.shelves" => shop::shelves(str_of(req, "country")),
+        "shop.storeUrl" => shop::store_url(
+            str_of(req, "namespace"),
+            str_of(req, "catalogItemId"),
+            str_of(req, "country"),
+        ),
         "achievements" => match achievements::fetch(
             token,
             str_of(req, "namespace"),

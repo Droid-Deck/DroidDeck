@@ -66,6 +66,8 @@ object GogBackend : StoreBackend {
 
     override fun search(context: Context, query: String): List<CatalogItem> = GogStoreCatalog.search(query)
 
+    override fun resolveStoreUrl(context: Context, item: CatalogItem): String? = GogLibrary.resolveStoreUrl(context, item.id)
+
     override fun loadShelves(context: Context, force: Boolean) {
         val app = context.applicationContext
         GogStoreCatalog.cachedFeatured(app)?.let { StoresState.post { StoresState.shelves[store] = it } }
