@@ -69,6 +69,7 @@ int32_t ANativeWindow_getHeight(ANativeWindow *w) { return 64; }
 void ANativeWindow_release(ANativeWindow *w) {}
 void sc_layer_window_gone(void) {}
 int sc_layer_present_pass(const struct vkp_draw *d, int n, int w, int h) { return 0; }
+int sc_layer_present_generated(const struct vkp_draw *d, int n, const struct vkp_hdr_frame *hf, int w, int h, int composed, const struct droiddeck_color *color) { return -1; }
 void sc_layer_hide(void) {}
 static int child_shown;
 static int queued_child;
