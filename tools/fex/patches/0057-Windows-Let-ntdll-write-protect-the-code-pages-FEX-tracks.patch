@@ -21,7 +21,7 @@ information class.
  3 files changed, 39 insertions(+), 4 deletions(-)
 
 diff --git a/Source/Windows/Common/InvalidationTracker.cpp b/Source/Windows/Common/InvalidationTracker.cpp
-index 4cf1066..d0ae4f4 100644
+index 4cf1066..9375e74 100644
 --- a/Source/Windows/Common/InvalidationTracker.cpp
 +++ b/Source/Windows/Common/InvalidationTracker.cpp
 @@ -20,6 +20,7 @@ InvalidationTracker::InvalidationTracker(FEXCore::Context::Context& CTX, const s
@@ -36,7 +36,7 @@ index 4cf1066..d0ae4f4 100644
    }(FaultAddress);
  
    if (NeedsInvalidate) {
-+    NTSTATUS Status = STATUS_SUCCESS;
++    NTSTATUS Status = 0;
      // IntervalsLock cannot be held during invalidation
      {
        std::scoped_lock Lock(CTX.GetCodeInvalidationMutex());
