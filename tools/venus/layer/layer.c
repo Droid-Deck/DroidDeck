@@ -632,6 +632,13 @@ static VKAPI_ATTR VkResult VKAPI_CALL CreateDevice(VkPhysicalDevice physical_dev
     bool drm_extension = drm_extension_standin(inst, physical_device);
     if (drm_extension || (gaps & (GAP_DEPTH_CLIP | GAP_NULL_DESCRIPTOR))) {
         names = malloc((info->enabledExtensionCount ? info->enabledExtensionCount : 1) * sizeof(*names));
+        if (!names) {
+            if (features2 && !info->pEnabledFeatures)
+                features2->features = saved_features;
+            if (robust)
+                robust->robustBufferAccess2 = saved_robust;
+            return VK_ERROR_OUT_OF_HOST_MEMORY;
+        }
         copy.enabledExtensionCount = 0;
         for (uint32_t i = 0; i < info->enabledExtensionCount; i++) {
             const char *name = info->ppEnabledExtensionNames[i];
