@@ -6,6 +6,8 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/stat.h>
+#include <sys/sysmacros.h>
 
 #define LAYER_NAME "VK_LAYER_DROIDDECK_mali_compat"
 
@@ -167,11 +169,15 @@ static bool tracing(void)
     return on;
 }
 
-static bool has_extension(struct instance *inst, VkPhysicalDevice physical_device, const char *name)
+static bool has_extension(struct instance *inst, VkPhysicalDevice physical_device, const char *name, bool *failed)
 {
     uint32_t count = 0;
     inst->EnumerateDeviceExtensionProperties(physical_device, NULL, &count, NULL);
-    VkExtensionProperties *extensions = calloc(count, sizeof(*extensions));
+    VkExtensionProperties *extensions = calloc(count ? count : 1, sizeof(*extensions));
+    if (!extensions) {
+        *failed = true;
+        return false;
+    }
     inst->EnumerateDeviceExtensionProperties(physical_device, NULL, &count, extensions);
     bool found = false;
     for (uint32_t i = 0; i < count && !found; i++)
@@ -192,7 +198,10 @@ uint32_t physical_device_gaps(struct instance *inst, VkPhysicalDevice physical_d
     }
     pthread_mutex_unlock(&inst->lock);
 
-    bool robustness2 = has_extension(inst, physical_device, "VK_EXT_robustness2");
+    bool extensions_failed = false;
+    bool robustness2 = has_extension(inst, physical_device, "VK_EXT_robustness2", &extensions_failed);
+    if (extensions_failed)
+        return 0;
     VkPhysicalDeviceRobustness2FeaturesEXT robust = {
         .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_ROBUSTNESS_2_FEATURES_EXT,
     };
@@ -218,7 +227,10 @@ uint32_t physical_device_gaps(struct instance *inst, VkPhysicalDevice physical_d
         gaps |= GAP_MULTI_DRAW;
     if (!features.features.dualSrcBlend)
         gaps |= GAP_DUAL_SRC_BLEND;
-    if (!has_extension(inst, physical_device, VK_EXT_DEPTH_CLIP_ENABLE_EXTENSION_NAME))
+    bool has_depth_clip = has_extension(inst, physical_device, VK_EXT_DEPTH_CLIP_ENABLE_EXTENSION_NAME, &extensions_failed);
+    if (extensions_failed)
+        return 0;
+    if (!has_depth_clip)
         gaps |= GAP_DEPTH_CLIP;
     /* No robustness2 at all: the extension is offered with robustBufferAccess2 (as robustBufferAccess)
      * and nullDescriptor (stand-ins, draw.c). */
@@ -416,12 +428,42 @@ static VKAPI_ATTR void VKAPI_CALL GetPhysicalDeviceProperties(VkPhysicalDevice p
     report_limits(properties, physical_device_gaps(inst, physical_device));
 }
 
+static bool drm_standin(struct stat *st)
+{
+    const char *node = getenv("DD_DRM_STANDIN");
+    return node && *node && stat(node, st) == 0 && S_ISCHR(st->st_mode);
+}
+
+static bool drm_extension_standin(struct instance *inst, VkPhysicalDevice physical_device, bool *failed)
+{
+    struct stat st;
+    if (!drm_standin(&st))
+        return false;
+    return !has_extension(inst, physical_device, VK_EXT_PHYSICAL_DEVICE_DRM_EXTENSION_NAME, failed) && !*failed;
+}
+
+static void report_render_node(VkPhysicalDeviceProperties2 *properties)
+{
+    VkPhysicalDeviceDrmPropertiesEXT *drm = NULL;
+    for (VkBaseOutStructure *s = properties->pNext; s && !drm; s = s->pNext) {
+        if (s->sType == VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DRM_PROPERTIES_EXT)
+            drm = (VkPhysicalDeviceDrmPropertiesEXT *)s;
+    }
+    struct stat st;
+    if (!drm || drm->hasRender || !drm_standin(&st))
+        return;
+    drm->hasRender = VK_TRUE;
+    drm->renderMajor = major(st.st_rdev);
+    drm->renderMinor = minor(st.st_rdev);
+}
+
 static VKAPI_ATTR void VKAPI_CALL GetPhysicalDeviceProperties2(VkPhysicalDevice physical_device,
                                                                VkPhysicalDeviceProperties2 *properties)
 {
     struct instance *inst = instance_from_handle(physical_device);
     inst->GetPhysicalDeviceProperties2(physical_device, properties);
     report_limits(&properties->properties, physical_device_gaps(inst, physical_device));
+    report_render_node(properties);
     if (tracing())
         layer_log("trace: vkGetPhysicalDeviceProperties2: %s, Vulkan %u.%u.%u, type %d", properties->properties.deviceName,
                   VK_API_VERSION_MAJOR(properties->properties.apiVersion), VK_API_VERSION_MINOR(properties->properties.apiVersion),
@@ -437,8 +479,14 @@ static VKAPI_ATTR VkResult VKAPI_CALL EnumerateDeviceExtensionProperties(VkPhysi
     if (layer_name)
         return inst->EnumerateDeviceExtensionProperties(physical_device, layer_name, count, properties);
     uint32_t gaps = physical_device_gaps(inst, physical_device);
-    VkExtensionProperties extra[2];
+    VkExtensionProperties extra[3];
     uint32_t extra_count = 0;
+    bool extensions_failed = false;
+    bool drm_extension = drm_extension_standin(inst, physical_device, &extensions_failed);
+    if (extensions_failed)
+        return VK_ERROR_OUT_OF_HOST_MEMORY;
+    if (drm_extension)
+        extra[extra_count++] = (VkExtensionProperties){VK_EXT_PHYSICAL_DEVICE_DRM_EXTENSION_NAME, 1};
     if (gaps & GAP_DEPTH_CLIP)
         extra[extra_count++] = (VkExtensionProperties){VK_EXT_DEPTH_CLIP_ENABLE_EXTENSION_NAME, 1};
     if (gaps & GAP_NULL_DESCRIPTOR)
@@ -597,11 +645,29 @@ static VKAPI_ATTR VkResult VKAPI_CALL CreateDevice(VkPhysicalDevice physical_dev
 
     /* The extensions the layer stands in for leave the list, and their structures the chain. */
     const char **names = NULL;
-    if (gaps & (GAP_DEPTH_CLIP | GAP_NULL_DESCRIPTOR)) {
+    bool extensions_failed = false;
+    bool drm_extension = drm_extension_standin(inst, physical_device, &extensions_failed);
+    if (extensions_failed) {
+        if (features2 && !info->pEnabledFeatures)
+            features2->features = saved_features;
+        if (robust)
+            robust->robustBufferAccess2 = saved_robust;
+        return VK_ERROR_OUT_OF_HOST_MEMORY;
+    }
+    if (drm_extension || (gaps & (GAP_DEPTH_CLIP | GAP_NULL_DESCRIPTOR))) {
         names = malloc((info->enabledExtensionCount ? info->enabledExtensionCount : 1) * sizeof(*names));
+        if (!names) {
+            if (features2 && !info->pEnabledFeatures)
+                features2->features = saved_features;
+            if (robust)
+                robust->robustBufferAccess2 = saved_robust;
+            return VK_ERROR_OUT_OF_HOST_MEMORY;
+        }
         copy.enabledExtensionCount = 0;
         for (uint32_t i = 0; i < info->enabledExtensionCount; i++) {
             const char *name = info->ppEnabledExtensionNames[i];
+            if (drm_extension && !strcmp(name, VK_EXT_PHYSICAL_DEVICE_DRM_EXTENSION_NAME))
+                continue;
             if ((gaps & GAP_DEPTH_CLIP) && !strcmp(name, VK_EXT_DEPTH_CLIP_ENABLE_EXTENSION_NAME)) {
                 requested |= GAP_DEPTH_CLIP;
                 continue;
