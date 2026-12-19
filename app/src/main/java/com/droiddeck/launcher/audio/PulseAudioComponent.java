@@ -34,6 +34,7 @@ public class PulseAudioComponent extends SessionPart {
     private final File deviceControls;
     private File logFile;
     private final String micFifoPath;
+    private final boolean clientIdleSuspend;
     private final HostLifecycle host = new HostLifecycle(Process::killProcess);
 
     static final class HostLifecycle {
@@ -147,14 +148,20 @@ public class PulseAudioComponent extends SessionPart {
     }
 
     public PulseAudioComponent(Context context) {
-        this(context, null);
+        this(context, null, true);
     }
 
-    public PulseAudioComponent(Context context, String micFifoPath) {
+    public PulseAudioComponent(Context context, String micFifoPath, boolean clientIdleSuspend) {
         this.workingDir = new File(context.getFilesDir(), "pulseaudio");
         this.deviceControls = com.droiddeck.launcher.runtime.DeviceControlsComponent.directory(
                 com.droiddeck.launcher.runtime.LinuxRuntime.rootDir(context));
         this.micFifoPath = micFifoPath;
+        this.clientIdleSuspend = clientIdleSuspend;
+    }
+
+    public static boolean clientIdleSuspendEnabled(String model, boolean steamSession) {
+        // On this Duo, the Steam sink can enter a callback-stall loop after being stopped for idle.
+        return !steamSession || !"Retroid Pocket Duo Lite Plus".equalsIgnoreCase(model.trim());
     }
 
     private String bundleChecksum() {
@@ -223,7 +230,8 @@ public class PulseAudioComponent extends SessionPart {
                 + initialPerformanceMode + " adaptive=1 decay=0 limiter=1 watchdog=1 volume=1.0 control_dir=" + deviceControls);
         config.add("set-default-sink DirectAudio");
         // Direct relay clients bypass PulseAudio. Otherwise its idle sink still renders silence to AAudio.
-        config.add("load-module module-suspend-on-idle timeout=5");
+        if (clientIdleSuspend) config.add("load-module module-suspend-on-idle timeout=5");
+        else Log.i(TAG, "client sink: keeping the output open between Steam sounds");
         config.add(".fail");
         if (micFifoPath != null && !micFifoPath.isEmpty()) {
             config.add("load-module module-pipe-source source_name=" + MIC_SOURCE + " file=\""
