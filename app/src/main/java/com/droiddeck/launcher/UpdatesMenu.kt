@@ -46,6 +46,8 @@ internal class UpdatesMenu(
         set(value) { saveStateWarningState.value = value; if (value == null) ui.post(::openWaitingLink) }
     private var lastCheck = 0L
     private var started = false
+    private var resumed = false
+    private var pendingConfirm: Intent? = null
     private var linked: UpdateLink? = null
     private var request = 0
     @Volatile private var session = -1
@@ -76,10 +78,27 @@ internal class UpdatesMenu(
     val hasUpdate: Boolean get() = AppUpdates.hasUpdate(catalog, follow)
 
     fun onResume() {
+        resumed = true
+        pendingConfirm?.let { confirm ->
+            pendingConfirm = null
+            launchConfirm(confirm)
+            return
+        }
         pending?.let { r ->
             if (SelfInstaller.canInstall(activity)) { pending = null; install(r) }
         }
         if (!SessionState.running) check(force = false)
+    }
+
+    fun onPause() {
+        resumed = false
+    }
+
+    private fun launchConfirm(safe: Intent) {
+        if (runCatching { activity.startActivity(safe) }.isFailure) {
+            stage = null
+            error = activity.getString(R.string.upd_not_offered)
+        }
     }
 
     fun check(force: Boolean) {
@@ -170,6 +189,7 @@ internal class UpdatesMenu(
         if (sessionBlocksInstall()) return
         if (!SelfInstaller.canInstall(activity)) { pending = r; askPermission = true; return }
         error = null
+        pendingConfirm = null
         session = -1
         stage = activity.getString(R.string.upd_stage_downloading)
         percent = 0
@@ -210,6 +230,7 @@ internal class UpdatesMenu(
             saveStateWarning = SaveStateWarning(file, commit, slots)
             return
         }
+        pendingConfirm = null
         stage = activity.getString(R.string.upd_stage_installing)
         percent = -1
         Thread({
@@ -226,12 +247,18 @@ internal class UpdatesMenu(
                     val confirm = if (Build.VERSION.SDK_INT >= 33) intent.getParcelableExtra(Intent.EXTRA_INTENT, Intent::class.java)
                     else @Suppress("DEPRECATION") intent.getParcelableExtra(Intent.EXTRA_INTENT)
                     val safe = confirm?.let { SelfInstaller.safeConfirmIntent(activity, it) }
-                    if (safe == null) { stage = null; error = activity.getString(R.string.upd_not_offered); return }
+                    if (safe == null) { pendingConfirm = null; stage = null; error = activity.getString(R.string.upd_not_offered); return }
+                    if (activity.isFinishing || activity.isDestroyed) { pendingConfirm = null; stage = null; return }
                     stage = activity.getString(R.string.upd_stage_confirm)
-                    if (runCatching { activity.startActivity(safe) }.isFailure) { stage = null; error = activity.getString(R.string.upd_not_offered) }
+                    // Background activity launches are silently dropped on Android 10+; defer until resumed.
+                    if (resumed) launchConfirm(safe) else pendingConfirm = safe
                 }
-                PackageInstaller.STATUS_SUCCESS -> stage = null
+                PackageInstaller.STATUS_SUCCESS -> {
+                    pendingConfirm = null
+                    stage = null
+                }
                 else -> {
+                    pendingConfirm = null
                     stage = null
                     error = SelfInstaller.describeFailure(activity, status, intent.getStringExtra(PackageInstaller.EXTRA_STATUS_MESSAGE))
                 }
@@ -251,6 +278,8 @@ internal class UpdatesMenu(
 
     fun unregister() {
         request++
+        resumed = false
+        pendingConfirm = null
         runCatching { activity.unregisterReceiver(receiver) }
     }
 }
