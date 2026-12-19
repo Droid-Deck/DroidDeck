@@ -69,7 +69,18 @@ screen under gamescope. Under gamescope it passes `--nosocket=wayland --socket=x
 `XDG_SESSION_TYPE=x11`. Otherwise Flatpak finds the app compositor's `wayland-0` and the window
 opens behind gamescope. gamescope's own Wayland socket is no alternative: Chromium on Wayland
 asks the render node it names for a DRM version, which KGSL cannot give, and aborts. The
-launcher also starts a session bus when there is none. On the Linux desktop, the apps' exported
+launcher also starts a session bus when there is none. Flatpak's `host` permission skips `/root`,
+since a desktop's homes live under `/home`, but the session's home is `/root`. An app granted `host`
+and not `home` is therefore also given `home` in the same mode, which brings in the session's mounts
+there, such as `/root/ROMs`. A `host` mode given at launch wins over the stored one. It is not given
+when the app's permissions, a stored override or the launch arguments already grant or deny `home`
+or the session's home path (`/root`, `~`), or the launch arguments deny `host`. The permissions
+are read from the deployment being launched, with the same `--arch`, `--branch` and installation options.
+With `--sandbox`, Flatpak drops the stored permissions and overrides, so only the launch arguments count.
+`flatpak info` cannot read another commit's permissions, so a `--commit` launch gets no `home` grant.
+The GPU wrapper checks that commit's deployment, in the branch directory or, for a commit an update
+retired while in use, in the installation's `.removed/<app id>-<commit>`, as Flatpak resolves it.
+On the Linux desktop, the apps' exported
 menu entries appear in Plasma's launcher. Games are wrapped through `droiddeck-gpu` like the
 rootfs's own, since the desktop composites in software.
 
