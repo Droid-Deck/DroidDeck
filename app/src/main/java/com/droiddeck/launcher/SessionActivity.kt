@@ -1489,7 +1489,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
                 }
             } else {
             com.droiddeck.launcher.ui.FocusGlideHost(androidx.compose.ui.Modifier.fillMaxSize()) {
-                CursorOverlay({ cursorPos }, cursorVisible && (!cursorHidden || onlyPcKeyboardOpen()) && !bottomOutputActive,
+                CursorOverlay({ cursorPos }, cursorVisible && (!cursorHidden || onlyPcKeyboardOpen()) && !bottomOutputActive && !glassesOutputActive,
                     resources.displayMetrics.density,
                     cursorImage, cursorHotX, cursorHotY, cursorImageScale)
 
@@ -4674,6 +4674,10 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
             drawerControllerActive = false
             gestureTouchStreamGate.reset()
         }
+        if (glassesOutputActive && !appUiOwnsPointer() && !(::loading.isInitialized && loading.visible) &&
+            PenStream.penIndex(event) < 0 && touchFromMouse(event)) {
+            return inSurfaceSpace(event) { onMouse(event) }
+        }
         return super.dispatchTouchEvent(event)
     }
 
@@ -6556,7 +6560,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         return lastExternalMouse != null
     }
 
-    private fun relativeMouseAttached(): Boolean = !isInMultiWindowMode && !glassesOutputActive && mouseAttached()
+    private fun relativeMouseAttached(): Boolean = !isInMultiWindowMode && mouseAttached()
 
     private fun sessionOwnsInput() =
         resumed && !drawerOpen && !pcKeyboardOpen && !achievementsOpen && !inputSettingsOpen &&
@@ -6652,7 +6656,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         pcKeyboardOpen && !drawerOpen && !achievementsOpen && !inputSettingsOpen && !pipUi && !glassesOutputActive && !touchEditorOpen && !wowChatOnTop
 
     private fun otherUiOwnsPointer(): Boolean =
-        pcKeyboardOpen || achievementsOpen || inputSettingsOpen || pipUi || glassesOutputActive || bottomOutputActive || touchEditorOpen || wowChatOnTop
+        pcKeyboardOpen || achievementsOpen || inputSettingsOpen || pipUi || bottomOutputActive || touchEditorOpen || wowChatOnTop
 
     private fun appUiOwnsPointer(): Boolean = drawerOpen || otherUiOwnsPointer()
 
@@ -7821,6 +7825,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         bottomOutputActive = bottomGame?.holder === holder
         updateOnScreenPad()
         updatePointerCapture()
+        applyPlatformPointer(appUiOwnsPointer())
         if (bottomOutputActive) bottomRecoveries = 0
         if (CompositorHost.isStarted) WaylandCompositor.nativeSetCursorComposite(glassesOutputActive || bottomOutputActive)
         surfaceView.visibility = if (glassesOutputActive || bottomOutputActive) View.INVISIBLE else View.VISIBLE
@@ -7836,6 +7841,8 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         if (glassesScreen !== screen) return
         glassesScreen = null
         glassesOutputActive = false
+        updatePointerCapture()
+        applyPlatformPointer(appUiOwnsPointer())
         surfaceW = 0
         surfaceH = 0
         applyNotchInset()
