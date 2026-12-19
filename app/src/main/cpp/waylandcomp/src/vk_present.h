@@ -82,6 +82,7 @@ int vkp_device_lost(void);
  * buffer references and withhold DMA-BUF releases until the app process exits.
  * This terminal state is distinct from genuine device loss. */
 int vkp_completion_unknown(void);
+int vkp_device_unusable(void);
 /* Only release or replace frame generation resources after confirmed completion. */
 int vkp_framegen_wait_idle(void);
 

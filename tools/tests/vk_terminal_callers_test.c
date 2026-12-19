@@ -465,6 +465,7 @@ int main(int argc, char **argv) {
         else present_answer = VK_ERROR_DEVICE_LOST;
         assert(vkp_render(64, 64, NULL, 0) == -1 && vkp_device_lost());
         assert(!vkp_completion_unknown());
+        assert(!g_recovery_attempted && !vkp_device_unusable());
         assert(g_dev_state == -2 && lost_notifications == 1 && markers == 0 && waits == 0);
         assert(!g_images && !g_swapchain && !g_surface && destroys == 2);
         if (!strcmp(name, "present-device-lost")) {
@@ -478,7 +479,7 @@ int main(int argc, char **argv) {
         }
         assert(vkp_ready() == -1);
         assert(!g_rnds && g_rnd_count == 0);
-        assert(g_dev_state == -2 && g_recovery_attempted);
+        assert(g_dev_state == -2 && g_recovery_attempted && vkp_device_unusable());
         assert_stopped();
     } else if (!strcmp(name, "lost-device-no-swapchain")) {
         setup(0);
@@ -503,6 +504,13 @@ int main(int argc, char **argv) {
         assert(sem_destroys == (unsigned)MAX_PRESENTS + count && !g_rnds && g_rnd_count == 0);
         assert(g_dev_state == -2 && g_recovery_attempted);
         assert_stopped();
+    } else if (!strcmp(name, "device-unusable")) {
+        g_dev_state = 0; assert(!vkp_device_unusable());
+        g_dev_state = 1; assert(!vkp_device_unusable());
+        g_dev_state = -1; assert(vkp_device_unusable());
+        g_dev_state = -3; assert(vkp_device_unusable());
+        g_dev_state = -2; g_recovery_attempted = 0; assert(!vkp_device_unusable());
+        g_recovery_attempted = 1; assert(vkp_device_unusable());
     } else assert(0 && "unknown scenario");
     return 0;
 }
