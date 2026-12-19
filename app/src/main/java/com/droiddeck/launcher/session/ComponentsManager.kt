@@ -1227,8 +1227,12 @@ object ComponentsManager {
                 if (comp == "fex" && !fexFits(target.dir.name, entry.optString("file"))) return@forEach
                 if (active?.has(comp) != true && !queued.has(comp)) {
                     val carriedEntry = JSONObject(entry.toString()).put("expectedProtonVersion", target.version)
-                    if (comp == "dxvk" && carriedEntry.optString("kind") == "package" && !carriedEntry.optBoolean("bridge") &&
-                        com.droiddeck.launcher.core.DeviceSupport.vkBridge(context) &&
+                    val legacyQueuedBridge = state.optJSONObject("queued")?.optJSONObject(safeName(fromDir))?.optJSONObject(comp)?.let {
+                        it.optString("kind") == "package" && !it.has("expectedProtonVersion") &&
+                            !it.optBoolean("bridge") && it.optString("file") == carriedEntry.optString("file")
+                    } == true
+                    if (comp == "dxvk" && carriedEntry.optString("kind") == "package" && legacyQueuedBridge &&
+                        !carriedEntry.optBoolean("bridge") && com.droiddeck.launcher.core.DeviceSupport.vkBridge(context) &&
                         !SessionPrefs.bridgeProtonDxvk(context) &&
                         AppVulkan.detect(context)?.let { bridgeDxvk(it)?.file == carriedEntry.optString("file") } == true) {
                         carriedEntry.put("bridge", true)
