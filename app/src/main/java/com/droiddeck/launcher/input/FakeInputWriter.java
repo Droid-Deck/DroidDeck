@@ -711,15 +711,18 @@ public class FakeInputWriter {
 
         try {
             eventFile.getParentFile().mkdirs();
-            if (!eventFile.exists()) {
-                eventFile.createNewFile();
-            }
+            boolean existed = eventFile.exists();
             if (!activateRingSlot()) {
-                if (eventFile.exists()) {
-                    eventFile.delete();
-                }
                 Log.e(TAG, "Failed to open fake input mmap ring: " + eventFile.getAbsolutePath());
                 return false;
+            }
+            if (!existed) {
+                try {
+                    eventFile.createNewFile();
+                } catch (IOException e) {
+                    deactivateRingSlot();
+                    throw e;
+                }
             }
             isOpen = true;
             Log.i(TAG, "Opened fake input: " + eventFile.getAbsolutePath());
