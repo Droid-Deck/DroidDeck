@@ -70,6 +70,18 @@ static void open_gate(int sig) {
 
 static void nop_handler(int sig) { (void)sig; }
 
+static int armed_wait_timer(void) {
+  struct itimerspec when;
+  for (int fd = 3; fd < 64; fd++)
+    if (syscall(SYS_timerfd_gettime, fd, &when) == 0 && when.it_value.tv_nsec > 0) return fd;
+  return -1;
+}
+
+static void *cancel_wait(void *arg) {
+  waitpid(*(pid_t *)arg, NULL, 0);
+  return NULL;
+}
+
 // nothread: a second thread forks the child; __WNOTHREAD waits see only their own thread's children
 static char *nothread_arg;
 static int nothread_wrap;
@@ -980,6 +992,19 @@ int main(int argc, char **argv) {
   }
   if (pid < 0) return 1;
   int status = 0;
+  if (strcmp(argv[1], "cancelwait") == 0) {
+    pthread_t waiter;
+    if (pthread_create(&waiter, NULL, cancel_wait, &pid)) return 1;
+    int timer = -1;
+    for (int i = 0; i < 500 && (timer = armed_wait_timer()) < 0; i++) usleep(10000);
+    void *result = NULL;
+    if (timer < 0 || pthread_cancel(waiter) || pthread_join(waiter, &result)) return 1;
+    printf("canceled\t%d\n", result == PTHREAD_CANCELED);
+    printf("closed\t%d\n", fcntl(timer, F_GETFD) == -1 && errno == EBADF);
+    kill(pid, SIGTERM);
+    printf("reaped\t%d\n", waitpid(pid, &status, 0) == pid && WIFSIGNALED(status) && WTERMSIG(status) == SIGTERM);
+    return 0;
+  }
   if (strcmp(argv[1], "waitidpid") == 0) {
     struct sigaction sa;
     memset(&sa, 0, sizeof(sa));
@@ -1867,6 +1892,12 @@ class NativeHookHandoffTest(unittest.TestCase):
         self.assertEqual("0", result.get("nohang"), out.stdout)
         self.assertEqual("0", result.get("kill"), out.stdout)
         self.assertEqual(str(int(signal.SIGTERM)), result.get("signal"), out.stdout)
+
+    def test_canceled_wait_releases_its_timer_and_leaves_the_child_waitable(self):
+        result, requests, out = self.run_parent("cancelwait", "sleep")
+        self.assertEqual(1, len(requests), out.stderr)
+        for field in ("canceled", "closed", "reaped"):
+            self.assertEqual("1", result.get(field), out.stdout + out.stderr)
 
     def test_waitid_for_exits_and_stops_reports_the_program(self):
         result, requests, out = self.run_parent("waitid", "7")
