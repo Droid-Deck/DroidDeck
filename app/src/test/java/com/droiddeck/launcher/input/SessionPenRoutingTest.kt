@@ -157,8 +157,40 @@ class SessionPenRoutingTest {
         SessionPrefs.setPenSetting(activity, "pen", SessionPrefs.PEN_TOUCH)
         invoke("readPrefs")
         assertFalse(hover(event(MotionEvent.ACTION_HOVER_MOVE, 30, pen to 500f)))
-        assertFalse(hover(event(MotionEvent.ACTION_HOVER_MOVE, 40, finger to 500f, source = InputDevice.SOURCE_MOUSE)))
+        assertTrue(hover(event(MotionEvent.ACTION_HOVER_MOVE, 40, finger to 500f, source = InputDevice.SOURCE_MOUSE)))
         assertEquals(listOf(PEN_IN, PEN_IN or PEN_TIP, 0), CompositorShadow.pens.map { it.flags })
+    }
+
+    @Test fun aMouseOnTheOtherScreensGameMovesTheSessionPointer() {
+        fun hover(event: MotionEvent) = ReflectionHelpers.callInstanceMethod<Boolean>(activity, "onBottomGameHover",
+            ReflectionHelpers.ClassParameter.from(MotionEvent::class.java, event))
+        fun touch(event: MotionEvent) = ReflectionHelpers.callInstanceMethod<Boolean>(activity, "onBottomGameTouch",
+            ReflectionHelpers.ClassParameter.from(MotionEvent::class.java, event))
+        val mouse = MotionEvent.TOOL_TYPE_MOUSE
+        assertTrue(hover(event(MotionEvent.ACTION_HOVER_MOVE, 10, mouse to 250f, source = InputDevice.SOURCE_MOUSE)))
+        assertTrue(hover(event(MotionEvent.ACTION_BUTTON_PRESS, 20, mouse to 250f, source = InputDevice.SOURCE_MOUSE,
+            buttons = MotionEvent.BUTTON_PRIMARY)))
+        assertTrue(touch(event(MotionEvent.ACTION_DOWN, 20, mouse to 250f, source = InputDevice.SOURCE_MOUSE,
+            buttons = MotionEvent.BUTTON_PRIMARY)))
+        assertTrue(touch(event(MotionEvent.ACTION_MOVE, 30, mouse to 750f, source = InputDevice.SOURCE_MOUSE,
+            buttons = MotionEvent.BUTTON_PRIMARY)))
+        assertTrue(touch(event(MotionEvent.ACTION_UP, 40, mouse to 750f, source = InputDevice.SOURCE_MOUSE)))
+        assertTrue(hover(event(MotionEvent.ACTION_HOVER_MOVE, 50, finger to 600f, source = InputDevice.SOURCE_TOUCHPAD)))
+        assertEquals(
+            listOf(InputSpace.x(250f, 1000), InputSpace.x(250f, 1000), InputSpace.x(750f, 1000), InputSpace.x(600f, 1000)),
+            CompositorShadow.pointers.map { it.second },
+        )
+        assertTrue(CompositorShadow.pointers.all { it.first == 1 && it.third == InputSpace.y(300f, 600) })
+        assertTrue(CompositorShadow.pens.isEmpty())
+        assertTrue(CompositorShadow.touches.isEmpty())
+    }
+
+    @Test fun aControllerOnTheOtherScreensGameIsNotTakenAsAMouse() {
+        fun hover(event: MotionEvent) = ReflectionHelpers.callInstanceMethod<Boolean>(activity, "onBottomGameHover",
+            ReflectionHelpers.ClassParameter.from(MotionEvent::class.java, event))
+        assertFalse(hover(event(MotionEvent.ACTION_MOVE, 10, finger to 500f, source = InputDevice.SOURCE_JOYSTICK)))
+        assertTrue(CompositorShadow.pointers.isEmpty())
+        assertTrue(CompositorShadow.pens.isEmpty())
     }
 
     @Test fun glassesAProgramPointerLockAndAppUiDropPenHover() {
