@@ -800,6 +800,15 @@
     <string name="drawer_fxaa">FXAA (penghalusan tepi)</string>
     <string name="drawer_toon">Garis tepi toon</string>
     <string name="drawer_crt">CRT</string>
+    <string name="drawer_crt_classic">Klasik</string>
+    <string name="drawer_crt_new_pixie">New Pixie</string>
+    <string name="drawer_crt_guest">Guest Advanced</string>
+    <string name="drawer_crt_lottes">Lottes Mask</string>
+    <string name="drawer_crt_pvm">Sony PVM</string>
+    <string name="drawer_crt_hyllian">Hyllian</string>
+    <string name="drawer_crt_geom">CRT-Geom</string>
+    <string name="drawer_crt_lcd">LCD genggam</string>
+    <string name="drawer_crt_curvature">Kelengkungan CRT</string>
     <string name="drawer_ntsc">NTSC</string>
     <string name="drawer_texture">Pemfilteran tekstur</string>
     <string name="drawer_texture_hint">Gim DirectX 9–11, mulai dari peluncuran berikutnya.</string>

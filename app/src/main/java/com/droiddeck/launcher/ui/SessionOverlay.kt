@@ -1690,7 +1690,47 @@ private fun ScreenEffectsGroup(host: MenuHost, a: DrawerActions, track: (String)
             a.onEffects(e.copy(aaMode = aaMode))
         }
         ToggleRow(host, "toon", stringResource(R.string.drawer_toon), null, e.toon, chipModifier = track("toon")) { a.onEffects(e.copy(toon = it)) }
-        ToggleRow(host, "crt", stringResource(R.string.drawer_crt), null, e.crt, chipModifier = track("crt")) { a.onEffects(e.copy(crt = it)) }
+        ChoiceRow(host, "crt", stringResource(R.string.drawer_crt), null,
+            listOf(
+                "off" to stringResource(R.string.frame_gen_off),
+                "classic" to stringResource(R.string.drawer_crt_classic),
+                "new_pixie" to stringResource(R.string.drawer_crt_new_pixie),
+                "guest" to stringResource(R.string.drawer_crt_guest),
+                "lottes" to stringResource(R.string.drawer_crt_lottes),
+                "pvm" to stringResource(R.string.drawer_crt_pvm),
+                "hyllian" to stringResource(R.string.drawer_crt_hyllian),
+                "geom" to stringResource(R.string.drawer_crt_geom),
+                "lcd" to stringResource(R.string.drawer_crt_lcd),
+            ),
+            when (e.crtMode) {
+                ScreenEffects.CRT_CLASSIC -> "classic"
+                ScreenEffects.CRT_NEW_PIXIE -> "new_pixie"
+                ScreenEffects.CRT_GUEST -> "guest"
+                ScreenEffects.CRT_LOTTES -> "lottes"
+                ScreenEffects.CRT_PVM -> "pvm"
+                ScreenEffects.CRT_HYLLIAN -> "hyllian"
+                ScreenEffects.CRT_GEOM -> "geom"
+                ScreenEffects.CRT_LCD -> "lcd"
+                else -> "off"
+            }, chipModifier = track("crt")) { mode ->
+            val crtMode = when (mode) {
+                "classic" -> ScreenEffects.CRT_CLASSIC
+                "new_pixie" -> ScreenEffects.CRT_NEW_PIXIE
+                "guest" -> ScreenEffects.CRT_GUEST
+                "lottes" -> ScreenEffects.CRT_LOTTES
+                "pvm" -> ScreenEffects.CRT_PVM
+                "hyllian" -> ScreenEffects.CRT_HYLLIAN
+                "geom" -> ScreenEffects.CRT_GEOM
+                "lcd" -> ScreenEffects.CRT_LCD
+                else -> ScreenEffects.CRT_OFF
+            }
+            a.onEffects(e.copy(crtMode = crtMode))
+        }
+        if (e.crtMode != ScreenEffects.CRT_OFF) {
+            ToggleRow(host, "crt-curvature", stringResource(R.string.drawer_crt_curvature), null, e.crtCurvature, chipModifier = track("crt-curvature")) {
+                a.onEffects(e.copy(crtCurvature = it))
+            }
+        }
         ToggleRow(host, "ntsc", stringResource(R.string.drawer_ntsc), null, e.ntsc, chipModifier = track("ntsc")) { a.onEffects(e.copy(ntsc = it)) }
         if (a.hdrAvailable) ToggleRow(host, "hdr", stringResource(R.string.mode_hdr), null, a.hdr,
             chipModifier = track("hdr"), onChange = a.onHdr)

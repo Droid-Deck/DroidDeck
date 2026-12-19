@@ -806,6 +806,15 @@
     <string name="drawer_fxaa">FXAA (vyhlazení hran)</string>
     <string name="drawer_toon">Kreslené obrysy</string>
     <string name="drawer_crt">CRT</string>
+    <string name="drawer_crt_classic">Klasický</string>
+    <string name="drawer_crt_new_pixie">New Pixie</string>
+    <string name="drawer_crt_guest">Guest Advanced</string>
+    <string name="drawer_crt_lottes">Lottes Mask</string>
+    <string name="drawer_crt_pvm">Sony PVM</string>
+    <string name="drawer_crt_hyllian">Hyllian</string>
+    <string name="drawer_crt_geom">CRT-Geom</string>
+    <string name="drawer_crt_lcd">Kapesní LCD</string>
+    <string name="drawer_crt_curvature">Zakřivení CRT</string>
     <string name="drawer_ntsc">NTSC</string>
     <string name="drawer_texture">Filtrování textur</string>
     <string name="drawer_texture_hint">Hry na DirectX 9–11, od jejich dalšího spuštění.</string>

@@ -802,6 +802,15 @@
     <string name="drawer_fxaa">FXAA (reunan pehmennys)</string>
     <string name="drawer_toon">Piirrosääriviivat</string>
     <string name="drawer_crt">CRT</string>
+    <string name="drawer_crt_classic">Klassinen</string>
+    <string name="drawer_crt_new_pixie">New Pixie</string>
+    <string name="drawer_crt_guest">Guest Advanced</string>
+    <string name="drawer_crt_lottes">Lottes Mask</string>
+    <string name="drawer_crt_pvm">Sony PVM</string>
+    <string name="drawer_crt_hyllian">Hyllian</string>
+    <string name="drawer_crt_geom">CRT-Geom</string>
+    <string name="drawer_crt_lcd">Käsikonsoli-LCD</string>
+    <string name="drawer_crt_curvature">CRT-kaarevuus</string>
     <string name="drawer_ntsc">NTSC</string>
     <string name="drawer_texture">Tekstuurisuodatus</string>
     <string name="drawer_texture_hint">DirectX 9–11 -pelit, niiden seuraavasta käynnistyksestä alkaen.</string>

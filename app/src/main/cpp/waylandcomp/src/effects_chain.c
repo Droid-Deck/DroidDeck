@@ -29,6 +29,15 @@
 #include "hdr_frag.h"
 #include "ntsc_frag.h"
 #include "crt_frag.h"
+#include "crt_glow_h_frag.h"
+#include "crt_glow_v_frag.h"
+#include "crt_new_pixie_frag.h"
+#include "crt_guest_frag.h"
+#include "crt_lottes_frag.h"
+#include "crt_pvm_frag.h"
+#include "crt_lcd_frag.h"
+#include "crt_hyllian_frag.h"
+#include "crt_geom_frag.h"
 #include "deband_frag.h"
 /* Half-precision upscaler/CAS set (shaders/gen_shaders.sh -DDD_HALF=1), ported from Bannerlator. */
 #include "sgsr_half_frag.h"
@@ -63,7 +72,7 @@ struct fx_settings {
     int color_on;
     float brightness, contrast, gamma, saturation;
     float b_raw, c_raw, s_raw;
-    int aa_mode, toon, crt, ntsc;
+    int aa_mode, toon, crt, crt_curvature, ntsc;
     char look[48];
 };
 
@@ -109,7 +118,7 @@ void vkp_effects_set_deband(int enabled, int pct) {
 }
 static float clampf(float v, float lo, float hi) { return v < lo ? lo : v > hi ? hi : v; }
 void vkp_effects_set_screen(float brightness, float contrast, float gamma, float saturation,
-                            int aa_mode, int toon, int crt, int ntsc) {
+                            int aa_mode, int toon, int crt, int crt_curvature, int ntsc) {
     int on = !(brightness == 0.0f && contrast == 0.0f && gamma == 1.0f && saturation == 100.0f);
     set_begin();
     g_set.color_on = on;
@@ -119,7 +128,10 @@ void vkp_effects_set_screen(float brightness, float contrast, float gamma, float
     g_set.saturation = clampf(saturation / 100.0f, 0.0f, 2.0f);
     g_set.gamma = clampf(gamma, 0.1f, 5.0f);
     g_set.aa_mode = (aa_mode >= 0 && aa_mode <= 2) ? aa_mode : 0;
-    g_set.toon = toon ? 1 : 0; g_set.crt = crt ? 1 : 0; g_set.ntsc = ntsc ? 1 : 0;
+    g_set.toon = toon ? 1 : 0;
+    g_set.crt = (crt >= 0 && crt <= 8) ? crt : 0;
+    g_set.crt_curvature = crt_curvature ? 1 : 0;
+    g_set.ntsc = ntsc ? 1 : 0;
     set_end();
 }
 void vkp_effects_set_look(const char *name) {
@@ -136,7 +148,7 @@ static int spatial_mode(int m) { return m >= 3 && m <= 8; }
 static int cas_active(const struct fx_settings *s) { return s->cas_on && s->cas_pct > 0; }
 static int deband_active(const struct fx_settings *s) { return s->deband_on && s->deband_pct > 0; }
 static int effect_count(const struct fx_settings *s) {
-    return (s->aa_mode != 0) + s->toon + s->color_on + cas_active(s) + s->hdr_on + s->ntsc + s->crt + deband_active(s);
+    return (s->aa_mode != 0) + s->toon + s->color_on + cas_active(s) + s->hdr_on + s->ntsc + (s->crt != 0) + deband_active(s);
 }
 
 
@@ -164,7 +176,14 @@ static void log_settings(const struct fx_settings *s) {
     if (s->toon) n += snprintf(line + n, sizeof(line) - n, ", Toon on");
     if (s->hdr_on) n += snprintf(line + n, sizeof(line) - n, ", HDR on");
     if (s->ntsc) n += snprintf(line + n, sizeof(line) - n, ", NTSC on");
-    if (s->crt) n += snprintf(line + n, sizeof(line) - n, ", CRT on");
+    if (s->crt == 1) n += snprintf(line + n, sizeof(line) - n, ", CRT Classic%s", s->crt_curvature ? " curved" : "");
+    else if (s->crt == 2) n += snprintf(line + n, sizeof(line) - n, ", CRT New Pixie%s", s->crt_curvature ? " curved" : "");
+    else if (s->crt == 3) n += snprintf(line + n, sizeof(line) - n, ", CRT Guest%s", s->crt_curvature ? " curved" : "");
+    else if (s->crt == 4) n += snprintf(line + n, sizeof(line) - n, ", CRT Lottes%s", s->crt_curvature ? " curved" : "");
+    else if (s->crt == 5) n += snprintf(line + n, sizeof(line) - n, ", CRT Sony PVM%s", s->crt_curvature ? " curved" : "");
+    else if (s->crt == 6) n += snprintf(line + n, sizeof(line) - n, ", Handheld LCD%s", s->crt_curvature ? " curved" : "");
+    else if (s->crt == 7) n += snprintf(line + n, sizeof(line) - n, ", CRT Hyllian%s", s->crt_curvature ? " curved" : "");
+    else if (s->crt == 8) n += snprintf(line + n, sizeof(line) - n, ", CRT Geom%s", s->crt_curvature ? " curved" : "");
     if (deband_active(s)) n += snprintf(line + n, sizeof(line) - n, ", Deband on %d%%", s->deband_pct);
     (void)n;
     droiddeck_log("effects", "%s", line);
@@ -192,7 +211,7 @@ int vkp_effects_upscaling(void) {
 }
 
 int vkp_effects_sharpening(void) {
-    return vkp_effects_upscaling() || cas_active(&g_cur);
+    return vkp_effects_upscaling() || cas_active(&g_cur) || g_cur.crt != 0;
 }
 
 int vkp_effects_postprocessing(void) {
@@ -218,12 +237,15 @@ struct pc_easu  { float ndc[4]; uint32_t con0[4], con1[4], con2[4], con3[4]; flo
 struct pc_rcas  { float ndc[4]; uint32_t con[4]; float outW, outH; };
 struct pc_res   { float ndc[4]; float res[2]; float extra; float pad; };
 struct pc_smaa  { float ndc[4]; float metrics[4]; };
+struct pc_crt   { float ndc[4]; float res[2]; float src_res[2]; float curvature; float pad[3]; };
 struct pc_color { float ndc[4]; float b, c, g, s; };
 struct pc_toon_color {
     float ndc[4]; float res[2]; float b, c, g, s;
 };
 _Static_assert(sizeof(struct pc_toon_color) == 40,
                "toon_color push constants layout mismatch");
+_Static_assert(sizeof(struct pc_crt) == 48,
+               "crt push constants layout mismatch");
 #define PC_MAX_SIZE sizeof(struct pc_easu)
 
 static uint32_t packf(float f) { uint32_t u; memcpy(&u, &f, 4); return u; }
@@ -257,8 +279,24 @@ static VkDescriptorSetLayout g_dsl;
 static VkPipelineLayout g_pl;
 static VkDescriptorPool g_dpool;
 static VkSampler g_sampler;
-enum { P_SGSR, P_SGSR_HQ, P_NIS, P_EASU, P_RCAS, P_CAS, P_COLOR, P_FXAA, P_FXAA_TOON, P_SMAA_EDGE, P_SMAA_WEIGHTS, P_SMAA_BLEND, P_TOON, P_TOON_COLOR, P_HDR, P_NTSC, P_CRT, P_DEBAND, P_NIS_LUMA, P_COUNT };
+enum { P_SGSR, P_SGSR_HQ, P_NIS, P_EASU, P_RCAS, P_CAS, P_COLOR, P_FXAA, P_FXAA_TOON, P_SMAA_EDGE, P_SMAA_WEIGHTS, P_SMAA_BLEND, P_TOON, P_TOON_COLOR, P_HDR, P_NTSC, P_CRT, P_CRT_GLOW_H, P_CRT_GLOW_V, P_CRT_NEW_PIXIE, P_CRT_GUEST, P_CRT_LOTTES, P_CRT_PVM, P_CRT_LCD, P_CRT_HYLLIAN, P_CRT_GEOM, P_DEBAND, P_NIS_LUMA, P_COUNT };
 static VkPipeline g_pipe[P_COUNT];
+static unsigned char g_crt_pipe_attempted[P_COUNT];
+static int g_crt_pipe_mode;
+
+static int crt_needs_glow(int crt) { return (crt >= 2 && crt <= 5) || crt == 7 || crt == 8; }
+static int crt_variant_slot(int crt) {
+    switch (crt) {
+    case 2: return P_CRT_NEW_PIXIE;
+    case 3: return P_CRT_GUEST;
+    case 4: return P_CRT_LOTTES;
+    case 5: return P_CRT_PVM;
+    case 6: return P_CRT_LCD;
+    case 7: return P_CRT_HYLLIAN;
+    case 8: return P_CRT_GEOM;
+    default: return P_CRT;
+    }
+}
 struct fx_scene { VkImage img; VkImageView view; VkDescriptorSet ds; int w, h; };
 struct fx_context {
     struct fx_target targets[2], mid, nissrc;
@@ -273,6 +311,7 @@ static int g_context;
 static struct fx_target g_smaa_edges, g_smaa_weights, g_smaa_area, g_smaa_search;
 static VkBuffer g_smaa_buf;
 static VkDeviceMemory g_smaa_mem;
+static struct fx_target g_crt_glow_a, g_crt_glow_b;
 /* Half set: NIS = nis_luma prepass (scene rgb + luma in alpha, scene size) into g_nissrc, then
  * nis3 gathers its luma from that alpha, its coefficient banks (nis_coef.h) in a uniform buffer
  * at descriptor set 1 (g_pl_nis = {g_dsl, g_coef_dsl}, same push-constant range as g_pl).
@@ -357,33 +396,49 @@ static int target_ensure_format(struct fx_target *t, int w, int h,
                             .arrayLayers = 1, .samples = VK_SAMPLE_COUNT_1_BIT, .tiling = VK_IMAGE_TILING_OPTIMAL,
                             .usage = usage,
                             .sharingMode = VK_SHARING_MODE_EXCLUSIVE, .initialLayout = VK_IMAGE_LAYOUT_UNDEFINED};
-    VkResult r = g_vk.CreateImage(g_dev, &ii, NULL, &t->img);
-    if (r != VK_SUCCESS) { droiddeck_log("error", "effects: %s image %dx%d: vkCreateImage %d", what, w, h, (int)r); return -1; }
+    VkImage img = VK_NULL_HANDLE;
+    VkDeviceMemory mem = VK_NULL_HANDLE;
+    VkImageView view = VK_NULL_HANDLE;
+    VkFramebuffer fb = VK_NULL_HANDLE;
+    VkDescriptorSet ds = VK_NULL_HANDLE;
+    VkResult r = g_vk.CreateImage(g_dev, &ii, NULL, &img);
+    if (r != VK_SUCCESS) {
+        droiddeck_log("error", "effects: %s image %dx%d: vkCreateImage %d", what, w, h, (int)r);
+        return -1;
+    }
     VkMemoryRequirements req;
-    g_vk.GetImageMemoryRequirements(g_dev, t->img, &req);
+    g_vk.GetImageMemoryRequirements(g_dev, img, &req);
     int idx = memtype(req.memoryTypeBits, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT);
     if (idx < 0) idx = memtype(req.memoryTypeBits, 0);
     VkMemoryAllocateInfo mai = {.sType = VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO, .allocationSize = req.size,
                                 .memoryTypeIndex = (uint32_t)(idx < 0 ? 0 : idx)};
-    r = g_vk.AllocateMemory(g_dev, &mai, NULL, &t->mem);
+    r = g_vk.AllocateMemory(g_dev, &mai, NULL, &mem);
     if (r != VK_SUCCESS) {
         droiddeck_log("error", "effects: %s image %dx%d (%llu bytes): vkAllocateMemory %d", what, w, h,
                    (unsigned long long)req.size, (int)r);
-        target_destroy(t); return -1;
+        mem = VK_NULL_HANDLE;
+        goto fail;
     }
-    r = g_vk.BindImageMemory(g_dev, t->img, t->mem, 0);
+    r = g_vk.BindImageMemory(g_dev, img, mem, 0);
     if (r != VK_SUCCESS) {
         droiddeck_log("error", "effects: %s image %dx%d: vkBindImageMemory %d", what, w, h, (int)r);
-        target_destroy(t); return -1;
+        goto fail;
     }
-    if (!(t->view = make_view(t->img, format))) { target_destroy(t); return -1; }
+    if (!(view = make_view(img, format))) goto fail;
     VkFramebufferCreateInfo fi = {.sType = VK_STRUCTURE_TYPE_FRAMEBUFFER_CREATE_INFO, .renderPass = render_pass,
-                                  .attachmentCount = 1, .pAttachments = &t->view, .width = (uint32_t)w,
+                                  .attachmentCount = 1, .pAttachments = &view, .width = (uint32_t)w,
                                   .height = (uint32_t)h, .layers = 1};
-    if (render_pass && g_vk.CreateFramebuffer(g_dev, &fi, NULL, &t->fb) != VK_SUCCESS) { target_destroy(t); return -1; }
-    if (!(t->ds = alloc_ds(t->view))) { target_destroy(t); return -1; }
-    t->w = w; t->h = h;
+    if (render_pass && g_vk.CreateFramebuffer(g_dev, &fi, NULL, &fb) != VK_SUCCESS) { fb = VK_NULL_HANDLE; goto fail; }
+    if (!(ds = alloc_ds(view))) goto fail;
+    *t = (struct fx_target){.img = img, .mem = mem, .view = view, .fb = fb, .ds = ds, .w = w, .h = h};
     return 0;
+fail:
+    if (ds) g_vk.FreeDescriptorSets(g_dev, g_dpool, 1, &ds);
+    if (fb) g_vk.DestroyFramebuffer(g_dev, fb, NULL);
+    if (view) g_vk.DestroyImageView(g_dev, view, NULL);
+    if (img) g_vk.DestroyImage(g_dev, img, NULL);
+    if (mem) g_vk.FreeMemory(g_dev, mem, NULL);
+    return -1;
 }
 
 static int target_ensure(struct fx_target *t, int w, int h,
@@ -636,6 +691,7 @@ static void objects_destroy(void) {
     g_context = saved;
     queued_release();
     target_destroy(&g_smaa_edges); target_destroy(&g_smaa_weights);
+    target_destroy(&g_crt_glow_a); target_destroy(&g_crt_glow_b);
     smaa_tables_destroy();
     if (vkp_completion_unknown()) return;
     for (int i = 0; i < P_COUNT; i++) { if (g_pipe[i]) g_vk.DestroyPipeline(g_dev, g_pipe[i], NULL); g_pipe[i] = VK_NULL_HANDLE; }
@@ -651,6 +707,8 @@ static void objects_destroy(void) {
     g_sampler = VK_NULL_HANDLE; g_rp = VK_NULL_HANDLE;
     g_smaa_edge_rp = VK_NULL_HANDLE; g_smaa_weights_rp = VK_NULL_HANDLE;
     g_nis_fast = 0; g_nis_attempted = 0; g_upscale_half = 0;
+    memset(g_crt_pipe_attempted, 0, sizeof(g_crt_pipe_attempted));
+    g_crt_pipe_mode = 0;
     g_ready = 0;
 }
 
@@ -729,15 +787,17 @@ static int objects_ensure(void) {
     VkPipelineLayoutCreateInfo pli = {.sType = VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO, .setLayoutCount = 3, .pSetLayouts = set_layouts,
                                       .pushConstantRangeCount = 1, .pPushConstantRanges = &pcr};
     if (g_vk.CreatePipelineLayout(g_dev, &pli, NULL, &g_pl) != VK_SUCCESS) goto fail;
-    VkDescriptorPoolSize ps = {VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, FX_CONTEXTS * 5 + 4 + VKP_QUEUE_FRAMES};
+    VkDescriptorPoolSize ps = {VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, FX_CONTEXTS * 5 + 6 + VKP_QUEUE_FRAMES};
     VkDescriptorPoolCreateInfo dpi = {.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO,
-                                      .flags = VK_DESCRIPTOR_POOL_CREATE_FREE_DESCRIPTOR_SET_BIT, .maxSets = FX_CONTEXTS * 5 + 4 + VKP_QUEUE_FRAMES,
+                                      .flags = VK_DESCRIPTOR_POOL_CREATE_FREE_DESCRIPTOR_SET_BIT, .maxSets = FX_CONTEXTS * 5 + 6 + VKP_QUEUE_FRAMES,
                                       .poolSizeCount = 1, .pPoolSizes = &ps};
     if (g_vk.CreateDescriptorPool(g_dev, &dpi, NULL, &g_dpool) != VK_SUCCESS) goto fail;
 
     g_upscale_half = upscale_half_set();
     g_nis_fast = 0;
     g_nis_attempted = 0;
+    memset(g_crt_pipe_attempted, 0, sizeof(g_crt_pipe_attempted));
+    g_crt_pipe_mode = 0;
     g_ready = 1;
     droiddeck_log("effects", "shared resources ready on %s; effect pipelines are created when needed", vkp_gpu_name());
     return 0;
@@ -827,6 +887,43 @@ static int pipelines_ensure(int spatial, const struct fx_settings *s) {
     if (s->hdr_on) MK(1, P_HDR, hdr_code, "hdr");
     if (s->ntsc) MK(1, P_NTSC, ntsc_code, "ntsc");
     if (s->crt) MK(1, P_CRT, crt_code, "crt");
+    if (s->crt != g_crt_pipe_mode) {
+        memset(g_crt_pipe_attempted, 0, sizeof(g_crt_pipe_attempted));
+        g_crt_pipe_mode = s->crt;
+    }
+    if (s->crt >= 2 && s->crt <= 8) {
+        int vert_failed = 0;
+#define MK_OPT(slot, code, name) do { \
+        if (!g_pipe[slot] && !g_crt_pipe_attempted[slot]) { \
+            g_crt_pipe_attempted[slot] = 1; \
+            if (!vert && !vert_failed) { \
+                vert = shader(upscale_vert_code, sizeof(upscale_vert_code)); \
+                if (!vert) { \
+                    vert_failed = 1; \
+                    droiddeck_log("error", "effects: vertex shader failed for optional CRT pipeline %s; falling back to Classic CRT", name); \
+                } \
+            } \
+            if (vert) { \
+                g_pipe[slot] = post_pipeline_for_renderpass(vert, code, sizeof(code), g_rp, name, g_pl); \
+                if (!g_pipe[slot]) \
+                    droiddeck_log("error", "effects: optional CRT pipeline %s failed to build; falling back to Classic CRT", name); \
+            } \
+        } \
+    } while (0)
+        if (crt_needs_glow(s->crt)) {
+            MK_OPT(P_CRT_GLOW_H, crt_glow_h_code, "crt_glow_h");
+            MK_OPT(P_CRT_GLOW_V, crt_glow_v_code, "crt_glow_v");
+            if (s->crt == 2) MK_OPT(P_CRT_NEW_PIXIE, crt_new_pixie_code, "crt_new_pixie");
+            else if (s->crt == 3) MK_OPT(P_CRT_GUEST, crt_guest_code, "crt_guest");
+            else if (s->crt == 4) MK_OPT(P_CRT_LOTTES, crt_lottes_code, "crt_lottes");
+            else if (s->crt == 5) MK_OPT(P_CRT_PVM, crt_pvm_code, "crt_pvm");
+            else if (s->crt == 7) MK_OPT(P_CRT_HYLLIAN, crt_hyllian_code, "crt_hyllian");
+            else MK_OPT(P_CRT_GEOM, crt_geom_code, "crt_geom");
+        } else if (s->crt == 6) {
+            MK_OPT(P_CRT_LCD, crt_lcd_code, "crt_lcd");
+        }
+#undef MK_OPT
+    }
     if (deband_active(s)) MK(1, P_DEBAND, deband_code, "deband");
 #undef MK
 #undef MKL
@@ -959,6 +1056,24 @@ static VkImage effects_run(VkCommandBuffer cmd, VkImage scene, int scene_w, int 
             if (vkp_completion_unknown()) return VK_NULL_HANDLE;
             droiddeck_log("error", "effects: SMAA scratch allocation failed; falling back to FXAA");
             snapshot.aa_mode = 1;
+            s = &snapshot;
+        }
+        if (s->crt >= 2 && s->crt <= 8) {
+            int p = crt_variant_slot(s->crt);
+            int ready = g_pipe[p] != VK_NULL_HANDLE &&
+                (!crt_needs_glow(s->crt) || (g_pipe[P_CRT_GLOW_H] != VK_NULL_HANDLE && g_pipe[P_CRT_GLOW_V] != VK_NULL_HANDLE));
+            if (!ready) {
+                snapshot.crt = 1;
+                s = &snapshot;
+            }
+        }
+        int glow_w = cw > 1 ? cw / 2 : 1, glow_h = ch > 1 ? ch / 2 : 1;
+        if (crt_needs_glow(s->crt) &&
+            (target_ensure(&g_crt_glow_a, glow_w, glow_h, FX_SCRATCH_USAGE, "CRT glow A") != 0 ||
+             target_ensure(&g_crt_glow_b, glow_w, glow_h, FX_SCRATCH_USAGE, "CRT glow B") != 0)) {
+            if (vkp_completion_unknown()) return VK_NULL_HANDLE;
+            droiddeck_log("error", "effects: CRT glow scratch allocation failed; falling back to Classic CRT");
+            snapshot.crt = 1;
             s = &snapshot;
         }
 
@@ -1119,10 +1234,43 @@ static VkImage effects_run(VkCommandBuffer cmd, VkImage scene, int scene_w, int 
             }
             case FX_CAS: pr.extra = (float)s->cas_pct / 100.0f; pass(cmd, g_pipe[P_CAS], dst, cur_ds, &pr, sizeof(pr)); break;
             case FX_HDR: pass(cmd, g_pipe[P_HDR], dst, cur_ds, &pr, sizeof(pr)); break;
-            case FX_NTSC:
-                pass(cmd, g_pipe[P_NTSC], dst, cur_ds, &pr, sizeof(pr));
+            case FX_NTSC: {
+                struct pc_crt pc = {0};
+                SET_NDC(pc);
+                pc.res[0] = (float)cw; pc.res[1] = (float)ch;
+                pc.src_res[0] = (float)scene_w; pc.src_res[1] = (float)scene_h;
+                pass(cmd, g_pipe[P_NTSC], dst, cur_ds, &pc, sizeof(pc));
                 break;
-            case FX_CRT: pass(cmd, g_pipe[P_CRT], dst, cur_ds, &pr, sizeof(pr)); break;
+            }
+            case FX_CRT: {
+                struct pc_crt pc = {0};
+                SET_NDC(pc);
+                pc.res[0] = (float)cw; pc.res[1] = (float)ch;
+                pc.src_res[0] = (float)scene_w; pc.src_res[1] = (float)scene_h;
+                pc.curvature = s->crt_curvature ? 1.0f : 0.0f;
+                if (crt_needs_glow(s->crt)) {
+                    struct pc_res gpr = {0};
+                    SET_NDC(gpr);
+                    gpr.res[0] = (float)g_crt_glow_a.w;
+                    gpr.res[1] = (float)g_crt_glow_a.h;
+                    VkViewport glow_vp = {0, 0, (float)g_crt_glow_a.w, (float)g_crt_glow_a.h, 0, 1};
+                    VkRect2D glow_sc = {{0, 0}, {(uint32_t)g_crt_glow_a.w, (uint32_t)g_crt_glow_a.h}};
+                    g_vk.CmdSetViewport(cmd, 0, 1, &glow_vp);
+                    g_vk.CmdSetScissor(cmd, 0, 1, &glow_sc);
+                    pass(cmd, g_pipe[P_CRT_GLOW_H], &g_crt_glow_a, cur_ds, &gpr, sizeof(gpr));
+                    pass(cmd, g_pipe[P_CRT_GLOW_V], &g_crt_glow_b, g_crt_glow_a.ds, &gpr, sizeof(gpr));
+                    g_vk.CmdSetViewport(cmd, 0, 1, &chain_vp);
+                    g_vk.CmdSetScissor(cmd, 0, 1, &chain_sc);
+                    int p = crt_variant_slot(s->crt);
+                    VkDescriptorSet crt_sets[2] = {cur_ds, g_crt_glow_b.ds};
+                    pass_sets(cmd, g_rp, g_pipe[p], dst, crt_sets, 2, &pc, sizeof(pc));
+                } else if (s->crt == 6) {
+                    pass(cmd, g_pipe[P_CRT_LCD], dst, cur_ds, &pc, sizeof(pc));
+                } else {
+                    pass(cmd, g_pipe[P_CRT], dst, cur_ds, &pc, sizeof(pc));
+                }
+                break;
+            }
             case FX_DEBAND: pr.extra = (float)s->deband_pct / 100.0f; pass(cmd, g_pipe[P_DEBAND], dst, cur_ds, &pr, sizeof(pr)); break;
             }
             cur = dst; cur_ds = dst->ds;

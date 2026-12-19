@@ -800,6 +800,15 @@
     <string name="drawer_fxaa">FXAA (làm mượt cạnh)</string>
     <string name="drawer_toon">Viền hoạt hình</string>
     <string name="drawer_crt">CRT</string>
+    <string name="drawer_crt_classic">Cổ điển</string>
+    <string name="drawer_crt_new_pixie">New Pixie</string>
+    <string name="drawer_crt_guest">Guest Advanced</string>
+    <string name="drawer_crt_lottes">Lottes Mask</string>
+    <string name="drawer_crt_pvm">Sony PVM</string>
+    <string name="drawer_crt_hyllian">Hyllian</string>
+    <string name="drawer_crt_geom">CRT-Geom</string>
+    <string name="drawer_crt_lcd">LCD cầm tay</string>
+    <string name="drawer_crt_curvature">Độ cong CRT</string>
     <string name="drawer_ntsc">NTSC</string>
     <string name="drawer_texture">Lọc texture</string>
     <string name="drawer_texture_hint">Game DirectX 9–11, từ lần khởi chạy kế tiếp.</string>

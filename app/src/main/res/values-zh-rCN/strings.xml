@@ -800,6 +800,15 @@
     <string name="drawer_fxaa">FXAA（边缘平滑）</string>
     <string name="drawer_toon">卡通描边</string>
     <string name="drawer_crt">CRT</string>
+    <string name="drawer_crt_classic">经典</string>
+    <string name="drawer_crt_new_pixie">New Pixie</string>
+    <string name="drawer_crt_guest">Guest Advanced</string>
+    <string name="drawer_crt_lottes">Lottes Mask</string>
+    <string name="drawer_crt_pvm">Sony PVM</string>
+    <string name="drawer_crt_hyllian">Hyllian</string>
+    <string name="drawer_crt_geom">CRT-Geom</string>
+    <string name="drawer_crt_lcd">掌机 LCD</string>
+    <string name="drawer_crt_curvature">CRT 曲率</string>
     <string name="drawer_ntsc">NTSC</string>
     <string name="drawer_texture">纹理过滤</string>
     <string name="drawer_texture_hint">DirectX 9–11 游戏，下次启动时生效。</string>

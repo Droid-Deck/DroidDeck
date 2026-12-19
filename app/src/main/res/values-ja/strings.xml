@@ -800,6 +800,15 @@
     <string name="drawer_fxaa">FXAA（エッジ平滑化）</string>
     <string name="drawer_toon">トゥーン輪郭線</string>
     <string name="drawer_crt">CRT</string>
+    <string name="drawer_crt_classic">クラシック</string>
+    <string name="drawer_crt_new_pixie">New Pixie</string>
+    <string name="drawer_crt_guest">Guest Advanced</string>
+    <string name="drawer_crt_lottes">Lottes Mask</string>
+    <string name="drawer_crt_pvm">Sony PVM</string>
+    <string name="drawer_crt_hyllian">Hyllian</string>
+    <string name="drawer_crt_geom">CRT-Geom</string>
+    <string name="drawer_crt_lcd">携帯機LCD</string>
+    <string name="drawer_crt_curvature">CRT湾曲</string>
     <string name="drawer_ntsc">NTSC</string>
     <string name="drawer_texture">テクスチャフィルタリング</string>
     <string name="drawer_texture_hint">DirectX 9～11のゲーム、次回の起動から有効。</string>

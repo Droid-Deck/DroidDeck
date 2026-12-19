@@ -76,7 +76,9 @@ static void VKAPI_CALL begin_pass(VkCommandBuffer c, const VkRenderPassBeginInfo
 static void VKAPI_CALL viewport(VkCommandBuffer c, uint32_t f, uint32_t n, const VkViewport *v) {}
 static void VKAPI_CALL scissor(VkCommandBuffer c, uint32_t f, uint32_t n, const VkRect2D *v) {}
 static unsigned area_copies, search_copies, weight_passes;
+static VkPipeline last_bound_pipeline;
 static void VKAPI_CALL bind_pipeline(VkCommandBuffer c, VkPipelineBindPoint b, VkPipeline p) {
+    last_bound_pipeline = p;
     if (p != g_pipe[P_SMAA_WEIGHTS]) return;
     weight_passes++;
     assert(area_copies == weight_passes && search_copies == weight_passes);
@@ -119,7 +121,7 @@ static void check_smaa_tables(void) {
     for (int k = 0; k < 3; k++) {
         targets[k]->img = (VkImage)(uintptr_t)(30 + k); targets[k]->w = 1280; targets[k]->h = 720;
     }
-    vkp_effects_set_screen(0, 0, 1, 100, 2, 0, 0, 0);
+    vkp_effects_set_screen(0, 0, 1, 100, 2, 0, 0, 0, 0);
     for (unsigned frame = 1; frame <= 2; frame++) {
         int w, h;
         assert(vkp_effects_run(VK_NULL_HANDLE, (VkImage)(uintptr_t)10, 1280, 720, 1280, 720, &w, &h) == g_t[0].img);
@@ -129,7 +131,8 @@ static void check_smaa_tables(void) {
 
 static VkResult VKAPI_CALL fail_create_image(VkDevice dev, const VkImageCreateInfo *info,
                                              const VkAllocationCallbacks *alloc, VkImage *out) {
-    (void)dev; (void)info; (void)alloc; (void)out;
+    (void)dev; (void)info; (void)alloc;
+    *out = (VkImage)(uintptr_t)0xdead;
     return VK_ERROR_OUT_OF_DEVICE_MEMORY;
 }
 
@@ -140,7 +143,7 @@ static void check_settle_quarantine(void) {
     g_rp = (VkRenderPass)(uintptr_t)5;
     g_pipe[P_COLOR] = (VkPipeline)(uintptr_t)7;
     g_ready = 1;
-    vkp_effects_set_screen(0.1f, 0, 1, 100, 0, 0, 0, 0);
+    vkp_effects_set_screen(0.1f, 0, 1, 100, 0, 0, 0, 0, 0);
     VkImage input = (VkImage)(uintptr_t)10;
     int w = 0, h = 0;
 
@@ -165,6 +168,96 @@ static void check_settle_quarantine(void) {
 
     fail_settle = 0;
     completion_unknown = 0;
+    g_t[0] = (struct fx_target){0};
+}
+
+static int fail_shader_create;
+static VkResult VKAPI_CALL stub_create_shader(VkDevice dev, const VkShaderModuleCreateInfo *info,
+                                              const VkAllocationCallbacks *alloc, VkShaderModule *out) {
+    (void)dev; (void)info; (void)alloc;
+    if (fail_shader_create) {
+        *out = (VkShaderModule)(uintptr_t)0xbeef;
+        return VK_ERROR_OUT_OF_HOST_MEMORY;
+    }
+    *out = (VkShaderModule)(uintptr_t)55;
+    return VK_SUCCESS;
+}
+static void VKAPI_CALL stub_destroy_shader(VkDevice dev, VkShaderModule mod, const VkAllocationCallbacks *alloc) {
+    (void)dev; (void)mod; (void)alloc;
+}
+static int succeed_pipeline_create;
+static VkResult VKAPI_CALL stub_create_pipeline(VkDevice dev, VkPipelineCache cache, uint32_t count,
+                                                const VkGraphicsPipelineCreateInfo *infos,
+                                                const VkAllocationCallbacks *alloc, VkPipeline *out) {
+    (void)dev; (void)cache; (void)count; (void)infos; (void)alloc;
+    if (succeed_pipeline_create) {
+        *out = (VkPipeline)(uintptr_t)74;
+        return VK_SUCCESS;
+    }
+    *out = VK_NULL_HANDLE;
+    return VK_ERROR_OUT_OF_HOST_MEMORY;
+}
+
+static void check_crt_fallback(void) {
+    record_into_stubs();
+    g_vk.CreateShaderModule = stub_create_shader;
+    g_vk.DestroyShaderModule = stub_destroy_shader;
+    g_vk.CreateGraphicsPipelines = stub_create_pipeline;
+    g_vk.CreateImage = fail_create_image;
+    g_vk.DestroyImage = destroy_image;
+    g_rp = (VkRenderPass)(uintptr_t)5;
+    g_pipe[P_CRT] = (VkPipeline)(uintptr_t)70;
+    g_ready = 1;
+    g_t[0].img = (VkImage)(uintptr_t)30;
+    g_t[0].w = 1280;
+    g_t[0].h = 720;
+    VkImage input = (VkImage)(uintptr_t)10;
+    int w = 0, h = 0;
+
+    /* Vertex shader failure for an optional CRT preset keeps Classic active instead of disabling the chain. */
+    fail_shader_create = 1;
+    vkp_effects_set_screen(0, 0, 1, 100, 0, 0, 6, 0, 0);
+    last_bound_pipeline = VK_NULL_HANDLE;
+    assert(vkp_effects_run(VK_NULL_HANDLE, input, 1280, 720, 1280, 720, &w, &h) == g_t[0].img);
+    assert(g_ready == 1 && g_pipe[P_CRT] == (VkPipeline)(uintptr_t)70 && last_bound_pipeline == g_pipe[P_CRT]);
+    fail_shader_create = 0;
+
+    /* Failing to compile an optional CRT variant falls back to Classic, and reselecting recovers once creation succeeds. */
+    vkp_effects_set_screen(0, 0, 1, 100, 0, 0, 8, 1, 0);
+    last_bound_pipeline = VK_NULL_HANDLE;
+    assert(vkp_effects_run(VK_NULL_HANDLE, input, 1280, 720, 1280, 720, &w, &h) == g_t[0].img);
+    assert(g_ready == 1 && last_bound_pipeline == g_pipe[P_CRT]);
+    vkp_effects_set_screen(0, 0, 1, 100, 0, 0, 1, 0, 0);
+    assert(vkp_effects_run(VK_NULL_HANDLE, input, 1280, 720, 1280, 720, &w, &h) == g_t[0].img);
+    succeed_pipeline_create = 1;
+    vkp_effects_set_screen(0, 0, 1, 100, 0, 0, 6, 0, 0);
+    assert(vkp_effects_run(VK_NULL_HANDLE, input, 1280, 720, 1280, 720, &w, &h) == g_t[0].img);
+    assert(g_pipe[P_CRT_LCD] == (VkPipeline)(uintptr_t)74 && last_bound_pipeline == g_pipe[P_CRT_LCD]);
+    succeed_pipeline_create = 0;
+
+    /* Failed glow vkCreateImage leaves target handle NULL (never commits undefined Vulkan output). */
+    g_pipe[P_CRT_GLOW_H] = (VkPipeline)(uintptr_t)71;
+    g_pipe[P_CRT_GLOW_V] = (VkPipeline)(uintptr_t)72;
+    g_pipe[P_CRT_GEOM] = (VkPipeline)(uintptr_t)73;
+    vkp_effects_set_screen(0, 0, 1, 100, 0, 0, 8, 1, 0);
+    assert(vkp_effects_run(VK_NULL_HANDLE, input, 1280, 720, 1280, 720, &w, &h) == g_t[0].img);
+    assert(g_crt_glow_a.img == VK_NULL_HANDLE && last_bound_pipeline == g_pipe[P_CRT]);
+
+    /* If CRT glow target resize quarantines the device during settle, stop immediately instead of running Classic. */
+    g_crt_glow_a.img = (VkImage)(uintptr_t)81;
+    g_crt_glow_a.w = 320;
+    g_crt_glow_a.h = 180;
+    fail_settle = 1;
+    barrier_calls = 0;
+    last_bound_pipeline = VK_NULL_HANDLE;
+    assert(vkp_effects_run(VK_NULL_HANDLE, input, 1280, 720, 1280, 720, &w, &h) == VK_NULL_HANDLE);
+    assert(completion_unknown == 1);
+    assert(barrier_calls == 0);
+    assert(last_bound_pipeline == VK_NULL_HANDLE);
+
+    fail_settle = 0;
+    completion_unknown = 0;
+    g_crt_glow_a = (struct fx_target){0};
     g_t[0] = (struct fx_target){0};
 }
 
@@ -248,6 +341,8 @@ int main(int argc, char **argv) {
         check_generated_settings_and_layout();
     } else if (!strcmp(argv[1], "settle-quarantine")) {
         check_settle_quarantine();
+    } else if (!strcmp(argv[1], "crt-fallback")) {
+        check_crt_fallback();
     } else if (!strcmp(argv[1], "smaa-tables")) {
         check_smaa_tables();
     } else if (!strcmp(argv[1], "generated")) {
