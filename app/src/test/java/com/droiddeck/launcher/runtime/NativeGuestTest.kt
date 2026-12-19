@@ -48,6 +48,17 @@ class NativeGuestTest {
     }
 
     @Test
+    fun aWorkerShellKeepsTheHookWhateverPreloadTheCallerSet() {
+        val root = rootWithLoader()
+        val hook = NativeGuest.hook(root).path
+        assertEquals(hook, NativeGuest.preloadWithHook(root, null))
+        assertEquals(hook, NativeGuest.preloadWithHook(root, " "))
+        assertEquals("/r/session.so:/r/user.so:$hook", NativeGuest.preloadWithHook(root, "/r/session.so /r/user.so"))
+        assertEquals("$hook.extra:$hook", NativeGuest.preloadWithHook(root, "$hook.extra"))
+        assertEquals("/r/session.so:$hook /r/user.so", NativeGuest.preloadWithHook(root, "/r/session.so:$hook /r/user.so"))
+    }
+
+    @Test
     fun commandRunsTheProgramThroughTheRootfsLoader() {
         val root = rootWithLoader()
         val command = NativeGuest.command(root, "/usr/bin/env", listOf("-i", "A=1"))
