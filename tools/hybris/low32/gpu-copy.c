@@ -1,7 +1,6 @@
-/* Same standalone GPU-copy probe built as Linux AArch64 and Windows x86.
- * Tests actual Vulkan buffers, complete data comparison, noncoherent cache
- * operations, remapping with an offset and queue completion. No Steam API.
- */
+// Same standalone GPU-copy probe built as Linux AArch64 and Windows x86.
+// Tests actual Vulkan buffers, complete data comparison, noncoherent cache
+// operations, remapping with an offset and queue completion. No Steam API.
 #define VK_NO_PROTOTYPES
 #ifdef _WIN32
 #include <windows.h>
@@ -33,7 +32,7 @@ DFNS(DECL)
 int main(int argc,char **argv)
 {
 #ifdef _WIN32
-    /* Wine/Proton can detach the Windows console from the Linux pipe. */
+    // Wine/Proton can detach the Windows console from the Linux pipe.
     if(argc>3 && !freopen(argv[3],"w",stdout)) return 4;
 #endif
     setvbuf(stdout,NULL,_IONBF,0);
@@ -117,7 +116,7 @@ int main(int argc,char **argv)
     VkFenceCreateInfo fci={.sType=VK_STRUCTURE_TYPE_FENCE_CREATE_INFO};
     CHECK(pCreateFence(device,&fci,NULL,&fence));VkQueue queue;pGetDeviceQueue(device,family,0,&queue);
     for(unsigned k=0;k<4;k++){
-      /* Alternate full mapping and a 64KiB aligned offset, preserving every word. */
+      // Alternate full mapping and a 64KiB aligned offset, preserving every word.
       VkDeviceSize offset=(k&1)?65536:0,span=bytes-offset;
       for(unsigned j=0;j<2;j++){
         CHECK(pMapMemory(device,memories[j],offset,VK_WHOLE_SIZE,0,&mapped[j]));
