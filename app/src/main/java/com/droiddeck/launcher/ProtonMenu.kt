@@ -61,7 +61,7 @@ internal class ProtonMenu(
     fun installProton(id: String, automatic: Boolean = false) {
         val tool = ProtonExtras.tools.firstOrNull { it.id == id } ?: return
         if (protonBusyId != null || ProtonExtras.installInProgress || SessionState.running) return
-        ProtonExtras.unqueue(activity, tool)
+        if (!automatic) ProtonExtras.unqueue(activity, tool)
         Operation.yielding = false
         Operation.automaticId = if (automatic) id else null
         protonBusyId = id

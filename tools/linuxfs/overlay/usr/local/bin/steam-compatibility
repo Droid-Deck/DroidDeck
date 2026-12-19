@@ -363,7 +363,8 @@ dd_anticheat() {
     [ -x "$d/proton" ] && dd_x86_64_proton "$d" && printf '%s/%s\\n' "$PWD" "$d"
   done | sort -V | tail -n 1)
   if [ -z "$tool" ]; then
-    echo "droiddeck-proton: anti-cheat files in ${found#$game/}; no x86-64 DroidDeck-Proton is installed, so this launch stays on ARM64" >&2
+    grep -qs '^anticheat\\( \\|$\\)' /root/.dd-proton-extra || printf 'anticheat\\n' >> /root/.dd-proton-extra
+    echo "droiddeck-proton: anti-cheat files in ${found#$game/}; no x86-64 DroidDeck-Proton is installed, so this launch stays on ARM64 and the x86-64 build is queued for download" >&2
     return 0
   fi
   if [ -n "$eac" ] && runtime=$(dd_anticheat_runtime "${PROTON_EAC_RUNTIME:-}" "Proton EasyAntiCheat Runtime" easyanticheat_x64.so); then
