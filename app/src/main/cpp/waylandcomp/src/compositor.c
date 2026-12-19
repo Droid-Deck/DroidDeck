@@ -1042,15 +1042,23 @@ static int g_framegen_layer_said;
 static int g_framegen_layer;
 extern void droiddeck_on_game_program(int pid, const char *program);
 
+static struct vkp_image *shm_image_for(struct vkp_image *old, int w, int h) {
+    if (old && vkp_image_width(old) == w && vkp_image_height(old) == h && vkp_image_mapped(old)) return old;
+    struct vkp_image *fresh = vkp_image_create_shm(w, h);
+    if (fresh) {
+        if (old) vkp_image_destroy(old);
+        return fresh;
+    }
+    if (old && vkp_image_width(old) == w && vkp_image_height(old) == h) return old;
+    if (old) vkp_image_destroy(old);
+    return NULL;
+}
+
 static void take_shm(struct surface *s, struct wl_shm_buffer *shm, struct wl_resource *buffer) {
     int32_t w = wl_shm_buffer_get_width(shm), h = wl_shm_buffer_get_height(shm);
     int32_t stride = wl_shm_buffer_get_stride(shm);
 
-    if (s->shm_img && (vkp_image_width(s->shm_img) != w || vkp_image_height(s->shm_img) != h || !vkp_image_mapped(s->shm_img))) {
-        vkp_image_destroy(s->shm_img);
-        s->shm_img = NULL;
-    }
-    if (!s->shm_img) s->shm_img = vkp_image_create_shm(w, h);
+    s->shm_img = shm_image_for(s->shm_img, w, h);
     if (s->shm_img) {
         wl_shm_buffer_begin_access(shm);
         vkp_image_upload_shm(s->shm_img, wl_shm_buffer_get_data(shm), stride);
@@ -1096,11 +1104,7 @@ static void take_shm(struct surface *s, struct wl_shm_buffer *shm, struct wl_res
 }
 
 static void take_pixel(struct surface *s, const uint8_t bgra[4], struct wl_resource *buffer) {
-    if (s->shm_img && (vkp_image_width(s->shm_img) != 1 || vkp_image_height(s->shm_img) != 1 || !vkp_image_mapped(s->shm_img))) {
-        vkp_image_destroy(s->shm_img);
-        s->shm_img = NULL;
-    }
-    if (!s->shm_img) s->shm_img = vkp_image_create_shm(1, 1);
+    s->shm_img = shm_image_for(s->shm_img, 1, 1);
     if (s->shm_img) vkp_image_upload_shm(s->shm_img, bgra, 4);
     send_buffer_release(buffer);
     s->buf_w = 1;
