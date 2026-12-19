@@ -35,6 +35,8 @@ object PortsState {
     // Every installed build of each port; [installed] holds the first (the one DroidDeck last installed).
     var installedAll by mutableStateOf<Map<String, List<PortApk.Installed>>>(emptyMap())
         private set
+    var packageConflicts by mutableStateOf<Map<String, Set<String>>>(emptyMap())
+        private set
     var incompatible by mutableStateOf<Set<String>>(emptySet())
         private set
     var errors by mutableStateOf<Map<String, String>>(emptyMap())
@@ -190,14 +192,16 @@ object PortsState {
             val copies = runCatching { PortMatch.copies(app) }.getOrDefault(emptyList())
             val index = PortMatch.Index(copies)
             val matches = list.associate { it.id to PortMatch.find(it, index) }.filterValues { it.isNotEmpty() }
-            val all = list.associate { p -> p.id to PortApk.installedAll(app, p) }.filterValues { it.isNotEmpty() }
+            val scanned = list.associate { p -> p.id to PortApk.scanInstalled(app, p) }
+            val all = scanned.mapValues { it.value.installed }.filterValues { it.isNotEmpty() }
+            val conflicts = scanned.mapValues { it.value.packageConflicts }.filterValues { it.isNotEmpty() }
             val inst = all.mapValues { it.value.first() }
             val bad = PortApk.incompatible(app)
             val (copied, gone) = readDelivered(app)
             val sees = runCatching { !com.droiddeck.launcher.files.AllFilesAccess.missing() }.getOrDefault(false)
             loadPartial(app, prune = sees)
             main.post {
-                ports = list; found = matches; installed = inst; installedAll = all; incompatible = bad
+                ports = list; found = matches; installed = inst; installedAll = all; packageConflicts = conflicts; incompatible = bad
                 // A record made since the check stays.
                 delivered = copied + delivered.filter { (key, path) -> gone[key] != path || (markedAt[key] ?: 0) > since }
                 loading = false; loaded = loaded || !offline
@@ -218,12 +222,14 @@ object PortsState {
         // Before the first catalog there is nothing to check; the refresh that publishes it checks again afterwards.
         if (list.isEmpty()) { installedAgain = true; return }
         worker.execute {
-            val all = list.associate { p -> p.id to PortApk.installedAll(app, p) }.filterValues { it.isNotEmpty() }
+            val scanned = list.associate { p -> p.id to PortApk.scanInstalled(app, p) }
+            val all = scanned.mapValues { it.value.installed }.filterValues { it.isNotEmpty() }
+            val conflicts = scanned.mapValues { it.value.packageConflicts }.filterValues { it.isNotEmpty() }
             val inst = all.mapValues { it.value.first() }
             val bad = PortApk.incompatible(app)
             // A refresh that replaced the catalog meanwhile has published its own answer.
             // A catalog that changed meanwhile is read again rather than dropped, so a result found here isn't lost.
-            main.post { if (ports === list) { installed = inst; installedAll = all; incompatible = bad } else refreshInstalled(app) }
+            main.post { if (ports === list) { installed = inst; installedAll = all; packageConflicts = conflicts; incompatible = bad } else refreshInstalled(app) }
         }
     }
 
@@ -429,7 +435,7 @@ object PortsState {
 
     // [move]: the files leave [source] as they arrive, and the store install they came from (if any) is uninstalled.
     fun copyData(context: Context, port: PortCatalog.Port, need: PortCatalog.DataNeed?, source: File, target: File, shape: PortData.Shape,
-                 named: List<String> = emptyList(), move: Boolean = false) {
+                 named: List<String> = emptyList(), move: Boolean = false, keepExistingZip: Boolean = false) {
         val app = context.applicationContext
         // A ZIP is written beside the folder it is named after, so it holds that file, not the folder.
         val writes = if (shape == PortData.Shape.ZIP) PortData.Plan(source, target, shape).zipFile else target
@@ -461,9 +467,14 @@ object PortsState {
                             if (!DownloadQueue.stopForRemoval(app, o.key)) throw Refused(app.getString(R.string.ports_move_store_busy, o.title))
                             reserve(o.key)
                         }
+                        if (keepExistingZip && synchronized(partialLock) {
+                                PortPartial.isTreePartial(pendingEdits.applyTo(readPartial(app)), source.path)
+                            }) throw Refused(app.getString(R.string.ports_zip_source_incomplete))
                         val record = File(app.filesDir, "ports/copies/%08x.json".format(target.absolutePath.hashCode()))
                         val plan = PortData.plan(port, need, source, target, shape, named, record, move, origin?.keep.orEmpty())
-                        PortData.copy(plan, { stop.get() || handle.isCancelled }, { if (plan.result == plan.target) markPartial(app, plan.target.path) }) { p ->
+                        PortData.copy(plan, { stop.get() || handle.isCancelled },
+                            starting = { if (plan.result == plan.target) markPartial(app, plan.target.path) },
+                            keepExistingZip = keepExistingZip) { p ->
                             handle.progress(p.done, p.total, p.file)
                         }
                     } catch (e: InterruptedException) {

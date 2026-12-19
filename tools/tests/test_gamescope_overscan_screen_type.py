@@ -6,7 +6,7 @@ import unittest
 
 
 ROOT = Path(__file__).resolve().parents[2]
-PATCH = ROOT / "tools/gamescope/patches/0151-steam-overscan-only-on-external-screens.patch"
+PATCH = ROOT / "tools/gamescope/patches/0152-steam-overscan-only-on-external-screens.patch"
 
 
 def hunks():

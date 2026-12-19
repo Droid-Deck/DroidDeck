@@ -175,6 +175,7 @@ fun ComponentsPage(
     onViewProton: (String) -> Unit,
     fex: FexBuildsState = FexBuildsState(),
     fexActions: FexBuildsActions = FexBuildsActions(),
+    onUpscaler: (Library.SteamGame) -> Unit = {},
 ) {
     val colors = MaterialTheme.colorScheme
     val pal = LocalPalette.current
@@ -1045,6 +1046,7 @@ fun ComponentsPage(
                 onComponent = ::setGameComponent,
                 onEnvironment = { environmentEditor = true },
                 onWinComponents = { winComponentsOpen = false },
+                onUpscaler = { onUpscaler(g) },
                 onReset = {
                     ask(
                         ctx.getString(R.string.comp_game_reset_title, g.name),
@@ -1322,11 +1324,14 @@ private fun GameComponentOverrides(
     onComponent: (String, String?) -> Unit,
     onEnvironment: () -> Unit,
     onWinComponents: () -> Unit,
+    onUpscaler: () -> Unit,
     onReset: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
     val override = config?.let { GameEnvironment.gameFexPreset(it, game.profileKey) }
+    val upscale = config?.let { com.droiddeck.launcher.core.GameUpscaler.choice(it, game.profileKey) }
+    val npuHere = remember(game.profileKey) { com.droiddeck.launcher.session.UpscaleComponent.npuArch() != null }
     val proton = protons.firstOrNull { it.id == protonId }
     val effectiveProton = if (protonChoice == null) generalProton else proton
     val picks = remember(game.profileKey, winComponentsRevision) { WinComponents.picks(context, game.profileKey) }
@@ -1420,6 +1425,13 @@ private fun GameComponentOverrides(
                 onPick = onComponent,
                 onRuntimeOptions = onEnvironment,
             )
+            if (game.library != Library.EPIC_LAUNCHER) SettingsRow(
+                stringResource(R.string.game_upscaler_engine),
+                upscale?.let { upscaleEngineLabel(com.droiddeck.launcher.core.GameUpscaler.effectiveEngine(it.engine, npuHere)) }
+                    ?: stringResource(R.string.game_upscaler_off),
+            ) {
+                SecondaryButton(stringResource(R.string.game_env_edit), enabled = !busy, onClick = onUpscaler)
+            }
             SettingsRow(
                 stringResource(R.string.game_env_title),
                 stringResource(R.string.comp_game_environment_other_hint),
