@@ -44,12 +44,49 @@ object Soundtrack {
 
     internal fun leadingNumber(fileName: String): Int? = DIGITS.find(fileName.substringAfterLast(" - "))?.groupValues?.get(1)?.toIntOrNull()
 
+    private fun titleKey(r: Raw): String =
+        (r.tagTitle?.takeIf { it.isNotBlank() } ?: cleanTitle(r.file.name)).lowercase().filter { it.isLetterOrDigit() }
+
     private fun identity(r: Raw): String {
         val d = r.tagDisc
         val t = r.tagTrack
         if (d != null && t != null) return "n:$d:$t"
-        val title = (r.tagTitle?.takeIf { it.isNotBlank() } ?: cleanTitle(r.file.name)).lowercase().filter { it.isLetterOrDigit() }
-        return "t:$title:${leadingNumber(r.file.name)}"
+        return "t:${titleKey(r)}:${leadingNumber(r.file.name)}"
+    }
+
+    private fun identities(raws: List<Raw>): List<String> {
+        val ids = raws.map { identity(it) }
+        val noTags = raws.none { it.tagDisc != null }
+        val allFolders = raws.map { it.folder }.distinct().sortedWith(naturalOrder)
+        val allSingle = allFolders.size <= 1 && noTags
+        fun derivedDisc(r: Raw): Int = r.tagDisc ?: if (allSingle) 0 else allFolders.indexOf(r.folder) + 1
+
+        val tagged = HashMap<String, String>()
+        val ambiguous = HashSet<String>()
+        raws.forEachIndexed { i, r ->
+            val id = ids[i]
+            if (!id.startsWith("n:")) return@forEachIndexed
+            val d = r.tagDisc ?: return@forEachIndexed
+            if (r.tagTrack == null) return@forEachIndexed
+            val tk = titleKey(r)
+            if (tk.isEmpty()) return@forEachIndexed
+            val ln = leadingNumber(r.file.name) ?: return@forEachIndexed
+            val key = "$tk|$d|$ln"
+            val known = tagged[key]
+            if (known == null) tagged[key] = id else if (known != id) ambiguous += key
+        }
+        return raws.mapIndexed { i, r ->
+            val id = ids[i]
+            if (id.startsWith("n:")) return@mapIndexed id
+            if (r.tagDisc != null || r.tagTrack != null) return@mapIndexed id
+            val tk = titleKey(r)
+            val ln = leadingNumber(r.file.name) ?: return@mapIndexed id
+            if (tk.isEmpty()) return@mapIndexed id
+            val disc = derivedDisc(r)
+            val key = "$tk|$disc|$ln"
+            if (key in ambiguous) return@mapIndexed id
+            tagged[key] ?: id
+        }
     }
 
     private fun better(a: Raw, b: Raw): Raw {
@@ -69,8 +106,9 @@ object Soundtrack {
         val disc = HashMap<String, Int>()
         val track = HashMap<String, Int>()
         val title = HashMap<String, String>()
-        for (r in raws) {
-            val id = identity(r)
+        val ids = identities(raws)
+        for ((i, r) in raws.withIndex()) {
+            val id = ids[i]
             unique[id] = unique[id]?.let { better(it, r) } ?: r
             if (r.folder.isNotEmpty() && home[id].isNullOrEmpty()) home[id] = r.folder
             r.tagDisc?.let { disc.putIfAbsent(id, it) }
@@ -83,9 +121,13 @@ object Soundtrack {
                 r.durationMs, r.size,
             )
         }
-        val folders = kept.filter { it.tagDisc == null }.map { it.folder }.distinct().sortedWith(naturalOrder)
+        val adoptedFolders = raws.indices.groupBy { identity(raws[it]) }.values
+            .filter { g -> g.none { raws[it].tagDisc != null } && g.any { ids[it] != identity(raws[it]) } }
+            .map { g -> g.map { raws[it].folder }.firstOrNull { it.isNotEmpty() } ?: "" }
+        val folders = (kept.filter { it.tagDisc == null }.map { it.folder } + adoptedFolders).distinct().sortedWith(naturalOrder)
+        val noTags = kept.none { it.tagDisc != null }
         val discs = kept.groupBy { r ->
-            r.tagDisc ?: if (folders.size <= 1 && kept.none { it.tagDisc != null }) 0 else folders.indexOf(r.folder) + 1
+            r.tagDisc ?: if (folders.size <= 1 && noTags) 0 else folders.indexOf(r.folder) + 1
         }
         return discs.toSortedMap().mapValues { (disc, list) ->
             list.sortedWith(
