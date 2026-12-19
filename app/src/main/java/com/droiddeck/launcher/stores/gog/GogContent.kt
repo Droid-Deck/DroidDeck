@@ -171,7 +171,7 @@ internal object GogContent {
                 var url = item.optString("url_format")
                 params?.keys()?.forEach { key -> url = url.replace("{$key}", params.getString(key)) }
                 url.takeIf { it.startsWith("https://") }
-            }
+            }.distinct()
             check(bases.isNotEmpty()) { "GOG refused a download link" }
             out.put(id, JSONArray(bases))
         }
