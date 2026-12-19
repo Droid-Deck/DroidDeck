@@ -928,6 +928,126 @@ static int spawn_script(pid_t *pid, const char *script, struct exec_probe *probe
     return ret;
 }
 
+// glibc's file actions (posix/spawn_int.h, unchanged since 2.35)
+struct ddh_spawn_action {
+    enum { DDH_DO_CLOSE, DDH_DO_DUP2, DDH_DO_OPEN, DDH_DO_CHDIR, DDH_DO_FCHDIR, DDH_DO_CLOSEFROM, DDH_DO_TCSETPGRP } tag;
+    union {
+        struct { int fd; } close_action;
+        struct { int fd; int newfd; } dup2_action;
+        struct { int fd; char *path; int oflag; mode_t mode; } open_action;
+        struct { char *path; } chdir_action;
+        struct { int fd; } fchdir_action;
+        struct { int from; } closefrom_action;
+        struct { int fd; } setpgrp_action;
+    } action;
+};
+
+static int is_proc_fd_alias(const char *p) {
+    return strncmp(p, "/proc/self/fd/", 14) == 0 ||
+           strncmp(p, "/proc/thread-self/fd/", 21) == 0 ||
+           strncmp(p, "/dev/fd/", 8) == 0;
+}
+
+static int join_spawn_dir(char *dir, size_t cap, int *changed, const char *p) {
+    if (!p || !*p || is_proc_fd_alias(p)) return -1;
+    if (p[0] == '/') {
+        ddnatv_copy_cstr(dir, cap, p);
+        *changed = 1;
+        return 0;
+    }
+    if (!*changed) {
+        if (!getcwd(dir, cap) || dir[0] != '/') return -1;
+        *changed = 1;
+    }
+    size_t len = strlen(dir);
+    while (len > 1 && dir[len - 1] == '/') dir[--len] = '\0';
+    char joined[PATH_MAX];
+    int n = snprintf(joined, sizeof(joined), "%s%s%s", dir, (len == 1 && dir[0] == '/') ? "" : "/", p);
+    if (n < 0 || (size_t)n >= sizeof(joined) || (size_t)n >= cap || is_proc_fd_alias(joined)) return -1;
+    memcpy(dir, joined, (size_t)n + 1);
+    return 0;
+}
+
+static int resolve_spawn_dir(const struct ddh_spawn_action *a, int count,
+                             char *dir, size_t cap, int *changed) {
+    *changed = 0;
+    if (!a || count <= 0) return 0;
+    char **open_paths = NULL;
+    int rc = 0;
+    for (int i = 0; i < count; i++) {
+        if (a[i].tag == DDH_DO_CHDIR) {
+            if (join_spawn_dir(dir, cap, changed, a[i].action.chdir_action.path) != 0) { rc = -1; break; }
+        } else if (a[i].tag == DDH_DO_OPEN) {
+            const char *p = a[i].action.open_action.path;
+            if (p && *p) {
+                if (!open_paths) {
+                    open_paths = (char **)calloc((size_t)count, sizeof(*open_paths));
+                    if (!open_paths) { rc = -1; break; }
+                }
+                char tmp[PATH_MAX];
+                int tmp_changed = *changed;
+                if (tmp_changed) ddnatv_copy_cstr(tmp, sizeof(tmp), dir);
+                if (join_spawn_dir(tmp, sizeof(tmp), &tmp_changed, p) == 0) {
+                    open_paths[i] = strdup(tmp);
+                    if (!open_paths[i]) { rc = -1; break; }
+                }
+            }
+        } else if (a[i].tag == DDH_DO_FCHDIR) {
+            int fd = a[i].action.fchdir_action.fd;
+            int opened_at = -1;
+            int closed = 0;
+            for (int j = i - 1; j >= 0; j--) {
+                if (a[j].tag == DDH_DO_DUP2 && a[j].action.dup2_action.newfd == fd) {
+                    fd = a[j].action.dup2_action.fd;
+                } else if (a[j].tag == DDH_DO_OPEN && a[j].action.open_action.fd == fd) {
+                    opened_at = j;
+                    break;
+                } else if ((a[j].tag == DDH_DO_CLOSE && a[j].action.close_action.fd == fd) ||
+                           (a[j].tag == DDH_DO_CLOSEFROM && fd >= a[j].action.closefrom_action.from)) {
+                    closed = 1;
+                    break;
+                }
+            }
+            if (closed) { rc = -1; break; }
+            if (opened_at >= 0) {
+                if (!open_paths || !open_paths[opened_at]) { rc = -1; break; }
+                ddnatv_copy_cstr(dir, cap, open_paths[opened_at]);
+                *changed = 1;
+            } else {
+                char link[64], target[PATH_MAX];
+                snprintf(link, sizeof(link), "/proc/self/fd/%d", fd);
+                ssize_t (*rl)(int, const char *, char *, size_t) = real_readlinkat_fn();
+                ssize_t n = rl ? rl(AT_FDCWD, link, target, sizeof(target) - 1) : -1;
+                if (n <= 0 || target[0] != '/') { rc = -1; break; }
+                target[n] = '\0';
+                ddnatv_copy_cstr(dir, cap, target);
+                *changed = 1;
+            }
+        }
+    }
+    if (open_paths) {
+        for (int k = 0; k < count; k++) free(open_paths[k]);
+        free(open_paths);
+    }
+    return rc;
+}
+
+static const char *absolutize_spawn_path(const char *path, const posix_spawn_file_actions_t *fa,
+                                         char *buffer, size_t bufsize) {
+    if (!fa || !path || path[0] == '\0' || path[0] == '/' || is_proc_self_exe(path))
+        return absolutize_exec_path(path, buffer, bufsize);
+    const struct ddh_spawn_action *a = (const struct ddh_spawn_action *)fa->__actions;
+    char dir[PATH_MAX];
+    int changed = 0;
+    if (resolve_spawn_dir(a, fa->__used, dir, sizeof(dir), &changed) != 0 || !changed)
+        return absolutize_exec_path(path, buffer, bufsize);
+    size_t len = strlen(dir);
+    while (len > 1 && dir[len - 1] == '/') dir[--len] = '\0';
+    int n = snprintf(buffer, bufsize, "%s%s%s", dir, (len == 1 && dir[0] == '/') ? "" : "/", path);
+    if (n < 0 || (size_t)n >= bufsize) return absolutize_exec_path(path, buffer, bufsize);
+    return buffer;
+}
+
 static int ddnatv_posix_spawn(pid_t *pid, const char *path,
                               const posix_spawn_file_actions_t *file_actions,
                               const posix_spawnattr_t *attrp,
@@ -937,7 +1057,7 @@ static int ddnatv_posix_spawn(pid_t *pid, const char *path,
 
     const char *caller_path = path;
     char abs_buf[PATH_MAX];
-    path = absolutize_exec_path(path, abs_buf, sizeof(abs_buf));
+    path = absolutize_spawn_path(path, file_actions, abs_buf, sizeof(abs_buf));
 
     char buf[PATH_MAX];
     const char *target = rewrite_path(path, buf, sizeof(buf));
@@ -1103,20 +1223,6 @@ static int ddnatv_posix_spawn(pid_t *pid, const char *path,
 
 static int apply_closefrom(posix_spawn_file_actions_t *actions);
 
-// glibc's file actions (posix/spawn_int.h, unchanged since 2.35)
-struct ddh_spawn_action {
-    enum { DDH_DO_CLOSE, DDH_DO_DUP2, DDH_DO_OPEN, DDH_DO_CHDIR, DDH_DO_FCHDIR, DDH_DO_CLOSEFROM, DDH_DO_TCSETPGRP } tag;
-    union {
-        struct { int fd; } close_action;
-        struct { int fd; int newfd; } dup2_action;
-        struct { int fd; char *path; int oflag; mode_t mode; } open_action;
-        struct { char *path; } chdir_action;
-        struct { int fd; } fchdir_action;
-        struct { int from; } closefrom_action;
-        struct { int fd; } setpgrp_action;
-    } action;
-};
-
 #ifndef POSIX_SPAWN_SETSID
 #define POSIX_SPAWN_SETSID 0x80
 #endif
@@ -1168,7 +1274,11 @@ static int ddh_spawn_child_setup(const posix_spawn_file_actions_t *fa, const pos
                 call_orig_syscall(SYS_close, (unsigned long)a[i].action.close_action.fd, 0, 0, 0, 0, 0);
             break;
         case DDH_DO_OPEN: {
-            const char *real = rewrite_path(a[i].action.open_action.path, path, sizeof(path));
+            int oflag = a[i].action.open_action.oflag;
+            int nofollow = (oflag & O_NOFOLLOW) || ((oflag & (O_CREAT | O_EXCL)) == (O_CREAT | O_EXCL));
+            const char *real = nofollow
+                ? rewrite_path(a[i].action.open_action.path, path, sizeof(path))
+                : rewrite_path_follow(a[i].action.open_action.path, path, sizeof(path));
             // as glibc: the target goes first, so a full fd table still has room for the open
             if (!is_kept_fd(a[i].action.open_action.fd))
                 call_orig_syscall(SYS_close, (unsigned long)a[i].action.open_action.fd, 0, 0, 0, 0, 0);

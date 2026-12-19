@@ -206,12 +206,31 @@ int posix_spawn_file_actions_addclosefrom_np(posix_spawn_file_actions_t *actions
     return e ? 0 : ENOMEM;
 }
 
+static const char *rewrite_spawn_action_path(const char *path, int follow, char *buf, size_t size) {
+    if (!path || path[0] != '/') return path;
+    int saved = errno;
+    const char *target = follow ? rewrite_path_follow(path, buf, size) : rewrite_path(path, buf, size);
+    errno = saved;
+    return target;
+}
+
 int posix_spawn_file_actions_addopen(posix_spawn_file_actions_t *actions, int fd, const char *path, int oflag, mode_t mode) {
     static int (*orig)(posix_spawn_file_actions_t *, int, const char *, int, mode_t) = NULL;
     if (!orig) orig = (int (*)(posix_spawn_file_actions_t *, int, const char *, int, mode_t))dlsym(RTLD_NEXT, "posix_spawn_file_actions_addopen");
-    int ret = orig ? orig(actions, fd, path, oflag, mode) : ENOSYS;
+    char buf[PATH_MAX];
+    int follow = !(oflag & O_NOFOLLOW) && ((oflag & (O_CREAT | O_EXCL)) != (O_CREAT | O_EXCL));
+    const char *target = rewrite_spawn_action_path(path, follow, buf, sizeof(buf));
+    int ret = orig ? orig(actions, fd, target, oflag, mode) : ENOSYS;
     if (ret == 0) closefrom_note_target(actions, fd);
     return ret;
+}
+
+int posix_spawn_file_actions_addchdir_np(posix_spawn_file_actions_t *actions, const char *path) {
+    static int (*orig)(posix_spawn_file_actions_t *, const char *) = NULL;
+    if (!orig) orig = (int (*)(posix_spawn_file_actions_t *, const char *))dlsym(RTLD_NEXT, "posix_spawn_file_actions_addchdir_np");
+    char buf[PATH_MAX];
+    const char *target = rewrite_spawn_action_path(path, 1, buf, sizeof(buf));
+    return orig ? orig(actions, target) : ENOSYS;
 }
 
 int posix_spawn_file_actions_adddup2(posix_spawn_file_actions_t *actions, int fd, int newfd) {

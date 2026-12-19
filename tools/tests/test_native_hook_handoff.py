@@ -947,6 +947,16 @@ int main(int argc, char **argv) {
     int err = posix_spawn(&pid, argc > 3 ? argv[3] : "/bin/target", &actions, NULL, args, environ);
     printf("spawned\t%d\n", err);
     if (err) return 0;
+  } else if (strcmp(argv[1], "spawnchdir") == 0) {
+    posix_spawn_file_actions_t actions;
+    posix_spawn_file_actions_init(&actions);
+    posix_spawn_file_actions_addchdir_np(&actions, argv[2]);
+    posix_spawn_file_actions_addopen(&actions, 1, argv[3], O_WRONLY | O_CREAT | O_TRUNC, 0644);
+    char *args[] = {"target", argc > 4 ? argv[4] : "cwd", NULL};
+    int err = posix_spawn(&pid, "/bin/target", &actions, NULL, args, environ);
+    posix_spawn_file_actions_destroy(&actions);
+    printf("spawned\t%d\n", err);
+    if (err) return 0;
   } else if ((pid = fork()) == 0) {
     if (strcmp(argv[1], "closefds") == 0) {
       // as Python's subprocess does before exec; an ordinary fd shows that it closed them
@@ -1177,6 +1187,13 @@ TARGET = r"""
 
 int main(int argc, char **argv) {
   if (strcmp(argv[1], "sleep") == 0) for (;;) pause();
+  if (strcmp(argv[1], "cwd") == 0) {
+    char buf[4096];
+    if (!getcwd(buf, sizeof(buf) - 1)) return 2;
+    size_t len = strlen(buf);
+    buf[len++] = '\n';
+    return write(1, buf, len) == (ssize_t)len ? 0 : 3;
+  }
   return atoi(argv[1]);
 }
 """
@@ -1853,6 +1870,23 @@ class NativeHookHandoffTest(unittest.TestCase):
         result, requests, out = self.run_parent("spawn", "6", "/bin/orphan", handoff="orphan")
         self.assertEqual([], requests)
         self.assertEqual(str(errno.ENOENT), result.get("spawned"), out.stdout)
+
+    def test_posix_spawn_addchdir_and_addopen_translate_guest_paths(self):
+        work = self.root / "root/spawn-work"
+        work.mkdir(parents=True, exist_ok=True)
+        if self.child_status == "3":
+            result, requests, out = self.run_parent("spawnchdir", "/root/spawn-work", "/root/spawn-work/direct.txt", handoff="other")
+            self.assertEqual("0", result.get("spawned"), out.stdout + out.stderr)
+            self.assertEqual("0", result.get("exit"), out.stdout + out.stderr)
+            self.assertEqual([], requests)
+            self.assertEqual(str(work), (work / "direct.txt").read_text().strip())
+
+        result, requests, out = self.run_parent("spawnchdir", "/root/spawn-work", "handoff.txt", "0", handoff="target")
+        self.assertEqual("0", result.get("spawned"), out.stdout + out.stderr)
+        self.assertEqual("0", result.get("exit"), out.stdout + out.stderr)
+        self.assertEqual(1, len(requests), out.stderr)
+        self.assertEqual(str(work), requests[0].get("cwd"))
+        self.assertTrue((work / "handoff.txt").is_file())
 
     def test_a_wait_for_a_group_takes_only_that_groups_children(self):
         result, requests, out = self.run_parent("group", "4")

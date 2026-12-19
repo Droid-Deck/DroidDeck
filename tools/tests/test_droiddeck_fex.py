@@ -1893,6 +1893,21 @@ class GameEnvironmentTest(FexTestCase):
         self.assertFalse(dll.is_symlink())
         self.assertEqual(dll.read_bytes(), self.pe(0xAA64))
 
+    def test_shebang_ignores_inherited_python_home_and_path(self):
+        script = BIN / "droiddeck-fex"
+        self.assertEqual("#!/usr/bin/python3 -E", script.read_text().splitlines()[0])
+        env = {
+            "PATH": os.environ.get("PATH", "/usr/bin:/bin"),
+            "HOME": str(self.home),
+            "PYTHONHOME": str(self.tmp / "missing-python-home"),
+            "PYTHONPATH": str(self.tmp / "missing-python-path"),
+        }
+        sample = self.write(self.tmp / "sample.x86_64", elf(62), 0o755)
+        result = subprocess.run([str(script), "needs", str(sample)],
+                                env=env, capture_output=True, text=True, timeout=15)
+        self.assertEqual(0, result.returncode, result.stderr)
+        self.assertEqual("fex", result.stdout.strip())
+
 
 
 if __name__ == "__main__":
