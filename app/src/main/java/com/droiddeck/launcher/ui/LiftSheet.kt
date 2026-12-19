@@ -706,6 +706,7 @@ internal fun SheetChips(
     selected: Int,
     focus: List<FocusRequester>? = null,
     width: Dp = Dp.Unspecified,
+    asMenu: Boolean? = null,
     useDropdown: ((Dp) -> Boolean)? = null,
     onPick: (Int) -> Unit,
 ) {
@@ -716,25 +717,20 @@ internal fun SheetChips(
     var within by remember { mutableStateOf(false) }
     LaunchedEffect(selected) { if (within) runCatching { chips[selected].requestFocus() } }
     BoxWithConstraints(
-        Modifier.fillMaxWidth().onFocusChanged { within = it.hasFocus },
+        (if (asMenu == true) Modifier else Modifier.fillMaxWidth()).onFocusChanged { within = it.hasFocus },
         contentAlignment = Alignment.CenterStart,
     ) {
-        val dropdown = useDropdown?.invoke(maxWidth) ?: tabsAsMenu(maxWidth, labels.size)
-        // Capture focus ownership before the old row or trigger leaves composition.
-        val restoreFocus = remember(dropdown) { within }
-        LaunchedEffect(dropdown) {
-            if (restoreFocus) {
-                androidx.compose.runtime.withFrameNanos { }
-                chips.getOrNull(selected)?.requestFocus()
-            }
-        }
-        if (dropdown) {
+        val menu = asMenu ?: useDropdown?.invoke(maxWidth) ?: tabsAsMenu(maxWidth, labels.size)
+        KeepTabFocus(menu, { within }) { chips.getOrNull(selected) }
+        if (menu) {
             TabMenu(labels, selected, onPick, focus = chips)
             return@BoxWithConstraints
         }
         val equal = !width.isSpecified && maxWidth / labels.size.coerceAtLeast(1) >= 96.dp
         val least = if (width.isSpecified) maxOf(width, 64.dp) else 64.dp
         val scroll = rememberScrollState()
+        var ringAt by remember { mutableStateOf<Int?>(null) }
+        if (!equal) KeepChipRoom(scroll, labels.indices.toList(), selected, ringAt, bounds)
         Box(if (equal) Modifier.fillMaxWidth() else Modifier.edgeFade(scroll).horizontalScroll(scroll).padding(3.dp)) {
             Row(
                 horizontalArrangement = Arrangement.spacedBy(ChipGap),
@@ -746,7 +742,10 @@ internal fun SheetChips(
                     val m = (if (equal) Modifier.weight(1f) else Modifier.widthIn(min = least))
                         .onGloballyPositioned { bounds[i] = it.boundsInParent() }
                         .focusRequester(chips[i])
-                    SheetChip(label, i == selected, m.onFocusChanged { if (it.isFocused && i != selected) onPick(i) }) { onPick(i) }
+                    SheetChip(label, i == selected, m.onFocusChanged {
+                        if (it.isFocused) ringAt = i else if (ringAt == i) ringAt = null
+                        if (it.isFocused && i != selected) onPick(i)
+                    }) { onPick(i) }
                 }
             }
             ChipGlide(selected, bounds[selected], tint)

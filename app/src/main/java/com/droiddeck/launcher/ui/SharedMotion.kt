@@ -31,6 +31,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.util.lerp
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlin.math.PI
 import kotlin.math.abs
@@ -212,17 +213,63 @@ internal fun FlightDot(f: Flight, origin: Offset, onDone: () -> Unit) {
     }
 }
 
-internal fun Modifier.edgeFade(scroll: androidx.compose.foundation.ScrollState, width: Dp = 28.dp): Modifier =
+internal fun roomyScroll(viewport: Int, max: Int, value: Int, before: Rect?, chip: Rect, after: Rect?): Int {
+    val to = when {
+        before == null -> 0f
+        after == null -> max.toFloat()
+        after.right - before.left > viewport -> chip.center.x - viewport / 2f
+        before.left < value -> before.left
+        after.right > value + viewport -> after.right - viewport
+        else -> value.toFloat()
+    }
+    return to.toInt().coerceIn(0, max)
+}
+
+internal class RoomTarget(private var selected: Int, private var ringAt: Int?) {
+    private var target = ringAt ?: selected
+
+    fun of(selected: Int, ringAt: Int?): Int {
+        if (selected != this.selected) target = selected
+        else if (ringAt != this.ringAt) target = ringAt ?: selected
+        this.selected = selected
+        this.ringAt = ringAt
+        return target
+    }
+}
+
+@Composable
+internal fun <K> KeepChipRoom(scroll: androidx.compose.foundation.ScrollState, keys: List<K>, target: K, ringAt: K?, bounds: Map<K, Rect>) {
+    val keysNow = rememberUpdatedState(keys)
+    LaunchedEffect(target, ringAt, scroll.viewportSize, keys) {
+        if (scroll.viewportSize == 0) return@LaunchedEffect
+        androidx.compose.runtime.snapshotFlow { bounds[target] }.first { it != null }
+        androidx.compose.runtime.withFrameNanos { }
+        val at = keysNow.value.indexOf(target)
+        val chip = bounds[target] ?: return@LaunchedEffect
+        if (at < 0) return@LaunchedEffect
+        val before = keysNow.value.getOrNull(at - 1)?.let { bounds[it] }
+        val after = keysNow.value.getOrNull(at + 1)?.let { bounds[it] }
+        scroll.animateScrollTo(roomyScroll(scroll.viewportSize, scroll.maxValue, scroll.value, before, chip, after), Motion.tw(220))
+    }
+}
+
+internal fun Modifier.edgeFade(scroll: androidx.compose.foundation.ScrollState, width: Dp = 28.dp, vertical: Boolean = false): Modifier =
     this.graphicsLayer { compositingStrategy = androidx.compose.ui.graphics.CompositingStrategy.Offscreen }
         .drawWithContent {
             drawContent()
-            val w = width.toPx().coerceAtMost(size.width / 3f)
+            val length = if (vertical) size.height else size.width
+            val w = width.toPx().coerceAtMost(length / 3f)
+            val band = if (vertical) Size(size.width, w) else Size(w, size.height)
+            fun fade(from: Color, to: Color, start: Float) =
+                if (vertical) androidx.compose.ui.graphics.Brush.verticalGradient(0f to from, 1f to to, startY = start, endY = start + w)
+                else androidx.compose.ui.graphics.Brush.horizontalGradient(0f to from, 1f to to, startX = start, endX = start + w)
             if (scroll.value > 0) drawRect(
-                androidx.compose.ui.graphics.Brush.horizontalGradient(0f to Color.Transparent, 1f to Color.Black, startX = 0f, endX = w),
-                size = Size(w, size.height), blendMode = androidx.compose.ui.graphics.BlendMode.DstIn,
+                fade(Color.Transparent, Color.Black, 0f),
+                size = band, blendMode = androidx.compose.ui.graphics.BlendMode.DstIn,
             )
             if (scroll.value < scroll.maxValue) drawRect(
-                androidx.compose.ui.graphics.Brush.horizontalGradient(0f to Color.Black, 1f to Color.Transparent, startX = size.width - w, endX = size.width),
-                topLeft = Offset(size.width - w, 0f), size = Size(w, size.height), blendMode = androidx.compose.ui.graphics.BlendMode.DstIn,
+                fade(Color.Black, Color.Transparent, length - w),
+                topLeft = if (vertical) Offset(0f, length - w) else Offset(length - w, 0f), size = band,
+                blendMode = androidx.compose.ui.graphics.BlendMode.DstIn,
             )
         }

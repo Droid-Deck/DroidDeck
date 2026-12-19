@@ -22,6 +22,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -31,7 +32,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.input.InputMode
 import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalInputModeManager
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -55,6 +58,25 @@ internal fun sourceTabsAsMenu(width: Dp, count: Int): Boolean {
     val automatic = count > 1 && (orientation == Configuration.ORIENTATION_PORTRAIT ||
         (width < TAB_MENU_BELOW && width / count < TAB_MIN_WIDTH))
     return rememberLauncherTabLayout().usesDropdown(count, orientation, automatic)
+}
+
+private class TabSwap(var menu: Boolean) {
+    var held = false
+}
+
+@Composable
+internal fun KeepTabFocus(menu: Boolean, within: () -> Boolean, target: () -> FocusRequester?) {
+    val inputMode = LocalInputModeManager.current
+    val swap = remember { TabSwap(menu) }
+    if (swap.menu != menu) {
+        swap.menu = menu
+        swap.held = within()
+    }
+    LaunchedEffect(menu) {
+        if (!swap.held) return@LaunchedEffect
+        swap.held = false
+        if (inputMode.inputMode == InputMode.Keyboard) holdFocus(within, target)
+    }
 }
 
 /**
