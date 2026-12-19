@@ -127,8 +127,10 @@ object WinlatorLayouts {
             var w = (halfW * .01 * fit).toFloat(); var h = (halfH * .01 * aspect * fit).toFloat()
             val wd = halfW * .01 * fit; val hd = halfH * .01 * aspect * fit
             if (wd > 0.0 && hd > 0.0) {
-                val grow = minOf(maxOf(1.0, MIN_FRACTION / (2 * wd), MIN_FRACTION / (2 * hd)), 1.0 / (2 * wd), 1.0 / (2 * hd)).coerceAtLeast(1.0)
-                w = (wd * grow).toFloat(); h = (hd * grow).toFloat()
+                val largest = maxOf(wd, hd)
+                val ratio = minOf(wd, hd) / largest
+                val target = minOf(.5, maxOf(largest, MIN_FRACTION / 2 / ratio))
+                w = (wd / largest * target).toFloat().coerceAtLeast(MIN_FRACTION / 2); h = (hd / largest * target).toFloat().coerceAtLeast(MIN_FRACTION / 2)
             } else { w = MIN_FRACTION / 2; h = MIN_FRACTION / 2 }
             placeRect(kind, name, (cx - w).coerceIn(0f, (1f - 2 * w).coerceAtLeast(0f)), (cy - h).coerceIn(0f, (1f - 2 * h).coerceAtLeast(0f)), 2 * w, 2 * h, action, shape, toggle)
         }
