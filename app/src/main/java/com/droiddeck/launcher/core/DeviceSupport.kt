@@ -4,17 +4,31 @@ import android.content.Context
 import android.os.Build
 import com.droiddeck.launcher.R
 import com.droiddeck.launcher.gpu.SystemVulkanDriver
+import com.droiddeck.launcher.gpu.VulkanInfo
 import java.io.File
 
 object DeviceSupport {
     private val adrenoGpu by lazy {
-        adreno(File("/dev/kgsl-3d0"), File("/sys/class/kgsl/kgsl-3d0"), File("/vendor/lib64/hw/vulkan.adreno.so"))
+        adreno(File("/dev/kgsl-3d0"), File("/sys/class/kgsl/kgsl-3d0"), File("/vendor/lib64/hw/vulkan.adreno.so")) ||
+            adrenoNamed(vulkanDeviceName())
     }
 
     fun adreno(): Boolean = adrenoGpu
 
     internal fun adreno(kgslNode: File, kgslSysfs: File, adrenoHal: File): Boolean =
         kgslNode.exists() || kgslSysfs.exists() || adrenoHal.exists()
+
+    internal fun adreno(kgslNode: File, kgslSysfs: File, adrenoHal: File, vulkanName: String?): Boolean =
+        adreno(kgslNode, kgslSysfs, adrenoHal) || adrenoNamed(vulkanName)
+
+    internal fun adrenoNamed(vulkanName: String?): Boolean =
+        vulkanName?.contains("Adreno", ignoreCase = true) == true
+
+    private fun vulkanDeviceName(): String? {
+        VulkanInfo.cachedOrNull()?.let { return it["device"] }
+        if (!Build.HARDWARE.contains("qcom", ignoreCase = true)) return null
+        return VulkanInfo.query()["device"]
+    }
 
     fun switchTegra(): Boolean = Build.DEVICE == "nx" && Build.HARDWARE == "nx" &&
         File("/vendor/lib64/hw/vulkan.tegra.so").isFile

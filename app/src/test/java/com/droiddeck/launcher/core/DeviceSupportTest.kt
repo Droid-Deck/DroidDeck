@@ -1,5 +1,7 @@
 package com.droiddeck.launcher.core
 
+import com.droiddeck.launcher.gpu.GpuInfo
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -27,6 +29,18 @@ class DeviceSupportTest {
 
     @Test fun aGpuWithoutKgslOrTheAdrenoHalIsNotAdreno() {
         assertFalse(DeviceSupport.adreno(absent("kgsl-3d0"), absent("sysfs"), absent("vulkan.adreno.so")))
+    }
+
+    @Test fun adrenoIsNamedByItsVulkanDriverWhenTheNodesAreHidden() {
+        val name = "Adreno (TM) 618"
+        assertTrue(DeviceSupport.adreno(absent("kgsl-3d0"), absent("sysfs"), absent("vulkan.adreno.so"), name))
+        assertEquals(GpuInfo.Family.A6XX, GpuInfo.familyOf(true, GpuInfo.threeDigits(name)))
+    }
+
+    @Test fun otherVulkanDriversAreNotAdreno() {
+        for (name in listOf("Mali-G720-Immortalis MC12", "Samsung Xclipse 920", "PowerVR Rogue GE8320", "", null)) {
+            assertFalse("$name must not be Adreno", DeviceSupport.adreno(absent("kgsl-3d0"), absent("sysfs"), absent("vulkan.adreno.so"), name))
+        }
     }
 
     @Test fun runtimeDownloadAcceptsOnlyRecognizedGraphicsBackends() {

@@ -105,7 +105,7 @@ data class GpuInfo(
             val platformGpuModel = if (adreno) platformModel() else 0
             val (model, source) = if (adreno) modelFromNames(
                 raw,
-                { VulkanInfo.cachedOrNull()?.get("device") },
+                { VulkanInfo.cachedOrNull()?.get("device") ?: VulkanInfo.query()["device"] },
                 { platformGpuModel },
             ) else 0 to ""
             // Mali, named by the vendor's Vulkan driver ("Mali-G720-Immortalis MC12") or by kbase.
