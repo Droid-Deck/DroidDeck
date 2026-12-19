@@ -76,6 +76,7 @@ import com.droiddeck.launcher.input.HomeGuideInput
 import com.droiddeck.launcher.input.InputSpace
 import com.droiddeck.launcher.input.KeyboardHost
 import com.droiddeck.launcher.input.ControllerPrefs
+import com.droiddeck.launcher.input.PhonePointer
 import com.droiddeck.launcher.input.SessionClipboard
 import com.droiddeck.launcher.input.SessionTextInput
 import com.droiddeck.launcher.input.OnScreenControls
@@ -1281,7 +1282,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         })
         scrollTouch = ScrollTouchGestures(PointerGestures.slop(this),
             android.view.ViewConfiguration.get(this).scaledMinimumFlingVelocity.toFloat(), scrollListener)
-        applyPlatformPointer(appUiOwnsPointer())
+        applyPlatformPointer(phonePointerShown())
 
         loading = LoadingState(this, steam = activeSessionMode() == SessionService.MODE_STEAM)
         if (!SessionState.running) {
@@ -1437,7 +1438,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
                     else -> syncScreenEffectsTarget(effectsEditorTarget)
                 }
             }
-            val uiPointer = appUiOwnsPointer()
+            val uiPointer = phonePointerShown()
             val cursorHidden = cursorHiddenByUi()
             androidx.compose.runtime.SideEffect {
                 com.droiddeck.launcher.glasses.GlassesMenuMirror.setSessionMenuVisible(this@SessionActivity,
@@ -6575,7 +6576,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
     private fun updatePointerCapture() {
         if (!::surfaceView.isInitialized) return
         applyKeyboardCapture()
-        applyPlatformPointer(appUiOwnsPointer())
+        applyPlatformPointer(phonePointerShown())
         val view = window.decorView
         val want = (pointerLocked || relativeMouseAttached()) && sessionOwnsInput() && hasWindowFocus() && pointerAttached()
         releaseDesktopMouseGrab()
@@ -6646,7 +6647,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
     private fun touchEditorChanged() {
         touchEditorOpen = steamTouchControls?.isEditing == true
         updatePointerCapture()
-        applyPlatformPointer(appUiOwnsPointer())
+        applyPlatformPointer(phonePointerShown())
     }
 
     private fun onlyPcKeyboardOpen(): Boolean =
@@ -6655,11 +6656,14 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
     private fun otherUiOwnsPointer(): Boolean =
         pcKeyboardOpen || achievementsOpen || inputSettingsOpen || pipUi || glassesOutputActive || bottomOutputActive || touchEditorOpen || wowChatOnTop
 
-    private fun appUiOwnsPointer(): Boolean =
-        drawerOpen || otherUiOwnsPointer() && !(glassesOutputActive && !otherPanelOwnsPointer() && mouseAttached())
+    private fun appUiOwnsPointer(): Boolean = drawerOpen || otherUiOwnsPointer()
 
-    private fun otherPanelOwnsPointer(): Boolean =
-        pcKeyboardOpen || achievementsOpen || inputSettingsOpen || pipUi || bottomOutputActive || touchEditorOpen || wowChatOnTop
+    private fun phonePointerShown(): Boolean = PhonePointer.shown(
+        drawerOpen = drawerOpen,
+        glassesOutput = glassesOutputActive,
+        mouseAttached = glassesOutputActive && mouseAttached(),
+        otherPanelOpen = pcKeyboardOpen || achievementsOpen || inputSettingsOpen || pipUi || bottomOutputActive || touchEditorOpen || wowChatOnTop
+    )
 
     /** A touch-only docked menu leaves the game cursor alone, so controller pointer moves stay visible. */
     private fun cursorHiddenByUi(): Boolean = menuOwnsController || otherUiOwnsPointer()
