@@ -58,7 +58,20 @@ object StoreLaunchRequests {
             return
         }
         val claim = { taken.renameTo(writing) }
-        val reply = when (request.optString("op")) {
+        val reply = handle(app, request, claim)
+        try {
+            val tmp = File(resp, file.name + ".tmp")
+            tmp.writeText(reply.toString())
+            tmp.renameTo(File(resp, file.name))
+        } catch (e: Exception) {
+            Log.w(TAG, "could not answer ${file.name}: ${e.message}")
+        } finally {
+            taken.delete()
+            writing.delete()
+        }
+    }
+
+    internal fun handle(app: Context, request: JSONObject, claim: () -> Boolean = { true }): JSONObject = when (request.optString("op")) {
             "xbox-released" -> {
                 com.droiddeck.launcher.stores.xbox.XboxRuntime.released(request.optString("lease"))
                 JSONObject().put("ok", true)
@@ -71,6 +84,7 @@ object StoreLaunchRequests {
                 }
             "ea-prepare" -> runCatching { lastLaunched = Store.EA to request.optString("id"); com.droiddeck.launcher.stores.ea.EaLaunch.prepare(app, request) }
                 .getOrElse { JSONObject().put("ok", false).put("reason", "error-" + it.javaClass.simpleName) }
+            "ea-signed-in" -> JSONObject().put("ok", true).put("signedIn", com.droiddeck.launcher.stores.ea.EaAuth.signedIn(app))
             "ea-exited" -> {
                 com.droiddeck.launcher.stores.ea.EaLsx.stop(request.optString("id"))
                 JSONObject().put("ok", true)
@@ -187,17 +201,6 @@ object StoreLaunchRequests {
             }
             else -> JSONObject().put("ok", false).put("reason", "unknown-op")
         }
-        try {
-            val tmp = File(resp, file.name + ".tmp")
-            tmp.writeText(reply.toString())
-            tmp.renameTo(File(resp, file.name))
-        } catch (e: Exception) {
-            Log.w(TAG, "could not answer ${file.name}: ${e.message}")
-        } finally {
-            taken.delete()
-            writing.delete()
-        }
-    }
 
     /// What the guest prints when a launch is refused.
     ///
