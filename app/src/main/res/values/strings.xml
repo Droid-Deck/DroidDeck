@@ -92,6 +92,8 @@
     <string name="lsfg_npu_unavailable">Apps can\'t use this device\'s NPU</string>
     <string name="lsfg_npu_dll">This version of Lossless Scaling doesn\'t work with the NPU</string>
     <string name="lsfg_npu_failed">The NPU engine didn\'t start</string>
+    <string name="lsfg_npu_lower_flow">Not enough memory to start NPU frame generation. Try lowering the flow scale to %1$d%%.</string>
+    <string name="lsfg_npu_lower_resolution">Not enough memory to start NPU frame generation. Try lowering the game resolution.</string>
     <string name="lsfg_npu_hud_hold_title">HUD hold (BacterIA)</string>
     <string name="lsfg_npu_hud_hold_hint">Protects static HUD elements from warping using the BacterIA neural model on the NPU.</string>
     <string name="lsfg_flow_scale">Flow scale %1$d%%</string>

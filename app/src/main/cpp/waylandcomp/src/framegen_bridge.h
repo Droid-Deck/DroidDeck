@@ -14,6 +14,8 @@ void vkp_framegen_set_armed(int armed, int multiplier, int target_fps);
 void vkp_framegen_set_lsfg_cache_path(const char *path);
 void vkp_framegen_set_lsfg_npu(int on, const char *dsp_dir, const char *params_dir);
 void vkp_framegen_set_lsfg_npu_hud_hold(int on);
+void vkp_framegen_set_lsfg_game(unsigned generation);
+unsigned vkp_framegen_applied_lsfg_game(void);
 /* 1 with LSFG's motion estimation on the NPU. */
 int vkp_framegen_lsfg_npu(void);
 void vkp_framegen_set_tuning(float flow_scale, float refresh_hz);

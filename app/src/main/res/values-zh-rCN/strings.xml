@@ -64,6 +64,8 @@
     <string name="lsfg_npu_unavailable">应用无法使用此设备的 NPU</string>
     <string name="lsfg_npu_dll">此版本的 Lossless Scaling 不支持 NPU</string>
     <string name="lsfg_npu_failed">NPU 引擎未能启动</string>
+    <string name="lsfg_npu_lower_flow">可用内存不足，NPU 补帧未启动。建议尝试将光流比例降至 %1$d%%。</string>
+    <string name="lsfg_npu_lower_resolution">可用内存不足，NPU 补帧未启动。建议尝试降低游戏分辨率。</string>
     <string name="lsfg_npu_hud_hold_title">HUD 保持（BacterIA）</string>
     <string name="lsfg_npu_hud_hold_hint">使用 NPU 上的 BacterIA 神经网络模型保护静态 HUD 元素免受扭曲。</string>
     <string name="lsfg_flow_scale">光流比例 %1$d%%</string>

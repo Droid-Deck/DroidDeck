@@ -64,6 +64,8 @@
     <string name="lsfg_npu_unavailable">Οι εφαρμογές δεν μπορούν να χρησιμοποιήσουν την NPU αυτής της συσκευής</string>
     <string name="lsfg_npu_dll">Αυτή η έκδοση του Lossless Scaling δεν λειτουργεί με την NPU</string>
     <string name="lsfg_npu_failed">Η μηχανή της NPU δεν ξεκίνησε</string>
+    <string name="lsfg_npu_lower_flow">Ανεπαρκής μνήμη για τη δημιουργία καρέ με τη NPU. Δοκιμάστε να μειώσετε την κλίμακα ροής στο %1$d%%.</string>
+    <string name="lsfg_npu_lower_resolution">Ανεπαρκής μνήμη για τη δημιουργία καρέ με τη NPU. Δοκιμάστε να μειώσετε την ανάλυση του παιχνιδιού.</string>
     <string name="lsfg_npu_hud_hold_title">Σταθεροποίηση HUD (BacterIA)</string>
     <string name="lsfg_npu_hud_hold_hint">Προστατεύει τα στατικά στοιχεία του HUD από παραμόρφωση με το νευρωνικό μοντέλο BacterIA στην NPU.</string>
     <string name="lsfg_flow_scale">Κλίμακα ροής %1$d%%</string>

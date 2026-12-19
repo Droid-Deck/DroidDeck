@@ -34,6 +34,7 @@ static _Atomic int   g_lsfg_npu_hud_hold;
 static _Atomic int   g_t2_on, g_t2_said;
 static _Atomic int   g_t2_rot;
 static char *g_npu_dsp_dir, *g_npu_params_dir;
+static unsigned g_lsfg_game, g_applied_lsfg_game;
 static float g_flow = 0.8f, g_refresh_hz;
 static _Atomic int   g_flow_gen;
 static char *g_cache_path;
@@ -240,6 +241,16 @@ void vkp_framegen_set_lsfg_npu_hud_hold(int on) {
     on = on ? 1 : 0;
     if (atomic_exchange(&g_lsfg_npu_hud_hold, on) != on) atomic_store(&g_cfg_dirty, 1);
 }
+
+void vkp_framegen_set_lsfg_game(unsigned generation) {
+    pthread_mutex_lock(&g_lock);
+    g_lsfg_game = generation;
+    atomic_store(&g_cfg_dirty, 1);
+    pthread_mutex_unlock(&g_lock);
+}
+
+/* Render thread only. A retry before sync_engine_config still belongs to the previous game. */
+unsigned vkp_framegen_applied_lsfg_game(void) { return g_applied_lsfg_game; }
 
 int vkp_framegen_lsfg_npu(void) {
     return atomic_load(&g_lsfg_npu) && atomic_load(&g_kind) == VKP_FG_ENGINE_LSFG;
@@ -562,8 +573,10 @@ static void log_generating(int w, int h, VkFormat fmt) {
 static int sync_engine_config(int mult) {
     float flow, hz;
     int flow_gen;
+    unsigned game;
     char *dsp_dir, *params_dir;
     pthread_mutex_lock(&g_lock);
+    game = g_lsfg_game;
     flow = g_flow; hz = g_refresh_hz; flow_gen = atomic_load(&g_flow_gen);
     dsp_dir = g_npu_dsp_dir ? strdup(g_npu_dsp_dir) : NULL;
     params_dir = g_npu_params_dir ? strdup(g_npu_params_dir) : NULL;
@@ -573,6 +586,12 @@ static int sync_engine_config(int mult) {
     if (configured) atomic_store(&g_engine_flow_gen, flow_gen);
     fge_configure_lsfg_npu(atomic_load(&g_lsfg_npu), dsp_dir, params_dir);
     fge_lsfg_npu_set_hud_hold(atomic_load(&g_lsfg_npu) && atomic_load(&g_lsfg_npu_hud_hold));
+    if (g_engine_kind == VKP_FG_ENGINE_LSFG && game != g_applied_lsfg_game) {
+        if (configured && mult == atomic_load(&g_mult) && g_engine_cache_gen == atomic_load(&g_cache_gen))
+            g_applied_lsfg_game = game;
+        else
+            atomic_store(&g_cfg_dirty, 1);
+    }
     free(dsp_dir);
     free(params_dir);
     return configured;

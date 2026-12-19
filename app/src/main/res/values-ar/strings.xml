@@ -64,6 +64,8 @@
     <string name="lsfg_npu_unavailable">لا يمكن للتطبيقات استخدام وحدة NPU في هذا الجهاز</string>
     <string name="lsfg_npu_dll">هذا الإصدار من Lossless Scaling لا يعمل مع وحدة NPU</string>
     <string name="lsfg_npu_failed">لم يبدأ محرك وحدة NPU</string>
+    <string name="lsfg_npu_lower_flow">لا توجد ذاكرة كافية لبدء توليد الإطارات عبر NPU. جرّب خفض مقياس التدفق إلى %1$d%%.</string>
+    <string name="lsfg_npu_lower_resolution">لا توجد ذاكرة كافية لبدء توليد الإطارات عبر NPU. جرّب خفض دقة اللعبة.</string>
     <string name="lsfg_npu_hud_hold_title">تثبيت واجهة HUD (BacterIA)</string>
     <string name="lsfg_npu_hud_hold_hint">يحمي عناصر HUD الثابتة من التشوّه باستخدام نموذج BacterIA العصبي على وحدة NPU.</string>
     <string name="lsfg_flow_scale">مقياس التدفق %1$d%%</string>

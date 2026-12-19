@@ -124,6 +124,7 @@ void Engine::configure(uint32_t multiplier, uint32_t targetRate, float flowScale
     const float clamped = std::clamp(flowScale, kFlowScaleMin, kFlowScaleMax);
     if (clamped != flowScale_) {
         flowScale_ = clamped;
+        npu_.setFlowPercent((int)std::lround(clamped * 100));
         unavailable_ = false;
     }
     npu_.configureBudget(multiplier, targetRate, refreshRate);

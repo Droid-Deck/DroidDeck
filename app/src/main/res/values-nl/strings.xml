@@ -64,6 +64,8 @@
     <string name="lsfg_npu_unavailable">Apps kunnen de NPU van dit apparaat niet gebruiken</string>
     <string name="lsfg_npu_dll">Deze versie van Lossless Scaling werkt niet met de NPU</string>
     <string name="lsfg_npu_failed">De NPU-engine is niet gestart</string>
+    <string name="lsfg_npu_lower_flow">Onvoldoende geheugen om frames te genereren met de NPU. Probeer de flowschaal te verlagen naar %1$d%%.</string>
+    <string name="lsfg_npu_lower_resolution">Onvoldoende geheugen om frames te genereren met de NPU. Probeer de resolutie van het spel te verlagen.</string>
     <string name="lsfg_npu_hud_hold_title">HUD-vergrendeling (BacterIA)</string>
     <string name="lsfg_npu_hud_hold_hint">Beschermt statische HUD-elementen tegen vervorming met het neurale BacterIA-model op de NPU.</string>
     <string name="lsfg_flow_scale">Flowschaal %1$d%%</string>

@@ -21,6 +21,28 @@ class FrameGenTest {
         context.getSharedPreferences("frame_gen", Context.MODE_PRIVATE).edit().clear().commit()
     }
 
+    @Test fun liveFrameGenerationBelongsOnlyToTheAppliedGameAndMode() {
+        val mode = FrameGen.Mode(FrameGen.ENGINE_LSFG, npu = true)
+        val live = FrameGen.Profile("101", mode)
+        assertTrue(live.matches("101", mode.copy()))
+        assertFalse(live.matches("202", mode))
+        assertFalse(live.matches(null, mode))
+        assertFalse(live.matches("101", mode.copy(npu = false)))
+        val switched = live.copy(gameId = "202")
+        assertFalse(switched.matches("101", mode))
+        assertTrue(switched.matches("202", mode))
+    }
+
+    @Test fun switchingGamesRequiresANewNpuApplyEvenAtTheSameRefreshRate() {
+        val live = FrameGen.Profile("101", FrameGen.Mode(FrameGen.ENGINE_LSFG, npu = true))
+        assertTrue(live.canReuse(live.copy()))
+        assertFalse(live.canReuse(null))
+        assertFalse(live.copy(gameId = "202").canReuse(live))
+        assertFalse(live.copy(gameId = null).canReuse(live))
+        val gpu = live.copy(mode = live.mode.copy(npu = false))
+        assertTrue(gpu.copy(gameId = "202").canReuse(gpu))
+    }
+
     @Test fun offUntilPicked() {
         assertEquals(FrameGen.Mode.OFF, FrameGen.mode(context))
     }

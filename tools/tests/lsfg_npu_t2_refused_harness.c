@@ -23,6 +23,8 @@ static uint32_t admit_w = 1280, admit_h = 720;
 static char said_text[4096];      /* the log lines of the frame in hand */
 static const char *prop;
 static int images_alive;
+static unsigned switch_during_configure;
+static int refuse_configure;
 
 const void *fge_probe(PFN_vkGetInstanceProcAddr g, VkInstance i, VkPhysicalDevice p, VkFormat f) {
     (void)g; (void)i; (void)p; (void)f; n.engine++; return NULL;
@@ -46,7 +48,11 @@ int fge_unavailable(void) { n.engine++; return 0; }
 int fge_configure(uint32_t multiplier, uint32_t target_fps, float flow_scale, float refresh_hz, int model, int preset) {
     (void)target_fps; (void)flow_scale; (void)refresh_hz; (void)model; (void)preset;
     n.engine++; n.configure++; eng_mult = multiplier;
-    return 1;
+    if (switch_during_configure) {
+        vkp_framegen_set_lsfg_game(switch_during_configure);
+        switch_during_configure = 0;
+    }
+    return !refuse_configure;
 }
 int fge_prepare(uint32_t w, uint32_t h, VkFormat fmt) {
     assert(eng_started && fmt == RGBA8);
@@ -534,7 +540,37 @@ static int presenter_size(void) {
     return 0;
 }
 
+static int game_switch(void) {
+    start(3, "0");
+    vkp_framegen_set_lsfg_game(1);
+    frame(1920, 1080);
+    assert(vkp_framegen_applied_lsfg_game() == 1);
+
+    vkp_framegen_set_lsfg_game(2);
+    assert(vkp_framegen_applied_lsfg_game() == 1);
+    switch_during_configure = 3;
+    frame(1920, 1080);
+    assert(vkp_framegen_applied_lsfg_game() == 2);
+    refuse_configure = 1;
+    frame(1920, 1080);
+    assert(vkp_framegen_applied_lsfg_game() == 2);
+    refuse_configure = 0;
+    frame(1920, 1080);
+    assert(vkp_framegen_applied_lsfg_game() == 3);
+
+    rearm(2, "1");
+    vkp_framegen_set_lsfg_game(4);
+    vkp_framegen_set_lsfg_game(5);
+    assert(atomic_exchange(&g_cfg_dirty, 0));
+    assert(sync_engine_config(3));
+    assert(vkp_framegen_applied_lsfg_game() == 3);
+    struct frame f = frame(1280, 720);
+    assert(f.tier2 && vkp_framegen_applied_lsfg_game() == 5);
+    return 0;
+}
+
 int main(int argc, char **argv) {
+    if (argc == 2 && !strcmp(argv[1], "game-switch")) return game_switch();
     if (argc == 2 && !strcmp(argv[1], "refused")) return refused();
     if (argc == 2 && !strcmp(argv[1], "off")) return off();
     if (argc == 2 && !strcmp(argv[1], "two-sizes")) return two_sizes();

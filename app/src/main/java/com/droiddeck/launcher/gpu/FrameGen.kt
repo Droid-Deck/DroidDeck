@@ -37,6 +37,13 @@ object FrameGen {
         }
     }
 
+    data class Profile(val gameId: String?, val mode: Mode) {
+        fun matches(id: String?, selected: Mode) = gameId == id && mode == selected
+
+        fun canReuse(previous: Profile?) = previous != null && mode == previous.mode &&
+            (mode.engine != ENGINE_LSFG || !mode.npu || gameId == previous.gameId)
+    }
+
     fun engine(context: Context): String = mode(context).engine
 
     fun mode(context: Context): Mode = mode(context, null)
@@ -148,7 +155,7 @@ object FrameGen {
     fun apply(context: Context, mode: Mode, refreshHz: Float): String? =
         applyPrepared(context, prepareApply(context, mode), refreshHz)
 
-    fun applyPrepared(context: Context, prepared: PreparedApply, refreshHz: Float): String? {
+    fun applyPrepared(context: Context, prepared: PreparedApply, refreshHz: Float, profileChanged: Boolean = false): String? {
         val mode = prepared.mode
         WaylandCompositor.nativeSetFrameGenPacer(pacerEnabled(context))
         when (mode.engine) {
@@ -157,6 +164,7 @@ object FrameGen {
                 val cachePath = prepared.lsfgCachePath
                 if (status != LsfgNative.STATUS_OK || cachePath == null) {
                     WaylandCompositor.nativeSetFrameGenArmed(false, 0, 0)
+                    if (profileChanged) LsfgNpu.resetReport()
                     val problem = context.getString(
                         when {
                             status != LsfgNative.STATUS_NOT_INSTALLED -> R.string.lsfg_problem_failed
@@ -173,6 +181,7 @@ object FrameGen {
                 WaylandCompositor.nativeSetLsfgNpuHudHold(mode.npu && mode.npuHudHold)
                 WaylandCompositor.nativeSetFrameGenTuning(lsfgFlowPercent(context) / 100f, refreshHz)
                 WaylandCompositor.nativeSetFrameGenArmed(true, mode.multiplier, mode.target)
+                if (mode.npu && profileChanged) LsfgNative.nativeNpuGameChanged()
             }
             ENGINE_DDFG -> {
                 WaylandCompositor.nativeSetFrameGenEngine(WaylandCompositor.FG_ENGINE_DDFG)
@@ -187,6 +196,7 @@ object FrameGen {
             }
             else -> WaylandCompositor.nativeSetFrameGenArmed(false, 0, 0)
         }
+        if (profileChanged) LsfgNpu.resetReport()
         Log.i(TAG, "frame generation: $mode at ${refreshHz}Hz")
         return null
     }
