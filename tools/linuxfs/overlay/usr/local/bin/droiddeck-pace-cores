@@ -17,6 +17,7 @@ RELEASE_LATE_SHARE = 0.05
 SLOWER = 1.04
 MAX_INTERVAL = 1e9 / 30
 SPREAD = 0.08
+RELEASE_SPREAD = 2
 BACKOFF = 30.0
 BACKOFF_MAX = 600.0
 
@@ -96,6 +97,12 @@ def late_share(intervals, period):
     return sum(1 for value in intervals if value > LATE * period) / len(intervals)
 
 
+def spread_beyond(intervals, held, factor):
+    ordered = sorted(intervals)
+    return (ordered[len(ordered) // 10] < (1 - factor * SPREAD) * held
+            or ordered[len(ordered) * 9 // 10] > (1 + factor * SPREAD) * held)
+
+
 def paced_interval(intervals):
     """The interval of a game a cap holds at 30 fps or more; a starved or uncapped game spreads."""
     if len(intervals) < 2:
@@ -104,7 +111,7 @@ def paced_interval(intervals):
     held = ordered[len(ordered) // 2]
     if held > 1.04 * MAX_INTERVAL:
         return None
-    if ordered[len(ordered) // 10] < (1 - SPREAD) * held or ordered[len(ordered) * 9 // 10] > (1 + SPREAD) * held:
+    if spread_beyond(intervals, held, 1):
         return None
     if late_share(intervals, held) > PACED_LATE_SHARE:
         return None
@@ -242,7 +249,8 @@ class Governor:
         if len(intervals) < 0.5 * WINDOW * 1e9 / self.held:
             self.release(now, "frames stalled")
             return
-        if late_share(intervals, self.held) > RELEASE_LATE_SHARE or median(intervals) > SLOWER * self.held:
+        if (late_share(intervals, self.held) > RELEASE_LATE_SHARE or median(intervals) > SLOWER * self.held
+                or spread_beyond(intervals, self.held, RELEASE_SPREAD)):
             self.release(now, "frames fell behind")
 
     def release(self, now, why, backoff=True):

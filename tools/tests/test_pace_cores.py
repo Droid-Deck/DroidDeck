@@ -161,6 +161,15 @@ class GovernorTest(unittest.TestCase):
         self.run_for(30, VBLANK)
         self.assertEqual(self.governor.parker.pid, self.PID)
 
+    def test_uneven_frames_release_even_when_none_is_late(self):
+        self.run_for(4, VBLANK)
+        for _ in range(2):
+            self.now += 0.5
+            self.feed.frames(*[VBLANK * (0.7 if i % 2 else 1.3) for i in range(30)])
+            self.governor.tick()
+        self.assertIsNone(self.governor.parker.pid)
+        self.assertTrue(all(cpus == ALL for cpus in self.cores.state.values()))
+
     def test_struggling_game_stays_on_every_core(self):
         for step in range(20):
             self.now += 0.5
