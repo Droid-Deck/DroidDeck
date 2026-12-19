@@ -35,23 +35,25 @@ def game_debug_channels(*values):
         merged.update(required)
         return ",".join(merged.values())
 
+    defaults = {("", "all"): "-all", ("err", "all"): "err+all"}
+
+    def trim(chosen, keep):
+        length = len(render(chosen))
+        trimmed = dict(chosen)
+        for key, value in chosen.items():
+            if length <= 8192:
+                break
+            if key in required or key in keep:
+                continue
+            del trimmed[key]
+            length -= len(value) + 1
+        return trimmed, length
+
     if not any(channel == "all" for _, channel in selectors):
-        base = {("", "all"): "-all", ("err", "all"): "err+all"}
-        chosen = dict(selectors)
-        while True:
-            with_base = render({**base, **chosen})
-            if len(with_base) <= 8192 or not chosen:
-                return with_base
-            del chosen[next(iter(chosen))]
-    chosen = dict(selectors)
-    while True:
-        formatted = render(chosen)
-        if len(formatted) <= 8192:
-            return formatted
-        droppable = next((key for key in chosen if key[1] != "all"), None)
-        if droppable is None:
-            return render({("", "all"): "-all", ("err", "all"): "err+all"})
-        del chosen[droppable]
+        trimmed, _ = trim({**defaults, **selectors}, defaults)
+        return render(trimmed)
+    trimmed, length = trim(selectors, {key for key in selectors if key[1] == "all"})
+    return render(trimmed) if length <= 8192 else render(defaults)
 
 
 def load_config():
