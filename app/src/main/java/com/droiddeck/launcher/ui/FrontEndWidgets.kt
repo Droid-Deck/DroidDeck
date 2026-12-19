@@ -215,10 +215,6 @@ internal fun PrimaryButton(
     val btnShape = if (pillMode) CircleShape else Shape12
     val outlined = LocalGradientOutline.current && enabled
     val frontFocus = if (main) LocalFrontFocus.current else null
-    if (frontFocus != null) DisposableEffect(Unit) {
-        frontFocus.primaryAttached++
-        onDispose { frontFocus.primaryAttached-- }
-    }
     val track = (if (frontFocus == null) Modifier.paneItem("btn:$text") else Modifier).downToFirstTile()
     val src = remember { MutableInteractionSource() }
     val hot = rememberHot(src) && enabled
@@ -232,7 +228,7 @@ internal fun PrimaryButton(
         modifier = modifier.then(track)
             .onGloballyPositioned { placed[0] = it }
             .heightIn(min = if (pillMode) 40.dp else if (compact) 44.dp else 48.dp)
-            .then(if (frontFocus != null) Modifier.focusRequester(frontFocus.primary).onFocusChanged { if (it.isFocused) frontFocus.last = FrontFocus.PRIMARY } else Modifier)
+            .then(if (frontFocus != null) Modifier.primaryTarget(frontFocus).onFocusChanged { if (it.isFocused) frontFocus.last = FrontFocus.PRIMARY } else Modifier)
             .graphicsLayer { alpha = if (LaunchOrigin.flooding === placed) 0f else 1f; scaleX = scale; scaleY = scale; shadowElevation = if (enabled) lift.dp.toPx() else 0f; shape = btnShape; clip = false; ambientShadowColor = pal.signal; spotShadowColor = pal.signal }
             .clip(btnShape)
             .background(if (enabled) Brush.linearGradient(listOf(colors.primary, pal.primary2)) else Brush.linearGradient(listOf(colors.surfaceVariant, colors.surfaceVariant)))
@@ -295,7 +291,7 @@ internal fun ProgressLabel(label: @Composable (Modifier) -> Unit, progress: Floa
 }
 
 @Composable
-internal fun SecondaryButton(text: String, enabled: Boolean = true, compact: Boolean = false, modifier: Modifier = Modifier, progress: Float? = null, fillLevel: Float? = null, onClick: () -> Unit) {
+internal fun SecondaryButton(text: String, enabled: Boolean = true, compact: Boolean = false, modifier: Modifier = Modifier, progress: Float? = null, fillLevel: Float? = null, main: Boolean = false, onClick: () -> Unit) {
     val colors = MaterialTheme.colorScheme
     // [fillLevel]: the button itself is the progress bar, filled from the left behind its text (0..1), gliding between values.
     val filled by animateFloatAsState((fillLevel ?: 0f).coerceIn(0f, 1f), Motion.tw(400), label = "secFillLevel")
@@ -307,9 +303,12 @@ internal fun SecondaryButton(text: String, enabled: Boolean = true, compact: Boo
     val scale by animateFloatAsState(if (pressed) 0.955f else if (hot) 1.02f else 1f, Motion.sp(0.5f, Spring.StiffnessMedium), label = "secScale")
     val pal = LocalPalette.current
     val fill by animateColorAsState(if (hot) pal.signal.copy(alpha = 0.14f) else Color.White.copy(alpha = if (pill) 0.09f else 0.03f), Motion.tw(250), label = "secFill")
+    val frontFocus = if (main) LocalFrontFocus.current else null
+    val track = if (frontFocus == null) Modifier.paneItem("btn:$text")
+    else Modifier.primaryTarget(frontFocus).onFocusChanged { if (it.isFocused) frontFocus.last = FrontFocus.PRIMARY }
     Box(
         contentAlignment = Alignment.Center,
-        modifier = modifier.paneItem("btn:$text").downToFirstTile().heightIn(min = if (pill) 40.dp else if (compact) 44.dp else 48.dp).graphicsLayer { scaleX = scale; scaleY = scale }.clip(shape).background(fill)
+        modifier = modifier.then(track).downToFirstTile().heightIn(min = if (pill) 40.dp else if (compact) 44.dp else 48.dp).graphicsLayer { scaleX = scale; scaleY = scale }.clip(shape).background(fill)
             .then(if (fillLevel == null) Modifier else Modifier.drawBehind {
                 drawRect(pal.signal.copy(alpha = 0.42f), size = androidx.compose.ui.geometry.Size(size.width * filled, size.height))
             })

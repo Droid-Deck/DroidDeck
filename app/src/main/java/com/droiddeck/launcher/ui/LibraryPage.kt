@@ -1369,11 +1369,7 @@ internal fun HeaderIconButton(description: String, icon: androidx.compose.ui.gra
 @Composable
 internal fun Modifier.paneEntry(): Modifier {
     val ff = LocalFrontFocus.current ?: return this
-    androidx.compose.runtime.DisposableEffect(ff) {
-        ff.primaryAttached++
-        onDispose { ff.primaryAttached-- }
-    }
-    return focusRequester(ff.primary)
+    return primaryTarget(ff)
 }
 
 internal fun keepsXbox(filter: String, e: LibraryEntry): Boolean = when {

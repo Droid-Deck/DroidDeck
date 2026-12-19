@@ -442,22 +442,38 @@ internal fun Modifier.downToFirstTile(): Modifier {
 @Composable
 internal fun Modifier.firstTile(): Modifier {
     val ff = LocalFrontFocus.current ?: return this
-    DisposableEffect(Unit) {
-        ff.firstTileAttached++
-        onDispose { ff.firstTileAttached-- }
-    }
-    return this.focusRequester(ff.firstTile)
+    return this.counted { ff.firstTileAttached += it }.focusRequester(ff.firstTile)
 }
 
 @Composable
 internal fun Modifier.paneItem(id: String): Modifier {
     val ff = LocalFrontFocus.current ?: return this
     val req = remember(id) { ff.items.getOrPut(id) { FocusRequester() } }
-    DisposableEffect(id) {
-        ff.attached[id] = (ff.attached[id] ?: 0) + 1
-        onDispose { ff.attached[id] = (ff.attached[id] ?: 1) - 1 }
+    return this.counted(id) { ff.attached[id] = (ff.attached[id] ?: 0) + it }.focusRequester(req).onFocusChanged { if (it.isFocused) ff.last = id }
+}
+
+/** The primary button as a focus target, counted while its node is in the layout. */
+internal fun Modifier.primaryTarget(ff: FrontFocus): Modifier = counted { ff.primaryAttached += it }.focusRequester(ff.primary)
+
+// Counted on the node itself: a DisposableEffect's onDispose runs only after Compose has moved the
+// focus away from a removed node, so a focus enter could still pick its detached requester and crash.
+private fun Modifier.counted(key: Any? = null, change: (Int) -> Unit): Modifier = this then CountedElement(key, change)
+
+private class CountedElement(val key: Any?, val change: (Int) -> Unit) : androidx.compose.ui.node.ModifierNodeElement<CountedNode>() {
+    override fun create() = CountedNode(key, change)
+    override fun update(node: CountedNode) = node.move(key, change)
+    override fun equals(other: Any?) = other is CountedElement && other.key == key
+    override fun hashCode() = key.hashCode()
+}
+
+private class CountedNode(var key: Any?, var change: (Int) -> Unit) : Modifier.Node() {
+    fun move(to: Any?, next: (Int) -> Unit) {
+        if (to != key && isAttached) { change(-1); next(1) }
+        key = to
+        change = next
     }
-    return this.focusRequester(req).onFocusChanged { if (it.isFocused) ff.last = id }
+    override fun onAttach() = change(1)
+    override fun onDetach() = change(-1)
 }
 
 internal val LocalFrontFocus = staticCompositionLocalOf<FrontFocus?> { null }
