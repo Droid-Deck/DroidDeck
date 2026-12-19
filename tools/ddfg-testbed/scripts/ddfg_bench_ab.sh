@@ -47,7 +47,8 @@ for variant in A B; do
   } | tee "$RUN_OUT/manifest-$variant.txt"
 
   cmake -S "$TESTBED_DIR" -B "$build" -G Ninja \
-    -DCMAKE_BUILD_TYPE=Release -DDDFG_SHADER="$shader"
+    -DCMAKE_BUILD_TYPE=Release -DDDFG_SHADER="$shader" \
+    -DDDFG_SHADER_INCLUDE_DIR="$(dirname -- "$source_shader")"
   cmake --build "$build"
   spirv-val --target-env vulkan1.1 "$build/ddfg_synth_fallback.spv"
 done
