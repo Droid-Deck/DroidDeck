@@ -409,6 +409,10 @@ def copies(c):
 INNER_LEN = {'ppBuildRangeInfos': 'pInfos[k].geometryCount', 'ppMaxPrimitiveCounts': 'pInfos[k].geometryCount'}
 
 
+def arena(c):
+    return 'commands->arena' if kind(c) == 'CMD' else '&r->base.dc'
+
+
 def param_copy(c, p):
     """Expression giving the copy of parameter p (stored in the record)."""
     t = resolve(p.type)
@@ -416,7 +420,7 @@ def param_copy(c, p):
         if p.array:
             # a fixed-size array parameter (blendConstants[4]) is the caller's storage
             size = re.search(r'\[\s*(\w+)\s*\]', p.decl).group(1)
-            return f'dc_bytes(&r->base.dc, {p.name}, sizeof({p.type}) * (size_t)({size}))'
+            return f'dc_bytes({arena(c)}, {p.name}, sizeof({p.type}) * (size_t)({size}))'
         return f'{p.name}'
     if t == 'VkAllocationCallbacks':
         return 'NULL'
@@ -427,23 +431,23 @@ def param_copy(c, p):
         # lengths referring to other parameters, possibly through a struct
         n = re.sub(r'\b([a-zA-Z_][a-zA-Z0-9_]*)\b', lambda x: x.group(1), n)
     if t == 'void':
-        return f'dc_bytes(&r->base.dc, {p.name}, (size_t)({n}))' if n else p.name
+        return f'dc_bytes({arena(c)}, {p.name}, (size_t)({n}))' if n else p.name
     if t == 'char':
-        return f'dc_str(&r->base.dc, {p.name})'
+        return f'dc_str({arena(c)}, {p.name})'
     if not p.const:
         return f'{p.name}'
     if p.ptr == 2 and p.name in INNER_LEN and n:
         inner = INNER_LEN[p.name]
         if t in structs and t not in unions and needs_copy(t):
-            one = f'dc_{t}(&r->base.dc, {p.name}[k], (size_t)({inner}))'
+            one = f'dc_{t}({arena(c)}, {p.name}[k], (size_t)({inner}))'
         else:
-            one = f'dc_bytes(&r->base.dc, {p.name}[k], sizeof({p.type}) * (size_t)({inner}))'
-        return (f'({{ {p.type} **pp = {p.name} ? dc_alloc(&r->base.dc, sizeof(*pp) * (size_t)({n})) : NULL; '
+            one = f'dc_bytes({arena(c)}, {p.name}[k], sizeof({p.type}) * (size_t)({inner}))'
+        return (f'({{ {p.type} **pp = {p.name} ? dc_alloc({arena(c)}, sizeof(*pp) * (size_t)({n})) : NULL; '
                 f'for (size_t k = 0; pp && k < (size_t)({n}); k++) pp[k] = {one}; pp; }})')
     cnt = n or '1'
     if t in structs and t not in unions and needs_copy(t):
-        return f'dc_{t}(&r->base.dc, {p.name}, (size_t)({cnt}))'
-    return f'dc_bytes(&r->base.dc, {p.name}, sizeof({p.type}) * (size_t)({cnt}))'
+        return f'dc_{t}({arena(c)}, {p.name}, (size_t)({cnt}))'
+    return f'dc_bytes({arena(c)}, {p.name}, sizeof({p.type}) * (size_t)({cnt}))'
 
 
 def out_copy(c, p):
@@ -462,7 +466,7 @@ def out_copy(c, p):
         n = f'*{n}'
     elif not re.fullmatch(r'[A-Za-z0-9_]+', n):
         n = '1'
-    return f'{p.name} ? dc_bytes(&r->base.dc, {p.name}, sizeof(*{p.name}) * (size_t)({n})) : NULL'
+    return f'{p.name} ? dc_bytes({arena(c)}, {p.name}, sizeof(*{p.name}) * (size_t)({n})) : NULL'
 
 
 def proto(c, prefix):
@@ -487,13 +491,15 @@ out_h.append('enum { SHIM_PASS, SHIM_CMD, SHIM_CREATE, SHIM_DESTROY, SHIM_STATE 
 out_h.append('PFN_vkVoidFunction shim_lookup(const char *name);')
 out_h.append('void shim_fill_down(PFN_vkVoidFunction (*get)(const char *name));')
 out_h.append('void shim_replay(struct shim_rec *r);')
+out_h.append('void shim_replay_command(struct shim_command *r);')
 out_h.append('void shim_rec_free(struct shim_rec *r);')
 
 for n in core_names:
     c = commands[n]
     if copies(c):
         out_h.append(f'struct rec_{n} {{')
-        out_h.append('  struct shim_rec base;')
+        base = 'shim_command' if kind(c) == 'CMD' else 'shim_rec'
+        out_h.append(f'  struct {base} base;')
         for p in c.params:
             decl = re.sub(r'\bconst\b', '', p.decl).replace('  ', ' ').strip()
             if '[' in decl:
@@ -560,7 +566,11 @@ for n in core_names:
         out_h.append(proto(c, 'shim_') + ';')
     out_c.append(f'  shim_enter_cmd(SHIM_{n});')
     if copies(c):
-        out_c.append(f'  struct rec_{n} *r = shim_rec_new(SHIM_{n}, sizeof(*r), {owner});')
+        if k == 'CMD':
+            out_c.append('  struct shim_commands *commands;')
+            out_c.append(f'  struct rec_{n} *r = shim_cmd_new(SHIM_{n}, sizeof(*r), {owner}, &commands);')
+        else:
+            out_c.append(f'  struct rec_{n} *r = shim_rec_new(SHIM_{n}, sizeof(*r), {owner});')
         out_c.append('  if (r) {')
         for p in c.params:
             out_c.append(f'    r->{p.name} = {param_copy(c, p)};')
@@ -601,7 +611,9 @@ for n in core_names:
                 out_c.insert(down_at, f'  {{ uint64_t h = (uint64_t)(uintptr_t){h.name}; shim_destroyed({owner}, &h, sizeof(h), 1); }}')
         elif c.params and resolve(first_t) in handles:
             out_c.insert(down_at, f'  {{ uint64_t h = (uint64_t)(uintptr_t){first}; shim_destroyed(0, &h, sizeof(h), 1); }}')
-    elif k in ('CMD', 'STATE'):
+    elif k == 'CMD':
+        out_c.append(f'  shim_cmd_recorded(commands, r ? &r->base : NULL, {res});')
+    elif k == 'STATE':
         out_c.append(f'  shim_recorded(r ? &r->base : NULL, {res});')
     if n in HANDS_OUT:
         out_c[-1] = out_c[-1]  # recorded through shim_created above
@@ -611,38 +623,31 @@ for n in core_names:
     out_c.append('}')
 
 # replay: call the driver with a record's copied arguments
-out_c.append('void shim_replay(struct shim_rec *rec) {')
-out_c.append('  switch (rec->cmd) {')
-for n in core_names:
-    c = commands[n]
-    if not copies(c):
-        continue
-    args = []
-    for p in c.params:
-        if p.type == 'VkAllocationCallbacks':
-            args.append('shim_allocator()')
-        else:
-            args.append(f'(({"const " if p.const and p.ptr else ""}{"void" if False else ""}__typeof__(r->{p.name}))r->{p.name})')
-    out_c.append(f'  case SHIM_{n}: {{')
-    out_c.append(f'    struct rec_{n} *r = (struct rec_{n} *)rec;')
-    cp = created(c) if (kind(c) == 'CREATE' or n in HANDS_OUT) else None
+for func, record, command in [('shim_replay', 'shim_rec', False), ('shim_replay_command', 'shim_command', True)]:
+    out_c.append(f'void {func}(struct {record} *rec) {{')
+    out_c.append('  switch (rec->cmd) {')
+    for n in core_names:
+        c = commands[n]
+        if not copies(c) or (kind(c) == 'CMD') != command:
+            continue
+        out_c.append(f'  case SHIM_{n}: {{')
+        out_c.append(f'    struct rec_{n} *r = (struct rec_{n} *)rec;')
+        cp = created(c) if (kind(c) == 'CREATE' or n in HANDS_OUT) else None
 
-    def replay_arg(p):
-        if p.type == 'VkAllocationCallbacks':
-            return 'shim_allocator()'
-        if p is cp:
-            return f'({p.type} *)rec->out'
-        return f'r->{p.name}'
-    call = f'down.{n}(' + ', '.join(replay_arg(p) for p in c.params) + ')'
-    if c.ret == 'VkResult':
-        out_c.append(f'    rec->replay_result = {call};')
-    else:
-        out_c.append(f'    {call};')
-    out_c.append('    break;')
+        def replay_arg(p):
+            if p.type == 'VkAllocationCallbacks':
+                return 'shim_allocator()'
+            if p is cp:
+                return f'({p.type} *)rec->out'
+            return f'r->{p.name}'
+
+        result = 'rec->replay_result = ' if c.ret == 'VkResult' else ''
+        out_c.append(f'    {result}down.{n}(' + ', '.join(replay_arg(p) for p in c.params) + ');')
+        out_c.append('    break;')
+        out_c.append('  }')
+    out_c.append('  default: break;')
     out_c.append('  }')
-out_c.append('  default: break;')
-out_c.append('  }')
-out_c.append('}')
+    out_c.append('}')
 
 # name lookup: every command and alias the registry wants, to our forwarder
 out_c.append('struct shim_name { const char *name; PFN_vkVoidFunction fn; };')
