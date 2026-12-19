@@ -86,16 +86,25 @@ index 797c6f4..f8eff31 100644
    DispatchJump DATA
    RetToEntryThunk DATA
 diff --git a/Source/Windows/Common/InvalidationTracker.cpp b/Source/Windows/Common/InvalidationTracker.cpp
-index 2b5c1ff..8fb6f7c 100644
+index 2b5c1ff..4cf1066 100644
 --- a/Source/Windows/Common/InvalidationTracker.cpp
 +++ b/Source/Windows/Common/InvalidationTracker.cpp
-@@ -453,6 +453,9 @@ void InvalidationTracker::ProtectByDEPState(uint64_t Address, uint64_t End, bool
+@@ -448,11 +448,17 @@ void InvalidationTracker::ProtectByDEPState(uint64_t Address, uint64_t End, bool
+         ChunkEnd = std::min(End, Address + Query.Size);
+       }
+     }
++    ULONG Guard = 0;
++    MEMORY_BASIC_INFORMATION Info;
++    if (!NtQueryVirtualMemory(NtCurrentProcess(), reinterpret_cast<void*>(Address), MemoryBasicInformation, &Info, sizeof(Info), nullptr)) {
++      ChunkEnd = std::min(ChunkEnd, reinterpret_cast<uint64_t>(Info.BaseAddress) + Info.RegionSize);
++      Guard = Info.Protect & PAGE_GUARD;
++    }
+     void* TmpAddress = reinterpret_cast<void*>(Address);
+     SIZE_T TmpSize = static_cast<SIZE_T>(ChunkEnd - Address);
      ULONG TmpProt;
      const ULONG Prot = Untrap ? (Promoted ? PAGE_READWRITE : PAGE_EXECUTE_READWRITE) : (Promoted ? PAGE_READONLY : PAGE_EXECUTE_READ);
-     NtProtectVirtualMemory(NtCurrentProcess(), &TmpAddress, &TmpSize, Prot, &TmpProt);
-+    if (TmpProt & PAGE_GUARD) {
-+      NtProtectVirtualMemory(NtCurrentProcess(), &TmpAddress, &TmpSize, Prot | PAGE_GUARD, &TmpProt);
-+    }
+-    NtProtectVirtualMemory(NtCurrentProcess(), &TmpAddress, &TmpSize, Prot, &TmpProt);
++    NtProtectVirtualMemory(NtCurrentProcess(), &TmpAddress, &TmpSize, Prot | Guard, &TmpProt);
      Address = ChunkEnd;
    }
  }
