@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -526,7 +527,7 @@ internal fun TextEditorScreen(
                         textStyle = MaterialTheme.typography.bodySmall,
                         keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
                         keyboardActions = KeyboardActions(onSearch = { gotoMatch(1) }),
-                        modifier = Modifier.weight(1f).height(44.dp).focusGlide(),
+                        modifier = Modifier.weight(1f).heightIn(min = 44.dp).focusGlide(),
                     )
                     Text(
                         text = if (matches.isEmpty()) "0/${matches.size}" else "${matchIndex.coerceAtMost(matches.size - 1) + 1}/${matches.size}",
@@ -586,7 +587,7 @@ internal fun TextEditorScreen(
                         singleLine = true,
                         placeholder = { Text(stringResource(R.string.fm_edit_replace), fontSize = 13.sp) },
                         textStyle = MaterialTheme.typography.bodySmall,
-                        modifier = Modifier.weight(1f).height(44.dp).focusGlide(),
+                        modifier = Modifier.weight(1f).heightIn(min = 44.dp).focusGlide(),
                     )
                     TextButton(
                         onClick = { replaceCurrent() },
