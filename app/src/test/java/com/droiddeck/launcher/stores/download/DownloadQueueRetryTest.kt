@@ -7,6 +7,7 @@ import com.droiddeck.launcher.stores.xbox.XboxInstallReceipt
 import java.io.File
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 import org.junit.After
 import org.junit.Assert.*
@@ -206,8 +207,8 @@ class DownloadQueueRetryTest {
             DownloadQueue.cancel(app, cancelItem.key)
             assertTrue("Cancelled running job must be removed from SavedQueue before worker exits",
                 awaitCondition { savedRow(cancelItem.id) == null })
-            // A late pause while the cancelled job is still unwinding must not re-save it as PAUSED.
-            DownloadQueue.pause(cancelItem.key)
+            // A late pause while the cancelled job is still unwinding must be rejected and not re-save PAUSED.
+            assertFalse(DownloadQueue.pause(cancelItem.key))
             cancelRelease.countDown()
             assertTrue(awaitCondition { DownloadQueue.entry(cancelItem.key)?.state == DownloadState.CANCELLED })
             assertNull(savedRow(cancelItem.id))
@@ -233,7 +234,7 @@ class DownloadQueueRetryTest {
         try {
             assertTrue(pauseStarted.await(5, TimeUnit.SECONDS))
             assertTrue(awaitCondition { savedRow(pauseItem.id)?.optBoolean("paused") == false })
-            DownloadQueue.pause(pauseItem.key)
+            assertTrue(DownloadQueue.pause(pauseItem.key))
             assertTrue("Paused running job must be marked paused in SavedQueue before worker exits",
                 awaitCondition { savedRow(pauseItem.id)?.optBoolean("paused") == true })
             // Cancelling a paused entry after the worker has exited must remove it from SavedQueue, not re-save PAUSED.
@@ -278,6 +279,37 @@ class DownloadQueueRetryTest {
             ptcRelease.countDown()
             awaitCondition { DownloadQueue.entry(pauseThenCancelItem.key)?.state != DownloadState.RUNNING }
             DownloadQueue.clear(app, pauseThenCancelItem.key)
+        }
+
+        val earlyPauseItem = CatalogItem(Store.GOG, "running-early-pause", "Early pause", imageUrl = null)
+        val inFactory = CountDownLatch(1)
+        val releaseFactory = CountDownLatch(1)
+        val jobRan = AtomicBoolean(false)
+        val jobCancelled = AtomicBoolean(false)
+        DownloadQueue.enqueue(app, DownloadEntry(earlyPauseItem.store, earlyPauseItem.id, earlyPauseItem.title), { SavedQueue.remember(app, earlyPauseItem, null) }) {
+            inFactory.countDown()
+            releaseFactory.await(5, TimeUnit.SECONDS)
+            object : DownloadQueue.DownloadJob {
+                override fun run(handle: DownloadQueue.JobHandle): String? {
+                    jobRan.set(true)
+                    return "/tmp/should-not-install"
+                }
+                override fun cancel(deleteFiles: Boolean) {
+                    if (!deleteFiles) jobCancelled.set(true)
+                }
+            }
+        }
+        try {
+            assertTrue(inFactory.await(5, TimeUnit.SECONDS))
+            assertTrue(DownloadQueue.pause(earlyPauseItem.key))
+            releaseFactory.countDown()
+            assertTrue(awaitCondition { DownloadQueue.entry(earlyPauseItem.key)?.state == DownloadState.PAUSED })
+            assertFalse("Job paused before assignment must not run", jobRan.get())
+            assertTrue("Job paused before assignment must receive cancel(deleteFiles = false)", jobCancelled.get())
+        } finally {
+            releaseFactory.countDown()
+            awaitCondition { DownloadQueue.entry(earlyPauseItem.key)?.state != DownloadState.RUNNING }
+            DownloadQueue.clear(app, earlyPauseItem.key)
         }
     }
 }

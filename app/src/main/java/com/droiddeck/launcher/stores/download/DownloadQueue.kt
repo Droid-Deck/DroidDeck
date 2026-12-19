@@ -252,18 +252,19 @@ object DownloadQueue {
         StoreDownloadService.ended(app, entry.copy(state = DownloadState.FAILED, error = error), installed = false, gamesKey = null)
     }
 
-    fun pause(key: String) {
-        val item = synchronized(lock) { items[key] } ?: return
+    fun pause(key: String): Boolean {
+        val item = synchronized(lock) { items[key] } ?: return false
         synchronized(lock) {
-            if (!item.entry.interruptible) return
-            if (item.entry.state == DownloadState.QUEUED) { item.entry = item.entry.copy(state = DownloadState.PAUSED, queuePosition = 0); renumber(); publishLocked(); return }
-            if (item.entry.state != DownloadState.RUNNING || item.cancelled.get()) return
+            if (!item.entry.interruptible) return false
+            if (item.entry.state == DownloadState.QUEUED) { item.entry = item.entry.copy(state = DownloadState.PAUSED, queuePosition = 0); renumber(); publishLocked(); return true }
+            if (item.entry.state != DownloadState.RUNNING || item.cancelled.get()) return false
             item.pauseRequested = true
             item.cancelled.set(true)
             SavedQueue.save(savedEntriesLocked())
             item.job?.cancel(deleteFiles = false)
         }
         StoresState.logLine("paused \"${item.entry.name}\"")
+        return true
     }
 
     fun resume(context: Context, key: String) {
@@ -414,11 +415,23 @@ object DownloadQueue {
         var error: String? = null
         try {
             val job = checkNotNull(item.factory).invoke()
-            synchronized(lock) { item.job = job }
-            StoresState.logLine("${item.entry.store.label}: fetching manifest for \"${item.entry.name}\"")
+            var earlyCancel = false
+            var earlyDelete = false
+            synchronized(lock) {
+                item.job = job
+                if (item.cancelled.get()) {
+                    earlyCancel = true
+                    earlyDelete = !item.pauseRequested
+                }
+            }
             val deleting = ArrayList<Thread>()
             try {
-                StoreInstalls.collectingDiscards(deleting) { result = job.run(handle) }
+                if (earlyCancel) {
+                    StoreInstalls.collectingDiscards(deleting) { runCatching { job.cancel(deleteFiles = earlyDelete) } }
+                } else {
+                    StoresState.logLine("${item.entry.store.label}: fetching manifest for \"${item.entry.name}\"")
+                    StoreInstalls.collectingDiscards(deleting) { result = job.run(handle) }
+                }
             } finally {
                 if (deleting.isNotEmpty()) {
                     holdCleanup(item.entry.key)
