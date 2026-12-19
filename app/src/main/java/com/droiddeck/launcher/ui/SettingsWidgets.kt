@@ -503,9 +503,12 @@ fun ValueChip(text: String, open: Boolean, enabled: Boolean = true, modifier: Mo
 }
 
 @Composable
-fun SettingsGroup(title: String, compact: Boolean = false, detail: String? = null, key: String? = null, tag: String? = null, content: @Composable ColumnScope.() -> Unit) {
+fun SettingsGroup(
+    title: String, compact: Boolean = false, detail: String? = null, key: String? = null, tag: String? = null,
+    pinnedOpen: Boolean = false, content: @Composable ColumnScope.() -> Unit,
+) {
     LocalDrawerSections.current?.let { sections ->
-        DrawerSection(sections, key ?: title, title, detail, tag, content)
+        DrawerSection(sections, key ?: title, title, detail, tag, pinnedOpen, content)
         return
     }
     val tight = compact || LocalCompactSettings.current
