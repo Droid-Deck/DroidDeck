@@ -111,7 +111,7 @@ object SteamDeckPad {
 
     fun identityBind(sessionRoot: File): String? = try {
         val dmi = File(sessionRoot, "sys/deck-dmi")
-        FileUtils.clear(dmi)
+        FileUtils.delete(dmi)
         dmi.mkdirs()
         for ((name, value) in listOf("sys_vendor" to "Valve", "board_vendor" to "Valve", "product_name" to "Jupiter",
             "board_name" to "Jupiter", "product_version" to "1", "board_version" to "1")) File(dmi, name).writeText("$value\n")
