@@ -1,8 +1,6 @@
-/*
- * dd-directcontroller host test: the ring snapshot reader (dd_directcontroller_ring.h) against a writer that follows
- * FakeInputWriter.writeSnapshotLocked, on a shared file mapping (the app and the guest map the same file),
- * plus the XInput mapping and the FAKE_EVDEV_MEMFD_PATHS parser.
- */
+// dd-directcontroller host test: the ring snapshot reader (dd_directcontroller_ring.h) against a writer that follows
+// FakeInputWriter.writeSnapshotLocked, on a shared file mapping (the app and the guest map the same file),
+// plus the XInput mapping and the FAKE_EVDEV_MEMFD_PATHS parser.
 #include <fcntl.h>
 #include <pthread.h>
 #include <stdio.h>
@@ -29,7 +27,7 @@ static void header(void) {
     put32(DDC_OFF_CAPACITY, DDC_RING_CAPACITY);
 }
 
-/* FakeInputWriter.writeSnapshotLocked: seq + 1, fence, fields, fence, seq + 2 */
+// FakeInputWriter.writeSnapshotLocked: seq + 1, fence, fields, fence, seq + 2
 static void publish(uint64_t *seq, uint32_t buttons, const int16_t axes[8]) {
     put64(DDC_OFF_SNAP_SEQ, *seq + 1);
     __atomic_thread_fence(__ATOMIC_RELEASE);
@@ -41,7 +39,7 @@ static void publish(uint64_t *seq, uint32_t buttons, const int16_t axes[8]) {
     *seq += 2;
 }
 
-/* Every field carries the same counter, so a torn read shows up as fields that differ. */
+// Every field carries the same counter, so a torn read shows up as fields that differ.
 static uint64_t writer_seq;
 
 static void *writer(void *arg) {
@@ -83,7 +81,7 @@ int main(void) {
     CHECK(!ddc_valid(rmap), "version 1 is refused");
     put32(DDC_OFF_VERSION, DDC_RING_VERSION);
 
-    /* mapping */
+    // mapping
     uint64_t seq = 0;
     int16_t axes[8] = {1000, 2000, -3000, -32767, 255, 128, -1, 1};
     uint32_t buttons = (1u << DDC_B_A) | (1u << DDC_B_TR) | (1u << DDC_B_START) | (1u << DDC_B_MODE) | (1u << DDC_B_QAM);
@@ -107,12 +105,12 @@ int main(void) {
     CHECK(p.ly == INT16_MAX && p.lt == 255 && p.rt == 0 && p.buttons == DDC_XI_DPAD_UP, "edges: ly %d lt %u rt %u b 0x%x",
           p.ly, p.lt, p.rt, p.buttons);
 
-    /* an odd seq (a write in progress) is never taken */
+    // an odd seq (a write in progress) is never taken
     put64(DDC_OFF_SNAP_SEQ, seq + 1);
     CHECK(!ddc_snapshot(rmap, &s, 64), "a snapshot mid-write is refused");
     put64(DDC_OFF_SNAP_SEQ, seq);
 
-    /* no torn reads against a running writer; the state before its first publish is consistent too */
+    // no torn reads against a running writer; the state before its first publish is consistent too
     int16_t zero[8] = {0};
     publish(&seq, 0, zero);
     writer_seq = seq;
@@ -132,13 +130,13 @@ int main(void) {
     CHECK(ok > 0, "no snapshot taken");
     printf("concurrent: %u snapshots, %u lapped, %u torn\n", ok, lapped, torn);
 
-    /* FAKE_EVDEV_MEMFD_PATHS */
+    // FAKE_EVDEV_MEMFD_PATHS
     char got[256] = "";
     parse_paths("0=/a/r0;1=/a/r1;4=/a/mouse;x=bad;2=;3=/a/r3", take, got, 4);
     CHECK(!strcmp(got, "0:/a/r0|1:/a/r1|3:/a/r3|"), "parsed '%s' (slot 4 = mouse and malformed entries skipped)", got);
 
-    /* Steam virtual pad description: the bits fakeinput's is_gamepad tests (a 12-06 Steam session's
-     * "Microsoft X-Box 360 pad 0" had EV_KEY/EV_ABS/EV_FF, BTN_SOUTH.., ABS_X..) */
+    // Steam virtual pad description: the bits fakeinput's is_gamepad tests (a 12-06 Steam session's
+    // "Microsoft X-Box 360 pad 0" had EV_KEY/EV_ABS/EV_FF, BTN_SOUTH.., ABS_X..)
     static uint8_t ud[DDC_UINPUT_DESC_SIZE];
     ud[0] = 0x44; ud[1] = 0x55; ud[2] = 0x49; ud[3] = 0x46;
     ud[DDC_UD_EVBITS] = (1u << 1) | (1u << 3);
@@ -153,7 +151,7 @@ int main(void) {
     CHECK(DDC_UINPUT_FILE_SIZE == 100192u && DDC_RING_FULL_SIZE == 98368u, "uinput file layout %u/%u",
           (unsigned)DDC_UINPUT_FILE_SIZE, (unsigned)DDC_RING_FULL_SIZE);
 
-    /* newest event timestamp: entry (write_seq - 1) % capacity, also across the wrap */
+    // newest event timestamp: entry (write_seq - 1) % capacity, also across the wrap
     static uint8_t ringbuf[DDC_RING_FULL_SIZE] __attribute__((aligned(8)));
     uint8_t *saved = wmap;
     wmap = ringbuf;
@@ -169,7 +167,7 @@ int main(void) {
     CHECK(ddc_newest_event_us(ringbuf) == 0, "implausible usec accepted");
     wmap = saved;
 
-    /* measurement matching and the histogram */
+    // measurement matching and the histogram
     ddc_pad a = {DDC_XI_A, 0, 255, 1000, -32767, 0, 0}, b = a;
     b.lx += DDC_MEASURE_STICK_TOL;
     b.rt -= DDC_MEASURE_TRIGGER_TOL;
