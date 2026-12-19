@@ -313,11 +313,54 @@ object ComponentUpdater {
 
     private fun apply(context: Context, state: JSONObject, protons: List<ComponentsManager.Proton>, wanted: List<String>, notes: MutableList<String>) {
         val lines = state.obj("lines")
+        val byId = protons.associateBy { it.id }
+        for (key in lines.keys().asSequence().toList()) {
+            val ls = lines.optJSONObject(key) ?: continue
+            val pending = ls.optJSONObject("restoreTargets") ?: continue
+            val comp = key.substringBefore('|')
+            for (id in pending.keys().asSequence().toList()) {
+                val work = pending.optJSONObject(id)
+                if (work == null) {
+                    pending.remove(id)
+                    continue
+                }
+                val p = byId[id] ?: continue
+                val from = work.optString("from")
+                val to = work.optString("to")
+                if (work.optString("version") != p.version) {
+                    pending.remove(id)
+                    continue
+                }
+                val active = ComponentsManager.activeChoices(context)[id]?.get(comp)
+                if (active?.file == to || (to == ComponentUpdates.ORIGINAL && active == null)) {
+                    pending.remove(id)
+                    continue
+                }
+                if (active?.file != from || active.auto != true || active.protonVersion != p.version) {
+                    pending.remove(id)
+                    continue
+                }
+                runCatching {
+                    if (to == ComponentUpdates.ORIGINAL) {
+                        ComponentsManager.restore(context, id, comp, ComponentsManager.safeName(p.version))
+                    } else {
+                        ComponentsManager.swap(context, id, to, auto = true, rollbackOwned = true,
+                            rollbackExpectedFile = from, rollbackExpectedVersion = p.version)
+                    }
+                }.onFailure { Log.w(TAG, "retry rollback ${p.name} $key", it) }
+                val after = ComponentsManager.activeChoices(context)[id]?.get(comp)
+                if (after?.file != from || after?.protonVersion != p.version) pending.remove(id)
+            }
+            if (pending.length() == 0) ls.remove("restoreTargets")
+        }
         val auto = placed(state)
         val choices = ComponentsManager.activeChoices(context)
+        val pendingIds = lines.keys().asSequence().flatMap { key ->
+            lines.optJSONObject(key)?.optJSONObject("restoreTargets")?.keys()?.asSequence() ?: emptySequence()
+        }.toSet()
         val targets = wanted.flatMap { comp ->
             protons.mapNotNull { p -> lineOf(context, state, p, comp)?.let { line -> lines.optJSONObject(line.key)?.let { Target(comp, p, line, it) } } }
-        }.filterNot { t -> t.comp != "fex" && ComponentUpdates.manual(choices.choiceOf(t.p, t.comp), t.ls.optJSONObject("applied")?.optString(t.p.id), auto, t.ls.optString("current")) }
+        }.filterNot { t -> t.p.id in pendingIds || (t.comp != "fex" && ComponentUpdates.manual(choices.choiceOf(t.p, t.comp), t.ls.optJSONObject("applied")?.optString(t.p.id), auto, t.ls.optString("current")) }
         for (t in targets) {
             val from = t.ls.optJSONObject("restore")?.optString(t.p.id).orEmpty()
             val current = t.ls.optString("current")
@@ -418,7 +461,9 @@ object ComponentUpdater {
     }
 
     internal fun rollingBack(ls: JSONObject): Boolean =
-        (ls.optJSONObject("restore")?.length() ?: 0) > 0 || ls.optString("pendingNote").isNotEmpty()
+        (ls.optJSONObject("restore")?.length() ?: 0) > 0 ||
+            (ls.optJSONObject("restoreTargets")?.length() ?: 0) > 0 ||
+            ls.optString("pendingNote").isNotEmpty()
 
     private fun judge(context: Context, state: JSONObject, protons: List<ComponentsManager.Proton>, notes: MutableList<String>) {
         val mark = state.optString("logMark")
