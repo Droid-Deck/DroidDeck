@@ -23,7 +23,7 @@ object AllFilesAccess {
     fun mayHideFilesIn(path: String, sdk: Int = Build.VERSION.SDK_INT, granted: () -> Boolean = { Environment.isExternalStorageManager() }): Boolean =
         covers(path) && missing(sdk, granted)
 
-    /** Whether reading [path] takes all-files access: shared storage, outside the per-app folders directly under a volume's root, which Android always lets the app use. */
+    //  Whether reading [path] takes all-files access: shared storage, outside the per-app folders directly under a volume's root, which Android always lets the app use.
     fun covers(path: String, primary: String? = primaryRoot()): Boolean {
         val inside = VOLUME.matchEntire(path)?.groupValues?.get(2)
             ?: primary?.trimEnd('/')?.takeIf { it.isNotEmpty() && (path == it || path.startsWith("$it/")) }?.let { path.removePrefix(it) }
