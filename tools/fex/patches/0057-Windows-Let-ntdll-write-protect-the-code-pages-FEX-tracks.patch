@@ -15,13 +15,13 @@ process set stays as it is, and ntdll knows exactly which pages are
 trapped. Keep the NtProtectVirtualMemory path for Wine builds without the
 information class.
 ---
- Source/Windows/Common/InvalidationTracker.cpp | 24 +++++++++++++++----
- Source/Windows/Common/InvalidationTracker.h   |  2 ++
- Source/Windows/include/winternl.h             |  6 +++++
- 3 files changed, 28 insertions(+), 4 deletions(-)
+ Source/Windows/Common/InvalidationTracker.cpp | 30 ++++++++++++++++---
+ Source/Windows/Common/InvalidationTracker.h   |  3 ++
+ Source/Windows/include/winternl.h             |  6 ++++
+ 3 files changed, 35 insertions(+), 4 deletions(-)
 
 diff --git a/Source/Windows/Common/InvalidationTracker.cpp b/Source/Windows/Common/InvalidationTracker.cpp
-index 4cf1066..ae790d8 100644
+index 4cf1066..efe4622 100644
 --- a/Source/Windows/Common/InvalidationTracker.cpp
 +++ b/Source/Windows/Common/InvalidationTracker.cpp
 @@ -20,6 +20,7 @@ InvalidationTracker::InvalidationTracker(FEXCore::Context::Context& CTX, const s
@@ -51,7 +51,7 @@ index 4cf1066..ae790d8 100644
      }
      DetectMonoBackpatcherBlock(Thread, HostPc);
      return true;
-@@ -437,7 +442,18 @@ ULONG InvalidationTracker::GetUntrapProt(uint64_t Address) const {
+@@ -437,7 +442,24 @@ ULONG InvalidationTracker::GetUntrapProt(uint64_t Address) const {
    return PAGE_EXECUTE_READWRITE;
  }
  
@@ -64,14 +64,20 @@ index 4cf1066..ae790d8 100644
 +}
 +
  void InvalidationTracker::ProtectByDEPState(uint64_t Address, uint64_t End, bool Untrap) const {
-+  if (NtdllWriteTraps && SetNtdllWriteTrap(Address, End - Address, !Untrap)) {
-+    return;
++  if (NtdllWriteTraps) {
++    if (SetNtdllWriteTrap(Address, End - Address, !Untrap)) {
++      if (!Untrap || !NtdllTrapFallback) {
++        return;
++      }
++    } else if (!Untrap) {
++      NtdllTrapFallback = true;
++    }
 +  }
    while (Address < End) {
      uint64_t ChunkEnd = End;
      bool Promoted = false;
 diff --git a/Source/Windows/Common/InvalidationTracker.h b/Source/Windows/Common/InvalidationTracker.h
-index b6d7fd6..a1bb450 100644
+index b6d7fd6..e518736 100644
 --- a/Source/Windows/Common/InvalidationTracker.h
 +++ b/Source/Windows/Common/InvalidationTracker.h
 @@ -59,6 +59,7 @@ private:
@@ -82,11 +88,12 @@ index b6d7fd6..a1bb450 100644
  
    FEXCore::IntervalList<uint64_t> XIntervals;
    FEXCore::IntervalList<uint64_t> RWXIntervals;
-@@ -67,6 +68,7 @@ private:
+@@ -67,6 +68,8 @@ private:
    const std::unordered_map<DWORD, FEXCore::Core::InternalThreadState*>& Threads;
    bool SMCDetectionDisabled {false};                    // Protected by IntervalsLock
    bool DEPDisabled {false};                             // Protected by IntervalsLock
 +  bool NtdllWriteTraps {false};
++  mutable bool NtdllTrapFallback {false};
    FEXCore::IntervalList<uint64_t> DEPPromotedIntervals; // Protected by IntervalsLock
  
    bool MonoBackpatcherDetectionPending {false};
