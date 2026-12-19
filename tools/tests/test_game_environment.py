@@ -1785,7 +1785,16 @@ class GameEnvironmentTest(unittest.TestCase):
                 (city / name).touch()
             for exe in ("BatmanAC.exe", "BmLauncher.exe"):
                 env, extra, notes = MODULE["engine_fixes"](str(city / exe), [])
-                self.assertEqual((env, extra), ({"FEX_X87REDUCEDPRECISION": "0"}, []))
+                self.assertEqual(env.get("FEX_X87REDUCEDPRECISION"), "0")
+                self.assertEqual(extra, [])
+                if exe == "BatmanAC.exe":
+                    self.assertIn("PXPAR", env)
+                    self.assertEqual(env.get("PXPAR_PHYSX_PROCESSOR"), "cpu")
+                    self.assertEqual(env.get("PXPAR_ARKHAM_START_MODE"), "2")
+                    self.assertIn("physxloader=n,b", env.get("WINEDLLOVERRIDES", ""))
+                else:
+                    self.assertNotIn("PXPAR", env)
+                    self.assertEqual(env, {"FEX_X87REDUCEDPRECISION": "0"})
             config = {"version": 1, "shared": {"FEX_X87REDUCEDPRECISION": "1"}}
             self.assertEqual(MODULE["apply_config"]({}, config, "200260", env)["FEX_X87REDUCEDPRECISION"], "0")
             config["games"] = {"200260": {"FEX_X87REDUCEDPRECISION": "1"}}

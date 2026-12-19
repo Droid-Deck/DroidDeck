@@ -149,7 +149,12 @@ def store_game_exe(exe):
     if os.path.basename(candidate).lower() == "launcher.exe":
         sibling = os.path.join(os.path.dirname(candidate), "Borderlands2.exe")
         if os.path.isfile(sibling):
-            candidate = sibling
+            try:
+                with open(exe, "r", encoding="utf-8", errors="replace") as f:
+                    if "borderlands2.exe" in f.read().lower():
+                        candidate = sibling
+            except OSError:
+                pass
     if not os.path.isfile(candidate):
         return exe
     root = os.path.realpath(folder)
@@ -422,6 +427,13 @@ def setup_local_unhobblex(exe):
         return None
     if not found:
         return None
+    lock_file = os.path.join(folder, ".unhobblex.lock")
+    lock_fd = None
+    try:
+        lock_fd = os.open(lock_file, os.O_CREAT | os.O_RDWR, 0o600)
+        fcntl.flock(lock_fd, fcntl.LOCK_EX)
+    except OSError:
+        pass
     try:
         with open(found, "rb") as f:
             head = f.read(2 << 20)
@@ -429,19 +441,35 @@ def setup_local_unhobblex(exe):
             return None
         orig = os.path.join(folder, "PhysXLoader.dll.orig")
         if not os.path.isfile(orig) or os.path.getsize(orig) == 0:
-            staged_orig = os.path.join(folder, ".PhysXLoader.dll.orig.tmp")
+            staged_orig = os.path.join(folder, ".PhysXLoader.dll.orig.tmp.%d" % os.getpid())
             shutil.copy2(found, staged_orig)
+            with open(staged_orig, "rb") as check_f:
+                if UNHOBBLEX_MARKER in check_f.read(2 << 20):
+                    try:
+                        os.unlink(staged_orig)
+                    except OSError:
+                        pass
+                    return None
             os.replace(staged_orig, orig)
-        staged = os.path.join(folder, ".PhysXLoader.dll.tmp")
+        staged = os.path.join(folder, ".PhysXLoader.dll.tmp.%d" % os.getpid())
         shutil.copy2(source, staged)
         os.replace(staged, found)
         return "UnhobbleX PhysX loader installed (original backed up to PhysXLoader.dll.orig)"
     except OSError as err:
         return "UnhobbleX loader copy skipped (%s)" % err
+    finally:
+        if lock_fd is not None:
+            try:
+                fcntl.flock(lock_fd, fcntl.LOCK_UN)
+                os.close(lock_fd)
+            except OSError:
+                pass
 
 
 @fix
 def unhobblex_physx(game):
+    if not unhobblex_loader_source():
+        return
     is_physx = (
         game.app_id in PHYSX_GAMES
         or game.stem in PHYSX_STEMS
@@ -582,11 +610,19 @@ def read_text_preserving_encoding(path):
             enc = "utf-8"
         except UnicodeDecodeError:
             enc = "cp1252"
-    return raw.decode(enc, errors="replace"), enc
+    text = raw.decode(enc, errors="replace").lstrip("\ufeff")
+    return text, enc
 
 
 def write_text_preserving_encoding(path, text, enc):
-    payload = text.encode(enc, errors="replace")
+    if enc == "utf-16-be":
+        payload = b"\xfe\xff" + text.encode("utf-16-be", errors="replace")
+    elif enc == "utf-16":
+        payload = b"\xff\xfe" + text.encode("utf-16-le", errors="replace")
+    elif enc == "utf-8-sig":
+        payload = b"\xef\xbb\xbf" + text.encode("utf-8", errors="replace")
+    else:
+        payload = text.encode(enc, errors="replace")
     staged = path.with_name(".%s.tmp.%d" % (path.name, os.getpid()))
     try:
         staged.write_bytes(payload)
@@ -598,6 +634,8 @@ def write_text_preserving_encoding(path, text, enc):
 
 
 def physx_game_config(exe, env):
+    if not unhobblex_loader_source():
+        return
     stem = Path(store_game_exe(exe)).stem.lower()
     prefix = Path(env.get("STEAM_COMPAT_DATA_PATH", "/nonexistent")) / "pfx"
     if not prefix.is_dir():
@@ -2073,7 +2111,8 @@ def main():
             if len(command) > 2:
                 death_stranding_allocator(app_id, command[2])
                 dragon_quest_monsters_4_mesh_detail(command[2], effective_env)
-                physx_game_config(command[2], effective_env)
+                if launch_config_valid:
+                    physx_game_config(command[2], effective_env)
             ubisoft_overlay_off(env)
             project_zomboid_jvm(command)
             fixes, extra, notes = engine_fixes(command[2], command[3:], app_id) if len(command) > 2 else ({}, [], [])
