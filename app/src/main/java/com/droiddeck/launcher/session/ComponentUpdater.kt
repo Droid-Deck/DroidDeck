@@ -463,8 +463,12 @@ object ComponentUpdater {
         val installed = protons.mapTo(HashSet()) { it.id }
         val lines = state.optJSONObject("lines") ?: return
         for (key in lines.keys().asSequence().toList()) {
-            val restore = lines.optJSONObject(key)?.optJSONObject("restore") ?: continue
-            for (id in restore.keys().asSequence().toList()) if (id !in installed) restore.remove(id)
+            val ls = lines.optJSONObject(key) ?: continue
+            for (field in listOf("restore", "restoreTargets")) {
+                val restore = ls.optJSONObject(field) ?: continue
+                for (id in restore.keys().asSequence().toList()) if (id !in installed) restore.remove(id)
+                if (restore.length() == 0) ls.remove(field)
+            }
         }
     }
 
