@@ -277,10 +277,7 @@ object DualScreenPanel {
     fun moveTaskToFront(context: Context, task: Int) {
         val manager = context.getSystemService(Context.ACTIVITY_SERVICE) as android.app.ActivityManager
         runCatching {
-            manager.appTasks.firstOrNull {
-                @Suppress("DEPRECATION")
-                (if (android.os.Build.VERSION.SDK_INT >= 29) it.taskInfo.taskId else it.taskInfo.persistentId) == task
-            }?.moveToFront() ?: manager.moveTaskToFront(task, 0)
+            com.droiddeck.launcher.core.AppTasks.find(context, task)?.moveToFront() ?: manager.moveTaskToFront(task, 0)
         }
     }
 
