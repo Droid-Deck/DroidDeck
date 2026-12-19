@@ -273,8 +273,11 @@ class Governor:
             self.uneven_polls = 0
             self.window, self.since = [], now
             return
-        self.uneven_polls = 0
-        if uneven(intervals, RELEASE_SPREAD):
+        if len(latest) >= 8 and uneven(latest, RELEASE_SPREAD):
+            self.uneven_polls += 1
+        else:
+            self.uneven_polls = 0
+        if self.uneven_polls >= 2 and uneven(intervals, RELEASE_SPREAD):
             self.release(now, "frames fell behind")
 
     def release(self, now, why, backoff=True):

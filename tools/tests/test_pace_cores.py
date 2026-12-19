@@ -209,6 +209,17 @@ class GovernorTest(unittest.TestCase):
         self.assertEqual(self.governor.parker.pid, self.PID)
         self.assertTrue(all(cpus == EFFICIENT for cpus in self.cores.state.values()))
 
+    def test_slower_majority_speedup_poll_keeps_the_game_parked(self):
+        self.run_for(4, 2 * VBLANK)
+        self.now += 0.5
+        self.feed.frames(*([2 * VBLANK] * 11 + [VBLANK] * 8))
+        self.governor.tick()
+        self.now += 0.5
+        self.feed.frames(*([VBLANK] * 30))
+        self.governor.tick()
+        self.run_for(3, VBLANK)
+        self.assertEqual(self.governor.parker.pid, self.PID)
+
     def test_late_frames_in_a_speedup_poll_release(self):
         self.run_for(4, 2 * VBLANK)
         self.assertEqual(self.governor.parker.pid, self.PID)
