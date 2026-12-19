@@ -1608,7 +1608,6 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
                         frameGenActiveGameName = target.second?.name
                     }
                     if (nextGame != gestureGame) {
-                        com.droiddeck.launcher.ui.CompanionUi.picker.gameChanged()
                         gestureGame = nextGame
                         refreshGestureConfig()
                         val inputChanges = inputGameKey() != SessionState.inputGame
@@ -5571,6 +5570,9 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         takeScreenshot = ::captureScreenshot,
         fps = { if (::hud.isInitialized) hud.liveFps else null },
         runningGame = { gestureGame },
+        companionGame = {
+            if (SessionState.mode == SessionService.MODE_STEAM) frameGenActiveGameId else gestureGame?.toLongOrNull()
+        },
         gameKey = ::bottomGameKey,
         copyRegion = ::copyGameRegion,
         sourceAspect = { gameSource()?.takeIf { it.width > 0 && it.height > 0 }?.let { it.width.toFloat() / it.height } ?: (16f / 9f) },

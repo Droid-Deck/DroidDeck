@@ -6,24 +6,21 @@ import org.junit.Test
 
 class CompanionPickerStateTest {
     @Test
-    fun anotherGameStartsWithThePickerClosedButCanOpenItManually() {
-        val picker = CompanionPickerState()
-        picker.toggle()
-        assertTrue(picker.open)
-        picker.gameChanged()
-        assertFalse(picker.open)
-        picker.toggle()
-        assertTrue(picker.open)
+    fun closesOnlyForANewConfirmedGameWithACompanionPage() {
+        val picker = CompanionPickerGame()
+        assertFalse(picker.shouldClose(null, false, false))
+        assertTrue(picker.shouldClose(100, true, false))
+        assertFalse(picker.shouldClose(null, false, false))
+        assertFalse(picker.shouldClose(100, true, false))
+        assertFalse(picker.shouldClose(101, false, false))
+        assertTrue(picker.shouldClose(102, true, false))
     }
 
     @Test
-    fun packageCompletionCanOnlyOpenItsOwnGamePicker() {
-        val picker = CompanionPickerState()
-        val old = picker.gameGeneration
-        picker.gameChanged()
-        picker.setOpen(old, true)
-        assertFalse(picker.open)
-        picker.setOpen(picker.gameGeneration, true)
-        assertTrue(picker.open)
+    fun preservesPackageWorkOrItsNoticeAcrossTheGameChange() {
+        val picker = CompanionPickerGame()
+        assertFalse(picker.shouldClose(100, true, true))
+        assertFalse(picker.shouldClose(100, true, false))
+        assertTrue(picker.shouldClose(101, true, false))
     }
 }

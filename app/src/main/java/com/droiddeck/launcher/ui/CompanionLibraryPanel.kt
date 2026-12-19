@@ -43,31 +43,9 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
 
-internal class CompanionPickerState {
-    var open by mutableStateOf(false)
-        private set
-
-    @Volatile var gameGeneration = 0L
-        private set
-
-    @Synchronized
-    fun gameChanged() {
-        gameGeneration++
-        open = false
-    }
-
-    @Synchronized
-    fun toggle() { open = !open }
-
-    // A package job from the previous game must not reopen its picker on the next one.
-    @Synchronized
-    fun setOpen(generation: Long, value: Boolean) {
-        if (generation == gameGeneration) open = value
-    }
-}
-
 internal object CompanionUi {
-    val picker = CompanionPickerState()
+    /** The package list, opened from the bar over a running companion page. */
+    val libraryOpen = mutableStateOf(false)
 
     fun importDir(): File = File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS), "DroidDeck/Companions")
 
@@ -191,12 +169,11 @@ internal fun rememberCompanionJobs(): CompanionJobs {
 }
 
 @Composable
-internal fun CompanionLibraryPanel(appId: Long?) {
+internal fun CompanionLibraryPanel(appId: Long?, jobs: CompanionJobs) {
     val context = LocalContext.current
     val revision = CompanionStore.revision.intValue
-    val jobs = rememberCompanionJobs()
     // Tapping Packages rereads the import folder, even when the list was already showing.
-    val library = rememberCompanionLibrary(appId, CompanionUi.picker.open)
+    val library = rememberCompanionLibrary(appId, CompanionUi.libraryOpen.value)
     val catalog = library.catalog
     val files = library.files
     val names = library.names
@@ -206,27 +183,24 @@ internal fun CompanionLibraryPanel(appId: Long?) {
     }
 
     // Turning a package on shows its page, unless the list must stay to say the game needs a restart.
-    fun work(label: String, body: (Long) -> String?) {
-        val generation = CompanionUi.picker.gameGeneration
-        jobs.run(label) { body(generation) }
-    }
+    fun work(label: String, body: () -> String?) = jobs.run(label, body)
     val restartNote = stringResource(R.string.companion_restart_game)
     val offLabel = stringResource(R.string.companion_off)
     val actions = CompanionPackagesActions(
         pick = { offer ->
             val game = appId
-            if (game != null && offer?.id != enabled) work(offer?.name ?: offLabel) { generation ->
+            if (game != null && offer?.id != enabled) work(offer?.name ?: offLabel) {
                 val before = CompanionStore.enabledFor(context, game)?.manifest
                 val next = offer?.let { CompanionStore.get(context, it.id)?.manifest }
                 val restart = next?.needsRestart == true || before?.needsRestart == true
-                CompanionUi.picker.setOpen(generation, restart || offer == null)
+                CompanionUi.libraryOpen.value = restart || offer == null
                 CompanionStore.setEnabled(context, game, offer?.id)
                 if (restart) restartNote else null
             }
         },
         get = { offer ->
             val entry = catalog?.firstOrNull { it.id == offer.id }
-            if (entry != null) work(entry.name) { generation ->
+            if (entry != null) work(entry.name) {
                 // Read before the install, which may replace this very package with its update.
                 val before = appId?.let { CompanionStore.enabledFor(context, it)?.manifest }
                 val pkg = CompanionCatalog.install(context, entry)
@@ -234,7 +208,7 @@ internal fun CompanionLibraryPanel(appId: Long?) {
                 // A fresh install for the running game turns on; an update keeps whatever the player had chosen.
                 if (appId == null || appId !in pkg.manifest.steamApps || (offer.installed && !offer.on)) return@work imported
                 val restart = pkg.manifest.needsRestart || before?.needsRestart == true
-                CompanionUi.picker.setOpen(generation, restart)
+                CompanionUi.libraryOpen.value = restart
                 CompanionStore.setEnabled(context, appId, pkg.manifest.id)
                 if (restart) restartNote else imported
             }
