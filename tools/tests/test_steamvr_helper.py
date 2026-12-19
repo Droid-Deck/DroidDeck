@@ -275,6 +275,12 @@ class SteamVrHelperTest(unittest.TestCase):
         vrpath_data = json.loads(vrpath.read_text())
         self.assertEqual(vrpath_data['runtime'], [str(self.steamvr)])
 
+    def test_an_unreadable_registry_is_left_alone(self):
+        vrpath, xr = self.registration()
+        vrpath.mkdir(parents=True)
+        self.helper_action('status')
+        self.assertTrue(vrpath.is_dir())
+
     def test_status_removes_openvr_path_when_not_installed(self):
         vrpath, xr = self.registration()
         vrpath.parent.mkdir(parents=True)

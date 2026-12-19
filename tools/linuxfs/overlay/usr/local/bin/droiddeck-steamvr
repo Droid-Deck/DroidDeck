@@ -74,8 +74,10 @@ mode, path, config, driver, logs, steamvr = sys.argv[1:]
 try:
     with open(path) as f:
         data = json.load(f)
-except (OSError, ValueError):
+except (FileNotFoundError, ValueError):
     data = {}
+except OSError:
+    sys.exit(0)
 if not isinstance(data, dict):
     data = {}
 
