@@ -91,8 +91,8 @@ def items(key):
 
 def merged(key, value, first=False):
     current = items(key)
-    if first and value in current:
-        current.remove(value)
+    if first:
+        current = [x for x in current if x != value]
     if value not in current:
         current.insert(0, value) if first else current.append(value)
     data[key] = current

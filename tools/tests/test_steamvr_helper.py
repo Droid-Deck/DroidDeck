@@ -362,6 +362,13 @@ class SteamVrHelperTest(unittest.TestCase):
         self.start()
         self.assertEqual(json.loads(vrpath.read_text())['runtime'], [str(self.steamvr), '/opt/other-runtime'])
 
+    def test_forced_start_removes_duplicate_steamvr_entries(self):
+        vrpath, xr = self.registration()
+        vrpath.parent.mkdir(parents=True)
+        vrpath.write_text(json.dumps({'runtime': ['/opt/other-runtime', str(self.steamvr), str(self.steamvr)]}))
+        self.start()
+        self.assertEqual(json.loads(vrpath.read_text())['runtime'], [str(self.steamvr), '/opt/other-runtime'])
+
     def test_status_removes_owned_openvr_path_when_driver_is_missing(self):
         vrpath, xr = self.registration()
         vrpath.parent.mkdir(parents=True)
