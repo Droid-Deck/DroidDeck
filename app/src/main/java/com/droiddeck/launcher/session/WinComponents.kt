@@ -124,7 +124,7 @@ object WinComponents {
                     (0 until deps.length()).map { deps.getString(it) }.filter { validId(it) },
                     (0 until steps.length()).map { steps.getJSONObject(it).let { s -> Step(s.optString("action"), s) } },
                     o.optString("snapshot"), o.optInt("revision", 0).coerceAtLeast(0),
-                )
+                ).let { c -> if (placesNativeDlls(c)) withRevision(c, c.revision + 1) else c }
             }
             if (listed.any { it.name == VCREDIST_ARM64 }) listed else listed + builtInArm64Runtime()
         } catch (e: Exception) {
@@ -382,6 +382,13 @@ object WinComponents {
 
     internal fun nativeOnly(c: Component): List<String> = c.steps.filter { it.action == "override_dll" }
         .flatMap { overrideEntries(it) }.filter { it.endsWith("=n") }.map { it.removeSuffix("=n") }.filter { validId(it) }.distinct()
+
+    // Copies stored by builds without --native lack these DLLs, so the app counts one revision above the catalog for them.
+    internal fun placesNativeDlls(c: Component): Boolean =
+        !hasSnapshot(c) && c.steps.any { it.action in INSTALLER_STEPS } && nativeOnly(c).isNotEmpty()
+
+    private fun withRevision(c: Component, revision: Int) =
+        Component(c.name, c.description, c.provider, c.status, c.dependencies, c.steps, c.snapshot, revision)
 
     internal fun packageArgs(c: Component, installer: String, out: String): List<String> =
         listOf(MSI_INSTALL) + nativeOnly(c).takeIf { it.isNotEmpty() }?.let { listOf("--native", it.joinToString(",")) }.orEmpty() +

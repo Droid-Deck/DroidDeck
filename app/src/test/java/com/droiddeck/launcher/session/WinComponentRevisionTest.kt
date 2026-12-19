@@ -3,6 +3,7 @@ package com.droiddeck.launcher.session
 import com.droiddeck.launcher.runtime.LinuxRuntime
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Rule
 import org.junit.Test
@@ -58,6 +59,28 @@ class WinComponentRevisionTest {
             assertEquals("10.0.40219", WinComponents.installed(context, id))
             catalog.delete()
             assertEquals("10.0.40219", WinComponents.installed(context, id))
+        } finally {
+            directory.deleteRecursively()
+            catalog.delete()
+        }
+    }
+
+    @Test fun packagesWithNativeOnlyDllsAreRedoneOnceAfterTheUpdate() {
+        val context = RuntimeEnvironment.getApplication()
+        val id = "dotnet40"
+        val directory = File(LinuxRuntime.rootDir(context), "opt/droiddeck/wincomponents/$id").apply { mkdirs() }
+        val metadata = File(directory, "component.json")
+        metadata.writeText("""{"version":"4.0.30319","revision":0}""")
+        val catalog = File(context.filesDir, "wincomponents-catalog.json")
+        catalog.writeText("""{"components":[{"name":"$id","revision":0,"steps":[
+            {"action":"install_exe","url":"https://download.microsoft.com/dotNetFx40_Full_x86_x64.exe"},
+            {"action":"override_dll","dll":"mscoree","type":"native"}]}]}""")
+        try {
+            assertEquals(1, WinComponents.cached(context)?.first { it.name == id }?.revision)
+            assertNull(WinComponents.installed(context, id))
+            assertFalse(id in WinComponents.installedIds(context))
+            metadata.writeText("""{"version":"4.0.30319","revision":1}""")
+            assertEquals("4.0.30319", WinComponents.installed(context, id))
         } finally {
             directory.deleteRecursively()
             catalog.delete()

@@ -4,6 +4,7 @@ import com.droiddeck.launcher.session.WinComponents.Support
 import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -48,6 +49,10 @@ class WinComponentsSupportTest {
             step("override_dll", "dll" to "msvcp140", "type" to "builtin"),
             step("override_dll", "dll" to "-x", "type" to "native"))
         assertEquals(listOf(msi, "/in.exe", "/out"), WinComponents.packageArgs(vc, "/in.exe", "/out"))
+        assertTrue(WinComponents.placesNativeDlls(dotnet))
+        assertFalse(WinComponents.placesNativeDlls(vc))
+        val copied = component("mscoree_only", step("override_dll", "dll" to "mscoree", "type" to "native"))
+        assertFalse(WinComponents.placesNativeDlls(copied))
     }
 
     @Test fun builtInArm64RuntimeInstallsTheRedistributable() {
