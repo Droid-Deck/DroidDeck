@@ -109,6 +109,10 @@ object DeckyManager {
 
     fun releaseChannels(context: Context): ReleaseChannels {
         val body = Downloader.downloadString(RELEASES) ?: return ReleaseChannels(emptyList(), emptyList())
+        return parseReleases(body, LinuxFex.ready(context))
+    }
+
+    internal fun parseReleases(body: String, fexReady: Boolean): ReleaseChannels {
         return try {
             val array = JSONArray(body)
             val stable = mutableListOf<Release>()
@@ -121,7 +125,6 @@ object DeckyManager {
                 val assets = release.optJSONArray("assets") ?: continue
                 val rows = (0 until assets.length()).map { assets.getJSONObject(it) }
                 val arm = rows.firstOrNull { it.optString("name") == "PluginLoader-arm64" }
-                val fexReady = LinuxFex.ready(context)
                 val binary = arm ?: if (fexReady) rows.firstOrNull { it.optString("name") == "PluginLoader" } else null
                 val name = binary?.optString("name") ?: continue
                 val url = binary.optString("browser_download_url").takeIf { it.startsWith("https://") } ?: continue

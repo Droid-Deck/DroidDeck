@@ -3,7 +3,12 @@ package com.droiddeck.launcher.runtime
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
 
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [28], manifest = Config.NONE)
 class DeckyChannelTest {
     private fun release(tag: String, prerelease: Boolean) =
         DeckyManager.Release(tag, prerelease, "PluginLoader-arm64", "https://example.invalid/$tag", null, null, 1, 183)
@@ -36,5 +41,18 @@ class DeckyChannelTest {
         assertEquals(true, DeckyManager.supportsSteamClient("v3.3.1"))
         assertEquals(true, DeckyManager.supportsSteamClient("v3.4.0-pre1"))
         assertEquals(true, DeckyManager.supportsSteamClient("vnext"))
+    }
+
+    private fun json(tag: String, prerelease: Boolean) =
+        """{"tag_name":"$tag","prerelease":$prerelease,"draft":false,"assets":[{"name":"PluginLoader-arm64","browser_download_url":"https://example.invalid/$tag","digest":"sha256:${"a".repeat(64)}","size":10}]}"""
+
+    @Test fun parsedReleasesDropThoseNeedingANewerSteamClient() {
+        val body = listOf(json("v4.0.0", false), json("v4.0.0-pre2", true), json("v3.3.1", false), json("v3.4.0-pre1", true)).joinToString(",", "[", "]")
+        val channels = DeckyManager.parseReleases(body, false)
+
+        assertEquals(listOf("v3.3.1"), channels.stable.map { it.tag })
+        assertEquals(listOf("v3.4.0-pre1"), channels.prerelease.map { it.tag })
+        assertEquals(listOf("v3.3.1", "v3.4.0-pre1"), channels.all.map { it.tag })
+        assertEquals("v3.3.1", DeckyManager.latest(channels, DeckyManager.BRANCH_STABLE)?.tag)
     }
 }
