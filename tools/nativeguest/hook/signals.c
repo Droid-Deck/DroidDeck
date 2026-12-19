@@ -83,6 +83,16 @@ static int sigsys_path_regs(int nr, int which[2]) {
 }
 
 static __thread char g_sigsys_scratch[PATH_MAX];
+
+static int sigsys_read_path(unsigned long long addr, char *out) {
+    int fds[2];
+    if (call_orig_syscall(SYS_pipe2, (unsigned long)fds, O_NONBLOCK | O_CLOEXEC, 0, 0, 0, 0) < 0) return 0;
+    long wrote = call_orig_syscall(SYS_write, (unsigned long)fds[1], (unsigned long)addr, PATH_MAX, 0, 0, 0);
+    long got = wrote > 0 ? call_orig_syscall(SYS_read, (unsigned long)fds[0], (unsigned long)out, (unsigned long)wrote, 0, 0, 0) : -1;
+    call_orig_syscall(SYS_close, (unsigned long)fds[0], 0, 0, 0, 0, 0);
+    call_orig_syscall(SYS_close, (unsigned long)fds[1], 0, 0, 0, 0, 0);
+    return got > 0 && memchr(out, '\0', (size_t)got) != NULL;
+}
 #endif
 
 static void call_app_sigsys(int sig, siginfo_t *info, void *ctx) {
@@ -94,9 +104,9 @@ static void call_app_sigsys(int sig, siginfo_t *info, void *ctx) {
     size_t placed_len[2] = {0, 0};
     int n = info->si_arch == DDNATV_HOST_AUDIT_ARCH ? sigsys_path_regs(info->si_syscall, which) : 0;
     for (int i = 0; i < n; i++) {
-        const char *host = (const char *)regs[which[i]];
+        char host[PATH_MAX];
         saved[i] = regs[which[i]];
-        if (!host || host[0] != '/' || strnlen(host, PATH_MAX) >= PATH_MAX ||
+        if (!saved[i] || !sigsys_read_path(saved[i], host) || host[0] != '/' ||
             !guest_path_of_host_dir(host, g_sigsys_scratch, PATH_MAX))
             continue;
         size_t len = strlen(g_sigsys_scratch) + 1;
@@ -114,22 +124,31 @@ static void call_app_sigsys(int sig, siginfo_t *info, void *ctx) {
     else g_app_sigsys.sa_handler(sig);
     if (nodefer) call_orig_syscall(SYS_rt_sigprocmask, SIG_BLOCK, (unsigned long)&sigsys, 0, sizeof(sigsys), 0, 0);
 #if defined(__aarch64__)
-    for (int i = 0; i < n; i++)
-        if (placed[i] && regs[which[i]] == placed[i])
-            regs[which[i]] = saved[i];
-        else if (placed[i] && regs[which[i]] > placed[i] && regs[which[i]] < placed[i] + placed_len[i]) {
-            const char *host = (const char *)saved[i];
-            const char *guest = (const char *)placed[i];
-            size_t host_len = strlen(host) + 1;
-            size_t suffix = 0;
-            while (suffix < host_len && suffix < placed_len[i] && host[host_len - 1 - suffix] == guest[placed_len[i] - 1 - suffix])
-                suffix++;
-            size_t offset = regs[which[i]] - placed[i];
-            size_t guest_prefix = placed_len[i] - suffix;
-            size_t host_prefix = host_len - suffix;
-            regs[which[i]] = saved[i] + (offset >= guest_prefix ? host_prefix + offset - guest_prefix
-                                                                : (offset < host_prefix ? offset : host_prefix));
+    for (int j = 0; j < n; j++) {
+        unsigned long long now = regs[which[j]];
+        for (int i = 0; i < n; i++) {
+            if (!placed[i]) continue;
+            if (now == placed[i]) {
+                regs[which[j]] = saved[i];
+                break;
+            }
+            if (now > placed[i] && now < placed[i] + placed_len[i]) {
+                char host[PATH_MAX];
+                if (!sigsys_read_path(saved[i], host)) break;
+                const char *guest = (const char *)placed[i];
+                size_t host_len = strlen(host) + 1;
+                size_t suffix = 0;
+                while (suffix < host_len && suffix < placed_len[i] && host[host_len - 1 - suffix] == guest[placed_len[i] - 1 - suffix])
+                    suffix++;
+                size_t offset = now - placed[i];
+                size_t guest_prefix = placed_len[i] - suffix;
+                size_t host_prefix = host_len - suffix;
+                regs[which[j]] = saved[i] + (offset >= guest_prefix ? host_prefix + offset - guest_prefix
+                                                                    : (offset < host_prefix ? offset : host_prefix));
+                break;
+            }
         }
+    }
 #endif
 }
 
