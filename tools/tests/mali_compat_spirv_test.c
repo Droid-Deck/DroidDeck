@@ -544,6 +544,49 @@ int main(int argc, char **argv)
 
     check_pipelines();
 
+    static const uint32_t component_input[] = {
+        SpvMagicNumber, 0x00010300, 0, 13, 0,
+        (2u << 16) | SpvOpCapability, SpvCapabilityShader,
+        (3u << 16) | SpvOpMemoryModel, SpvAddressingModelLogical, SpvMemoryModelGLSL450,
+        (7u << 16) | SpvOpEntryPoint, SpvExecutionModelFragment, 1, 0x6e69616d, 0, 6, 7,
+        (3u << 16) | SpvOpExecutionMode, 1, SpvExecutionModeOriginUpperLeft,
+        (4u << 16) | SpvOpDecorate, 6, SpvDecorationLocation, 2,
+        (4u << 16) | SpvOpDecorate, 6, SpvDecorationComponent, 3,
+        (4u << 16) | SpvOpDecorate, 7, SpvDecorationLocation, 0,
+        (2u << 16) | SpvOpTypeVoid, 2,
+        (3u << 16) | SpvOpTypeFloat, 3, 32,
+        (4u << 16) | SpvOpTypePointer, 4, SpvStorageClassInput, 3,
+        (4u << 16) | SpvOpTypePointer, 5, SpvStorageClassOutput, 3,
+        (4u << 16) | SpvOpVariable, 4, 6, SpvStorageClassInput,
+        (4u << 16) | SpvOpVariable, 5, 7, SpvStorageClassOutput,
+        (3u << 16) | SpvOpTypeFunction, 8, 2,
+        (5u << 16) | SpvOpFunction, 2, 1, 0, 8,
+        (2u << 16) | SpvOpLabel, 9,
+        (4u << 16) | SpvOpLoad, 3, 10, 6,
+        (3u << 16) | SpvOpStore, 7, 10,
+        (1u << 16) | SpvOpReturn,
+        (1u << 16) | SpvOpFunctionEnd,
+    };
+    struct spirv_code comp_out = {0};
+    check(!spirv_fix_component_inputs(newer, newer_count, &kept),
+          "module without Component decoration is left alone");
+    check(spirv_fix_component_inputs(component_input, sizeof(component_input) / sizeof(uint32_t), &comp_out),
+          "Component-decorated Input variable is rewritten");
+    if (comp_out.words) {
+        check(count_opcodes(comp_out.words, comp_out.count, SpvOpCompositeExtract) == 1,
+              "rewritten Component input extracts its component from vec4");
+        check(count_opcodes(comp_out.words, comp_out.count, SpvOpTypeVector) == 1,
+              "rewritten Component input declares vec4 type");
+        bool has_comp_dec = false;
+        for (size_t i = 5; i < comp_out.count; i += LENGTH(comp_out.words[i])) {
+            if (OPCODE(comp_out.words[i]) == SpvOpDecorate && LENGTH(comp_out.words[i]) >= 4 &&
+                comp_out.words[i + 2] == SpvDecorationComponent)
+                has_comp_dec = true;
+        }
+        check(!has_comp_dec, "Component decoration is removed from rewritten Input");
+        free(comp_out.words);
+    }
+
     if (failures)
         printf("%d check(s) failed\n", failures);
     else

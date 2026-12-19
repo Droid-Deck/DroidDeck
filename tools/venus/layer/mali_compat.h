@@ -34,6 +34,8 @@ enum gap {
      * with the depth test off, so Zink's NEVER discards every fragment. On for every device with
      * gaps; ALWAYS for a disabled test changes nothing on a driver that follows the spec. */
     GAP_DEPTH_OP = 1u << 10,
+    GAP_VERTEX_DIVISOR = 1u << 11,      /* VK_EXT_vertex_attribute_divisor: divisor=1 is core Vulkan */
+    GAP_A2R10G10B10_SNORM = 1u << 12,   /* VK_FORMAT_A2R10G10B10_SNORM_PACK32 vertex buffer bit */
 };
 
 #define GAPS_SHADER (GAP_CLIP_DISTANCE | GAP_CULL_DISTANCE)
@@ -147,7 +149,10 @@ struct instance {
     X(CmdSetDepthTestEnable) \
     X(CmdSetDepthCompareOp) \
     X(CmdBindPipeline) \
-    X(DestroyPipeline)
+    X(DestroyPipeline) \
+    X(CmdSetVertexInputEXT) \
+    X(CmdClearColorImage) \
+    X(CmdPipelineBarrier)
 
 struct staging_block;
 
@@ -177,6 +182,7 @@ struct device {
     struct handle_map depth_pipelines; /* VkPipeline -> packed depth dynamic-state flags (draw.c) */
     /* nullDescriptor stand-ins (draw.c): 0 not made yet, 1 ready, -1 failed. */
     int null_ready;
+    bool null_image_cleared;
     VkBuffer null_buffer;
     VkDeviceMemory null_buffer_memory;
     VkImage null_image;
@@ -203,6 +209,7 @@ uint32_t spirv_version(const uint32_t *words, size_t count);
 bool spirv_cap_version(const uint32_t *words, size_t count, struct spirv_code *out);
 bool spirv_uses_dual_source(const uint32_t *words, size_t count);
 bool spirv_strip_dual_source(const uint32_t *words, size_t count, struct spirv_code *out);
+bool spirv_fix_component_inputs(const uint32_t *words, size_t count, struct spirv_code *out);
 
 enum clip_role { CLIP_STRIP, CLIP_PRODUCER, CLIP_CONSUMER };
 
@@ -241,6 +248,9 @@ VKAPI_ATTR void VKAPI_CALL CmdSetViewportWithCount(VkCommandBuffer cmd, uint32_t
 VKAPI_ATTR void VKAPI_CALL CmdSetScissorWithCount(VkCommandBuffer cmd, uint32_t count, const VkRect2D *scissors);
 VKAPI_ATTR void VKAPI_CALL CmdSetColorBlendEquationEXT(VkCommandBuffer cmd, uint32_t first, uint32_t count,
                                                        const VkColorBlendEquationEXT *equations);
+VKAPI_ATTR void VKAPI_CALL CmdSetVertexInputEXT(
+    VkCommandBuffer cmd, uint32_t binding_count, const VkVertexInputBindingDescription2EXT *bindings,
+    uint32_t attribute_count, const VkVertexInputAttributeDescription2EXT *attributes);
 
 /* bc.c */
 VkFormat bc_substitute(VkFormat format);
@@ -323,6 +333,7 @@ VKAPI_ATTR void VKAPI_CALL CmdPushDescriptorSetWithTemplate(VkCommandBuffer cmd,
 VKAPI_ATTR void VKAPI_CALL CmdBindVertexBuffers(VkCommandBuffer cmd, uint32_t first, uint32_t count, const VkBuffer *buffers, const VkDeviceSize *offsets);
 VKAPI_ATTR void VKAPI_CALL CmdBindVertexBuffers2(VkCommandBuffer cmd, uint32_t first, uint32_t count, const VkBuffer *buffers, const VkDeviceSize *offsets, const VkDeviceSize *sizes, const VkDeviceSize *strides);
 void null_resources_destroy(struct device *dev);
+void draw_prepare_null_image(struct device *dev, VkCommandBuffer cmd);
 VKAPI_ATTR void VKAPI_CALL CmdSetDepthTestEnable(VkCommandBuffer cmd, VkBool32 enable);
 VKAPI_ATTR void VKAPI_CALL CmdSetDepthCompareOp(VkCommandBuffer cmd, VkCompareOp op);
 VKAPI_ATTR void VKAPI_CALL CmdBindPipeline(VkCommandBuffer cmd, VkPipelineBindPoint point, VkPipeline pipeline);

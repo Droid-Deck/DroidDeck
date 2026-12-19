@@ -76,10 +76,14 @@ VkFormat bc_substitute(VkFormat format)
      VK_FORMAT_FEATURE_TRANSFER_DST_BIT | VK_FORMAT_FEATURE_BLIT_SRC_BIT)
 #define BC_USAGE (VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT)
 
-static const struct bc_format *physical_bc(VkPhysicalDevice physical_device, VkFormat format, struct instance **inst)
+static const struct bc_format *physical_bc(VkPhysicalDevice physical_device, VkFormat format, struct instance **inst,
+                                           uint32_t *out_gaps)
 {
     *inst = instance_from_handle(physical_device);
-    if (!(physical_device_gaps(*inst, physical_device) & GAP_BC))
+    uint32_t gaps = physical_device_gaps(*inst, physical_device);
+    if (out_gaps)
+        *out_gaps = gaps;
+    if (!(gaps & GAP_BC))
         return NULL;
     return find_bc(format);
 }
@@ -88,12 +92,15 @@ VKAPI_ATTR void VKAPI_CALL GetPhysicalDeviceFormatProperties(VkPhysicalDevice ph
                                                              VkFormatProperties *properties)
 {
     struct instance *inst;
-    const struct bc_format *bc = physical_bc(physical_device, format, &inst);
+    uint32_t gaps;
+    const struct bc_format *bc = physical_bc(physical_device, format, &inst, &gaps);
     inst->GetPhysicalDeviceFormatProperties(physical_device, bc ? bc->substitute : format, properties);
     if (bc) {
         properties->optimalTilingFeatures &= BC_FEATURES;
         properties->linearTilingFeatures = 0;
         properties->bufferFeatures = 0;
+    } else if (format == VK_FORMAT_A2R10G10B10_SNORM_PACK32 && (gaps & GAP_A2R10G10B10_SNORM)) {
+        properties->bufferFeatures |= VK_FORMAT_FEATURE_VERTEX_BUFFER_BIT;
     }
 }
 
@@ -101,10 +108,19 @@ VKAPI_ATTR void VKAPI_CALL GetPhysicalDeviceFormatProperties2(VkPhysicalDevice p
                                                               VkFormatProperties2 *properties)
 {
     struct instance *inst;
-    const struct bc_format *bc = physical_bc(physical_device, format, &inst);
+    uint32_t gaps;
+    const struct bc_format *bc = physical_bc(physical_device, format, &inst, &gaps);
     inst->GetPhysicalDeviceFormatProperties2(physical_device, bc ? bc->substitute : format, properties);
-    if (!bc)
+    if (!bc) {
+        if (format == VK_FORMAT_A2R10G10B10_SNORM_PACK32 && (gaps & GAP_A2R10G10B10_SNORM)) {
+            properties->formatProperties.bufferFeatures |= VK_FORMAT_FEATURE_VERTEX_BUFFER_BIT;
+            for (VkBaseOutStructure *s = properties->pNext; s; s = s->pNext) {
+                if (s->sType == VK_STRUCTURE_TYPE_FORMAT_PROPERTIES_3)
+                    ((VkFormatProperties3 *)s)->bufferFeatures |= VK_FORMAT_FEATURE_2_VERTEX_BUFFER_BIT;
+            }
+        }
         return;
+    }
     properties->formatProperties.optimalTilingFeatures &= BC_FEATURES;
     properties->formatProperties.linearTilingFeatures = 0;
     properties->formatProperties.bufferFeatures = 0;
@@ -127,7 +143,7 @@ VKAPI_ATTR VkResult VKAPI_CALL GetPhysicalDeviceImageFormatProperties(
     VkImageUsageFlags usage, VkImageCreateFlags flags, VkImageFormatProperties *properties)
 {
     struct instance *inst;
-    const struct bc_format *bc = physical_bc(physical_device, format, &inst);
+    const struct bc_format *bc = physical_bc(physical_device, format, &inst, NULL);
     if (!bc)
         return inst->GetPhysicalDeviceImageFormatProperties(physical_device, format, type, tiling, usage, flags,
                                                            properties);
@@ -195,7 +211,7 @@ VKAPI_ATTR VkResult VKAPI_CALL GetPhysicalDeviceImageFormatProperties2(
     VkImageFormatProperties2 *properties)
 {
     struct instance *inst;
-    const struct bc_format *bc = physical_bc(physical_device, info->format, &inst);
+    const struct bc_format *bc = physical_bc(physical_device, info->format, &inst, NULL);
     if (!bc)
         return inst->GetPhysicalDeviceImageFormatProperties2(physical_device, info, properties);
     if (info->tiling != VK_IMAGE_TILING_OPTIMAL || (info->usage & ~BC_USAGE))
@@ -1113,7 +1129,10 @@ VKAPI_ATTR VkResult VKAPI_CALL BeginCommandBuffer(VkCommandBuffer cmd, const VkC
     /* Dynamic state does not carry over from one recording to the next. */
     if (dev->emulated & GAP_DEPTH_OP)
         depth_state_forget(dev, cmd);
-    return dev->BeginCommandBuffer(cmd, info);
+    VkResult r = dev->BeginCommandBuffer(cmd, info);
+    if (r == VK_SUCCESS && (dev->emulated & GAP_NULL_DESCRIPTOR))
+        draw_prepare_null_image(dev, cmd);
+    return r;
 }
 
 VKAPI_ATTR VkResult VKAPI_CALL ResetCommandBuffer(VkCommandBuffer cmd, VkCommandBufferResetFlags flags)

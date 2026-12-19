@@ -109,7 +109,7 @@ static bool null_resources(struct device *dev)
         .arrayLayers = 1,
         .samples = VK_SAMPLE_COUNT_1_BIT,
         .tiling = VK_IMAGE_TILING_OPTIMAL,
-        .usage = VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_STORAGE_BIT,
+        .usage = VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_STORAGE_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT,
         .sharingMode = VK_SHARING_MODE_EXCLUSIVE,
         .initialLayout = VK_IMAGE_LAYOUT_UNDEFINED,
     };
@@ -149,6 +149,59 @@ static bool null_resources(struct device *dev)
     dev->null_ready = 1;
     layer_log("nullDescriptor: stand-in buffer and 1x1 image ready");
     return true;
+}
+
+void draw_prepare_null_image(struct device *dev, VkCommandBuffer cmd)
+{
+    if (__atomic_load_n(&dev->null_ready, __ATOMIC_ACQUIRE) != 1 ||
+        __atomic_load_n(&dev->null_image_cleared, __ATOMIC_ACQUIRE))
+        return;
+    pthread_mutex_lock(&dev->lock);
+    bool do_clear = dev->null_ready == 1 && !dev->null_image_cleared &&
+                    dev->CmdPipelineBarrier && dev->CmdClearColorImage;
+    if (do_clear)
+        dev->null_image_cleared = true;
+    pthread_mutex_unlock(&dev->lock);
+    if (!do_clear)
+        return;
+
+    VkImageSubresourceRange range = {
+        .aspectMask = VK_IMAGE_ASPECT_COLOR_BIT,
+        .baseMipLevel = 0,
+        .levelCount = 1,
+        .baseArrayLayer = 0,
+        .layerCount = 1,
+    };
+    VkImageMemoryBarrier to_dst = {
+        .sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER,
+        .srcAccessMask = 0,
+        .dstAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT,
+        .oldLayout = VK_IMAGE_LAYOUT_UNDEFINED,
+        .newLayout = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
+        .srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
+        .dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
+        .image = dev->null_image,
+        .subresourceRange = range,
+    };
+    dev->CmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT, 0,
+                            0, NULL, 0, NULL, 1, &to_dst);
+    VkClearColorValue zero = {.float32 = {0.0f, 0.0f, 0.0f, 0.0f}};
+    dev->CmdClearColorImage(cmd, dev->null_image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, &zero, 1, &range);
+    VkImageMemoryBarrier to_use = {
+        .sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER,
+        .srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT,
+        .dstAccessMask = VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT,
+        .oldLayout = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
+        .newLayout = VK_IMAGE_LAYOUT_GENERAL,
+        .srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
+        .dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
+        .image = dev->null_image,
+        .subresourceRange = range,
+    };
+    dev->CmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_TRANSFER_BIT,
+                            VK_PIPELINE_STAGE_ALL_GRAPHICS_BIT | VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, 0,
+                            0, NULL, 0, NULL, 1, &to_use);
+    layer_log("nullDescriptor: cleared and transitioned 1x1 stand-in image");
 }
 
 void null_resources_destroy(struct device *dev)

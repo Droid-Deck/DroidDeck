@@ -79,11 +79,13 @@ object GameEnvironment {
      * GTA III dies at 0042A703 when a new game starts with FEX's reduced x87 precision, as the Rockstar store copy does.
      * Blasphemous never leaves its title screen with FEX's Mono hacks: they stop FEX seeing Mono reuse a freed delegate
      * wrapper's code, so FEX runs the stale wrapper and calls Rewired's window hook without its object.
+     * Mewgenics (via Zink GL 3.3) requires VK_EXT_vertex_attribute_divisor; Mali/Venus lacks it, so opt into clamping divisors != 1 to 1.
      */
     val knownGames: Map<String, Map<String, String?>> = mapOf(
         "12100" to mapOf("FEX_X87REDUCEDPRECISION" to "0"),
         "15100" to mapOf("FEX_X87REDUCEDPRECISION" to "0"),
         "774361" to mapOf("FEX_MONOHACKS" to "0"),
+        "686060" to mapOf("DROIDDECK_MALI_COMPAT_CLAMP_DIVISOR" to "1"),
     )
 
     /** [config] with [knownGames] folded under each game's own settings, for the guest to read. */

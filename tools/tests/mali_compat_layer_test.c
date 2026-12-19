@@ -20,14 +20,26 @@ struct object { void *dispatch; };
 static int instance_table, device_table;
 static struct object mock_instance = {&instance_table};
 static struct object mock_lacking = {&instance_table}, mock_capable = {&instance_table};
+static struct object mock_capable_khr = {&instance_table};
 static struct object mock_device = {&device_table}, mock_command_buffer = {&device_table};
 
 static VkBool32 driver_saw_dual_source;
 static bool mock_maintenance4_enabled;
+static bool driver_saw_divisor_features, driver_saw_divisor_props_ext, driver_saw_divisor_props_khr;
+static bool driver_saw_divisor_ext, driver_saw_pipeline_divisor;
+static uint32_t driver_enabled_ext_count;
 static uint32_t *driver_code;
 static size_t driver_code_count;
 static VkPipelineColorBlendAttachmentState driver_attachments[4];
 static uint32_t driver_attachment_count;
+static VkVertexInputAttributeDescription driver_pipeline_attribs[4];
+static uint32_t driver_pipeline_attrib_count;
+static VkVertexInputBindingDescription2EXT driver_dyn_bindings[4];
+static uint32_t driver_dyn_binding_count;
+static const VkVertexInputBindingDescription2EXT *driver_dyn_bindings_ptr;
+static VkVertexInputAttributeDescription2EXT driver_dyn_attribs[4];
+static uint32_t driver_dyn_attrib_count;
+static const VkVertexInputAttributeDescription2EXT *driver_dyn_attribs_ptr;
 static VkColorBlendEquationEXT driver_equations[4];
 static uint32_t driver_equation_count;
 static VkCompareOp driver_depth_op, driver_pipeline_depth_op;
@@ -233,20 +245,45 @@ static void VKAPI_CALL mock_destroy_instance(VkInstance instance, const VkAlloca
 static VkResult VKAPI_CALL mock_extensions(VkPhysicalDevice physical, const char *layer, uint32_t *count,
                                            VkExtensionProperties *properties)
 {
-    *count = 0;
-    return VK_SUCCESS;
+    VkExtensionProperties ext = {0};
+    uint32_t avail = 0;
+    if (physical == (VkPhysicalDevice)&mock_capable) {
+        ext = (VkExtensionProperties){VK_EXT_VERTEX_ATTRIBUTE_DIVISOR_EXTENSION_NAME, 3};
+        avail = 1;
+    } else if (physical == (VkPhysicalDevice)&mock_capable_khr) {
+        ext = (VkExtensionProperties){VK_KHR_VERTEX_ATTRIBUTE_DIVISOR_EXTENSION_NAME, 1};
+        avail = 1;
+    }
+    if (!properties) {
+        *count = avail;
+        return VK_SUCCESS;
+    }
+    uint32_t n = *count < avail ? *count : avail;
+    if (n)
+        properties[0] = ext;
+    *count = n;
+    return n < avail ? VK_INCOMPLETE : VK_SUCCESS;
 }
 
 static void VKAPI_CALL mock_features(VkPhysicalDevice physical, VkPhysicalDeviceFeatures *features)
 {
     memset(features, 0, sizeof(*features));
-    features->dualSrcBlend = physical == (VkPhysicalDevice)&mock_capable;
+    features->dualSrcBlend =
+        physical == (VkPhysicalDevice)&mock_capable || physical == (VkPhysicalDevice)&mock_capable_khr;
     features->geometryShader = VK_TRUE;
 }
 
 static void VKAPI_CALL mock_features2(VkPhysicalDevice physical, VkPhysicalDeviceFeatures2 *features)
 {
     mock_features(physical, &features->features);
+    driver_saw_divisor_features = false;
+    for (VkBaseOutStructure *s = features->pNext; s; s = s->pNext) {
+        if (s->sType == VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VERTEX_ATTRIBUTE_DIVISOR_FEATURES_EXT) {
+            driver_saw_divisor_features = true;
+            ((VkPhysicalDeviceVertexAttributeDivisorFeaturesEXT *)s)->vertexAttributeInstanceRateDivisor = VK_TRUE;
+            ((VkPhysicalDeviceVertexAttributeDivisorFeaturesEXT *)s)->vertexAttributeInstanceRateZeroDivisor = VK_TRUE;
+        }
+    }
 }
 
 static void VKAPI_CALL mock_properties(VkPhysicalDevice physical, VkPhysicalDeviceProperties *properties)
@@ -255,13 +292,26 @@ static void VKAPI_CALL mock_properties(VkPhysicalDevice physical, VkPhysicalDevi
     strcpy(properties->deviceName, "mock");
     bool arm = physical == (VkPhysicalDevice)&mock_arm || physical == (VkPhysicalDevice)&mock_zink_arm;
     properties->vendorID = arm ? 0x13b5 : 0;
-    properties->limits.maxFragmentDualSrcAttachments = physical == (VkPhysicalDevice)&mock_capable;
+    properties->limits.maxFragmentDualSrcAttachments =
+        physical == (VkPhysicalDevice)&mock_capable || physical == (VkPhysicalDevice)&mock_capable_khr;
     properties->limits.maxBoundDescriptorSets = 15;
 }
 
 static void VKAPI_CALL mock_properties2(VkPhysicalDevice physical, VkPhysicalDeviceProperties2 *properties)
 {
     mock_properties(physical, &properties->properties);
+    driver_saw_divisor_props_ext = false;
+    driver_saw_divisor_props_khr = false;
+    for (VkBaseOutStructure *s = properties->pNext; s; s = s->pNext) {
+        if (s->sType == VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VERTEX_ATTRIBUTE_DIVISOR_PROPERTIES_EXT) {
+            driver_saw_divisor_props_ext = true;
+            ((VkPhysicalDeviceVertexAttributeDivisorPropertiesEXT *)s)->maxVertexAttribDivisor = 256;
+        } else if (s->sType == VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VERTEX_ATTRIBUTE_DIVISOR_PROPERTIES_KHR) {
+            driver_saw_divisor_props_khr = true;
+            ((VkPhysicalDeviceVertexAttributeDivisorPropertiesKHR *)s)->maxVertexAttribDivisor = 256;
+            ((VkPhysicalDeviceVertexAttributeDivisorPropertiesKHR *)s)->supportsNonZeroFirstInstance = VK_TRUE;
+        }
+    }
 }
 
 static void VKAPI_CALL mock_memory_properties(VkPhysicalDevice physical, VkPhysicalDeviceMemoryProperties *properties)
@@ -274,9 +324,29 @@ static void VKAPI_CALL mock_memory_properties(VkPhysicalDevice physical, VkPhysi
     properties->memoryHeaps[0].size = 256u << 20;
 }
 
+static void VKAPI_CALL mock_format_properties(VkPhysicalDevice physical, VkFormat format, VkFormatProperties *out)
+{
+    memset(out, 0, sizeof(*out));
+    if (physical == (VkPhysicalDevice)&mock_capable) {
+        if (format == VK_FORMAT_A2R10G10B10_SNORM_PACK32 || format == VK_FORMAT_A2B10G10R10_SNORM_PACK32)
+            out->bufferFeatures = VK_FORMAT_FEATURE_VERTEX_BUFFER_BIT;
+    } else if (physical != (VkPhysicalDevice)&mock_capable_khr) {
+        if (format == VK_FORMAT_A2B10G10R10_SNORM_PACK32)
+            out->bufferFeatures = VK_FORMAT_FEATURE_VERTEX_BUFFER_BIT;
+    }
+}
+
 static void VKAPI_CALL mock_format_properties2(VkPhysicalDevice physical, VkFormat format, VkFormatProperties2 *out)
 {
-    memset(&out->formatProperties, 0, sizeof(out->formatProperties));
+    mock_format_properties(physical, format, &out->formatProperties);
+    for (VkBaseOutStructure *s = out->pNext; s; s = s->pNext) {
+        if (s->sType == VK_STRUCTURE_TYPE_FORMAT_PROPERTIES_3) {
+            VkFormatProperties3 *p3 = (VkFormatProperties3 *)s;
+            p3->linearTilingFeatures = out->formatProperties.linearTilingFeatures;
+            p3->optimalTilingFeatures = out->formatProperties.optimalTilingFeatures;
+            p3->bufferFeatures = out->formatProperties.bufferFeatures;
+        }
+    }
 }
 
 static VkResult VKAPI_CALL mock_image_format_properties2(VkPhysicalDevice physical,
@@ -291,18 +361,28 @@ static VkResult VKAPI_CALL mock_create_device(VkPhysicalDevice physical, const V
 {
     driver_saw_dual_source = info->pEnabledFeatures && info->pEnabledFeatures->dualSrcBlend;
     mock_maintenance4_enabled = false;
-    for (uint32_t i = 0; i < info->enabledExtensionCount; i++)
+    driver_saw_divisor_features = false;
+    driver_saw_divisor_ext = false;
+    driver_enabled_ext_count = info->enabledExtensionCount;
+    for (uint32_t i = 0; i < info->enabledExtensionCount; i++) {
         if (!strcmp(info->ppEnabledExtensionNames[i], VK_KHR_MAINTENANCE_4_EXTENSION_NAME))
             mock_maintenance4_enabled = true;
+        if (!strcmp(info->ppEnabledExtensionNames[i], VK_EXT_VERTEX_ATTRIBUTE_DIVISOR_EXTENSION_NAME))
+            driver_saw_divisor_ext = true;
+    }
     for (const VkBaseInStructure *p = info->pNext; p; p = p->pNext) {
         if (p->sType == VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2 &&
             ((const VkPhysicalDeviceFeatures2 *)p)->features.dualSrcBlend)
             driver_saw_dual_source = VK_TRUE;
+        if (p->sType == VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VERTEX_ATTRIBUTE_DIVISOR_FEATURES_EXT)
+            driver_saw_divisor_features = true;
     }
     VkPhysicalDeviceFeatures supported;
     mock_features(physical, &supported);
     if (driver_saw_dual_source && !supported.dualSrcBlend)
         return VK_ERROR_FEATURE_NOT_PRESENT;
+    if (driver_saw_divisor_ext && physical != (VkPhysicalDevice)&mock_capable)
+        return VK_ERROR_EXTENSION_NOT_PRESENT;
     *device = (VkDevice)&mock_device;
     return VK_SUCCESS;
 }
@@ -340,6 +420,21 @@ static VkResult VKAPI_CALL mock_create_graphics_pipelines(VkDevice device, VkPip
     capture_code(module->pCode, module->codeSize);
     if (infos[0].pDepthStencilState)
         driver_pipeline_depth_op = infos[0].pDepthStencilState->depthCompareOp;
+    driver_saw_pipeline_divisor = false;
+    driver_pipeline_attrib_count = 0;
+    if (infos[0].pVertexInputState) {
+        for (const VkBaseInStructure *s = infos[0].pVertexInputState->pNext; s; s = s->pNext) {
+            if (s->sType == VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_DIVISOR_STATE_CREATE_INFO_EXT)
+                driver_saw_pipeline_divisor = true;
+        }
+        driver_pipeline_attrib_count = infos[0].pVertexInputState->vertexAttributeDescriptionCount;
+        if (driver_pipeline_attrib_count > 4)
+            driver_pipeline_attrib_count = 4;
+        if (driver_pipeline_attrib_count) {
+            memcpy(driver_pipeline_attribs, infos[0].pVertexInputState->pVertexAttributeDescriptions,
+                   driver_pipeline_attrib_count * sizeof(*driver_pipeline_attribs));
+        }
+    }
     pipelines[0] = (VkPipeline)(uintptr_t)driver_next_pipeline++;
     return VK_SUCCESS;
 }
@@ -350,6 +445,21 @@ static void VKAPI_CALL mock_destroy_pipeline(VkDevice device, VkPipeline pipelin
                                              const VkAllocationCallbacks *allocator)
 {
     driver_destroyed_pipeline = pipeline;
+}
+
+static void VKAPI_CALL mock_set_vertex_input(VkCommandBuffer cmd, uint32_t binding_count,
+                                             const VkVertexInputBindingDescription2EXT *bindings,
+                                             uint32_t attribute_count,
+                                             const VkVertexInputAttributeDescription2EXT *attributes)
+{
+    driver_dyn_bindings_ptr = bindings;
+    driver_dyn_binding_count = binding_count > 4 ? 4 : binding_count;
+    if (driver_dyn_binding_count && bindings)
+        memcpy(driver_dyn_bindings, bindings, driver_dyn_binding_count * sizeof(*driver_dyn_bindings));
+    driver_dyn_attribs_ptr = attributes;
+    driver_dyn_attrib_count = attribute_count > 4 ? 4 : attribute_count;
+    if (driver_dyn_attrib_count && attributes)
+        memcpy(driver_dyn_attribs, attributes, driver_dyn_attrib_count * sizeof(*driver_dyn_attribs));
 }
 
 static VkResult VKAPI_CALL mock_begin_command_buffer(VkCommandBuffer cmd, const VkCommandBufferBeginInfo *info)
@@ -520,6 +630,7 @@ static VKAPI_ATTR PFN_vkVoidFunction VKAPI_CALL mock_gipa(VkInstance instance, c
     MOCK("vkGetPhysicalDeviceProperties", mock_properties);
     MOCK("vkGetPhysicalDeviceProperties2", mock_properties2);
     MOCK("vkGetPhysicalDeviceMemoryProperties", mock_memory_properties);
+    MOCK("vkGetPhysicalDeviceFormatProperties", mock_format_properties);
     MOCK("vkGetPhysicalDeviceFormatProperties2", mock_format_properties2);
     MOCK("vkGetPhysicalDeviceImageFormatProperties2", mock_image_format_properties2);
     return NULL;
@@ -535,6 +646,7 @@ static VKAPI_ATTR PFN_vkVoidFunction VKAPI_CALL mock_gdpa(VkDevice device, const
     MOCK("vkDestroyShaderModule", mock_destroy_shader_module);
     MOCK("vkCreateGraphicsPipelines", mock_create_graphics_pipelines);
     MOCK("vkCmdSetColorBlendEquationEXT", mock_set_blend_equation);
+    MOCK("vkCmdSetVertexInputEXT", mock_set_vertex_input);
     MOCK("vkBeginCommandBuffer", mock_begin_command_buffer);
     MOCK("vkCmdSetDepthTestEnable", mock_set_depth_test);
     MOCK("vkCmdSetDepthCompareOp", mock_set_depth_op);
@@ -756,6 +868,213 @@ static void test_capable_device(void)
     assert(layer_gdpa(device, "vkCreateGraphicsPipelines") == (PFN_vkVoidFunction)mock_create_graphics_pipelines);
     assert(layer_gdpa(device, "vkCreateShaderModule") == (PFN_vkVoidFunction)mock_create_shader_module);
     assert(layer_gdpa(device, "vkCmdSetColorBlendEquationEXT") == (PFN_vkVoidFunction)mock_set_blend_equation);
+    assert(layer_gdpa(device, "vkCmdSetVertexInputEXT") == (PFN_vkVoidFunction)mock_set_vertex_input);
+    destroy_device(device);
+}
+
+static bool has_ext_in_list(const VkExtensionProperties *exts, uint32_t count, const char *name)
+{
+    for (uint32_t i = 0; i < count; i++) {
+        if (!strcmp(exts[i].extensionName, name))
+            return true;
+    }
+    return false;
+}
+
+static void create_vertex_pipeline(VkDevice device, const VkPipelineVertexInputStateCreateInfo *vi)
+{
+    struct spirv plain;
+    fragment_shader(&plain, 0x00010000, false);
+    VkShaderModuleCreateInfo module = {VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO, NULL, 0,
+                                       plain.n * sizeof(uint32_t), plain.w};
+    VkPipelineShaderStageCreateInfo stage = {VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO, &module, 0,
+                                             VK_SHADER_STAGE_FRAGMENT_BIT, VK_NULL_HANDLE, "main", NULL};
+    VkPipelineColorBlendStateCreateInfo blend = {VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO, NULL, 0,
+                                                 VK_FALSE, VK_LOGIC_OP_COPY, 1, &plain_attachment, {0}};
+    VkGraphicsPipelineCreateInfo info = {.sType = VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO, .stageCount = 1,
+                                         .pStages = &stage, .pVertexInputState = vi, .pColorBlendState = &blend};
+    VkPipeline pipeline;
+    PFN_vkCreateGraphicsPipelines create =
+        (PFN_vkCreateGraphicsPipelines)layer_gdpa(device, "vkCreateGraphicsPipelines");
+    assert(create(device, VK_NULL_HANDLE, 1, &info, NULL, &pipeline) == VK_SUCCESS);
+}
+
+static void test_vertex_divisor_and_a2r_snorm(void)
+{
+    PFN_vkEnumerateDeviceExtensionProperties enum_exts = (PFN_vkEnumerateDeviceExtensionProperties)layer_gipa(
+        (VkInstance)&mock_instance, "vkEnumerateDeviceExtensionProperties");
+    PFN_vkGetPhysicalDeviceFeatures2 get_feats2 =
+        (PFN_vkGetPhysicalDeviceFeatures2)layer_gipa((VkInstance)&mock_instance, "vkGetPhysicalDeviceFeatures2");
+    PFN_vkGetPhysicalDeviceProperties2 get_props2 =
+        (PFN_vkGetPhysicalDeviceProperties2)layer_gipa((VkInstance)&mock_instance, "vkGetPhysicalDeviceProperties2");
+    PFN_vkGetPhysicalDeviceFormatProperties get_fmt = (PFN_vkGetPhysicalDeviceFormatProperties)layer_gipa(
+        (VkInstance)&mock_instance, "vkGetPhysicalDeviceFormatProperties");
+    PFN_vkGetPhysicalDeviceFormatProperties2 get_fmt2 = (PFN_vkGetPhysicalDeviceFormatProperties2)layer_gipa(
+        (VkInstance)&mock_instance, "vkGetPhysicalDeviceFormatProperties2");
+
+    /* 1. Extension enumeration: injected on lacking, not duplicated on capable EXT or KHR. */
+    VkExtensionProperties exts[8];
+    uint32_t n = 8;
+    assert(enum_exts((VkPhysicalDevice)&mock_lacking, NULL, &n, exts) == VK_SUCCESS);
+    assert(has_ext_in_list(exts, n, VK_EXT_VERTEX_ATTRIBUTE_DIVISOR_EXTENSION_NAME));
+
+    n = 8;
+    assert(enum_exts((VkPhysicalDevice)&mock_capable, NULL, &n, exts) == VK_SUCCESS);
+    uint32_t ext_hits = 0;
+    for (uint32_t i = 0; i < n; i++)
+        ext_hits += !strcmp(exts[i].extensionName, VK_EXT_VERTEX_ATTRIBUTE_DIVISOR_EXTENSION_NAME);
+    assert(ext_hits == 1);
+
+    n = 8;
+    assert(enum_exts((VkPhysicalDevice)&mock_capable_khr, NULL, &n, exts) == VK_SUCCESS);
+    assert(!has_ext_in_list(exts, n, VK_EXT_VERTEX_ATTRIBUTE_DIVISOR_EXTENSION_NAME));
+    assert(has_ext_in_list(exts, n, VK_KHR_VERTEX_ATTRIBUTE_DIVISOR_EXTENSION_NAME));
+
+    /* 2. Features2 & Properties2: unlinked before driver and relinked on lacking; passed through on capable. */
+    VkPhysicalDeviceVulkan11Features sentinel_tail = {.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_1_FEATURES};
+    VkPhysicalDeviceVertexAttributeDivisorFeaturesEXT vdiv_feat = {
+        .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VERTEX_ATTRIBUTE_DIVISOR_FEATURES_EXT,
+        .pNext = &sentinel_tail,
+    };
+    VkPhysicalDeviceVulkan12Features sentinel_head = {
+        .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_2_FEATURES,
+        .pNext = &vdiv_feat,
+    };
+    VkPhysicalDeviceFeatures2 f2 = {.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2, .pNext = &sentinel_head};
+    get_feats2((VkPhysicalDevice)&mock_lacking, &f2);
+    assert(!driver_saw_divisor_features);
+    assert(f2.pNext == &sentinel_head && sentinel_head.pNext == &vdiv_feat && vdiv_feat.pNext == &sentinel_tail);
+    assert(vdiv_feat.vertexAttributeInstanceRateDivisor == VK_TRUE);
+    assert(vdiv_feat.vertexAttributeInstanceRateZeroDivisor == VK_FALSE);
+
+    VkPhysicalDeviceVertexAttributeDivisorPropertiesKHR vdiv_khr = {
+        .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VERTEX_ATTRIBUTE_DIVISOR_PROPERTIES_KHR,
+    };
+    VkPhysicalDeviceVulkan11Properties prop_sentinel = {
+        .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_1_PROPERTIES,
+        .pNext = &vdiv_khr,
+    };
+    VkPhysicalDeviceVertexAttributeDivisorPropertiesEXT vdiv_ext = {
+        .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VERTEX_ATTRIBUTE_DIVISOR_PROPERTIES_EXT,
+        .pNext = &prop_sentinel,
+    };
+    VkPhysicalDeviceProperties2 p2 = {.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2, .pNext = &vdiv_ext};
+    get_props2((VkPhysicalDevice)&mock_lacking, &p2);
+    assert(!driver_saw_divisor_props_ext && !driver_saw_divisor_props_khr);
+    assert(p2.pNext == &vdiv_ext && vdiv_ext.pNext == &prop_sentinel && prop_sentinel.pNext == &vdiv_khr);
+    assert(vdiv_ext.maxVertexAttribDivisor == 1 && vdiv_khr.maxVertexAttribDivisor == 1 &&
+           vdiv_khr.supportsNonZeroFirstInstance == VK_TRUE);
+
+    /* Capable EXT & KHR pass through directly to driver without clobbering. */
+    vdiv_ext.maxVertexAttribDivisor = 0;
+    vdiv_khr.maxVertexAttribDivisor = 0;
+    get_props2((VkPhysicalDevice)&mock_capable, &p2);
+    assert(driver_saw_divisor_props_ext && vdiv_ext.maxVertexAttribDivisor == 256);
+    vdiv_khr.maxVertexAttribDivisor = 0;
+    get_props2((VkPhysicalDevice)&mock_capable_khr, &p2);
+    assert(driver_saw_divisor_props_khr && vdiv_khr.maxVertexAttribDivisor == 256);
+
+    /* 3. FormatProperties & FormatProperties2 (including VkFormatProperties3) for A2R10G10B10_SNORM. */
+    VkFormatProperties fp = {0};
+    get_fmt((VkPhysicalDevice)&mock_lacking, VK_FORMAT_A2R10G10B10_SNORM_PACK32, &fp);
+    assert(fp.bufferFeatures & VK_FORMAT_FEATURE_VERTEX_BUFFER_BIT);
+    VkFormatProperties3 fp3 = {.sType = VK_STRUCTURE_TYPE_FORMAT_PROPERTIES_3};
+    VkFormatProperties2 fp2 = {.sType = VK_STRUCTURE_TYPE_FORMAT_PROPERTIES_2, .pNext = &fp3};
+    get_fmt2((VkPhysicalDevice)&mock_lacking, VK_FORMAT_A2R10G10B10_SNORM_PACK32, &fp2);
+    assert(fp2.formatProperties.bufferFeatures & VK_FORMAT_FEATURE_VERTEX_BUFFER_BIT);
+    assert(fp3.bufferFeatures & VK_FORMAT_FEATURE_2_VERTEX_BUFFER_BIT);
+    get_fmt((VkPhysicalDevice)&mock_lacking, VK_FORMAT_R8G8B8A8_UNORM, &fp);
+    assert(fp.bufferFeatures == 0);
+    /* When neither A2R nor A2B supports VERTEX_BUFFER_BIT, do not advertise it. */
+    get_fmt((VkPhysicalDevice)&mock_capable_khr, VK_FORMAT_A2R10G10B10_SNORM_PACK32, &fp);
+    assert((fp.bufferFeatures & VK_FORMAT_FEATURE_VERTEX_BUFFER_BIT) == 0);
+    fp3.bufferFeatures = 0;
+    get_fmt2((VkPhysicalDevice)&mock_capable_khr, VK_FORMAT_A2R10G10B10_SNORM_PACK32, &fp2);
+    assert((fp2.formatProperties.bufferFeatures & VK_FORMAT_FEATURE_VERTEX_BUFFER_BIT) == 0);
+    assert((fp3.bufferFeatures & VK_FORMAT_FEATURE_2_VERTEX_BUFFER_BIT) == 0);
+
+    /* 4. CreateDevice with requested == 0 still activates CreateGraphicsPipelines for GAP_A2R10G10B10_SNORM. */
+    VkDevice dev_fmt_only;
+    assert(create_device((VkPhysicalDevice)&mock_lacking, NULL, NULL, &dev_fmt_only) == VK_SUCCESS);
+    assert(layer_gdpa(dev_fmt_only, "vkCreateGraphicsPipelines") != (PFN_vkVoidFunction)mock_create_graphics_pipelines);
+    VkVertexInputAttributeDescription fmt_only_attr = {0, 0, VK_FORMAT_A2R10G10B10_SNORM_PACK32, 0};
+    VkPipelineVertexInputStateCreateInfo vi_fmt_only = {
+        .sType = VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO,
+        .vertexAttributeDescriptionCount = 1,
+        .pVertexAttributeDescriptions = &fmt_only_attr,
+    };
+    create_vertex_pipeline(dev_fmt_only, &vi_fmt_only);
+    assert(driver_pipeline_attrib_count == 1 && driver_pipeline_attribs[0].format == VK_FORMAT_A2B10G10R10_SNORM_PACK32);
+    assert(fmt_only_attr.format == VK_FORMAT_A2R10G10B10_SNORM_PACK32);
+    destroy_device(dev_fmt_only);
+
+    /* 5. CreateDevice with VK_EXT_vertex_attribute_divisor strips ext & feature struct and restores pNext. */
+    const char *req_exts[] = {VK_EXT_VERTEX_ATTRIBUTE_DIVISOR_EXTENSION_NAME, "VK_KHR_swapchain"};
+    VkDevice device;
+    assert(create_device_with_extensions((VkPhysicalDevice)&mock_lacking, &sentinel_head, NULL, req_exts, 2, &device) ==
+           VK_SUCCESS);
+    assert(!driver_saw_divisor_ext && !driver_saw_divisor_features && driver_enabled_ext_count == 1);
+    assert(sentinel_head.pNext == &vdiv_feat && vdiv_feat.pNext == &sentinel_tail);
+    PFN_vkCmdSetVertexInputEXT set_vi = (PFN_vkCmdSetVertexInputEXT)layer_gdpa(device, "vkCmdSetVertexInputEXT");
+    assert((PFN_vkVoidFunction)set_vi != (PFN_vkVoidFunction)mock_set_vertex_input);
+
+    /* 6. CreateGraphicsPipelines: divisor at head, deeper in pNext, format remap, and both combined. */
+    VkVertexInputBindingDivisorDescriptionEXT div_desc = {.binding = 0, .divisor = 4};
+    VkBaseOutStructure tail_s = {.sType = VK_STRUCTURE_TYPE_MAX_ENUM};
+    VkPipelineVertexInputDivisorStateCreateInfoEXT div_state = {
+        .sType = VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_DIVISOR_STATE_CREATE_INFO_EXT,
+        .pNext = &tail_s,
+        .vertexBindingDivisorCount = 1,
+        .pVertexBindingDivisors = &div_desc,
+    };
+    VkVertexInputAttributeDescription attrs[2] = {
+        {0, 0, VK_FORMAT_R32G32_SFLOAT, 0},
+        {1, 0, VK_FORMAT_A2R10G10B10_SNORM_PACK32, 8},
+    };
+    VkPipelineVertexInputStateCreateInfo vi = {
+        .sType = VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO,
+        .pNext = &div_state,
+        .vertexAttributeDescriptionCount = 1,
+        .pVertexAttributeDescriptions = attrs,
+    };
+    create_vertex_pipeline(device, &vi);
+    assert(!driver_saw_pipeline_divisor && vi.pNext == &div_state && div_state.pNext == &tail_s);
+
+    VkBaseOutStructure head_s = {.sType = VK_STRUCTURE_TYPE_MAX_ENUM, .pNext = (VkBaseOutStructure *)&div_state};
+    vi.pNext = &head_s;
+    vi.vertexAttributeDescriptionCount = 2;
+    create_vertex_pipeline(device, &vi);
+    assert(!driver_saw_pipeline_divisor);
+    assert(vi.pNext == &head_s && head_s.pNext == (VkBaseOutStructure *)&div_state && div_state.pNext == &tail_s);
+    assert(driver_pipeline_attrib_count == 2);
+    assert(driver_pipeline_attribs[0].format == VK_FORMAT_R32G32_SFLOAT);
+    assert(driver_pipeline_attribs[1].format == VK_FORMAT_A2B10G10R10_SNORM_PACK32);
+    assert(attrs[1].format == VK_FORMAT_A2R10G10B10_SNORM_PACK32);
+
+    /* 7. CmdSetVertexInputEXT: divisor clamping, format remapping, and clean pointer pass-through. */
+    VkCommandBuffer cmd = (VkCommandBuffer)&mock_command_buffer;
+    VkVertexInputBindingDescription2EXT dyn_bindings[4] = {
+        {.sType = VK_STRUCTURE_TYPE_VERTEX_INPUT_BINDING_DESCRIPTION_2_EXT, .binding = 0, .inputRate = VK_VERTEX_INPUT_RATE_VERTEX, .divisor = 0},
+        {.sType = VK_STRUCTURE_TYPE_VERTEX_INPUT_BINDING_DESCRIPTION_2_EXT, .binding = 1, .inputRate = VK_VERTEX_INPUT_RATE_INSTANCE, .divisor = 1},
+        {.sType = VK_STRUCTURE_TYPE_VERTEX_INPUT_BINDING_DESCRIPTION_2_EXT, .binding = 2, .inputRate = VK_VERTEX_INPUT_RATE_INSTANCE, .divisor = 4},
+        {.sType = VK_STRUCTURE_TYPE_VERTEX_INPUT_BINDING_DESCRIPTION_2_EXT, .binding = 3, .inputRate = VK_VERTEX_INPUT_RATE_INSTANCE, .divisor = 0},
+    };
+    VkVertexInputAttributeDescription2EXT dyn_attribs[2] = {
+        {.sType = VK_STRUCTURE_TYPE_VERTEX_INPUT_ATTRIBUTE_DESCRIPTION_2_EXT, .location = 0, .format = VK_FORMAT_R32G32_SFLOAT},
+        {.sType = VK_STRUCTURE_TYPE_VERTEX_INPUT_ATTRIBUTE_DESCRIPTION_2_EXT, .location = 1, .format = VK_FORMAT_A2R10G10B10_SNORM_PACK32},
+    };
+    set_vi(cmd, 4, dyn_bindings, 2, dyn_attribs);
+    assert(driver_dyn_binding_count == 4);
+    assert(driver_dyn_bindings[0].divisor == 0 && driver_dyn_bindings[1].divisor == 1);
+    assert(driver_dyn_bindings[2].divisor == 1 && driver_dyn_bindings[3].divisor == 1);
+    assert(dyn_bindings[2].divisor == 4 && dyn_bindings[3].divisor == 0);
+    assert(driver_dyn_attrib_count == 2 && driver_dyn_attribs[0].format == VK_FORMAT_R32G32_SFLOAT &&
+           driver_dyn_attribs[1].format == VK_FORMAT_A2B10G10R10_SNORM_PACK32);
+    assert(dyn_attribs[1].format == VK_FORMAT_A2R10G10B10_SNORM_PACK32);
+
+    /* Clean call forwards original pointers without copying. */
+    set_vi(cmd, 2, dyn_bindings, 1, dyn_attribs);
+    assert(driver_dyn_bindings_ptr == dyn_bindings && driver_dyn_attribs_ptr == dyn_attribs);
     destroy_device(device);
 }
 
@@ -1195,6 +1514,7 @@ int main(int argc, char **argv)
     test_lacking_device();
     test_capable_device();
     test_descriptor_set_limit();
+    test_vertex_divisor_and_a2r_snorm();
     test_depth_compare_op();
     test_promoted_command_aliases();
     test_bc_decode();

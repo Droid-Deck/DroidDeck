@@ -1174,3 +1174,163 @@ bool spirv_cap_version(const uint32_t *words, size_t count, struct spirv_code *o
     unload(&m);
     return done;
 }
+
+/*
+ * Some Mali/Venus drivers ignore OpDecorate ... Component <c> on stage input variables and read
+ * component 0 instead. Rewrite Input variables with Component c != 0 to vec4 and extract/shuffle
+ * the requested component(s) at each OpLoad.
+ */
+struct comp_input {
+    uint32_t var_id;
+    uint32_t component;
+    uint32_t ncomp;
+    uint32_t orig_type;
+    uint32_t elem_type;
+    uint32_t vec4_type;
+    size_t dec_offset;
+    size_t var_offset;
+    bool valid;
+};
+
+bool spirv_fix_component_inputs(const uint32_t *words, size_t count, struct spirv_code *out)
+{
+    if (count < 5 || words[0] != SpvMagicNumber)
+        return false;
+    bool has_comp = false;
+    for (size_t i = 5; i < count;) {
+        uint32_t w = words[i];
+        uint32_t wc = LENGTH(w);
+        if (!wc || i + wc > count)
+            return false;
+        if (OPCODE(w) == SpvOpDecorate && wc >= 4 && words[i + 2] == SpvDecorationComponent && words[i + 3] != 0) {
+            has_comp = true;
+            break;
+        }
+        i += wc;
+    }
+    if (!has_comp)
+        return false;
+
+    struct module m;
+    if (!load(&m, words, count))
+        return false;
+
+    struct comp_input inputs[32];
+    uint32_t n_inputs = 0;
+    for (size_t i = 5; i < m.first_declaration && n_inputs < 32; i += LENGTH(m.w[i])) {
+        if (OPCODE(m.w[i]) != SpvOpDecorate || LENGTH(m.w[i]) < 4)
+            continue;
+        if (m.w[i + 2] != SpvDecorationComponent || m.w[i + 3] == 0 || m.w[i + 3] > 3)
+            continue;
+        uint32_t var_id = m.w[i + 1];
+        size_t vdef = definition(&m, var_id);
+        if (!vdef || OPCODE(m.w[vdef]) != SpvOpVariable || LENGTH(m.w[vdef]) < 4)
+            continue;
+        if (m.w[vdef + 3] != SpvStorageClassInput)
+            continue;
+        uint32_t storage = 0, pointee = 0;
+        if (!pointer_parts(&m, m.w[vdef + 1], &storage, &pointee) || storage != SpvStorageClassInput)
+            continue;
+        size_t pdef = definition(&m, pointee);
+        if (!pdef)
+            continue;
+        uint32_t elem_type = 0, ncomp = 0;
+        if (OPCODE(m.w[pdef]) == SpvOpTypeFloat || OPCODE(m.w[pdef]) == SpvOpTypeInt) {
+            elem_type = pointee;
+            ncomp = 1;
+        } else if (OPCODE(m.w[pdef]) == SpvOpTypeVector && LENGTH(m.w[pdef]) >= 4) {
+            elem_type = m.w[pdef + 2];
+            ncomp = m.w[pdef + 3];
+        }
+        if (!elem_type || ncomp < 1 || m.w[i + 3] + ncomp > 4)
+            continue;
+        inputs[n_inputs++] = (struct comp_input){
+            .var_id = var_id,
+            .component = m.w[i + 3],
+            .ncomp = ncomp,
+            .orig_type = pointee,
+            .elem_type = elem_type,
+            .dec_offset = i,
+            .var_offset = vdef,
+            .valid = true,
+        };
+    }
+
+    if (!n_inputs) {
+        unload(&m);
+        return false;
+    }
+
+    /* Verify every function-body use of each candidate variable is a direct OpLoad. */
+    for (size_t i = m.first_function; i < m.count; i += LENGTH(m.w[i])) {
+        uint32_t op = OPCODE(m.w[i]);
+        uint32_t wc = LENGTH(m.w[i]);
+        if (op == SpvOpLoad && wc >= 4)
+            continue;
+        for (uint32_t k = 1; k < wc; k++) {
+            for (uint32_t v = 0; v < n_inputs; v++) {
+                if (inputs[v].valid && m.w[i + k] == inputs[v].var_id)
+                    inputs[v].valid = false;
+            }
+        }
+    }
+
+    uint32_t active = 0;
+    for (uint32_t v = 0; v < n_inputs; v++) {
+        if (!inputs[v].valid)
+            continue;
+        active++;
+        uint32_t vec_ops[2] = {inputs[v].elem_type, 4};
+        uint32_t vec4 = find_type(&m, SpvOpTypeVector, vec_ops, 2);
+        size_t edef = definition(&m, inputs[v].elem_type);
+        if (!vec4) {
+            struct words *where = edef ? edit(&m, edef, AFTER) : &m.globals;
+            vec4 = add_type(&m, where, SpvOpTypeVector, vec_ops, 2);
+        }
+        uint32_t ptr_ops[2] = {SpvStorageClassInput, vec4};
+        uint32_t ptr4 = find_type(&m, SpvOpTypePointer, ptr_ops, 2);
+        if (!ptr4) {
+            size_t v4def = definition(&m, vec4);
+            struct words *where = v4def ? edit(&m, v4def, AFTER) : (edef ? edit(&m, edef, AFTER) : &m.globals);
+            ptr4 = add_type(&m, where, SpvOpTypePointer, ptr_ops, 2);
+        }
+        inputs[v].vec4_type = vec4;
+        m.w[inputs[v].var_offset + 1] = ptr4;
+        edit(&m, inputs[v].dec_offset, INSTEAD);
+    }
+
+    if (!active) {
+        unload(&m);
+        return false;
+    }
+
+    for (size_t i = m.first_function; i < m.count; i += LENGTH(m.w[i])) {
+        if (OPCODE(m.w[i]) != SpvOpLoad || LENGTH(m.w[i]) < 4)
+            continue;
+        uint32_t ptr_id = m.w[i + 3];
+        const struct comp_input *ci = NULL;
+        for (uint32_t v = 0; v < n_inputs; v++) {
+            if (inputs[v].valid && inputs[v].var_id == ptr_id) {
+                ci = &inputs[v];
+                break;
+            }
+        }
+        if (!ci)
+            continue;
+        uint32_t orig_res = m.w[i + 2];
+        uint32_t tmp = new_id(&m);
+        m.w[i + 1] = ci->vec4_type;
+        m.w[i + 2] = tmp;
+        struct words *after = edit(&m, i, AFTER);
+        if (ci->ncomp == 1) {
+            EMIT(after, SpvOpCompositeExtract, ci->orig_type, orig_res, tmp, ci->component);
+        } else {
+            uint32_t ops[7] = {ci->orig_type, orig_res, tmp, tmp, ci->component, ci->component + 1, ci->component + 2};
+            emit(after, SpvOpVectorShuffle, 4 + ci->ncomp, ops);
+        }
+    }
+
+    bool done = finish(&m, out);
+    unload(&m);
+    return done;
+}

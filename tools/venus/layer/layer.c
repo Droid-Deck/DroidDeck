@@ -155,6 +155,15 @@ static bool wanted(void)
     return getenv("WINEPREFIX") != NULL;
 }
 
+/* Clamping vertex attribute divisors != 1 to 1 is lossy for games that actually depend on
+ * divisor > 1 or 0, so it is opt-in via DROIDDECK_MALI_COMPAT_CLAMP_DIVISOR=1 (set per-game
+ * for games like Mewgenics that require VK_EXT_vertex_attribute_divisor on Mali/Venus). */
+static bool clamp_divisor_wanted(void)
+{
+    const char *setting = getenv("DROIDDECK_MALI_COMPAT_CLAMP_DIVISOR");
+    return setting && strcmp(setting, "1") == 0;
+}
+
 /* DROIDDECK_MALI_COMPAT_TRACE=1: what an application asks before it creates a device (Zink on a
  * Mali-G615 through Venus gave up before vkCreateDevice without a word). */
 static bool tracing(void)
@@ -167,17 +176,13 @@ static bool tracing(void)
     return on;
 }
 
-static bool has_extension(struct instance *inst, VkPhysicalDevice physical_device, const char *name)
+static bool ext_list_has(const VkExtensionProperties *extensions, uint32_t count, const char *name)
 {
-    uint32_t count = 0;
-    inst->EnumerateDeviceExtensionProperties(physical_device, NULL, &count, NULL);
-    VkExtensionProperties *extensions = calloc(count, sizeof(*extensions));
-    inst->EnumerateDeviceExtensionProperties(physical_device, NULL, &count, extensions);
-    bool found = false;
-    for (uint32_t i = 0; i < count && !found; i++)
-        found = strcmp(extensions[i].extensionName, name) == 0;
-    free(extensions);
-    return found;
+    for (uint32_t i = 0; i < count; i++) {
+        if (strcmp(extensions[i].extensionName, name) == 0)
+            return true;
+    }
+    return false;
 }
 
 uint32_t physical_device_gaps(struct instance *inst, VkPhysicalDevice physical_device)
@@ -192,7 +197,13 @@ uint32_t physical_device_gaps(struct instance *inst, VkPhysicalDevice physical_d
     }
     pthread_mutex_unlock(&inst->lock);
 
-    bool robustness2 = has_extension(inst, physical_device, "VK_EXT_robustness2");
+    uint32_t ext_count = 0;
+    inst->EnumerateDeviceExtensionProperties(physical_device, NULL, &ext_count, NULL);
+    VkExtensionProperties *extensions = ext_count ? calloc(ext_count, sizeof(*extensions)) : NULL;
+    if (extensions)
+        inst->EnumerateDeviceExtensionProperties(physical_device, NULL, &ext_count, extensions);
+
+    bool robustness2 = ext_list_has(extensions, ext_count, "VK_EXT_robustness2");
     VkPhysicalDeviceRobustness2FeaturesEXT robust = {
         .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_ROBUSTNESS_2_FEATURES_EXT,
     };
@@ -218,12 +229,25 @@ uint32_t physical_device_gaps(struct instance *inst, VkPhysicalDevice physical_d
         gaps |= GAP_MULTI_DRAW;
     if (!features.features.dualSrcBlend)
         gaps |= GAP_DUAL_SRC_BLEND;
-    if (!has_extension(inst, physical_device, VK_EXT_DEPTH_CLIP_ENABLE_EXTENSION_NAME))
+    if (!ext_list_has(extensions, ext_count, VK_EXT_DEPTH_CLIP_ENABLE_EXTENSION_NAME))
         gaps |= GAP_DEPTH_CLIP;
     /* No robustness2 at all: the extension is offered with robustBufferAccess2 (as robustBufferAccess)
      * and nullDescriptor (stand-ins, draw.c). */
     if (!robustness2)
         gaps |= GAP_ROBUSTNESS2 | GAP_NULL_DESCRIPTOR;
+    if (clamp_divisor_wanted() &&
+        !ext_list_has(extensions, ext_count, VK_EXT_VERTEX_ATTRIBUTE_DIVISOR_EXTENSION_NAME) &&
+        !ext_list_has(extensions, ext_count, VK_KHR_VERTEX_ATTRIBUTE_DIVISOR_EXTENSION_NAME))
+        gaps |= GAP_VERTEX_DIVISOR;
+    free(extensions);
+    if (inst->GetPhysicalDeviceFormatProperties) {
+        VkFormatProperties a2r_snorm = {0}, a2b_snorm = {0};
+        inst->GetPhysicalDeviceFormatProperties(physical_device, VK_FORMAT_A2R10G10B10_SNORM_PACK32, &a2r_snorm);
+        inst->GetPhysicalDeviceFormatProperties(physical_device, VK_FORMAT_A2B10G10R10_SNORM_PACK32, &a2b_snorm);
+        if (!(a2r_snorm.bufferFeatures & VK_FORMAT_FEATURE_VERTEX_BUFFER_BIT) &&
+            (a2b_snorm.bufferFeatures & VK_FORMAT_FEATURE_VERTEX_BUFFER_BIT))
+            gaps |= GAP_A2R10G10B10_SNORM;
+    }
 
     pthread_mutex_lock(&inst->lock);
     if (inst->physical_device_count < sizeof(inst->physical_devices) / sizeof(inst->physical_devices[0])) {
@@ -273,6 +297,8 @@ static uint32_t foreign_types(uint32_t gaps, VkStructureType *types)
         types[n++] = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DEPTH_CLIP_ENABLE_FEATURES_EXT;
     if (gaps & GAP_NULL_DESCRIPTOR)
         types[n++] = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_ROBUSTNESS_2_FEATURES_EXT;
+    if (gaps & GAP_VERTEX_DIVISOR)
+        types[n++] = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VERTEX_ATTRIBUTE_DIVISOR_FEATURES_EXT;
     return n;
 }
 
@@ -405,6 +431,13 @@ static VKAPI_ATTR void VKAPI_CALL GetPhysicalDeviceFeatures2(VkPhysicalDevice ph
         }
         if (s->sType == VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DEPTH_CLIP_ENABLE_FEATURES_EXT && (gaps & GAP_DEPTH_CLIP))
             ((VkPhysicalDeviceDepthClipEnableFeaturesEXT *)s)->depthClipEnable = VK_TRUE;
+        if (s->sType == VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VERTEX_ATTRIBUTE_DIVISOR_FEATURES_EXT &&
+            (gaps & GAP_VERTEX_DIVISOR)) {
+            VkPhysicalDeviceVertexAttributeDivisorFeaturesEXT *vdiv =
+                (VkPhysicalDeviceVertexAttributeDivisorFeaturesEXT *)s;
+            vdiv->vertexAttributeInstanceRateDivisor = VK_TRUE;
+            vdiv->vertexAttributeInstanceRateZeroDivisor = VK_FALSE;
+        }
     }
 }
 
@@ -420,8 +453,30 @@ static VKAPI_ATTR void VKAPI_CALL GetPhysicalDeviceProperties2(VkPhysicalDevice 
                                                                VkPhysicalDeviceProperties2 *properties)
 {
     struct instance *inst = instance_from_handle(physical_device);
+    uint32_t gaps = physical_device_gaps(inst, physical_device);
+    VkStructureType prop_types[2];
+    uint32_t prop_type_count = 0;
+    if (gaps & GAP_VERTEX_DIVISOR) {
+        prop_types[prop_type_count++] = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VERTEX_ATTRIBUTE_DIVISOR_PROPERTIES_EXT;
+        prop_types[prop_type_count++] = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VERTEX_ATTRIBUTE_DIVISOR_PROPERTIES_KHR;
+    }
+    struct unlinked dropped[4];
+    uint32_t dropped_count = unlink_types(properties, prop_types, prop_type_count, dropped, 4);
     inst->GetPhysicalDeviceProperties2(physical_device, properties);
-    report_limits(&properties->properties, physical_device_gaps(inst, physical_device));
+    relink(dropped, dropped_count);
+    report_limits(&properties->properties, gaps);
+    if (gaps & GAP_VERTEX_DIVISOR) {
+        for (VkBaseOutStructure *s = properties->pNext; s; s = s->pNext) {
+            if (s->sType == VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VERTEX_ATTRIBUTE_DIVISOR_PROPERTIES_EXT) {
+                ((VkPhysicalDeviceVertexAttributeDivisorPropertiesEXT *)s)->maxVertexAttribDivisor = 1;
+            } else if (s->sType == VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VERTEX_ATTRIBUTE_DIVISOR_PROPERTIES_KHR) {
+                VkPhysicalDeviceVertexAttributeDivisorPropertiesKHR *p =
+                    (VkPhysicalDeviceVertexAttributeDivisorPropertiesKHR *)s;
+                p->maxVertexAttribDivisor = 1;
+                p->supportsNonZeroFirstInstance = VK_TRUE;
+            }
+        }
+    }
     if (tracing())
         layer_log("trace: vkGetPhysicalDeviceProperties2: %s, Vulkan %u.%u.%u, type %d", properties->properties.deviceName,
                   VK_API_VERSION_MAJOR(properties->properties.apiVersion), VK_API_VERSION_MINOR(properties->properties.apiVersion),
@@ -437,12 +492,14 @@ static VKAPI_ATTR VkResult VKAPI_CALL EnumerateDeviceExtensionProperties(VkPhysi
     if (layer_name)
         return inst->EnumerateDeviceExtensionProperties(physical_device, layer_name, count, properties);
     uint32_t gaps = physical_device_gaps(inst, physical_device);
-    VkExtensionProperties extra[2];
+    VkExtensionProperties extra[4];
     uint32_t extra_count = 0;
     if (gaps & GAP_DEPTH_CLIP)
         extra[extra_count++] = (VkExtensionProperties){VK_EXT_DEPTH_CLIP_ENABLE_EXTENSION_NAME, 1};
     if (gaps & GAP_NULL_DESCRIPTOR)
         extra[extra_count++] = (VkExtensionProperties){VK_EXT_ROBUSTNESS_2_EXTENSION_NAME, 1};
+    if (gaps & GAP_VERTEX_DIVISOR)
+        extra[extra_count++] = (VkExtensionProperties){VK_EXT_VERTEX_ATTRIBUTE_DIVISOR_EXTENSION_NAME, 3};
     uint32_t own = 0;
     VkResult result = inst->EnumerateDeviceExtensionProperties(physical_device, NULL, &own, NULL);
     if (result != VK_SUCCESS)
@@ -597,7 +654,7 @@ static VKAPI_ATTR VkResult VKAPI_CALL CreateDevice(VkPhysicalDevice physical_dev
 
     /* The extensions the layer stands in for leave the list, and their structures the chain. */
     const char **names = NULL;
-    if (gaps & (GAP_DEPTH_CLIP | GAP_NULL_DESCRIPTOR)) {
+    if (gaps & (GAP_DEPTH_CLIP | GAP_NULL_DESCRIPTOR | GAP_VERTEX_DIVISOR)) {
         names = malloc((info->enabledExtensionCount ? info->enabledExtensionCount : 1) * sizeof(*names));
         copy.enabledExtensionCount = 0;
         for (uint32_t i = 0; i < info->enabledExtensionCount; i++) {
@@ -610,6 +667,10 @@ static VKAPI_ATTR VkResult VKAPI_CALL CreateDevice(VkPhysicalDevice physical_dev
                 requested |= GAP_NULL_DESCRIPTOR;
                 if (enabled)
                     enabled->robustBufferAccess = VK_TRUE;
+                continue;
+            }
+            if ((gaps & GAP_VERTEX_DIVISOR) && !strcmp(name, VK_EXT_VERTEX_ATTRIBUTE_DIVISOR_EXTENSION_NAME)) {
+                requested |= GAP_VERTEX_DIVISOR;
                 continue;
             }
             names[copy.enabledExtensionCount++] = name;
@@ -635,7 +696,7 @@ static VKAPI_ATTR VkResult VKAPI_CALL CreateDevice(VkPhysicalDevice physical_dev
     dev->key = dispatch_key(*device);
     dev->handle = *device;
     dev->gdpa = gdpa;
-    dev->emulated = requested | (gaps ? GAP_DEPTH_OP : 0);
+    dev->emulated = requested | (gaps ? GAP_DEPTH_OP : 0) | (gaps & GAP_A2R10G10B10_SNORM);
     pthread_mutex_init(&dev->lock, NULL);
 #define LOAD(name) \
     dev->name = (PFN_vk##name)gdpa(*device, "vk" #name); \
@@ -648,7 +709,8 @@ static VKAPI_ATTR VkResult VKAPI_CALL CreateDevice(VkPhysicalDevice physical_dev
     inst->GetPhysicalDeviceMemoryProperties(physical_device, &dev->memory_properties);
     VkPhysicalDeviceProperties properties;
     inst->GetPhysicalDeviceProperties(physical_device, &properties);
-    dev->active = inst->active && (requested != 0 || properties.apiVersion >= VK_API_VERSION_1_2);
+    dev->active = inst->active && (requested != 0 || (dev->emulated & GAP_A2R10G10B10_SNORM) != 0 ||
+                                   properties.apiVersion >= VK_API_VERSION_1_2);
     uint32_t components = properties.limits.maxVertexOutputComponents;
     if (properties.limits.maxFragmentInputComponents < components)
         components = properties.limits.maxFragmentInputComponents;
@@ -663,7 +725,7 @@ static VKAPI_ATTR VkResult VKAPI_CALL CreateDevice(VkPhysicalDevice physical_dev
     pthread_mutex_unlock(&global_lock);
 
     if (requested) {
-        layer_log("emulating%s%s%s%s%s%s%s%s%s%s for %s", (requested & GAP_FILL_MODE) ? " fillModeNonSolid" : "",
+        layer_log("emulating%s%s%s%s%s%s%s%s%s%s%s for %s", (requested & GAP_FILL_MODE) ? " fillModeNonSolid" : "",
                   (requested & GAP_MULTI_VIEWPORT) ? " multiViewport" : "",
                   (requested & GAP_CLIP_DISTANCE) ? " shaderClipDistance" : "",
                   (requested & GAP_CULL_DISTANCE) ? " shaderCullDistance" : "",
@@ -672,7 +734,8 @@ static VKAPI_ATTR VkResult VKAPI_CALL CreateDevice(VkPhysicalDevice physical_dev
                   (requested & GAP_MULTI_DRAW) ? " multiDrawIndirect" : "",
                   (requested & GAP_DEPTH_CLIP) ? " depthClipEnable" : "",
                   (requested & GAP_NULL_DESCRIPTOR) ? " nullDescriptor" : "",
-                  (requested & GAP_DUAL_SRC_BLEND) ? " dualSrcBlend" : "", properties.deviceName);
+                  (requested & GAP_DUAL_SRC_BLEND) ? " dualSrcBlend" : "",
+                  (requested & GAP_VERTEX_DIVISOR) ? " vertexAttributeDivisor" : "", properties.deviceName);
     }
     if (dev->emulated & GAP_DEPTH_OP)
         layer_log("depthCompareOp becomes ALWAYS while the depth test is off");
@@ -769,7 +832,7 @@ static const struct hook device_hooks[] = {
     HOOK_ALIAS(UnmapMemory2, UnmapMemory2KHR, GAP_BC),
     HOOK(AllocateCommandBuffers, GAP_BC),
     HOOK(FreeCommandBuffers, GAP_BC),
-    HOOK(BeginCommandBuffer, GAP_BC | GAP_DEPTH_OP),
+    HOOK(BeginCommandBuffer, GAP_BC | GAP_DEPTH_OP | GAP_NULL_DESCRIPTOR),
     HOOK(ResetCommandBuffer, GAP_BC),
     HOOK(ResetCommandPool, GAP_BC),
     HOOK(DestroyCommandPool, GAP_BC),
@@ -789,6 +852,7 @@ static const struct hook device_hooks[] = {
     HOOK(CmdBindVertexBuffers, GAP_NULL_DESCRIPTOR),
     HOOK(CmdBindVertexBuffers2, GAP_NULL_DESCRIPTOR),
     HOOK_ALIAS(CmdBindVertexBuffers2, CmdBindVertexBuffers2EXT, GAP_NULL_DESCRIPTOR),
+    HOOK(CmdSetVertexInputEXT, GAP_VERTEX_DIVISOR | GAP_A2R10G10B10_SNORM),
 };
 
 static VKAPI_ATTR PFN_vkVoidFunction VKAPI_CALL GetDeviceProcAddr(VkDevice device, const char *name);

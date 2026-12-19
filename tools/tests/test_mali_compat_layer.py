@@ -38,10 +38,16 @@ class MaliCompatLayerTest(unittest.TestCase):
                                     *sorted(str(source) for source in LAYER.glob("*.c")), "-o", str(program)],
                                    capture_output=True, text=True)
             self.assertEqual(built.returncode, 0, built.stdout + built.stderr)
-            ran = subprocess.run([str(program), tmp], capture_output=True, text=True, timeout=30)
+            env = {**os.environ, "DROIDDECK_MALI_COMPAT_CLAMP_DIVISOR": "1"}
+            ran = subprocess.run([str(program), tmp], env=env, capture_output=True, text=True, timeout=30)
             self.assertEqual(ran.returncode, 0, ran.stdout + ran.stderr)
             self.assertIn("mali compat layer ok", ran.stdout)
             self.assertIn("emulating dualSrcBlend for mock", ran.stderr)
+            self.assertIn("emulating vertexAttributeDivisor for mock", ran.stderr)
+            self.assertIn("vertex attribute divisor 4 clamped to 1", ran.stderr)
+            self.assertIn("remapping vertex format A2R10G10B10_SNORM to A2B10G10R10_SNORM (R/B channels swapped)", ran.stderr)
+            self.assertIn("dynamic vertex attribute divisor 4 clamped to 1", ran.stderr)
+            self.assertIn("remapping dynamic vertex format A2R10G10B10_SNORM to A2B10G10R10_SNORM (R/B channels swapped)", ran.stderr)
             validator = shutil.which("spirv-val")
             if not validator:
                 return
