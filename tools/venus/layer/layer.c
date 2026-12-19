@@ -169,11 +169,15 @@ static bool tracing(void)
     return on;
 }
 
-static bool has_extension(struct instance *inst, VkPhysicalDevice physical_device, const char *name)
+static bool has_extension(struct instance *inst, VkPhysicalDevice physical_device, const char *name, bool *failed)
 {
     uint32_t count = 0;
     inst->EnumerateDeviceExtensionProperties(physical_device, NULL, &count, NULL);
-    VkExtensionProperties *extensions = calloc(count, sizeof(*extensions));
+    VkExtensionProperties *extensions = calloc(count ? count : 1, sizeof(*extensions));
+    if (!extensions) {
+        *failed = true;
+        return false;
+    }
     inst->EnumerateDeviceExtensionProperties(physical_device, NULL, &count, extensions);
     bool found = false;
     for (uint32_t i = 0; i < count && !found; i++)
@@ -194,7 +198,10 @@ uint32_t physical_device_gaps(struct instance *inst, VkPhysicalDevice physical_d
     }
     pthread_mutex_unlock(&inst->lock);
 
-    bool robustness2 = has_extension(inst, physical_device, "VK_EXT_robustness2");
+    bool extensions_failed = false;
+    bool robustness2 = has_extension(inst, physical_device, "VK_EXT_robustness2", &extensions_failed);
+    if (extensions_failed)
+        return 0;
     VkPhysicalDeviceRobustness2FeaturesEXT robust = {
         .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_ROBUSTNESS_2_FEATURES_EXT,
     };
@@ -220,7 +227,10 @@ uint32_t physical_device_gaps(struct instance *inst, VkPhysicalDevice physical_d
         gaps |= GAP_MULTI_DRAW;
     if (!features.features.dualSrcBlend)
         gaps |= GAP_DUAL_SRC_BLEND;
-    if (!has_extension(inst, physical_device, VK_EXT_DEPTH_CLIP_ENABLE_EXTENSION_NAME))
+    bool has_depth_clip = has_extension(inst, physical_device, VK_EXT_DEPTH_CLIP_ENABLE_EXTENSION_NAME, &extensions_failed);
+    if (extensions_failed)
+        return 0;
+    if (!has_depth_clip)
         gaps |= GAP_DEPTH_CLIP;
     /* No robustness2 at all: the extension is offered with robustBufferAccess2 (as robustBufferAccess)
      * and nullDescriptor (stand-ins, draw.c). */
@@ -424,10 +434,12 @@ static bool drm_standin(struct stat *st)
     return node && *node && stat(node, st) == 0 && S_ISCHR(st->st_mode);
 }
 
-static bool drm_extension_standin(struct instance *inst, VkPhysicalDevice physical_device)
+static bool drm_extension_standin(struct instance *inst, VkPhysicalDevice physical_device, bool *failed)
 {
     struct stat st;
-    return drm_standin(&st) && !has_extension(inst, physical_device, VK_EXT_PHYSICAL_DEVICE_DRM_EXTENSION_NAME);
+    if (!drm_standin(&st))
+        return false;
+    return !has_extension(inst, physical_device, VK_EXT_PHYSICAL_DEVICE_DRM_EXTENSION_NAME, failed) && !*failed;
 }
 
 static void report_render_node(VkPhysicalDeviceProperties2 *properties)
@@ -629,7 +641,15 @@ static VKAPI_ATTR VkResult VKAPI_CALL CreateDevice(VkPhysicalDevice physical_dev
 
     /* The extensions the layer stands in for leave the list, and their structures the chain. */
     const char **names = NULL;
-    bool drm_extension = drm_extension_standin(inst, physical_device);
+    bool extensions_failed = false;
+    bool drm_extension = drm_extension_standin(inst, physical_device, &extensions_failed);
+    if (extensions_failed) {
+        if (features2 && !info->pEnabledFeatures)
+            features2->features = saved_features;
+        if (robust)
+            robust->robustBufferAccess2 = saved_robust;
+        return VK_ERROR_OUT_OF_HOST_MEMORY;
+    }
     if (drm_extension || (gaps & (GAP_DEPTH_CLIP | GAP_NULL_DESCRIPTOR))) {
         names = malloc((info->enabledExtensionCount ? info->enabledExtensionCount : 1) * sizeof(*names));
         if (!names) {
