@@ -43,7 +43,10 @@ object LsfgNpu {
     private const val DSP_LIBRARY = "libthorflow_skel.so"
     private const val ASSET = "lsfg-npu/$DSP_LIBRARY"
 
-    @Volatile private var state = State.NONE
+    private val reportLock = Any()
+    private var state = State.NONE
+    @Volatile internal var reportGeneration = 0L
+        private set
 
     fun dspDir(context: Context) = File(context.filesDir, "lsfg/npu/dsp")
     fun paramsDir(context: Context) = File(context.filesDir, "lsfg/npu/params")
@@ -56,7 +59,14 @@ object LsfgNpu {
         else -> context.getString(R.string.lsfg_npu_failed)
     }
 
-    fun report(context: Context): String = report(state, lastCheck(context))
+    internal fun resetReport() = synchronized(reportLock) {
+        state = State.NONE
+        reportGeneration += 1
+    }
+
+    fun report(context: Context): String = synchronized(reportLock) {
+        report(state, lastCheck(context))
+    }
 
     internal fun report(current: State, last: Check?): String = when {
         current != State.NONE -> describe(current)
@@ -102,13 +112,16 @@ object LsfgNpu {
         else -> current
     }
 
-    internal fun record(context: Context, found: State) {
-        if (found == state) return
+    // A drawer check can finish after the next game has already reset the report.
+    internal fun record(context: Context, found: State, generation: Long): Boolean = synchronized(reportLock) {
+        if (generation != reportGeneration) return@synchronized false
+        if (found == state) return@synchronized true
         if (found != State.NONE) {
             Log.i(TAG, "engine status ${found.status}: ${found.detail}")
             remember(context, Check(found, System.currentTimeMillis()))
         }
         state = found
+        true
     }
 
     /** Copies the DSP library out of the APK. Without one in the APK, what is there stays. */

@@ -355,13 +355,15 @@ private fun rememberLsfgNpuState(on: Boolean, percent: Int, game: String?, live:
     LaunchedEffect(on, liveFlow, game) {
         var attempts = 0
         while (liveFlow != 0 || attempts < 15) {
+            val generation = LsfgNpu.reportGeneration
             val answer = withContext(Dispatchers.IO) {
                 LsfgNpu.check(app, liveFlow, probeIfIdle = attempts == 0)
             }
             val next = LsfgNpu.updated(current, answer)
-            if (answer != null || next != current) LsfgNpu.record(app, next)
-            current = next
-            if (answer != null && (liveFlow == 0 || answer.status == LsfgNpu.NO_TRANSPORT)) break
+            if ((answer != null || next != current) && LsfgNpu.record(app, next, generation)) {
+                current = next
+                if (answer != null && (liveFlow == 0 || answer.status == LsfgNpu.NO_TRANSPORT)) break
+            }
             attempts++
             delay(1000)
         }

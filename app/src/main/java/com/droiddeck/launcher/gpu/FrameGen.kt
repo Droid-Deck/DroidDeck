@@ -164,6 +164,7 @@ object FrameGen {
                 val cachePath = prepared.lsfgCachePath
                 if (status != LsfgNative.STATUS_OK || cachePath == null) {
                     WaylandCompositor.nativeSetFrameGenArmed(false, 0, 0)
+                    if (profileChanged) LsfgNpu.resetReport()
                     val problem = context.getString(
                         when {
                             status != LsfgNative.STATUS_NOT_INSTALLED -> R.string.lsfg_problem_failed
@@ -195,6 +196,7 @@ object FrameGen {
             }
             else -> WaylandCompositor.nativeSetFrameGenArmed(false, 0, 0)
         }
+        if (profileChanged) LsfgNpu.resetReport()
         Log.i(TAG, "frame generation: $mode at ${refreshHz}Hz")
         return null
     }
