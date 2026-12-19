@@ -1044,14 +1044,16 @@ extern void droiddeck_on_game_program(int pid, const char *program);
 
 static struct vkp_image *shm_image_for(struct vkp_image *old, int w, int h) {
     if (old && vkp_image_width(old) == w && vkp_image_height(old) == h && vkp_image_mapped(old)) return old;
+    if (old && (vkp_image_width(old) != w || vkp_image_height(old) != h)) {
+        vkp_image_destroy(old);
+        old = NULL;
+    }
     struct vkp_image *fresh = vkp_image_create_shm(w, h);
     if (fresh) {
         if (old) vkp_image_destroy(old);
         return fresh;
     }
-    if (old && vkp_image_width(old) == w && vkp_image_height(old) == h) return old;
-    if (old) vkp_image_destroy(old);
-    return NULL;
+    return old;
 }
 
 static void take_shm(struct surface *s, struct wl_shm_buffer *shm, struct wl_resource *buffer) {
