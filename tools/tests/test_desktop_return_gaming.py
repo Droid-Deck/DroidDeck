@@ -26,7 +26,7 @@ class DesktopReturnGamingTest(unittest.TestCase):
             steam.write_text('#!/bin/sh\necho "$*" > %s\n' % launched)
             steam.chmod(0o755)
             tail = SCRIPT[SCRIPT.index("return_gaming="):]
-            tail = tail.replace("dbus-run-session -- startplasma-wayland", str(plasma))
+            tail = tail.replace("droiddeck-session-bus -- startplasma-wayland", str(plasma))
             tail = tail.replace("/usr/local/bin/droiddeck-pipewire stop", ":")
             tail = tail.replace("/usr/local/bin/droiddeck-steam-launch", str(steam))
             tail = tail.replace("sleep 30", ":")

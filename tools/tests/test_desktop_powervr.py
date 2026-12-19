@@ -7,10 +7,10 @@ import unittest
 
 DESKTOP = (Path(__file__).resolve().parents[1] / 'linuxfs/desktop/droiddeck-desktop').read_text()
 START = 'if [ "$(cat /usr/share/droiddeck/kwin-compositor 2>/dev/null)" = opengl ]; then'
-LAUNCH = 'dbus-run-session -- startplasma-wayland'
+LAUNCH = 'droiddeck-session-bus -- startplasma-wayland'
 STUBS = '''
 pipewire() { return 0; }
-dbus-run-session() { sh -c 'echo "kopper:${LIBGL_KOPPER_DISABLE:-on}"'; }
+droiddeck-session-bus() { sh -c 'echo "kopper:${LIBGL_KOPPER_DISABLE:-on}"'; }
 '''
 
 

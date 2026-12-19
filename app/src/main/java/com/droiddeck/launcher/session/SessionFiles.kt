@@ -229,6 +229,7 @@ object SessionFiles {
             "usr/local/bin/droiddeck-curseforge" to "usr/local/bin/droiddeck-curseforge",
             "usr/local/bin/droiddeck-headless" to "usr/local/bin/droiddeck-headless",
             "usr/local/bin/droiddeck-script-run" to "usr/local/bin/droiddeck-script-run",
+            "usr/local/bin/droiddeck-session-bus" to "usr/local/bin/droiddeck-session-bus",
             "usr/local/bin/droiddeck-open" to "usr/local/bin/droiddeck-open",
             "usr/local/bin/droiddeck-proton-run" to "usr/local/bin/droiddeck-proton-run",
             "usr/local/bin/droiddeck-innoextract" to "usr/local/bin/droiddeck-innoextract",

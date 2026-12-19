@@ -21,11 +21,7 @@ echo "== script $entry in $folder (${interp[*]:-a program}, FEX $fex)"
 case ${DBUS_SESSION_BUS_ADDRESS:-} in
   unix:*) "${run[@]}" "$@" ;;
   *) unset DBUS_SESSION_BUS_ADDRESS
-     if command -v dbus-run-session >/dev/null 2>&1; then
-       dbus-run-session -- "${run[@]}" "$@"
-     else
-       "${run[@]}" "$@"
-     fi ;;
+     /usr/local/bin/droiddeck-session-bus -- "${run[@]}" "$@" ;;
 esac
 rc=$?
 running() {
