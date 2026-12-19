@@ -64,6 +64,22 @@ object DeckyManager {
         return major < FIRST_UNSUPPORTED_MAJOR
     }
 
+    fun isUpgrade(installed: String, candidate: String): Boolean {
+        if (installed == candidate) return false
+        val a = versionParts(installed)
+        val b = versionParts(candidate)
+        if (a.isEmpty() || b.isEmpty()) return true
+        for (i in 0 until maxOf(a.size, b.size)) {
+            val x = a.getOrElse(i) { 0 }
+            val y = b.getOrElse(i) { 0 }
+            if (x != y) return y > x
+        }
+        return true
+    }
+
+    private fun versionParts(tag: String): List<Int> =
+        Regex("\\d+").findAll(tag.removePrefix("v").substringBefore('-')).mapNotNull { it.value.toIntOrNull() }.toList()
+
     fun latest(channels: ReleaseChannels, branch: Int): Release? =
         if (branch == BRANCH_STABLE) channels.stable.firstOrNull() else channels.all.firstOrNull()
 

@@ -56,7 +56,7 @@ internal fun DeckyGroups(s: ModeSettings, a: ModeSettingsActions, host: MenuHost
     val idle = s.deckyStage == null && !s.deckySessionRunning
     SettingsGroup(stringResource(R.string.mode_decky_loader)) {
         val updateAvailable = s.deckyInstalled != null && s.deckyLatestRelease != null &&
-            s.deckyInstalled != s.deckyLatestRelease.tag
+            DeckyManager.isUpgrade(s.deckyInstalled, s.deckyLatestRelease.tag)
         val status = when {
             s.deckyStage != null -> s.deckyStage
             s.deckyChecking -> stringResource(R.string.mode_decky_checking)

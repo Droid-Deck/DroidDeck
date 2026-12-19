@@ -43,6 +43,14 @@ class DeckyChannelTest {
         assertEquals(true, DeckyManager.supportsSteamClient("vnext"))
     }
 
+    @Test fun onlyNewerVersionsCountAsUpgrades() {
+        assertEquals(false, DeckyManager.isUpgrade("v4.0.0", "v3.2.3"))
+        assertEquals(false, DeckyManager.isUpgrade("v3.2.3", "v3.2.3"))
+        assertEquals(true, DeckyManager.isUpgrade("v3.2.2", "v3.2.3"))
+        assertEquals(true, DeckyManager.isUpgrade("v3.2.3", "v3.10.0"))
+        assertEquals(true, DeckyManager.isUpgrade("installed", "v3.2.3"))
+    }
+
     private fun json(tag: String, prerelease: Boolean) =
         """{"tag_name":"$tag","prerelease":$prerelease,"draft":false,"assets":[{"name":"PluginLoader-arm64","browser_download_url":"https://example.invalid/$tag","digest":"sha256:${"a".repeat(64)}","size":10}]}"""
 
