@@ -44,6 +44,9 @@ class SteamTouchControls(
     private var lastJolt = 0L
     private var jolts = 0
     private var lastShake = 0L
+    private val shakeToggle = Runnable {
+        if (isActive()) toggleShaken()
+    }
     private val shakeListener = object : android.hardware.SensorEventListener {
         override fun onSensorChanged(event: android.hardware.SensorEvent) {
             val (ax, ay, az) = event.values
@@ -55,15 +58,22 @@ class SteamTouchControls(
             if (jolts >= 3 && now - lastShake > 1000) {
                 lastShake = now
                 jolts = 0
-                handler.post { toggleShaken() }
+                handler.post(shakeToggle)
             }
         }
         override fun onAccuracyChanged(sensor: android.hardware.Sensor?, accuracy: Int) = Unit
     }
 
+    private var active = false
+    private var windowVisible = false
+
+    private fun isActive(): Boolean = isAttachedToWindow && windowVisible && isShown
+
     private fun updateShake() {
         sensors.unregisterListener(shakeListener)
-        if (shakeToHide && isAttachedToWindow) sensors.getDefaultSensor(android.hardware.Sensor.TYPE_ACCELEROMETER)?.let {
+        jolts = 0
+        lastJolt = 0L
+        if (shakeToHide && active) sensors.getDefaultSensor(android.hardware.Sensor.TYPE_ACCELEROMETER)?.let {
             sensors.registerListener(shakeListener, it, android.hardware.SensorManager.SENSOR_DELAY_GAME)
         }
         if (!shakeToHide && shakenAway) toggleShaken()
@@ -72,6 +82,7 @@ class SteamTouchControls(
     private fun toggleShaken() {
         if (editing || menuOpen) return
         shakenAway = !shakenAway
+        Log.i(TAG, "steam touch: controls " + if (shakenAway) "hidden by shake" else "restored by shake")
         releaseAll()
         if (feedback) performHapticFeedback(android.view.HapticFeedbackConstants.LONG_PRESS)
         invalidate()
@@ -124,6 +135,7 @@ class SteamTouchControls(
 
     private val poll = object : Runnable {
         override fun run() {
+            if (!active) return
             refreshState()
             val fade = autoFade && !editing && fingers.isEmpty() &&
                 android.os.SystemClock.uptimeMillis() - lastTouchMs > FADE_AFTER_MS
@@ -132,17 +144,54 @@ class SteamTouchControls(
         }
     }
 
+    private fun syncActive(nowActive: Boolean = isActive()) {
+        if (nowActive == active) return
+        active = nowActive
+        if (active) {
+            var redraw = false
+            if (shakenAway) {
+                shakenAway = false
+                redraw = true
+            }
+            lastTouchMs = android.os.SystemClock.uptimeMillis()
+            if (faded) {
+                faded = false
+                redraw = true
+            }
+            if (redraw) invalidate()
+            updateShake()
+            handler.removeCallbacks(poll)
+            handler.post(poll)
+        } else {
+            handler.removeCallbacks(poll)
+            handler.removeCallbacks(shakeToggle)
+            moveRedraw.cancel()
+            sensors.unregisterListener(shakeListener)
+            jolts = 0
+            lastJolt = 0L
+            releaseAll()
+        }
+    }
+
     override fun onAttachedToWindow() {
         super.onAttachedToWindow()
-        handler.post(poll)
-        updateShake()
+        windowVisible = windowVisibility == VISIBLE
+        syncActive()
+    }
+
+    override fun onWindowVisibilityChanged(visibility: Int) {
+        super.onWindowVisibilityChanged(visibility)
+        windowVisible = visibility == VISIBLE
+        if (isAttachedToWindow) syncActive()
+    }
+
+    override fun onVisibilityChanged(changedView: View, visibility: Int) {
+        super.onVisibilityChanged(changedView, visibility)
+        if (isAttachedToWindow) syncActive()
     }
 
     override fun onDetachedFromWindow() {
-        handler.removeCallbacks(poll)
-        moveRedraw.cancel()
-        sensors.unregisterListener(shakeListener)
-        releaseAll()
+        syncActive(false)
         super.onDetachedFromWindow()
     }
 
@@ -764,6 +813,7 @@ class SteamTouchControls(
 
     private fun stopEditing() {
         editing = false
+        shakenAway = false
         onEditingChanged?.invoke(false)
         trayOpen = false
         trayDrag = null
