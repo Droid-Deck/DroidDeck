@@ -568,6 +568,35 @@ def with_system_settings(text, settings):
     return with_ini_section(text, "SystemSettings", settings)
 
 
+def read_text_preserving_encoding(path):
+    raw = path.read_bytes()
+    if raw.startswith(b"\xef\xbb\xbf"):
+        enc = "utf-8-sig"
+    elif raw.startswith(b"\xff\xfe"):
+        enc = "utf-16"
+    elif raw.startswith(b"\xfe\xff"):
+        enc = "utf-16-be"
+    else:
+        try:
+            raw.decode("utf-8")
+            enc = "utf-8"
+        except UnicodeDecodeError:
+            enc = "cp1252"
+    return raw.decode(enc, errors="replace"), enc
+
+
+def write_text_preserving_encoding(path, text, enc):
+    payload = text.encode(enc, errors="replace")
+    staged = path.with_name(".%s.tmp.%d" % (path.name, os.getpid()))
+    try:
+        staged.write_bytes(payload)
+        os.replace(staged, path)
+    except OSError:
+        if staged.exists():
+            staged.unlink()
+        raise
+
+
 def physx_game_config(exe, env):
     stem = Path(store_game_exe(exe)).stem.lower()
     prefix = Path(env.get("STEAM_COMPAT_DATA_PATH", "/nonexistent")) / "pfx"
@@ -581,10 +610,10 @@ def physx_game_config(exe, env):
             config = u / "Documents/My Games/Borderlands 2/WillowGame/Config/WillowEngine.ini"
             if config.is_file():
                 try:
-                    text = config.read_text(encoding="utf-8", errors="replace")
+                    text, enc = read_text_preserving_encoding(config)
                     updated = with_system_settings(text, {"PhysXLevel": "2"})
                     if updated != text:
-                        config.write_text(updated, encoding="utf-8")
+                        write_text_preserving_encoding(config, updated, enc)
                         print("droiddeck-game-env: Borderlands 2: PhysXLevel=2 set in WillowEngine.ini", file=sys.stderr)
                 except OSError as error:
                     print("droiddeck-game-env: Borderlands 2 PhysX configuration left as is (%s)" % error, file=sys.stderr)
@@ -593,10 +622,10 @@ def physx_game_config(exe, env):
             config = u / "Documents/EA Games/Mirror's Edge/TdGame/Config/TdEngine.ini"
             if config.is_file():
                 try:
-                    text = config.read_text(encoding="utf-8", errors="replace")
+                    text, enc = read_text_preserving_encoding(config)
                     updated = with_system_settings(text, {"PhysXEnhanced": "True"})
                     if updated != text:
-                        config.write_text(updated, encoding="utf-8")
+                        write_text_preserving_encoding(config, updated, enc)
                         print("droiddeck-game-env: Mirror's Edge: PhysXEnhanced=True set in TdEngine.ini", file=sys.stderr)
                 except OSError as error:
                     print("droiddeck-game-env: Mirror's Edge PhysX configuration left as is (%s)" % error, file=sys.stderr)
@@ -610,7 +639,7 @@ def physx_game_config(exe, env):
             for cfg in users.glob(pattern):
                 if cfg.is_file():
                     try:
-                        text = cfg.read_text(encoding="utf-8", errors="replace")
+                        text, enc = read_text_preserving_encoding(cfg)
                         lines = text.splitlines()
                         found = False
                         new_lines = []
@@ -624,7 +653,7 @@ def physx_game_config(exe, env):
                             new_lines.append("ph_advanced_physX 1")
                         updated = "\n".join(new_lines) + "\n"
                         if updated != text:
-                            cfg.write_text(updated, encoding="utf-8")
+                            write_text_preserving_encoding(cfg, updated, enc)
                             print("droiddeck-game-env: Metro: ph_advanced_physX 1 set in %s" % cfg.name, file=sys.stderr)
                     except OSError as error:
                         print("droiddeck-game-env: Metro PhysX configuration left as is (%s)" % error, file=sys.stderr)
@@ -641,10 +670,10 @@ def physx_game_config(exe, env):
             for cfg in users.glob(pat):
                 if cfg.is_file():
                     try:
-                        text = cfg.read_text(encoding="utf-8", errors="replace")
+                        text, enc = read_text_preserving_encoding(cfg)
                         updated = with_ini_section(text, "Engine.Engine", {"PhysXLevel": "2"})
                         if updated != text:
-                            cfg.write_text(updated, encoding="utf-8")
+                            write_text_preserving_encoding(cfg, updated, enc)
                             print("droiddeck-game-env: Batman: PhysXLevel=2 set in %s" % cfg.name, file=sys.stderr)
                     except OSError as error:
                         print("droiddeck-game-env: Batman PhysX configuration left as is (%s)" % error, file=sys.stderr)
