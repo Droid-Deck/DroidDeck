@@ -9,15 +9,13 @@
 #include <time.h>
 #include <unistd.h>
 
-/*
- * GPU memory is not movable, so it comes from the one zone that holds little free memory: on a 12 GB
- * Snapdragon 8 Gen 2 about 60 MB lie between that zone's watermarks while gigabytes are free elsewhere.
- * A game loading takes a gigabyte a second, the kernel reclaims inside the allocations, and Android's
- * low-memory killer reads that as a device out of memory and kills down its list, the session included.
- * Background reclaim keeps up with about 600 MB/s taken in small pieces (measured: no reclaim stalls,
- * against some 200 for 256 MB taken at once). So growth is held to a rate, and before one large object the
- * zone is emptied in paced pieces that are then given back.
- */
+// GPU memory is not movable, so it comes from the one zone that holds little free memory: on a 12 GB
+// Snapdragon 8 Gen 2 about 60 MB lie between that zone's watermarks while gigabytes are free elsewhere.
+// A game loading takes a gigabyte a second, the kernel reclaims inside the allocations, and Android's
+// low-memory killer reads that as a device out of memory and kills down its list, the session included.
+// Background reclaim keeps up with about 600 MB/s taken in small pieces (measured: no reclaim stalls,
+// against some 200 for 256 MB taken at once). So growth is held to a rate, and before one large object the
+// zone is emptied in paced pieces that are then given back.
 
 struct kgsl_gpumem_alloc_id {
     unsigned int id;
@@ -69,7 +67,7 @@ static uint64_t now_ns(void) {
     return (uint64_t) t.tv_sec * 1000000000ull + (uint64_t) t.tv_nsec;
 }
 
-/* to the end even when a signal handler runs meanwhile, as the session's memory monitor's SIGURG does */
+// to the end even when a signal handler runs meanwhile, as the session's memory monitor's SIGURG does
 static void sleep_until(uint64_t deadline_ns) {
     struct timespec t = {(time_t) (deadline_ns / 1000000000ull), (long) (deadline_ns % 1000000000ull)};
     while (clock_nanosleep(CLOCK_MONOTONIC, TIMER_ABSTIME, &t, NULL) == EINTR) {
@@ -80,9 +78,9 @@ static void sleep_us(uint64_t us) {
     sleep_until(now_ns() + us * 1000ull);
 }
 
-/* The client and compositors allocate on the thread that draws: emptying ahead of one hero image held a
- * Big Picture frame for about 850 ms (1-2 presses in 20 at 1080p), and their growth is small and bounded.
- * A thaw still rebuilds their GPU memory on vkshim's control thread, which stays paced. */
+// The client and compositors allocate on the thread that draws: emptying ahead of one hero image held a
+// Big Picture frame for about 850 ms (1-2 presses in 20 at 1080p), and their growth is small and bounded.
+// A thaw still rebuilds their GPU memory on vkshim's control thread, which stays paced.
 static int draws_the_ui(void) {
     static int ui = -1;
     if (ui < 0) {
@@ -110,7 +108,7 @@ static int enabled(void) {
     return state > 0 && !draws_the_ui();
 }
 
-/* With little memory left anywhere, taking more to give it back would be the pressure it is meant to avoid. */
+// With little memory left anywhere, taking more to give it back would be the pressure it is meant to avoid.
 static int memory_tight(void) {
     FILE *f = fopen("/proc/meminfo", "re");
     if (f == NULL) return 1;
@@ -134,8 +132,8 @@ static void wait_for(uint64_t bytes) {
         }
         if (tokens > BURST) tokens = BURST;
         if (tokens >= bytes || bytes > BURST) {
-            /* more than a burst is never there to wait for: it is taken as a debt, which moves the refill
-             * past the time that pays it, so the next caller waits it out instead of being credited it */
+            // more than a burst is never there to wait for: it is taken as a debt, which moves the refill
+            // past the time that pays it, so the next caller waits it out instead of being credited it
             uint64_t short_by = tokens >= bytes ? 0 : bytes - tokens;
             tokens = tokens >= bytes ? tokens - bytes : 0;
             refilled_ns += short_by * 1000000000ull / RATE;
@@ -150,14 +148,14 @@ static void wait_for(uint64_t bytes) {
     }
 }
 
-/* Returns what was emptied; the share of it beyond size is left ready for the objects that follow. */
+// Returns what was emptied; the share of it beyond size is left ready for the objects that follow.
 static uint64_t empty_ahead(int (*real)(int, unsigned long, void *), int fd, uint64_t size) {
     static unsigned int ids[MAX_PIECES];
     uint64_t want = size > AHEAD ? size : AHEAD;
     if (want > MAX_PIECES * PIECE) want = MAX_PIECES * PIECE;
     int n = 0, saved = errno;
     for (uint64_t taken = 0; taken < want && n < MAX_PIECES; taken += PIECE) {
-        /* no burst here: the zone's headroom may already be gone, and reclaim is busy with the game's reads */
+        // no burst here: the zone's headroom may already be gone, and reclaim is busy with the game's reads
         sleep_us(PIECE * 1000000ull / EMPTY_RATE);
         struct kgsl_gpumem_alloc_id piece = {.size = PIECE};
         if (real(fd, IOCTL_KGSL_GPUMEM_ALLOC_ID, &piece) != 0) break;
