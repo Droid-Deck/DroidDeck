@@ -52,7 +52,7 @@ static int is_kgsl(int fd) {
   pthread_mutex_unlock(&lock);
   if (state <= 0 || fstat(fd, &st) != 0 || !S_ISCHR(st.st_mode)) return 0;
   if (st.st_rdev == dev) return 1;
-  /* The device's number is given out at boot: a session restored after a restart finds another one. */
+  // The device's number is given out at boot: a session restored after a restart finds another one.
   struct stat node;
   const char *standin = getenv("DD_DRM_STANDIN");
   if ((stat("/dev/kgsl-3d0", &node) != 0 && !(standin && *standin && stat(standin, &node) == 0)) || node.st_rdev != st.st_rdev) return 0;
@@ -62,7 +62,7 @@ static int is_kgsl(int fd) {
   return 1;
 }
 
-/* Keep the opt-in separate from GPU detection: manual ICDs must retain native DRM behavior. */
+// Keep the opt-in separate from GPU detection: manual ICDs must retain native DRM behavior.
 struct dd_drm_version {
   int major, minor, patch;
   size_t name_len;
@@ -85,7 +85,7 @@ static int is_powervr(int fd) {
       candidate.st_rdev != node.st_rdev) return 0;
   char name[16] = {0};
   struct dd_drm_version version = {.name_len = sizeof(name) - 1, .name = name};
-  /* Bypass the preload's ioctl dispatcher to avoid recursively entering this hook. */
+  // Bypass the preload's ioctl dispatcher to avoid recursively entering this hook.
   return syscall(SYS_ioctl, fd, DD_DRM_VERSION, &version) == 0 &&
       version.name_len == 3 && !memcmp(name, "pvr", 3);
 }
@@ -136,12 +136,10 @@ static int same_file_description(int a, int b) {
   return ret;
 }
 
-/*
- * Android kernels before 6.10 have no F_DUPFD_QUERY, while the app seccomp policy blocks kcmp.
- * F_SETOWN_EX updates the open file description, so a duplicate observes a temporary owner marker
- * and an independent open of the same render node does not. Restore the original owner before
- * returning; no signal is armed because these DRM descriptors do not have O_ASYNC set.
- */
+// Android kernels before 6.10 have no F_DUPFD_QUERY, while the app seccomp policy blocks kcmp.
+// F_SETOWN_EX updates the open file description, so a duplicate observes a temporary owner marker
+// and an independent open of the same render node does not. Restore the original owner before
+// returning; no signal is armed because these DRM descriptors do not have O_ASYNC set.
 static int same_owner_description(int owned, int fd) {
   struct f_owner_ex original_owned, original_fd, observed;
   if (fcntl(owned, F_GETOWN_EX, &original_owned) < 0 ||
@@ -248,7 +246,7 @@ int drmPrimeFDToHandle(int fd, int prime_fd, uint32_t *handle) {
   if (powervr) {
     owner = fcntl(fd, F_DUPFD_CLOEXEC, 0);
     if (owner < 0) return -errno;
-    /* The old-kernel owner probe mutates shared OFD state briefly; serialize it with lookups. */
+    // The old-kernel owner probe mutates shared OFD state briefly; serialize it with lookups.
     pthread_mutex_lock(&lock);
     int owner_matches = same_owned_description(owner, fd);
     pthread_mutex_unlock(&lock);
@@ -308,7 +306,7 @@ int drmPrimeHandleToFD(int fd, uint32_t handle, uint32_t flags, int *prime_fd) {
   }
   pthread_mutex_unlock(&lock);
   if (index >= 0 || kgsl) return ret;
-  /* Unknown handles (including real PowerVR GEM handles) retain kernel semantics. */
+  // Unknown handles (including real PowerVR GEM handles) retain kernel semantics.
   int (*fn)(int, uint32_t, uint32_t, int *) =
       (int (*)(int, uint32_t, uint32_t, int *)) real("drmPrimeHandleToFD");
   return fn ? fn(fd, handle, flags, prime_fd) : -ENOSYS;
