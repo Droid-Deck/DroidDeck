@@ -21,7 +21,7 @@ class BottomGameScreen(
     private val onTouch: (MotionEvent) -> Boolean,
     private val onHover: (MotionEvent) -> Boolean,
 ) : Presentation(activity, display) {
-    val surfaceView = SurfaceView(getContext())
+    val surfaceView = SurfaceView(getContext()).apply { defaultFocusHighlightEnabled = false }
     val holder: SurfaceHolder get() = surfaceView.holder
 
     val hz: Float get() = display.mode.refreshRate
@@ -33,9 +33,13 @@ class BottomGameScreen(
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        val root = FrameLayout(context).apply { setBackgroundColor(Color.BLACK) }
+        val root = FrameLayout(context).apply {
+            setBackgroundColor(Color.BLACK)
+            defaultFocusHighlightEnabled = false
+        }
         root.addView(surfaceView, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
         setContentView(root)
+        window?.decorView?.defaultFocusHighlightEnabled = false
         window?.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON or WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE)
         @Suppress("DEPRECATION")
         window?.decorView?.systemUiVisibility = (View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY
