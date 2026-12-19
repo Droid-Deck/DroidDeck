@@ -18,7 +18,10 @@ every tool in `compatibilitytools.d`) check each `run` and `waitforexitandrun` b
 - **Tool.** The newest `compatibilitytools.d/DroidDeck-Proton*` whose layout is x86-64
   (`files/lib/wine/x86_64-unix`, no `files/bin-arm64`).
 - **Runtime.** `PROTON_EAC_RUNTIME` or `PROTON_BATTLEYE_RUNTIME` when it already points at a folder with the
-  bridge libraries, otherwise the runtime's folder in any Steam library.
+  bridge libraries, otherwise the runtime's folder in any Steam library. The ARM64 client starts with a bare
+  EasyAntiCheat runtime manifest (`--seed-arm64-tools`), which Steam leaves at "Update delayed". While an
+  x86-64 DroidDeck-Proton is installed and no game runs, the session's live client watcher queues an update of
+  any runtime whose manifest exists without its bridge library, the same way it fetches the other tools.
 - **Launch.** `droiddeck-fex proton <tool>/proton <verb> <args>`: FEX with the Steam Linux Runtime rootfs,
   keeping the game's own `STEAM_COMPAT_DATA_PATH` prefix.
 
