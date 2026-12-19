@@ -349,7 +349,7 @@ object WinComponents {
             val file = File(staging, "registry.json")
             val values = runCatching { JSONObject(file.readText()).optJSONArray("values") }.getOrNull() ?: JSONArray()
             registry.forEach { values.put(it) }
-            FileUtils.writeString(file, JSONObject().put("version", 1).put("values", values).toString(1))
+            if (!FileUtils.writeString(file, JSONObject().put("version", 1).put("values", values).toString(1))) return "could not write the registry values"
         }
         val version = msi?.optString("version")?.takeIf { it.isNotEmpty() }
             ?: Regex("""\b(\d+\.\d+(\.\d+)*)\b""").find(c.description)?.value ?: "catalog"
@@ -359,7 +359,7 @@ object WinComponents {
             .put(NATIVE_KEY, JSONArray(nativePlaced(c)))
             .put("requires", JSONArray(c.dependencies))
         msi?.let { meta.put("kind", it.optString("kind", "msi")).put("product", it.optString("product")).put("notes", it.optJSONArray("notes") ?: JSONArray()) }
-        FileUtils.writeString(File(staging, "component.json"), meta.toString(1))
+        if (!FileUtils.writeString(File(staging, "component.json"), meta.toString(1))) return "could not write the component metadata"
         val target = File(root, "$STORE/${c.name}")
         FileUtils.delete(target)
         if (!staging.renameTo(target)) return "could not place the files"
@@ -464,7 +464,9 @@ object WinComponents {
         }
         onProgress(Progress(c.name, "writing the registry values", Phase.INSTALL, 95))
         val values = snapshot.optJSONArray("registry") ?: JSONArray()
-        FileUtils.writeString(File(staging, "registry.json"), JSONObject().put("version", 1).put("values", values).toString(1))
+        if (!FileUtils.writeString(File(staging, "registry.json"), JSONObject().put("version", 1).put("values", values).toString(1))) {
+            return null to "could not write the registry values"
+        }
         if (placed == 0 && values.length() == 0) return null to "the recording holds nothing to install"
         val recorded = snapshot.optString("recorded").take(10)
         val installerVersion = snapshot.optJSONObject("installer")?.optString("name").orEmpty()
