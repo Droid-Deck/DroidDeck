@@ -19,7 +19,6 @@ PENDING = Path.home() / ".config/droiddeck/wincomponents-pending.json"
 PENDING_WAIT = 10.0
 STATE = ".droiddeck-wincomponents.json"
 BACKUP = ".droiddeck-wincomponents-backup"
-BUILTIN_MARKS = (b"Wine builtin DLL", b"Wine placeholder DLL")
 ARCH_DIRS = ("system32", "syswow64")
 ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}")
 HIVES = {"HKLM": "system.reg", "HKCU": "user.reg"}
@@ -143,14 +142,7 @@ def same(src, dst):
 
 
 def builtin(path):
-    if path.is_symlink():
-        return True
-    try:
-        with open(path, "rb") as source:
-            head = source.read(512)
-    except OSError:
-        return False
-    return any(mark in head for mark in BUILTIN_MARKS)
+    return path.is_symlink() or PE["wine_builtin_image"](path)
 
 
 def place(src, target, backup=None):
