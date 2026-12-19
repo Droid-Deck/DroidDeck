@@ -2080,16 +2080,31 @@ def repair_ea_desktop_dir(compat_data):
             original,
         )
         if count > 0 and updated != original:
-            tmp = reg.with_name(reg.name + ".dd-new")
+            tmp = None
             try:
-                tmp.write_text(updated, encoding="utf-8", errors="surrogateescape")
+                fd, tmp_name = tempfile.mkstemp(dir=reg.parent, prefix=reg.name + ".", suffix=".dd-new")
+                tmp = Path(tmp_name)
+                try:
+                    out = os.fdopen(fd, "w", encoding="utf-8", errors="surrogateescape")
+                except BaseException:
+                    os.close(fd)
+                    raise
+                with out:
+                    out.write(updated)
+                    out.flush()
+                    os.fsync(out.fileno())
+                try:
+                    shutil.copymode(reg, tmp)
+                except OSError:
+                    pass
                 os.replace(tmp, reg)
                 total += count
             except OSError:
-                try:
-                    tmp.unlink()
-                except OSError:
-                    pass
+                if tmp is not None:
+                    try:
+                        tmp.unlink()
+                    except OSError:
+                        pass
     return "rewrote %d registry reference(s) to %s" % (total, rel_target) if total else None
 
 

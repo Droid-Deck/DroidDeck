@@ -650,11 +650,14 @@ class SteamEa(unittest.TestCase):
                 '[System\\\\CurrentControlSet\\\\Services\\\\EABackgroundService] 1\n'
                 '"ImagePath"=str(2):"\\"C:\\\\Program Files\\\\Electronic Arts\\\\EA Desktop\\\\EA Desktop\\\\EABackgroundService.exe\\""\n'
             )
+            os.chmod(reg, 0o640)
 
             with patch.object(store.os, 'symlink', side_effect=PermissionError('Operation not permitted')), \
                  patch.object(store, 'wait_for_server', return_value=True):
                 status = store.repair_ea_desktop_dir(str(data))
             self.assertEqual('rewrote 2 registry reference(s) to 13.754.0.6267-1784949191/EA Desktop', status)
+            self.assertEqual(0o640, reg.stat().st_mode & 0o777)
+            self.assertEqual([], list(reg.parent.glob('*.dd-new')))
             updated = reg.read_text()
             self.assertIn('[Software\\\\Electronic Arts\\\\EA Desktop] 1', updated)
             self.assertIn('"InstallLocation"="C:\\\\Program Files\\\\Electronic Arts\\\\EA Desktop\\\\13.754.0.6267-1784949191\\\\EA Desktop"', updated)
