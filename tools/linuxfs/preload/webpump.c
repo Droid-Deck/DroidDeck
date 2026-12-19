@@ -23,7 +23,7 @@
 
    Only steamwebhelper's own imports are redirected: every Steam library and every game that
    loads steamclient.so also calls TSQueueBase_Push, often from a library outside the global
-   symbol scope. */
+   symbol scope.
 
 #if defined(__aarch64__)
 typedef struct dd_cef_task dd_cef_task;
