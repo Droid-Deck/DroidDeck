@@ -6753,6 +6753,9 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
             steamTouchOptions = options
             applyTouchRouting()
         }
+        view.frame = {
+            if (bottomOutputActive) null else drawnRect()?.also { it.offset((surfaceView.left - view.left).toFloat(), (surfaceView.top - view.top).toFloat()) }
+        }
         view.onPaste = {
             sendGuestKey(29, true); sendGuestKey(47, true)
             sendGuestKey(47, false); sendGuestKey(29, false)
