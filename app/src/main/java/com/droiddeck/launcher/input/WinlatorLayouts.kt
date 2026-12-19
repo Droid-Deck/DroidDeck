@@ -121,12 +121,12 @@ object WinlatorLayouts {
             elements += element
             actions[element.id] = action.takeIf { it.validFor(element) } ?: InputAction.Disabled
         }
-        fun place(kind: InputElementKind, name: String, cx: Float, cy: Float, halfW: Float, halfH: Float, action: InputAction,
+        fun place(kind: InputElementKind, name: String, cx: Float, cy: Float, halfW: Double, halfH: Double, action: InputAction,
             shape: InputButtonShape = InputButtonShape.ROUNDED, toggle: Boolean = false) {
-            val fit = minOf(1f, 1f / (2 * halfW * .01f), 1f / (2 * halfH * .01f * aspect))
-            var w = halfW * .01f * fit; var h = halfH * .01f * aspect * fit
-            if (w > 0f && h > 0f) {
-                val wd = w.toDouble(); val hd = h.toDouble()
+            val fit = minOf(1.0, 1.0 / (2 * halfW * .01), 1.0 / (2 * halfH * .01 * aspect))
+            var w = (halfW * .01 * fit).toFloat(); var h = (halfH * .01 * aspect * fit).toFloat()
+            val wd = halfW * .01 * fit; val hd = halfH * .01 * aspect * fit
+            if (wd > 0.0 && hd > 0.0) {
                 val grow = minOf(maxOf(1.0, MIN_FRACTION / (2 * wd), MIN_FRACTION / (2 * hd)), 1.0 / (2 * wd), 1.0 / (2 * hd)).coerceAtLeast(1.0)
                 w = (wd * grow).toFloat(); h = (hd * grow).toFloat()
             } else { w = MIN_FRACTION / 2; h = MIN_FRACTION / 2 }
@@ -135,7 +135,7 @@ object WinlatorLayouts {
         for (i in 0 until source.length()) {
             val e = source.optJSONObject(i) ?: continue
             val bindings = e.optJSONArray("bindings")?.let { a -> (0 until a.length()).map { a.optString(it) } }.orEmpty()
-            val scale = e.optDouble("scale", 1.0).takeIf { !it.isNaN() && it > 0.0 }?.coerceAtMost(100.0)?.toFloat() ?: 1f
+            val scale = e.optDouble("scale", 1.0).takeIf { !it.isNaN() && it > 0.0 }?.coerceAtMost(100.0) ?: 1.0
             val cx = e.optDouble("x", .5).toFloat(); val cy = e.optDouble("y", .5).toFloat()
             val text = e.optString("text").trim()
             val shape = when (e.optString("shape")) { "CIRCLE" -> InputButtonShape.CIRCLE; "RECT", "SQUARE" -> InputButtonShape.RECTANGLE; else -> InputButtonShape.ROUNDED }
@@ -169,8 +169,8 @@ object WinlatorLayouts {
                     val lines = (range.size + across - 1) / across
                     val cols = if (vertical) lines else across
                     val rows = if (vertical) across else lines
-                    val cellW = maxOf(4 * scale * .01f, MIN_SIZE).coerceAtMost(1f / cols)
-                    val cellH = maxOf(4 * scale * .01f * aspect, MIN_SIZE).coerceAtMost(1f / rows)
+                    val cellW = maxOf((4 * scale * .01).toFloat(), MIN_SIZE).coerceAtMost(1f / cols)
+                    val cellH = maxOf((4 * scale * .01 * aspect).toFloat(), MIN_SIZE).coerceAtMost(1f / rows)
                     val blockW = cols * cellW; val blockH = rows * cellH
                     val left = (if (vertical) cx - cellW / 2 else cx - blockW / 2).coerceIn(0f, (1f - blockW).coerceAtLeast(0f))
                     val top = (if (vertical) cy - blockH / 2 else cy - cellH / 2).coerceIn(0f, (1f - blockH).coerceAtLeast(0f))

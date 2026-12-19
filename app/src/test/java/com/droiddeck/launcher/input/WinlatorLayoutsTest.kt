@@ -33,6 +33,13 @@ class WinlatorLayoutsTest {
         assertFalse(WinlatorLayouts.isIcp("not json"))
     }
 
+    @Test fun tinyCircleScaleKeepsACircleOnScreen() {
+        val raw = """{"elements":[{"type":"BUTTON","shape":"CIRCLE","bindings":["KEY_A"],"scale":1e-43,"x":0.5,"y":0.5}]}"""
+        val (layout, _) = WinlatorLayouts.import(raw, "x", InputLayoutScreen.MAIN, 2400, 1080, id = "l", bindingsId = "b")!!
+        val e = layout.elements.single()
+        assertEquals(e.width * 2400, e.height * 1080, 1f)
+    }
+
     @Test fun hugeScalesAndAspectsStillGiveFiniteGeometry() {
         val raw = """{"elements":[{"type":"BUTTON","shape":"RECT","bindings":["KEY_A"],"scale":1e38,"aspect":1e38,"x":0.5,"y":0.5},
             {"type":"BUTTON","shape":"RECT","bindings":["KEY_B"],"scale":1,"x":0.2,"y":0.2}]}"""
