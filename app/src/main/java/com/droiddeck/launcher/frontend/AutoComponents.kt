@@ -441,7 +441,8 @@ object AutoComponents {
 
 
     internal fun prepareLaunch(context: Context, game: Library.SteamGame): Boolean {
-        val key = appKey(game) ?: return false
+        // A Linux shortcut has no Windows components to prepare.
+        val key = appKey(game) ?: return game.library == Library.STEAM_SHORTCUT
         val findings = findings(context, game)
         val cached = catalogOf(context, false)
         val current = if (online(context)) catalogOf(context, true) else null

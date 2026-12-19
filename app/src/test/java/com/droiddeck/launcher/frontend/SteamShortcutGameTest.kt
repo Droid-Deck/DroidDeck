@@ -75,4 +75,11 @@ class SteamShortcutGameTest {
         assertTrue(SteamLaunchOptions.writeSteamAppSetting(root, game.appId, "UseSteamControllerConfig", "0", "2", "1"))
         assertTrue(local.readText().contains("\"3000000001\"") && local.readText().contains("\"2\""))
     }
+
+    @Test fun aLinuxShortcutIsReadyToLaunchWithoutComponents() {
+        val context = org.robolectric.RuntimeEnvironment.getApplication()
+        val linux = Library.SteamGame(id.toInt(), "7thDroid", null, Library.STEAM_SHORTCUT, gameId = game.gameId)
+        assertTrue(AutoComponents.prepareLaunch(context, linux))
+        assertFalse(AutoComponents.prepareLaunch(context, Library.SteamGame(0, "Nothing", null, "internal")))
+    }
 }
