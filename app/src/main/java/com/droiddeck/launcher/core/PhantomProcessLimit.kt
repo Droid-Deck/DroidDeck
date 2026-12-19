@@ -83,8 +83,11 @@ object PhantomProcessLimit {
     }
 
     fun android12Status(rememberedOff: Boolean, global: String?, override: String?): PhantomProcessStatus =
-        if (rememberedOff || status(global, override) == PhantomProcessStatus.DISABLED) PhantomProcessStatus.DISABLED
-        else PhantomProcessStatus.UNREADABLE
+        when (status(global, override)) {
+            PhantomProcessStatus.DISABLED -> PhantomProcessStatus.DISABLED
+            PhantomProcessStatus.ENABLED -> PhantomProcessStatus.ENABLED
+            else -> PhantomProcessStatus.UNREADABLE
+        }
 
     fun status(global: String?, override: String?): PhantomProcessStatus {
         val value = global?.trim()?.lowercase()?.takeIf { it.isNotEmpty() }
