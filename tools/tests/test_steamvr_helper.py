@@ -274,6 +274,32 @@ class SteamVrHelperTest(unittest.TestCase):
         self.assertTrue(vrpath.is_file())
         self.assertTrue(xr.is_symlink())
 
+    def launch(self):
+        self.executable(self.commands / 'curl', 'echo curl >> "$CURL_CALLS"; exit 22')
+        self.environment['CURL_CALLS'] = str(self.root / 'curl-calls')
+        self.helper.chmod(0o755)
+        return subprocess.run(['sh', str(self.helper), 'launch'], env=self.environment,
+                              capture_output=True, text=True, timeout=5)
+
+    def test_quest_launch_hands_a_missing_steamvr_to_the_app_without_downloading_it(self):
+        (self.steamvr / 'bin/linuxarm64/vrstartup').unlink()
+        state = self.runtime / 'droiddeck-steamvr'
+        state.mkdir(parents=True)
+        (state / 'quest-immersive').touch()
+        result = self.launch()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertTrue((state / 'xr-request').is_file())
+        self.assertFalse((self.root / 'curl-calls').exists())
+        self.assertFalse((state / 'installing').exists())
+
+    def test_launch_elsewhere_still_installs_a_missing_steamvr_itself(self):
+        (self.steamvr / 'bin/linuxarm64/vrstartup').unlink()
+        result = self.launch()
+        self.assertEqual(result.returncode, 1)
+        self.assertIn('download failed', result.stdout)
+        self.assertTrue((self.root / 'curl-calls').is_file())
+        self.assertFalse((self.runtime / 'droiddeck-steamvr/xr-request').exists())
+
 
 if __name__ == '__main__':
     unittest.main()
