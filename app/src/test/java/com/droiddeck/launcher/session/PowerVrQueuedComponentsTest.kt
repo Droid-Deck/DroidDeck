@@ -28,7 +28,7 @@ class PowerVrQueuedComponentsTest {
         File(proton, "proton").writeText("# test Proton\n")
         File(proton, "version").writeText("1 test-build\n")
         File(data, "state.json").writeText(JSONObject().put("queued", JSONObject().put("test-proton",
-            JSONObject().put("dxvk", JSONObject().put("kind", "package").put("file", "chosen.wcp").put("label", "chosen DXVK"))
+            JSONObject().put("dxvk", JSONObject().put("kind", "package").put("file", "chosen.wcp").put("label", "chosen DXVK").put("expectedProtonVersion", "test-build"))
         )).toString())
 
         assertTrue(ComponentsManager.applyQueued(context) { ComponentsManager.runtimeManaged(it, true) }.isEmpty())
