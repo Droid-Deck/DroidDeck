@@ -84,12 +84,12 @@ const install = require("fs").readFileSync(process.argv[4], "utf8");
   const sendAssignment = state.socket.send.bind(state.socket);
   let overlap = false;
   state.socket.send = data => { if (c.pending.size > 1) overlap = true; sendAssignment(data); };
-  const assigning = c.set(0, "droiddeck-proton-11-arm64");
-  await c.resume();
+  const assigning = c.set(0, "droiddeck-proton-11-arm64", "assigned");
+  if ((await c.resume()).receipt !== "assigned") throw new Error("missing assignment receipt");
   await assigning;
   if (overlap) throw new Error("reattachment read before the assignment settled");
   state.socket.send = sendAssignment;
-  await c.set(42, "");
+  await c.set(42, "", "cleared");
   const after = await c.many(["0", "42", "43", "128"]);
   const ids = Array.from({length: 19}, (_, i) => String(200 + i));
   for (const id of ids) state.mapping[id] = "tool-" + id;
@@ -108,7 +108,7 @@ const install = require("fs").readFileSync(process.argv[4], "utf8");
   await c.resume();
   if (!await abandoned || c.pending.size || c.seq !== seq + 1 || peak > 8)
     throw new Error("reattachment overlapped or continued an abandoned page");
-  if (await c.set(17, "missing-reply") !== false || c.pending.size || (await c.resume()).selected !== state.mapping[0])
+  if (await c.set(17, "missing-reply", "lost") !== false || c.pending.size || (await c.resume()).receipt !== "cleared")
     throw new Error("closed transport did not report an uncertain assignment");
   delete c.resume;
   if (eval(install) !== "present" || window.__droiddeckCompat !== c || (await c.resume()).selected !== state.mapping[0])
@@ -124,13 +124,14 @@ class FakePage:
         self.mapping = dict(mapping)
         self.known = list(known)
         self.refused = set(refused)
+        self.receipt = None
         self.sets = []
 
     def compat(self, call):
         name, _, args = call.partition("(")
         args = json.loads("[%s]" % args[:-1])
         if name == "resume":
-            return self.compat("get(0)")
+            return dict(self.compat("get(0)"), receipt=self.receipt)
         if name == "get":
             return {"selected": self.mapping.get(str(args[0]), ""), "fallback": "proton_experimental", "tools": self.known}
         if name == "many":
@@ -139,6 +140,7 @@ class FakePage:
             if str(args[0]) in self.refused:
                 raise RuntimeError("SpecifyCompatTool %s failed (128)" % args[0])
             self.mapping[str(args[0])] = args[1]
+            self.receipt = args[2] if len(args) > 2 else None
             self.sets.append((str(args[0]), args[1]))
             return True
         raise AssertionError(call)
@@ -246,6 +248,19 @@ assert.deepStrictEqual(calls, [['611670', 'custom args', -1, 100], ['2508200', '
 
 
 class DevtoolsHttpTest(unittest.TestCase):
+    def test_call_deadline_bounds_a_partial_websocket_frame(self):
+        import socket
+        left, right = socket.socketpair()
+        with left, right:
+            left.settimeout(1)
+            ws = LIVE["WebSocket"].__new__(LIVE["WebSocket"])
+            ws.sock, ws.buffer = left, b""
+            page = LIVE["Page"].__new__(LIVE["Page"])
+            page.ws, page.events, page.next_id = ws, [], 0
+            right.sendall(b"\x81\x7e\x00\x80{")
+            with self.assertRaisesRegex(LIVE["Closed"], "timed out"):
+                page.call("Runtime.evaluate", timeout=0.05)
+
     def test_a_kept_alive_answer_is_read_to_its_length(self):
         import socket
         import threading
@@ -522,6 +537,7 @@ class ReconcileTest(unittest.TestCase):
                     self.reconcile(page)
                 self.assertEqual(page.mapping[failed], TOOL_11)
                 resumed = FakePage(page.mapping, page.known)
+                resumed.receipt = page.receipt
                 state = self.reconcile(resumed)
                 self.assertEqual(state["auto"], {"10": TOOL_11, "11": TOOL_11})
                 self.assertNotIn((failed, TOOL_11), resumed.sets)
@@ -541,6 +557,44 @@ class ReconcileTest(unittest.TestCase):
         self.assertEqual(page.mapping["11"], TOOL)
         self.assertEqual(self.reconcile(page)["auto"]["11"], TOOL_11)
         self.assertEqual(page.sets.count(("11", TOOL_11)), 1)
+
+    def test_recovery_survives_a_refused_selection_and_an_unrelated_write(self):
+        page = FakePage({"0": TOOL, "10": TOOL, "11": TOOL}, [TOOL, TOOL_11])
+        self.reconcile(page)
+        page.mapping["0"] = TOOL_11
+        original = page.compat
+
+        def compat(call):
+            result = original(call)
+            if call.startswith("set(10,"):
+                raise TimeoutError("reply lost")
+            return result
+
+        page.compat = compat
+        with self.assertRaisesRegex(TimeoutError, "reply lost"):
+            self.helper.reconcile()
+        page.compat = original
+        page.refused.add("10")
+        self.reconcile(page)
+        self.assertEqual(page.mapping["11"], TOOL_11)
+        page.refused.clear()
+        self.assertEqual(self.reconcile(page)["auto"]["10"], TOOL_11)
+        page.mapping["0"] = TOOL
+        self.reconcile(page)
+        self.assertEqual(page.mapping["10"], TOOL)
+
+    def test_a_manual_pin_equal_to_a_failed_first_assignment_is_not_owned(self):
+        page = FakePage({"0": TOOL_11, "11": TOOL_11}, [TOOL, TOOL_11])
+        original = page.compat
+        page.compat = lambda call: False if call.startswith("set(10,") else original(call)
+        with self.assertRaises(LIVE["Closed"]):
+            self.reconcile(page)
+        page.compat = original
+        page.mapping["10"] = TOOL_11
+        self.assertNotIn("10", self.reconcile(page)["auto"])
+        page.mapping["0"] = TOOL
+        self.reconcile(page)
+        self.assertEqual(page.mapping["10"], TOOL_11)
 
     def test_failed_assignment_does_not_take_ownership_of_a_different_selection(self):
         page = FakePage({"0": TOOL, "10": TOOL, "11": TOOL}, [TOOL, TOOL_11, "GE-Proton11-7"])
@@ -574,7 +628,7 @@ class ReconcileTest(unittest.TestCase):
         def compat(call):
             if call.startswith("set(10,"):
                 clock.monotonic.return_value = 32
-            if call == "get(11)":
+            if call.startswith("many(") and json.loads(call[5:-1]) == ["11", "0"]:
                 raise TimeoutError("Steam is busy")
             return original(call)
 
@@ -628,6 +682,37 @@ class ReconcileTest(unittest.TestCase):
             self.assertIs(self.helper.reconcile(), False)
         self.assertEqual(page.mapping["10"], TOOL_11)
         self.assertEqual(page.sets, [])
+
+    def test_slow_follower_rechecks_the_default_after_an_earlier_write(self):
+        page = FakePage({"0": TOOL}, [TOOL, TOOL_11])
+        original = page.compat
+        clock = mock.Mock()
+        clock.monotonic.return_value = 0
+
+        def compat(call):
+            result = original(call)
+            if call.startswith("many("):
+                clock.monotonic.return_value = 31
+            if call.startswith("set(10,"):
+                page.mapping["0"] = TOOL_11
+            return result
+
+        page.compat = compat
+        self.helper.page = page
+        with mock.patch.dict(self.helper.reconcile.__globals__, time=clock):
+            self.assertFalse(self.helper.reconcile())
+        self.assertEqual(page.sets, [("10", TOOL)])
+        self.assertEqual(self.reconcile(page)["auto"], {"10": TOOL_11, "11": TOOL_11})
+
+    def test_slow_follower_accepts_an_acknowledged_default_change(self):
+        page = FakePage({"0": TOOL, "10": TOOL, "11": TOOL}, [TOOL, TOOL_11])
+        self.reconcile(page)
+        (self.state / "request.json").write_text(json.dumps({"seq": 7, "valve": True, "dir": "Proton 11.0 (ARM64)"}))
+        clock = mock.Mock()
+        clock.monotonic.side_effect = [0, 31]
+        with mock.patch.dict(self.helper.reconcile.__globals__, time=clock):
+            self.assertTrue(self.helper.reconcile())
+        self.assertEqual(page.sets, [("0", TOOL_11), ("10", TOOL_11), ("11", TOOL_11)])
 
     def test_a_steam_menu_change_is_mirrored(self):
         page = FakePage({"0": TOOL_11, "10": TOOL}, [TOOL, TOOL_11])
@@ -1092,6 +1177,33 @@ class ReconcileTest(unittest.TestCase):
         page.compat = original
         self.reconcile(page)
         self.assertEqual((page.mapping["10"], page.mapping["11"]), (TOOL, TOOL_11))
+
+    def test_linux_release_does_not_consume_a_different_game_request(self):
+        pick = {"valve": True, "dir": "Proton 11.0 (ARM64)"}
+        for partial in (False, True):
+            with self.subTest(partial=partial), mock.patch.dict(COMPAT, linux_shortcuts=lambda: {}):
+                page = FakePage({"0": TOOL, "10": "droiddeck-fex"}, [TOOL, TOOL_11])
+                (self.state / "state.json").write_text(json.dumps({"linux": ["10"], "games_applied": {}}))
+                self.write_games({"10": pick})
+                original = page.compat
+
+                def compat(call):
+                    if call.startswith("set(11,"):
+                        raise RuntimeError("later write")
+                    return original(call)
+
+                if partial:
+                    page.compat = compat
+                    with self.assertRaisesRegex(RuntimeError, "later write"):
+                        self.reconcile(page)
+                    page.compat = original
+                else:
+                    self.reconcile(page)
+                self.assertEqual(page.mapping["10"], TOOL)
+                state = json.loads((self.state / "state.json").read_text())
+                self.assertNotIn("10", state["games_applied"])
+                self.assertEqual(self.reconcile(page)["games_applied"]["10"], pick)
+                self.assertEqual(page.mapping["10"], TOOL_11)
 
     def test_partial_exit_preserves_legacy_choices_until_the_mirror_runs(self):
         (self.state / "state.json").write_text(json.dumps({"default": TOOL, "tools": []}))
