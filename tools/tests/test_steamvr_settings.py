@@ -7,7 +7,7 @@ import unittest
 
 
 HELPER = Path(__file__).resolve().parents[1] / 'linuxfs/overlay/usr/local/bin/droiddeck-steamvr'
-SCRIPT = HELPER.read_text().split("<<'PY'\n", 1)[1].split('\nPY\n', 1)[0]
+SCRIPT = HELPER.read_text().split("<<'PY'\n")[2].split('\nPY\n', 1)[0]
 
 
 class SteamVrSettingsTest(unittest.TestCase):
