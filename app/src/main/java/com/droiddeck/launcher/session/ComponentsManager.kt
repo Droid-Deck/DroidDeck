@@ -1229,7 +1229,8 @@ object ComponentsManager {
                     val carriedEntry = JSONObject(entry.toString()).put("expectedProtonVersion", target.version)
                     val legacyQueuedBridge = state.optJSONObject("queued")?.optJSONObject(safeName(fromDir))?.optJSONObject(comp)?.let {
                         it.optString("kind") == "package" && !it.has("expectedProtonVersion") &&
-                            !it.optBoolean("bridge") && it.optString("file") == carriedEntry.optString("file")
+                            it.optBoolean("auto") && !it.optBoolean("bridge") &&
+                            it.optString("file") == carriedEntry.optString("file")
                     } == true
                     if (comp == "dxvk" && carriedEntry.optString("kind") == "package" && legacyQueuedBridge &&
                         !carriedEntry.optBoolean("bridge") && com.droiddeck.launcher.core.DeviceSupport.vkBridge(context) &&
