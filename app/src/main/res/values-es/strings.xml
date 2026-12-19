@@ -5220,7 +5220,7 @@
     <string name="reservations_mine">Reservado para ti</string>
     <string name="reservations_minutes">%1$d min</string>
     <string name="reservations_notifications">Activar notificaciones de toma de control</string>
-    <string name="reservations_pending">Te toca</string>
+    <string name="reservations_pending">Eres el siguiente</string>
     <string name="reservations_queue">Agentes en espera %1$d</string>
     <string name="reservations_release">Liberar dispositivo</string>
     <string name="reservations_request">Solicitar al terminar</string>

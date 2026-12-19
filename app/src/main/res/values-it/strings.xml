@@ -5201,7 +5201,7 @@
     <string name="ports_zip_needed">Crea uno ZIP del gioco</string>
     <string name="ports_zip_needed_detail">La cartella di gioco è pronta. Crea uno ZIP che OpenSA2 possa importare. La cartella resta intatta.</string>
     <string name="ports_zip_ready">ZIP pronto per l\'importazione</string>
-    <string name="ports_zip_source_incomplete">Completa il copia o il download dei file di gioco prima di creare uno ZIP.</string>
+    <string name="ports_zip_source_incomplete">Completa la copia o il download dei file di gioco prima di creare uno ZIP.</string>
     <string name="reservations_activity">Ultimo check-in %1$d s fa  ·  Agenti in attesa %2$d</string>
     <string name="reservations_allow">Consenti prenotazioni degli agenti</string>
     <string name="reservations_available">Prenota per te</string>
@@ -5219,7 +5219,7 @@
     <string name="reservations_mine">Prenotato per te</string>
     <string name="reservations_minutes">%1$d min</string>
     <string name="reservations_notifications">Attiva notifiche di presa in carico</string>
-    <string name="reservations_pending">Tocca a te</string>
+    <string name="reservations_pending">Sei il prossimo</string>
     <string name="reservations_queue">Agenti in attesa %1$d</string>
     <string name="reservations_release">Rilascia dispositivo</string>
     <string name="reservations_request">Richiedi al termine</string>

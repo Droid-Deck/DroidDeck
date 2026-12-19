@@ -5162,7 +5162,7 @@
     <string name="ports_zip_needed_detail">Spillmappen er klargjort. Lag en ZIP som OpenSA2 kan importere. Mappen forblir intakt.</string>
     <string name="ports_zip_ready">ZIP klar til import</string>
     <string name="ports_zip_source_incomplete">Fullfør kopieringen eller nedlasting av spillfilene før du lager en ZIP.</string>
-    <string name="reservations_activity">Siste innjekk for %1$d s siden  ·  Ventende agenter %2$d</string>
+    <string name="reservations_activity">Siste innsjekk for %1$d s siden  ·  Ventende agenter %2$d</string>
     <string name="reservations_allow">Tillat agentreservasjoner</string>
     <string name="reservations_available">Reserver for deg selv</string>
     <string name="reservations_blocked">Agentreservasjoner er av</string>

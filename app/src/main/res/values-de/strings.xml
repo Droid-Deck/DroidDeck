@@ -5179,7 +5179,7 @@
     <string name="reservations_mine">Für dich reserviert</string>
     <string name="reservations_minutes">%1$d Min.</string>
     <string name="reservations_notifications">Benachrichtigungen bei Übernahme aktivieren</string>
-    <string name="reservations_pending">Du bist dran</string>
+    <string name="reservations_pending">Du bist als Nächstes dran</string>
     <string name="reservations_queue">Wartende Agenten %1$d</string>
     <string name="reservations_release">Gerät freigeben</string>
     <string name="reservations_request">Nach Abschluss anfragen</string>

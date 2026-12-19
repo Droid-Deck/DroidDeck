@@ -5218,7 +5218,7 @@
     <string name="reservations_mine">Reservado para si</string>
     <string name="reservations_minutes">%1$d min</string>
     <string name="reservations_notifications">Ativar notificações de tomada de controlo</string>
-    <string name="reservations_pending">É consigo</string>
+    <string name="reservations_pending">Será o próximo</string>
     <string name="reservations_queue">Agentes a aguardar %1$d</string>
     <string name="reservations_release">Libertar dispositivo</string>
     <string name="reservations_request">Pedir ao terminar</string>

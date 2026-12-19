@@ -5218,7 +5218,7 @@
     <string name="reservations_mine">Réservé pour vous</string>
     <string name="reservations_minutes">%1$d min</string>
     <string name="reservations_notifications">Activer les notifications de reprise</string>
-    <string name="reservations_pending">C\'est à vous</string>
+    <string name="reservations_pending">Vous êtes le prochain</string>
     <string name="reservations_queue">Agents en attente %1$d</string>
     <string name="reservations_release">Libérer l\'appareil</string>
     <string name="reservations_request">Demander une fois terminé</string>

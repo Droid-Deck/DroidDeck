@@ -5116,7 +5116,7 @@
     <string name="npu_recheck">Periksa NPU lagi</string>
     <string name="apps_add_to_steam">Tambahkan ke Steam</string>
     <string name="apps_remove_from_steam">Hapus dari Steam</string>
-    <string name="apps_steam_pairing_required">Pasangkan Pemecahan nirkabel di Setelan DroidDeck → Performa → Memori, lalu restart Steam.</string>
+    <string name="apps_steam_pairing_required">Pasangkan Debugging nirkabel di Setelan DroidDeck → Performa → Memori, lalu restart Steam.</string>
     <string name="apps_steam_restart">Restart Steam di DroidDeck untuk menerapkan perubahan ini.</string>
     <string name="companions_install_game_first">Instal game di Steam sebelum menyalakan pendamping ini</string>
     <string name="companions_install_package">Instal pendamping</string>

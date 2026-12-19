@@ -5261,7 +5261,7 @@
     <string name="reservations_mine">Rezervováno pro vás</string>
     <string name="reservations_minutes">%1$d min</string>
     <string name="reservations_notifications">Zapnout oznámení o převzetí</string>
-    <string name="reservations_pending">Jste na řadě</string>
+    <string name="reservations_pending">Budete na řadě</string>
     <string name="reservations_queue">Čekající agenti %1$d</string>
     <string name="reservations_release">Uvolnit zařízení</string>
     <string name="reservations_request">Požádat po dokončení</string>
@@ -5279,9 +5279,9 @@
         <item quantity="many">%d kroků</item>
     </plurals>
     <plurals name="upd_save_states_warning">
-        <item quantity="one">Tato instalace může zahodit %d uložený stav. Chcete-li si postup uchovat, zrušte ji, načtěte stav a uložte hru. Běžné uložení hry nejsou ovlivněny.</item>
-        <item quantity="other">Tato instalace může zahodit %d uložených stavů. Chcete-li si postup uchovat, zrušte ji, načtěte každý stav a uložte hru. Běžné uložení hry nejsou ovlivněny.</item>
-        <item quantity="few">Tato instalace může zahodit %d uložené stavy. Chcete-li si postup uchovat, zrušte ji, načtěte každý stav a uložte hru. Běžné uložení hry nejsou ovlivněny.</item>
-        <item quantity="many">Tato instalace může zahodit %d uložených stavů. Chcete-li si postup uchovat, zrušte ji, načtěte každý stav a uložte hru. Běžné uložení hry nejsou ovlivněny.</item>
+        <item quantity="one">Tato instalace může zahodit %d uložený stav. Chcete-li si postup uchovat, zrušte ji, načtěte stav a uložte hru. Běžné uložené pozice nejsou ovlivněny.</item>
+        <item quantity="other">Tato instalace může zahodit %d uložených stavů. Chcete-li si postup uchovat, zrušte ji, načtěte každý stav a uložte hru. Běžné uložené pozice nejsou ovlivněny.</item>
+        <item quantity="few">Tato instalace může zahodit %d uložené stavy. Chcete-li si postup uchovat, zrušte ji, načtěte každý stav a uložte hru. Běžné uložené pozice nejsou ovlivněny.</item>
+        <item quantity="many">Tato instalace může zahodit %d uložených stavů. Chcete-li si postup uchovat, zrušte ji, načtěte každý stav a uložte hru. Běžné uložené pozice nejsou ovlivněny.</item>
     </plurals>
 </resources>

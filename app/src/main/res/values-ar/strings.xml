@@ -5326,7 +5326,7 @@
     <string name="ports_zip_needed_detail">تم تجهيز مجلد اللعبة. أنشئ ملف ZIP يمكن لـ OpenSA2 استيراده. يبقى المجلد سليماً.</string>
     <string name="ports_zip_ready">ZIP جاهز للاستيراد</string>
     <string name="ports_zip_source_incomplete">أكمل نسخ ملفات اللعبة أو تنزيلها قبل إنشاء ZIP.</string>
-    <string name="reservations_activity">آخر تسجيل دخول قبل %1$d ث  ·  وكلاء بانتظار %2$d</string>
+    <string name="reservations_activity">آخر تحديث قبل %1$d ث  ·  وكلاء بانتظار %2$d</string>
     <string name="reservations_allow">السماح بحجوزات الوكلاء</string>
     <string name="reservations_available">احجز لنفسك</string>
     <string name="reservations_blocked">حجوزات الوكلاء معطَّلة</string>
@@ -5358,7 +5358,7 @@
         <item quantity="zero">%d خطوة</item>
         <item quantity="one">%d خطوة</item>
         <item quantity="two">%d خطوة</item>
-        <item quantity="few">%d خطوة</item>
+        <item quantity="few">%d خطوات</item>
         <item quantity="many">%d خطوة</item>
         <item quantity="other">%d خطوة</item>
     </plurals>

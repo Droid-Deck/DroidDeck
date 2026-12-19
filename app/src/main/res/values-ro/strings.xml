@@ -5233,12 +5233,12 @@
     <string name="upd_save_states_title">Stările salvate se pot pierde</string>
     <plurals name="agent_subagent_steps">
         <item quantity="one">%d pas</item>
-        <item quantity="other">%d pași</item>
+        <item quantity="other">%d de pași</item>
         <item quantity="few">%d pași</item>
     </plurals>
     <plurals name="upd_save_states_warning">
         <item quantity="one">Această instalare poate șterge %d stare salvată. Pentru a-ți păstra progresul, anulează, încarcă starea și salvează în joc. Salvările normale din joc nu sunt afectate.</item>
-        <item quantity="other">Această instalare poate șterge %d stări salvate. Pentru a-ți păstra progresul, anulează, încarcă fiecare stare și salvează în joc. Salvările normale din joc nu sunt afectate.</item>
+        <item quantity="other">Această instalare poate șterge %d de stări salvate. Pentru a-ți păstra progresul, anulează, încarcă fiecare stare și salvează în joc. Salvările normale din joc nu sunt afectate.</item>
         <item quantity="few">Această instalare poate șterge %d stări salvate. Pentru a-ți păstra progresul, anulează, încarcă fiecare stare și salvează în joc. Salvările normale din joc nu sunt afectate.</item>
     </plurals>
 </resources>

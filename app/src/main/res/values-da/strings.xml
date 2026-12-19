@@ -5153,7 +5153,7 @@
     <string name="companions_view_on_steam">Vis i Steam</string>
     <string name="frozen_build_warning">Gemte tilstande fungerer kun på det build, der oprettede dem. Indlæs dem, og gem i spillet, før du skifter build.</string>
     <string name="ports_make_zip">Opret ZIP</string>
-    <string name="ports_opensa2_instructions">Brug en ren Windows-Steam-kopi af Sonic Adventure 2. Filtvælgeren i OpenSA2 tager en ZIP af hele spilmappen.</string>
+    <string name="ports_opensa2_instructions">Brug en ren Windows-Steam-kopi af Sonic Adventure 2. Filvælgeren i OpenSA2 tager en ZIP af hele spilmappen.</string>
     <string name="ports_package_conflict">En installeret app bruger denne ports pakkenavn, men dens signeringsnøgle matcher ikke. Android kan ikke installere denne port oven på den.</string>
     <string name="ports_to_zip_in_folder">ZIP i denne mappe</string>
     <string name="ports_zip_import">Importér i OpenSA2</string>

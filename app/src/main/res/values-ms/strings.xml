@@ -5115,10 +5115,10 @@
     <string name="npu_recheck">Semak NPU sekali lagi</string>
     <string name="apps_add_to_steam">Tambah ke Steam</string>
     <string name="apps_remove_from_steam">Buang daripada Steam</string>
-    <string name="apps_steam_pairing_required">Pasangkan Pembangkalan tanpa wayar dalam Tetapan DroidDeck → Prestasi → Memori, kemudian mulakan semula Steam.</string>
+    <string name="apps_steam_pairing_required">Pasangkan Debugging Wayarles dalam Tetapan DroidDeck → Prestasi → Memori, kemudian mulakan semula Steam.</string>
     <string name="apps_steam_restart">Mulakan semula Steam dalam DroidDeck untuk mengaplikasikan perubahan ini.</string>
-    <string name="companions_install_game_first">Pasang permainan dalam Steam sebelum menghidupkan penemani ini</string>
-    <string name="companions_install_package">Pasang penemani</string>
+    <string name="companions_install_game_first">Pasang permainan dalam Steam sebelum menghidupkan peneman ini</string>
+    <string name="companions_install_package">Pasang peneman</string>
     <string name="companions_view_on_steam">Lihat dalam Steam</string>
     <string name="frozen_build_warning">Keadaan disimpan hanya berfungsi pada binaan yang menciptanya. Muat dan simpan dalam permainan sebelum bertukar binaan.</string>
     <string name="ports_make_zip">Buat ZIP</string>
