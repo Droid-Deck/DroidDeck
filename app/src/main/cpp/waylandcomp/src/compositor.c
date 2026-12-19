@@ -302,6 +302,8 @@ static struct wl_list g_input_toplevels;
 static struct surface *g_desktop;
 static uint32_t *g_zorder;
 static size_t g_zorder_count;
+static uint32_t *g_owner_zorder;
+static size_t g_owner_zorder_count;
 static struct wl_event_source *g_render_idle, *g_frame_timer;
 
 
@@ -918,8 +920,8 @@ static void sync_input_toplevels(void) {
 
 static int zorder_rank(uint32_t hwnd, size_t *rank) {
     if (!hwnd) return 0;
-    for (size_t i = 0; i < g_zorder_count; i++) {
-        if (g_zorder[i] != hwnd) continue;
+    for (size_t i = 0; i < g_owner_zorder_count; i++) {
+        if (g_owner_zorder[i] != hwnd) continue;
         *rank = i;
         return 1;
     }
@@ -2589,9 +2591,20 @@ static void desktop_set_zorder(struct wl_client *c, struct wl_resource *r, struc
     if (count && !copy) return;
     if (count) memcpy(copy, hwnds->data, count * sizeof(uint32_t));
     int owns_desktop = caller_owns_desktop(c);
+    uint32_t *owner_copy = NULL;
+    if (owns_desktop && count) {
+        owner_copy = malloc(count * sizeof(uint32_t));
+        if (!owner_copy) { free(copy); return; }
+        memcpy(owner_copy, copy, count * sizeof(uint32_t));
+    }
     free(g_zorder);
     g_zorder = copy;
     g_zorder_count = count;
+    if (owns_desktop) {
+        free(g_owner_zorder);
+        g_owner_zorder = owner_copy;
+        g_owner_zorder_count = count;
+    }
     if (owns_desktop) text_input_begin_state_transition();
     apply_zorder();
     /* Only the desktop owner may redirect typed text via a global stacking report. */
