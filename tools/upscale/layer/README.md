@@ -52,7 +52,10 @@ Work this code builds on, as credited upstream:
 | `fsr411_full_gpu.c/.h` | FSR 4.1.1 Full INT8 on the GPU |
 | `fsr3_gpu.c/.h` | FSR 3.1 on the GPU, also the fallback for every other backend |
 | `sgsr2_gpu.c/.h` | Snapdragon Game Super Resolution 2 on the GPU (passes from `shaders/sgsr2_spv.h`) |
-| `fsr4_qnn.c/.h` | QNN/FastRPC/AHardwareBuffer runtime; stubs only in glibc builds |
+| `fsr4_qnn.c/.h` | QNN/FastRPC/AHardwareBuffer runtime (Android builds) |
+| `fsr4_qnn_remote.c` | glibc builds: the same `wl_fsr4_qnn_*` API through DroidDeck's NPU helper |
+| `fsr4_npu_host.c` | Android builds: the NPU helper's server, run by `UpscaleNpuHostService` (`:upscale_npu`) |
+| `fsr4_npu_rpc.h` | The helper protocol between the two |
 | `fsr4_seam_proto.h` | Shared protocol with the Windows bridge DLLs; same file as `../bridges/fsr4_seam_proto.h`, changes stay compatible with version 3 bridges |
 | `fsr_gpu_timer.h` | GPU timestamp helper for the status file |
 | `dd_upscale_compat.h` | DroidDeck env lookup and logging (logcat, or stderr in glibc builds) |
@@ -70,8 +73,10 @@ Work this code builds on, as credited upstream:
   rewritten to the absolute path by the app.
 - PRoot guest (glibc): `tools/upscale/layer/build-glibc.sh OUT` (`CC`, default `aarch64-linux-gnu-gcc`;
   Vulkan headers from `VK_INCLUDE` or the NDK). Built with `-DDD_UPSCALE_NO_ANDROID`: no
-  AHardwareBuffer, FastRPC, QNN or liblog (logs go to stderr). Every NPU init fails with
-  `npu_unavailable` and the backends take their GPU fallbacks. `OUT` gets the library and a manifest
+  AHardwareBuffer, FastRPC, QNN or liblog (logs go to stderr). A glibc process cannot load Qualcomm's
+  bionic FastRPC/QNN libraries, so NPU graphs run in DroidDeck's NPU helper (see below); without one
+  (`DROIDDECK_UPSCALE_NPU_HOST` unset) every NPU init fails with `npu_needs_bionic` and the backends take
+  their GPU fallbacks. `OUT` gets the library and a manifest
   with `library_path` `/usr/local/lib/droiddeck-upscale-layer/libVkLayer_droiddeck_upscale.so`
   (override with `DD_UPSCALE_GUEST_LIB`). The runtime recipe installs both into
   `app/src/main/assets/linuxfs/usr/local/lib/droiddeck-upscale-layer/`.
@@ -225,6 +230,24 @@ used `v81/`.
 - Compiled NPU graph caches in `<DIR>/<arch>/` instead of `<DIR>/v81/`.
 - driverID/driverName/driverInfo rewrite only with `GPU_SPOOF` word `1`; `SPOOF_DLSS=1` alone reports RTX vendor/device IDs.
 - Arch stub preloaded from the library search list (`NATIVELIB_DIR` works without `LD_LIBRARY_PATH`).
-- glibc build (`DD_UPSCALE_NO_ANDROID`) with QNN stubs and stderr logging.
+- glibc build (`DD_UPSCALE_NO_ANDROID`) with stderr logging; its NPU graphs run through DroidDeck's NPU helper (`fsr4_qnn_remote.c`).
 - SGSR 2 runs its fixed sources, compiled into the layer (`shaders/sgsr2_spv.h`); upstream's `sgsr2_*.spv` are the fallback.
 - `-Bsymbolic` link flag; pack scripts take their paths as arguments instead of the author's Windows paths.
+
+## NPU for DroidDeck-Proton games (glibc guest)
+
+The session binds `UpscaleNpuHostService` in its own process (`:upscale_npu`) when the device has an NPU and a
+game has the upscaler on, and passes `DROIDDECK_UPSCALE_NPU_HOST=<abstract socket name>` to the guest. The service
+loads this library from the APK and runs `fsr4_npu_host.c`; the glibc layer's `fsr4_qnn_remote.c` connects once
+per NPU graph (`fsr4_npu_rpc.h`):
+
+- The helper loads or compiles the graph with `fsr4_qnn.c` (the same runtime, files and caches a Bionic game uses),
+  allocates the shared tensor buffer and sends its dma-buf fd (`SCM_RIGHTS`). The engines import that fd
+  (`VK_KHR_external_memory_fd` + `VK_EXT_external_memory_dma_buf`, `wl_vk_import_dmabuf`) where a Bionic game
+  imports the AHardwareBuffer: the GPU and the NPU use the same memory, nothing is copied.
+- Per frame the engine's NPU worker sends one exec request and waits for its reply, as it waits for
+  `graphExecute` in a Bionic game; the async pipelining is unchanged.
+- The helper only serves processes of DroidDeck's own uid (`SO_PEERCRED`). Closing the connection (the engine
+  freed, the game exited or died) frees the graph and its buffer.
+- No helper, a helper that stops answering (2 s) or that died: the job fails and the engines' existing failure
+  handling moves the game to the GPU engine. No frame waits on a missing helper.

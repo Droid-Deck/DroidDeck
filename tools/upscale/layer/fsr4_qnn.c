@@ -1,8 +1,8 @@
 // Clean-room Qualcomm QNN HTP runtime management (bundled v73/v75/v79/v81 files, or any arch on the device's own QNN runtime) and zero-copy AHardwareBuffer/dmabuf
 // shared tensor binding for the DroidDeck upscaler layer (ported from Winlator-NeuralScale).
 // Adapted from BananaNative's verified SM8850 (Adreno 840 / Hexagon HTP v81) runtime.
-// DD_UPSCALE_NO_ANDROID builds (glibc) compile only the stubs at the end: every NPU init fails
-// with "npu_unavailable" and the callers keep their GPU paths.
+// DD_UPSCALE_NO_ANDROID builds (glibc) compile nothing from this file: fsr4_qnn_remote.c runs the same API through
+// DroidDeck's Android-side NPU helper (fsr4_npu_host.c), which uses this file.
 #define _GNU_SOURCE
 #include "fsr4_qnn.h"
 #include "dd_upscale_compat.h"
@@ -1181,6 +1181,19 @@ static void graph_unload_locked(qnn_graph *g) {
     g->ready = 0;
 }
 
+// Bytes of a tensor with fixed dims; 0 when a dim is 0 or the size passes 4 GiB (QNN's clientBuf size is 32-bit).
+static uint64_t tensor_nbytes(uint32_t dtype, uint32_t rank, const uint32_t *dims) {
+    uint64_t n = 1u;
+    if (dtype == QNN_DATATYPE_FLOAT_16 || dtype == 0x0316 || dtype == 0x0416) n = 2u;
+    else if (dtype == QNN_DATATYPE_FLOAT_32 || dtype == QNN_DATATYPE_INT_32 ||
+             dtype == QNN_DATATYPE_UINT_32 || dtype == QNN_DATATYPE_SFIXED_POINT_32) n = 4u;
+    for (uint32_t d = 0; d < rank && dims; d++) {
+        if (dims[d] == 0u || n > UINT32_MAX / dims[d]) return 0u;
+        n *= dims[d];
+    }
+    return n;
+}
+
 static int graph_load_locked(qnn_graph *g, const char *dir, const char *file, const qnn_ahb *buf,
                              int nslots, const uint64_t *in_offs, const uint64_t *out_offs) {
     if (g->ready) return 1;
@@ -1290,6 +1303,16 @@ static int graph_load_locked(qnn_graph *g, const char *dir, const char *file, co
             uint32_t *dims = NULL;
             tensor_fields(ts[io], &rank, &dims, &dtype, NULL, NULL, NULL);
 
+            // The layout comes from the caller (a game's layer through the NPU helper): each tensor must lie inside
+            // the shared buffer before it is registered or used as a raw buffer.
+            const uint64_t nbytes = tensor_nbytes(dtype, rank, dims);
+            if (nbytes == 0u || offs[io] > (uint64_t)buf->bytes || nbytes > (uint64_t)buf->bytes - offs[io]) {
+                set_qnn_err("qnn_tensor_range");
+                F4_LOGE("graph %s slot=%d io=%d: %llu B at %llu does not fit the %zu B buffer", file, s, io,
+                        (unsigned long long)nbytes, (unsigned long long)offs[io], buf->bytes);
+                graph_unload_locked(g);
+                return 0;
+            }
             int reg_ok = 0;
             if (!use_raw_fallback) {
                 QnnMemHtp_Descriptor_t hd;
@@ -1324,12 +1347,6 @@ static int graph_load_locked(qnn_graph *g, const char *dir, const char *file, co
                 }
             }
             if (!reg_ok) {
-                size_t elem_sz = 1u;
-                if (dtype == QNN_DATATYPE_FLOAT_16 || dtype == 0x0316 || dtype == 0x0416) elem_sz = 2u;
-                else if (dtype == QNN_DATATYPE_FLOAT_32 || dtype == QNN_DATATYPE_INT_32 ||
-                         dtype == QNN_DATATYPE_UINT_32 || dtype == QNN_DATATYPE_SFIXED_POINT_32) elem_sz = 4u;
-                size_t nbytes = elem_sz;
-                for (uint32_t d = 0; d < rank && dims; d++) nbytes *= dims[d];
                 if (ts[io]->version == QNN_TENSOR_VERSION_2) {
                     ts[io]->v2.memType = QNN_TENSORMEMTYPE_RAW;
                     ts[io]->v2.clientBuf.data = buf->mapped + offs[io];
@@ -2282,112 +2299,4 @@ void wl_fsr4_qnn_free(wl_fsr4_qnn *q) {
     free(q);
 }
 
-#else /* DD_UPSCALE_NO_ANDROID: no FastRPC, AHardwareBuffer or QNN on glibc */
-
-static const char *const k_no_npu = "npu_unavailable";
-
-const char *wl_fsr4_qnn_last_error(void) { return k_no_npu; }
-
-int wl_fsr4_qnn_cache_path(const char *fsr4_dir, const char *name, char *out, size_t out_sz) {
-    if (!fsr4_dir || !*fsr4_dir || !name || !out || !out_sz) return 0;
-    int n = snprintf(out, out_sz, "%s/htp/%s", fsr4_dir, name);
-    return n > 0 && (size_t)n < out_sz;
-}
-
-int wl_fsr4_qnn_cache_ready(const char *fsr4_dir, const char *cache_rel) {
-    (void)fsr4_dir; (void)cache_rel;
-    return 0;
-}
-
-int wl_fsr4_qnn_precompile(const char *fsr4_dir, const char *wpack_rel, const char *cache_rel,
-                           const char *graph_name, const char *power_mode) {
-    (void)fsr4_dir; (void)wpack_rel; (void)cache_rel; (void)graph_name; (void)power_mode;
-    return 0;
-}
-
-wl_fsr4_qnn *wl_fsr4_qnn_init(const char *fsr4_dir, int preset, const char *power_mode) {
-    (void)fsr4_dir; (void)preset; (void)power_mode;
-    return NULL;
-}
-
-wl_fsr4_qnn *wl_fsr4_qnn_init_builtin(const char *fsr4_dir, const char *power_mode,
-                                      uint8_t out_pass0_wb[WL_FSR4_PASS0_WB_BYTES]) {
-    (void)fsr4_dir; (void)power_mode; (void)out_pass0_wb;
-    return NULL;
-}
-
-wl_fsr4_qnn *wl_fsr4_qnn_init_wpack(const char *fsr4_dir, const char *wpack_rel,
-                                    const char *cache_name, const char *graph_name,
-                                    const char *power_mode,
-                                    uint32_t in_bytes, uint32_t out_bytes) {
-    (void)fsr4_dir; (void)wpack_rel; (void)cache_name; (void)graph_name;
-    (void)power_mode; (void)in_bytes; (void)out_bytes;
-    return NULL;
-}
-
-wl_fsr4_qnn *wl_fsr4_qnn_init_wpack_layout(const char *fsr4_dir, const char *wpack_rel,
-                                           const char *cache_rel, const char *graph_name,
-                                           const char *power_mode,
-                                           size_t total_ahb_bytes,
-                                           const uint64_t in_offs[2], const uint64_t out_offs[2]) {
-    (void)fsr4_dir; (void)wpack_rel; (void)cache_rel; (void)graph_name;
-    (void)power_mode; (void)total_ahb_bytes; (void)in_offs; (void)out_offs;
-    return NULL;
-}
-
-wl_fsr4_qnn *wl_fsr4_qnn_load_cache_layout(const char *fsr4_dir, const char *cache_rel, const char *graph_name,
-                                           const char *power_mode,
-                                           size_t total_ahb_bytes,
-                                           const uint64_t in_offs[2], const uint64_t out_offs[2]) {
-    (void)fsr4_dir; (void)cache_rel; (void)graph_name;
-    (void)power_mode; (void)total_ahb_bytes; (void)in_offs; (void)out_offs;
-    return NULL;
-}
-
-int wl_fsr4_qnn_exec_offsets_zc(wl_fsr4_qnn *q, int slot, uint64_t in_off, uint32_t in_bytes,
-                                uint64_t out_off, uint32_t out_bytes, int zero_copy, double *out_ms) {
-    (void)q; (void)slot; (void)in_off; (void)in_bytes; (void)out_off; (void)out_bytes; (void)zero_copy;
-    if (out_ms) *out_ms = 0.0;
-    return 0;
-}
-
-int wl_fsr4_qnn_exec_offsets(wl_fsr4_qnn *q, int slot, uint64_t in_off, uint32_t in_bytes,
-                             uint64_t out_off, uint32_t out_bytes, double *out_ms) {
-    return wl_fsr4_qnn_exec_offsets_zc(q, slot, in_off, in_bytes, out_off, out_bytes, 0, out_ms);
-}
-
-int wl_fsr4_qnn_copy_zc(wl_fsr4_qnn *q, uint64_t dst_off, uint64_t src_off, uint32_t bytes) {
-    (void)q; (void)dst_off; (void)src_off; (void)bytes;
-    return 0;
-}
-
-int wl_fsr4_qnn_set_power_mode(const char *power_mode) { (void)power_mode; return 0; }
-void wl_fsr4_pin_worker_non_prime(const char *worker_name) { (void)worker_name; }
-const char *wl_fsr4_qnn_get_power_mode(void) { return "n/a"; }
-
-int wl_fsr4_qnn_load_preset(wl_fsr4_qnn *q, int preset) { (void)q; (void)preset; return 0; }
-void *wl_fsr4_qnn_ahb(const wl_fsr4_qnn *q) { (void)q; return NULL; }
-void *wl_fsr4_qnn_mapped(const wl_fsr4_qnn *q) { (void)q; return NULL; }
-int wl_fsr4_qnn_dmabuf_fd(const wl_fsr4_qnn *q) { (void)q; return -1; }
-
-int wl_fsr4_qnn_exec(wl_fsr4_qnn *q, int preset, int slot, double *out_ms) {
-    (void)q; (void)preset; (void)slot;
-    if (out_ms) *out_ms = 0.0;
-    return 0;
-}
-
-int wl_fsr4_qnn_exec_builtin(wl_fsr4_qnn *q, int slot, double *out_ms) {
-    (void)q; (void)slot;
-    if (out_ms) *out_ms = 0.0;
-    return 0;
-}
-
-int wl_fsr4_qnn_exec_custom(wl_fsr4_qnn *q, int slot, uint32_t in_bytes, uint32_t out_bytes, double *out_ms) {
-    (void)q; (void)slot; (void)in_bytes; (void)out_bytes;
-    if (out_ms) *out_ms = 0.0;
-    return 0;
-}
-
-void wl_fsr4_qnn_free(wl_fsr4_qnn *q) { (void)q; }
-
-#endif /* DD_UPSCALE_NO_ANDROID */
+#endif /* !DD_UPSCALE_NO_ANDROID: the glibc build of this API is fsr4_qnn_remote.c (DroidDeck's NPU helper) */

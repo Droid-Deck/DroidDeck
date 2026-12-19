@@ -24,6 +24,7 @@ typedef struct WlVkDispatch {
     int app_desc_buf;       // the game itself enabled VK_EXT_descriptor_buffer
     int has_mut_desc;
     int has_ext_ahb;
+    int has_ext_dmabuf;     // VK_EXT_external_memory_dma_buf + VK_KHR_external_memory_fd (NPU helper buffer import)
     int has_bda;
     int has_f16;
     int has_i8;
@@ -119,7 +120,14 @@ typedef struct WlVkDispatch {
     PFN_vkCmdSetDescriptorBufferOffsetsEXT         CmdSetDescriptorBufferOffsetsEXT;
     PFN_vkCmdBindDescriptorBufferEmbeddedSamplersEXT CmdBindDescriptorBufferEmbeddedSamplersEXT;
     PFN_vkGetAndroidHardwareBufferPropertiesANDROID GetAndroidHardwareBufferPropertiesANDROID;
+    PFN_vkGetMemoryFdPropertiesKHR                 GetMemoryFdPropertiesKHR;
 } WlVkDispatch;
+
+// Imports a dup of `fd` (the NPU helper's shared dma-buf, wl_fsr4_qnn_dmabuf_fd) as `size` bytes of device memory for
+// `buf`, which was created with VkExternalMemoryBufferCreateInfo{DMA_BUF}. `alloc_next` is chained after the import
+// (dedicated allocation, allocate flags). VK_SUCCESS with *out set, or an error with *out untouched.
+VkResult wl_vk_import_dmabuf(const WlVkDispatch *vk, int fd, VkDeviceSize size, VkBuffer buf, const void *alloc_next,
+                             VkDeviceMemory *out);
 
 typedef struct WlFsr4Pipeline WlFsr4Pipeline;
 
