@@ -4815,7 +4815,10 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
             val wanted = value() ?: return
             if (applied == wanted) return
             if (AgentGuest.setGamescopeConvar(this@SessionActivity, name, wanted)) applied = wanted
-            else if (retries++ < GAMESCOPE_CONVAR_MAX_RETRIES) uiHandler.postDelayed({ request() }, 2_000)
+            else {
+                applied = null
+                if (retries++ < GAMESCOPE_CONVAR_MAX_RETRIES) uiHandler.postDelayed({ request() }, 2_000)
+            }
             if (value() != wanted) request()
         }
     }

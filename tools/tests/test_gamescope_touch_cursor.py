@@ -211,6 +211,13 @@ class GamescopeTouchCursorTest(unittest.TestCase):
         switch = activity[activity.index("private val menuOnDirectCursor"):]
         self.assertIn("touchCursorConvar.update()", switch[:switch.index("\n    }")])
 
+    def test_a_failed_convar_send_forgets_the_applied_value(self):
+        activity = SESSION_ACTIVITY.read_text()
+        send = activity[activity.index("private inner class GamescopeConvar"):]
+        send = send[send.index("private fun send()"):]
+        send = send[:send.index("\n        }\n")]
+        self.assertRegex(send, r'setGamescopeConvar\(this@SessionActivity, name, wanted\)\) applied = wanted\s*else \{\s*applied = null\s*if \(retries\+\+ < GAMESCOPE_CONVAR_MAX_RETRIES\)')
+
 
 if __name__ == "__main__":
     unittest.main()
