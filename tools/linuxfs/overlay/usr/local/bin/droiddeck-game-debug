@@ -12,6 +12,7 @@ from pathlib import Path
 GAME_DEBUG_CHANNELS = (
     "timestamp", "pid", "tid", "seh", "unwind", "threadname", "debugstr", "loaddll", "mscoree",
 )
+NOISY_GAME_DEBUG_CHANNELS = ("seh", "unwind")
 WINE_DEBUG_SELECTOR = re.compile(r"(?:(trace|warn|err|fixme))?([+-])([A-Za-z_][A-Za-z0-9_]*)")
 
 
@@ -30,6 +31,8 @@ def game_debug_channels(*values):
             selectors[key] = part
     for channel in GAME_DEBUG_CHANNELS:
         key = ("", channel)
+        if channel in NOISY_GAME_DEBUG_CHANNELS and any(k[0] and k[1] == channel for k in selectors):
+            continue
         selectors.pop(key, None)
         selectors[key] = "+" + channel
     formatted = ",".join(selectors.values())
