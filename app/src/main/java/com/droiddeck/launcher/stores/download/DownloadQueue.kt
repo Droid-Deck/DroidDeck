@@ -415,19 +415,14 @@ object DownloadQueue {
         var error: String? = null
         try {
             val job = checkNotNull(item.factory).invoke()
-            var earlyCancel = false
-            var earlyDelete = false
-            synchronized(lock) {
+            val earlyCancel = synchronized(lock) {
                 item.job = job
-                if (item.cancelled.get()) {
-                    earlyCancel = true
-                    earlyDelete = !item.pauseRequested
-                }
+                item.cancelled.get()
             }
             val deleting = ArrayList<Thread>()
             try {
                 if (earlyCancel) {
-                    StoreInstalls.collectingDiscards(deleting) { runCatching { job.cancel(deleteFiles = earlyDelete) } }
+                    runCatching { job.cancel(deleteFiles = false) }
                 } else {
                     StoresState.logLine("${item.entry.store.label}: fetching manifest for \"${item.entry.name}\"")
                 }

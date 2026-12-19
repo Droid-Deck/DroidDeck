@@ -99,11 +99,16 @@ object GogBackend : StoreBackend {
 
     private class InstallJob(val app: Context, val game: GogGame, val item: CatalogItem, val folder: File) : DownloadQueue.DownloadJob {
         private val cancelled = AtomicBoolean(false)
+        private val deleteOnCancel = AtomicBoolean(false)
 
         override fun run(handle: DownloadQueue.JobHandle): String? {
             if (cancelled.get() || handle.isCancelled) return null
             handle.stage(DownloadStage.MANIFEST)
             StoreInstalls.begin(folder, Store.GOG, game.gameId, game.title, item.tallImageUrl ?: item.imageUrl, item.imageUrl)
+            if (cancelled.get() || handle.isCancelled) {
+                if (deleteOnCancel.get()) StoreInstalls.discard(app, folder, listOf(File(folder, ".gog_chunks")))
+                return null
+            }
             var downloading = false
             val language = item.extra[StoreLanguage.EXTRA] ?: StoreLanguage.preferredCode(app)
             val result = try {
@@ -150,6 +155,7 @@ object GogBackend : StoreBackend {
         }
 
         override fun cancel(deleteFiles: Boolean) {
+            if (deleteFiles) deleteOnCancel.set(true)
             cancelled.set(true)
             if (deleteFiles) StoreInstalls.discard(app, folder, listOf(File(folder, ".gog_chunks")))
         }
