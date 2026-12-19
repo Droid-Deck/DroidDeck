@@ -121,17 +121,15 @@ object WinlatorLayouts {
             elements += element
             actions[element.id] = action.takeIf { it.validFor(element) } ?: InputAction.Disabled
         }
-        fun place(kind: InputElementKind, name: String, cx: Float, cy: Float, halfW: Double, halfH: Double, action: InputAction,
+        fun place(kind: InputElementKind, name: String, cx: Float, cy: Float, baseW: Double, baseH: Double, scale: Double, action: InputAction,
             shape: InputButtonShape = InputButtonShape.ROUNDED, toggle: Boolean = false) {
-            val fit = minOf(1.0, 1.0 / (2 * halfW * .01), 1.0 / (2 * halfH * .01 * aspect))
-            var w = (halfW * .01 * fit).toFloat(); var h = (halfH * .01 * aspect * fit).toFloat()
-            val wd = halfW * .01 * fit; val hd = halfH * .01 * aspect * fit
-            if (wd > 0.0 && hd > 0.0) {
-                val largest = maxOf(wd, hd)
-                val ratio = minOf(wd, hd) / largest
-                val target = minOf(.5, maxOf(largest, MIN_FRACTION / 2 / ratio))
-                w = (wd / largest * target).toFloat().coerceAtLeast(MIN_FRACTION / 2); h = (hd / largest * target).toFloat().coerceAtLeast(MIN_FRACTION / 2)
-            } else { w = MIN_FRACTION / 2; h = MIN_FRACTION / 2 }
+            val baseHeight = baseH * aspect
+            val fit = minOf(1.0, 1.0 / (2 * baseW * scale * .01), 1.0 / (2 * baseHeight * scale * .01))
+            val baseLargest = maxOf(baseW, baseHeight)
+            val ratio = minOf(baseW, baseHeight) / baseLargest
+            val target = minOf(.5, maxOf(baseLargest * scale * .01 * fit, MIN_FRACTION / 2 / ratio))
+            val w = (baseW / baseLargest * target).toFloat().coerceAtLeast(MIN_FRACTION / 2)
+            val h = (baseHeight / baseLargest * target).toFloat().coerceAtLeast(MIN_FRACTION / 2)
             placeRect(kind, name, (cx - w).coerceIn(0f, (1f - 2 * w).coerceAtLeast(0f)), (cy - h).coerceIn(0f, (1f - 2 * h).coerceAtLeast(0f)), 2 * w, 2 * h, action, shape, toggle)
         }
         for (i in 0 until source.length()) {
@@ -152,13 +150,13 @@ object WinlatorLayouts {
                     val trigger = action is InputAction.Native && (action.target == InputControl.LT || action.target == InputControl.RT)
                     val ratio = e.optDouble("aspect", 2.0).takeIf { !it.isNaN() && it > 0.0 }?.coerceAtMost(1e6)?.toFloat() ?: 2f
                     val (hw, hh) = when (e.optString("shape")) { "", "RECT", "ROUND_RECT" -> 2f * ratio to 2f; "SQUARE" -> 2.5f to 2.5f; else -> 3f to 3f }
-                    place(if (trigger) InputElementKind.TRIGGER else InputElementKind.BUTTON, text.ifEmpty { if (chord.size > 1 && chord.size == bound.size) bound.joinToString("+") { label(it) }.take(80) else label(binding) }, cx, cy, hw * scale, hh * scale,
+                    place(if (trigger) InputElementKind.TRIGGER else InputElementKind.BUTTON, text.ifEmpty { if (chord.size > 1 && chord.size == bound.size) bound.joinToString("+") { label(it) }.take(80) else label(binding) }, cx, cy, hw.toDouble(), hh.toDouble(), scale,
                         action, shape, e.optBoolean("toggleSwitch"))
                 }
-                "D_PAD" -> place(InputElementKind.DPAD, text.ifEmpty { "D-pad" }, cx, cy, 7 * scale, 7 * scale, directionAction(bindings, InputElementKind.DPAD))
-                "STICK" -> place(InputElementKind.STICK, text.ifEmpty { "Stick" }, cx, cy, 6 * scale, 6 * scale, directionAction(bindings, InputElementKind.STICK))
+                "D_PAD" -> place(InputElementKind.DPAD, text.ifEmpty { "D-pad" }, cx, cy, 7.0, 7.0, scale, directionAction(bindings, InputElementKind.DPAD))
+                "STICK" -> place(InputElementKind.STICK, text.ifEmpty { "Stick" }, cx, cy, 6.0, 6.0, scale, directionAction(bindings, InputElementKind.STICK))
                 // Key directions stay keys; a trackpad sending gamepad sticks has no trackpad equivalent here, so it moves the pointer.
-                "TRACKPAD" -> place(InputElementKind.TRACKPAD, text.ifEmpty { "Trackpad" }, cx, cy, 6 * scale, 6 * scale,
+                "TRACKPAD" -> place(InputElementKind.TRACKPAD, text.ifEmpty { "Trackpad" }, cx, cy, 6.0, 6.0, scale,
                     directionAction(bindings, InputElementKind.TRACKPAD).takeIf { it is InputAction.Directions || it is InputAction.Pointer } ?: InputAction.Pointer())
                 "RANGE_BUTTON" -> {
                     // Winlator scrolls a window of [bindings.size] keys through the range; every key gets its own button here,
