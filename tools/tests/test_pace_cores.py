@@ -180,6 +180,15 @@ class GovernorTest(unittest.TestCase):
         self.assertIsNone(self.governor.parker.pid)
         self.assertTrue(all(cpus == ALL for cpus in self.cores.state.values()))
 
+    def test_uneven_frames_after_a_speedup_release(self):
+        self.run_for(4, 2 * VBLANK)
+        self.assertEqual(self.governor.parker.pid, self.PID)
+        for _ in range(8):
+            self.now += 0.5
+            self.feed.frames(*[VBLANK * v for _ in range(10) for v in (0.6, 0.8, 0.4)])
+            self.governor.tick()
+        self.assertIsNone(self.governor.parker.pid)
+
     def test_steady_speedup_keeps_the_game_parked(self):
         self.run_for(4, 2 * VBLANK)
         self.assertEqual(self.governor.parker.pid, self.PID)
