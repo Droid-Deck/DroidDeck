@@ -916,6 +916,38 @@ static void sync_input_toplevels(void) {
         wl_list_insert(g_input_toplevels.prev, &s->input_link);
 }
 
+static int zorder_rank(uint32_t hwnd, size_t *rank) {
+    if (!hwnd) return 0;
+    for (size_t i = 0; i < g_zorder_count; i++) {
+        if (g_zorder[i] != hwnd) continue;
+        *rank = i;
+        return 1;
+    }
+    return 0;
+}
+
+/* A newly mapped window keeps its desktop-owner rank if one is already reported. */
+static void insert_mapped_input(struct surface *s) {
+    size_t sr;
+    struct surface *t, *anchor = NULL;
+    int any_ranked = 0;
+    wl_list_remove(&s->input_link);
+    wl_list_init(&s->input_link);
+    if (!zorder_rank(s->hwnd, &sr) || toplevel_by_hwnd(s->hwnd) != s) {
+        wl_list_insert(g_input_toplevels.prev, &s->input_link);
+        return;
+    }
+    wl_list_for_each_reverse(t, &g_input_toplevels, input_link) {
+        size_t tr;
+        if (!zorder_rank(t->hwnd, &tr) || toplevel_by_hwnd(t->hwnd) != t) continue;
+        any_ranked = 1;
+        if (tr > sr) { anchor = t; break; }
+    }
+    if (anchor) wl_list_insert(&anchor->input_link, &s->input_link);
+    else if (any_ranked) wl_list_insert(&g_input_toplevels, &s->input_link);
+    else wl_list_insert(g_input_toplevels.prev, &s->input_link);
+}
+
 static void map_toplevel(struct surface *s) {
     int w, h;
     if (s->mapped) return;
@@ -931,9 +963,7 @@ static void map_toplevel(struct surface *s) {
     raise_kept_on_top();
     if (!g_desktop) g_key_target = s;
     apply_zorder();
-    wl_list_remove(&s->input_link);
-    wl_list_init(&s->input_link);
-    wl_list_insert(g_input_toplevels.prev, &s->input_link);
+    insert_mapped_input(s);
     text_input_begin_state_transition();
     note_key_target();
     /* A new window changes the live raw target; the text recipient stays where it was. */
