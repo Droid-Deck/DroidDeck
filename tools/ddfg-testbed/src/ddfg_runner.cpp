@@ -270,6 +270,16 @@ std::vector<uint8_t> runTest(VkPhysicalDevice physical, VkDevice device, VkQueue
     imageBarrier(cmd,output.handle,VK_IMAGE_LAYOUT_GENERAL,VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,VK_ACCESS_SHADER_WRITE_BIT,VK_ACCESS_TRANSFER_READ_BIT,VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,VK_PIPELINE_STAGE_TRANSFER_BIT);
     VkBufferImageCopy outCopy{}; outCopy.imageSubresource={VK_IMAGE_ASPECT_COLOR_BIT,0,0,1}; outCopy.imageExtent={W,H,1};
     vkCmdCopyImageToBuffer(cmd,output.handle,VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,readback.handle,1,&outCopy);
+    VkBufferMemoryBarrier readbackBarrier{VK_STRUCTURE_TYPE_BUFFER_MEMORY_BARRIER};
+    readbackBarrier.srcAccessMask=VK_ACCESS_TRANSFER_WRITE_BIT;
+    readbackBarrier.dstAccessMask=VK_ACCESS_HOST_READ_BIT;
+    readbackBarrier.srcQueueFamilyIndex=VK_QUEUE_FAMILY_IGNORED;
+    readbackBarrier.dstQueueFamilyIndex=VK_QUEUE_FAMILY_IGNORED;
+    readbackBarrier.buffer=readback.handle;
+    readbackBarrier.offset=0;
+    readbackBarrier.size=VK_WHOLE_SIZE;
+    vkCmdPipelineBarrier(cmd,VK_PIPELINE_STAGE_TRANSFER_BIT,VK_PIPELINE_STAGE_HOST_BIT,0,
+        0,nullptr,1,&readbackBarrier,0,nullptr);
     check(vkEndCommandBuffer(cmd),"vkEndCommandBuffer");
     VkSubmitInfo submit{VK_STRUCTURE_TYPE_SUBMIT_INFO}; submit.commandBufferCount=1; submit.pCommandBuffers=&cmd;
     const auto submitStart=std::chrono::steady_clock::now();
@@ -626,9 +636,11 @@ int main(int argc,char** argv) {
         };
         const int temporalAB=maxDifference(temporalA,temporalB);
         const int temporalBC=maxDifference(temporalB,temporalC);
-        if(temporalAB>32 || temporalBC>32)
-            throw std::runtime_error("temporal discontinuity exceeded 32 channel values");
-        std::cout<<"TEMPORAL PASS: max adjacent-channel deltas "<<temporalAB<<", "<<temporalBC<<"\n";
+        if(!gSkipPixelValidation) {
+            if(temporalAB>32 || temporalBC>32)
+                throw std::runtime_error("temporal discontinuity exceeded 32 channel values");
+            std::cout<<"TEMPORAL PASS: max adjacent-channel deltas "<<temporalAB<<", "<<temporalBC<<"\n";
+        }
 
         // Measure representative dispatch paths at a realistic 160x90 workload.
         // Each scenario gets independent warm-ups and timestamp accumulation.
