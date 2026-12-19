@@ -1,0 +1,78 @@
+From 834075bdee10fb0a1c7a7f499a0bb97162370b5d Mon Sep 17 00:00:00 2001
+From: maxjivi05 <maxjividen@gmail.com>
+Date: Wed, 2 Dec 2026 18:58:13 -0500
+Subject: [PATCH] Serve emulated proc files by the requested path when the host
+ returns a memfd
+
+Builds on StonkGuy's anti-cheat emulation from https://github.com/StonkGuy/FEX (eac-2611, MIT).
+---
+ .../LinuxEmulation/LinuxSyscalls/FileManagement.cpp   | 11 +++++++----
+ .../LinuxEmulation/LinuxSyscalls/FileManagement.h     |  2 +-
+ 2 files changed, 8 insertions(+), 5 deletions(-)
+
+diff --git a/Source/Tools/LinuxEmulation/LinuxSyscalls/FileManagement.cpp b/Source/Tools/LinuxEmulation/LinuxSyscalls/FileManagement.cpp
+index 62b6a2d27..b76e96e58 100644
+--- a/Source/Tools/LinuxEmulation/LinuxSyscalls/FileManagement.cpp
++++ b/Source/Tools/LinuxEmulation/LinuxSyscalls/FileManagement.cpp
+@@ -785,7 +785,7 @@ static int OpenatWithoutOpenat2(int DirFD, const char* Pathname, int Flags, uint
+   return ::syscall(SYSCALL_DEF(openat), DirFD, Resolved, Flags, Mode);
+ }
+ 
+-bool FileManager::ReplaceEmuFd(int fd, int flags, uint32_t mode) {
++bool FileManager::ReplaceEmuFd(int fd, int flags, uint32_t mode, const char* RequestedPath) {
+   char Tmp[PATH_MAX + 1];
+ 
+   if (fd < 0) {
+@@ -801,6 +801,9 @@ bool FileManager::ReplaceEmuFd(int fd, int flags, uint32_t mode) {
+ 
+   // And try to open via EmuFD
+   auto EmuFd = EmuFD.Open(Tmp, flags, mode);
++  if (EmuFd == -1 && RequestedPath && RequestedPath[0] == '/' && strncmp(Tmp, "/memfd:", 7) == 0) {
++    EmuFd = EmuFD.Open(RequestedPath, flags, mode);
++  }
+   if (EmuFd == -1) {
+     return false;
+   }
+@@ -841,7 +844,7 @@ uint64_t FileManager::Open(const char* pathname, int flags, uint32_t mode) {
+       fd = ::open(SelfPath, flags, mode);
+     }
+ 
+-    ReplaceEmuFd(fd, flags, mode);
++    ReplaceEmuFd(fd, flags, mode, SelfPath);
+   } else {
+     fd = ::open(SelfPath, flags, mode);
+   }
+@@ -1135,7 +1138,7 @@ uint64_t FileManager::Openat([[maybe_unused]] int dirfs, const char* pathname, i
+       fd = ::syscall(SYSCALL_DEF(openat), dirfs, SelfPath, flags, mode);
+     }
+ 
+-    ReplaceEmuFd(fd, flags, mode);
++    ReplaceEmuFd(fd, flags, mode, SelfPath);
+   } else {
+     fd = ::syscall(SYSCALL_DEF(openat), dirfs, SelfPath, flags, mode);
+   }
+@@ -1173,7 +1176,7 @@ uint64_t FileManager::Openat2(int dirfs, const char* pathname, FEX::HLE::open_ho
+       fd = ::syscall(SYSCALL_DEF(openat2), dirfs, SelfPath, how, usize);
+     }
+ 
+-    ReplaceEmuFd(fd, how->flags, how->mode);
++    ReplaceEmuFd(fd, how->flags, how->mode, SelfPath);
+   } else {
+     fd = ::syscall(SYSCALL_DEF(openat2), dirfs, SelfPath, how, usize);
+   }
+diff --git a/Source/Tools/LinuxEmulation/LinuxSyscalls/FileManagement.h b/Source/Tools/LinuxEmulation/LinuxSyscalls/FileManagement.h
+index b11f096f7..a86539972 100644
+--- a/Source/Tools/LinuxEmulation/LinuxSyscalls/FileManagement.h
++++ b/Source/Tools/LinuxEmulation/LinuxSyscalls/FileManagement.h
+@@ -102,7 +102,7 @@ public:
+   fextl::string GetEmulatedPath(const char* pathname, bool FollowSymlink = false) const;
+   fextl::string GetHostPath(fextl::string& Path, bool AliasedOnly) const;
+ 
+-  bool ReplaceEmuFd(int fd, int flags, uint32_t mode);
++  bool ReplaceEmuFd(int fd, int flags, uint32_t mode, const char* RequestedPath);
+ 
+ #if defined(ASSERTIONS_ENABLED) && ASSERTIONS_ENABLED
+   void TrackFEXFD(int FD) noexcept {
+-- 
+2.43.0
+
