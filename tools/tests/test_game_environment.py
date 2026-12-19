@@ -4264,3 +4264,114 @@ class ForceSsbsTest(unittest.TestCase):
                 self.assertEqual(MODULE["force_ssbs"]([str(x86 / "proton")], on), on)
             finally:
                 g["SSBS_LIB"] = old
+
+
+class UnhobblexPhysxTest(unittest.TestCase):
+
+    def test_unhobblex_applied_to_borderlands2(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            game_dir = Path(tmp) / "Binaries/Win32"
+            game_dir.mkdir(parents=True)
+            exe = game_dir / "Borderlands2.exe"
+            exe.write_bytes(b"MZ" + b"\0" * 100)
+            loader = game_dir / "PhysXLoader.dll"
+            loader.write_bytes(b"stock_physx_loader_bytes")
+
+            env, extra, notes = MODULE["engine_fixes"](str(exe), [], "49520")
+            self.assertIn("PXPAR", env)
+            self.assertEqual(env["PXPAR_PHYSX_PROCESSOR"], "cpu")
+            self.assertIn("physxloader=n,b", env["WINEDLLOVERRIDES"])
+            self.assertTrue(any("UnhobbleX PhysX" in n for n in notes))
+
+            # Verify local loader replacement and backup
+            orig = game_dir / "PhysXLoader.dll.orig"
+            self.assertTrue(orig.exists())
+            self.assertEqual(orig.read_bytes(), b"stock_physx_loader_bytes")
+            self.assertTrue(loader.exists())
+            self.assertIn(b"physx_loader attach", loader.read_bytes())
+
+            # Second run should detect it's already UnhobbleX and not re-backup
+            _, _, notes2 = MODULE["engine_fixes"](str(exe), [], "49520")
+            self.assertEqual(orig.read_bytes(), b"stock_physx_loader_bytes")
+            self.assertFalse(any("UnhobbleX PhysX loader installed" in n for n in notes2))
+
+    def test_unhobblex_start_modes(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            exe = Path(tmp) / "MetroLL.exe"
+            exe.write_bytes(b"MZ")
+            env, _, _ = MODULE["engine_fixes"](str(exe), [], "43160")
+            self.assertEqual(env.get("PXPAR_LL_START_MODE"), "2")
+
+            exe_cryo = Path(tmp) / "cryostasis.exe"
+            exe_cryo.write_bytes(b"MZ")
+            env_cryo, _, _ = MODULE["engine_fixes"](str(exe_cryo), [], "")
+            self.assertEqual(env_cryo.get("PXPAR_CRYO_START_MODE"), "2")
+
+    def test_unrelated_game_not_touched(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            exe = Path(tmp) / "hl2.exe"
+            exe.write_bytes(b"MZ")
+            env, _, notes = MODULE["engine_fixes"](str(exe), [], "220")
+            self.assertNotIn("PXPAR", env)
+
+    def test_physx_game_config_borderlands2(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            prefix = Path(tmp) / "compat"
+            pfx = prefix / "pfx"
+            cfg_dir = pfx / "drive_c/users/steamuser/Documents/My Games/Borderlands 2/WillowGame/Config"
+            cfg_dir.mkdir(parents=True)
+            ini = cfg_dir / "WillowEngine.ini"
+            ini.write_text("[SystemSettings]\nFullscreen=True\n", encoding="utf-8")
+
+            exe = Path(tmp) / "Borderlands2.exe"
+            exe.write_bytes(b"MZ")
+            MODULE["physx_game_config"](str(exe), {"STEAM_COMPAT_DATA_PATH": str(prefix)})
+
+            text = ini.read_text(encoding="utf-8")
+            self.assertIn("PhysXLevel=2", text)
+            self.assertIn("Fullscreen=True", text)
+
+    def test_physx_game_config_metro(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            prefix = Path(tmp) / "compat"
+            pfx = prefix / "pfx"
+            cfg_dir = pfx / "drive_c/users/steamuser/AppData/Local/4A Games/Metro 2033"
+            cfg_dir.mkdir(parents=True)
+            cfg = cfg_dir / "user.cfg"
+            cfg.write_text("r_fullscreen on\nph_advanced_physX 0\n", encoding="utf-8")
+
+            exe = Path(tmp) / "metro2033.exe"
+            exe.write_bytes(b"MZ")
+            MODULE["physx_game_config"](str(exe), {"STEAM_COMPAT_DATA_PATH": str(prefix)})
+
+            text = cfg.read_text(encoding="utf-8")
+            self.assertIn("ph_advanced_physX 1", text)
+            self.assertNotIn("ph_advanced_physX 0", text)
+
+            # Also verify Metro LL nested profile directory
+            ll_dir = pfx / "drive_c/users/steamuser/AppData/Local/4A Games/Metro LL/profile123"
+            ll_dir.mkdir(parents=True)
+            ll_cfg = ll_dir / "user.cfg"
+            ll_cfg.write_text("ph_advanced_physX 0\n", encoding="utf-8")
+
+            exe_ll = Path(tmp) / "MetroLL.exe"
+            exe_ll.write_bytes(b"MZ")
+            MODULE["physx_game_config"](str(exe_ll), {"STEAM_COMPAT_DATA_PATH": str(prefix)})
+            self.assertIn("ph_advanced_physX 1", ll_cfg.read_text(encoding="utf-8"))
+
+    def test_borderlands_launcher_bypass(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            folder = Path(tmp)
+            bat = folder / ".droiddeck-launch.bat"
+            bat.write_text('rem\r\n"%~dp0Binaries\\Win32\\Launcher.exe" %*\r\n', encoding="utf-8")
+            sidecar = folder / ".droiddeck-store.json"
+            sidecar.write_text('{"exe": "Binaries/Win32/Launcher.exe"}', encoding="utf-8")
+            bl2 = folder / "Binaries/Win32/Borderlands2.exe"
+            bl2.parent.mkdir(parents=True)
+            bl2.write_bytes(b"MZ")
+
+            MODULE["borderlands_launcher_bypass"](["proton", "waitforexitandrun", str(bat)])
+
+            self.assertIn("Borderlands2.exe", bat.read_text(encoding="utf-8"))
+            self.assertNotIn("Launcher.exe", bat.read_text(encoding="utf-8"))
+            self.assertIn("Borderlands2.exe", sidecar.read_text(encoding="utf-8"))

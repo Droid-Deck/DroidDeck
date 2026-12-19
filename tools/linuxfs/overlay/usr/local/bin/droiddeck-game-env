@@ -6,6 +6,7 @@ import os
 import platform
 import re
 import runpy
+import shutil
 import signal
 import stat
 import struct
@@ -368,6 +369,109 @@ def little_nightmares_threads(game):
         return {"PROTONFIXES_DISABLE": "1"}, [], "Little Nightmares: umu-protonfixes off (its -onethread puts the game and renderer on one thread)"
 
 
+UNHOBBLEX_LOADER = "/usr/local/lib/droiddeck-unhobblex/PhysXLoader.dll"
+UNHOBBLEX_MARKER = b"physx_loader attach"
+PHYSX_GAMES = {
+    "49520": "Borderlands 2",
+    "35140": "Batman: Arkham Asylum GOTY",
+    "200260": "Batman: Arkham City GOTY",
+    "43110": "Metro 2033",
+    "43160": "Metro: Last Light",
+    "50130": "Mafia II",
+    "50280": "Mafia II Demo",
+    "17410": "Mirror's Edge",
+}
+PHYSX_STEMS = {
+    "borderlands2",
+    "shippingpc-bmgame",
+    "batmanac",
+    "metro2033",
+    "metroll",
+    "mafia2",
+    "mirrorsedge",
+    "cryostasis",
+}
+
+
+def unhobblex_loader_source():
+    if os.path.isfile(UNHOBBLEX_LOADER):
+        return UNHOBBLEX_LOADER
+    repo = Path(__file__).resolve().parents[2] / "usr/local/lib/droiddeck-unhobblex/PhysXLoader.dll"
+    if repo.is_file():
+        return str(repo)
+    return None
+
+
+def setup_local_unhobblex(exe):
+    source = unhobblex_loader_source()
+    if not source:
+        return None
+    folder = os.path.dirname(exe)
+    found = None
+    try:
+        with os.scandir(folder) as entries:
+            for entry in entries:
+                if entry.name.lower() == "physxloader.dll" and entry.is_file():
+                    found = entry.path
+                    break
+    except OSError:
+        return None
+    if not found:
+        return None
+    try:
+        with open(found, "rb") as f:
+            head = f.read(2 << 20)
+        if UNHOBBLEX_MARKER in head:
+            return None
+        orig = os.path.join(folder, "PhysXLoader.dll.orig")
+        if not os.path.exists(orig):
+            shutil.copy2(found, orig)
+        staged = os.path.join(folder, ".PhysXLoader.dll.tmp")
+        shutil.copy2(source, staged)
+        os.replace(staged, found)
+        return "UnhobbleX PhysX loader installed (original backed up to PhysXLoader.dll.orig)"
+    except OSError as err:
+        return "UnhobbleX loader copy skipped (%s)" % err
+
+
+@fix
+def unhobblex_physx(game):
+    is_physx = (
+        game.app_id in PHYSX_GAMES
+        or game.stem in PHYSX_STEMS
+        or "physxloader.dll" in game.files
+        or "physxcore.dll" in game.files
+    )
+    if not is_physx:
+        return
+    local_note = setup_local_unhobblex(game.exe)
+    try:
+        cores = len(os.sched_getaffinity(0))
+    except (AttributeError, OSError):
+        cores = os.cpu_count() or 4
+    threads = str(min(32, max(2, cores)))
+    env = {
+        "PXPAR": threads,
+        "PXPAR_PHYSX_PROCESSOR": "cpu",
+        "WINEDLLOVERRIDES": "physxloader=n,b",
+    }
+    if game.stem in ("metroll",) or game.app_id == "43160":
+        env["PXPAR_LL_START_MODE"] = "2"
+    elif game.stem in ("cryostasis",):
+        env["PXPAR_CRYO_START_MODE"] = "2"
+    elif game.stem in ("shippingpc-bmgame", "batmanac") or game.app_id in ("35140", "200260"):
+        env["PXPAR_ARKHAM_START_MODE"] = "2"
+    elif game.stem in ("mafia2",) or game.app_id in ("50130", "50280"):
+        env["PXPAR_MAFIA_START_MODE"] = "2"
+    elif game.stem in ("mirrorsedge",) or game.app_id == "17410":
+        env["PXPAR_ME_START_MODE"] = "2"
+
+    note = "UnhobbleX PhysX enabled: %s threads on CPU (Mode 2 Exact)" % threads
+    if local_note:
+        note += "; " + local_note
+    return env, [], note
+
+
 def names_module(overrides, names):
     for entry in (overrides or "").split(";"):
         if "=" in entry and names & {re.sub(r"^\*|\.dll$", "", name.lower()) for name in re.split(r"[, \t]", entry.split("=", 1)[0])}:
@@ -383,6 +487,37 @@ def keyboard_helper_off(env):
     return "tabtip.exe off (it only opens Steam's keyboard with SteamDeck=1, and its UI Automation calls crash games)"
 
 
+def borderlands_launcher_bypass(command):
+    if len(command) <= 2:
+        return
+    bat = command[2]
+    if not bat.endswith(STORE_LAUNCHER) or not os.path.isfile(bat):
+        return
+    folder = os.path.dirname(bat)
+    bl2 = os.path.join(folder, "Binaries", "Win32", "Borderlands2.exe")
+    if not os.path.isfile(bl2):
+        return
+    try:
+        with open(bat, "r", encoding="utf-8", errors="replace") as f:
+            text = f.read()
+        if "Binaries\\Win32\\Launcher.exe" in text or "Binaries/Win32/Launcher.exe" in text:
+            fixed = text.replace("Binaries\\Win32\\Launcher.exe", "Binaries\\Win32\\Borderlands2.exe")
+            fixed = fixed.replace("Binaries/Win32/Launcher.exe", "Binaries/Win32/Borderlands2.exe")
+            with open(bat, "w", encoding="utf-8") as f:
+                f.write(fixed)
+            print("droiddeck-game-env: Borderlands 2: bypassed Launcher.exe -> Borderlands2.exe in %s" % os.path.basename(bat), file=sys.stderr)
+        sidecar_path = os.path.join(folder, STORE_SIDECAR)
+        if os.path.isfile(sidecar_path):
+            with open(sidecar_path, "r", encoding="utf-8") as f:
+                data = json.load(f)
+            if "Launcher.exe" in data.get("exe", ""):
+                data["exe"] = data["exe"].replace("Launcher.exe", "Borderlands2.exe")
+                with open(sidecar_path, "w", encoding="utf-8") as f:
+                    json.dump(data, f, indent=2)
+    except OSError:
+        pass
+
+
 def skip_red_launcher(command):
     if len(command) > 2 and os.path.basename(command[2]).lower() == "redprelauncher.exe":
         game = os.path.join(os.path.dirname(command[2]), "bin", "x64", "Cyberpunk2077.exe")
@@ -395,14 +530,15 @@ def skip_red_launcher(command):
 DQM4_MESH_DETAIL = {"r.SkeletalMeshLODBias": "-4", "r.SkeletalMeshLODRadiusScale": "0.25"}
 
 
-def with_system_settings(text, settings):
+def with_ini_section(text, section_name, settings):
     lines = text.splitlines()
+    sec_header = "[%s]" % section_name
     try:
-        section = lines.index("[SystemSettings]")
+        section = lines.index(sec_header)
     except ValueError:
         if lines and lines[-1].strip():
             lines.append("")
-        lines.append("[SystemSettings]")
+        lines.append(sec_header)
         section = len(lines) - 1
     end = next((i for i in range(section + 1, len(lines)) if lines[i].startswith("[")), len(lines))
     block = [line for line in lines[section + 1:end] if line.split("=", 1)[0].strip() not in settings]
@@ -411,6 +547,83 @@ def with_system_settings(text, settings):
     block += ["%s=%s" % item for item in settings.items()]
     tail = lines[end:]
     return "\n".join(lines[:section + 1] + block + ([""] if tail else []) + tail) + "\n"
+
+
+def with_system_settings(text, settings):
+    return with_ini_section(text, "SystemSettings", settings)
+
+
+def physx_game_config(exe, env):
+    stem = Path(store_game_exe(exe)).stem.lower()
+    prefix = Path(env.get("STEAM_COMPAT_DATA_PATH", "/nonexistent")) / "pfx"
+    if not prefix.is_dir():
+        return
+    users = prefix / "drive_c/users"
+    if not users.is_dir():
+        return
+    if stem == "borderlands2":
+        for u in users.iterdir():
+            config = u / "Documents/My Games/Borderlands 2/WillowGame/Config/WillowEngine.ini"
+            if config.is_file():
+                try:
+                    text = config.read_text(encoding="utf-8", errors="replace")
+                    updated = with_system_settings(text, {"PhysXLevel": "2"})
+                    if updated != text:
+                        config.write_text(updated, encoding="utf-8")
+                        print("droiddeck-game-env: Borderlands 2: PhysXLevel=2 set in WillowEngine.ini", file=sys.stderr)
+                except OSError as error:
+                    print("droiddeck-game-env: Borderlands 2 PhysX configuration left as is (%s)" % error, file=sys.stderr)
+    elif stem == "mirrorsedge":
+        for u in users.iterdir():
+            config = u / "Documents/EA Games/Mirror's Edge/TdGame/Config/TdEngine.ini"
+            if config.is_file():
+                try:
+                    text = config.read_text(encoding="utf-8", errors="replace")
+                    updated = with_system_settings(text, {"PhysXEnhanced": "True"})
+                    if updated != text:
+                        config.write_text(updated, encoding="utf-8")
+                        print("droiddeck-game-env: Mirror's Edge: PhysXEnhanced=True set in TdEngine.ini", file=sys.stderr)
+                except OSError as error:
+                    print("droiddeck-game-env: Mirror's Edge PhysX configuration left as is (%s)" % error, file=sys.stderr)
+    elif stem in ("metro2033", "metroll"):
+        for cfg in users.glob("*/AppData/Local/4A Games/**/user.cfg"):
+            if cfg.is_file():
+                try:
+                    text = cfg.read_text(encoding="utf-8", errors="replace")
+                    lines = text.splitlines()
+                    found = False
+                    new_lines = []
+                    for line in lines:
+                        if line.strip().startswith("ph_advanced_physX"):
+                            new_lines.append("ph_advanced_physX 1")
+                            found = True
+                        else:
+                            new_lines.append(line)
+                    if not found:
+                        new_lines.append("ph_advanced_physX 1")
+                    updated = "\n".join(new_lines) + "\n"
+                    if updated != text:
+                        cfg.write_text(updated, encoding="utf-8")
+                        print("droiddeck-game-env: Metro: ph_advanced_physX 1 set in %s" % cfg.name, file=sys.stderr)
+                except OSError as error:
+                    print("droiddeck-game-env: Metro PhysX configuration left as is (%s)" % error, file=sys.stderr)
+    elif stem in ("shippingpc-bmgame", "batmanac"):
+        patterns = [
+            "*/Documents/Square Enix/Batman Arkham Asylum GOTY/BmGame/Config/BmEngine.ini",
+            "*/Documents/WB Games/Batman Arkham City GOTY/BmGame/Config/UserEngine.ini",
+            "*/Documents/WB Games/Batman Arkham City GOTY/BmGame/Config/BmEngine.ini",
+        ]
+        for pat in patterns:
+            for cfg in users.glob(pat):
+                if cfg.is_file():
+                    try:
+                        text = cfg.read_text(encoding="utf-8", errors="replace")
+                        updated = with_ini_section(text, "Engine.Engine", {"PhysXLevel": "2"})
+                        if updated != text:
+                            cfg.write_text(updated, encoding="utf-8")
+                            print("droiddeck-game-env: Batman: PhysXLevel=2 set in %s" % cfg.name, file=sys.stderr)
+                    except OSError as error:
+                        print("droiddeck-game-env: Batman PhysX configuration left as is (%s)" % error, file=sys.stderr)
 
 
 # The game ignores -ini: overrides and deletes a writable Engine.ini after reading it, so this runs at every launch.
@@ -1802,10 +2015,12 @@ def main():
             game_images(env)
         fixes = {}
         if waiting:
+            borderlands_launcher_bypass(command)
             command = skip_red_launcher(command)
             if len(command) > 2:
                 death_stranding_allocator(app_id, command[2])
                 dragon_quest_monsters_4_mesh_detail(command[2], effective_env)
+                physx_game_config(command[2], effective_env)
             ubisoft_overlay_off(env)
             project_zomboid_jvm(command)
             fixes, extra, notes = engine_fixes(command[2], command[3:], app_id) if len(command) > 2 else ({}, [], [])
