@@ -339,15 +339,19 @@ class BottomDesktopPanel(
     private fun showState() {
         val previous = state.value
         val next = BottomDesktop.state
-        if (previous == BottomDesktop.State.RUNNING && next != BottomDesktop.State.RUNNING)
+        if (previous == BottomDesktop.State.RUNNING && next != BottomDesktop.State.RUNNING) {
+            swallowTextPresses()
             retireRawKeyHolds()
+        }
         state.value = next
         status.visibility = if (next == BottomDesktop.State.RUNNING) View.GONE else View.VISIBLE
     }
 
     private fun retireRawKeyHolds() {
         if (rawKeyHolds.isEmpty()) return
-        for (hold in rawKeyHolds.values) {
+        for ((evdev, hold) in rawKeyHolds) {
+            // The compositor process can survive a guest-only restart: release its held keys.
+            BottomDesktop.sendKey(evdev, false)
             cancelledPresses.getOrPut(hold.pressKey) { HashSet() }.add(hold.downTime)
         }
         rawKeyHolds.clear()

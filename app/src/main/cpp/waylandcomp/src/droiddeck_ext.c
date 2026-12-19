@@ -134,6 +134,10 @@ void droiddeck_host_clipboard_text(const char *utf8, int len) {
 void droiddeck_host_text_commit(const char *utf8, int len) {
     host_post(HOST_TEXT_COMMIT, utf8, len > 0 ? (size_t)len : 0, 0, 0);
 }
+void droiddeck_host_text_commit_batch(const char *utf8, int len, uint32_t batch) {
+    host_post_from_epoch_full(HOST_TEXT_COMMIT, utf8, len > 0 ? (size_t)len : 0, 0, 0,
+                              text_input_generation(), batch, droiddeck_ime_target_epoch(), 0, 0, 0);
+}
 void droiddeck_host_text_commit_from(const char *utf8, int len, uint32_t generation, uint32_t batch) {
     host_post_from(HOST_TEXT_COMMIT, utf8, len > 0 ? (size_t)len : 0, 0, 0, generation, batch);
 }
@@ -284,7 +288,11 @@ static void discard_queued_submit(uint32_t batch) {
         }
         struct host_msg *next = m->next;
         int *held = m->a == KEY_ENTER ? &enter_held : m->a == KEY_KPENTER ? &key_pad_enter_held : NULL;
-        if (soft_submit || (m->kind == HOST_KEY && held && (m->b != 0 || !*held))) {
+        int tagged_accepted = m->kind == HOST_KEY && m->key_token != 0 && m->a >= 0 &&
+                              m->a < DROIDDECK_EVDEV_KEY_MAX &&
+                              g_tagged_key_owner[m->a] == m->key_token;
+        if (soft_submit || (m->kind == HOST_KEY && held && !tagged_accepted &&
+                            (m->b != 0 || !*held))) {
             if (prev) prev->next = next; else g_head = next;
             if (g_tail == m) g_tail = prev;
             free(m->text);
