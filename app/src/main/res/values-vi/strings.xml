@@ -645,7 +645,7 @@
     <string name="perf_menu_fan_off_hint">Game Space bật quạt mỗi khi DroidDeck đang mở. Tùy chọn này giữ quạt tắt ở màn hình chính và menu Steam. Cài đặt quạt của Game Space sẽ áp dụng lại khi trò chơi bắt đầu.</string>
     <string name="perf_fixes">Các bản sửa phiên</string>
     <string name="perf_sysmem">Turnip: render sysmem</string>
-    <string name="perf_sysmem_hint">Áp dụng cho ứng dụng Steam và trò chơi. Bắt buộc trên Adreno 710/720/722.</string>
+    <string name="perf_sysmem_hint">Áp dụng cho ứng dụng Steam. Bắt buộc trên Adreno 710/720.</string>
     <string name="perf_xalia">Bỏ qua trình trợ giúp xalia của Steam</string>
     <string name="perf_fastsync">droiddeck-ntsync</string>
     <string name="perf_fastsync_hint">Một bản thay thế ở không gian người dùng cho driver ntsync của Linux. Khi đang bật, Proton dùng nó thay cho droiddeck-esync và droiddeck-fsync. Hoạt động với Proton Experimental ARM64, GE-Proton và proton-cachyos. Áp dụng từ phiên sau.</string>

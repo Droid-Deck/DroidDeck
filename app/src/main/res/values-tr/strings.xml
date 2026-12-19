@@ -647,7 +647,7 @@
     <string name="perf_menu_fan_off_hint">Game Space, DroidDeck açık olduğu sürece fanı çalıştırır. Bu seçenek fanı ana ekranda ve Steam menülerinde kapalı tutar. Bir oyun başladığında Game Space fan ayarı yeniden geçerli olur.</string>
     <string name="perf_fixes">Oturum düzeltmeleri</string>
     <string name="perf_sysmem">Turnip: sysmem işleme</string>
-    <string name="perf_sysmem_hint">Steam istemcisi ve oyunlar için geçerlidir. Adreno 710/720/722\'de gereklidir.</string>
+    <string name="perf_sysmem_hint">Steam istemcisi için geçerlidir. Adreno 710/720\'de gereklidir.</string>
     <string name="perf_xalia">Steam\'in xalia yardımcısını atla</string>
     <string name="perf_fastsync">droiddeck-ntsync</string>
     <string name="perf_fastsync_hint">Linux ntsync sürücüsünün kullanıcı alanında çalışan bir yedeği. Açıkken Proton, droiddeck-esync ve droiddeck-fsync yerine bunu kullanır. Proton Experimental ARM64, GE-Proton ve proton-cachyos ile çalışır. Sonraki oturumda uygulanır.</string>

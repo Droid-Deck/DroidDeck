@@ -4,23 +4,19 @@ import org.junit.Assert.assertEquals
 import org.junit.Test
 
 class TurnipEnvironmentTest {
-    @Test fun sysmemSettingAppliesToGames() {
-        assertEquals(listOf("DROIDDECK_GAME_TU_DEBUG=sysmem"), TurnipEnvironment.gameEnvironment(null, false, true, emptyList()))
+    @Test fun sysmemSettingDoesNotForceGames() {
+        assertEquals(listOf("DROIDDECK_GAME_TU_DEBUG="), TurnipEnvironment.gameEnvironment(null, false, emptyList()))
     }
 
-    @Test fun disablingSysmemKeepsTheDriverDefault() {
-        assertEquals(listOf("DROIDDECK_GAME_TU_DEBUG="), TurnipEnvironment.gameEnvironment(null, false, false, emptyList()))
-    }
-
-    @Test fun overrideWinsOverTheSetting() {
-        assertEquals(listOf("DROIDDECK_GAME_TU_DEBUG=nolrz"), TurnipEnvironment.gameEnvironment("nolrz", false, true, emptyList()))
+    @Test fun overrideWinsOverDefault() {
+        assertEquals(listOf("DROIDDECK_GAME_TU_DEBUG=nolrz"), TurnipEnvironment.gameEnvironment("nolrz", false, emptyList()))
     }
 
     @Test fun sysmemDriverForcesSysmem() {
-        assertEquals(listOf("DROIDDECK_GAME_TU_DEBUG=sysmem"), TurnipEnvironment.gameEnvironment(null, true, false, emptyList()))
+        assertEquals(listOf("DROIDDECK_GAME_TU_DEBUG=sysmem"), TurnipEnvironment.gameEnvironment(null, true, emptyList()))
     }
 
     @Test fun gameEnvironmentOverrideWins() {
-        assertEquals(emptyList<String>(), TurnipEnvironment.gameEnvironment(null, false, true, listOf("TU_DEBUG=nolrz")))
+        assertEquals(emptyList<String>(), TurnipEnvironment.gameEnvironment(null, false, listOf("TU_DEBUG=nolrz")))
     }
 }

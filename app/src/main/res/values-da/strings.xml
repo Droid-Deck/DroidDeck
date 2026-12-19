@@ -647,7 +647,7 @@
     <string name="perf_menu_fan_off_hint">Game Space kører blæseren, når DroidDeck er åben. Dette holder den slukket på startskærmen og i Steams menuer. Game Spaces blæserindstilling gælder igen, når et spil starter.</string>
     <string name="perf_fixes">Sessionsrettelser</string>
     <string name="perf_sysmem">Turnip: sysmem-rendering</string>
-    <string name="perf_sysmem_hint">Gælder Steam-klienten og spil. Påkrævet på Adreno 710/720/722.</string>
+    <string name="perf_sysmem_hint">Gælder Steam-klienten. Påkrævet på Adreno 710/720.</string>
     <string name="perf_xalia">Spring Steams xalia-hjælper over</string>
     <string name="perf_fastsync">droiddeck-ntsync</string>
     <string name="perf_fastsync_hint">En stand-in til ntsync-driveren i Linux-kernen, i brugerrum. Mens den er til, bruger Proton den i stedet for droiddeck-esync og droiddeck-fsync. Fungerer med Proton Experimental ARM64, GE-Proton og proton-cachyos. Gælder fra næste session.</string>
