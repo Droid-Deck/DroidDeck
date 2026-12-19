@@ -90,6 +90,43 @@ environment entries and is intentionally narrower than **Reset game profile**.
 Values are literal strings, with no shell expansion; quotes are only needed when
 the consuming program expects them.
 
+## Call of Duty 4 single player
+
+The Steam release of Call of Duty 4 (7940) searches for `Steam.dll` beside
+`iw3sp.exe` and in its parent folders. It does not find the copy in Proton's
+Windows Steam folder. This can stop startup with "Application load error (0x02)".
+
+The launcher checks that the 32-bit executable is in the install directory
+listed in the game's manifest in a Steam library. Selecting prefix 7940 for
+another program does not enable this workaround. If a launch already uses a
+temporary DLL in that directory, a second launch stops. Try again after the
+first launch exits.
+
+For direct launches, the client that selected Proton supplies the loader,
+even if launch options change the prefix.
+The x64 Steam bridge uses the original x64 client. Game profile edits do
+not change the loader source.
+
+For a verified launch, DroidDeck copies the Steam client's own 32-bit
+`legacycompat/Steam.dll` to a private folder in the game directory. It moves
+the complete file next to the executable only if the name is free. A full disk
+cannot leave a partial DLL there. After Proton exits, DroidDeck reuses the private
+folder to remove only its own unchanged copy.
+An interrupted session can leave a copy behind. If the game has no `Steam.dll`
+and cleanup left one in a private folder, the next launch stops and logs its
+path. Inspect that file manually. Recover a known installation or verify the
+game files in Steam. Do not install an unknown DLL. The launcher never replaces
+an existing copy. Multiplayer and other games do not use this workaround.
+
+The launcher checks for other spellings such as `STEAM.DLL` before it moves
+a file and again before it starts Proton. The no-replace rename is atomic
+only for the exact name. Do not update the game during launch.
+
+The temporary copy must be read-only before publication. If the volume ignores
+mode changes (possible on NTFS or FUSE mounts), the launch stops. The launcher
+keeps a file if its permissions change. This does not prevent a privileged
+writer from changing and then restoring the permissions.
+
 ## Saved compatibility mappings
 
 The file-backed `steam-compatibility` writer applies planned changes in a batch,
