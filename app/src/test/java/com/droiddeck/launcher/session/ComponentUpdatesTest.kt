@@ -247,12 +247,15 @@ class ComponentUpdatesTest {
 
     @Test fun aLineWithAnUnfinishedRollbackTakesNoNewerBuildUntilItIsApplied() {
         assertTrue(ComponentUpdater.rollingBack(JSONObject().put("restore", JSONObject().put("proton", "DD-dxvk-2.5.wcp"))))
+        assertTrue(ComponentUpdater.rollingBack(JSONObject().put("restoreTargets", JSONObject().put("proton", JSONObject().put("to", "DD-dxvk-2.4.wcp")))))
         assertTrue(ComponentUpdater.rollingBack(JSONObject().put("pendingNote", "rolled back")))
         assertFalse(ComponentUpdater.rollingBack(JSONObject().put("restore", JSONObject()).put("current", "DD-dxvk-2.4.wcp")))
     }
 
     @Test fun aRemovedProtonNoLongerHoldsItsLineInARollback() {
-        val line = JSONObject().put("restore", JSONObject().put("gone", "DD-dxvk-2.5.wcp"))
+        val line = JSONObject()
+            .put("restore", JSONObject().put("gone", "DD-dxvk-2.5.wcp"))
+            .put("restoreTargets", JSONObject().put("gone", JSONObject().put("to", "DD-dxvk-2.4.wcp")))
         val state = JSONObject().put("lines", JSONObject().put("dxvk", line))
         ComponentUpdater.dropRemoved(state, emptyList())
         assertFalse(ComponentUpdater.rollingBack(line))
