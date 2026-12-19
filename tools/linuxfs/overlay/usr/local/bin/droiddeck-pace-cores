@@ -17,6 +17,7 @@ RELEASE_LATE_SHARE = 0.05
 SLOWER = 1.04
 MAX_INTERVAL = 1e9 / 30
 SPREAD = 0.08
+RELEASE_SPREAD = 2
 BACKOFF = 30.0
 BACKOFF_MAX = 600.0
 
@@ -96,6 +97,18 @@ def late_share(intervals, period):
     return sum(1 for value in intervals if value > LATE * period) / len(intervals)
 
 
+def spread_beyond(intervals, held, factor):
+    ordered = sorted(intervals)
+    return (ordered[len(ordered) // 10] < (1 - factor * SPREAD) * held
+            or ordered[len(ordered) * 9 // 10] > (1 + factor * SPREAD) * held)
+
+
+def uneven(intervals, factor):
+    ordered = sorted(intervals)
+    low, high = ordered[len(ordered) // 10], ordered[len(ordered) * 9 // 10]
+    return high - low > factor * SPREAD * median(ordered)
+
+
 def paced_interval(intervals):
     """The interval of a game a cap holds at 30 fps or more; a starved or uncapped game spreads."""
     if len(intervals) < 2:
@@ -104,7 +117,7 @@ def paced_interval(intervals):
     held = ordered[len(ordered) // 2]
     if held > 1.04 * MAX_INTERVAL:
         return None
-    if ordered[len(ordered) // 10] < (1 - SPREAD) * held or ordered[len(ordered) * 9 // 10] > (1 + SPREAD) * held:
+    if spread_beyond(intervals, held, 1):
         return None
     if late_share(intervals, held) > PACED_LATE_SHARE:
         return None
@@ -188,6 +201,7 @@ class Governor:
         self.window = []
         self.since = None
         self.held = None
+        self.uneven_polls = 0
         self.blocked = {}
 
     def tick(self):
@@ -201,10 +215,12 @@ class Governor:
                 self.release(now, "focus left the game", backoff=False)
             self.pid = None if steam else pid
             self.window, self.since = [], now
+            self.uneven_polls = 0
             return
         self.window.extend((now, value) for value in intervals)
         if self.parker.pid is None and not intervals:
             self.window, self.since = [], now
+            self.uneven_polls = 0
             return
         if self.parker.pid is None:
             self.consider(now)
@@ -238,11 +254,30 @@ class Governor:
         self.window = [entry for entry in self.window if entry[0] >= now - WINDOW]
         intervals = [value for _, value in self.window]
         if now - self.since < WINDOW:
+            if len(intervals) >= 8 and late_share(intervals, self.held) > RELEASE_LATE_SHARE:
+                self.release(now, "frames fell behind")
             return
         if len(intervals) < 0.5 * WINDOW * 1e9 / self.held:
             self.release(now, "frames stalled")
             return
         if late_share(intervals, self.held) > RELEASE_LATE_SHARE or median(intervals) > SLOWER * self.held:
+            self.release(now, "frames fell behind")
+            return
+        if len(latest) >= 8 and median(latest) * SLOWER < self.held:
+            if uneven(latest, RELEASE_SPREAD):
+                self.uneven_polls += 1
+                if self.uneven_polls >= 2 and uneven(intervals, RELEASE_SPREAD):
+                    self.release(now, "frames fell behind")
+                return
+            self.held = median(latest)
+            self.uneven_polls = 0
+            self.window, self.since = [], now
+            return
+        if len(latest) >= 8 and uneven(latest, RELEASE_SPREAD):
+            self.uneven_polls += 1
+        else:
+            self.uneven_polls = 0
+        if self.uneven_polls >= 2 and uneven(intervals, RELEASE_SPREAD):
             self.release(now, "frames fell behind")
 
     def release(self, now, why, backoff=True):
@@ -256,6 +291,7 @@ class Governor:
         else:
             log(f"pid {pid} back on every core: {why}")
         self.window, self.since = [], now
+        self.uneven_polls = 0
 
     def stop(self, *_):
         self.parker.release()
