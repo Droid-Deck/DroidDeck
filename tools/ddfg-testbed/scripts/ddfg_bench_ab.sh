@@ -59,7 +59,7 @@ run_bench() {
     return 1
   fi
 
-  grep -E 'Vulkan device:|Vulkan device info:|Shader local size:|Driver pipeline|GPU PERF|HOST PERF|FAIL:|PASS:' \
+  grep -E 'Vulkan device:|Vulkan device info:|Shader local size:|Driver pipeline|GPU PERF|HOST PERF|FAIL:|PASS:|TIMING COMPLETE:' \
     "$log" || true
 }
 
