@@ -28,13 +28,17 @@ def game_debug_channels(*values):
             key = (match[1] or "", match[3])
             selectors.pop(key, None)
             selectors[key] = part
+    if not any(channel == "all" for _, channel in selectors):
+        base = {("", "all"): "-all", ("err", "all"): "err+all"}
+        base.update(selectors)
+        selectors = base
     for channel in GAME_DEBUG_CHANNELS:
         key = ("", channel)
         selectors.pop(key, None)
         selectors[key] = "+" + channel
     formatted = ",".join(selectors.values())
     if len(formatted) > 8192:
-        formatted = ",".join("+" + channel for channel in GAME_DEBUG_CHANNELS)
+        formatted = ",".join(["-all", "err+all"] + ["+" + channel for channel in GAME_DEBUG_CHANNELS])
     return formatted
 
 
