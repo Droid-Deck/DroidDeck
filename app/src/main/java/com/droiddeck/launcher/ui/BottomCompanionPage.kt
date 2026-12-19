@@ -92,6 +92,10 @@ internal class CompanionPanelState {
             val run = if (error.affectsLaunch) runningId(game) else filesRun
             finishPackageChange(game, keepLibraryOpen = true, restartNeeded = restartNeeded || error.affectsLaunch, run = run)
             throw error
+        } catch (error: CompanionStore.PackageApplyException) {
+            val run = if (error.staleLaunch) runningId(game) else if (affectsLaunch) launchRun else filesRun
+            finishPackageChange(game, keepLibraryOpen = true, restartNeeded = true, run = run)
+            throw error
         }
         finishPackageChange(game, keepLibraryOpen, restartNeeded || affectsLaunch, if (affectsLaunch) launchRun else filesRun)
     }

@@ -76,33 +76,45 @@ object CompanionStore {
     /** The saved choice and files changed, but the guest launch configuration did not publish. */
     internal class LaunchPublishException(cause: Exception, val affectsLaunch: Boolean) : IllegalStateException(cause.message, cause)
 
+    /** Installation failed after removing the previous package's launch configuration or game files. */
+    internal class PackageApplyException(cause: Exception, val staleLaunch: Boolean) : IllegalStateException(cause.message, cause)
+
     /** Turns [id] on for [appId], or every package off with null, and installs or removes its game files. */
     fun setEnabled(
         context: Context, appId: Long, id: String?, beforePublish: (Boolean) -> Unit = {}, afterFilesApplied: () -> Unit = {},
     ): Unit = synchronized(lock) {
         val next = id?.let { requireNotNull(get(context, it)) { "No companion package '$it'" } }
         if (next != null) require(appId in next.manifest.steamApps) { "${next.manifest.name} is not made for app $appId" }
-        val affectsLaunch = next?.manifest?.changesLaunch == true || hasPublishedLaunch(context, appId)
+        val previousLaunch = hasPublishedLaunch(context, appId)
+        val previousFiles = CompanionGameFiles.hasRecord(context, appId)
+        val affectsLaunch = next?.manifest?.changesLaunch == true || previousLaunch
         CompanionGameFiles.remove(context, appId)
         prefs(context).edit().apply { if (next == null) remove("app.$appId") else putString("app.$appId", next.manifest.id) }.commit()
-        var applied = false
+        var applicationError: Exception? = null
+        var filesChangedOnFailure = false
         try {
             if (next != null) CompanionGameFiles.apply(context, next, appId)
-            applied = true
             afterFilesApplied()
         } catch (error: Exception) {
-            runCatching { CompanionGameFiles.remove(context, appId) }
+            applicationError = error
+            filesChangedOnFailure = runCatching { CompanionGameFiles.remove(context, appId) }.isFailure || previousFiles
             prefs(context).edit().remove("app.$appId").commit()
-            throw error
+            if (filesChangedOnFailure) afterFilesApplied()
+        }
+        try {
+            // A failed package never contributes launch settings. Only removal of the old settings matters.
+            publishLaunch(context) { beforePublish(if (applicationError == null) affectsLaunch else previousLaunch) }
+        } catch (error: Exception) {
+            val failure = applicationError ?: throw LaunchPublishException(error, affectsLaunch)
+            failure.addSuppressed(error)
+            if (previousLaunch || filesChangedOnFailure) throw PackageApplyException(failure, staleLaunch = previousLaunch)
+            throw failure
         } finally {
-            try {
-                publishLaunch(context) { beforePublish(affectsLaunch) }
-            } catch (error: Exception) {
-                if (applied) throw LaunchPublishException(error, affectsLaunch)
-                throw error
-            } finally {
-                revision.intValue++
-            }
+            revision.intValue++
+        }
+        applicationError?.let { error ->
+            if (previousLaunch || filesChangedOnFailure) throw PackageApplyException(error, staleLaunch = false)
+            throw error
         }
     }
 

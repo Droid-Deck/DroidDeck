@@ -172,6 +172,36 @@ class BottomCompanionPageTest {
     }
 
     @Test
+    fun failedReplacementStillWarnsWhenRemovingThePreviousLaunchConfig() {
+        val panel = CompanionPanelState()
+        panel.updateGame(stardew, setOf(stardew))
+        val replacementError = IllegalArgumentException("Missing game file")
+        val failed = runCatching {
+            panel.changePackage(panel.view.game, keepLibraryOpen = false, restartNeeded = false) { publish, _ ->
+                publish(true)
+                throw CompanionStore.PackageApplyException(replacementError, staleLaunch = false)
+            }
+        }.exceptionOrNull()
+        assertEquals(replacementError, failed?.cause)
+        assertTrue(panel.view.restartNeeded)
+        assertTrue(panel.view.libraryOpen)
+    }
+
+    @Test
+    fun failureBeforeAnyChangesDoesNotCreateARestartNotice() {
+        val panel = CompanionPanelState()
+        panel.updateGame(stardew, setOf(stardew))
+        val failed = runCatching {
+            panel.changePackage(panel.view.game, keepLibraryOpen = true, restartNeeded = true) { _, _ ->
+                error("Companion is not made for this game")
+            }
+        }
+        assertTrue(failed.isFailure)
+        assertFalse(panel.view.restartNeeded)
+        assertFalse(panel.view.libraryOpen)
+    }
+
+    @Test
     fun staleLaunchEntryKeepsPackagesOpenForAPageOnlySelection() {
         for (affectsLaunch in listOf(false, true)) {
             val panel = CompanionPanelState()
