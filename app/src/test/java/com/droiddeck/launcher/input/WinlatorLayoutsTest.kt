@@ -33,6 +33,14 @@ class WinlatorLayoutsTest {
         assertFalse(WinlatorLayouts.isIcp("not json"))
     }
 
+    @Test fun hugeScalesAndAspectsStillGiveFiniteGeometry() {
+        val raw = """{"elements":[{"type":"BUTTON","shape":"RECT","bindings":["KEY_A"],"scale":1e38,"aspect":1e38,"x":0.5,"y":0.5},
+            {"type":"BUTTON","shape":"RECT","bindings":["KEY_B"],"scale":1,"x":0.2,"y":0.2}]}"""
+        val (layout, _) = WinlatorLayouts.import(raw, "x", InputLayoutScreen.MAIN, 2400, 1080, id = "l", bindingsId = "b")!!
+        assertEquals(2, layout.elements.size)
+        layout.elements.forEach { assertTrue(it.width.isFinite() && it.height.isFinite() && it.x.isFinite() && it.y.isFinite()) }
+    }
+
     @Test fun aLayoutImportedInPortraitMatchesTheLandscapeImport() {
         val landscape = WinlatorLayouts.import(profile, "x", InputLayoutScreen.MAIN, 2400, 1080, id = "l", bindingsId = "b")!!
         val portrait = WinlatorLayouts.import(profile, "x", InputLayoutScreen.MAIN, 1080, 2400, id = "l", bindingsId = "b")!!

@@ -129,7 +129,7 @@ object WinlatorLayouts {
         for (i in 0 until source.length()) {
             val e = source.optJSONObject(i) ?: continue
             val bindings = e.optJSONArray("bindings")?.let { a -> (0 until a.length()).map { a.optString(it) } }.orEmpty()
-            val scale = e.optDouble("scale", 1.0).toFloat().takeIf { it.isFinite() && it > 0f } ?: 1f
+            val scale = e.optDouble("scale", 1.0).toFloat().takeIf { it.isFinite() && it > 0f }?.coerceAtMost(100f) ?: 1f
             val cx = e.optDouble("x", .5).toFloat(); val cy = e.optDouble("y", .5).toFloat()
             val text = e.optString("text").trim()
             val shape = when (e.optString("shape")) { "CIRCLE" -> InputButtonShape.CIRCLE; "RECT", "SQUARE" -> InputButtonShape.RECTANGLE; else -> InputButtonShape.ROUNDED }
@@ -142,7 +142,7 @@ object WinlatorLayouts {
                     val action = if (bound.size > 1 && chord.size == bound.size) InputAction.Keys(chord)
                         else buttonAction(binding) ?: InputAction.Disabled
                     val trigger = action is InputAction.Native && (action.target == InputControl.LT || action.target == InputControl.RT)
-                    val ratio = e.optDouble("aspect", 2.0).toFloat().takeIf { it.isFinite() && it > 0f } ?: 2f
+                    val ratio = e.optDouble("aspect", 2.0).toFloat().takeIf { it.isFinite() && it > 0f }?.coerceAtMost(32f) ?: 2f
                     val (hw, hh) = when (e.optString("shape")) { "", "RECT", "ROUND_RECT" -> 2f * ratio to 2f; "SQUARE" -> 2.5f to 2.5f; else -> 3f to 3f }
                     place(if (trigger) InputElementKind.TRIGGER else InputElementKind.BUTTON, text.ifEmpty { if (chord.size > 1 && chord.size == bound.size) bound.joinToString("+") { label(it) }.take(80) else label(binding) }, cx, cy, hw * scale, hh * scale,
                         action, shape, e.optBoolean("toggleSwitch"))
