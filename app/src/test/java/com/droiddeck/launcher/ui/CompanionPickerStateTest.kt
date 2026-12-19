@@ -23,6 +23,19 @@ class CompanionPickerStateTest {
     }
 
     @Test
+    fun reopeningTheSameGameAfterSteamHomeStartsANewVisit() {
+        val picker = CompanionPickerGame()
+        picker.observe(100)
+        picker.manualOpen()
+        assertFalse(picker.shouldClose(100, true, false, null))
+        val firstVisit = picker.generation
+        picker.observe(null, steamHome = true)
+        assertNotEquals(firstVisit, picker.generation)
+        picker.observe(100)
+        assertTrue(picker.shouldClose(100, true, false, null))
+    }
+
+    @Test
     fun waitsForPackageWorkThenPreservesOnlyTheCurrentGamesNotice() {
         val picker = CompanionPickerGame()
         picker.observe(100)

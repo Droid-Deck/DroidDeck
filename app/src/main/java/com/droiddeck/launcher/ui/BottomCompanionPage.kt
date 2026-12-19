@@ -14,8 +14,9 @@ internal class CompanionPickerGame {
     private var handled = -1L
     private var manual = -1L
 
-    fun observe(appId: Long?) {
-        if (appId == null || appId == active) return
+    fun observe(appId: Long?, steamHome: Boolean = false) {
+        // An unknown/overlay focus is not the end of a game visit.
+        if ((appId == null && !steamHome) || appId == active) return
         active = appId
         generation++
     }

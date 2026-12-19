@@ -1553,18 +1553,27 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
                 LaunchedEffect(AgentGuest.focusRevision, secondScreenDisplays.isNotEmpty(), drawerGameInventoryRevision) {
                     val startingActiveEffectsProfileId =
                         SessionPrefs.activeScreenEffectsProfileId(this@SessionActivity)
-                    val nextGame = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
-                        if (SessionState.mode == SessionService.MODE_RUN) SessionState.program?.let { "program:$it" }
-                        else {
+                    val (nextGame, steamHome) = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                        if (SessionState.mode == SessionService.MODE_RUN) {
+                            SessionState.program?.let { "program:$it" } to false
+                        } else {
                             val snapshot = AgentGuest.focus(this@SessionActivity)
-                            val focused = snapshot?.optLong("focusedApp")?.takeIf { it > 0 && it != 769L }
-                            val windows = snapshot?.optJSONArray("focusableApps")
-                            focused?.toString() ?: windows?.let { values ->
-                                (0 until values.length()).map { values.optLong(it) }
-                                    .filter { it > 0 && it != 769L }.distinct().singleOrNull()?.toString()
+                            val focused = snapshot?.optLong("focusedApp")
+                            val apps = snapshot?.optJSONArray("focusableApps")?.let { values ->
+                                List(values.length()) { values.optLong(it) }
+                            }.orEmpty()
+                            val game = focused?.takeIf { it > 0 && it != 769L }
+                                ?: apps.filter { it > 0 && it != 769L }.distinct().singleOrNull()
+                            val layers = snapshot?.optJSONArray("baselayerAppIds")?.let { values ->
+                                List(values.length()) { values.optLong(it) }
                             }
+                            val home = focused == 769L && 769L in apps && game == null &&
+                                apps.none { it > 0 && it != 769L } &&
+                                layers?.none { it > 0 && it != 769L } == true
+                            game?.toString() to home
                         }
                     }
+                    companionPickerGame.observe(nextGame?.toLongOrNull(), steamHome)
                     if (SessionState.mode == SessionService.MODE_STEAM) {
                         val target = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
                             val games = LibraryCache.load(this@SessionActivity)
@@ -1609,7 +1618,6 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
                     }
                     if (nextGame != gestureGame) {
                         gestureGame = nextGame
-                        companionPickerGame.observe(nextGame?.toLongOrNull())
                         refreshGestureConfig()
                         val inputChanges = inputGameKey() != SessionState.inputGame
                         if (inputChanges) releasePads()
