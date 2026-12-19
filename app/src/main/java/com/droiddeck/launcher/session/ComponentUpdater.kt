@@ -108,6 +108,7 @@ object ComponentUpdater {
         if (ls.optString("current") == target) {
             ls.put("generation", maxOf(ls.optLong("generation", -1L), generation))
             ls.obj("previousByProton").put(proton.id, previous.ifEmpty { ComponentUpdates.ORIGINAL })
+            ls.obj("sinceByProton").put(proton.id, latestStamp(context))
             save(context, state)
             return@synchronized
         }
@@ -115,6 +116,7 @@ object ComponentUpdater {
         ls.put("generation", generation).put("previous", previous.ifEmpty { ComponentUpdates.ORIGINAL })
             .put("current", target).put("since", latestStamp(context)).put("failed", JSONObject())
             .put("previousByProton", JSONObject().put(proton.id, previous.ifEmpty { ComponentUpdates.ORIGINAL }))
+            .put("sinceByProton", JSONObject().put(proton.id, latestStamp(context)))
         ls.remove("note")
         save(context, state)
     }
@@ -136,7 +138,7 @@ object ComponentUpdater {
                 }
                 continue
             }
-            for (field in listOf("generation", "current", "previous", "previousByProton", "since", "failed", "note")) {
+            for (field in listOf("generation", "current", "previous", "previousByProton", "sinceByProton", "since", "failed", "note")) {
                 if (saved.has(field)) current.put(field, saved.get(field)) else current.remove(field)
             }
         }
@@ -448,9 +450,19 @@ object ComponentUpdater {
             }
             for ((key, list) in onLine) {
                 val ls = lines.obj(key)
+                val previousByProton = ls.optJSONObject("previousByProton")
+                val sinceByProton = ls.optJSONObject("sinceByProton")
+                val scopedDxvkTrial = key.startsWith("dxvk") && previousByProton != null
+                val previousByInstallation = if (scopedDxvkTrial) protons.mapNotNull { p ->
+                    if (previousByProton.has(p.id)) p.dir.name to previousByProton.optString(p.id) else null
+                }.toMap() else emptyMap()
+                val sinceByInstallation = if (scopedDxvkTrial) protons.mapNotNull { p ->
+                    if (sinceByProton?.has(p.id) == true) p.dir.name to sinceByProton.optString(p.id) else null
+                }.toMap() else emptyMap()
                 val verdict = ComponentUpdates.judge(ComponentUpdates.Trial(
                     ls.optString("current"), ls.optString("previous"), ls.optString("since"),
                     ls.optJSONObject("booted").texts(), ls.optJSONObject("failed").ints(),
+                    previousByInstallation, sinceByInstallation,
                 ), list)
                 ls.put("booted", JSONObject(verdict.booted.entries.toList().takeLast(BOOTED_KEPT).associate { it.key to it.value } as Map<*, *>))
                 ls.put("failed", JSONObject(verdict.failed as Map<*, *>))
