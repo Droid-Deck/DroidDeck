@@ -12,7 +12,7 @@ process asked for.
  1 file changed, 2 insertions(+)
 
 diff --git a/Source/Windows/Common/InvalidationTracker.cpp b/Source/Windows/Common/InvalidationTracker.cpp
-index efe4622..567e502 100644
+index d0ae4f4..f19f340 100644
 --- a/Source/Windows/Common/InvalidationTracker.cpp
 +++ b/Source/Windows/Common/InvalidationTracker.cpp
 @@ -66,6 +66,8 @@ void InvalidationTracker::HandleMemoryProtectionNotification(uint64_t Address, u
