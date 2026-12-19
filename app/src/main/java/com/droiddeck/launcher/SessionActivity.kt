@@ -1863,7 +1863,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
             this,
             sendKeyEvent = { event ->
                 CompositorHost.isStarted && (event.action != KeyEvent.ACTION_DOWN || event.repeatCount == 0) &&
-                    com.droiddeck.launcher.input.GuestKeys.send(event) { code, pressed -> sendGuestKey(code, pressed, 16) }
+                    com.droiddeck.launcher.input.GuestKeys.send(event, sendText = WaylandCompositor::textInputCommit) { code, pressed -> sendGuestKey(code, pressed, 16) }
             },
             sendText = { text -> if (CompositorHost.isStarted) WaylandCompositor.textInputCommit(text) },
         )
@@ -4576,7 +4576,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
             val down = event.action == KeyEvent.ACTION_DOWN
             if (down && event.repeatCount > 0) return true
             val owner = if (event.deviceId <= 0) 16 else 8
-            if (com.droiddeck.launcher.input.GuestKeys.send(event) { code, pressed -> sendGuestKey(code, pressed, owner, orderedImeKey) }) return true
+            if (com.droiddeck.launcher.input.GuestKeys.send(event, sendText = WaylandCompositor::textInputCommit) { code, pressed -> sendGuestKey(code, pressed, owner, orderedImeKey) }) return true
         }
         return super.dispatchKeyEvent(event)
     }

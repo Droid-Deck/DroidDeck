@@ -50,6 +50,11 @@ public final class EvdevKeys {
             case KeyEvent.KEYCODE_F7: return 65; case KeyEvent.KEYCODE_F8: return 66;
             case KeyEvent.KEYCODE_F9: return 67; case KeyEvent.KEYCODE_F10: return 68;
             case KeyEvent.KEYCODE_F11: return 87; case KeyEvent.KEYCODE_F12: return 88;
+            case KeyEvent.KEYCODE_ZENKAKU_HANKAKU: return 85; case KeyEvent.KEYCODE_RO: return 89;
+            case KeyEvent.KEYCODE_HENKAN: return 92; case KeyEvent.KEYCODE_KATAKANA_HIRAGANA: return 93;
+            case KeyEvent.KEYCODE_MUHENKAN: return 94; case KeyEvent.KEYCODE_KANA: return 122;
+            case KeyEvent.KEYCODE_EISU: return 123; case KeyEvent.KEYCODE_YEN: return 124;
+            case KeyEvent.KEYCODE_LANGUAGE_SWITCH: return 368;
             default: return -1;
         }
     }
