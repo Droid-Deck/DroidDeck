@@ -256,7 +256,7 @@ class Governor:
             self.release(now, "frames stalled")
             return
         if (late_share(intervals, self.held) > RELEASE_LATE_SHARE or median(intervals) > SLOWER * self.held
-                or uneven(intervals, RELEASE_SPREAD)):
+                or (not (latest and median(latest) * SLOWER < self.held) and uneven(intervals, RELEASE_SPREAD))):
             self.release(now, "frames fell behind")
 
     def release(self, now, why, backoff=True):
