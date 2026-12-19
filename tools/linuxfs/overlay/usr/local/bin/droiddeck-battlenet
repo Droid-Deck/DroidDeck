@@ -979,7 +979,7 @@ def launched(argv):
 
 
 def shares_sign_in(argv):
-    return "-sso" in (arg.lower() for arg in argv[1:])
+    return any(arg.lower() in ("-sso", "-launcherlogin") for arg in argv[1:])
 
 
 def agent_up(processes):
@@ -993,6 +993,7 @@ class Tidy:
         self.gone = AGENT_GONE if gone is None else gone
         self.game_since = None
         self.closed_for_game = False
+        self.retained_for_sign_in = False
         self.agent_seen = False
         self.agent_lost = None
 
@@ -1001,19 +1002,23 @@ class Tidy:
         games = [argv for _, argv in processes if launched(argv)]
         if games:
             self.game_since = self.game_since if self.game_since is not None else now
-            if own and not self.closed_for_game and now - self.game_since >= self.settle:
+            client_open = any(is_client(argv) for _, argv in own)
+            cleanup_pending = not self.closed_for_game or (self.retained_for_sign_in and not client_open)
+            if own and cleanup_pending and now - self.game_since >= self.settle:
                 self.closed_for_game, self.agent_seen, self.agent_lost = True, False, None
+                self.retained_for_sign_in = False
                 if keeps_open(steam_root()):
                     say("Battle.net is set to stay open as a game launches: left open")
                     return False
-                if any(is_client(argv) for _, argv in own) and any(shares_sign_in(argv) for argv in games):
+                if client_open and any(shares_sign_in(argv) for argv in games):
+                    self.retained_for_sign_in = True
                     say("Battle.net stayed open beside a game signing in with its token: left open")
                     return False
                 say("the game is up: closing what is left of Battle.net (%d process(es)) to leave it their memory" % len(own))
                 stop(own)
                 return True
             return False
-        self.game_since, self.closed_for_game = None, False
+        self.game_since, self.closed_for_game, self.retained_for_sign_in = None, False, False
         if not any(is_client(argv) for _, argv in processes):
             self.agent_seen, self.agent_lost = False, None
         elif agent_up(processes):
