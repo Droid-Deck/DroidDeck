@@ -248,7 +248,7 @@ object AgentGuest {
             .put("kind", "exec")
             .put("argv", org.json.JSONArray(listOf("gamescopectl", name, value.toString())))
             .put("timeout", 5.0)
-        val result = runCatching { call(context, request, 8_000, trusted = true) }
+        val result = runCatching { call(context, request, 8_000, trusted = true, settle = true) }
         val answer = result.getOrNull()
         val applied = answer?.optBoolean("ok") == true
             && answer.optInt("exitCode", -1) == 0
@@ -257,10 +257,11 @@ object AgentGuest {
         return applied
     }
 
-    fun call(context: Context, request: JSONObject, timeoutMs: Long, trusted: Boolean = false): JSONObject {
+    fun call(context: Context, request: JSONObject, timeoutMs: Long, trusted: Boolean = false, settle: Boolean = false): JSONObject {
         if (!trusted && request.optString("kind") in setOf("exec", "cdp")) AgentAccess.requireCommands(context)
         if (!SessionState.running) throw AgentException("NO_ACTIVE_SESSION", "There is no running session")
-        hello(context) ?: throw AgentException("AGENT_UNAVAILABLE", "The guest agent is not running in this session (yet)")
+        val agentPid = hello(context)?.optInt("pid")
+            ?: throw AgentException("AGENT_UNAVAILABLE", "The guest agent is not running in this session (yet)")
         val dir = dir(context)
         val requests = File(dir, "req").apply { mkdirs() }
         val answers = File(dir, "resp").apply { mkdirs() }
@@ -274,21 +275,26 @@ object AgentGuest {
             throw AgentException("AGENT_UNAVAILABLE", "Could not hand the request to the guest agent")
         }
         val deadline = System.currentTimeMillis() + timeoutMs
-        while (System.currentTimeMillis() < deadline) {
-            if (answer.isFile) {
-                if (answer.length() > 1024 * 1024) {
-                    answer.delete()
-                    throw AgentException("RESPONSE_TOO_LARGE", "The guest response exceeds 1 MiB")
-                }
-                val result = readJson(answer)
+        if (awaitAnswer(answer, deadline) { settle && hello(context)?.optInt("pid") == agentPid }) {
+            if (answer.length() > 1024 * 1024) {
                 answer.delete()
-                return result ?: throw AgentException("INVALID_AGENT_RESPONSE", "The guest agent's answer was not JSON")
+                throw AgentException("RESPONSE_TOO_LARGE", "The guest response exceeds 1 MiB")
             }
-            Thread.sleep(POLL_MS)
+            val result = readJson(answer)
+            answer.delete()
+            return result ?: throw AgentException("INVALID_AGENT_RESPONSE", "The guest agent's answer was not JSON")
         }
         published.delete()
         Log.w(TAG, "no answer to ${request.optString("kind")} in ${timeoutMs}ms")
         throw AgentException("TIMEOUT", "The guest agent did not answer within ${timeoutMs / 1000}s")
+    }
+
+    internal fun awaitAnswer(answer: File, deadline: Long, pollMs: Long = POLL_MS, settling: () -> Boolean): Boolean {
+        while (System.currentTimeMillis() < deadline || settling()) {
+            if (answer.isFile) return true
+            Thread.sleep(pollMs)
+        }
+        return answer.isFile
     }
 
     private fun readJson(file: File): JSONObject? = try {

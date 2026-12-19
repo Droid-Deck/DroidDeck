@@ -9,6 +9,7 @@ ROOT = Path(__file__).resolve().parents[2]
 PATCH = ROOT / "tools/gamescope/patches/0152-finger-warps-follow-touch-cursor.patch"
 SESSION_SERVICE = ROOT / "app/src/main/java/com/droiddeck/launcher/session/SessionService.kt"
 SESSION_ACTIVITY = ROOT / "app/src/main/java/com/droiddeck/launcher/SessionActivity.kt"
+AGENT_GUEST = ROOT / "app/src/main/java/com/droiddeck/launcher/agent/AgentGuest.kt"
 
 
 def added_source():
@@ -217,6 +218,17 @@ class GamescopeTouchCursorTest(unittest.TestCase):
         send = send[send.index("private fun send()"):]
         send = send[:send.index("\n        }\n")]
         self.assertRegex(send, r'setGamescopeConvar\(this@SessionActivity, name, wanted\)\) applied = wanted\s*else \{\s*applied = null\s*if \(retries\+\+ < GAMESCOPE_CONVAR_MAX_RETRIES\)')
+
+    def test_a_convar_write_waits_for_the_agent_to_finish_it(self):
+        guest = AGENT_GUEST.read_text()
+        convar = guest[guest.index("fun setGamescopeConvar("):]
+        convar = convar[:convar.index("\n    }\n")]
+        self.assertIn("call(context, request, 8_000, trusted = true, settle = true)", convar)
+        call = guest[guest.index("fun call(context: Context"):]
+        call = call[:call.index("\n    }\n")]
+        self.assertIn('awaitAnswer(answer, deadline) { settle && hello(context)?.optInt("pid") == agentPid }', call)
+        activity = SESSION_ACTIVITY.read_text()
+        self.assertIn("Executors.newSingleThreadExecutor", activity[activity.index("private val gamescopeConvarRequests"):activity.index("private inner class GamescopeConvar")])
 
 
 if __name__ == "__main__":
