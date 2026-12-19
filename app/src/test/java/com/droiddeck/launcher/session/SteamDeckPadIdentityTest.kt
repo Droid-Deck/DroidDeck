@@ -4,6 +4,7 @@ import java.io.File
 import java.nio.file.Files
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -32,5 +33,16 @@ class SteamDeckPadIdentityTest {
         assertTrue(keep.exists())
         assertFalse(Files.isSymbolicLink(File(root, "sys/deck-dmi").toPath()))
         assertFalse(File(outside, "sys_vendor").exists())
+    }
+
+    @Test fun aSymlinkedSysDirectoryIsRefusedAndLeavesTheTargetUntouched() {
+        val root = temp.newFolder("session")
+        val outside = temp.newFolder("outside")
+        val victim = File(outside, "deck-dmi").apply { mkdirs() }
+        val keep = File(victim, "keep").apply { writeText("x") }
+        Files.createSymbolicLink(File(root, "sys").toPath(), outside.toPath())
+        assertNull(SteamDeckPad.identityBind(root))
+        assertTrue(keep.exists())
+        assertFalse(File(victim, "sys_vendor").exists())
     }
 }
