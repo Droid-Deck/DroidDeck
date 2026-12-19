@@ -182,6 +182,16 @@ class GuestLayoutTest {
         assertEquals(listOf("A"), text)
     }
 
+    @Test fun aStaleTextRecordDoesNotSwallowALaterShortcutRelease() {
+        GuestLayout.active = russian().build(deviceId = 7)!!
+        val sent = mutableListOf<Pair<Int, Boolean>>()
+        val ctrl = KeyEvent.META_CTRL_ON or KeyEvent.META_CTRL_LEFT_ON
+        GuestKeys.send(event(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_A, 9), sendText = { }) { c, d -> sent += c to d }
+        GuestKeys.send(event(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_A, 9, ctrl), sendText = { }) { c, d -> sent += c to d }
+        GuestKeys.send(event(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_A, 9, ctrl), sendText = { }) { c, d -> sent += c to d }
+        assertEquals(listOf(true, false), sent.filter { it.first == 30 }.map { it.second })
+    }
+
     @Test fun aTextKeyReleaseIsSwallowedEvenAfterTheModifiersChange() {
         GuestLayout.active = russian().build(deviceId = 7)!!
         val sent = mutableListOf<Pair<Int, Boolean>>()

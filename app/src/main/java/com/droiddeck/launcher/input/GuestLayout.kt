@@ -181,6 +181,7 @@ class GuestLayout private constructor(
         if (fromLayoutKeyboard(event)) return 0
         val id = event.deviceId.toLong() shl 32 or event.keyCode.toLong()
         if (event.action == KeyEvent.ACTION_UP) return if (synchronized(held) { heldText.remove(id) }) 1 else 0
+        if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0) synchronized(held) { heldText.remove(id) }
         val meta = event.metaState
         if (meta and (KeyEvent.META_CTRL_ON or KeyEvent.META_META_ON or KeyEvent.META_ALT_LEFT_ON) != 0) return 0
         val typedAs = typedChar(event)
