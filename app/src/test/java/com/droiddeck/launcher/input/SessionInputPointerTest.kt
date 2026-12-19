@@ -1,9 +1,12 @@
 package com.droiddeck.launcher.input
 
+import android.hardware.input.InputManager
 import android.os.Looper
 import android.view.InputDevice
 import android.view.MotionEvent
 import android.view.SurfaceView
+import android.view.View
+import android.widget.FrameLayout
 import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.ui.geometry.Offset
@@ -22,6 +25,7 @@ import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.Implementation
 import org.robolectric.annotation.Implements
+import org.robolectric.shadows.InputDeviceBuilder
 import org.robolectric.util.ReflectionHelpers
 import java.time.Duration
 import java.util.Collections
@@ -355,6 +359,89 @@ class SessionInputPointerTest {
 
     @Test fun verticalWheelFinishesBeforeRawMouseSoftRelease() {
         checkWheelTransition(horizontal = false, transition = "closeEvdevMouse", marker = "release")
+    }
+
+    @Config(sdk = [34])
+    @Test fun glassesOutputAllowsRelativeMouseCaptureAndHidesPlatformPointer() {
+        val root = FrameLayout(activity)
+        ReflectionHelpers.setField(activity, "sessionRoot", root)
+        shadowOf(activity.getSystemService(InputManager::class.java)).addInputDevice(
+            InputDeviceBuilder.newBuilder().setId(12).setName("bt-mouse").setSources(InputDevice.SOURCE_MOUSE).build())
+        state<Boolean>("glassesOutputActive").value = true
+
+        assertTrue(ReflectionHelpers.callInstanceMethod(activity, "relativeMouseAttached"))
+        assertFalse(ReflectionHelpers.callInstanceMethod(activity, "appUiOwnsPointer"))
+        ReflectionHelpers.callInstanceMethod<Unit>(activity, "applyPlatformPointer",
+            ReflectionHelpers.ClassParameter.from(Boolean::class.javaPrimitiveType, false))
+        assertEquals(false, ReflectionHelpers.getField<Boolean?>(activity, "platformPointerShown"))
+        assertNotNull(root.pointerIcon)
+
+        state<Boolean>("drawerOpenState").value = true
+        assertTrue(ReflectionHelpers.callInstanceMethod(activity, "appUiOwnsPointer"))
+        ReflectionHelpers.callInstanceMethod<Unit>(activity, "applyPlatformPointer",
+            ReflectionHelpers.ClassParameter.from(Boolean::class.javaPrimitiveType, true))
+        assertEquals(true, ReflectionHelpers.getField<Boolean?>(activity, "platformPointerShown"))
+        assertNull(root.pointerIcon)
+    }
+
+    @Test fun glassesOutputRoutesMouseClicksToGuestWhileFingerStillReachesPhonePanel() {
+        val panelActions = mutableListOf<Int>()
+        val panelButton = View(activity).apply {
+            setOnTouchListener { _, ev ->
+                panelActions += ev.actionMasked
+                true
+            }
+        }
+        val container = FrameLayout(activity).apply { addView(panelButton, FrameLayout.LayoutParams(1000, 600)) }
+        activity.setContentView(container)
+        val decor = activity.window.decorView
+        decor.measure(
+            View.MeasureSpec.makeMeasureSpec(1000, View.MeasureSpec.EXACTLY),
+            View.MeasureSpec.makeMeasureSpec(600, View.MeasureSpec.EXACTLY),
+        )
+        decor.layout(0, 0, 1000, 600)
+        state<Boolean>("glassesOutputActive").value = true
+
+        fun pointerEvent(action: Int, source: Int, tool: Int, buttonState: Int = 0, actionButton: Int = 0): MotionEvent {
+            val props = arrayOf(MotionEvent.PointerProperties().apply { id = 0; toolType = tool })
+            val coords = arrayOf(MotionEvent.PointerCoords().apply { x = 200f; y = 200f })
+            val event = MotionEvent.obtain(0, 0, action, 1, props, coords, 0, buttonState, 1f, 1f, 7, 0, source, 0)
+            if (actionButton != 0) {
+                ReflectionHelpers.callInstanceMethod<Unit>(event, "setActionButton",
+                    ReflectionHelpers.ClassParameter.from(Int::class.javaPrimitiveType, actionButton))
+            }
+            return event
+        }
+
+        val mouseDown = pointerEvent(MotionEvent.ACTION_DOWN, InputDevice.SOURCE_MOUSE, MotionEvent.TOOL_TYPE_MOUSE, MotionEvent.BUTTON_PRIMARY)
+        val mousePress = pointerEvent(MotionEvent.ACTION_BUTTON_PRESS, InputDevice.SOURCE_MOUSE, MotionEvent.TOOL_TYPE_MOUSE, MotionEvent.BUTTON_PRIMARY, MotionEvent.BUTTON_PRIMARY)
+        val mouseRelease = pointerEvent(MotionEvent.ACTION_BUTTON_RELEASE, InputDevice.SOURCE_MOUSE, MotionEvent.TOOL_TYPE_MOUSE, 0, MotionEvent.BUTTON_PRIMARY)
+        val mouseUp = pointerEvent(MotionEvent.ACTION_UP, InputDevice.SOURCE_MOUSE, MotionEvent.TOOL_TYPE_MOUSE, 0)
+        try {
+            assertTrue(activity.dispatchTouchEvent(mouseDown))
+            assertTrue(activity.dispatchGenericMotionEvent(mousePress))
+            assertTrue(activity.dispatchGenericMotionEvent(mouseRelease))
+            assertTrue(activity.dispatchTouchEvent(mouseUp))
+        } finally {
+            mouseDown.recycle()
+            mousePress.recycle()
+            mouseRelease.recycle()
+            mouseUp.recycle()
+        }
+        assertTrue(panelActions.isEmpty())
+        assertTrue(CompositorShadow.pointers.isNotEmpty())
+        assertEquals(listOf(Triple(3, PointerGestures.BTN_LEFT, 1), Triple(3, PointerGestures.BTN_LEFT, 0)), CompositorShadow.events)
+
+        val fingerDown = pointerEvent(MotionEvent.ACTION_DOWN, InputDevice.SOURCE_TOUCHSCREEN, MotionEvent.TOOL_TYPE_FINGER)
+        val fingerUp = pointerEvent(MotionEvent.ACTION_UP, InputDevice.SOURCE_TOUCHSCREEN, MotionEvent.TOOL_TYPE_FINGER)
+        try {
+            assertTrue(activity.dispatchTouchEvent(fingerDown))
+            assertTrue(activity.dispatchTouchEvent(fingerUp))
+        } finally {
+            fingerDown.recycle()
+            fingerUp.recycle()
+        }
+        assertEquals(listOf(MotionEvent.ACTION_DOWN, MotionEvent.ACTION_UP), panelActions)
     }
 
     private fun checkWheelTransition(horizontal: Boolean, transition: String, marker: String) {
