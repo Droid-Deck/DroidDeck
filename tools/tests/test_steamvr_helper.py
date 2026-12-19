@@ -244,35 +244,139 @@ class SteamVrHelperTest(unittest.TestCase):
         subprocess.run(['sh', str(self.helper), action], env=self.environment, check=True,
                        capture_output=True, timeout=5)
 
-    def test_runtime_is_registered_only_while_a_session_is_active(self):
+    def test_openxr_runtime_is_registered_only_while_a_session_is_active(self):
         vrpath, xr = self.registration()
         self.start()
         self.assertTrue(vrpath.is_file())
         self.assertTrue(xr.is_symlink())
         self.helper_action('status')
         self.assertTrue(vrpath.is_file())
+        self.assertTrue(xr.is_symlink())
         self.helper_action('stop')
-        self.assertFalse(vrpath.exists())
+        self.assertTrue(vrpath.is_file())
         self.assertFalse(xr.is_symlink())
 
-    def test_idle_status_and_session_start_clear_a_leftover_registration(self):
+    def test_idle_status_and_unregister_clear_stale_openxr_runtime_but_keep_installed_openvr_path(self):
         vrpath, xr = self.registration()
         for action in ('status', 'unregister'):
             self.start()
             (self.runtime / 'droiddeck-steamvr/active').unlink()
             self.helper_action(action)
-            self.assertFalse(vrpath.exists(), action)
+            self.assertTrue(vrpath.is_file(), action)
             self.assertFalse(xr.is_symlink(), action)
+
+    def test_status_registers_openvr_path_for_installed_runtime_without_session(self):
+        vrpath, xr = self.registration()
+        self.assertFalse(vrpath.exists())
+        self.assertFalse(xr.exists())
+        self.helper_action('status')
+        self.assertTrue(vrpath.is_file())
+        self.assertFalse(xr.exists())
+        vrpath_data = json.loads(vrpath.read_text())
+        self.assertEqual(vrpath_data['runtime'], [str(self.steamvr)])
+
+    def test_an_unreadable_registry_is_left_alone(self):
+        vrpath, xr = self.registration()
+        vrpath.mkdir(parents=True)
+        self.helper_action('status')
+        self.assertTrue(vrpath.is_dir())
+
+    def test_status_removes_openvr_path_when_not_installed(self):
+        vrpath, xr = self.registration()
+        vrpath.parent.mkdir(parents=True)
+        xr.parent.mkdir(parents=True)
+        vrpath.write_text('{"runtime": ["' + str(self.steamvr) + '"]}')
+        xr.symlink_to(self.steamvr / 'steamxr_linuxarm64.json')
+        (self.steamvr / 'bin/linuxarm64/vrstartup').unlink()
+        self.helper_action('status')
+        self.assertFalse(vrpath.exists())
+        self.assertFalse(xr.is_symlink())
+
+    def test_empty_or_malformed_registry_is_recovered_by_status(self):
+        for content in ('', '{}', '{not json', '[]'):
+            vrpath, xr = self.registration()
+            vrpath.parent.mkdir(parents=True, exist_ok=True)
+            vrpath.write_text(content)
+            self.helper_action('status')
+            self.assertEqual(json.loads(vrpath.read_text())['runtime'], [str(self.steamvr)], content)
+
+    def test_concurrent_status_and_forced_start_registration_keep_steamvr_first(self):
+        vrpath, xr = self.registration()
+        vrpath.parent.mkdir(parents=True, exist_ok=True)
+        vrpath.write_text(json.dumps({'runtime': ['/opt/other-runtime', str(self.steamvr)]}))
+        self.helper_action('status')
+        self.assertEqual(json.loads(vrpath.read_text())['runtime'][0], '/opt/other-runtime')
+        self.assertTrue((vrpath.parent / '.openvrpaths.lock').is_file())
 
     def test_unregister_leaves_another_runtime_alone(self):
         vrpath, xr = self.registration()
         vrpath.parent.mkdir(parents=True)
         xr.parent.mkdir(parents=True)
-        vrpath.write_text('{"runtime": ["/opt/other-runtime"]}')
+        other_vrpath = '{"runtime": ["/opt/other-runtime"]}'
+        vrpath.write_text(other_vrpath)
         xr.symlink_to('/opt/monado/openxr_monado.json')
         self.helper_action('unregister')
-        self.assertTrue(vrpath.is_file())
-        self.assertTrue(xr.is_symlink())
+        self.assertEqual(vrpath.read_text(), other_vrpath)
+        self.assertEqual(os.readlink(xr), '/opt/monado/openxr_monado.json')
+
+    def test_status_and_unregister_keep_foreign_runtime_alongside_steamvr_in_either_order(self):
+        for action in ('status', 'unregister'):
+            for order in (('/opt/other-runtime', str(self.steamvr)), (str(self.steamvr), '/opt/other-runtime')):
+                vrpath, xr = self.registration()
+                vrpath.parent.mkdir(parents=True, exist_ok=True)
+                vrpath.write_text(json.dumps({
+                    'runtime': list(order),
+                    'external_drivers': ['/opt/other-driver'],
+                    'config': ['/opt/other-config'],
+                    'log': ['/opt/other-log'],
+                }))
+                self.helper_action(action)
+                data = json.loads(vrpath.read_text())
+                self.assertEqual(data['runtime'], list(order), (action, order))
+                self.assertIn('/opt/other-driver', data['external_drivers'])
+                self.assertIn('/opt/other-config', data['config'])
+                self.assertIn('/opt/other-log', data['log'])
+                self.assertEqual(len(data['external_drivers']), 2)
+                self.assertEqual(sorted(p.name for p in vrpath.parent.iterdir() if p.name != '.openvrpaths.lock'), [vrpath.name])
+
+    def test_missing_driver_removes_only_the_owned_registration(self):
+        vrpath, xr = self.registration()
+        vrpath.parent.mkdir(parents=True)
+        vrpath.write_text(json.dumps({
+            'runtime': [str(self.steamvr), '/opt/other-runtime'],
+            'external_drivers': [str(self.root / 'driver/droiddeck'), '/opt/other-driver'],
+            'config': ['/opt/other-config'],
+        }))
+        (self.driver / 'driver_droiddeck.so').unlink()
+        self.helper_action('status')
+        data = json.loads(vrpath.read_text())
+        self.assertEqual(data['runtime'], ['/opt/other-runtime'])
+        self.assertEqual(data['external_drivers'], ['/opt/other-driver'])
+        self.assertEqual(data['config'], ['/opt/other-config'])
+        self.assertEqual(sorted(p.name for p in vrpath.parent.iterdir() if p.name != '.openvrpaths.lock'), [vrpath.name])
+
+    def test_forced_start_puts_steamvr_first_among_runtimes(self):
+        vrpath, xr = self.registration()
+        vrpath.parent.mkdir(parents=True)
+        vrpath.write_text(json.dumps({'runtime': ['/opt/other-runtime']}))
+        self.start()
+        self.assertEqual(json.loads(vrpath.read_text())['runtime'], [str(self.steamvr), '/opt/other-runtime'])
+
+    def test_forced_start_removes_duplicate_steamvr_entries(self):
+        vrpath, xr = self.registration()
+        vrpath.parent.mkdir(parents=True)
+        vrpath.write_text(json.dumps({'runtime': ['/opt/other-runtime', str(self.steamvr), str(self.steamvr)]}))
+        self.start()
+        self.assertEqual(json.loads(vrpath.read_text())['runtime'], [str(self.steamvr), '/opt/other-runtime'])
+
+    def test_status_removes_owned_openvr_path_when_driver_is_missing(self):
+        vrpath, xr = self.registration()
+        vrpath.parent.mkdir(parents=True)
+        vrpath.write_text('{"runtime": ["' + str(self.steamvr) + '"]}')
+        (self.driver / 'driver_droiddeck.so').unlink()
+        for action in ('status', 'unregister'):
+            self.helper_action(action)
+            self.assertFalse(vrpath.exists(), action)
 
 
 if __name__ == '__main__':
