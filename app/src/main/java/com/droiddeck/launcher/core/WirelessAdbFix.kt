@@ -319,8 +319,11 @@ object WirelessAdbFix {
         return output
     }
 
-    internal fun shouldRetryLivePort(cachedPort: Int, livePort: Int, restarted: Boolean): Boolean =
-        livePort != cachedPort || restarted
+    internal fun shouldRetryLivePort(cachedPort: Int, livePort: Int, restarted: Boolean, refused: Boolean): Boolean =
+        livePort != cachedPort || restarted || refused
+
+    private fun Throwable.isRefused(): Boolean =
+        generateSequence(this) { it.cause }.any { it is java.net.ConnectException }
 
     private fun withSavedPairing(context: Context, action: (Context, String, Int) -> Unit) {
         val appContext = context.applicationContext
@@ -336,7 +339,7 @@ object WirelessAdbFix {
             } else {
                 val live = liveConnect(appContext)
                 val livePort = live?.address?.substringAfterLast(':')?.toIntOrNull()
-                if (livePort != null && shouldRetryLivePort(cachedPort, livePort, live.restarted)) {
+                if (livePort != null && shouldRetryLivePort(cachedPort, livePort, live.restarted, cachedResult.exceptionOrNull()?.isRefused() == true)) {
                     action(appContext, saved.host, livePort)
                 } else {
                     cachedResult.getOrThrow()
