@@ -1,6 +1,7 @@
 #define _GNU_SOURCE
 #include <dlfcn.h>
 #include <elf.h>
+#include <fcntl.h>
 #include <link.h>
 #include <poll.h>
 #include <pthread.h>
@@ -114,12 +115,13 @@ static int sdl_x11_fd(void) {
   return fd;
 }
 
+/* Written by the thread that releases held tasks, so a destination that would block is skipped. */
 static void write_stats(void) {
-  FILE *f = fopen(stats_path, "w");
-  if (!f) return;
-  fprintf(f, "ticks %ld held %ld by_push %ld by_x %ld by_time %ld sdl_events %ld\n", st_ticks, st_held, st_push,
+  int fd = open(stats_path, O_WRONLY | O_CREAT | O_TRUNC | O_NONBLOCK | O_CLOEXEC, 0644);
+  if (fd < 0) return;
+  dprintf(fd, "ticks %ld held %ld by_push %ld by_x %ld by_time %ld sdl_events %ld\n", st_ticks, st_held, st_push,
           st_x, st_time, st_events);
-  fclose(f);
+  close(fd);
 }
 
 /* Data on SDL's connection may be a reply for another thread or input; one tick finds out. */
@@ -194,7 +196,7 @@ static int post_delayed(int thread, dd_cef_task *task, int64_t delay_ms) {
     pump_site = site;
   }
   if (site != pump_site) return real_post_delayed(thread, task, delay_ms);
-  if (!state) state = start();
+  if (!state) __atomic_store_n(&state, start(), __ATOMIC_RELEASE);
   static unsigned lookups;
   if (state < 0 || (x_fd < 0 && (lookups++ % 64 || (x_fd = sdl_x11_fd()) < 0)))
     return real_post_delayed(thread, task, delay_ms);
@@ -221,8 +223,8 @@ static int post_delayed(int thread, dd_cef_task *task, int64_t delay_ms) {
 
 static void push(void *queue, void *node) {
   real_push(queue, node);
-  if (state <= 0) return;
   activity();
+  if (__atomic_load_n(&state, __ATOMIC_ACQUIRE) <= 0) return;
   if (!__atomic_load_n(&holding, __ATOMIC_SEQ_CST)) return;
   pthread_mutex_lock(&lock);
   if (held) due_ns = 0;
@@ -306,11 +308,12 @@ __attribute__((constructor)) static void webpump_init(void) {
   dd_imports imports = {{NULL, NULL}, 0, 0};
   dl_iterate_phdr(find_imports, &imports);
   for (int s = 0; s < SLOTS; s++)
-    if (!imports.slot[s] || !*imports.slot[s]) return;
+    if (!imports.slot[s]) return;
+  /* A slot that lazy binding has not resolved yet holds a PLT stub, so the targets come from dlsym. */
   real_post = (dd_post_fn)dlsym(RTLD_DEFAULT, "cef_post_task");
-  if (!real_post) return;
-  real_post_delayed = (dd_post_delayed_fn)*imports.slot[SLOT_POST_DELAYED];
-  real_push = (dd_push_fn)*imports.slot[SLOT_PUSH];
+  real_post_delayed = (dd_post_delayed_fn)dlsym(RTLD_DEFAULT, slot_names[SLOT_POST_DELAYED]);
+  real_push = (dd_push_fn)dlsym(RTLD_DEFAULT, slot_names[SLOT_PUSH]);
+  if (!real_post || !real_post_delayed || !real_push) return;
   const char *v = getenv("DD_WEBPUMP_IDLE_MS");
   if (v && atoi(v) > 0) idle_delay_ns = atoi(v) * 1000000LL;
   stats_path = getenv("DD_WEBPUMP_STATS");

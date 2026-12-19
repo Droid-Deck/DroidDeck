@@ -1,4 +1,3 @@
-import ctypes
 import os
 from pathlib import Path
 import platform
@@ -11,16 +10,7 @@ PRELOAD = Path(__file__).resolve().parents[1] / "linuxfs/preload"
 
 
 def runner():
-    native = platform.machine() in ("aarch64", "arm64") and shutil.which("gcc")
-    if native:
-        try:
-            getauxval = ctypes.CDLL(None).getauxval
-            getauxval.restype = ctypes.c_ulong
-            getauxval.argtypes = [ctypes.c_ulong]
-            native = not getauxval(16) & (1 << 32)
-        except (AttributeError, OSError):
-            pass
-    if native:
+    if platform.machine() in ("aarch64", "arm64") and shutil.which("gcc"):
         return "gcc", []
     if shutil.which("aarch64-linux-gnu-gcc") and shutil.which("qemu-aarch64") and Path("/usr/aarch64-linux-gnu").is_dir():
         return "aarch64-linux-gnu-gcc", ["qemu-aarch64", "-cpu", "neoverse-n1", "-L", "/usr/aarch64-linux-gnu"]
@@ -165,6 +155,7 @@ static long latency_ms(void *(*act)(void *)) {
   pthread_create(&t, NULL, act, NULL);
   run(700);
   pthread_join(t, NULL);
+  if (!mark || !hit) return -1;
   return (long)((hit - mark) / 1000000);
 }
 
@@ -227,9 +218,10 @@ class WebpumpPreloadTest(unittest.TestCase):
         build("-shared", "-fPIC", "-pthread", "-o", str(tmp / "libddsession.so"),
               *sorted(str(p) for p in PRELOAD.glob("*.c")), "-ldl")
         build("-shared", "-fPIC", "-pthread", "-o", str(tmp / "libfakecef.so"), str(tmp / "fakecef.c"))
-        for name in ("steamwebhelper", "otherhelper"):
-            build("-fPIE", "-pie", "-Wl,-z,now,-z,relro", "-pthread", "-o", str(tmp / name), str(tmp / "webhelper.c"),
-                  str(tmp / "libfakecef.so"), "-Wl,-rpath," + str(tmp))
+        (tmp / "lazy").mkdir()
+        for name, binding in (("steamwebhelper", "now"), ("otherhelper", "now"), ("lazy/steamwebhelper", "lazy")):
+            build("-fPIE", "-pie", f"-Wl,-z,{binding},-z,relro", "-pthread", "-o", str(tmp / name),
+                  str(tmp / "webhelper.c"), str(tmp / "libfakecef.so"), "-Wl,-rpath," + str(tmp))
         build("-shared", "-fPIC", "-o", str(tmp / "libtier.so"), str(tmp / "tier.c"))
         build("-shared", "-fPIC", "-o", str(tmp / "libcaller.so"), str(tmp / "caller.c"), str(tmp / "libtier.so"),
               "-Wl,-rpath," + str(tmp))
@@ -266,13 +258,30 @@ class WebpumpPreloadTest(unittest.TestCase):
     def test_an_idle_browser_runs_its_frame_task_four_times_a_second(self):
         self.paced()
 
+    def assert_woken(self, out, key):
+        self.assertIn(int(out[key]), range(0, 60))
+
     def test_a_queue_push_runs_the_held_frame_task_at_once(self):
         out = self.paced()
-        self.assertLess(int(out["push_ms"]), 60)
+        self.assert_woken(out, "push_ms")
         self.assertEqual(out["pushes"], "1")
 
     def test_traffic_on_sdl_connection_runs_the_task_at_the_stock_cadence(self):
-        self.assertLess(int(self.paced()["x_ms"]), 60)
+        self.assert_woken(self.paced(), "x_ms")
+
+    def test_a_lazily_bound_browser_is_paced_through_its_real_imports(self):
+        out = self.run_program("lazy/steamwebhelper")
+        self.assertLess(int(out["idle"]), 20)
+        self.assert_woken(out, "push_ms")
+        self.assertEqual(out["pushes"], "1")
+
+    def test_a_stats_file_nobody_reads_does_not_hold_the_frame_task(self):
+        fifo = self.dir / "stats.fifo"
+        if not fifo.exists():
+            os.mkfifo(fifo)
+        out = self.run_program("steamwebhelper", DD_WEBPUMP_STATS=str(fifo))
+        self.assertLess(int(out["idle"]), 20)
+        self.assert_woken(out, "push_ms")
 
     def test_an_sdl_event_restores_the_stock_cadence(self):
         self.assertGreater(int(self.paced()["event"]), 18)
