@@ -36,14 +36,14 @@ static void note_submit(unsigned int context_id, unsigned int timestamp) {
 }
 
 static int wait_retired(int (*real)(int, unsigned long, void *), int fd, uint32_t id, uint32_t timestamp) {
-  /* KGSL reads a timeout of 0 as wait forever. */
+  // KGSL reads a timeout of 0 as wait forever.
   struct kgsl_device_waittimestamp_ctxtid wait = {.context_id = id, .timestamp = timestamp, .timeout = 1};
 
   if (real(fd, IOCTL_KGSL_DEVICE_WAITTIMESTAMP_CTXTID, &wait) == 0) return 0;
   return errno == ETIMEDOUT || errno == ETIME || errno == EINTR || errno == EAGAIN ? 1 : -1;
 }
 
-/* shortcut: an unfinished timestamp sleeps a jiffy per poll, read the memstore instead if Quest's mmap of it is proven */
+// shortcut: an unfinished timestamp sleeps a jiffy per poll, read the memstore instead if Quest's mmap of it is proven
 static int read_retired(int (*real)(int, unsigned long, void *), int fd,
                         struct kgsl_cmdstream_readtimestamp_ctxtid *read) {
   uint32_t id = read->context_id;
@@ -55,7 +55,7 @@ static int read_retired(int (*real)(int, unsigned long, void *), int fd,
     return -1;
   timestamp = __atomic_load_n(&contexts[id].retired, __ATOMIC_RELAXED);
   submitted = __atomic_load_n(&contexts[id].submitted, __ATOMIC_RELAXED);
-  /* KGSL checks a context's owner on every wait, which catches one that died with a reused descriptor. */
+  // KGSL checks a context's owner on every wait, which catches one that died with a reused descriptor.
   if (timestamp == submitted && wait_retired(real, fd, id, timestamp) < 0) return -1;
   while (timestamp != submitted) {
     result = wait_retired(real, fd, id, timestamp + 1);
@@ -68,7 +68,7 @@ static int read_retired(int (*real)(int, unsigned long, void *), int fd,
   return 0;
 }
 
-/* Quest refuses some KGSL ioctls, and Mesa 27 turns a failed timestamp read into VK_ERROR_UNKNOWN. */
+// Quest refuses some KGSL ioctls, and Mesa 27 turns a failed timestamp read into VK_ERROR_UNKNOWN.
 __attribute__((visibility("hidden"))) void dd_kgsl_track(int (*real)(int, unsigned long, void *),
                                                          int fd, unsigned long request, void *arg,
                                                          int *rc) {
@@ -87,7 +87,7 @@ __attribute__((visibility("hidden"))) void dd_kgsl_track(int (*real)(int, unsign
       if (create->drawctxt_id < KGSL_CONTEXTS) {
         __atomic_store_n(&contexts[create->drawctxt_id].submitted, 0, __ATOMIC_RELAXED);
         __atomic_store_n(&contexts[create->drawctxt_id].retired, 0, __ATOMIC_RELAXED);
-        /* User timestamps can leave gaps that would take one wait per integer, so their reads stay failed. */
+        // User timestamps can leave gaps that would take one wait per integer, so their reads stay failed.
         __atomic_store_n(&contexts[create->drawctxt_id].owner,
                          create->flags & KGSL_CONTEXT_USER_GENERATED_TS ? 0 : fd + 1, __ATOMIC_RELAXED);
       }
