@@ -5282,3 +5282,84 @@ class ForceSsbsTest(unittest.TestCase):
                 self.assertEqual(MODULE["force_ssbs"]([str(x86 / "proton")], on), on)
             finally:
                 g["SSBS_LIB"] = old
+
+
+class SteamRegistryHealTest(unittest.TestCase):
+    def make_prefix(self, tmp, with_x86=True, with_x64=False):
+        compat = Path(tmp) / "compat"
+        pfx = compat / "pfx"
+        pfx.mkdir(parents=True)
+        if with_x86:
+            steam = pfx / "drive_c/Program Files (x86)/Steam"
+            steam.mkdir(parents=True)
+            (steam / "steamclient.dll").write_bytes(b"MZ")
+        if with_x64:
+            steam64 = pfx / "drive_c/Program Files/Steam"
+            steam64.mkdir(parents=True)
+            (steam64 / "steamclient.dll").write_bytes(b"MZ")
+        return compat, pfx
+
+    def test_rewrites_mismatched_valve_steam_registry_paths_to_program_files_x86(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            compat, pfx = self.make_prefix(tmp)
+            (pfx / "system.reg").write_text(
+                '[Software\\\\Wow6432Node\\\\Valve\\\\Steam] 1\n'
+                '"InstallPath"="C:\\\\Program Files\\\\Steam"\n'
+                '[Software\\\\Other\\\\App] 1\n'
+                '"InstallPath"="C:\\\\Program Files\\\\Steam"\n'
+            )
+            (pfx / "user.reg").write_text(
+                '[Software\\\\Valve\\\\Steam] 1\n'
+                '"SteamExe"="C:\\\\Program Files\\\\Steam\\\\Steam.exe"\n'
+                '"SteamPath"="c:/program files/steam"\n'
+                '[Software\\\\Valve\\\\Steam\\\\ActiveProcess] 1\n'
+                '"SteamClientDll"="C:\\\\Program Files\\\\Steam\\\\steamclient.dll"\n'
+                '"SteamClientDll64"="C:\\\\Program Files (x86)\\\\Steam\\\\steamclient64.dll"\n'
+                '"SteamPath"="C:\\\\Program Files\\\\Steam"\n'
+                '"OtherKey"="C:\\\\Program Files\\\\Steam"\n'
+            )
+            env = {"DD_WINE_SERVER_BASE": str(Path(tmp) / "wine")}
+            self.assertEqual(5, MODULE["heal_steam_registry"](str(compat), env))
+            sys_reg = (pfx / "system.reg").read_text()
+            self.assertIn('[Software\\\\Wow6432Node\\\\Valve\\\\Steam] 1\n"InstallPath"="C:\\\\Program Files (x86)\\\\Steam"\n', sys_reg)
+            self.assertIn('[Software\\\\Other\\\\App] 1\n"InstallPath"="C:\\\\Program Files\\\\Steam"\n', sys_reg)
+            user_reg = (pfx / "user.reg").read_text()
+            self.assertIn('"SteamExe"="C:\\\\Program Files (x86)\\\\Steam\\\\Steam.exe"\n', user_reg)
+            self.assertIn('"SteamPath"="c:/Program Files (x86)/steam"\n', user_reg)
+            self.assertIn('"SteamClientDll"="C:\\\\Program Files (x86)\\\\Steam\\\\steamclient.dll"\n', user_reg)
+            self.assertIn('"SteamClientDll64"="C:\\\\Program Files (x86)\\\\Steam\\\\steamclient64.dll"\n', user_reg)
+            self.assertIn('"SteamPath"="C:\\\\Program Files (x86)\\\\Steam"\n', user_reg)
+            self.assertIn('"OtherKey"="C:\\\\Program Files\\\\Steam"\n', user_reg)
+            # Second pass is a no-op.
+            self.assertEqual(0, MODULE["heal_steam_registry"](str(compat), env))
+
+    def test_skips_when_program_files_steam_exists_or_x86_stub_missing_or_wineserver_running(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            compat1, pfx1 = self.make_prefix(Path(tmp) / "a", with_x86=True, with_x64=True)
+            (pfx1 / "system.reg").write_text('[Software\\\\Wow6432Node\\\\Valve\\\\Steam] 1\n"InstallPath"="C:\\\\Program Files\\\\Steam"\n')
+            env = {"DD_WINE_SERVER_BASE": str(Path(tmp) / "wine")}
+            self.assertEqual(0, MODULE["heal_steam_registry"](str(compat1), env))
+
+            compat2, pfx2 = self.make_prefix(Path(tmp) / "b", with_x86=False, with_x64=False)
+            (pfx2 / "system.reg").write_text('[Software\\\\Wow6432Node\\\\Valve\\\\Steam] 1\n"InstallPath"="C:\\\\Program Files\\\\Steam"\n')
+            self.assertEqual(0, MODULE["heal_steam_registry"](str(compat2), env))
+
+            compat3, pfx3 = self.make_prefix(Path(tmp) / "c", with_x86=True, with_x64=False)
+            (pfx3 / "system.reg").write_text('[Software\\\\Wow6432Node\\\\Valve\\\\Steam] 1\n"InstallPath"="C:\\\\Program Files\\\\Steam"\n')
+            st = os.stat(pfx3)
+            sock = Path(tmp) / "wine" / ("server-%x-%x" % (st.st_dev, st.st_ino)) / "socket"
+            sock.parent.mkdir(parents=True)
+            sock.write_text("")
+            self.assertEqual(0, MODULE["heal_steam_registry"](str(compat3), env))
+
+    def test_heal_prefix_runs_steam_registry_repair_and_logs(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            compat, pfx = self.make_prefix(tmp)
+            (pfx / "system.reg").write_text('[Software\\\\Wow6432Node\\\\Valve\\\\Steam] 1\n"InstallPath"="C:\\\\Program Files\\\\Steam"\n')
+            proton = Path(tmp) / "proton"
+            proton.write_text("")
+            err = io.StringIO()
+            with contextlib.redirect_stderr(err):
+                MODULE["heal_prefix"](str(compat), str(proton), {"DD_WINE_SERVER_BASE": str(Path(tmp) / "wine")})
+            self.assertIn("pointed 1 Steam registry path(s) to Program Files (x86)", err.getvalue())
+            self.assertIn('"InstallPath"="C:\\\\Program Files (x86)\\\\Steam"', (pfx / "system.reg").read_text())
