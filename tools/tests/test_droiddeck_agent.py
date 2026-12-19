@@ -6,6 +6,7 @@ import json
 import os
 from pathlib import Path
 import shutil
+import signal
 import socket
 import struct
 import subprocess
@@ -149,8 +150,18 @@ class FakeSteamClient(threading.Thread):
             conn.close()
 
 
+def _has_signal(num):
+    try:
+        signal.getsignal(num)
+        return True
+    except (OSError, ValueError):
+        return False
+
+
 class AgentTest(unittest.TestCase):
     def setUp(self):
+        if _has_signal(36):
+            self.addCleanup(signal.signal, 36, signal.getsignal(36))
         self.temp = tempfile.TemporaryDirectory()
         self.addCleanup(self.temp.cleanup)
         self.dir = Path(self.temp.name)
@@ -773,6 +784,8 @@ class AgentTest(unittest.TestCase):
 
 class SteamKeyboardTest(unittest.TestCase):
     def setUp(self):
+        if _has_signal(36):
+            self.addCleanup(signal.signal, 36, signal.getsignal(36))
         self.temp = tempfile.TemporaryDirectory()
         self.addCleanup(self.temp.cleanup)
         self.dir = Path(self.temp.name)
@@ -1171,6 +1184,14 @@ class VrFocusTest(unittest.TestCase):
             self.assertIsNone(agent.vr_scene_app(state, root))
             (root / '100/comm').unlink()
             self.assertIsNone(agent.vr_scene_app(state, root))
+
+    @unittest.skipUnless(_has_signal(36), "host does not support signal 36")
+    def test_ignore_profiler_signal_sets_sig_ign_for_signal_36(self):
+        previous = signal.getsignal(36)
+        self.addCleanup(signal.signal, 36, previous)
+        signal.signal(36, signal.SIG_DFL)
+        agent.ignore_profiler_signal()
+        self.assertEqual(signal.SIG_IGN, signal.getsignal(36))
 
 
 if __name__ == "__main__":
