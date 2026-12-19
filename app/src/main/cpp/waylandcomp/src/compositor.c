@@ -2965,6 +2965,10 @@ static int is_raw_hdr_surface(struct surface *s) {
     return c && c->dataspace;
 }
 
+static void hide_unless_layered(void) {
+    if (!vkp_render_keeps_layers()) sc_layer_hide();
+}
+
 static int framegen_fits_layer(void) {
     const int64_t rate = (int64_t)g_content_fps * (1 + vkp_framegen_extra_images()) * 1000;
     return g_content_fps > 0 &&
@@ -3499,7 +3503,7 @@ static void render_scene(int64_t scene_clock_ns) {
             note_overlay_result(ov, ls, over == 1 && li >= 0 ? dl.d[li + 1].img : NULL);
             if (ov < 0) {
                 settle_unwaited();
-                sc_layer_hide();
+                hide_unless_layered();
                 rendered = vkp_render(w, h, dl.d, dl.n) == 0;
                 copy = 1;
                 hdr_copy = "the overlay layer refused the window above it";
@@ -3509,7 +3513,7 @@ static void render_scene(int64_t scene_clock_ns) {
             }
         } else {
             settle_unwaited();
-            if (!fifo_copy) sc_layer_hide();
+            if (!fifo_copy) hide_unless_layered();
             rendered = (fifo_result == VKP_FIFO_DECLINED ? vkp_render(w, h, dl.d, dl.n) : fifo_result) == 0;
             copy = 1;
             if (fifo_copy) {
@@ -3520,7 +3524,7 @@ static void render_scene(int64_t scene_clock_ns) {
         }
     } else {
         settle_unwaited();
-        sc_layer_hide();
+        hide_unless_layered();
         rendered = vkp_render(w, h, dl.d, dl.n) == 0;
         copy = 1;
         hdr_copy = ov_blocks ? "a window is above it and this display cannot compose a second layer in hardware"

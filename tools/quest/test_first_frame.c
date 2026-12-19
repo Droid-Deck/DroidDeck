@@ -7,14 +7,14 @@ struct vkp_hdr_frame;
 struct droiddeck_color;
 static int quest, framegen, g_mirror_capture, cardboard, pass_result, gen_result, base_result, pass_shown, gen_shown;
 static int first_frames, pass_calls, gen_calls, base_calls, fallback_calls;
-static int settled, g_framegen_layer, g_capture_hold;
+static int hides, settled, g_framegen_layer, g_capture_hold;
 static void settle_unwaited(void) { settled++; }
 static int vkp_quest_layer_presentation(void) { return quest; }
 static int vkp_framegen_active(void) { return framegen; }
 static int vkp_cardboard_active(void) { return cardboard; }
 static void vkp_apply_window_request(void) {}
 static void sc_layer_hide_overlay(void) {}
-static void sc_layer_hide(void) {}
+static void sc_layer_hide(void) { hides++; }
 static void droiddeck_log(const char *tag, const char *message, ...) {}
 static void vkp_signal_first_frame(void) { first_frames++; }
 static int vkp_base_black(int w, int h) { base_calls++; return base_result; }
@@ -40,6 +40,7 @@ static int render_impl(int w, int h, const struct vkp_draw *draws, int n,
 }
 
 #include "vkp_render_under_test.inc"
+#include "hide_under_test.inc"
 
 static int compositor_route(int hdr_route, int cursor_on, int ahb_only,
                             const struct vkp_draw *draws) {
@@ -52,7 +53,7 @@ static int compositor_route(int hdr_route, int cursor_on, int ahb_only,
 
 static void reset(void) {
     quest = 1;
-    settled = 0;
+    settled = hides = 0;
     g_framegen_layer = -1;
     g_capture_hold = 0;
     framegen = cardboard = pass_result = gen_result = base_result = pass_shown = gen_shown = 0;
@@ -164,6 +165,16 @@ int main(void) {
     reset(); framegen = 1; gen_result = -1;
     assert(compositor_route(0, 0, 0, &draw) == 0);
     assert(settled == 1 && gen_calls == 1 && base_calls == 0 && fallback_calls == 0);
+    for (int flags = 0; flags < 16; flags++) {
+        reset();
+        quest = flags & 1;
+        framegen = (flags >> 1) & 1;
+        cardboard = (flags >> 2) & 1;
+        g_capture_hold = (flags >> 3) & 1;
+        const int stays = quest && !cardboard && !(g_capture_hold && framegen);
+        hide_unless_layered();
+        assert(hides == !stays);
+    }
     puts("PASS: Quest first-frame notification and display-layer frame generation");
     return 0;
 }
