@@ -60,6 +60,7 @@ void vkp_image_upload_shm(struct vkp_image *img, const void *data, int stride);
 
 int vkp_image_width(const struct vkp_image *img);
 int vkp_image_height(const struct vkp_image *img);
+int vkp_image_mapped(const struct vkp_image *img);
 VkImageView vkp_image_storage_view(struct vkp_image *img);
 void vkp_image_forget_storage_view(struct vkp_image *img);
 VkImage vkp_image_vk_handle(const struct vkp_image *img);

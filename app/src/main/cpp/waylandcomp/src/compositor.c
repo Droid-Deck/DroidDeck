@@ -1046,7 +1046,7 @@ static void take_shm(struct surface *s, struct wl_shm_buffer *shm, struct wl_res
     int32_t w = wl_shm_buffer_get_width(shm), h = wl_shm_buffer_get_height(shm);
     int32_t stride = wl_shm_buffer_get_stride(shm);
 
-    if (s->shm_img && (vkp_image_width(s->shm_img) != w || vkp_image_height(s->shm_img) != h)) {
+    if (s->shm_img && (vkp_image_width(s->shm_img) != w || vkp_image_height(s->shm_img) != h || !vkp_image_mapped(s->shm_img))) {
         vkp_image_destroy(s->shm_img);
         s->shm_img = NULL;
     }
@@ -1096,7 +1096,7 @@ static void take_shm(struct surface *s, struct wl_shm_buffer *shm, struct wl_res
 }
 
 static void take_pixel(struct surface *s, const uint8_t bgra[4], struct wl_resource *buffer) {
-    if (s->shm_img && (vkp_image_width(s->shm_img) != 1 || vkp_image_height(s->shm_img) != 1)) {
+    if (s->shm_img && (vkp_image_width(s->shm_img) != 1 || vkp_image_height(s->shm_img) != 1 || !vkp_image_mapped(s->shm_img))) {
         vkp_image_destroy(s->shm_img);
         s->shm_img = NULL;
     }

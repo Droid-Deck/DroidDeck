@@ -2399,6 +2399,7 @@ VkImage vkp_image_vk_handle(const struct vkp_image *img) {
 
 int vkp_image_width(const struct vkp_image *img) { return img ? img->w : 0; }
 int vkp_image_height(const struct vkp_image *img) { return img ? img->h : 0; }
+int vkp_image_mapped(const struct vkp_image *img) { return img && img->map != NULL; }
 
 void vkp_image_destroy(struct vkp_image *img) {
     if (!img) return;
