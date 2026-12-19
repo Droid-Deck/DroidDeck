@@ -55,7 +55,6 @@ class SteamShortcutGameTest {
     @Test fun launchOptionsComeFromShortcutsVdfForAShortcutOnly() {
         val context = org.robolectric.RuntimeEnvironment.getApplication()
         assertNull(SteamLaunchOptions.current(context, game.appId, shortcut = true))
-        assertEquals(SteamLaunchOptions.Saved.NO, SteamLaunchOptions.set(context, game.appId, "-x", "", shortcut = true))
     }
 
     @Test fun componentsNeedAWindowsShortcutAndNeverQuerySteam() {

@@ -30,9 +30,8 @@ object SteamLaunchOptions {
 
     enum class Saved { YES, NO, DESKTOP }
 
-    fun set(context: Context, appId: Int, options: String, shown: String, shortcut: Boolean = false): Saved {
+    fun set(context: Context, appId: Int, options: String, shown: String): Saved {
         val value = options.trim()
-        if (shortcut && !(SessionState.running && SessionState.mode == SessionService.MODE_STEAM)) return Saved.NO
         if (SessionState.running && SessionState.mode == SessionService.MODE_DESKTOP) return Saved.DESKTOP
         if (SessionState.running && SessionState.mode == SessionService.MODE_STEAM) {
             val live = SteamLiveShortcuts.launchOptions(context, appId.toLong()) ?: return Saved.NO

@@ -302,7 +302,7 @@ internal fun SteamLaunchOptionsPanel(appId: Int, shortcut: Boolean = false) {
     Column(Modifier.fillMaxWidth().tabPanel(), verticalArrangement = Arrangement.spacedBy(2.dp)) {
         val value = options
         MenuItem(
-            stringResource(R.string.edit_launch_options), checked = false, enabled = value != null && !saving && !loading,
+            stringResource(R.string.edit_launch_options), checked = false, enabled = !shortcut && value != null && !saving && !loading,
             detail = if (value == null || saving || loading) "…" else value.ifEmpty { "—" },
         ) { if (!saving && !loading) options?.let { editing = it } }
         val message = error
@@ -319,7 +319,7 @@ internal fun SteamLaunchOptionsPanel(appId: Int, shortcut: Boolean = false) {
         saving = true
         scope.launch {
             try {
-                val saved = withContext(Dispatchers.IO) { SteamLaunchOptions.set(app, appId, value, before, shortcut) }
+                val saved = withContext(Dispatchers.IO) { SteamLaunchOptions.set(app, appId, value, before) }
                 error = when (saved) {
                     SteamLaunchOptions.Saved.YES -> null
                     SteamLaunchOptions.Saved.DESKTOP -> R.string.edit_launch_options_desktop

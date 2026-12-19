@@ -55,8 +55,9 @@ direct has no components, so Play starts it without waiting on them.
 ## Game page
 
 - The status reads **Non-Steam game**. There is no Remove or Uninstall; **Hide** only hides the tile in DroidDeck.
-- Launch options live in `shortcuts.vdf`. While Steam runs they are read and written through Steam's live API; otherwise the
-  stored value is shown read-only.
+- Launch options live in `shortcuts.vdf` and are shown read-only, read through Steam's live API while Steam runs and from
+  the file otherwise. They are edited in Steam: the session is usually suspended while the launcher is in front, so Steam's
+  live API cannot take a change from it.
 - The artwork editor writes through Steam's live API and the `grid` folder under the unsigned ID. It searches SteamGridDB
   by name and offers no Steam store art, and the tile updates as soon as a choice is saved.
 - The Steam Input override is offered. Steam keeps it as `UseSteamControllerConfig` under the root `apps` section of
