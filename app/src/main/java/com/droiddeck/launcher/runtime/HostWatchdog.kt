@@ -209,11 +209,11 @@ object HostWatchdog {
         if (pid <= 1 || expectedStartTicks <= 0L) return WatchdogProbe.GONE
         val stat = try {
             File(procRoot, "$pid/stat").readText()
-        } catch (_: java.io.FileNotFoundException) {
-            return WatchdogProbe.GONE
         } catch (_: java.nio.file.NoSuchFileException) {
             return WatchdogProbe.GONE
         } catch (_: Throwable) {
+            // FileInputStream throws FileNotFoundException for both ENOENT and EMFILE/EACCES;
+            // only treat the process as gone when /proc/<pid> itself no longer exists.
             return if (!File(procRoot, pid.toString()).exists()) WatchdogProbe.GONE else WatchdogProbe.UNKNOWN
         }
         val ticks = parseStartTicks(stat)
