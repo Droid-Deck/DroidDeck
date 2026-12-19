@@ -686,7 +686,7 @@ int main(int argc,char** argv) {
         measureScenario("disocclusion",true,true,true,false,1.f);
         measureScenario("partial-confidence",true,false,false,true,1.f);
         if(gSkipPixelValidation)
-            std::cout<<"TIMING COMPLETE: DDFG performance sampling finished; pixel validation was skipped\\n";
+            std::cout<<"TIMING COMPLETE: DDFG performance sampling finished; pixel validation was skipped\n";
         else
             std::cout<<"PASS: DDFG baseline + alpha boundaries, 4-way motion, asymmetric confidence, flowScale limits, scene cut, deterministic random frames, NaN/Inf isolation, odd dimensions, temporal continuity, and performance sampling\n";
         vkDestroySampler(device,sampler,nullptr); vkDestroyPipeline(device,pipeline,nullptr); vkDestroyPipelineLayout(device,pipelineLayout,nullptr);
