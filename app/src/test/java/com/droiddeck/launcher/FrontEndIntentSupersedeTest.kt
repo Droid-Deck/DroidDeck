@@ -1,9 +1,13 @@
 package com.droiddeck.launcher
 
 import android.content.Intent
+import android.os.Looper
 import com.droiddeck.launcher.core.SteamIntegration
 import com.droiddeck.launcher.frontend.GameRequest
 import com.droiddeck.launcher.session.LaunchCoordinator
+import com.droiddeck.launcher.session.SessionService
+import java.time.Duration
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -65,6 +69,86 @@ class FrontEndIntentSupersedeTest {
 
         assertFalse(coordinator.hasPending())
         assertFalse(coordinator.isCurrent(ticket))
+        assertNull(shadowOf(activity).nextStartedActivity)
+    }
+
+    @Test
+    fun aReplacementSetupIntentCancelsADeferredCompatLaunch() {
+        val protons = ReflectionHelpers.getField<ProtonMenu>(activity, "protons")
+        ReflectionHelpers.setField(activity, "compatLaunchVisible", true)
+        protons.protonBusyId = "droiddeck"
+        protons.protonStage = "Downloading Proton"
+        try {
+            activity.startActivity(
+                Intent(activity, SessionActivity::class.java)
+                    .putExtra(SessionService.EXTRA_STEAM_URL, "steam://rungameid/42"),
+            )
+            assertNull(shadowOf(activity).nextStartedActivity)
+            assertTrue(ReflectionHelpers.callInstanceMethod<Any?>(activity, "getCompatLaunch") != null)
+
+            deliver(Intent(activity, FrontEndActivity::class.java).setAction(SteamIntegration.ACTION_SETUP))
+
+            assertNull(ReflectionHelpers.callInstanceMethod<Any?>(activity, "getCompatLaunch"))
+            assertNull(ReflectionHelpers.getField<Any?>(activity, "compatLaunchPoll"))
+
+            protons.protonBusyId = null
+            shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(500))
+
+            assertNull(shadowOf(activity).nextStartedActivity)
+        } finally {
+            ReflectionHelpers.callInstanceMethod<Void>(activity, "cancelCompatLaunch")
+            protons.protonBusyId = null
+            protons.protonStage = null
+        }
+    }
+
+    @Test
+    fun startingDesktopSupersedesAPreparingGameTicket() {
+        val gameTicket = coordinator.beginLaunch()
+        assertTrue(coordinator.isCurrent(gameTicket))
+
+        ReflectionHelpers.callInstanceMethod<Boolean>(activity, "startDesktopSession")
+
+        assertFalse(coordinator.isCurrent(gameTicket))
+        val launched = shadowOf(activity).nextStartedActivity
+        assertEquals(SessionService.MODE_DESKTOP, launched?.getStringExtra(SessionService.EXTRA_MODE))
+    }
+
+    @Test
+    fun launchingAProgramSupersedesAPreparingGameTicket() {
+        val gameTicket = coordinator.beginLaunch()
+        assertTrue(coordinator.isCurrent(gameTicket))
+
+        ReflectionHelpers.callInstanceMethod<Void>(
+            activity,
+            "launchProgram",
+            ReflectionHelpers.ClassParameter.from(String::class.java, "/usr/bin/app"),
+            ReflectionHelpers.ClassParameter.from(Array<String>::class.java, arrayOf("--flag")),
+        )
+
+        assertFalse(coordinator.isCurrent(gameTicket))
+        val launched = shadowOf(activity).nextStartedActivity
+        assertEquals(SessionService.MODE_RUN, launched?.getStringExtra(SessionService.EXTRA_MODE))
+        assertEquals("/usr/bin/app", launched?.getStringExtra(SessionService.EXTRA_PROGRAM))
+    }
+
+    @Test
+    fun staleThawTicketDoesNotRestoreSnapshot() {
+        val thawTicket = coordinator.beginLaunch()
+        coordinator.beginLaunch()
+        assertFalse(coordinator.isCurrent(thawTicket))
+
+        val started = ReflectionHelpers.callInstanceMethod<Boolean>(
+            activity,
+            "thawSession",
+            ReflectionHelpers.ClassParameter.from(String::class.java, "slot-1"),
+            ReflectionHelpers.ClassParameter.from(
+                com.droiddeck.launcher.session.LaunchTicket::class.java,
+                thawTicket,
+            ),
+        )
+
+        assertFalse(started)
         assertNull(shadowOf(activity).nextStartedActivity)
     }
 
