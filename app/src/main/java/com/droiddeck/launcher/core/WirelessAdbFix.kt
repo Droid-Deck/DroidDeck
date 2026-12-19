@@ -95,23 +95,29 @@ object WirelessAdbFix {
      * The saved pairing's connect address, looked up again when it no longer answers: Wireless
      * debugging moves to another port whenever it restarts.
      */
-    fun liveConnectAddress(context: Context): String? {
+    fun liveConnectAddress(context: Context): String? = liveConnect(context)?.address
+
+    private data class LiveConnect(val address: String, val restarted: Boolean)
+
+    private fun liveConnect(context: Context): LiveConnect? {
         val app = context.applicationContext
         val saved = savedConnection(app) ?: return null
         val turnedOn = GlobalSettings.turnOnWirelessDebugging(app)
         val host = if (':' in saved.host) "[${saved.host}]" else saved.host
-        if (!turnedOn) saved.port?.takeIf { answers(saved.host, it) }?.let { return "$host:$it" }
+        val savedPort = saved.port
+        val serviceOn = turnedOn || GlobalSettings.wirelessDebuggingOn(app)
+        if (!turnedOn && savedPort != null && answers(saved.host, savedPort)) return LiveConnect("$host:$savedPort", false)
         val loopback = runCatching { InetAddress.getByName(saved.host).isLoopbackAddress }.getOrDefault(false)
         // Turning it on can first ask "Allow wireless debugging on this network?", so keep looking while that is answered.
-        val deadline = android.os.SystemClock.elapsedRealtime() + if (turnedOn) NETWORK_PROMPT_MS else 0L
+        val deadline = android.os.SystemClock.elapsedRealtime() + if (serviceOn) NETWORK_PROMPT_MS else 0L
         var port: Int?
         do {
-            if (turnedOn) Thread.sleep(WIRELESS_START_MS)
+            if (serviceOn) Thread.sleep(WIRELESS_START_MS)
             port = if (loopback) loopbackAdbPort(app) else findConnectPort(app, saved.host, accept = { answers(saved.host, it) })
         } while (port == null && android.os.SystemClock.elapsedRealtime() < deadline)
         port ?: return null
         saveConnection(app, saved.host, port)
-        return "$host:$port"
+        return LiveConnect("$host:$port", turnedOn || serviceOn)
     }
 
     /**
@@ -313,6 +319,12 @@ object WirelessAdbFix {
         return output
     }
 
+    internal fun shouldRetryLivePort(cachedPort: Int, livePort: Int, restarted: Boolean, refused: Boolean): Boolean =
+        livePort != cachedPort || restarted || refused
+
+    private fun Throwable.isRefused(): Boolean =
+        generateSequence(this) { it.cause }.any { it is java.net.ConnectException }
+
     private fun withSavedPairing(context: Context, action: (Context, String, Int) -> Unit) {
         val appContext = context.applicationContext
         val saved = savedConnection(appContext)
@@ -322,10 +334,16 @@ object WirelessAdbFix {
             val cachedResult = runCatching { action(appContext, saved.host, cachedPort) }
             if (cachedResult.isSuccess) return
             val discoveredPort = discoverConnectPort(appContext, saved.host, exclude = cachedPort)
-            if (discoveredPort != null && discoveredPort != cachedPort) {
+            if (discoveredPort != null) {
                 action(appContext, saved.host, discoveredPort)
             } else {
-                cachedResult.getOrThrow()
+                val live = liveConnect(appContext)
+                val livePort = live?.address?.substringAfterLast(':')?.toIntOrNull()
+                if (livePort != null && shouldRetryLivePort(cachedPort, livePort, live.restarted, cachedResult.exceptionOrNull()?.isRefused() == true)) {
+                    action(appContext, saved.host, livePort)
+                } else {
+                    cachedResult.getOrThrow()
+                }
             }
         } else {
             val discoveredPort = discoverConnectPort(appContext, saved.host)
