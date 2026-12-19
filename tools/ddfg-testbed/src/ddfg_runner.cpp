@@ -252,6 +252,7 @@ std::vector<uint8_t> runTest(VkPhysicalDevice physical, VkDevice device, VkQueue
     }
     VkCommandBufferBeginInfo bi{VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO}; bi.flags=VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
     check(vkBeginCommandBuffer(cmd,&bi),"vkBeginCommandBuffer");
+    if(captureTimestamp) vkCmdResetQueryPool(cmd,timestampPool,0,2);
     const VkDeviceSize offsets[4]={0,prev.size()*sizeof(float),(prev.size()+curr.size())*sizeof(float),(prev.size()+curr.size()+flowFwd.size())*sizeof(float)};
     Image* inputs[4]={&imPrev,&imCurr,&imFwd,&imBwd};
     for(int i=0;i<4;i++) {
@@ -262,7 +263,8 @@ std::vector<uint8_t> runTest(VkPhysicalDevice physical, VkDevice device, VkQueue
     }
     imageBarrier(cmd,output.handle,VK_IMAGE_LAYOUT_UNDEFINED,VK_IMAGE_LAYOUT_GENERAL,0,VK_ACCESS_SHADER_WRITE_BIT,VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT,VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT);
     vkCmdBindPipeline(cmd,VK_PIPELINE_BIND_POINT_COMPUTE,pipeline); vkCmdBindDescriptorSets(cmd,VK_PIPELINE_BIND_POINT_COMPUTE,pipelineLayout,0,1,&set,0,nullptr);
-    if(captureTimestamp) vkCmdWriteTimestamp(cmd,VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT,timestampPool,0);
+    // Start at compute stage so preceding transfer uploads are outside the measured interval.
+    if(captureTimestamp) vkCmdWriteTimestamp(cmd,VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,timestampPool,0);
     vkCmdDispatch(cmd,(W+gLocalSizeX-1)/gLocalSizeX,(H+gLocalSizeY-1)/gLocalSizeY,1);
     if(captureTimestamp) vkCmdWriteTimestamp(cmd,VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT,timestampPool,1);
     imageBarrier(cmd,output.handle,VK_IMAGE_LAYOUT_GENERAL,VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,VK_ACCESS_SHADER_WRITE_BIT,VK_ACCESS_TRANSFER_READ_BIT,VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,VK_PIPELINE_STAGE_TRANSFER_BIT);
@@ -683,7 +685,10 @@ int main(int argc,char** argv) {
         measureScenario("intense-motion",true,true,false,false,3.f);
         measureScenario("disocclusion",true,true,true,false,1.f);
         measureScenario("partial-confidence",true,false,false,true,1.f);
-        std::cout<<"PASS: DDFG baseline + alpha boundaries, 4-way motion, asymmetric confidence, flowScale limits, scene cut, deterministic random frames, NaN/Inf isolation, odd dimensions, temporal continuity, and performance sampling\n";
+        if(gSkipPixelValidation)
+            std::cout<<"TIMING COMPLETE: DDFG performance sampling finished; pixel validation was skipped\\n";
+        else
+            std::cout<<"PASS: DDFG baseline + alpha boundaries, 4-way motion, asymmetric confidence, flowScale limits, scene cut, deterministic random frames, NaN/Inf isolation, odd dimensions, temporal continuity, and performance sampling\n";
         vkDestroySampler(device,sampler,nullptr); vkDestroyPipeline(device,pipeline,nullptr); vkDestroyPipelineLayout(device,pipelineLayout,nullptr);
         vkDestroyDescriptorSetLayout(device,setLayout,nullptr); vkDestroyShaderModule(device,shader,nullptr); vkDestroyDevice(device,nullptr); vkDestroyInstance(instance,nullptr);
         return 0;
