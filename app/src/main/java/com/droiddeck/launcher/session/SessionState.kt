@@ -47,6 +47,10 @@ object SessionState {
 
     @Volatile
     var running = false
+    /** From the moment a stop begins until the stopped session's gains are frozen and handed to the background
+     *  settler. A start in that window would move the baseline those gains are read against, so it is refused. */
+    @Volatile
+    var tearingDown = false
     /** Zoom level retained across activity recreation for the active session. */
     @Volatile
     var gameZoom = 1.0f

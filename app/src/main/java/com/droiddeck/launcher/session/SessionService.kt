@@ -52,6 +52,7 @@ import com.droiddeck.launcher.runtime.LinuxRuntime
 import com.droiddeck.launcher.runtime.NativeGuest
 import com.droiddeck.launcher.runtime.ProotFastPath
 import com.droiddeck.launcher.runtime.UserApps
+import com.droiddeck.launcher.stores.epic.EpicPlaytime
 import com.droiddeck.launcher.wayland.WaylandCompositor
 import java.io.File
 import java.text.SimpleDateFormat
@@ -67,6 +68,7 @@ class SessionService : Service() {
     private var deckBinds: List<String> = emptyList()
     private var inputSysfs: InputSysfsComponent? = null
     private val stopLock = Any()
+    private var epicPlaytimeStart: EpicPlaytime.Start? = null
     private var npuBridge: NpuGuestBridge? = null
     private var wakeLock: PowerManager.WakeLock? = null
     private var wifiLock: WifiManager.WifiLock? = null
@@ -396,6 +398,10 @@ class SessionService : Service() {
         }
         startForeground(NOTIFICATION_ID, buildNotification())
         if (SessionState.running) return START_NOT_STICKY
+        if (SessionState.tearingDown) {
+            Log.i(TAG, "session start ignored: the previous session is still being settled")
+            return START_NOT_STICKY
+        }
         if (SessionState.stopRequested) {
             SessionState.running = true
             stopSession(0)
@@ -491,7 +497,10 @@ class SessionService : Service() {
         QuestSteamVrLaunch.clearRequest(this)
         val gen = synchronized(SessionState.startLock) {
             synchronized(stopLock) {
+                // Recheck under the lock the stop sets it with: a stop that began after the check above wins.
+                if (SessionState.tearingDown) return START_NOT_STICKY
                 SessionState.steamClientArch = null
+                epicPlaytimeStart = null
                 SessionState.gameZoom = 1.0f
                 SessionState.running = true
                 // where the generation is taken: an older generation's startup thread can no longer clear a newer session's record
@@ -1060,6 +1069,11 @@ class SessionService : Service() {
         watchLaunchRequests(sessionRoot)
         watchSyncWanted(root)
         EsyncPacks.fetchInBackground(this, root)
+        val playtimeStart = EpicPlaytime.sessionStarted(applicationContext, includeLaunchListing = steamHere)
+        if (!synchronized(stopLock) { stillStarting().also { if (it) epicPlaytimeStart = playtimeStart } }) {
+            abandonStart(gen, sessionDir, started)
+            return
+        }
         val pid = SessionEvents.step("guest-launch") { HostProcess.startUncounted(line, hostEnv.asArray(), root, { status ->
             if (gen != sessionGen) {
                 Log.i(TAG, "an earlier session's process ended ($status); the current one carries on")
@@ -2748,10 +2762,26 @@ class SessionService : Service() {
             .onFailure { Log.w(TAG, "could not prune unused system Vulkan runtimes", it) }
     }
 
-    private fun finishSessionStop(status: Int, stoppedGen: Int, afterStopped: () -> Unit = {}) {
+    private fun finishSessionStop(
+        status: Int,
+        stoppedGen: Int,
+        afterStopped: () -> Unit = {},
+        guestStarted: Boolean = false,
+    ) {
+        // Hold stopLock across the local VDF read so a new session cannot start and touch the file before gains are frozen.
+        val playtime = synchronized(stopLock) {
+            if (stoppedGen != sessionGen || SessionState.running) return@synchronized null
+            val started = epicPlaytimeStart
+            epicPlaytimeStart = null
+            if (!guestStarted) return@synchronized null
+            runCatching { EpicPlaytime.sessionStopped(started) }
+                .onFailure { Log.w(TAG, "epic playtime could not be read", it) }
+                .getOrNull()
+        }
         mainHandler.post {
             try {
                 if (stoppedGen != sessionGen || SessionState.running) {
+                    SessionState.tearingDown = false
                     Log.i(TAG, "session $stoppedGen finished stopping after a new one started")
                     return@post
                 }
@@ -2781,6 +2811,12 @@ class SessionService : Service() {
                     val failureStatus = SessionState.failureStatus ?: status
                     SessionEvents.fail(code, message, failureStatus)
                 }
+                Thread({
+                    runCatching { EpicPlaytime.sessionEnded(applicationContext, playtime) }
+                        .onFailure { Log.w(TAG, "epic playtime sync failed", it) }
+                }, "epic-playtime-end").start()
+                // The stopped session's gains are now frozen and handed off, so a new start cannot move their baseline.
+                SessionState.tearingDown = false
                 SessionState.steamVr = false
                 com.droiddeck.launcher.glasses.Glasses.cancelSteamVrStart()
                 com.droiddeck.launcher.glasses.Glasses.setVrActive(false)
@@ -2842,7 +2878,7 @@ class SessionService : Service() {
             Thread({ SessionSnapshots.purge(app, thawed.id) }, "snapshot-purge").start()
         }
         var workers = 0
-        val (ended, endedArch) = synchronized(stopLock) {
+        val (ended, endedArch, stoppedGen) = synchronized(stopLock) {
             if (gen != null && gen != sessionGen) return
             // as it is when running is cleared: startup registers its workers under this lock too
             workers = guestWorkerSession
@@ -2870,16 +2906,16 @@ class SessionService : Service() {
             SessionEvents.record("guest.exited", mapOf("status" to status))
             SessionEvents.transition(SessionPhase.STOPPING, "session.stopping", mapOf("status" to status))
             SessionState.running = false
+            SessionState.tearingDown = true
             val ended = SessionPaths.take()
             if (ended != null) SessionArtifacts.collectionStarted(ended)
-            ended to SessionState.steamClientArch
+            Triple(ended, SessionState.steamClientArch, sessionGen)
         }
         SessionState.micAvailable = false
         SessionState.micEnabled = false
         com.droiddeck.launcher.discord.DiscordPresence.stop()
         xrActivityVisible = false
         updateDownloadMonitoring()
-        val stoppedGen = sessionGen
         val stoppedSession = SessionState.sessionId
         val launcherEnded = SessionState.mode == MODE_STEAM || SessionState.mode == MODE_DESKTOP || SessionState.program == NoSteamLaunch.EPIC ||
             SessionState.program == NoSteamLaunch.BATTLENET
@@ -2934,7 +2970,7 @@ class SessionService : Service() {
                     killGuestLeftovers(ended)
                     stopLast.forEach(::stopPart)
                     pruneSystemVulkanRuntime()
-                    finishSessionStop(status, stoppedGen, collectEnded)
+                    finishSessionStop(status, stoppedGen, collectEnded, guestStarted = prootPid > 1)
                     if (launcherEnded) importLauncherGames()
                 }, "session-teardown").start()
             } else {
@@ -2943,7 +2979,7 @@ class SessionService : Service() {
                     com.droiddeck.launcher.runtime.GuestWorkers.stopGuests(workers)
                     stopLast.forEach(::stopPart)  // after the guest's programs in workers (see above)
                     com.droiddeck.launcher.stores.gog.GogComet.end(stoppedSession)
-                    finishSessionStop(status, stoppedGen, collectEnded)
+                    finishSessionStop(status, stoppedGen, collectEnded, guestStarted = false)
                     if (launcherEnded) importLauncherGames()
                 }, "gog-session-stop").start()
             }
