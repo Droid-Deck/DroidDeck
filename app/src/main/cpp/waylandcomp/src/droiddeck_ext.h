@@ -71,7 +71,7 @@ void droiddeck_host_text_commit_from_epoch_hardware(const char *utf8, int len, u
 void droiddeck_host_text_commit_from_hardware(const char *utf8, int len, uint32_t generation, uint32_t batch, int hardware);
 void droiddeck_host_text_control_from_epoch(const char *utf8, int len, uint32_t generation,
                                             uint32_t target_epoch, uint32_t batch);
-void droiddeck_host_text_control(const char *utf8, int len);
+void droiddeck_host_text_control(const char *utf8, int len, uint32_t batch);
 void text_input_host_preedit(const char *utf8, size_t len, int cursor_begin, int cursor_end);
 void text_input_host_delete(int before, int after, uint32_t generation, uint32_t target_epoch);
 void toplevel_icon_init(struct wl_display *display);

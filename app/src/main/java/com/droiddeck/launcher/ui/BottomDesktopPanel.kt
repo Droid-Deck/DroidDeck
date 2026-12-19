@@ -63,7 +63,7 @@ class BottomDesktopPanel(
     private val keyboardHost = KeyboardHost(
         context,
         sendKeyEvent = { event -> sendKey(event) },
-        sendText = sendText@{ text, recipient, hardware, _ ->
+        sendText = sendText@{ text, recipient, hardware, batch ->
             val capturedEpoch = activeTargetEpoch
             val state = when {
                 recipient < 0 -> null
@@ -84,7 +84,7 @@ class BottomDesktopPanel(
             }
             // Once a recipient was captured, never emit an untagged edit that could follow a successor.
             if (recipient >= 0 && state == null) return@sendText
-            BottomDesktop.sendText(text, state?.generation ?: -1, state?.epoch ?: -1, hardware)
+            BottomDesktop.sendText(text, state?.generation ?: -1, state?.epoch ?: -1, hardware, batch)
         },
         recipientGeneration = { cachedTextState()?.generation ?: -1 },
     )
@@ -337,8 +337,20 @@ class BottomDesktopPanel(
     }
 
     private fun showState() {
-        state.value = BottomDesktop.state
-        status.visibility = if (state.value == BottomDesktop.State.RUNNING) View.GONE else View.VISIBLE
+        val previous = state.value
+        val next = BottomDesktop.state
+        if (previous == BottomDesktop.State.RUNNING && next != BottomDesktop.State.RUNNING)
+            retireRawKeyHolds()
+        state.value = next
+        status.visibility = if (next == BottomDesktop.State.RUNNING) View.GONE else View.VISIBLE
+    }
+
+    private fun retireRawKeyHolds() {
+        if (rawKeyHolds.isEmpty()) return
+        for (hold in rawKeyHolds.values) {
+            cancelledPresses.getOrPut(hold.pressKey) { HashSet() }.add(hold.downTime)
+        }
+        rawKeyHolds.clear()
     }
 
     override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {

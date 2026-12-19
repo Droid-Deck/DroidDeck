@@ -23,7 +23,8 @@ import org.robolectric.util.ReflectionHelpers
 @Config(sdk = [28], application = android.app.Application::class)
 class BottomDesktopInputTest {
 
-    private data class Sent(val what: Int, val arg1: Int, val arg2: Int, val text: String?)
+    private data class Sent(val what: Int, val arg1: Int, val arg2: Int, val text: String?,
+                            val controlFallback: Boolean = false)
 
     private val sent = ArrayList<Sent>()
     private val key = BottomDesktopCompositorService.MSG_KEY
@@ -39,7 +40,8 @@ class BottomDesktopInputTest {
         original = ReflectionHelpers.getField<Messenger>(desktop, "service")
         sent.clear()
         val recorder = Handler(Looper.getMainLooper(), Handler.Callback { msg ->
-            sent.add(Sent(msg.what, msg.arg1, msg.arg2, msg.data?.getString(textKey)))
+            sent.add(Sent(msg.what, msg.arg1, msg.arg2, msg.data?.getString(textKey),
+                msg.data?.getBoolean(BottomDesktopCompositorService.KEY_CONTROL_FALLBACK, false) == true))
             true
         })
         ReflectionHelpers.setField(desktop, "service", Messenger(recorder))
@@ -53,13 +55,10 @@ class BottomDesktopInputTest {
 
     @Test
     fun pureControlBatchSendsOneDownAndOneUpPerChar() {
-        BottomDesktop.sendText("\r\n\b\u007f\t")
+        val controls = "\r\n\b\u007f\t"
+        BottomDesktop.sendText(controls)
         shadowOf(Looper.getMainLooper()).idle()
-        assertEquals(
-            press(28) + press(28) + press(14) + press(111) + press(15),
-            sent
-        )
-        assertTrue(sent.none { it.what == text })
+        assertEquals(listOf(control(controls)), sent)
     }
 
     @Test
@@ -85,12 +84,13 @@ class BottomDesktopInputTest {
         assertTrue(connection.sendKeyEvent(KeyEvent(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_TAB)))
         shadowOf(Looper.getMainLooper()).idle()
         assertEquals(
-            listOf(Sent(text, 0, 0, "中文")) + press(28) + press(14) + press(111) + press(15),
+            listOf(Sent(text, 0, 0, "中文")) +
+                control("\r") + control("\b") + control("\u007f") + control("\t"),
             sent
         )
-        assertEquals(1, sent.count { it.what == key && it.arg1 == 15 && it.arg2 == 1 })
-        assertEquals(1, sent.count { it.what == key && it.arg1 == 15 && it.arg2 == 0 })
+        assertEquals(1, sent.count { it.what == text && it.text == "\t" && it.controlFallback })
     }
 
+    private fun control(value: String) = Sent(text, 0, 0, value, true)
     private fun press(evdev: Int) = listOf(Sent(key, evdev, 1, null), Sent(key, evdev, 0, null))
 }

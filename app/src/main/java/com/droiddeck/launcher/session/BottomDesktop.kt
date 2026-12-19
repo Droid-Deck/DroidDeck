@@ -261,7 +261,8 @@ object BottomDesktop {
         return TextInputState(generation, epoch, live)
     }
 
-    fun sendText(text: String, recipient: Int = -1, targetEpoch: Int = -1, hardware: Boolean = false) {
+    fun sendText(text: String, recipient: Int = -1, targetEpoch: Int = -1, hardware: Boolean = false,
+                 batch: Int = 0) {
         val target = service ?: return
         val controls = text.isNotEmpty() &&
             text.all { it == '\r' || it == '\n' || it == '\b' || it == '\u007f' || it == '\t' }
@@ -290,6 +291,7 @@ object BottomDesktop {
                 if (targetEpoch >= 0) putInt(Comp.KEY_TARGET_EPOCH, targetEpoch)
                 if (hardware) putBoolean(Comp.KEY_HARDWARE, true)
                 if (softwareControls) putBoolean(Comp.KEY_CONTROL_FALLBACK, true)
+                putInt(Comp.KEY_BATCH, batch)
             }
         })
     }

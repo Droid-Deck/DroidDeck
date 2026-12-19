@@ -161,9 +161,9 @@ void droiddeck_host_text_control_from_epoch(const char *utf8, int len, uint32_t 
                               generation, batch, target_epoch, 0, 0, 1);
 }
 
-void droiddeck_host_text_control(const char *utf8, int len) {
+void droiddeck_host_text_control(const char *utf8, int len, uint32_t batch) {
     host_post_from_epoch_full(HOST_TEXT_COMMIT, utf8, len > 0 ? (size_t)len : 0, 0, 0,
-                              text_input_generation(), 0, droiddeck_ime_target_epoch(), 0, 0, 1);
+                              text_input_generation(), batch, droiddeck_ime_target_epoch(), 0, 0, 1);
 }
 void droiddeck_host_text_commit_and_submit(const char *utf8, int len) {
     if (len > 0) host_post(HOST_TEXT_COMMIT, utf8, (size_t)len, 1, 0);

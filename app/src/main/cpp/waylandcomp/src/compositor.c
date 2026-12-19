@@ -2524,14 +2524,6 @@ static void desktop_set_zorder(struct wl_client *c, struct wl_resource *r, struc
     if (count && !copy) return;
     if (count) memcpy(copy, hwnds->data, count * sizeof(uint32_t));
     int owns_desktop = caller_owns_desktop(c);
-    if (!owns_desktop) {
-        int owns_reported = 0;
-        for (size_t i = 0; i < count; i++) {
-            struct surface *s = toplevel_by_hwnd(copy[i]);
-            if (caller_owns_window(c, s)) owns_reported = 1;
-        }
-        if (count == 0 || !owns_reported) { free(copy); return; }
-    }
     free(g_zorder);
     g_zorder = copy;
     g_zorder_count = count;
