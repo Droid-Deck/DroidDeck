@@ -1807,6 +1807,26 @@ class GameEnvironmentTest(FexTestCase):
         self.assertEqual(launched["FEX_SMCCHECKS"], "mtrack")
         self.assertEqual(started["FEX_SMCCHECKS"], "none")
 
+    def test_game_environment_applies_live_audio_timing_before_config_overrides(self):
+        game = self.write(self.tmp / "Game/game.exe")
+        launch_dir = self.tmp / "session"
+        launch_dir.mkdir()
+        self.write(launch_dir / "audio-timing.json", json.dumps({
+            "version": 1,
+            "env": {"PULSE_LATENCY_MSEC": "120", "AUDIO_DIRECT_MS": "120"},
+        }))
+        config = self.write(self.tmp / "game-environment.json",
+                            json.dumps({"version": 1, "games": {"42": {"PULSE_LATENCY_MSEC": "80"}}}))
+        proton = ["/tool/proton", "waitforexitandrun", str(game)]
+        with mock.patch.dict(G, {"GAME_ENVIRONMENT": str(config)}), contextlib.redirect_stderr(io.StringIO()):
+            defaulted = G["game_environment"]({"SteamAppId": "99", "DD_LAUNCH_DIR": str(launch_dir)}, proton[2:], proton)
+            overridden = G["game_environment"]({"SteamAppId": "42", "DD_LAUNCH_DIR": str(launch_dir)}, proton[2:], proton)
+            skipped = G["game_environment"]({"SteamAppId": "99", "DD_LAUNCH_DIR": str(launch_dir)}, proton[2:], ["/tool/proton", "getcompatpath"])
+        self.assertEqual(defaulted["PULSE_LATENCY_MSEC"], "120")
+        self.assertEqual(defaulted["AUDIO_DIRECT_MS"], "120")
+        self.assertEqual(overridden["PULSE_LATENCY_MSEC"], "80")
+        self.assertNotIn("PULSE_LATENCY_MSEC", skipped)
+
     def pe(self, machine):
         image = bytearray(0x48)
         image[0:2] = b"MZ"

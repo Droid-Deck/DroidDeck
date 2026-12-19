@@ -811,6 +811,8 @@ def game_environment(env, command, proton=None):
     try:
         game_env = runpy.run_path(os.path.join(BIN_DIR, "droiddeck-game-env"))
         env = game_env["game_gpu"](env)
+        if proton is None or (len(proton) > 1 and proton[1] in ("waitforexitandrun", "run", "runinprefix")):
+            env = game_env["apply_audio_timing"](env)
         app = game_env["game_id"](env) or env.get("SteamAppId") or env.get("SteamGameId")
         if not app:
             return env

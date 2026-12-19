@@ -136,6 +136,24 @@ class ToolArguments(unittest.TestCase):
         result = subprocess.run(['sh', '-c', script], env=env, text=True, capture_output=True, check=True)
         self.assertEqual(['BANNER_AUDIO_DIRECT_MIC=1', 'BANNER_AUDIO_DIRECT_MS=60'], result.stdout.split())
 
+    def test_audio_timing_survives_bionic_env_scrub(self):
+        text = LAUNCH.read_text()
+        block = text[text.index('KEEP="'):text.index('export PATH=/system/bin')]
+        script = block + 'env | grep -E "^(BANNER_AUDIO_DIRECT_[^=]*|PULSE_LATENCY_MSEC|OTHER)=" | sort\n'
+        env = {
+            'PATH': os.environ['PATH'],
+            'DROIDDECK_BIONIC_KEEP': 'PATH',
+            'AUDIO_DIRECT_PERIOD_MS': '20',
+            'AUDIO_DIRECT_MS': '120',
+            'PULSE_LATENCY_MSEC': '120',
+            'OTHER': 'x',
+        }
+        result = subprocess.run(['sh', '-c', script], env=env, text=True, capture_output=True, check=True)
+        self.assertEqual(
+            ['BANNER_AUDIO_DIRECT_MS=120', 'BANNER_AUDIO_DIRECT_PERIOD_MS=20', 'PULSE_LATENCY_MSEC=120'],
+            result.stdout.split(),
+        )
+
 
     def test_original_xbox_switches_reach_wine(self):
         game_env = runpy.run_path(str(BIN / 'droiddeck-game-env'))
