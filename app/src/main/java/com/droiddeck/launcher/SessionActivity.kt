@@ -6661,8 +6661,8 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
     private fun phonePointerShown(): Boolean = PhonePointer.shown(
         drawerOpen = drawerOpen,
         glassesOutput = glassesOutputActive,
-        mouseAttached = glassesOutputActive && mouseAttached(),
-        otherPanelOpen = pcKeyboardOpen || achievementsOpen || inputSettingsOpen || pipUi || bottomOutputActive || touchEditorOpen || wowChatOnTop
+        mouseAttached = glassesOutputActive && pointerAttached(),
+        otherPanelOpen = (::loading.isInitialized && loading.visible) || SessionState.suspended || SessionState.manualPause || pcKeyboardOpen || achievementsOpen || inputSettingsOpen || pipUi || bottomOutputActive || touchEditorOpen || wowChatOnTop
     )
 
     /** A touch-only docked menu leaves the game cursor alone, so controller pointer moves stay visible. */
