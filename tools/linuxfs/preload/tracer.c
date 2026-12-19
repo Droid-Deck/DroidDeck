@@ -1,6 +1,4 @@
-/*
- * Ported from WinNative (maxjivi05, feature/wayland-gamescope, 2026-09-18/19), GPL-3.0.
- */
+// Ported from WinNative (maxjivi05, feature/wayland-gamescope, 2026-09-18/19), GPL-3.0.
 
 #define _GNU_SOURCE
 #include <ctype.h>
