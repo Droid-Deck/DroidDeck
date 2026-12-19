@@ -1480,6 +1480,7 @@ void dd_nl_closed(int fd) __attribute__((visibility("hidden")));
 void dd_nl_range_closed(unsigned int first, unsigned int last) __attribute__((visibility("hidden")));
 int dd_nl_before_dup(int fd, void **state) __attribute__((visibility("hidden")));
 void dd_nl_after_dup(void *state, int fd) __attribute__((visibility("hidden")));
+void dd_webpump_read(int fd) __attribute__((visibility("hidden")));
 
 ssize_t recvmsg(int fd, struct msghdr *msg, int flags) {
   static ssize_t (*real)(int, struct msghdr *, int);
@@ -1488,6 +1489,7 @@ ssize_t recvmsg(int fd, struct msghdr *msg, int flags) {
   if (msg && dd_nl_recvmsg(fd, msg, flags, real, &answered)) return answered;
   if (msg && dd_udevmon_recvmsg(fd, msg, flags, real, &answered)) return answered;
   ssize_t r = real(fd, msg, flags);
+  if (r > 0) dd_webpump_read(fd);
   if (r >= 0 && msg && msg->msg_control && msg->msg_controllen) {
     int saved = errno;
     dd_nl_received(msg);
