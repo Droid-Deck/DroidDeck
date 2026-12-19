@@ -1,10 +1,10 @@
-/* SPDX-License-Identifier: GPL-3.0-or-later */
+// SPDX-License-Identifier: GPL-3.0-or-later
 
-/* lsfg_npu_params: the size-dependent half of the parameter blob and the record writer.
- *
- * Per flow size: the pyramid's level sizes, the motion passes' pixels-to-grid factors and requantisation, the base
- * grid tables, the chain headers, delta5's coarse-to-fine ratios, and one record per generated-frame timestamp.
- * Compile with -ffp-contract=off. */
+// lsfg_npu_params: the size-dependent half of the parameter blob and the record writer.
+//
+// Per flow size: the pyramid's level sizes, the motion passes' pixels-to-grid factors and requantisation, the base
+// grid tables, the chain headers, delta5's coarse-to-fine ratios, and one record per generated-frame timestamp.
+// Compile with -ffp-contract=off.
 #include "lsfg_npu_params_int.h"
 
 #include <math.h>
@@ -32,20 +32,20 @@ static void put(buf* b, const void* src, size_t n) {
 static void put32(buf* b, int64_t v) { uint8_t t[4]; lnp_wr32(t, v); put(b, t, 4); }
 static void put16(buf* b, int64_t v) { uint8_t t[2]; lnp_wr16(t, v); put(b, t, 2); }
 
-/* the size class "feat" (a quarter of the level's flow image, rounded up), shifted */
+// the size class "feat" (a quarter of the level's flow image, rounded up), shifted
 static void feat_size(int W, int H, int level, int shift, int* w, int* h) {
     int hh = H >> level > 1 ? H >> level : 1, ww = W >> level > 1 ? W >> level : 1;
     *h = (((hh + 1) / 2 + 1) / 2) >> shift;
     *w = (((ww + 1) / 2 + 1) / 2) >> shift;
 }
 
-/* a grid code of the texel centres x = (2 j + 1) / n - 1, less 32768 */
+// a grid code of the texel centres x = (2 j + 1) / n - 1, less 32768
 static int64_t grid_code(int j, int n) {
     double g = (2.0 * ((double)j + 0.0 + 0) + 1.0) / (double)n - 1.0, q = floor(g / lnp_f32(1.0 / 16384.0) + 0.5) + 32768;
     return (int64_t)(q < 0 ? 0 : q > 65535 ? 65535 : q) - 32768;
 }
 
-/* fc::MotionParams of a motion pass at level L: k the mask lookup coefficients (xy, zw) as float32 values */
+// fc::MotionParams of a motion pass at level L: k the mask lookup coefficients (xy, zw) as float32 values
 static int motion_params(uint8_t out[LNP_MOTION_BYTES], int W, int H, int L, int skip, const double k[2], lnp_err* e) {
     int w, h, wm, hm;
     feat_size(W, H, L, 0, &w, &h);
@@ -76,11 +76,11 @@ static int motion_params(uint8_t out[LNP_MOTION_BYTES], int W, int H, int L, int
     return 0;
 }
 
-/* the mask lookup coefficients T / 2 and (1 - T) / 2 of the blob's own timestamp, 1/2 */
+// the mask lookup coefficients T / 2 and (1 - T) / 2 of the blob's own timestamp, 1/2
 static const double HALF[2] = {0.25, 0.25};
 typedef struct { int num, den, ka, kb, ks[4]; double k[2]; } tstamp;
 
-/* a chain's parameter blob (header, per head four ConvParams and the MotionParams, the base tables) */
+// a chain's parameter blob (header, per head four ConvParams and the MotionParams, the base tables)
 static int chain(buf* b, const lsfg_npu_model* m, int W, int H, int L, int kind, lnp_err* e) {
     int w, h, wm, hm, iw = 0, ih = 0, heads = kind == 2 ? 2 : 1, db = kind == 3, skip;
     feat_size(W, H, L, 0, &w, &h);
@@ -131,7 +131,7 @@ static int tstep(buf* b, int W, int H, const tstamp* t, lnp_err* e) {
     return 0;
 }
 
-/* a timestamp's coefficients: kA = half(T), kB = half(1 - T), delta5's (1 - T, T, 1 - T, T), the masks' T / 2 */
+// a timestamp's coefficients: kA = half(T), kB = half(1 - T), delta5's (1 - T, T, 1 - T, T), the masks' T / 2
 static int q15(double k, int* out) {
     double K = nearbyint(k * 32768);
     if (!(K > 0 && K < 32768) || K != k * 32768) return -1;
