@@ -211,6 +211,51 @@ DDC_NAMES = ('xinput1_1', 'xinput1_2', 'xinput1_3', 'xinput1_4', 'xinput9_1_0', 
 DDC_DI_NAMES = ('dinput', 'dinput8')
 
 
+class StartFolder(unittest.TestCase):
+    def setUp(self):
+        self.root = Path(tempfile.mkdtemp(prefix='start folder ')).resolve()
+        self.addCleanup(shutil.rmtree, self.root)
+        self.game = self.root / 'root/Quantum Break'
+        self.exe = self.game / 'dx11/QuantumBreak.exe'
+        self.exe.parent.mkdir(parents=True)
+        self.tool, self.started = self.root / 'tool', self.root / 'started'
+        for folder in ('bionic', 'files/runtime', 'files/lib/wine', 'files/default_pfx/drive_c/windows'):
+            (self.tool / folder).mkdir(parents=True)
+        (self.tool / 'version').write_text('1 test')
+        linker = self.root / 'linker'
+        linker.write_text(f'#!/bin/sh\n[ "$2" = "$PROGRAM" ] && pwd -P >> {shlex.quote(str(self.started))}\nexit 0\n')
+        linker.chmod(0o755)
+        self.install(LAUNCH, 'bionic/launch.sh', {
+            'LINKER=/system/bin/linker64': f'LINKER={shlex.quote(str(linker))}; sleep() {{ :; }}',
+            'export PATH=/system/bin:/system/xbin': 'export PATH=/usr/bin:/bin'})
+        self.install(PROTON, 'proton', {'exec /system/bin/sh ': 'exec bash ',
+                                        '    export DROIDDECK_BIONIC_KEEP\n': '    export DROIDDECK_BIONIC_KEEP=PROGRAM\n'})
+
+    def install(self, source, name, changes):
+        text = source.read_text()
+        for old, new in changes.items():
+            self.assertEqual(1, text.count(old), old)
+            text = text.replace(old, new)
+        (self.tool / name).write_text(text)
+
+    def start(self, verb, program, android):
+        self.started.unlink(missing_ok=True)
+        env = {'PATH': '/usr/bin:/bin', 'HOME': str(self.root), 'DDNATV_ROOT': str(self.root), 'PROGRAM': android,
+               'DDNATV_BINDS': f'{self.root}:{self.root}', 'STEAM_COMPAT_DATA_PATH': '/compat'}
+        run = subprocess.run(['bash', str(self.tool / 'proton'), verb, program], cwd=self.game, env=env,
+                             capture_output=True, text=True, timeout=60)
+        log = self.root / 'compat/droiddeck-bionic.log'
+        self.assertTrue(self.started.exists(), run.stderr + (log.read_text() if log.exists() else ''))
+        return self.started.read_text().splitlines()
+
+    def test_a_program_starts_in_the_folder_the_launch_gave(self):
+        for verb, program, android in (('waitforexitandrun', '/root/Quantum Break/dx11/QuantumBreak.exe', str(self.exe)),
+                                       ('runinprefix', 'dx11/QuantumBreak.exe', str(self.exe)),
+                                       ('waitforexitandrun', 'X:\\Game.exe', 'X:\\Game.exe')):
+            with self.subTest(verb=verb, program=program):
+                self.assertEqual([str(self.game)], self.start(verb, program, android))
+
+
 class DirectController(unittest.TestCase):
     """launch.sh's dd-directcontroller step on a prefix laid out as prepare_prefix leaves it (links to the tool)."""
 
