@@ -18,11 +18,15 @@ if(NOT DDFG_VULKAN_INCLUDE_DIR)
 endif()
 
 set(DDFG_SHADER "" CACHE FILEPATH "DDFG GLSL source (.comp) or precompiled SPIR-V (.spv)")
+set(DDFG_SHADER_INCLUDE_DIR "" CACHE PATH "Directory for GLSL includes; defaults to the shader source directory")
 if(NOT DDFG_SHADER)
   message(FATAL_ERROR "Set -DDDFG_SHADER=/path/to/shader.comp or .spv")
 endif()
 if(NOT EXISTS "${DDFG_SHADER}")
   message(FATAL_ERROR "DDFG_SHADER does not exist: ${DDFG_SHADER}")
+endif()
+if(NOT DDFG_SHADER_INCLUDE_DIR)
+  get_filename_component(DDFG_SHADER_INCLUDE_DIR "${DDFG_SHADER}" DIRECTORY)
 endif()
 
 set(DDFG_SPV "${CMAKE_CURRENT_BINARY_DIR}/ddfg_synth_fallback.spv")
@@ -38,7 +42,7 @@ else()
   add_custom_command(
     OUTPUT "${DDFG_SPV}"
     COMMAND "${DDFG_GLSLANG_VALIDATOR}" -V --target-env vulkan1.1 -S comp
-            -o "${DDFG_SPV}" "${DDFG_SHADER}"
+            "-I${DDFG_SHADER_INCLUDE_DIR}" -o "${DDFG_SPV}" "${DDFG_SHADER}"
     COMMAND "${DDFG_SPIRV_VAL}" --target-env vulkan1.1 "${DDFG_SPV}"
     DEPENDS "${DDFG_SHADER}"
     VERBATIM
