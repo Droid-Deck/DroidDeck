@@ -33,8 +33,7 @@ for variant in A B; do
   # the exact bytes consumed by this invocation.
   source_name="$(basename -- "$source_shader")"
   if [[ "$source_name" == *.* ]]; then
-    extension=". ${source_name##*.}"
-    extension="${extension/ /}"
+    extension=".${source_name##*.}"
   else
     extension=""
   fi
