@@ -220,7 +220,11 @@ class SteamTouchControls(
     }
 
 
-    private fun unit() = min(width / 1280f, height / 720f)
+    var frame: () -> RectF? = { null }
+
+    private fun frameRect() = frame()?.takeIf { it.width() > 0f && it.height() > 0f } ?: RectF(0f, 0f, width.toFloat(), height.toFloat())
+
+    private fun unit() = frameRect().let { min(it.width() / 1280f, it.height() / 720f) }
 
     private fun radius(e: Element): Float = baseRadius(e.type) * e.xScale * unit()
     private fun radiusY(e: Element): Float = baseRadius(e.type) * e.yScale * unit()
@@ -237,8 +241,8 @@ class SteamTouchControls(
         else -> 30f
     }
 
-    private fun cx(e: Element) = e.x * width
-    private fun cy(e: Element) = e.y * height
+    private fun cx(e: Element) = frameRect().let { it.left + e.x * it.width() }
+    private fun cy(e: Element) = frameRect().let { it.top + e.y * it.height() }
 
     private fun reach(e: Element, x: Float, y: Float) = hypot((x - cx(e)) / radius(e), (y - cy(e)) / radiusY(e))
 
@@ -815,8 +819,9 @@ class SteamTouchControls(
                     editElements[selected] = e.copy(xScale = (pinchScales.first * fx).coerceIn(0.4f, 3f),
                         yScale = (pinchScales.second * fy).coerceIn(0.4f, 3f))
                 } else if (event.pointerCount == 1) {
-                    val nx = ((event.getX(0) - dragOffset.first) / width).coerceIn(0f, 1f)
-                    val ny = ((event.getY(0) - dragOffset.second) / height).coerceIn(0f, 1f)
+                    val fr = frameRect()
+                    val nx = ((event.getX(0) - dragOffset.first - fr.left) / fr.width()).coerceIn(0f, 1f)
+                    val ny = ((event.getY(0) - dragOffset.second - fr.top) / fr.height()).coerceIn(0f, 1f)
                     editElements[selected] = e.copy(x = nx, y = ny)
                 }
                 invalidate()
@@ -1143,7 +1148,7 @@ class SteamTouchControls(
         }
         val available = config.availableFor(editSet, emptyList()) + SteamTouchConfig.OPTIONAL
         fun item(type: Int, cx: Float, cy: Float, r: Float) {
-            val e = Element(type, true, (f.left + cx * s) / width, (f.top + cy * s) / height, r * s / (baseRadius(type) * unit()), r * s / (baseRadius(type) * unit()))
+            val e = Element(type, true, (f.left + cx * s - frameRect().left) / frameRect().width(), (f.top + cy * s - frameRect().top) / frameRect().height(), r * s / (baseRadius(type) * unit()), r * s / (baseRadius(type) * unit()))
             val bound = type in available
             val saved = alphaScale
             alphaScale = if (bound) 1f else 0.3f
@@ -1210,7 +1215,7 @@ class SteamTouchControls(
         val base = if (existing >= 0) editElements.removeAt(existing) else
             (hidden.firstOrNull { it.type == type } ?: SteamTouchConfig.defaultElement(type, available) ?: Element(type, true, 0.5f, 0.5f))
         hidden.removeAll { it.type == type }
-        val placed = base.copy(visible = true, x = x / width, y = y / height)
+        val placed = base.copy(visible = true, x = (x - frameRect().left) / frameRect().width(), y = (y - frameRect().top) / frameRect().height())
         editElements += placed
         selected = editElements.size - 1
         dragOffset = 0f to 0f
@@ -1222,8 +1227,9 @@ class SteamTouchControls(
 
     private fun editMenuButton(): RectF {
         val r = 37f * unit()
-        val x = 75f / 1280f * width
-        val y = 75f / 720f * height
+        val fr = frameRect()
+        val x = fr.left + 75f / 1280f * fr.width()
+        val y = fr.top + 75f / 720f * fr.height()
         return RectF(x - r, y - r, x + r, y + r)
     }
 
