@@ -1478,7 +1478,10 @@ class SessionService : Service() {
         val micFifo = if (wantsMic) File(audioDir, "mic.fifo") else null
 
         val audioLog = File(sessionDir, "audio.log")
-        val pulse = PulseAudioComponent(this, micFifo?.absolutePath)
+        val pulse = PulseAudioComponent(
+            this, micFifo?.absolutePath,
+            PulseAudioComponent.clientIdleSuspendEnabled(Build.MODEL, SessionState.mode == MODE_STEAM),
+        )
         pulse.setLogFile(audioLog)
         pulse.attach(this)
         guest.add("PULSE_SERVER=unix:" + pulse.socket().absolutePath)
