@@ -292,6 +292,22 @@ class SteamVrHelperTest(unittest.TestCase):
         self.assertFalse(vrpath.exists())
         self.assertFalse(xr.is_symlink())
 
+    def test_empty_or_malformed_registry_is_recovered_by_status(self):
+        for content in ('', '{}', '{not json', '[]'):
+            vrpath, xr = self.registration()
+            vrpath.parent.mkdir(parents=True, exist_ok=True)
+            vrpath.write_text(content)
+            self.helper_action('status')
+            self.assertEqual(json.loads(vrpath.read_text())['runtime'], [str(self.steamvr)], content)
+
+    def test_concurrent_status_and_forced_start_registration_keep_steamvr_first(self):
+        vrpath, xr = self.registration()
+        vrpath.parent.mkdir(parents=True, exist_ok=True)
+        vrpath.write_text(json.dumps({'runtime': ['/opt/other-runtime', str(self.steamvr)]}))
+        self.helper_action('status')
+        self.assertEqual(json.loads(vrpath.read_text())['runtime'][0], '/opt/other-runtime')
+        self.assertTrue((vrpath.parent / '.openvrpaths.lock').is_file())
+
     def test_unregister_leaves_another_runtime_alone(self):
         vrpath, xr = self.registration()
         vrpath.parent.mkdir(parents=True)
@@ -321,7 +337,7 @@ class SteamVrHelperTest(unittest.TestCase):
                 self.assertIn('/opt/other-config', data['config'])
                 self.assertIn('/opt/other-log', data['log'])
                 self.assertEqual(len(data['external_drivers']), 2)
-                self.assertEqual([p.name for p in vrpath.parent.iterdir()], [vrpath.name])
+                self.assertEqual(sorted(p.name for p in vrpath.parent.iterdir() if p.name != '.openvrpaths.lock'), [vrpath.name])
 
     def test_missing_driver_removes_only_the_owned_registration(self):
         vrpath, xr = self.registration()
@@ -337,7 +353,7 @@ class SteamVrHelperTest(unittest.TestCase):
         self.assertEqual(data['runtime'], ['/opt/other-runtime'])
         self.assertEqual(data['external_drivers'], ['/opt/other-driver'])
         self.assertEqual(data['config'], ['/opt/other-config'])
-        self.assertEqual([p.name for p in vrpath.parent.iterdir()], [vrpath.name])
+        self.assertEqual(sorted(p.name for p in vrpath.parent.iterdir() if p.name != '.openvrpaths.lock'), [vrpath.name])
 
     def test_forced_start_puts_steamvr_first_among_runtimes(self):
         vrpath, xr = self.registration()
