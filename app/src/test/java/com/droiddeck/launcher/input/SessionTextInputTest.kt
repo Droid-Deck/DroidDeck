@@ -329,6 +329,10 @@ class SessionTextInputTest {
 
             @Implementation
             @JvmStatic
+            fun textInputTargetEpoch(): Int = 0
+
+            @Implementation
+            @JvmStatic
             fun __staticInitializer__() {}
 
             @Implementation

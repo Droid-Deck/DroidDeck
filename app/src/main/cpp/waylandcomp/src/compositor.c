@@ -926,6 +926,14 @@ static void clear_owner_zorder(void) {
     sync_input_toplevels();
 }
 
+static void revoke_owner_hwnd(uint32_t hwnd) {
+    if (!hwnd || !g_owner_zorder_count) return;
+    size_t kept = 0;
+    for (size_t i = 0; i < g_owner_zorder_count; i++)
+        if (g_owner_zorder[i] != hwnd) g_owner_zorder[kept++] = g_owner_zorder[i];
+    g_owner_zorder_count = kept;
+}
+
 static int zorder_rank(uint32_t hwnd, size_t *rank) {
     if (!hwnd) return 0;
     for (size_t i = 0; i < g_owner_zorder_count; i++) {
@@ -1015,12 +1023,16 @@ static void unmap_toplevel(struct surface *s) {
         describe(s, name, sizeof(name));
         droiddeck_log("window", "closed %s", name);
     }
+    uint32_t released_hwnd = s->hwnd;
+    int unique_owner = released_hwnd && toplevel_by_hwnd(released_hwnd) == s;
+    if (unique_owner) revoke_owner_hwnd(released_hwnd);
     wl_list_remove(&s->toplevel_link);
     wl_list_init(&s->toplevel_link);
     wl_list_remove(&s->input_link);
     wl_list_init(&s->input_link);
     if (g_ime_click == s) g_ime_click = NULL;
     text_input_begin_state_transition();
+    rebuild_input_order();
     note_key_target();
     droiddeck_text_input_refocus();
     note_ime_target();
@@ -2146,7 +2158,10 @@ static void surface_resource_destroy(struct wl_resource *r) {
     if (g_ime_click == s) g_ime_click = NULL;
     if (g_pen.grab == s) g_pen.grab = NULL;
     droiddeck_text_input_surface_gone(r);
+    int desktop_handoff = 0;
     if (g_desktop == s) {
+        text_input_begin_state_transition();
+        desktop_handoff = 1;
         g_desktop = NULL;
         clear_owner_zorder();
         note_key_target();
@@ -2158,7 +2173,8 @@ static void surface_resource_destroy(struct wl_resource *r) {
 
     unmap_toplevel(s);
     text_input_refresh_live_target();
-    text_input_publish_state();
+    if (desktop_handoff) text_input_end_state_transition();
+    else text_input_publish_state();
     detach_from_parent(s);
     wl_list_for_each_safe(child, tmp, &s->children, child_link) {
         wl_list_remove(&child->child_link);
@@ -2591,12 +2607,13 @@ static void desktop_set_desktop(struct wl_client *c, struct wl_resource *r, stru
     if (!g_desktop && !caller_is_designated_shell(c)) return;
     if (g_desktop && g_desktop != s && !caller_owns_desktop(c)) return;
     s->role = ROLE_DESKTOP;
+    text_input_begin_state_transition();
     if (g_desktop != s) clear_owner_zorder();
     g_desktop = s;
     droiddeck_log("desktop", "Windows virtual desktop created by %s", client_name(c));
     note_key_target();
     text_input_refresh_live_target();
-    text_input_publish_state();
+    text_input_end_state_transition();
     schedule_render();
 }
 static void desktop_set_window(struct wl_client *c, struct wl_resource *r, struct wl_resource *surface,

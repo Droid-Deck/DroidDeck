@@ -140,13 +140,12 @@ class KeyboardHost(
 
     /** Sends text for the guest recipient and input source that produced it. */
     private fun emit(text: CharSequence?, recipient: Int, hardware: Boolean,
-                     epoch: Int = Int.MIN_VALUE) {
+                     epoch: Int = Int.MIN_VALUE, checked: Boolean = false) {
         if (text.isNullOrEmpty()) return
         val batch = if (actionBatch != 0) actionBatch else nextBatchId()
-        val deliveryEpoch = if (epoch == Int.MIN_VALUE) targetEpoch() else epoch
         // Text and soft editing actions share this queue to preserve IME ordering.
-        if (sendTextAtEpoch != null && deliveryEpoch >= 0) {
-            sendTextAtEpoch.invoke(text.toString(), recipient, hardware, batch, deliveryEpoch)
+        if (checked && sendTextAtEpoch != null && epoch >= 0) {
+            sendTextAtEpoch.invoke(text.toString(), recipient, hardware, batch, epoch)
         } else {
             sendText(text.toString(), recipient, hardware, batch)
         }
@@ -180,7 +179,7 @@ class KeyboardHost(
                 }
             }
             val epoch = emitPendingText(recipient, true) ?: return@batched true
-            emit(control.toString(), recipient, true, epoch)
+            emit(control.toString(), recipient, true, epoch, checked = true)
             return@batched true
         }
         val ch = event.unicodeChar
@@ -247,7 +246,9 @@ class KeyboardHost(
     /** Emits a dead key that is still waiting for its base character. */
     private fun flushDeadAccent(recipient: Int, hardware: Boolean, epoch: Int = Int.MIN_VALUE) {
         val accent = takeDeadAccent(recipient)
-        if (accent != 0) emit(String(Character.toChars(accent)), recipient, hardware, epoch)
+        if (accent != 0)
+            emit(String(Character.toChars(accent)), recipient, hardware, epoch,
+                checked = epoch != Int.MIN_VALUE && epoch >= 0)
     }
 
     /** Emits pending text before a control; the whole edit is rejected if its target moved. */
@@ -290,7 +291,8 @@ class KeyboardHost(
         if (epoch >= 0 && targetEpoch() != epoch) return false
         val deliveryEpoch = if (epoch >= 0) epoch
             else if (batchEpoch != Int.MIN_VALUE) batchEpoch else targetEpoch()
-        emit(text, recipient, hardware, deliveryEpoch)
+        val checked = deliveryEpoch >= 0 && (epoch >= 0 || batchEpoch != Int.MIN_VALUE)
+        emit(text, recipient, hardware, deliveryEpoch, checked)
         return true
     }
 
@@ -422,15 +424,18 @@ class KeyboardHost(
 
         override fun commitText(text: CharSequence?, newCursorPosition: Int): Boolean = batched {
             val recipient = recipientGeneration()
-            val staleComposition = composingText.isNotEmpty() &&
+            val hadComposition = composingText.isNotEmpty()
+            val savedEpoch = if (hadComposition) composingTargetEpoch else targetEpoch()
+            val staleComposition = hadComposition &&
                 (composingRecipient != recipient ||
-                    (composingTargetEpoch >= 0 && targetEpoch() != composingTargetEpoch))
+                    (savedEpoch >= 0 && targetEpoch() != savedEpoch))
             composingText = ""
             composingCursor = 0
             composingTargetEpoch = -1
             deadAccent = 0
             deadAccentRecipient = 0
-            if (!staleComposition) emit(text, recipient, false)
+            if (!staleComposition)
+                emit(text, recipient, false, savedEpoch, checked = hadComposition && savedEpoch >= 0)
             return@batched true
         }
 
@@ -481,7 +486,7 @@ class KeyboardHost(
                     if (cancelDeadAccent(recipient)) return@batched true
                 } else {
                     val epoch = emitPendingText(recipient, false) ?: return@batched true
-                    emit(control.toString(), recipient, false, epoch)
+                    emit(control.toString(), recipient, false, epoch, checked = true)
                     return@batched true
                 }
                 emit(control.toString(), recipient, false)
@@ -498,7 +503,7 @@ class KeyboardHost(
         override fun performEditorAction(actionCode: Int): Boolean = batched {
             val recipient = recipientGeneration()
             val epoch = emitPendingText(recipient, false) ?: return@batched true
-            emit(ENTER.toString(), recipient, false, epoch)
+            emit(ENTER.toString(), recipient, false, epoch, checked = true)
             return@batched true
         }
 

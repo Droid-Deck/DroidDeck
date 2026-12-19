@@ -4558,7 +4558,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
                 HardwareRoute.GUEST -> false
                 HardwareRoute.TEXT -> {
                     val host = current.host ?: return false
-                    if (current.recipient != WaylandCompositor.textInputGeneration()) return true
+                    if (!host.visible || current.recipient != WaylandCompositor.textInputGeneration()) return true
                     host.typeHardwareKey(event, current.recipient)
                     true
                 }

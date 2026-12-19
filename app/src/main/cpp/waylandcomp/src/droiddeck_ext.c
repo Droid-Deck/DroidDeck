@@ -36,6 +36,7 @@ struct host_msg {
     uint32_t key_token;
     int hardware;
     int control_fallback;
+    int epoch_bound;
     int deferred;
     struct host_msg *next;
 };
@@ -75,7 +76,8 @@ void droiddeck_host_text_input_fallback_complete(int token, int result) {
 
 static void host_post_from_epoch_full(enum host_kind kind, const char *text, size_t len, int a, int b,
                                       uint32_t generation, uint32_t batch, uint32_t target_epoch,
-                                      uint32_t key_token, int hardware, int control_fallback) {
+                                      uint32_t key_token, int hardware, int control_fallback,
+                                      int epoch_bound) {
     struct host_msg *m = calloc(1, sizeof(*m));
     if (!m) return;
     m->kind = kind;
@@ -85,6 +87,7 @@ static void host_post_from_epoch_full(enum host_kind kind, const char *text, siz
     m->target_serial = current_target_serial();
     m->hardware = hardware;
     m->control_fallback = control_fallback;
+    m->epoch_bound = epoch_bound;
     if (kind == HOST_TEXT_COMMIT || kind == HOST_TEXT_PREEDIT || kind == HOST_TEXT_DELETE ||
         kind == HOST_KEY || kind == HOST_SELECT_GAME_FIELD)
         m->generation = generation;
@@ -112,7 +115,7 @@ static void host_post_from_epoch(enum host_kind kind, const char *text, size_t l
                                  uint32_t generation, uint32_t batch, uint32_t target_epoch,
                                  uint32_t key_token, int hardware) {
     host_post_from_epoch_full(kind, text, len, a, b, generation, batch, target_epoch, key_token,
-                              hardware, 0);
+                              hardware, 0, 0);
 }
 
 static void host_post_from(enum host_kind kind, const char *text, size_t len, int a, int b,
@@ -136,13 +139,13 @@ void droiddeck_host_text_commit(const char *utf8, int len) {
 }
 void droiddeck_host_text_commit_batch(const char *utf8, int len, uint32_t batch) {
     host_post_from_epoch_full(HOST_TEXT_COMMIT, utf8, len > 0 ? (size_t)len : 0, 0, 0,
-                              text_input_generation(), batch, droiddeck_ime_target_epoch(), 0, 0, 0);
+                              text_input_generation(), batch, droiddeck_ime_target_epoch(), 0, 0, 0, 0);
 }
 void droiddeck_host_text_commit_batch_hardware(const char *utf8, int len, uint32_t batch,
                                                 int hardware) {
     host_post_from_epoch_full(HOST_TEXT_COMMIT, utf8, len > 0 ? (size_t)len : 0, 0, 0,
                               text_input_generation(), batch, droiddeck_ime_target_epoch(), 0,
-                              hardware ? 1 : 0, 0);
+                              hardware ? 1 : 0, 0, 0);
 }
 void droiddeck_host_text_commit_from(const char *utf8, int len, uint32_t generation, uint32_t batch) {
     host_post_from(HOST_TEXT_COMMIT, utf8, len > 0 ? (size_t)len : 0, 0, 0, generation, batch);
@@ -155,8 +158,8 @@ void droiddeck_host_text_commit_from_epoch(const char *utf8, int len, uint32_t g
 
 void droiddeck_host_text_commit_from_epoch_hardware(const char *utf8, int len, uint32_t generation,
                                                     uint32_t target_epoch, uint32_t batch, int hardware) {
-    host_post_from_epoch(HOST_TEXT_COMMIT, utf8, len > 0 ? (size_t)len : 0, 0, 0,
-                         generation, batch, target_epoch, 0, hardware);
+    host_post_from_epoch_full(HOST_TEXT_COMMIT, utf8, len > 0 ? (size_t)len : 0, 0, 0,
+                              generation, batch, target_epoch, 0, hardware, 0, 1);
 }
 
 void droiddeck_host_text_commit_from_hardware(const char *utf8, int len, uint32_t generation,
@@ -168,12 +171,12 @@ void droiddeck_host_text_commit_from_hardware(const char *utf8, int len, uint32_
 void droiddeck_host_text_control_from_epoch(const char *utf8, int len, uint32_t generation,
                                             uint32_t target_epoch, uint32_t batch) {
     host_post_from_epoch_full(HOST_TEXT_COMMIT, utf8, len > 0 ? (size_t)len : 0, 0, 0,
-                              generation, batch, target_epoch, 0, 0, 1);
+                              generation, batch, target_epoch, 0, 0, 1, 0);
 }
 
 void droiddeck_host_text_control(const char *utf8, int len, uint32_t batch) {
     host_post_from_epoch_full(HOST_TEXT_COMMIT, utf8, len > 0 ? (size_t)len : 0, 0, 0,
-                              text_input_generation(), batch, droiddeck_ime_target_epoch(), 0, 0, 1);
+                              text_input_generation(), batch, droiddeck_ime_target_epoch(), 0, 0, 1, 0);
 }
 void droiddeck_host_text_commit_and_submit(const char *utf8, int len) {
     if (len > 0) host_post(HOST_TEXT_COMMIT, utf8, (size_t)len, 1, 0);
@@ -451,6 +454,11 @@ static int on_wake(int fd, uint32_t mask, void *data) {
                     discard_queued_submit(m->batch);
                     pthread_mutex_unlock(&g_mu);
                 }
+                break;
+            }
+            if (!m->hardware && m->epoch_bound &&
+                m->target_epoch != droiddeck_ime_target_epoch()) {
+                droiddeck_log("text-input", "dropped checked text after the key target changed");
                 break;
             }
             uint32_t generation = text_input_generation();

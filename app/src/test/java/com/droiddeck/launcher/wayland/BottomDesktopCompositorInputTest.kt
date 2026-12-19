@@ -110,6 +110,18 @@ class BottomDesktopCompositorInputTest {
                 calls += "text:$text"
             }
 
+            @JvmStatic @Implementation fun textInputCommit(text: String, generation: Int, targetEpoch: Int,
+                                                           batch: Int) {
+                calls += "text:$text"
+            }
+
+            @JvmStatic @Implementation fun textInputCommit(text: String, generation: Int, targetEpoch: Int,
+                                                           batch: Int, hardware: Boolean) {
+                calls += "text:$text"
+            }
+
+            @JvmStatic @Implementation fun textInputTargetEpoch(): Int = 0
+
             @JvmStatic @Implementation fun nativeSendKey(evdev: Int, state: Int) {
                 calls += "unordered:$evdev:$state"
             }
