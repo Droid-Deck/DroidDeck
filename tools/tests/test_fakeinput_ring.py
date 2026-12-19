@@ -29,14 +29,21 @@ PAD_TYPE_STEAM = 1
 READER = r"""
 #include <fcntl.h>
 #include <linux/input.h>
+#include <poll.h>
 #include <stdio.h>
 #include <sys/uio.h>
 #include <unistd.h>
 
+ssize_t __read_chk(int fd, void *buffer, size_t size, size_t buffer_size);
+int __poll_chk(struct pollfd *fds, nfds_t nfds, int timeout, size_t fds_size);
+
 static int vector_count;
+static int fortified;
 
 static ssize_t controller_read(int fd, void *buffer, size_t size)
 {
+    if (fortified)
+        return __read_chk(fd, buffer, size, size);
     if (!vector_count)
         return read(fd, buffer, size);
     struct iovec vectors[3] = {
@@ -53,7 +60,8 @@ static ssize_t controller_read(int fd, void *buffer, size_t size)
 
 int main(int argc, char **argv)
 {
-    vector_count = argc > 1 ? (argv[1][0] == '1' ? 1 : 3) : 0;
+    fortified = argc > 1 && argv[1][0] == 'f';
+    vector_count = argc > 1 && !fortified ? (argv[1][0] == '1' ? 1 : 3) : 0;
     struct input_event events[64];
     int fd = open("/dev/input/event16", O_RDONLY | O_NONBLOCK);
     if (fd < 0) {
@@ -62,11 +70,17 @@ int main(int argc, char **argv)
     }
     while (controller_read(fd, events, sizeof(events)) > 0)
         ;
+    struct pollfd idle = {fd, POLLIN, 0};
+    if (fortified && __poll_chk(&idle, 1, 0, sizeof(idle)) != 0)
+        return 3;
     puts("ready");
     fflush(stdout);
     char go;
     if (read(0, &go, 1) != 1)
         return 1;
+    struct pollfd ready = {fd, POLLIN, 0};
+    if (fortified && (__poll_chk(&ready, 1, 1000, sizeof(ready)) != 1 || !(ready.revents & POLLIN)))
+        return 2;
     ssize_t got = controller_read(fd, events, sizeof(events));
     for (ssize_t i = 0; i < got / (ssize_t)sizeof(events[0]); i++)
         printf("%ld.%06ld %u %u %d\n", (long)events[i].time.tv_sec, (long)events[i].time.tv_usec, events[i].type,
@@ -293,6 +307,52 @@ int main(int argc, char **argv)
     return ioctl(fd, HIDIOCSFEATURE(sizeof(report)), report) < 0;
 }
 """
+TRITON_DISCONNECT_PROBE = r"""
+#include <fcntl.h>
+#include <linux/hidraw.h>
+#include <poll.h>
+#include <stdio.h>
+#include <sys/ioctl.h>
+#include <sys/uio.h>
+#include <unistd.h>
+
+int main(void)
+{
+    int fd = open("/dev/hidraw18", O_RDWR | O_NONBLOCK);
+    if (fd < 0)
+        return 1;
+    puts("opened");
+    fflush(stdout);
+    struct pollfd p = {fd, POLLIN, 0};
+    unsigned char buf[64];
+    for (int i = 0; i < 100; i++) {
+        if (poll(&p, 1, 50) > 0) {
+            if (p.revents & POLLHUP)
+                break;
+            if (p.revents & POLLIN)
+                (void)read(fd, buf, sizeof(buf));
+        }
+    }
+    if (!(p.revents & POLLHUP))
+        return 2;
+    usleep(30000);
+    unsigned char out[8] = {0x80, 1, 2, 3, 4, 5, 6, 7};
+    if (write(fd, out, sizeof(out)) != (ssize_t)sizeof(out))
+        return 3;
+    struct iovec vec = {out, sizeof(out)};
+    if (writev(fd, &vec, 1) != (ssize_t)sizeof(out))
+        return 4;
+    unsigned char feat[8] = {0x01, 0x87, 1, 2, 3, 4, 5, 6};
+    if (ioctl(fd, HIDIOCSFEATURE(sizeof(feat)), feat) < 0)
+        return 5;
+    unsigned char get_feat[8] = {0x11};
+    if (ioctl(fd, HIDIOCGFEATURE(sizeof(get_feat)), get_feat) < 0 || get_feat[0] != 0x11 || get_feat[1] != 0x11)
+        return 6;
+    close(fd);
+    puts("ok");
+    return 0;
+}
+"""
 OVERLAY_READ = r"""
 #include <sys/uio.h>
 #include <unistd.h>
@@ -345,7 +405,7 @@ class FakeinputRingTest(unittest.TestCase):
         subprocess.run(["gcc", bits, "-o", str(binary), str(self.tmp / (name + ".c"))], check=True)
         return library, binary
 
-    def read_through(self, bits, vectors=None, overlay=False, virtual=True, program=READER):
+    def read_through(self, bits, vectors=None, overlay=False, virtual=True, program=READER, fortified=False):
         if not virtual:
             program = program.replace("event16", "event0")
         library, reader = self.build(bits, program, "reader")
@@ -359,7 +419,7 @@ class FakeinputRingTest(unittest.TestCase):
             overlay_library = self.tmp / "overlay.so"
             subprocess.run(["gcc", bits, "-shared", "-fPIC", "-o", str(overlay_library), str(source)], check=True)
             env["LD_PRELOAD"] = str(overlay_library) + ":" + str(library)
-        command = [str(reader)] + ([str(vectors)] if vectors else [])
+        command = [str(reader)] + (["fortified"] if fortified else [str(vectors)] if vectors else [])
         process = subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.PIPE, env=env, text=True)
         self.addCleanup(process.kill)
         self.assertEqual(process.stdout.readline(), "ready\n")
@@ -379,6 +439,10 @@ class FakeinputRingTest(unittest.TestCase):
 
     def test_a_64_bit_guest_reads_the_same_ring(self):
         self.assertEqual(self.read_through("-m64"),
+                         "1700000000.250000 1 304 1\n1700000001.250000 3 1 -32768\n1700000002.250000 0 0 0\n")
+
+    def test_a_fortified_guest_polls_and_reads_the_ring(self):
+        self.assertEqual(self.read_through("-m64", virtual=False, fortified=True),
                          "1700000000.250000 1 304 1\n1700000001.250000 3 1 -32768\n1700000002.250000 0 0 0\n")
 
     def test_readv_reads_events_instead_of_the_backing_file(self):
@@ -450,6 +514,96 @@ class FakeinputRingTest(unittest.TestCase):
                                      timeout=10, env=env)
                 self.assertEqual(run.returncode, 0, run.stderr)
                 self.assertEqual(run.stdout, want)
+
+    def test_watched_socket_poll_only_allocates_for_a_mixed_ring_set(self):
+        probe = self.tmp / "socket_poll.cpp"
+        probe.write_text(r"""
+#include <cassert>
+static int allocations;
+void *operator new(size_t n) {
+    ++allocations;
+    if (void *p = malloc(n)) return p;
+    throw std::bad_alloc();
+}
+void operator delete(void *p) noexcept { free(p); }
+void operator delete(void *p, size_t) noexcept { free(p); }
+
+int main() {
+    int pair[2];
+    assert(socketpair(AF_UNIX, SOCK_SEQPACKET, 0, pair) == 0);
+    watch_fd(pair[0]);
+    pollfd fds[] = {{pair[0], POLLIN, 0}, {pair[1], POLLIN, 0}, {pair[0], POLLIN, 0}};
+    assert(poll(fds, 1, 0) == 0);
+    allocations = 0;
+    assert(poll(fds, 1, 0) == 0);
+    assert(allocations == 0);
+    assert(send(pair[1], "x", 1, 0) == 1);
+    assert(poll(fds, 1, 0) == 1 && fds[0].revents == POLLIN);
+
+    auto fake = std::make_shared<FakeController>();
+    fake->closed = true;
+    controller_map()[pair[1]] = fake;
+    watch_fd(pair[1]);
+    assert(poll(fds, 3, 0) == 3);
+    assert(fds[0].revents == POLLIN && fds[1].revents == POLLNVAL && fds[2].revents == POLLIN);
+    controller_map().erase(pair[1]);
+    unwatch_fd(pair[1]);
+    unwatch_fd(pair[0]);
+    close(pair[0]);
+    close(pair[1]);
+}
+""")
+        binary = self.tmp / "socket_poll"
+        subprocess.run(["g++", "-std=c++17", "-O2", "-Wno-attributes", "-pthread", "-include",
+                        str(SOURCE), str(probe), "-ldl", "-o", str(binary)], check=True)
+        subprocess.run([str(binary)], check=True, timeout=5)
+
+    def test_stalled_pad_resumes_after_one_raw_read_without_growing_the_queue(self):
+        probe = self.tmp / "stalled.cpp"
+        probe.write_text(r"""
+#include <cassert>
+int main() {
+    int pair[2];
+    assert(socketpair(AF_UNIX, SOCK_SEQPACKET | SOCK_CLOEXEC, 0, pair) == 0);
+    DeckHidraw pad;
+    pad.peer = pair[1];
+    int requested = DECK_REPORT_BYTES * 4;
+    assert(setsockopt(pad.peer, SOL_SOCKET, SO_SNDBUF, &requested, sizeof(requested)) == 0);
+    auto limit = [&] {
+        int size;
+        socklen_t len = sizeof(size);
+        assert(getsockopt(pad.peer, SOL_SOCKET, SO_SNDBUF, &size, &len) == 0);
+        return size;
+    };
+    int original = limit();
+    uint8_t packet[DECK_REPORT_BYTES] = {};
+    int queued = 0;
+    while (send(pad.peer, packet, sizeof(packet), MSG_DONTWAIT) >= 0) ++queued;
+    assert(errno == EAGAIN && queued > 1);
+    assert(wait_for_report_space(pad.peer) == ReportWait::Timeout);
+    assert(limit() == original);
+
+    int reader = dup(pair[0]);
+    assert(reader >= 0);
+    close(pair[0]);
+    assert(syscall(SYS_read, reader, packet, sizeof(packet)) == sizeof(packet));
+    assert(wait_for_report_space(pad.peer) == ReportWait::Ready);
+    assert(limit() == original);
+    packet[0] = 42;
+    assert(send_pad_report(pad, packet, sizeof(packet), false, 0, 1));
+    assert(send(pad.peer, packet, sizeof(packet), MSG_DONTWAIT) == -1 && errno == EAGAIN);
+    for (int i = 1; i <= queued; ++i) {
+        assert(recv(reader, packet, sizeof(packet), MSG_DONTWAIT) == sizeof(packet));
+        assert(packet[0] == (i == queued ? 42 : 0));
+    }
+    close(reader);
+    assert(wait_for_report_space(pad.peer) == ReportWait::Closed);
+}
+""")
+        binary = self.tmp / "stalled"
+        subprocess.run(["g++", "-std=c++17", "-O2", "-Wno-attributes", "-pthread", "-include",
+                        str(SOURCE), str(probe), "-ldl", "-o", str(binary)], check=True)
+        subprocess.run([str(binary)], check=True, timeout=5)
 
     def test_the_deck_pad_opens_in_steam_and_its_remote_play_client_only(self):
         _, env = self.pad_ring(PAD_TYPE_DECK)
@@ -536,6 +690,42 @@ class FakeinputRingTest(unittest.TestCase):
         data = ring.read_bytes()
         self.assertEqual(struct.unpack_from("<I", data, RING_SIZE + 4)[0], 0x80000000)
         self.assertEqual(struct.unpack_from("<II", data, RING_SIZE + 52), (0x80000018, pids["streaming_client"]))
+
+    def test_triton_disconnect_keeps_ring_mapped_until_fd_closes(self):
+        library, probe = self.build("-m64", TRITON_DISCONNECT_PROBE, "triton-disconnect-probe")
+        ring, env = self.pad_ring(PAD_TYPE_DECK, triton_connected=True)
+        env["LD_PRELOAD"] = str(library)
+        block = RING_SIZE + DECK_IMU
+        stop = threading.Event()
+
+        def controller():
+            with open(ring, "r+b") as f, mmap.mmap(f.fileno(), 0) as shared:
+                served = 0
+                while not stop.is_set():
+                    request = struct.unpack_from("<Q", shared, block + 168)[0]
+                    if request == served:
+                        time.sleep(0.0005)
+                        continue
+                    report_id = struct.unpack_from("<I", shared, block + 184)[0]
+                    struct.pack_into("<i", shared, block + 188, 2)
+                    struct.pack_into("<BB", shared, block + 192, report_id, report_id)
+                    struct.pack_into("<Q", shared, block + 176, request)
+                    served = request
+
+        thread = threading.Thread(target=controller)
+        thread.start()
+        try:
+            run = subprocess.Popen([self.as_process(probe, "steam")], stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                                   text=True, env=env)
+            self.assertEqual(run.stdout.readline(), "opened\n")
+            with open(ring, "r+b") as f, mmap.mmap(f.fileno(), 0) as shared:
+                struct.pack_into("<I", shared, block + 4, 0)
+            rest, err = run.communicate(timeout=15)
+        finally:
+            stop.set()
+            thread.join()
+        self.assertEqual(run.returncode, 0, err)
+        self.assertEqual(rest, "ok\n")
 
 
 if __name__ == "__main__":

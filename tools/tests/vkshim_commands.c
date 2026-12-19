@@ -1,0 +1,121 @@
+// The driver sees the caller's storage on record and the shim's saved values on replay.
+#include "vkshim.c"
+#include <assert.h>
+
+static unsigned draws, barriers, updates;
+static int fail_chunk;
+void *__real_malloc(size_t);
+void *__wrap_malloc(size_t size) {
+  if (fail_chunk && size >= 8192) {
+    fail_chunk = 0;
+    return NULL;
+  }
+  return __real_malloc(size);
+}
+
+static void *grow_table(void *unused) {
+  pthread_mutex_lock(&recs_lock);
+  size_t initial = scap;
+  for (uint64_t h = 100; scap == initial; h++) assert(state_get(h, 1) != &state_sink);
+  pthread_mutex_unlock(&recs_lock);
+  return NULL;
+}
+
+static int grow_during_draw;
+static VkResult begin(VkCommandBuffer cb, const VkCommandBufferBeginInfo *info) { return VK_SUCCESS; }
+static VkResult end(VkCommandBuffer cb) { return VK_SUCCESS; }
+static VkResult reset(VkCommandBuffer cb, VkCommandBufferResetFlags flags) { return VK_SUCCESS; }
+static VkResult reset_pool(VkDevice dev, VkCommandPool pool, VkCommandPoolResetFlags flags) { return VK_SUCCESS; }
+
+static void draw(VkCommandBuffer cb, uint32_t count, uint32_t instances, uint32_t first, uint32_t instance) {
+  if (grow_during_draw) {
+    pthread_t thread;
+    grow_during_draw = 0;
+    assert(!pthread_create(&thread, NULL, grow_table, NULL));
+    assert(!pthread_join(thread, NULL));
+  }
+  assert(first == draws % 256);
+  draws++;
+}
+
+static void barrier(VkCommandBuffer cb, const VkDependencyInfo *info) {
+  assert(info->memoryBarrierCount == 1 && info->pMemoryBarriers[0].srcStageMask == VK_PIPELINE_STAGE_2_DRAW_INDIRECT_BIT);
+  barriers++;
+}
+
+static void update(VkCommandBuffer cb, VkBuffer buffer, VkDeviceSize offset, VkDeviceSize size, const void *bytes) {
+  assert(size == 8192 && ((const unsigned char *)bytes)[size - 1] == 42);
+  updates++;
+}
+
+static VkResult reject(VkCommandBuffer cb, const VkPerformanceMarkerInfoINTEL *info) { return VK_ERROR_UNKNOWN; }
+
+#define CALL(name) ((PFN_##name)shim_lookup(#name))
+
+int main(void) {
+  VkCommandBuffer a = (VkCommandBuffer)1, b = (VkCommandBuffer)2;
+  VkCommandBufferBeginInfo start = {.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO};
+  down.vkBeginCommandBuffer = begin;
+  down.vkEndCommandBuffer = end;
+  down.vkResetCommandBuffer = reset;
+  down.vkResetCommandPool = reset_pool;
+  down.vkCmdDraw = draw;
+  down.vkCmdPipelineBarrier2 = barrier;
+  down.vkCmdUpdateBuffer = update;
+  down.vkCmdSetPerformanceMarkerINTEL = reject;
+  for (int cycle = 0; cycle < 3; cycle++) {
+    assert(CALL(vkBeginCommandBuffer)(a, &start) == VK_SUCCESS);
+    assert(CALL(vkBeginCommandBuffer)(b, &start) == VK_SUCCESS);
+    VkMemoryBarrier2 memory = {.sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER_2, .srcStageMask = VK_PIPELINE_STAGE_2_DRAW_INDIRECT_BIT};
+    VkDependencyInfo dep = {.sType = VK_STRUCTURE_TYPE_DEPENDENCY_INFO, .memoryBarrierCount = 1, .pMemoryBarriers = &memory};
+    CALL(vkCmdPipelineBarrier2)(a, &dep);
+    memory.srcStageMask = 0;
+    dep.memoryBarrierCount = 0;
+    grow_during_draw = !cycle;
+    for (unsigned i = 0; i < 256; i++) CALL(vkCmdDraw)(a, 3, 1, i, 0);
+    unsigned char bytes[8192] = {0};
+    bytes[8191] = 42;
+    CALL(vkCmdUpdateBuffer)(b, (VkBuffer)5, 0, sizeof(bytes), bytes);
+    bytes[8191] = 0;
+    VkPerformanceMarkerInfoINTEL marker = {.sType = VK_STRUCTURE_TYPE_PERFORMANCE_MARKER_INFO_INTEL};
+    assert(CALL(vkCmdSetPerformanceMarkerINTEL)(a, &marker) == VK_ERROR_UNKNOWN);
+    assert(CALL(vkEndCommandBuffer)(a) == VK_SUCCESS);
+    assert(CALL(vkEndCommandBuffer)(b) == VK_SUCCESS);
+    struct obj_state *sa = state_get(1, 0);
+    assert(sa->ended && sa->commands->first->cmd == SHIM_vkCmdPipelineBarrier2);
+    unsigned chunks = 0;
+    for (struct dc_chunk *c = sa->begin->dc.head; c; c = c->next) chunks++;
+    assert(chunks > 1 && chunks < 128);
+    for (struct shim_command *c = sa->commands->first; c; c = c->next) {
+      assert(c->cmd == SHIM_vkCmdDraw || c->cmd == SHIM_vkCmdPipelineBarrier2);
+      shim_replay_command(c);
+    }
+    assert(draws == 512 && barriers == 2);
+    draws = barriers = 0;
+    assert(CALL(vkResetCommandBuffer)(a, 0) == VK_SUCCESS);
+    assert(!sa->begin && !sa->commands && !sa->ended);
+    struct obj_state *sb = state_get(2, 0);
+    assert(sb->commands->first == sb->commands->last);
+    shim_replay_command(sb->commands->first);
+    assert(updates == 2);
+    updates = 0;
+    assert(CALL(vkBeginCommandBuffer)(b, &start) == VK_SUCCESS);
+    assert(!state_get(2, 0)->commands->first && !state_get(2, 0)->ended);
+    assert(CALL(vkEndCommandBuffer)(b) == VK_SUCCESS);
+    pool_join(3, 2);
+    assert(CALL(vkResetCommandPool)((VkDevice)4, (VkCommandPool)3, 0) == VK_SUCCESS);
+    assert(!state_get(2, 0)->commands && !state_get(2, 0)->begin);
+    assert(!recs_incomplete);
+  }
+  assert(CALL(vkBeginCommandBuffer)(a, &start) == VK_SUCCESS);
+  unsigned char data[8192] = {0};
+  data[8191] = 42;
+  fail_chunk = 1;
+  CALL(vkCmdUpdateBuffer)(a, (VkBuffer)5, 0, sizeof(data), data);
+  assert(!fail_chunk && updates == 1 && recs_incomplete);
+  assert(!state_get(1, 0)->commands->first);
+  assert(CALL(vkEndCommandBuffer)(a) == VK_SUCCESS);
+  assert(CALL(vkResetCommandBuffer)(a, 0) == VK_SUCCESS);
+  assert(!state_get(1, 0)->commands);
+  return 0;
+}

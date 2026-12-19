@@ -88,7 +88,7 @@ class PortraitLayoutTest {
         }
         compose.mainClock.advanceTimeBy(1_000)
         for (key in all.drop(1) + all.first()) {
-            compose.onNodeWithTag("rail-$key").performScrollTo()
+            compose.onNodeWithTag("rail-$key").scrollWithClock()
             compose.mainClock.advanceTimeBy(1_000)
             compose.onNodeWithTag("rail-$key").assertIsDisplayed().performClick()
             compose.mainClock.advanceTimeBy(1_000)
@@ -129,17 +129,24 @@ class PortraitLayoutTest {
             }
         }
         compose.mainClock.advanceTimeBy(1_000)
-        compose.onNodeWithText("Add game").performScrollTo()
+        compose.onNodeWithText("Add game").scrollWithClock()
         compose.mainClock.advanceTimeBy(1_000)
         compose.onNodeWithText("Add game").assertIsDisplayed()
-        compose.onNodeWithText("Filter").performScrollTo()
+        compose.onNodeWithText("Filter").scrollWithClock()
         compose.mainClock.advanceTimeBy(1_000)
         compose.onNodeWithText("Filter").assertIsDisplayed()
     }
 
+    private fun SemanticsNodeInteraction.scrollWithClock(): SemanticsNodeInteraction {
+        val previous = compose.mainClock.autoAdvance
+        // Animated scroll semantics need frames even when layout assertions use a paused clock.
+        compose.mainClock.autoAdvance = true
+        return try { performScrollTo() } finally { compose.mainClock.autoAdvance = previous }
+    }
+
     private fun state(home: Boolean = false, running: String? = null) = FrontEndState(
         installed = "r9", ready = true, available = null, busy = false, stage = "", percent = -1,
-        desktopInstalled = true, offlineAccount = null, offline = false, frameGenLabel = "",
+        desktopInstalled = true, offlineAccount = null, frameGenLabel = "",
         romsDir = null, logsEnabled = false, steamGames = emptyList(), emulators = emptyList(), running = running,
         isHomeApp = home,
     )
@@ -150,8 +157,8 @@ class PortraitLayoutTest {
         onPlay = {}, onPlayDesktopUi = {}, onSteamGame = {}, onDesktop = {}, onEmulator = {},
         onRom = {}, onResume = {}, onSteamSettings = {}, onDesktopSettings = {},
         onInstallPackage = {}, onRemovePackage = {}, onRuntime = {}, onFrameGenPick = {},
-        onImportLossless = {}, onProtons = {}, onComponents = {}, onPerformance = {},
-        onRoms = {}, onFiles = {}, onLogs = {}, onOffline = {},
+        onProtons = {}, onComponents = {}, onPerformance = {},
+        onRoms = {}, onFiles = {}, onLogs = {},
         
         onSetPhantomProcessLimit = { _, _ -> },
     )

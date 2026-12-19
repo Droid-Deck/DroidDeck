@@ -128,7 +128,9 @@ int main(void) {
     while (write(g_input_pipe[1], &wake, sizeof(wake)) == sizeof(wake)) n++;
     assert(n > 0 && errno == EAGAIN);
     droiddeck_wayland_set_output_refresh_rate(120000);
-    drain(); expect(4, 120000, 1);
+    droiddeck_dispatch_pending_input();
+    assert(queued() == 0);
+    expect(4, 120000, 1);
     droiddeck_wayland_set_output_refresh_rate(0);
     drain(); expect(5, 60000, 1);
     droiddeck_wayland_set_output_refresh_rate(-1);
@@ -162,7 +164,8 @@ class OutputRefreshTest(unittest.TestCase):
             self.skipTest('A host C compiler is required')
         source = SOURCE.read_text()
         functions = ('nominal_refresh_ns', 'output_send_mode', 'output_notify_mode',
-                     'output_resized', 'on_input_readable', 'droiddeck_wayland_output_resized',
+                     'output_resized', 'dispatch_input', 'on_input_readable',
+                     'droiddeck_dispatch_pending_input', 'droiddeck_wayland_output_resized',
                      'droiddeck_wayland_set_scale_mode',
                      'droiddeck_wayland_set_output_refresh_rate')
         harness = PREAMBLE + '\n'.join(extract_function(source, name) for name in functions) + CHECKS

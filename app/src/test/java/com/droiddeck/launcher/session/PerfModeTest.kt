@@ -37,6 +37,16 @@ class PerfModeTest {
         assertEquals(low, PerfMode.selectMode(arrayOf(low, high, otherResolution), high, 60, 60f))
     }
 
+    @Test fun rotatedModeDimensionsAreTreatedAsTheSamePanelResolution() {
+        val current = ShadowDisplayManager.ModeBuilder.modeBuilder(1)
+            .setWidth(2400).setHeight(3392).setRefreshRate(50f).build()
+        val target = ShadowDisplayManager.ModeBuilder.modeBuilder(2)
+            .setWidth(3392).setHeight(2400).setRefreshRate(120f).build()
+        val other = ShadowDisplayManager.ModeBuilder.modeBuilder(3)
+            .setWidth(1280).setHeight(720).setRefreshRate(120f).build()
+        assertEquals(target, PerfMode.selectMode(arrayOf(current, target, other), current, 30, 120.00001f))
+    }
+
     @Test fun anotherModeWithTheRequestedRefreshRateKeepsTheRequestInsteadOfSwitchingBackAndForth() {
         val sixty = mode(2, 60f)
         val requested = mode(1, 120f)
@@ -55,6 +65,23 @@ class PerfModeTest {
         assertTrue(PerfMode.needsChange(modes, oneTwenty.modeId, sixty))
         assertTrue(PerfMode.needsChange(modes, 0, oneTwenty))
         assertTrue(PerfMode.needsChange(modes, 99, oneTwenty))
+    }
+
+    @Test fun aSystemOverrideToAWrongRateIsCorrectedEvenWhenThePreferredModeAlreadyMatches() {
+        val modes = arrayOf(
+            mode(1, 30f),
+            mode(2, 48f),
+            mode(3, 50f),
+            mode(4, 60f),
+            mode(5, 90f),
+            mode(6, 120f),
+            mode(7, 144f),
+        )
+        val current = modes[2]
+        val best = PerfMode.selectMode(modes, current, 30, 120.00001f)
+        assertEquals(modes[5], best)
+        assertTrue(PerfMode.needsChange(modes, modes[5].modeId, best!!, current.refreshRate))
+        assertFalse(PerfMode.needsChange(modes, modes[5].modeId, best, best.refreshRate))
     }
 
     @Test fun aGuestFrameRateChoosesTheHighestPanelRateItDividesEvenly() {
@@ -102,8 +129,37 @@ class PerfModeTest {
         assertTrue(PerfMode.panelHeld(60f, 120f))
         assertFalse(PerfMode.panelHeld(120f, 119.88f))
         assertFalse(PerfMode.panelHeld(0f, 120f))
-        assertEquals(listOf(120), PerfMode.panelRates(modes, modes[1], Float.POSITIVE_INFINITY, true).toList())
-        assertEquals(listOf(60, 120, 185), PerfMode.panelRates(modes, modes[1], Float.POSITIVE_INFINITY, false).toList())
+        assertEquals(listOf(120), PerfMode.panelRates(modes, modes[1], Float.POSITIVE_INFINITY, 120f).toList())
+        assertEquals(listOf(60, 120, 185), PerfMode.panelRates(modes, modes[1], Float.POSITIVE_INFINITY, 0f).toList())
+    }
+
+    @Test fun aHeldPanelKeepsItsRateWhenTheSystemDropsItForAMoment() {
+        val modes = arrayOf(mode(1, 30f), mode(2, 50f), mode(3, 60f), mode(4, 144f))
+        assertEquals(60f, PerfMode.heldRate(60f, 50f), 0f)
+        assertEquals(60f, PerfMode.heldRate(60f, 30f), 0f)
+        assertEquals(listOf(60), PerfMode.panelRates(modes, modes[1], Float.POSITIVE_INFINITY, 60f).toList())
+        assertEquals(listOf(60), PerfMode.panelRates(modes, modes[0], Float.POSITIVE_INFINITY, 60f).toList())
+    }
+
+    @Test fun aHeldPanelFollowsTheSystemWhenItRaisesTheRate() {
+        val modes = arrayOf(mode(1, 50f), mode(2, 60f), mode(3, 120f))
+        val held = PerfMode.heldRate(60f, 120f)
+        assertEquals(120f, held, 0f)
+        assertEquals(listOf(120), PerfMode.panelRates(modes, modes[2], Float.POSITIVE_INFINITY, held).toList())
+        assertEquals(listOf(120), PerfMode.panelRates(modes, modes[1], Float.POSITIVE_INFINITY, PerfMode.heldRate(held, 60f)).toList())
+    }
+
+    @Test fun aHeldPanelOffersTheStoredRateEvenIfTheModeMovedSinceItWasRead() {
+        val modes = arrayOf(mode(1, 60f), mode(2, 120f))
+        assertEquals(listOf(60), PerfMode.panelRates(modes, modes[1], Float.POSITIVE_INFINITY, 60f).toList())
+    }
+
+    @Test fun aPanelTheSystemDoesNotHoldReportsItsRunningRate() {
+        val modes = arrayOf(mode(1, 50f), mode(2, 60f), mode(3, 120f))
+        assertEquals(50f, PerfMode.heldRate(0f, 50f), 0f)
+        assertEquals(120f, PerfMode.heldRate(0f, 120f), 0f)
+        assertEquals(listOf(50, 60, 120), PerfMode.panelRates(modes, modes[0], Float.POSITIVE_INFINITY, 0f).toList())
+        assertEquals(listOf(50, 60), PerfMode.panelRates(modes, modes[0], 60f, 0f).toList())
     }
 
     @Test
