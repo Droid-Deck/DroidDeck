@@ -64,31 +64,57 @@ object CompanionStore {
 
     /** Whether [appId] has a package on, game files from one, or launch changes still published, as after a failed turn-off. */
     fun needsCleanup(context: Context, appId: Long): Boolean =
-        enabledId(context, appId) != null || CompanionGameFiles.hasRecord(context, appId) ||
-            runCatching { JSONObject(File(LinuxRuntime.rootDir(context), GUEST_FILE).readText()).getJSONObject("games").has(appId.toString()) }
-                .getOrDefault(false)
+        enabledId(context, appId) != null || CompanionGameFiles.hasRecord(context, appId) || hasPublishedLaunch(context, appId)
+
+    private fun hasPublishedLaunch(context: Context, appId: Long): Boolean =
+        runCatching { JSONObject(File(LinuxRuntime.rootDir(context), GUEST_FILE).readText()).getJSONObject("games").has(appId.toString()) }
+            .getOrDefault(false)
 
     /** The catalog hash [id] was installed from, or null when it was imported from a file. */
     fun catalogSha(context: Context, id: String): String? = prefs(context).getString("catalog.$id", null)
 
+    /** The saved choice and files changed, but the guest launch configuration did not publish. */
+    internal class LaunchPublishException(cause: Exception, val affectsLaunch: Boolean) : IllegalStateException(cause.message, cause)
+
+    /** Installation failed after removing the previous package's launch configuration or game files. */
+    internal class PackageApplyException(cause: Exception, val staleLaunch: Boolean) : IllegalStateException(cause.message, cause)
+
     /** Turns [id] on for [appId], or every package off with null, and installs or removes its game files. */
-    fun setEnabled(context: Context, appId: Long, id: String?): Unit = synchronized(lock) {
+    fun setEnabled(
+        context: Context, appId: Long, id: String?, beforePublish: (Boolean) -> Unit = {}, afterFilesApplied: () -> Unit = {},
+    ): Unit = synchronized(lock) {
         val next = id?.let { requireNotNull(get(context, it)) { "No companion package '$it'" } }
         if (next != null) require(appId in next.manifest.steamApps) { "${next.manifest.name} is not made for app $appId" }
+        val previousLaunch = hasPublishedLaunch(context, appId)
+        val previousFiles = CompanionGameFiles.hasRecord(context, appId)
+        val affectsLaunch = next?.manifest?.changesLaunch == true || previousLaunch
         CompanionGameFiles.remove(context, appId)
         prefs(context).edit().apply { if (next == null) remove("app.$appId") else putString("app.$appId", next.manifest.id) }.commit()
+        var applicationError: Exception? = null
+        var filesChangedOnFailure = false
         try {
             if (next != null) CompanionGameFiles.apply(context, next, appId)
+            afterFilesApplied()
         } catch (error: Exception) {
-            runCatching { CompanionGameFiles.remove(context, appId) }
+            applicationError = error
+            filesChangedOnFailure = runCatching { CompanionGameFiles.remove(context, appId) }.isFailure || previousFiles
             prefs(context).edit().remove("app.$appId").commit()
-            throw error
+            if (filesChangedOnFailure) afterFilesApplied()
+        }
+        try {
+            // A failed package never contributes launch settings. Only removal of the old settings matters.
+            publishLaunch(context) { beforePublish(if (applicationError == null) affectsLaunch else previousLaunch) }
+        } catch (error: Exception) {
+            val failure = applicationError ?: throw LaunchPublishException(error, affectsLaunch)
+            failure.addSuppressed(error)
+            if (previousLaunch || filesChangedOnFailure) throw PackageApplyException(failure, staleLaunch = previousLaunch)
+            throw failure
         } finally {
-            try {
-                publishLaunch(context)
-            } finally {
-                revision.intValue++
-            }
+            revision.intValue++
+        }
+        applicationError?.let { error ->
+            if (previousLaunch || filesChangedOnFailure) throw PackageApplyException(error, staleLaunch = false)
+            throw error
         }
     }
 
@@ -177,7 +203,7 @@ object CompanionStore {
     }
 
     /** Writes the exe, argument and environment changes of every enabled package where the guest's game wrapper reads them. */
-    fun publishLaunch(context: Context) {
+    fun publishLaunch(context: Context, beforeCommit: () -> Unit = {}) {
         val games = JSONObject()
         for ((appId, id) in enabledGames(context)) {
             val pkg = get(context, id) ?: continue
@@ -189,6 +215,7 @@ object CompanionStore {
         val out = atomic.startWrite()
         try {
             out.write(JSONObject().put("version", 1).put("games", games).toString().toByteArray(Charsets.UTF_8))
+            beforeCommit()
             atomic.finishWrite(out)
         } catch (error: Exception) {
             atomic.failWrite(out)
