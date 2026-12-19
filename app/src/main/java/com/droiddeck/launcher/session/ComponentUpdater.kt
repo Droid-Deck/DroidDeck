@@ -485,7 +485,10 @@ object ComponentUpdater {
             ?: ComponentUpdates.ORIGINAL
         val candidates = onLine.filter { choices.fileOf(it, comp) == bad }
         val previousByProton = ls.optJSONObject("previousByProton")
-        if (onlyAutoOwned && candidates.any { previousByProton?.has(it.id) != true }) {
+        if (onlyAutoOwned && candidates.any { p ->
+                val choice = choices[p.id]?.get(comp)
+                choice?.auto == true && choice.protonVersion == p.version && previousByProton?.has(p.id) != true
+            }) {
             Log.i(TAG, "deferring DXVK rollback until every active trial predecessor is recorded")
             return
         }
