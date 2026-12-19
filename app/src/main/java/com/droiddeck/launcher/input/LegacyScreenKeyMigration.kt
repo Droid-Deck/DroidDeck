@@ -103,8 +103,8 @@ internal object LegacyScreenKeyMigration {
             val label = key.text.ifEmpty { key.glyph }.ifEmpty { codes.filter { it != 0 }.joinToString("+") { pcKeyLabel(context, it) } }.ifBlank { "Button" }.take(80)
             val image = key.image
             val icon = codes.singleOrNull()?.takeIf { InputButtonIcons.has(it) && key.text.isEmpty() && key.glyph.isEmpty() } ?: 0
-            val heightPx = key.size.coerceIn(24f, 140f) * density
-            val ratio = when { shape == 2 -> 1f; shape == 4 -> 1.7f; shape == 5 || shape == 6 || image.isNotEmpty() || icon != 0 -> 1.15f; else -> (.55f * label.length + 1.05f).coerceIn(1.7f, 4.6f) }
+            val heightPx = key.size.coerceIn(8f, 300f) * density
+            val ratio = when { key.ratio > 0f -> key.ratio; shape == 2 -> 1f; shape == 4 -> 1.7f; shape == 5 || shape == 6 || image.isNotEmpty() || icon != 0 -> 1.15f; else -> (.55f * label.length + 1.05f).coerceIn(1.7f, 4.6f) }
             val w = (heightPx * ratio / width.coerceAtLeast(1)).coerceIn(.03f, 1f)
             val h = (heightPx / height.coerceAtLeast(1)).coerceIn(.03f, 1f)
             val element = InputSurfaceElement(kind.control, (key.x - w / 2).coerceIn(0f, 1f - w), (key.y - h / 2).coerceIn(0f, 1f - h), w, h,
@@ -126,5 +126,5 @@ internal object LegacyScreenKeyMigration {
 internal data class LegacyScreenKey(
     val codes: List<Int>, val x: Float, val y: Float, val size: Float,
     val glyph: String = "", val text: String = "", val image: String = "",
-    val opacity: Float = 1f, val shape: Int = 0, val toggle: Boolean = false, val labels: Boolean = true,
+    val opacity: Float = 1f, val shape: Int = 0, val toggle: Boolean = false, val labels: Boolean = true, val ratio: Float = 0f,
 )

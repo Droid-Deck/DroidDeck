@@ -115,10 +115,11 @@ internal object InputLayoutFile {
                 else -> 4f * snap * scale
             }
             fun coordinate(name: String) = element.optDouble(name, .5).toFloat().takeIf { it.isFinite() }?.coerceIn(0f, 1f) ?: .5f
-            keys += LegacyScreenKey(codes, coordinate("x"), coordinate("y"), (sizePx / density).roundToInt().coerceIn(24, 140).toFloat(),
+            keys += LegacyScreenKey(codes, coordinate("x"), coordinate("y"), (sizePx / density).roundToInt().coerceIn(8, 300).toFloat(),
                 text = element.optString("text").trim().take(24),
                 opacity = element.optDouble("opacity", 1.0).toFloat().takeIf { it.isFinite() }?.coerceIn(.2f, 1f) ?: 1f,
-                shape = shape, toggle = element.optBoolean("toggleSwitch"))
+                shape = shape, toggle = element.optBoolean("toggleSwitch"),
+                ratio = if (shape == 3 || shape == 0) 2f else 0f)
             // Preserve main's import behavior: accept the first 64 usable controls.
             if (keys.size == 64) break
         }
