@@ -33,6 +33,24 @@ class SteamLaunchOptionsTest {
         "\t\t\t\t\t\"1790600\"", "\t\t\t\t\t{", "\t\t\t\t\t\t\"LastPlayed\"\t\t\"1761897600\"", "\t\t\t\t\t\t\"LaunchOptions\"\t\t\"-dx11\"", "\t\t\t\t\t}",
     )
 
+    @Test fun givesSlayTheSpire2AnOptInWorkaroundWithoutReplacingOptions() {
+        assertEquals("--accessibility disabled", SteamLaunchOptions.startupWorkaround(2868840, ""))
+        assertEquals(
+            "FOO=1 %command% --rendering-driver vulkan --accessibility disabled",
+            SteamLaunchOptions.startupWorkaround(2868840, "FOO=1 %command% --rendering-driver vulkan"),
+        )
+        assertNull(SteamLaunchOptions.startupWorkaround(646570, ""))
+    }
+
+    @Test fun startupWorkaroundLeavesAccessibilityAndComplexLaunchOptionsAlone() {
+        for (options in listOf(
+            "--accessibility enabled", "--accessibility=disabled",
+            "%command% -- --debug", "%command% | tee logfile", "%command% --path \"quoted\"",
+        )) {
+            assertNull(options, SteamLaunchOptions.startupWorkaround(2868840, options))
+        }
+    }
+
     @Test fun replacesTheOptionsSteamHas() {
         val text = config(apps(*sparking))
         val updated = SteamLaunchOptions.withLaunchOptions(text, 1790600, "-dx12")!!
