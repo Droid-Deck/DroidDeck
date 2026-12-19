@@ -19,6 +19,8 @@ for shader in "$BASELINE" "$CANDIDATE"; do
 done
 
 mkdir -p "$OUT"
+RUN_OUT="$(mktemp -d "$OUT/run-$(date +%Y%m%d-%H%M%S)-XXXXXX")"
+echo "Benchmark run directory: $RUN_OUT"
 
 for variant in A B; do
   if [ "$variant" = A ]; then
@@ -27,12 +29,12 @@ for variant in A B; do
     shader="$CANDIDATE"
   fi
 
-  build="$OUT/build-$variant"
+  build="$RUN_OUT/build-$variant"
   {
     echo "Variant: $variant"
     echo "Shader: $shader"
     sha256sum "$shader"
-  } | tee "$OUT/manifest-$variant.txt"
+  } | tee "$RUN_OUT/manifest-$variant.txt"
 
   cmake -S "$TESTBED_DIR" -B "$build" -G Ninja \
     -DCMAKE_BUILD_TYPE=Release -DDDFG_SHADER="$shader"
@@ -42,8 +44,8 @@ done
 
 run_bench() {
   local variant="$1" round="$2" width="$3" height="$4" samples="$5"
-  local build="$OUT/build-$variant"
-  local log="$OUT/bench-$variant-r$round-${width}x${height}.log"
+  local build="$RUN_OUT/build-$variant"
+  local log="$RUN_OUT/bench-$variant-r$round-${width}x${height}.log"
 
   echo "== $variant round $round: ${width}x${height}, $samples samples =="
   if ! DDFG_BENCH_WIDTH="$width" \
@@ -84,4 +86,6 @@ for round in 1 2 3 4 5; do
   run_bench A "AA$round" 160 90 40
 done
 
-echo "Benchmark logs and manifests: $OUT"
+printf 'complete\n' > "$RUN_OUT/COMPLETE"
+echo "Benchmark logs and manifests: $RUN_OUT"
+echo "Completed result set: $RUN_OUT/COMPLETE"
