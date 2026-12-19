@@ -1,8 +1,7 @@
-/* Experimental per-process PowerVR device-backed low-address mmap adapter.
- * No copied/shadow memory, changed device offset or MAP_FIXED replacement.
- * Default is off. Enable only for the identified render-device rdev and the
- * target x86/WoW64 game. Native 64-bit Linux/glibc preload, not an Android ABI DLL.
- */
+// Experimental per-process PowerVR device-backed low-address mmap adapter.
+// No copied/shadow memory, changed device offset or MAP_FIXED replacement.
+// Default is off. Enable only for the identified render-device rdev and the
+// target x86/WoW64 game. Native 64-bit Linux/glibc preload, not an Android ABI DLL.
 #define _GNU_SOURCE
 #define _LARGEFILE64_SOURCE
 #include <dlfcn.h>
@@ -41,7 +40,7 @@ static void *native_map(void *addr, size_t length, int prot, int flags, int fd, 
         atomic_store(&next_map,next);
         resolving=0;
     }
-    /* Bootstrap only while resolving; otherwise preserve existing preload hooks. */
+    // Bootstrap only while resolving; otherwise preserve existing preload hooks.
     if (next) return next(addr,length,prot,flags,fd,offset);
     return (void *)syscall(SYS_mmap, addr, length, prot, flags, fd, offset);
 }
@@ -134,8 +133,8 @@ static void *adapted_map(map_function forward, void *addr, size_t length, int pr
     unsigned start = (unsigned)(compact/step)%slots;
     int original_errno = errno;
     for (unsigned i = 0; i < 1; i++) {
-        /* Compact first: hundreds of small driver mappings must not waste a
-         * 4MiB address slot each. Coarse search is only for existing Wine holes. */
+        // Compact first: hundreds of small driver mappings must not waste a
+        // 4MiB address slot each. Coarse search is only for existing Wine holes.
         uintptr_t hint = lower + (i==0?compact:(uintptr_t)((start+i-1)%slots)*step);
         void *p = forward((void *)hint, length, prot,
                              flags|MAP_FIXED_NOREPLACE, fd, offset);
@@ -146,7 +145,7 @@ static void *adapted_map(map_function forward, void *addr, size_t length, int pr
                 trace_map("mapped", length, prot, flags, fd, offset, &st, p, 0);
                 return p;
             }
-            /* Older kernels can ignore NOREPLACE; never return a high mapping. */
+            // Older kernels can ignore NOREPLACE; never return a high mapping.
             int saved = errno;
             (void)syscall(SYS_munmap, p, length);
             errno = saved;
@@ -155,10 +154,10 @@ static void *adapted_map(map_function forward, void *addr, size_t length, int pr
             return p;
         }
     }
-    /* Pack small allocations into address holes before coarse probing can
-     * fragment large holes. Walk
-     * this process's current mappings, then use NOREPLACE to tolerate races.
-     * No pointer paths or contents are read; only address ranges are used. */
+    // Pack small allocations into address holes before coarse probing can
+    // fragment large holes. Walk
+    // this process's current mappings, then use NOREPLACE to tolerate races.
+    // No pointer paths or contents are read; only address ranges are used.
     for (unsigned pass = 0; pass < 2; ++pass) {
         FILE *maps = fopen("/proc/self/maps", "r");
         if (!maps) break;
@@ -210,7 +209,7 @@ static void *adapted_map(map_function forward, void *addr, size_t length, int pr
         fclose(maps);
     }
     for (unsigned i = 1; i <= slots; i++) {
-        /* Last resort if address walking was unavailable or raced. */
+        // Last resort if address walking was unavailable or raced.
         uintptr_t hint = lower + (i==0?compact:(uintptr_t)((start+i-1)%slots)*step);
         void *p = forward((void *)hint, length, prot,
                              flags|MAP_FIXED_NOREPLACE, fd, offset);
@@ -221,7 +220,7 @@ static void *adapted_map(map_function forward, void *addr, size_t length, int pr
                 trace_map("mapped", length, prot, flags, fd, offset, &st, p, 0);
                 return p;
             }
-            /* Older kernels can ignore NOREPLACE; never return a high mapping. */
+            // Older kernels can ignore NOREPLACE; never return a high mapping.
             int saved = errno;
             (void)syscall(SYS_munmap, p, length);
             errno = saved;
