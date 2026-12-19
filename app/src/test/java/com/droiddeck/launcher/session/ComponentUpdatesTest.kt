@@ -159,7 +159,7 @@ class ComponentUpdatesTest {
         val verdict = ComponentUpdates.judge(trial, runs)
         assertTrue(verdict.rollBack)
         assertEquals(2, verdict.failed["DroidDeck-Proton A|100"])
-        assertNull(verdict.failed["DroidDeck-Proton B|100"])
+        assertEquals(2, verdict.failed["DroidDeck-Proton B|100"])
     }
 
     @Test fun oneProtonsSuccessfulBaselineCannotQualifyAnotherProtonsShortRuns() {
