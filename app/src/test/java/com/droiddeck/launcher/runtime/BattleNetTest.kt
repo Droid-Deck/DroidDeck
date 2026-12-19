@@ -291,6 +291,45 @@ class BattleNetTest {
                 .map { Triple(it.uid, it.path, it.product) })
     }
 
+    @Test fun aTitleBattleNetAlreadyInstalledIsFoundWithItsOwnUidAndFolder() {
+        val pfx = File(BattleNet.prefix(context), "pfx").apply { mkdirs() }
+        val wow = File(pfx, "drive_c/Games/World of Warcraft").apply { mkdirs() }
+        File(pfx, "drive_c/Games/StarCraft").mkdirs()
+        val db = File(pfx, "drive_c/ProgramData/Battle.net/Agent/product.db").apply { parentFile!!.mkdirs() }
+        db.writeBytes(message(
+            field(1, message(field(1, "wowf_live"), field(2, "wowf"), field(3, message(field(1, "C:/Games/World of Warcraft"))))),
+            field(1, message(field(1, "s1"), field(2, "s1"), field(3, message(field(1, "C:/Games/StarCraft"))),
+                field(4, message(field(1, message(varintField(1, 0))))))),
+        ))
+        val forever = com.droiddeck.launcher.stores.battlenet.BattleNetInstall.registered(context, "wow_forever")!!
+        assertEquals("wowf_live", forever.installUid)
+        assertEquals(wow, forever.folder)
+        assertNull(com.droiddeck.launcher.stores.battlenet.BattleNetInstall.registered(context, "s1"))
+        assertNull(com.droiddeck.launcher.stores.battlenet.BattleNetInstall.registered(context, "wow"))
+        db.delete()
+        assertNull(com.droiddeck.launcher.stores.battlenet.BattleNetInstall.registered(context, "wow_forever"))
+    }
+
+    @Test fun aTitleRegisteredUnderAnotherUidOfTheSameProductIsFoundWithThatUidAndFolder() {
+        val pfx = File(BattleNet.prefix(context), "pfx").apply { mkdirs() }
+        val diablo = File(pfx, "drive_c/Games/Diablo IV").apply { mkdirs() }
+        File(pfx, "drive_c/Games/World of Warcraft").mkdirs()
+        val db = File(pfx, "drive_c/ProgramData/Battle.net/Agent/product.db").apply { parentFile!!.mkdirs() }
+        db.writeBytes(message(
+            field(1, message(field(1, "fen"), field(2, "fenris"), field(3, message(field(1, "C:/Games/Diablo IV"))))),
+            field(1, message(field(1, "wow_classic_era"), field(2, "wow_classic_era"), field(3, message(field(1, "C:/Games/World of Warcraft"))))),
+        ))
+        val install = com.droiddeck.launcher.stores.battlenet.BattleNetInstall
+        for (id in listOf("fenris", "fen")) {
+            val found = install.registered(context, id)!!
+            assertEquals("fen", found.installUid)
+            assertEquals(diablo, found.folder)
+        }
+        assertEquals("wow_classic_era", install.registered(context, "wow_classic_era")!!.installUid)
+        assertNull(install.registered(context, "wow_classic"))
+        assertNull(install.registered(context, "wow_classic_anniversary"))
+    }
+
     @Test fun aGameKeepsTheFolderItWasListedWithWhenAnotherVersionComesOrGoes() {
         val root = File(context.filesDir, "World of Warcraft").apply { mkdirs() }
         val retailDir = File(root, "_retail_").apply { mkdirs() }
