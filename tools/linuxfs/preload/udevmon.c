@@ -1,6 +1,4 @@
-/*
- * Ported from WinNative (maxjivi05, feature/wayland-gamescope, 2026-09-18/19), GPL-3.0.
- */
+// Ported from WinNative (maxjivi05, feature/wayland-gamescope, 2026-09-18/19), GPL-3.0.
 
 #define _GNU_SOURCE
 #include <dlfcn.h>
@@ -167,9 +165,9 @@ static int subscribed(int fd) {
   return getsockname(fd, (struct sockaddr *)&nl, &len) == 0 && nl.nl_groups != 0;
 }
 
-/* Android lets an app open a uevent socket but not join its multicast groups, and libudev joins none
-   when no udev daemon runs, so a monitor bound there hears nothing. Such a socket is replaced, under
-   the same descriptor, by a stand-in. */
+// Android lets an app open a uevent socket but not join its multicast groups, and libudev joins none
+// when no udev daemon runs, so a monitor bound there hears nothing. Such a socket is replaced, under
+// the same descriptor, by a stand-in.
 __attribute__((visibility("hidden"))) int dd_udevmon_bind(int fd, const struct sockaddr *addr, socklen_t len,
                                                           int (*real_bind)(int, const struct sockaddr *, socklen_t),
                                                           int *rc) {
