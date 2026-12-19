@@ -41,6 +41,17 @@ class WinlatorLayoutsTest {
         layout.elements.forEach { assertTrue(it.width.isFinite() && it.height.isFinite() && it.x.isFinite() && it.y.isFinite()) }
     }
 
+    @Test fun oversizedControlsShrinkUniformlyAndFittingWideAspectsStay() {
+        val raw = """{"elements":[{"type":"BUTTON","shape":"RECT","bindings":["KEY_A"],"scale":13,"x":0.5,"y":0.5},
+            {"type":"BUTTON","shape":"RECT","bindings":["KEY_B"],"scale":0.1,"aspect":40,"x":0.5,"y":0.5}]}"""
+        val (layout, _) = WinlatorLayouts.import(raw, "x", InputLayoutScreen.MAIN, 2400, 1080, id = "l", bindingsId = "b")!!
+        val big = layout.elements[0]
+        assertEquals(1f, big.height, .001f)
+        assertEquals(2f, big.width * 2400f / (big.height * 1080f), .01f)
+        val wide = layout.elements[1]
+        assertEquals(40f, wide.width * 2400f / (wide.height * 1080f), .5f)
+    }
+
     @Test fun aLayoutImportedInPortraitMatchesTheLandscapeImport() {
         val landscape = WinlatorLayouts.import(profile, "x", InputLayoutScreen.MAIN, 2400, 1080, id = "l", bindingsId = "b")!!
         val portrait = WinlatorLayouts.import(profile, "x", InputLayoutScreen.MAIN, 1080, 2400, id = "l", bindingsId = "b")!!
