@@ -46,12 +46,13 @@ object StorageState {
     fun setGameFilePreservation(context: Context, enabled: Boolean): Boolean = synchronized(preservationLock) {
         val preferences = preservationPreferences(context)
         val previous = preferences.all["preserve_game_files"] as? Boolean ?: true
-        if (preferences.edit().putBoolean("preserve_game_files", enabled).commit()) {
+        val wasInitialized = preferences.getBoolean("policy_initialized", false)
+        if (preferences.edit().putBoolean("preserve_game_files", enabled).putBoolean("policy_initialized", true).commit()) {
             preserveGameFiles = enabled
             return@synchronized true
         }
         // SharedPreferences may update its in-memory map even when the disk write fails.
-        preferences.edit().putBoolean("preserve_game_files", previous).commit()
+        preferences.edit().putBoolean("preserve_game_files", previous).putBoolean("policy_initialized", wasInitialized).commit()
         preserveGameFiles = previous
         false
     }
