@@ -97,8 +97,19 @@ public final class PadBridge {
     private boolean backQamAxesBlocked;
     private final java.util.Set<Runnable> backQamWrites = new java.util.HashSet<>();
     private final java.util.Map<Runnable, PadState> queuedReports = new java.util.HashMap<>();
-    private final java.util.Map<Runnable, Boolean> queuedSelectBase = new java.util.HashMap<>();
-    private boolean selectBase, releaseWithoutLead;
+    private static final class QueuedTouchpad {
+        final int device, mask;
+        final boolean physicalSelect;
+        QueuedTouchpad(int device, int mask, boolean physicalSelect) {
+            this.device = device;
+            this.mask = mask;
+            this.physicalSelect = physicalSelect;
+        }
+    }
+    private final java.util.Map<Runnable, QueuedTouchpad> queuedTouchpad = new java.util.HashMap<>();
+    private final PadState beforeTouchpad = new PadState();
+    private int touchpadMask;
+    private boolean releaseWithoutLead;
     private long backQamDelayMs, backQamWriteAt;
     private boolean qamChordActive;
     private int chordButton = -1;
@@ -431,7 +442,6 @@ public final class PadBridge {
             case KeyEvent.KEYCODE_BUTTON_SELECT:
             case KeyEvent.KEYCODE_BACK:
                 physicalSelect[slot] = pressed;
-                if (slot == 0 && touchpadSelect[0] && physicalRoutes[0] == null) selectBase = pressed;
                 pad.press(6, pressed || touchpadSelect[slot]);
                 break;
             case KeyEvent.KEYCODE_BUTTON_START:
@@ -476,10 +486,11 @@ public final class PadBridge {
         if (pad == null || (pad.getSources() & InputDevice.SOURCE_TOUCHPAD) != InputDevice.SOURCE_TOUCHPAD) return false;
         int action = event.getActionMasked();
         if (action != MotionEvent.ACTION_BUTTON_PRESS && action != MotionEvent.ACTION_BUTTON_RELEASE) return false;
-        int slot = touchpadSlot(pad);
-        if (slot < 0) return false;
         boolean pressed = action == MotionEvent.ACTION_BUTTON_PRESS;
-        if (slot == 0 && pressed && !touchpadSelect[0]) selectBase = liveReport.isDown(6);
+        int slot = pressed ? touchpadSlot(pad) : heldTouchpadSlot(pad.getId());
+        if (slot < 0) return false;
+        boolean capture = slot == 0 && pressed && !touchpadSelect[0];
+        if (capture) beforeTouchpad.copyFrom(liveReport);
         touchpadSelect[slot] = pressed;
         touchpadDevices[slot] = pressed ? pad.getId() : NO_CONTROLLER;
         stateFor(slot).press(6, pressed || physicalSelect[slot]);
@@ -488,26 +499,43 @@ public final class PadBridge {
             notePlayerInput();
         }
         publish(slot);
+        if (capture) {
+            touchpadMask = 0;
+            for (int i = 0; i < 10; i++) if (liveReport.isDown(i) && !beforeTouchpad.isDown(i)) touchpadMask |= 1 << i;
+        }
         return true;
     }
 
+    private int heldTouchpadSlot(int deviceId) {
+        for (int slot = 0; slot < SLOTS; slot++) if (touchpadSelect[slot] && touchpadDevices[slot] == deviceId) return slot;
+        return -1;
+    }
+
     public synchronized void cancelTouchpadButtons() {
+        stripQueuedTouchpad(NO_CONTROLLER);
         for (int slot = 0; slot < SLOTS; slot++) {
             if (!touchpadSelect[slot]) continue;
             touchpadSelect[slot] = false;
             touchpadDevices[slot] = NO_CONTROLLER;
             stateFor(slot).press(6, physicalSelect[slot]);
-            if (slot == 0) stripQueuedTouchpadSelect();
             publishWithoutLead(slot);
         }
     }
 
-    private void stripQueuedTouchpadSelect() {
-        for (java.util.Map.Entry<Runnable, PadState> queued : queuedReports.entrySet()) {
-            Boolean base = queuedSelectBase.get(queued.getKey());
-            if (base != null) queued.getValue().press(6, base);
+    private void stripQueuedTouchpad(int deviceId) {
+        java.util.Iterator<java.util.Map.Entry<Runnable, QueuedTouchpad>> it = queuedTouchpad.entrySet().iterator();
+        while (it.hasNext()) {
+            java.util.Map.Entry<Runnable, QueuedTouchpad> entry = it.next();
+            QueuedTouchpad held = entry.getValue();
+            if (deviceId != NO_CONTROLLER && held.device != deviceId) continue;
+            PadState report = queuedReports.get(entry.getKey());
+            if (report != null) {
+                for (int i = 0; i < 10; i++) {
+                    if ((held.mask & (1 << i)) != 0) report.press(i, i == 6 && held.physicalSelect);
+                }
+            }
+            it.remove();
         }
-        queuedSelectBase.clear();
     }
 
     private void publishWithoutLead(int slot) {
@@ -982,11 +1010,11 @@ public final class PadBridge {
     public synchronized void onDeviceRemoved(int deviceId) {
         for (int slot = 0; slot < SLOTS; slot++) {
             if (owners[slot] == deviceId || partners[slot] == deviceId) leave(slot, deviceId);
+            if (slot == 0) stripQueuedTouchpad(deviceId);
             if (touchpadSelect[slot] && touchpadDevices[slot] == deviceId) {
                 touchpadSelect[slot] = false;
                 touchpadDevices[slot] = NO_CONTROLLER;
                 stateFor(slot).press(6, physicalSelect[slot]);
-                if (slot == 0) stripQueuedTouchpadSelect();
                 publishWithoutLead(slot);
             }
         }
@@ -1076,7 +1104,7 @@ public final class PadBridge {
         for (Runnable pending : backQamWrites) mainHandler.removeCallbacks(pending);
         backQamWrites.clear();
         queuedReports.clear();
-        queuedSelectBase.clear();
+        queuedTouchpad.clear();
         backQamDelayMs = backQamWriteAt = 0;
         lastBackQamReport.clear();
         lastWrittenReport.clear();
@@ -1096,7 +1124,7 @@ public final class PadBridge {
                 synchronized (PadBridge.this) {
                     if (!backQamWrites.remove(this)) return;
                     queuedReports.remove(this);
-                    queuedSelectBase.remove(this);
+                    queuedTouchpad.remove(this);
                     writeReport(queued, true);
                     if (backQamWrites.isEmpty() && !hasButtons(lastBackQamReport)) backQamDelayMs = 0;
                 }
@@ -1104,7 +1132,7 @@ public final class PadBridge {
         };
         backQamWrites.add(pending);
         queuedReports.put(pending, queued);
-        if (touchpadSelect[0]) queuedSelectBase.put(pending, selectBase);
+        if (touchpadSelect[0]) queuedTouchpad.put(pending, new QueuedTouchpad(touchpadDevices[0], touchpadMask, physicalSelect[0]));
         backQamWriteAt = at;
         mainHandler.postAtTime(pending, at);
     }
