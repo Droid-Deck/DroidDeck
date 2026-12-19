@@ -317,7 +317,6 @@ object ComponentUpdater {
         for (key in lines.keys().asSequence().toList()) {
             val ls = lines.optJSONObject(key) ?: continue
             val pending = ls.optJSONObject("restoreTargets") ?: continue
-            val comp = key.substringBefore('|')
             for (id in pending.keys().asSequence().toList()) {
                 val work = pending.optJSONObject(id)
                 if (work == null) {
@@ -325,6 +324,7 @@ object ComponentUpdater {
                     continue
                 }
                 val p = byId[id] ?: continue
+                val comp = work.optString("comp", "dxvk")
                 val from = work.optString("from")
                 val to = work.optString("to")
                 if (work.optString("version") != p.version) {
@@ -351,7 +351,12 @@ object ComponentUpdater {
                 val after = ComponentsManager.activeChoices(context)[id]?.get(comp)
                 if (after?.file != from || after?.protonVersion != p.version) pending.remove(id)
             }
-            if (pending.length() == 0) ls.remove("restoreTargets")
+            if (pending.length() == 0) {
+                ls.remove("restoreTargets")
+                if (ls.optString("pendingNote").isNotEmpty()) {
+                    ls.put("note", ls.optString("pendingNote")).remove("pendingNote")
+                }
+            }
         }
         val auto = placed(state)
         val choices = ComponentsManager.activeChoices(context)
@@ -555,14 +560,15 @@ object ComponentUpdater {
         }
         val targets = mutableListOf<ComponentsManager.Proton>()
         val restoredByProton = mutableMapOf<String, String>()
+        val intendedByProton = mutableMapOf<String, String>()
         for (p in candidates) {
-            val previousByProton = ls.optJSONObject("previousByProton")
             val recordedPrevious = previousByProton?.takeIf { it.has(p.id) }?.optString(p.id)
             val targetBack = if (recordedPrevious == null) back else recordedPrevious.takeIf { previous ->
                 previous == ComponentUpdates.ORIGINAL || (ComponentsManager.isStored(context, previous) &&
                     (!ComponentUpdates.needsArm64x(line, listOf(ComponentsManager.arm64x(context, p, comp))) ||
                         ComponentsManager.packageArm64x(context, previous, comp)))
             } ?: ComponentUpdates.ORIGINAL
+            intendedByProton[p.id] = targetBack
             val attempt = runCatching {
                 if (onlyAutoOwned) {
                     ComponentsManager.rollbackAutoSelection(context, p.id, comp, bad, targetBack)
@@ -577,8 +583,14 @@ object ComponentUpdater {
                 restoredByProton[p.id] = targetBack
             }
         }
-        if (onlyAutoOwned && targets.isEmpty()) return
         val after = ComponentsManager.activeChoices(context)
+        val pendingRestore = candidates.filter { after.fileOf(it, comp) == bad }
+        if (pendingRestore.isNotEmpty()) {
+            val pending = ls.obj("restoreTargets")
+            for (p in pendingRestore) pending.put(p.id, JSONObject()
+                .put("comp", comp).put("from", bad).put("to", intendedByProton[p.id] ?: back)
+                .put("version", p.version))
+        }
         val unfinished = targets.filter { after.fileOf(it, comp) == bad }
         for (p in targets - unfinished.toSet()) {
             val targetBack = restoredByProton[p.id] ?: back
@@ -601,7 +613,7 @@ object ComponentUpdater {
             "${context.getString(R.string.comp_auto_rolled_back, label, bad.removeSuffix(".wcp"), shown)} ($details)"
         }
         Log.w(TAG, note)
-        if (unfinished.isNotEmpty()) {
+        if (unfinished.isNotEmpty() || pendingRestore.isNotEmpty()) {
             ls.put("pendingNote", note)
             return
         }
