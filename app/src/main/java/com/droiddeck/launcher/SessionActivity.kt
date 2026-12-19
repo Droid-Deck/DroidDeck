@@ -3560,7 +3560,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
             this, holder.surface, runtimeDir.path,
             driverId?.let { turnip.driverPath(it) }, driverId?.let { turnip.libraryName(it) },
             applicationInfo.nativeLibraryDir, size.first, size.second, refreshHz(holder), compositorFpsLimit(), outputFpsLimit(),
-            outputFrameRateVote(refreshHz(holder)),
+            outputFrameRateVote(refreshHz(holder), holder),
         )
         onOutputAttached(holder)
         if (SessionState.running && size != previous) {
@@ -3851,8 +3851,8 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
 
     private fun mirrorRefreshCap(): Float = mirrorRefreshLimit().takeIf { it > 0 }?.toFloat() ?: Float.POSITIVE_INFINITY
 
-    private fun outputFrameRateVote(hz: Float): Float =
-        if (glassesScreen == null && !bottomOutputActive && !panelHeld) minOf(PerfMode.frameRateVote(this, hz), PerfMode.peakRefreshCap(this), mirrorRefreshCap()) else hz
+    private fun outputFrameRateVote(hz: Float, holder: SurfaceHolder? = null): Float =
+        if (glassesScreen == null && !(if (holder != null) bottomGame?.holder === holder else bottomOutputActive) && !panelHeld) minOf(PerfMode.frameRateVote(this, hz), PerfMode.peakRefreshCap(this), mirrorRefreshCap()) else hz
 
     private fun applyOutputPacing() {
         if (panelHeld) panelHeldHz = PerfMode.heldRate(this, panelHeldHz)
