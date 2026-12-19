@@ -16,7 +16,9 @@ def forwarding_code():
 
 PREAMBLE = r"""
 #define _GNU_SOURCE
+#include <errno.h>
 #include <fcntl.h>
+#include <sys/mman.h>
 #include <limits.h>
 #include <signal.h>
 #include <stdint.h>
@@ -162,6 +164,17 @@ int main(void) {
   printf("expanded-suffix-r1 %s %d\n", (const char *)g_last_r1,
          g_last_r1 >= (unsigned long long)bound && g_last_r1 < (unsigned long long)bound + sizeof(bound));
   g_edit = 0;
+  {
+    long page = sysconf(_SC_PAGESIZE);
+    char *map = mmap(NULL, 2 * page, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+    mprotect(map + page, page, PROT_NONE);
+    char edge[] = "/host/root/tmp/f";
+    char *at = map + page - sizeof(edge);
+    memcpy(at, edge, sizeof(edge));
+    errno = 77;
+    trap("page-edge", 56, DDNATV_HOST_AUDIT_ARCH, NULL, at, NULL, NULL, 0);
+    printf("page-edge-errno %d\n", errno);
+  }
   trap("unreadable", 56, DDNATV_HOST_AUDIT_ARCH, NULL, (const char *)1, NULL, NULL, 0);
   g_edit = 4;
   trap("swapped", 276, DDNATV_HOST_AUDIT_ARCH, NULL, from, NULL, to, 0);
@@ -234,6 +247,12 @@ class AppSigsysForwardingTest(unittest.TestCase):
 
     def test_an_unreadable_path_pointer_reaches_the_handler_unchanged(self):
         self.assertEqual("seen=-,-,-,- kept=1,1,1 x0=-13 mask=", self.lines["unreadable"])
+
+    def test_a_path_ending_at_the_edge_of_readable_memory_is_still_mapped(self):
+        self.assertEqual("seen=-,/tmp/f,-,- kept=1,1,1 x0=-13 mask=", self.lines["page-edge"])
+
+    def test_the_applications_errno_survives_the_hook_probes(self):
+        self.assertEqual("77", self.lines["page-edge-errno"])
 
     def test_a_path_register_pointed_at_the_other_path_is_restored(self):
         self.assertEqual("1", self.lines["swapped-r1"])

@@ -86,12 +86,28 @@ static __thread char g_sigsys_scratch[PATH_MAX];
 
 static int sigsys_read_path(unsigned long long addr, char *out) {
     int fds[2];
-    if (call_orig_syscall(SYS_pipe2, (unsigned long)fds, O_NONBLOCK | O_CLOEXEC, 0, 0, 0, 0) < 0) return 0;
-    long wrote = call_orig_syscall(SYS_write, (unsigned long)fds[1], (unsigned long)addr, PATH_MAX, 0, 0, 0);
-    long got = wrote > 0 ? call_orig_syscall(SYS_read, (unsigned long)fds[0], (unsigned long)out, (unsigned long)wrote, 0, 0, 0) : -1;
+    int kept_errno = errno;
+    size_t total = 0;
+    int found = 0;
+    if (call_orig_syscall(SYS_pipe2, (unsigned long)fds, O_NONBLOCK | O_CLOEXEC, 0, 0, 0, 0) < 0) {
+        errno = kept_errno;
+        return 0;
+    }
+    while (!found && total < PATH_MAX) {
+        unsigned long long at = addr + total;
+        size_t want = 4096 - (size_t)(at & 4095);
+        if (want > PATH_MAX - total) want = PATH_MAX - total;
+        long wrote = call_orig_syscall(SYS_write, (unsigned long)fds[1], (unsigned long)at, want, 0, 0, 0);
+        if (wrote <= 0) break;
+        long got = call_orig_syscall(SYS_read, (unsigned long)fds[0], (unsigned long)(out + total), (unsigned long)wrote, 0, 0, 0);
+        if (got != wrote) break;
+        found = memchr(out + total, '\0', (size_t)got) != NULL;
+        total += (size_t)got;
+    }
     call_orig_syscall(SYS_close, (unsigned long)fds[0], 0, 0, 0, 0, 0);
     call_orig_syscall(SYS_close, (unsigned long)fds[1], 0, 0, 0, 0, 0);
-    return got > 0 && memchr(out, '\0', (size_t)got) != NULL;
+    errno = kept_errno;
+    return found;
 }
 #endif
 
@@ -119,10 +135,14 @@ static void call_app_sigsys(int sig, siginfo_t *info, void *ctx) {
 #endif
     uint64_t sigsys = 1ULL << (SIGSYS - 1);
     int nodefer = (g_app_sigsys.sa_flags & SA_NODEFER) != 0 && !sigismember(&g_app_sigsys.sa_mask, SIGSYS);
+    int kept_errno = errno;
     if (nodefer) call_orig_syscall(SYS_rt_sigprocmask, SIG_UNBLOCK, (unsigned long)&sigsys, 0, sizeof(sigsys), 0, 0);
+    errno = kept_errno;
     if (g_app_sigsys.sa_flags & SA_SIGINFO) g_app_sigsys.sa_sigaction(sig, info, ctx);
     else g_app_sigsys.sa_handler(sig);
+    kept_errno = errno;
     if (nodefer) call_orig_syscall(SYS_rt_sigprocmask, SIG_BLOCK, (unsigned long)&sigsys, 0, sizeof(sigsys), 0, 0);
+    errno = kept_errno;
 #if defined(__aarch64__)
     for (int j = 0; j < n; j++) {
         unsigned long long now = regs[which[j]];
