@@ -7,6 +7,13 @@ import java.io.File
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
+internal fun hotterHudTemperature(cpuC: Int?, gpuC: Int?): Int? =
+    when {
+        cpuC == null -> gpuC
+        gpuC == null -> cpuC
+        else -> maxOf(cpuC, gpuC)
+    }
+
 internal class MangoReadings(
     private val sessionDir: File,
     private val rootDir: File,
@@ -74,8 +81,9 @@ internal class MangoReadings(
         return busy.coerceIn(0f, 100f).toInt().also { cpuPercents[key] = it }
     }
 
-    fun cpuTempC(): Int? {
-        externalCpuTemp()?.let { return it }
+    fun cpuTempC(): Int? = externalCpuTemp() ?: hardwareCpuTempC()
+
+    private fun hardwareCpuTempC(): Int? {
         var sum = 0f
         var count = 0
         for (zone in LinuxRuntime.cpuTempZones()) {
@@ -110,6 +118,9 @@ internal class MangoReadings(
         val milli = LinuxRuntime.gpuTempSource()?.let { readLong(File(it)) } ?: return null
         return (milli / 1000.0).toInt()
     }
+
+    /** Reuse the HUD's hardware sensors, not its optional external ADB file on the power worker. */
+    fun chipTempC(): Int? = hotterHudTemperature(hardwareCpuTempC(), gpuTempC())
 
     fun memory(): Memory? {
         val kb = HashMap<String, Long>()

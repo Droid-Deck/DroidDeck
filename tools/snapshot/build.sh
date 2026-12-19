@@ -29,28 +29,7 @@ mkdir -p "$out/usr/local/bin" "$out/usr/local/lib/droiddeck-snapshot"
 
 "$cc" -O2 -Wall -Wextra -mbranch-protection=standard -o "$out/usr/local/bin/ddsnap" "$here/ddsnap.c"
 
-# The window system headers give the shim nothing but the names of a few types.
-mkdir -p "$work/platform/X11/extensions" "$work/platform/xcb"
-cat > "$work/platform/X11/Xlib.h" <<'EOF'
-typedef struct _XDisplay Display;
-typedef unsigned long XID;
-typedef XID Window;
-typedef unsigned long VisualID;
-EOF
-cat > "$work/platform/X11/extensions/Xrandr.h" <<'EOF'
-#include <X11/Xlib.h>
-typedef XID RROutput;
-EOF
-cat > "$work/platform/xcb/xcb.h" <<'EOF'
-#include <stdint.h>
-typedef struct xcb_connection_t xcb_connection_t;
-typedef uint32_t xcb_window_t;
-typedef uint32_t xcb_visualid_t;
-EOF
-cat > "$work/platform/wayland-client.h" <<'EOF'
-struct wl_display;
-struct wl_surface;
-EOF
+bash "$here/vkshim/platform.sh" "$work"
 # gen.py writes next to itself: a copy keeps the generated sources out of the tree.
 cp -R "$here/vkshim" "$work/vkshim"
 python3 "$work/vkshim/gen.py" "$vk/registry/vk.xml" > /dev/null
