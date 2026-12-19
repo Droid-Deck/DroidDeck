@@ -106,6 +106,9 @@ object PerfMode {
         else -> fps * frameGenFactor
     }
 
+    fun requestedRefresh(ownLimit: Int, guestRefresh: Int, frameGenFactor: Int, frameGenTarget: Int): Int =
+        if (ownLimit > 0 || guestRefresh <= 0) 0 else contentRate(guestRefresh, frameGenFactor, frameGenTarget)
+
     private fun sameResolution(a: Display.Mode, b: Display.Mode): Boolean =
         (a.physicalWidth == b.physicalWidth && a.physicalHeight == b.physicalHeight) ||
             (a.physicalWidth == b.physicalHeight && a.physicalHeight == b.physicalWidth)

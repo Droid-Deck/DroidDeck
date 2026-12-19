@@ -158,6 +158,19 @@ class WinComponentsTest(unittest.TestCase):
         self.assertEqual(placed, ["vulkan-1"])
         self.assertEqual(MODULE["pe_machine"](self.pfx / "system32/vulkan-1.dll"), 0x8664)
 
+    def test_x64_openal_is_placed_beside_the_x86_copy_in_an_arm64_prefix(self):
+        proton = self.proton()
+        self.component("openal", ["openal32"], {
+            "system32/OpenAL32.dll": self.pe_image(0x8664),
+            "syswow64/OpenAL32.dll": self.pe_image(0x14C),
+        })
+        self.pick("openal")
+        for _ in range(2):
+            names, _ = self.apply(proton)
+            self.assertEqual(names, ["openal32"])
+            self.assertEqual(MODULE["pe_machine"](self.pfx / "system32/openal32.dll"), 0x8664)
+            self.assertEqual(MODULE["pe_machine"](self.pfx / "syswow64/openal32.dll"), 0x14C)
+
     def test_partly_installed_x64_visual_cpp_runtime_stays_x64(self):
         proton = self.proton()
         self.pfx.joinpath("system32").mkdir(parents=True)

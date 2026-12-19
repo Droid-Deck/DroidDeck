@@ -3741,68 +3741,84 @@ class ProtonDefaultTest(unittest.TestCase):
     def test_a_listed_title_with_a_bundled_arm64_linux_build_defaults_to_fex(self):
         globals_ = COMPAT["native_targets"].__globals__
         original_platforms = globals_["appinfo_platforms"]
+        platforms = {
+            "427520": ({"linux", "macos", "windows"}, "", "game"),
+            "4385780": ({"linux", "windows"}, "64", "game"),
+            "42": ({"linux", "windows"}, "64", "game"),
+        }
         globals_["appinfo_platforms"] = lambda _path, wanted: {
-            app: ({"linux", "windows"}, "64", "game") for app in ("4385780", "42") if app in wanted
+            app: meta for app, meta in platforms.items() if app in wanted
         }
         try:
-            native = COMPAT["native_targets"]("/nonexistent", ["4385780", "42"])
+            native = COMPAT["native_targets"]("/nonexistent", ["427520", "4385780", "42"])
         finally:
             globals_["appinfo_platforms"] = original_platforms
+        self.assertEqual(native["427520"], COMPAT["FEX_TOOL"])
         self.assertEqual(native["4385780"], COMPAT["FEX_TOOL"])
         self.assertIs(native["42"], COMPAT["NATIVE_CHOICE"])
 
-        changes, auto = COMPAT["plan_mapping"](
-            {"0": self.TOOL}, ["4385780"], self.NAMES, self.TOOL, {}, native)
-        self.assertEqual(changes, {"4385780": COMPAT["FEX_TOOL"]})
-        self.assertEqual(auto, {"4385780": COMPAT["FEX_TOOL"]})
-
-        for choice in (self.TOOL, "GE-Proton11-7"):
+        for app in ("427520", "4385780"):
             changes, auto = COMPAT["plan_mapping"](
-                {"0": self.TOOL, "4385780": choice}, ["4385780"], self.NAMES, self.TOOL, {}, native)
-            self.assertEqual(changes, {})
-            self.assertEqual(auto, {})
+                {"0": self.TOOL}, [app], self.NAMES, self.TOOL, {}, native)
+            self.assertEqual(changes, {app: COMPAT["FEX_TOOL"]})
+            self.assertEqual(auto, {app: COMPAT["FEX_TOOL"]})
+
+            changes, auto = COMPAT["plan_mapping"](
+                {"0": self.TOOL, app: self.TOOL}, [app], self.NAMES, self.TOOL, {app: self.TOOL}, native)
+            self.assertEqual(changes, {app: COMPAT["FEX_TOOL"]})
+            self.assertEqual(auto, {app: COMPAT["FEX_TOOL"]})
+
+            for choice in (self.TOOL, "GE-Proton11-7"):
+                changes, auto = COMPAT["plan_mapping"](
+                    {"0": self.TOOL, app: choice}, [app], self.NAMES, self.TOOL, {}, native)
+                self.assertEqual(changes, {})
+                self.assertEqual(auto, {})
 
     def test_a_cleared_fex_default_for_a_listed_title_is_kept_as_a_native_choice(self):
-        app = "4385780"
         fex = COMPAT["FEX_TOOL"]
-        with tempfile.TemporaryDirectory() as tmp:
-            steam = Path(tmp) / "Steam"
-            config = steam / "config/config.vdf"
-            config.parent.mkdir(parents=True)
-            config.write_text(config_text([("0", self.TOOL)]))
-            (Path(tmp) / "state.json").write_text(json.dumps({"default": self.TOOL, "auto": {}}))
+        for app, meta in (
+            ("427520", ({"linux", "macos", "windows"}, "", "game")),
+            ("4385780", ({"linux", "windows"}, "64", "game")),
+        ):
+            with self.subTest(app=app), tempfile.TemporaryDirectory() as tmp:
+                steam = Path(tmp) / "Steam"
+                config = steam / "config/config.vdf"
+                config.parent.mkdir(parents=True)
+                config.write_text(config_text([("0", self.TOOL)]))
+                (Path(tmp) / "state.json").write_text(json.dumps({"default": self.TOOL, "auto": {}}))
 
-            globals_ = COMPAT["native_targets"].__globals__
-            original_platforms = globals_["appinfo_platforms"]
-            globals_["appinfo_platforms"] = lambda _path, wanted: {
-                app: ({"linux", "windows"}, "64", "game")
-            } if app in wanted else {}
-            try:
-                def run():
-                    COMPAT["register_default"](str(config), [app], catalog=self.CATALOG, directory=tmp)
-                    return json.loads((Path(tmp) / "state.json").read_text())
+                globals_ = COMPAT["native_targets"].__globals__
+                original_platforms = globals_["appinfo_platforms"]
+                globals_["appinfo_platforms"] = lambda _path, wanted, a=app, m=meta: {
+                    a: m
+                } if a in wanted else {}
+                try:
+                    def run():
+                        COMPAT["register_default"](str(config), [app], catalog=self.CATALOG, directory=tmp)
+                        return json.loads((Path(tmp) / "state.json").read_text())
 
-                state = run()
-                self.assertEqual(mapping_of(config.read_text()), {"0": self.TOOL, app: fex})
-                self.assertEqual(state["auto"], {app: fex})
+                    state = run()
+                    self.assertEqual(mapping_of(config.read_text()), {"0": self.TOOL, app: fex})
+                    self.assertEqual(state["auto"], {app: fex})
 
-                config.write_text(config_text([("0", self.TOOL), (app, "")]))
-                state = run()
-                cleared = config.read_bytes()
-                self.assertEqual(mapping_of(cleared.decode()), {"0": self.TOOL, app: ""})
-                self.assertEqual(state["auto"], {})
-                self.assertEqual(state["native_choices"], [app])
-                run()
-                self.assertEqual(config.read_bytes(), cleared)
+                    config.write_text(config_text([("0", self.TOOL), (app, "")]))
+                    state = run()
+                    cleared = config.read_bytes()
+                    self.assertEqual(mapping_of(cleared.decode()), {"0": self.TOOL, app: ""})
+                    self.assertEqual(state["auto"], {})
+                    self.assertEqual(state["native_choices"], [app])
+                    run()
+                    self.assertEqual(config.read_bytes(), cleared)
 
-                config.write_text(config_text([("0", self.TOOL), (app, fex)]))
-                state = run()
-                self.assertEqual(mapping_of(config.read_text()), {"0": self.TOOL, app: fex})
-                self.assertEqual(state["native_choices"], [])
-            finally:
-                globals_["appinfo_platforms"] = original_platforms
+                    config.write_text(config_text([("0", self.TOOL), (app, fex)]))
+                    state = run()
+                    self.assertEqual(mapping_of(config.read_text()), {"0": self.TOOL, app: fex})
+                    self.assertEqual(state["native_choices"], [])
+                finally:
+                    globals_["appinfo_platforms"] = original_platforms
 
-    def test_factorio_preserves_an_observed_native_choice_despite_ambiguous_metadata(self):
+    def test_unlisted_dual_platform_title_preserves_an_observed_native_choice_despite_ambiguous_metadata(self):
+        app = "892970"
         with tempfile.TemporaryDirectory() as tmp:
             steam = Path(tmp) / "Steam"
             config = steam / "config/config.vdf"
@@ -3814,63 +3830,63 @@ class ProtonDefaultTest(unittest.TestCase):
             globals_ = COMPAT["native_targets"].__globals__
             original_platforms = globals_["appinfo_platforms"]
             globals_["appinfo_platforms"] = lambda _path, wanted: {
-                "427520": ({"linux", "macos", "windows"}, "", "game")
-            } if "427520" in wanted else {}
+                app: ({"linux", "macos", "windows"}, "", "game")
+            } if app in wanted else {}
             try:
-                native = COMPAT["native_targets"](str(steam), ["427520"])
-                self.assertIs(native["427520"], COMPAT["NATIVE_CHOICE"])
+                native = COMPAT["native_targets"](str(steam), [app])
+                self.assertIs(native[app], COMPAT["NATIVE_CHOICE"])
 
                 changes, auto = COMPAT["plan_mapping"](
-                    {"0": self.TOOL}, ["427520"], self.NAMES, self.TOOL, {}, native)
-                self.assertEqual(changes, {"427520": self.TOOL})
-                self.assertEqual(auto, {"427520": self.TOOL})
+                    {"0": self.TOOL}, [app], self.NAMES, self.TOOL, {}, native)
+                self.assertEqual(changes, {app: self.TOOL})
+                self.assertEqual(auto, {app: self.TOOL})
 
                 COMPAT["register_default"](
-                    str(config), ["427520"], catalog=self.CATALOG, directory=tmp)
-                self.assertEqual(mapping_of(config.read_text()), {"0": self.TOOL, "427520": self.TOOL})
+                    str(config), [app], catalog=self.CATALOG, directory=tmp)
+                self.assertEqual(mapping_of(config.read_text()), {"0": self.TOOL, app: self.TOOL})
 
-                state["auto"] = {"427520": self.TOOL}
+                state["auto"] = {app: self.TOOL}
                 (Path(tmp) / "state.json").write_text(json.dumps(state))
                 config.write_text(config_text([("0", self.TOOL)]))
                 COMPAT["register_default"](
-                    str(config), ["427520"], catalog=self.CATALOG, directory=tmp)
+                    str(config), [app], catalog=self.CATALOG, directory=tmp)
                 first = config.read_bytes()
                 self.assertEqual(mapping_of(first.decode()), {"0": self.TOOL})
                 self.assertEqual(COMPAT["tokenize"](first.decode()),
                                  COMPAT["tokenize"](config_text([("0", self.TOOL)])))
                 self.assertEqual(json.loads((Path(tmp) / "state.json").read_text())["auto"], {})
-                self.assertEqual(json.loads((Path(tmp) / "state.json").read_text())["native_choices"], ["427520"])
+                self.assertEqual(json.loads((Path(tmp) / "state.json").read_text())["native_choices"], [app])
 
                 COMPAT["register_default"](
-                    str(config), ["427520"], catalog=self.CATALOG, directory=tmp)
+                    str(config), [app], catalog=self.CATALOG, directory=tmp)
                 self.assertEqual(config.read_bytes(), first)
 
-                config.write_text(config_text([("0", self.TOOL), ("427520", "")]))
+                config.write_text(config_text([("0", self.TOOL), (app, "")]))
                 COMPAT["register_default"](
-                    str(config), ["427520"], catalog=self.CATALOG, directory=tmp)
+                    str(config), [app], catalog=self.CATALOG, directory=tmp)
                 native_choice = config.read_bytes()
-                self.assertEqual(mapping_of(native_choice.decode()), {"0": self.TOOL, "427520": ""})
+                self.assertEqual(mapping_of(native_choice.decode()), {"0": self.TOOL, app: ""})
                 self.assertEqual(json.loads((Path(tmp) / "state.json").read_text())["auto"], {})
-                self.assertEqual(json.loads((Path(tmp) / "state.json").read_text())["native_choices"], ["427520"])
+                self.assertEqual(json.loads((Path(tmp) / "state.json").read_text())["native_choices"], [app])
                 COMPAT["register_default"](
-                    str(config), ["427520"], catalog=self.CATALOG, directory=tmp)
+                    str(config), [app], catalog=self.CATALOG, directory=tmp)
                 self.assertEqual(config.read_bytes(), native_choice)
 
                 for choice in (COMPAT["FEX_TOOL"], COMPAT["TOOL_11"], "GE-Proton11-7"):
-                    config.write_text(config_text([("0", self.TOOL), ("427520", choice)]))
+                    config.write_text(config_text([("0", self.TOOL), (app, choice)]))
                     COMPAT["register_default"](
-                        str(config), ["427520"], catalog=self.CATALOG, directory=tmp)
-                    self.assertEqual(mapping_of(config.read_text()), {"0": self.TOOL, "427520": choice})
+                        str(config), [app], catalog=self.CATALOG, directory=tmp)
+                    self.assertEqual(mapping_of(config.read_text()), {"0": self.TOOL, app: choice})
                     self.assertEqual(json.loads((Path(tmp) / "state.json").read_text())["native_choices"], [])
 
                 state = json.loads((Path(tmp) / "state.json").read_text())
-                state["native_choices"] = ["427520"]
+                state["native_choices"] = [app]
                 state["auto"] = {}
                 (Path(tmp) / "state.json").write_text(json.dumps(state))
-                config.write_text(config_text([("0", self.TOOL), ("427520", "proton_experimental")]))
+                config.write_text(config_text([("0", self.TOOL), (app, "proton_experimental")]))
                 COMPAT["register_default"](
-                    str(config), ["427520"], catalog=self.CATALOG, directory=tmp)
-                self.assertEqual(mapping_of(config.read_text()), {"0": self.TOOL, "427520": self.TOOL})
+                    str(config), [app], catalog=self.CATALOG, directory=tmp)
+                self.assertEqual(mapping_of(config.read_text()), {"0": self.TOOL, app: self.TOOL})
                 saved = json.loads((Path(tmp) / "state.json").read_text())
                 self.assertEqual(saved["native_choices"], [])
                 self.assertEqual(saved["auto"], {})
