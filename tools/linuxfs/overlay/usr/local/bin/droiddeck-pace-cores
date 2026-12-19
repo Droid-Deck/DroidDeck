@@ -254,6 +254,8 @@ class Governor:
         self.window = [entry for entry in self.window if entry[0] >= now - WINDOW]
         intervals = [value for _, value in self.window]
         if now - self.since < WINDOW:
+            if len(intervals) >= 8 and late_share(intervals, self.held) > RELEASE_LATE_SHARE:
+                self.release(now, "frames fell behind")
             return
         if len(intervals) < 0.5 * WINDOW * 1e9 / self.held:
             self.release(now, "frames stalled")

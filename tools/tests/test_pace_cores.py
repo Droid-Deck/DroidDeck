@@ -217,6 +217,18 @@ class GovernorTest(unittest.TestCase):
         self.governor.tick()
         self.assertIsNone(self.governor.parker.pid)
 
+    def test_late_burst_right_after_an_accepted_speedup_releases(self):
+        self.run_for(5, 2 * VBLANK)
+        self.assertEqual(self.governor.parker.pid, self.PID)
+        self.now += 0.5
+        self.feed.frames(*([VBLANK] * 30))
+        self.governor.tick()
+        self.assertEqual(self.governor.parker.pid, self.PID)
+        self.now += 0.5
+        self.feed.frames(*([VBLANK] * 20 + [3.3 * VBLANK] * 10))
+        self.governor.tick()
+        self.assertIsNone(self.governor.parker.pid)
+
     def test_alternating_faster_batches_release(self):
         self.run_for(4, 2 * VBLANK)
         self.assertEqual(self.governor.parker.pid, self.PID)
