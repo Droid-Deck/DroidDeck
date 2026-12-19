@@ -1,51 +1,51 @@
 package com.droiddeck.launcher.agent
 
-import java.io.File
-import java.nio.file.Files
-import java.util.concurrent.atomic.AtomicBoolean
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class AgentGuestAnswerTest {
-    private val dir = Files.createTempDirectory("agent-answer").toFile().apply { deleteOnExit() }
+    private var clock = 0L
+    private var polls = 0
+
+    private fun await(deadline: Long, settleDeadline: Long, answered: () -> Boolean, agentAlive: () -> Boolean) =
+        AgentGuest.awaitAnswer(answered, deadline, settleDeadline, pollMs = 10, now = { clock }, sleep = {
+            polls++
+            clock += it
+        }, agentAlive = agentAlive)
 
     @Test fun aSettlingRequestWaitsPastItsDeadlineForTheLateAnswer() {
-        val answer = File(dir, "late.json")
-        val deadline = System.currentTimeMillis() + 50
-        val writer = Thread {
-            Thread.sleep(300)
-            answer.writeText("{}")
-        }.apply { start() }
-        assertTrue(AgentGuest.awaitAnswer(answer, deadline, pollMs = 10) { true })
-        assertTrue(System.currentTimeMillis() >= deadline + 200)
-        writer.join()
+        assertTrue(await(deadline = 50, settleDeadline = 1_000, answered = { clock >= 300 }) { true })
+        assertEquals(300L, clock)
     }
 
     @Test fun aSettlingRequestStopsWaitingOnceTheAgentIsGone() {
-        val answer = File(dir, "never.json")
-        val agentUp = AtomicBoolean(true)
-        Thread {
-            Thread.sleep(200)
-            agentUp.set(false)
-        }.start()
-        assertFalse(AgentGuest.awaitAnswer(answer, System.currentTimeMillis() + 50, pollMs = 10) { agentUp.get() })
+        assertFalse(await(deadline = 50, settleDeadline = 1_000, answered = { false }) { clock < 200 })
+        assertEquals(200L, clock)
+    }
+
+    @Test fun aSettlingRequestGivesUpAtItsSettleDeadlineWhileTheAgentStaysUp() {
+        assertFalse(await(deadline = 50, settleDeadline = 1_000, answered = { false }) { true })
+        assertEquals(1_000L, clock)
+    }
+
+    @Test fun anAnswerLandingAtTheSettleDeadlineStillCounts() {
+        assertTrue(await(deadline = 50, settleDeadline = 100, answered = { clock >= 100 }) { true })
     }
 
     @Test fun otherRequestsGiveUpAtTheirDeadline() {
-        val answer = File(dir, "plain.json")
-        val deadline = System.currentTimeMillis() + 100
-        val writer = Thread {
-            Thread.sleep(500)
-            answer.writeText("{}")
-        }.apply { start() }
-        assertFalse(AgentGuest.awaitAnswer(answer, deadline, pollMs = 10) { false })
-        assertTrue(System.currentTimeMillis() < deadline + 400)
-        writer.join()
+        var asked = false
+        assertFalse(await(deadline = 100, settleDeadline = 100, answered = { clock >= 500 }) {
+            asked = true
+            true
+        })
+        assertEquals(100L, clock)
+        assertFalse(asked)
     }
 
     @Test fun anAnswerBeforeTheDeadlineReturnsAtOnce() {
-        val answer = File(dir, "ready.json").apply { writeText("{}") }
-        assertTrue(AgentGuest.awaitAnswer(answer, System.currentTimeMillis() + 5_000, pollMs = 10) { false })
+        assertTrue(await(deadline = 5_000, settleDeadline = 5_000, answered = { true }) { false })
+        assertEquals(0, polls)
     }
 }

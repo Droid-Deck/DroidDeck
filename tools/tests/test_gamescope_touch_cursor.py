@@ -10,6 +10,7 @@ PATCH = ROOT / "tools/gamescope/patches/0152-finger-warps-follow-touch-cursor.pa
 SESSION_SERVICE = ROOT / "app/src/main/java/com/droiddeck/launcher/session/SessionService.kt"
 SESSION_ACTIVITY = ROOT / "app/src/main/java/com/droiddeck/launcher/SessionActivity.kt"
 AGENT_GUEST = ROOT / "app/src/main/java/com/droiddeck/launcher/agent/AgentGuest.kt"
+GUEST_AGENT = ROOT / "tools/linuxfs/overlay/usr/local/bin/droiddeck-agent"
 
 
 def added_source():
@@ -223,10 +224,15 @@ class GamescopeTouchCursorTest(unittest.TestCase):
         guest = AGENT_GUEST.read_text()
         convar = guest[guest.index("fun setGamescopeConvar("):]
         convar = convar[:convar.index("\n    }\n")]
-        self.assertIn("call(context, request, 8_000, trusted = true, settle = true)", convar)
+        self.assertRegex(convar, r'call\(context, request, GAMESCOPECTL_TIMEOUT_MS \+ 3_000, trusted = true,\s*settleMs = GAMESCOPECTL_TIMEOUT_MS \+ EXEC_KILL_GRACE_MS\)')
+        self.assertIn('.put("timeout", GAMESCOPECTL_TIMEOUT_MS / 1000.0)', convar)
         call = guest[guest.index("fun call(context: Context"):]
         call = call[:call.index("\n    }\n")]
-        self.assertIn('awaitAnswer(answer, deadline) { settle && hello(context)?.optInt("pid") == agentPid }', call)
+        self.assertRegex(call, r'awaitAnswer\(answer::isFile, deadline, deadline \+ settleMs\) \{\s*hello\(context\)\?\.optInt\("pid"\) == agentPid\s*\}')
+        self.assertIn("private const val EXEC_KILL_GRACE_MS = 10_000L", guest)
+        run_exec = GUEST_AGENT.read_text()
+        run_exec = run_exec[run_exec.index("def run_exec("):run_exec.index("def request_timeout(")]
+        self.assertEqual(run_exec.count("proc.wait(timeout=5)"), 2)
         activity = SESSION_ACTIVITY.read_text()
         self.assertIn("Executors.newSingleThreadExecutor", activity[activity.index("private val gamescopeConvarRequests"):activity.index("private inner class GamescopeConvar")])
 
