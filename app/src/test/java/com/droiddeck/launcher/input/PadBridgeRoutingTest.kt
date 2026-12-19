@@ -274,6 +274,26 @@ class PadBridgeRoutingTest {
 
     private var nextId = 10
 
+    @Test fun aSeparateTouchpadNodeMatchesItsControllerByIdentityNotDescriptor() {
+        val pad = device(InputDevice.SOURCE_GAMEPAD or InputDevice.SOURCE_JOYSTICK, InputDevice.KEYBOARD_TYPE_NONE,
+            name = "Wireless Controller", vendor = 0x054c, product = 0x0ce6)
+        val touchpad = device(InputDevice.SOURCE_TOUCHPAD, InputDevice.KEYBOARD_TYPE_NONE,
+            name = "Wireless Controller Touchpad", vendor = 0x054c, product = 0x0ce6)
+        assertNotEquals(pad.descriptor, touchpad.descriptor)
+        assertTrue(PadBridge.sameControllerFamily(touchpad, pad))
+    }
+
+    @Test fun unrelatedTouchpadsKeepTheMouseClick() {
+        val pad = device(InputDevice.SOURCE_GAMEPAD or InputDevice.SOURCE_JOYSTICK, InputDevice.KEYBOARD_TYPE_NONE,
+            name = "Wireless Controller", vendor = 0x054c, product = 0x0ce6)
+        val laptop = device(InputDevice.SOURCE_TOUCHPAD, InputDevice.KEYBOARD_TYPE_NONE,
+            name = "Laptop Touchpad", vendor = 0x04f3, product = 0x0001)
+        val otherPad = device(InputDevice.SOURCE_TOUCHPAD, InputDevice.KEYBOARD_TYPE_NONE,
+            name = "Other Controller Touchpad", vendor = 0x054c, product = 0x0ce6)
+        assertFalse(PadBridge.sameControllerFamily(laptop, pad))
+        assertFalse(PadBridge.sameControllerFamily(otherPad, pad))
+    }
+
     private fun device(sources: Int, type: Int, keys: IntArray = intArrayOf(KeyEvent.KEYCODE_A, KeyEvent.KEYCODE_DPAD_UP),
         rangeSource: Int? = null, axis: Int = MotionEvent.AXIS_X, id: Int = nextId++, name: String = "routing fixture $id",
         external: Boolean = true, vendor: Int = 0, product: Int = 0,

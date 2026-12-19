@@ -314,8 +314,81 @@ class PadBridgeQamTest {
         assertEquals(3, promoted.size)
     }
 
-    private fun controller(id: Int = 10, product: Int = 0): InputDevice {
-        val builder = InputDeviceBuilder.newBuilder().setId(id).setName("QAM pad $id")
+    @Test fun cancellingATouchpadPressDuringTheLeadKeepsOnScreenSelect() {
+        val pad = controller(product = 1)
+        bridge.onKeyEvent(key(pad, KeyEvent.KEYCODE_BUTTON_X))
+        bridge.applyTouch(Any(), InputRole.SECONDARY) { it.press(PadState.SELECT, true) }
+        bridge.setBackQamPressed(true)
+        assertTrue(bridge.onTouchpadButton(touchpadButton(touchpad(pad), MotionEvent.ACTION_BUTTON_PRESS)))
+        bridge.cancelTouchpadButtons()
+        advance(1000)
+        assertTrue(pad().isDown(PadState.SELECT))
+    }
+
+    @Test fun cancellingATouchpadPressDuringTheLeadDropsItsSelect() {
+        val pad = controller(product = 1)
+        bridge.onKeyEvent(key(pad, KeyEvent.KEYCODE_BUTTON_X))
+        bridge.setBackQamPressed(true)
+        assertTrue(bridge.onTouchpadButton(touchpadButton(touchpad(pad), MotionEvent.ACTION_BUTTON_PRESS)))
+        bridge.cancelTouchpadButtons()
+        advance(1000)
+        assertFalse(pad().isDown(PadState.SELECT))
+    }
+
+    @Test fun cancellingATouchpadPressReleasesSelectWithoutTheLead() {
+        val pad = controller(product = 1)
+        bridge.onKeyEvent(key(pad, KeyEvent.KEYCODE_BUTTON_X))
+        bridge.setBackQamPressed(true)
+        advanceTime()
+        assertTrue(bridge.onTouchpadButton(touchpadButton(touchpad(pad), MotionEvent.ACTION_BUTTON_PRESS)))
+        advanceTime()
+        assertTrue(pad().isDown(PadState.SELECT))
+        bridge.cancelTouchpadButtons()
+        assertFalse(pad().isDown(PadState.SELECT))
+    }
+
+    @Test fun removingTheTouchpadNodeDuringTheLeadDropsItsQueuedSelect() {
+        val pad = controller(product = 1)
+        val node = touchpad(pad)
+        bridge.onKeyEvent(key(pad, KeyEvent.KEYCODE_BUTTON_X))
+        bridge.setBackQamPressed(true)
+        assertTrue(bridge.onTouchpadButton(touchpadButton(node, MotionEvent.ACTION_BUTTON_PRESS)))
+        bridge.onDeviceRemoved(node.id)
+        advance(1000)
+        assertFalse(pad().isDown(PadState.SELECT))
+    }
+
+    @Test fun mouseButtonsFromAControllerWithoutATouchpadAreNotConsumed() {
+        val pad = controller(product = 1)
+        bridge.onKeyEvent(key(pad, KeyEvent.KEYCODE_BUTTON_X))
+        assertFalse(bridge.onTouchpadButton(touchpadButton(pad, MotionEvent.ACTION_BUTTON_PRESS)))
+        assertFalse(pad().isDown(PadState.SELECT))
+    }
+
+    @Test fun aTouchpadWithTwoControllersOfItsFamilyIsNotRouted() {
+        val first = controller(id = 10, product = 1, name = "QAM twin")
+        controller(id = 11, product = 1, name = "QAM twin")
+        bridge.onKeyEvent(key(first, KeyEvent.KEYCODE_BUTTON_X))
+        val node = touchpad(first)
+        assertFalse(bridge.onTouchpadButton(touchpadButton(node, MotionEvent.ACTION_BUTTON_PRESS)))
+        assertFalse(pad().isDown(PadState.SELECT))
+    }
+
+    private fun touchpad(pad: InputDevice): InputDevice {
+        val node = InputDeviceBuilder.newBuilder().setId(pad.id + 100).setName(pad.name + " Touchpad")
+            .setVendorId(pad.vendorId).setProductId(pad.productId).setDescriptor("qam-touchpad-${pad.id}")
+            .setExternal(true).setKeyboardType(InputDevice.KEYBOARD_TYPE_NONE)
+            .setSources(InputDevice.SOURCE_TOUCHPAD).build()
+        shadowOf(RuntimeEnvironment.getApplication().getSystemService(InputManager::class.java)).addInputDevice(node)
+        return node
+    }
+
+    private fun touchpadButton(device: InputDevice, action: Int): MotionEvent = MotionEvent.obtain(0L, 0L, action, 1,
+        arrayOf(MotionEvent.PointerProperties().apply { id = 0 }), arrayOf(MotionEvent.PointerCoords()),
+        0, 0, 1f, 1f, device.id, 0, InputDevice.SOURCE_TOUCHPAD, 0)
+
+    private fun controller(id: Int = 10, product: Int = 0, name: String = "QAM pad $id"): InputDevice {
+        val builder = InputDeviceBuilder.newBuilder().setId(id).setName(name)
             .setVendorId(if (product == 0) 0 else 0x057e).setProductId(product)
             .setDescriptor("qam-pad-$id").setExternal(true).setKeyboardType(InputDevice.KEYBOARD_TYPE_NON_ALPHABETIC)
             .setSources(InputDevice.SOURCE_GAMEPAD or InputDevice.SOURCE_JOYSTICK)
