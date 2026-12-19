@@ -1,4 +1,4 @@
-/* Controlled second preload: distinct mmap/mmap64 counters and 64-bit offsets. */
+// Controlled second preload: distinct mmap/mmap64 counters and 64-bit offsets.
 #define _GNU_SOURCE
 #define _LARGEFILE64_SOURCE
 #include <dlfcn.h>
