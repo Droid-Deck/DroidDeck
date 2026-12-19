@@ -76,7 +76,7 @@ public:
         glBindVertexArray(0);
     }
 
-    /** [pixels] are premultiplied RGBA rows, top row first, as an Android ARGB_8888 bitmap holds them. */
+    //  [pixels] are premultiplied RGBA rows, top row first, as an Android ARGB_8888 bitmap holds them.
     void setLogo(const void *pixels, int width, int height, int stride) {
         if (!logo_) glGenTextures(1, &logo_);
         glBindTexture(GL_TEXTURE_2D, logo_);
