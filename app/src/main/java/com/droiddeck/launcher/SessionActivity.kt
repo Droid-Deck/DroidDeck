@@ -4033,8 +4033,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
                 if (request != frameGenRequests.get()) return@Thread
                 if (!frameGenActivityActive || isFinishing || isDestroyed) return@Thread
                 val lastAppliedHz = appliedFrameGenHz
-                frameGenForcePending.get() || appliedFrameGenMode == null ||
-                    mode != appliedFrameGenMode || lastAppliedHz == null ||
+                frameGenForcePending.get() || !profile.canReuse(appliedFrameGen) || lastAppliedHz == null ||
                     kotlin.math.abs(lastAppliedHz - hz) > 0.1f
             }
             val prepared = if (needsApply) FrameGen.prepareApply(this, mode) else null
@@ -4044,7 +4043,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
                 if (!frameGenActivityActive || isFinishing || isDestroyed) return@Thread
                 val forcePending = frameGenForcePending.get()
                 val lastAppliedHz = appliedFrameGenHz
-                if (!forcePending && appliedFrameGenMode != null && mode == appliedFrameGenMode &&
+                if (!forcePending && profile.canReuse(appliedFrameGen) &&
                     lastAppliedHz != null && kotlin.math.abs(lastAppliedHz - hz) <= 0.1f
                 ) {
                     appliedFrameGen = profile
@@ -4053,7 +4052,8 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
                     val ready = prepared ?: return@Thread
                     frameGenForcePending.set(false)
                     lsfgAwaitsInstall = ready.lsfgMissing
-                    FrameGen.applyPrepared(this, ready, hz).also { problem ->
+                    val profileChanged = !profile.canReuse(appliedFrameGen)
+                    FrameGen.applyPrepared(this, ready, hz, profileChanged).also { problem ->
                         if (problem == null) {
                             appliedFrameGen = profile
                             appliedFrameGenHz = hz

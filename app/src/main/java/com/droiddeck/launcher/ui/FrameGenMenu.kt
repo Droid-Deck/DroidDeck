@@ -359,7 +359,7 @@ private fun rememberLsfgNpuState(on: Boolean, percent: Int, game: String?, live:
                 LsfgNpu.check(app, liveFlow, probeIfIdle = attempts == 0)
             }
             val next = LsfgNpu.updated(current, answer)
-            if (answer != null || next != current) LsfgNpu.record(app, answer ?: next)
+            if (answer != null || next != current) LsfgNpu.record(app, next)
             current = next
             if (answer != null && (liveFlow == 0 || answer.status == LsfgNpu.NO_TRANSPORT)) break
             attempts++

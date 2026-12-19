@@ -55,6 +55,12 @@ class LsfgNpuTest {
         assertEquals(ok, LsfgNpu.updated(ok, null))
     }
 
+    @Test fun idleClearsBlockedRowsWhileBusyRetainsTheLastAnswer() {
+        val blocked = LsfgNpu.State(LsfgNpu.DSP_UNSUITABLE)
+        assertEquals(blocked, LsfgNpu.updated(blocked, null))
+        assertEquals(LsfgNpu.State.NONE, LsfgNpu.updated(blocked, LsfgNpu.State.NONE))
+    }
+
     @Test fun idleClearsTheCurrentFailureButKeepsItsHistory() {
         val failure = LsfgNpu.State(LsfgNpu.FLOW_MEMORY, "80% flow")
         LsfgNpu.record(context, failure)

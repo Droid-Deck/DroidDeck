@@ -50,6 +50,7 @@ public:
     // A positive liveFlow reads only the active pipeline. It never starts a DSP session.
     static constexpr int kIdle = -4;
     static int probe(const char* dspDir, const char* paramsDir, char* reason, size_t n, int liveFlow = 0);
+    static void gameChanged();
     void setFlowPercent(int percent);
 
     void init(const Device& device) { device_ = &device; }

@@ -61,6 +61,9 @@ std::atomic<bool> g_engaged{false};
 std::atomic<bool> g_open{false};
 // Keep a refused preset through the retry delay, but never recommend a second reduction for the first failure.
 std::atomic<int> g_memoryFlow{0};
+// A HELLO reply can arrive after focus moves to another game with the same flow preset.
+std::atomic<unsigned> g_gameGeneration{0}, g_refusedGeneration{0};
+unsigned g_connectGeneration = 0;
 // Since when an engaged engine has not been open (nowMs()), 0 while it is. The time it may take to open: the DSP
 // process's start, the first decoding of Lossless.dll and a retry.
 std::atomic<double> g_closedSince{0};
@@ -128,7 +131,10 @@ lsfg_npu_pipe* pipe() {
             return nullptr;
         }
         g_answerFd = fd;
-        lsfg_npu_pipe_set_connect(g_pipe, lsfg_npu_local_open, &g_config);
+        lsfg_npu_pipe_set_connect(g_pipe, [](void* ctx, uint32_t w, uint32_t h) {
+            g_connectGeneration = g_gameGeneration.load();
+            return lsfg_npu_local_open(ctx, w, h);
+        }, &g_config);
     }
     return g_pipe;
 }
@@ -181,6 +187,12 @@ constexpr VkPipelineStageFlags kAll = VK_PIPELINE_STAGE_ALL_COMMANDS_BIT;
 
 NpuHost::~NpuHost() { detach(); }
 
+void NpuHost::gameChanged() {
+    double since = g_closedSince.load();
+    if (since != 0) g_closedSince.compare_exchange_strong(since, nowMs());
+    g_gameGeneration.fetch_add(1);
+}
+
 void NpuHost::setFlowPercent(int percent) {
     if (flowPercent_ != percent && g_memoryFlow.load()) {
         g_closedSince.store(nowMs());
@@ -196,7 +208,7 @@ int NpuHost::probe(const char* dspDir, const char* paramsDir, char* reason, size
     if (g_engaged.load()) {
         if (g_open.load()) return (int)LSFG_NPU_LOCAL_OK;
         const int failed = g_memoryFlow.load();
-        if (failed && liveFlow > 0) {
+        if (failed && liveFlow > 0 && g_refusedGeneration.load() == g_gameGeneration.load()) {
             if (failed != liveFlow) return kBusy;
             if (reason && n) std::snprintf(reason, n, "Frame pipeline allocation failed at %d%% flow (0x7f02).", failed);
             return LSFG_NPU_FAIL_FLOW_MEMORY;
@@ -566,8 +578,10 @@ bool NpuHost::engineReady() {
     int hello = 0;
     const bool ready = lsfg_npu_pipe_service(g_pipe, &x_, 1, &ow, &oh, &hello) && lsfg_npu_pipe_motion_ok(g_pipe)
         && lsfg_npu_pipe_start(g_pipe);
-    if (hello == LSFG_NPU_READY_FLOW_MEMORY) g_memoryFlow.store(flowPercent_);
-    else if (hello && g_memoryFlow.load()) g_memoryFlow.store(0);
+    if (hello == LSFG_NPU_READY_FLOW_MEMORY) {
+        g_refusedGeneration.store(g_connectGeneration);
+        g_memoryFlow.store(flowPercent_);
+    } else if (hello && g_memoryFlow.load()) g_memoryFlow.store(0);
     setOpen(ready);
     if (ready) {
         lsfg_npu_pipe_set_bacteria(g_pipe, hudHold_ ? 1 : 0);

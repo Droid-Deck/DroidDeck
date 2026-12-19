@@ -48,6 +48,11 @@ Java_com_droiddeck_launcher_gpu_LsfgNative_nativeVariantName(JNIEnv* env, jclass
     return env->NewStringUTF(lsfg::variantName((lsfg::Variant)variant));
 }
 
+extern "C" JNIEXPORT void JNICALL
+Java_com_droiddeck_launcher_gpu_LsfgNative_nativeNpuGameChanged(JNIEnv*, jclass) {
+    lsfg::NpuHost::gameChanged();
+}
+
 extern "C" JNIEXPORT jint JNICALL
 Java_com_droiddeck_launcher_gpu_LsfgNative_nativeNpuStatus(JNIEnv* env, jclass, jstring dspDir,
                                                        jstring paramsDir, jobjectArray detail, jint liveFlow) {

@@ -480,7 +480,19 @@ static void between() {
 static void unopened() {
     char why[192];
     host.setFlowPercent(80);
+    helloResult = 0;
+    assert(!frame());
+    NpuHost::gameChanged();
     helloResult = LSFG_NPU_READY_FLOW_MEMORY;
+    assert(!frame());
+    assert(NpuHost::probe("/dsp", "/params", why, sizeof why, 80) == NpuHost::kBusy);
+    host.release();
+    assert(!frame());
+    assert(NpuHost::probe("/dsp", "/params", why, sizeof why, 80) == LSFG_NPU_FAIL_FLOW_MEMORY);
+    clockMs += 11000;
+    NpuHost::gameChanged();
+    assert(NpuHost::probe("/dsp", "/params", why, sizeof why, 80) == NpuHost::kBusy);
+    host.release();
     assert(!frame());
     assert(NpuHost::probe("/dsp", "/params", why, sizeof why, 80) == LSFG_NPU_FAIL_FLOW_MEMORY);
     assert(std::strstr(why, "80%") && std::strstr(why, "0x7f02"));

@@ -97,7 +97,7 @@ object LsfgNpu {
 
     // The host keeps a memory failure across retries. Once it stops reporting it the hint has expired.
     internal fun updated(current: State, answer: State?): State = when {
-        answer != null && answer != State.NONE -> answer
+        answer != null -> answer
         current.status == FLOW_MEMORY -> State.NONE
         else -> current
     }

@@ -39,6 +39,9 @@ object FrameGen {
 
     data class Profile(val gameId: String?, val mode: Mode) {
         fun matches(id: String?, selected: Mode) = gameId == id && mode == selected
+
+        fun canReuse(previous: Profile?) = previous != null && mode == previous.mode &&
+            (mode.engine != ENGINE_LSFG || !mode.npu || gameId == previous.gameId)
     }
 
     fun engine(context: Context): String = mode(context).engine
@@ -152,7 +155,7 @@ object FrameGen {
     fun apply(context: Context, mode: Mode, refreshHz: Float): String? =
         applyPrepared(context, prepareApply(context, mode), refreshHz)
 
-    fun applyPrepared(context: Context, prepared: PreparedApply, refreshHz: Float): String? {
+    fun applyPrepared(context: Context, prepared: PreparedApply, refreshHz: Float, profileChanged: Boolean = false): String? {
         val mode = prepared.mode
         WaylandCompositor.nativeSetFrameGenPacer(pacerEnabled(context))
         when (mode.engine) {
@@ -171,6 +174,7 @@ object FrameGen {
                     Log.w(TAG, "$problem (status $status)")
                     return problem
                 }
+                if (mode.npu && profileChanged) LsfgNative.nativeNpuGameChanged()
                 WaylandCompositor.nativeSetFrameGenEngine(WaylandCompositor.FG_ENGINE_LSFG)
                 WaylandCompositor.nativeSetLsfgCachePath(cachePath)
                 WaylandCompositor.nativeSetLsfgNpu(mode.npu, LsfgNpu.dspDir(context).path, LsfgNpu.paramsDir(context).path)
