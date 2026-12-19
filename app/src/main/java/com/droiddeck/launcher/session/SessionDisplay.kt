@@ -120,14 +120,18 @@ object SessionDisplay {
         return panelSize(manager.defaultDisplay)
     }
 
-    fun panelSize(display: Display, portrait: Boolean = false): Pair<Int, Int> = display.mode.let {
-        resolveChoice(it.physicalWidth to it.physicalHeight, MATCH_SCREEN, portrait)
+    fun panelSize(display: Display, portrait: Boolean = false): Pair<Int, Int> =
+        resolveChoice(displaySize(display), MATCH_SCREEN, portrait)
+
+    fun orientedPanelSize(display: Display): Pair<Int, Int> = displaySize(display).let {
+        resolveChoice(it, MATCH_SCREEN, portrait = it.second > it.first)
     }
 
     @Suppress("DEPRECATION")
-    fun orientedPanelSize(display: Display): Pair<Int, Int> {
+    private fun displaySize(display: Display): Pair<Int, Int> {
         val size = android.graphics.Point().also(display::getRealSize)
-        return panelSize(display, portrait = size.y > size.x)
+        return if (size.x > 0 && size.y > 0) size.x to size.y
+        else display.mode.let { it.physicalWidth to it.physicalHeight }
     }
 
     fun steamControlsSize(width: Int, height: Int): Pair<Int, Int> =
