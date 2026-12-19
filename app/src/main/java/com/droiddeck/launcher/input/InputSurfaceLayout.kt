@@ -46,8 +46,8 @@ data class InputSurfaceElement(
 
     val hasClick get() = kind == InputElementKind.STICK || kind == InputElementKind.TRACKPAD
 
-    fun bounded() = copy(x = x.coerceIn(0f, 0.97f), y = y.coerceIn(0f, 0.97f),
-        width = width.coerceIn(0.01f, (1f - x.coerceIn(0f, 0.97f)).coerceAtLeast(0.01f)), height = height.coerceIn(0.01f, (1f - y.coerceIn(0f, 0.97f)).coerceAtLeast(0.01f)))
+    fun bounded() = copy(x = x.coerceIn(0f, 0.998f), y = y.coerceIn(0f, 0.998f),
+        width = width.coerceIn(0.002f, (1f - x.coerceIn(0f, 0.998f)).coerceAtLeast(0.002f)), height = height.coerceIn(0.002f, (1f - y.coerceIn(0f, 0.998f)).coerceAtLeast(0.002f)))
 }
 
 internal val QUICK_BUTTONS = listOf(InputCommand.STEAM, InputCommand.QUICK_ACCESS, InputCommand.KEYBOARD)

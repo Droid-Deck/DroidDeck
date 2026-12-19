@@ -90,6 +90,14 @@ class InputLayoutFileTest {
         assertEquals(InputAction.Directions(23, 38, 37, 36), actions.action(layout.elements[4]))
     }
 
+    @Test fun wideAspectAndEdgePositionAreKept() {
+        val raw = """{"elements":[{"type":"BUTTON","shape":"RECT","bindings":["KEY_E"],"scale":1.0,"aspect":12,"x":1.0,"y":0.5}]}"""
+        val (layout, _) = import(raw)!!
+        val e = layout.elements.single()
+        assertEquals(12f, e.width * 1000f / (e.height * 500f), .3f)
+        assertEquals(1f, e.x + e.width, .001f)
+    }
+
     @Test fun rejectsFilesWithoutUsableControls() {
         assertNull(import("not json"))
         assertNull(import("""{"name":"x"}"""))
