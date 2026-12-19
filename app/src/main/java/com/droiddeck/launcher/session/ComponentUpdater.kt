@@ -217,13 +217,13 @@ object ComponentUpdater {
         }
         val due = force || System.currentTimeMillis() - state.optLong("checkedAt") >= CHECK_EVERY_MS
         val wanted = ComponentsManager.COMPONENTS.filter { managed(context, it) }
-        if (wanted.isEmpty() || protons.isEmpty()) {
+        if (protons.isEmpty()) {
             save(context, state)
             return notes
         }
         try {
             dropRemoved(state, protons)
-            val checked = due && check(context, state, protons, wanted, force, notes)
+            val checked = due && wanted.isNotEmpty() && check(context, state, protons, wanted, force, notes)
             apply(context, state, protons, wanted, notes)
             prune(context, state)
             if (checked) state.put("checkedAt", System.currentTimeMillis())
@@ -707,7 +707,13 @@ object ComponentUpdater {
         val selected = ComponentsManager.selectedPackages(context)
         val keep = lines.keys().asSequence().flatMap { k ->
             val ls = lines.optJSONObject(k) ?: return@flatMap emptySequence()
-            ComponentUpdates.keep(ls.optString("current"), ls.optString("previous"), selected).asSequence()
+            val restoreTargets = ls.optJSONObject("restoreTargets")
+            val pending = restoreTargets?.keys()?.asSequence()?.mapNotNull { id ->
+                restoreTargets.optJSONObject(id)?.optString("to")?.takeIf {
+                    it.isNotEmpty() && it != ComponentUpdates.ORIGINAL
+                }
+            } ?: emptySequence()
+            ComponentUpdates.keep(ls.optString("current"), ls.optString("previous"), selected).asSequence() + pending
         }.toSet()
         val stored = ComponentsManager.storedFiles(context)
         val followed = ComponentUpdates.LINES.filter { managed(context, it.comp) }
