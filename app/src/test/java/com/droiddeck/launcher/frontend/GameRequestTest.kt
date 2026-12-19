@@ -59,4 +59,15 @@ class GameRequestTest {
         assertNull(GameRequest(program = File(root, "Other/other.exe")).find(games))
         assertNull(GameRequest(program = File(root, "Suite2/game.exe")).find(games))
     }
+
+    @Test fun aSteamShortcutNeverOwnsAProgramByItsStartFolder() {
+        val root = tmp.newFolder("Games")
+        val suite = File(root, "Suite").apply { mkdirs() }
+        val outer = game(-5L, "Suite", files = suite)
+        val shortcut = game(-7L, "Tool", library = Library.STEAM_SHORTCUT, files = File(suite, "tools").apply { mkdirs() })
+        val loose = game(-8L, "Loose", library = Library.STEAM_SHORTCUT, files = root)
+        val games = listOf(outer, shortcut, loose)
+        assertSame(outer, GameRequest(program = File(suite, "tools/other.exe")).find(games))
+        assertNull(GameRequest(program = File(root, "Other/other.exe")).find(games))
+    }
 }

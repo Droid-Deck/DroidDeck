@@ -55,7 +55,7 @@ DroidDeck also reads files written by other apps:
 - A bare id in any of the extensions above, plus `.pcgame` and `.droiddeck`. For `.epic`, `.gog`, `.amazon` and `.pcgame`, an id DroidDeck does not know falls back to the store's product id (GOG) and then to the game's title from the file name.
 - Daijisho player templates (`.steamappid`) with a `[steamappid] <id>` line.
 - Windows Internet Shortcuts (`.url`) whose `URL=` is `steam://rungameid/<id>`.
-- `.exe` and `.bat` files. DroidDeck starts the library game whose folder holds the program. A program that belongs to no library game is not run; add its folder in DroidDeck first.
+- `.exe` and `.bat` files. DroidDeck starts the library game whose folder holds the program. A non-Steam shortcut from Steam never claims a program this way; it is reached by its game ID. A program that belongs to no library game is not run; add its folder in DroidDeck first.
 
 ## Frontend examples
 

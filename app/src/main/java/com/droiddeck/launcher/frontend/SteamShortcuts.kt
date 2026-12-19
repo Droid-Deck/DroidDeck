@@ -122,19 +122,23 @@ object SteamShortcuts {
     fun reload(context: Context, game: Library.SteamGame, arch: String = SessionPrefs.activeSteamClientArch(context)): Library.SteamGame? {
         val id = game.appId.toLong() and 0xFFFFFFFFL
         val (config, entries) = read(context, arch) ?: return null
-        val found = entries.firstOrNull { it.id == id && eligible(it) } ?: return null
+        val found = only(entries, id) ?: return null
         return game(context, config, resolve(context, found, arch))
     }
 
     /** Re-reads one shortcut so a launch never uses a cached exe or start folder. */
     fun entry(context: Context, game: Library.SteamGame, arch: String = SessionPrefs.activeSteamClientArch(context)): Resolved? {
         val id = game.appId.toLong() and 0xFFFFFFFFL
-        val found = read(context, arch)?.second?.firstOrNull { it.id == id && eligible(it) } ?: return null
+        val found = read(context, arch)?.second?.let { only(it, id) } ?: return null
         return resolve(context, found, arch)
     }
 
+    // droiddeck-proton-run reads launch options from the first entry with the ID, so a shared ID is never re-read.
+    private fun only(entries: List<Entry>, id: Long): Entry? = entries.filter { it.id == id }.singleOrNull()?.takeIf(::eligible)
+
     fun resolve(context: Context, e: Entry, arch: String = SessionPrefs.activeSteamClientArch(context)): Resolved {
-        val prefix = Library.protonPrefix(context, e.id, libraries = Library.steamLibraries(context, arch).map { it.first })
+        // droiddeck-proton-run, like Steam, keeps a shortcut's prefix under the client root only.
+        val prefix = Library.protonPrefix(context, e.id, libraries = listOf(SessionPrefs.steamRoot(context, arch)))
         val exeGuest = guestOf(e.exe)
         val explicit = e.startDir.isNotEmpty()
         val dirGuest = if (explicit) guestOf(e.startDir) else exeGuest?.substringBeforeLast('/', "")?.takeIf { it.isNotEmpty() }

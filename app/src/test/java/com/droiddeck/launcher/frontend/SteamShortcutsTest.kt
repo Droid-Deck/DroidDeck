@@ -228,13 +228,16 @@ class SteamShortcutsTest {
         assertTrue(SteamShortcuts.scan(context, emptyList(), listOf(added)).isEmpty())
     }
 
-    @Test fun aShortcutHiddenAfterTheScanIsNotReloadedOrLaunched() {
+    @Test fun onlyASingleVisibleEntryIsReloadedOrLaunched() {
         val context = org.robolectric.RuntimeEnvironment.getApplication()
-        shortcutsFile("a" to shortcut(3000000004L, "Tool", "/x", hidden = true), "b" to shortcut(3000000004L, "Tool", "/y"))
         val game = Library.SteamGame(3000000004L.toInt(), "Tool", null, Library.STEAM_SHORTCUT, SteamShortcuts.gameId(3000000004L))
+        shortcutsFile("a" to shortcut(3000000004L, "Tool", "/y"))
         assertEquals("/y", SteamShortcuts.entry(context, game)?.entry?.exe)
         assertEquals("Tool", SteamShortcuts.reload(context, game)?.name)
         shortcutsFile("a" to shortcut(3000000004L, "Tool", "/x", hidden = true))
+        assertNull(SteamShortcuts.entry(context, game))
+        assertNull(SteamShortcuts.reload(context, game))
+        shortcutsFile("a" to shortcut(3000000004L, "Tool", "/x", hidden = true), "b" to shortcut(3000000004L, "Tool", "/y"))
         assertNull(SteamShortcuts.entry(context, game))
         assertNull(SteamShortcuts.reload(context, game))
     }
