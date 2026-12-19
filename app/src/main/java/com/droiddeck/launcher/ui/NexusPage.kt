@@ -137,7 +137,7 @@ internal fun rememberNexusTargets(games: List<Library.SteamGame>): NexusTargets 
 @Composable
 internal fun NexusPage(s: FrontEndState, modifier: Modifier) {
     val context = LocalContext.current
-    remember { NexusPrefs.load(context) }
+    remember { NexusPrefs.load(context); LibraryDisplay.load(context) }
     val targets = rememberNexusTargets(s.steamGames)
     val revision = NexusInstaller.revision.intValue
     val installed = remember(revision) { NexusInstaller.installed(context) }
