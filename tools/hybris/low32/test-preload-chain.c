@@ -45,7 +45,7 @@ int main(int argc, char **argv)
         assert(calls(channel) == 1 && calls(1 - channel) == 0 && offset(channel) == 1);
     }
     close(fd);
-    /* Regular-file forwarding must preserve an mmap64 offset above 4 GiB. */
+    // Regular-file forwarding must preserve an mmap64 offset above 4 GiB.
     fd = memfd_create("preload-chain-test", 0);
     const off64_t large_offset = INT64_C(0x200001000);
     assert(fd >= 0 && !ftruncate64(fd, large_offset + 4096));
