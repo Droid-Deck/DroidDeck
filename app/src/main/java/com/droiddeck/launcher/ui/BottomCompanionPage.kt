@@ -27,6 +27,6 @@ internal fun CompanionPanel(runningGame: () -> String?) {
     val revision = CompanionStore.revision.intValue
     val pkg = remember(appId, revision) { appId?.let { CompanionStore.enabledFor(context, it) } }
     // One call site for the list, whether the player opened it or nothing else fits, so it survives opening a package.
-    if (CompanionUi.libraryOpen.value || pkg == null) CompanionLibraryPanel(appId)
+    if (CompanionUi.picker.open || pkg == null) CompanionLibraryPanel(appId)
     else key(pkg.manifest.id, pkg.manifest.version, revision, appId) { CompanionWebPage(pkg, appId!!) }
 }

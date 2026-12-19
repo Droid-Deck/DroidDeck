@@ -449,9 +449,9 @@ class SecondScreenPresentation(
             }) + extras)
             SecondScreenMode.IN_GAME_STATS, SecondScreenMode.DOWNLOADS, SecondScreenMode.SCREENSHOTS,
             SecondScreenMode.COMPANION -> model(listOf(BarExtra(context.getString(R.string.companion_packages), vector = Icons.Outlined.Extension,
-                active = CompanionUi.libraryOpen.value, tag = "bottom-companion-packages") {
+                active = CompanionUi.picker.open, tag = "bottom-companion-packages") {
                 brightnessOpen.value = false
-                CompanionUi.libraryOpen.value = !CompanionUi.libraryOpen.value
+                CompanionUi.picker.toggle()
             }) + extras)
             SecondScreenMode.CHAT_VOICE, SecondScreenMode.CUSTOM_CONTROLS, SecondScreenMode.GUIDES,
             SecondScreenMode.ART -> model(extras)

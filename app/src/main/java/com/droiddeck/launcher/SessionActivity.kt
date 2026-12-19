@@ -1608,6 +1608,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
                         frameGenActiveGameName = target.second?.name
                     }
                     if (nextGame != gestureGame) {
+                        com.droiddeck.launcher.ui.CompanionUi.picker.gameChanged()
                         gestureGame = nextGame
                         refreshGestureConfig()
                         val inputChanges = inputGameKey() != SessionState.inputGame
