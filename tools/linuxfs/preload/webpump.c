@@ -91,7 +91,7 @@ static bool sdl_event(void *userdata, void *event) {
   (void)userdata;
   if (*(uint32_t *)event != SDL_EVENT_POLL_SENTINEL) {
     activity();
-    if (stats_path) __atomic_fetch_add(&st_events, 1, __ATOMIC_RELAXED);
+    if (__atomic_load_n(&stats_path, __ATOMIC_ACQUIRE)) __atomic_fetch_add(&st_events, 1, __ATOMIC_RELAXED);
   }
   return true;
 }
@@ -153,23 +153,36 @@ static void *stats_writer(void *arg) {
 
     int fd = regular_fd;
     if (fd < 0) {
-      fd = open(stats_path, O_WRONLY | O_CREAT | O_NONBLOCK | O_CLOEXEC | O_NOFOLLOW, 0644);
+      const char *path = __atomic_load_n(&stats_path, __ATOMIC_ACQUIRE);
+      if (!path) continue;
+      fd = open(path, O_WRONLY | O_CREAT | O_NONBLOCK | O_CLOEXEC | O_NOFOLLOW, 0644);
       if (fd < 0) continue;
       struct stat st;
       if (fstat(fd, &st) || (!S_ISREG(st.st_mode) && !S_ISFIFO(st.st_mode))) {
         close(fd);
         continue;
       }
-      if (S_ISREG(st.st_mode)) regular_fd = fd;
-    }
-    if (dprintf(fd, "ticks %ld held %ld by_push %ld by_x %ld by_time %ld sdl_events %ld\n",
-                snapshot.ticks, snapshot.held, snapshot.push, snapshot.x, snapshot.time, snapshot.events) < 0) {
-      if (fd == regular_fd) {
-        close(regular_fd);
-        regular_fd = -1;
+      if (S_ISREG(st.st_mode)) {
+        /* The file is a current snapshot, not an append-only history. */
+        if (ftruncate(fd, 0)) {
+          close(fd);
+          continue;
+        }
+        regular_fd = fd;
       }
     }
-    if (fd != regular_fd) close(fd);
+    bool retained = fd == regular_fd;
+    if (dprintf(fd, "ticks %ld held %ld by_push %ld by_x %ld by_time %ld sdl_events %ld\n",
+                snapshot.ticks, snapshot.held, snapshot.push, snapshot.x, snapshot.time, snapshot.events) < 0) {
+      if (retained) {
+        close(regular_fd);
+        regular_fd = -1;
+      } else {
+        close(fd);
+      }
+      continue;
+    }
+    if (!retained) close(fd);
   }
 }
 
@@ -192,8 +205,9 @@ static void *pacer(void *arg) {
       timeout = left <= 0 ? 0 : (int)((left + 999999) / 1000000);
     }
     pthread_mutex_unlock(&lock);
-    if (stats_path && (timeout < 0 || timeout > 10000)) timeout = 10000;
-    struct pollfd fds[2] = {{kick_fd, POLLIN, 0}, {x_fd, POLLIN, 0}};
+    if (__atomic_load_n(&stats_path, __ATOMIC_ACQUIRE) && (timeout < 0 || timeout > 10000)) timeout = 10000;
+    int watched_x_fd = __atomic_load_n(&x_fd, __ATOMIC_ACQUIRE);
+    struct pollfd fds[2] = {{kick_fd, POLLIN, 0}, {watched_x_fd, POLLIN, 0}};
     if (poll(fds, watch_x ? 2 : 1, timeout) < 0) continue;
     if (fds[0].revents & POLLIN) {
       uint64_t v;
@@ -214,7 +228,7 @@ static void *pacer(void *arg) {
     }
     pthread_mutex_unlock(&lock);
     if (ready) real_post(CEF_UI_THREAD, ready);
-    if (stats_path && now >= next_stats) {
+    if (__atomic_load_n(&stats_path, __ATOMIC_ACQUIRE) && now >= next_stats) {
       queue_stats();
       next_stats = now + 10000000000LL;
     }
@@ -236,7 +250,7 @@ static int start(void) {
     pthread_t writer;
     if (pthread_create(&writer, NULL, stats_writer, NULL)) {
       /* Pacing remains useful without optional diagnostics. */
-      stats_path = NULL;
+      __atomic_store_n(&stats_path, NULL, __ATOMIC_RELEASE);
     } else {
       pthread_detach(writer);
     }
@@ -256,7 +270,8 @@ static int post_delayed(int thread, dd_cef_task *task, int64_t delay_ms) {
   if (site != pump_site) return real_post_delayed(thread, task, delay_ms);
   if (!state) __atomic_store_n(&state, start(), __ATOMIC_RELEASE);
   static unsigned lookups;
-  if (state < 0 || (x_fd < 0 && (lookups++ % 64 || (x_fd = sdl_x11_fd()) < 0)))
+  int current_x_fd = __atomic_load_n(&x_fd, __ATOMIC_ACQUIRE);
+  if (state < 0 || (current_x_fd < 0 && (lookups++ % 64 || ((current_x_fd = sdl_x11_fd()) < 0 ? true : (__atomic_store_n(&x_fd, current_x_fd, __ATOMIC_RELEASE), false)))))
     return real_post_delayed(thread, task, delay_ms);
   int64_t now = now_ns();
   pthread_mutex_lock(&lock);
@@ -291,7 +306,7 @@ static void push(void *queue, void *node) {
 }
 
 __attribute__((visibility("hidden"))) void dd_webpump_read(int fd) {
-  if (fd != x_fd || fd < 0 || !__atomic_load_n(&holding, __ATOMIC_SEQ_CST)) return;
+  if (fd != __atomic_load_n(&x_fd, __ATOMIC_ACQUIRE) || fd < 0 || !__atomic_load_n(&holding, __ATOMIC_SEQ_CST)) return;
   pthread_mutex_lock(&lock);
   x_traffic_locked(now_ns());
   pthread_mutex_unlock(&lock);
@@ -374,7 +389,7 @@ __attribute__((constructor)) static void webpump_init(void) {
   if (!real_post || !real_post_delayed || !real_push) return;
   const char *v = getenv("DD_WEBPUMP_IDLE_MS");
   if (v && atoi(v) > 0) idle_delay_ns = atoi(v) * 1000000LL;
-  stats_path = getenv("DD_WEBPUMP_STATS");
+  __atomic_store_n(&stats_path, getenv("DD_WEBPUMP_STATS"), __ATOMIC_RELEASE);
   if (redirect(&imports, imports.slot[SLOT_PUSH], (void *)push)) return;
   if (redirect(&imports, imports.slot[SLOT_POST_DELAYED], (void *)post_delayed))
     redirect(&imports, imports.slot[SLOT_PUSH], (void *)real_push);
