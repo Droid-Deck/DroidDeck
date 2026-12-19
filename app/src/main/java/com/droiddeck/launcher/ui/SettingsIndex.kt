@@ -39,6 +39,7 @@ internal class SettingsEntry(
     val words: List<String> = emptyList(),
     val developer: Boolean = false,
     val tab: String? = null,
+    val auraOnly: Boolean = false,
     val frost: Boolean = false,
     val gameSpaceFan: Boolean = false,
     val discordPresence: Boolean = false,
@@ -46,6 +47,7 @@ internal class SettingsEntry(
     /** Settings that only some devices or choices draw: [frost] is whether the frosted launcher is on. */
     fun shown(frost: Boolean): Boolean =
         (!developer || DeveloperTools.on) && (!this.frost || frost) &&
+            (!auraOnly || com.droiddeck.launcher.xr.XrPlatform.isAuraPuck()) &&
             (!gameSpaceFan || com.droiddeck.launcher.power.GameSpaceFan.listed) &&
             (!discordPresence || com.droiddeck.launcher.discord.DiscordPresence.available) &&
             (tab != NEXUS_TAB || com.droiddeck.launcher.nexus.NexusOAuth.available)
@@ -114,6 +116,12 @@ internal object SettingsIndex {
         SettingsEntry(SettingsPlace.TAB, R.string.rail_nexus, tab = NEXUS_TAB, words = listOf("nexus", "nexusmods", "mods", "mod manager", "skse", "smapi", "plugins")),
         SettingsEntry(SettingsPlace.TAB, R.string.rail_boot_movies, tab = "boot-movies", words = listOf("startup movie", "boot video", "animation", "steamdeckrepo")),
         s(SettingsSection.GLASSES, R.string.setup_tab_glasses, "xreal", "viture", "vr", "ar"),
+        SettingsEntry(SettingsPlace.SETTINGS, R.string.aura_view_zoom, section = SettingsSection.GLASSES,
+            words = listOf("aura", "steamvr", "zoom", "fov", "field of view", "magnification"), auraOnly = true),
+        SettingsEntry(SettingsPlace.SETTINGS, R.string.aura_joycon_6dof, section = SettingsSection.GLASSES,
+            words = listOf("aura", "joy-con", "6dof", "tracking", "experimental"), auraOnly = true),
+        SettingsEntry(SettingsPlace.SETTINGS, R.string.aura_camera_calibration, section = SettingsSection.GLASSES,
+            words = listOf("aura", "joy-con", "camera", "calibration", "recenter"), auraOnly = true),
 
         s(SettingsSection.LAUNCHER, R.string.setup_theme, "color", "dark"),
         s(SettingsSection.LAUNCHER, R.string.setup_launcher_tab_layout, "dropdown", "tabs", "portrait", "landscape"),
