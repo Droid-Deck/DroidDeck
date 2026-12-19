@@ -1,7 +1,7 @@
 package com.droiddeck.launcher.input
 
 object SteamTouchFrame {
-    class Box(val left: Float, val top: Float, val width: Float, val height: Float)
+    data class Box(val left: Float, val top: Float, val width: Float, val height: Float)
 
     fun resolve(left: Float?, top: Float?, right: Float?, bottom: Float?, viewWidth: Float, viewHeight: Float): Box {
         if (left != null && top != null && right != null && bottom != null &&

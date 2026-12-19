@@ -125,6 +125,7 @@ class SteamTouchControls(
     private val poll = object : Runnable {
         override fun run() {
             refreshState()
+            refreshFrame()
             val fade = autoFade && !editing && fingers.isEmpty() &&
                 android.os.SystemClock.uptimeMillis() - lastTouchMs > FADE_AFTER_MS
             if (fade != faded) { faded = fade; invalidate() }
@@ -226,7 +227,11 @@ class SteamTouchControls(
 
     private fun refreshFrame() {
         val r = frame()
-        frameBox = SteamTouchFrame.resolve(r?.left, r?.top, r?.right, r?.bottom, width.toFloat(), height.toFloat())
+        val resolved = SteamTouchFrame.resolve(r?.left, r?.top, r?.right, r?.bottom, width.toFloat(), height.toFloat())
+        if (resolved != frameBox) {
+            frameBox = resolved
+            invalidate()
+        }
     }
 
     private fun unit() = min(frameBox.width / 1280f, frameBox.height / 720f)
@@ -254,7 +259,10 @@ class SteamTouchControls(
     private fun hit(list: List<Element>, x: Float, y: Float): Element? =
         list.filter { reach(it, x, y) <= 1.15f }.minByOrNull { reach(it, x, y) }
 
-    fun takesTouchAt(x: Float, y: Float): Boolean = editing || menuOpen || hit(live(), x, y) != null
+    fun takesTouchAt(x: Float, y: Float): Boolean {
+        refreshFrame()
+        return editing || menuOpen || hit(live(), x, y) != null
+    }
 
     private fun live(): List<Element> =
         if (shakenAway) emptyList() else if (options.inputMode == SteamTouchConfig.INPUT_MOUSE) elements.filter { it.type == SteamTouchConfig.THUMB } else elements
