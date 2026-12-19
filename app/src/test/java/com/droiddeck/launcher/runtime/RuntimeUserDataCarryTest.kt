@@ -286,4 +286,107 @@ class RuntimeUserDataCarryTest {
         assertEquals("staged user data", File(staging, "root/staged.dat").readText())
         assertTrue("inaccessible data must abort recovery", failure is IOException)
     }
+
+    @Test fun homebrewIsPreservedAcrossRuntimeUpdates() {
+        val old = tmp.newFolder("old").also {
+            put(it, "root/save.dat", "mine")
+            put(it, "home/linuxbrew/.linuxbrew/bin/brew", "#!/bin/sh\n")
+        }
+        val staging = tmp.newFolder("new").also {
+            put(it, "root/.bashrc", "shipped")
+        }
+
+        val moved = RuntimeFileTree.carryUserData(old, staging, false)
+
+        assertTrue("home/linuxbrew" in moved)
+        assertEquals("#!/bin/sh\n", File(staging, "home/linuxbrew/.linuxbrew/bin/brew").readText())
+    }
+
+    @Test fun customPreservePathsConfigCarriesUserDirectories() {
+        val old = tmp.newFolder("old").also {
+            put(it, "root/save.dat", "mine")
+            put(it, RuntimeFileTree.CUSTOM_PRESERVE_FILE, """
+                # Custom user directories to keep across runtime updates
+                /nix/
+                /opt/my-tools/
+                home/custom-user/notes.txt
+            """.trimIndent())
+            put(it, "nix/store/pkg/bin/tool", "nix-tool")
+            put(it, "opt/my-tools/run.sh", "my-tool")
+            put(it, "home/custom-user/notes.txt", "hello")
+            put(it, "usr/bin/tool", "old system")
+        }
+        val staging = tmp.newFolder("new").also {
+            put(it, "usr/bin/tool", "new system")
+        }
+
+        val moved = RuntimeFileTree.carryUserData(old, staging, false)
+
+        assertTrue("nix" in moved)
+        assertTrue("opt/my-tools" in moved)
+        assertTrue("home/custom-user/notes.txt" in moved)
+        assertEquals("nix-tool", File(staging, "nix/store/pkg/bin/tool").readText())
+        assertEquals("my-tool", File(staging, "opt/my-tools/run.sh").readText())
+        assertEquals("hello", File(staging, "home/custom-user/notes.txt").readText())
+        assertTrue(File(staging, RuntimeFileTree.CUSTOM_PRESERVE_FILE).isFile)
+        assertEquals("new system", File(staging, "usr/bin/tool").readText())
+    }
+
+    @Test fun customPreservePathsRejectsProtectedSystemRootsAndTraversal() {
+        val rejected = listOf(
+            "", "   ", "# /nix", "/", "/etc", "/etc/hosts", "/usr/bin", "/usr/local/bin/foo",
+            "/var/lib", "/lib/x", "/bin/sh", "/sbin/init", "/dev/null", "/proc/self",
+            "/sys/class", "/run/lock", "/tmp/scratch", "/boot/vmlinuz", "/root", "/root/.bashrc",
+            "/opt", "/opt/droiddeck", "/opt/droiddeck/foo", "/opt/appimages", "/opt/appimages/foo",
+            "../outside", "home/../etc/passwd", "./home/foo", "home\\foo",
+        )
+        for (raw in rejected) {
+            assertEquals("must reject '$raw'", null, RuntimeFileTree.normalizeCustomPath(raw))
+        }
+        assertEquals("home/linuxbrew/.linuxbrew", RuntimeFileTree.normalizeCustomPath("  /home/linuxbrew/.linuxbrew/ "))
+        assertEquals("opt/custom/bin", RuntimeFileTree.normalizeCustomPath("/opt//custom/bin/"))
+
+        val old = tmp.newFolder("old").also {
+            put(it, RuntimeFileTree.CUSTOM_PRESERVE_FILE, "/etc/custom\n/usr/local/custom\n/opt\n../escape\n")
+            put(it, "etc/custom", "old etc")
+            put(it, "usr/local/custom", "old usr")
+        }
+        val staging = tmp.newFolder("new").also {
+            put(it, "etc/custom", "new etc")
+            put(it, "usr/local/custom", "new usr")
+        }
+
+        RuntimeFileTree.carryUserData(old, staging, false)
+        assertEquals("new etc", File(staging, "etc/custom").readText())
+        assertEquals("new usr", File(staging, "usr/local/custom").readText())
+    }
+
+    @Test fun overlappingCustomPreservePathsKeepShallowestAncestorWithoutDataLoss() {
+        val old = tmp.newFolder("old").also {
+            put(it, RuntimeFileTree.CUSTOM_PRESERVE_FILE, """
+                /home
+                /home/linuxbrew/.linuxbrew
+                /opt/tools/bin
+                /opt/tools
+            """.trimIndent())
+            put(it, "home/linuxbrew/.linuxbrew/bin/brew", "brew")
+            put(it, "home/other/file.txt", "other")
+            put(it, "opt/tools/bin/app", "app")
+            put(it, "opt/tools/README", "readme")
+        }
+        val staging = tmp.newFolder("new")
+
+        val paths = RuntimeFileTree.existingUserPaths(old, staging)
+        assertTrue("home" in paths)
+        assertFalse("home/linuxbrew" in paths)
+        assertFalse("home/linuxbrew/.linuxbrew" in paths)
+        assertTrue("opt/tools" in paths)
+        assertFalse("opt/tools/bin" in paths)
+
+        RuntimeFileTree.carryUserData(old, staging, false, paths)
+        assertEquals("brew", File(staging, "home/linuxbrew/.linuxbrew/bin/brew").readText())
+        assertEquals("other", File(staging, "home/other/file.txt").readText())
+        assertEquals("app", File(staging, "opt/tools/bin/app").readText())
+        assertEquals("readme", File(staging, "opt/tools/README").readText())
+    }
 }
