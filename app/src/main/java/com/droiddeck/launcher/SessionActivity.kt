@@ -1053,6 +1053,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         override fun onInputDeviceChanged(deviceId: Int) {
             joyConVr?.refresh()
             refreshControls()
+            updatePointerCapture()
             requestRelativeMouse()
             refreshSecondScreenDisplays()
         }
@@ -1764,12 +1765,11 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
                     SessionAchievements(inFront.game, inFront.title, onClose = ::closeAchievements)
                 }
                 com.droiddeck.launcher.ui.AchievementNotificationOverlay()
-                val autoResume = suspendPolicy == SessionPrefs.SUSPEND_AUTO || suspendPolicy == SessionPrefs.SUSPEND_NATIVE
                 LaunchedEffect(SessionState.manualPause, SessionState.suspended) {
                     if (!SessionState.manualPause && !SessionState.suspended) pauseAnimated = false
                 }
                 SessionPausedOverlay(
-                    suspended = (SessionState.suspended || SessionState.manualPause) && (!autoResume || SessionState.resumeFailed || SessionState.manualPause),
+                    suspended = pauseOverlayVisible(),
                     engaged = SessionState.resumeRequested || SessionState.resuming,
                     failures = SessionState.resumeFailures,
                     frame = pausedFrame,
@@ -6658,11 +6658,16 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
 
     private fun appUiOwnsPointer(): Boolean = drawerOpen || otherUiOwnsPointer()
 
+    private fun pauseOverlayVisible(): Boolean {
+        val autoResume = suspendPolicy == SessionPrefs.SUSPEND_AUTO || suspendPolicy == SessionPrefs.SUSPEND_NATIVE
+        return (SessionState.suspended || SessionState.manualPause) && (!autoResume || SessionState.resumeFailed || SessionState.manualPause)
+    }
+
     private fun phonePointerShown(): Boolean = PhonePointer.shown(
         drawerOpen = drawerOpen,
         glassesOutput = glassesOutputActive,
         mouseAttached = glassesOutputActive && pointerAttached(),
-        otherPanelOpen = (::loading.isInitialized && loading.visible) || SessionState.suspended || SessionState.manualPause || pcKeyboardOpen || achievementsOpen || inputSettingsOpen || pipUi || bottomOutputActive || touchEditorOpen || wowChatOnTop
+        otherPanelOpen = (::loading.isInitialized && loading.visible) || pauseOverlayVisible() || pcKeyboardOpen || achievementsOpen || inputSettingsOpen || pipUi || bottomOutputActive || touchEditorOpen || wowChatOnTop
     )
 
     /** A touch-only docked menu leaves the game cursor alone, so controller pointer moves stay visible. */
