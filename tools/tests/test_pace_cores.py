@@ -10,6 +10,7 @@ MODULE = runpy.run_path(str(BIN / 'droiddeck-pace-cores'))
 Frames = MODULE['Frames']
 Parker = MODULE['Parker']
 Governor = MODULE['Governor']
+uneven = MODULE['uneven']
 efficient_cores = MODULE['efficient_cores']
 paced_interval = MODULE['paced_interval']
 
@@ -74,6 +75,15 @@ class PacedIntervalTest(unittest.TestCase):
         self.assertIsNone(paced_interval([VBLANK] * 50 + [2 * VBLANK] * 10))
         self.assertIsNone(paced_interval([VBLANK * (0.8 + 0.4 * (i % 5) / 4) for i in range(60)]))
         self.assertIsNone(paced_interval([]))
+
+
+class UnevenTest(unittest.TestCase):
+    def test_uniform_intervals_are_even_at_any_speed(self):
+        self.assertFalse(uneven([VBLANK * 0.7] * 60, 2))
+        self.assertFalse(uneven([VBLANK] * 60, 2))
+
+    def test_alternating_intervals_are_uneven(self):
+        self.assertTrue(uneven([VBLANK * (0.7 if i % 2 else 1.3) for i in range(60)], 2))
 
 
 class EfficientCoresTest(unittest.TestCase):

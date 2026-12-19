@@ -103,6 +103,12 @@ def spread_beyond(intervals, held, factor):
             or ordered[len(ordered) * 9 // 10] > (1 + factor * SPREAD) * held)
 
 
+def uneven(intervals, factor):
+    ordered = sorted(intervals)
+    low, high = ordered[len(ordered) // 10], ordered[len(ordered) * 9 // 10]
+    return high - low > factor * SPREAD * median(ordered)
+
+
 def paced_interval(intervals):
     """The interval of a game a cap holds at 30 fps or more; a starved or uncapped game spreads."""
     if len(intervals) < 2:
@@ -250,7 +256,7 @@ class Governor:
             self.release(now, "frames stalled")
             return
         if (late_share(intervals, self.held) > RELEASE_LATE_SHARE or median(intervals) > SLOWER * self.held
-                or spread_beyond(intervals, self.held, RELEASE_SPREAD)):
+                or uneven(intervals, RELEASE_SPREAD)):
             self.release(now, "frames fell behind")
 
     def release(self, now, why, backoff=True):
