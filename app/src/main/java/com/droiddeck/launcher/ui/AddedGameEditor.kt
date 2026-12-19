@@ -274,7 +274,7 @@ private fun ArtOnlyEditor(
 }
 
 @Composable
-internal fun SteamLaunchOptionsPanel(appId: Int) {
+internal fun SteamLaunchOptionsPanel(appId: Int, shortcut: Boolean = false) {
     val app = LocalContext.current.applicationContext
     val colors = MaterialTheme.colorScheme
     val scope = rememberCoroutineScope()
@@ -285,7 +285,7 @@ internal fun SteamLaunchOptionsPanel(appId: Int) {
     var loading by remember(appId) { mutableStateOf(false) }
     var error by remember(appId) { mutableStateOf<Int?>(null) }
     LaunchedEffect(appId, version) {
-        options = withContext(Dispatchers.IO) { SteamLaunchOptions.current(app, appId) } ?: options.orEmpty()
+        options = withContext(Dispatchers.IO) { SteamLaunchOptions.current(app, appId, shortcut) } ?: options.orEmpty()
         loading = false
     }
     val lifecycle = LocalLifecycleOwner.current.lifecycle
@@ -307,7 +307,7 @@ internal fun SteamLaunchOptionsPanel(appId: Int) {
         ) { if (!saving && !loading) options?.let { editing = it } }
         val message = error
         Text(
-            stringResource(message ?: R.string.edit_launch_options_steam_hint),
+            stringResource(message ?: if (shortcut) R.string.edit_launch_options_shortcut_hint else R.string.edit_launch_options_steam_hint),
             fontSize = 12.sp,
             color = if (message == null) colors.onSurfaceVariant else colors.error,
             modifier = Modifier.padding(start = 4.dp),
@@ -319,7 +319,7 @@ internal fun SteamLaunchOptionsPanel(appId: Int) {
         saving = true
         scope.launch {
             try {
-                val saved = withContext(Dispatchers.IO) { SteamLaunchOptions.set(app, appId, value, before) }
+                val saved = withContext(Dispatchers.IO) { SteamLaunchOptions.set(app, appId, value, before, shortcut) }
                 error = when (saved) {
                     SteamLaunchOptions.Saved.YES -> null
                     SteamLaunchOptions.Saved.DESKTOP -> R.string.edit_launch_options_desktop

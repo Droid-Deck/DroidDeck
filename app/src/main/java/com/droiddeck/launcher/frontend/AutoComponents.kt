@@ -25,6 +25,7 @@ object AutoComponents {
         when {
             game.source == com.droiddeck.launcher.stores.Store.BATTLENET.id -> game.profileKey
             game.library == Library.ADDED -> Integer.toUnsignedString(game.appId)
+            game.library == Library.STEAM_SHORTCUT -> game.profileKey.takeIf { game.shortcutDirect }
             else -> game.appId.takeIf { it > 0 }?.toString()
         }
 
@@ -532,7 +533,8 @@ object AutoComponents {
     }
 
     private fun steamAppOf(context: Context, game: Library.SteamGame): Int? =
-        if (game.library != Library.ADDED) game.appId.takeIf { it > 0 }
+        if (game.library == Library.STEAM_SHORTCUT) null
+        else if (game.library != Library.ADDED) game.appId.takeIf { it > 0 }
         else game.gameFiles?.let { SteamMatch.get(context, it.path) }?.appId
 
     fun isOnline(context: Context): Boolean {

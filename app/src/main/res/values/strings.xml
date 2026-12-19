@@ -5282,4 +5282,7 @@
     <string name="comp_games_none">No game has its own settings yet.</string>
     <string name="comp_games_add">Add a game</string>
     <string name="comp_auto_other_protons">Auto has builds for %1$s</string>
+    <string name="library_non_steam_games">Non-Steam games</string>
+    <string name="library_non_steam_game">Non-Steam game</string>
+    <string name="edit_launch_options_shortcut_hint">Steam keeps these for its own shortcuts. Editing needs Steam running.</string>
 </resources>

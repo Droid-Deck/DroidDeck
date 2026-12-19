@@ -5226,4 +5226,7 @@
     <string name="npu_reset_title">Сбросить масштабирование %1$s?</string>
     <string name="npu_reset_body">Масштабирование для этой игры будет выключено.</string>
     <string name="npu_recheck">Проверить NPU ещё раз</string>
+    <string name="library_non_steam_games">Non-Steam games</string>
+    <string name="library_non_steam_game">Non-Steam game</string>
+    <string name="edit_launch_options_shortcut_hint">Steam keeps these for its own shortcuts. Editing needs Steam running.</string>
 </resources>

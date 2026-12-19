@@ -22,19 +22,21 @@ object Library {
         val installedAt: Long = 0L,
         val soundtrack: Boolean = false,
         internal val addedShortcutOrigin: String? = null,
+        val shortcutDirect: Boolean = false,
     ) {
         fun withArt(art: File?, hero: File?, icon: File?, logo: File? = this.logo) =
-            SteamGame(appId, name, art, library, gameId, hero, lastPlayed, gameFiles, protonPrefix, icon, source, storeId, logo, installedAt, soundtrack, addedShortcutOrigin)
+            SteamGame(appId, name, art, library, gameId, hero, lastPlayed, gameFiles, protonPrefix, icon, source, storeId, logo, installedAt, soundtrack, addedShortcutOrigin, shortcutDirect)
 
         val gameIdString: String get() = java.lang.Long.toUnsignedString(gameId)
         val launchKey: String get() = if (storeId != null) "$source:$storeId" else gameIdString
         val profileKey: String get() = when {
             source == com.droiddeck.launcher.stores.Store.BATTLENET.id -> com.droiddeck.launcher.runtime.BattleNet.APP_ID.toString()
-            library == ADDED -> java.lang.Integer.toUnsignedString(appId)
+            library == ADDED || library == STEAM_SHORTCUT -> java.lang.Integer.toUnsignedString(appId)
             else -> appId.toString()
         }
     }
     const val ADDED = "added"
+    const val STEAM_SHORTCUT = "steam-shortcut"
     private const val PLAYED = "added_games_played"
     const val EPIC_LAUNCHER = "epic-launcher"
     const val EPIC_LAUNCHER_NAME = "Epic Games Launcher"
@@ -244,7 +246,7 @@ object Library {
         return hidden + private
     }
 
-    fun fromSteamClient(g: SteamGame): Boolean = g.library != ADDED && g.source == SOURCE_STEAM
+    fun fromSteamClient(g: SteamGame): Boolean = g.library != ADDED && g.library != STEAM_SHORTCUT && g.source == SOURCE_STEAM
 
     fun launchableGames(
         context: Context, strictRead: Boolean = false, added: List<AddedGames.Game>? = null,
@@ -262,11 +264,13 @@ object Library {
                     AddedGames.guestPath(context, g.folder).let { it == null || it !in claimed })
         }
         val played = shortcutsLastPlayed(SessionPrefs.steamRoot(context, arch))
-        return (steam + own.map { g -> addedGame(context, g, roots, played[g.appId] ?: 0L) }).distinctBy { it.gameId }
+        val addedGames = own.map { g -> addedGame(context, g, roots, played[g.appId] ?: 0L) }
+        val shortcuts = SteamShortcuts.scan(context, steam, list, arch)
+        return (steam + addedGames + shortcuts).distinctBy { it.gameId }
     }
 
     fun recordPlayed(context: Context, game: SteamGame) {
-        if (game.library == ADDED) recordPlayed(context, game.gameIdString)
+        if (game.library == ADDED || game.library == STEAM_SHORTCUT) recordPlayed(context, game.gameIdString)
     }
 
     fun recordPlayed(context: Context, gameId: String) {

@@ -4,6 +4,7 @@ import android.content.Context
 import com.droiddeck.launcher.core.GameEnvironment
 import com.droiddeck.launcher.frontend.AddedGames
 import com.droiddeck.launcher.frontend.Library
+import com.droiddeck.launcher.frontend.SteamShortcuts
 import com.droiddeck.launcher.stores.epic.EpicClient
 
 object NoSteamLaunch {
@@ -16,6 +17,7 @@ object NoSteamLaunch {
     fun scope(game: Library.SteamGame): String? = when {
         game.library == Library.EPIC_LAUNCHER -> EpicClient.shortcutAppId.toString()
         game.library == Library.BATTLENET_LAUNCHER -> com.droiddeck.launcher.runtime.BattleNet.APP_ID.toString()
+        game.library == Library.STEAM_SHORTCUT -> game.profileKey.takeIf { game.shortcutDirect }
         game.library == Library.ADDED || game.appId > 0 -> game.profileKey
         else -> null
     }?.takeIf { it.isNotEmpty() && GameEnvironment.validScope(it) }
@@ -54,13 +56,21 @@ object NoSteamLaunch {
     private fun viaBattleNet(game: Library.SteamGame): Boolean =
         game.library == Library.ADDED && game.source == com.droiddeck.launcher.stores.Store.BATTLENET.id
 
-    fun command(game: Library.SteamGame, added: AddedGames.Game?): Command? = when {
+    fun command(game: Library.SteamGame, added: AddedGames.Game?, shortcut: SteamShortcuts.Resolved? = null): Command? = when {
         game.library == Library.EPIC_LAUNCHER -> Command(EPIC, listOf("run"), game.name)
         viaBattleNet(game) ->
             game.storeId?.let(com.droiddeck.launcher.runtime.BattleNet::title)?.let { Command(BATTLENET, listOf("launch", it.code), game.name) }
+        game.library == Library.STEAM_SHORTCUT -> shortcut?.takeIf { it.direct }?.let(::shortcutCommand)
         game.library == Library.ADDED -> added?.takeUnless { it.linux }?.let { a -> a.steamAppId?.let { Command(PROTON_RUN, listOf("--app", it.toString()), a.name) } ?: addedCommand(a) }
         game.appId > 0 -> Command(PROTON_RUN, listOf("--app", game.appId.toString()), game.name)
         else -> null
+    }
+
+    // No --options: droiddeck-proton-run reads the shortcut's current launch options from shortcuts.vdf.
+    fun shortcutCommand(s: SteamShortcuts.Resolved): Command? {
+        val exe = s.guestExe ?: return null
+        val dir = s.guestDir ?: return null
+        return Command(PROTON_RUN, listOf("--app", s.entry.id.toString(), "--dir", dir, "--", exe), s.entry.name)
     }
 
     fun addedCommand(game: AddedGames.Game): Command = Command(

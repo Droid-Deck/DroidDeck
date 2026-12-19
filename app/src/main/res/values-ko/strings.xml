@@ -5113,4 +5113,7 @@
     <string name="npu_reset_title">%1$s의 업스케일러를 초기화하시겠습니까?</string>
     <string name="npu_reset_body">이 게임의 업스케일러가 꺼집니다.</string>
     <string name="npu_recheck">NPU 다시 확인</string>
+    <string name="library_non_steam_games">Non-Steam games</string>
+    <string name="library_non_steam_game">Non-Steam game</string>
+    <string name="edit_launch_options_shortcut_hint">Steam keeps these for its own shortcuts. Editing needs Steam running.</string>
 </resources>

@@ -476,6 +476,12 @@ object SessionPrefs {
         prefs(context).edit().putBoolean("libraryShowUninstalled", show).apply()
     }
 
+    fun libraryShowNonSteamGames(context: Context): Boolean = prefs(context).getBoolean("libraryShowNonSteamGames", true)
+
+    fun setLibraryShowNonSteamGames(context: Context, show: Boolean) {
+        prefs(context).edit().putBoolean("libraryShowNonSteamGames", show).apply()
+    }
+
     fun libraryFavorites(context: Context): Set<String> = prefs(context).getStringSet("libraryFavorites", null)?.toSet().orEmpty()
 
     fun setLibraryFavorites(context: Context, keys: Set<String>) {

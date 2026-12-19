@@ -119,3 +119,8 @@ skipped.
 appid, Steam-side read-back, art choice and reset), `AddedGamesCandidatesTest`,
 `AddedGameArtLookupTest` (key precedence), `SteamGameArtTest` (Steam game art choice and reset), `SteamGridTest` (grid folder both ways), `GameIdentifierTest`, `PickListingTest`, and
 `tools/tests/test_steam_shortcuts.py` for the writer.
+
+## Steam shortcuts DroidDeck did not create
+
+DroidDeck lists a user's own non-Steam shortcuts as read-only library entries; see [Non-Steam games](non-steam-games.md).
+It never edits or removes them, and it skips any shortcut that matches an added game by ID, by exe and name, or by folder.

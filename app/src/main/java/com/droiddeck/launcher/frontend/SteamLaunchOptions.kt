@@ -16,13 +16,23 @@ object SteamLaunchOptions {
     // Steam keeps per-game settings such as UseSteamControllerConfig in the root apps section, and launch options under Software/Valve/Steam.
     private val ROOT = listOf("UserLocalConfigStore")
 
-    fun current(context: Context, appId: Int): String? =
-        SteamLiveShortcuts.launchOptions(context, appId.toLong()) ?: steam(SessionPrefs.activeSteamRoot(context), appId)
+    // Steam keeps a non-Steam shortcut's launch options in shortcuts.vdf, which only Steam may change.
+    fun current(context: Context, appId: Int, shortcut: Boolean = false): String? =
+        SteamLiveShortcuts.launchOptions(context, appId.toLong())
+            ?: if (shortcut) shortcutValue(context, appId) else steam(SessionPrefs.activeSteamRoot(context), appId)
+
+    private fun shortcutValue(context: Context, appId: Int): String? {
+        val id = appId.toLong() and 0xFFFFFFFFL
+        val config = AddedGames.accountConfig(SessionPrefs.activeSteamRoot(context)) ?: return null
+        val bytes = runCatching { File(config, "shortcuts.vdf").readBytes() }.getOrNull() ?: return null
+        return SteamShortcuts.parse(bytes).firstOrNull { it.id == id }?.launchOptions
+    }
 
     enum class Saved { YES, NO, DESKTOP }
 
-    fun set(context: Context, appId: Int, options: String, shown: String): Saved {
+    fun set(context: Context, appId: Int, options: String, shown: String, shortcut: Boolean = false): Saved {
         val value = options.trim()
+        if (shortcut && !(SessionState.running && SessionState.mode == SessionService.MODE_STEAM)) return Saved.NO
         if (SessionState.running && SessionState.mode == SessionService.MODE_DESKTOP) return Saved.DESKTOP
         if (SessionState.running && SessionState.mode == SessionService.MODE_STEAM) {
             val live = SteamLiveShortcuts.launchOptions(context, appId.toLong()) ?: return Saved.NO
