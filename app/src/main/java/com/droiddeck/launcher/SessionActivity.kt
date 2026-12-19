@@ -3726,6 +3726,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         if (::directTouchHold.isInitialized) directTouchHold.cancel()
         if (::twoFingerGestures.isInitialized) twoFingerGestures.cancel()
         if (::scrollTouch.isInitialized) scrollTouch.cancel()
+        trackpadTwoFingerScroll.cancel()
         if (sessionTouchDown || penDown) dismissTouch = true
         cancelPen()
         scrollTouchGesture = false
@@ -6336,8 +6337,19 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         }
     }
 
+    private val trackpadTwoFingerScroll = com.droiddeck.launcher.input.TrackpadTwoFingerScroll(
+        object : com.droiddeck.launcher.input.TrackpadTwoFingerScroll.Listener {
+            override fun onScroll(dx: Float, dy: Float) = fingerScroll(dx, dy)
+            override fun onScrollEnd() = fingerScrollEnd()
+            override fun onWheel(steps: Int, horizontal: Boolean) = sendSceneWheel(steps, horizontal)
+        }
+    )
+
     private fun touchFromMouse(event: MotionEvent): Boolean {
-        if (event.isFromSource(InputDevice.SOURCE_MOUSE) || event.isFromSource(InputDevice.SOURCE_TOUCHPAD)) return true
+        if (event.isFromSource(InputDevice.SOURCE_MOUSE) || event.isFromSource(InputDevice.SOURCE_TOUCHPAD) ||
+            com.droiddeck.launcher.input.TrackpadTwoFingerScroll.isTwoFingerSwipe(event)) return true
+        if (trackpadTwoFingerScroll.active &&
+            (event.actionMasked == MotionEvent.ACTION_UP || event.actionMasked == MotionEvent.ACTION_CANCEL)) return true
         if (event.actionMasked == MotionEvent.ACTION_DOWN) {
             val origin = com.droiddeck.launcher.input.MousePress.origin(event)
             mouseTouchStream = origin != com.droiddeck.launcher.input.MousePress.Origin.NONE
@@ -6512,6 +6524,10 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
     }
 
     private fun onMouse(event: MotionEvent): Boolean {
+        if (event.actionMasked == MotionEvent.ACTION_DOWN) {
+            trackpadTwoFingerScroll.desktop = SessionState.mode == SessionService.MODE_DESKTOP
+        }
+        if (trackpadTwoFingerScroll.onMotion(event)) return true
         when (event.actionMasked) {
             MotionEvent.ACTION_HOVER_MOVE, MotionEvent.ACTION_MOVE, MotionEvent.ACTION_HOVER_ENTER ->
                 if (evdevMouseActive) sendMouseDelta(event.x, event.y) else movePointer(event.x, event.y, fromMouse = true)
@@ -6522,6 +6538,8 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
             MotionEvent.ACTION_SCROLL -> {
                 val v = event.getAxisValue(MotionEvent.AXIS_VSCROLL)
                 if (v != 0f) sendSceneWheel(-Math.round(v))
+                val h = event.getAxisValue(MotionEvent.AXIS_HSCROLL)
+                if (h != 0f) sendSceneWheel(Math.round(h), horizontal = true)
             }
             MotionEvent.ACTION_DOWN, MotionEvent.ACTION_UP -> {}
             else -> return false
@@ -6706,6 +6724,8 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
             MotionEvent.ACTION_SCROLL -> {
                 val v = event.getAxisValue(MotionEvent.AXIS_VSCROLL)
                 if (v != 0f) sendSceneWheel(-Math.round(v))
+                val h = event.getAxisValue(MotionEvent.AXIS_HSCROLL)
+                if (h != 0f) sendSceneWheel(Math.round(h), horizontal = true)
             }
             MotionEvent.ACTION_DOWN, MotionEvent.ACTION_UP -> {}
             else -> return false
