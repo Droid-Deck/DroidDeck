@@ -35,7 +35,8 @@ Fixed: a crash in the Venus guest driver, about 20 s after launch, with a black 
 Other open problems:
 - Steam's UI blocks 30 s at a time on `IClientFriends::GetVoiceMicrophoneVolume`. A launch looks stuck on "Launching" even after the game died.
 - The render server aborts ("pthread_mutex_lock called on a destroyed mutex") when a context dies after an error. Not fixed.
-- The phone runs short of memory: about 1-2 GB free during a session. BC decoding makes textures 4-8x bigger.
+- The phone runs short of memory: about 1-2 GB free during a session. BC uploads are re-encoded to
+  ETC2/EAC compressed formats (same block sizes as BC) instead of inflating to RGBA8/RGBA16F.
 - Prototype 13 is not debuggable, so private-storage access through `adb run-as` is unavailable.
   - To debug again: add `debuggable true` to the `release` build type in `app/build.gradle`, rebuild, reinstall. Keep it out of commits.
   - A debuggable build shows a harmless "not 16 KB-compatible" dialog.
@@ -118,10 +119,14 @@ What it does, per feature:
   - DXVK passes shader code inline (`VkShaderModuleCreateInfo` in the stage), so its pipelines qualify.
   - Mali has no `graphicsPipelineLibraryIndependentInterpolationDecoration`, so DXVK compiles whole pipelines and the layer sees both stages.
 - `shaderCullDistance`: dropped.
-- `textureCompressionBC`: BC1-BC7 images are created as RGBA8, R8, RG8 or RGBA16F.
-  - Every upload into one is decoded on the CPU with `bcdec` while the copy is recorded.
+- `textureCompressionBC`: BC1-BC7 images are created as ETC2/EAC compressed formats, so textures keep
+  their compressed size instead of inflating 4-8x (BC1_RGB → ETC2_R8G8B8, BC1_RGBA → ETC2_R8G8B8A1,
+  BC2/BC3/BC7 → ETC2_R8G8B8A8, BC4 → EAC_R11, BC5 → EAC_R11G11, signed BC4/5 → signed EAC).
+  BC6H_UFLOAT becomes B10G11R11_UFLOAT (half the size of RGBA16F); BC6H_SFLOAT keeps RGBA16F.
+  - Every upload into one is decoded on the CPU with `bcdec` and re-encoded to ETC2/EAC while the
+    copy is recorded.
   - The source must be memory the application has mapped; DXVK's staging memory is.
-  - Decoded texels go through the layer's own staging buffers, recycled when the command buffer is reset.
+  - Encoded blocks go through the layer's own staging buffers, recycled when the command buffer is reset.
   - Copies from a BC image into a buffer, and between BC and uncompressed images, are skipped with a warning.
 - `dualSrcBlend`: reports maxFragmentDualSrcAttachments 1. DXVK 2.x and 3.x require it for D3D11.
   - Fragment outputs with `Index 1` become Private, in shader modules and in inline stage code.
@@ -174,7 +179,7 @@ Files:
 - `layer.c`: loader plumbing, feature and limit reporting, device creation, the hook table.
 - `pipeline.c`: pipelines, shader modules, viewports.
 - `spirv.c`: the SPIR-V rewriter for clip and cull distances and the second blend source, and the version cap.
-- `bc.c`: BC formats, images and uploads.
+- `bc.c`, `bc_etc.h`: BC formats, images and CPU re-encoding to ETC2/EAC blocks.
 - `VkLayer_droiddeck_mali_compat.json`: implicit layer manifest.
 
 When it is active:

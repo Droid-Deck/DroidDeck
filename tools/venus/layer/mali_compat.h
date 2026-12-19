@@ -6,7 +6,7 @@
  * The layer reports each missing feature as supported, keeps it out of the driver's device, and
  * handles what uses it: polygon modes draw filled, only the first viewport is kept, clip distances
  * become a varying the fragment shader discards on, cull distances are dropped, and BC textures
- * are decoded on the CPU into uncompressed images as they are uploaded.
+ * are decoded and re-encoded on the CPU into ETC2/EAC compressed images as they are uploaded.
  */
 #ifndef MALI_COMPAT_H
 #define MALI_COMPAT_H
