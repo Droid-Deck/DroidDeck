@@ -145,12 +145,13 @@ internal class CompanionJobs(private val scope: CoroutineScope) {
     var note by mutableStateOf<String?>(null)
         private set
     val status: String? get() = busy ?: note
-    val noticeGame: Long? get() = if (note == null) null else jobGame
-    private var jobGame: Long? = null
+    private var jobVisit: CompanionVisit? = null
 
-    fun run(label: String, game: Long? = null, body: () -> String?) {
+    fun noticeFor(visit: CompanionVisit): String? = note.takeIf { jobVisit == visit }
+
+    fun run(label: String, visit: CompanionVisit? = null, body: () -> String?) {
         if (busy != null) return
-        jobGame = game
+        jobVisit = visit
         busy = label
         note = null
         scope.launch {
@@ -190,7 +191,7 @@ internal fun CompanionLibraryPanel(
     // Turning a package on shows its page, unless the list must stay to say the game needs a restart.
     fun work(label: String, body: ((Boolean) -> Unit) -> String?) {
         val generation = pickerGame.generation
-        jobs.run(label, appId) {
+        jobs.run(label, CompanionVisit(appId, generation)) {
             body { open ->
                 if (currentApp() == appId && pickerGame.generation == generation) CompanionUi.libraryOpen.value = open
             }
@@ -245,7 +246,7 @@ internal fun CompanionLibraryPanel(
             forGame = appId?.let { id -> offers.filter { id in it.games } }.orEmpty(),
             all = offers,
             files = files.map { it.name to android.text.format.Formatter.formatShortFileSize(context, it.length()) },
-            status = jobs.busy ?: jobs.note.takeIf { jobs.noticeGame == appId },
+            status = jobs.busy ?: jobs.noticeFor(CompanionVisit(appId, pickerGame.generation)),
             busy = jobs.busy != null,
             catalogOffline = library.catalogFailed,
         ),

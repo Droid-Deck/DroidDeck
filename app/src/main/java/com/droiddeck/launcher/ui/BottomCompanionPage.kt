@@ -2,14 +2,19 @@ package com.droiddeck.launcher.ui
 
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalContext
 import com.droiddeck.launcher.companion.CompanionStore
 
+internal data class CompanionVisit(val appId: Long?, val generation: Long)
+
 internal class CompanionPickerGame {
     private var active: Long? = null
-    @Volatile var generation = 0L
+    var generation by mutableLongStateOf(0L)
         private set
     private var handled = -1L
     private var manual = -1L
@@ -23,10 +28,10 @@ internal class CompanionPickerGame {
 
     fun manualOpen() { manual = generation }
 
-    fun shouldClose(appId: Long?, hasPage: Boolean, busy: Boolean, noticeGame: Long?): Boolean {
+    fun shouldClose(appId: Long?, hasPage: Boolean, busy: Boolean, hasNotice: Boolean): Boolean {
         if (appId == null || appId != active || handled == generation || busy) return false
         handled = generation
-        return hasPage && noticeGame != appId && manual != generation
+        return hasPage && !hasNotice && manual != generation
     }
 }
 
@@ -40,8 +45,10 @@ internal fun CompanionPanel(runningGame: () -> String?, confirmedGame: Long?, pi
     val pkg = remember(appId, revision) { appId?.let { CompanionStore.enabledFor(context, it) } }
     // Only dismiss a transient picker; busy work and its completion notice stay put.
     val busy = jobs.busy != null
-    LaunchedEffect(appId, confirmedGame, busy) {
-        if (pickerGame.shouldClose(appId.takeIf { it == confirmedGame }, pkg != null, busy, jobs.noticeGame)) {
+    val visit = CompanionVisit(appId, pickerGame.generation)
+    val hasNotice = jobs.noticeFor(visit) != null
+    LaunchedEffect(visit, confirmedGame, busy) {
+        if (pickerGame.shouldClose(appId.takeIf { it == confirmedGame }, pkg != null, busy, hasNotice)) {
             CompanionUi.libraryOpen.value = false
         }
     }

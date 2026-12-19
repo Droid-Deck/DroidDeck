@@ -1,6 +1,9 @@
 package com.droiddeck.launcher.ui
 
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -10,16 +13,16 @@ class CompanionPickerStateTest {
     @Test
     fun closesOnlyForANewConfirmedGameWithACompanionPage() {
         val picker = CompanionPickerGame()
-        assertFalse(picker.shouldClose(null, false, false, null))
+        assertFalse(picker.shouldClose(null, false, false, false))
         picker.observe(100)
-        assertTrue(picker.shouldClose(100, true, false, null))
+        assertTrue(picker.shouldClose(100, true, false, false))
         val generation = picker.generation
         picker.observe(null)
         picker.observe(100)
         assertEquals(generation, picker.generation)
-        assertFalse(picker.shouldClose(100, true, false, null))
+        assertFalse(picker.shouldClose(100, true, false, false))
         picker.observe(102)
-        assertFalse(picker.shouldClose(102, false, false, null))
+        assertFalse(picker.shouldClose(102, false, false, false))
     }
 
     @Test
@@ -27,23 +30,41 @@ class CompanionPickerStateTest {
         val picker = CompanionPickerGame()
         picker.observe(100)
         picker.manualOpen()
-        assertFalse(picker.shouldClose(100, true, false, null))
+        assertFalse(picker.shouldClose(100, true, false, false))
         val firstVisit = picker.generation
         picker.observe(null, steamHome = true)
         assertNotEquals(firstVisit, picker.generation)
         picker.observe(100)
-        assertTrue(picker.shouldClose(100, true, false, null))
+        assertTrue(picker.shouldClose(100, true, false, false))
     }
 
     @Test
     fun waitsForPackageWorkThenPreservesOnlyTheCurrentGamesNotice() {
         val picker = CompanionPickerGame()
         picker.observe(100)
-        assertFalse(picker.shouldClose(100, true, true, null))
-        assertFalse(picker.shouldClose(100, true, false, 100))
+        assertFalse(picker.shouldClose(100, true, true, false))
+        assertFalse(picker.shouldClose(100, true, false, true))
         picker.observe(101)
-        assertFalse(picker.shouldClose(101, true, true, null))
-        assertTrue(picker.shouldClose(101, true, false, 100))
+        assertFalse(picker.shouldClose(101, true, true, false))
+        assertTrue(picker.shouldClose(101, true, false, false))
+    }
+
+    @Test
+    fun jobNoticeOnlyAppliesToTheVisitThatStartedIt() = runBlocking {
+        val picker = CompanionPickerGame()
+        picker.observe(100)
+        val first = CompanionVisit(100, picker.generation)
+        val jobs = CompanionJobs(this)
+        jobs.run("Package", first) { "Restart" }
+        coroutineContext[Job]!!.children.toList().forEach { it.join() }
+        assertEquals("Restart", jobs.noticeFor(first))
+        assertNull(jobs.noticeFor(CompanionVisit(101, picker.generation)))
+        assertFalse(picker.shouldClose(100, true, false, jobs.noticeFor(first) != null))
+        picker.observe(null, steamHome = true)
+        picker.observe(100)
+        val second = CompanionVisit(100, picker.generation)
+        assertNull(jobs.noticeFor(second))
+        assertTrue(picker.shouldClose(100, true, false, jobs.noticeFor(second) != null))
     }
 
     @Test
@@ -53,9 +74,9 @@ class CompanionPickerStateTest {
         val oldVisit = picker.generation
         picker.observe(101)
         picker.manualOpen()
-        assertFalse(picker.shouldClose(101, true, false, null))
+        assertFalse(picker.shouldClose(101, true, false, false))
         picker.observe(100)
         assertNotEquals(oldVisit, picker.generation)
-        assertTrue(picker.shouldClose(100, true, false, null))
+        assertTrue(picker.shouldClose(100, true, false, false))
     }
 }
