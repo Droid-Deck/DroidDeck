@@ -217,6 +217,7 @@ object AgentPrefs {
         AgentAccess.requireCommands(context)
         validateFile(file)
         if (file == AgentAccess.PROTECTED_PREFS) throw AgentException("PROTECTED_PREFS", "The agent preferences are set on the device only")
+        if (file == "storage-cleanup") throw AgentException("PROTECTED_PREFS", "The storage cleanup policy is managed by the launcher")
         if (file.isBlank() || key.isBlank()) throw AgentException("INVALID_PREF", "file and key are required")
         val prefs = context.getSharedPreferences(file, Context.MODE_PRIVATE)
         val previous = prefs.all[key]

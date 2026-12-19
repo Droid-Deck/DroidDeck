@@ -17,10 +17,53 @@ import com.droiddeck.launcher.stores.StoreGameSidecar
 
 enum class CleanItem { OLD_TOOLS, LEFTOVERS, LEFTOVERS_UNSURE, LOGS, SYSTEM_CACHES, UNUSED_CUSTOM, UNUSED_COMPONENTS, SHADERS }
 
+data class CleanResult(val freedBytes: Long?, val skippedItems: Set<CleanItem> = emptySet())
+
 object StorageState {
     private const val TAG = "StorageState"
     const val LOW_SPACE_BYTES = 10L * 1024 * 1024 * 1024
     private const val FRESH_MS = 5L * 60 * 1000
+
+    private val preservationLock = Any()
+
+    var preserveGameFiles by mutableStateOf(true)
+        private set
+
+    private fun preservationPreferences(context: Context) =
+        context.applicationContext.getSharedPreferences("storage-cleanup", Context.MODE_PRIVATE)
+
+    fun loadGameFilePreservation(context: Context) = synchronized(preservationLock) {
+        val preferences = preservationPreferences(context)
+        if (!preferences.getBoolean("policy_initialized", false)) {
+            // Older AgentPrefs versions could write this value without the launcher owning the policy.
+            preferences.edit().putBoolean("preserve_game_files", true).putBoolean("policy_initialized", true).commit()
+            preserveGameFiles = true
+        } else {
+            preserveGameFiles = preferences.all["preserve_game_files"] as? Boolean ?: true
+        }
+    }
+
+    fun setGameFilePreservation(context: Context, enabled: Boolean): Boolean = synchronized(preservationLock) {
+        val preferences = preservationPreferences(context)
+        val previous = preferences.all["preserve_game_files"] as? Boolean ?: true
+        val wasInitialized = preferences.getBoolean("policy_initialized", false)
+        if (preferences.edit().putBoolean("preserve_game_files", enabled).putBoolean("policy_initialized", true).commit()) {
+            preserveGameFiles = enabled
+            return@synchronized true
+        }
+        // SharedPreferences may update its in-memory map even when the disk write fails.
+        preferences.edit().putBoolean("preserve_game_files", previous).putBoolean("policy_initialized", wasInitialized).commit()
+        preserveGameFiles = previous
+        false
+    }
+
+    fun resetGameFilePreservation(context: Context): Boolean {
+        val preferences = preservationPreferences(context)
+        // Restore protection immediately; do not wait for a cleanup operation holding preservationLock.
+        if (!preferences.edit().putBoolean("preserve_game_files", true).putBoolean("policy_initialized", true).commit()) return false
+        preserveGameFiles = true
+        return true
+    }
 
     var report by mutableStateOf<StorageReport?>(null)
         private set
@@ -199,20 +242,28 @@ object StorageState {
 
     fun safeBytes(report: StorageReport): Long = SAFE.sumOf { bytes(report, it) }
 
-    fun clean(context: Context, items: Set<CleanItem>, onDone: (Long?) -> Unit) {
-        if (busy || SessionState.running) { onDone(null); return }
+    fun clean(context: Context, items: Set<CleanItem>, onDone: (CleanResult) -> Unit) {
+        if (busy || SessionState.running) { onDone(CleanResult(null)); return }
         val app = context.applicationContext
         appContext = app
         cleaning = true
         Thread({
             val before = freeBytes(app)
             val fresh = runCatching { scan(app) }.onFailure { Log.w(TAG, "storage scan before cleanup failed", it) }.getOrNull()
+            val skipped = mutableSetOf<CleanItem>()
             if (fresh != null && !SessionState.running) {
-                for (item in items) runCatching { cleanItem(fresh, item) }.onFailure { Log.w(TAG, "could not clean $item", it) }
+                val protectedItems = setOf(CleanItem.LEFTOVERS, CleanItem.LEFTOVERS_UNSURE, CleanItem.SHADERS)
+                for (item in items) synchronized(preservationLock) {
+                    if (preserveGameFiles && item in protectedItems) {
+                        skipped += item
+                    } else {
+                        runCatching { cleanItem(fresh, item) }.onFailure { Log.w(TAG, "could not clean $item", it) }
+                    }
+                }
             }
             val freed = if (fresh == null) null else (freeBytes(app) - before).coerceAtLeast(0)
             Log.i(TAG, "cleaned ${items.joinToString()} and freed $freed bytes")
-            finish(app, freed, onDone)
+            finish(app, freed) { onDone(CleanResult(it, skipped)) }
         }, "storage-clean").start()
     }
 

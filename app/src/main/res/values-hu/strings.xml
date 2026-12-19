@@ -3448,7 +3448,11 @@
     <string name="storage_droiddeck_uses">A DroidDeck %1$s-t használ. Mérve: %2$s.</string>
     <string name="storage_rescanning">újramérés…</string>
     <string name="storage_other_apps">Egyéb Android-alkalmazások</string>
-    <string name="storage_safe_now">Most felszabadítható</string>
+    <string name="storage_safe_now">Felszabadítható tárhely</string>
+    <string name="storage_safe_hint_protected">A becslés nem tartalmazza a védett, megmaradt játékprefixeket; a tisztítási párbeszédablak mutatja, mi szabadítható fel bekapcsolt védelem mellett.</string>
+    <string name="storage_keep_game_files">Helyi játékfájlok megtartása</string>
+    <string name="storage_keep_game_files_detail">Kihagyja a megmaradt játékprefixeket és shader-gyorsítótárakat. Kapcsold ki, ha ezeket is bele szeretnéd venni a tisztításba.</string>
+    <string name="storage_only_game_files">Már csak védett játékfájlok maradtak.</string>
     <string name="storage_safe_hint">Nem használt futtatókörnyezetek, maradványok, régi naplók</string>
     <string name="storage_clean_up">Takarítás…</string>
     <string name="storage_session_running">A takarításhoz vagy törléshez állítsd le a munkamenetet. A méretek láthatók maradnak.</string>

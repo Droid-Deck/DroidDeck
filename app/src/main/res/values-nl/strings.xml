@@ -3448,7 +3448,11 @@
     <string name="storage_droiddeck_uses">DroidDeck gebruikt %1$s. Gemeten op %2$s.</string>
     <string name="storage_rescanning">opnieuw meten…</string>
     <string name="storage_other_apps">Andere Android-apps</string>
-    <string name="storage_safe_now">Nu vrij te maken</string>
+    <string name="storage_safe_now">Potentieel vrij te maken ruimte</string>
+    <string name="storage_safe_hint_protected">De schatting sluit beschermde overgebleven gameprefixen uit; het opruimvenster toont wat kan worden vrijgemaakt wanneer bescherming is ingeschakeld.</string>
+    <string name="storage_keep_game_files">Lokale gamebestanden behouden</string>
+    <string name="storage_keep_game_files_detail">Slaat overgebleven gameprefixen en shadercaches over. Schakel uit om ze bij het opruimen mee te nemen.</string>
+    <string name="storage_only_game_files">Alleen beschermde gamebestanden zijn over.</string>
     <string name="storage_safe_hint">Ongebruikte runtimes, resten, oude logs</string>
     <string name="storage_clean_up">Opruimen…</string>
     <string name="storage_session_running">Stop de sessie om op te ruimen of iets te verwijderen. De groottes blijven zichtbaar.</string>

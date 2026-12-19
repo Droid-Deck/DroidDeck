@@ -3994,8 +3994,9 @@
     <string name="storage_droiddeck_uses">DroidDeck uses %1$s. Measured at %2$s.</string>
     <string name="storage_rescanning">measuring again…</string>
     <string name="storage_other_apps">Other Android apps</string>
-    <string name="storage_safe_now">Safe to free now</string>
+    <string name="storage_safe_now">Potential space to free</string>
     <string name="storage_safe_hint">Unused runtimes, leftovers, old logs</string>
+    <string name="storage_safe_hint_protected">Estimate excludes protected leftover prefixes; the cleanup dialog shows what can be freed with protection on.</string>
     <string name="storage_clean_up">Clean up…</string>
     <string name="storage_session_running">Stop the session to clean up or remove anything. Sizes are still shown.</string>
     <string name="storage_default_group">Install location</string>
@@ -4038,9 +4039,13 @@
     <string name="storage_legend_app">DroidDeck</string>
     <string name="storage_clean_up_title">Clean up</string>
     <string name="storage_clean_up_lede">Nothing here touches your installed games or downloads in progress.</string>
+    <string name="storage_keep_game_files">Keep local game files</string>
+    <string name="storage_keep_game_files_detail">Skips leftover game prefixes and shader caches. Turn off to include them in cleanup.</string>
+    <string name="storage_only_game_files">Only protected game files remain.</string>
     <string name="storage_nothing_to_clean">Nothing to clean up right now.</string>
     <string name="storage_selected">Selected: %1$s · %2$s → %3$s free</string>
     <string name="storage_cleaning">Cleaning up…</string>
+    <string name="storage_cleanup_skipped">Kept protected game data: %1$s</string>
     <string name="storage_free_button">Free %1$s</string>
     <string name="storage_freed">Freed %1$s.</string>
     <string name="storage_item_runtimes">Unused Steam runtimes and Protons</string>

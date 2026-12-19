@@ -3510,7 +3510,11 @@
     <string name="storage_droiddeck_uses">DroidDeck używa %1$s. Zmierzono o %2$s.</string>
     <string name="storage_rescanning">mierzenie ponownie…</string>
     <string name="storage_other_apps">Inne aplikacje Android</string>
-    <string name="storage_safe_now">Do zwolnienia teraz</string>
+    <string name="storage_safe_now">Potencjalne miejsce do zwolnienia</string>
+    <string name="storage_safe_hint_protected">Szacunek nie obejmuje chronionych pozostałości prefiksów gier; okno czyszczenia pokazuje, co można zwolnić przy włączonej ochronie.</string>
+    <string name="storage_keep_game_files">Zachowaj lokalne pliki gier</string>
+    <string name="storage_keep_game_files_detail">Pomija pozostałości prefiksów gier i pamięci podręczne shaderów. Wyłącz, aby uwzględnić je w czyszczeniu.</string>
+    <string name="storage_only_game_files">Pozostały tylko chronione pliki gier.</string>
     <string name="storage_safe_hint">Nieużywane środowiska, pozostałości, stare logi</string>
     <string name="storage_clean_up">Czyszczenie…</string>
     <string name="storage_session_running">Zatrzymaj sesję, aby wyczyścić lub coś usunąć. Rozmiary pozostają widoczne.</string>

@@ -3418,7 +3418,11 @@
     <string name="storage_droiddeck_uses">DroidDeck が %1$s を使用しています。集計時刻 %2$s。</string>
     <string name="storage_rescanning">再集計しています…</string>
     <string name="storage_other_apps">その他の Android アプリ</string>
-    <string name="storage_safe_now">今すぐ安全に解放できます</string>
+    <string name="storage_safe_now">解放できる可能性のある容量</string>
+    <string name="storage_safe_hint_protected">この推定には保護された残存ゲームプレフィックスは含まれません。保護が有効な場合に解放できる容量は、クリーンアップ画面で確認できます。</string>
+    <string name="storage_keep_game_files">ローカルのゲームファイルを保持</string>
+    <string name="storage_keep_game_files_detail">残存ゲームプレフィックスとシェーダーキャッシュを対象外にします。クリーンアップに含めるにはオフにしてください。</string>
+    <string name="storage_only_game_files">保護されたゲームファイルのみが残っています。</string>
     <string name="storage_safe_hint">未使用のランタイム、残留、古いログ</string>
     <string name="storage_clean_up">クリーンアップ…</string>
     <string name="storage_session_running">セッションを停止するとクリーンアップや削除ができます。容量は引き続き表示されます。</string>

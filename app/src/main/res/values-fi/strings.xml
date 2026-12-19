@@ -3448,7 +3448,11 @@
     <string name="storage_droiddeck_uses">DroidDeck käyttää %1$s. Mitattu %2$s.</string>
     <string name="storage_rescanning">mitataan uudelleen…</string>
     <string name="storage_other_apps">Muut Android-sovellukset</string>
-    <string name="storage_safe_now">Vapautettavissa nyt</string>
+    <string name="storage_safe_now">Mahdollisesti vapautettavaa tilaa</string>
+    <string name="storage_safe_hint_protected">Arvio ei sisällä suojattuja jäljelle jääneitä pelupäätteitä; siivousikkuna näyttää, mitä voidaan vapauttaa suojauksen ollessa käytössä.</string>
+    <string name="storage_keep_game_files">Säilytä paikalliset pelitiedostot</string>
+    <string name="storage_keep_game_files_detail">Ohittaa jäljelle jääneet pelupäätteet ja shader-välimuistit. Poista käytöstä, jos haluat sisällyttää ne siivoukseen.</string>
+    <string name="storage_only_game_files">Vain suojattuja pelitiedostoja on jäljellä.</string>
     <string name="storage_safe_hint">Käyttämättömät ajonaikaympäristöt, jäänteet, vanhat lokit</string>
     <string name="storage_clean_up">Siivotaan…</string>
     <string name="storage_session_running">Pysäytä istunto, jos haluat siivota tai poistaa jotain. Koot näkyvät silti.</string>

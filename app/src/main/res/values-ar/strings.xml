@@ -3572,7 +3572,11 @@
     <string name="storage_droiddeck_uses">يستخدم DroidDeck %1$s. قيس في %2$s.</string>
     <string name="storage_rescanning">جارٍ القياس من جديد…</string>
     <string name="storage_other_apps">تطبيقات Android الأخرى</string>
-    <string name="storage_safe_now">يمكن تحريره الآن</string>
+    <string name="storage_safe_now">مساحة محتملة للتحرير</string>
+    <string name="storage_safe_hint_protected">تستثني التقديرات بادئات الألعاب المتبقية المحمية؛ يعرض مربع التنظيف ما يمكن تحريره مع تفعيل الحماية.</string>
+    <string name="storage_keep_game_files">الاحتفاظ بملفات الألعاب المحلية</string>
+    <string name="storage_keep_game_files_detail">يتخطى بادئات الألعاب المتبقية وذاكرة تظليل الشيدر. أوقفه لتضمينها في التنظيف.</string>
+    <string name="storage_only_game_files">لم يتبقَّ سوى ملفات الألعاب المحمية.</string>
     <string name="storage_safe_hint">بيئات تشغيل غير مستخدمة وبقايا وسجلات قديمة</string>
     <string name="storage_clean_up">جارٍ التنظيف…</string>
     <string name="storage_session_running">أوقف الجلسة لتنظيف التخزين أو حذف شيء. تبقى الأحجام ظاهرة.</string>
