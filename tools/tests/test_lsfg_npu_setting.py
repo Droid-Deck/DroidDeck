@@ -63,6 +63,7 @@ int main(void) {
 '''
 
 HOST_PREAMBLE = r'''
+#include <atomic>
 #include <cassert>
 #include <cstdint>
 #include <cstring>
@@ -90,11 +91,18 @@ struct lsfg_npu_local_config {
 typedef lsfg_npu *(*lsfg_npu_connect_fn)(void *, uint32_t, uint32_t);
 static int pipes, releases;
 static lsfg_npu_pipe the_pipe;
-static void *connect_ctx;
+static std::atomic<unsigned> g_gameGeneration{0};
+static unsigned g_connectGeneration;
+static lsfg_npu_connect_fn connector;
+static void *connect_ctx, *opened_ctx;
 static void lsfg_npu_local_config_init(lsfg_npu_local_config *c) { std::memset(c, 0, sizeof *c); c->corner = 3; c->map_static = 1; }
-static lsfg_npu *lsfg_npu_local_open(void *, uint32_t, uint32_t) { return nullptr; }
+static lsfg_npu *lsfg_npu_local_open(void *ctx, uint32_t w, uint32_t h) {
+    assert(w == 640 && h == 360);
+    opened_ctx = ctx;
+    return nullptr;
+}
 static lsfg_npu_pipe *lsfg_npu_pipe_new(const lsfg_npu_host *host) { assert(host->log); pipes++; return &the_pipe; }
-static void lsfg_npu_pipe_set_connect(lsfg_npu_pipe *, lsfg_npu_connect_fn fn, void *ctx) { assert(fn == lsfg_npu_local_open); connect_ctx = ctx; }
+static void lsfg_npu_pipe_set_connect(lsfg_npu_pipe *, lsfg_npu_connect_fn fn, void *ctx) { connector = fn; connect_ctx = ctx; }
 #define NLOG(...) (void)0
 static lsfg_npu_pipe *g_pipe;
 static lsfg_npu_local_config g_config;
@@ -109,7 +117,12 @@ struct NpuHost {
 
 HOST_CHECKS = r'''
 static void expect(const char *dsp, const char *params) {
-    const lsfg_npu_local_config *c = static_cast<const lsfg_npu_local_config *>(connect_ctx);
+    opened_ctx = nullptr;
+    ++g_gameGeneration;
+    assert(connector && connect_ctx == &g_config);
+    connector(connect_ctx, 640, 360);
+    assert(g_connectGeneration == g_gameGeneration.load());
+    const lsfg_npu_local_config *c = static_cast<const lsfg_npu_local_config *>(opened_ctx);
     assert(c == &g_config && c->log == logLine && c->corner == 3 && c->map_static == 1);
     assert(c->dsp_dir && !std::strcmp(c->dsp_dir, dsp) && c->params_dir && !std::strcmp(c->params_dir, params));
 }
