@@ -481,7 +481,11 @@ static VKAPI_ATTR VkResult VKAPI_CALL EnumerateDeviceExtensionProperties(VkPhysi
     uint32_t gaps = physical_device_gaps(inst, physical_device);
     VkExtensionProperties extra[3];
     uint32_t extra_count = 0;
-    if (drm_extension_standin(inst, physical_device))
+    bool extensions_failed = false;
+    bool drm_extension = drm_extension_standin(inst, physical_device, &extensions_failed);
+    if (extensions_failed)
+        return VK_ERROR_OUT_OF_HOST_MEMORY;
+    if (drm_extension)
         extra[extra_count++] = (VkExtensionProperties){VK_EXT_PHYSICAL_DEVICE_DRM_EXTENSION_NAME, 1};
     if (gaps & GAP_DEPTH_CLIP)
         extra[extra_count++] = (VkExtensionProperties){VK_EXT_DEPTH_CLIP_ENABLE_EXTENSION_NAME, 1};
