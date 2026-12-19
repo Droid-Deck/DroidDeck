@@ -1,9 +1,6 @@
 #!/bin/bash
 set -u
-# A GPU that is not an Adreno (DD_RAISE_NOFILE=1): the open-files limit goes up to the hard limit
-# for the whole session tree (gamescope, Steam, games). A Mali PanVK session ran out after ten
-# minutes ("Too many open files" importing sync files and dma-bufs) and froze.
-if [ "${DD_RAISE_NOFILE:-0}" = 1 ] && [ -z "${DD_INSIDE:-}" ]; then
+if [ -z "${DD_INSIDE:-}" ]; then
   dd_nofile_was="$(ulimit -Sn)/$(ulimit -Hn)"
   ulimit -Sn "$(ulimit -Hn)" 2>/dev/null || true
   echo "== open files: soft/hard $dd_nofile_was -> soft $(ulimit -Sn)"
