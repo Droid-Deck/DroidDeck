@@ -887,6 +887,8 @@ void *shim_cmd_new(int cmd, size_t size, uint64_t owner, struct shim_commands **
   *commands = st ? st->commands : NULL;
   pthread_mutex_unlock(&recs_lock);
   if (!*commands) return NULL;
+  // An earlier failed copy already set recs_incomplete if its command succeeded; a rejected one must not taint this call.
+  (*commands)->arena->failed = 0;
   struct shim_command *r = dc_alloc((*commands)->arena, size);
   if (r) *r = (struct shim_command){.cmd = cmd};
   return r;
