@@ -333,6 +333,13 @@ class SessionTextInputTest {
 
             @Implementation
             @JvmStatic
+            fun textInputCommit(text: String, generation: Int, targetEpoch: Int, batch: Int,
+                                hardware: Boolean) {
+                recipientGeneration = generation
+            }
+
+            @Implementation
+            @JvmStatic
             fun __staticInitializer__() {}
 
             @Implementation

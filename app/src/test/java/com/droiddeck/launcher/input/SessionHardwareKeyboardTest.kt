@@ -148,7 +148,7 @@ class SessionHardwareKeyboardTest {
         assertTrue(activity.dispatchKeyEvent(physical(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_A, repeat = 1)))
         assertTrue(activity.dispatchKeyEvent(physical(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_A)))
 
-        assertEquals(listOf("a", "a"), CompositorShadow.texts)
+        assertEquals(listOf("a"), CompositorShadow.texts)
         assertTrue(CompositorShadow.keys.isEmpty())
     }
 
@@ -467,8 +467,14 @@ class SessionHardwareKeyboardTest {
                 texts += text
                 recipients += generation
             }
+            @JvmStatic @Implementation fun textInputCommit(text: String, generation: Int, targetEpoch: Int,
+                                                           batch: Int, hardware: Boolean) {
+                texts += text
+                recipients += generation
+            }
             @JvmStatic @Implementation fun textInputGeneration(): Int = recipientGeneration
             @JvmStatic @Implementation fun textInputTargetLive(): Boolean = true
+            @JvmStatic @Implementation fun textInputTargetEpoch(): Int = 0
         }
     }
 }

@@ -339,6 +339,9 @@ class SessionInputPointerTest {
             @JvmStatic @Implementation fun textInputCommit(text: String) { ordered += "text:$text" }
             @JvmStatic @Implementation fun textInputCommit(text: String, generation: Int, batch: Int) { ordered += "text:$text" }
             @JvmStatic @Implementation fun textInputCommit(text: String, generation: Int, batch: Int, hardware: Boolean) { ordered += "text:$text" }
+            @JvmStatic @Implementation fun textInputCommit(text: String, generation: Int, targetEpoch: Int,
+                                                           batch: Int, hardware: Boolean) { ordered += "text:$text" }
+            @JvmStatic @Implementation fun textInputTargetEpoch(): Int = 0
             @JvmStatic @Implementation fun textInputCommitAndSubmit(text: String) { ordered += "submit:$text" }
         }
     }

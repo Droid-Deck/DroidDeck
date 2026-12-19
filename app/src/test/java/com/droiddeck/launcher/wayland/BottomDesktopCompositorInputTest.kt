@@ -110,6 +110,15 @@ class BottomDesktopCompositorInputTest {
                 calls += "text:$text"
             }
 
+            @JvmStatic @Implementation fun textInputCommit(text: String, generation: Int, batch: Int) {
+                calls += "text:$text"
+            }
+
+            @JvmStatic @Implementation fun textInputCommit(text: String, generation: Int, batch: Int,
+                                                           hardware: Boolean) {
+                calls += "text:$text"
+            }
+
             @JvmStatic @Implementation fun textInputCommit(text: String, generation: Int, targetEpoch: Int,
                                                            batch: Int) {
                 calls += "text:$text"
