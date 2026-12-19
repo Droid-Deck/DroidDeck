@@ -4093,6 +4093,8 @@
     <string name="setup_adb_pair">Depanare wireless</string>
     <string name="setup_adb_pair_hint">Asociază DroidDeck cu Depanarea wireless din Android pentru opțiunile de mai sus. Limita proceselor-copil rămâne dezactivată.</string>
     <string name="setup_adb_pair_button">Asociază</string>
+    <string name="setup_adb_pair_paired_hint">Asociat cu Depanarea wireless din Android. Asociază din nou dacă DroidDeck a fost eliminat din dispozitivele asociate ale Android.</string>
+    <string name="setup_adb_pair_again_button">Asociază din nou</string>
     <string name="epic_client_missing">Neinstalat</string>
     <string name="epic_client_open">Deschide</string>
     <string name="epic_client_install">Instalează</string>

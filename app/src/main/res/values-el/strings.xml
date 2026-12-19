@@ -4053,6 +4053,8 @@
     <string name="setup_adb_pair">Ασύρματος εντοπισμός σφαλμάτων</string>
     <string name="setup_adb_pair_hint">Συζευγνύει το DroidDeck με τον Ασύρματο εντοπισμό σφαλμάτων του Android για τις παραπάνω επιλογές. Το όριο θυγατρικών διαδικασιών παραμένει απενεργοποιημένο.</string>
     <string name="setup_adb_pair_button">Σύζευξη</string>
+    <string name="setup_adb_pair_paired_hint">Συζευγμένο με τον Ασύρματο εντοπισμό σφαλμάτων του Android. Κάντε ξανά σύζευξη αν το DroidDeck αφαιρέθηκε από τις συζευγμένες συσκευές του Android.</string>
+    <string name="setup_adb_pair_again_button">Νέα σύζευξη</string>
     <string name="epic_client_missing">Δεν είναι εγκατεστημένο</string>
     <string name="epic_client_open">Άνοιγμα</string>
     <string name="epic_client_install">Εγκατάσταση</string>

@@ -4090,6 +4090,8 @@
     <string name="setup_adb_pair">Debug wireless</string>
     <string name="setup_adb_pair_hint">Accoppia DroidDeck al Debug wireless di Android per le opzioni qui sopra. Il limite dei processi figlio resta disattivato.</string>
     <string name="setup_adb_pair_button">Accoppia</string>
+    <string name="setup_adb_pair_paired_hint">Accoppiato al Debug wireless di Android. Accoppia di nuovo se DroidDeck è stato rimosso dai dispositivi accoppiati di Android.</string>
+    <string name="setup_adb_pair_again_button">Accoppia di nuovo</string>
     <string name="setup_glasses_scope">Le impostazioni dello schermo e del tracciamento della testa sono condivise tra menu, giochi e sessioni desktop di DroidDeck.</string>
     <string name="spatial_print_job">DroidDeck ChArUco 30 mm</string>
     <string name="epic_client_missing">Non installata</string>

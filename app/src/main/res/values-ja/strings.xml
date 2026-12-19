@@ -4023,6 +4023,8 @@
     <string name="setup_adb_pair">ワイヤレスデバッグ</string>
     <string name="setup_adb_pair_hint">上のオプションのために DroidDeck を Android のワイヤレスデバッグとペア設定します。子プロセス制限はオフのままです。</string>
     <string name="setup_adb_pair_button">ペア設定</string>
+    <string name="setup_adb_pair_paired_hint">Android のワイヤレスデバッグとペア設定済みです。Android のペア設定済みデバイスから DroidDeck を削除した場合は、再度ペア設定してください。</string>
+    <string name="setup_adb_pair_again_button">再ペア設定</string>
     <string name="epic_client_missing">未インストール</string>
     <string name="epic_client_open">開く</string>
     <string name="epic_client_install">インストール</string>
