@@ -44,6 +44,7 @@ object HostProcess {
             }
             val process = builder.start()
             val pid = pidOf(process)
+            if (pid > 1) com.droiddeck.launcher.runtime.HostWatchdog.trackChild(pid)
             Log.i(TAG, "started pid $pid: ${argv.first()} (${argv.size - 1} arguments)")
             if (onLine != null) {
                 Thread({
@@ -59,6 +60,7 @@ object HostProcess {
                 Thread({
                     var status = -1
                     try { status = process.waitFor() } catch (e: InterruptedException) {   }
+                    if (pid > 1) com.droiddeck.launcher.runtime.HostWatchdog.clearChild(pid)
                     onExit.accept(status)
                 }, "proc-wait-$pid").apply { priority = Thread.NORM_PRIORITY - 1; start() }
             }
