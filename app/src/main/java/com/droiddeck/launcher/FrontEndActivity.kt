@@ -964,6 +964,7 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
     }
 
     private fun readGameIntent(request: Intent, fresh: Boolean = true) {
+        com.droiddeck.launcher.session.DesktopLock.handoff(request)?.let(::askHandoff)
         request.getStringExtra(com.droiddeck.launcher.stores.download.StoreDownloadService.EXTRA_NAV)?.let { navRequest = it; request.removeExtra(com.droiddeck.launcher.stores.download.StoreDownloadService.EXTRA_NAV) }
         request.data?.takeIf { com.droiddeck.launcher.nexus.NexusOAuth.available && com.droiddeck.launcher.nexus.NexusOAuth.isCallback(it) }?.let { uri ->
             if (fresh && request.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY == 0) com.droiddeck.launcher.nexus.NexusOAuth.receive(this, uri)
@@ -1313,13 +1314,18 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
         awaitSessionEnd(next, android.os.SystemClock.uptimeMillis() + SESSION_SWITCH_WAIT_MS)
     }
 
-    private fun awaitSessionEnd(next: Intent, deadline: Long) {
+    private fun awaitSessionEnd(next: Intent, deadline: Long, source: String? = next.getStringExtra(com.droiddeck.launcher.session.DesktopLock.EXTRA_UNLOCK_SOURCE)) {
         switchingTo = next
         switchDeadline = deadline
         switchPoll?.let { ui.removeCallbacks(it) }
         val poll = object : Runnable {
             override fun run() {
                 if (isDestroyed) return
+                if (source != null && SessionState.sessionId != source) {
+                    switchPoll = null
+                    switchingTo = null
+                    return
+                }
                 if (SessionState.running || SessionState.phase !in SESSION_ENDED) {
                     if (android.os.SystemClock.uptimeMillis() < deadline) ui.postDelayed(this, SESSION_SWITCH_POLL_MS)
                     else {
@@ -1588,9 +1594,11 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
                             )
                         },
                         onPlayDesktopUi = {
-                            startSession(Intent(this, SessionActivity::class.java)
-                                .putExtra(SessionService.EXTRA_MODE, SessionService.MODE_STEAM)
-                                .putExtra(SessionService.EXTRA_STEAM_UI, "desktop"), steamSession = true)
+                            whenUnlocked {
+                                startSession(Intent(this, SessionActivity::class.java)
+                                    .putExtra(SessionService.EXTRA_MODE, SessionService.MODE_STEAM)
+                                    .putExtra(SessionService.EXTRA_STEAM_UI, "desktop"), steamSession = true)
+                            }
                         },
                         onSteamGame = { g ->
                             if (shortcutPicker) chooseGameShortcut(g)
@@ -1655,27 +1663,11 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
                             (getSystemService(CLIPBOARD_SERVICE) as ClipboardManager).setPrimaryClip(ClipData.newPlainText(g.name, link))
                             android.widget.Toast.makeText(this, R.string.game_link_copied, android.widget.Toast.LENGTH_SHORT).show()
                         },
-                        onDesktop = {
-                            startSession(Intent(this, SessionActivity::class.java)
-                                .putExtra(SessionService.EXTRA_MODE, SessionService.MODE_DESKTOP))
-                        },
+                        onDesktop = { startDesktopSession() },
                         onEmulator = { e -> launchProgram(e.program) },
-                        onUserApp = { app ->
-                            app.args.firstOrNull()?.let { Library.flatpakNames[it] = app.name }
-                            startActivity(Intent(this, SessionActivity::class.java)
-                                .putExtra(SessionService.EXTRA_MODE, SessionService.MODE_RUN)
-                                .putExtra(SessionService.EXTRA_PROGRAM, app.program)
-                                .putExtra(SessionService.EXTRA_PROGRAM_ARGS, app.args.toTypedArray()))
-                        },
+                        onUserApp = { app -> whenUnlocked { openUserApp(app) } },
                         onBattleNet = { openBattleNet() },
-                        onFlatpakApp = { id, name ->
-                            Library.flatpakNames[id] = name
-                            Intent(this, SessionActivity::class.java)
-                                .putExtra(SessionService.EXTRA_MODE, SessionService.MODE_RUN)
-                                .putExtra(SessionService.EXTRA_PROGRAM, com.droiddeck.launcher.runtime.FlatpakManager.LAUNCHER)
-                                .putExtra(SessionService.EXTRA_PROGRAM_ARGS, arrayOf(id))
-                                .let { startActivity(it) }
-                        },
+                        onFlatpakApp = { id, name -> whenUnlocked { openFlatpakApp(id, name) } },
                         onRom = { g ->
                             val e = emulatorList.first { it.id == g.emulatorId }
                             if (!SessionPrefs.soundtracksIngame(this)) com.droiddeck.launcher.playback.SoundtrackController.pause(this)
@@ -2065,6 +2057,15 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
                     onConfirm = { showRemove = false; removeRuntime() },
                     onDismiss = { showRemove = false },
                 )
+                pinAsk?.let { ask ->
+                    androidx.compose.runtime.key(ask) {
+                        com.droiddeck.launcher.ui.TextEntryDialog(
+                            title = androidx.compose.ui.res.stringResource(ask.title), initial = "", number = true, secret = true,
+                            confirm = androidx.compose.ui.res.stringResource(R.string.common_ok),
+                            onSubmit = { pin -> if (pinAsk === ask) { pinAsk = null; ask.onPin(pin) } }, onDismiss = { if (pinAsk === ask) { pinAsk = null; ask.onCancel() } }, id = "desktop-lock",
+                        )
+                    }
+                }
                 lowSpace?.let { free ->
                     com.droiddeck.launcher.ui.LowSpaceDialog(
                         free,
@@ -2125,6 +2126,7 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
         saved?.let { state ->
             restoreCompatLaunch(state)
             pendingSwitch = savedIntent(state, KEY_PENDING_SWITCH)
+            restorePendingUnlock(state)
             savedIntent(state, KEY_SWITCHING_TO)?.let { awaitSessionEnd(it, state.getLong(KEY_SWITCH_DEADLINE)) }
         }
 
@@ -2174,6 +2176,8 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
     /** A replacement activity intent supersedes anything this activity has not dispatched yet. */
     private fun supersedeUncommittedLaunch() {
         launchCoordinator.cancelAll()
+        pinAsk = null
+        pendingUnlock = null
     }
 
     private var soundtrackLaunch = false
@@ -2183,14 +2187,110 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
     private val battleNetHook: (List<String>) -> Unit = { args -> openBattleNet(args) }
 
     private fun startSteamAtStartupIfEnabled(cold: Boolean = false) {
-        if (soundtrackLaunch || intent.getBooleanExtra(EXTRA_RESTARTED, false)) return
+        if (soundtrackLaunch || pendingUnlock != null || intent.getBooleanExtra(EXTRA_RESTARTED, false)) return
         if (intent.action != Intent.ACTION_MAIN && !(cold && intent.action == null)) return
         if (isFinishing || isDestroyed) return
         when (SessionPrefs.startupSession(this)) {
             SessionPrefs.STARTUP_STEAM -> startSteamSession()
-            SessionPrefs.STARTUP_DESKTOP -> startSession(Intent(this, SessionActivity::class.java)
-                .putExtra(SessionService.EXTRA_MODE, SessionService.MODE_DESKTOP))
+            SessionPrefs.STARTUP_DESKTOP -> startDesktopSession()
         }
+    }
+
+    private class PinAsk(@androidx.annotation.StringRes val title: Int, val onCancel: () -> Unit = {}, val onPin: (String) -> Unit)
+
+    private var activePinAsk by mutableStateOf<PinAsk?>(null)
+    private var pinGeneration = 0
+    private var pinAsk: PinAsk?
+        get() = activePinAsk
+        set(value) { pinGeneration++; activePinAsk = value }
+
+    private fun pinWork(work: () -> Boolean, onFailure: () -> Unit = {}, settled: () -> Unit = {}, done: (Boolean) -> Unit) {
+        val generation = pinGeneration
+        Thread({
+            val result = runCatching(work)
+            ui.post {
+                settled()
+                if (!isDestroyed && !isFinishing && generation == pinGeneration) {
+                    result.fold(done) { onFailure(); pinToast(R.string.game_env_error) }
+                }
+            }
+        }, "desktop-pin").start()
+    }
+    private var desktopLock by mutableStateOf(false)
+    private var pendingUnlock: com.droiddeck.launcher.session.DesktopLock.Handoff? = null
+
+    private fun pinToast(@androidx.annotation.StringRes text: Int) =
+        android.widget.Toast.makeText(this, text, android.widget.Toast.LENGTH_SHORT).show()
+
+    private fun whenUnlocked(action: () -> Unit) {
+        if (!com.droiddeck.launcher.session.DesktopLock.enabled(this)) return action()
+        pinAsk = PinAsk(R.string.desktop_lock_enter) { pin ->
+            pinWork({ com.droiddeck.launcher.session.DesktopLock.matches(this, pin) }) { matched ->
+                if (matched) action() else pinToast(R.string.desktop_lock_wrong)
+            }
+        }
+    }
+
+    private fun askHandoff(request: com.droiddeck.launcher.session.DesktopLock.Handoff) {
+        if (!com.droiddeck.launcher.session.DesktopLock.enabled(this)) {
+            pendingUnlock = null
+            return
+        }
+        pendingUnlock = request
+        pinAsk = PinAsk(R.string.desktop_lock_enter, onCancel = { if (pendingUnlock === request) pendingUnlock = null }) { pin ->
+            pinWork({ com.droiddeck.launcher.session.DesktopLock.matches(this, pin) },
+                onFailure = { if (pendingUnlock === request) pendingUnlock = null }) { matched ->
+                if (pendingUnlock !== request) return@pinWork
+                pendingUnlock = null
+                if (!matched) pinToast(R.string.desktop_lock_wrong)
+                else if (com.droiddeck.launcher.session.DesktopLock.currentSession(request.source, SessionState.sessionId, SessionState.running)) {
+                    SessionService.stop(this, request.source)
+                    awaitSessionEnd(request.session(this), android.os.SystemClock.uptimeMillis() + SESSION_SWITCH_WAIT_MS, request.source)
+                }
+            }
+        }
+    }
+
+    private fun syncDesktopLock() {
+        desktopLock = com.droiddeck.launcher.session.DesktopLock.enabled(this)
+    }
+
+    private fun toggleDesktopLock(on: Boolean) {
+        val lock = com.droiddeck.launcher.session.DesktopLock
+        syncDesktopLock()
+        if (on == desktopLock) return
+        pinAsk = if (on) PinAsk(R.string.desktop_lock_new) { pin ->
+            if (!lock.validPin(pin)) pinToast(R.string.desktop_lock_invalid)
+            else pinAsk = PinAsk(R.string.desktop_lock_confirm) { again ->
+                if (again != pin) pinToast(R.string.desktop_lock_mismatch)
+                else pinWork({ lock.set(this, pin) }, settled = ::syncDesktopLock) { syncDesktopLock() }
+            }
+        } else PinAsk(R.string.desktop_lock_enter) { pin ->
+            pinWork({ lock.clear(this, pin) }, settled = ::syncDesktopLock) { cleared ->
+                if (!cleared) pinToast(R.string.desktop_lock_wrong)
+            }
+        }
+    }
+
+    private fun startDesktopSession() = whenUnlocked {
+        startSession(Intent(this, SessionActivity::class.java)
+            .putExtra(SessionService.EXTRA_MODE, SessionService.MODE_DESKTOP))
+    }
+
+    private fun openUserApp(app: com.droiddeck.launcher.runtime.UserApps.App) {
+        app.args.firstOrNull()?.let { Library.flatpakNames[it] = app.name }
+        startActivity(Intent(this, SessionActivity::class.java)
+            .putExtra(SessionService.EXTRA_MODE, SessionService.MODE_RUN)
+            .putExtra(SessionService.EXTRA_PROGRAM, app.program)
+            .putExtra(SessionService.EXTRA_PROGRAM_ARGS, app.args.toTypedArray()))
+    }
+
+    private fun openFlatpakApp(id: String, name: String) {
+        Library.flatpakNames[id] = name
+        startActivity(Intent(this, SessionActivity::class.java)
+            .putExtra(SessionService.EXTRA_MODE, SessionService.MODE_RUN)
+            .putExtra(SessionService.EXTRA_PROGRAM, com.droiddeck.launcher.runtime.FlatpakManager.LAUNCHER)
+            .putExtra(SessionService.EXTRA_PROGRAM_ARGS, arrayOf(id)))
     }
 
     private fun playSteam() {
@@ -2560,6 +2660,20 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
         refreshSecondScreenDisplays()
         getSystemService(android.content.pm.LauncherApps::class.java).registerCallback(packageCallback, ui)
         HomeWidgets.startListening(this)
+        resumePinPrompt()
+    }
+
+    private fun restorePendingUnlock(state: Bundle) {
+        com.droiddeck.launcher.session.DesktopLock.handoff(state.getString(KEY_UNLOCK_MODE),
+            state.getString(KEY_UNLOCK_UI), state.getString(KEY_UNLOCK_URL))?.copy(source = state.getString(KEY_UNLOCK_SOURCE))?.let(::askHandoff)
+    }
+
+    private fun resumePinPrompt() {
+        pendingUnlock?.let(::askHandoff)
+    }
+
+    private fun stopPinPrompt() {
+        pinAsk = null
     }
 
     @Suppress("OVERRIDE_DEPRECATION")
@@ -2586,6 +2700,12 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
         if (slowUsbNever) SessionPrefs.setSlowUsbWarningOff(this)
         saveCompatLaunch(outState)
         pendingSwitch?.let { outState.putParcelable(KEY_PENDING_SWITCH, it) }
+        pendingUnlock?.let {
+            outState.putString(KEY_UNLOCK_MODE, it.mode)
+            outState.putString(KEY_UNLOCK_UI, it.ui)
+            outState.putString(KEY_UNLOCK_URL, it.url)
+            outState.putString(KEY_UNLOCK_SOURCE, it.source)
+        }
         switchingTo?.let {
             outState.putParcelable(KEY_SWITCHING_TO, it)
             outState.putLong(KEY_SWITCH_DEADLINE, switchDeadline)
@@ -2636,6 +2756,7 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
     }
 
     override fun onStop() {
+        stopPinPrompt()
         if (!homeChoiceOpen) HomeApp.releaseUnusedHomeEntry(this)
         unregisterReceiver(wifiLocationReceiver)
         unregisterReceiver(dateReceiver)
@@ -3091,6 +3212,7 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
                 mangoapp = mangoapp,
                 steamController = if (mode == SessionService.MODE_STEAM) steamController else null,
                 startupSession = startupSession,
+                desktopLock = desktopLock,
                 bootMovie = if (mode == SessionService.MODE_STEAM) bootMovie else null,
                 bootMovieSound = bootMovieSound,
                 bootMovieCustomName = bootMovieCustomName,
@@ -3210,6 +3332,7 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
                 onShaderPrecache = { on -> SessionPrefs.setShaderPrecache(this, on); shaderPrecache = on },
                 onValveProtonOnDemand = { on -> SessionPrefs.setValveProtonOnDemand(this, on); valveProtonOnDemand = on },
                 onSteamController = { id -> SessionPrefs.setSteamController(this, id); steamController = id },
+                onDesktopLock = { on -> toggleDesktopLock(on) },
                 onStartupSession = { id ->
                     SessionPrefs.setStartupSession(this, id)
                     startupSession = id
@@ -3498,6 +3621,7 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
         loadShaderPrecache(mode)
         steamController = SessionPrefs.steamController(this)
         startupSession = SessionPrefs.startupSession(this)
+        syncDesktopLock()
         loadBootMovie()
         hdrOn = SessionPrefs.hdr(this, mode)
         zeroCopyOn = SessionPrefs.zeroCopy(this, mode)
@@ -4105,6 +4229,10 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
         private const val KEY_COMPAT_PROBLEM = "compat_problem"
         private const val KEY_SWITCHING_TO = "switching_to"
         private const val KEY_SWITCH_DEADLINE = "switch_deadline"
+        private const val KEY_UNLOCK_MODE = "desktop_unlock_mode"
+        private const val KEY_UNLOCK_UI = "desktop_unlock_ui"
+        private const val KEY_UNLOCK_SOURCE = "desktop_unlock_source"
+        private const val KEY_UNLOCK_URL = "desktop_unlock_url"
         private val SESSION_ENDED = setOf(SessionPhase.IDLE, SessionPhase.FAILED)
         private val ZIP_EXT = listOf("zip")
         private val EXPERIMENTAL_PROTON_EXT = listOf("zip", "7z", "tar", "gz", "xz", "zst", "bz2", "tgz", "txz", "tbz2", "tzst")

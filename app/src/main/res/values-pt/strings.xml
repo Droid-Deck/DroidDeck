@@ -4443,6 +4443,13 @@
     <string name="steam_store_close_steam">Feche o Steam primeiro</string>
     <string name="steam_store_session_wait">Pause o download do Steam primeiro</string>
     <string name="steam_store_linux_build">Este jogo instala sua versão para Linux. Instale-o pelo Steam.</string>
+    <string name="desktop_lock">Bloqueio do desktop por PIN</string>
+    <string name="desktop_lock_new">Novo PIN (4–8 dígitos)</string>
+    <string name="desktop_lock_confirm">Confirmar PIN</string>
+    <string name="desktop_lock_enter">Digite o PIN</string>
+    <string name="desktop_lock_wrong">PIN incorreto</string>
+    <string name="desktop_lock_invalid">Use de 4 a 8 dígitos</string>
+    <string name="desktop_lock_mismatch">Os PINs não coincidem</string>
     <string name="glasses_shortcut_group">Atalho durante o jogo</string>
     <string name="glasses_show_shortcut">Mostrar atalho do Smart Glasses</string>
     <string name="glasses_show_shortcut_hint">Mostrar o botão flutuante do Smart Glasses sobre o jogo.</string>
