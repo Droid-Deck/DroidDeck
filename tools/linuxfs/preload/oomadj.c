@@ -1,10 +1,8 @@
-/*
- * Based on jdmg28's DroidDeck-Mali fork (commit 6be00e00, GPL-3.0): steam-launch-wrapper runs every
- * game with --oom-score-adjust 900. Android's lmkd reads 900 as CACHED_APP_MIN_ADJ and kills the
- * foreground game first when memory runs short; on Linux 6.1 the raise also becomes the process's
- * permanent minimum. An app's processes cannot go below the score they inherit, so the only writes
- * that succeed from in here are raises: every write-open of an oom_score_adj file goes to /dev/null.
- */
+// Based on jdmg28's DroidDeck-Mali fork (commit 6be00e00, GPL-3.0): steam-launch-wrapper runs every
+// game with --oom-score-adjust 900. Android's lmkd reads 900 as CACHED_APP_MIN_ADJ and kills the
+// foreground game first when memory runs short; on Linux 6.1 the raise also becomes the process's
+// permanent minimum. An app's processes cannot go below the score they inherit, so the only writes
+// that succeed from in here are raises: every write-open of an oom_score_adj file goes to /dev/null.
 #define _GNU_SOURCE
 #include <errno.h>
 #include <string.h>
