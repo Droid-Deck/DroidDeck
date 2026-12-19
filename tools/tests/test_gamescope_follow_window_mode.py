@@ -113,6 +113,11 @@ class FrameControlsRuleTest(unittest.TestCase):
         text = PATCH.read_text()
         self.assertIn("+\tconst bool bFullscreen = w->isFullscreen || ( w->appID && bCoversScreen && !window_offers_frame_controls( ctx, w ) );", text)
 
+    def test_fit_uses_output_size_not_the_resizable_x_root(self):
+        text = PATCH.read_text()
+        self.assertIn("+\t\tfit_window_to_output( wantW, wantH, g_nOutputWidth, g_nOutputHeight );", text)
+        self.assertNotIn("fit_window_to_output( wantW, wantH, ctx->root_width", text)
+
     def test_window_larger_than_output_is_clamped_to_fit(self):
         preamble = '#include <cstdio>\n'
         main = r"""

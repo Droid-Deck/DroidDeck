@@ -236,7 +236,7 @@ index c468fb3..3188b74 100644
 +	int wantW = a.width;
 +	int wantH = a.height;
 +	if ( !bFullscreen )
-+		fit_window_to_output( wantW, wantH, ctx->root_width, ctx->root_height );
++		fit_window_to_output( wantW, wantH, g_nOutputWidth, g_nOutputHeight );
 +	pFocus->GetNestedHints()->SetWindowMode( bFullscreen, wantW, wantH );
 +}
 +
