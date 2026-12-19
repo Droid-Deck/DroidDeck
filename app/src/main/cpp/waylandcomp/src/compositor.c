@@ -931,11 +931,14 @@ static void map_toplevel(struct surface *s) {
     raise_kept_on_top();
     if (!g_desktop) g_key_target = s;
     apply_zorder();
-    sync_input_toplevels();
+    wl_list_remove(&s->input_link);
+    wl_list_init(&s->input_link);
+    wl_list_insert(g_input_toplevels.prev, &s->input_link);
+    text_input_begin_state_transition();
     note_key_target();
     /* A new window changes the live raw target; the text recipient stays where it was. */
     text_input_refresh_live_target();
-    text_input_publish_state();
+    text_input_end_state_transition();
     publish_query_state();
 }
 
