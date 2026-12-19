@@ -100,7 +100,7 @@ object StoreLaunch {
             lines += "$run %*"
             lines += "taskkill /f /im Origin.exe >nul 2>&1"
         } else {
-            lines += run
+            lines += "$run %*"
         }
         return lines.joinToString("\r\n") + "\r\n"
     }
@@ -157,8 +157,26 @@ object StoreLaunch {
         val file = File(folder, LAUNCHER)
         val text = launcherText(sidecar)
         if (runCatching { file.readText() }.getOrNull() != text) {
-            file.writeText(text)
+            val tmp = File(folder, "$LAUNCHER.tmp")
+            try {
+                tmp.writeText(text)
+                if (!tmp.renameTo(file)) {
+                    java.nio.file.Files.move(tmp.toPath(), file.toPath(), java.nio.file.StandardCopyOption.REPLACE_EXISTING)
+                }
+            } catch (e: Throwable) {
+                tmp.delete()
+                throw e
+            }
             Log.i(TAG, "launcher rewritten for ${sidecar.id}")
+        }
+    }
+
+    fun refreshExistingLauncher(folder: File) {
+        val file = File(folder, LAUNCHER)
+        if (!file.isFile || java.nio.file.Files.isSymbolicLink(file.toPath())) return
+        val sidecar = StoreGameSidecar.read(folder) ?: return
+        if (sidecar.isInstalled && sidecar.store.supportsLaunchOptions) {
+            runCatching { refreshLauncher(folder, sidecar) }
         }
     }
 
@@ -208,6 +226,16 @@ object StoreLaunch {
         val store = Store.byId(game.source)
         val id = game.storeId
         if (store == null || id == null) { onReady(); return }
+        if (store != Store.EPIC && store.supportsLaunchOptions) {
+            val folder = game.gameFiles
+            if (folder != null) {
+                Thread({
+                    refreshExistingLauncher(folder)
+                    StoresState.post(onReady)
+                }, "stores-launch-prep").start()
+                return
+            }
+        }
         prepare(context, store, id, onReady)
     }
 }

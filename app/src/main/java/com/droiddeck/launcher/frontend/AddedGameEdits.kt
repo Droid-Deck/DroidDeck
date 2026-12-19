@@ -3,6 +3,7 @@ package com.droiddeck.launcher.frontend
 import android.content.Context
 import com.droiddeck.launcher.session.SessionPrefs
 import com.droiddeck.launcher.stores.SteamLiveShortcuts
+import com.droiddeck.launcher.stores.StoreLaunch
 import java.io.File
 
 object AddedGameEdits {
@@ -30,6 +31,7 @@ object AddedGameEdits {
     }
 
     fun setLaunchOptions(context: Context, folder: String, options: String): AddedGames.Game? {
+        StoreLaunch.refreshExistingLauncher(File(folder))
         SessionPrefs.setAddedGameLaunch(context, folder, options)
         return apply(context, folder)
     }

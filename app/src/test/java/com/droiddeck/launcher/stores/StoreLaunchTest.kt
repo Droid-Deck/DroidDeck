@@ -53,4 +53,27 @@ class StoreLaunchTest {
         File(folder, "FSD/Binaries/WinGDK/FSD.exe").delete()
         assertNull(StoreLaunch.installedGame(app, Store.XBOX, "9NHFVWX1V7QJ"))
     }
+
+    @Test fun refreshExistingLauncherUpgradesOldGenericWrappersWithoutTouchingWrapperlessInstalls() {
+        SessionPrefs.setGameStorage(app, SessionPrefs.GAME_STORAGE_OFF, "")
+        val amazon = File(StoreInstallRoot.storeDir(StoreInstallRoot.installRoot(app), Store.AMAZON), "Legacy Amazon")
+        File(amazon, "bin/Game.exe").apply { parentFile!!.mkdirs(); writeText("game") }
+        val sidecar = StoreGameSidecar(
+            Store.AMAZON, "amzn-legacy", "Legacy Amazon", "bin/Game.exe",
+            launcher = StoreLaunch.LAUNCHER, args = listOf("-lang", "en"), env = mapOf("APP_ENV" to "1"),
+        )
+        sidecar.write(amazon)
+        val wrapper = File(amazon, StoreLaunch.LAUNCHER)
+        wrapper.writeText("@echo off\r\nsetlocal\r\ncd /d \"%~dp0bin\"\r\nset \"APP_ENV=1\"\r\n\"%~dp0bin\\Game.exe\" -lang en\r\n")
+
+        StoreLaunch.refreshExistingLauncher(amazon)
+
+        val updated = wrapper.readText()
+        assertTrue(updated.contains("set \"APP_ENV=1\"\r\n"))
+        assertTrue(updated.contains("\"%~dp0bin\\Game.exe\" -lang en %*\r\n"))
+
+        val xbox = install()
+        StoreLaunch.refreshExistingLauncher(xbox)
+        assertFalse(File(xbox, StoreLaunch.LAUNCHER).exists())
+    }
 }

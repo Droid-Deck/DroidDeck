@@ -2314,6 +2314,42 @@ class GameEnvironmentTest(unittest.TestCase):
             MODULE["dragon_quest_monsters_4_mesh_detail"]("/game/DragonQuestMonsters3.exe", {"STEAM_COMPAT_DATA_PATH": tmp})
             self.assertEqual(list((Path(tmp) / "pfx").iterdir()), [])
 
+    def test_bioshock_2_remastered_disables_min_spec_prompt_in_existing_and_fresh_prefixes(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            compat = Path(tmp) / "compatdata/409720"
+            config = compat / "pfx/drive_c/users/steamuser/AppData/Roaming/BioshockHD/Bioshock2/Bioshock2SP.ini"
+            config.parent.mkdir(parents=True)
+            config.write_bytes(b"[Bink]\r\nIntroMoviePC=..\\BinkMovies\\2KG_logo_720P.bik\r\n\r\n[Compatibility]\r\nRequireMinSpec=true\r\n\r\n[Havok]\r\nHavokNumThreads=2\r\n")
+            MODULE["bioshock_2_remastered_min_spec"]("/games/BioShock 2 Remastered/Build/Final/Bioshock2HD.exe", {"STEAM_COMPAT_DATA_PATH": str(compat)})
+            updated = config.read_bytes().decode("latin-1")
+            self.assertIn("[Compatibility]\r\nRequireMinSpec=false\r\n", updated)
+            self.assertIn("IntroMoviePC=..\\BinkMovies\\2KG_logo_720P.bik", updated)
+            self.assertIn("[Havok]\r\nHavokNumThreads=2\r\n", updated)
+
+            fresh = Path(tmp) / "compatdata/2661780583"
+            (fresh / "pfx").mkdir(parents=True)
+            gog = Path(tmp) / "gog/BioShock 2 Remastered"
+            (gog / "Build/Final").mkdir(parents=True)
+            (gog / "Build/Final/Bioshock2HD.exe").touch()
+            launcher = gog / ".droiddeck-launch.bat"
+            launcher.touch()
+            (gog / ".droiddeck-store.json").write_text(json.dumps({
+                "store": "gog", "id": "1482265668", "exe": "Build/Final/Bioshock2HD.exe",
+            }))
+            MODULE["bioshock_2_remastered_min_spec"](str(launcher), {"STEAM_COMPAT_DATA_PATH": str(fresh)})
+            fresh_ini = fresh / "pfx/drive_c/users/steamuser/AppData/Roaming/BioshockHD/Bioshock2/Bioshock2SP.ini"
+            self.assertEqual(fresh_ini.read_text(encoding="latin-1"), "[Compatibility]\nRequireMinSpec=false\n")
+
+    def test_bioshock_2_remastered_min_spec_errors_do_not_stop_launch_and_ignores_other_games(self):
+        errors = io.StringIO()
+        with mock.patch.object(Path, "is_dir", side_effect=PermissionError("denied")), contextlib.redirect_stderr(errors):
+            MODULE["bioshock_2_remastered_min_spec"]("/game/Bioshock2HD.exe", {"STEAM_COMPAT_DATA_PATH": "/compatdata/409720"})
+        self.assertIn("left as is", errors.getvalue())
+        with tempfile.TemporaryDirectory() as tmp:
+            (Path(tmp) / "pfx").mkdir()
+            MODULE["bioshock_2_remastered_min_spec"]("/game/OtherGame.exe", {"STEAM_COMPAT_DATA_PATH": tmp})
+            self.assertEqual(list((Path(tmp) / "pfx").iterdir()), [])
+
     def test_arkham_city_gets_full_x87_precision_over_the_preset(self):
         with tempfile.TemporaryDirectory() as tmp:
             city = Path(tmp) / "Batman Arkham City GOTY/Binaries/Win32"
