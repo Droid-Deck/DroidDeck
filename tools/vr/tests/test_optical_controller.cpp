@@ -3,6 +3,8 @@
 #include <map>
 
 void droiddeck::Presenter::AddTextures(const uint64_t[3], const int[3], uint32_t, uint32_t, uint32_t, uint32_t) {}
+bool droiddeck::Presenter::AddTexture(uint64_t, int, const droiddeck_shared_image &) { return false; }
+bool droiddeck::Presenter::TakeRejected(uint64_t) { return false; }
 void droiddeck::Presenter::RemoveTexture(uint64_t) {}
 void droiddeck::Presenter::Submit(const EyeFrame &) {}
 void droiddeck::Presenter::Shutdown() {}
