@@ -1313,19 +1313,18 @@ class SessionService : Service() {
         // DroidDeck-Bionic games load an Android driver build; this is the one the display uses, for a runtime driver
         // that has none.
         guest.add("DROIDDECK_DISPLAY_DRIVER=" + com.droiddeck.launcher.gpu.TurnipDriver(this).effectiveId())
-        if (!com.droiddeck.launcher.core.DeviceSupport.adreno() && lastXwaylandCrashed()) {
+        if (lastXwaylandCrashed()) {
             guest.add("XWAYLAND_NO_GLAMOR=1")
             Log.w(TAG, "xwayland: the last session's Xwayland crashed; glamor off for this one (XWAYLAND_NO_GLAMOR=1)")
         }
         if (!com.droiddeck.launcher.core.DeviceSupport.adreno()) guest.add("DD_RAISE_NOFILE=1")
-        if (!com.droiddeck.launcher.core.DeviceSupport.adreno()) {
-            val kernel = System.getProperty("os.version").orEmpty()
-            val old = kernelBefore(kernel, 6, 6)
-            val maliNode = LinuxRuntime.gpuStandIn(this) == LinuxRuntime.MALI_DEVICE
-            if (old || maliNode) {
-                guest.add("GAMESCOPE_DISABLE_EXPLICIT_SYNC=1")
-                Log.i(TAG, "gamescope: explicit sync off (" + (if (old) "kernel $kernel has no SYNCOBJ_EVENTFD" else "Mali stand-in node has no syncobjs") + ")")
-            }
+        // Explicit-sync compatibility depends on the guest kernel and DRM stand-in, not the GPU name.
+        val kernel = System.getProperty("os.version").orEmpty()
+        val oldKernel = kernelBefore(kernel, 6, 6)
+        val maliNode = LinuxRuntime.gpuStandIn(this) == LinuxRuntime.MALI_DEVICE
+        if (oldKernel || maliNode) {
+            guest.add("GAMESCOPE_DISABLE_EXPLICIT_SYNC=1")
+            Log.i(TAG, "gamescope: explicit sync off (" + (if (oldKernel) "kernel $kernel has no SYNCOBJ_EVENTFD" else "Mali stand-in node has no syncobjs") + ")")
         }
         if (!bridge && com.droiddeck.launcher.core.DeviceSupport.openDriverActive(this)) {
             if (SessionPrefs.steamGpuCompositing(this)) {
