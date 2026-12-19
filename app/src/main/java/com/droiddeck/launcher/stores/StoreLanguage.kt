@@ -56,6 +56,28 @@ object StoreLanguage {
         return Locale.forLanguageTag(tag.replace('_', '-'))
     }
 
+    private val UBI_REGION = mapOf(
+        "en" to "US", "ja" to "JP", "ko" to "KR", "pl" to "PL", "ru" to "RU", "uk" to "UA",
+        "cs" to "CZ", "hu" to "HU", "nl" to "NL", "sv" to "SE", "da" to "DK", "fi" to "FI",
+        "nb" to "NO", "ro" to "RO", "bg" to "BG", "el" to "GR", "tr" to "TR", "ar" to "AE",
+        "th" to "TH", "vi" to "VN", "de" to "DE", "fr" to "FR", "it" to "IT", "id" to "ID",
+        "ms" to "MY",
+    )
+
+    /** The language Connect asks a game for: its codes name a region, and `zh-Hans` is not one of them. */
+    @JvmStatic
+    fun ubisoftTag(code: String): String {
+        val raw = primary(code)?.takeIf { it != "*" } ?: return "en-US"
+        val language = raw.substringBefore('-')
+        val region = raw.substringAfter('-', "")
+        return when (language) {
+            "zh" -> if (region == "tw" || region == "hk" || region == "mo" || raw == "zh-hant") "zh-TW" else "zh-CN"
+            "pt" -> if (region == "br") "pt-BR" else "pt-PT"
+            "es" -> if (region == "es") "es-ES" else "es-419"
+            else -> if (region.isNotEmpty()) "$language-${region.uppercase()}" else "$language-${UBI_REGION[language] ?: "US"}"
+        }
+    }
+
     fun fallbackList(store: Store): List<String> = if (selectable(store)) KNOWN else emptyList()
 
     @JvmStatic

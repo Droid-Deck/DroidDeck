@@ -44,6 +44,7 @@ pub struct Done {
     pub bytes: u64,
     pub chunks: Vec<manifest::Chunk>,
     pub setup: Json,
+    pub language: String,
 }
 
 pub fn chunks_json(chunks: &[manifest::Chunk]) -> Json {
@@ -59,7 +60,7 @@ pub fn setup_json(m: &manifest::Manifest) -> Json {
 
 impl Done {
     pub fn to_json(&self) -> Json {
-        json!({ "files": self.files, "bytes": self.bytes, "chunks": chunks_json(&self.chunks), "setup": self.setup.clone() })
+        json!({ "files": self.files, "bytes": self.bytes, "chunks": chunks_json(&self.chunks), "setup": self.setup.clone(), "language": self.language })
     }
 }
 
@@ -380,7 +381,7 @@ async fn install(req: &Request, cancel: &AtomicBool, events: &dyn Events) -> Res
         finished_files += 1;
     }
     events.progress(total, total, finished_files, files_total);
-    Ok(Done { files: m.files.len(), bytes: total, chunks: m.chunks.clone(), setup: setup_json(&m) })
+    Ok(Done { files: m.files.len(), bytes: total, chunks: m.chunks.clone(), setup: setup_json(&m), language: m.language.clone() })
 }
 
 #[cfg(test)]

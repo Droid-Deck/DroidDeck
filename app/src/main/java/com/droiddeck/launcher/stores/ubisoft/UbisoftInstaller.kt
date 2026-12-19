@@ -30,14 +30,13 @@ internal class UbisoftInstaller(
         val cover = item.tallImageUrl ?: item.imageUrl
         StoreInstalls.begin(folder, Store.UBISOFT, item.id, item.title, cover, item.imageUrl)
         if (cancelled.get()) return null
-        val locale = StoreLanguage.localeFor(null, app)
         val request = JSONObject()
             .put("ticket", s.ticket)
             .put("sessionId", s.sessionId)
             .put("productId", product)
             .put("manifest", item.extra["manifest"].orEmpty())
             .put("folder", folder.absolutePath)
-            .put("language", "${locale.language}-${locale.country}")
+            .put("language", StoreLanguage.ubisoftTag(item.extra[StoreLanguage.EXTRA] ?: StoreLanguage.preferredCode(app)))
         val shown = AtomicLong(-1)
         val downloading = AtomicBoolean(false)
         val listener = object : AmazonNative.InstallListener {
@@ -74,6 +73,7 @@ internal class UbisoftInstaller(
             extra = item.extra.filterKeys { it in KEPT } + listOfNotNull(
                 outcome.result?.optJSONArray("chunks")?.let { UbisoftLaunch.CHUNKS to it.toString() },
                 outcome.result?.optJSONObject("setup")?.let { UbisoftLaunch.SETUP to it.toString() },
+                outcome.result?.optString("language")?.takeIf { it.isNotEmpty() }?.let { UbisoftLaunch.LANGUAGE to it },
             ),
         )
         StoreInstalls.complete(app, folder, sidecar, onStep = { done, steps -> handle.stageProgress(done.toLong(), steps.toLong()) })

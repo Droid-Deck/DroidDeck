@@ -111,7 +111,7 @@ fn call(op: &str, request: &str) -> String {
             .unwrap_or_else(|e| json!({ "error": e })),
         "chunks" => install::Request::from_json(&parsed)
             .and_then(|r| install::chunks(&r))
-            .map(|m| json!({ "chunks": install::chunks_json(&m.chunks), "setup": install::setup_json(&m) }))
+            .map(|m| json!({ "chunks": install::chunks_json(&m.chunks), "setup": install::setup_json(&m), "language": &m.language }))
             .unwrap_or_else(|e| json!({ "error": e })),
         "cloud-urls" => cloud_urls(&parsed).unwrap_or_else(|e| json!({ "error": e })),
         "launch" => launch(&s("ticket"), &s("sessionId"), parsed.get("productId").and_then(|v| v.as_u64()).unwrap_or(0) as u32)
