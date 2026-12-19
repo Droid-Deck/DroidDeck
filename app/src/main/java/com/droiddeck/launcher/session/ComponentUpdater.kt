@@ -363,12 +363,13 @@ object ComponentUpdater {
         }
         val auto = placed(state)
         val choices = ComponentsManager.activeChoices(context)
-        val pendingIds = lines.keys().asSequence().flatMap { key ->
-            lines.optJSONObject(key)?.optJSONObject("restoreTargets")?.keys()?.asSequence() ?: emptySequence()
+        val pendingTargets = lines.keys().asSequence().flatMap { key ->
+            val pending = lines.optJSONObject(key)?.optJSONObject("restoreTargets") ?: return@flatMap emptySequence()
+            pending.keys().asSequence().map { id -> key to id }
         }.toSet()
         val targets = wanted.flatMap { comp ->
             protons.mapNotNull { p -> lineOf(context, state, p, comp)?.let { line -> lines.optJSONObject(line.key)?.let { Target(comp, p, line, it) } } }
-        }.filterNot { t -> t.p.id in pendingIds || (t.comp != "fex" && ComponentUpdates.manual(choices.choiceOf(t.p, t.comp), t.ls.optJSONObject("applied")?.optString(t.p.id), auto, t.ls.optString("current")) }
+        }.filterNot { t -> (t.key to t.p.id) in pendingTargets || (t.comp != "fex" && ComponentUpdates.manual(choices.choiceOf(t.p, t.comp), t.ls.optJSONObject("applied")?.optString(t.p.id), auto, t.ls.optString("current")) }
         for (t in targets) {
             val from = t.ls.optJSONObject("restore")?.optString(t.p.id).orEmpty()
             val current = t.ls.optString("current")
