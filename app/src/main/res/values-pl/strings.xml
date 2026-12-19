@@ -2289,6 +2289,10 @@
     <string name="nexus_paste_key">Wklej klucz</string>
     <string name="nexus_clipboard_empty">Najpierw skopiuj swój klucz API z Nexus Mods.</string>
     <string name="nexus_key_rejected">Nexus Mods nie przyjął tego klucza.</string>
+    <string name="nexus_sign_in">Zaloguj</string>
+    <string name="nexus_account_browser">Przeglądanie nie wymaga konta. Aby pobierać, zaloguj się w przeglądarce na konto Nexus Mods albo wklej osobisty klucz API.</string>
+    <string name="nexus_sign_in_waiting">Zatwierdź DroidDeck na stronie Nexus Mods w przeglądarce, a potem wróć tutaj.</string>
+    <string name="nexus_sign_in_failed">Logowanie do Nexus Mods nie zostało ukończone: %1$s</string>
     <string name="nexus_premium">Premium: mody pobierają się od razu</string>
     <string name="nexus_free">Konto darmowe: każde pobieranie otwiera Nexus Mods, gdzie naciskasz \"Slow download\"</string>
     <string name="nexus_sign_out">Wyloguj</string>
@@ -2346,6 +2350,11 @@
     <string name="nexus_needs">Wymaga</string>
     <string name="nexus_need_missing">Brak</string>
     <string name="nexus_need_get">Pobierz</string>
+    <string name="nexus_need_page">Strona moda</string>
+    <string name="nexus_need_install_file">Zainstaluj plik</string>
+    <string name="nexus_need_download">Nie zainstalowano. Pobierz go ze strony moda, a następnie zainstaluj plik.</string>
+    <string name="nexus_need_download_named">Nie zainstalowano. Pobierz ze strony moda plik o nazwie „%1$s”, a następnie go zainstaluj.</string>
+    <string name="nexus_need_pick">Wybierz pobrany plik %1$s</string>
     <string name="bottom_page_mirror">Lustro</string>
     <string name="bottom_mirror_pick">Przeciągnij po fragmencie gry, który ma się tu wyświetlać, np. minimapie.</string>
     <string name="bottom_mirror_save">Zapisz obszar</string>
@@ -4863,6 +4872,8 @@
     <string name="stores_notification_downloaded">Pobrano %1$s</string>
     <string name="session_end_bridge_low_memory">Android zamknął grę, bo urządzeniu zabrakło pamięci. Zamknij inne aplikacje albo obniż jakość tekstur lub rozdzielczość gry, a potem spróbuj ponownie.</string>
     <string name="session_end_bridge_killed">Android zatrzymał serwer graficzny MaliBridge podczas działania gry, więc gra się zamknęła. Jeśli to się powtarza, dotknij %1$s.</string>
+    <string name="session_end_bridge_crashed">Serwer graficzny MaliBridge uległ awarii podczas sesji (%1$s). Jeśli to się powtarza, dotknij %2$s.</string>
+    <string name="session_end_bridge_exit_status">status wyjścia %1$d</string>
     <string name="rail_ports">Recomps</string>
     <string name="ports_search">Szukaj portów na Androida</string>
     <string name="ports_sort_suggested">Sugerowane</string>

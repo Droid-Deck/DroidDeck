@@ -57,3 +57,4 @@ build_one() {
 build_one "$HERE/module-aaudio-sink.c" "$OUTDIR/module-aaudio-sink.so" -laaudio
 build_one "$HERE/../directaudio/sink/module-directaudio-native-sink.c" "$OUTDIR/module-directaudio-native-sink.so" -laaudio "$CC28"
 build_one "$PA_SRC/src/modules/module-null-sink.c" "$OUTDIR/module-null-sink.so" -DPA_MODULE_NAME=module_null_sink
+build_one "$PA_SRC/src/modules/module-suspend-on-idle.c" "$OUTDIR/module-suspend-on-idle.so" -DPA_MODULE_NAME=module_suspend_on_idle

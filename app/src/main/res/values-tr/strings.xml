@@ -2229,6 +2229,10 @@
     <string name="nexus_paste_key">Anahtarı yapıştır</string>
     <string name="nexus_clipboard_empty">Önce API anahtarınızı Nexus Mods\'tan kopyalayın.</string>
     <string name="nexus_key_rejected">Nexus Mods bu anahtarı kabul etmedi.</string>
+    <string name="nexus_sign_in">Oturum aç</string>
+    <string name="nexus_account_browser">Göz atmak için hesap gerekmez. İndirmek için tarayıcıda Nexus Mods hesabınızla oturum açın veya kişisel bir API anahtarı yapıştırın.</string>
+    <string name="nexus_sign_in_waiting">Tarayıcınızdaki Nexus Mods sayfasında DroidDeck uygulamasını onaylayın, sonra buraya dönün.</string>
+    <string name="nexus_sign_in_failed">Nexus Mods oturum açma işlemi tamamlanmadı: %1$s</string>
     <string name="nexus_premium">Premium: modlar hemen iner</string>
     <string name="nexus_free">Ücretsiz hesap: her indirme Nexus Mods\'u açar, orada \"Slow download\" düğmesine basarsınız</string>
     <string name="nexus_sign_out">Oturumu kapat</string>
@@ -2286,6 +2290,11 @@
     <string name="nexus_needs">Gerekenler</string>
     <string name="nexus_need_missing">Eksik</string>
     <string name="nexus_need_get">Al</string>
+    <string name="nexus_need_page">Mod sayfası</string>
+    <string name="nexus_need_install_file">Dosya yükle</string>
+    <string name="nexus_need_download">Yüklü değil. Mod sayfasından indirin, ardından dosyayı yükleyin.</string>
+    <string name="nexus_need_download_named">Yüklü değil. Mod sayfasından “%1$s” adlı dosyayı indirin, ardından yükleyin.</string>
+    <string name="nexus_need_pick">İndirdiğiniz %1$s dosyasını seçin</string>
     <string name="bottom_page_mirror">Ayna</string>
     <string name="bottom_mirror_pick">Burada gösterilecek oyun bölümünün üzerinden sürükleyin, örneğin mini harita.</string>
     <string name="bottom_mirror_save">Bölgeyi kaydet</string>
@@ -4781,6 +4790,8 @@
     <string name="stores_notification_downloaded">%1$s indirildi</string>
     <string name="session_end_bridge_low_memory">Android, cihazın belleği azaldığı için oyunu kapattı. Diğer uygulamaları kapatın ya da oyunun doku kalitesini veya çözünürlüğünü düşürüp yeniden deneyin.</string>
     <string name="session_end_bridge_killed">Android, oyun çalışırken MaliBridge\'in grafik sunucusunu durdurdu, bu yüzden oyun kapandı. Sorun sürerse %1$s düğmesine dokunun.</string>
+    <string name="session_end_bridge_crashed">MaliBridge\'in grafik sunucusu oturum sırasında çöktü (%1$s). Sorun sürerse %2$s düğmesine dokunun.</string>
+    <string name="session_end_bridge_exit_status">çıkış durumu %1$d</string>
     <string name="rail_ports">Recomps</string>
     <string name="ports_search">Android portlarında ara</string>
     <string name="ports_sort_suggested">Önerilen</string>

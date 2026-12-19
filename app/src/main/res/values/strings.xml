@@ -2638,6 +2638,9 @@
     <string name="companions_section_games">Games</string>
     <string name="companions_section_about">About</string>
     <string name="companions_game_missing">Not installed</string>
+    <string name="companions_install_package">Install companion</string>
+    <string name="companions_install_game_first">Install the game in Steam before turning on this companion</string>
+    <string name="companions_view_on_steam">View on Steam</string>
     <string name="companions_game_uses">Uses %1$s</string>
     <string name="companions_steam_app">Steam app %1$d</string>
     <string name="companions_turn_on">Turn on</string>
@@ -2669,6 +2672,10 @@
     <string name="nexus_paste_key">Paste key</string>
     <string name="nexus_clipboard_empty">Copy your API key from Nexus Mods first.</string>
     <string name="nexus_key_rejected">Nexus Mods did not accept that key.</string>
+    <string name="nexus_sign_in">Sign in</string>
+    <string name="nexus_account_browser">Browsing needs no account. To download, sign in with your Nexus Mods account in the browser, or paste a personal API key.</string>
+    <string name="nexus_sign_in_waiting">Approve DroidDeck on the Nexus Mods page in your browser, then come back here.</string>
+    <string name="nexus_sign_in_failed">The Nexus Mods sign-in did not finish: %1$s</string>
     <string name="nexus_premium">Premium: mods download straight away</string>
     <string name="nexus_free">Free account: each download opens Nexus Mods, where you press \"Slow download\"</string>
     <string name="nexus_sign_out">Sign out</string>
@@ -2699,7 +2706,7 @@
     <string name="nexus_fomod_broken">Couldn\'t read %1$s\'s installer: %2$s</string>
     <string name="nexus_endorsements">%1$s endorsements</string>
     <string name="nexus_downloads_count">%1$s downloads</string>
-    <string name="nexus_sign_in_first">Sign in to Nexus Mods with your API key to download.</string>
+    <string name="nexus_sign_in_first">Sign in to Nexus Mods to download.</string>
     <string name="nexus_section_files">Files</string>
     <string name="nexus_installs_in">Installs in %1$s</string>
     <string name="nexus_older_files">Older files · %1$d</string>
@@ -2726,6 +2733,11 @@
     <string name="nexus_needs">Needs</string>
     <string name="nexus_need_missing">Missing</string>
     <string name="nexus_need_get">Get</string>
+    <string name="nexus_need_page">Mod page</string>
+    <string name="nexus_need_install_file">Install file</string>
+    <string name="nexus_need_download">Not installed. Download it from its mod page, then install the file.</string>
+    <string name="nexus_need_download_named">Not installed. Download the file named “%1$s” from its mod page, then install it.</string>
+    <string name="nexus_need_pick">Pick the %1$s file you downloaded</string>
     <string name="bottom_page_mirror">Mirror</string>
     <string name="bottom_mirror_pick">Drag over the part of the game to show here, such as the minimap.</string>
     <string name="bottom_mirror_save">Save region</string>
@@ -4529,6 +4541,8 @@
     <string name="session_end_steam_sigill">Steam stopped with an illegal instruction (SIGILL). This can be a CPU instruction compatibility problem or a client crash. Share the logs with your device details.</string>
     <string name="session_end_bridge_low_memory">Android closed the game because the device ran low on memory. Close other apps, or lower the game\'s texture quality or resolution, then try again.</string>
     <string name="session_end_bridge_killed">Android stopped MaliBridge\'s graphics server while the game was running, so the game closed. If it keeps happening, tap %1$s.</string>
+    <string name="session_end_bridge_crashed">MaliBridge\'s graphics server crashed during the session (%1$s). If it keeps happening, tap %2$s.</string>
+    <string name="session_end_bridge_exit_status">exit status %1$d</string>
     <string name="session_end_steam_try_x64">You can try Steam settings → Steam client → x86-64 (experimental). It needs an additional download and may run more slowly.</string>
     <string name="session_end_fex_kernel">x86 programs and the x86-64 Steam client run through FEX, which cannot run because this device\'s Linux kernel (%1$s) does not expose CPU ID registers (missing cpuid).</string>
     <string name="session_end_vulkan_device">The Linux graphics driver could not find a usable Vulkan device. Check that the selected Linux GPU driver supports this GPU.</string>

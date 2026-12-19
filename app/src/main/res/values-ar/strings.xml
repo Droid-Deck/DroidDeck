@@ -2341,6 +2341,10 @@
     <string name="nexus_paste_key">لصق المفتاح</string>
     <string name="nexus_clipboard_empty">انسخ مفتاح API من Nexus Mods أولًا.</string>
     <string name="nexus_key_rejected">لم يقبل Nexus Mods هذا المفتاح.</string>
+    <string name="nexus_sign_in">تسجيل الدخول</string>
+    <string name="nexus_account_browser">التصفح لا يحتاج إلى حساب. للتنزيل، سجّل الدخول بحساب Nexus Mods في المتصفح، أو الصق مفتاح API شخصيًا.</string>
+    <string name="nexus_sign_in_waiting">وافق على DroidDeck في صفحة Nexus Mods في المتصفح، ثم عد إلى هنا.</string>
+    <string name="nexus_sign_in_failed">لم يكتمل تسجيل الدخول إلى Nexus Mods: %1$s</string>
     <string name="nexus_premium">Premium: تُنزَّل التعديلات فورًا</string>
     <string name="nexus_free">حساب مجاني: كل تنزيل يفتح Nexus Mods حيث تضغط \"Slow download\"</string>
     <string name="nexus_sign_out">تسجيل الخروج</string>
@@ -2398,6 +2402,11 @@
     <string name="nexus_needs">يتطلب</string>
     <string name="nexus_need_missing">مفقود</string>
     <string name="nexus_need_get">احصل عليه</string>
+    <string name="nexus_need_page">صفحة التعديل</string>
+    <string name="nexus_need_install_file">تثبيت ملف</string>
+    <string name="nexus_need_download">غير مثبت. نزّله من صفحة التعديل، ثم ثبّت الملف.</string>
+    <string name="nexus_need_download_named">غير مثبت. نزّل الملف المسمى «%1$s» من صفحة التعديل، ثم ثبّته.</string>
+    <string name="nexus_need_pick">اختر ملف %1$s الذي نزّلته</string>
     <string name="bottom_page_mirror">المرآة</string>
     <string name="bottom_mirror_pick">اسحب فوق جزء اللعبة الذي تريد عرضه هنا، مثل الخريطة المصغّرة.</string>
     <string name="bottom_mirror_save">احفظ المنطقة</string>
@@ -4945,6 +4954,8 @@
     <string name="stores_notification_downloaded">تم تنزيل %1$s</string>
     <string name="session_end_bridge_low_memory">أغلق Android اللعبة لأن ذاكرة الجهاز شارفت على النفاد. أغلق تطبيقات أخرى، أو خفّض جودة الملمس في اللعبة أو دقتها، ثم حاول مرة أخرى.</string>
     <string name="session_end_bridge_killed">أوقف Android خادم الرسومات في MaliBridge أثناء تشغيل اللعبة، لذا أُغلقت اللعبة. إذا تكرّر ذلك، انقر على %1$s.</string>
+    <string name="session_end_bridge_crashed">تحطّم خادم الرسومات في MaliBridge أثناء الجلسة (%1$s). إذا تكرّر ذلك، انقر على %2$s.</string>
+    <string name="session_end_bridge_exit_status">رمز الخروج %1$d</string>
     <string name="rail_ports">Recomps</string>
     <string name="ports_search">البحث في نسخ Android</string>
     <string name="ports_sort_suggested">المقترحة</string>

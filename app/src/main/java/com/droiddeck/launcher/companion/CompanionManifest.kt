@@ -196,7 +196,7 @@ data class CompanionManifest(
             val clean = path.trim().trim('/')
             val parts = clean.split('/')
             require(clean.isNotEmpty() && '\\' !in clean && ':' !in clean && parts.none { it.isEmpty() || it == "." || it == ".." } &&
-                clean.none(Char::isISOControl)) { "$field must be a relative path" }
+                clean.none(Char::isISOControl)) { "$field must be a relative path: ${path.take(200).filterNot(Char::isISOControl)}" }
             return clean
         }
     }

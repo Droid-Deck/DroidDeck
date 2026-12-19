@@ -2212,6 +2212,10 @@
     <string name="nexus_paste_key">Tampal kunci</string>
     <string name="nexus_clipboard_empty">Salin kunci API anda daripada Nexus Mods dahulu.</string>
     <string name="nexus_key_rejected">Nexus Mods tidak menerima kunci itu.</string>
+    <string name="nexus_sign_in">Log masuk</string>
+    <string name="nexus_account_browser">Melayari tidak memerlukan akaun. Untuk memuat turun, log masuk dengan akaun Nexus Mods anda dalam pelayar, atau tampal kunci API peribadi.</string>
+    <string name="nexus_sign_in_waiting">Luluskan DroidDeck pada halaman Nexus Mods dalam pelayar anda, kemudian kembali ke sini.</string>
+    <string name="nexus_sign_in_failed">Log masuk Nexus Mods tidak selesai: %1$s</string>
     <string name="nexus_premium">Premium: mod dimuat turun serta-merta</string>
     <string name="nexus_free">Akaun percuma: setiap muat turun membuka Nexus Mods, di mana anda menekan \"Slow download\"</string>
     <string name="nexus_sign_out">Log keluar</string>
@@ -2269,6 +2273,11 @@
     <string name="nexus_needs">Memerlukan</string>
     <string name="nexus_need_missing">Tiada</string>
     <string name="nexus_need_get">Dapatkan</string>
+    <string name="nexus_need_page">Halaman mod</string>
+    <string name="nexus_need_install_file">Pasang fail</string>
+    <string name="nexus_need_download">Belum dipasang. Muat turun dari halaman mod, kemudian pasang fail itu.</string>
+    <string name="nexus_need_download_named">Belum dipasang. Muat turun fail bernama “%1$s” dari halaman mod, kemudian pasangnya.</string>
+    <string name="nexus_need_pick">Pilih fail %1$s yang anda muat turun</string>
     <string name="bottom_page_mirror">Cermin</string>
     <string name="bottom_mirror_pick">Seret ke atas bahagian permainan yang mahu dipaparkan di sini, seperti peta mini.</string>
     <string name="bottom_mirror_save">Simpan kawasan</string>
@@ -4750,6 +4759,8 @@
     <string name="stores_notification_downloaded">%1$s dimuat turun</string>
     <string name="session_end_bridge_low_memory">Android menutup permainan kerana peranti kehabisan memori. Tutup apl lain, atau turunkan kualiti tekstur atau resolusi permainan, kemudian cuba lagi.</string>
     <string name="session_end_bridge_killed">Android menghentikan pelayan grafik MaliBridge semasa permainan berjalan, jadi permainan ditutup. Jika ia berterusan, ketik %1$s.</string>
+    <string name="session_end_bridge_crashed">Pelayan grafik MaliBridge terhempas semasa sesi (%1$s). Jika ia berterusan, ketik %2$s.</string>
+    <string name="session_end_bridge_exit_status">status keluar %1$d</string>
     <string name="rail_ports">Recomps</string>
     <string name="ports_search">Cari port Android</string>
     <string name="ports_sort_suggested">Dicadangkan</string>

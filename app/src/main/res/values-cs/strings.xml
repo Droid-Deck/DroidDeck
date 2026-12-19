@@ -2289,6 +2289,10 @@
     <string name="nexus_paste_key">Vložit klíč</string>
     <string name="nexus_clipboard_empty">Nejdřív zkopírujte svůj klíč API z Nexus Mods.</string>
     <string name="nexus_key_rejected">Nexus Mods tento klíč nepřijal.</string>
+    <string name="nexus_sign_in">Přihlásit se</string>
+    <string name="nexus_account_browser">K procházení účet není potřeba. Ke stahování se v prohlížeči přihlaste účtem Nexus Mods, nebo vložte osobní klíč API.</string>
+    <string name="nexus_sign_in_waiting">Schvalte DroidDeck na stránce Nexus Mods v prohlížeči a pak se sem vraťte.</string>
+    <string name="nexus_sign_in_failed">Přihlášení k Nexus Mods se nedokončilo: %1$s</string>
     <string name="nexus_premium">Premium: módy se stáhnou hned</string>
     <string name="nexus_free">Bezplatný účet: každé stažení otevře Nexus Mods, kde stisknete \"Slow download\"</string>
     <string name="nexus_sign_out">Odhlásit se</string>
@@ -2346,6 +2350,11 @@
     <string name="nexus_needs">Vyžaduje</string>
     <string name="nexus_need_missing">Chybí</string>
     <string name="nexus_need_get">Získat</string>
+    <string name="nexus_need_page">Stránka modu</string>
+    <string name="nexus_need_install_file">Instalovat soubor</string>
+    <string name="nexus_need_download">Není nainstalováno. Stáhněte ho ze stránky modu a pak nainstalujte soubor.</string>
+    <string name="nexus_need_download_named">Není nainstalováno. Stáhněte ze stránky modu soubor s názvem „%1$s“ a pak ho nainstalujte.</string>
+    <string name="nexus_need_pick">Vyberte stažený soubor %1$s</string>
     <string name="bottom_page_mirror">Zrcadlo</string>
     <string name="bottom_mirror_pick">Táhnutím označte část hry, která se tu má zobrazit, například minimapu.</string>
     <string name="bottom_mirror_save">Uložit oblast</string>
@@ -4863,6 +4872,8 @@
     <string name="stores_notification_downloaded">%1$s staženo</string>
     <string name="session_end_bridge_low_memory">Android hru zavřel, protože zařízení mělo málo paměti. Zavřete jiné aplikace nebo snižte kvalitu textur či rozlišení hry a zkuste to znovu.</string>
     <string name="session_end_bridge_killed">Android zastavil grafický server MaliBridge za běhu hry, takže se hra zavřela. Pokud se to opakuje, klepněte na %1$s.</string>
+    <string name="session_end_bridge_crashed">Grafický server MaliBridge spadl během relace (%1$s). Pokud se to opakuje, klepněte na %2$s.</string>
+    <string name="session_end_bridge_exit_status">stav ukončení %1$d</string>
     <string name="rail_ports">Recomps</string>
     <string name="ports_search">Hledat Android porty</string>
     <string name="ports_sort_suggested">Doporučené</string>

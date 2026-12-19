@@ -4536,6 +4536,160 @@ class ForeignSystemDllTest(unittest.TestCase):
             self.assertEqual(["syswow64/ucrtbase.dll (machine 0xaa64)"], self.run_repair(compat, proton))
             self.assertEqual(0x14C, MODULE["pe_machine"](windows / "syswow64/ucrtbase.dll"))
 
+    def test_the_new_link_is_absolute_so_it_resolves_from_the_real_folder_of_a_mounted_library(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            proton, compat, windows = self.prefix(tmp)
+            card = Path(tmp) / "card/games/library"
+            card.mkdir(parents=True)
+            os.replace(compat, card / "compat")
+            (Path(tmp) / "mounted").symlink_to(card)
+            system32 = Path(tmp) / "mounted/compat/pfx/drive_c/windows/system32"
+            (system32 / "ucrtbase.dll").write_bytes(pe_image(0x8664))
+            self.assertEqual(["system32/ucrtbase.dll (machine 0x8664)"], self.run_repair(Path(tmp) / "mounted/compat", proton))
+            builtin = proton.parent / "files/lib/wine/aarch64-windows/ucrtbase.dll"
+            self.assertEqual(str(builtin), os.readlink(system32 / "ucrtbase.dll"))
+            self.assertTrue(os.path.samefile(card / "compat/pfx/drive_c/windows/system32/ucrtbase.dll", builtin))
+
+    def test_a_relative_link_to_this_protons_dll_becomes_absolute(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            proton, compat, windows = self.prefix(tmp)
+            builtin = proton.parent / "files/lib/wine/aarch64-windows/ucrtbase.dll"
+            system32 = windows / "system32"
+            (system32 / "ucrtbase.dll").symlink_to(os.path.relpath(builtin, system32))
+            (system32 / "ucrtbase.dll.foreign-arch").write_bytes(pe_image(0x8664))
+            self.assertEqual(["system32/ucrtbase.dll (relative link)"], self.run_repair(compat, proton))
+            self.assertEqual(str(builtin), os.readlink(system32 / "ucrtbase.dll"))
+            self.assertEqual(["ucrtbase.dll", "ucrtbase.dll.foreign-arch"], sorted(p.name for p in system32.iterdir()))
+            self.assertEqual([], self.run_repair(compat, proton))
+
+    def test_a_relative_link_that_dangles_from_the_real_folder_is_rewritten(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            proton, compat, windows = self.prefix(tmp)
+            card = Path(tmp) / "card/games/library"
+            card.mkdir(parents=True)
+            os.replace(compat, card / "compat")
+            (Path(tmp) / "mounted").symlink_to(card)
+            system32 = Path(tmp) / "mounted/compat/pfx/drive_c/windows/system32"
+            builtin = proton.parent / "files/lib/wine/aarch64-windows/ucrtbase.dll"
+            (system32 / "ucrtbase.dll").symlink_to(os.path.relpath(builtin, system32))
+            self.assertFalse((system32 / "ucrtbase.dll").exists())
+            self.assertEqual(["system32/ucrtbase.dll (relative link)"], self.run_repair(Path(tmp) / "mounted/compat", proton))
+            self.assertEqual(str(builtin), os.readlink(system32 / "ucrtbase.dll"))
+
+    def test_a_stage_link_left_by_an_interrupted_launch_does_not_block_the_repair(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            proton, compat, windows = self.prefix(tmp)
+            system32 = windows / "system32"
+            (system32 / "ucrtbase.dll").write_bytes(pe_image(0x8664))
+            (system32 / "ucrtbase.dll.dd-new").symlink_to("stale")
+            self.assertEqual(["system32/ucrtbase.dll (machine 0x8664)"], self.run_repair(compat, proton))
+            self.assertFalse(os.path.lexists(system32 / "ucrtbase.dll.dd-new"))
+
+    def test_a_backup_cut_short_is_removed(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            proton, compat, windows = self.prefix(tmp)
+            system32 = windows / "system32"
+            (system32 / "ucrtbase.dll").write_bytes(pe_image(0x8664))
+
+            def disk_full(source, target):
+                target.write(b"MZ")
+                raise OSError(28, "No space left on device")
+
+            with mock.patch("shutil.copyfileobj", side_effect=disk_full):
+                self.assertEqual([], self.run_repair(compat, proton))
+            self.assertEqual(["ucrtbase.dll"], [p.name for p in system32.iterdir()])
+            self.assertEqual(0x8664, MODULE["pe_machine"](system32 / "ucrtbase.dll"))
+
+    def test_prefix_repairs_wait_for_one_another(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            proton, compat, windows = self.prefix(tmp)
+            dll = windows / "system32/ucrtbase.dll"
+            dll.write_bytes(pe_image(0x8664))
+            held = os.open(compat / "pfx", os.O_RDONLY | os.O_DIRECTORY)
+            fcntl.flock(held, fcntl.LOCK_EX)
+            healer = threading.Thread(target=MODULE["heal_prefix"], args=(str(compat), str(proton), {}))
+            with contextlib.redirect_stderr(io.StringIO()):
+                healer.start()
+                healer.join(0.3)
+                self.assertFalse(dll.is_symlink())
+                os.close(held)
+                healer.join(5)
+            self.assertTrue(dll.is_symlink())
+
+    def test_the_backup_keeps_the_dlls_mode_and_time(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            proton, compat, windows = self.prefix(tmp)
+            dll = windows / "system32/ucrtbase.dll"
+            dll.write_bytes(pe_image(0x8664))
+            dll.chmod(0o640)
+            os.utime(dll, (1700000000, 1700000000))
+            self.assertEqual(1, len(self.run_repair(compat, proton)))
+            backup = (windows / "system32/ucrtbase.dll.foreign-arch").stat()
+            self.assertEqual(0o640, backup.st_mode & 0o777)
+            self.assertEqual(1700000000, int(backup.st_mtime))
+
+    def test_the_backup_is_private_until_it_gets_the_dlls_mode(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            proton, compat, windows = self.prefix(tmp)
+            dll = windows / "system32/ucrtbase.dll"
+            dll.write_bytes(pe_image(0x8664))
+            dll.chmod(0o640)
+            umask = os.umask(0o022)
+            try:
+                with mock.patch("shutil.copystat"):
+                    self.assertEqual(1, len(self.run_repair(compat, proton)))
+            finally:
+                os.umask(umask)
+            backup = (windows / "system32/ucrtbase.dll.foreign-arch").stat()
+            self.assertEqual(0o600, backup.st_mode & 0o777)
+
+    def test_a_backup_another_repair_made_meanwhile_is_kept(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            proton, compat, windows = self.prefix(tmp)
+            system32 = windows / "system32"
+            dll = system32 / "ucrtbase.dll"
+            dll.write_bytes(pe_image(0x8664))
+            real_symlink = os.symlink
+
+            def other_repair_copies_first(target, link):
+                (system32 / "ucrtbase.dll.foreign-arch").write_bytes(pe_image(0x8664) + b"other")
+                real_symlink(target, link)
+
+            with mock.patch("os.symlink", side_effect=other_repair_copies_first):
+                self.assertEqual([], self.run_repair(compat, proton))
+            self.assertEqual(pe_image(0x8664) + b"other", (system32 / "ucrtbase.dll.foreign-arch").read_bytes())
+            self.assertEqual(pe_image(0x8664), dll.read_bytes())
+            self.assertFalse(os.path.lexists(system32 / "ucrtbase.dll.dd-new"))
+
+    def test_a_broken_link_is_left_alone(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            proton, compat, windows = self.prefix(tmp)
+            system32 = windows / "system32"
+            (system32 / "ucrtbase.dll").symlink_to("../../elsewhere/ucrtbase.dll")
+            self.assertEqual([], self.run_repair(compat, proton))
+            self.assertEqual("../../elsewhere/ucrtbase.dll", os.readlink(system32 / "ucrtbase.dll"))
+
+    def test_a_failed_swap_keeps_the_dll_and_leaves_no_backup(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            proton, compat, windows = self.prefix(tmp)
+            system32 = windows / "system32"
+            (system32 / "ucrtbase.dll").write_bytes(pe_image(0x8664))
+            with mock.patch("os.replace", side_effect=OSError("interrupted")):
+                self.assertEqual([], self.run_repair(compat, proton))
+            self.assertEqual(["ucrtbase.dll"], [p.name for p in system32.iterdir()])
+            self.assertEqual(0x8664, MODULE["pe_machine"](system32 / "ucrtbase.dll"))
+
+    def test_a_relative_link_to_another_file_is_left_alone(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            proton, compat, windows = self.prefix(tmp)
+            other = Path(tmp) / "other/ucrtbase.dll"
+            other.parent.mkdir()
+            other.write_bytes(pe_image(0xAA64))
+            system32 = windows / "system32"
+            (system32 / "ucrtbase.dll").symlink_to(os.path.relpath(other, system32))
+            self.assertEqual([], self.run_repair(compat, proton))
+            self.assertEqual(os.path.relpath(other, system32), os.readlink(system32 / "ucrtbase.dll"))
+
     def test_matching_ec_symlinked_unknown_and_non_pe_files_are_left_alone(self):
         with tempfile.TemporaryDirectory() as tmp:
             proton, compat, windows = self.prefix(tmp)
@@ -4570,7 +4724,7 @@ class ForeignSystemDllTest(unittest.TestCase):
             (builtins / "vulkan-1.dll").write_bytes(pe_image(0xAA64))
             system32 = windows / "system32"
             for name in ("vulkan-1.dll", "ucrtbase.dll"):
-                (system32 / name).symlink_to(os.path.relpath(builtins / name, system32))
+                (system32 / name).symlink_to(builtins / name)
                 (system32 / (name + ".foreign-arch")).write_bytes(pe_image(0x8664))
             (system32 / "vulkan-1.dll.foreign-arch.1").write_bytes(pe_image(0x8664) + b"newest")
             restore = MODULE["restore_compatible_system_dlls"]
@@ -4661,7 +4815,7 @@ class ForeignSystemDllTest(unittest.TestCase):
             system32 = windows / "system32"
             (system32 / "concrt140.dll").write_bytes(pe_image(0x8664))
             (builtins / "concrt140.dll").write_bytes(pe_image(0xAA64))
-            (system32 / "vulkan-1.dll").symlink_to(os.path.relpath(builtins / "vulkan-1.dll", system32))
+            (system32 / "vulkan-1.dll").symlink_to(builtins / "vulkan-1.dll")
             (system32 / "vulkan-1.dll.foreign-arch").write_bytes(pe_image(0x8664))
             self.assertEqual([], MODULE["restore_compatible_system_dlls"](str(compat), str(proton)))
             self.assertTrue((system32 / "vulkan-1.dll").is_symlink())
@@ -4949,6 +5103,157 @@ class SharedDataHealTest(unittest.TestCase):
 
     def test_prefix_without_shared_data_is_skipped(self):
         self.assertEqual(([], []), MODULE["heal_shared_data"](str(Path(self.tmp.name) / "missing")))
+
+
+class DotLocalDllRedirectionTest(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.root = Path(self.tmp.name)
+
+    def test_adds_dot_local_dll_directory_to_winepath(self):
+        exe = self.root / "Fahrenheit.exe"
+        exe.write_bytes(b"MZ")
+        local_dir = self.root / "Fahrenheit.exe.local"
+        local_dir.mkdir()
+        (local_dir / "Qt5Core.dll").write_bytes(b"MZ")
+
+        env, extra, notes = MODULE["engine_fixes"](str(exe), [], "312840")
+        expected = "Z:" + str(local_dir).replace("/", "\\")
+        self.assertEqual(expected, env.get("WINEPATH"))
+        self.assertEqual([], extra)
+        self.assertTrue(any("Fahrenheit.exe.local" in n for n in notes))
+
+    def test_matches_dot_local_directory_case_insensitively(self):
+        exe = self.root / "Fahrenheit.exe"
+        exe.write_bytes(b"MZ")
+        local_dir = self.root / "fahrenheit.exe.local"
+        local_dir.mkdir()
+        (local_dir / "SDL2.DLL").write_bytes(b"MZ")
+
+        env, _, _ = MODULE["engine_fixes"](str(exe), [], "312840")
+        self.assertEqual("Z:" + str(local_dir).replace("/", "\\"), env.get("WINEPATH"))
+
+    def test_ignores_empty_dir_file_and_non_exe(self):
+        empty_exe = self.root / "Empty.exe"
+        empty_exe.write_bytes(b"MZ")
+        (self.root / "Empty.exe.local").mkdir()
+        self.assertNotIn("WINEPATH", MODULE["engine_fixes"](str(empty_exe), [])[0])
+
+        file_exe = self.root / "File.exe"
+        file_exe.write_bytes(b"MZ")
+        (self.root / "File.exe.local").write_text("")
+        self.assertNotIn("WINEPATH", MODULE["engine_fixes"](str(file_exe), [])[0])
+
+        linux_bin = self.root / "Game"
+        linux_bin.write_bytes(b"\x7fELF")
+        local_dir = self.root / "Game.local"
+        local_dir.mkdir()
+        (local_dir / "foo.dll").write_bytes(b"MZ")
+        self.assertNotIn("WINEPATH", MODULE["engine_fixes"](str(linux_bin), [])[0])
+
+    def test_resolves_dot_local_through_store_launcher_sidecar(self):
+        launcher = self.root / MODULE["STORE_LAUNCHER"]
+        launcher.write_text("@echo off\n")
+        (self.root / MODULE["STORE_SIDECAR"]).write_text(json.dumps({"exe": "Fahrenheit.exe"}))
+        exe = self.root / "Fahrenheit.exe"
+        exe.write_bytes(b"MZ")
+        local_dir = self.root / "Fahrenheit.exe.local"
+        local_dir.mkdir()
+        (local_dir / "Qt5Widgets.dll").write_bytes(b"MZ")
+
+        env, _, _ = MODULE["engine_fixes"](str(launcher), [], "312840")
+        self.assertEqual("Z:" + str(local_dir).replace("/", "\\"), env.get("WINEPATH"))
+
+    def test_resolves_symlinks_before_converting_dot_local_dir(self):
+        library = self.root / "library"
+        sub = library / "sub"
+        sub.mkdir(parents=True)
+        local_dir = library / "Game.exe.local"
+        local_dir.mkdir()
+        (local_dir / "helper.dll").write_bytes(b"MZ")
+        games = self.root / "games"
+        games.mkdir()
+        link = games / "link"
+        link.symlink_to(sub)
+        exe = str(games / "link" / ".." / "Game.exe")
+
+        env, _, _ = MODULE["engine_fixes"](exe, [], "312840")
+        expected = "Z:" + os.path.realpath(str(local_dir)).replace("/", "\\")
+        self.assertEqual(expected, env.get("WINEPATH"))
+
+    def test_apply_config_merges_and_deduplicates_winepath_and_respects_unset(self):
+        fix_path = r"Z:\root\Kelvin\Fahrenheit.exe.local"
+        config = {"version": 1, "shared": {"WINEPATH": r"C:\shared"}, "games": {"312840": {"WINEPATH": r"S:\custom"}}}
+        got = MODULE["apply_config"]({}, config, "312840", {"WINEPATH": fix_path})
+        self.assertEqual(r"S:\custom;" + fix_path, got["WINEPATH"])
+
+        dedup = MODULE["apply_config"](
+            {},
+            {"version": 1, "games": {"312840": {"WINEPATH": fix_path.lower()}}},
+            "312840",
+            {"WINEPATH": fix_path},
+        )
+        self.assertEqual(fix_path.lower(), dedup["WINEPATH"])
+
+        unset = MODULE["apply_config"](
+            {},
+            {"version": 1, "games": {"312840": {"WINEPATH": None}}},
+            "312840",
+            {"WINEPATH": fix_path},
+        )
+        self.assertNotIn("WINEPATH", unset)
+
+        shared_unset = MODULE["apply_config"](
+            {"WINEPATH": r"C:\inherited"},
+            {"version": 1, "shared": {"WINEPATH": None}, "games": {}},
+            "312840",
+            {"WINEPATH": fix_path},
+        )
+        self.assertNotIn("WINEPATH", shared_unset)
+
+        game_overrides_shared_unset = MODULE["apply_config"](
+            {},
+            {"version": 1, "shared": {"WINEPATH": None}, "games": {"312840": {"WINEPATH": r"S:\custom"}}},
+            "312840",
+            {"WINEPATH": fix_path},
+        )
+        self.assertEqual(r"S:\custom;" + fix_path, game_overrides_shared_unset["WINEPATH"])
+
+    def test_apply_config_keeps_shared_winepath_when_merge_exceeds_limit(self):
+        fix_path = r"Z:\root\Kelvin\Fahrenheit.exe.local"
+        shared = "C:\\" + ("a" * 8180)
+        got_shared = MODULE["apply_config"](
+            {},
+            {"version": 1, "shared": {"WINEPATH": shared}, "games": {}},
+            "312840",
+            {"WINEPATH": fix_path},
+        )
+        self.assertEqual(shared, got_shared["WINEPATH"])
+
+        got_inherited = MODULE["apply_config"](
+            {"WINEPATH": shared},
+            {"version": 1, "shared": {}, "games": {}},
+            "312840",
+            {"WINEPATH": fix_path},
+        )
+        self.assertEqual(shared, got_inherited["WINEPATH"])
+
+        oversized_inherited = "C:\\" + ("b" * 9000)
+        got_oversized = MODULE["apply_config"](
+            {"WINEPATH": oversized_inherited},
+            {"version": 1, "shared": {}, "games": {}},
+            "312840",
+            {"WINEPATH": fix_path},
+        )
+        self.assertEqual(oversized_inherited, got_oversized["WINEPATH"])
+        with self.assertRaises(ValueError):
+            MODULE["apply_config"](
+                {},
+                {"version": 1, "shared": {"WINEPATH": oversized_inherited}, "games": {}},
+                "312840",
+                {"WINEPATH": fix_path},
+            )
 
 
 if __name__ == "__main__":

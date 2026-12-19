@@ -2212,6 +2212,10 @@
     <string name="nexus_paste_key">キーを貼り付け</string>
     <string name="nexus_clipboard_empty">先に Nexus Mods から API キーをコピーしてください。</string>
     <string name="nexus_key_rejected">Nexus Mods はこのキーを受け付けませんでした。</string>
+    <string name="nexus_sign_in">サインイン</string>
+    <string name="nexus_account_browser">閲覧にアカウントは不要です。ダウンロードするには、ブラウザで Nexus Mods アカウントにサインインするか、個人用 API キーを貼り付けてください。</string>
+    <string name="nexus_sign_in_waiting">ブラウザの Nexus Mods のページで DroidDeck を許可してから、ここに戻ってください。</string>
+    <string name="nexus_sign_in_failed">Nexus Mods へのサインインが完了しませんでした: %1$s</string>
     <string name="nexus_premium">Premium: Mod がすぐにダウンロードされます</string>
     <string name="nexus_free">無料アカウント: ダウンロードのたびに Nexus Mods が開くので \"Slow download\" を押します</string>
     <string name="nexus_sign_out">サインアウト</string>
@@ -2269,6 +2273,11 @@
     <string name="nexus_needs">必要なもの</string>
     <string name="nexus_need_missing">未導入</string>
     <string name="nexus_need_get">入手</string>
+    <string name="nexus_need_page">Mod のページ</string>
+    <string name="nexus_need_install_file">ファイルをインストール</string>
+    <string name="nexus_need_download">未インストールです。Mod のページからダウンロードし、ファイルをインストールしてください。</string>
+    <string name="nexus_need_download_named">未インストールです。Mod のページから「%1$s」という名前のファイルをダウンロードし、インストールしてください。</string>
+    <string name="nexus_need_pick">ダウンロードした %1$s のファイルを選んでください</string>
     <string name="bottom_page_mirror">ミラー</string>
     <string name="bottom_mirror_pick">ミニマップなど、ここに表示したいゲーム画面の部分をドラッグで選びます。</string>
     <string name="bottom_mirror_save">範囲を保存</string>
@@ -4750,6 +4759,8 @@
     <string name="stores_notification_downloaded">%1$sをダウンロードしました</string>
     <string name="session_end_bridge_low_memory">端末のメモリ不足により、Androidがゲームを終了しました。他のアプリを閉じるか、ゲームのテクスチャ品質や解像度を下げてから、もう一度お試しください。</string>
     <string name="session_end_bridge_killed">ゲームの実行中にAndroidがMaliBridgeのグラフィックスサーバーを停止したため、ゲームが終了しました。繰り返す場合は、%1$sをタップしてください。</string>
+    <string name="session_end_bridge_crashed">セッション中にMaliBridgeのグラフィックスサーバーがクラッシュしました（%1$s）。繰り返す場合は、「%2$s」をタップしてください。</string>
+    <string name="session_end_bridge_exit_status">終了ステータス %1$d</string>
     <string name="rail_ports">Recomps</string>
     <string name="ports_search">Android移植版を検索</string>
     <string name="ports_sort_suggested">おすすめ</string>

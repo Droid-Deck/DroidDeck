@@ -2229,6 +2229,10 @@
     <string name="nexus_paste_key">Schlüssel einfügen</string>
     <string name="nexus_clipboard_empty">Kopiere zuerst deinen API-Schlüssel von Nexus Mods.</string>
     <string name="nexus_key_rejected">Nexus Mods hat diesen Schlüssel nicht angenommen.</string>
+    <string name="nexus_sign_in">Anmelden</string>
+    <string name="nexus_account_browser">Zum Stöbern brauchst du kein Konto. Zum Herunterladen melde dich im Browser mit deinem Nexus-Mods-Konto an oder füge einen persönlichen API-Schlüssel ein.</string>
+    <string name="nexus_sign_in_waiting">Erlaube DroidDeck auf der Nexus-Mods-Seite in deinem Browser und komm dann hierher zurück.</string>
+    <string name="nexus_sign_in_failed">Die Anmeldung bei Nexus Mods wurde nicht abgeschlossen: %1$s</string>
     <string name="nexus_premium">Premium: Mods laden sofort herunter</string>
     <string name="nexus_free">Kostenloses Konto: Jeder Download öffnet Nexus Mods, wo du \"Slow download\" drückst</string>
     <string name="nexus_sign_out">Abmelden</string>
@@ -2286,6 +2290,11 @@
     <string name="nexus_needs">Benötigt</string>
     <string name="nexus_need_missing">Fehlt</string>
     <string name="nexus_need_get">Holen</string>
+    <string name="nexus_need_page">Mod-Seite</string>
+    <string name="nexus_need_install_file">Datei installieren</string>
+    <string name="nexus_need_download">Nicht installiert. Lade sie von der Mod-Seite herunter und installiere dann die Datei.</string>
+    <string name="nexus_need_download_named">Nicht installiert. Lade die Datei namens „%1$s“ von der Mod-Seite herunter und installiere sie dann.</string>
+    <string name="nexus_need_pick">Wähle die heruntergeladene Datei von %1$s</string>
     <string name="bottom_page_mirror">Spiegel</string>
     <string name="bottom_mirror_pick">Ziehe über den Teil des Spiels, der hier erscheinen soll, etwa die Minikarte.</string>
     <string name="bottom_mirror_save">Bereich speichern</string>
@@ -4781,6 +4790,8 @@
     <string name="stores_notification_downloaded">%1$s heruntergeladen</string>
     <string name="session_end_bridge_low_memory">Android hat das Spiel geschlossen, weil dem Gerät der Arbeitsspeicher ausging. Schließe andere Apps oder senke die Texturqualität bzw. Auflösung des Spiels und versuche es erneut.</string>
     <string name="session_end_bridge_killed">Android hat den Grafikserver von MaliBridge beendet, während das Spiel lief, daher wurde das Spiel geschlossen. Wenn das weiter passiert, tippe auf %1$s.</string>
+    <string name="session_end_bridge_crashed">Der Grafikserver von MaliBridge ist während der Sitzung abgestürzt (%1$s). Wenn das weiter passiert, tippe auf %2$s.</string>
+    <string name="session_end_bridge_exit_status">Exit-Status %1$d</string>
     <string name="rail_ports">Recomps</string>
     <string name="ports_search">Android-Ports durchsuchen</string>
     <string name="ports_sort_suggested">Empfohlen</string>

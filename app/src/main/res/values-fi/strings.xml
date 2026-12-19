@@ -2237,6 +2237,10 @@
     <string name="nexus_paste_key">Liitä avain</string>
     <string name="nexus_clipboard_empty">Kopioi ensin API-avaimesi Nexus Modsista.</string>
     <string name="nexus_key_rejected">Nexus Mods ei hyväksynyt avainta.</string>
+    <string name="nexus_sign_in">Kirjaudu sisään</string>
+    <string name="nexus_account_browser">Selaamiseen ei tarvita tiliä. Lataamista varten kirjaudu selaimessa Nexus Mods -tililläsi tai liitä henkilökohtainen API-avain.</string>
+    <string name="nexus_sign_in_waiting">Hyväksy DroidDeck Nexus Mods -sivulla selaimessasi ja palaa sitten tänne.</string>
+    <string name="nexus_sign_in_failed">Nexus Mods -kirjautuminen ei valmistunut: %1$s</string>
     <string name="nexus_premium">Premium: modit latautuvat heti</string>
     <string name="nexus_free">Ilmainen tili: jokainen lataus avaa Nexus Modsin, jossa painat \"Slow download\"</string>
     <string name="nexus_sign_out">Kirjaudu ulos</string>
@@ -2294,6 +2298,11 @@
     <string name="nexus_needs">Vaatii</string>
     <string name="nexus_need_missing">Puuttuu</string>
     <string name="nexus_need_get">Hae</string>
+    <string name="nexus_need_page">Modin sivu</string>
+    <string name="nexus_need_install_file">Asenna tiedosto</string>
+    <string name="nexus_need_download">Ei asennettu. Lataa se modin sivulta ja asenna sitten tiedosto.</string>
+    <string name="nexus_need_download_named">Ei asennettu. Lataa modin sivulta tiedosto nimeltä ”%1$s” ja asenna se sitten.</string>
+    <string name="nexus_need_pick">Valitse lataamasi %1$s-tiedosto</string>
     <string name="bottom_page_mirror">Peili</string>
     <string name="bottom_mirror_pick">Vedä sen pelin osan yli, joka näytetään täällä, kuten minikartan.</string>
     <string name="bottom_mirror_save">Tallenna alue</string>
@@ -4781,6 +4790,8 @@
     <string name="stores_notification_downloaded">%1$s ladattu</string>
     <string name="session_end_bridge_low_memory">Android sulki pelin, koska laitteen muisti loppui. Sulje muita sovelluksia tai laske pelin tekstuurien laatua tai tarkkuutta ja yritä uudelleen.</string>
     <string name="session_end_bridge_killed">Android pysäytti MaliBridgen grafiikkapalvelimen pelin aikana, joten peli sulkeutui. Jos tämä toistuu, napauta %1$s.</string>
+    <string name="session_end_bridge_crashed">MaliBridgen grafiikkapalvelin kaatui istunnon aikana (%1$s). Jos tämä toistuu, napauta %2$s.</string>
+    <string name="session_end_bridge_exit_status">poistumistila %1$d</string>
     <string name="rail_ports">Recomps</string>
     <string name="ports_search">Hae Android-porttauksia</string>
     <string name="ports_sort_suggested">Ehdotetut</string>

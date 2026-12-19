@@ -2212,6 +2212,10 @@
     <string name="nexus_paste_key">키 붙여넣기</string>
     <string name="nexus_clipboard_empty">먼저 Nexus Mods에서 API 키를 복사하세요.</string>
     <string name="nexus_key_rejected">Nexus Mods가 이 키를 받지 않았습니다.</string>
+    <string name="nexus_sign_in">로그인</string>
+    <string name="nexus_account_browser">둘러보기에는 계정이 필요 없습니다. 다운로드하려면 브라우저에서 Nexus Mods 계정으로 로그인하거나 개인 API 키를 붙여넣으세요.</string>
+    <string name="nexus_sign_in_waiting">브라우저의 Nexus Mods 페이지에서 DroidDeck을 승인한 다음 여기로 돌아오세요.</string>
+    <string name="nexus_sign_in_failed">Nexus Mods 로그인이 완료되지 않았습니다: %1$s</string>
     <string name="nexus_premium">Premium: 모드가 바로 다운로드됩니다</string>
     <string name="nexus_free">무료 계정: 다운로드할 때마다 Nexus Mods가 열리며 \"Slow download\"를 누릅니다</string>
     <string name="nexus_sign_out">로그아웃</string>
@@ -2269,6 +2273,11 @@
     <string name="nexus_needs">필요 항목</string>
     <string name="nexus_need_missing">없음</string>
     <string name="nexus_need_get">받기</string>
+    <string name="nexus_need_page">모드 페이지</string>
+    <string name="nexus_need_install_file">파일 설치</string>
+    <string name="nexus_need_download">설치되지 않았습니다. 모드 페이지에서 내려받은 뒤 파일을 설치하세요.</string>
+    <string name="nexus_need_download_named">설치되지 않았습니다. 모드 페이지에서 “%1$s” 파일을 내려받은 뒤 설치하세요.</string>
+    <string name="nexus_need_pick">내려받은 %1$s 파일을 선택하세요</string>
     <string name="bottom_page_mirror">미러</string>
     <string name="bottom_mirror_pick">미니맵처럼 여기에 표시할 게임 화면 부분을 드래그하세요.</string>
     <string name="bottom_mirror_save">영역 저장</string>
@@ -4750,6 +4759,8 @@
     <string name="stores_notification_downloaded">%1$s 다운로드됨</string>
     <string name="session_end_bridge_low_memory">기기 메모리가 부족해 Android가 게임을 종료했습니다. 다른 앱을 닫거나 게임의 텍스처 품질이나 해상도를 낮춘 뒤 다시 시도하세요.</string>
     <string name="session_end_bridge_killed">게임이 실행 중일 때 Android가 MaliBridge의 그래픽 서버를 중지해 게임이 종료되었습니다. 계속 발생하면 %1$s을(를) 탭하세요.</string>
+    <string name="session_end_bridge_crashed">세션 중에 MaliBridge의 그래픽 서버가 충돌했습니다(%1$s). 계속 발생하면 %2$s을(를) 탭하세요.</string>
+    <string name="session_end_bridge_exit_status">종료 상태 %1$d</string>
     <string name="rail_ports">리컴프스</string>
     <string name="ports_search">안드로이드 포트 검색</string>
     <string name="ports_sort_suggested">추천순</string>
