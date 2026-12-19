@@ -14,11 +14,9 @@ import java.util.concurrent.Executors
 import java.util.concurrent.ScheduledFuture
 import java.util.concurrent.TimeUnit
 
-/**
- * Rich Presence through the Discord app's own RPC service, the one Discord's Social SDK binds on Android.
- * The descriptors and transaction codes below are Discord's binder interface; the frames are Discord RPC
- * commands. Only the Discord app installed and signed in on this device is needed: no account linking.
- */
+// Rich Presence through the Discord app's own RPC service, the one Discord's Social SDK binds on Android.
+// The descriptors and transaction codes below are Discord's binder interface; the frames are Discord RPC
+// commands. Only the Discord app installed and signed in on this device is needed: no account linking.
 internal class DiscordRpc(context: Context, private val applicationId: Long) {
     private val app = context.applicationContext
     private val worker = Executors.newSingleThreadScheduledExecutor { Thread(it, "discord-rpc").apply { isDaemon = true } }
@@ -32,7 +30,7 @@ internal class DiscordRpc(context: Context, private val applicationId: Long) {
     private var retry: ScheduledFuture<*>? = null
     private var closed = false
 
-    /** Shows [activity] from now on, connecting when needed; null clears it. */
+    //  Shows [activity] from now on, connecting when needed; null clears it.
     fun show(activity: JSONObject?) = post {
         if (closed) return@post
         wanted = activity
@@ -44,7 +42,7 @@ internal class DiscordRpc(context: Context, private val applicationId: Long) {
         send(frame(activity))
     }
 
-    /** Clears the status and lets go of the Discord app. The instance is done afterwards. */
+    //  Clears the status and lets go of the Discord app. The instance is done afterwards.
     fun close() = post {
         closed = true
         wanted = null
@@ -124,7 +122,7 @@ internal class DiscordRpc(context: Context, private val applicationId: Long) {
         failed(persistent = code in REJECTED_CLOSE_CODES)
     }
 
-    /** Lets go of the connection and, while there is still a status to show, tries again later. */
+    //  Lets go of the connection and, while there is still a status to show, tries again later.
     private fun failed(persistent: Boolean) {
         drop(disconnect = false)
         if (closed || wanted == null || retry != null) return
@@ -204,7 +202,7 @@ internal class DiscordRpc(context: Context, private val applicationId: Long) {
         private const val PERSISTENT_RETRY_MS = 60_000L
         private const val MAX_RETRY_MS = 15 * 60_000L
 
-        /** A SET_ACTIVITY command; Android apps send pid 0, as the Social SDK does. */
+        //  A SET_ACTIVITY command; Android apps send pid 0, as the Social SDK does.
         internal fun frame(activity: JSONObject?): String = JSONObject()
             .put("cmd", "SET_ACTIVITY")
             .put("args", JSONObject().put("pid", 0).put("activity", activity ?: JSONObject.NULL))
