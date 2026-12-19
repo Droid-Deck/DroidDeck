@@ -109,6 +109,21 @@ object SteamDeckPad {
         }
     }
 
+    fun identityBind(sessionRoot: File): String? = try {
+        val dmi = File(sessionRoot, "sys/deck-dmi")
+        val sys = File(sessionRoot, "sys")
+        check(!java.nio.file.Files.isSymbolicLink(sessionRoot.toPath()) && !java.nio.file.Files.isSymbolicLink(sys.toPath())) { "symlinked ancestor" }
+        FileUtils.delete(dmi)
+        check(!java.nio.file.Files.exists(dmi.toPath(), java.nio.file.LinkOption.NOFOLLOW_LINKS)) { "could not remove old identity" }
+        check(dmi.mkdirs()) { "could not create identity directory" }
+        for ((name, value) in listOf("sys_vendor" to "Valve", "board_vendor" to "Valve", "product_name" to "Jupiter",
+            "board_name" to "Jupiter", "product_version" to "1", "board_version" to "1")) File(dmi, name).writeText("$value\n")
+        dmi.path + ":/sys/devices/virtual/dmi/id"
+    } catch (e: Exception) {
+        Log.w(TAG, "deck identity: could not describe the machine as a Steam Deck: $e")
+        null
+    }
+
     fun prepare(context: Context, sessionRoot: File, touch: Boolean = false, triton: Boolean = false,
                 padType: Int = com.droiddeck.launcher.input.FakeInputWriter.PAD_TYPE_DECK): List<String> {
         val base = File(sessionRoot, "sys/deck")
