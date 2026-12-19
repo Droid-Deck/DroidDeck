@@ -323,7 +323,7 @@ private:
         jstring extra = env_->NewStringUTF("frame_verify");
         verifyPixels_ = env_->CallBooleanMethod(intent, getBoolean, extra, JNI_FALSE);
         env_->DeleteLocalRef(extra);
-        activeCallback_ = env_->GetMethodID(activityClass, "onXrActive", "(Z)V");
+        activeCallback_ = env_->GetMethodID(activityClass, "onXrActive", "(Z)Z");
         frameCallback_ = env_->GetMethodID(activityClass, "onXrFrame", "(J)V");
         statusCallback_ = env_->GetMethodID(activityClass, "onXrStatus", "()I");
         if (env_->ExceptionCheck()) { env_->ExceptionClear(); throw std::runtime_error("XR activity bridge methods unavailable"); }
@@ -609,11 +609,11 @@ private:
 
     void attachGuest(bool attach) {
         if (attach == guestAttached_) return;
-        env_->CallVoidMethod(app_->activity->clazz, activeCallback_, static_cast<jboolean>(attach));
+        const auto ready = env_->CallBooleanMethod(app_->activity->clazz, activeCallback_, jboolean(attach));
         if (env_->ExceptionCheck()) {
             env_->ExceptionDescribe(); env_->ExceptionClear(); throw std::runtime_error("Guest XR handshake failed");
         }
-        guestAttached_ = attach;
+        guestAttached_ = attach && ready;
     }
 
     void pollHaptics() {
@@ -757,7 +757,7 @@ private:
             if (event.type == XR_TYPE_EVENT_DATA_SESSION_STATE_CHANGED) {
                 state_ = reinterpret_cast<XrEventDataSessionStateChanged *>(&event)->state;
                 __android_log_print(ANDROID_LOG_INFO, "DroidDeckXR", "session state=%d", state_);
-                attachGuest(state_ == XR_SESSION_STATE_VISIBLE || state_ == XR_SESSION_STATE_FOCUSED);
+                if (state_ != XR_SESSION_STATE_VISIBLE && state_ != XR_SESSION_STATE_FOCUSED) attachGuest(false);
                 if (state_ == XR_SESSION_STATE_READY) {
                     XrSessionBeginInfo begin{XR_TYPE_SESSION_BEGIN_INFO};
                     begin.primaryViewConfigurationType = XR_VIEW_CONFIGURATION_TYPE_PRIMARY_STEREO;
@@ -788,6 +788,7 @@ private:
     }
 
     void frame() {
+        if (state_ == XR_SESSION_STATE_VISIBLE || state_ == XR_SESSION_STATE_FOCUSED) attachGuest(true);
         XrFrameWaitInfo wait{XR_TYPE_FRAME_WAIT_INFO};
         XrFrameState frameState{XR_TYPE_FRAME_STATE};
         check(xrWaitFrame(session_, &wait, &frameState), "xrWaitFrame");

@@ -16,6 +16,7 @@ import com.droiddeck.launcher.wayland.WaylandCompositor
 
 class QuestXrActivity : NativeActivity(), XrLayerSource {
     private var steamVrStarted = false
+    private var retryAttachAt = 0L
     @Volatile private var closing = false
     @Volatile private var steamVrStatus = SteamVr.Status.UNAVAILABLE
     private var sessionId: String? = null
@@ -28,20 +29,27 @@ class QuestXrActivity : NativeActivity(), XrLayerSource {
         super.onCreate(savedInstanceState)
     }
 
-    fun onXrActive(active: Boolean) {
-        XrPanels.setDrawing(active)
-        if (active) {
-            check(CompositorHost.isStarted) { "DroidDeck compositor is not running" }
-            SessionService.resume(this)
-            WaylandCompositor.nativeSetCardboard(false, 1, 0.064f, 3f, 4f, 0f, 0f, 90f, 0f, 0f, false, 0f)
-            WaylandCompositor.nativeSetFrameGenArmed(false, 0, 0)
-            WaylandCompositor.nativeSetZeroCopy(false)
-            CompositorHost.attachXr()
-            WaylandCompositor.nativeVsync(System.nanoTime())
-            check(WaylandCompositor.nativeWaitSurface(3000)) { "XR frame GPU handshake timed out" }
+    fun onXrActive(active: Boolean): Boolean {
+        if (active && (closing || SystemClock.elapsedRealtime() < retryAttachAt)) return false
+        retryAttachAt = 0L
+        var ready = false
+        try {
+            if (active) {
+                if (!sessionAlive()) {
+                    leaveXr("Steam session ended", false)
+                    return false
+                }
+                check(CompositorHost.isStarted) { "DroidDeck compositor is not running" }
+                SessionService.resume(this)
+                ready = CompositorHost.attachXr()
+                if (!ready) retryAttachAt = SystemClock.elapsedRealtime() + 250L
+            }
+        } finally {
+            XrPanels.setDrawing(ready)
+            SessionService.setXrActivityVisible(this, ready)
         }
-        SessionService.setXrActivityVisible(this, active)
-        if (active) startSteamVr()
+        if (ready) startSteamVr()
+        return ready
     }
 
     private fun startSteamVr() {

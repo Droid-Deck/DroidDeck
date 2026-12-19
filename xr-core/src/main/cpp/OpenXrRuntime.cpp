@@ -55,7 +55,7 @@ class AndroidCallbacks {
 public:
     AndroidCallbacks(android_app *app, JNIEnv *env) : app_(app), env_(env) {
         jclass type = env_->GetObjectClass(app_->activity->clazz);
-        active_ = env_->GetMethodID(type, "onXrActive", "(Z)V");
+        active_ = env_->GetMethodID(type, "onXrActive", "(Z)Z");
         frame_ = env_->GetMethodID(type, "onXrFrame", "(J)V");
         status_ = env_->GetMethodID(type, "onXrStatus", "()I");
         error_ = env_->GetMethodID(type, "onXrError", "(Ljava/lang/String;)V");
@@ -124,8 +124,10 @@ public:
         checked();
         return handled;
     }
-    void onActiveChanged(bool active) {
-        env_->CallVoidMethod(app_->activity->clazz, active_, jboolean(active)); checked();
+    bool onActiveChanged(bool active) {
+        const auto ready = env_->CallBooleanMethod(app_->activity->clazz, active_, jboolean(active));
+        checked();
+        return ready;
     }
     void onFrame(int64_t time) {
         env_->CallVoidMethod(app_->activity->clazz, frame_, jlong(time)); checked();
@@ -979,8 +981,8 @@ private:
 
     void attachGuest(bool attach) {
         if (attach == guestAttached_) return;
-        if (callbacks_) callbacks_->onActiveChanged(attach);
-        guestAttached_ = attach;
+        const bool ready = callbacks_ && callbacks_->onActiveChanged(attach);
+        guestAttached_ = attach && ready;
     }
 
     void pollHaptics() {

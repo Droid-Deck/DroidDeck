@@ -312,7 +312,8 @@ static pthread_mutex_t g_req_lock = PTHREAD_MUTEX_INITIALIZER;
 static ANativeWindow *g_req_window;
 static int g_req_pending;
 static int g_req_detached;
-static uint64_t g_req_generation, g_req_applied;
+static uint64_t g_req_generation, g_req_processed;
+static int g_req_handoff_ok = 1;
 static pthread_cond_t g_req_condition = PTHREAD_COND_INITIALIZER;
 
 
@@ -446,9 +447,11 @@ void vk_present_set_window(ANativeWindow *window) {
     droiddeck_vsync_wake();
 }
 
-static void window_request_applied(uint64_t generation) {
+static void finish_window_request(uint64_t generation) {
+    const int handoff_ok = !vkp_completion_unknown();
     pthread_mutex_lock(&g_req_lock);
-    g_req_applied = generation;
+    g_req_processed = generation;
+    g_req_handoff_ok = handoff_ok;
     pthread_cond_broadcast(&g_req_condition);
     pthread_mutex_unlock(&g_req_lock);
 }
@@ -463,9 +466,9 @@ int vkp_wait_window_request(int timeout_ms) {
     pthread_mutex_lock(&g_req_lock);
     const uint64_t generation = g_req_generation;
     int error = 0;
-    while (g_req_applied < generation && error == 0)
+    while (g_req_processed < generation && error == 0)
         error = pthread_cond_timedwait(&g_req_condition, &g_req_lock, &deadline);
-    int applied = g_req_applied >= generation;
+    int applied = g_req_processed >= generation && g_req_handoff_ok;
     pthread_mutex_unlock(&g_req_lock);
     return applied;
 }
@@ -483,11 +486,11 @@ int vkp_apply_window_request(void) {
     pthread_mutex_unlock(&g_req_lock);
     if (w == g_window) {
         if (w) ANativeWindow_release(w);
-        if (!w || !detached) { window_request_applied(generation); return 0; }
+        if (!w || !detached) { finish_window_request(generation); return 0; }
         sc_layer_window_gone();
         g_fifo_backdrop = 0;
         destroy_swapchain();
-        window_request_applied(generation);
+        finish_window_request(generation);
         droiddeck_log("gpu", "screen surface rebound: rebuilding the swapchain at its new size");
         return 1;
     }
@@ -499,7 +502,7 @@ int vkp_apply_window_request(void) {
     g_fifo_backdrop = 0;
     g_swap_retry_at_ns = 0;
     g_swap_fail_logged = 0;
-    window_request_applied(generation);
+    finish_window_request(generation);
     droiddeck_log("gpu", w ? "screen surface attached" : "screen surface gone: presenting paused");
     return 1;
 }
