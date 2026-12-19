@@ -11,9 +11,9 @@ import com.droiddeck.launcher.session.SessionState
 import org.json.JSONObject
 import java.util.concurrent.Executors
 
-/** Shows the game running in a session as the user's Discord status, through the Discord app on this device. */
+//  Shows the game running in a session as the user's Discord status, through the Discord app on this device.
 object DiscordPresence {
-    /** The Discord application the status is published as; its name is the "Playing ..." line outside a game. */
+    //  The Discord application the status is published as; its name is the "Playing ..." line outside a game.
     const val APPLICATION_ID = 1559596981876432946L
 
     val available: Boolean get() = APPLICATION_ID != 0L
@@ -29,7 +29,7 @@ object DiscordPresence {
     private var since = 0L
     @Volatile private var active = false
 
-    /** Starts publishing for the session that is starting, when the user turned it on. */
+    //  Starts publishing for the session that is starting, when the user turned it on.
     fun start(context: Context) {
         if (!available || !SessionPrefs.discordPresence(context)) return
         val app = context.applicationContext
@@ -38,7 +38,7 @@ object DiscordPresence {
         refresh(app)
     }
 
-    /** Clears the status when the session ends. */
+    //  Clears the status when the session ends.
     fun stop() {
         if (!active) return
         active = false
@@ -80,7 +80,7 @@ object DiscordPresence {
         }
     }
 
-    /** The activity Discord shows: "Playing <game>" in a game, "Playing DroidDeck" with what the user is doing otherwise. */
+    //  The activity Discord shows: "Playing <game>" in a game, "Playing DroidDeck" with what the user is doing otherwise.
     internal fun activity(status: Status, since: Long): JSONObject {
         val art = status.steamAppId?.let { "$STEAM_ART$it/header.jpg" }
         val assets = JSONObject()
