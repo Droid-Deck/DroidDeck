@@ -464,12 +464,6 @@ object SessionPrefs {
         prefs(context).edit().putBoolean("drawerCornerTap", on).apply()
     }
 
-    fun drawerHintShown(context: Context): Int = prefs(context).getInt("drawerHintShown", 0)
-
-    fun countDrawerHint(context: Context) {
-        prefs(context).edit().putInt("drawerHintShown", drawerHintShown(context) + 1).apply()
-    }
-
     fun libraryShowUninstalled(context: Context): Boolean = prefs(context).getBoolean("libraryShowUninstalled", false)
 
     fun setLibraryShowUninstalled(context: Context, show: Boolean) {

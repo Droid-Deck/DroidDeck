@@ -194,7 +194,6 @@ internal fun SteamHome(s: FrontEndState, a: FrontEndActions, modifier: Modifier)
             val onboardingRows = com.droiddeck.launcher.session.Onboarding.rows(onboardingActive, onboardingFailed, onboardingFacts)
             val firstRun by com.droiddeck.launcher.session.Onboarding.firstRun.collectAsState()
             val settling = firstRun && onboardingActive.isNotEmpty() && com.droiddeck.launcher.session.Onboarding.pending(onboardingRows)
-            val limitBlocks = com.droiddeck.launcher.core.PhantomProcessLimit.blocksSteam(s.phantomProcessStatus)
             val mark: @Composable () -> Unit = {
                 Wordmark(if (narrow) 30.dp else 40.dp)
             }
@@ -202,8 +201,6 @@ internal fun SteamHome(s: FrontEndState, a: FrontEndActions, modifier: Modifier)
                 if (!settling && (s.busy || (s.available != null && s.available != s.installed))) RuntimeChip(s)
                 else if (!settling && setupNeedsAttention(s)) SecondaryButton(stringResource(R.string.play_needs_you), compact = true,
                     modifier = Modifier.testTag("play-needs-you")) { SetupTabs.openSection = SettingsSection.OVERVIEW }
-                else if (!settling && s.integration.suggested && signedIn && !limitBlocks)
-                    IntegrationSuggestion(s.integration, { a.onSteamIntegration(null) }, a.onDismissIntegration)
             }
             if (narrow) Column(
                 verticalArrangement = Arrangement.spacedBy(12.dp),
