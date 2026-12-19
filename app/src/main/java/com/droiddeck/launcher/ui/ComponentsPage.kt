@@ -184,7 +184,7 @@ fun ComponentsPage(
     val density = LocalDensity.current
     val inputMode = LocalInputModeManager.current
     val openComp = (if (comp == "fex") FEX_TAB else comp).takeIf { it in COMPONENT_LINES }
-    BackHandler(onBack = onBack)
+    BackHandler(enabled = !LocalRailPage.current, onBack = onBack)
     var scopeMenu by remember { mutableStateOf(false) }
     var selectedGameKey by remember(initialGameKey) { mutableStateOf(initialGameKey) }
     var fexMenu by remember { mutableStateOf(false) }
@@ -466,7 +466,7 @@ fun ComponentsPage(
 
     val checked = if (catalogAt > 0) DateFormat.getTimeInstance(DateFormat.SHORT).format(Date(catalogAt * 1000)) else stringResource(R.string.comp_never)
     val firstRow = remember { FocusRequester() }
-    LaunchedEffect(requestInitialFocus) {
+    LaunchedEffect(requestInitialFocus, ComponentsEntry.asks) {
         if (!requestInitialFocus || selectedGame != null || inputMode.inputMode != InputMode.Keyboard) return@LaunchedEffect
         delay(Motion.ms(200).toLong())
         focusSoon { tabFocus.getValue(tab) }
@@ -1861,4 +1861,8 @@ private fun gpuCardValue(gpu: GpuDriversState, auto: String): String {
             ?: if (gpu.display.name == gpu.runtime.name) gpu.display.name else stringResource(R.string.gpu_summary_mix, gpu.display.name, gpu.runtime.name)
     }
     return if (gpu.display.pending) stringResource(R.string.gpu_summary_restart, value) else value
+}
+
+internal object ComponentsEntry {
+    var asks by androidx.compose.runtime.mutableIntStateOf(0)
 }
