@@ -21,6 +21,8 @@ object PhantomProcessLimit {
     private const val MAX_PHANTOM = "2147483647"
     private const val PREFS = "phantom-process-limit"
     private const val PREF_ANDROID_12_OFF = "android12-off"
+    private const val PREFS = "phantom-process-limit"
+    private const val PREF_ANDROID_12_OFF = "android12-off"
 
     fun usesDeviceConfig(sdk: Int = Build.VERSION.SDK_INT): Boolean = sdk == Build.VERSION_CODES.S
 
@@ -52,6 +54,10 @@ object PhantomProcessLimit {
         shellCommands(enabled, sdk).joinToString(" && ") { "adb shell $it" }
 
     fun adbCommand(): String = adbCommand(false)
+
+    fun rememberAndroid12(context: Context, off: Boolean) {
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putBoolean(PREF_ANDROID_12_OFF, off).apply()
+    }
 
     fun rememberAndroid12(context: Context, off: Boolean) {
         context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putBoolean(PREF_ANDROID_12_OFF, off).apply()
