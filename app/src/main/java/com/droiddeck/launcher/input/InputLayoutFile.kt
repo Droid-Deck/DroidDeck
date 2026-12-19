@@ -75,6 +75,7 @@ internal object InputLayoutFile {
             elements.put(JSONObject()
                 .put("type", when (e.kind) { InputElementKind.DPAD -> "D_PAD"; InputElementKind.STICK -> "STICK"; else -> "BUTTON" })
                 .put("shape", shape).put("customColor", 0).put("bindings", binds).put("scale", scale.toDouble())
+                .apply { if (!directional && shape != "CIRCLE") put("aspect", (e.width * width / sizePx).toDouble()) }
                 .put("x", (e.x + e.width / 2).toDouble()).put("y", (e.y + e.height / 2).toDouble())
                 .put("toggleSwitch", e.toggle).put("swipeable", false)
                 .put("text", if (e.icon != 0 || e.image.isNotEmpty()) "" else e.name).put("iconId", 0)
@@ -119,7 +120,7 @@ internal object InputLayoutFile {
                 text = element.optString("text").trim().take(24),
                 opacity = element.optDouble("opacity", 1.0).toFloat().takeIf { it.isFinite() }?.coerceIn(.2f, 1f) ?: 1f,
                 shape = shape, toggle = element.optBoolean("toggleSwitch"),
-                ratio = if (shape == 3 || shape == 0) 2f else 0f)
+                ratio = if (shape == 3 || shape == 0) element.optDouble("aspect", 2.0).toFloat().takeIf { it.isFinite() && it > 0f }?.coerceIn(.5f, 8f) ?: 2f else 0f)
             // Preserve main's import behavior: accept the first 64 usable controls.
             if (keys.size == 64) break
         }

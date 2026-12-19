@@ -36,6 +36,7 @@ class InputLayoutFileTest {
             assertEquals(before.x + before.width / 2, after.x + after.width / 2, .002f)
             assertEquals(before.y + before.height / 2, after.y + after.height / 2, .002f)
             assertEquals(before.height, after.height, .005f)
+            assertEquals(before.width, after.width, .005f)
             assertEquals(before.toggle, after.toggle)
             assertEquals(before.opacity, after.opacity, .001f)
         }
@@ -49,6 +50,18 @@ class InputLayoutFileTest {
         assertEquals(InputAction.Directions(17, 32, 31, 30), codes[3])
         InputLibraries.update(context) { it.withLayout(imported).withPreset(actions).chooseLayout(InputProfile.GAME, InputRole.PRIMARY, imported.id) }
         assertEquals(imported.id, InputLibraries.read(context).layout(InputProfile.GAME, InputRole.PRIMARY)!!.id)
+    }
+
+    @Test fun externalRectButtonsOfEqualScaleShareWidthAndTwoToOneAspect() {
+        val raw = """{"id":0,"name":"External","elements":[
+            {"type":"BUTTON","shape":"RECT","bindings":["KEY_SPACE"],"scale":1.0,"x":0.3,"y":0.3,"text":"Handbrake"},
+            {"type":"BUTTON","shape":"ROUND_RECT","bindings":["KEY_C"],"scale":1.0,"x":0.6,"y":0.6,"text":""}
+        ]}"""
+        val (layout, _) = import(raw)!!
+        val (labelled, plain) = layout.elements
+        assertEquals(labelled.width, plain.width, .002f)
+        assertEquals(labelled.height, plain.height, .002f)
+        assertEquals(2f, labelled.width * 1000f / (labelled.height * 500f), .05f)
     }
 
     @Test fun importsOlderDroidDeckAndWinlatorFiles() {
