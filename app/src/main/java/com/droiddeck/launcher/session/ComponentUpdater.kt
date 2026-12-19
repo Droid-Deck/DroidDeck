@@ -107,8 +107,12 @@ object ComponentUpdater {
         if (ls.strings("bad").contains(target)) return@synchronized
         if (ls.optString("current") == target) {
             ls.put("generation", maxOf(ls.optLong("generation", -1L), generation))
-            ls.obj("previousByProton").put(proton.id, previous.ifEmpty { ComponentUpdates.ORIGINAL })
-            ls.obj("sinceByProton").put(proton.id, latestStamp(context))
+            val previousByProton = ls.obj("previousByProton")
+            val sinceByProton = ls.obj("sinceByProton")
+            if (!previousByProton.has(proton.id)) {
+                previousByProton.put(proton.id, previous.ifEmpty { ComponentUpdates.ORIGINAL })
+                sinceByProton.put(proton.id, latestStamp(context))
+            }
             save(context, state)
             return@synchronized
         }
