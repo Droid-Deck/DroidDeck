@@ -1,18 +1,18 @@
-/* SPDX-License-Identifier: GPL-3.0-or-later */
+// SPDX-License-Identifier: GPL-3.0-or-later
 
-/* lsfg_npu_params: the rounding directions of alpha's 8-bit weights, chosen on synthetic pictures.
- *
- * A weight rounded to the nearest of 255 steps is off by up to half a step, and over 36 or 72 correlated taps those
- * errors add up. For each output channel this picks, weight by weight, the step below or above so that the layer's
- * output error has the least variance over the windows it sees (coordinate descent on r'Cr + 2r'g: C the covariance of
- * the windows, g their covariance with the error the earlier layers already made), and moves the bias to cancel the
- * mean. Layers go in order, each on the output of the fitted layers before it.
- *
- * The pictures are the caller's and one nearly black one: most of a fade to black is exactly 0, and without such a picture
- * the features of a black frame come out a code or two off.
- *
- * Every picture is integer arithmetic, every moment an exact integer or a double sum in a fixed order: the result is
- * the same on every platform. Compile with -ffp-contract=off. */
+// lsfg_npu_params: the rounding directions of alpha's 8-bit weights, chosen on synthetic pictures.
+//
+// A weight rounded to the nearest of 255 steps is off by up to half a step, and over 36 or 72 correlated taps those
+// errors add up. For each output channel this picks, weight by weight, the step below or above so that the layer's
+// output error has the least variance over the windows it sees (coordinate descent on r'Cr + 2r'g: C the covariance of
+// the windows, g their covariance with the error the earlier layers already made), and moves the bias to cancel the
+// mean. Layers go in order, each on the output of the fitted layers before it.
+//
+// The pictures are the caller's and one nearly black one: most of a fade to black is exactly 0, and without such a picture
+// the features of a black frame come out a code or two off.
+//
+// Every picture is integer arithmetic, every moment an exact integer or a double sum in a fixed order: the result is
+// the same on every platform. Compile with -ffp-contract=off.
 #include "lsfg_npu_params_int.h"
 
 #include <math.h>
@@ -23,7 +23,7 @@
 #define BLOCK 4096
 #define MAX_D 72
 
-/* one activation: planar 8-bit channels with a border of one zero texel */
+// one activation: planar 8-bit channels with a border of one zero texel
 typedef struct { int w, h, ch; uint8_t* p; } plane;
 static uint8_t* at(const plane* a, int c, int y) { return a->p + ((size_t)c * (size_t)(a->h + 2) + (size_t)(y + 1)) * (size_t)(a->w + 2) + 1; }
 static int plane_new(plane* a, int w, int h, int ch) {
@@ -32,7 +32,7 @@ static int plane_new(plane* a, int w, int h, int ch) {
     return a->p ? 0 : -1;
 }
 
-/* the moments of one output channel's live windows */
+// the moments of one output channel's live windows
 typedef struct { uint64_t c[MAX_D][MAX_D], s[MAX_D]; double g[MAX_D], cs; int64_t n; } moments;
 
 static uint32_t dot_u8(const uint8_t* a, const uint8_t* b, int n) {
@@ -51,7 +51,7 @@ static double dot_ud(const uint8_t* a, const double* c, int n) {   /* eight lane
 
 typedef struct { uint8_t r[MAX_D][BLOCK], q[MAX_D][BLOCK], live[MAX_D][BLOCK]; double t[BLOCK], c[BLOCK]; int n; } block;
 
-/* a block of windows (reference and fitted inputs) into the moments of every output channel */
+// a block of windows (reference and fitted inputs) into the moments of every output channel
 static void flush(block* b, const lnp_conv* cv, moments* m) {
     int D = 9 * cv->cin, n = b->n;
     b->n = 0;
@@ -79,7 +79,7 @@ static void flush(block* b, const lnp_conv* cv, moments* m) {
     }
 }
 
-/* every step-th window of one image, in raster order */
+// every step-th window of one image, in raster order
 static void windows(const plane* r, const plane* q, const lnp_conv* cv, int stride, int step, block* b, moments* m) {
     int oh = (r->h + stride - 1) / stride, ow = (r->w + stride - 1) / stride;
     for (int i = 0; i < oh * ow; i += step) {
@@ -93,7 +93,7 @@ static void windows(const plane* r, const plane* q, const lnp_conv* cv, int stri
 
 static double round_away(double v) { return v > 0 ? floor(v + 0.5) : v < 0 ? -floor(-v + 0.5) : v; }
 
-/* one output channel's rounding directions and bias from its moments */
+// one output channel's rounding directions and bias from its moments
 static int fit_channel(const lnp_conv* cv, int o, const moments* m, lnp_q8* q) {
     int D = 9 * cv->cin;
     if (m->n < 200) return 0;   /* a channel that is always saturated keeps the nearest rounding */
@@ -129,7 +129,7 @@ static int fit_channel(const lnp_conv* cv, int o, const moments* m, lnp_q8* q) {
     return 0;
 }
 
-/* the layer on an activation: with the real weights (q NULL: what the shader stores) or the fixed-point ones */
+// the layer on an activation: with the real weights (q NULL: what the shader stores) or the fixed-point ones
 static int apply(const plane* x, const lnp_conv* cv, const lnp_q8* q, int stride, plane* out) {
     int oh = (x->h + stride - 1) / stride, ow = (x->w + stride - 1) / stride;
     double* acc = (double*)malloc((size_t)ow * sizeof *acc);
@@ -155,7 +155,7 @@ static int apply(const plane* x, const lnp_conv* cv, const lnp_q8* q, int stride
     return 0;
 }
 
-/* the fit on exactly these pictures */
+// the fit on exactly these pictures
 static int fit_pictures(const lnp_conv cv[4], lnp_q8 q[4], uint8_t* const* pics, int npics, int W, int H, int step, lnp_err* e) {
     int n = npics * FIT_LEVELS, bad = 0, range = 0;
     plane* r = (plane*)calloc((size_t)n, sizeof *r);   /* the shaders' activations, and the fitted chain's */
@@ -195,13 +195,13 @@ static int fit_pictures(const lnp_conv cv[4], lnp_q8 q[4], uint8_t* const* pics,
     return bad ? lnp_fail(e, LSFG_NPU_PARAMS_ENOMEM, "out of memory (the rounding fit)") : 0;
 }
 
-/* one period of a smooth wave, -1024..1024, from a 32-bit phase (a parabola per half period) */
+// one period of a smooth wave, -1024..1024, from a 32-bit phase (a parabola per half period)
 static int wave(uint32_t phase) {
     int32_t x = (int32_t)(phase >> 16) - 32768;
     return (int)((int64_t)x * (32768 - (x < 0 ? -x : x)) / 262144);
 }
 
-/* dark: black for the top three quarters, then fading in to 1/16 of the brightness at the bottom */
+// dark: black for the top three quarters, then fading in to 1/16 of the brightness at the bottom
 static void picture(uint8_t* img, int W, int H, uint32_t seed, int dark) {
     const uint32_t rad = 683565276u;   /* one radian of phase */
     uint32_t s = seed * 2654435769u;
