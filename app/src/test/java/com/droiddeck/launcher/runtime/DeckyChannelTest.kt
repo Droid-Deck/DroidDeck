@@ -49,6 +49,10 @@ class DeckyChannelTest {
         assertEquals(true, DeckyManager.isUpgrade("v3.2.2", "v3.2.3"))
         assertEquals(true, DeckyManager.isUpgrade("v3.2.3", "v3.10.0"))
         assertEquals(true, DeckyManager.isUpgrade("installed", "v3.2.3"))
+        assertEquals(false, DeckyManager.isUpgrade("v3.4.0-pre2", "v3.4.0-pre1"))
+        assertEquals(false, DeckyManager.isUpgrade("v3.4.0", "v3.4.0-pre1"))
+        assertEquals(true, DeckyManager.isUpgrade("v3.4.0-pre1", "v3.4.0-pre2"))
+        assertEquals(true, DeckyManager.isUpgrade("v3.4.0-pre1", "v3.4.0"))
     }
 
     private fun json(tag: String, prerelease: Boolean) =

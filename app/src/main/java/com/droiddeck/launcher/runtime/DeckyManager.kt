@@ -74,7 +74,13 @@ object DeckyManager {
             val y = b.getOrElse(i) { 0 }
             if (x != y) return y > x
         }
-        return true
+        return preRank(candidate) > preRank(installed)
+    }
+
+    private fun preRank(tag: String): Int {
+        val pre = tag.substringAfter('-', "")
+        if (pre.isEmpty()) return Int.MAX_VALUE
+        return Regex("\\d+").find(pre)?.value?.toIntOrNull() ?: 0
     }
 
     private fun versionParts(tag: String): List<Int> =
