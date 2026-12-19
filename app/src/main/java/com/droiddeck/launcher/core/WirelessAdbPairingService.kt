@@ -421,7 +421,7 @@ class WirelessAdbPairingService : Service() {
         fun notificationsEnabled(context: Context): Boolean =
             context.getSystemService(NotificationManager::class.java)?.areNotificationsEnabled() != false && !channelBlocked(context)
 
-        /** Either the keypad or the standard reply channel can submit a pairing code. */
+        //  Either the keypad or the standard reply channel can submit a pairing code.
         fun channelBlocked(context: Context): Boolean {
             val manager = context.getSystemService(NotificationManager::class.java) ?: return false
             return manager.getNotificationChannel(CHANNEL_ID)?.importance == NotificationManager.IMPORTANCE_NONE &&
