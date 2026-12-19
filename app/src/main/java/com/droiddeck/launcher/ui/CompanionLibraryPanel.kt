@@ -149,14 +149,14 @@ internal class CompanionJobs(private val scope: CoroutineScope) {
 
     fun noticeFor(visit: CompanionVisit): String? = note.takeIf { jobVisit == visit }
 
-    fun run(label: String, visit: CompanionVisit? = null, body: () -> String?) {
+    fun run(label: String, visit: CompanionVisit? = null, onSuccess: () -> Unit = {}, body: () -> String?) {
         if (busy != null) return
         jobVisit = visit
         busy = label
         note = null
         scope.launch {
             note = try {
-                withContext(Dispatchers.IO) { body() }
+                withContext(Dispatchers.IO) { body() }.also { onSuccess() }
             } catch (error: Exception) {
                 error.message ?: error.javaClass.simpleName
             } finally {
@@ -191,10 +191,14 @@ internal fun CompanionLibraryPanel(
     // Turning a package on shows its page, unless the list must stay to say the game needs a restart.
     fun work(label: String, body: ((Boolean) -> Unit) -> String?) {
         val generation = pickerGame.generation
-        jobs.run(label, CompanionVisit(appId, generation)) {
-            body { open ->
-                if (currentApp() == appId && pickerGame.generation == generation) CompanionUi.libraryOpen.value = open
+        var requestedOpen: Boolean? = null
+        jobs.run(label, CompanionVisit(appId, generation), onSuccess = {
+            // Check and change the picker together on the UI thread, after package work completes.
+            if (currentApp() == appId && pickerGame.generation == generation) {
+                requestedOpen?.let { CompanionUi.libraryOpen.value = it }
             }
+        }) {
+            body { requestedOpen = it }
         }
     }
     val restartNote = stringResource(R.string.companion_restart_game)

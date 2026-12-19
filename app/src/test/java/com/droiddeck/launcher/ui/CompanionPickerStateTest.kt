@@ -4,6 +4,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertSame
 import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -55,8 +56,11 @@ class CompanionPickerStateTest {
         picker.observe(100)
         val first = CompanionVisit(100, picker.generation)
         val jobs = CompanionJobs(this)
-        jobs.run("Package", first) { "Restart" }
+        val ownerThread = Thread.currentThread()
+        var callbackThread: Thread? = null
+        jobs.run("Package", first, onSuccess = { callbackThread = Thread.currentThread() }) { "Restart" }
         coroutineContext[Job]!!.children.toList().forEach { it.join() }
+        assertSame(ownerThread, callbackThread)
         assertEquals("Restart", jobs.noticeFor(first))
         assertNull(jobs.noticeFor(CompanionVisit(101, picker.generation)))
         assertFalse(picker.shouldClose(100, true, false, jobs.noticeFor(first) != null))
