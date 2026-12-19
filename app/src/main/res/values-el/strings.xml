@@ -647,7 +647,7 @@
     <string name="perf_menu_fan_off_hint">Το Game Space ενεργοποιεί τον ανεμιστήρα όσο το DroidDeck είναι ανοιχτό. Αυτό τον κρατά κλειστό στην αρχική οθόνη και στα μενού του Steam. Η ρύθμιση ανεμιστήρα του Game Space ισχύει ξανά μόλις ξεκινήσει ένα παιχνίδι.</string>
     <string name="perf_fixes">Διορθώσεις συνεδρίας</string>
     <string name="perf_sysmem">Turnip: απόδοση sysmem</string>
-    <string name="perf_sysmem_hint">Ισχύει για το πρόγραμμα-πελάτη Steam. Απαιτείται σε Adreno 710/720.</string>
+    <string name="perf_sysmem_hint">Ισχύει για τις συνεδρίες, όχι για τα παιχνίδια. Απαιτείται σε Adreno 710/720.</string>
     <string name="perf_xalia">Παράβλεψη του βοηθού xalia του Steam</string>
     <string name="perf_fastsync">droiddeck-ntsync</string>
     <string name="perf_fastsync_hint">Ένα υποκατάστατο σε επίπεδο χρήστη για το πρόγραμμα οδήγησης ntsync του Linux. Όσο είναι ενεργό, το Proton το χρησιμοποιεί αντί για το droiddeck-esync και το droiddeck-fsync. Λειτουργεί με Proton Experimental ARM64, GE-Proton και proton-cachyos. Εφαρμόζεται στην επόμενη συνεδρία.</string>

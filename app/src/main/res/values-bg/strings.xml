@@ -647,7 +647,7 @@
     <string name="perf_menu_fan_off_hint">Game Space пуска вентилатора винаги, когато DroidDeck е отворен. Тази опция го държи изключен на началния екран и в менютата на Steam. Настройката за вентилатора на Game Space важи отново, щом започне игра.</string>
     <string name="perf_fixes">Корекции на сесията</string>
     <string name="perf_sysmem">Turnip: рендиране sysmem</string>
-    <string name="perf_sysmem_hint">Прилага се за клиента на Steam. Изисква се при Adreno 710/720.</string>
+    <string name="perf_sysmem_hint">Прилага се за сесиите, не за игрите. Изисква се при Adreno 710/720.</string>
     <string name="perf_xalia">Пропускане на помощника xalia на Steam</string>
     <string name="perf_fastsync">droiddeck-ntsync</string>
     <string name="perf_fastsync_hint">Заместител на потребителско ниво за драйвера ntsync на Linux. Докато е включен, Proton го използва вместо droiddeck-esync и droiddeck-fsync. Работи с Proton Experimental ARM64, GE-Proton и proton-cachyos. Прилага се от следващата сесия.</string>

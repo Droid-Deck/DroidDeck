@@ -649,7 +649,7 @@
     <string name="perf_menu_fan_off_hint">Game Space pornește ventilatorul cât timp DroidDeck este deschis. Opțiunea îl ține oprit pe ecranul principal și în meniurile Steam. Setarea de ventilator din Game Space se aplică din nou când începe un joc.</string>
     <string name="perf_fixes">Remedieri de sesiune</string>
     <string name="perf_sysmem">Turnip: randare sysmem</string>
-    <string name="perf_sysmem_hint">Se aplică clientului Steam. Necesară pe Adreno 710/720.</string>
+    <string name="perf_sysmem_hint">Se aplică sesiunilor, nu jocurilor. Necesară pe Adreno 710/720.</string>
     <string name="perf_xalia">Omite asistentul xalia al Steam</string>
     <string name="perf_fastsync">droiddeck-ntsync</string>
     <string name="perf_fastsync_hint">Un substitut la nivel de utilizator pentru driverul Linux ntsync. Cât timp este activ, Proton îl folosește în locul droiddeck-esync și droiddeck-fsync. Funcționează cu Proton Experimental ARM64, GE-Proton și proton-cachyos. Se aplică la sesiunea următoare.</string>

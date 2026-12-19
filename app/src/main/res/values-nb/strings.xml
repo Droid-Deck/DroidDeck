@@ -647,7 +647,7 @@
     <string name="perf_menu_fan_off_hint">Game Space kjører viften når DroidDeck er åpen. Dette holder den av på startskjermen og i Steams menyer. Viftevalget i Game Space gjelder igjen når et spill starter.</string>
     <string name="perf_fixes">Sesjonsfikser</string>
     <string name="perf_sysmem">Turnip: sysmem-rendering</string>
-    <string name="perf_sysmem_hint">Gjelder Steam-klienten. Påkrevd på Adreno 710/720.</string>
+    <string name="perf_sysmem_hint">Gjelder økter, ikke spill. Påkrevd på Adreno 710/720.</string>
     <string name="perf_xalia">Hopp over Steams xalia-hjelper</string>
     <string name="perf_fastsync">droiddeck-ntsync</string>
     <string name="perf_fastsync_hint">En erstatning i brukerrom for Linux-driveren ntsync. Mens dette er på, bruker Proton den i stedet for droiddeck-esync og droiddeck-fsync. Fungerer med Proton Experimental ARM64, GE-Proton og proton-cachyos. Gjelder fra neste sesjon.</string>
