@@ -1,8 +1,6 @@
-/*
- * Derived from the AAudio engine of DirectAudio's relay helper (directaudio-relay.c) by The412Banner.
- *
- * SPDX-License-Identifier: LGPL-2.1-or-later
- */
+// Derived from the AAudio engine of DirectAudio's relay helper (directaudio-relay.c) by The412Banner.
+//
+// SPDX-License-Identifier: LGPL-2.1-or-later
 #ifdef HAVE_CONFIG_H
 #include <config.h>
 #endif
