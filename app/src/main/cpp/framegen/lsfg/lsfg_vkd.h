@@ -32,6 +32,7 @@ struct LsfgVkDispatch {
     PFN_vkDestroyPipelineLayout       DestroyPipelineLayout       = nullptr;
     PFN_vkDestroySampler              DestroySampler              = nullptr;
     PFN_vkDestroyShaderModule         DestroyShaderModule         = nullptr;
+    PFN_vkDeviceWaitIdle              DeviceWaitIdle              = nullptr;
     PFN_vkFreeMemory                  FreeMemory                  = nullptr;
     PFN_vkGetBufferMemoryRequirements GetBufferMemoryRequirements = nullptr;
     PFN_vkGetImageMemoryRequirements  GetImageMemoryRequirements  = nullptr;

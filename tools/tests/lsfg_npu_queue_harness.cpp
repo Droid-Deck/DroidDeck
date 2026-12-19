@@ -1,6 +1,7 @@
 /* The queue of lsfg_npu_host.cpp with the engine's real worker (lsfg_npu_pipe.c), a service that answers here, and a GPU whose
  * fences the cases signal. test_lsfg_npu_queue.py puts the small classes below in the place of the LSFG chain's headers. */
 #include "lsfg_npu_host.hpp"
+#include "lsfg_engine.h"
 
 #include <fcntl.h>
 #include <sys/stat.h>
@@ -449,6 +450,27 @@ static void off() {
     const uint32_t drops = chain.queueDrops;
     host.detach();
     assert(settles > 0 && chain.queueDrops == drops + 1);
+}
+
+/* The NPU path off while LSFG queues its frames on the GPU: the engine lets go of the host every frame. Only a host that holds something
+ * waits for the GPU's queue; an empty one would otherwise wait for each frame's whole GPU pass. detach() itself always waits. */
+static void offEachFrame() {
+    run(10);
+    frame(); frame(); frame();
+    gpu(1000);
+    const int before = settles;
+    const uint32_t drops = chain.queueDrops;
+    assert(host.detachIfAttached());
+    assert(settles == before + 1 && chain.queueDrops == drops + 1 && !host.queueReady(true));
+    for (int i = 0; i < 100; i++) assert(host.detachIfAttached());
+    assert(settles == before + 1);
+    host.detach();   // the destructor and the chain's rebuild
+    assert(settles == before + 2);
+    host.ensure(&chain, extent, shaders, VK_FORMAT_R8G8B8A8_UNORM);   // (attach() begins with a detach() of its own)
+    assert(host.queues());
+    const int attached = settles;
+    assert(host.detachIfAttached() && settles == attached + 1);
+    assert(host.detachIfAttached() && settles == attached + 1);
 }
 
 /* Frames that cannot be queued in between: neither order is left waiting for the other. */
@@ -1237,6 +1259,26 @@ static void hud_hold_t2_unoffered() {
     for (int i = 0; i < 4; i++) close(pool.outFds[i]);
 }
 
+static void gpuHistory() {
+    Engine engine;
+    assert(engine.init(device.Handle(), device.PhysicalHandle(), "test"));
+    engine.configure(2, 0, 1.0f, 60.0f);
+    assert(engine.prepare(64, 32, VK_FORMAT_R8G8B8A8_UNORM));
+    uint64_t frame = 0;
+    while (frame < 12 && !engine.plan(1, frame + 1)) {
+        engine.process((VkCommandBuffer)1, (VkImage)1, 64, 32, 0);
+        ++frame;
+    }
+    assert(frame < 12 && copyImageCalls > 0);
+    const int copies = copyImageCalls, shared = LsfgChain::sharedCalls;
+    engine.process((VkCommandBuffer)1, (VkImage)1, 64, 32, 0);
+    assert(copyImageCalls == copies + 1);
+    assert(LsfgChain::sharedCalls == shared + 1 && LsfgChain::sharedFrame == frame);
+    assert(engine.plan(1, frame + 2) == 1);
+    engine.process((VkCommandBuffer)1, (VkImage)1, 64, 32, 1);
+    assert(LsfgChain::sharedFrame == frame + 1);
+}
+
 int main(int argc, char** argv) {
     assert(argc == 2);
     const std::string name = argv[1];
@@ -1253,6 +1295,10 @@ int main(int argc, char** argv) {
     vkd.CreateSampler = createSampler; vkd.DestroySampler = destroySampler;
     vkd.CmdBindPipeline = cmdBindPipeline; vkd.CmdBindDescriptorSets = cmdBindDescriptorSets;
     vkd.CmdDispatch = cmdDispatch;
+    if (name == "gpu-history") {
+        gpuHistory();
+        return 0;
+    }
     host.init(device);
     if (name == "disabled") {
         host.configure(false, "/dsp", "/params");
@@ -1268,6 +1314,7 @@ int main(int argc, char** argv) {
     else if (name == "pause") standstill();
     else if (name == "motion") motion();
     else if (name == "off") off();
+    else if (name == "off_each_frame") offEachFrame();
     else if (name == "between") between();
     else if (name == "fit") fit();
     else if (name == "unopened") unopened();

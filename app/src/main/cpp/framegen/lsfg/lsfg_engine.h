@@ -77,7 +77,8 @@ private:
 
     bool historyFresh() const { return haveCopied_ && lastCopiedCount_ + 1 == frameCount_; }
 
-    bool followEveryFrame() const { return warm_ && pacer_.Config().target_rate != 0; }
+    /* The display layer can leave out all of a frame's images; the next frame still needs this one. */
+    bool followEveryFrame() const { return warm_ && (generating_ || pacer_.Config().target_rate != 0); }
 
     Device      device_{};
     std::string cachePath_;

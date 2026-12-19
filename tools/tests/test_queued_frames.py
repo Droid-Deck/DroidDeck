@@ -7,7 +7,10 @@ import subprocess
 import tempfile
 import unittest
 
-from test_vk_terminal_callers import vulkan_include
+if __package__:
+    from .test_vk_terminal_callers import vulkan_include
+else:
+    from test_vk_terminal_callers import vulkan_include
 
 ROOT = Path(__file__).resolve().parents[2]
 SRC = ROOT / 'app/src/main/cpp/waylandcomp/src'
@@ -102,6 +105,10 @@ class QueuedFramesTest(unittest.TestCase):
 
     def test_a_light_filter_upscales_every_picture_when_it_is_shown(self):
         self.check('upscale')
+
+    def test_tier1_retries_a_pending_vulkan_output_after_a_failed_sync_query(self):
+        self.check('tier1-pending')
+        self.check('tier1-direct-pending')
 
     def test_tier1_direct_compose_and_direct_generate_skip_redundant_blits(self):
         self.check('direct-tier1')

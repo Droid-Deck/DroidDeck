@@ -170,6 +170,7 @@ class DdfgFlowLevelsTest(unittest.TestCase):
 #include <stdint.h>
 #include <string.h>
 #include "framegen_bridge.h"
+#include "framegen_fit.h"
 #include "framegen_engine.h"
 #include "vk_loader.h"
 #include "vk_present.h"
@@ -177,12 +178,13 @@ class DdfgFlowLevelsTest(unittest.TestCase):
 static uintptr_t next_handle = 1;
 static int timing_submits, timing_completes, timing_aborts, generated_calls;
 static uint32_t plan_count;
+static int plans, inputs, failed_wait, wait_calls, stops, destroys, reject_format;
 
 void droiddeck_log(const char *tag, const char *fmt, ...) { (void)tag; (void)fmt; }
 uint64_t droiddeck_game_frames(void) { return 0; }
 int vkp_completion_unknown(void) { return 0; }
-int vkp_framegen_wait_idle(void) { return 1; }
-int vkp_queue_supported(void) { return 0; }
+int vkp_framegen_wait_idle(void) { wait_calls++; return !failed_wait; }
+int vkp_queue_supported(void) { return 1; }
 void vkp_effects_forget_image(VkImage img) { (void)img; }
 VkImageView vkp_effects_framegen_image_view(VkImage img, int w, int h, VkFormat fmt) {
     (void)img; (void)w; (void)h; (void)fmt; return VK_NULL_HANDLE;
@@ -202,17 +204,19 @@ const char *fge_caps_reason(int kind) { (void)kind; return "ok"; }
 int fge_format_ok(int kind, VkFormat fmt) { (void)kind; (void)fmt; return 1; }
 int fge_engine_available(int kind) { (void)kind; return 1; }
 int fge_start(int kind, const char *cache) { (void)kind; (void)cache; return 0; }
-void fge_stop(void) {}
-int fge_unavailable(void) { return 0; }
+void fge_stop(void) { stops++; }
+int fge_unavailable(void) { return reject_format; }
 int fge_configure(uint32_t m, uint32_t t, float f, float hz, int model, int preset) {
     (void)m; (void)t; (void)f; (void)hz; (void)model; (void)preset; return 1;
 }
-int fge_prepare(uint32_t w, uint32_t h, VkFormat fmt) { (void)w; (void)h; (void)fmt; return 1; }
+int fge_prepare(uint32_t w, uint32_t h, VkFormat fmt) { (void)w; (void)h; (void)fmt; return !reject_format; }
 uint32_t fge_plan(uint32_t cap, uint64_t seq, float rate) {
+    plans++;
     (void)seq; (void)rate; return plan_count < cap ? plan_count : cap;
 }
 void fge_process(VkCommandBuffer cmd, VkImage s, VkImageView sv, uint32_t w, uint32_t h,
                  VkFormat fmt, uint64_t seq, uint32_t gens) {
+    inputs++;
     (void)cmd; (void)s; (void)sv; (void)w; (void)h; (void)fmt; (void)seq; (void)gens;
 }
 void fge_generate(VkCommandBuffer cmd, uint32_t g, uint32_t count, VkImage img, VkImageView view,
@@ -274,7 +278,7 @@ const char *fge_build_info(void) { return "test"; }
 static VkResult create_image(VkDevice d, const VkImageCreateInfo *ci, const VkAllocationCallbacks *a, VkImage *out) {
     (void)d; (void)ci; (void)a; *out = (VkImage)++next_handle; return VK_SUCCESS;
 }
-static void destroy_image(VkDevice d, VkImage i, const VkAllocationCallbacks *a) { (void)d; (void)i; (void)a; }
+static void destroy_image(VkDevice d, VkImage i, const VkAllocationCallbacks *a) { destroys++; (void)d; (void)i; (void)a; }
 static VkResult create_view(VkDevice d, const VkImageViewCreateInfo *ci, const VkAllocationCallbacks *a, VkImageView *out) {
     (void)d; (void)ci; (void)a; *out = (VkImageView)++next_handle; return VK_SUCCESS;
 }
@@ -349,13 +353,43 @@ int main(void) {
     assert(vkp_framegen_run((VkCommandBuffer)1, (VkImage)1, VK_NULL_HANDLE, 1280, 720, VK_FORMAT_R8G8B8A8_UNORM, gens) == 3);
     assert(timing_aborts == 2);
 
+    vkp_framegen_timing_completed();
+    vkp_framegen_set_engine(VKP_FG_ENGINE_LSFG);
+    vkp_framegen_set_lsfg_cache_path("test");
+    vkp_framegen_set_armed(1, 2, 0);
+    assert(vkp_framegen_run((VkCommandBuffer)1, (VkImage)1, VK_NULL_HANDLE, 1280, 720, VK_FORMAT_R8G8B8A8_UNORM, gens) == 0);
+    struct framegen_cadence game = {0};
+    plans = inputs = generated_calls = 0;
+    for (int i = 0; i < 60; i++) {
+        vkp_framegen_set_room(framegen_room(&game, i + 1, i / 2, i * 1000000000LL / 60, 60000));
+        int n = vkp_framegen_run((VkCommandBuffer)1, (VkImage)1, VK_NULL_HANDLE, 1280, 720, VK_FORMAT_R8G8B8A8_UNORM, gens);
+        assert(n == !(i % 2));
+        vkp_framegen_timing_completed();
+    }
+    assert(plans == 30 && inputs == 30 && generated_calls == 30);
+
+    failed_wait = 1;
+    wait_calls = stops = destroys = 0;
+    vkp_framegen_set_room(0);
+    assert(!vkp_framegen_run((VkCommandBuffer)1, (VkImage)1, VK_NULL_HANDLE, 640, 360, VK_FORMAT_R8G8B8A8_UNORM, gens));
+    assert(wait_calls == 1 && !stops && !destroys && plans == 30);
+    vkp_framegen_set_engine(VKP_FG_ENGINE_LSFG);
+    reject_format = 1;
+    assert(!vkp_framegen_run((VkCommandBuffer)1, (VkImage)1, VK_NULL_HANDLE, 640, 360, VK_FORMAT_R16G16B16A16_SFLOAT, gens));
+    assert(wait_calls == 2 && !stops && !destroys);
+    vkp_framegen_set_engine(VKP_FG_ENGINE_DDFG);
+    assert(!vkp_framegen_run((VkCommandBuffer)1, (VkImage)1, VK_NULL_HANDLE, 640, 360, VK_FORMAT_R8G8B8A8_UNORM, gens));
+    assert(wait_calls == 3 && !stops && !destroys);
+    failed_wait = reject_format = 0;
+    assert(!vkp_framegen_run((VkCommandBuffer)1, (VkImage)1, VK_NULL_HANDLE, 640, 360, VK_FORMAT_R8G8B8A8_UNORM, gens));
+    assert(wait_calls == 4 && stops == 1 && destroys == 1);
     vkp_framegen_device_lost();
     return 0;
 }
 '''
         with tempfile.TemporaryDirectory(prefix="droiddeck-ddfg-bridge-") as tmp:
             folder = Path(tmp)
-            for name in ("framegen_bridge.c", "framegen_bridge.h", "framegen_engine.h"):
+            for name in ("framegen_bridge.c", "framegen_bridge.h", "framegen_engine.h", "framegen_fit.h"):
                 shutil.copy(src / name, folder / name)
             (folder / "vk_loader.h").write_text(
                 "#include <vulkan/vulkan.h>\n"

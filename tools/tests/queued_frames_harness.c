@@ -87,7 +87,19 @@ int present_quarantined(void) { return vkp_completion_unknown(); }
 #include <time.h>
 int test_clock(clockid_t id, struct timespec *t);
 #define clock_gettime test_clock
+#include <sys/ioctl.h>
+#include <linux/sync_file.h>
+#include <errno.h>
+int fail_sync_query;
+static int layer_ioctl(int fd, unsigned long request, void *arg) {
+    if (request != SYNC_IOC_FILE_INFO) return ioctl(fd, request, arg);
+    if (fail_sync_query) { errno = EIO; return -1; }
+    ((struct sync_file_info *)arg)->status = 1;
+    return 0;
+}
+#define ioctl layer_ioctl
 #include "sc_layer.c"
+#undef ioctl
 #include <assert.h>
 
 void ordinary_targets(void) {
@@ -386,7 +398,10 @@ static VkResult submit(VkQueue q, uint32_t n, const VkSubmitInfo *s, VkFence f) 
     nuses = 0;
     return VK_SUCCESS;
 }
+extern int fail_sync_query;
+static int pending_output;
 static VkResult wait_fences(VkDevice d, uint32_t n, const VkFence *f, VkBool32 all, uint64_t t) {
+    if (!t && pending_output) return VK_TIMEOUT;
     const uintptr_t i = (uintptr_t)*f;
     if (fences[i].signalled) return VK_SUCCESS;
     if (!t) return VK_TIMEOUT;
@@ -539,6 +554,7 @@ int vkp_framegen_run(VkCommandBuffer c, VkImage s, VkImageView v, int w, int h, 
     return 0;
 }
 int vkp_framegen_queues(void) { return engine_on || t2_on; }
+int vkp_framegen_pass_queues(void) { return 0; }
 void adrenotools_set_context_priority(uint32_t priority) { (void)priority; }
 uint32_t adrenotools_context_priority_raised(void) { return 0; }
 int vkp_framegen_queue_ready(int make_room) {
@@ -748,7 +764,7 @@ void droiddeck_color_frame_shown(const struct droiddeck_color *c, int path, uint
 static struct vkp_draw draw;
 static void frame(void) {
     frame_number++;
-    assert(sc_layer_present_generated(&draw, 1, NULL, 64, 64, 1, NULL) >= 0);
+    assert(sc_layer_present_generated(&draw, 1, NULL, 64, 64, 1, NULL, NULL) >= 0);
 }
 static void drain(void) {
     for (int i = 0; i < 200; i++) { finish(1); sc_layer_queue_pump(0); refresh(); }
@@ -827,6 +843,23 @@ static void upscale(void) {
 }
 
 /* Tier 1 direct-compose into Queued(k) + direct-to-display-AHB LsfgGenerate skips g_scene and generated blits. */
+static void tier1_pending_output(int direct) {
+    direct_compose_on = direct;
+    layer_storage_ok(direct);
+    frame();
+    finish(1);
+    sc_layer_queue_pump(0);
+    assert(sc_layer_queue_fd() >= 0 && !nshown);
+    finish(1);
+    fail_sync_query = pending_output = 1;
+    sc_layer_queue_pump(0);
+    assert(sc_layer_queue_needs_retry() && sc_layer_queue_fd() < 0 && !nshown);
+    pending_output = 0;
+    sc_layer_queue_pump(0);
+    assert(!sc_layer_queue_needs_retry() && nshown == 3 && in_order() == 1 && !blocked && !idles);
+    assert((direct_gen_hits > 0) == direct);
+}
+
 static void direct_tier1(void) {
     direct_compose_on = 1;
     layer_storage_ok(1);
@@ -924,7 +957,7 @@ static void tier2_rot_crop(void) {
         present_set_zoom(cases[c].zoom);
         for (int i = 0; i < 4; i++) {
             frame_number++;
-            assert(sc_layer_present_generated(&draw, 1, NULL, 1280, 720, 1, NULL) >= 0);
+            assert(sc_layer_present_generated(&draw, 1, NULL, 1280, 720, 1, NULL, NULL) >= 0);
             for (int e = 0; e < 3; e++) { finish(1); sc_layer_queue_pump(0); refresh(); }
         }
         drain();
@@ -952,7 +985,7 @@ static void tier2_rot_crop(void) {
         present_set_zoom(ov_cases[c].zoom);
         for (int i = 0; i < 4; i++) {
             frame_number++;
-            assert(sc_layer_present_generated(&draw, 1, NULL, 1280, 720, 1, NULL) >= 0);
+            assert(sc_layer_present_generated(&draw, 1, NULL, 1280, 720, 1, NULL, NULL) >= 0);
             for (int e = 0; e < 3; e++) { finish(1); sc_layer_queue_pump(0); refresh(); }
         }
         drain();
@@ -1106,7 +1139,7 @@ static void refused(const char *what) {
     for (int i = 0; i < 20; i++) { frame(); finish(3); sc_layer_queue_pump(0); refresh(); }
     if (!strcmp(what, "frame")) fail_submit = 1;
     frame_number++;
-    sc_layer_present_generated(&draw, 1, NULL, 64, 64, 1, NULL);
+    sc_layer_present_generated(&draw, 1, NULL, 64, 64, 1, NULL, NULL);
     fail_submit = 0;
     frame();
     finish(2);
@@ -1390,6 +1423,8 @@ int main(int argc, char **argv) {
     else if (!strcmp(name, "uneven")) uneven();
     else if (!strcmp(name, "upscale")) upscale();
     else if (!strcmp(name, "direct-tier1")) direct_tier1();
+    else if (!strcmp(name, "tier1-pending")) tier1_pending_output(0);
+    else if (!strcmp(name, "tier1-direct-pending")) tier1_pending_output(1);
     else if (!strcmp(name, "tier2")) tier2();
     else if (!strcmp(name, "tier2-rot-crop")) tier2_rot_crop();
     else if (!strcmp(name, "tier2-fallback")) tier2_fallback();

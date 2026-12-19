@@ -10,6 +10,7 @@
 #include <dlfcn.h>
 #include <errno.h>
 #include <limits.h>
+#include <linux/sync_file.h>
 #include <math.h>
 #include <poll.h>
 #include <pthread.h>
@@ -60,6 +61,7 @@ static struct {
     void (*setOnComplete)(ASurfaceTransaction *, void *, sc_complete_fn);
     int (*prevReleaseFence)(ASurfaceTransactionStats *, ASurfaceControl *);
     int (*presentFence)(ASurfaceTransactionStats *);
+    int64_t (*latchTime)(ASurfaceTransactionStats *);
     void (*setFrameRate)(ASurfaceTransaction *, ASurfaceControl *, float, int8_t);
     void (*setFrameRateStrategy)(ASurfaceTransaction *, ASurfaceControl *, float, int8_t, int8_t);
     void (*setBufferDataSpace)(ASurfaceTransaction *, ASurfaceControl *, int32_t);
@@ -105,6 +107,7 @@ static int load_api(void) {
     SYM(setOnComplete, "ASurfaceTransaction_setOnComplete");
     SYM(prevReleaseFence, "ASurfaceTransactionStats_getPreviousReleaseFenceFd");
     SYM(presentFence, "ASurfaceTransactionStats_getPresentFenceFd");
+    SYM(latchTime, "ASurfaceTransactionStats_getLatchTime");
     SYM(setFrameRate, "ASurfaceTransaction_setFrameRate");
     SYM(setFrameRateStrategy, "ASurfaceTransaction_setFrameRateWithChangeStrategy");
     SYM(setBufferDataSpace, "ASurfaceTransaction_setBufferDataSpace");
@@ -238,6 +241,19 @@ static void t2_in_release(struct layer *l, int force_all);
 static int g_layers_ready;
 static pthread_mutex_t g_lock = PTHREAD_MUTEX_INITIALIZER;
 static int g_pending_cb;
+/* Only the compositor compares surface pointers. Android callbacks use the
+ * generation so late completions cannot debit the next window's originals. */
+static const void *g_original_owner;
+static uint64_t g_original_generation, g_original_revision;
+static int g_pending_originals;
+
+static void select_original_locked(const void *owner) {
+    if (!owner || owner == g_original_owner) return;
+    g_original_owner = owner;
+    g_original_generation++;
+    g_pending_originals = 0;
+}
+
 static unsigned g_stat_layer_frames;
 static pthread_mutex_t g_timeline_lock = PTHREAD_MUTEX_INITIALIZER;
 static int64_t g_timeline_present_ns, g_timeline_deadline_ns, g_timeline_period_ns;
@@ -281,6 +297,8 @@ static struct layer *layer_of(int id) {
 }
 
 struct complete_ctx {
+    struct sc_layer_feedback feedback;
+    uint64_t original_generation;
     ASurfaceControl *sc;
     int layer;
     int prev_slot;
@@ -441,6 +459,8 @@ static void on_complete(void *context, ASurfaceTransactionStats *stats) {
             ts->sf_busy = 0;
         }
     }
+    if (ctx->original_generation && ctx->original_generation == g_original_generation)
+        g_pending_originals--;
     if (g_pending_cb > 0) g_pending_cb--;
     if (ctx->layer >= 0 && ctx->layer < SC_LAYER_COUNT && g_layers[ctx->layer].pending_callbacks > 0)
         g_layers[ctx->layer].pending_callbacks--;
@@ -449,14 +469,22 @@ static void on_complete(void *context, ASurfaceTransactionStats *stats) {
         int fd = (stats && ctx->sc) ? api.prevReleaseFence(stats, ctx->sc) : -1;
         ahb_swapchain_layer_released(ctx->prev_token, fd);
     }
+    if (ctx->feedback.complete) {
+        const int latched = stats && (!api.latchTime || api.latchTime(stats) > 0);
+        /* A latched OnComplete also supplies an estimate when Android cannot duplicate the fence. */
+        const int fence = latched && api.presentFence ? api.presentFence(stats) : -1;
+        const int64_t completed_ns = latched ? now_ns() : 0;
+        ctx->feedback.complete(ctx->feedback.data, ctx->feedback.serial, completed_ns, fence);
+    }
     if (ctx->retire && ctx->sc) api.release(ctx->sc);
     free(ctx);
 }
 
 static int add_complete_on(ASurfaceTransaction *tx, struct layer *l, ASurfaceControl *sc,
-                           int prev_slot, void *prev_token, int retire) {
+                           int prev_slot, void *prev_token, int retire, const struct sc_layer_feedback *feedback) {
     struct complete_ctx *ctx = calloc(1, sizeof(*ctx));
     if (!ctx) return -1;
+    if (feedback) ctx->feedback = *feedback;
     ctx->sc = sc; ctx->layer = (int)(l - g_layers); ctx->prev_slot = prev_slot;
     ctx->prev_t2_in_slot = -1;
     pthread_mutex_lock(&g_lock);
@@ -467,6 +495,12 @@ static int add_complete_on(ASurfaceTransaction *tx, struct layer *l, ASurfaceCon
         ctx->prev_t2_in_generation = g_t2_in[l->cur_t2_in_slot].generation;
     }
     ctx->prev_token = prev_token; ctx->retire = retire;
+    if (feedback && feedback->owner) {
+        select_original_locked(feedback->owner);
+        g_original_revision = feedback->revision;
+        ctx->original_generation = g_original_generation;
+        g_pending_originals++;
+    }
     g_pending_cb++;
     l->pending_callbacks++;
     pthread_mutex_unlock(&g_lock);
@@ -475,7 +509,7 @@ static int add_complete_on(ASurfaceTransaction *tx, struct layer *l, ASurfaceCon
 }
 
 static int add_complete(ASurfaceTransaction *tx, struct layer *l, int prev_slot, void *prev_token, int retire) {
-    return add_complete_on(tx, l, l->sc, prev_slot, prev_token, retire);
+    return add_complete_on(tx, l, l->sc, prev_slot, prev_token, retire, NULL);
 }
 
 static AHardwareBuffer *blank_buffer(void) {
@@ -652,6 +686,11 @@ static void retire_sc(struct layer *l) {
     l->ds_applied = -1; l->md_applied = 0; l->hr_applied = -1.0f;
 }
 
+/* Slots of discarded queued frames (the game layer's) that could not have a copy of the frame's fence: parked with the fence
+ * itself, they stay taken until it signals. Each entry holds taken slots of its own, so there are never more than the pool. */
+static struct parked { int fd, n, idx[VKP_FG_MAX_GENERATIONS + 1]; } g_parked[POOL_MAX];
+static int g_parked_n;
+
 static void drain_and_free_pools(void) {
     int64_t deadline = now_ns() + 300000000LL;
     for (;;) {
@@ -670,6 +709,14 @@ static void drain_and_free_pools(void) {
             droiddeck_log("layer", "pool drain deferred for %s (%s)", l->name,
                           pending ? "SurfaceControl callbacks are pending" : "SurfaceControl retirement is deferred");
             continue;
+        }
+        if (i == SC_LAYER_GAME) {
+            for (int k = 0; k < g_parked_n; k++) {
+                struct pollfd p = {.fd = g_parked[k].fd, .events = POLLIN};
+                poll(&p, 1, 100);
+                close(g_parked[k].fd);
+            }
+            g_parked_n = 0;
         }
         for (int j = 0; j < POOL_MAX; j++) {
             struct slot *s = &l->slots[j];
@@ -843,9 +890,15 @@ static int alloc_slot(struct layer *l, struct slot *s, int w, int h, uint32_t fm
 
 static int fence_wait(int fd, int timeout_ms) {
     struct pollfd p = {.fd = fd, .events = POLLIN};
-    int r;
-    do { r = poll(&p, 1, timeout_ms); } while (r < 0 && errno == EINTR);
-    return r;
+    const int64_t deadline = timeout_ms > 0 ? now_ns() + timeout_ms * 1000000LL : 0;
+    for (;;) {
+        const int r = poll(&p, 1, timeout_ms);
+        if (r >= 0 || errno != EINTR) return r;
+        if (timeout_ms > 0) {
+            const int64_t left = deadline - now_ns();
+            timeout_ms = left > 0 ? (int)((left + 999999) / 1000000) : 0;
+        }
+    }
 }
 
 static int fence_signalled(int fd) {
@@ -858,9 +911,23 @@ static void slot_keep_fence(struct slot *s, int fd) {
     pthread_mutex_unlock(&g_lock);
 }
 
+/* Frees the parked slots whose fence has signalled. */
+static void parked_release(void) {
+    for (int k = 0; k < g_parked_n;) {
+        struct parked *p = &g_parked[k];
+        if (!fence_signalled(p->fd)) { k++; continue; }
+        pthread_mutex_lock(&g_lock);
+        for (int i = 0; i < p->n; i++) g_layers[SC_LAYER_GAME].slots[p->idx[i]].busy = 0;
+        pthread_mutex_unlock(&g_lock);
+        close(p->fd);
+        *p = g_parked[--g_parked_n];
+    }
+}
+
 static int take_free_slot(struct layer *l, int w, int h, uint32_t fmt, int *wait_fd) {
     int idx = -1, pending = -1, fd = -1;
     *wait_fd = -1;
+    if (g_parked_n) parked_release();
     g_alloc_failed = 0;
     pthread_mutex_lock(&g_lock);
     for (int i = 0; i < l->pool_n; i++) {
@@ -1141,7 +1208,7 @@ static void rollback_swap_sc(struct layer *l, ASurfaceControl *old, int was_show
 }
 
 static int present_slot_xform(struct layer *l, int idx, const int r[8], const struct droiddeck_color *color,
-                              int translucent, int transform) {
+                              int translucent, int transform, const struct sc_layer_feedback *feedback) {
     struct slot *s = &l->slots[idx];
     struct cover cover = {0};
     ASurfaceTransaction *tx = child_transaction(l, &cover);
@@ -1160,7 +1227,7 @@ static int present_slot_xform(struct layer *l, int idx, const int r[8], const st
                               translucent ? ASC_TRANSPARENCY_TRANSLUCENT : ASC_TRANSPARENCY_OPAQUE);
     if (!l->shown) api.setVisibility(tx, l->sc, ASC_VISIBILITY_SHOW);
     if (old) retire_ops(tx, old);
-    if (add_complete_on(tx, l, old ? old : l->sc, l->cur_slot, l->cur_token, old ? 1 : 0) != 0) {
+    if (add_complete_on(tx, l, old ? old : l->sc, l->cur_slot, l->cur_token, old ? 1 : 0, feedback) != 0) {
         api.txDelete(tx);
         rollback_swap_sc(l, old, was_shown, ds_applied, md_applied, hr_applied);
         droiddeck_log("layer", "%s: frame transition skipped because its release callback could not be allocated", l->name);
@@ -1185,7 +1252,7 @@ static int present_slot_xform(struct layer *l, int idx, const int r[8], const st
 
 static int present_slot(struct layer *l, int idx, const int r[8], const struct droiddeck_color *color,
                         int translucent) {
-    return present_slot_xform(l, idx, r, color, translucent, 0);
+    return present_slot_xform(l, idx, r, color, translucent, 0, NULL);
 }
 
 static int present_t2_in_slot(struct layer *l, int t2_idx, const int r[8]) {
@@ -1206,7 +1273,7 @@ static int present_t2_in_slot(struct layer *l, int t2_idx, const int r[8]) {
     api.setBufferTransparency(tx, l->sc, ASC_TRANSPARENCY_OPAQUE);
     if (!l->shown) api.setVisibility(tx, l->sc, ASC_VISIBILITY_SHOW);
     if (old) retire_ops(tx, old);
-    if (add_complete_on(tx, l, old ? old : l->sc, l->cur_slot, l->cur_token, old ? 1 : 0) != 0) {
+    if (add_complete_on(tx, l, old ? old : l->sc, l->cur_slot, l->cur_token, old ? 1 : 0, NULL) != 0) {
         api.txDelete(tx);
         rollback_swap_sc(l, old, was_shown, ds_applied, md_applied, hr_applied);
         droiddeck_log("layer", "%s: frame transition skipped because its release callback could not be allocated", l->name);
@@ -1284,7 +1351,7 @@ int sc_layer_present_ahb(AHardwareBuffer *ahb, int w, int h, int acquire_fd, voi
     if (!l->shown) api.setVisibility(tx, l->sc, ASC_VISIBILITY_SHOW);
     if (old) retire_ops(tx, old);
     if (add_complete_on(tx, l, old ? old : l->sc, l->cur_slot,
-                        l->cur_token == token ? NULL : l->cur_token, old ? 1 : 0) != 0) {
+                        l->cur_token == token ? NULL : l->cur_token, old ? 1 : 0, NULL) != 0) {
         api.txDelete(tx);
         rollback_swap_sc(l, old, was_shown, ds_applied, md_applied, hr_applied);
         droiddeck_log("layer", "zero-copy: frame transition skipped because its release callback could not be allocated");
@@ -1407,13 +1474,19 @@ static void plan_output(int k, int m) {
     sc_layer_set_planned(planned);
 }
 
+static void discard_waiting_original(void);
+
 static int show_generated(struct layer *l, const int *idx, int m, int real, const int r[8],
-                          const struct droiddeck_color *color) {
+                          const struct droiddeck_color *color, const struct sc_layer_feedback *feedback) {
     g_group_index = 0;
     g_group_frames = m + 1;
     for (int k = 0; k < m; k++) {
         plan_output(k, m);
-        if (present_slot(l, idx[k], r, color, 0) == 0) continue;
+        if (present_slot(l, idx[k], r, color, 0) == 0) {
+            /* An applied intermediate cannot be rolled back if a later transaction fails. */
+            if (!k) discard_waiting_original();
+            continue;
+        }
         vkp_framegen_pacer_abort();
         slots_idle(l, idx, k, m);
         if (real) slots_idle(l, idx, VKP_FG_MAX_GENERATIONS, VKP_FG_MAX_GENERATIONS + 1);
@@ -1425,13 +1498,14 @@ static int show_generated(struct layer *l, const int *idx, int m, int real, cons
     else vkp_framegen_presented(m);
     if (real) {
         plan_output(m, m);
-        if (present_slot(l, idx[VKP_FG_MAX_GENERATIONS], r, color, 0) != 0) {
+        if (present_slot_xform(l, idx[VKP_FG_MAX_GENERATIONS], r, color, 0, 0, feedback) != 0) {
             vkp_framegen_pacer_abort();
             slots_idle(l, idx, VKP_FG_MAX_GENERATIONS, VKP_FG_MAX_GENERATIONS + 1);
             g_group_index = 0;
             g_group_frames = 1;
             return -1;
         }
+        if (!m) discard_waiting_original();
         l->first_logged = 1;
         vkp_signal_first_frame();
     }
@@ -1440,55 +1514,145 @@ static int show_generated(struct layer *l, const int *idx, int m, int real, cons
 
 /* The pictures of queued frames, the oldest first. They go to the display when the GPU has finished them and not before:
  * one layer with an unfinished buffer can hold up the whole screen. */
-static struct queued { int idx[VKP_FG_MAX_GENERATIONS + 1], m, r[8], fd; } g_queued[VKP_QUEUE_FRAMES];
-static int g_queued_n;
+static struct queued {
+    int idx[VKP_FG_MAX_GENERATIONS + 1], m, r[8], fd, coloured;
+    struct droiddeck_color color;
+    struct sc_layer_feedback feedback;
+    uint64_t output_serial;
+} g_queued[VKP_QUEUE_FRAMES];
+static int g_queued_n, g_retry_gpu;
+/* One GPU-complete original can wait for Android independently of younger GPU work. */
+static struct queued g_waiting_original;
+static uint64_t g_queue_serial;
 static int g_queue_w, g_queue_h;
 /* Presents the display has not reported back yet. Above this a game frame leaves one generated image out, and a game faster
  * than the panel leaves a frame out. */
 #define QUEUE_RESERVE 5
 
 static void queued_discard(struct layer *l, const struct queued *q) {
-    /* The GPU may still be writing them: the slots carry its fence on. */
+    if (q->feedback.discard) q->feedback.discard(q->feedback.data);
+    /* The GPU may still be writing them: the slots carry its fence on. A slot that cannot have a copy of it is parked with
+     * the fence itself until it signals. */
+    struct parked p = {.fd = q->fd};
     for (int i = 0; i <= q->m; i++) {
         const int at = i < q->m ? i : VKP_FG_MAX_GENERATIONS, fd = dup(q->fd);
-        if (fd >= 0) slot_keep_fence(&l->slots[q->idx[at]], fd);
-        else if (fence_wait(q->fd, 1000) <= 0) continue;   /* nothing to tell by when it is free: it stays taken */
+        if (fd < 0) { p.idx[p.n++] = q->idx[at]; continue; }
+        slot_keep_fence(&l->slots[q->idx[at]], fd);
         slots_idle(l, q->idx, at, at + 1);
     }
-    close(q->fd);
+    if (p.n && g_parked_n < POOL_MAX) g_parked[g_parked_n++] = p;
+    else close(q->fd);
 }
 
 static struct queued queued_pop(void) {
     const struct queued q = g_queued[0];
     memmove(&g_queued[0], &g_queued[1], sizeof(g_queued[0]) * (size_t)(VKP_QUEUE_FRAMES - 1));
     g_queued_n--;
+    g_retry_gpu = 0;
+    g_queue_serial++;
     return q;
 }
 
-static void queued_next(struct layer *l, int wait_ms) {
-    struct queued q = queued_pop();
-    if (fence_wait(q.fd, wait_ms) <= 0) { queued_discard(l, &q); return; }
-    close(q.fd);
+static void cancel_picture(struct sc_layer_feedback *f) {
+    if (f->discard) f->discard(f->data);
+    /* Leave the watched fence in place. The pump still owns the display buffers. */
+    *f = (struct sc_layer_feedback){.cancelled = 1};
+}
+
+static void discard_waiting_original(void) {
+    struct queued *q = &g_waiting_original;
+    if (!q->feedback.owner) return;
+    slots_idle(layer_of(SC_LAYER_GAME), q->idx, VKP_FG_MAX_GENERATIONS, VKP_FG_MAX_GENERATIONS + 1);
+    cancel_picture(&q->feedback);
+}
+
+void sc_layer_surface_gone(const void *owner) {
+    if (!owner) return;
+    if (g_waiting_original.feedback.owner == owner) discard_waiting_original();
+    if (g_original_owner == owner) g_original_owner = NULL;
+    for (int i = 0; i < g_queued_n; i++) {
+        struct sc_layer_feedback *f = &g_queued[i].feedback;
+        if (f->owner == owner) cancel_picture(f);
+    }
+}
+
+void sc_layer_select_surface(const void *owner) {
+    if (g_waiting_original.feedback.owner != owner) discard_waiting_original();
+    if (g_original_owner != owner) g_original_owner = NULL;
+    for (int i = 0; i < g_queued_n; i++) {
+        struct sc_layer_feedback *f = &g_queued[i].feedback;
+        if (f->owner && f->owner != owner) cancel_picture(f);
+    }
+}
+
+/* A sync file is readable on failure too. Only a successful GPU pass can go to the display. */
+static VkResult queued_gpu_status(const struct queued *q, int wait_ms) {
+    const int64_t deadline = wait_ms > 0 ? now_ns() + wait_ms * 1000000LL : 0;
+    if (wait_ms >= 0 && fence_wait(q->fd, wait_ms) <= 0) return VK_TIMEOUT;
+    struct sync_file_info info = {0};
+    int r;
+    do { r = ioctl(q->fd, SYNC_IOC_FILE_INFO, &info); } while (r < 0 && errno == EINTR);
+    if (r == 0 && info.status) return info.status > 0 ? VK_SUCCESS : VK_ERROR_UNKNOWN;
+    const int64_t left = deadline ? deadline - now_ns() : 0;
+    return vkp_output_status(q->output_serial, left > 0 ? (uint64_t)left : 0);
+}
+
+static void present_ready(struct layer *l, struct queued q) {
     pthread_mutex_lock(&g_lock);
+    select_original_locked(q.feedback.owner);
+    const int redundant = q.feedback.redraw && q.feedback.revision == g_original_revision;
     const int waiting = l->pending_callbacks;
+    const int originals = q.feedback.owner ? g_pending_originals : waiting;
     pthread_mutex_unlock(&g_lock);
     int cut = 0;
     if (q.m > 0 && waiting > QUEUE_RESERVE) {
         q.m--;
         slots_idle(l, q.idx, q.m, q.m + 1);
         cut = 1;
-    } else if (q.m == 0 && waiting > QUEUE_RESERVE + 2) {
+    } else if (!q.m && originals > QUEUE_RESERVE + 2 && q.feedback.owner && !redundant &&
+               !(q.feedback.redraw && !q.feedback.complete &&
+                 g_waiting_original.feedback.owner == q.feedback.owner &&
+                 g_waiting_original.feedback.revision == q.feedback.revision)) {
+        discard_waiting_original();
+        g_waiting_original = q;
+        return;
+    } else if (q.m == 0 && (originals > QUEUE_RESERVE + 2 ||
+                            (originals && redundant && !q.feedback.complete))) {
         slots_idle(l, q.idx, VKP_FG_MAX_GENERATIONS, VKP_FG_MAX_GENERATIONS + 1);
+        if (q.feedback.discard) q.feedback.discard(q.feedback.data);
         return;
     }
     g_showing_queued = 1;
     g_group_cut = cut;
-    show_generated(l, q.idx, q.m, 1, q.r, NULL);
+    const int submitted = show_generated(l, q.idx, q.m, 1, q.r, q.coloured ? &q.color : NULL, &q.feedback) == 0;
     g_group_cut = 0;
     g_showing_queued = 0;
+    if (!submitted && q.feedback.discard) q.feedback.discard(q.feedback.data);
+}
+
+/* The pump has already polled the sync file. Its semaphore may precede the Vulkan fence.
+ * In that gap keep the head and use the retry timer instead of watching a readable fd. */
+enum { QUEUE_PUMP = -1 };
+static int queued_next(struct layer *l, int wait_ms) {
+    const struct queued *head = &g_queued[0];
+    const VkResult status = head->feedback.cancelled || !vkp_framegen_active()
+        ? VK_ERROR_UNKNOWN : queued_gpu_status(head, wait_ms);
+    if (wait_ms == QUEUE_PUMP && status == VK_TIMEOUT) {
+        g_retry_gpu = 1;
+        return 0;
+    }
+    struct queued q = queued_pop();
+    if (status != VK_SUCCESS) queued_discard(l, &q);
+    else {
+        close(q.fd);
+        q.fd = -1;
+        present_ready(l, q);
+    }
+    return 1;
 }
 
 static void pool_shrink(struct layer *l) {
+    if (g_parked_n) parked_release();
     if (l->pool_n <= POOL_GAME || vkp_framegen_queues()) return;
     for (int i = POOL_GAME; i < l->pool_n; i++) {
         struct slot *s = &l->slots[i];
@@ -1888,7 +2052,7 @@ static int show_generated_t2(struct layer *l, const int *gen_idx, int m, int rea
     for (int k = 0; k < m; k++) {
         plan_output(k, m);
         if (gen_idx[k] >= 0 && gen_idx[k] < POOL_MAX &&
-            present_slot_xform(l, gen_idx[k], rr, NULL, 0, xform) == 0)
+            present_slot_xform(l, gen_idx[k], rr, NULL, 0, xform, NULL) == 0)
             continue;
         vkp_framegen_pacer_abort();
         for (int j = k; j < m; j++)
@@ -1901,7 +2065,7 @@ static int show_generated_t2(struct layer *l, const int *gen_idx, int m, int rea
     vkp_framegen_queue_shown(m);
     if (use_rot) {
         plan_output(m, m);
-        if (present_slot_xform(l, real_rot_idx, rr, NULL, 0, xform) != 0) {
+        if (present_slot_xform(l, real_rot_idx, rr, NULL, 0, xform, NULL) != 0) {
             vkp_framegen_pacer_abort();
             slots_idle(l, &real_rot_idx, 0, 1);
             g_group_index = 0;
@@ -1924,8 +2088,20 @@ static int show_generated_t2(struct layer *l, const int *gen_idx, int m, int rea
     return 0;
 }
 
+/* Neither the fence nor the retry timer could be watched. Share the normal
+ * 100 ms wait across the whole queue, checking ready pictures even at timeout. */
+void sc_layer_wait_pictures(void) {
+    const int64_t deadline = now_ns() + 100000000LL;
+    while (g_queued_n) {
+        const int64_t left = deadline - now_ns();
+        queued_next(layer_of(SC_LAYER_GAME), left > 0 ? (int)((left + 999999) / 1000000) : 0);
+    }
+}
+
 /* The game is shown another way now: nothing that is still on its way may follow. */
 static void queue_drop(struct layer *l) {
+    discard_waiting_original();
+    g_original_owner = NULL;
     g_queue_w = 0;
     vkp_framegen_queue_drop();
     while (g_queued_n) {
@@ -1937,20 +2113,51 @@ static void queue_drop(struct layer *l) {
     pool_shrink(l);
 }
 
-int sc_layer_queue_fd(void) { return g_queued_n ? g_queued[0].fd : -1; }
+int sc_layer_queue_fd(void) { return g_queued_n && !g_retry_gpu ? g_queued[0].fd : -1; }
+int sc_layer_queue_needs_retry(void) { return g_retry_gpu || g_waiting_original.feedback.owner != NULL; }
+uint64_t sc_layer_queue_serial(void) { return g_queue_serial; }
+
+/* A crop, destination or output mapping change needs a new display transaction even on the same buffer.
+ * Compare the revision with the last submitted original, since an earlier queued draw may have failed. */
+static uint64_t draw_revision(const struct vkp_draw *d, const int mapped[8], int redraw) {
+    static struct vkp_draw last;
+    static int last_map[8];
+    static uint64_t revision;
+    if (!redraw || memcmp(last_map, mapped, sizeof(last_map)) ||
+        d->sx != last.sx || d->sy != last.sy || d->sw != last.sw || d->sh != last.sh ||
+        d->dx != last.dx || d->dy != last.dy || d->dw != last.dw || d->dh != last.dh || d->blend != last.blend)
+        revision++;
+    memcpy(last_map, mapped, sizeof(last_map));
+    last = *d;
+    return revision;
+}
 
 static int place_generated(struct layer *l, int n, int rw, int rh, const struct vkp_hdr_frame *hf,
-                           int scene_w, int scene_h, int composed, const struct droiddeck_color *color) {
+                           int scene_w, int scene_h, int composed, const struct droiddeck_color *color,
+                           const struct vkp_draw *draw, struct sc_layer_submission *submission) {
     int r[8], idx[VKP_FG_MAX_GENERATIONS + 1], m = 0, first_fd = -1, have_fd = 0;
     struct vkp_image *dst[VKP_FG_MAX_GENERATIONS], *real = NULL;
     const int deep = hf && !hf->tonemap;
     const int mapped = vkp_map_rect(rw, rh, (const int[4]){0, 0, scene_w, scene_h}, r);
     if (!mapped) n = 0;
     if (composed) {
-        if (!mapped) { vkp_pass_abort(); hide_clipped_game(); return 0; }
+        if (!mapped) {
+            const int result = vkp_pass_abort();
+            if (submission) submission->dropped = result == 0;
+            hide_clipped_game();
+            return result;
+        }
+        if (submission && submission->feedback.owner)
+            submission->feedback.revision = draw_revision(draw, r, submission->feedback.redraw);
         idx[VKP_FG_MAX_GENERATIONS] = deep ? take_hdr_slot(l, rw, rh, &first_fd)
                                            : take_free_slot(l, rw, rh, AHB_RGBA8, &first_fd);
-        if (idx[VKP_FG_MAX_GENERATIONS] < 0) { vkp_pass_abort(); vkp_framegen_pacer_abort(); log_drop(l); return g_alloc_failed ? -1 : 0; }
+        if (idx[VKP_FG_MAX_GENERATIONS] < 0) {
+            const int result = vkp_pass_abort();
+            vkp_framegen_pacer_abort();
+            log_drop(l);
+            if (submission) submission->dropped = !g_alloc_failed && result == 0;
+            return g_alloc_failed ? -1 : result;
+        }
         pthread_mutex_lock(&g_lock);
         l->slots[idx[VKP_FG_MAX_GENERATIONS]].busy = 1;
         pthread_mutex_unlock(&g_lock);
@@ -1971,6 +2178,8 @@ static int place_generated(struct layer *l, int n, int rw, int rh, const struct 
         dst[m] = l->slots[idx[m]].img;
         if (!have_fd) { first_fd = fd; have_fd = 1; }
     }
+    const struct sc_layer_feedback *completion = submission && submission->feedback.owner &&
+        (submission->wait_for_gpu || vkp_pass_gpu_queued()) ? &submission->feedback : NULL;
     if (vkp_pass_copy_generated(dst, m, real, first_fd) != 0) {
         vkp_framegen_pacer_abort();
         slots_idle(l, idx, 0, m);
@@ -1979,17 +2188,24 @@ static int place_generated(struct layer *l, int n, int rw, int rh, const struct 
     }
     const int finished = vkp_pass_take_finished();
     if (finished >= 0) {
-        if (g_queued_n == VKP_QUEUE_FRAMES) queued_next(l, 100);
+        while (g_queued_n >= (vkp_framegen_lsfg_npu() ? VKP_QUEUE_FRAMES : VKP_GPU_QUEUE_FRAMES)) queued_next(l, 100);
         struct queued *q = &g_queued[g_queued_n++];
         memcpy(q->idx, idx, sizeof(idx));
         memcpy(q->r, r, sizeof(r));
         q->m = m;
         q->fd = finished;
+        q->feedback = (struct sc_layer_feedback){0};
+        q->output_serial = vkp_output_serial();
+        if (submission) submission->queued = &q->feedback;
+        q->coloured = color != NULL;
+        if (color) q->color = *color;
         return m;
     }
     /* This pass was waited for, and so is everything sent before it. */
     while (g_queued_n) queued_next(l, 100);
-    if (show_generated(l, idx, m, real != NULL, r, color) != 0) return -1;
+    /* A failed fence export can turn a queued pass into a synchronous GPU wait. Android still owns presentation. */
+    if (show_generated(l, idx, m, real != NULL, r, color, completion) != 0) return -1;
+    if (completion && completion->complete) submission->submitted = 1;
     if (hf && hf->color && hf->color->dataspace)
         droiddeck_color_frame_shown(hf->color, deep ? DROIDDECK_HDR_COMPOSED : DROIDDECK_HDR_TONEMAPPED,
                                     deep ? g_hdr_pool_fmt : AHB_RGBA8);
@@ -2070,10 +2286,13 @@ static int place_queued_direct(struct layer *l, int make_room, int pw, int ph, i
         memcpy(q->r, r, sizeof(r));
         q->m = use_m;
         q->fd = finished;
+        q->feedback = (struct sc_layer_feedback){0};
+        q->output_serial = vkp_output_serial();
+        q->coloured = 0;
         return 1;
     }
     while (g_queued_n) queued_next(l, 100);
-    show_generated(l, idx, use_m, 1, r, NULL);
+    show_generated(l, idx, use_m, 1, r, NULL, NULL);
     return 1;
 }
 
@@ -2081,7 +2300,22 @@ void sc_layer_queue_pump(int make_room) {
     struct layer *l = layer_of(SC_LAYER_GAME);
     int rw = 0, rh = 0, n;
     t2_flush_retired();
-    while (g_queued_n && fence_signalled(g_queued[0].fd)) queued_next(l, 0);
+    while (g_queued_n && fence_signalled(g_queued[0].fd)) {
+        if (!queued_next(l, QUEUE_PUMP)) break;
+    }
+    if (g_waiting_original.feedback.owner) {
+        if (!vkp_framegen_active() || vkp_framegen_lsfg_npu()) discard_waiting_original();
+        else {
+            pthread_mutex_lock(&g_lock);
+            const int room = g_pending_originals <= QUEUE_RESERVE + 2;
+            pthread_mutex_unlock(&g_lock);
+            if (room) {
+                const struct queued q = g_waiting_original;
+                g_waiting_original.feedback.owner = NULL;
+                present_ready(l, q);
+            }
+        }
+    }
 
     fge_t2_done t2;
     while (vkp_framegen_t2_take(make_room, &t2)) {
@@ -2142,12 +2376,19 @@ void sc_layer_queue_pump(int make_room) {
         }
         if ((n = vkp_pass_begin_queued(make_room, &rw, &rh)) < 0) break;
         if (!ready) vkp_pass_abort();
-        else place_generated(l, n, rw, rh, NULL, g_queue_w, g_queue_h, 1, NULL);
+        else place_generated(l, n, rw, rh, NULL, g_queue_w, g_queue_h, 1, NULL, NULL, NULL);
     }
 }
 
 int sc_layer_present_generated(const struct vkp_draw *draws, int n_draws, const struct vkp_hdr_frame *hf,
-                               int scene_w, int scene_h, int composed, const struct droiddeck_color *color) {
+                               int scene_w, int scene_h, int composed, const struct droiddeck_color *color,
+                               struct sc_layer_submission *submission) {
+    struct sc_layer_submission untracked = {0};
+    if (!submission) submission = &untracked;
+    submission->queued = NULL;
+    submission->submitted = 0;
+    submission->dropped = 0;
+    if (submission->use_compositor) return -1;
     struct layer *l = layer_of(SC_LAYER_GAME);
     int rw = 0, rh = 0;
     sc_layer_queue_pump(1);
@@ -2221,7 +2462,8 @@ int sc_layer_present_generated(const struct vkp_draw *draws, int n_draws, const 
         t2_in_clear_npu_refs();
     }
 
-    int n = vkp_pass_begin_generate(scene_w, scene_h, draws, n_draws, hf, &rw, &rh);
+    const int allow_gpu_queue = composed && !submission->wait_for_gpu;
+    int n = vkp_pass_begin_generate(scene_w, scene_h, draws, n_draws, hf, allow_gpu_queue, &rw, &rh);
     if (n < 0) return -1;
     if (n == VKP_PASS_QUEUED) {
         pthread_mutex_lock(&g_lock);
@@ -2235,8 +2477,18 @@ int sc_layer_present_generated(const struct vkp_draw *draws, int n_draws, const 
     }
     vkp_framegen_queue_drop();
     t2_in_clear_npu_refs();
-    pool_shrink(l);
-    return place_generated(l, n, rw, rh, hf, scene_w, scene_h, composed, color);
+    /* Only a pass that goes to the queue needs the larger pool. One that is waited for (an HDR picture, or a frame of another
+     * engine) leaves the pool as it is. */
+    if (vkp_pass_gpu_queued()) {
+        pthread_mutex_lock(&g_lock);
+        l->pool_n = POOL_MAX;
+        pthread_mutex_unlock(&g_lock);
+    } else {
+        pool_shrink(l);
+    }
+    const int result = place_generated(l, n, rw, rh, hf, scene_w, scene_h, composed, color, draws, submission);
+    if (submission->queued) g_game_queued = 1;
+    return result;
 }
 
 int sc_layer_present_hdr_scene(const struct vkp_draw *draws, int n, const struct vkp_hdr_frame *hf,

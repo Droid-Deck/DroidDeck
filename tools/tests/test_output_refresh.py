@@ -43,6 +43,7 @@ static struct wl_resource first = { .version = 4, .next = &second };
 static struct surface surface = { .xdg_toplevel = 1, .toplevel_committed = 1 };
 static int g_input_pipe[2] = {-1, -1};
 static atomic_int g_output_refresh_mhz = 60000;
+static atomic_uint g_refresh_generation;
 static atomic_int g_output_refresh_pending;
 static atomic_int g_panel_rates_pending;
 static atomic_int g_zoom_request_percent = 100;
@@ -108,8 +109,9 @@ int main(void) {
     assert(scale_changes == 1 && scale_mode == 1 && scale_alignment == 4 && renders == 1);
     assert(first.modes == 0 && second.modes == 0);
     droiddeck_wayland_set_output_refresh_rate(120000);
-    assert(queued() == 0);
+    assert(queued() == 0 && atomic_load(&g_refresh_generation) == 1);
     droiddeck_wayland_set_output_refresh_rate(60000);
+    assert(atomic_load(&g_refresh_generation) == 2);
     assert(first.modes == 0 && queued() == sizeof(struct input_msg));
     drain(); expect(1, 60000, 0); assert(flushes == 1);
     droiddeck_wayland_set_output_refresh_rate(60000);

@@ -67,6 +67,8 @@ public:
     void forgetTargets() { bacVk_.forgetTargets(); }
     // False when the GPU may still use the chain: then its owner must not destroy it.
     bool detach();
+    // detach() for each frame the NPU path is off: it waits for the GPU's queue only when something is attached.
+    bool detachIfAttached();
     void release();
     uint32_t genCap();
 
@@ -143,6 +145,7 @@ private:
     bool tryImportRpcmem(int memFd, uint64_t connId, VkDeviceSize size);
     void freeRpcmem();
     bool hasInputs() const;
+    bool attached() const;
     bool attach(LsfgChain* chain, VkExtent2D extent);
     bool bacFitsService();
     bool ensureBacNonQueued();

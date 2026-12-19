@@ -14,6 +14,8 @@
 #include <poll.h>
 #include <sys/ioctl.h>
 #include <sys/timerfd.h>
+#include <sys/eventfd.h>
+#include <linux/sync_file.h>
 #include <sys/syscall.h>
 #include <sys/sysmacros.h>
 #include <android/log.h>
@@ -42,6 +44,7 @@
 #include "vk_present.h"
 #include "vsync_idle.h"
 #include "framegen_bridge.h"
+#include "framegen_fit.h"
 #include <pthread.h>
 #include "effects_chain.h"
 #include "cardboard.h"
@@ -250,6 +253,8 @@ struct surface {
 
 
     struct vkp_image *shm_img;
+    struct framegen_cadence fg_cadence;
+    uint64_t content_serial;
     int black_fill;
     struct wl_resource *dmabuf;
     struct dmabuf_buffer *dmabuf_buf;
@@ -395,6 +400,7 @@ volatile int g_ubwc = 1;
 volatile int g_no_render_node;
 
 static atomic_int g_output_refresh_mhz = 60000;
+static atomic_uint g_refresh_generation;
 static atomic_int g_output_refresh_pending;
 static int g_output_announced_refresh_mhz = 60000;
 
@@ -866,7 +872,17 @@ static void map_toplevel(struct surface *s) {
     publish_query_state();
 }
 
+static void cancel_layer_tree(struct surface *s, int depth) {
+    /* Android callbacks can outlive the last queued GPU picture. */
+    if (depth > 8) return;
+    sc_layer_surface_gone(s);
+    struct surface *child;
+    wl_list_for_each(child, &s->children, child_link)
+        cancel_layer_tree(child, depth + 1);
+}
+
 static void unmap_toplevel(struct surface *s) {
+    cancel_layer_tree(s, 0);
     if (!s->mapped) return;
     s->mapped = 0;
     {
@@ -1334,6 +1350,11 @@ static unsigned feedback_discard_all(struct wl_list *list) {
     return n;
 }
 
+static void feedback_release_all(struct wl_list *list) {
+    struct wl_resource *fb, *tmp;
+    wl_resource_for_each_safe(fb, tmp, list) wl_resource_destroy(fb);
+}
+
 static uint32_t nominal_refresh_ns(void) {
     int mhz = atomic_load(&g_output_refresh_mhz);
     if (mhz <= 0) mhz = 60000;
@@ -1359,18 +1380,313 @@ static int64_t presented_ns(int64_t render_ns) {
     return tick;
 }
 
-static void feedback_present_all(struct wl_list *list, int64_t t) {
+static void feedback_present_all(struct wl_list *list, int64_t t, uint32_t refresh_ns) {
     struct wl_resource *fb, *tmp;
     t = droiddeck_clock_domain_adjust_ns(t);
     uint64_t sec = (uint64_t)(t / 1000000000LL);
     uint32_t nsec = (uint32_t)(t % 1000000000LL);
     wl_resource_for_each_safe(fb, tmp, list) {
         wp_presentation_feedback_send_presented(fb, (uint32_t)(sec >> 32), (uint32_t)sec, nsec,
-                                                feedback_refresh_ns(), 0, 0,
+                                                refresh_ns, 0, 0,
                                                 WP_PRESENTATION_FEEDBACK_KIND_VSYNC);
         wl_resource_destroy(fb);
         g_pace.presented++;
     }
+}
+
+/* A picture can outlive both its queue entry and its surface. Only the Wayland thread touches the resource list. */
+enum { QUEUE_FEEDBACK_SLOTS = 2 * (VKP_QUEUE_FRAMES + 16) };
+static struct queued_feedback {
+    struct wl_list list;
+    struct surface *owner;
+    struct wl_event_source *source;
+    uint64_t serial;
+    int wake, fence;
+    unsigned refresh_generation;
+    uint32_t refresh_ns;
+    int64_t completed_ns;   /* Negative while unknown, zero for an unlatched picture. */
+} g_queued_feedback[QUEUE_FEEDBACK_SLOTS + 16];   /* Leave one display pool for waited originals. */
+static pthread_mutex_t g_feedback_lock = PTHREAD_MUTEX_INITIALIZER;
+
+static int64_t display_presented_ns(int fd) {
+    struct sync_fence_info points[4] = {0};
+    struct sync_file_info info = {.num_fences = 4, .sync_fence_info = (uintptr_t)points};
+    int r;
+    do { r = ioctl(fd, SYNC_IOC_FILE_INFO, &info); } while (r < 0 && errno == EINTR);
+    if (r < 0 && errno == EINVAL) {
+        /* More points than fit here. Ask for just the aggregate status. */
+        info = (struct sync_file_info){0};
+        do { r = ioctl(fd, SYNC_IOC_FILE_INFO, &info); } while (r < 0 && errno == EINTR);
+    }
+    if (r < 0 || !info.status) return -1;
+    if (info.status < 0) return 0;
+    int64_t when = 0;
+    for (unsigned i = 0; i < info.num_fences && i < 4; i++)
+        if ((int64_t)points[i].timestamp_ns > when) when = (int64_t)points[i].timestamp_ns;
+    return when ? when : now_ns();
+}
+
+static int g_feedback_retry_fd = -1;
+static struct wl_event_source *g_feedback_retry;
+static unsigned g_feedback_pending;
+static int g_retry_pictures;
+static struct wl_event_source *g_pictures_source;
+static void watch_queued_frames(void);
+
+static void close_feedback_retry(void) {
+    if (g_feedback_retry) wl_event_source_remove(g_feedback_retry);
+    if (g_feedback_retry_fd >= 0) close(g_feedback_retry_fd);
+    g_feedback_retry = NULL;
+    g_feedback_retry_fd = -1;
+    g_retry_pictures = 0;
+}
+
+static void stop_unused_retry(void) {
+    if (g_feedback_retry_fd >= 0 && !g_feedback_pending && !g_retry_pictures &&
+        timerfd_settime(g_feedback_retry_fd, 0, &(struct itimerspec){0}, NULL) != 0)
+        close_feedback_retry();
+}
+
+/* Shutdown and slot reuse can beat either Wayland watch. Take the callback result and
+ * invalidate its serial together, then check the fence without waiting or holding the lock. */
+static void resolve_feedback(struct queued_feedback *f, int shutdown) {
+    if (f->source) wl_event_source_remove(f->source);
+    pthread_mutex_lock(&g_feedback_lock);
+    f->serial = 0;
+    const int wake = f->wake, fence = f->fence;
+    int64_t when = f->completed_ns;
+    f->wake = f->fence = -1;
+    pthread_mutex_unlock(&g_feedback_lock);
+    if (wake >= 0) close(wake);
+    if (fence >= 0) {
+        const int64_t displayed = display_presented_ns(fence);
+        /* During normal dispatch the fence is ready even if its timestamp cannot be read. */
+        if (displayed >= 0 || shutdown) when = displayed;
+        close(fence);
+    }
+    f->owner = NULL;
+    g_feedback_pending--;
+    stop_unused_retry();
+    if (when > 0) {
+        /* A mode switch can precede delivery of an older fence, even if the mode switches back. */
+        const int stable = f->refresh_ns == nominal_refresh_ns() &&
+                           f->refresh_generation == atomic_load(&g_refresh_generation);
+        feedback_present_all(&f->list, when, stable ? f->refresh_ns : 0);
+    }
+    /* At disconnect, an outstanding Android callback or fence does not prove the picture was discarded. */
+    else if (shutdown && when < 0) feedback_release_all(&f->list);
+    else g_pace.undrawn += feedback_discard_all(&f->list);
+}
+
+static void finish_feedback(struct queued_feedback *f) { resolve_feedback(f, 0); }
+
+static void discard_queued_feedback(void *data) { finish_feedback(data); }
+
+/* Unmapping already cancelled pictures still in the GPU queue. The feedback resource
+ * for a submitted picture outlives the surface, even if Android has yet to call back. */
+static void detach_display_feedback(struct surface *s) {
+    for (size_t i = 0; i < sizeof(g_queued_feedback) / sizeof(g_queued_feedback[0]); i++)
+        if (g_queued_feedback[i].owner == s) g_queued_feedback[i].owner = NULL;
+}
+
+static void finish_display_feedback(void) {
+    struct surface *s;
+    wl_list_for_each(s, &g_surfaces, link) {
+        feedback_discard_all(&s->pending_feedback);
+        feedback_discard_all(&s->feedback);
+        if (s->waiting) feedback_discard_all(&s->waiting->feedback);
+    }
+    for (size_t i = 0; i < sizeof(g_queued_feedback) / sizeof(g_queued_feedback[0]); i++)
+        if (g_queued_feedback[i].serial) resolve_feedback(&g_queued_feedback[i], 1);
+    close_feedback_retry();
+}
+
+/* SurfaceControl can call back on any thread, including after a slot was cancelled and reused. */
+static void picture_completed(void *data, uint64_t serial, int64_t completed_ns, int fence) {
+    struct queued_feedback *f = data;
+    pthread_mutex_lock(&g_feedback_lock);
+    if (f->serial == serial && f->completed_ns < 0) {
+        f->completed_ns = completed_ns;
+        f->fence = fence;
+        if (f->wake >= 0) {
+            const uint64_t one = 1;
+            while (write(f->wake, &one, sizeof(one)) < 0 && errno == EINTR) {}
+        }
+    } else if (fence >= 0) close(fence);
+    pthread_mutex_unlock(&g_feedback_lock);
+}
+
+static int on_display_presented(int fd, uint32_t mask, void *data) {
+    (void)fd; (void)mask;
+    finish_feedback(data);
+    return 0;
+}
+
+static int display_fence_ready(int fd) {
+    struct pollfd p = {.fd = fd, .events = POLLIN};
+    int r;
+    do { r = poll(&p, 1, 0); } while (r < 0 && errno == EINTR);
+    return r > 0;
+}
+
+/* With no wake descriptor the retry timer also collects Android completions. */
+static int feedback_ready(struct queued_feedback *f) {
+    pthread_mutex_lock(&g_feedback_lock);
+    const int completed = f->completed_ns >= 0, fence = f->fence;
+    pthread_mutex_unlock(&g_feedback_lock);
+    return completed && (fence < 0 || display_fence_ready(fence));
+}
+
+static int retry_display_feedback(int fd, uint32_t mask, void *data) {
+    (void)mask; (void)data;
+    uint64_t ticks;
+    while (read(fd, &ticks, sizeof(ticks)) < 0 && errno == EINTR) {}
+    if (g_retry_pictures && (!g_pictures_source || sc_layer_queue_needs_retry() || sc_layer_queue_fd() < 0)) {
+        if (!g_pictures_source || sc_layer_queue_needs_retry()) sc_layer_queue_pump(0);
+        watch_queued_frames();
+    }
+    for (size_t i = 0; i < sizeof(g_queued_feedback) / sizeof(g_queued_feedback[0]); i++) {
+        struct queued_feedback *f = &g_queued_feedback[i];
+        if (f->serial && !f->source && feedback_ready(f))
+            finish_feedback(f);
+    }
+    return 0;
+}
+
+/* Arm the fallback before queueing so a failed fence watch needs no new resources. */
+static int ensure_feedback_retry(void) {
+    if (g_feedback_retry && (g_feedback_pending || g_retry_pictures)) return 1;
+    if (g_feedback_retry_fd < 0) {
+        g_feedback_retry_fd = timerfd_create(CLOCK_MONOTONIC, TFD_CLOEXEC | TFD_NONBLOCK);
+        if (g_feedback_retry_fd < 0) return 0;
+        g_feedback_retry = wl_event_loop_add_fd(wl_display_get_event_loop(g_display), g_feedback_retry_fd,
+                                                WL_EVENT_READABLE, retry_display_feedback, NULL);
+    }
+    const struct timespec period = {.tv_nsec = 32000000};
+    const struct itimerspec timer = {.it_value = period, .it_interval = period};
+    if (g_feedback_retry && timerfd_settime(g_feedback_retry_fd, 0, &timer, NULL) == 0) return 1;
+    close_feedback_retry();
+    return 0;
+}
+
+static int on_picture_completed(int fd, uint32_t mask, void *data) {
+    (void)fd; (void)mask;
+    struct queued_feedback *f = data;
+    wl_event_source_remove(f->source);
+    f->source = NULL;
+    pthread_mutex_lock(&g_feedback_lock);
+    close(f->wake);
+    f->wake = -1;
+    const int fence = f->fence;
+    pthread_mutex_unlock(&g_feedback_lock);
+    if (fence < 0) {
+        /* Devices without present fences still give us the transaction's OnComplete. */
+        finish_feedback(f);
+        return 0;
+    }
+    f->source = wl_event_loop_add_fd(wl_display_get_event_loop(g_display), fence,
+                                     WL_EVENT_READABLE, on_display_presented, f);
+    if (!f->source) {
+        if (display_fence_ready(fence)) finish_feedback(f);
+        else if (!ensure_feedback_retry()) {
+            /* Neither watch is available. Use the latched OnComplete time as on a fenceless display. */
+            close(fence);
+            f->fence = -1;
+            finish_feedback(f);
+        }
+    }
+    return 0;
+}
+
+/* One window can fill its usual queue and display backlog without taking the next
+ * window's slots. Never evict a picture already handed to SurfaceControl. */
+static struct queued_feedback *feedback_slot(struct surface *s) {
+    const size_t count = sizeof(g_queued_feedback) / sizeof(g_queued_feedback[0]);
+    struct queued_feedback *available = NULL, *spare = NULL;
+    size_t owned = 0;
+    for (size_t i = 0; i < count; i++) {
+        struct queued_feedback *f = &g_queued_feedback[i];
+        /* A disconnected client has destroyed the feedback objects too. */
+        if (f->serial && !f->owner && wl_list_empty(&f->list)) finish_feedback(f);
+        if (i >= QUEUE_FEEDBACK_SLOTS) {
+            if (!f->serial && !spare) spare = f;
+        } else {
+            if (!f->serial && !available) available = f;
+            if (f->owner == s) owned++;
+        }
+    }
+    if (available && owned < QUEUE_FEEDBACK_SLOTS / 2) return available;
+
+    /* A render can get here before Wayland dispatches a ready fence. */
+    for (size_t i = 0; i < count; i++) {
+        struct queued_feedback *f = &g_queued_feedback[i];
+        if (i < QUEUE_FEEDBACK_SLOTS && owned >= QUEUE_FEEDBACK_SLOTS / 2 && f->owner != s) continue;
+        if (f->serial && feedback_ready(f)) {
+            finish_feedback(f);
+            return f;
+        }
+    }
+    return spare;
+}
+
+static struct queued_feedback *reserve_layer_feedback(struct surface *s, struct sc_layer_submission *submission,
+                                                        int queues) {
+    if (!queues) goto synchronous;
+    submission->feedback.owner = s;
+    if (wl_list_empty(&s->feedback)) {
+        /* Keep a timer for the entire queue, even while its first fence has a watch.
+         * Descriptor exhaustion after export can prevent watching the next fence. */
+        if (!ensure_feedback_retry()) goto synchronous;
+        g_retry_pictures = 1;
+        return NULL;
+    }
+    static uint64_t serial;
+    struct queued_feedback *f = feedback_slot(s);
+    if (!f) goto unavailable;
+    const int retry = ensure_feedback_retry();
+    int wake = eventfd(0, EFD_CLOEXEC | EFD_NONBLOCK);
+    f->source = wake < 0 ? NULL : wl_event_loop_add_fd(wl_display_get_event_loop(g_display), wake,
+                                                       WL_EVENT_READABLE, on_picture_completed, f);
+    if (!f->source) {
+        if (wake >= 0) close(wake);
+        if (!retry) goto unavailable;
+        wake = -1;
+    }
+    submission->wait_for_gpu = !retry || wake < 0 || f >= g_queued_feedback + QUEUE_FEEDBACK_SLOTS;
+    g_feedback_pending++;
+    pthread_mutex_lock(&g_feedback_lock);
+    if (++serial == 0) ++serial;
+    f->serial = serial;
+    f->wake = wake;
+    f->fence = -1;
+    f->completed_ns = -1;
+    pthread_mutex_unlock(&g_feedback_lock);
+    f->owner = s;
+    f->refresh_generation = atomic_load(&g_refresh_generation);
+    f->refresh_ns = nominal_refresh_ns();
+    wl_list_init(&f->list);
+    submission->feedback = (struct sc_layer_feedback){
+        .owner = s, .discard = discard_queued_feedback, .complete = picture_completed, .serial = serial, .data = f,
+    };
+    return f;
+synchronous:
+    submission->wait_for_gpu = 1;
+    return NULL;
+unavailable:
+    submission->use_compositor = 1;
+    return NULL;
+}
+
+static void layer_feedback(struct surface *s, struct sc_layer_submission submission, struct queued_feedback *f) {
+    if (!submission.queued && !submission.submitted) {
+        if (f) finish_feedback(f);
+        if (submission.dropped) g_pace.undrawn += feedback_discard_all(&s->feedback);
+        return;
+    }
+    if (submission.queued) *submission.queued = submission.feedback;
+    if (!f) return;
+    wl_list_insert_list(&f->list, &s->feedback);
+    wl_list_init(&s->feedback);
 }
 
 static void presentation_destroy(struct wl_client *c, struct wl_resource *r) { wl_resource_destroy(r); }
@@ -1520,13 +1836,16 @@ static void surface_state_apply(struct surface *s, struct surface_state *st) {
     s->damage_local = st->damage_local;
     if (st->attach) {
         struct wl_resource *buffer = st->buffer;
+        if (buffer) s->content_serial++;
         struct dmabuf_buffer *db = get_dmabuf(buffer);
         struct wl_shm_buffer *shm = buffer && !db ? wl_shm_buffer_get(buffer) : NULL;
         uint8_t pixel[4];
 
         g_pace.replaced += feedback_discard_all(&s->feedback);
-        if (!buffer) g_pace.null_attaches++;
-        else if (!db) s->last_dmabuf = NULL;
+        if (!buffer) {
+            g_pace.null_attaches++;
+            cancel_layer_tree(s, 0);
+        } else if (!db) s->last_dmabuf = NULL;
 
         wl_list_remove(&st->buffer_destroy.link);
         wl_list_init(&st->buffer_destroy.link);
@@ -1997,6 +2316,7 @@ static void bind_frame_acquire(struct wl_client *client, void *data, uint32_t ve
 
 static void detach_from_parent(struct surface *s) {
     if (!s->parent) return;
+    cancel_layer_tree(s, 0);
     wl_list_remove(&s->child_link);
     wl_list_init(&s->child_link);
     s->parent = NULL;
@@ -2049,6 +2369,7 @@ static void surface_resource_destroy(struct wl_resource *r) {
     wl_resource_for_each_safe(cb, cbtmp, &s->frames) wl_resource_destroy(cb);
     feedback_discard_all(&s->pending_feedback);
     feedback_discard_all(&s->feedback);
+    detach_display_feedback(s);
     if (s->viewport) wl_resource_set_user_data(s->viewport, NULL);
     if (s->subsurface) wl_resource_set_user_data(s->subsurface, NULL);
     if (s->xdg_surface) wl_resource_set_user_data(s->xdg_surface, NULL);
@@ -2567,7 +2888,12 @@ static void bind_output(struct wl_client *c, void *data, uint32_t ver, uint32_t 
 }
 
 
-struct draw_list { struct vkp_draw *d; int n, cap; };
+struct draw_list {
+    struct vkp_draw *d;
+    int n, cap;
+    /* Only the last two draws can be layer candidates. Several surfaces can share one image. */
+    struct surface *top, *below;
+};
 
 #define ZERO_COPY_FALLBACK_SIGNATURES 32u
 enum zero_copy_fallback_reason {
@@ -2685,6 +3011,8 @@ static void add_surface(struct draw_list *dl, struct surface *s, int ox, int oy)
         dl->d = d;
         dl->cap = cap;
     }
+    dl->below = dl->top;
+    dl->top = s;
     dl->d[dl->n++] = (struct vkp_draw){img, sx, sy, sw, sh, ox, oy, dw, dh,
                                       surface_translucent(s, dw, dh)};
     s->drawn = 1;
@@ -2965,6 +3293,12 @@ static int is_raw_hdr_surface(struct surface *s) {
     return c && c->dataspace;
 }
 
+static int framegen_composed_pass(int effects, int queues, int over) {
+    /* An overlay blit waits on the same GPU queue. Copy both layers together on the direct route. */
+    if (over && !vkp_framegen_lsfg_npu()) return 0;
+    return effects || queues || vkp_framegen_late_real();
+}
+
 static int framegen_fits_layer(void) {
     const int64_t rate = (int64_t)g_content_fps * (1 + vkp_framegen_extra_images()) * 1000;
     return g_content_fps > 0 &&
@@ -3228,7 +3562,7 @@ static int64_t scene_next_due(int64_t now, int64_t due, int limit) {
     return due > 0 && now - due < interval ? due + interval : now + interval;
 }
 
-static struct wl_event_source *g_answer_source, *g_pictures_source;
+static struct wl_event_source *g_answer_source;
 static int on_engine_answer(int fd, uint32_t mask, void *data);
 static int on_pictures_finished(int fd, uint32_t mask, void *data);
 
@@ -3237,8 +3571,32 @@ static void watch_queued_frames(void) {
     const int answer = vkp_framegen_answer_fd(), pictures = sc_layer_queue_fd();
     if (!g_answer_source && answer >= 0)
         g_answer_source = wl_event_loop_add_fd(loop, answer, WL_EVENT_READABLE, on_engine_answer, NULL);
-    if (!g_pictures_source && pictures >= 0)
+    /* A render can advance the queue before the old watch fires, even reusing the same fd number. */
+    static uint64_t watched;
+    const uint64_t serial = sc_layer_queue_serial();
+    if (g_pictures_source && (watched != serial || pictures < 0)) {
+        wl_event_source_remove(g_pictures_source);
+        g_pictures_source = NULL;
+    }
+    if (!g_pictures_source && pictures >= 0) {
         g_pictures_source = wl_event_loop_add_fd(loop, pictures, WL_EVENT_READABLE, on_pictures_finished, NULL);
+        if (g_pictures_source) watched = serial;
+        else if (ensure_feedback_retry()) {
+            g_retry_pictures = 1;
+            return;
+        } else sc_layer_wait_pictures();
+    }
+    if (sc_layer_queue_needs_retry()) {
+        if (ensure_feedback_retry()) {
+            g_retry_pictures = 1;
+            return;
+        }
+        sc_layer_wait_pictures();
+    }
+    if (g_retry_pictures && pictures < 0) {
+        g_retry_pictures = 0;
+        stop_unused_retry();
+    }
 }
 
 static int on_engine_answer(int fd, uint32_t mask, void *data) {
@@ -3257,10 +3615,13 @@ static int on_pictures_finished(int fd, uint32_t mask, void *data) {
     g_pictures_source = NULL;
     sc_layer_queue_pump(0);
     watch_queued_frames();
+    wl_display_flush_clients(g_display);
     return 0;
 }
 
 static void render_scene(int64_t scene_clock_ns) {
+    static uint64_t scene_id;
+    scene_id++;
     sc_layer_begin_scene();
     g_scene_due_ns = scene_next_due(scene_clock_ns, g_scene_due_ns, g_fps_limit);
     if (atomic_load(&g_stream_on)) {
@@ -3288,6 +3649,7 @@ static void render_scene(int64_t scene_clock_ns) {
     g_scene_queues = 0;
     g_rendered_tick_ns = g_tick_vsync_ns;
     g_tick_held = 0;
+    const int hud_updated = g_hud_fresh;
     g_hud_fresh = 0;
     g_hdr_unimported = NULL;
     wl_list_for_each(s, &g_surfaces, link) s->drawn = 0;
@@ -3358,7 +3720,10 @@ static void render_scene(int64_t scene_clock_ns) {
         static int fell_back;
         vkp_apply_window_request();
         sc_layer_hide_overlay();
-        const int generated = framegen ? sc_layer_present_generated(dl.d, dl.n, &hs.hf, w, h, 1, hs.color) : 0;
+        /* The HDR pass waits for the GPU and is never queued, so it has no generation budget: not the one route 0 left. */
+        sc_layer_select_surface(NULL);
+        if (framegen) vkp_framegen_set_room(0.0f);
+        const int generated = framegen ? sc_layer_present_generated(dl.d, dl.n, &hs.hf, w, h, 1, hs.color, NULL) : 0;
         if (framegen) g_framegen_layer = generated >= 0;
         if (generated > 0 && g_framegen_layer_said != 3) {
             g_framegen_layer_said = 3;
@@ -3392,8 +3757,8 @@ static void render_scene(int64_t scene_clock_ns) {
     } else if (hdr_route == 0 || hdr_route == 3) {
     const int pass_on = fx_on || framegen;
     tell_overlay_planes(scene_clock_ns);
-    const int fg_layer = framegen && !g_mirror_capture && hdr_route == 0 &&
-                         (vkp_framegen_queues() || framegen_fits_layer());
+    const int queues = framegen && vkp_framegen_queues();
+    const int fg_layer = framegen && !g_mirror_capture && hdr_route == 0 && (queues || framegen_fits_layer());
     g_framegen_layer = fg_layer;
     /* Linear with the ZeroFG pacer: composed through a plain copy, so the pacer times the game's frames too. */
     const int fg_linear = fg_layer && !fx_on && vkp_effects_linear_pass() && vkp_framegen_pacer_needs_pass();
@@ -3424,9 +3789,8 @@ static void render_scene(int64_t scene_clock_ns) {
         else
             droiddeck_log("effects", "zero-copy resumed: the game is back on its own display layer");
     }
-    struct surface *ls = li >= 0 ? surface_for_image(dl.d[li].img) : NULL;
+    struct surface *ls = li < 0 ? layer_only : (over ? dl.below : dl.top);
     const struct vkp_draw *ld = li >= 0 ? &dl.d[li] : NULL;
-    if (li < 0) ls = layer_only;
     if (g_zero_copy && li < 0 && !ls && !blocked && !cardboard) {
         if (!cursor_on && !bfi) note_layer_candidate_rejected(&dl, w, h);
         note_copy_scene(&dl, w, h, cursor_on);
@@ -3443,11 +3807,22 @@ static void render_scene(int64_t scene_clock_ns) {
     if (li >= 0 || ls) {
         vkp_apply_window_request();
         int r = -1;
-        const int fg_pass = framegen && (fx_pass || vkp_framegen_late_real()) && li >= 0;
+        const int fg_pass = framegen && li >= 0 && framegen_composed_pass(fx_pass, queues, over);
+        sc_layer_select_surface(framegen && li >= 0 ? ls : NULL);
         if (framegen && li >= 0) settle_unwaited();
+        const float room = queues && li >= 0 && ls && !vkp_framegen_lsfg_npu()
+            ? framegen_room(&ls->fg_cadence, scene_id, ls->content_serial, now_ns(), atomic_load(&g_output_refresh_mhz))
+            : 0.0f;
+        vkp_framegen_set_room(room);
+        struct sc_layer_submission submission = {.wait_for_gpu = !ls};
+        struct queued_feedback *reserved = fg_pass && ls
+            ? reserve_layer_feedback(ls, &submission, queues && !vkp_framegen_lsfg_npu()) : NULL;
+        submission.feedback.redraw = room == FRAMEGEN_REDRAW && hud_updated && ls != g_hud_surface;
         const int generated = (framegen && li >= 0)
                                   ? sc_layer_present_generated(&dl.d[li], 1, NULL, w, h, fg_pass,
-                                                               ls ? droiddeck_surface_color(ls) : NULL) : 0;
+                                                               ls ? droiddeck_surface_color(ls) : NULL, &submission) : 0;
+        if (fg_pass && ls && generated >= 0) layer_feedback(ls, submission, reserved);
+        else if (reserved) finish_feedback(reserved);
         const int layer_say = fg_pass && fg_linear ? 4 : 1 + fg_pass;
         if (generated > 0 && g_framegen_layer_said != layer_say) {
             g_framegen_layer_said = layer_say;
@@ -3541,7 +3916,7 @@ static void render_scene(int64_t scene_clock_ns) {
             hud_frame_shown(t);
         }
         wl_list_for_each(s, &g_surfaces, link) {
-            if (s->drawn) feedback_present_all(&s->feedback, t);
+            if (s->drawn) feedback_present_all(&s->feedback, t, feedback_refresh_ns());
             else g_pace.undrawn += feedback_discard_all(&s->feedback);
         }
         fire_all_frames();
@@ -5119,7 +5494,9 @@ void droiddeck_wayland_set_panel_rates(const int *rates, int count) {
 
 void droiddeck_wayland_set_output_refresh_rate(int mhz) {
     if (mhz <= 0) mhz = 60000;
-    if (atomic_exchange(&g_output_refresh_mhz, mhz) == mhz || g_input_pipe[1] < 0) return;
+    if (atomic_exchange(&g_output_refresh_mhz, mhz) == mhz) return;
+    atomic_fetch_add(&g_refresh_generation, 1);
+    if (g_input_pipe[1] < 0) return;
     atomic_store(&g_output_refresh_pending, 1);
     struct input_msg m = { 10, 0, 0, 0, 0 };
     ssize_t n;
@@ -5440,6 +5817,10 @@ int droiddeck_wayland_run(void) {
     g_output_announced_refresh_mhz = atomic_load(&g_output_refresh_mhz);
     wl_display_run(display);
 
+    sc_layer_hide();
+    finish_display_feedback();
+    wl_display_flush_clients(display);
+    g_answer_source = g_pictures_source = NULL;
     wl_display_destroy(display);
     return 0;
 }
