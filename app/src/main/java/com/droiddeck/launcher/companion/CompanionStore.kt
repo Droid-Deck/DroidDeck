@@ -25,6 +25,9 @@ object CompanionStore {
     /** Held by every change to packages, their game files and the published launch changes; the UI and agent both make them. */
     private val lock = Any()
 
+    /** Token reads happen while a page composes, so they must not wait behind installs and downloads holding [lock]. */
+    private val tokenLock = Any()
+
     /** Bumped whenever packages or their game choices change, so open pages reload. */
     val revision = mutableIntStateOf(0)
 
@@ -48,6 +51,26 @@ object CompanionStore {
         key.removePrefix("app.").takeIf { key.startsWith("app.") }?.toLongOrNull()?.let { it to value as String }
     }.toMap()
 
+    /** The secret a token link expects as the mod's first line; the game gets it in its environment. */
+    fun token(context: Context, manifest: CompanionManifest): String? {
+        if (manifest.link?.token != true) return null
+        return synchronized(tokenLock) {
+            val prefs = prefs(context)
+            prefs.getString("token.${manifest.id}", null) ?: ByteArray(16).also { java.security.SecureRandom().nextBytes(it) }
+                .joinToString("") { "%02x".format(it) }
+                .also { prefs.edit().putString("token.${manifest.id}", it).commit() }
+        }
+    }
+
+    /** Whether [appId] has a package on, game files from one, or launch changes still published, as after a failed turn-off. */
+    fun needsCleanup(context: Context, appId: Long): Boolean =
+        enabledId(context, appId) != null || CompanionGameFiles.hasRecord(context, appId) ||
+            runCatching { JSONObject(File(LinuxRuntime.rootDir(context), GUEST_FILE).readText()).getJSONObject("games").has(appId.toString()) }
+                .getOrDefault(false)
+
+    /** The catalog hash [id] was installed from, or null when it was imported from a file. */
+    fun catalogSha(context: Context, id: String): String? = prefs(context).getString("catalog.$id", null)
+
     /** Turns [id] on for [appId], or every package off with null, and installs or removes its game files. */
     fun setEnabled(context: Context, appId: Long, id: String?): Unit = synchronized(lock) {
         val next = id?.let { requireNotNull(get(context, it)) { "No companion package '$it'" } }
@@ -69,12 +92,18 @@ object CompanionStore {
         }
     }
 
-    /** Unpacks a `.ddcompanion` zip, replacing an older copy of the same package. Games it is on for get the new game files. */
-    fun import(context: Context, input: InputStream): Installed = synchronized(lock) {
+    /**
+     * Unpacks a `.ddcompanion` zip, replacing an older copy of the same package. Games it is on for get the new game files.
+     * [expect] can reject the manifest before anything installed changes; [catalogSha] records a catalog install.
+     */
+    fun import(
+        context: Context, input: InputStream, expect: (CompanionManifest) -> Unit = {}, catalogSha: String? = null,
+    ): Installed = synchronized(lock) {
         val incoming = File(packagesDir(context), ".incoming-${System.nanoTime()}")
         try {
             unzip(input, incoming)
             val manifest = CompanionManifest.parse(File(incoming, CompanionManifest.FILE).readText())
+            expect(manifest)
             require(File(incoming, manifest.page).isFile) { "The package has no ${manifest.page}" }
             for (copy in manifest.install.files) require(File(incoming, copy.from).exists()) { "The package has no ${copy.from}" }
             val games = enabledGames(context).filterValues { it == manifest.id }.keys
@@ -83,6 +112,9 @@ object CompanionStore {
             val target = File(packagesDir(context), manifest.id)
             target.deleteRecursively()
             check(incoming.renameTo(target)) { "Could not store the package" }
+            prefs(context).edit().apply {
+                if (catalogSha == null) remove("catalog.${manifest.id}") else putString("catalog.${manifest.id}", catalogSha)
+            }.commit()
             val installed = Installed(manifest, target)
             for (game in games) {
                 val applied = game in manifest.steamApps && runCatching { CompanionGameFiles.apply(context, installed, game) }
@@ -100,6 +132,7 @@ object CompanionStore {
     fun remove(context: Context, id: String): Unit = synchronized(lock) {
         for ((game, pkg) in enabledGames(context)) if (pkg == id) setEnabled(context, game, null)
         File(packagesDir(context), id).takeIf { CompanionManifest.relative(id, "id") == id }?.deleteRecursively()
+        prefs(context).edit().remove("catalog.$id").commit()
         revision.intValue++
     }
 
@@ -116,8 +149,10 @@ object CompanionStore {
             while (true) {
                 val entry = zip.nextEntry ?: break
                 require(++count <= MAX_ENTRIES) { "The package has too many files" }
-                if (entry.isDirectory) continue
-                val name = CompanionManifest.relative(entry.name, "zip entry")
+                // Zips made by some Windows tools separate folders with backslashes, folder entries included.
+                val raw = entry.name.replace('\\', '/')
+                if (raw.endsWith('/')) continue
+                val name = CompanionManifest.relative(raw, "zip entry")
                 val out = File(canonical, name).canonicalFile
                 require(out.path.startsWith(canonical.path + File.separator)) { "zip entry ${entry.name} leaves the package" }
                 out.parentFile!!.mkdirs()
@@ -146,7 +181,7 @@ object CompanionStore {
         val games = JSONObject()
         for ((appId, id) in enabledGames(context)) {
             val pkg = get(context, id) ?: continue
-            if (pkg.manifest.install.changesLaunch) games.put(appId.toString(), pkg.manifest.launchJson())
+            if (pkg.manifest.changesLaunch) games.put(appId.toString(), pkg.manifest.launchJson(token(context, pkg.manifest)))
         }
         val file = File(LinuxRuntime.rootDir(context), GUEST_FILE)
         check(file.parentFile!!.isDirectory || file.parentFile!!.mkdirs())

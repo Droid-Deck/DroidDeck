@@ -25,7 +25,7 @@ class DesktopGpuWindowTest(unittest.TestCase):
 
     def run_gpu(self, **env):
         base = {k: v for k, v in os.environ.items()
-                if k not in KEYS + ("DD_DEBUG_DIR", "DD_DESKTOP_GPU_WINDOW", "GAMESCOPE_WAYLAND_DISPLAY")}
+                if k not in KEYS + ("DD_DEBUG_DIR", "DD_DESKTOP_GPU_WINDOW", "DISPLAY", "GAMESCOPE_WAYLAND_DISPLAY")}
         base.update(PATH="%s:%s" % (self.tmp, os.environ["PATH"]), DD_WIDTH="1280", DD_HEIGHT="720", **env)
         subprocess.run(["bash", str(GPU), "game.exe"], env=base, check=True, capture_output=True)
         return json.loads(self.out.read_text())
@@ -42,8 +42,16 @@ class DesktopGpuWindowTest(unittest.TestCase):
         self.assertEqual(run["env"]["DD_GPU_CHILD_WSI"], "linear")
         self.assertEqual(run["env"]["DD_DESKTOP_GPU_CHILD"], "1")
 
+    def test_with_xwayland_the_window_is_an_x11_window_steam_can_focus(self):
+        run = self.run_gpu(WAYLAND_DISPLAY="wayland-1", DISPLAY=":0", MESA_VK_WSI_DEBUG="sw,linear")
+        self.assertEqual(run["args"][:2], ["--backend", "sdl"])
+        self.assertEqual(run["env"]["SDL_VIDEODRIVER"], "x11")
+        self.assertEqual(run["env"]["WAYLAND_DISPLAY"], "wayland-1")
+        self.assertEqual(run["env"]["MESA_VK_WSI_DEBUG"], "sw")
+        self.assertEqual(run["env"]["DD_GPU_CHILD_WSI"], "linear")
+
     def test_full_screen_stays_available(self):
-        for env in ({"WAYLAND_DISPLAY": "wayland-1", "DD_DESKTOP_GPU_WINDOW": "0"}, {"WAYLAND_DISPLAY": "wayland-0"}, {}):
+        for env in ({"WAYLAND_DISPLAY": "wayland-1", "DD_DESKTOP_GPU_WINDOW": "0"}, {"WAYLAND_DISPLAY": "wayland-0"}, {}, {"WAYLAND_DISPLAY": "wayland-0", "DISPLAY": ":0"}):
             run = self.run_gpu(**env)
             self.assertEqual(run["args"][:2], ["--backend", "wayland"])
             self.assertNotIn("--follow-game-window-mode", run["args"])
