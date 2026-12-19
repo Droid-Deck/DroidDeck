@@ -639,4 +639,46 @@ class GogMaintenanceTest {
         assertTrue(GogFiles.matches(folder, spec, AtomicBoolean(false)))
         assertTrue(GogEstimate.range(file, 0L, file.length(), md5, AtomicBoolean(false)))
     }
+
+    @Test fun estimateStillVerifiesFilesInsideUnreadableDirectories() {
+        val folder = temporary.newFolder()
+        val dataDir = File(folder, "Data").apply { mkdirs() }
+        val installed = File(dataDir, "already.bin").apply { writeText("done") }
+        val installedMd5 = GogFiles.hash(installed)
+        val stageDir = File(GogFiles.dir(folder), "stage").apply { mkdirs() }
+        val stagedContent = "part".toByteArray()
+        val stagedMd5 = GogFiles.hash(File(folder, "tmp-s").apply { writeBytes(stagedContent) })
+        File(folder, "tmp-s").delete()
+        val stagedName = java.security.MessageDigest.getInstance("MD5").digest("Data/staged.bin".toByteArray())
+            .joinToString("") { "%02x".format(it) }
+        File(stageDir, stagedName).writeBytes(stagedContent)
+
+        val target = GogInstallRecord("1", "depot", files = JSONArray()
+            .put(JSONObject().put("path", "Data/already.bin").put("size", installed.length()).put("md5", installedMd5)
+                .put("chunks", JSONArray().put(JSONObject().put("size", installed.length()).put("compressedSize", 4L).put("md5", installedMd5))))
+            .put(JSONObject().put("path", "Data/staged.bin").put("size", 8L)
+                .put("chunks", JSONArray()
+                    .put(JSONObject().put("size", 4L).put("compressedSize", 3L).put("md5", stagedMd5))
+                    .put(JSONObject().put("size", 4L).put("compressedSize", 5L).put("md5", "b".repeat(32))))))
+
+        val perms0300 = setOf(
+            java.nio.file.attribute.PosixFilePermission.OWNER_WRITE,
+            java.nio.file.attribute.PosixFilePermission.OWNER_EXECUTE,
+        )
+        val perms0700 = setOf(
+            java.nio.file.attribute.PosixFilePermission.OWNER_READ,
+            java.nio.file.attribute.PosixFilePermission.OWNER_WRITE,
+            java.nio.file.attribute.PosixFilePermission.OWNER_EXECUTE,
+        )
+        java.nio.file.Files.setPosixFilePermissions(dataDir.toPath(), perms0300)
+        java.nio.file.Files.setPosixFilePermissions(stageDir.toPath(), perms0300)
+        try {
+            val size = GogEstimate.calculate(folder, GogInstallRecord("1", "depot"), target, JSONArray(), reuseChunks = true)
+            assertEquals(5L, size.download)
+            assertEquals(8L - 4L + 5L, size.required)
+        } finally {
+            java.nio.file.Files.setPosixFilePermissions(dataDir.toPath(), perms0700)
+            java.nio.file.Files.setPosixFilePermissions(stageDir.toPath(), perms0700)
+        }
+    }
 }

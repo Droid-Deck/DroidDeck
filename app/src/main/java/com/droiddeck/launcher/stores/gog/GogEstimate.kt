@@ -4,6 +4,8 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
 import java.io.RandomAccessFile
+import java.nio.file.Files
+import java.nio.file.LinkOption
 import java.security.MessageDigest
 import java.util.Locale
 import java.util.concurrent.atomic.AtomicBoolean
@@ -34,16 +36,29 @@ internal object GogEstimate {
         reuseChunks: Boolean = true, cancelled: AtomicBoolean? = null): Size {
         val base = folder.canonicalFile
         val listings = HashMap<File, Set<String>?>()
+        val unlistedDirs = HashSet<File>()
         fun pathExists(relative: String): Boolean {
             val parts = relative.replace('\\', '/').split('/')
             var parent = base
             for (part in parts) {
                 if (part.isEmpty() || part == "." || part == "..") return true
-                val names = listings.getOrPut(parent) {
-                    parent.list()?.mapTo(HashSet()) { it.lowercase(Locale.ROOT) }
-                } ?: return false
-                if (part.lowercase(Locale.ROOT) !in names) return false
-                parent = File(parent, part)
+                val child = File(parent, part)
+                val names = if (parent in listings) listings[parent] else {
+                    val listed = parent.list()?.mapTo(HashSet()) { it.lowercase(Locale.ROOT) }
+                    listings[parent] = listed
+                    if (listed == null && Files.isDirectory(parent.toPath(), LinkOption.NOFOLLOW_LINKS)) {
+                        unlistedDirs.add(parent)
+                    }
+                    listed
+                }
+                if (names != null) {
+                    if (part.lowercase(Locale.ROOT) !in names) return false
+                } else if (parent in unlistedDirs) {
+                    if (!Files.exists(child.toPath(), LinkOption.NOFOLLOW_LINKS)) return false
+                } else {
+                    return false
+                }
+                parent = child
             }
             return true
         }
@@ -59,8 +74,9 @@ internal object GogEstimate {
             }
         }
         val stageDir = File(GogFiles.dir(folder), "stage")
-        val stagedNames = stageDir.list()?.toHashSet().orEmpty()
-        val md5 = if (stagedNames.isNotEmpty()) MessageDigest.getInstance("MD5") else null
+        val stageListing = stageDir.list()?.toHashSet()
+        val checkStage = stageListing?.isNotEmpty() ?: Files.isDirectory(stageDir.toPath(), LinkOption.NOFOLLOW_LINKS)
+        val md5 = if (checkStage) MessageDigest.getInstance("MD5") else null
         val patchByTarget = HashMap<String, JSONObject>(patches.length())
         for (patch in patches.objects()) {
             val targetPath = patch.optString("path_target").replace('\\', '/')
@@ -78,7 +94,12 @@ internal object GogEstimate {
             if (md5 != null) {
                 md5.reset()
                 val stamp = md5.digest(path.toByteArray()).joinToString("") { "%02x".format(it) }
-                if (stamp in stagedNames) stage = File(stageDir, stamp)
+                if (stageListing != null) {
+                    if (stamp in stageListing) stage = File(stageDir, stamp)
+                } else {
+                    val candidate = File(stageDir, stamp)
+                    if (Files.isRegularFile(candidate.toPath(), LinkOption.NOFOLLOW_LINKS)) stage = candidate
+                }
             }
             var offset = 0L
             var cost = if (chunks.isEmpty()) file.getLong("size") else {

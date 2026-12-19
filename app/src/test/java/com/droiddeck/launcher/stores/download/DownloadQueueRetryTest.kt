@@ -206,6 +206,11 @@ class DownloadQueueRetryTest {
             DownloadQueue.cancel(app, cancelItem.key)
             assertTrue("Cancelled running job must be removed from SavedQueue before worker exits",
                 awaitCondition { savedRow(cancelItem.id) == null })
+            // A late pause while the cancelled job is still unwinding must not re-save it as PAUSED.
+            DownloadQueue.pause(cancelItem.key)
+            cancelRelease.countDown()
+            assertTrue(awaitCondition { DownloadQueue.entry(cancelItem.key)?.state == DownloadState.CANCELLED })
+            assertNull(savedRow(cancelItem.id))
         } finally {
             cancelRelease.countDown()
             awaitCondition { DownloadQueue.entry(cancelItem.key)?.state != DownloadState.RUNNING }

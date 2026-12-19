@@ -257,7 +257,7 @@ object DownloadQueue {
         synchronized(lock) {
             if (!item.entry.interruptible) return
             if (item.entry.state == DownloadState.QUEUED) { item.entry = item.entry.copy(state = DownloadState.PAUSED, queuePosition = 0); renumber(); publishLocked(); return }
-            if (item.entry.state != DownloadState.RUNNING) return
+            if (item.entry.state != DownloadState.RUNNING || item.cancelled.get()) return
             item.pauseRequested = true
             item.cancelled.set(true)
             SavedQueue.save(savedEntriesLocked())
