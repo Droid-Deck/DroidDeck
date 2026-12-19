@@ -76,21 +76,10 @@ class HostWatchdogTest {
         statFile.writeText("broken")
         assertEquals(HostWatchdog.WatchdogProbe.UNKNOWN, HostWatchdog.probeStartTicks(4242, 77777L, proc))
 
-        // Open failure (FileNotFoundException on unreadable stat) while /proc/<pid> exists must return UNKNOWN, not GONE.
-        statFile.writeText("4242 (ddwatchdog) " + fields.joinToString(" ") + "\n")
-        val unreadable = emptySet<java.nio.file.attribute.PosixFilePermission>()
-        val readable = setOf(
-            java.nio.file.attribute.PosixFilePermission.OWNER_READ,
-            java.nio.file.attribute.PosixFilePermission.OWNER_WRITE,
-        )
-        java.nio.file.Files.setPosixFilePermissions(statFile.toPath(), unreadable)
-        try {
-            if (!statFile.canRead()) {
-                assertEquals(HostWatchdog.WatchdogProbe.UNKNOWN, HostWatchdog.probeStartTicks(4242, 77777L, proc))
-            }
-        } finally {
-            java.nio.file.Files.setPosixFilePermissions(statFile.toPath(), readable)
-        }
+        // Open failure (FileNotFoundException when opening stat) while /proc/<pid> exists must return UNKNOWN, not GONE.
+        // Using a directory at <pid>/stat triggers FileNotFoundException on Linux, macOS, Windows, and under root.
+        File(proc, "4243/stat").mkdirs()
+        assertEquals(HostWatchdog.WatchdogProbe.UNKNOWN, HostWatchdog.probeStartTicks(4243, 77777L, proc))
     }
 
     @Test fun waitAndTerminateWatchdogRetriesUnknownWithinDeadlineWithoutBlindKill() {
