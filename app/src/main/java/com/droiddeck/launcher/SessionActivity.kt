@@ -6754,7 +6754,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
             applyTouchRouting()
         }
         view.frame = {
-            drawnRect()?.also { it.offset((surfaceView.left - view.left).toFloat(), (surfaceView.top - view.top).toFloat()) }
+            if (bottomOutputActive) null else drawnRect()?.also { it.offset((surfaceView.left - view.left).toFloat(), (surfaceView.top - view.top).toFloat()) }
         }
         view.onPaste = {
             sendGuestKey(29, true); sendGuestKey(47, true)
