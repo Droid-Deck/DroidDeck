@@ -117,7 +117,9 @@ object FrameGen {
             .takeIf { it in LSFG_FLOW_PERCENTS } ?: DEFAULT_LSFG_FLOW_PERCENT
 
     fun setLsfgFlowPercent(context: Context, percent: Int) {
+        val previous = lsfgFlowPercent(context)
         context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putInt("lsfg_flow", percent).apply()
+        if (previous != lsfgFlowPercent(context)) LsfgNpu.resetReport()
     }
 
     fun label(context: Context): String = label(context, mode(context))

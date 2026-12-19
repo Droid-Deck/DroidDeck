@@ -90,6 +90,8 @@ object LsfgNpu {
 
     // Only a capability check opens a DSP session and may decode Lossless.dll.
     internal fun check(context: Context, liveFlow: Int, probeIfIdle: Boolean): State? {
+        // The old drawer effect can start another poll before Compose handles a preset change.
+        if (liveFlow > 0 && liveFlow != FrameGen.lsfgFlowPercent(context)) return null
         if (liveFlow == 0) install(context)
         val detail = arrayOfNulls<String>(1)
         val status = try {
@@ -105,14 +107,9 @@ object LsfgNpu {
         }
     }
 
-    // The host keeps a memory failure across retries. Once it stops reporting it the hint has expired.
-    internal fun updated(current: State, answer: State?): State = when {
-        answer != null -> answer
-        current.status == FLOW_MEMORY -> State.NONE
-        else -> current
-    }
+    internal fun updated(current: State, answer: State?): State = answer ?: current
 
-    // A drawer check can finish after the next game has already reset the report.
+    // A drawer check can finish after a game or preset change has reset the report.
     internal fun record(context: Context, found: State, generation: Long): Boolean = synchronized(reportLock) {
         if (generation != reportGeneration) return@synchronized false
         if (found == state) return@synchronized true

@@ -49,14 +49,47 @@ class LsfgNpuTest {
         }
     }
 
-    @Test fun clearTheHintWhenTheHostMovesOn() {
+    @Test fun busyKeepsTheRefusalUntilIdleOrANewAnswer() {
         val memory = LsfgNpu.State(LsfgNpu.FLOW_MEMORY)
         val ok = LsfgNpu.State(LsfgNpu.OK)
         assertEquals(memory, LsfgNpu.updated(memory, memory))
-        assertEquals(LsfgNpu.State.NONE, LsfgNpu.updated(memory, null))
+        assertEquals(memory, LsfgNpu.updated(memory, null))
         assertEquals(LsfgNpu.State.NONE, LsfgNpu.updated(memory, LsfgNpu.State.NONE))
         assertEquals(ok, LsfgNpu.updated(memory, ok))
         assertEquals(ok, LsfgNpu.updated(ok, null))
+    }
+
+    @Test fun changingFlowKeepsOnlyTheOriginalLastCheckWhileTheNewPipelineIsBusy() {
+        FrameGen.setLsfgFlowPercent(context, 80)
+        val failure = LsfgNpu.State(LsfgNpu.FLOW_MEMORY, "80% flow")
+        val previous = LsfgNpu.reportGeneration
+        assertTrue(LsfgNpu.record(context, failure, previous))
+        val last = requireNotNull(LsfgNpu.lastCheck(context))
+
+        FrameGen.setLsfgFlowPercent(context, 80)
+        assertEquals(previous, LsfgNpu.reportGeneration)
+        assertEquals("status 32514 80% flow", LsfgNpu.report(context))
+
+        FrameGen.setLsfgFlowPercent(context, 60)
+        assertNull(LsfgNpu.check(context, liveFlow = 80, probeIfIdle = false))
+        assertEquals(LsfgNpu.State.NONE, LsfgNpu.updated(LsfgNpu.State.NONE, null))
+        assertEquals(LsfgNpu.report(LsfgNpu.State.NONE, last), LsfgNpu.report(context))
+        assertFalse(LsfgNpu.record(context, failure, previous))
+        assertEquals(last, LsfgNpu.lastCheck(context))
+
+        val newFailure = LsfgNpu.State(LsfgNpu.FLOW_MEMORY, "60% flow")
+        assertTrue(LsfgNpu.record(context, newFailure, LsfgNpu.reportGeneration))
+        assertEquals("status 32514 60% flow", LsfgNpu.report(context))
+    }
+
+    @Test fun returningToTheSameFlowRejectsAnEarlierPollEvenWithoutACachedResult() {
+        FrameGen.setLsfgFlowPercent(context, 80)
+        val previous = LsfgNpu.reportGeneration
+        FrameGen.setLsfgFlowPercent(context, 60)
+        FrameGen.setLsfgFlowPercent(context, 80)
+        val late = LsfgNpu.State(LsfgNpu.FLOW_MEMORY, "80% flow")
+        assertFalse(LsfgNpu.record(context, late, previous))
+        assertEquals("not checked", LsfgNpu.report(context))
     }
 
     @Test fun idleClearsBlockedRowsWhileBusyRetainsTheLastAnswer() {
