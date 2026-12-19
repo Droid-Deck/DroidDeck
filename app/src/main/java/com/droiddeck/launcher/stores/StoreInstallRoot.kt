@@ -267,7 +267,7 @@ object StoreInstallRoot {
     fun isFinished(folder: File): Boolean = StoreGameSidecar.read(folder)?.isInstalled == true
 
     fun unfinished(context: Context): List<Unfinished> = roots(context).flatMap { root ->
-        Store.entries.filter { it != Store.BATTLENET && it != Store.STEAM }.flatMap { store ->
+        Store.entries.filter { it != Store.BATTLENET && it != Store.NEXON && it != Store.STEAM }.flatMap { store ->
             storeDir(root, store).listFiles { f -> f.isDirectory }.orEmpty().mapNotNull { folder ->
                 val sidecar = StoreGameSidecar.read(folder)
                 when {

@@ -228,7 +228,7 @@ private fun FinishedRow(d: DownloadEntry, s: FrontEndState, a: FrontEndActions, 
             Color.White.copy(alpha = 0.72f), label = d.origin?.let { stringResource(R.string.rail_ports) })
         if (d.state == DownloadState.INSTALLED) Box(Modifier.bloomIn(bloom, GATHER_HOLD_MS + 150)) {
             if (d.origin != null) RoundAction(Icons.AutoMirrored.Filled.ArrowForward, stringResource(R.string.ports_open_in_recomps), primary = true) { openOrigin(d, show) }
-            else RoundAction(Icons.Filled.PlayArrow, stringResource(R.string.stores_play), primary = true) { if (d.key == EpicClient.DOWNLOAD_KEY) a.onEpicLauncher() else if (d.key == com.droiddeck.launcher.stores.battlenet.BattleNetClient.DOWNLOAD_KEY) a.onBattleNet() else launchStoreGame(d.store, d.id, s, a) }
+            else RoundAction(Icons.Filled.PlayArrow, stringResource(R.string.stores_play), primary = true) { if (d.key == EpicClient.DOWNLOAD_KEY) a.onEpicLauncher() else if (com.droiddeck.launcher.runtime.WindowsClient.all.any { it.downloadKey == d.key }) a.onClient(d.store) else launchStoreGame(d.store, d.id, s, a) }
         }
     }
 }
@@ -388,7 +388,7 @@ private fun DownloadCard(d: DownloadEntry, s: FrontEndState, a: FrontEndActions)
                     }
                     DownloadState.INSTALLED -> Box(Modifier.bloomIn(true, 420)) {
                         if (d.origin != null) RoundAction(Icons.AutoMirrored.Filled.ArrowForward, stringResource(R.string.ports_open_in_recomps), primary = true) { openOrigin(d, show) }
-                        else RoundAction(Icons.Filled.PlayArrow, stringResource(R.string.stores_play), primary = true) { if (d.key == EpicClient.DOWNLOAD_KEY) a.onEpicLauncher() else if (d.key == com.droiddeck.launcher.stores.battlenet.BattleNetClient.DOWNLOAD_KEY) a.onBattleNet() else launchStoreGame(d.store, d.id, s, a) }
+                        else RoundAction(Icons.Filled.PlayArrow, stringResource(R.string.stores_play), primary = true) { if (d.key == EpicClient.DOWNLOAD_KEY) a.onEpicLauncher() else if (com.droiddeck.launcher.runtime.WindowsClient.all.any { it.downloadKey == d.key }) a.onClient(d.store) else launchStoreGame(d.store, d.id, s, a) }
                     }
                     DownloadState.CANCELLED -> {}
                 }
