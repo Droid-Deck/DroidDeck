@@ -43,3 +43,4 @@ app/src/main/jniLibs/arm64-v8a/libvirglrenderer.so
 app/src/main/jniLibs/arm64-v8a/libepoxy.so
 app/src/main/assets/linuxfs/usr/local/lib/droiddeck-rockstar/
 app/src/main/assets/linuxfs/usr/local/lib/droiddeck-epic/
+tools/.adb_wireless.jsonn
