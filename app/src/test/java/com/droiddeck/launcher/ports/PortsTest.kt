@@ -87,6 +87,91 @@ class PortsTest {
         return PortCatalog.merge(PortCatalog.fromRecompa(JSONObject(recompa), listOf("arm64-v8a")), PortCatalog.fromDecompBuddy(JSONObject(buddyCatalog), plans))
     }
 
+    @Test fun openSa2ZipHandoffUsesTheStagedCopyAndLeavesItIntact() {
+        val game = tmp.newFolder("Sonic Adventure 2")
+        val executable = game.resolve("sonic2app.exe").apply { writeText("exe") }
+        assertNull(PortData.openSa2Input(listOf(game)))
+        assertTrue(game.resolve("resource/empty").mkdirs())
+        val asset = game.resolve("resource/empty/model").apply { writeText("") }
+        assertNull(PortData.openSa2Input(listOf(game)))
+        asset.writeText("asset")
+        assertEquals(PortData.OpenSa2Input(game, false), PortData.openSa2Input(listOf(game)))
+
+        val prior = tmp.newFile("Sonic Adventure 2.zip").apply { writeText("not a zip") }
+        assertNull(PortData.openSa2Input(listOf(prior)))
+        val late = File(prior.parentFile, "Sonic Adventure 2 (2).zip")
+        val zip = PortData.copy(PortData.Plan(game, prior, PortData.Shape.ZIP), keepExistingZip = true) {
+            if (!late.exists()) late.writeText("another copy finished first")
+        }
+        assertEquals("Sonic Adventure 2 (3).zip", zip.name)
+        assertEquals(PortData.OpenSa2Input(zip, true), PortData.openSa2Input(listOf(game, prior, zip)))
+        assertEquals("another copy finished first", late.readText())
+        assertEquals("exe", executable.readText())
+        assertEquals("asset", asset.readText())
+        assertEquals("not a zip", prior.readText())
+    }
+
+    @Test fun openSa2ZipRejectsIncompleteAndSelectedOnlyContentBeforePublishing() {
+        val game = tmp.newFolder("open-sa2-incomplete")
+        val resource = game.resolve("resource").apply { mkdir() }
+        val asset = resource.resolve("asset").apply { writeText("data") }
+        val zip = File(game.parentFile, "not-ready.zip")
+        val whole = PortData.Plan(game, zip, PortData.Shape.ZIP)
+        assertThrows(PortData.MissingFile::class.java) { PortData.copy(whole, keepExistingZip = true) }
+        val exe = game.resolve("sonic2app.exe").apply { writeText("exe") }
+        val selected = PortData.Plan(game, zip, PortData.Shape.ZIP, listOf(exe))
+        assertThrows(PortData.MissingFile::class.java) { PortData.copy(selected, keepExistingZip = true) }
+        asset.writeText("")
+        assertThrows(PortData.MissingFile::class.java) { PortData.copy(whole, keepExistingZip = true) }
+        assertFalse(zip.exists())
+        assertEquals("exe", exe.readText())
+        asset.writeText("data")
+        assertEquals(zip, PortData.copy(whole, keepExistingZip = true))
+    }
+
+    @Test fun openSa2WholeFolderZipWaitsForPartialDescendants() {
+        val root = tmp.newFolder("open-sa2-staged")
+        val resource = File(root, "resource")
+        val otherRoot = File(root.parentFile, "open-sa2-staged-other")
+        val zip = File(root.parentFile, root.name + ".zip")
+        val pending = PortPartial.begin(emptySet(), resource.path)
+
+        assertFalse(PortPartial.isPartial(pending, root.path))
+        assertTrue(PortPartial.isTreePartial(pending, root.path))
+        assertFalse(PortPartial.isTreePartial(pending, otherRoot.path))
+        assertFalse(PortPartial.isTreePartial(pending, zip.path))
+        assertFalse(PortPartial.isTreePartial(PortPartial.finish(pending, resource.path, folder = true), root.path))
+        assertTrue(PortPartial.isTreePartial(PortPartial.begin(emptySet(), root.path), resource.path))
+    }
+
+    @Test fun openSa2DoesNotHideADifferentSelectedTransfer() {
+        val staged = tmp.newFolder("staged")
+        val other = tmp.newFolder("new-source")
+        assertTrue(PortData.sameZipTransfer(staged, staged, staged, PortData.Shape.ZIP))
+        assertFalse(PortData.sameZipTransfer(staged, other, staged, PortData.Shape.ZIP))
+        assertFalse(PortData.sameZipTransfer(staged, staged, other, PortData.Shape.ZIP))
+        assertFalse(PortData.sameZipTransfer(staged, null, staged, PortData.Shape.FOLDER))
+    }
+
+    @Test fun collisionSafeZipCannotMoveAnySourceFiles() {
+        val game = tmp.newFolder("open-sa2-source")
+        val file = game.resolve("sonic2app.exe").apply { writeText("original") }
+        val zip = tmp.newFile("protected.zip").apply { writeText("prior") }
+        val plan = PortData.Plan(game, zip, PortData.Shape.ZIP, move = true)
+
+        assertThrows(IllegalArgumentException::class.java) { PortData.copy(plan, keepExistingZip = true) }
+        assertEquals("original", file.readText())
+        assertEquals("prior", zip.readText())
+    }
+
+    @Test fun openSa2HandoffIsLimitedToTheOfficialApk() {
+        val apk = PortCatalog.Apk("kittycache9/OpenSA2", null, "https://example.invalid/sa2.apk", "sa2.apk",
+            10, null, "v0.1.0-alpha.7", "", "com.sa2recomp.app", emptySet())
+        assertTrue(PortData.openSa2UsesZip(apk))
+        assertFalse(PortData.openSa2UsesZip(ports().first().apks.single()))
+        assertFalse(PortData.openSa2UsesZip(null))
+    }
+
     @Test fun recompaKeepsOnlyPcPortsWithAReleasedApk() {
         val list = PortCatalog.fromRecompa(JSONObject(recompa), listOf("arm64-v8a"))
         assertEquals(listOf("sonic-cd", "balatro"), list.map { it.id })
@@ -439,9 +524,33 @@ class PortsTest {
 
     @Test fun steamIdsComeFromStoreLinksAndAppNumbers() {
         assertEquals(setOf("10150"), PortCatalog.steamIdsIn("You need PC Prototype (Steam, app 10150, build 19788432)."))
+        assertEquals(setOf("480490"), PortCatalog.steamIdsIn("Your own PC copy of the base game (Steam App ID 480490), Danielle build."))
         assertEquals(setOf("382900"), PortCatalog.steamIdsIn("FINAL FANTASY VI (PC, Steam 2015, app 382900)"))
         assertEquals(setOf("517790"), PortCatalog.steamIdsIn("see https://store.steampowered.com/app/517790/Caesar_3/"))
         assertTrue(PortCatalog.steamIdsIn("Copy the app folder 1234 times").isEmpty())
+    }
+
+    @Test fun recompSteamMatchesUseTheCatalogAppIdInsteadOfSameTitle() {
+        val feed = JSONObject("""
+            {"ports":[{"id":"pc-decomp-pr-2k17","name":"Prey","game":"Prey","original_platform":"pc","type":"recomp",
+              "steam":{"appid":480490,"installdir":"Prey"},
+              "forks":[{"repo":"phys-winner/pc_decomp_pr_2k17","release":{"tag":"v0.2-dev","asset":{"url":"https://example.invalid/prey.apk"}}}]}]}
+        """.trimIndent())
+        val prey = PortCatalog.fromRecompa(feed, listOf("arm64-v8a")).single()
+        val wrongInstalled = PortMatch.Copy(Store.STEAM, "3970", "Prey", tmp.newFolder(), null)
+        val rightOwned = PortMatch.Copy(Store.STEAM, "480490", "Prey", null, null)
+        assertEquals(setOf("480490"), prey.steamAppIds)
+        assertTrue(PortMatch.find(prey, listOf(wrongInstalled)).isEmpty())
+        val match = PortMatch.find(prey, listOf(wrongInstalled, rightOwned)).single()
+        assertEquals(rightOwned, match.copy)
+        assertEquals(PortMatch.How.EXACT, match.how)
+    }
+
+    @Test fun invalidStructuredSteamIdStillLetsInstructionsSupplyAnId() {
+        val feed = JSONObject(recompa)
+        feed.getJSONArray("ports").getJSONObject(0).put("steam", JSONObject().put("appid", "0"))
+        val sonic = PortCatalog.fromRecompa(feed, listOf("arm64-v8a")).first()
+        assertEquals(setOf("200940"), sonic.steamAppIds)
     }
 
     @Test fun titlesFollowDecompBuddysRules() {

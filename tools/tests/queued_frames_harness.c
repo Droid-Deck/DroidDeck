@@ -16,6 +16,7 @@ void test_blittable(struct vkp_image *img, int yes);
 void test_storage_ok(struct vkp_image *img, int yes);
 void present_setup(void);
 void layer_setup(void);
+void ordinary_targets(void);
 int layer_pool(void);
 void layer_blittable(int yes);
 void layer_storage_ok(int yes);
@@ -73,7 +74,6 @@ void present_setup(void) {
     g_vk.AllocateCommandBuffers(g_dev, &ai, g_cmds);
 }
 
-/* A frame through the screen swapchain (render_impl) */
 static VkResult acquire(VkDevice d, VkSwapchainKHR s, uint64_t t, VkSemaphore sem, VkFence f, uint32_t *i) { *i = 0; return VK_SUCCESS; }
 int present_render(int w, int h, const struct vkp_draw *draw) {
     g_vk.AcquireNextImageKHR = acquire;
@@ -88,6 +88,23 @@ int present_quarantined(void) { return vkp_completion_unknown(); }
 int test_clock(clockid_t id, struct timespec *t);
 #define clock_gettime test_clock
 #include "sc_layer.c"
+#include <assert.h>
+
+void ordinary_targets(void) {
+    const int64_t p = 8333333, gap = 3 * p / 2;
+    for (int i = 1; i <= 300; i++) {
+        int64_t t = i * 3 * p;
+        assert(separate_present_target(t, p, gap, 1) == t);
+        assert(separate_present_target(t, p, gap, 1) == t + p);
+        assert(separate_present_target(t, p, gap, 1) == t + p);
+    }
+    int64_t t = 1000 * p;
+    assert(separate_present_target(t, p, gap, 1) == t);
+    assert(separate_present_target(t, p, p, 1) == t);
+    assert(separate_present_target(t, 2 * p, 3 * p, 1) == t);
+    assert(separate_present_target(t, 2 * p, 3 * p, 0) == t);
+    assert(separate_present_target(t, 2 * p, 3 * p, 1) == t);
+}
 
 ASurfaceTransaction *display_begin(void);
 void display_buffer(uintptr_t img, int t2_fd);
@@ -522,6 +539,8 @@ int vkp_framegen_run(VkCommandBuffer c, VkImage s, VkImageView v, int w, int h, 
     return 0;
 }
 int vkp_framegen_queues(void) { return engine_on || t2_on; }
+void adrenotools_set_context_priority(uint32_t priority) { (void)priority; }
+uint32_t adrenotools_context_priority_raised(void) { return 0; }
 int vkp_framegen_queue_ready(int make_room) {
     if (!nflights) return 0;
     return bare || fences[(uintptr_t)flights[0].inputs].signalled || (make_room && nflights == VKP_QUEUE_FRAMES - 1);
@@ -1367,6 +1386,7 @@ int main(int argc, char **argv) {
     else if (!strcmp(name, "stopped")) stopped();
     else if (!strcmp(name, "off")) off();
     else if (!strcmp(name, "marks")) marks();
+    else if (!strcmp(name, "ordinary-targets")) ordinary_targets();
     else if (!strcmp(name, "uneven")) uneven();
     else if (!strcmp(name, "upscale")) upscale();
     else if (!strcmp(name, "direct-tier1")) direct_tier1();

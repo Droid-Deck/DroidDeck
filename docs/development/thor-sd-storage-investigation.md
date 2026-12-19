@@ -517,3 +517,26 @@ A program started from the card was traced the same way. Three things were measu
 
 The rest of that launch was the program's own launcher and CPU-bound start-up, which did
 not wait on the card in these traces.
+
+### Repeated page-cache scans on a removable library
+
+On an Odin 3, the page-cache trimmer scanned the same library of 3,997 large
+files twice across a quick Steam restart. The second scan started 73 seconds
+after the first finished. The walks took 41.5 and 39.7 seconds in the background.
+
+Keep the last completed secondary-library scan in the app process for the
+existing two-minute interval. A hit does not extend that interval. A different
+library path, an expired entry or a new process needs a new scan. The trim
+worker can use the list while the scan worker walks private storage. Each
+session tracks missed trims and newly listed files separately.
+
+Only a complete native walk can supply the next session. If the walker
+skips an unreadable subtree, the current session can still trim the files
+it found. The same limit applies to the Java fallback. A delayed cleanup
+releases the shared list. Session start and lookup also discard expired
+entries if device sleep delayed the callback.
+
+A read-only Android test on the same library took 51.2 and 39.1 seconds for
+two native walks. Looking up the first result took 25 microseconds. Both walks
+returned identical path bytes. This measures the avoided background work, not
+a reduction of 39 seconds in the game's launch time.

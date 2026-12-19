@@ -18,6 +18,7 @@ PROBE = r"""
 #include <errno.h>
 #include <pthread.h>
 #include <signal.h>
+#include <stddef.h>
 #include <stdio.h>
 #include <string.h>
 #include <sys/socket.h>
@@ -316,19 +317,24 @@ class NativeHookLongSocketTest(unittest.TestCase):
     def reply(self, root, path):
         name = "dd%d%s" % (os.getpid(), path.strip("/").replace("/", "")[-12:])
         server = self.launch(root, ["--reply", name])
-        ready = ""
-        if select.select([server.stdout], [], [], 10)[0]:
-            ready = server.stdout.readline()
-        if ready != "ready\n":
-            server.kill()
-            out, err = server.communicate()
-            self.fail("server did not become ready (%r)\n%s\n%s" % (ready, out, err))
-        client = self.launch(root, ["--ping", name, path])
-        code, stdout, stderr = self.finish(client)
-        self.assertEqual(0, code, stderr)
-        self.assertIn("pong", stdout)
-        scode, _, serr = self.finish(server)
-        self.assertEqual(0, scode, serr)
+        try:
+            ready = ""
+            if select.select([server.stdout], [], [], 10)[0]:
+                ready = server.stdout.readline()
+            if ready != "ready\n":
+                server.kill()
+                out, err = server.communicate()
+                self.fail("server did not become ready (%r)\n%s\n%s" % (ready, out, err))
+            client = self.launch(root, ["--ping", name, path])
+            code, stdout, stderr = self.finish(client)
+            self.assertEqual(0, code, stderr)
+            self.assertIn("pong", stdout)
+            scode, _, serr = self.finish(server)
+            self.assertEqual(0, scode, serr)
+        finally:
+            if server.poll() is None:
+                server.kill()
+                server.communicate()
 
     def test_a_datagram_reply_reaches_the_other_process(self):
         root = root_of(Path(self.tmp.name) / "dgram", 92)
