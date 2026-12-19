@@ -50,16 +50,26 @@ object SteamShortcuts {
         return e.endsWith(".exe") || e.endsWith(".bat") || e.startsWith("c:\\") || e.startsWith("z:\\")
     }
 
-    fun parse(bytes: ByteArray): List<Entry> = runCatching {
+    /** The listable entries, and the ID of every raw entry, which droiddeck-proton-run matches whether listable or not. */
+    class Parsed(val entries: List<Entry>, val ids: List<Long>)
+
+    fun parse(bytes: ByteArray): List<Entry> = parseAll(bytes).entries
+
+    fun parseAll(bytes: ByteArray): Parsed = runCatching {
         val vdf = SteamAppInfo.readMap(ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN), null, strict = true)
-        (vdf.entries.firstOrNull { it.key.equals("shortcuts", true) }?.value as? Map<*, *>)
-            ?.values?.filterIsInstance<Map<*, *>>()?.mapNotNull(::entryOf).orEmpty()
-    }.getOrElse { e -> Log.w(TAG, "shortcuts.vdf unreadable: ${e.message}"); emptyList() }
+        val raw = (vdf.entries.firstOrNull { it.key.equals("shortcuts", true) }?.value as? Map<*, *>)
+            ?.values?.filterIsInstance<Map<*, *>>().orEmpty()
+        Parsed(raw.mapNotNull(::entryOf), raw.mapNotNull(::idOf))
+    }.getOrElse { e -> Log.w(TAG, "shortcuts.vdf unreadable: ${e.message}"); Parsed(emptyList(), emptyList()) }
+
+    private fun field(s: Map<*, *>, key: String) = s.entries.firstOrNull { (it.key as? String).equals(key, ignoreCase = true) }?.value
+
+    private fun idOf(s: Map<*, *>): Long? = (field(s, "appid") as? String)?.toLongOrNull()?.and(0xFFFFFFFFL)
 
     private fun entryOf(s: Map<*, *>): Entry? {
-        fun raw(key: String) = s.entries.firstOrNull { (it.key as? String).equals(key, ignoreCase = true) }?.value
+        fun raw(key: String) = field(s, key)
         fun text(key: String) = (raw(key) as? String).orEmpty()
-        val id = text("appid").toLongOrNull()?.and(0xFFFFFFFFL) ?: return null
+        val id = idOf(s) ?: return null
         val exe = unquote(text("Exe"))
         val name = text("AppName").trim().ifEmpty { exe.substringAfterLast('/').substringAfterLast('\\') }
         if (name.isEmpty()) return null
@@ -97,34 +107,34 @@ object SteamShortcuts {
         JSONObject(File(config, ".droiddeck-routes.json").readText()).keys().asSequence().mapNotNull { it.toLongOrNull() }.toSet()
     }.getOrDefault(emptySet())
 
-    private fun read(context: Context, arch: String): Pair<File, List<Entry>>? {
+    private fun read(context: Context, arch: String): Pair<File, Parsed>? {
         val config = AddedGames.accountConfig(SessionPrefs.steamRoot(context, arch)) ?: return null
         val file = File(config, "shortcuts.vdf").takeIf { it.isFile } ?: return null
         val bytes = runCatching { file.readBytes() }.getOrElse { e -> Log.w(TAG, "shortcuts.vdf unreadable: ${e.message}"); return null }
-        return config to parse(bytes)
+        return config to parseAll(bytes)
     }
 
     fun scan(
         context: Context, steam: List<Library.SteamGame>, added: List<AddedGames.Game>,
         arch: String = SessionPrefs.activeSteamClientArch(context),
     ): List<Library.SteamGame> {
-        val (config, entries) = read(context, arch) ?: return emptyList()
+        val (config, parsed) = read(context, arch) ?: return emptyList()
         val known = Known(
             ids = steam.map { it.appId.toLong() and 0xFFFFFFFFL }.toSet() + added.flatMap { listOfNotNull(it.appId and 0xFFFFFFFFL, it.steamAppId?.toLong()) } +
                 routeIds(config) + EpicClient.shortcutAppId + BattleNet.APP_ID,
             addedExes = added.map { it.guestExe to it.name }.toSet(),
-            addedFolders = added.flatMap { listOfNotNull(AddedGames.guestPath(context, it.folder), it.guestDir) }.toSet(),
+            addedFolders = added.mapNotNull { AddedGames.guestPath(context, it.folder) }.toSet(),
         )
-        val shared = sharedIds(entries)
-        return filter(entries, known).map { game(context, config, resolve(context, it, arch), it.id in shared) }
+        val shared = sharedIds(parsed.ids)
+        return filter(parsed.entries, known).map { game(context, config, resolve(context, it, arch), it.id in shared) }
     }
 
     /** Rebuilds one shortcut's library entry, for example after its artwork changed. */
     fun reload(context: Context, game: Library.SteamGame, arch: String = SessionPrefs.activeSteamClientArch(context)): Library.SteamGame? {
         val id = game.appId.toLong() and 0xFFFFFFFFL
-        val (config, entries) = read(context, arch) ?: return null
-        val found = entries.firstOrNull { it.id == id && eligible(it) } ?: return null
-        return game(context, config, resolve(context, found, arch), id in sharedIds(entries))
+        val (config, parsed) = read(context, arch) ?: return null
+        val found = parsed.entries.firstOrNull { it.id == id && eligible(it) } ?: return null
+        return game(context, config, resolve(context, found, arch), id in sharedIds(parsed.ids))
     }
 
     /** Re-reads one shortcut so a launch never uses a cached exe or start folder. */
@@ -135,9 +145,10 @@ object SteamShortcuts {
     }
 
     // droiddeck-proton-run reads launch options from the first entry with the ID, so a shared ID is never started directly.
-    private fun only(entries: List<Entry>, id: Long): Entry? = entries.filter { it.id == id }.singleOrNull()?.takeIf(::eligible)
+    private fun only(parsed: Parsed, id: Long): Entry? =
+        parsed.entries.takeIf { parsed.ids.count { it == id } == 1 }?.singleOrNull { it.id == id }?.takeIf(::eligible)
 
-    private fun sharedIds(entries: List<Entry>): Set<Long> = entries.groupingBy { it.id }.eachCount().filterValues { it > 1 }.keys
+    private fun sharedIds(ids: List<Long>): Set<Long> = ids.groupingBy { it }.eachCount().filterValues { it > 1 }.keys
 
     fun resolve(context: Context, e: Entry, arch: String = SessionPrefs.activeSteamClientArch(context)): Resolved {
         // droiddeck-proton-run, like Steam, keeps a shortcut's prefix under the client root only.

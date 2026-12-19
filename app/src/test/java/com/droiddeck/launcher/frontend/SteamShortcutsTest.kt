@@ -228,6 +228,14 @@ class SteamShortcutsTest {
         assertTrue(SteamShortcuts.scan(context, emptyList(), listOf(added)).isEmpty())
     }
 
+    @Test fun anAddedGamesStartInOutsideItsFolderHidesNoOtherShortcut() {
+        val context = org.robolectric.RuntimeEnvironment.getApplication()
+        shortcutsFile("a" to shortcut(3000000007L, "Other", "/root/Tools/B/run.sh", dir = "/root/Tools/B"))
+        val folder = File(com.droiddeck.launcher.runtime.LinuxRuntime.rootDir(context), "root/Games/A")
+        val added = AddedGames.Game(folder, "A", File(folder, "A.exe"), "/root/Games/A/A.exe", "/root", 0x82000009L, 0x82000009L, emptyList())
+        assertEquals("Other", SteamShortcuts.scan(context, emptyList(), listOf(added)).single().name)
+    }
+
     @Test fun onlyASingleVisibleEntryIsLaunched() {
         val context = org.robolectric.RuntimeEnvironment.getApplication()
         val game = Library.SteamGame(3000000004L.toInt(), "Tool", null, Library.STEAM_SHORTCUT, SteamShortcuts.gameId(3000000004L))
@@ -255,6 +263,18 @@ class SteamShortcutsTest {
         val fresh = SteamShortcuts.reload(context, alone)!!
         assertEquals("Tool", fresh.name)
         assertFalse(fresh.shortcutDirect)
+    }
+
+    @Test fun aNamelessEntryStillMakesItsIdShared() {
+        val context = org.robolectric.RuntimeEnvironment.getApplication()
+        val arch = com.droiddeck.launcher.session.SessionPrefs.activeSteamClientArch(context)
+        toolOnDisk()
+        shortcutsFile("a" to shortcut(3000000006L, "", ""), "b" to shortcut(3000000006L, "Tool", "Z:\\root\\Games\\Tool\\Tool.exe"))
+        val listed = SteamShortcuts.scan(context, emptyList(), emptyList(), arch).single()
+        assertEquals("Tool", listed.name)
+        assertFalse(listed.shortcutDirect)
+        assertFalse(SteamShortcuts.reload(context, listed)!!.shortcutDirect)
+        assertNull(SteamShortcuts.entry(context, listed))
     }
 
     @Test fun aScanListsTheShortcutAsASteamSourceGameWithItsIconAndLastPlayed() {
