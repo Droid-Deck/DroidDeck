@@ -89,6 +89,18 @@ class AdoptTest(unittest.TestCase):
         self.assertEqual(self.adopt(), 0)
         self.assertEqual(list((self.card / "steamapps").glob("appmanifest_*")), [])
 
+    def test_leftover_trees_without_file_content_are_skipped(self):
+        (self.common / "Alpha/saves/slot1").mkdir(parents=True)
+        (self.common / "Beta").mkdir()
+        (self.common / "Beta/config.ini").write_text("")
+        self.assertEqual(self.adopt(), 0)
+        self.assertEqual(list((self.card / "steamapps").glob("appmanifest_*")), [])
+
+    def test_nested_game_file_is_adopted(self):
+        (self.common / "Alpha/bin").mkdir(parents=True)
+        (self.common / "Alpha/bin/game.exe").write_text("x")
+        self.assertEqual(self.adopt(), 1)
+
     def test_unreadable_game_folder_is_skipped_without_aborting(self):
         self.folder("Unreadable")
         real = library.os.scandir
