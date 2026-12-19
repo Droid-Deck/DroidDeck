@@ -253,11 +253,13 @@ class WebpumpPreloadTest(unittest.TestCase):
             type(self).browser = self.run_program("steamwebhelper")
         out = type(self).browser
         self.assertGreaterEqual(int(out["idle"]), 5)
+        self.assertGreaterEqual(int(out["idle"]), 5)
         self.assertLess(int(out["idle"]), 20)
         return out
 
     def test_an_idle_browser_runs_its_frame_task_four_times_a_second(self):
-        self.paced()
+        out = self.paced()
+        self.assertGreaterEqual(int(out["idle"]), 5)
 
     def assert_woken(self, out, key):
         self.assertIn(int(out[key]), range(0, 60))
@@ -272,6 +274,7 @@ class WebpumpPreloadTest(unittest.TestCase):
 
     def test_a_lazily_bound_browser_is_paced_through_its_real_imports(self):
         out = self.run_program("lazy/steamwebhelper")
+        self.assertGreaterEqual(int(out["idle"]), 5)
         self.assertLess(int(out["idle"]), 20)
         self.assert_woken(out, "push_ms")
         self.assertEqual(out["pushes"], "1")
@@ -281,6 +284,7 @@ class WebpumpPreloadTest(unittest.TestCase):
         if not fifo.exists():
             os.mkfifo(fifo)
         out = self.run_program("steamwebhelper", DD_WEBPUMP_STATS=str(fifo))
+        self.assertGreaterEqual(int(out["idle"]), 5)
         self.assertLess(int(out["idle"]), 20)
         self.assert_woken(out, "push_ms")
 
