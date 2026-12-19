@@ -118,6 +118,8 @@ static void call_app_sigsys(int sig, siginfo_t *info, void *ctx) {
     unsigned long long saved[2] = {0, 0};
     unsigned long long placed[2] = {0, 0};
     size_t placed_len[2] = {0, 0};
+    size_t host_prefix[2] = {0, 0};
+    size_t guest_prefix[2] = {0, 0};
     int n = info->si_arch == DDNATV_HOST_AUDIT_ARCH ? sigsys_path_regs(info->si_syscall, which) : 0;
     for (int i = 0; i < n; i++) {
         char host[PATH_MAX];
@@ -131,6 +133,12 @@ static void call_app_sigsys(int sig, siginfo_t *info, void *ctx) {
         regs[which[i]] = (unsigned long long)guest;
         placed[i] = (unsigned long long)guest;
         placed_len[i] = len;
+        size_t host_len = strlen(host) + 1;
+        size_t suffix = 0;
+        while (suffix < host_len && suffix < len && host[host_len - 1 - suffix] == guest[len - 1 - suffix])
+            suffix++;
+        host_prefix[i] = host_len - suffix;
+        guest_prefix[i] = len - suffix;
     }
 #endif
     uint64_t sigsys = 1ULL << (SIGSYS - 1);
@@ -153,18 +161,9 @@ static void call_app_sigsys(int sig, siginfo_t *info, void *ctx) {
                 break;
             }
             if (now > placed[i] && now < placed[i] + placed_len[i]) {
-                char host[PATH_MAX];
-                if (!sigsys_read_path(saved[i], host)) break;
-                const char *guest = (const char *)placed[i];
-                size_t host_len = strlen(host) + 1;
-                size_t suffix = 0;
-                while (suffix < host_len && suffix < placed_len[i] && host[host_len - 1 - suffix] == guest[placed_len[i] - 1 - suffix])
-                    suffix++;
                 size_t offset = now - placed[i];
-                size_t guest_prefix = placed_len[i] - suffix;
-                size_t host_prefix = host_len - suffix;
-                regs[which[j]] = saved[i] + (offset >= guest_prefix ? host_prefix + offset - guest_prefix
-                                                                    : (offset < host_prefix ? offset : host_prefix));
+                regs[which[j]] = saved[i] + (offset >= guest_prefix[i] ? host_prefix[i] + offset - guest_prefix[i]
+                                                                       : (offset < host_prefix[i] ? offset : host_prefix[i]));
                 break;
             }
         }

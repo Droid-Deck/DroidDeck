@@ -62,6 +62,7 @@ static int g_nest;
 static int g_edit;
 static char g_edited[] = "/edited";
 static unsigned long long g_last_r1;
+static char *g_orig;
 
 static void show(char *out, unsigned long long reg) {
   if (reg < 4096) snprintf(out, PATH_MAX, "-");
@@ -85,6 +86,10 @@ static void app_handler(int sig, siginfo_t *info, void *ctx) {
   if (g_edit == 2) regs[1] += 5;
   if (g_edit == 3) regs[1] += 8;
   if (g_edit == 4) regs[1] = regs[3];
+  if (g_edit == 5) {
+    g_orig[strlen(g_orig) - 1] = 'x';
+    regs[1] += 1;
+  }
   regs[0] = (unsigned long long)-13;
 }
 
@@ -176,6 +181,10 @@ int main(void) {
     printf("page-edge-errno %d\n", errno);
   }
   trap("unreadable", 56, DDNATV_HOST_AUDIT_ARCH, NULL, (const char *)1, NULL, NULL, 0);
+  g_edit = 5;
+  g_orig = file;
+  trap("mutated", 56, DDNATV_HOST_AUDIT_ARCH, NULL, file, NULL, NULL, 0);
+  printf("mutated-r1 %d\n", g_last_r1 == (unsigned long long)file + 11);
   g_edit = 4;
   trap("swapped", 276, DDNATV_HOST_AUDIT_ARCH, NULL, from, NULL, to, 0);
   printf("swapped-r1 %d\n", g_last_r1 == (unsigned long long)to);
@@ -253,6 +262,9 @@ class AppSigsysForwardingTest(unittest.TestCase):
 
     def test_the_applications_errno_survives_the_hook_probes(self):
         self.assertEqual("77", self.lines["page-edge-errno"])
+
+    def test_a_handler_that_edits_the_original_path_keeps_the_pointer_mapping(self):
+        self.assertEqual("1", self.lines["mutated-r1"])
 
     def test_a_path_register_pointed_at_the_other_path_is_restored(self):
         self.assertEqual("1", self.lines["swapped-r1"])
