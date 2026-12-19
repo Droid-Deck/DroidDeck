@@ -51,6 +51,7 @@ class SecondScreenPresentation(
     private val onDeckPanel: (DeckPanel) -> Unit = { SessionPrefs.setDeckPanel(sessionActivity, it) },
     private val picker: ((SecondScreenMode) -> ScreenPicker?)? = null,
     private val panel: (SecondScreenMode) -> (@androidx.compose.runtime.Composable () -> Unit)? = { null },
+    private val onCompanionPackagesToggle: () -> Unit = { CompanionUi.libraryOpen.value = !CompanionUi.libraryOpen.value },
 ) : Presentation(sessionActivity, display) {
     private val usePanelDimmer = BottomLightOutput.usePanelDimmer(Build.MODEL, DualScreen.builtIn(display))
     private val frame = FrameLayout(context)
@@ -451,7 +452,7 @@ class SecondScreenPresentation(
             SecondScreenMode.COMPANION -> model(listOf(BarExtra(context.getString(R.string.companion_packages), vector = Icons.Outlined.Extension,
                 active = CompanionUi.libraryOpen.value, tag = "bottom-companion-packages") {
                 brightnessOpen.value = false
-                CompanionUi.libraryOpen.value = !CompanionUi.libraryOpen.value
+                onCompanionPackagesToggle()
             }) + extras)
             SecondScreenMode.CHAT_VOICE, SecondScreenMode.CUSTOM_CONTROLS, SecondScreenMode.GUIDES,
             SecondScreenMode.ART -> model(extras)

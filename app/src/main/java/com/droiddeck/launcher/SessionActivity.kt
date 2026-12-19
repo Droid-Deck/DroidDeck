@@ -1609,6 +1609,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
                     }
                     if (nextGame != gestureGame) {
                         gestureGame = nextGame
+                        companionPickerGame.observe(nextGame?.toLongOrNull())
                         refreshGestureConfig()
                         val inputChanges = inputGameKey() != SessionState.inputGame
                         if (inputChanges) releasePads()
@@ -5525,6 +5526,11 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         onMenu = { drawerOpen = true },
         picker = ::bottomScreenPicker,
         panel = ::bottomPanel,
+        onCompanionPackagesToggle = {
+            val open = !com.droiddeck.launcher.ui.CompanionUi.libraryOpen.value
+            if (open) companionPickerGame.manualOpen()
+            com.droiddeck.launcher.ui.CompanionUi.libraryOpen.value = open
+        },
         onTouched = {
             otherDisplayTouchedAt = SystemClock.uptimeMillis()
             pageTouched()

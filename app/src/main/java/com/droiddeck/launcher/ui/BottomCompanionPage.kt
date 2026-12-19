@@ -8,12 +8,24 @@ import androidx.compose.ui.platform.LocalContext
 import com.droiddeck.launcher.companion.CompanionStore
 
 internal class CompanionPickerGame {
-    private var lastGame: Long? = null
+    private var active: Long? = null
+    @Volatile var generation = 0L
+        private set
+    private var handled = -1L
+    private var manual = -1L
+
+    fun observe(appId: Long?) {
+        if (appId == null || appId == active) return
+        active = appId
+        generation++
+    }
+
+    fun manualOpen() { manual = generation }
 
     fun shouldClose(appId: Long?, hasPage: Boolean, busy: Boolean, noticeGame: Long?): Boolean {
-        if (appId == null || appId == lastGame || busy) return false
-        lastGame = appId
-        return hasPage && noticeGame != appId
+        if (appId == null || appId != active || handled == generation || busy) return false
+        handled = generation
+        return hasPage && noticeGame != appId && manual != generation
     }
 }
 
@@ -33,6 +45,6 @@ internal fun CompanionPanel(runningGame: () -> String?, confirmedGame: Long?, pi
         }
     }
     // One call site for the list, whether the player opened it or nothing else fits, so it survives opening a package.
-    if (CompanionUi.libraryOpen.value || pkg == null) CompanionLibraryPanel(appId, jobs, currentApp)
+    if (CompanionUi.libraryOpen.value || pkg == null) CompanionLibraryPanel(appId, jobs, currentApp, pickerGame)
     else key(pkg.manifest.id, pkg.manifest.version, revision, appId) { CompanionWebPage(pkg, appId!!) }
 }
