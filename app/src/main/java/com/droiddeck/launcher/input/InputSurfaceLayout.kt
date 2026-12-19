@@ -85,7 +85,7 @@ internal fun List<InputSurfaceElement>.frame(): InputSurfaceElement {
 internal fun List<InputSurfaceElement>.resizedAroundCentre(factor: Float): List<InputSurfaceElement> {
     if (isEmpty()) return this
     val f = frame()
-    val k = factor.coerceIn(.03f / minOf { min(it.width, it.height) }, 1f / max(f.width, f.height))
+    val k = factor.coerceIn(.002f / minOf { min(it.width, it.height) }, 1f / max(f.width, f.height))
     val w = f.width * k; val h = f.height * k
     val left = (f.x + f.width / 2 - w / 2).coerceIn(0f, 1f - w)
     val top = (f.y + f.height / 2 - h / 2).coerceIn(0f, 1f - h)

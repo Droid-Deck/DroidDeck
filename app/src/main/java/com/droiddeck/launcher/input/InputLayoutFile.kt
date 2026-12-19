@@ -120,7 +120,7 @@ internal object InputLayoutFile {
                 text = element.optString("text").trim().take(24),
                 opacity = element.optDouble("opacity", 1.0).toFloat().takeIf { it.isFinite() }?.coerceIn(.2f, 1f) ?: 1f,
                 shape = shape, toggle = element.optBoolean("toggleSwitch"),
-                ratio = if (shape == 3 || shape == 0) element.optDouble("aspect", 2.0).toFloat().takeIf { it.isFinite() && it > 0f }?.coerceIn(.5f, 32f) ?: 2f else 0f)
+                ratio = if (shape == 3 || shape == 0) element.optDouble("aspect", 2.0).toFloat().takeIf { it.isFinite() && it > 0f } ?: 2f else 0f)
             // Preserve main's import behavior: accept the first 64 usable controls.
             if (keys.size == 64) break
         }

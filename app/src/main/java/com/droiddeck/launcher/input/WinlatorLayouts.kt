@@ -123,7 +123,7 @@ object WinlatorLayouts {
         fun place(kind: InputElementKind, name: String, cx: Float, cy: Float, halfW: Float, halfH: Float, action: InputAction,
             shape: InputButtonShape = InputButtonShape.ROUNDED, toggle: Boolean = false) {
             val w = halfW * .01f; val h = halfH * .01f * aspect
-            placeRect(kind, name, cx - w, cy - h, 2 * w, 2 * h, action, shape, toggle)
+            placeRect(kind, name, (cx - w).coerceIn(0f, (1f - 2 * w).coerceAtLeast(0f)), (cy - h).coerceIn(0f, (1f - 2 * h).coerceAtLeast(0f)), 2 * w, 2 * h, action, shape, toggle)
         }
         for (i in 0 until source.length()) {
             val e = source.optJSONObject(i) ?: continue
@@ -141,7 +141,8 @@ object WinlatorLayouts {
                     val action = if (bound.size > 1 && chord.size == bound.size) InputAction.Keys(chord)
                         else buttonAction(binding) ?: InputAction.Disabled
                     val trigger = action is InputAction.Native && (action.target == InputControl.LT || action.target == InputControl.RT)
-                    val (hw, hh) = when (e.optString("shape")) { "RECT", "ROUND_RECT" -> 4f to 2f; "SQUARE" -> 2.5f to 2.5f; else -> 3f to 3f }
+                    val ratio = e.optDouble("aspect", 2.0).toFloat().takeIf { it.isFinite() && it > 0f } ?: 2f
+                    val (hw, hh) = when (e.optString("shape")) { "RECT", "ROUND_RECT" -> 2f * ratio to 2f; "SQUARE" -> 2.5f to 2.5f; else -> 3f to 3f }
                     place(if (trigger) InputElementKind.TRIGGER else InputElementKind.BUTTON, text.ifEmpty { if (chord.size > 1 && chord.size == bound.size) bound.joinToString("+") { label(it) }.take(80) else label(binding) }, cx, cy, hw * scale, hh * scale,
                         action, shape, e.optBoolean("toggleSwitch"))
                 }
