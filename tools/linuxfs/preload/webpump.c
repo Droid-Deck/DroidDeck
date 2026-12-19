@@ -43,6 +43,12 @@ static int holding, kick_fd = -1, x_fd = -1, x_seen;
 static int64_t due_ns, interval_ns, last_run_ns, last_activity_ns;
 static const char *stats_path;
 static long st_ticks, st_held, st_push, st_x, st_time, st_events;
+typedef struct { long ticks, held, push, x, time, events; } stats_snapshot;
+enum { STATS_QUEUE_CAPACITY = 4 };
+static stats_snapshot stats_queue[STATS_QUEUE_CAPACITY];
+static unsigned stats_head, stats_count;
+static pthread_mutex_t stats_lock = PTHREAD_MUTEX_INITIALIZER;
+static pthread_cond_t stats_cv = PTHREAD_COND_INITIALIZER;
 
 static int64_t now_ns(void) {
   struct timespec ts;
@@ -110,13 +116,45 @@ static int sdl_x11_fd(void) {
   return fd;
 }
 
-/* Written by the thread that releases held tasks, so a destination that would block is skipped. */
-static void write_stats(void) {
-  int fd = open(stats_path, O_WRONLY | O_CREAT | O_TRUNC | O_NONBLOCK | O_CLOEXEC, 0644);
-  if (fd < 0) return;
-  dprintf(fd, "ticks %ld held %ld by_push %ld by_x %ld by_time %ld sdl_events %ld\n", st_ticks, st_held, st_push,
-          st_x, st_time, st_events);
-  close(fd);
+/* Queue a snapshot without waiting; a full or contended queue drops this update. */
+static void queue_stats(void) {
+  stats_snapshot snapshot;
+  pthread_mutex_lock(&lock);
+  snapshot.ticks = st_ticks;
+  snapshot.held = st_held;
+  snapshot.push = st_push;
+  snapshot.x = st_x;
+  snapshot.time = st_time;
+  snapshot.events = __atomic_load_n(&st_events, __ATOMIC_RELAXED);
+  pthread_mutex_unlock(&lock);
+
+  if (pthread_mutex_trylock(&stats_lock)) return;
+  if (stats_count < STATS_QUEUE_CAPACITY) {
+    unsigned tail = (stats_head + stats_count) % STATS_QUEUE_CAPACITY;
+    stats_queue[tail] = snapshot;
+    stats_count++;
+    pthread_cond_signal(&stats_cv);
+  }
+  pthread_mutex_unlock(&stats_lock);
+}
+
+/* Filesystem access and formatting happen only on this dedicated writer. */
+static void *stats_writer(void *arg) {
+  (void)arg;
+  for (;;) {
+    pthread_mutex_lock(&stats_lock);
+    while (!stats_count) pthread_cond_wait(&stats_cv, &stats_lock);
+    stats_snapshot snapshot = stats_queue[stats_head];
+    stats_head = (stats_head + 1) % STATS_QUEUE_CAPACITY;
+    stats_count--;
+    pthread_mutex_unlock(&stats_lock);
+
+    int fd = open(stats_path, O_WRONLY | O_CREAT | O_TRUNC | O_NONBLOCK | O_CLOEXEC, 0644);
+    if (fd < 0) continue;
+    dprintf(fd, "ticks %ld held %ld by_push %ld by_x %ld by_time %ld sdl_events %ld\\n",
+            snapshot.ticks, snapshot.held, snapshot.push, snapshot.x, snapshot.time, snapshot.events);
+    close(fd);
+  }
 }
 
 /* Data on SDL's connection may be a reply for another thread or input; one tick finds out. */
@@ -161,7 +199,7 @@ static void *pacer(void *arg) {
     pthread_mutex_unlock(&lock);
     if (ready) real_post(CEF_UI_THREAD, ready);
     if (stats_path && now >= next_stats) {
-      write_stats();
+      queue_stats();
       next_stats = now + 10000000000LL;
     }
   }
@@ -178,6 +216,11 @@ static int start(void) {
     return -1;
   }
   pthread_detach(thread);
+  if (stats_path) {
+    pthread_t writer;
+    if (pthread_create(&writer, NULL, stats_writer, NULL)) return -1;
+    pthread_detach(writer);
+  }
   return 1;
 }
 
