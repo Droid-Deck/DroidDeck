@@ -7,6 +7,7 @@ import os
 import platform
 import re
 import runpy
+import shlex
 import shutil
 import signal
 import stat
@@ -2331,6 +2332,52 @@ def wait_forwarding_signals(process):
     return 128 - code if code < 0 else code
 
 
+SECRET_NAME = re.compile(r"[\w.-]*(?:password|passwd|pwd|token|secret|ticket|authcode|api[_-]?key)[\w.-]*", re.IGNORECASE)
+REDACTED = "<redacted>"
+ARGUMENT_VALUE = re.compile(r"([^=:]*)([=:]?)(.*)", re.DOTALL)
+URL_USERINFO = re.compile(r"(\b[a-z][\w+.-]*://)[^/?#\s]*@", re.IGNORECASE)
+SECRET_QUERY = re.compile(r"([?&;]%s=)[^&#;\s]*" % SECRET_NAME.pattern, re.IGNORECASE)
+
+
+def scrubbed(text):
+    return SECRET_QUERY.sub(r"\1" + REDACTED, URL_USERINFO.sub(r"\1" + REDACTED + "@", text))
+
+
+def shown_value(name, value):
+    return REDACTED if SECRET_NAME.fullmatch(name) else shlex.quote(scrubbed(str(value)))
+
+
+def shown_arguments(args):
+    shown, hide_next = [], False
+    for arg in args:
+        name, assigned, value = ARGUMENT_VALUE.fullmatch(arg.lstrip("-+/")).groups()
+        if hide_next:
+            shown.append(REDACTED)
+            hide_next = False
+        elif assigned and SECRET_NAME.fullmatch(name):
+            shown.append(shlex.quote(arg[:len(arg) - len(value)]) + REDACTED)
+        else:
+            shown.append(shlex.quote(scrubbed(arg)))
+            hide_next = arg.startswith(("-", "+", "/")) and SECRET_NAME.fullmatch(name) is not None
+    return " ".join(shown)
+
+
+def launch_settings(app_id, config, command, env):
+    games = config.get("games") if isinstance(config, dict) else None
+    game = games.get(app_id) if isinstance(games, dict) else None
+    own = sorted(game.items()) if isinstance(game, dict) else []
+    settings = " ".join(name + " unset" if value is None else "%s=%s" % (name, shown_value(name, value))
+                        for name, value in own)
+    fex = " ".join("%s=%s" % (name, shown_value(name, value)) for name, value in sorted(env.items())
+                   if name.startswith("FEX_"))
+    return [
+        "game %s settings: %s" % (app_id, settings or "none"),
+        "game %s tool: %s" % (app_id, command[0]),
+        "game %s launch: %s" % (app_id, shown_arguments(command[2:]) or "none"),
+        "game %s FEX: %s" % (app_id, fex or "FEX defaults"),
+    ]
+
+
 def diagnostic_game_event(event, app_id, values=None):
     fields = ["event=" + event, "app_id=" + app_id]
     fields.extend("%s=%s" % item for item in (values or {}).items())
@@ -2668,6 +2715,8 @@ def main():
             print("droiddeck-game-env: OpenGL does not wait for the screen refresh (vblank_mode=0)", file=sys.stderr)
     if app_id and len(command) > 1 and command[1] == "waitforexitandrun":
         command = offline_without_anticheat(command, env)
+        for line in launch_settings(app_id, launch_config if launch_config_valid else None, command, env):
+            print("droiddeck-game-env: " + line, file=sys.stderr)
     env = game_logs(command, env, app_id)
     if mic_enabled == "0":
         env["AUDIO_DIRECT_MIC"] = "0"
