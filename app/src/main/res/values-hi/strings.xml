@@ -647,7 +647,7 @@
     <string name="perf_menu_fan_off_hint">DroidDeck खुला रहने पर Game Space फ़ैन चलाता है। यह विकल्प होम स्क्रीन और Steam के मेनू पर उसे बंद रखता है। गेम शुरू होते ही Game Space की फ़ैन सेटिंग फिर से लागू होती है।</string>
     <string name="perf_fixes">सेशन फ़िक्स</string>
     <string name="perf_sysmem">Turnip: sysmem रेंडरिंग</string>
-    <string name="perf_sysmem_hint">Steam क्लाइंट और गेम पर लागू। Adreno 710/720/722 पर ज़रूरी।</string>
+    <string name="perf_sysmem_hint">Steam क्लाइंट पर लागू। Adreno 710/720 पर ज़रूरी।</string>
     <string name="perf_xalia">Steam के xalia हेल्पर को छोड़ें</string>
     <string name="perf_fastsync">droiddeck-ntsync</string>
     <string name="perf_fastsync_hint">Linux ntsync ड्राइवर की यूज़रस्पेस जगह लेने वाली चीज़। चालू रहते हुए, Proton इसे droiddeck-esync और droiddeck-fsync के बदले इस्तेमाल करता है। यह Proton Experimental ARM64, GE-Proton और proton-cachyos के साथ काम करता है। अगले सेशन से लागू होता है।</string>

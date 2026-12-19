@@ -753,7 +753,7 @@
     <string name="perf_menu_fan_off_hint">Game Space runs the fan whenever DroidDeck is open. This keeps it off on the home screen and Steam\'s menus. Game Space\'s fan setting applies again once a game starts.</string>
     <string name="perf_fixes">Session fixes</string>
     <string name="perf_sysmem">Turnip: sysmem rendering</string>
-    <string name="perf_sysmem_hint">Applies to the Steam client and games. Required on Adreno 710/720/722.</string>
+    <string name="perf_sysmem_hint">Applies to the Steam client. Required on Adreno 710/720.</string>
     <string name="perf_xalia">Skip Steam\'s xalia helper</string>
     <string name="perf_fastsync">droiddeck-ntsync</string>
     <string name="perf_fastsync_hint">A userspace stand-in for the Linux ntsync driver. While it is on, Proton uses it instead of droiddeck-esync and droiddeck-fsync. Works with Proton Experimental ARM64, GE-Proton and proton-cachyos. Applies next session.</string>

@@ -645,7 +645,7 @@
     <string name="perf_menu_fan_off_hint">Game SpaceはDroidDeckが開いている間ファンを回します。この設定でホーム画面とSteamのメニューではファンが止まります。ゲームが始まるとGame Spaceのファン設定に戻ります。</string>
     <string name="perf_fixes">セッション修正</string>
     <string name="perf_sysmem">Turnip：sysmemレンダリング</string>
-    <string name="perf_sysmem_hint">Steamクライアントとゲームに適用。Adreno 710/720/722では必須です。</string>
+    <string name="perf_sysmem_hint">Steamクライアントに適用。Adreno 710/720では必須です。</string>
     <string name="perf_xalia">Steamのxalia補助をスキップ</string>
     <string name="perf_fastsync">droiddeck-ntsync</string>
     <string name="perf_fastsync_hint">Linuxのntsyncドライバーをユーザー空間で代替する機能です。オンの間、Protonはdroiddeck-esyncとdroiddeck-fsyncの代わりにこれを使用します。Proton Experimental ARM64、GE-Proton、proton-cachyosで動作します。次回のセッションで有効になります。</string>
