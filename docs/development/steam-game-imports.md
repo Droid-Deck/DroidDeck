@@ -103,3 +103,7 @@ References: [Steam Apps
 API](https://partner.steamgames.com/doc/api/ISteamApps#BIsSubscribedApp), [Valve's
 versioned interfaces](https://github.com/ValveSoftware/Proton/tree/proton_11.0/lsteamcli
 ent/steamworks_sdk_154).
+
+Shortcuts in `shortcuts.vdf` that neither the importer nor DroidDeck's own sync created are foreign. They are read-only:
+DroidDeck lists them in the Library but never retags, rewrites or deletes them. See
+[Non-Steam games](non-steam-games.md).

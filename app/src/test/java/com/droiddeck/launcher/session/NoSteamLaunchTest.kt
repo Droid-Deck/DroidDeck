@@ -109,4 +109,33 @@ class NoSteamLaunchTest {
         assertNull(NoSteamLaunch.nameFor("/usr/bin/retroarch", emptyList()))
         assertNull(NoSteamLaunch.nameFor(NoSteamLaunch.PROTON_RUN, listOf("/x/a.exe")))
     }
+
+    private fun windowsShortcut(direct: Boolean) = Library.SteamGame(
+        3000000002L.toInt(), "Tool", null, Library.STEAM_SHORTCUT, gameId = (3000000002L shl 32) or 0x02000000L, shortcutDirect = direct,
+    )
+
+    @Test fun aDirectWindowsShortcutKeepsItsSettingsUnderTheUnsignedId() {
+        assertEquals("3000000002", NoSteamLaunch.scope(windowsShortcut(true)))
+        assertNull(NoSteamLaunch.scope(windowsShortcut(false)))
+    }
+
+    @Test fun aDirectShortcutCommandLeavesTheLaunchOptionsToSteam() {
+        val entry = com.droiddeck.launcher.frontend.SteamShortcuts.Entry(
+            3000000002L, "Tool", "Z:\\root\\Games\\Tool.exe", "", "", "-windowed", 0L, false, emptySet(), "",
+        )
+        val exe = File.createTempFile("Tool", ".exe").apply { deleteOnExit() }
+        val resolved = com.droiddeck.launcher.frontend.SteamShortcuts.Resolved(entry, exe, exe.parentFile, "/root/Games/Tool.exe", "/root/Games")
+        val command = NoSteamLaunch.command(windowsShortcut(true), null, resolved)!!
+        assertEquals(NoSteamLaunch.PROTON_RUN, command.program)
+        assertEquals(listOf("--app", "3000000002", "--dir", "/root/Games", "--", "/root/Games/Tool.exe"), command.args)
+        assertEquals("Tool", command.name)
+        NoSteamLaunch.remember(command)
+        assertEquals("3000000002", NoSteamLaunch.scopeOf(command.program, command.args))
+        assertEquals("Tool", NoSteamLaunch.nameFor(command.program, command.args))
+    }
+
+    @Test fun aLinuxShortcutHasNoScopeAndNoCommand() {
+        assertNull(NoSteamLaunch.scope(windowsShortcut(false)))
+        assertNull(NoSteamLaunch.command(windowsShortcut(false), null, null))
+    }
 }

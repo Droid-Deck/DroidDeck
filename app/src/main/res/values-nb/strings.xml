@@ -5144,4 +5144,7 @@
     <string name="npu_reset_title">Nullstille oppskalereren til %1$s?</string>
     <string name="npu_reset_body">Oppskalereren for dette spillet slås av.</string>
     <string name="npu_recheck">Sjekk NPU igjen</string>
+    <string name="library_non_steam_games">Ikke-Steam-spill</string>
+    <string name="library_non_steam_game">Ikke-Steam-spill</string>
+    <string name="edit_launch_options_shortcut_hint">Steam lagrer disse alternativene for sine egne snarveier. Endre dem i Steam.</string>
 </resources>

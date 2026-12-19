@@ -5144,4 +5144,7 @@
     <string name="npu_reset_title">Visszaállítja a %1$s felskálázóját?</string>
     <string name="npu_reset_body">A játék felskálázója ki lesz kapcsolva.</string>
     <string name="npu_recheck">NPU újraellenőrzése</string>
+    <string name="library_non_steam_games">Nem Steames játékok</string>
+    <string name="library_non_steam_game">Nem Steames játék</string>
+    <string name="edit_launch_options_shortcut_hint">Ezeket a beállításokat a Steam tárolja a saját parancsikonjaihoz. A Steamben módosíthatod őket.</string>
 </resources>

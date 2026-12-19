@@ -5113,4 +5113,7 @@
     <string name="npu_reset_title">%1$sのアップスケーラーをリセットしますか？</string>
     <string name="npu_reset_body">このゲームのアップスケーラーはオフになります。</string>
     <string name="npu_recheck">NPU を再確認</string>
+    <string name="library_non_steam_games">Steam 以外のゲーム</string>
+    <string name="library_non_steam_game">Steam 以外のゲーム</string>
+    <string name="edit_launch_options_shortcut_hint">これらのオプションは Steam が自身のショートカット用に保持しています。変更は Steam で行ってください。</string>
 </resources>

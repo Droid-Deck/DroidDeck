@@ -5226,4 +5226,7 @@
     <string name="npu_reset_title">Скинути масштабування %1$s?</string>
     <string name="npu_reset_body">Масштабування для цієї гри буде вимкнено.</string>
     <string name="npu_recheck">Перевірити NPU ще раз</string>
+    <string name="library_non_steam_games">Ігри не зі Steam</string>
+    <string name="library_non_steam_game">Гра не зі Steam</string>
+    <string name="edit_launch_options_shortcut_hint">Ці параметри зберігає сам Steam для своїх ярликів. Змініть їх у Steam.</string>
 </resources>

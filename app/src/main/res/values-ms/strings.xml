@@ -5113,4 +5113,7 @@
     <string name="npu_reset_title">Tetapkan semula peningkatan skala %1$s?</string>
     <string name="npu_reset_body">Peningkatan skala untuk permainan ini akan dimatikan.</string>
     <string name="npu_recheck">Semak NPU sekali lagi</string>
+    <string name="library_non_steam_games">Permainan bukan Steam</string>
+    <string name="library_non_steam_game">Permainan bukan Steam</string>
+    <string name="edit_launch_options_shortcut_hint">Steam menyimpan pilihan ini untuk pintasannya sendiri. Ubahnya dalam Steam.</string>
 </resources>

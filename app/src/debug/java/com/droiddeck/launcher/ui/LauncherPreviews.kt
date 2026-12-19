@@ -33,6 +33,27 @@ private fun Launcher(tab: String, games: List<com.droiddeck.launcher.frontend.Li
 @DroidDeckPreviews @Composable private fun LibraryPreview() = Launcher("games")
 @DroidDeckPreviews @Composable private fun LibraryEmptyPreview() = Launcher("games", games = emptyList())
 @DroidDeckPreviews @Composable private fun LibraryRatingsPreview() = RatedLibrary()
+@DroidDeckPreviews @Composable private fun LibraryNonSteamPreview() = NonSteamLibrary(expanded = true)
+@DroidDeckPreviews @Composable private fun LibraryNonSteamCollapsedPreview() = NonSteamLibrary(expanded = false)
+
+private val sampleShortcuts = listOf("Sample Mod Manager" to 3_000_000_001L, "Sample Emulator Tool" to 3_000_000_002L).map { (name, id) ->
+    com.droiddeck.launcher.frontend.Library.SteamGame(
+        id.toInt(), name, art = null, library = com.droiddeck.launcher.frontend.Library.STEAM_SHORTCUT,
+        gameId = (id shl 32) or 0x02000000L,
+    )
+}
+
+/** The Library with two non-Steam shortcuts, their section expanded or collapsed. */
+@Composable
+private fun NonSteamLibrary(expanded: Boolean) {
+    val context = androidx.compose.ui.platform.LocalContext.current
+    androidx.compose.runtime.DisposableEffect(expanded) {
+        val before = com.droiddeck.launcher.session.SessionPrefs.libraryShowNonSteamGames(context)
+        com.droiddeck.launcher.session.SessionPrefs.setLibraryShowNonSteamGames(context, expanded)
+        onDispose { com.droiddeck.launcher.session.SessionPrefs.setLibraryShowNonSteamGames(context, before) }
+    }
+    Launcher("games", games = sampleGames + sampleShortcuts)
+}
 
 @Composable
 private fun MoreLayout(rows: Boolean) = PreviewHost {
@@ -248,6 +269,8 @@ internal val previewCases: List<PreviewCase> = portsPreviewCases + componentsPre
     PreviewCase("library", storesLoaded) { Launcher("games") },
     PreviewCase("library-empty", storesLoaded) { Launcher("games", games = emptyList()) },
     PreviewCase("library-ratings", storesLoaded) { RatedLibrary() },
+    PreviewCase("library-non-steam", storesLoaded) { NonSteamLibrary(expanded = true) },
+    PreviewCase("library-non-steam-collapsed", storesLoaded) { NonSteamLibrary(expanded = false) },
     PreviewCase("stores", storesLoaded) { Launcher("stores") },
     PreviewCase("downloads") { Launcher("downloads") },
     PreviewCase("settings") { Launcher("setup") },

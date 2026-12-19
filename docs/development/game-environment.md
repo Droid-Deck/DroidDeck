@@ -372,3 +372,10 @@ Validation: `./gradlew testDebugUnitTest` and
 `python3 -m unittest discover -s tools/tests -p test_game_environment.py`.
 Actual game compatibility depends on the installed Proton, VKD3D and Vulkan driver;
 these checks do not establish that every device supports feature level 12_2 or SM 6_9.
+
+## Non-Steam shortcuts
+
+A shortcut from Steam's `shortcuts.vdf` has a settings scope only when it is a Windows shortcut whose exe and start folder
+resolve (`SteamGame.shortcutDirect`). Its scope is the unsigned 32-bit shortcut ID, the same key `droiddeck-proton-run --app`
+uses. **Start without Steam** is offered for these shortcuts only; native Linux shortcuts always launch through Steam. See
+[Non-Steam games](non-steam-games.md).

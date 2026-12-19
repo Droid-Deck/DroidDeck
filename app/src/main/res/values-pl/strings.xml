@@ -5226,4 +5226,7 @@
     <string name="npu_reset_title">Zresetować skalowanie gry %1$s?</string>
     <string name="npu_reset_body">Skalowanie dla tej gry zostanie wyłączone.</string>
     <string name="npu_recheck">Sprawdź NPU ponownie</string>
+    <string name="library_non_steam_games">Gry spoza Steam</string>
+    <string name="library_non_steam_game">Gra spoza Steam</string>
+    <string name="edit_launch_options_shortcut_hint">Steam przechowuje te opcje dla własnych skrótów. Zmień je w Steam.</string>
 </resources>

@@ -5144,4 +5144,7 @@
     <string name="npu_reset_title">Nulstil %1$s’s opskalering?</string>
     <string name="npu_reset_body">Opskaleringen for dette spil slås fra.</string>
     <string name="npu_recheck">Tjek NPU igen</string>
+    <string name="library_non_steam_games">Ikke-Steam-spil</string>
+    <string name="library_non_steam_game">Ikke-Steam-spil</string>
+    <string name="edit_launch_options_shortcut_hint">Steam gemmer disse indstillinger til sine egne genveje. Ret dem i Steam.</string>
 </resources>

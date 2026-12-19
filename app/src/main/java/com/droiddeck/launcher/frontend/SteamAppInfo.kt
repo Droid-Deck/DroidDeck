@@ -410,24 +410,26 @@ object SteamAppInfo {
         return String(bytes, Charsets.UTF_8)
     }
 
-    internal fun readMap(b: ByteBuffer, strings: List<String>?): Map<String, Any> =
-        readMapWithKeys(b, if (strings != null) { i -> strings.getOrElse(i) { "" } } else null)
+    /** With [strict], a map that runs out of bytes or holds an unknown type throws instead of returning what was read. */
+    internal fun readMap(b: ByteBuffer, strings: List<String>?, strict: Boolean = false): Map<String, Any> =
+        readMapWithKeys(b, if (strings != null) { i -> strings.getOrElse(i) { "" } } else null, strict)
 
-    private fun readMapWithKeys(b: ByteBuffer, keyAt: ((Int) -> String)?): Map<String, Any> {
+    private fun readMapWithKeys(b: ByteBuffer, keyAt: ((Int) -> String)?, strict: Boolean = false): Map<String, Any> {
         val out = LinkedHashMap<String, Any>()
         while (b.hasRemaining()) {
             val type = b.get().toInt() and 0xFF
             if (type == 0x08) return out
             val key = if (keyAt != null) keyAt(b.int) else cstring(b)
             when (type) {
-                0x00 -> out[key] = readMapWithKeys(b, keyAt)
+                0x00 -> out[key] = readMapWithKeys(b, keyAt, strict)
                 0x01 -> out[key] = cstring(b)
                 0x02 -> out[key] = b.int.toString()
                 0x03 -> out[key] = b.float.toString()
                 0x07, 0x0A -> out[key] = b.long.toString()
-                else -> return out
+                else -> if (strict) throw IllegalArgumentException("unknown VDF type $type") else return out
             }
         }
+        if (strict) throw IllegalArgumentException("unterminated VDF map")
         return out
     }
 }
