@@ -79,8 +79,14 @@ class CompanionPackageTest {
         assertTrue(File(target, "companion.json").isFile)
         assertTrue(File(target, "page/index.html").isFile)
 
-        assertThrows(IllegalArgumentException::class.java) {
-            CompanionStore.unzip(zip("companion.json" to isaac, "../outside.txt" to "x"), File(tmp.root, "slip"))
+        val windows = File(tmp.root, "windows")
+        CompanionStore.unzip(zip("companion.json" to isaac, "page\\" to "", "page\\index.html" to "<p>"), windows)
+        assertTrue(File(windows, "page/index.html").isFile)
+
+        for (slip in listOf("../outside.txt", "..\\outside.txt")) {
+            assertThrows(IllegalArgumentException::class.java) {
+                CompanionStore.unzip(zip("companion.json" to isaac, slip to "x"), File(tmp.root, "slip"))
+            }
         }
         assertFalse(File(tmp.root, "outside.txt").exists())
         assertThrows(IllegalArgumentException::class.java) { CompanionStore.unzip(zip("readme.txt" to "x"), File(tmp.root, "none")) }
@@ -131,7 +137,8 @@ class CompanionPackageTest {
                 z.putNextEntry(ZipEntry("SMAPI installer/internal/linux/install.dat")); z.write(inner)
             }
         }.toByteArray()
-        val mod = zip("Dual/manifest.json" to "{}", "Dual/Dual.dll" to "dll", "Other/x.txt" to "x").readBytes()
+        // The real mod's zip was made on Windows, with backslashes between folders.
+        val mod = zip("Dual\\" to "", "Dual\\manifest.json" to "{}", "Dual\\Dual.dll" to "dll", "Other/x.txt" to "x").readBytes()
         fun sha(bytes: ByteArray) = MessageDigest.getInstance("SHA-256").digest(bytes).joinToString("") { "%02x".format(it) }
         val text = """{
             "format": 1, "id": "stardew", "name": "Stardew", "version": "1", "games": [{ "steam": 413150 }], "page": "page/index.html",

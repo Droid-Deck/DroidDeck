@@ -14,11 +14,14 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import com.droiddeck.launcher.R
 import com.droiddeck.launcher.input.SecondScreenMode
+import com.droiddeck.launcher.session.SessionPrefs
 
 /** The launcher as a whole: rail and page, opened on each tab through FrontEndState.navigate. */
 @Composable
@@ -30,6 +33,19 @@ private fun Launcher(tab: String, games: List<com.droiddeck.launcher.frontend.Li
 @DroidDeckPreviews @Composable private fun LibraryPreview() = Launcher("games")
 @DroidDeckPreviews @Composable private fun LibraryEmptyPreview() = Launcher("games", games = emptyList())
 @DroidDeckPreviews @Composable private fun LibraryRatingsPreview() = RatedLibrary()
+
+@Composable
+private fun MoreLayout(rows: Boolean) = PreviewHost {
+    val context = LocalContext.current
+    remember(context, rows) {
+        NavTabs.load(context)
+        SessionPrefs.setMoreTabRows(context, rows)
+    }
+    FrontEndScreen(sampleState(navigate = "more"), sampleActions)
+}
+
+@DroidDeckPreviews @Composable private fun MoreGridPreview() = MoreLayout(rows = false)
+@DroidDeckPreviews @Composable private fun MoreListPreview() = MoreLayout(rows = true)
 
 /** The Library sorted by Metacritic score with ratings on the cards; the scores are seeded so nothing is looked up. */
 @Composable
@@ -225,7 +241,9 @@ private fun BottomCompanionPackages(game: String?, allTab: Boolean = false) = Pr
 private val storesLoaded = { com.droiddeck.launcher.stores.StoresState.accountsLoaded }
 
 /** Every preview above, for the render test. Add a case when adding a preview. */
-internal val previewCases: List<PreviewCase> = portsPreviewCases + componentsPreviewCases + listOf(
+internal val previewCases: List<PreviewCase> = portsPreviewCases + componentsPreviewCases + nexusPreviewCases + listOf(
+    PreviewCase("more-grid") { MoreLayout(rows = false) },
+    PreviewCase("more-list") { MoreLayout(rows = true) },
     PreviewCase("steam-tab") { Launcher("steam") },
     PreviewCase("library", storesLoaded) { Launcher("games") },
     PreviewCase("library-empty", storesLoaded) { Launcher("games", games = emptyList()) },

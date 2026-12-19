@@ -149,8 +149,10 @@ object CompanionStore {
             while (true) {
                 val entry = zip.nextEntry ?: break
                 require(++count <= MAX_ENTRIES) { "The package has too many files" }
-                if (entry.isDirectory) continue
-                val name = CompanionManifest.relative(entry.name, "zip entry")
+                // Zips made by some Windows tools separate folders with backslashes, folder entries included.
+                val raw = entry.name.replace('\\', '/')
+                if (raw.endsWith('/')) continue
+                val name = CompanionManifest.relative(raw, "zip entry")
                 val out = File(canonical, name).canonicalFile
                 require(out.path.startsWith(canonical.path + File.separator)) { "zip entry ${entry.name} leaves the package" }
                 out.parentFile!!.mkdirs()
