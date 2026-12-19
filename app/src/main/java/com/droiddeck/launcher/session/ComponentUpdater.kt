@@ -339,7 +339,7 @@ object ComponentUpdater {
                     pending.remove(id)
                     continue
                 }
-                if (active?.file != from || active.auto != true || active.protonVersion != p.version) {
+                if (active == null || active.file != from || !active.auto || active.protonVersion != p.version) {
                     pending.remove(id)
                     continue
                 }
@@ -356,7 +356,7 @@ object ComponentUpdater {
             }
             if (pending.length() == 0) {
                 ls.remove("restoreTargets")
-                if (ls.optString("pendingNote").isNotEmpty()) {
+                if ((ls.optJSONObject("restore")?.length() ?: 0) == 0 && ls.optString("pendingNote").isNotEmpty()) {
                     ls.put("note", ls.optString("pendingNote")).remove("pendingNote")
                 }
             }
