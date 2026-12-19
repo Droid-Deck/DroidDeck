@@ -55,6 +55,18 @@ class LsfgNpuTest {
         assertEquals(ok, LsfgNpu.updated(ok, null))
     }
 
+    @Test fun idleClearsTheCurrentFailureButKeepsItsHistory() {
+        val failure = LsfgNpu.State(LsfgNpu.FLOW_MEMORY, "80% flow")
+        LsfgNpu.record(context, failure)
+        val last = requireNotNull(LsfgNpu.lastCheck(context))
+        assertEquals(failure, last.state)
+        assertEquals("status 32514 80% flow", LsfgNpu.report(context))
+
+        LsfgNpu.record(context, LsfgNpu.State.NONE)
+        assertEquals(last, LsfgNpu.lastCheck(context))
+        assertEquals(LsfgNpu.report(LsfgNpu.State.NONE, last), LsfgNpu.report(context))
+    }
+
     @Test fun neverCheckedSaysSo() {
         assertNull(LsfgNpu.lastCheck(context))
         assertEquals("not checked", LsfgNpu.report(LsfgNpu.State.NONE, null))
@@ -66,7 +78,7 @@ class LsfgNpuTest {
         val last = LsfgNpu.lastCheck(context)
         assertEquals(LsfgNpu.Check(failed, 1_765_800_000_000L), last)
         val report = LsfgNpu.report(LsfgNpu.State.NONE, last)
-        assertTrue(report, report.startsWith("not checked since the app started; last check "))
+        assertTrue(report, report.startsWith("no current result; last check "))
         assertTrue(report, report.endsWith(": status 3 The DSP library was not found or could not be loaded (0x80000406)."))
     }
 

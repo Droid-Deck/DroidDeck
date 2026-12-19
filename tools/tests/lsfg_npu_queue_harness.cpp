@@ -487,8 +487,16 @@ static void unopened() {
     assert(!frame());   // still in backoff
     assert(NpuHost::probe("/dsp", "/params", why, sizeof why, 80) == LSFG_NPU_FAIL_FLOW_MEMORY);
     assert(NpuHost::probe("/dsp", "/params", why, sizeof why, 60) == NpuHost::kBusy);
+    assert(NpuHost::probe("/dsp", "/params", why, sizeof why) == NpuHost::kBusy);
+    clockMs += 11000;
+    assert(NpuHost::probe("/dsp", "/params", why, sizeof why) == LSFG_NPU_LOCAL_FAILED);
+    assert(std::strstr(why, "not opened") && !std::strstr(why, "0x7f02"));
+    assert(NpuHost::probe("/dsp", "/params", why, sizeof why, 60) == NpuHost::kBusy);
+    assert(NpuHost::probe("/dsp", "/params", why, sizeof why, 80) == LSFG_NPU_FAIL_FLOW_MEMORY);
     host.setFlowPercent(60);
     assert(NpuHost::probe("/dsp", "/params", why, sizeof why, 60) == NpuHost::kBusy);
+    clockMs += 11000;
+    assert(NpuHost::probe("/dsp", "/params", why, sizeof why, 60) == LSFG_NPU_LOCAL_FAILED);
     host.release();
     assert(NpuHost::probe("/dsp", "/params", why, sizeof why, 60) == NpuHost::kIdle);
     helloResult = -1;

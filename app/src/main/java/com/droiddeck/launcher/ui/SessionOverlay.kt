@@ -264,7 +264,7 @@ class DrawerActions(
     val hudConfig: Map<String, String> = emptyMap(),
     val gpuClockPin: Boolean = false,
     val frameGen: FrameGen.Mode,
-    val liveFrameGen: FrameGen.Mode? = null,
+    val liveFrameGen: FrameGen.Profile? = null,
     val frameGenTargetGameId: String? = null,
     val frameGenTargetGameName: String? = null,
     val hasGameOverride: Boolean = false,
@@ -1034,7 +1034,7 @@ private fun DrawerFrameGenSettings(host: MenuHost, a: DrawerActions, track: (Str
             hasGameOverride = a.hasGameOverride,
             onResetGame = a.onFrameGenReset,
             onLsfgFlowScale = a.onLsfgFlowScale,
-            liveMode = a.liveFrameGen,
+            liveProfile = a.liveFrameGen,
             focusModifier = track("frame-generation"),
             sessionHost = host,
         )
@@ -1078,7 +1078,7 @@ private fun DrawerDisplayPage(host: MenuHost, a: DrawerActions, track: (String) 
             val autoAfter = SessionPrefs.autoUpscaleOrderHint(
                 a.upscaler,
                 // What the compositor runs: a profile picked in the menu, or the game selected in Steam, need not be it.
-                a.liveFrameGen,
+                a.liveFrameGen?.mode,
                 // SteamVR runs the Cardboard pass too, and so does every glasses picture but a flat one in 2D mode.
                 // Which of them is on is not read here, so "after" is not named while glasses are plugged in.
                 // "Before" still is where Auto picks it: that line is true with or without the pass.

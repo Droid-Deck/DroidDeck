@@ -37,6 +37,10 @@ object FrameGen {
         }
     }
 
+    data class Profile(val gameId: String?, val mode: Mode) {
+        fun matches(id: String?, selected: Mode) = gameId == id && mode == selected
+    }
+
     fun engine(context: Context): String = mode(context).engine
 
     fun mode(context: Context): Mode = mode(context, null)

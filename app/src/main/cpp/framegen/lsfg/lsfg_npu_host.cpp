@@ -182,7 +182,10 @@ constexpr VkPipelineStageFlags kAll = VK_PIPELINE_STAGE_ALL_COMMANDS_BIT;
 NpuHost::~NpuHost() { detach(); }
 
 void NpuHost::setFlowPercent(int percent) {
-    if (flowPercent_ != percent) g_memoryFlow.store(0);
+    if (flowPercent_ != percent && g_memoryFlow.load()) {
+        g_closedSince.store(nowMs());
+        g_memoryFlow.store(0);
+    }
     flowPercent_ = percent;
 }
 
@@ -193,7 +196,7 @@ int NpuHost::probe(const char* dspDir, const char* paramsDir, char* reason, size
     if (g_engaged.load()) {
         if (g_open.load()) return (int)LSFG_NPU_LOCAL_OK;
         const int failed = g_memoryFlow.load();
-        if (failed) {
+        if (failed && liveFlow > 0) {
             if (failed != liveFlow) return kBusy;
             if (reason && n) std::snprintf(reason, n, "Frame pipeline allocation failed at %d%% flow (0x7f02).", failed);
             return LSFG_NPU_FAIL_FLOW_MEMORY;

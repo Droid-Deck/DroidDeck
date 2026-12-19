@@ -21,6 +21,18 @@ class FrameGenTest {
         context.getSharedPreferences("frame_gen", Context.MODE_PRIVATE).edit().clear().commit()
     }
 
+    @Test fun liveFrameGenerationBelongsOnlyToTheAppliedGameAndMode() {
+        val mode = FrameGen.Mode(FrameGen.ENGINE_LSFG, npu = true)
+        val live = FrameGen.Profile("101", mode)
+        assertTrue(live.matches("101", mode.copy()))
+        assertFalse(live.matches("202", mode))
+        assertFalse(live.matches(null, mode))
+        assertFalse(live.matches("101", mode.copy(npu = false)))
+        val switched = live.copy(gameId = "202")
+        assertFalse(switched.matches("101", mode))
+        assertTrue(switched.matches("202", mode))
+    }
+
     @Test fun offUntilPicked() {
         assertEquals(FrameGen.Mode.OFF, FrameGen.mode(context))
     }

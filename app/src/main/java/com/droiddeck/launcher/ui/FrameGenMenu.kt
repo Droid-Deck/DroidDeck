@@ -71,7 +71,7 @@ internal fun FrameGenMenu(
     legacyButtons: Boolean = false,
     listLayout: Boolean = false,
     sessionHost: MenuHost? = null,
-    liveMode: FrameGen.Mode? = null,
+    liveProfile: FrameGen.Profile? = null,
     installLossless: Boolean = false,
 ) {
     val sessionEngineAnchor = remember { FocusRequester() }
@@ -115,7 +115,8 @@ internal fun FrameGenMenu(
     var pacerEnabled by remember { mutableStateOf(FrameGen.pacerEnabled(context)) }
     var flowPercent by remember(context) { mutableStateOf(FrameGen.lsfgFlowPercent(context)) }
     val npu = if (selectedEngine == FrameGen.ENGINE_LSFG) {
-        rememberLsfgNpuState(mode.npu, flowPercent, gameProfileId, liveMode == mode)
+        val live = liveProfile?.matches(gameProfileId, mode) == true
+        rememberLsfgNpuState(mode.npu, flowPercent, gameProfileId, live)
     } else null
     val pickFlow: (Int) -> Unit = { percent ->
         FrameGen.setLsfgFlowPercent(context, percent)
@@ -357,11 +358,10 @@ private fun rememberLsfgNpuState(on: Boolean, percent: Int, game: String?, live:
             val answer = withContext(Dispatchers.IO) {
                 LsfgNpu.check(app, liveFlow, probeIfIdle = attempts == 0)
             }
-            current = LsfgNpu.updated(current, answer)
-            if (answer != null) {
-                LsfgNpu.record(app, answer)
-                if (liveFlow == 0 || answer.status == LsfgNpu.NO_TRANSPORT) break
-            }
+            val next = LsfgNpu.updated(current, answer)
+            if (answer != null || next != current) LsfgNpu.record(app, answer ?: next)
+            current = next
+            if (answer != null && (liveFlow == 0 || answer.status == LsfgNpu.NO_TRANSPORT)) break
             attempts++
             delay(1000)
         }

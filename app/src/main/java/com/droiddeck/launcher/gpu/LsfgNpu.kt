@@ -61,7 +61,7 @@ object LsfgNpu {
     internal fun report(current: State, last: Check?): String = when {
         current != State.NONE -> describe(current)
         last == null -> "not checked"
-        else -> "not checked since the app started; last check " +
+        else -> "no current result; last check " +
             SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US).format(Date(last.at)) + ": " + describe(last.state)
     }
 
@@ -103,9 +103,11 @@ object LsfgNpu {
     }
 
     internal fun record(context: Context, found: State) {
-        if (found == State.NONE || found == state) return
-        Log.i(TAG, "engine status ${found.status}: ${found.detail}")
-        remember(context, Check(found, System.currentTimeMillis()))
+        if (found == state) return
+        if (found != State.NONE) {
+            Log.i(TAG, "engine status ${found.status}: ${found.detail}")
+            remember(context, Check(found, System.currentTimeMillis()))
+        }
         state = found
     }
 
