@@ -1942,6 +1942,22 @@ class GameEnvironmentTest(unittest.TestCase):
                 self.assertNotIn("InstallSuccessful", reg.read_text())
                 self.assertFalse(MODULE["install_scripts_done"](scripts, env))
 
+    def test_seed_ea_install_guards_combines_duplicate_dword_minima(self):
+        for order in ((1, 2), (2, 1)):
+            with self.subTest(order=order), tempfile.TemporaryDirectory() as tmp:
+                prefix = Path(tmp) / "compat/pfx"
+                prefix.mkdir(parents=True)
+                reg = prefix / "system.reg"
+                reg.write_text("WINE REGISTRY Version 2\n")
+                guards = [
+                    ("HKEY_LOCAL_MACHINE\\SOFTWARE\\Electronic Arts\\EA Desktop", "Version", order[0]),
+                    ("HKEY_LOCAL_MACHINE\\SOFTWARE\\Electronic Arts\\EA Desktop", "Version", order[1]),
+                ]
+                self.assertTrue(MODULE["seed_ea_install_guards"](str(prefix), guards))
+                values = MODULE["registry_values"](reg)
+                self.assertEqual(values.get(("software\\electronic arts\\ea desktop", "version")), 2)
+                self.assertEqual(values.get(("software\\wow6432node\\electronic arts\\ea desktop", "version")), 2)
+
     def test_the_mali_bridge_caps_the_vkd3d_feature_level(self):
         bridge = {"DD_VKBRIDGE": "1", "VKD3D_FEATURE_LEVEL": "12_2"}
         self.assertIn("capped", MODULE["bridge_feature_level"](bridge))

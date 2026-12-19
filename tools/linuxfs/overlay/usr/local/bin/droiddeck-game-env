@@ -1324,8 +1324,7 @@ def seed_ea_install_guards(prefix, guards):
     except OSError:
         return False
     now = int(time.time())
-    blocks = []
-    seen = set()
+    merged = {}
     for key, val_name, expected in guards:
         if expected is None or not key.lower().startswith("hkey_local_machine\\"):
             continue
@@ -1335,11 +1334,21 @@ def seed_ea_install_guards(prefix, guards):
             views.append("Software\\Wow6432Node\\" + rel[len("software\\"):])
         for view in views:
             dedup = (view.lower(), val_name.lower())
-            if dedup in seen or _guard_satisfied_in_view(existing, dedup[0], dedup[1], expected):
-                continue
-            seen.add(dedup)
-            encoded = '"%s"' % _reg_escape(expected) if isinstance(expected, str) else "dword:%08x" % expected
-            blocks.append('\n[%s] %d\n"%s"=%s\n' % (view.replace("\\", "\\\\"), now, _reg_escape(val_name), encoded))
+            prev = merged.get(dedup)
+            if prev is None:
+                merged[dedup] = (view, val_name, expected)
+            elif (
+                isinstance(prev[2], int) and not isinstance(prev[2], bool)
+                and isinstance(expected, int) and not isinstance(expected, bool)
+                and expected > prev[2]
+            ):
+                merged[dedup] = (prev[0], prev[1], expected)
+    blocks = []
+    for (view_lower, val_lower), (view, val_name, expected) in merged.items():
+        if _guard_satisfied_in_view(existing, view_lower, val_lower, expected):
+            continue
+        encoded = '"%s"' % _reg_escape(expected) if isinstance(expected, str) else "dword:%08x" % expected
+        blocks.append('\n[%s] %d\n"%s"=%s\n' % (view.replace("\\", "\\\\"), now, _reg_escape(val_name), encoded))
     if not blocks:
         return False
     try:
