@@ -138,6 +138,12 @@ void droiddeck_host_text_commit_batch(const char *utf8, int len, uint32_t batch)
     host_post_from_epoch_full(HOST_TEXT_COMMIT, utf8, len > 0 ? (size_t)len : 0, 0, 0,
                               text_input_generation(), batch, droiddeck_ime_target_epoch(), 0, 0, 0);
 }
+void droiddeck_host_text_commit_batch_hardware(const char *utf8, int len, uint32_t batch,
+                                                int hardware) {
+    host_post_from_epoch_full(HOST_TEXT_COMMIT, utf8, len > 0 ? (size_t)len : 0, 0, 0,
+                              text_input_generation(), batch, droiddeck_ime_target_epoch(), 0,
+                              hardware ? 1 : 0, 0);
+}
 void droiddeck_host_text_commit_from(const char *utf8, int len, uint32_t generation, uint32_t batch) {
     host_post_from(HOST_TEXT_COMMIT, utf8, len > 0 ? (size_t)len : 0, 0, 0, generation, batch);
 }
@@ -439,12 +445,22 @@ static int on_wake(int fd, uint32_t mask, void *data) {
             m->text = NULL;
             break;
         case HOST_TEXT_COMMIT: {
-            if (stale_recipient(m)) break;
+            if (stale_recipient(m)) {
+                if (m->hardware) {
+                    pthread_mutex_lock(&g_mu);
+                    discard_queued_submit(m->batch);
+                    pthread_mutex_unlock(&g_mu);
+                }
+                break;
+            }
             uint32_t generation = text_input_generation();
             if (!text_input_host_commit(m->text ? m->text : "", m->len,
                                         m->generation, m->target_epoch, m->hardware)) {
                 if (m->hardware) {
                     droiddeck_log("text-input", "dropped physical commit without a live Wayland receiver");
+                    pthread_mutex_lock(&g_mu);
+                    discard_queued_submit(m->batch);
+                    pthread_mutex_unlock(&g_mu);
                     break;
                 }
                 if (m->control_fallback) {

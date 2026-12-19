@@ -327,20 +327,21 @@ private class SessionTextDelivery(private val appContext: Context) {
             }
             val helperId = frameIdentity ?: attemptedIdentity
             val recipientAware = helperSupportsRecipientTag(helperId)
+            val generationCapable = helperSupportsRecipientGeneration(helperId)
             val published = if (hardware) {
                 if (!publishExpectedRecipient(recipient)) return TextDelivery.NOT_DELIVERED
                 true
             } else {
                 val ok = publishExpectedRecipient(recipient)
-                if (!ok && recipientAware) {
+                if (!ok && recipientAware && !generationCapable) {
                     Log.w(TAG, "refusing software text frame for a recipient-aware helper")
                     return TextDelivery.NOT_DELIVERED
                 }
-                // Legacy helpers do not read this sidecar; a failed write must not block software input.
+                // v3 frames bind the captured generation directly; legacy/v2 helpers rely on the sidecar.
                 ok
             }
-            val recipientTagged = published && recipientAware
-            val generationTagged = recipientTagged && helperSupportsRecipientGeneration(helperId)
+            val recipientTagged = recipientAware && (published || generationCapable)
+            val generationTagged = recipientTagged && generationCapable
             watch = RecipientWatch(live, received, recipient)
             watch.start()
             val ack = try {

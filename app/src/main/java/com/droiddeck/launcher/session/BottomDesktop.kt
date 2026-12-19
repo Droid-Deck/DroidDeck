@@ -267,23 +267,6 @@ object BottomDesktop {
         val controls = text.isNotEmpty() &&
             text.all { it == '\r' || it == '\n' || it == '\b' || it == '\u007f' || it == '\t' }
         val softwareControls = controls && !hardware
-        if (controls && hardware) {
-            val tagged = recipient >= 0 && targetEpoch >= 0
-            for (c in text) {
-                val evdev = when (c) {
-                    '\r', '\n' -> 28
-                    '\b' -> 14
-                    '\u007f' -> 111
-                    else -> 15
-                }
-                val keyToken = if (tagged) nextKeyToken() else 0
-                val gen = if (tagged) recipient else -1
-                val epoch = if (tagged) targetEpoch else -1
-                sendKey(evdev, true, gen, epoch, keyToken, true)
-                sendKey(evdev, false, gen, epoch, keyToken, true)
-            }
-            return
-        }
         send(target, Message.obtain(null, Comp.MSG_TEXT).apply {
             data = Bundle().apply {
                 putString(Comp.KEY_TEXT, text)

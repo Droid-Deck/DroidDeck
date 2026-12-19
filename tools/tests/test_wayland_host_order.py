@@ -779,6 +779,17 @@ int main(void)
     CHECK(g_n == 0 && !droiddeck_key_is_down(KEY_ENTER));
     g_target_serial = 0;
 
+    /* Dropping a physical text frame discards its same-batch queued submit. */
+    g_n = 0;
+    g_fallback_accept = 0;
+    g_text_generation = 103;
+    g_target_epoch = 72;
+    g_target_serial = 0;
+    droiddeck_host_text_commit_from_epoch_hardware("x11", 3, 103, 72, 9, 1);
+    droiddeck_host_text_commit_from_epoch_hardware("\\r", 1, 103, 72, 9, 1);
+    CHECK(on_wake(g_wake[0], 0, NULL) == 0);
+    CHECK(g_n == 0);
+
     /* A software control with no Wayland receiver falls back to ordered raw keys. */
     g_n = 0;
     g_text_generation = 102;

@@ -71,6 +71,7 @@ class BottomDesktopCompositorService : Service() {
                             }
                         } else if (generation < 0 && targetEpoch < 0) {
                             if (controlFallback && !hardware) WaylandCompositor.textInputControl(text, batch)
+                            else if (hardware) WaylandCompositor.textInputCommit(text, -1, batch, true)
                             else WaylandCompositor.textInputCommit(text, -1, batch)
                         }
                     }

@@ -901,7 +901,8 @@ Java_com_droiddeck_launcher_wayland_WaylandCompositor_nativeTextInputCommitHardw
     char *buf = dup_bytes(env, utf8, &len);
     if (buf && len) {
         if (generation < 0)
-            droiddeck_host_text_commit_batch(buf, len, batch < 0 ? 0u : (uint32_t)batch);
+            droiddeck_host_text_commit_batch_hardware(buf, len, batch < 0 ? 0u : (uint32_t)batch,
+                                                      hardware ? 1 : 0);
         else
             droiddeck_host_text_commit_from_hardware(buf, len, (uint32_t)generation,
                                                      (uint32_t)batch, hardware ? 1 : 0);
@@ -948,7 +949,8 @@ Java_com_droiddeck_launcher_wayland_WaylandCompositor_nativeTextInputCommitFromH
     char *buf = dup_bytes(env, utf8, &len);
     if (buf && len) {
         if (generation < 0)
-            droiddeck_host_text_commit_batch(buf, len, batch < 0 ? 0u : (uint32_t)batch);
+            droiddeck_host_text_commit_batch_hardware(buf, len, batch < 0 ? 0u : (uint32_t)batch,
+                                                      hardware ? 1 : 0);
         else
             droiddeck_host_text_commit_from_epoch_hardware(buf, len, (uint32_t)generation,
                                                            (uint32_t)targetEpoch, (uint32_t)batch,

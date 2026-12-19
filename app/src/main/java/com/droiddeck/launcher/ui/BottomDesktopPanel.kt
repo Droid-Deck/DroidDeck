@@ -301,20 +301,18 @@ class BottomDesktopPanel(
     private fun sendKey(event: KeyEvent): Boolean {
         if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount > 0) return true
         val id = pressId(event)
-        val evdev = GuestKeys.evdevKey(event)
-        if (GuestKeys.send(event) { code, down -> BottomDesktop.sendKey(code, down) }) {
-            if (evdev > 0) {
+        if (GuestKeys.send(event) { code, down ->
+                BottomDesktop.sendKey(code, down)
                 if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0) {
-                    val prior = rawKeyHolds[evdev]
+                    val prior = rawKeyHolds[code]
                     // Only the first keyboard owns a held raw key; a stale same-device press replaces it.
-                    if (prior == null || prior.pressKey == id) rawKeyHolds[evdev] = RawKeyHold(id, event.downTime)
+                    if (prior == null || prior.pressKey == id) rawKeyHolds[code] = RawKeyHold(id, event.downTime)
                 } else if (event.action == KeyEvent.ACTION_UP) {
-                    val held = rawKeyHolds[evdev]
-                    if (held != null && held.pressKey == id && held.downTime == event.downTime) rawKeyHolds.remove(evdev)
+                    val held = rawKeyHolds[code]
+                    if (held != null && held.pressKey == id && held.downTime == event.downTime)
+                        rawKeyHolds.remove(code)
                 }
-            }
-            return true
-        }
+            }) return true
         val ch = event.unicodeChar
         if (event.action == KeyEvent.ACTION_DOWN && ch > 0) {
             BottomDesktop.sendText(String(Character.toChars(ch)))

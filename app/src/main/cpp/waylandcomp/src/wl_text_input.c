@@ -385,21 +385,15 @@ int text_input_host_commit(const char *utf8, size_t len, uint32_t generation, ui
         droiddeck_log("text-input", "typed text (%zu chars): no program accepts Wayland text input", utf8_chars(utf8, len));
         return 0;
     }
-    if (hardware && !text_input_target_is_live()) {
-        droiddeck_log("text-input", "dropped physical commit after the live key target changed");
-        return 1;
-    }
     if (len > 0 && all_controls(utf8, len)) {
-        if (text_input_generation() != generation ||
-            (hardware && droiddeck_ime_target_epoch() != target_epoch)) {
+        if (text_input_generation() != generation) {
             droiddeck_log("text-input", "dropped stale soft controls after the guest target changed");
             return 1;
         }
-        /* Keep editing keys on the compositor queue so they cannot overtake text commits. */
+        /* Editing controls stay with the unchanged Wayland text receiver. */
         for (size_t i = 0; i < len; i++) {
             uint32_t code = (uint32_t)control_evdev((unsigned char)utf8[i]);
-            int tapped = hardware ? tap_unheld_control(code, generation, target_epoch)
-                                  : tap_unheld_control_receiver(code, generation);
+            int tapped = tap_unheld_control_receiver(code, generation);
             if (!tapped) {
                 droiddeck_log("text-input", "stopped soft controls after the guest text recipient changed");
                 return 1;
