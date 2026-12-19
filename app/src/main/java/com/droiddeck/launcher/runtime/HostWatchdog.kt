@@ -203,6 +203,47 @@ object HostWatchdog {
         }
     }
 
+    internal enum class WatchdogProbe { SAME, GONE, UNKNOWN }
+
+    internal fun probeStartTicks(pid: Int, expectedStartTicks: Long, procRoot: File = File("/proc")): WatchdogProbe {
+        if (pid <= 1 || expectedStartTicks <= 0L) return WatchdogProbe.GONE
+        val stat = try {
+            File(procRoot, "$pid/stat").readText()
+        } catch (_: java.io.FileNotFoundException) {
+            return WatchdogProbe.GONE
+        } catch (_: java.nio.file.NoSuchFileException) {
+            return WatchdogProbe.GONE
+        } catch (_: Throwable) {
+            return if (!File(procRoot, pid.toString()).exists()) WatchdogProbe.GONE else WatchdogProbe.UNKNOWN
+        }
+        val ticks = parseStartTicks(stat)
+        if (ticks <= 0L) return WatchdogProbe.UNKNOWN
+        return if (ticks == expectedStartTicks) WatchdogProbe.SAME else WatchdogProbe.GONE
+    }
+
+    internal fun waitAndTerminateWatchdog(
+        pid: Int,
+        timeoutMs: Long = STOP_WAIT_MS,
+        probe: () -> WatchdogProbe,
+        kill: (Int) -> Unit,
+        sleep: (Long) -> Unit = { Thread.sleep(it) },
+        nowNanos: () -> Long = { System.nanoTime() },
+    ): WatchdogProbe {
+        val deadline = nowNanos() + timeoutMs * 1_000_000L
+        var state = probe()
+        while (state != WatchdogProbe.GONE && nowNanos() < deadline) {
+            try {
+                sleep(10L)
+            } catch (_: InterruptedException) {
+                Thread.currentThread().interrupt()
+                break
+            }
+            state = probe()
+        }
+        if (state == WatchdogProbe.SAME) runCatching { kill(pid) }
+        return state
+    }
+
     internal fun readStartTicks(pid: Int, procRoot: File = File("/proc")): Long {
         if (pid <= 0) return 0L
         val stat = runCatching { File(procRoot, "$pid/stat").readText() }.getOrNull() ?: return 0L
@@ -417,17 +458,11 @@ object HostWatchdog {
             runCatching { pipeStream.close() }
         }
         if (pid > 1) {
-            val sameWatchdog = { startTicks > 0L && readStartTicks(pid) == startTicks }
-            val deadline = System.nanoTime() + STOP_WAIT_MS * 1_000_000L
-            while (System.nanoTime() < deadline && sameWatchdog()) {
-                try {
-                    Thread.sleep(10)
-                } catch (_: InterruptedException) {
-                    Thread.currentThread().interrupt()
-                    break
-                }
-            }
-            if (sameWatchdog()) runCatching { Process.killProcess(pid) }
+            waitAndTerminateWatchdog(
+                pid = pid,
+                probe = { probeStartTicks(pid, startTicks) },
+                kill = { Process.killProcess(it) },
+            )
             OrphanReaper.release(pid)
         }
     }

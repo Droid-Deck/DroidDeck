@@ -1111,14 +1111,20 @@ class SessionService : Service() {
             val workers = ownWorkers
             if (pid > 1) {
                 Thread({
-                    teardown(pid, workerSession = workers)
-                    stopLast.forEach { runCatching { it.stop() } }
-                    com.droiddeck.launcher.runtime.HostWatchdog.release(gen)
+                    try {
+                        teardown(pid, workerSession = workers)
+                        stopLast.forEach { runCatching { it.stop() } }
+                    } finally {
+                        com.droiddeck.launcher.runtime.HostWatchdog.release(gen)
+                    }
                 }, "session-teardown").start()
             } else {
-                com.droiddeck.launcher.runtime.GuestWorkers.stopGuests(workers)
-                stopLast.forEach { runCatching { it.stop() } }
-                com.droiddeck.launcher.runtime.HostWatchdog.release(gen)
+                try {
+                    com.droiddeck.launcher.runtime.GuestWorkers.stopGuests(workers)
+                    stopLast.forEach { runCatching { it.stop() } }
+                } finally {
+                    com.droiddeck.launcher.runtime.HostWatchdog.release(gen)
+                }
             }
             return
         }

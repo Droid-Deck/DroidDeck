@@ -62,4 +62,52 @@ class HostWatchdogTest {
         assertTrue(own.exists())
         assertTrue(other.exists())
     }
+
+    @Test fun probeStartTicksDistinguishesSameGoneAndUnreadable() {
+        val proc = temporary.newFolder("proc")
+        val fields = listOf("S", "123") + List(17) { "0" } + listOf("77777", "42")
+        val pidDir = File(proc, "4242").apply { mkdirs() }
+        val statFile = File(pidDir, "stat").apply { writeText("4242 (ddwatchdog) " + fields.joinToString(" ") + "\n") }
+
+        assertEquals(HostWatchdog.WatchdogProbe.SAME, HostWatchdog.probeStartTicks(4242, 77777L, proc))
+        assertEquals(HostWatchdog.WatchdogProbe.GONE, HostWatchdog.probeStartTicks(4242, 88888L, proc))
+        assertEquals(HostWatchdog.WatchdogProbe.GONE, HostWatchdog.probeStartTicks(9999, 77777L, proc))
+
+        statFile.writeText("broken")
+        assertEquals(HostWatchdog.WatchdogProbe.UNKNOWN, HostWatchdog.probeStartTicks(4242, 77777L, proc))
+    }
+
+    @Test fun waitAndTerminateWatchdogRetriesUnknownWithinDeadlineWithoutBlindKill() {
+        var now = 0L
+        val killed = ArrayList<Int>()
+        val recovered = ArrayDeque(listOf(
+            HostWatchdog.WatchdogProbe.UNKNOWN,
+            HostWatchdog.WatchdogProbe.UNKNOWN,
+            HostWatchdog.WatchdogProbe.SAME,
+        ))
+        val finalRecovered = HostWatchdog.waitAndTerminateWatchdog(
+            pid = 4242,
+            timeoutMs = 30L,
+            probe = { if (recovered.size > 1) recovered.removeFirst() else recovered.first() },
+            kill = { killed.add(it) },
+            sleep = { now += it * 1_000_000L },
+            nowNanos = { now },
+        )
+        assertEquals(HostWatchdog.WatchdogProbe.SAME, finalRecovered)
+        assertEquals(listOf(4242), killed)
+
+        now = 0L
+        killed.clear()
+        val persistentUnknown = HostWatchdog.waitAndTerminateWatchdog(
+            pid = 4242,
+            timeoutMs = 30L,
+            probe = { HostWatchdog.WatchdogProbe.UNKNOWN },
+            kill = { killed.add(it) },
+            sleep = { now += it * 1_000_000L },
+            nowNanos = { now },
+        )
+        assertEquals(HostWatchdog.WatchdogProbe.UNKNOWN, persistentUnknown)
+        assertEquals(30_000_000L, now)
+        assertTrue("Must not kill when identity stayed unreadable", killed.isEmpty())
+    }
 }
