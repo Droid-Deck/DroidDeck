@@ -136,6 +136,53 @@ class ComponentUpdatesTest {
         assertFalse(ComponentUpdates.judge(trial, listOf(run("200", "2026-11-05 13:00:00", 4), run("200", "2026-11-05 13:05:00", 4))).rollBack)
     }
 
+    @Test fun forcedTrialsKeepLaunchBaselinesSeparateForEachProton() {
+        val trial = ComponentUpdates.Trial(
+            "new.wcp", "shared-old.wcp", "2026-11-05 12:00:00", emptyMap(), emptyMap(),
+            previousByInstallation = mapOf(
+                "DroidDeck-Proton A" to "old-a.wcp",
+                "DroidDeck-Proton B" to "old-b.wcp",
+            ),
+            sinceByInstallation = mapOf(
+                "DroidDeck-Proton A" to "2026-11-05 12:00:00",
+                "DroidDeck-Proton B" to "2026-11-05 12:30:00",
+            ),
+        )
+        val runs = listOf(
+            ComponentUpdates.Launch("100", "DroidDeck-Proton A", "2026-11-05 11:00:00", 120),
+            ComponentUpdates.Launch("100", "DroidDeck-Proton B", "2026-11-05 12:10:00", 120),
+            ComponentUpdates.Launch("100", "DroidDeck-Proton A", "2026-11-05 13:00:00", 4),
+            ComponentUpdates.Launch("100", "DroidDeck-Proton A", "2026-11-05 13:05:00", 6),
+            ComponentUpdates.Launch("100", "DroidDeck-Proton B", "2026-11-05 13:10:00", 4),
+            ComponentUpdates.Launch("100", "DroidDeck-Proton B", "2026-11-05 13:15:00", 6),
+        )
+        val verdict = ComponentUpdates.judge(trial, runs)
+        assertTrue(verdict.rollBack)
+        assertEquals(2, verdict.failed["DroidDeck-Proton A|100"])
+        assertEquals(2, verdict.failed["DroidDeck-Proton B|100"])
+    }
+
+    @Test fun oneProtonsSuccessfulBaselineCannotQualifyAnotherProtonsShortRuns() {
+        val trial = ComponentUpdates.Trial(
+            "new.wcp", "shared-old.wcp", "2026-11-05 12:00:00", emptyMap(), emptyMap(),
+            previousByInstallation = mapOf(
+                "DroidDeck-Proton A" to "old-a.wcp",
+                "DroidDeck-Proton B" to "old-b.wcp",
+            ),
+            sinceByInstallation = mapOf(
+                "DroidDeck-Proton A" to "2026-11-05 12:00:00",
+                "DroidDeck-Proton B" to "2026-11-05 12:00:00",
+            ),
+        )
+        val verdict = ComponentUpdates.judge(trial, listOf(
+            ComponentUpdates.Launch("100", "DroidDeck-Proton A", "2026-11-05 11:00:00", 120),
+            ComponentUpdates.Launch("100", "DroidDeck-Proton B", "2026-11-05 13:00:00", 4),
+            ComponentUpdates.Launch("100", "DroidDeck-Proton B", "2026-11-05 13:05:00", 6),
+        ))
+        assertFalse(verdict.rollBack)
+        assertTrue(verdict.failed.isEmpty())
+    }
+
     @Test fun aGameThatBootsOnTheNewBuildStopsCountingShortRunsAsFailures() {
         val verdict = ComponentUpdates.judge(trial, listOf(
             run("100", "2026-11-05 10:00:00", 900),

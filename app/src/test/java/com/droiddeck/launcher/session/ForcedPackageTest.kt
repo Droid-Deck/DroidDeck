@@ -1,6 +1,7 @@
 package com.droiddeck.launcher.session
 
 import android.content.Context
+import com.droiddeck.launcher.gpu.AppVulkan
 import com.droiddeck.launcher.gpu.GpuInfo
 import com.droiddeck.launcher.core.Hashes
 import com.droiddeck.launcher.runtime.LinuxRuntime
@@ -62,6 +63,120 @@ class ForcedPackageTest {
         assertNull(rule.autoRule())
         assertNull(ComponentsManager.autoDxvk(gpu(740, GpuInfo.Family.A7XX)))
         assertNull(ComponentsManager.autoDxvk(gpu(830, GpuInfo.Family.A8XX)))
+    }
+
+    @Test fun adreno6xxDefaultTracksTheNewestPlainAndArm64ecNightliesIndependently() {
+        val items = listOf(
+            item("DD-dxvk-3.2.1+9-nightly.wcp", ComponentsManager.DD_NIGHTLY),
+            item("DD-dxvk-3.2.1+11-nightly.wcp", ComponentsManager.DD_NIGHTLY),
+            item("DD-dxvk-arm64ec-3.2.1+9-nightly.wcp", ComponentsManager.DD_NIGHTLY),
+            item("DD-dxvk-arm64ec-3.2.1+11-nightly.wcp", ComponentsManager.DD_NIGHTLY),
+        )
+
+        val (plain, arm64ec) = ComponentsManager.adreno6xxNightlies(items)
+
+        assertEquals("DD-dxvk-3.2.1+11-nightly.wcp", plain?.file)
+        assertEquals("DD-dxvk-arm64ec-3.2.1+11-nightly.wcp", arm64ec?.file)
+        assertEquals(ComponentsManager.DD_NIGHTLY, plain?.release)
+        assertEquals(ComponentsManager.DD_NIGHTLY, arm64ec?.release)
+        assertEquals(null to items[3], ComponentsManager.adreno6xxNightlies(items.filter { it.file.startsWith("DD-dxvk-arm64ec-") }))
+        assertEquals(items[1] to null, ComponentsManager.adreno6xxNightlies(items.filter { it.file.startsWith("DD-dxvk-") && !it.file.startsWith("DD-dxvk-arm64ec-") }))
+    }
+
+    @Test fun rejectedNightliesFromTheCurrentUpdaterStateAreVisibleBeforeSave() {
+        val plain = "DD-dxvk-3.2.1+11-nightly.wcp"
+        val arm64ec = "DD-dxvk-arm64ec-3.2.1+11-nightly.wcp"
+        val state = JSONObject().put("lines", JSONObject()
+            .put("dxvk", JSONObject().put("bad", JSONArray().put(plain)))
+            .put("dxvk-arm64ec", JSONObject().put("bad", JSONArray().put(arm64ec))))
+
+        assertEquals(setOf(plain, arm64ec), ComponentUpdater.rejectedDxvkNightlies(state))
+    }
+
+    @Test fun forcedNightlyKeepsAnExistingManualQueuedSelection() {
+        proton("proton-exp")
+        val latest = item("DD-dxvk-3.2.1+11-nightly.wcp", ComponentsManager.DD_NIGHTLY)
+        writeCatalogItems(listOf(latest))
+        writeState("proton-exp", dxvk2, "experimental-11")
+        val stateFile = File(context.filesDir, "components/state.json")
+        val state = JSONObject(stateFile.readText())
+        state.getJSONObject("queued").put("proton-exp", JSONObject().put("dxvk",
+            JSONObject().put("kind", "package").put("file", "dxvk-3.1-linux.wcp").put("label", "3.1")))
+        stateFile.writeText(state.toString())
+        val applied = mutableListOf<String>()
+
+        install(
+            gpu(650, GpuInfo.Family.A6XX),
+            lookup = { file, release -> if (file == latest.file) latest else item(file, release) },
+            fetch = {},
+            apply = { id, file -> applied += "$id $file"; "" },
+        )
+
+        assertTrue(applied.isEmpty())
+        assertEquals("dxvk-3.1-linux.wcp",
+            JSONObject(stateFile.readText()).getJSONObject("queued").getJSONObject("proton-exp").getJSONObject("dxvk").getString("file"))
+    }
+
+    @Test fun carriedAutoSelectionKeepsItsOwnershipMarker() {
+        val state = JSONObject().put("active", JSONObject().put("old-proton",
+            JSONObject().put("dxvk", JSONObject().put("file", "DD-dxvk-3.2.1+9-nightly.wcp")
+                .put("label", "nightly").put("auto", true))))
+        val carried = ComponentsManager.carried(state, "old-proton") { true }
+        assertTrue(carried.getValue("dxvk").optBoolean("auto"))
+    }
+
+    @Test fun aStoredUserSelectedPlainNightlyIsNotReplaced() {
+        proton("proton-exp")
+        val selected = "DD-dxvk-3.2.1+9-nightly.wcp"
+        val latest = item("DD-dxvk-3.2.1+11-nightly.wcp", ComponentsManager.DD_NIGHTLY)
+        writeCatalogItems(listOf(latest))
+        File(context.filesDir, "components/packages/$selected").apply { parentFile!!.mkdirs(); writeText("selected") }
+        writeState("proton-exp", selected, "experimental-11")
+        val applied = mutableListOf<String>()
+        install(
+            gpu(650, GpuInfo.Family.A6XX),
+            lookup = { file, release -> item(file, release) },
+            fetch = {},
+            apply = { id, file -> applied += "$id $file"; "" },
+        )
+        assertTrue(applied.isEmpty())
+    }
+
+    @Test fun arm64ecNightlyCanBeInstalledWithoutPlainNightly() {
+        proton("dd-proton")
+        proton("valve")
+        val arm64ec = item("DD-dxvk-arm64ec-3.2.1+11-nightly.wcp", ComponentsManager.DD_NIGHTLY)
+        writeCatalogItems(listOf(arm64ec))
+        val fetched = mutableListOf<String>()
+        val plain = mutableListOf<String>()
+        val auto = mutableListOf<String>()
+
+        installAuto(
+            gpu(644, GpuInfo.Family.A6XX),
+            fetch = { fetched += it.file },
+            apply = { id, file -> plain += "$id $file"; "" },
+            applyAuto = { id, file -> auto += "$id $file"; "" },
+        )
+
+        assertEquals(listOf("valve $dxvk2"), plain)
+        assertEquals(listOf("dd-proton ${arm64ec.file}"), auto)
+        assertEquals(listOf(dxvk2, arm64ec.file), fetched)
+    }
+
+    @Test fun aNonFollowingProtonUsesThePlainNightlyWhenAvailable() {
+        proton("valve")
+        val plainNightly = item("DD-dxvk-3.2.1+11-nightly.wcp", ComponentsManager.DD_NIGHTLY)
+        writeCatalogItems(listOf(plainNightly))
+        val applied = mutableListOf<String>()
+
+        installAuto(
+            gpu(644, GpuInfo.Family.A6XX),
+            fetch = { assertEquals(plainNightly.file, it.file) },
+            apply = ::refuseApply,
+            applyAuto = { id, file -> applied += "$id $file"; "" },
+        )
+
+        assertEquals(listOf("valve ${plainNightly.file}"), applied)
     }
 
     @Test fun dxvkAutoGivesDroidDeckProtonGplasyncAndOtherProtonsKeepDxvk2() {
@@ -491,6 +606,193 @@ class ForcedPackageTest {
         assertEquals("$dxvk2 is not in the package listing; DXVK stays on the Proton's copy", result)
     }
 
+    @Test fun manualModeKeepsTheFixedAdreno6xxDxvkDefault() {
+        proton("stock")
+        SessionPrefs.setComponentMode(context, "dxvk", ComponentUpdates.MANUAL)
+        val applied = mutableListOf<String>()
+        try {
+            install(
+                gpu(650, GpuInfo.Family.A6XX),
+                lookup = { file, release -> item(file, release) },
+                fetch = {},
+                apply = { id, file -> applied += "$id $file"; "" },
+            )
+            assertEquals(listOf("stock ${ComponentsManager.forcedDxvk(gpu(650, GpuInfo.Family.A6XX))!!.file}"), applied)
+        } finally {
+            SessionPrefs.setComponentMode(context, "dxvk", ComponentUpdates.AUTO)
+        }
+    }
+
+    @Test fun manualLegacySelectionsAreNotMigratedByFilenameAlone() {
+        proton("proton-exp")
+        for (file in listOf("dxvk-2.7.1-linux.wcp", dxvk2)) {
+            writeState("proton-exp", file, "experimental-11")
+            assertNull(install(gpu(650, GpuInfo.Family.A6XX)))
+        }
+    }
+
+    @Test fun bridgeFallbackIsStillInstalledWhenDxvkPreferenceIsManual() {
+        proton("valve")
+        SessionPrefs.setComponentMode(context, "dxvk", ComponentUpdates.MANUAL)
+        val ordinary = mutableListOf<String>()
+        val automatic = mutableListOf<String>()
+        val bridge = mutableListOf<String>()
+        try {
+            ComponentsManager.ensureForcedPackages(
+                context, gpu(740, GpuInfo.Family.A7XX),
+                lookup = { file, release -> item(file, release) },
+                fetch = {},
+                apply = { id, file -> ordinary += "$id $file"; "" },
+                vulkan = AppVulkan(1, 2, true, 256, "test"),
+                bridgeSession = true,
+                applyAuto = { id, file -> automatic += "$id $file"; "" },
+                applyBridge = { id, file -> bridge += "$id $file"; "" },
+                keepProtonDxvk = false,
+            )
+            assertTrue(ordinary.isEmpty())
+            assertTrue(automatic.isEmpty())
+            assertEquals(listOf("valve ${ComponentsManager.DXVK_FOR_VULKAN_1_1}"), bridge)
+        } finally {
+            SessionPrefs.setComponentMode(context, "dxvk", ComponentUpdates.AUTO)
+        }
+    }
+
+    @Test fun queuedBridgeFallbackIsDroppedAfterBridgeIsDisabled() {
+        proton("valve")
+        context.getSharedPreferences("session", Context.MODE_PRIVATE).edit().putBoolean("vkBridge", false).commit()
+        writeState("valve", dxvk2, "experimental-11")
+        val bridgeFile = ComponentsManager.DXVK_FOR_VULKAN_1_1
+        writeComponentPackage(bridgeFile)
+        val stateFile = File(context.filesDir, "components/state.json")
+        val state = JSONObject(stateFile.readText())
+        state.getJSONObject("queued").put("valve", JSONObject().put("dxvk",
+            JSONObject().put("kind", "package")
+                .put("file", bridgeFile)
+                .put("auto", true).put("bridge", true)))
+        stateFile.writeText(state.toString())
+
+        assertTrue(ComponentsManager.applyQueued(context) { false }.isEmpty())
+
+        val after = JSONObject(stateFile.readText())
+        assertFalse(after.optJSONObject("queued")?.optJSONObject("valve")?.has("dxvk") == true)
+        assertEquals(dxvk2, after.getJSONObject("active").getJSONObject("valve").getJSONObject("dxvk").getString("file"))
+    }
+
+    @Test fun immediateNightlyRollbackDoesNotCreateANewTrial() {
+        proton("rollback")
+        val rejected = "DD-dxvk-3.2.1+11-nightly.wcp"
+        writeState("rollback", rejected, "experimental-11")
+        val stateFile = File(context.filesDir, "components/state.json")
+        val state = JSONObject(stateFile.readText())
+        state.getJSONObject("active").getJSONObject("rollback").getJSONObject("dxvk")
+            .put("auto", true).put("trialPrevious", "older.wcp").put("trialGeneration", 100L)
+        stateFile.writeText(state.toString())
+        val rollbackTarget = "DD-dxvk-3.2.0+10-nightly.wcp"
+        writeComponentPackage(rollbackTarget)
+
+        assertTrue(ComponentsManager.rollbackAutoSelection(context, "rollback", "dxvk", rejected, rollbackTarget))
+
+        val active = JSONObject(stateFile.readText()).getJSONObject("active").getJSONObject("rollback").getJSONObject("dxvk")
+        assertEquals(rollbackTarget, active.getString("file"))
+        assertFalse(active.has("trialPrevious"))
+        assertFalse(active.has("trialGeneration"))
+    }
+
+    @Test fun completingAnExistingTrialOnlyAdvancesItsGeneration() {
+        proton("proton-exp")
+        val target = "DD-dxvk-3.2.1+11-nightly.wcp"
+        writeState("proton-exp", target, "experimental-11")
+        val stateFile = File(context.filesDir, "components/state.json")
+        val active = JSONObject(stateFile.readText())
+        active.getJSONObject("active").getJSONObject("proton-exp").getJSONObject("dxvk")
+            .put("auto", true).put("trialGeneration", 200L)
+        stateFile.writeText(active.toString())
+
+        val updatesFile = File(context.filesDir, "components/updates.json")
+        updatesFile.writeText(JSONObject().put("lines", JSONObject().put("dxvk",
+            JSONObject().put("generation", 100L).put("current", target).put("previous", "baseline.wcp")
+                .put("since", "2026-12-01 12:00:00").put("failed", JSONObject().put("proton-exp", 3))
+                .put("note", "existing note"))).toString())
+
+        ComponentUpdater.recordForcedDxvkTrial(
+            context, ComponentsManager.protons(context).single(), "rejected.wcp", target, 200L,
+        )
+
+        val line = JSONObject(updatesFile.readText()).getJSONObject("lines").getJSONObject("dxvk")
+        assertEquals(200L, line.getLong("generation"))
+        assertEquals("baseline.wcp", line.getString("previous"))
+        assertEquals("2026-12-01 12:00:00", line.getString("since"))
+        assertEquals(3, line.getJSONObject("failed").getInt("proton-exp"))
+        assertEquals("existing note", line.getString("note"))
+    }
+
+    @Test fun aRejectedNightlyCannotCompleteItsGeneration() {
+        proton("rejected")
+        val target = "DD-dxvk-3.2.1+11-nightly.wcp"
+        writeState("rejected", target, "experimental-11")
+        val stateFile = File(context.filesDir, "components/state.json")
+        val active = JSONObject(stateFile.readText())
+        active.getJSONObject("active").getJSONObject("rejected").getJSONObject("dxvk")
+            .put("auto", true).put("trialGeneration", 200L)
+        stateFile.writeText(active.toString())
+        val updatesFile = File(context.filesDir, "components/updates.json")
+        updatesFile.writeText(JSONObject().put("lines", JSONObject().put("dxvk",
+            JSONObject().put("generation", 100L).put("current", "baseline.wcp")
+                .put("previous", "older.wcp").put("bad", JSONArray().put(target)))).toString())
+
+        ComponentUpdater.recordForcedDxvkTrial(
+            context, ComponentsManager.protons(context).single(), "older.wcp", target, 200L,
+        )
+
+        val line = JSONObject(updatesFile.readText()).getJSONObject("lines").getJSONObject("dxvk")
+        assertEquals(100L, line.getLong("generation"))
+        assertEquals("baseline.wcp", line.getString("current"))
+        assertEquals("older.wcp", line.getString("previous"))
+    }
+
+    @Test fun forcedNightlyRollbackDoesNotTakeOverManualSelectionsOrQueues() {
+        proton("manual")
+        proton("queued")
+        val nightly = "DD-dxvk-3.2.1+11-nightly.wcp"
+        writeState("manual", nightly, "experimental-11")
+        val stateFile = File(context.filesDir, "components/state.json")
+        val state = JSONObject(stateFile.readText())
+        state.getJSONObject("active").put("queued", JSONObject().put("dxvk",
+            JSONObject().put("file", nightly).put("protonVersion", "experimental-11").put("auto", true)))
+        state.getJSONObject("queued").put("queued", JSONObject().put("dxvk",
+            JSONObject().put("kind", "package").put("file", "manual-choice.wcp").put("expectedProtonVersion", "experimental-11")))
+        stateFile.writeText(state.toString())
+
+        assertFalse(ComponentsManager.rollbackAutoSelection(context, "manual", "dxvk", nightly, "older.wcp"))
+        assertFalse(ComponentsManager.rollbackAutoSelection(context, "queued", "dxvk", nightly, "older.wcp"))
+
+        val after = JSONObject(stateFile.readText())
+        assertEquals(nightly, after.getJSONObject("active").getJSONObject("manual").getJSONObject("dxvk").getString("file"))
+        assertEquals(nightly, after.getJSONObject("active").getJSONObject("queued").getJSONObject("dxvk").getString("file"))
+        assertEquals("manual-choice.wcp", after.getJSONObject("queued").getJSONObject("queued").getJSONObject("dxvk").getString("file"))
+    }
+
+    @Test fun aReferencedNightlyArchiveIsNotDeletedWhenItsDigestDoesNotMatch() {
+        proton("new-proton")
+        val nightly = item("DD-dxvk-3.2.1+11-nightly.wcp", ComponentsManager.DD_NIGHTLY)
+        val archive = File(context.filesDir, "components/packages/${nightly.file}")
+        archive.apply { parentFile!!.mkdirs(); writeText("locally imported bytes") }
+        writeGameProfile("42", "dxvk", nightly.file)
+        writeCatalogItems(listOf(nightly))
+
+        val result = ComponentsManager.ensureForcedPackages(
+            context, gpu(650, GpuInfo.Family.A6XX),
+            lookup = { file, release -> if (file == nightly.file && release == nightly.release) nightly else null },
+            fetch = { fail("Must not replace a referenced archive") },
+            apply = ::refuseApply, dxvkAuto = true, follows = { it.id.startsWith("dd-") },
+        )
+
+        assertTrue(result!!.startsWith("${nightly.file} is referenced by an existing selection; refusing to replace it"))
+        assertTrue(result.contains("fallback unavailable:"))
+        assertEquals("locally imported bytes", archive.readText())
+    }
+
+
     @Test fun aShippedCopyAndAProtonUpdateAreBothSwapped() {
         proton("kept")
         proton("proton-exp", "experimental-12")
@@ -540,25 +842,24 @@ class ForcedPackageTest {
         install(
             gpu(650, GpuInfo.Family.A6XX),
             lookup = { file, release -> item(file, release) },
-            fetch = { fetched += it.file },
+            fetch = { fetched += it.file; writeComponentPackage(it.file) },
             apply = { _, _ -> "swapped" },
         )
         assertEquals(listOf(dxvk2), fetched)
-        assertFalse(File(context.filesDir, "components/packages/$dxvk2").isFile)
+        assertTrue(ComponentsManager.packages(context).any { it.file == dxvk2 && it.comp == "dxvk" })
     }
 
     @Test fun aFailedFetchIsLeftForTheSessionToLog() {
         proton("proton-exp")
         val applied = mutableListOf<String>()
-        val error = assertThrows(IllegalStateException::class.java) {
-            install(
-                gpu(650, GpuInfo.Family.A6XX),
-                lookup = { file, release -> item(file, release) },
-                fetch = { throw IllegalStateException("Download failed") },
-                apply = { id, _ -> applied += id; "" },
-            )
-        }
-        assertEquals("Download failed", error.message)
+        val result = install(
+            gpu(650, GpuInfo.Family.A6XX),
+            lookup = { file, release -> item(file, release) },
+            fetch = { throw IllegalStateException("Download failed") },
+            apply = { id, _ -> applied += id; "" },
+        )
+        assertNotNull(result)
+        assertTrue(result!!.contains("Download failed"))
         assertTrue(applied.isEmpty())
     }
 
@@ -604,6 +905,40 @@ class ForcedPackageTest {
     private fun refuseFetch(item: ComponentsManager.CatalogItem) { error("fetch ${item.file}") }
 
     private fun refuseApply(protonId: String, file: String): String = error("apply $protonId $file")
+
+    private fun writeComponentPackage(file: String) {
+        val archive = File(context.filesDir, "components/packages/$file")
+        archive.parentFile!!.mkdirs()
+        val profile = JSONObject().put("type", "DXVK-Linux").put("versionName", file).toString().toByteArray()
+        TarArchiveOutputStream(ZstdOutputStream(archive.outputStream())).use { tar ->
+            val filesDir = org.apache.commons.compress.archivers.tar.TarArchiveEntry("files/")
+            tar.putArchiveEntry(filesDir)
+            tar.closeArchiveEntry()
+            val dxvkBytes = "test dxvk payload".toByteArray()
+            val dxvkEntry = org.apache.commons.compress.archivers.tar.TarArchiveEntry("files/lib/wine/dxvk/aarch64-windows/d3d11.dll")
+            dxvkEntry.size = dxvkBytes.size.toLong()
+            tar.putArchiveEntry(dxvkEntry)
+            tar.write(dxvkBytes)
+            tar.closeArchiveEntry()
+            val entry = org.apache.commons.compress.archivers.tar.TarArchiveEntry("profile.json")
+            entry.size = profile.size.toLong()
+            tar.putArchiveEntry(entry)
+            tar.write(profile)
+            tar.closeArchiveEntry()
+        }
+    }
+
+    private fun writeCatalogItems(items: List<ComponentsManager.CatalogItem>) {
+        val cache = File(context.filesDir, "components/catalog.json")
+        cache.parentFile!!.mkdirs()
+        cache.writeText(JSONObject().put("fetchedAt", System.currentTimeMillis())
+            .put("items", JSONArray().apply {
+                items.forEach { item ->
+                    put(JSONObject().put("file", item.file).put("comp", item.comp).put("release", item.release)
+                        .put("url", item.url).put("size", item.size).put("digest", item.digest))
+                }
+            }).toString())
+    }
 
     private fun writeGameProfile(scope: String, comp: String, file: String) {
         val state = File(context.filesDir, "components/state.json")

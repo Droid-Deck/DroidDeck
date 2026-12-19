@@ -136,6 +136,8 @@ object ComponentUpdates {
         val since: String,
         val booted: Map<String, String>,
         val failed: Map<String, Int>,
+        val previousByInstallation: Map<String, String> = emptyMap(),
+        val sinceByInstallation: Map<String, String> = emptyMap(),
     )
 
     data class Verdict(val booted: Map<String, String>, val failed: Map<String, Int>, val rollBack: Boolean)
@@ -145,14 +147,20 @@ object ComponentUpdates {
         val failed = trial.failed.toMutableMap()
         var rollBack = false
         for (run in runs) {
-            val build = buildOf?.invoke(run) ?: if (trial.since.isNotEmpty() && run.start > trial.since) trial.current else trial.previous
+            val installation = run.tool
+            val scoped = trial.previousByInstallation.isNotEmpty()
+            val previous = trial.previousByInstallation[installation] ?: if (scoped) null else trial.previous
+            val since = trial.sinceByInstallation[installation] ?: trial.since
+            val build = buildOf?.invoke(run) ?: if (since.isNotEmpty() && run.start > since) trial.current else previous
+            val key = if (scoped) "${installation}|" + run.app else run.app
+            if (build == null) continue
             if (run.seconds >= BOOTED_SECONDS) {
-                booted[run.app] = build
-                if (build == trial.current) failed.remove(run.app)
-            } else if (run.seconds < BOOT_SECONDS && build == trial.current && trial.current != trial.previous &&
-                booted[run.app] == trial.previous) {
-                val n = (failed[run.app] ?: 0) + 1
-                failed[run.app] = n
+                booted[key] = build
+                if (build == trial.current) failed.remove(key)
+            } else if (run.seconds < BOOT_SECONDS && build == trial.current && trial.current != previous &&
+                previous != null && booted[key] == previous) {
+                val n = (failed[key] ?: 0) + 1
+                failed[key] = n
                 if (n >= FAILED_BOOTS_BEFORE_ROLLBACK) rollBack = true
             }
         }

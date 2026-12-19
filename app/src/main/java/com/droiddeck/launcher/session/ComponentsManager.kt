@@ -773,7 +773,11 @@ object ComponentsManager {
     }
 
 
-    fun swap(context: Context, protonId: String, file: String, auto: Boolean = false): String = synchronized(lock) {
+    fun swap(
+        context: Context, protonId: String, file: String, auto: Boolean = false,
+        bridgeOwned: Boolean = false, rollbackOwned: Boolean = false,
+        rollbackExpectedFile: String? = null, rollbackExpectedVersion: String? = null,
+    ): String = synchronized(lock) {
         val p = proton(context, protonId)
         val wcp = File(packagesDir(context), safeName(file))
         val info = packageInfo(context, wcp)
@@ -781,29 +785,81 @@ object ComponentsManager {
         requireFits(p, info)
         val state = loadState(context)
         if (inUse(context, p)) {
-            state.sub("queued").sub(p.id).put(info.comp, JSONObject().put("kind", "package").put("file", wcp.name).put("label", info.version)
-                .apply { if (auto) put("auto", true) })
+            state.sub("queued").sub(p.id).put(info.comp, JSONObject().put("kind", "package").put("file", wcp.name).put("label", info.version).put("expectedProtonVersion", p.version)
+                .apply {
+                    if (auto) put("auto", true)
+                    if (bridgeOwned) put("bridge", true)
+                    if (auto && !rollbackOwned && info.comp == "dxvk" && wcp.name.startsWith("DD-dxvk-")) {
+                        put("trial", true)
+                        val active = state.optJSONObject("active")?.optJSONObject(p.id)?.optJSONObject(info.comp)
+                        put("trialExpectedVersion", p.version)
+                        put("trialExpectedFile", active?.optString("file").orEmpty())
+                        put("trialExpectedSelectionAt", active?.optLong("at", -1L) ?: -1L)
+                    }
+                    if (rollbackOwned) put("rollback", true)
+                    if (rollbackOwned && rollbackExpectedFile != null) put("rollbackExpectedFile", rollbackExpectedFile)
+                    if (rollbackOwned && rollbackExpectedVersion != null) put("rollbackExpectedVersion", rollbackExpectedVersion)
+                })
             saveState(context, state)
             return context.getString(R.string.cmgr_swap_queued, LABEL[info.comp], info.version, p.name)
         }
-        applyPackage(context, p, info, wcp, state, auto)
+        applyPackage(context, p, info, wcp, state, auto, bridgeOwned, rollbackOwned)
         state.sub("queued").optJSONObject(p.id)?.remove(info.comp)
         saveState(context, state)
         context.getString(R.string.cmgr_swap_done, LABEL[info.comp], info.version, p.name)
     }
 
+    internal fun rollbackAutoSelection(context: Context, protonId: String, comp: String, expectedFile: String, targetFile: String): Boolean = synchronized(lock) {
+        val p = proton(context, protonId)
+        val state = loadState(context)
+        val active = state.optJSONObject("active")?.optJSONObject(p.id)?.optJSONObject(comp)
+        val queued = state.optJSONObject("queued")?.optJSONObject(p.id)?.optJSONObject(comp)
+        if (active == null || active.optString("file") != expectedFile || !active.optBoolean("auto") ||
+            active.optString("protonVersion") != p.version ||
+            SessionPrefs.componentMode(context, "dxvk") != ComponentUpdates.AUTO ||
+            (queued != null && (!queued.optBoolean("auto") || queued.optBoolean("rollback")))) return@synchronized false
+        if (targetFile == ComponentUpdates.ORIGINAL) {
+            val original = File(originalsDir(context), "${p.id}/${safeName(p.version)}/$comp.wcp")
+            if (!original.isFile) return@synchronized false
+            if (inUse(context, p)) {
+                state.sub("queued").sub(p.id).put(comp, JSONObject()
+                    .put("kind", "original").put("protonVersion", p.version).put("label", "Original ${p.version}")
+                    .put("rollback", true).put("rollbackExpectedFile", expectedFile)
+                    .put("rollbackExpectedVersion", p.version).put("expectedProtonVersion", p.version))
+                saveState(context, state)
+            } else {
+                applyOriginal(context, p, comp, p.version, original, state)
+                state.sub("queued").optJSONObject(p.id)?.remove(comp)
+                saveState(context, state)
+            }
+        } else swap(context, p.id, targetFile, auto = true, rollbackOwned = true,
+            rollbackExpectedFile = expectedFile, rollbackExpectedVersion = p.version)
+        true
+    }
+
     private fun requireFits(p: Proton, info: Package) =
         check(info.comp != "fex" || fexFits(p.dir.name, info.file)) { "${info.file} is not a FEX build for ${p.name}" }
 
-    private fun applyPackage(context: Context, p: Proton, info: Package, wcp: File, state: JSONObject, auto: Boolean = false) {
+    private fun applyPackage(context: Context, p: Proton, info: Package, wcp: File, state: JSONObject, auto: Boolean = false, bridgeOwned: Boolean = false, rollbackOwned: Boolean = false) {
         requireFits(p, info)
         ensureOriginal(context, p, info.comp, state)
+        val previous = state.optJSONObject("active")?.optJSONObject(p.id)?.optJSONObject(info.comp)
+            ?.takeIf { it.optString("protonVersion") == p.version }?.optString("file").orEmpty()
         val hashes = installFiles(context, p.dir, info.comp, wcp)
+        val generation = System.currentTimeMillis()
         state.sub("active").sub(p.id).put(info.comp, JSONObject()
             .put("file", wcp.name).put("label", info.version).put("protonVersion", p.version)
             .put("files", JSONObject(hashes.filterKeys { owned(info.comp, it) } as Map<*, *>))
-            .put("at", System.currentTimeMillis() / 1000)
-            .apply { if (auto) put("auto", true) })
+            .put("at", generation / 1000)
+            .apply {
+                if (rollbackOwned && info.comp == "dxvk") put("recoveredDxvkTrial", true)
+                if (auto) put("auto", true)
+                if (bridgeOwned) put("bridge", true)
+                if (auto && !rollbackOwned && info.comp == "dxvk" && wcp.name.startsWith("DD-dxvk-")) {
+                    put("trialPrevious", previous)
+                    put("trialGeneration", generation)
+                }
+            })
         Log.i(TAG, "swapped ${info.comp} ${info.version} into ${p.name} ${p.version}")
     }
 
@@ -814,7 +870,7 @@ object ComponentsManager {
         check(wcp.isFile) { context.getString(R.string.cmgr_original_missing) }
         val state = loadState(context)
         if (inUse(context, p)) {
-            state.sub("queued").sub(p.id).put(comp, JSONObject().put("kind", "original").put("protonVersion", protonVersion).put("label", "Original $protonVersion"))
+            state.sub("queued").sub(p.id).put(comp, JSONObject().put("kind", "original").put("protonVersion", protonVersion).put("label", "Original $protonVersion").put("expectedProtonVersion", p.version))
             saveState(context, state)
             return context.getString(R.string.cmgr_restore_queued, LABEL[comp], p.name)
         }
@@ -843,35 +899,191 @@ object ComponentsManager {
     /** Runs the swaps that waited for a game to close. Cheap when nothing is queued. */
     fun applyQueued(context: Context): List<String> = applyQueued(context) { runtimeManaged(context, it) }
 
-    internal fun applyQueued(context: Context, managed: (String) -> Boolean): List<String> = synchronized(lock) {
-        val state = loadState(context)
-        val queued = state.sub("queued")
-        if (queued.length() == 0) return emptyList()
-        val done = mutableListOf<String>()
-        val all = protons(context)
-        for (pid in queued.keys().asSequence().toList()) {
-            val p = all.firstOrNull { it.id == pid } ?: run { queued.remove(pid); null } ?: continue
-            if (inUse(context, p)) continue
-            val comps = queued.optJSONObject(pid) ?: continue
-            for (comp in comps.keys().asSequence().toList()) {
-                val q = comps.optJSONObject(comp) ?: continue
-                if (managed(comp)) continue
-                runCatching {
-                    if (q.optString("kind") == "original") {
-                        val v = q.optString("protonVersion")
-                        applyOriginal(context, p, comp, v, File(originalsDir(context), "$pid/${safeName(v)}/$comp.wcp"), state)
-                    } else {
-                        val wcp = File(packagesDir(context), q.optString("file"))
-                        applyPackage(context, p, packageInfo(context, wcp), wcp, state, q.optBoolean("auto"))
+    internal fun applyQueued(context: Context, managed: (String) -> Boolean): List<String> {
+        val trials = mutableListOf<ForcedDxvkTrial>()
+        val result = synchronized(lock) {
+            val state = loadState(context)
+            val queued = state.sub("queued")
+            if (queued.length() == 0) return@synchronized emptyList<String>()
+            val done = mutableListOf<String>()
+            val all = protons(context)
+            for (pid in queued.keys().asSequence().toList()) {
+                val p = all.firstOrNull { it.id == pid } ?: run { queued.remove(pid); null } ?: continue
+                if (inUse(context, p)) continue
+                val comps = queued.optJSONObject(pid) ?: continue
+                for (comp in comps.keys().asSequence().toList()) {
+                    val q = comps.optJSONObject(comp) ?: continue
+                    val file = q.optString("file")
+                    val auto = q.optBoolean("auto")
+                    if (!q.has("expectedProtonVersion")) {
+                        val legacyBridge = comp == "dxvk" && q.optString("kind") == "package" &&
+                            com.droiddeck.launcher.core.DeviceSupport.vkBridge(context) &&
+                            !SessionPrefs.bridgeProtonDxvk(context) &&
+                            AppVulkan.detect(context)?.let { bridgeDxvk(it)?.file == file } == true
+                        if (legacyBridge) {
+                            q.put("bridge", true).put("expectedProtonVersion", p.version)
+                        } else {
+                            Log.w(TAG, "dropping unversioned queued $comp for ${p.name}")
+                            comps.remove(comp)
+                            continue
+                        }
                     }
-                    done += "${LABEL[comp]} ${q.optString("label")} → ${p.name}"
-                }.onFailure { Log.w(TAG, "queued $comp for ${p.name}", it) }
-                comps.remove(comp)
+                    if (q.optString("expectedProtonVersion") != p.version) {
+                        comps.remove(comp)
+                        continue
+                    }
+                    if (comp == "dxvk" && q.optBoolean("bridge")) {
+                        if (!com.droiddeck.launcher.core.DeviceSupport.vkBridge(context) ||
+                            SessionPrefs.bridgeProtonDxvk(context)) {
+                            comps.remove(comp)
+                            continue
+                        }
+                        val detectedVulkan = AppVulkan.detect(context) ?: continue
+                        if (bridgeDxvk(detectedVulkan)?.file != file) {
+                            comps.remove(comp)
+                            continue
+                        }
+                    }
+                    if (managed(comp)) continue
+                    if (comp == "dxvk" && q.optBoolean("rollback")) {
+                        val manual = SessionPrefs.componentMode(context, "dxvk") != ComponentUpdates.AUTO
+                        val active = state.optJSONObject("active")?.optJSONObject(pid)?.optJSONObject(comp)
+                        val staleRollback = p.version != q.optString("rollbackExpectedVersion") ||
+                            active?.let {
+                                it.optString("file") != q.optString("rollbackExpectedFile") ||
+                                    it.optString("protonVersion") != q.optString("rollbackExpectedVersion") ||
+                                    !it.optBoolean("auto")
+                            } != false
+                        if (manual) {
+                            val selected = active?.optString("file").orEmpty()
+                            val selectedPackage = File(packagesDir(context), selected)
+                            val original = File(originalsDir(context), "${pid}/${safeName(p.version)}/$comp.wcp")
+                            val reconciled = runCatching {
+                                when {
+                                    active?.optString("protonVersion") == p.version && selected.endsWith(".wcp") && selectedPackage.isFile -> {
+                                        installFiles(context, p.dir, comp, selectedPackage)
+                                        active.put("files", JSONObject(fingerprint(p.dir, comp) as Map<*, *>))
+                                    }
+                                    original.isFile -> {
+                                        installFiles(context, p.dir, comp, original)
+                                        state.optJSONObject("active")?.optJSONObject(pid)?.remove(comp)
+                                    }
+                                    else -> error("No recorded DXVK package or original is available to reconcile rollback")
+                                }
+                            }.onFailure { Log.w(TAG, "reconcile cancelled DXVK rollback for ${p.name}", it) }.isSuccess
+                            if (reconciled) comps.remove(comp)
+                            continue
+                        }
+                        if (staleRollback) {
+                            comps.remove(comp)
+                            continue
+                        }
+                    }
+                    if (comp == "dxvk" && q.optBoolean("trial")) {
+                        val active = state.optJSONObject("active")?.optJSONObject(pid)?.optJSONObject(comp)
+                        val expectedFile = q.optString("trialExpectedFile")
+                        val expectedAt = q.optLong("trialExpectedSelectionAt", -1L)
+                        val sameBaseline = if (expectedFile.isEmpty() && expectedAt == -1L) {
+                            active == null || active.optString("file").isEmpty() && active.optLong("at", -1L) == -1L
+                        } else {
+                            active != null && active.optString("file") == expectedFile &&
+                                active.optLong("at", -1L) == expectedAt
+                        }
+                        if (p.version != q.optString("trialExpectedVersion") || !sameBaseline ||
+                            (active != null && active.optString("protonVersion").isNotEmpty() &&
+                                active.optString("protonVersion") != q.optString("trialExpectedVersion"))) {
+                            comps.remove(comp)
+                            continue
+                        }
+                    }
+                    if (comp == "dxvk" && auto && !q.optBoolean("bridge") &&
+                        hardwareDxvk(context) && SessionPrefs.componentMode(context, "dxvk") != ComponentUpdates.AUTO) {
+                        val active = state.optJSONObject("active")?.optJSONObject(pid)?.optJSONObject(comp)
+                        val selected = active?.optString("file").orEmpty()
+                        val selectedPackage = File(packagesDir(context), selected)
+                        val original = File(originalsDir(context), "${pid}/${safeName(p.version)}/$comp.wcp")
+                        val reconciled = runCatching {
+                            when {
+                                active?.optString("protonVersion") == p.version && selected.endsWith(".wcp") && selectedPackage.isFile -> {
+                                    installFiles(context, p.dir, comp, selectedPackage)
+                                    active.put("files", JSONObject(fingerprint(p.dir, comp) as Map<*, *>))
+                                }
+                                original.isFile -> {
+                                    installFiles(context, p.dir, comp, original)
+                                    state.optJSONObject("active")?.optJSONObject(pid)?.remove(comp)
+                                }
+                                else -> error("No recorded DXVK package or original is available to reconcile")
+                            }
+                        }.onFailure { Log.w(TAG, "reconcile cancelled DXVK apply for ${p.name}", it) }.isSuccess
+                        if (reconciled) comps.remove(comp)
+                        continue
+                    }
+                    if (comp == "dxvk" && auto && file.startsWith("DD-dxvk-") &&
+                        GpuInfo.detect().family == GpuInfo.Family.A6XX &&
+                        ComponentUpdates.needsArm64x(ComponentUpdates.line("dxvk", true), listOf(arm64x(context, p, "dxvk"))) &&
+                        (!file.startsWith("DD-dxvk-arm64ec-") || !packageArm64x(context, file, "dxvk"))) {
+                        Log.w(TAG, "${p.name}: refusing carried nightly without required ARM64X DXVK DLLs")
+                        comps.remove(comp)
+                        continue
+                    }
+                    if (comp == "dxvk" && auto && file.startsWith("DD-dxvk-") &&
+                        file in ComponentUpdater.rejectedDxvkNightlies(context)) {
+                        val active = state.optJSONObject("active")?.optJSONObject(pid)?.optJSONObject(comp)
+                        val selected = active?.optString("file").orEmpty()
+                        val selectedPackage = File(packagesDir(context), selected)
+                        val original = File(originalsDir(context), "${pid}/${safeName(p.version)}/$comp.wcp")
+                        val reconciled = runCatching {
+                            when {
+                                active?.optString("protonVersion") == p.version && selected.endsWith(".wcp") && selectedPackage.isFile -> {
+                                    installFiles(context, p.dir, comp, selectedPackage)
+                                    active.put("files", JSONObject(fingerprint(p.dir, comp) as Map<*, *>))
+                                }
+                                original.isFile -> {
+                                    installFiles(context, p.dir, comp, original)
+                                    state.optJSONObject("active")?.optJSONObject(pid)?.remove(comp)
+                                }
+                                active != null && active.optString("protonVersion") == p.version &&
+                                    active.optJSONObject("files")?.let { recorded ->
+                                        val current = fingerprint(p.dir, comp)
+                                        current.size == recorded.length() && current.all { (path, hash) -> recorded.optString(path) == hash }
+                                    } == true -> Unit
+                                else -> error("No recorded DXVK package or original is available to reconcile rejected nightly")
+                            }
+                        }.onFailure { Log.w(TAG, "reconcile rejected DXVK nightly for ${p.name}", it) }.isSuccess
+                        if (reconciled) comps.remove(comp)
+                        continue
+                    }
+                    var applied = false
+                    runCatching {
+                        if (q.optString("kind") == "original") {
+                            val v = q.optString("protonVersion")
+                            applyOriginal(context, p, comp, v, File(originalsDir(context), "$pid/${safeName(v)}/$comp.wcp"), state)
+                        } else {
+                            val wcp = File(packagesDir(context), file)
+                            val active = state.optJSONObject("active")?.optJSONObject(pid)?.optJSONObject(comp)
+                            val previous = active?.takeIf { it.optString("protonVersion") == p.version }?.optString("file").orEmpty()
+                            applyPackage(context, p, packageInfo(context, wcp), wcp, state, auto, q.optBoolean("bridge"), q.optBoolean("rollback"))
+                            if (comp == "dxvk" && auto && q.optBoolean("trial") &&
+                                GpuInfo.detect().family == GpuInfo.Family.A6XX && wcp.name.startsWith("DD-dxvk-")) {
+                                trials.add(ForcedDxvkTrial(p, previous, wcp.name, state.optJSONObject("active")?.optJSONObject(pid)?.optJSONObject(comp)?.optLong("trialGeneration", -1L) ?: -1L))
+                            }
+                        }
+                        done += "${LABEL[comp]} ${q.optString("label")} → ${p.name}"
+                        applied = true
+                    }.onFailure {
+                        if (q.optString("kind") == "package") q.put("replayFailed", true)
+                        Log.w(TAG, "queued $comp for ${p.name}", it)
+                    }
+                    if (applied) comps.remove(comp)
+                }
+                if (comps.length() == 0) queued.remove(pid)
             }
-            if (comps.length() == 0) queued.remove(pid)
+            saveState(context, state)
+            done
         }
-        saveState(context, state)
-        done
+
+        trials.forEach { ComponentUpdater.recordForcedDxvkTrial(context, it.proton, it.previous, it.target, it.generation) }
+        return result
     }
 
     fun cancelQueued(context: Context, protonId: String, comp: String) = synchronized(lock) {
@@ -1014,7 +1226,25 @@ object ComponentsManager {
             wanted.forEach { (comp, entry) ->
                 if (comp == "fex" && !fexFits(target.dir.name, entry.optString("file"))) return@forEach
                 if (active?.has(comp) != true && !queued.has(comp)) {
-                    queued.put(comp, entry)
+                    val carriedEntry = JSONObject(entry.toString()).put("expectedProtonVersion", target.version)
+                    val legacyQueuedBridge = state.optJSONObject("queued")?.optJSONObject(safeName(fromDir))?.optJSONObject(comp)?.let {
+                        it.optString("kind") == "package" && !it.has("expectedProtonVersion") &&
+                            !it.optBoolean("bridge") && it.optString("file") == carriedEntry.optString("file")
+                    } == true
+                    if (comp == "dxvk" && carriedEntry.optString("kind") == "package" && legacyQueuedBridge &&
+                        !carriedEntry.optBoolean("bridge") && com.droiddeck.launcher.core.DeviceSupport.vkBridge(context) &&
+                        !SessionPrefs.bridgeProtonDxvk(context) &&
+                        AppVulkan.detect(context)?.let { bridgeDxvk(it)?.file == carriedEntry.optString("file") } == true) {
+                        carriedEntry.put("bridge", true)
+                    }
+                    if (comp == "dxvk" && carriedEntry.optBoolean("auto") && carriedEntry.optString("file").startsWith("DD-dxvk-")) {
+                        val baseline = active?.optJSONObject(comp)
+                        carriedEntry.put("trial", true)
+                            .put("trialExpectedVersion", target.version)
+                            .put("trialExpectedFile", baseline?.optString("file").orEmpty())
+                            .put("trialExpectedSelectionAt", baseline?.optLong("at", -1L) ?: -1L)
+                    }
+                    queued.put(comp, carriedEntry)
                     changed = true
                 }
             }
@@ -1029,14 +1259,20 @@ object ComponentsManager {
                 val entry = active.optJSONObject(comp) ?: return@forEach
                 val file = entry.optString("file")
                 if (comp in COMPONENTS && file.endsWith(".wcp") && present(file)) {
-                    put(comp, JSONObject().put("kind", "package").put("file", file).put("label", entry.optString("label")))
+                    put(comp, JSONObject().put("kind", "package").put("file", file).put("label", entry.optString("label"))
+                        .apply {
+                        if (entry.optBoolean("auto")) put("auto", true)
+                        if (entry.optBoolean("bridge")) put("bridge", true)
+                        if (comp == "dxvk" && entry.optBoolean("auto") && entry.optLong("trialGeneration", -1L) >= 0L) put("trial", true)
+                    })
                 }
             }
         }
         state.optJSONObject("queued")?.optJSONObject(from)?.let { queued ->
             queued.keys().forEach { comp ->
                 val entry = queued.optJSONObject(comp) ?: return@forEach
-                if (comp in COMPONENTS && entry.optString("kind") == "package" && present(entry.optString("file"))) put(comp, entry)
+                if (comp in COMPONENTS && entry.optString("kind") == "package" &&
+                    !entry.optBoolean("replayFailed") && present(entry.optString("file"))) put(comp, entry)
             }
         }
     }
@@ -1251,6 +1487,10 @@ object ComponentsManager {
             autoFile = "dxvk-gplasync-arm64ec-3.2.1-a6xx-1-linux.wcp", autoRelease = "Dxvk-gplasync-Linux"),
     )
 
+    internal fun adreno6xxNightlies(items: List<CatalogItem>, rejected: Set<String> = emptySet()): Pair<CatalogItem?, CatalogItem?> =
+        ComponentUpdates.pick(items, ComponentUpdates.line("dxvk", false), rejected) to
+            ComponentUpdates.pick(items, ComponentUpdates.line("dxvk", true), rejected)
+
     internal fun autoDxvk(gpu: GpuInfo): ForcedPackage? = forcedDxvk(gpu)?.autoRule()
 
     internal fun forcedDxvk(gpu: GpuInfo): ForcedPackage? = FORCED_PACKAGES.firstOrNull { it.comp == "dxvk" && it.matches(gpu) }
@@ -1329,16 +1569,51 @@ object ComponentsManager {
         hardwareDxvk(context) && (runtimeManaged(context, "dxvk") || autoDxvk(GpuInfo.detect()) == null)
 
     fun pinnedAutoDxvk(context: Context): String? =
-        if (SessionPrefs.componentMode(context, "dxvk") == ComponentUpdates.AUTO) autoDxvk(GpuInfo.detect())?.file else null
+        pinnedAutoDxvk(context, ComponentUpdater.rejectedDxvkNightlies(context))
 
-    data class Choice(val file: String, val auto: Boolean, val protonVersion: String)
+    internal fun pinnedAutoDxvk(context: Context, rejected: Set<String>): String? {
+        if (SessionPrefs.componentMode(context, "dxvk") != ComponentUpdates.AUTO) return null
+        val gpu = GpuInfo.detect()
+        if (gpu.family != GpuInfo.Family.A6XX) return autoDxvk(gpu)?.file
+        val (plainNightly, arm64ecNightly) = adreno6xxNightlies(catalog(context, false).items, rejected)
+        val followers = runCatching { protons(context) }.getOrDefault(emptyList())
+            .filter { ComponentUpdates.follows(it) && supports(it, "dxvk") }
+        val followsArm64ecRule = followers.isNotEmpty()
+        val latest = if (followsArm64ecRule) arm64ecNightly else plainNightly
+        val fallback = if (followsArm64ecRule) autoDxvk(gpu)?.file else forcedDxvk(gpu)?.file
+        if (latest != null && fallback != null) {
+            val wcp = File(packagesDir(context), safeName(latest.file))
+            val verifiedNightly = wcp.isFile && runCatching {
+                val info = packageInfo(context, wcp)
+                info.comp == "dxvk" && info.file == latest.file &&
+                    Hashes.isGithubSha256(latest.digest) &&
+                    Hashes.sha256(wcp).equals(latest.digest.substringAfter(':'), true)
+            }.getOrDefault(false)
+            val choices = activeChoices(context)
+            val allUseFallback = followers.isNotEmpty() && followers.all { p ->
+                val choice = choices[p.id]?.get("dxvk")
+                choice != null && choice.protonVersion == p.version &&
+                    (!choice.auto || choice.file == fallback)
+            }
+            if (allUseFallback && !verifiedNightly) return fallback
+        }
+        return latest?.file ?: fallback
+    }
+
+    data class Choice(val file: String, val auto: Boolean, val protonVersion: String, val at: Long = 0L)
+
+    internal data class ForcedDxvkTrial(val proton: Proton, val previous: String, val target: String, val generation: Long)
+
+    internal fun activeTrialGeneration(context: Context, protonId: String): Long = synchronized(lock) {
+        loadState(context).optJSONObject("active")?.optJSONObject(protonId)?.optJSONObject("dxvk")?.optLong("trialGeneration", -1L) ?: -1L
+    }
 
     fun activeChoices(context: Context): Map<String, Map<String, Choice>> = synchronized(lock) {
         val active = loadState(context).optJSONObject("active") ?: return emptyMap()
         active.keys().asSequence().toList().associateWith { pid ->
             val comps = active.optJSONObject(pid) ?: JSONObject()
             comps.keys().asSequence().toList().mapNotNull { c ->
-                comps.optJSONObject(c)?.let { c to Choice(it.optString("file"), it.optBoolean("auto"), it.optString("protonVersion")) }
+                comps.optJSONObject(c)?.let { c to Choice(it.optString("file"), it.optBoolean("auto"), it.optString("protonVersion"), it.optLong("at", 0L)) }
             }.toMap()
         }
     }
@@ -1381,6 +1656,7 @@ object ComponentsManager {
         val covers: (Proton) -> Boolean,
         val replaces: Set<String> = emptySet(),
         val label: String? = null,
+        val bridgeOwned: Boolean = false,
     )
 
     internal fun autoDxvkUndoWanted(bridgeSession: Boolean, keepProtonDxvk: Boolean, vulkan: AppVulkan?, bridgeRule: ForcedPackage?): Boolean =
@@ -1397,26 +1673,55 @@ object ComponentsManager {
     }
 
     internal fun autoChoiceStale(entry: JSONObject?, wantedFile: String?): Boolean =
-        entry != null && entry.optBoolean("auto") && entry.optString("file") != wantedFile
+        entry != null && entry.optBoolean("auto") && entry.optString("file") != wantedFile &&
+            !(entry.optBoolean("recoveredDxvkTrial") && !wantedFile.orEmpty().startsWith("DD-dxvk-"))
 
     internal fun catalogMatch(items: List<CatalogItem>, file: String, release: String): CatalogItem? =
         items.firstOrNull { it.file == file && it.release == release }
 
     private val forcedLock = Any()
 
-    fun ensureForcedPackages(context: Context): String? = synchronized(forcedLock) { ensureForcedPackages(
-        context, GpuInfo.detect(),
-        { file, release -> catalogItem(context, file, release) },
-        { download(context, it) {} },
-        { id, file -> swap(context, id, file) },
-        vulkan = AppVulkan.detect(context),
-        bridgeSession = com.droiddeck.launcher.core.DeviceSupport.vkBridge(context),
-        applyAuto = { id, file -> swap(context, id, file, auto = true) },
-        undoAuto = { id, comp -> undoAutoChoice(context, id, comp) },
-        keepProtonDxvk = SessionPrefs.bridgeProtonDxvk(context),
-        autoPossible = !com.droiddeck.launcher.core.DeviceSupport.adreno(),
-        dxvkAuto = pinnedAutoDxvk(context) != null,
-    ) }
+    fun ensureForcedPackages(context: Context): String? =
+        ensureForcedPackages(context, ComponentUpdater.rejectedDxvkNightlies(context))
+
+    private fun pendingForcedDxvkTrials(context: Context): List<ForcedDxvkTrial> = synchronized(lock) {
+        val state = loadState(context)
+        val all = protons(context).associateBy { it.id }
+        state.optJSONObject("active")?.keys()?.asSequence()?.flatMap { id ->
+            val p = all[id] ?: return@flatMap emptySequence()
+            val active = state.optJSONObject("active")?.optJSONObject(id)?.optJSONObject("dxvk") ?: return@flatMap emptySequence()
+            val file = active.optString("file")
+            if (!active.optBoolean("auto") || !file.startsWith("DD-dxvk-") || active.optLong("trialGeneration", -1L) < 0L)
+                return@flatMap emptySequence()
+            sequenceOf(ForcedDxvkTrial(p, active.optString("trialPrevious"), file, active.optLong("trialGeneration")))
+        }?.toList().orEmpty()
+    }
+
+    internal fun ensureForcedPackages(context: Context, rejected: Set<String>): String? {
+        pendingForcedDxvkTrials(context).forEach {
+            ComponentUpdater.recordForcedDxvkTrial(context, it.proton, it.previous, it.target, it.generation)
+        }
+        val pinnedAuto = pinnedAutoDxvk(context, rejected) != null
+        val trials = mutableListOf<ForcedDxvkTrial>()
+        val result = synchronized(forcedLock) { ensureForcedPackages(
+            context, GpuInfo.detect(),
+            { file, release -> catalogItem(context, file, release) },
+            { download(context, it) {} },
+            { id, file -> swap(context, id, file) },
+            vulkan = AppVulkan.detect(context),
+            bridgeSession = com.droiddeck.launcher.core.DeviceSupport.vkBridge(context),
+            applyAuto = { id, file -> swap(context, id, file, auto = true) },
+            undoAuto = { id, comp -> undoAutoChoice(context, id, comp) },
+            keepProtonDxvk = SessionPrefs.bridgeProtonDxvk(context),
+            autoPossible = !com.droiddeck.launcher.core.DeviceSupport.adreno(),
+            dxvkAuto = pinnedAuto,
+            applyBridge = { id, file -> swap(context, id, file, auto = true, bridgeOwned = true) },
+            recordedTrials = trials,
+            rejectedDxvkNightlies = rejected,
+        ) }
+        trials.forEach { ComponentUpdater.recordForcedDxvkTrial(context, it.proton, it.previous, it.target, it.generation) }
+        return result
+    }
 
     fun settleAutoDxvk(context: Context) {
         val app = context.applicationContext
@@ -1452,19 +1757,44 @@ object ComponentsManager {
         vulkan: AppVulkan? = null,
         bridgeSession: Boolean = false,
         applyAuto: (protonId: String, file: String) -> String = apply,
+        applyBridge: (protonId: String, file: String) -> String = applyAuto,
         undoAuto: (protonId: String, comp: String) -> String = { _, _ -> "" },
         keepProtonDxvk: Boolean = false,
         autoPossible: Boolean = true,
         dxvkAuto: Boolean = false,
         follows: (Proton) -> Boolean = ComponentUpdates::follows,
+        recordedTrials: MutableList<ForcedDxvkTrial> = mutableListOf(),
+        rejectedDxvkNightlies: Set<String> = emptySet(),
     ): String? {
         val chooseDxvk = bridgeSession && !keepProtonDxvk
         val bridgeRule = if (chooseDxvk) bridgeDxvk(vulkan) else null
-        val family = FORCED_PACKAGES.filter { it.matches(gpu) }
+        val catalogItems = if (gpu.family == GpuInfo.Family.A6XX) runCatching { catalog(context, false).items }.getOrDefault(emptyList()) else emptyList()
+        val (plainNightly, arm64ecNightly) = adreno6xxNightlies(catalogItems, rejectedDxvkNightlies)
+        val family = FORCED_PACKAGES.filter { it.matches(gpu) }.map { base ->
+            if (gpu.family == GpuInfo.Family.A6XX) base.copy(
+                file = if (dxvkAuto) plainNightly?.file ?: base.file else base.file,
+                release = if (dxvkAuto) plainNightly?.release ?: base.release else base.release,
+                autoFile = arm64ecNightly?.file ?: base.autoFile,
+                autoRelease = arm64ecNightly?.release ?: base.autoRelease,
+            ) else base
+        }
         val pinned = if (dxvkAuto) family.mapNotNull { base -> base.autoRule()?.let { base to it } } else emptyList()
-        val rules = family.map { base -> ForcedRule(base, false, if (pinned.any { it.first == base }) { p -> !follows(p) } else { _ -> true }) } +
-            pinned.map { (base, rule) -> ForcedRule(rule, true, follows, replaces = setOf("dxvk-2.7.1-linux.wcp", base.file)) } +
-            listOfNotNull(bridgeRule?.let { ForcedRule(it, true, { true }, label = "${vulkan?.label}: DXVK ${it.file}") })
+        val priorNightlies = (catalogItems.map { it.file } + storedFiles(context)).filter {
+            ComponentUpdates.belongs(it, ComponentUpdates.line("dxvk", false)) ||
+                ComponentUpdates.belongs(it, ComponentUpdates.line("dxvk", true))
+        }.toMutableSet().apply {
+            addAll(listOf("dxvk-2.7.1-linux.wcp", "dxvk-gplasync-3.2.1-a6xx-1-linux.wcp",
+                "dxvk-gplasync-arm64ec-3.2.1-a6xx-1-linux.wcp"))
+        }
+        val rules = family.map { base ->
+            ForcedRule(base, false, if (pinned.any { it.first == base }) { p -> !follows(p) } else { _ -> true },
+                replaces = (priorNightlies - base.file))
+        } +
+            pinned.map { (base, rule) -> ForcedRule(rule, true, follows, replaces = (priorNightlies + setOf(
+                "dxvk-2.7.1-linux.wcp", base.file, "dxvk-gplasync-3.2.1-a6xx-1-linux.wcp",
+                "dxvk-gplasync-arm64ec-3.2.1-a6xx-1-linux.wcp",
+            )) - rule.file) } +
+            listOfNotNull(bridgeRule?.let { ForcedRule(it, true, { true }, label = "${vulkan?.label}: DXVK ${it.file}", bridgeOwned = true) })
         if (rules.isEmpty() && !autoPossible) return null
         val installed = protons(context)
         val lines = mutableListOf<String>()
@@ -1475,25 +1805,234 @@ object ComponentsManager {
             val state = loadState(context)
             for (p in installed) {
                 val entry = state.optJSONObject("active")?.optJSONObject(p.id)?.optJSONObject("dxvk")
-                if (autoChoiceStale(entry, null)) lines.add(each(p) { undoAuto(p.id, "dxvk") })
+                val queued = state.optJSONObject("queued")?.optJSONObject(p.id)?.optJSONObject("dxvk")
+                if (autoChoiceStale(entry, null) && (queued == null || queued.optBoolean("auto"))) {
+                    lines.add(each(p) { undoAuto(p.id, "dxvk") })
+                }
             }
         }
-        for ((rule, auto, covers, replaces, label) in rules) {
+        for ((rule, auto, covers, replaces, label, bridgeOwned) in rules) {
             val state = loadState(context)
-            val targets = installed.filter { p ->
+            var targets = installed.filter { p ->
                 val active = state.optJSONObject("active")?.optJSONObject(p.id)?.optJSONObject(rule.comp)
+                val queued = state.optJSONObject("queued")?.optJSONObject(p.id)?.optJSONObject(rule.comp)
                 val current = active?.optString("protonVersion") == p.version
-                covers(p) && (forcedPackageWanted(active?.optString("file"), current) ||
-                    (auto && autoChoiceStale(active, rule.file)) || (replaces.isNotEmpty() && current && active?.optString("file").orEmpty() in replaces))
+                val activeFile = active?.optString("file").orEmpty()
+                val legacyDefault = dxvkAuto && activeFile in setOf("dxvk-2.7.1-linux.wcp", "dxvk-gplasync-3.2.1-a6xx-1-linux.wcp")
+                val mayAdvanceAuto = dxvkAuto && active?.optBoolean("auto") == true && activeFile in replaces
+                covers(p) && (queued == null || queued.optBoolean("auto") && !queued.optBoolean("rollback")) &&
+                    (forcedPackageWanted(activeFile, current) ||
+                    (auto && autoChoiceStale(active, rule.file)) ||
+                    (replaces.isNotEmpty() && current && activeFile in replaces && (legacyDefault || mayAdvanceAuto)))
             }
             if (targets.isEmpty()) continue
-            val missing = missingPackage(context, rule, lookup, fetch)
+            val followsAutoNightly = dxvkAuto && gpu.family == GpuInfo.Family.A6XX &&
+                rule.release == DD_NIGHTLY && rule.file.startsWith("DD-dxvk-")
+            val packageMissing = runCatching { missingPackage(context, rule, lookup, fetch) }
+                .getOrElse { "${rule.file}: ${it.message ?: it.javaClass.simpleName}" }
+            if (packageMissing == null && followsAutoNightly) {
+                val incompatible = targets.filter { target ->
+                    ComponentUpdates.needsArm64x(
+                        ComponentUpdates.line("dxvk", true), listOf(arm64x(context, target, "dxvk")),
+                    ) && (!rule.file.startsWith("DD-dxvk-arm64ec-") || !packageArm64x(context, rule.file, "dxvk"))
+                }
+                if (incompatible.isNotEmpty() && incompatible.size < targets.size) {
+                    val fallbackBase = FORCED_PACKAGES.firstOrNull { it.matches(gpu) && it.comp == "dxvk" }
+                    for (target in incompatible) {
+                        val fallback = fallbackBase?.autoRule() ?: fallbackBase
+                        if (fallback == null) {
+                            lines.add("${target.name}: ${rule.file} is incompatible with its ARM64X DXVK requirements; stable fallback unavailable")
+                            continue
+                        }
+                        val fallbackMissing = runCatching { missingPackage(context, fallback, lookup, fetch) }
+                            .getOrElse { "${fallback.file}: ${it.message ?: it.javaClass.simpleName}" }
+                        if (fallbackMissing != null) {
+                            lines.add("${target.name}: ${rule.file} is incompatible with its ARM64X DXVK requirements; fallback unavailable: $fallbackMissing")
+                            continue
+                        }
+                        val result = synchronized(lock) {
+                            val latest = loadState(context)
+                            val expectedActive = state.optJSONObject("active")?.optJSONObject(target.id)?.optJSONObject(rule.comp)?.toString()
+                            val actualActive = latest.optJSONObject("active")?.optJSONObject(target.id)?.optJSONObject(rule.comp)?.toString()
+                            val expectedQueued = state.optJSONObject("queued")?.optJSONObject(target.id)?.optJSONObject(rule.comp)?.toString()
+                            val actualQueued = latest.optJSONObject("queued")?.optJSONObject(target.id)?.optJSONObject(rule.comp)?.toString()
+                            val current = protons(context).firstOrNull { it.id == target.id }
+                            val queued = actualQueued?.let { runCatching { JSONObject(it) }.getOrNull() }
+                            val active = latest.optJSONObject("active")?.optJSONObject(target.id)?.optJSONObject(rule.comp)
+                            val currentNeedsArm64x = current?.let {
+                                ComponentUpdates.needsArm64x(
+                                    ComponentUpdates.line("dxvk", true), listOf(arm64x(context, it, "dxvk")),
+                                )
+                            }
+                            val wcp = File(packagesDir(context), safeName(fallback.file))
+                            val verified = runCatching {
+                                packageInfo(context, wcp).comp == fallback.comp &&
+                                    packageArm64x(context, fallback.file, "dxvk")
+                            }.getOrDefault(false)
+                            if (expectedActive != actualActive || expectedQueued != actualQueued ||
+                                queued != null && (!queued.optBoolean("auto") || queued.optBoolean("rollback")) ||
+                                current == null || current.version != target.version ||
+                                current.dir.absolutePath != target.dir.absolutePath || !covers(current) ||
+                                currentNeedsArm64x != true ||
+                                SessionPrefs.componentMode(context, "dxvk") != ComponentUpdates.AUTO ||
+                                !verified || active != null && active.optString("file") == fallback.file &&
+                                    active.optString("protonVersion") == current.version) null
+                            else each(current) { applyAuto(current.id, fallback.file) }
+                        }
+                        if (result != null) lines.add(result)
+                    }
+                    targets = targets.filterNot { it in incompatible }
+                }
+            }
+            val incompatibleNightly = packageMissing == null && followsAutoNightly && targets.isNotEmpty() &&
+                targets.all { target ->
+                    ComponentUpdates.needsArm64x(
+                        ComponentUpdates.line("dxvk", true), listOf(arm64x(context, target, "dxvk")),
+                    ) && (!rule.file.startsWith("DD-dxvk-arm64ec-") || !packageArm64x(context, rule.file, "dxvk"))
+                }
+            val missing = if (incompatibleNightly) {
+                "${rule.file} is incompatible with the targets' ARM64X DXVK requirements"
+            } else packageMissing
             if (missing != null) {
-                lines.add(missing)
+                val fallbackBase = FORCED_PACKAGES.firstOrNull { it.matches(gpu) && it.comp == rule.comp }
+                    ?.takeIf { rule.comp == "dxvk" && rule.release == DD_NIGHTLY }
+                val fallbackGroups = targets.groupBy { target ->
+                    ComponentUpdates.needsArm64x(
+                        ComponentUpdates.line("dxvk", true), listOf(arm64x(context, target, "dxvk")),
+                    )
+                }
+                val fallbackErrors = mutableListOf<String>()
+                val fallbackApplied = mutableListOf<String>()
+                for ((needsArm64x, group) in fallbackGroups) {
+                    val fallback = fallbackBase?.let { base ->
+                        if (needsArm64x) base.autoRule() ?: base else base
+                    } ?: continue
+                    val fallbackMissing = runCatching { missingPackage(context, fallback, lookup, fetch) }
+                        .getOrElse { error -> "${fallback.file}: ${error.message ?: error.javaClass.simpleName}" }
+                    if (fallbackMissing != null) {
+                        fallbackErrors.add(fallbackMissing)
+                        continue
+                    }
+                    for (p in group) {
+                        val result = synchronized(lock) {
+                            val latest = loadState(context)
+                            val expectedActive = state.optJSONObject("active")?.optJSONObject(p.id)?.optJSONObject(rule.comp)?.toString()
+                            val actualActive = latest.optJSONObject("active")?.optJSONObject(p.id)?.optJSONObject(rule.comp)?.toString()
+                            val expectedQueued = state.optJSONObject("queued")?.optJSONObject(p.id)?.optJSONObject(rule.comp)?.toString()
+                            val actualQueued = latest.optJSONObject("queued")?.optJSONObject(p.id)?.optJSONObject(rule.comp)?.toString()
+                            val queuedEntry = actualQueued?.let { runCatching { JSONObject(it) }.getOrNull() }
+                            val queuedRollback = queuedEntry?.optBoolean("rollback") == true
+                            val queuedManual = queuedEntry != null && !queuedEntry.optBoolean("auto")
+                            val currentProton = protons(context).firstOrNull { it.id == p.id }
+                            val currentNeedsArm64x = currentProton?.let {
+                                ComponentUpdates.needsArm64x(
+                                    ComponentUpdates.line("dxvk", true), listOf(arm64x(context, it, "dxvk")),
+                                )
+                            }
+                            val currentFallback = currentProton?.takeIf {
+                                it.version == p.version && it.dir.absolutePath == p.dir.absolutePath && covers(it) &&
+                                    currentNeedsArm64x == needsArm64x
+                            }?.let {
+                                fallbackBase?.let { base -> if (needsArm64x) base.autoRule() ?: base else base }
+                            }?.takeIf { it.file == fallback.file }
+                            if (expectedActive != actualActive || expectedQueued != actualQueued || queuedRollback || queuedManual ||
+                                currentProton == null || currentFallback == null) {
+                                null
+                            } else {
+                                val wcp = File(packagesDir(context), safeName(fallback.file))
+                                val verified = runCatching {
+                                    val info = packageInfo(context, wcp)
+                                    info.comp == fallback.comp &&
+                                        (!needsArm64x || packageArm64x(context, fallback.file, "dxvk"))
+                                }.getOrDefault(false)
+                                val active = latest.optJSONObject("active")?.optJSONObject(p.id)?.optJSONObject(rule.comp)
+                                val alreadyFallback = active?.optString("file") == fallback.file &&
+                                    active.optString("protonVersion") == currentProton.version
+                                if (!verified || alreadyFallback) null
+                                else if ((auto || followsAutoNightly) &&
+                                    SessionPrefs.componentMode(context, "dxvk") != ComponentUpdates.AUTO) {
+                                    Log.i(TAG, "${p.name}: automatic DXVK fallback cancelled after switching to Manual")
+                                    null
+                                } else each(currentProton) {
+                                    if (auto || followsAutoNightly) applyAuto(currentProton.id, fallback.file)
+                                    else apply(currentProton.id, fallback.file)
+                                }
+                            }
+                        }
+                        if (result != null) fallbackApplied.add(result)
+                    }
+                }
+                if (fallbackApplied.isNotEmpty()) lines.add(fallbackApplied.joinToString("; "))
+                if (fallbackErrors.isNotEmpty()) lines.add("$missing; fallback unavailable: ${fallbackErrors.distinct().joinToString("; ")}")
+                else if (fallbackApplied.isEmpty()) lines.add(missing)
                 continue
             }
             if (label != null) lines.add(label)
-            lines.add(targets.joinToString("; ") { p -> if (auto) each(p) { applyAuto(p.id, rule.file) } else apply(p.id, rule.file) })
+            val applied = targets.mapNotNull { p ->
+                val rejectedAtCommit = ComponentUpdater.rejectedDxvkNightlies(context)
+                synchronized(lock) {
+                    val latest = loadState(context)
+                    val expectedActive = state.optJSONObject("active")?.optJSONObject(p.id)?.optJSONObject(rule.comp)?.toString()
+                    val actualActive = latest.optJSONObject("active")?.optJSONObject(p.id)?.optJSONObject(rule.comp)?.toString()
+                    val expectedQueued = state.optJSONObject("queued")?.optJSONObject(p.id)?.optJSONObject(rule.comp)?.toString()
+                    val actualQueued = latest.optJSONObject("queued")?.optJSONObject(p.id)?.optJSONObject(rule.comp)?.toString()
+                    val currentProton = protons(context).firstOrNull { it.id == p.id }
+                    if (expectedActive != actualActive || expectedQueued != actualQueued ||
+                        ((rule.comp == "dxvk" && rule.release == DD_NIGHTLY && rule.file.startsWith("DD-dxvk-")) && rule.file in rejectedAtCommit)) {
+                        Log.i(TAG, "${p.name}: keeping the newer ${LABEL[rule.comp]} selection or skipping rejected nightly")
+                        null
+                    } else if (currentProton == null || currentProton.version != p.version ||
+                        currentProton.dir.absolutePath != p.dir.absolutePath || !covers(currentProton)) {
+                        Log.i(TAG, "${p.name}: skipping forced package because its Proton build changed")
+                        null
+                    } else if (actualQueued?.let { runCatching { JSONObject(it).optBoolean("rollback") }.getOrDefault(false) } == true) {
+                        Log.i(TAG, "${p.name}: preserving the queued DXVK rollback")
+                        null
+                    } else {
+                        val queued = latest.optJSONObject("queued")?.optJSONObject(p.id)?.optJSONObject(rule.comp)
+                        val automatic = auto || followsAutoNightly
+                        val wcp = File(packagesDir(context), safeName(rule.file))
+                        val official = if (rule.release == DD_NIGHTLY) lookup(rule.file, rule.release) else null
+                        val verified = !wcp.isFile || runCatching {
+                            val info = packageInfo(context, wcp)
+                            info.comp == rule.comp && (rule.release != DD_NIGHTLY ||
+                                official != null && official.file == rule.file && official.release == rule.release &&
+                                official.comp == rule.comp && Hashes.isGithubSha256(official.digest) &&
+                                Hashes.sha256(wcp).equals(official.digest.substringAfter(':'), true))
+                        }.getOrDefault(false)
+                        if (queued != null && !queued.optBoolean("auto")) {
+                            Log.i(TAG, "${p.name}: keeping the queued ${LABEL[rule.comp]} selection")
+                            null
+                        } else if (automatic && !bridgeOwned &&
+                            SessionPrefs.componentMode(context, "dxvk") != ComponentUpdates.AUTO) {
+                            Log.i(TAG, "${p.name}: automatic DXVK update cancelled after switching to Manual")
+                            null
+                        } else if (!verified) {
+                            Log.w(TAG, "${p.name}: refusing an unverified forced ${LABEL[rule.comp]} package")
+                            null
+                        } else if (automatic && followsAutoNightly &&
+                            ComponentUpdates.needsArm64x(
+                                ComponentUpdates.line("dxvk", true), listOf(arm64x(context, currentProton, "dxvk")),
+                            ) && (!rule.file.startsWith("DD-dxvk-arm64ec-") || !packageArm64x(context, rule.file, "dxvk"))) {
+                            Log.w(TAG, "${p.name}: refusing nightly incompatible with the current Proton ARM64X requirements")
+                            null
+                        } else each(p) {
+                            val result = when {
+                                automatic && bridgeOwned -> applyBridge(p.id, rule.file)
+                                automatic -> applyAuto(p.id, rule.file)
+                                else -> apply(p.id, rule.file)
+                            }
+                            if (automatic && followsAutoNightly) {
+                                val previous = expectedActive?.let { JSONObject(it) }
+                                    ?.takeIf { it.optString("protonVersion") == p.version }?.optString("file").orEmpty()
+                                recordedTrials.add(ForcedDxvkTrial(p, previous, rule.file, activeTrialGeneration(context, p.id)))
+                            }
+                            result
+                        }
+                    }
+                }
+            }
+            if (applied.isNotEmpty()) lines.add(applied.joinToString("; "))
         }
         return lines.filter { it.isNotEmpty() }.joinToString("; ").ifEmpty { null }
     }
@@ -1505,11 +2044,25 @@ object ComponentsManager {
         fetch: (CatalogItem) -> Unit,
     ): String? {
         val wcp = File(packagesDir(context), safeName(rule.file))
-        if (wcp.isFile && runCatching { packageInfo(context, wcp) }.isSuccess) return null
-        wcp.delete()
-        val item = lookup(rule.file, rule.release)
+        val item = if (rule.release == DD_NIGHTLY) lookup(rule.file, rule.release) else null
+        if (rule.release == DD_NIGHTLY && item == null) {
+            return "${rule.file} is not in the package listing; ${LABEL.getValue(rule.comp)} stays on the Proton's copy"
+        }
+        val stored = if (wcp.isFile) runCatching { packageInfo(context, wcp) }.getOrNull() else null
+        val verified = stored != null && stored.comp == rule.comp && (rule.release != DD_NIGHTLY ||
+            item != null && stored.file == item.file && Hashes.isGithubSha256(item.digest) &&
+                Hashes.sha256(wcp).equals(item.digest.substringAfter(':'), true))
+        if (verified) return null
+        if (wcp.isFile && rule.release == DD_NIGHTLY &&
+            wcp.name in packagesInUse(loadState(context), protons(context))) {
+            return "${rule.file} is referenced by an existing selection; refusing to replace it"
+        }
+        val official = item ?: lookup(rule.file, rule.release)
             ?: return "${rule.file} is not in the package listing; ${LABEL.getValue(rule.comp)} stays on the Proton's copy"
-        fetch(item)
+        require(official.file == rule.file && official.release == rule.release && official.comp == rule.comp) {
+            "Package listing does not match forced ${LABEL.getValue(rule.comp)} target"
+        }
+        fetch(official)
         return null
     }
 
