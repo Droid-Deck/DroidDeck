@@ -825,7 +825,7 @@ object ComponentsManager {
                 state.sub("queued").sub(p.id).put(comp, JSONObject()
                     .put("kind", "original").put("protonVersion", p.version).put("label", "Original ${p.version}")
                     .put("rollback", true).put("rollbackExpectedFile", expectedFile)
-                    .put("rollbackExpectedVersion", p.version))
+                    .put("rollbackExpectedVersion", p.version).put("expectedProtonVersion", p.version))
                 saveState(context, state)
             } else {
                 applyOriginal(context, p, comp, p.version, original, state)
@@ -1780,10 +1780,10 @@ object ComponentsManager {
             ForcedRule(base, false, if (pinned.any { it.first == base }) { p -> !follows(p) } else { _ -> true },
                 replaces = (priorNightlies - base.file))
         } +
-            pinned.map { (base, rule) -> ForcedRule(rule, true, follows, replaces = priorNightlies + setOf(
+            pinned.map { (base, rule) -> ForcedRule(rule, true, follows, replaces = (priorNightlies + setOf(
                 "dxvk-2.7.1-linux.wcp", base.file, "dxvk-gplasync-3.2.1-a6xx-1-linux.wcp",
                 "dxvk-gplasync-arm64ec-3.2.1-a6xx-1-linux.wcp",
-            )) } +
+            )) - rule.file) } +
             listOfNotNull(bridgeRule?.let { ForcedRule(it, true, { true }, label = "${vulkan?.label}: DXVK ${it.file}", bridgeOwned = true) })
         if (rules.isEmpty() && !autoPossible) return null
         val installed = protons(context)
