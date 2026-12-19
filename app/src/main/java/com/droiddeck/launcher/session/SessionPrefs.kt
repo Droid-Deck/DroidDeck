@@ -383,6 +383,12 @@ object SessionPrefs {
         prefs(context).edit().putString("storesView", if (view in STORES_VIEWS) view else DEFAULT_STORES_VIEW).apply()
     }
 
+    fun portsSort(context: Context): String? = prefs(context).getString("portsSort", null)
+
+    fun setPortsSort(context: Context, sort: String) {
+        prefs(context).edit().putString("portsSort", sort).apply()
+    }
+
     fun libraryCardLevel(context: Context): Int = prefs(context).getInt("libraryCardLevel", 2)
 
     fun setLibraryCardLevel(context: Context, level: Int) {
