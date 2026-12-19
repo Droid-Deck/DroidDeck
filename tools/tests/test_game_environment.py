@@ -1202,6 +1202,12 @@ class GameDebugLoggingTest(unittest.TestCase):
         self.assertTrue(kept.startswith("-all,err+all,"))
         self.assertTrue(kept.endswith(tail))
         self.assertLessEqual(len(kept), 8192)
+        explicit = "fixme+all," + ",".join("+channel_%d" % n for n in range(634))
+        self.assertLessEqual(len(explicit), 8192)
+        kept = MODULE["game_debug_channels"](explicit)
+        self.assertTrue(kept.startswith("fixme+all,"))
+        self.assertTrue(kept.endswith(tail))
+        self.assertLessEqual(len(kept), 8192)
 
     def test_game_debug_logs_require_opt_in_and_a_real_session_log_directory(self):
         env = {"PROTON_LOG": "user", "CUSTOM": "keep"}
