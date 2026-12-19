@@ -18,6 +18,8 @@ internal class CompanionPickerGame {
         private set
     private var handled = -1L
     private var manual = -1L
+    var toggleRevision = 0L
+        private set
 
     fun observe(appId: Long?, steamHome: Boolean = false) {
         // An unknown/overlay focus is not the end of a game visit.
@@ -26,7 +28,13 @@ internal class CompanionPickerGame {
         generation++
     }
 
-    fun manualOpen() { manual = generation }
+    fun manualToggle() {
+        manual = generation
+        toggleRevision++
+    }
+
+    fun acceptsVisibility(visit: CompanionVisit, revision: Long): Boolean =
+        visit.appId == active && visit.generation == generation && revision == toggleRevision
 
     fun shouldClose(appId: Long?, hasPage: Boolean, busy: Boolean, hasNotice: Boolean): Boolean {
         if (appId == null || appId != active || handled == generation || busy) return false

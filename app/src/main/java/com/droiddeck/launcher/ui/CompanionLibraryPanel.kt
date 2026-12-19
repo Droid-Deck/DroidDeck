@@ -190,11 +190,12 @@ internal fun CompanionLibraryPanel(
 
     // Turning a package on shows its page, unless the list must stay to say the game needs a restart.
     fun work(label: String, body: ((Boolean) -> Unit) -> String?) {
-        val generation = pickerGame.generation
+        val visit = CompanionVisit(appId, pickerGame.generation)
+        val toggle = pickerGame.toggleRevision
         var requestedOpen: Boolean? = null
-        jobs.run(label, CompanionVisit(appId, generation), onSuccess = {
+        jobs.run(label, visit, onSuccess = {
             // Check and change the picker together on the UI thread, after package work completes.
-            if (currentApp() == appId && pickerGame.generation == generation) {
+            if (currentApp() == appId && pickerGame.acceptsVisibility(visit, toggle)) {
                 requestedOpen?.let { CompanionUi.libraryOpen.value = it }
             }
         }) {

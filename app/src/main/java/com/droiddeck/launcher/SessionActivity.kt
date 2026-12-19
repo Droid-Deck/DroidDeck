@@ -5536,7 +5536,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         panel = ::bottomPanel,
         onCompanionPackagesToggle = {
             val open = !com.droiddeck.launcher.ui.CompanionUi.libraryOpen.value
-            if (open) companionPickerGame.manualOpen()
+            companionPickerGame.manualToggle()
             com.droiddeck.launcher.ui.CompanionUi.libraryOpen.value = open
         },
         onTouched = {

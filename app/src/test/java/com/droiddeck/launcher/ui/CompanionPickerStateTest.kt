@@ -30,7 +30,7 @@ class CompanionPickerStateTest {
     fun reopeningTheSameGameAfterSteamHomeStartsANewVisit() {
         val picker = CompanionPickerGame()
         picker.observe(100)
-        picker.manualOpen()
+        picker.manualToggle()
         assertFalse(picker.shouldClose(100, true, false, false))
         val firstVisit = picker.generation
         picker.observe(null, steamHome = true)
@@ -72,12 +72,29 @@ class CompanionPickerStateTest {
     }
 
     @Test
+    fun deferredVisibilityRespectsGameAndNewerManualToggles() {
+        val picker = CompanionPickerGame()
+        picker.observe(100)
+        val first = CompanionVisit(100, picker.generation)
+        val revision = picker.toggleRevision
+        assertTrue(picker.acceptsVisibility(first, revision))
+        picker.manualToggle()
+        assertFalse(picker.acceptsVisibility(first, revision))
+        assertTrue(picker.acceptsVisibility(first, picker.toggleRevision))
+        picker.observe(101)
+        // The UI can still display 100 after the observed game has advanced to 101.
+        assertFalse(picker.acceptsVisibility(CompanionVisit(100, picker.generation), picker.toggleRevision))
+        assertFalse(picker.acceptsVisibility(first, picker.toggleRevision))
+        assertTrue(picker.acceptsVisibility(CompanionVisit(101, picker.generation), picker.toggleRevision))
+    }
+
+    @Test
     fun preservesManualRequestsAcrossPanelChangesAndInvalidatesOldGameVisits() {
         val picker = CompanionPickerGame()
         picker.observe(100)
         val oldVisit = picker.generation
         picker.observe(101)
-        picker.manualOpen()
+        picker.manualToggle()
         assertFalse(picker.shouldClose(101, true, false, false))
         picker.observe(100)
         assertNotEquals(oldVisit, picker.generation)
