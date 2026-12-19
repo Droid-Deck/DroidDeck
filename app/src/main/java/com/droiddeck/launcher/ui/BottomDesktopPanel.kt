@@ -31,7 +31,7 @@ import com.droiddeck.launcher.session.BottomDesktop
 import com.droiddeck.launcher.wayland.WaylandCompositor
 
 @SuppressLint("ViewConstructor")
-class BottomDesktopPanel(
+class BottomDesktopPanel internal constructor(
     context: Context,
     onClose: (() -> Unit)?,
     onMenu: (() -> Unit)?,
@@ -39,6 +39,7 @@ class BottomDesktopPanel(
     onSwap: (() -> Unit)? = null,
     private val fullResolution: Boolean = false,
     picker: (() -> ScreenPicker?)? = null,
+    private val extras: () -> List<BarExtra> = { emptyList() },
 ) : LinearLayout(context), SurfaceHolder.Callback {
     private lateinit var surfaceView: SurfaceView
     private val area = FrameLayout(context).apply { clipChildren = true }
@@ -101,6 +102,7 @@ class BottomDesktopPanel(
                     BarExtra(context.getString(if (touch) R.string.bottom_desktop_direct_touch else R.string.bottom_desktop_trackpad),
                         icon = if (touch) R.drawable.ic_bottom_touch else R.drawable.ic_bottom_mouse) { setDirectTouch(!directTouch) },
                     BarExtra(context.getString(R.string.second_show_keyboard), icon = R.drawable.ic_bottom_keyboard) { keyboardHost.toggle() },
+                ) + extras() + listOfNotNull(
                     onSwap?.let { BarExtra(context.getString(R.string.swap_screens), icon = R.drawable.ic_bottom_swap, onClick = it) },
                 ),
                 picker = picker?.invoke(),

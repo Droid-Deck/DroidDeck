@@ -249,6 +249,12 @@ object SessionPrefs {
         prefs(context).edit().putInt("bottomBrightness", percent).apply()
     }
 
+    fun monitorPhoneOff(context: Context): Boolean = prefs(context).getBoolean("monitorPhoneOff", false)
+
+    fun setMonitorPhoneOff(context: Context, off: Boolean) {
+        prefs(context).edit().putBoolean("monitorPhoneOff", off).apply()
+    }
+
     fun mirrorRegion(context: Context, game: String): String? = prefs(context).getString("mirrorRegion.app.$game", null)
 
     fun setMirrorRegion(context: Context, game: String, region: String) {

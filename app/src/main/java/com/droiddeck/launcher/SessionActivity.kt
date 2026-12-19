@@ -31,6 +31,8 @@ import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.OnBackPressedCallback
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.material.icons.filled.DarkMode
+import androidx.compose.material.icons.outlined.LightMode
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -858,6 +860,13 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
     private var glassesOutputActive by mutableStateOf(false)
     private var bottomGame: com.droiddeck.launcher.ui.BottomGameScreen? = null
     private var bottomOutputActive by mutableStateOf(false)
+    private var phoneOffRequested by mutableStateOf(false)
+    private var phoneOff by mutableStateOf(false)
+    private var phonePeeking = false
+    private val phonePeekEnd = Runnable {
+        phonePeeking = false
+        updatePhoneScreen()
+    }
     private val topDesktopKeys = mutableSetOf<Pair<Int, Int>>()
     private var bottomRecoveries = 0
     private var gameOnBottom by mutableStateOf(SessionState.gameOnBottom)
@@ -1136,6 +1145,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
             }
         }
         cornerTap = SessionPrefs.drawerCornerTap(this)
+        phoneOffRequested = SessionPrefs.monitorPhoneOff(this)
         applyOutputPacing()
         if (!SessionState.running) {
             SessionState.followScales = SessionPrefs.followScales(this, displayMode(),
@@ -1449,6 +1459,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
             }
             androidx.compose.runtime.LaunchedEffect(drawerOpen, pcKeyboardOpen, achievementsOpen, inputSettingsOpen, pipUi, bottomOutputActive, secondScreenMode, wowChatOnTop) { updatePointerCapture() }
             androidx.compose.runtime.LaunchedEffect(bottomOutputActive) { hud.setHidden(pipUi || bottomOutputActive) }
+            androidx.compose.runtime.LaunchedEffect(drawerOpen, bottomOutputActive, phoneOffRequested) { updatePhoneScreen() }
             androidx.compose.runtime.LaunchedEffect(pipUi) {
                 hud.setHidden(pipUi || bottomOutputActive)
                 applyOutputPacing()
@@ -1522,6 +1533,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
                     if (com.droiddeck.launcher.session.QuestExperimental.isSupported())
                         com.droiddeck.launcher.ui.DrawerEdgeSwipe { onBackPressedDispatcher.onBackPressed() }
                 }
+                if (phoneOff) com.droiddeck.launcher.ui.PhoneScreenCover(::peekPhoneScreen)
                 if (freezing || SessionState.savingSnapshot || SessionState.snapshotSealed || leavingFrozen) com.droiddeck.launcher.ui.SessionFreezeOverlay(
                     // the last save's progress stays behind until the next save begins
                     pausedFrame, if (SessionState.savingSnapshot) SessionState.snapshotProgress else 0f, SessionState.snapshotSealed || leavingFrozen, "",
@@ -4669,6 +4681,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
     override fun dispatchTouchEvent(event: MotionEvent): Boolean {
         if (pipUi) return true
         notePress(event)
+        if (phoneOffRequested && !phoneOff && gameOnMonitor()) peekPhoneScreen()
         if (event.actionMasked == MotionEvent.ACTION_DOWN &&
             (event.isFromSource(InputDevice.SOURCE_TOUCHSCREEN) || PenStream.penIndex(event) >= 0)) {
             drawerControllerActive = false
@@ -6572,6 +6585,39 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         bottomOutputActive, !gameOnMonitor(),
         secondScreenMode == SecondScreenMode.DESKTOP && com.droiddeck.launcher.session.BottomDesktop.available())
 
+    private fun updatePhoneScreen() {
+        val off = com.droiddeck.launcher.ui.PhoneScreenOff.off(phoneOffRequested, gameOnMonitor(), drawerOpen, phonePeeking)
+        if (off == phoneOff) return
+        phoneOff = off
+        window.attributes = window.attributes.apply {
+            screenBrightness = if (off) WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_OFF else WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE
+        }
+        Log.i(TAG, "phone screen " + if (off) "off while the game is on the monitor" else "on")
+    }
+
+    private fun peekPhoneScreen() {
+        phonePeeking = true
+        uiHandler.removeCallbacks(phonePeekEnd)
+        uiHandler.postDelayed(phonePeekEnd, com.droiddeck.launcher.ui.PhoneScreenOff.PEEK_MS)
+        updatePhoneScreen()
+    }
+
+    private fun phoneScreenExtra(): com.droiddeck.launcher.ui.BarExtra? = when {
+        !gameOnMonitor() -> null
+        phoneOffRequested -> com.droiddeck.launcher.ui.BarExtra(getString(R.string.phone_screen_keep_on),
+            vector = androidx.compose.material.icons.Icons.Outlined.LightMode, tag = "phone-screen-keep-on") { requestPhoneOff(false) }
+        else -> com.droiddeck.launcher.ui.BarExtra(getString(R.string.phone_screen_off),
+            vector = androidx.compose.material.icons.Icons.Filled.DarkMode, tag = "phone-screen-off") { requestPhoneOff(true) }
+    }
+
+    private fun requestPhoneOff(on: Boolean) {
+        SessionPrefs.setMonitorPhoneOff(this, on)
+        phoneOffRequested = on
+        phonePeeking = false
+        uiHandler.removeCallbacks(phonePeekEnd)
+        updatePhoneScreen()
+    }
+
     private fun updatePointerCapture() {
         if (!::surfaceView.isInitialized) return
         applyKeyboardCapture()
@@ -7972,7 +8018,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         fun bar(title: String?, extras: List<com.droiddeck.launcher.ui.BarExtra> = emptyList(), tabs: com.droiddeck.launcher.ui.BarTabs? = null) =
             com.droiddeck.launcher.ui.BottomBarModel(
                 title, openMenu, openMenu, if (steam) ({ tapSteamButton() }) else null, if (steam) ({ tapQam() }) else null,
-                extras + com.droiddeck.launcher.ui.BarExtra(getString(R.string.swap_screens), icon = R.drawable.ic_bottom_swap, onClick = swapBack),
+                extras + listOfNotNull(phoneScreenExtra()) + com.droiddeck.launcher.ui.BarExtra(getString(R.string.swap_screens), icon = R.drawable.ic_bottom_swap, onClick = swapBack),
                 tabs = tabs,
             )
         val keyboardExtra = com.droiddeck.launcher.ui.BarExtra(getString(R.string.second_show_keyboard), icon = R.drawable.ic_bottom_keyboard) {
@@ -7988,7 +8034,8 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
                     androidx.compose.ui.viewinterop.AndroidView(
                         factory = { context ->
                             com.droiddeck.launcher.ui.BottomDesktopPanel(context, openMenu, openMenu,
-                                (({ tapSteamButton() }) to ({ tapQam() })).takeIf { steam }, swapBack, fullResolution = true)
+                                (({ tapSteamButton() }) to ({ tapQam() })).takeIf { steam }, swapBack, fullResolution = true,
+                                extras = { listOfNotNull(phoneScreenExtra()) })
                         },
                         modifier = Modifier.fillMaxSize(),
                     )
