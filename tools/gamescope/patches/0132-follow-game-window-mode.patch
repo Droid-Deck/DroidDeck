@@ -160,7 +160,7 @@ diff --git a/src/steamcompmgr.cpp b/src/steamcompmgr.cpp
 index c468fb3..3188b74 100644
 --- a/src/steamcompmgr.cpp
 +++ b/src/steamcompmgr.cpp
-@@ -4741,6 +4741,55 @@ static void set_wm_state( xwayland_ctx_t *ctx, Window win, uint32_t state )
+@@ -4741,6 +4741,82 @@ static void set_wm_state( xwayland_ctx_t *ctx, Window win, uint32_t state )
  				sizeof(wmState) / sizeof(wmState[0]));
  }
  
@@ -195,6 +195,29 @@ index c468fb3..3188b74 100644
 +}
 +
 +static void
++fit_window_to_output( int &width, int &height, int outputWidth, int outputHeight )
++{
++	if ( outputWidth < 1 || outputHeight < 1 || width < 1 || height < 1 )
++		return;
++	if ( width <= outputWidth && height <= outputHeight )
++		return;
++	if ( (long long)width * outputHeight > (long long)height * outputWidth )
++	{
++		height = (int)( (long long)height * outputWidth / width );
++		if ( height < 1 )
++			height = 1;
++		width = outputWidth;
++	}
++	else
++	{
++		width = (int)( (long long)width * outputHeight / height );
++		if ( width < 1 )
++			width = 1;
++		height = outputHeight;
++	}
++}
++
++static void
 +apply_game_window_mode( global_focus_t *pFocus )
 +{
 +	static constexpr int k_nSmallestFollowedWindow = 64;
@@ -210,13 +233,17 @@ index c468fb3..3188b74 100644
 +
 +	const bool bCoversScreen = a.x == 0 && a.y == 0 && a.width >= ctx->root_width && a.height >= ctx->root_height;
 +	const bool bFullscreen = w->isFullscreen || ( w->appID && bCoversScreen && !window_offers_frame_controls( ctx, w ) );
-+	pFocus->GetNestedHints()->SetWindowMode( bFullscreen, a.width, a.height );
++	int wantW = a.width;
++	int wantH = a.height;
++	if ( !bFullscreen )
++		fit_window_to_output( wantW, wantH, ctx->root_width, ctx->root_height );
++	pFocus->GetNestedHints()->SetWindowMode( bFullscreen, wantW, wantH );
 +}
 +
  static void
  fit_root_to_focus_window( xwayland_ctx_t *ctx )
  {
-@@ -5739,6 +5788,7 @@ determine_and_apply_focus( global_focus_t *pFocus )
+@@ -5739,6 +5815,7 @@ determine_and_apply_focus( global_focus_t *pFocus )
  		if ( pFocus->focusWindow )
  		{
  			pFocus->GetNestedHints()->SetVisible( true );
@@ -224,7 +251,7 @@ index c468fb3..3188b74 100644
  			if ( previousLocalFocus.focusWindow != pFocus->focusWindow )
  			{
  				pFocus->GetNestedHints()->SetTitle( pFocus->focusWindow->title );
-@@ -7083,6 +7133,8 @@ static inline float santitize_float( float f )
+@@ -7083,6 +7160,8 @@ static inline float santitize_float( float f )
  static void
  handle_property_notify(xwayland_ctx_t *ctx, XPropertyEvent *ev)
  {
@@ -233,7 +260,7 @@ index c468fb3..3188b74 100644
  	/* check if Trans property was changed */
  	if (ev->atom == ctx->atoms.opacityAtom)
  	{
-@@ -9216,6 +9268,7 @@ void init_xwayland_ctx(uint32_t serverId, gamescope_xwayland_server_t *xwayland_
+@@ -9216,6 +9295,7 @@ void init_xwayland_ctx(uint32_t serverId, gamescope_xwayland_server_t *xwayland_
  	ctx->atoms.winNormalAtom = XInternAtom(ctx->dpy, "_NET_WM_WINDOW_TYPE_NORMAL", false);
  	ctx->atoms.sizeHintsAtom = XInternAtom(ctx->dpy, "WM_NORMAL_HINTS", false);
  	ctx->atoms.netWMStateFullscreenAtom = XInternAtom(ctx->dpy, "_NET_WM_STATE_FULLSCREEN", false);
