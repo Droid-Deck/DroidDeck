@@ -470,6 +470,10 @@ object ComponentUpdater {
                 for (id in restore.keys().asSequence().toList()) if (id !in installed) restore.remove(id)
                 if (restore.length() == 0) ls.remove(field)
             }
+            if (ls.optJSONObject("restore") == null && ls.optJSONObject("restoreTargets") == null &&
+                ls.optString("pendingNote").isNotEmpty()) {
+                ls.put("note", ls.optString("pendingNote")).remove("pendingNote")
+            }
         }
     }
 
