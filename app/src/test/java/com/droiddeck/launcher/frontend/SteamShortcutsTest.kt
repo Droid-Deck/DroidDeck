@@ -130,6 +130,18 @@ class SteamShortcutsTest {
         assertEquals(listOf("Sibling"), SteamShortcuts.filter(list, known).map { it.name })
     }
 
+    @Test fun aZDriveEntryMatchesAnAddedGameByItsGuestPaths() {
+        val list = all(
+            "a" to shortcut(32L, "Celeste", "\"Z:\\root\\Games\\Celeste\\Celeste.exe\""),
+            "b" to shortcut(33L, "Tool", "Z:\\x\\Tool.exe", dir = "Z:\\root\\Games\\Celeste\\bin"),
+            "c" to shortcut(34L, "Kept", "Z:\\root\\Games\\Other\\Kept.exe", dir = "Z:\\root\\Games\\Other"),
+        )
+        val known = SteamShortcuts.Known(
+            addedExes = setOf("/root/Games/Celeste/Celeste.exe" to "Celeste"), addedFolders = setOf("/root/Games/Celeste"),
+        )
+        assertEquals(listOf("Kept"), SteamShortcuts.filter(list, known).map { it.name })
+    }
+
     @Test fun duplicateIdsAppearOnce() {
         val list = all("a" to shortcut(50L, "First", "/x"), "b" to shortcut(50L, "Second", "/x"))
         assertEquals(listOf("First"), SteamShortcuts.filter(list, SteamShortcuts.Known()).map { it.name })
@@ -153,6 +165,42 @@ class SteamShortcutsTest {
         assertFalse(missing.direct)
     }
 
+    private fun toolOnDisk(): File {
+        val context = org.robolectric.RuntimeEnvironment.getApplication()
+        val dir = File(com.droiddeck.launcher.runtime.LinuxRuntime.rootDir(context), "root/Games/Tool").apply { mkdirs() }
+        return File(dir, "Tool.exe").apply { writeText("x") }
+    }
+
+    private fun direct(id: Long, dir: String): SteamShortcuts.Resolved = SteamShortcuts.resolve(
+        org.robolectric.RuntimeEnvironment.getApplication(),
+        SteamShortcuts.Entry(id, "Tool", "Z:\\root\\Games\\Tool\\Tool.exe", dir, "", "", 0L, false, emptySet(), ""),
+    )
+
+    @Test fun aWindowsShortcutIsDirectWhenItsExeAndStartFolderExist() {
+        val exe = toolOnDisk()
+        val r = direct(3000000002L, "")
+        assertEquals(exe.parentFile, r.hostDir)
+        assertEquals("/root/Games/Tool", r.guestDir)
+        assertTrue(r.direct)
+        assertTrue(direct(3000000002L, "Z:\\root\\Games\\Tool").direct)
+    }
+
+    @Test fun aShortcutWithoutTheShortcutBitIsNeverDirect() {
+        toolOnDisk()
+        assertFalse(direct(12345L, "").direct)
+    }
+
+    @Test fun aMissingStartFolderIsNotReplacedByTheExeFolder() {
+        toolOnDisk()
+        val missing = direct(3000000002L, "Z:\\root\\Games\\Gone")
+        assertEquals("/root/Games/Gone", missing.guestDir)
+        assertFalse(missing.direct)
+        val unresolved = direct(3000000002L, "C:\\Working")
+        assertNull(unresolved.hostDir)
+        assertNull(unresolved.guestDir)
+        assertFalse(unresolved.direct)
+    }
+
     @Test fun aLinuxShortcutIsNeverDirect() {
         val context = org.robolectric.RuntimeEnvironment.getApplication()
         val e = all("a" to sevenDroid).single()
@@ -171,6 +219,8 @@ class SteamShortcutsTest {
         File(config, "grid").mkdirs()
         File(config, "grid/3000000001p.png").writeText("png")
         File(config, "grid/3000000001_hero.jpg").writeText("jpg")
+        File(config, "grid/3000000001.png").writeText("wide")
+        File(config, "grid/3000000001_logo.png").writeText("logo")
         val games = SteamShortcuts.scan(context, emptyList(), emptyList(), arch)
         val g = games.single()
         assertEquals("7thDroid", g.name)
@@ -187,5 +237,8 @@ class SteamShortcutsTest {
         assertFalse(Library.fromSteamClient(g))
         assertEquals(g.gameId, GameRequest(g.gameIdString).find(games)?.gameId)
         assertEquals("7thDroid", SteamShortcuts.entry(context, g, arch)?.entry?.name)
+        val slots = SteamGameArt.describe(context, g).associate { it.slot to it.file?.name }
+        assertEquals("3000000001.png", slots[AddedGameArt.Slot.WIDE])
+        assertEquals("3000000001_logo.png", slots[AddedGameArt.Slot.LOGO])
     }
 }

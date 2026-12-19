@@ -36,7 +36,9 @@ object SteamShortcuts {
         val entry: Entry, val hostExe: File?, val hostDir: File?, val guestExe: String?, val guestDir: String?,
         val prefix: File? = null,
     ) {
-        val direct: Boolean get() = entry.windows && hostExe?.isFile == true && guestExe != null && guestDir != null
+        // droiddeck-proton-run treats an ID without the shortcut bit as a Steam app; Steam always sets it.
+        val direct: Boolean get() = entry.windows && entry.id >= 0x80000000L && hostExe?.isFile == true &&
+            hostDir?.isDirectory == true && guestExe != null && guestDir != null
     }
 
     fun gameId(id: Long): Long = ((id and 0xFFFFFFFFL) shl 32) or 0x02000000L
@@ -76,8 +78,8 @@ object SteamShortcuts {
         return entries.filter { e ->
             !e.hidden && APP_TAG !in e.tags &&
                 e.id !in known.ids && e.exe != AndroidSteamApps.LAUNCHER &&
-                (e.exe to e.name) !in known.addedExes &&
-                known.addedFolders.none { dir -> inside(e.startDir, dir) } &&
+                ((guestOf(e.exe) ?: e.exe) to e.name) !in known.addedExes &&
+                known.addedFolders.none { dir -> inside(guestOf(e.startDir) ?: e.startDir, dir) } &&
                 seen.add(e.id)
         }
     }
@@ -132,10 +134,11 @@ object SteamShortcuts {
     fun resolve(context: Context, e: Entry, arch: String = SessionPrefs.activeSteamClientArch(context)): Resolved {
         val prefix = Library.protonPrefix(context, e.id, libraries = Library.steamLibraries(context, arch).map { it.first })
         val exeGuest = guestOf(e.exe)
-        val dirGuest = e.startDir.takeIf { it.isNotEmpty() }?.let(::guestOf) ?: exeGuest?.substringBeforeLast('/', "")?.takeIf { it.isNotEmpty() }
+        val explicit = e.startDir.isNotEmpty()
+        val dirGuest = if (explicit) guestOf(e.startDir) else exeGuest?.substringBeforeLast('/', "")?.takeIf { it.isNotEmpty() }
         var hostExe = exeGuest?.let { AddedGames.hostPath(context, it) } ?: driveFile(prefix, e.exe)
-        var hostDir = dirGuest?.let { AddedGames.hostPath(context, it) } ?: e.startDir.takeIf { it.isNotEmpty() }?.let { driveFile(prefix, it) }
-        if (hostDir == null) hostDir = hostExe?.parentFile
+        var hostDir = dirGuest?.let { AddedGames.hostPath(context, it) } ?: if (explicit) driveFile(prefix, e.startDir) else null
+        if (hostDir == null && !explicit) hostDir = hostExe?.parentFile
         if (exeGuest == null && hostExe != null) hostExe = hostExe.takeIf { it.exists() }
         val guestExe = exeGuest ?: hostExe?.let { AddedGames.guestPath(context, it) }
         val guestDir = dirGuest ?: hostDir?.let { AddedGames.guestPath(context, it) }

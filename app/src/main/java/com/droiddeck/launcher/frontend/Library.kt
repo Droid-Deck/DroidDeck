@@ -255,8 +255,12 @@ object Library {
         val roots = steamLibraries(context, arch).map { it.first }
         val list = added ?: AddedGames.scan(context)
         var steam = steamGames(context, strictRead, arch)
-        val targets = steam.filter(::fromSteamClient).map { SteamGrid.target(it, context) } + list.map { SteamGrid.target(it, context) }
-        if (runCatching { SteamGrid.sync(context, targets) }.getOrDefault(false)) steam = steamGames(context, strictRead, arch)
+        var shortcuts = SteamShortcuts.scan(context, steam, list, arch)
+        val targets = (steam.filter(::fromSteamClient) + shortcuts).map { SteamGrid.target(it, context) } + list.map { SteamGrid.target(it, context) }
+        if (runCatching { SteamGrid.sync(context, targets) }.getOrDefault(false)) {
+            steam = steamGames(context, strictRead, arch)
+            shortcuts = SteamShortcuts.scan(context, steam, list, arch)
+        }
         val claimed = claimedFolders(steam)
         val own = list.filter { g ->
             g.steamAppId != null || claimed.isEmpty() ||
@@ -265,7 +269,6 @@ object Library {
         }
         val played = shortcutsLastPlayed(SessionPrefs.steamRoot(context, arch))
         val addedGames = own.map { g -> addedGame(context, g, roots, played[g.appId] ?: 0L) }
-        val shortcuts = SteamShortcuts.scan(context, steam, list, arch)
         return (steam + addedGames + shortcuts).distinctBy { it.gameId }
     }
 

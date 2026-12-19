@@ -15,8 +15,8 @@ carries on. Entries are dropped when:
 - their ID belongs to an appmanifest game, an added game, a key of the account's `.droiddeck-routes.json`, the Epic
   launcher or the Battle.net launcher;
 - the exe is the Android app launcher;
-- the untagged exe and name match an added game, or the start folder lies inside an added game's folder. DroidDeck's own
-  entries are recognised this way too, because the tag added through Steam's live API can fail silently.
+- the untagged exe and name match an added game, or the start folder lies inside an added game's folder. A `Z:\` path is
+  compared as its Linux path. DroidDeck's own entries are recognised this way too, because the tag added through Steam's live API can fail silently.
 
 Entries are deduplicated by ID.
 
@@ -35,8 +35,10 @@ Every ID is masked before it reaches a file or path, so a hand-made `shortcuts.v
 Entries use `library = Library.STEAM_SHORTCUT` and `source = Library.SOURCE_STEAM`, so Steam theming, filters and exports
 apply. `Library.fromSteamClient` is false for them, and play time is kept locally like an added game's.
 `SteamGame.shortcutDirect` is true for a Windows-shaped shortcut (exe ending `.exe` or `.bat`, or a `C:\` or `Z:\` path)
-whose exe and start folder resolve to files DroidDeck can see. Linux shortcuts, such as Flatpak, AppImage and script
-entries, are never direct.
+whose exe and start folder exist where DroidDeck can see them and whose ID has the shortcut bit (`0x80000000`) that Steam
+always sets; `droiddeck-proton-run` treats a lower ID as a Steam app. An empty start folder means the exe's folder; a
+start folder that does not resolve is not replaced by it. Linux shortcuts, such as Flatpak, AppImage and script entries,
+are never direct.
 
 Artwork comes from `grid/<unsigned id>` (`p`, plain, `_hero`, `_logo`, `_icon`), then from the shortcut's `icon` path.
 Nothing is downloaded during the scan. The cached library keeps these tiles, but a cold start hides them until the first
@@ -59,7 +61,8 @@ direct has no components, so Play starts it without waiting on them.
   the file otherwise. They are edited in Steam: the session is usually suspended while the launcher is in front, so Steam's
   live API cannot take a change from it.
 - The artwork editor writes through Steam's live API and the `grid` folder under the unsigned ID. It searches SteamGridDB
-  by name and offers no Steam store art, and the tile updates as soon as a choice is saved.
+  by name and offers no Steam store art, and the tile updates as soon as a choice is saved. Shortcuts take part in the
+  library scan's grid sync, so art changed later in Steam replaces the DroidDeck choice, as for other games.
 - The Steam Input override is offered. Steam keeps it as `UseSteamControllerConfig` under the root `apps` section of
   `localconfig.vdf`, keyed by the unsigned shortcut ID, the same place as for other games.
 - Windows components are listed for direct shortcuts only, keyed by the unsigned ID. Steam's app info is never queried with
