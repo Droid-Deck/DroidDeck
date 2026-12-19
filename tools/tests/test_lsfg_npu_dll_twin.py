@@ -138,11 +138,14 @@ class LsfgNpuDllTwinTest(unittest.TestCase):
             self.assertNotIn('no RCDATA resource 329', why)
 
     def test_a_dll_with_no_complete_spirv_set_is_refused_before_any_module(self):
-        for image in (dll(fp16=False, fp32=False), dll(fp32=False, drop16=(280,))):
+        cases = ((dll(fp16=False, fp32=False), 329, 378), (dll(fp32=False, drop16=(280,)), 329, 378),
+                 (dll(fp32=False, bad16=(291,)), 340, 378))
+        for image, fp16, fp32 in cases:
             rc, _, decoded, reason, why = self.pick(image)
             self.assertEqual(3, rc)
             self.assertEqual(3, decoded)
             self.assertIn('no SPIR-V twin', reason)
+            self.assertIn(f'resource {fp16} (FP16) and {fp32} (FP32)', reason)
             self.assertEqual(reason, why)
 
     def test_a_file_that_is_not_a_dll_is_refused(self):

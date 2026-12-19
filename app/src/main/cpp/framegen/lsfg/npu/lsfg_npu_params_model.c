@@ -578,16 +578,16 @@ static int is_spirv(const uint8_t* p, size_t n) { return n >= 20 && n % 4 == 0 &
 
 static int pick_twin(dec* d) {
     static const uint32_t twins[2] = {49, 98};
+    uint32_t bad[2] = {0, 0};
     for (int k = 0; k < 2; k++) {
-        int all = 1;
-        for (uint32_t mid = 280; mid <= 302 && all; mid++) {
+        for (uint32_t mid = 280; mid <= 302 && !bad[k]; mid++) {
             const uint8_t* p = NULL;
             size_t len = 0;
-            all = !pe_resource(d->dll, d->n, mid + twins[k], &p, &len, NULL) && is_spirv(p, len);
+            if (pe_resource(d->dll, d->n, mid + twins[k], &p, &len, NULL) || !is_spirv(p, len)) bad[k] = mid + twins[k];
         }
-        if (all) { d->twin = twins[k]; return 0; }
+        if (!bad[k]) { d->twin = twins[k]; return 0; }
     }
-    return lnp_fail(d->e, ERR_FMT, "no SPIR-V twin (resource id + 49 or + 98) for every module 280..302");
+    return lnp_fail(d->e, ERR_FMT, "no SPIR-V twin set for modules 280..302: resource %u (FP16) and %u (FP32) missing or not SPIR-V", bad[0], bad[1]);
 }
 
 /* a plain convolution pass of the expected shape */
