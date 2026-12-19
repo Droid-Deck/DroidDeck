@@ -15,15 +15,16 @@
 #include <time.h>
 #include <unistd.h>
 
-/* Steam's browser process runs a frame task on the CEF UI thread that pumps SDL's X11 events,
+// Steam's browser process runs a frame task on the CEF UI thread that pumps SDL's X11 events,
    drains the queue Steam's IPC thread fills, and re-posts itself every 1000 / max(refresh, 60)
    ms whether or not anything happened. After a second with no SDL event and no queue push the
    task is held: a push runs it at once, traffic on SDL's X11 connection runs it at the stock
    cadence, and otherwise it runs four times a second.
 
-   Only steamwebhelper's own imports are redirected: every Steam library and every game that
+// Only steamwebhelper's own imports are redirected: every Steam library and every game that
    loads steamclient.so also calls TSQueueBase_Push, often from a library outside the global
    symbol scope.
+
 
 #if defined(__aarch64__)
 typedef struct dd_cef_task dd_cef_task;
