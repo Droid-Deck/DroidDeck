@@ -1,4 +1,4 @@
-/* Same behaviour as DiRTTelemetryErrorFix by RoccoC (MIT), based on the fix by Carsten Gottschling. */
+// Same behaviour as DiRTTelemetryErrorFix by RoccoC (MIT), based on the fix by Carsten Gottschling.
 
 typedef unsigned short WCHAR;
 typedef unsigned long DWORD;
