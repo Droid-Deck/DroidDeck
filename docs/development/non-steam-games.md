@@ -49,7 +49,7 @@ scan has resolved the account, and a change of Steam client architecture drops t
 Play always goes through `steam://rungameid/<64-bit game ID>`, warm or cold. A direct Windows shortcut can also use the
 opt-in **Start without Steam** and Windows components. That runs
 `droiddeck-proton-run --app <unsigned id> --dir <guest dir> -- <guest exe>` with the paths re-read from `shortcuts.vdf` at
-launch. It passes no `--options`: the script reads the shortcut's current launch options from `shortcuts.vdf` itself.
+launch; a shortcut hidden or tagged since the last scan is not started. It passes no `--options`: the script reads the shortcut's current launch options from `shortcuts.vdf` itself.
 
 Before Play, Windows components are prepared only for a direct shortcut. A Linux shortcut or a Windows shortcut that is not
 direct has no components, so Play starts it without waiting on them.

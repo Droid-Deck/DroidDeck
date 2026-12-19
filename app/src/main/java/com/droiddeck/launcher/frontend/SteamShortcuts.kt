@@ -51,7 +51,7 @@ object SteamShortcuts {
     }
 
     fun parse(bytes: ByteArray): List<Entry> = runCatching {
-        val vdf = SteamAppInfo.readMap(ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN), null)
+        val vdf = SteamAppInfo.readMap(ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN), null, strict = true)
         (vdf.entries.firstOrNull { it.key.equals("shortcuts", true) }?.value as? Map<*, *>)
             ?.values?.filterIsInstance<Map<*, *>>()?.mapNotNull(::entryOf).orEmpty()
     }.getOrElse { e -> Log.w(TAG, "shortcuts.vdf unreadable: ${e.message}"); emptyList() }
@@ -76,13 +76,15 @@ object SteamShortcuts {
     fun filter(entries: List<Entry>, known: Known): List<Entry> {
         val seen = HashSet<Long>()
         return entries.filter { e ->
-            !e.hidden && APP_TAG !in e.tags &&
+            eligible(e) &&
                 e.id !in known.ids && e.exe != AndroidSteamApps.LAUNCHER &&
                 ((guestOf(e.exe) ?: e.exe) to e.name) !in known.addedExes &&
                 known.addedFolders.none { dir -> inside(guestOf(e.startDir) ?: e.startDir, dir) } &&
                 seen.add(e.id)
         }
     }
+
+    private fun eligible(e: Entry): Boolean = !e.hidden && APP_TAG !in e.tags
 
     private fun inside(path: String, folder: String): Boolean {
         if (path.isEmpty() || folder.isEmpty()) return false
@@ -111,7 +113,7 @@ object SteamShortcuts {
             ids = steam.map { it.appId.toLong() and 0xFFFFFFFFL }.toSet() + added.flatMap { listOfNotNull(it.appId and 0xFFFFFFFFL, it.steamAppId?.toLong()) } +
                 routeIds(config) + EpicClient.shortcutAppId + BattleNet.APP_ID,
             addedExes = added.map { it.guestExe to it.name }.toSet(),
-            addedFolders = added.map { it.guestDir }.toSet(),
+            addedFolders = added.flatMap { listOfNotNull(AddedGames.guestPath(context, it.folder), it.guestDir) }.toSet(),
         )
         return filter(entries, known).map { game(context, config, resolve(context, it, arch)) }
     }
@@ -120,14 +122,14 @@ object SteamShortcuts {
     fun reload(context: Context, game: Library.SteamGame, arch: String = SessionPrefs.activeSteamClientArch(context)): Library.SteamGame? {
         val id = game.appId.toLong() and 0xFFFFFFFFL
         val (config, entries) = read(context, arch) ?: return null
-        val found = entries.firstOrNull { it.id == id } ?: return null
+        val found = entries.firstOrNull { it.id == id && eligible(it) } ?: return null
         return game(context, config, resolve(context, found, arch))
     }
 
     /** Re-reads one shortcut so a launch never uses a cached exe or start folder. */
     fun entry(context: Context, game: Library.SteamGame, arch: String = SessionPrefs.activeSteamClientArch(context)): Resolved? {
         val id = game.appId.toLong() and 0xFFFFFFFFL
-        val found = read(context, arch)?.second?.firstOrNull { it.id == id } ?: return null
+        val found = read(context, arch)?.second?.firstOrNull { it.id == id && eligible(it) } ?: return null
         return resolve(context, found, arch)
     }
 

@@ -84,8 +84,9 @@ class SteamShortcutsTest {
 
     @Test fun missingOrTruncatedFilesYieldNothing() {
         assertTrue(SteamShortcuts.parse(ByteArray(0)).isEmpty())
-        val whole = file("a" to sevenDroid)
-        assertTrue(SteamShortcuts.parse(whole.copyOf(whole.size / 2)).none { it.name != "7thDroid" })
+        val whole = file("a" to sevenDroid, "b" to shortcut(80L, "Hidden", "/x", hidden = true))
+        for (size in 0 until whole.size) assertTrue("cut at $size", SteamShortcuts.parse(whole.copyOf(size)).isEmpty())
+        assertEquals(2, SteamShortcuts.parse(whole).size)
         assertTrue(SteamShortcuts.parse(byteArrayOf(1, 2, 3)).isEmpty())
     }
 
@@ -205,6 +206,37 @@ class SteamShortcutsTest {
         val context = org.robolectric.RuntimeEnvironment.getApplication()
         val e = all("a" to sevenDroid).single()
         assertFalse(SteamShortcuts.resolve(context, e).direct)
+    }
+
+    private fun shortcutsFile(vararg entries: Pair<String, Vdf.() -> Unit>): File {
+        val context = org.robolectric.RuntimeEnvironment.getApplication()
+        val arch = com.droiddeck.launcher.session.SessionPrefs.activeSteamClientArch(context)
+        val root = com.droiddeck.launcher.session.SessionPrefs.steamRoot(context, arch)
+        File(root, "config").mkdirs()
+        File(root, "config/loginusers.vdf").writeText(
+            "\"users\"\n{\n\t\"76561198352563669\"\n\t{\n\t\t\"MostRecent\"\t\t\"1\"\n\t}\n}\n")
+        val config = File(root, "userdata/392297941/config").apply { mkdirs() }
+        File(config, "shortcuts.vdf").writeBytes(file(*entries))
+        return config
+    }
+
+    @Test fun aShortcutStartingInAnAddedGamesFolderIsDroppedEvenWhenItsExeIsInASubfolder() {
+        val context = org.robolectric.RuntimeEnvironment.getApplication()
+        shortcutsFile("a" to shortcut(3000000003L, "Dupe", "/root/Games/A/run.sh", dir = "/root/Games/A"))
+        val folder = File(com.droiddeck.launcher.runtime.LinuxRuntime.rootDir(context), "root/Games/A")
+        val added = AddedGames.Game(folder, "A", File(folder, "bin/A.exe"), "/root/Games/A/bin/A.exe", "/root/Games/A/bin", 0x82000009L, 0x82000009L, emptyList())
+        assertTrue(SteamShortcuts.scan(context, emptyList(), listOf(added)).isEmpty())
+    }
+
+    @Test fun aShortcutHiddenAfterTheScanIsNotReloadedOrLaunched() {
+        val context = org.robolectric.RuntimeEnvironment.getApplication()
+        shortcutsFile("a" to shortcut(3000000004L, "Tool", "/x", hidden = true), "b" to shortcut(3000000004L, "Tool", "/y"))
+        val game = Library.SteamGame(3000000004L.toInt(), "Tool", null, Library.STEAM_SHORTCUT, SteamShortcuts.gameId(3000000004L))
+        assertEquals("/y", SteamShortcuts.entry(context, game)?.entry?.exe)
+        assertEquals("Tool", SteamShortcuts.reload(context, game)?.name)
+        shortcutsFile("a" to shortcut(3000000004L, "Tool", "/x", hidden = true))
+        assertNull(SteamShortcuts.entry(context, game))
+        assertNull(SteamShortcuts.reload(context, game))
     }
 
     @Test fun aScanListsTheShortcutAsASteamSourceGameWithItsIconAndLastPlayed() {
