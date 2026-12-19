@@ -6,7 +6,7 @@
 #include <stdint.h>
 #include <vulkan/vulkan.h>
 
-// Deep copies of call arguments live in a per-record arena of chunks.
+// A command buffer's begin record owns the copies of its commands and their arguments.
 struct dc_chunk;
 struct dc {
   struct dc_chunk *head;
@@ -47,6 +47,19 @@ struct shim_rec {
   size_t nsteer;                     // a count query): its allocations, which its replay is steered to
 };
 
+struct shim_command {
+  int cmd;
+  VkResult replay_result;
+  struct shim_command *next;
+};
+
+struct shim_commands {
+  struct dc *arena;
+  struct shim_command *first, *last;
+};
+
+void *shim_cmd_new(int cmd, size_t size, uint64_t owner, struct shim_commands **commands);
+void shim_cmd_recorded(struct shim_commands *commands, struct shim_command *r, VkResult res);
 void *shim_rec_new(int cmd, size_t size, uint64_t owner);
 void shim_enter(void);
 void shim_enter_cmd(int cmd);
