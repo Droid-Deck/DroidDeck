@@ -1,7 +1,10 @@
+import json
 import os
 from pathlib import Path
 import runpy
+import shutil
 import subprocess
+import sys
 import tempfile
 import unittest
 
@@ -27,11 +30,40 @@ class LiveGameCpusTest(unittest.TestCase):
         if live is not None:
             self.live.write_bytes(live.encode())
         setup = COMPAT["DD_GAME_CPUS_SETUP"].replace("/root/.config/droiddeck/game-cores", str(self.live))
-        script = setup + '\ndd_game_cpus\necho "taskset=${DD_TASKSET:-}"\necho "cpus=${DD_GAME_CPUS-unset}"\n'
+        script = setup + '\ndd_game_cpus\nif (( ${#DD_TASKSET[@]} )); then echo "taskset=taskset -c ${DD_TASKSET[4]}"; else echo "taskset="; fi\necho "cpus=${DD_GAME_CPUS-unset}"\n'
         env = {key: value for key, value in os.environ.items() if not key.startswith("DD_")}
         env.update(PATH=self.path, **extra)
         result = subprocess.run(["bash", "-c", script], env=env, capture_output=True, text=True, check=True)
         return result.stdout.splitlines()
+
+    def test_launched_program_receives_requested_or_inherited_affinity(self):
+        real_taskset = shutil.which("taskset")
+        self.assertIsNotNone(real_taskset)
+        inherited = sorted(os.sched_getaffinity(0))
+        self.assertGreater(len(inherited), 1)
+        chosen = str(inherited[0])
+        taskset = Path(self.path.split(os.pathsep)[0]) / "taskset"
+        probe = Path(self.temp.name) / "probe.py"
+        probe.write_text('import json, os, sys\nprint(json.dumps([sorted(os.sched_getaffinity(0)), sys.argv[1:]]))\nsys.exit(37)\n')
+        setup = COMPAT["DD_GAME_CPUS_SETUP"].replace("/root/.config/droiddeck/game-cores", str(self.live))
+        script = setup + '\ndd_game_cpus\n"${DD_TASKSET[@]}" "$@"\n'
+        for refused in (False, True):
+            with self.subTest(refused=refused):
+                taskset.unlink()
+                if refused:
+                    taskset.write_text("#!/bin/sh\nexit 1\n")
+                    taskset.chmod(0o755)
+                else:
+                    taskset.symlink_to(real_taskset)
+                env = {key: value for key, value in os.environ.items() if not key.startswith("DD_")}
+                env.update(PATH=self.path, DD_GAME_CPUS=chosen)
+                result = subprocess.run(["bash", "-c", script, "--", sys.executable, str(probe),
+                                         "first argument", "", "*; second"],
+                                        env=env, capture_output=True, text=True, timeout=10)
+                self.assertEqual(result.returncode, 37, result.stderr)
+                self.assertEqual(json.loads(result.stdout),
+                                 [inherited if refused else [inherited[0]], ["first argument", "", "*; second"]])
+                self.assertEqual("CPU affinity refused" in result.stderr, refused)
 
     def test_a_change_made_during_the_session_wins_over_the_session_value(self):
         self.assertEqual(self.run_setup("6,7\n", DD_GAME_CPUS="3,4,5,6,7"),
