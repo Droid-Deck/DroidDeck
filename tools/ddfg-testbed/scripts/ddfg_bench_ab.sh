@@ -24,15 +24,20 @@ echo "Benchmark run directory: $RUN_OUT"
 
 for variant in A B; do
   if [ "$variant" = A ]; then
-    shader="$BASELINE"
+    source_shader="$BASELINE"
   else
-    shader="$CANDIDATE"
+    source_shader="$CANDIDATE"
   fi
 
+  # Snapshot each input before hashing or compiling so the manifest identifies
+  # the exact bytes consumed by this invocation.
+  extension="${source_shader##*.}"
+  shader="$RUN_OUT/input-$variant.$extension"
+  cp -- "$source_shader" "$shader"
   build="$RUN_OUT/build-$variant"
   {
     echo "Variant: $variant"
-    echo "Shader: $shader"
+    echo "Shader snapshot: $shader"
     sha256sum "$shader"
   } | tee "$RUN_OUT/manifest-$variant.txt"
 
