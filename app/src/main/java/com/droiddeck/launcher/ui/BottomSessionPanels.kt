@@ -45,7 +45,7 @@ internal fun BottomSessionPanel(mode: SecondScreenMode, actions: BottomPageActio
             when (mode) {
                 SecondScreenMode.GUIDES -> GuidesPanel(actions.runningGame)
                 SecondScreenMode.MIRROR -> MirrorPanel(actions)
-                SecondScreenMode.COMPANION -> CompanionPanel(actions.companionGame, actions.companionPickerGame)
+                SecondScreenMode.COMPANION -> CompanionPanel(actions.runningGame, actions.companionGame(), actions.companionPickerGame)
                 SecondScreenMode.STEAM_QAM -> SteamQamPanel()
                 SecondScreenMode.ART -> ArtPanel(actions.runningGame)
                 else -> Unit

@@ -172,7 +172,7 @@ internal fun rememberCompanionJobs(): CompanionJobs {
 }
 
 @Composable
-internal fun CompanionLibraryPanel(appId: Long?, jobs: CompanionJobs) {
+internal fun CompanionLibraryPanel(appId: Long?, jobs: CompanionJobs, currentApp: () -> Long?) {
     val context = LocalContext.current
     val revision = CompanionStore.revision.intValue
     // Tapping Packages rereads the import folder, even when the list was already showing.
@@ -196,7 +196,7 @@ internal fun CompanionLibraryPanel(appId: Long?, jobs: CompanionJobs) {
                 val before = CompanionStore.enabledFor(context, game)?.manifest
                 val next = offer?.let { CompanionStore.get(context, it.id)?.manifest }
                 val restart = next?.needsRestart == true || before?.needsRestart == true
-                CompanionUi.libraryOpen.value = restart || offer == null
+                if (currentApp() == game) CompanionUi.libraryOpen.value = restart || offer == null
                 CompanionStore.setEnabled(context, game, offer?.id)
                 if (restart) restartNote else null
             }
@@ -211,7 +211,7 @@ internal fun CompanionLibraryPanel(appId: Long?, jobs: CompanionJobs) {
                 // A fresh install for the running game turns on; an update keeps whatever the player had chosen.
                 if (appId == null || appId !in pkg.manifest.steamApps || (offer.installed && !offer.on)) return@work imported
                 val restart = pkg.manifest.needsRestart || before?.needsRestart == true
-                CompanionUi.libraryOpen.value = restart
+                if (currentApp() == appId) CompanionUi.libraryOpen.value = restart
                 CompanionStore.setEnabled(context, appId, pkg.manifest.id)
                 if (restart) restartNote else imported
             }
@@ -236,7 +236,7 @@ internal fun CompanionLibraryPanel(appId: Long?, jobs: CompanionJobs) {
             forGame = appId?.let { id -> offers.filter { id in it.games } }.orEmpty(),
             all = offers,
             files = files.map { it.name to android.text.format.Formatter.formatShortFileSize(context, it.length()) },
-            status = jobs.status,
+            status = jobs.busy ?: jobs.note.takeIf { jobs.noticeGame == appId },
             busy = jobs.busy != null,
             catalogOffline = library.catalogFailed,
         ),
