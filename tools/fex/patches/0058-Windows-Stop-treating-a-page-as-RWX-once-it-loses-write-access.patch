@@ -1,7 +1,7 @@
 From: maxjivi05 <maxjividen@gmail.com>
 Date: Sat, 19 Dec 2026 13:11:33 -0500
-Subject: [PATCH] Windows: Stop treating a page as RWX once it loses write
- access
+Subject: [PATCH 58/58] Windows: Stop treating a page as RWX once it loses
+ write access
 
 A protection change that keeps execute access but drops write access left the
 page in the RWX interval list. A later write fault on that page was taken as an
@@ -12,7 +12,7 @@ write-trap path faulted on it forever.
  1 file changed, 2 insertions(+)
 
 diff --git a/Source/Windows/Common/InvalidationTracker.cpp b/Source/Windows/Common/InvalidationTracker.cpp
-index 4d64f0e..c78870b 100644
+index e3e70d6..7516937 100644
 --- a/Source/Windows/Common/InvalidationTracker.cpp
 +++ b/Source/Windows/Common/InvalidationTracker.cpp
 @@ -66,6 +66,8 @@ void InvalidationTracker::HandleMemoryProtectionNotification(uint64_t Address, u

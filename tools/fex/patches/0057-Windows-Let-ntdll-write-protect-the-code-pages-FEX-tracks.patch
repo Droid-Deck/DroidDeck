@@ -1,6 +1,7 @@
 From: maxjivi05 <maxjividen@gmail.com>
 Date: Sat, 19 Dec 2026 11:48:57 -0500
-Subject: [PATCH] Windows: Let ntdll write-protect the code pages FEX tracks
+Subject: [PATCH 57/58] Windows: Let ntdll write-protect the code pages FEX
+ tracks
 
 FEX removed write access from RWX pages it had translated code from by
 changing their protection with NtProtectVirtualMemory. The process then saw
@@ -14,13 +15,13 @@ process set stays as it is, and ntdll knows exactly which pages are
 trapped. Keep the NtProtectVirtualMemory path for Wine builds without the
 information class.
 ---
- Source/Windows/Common/InvalidationTracker.cpp | 25 ++++++++++++++++---
+ Source/Windows/Common/InvalidationTracker.cpp | 33 ++++++++++++++++---
  Source/Windows/Common/InvalidationTracker.h   |  2 ++
- Source/Windows/include/winternl.h             |  6 +++++
- 3 files changed, 29 insertions(+), 4 deletions(-)
+ Source/Windows/include/winternl.h             |  6 ++++
+ 3 files changed, 37 insertions(+), 4 deletions(-)
 
 diff --git a/Source/Windows/Common/InvalidationTracker.cpp b/Source/Windows/Common/InvalidationTracker.cpp
-index 4cf1066..4d64f0e 100644
+index 4cf1066..e3e70d6 100644
 --- a/Source/Windows/Common/InvalidationTracker.cpp
 +++ b/Source/Windows/Common/InvalidationTracker.cpp
 @@ -20,6 +20,7 @@ InvalidationTracker::InvalidationTracker(FEXCore::Context::Context& CTX, const s
@@ -31,7 +32,15 @@ index 4cf1066..4d64f0e 100644
  
    MEMORY_BASIC_INFORMATION Info;
    uint64_t Address = 0;
-@@ -248,10 +249,14 @@ bool InvalidationTracker::HandleRWXAccessViolation(FEXCore::Core::InternalThread
+@@ -240,6 +241,7 @@ bool InvalidationTracker::HandleRWXAccessViolation(FEXCore::Core::InternalThread
+   }(FaultAddress);
+ 
+   if (NeedsInvalidate) {
++    bool Writable = true;
+     // IntervalsLock cannot be held during invalidation
+     {
+       std::scoped_lock Lock(CTX.GetCodeInvalidationMutex());
+@@ -248,10 +250,21 @@ bool InvalidationTracker::HandleRWXAccessViolation(FEXCore::Core::InternalThread
        InvalidateIntervalInternalLocked(FaultAddress & FEXCore::Utils::FEX_PAGE_MASK, FEXCore::Utils::FEX_PAGE_SIZE);
  
        // Invalidate, then unprotect the faulting page with the compilation lock held to ensure that any racing invalidations are not dropped.
@@ -41,16 +50,23 @@ index 4cf1066..4d64f0e 100644
 -      NtProtectVirtualMemory(NtCurrentProcess(), &TmpAddress, &TmpSize, UntrapProt, &TmpProt);
 +      if (NtdllWriteTraps) {
 +        SetNtdllWriteTrap(FaultAddress & FEXCore::Utils::FEX_PAGE_MASK, FEXCore::Utils::FEX_PAGE_SIZE, false);
++        MEMORY_BASIC_INFORMATION Info;
++        if (VirtualQuery(reinterpret_cast<LPCVOID>(FaultAddress), &Info, sizeof(Info)) && !ProtIsWritable(Info.Protect)) {
++          Writable = false;
++        }
 +      } else {
 +        ULONG TmpProt;
 +        void* TmpAddress = reinterpret_cast<void*>(FaultAddress);
 +        SIZE_T TmpSize = 1;
 +        NtProtectVirtualMemory(NtCurrentProcess(), &TmpAddress, &TmpSize, UntrapProt, &TmpProt);
 +      }
++    }
++    if (!Writable) {
++      return false;
      }
      DetectMonoBackpatcherBlock(Thread, HostPc);
      return true;
-@@ -437,7 +442,19 @@ ULONG InvalidationTracker::GetUntrapProt(uint64_t Address) const {
+@@ -437,7 +450,19 @@ ULONG InvalidationTracker::GetUntrapProt(uint64_t Address) const {
    return PAGE_EXECUTE_READWRITE;
  }
  
