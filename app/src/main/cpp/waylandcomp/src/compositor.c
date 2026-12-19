@@ -922,6 +922,8 @@ static void clear_owner_zorder(void) {
     free(g_owner_zorder);
     g_owner_zorder = NULL;
     g_owner_zorder_count = 0;
+    /* Until a successor reports, input follows the current visual stack as in the base. */
+    sync_input_toplevels();
 }
 
 static int zorder_rank(uint32_t hwnd, size_t *rank) {
@@ -954,6 +956,31 @@ static void insert_mapped_input(struct surface *s) {
     if (anchor) wl_list_insert(&anchor->input_link, &s->input_link);
     else if (any_ranked) wl_list_insert(&g_input_toplevels, &s->input_link);
     else wl_list_insert(g_input_toplevels.prev, &s->input_link);
+}
+
+/* Rebuild input order from the owner snapshot, keeping unordered peers in prior order. */
+static void rebuild_input_order(void) {
+    struct wl_list unranked;
+    struct surface *s, *tmp;
+    wl_list_init(&unranked);
+    wl_list_for_each_safe(s, tmp, &g_input_toplevels, input_link) {
+        wl_list_remove(&s->input_link);
+        wl_list_init(&s->input_link);
+        size_t rank;
+        if (zorder_rank(s->hwnd, &rank) && toplevel_by_hwnd(s->hwnd) == s) continue;
+        wl_list_insert(unranked.prev, &s->input_link);
+    }
+    /* Unordered windows stay below owner-ranked windows, preserving their prior relative order. */
+    while (!wl_list_empty(&unranked)) {
+        s = wl_container_of(unranked.next, s, input_link);
+        wl_list_remove(&s->input_link);
+        wl_list_insert(g_input_toplevels.prev, &s->input_link);
+    }
+    for (size_t i = g_owner_zorder_count; i-- > 0;) {
+        s = toplevel_by_hwnd(g_owner_zorder[i]);
+        if (!s || !s->mapped || !wl_list_empty(&s->input_link)) continue;
+        wl_list_insert(g_input_toplevels.prev, &s->input_link);
+    }
 }
 
 static void map_toplevel(struct surface *s) {
@@ -2586,15 +2613,15 @@ static void desktop_set_window(struct wl_client *c, struct wl_resource *r, struc
         describe(s, name, sizeof(name));
         droiddeck_log("window", "moved %s to %d,%d", name, x, y);
     }
+    uint32_t old_hwnd = s->hwnd;
     s->hwnd = hwnd;
     s->x = x;
     s->y = y;
     s->placed = 1;
     if (s->mapped) {
         apply_zorder();
-        size_t rank;
-        if (zorder_rank(s->hwnd, &rank) && toplevel_by_hwnd(s->hwnd) == s) {
-            insert_mapped_input(s);
+        if (old_hwnd != hwnd) {
+            rebuild_input_order();
             text_input_begin_state_transition();
             note_key_target();
             text_input_refresh_live_target();
@@ -2630,7 +2657,7 @@ static void desktop_set_zorder(struct wl_client *c, struct wl_resource *r, struc
     apply_zorder();
     /* Only the desktop owner may redirect typed text via a global stacking report. */
     if (owns_desktop) {
-        sync_input_toplevels();
+        rebuild_input_order();
         note_key_target();
         droiddeck_text_input_refocus();
         note_ime_target();

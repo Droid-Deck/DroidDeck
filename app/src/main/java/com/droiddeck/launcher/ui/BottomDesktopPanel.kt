@@ -60,31 +60,43 @@ class BottomDesktopPanel(
 
     private fun cachedTextState(): BottomDesktop.TextInputState? = freshTextState() ?: lastTextState
 
+    private fun deliverText(text: String, recipient: Int, hardware: Boolean, batch: Int,
+                            epochOverride: Int) {
+        val capturedEpoch = if (epochOverride >= 0) epochOverride else activeTargetEpoch
+        val state = when {
+            recipient < 0 -> null
+            hardware && capturedEpoch != null -> BottomDesktop.TextInputState(recipient, capturedEpoch, true)
+            else -> {
+                val fresh = BottomDesktop.textInputState(context)
+                val candidate = if (fresh != null) {
+                    lastTextState = fresh
+                    fresh
+                } else {
+                    lastTextState
+                }
+                // Software IME commits only depend on the text recipient generation; a raw key
+                // target change does not invalidate them. Physical commits also require liveness.
+                if (candidate != null && candidate.generation == recipient &&
+                    (!hardware || candidate.live)) {
+                    if (epochOverride >= 0)
+                        BottomDesktop.TextInputState(candidate.generation, epochOverride, candidate.live)
+                    else candidate
+                } else null
+            }
+        }
+        // Once a recipient was captured, never emit an untagged edit that could follow a successor.
+        if (recipient >= 0 && state == null) return
+        BottomDesktop.sendText(text, state?.generation ?: -1, state?.epoch ?: -1, hardware, batch)
+    }
+
     private val keyboardHost = KeyboardHost(
         context,
         sendKeyEvent = { event -> sendKey(event) },
         sendText = sendText@{ text, recipient, hardware, batch ->
-            val capturedEpoch = activeTargetEpoch
-            val state = when {
-                recipient < 0 -> null
-                hardware && capturedEpoch != null -> BottomDesktop.TextInputState(recipient, capturedEpoch, true)
-                else -> {
-                    val fresh = BottomDesktop.textInputState(context)
-                    val candidate = if (fresh != null) {
-                        lastTextState = fresh
-                        fresh
-                    } else {
-                        lastTextState
-                    }
-                    // Software IME commits only depend on the text recipient generation; a raw key
-                    // target change does not invalidate them. Physical commits also require liveness.
-                    if (candidate != null && candidate.generation == recipient &&
-                        (!hardware || candidate.live)) candidate else null
-                }
-            }
-            // Once a recipient was captured, never emit an untagged edit that could follow a successor.
-            if (recipient >= 0 && state == null) return@sendText
-            BottomDesktop.sendText(text, state?.generation ?: -1, state?.epoch ?: -1, hardware, batch)
+            deliverText(text, recipient, hardware, batch, -1)
+        },
+        sendTextAtEpoch = { text, recipient, hardware, batch, epoch ->
+            deliverText(text, recipient, hardware, batch, epoch)
         },
         targetEpoch = { activeTargetEpoch ?: BottomDesktop.textInputTargetEpoch(context) ?: -1 },
         recipientGeneration = { cachedTextState()?.generation ?: -1 },
