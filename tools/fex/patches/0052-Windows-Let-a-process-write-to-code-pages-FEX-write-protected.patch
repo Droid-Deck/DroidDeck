@@ -1,0 +1,186 @@
+From: virtudude <virtudude@protonmail.com>
+Date: Thu, 10 Dec 2026 23:45:00 -0500
+Subject: [PATCH] Windows: Let a process write to code pages FEX write-protected
+
+FEX write-protects the pages it translated code from, to notice code
+changes. A process writing such a page with NtWriteVirtualMemory failed,
+as Wine does that write from the server with process_vm_writev, where
+Windows succeeds because the page is writable for the process.
+
+Export a notification for writes a process makes to its own memory.
+Before the write it drops the code translated from the target pages and
+makes them writable, the way FEX already handles file reads.
+ARM64EC holds the locks until the write ends, so nothing is
+translated from those pages in between; WOW64 cannot defer a suspend
+there, so it drops the code again after the write instead. Guard pages
+keep their guard when made writable.
+
+Ported onto this series: the InvalidationTracker hunk is replaced by keeping
+PAGE_GUARD in ProtectByDEPState.
+---
+diff --git a/Source/Windows/ARM64EC/BTInterface.h b/Source/Windows/ARM64EC/BTInterface.h
+index 67f3511..4d0329e 100644
+--- a/Source/Windows/ARM64EC/BTInterface.h
++++ b/Source/Windows/ARM64EC/BTInterface.h
+@@ -21,6 +21,7 @@ void STDMETHODCALLTYPE FlushInstructionCacheHeavy(const void* Address, SIZE_T Si
+ void STDMETHODCALLTYPE BTCpu64FlushInstructionCache(const void* Address, SIZE_T Size);
+ void STDMETHODCALLTYPE BTCpu64NotifyMemoryDirty(void* Address, SIZE_T Size);
+ void STDMETHODCALLTYPE BTCpu64NotifyReadFile(HANDLE Handle, void* Address, SIZE_T Size, BOOL After, NTSTATUS Status);
++void STDMETHODCALLTYPE BTCpu64NotifyMemoryWrite(void* Address, SIZE_T Size, BOOL After, NTSTATUS Status);
+ BOOLEAN STDMETHODCALLTYPE BTCpu64IsProcessorFeaturePresent(UINT Feature);
+ void STDMETHODCALLTYPE UpdateProcessorInformation(SYSTEM_CPU_INFORMATION* Info);
+ }
+diff --git a/Source/Windows/ARM64EC/Module.cpp b/Source/Windows/ARM64EC/Module.cpp
+index e7df9a5..f0d6cd9 100644
+--- a/Source/Windows/ARM64EC/Module.cpp
++++ b/Source/Windows/ARM64EC/Module.cpp
+@@ -142,6 +142,7 @@ struct ThreadCPUArea {
+ struct FrontendThreadData {
+   FEX::Windows::ScopedHandle ThreadHandle;
+   bool InLockedRWXRead {};
++  bool InLockedRWXWrite {};
+   FrontendThreadData(FEX::Windows::ScopedHandle&& ThreadHandle)
+     : ThreadHandle {std::move(ThreadHandle)} {}
+ };
+@@ -1378,6 +1379,30 @@ void BTCpu64NotifyMemoryDirty(void* Address, SIZE_T Size) {
+   InvalidationTracker->InvalidateAlignedInterval(reinterpret_cast<uint64_t>(Address), static_cast<uint64_t>(Size), false);
+ }
+ 
++void BTCpu64NotifyMemoryWrite(void* Address, SIZE_T Size, BOOL After, NTSTATUS Status) {
++  auto* ThreadState = GetCPUArea().ThreadState();
++  if (!InvalidationTracker || !ThreadState || !Size || reinterpret_cast<uint64_t>(Address) + Size < reinterpret_cast<uint64_t>(Address)) {
++    return;
++  }
++
++  // Make code pages FEX write-protected writable for the write, holding the locks so nothing is translated from them until it ends.
++  auto& InLockedRWXWrite = GetFrontendThreadData(ThreadState)->InLockedRWXWrite;
++  if (!After) {
++    ThreadCreationMutex.lock();
++    CTX->GetCodeInvalidationMutex().lock();
++    if (InvalidationTracker->BeginUntrackedWriteLocked(reinterpret_cast<uint64_t>(Address), static_cast<uint64_t>(Size))) {
++      InLockedRWXWrite = true;
++    } else {
++      CTX->GetCodeInvalidationMutex().unlock();
++      ThreadCreationMutex.unlock();
++    }
++  } else if (InLockedRWXWrite) {
++    InLockedRWXWrite = false;
++    CTX->GetCodeInvalidationMutex().unlock();
++    ThreadCreationMutex.unlock();
++  }
++}
++
+ void BTCpu64NotifyReadFile(HANDLE Handle, void* Address, SIZE_T Size, BOOL After, NTSTATUS Status) {
+   auto* ThreadState = GetCPUArea().ThreadState();
+   if (!InvalidationTracker || !ThreadState) {
+diff --git a/Source/Windows/ARM64EC/libarm64ecfex.def b/Source/Windows/ARM64EC/libarm64ecfex.def
+index 797c6f4..f8eff31 100644
+--- a/Source/Windows/ARM64EC/libarm64ecfex.def
++++ b/Source/Windows/ARM64EC/libarm64ecfex.def
+@@ -4,6 +4,7 @@ EXPORTS
+   BTCpu64FlushInstructionCache
+   BTCpu64IsProcessorFeaturePresent
+   BTCpu64NotifyMemoryDirty
++  BTCpu64NotifyMemoryWrite
+   BTCpu64NotifyReadFile
+   DispatchJump DATA
+   RetToEntryThunk DATA
+diff --git a/Source/Windows/Common/InvalidationTracker.cpp b/Source/Windows/Common/InvalidationTracker.cpp
+index 2b5c1ff..4cf1066 100644
+--- a/Source/Windows/Common/InvalidationTracker.cpp
++++ b/Source/Windows/Common/InvalidationTracker.cpp
+@@ -448,11 +448,17 @@ void InvalidationTracker::ProtectByDEPState(uint64_t Address, uint64_t End, bool
+         ChunkEnd = std::min(End, Address + Query.Size);
+       }
+     }
++    ULONG Guard = 0;
++    MEMORY_BASIC_INFORMATION Info;
++    if (!NtQueryVirtualMemory(NtCurrentProcess(), reinterpret_cast<void*>(Address), MemoryBasicInformation, &Info, sizeof(Info), nullptr)) {
++      ChunkEnd = std::min(ChunkEnd, reinterpret_cast<uint64_t>(Info.BaseAddress) + Info.RegionSize);
++      Guard = Info.Protect & PAGE_GUARD;
++    }
+     void* TmpAddress = reinterpret_cast<void*>(Address);
+     SIZE_T TmpSize = static_cast<SIZE_T>(ChunkEnd - Address);
+     ULONG TmpProt;
+     const ULONG Prot = Untrap ? (Promoted ? PAGE_READWRITE : PAGE_EXECUTE_READWRITE) : (Promoted ? PAGE_READONLY : PAGE_EXECUTE_READ);
+-    NtProtectVirtualMemory(NtCurrentProcess(), &TmpAddress, &TmpSize, Prot, &TmpProt);
++    NtProtectVirtualMemory(NtCurrentProcess(), &TmpAddress, &TmpSize, Prot | Guard, &TmpProt);
+     Address = ChunkEnd;
+   }
+ }
+diff --git a/Source/Windows/Common/InvalidationTracker.h b/Source/Windows/Common/InvalidationTracker.h
+index a67e188..b6d7fd6 100644
+--- a/Source/Windows/Common/InvalidationTracker.h
++++ b/Source/Windows/Common/InvalidationTracker.h
+@@ -38,7 +38,7 @@ public:
+   bool HandleRWXAccessViolation(FEXCore::Core::InternalThreadState* Thread, uint64_t HostPC, uint64_t FaultAddress);
+ 
+   // Unprotects any RWX intervals in the input interval and invalidates code
+-  // NOTE: CodeInvalidationMutex must be locked when calling this, and if true is returned, kept locked until the write ends.
++  // Call with CodeInvalidationMutex held; on true, hold it until the write ends or invalidate the range again after it.
+   bool BeginUntrackedWriteLocked(uint64_t Address, uint64_t Size);
+ 
+   FEXCore::HLE::ExecutableRangeInfo QueryExecutableRange(uint64_t Address);
+diff --git a/Source/Windows/WOW64/BTInterface.h b/Source/Windows/WOW64/BTInterface.h
+index b1ffb94..a17e95d 100644
+--- a/Source/Windows/WOW64/BTInterface.h
++++ b/Source/Windows/WOW64/BTInterface.h
+@@ -26,6 +26,7 @@ void STDMETHODCALLTYPE BTCpuNotifyMemoryFree(void* Address, SIZE_T Size, ULONG F
+ NTSTATUS STDMETHODCALLTYPE BTCpuNotifyMapViewOfSection(void* Unk1, void* Address, void* Unk2, SIZE_T Size, ULONG AllocType, ULONG Prot);
+ void STDMETHODCALLTYPE BTCpuNotifyUnmapViewOfSection(void* Address, BOOL After, ULONG Status);
+ void STDMETHODCALLTYPE BTCpuNotifyReadFile(HANDLE Handle, void* Address, SIZE_T Size, BOOL After, NTSTATUS Status);
++void STDMETHODCALLTYPE BTCpuNotifyMemoryWrite(void* Address, SIZE_T Size, BOOL After, NTSTATUS Status);
+ void STDMETHODCALLTYPE BTCpuNotifyProcessExecuteFlagsChange(ULONG Flags);
+ BOOLEAN STDMETHODCALLTYPE BTCpuIsProcessorFeaturePresent(UINT Feature);
+ void STDMETHODCALLTYPE BTCpuUpdateProcessorInformation(SYSTEM_CPU_INFORMATION* Info);
+diff --git a/Source/Windows/WOW64/Module.cpp b/Source/Windows/WOW64/Module.cpp
+index db6eaa9..bdbbdd5 100644
+--- a/Source/Windows/WOW64/Module.cpp
++++ b/Source/Windows/WOW64/Module.cpp
+@@ -118,6 +118,7 @@ struct FrontendThreadData {
+   FEX::Windows::ScopedHandle ThreadHandle;
+   EXCEPTION_RECORD TmpRecord {};
+   bool InLockedRWXRead {};
++  bool InUntrackedWrite {};
+   CHPE_V2_CPU_AREA_INFO CpuArea {};
+ 
+   FrontendThreadData(const TLS& TLS, FEX::Windows::ScopedHandle&& ThreadHandle)
+@@ -1085,6 +1086,26 @@ void BTCpuNotifyUnmapViewOfSection(void* Address, BOOL After, ULONG Status) {
+   }
+ }
+ 
++void BTCpuNotifyMemoryWrite(void* Address, SIZE_T Size, BOOL After, NTSTATUS Status) {
++  auto* ThreadState = GetTLS().ThreadState();
++  if (!InvalidationTracker || !ThreadState || !Size || reinterpret_cast<uint64_t>(Address) + Size < reinterpret_cast<uint64_t>(Address)) {
++    return;
++  }
++
++  // Make code pages FEX write-protected writable for the write; a suspend cannot be deferred here, so the locks are not held across it.
++  auto& InUntrackedWrite = GetFrontendThreadData(ThreadState)->InUntrackedWrite;
++  if (!After) {
++    std::scoped_lock Lock(ThreadCreationMutex);
++    std::scoped_lock CodeLock(CTX->GetCodeInvalidationMutex());
++    InUntrackedWrite = InvalidationTracker->BeginUntrackedWriteLocked(reinterpret_cast<uint64_t>(Address), static_cast<uint64_t>(Size));
++  } else if (InUntrackedWrite) {
++    InUntrackedWrite = false;
++    // Code may have been translated from the old bytes since the first invalidation.
++    std::scoped_lock Lock(ThreadCreationMutex);
++    InvalidationTracker->InvalidateAlignedInterval(reinterpret_cast<uint64_t>(Address), static_cast<uint64_t>(Size), false);
++  }
++}
++
+ void BTCpuNotifyReadFile(HANDLE Handle, void* Address, SIZE_T Size, BOOL After, NTSTATUS Status) {
+   auto* ThreadState = GetTLS().ThreadState();
+   if (!InvalidationTracker || !ThreadState) {
+diff --git a/Source/Windows/WOW64/libwow64fex.def b/Source/Windows/WOW64/libwow64fex.def
+index 5fff390..c61137c 100644
+--- a/Source/Windows/WOW64/libwow64fex.def
++++ b/Source/Windows/WOW64/libwow64fex.def
+@@ -9,6 +9,7 @@ EXPORTS
+   BTCpuNotifyMemoryAlloc
+   BTCpuNotifyMemoryProtect
+   BTCpuNotifyMemoryDirty
++  BTCpuNotifyMemoryWrite
+   BTCpuNotifyMemoryFree
+   BTCpuNotifyMapViewOfSection
+   BTCpuNotifyUnmapViewOfSection
