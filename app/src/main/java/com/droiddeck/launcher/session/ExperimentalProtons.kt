@@ -189,7 +189,7 @@ object ExperimentalProtons {
     private fun install(context: Context, archive: File, label: String, source: String, releaseTag: String?, onProgress: (String, Int) -> Unit, downloaded: Boolean): String? {
         val tools = toolsDir(context).apply { mkdirs() }
         val staging = File(tools, STAGING)
-        val forget = { name: String -> ComponentsManager.forgetProton(context, name) }
+        val forget = { name: String -> ComponentsManager.forgetProton(context, name, force = true) }
         restoreInterrupted(tools, forget)
         deleteTree(staging)
         staging.mkdirs()
@@ -275,23 +275,43 @@ object ExperimentalProtons {
     }
 
     private fun finishPlacing(tools: File, name: String, forget: (String) -> Boolean): Boolean {
-        val incoming = File(File(tools, INCOMING), name)
+        val incomingDir = File(tools, INCOMING).apply { mkdirs() }
+        val incoming = File(incomingDir, name)
         val final = File(tools, name)
         val backup = File(File(tools, BACKUPS).apply { mkdirs() }, name)
         val moved = !final.exists() || (deleteTree(backup) && final.renameTo(backup))
-        val placed = moved && (!backup.exists() || forget(name)) && incoming.renameTo(final)
-        if (!placed) {
+        if (!moved || !incoming.renameTo(final)) {
             if (!final.exists()) backup.renameTo(final)
             deleteTree(incoming)
+            if (final.exists()) deleteTree(backup)
+            return false
         }
-        if (final.exists()) deleteTree(backup)
-        return placed
+        // Retire the old tree's rollback journal only after the replacement is in place; if cleanup
+        // fails, put the old tree and its journal back together.
+        if (backup.exists() && !forget(name)) {
+            val failed = File(incomingDir, name)
+            if (deleteTree(failed) && final.renameTo(failed)) {
+                if (backup.renameTo(final)) {
+                    deleteTree(failed)
+                } else if (!failed.renameTo(final)) {
+                    // Keep both recovery trees when neither can return to the install path.
+                    return false
+                }
+            }
+            return false
+        }
+        deleteTree(backup)
+        return true
     }
 
     internal fun restoreInterrupted(tools: File, forget: (String) -> Boolean) {
         deleteTree(File(tools, REMOVED))
         File(tools, INCOMING).listFiles()?.forEach { finishPlacing(tools, it.name, forget) }
-        File(tools, BACKUPS).listFiles()?.forEach { if (File(tools, it.name).exists()) deleteTree(it) else it.renameTo(File(tools, it.name)) }
+        File(tools, BACKUPS).listFiles()?.forEach {
+            if (File(tools, it.name).exists()) {
+                if (forget(it.name)) deleteTree(it)
+            } else it.renameTo(File(tools, it.name))
+        }
     }
 
     internal fun archiveType(file: File): ArchiveType {

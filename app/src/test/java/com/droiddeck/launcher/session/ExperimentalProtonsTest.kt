@@ -403,12 +403,12 @@ class ExperimentalProtonsTest {
     }
 
     @Test
-    fun aReplacedBuildIsForgottenWhileNeitherBuildIsInstalled() {
+    fun aReplacedBuildIsForgottenAfterTheNewBuildIsPlaced() {
         val tools = temp.newFolder("tools")
         build(File(tools, "Experimental-A"), "old")
         val forgotten = ArrayList<String>()
         assertTrue(ExperimentalProtons.placeTree(build(File(tools, "staged"), "new"), tools, "Experimental-A") {
-            assertFalse(File(tools, it).exists())
+            assertEquals("new", File(File(tools, it), "marker").readText())
             forgotten.add(it)
         })
         assertEquals(listOf("Experimental-A"), forgotten)
@@ -430,7 +430,7 @@ class ExperimentalProtonsTest {
         build(File(tools, "Experimental-D"), "new")
         val forgotten = ArrayList<String>()
         ExperimentalProtons.restoreInterrupted(tools) { forgotten.add(it) }
-        assertEquals(listOf("Experimental-A", "Experimental-B"), forgotten.sorted())
+        assertEquals(listOf("Experimental-A", "Experimental-B", "Experimental-D"), forgotten.sorted())
         assertEquals(listOf("new", "new", "old", "new"), listOf("A", "B", "C", "D").map { File(tools, "Experimental-$it/marker").readText() })
         assertTrue(File(tools, ".droiddeck-experimental-old").listFiles().isNullOrEmpty())
         assertTrue(File(tools, ".droiddeck-experimental-new").listFiles().isNullOrEmpty())

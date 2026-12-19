@@ -20,7 +20,9 @@ import xml.etree.ElementTree as ElementTree
 GAME_PREFIX = "DROIDDECK_GAME_"
 GAME_SPLIT_KEYS = ("TU_DEBUG", "MESA_NO_ERROR", "DROIDDECK_GAME_FRAME_ACQUIRE")
 CHROMIUM_FILES = {"chrome-sandbox", "chrome_100_percent.pak", "v8_context_snapshot.bin"}
-SYNC_KEYS = ("DD_SYNC", "DD_SYNC_FALLBACK", "DD_FSYNC_FIRST", "DD_SYNC_MIN_NOFILE", "PROTON_NO_ESYNC", "PROTON_NO_FSYNC", "PROTON_NO_NTSYNC", "WINEESYNC")
+SYNC_KEYS = ("DD_SYNC", "DD_SYNC_FALLBACK", "DD_FSYNC_FIRST", "DD_SYNC_MIN_NOFILE", "PROTON_NO_ESYNC", "PROTON_NO_FSYNC", "PROTON_NO_NTSYNC", "WINEESYNC",
+             "WINEDLLOVERRIDES")
+AUTOMATIC_OVERRIDES = "DROIDDECK_AUTOMATIC_OVERRIDES"
 SEED_REDISTS = "/usr/local/bin/droiddeck-seed-redists"
 PACK_KEYS = ("WINESERVER", "DD_SYNC_PACK", "WINEESYNC", "PROTON_NO_ESYNC", "PROTON_NO_FSYNC", "DD_SEMPOOL")
 GAME_DEBUG = runpy.run_path(str(Path(__file__).with_name("droiddeck-game-debug")))
@@ -42,24 +44,43 @@ def app_number(value):
     return str(number % 2**32)
 
 
+def selector_number(value):
+    """The app id in a launch environment selector, accepted in the same unsigned decimal form as
+    steam-compatibility's DD_COMPONENTS_SETUP."""
+    if not re.fullmatch(r"[0-9]{1,10}", value or ""):
+        return None
+    number = int(value)
+    return str(number) if 0 < number < 2**32 else None
+
+
+def title_number(value):
+    """The app id in a title identity variable, ignoring the shared prefix that is not a title."""
+    number = selector_number(value)
+    return None if number in SHARED_PREFIXES else number
+
+
 def game_id(env):
     prefix = env.get("STEAM_COMPAT_DATA_PATH", "").rstrip("/")
     if not prefix:
         return None
     found = app_number(prefix.rsplit("/", 1)[-1])
     if found in SHARED_PREFIXES:
-        return app_number(env.get("SteamAppId", "")) or shortcut_number(env.get("SteamGameId", "")) or found
+        return (title_number(env.get("DROIDDECK_TITLE_ID", ""))
+                or title_number(env.get("DROIDDECK_APPID", ""))
+                or selector_number(env.get("SteamAppId", ""))
+                or shortcut_number(env.get("SteamGameId", "")) or found)
     return found
 
 
 def shortcut_number(value):
     """The shortcut appid inside Steam's 64-bit shortcut game id `(appid << 32) | 0x02000000`."""
-    if not re.fullmatch(r"[0-9]{1,20}", value or ""):
+    if not re.fullmatch(r"[1-9][0-9]{9,19}", value or ""):
         return None
     number = int(value)
     if number >= 2**64 or number & 0xFFFFFFFF != 0x02000000:
         return None
-    return app_number(str(number >> 32))
+    high = (number >> 32) & 0xFFFFFFFF
+    return str(high) if high else None
 
 
 DOTNET_FEX = {
@@ -383,7 +404,8 @@ def godot_vulkan(game):
 
 @fix
 def godot_sentry(game):
-    sentry = sorted(n[:-4] for n in game.files if n.startswith("libsentry.windows.") and n.endswith(".dll"))
+    sentry = sorted(n[:-4] for n in game.files if n.startswith("libsentry.windows.") and n.endswith(".dll")
+                    and re.fullmatch(r"[A-Za-z0-9_.'-]+", n[:-4]))
     # Sentry.Godot.dll's module initializer P/Invokes the native DLL; without it GodotPlugins fails to start.
     if is_godot(game) and sentry and ("coreclr.dll" in game.files or "godotsharp.dll" in game.files) and "sentry.godot.dll" not in game.files:
         return {"WINEDLLOVERRIDES": ";".join(n + "=d" for n in sentry)}, [], "Godot: Sentry crash handler off"
@@ -564,10 +586,37 @@ def dot_local_dll_redirection(game):
         return {"WINEPATH": local}, [], "Dot-local DLL redirection: added %s.local to WINEPATH" % os.path.basename(game.exe)
 
 
-def names_module(overrides, names):
+def override_key(name):
+    return re.sub(r"^\*|\.dll$", "", name.strip().lower())
+
+
+def exact_override_key(name):
+    name = name.strip().lower()
+    return name[:-4] if name.endswith(".dll") else name
+
+
+def named_override_modes(value):
+    modes = {}
+    if not isinstance(value, str):
+        return modes
+    for entry in (value or "").split(";"):
+        if "=" not in entry:
+            continue
+        name, _, mode = entry.partition("=")
+        for part in re.split(r"[, \t]+", name):
+            if "\"" not in part and part:
+                modes.setdefault(exact_override_key(part), set()).add(mode.strip())
+    return modes
+
+
+def names_module(overrides, names, automatic=""):
+    automatic = {name.strip() for name in (automatic or "").split(";") if name.strip()}
     for entry in (overrides or "").split(";"):
-        if "=" in entry and names & {re.sub(r"^\*|\.dll$", "", name.lower()) for name in re.split(r"[, \t]", entry.split("=", 1)[0])}:
-            return True
+        if "=" not in entry:
+            continue
+        for name in re.split(r"[, \t]", entry.split("=", 1)[0]):
+            if override_key(name) in names and exact_override_key(name) not in automatic:
+                return True
     return False
 
 
@@ -591,7 +640,8 @@ def mono_code_tracking(exe, env):
 
 
 def keyboard_helper_off(env):
-    if env.get("SteamDeck") == "1" or names_module(env.get("WINEDLLOVERRIDES"), {"tabtip.exe"}):
+    if env.get("SteamDeck") == "1" or names_module(env.get("WINEDLLOVERRIDES"), {"tabtip.exe"},
+                                                      env.get(AUTOMATIC_OVERRIDES, "")):
         return None
     own = env.get("WINEDLLOVERRIDES")
     env["WINEDLLOVERRIDES"] = own + ";tabtip.exe=d" if own else "tabtip.exe=d"
@@ -849,6 +899,60 @@ def offline_without_anticheat(command, env):
     return command[:2] + [game] + command[3:]
 
 
+# Both launch helpers are staged by name (SessionFiles), so a shared parser would need another
+# staged file; this copy is kept here and in droiddeck-proton-run, and the two must change together.
+def dll_key(name):
+    """The canonical key of an override name: lowercase with one .dll suffix removed."""
+    name = name.strip().lower()
+    return name[:-4] if name.endswith(".dll") else name
+
+
+def dll_name(key):
+    """A canonical key written so that an override parses back to the same key."""
+    return key + ".dll" if key.endswith(".dll") else key
+
+
+def merge_overrides(*values):
+    """One entry per DLL, the last setting winning; a comma-separated name list is split, and an
+    entry that is not NAME=mode stays as it was written."""
+    kept, modes = [], {}
+    for value in values:
+        for entry in (value or "").split(";"):
+            entry = entry.strip()
+            if not entry:
+                continue
+            name, equals, mode = entry.partition("=")
+            parts = [part for part in re.split(r"[, \t]+", mode.strip()) if part]
+            if equals and ("\0" in mode or (parts and all('"' in part for part in parts)
+                                            and not any(part[0] in "nNbBdD" for part in parts))):
+                continue
+            if not equals or not name:
+                if '"' not in entry:
+                    kept.append(entry)
+                continue
+            for part in re.split(r"[, \t]+", name):
+                if '"' in part:
+                    continue
+                part = dll_key(part)
+                if part:
+                    modes[part] = mode.strip()
+    return ";".join(kept + [dll_name(name) + "=" + mode for name, mode in modes.items()])
+
+
+def merge_overrides_compact(*values):
+    """Merge overrides, but keep the written form when normalising makes the list longer."""
+    plain = ";".join(value for value in values if isinstance(value, str) and value)
+    merged = merge_overrides(*values)
+    if "\0" in merged:
+        return plain if "\0" not in plain else merged
+    return plain if "\0" not in plain and len(plain) < len(merged) else merged
+
+
+def first_fitting(candidates):
+    """The first candidate that fits the value limit and holds no NUL, so it passed validation."""
+    return next((text for text in candidates if "\0" not in text and len(text) <= 8192), None)
+
+
 def engine_fixes(exe, args, app_id=""):
     game = Game(exe, args, app_id)
     env, extra, notes = {}, [], []
@@ -856,8 +960,8 @@ def engine_fixes(exe, args, app_id=""):
         found = check(game)
         if found:
             for name, value in found[0].items():
-                if name == "WINEDLLOVERRIDES" and env.get(name):
-                    value = env[name] + ";" + value
+                if name == "WINEDLLOVERRIDES" and isinstance(value, str):
+                    value = merge_overrides(env.get(name, ""), value)
                 elif name == "WINEPATH" and env.get(name):
                     value = merge_winepath(env[name], value)
                 env[name] = value
@@ -1091,9 +1195,34 @@ def apply_config(env, config, app_id, fixes=None):
         raise ValueError("unsupported environment configuration")
     result = env.copy()
     entries = split_game_gpu(config.get("shared", {}))
+    # An explicit shared null or empty value clears what the launcher added before this runs, so it
+    # must act on the inherited value before fixes and the game's own value are merged into it.
+    if "WINEDLLOVERRIDES" in entries and entries["WINEDLLOVERRIDES"] in (None, ""):
+        result.pop("WINEDLLOVERRIDES", None)
+    shared_raw = entries.get("WINEDLLOVERRIDES")
+    explicit_modes = {}
+    for section in (config.get("shared", {}), config.get("games", {}).get(app_id, {})):
+        if isinstance(section, dict):
+            for key, modes in named_override_modes(section.get("WINEDLLOVERRIDES")).items():
+                explicit_modes.setdefault(key, set()).update(modes)
+    game = split_game_gpu(config.get("games", {}).get(app_id, {}))
+    own_override = game.get("WINEDLLOVERRIDES")
+    valid_own_override = isinstance(own_override, str) and "\0" not in own_override and len(own_override) <= 8192
+    fixed = None
     for name, value in (fixes or {}).items():
-        if name == "WINEDLLOVERRIDES" and entries.get(name, env.get(name)):
-            value = entries.get(name, env.get(name)) + ";" + value
+        if name == "WINEDLLOVERRIDES" and isinstance(value, str):
+            fixed = value
+            current = entries.get(name)
+            if current is not None and not isinstance(current, str):
+                if not valid_own_override:
+                    entries[name] = current
+                    continue
+                current = ""
+            if current:
+                merged = merge_overrides(current, value)
+                # Splitting a compact comma list expands it; past the value limit the merge would
+                # abort the launch, so that case keeps the plain concatenation it always had.
+                value = merged if len(merged) <= 8192 else current + ";" + value
         elif name == "WINEPATH":
             if name in entries and not isinstance(entries[name], str):
                 continue
@@ -1107,22 +1236,30 @@ def apply_config(env, config, app_id, fixes=None):
                     combined = own
                 value = combined
         entries[name] = value
-    game = split_game_gpu(config.get("games", {}).get(app_id, {}))
-    fix = (fixes or {}).get("WINEDLLOVERRIDES")
-    if fix and isinstance(game.get("WINEDLLOVERRIDES"), str):
-        own = game["WINEDLLOVERRIDES"]
-        combined = fix + ";" + own if own else fix
-        if len(combined) > 8192:
-            print("droiddeck-game-env: game WINEDLLOVERRIDES too long to add DroidDeck's overrides; using the game value only", file=sys.stderr)
-            combined = own
-        game = dict(game, WINEDLLOVERRIDES=combined)
+    stored, own = entries.get("WINEDLLOVERRIDES"), game.get("WINEDLLOVERRIDES")
+    # The layers as written, so a candidate can keep every one without normalising the list.
+    raw = ";".join(layer for layer in (shared_raw, fixed, own) if isinstance(layer, str) and layer)
+    lower_raw = ";".join(layer for layer in (fixed, own) if isinstance(layer, str) and layer)
+    if isinstance(stored, str) and isinstance(own, str) and stored and own:
+        candidates = [merge_overrides(stored, own), stored + ";" + own]
+        if raw:
+            candidates.append(raw)
+        if fixed is not None:
+            # No shared combination fits; drop the shared layer but keep the automatic fix.
+            candidates.append(merge_overrides(fixed, own))
+            candidates.append(fixed + ";" + own)
+        combined = first_fitting(candidates)
+        if combined is None:
+            print("droiddeck-game-env: game WINEDLLOVERRIDES too long to combine; using both as stored", file=sys.stderr)
+        else:
+            game = dict(game, WINEDLLOVERRIDES=combined)
     fix_path = (fixes or {}).get("WINEPATH")
     if fix_path and isinstance(game.get("WINEPATH"), str):
-        own = game["WINEPATH"]
-        combined = merge_winepath(own, fix_path) if own else fix_path
+        game_path = game["WINEPATH"]
+        combined = merge_winepath(game_path, fix_path) if game_path else fix_path
         if len(combined) > 8192:
             print("droiddeck-game-env: game WINEPATH too long to add DroidDeck's paths; using the game value only", file=sys.stderr)
-            combined = own
+            combined = game_path
         game = dict(game, WINEPATH=combined)
     entries.update(game)
     for name, value in entries.items():
@@ -1131,9 +1268,34 @@ def apply_config(env, config, app_id, fixes=None):
         if value is None:
             result.pop(name, None)
         elif isinstance(value, str) and "\0" not in value and len(value) <= 8192:
+            # The launcher adds overrides the game needs before this runs; merge the stored setting
+            # into them so each DLL keeps one entry and the stored setting has the last word. An
+            # empty stored value keeps none of them.
+            if name == "WINEDLLOVERRIDES" and value and result.get(name):
+                inherited = result[name]
+                candidates = [merge_overrides(inherited, value), inherited + ";" + value]
+                if raw:
+                    candidates.append(inherited + ";" + raw)
+                if lower_raw:
+                    candidates.append(merge_overrides(inherited, lower_raw))
+                    if lower_raw != raw:
+                        candidates.append(inherited + ";" + lower_raw)
+                candidates.append(value)
+                combined = first_fitting(candidates)
+                if combined is None:
+                    print("droiddeck-game-env: game WINEDLLOVERRIDES too long to combine; using both as stored", file=sys.stderr)
+                else:
+                    value = combined
             result[name] = value
         else:
             raise ValueError("invalid environment value")
+    automatic = {name.strip() for name in str(env.get(AUTOMATIC_OVERRIDES, "")).split(";") if name.strip()}
+    final_modes = named_override_modes(result.get("WINEDLLOVERRIDES"))
+    automatic -= {key for key, modes in explicit_modes.items() if final_modes.get(key, set()) & modes}
+    if automatic:
+        result[AUTOMATIC_OVERRIDES] = ";".join(sorted(automatic))
+    else:
+        result.pop(AUTOMATIC_OVERRIDES, None)
     game_dxvk = config.get("dxvkConfigGames", {})
     if not isinstance(game_dxvk, dict):
         raise ValueError("invalid game dxvk configuration")
@@ -2614,12 +2776,10 @@ def main():
                 own = fixes.get(key)
                 fixes[key] = own + ";" + value if key == "WINEDLLOVERRIDES" and own else value
             if components:
-                own = fixes.get("WINEDLLOVERRIDES")
-                fixes["WINEDLLOVERRIDES"] = components + ";" + own if own else components
+                fixes["WINEDLLOVERRIDES"] = merge_overrides_compact(components, fixes.get("WINEDLLOVERRIDES", ""))
             dirt_prefix = dirt_ws2_wanted(command, env)
             if dirt_prefix:
-                own = fixes.get("WINEDLLOVERRIDES")
-                fixes["WINEDLLOVERRIDES"] = own + ";ws2_32=n,b" if own else "ws2_32=n,b"
+                fixes["WINEDLLOVERRIDES"] = merge_overrides_compact(fixes.get("WINEDLLOVERRIDES", ""), "ws2_32=n,b")
         if waiting:
             if launch_config_valid:
                 if "vblank_mode" in config.get("shared", {}):
