@@ -246,7 +246,7 @@ static int start(void) {
     return -1;
   }
   pthread_detach(thread);
-  if (stats_path) {
+  if (__atomic_load_n(&stats_path, __ATOMIC_ACQUIRE)) {
     pthread_t writer;
     if (pthread_create(&writer, NULL, stats_writer, NULL)) {
       /* Pacing remains useful without optional diagnostics. */
