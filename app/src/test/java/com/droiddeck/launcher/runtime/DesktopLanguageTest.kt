@@ -19,6 +19,7 @@ class DesktopLanguageTest {
         assertEquals(listOf("pt_BR", "pt"), DesktopLanguage.candidates(Locale.forLanguageTag("pt-BR")))
         assertEquals(listOf("tr_TR", "tr"), DesktopLanguage.candidates(Locale.forLanguageTag("tr")))
         assertEquals(listOf("zh_HK", "zh_TW", "zh"), DesktopLanguage.candidates(Locale.forLanguageTag("zh-HK")))
+        assertEquals(listOf("zh_CN", "zh"), DesktopLanguage.candidates(Locale.forLanguageTag("zh-Hans-SG")))
     }
 
     @Test fun englishAndUnknownNeedNoPack() {
@@ -28,5 +29,11 @@ class DesktopLanguageTest {
 
     @Test fun packsLiveBesideTheKdeArchive() {
         assertEquals("https://h/r/t/", DesktopLanguage.baseUrl("https://h/r/t/desktop-kde.tar.zst"))
+    }
+
+    @Test fun packsAreNamedAfterTheInstalledDesktopArchive() {
+        assertEquals("desktop-kde", DesktopLanguage.packPrefix("https://h/r/desktop-kde-r3/desktop-kde.tar.zst"))
+        assertEquals("ubuntu-r2-desktop", DesktopLanguage.packPrefix("https://h/r/ubuntu-r2/ubuntu-r2-desktop.tar.zst"))
+        assertEquals("https://h/r/ubuntu-r2/", DesktopLanguage.baseUrl("https://h/r/ubuntu-r2/ubuntu-r2-desktop.tar.zst"))
     }
 }

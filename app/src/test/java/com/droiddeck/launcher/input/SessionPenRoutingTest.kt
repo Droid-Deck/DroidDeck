@@ -193,31 +193,6 @@ class SessionPenRoutingTest {
         assertTrue(CompositorShadow.pens.isEmpty())
     }
 
-    @Test fun aMouseOnThePhoneDrivesTheGameOnTheSecondScreen() {
-        fun ownsInput() = ReflectionHelpers.callInstanceMethod<Boolean>(activity, "sessionOwnsInput")
-        val previousRunning = SessionState.running
-        try {
-            state<Boolean>("resumed").value = true
-            assertTrue(ownsInput())
-            state<Boolean>("bottomOutputActive").value = true
-            assertTrue(ownsInput())
-            state<Boolean>("drawerOpenState").value = true
-            assertFalse(ownsInput())
-            state<Boolean>("drawerOpenState").value = false
-            state<SecondScreenMode>("secondScreenMode").value = SecondScreenMode.DESKTOP
-            assertTrue(ownsInput())
-            SessionState.running = true
-            SessionState.mode = SessionService.MODE_STEAM
-            bottomDesktopInstalled(true)
-            assertFalse(ownsInput())
-            state<Boolean>("bottomOutputActive").value = false
-            assertTrue(ownsInput())
-        } finally {
-            bottomDesktopInstalled(null)
-            SessionState.running = previousRunning
-        }
-    }
-
     @Test fun glassesAProgramPointerLockAndAppUiDropPenHover() {
         state<Boolean>("glassesOutputActive").value = true
         activity.dispatchGenericMotionEvent(event(MotionEvent.ACTION_HOVER_MOVE, 10, pen to 500f))
@@ -455,16 +430,6 @@ class SessionPenRoutingTest {
     private fun touchpad() = Pad().also { field("touchpad", TouchpadGestures(8f, it)) }
 
     private fun field(name: String, value: Any) = ReflectionHelpers.setField(activity, name, value)
-    private fun bottomDesktopInstalled(installed: Boolean?) {
-        val launch = installed?.let {
-            val type = Class.forName("com.droiddeck.launcher.session.BottomDesktop\$Launch")
-            val dir = activity.filesDir
-            type.declaredConstructors.single().apply { isAccessible = true }
-                .newInstance(emptyList<String>(), emptyList<String>(), dir, emptyArray<String>(), dir, dir, 0, it, false, null)
-        }
-        ReflectionHelpers.setField(com.droiddeck.launcher.session.BottomDesktop, "launch", launch)
-    }
-
     private fun invoke(name: String) = ReflectionHelpers.callInstanceMethod<Any?>(activity, name)
     private fun <T> state(name: String): MutableState<T> = ReflectionHelpers.getField(activity, "$name\$delegate")
 

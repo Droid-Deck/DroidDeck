@@ -3,6 +3,7 @@
 #include "blend_pass.h"
 #include "vk_loader.h"
 #include "vk_present.h"
+#include "vsync_idle.h"
 #include "framegen_bridge.h"
 #include <pthread.h>
 #include <stdio.h>
@@ -76,7 +77,11 @@ static struct fx_settings g_generated_settings;
 static int g_cur_valid;
 
 static void set_begin(void) { pthread_mutex_lock(&g_lock); }
-static void set_end(void) { g_changed = 1; pthread_mutex_unlock(&g_lock); }
+static void set_end(void) {
+    g_changed = 1;
+    pthread_mutex_unlock(&g_lock);
+    droiddeck_vsync_wake();
+}
 
 void vkp_effects_set_scaling(int mode) {
     if (mode < 0 || mode > 8) mode = 0;
