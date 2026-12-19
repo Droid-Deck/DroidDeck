@@ -97,10 +97,11 @@ enum class Next : size_t {
   opendir,
   scandir,
   inotify_add_watch,
+  fork,
   count
 };
 
-static const char *const next_names[] = {"open", "openat", "close", "write", "ioctl", "poll", "ppoll", "select", "stat", "stat64", "fstat", "fstat64", "__xstat", "__xstat64", "__fxstat", "__fxstat64", "statx", "statfs", "fstatfs", "access", "faccessat", "opendir", "scandir", "inotify_add_watch"};
+static const char *const next_names[] = {"open", "openat", "close", "write", "ioctl", "poll", "ppoll", "select", "stat", "stat64", "fstat", "fstat64", "__xstat", "__xstat64", "__fxstat", "__fxstat64", "statx", "statfs", "fstatfs", "access", "faccessat", "opendir", "scandir", "inotify_add_watch", "fork"};
 static_assert(sizeof(next_names) / sizeof(next_names[0]) == static_cast<size_t>(Next::count), "next_names");
 static SymbolSlot next_slots[static_cast<size_t>(Next::count)];
 
@@ -440,6 +441,16 @@ static void controller_fork_child() {
   pthread_mutexattr_settype(&attr, PTHREAD_MUTEX_RECURSIVE);
   pthread_mutex_init(controller_mutex().native_handle(), &attr);
   pthread_mutexattr_destroy(&attr);
+}
+
+// Hooks here call into other preloads (libddsession) with controller_mutex held. Their fork handlers
+// can run before ours and take their own locks, so fork takes the mutex before any handler runs.
+EXPORT pid_t fork(void) {
+  const auto my_fork = next_symbol<decltype(&::fork)>(Next::fork);
+  std::unique_lock<std::recursive_mutex> guard(controller_mutex());
+  pid_t pid = my_fork();
+  if (pid == 0) guard.release();
+  return pid;
 }
 
 namespace Logger {
