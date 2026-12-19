@@ -77,7 +77,7 @@ object EaLaunch {
         val id = request.optString("id")
         val (folder, recorded) = installed(app, id) ?: return JSONObject().put("ok", false).put("reason", "not-installed")
         val sidecar = backfill(folder, recorded)
-        runCatching { com.droiddeck.launcher.stores.StoreLaunch.refreshLauncher(folder, sidecar) }
+        runCatching { com.droiddeck.launcher.stores.StoreLaunch.refreshLauncher(app, folder, sidecar) }
         File(folder, ENV_FILE).delete()
         val known = (sidecar.extra["contentIds"].orEmpty().split(',') + sidecar.extra["multiplayerId"].orEmpty()).map { it.trim() }.filter { it.isNotEmpty() }.toSet()
         val game = Started(folder, id, sidecar.extra["contentId"].orEmpty(), known, sidecar.extra["contentIds"].orEmpty().split(','),

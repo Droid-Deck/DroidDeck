@@ -39,8 +39,8 @@ object StoreLaunch {
     }
 
     fun launcherText(sidecar: StoreGameSidecar): String {
-        val exe = sidecar.exe.replace('/', '\\')
-        val dir = sidecar.workdir?.let { if (it.isEmpty()) "" else it.replace('/', '\\') }
+        val exe = sidecar.exe.replace('/', '\\').replace("%", "%%")
+        val dir = sidecar.workdir?.let { if (it.isEmpty()) "" else it.replace('/', '\\').replace("%", "%%") }
             ?: exe.substringBeforeLast('\\', "")
         val lines = ArrayList<String>()
         lines += "@echo off"
@@ -150,6 +150,32 @@ object StoreLaunch {
         if (exe == sidecar.exe && sidecar.launcher == LAUNCHER &&
             runCatching { File(folder, LAUNCHER).readText() }.getOrNull() == launcherText(sidecar)) return sidecar
         return runCatching { writeLauncher(folder, sidecar.copy(exe = exe)).also { it.write(folder) } }.getOrDefault(sidecar)
+    }
+
+    private val SESSION_LAUNCHERS = setOf(Store.EA)
+
+    fun runsPicked(folder: File, sidecar: StoreGameSidecar, exe: File): Boolean =
+        sidecar.store in SESSION_LAUNCHERS && sidecar.launcher == LAUNCHER && exe.isFile &&
+            runCatching { exe.canonicalPath.startsWith(folder.canonicalPath + File.separator) }.getOrDefault(false)
+
+    fun launching(folder: File, sidecar: StoreGameSidecar, picked: File?): StoreGameSidecar {
+        if (picked == null || !runsPicked(folder, sidecar, picked)) return sidecar
+        val own = runCatching { sidecar.exeFile(folder).canonicalFile }.getOrNull()
+        val chosen = runCatching { picked.canonicalFile }.getOrNull() ?: return sidecar
+        if (own == chosen) return sidecar
+        val relative = runCatching { chosen.relativeTo(folder.canonicalFile).invariantSeparatorsPath }.getOrNull() ?: return sidecar
+        return sidecar.copy(exe = relative, args = emptyList(), workdir = null)
+    }
+
+    private val committing = Any()
+
+    fun refreshLauncher(context: Context, folder: File, sidecar: StoreGameSidecar): Boolean {
+        if (sidecar.store !in SESSION_LAUNCHERS) return true
+        return synchronized(committing) {
+            runCatching { refreshLauncher(folder, launching(folder, sidecar, AddedGames.pickedExe(context, folder))) }
+                .onFailure { Log.w(TAG, "launcher not rewritten for ${sidecar.id}: ${it.javaClass.simpleName}") }
+                .isSuccess
+        }
     }
 
     fun refreshLauncher(folder: File, sidecar: StoreGameSidecar) {
