@@ -5226,7 +5226,7 @@
     <string name="npu_reset_title">Resetovat škálování %1$s?</string>
     <string name="npu_reset_body">Škálování pro tuto hru bude vypnuto.</string>
     <string name="npu_recheck">Znovu zkontrolovat NPU</string>
-    <string name="library_non_steam_games">Non-Steam games</string>
-    <string name="library_non_steam_game">Non-Steam game</string>
-    <string name="edit_launch_options_shortcut_hint">Steam keeps these for its own shortcuts. Editing needs Steam running.</string>
+    <string name="library_non_steam_games">Hry mimo Steam</string>
+    <string name="library_non_steam_game">Hra mimo Steam</string>
+    <string name="edit_launch_options_shortcut_hint">Tyto možnosti spravuje Steam pro vlastní zástupce. Změňte je ve Steamu.</string>
 </resources>

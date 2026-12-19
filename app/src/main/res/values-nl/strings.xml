@@ -5144,7 +5144,7 @@
     <string name="npu_reset_title">Opschaler van %1$s resetten?</string>
     <string name="npu_reset_body">De opschaler voor deze game wordt uitgeschakeld.</string>
     <string name="npu_recheck">NPU opnieuw controleren</string>
-    <string name="library_non_steam_games">Non-Steam games</string>
-    <string name="library_non_steam_game">Non-Steam game</string>
-    <string name="edit_launch_options_shortcut_hint">Steam keeps these for its own shortcuts. Editing needs Steam running.</string>
+    <string name="library_non_steam_games">Niet-Steam-spellen</string>
+    <string name="library_non_steam_game">Niet-Steam-spel</string>
+    <string name="edit_launch_options_shortcut_hint">Steam beheert deze opties voor zijn eigen snelkoppelingen. Wijzig ze in Steam.</string>
 </resources>

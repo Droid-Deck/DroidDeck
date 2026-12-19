@@ -5113,7 +5113,7 @@
     <string name="npu_reset_title">รีเซ็ตตัวขยายภาพของ %1$s?</string>
     <string name="npu_reset_body">ตัวขยายภาพของเกมนี้จะถูกปิด</string>
     <string name="npu_recheck">ตรวจสอบ NPU อีกครั้ง</string>
-    <string name="library_non_steam_games">Non-Steam games</string>
-    <string name="library_non_steam_game">Non-Steam game</string>
-    <string name="edit_launch_options_shortcut_hint">Steam keeps these for its own shortcuts. Editing needs Steam running.</string>
+    <string name="library_non_steam_games">เกมที่ไม่ใช่ของ Steam</string>
+    <string name="library_non_steam_game">เกมที่ไม่ใช่ของ Steam</string>
+    <string name="edit_launch_options_shortcut_hint">Steam เก็บตัวเลือกเหล่านี้ไว้สำหรับทางลัดของตัวเอง แก้ไขได้ใน Steam</string>
 </resources>

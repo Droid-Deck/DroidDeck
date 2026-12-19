@@ -5185,7 +5185,7 @@
     <string name="npu_reset_title">Resetezi scalarea pentru %1$s?</string>
     <string name="npu_reset_body">Scalarea pentru acest joc va fi oprită.</string>
     <string name="npu_recheck">Verifică din nou NPU</string>
-    <string name="library_non_steam_games">Non-Steam games</string>
-    <string name="library_non_steam_game">Non-Steam game</string>
-    <string name="edit_launch_options_shortcut_hint">Steam keeps these for its own shortcuts. Editing needs Steam running.</string>
+    <string name="library_non_steam_games">Jocuri non-Steam</string>
+    <string name="library_non_steam_game">Joc non-Steam</string>
+    <string name="edit_launch_options_shortcut_hint">Aceste opțiuni sunt păstrate de Steam pentru propriile comenzi rapide. Modifică-le în Steam.</string>
 </resources>

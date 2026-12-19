@@ -5144,7 +5144,7 @@
     <string name="npu_reset_title">Återställ %1$s:s uppskalning?</string>
     <string name="npu_reset_body">Uppskalningen för det här spelet stängs av.</string>
     <string name="npu_recheck">Kontrollera NPU igen</string>
-    <string name="library_non_steam_games">Non-Steam games</string>
-    <string name="library_non_steam_game">Non-Steam game</string>
-    <string name="edit_launch_options_shortcut_hint">Steam keeps these for its own shortcuts. Editing needs Steam running.</string>
+    <string name="library_non_steam_games">Icke-Steam-spel</string>
+    <string name="library_non_steam_game">Icke-Steam-spel</string>
+    <string name="edit_launch_options_shortcut_hint">Steam sparar dessa alternativ för sina egna genvägar. Ändra dem i Steam.</string>
 </resources>

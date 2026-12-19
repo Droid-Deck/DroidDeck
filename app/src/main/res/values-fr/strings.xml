@@ -5183,7 +5183,7 @@
     <string name="npu_reset_title">Réinitialiser la mise à l’échelle de %1$s ?</string>
     <string name="npu_reset_body">La mise à l’échelle de ce jeu sera désactivée.</string>
     <string name="npu_recheck">Vérifier à nouveau le NPU</string>
-    <string name="library_non_steam_games">Non-Steam games</string>
-    <string name="library_non_steam_game">Non-Steam game</string>
-    <string name="edit_launch_options_shortcut_hint">Steam keeps these for its own shortcuts. Editing needs Steam running.</string>
+    <string name="library_non_steam_games">Jeux non-Steam</string>
+    <string name="library_non_steam_game">Jeu non-Steam</string>
+    <string name="edit_launch_options_shortcut_hint">Steam gère ces options pour ses propres raccourcis. Modifiez-les dans Steam.</string>
 </resources>

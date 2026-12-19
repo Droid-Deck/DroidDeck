@@ -5308,7 +5308,7 @@
     <string name="npu_reset_title">هل تريد إعادة تعيين تكبير %1$s؟</string>
     <string name="npu_reset_body">سيتم إيقاف التكبير لهذه اللعبة.</string>
     <string name="npu_recheck">فحص NPU مرة أخرى</string>
-    <string name="library_non_steam_games">Non-Steam games</string>
-    <string name="library_non_steam_game">Non-Steam game</string>
-    <string name="edit_launch_options_shortcut_hint">Steam keeps these for its own shortcuts. Editing needs Steam running.</string>
+    <string name="library_non_steam_games">ألعاب من خارج Steam</string>
+    <string name="library_non_steam_game">لعبة من خارج Steam</string>
+    <string name="edit_launch_options_shortcut_hint">يحتفظ Steam بهذه الخيارات لاختصاراته الخاصة. غيّرها من Steam.</string>
 </resources>
