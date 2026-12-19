@@ -29,4 +29,12 @@ class DeckyChannelTest {
         val pre = release("v3.4.0-pre1", true)
         assertNull(DeckyManager.latest(DeckyManager.ReleaseChannels(emptyList(), listOf(pre), listOf(pre)), DeckyManager.BRANCH_STABLE))
     }
+
+    @Test fun releasesNeedingANewerSteamClientAreExcluded() {
+        assertEquals(false, DeckyManager.supportsSteamClient("v4.0.0"))
+        assertEquals(false, DeckyManager.supportsSteamClient("v4.0.0-pre2"))
+        assertEquals(true, DeckyManager.supportsSteamClient("v3.3.1"))
+        assertEquals(true, DeckyManager.supportsSteamClient("v3.4.0-pre1"))
+        assertEquals(true, DeckyManager.supportsSteamClient("vnext"))
+    }
 }

@@ -57,6 +57,13 @@ object DeckyManager {
         check(staged.renameTo(file)) { "cannot write ${file.path}" }
     }
 
+    private const val FIRST_UNSUPPORTED_MAJOR = 4
+
+    fun supportsSteamClient(tag: String): Boolean {
+        val major = tag.removePrefix("v").substringBefore('.').toIntOrNull() ?: return true
+        return major < FIRST_UNSUPPORTED_MAJOR
+    }
+
     fun latest(channels: ReleaseChannels, branch: Int): Release? =
         if (branch == BRANCH_STABLE) channels.stable.firstOrNull() else channels.all.firstOrNull()
 
@@ -127,7 +134,7 @@ object DeckyManager {
                 val size = binary.optLong("size", 0)
                 if (size <= 0) continue
                 val row = Release(release.optString("tag_name", "unknown"), isPrerelease, name, url, digest, checksum, size, if (name == "PluginLoader-arm64") 183 else 62)
-                if (!row.tag.startsWith("v")) continue
+                if (!row.tag.startsWith("v") || !supportsSteamClient(row.tag)) continue
                 all.add(row)
                 (if (isPrerelease || "-pre" in row.tag) prerelease else stable).add(row)
             }
