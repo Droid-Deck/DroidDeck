@@ -25,6 +25,7 @@ object WinComponents {
     private const val SELECTION = "wincomponents.json"
     private const val GUEST_SELECTION = "root/.config/droiddeck/wincomponents.json"
     private const val STORE = "opt/droiddeck/wincomponents"
+    private const val NATIVE_KEY = "native"
     private val ID = Regex("[A-Za-z0-9][A-Za-z0-9._-]{0,63}")
     private val FILE_STEPS = setOf("download_archive", "archive_extract", "copy_dll", "copy_file", "override_dll", "register_dll")
     private val INSTALLER_STEPS = setOf("install_exe", "install_msi")
@@ -124,7 +125,7 @@ object WinComponents {
                     (0 until deps.length()).map { deps.getString(it) }.filter { validId(it) },
                     (0 until steps.length()).map { steps.getJSONObject(it).let { s -> Step(s.optString("action"), s) } },
                     o.optString("snapshot"), o.optInt("revision", 0).coerceAtLeast(0),
-                ).let { c -> if (placesNativeDlls(c)) withRevision(c, c.revision + 1) else c }
+                )
             }
             if (listed.any { it.name == VCREDIST_ARM64 }) listed else listed + builtInArm64Runtime()
         } catch (e: Exception) {
@@ -166,14 +167,17 @@ object WinComponents {
         else -> true
     }
 
-    internal fun installedVersion(directory: File, revision: Int): String? = runCatching {
+    internal fun installedVersion(directory: File, revision: Int, native: List<String> = emptyList()): String? = runCatching {
         val meta = JSONObject(File(directory, "component.json").readText())
-        if (meta.optInt("revision", 0) < revision) null else meta.optString("version", "?")
+        val placed = meta.optJSONArray(NATIVE_KEY)?.let { a -> (0 until a.length()).map { a.optString(it) } }.orEmpty()
+        if (meta.optInt("revision", 0) < revision || !placed.containsAll(native)) null else meta.optString("version", "?")
     }.getOrNull()
 
-    fun installed(context: Context, id: String): String? = installedVersion(
-        File(LinuxRuntime.rootDir(context), "$STORE/$id"), cached(context)?.firstOrNull { it.name == id }?.revision ?: 0,
-    )
+    private fun installedVersion(directory: File, c: Component?): String? =
+        installedVersion(directory, c?.revision ?: 0, c?.let { nativePlaced(it) }.orEmpty())
+
+    fun installed(context: Context, id: String): String? =
+        installedVersion(File(LinuxRuntime.rootDir(context), "$STORE/$id"), cached(context)?.firstOrNull { it.name == id })
 
     internal fun downloadedIds(store: File): List<String> =
         store.listFiles { f -> f.isDirectory && validId(f.name) }.orEmpty()
@@ -182,9 +186,9 @@ object WinComponents {
     fun downloadedIds(context: Context): List<String> = downloadedIds(File(LinuxRuntime.rootDir(context), STORE))
 
     fun installedIds(context: Context): List<String> {
-        val revisions = cached(context).orEmpty().associate { it.name to it.revision }
+        val catalog = cached(context).orEmpty().associateBy { it.name }
         return File(LinuxRuntime.rootDir(context), STORE).listFiles { f -> f.isDirectory && validId(f.name) }
-            .orEmpty().filter { installedVersion(it, revisions[it.name] ?: 0) != null }.map { it.name }.sorted()
+            .orEmpty().filter { installedVersion(it, catalog[it.name]) != null }.map { it.name }.sorted()
     }
 
     fun install(context: Context, c: Component, all: Map<String, Component>, onProgress: (Progress) -> Unit): String? =
@@ -352,6 +356,7 @@ object WinComponents {
         val meta = JSONObject()
             .put("id", c.name).put("version", version).put("revision", c.revision)
             .put("overrides", JSONArray(overrides.distinct()))
+            .put(NATIVE_KEY, JSONArray(nativePlaced(c)))
             .put("requires", JSONArray(c.dependencies))
         msi?.let { meta.put("kind", it.optString("kind", "msi")).put("product", it.optString("product")).put("notes", it.optJSONArray("notes") ?: JSONArray()) }
         FileUtils.writeString(File(staging, "component.json"), meta.toString(1))
@@ -375,7 +380,7 @@ object WinComponents {
         }
         add(step.str("dll"), step.str("type"))
         step.json.optJSONArray("bundle")?.let { b ->
-            for (i in 0 until b.length()) b.getJSONObject(i).let { add(it.optString("value"), it.optString("data")) }
+            for (i in 0 until b.length()) b.optJSONObject(i)?.let { add(it.optString("value"), it.optString("data")) }
         }
         return entries
     }
@@ -383,12 +388,8 @@ object WinComponents {
     internal fun nativeOnly(c: Component): List<String> = c.steps.filter { it.action == "override_dll" }
         .flatMap { overrideEntries(it) }.filter { it.endsWith("=n") }.map { it.removeSuffix("=n") }.filter { validId(it) }.distinct()
 
-    // Copies stored by builds without --native lack these DLLs, so the app counts one revision above the catalog for them.
-    internal fun placesNativeDlls(c: Component): Boolean =
-        !hasSnapshot(c) && c.steps.any { it.action in INSTALLER_STEPS } && nativeOnly(c).isNotEmpty()
-
-    private fun withRevision(c: Component, revision: Int) =
-        Component(c.name, c.description, c.provider, c.status, c.dependencies, c.steps, c.snapshot, revision)
+    internal fun nativePlaced(c: Component): List<String> =
+        if (!hasSnapshot(c) && c.steps.any { it.action in INSTALLER_STEPS }) nativeOnly(c) else emptyList()
 
     internal fun packageArgs(c: Component, installer: String, out: String): List<String> =
         listOf(MSI_INSTALL) + nativeOnly(c).takeIf { it.isNotEmpty() }?.let { listOf("--native", it.joinToString(",")) }.orEmpty() +

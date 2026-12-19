@@ -4,7 +4,6 @@ import com.droiddeck.launcher.session.WinComponents.Support
 import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -49,10 +48,18 @@ class WinComponentsSupportTest {
             step("override_dll", "dll" to "msvcp140", "type" to "builtin"),
             step("override_dll", "dll" to "-x", "type" to "native"))
         assertEquals(listOf(msi, "/in.exe", "/out"), WinComponents.packageArgs(vc, "/in.exe", "/out"))
-        assertTrue(WinComponents.placesNativeDlls(dotnet))
-        assertFalse(WinComponents.placesNativeDlls(vc))
+        assertEquals(listOf("mscoree", "mscorees"), WinComponents.nativePlaced(dotnet))
+        assertEquals(emptyList<String>(), WinComponents.nativePlaced(vc))
         val copied = component("mscoree_only", step("override_dll", "dll" to "mscoree", "type" to "native"))
-        assertFalse(WinComponents.placesNativeDlls(copied))
+        assertEquals(emptyList<String>(), WinComponents.nativePlaced(copied))
+    }
+
+    @Test fun malformedBundleEntriesAreSkipped() {
+        val bundle = WinComponents.Step("override_dll", JSONObject().put("bundle", JSONArray()
+            .put("mscoree").put(JSONObject().put("value", "mscorees").put("data", "native"))))
+        val dotnet = component("dotnet40", step("install_exe", "url" to "$base/dotNetFx40_Full_x86_x64.exe"), bundle)
+        assertEquals(listOf("mscorees"), WinComponents.nativeOnly(dotnet))
+        assertEquals(listOf("mscorees"), WinComponents.nativePlaced(dotnet))
     }
 
     @Test fun builtInArm64RuntimeInstallsTheRedistributable() {
