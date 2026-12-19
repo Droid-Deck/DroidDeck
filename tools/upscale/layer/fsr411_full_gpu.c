@@ -568,7 +568,8 @@ static int f411_npu_settle_out(WlFsr411FullGpu *p, int s, uint32_t seq, uint32_t
         const int own = p->npu_ahb_staging && p->npu_out_ok[s] && p->npu_out_epoch[s] == epoch;
         const int other = p->npu_out_ok[o] && p->npu_out_epoch[o] == epoch &&
                           (!own || (int32_t)(p->npu_out_seq[o] - p->npu_out_seq[s]) > 0);
-        if (other && f411_copy_npu_out(p, s, o)) {
+        // A timed-out helper may still own the zero-copy dma-buf. Never repair that shared slot from the CPU.
+        if (other && p->npu_ahb_staging && f411_copy_npu_out(p, s, o)) {
             p->npu_out_seq[s] = p->npu_out_seq[o];
             p->npu_out_epoch[s] = epoch;
             p->npu_out_ok[s] = 1;

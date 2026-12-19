@@ -88,7 +88,7 @@ class UpscaleNpuHelperTest(unittest.TestCase):
             proc.stdout.close()
 
     def client(self, case, name=None, **kw):
-        env = {k: v for k, v in os.environ.items() if k != 'DROIDDECK_UPSCALE_NPU_HOST'}
+        env = {k: v for k, v in os.environ.items() if k not in ('DROIDDECK_UPSCALE_NPU_HOST', 'WINLATOR_FSR4_NPU_HOST')}
         if name:
             env['DROIDDECK_UPSCALE_NPU_HOST'] = name
         return subprocess.run([str(self.client_bin), case], capture_output=True, text=True, env=env, timeout=30, **kw)

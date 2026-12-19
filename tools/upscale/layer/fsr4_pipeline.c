@@ -207,9 +207,14 @@ VkResult wl_vk_import_dmabuf(const WlVkDispatch *vk, int fd, VkDeviceSize size, 
     VkMemoryAllocateInfo mai = {
         .sType = VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO, .pNext = &imp, .allocationSize = size, .memoryTypeIndex = mt,
     };
-    r = vk->AllocateMemory(vk->device, &mai, NULL, out);
-    if (r != VK_SUCCESS) close(dfd);
-    return r;
+    VkDeviceMemory memory = VK_NULL_HANDLE;
+    r = vk->AllocateMemory(vk->device, &mai, NULL, &memory);
+    if (r != VK_SUCCESS) {
+        close(dfd);
+        return r;
+    }
+    *out = memory;
+    return VK_SUCCESS;
 }
 
 /*

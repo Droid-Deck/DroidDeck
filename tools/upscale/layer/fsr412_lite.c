@@ -595,7 +595,8 @@ static int l4_npu_settle_out(WlFsr412Lite *c, int s, uint32_t seq, uint32_t epoc
         const int own = c->npu_ahb_staging && c->npu_out_ok[s] && c->npu_out_epoch[s] == epoch;
         const int other = c->npu_out_ok[o] && c->npu_out_epoch[o] == epoch &&
                           (!own || (int32_t)(c->npu_out_seq[o] - c->npu_out_seq[s]) > 0);
-        if (other && l4_copy_npu_out(c, s, o)) {
+        // A timed-out helper may still own the zero-copy dma-buf. Never repair that shared slot from the CPU.
+        if (other && c->npu_ahb_staging && l4_copy_npu_out(c, s, o)) {
             c->npu_out_seq[s] = c->npu_out_seq[o];
             c->npu_out_epoch[s] = epoch;
             c->npu_out_ok[s] = 1;
@@ -900,6 +901,8 @@ static int l4_bind_npu_vk(WlFsr412Lite *c) {
             .pNext = &emci, .size = slot_sz, .usage = busage,
             .sharingMode = VK_SHARING_MODE_EXCLUSIVE,
         };
+        c->npu_scratch_buf[0] = VK_NULL_HANDLE;
+        c->npu_scratch_buf[1] = VK_NULL_HANDLE;
         if (vk->CreateBuffer(vk->device, &bci, NULL, &c->npu_scratch_buf[0]) == VK_SUCCESS &&
             vk->CreateBuffer(vk->device, &bci, NULL, &c->npu_scratch_buf[1]) == VK_SUCCESS) {
             VkMemoryRequirements mr;
@@ -949,6 +952,8 @@ static int l4_bind_npu_vk(WlFsr412Lite *c) {
             .pNext = &emci, .size = slot_sz, .usage = busage,
             .sharingMode = VK_SHARING_MODE_EXCLUSIVE,
         };
+        c->npu_scratch_buf[0] = VK_NULL_HANDLE;
+        c->npu_scratch_buf[1] = VK_NULL_HANDLE;
         if (vk->CreateBuffer(vk->device, &bci, NULL, &c->npu_scratch_buf[0]) == VK_SUCCESS &&
             vk->CreateBuffer(vk->device, &bci, NULL, &c->npu_scratch_buf[1]) == VK_SUCCESS) {
             VkMemoryRequirements mr;
@@ -976,6 +981,8 @@ static int l4_bind_npu_vk(WlFsr412Lite *c) {
             .sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO,
             .size = slot_sz, .usage = busage, .sharingMode = VK_SHARING_MODE_EXCLUSIVE,
         };
+        c->npu_scratch_buf[0] = VK_NULL_HANDLE;
+        c->npu_scratch_buf[1] = VK_NULL_HANDLE;
         if (vk->CreateBuffer(vk->device, &bci, NULL, &c->npu_scratch_buf[0]) != VK_SUCCESS ||
             vk->CreateBuffer(vk->device, &bci, NULL, &c->npu_scratch_buf[1]) != VK_SUCCESS) {
             l4_free_npu_scratch(c);
