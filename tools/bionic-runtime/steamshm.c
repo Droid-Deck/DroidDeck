@@ -112,7 +112,7 @@ static int hook_open(const char *name, size_t size, bool *created)
             unlink(tmp);
             break;
         }
-        int placed = (int)syscall(SYS_renameat2, AT_FDCWD, tmp, AT_FDCWD, path, 1 // RENAME_NOREPLACE);
+        int placed = (int)syscall(SYS_renameat2, AT_FDCWD, tmp, AT_FDCWD, path, 1); // RENAME_NOREPLACE
         if (placed != 0 && (errno == ENOSYS || errno == EINVAL)) {  // no renameat2: a hard link fails on EEXIST too
             placed = link(tmp, path);
             unlink(tmp);
