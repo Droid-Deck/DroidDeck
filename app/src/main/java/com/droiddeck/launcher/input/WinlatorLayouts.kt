@@ -12,6 +12,7 @@ object WinlatorLayouts {
     const val INDEX_URL = BASE + "index.txt"
     /** The smallest control side, as [InputSurfaceElement.bounded] allows. */
     private const val MIN_SIZE = .03f
+    private const val MIN_FRACTION = .002f
 
     fun fileUrl(name: String) = BASE + URLEncoder.encode(name, "UTF-8").replace("+", "%20")
 
@@ -123,7 +124,11 @@ object WinlatorLayouts {
         fun place(kind: InputElementKind, name: String, cx: Float, cy: Float, halfW: Float, halfH: Float, action: InputAction,
             shape: InputButtonShape = InputButtonShape.ROUNDED, toggle: Boolean = false) {
             val fit = minOf(1f, 1f / (2 * halfW * .01f), 1f / (2 * halfH * .01f * aspect))
-            val w = halfW * .01f * fit; val h = halfH * .01f * aspect * fit
+            var w = halfW * .01f * fit; var h = halfH * .01f * aspect * fit
+            if (w > 0f && h > 0f) {
+                val grow = minOf(maxOf(1f, MIN_FRACTION / (2 * w), MIN_FRACTION / (2 * h)), 1f / (2 * w), 1f / (2 * h)).coerceAtLeast(1f)
+                w *= grow; h *= grow
+            } else { w = MIN_FRACTION / 2; h = MIN_FRACTION / 2 }
             placeRect(kind, name, (cx - w).coerceIn(0f, (1f - 2 * w).coerceAtLeast(0f)), (cy - h).coerceIn(0f, (1f - 2 * h).coerceAtLeast(0f)), 2 * w, 2 * h, action, shape, toggle)
         }
         for (i in 0 until source.length()) {
