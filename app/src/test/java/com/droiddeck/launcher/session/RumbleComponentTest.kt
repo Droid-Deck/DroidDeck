@@ -311,6 +311,24 @@ class RumbleComponentTest {
         assertTrue(shadowOf(vibrator).isVibrating)
     }
 
+    @Test fun aSlotWhoseControllerHasNoMotorsUsesTheActiveController() {
+        val external = FakeMotors()
+        rumble.controllerMotors = { id -> if (id == SECOND_PAD_ID) external else null }
+        activeController(PAD_ID, slot = 0)
+        activeController(SECOND_PAD_ID, slot = 1)
+        effect(strong = 40000, weak = 1000, slot = 0)
+        assertEquals(listOf(Triple(40000, 1000, 5000L)), external.played)
+        assertFalse(shadowOf(vibrator).isVibrating)
+    }
+
+    @Test fun aSlotWithNoMotorsAndNoActiveMotorsFallsBackToThePhone() {
+        rumble.controllerMotors = { null }
+        activeController(PAD_ID, slot = 0)
+        activeController(SECOND_PAD_ID, slot = 1)
+        effect(strong = 40000, weak = 1000, slot = 0)
+        assertTrue(shadowOf(vibrator).isVibrating)
+    }
+
     @Test fun theOnScreenPadTakingOverMovesTheEffectBackToThePhone() {
         val pad = FakeMotors()
         rumble.controllerMotors = { pad }

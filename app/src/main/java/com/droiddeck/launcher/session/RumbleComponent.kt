@@ -181,8 +181,15 @@ class RumbleComponent : SessionPart() {
             if (l != null && r != null) return JoyConPairMotors(l, r).also { joyConPairs[key] = it }
         }
         val id = PadBridge.controllerForSlot(slot)
-        if (id == PadBridge.NO_CONTROLLER) return phone
-        return motors(id) ?: phone
+        if (id == PadBridge.NO_CONTROLLER) {
+            val active = PadBridge.activeControllerId()
+            if (active != PadBridge.NO_CONTROLLER) motors(active)?.let { return it }
+            return phone
+        }
+        motors(id)?.let { return it }
+        val active = PadBridge.activeControllerId()
+        if (active != id && active != PadBridge.NO_CONTROLLER) motors(active)?.let { return it }
+        return phone
     }
 
     private fun motors(id: Int): Motors? {
@@ -337,8 +344,11 @@ class RumbleComponent : SessionPart() {
             if (Build.VERSION.SDK_INT >= 31) {
                 val manager = device.vibratorManager
                 val ids = manager.vibratorIds.sortedArray()
-                if (ids.isEmpty()) return null
-                return if (JoyCon.side(device) >= 0) JoyConMotors(name, manager) else PadMotors(name, manager, ids)
+                if (ids.isNotEmpty()) {
+                    return if (JoyCon.side(device) >= 0) JoyConMotors(name, manager) else PadMotors(name, manager, ids)
+                }
+                val vibrator = manager.defaultVibrator
+                return if (vibrator.hasVibrator()) LegacyPadMotors(name, vibrator) else null
             }
             @Suppress("DEPRECATION")
             val vibrator = device.vibrator
