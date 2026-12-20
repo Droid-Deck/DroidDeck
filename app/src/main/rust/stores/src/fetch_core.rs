@@ -105,6 +105,8 @@ pub trait FetchSink: Send + Sync {
         let _ = (item, total_len);
         Err(SinkError::Fatal("streaming not supported by this sink".to_string()))
     }
+
+    fn on_rx(&self, _bytes: u64) {}
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -130,7 +132,7 @@ pub fn run_fetch(
     progress: &(dyn Fn(u64, u64) + Sync),
     log: &(dyn Fn(&str) + Sync),
 ) -> FetchOutcome {
-    run_fetch_gated(items, hosts, opts, sink, cancel, progress, log, &|_: usize| true)
+    run_fetch_inner(items, hosts, opts, sink, cancel, progress, log, None)
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -143,6 +145,20 @@ pub fn run_fetch_gated(
     progress: &(dyn Fn(u64, u64) + Sync),
     log: &(dyn Fn(&str) + Sync),
     gate: &(dyn Fn(usize) -> bool + Sync),
+) -> FetchOutcome {
+    run_fetch_inner(items, hosts, opts, sink, cancel, progress, log, Some(gate))
+}
+
+#[allow(clippy::too_many_arguments)]
+fn run_fetch_inner(
+    items: Vec<FetchItem>,
+    hosts: &[String],
+    opts: &FetchOptions,
+    sink: &dyn FetchSink,
+    cancel: &AtomicBool,
+    progress: &(dyn Fn(u64, u64) + Sync),
+    log: &(dyn Fn(&str) + Sync),
+    gate: Option<&(dyn Fn(usize) -> bool + Sync)>,
 ) -> FetchOutcome {
     let started = Instant::now();
     let label = opts.label.as_str();
@@ -386,6 +402,7 @@ mode={}",
                 rt.block_on(run_driver(DriverCtx {
                     items: items.as_slice(),
                     gate,
+                    sink,
                     hosts: hosts.as_slice(),
                     opts,
                     label,
@@ -681,6 +698,7 @@ async fn read_buffered_body(
     max_body: Option<u64>,
     chunk_idle: Option<Duration>,
     host_rx: &AtomicU64,
+    sink: &dyn FetchSink,
 ) -> Result<Vec<u8>, AsyncFetchError> {
     let content_length = response.content_length();
     // What the request is owed: the range asked for, else the length the server declared, never past
@@ -708,12 +726,16 @@ async fn read_buffered_body(
         };
         match next {
             Ok(Some(piece)) => {
-                host_rx.fetch_add(piece.len() as u64, Ordering::Relaxed);
-                if limit.is_some_and(|n| body.len() as u64 + piece.len() as u64 > n) {
+                let piece_len = piece.len() as u64;
+                host_rx.fetch_add(piece_len, Ordering::Relaxed);
+                if limit.is_some_and(|n| body.len() as u64 + piece_len > n) {
                     return Err(AsyncFetchError {
                         message: format!("body longer than the {} bytes expected", limit.unwrap_or(0)),
                         kind: FetchFailKind::ServerFault,
                     });
+                }
+                if piece_len > 0 {
+                    sink.on_rx(piece_len);
                 }
                 let needed = body.len() + piece.len();
                 if let Some(cap) = limit.filter(|_| needed > body.capacity()) {
@@ -752,6 +774,7 @@ async fn fetch_once(
     read_idle_timeout: Option<Duration>,
     require_partial_range: bool,
     host_rx: &AtomicU64,
+    sink: &dyn FetchSink,
     started: Instant,
     ttfb: &mut Option<Duration>,
 ) -> Result<Vec<u8>, AsyncFetchError> {
@@ -771,12 +794,12 @@ async fn fetch_once(
             }
         };
         *ttfb = Some(started.elapsed());
-        return read_buffered_body(response, range, max_body, Some(idle), host_rx).await;
+        return read_buffered_body(response, range, max_body, Some(idle), host_rx, sink).await;
     }
     let whole = async {
         let response = send_checked(http, url, range, None, require_partial_range).await?;
         *ttfb = Some(started.elapsed());
-        read_buffered_body(response, range, max_body, None, host_rx).await
+        read_buffered_body(response, range, max_body, None, host_rx, sink).await
     };
     match tokio::time::timeout(timeout, whole).await {
         Ok(res) => res,
@@ -803,6 +826,7 @@ async fn fetch_stream(
     cancel: &AtomicBool,
     abandon: Option<&AtomicU32>,
     host_rx: &AtomicU64,
+    sink: &dyn FetchSink,
     started: Instant,
     ttfb: &mut Option<Duration>,
 ) -> Result<u64, AsyncFetchError> {
@@ -863,6 +887,7 @@ async fn fetch_stream(
             continue;
         }
         host_rx.fetch_add(piece.len() as u64, Ordering::Relaxed);
+        sink.on_rx(piece.len() as u64);
         let data = piece.to_vec();
         let len = data.len() as u64;
         in_flight.fetch_add(len, Ordering::Relaxed);
@@ -950,7 +975,8 @@ struct FetchDone {
 
 struct DriverCtx<'a> {
     items: &'a [FetchItem],
-    gate: &'a (dyn Fn(usize) -> bool + Sync),
+    gate: Option<&'a (dyn Fn(usize) -> bool + Sync)>,
+    sink: &'a dyn FetchSink,
     hosts: &'a [String],
     opts: &'a FetchOptions,
     label: &'a str,
@@ -969,10 +995,31 @@ struct DriverCtx<'a> {
     per_host_cap: usize,
 }
 
+fn pick_terminal_error(
+    items: &[FetchItem],
+    item_sticky: &mut HashMap<usize, String>,
+    failed_idx: usize,
+    failed_msg: String,
+    sticky_status: Option<fn(u16) -> bool>,
+) -> (u64, String) {
+    if sticky_status.is_some_and(|pred| rejected_status(&failed_msg).is_some_and(pred)) {
+        return (items[failed_idx].id, failed_msg);
+    }
+    if let Some(sticky) = item_sticky.remove(&failed_idx) {
+        return (items[failed_idx].id, sticky);
+    }
+    if let Some(&other_idx) = item_sticky.keys().min() {
+        let sticky = item_sticky.remove(&other_idx).unwrap();
+        return (items[other_idx].id, sticky);
+    }
+    (items[failed_idx].id, failed_msg)
+}
+
 async fn run_driver(ctx: DriverCtx<'_>) {
     let DriverCtx {
         items,
         gate,
+        sink,
         hosts,
         opts,
         label,
@@ -1011,6 +1058,7 @@ async fn run_driver(ctx: DriverCtx<'_>) {
     let mut retry: VecDeque<PendingItem> = VecDeque::new();
     let mut item_tried: Vec<u64> = vec![0; items.len()];
     let mut item_sticky: HashMap<usize, String> = HashMap::new();
+    let mut dispatched: Vec<bool> = vec![false; items.len()];
     let mut next_item = 0usize;
     let mut errors_logged: u32 = 0;
     let mut outstanding = 0usize;
@@ -1056,12 +1104,17 @@ async fn run_driver(ctx: DriverCtx<'_>) {
                             tried_slots: item_tried[fb.idx],
                         });
                     } else {
-                        let final_msg = item_sticky.remove(&fb.idx).unwrap_or(message);
+                        let (err_id, final_msg) = pick_terminal_error(
+                            items,
+                            &mut item_sticky,
+                            fb.idx,
+                            message,
+                            sticky_status,
+                        );
                         record_first_error(
                             error_slot,
                             format!(
-                                "{label}: item {} failed after {MAX_ITEM_ATTEMPTS} attempts: {final_msg}",
-                                items[fb.idx].id
+                                "{label}: item {err_id} failed after {MAX_ITEM_ATTEMPTS} attempts: {final_msg}"
                             ),
                         );
                         break 'outer;
@@ -1157,19 +1210,47 @@ async fn run_driver(ctx: DriverCtx<'_>) {
                 }
                 host_stalled = true;
             }
-            if picked.is_none() && next_item < items.len() && gate(next_item) {
-                let item = &items[next_item];
-                if !has_any_url(item, hosts.len()) {
-                    record_first_error(error_slot, format!("{label}: item {} has no url", item.id));
-                    break 'outer;
+            if picked.is_none() {
+                while next_item < items.len() && dispatched[next_item] {
+                    next_item += 1;
                 }
-                let reserve = if stream { 0 } else { reserve_bytes(item) };
-                if !budget_admits(in_flight.load(Ordering::Relaxed), reserve, budget) {
-                    budget_stalled = true;
-                } else if let Some(server_idx) = pick_slot(&mut sched, item, 0) {
-                    picked = Some((None, next_item, 0u32, server_idx, reserve));
+                if let Some(gate_fn) = gate {
+                    if next_item < items.len() && gate_fn(next_item) {
+                        let item = &items[next_item];
+                        if !has_any_url(item, hosts.len()) {
+                            record_first_error(error_slot, format!("{label}: item {} has no url", item.id));
+                            break 'outer;
+                        }
+                        let reserve = if stream { 0 } else { reserve_bytes(item) };
+                        if !budget_admits(in_flight.load(Ordering::Relaxed), reserve, budget) {
+                            budget_stalled = true;
+                        } else if let Some(server_idx) = pick_slot(&mut sched, item, 0) {
+                            picked = Some((None, next_item, 0u32, server_idx, reserve));
+                        } else {
+                            host_stalled = true;
+                        }
+                    }
                 } else {
-                    host_stalled = true;
+                    for idx in next_item..items.len() {
+                        if dispatched[idx] {
+                            continue;
+                        }
+                        let item = &items[idx];
+                        if !has_any_url(item, hosts.len()) {
+                            record_first_error(error_slot, format!("{label}: item {} has no url", item.id));
+                            break 'outer;
+                        }
+                        let reserve = if stream { 0 } else { reserve_bytes(item) };
+                        if !budget_admits(in_flight.load(Ordering::Relaxed), reserve, budget) {
+                            budget_stalled = true;
+                            continue;
+                        }
+                        if let Some(server_idx) = pick_slot(&mut sched, item, 0) {
+                            picked = Some((None, idx, 0u32, server_idx, reserve));
+                            break;
+                        }
+                        host_stalled = true;
+                    }
                 }
             }
             let Some((retry_pos, idx, attempts, server_idx, reserve)) = picked else {
@@ -1200,7 +1281,10 @@ async fn run_driver(ctx: DriverCtx<'_>) {
             if let Some(pos) = retry_pos {
                 retry.remove(pos);
             } else {
-                next_item += 1;
+                dispatched[idx] = true;
+                while next_item < items.len() && dispatched[next_item] {
+                    next_item += 1;
+                }
             }
             in_flight.fetch_add(reserve, Ordering::Relaxed);
             let http = &http;
@@ -1236,6 +1320,7 @@ async fn run_driver(ctx: DriverCtx<'_>) {
                                 cancel,
                                 abandon_flag,
                                 rx_counter,
+                                sink,
                                 started,
                                 &mut ttfb,
                             )
@@ -1251,6 +1336,7 @@ async fn run_driver(ctx: DriverCtx<'_>) {
                                 read_idle_timeout,
                                 require_partial_range,
                                 rx_counter,
+                                sink,
                                 started,
                                 &mut ttfb,
                             )
@@ -1404,18 +1490,17 @@ window_shrink={} msg={}",
                         tried_slots: item_tried[done.idx],
                     });
                 } else {
-                    let final_msg = if sticky_status
-                        .is_some_and(|pred| rejected_status(&err.message).is_some_and(pred))
-                    {
-                        err.message
-                    } else {
-                        item_sticky.remove(&done.idx).unwrap_or(err.message)
-                    };
+                    let (err_id, final_msg) = pick_terminal_error(
+                        items,
+                        &mut item_sticky,
+                        done.idx,
+                        err.message,
+                        sticky_status,
+                    );
                     record_first_error(
                         error_slot,
                         format!(
-                            "{label}: item {} failed after {MAX_ITEM_ATTEMPTS} attempts: {final_msg}",
-                            items[done.idx].id
+                            "{label}: item {err_id} failed after {MAX_ITEM_ATTEMPTS} attempts: {final_msg}"
                         ),
                     );
                     break;
@@ -2805,5 +2890,113 @@ mod tests {
             sched.pick_for(t0, |s| url_for_host(&b_only, s).is_some()),
             Some(1)
         );
+    }
+
+    #[test]
+    fn ungated_dispatch_does_not_head_of_line_stall_on_busy_host() {
+        let slow_a = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr_a = slow_a.local_addr().unwrap();
+        let fast_b = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr_b = fast_b.local_addr().unwrap();
+
+        let b_done = Arc::new(AtomicBool::new(false));
+        let b_done_for_a = Arc::clone(&b_done);
+        let b_done_for_b = Arc::clone(&b_done);
+
+        let ta = std::thread::spawn(move || {
+            for _ in 0..2 {
+                let (mut s, _) = slow_a.accept().unwrap();
+                let mut req = [0u8; 1024];
+                let _ = s.read(&mut req);
+                let deadline = Instant::now() + Duration::from_secs(2);
+                while !b_done_for_a.load(Ordering::Relaxed) && Instant::now() < deadline {
+                    std::thread::sleep(Duration::from_millis(10));
+                }
+                let _ = s.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 1\r\nConnection: close\r\n\r\na");
+            }
+        });
+        let tb = std::thread::spawn(move || {
+            let (mut s, _) = fast_b.accept().unwrap();
+            let mut req = [0u8; 1024];
+            let _ = s.read(&mut req);
+            let _ = s.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 1\r\nConnection: close\r\n\r\nb");
+            let _ = s.flush();
+            b_done_for_b.store(true, Ordering::Relaxed);
+        });
+
+        let hosts = vec!["host-a".to_string(), "host-b".to_string()];
+        let items = vec![
+            item(0, &[&format!("http://{addr_a}/0"), ""], None),
+            item(1, &[&format!("http://{addr_a}/1"), ""], None),
+            item(2, &["", &format!("http://{addr_b}/2")], None),
+        ];
+        let mut options = opts("t-hol");
+        options.max_workers = 4;
+        options.per_host_cap = 1;
+        let sink = CollectSink {
+            got: Mutex::new(HashMap::new()),
+            retry_once_id: None,
+            retried: AtomicUsize::new(0),
+        };
+        let cancel = AtomicBool::new(false);
+        let outcome = run_fetch(items, &hosts, &options, &sink, &cancel, &|_, _| {}, &|_| {});
+        ta.join().unwrap();
+        tb.join().unwrap();
+        assert!(outcome.ok(), "{outcome:?}");
+        assert!(b_done.load(Ordering::Relaxed), "host-b item should complete while host-a is busy");
+    }
+
+    #[test]
+    fn cross_item_sticky_status_survives_another_items_terminal_502() {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        listener.set_nonblocking(true).unwrap();
+        let stop = Arc::new(AtomicBool::new(false));
+        let stop_flag = Arc::clone(&stop);
+        let server = std::thread::spawn(move || {
+            let mut a_hits = 0usize;
+            while !stop_flag.load(Ordering::Relaxed) {
+                match listener.accept() {
+                    Ok((mut s, _)) => {
+                        let mut req = [0u8; 1024];
+                        let n = s.read(&mut req).unwrap_or(0);
+                        let line = String::from_utf8_lossy(&req[..n]);
+                        if line.contains("GET /a ") {
+                            a_hits += 1;
+                            if a_hits == 1 {
+                                let _ = s.write_all(b"HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
+                            } else {
+                                let _ = s.write_all(b"HTTP/1.1 502 Bad Gateway\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
+                            }
+                        } else {
+                            let _ = s.write_all(b"HTTP/1.1 400 Bad Request\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
+                        }
+                    }
+                    Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => std::thread::sleep(Duration::from_millis(5)),
+                    Err(_) => break,
+                }
+            }
+        });
+        let hosts = vec!["host-a".to_string(), "host-b".to_string()];
+        let items = vec![
+            item(10, &[&format!("http://{addr}/a"), ""], None),
+            item(20, &["", &format!("http://{addr}/b")], None),
+        ];
+        let mut options = opts("t-sticky");
+        options.max_workers = 2;
+        options.per_host_cap = 2;
+        options.sticky_status = Some(|code| code == 403 || code == 404);
+        let sink = CollectSink {
+            got: Mutex::new(HashMap::new()),
+            retry_once_id: None,
+            retried: AtomicUsize::new(0),
+        };
+        let cancel = AtomicBool::new(false);
+        let outcome = run_fetch(items, &hosts, &options, &sink, &cancel, &|_, _| {}, &|_| {});
+        stop.store(true, Ordering::Relaxed);
+        server.join().unwrap();
+        let err = outcome.error.expect("expected failure");
+        assert!(err.contains("item 10"), "expected sticky item 10 in error: {err}");
+        assert!(err.contains("403"), "expected sticky 403 in error: {err}");
     }
 }

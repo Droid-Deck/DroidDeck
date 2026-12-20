@@ -47,13 +47,17 @@ fn text<'a>(v: &'a Value, key: &str) -> &'a str { v.get(key).and_then(Value::as_
 fn num(v: &Value, key: &str) -> u64 { v.get(key).and_then(Value::as_u64).unwrap_or(0) }
 fn array<'a>(v: &'a Value, key: &str) -> &'a [Value] { v.get(key).and_then(Value::as_array).map(Vec::as_slice).unwrap_or(&[]) }
 fn valid_md5(s: &str) -> bool { s.len() == 32 && s.bytes().all(|c| c.is_ascii_hexdigit()) }
+fn valid_sha256(s: &str) -> bool { s.len() == 64 && s.bytes().all(|c| c.is_ascii_hexdigit()) }
 
 fn matches(path: &Path, file: &Value) -> bool {
     if !fs::metadata(path).map(|m| m.is_file() && m.len() == num(file, "size")).unwrap_or(false) { return false; }
     let md5 = text(file, "md5");
-    if valid_md5(md5) { return md5_hex_file(path).map(|h| h.eq_ignore_ascii_case(md5)).unwrap_or(false); }
+    if !md5.is_empty() {
+        return valid_md5(md5) && md5_hex_file(path).map(|h| h.eq_ignore_ascii_case(md5)).unwrap_or(false);
+    }
     let sha = text(file, "sha256");
-    if sha.len() == 64 {
+    if !sha.is_empty() {
+        if !valid_sha256(sha) { return false; }
         use sha2::{Digest, Sha256};
         let Ok(mut input) = File::open(path) else { return false; };
         let mut digest = Sha256::new(); let mut buffer = [0u8; 64 * 1024];
@@ -74,8 +78,11 @@ fn matches(path: &Path, file: &Value) -> bool {
 
 fn matches_file_hash(path: &Path, size: u64, md5: &str, sha256: &str, chunks: &[(u64, String)]) -> bool {
     if !fs::metadata(path).map(|m| m.is_file() && m.len() == size).unwrap_or(false) { return false; }
-    if valid_md5(md5) { return md5_hex_file(path).map(|h| h.eq_ignore_ascii_case(md5)).unwrap_or(false); }
-    if sha256.len() == 64 {
+    if !md5.is_empty() {
+        return valid_md5(md5) && md5_hex_file(path).map(|h| h.eq_ignore_ascii_case(md5)).unwrap_or(false);
+    }
+    if !sha256.is_empty() {
+        if !valid_sha256(sha256) { return false; }
         use sha2::{Digest, Sha256};
         let Ok(mut input) = File::open(path) else { return false; };
         let mut digest = Sha256::new(); let mut buffer = [0u8; 64 * 1024];
@@ -431,13 +438,7 @@ fn finalize_staged_file(
     progress: &Progress<'_>,
 ) -> Result<(), String> {
     if cancel.load(Ordering::Relaxed) { return Err("cancelled".into()); }
-    let unhashed_range = file.chunks.is_empty() && !valid_md5(&file.md5) && file.sha256.is_empty();
-    let ok = if unhashed_range {
-        fs::metadata(&file.stage_path).map(|m| m.is_file() && m.len() == file.size).unwrap_or(false)
-    } else {
-        matches_file_hash(&file.stage_path, file.size, &file.md5, &file.sha256, &file.chunks)
-    };
-    if !ok {
+    if !matches_file_hash(&file.stage_path, file.size, &file.md5, &file.sha256, &file.chunks) {
         return Err(format!("GOG target verification failed: {}", file.rel_path));
     }
     if cancel.load(Ordering::Relaxed) { return Err("cancelled".into()); }
@@ -498,8 +499,6 @@ impl FetchSink for ChunkSink<'_> {
         handle.write_all_at(&decompressed, meta.offset).map_err(|e| SinkError::Fatal(e.to_string()))?;
         drop(handle);
 
-        self.progress.add_wire(raw_len);
-
         let finished = {
             let mut state = file.state.lock().map_err(|_| SinkError::Fatal("file state poisoned".into()))?;
             state.remaining = state.remaining.saturating_sub(1);
@@ -516,6 +515,10 @@ impl FetchSink for ChunkSink<'_> {
             finalize_staged_file(self.root, file, self.cancel, self.progress).map_err(SinkError::Fatal)?;
         }
         Ok(raw_len)
+    }
+
+    fn on_rx(&self, bytes: u64) {
+        self.progress.add_wire(bytes);
     }
 }
 
@@ -550,8 +553,11 @@ impl FetchSink for RangeSink<'_> {
             }
         };
         handle.write_all_at(data, offset).map_err(|e| SinkError::Fatal(e.to_string()))?;
-        self.progress.add_wire(data.len() as u64);
         Ok(())
+    }
+
+    fn on_rx(&self, bytes: u64) {
+        self.progress.add_wire(bytes);
     }
 
     fn on_finish(&self, item: &FetchItem, total_len: u64) -> Result<u64, SinkError> {
@@ -1394,5 +1400,92 @@ mod tests {
             }
         });
         assert_eq!(progress.snapshot(), (6400, 0, 6400, 64));
+    }
+
+    #[test]
+    fn gen1_rejects_malformed_sha256_before_publishing() {
+        let temp = Temp::new();
+        fs::write(temp.0.join("data.bin"), b"keep").unwrap();
+        let mut routes = HashMap::new();
+        routes.insert("/main.bin".into(), b"ABCD".to_vec());
+        let server = Server::new(routes, true);
+        let plan = serde_json::json!({
+            "downloadBytes": 4,
+            "links": { "1": [format!("{}/{{GALAXY_PATH}}", server.base)] },
+            "files": [{ "path": "data.bin", "size": 4, "offset": 10, "md5": "", "sha256": "not-a-valid-sha256", "product": "1", "remotePath": "main.bin", "chunks": [] }],
+            "oldFiles": [], "patches": []
+        });
+        let result = run(
+            &GogRequest { install_dir: temp.0.to_string_lossy().into_owned(), depot_manifests: vec![plan.to_string()], ..Default::default() },
+            &AtomicBool::new(false),
+            &Events,
+        );
+        assert!(!result.success);
+        assert_eq!(fs::read(temp.0.join("data.bin")).unwrap(), b"keep");
+    }
+
+    #[test]
+    fn wire_bytes_count_partial_attempts_as_chunks_are_read() {
+        let temp = Temp::new();
+        let (c, path, packed) = chunk(b"partial-disconnect-payload");
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let base = format!("http://{}", listener.local_addr().unwrap());
+        listener.set_nonblocking(true).unwrap();
+        let stop = Arc::new(AtomicBool::new(false));
+        let stop_flag = stop.clone();
+        let full = packed.clone();
+        let partial_len = (full.len() / 2).max(1);
+        let thread = std::thread::spawn(move || {
+            let mut hits = 0usize;
+            while !stop_flag.load(Ordering::Relaxed) {
+                match listener.accept() {
+                    Ok((mut s, _)) => {
+                        let mut buf = [0u8; 2048];
+                        let _ = s.read(&mut buf);
+                        hits += 1;
+                        let header = format!(
+                            "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                            full.len()
+                        );
+                        let _ = s.write_all(header.as_bytes());
+                        if hits == 1 {
+                            let _ = s.write_all(&full[..partial_len]);
+                            let _ = s.flush();
+                        } else {
+                            let _ = s.write_all(&full);
+                            let _ = s.flush();
+                        }
+                    }
+                    Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => std::thread::sleep(std::time::Duration::from_millis(5)),
+                    Err(_) => break,
+                }
+            }
+        });
+        struct WireCapture(Arc<Mutex<Vec<u64>>>);
+        impl GogEvents for WireCapture {
+            fn on_bytes(&self, done: u64, _: u64) { self.0.lock().unwrap().push(done); }
+            fn on_file_done(&self, _: &str, _: u64, _: bool, _: u32, _: u32, _: u64, _: u64) {}
+            fn on_log(&self, _: &str) {}
+        }
+        let observed = Arc::new(Mutex::new(Vec::new()));
+        let plan = serde_json::json!({
+            "downloadBytes": packed.len(),
+            "links": { "1": [format!("{base}/{{GALAXY_PATH}}")] },
+            "files": [{ "path": "a.bin", "size": 26, "md5": md5_hex(b"partial-disconnect-payload"), "product": "1", "chunks": [c] }],
+            "oldFiles": [], "patches": []
+        });
+        let result = run(
+            &GogRequest { install_dir: temp.0.to_string_lossy().into_owned(), depot_manifests: vec![plan.to_string()], ..Default::default() },
+            &AtomicBool::new(false),
+            &WireCapture(observed.clone()),
+        );
+        stop.store(true, Ordering::Relaxed);
+        thread.join().unwrap();
+        assert!(result.success, "{}: {}", result.error, path);
+        let expected_total = (partial_len + packed.len()) as u64;
+        assert_eq!(result.bytes_written, expected_total);
+        let samples = observed.lock().unwrap();
+        assert!(samples.contains(&(partial_len as u64)), "expected partial read progress {partial_len} in {samples:?}");
+        assert_eq!(*samples.last().unwrap(), expected_total);
     }
 }
