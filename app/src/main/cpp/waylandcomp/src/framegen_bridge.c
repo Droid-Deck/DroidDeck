@@ -265,7 +265,9 @@ void vkp_framegen_set_ddfg_tuning(int model, int perf_preset) {
 }
 
 void vkp_framegen_set_lsfg_model(int model) {
-    atomic_store(&g_lsfg_model, model == 4 ? 4 : 3);
+    /* The model picks the chain: a change rebuilds it on every path, as a flow change does. */
+    if (atomic_exchange(&g_lsfg_model, model == 4 ? 4 : 3) != (model == 4 ? 4 : 3))
+        atomic_fetch_add(&g_flow_gen, 1);
     atomic_store(&g_cfg_dirty, 1);
 }
 
