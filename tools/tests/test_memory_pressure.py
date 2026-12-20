@@ -177,6 +177,10 @@ _dd_pids=(10 20) _dd_client=(10 20) _dd_game=1 _dd_focus=0 _dd_saving=500
         self.assertEqual(['trim:2:866:10 20', 'others', 'trim:2:256:70 80'], self.relieve(
             self.sample(available=2400, total=15360) + f'paged={128 * MB}; relieve 2400 100\n'))
 
+    def test_the_session_does_not_trim_when_falling_fast_near_the_floor_and_client_is_in_front(self):
+        self.assertEqual([], self.relieve(
+            self.sample(available=2400, total=15360) + f'_dd_focus=1\npaged={128 * MB}; relieve 2400 100\n'))
+
     def test_the_session_gets_what_the_client_left_of_the_pass(self):
         self.assertEqual(['trim:3:1024:10 20', 'others', 'trim:3:24:70 80'], self.relieve(
             self.sample(available=100) + f'paged={1000 * MB}; relieve 100\n'))
