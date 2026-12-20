@@ -340,21 +340,24 @@ object ComponentUpdater {
                     continue
                 }
                 val active = ComponentsManager.activeChoices(context)[id]?.get(comp)
-                if (work.optBoolean("guarded") && SessionPrefs.componentMode(context, "dxvk") != ComponentUpdates.AUTO &&
-                    !ComponentsManager.hasManualQueuedPackage(context, id, comp)) {
-                    clearRestore(id)
-                    continue
-                }
                 if (active?.file == to || (to == ComponentUpdates.ORIGINAL && active == null)) {
                     clearRestore(id)
                     continue
                 }
+                if (active == null || active.file != from || active.protonVersion != p.version) {
+                    clearRestore(id)
+                    continue
+                }
                 val guarded = work.optBoolean("guarded")
-                if (!guarded && (comp !in wanted || ComponentsManager.hasManualQueuedPackage(context, id, comp))) continue
-                val applied = ls.optJSONObject("applied")?.optString(id).orEmpty()
-                if (active == null || active.file != from || active.protonVersion != p.version ||
-                    (guarded && !active.auto) ||
-                    (!guarded && ComponentUpdates.manual(active, applied, placed(state), ls.optString("current")))) {
+                if (guarded && SessionPrefs.componentMode(context, "dxvk") != ComponentUpdates.AUTO &&
+                    !ComponentsManager.hasManualQueuedPackage(context, id, comp)) {
+                    clearRestore(id)
+                    continue
+                }
+                if (!guarded && (comp !in wanted || ComponentUpdates.manual(
+                        active, ls.optJSONObject("applied")?.optString(id).orEmpty(), placed(state), ls.optString("current")
+                    ))) continue
+                if (guarded && !active.auto) {
                     clearRestore(id)
                     continue
                 }
@@ -362,9 +365,7 @@ object ComponentUpdater {
                     if (work.optBoolean("guarded")) {
                         ComponentsManager.rollbackAutoSelection(context, id, comp, from, to, work.optLong("generation", -1L))
                     } else {
-                        if (to == ComponentUpdates.ORIGINAL) ComponentsManager.restore(context, id, comp, ComponentsManager.safeName(p.version))
-                        else ComponentsManager.swap(context, id, to)
-                        true
+                        ComponentsManager.retryManagedRollback(context, id, comp, from, to, p.version)
                     }
                 }.onFailure { Log.w(TAG, "retry rollback ${p.name} $key", it) }.getOrDefault(false)
                 val after = ComponentsManager.activeChoices(context)[id]?.get(comp)
