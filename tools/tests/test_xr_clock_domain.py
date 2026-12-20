@@ -41,6 +41,7 @@ static int guest_clock_gettime(clockid_t clock, timespec *value) {
 
 #define clock_gettime guest_clock_gettime
 #include "xr_tracking_file.h"
+#include "xr_hand_input.h"
 #undef clock_gettime
 
 static void set_shift(int descriptor, int64_t shift) {
@@ -74,6 +75,9 @@ static void tracking_and_gpu(int control) {
         assert(guest_now == host_now - shift);
         DroidDeckXrTracking packet{};
         packet.active = DROIDDECK_ANDROID_XR_ACTIVE;
+        auto input = droiddeck_xr_input_v2_neutral(1, 1);
+        input.sample_monotonic_ns = guest_now;
+        assert(droiddeck::xr::inputFresh(input, XrTrackingFile::Now(droiddeck::xr::usesGuestClock(packet))));
         packet.sampled_ns = guest_now;
         packet.predicted_ns = droiddeck_clock_domain_adjust_ns(host_now + 20000000LL);
         packet.period_ns = 13888889;
@@ -90,6 +94,8 @@ static void tracking_and_gpu(int control) {
         assert(!XrTrackingFile::Fresh(packet));
 
         packet.active = 3;
+        input.sample_monotonic_ns = XrTrackingFile::Now();
+        assert(droiddeck::xr::inputFresh(input, XrTrackingFile::Now(droiddeck::xr::usesGuestClock(packet))));
         assert(droiddeck::xr::isAndroidXr(packet) && !droiddeck::xr::usesGuestClock(packet));
         packet.sampled_ns = XrTrackingFile::Now();
         assert(XrTrackingFile::Fresh(packet));

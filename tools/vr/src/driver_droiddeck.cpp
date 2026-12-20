@@ -2076,6 +2076,7 @@ public:
         XrTrackingFile tracking;
         DroidDeckXrTracking packet{};
         androidXrSession_ = tracking.Read(&packet) && XrTrackingFile::Fresh(packet) && droiddeck::xr::isAndroidXr(packet);
+        guestClock_ = droiddeck::xr::usesGuestClock(packet);
         if (!VRServerDriverHost()->TrackedDeviceAdded("droiddeck-cardboard-hmd", TrackedDeviceClass_HMD, &hmd_))
             Log("TrackedDeviceAdded failed");
         padsEnabled_ = VRSettings()->GetBool(kSettingsSection, "gamepadControllers");
@@ -2173,7 +2174,7 @@ private:
         if (androidXrSession_) {
             DroidDeckXrInputV2 input{};
             if (xrModeInput_.read("/run/droiddeck/" DROIDDECK_XR_INPUT_V2_FILE, input) &&
-                droiddeck::xr::inputFresh(input, xr_monotonic_ns()))
+                droiddeck::xr::inputFresh(input, XrTrackingFile::Now(guestClock_)))
                 xrHandsSelected_ = (input.flags & DROIDDECK_XR_INPUT_HAND_MODE) != 0;
             const int p = xrHandsSelected_ ? 3 : 4;
             if (!padAdded_[p]) {
@@ -2225,6 +2226,7 @@ private:
         {CardboardController(false), CardboardController(true)}};
     bool padAdded_[kPadProfiles] = {};
     bool padsEnabled_ = true, configSticks_ = false, androidXrSession_ = false;
+    bool guestClock_ = false;
     XrAtomicFile<DroidDeckXrInputV2> xrModeInput_;
     bool xrHandsSelected_ = true;
     PadProfile profile_ = PadProfile::Off;
