@@ -72,16 +72,26 @@ static void show(const char *what, int fd) {
   close(fd);
 }
 
+static void show_at(char *what, char *path, char *bar) {
+  *bar = 0;
+  int dir = open(path, O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+  int fd = dir >= 0 ? openat(dir, bar + 1, O_RDONLY | O_CLOEXEC) : -1;
+  *bar = '|';
+  show(what, fd);
+  if (dir >= 0) close(dir);
+}
+
 static int slot;
 
 static void *split_status(void *arg) {
-  const char *path = arg;
+  char *path = arg, *bar = strchr(path, '|');
   if (syscall(SYS_close_range, slot, slot, CLOSE_RANGE_UNSHARE) < 0) {
     if (errno != ENOSYS && errno != EINVAL && errno != EPERM) exit(7);
     printf("unsupported\t-\n");
     return NULL;
   }
-  show(path, open(path + 6, O_RDONLY));
+  if (bar) show_at(path, path + 6, bar);
+  else show(path, open(path + 6, O_RDONLY));
   return NULL;
 }
 
@@ -96,7 +106,12 @@ int main(int argc, char **argv) {
       pthread_t thread;
       slot = open("/dev/null", O_RDONLY);
       if (slot < 0 || pthread_create(&thread, NULL, split_status, argv[i])) return 7;
-      if (pthread_join(thread, NULL) || close(slot)) return 8;
+      if (pthread_join(thread, NULL)) return 8;
+      if (close(slot)) {
+        // The close_range fallback can close slot without unsharing the table.
+        if (errno != EBADF) return 8;
+        printf("unsupported\t-\n");
+      }
     } else if (strncmp(argv[i], "readonly:", 9) == 0) {
       int spare = dup(STDERR_FILENO);
       if (spare < 0) return 1;
@@ -135,12 +150,7 @@ int main(int argc, char **argv) {
       }
       show(argv[i], fd);
     } else if (strncmp(argv[i], "at:", 3) == 0 && bar) {
-      *bar = 0;
-      int dir = open(argv[i] + 3, O_RDONLY | O_DIRECTORY | O_CLOEXEC);
-      int fd = dir >= 0 ? openat(dir, bar + 1, O_RDONLY | O_CLOEXEC) : -1;
-      *bar = '|';
-      show(argv[i], fd);
-      if (dir >= 0) close(dir);
+      show_at(argv[i], argv[i] + 3, bar);
     } else if (strncmp(argv[i], "fopen:", 6) == 0) {
       FILE *file = fopen(argv[i] + 6, "re");
       show(argv[i], file ? dup(fileno(file)) : -1);
@@ -273,12 +283,14 @@ class NativeHookProcPidsTest(unittest.TestCase):
     def test_reopen_uses_the_worker_descriptor_table(self):
         real = self.start("session")
         old = unused_pid()
-        path = f"split:/proc/{old}/status"
-        got = self.probe([(old, real)], path)
+        paths = (f"split:/proc/{old}/status", f"split:/proc/{old}|status", f"split:/proc/{old}|stat")
+        got = self.probe([(old, real)], *paths)
         if "unsupported" in got:
             self.skipTest("the runner cannot unshare a worker's file table")
-        self.assertIn("Pid:", got[path])
-        self.assertEqual([str(old)], self.field(got[path], "Pid"))
+        for path in paths[:2]:
+            self.assertIn("Pid:", got[path])
+            self.assertEqual([str(old)], self.field(got[path], "Pid"), path)
+        self.assertTrue(got[paths[2]].startswith(f"{old} ("))
 
     def test_reopen_without_a_spare_fd_falls_back_to_the_kernel_file(self):
         real = self.start("session")

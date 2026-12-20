@@ -227,7 +227,7 @@ static int open_proc_pid_file_at(int dirfd, const char *name, int flags) {
     base = base ? base + 1 : name;
     if ((strcmp(base, "stat") != 0 && strcmp(base, "status") != 0) || !proc_pids_on()) return -2;
     char link[48], path[PATH_MAX];
-    snprintf(link, sizeof(link), "/proc/self/fd/%d", dirfd);
+    snprintf(link, sizeof(link), "/proc/thread-self/fd/%d", dirfd);
     long n = call_orig_syscall(SYS_readlinkat, (unsigned long)AT_FDCWD, (unsigned long)link, (unsigned long)path, sizeof(path) - 1, 0, 0);
     if (n <= 0) return -2;
     path[n] = '\0';
