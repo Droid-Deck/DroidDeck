@@ -17,6 +17,22 @@ class PerfModeTest {
         ShadowDisplayManager.ModeBuilder.modeBuilder(id)
             .setWidth(width).setHeight(2520).setRefreshRate(hz).build()
 
+    @Test fun aPendingModeSwitchVotesForTheSelectedRateWithoutChangingMeasuredPacing() {
+        assertEquals(185f, PerfMode.frameRateVote(185f, 60f), 0f)
+        assertEquals(60f, PerfMode.frameRateVote(60f, 185f), 0f)
+        assertEquals(120f, PerfMode.frameRateVote(120f, 120f), 0f)
+        assertEquals(60f, PerfMode.frameRateVote(0f, 60f), 0f)
+    }
+
+    @Test fun aSurfaceVoteUsesTheSelectedCapAndGuestCadence() {
+        val modes = arrayOf(mode(1, 60f), mode(2, 90f), mode(3, 120f), mode(4, 185f))
+        val current = modes[0]
+        val capped = PerfMode.selectMode(modes, current, 0, 90f)!!
+        val limited = PerfMode.selectMode(modes, current, 60, Float.POSITIVE_INFINITY)!!
+        assertEquals(90f, PerfMode.frameRateVote(capped.refreshRate, 60f), 0f)
+        assertEquals(120f, PerfMode.frameRateVote(limited.refreshRate, 60f), 0f)
+    }
+
     @Test fun sixtyHzMirrorChoosesSixtyEvenThoughOneTwentyHasMatchingCadence() {
         val low = mode(1, 60f)
         val high = mode(2, 120f)
@@ -115,6 +131,20 @@ class PerfModeTest {
         assertEquals(modes[1], PerfMode.selectMode(modes, current, 0, Float.POSITIVE_INFINITY, 75))
         assertEquals(modes[1], PerfMode.selectMode(modes, current, 0, 90f, 120))
         assertEquals(modes[2], PerfMode.selectMode(modes, current, 0, Float.POSITIVE_INFINITY, 0))
+    }
+
+    @Test fun frameGenerationScalesAGuestRefreshRequestInsteadOfPinningThePanelLow() {
+        val modes = arrayOf(mode(1, 60f), mode(2, 90f), mode(3, 120f), mode(4, 144f))
+        val current = modes[0]
+        assertEquals(60, PerfMode.requestedRefresh(0, 60, 1, 0))
+        assertEquals(0, PerfMode.requestedRefresh(60, 60, 2, 0))
+        assertEquals(0, PerfMode.requestedRefresh(0, 0, 2, 0))
+        assertEquals(120, PerfMode.requestedRefresh(0, 60, 2, 0))
+        assertEquals(90, PerfMode.requestedRefresh(0, 60, 2, 90))
+        assertEquals(180, PerfMode.requestedRefresh(0, 60, 3, 0))
+        assertEquals(modes[2], PerfMode.selectMode(modes, current, 0, Float.POSITIVE_INFINITY, PerfMode.requestedRefresh(0, 60, 2, 0)))
+        assertEquals(modes[1], PerfMode.selectMode(modes, current, 0, Float.POSITIVE_INFINITY, PerfMode.requestedRefresh(0, 60, 2, 90)))
+        assertEquals(modes[3], PerfMode.selectMode(modes, current, 0, Float.POSITIVE_INFINITY, PerfMode.requestedRefresh(0, 60, 3, 0)))
     }
 
     @Test fun panelRatesListOnlyTheCurrentSizeWithinTheCap() {
