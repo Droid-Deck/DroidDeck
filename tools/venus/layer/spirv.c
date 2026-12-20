@@ -22,13 +22,26 @@ struct words {
     uint32_t *data;
     size_t count;
     size_t capacity;
+    bool failed;
 };
 
 static void push(struct words *words, uint32_t word)
 {
+    if (words->failed)
+        return;
     if (words->count == words->capacity) {
-        words->capacity = words->capacity ? words->capacity * 2 : 64;
-        words->data = realloc(words->data, words->capacity * sizeof(uint32_t));
+        size_t next = words->capacity ? words->capacity * 2 : 64;
+        if (next < words->capacity || next > SIZE_MAX / sizeof(uint32_t)) {
+            words->failed = true;
+            return;
+        }
+        uint32_t *grown = realloc(words->data, next * sizeof(uint32_t));
+        if (!grown) {
+            words->failed = true;
+            return;
+        }
+        words->data = grown;
+        words->capacity = next;
     }
     words->data[words->count++] = word;
 }
@@ -133,17 +146,22 @@ static void unload(struct module *m)
 static bool load(struct module *m, const uint32_t *words, size_t count)
 {
     memset(m, 0, sizeof(*m));
-    if (count < 5 || words[0] != SpvMagicNumber || words[3] == 0 || words[3] > (1u << 22))
+    if (count < 5 || count > SIZE_MAX / sizeof(uint32_t) || words[0] != SpvMagicNumber || words[3] == 0 ||
+        words[3] > (1u << 22))
         return false;
-    m->w = malloc(count * sizeof(uint32_t));
-    memcpy(m->w, words, count * sizeof(uint32_t));
     m->count = count;
     m->version = words[1];
     m->original_bound = m->bound = words[3];
+    m->w = malloc(count * sizeof(uint32_t));
     m->def = calloc(m->bound, sizeof(size_t));
     /* Room for every id the rewrite can add. */
     m->private_ids = calloc(m->bound + 4096, 1);
     m->interface_remove = calloc(m->bound, 1);
+    if (!m->w || !m->def || !m->private_ids || !m->interface_remove) {
+        unload(m);
+        return false;
+    }
+    memcpy(m->w, words, count * sizeof(uint32_t));
     for (size_t i = 5; i < count;) {
         uint32_t length = LENGTH(m->w[i]);
         uint32_t op = OPCODE(m->w[i]);
@@ -173,7 +191,16 @@ static bool load(struct module *m, const uint32_t *words, size_t count)
 
 static struct words *edit(struct module *m, size_t offset, enum place place)
 {
-    m->edits = realloc(m->edits, (m->edit_count + 1) * sizeof(*m->edits));
+    if (m->edit_count == SIZE_MAX / sizeof(*m->edits)) {
+        m->failed = true;
+        return &m->globals;
+    }
+    struct edit *grown = realloc(m->edits, (m->edit_count + 1) * sizeof(*m->edits));
+    if (!grown) {
+        m->failed = true;
+        return &m->globals;
+    }
+    m->edits = grown;
     struct edit *e = &m->edits[m->edit_count++];
     *e = (struct edit){.offset = offset, .place = place};
     return &e->words;
@@ -225,7 +252,16 @@ static uint32_t add_type(struct module *m, struct words *where, SpvOp op, const 
     push(where, id);
     for (uint32_t i = 0; i < count; i++)
         push(where, operands[i]);
-    m->new_types = realloc(m->new_types, (m->new_type_count + 1) * sizeof(*m->new_types));
+    if (m->new_type_count == SIZE_MAX / sizeof(*m->new_types)) {
+        m->failed = true;
+        return id;
+    }
+    struct new_type *grown = realloc(m->new_types, (m->new_type_count + 1) * sizeof(*m->new_types));
+    if (!grown) {
+        m->failed = true;
+        return id;
+    }
+    m->new_types = grown;
     struct new_type *t = &m->new_types[m->new_type_count++];
     *t = (struct new_type){.op = op, .count = count, .id = id};
     memcpy(t->operands, operands, count * sizeof(uint32_t));
@@ -413,7 +449,16 @@ static void remove_capabilities(struct module *m)
 
 static void add_to_interface(struct module *m, uint32_t id)
 {
-    m->interface_add = realloc(m->interface_add, (m->interface_add_count + 1) * sizeof(uint32_t));
+    if (m->interface_add_count == SIZE_MAX / sizeof(uint32_t)) {
+        m->failed = true;
+        return;
+    }
+    uint32_t *grown = realloc(m->interface_add, (m->interface_add_count + 1) * sizeof(uint32_t));
+    if (!grown) {
+        m->failed = true;
+        return;
+    }
+    m->interface_add = grown;
     m->interface_add[m->interface_add_count++] = id;
 }
 
@@ -620,7 +665,8 @@ static void rewrite_interfaces(struct module *m)
         }
         for (size_t k = 0; k < m->interface_add_count; k++)
             push(entry, m->interface_add[k]);
-        entry->data[0] = (uint32_t)entry->count << 16 | SpvOpEntryPoint;
+        if (!entry->failed && entry->count)
+            entry->data[0] = (uint32_t)entry->count << 16 | SpvOpEntryPoint;
     }
 }
 
@@ -639,12 +685,22 @@ static void emit_edits(const struct module *m, struct words *out, size_t offset,
 
 static bool finish(struct module *m, struct spirv_code *out)
 {
-    if (m->failed)
+    if (m->failed || m->globals.failed)
         return false;
     rewrite_interfaces(m);
+    if (m->failed || m->globals.failed)
+        return false;
+    for (size_t k = 0; k < m->edit_count; k++) {
+        if (m->edits[k].words.failed)
+            return false;
+    }
     struct words result = {0};
     for (int i = 0; i < 5; i++)
         push(&result, m->w[i]);
+    if (result.failed) {
+        free(result.data);
+        return false;
+    }
     result.data[3] = m->bound;
     for (size_t i = 5; i < m->count; i += LENGTH(m->w[i])) {
         if (i == m->first_function) {
@@ -659,6 +715,10 @@ static bool finish(struct module *m, struct spirv_code *out)
                 push(&result, m->w[i + j]);
         }
         emit_edits(m, &result, i, AFTER, NULL);
+    }
+    if (result.failed) {
+        free(result.data);
+        return false;
     }
     out->words = result.data;
     out->count = result.count;

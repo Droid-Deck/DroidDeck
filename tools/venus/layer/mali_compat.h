@@ -156,13 +156,26 @@ struct instance {
     X(CreateCommandPool) \
     X(EndCommandBuffer) \
     X(QueueSubmit) \
+    X(QueueWaitIdle) \
     X(CreateFence) \
     X(WaitForFences) \
     X(DestroyFence) \
+    X(CreateSemaphore) \
+    X(DestroySemaphore) \
     X(CmdClearColorImage) \
     X(CmdPipelineBarrier)
 
 struct staging_block;
+
+#define MAX_NULL_QUEUES 8
+#define MAX_OOM_CMDS 32
+
+struct null_queue {
+    uint32_t family;
+    uint32_t index;
+    VkQueueFlags caps;
+    VkDeviceQueueCreateFlags flags;
+};
 
 struct device {
     void *key;
@@ -188,14 +201,22 @@ struct device {
     struct handle_map templates;       /* VkDescriptorUpdateTemplate -> struct template_info (draw.c) */
     struct handle_map depth_states;    /* VkCommandBuffer -> packed depth test state (draw.c) */
     struct handle_map depth_pipelines; /* VkPipeline -> packed depth dynamic-state flags (draw.c) */
+    struct handle_map pipeline_libraries; /* VkPipeline -> packed GPL vertex-input/mesh flags (pipeline.c) */
+    VkCommandBuffer oom_cmds[MAX_OOM_CMDS];
+    uint32_t oom_cmd_count;
+    bool oom_cmd_overflow;
     /* nullDescriptor stand-ins (draw.c): 0 not made yet, 1 ready, -1 failed. */
     int null_ready;
     PFN_vkSetDeviceLoaderData set_device_loader_data;
-    uint32_t null_queue_family;
-    VkQueueFlags null_queue_caps;
-    VkDeviceQueueCreateFlags null_queue_flags;
+    struct null_queue null_queues[MAX_NULL_QUEUES];
+    uint32_t null_queue_count;
     uint32_t null_queue_families[16];
     uint32_t null_queue_family_count;
+    VkCommandPool null_pending_pool;
+    VkFence null_pending_fences[MAX_NULL_QUEUES];
+    uint32_t null_pending_fence_count;
+    VkSemaphore null_pending_sems[MAX_NULL_QUEUES];
+    uint32_t null_pending_sem_count;
     VkBuffer null_buffer;
     VkDeviceMemory null_buffer_memory;
     VkImage null_image;
@@ -264,6 +285,9 @@ VKAPI_ATTR void VKAPI_CALL CmdSetColorBlendEquationEXT(VkCommandBuffer cmd, uint
 VKAPI_ATTR void VKAPI_CALL CmdSetVertexInputEXT(
     VkCommandBuffer cmd, uint32_t binding_count, const VkVertexInputBindingDescription2EXT *bindings,
     uint32_t attribute_count, const VkVertexInputAttributeDescription2EXT *attributes);
+VKAPI_ATTR VkResult VKAPI_CALL EndCommandBuffer(VkCommandBuffer cmd);
+void pipeline_cmd_oom_clear(struct device *dev, VkCommandBuffer cmd);
+void pipeline_library_forget(struct device *dev, VkPipeline pipeline);
 
 /* bc.c */
 VkFormat bc_substitute(VkFormat format);

@@ -394,7 +394,68 @@ static bool rewrite_blend(const VkGraphicsPipelineCreateInfo *info, struct pipel
     return true;
 }
 
-static bool uses_static_vertex_input(const VkGraphicsPipelineCreateInfo *info)
+enum {
+    LIB_VERTEX_INPUT = 1u << 0,
+    LIB_MESH_SHADER = 1u << 1,
+};
+
+static uintptr_t linked_library_flags(struct device *dev, const VkGraphicsPipelineCreateInfo *info)
+{
+    uintptr_t flags = 0;
+    for (const VkBaseInStructure *s = info->pNext; s; s = s->pNext) {
+        if (s->sType == VK_STRUCTURE_TYPE_PIPELINE_LIBRARY_CREATE_INFO_KHR) {
+            const VkPipelineLibraryCreateInfoKHR *libs = (const VkPipelineLibraryCreateInfoKHR *)s;
+            if (libs->libraryCount && libs->pLibraries) {
+                pthread_mutex_lock(&dev->lock);
+                for (uint32_t i = 0; i < libs->libraryCount; i++)
+                    flags |= (uintptr_t)map_get(&dev->pipeline_libraries, HANDLE(libs->pLibraries[i]));
+                pthread_mutex_unlock(&dev->lock);
+            }
+        }
+    }
+    return flags;
+}
+
+static uintptr_t local_library_flags(const VkGraphicsPipelineCreateInfo *info)
+{
+    uintptr_t flags = 0;
+    if (info->pStages) {
+        for (uint32_t i = 0; i < info->stageCount; i++) {
+            if (info->pStages[i].stage == VK_SHADER_STAGE_MESH_BIT_EXT)
+                flags |= LIB_MESH_SHADER;
+        }
+    }
+    for (const VkBaseInStructure *s = info->pNext; s; s = s->pNext) {
+        if (s->sType == VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_LIBRARY_CREATE_INFO_EXT) {
+            const VkGraphicsPipelineLibraryCreateInfoEXT *gpl =
+                (const VkGraphicsPipelineLibraryCreateInfoEXT *)s;
+            if (gpl->flags & VK_GRAPHICS_PIPELINE_LIBRARY_VERTEX_INPUT_INTERFACE_BIT_EXT)
+                flags |= LIB_VERTEX_INPUT;
+        }
+    }
+    return flags;
+}
+
+static void record_pipeline_library(struct device *dev, VkPipeline pipeline, const VkGraphicsPipelineCreateInfo *info)
+{
+    if (!(info->flags & VK_PIPELINE_CREATE_LIBRARY_BIT_KHR) || pipeline == VK_NULL_HANDLE)
+        return;
+    uintptr_t flags = local_library_flags(info) | linked_library_flags(dev, info);
+    if (!flags)
+        return;
+    pthread_mutex_lock(&dev->lock);
+    map_put(&dev->pipeline_libraries, HANDLE(pipeline), (void *)flags);
+    pthread_mutex_unlock(&dev->lock);
+}
+
+void pipeline_library_forget(struct device *dev, VkPipeline pipeline)
+{
+    pthread_mutex_lock(&dev->lock);
+    map_remove(&dev->pipeline_libraries, HANDLE(pipeline));
+    pthread_mutex_unlock(&dev->lock);
+}
+
+static bool uses_static_vertex_input(struct device *dev, const VkGraphicsPipelineCreateInfo *info)
 {
     if (!info->pVertexInputState)
         return false;
@@ -404,22 +465,14 @@ static bool uses_static_vertex_input(const VkGraphicsPipelineCreateInfo *info)
                 return false;
         }
     }
-    if (info->pStages) {
-        for (uint32_t i = 0; i < info->stageCount; i++) {
-            if (info->pStages[i].stage == VK_SHADER_STAGE_MESH_BIT_EXT)
-                return false;
-        }
-    }
-    const VkGraphicsPipelineLibraryCreateInfoEXT *gpl = NULL;
-    for (const VkBaseInStructure *s = info->pNext; s; s = s->pNext) {
-        if (s->sType == VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_LIBRARY_CREATE_INFO_EXT)
-            gpl = (const VkGraphicsPipelineLibraryCreateInfoEXT *)s;
-        else if (s->sType == VK_STRUCTURE_TYPE_PIPELINE_LIBRARY_CREATE_INFO_KHR &&
-                 ((const VkPipelineLibraryCreateInfoKHR *)s)->libraryCount)
-            return false;
-    }
+    uintptr_t local = local_library_flags(info);
+    uintptr_t linked = linked_library_flags(dev, info);
+    if ((local | linked) & LIB_MESH_SHADER)
+        return false;
+    if (linked & LIB_VERTEX_INPUT)
+        return false;
     if (info->flags & VK_PIPELINE_CREATE_LIBRARY_BIT_KHR)
-        return gpl && (gpl->flags & VK_GRAPHICS_PIPELINE_LIBRARY_VERTEX_INPUT_INTERFACE_BIT_EXT) != 0;
+        return (local & LIB_VERTEX_INPUT) != 0;
     return true;
 }
 
@@ -482,7 +535,7 @@ static bool rewrite_pipeline(struct device *dev, VkGraphicsPipelineCreateInfo *i
         if (rw->attachments)
             info->pColorBlendState = &rw->blend;
     }
-    bool static_vi = uses_static_vertex_input(info);
+    bool static_vi = uses_static_vertex_input(dev, info);
     if ((dev->emulated & GAP_VERTEX_DIVISOR) && static_vi) {
         VkBaseOutStructure *prev = (VkBaseOutStructure *)info->pVertexInputState;
         while (prev->pNext &&
@@ -593,8 +646,12 @@ VKAPI_ATTR VkResult VKAPI_CALL CreateGraphicsPipelines(VkDevice device, VkPipeli
     VkResult result = dev->CreateGraphicsPipelines(device, cache, count, copies, allocator, pipelines);
     for (uint32_t i = 0; i < count; i++) {
         undo_rewrite(dev, &rewrites[i]);
-        if ((dev->emulated & GAP_DEPTH_OP) && pipelines[i] != VK_NULL_HANDLE)
-            depth_pipeline_record(dev, pipelines[i], &infos[i]);
+        if (pipelines[i] != VK_NULL_HANDLE) {
+            if (dev->emulated & (GAP_VERTEX_DIVISOR | GAP_A2R10G10B10_SNORM))
+                record_pipeline_library(dev, pipelines[i], &infos[i]);
+            if (dev->emulated & GAP_DEPTH_OP)
+                depth_pipeline_record(dev, pipelines[i], &infos[i]);
+        }
     }
     free(rewrites);
     free(copies);
@@ -672,6 +729,52 @@ VKAPI_ATTR void VKAPI_CALL CmdSetColorBlendEquationEXT(VkCommandBuffer cmd, uint
     }
 }
 
+static void pipeline_cmd_oom_mark(struct device *dev, VkCommandBuffer cmd)
+{
+    pthread_mutex_lock(&dev->lock);
+    for (uint32_t i = 0; i < dev->oom_cmd_count; i++) {
+        if (dev->oom_cmds[i] == cmd) {
+            pthread_mutex_unlock(&dev->lock);
+            return;
+        }
+    }
+    if (dev->oom_cmd_count < MAX_OOM_CMDS)
+        dev->oom_cmds[dev->oom_cmd_count++] = cmd;
+    else
+        dev->oom_cmd_overflow = true;
+    pthread_mutex_unlock(&dev->lock);
+}
+
+static bool pipeline_cmd_oom_take(struct device *dev, VkCommandBuffer cmd)
+{
+    pthread_mutex_lock(&dev->lock);
+    bool failed = dev->oom_cmd_overflow;
+    for (uint32_t i = 0; i < dev->oom_cmd_count; i++) {
+        if (dev->oom_cmds[i] == cmd) {
+            dev->oom_cmds[i] = dev->oom_cmds[--dev->oom_cmd_count];
+            failed = true;
+            break;
+        }
+    }
+    if (!dev->oom_cmd_count)
+        dev->oom_cmd_overflow = false;
+    pthread_mutex_unlock(&dev->lock);
+    return failed;
+}
+
+void pipeline_cmd_oom_clear(struct device *dev, VkCommandBuffer cmd)
+{
+    (void)pipeline_cmd_oom_take(dev, cmd);
+}
+
+VKAPI_ATTR VkResult VKAPI_CALL EndCommandBuffer(VkCommandBuffer cmd)
+{
+    struct device *dev = device_from_handle(cmd);
+    bool oom = pipeline_cmd_oom_take(dev, cmd);
+    VkResult result = dev->EndCommandBuffer(cmd);
+    return oom ? VK_ERROR_OUT_OF_HOST_MEMORY : result;
+}
+
 VKAPI_ATTR void VKAPI_CALL CmdSetVertexInputEXT(
     VkCommandBuffer cmd, uint32_t binding_count, const VkVertexInputBindingDescription2EXT *bindings,
     uint32_t attribute_count, const VkVertexInputAttributeDescription2EXT *attributes)
@@ -727,7 +830,8 @@ VKAPI_ATTR void VKAPI_CALL CmdSetVertexInputEXT(
         }
     }
     if (oom) {
-        layer_log("CmdSetVertexInputEXT: out of host memory; skipping unsupported vertex input");
+        layer_log("CmdSetVertexInputEXT: out of host memory; recording failure for EndCommandBuffer");
+        pipeline_cmd_oom_mark(dev, cmd);
         free(bheap);
         free(aheap);
         return;

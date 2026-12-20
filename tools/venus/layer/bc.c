@@ -1100,6 +1100,12 @@ VKAPI_ATTR void VKAPI_CALL FreeCommandBuffers(VkDevice device, VkCommandPool poo
                                               const VkCommandBuffer *buffers)
 {
     struct device *dev = device_from_handle(device);
+    if (dev->emulated & (GAP_VERTEX_DIVISOR | GAP_A2R10G10B10_SNORM)) {
+        for (uint32_t i = 0; i < count; i++) {
+            if (buffers[i])
+                pipeline_cmd_oom_clear(dev, buffers[i]);
+        }
+    }
     pthread_mutex_lock(&dev->lock);
     for (uint32_t i = 0; i < count; i++) {
         struct command_buffer *state = buffers[i] ? map_remove(&dev->command_buffers, HANDLE(buffers[i])) : NULL;
@@ -1126,6 +1132,8 @@ VKAPI_ATTR VkResult VKAPI_CALL BeginCommandBuffer(VkCommandBuffer cmd, const VkC
     struct device *dev = device_from_handle(cmd);
     if (dev->emulated & GAP_BC)
         recycle_command_buffer(dev, cmd);
+    if (dev->emulated & (GAP_VERTEX_DIVISOR | GAP_A2R10G10B10_SNORM))
+        pipeline_cmd_oom_clear(dev, cmd);
     /* Dynamic state does not carry over from one recording to the next. */
     if (dev->emulated & GAP_DEPTH_OP)
         depth_state_forget(dev, cmd);
@@ -1135,6 +1143,8 @@ VKAPI_ATTR VkResult VKAPI_CALL BeginCommandBuffer(VkCommandBuffer cmd, const VkC
 VKAPI_ATTR VkResult VKAPI_CALL ResetCommandBuffer(VkCommandBuffer cmd, VkCommandBufferResetFlags flags)
 {
     struct device *dev = device_from_handle(cmd);
+    if (dev->emulated & (GAP_VERTEX_DIVISOR | GAP_A2R10G10B10_SNORM))
+        pipeline_cmd_oom_clear(dev, cmd);
     recycle_command_buffer(dev, cmd);
     return dev->ResetCommandBuffer(cmd, flags);
 }

@@ -64,27 +64,21 @@ static uint32_t memory_type(const struct device *dev, uint32_t bits, VkMemoryPro
     return 0;
 }
 
-static bool init_null_image(struct device *dev)
+static bool get_null_queue(struct device *dev, const struct null_queue *nq, VkQueue *out)
 {
-    if (dev->null_queue_family == UINT32_MAX || !dev->CreateCommandPool || !dev->DestroyCommandPool ||
-        !dev->AllocateCommandBuffers || !dev->BeginCommandBuffer || !dev->EndCommandBuffer ||
-        !dev->CmdPipelineBarrier || !dev->CmdClearColorImage || !dev->CreateFence || !dev->DestroyFence ||
-        !dev->QueueSubmit || !dev->WaitForFences)
-        return false;
-
     VkQueue queue = VK_NULL_HANDLE;
-    if (dev->null_queue_flags == 0) {
+    if (nq->flags == 0) {
         if (!dev->GetDeviceQueue)
             return false;
-        dev->GetDeviceQueue(dev->handle, dev->null_queue_family, 0, &queue);
+        dev->GetDeviceQueue(dev->handle, nq->family, nq->index, &queue);
     } else {
         if (!dev->GetDeviceQueue2)
             return false;
         VkDeviceQueueInfo2 qinfo = {
             .sType = VK_STRUCTURE_TYPE_DEVICE_QUEUE_INFO_2,
-            .flags = dev->null_queue_flags,
-            .queueFamilyIndex = dev->null_queue_family,
-            .queueIndex = 0,
+            .flags = nq->flags,
+            .queueFamilyIndex = nq->family,
+            .queueIndex = nq->index,
         };
         dev->GetDeviceQueue2(dev->handle, &qinfo, &queue);
     }
@@ -92,25 +86,53 @@ static bool init_null_image(struct device *dev)
         return false;
     if (dev->set_device_loader_data && dev->set_device_loader_data(dev->handle, queue) != VK_SUCCESS)
         return false;
+    *out = queue;
+    return true;
+}
+
+static bool init_null_image(struct device *dev, bool *submitted_pending)
+{
+    *submitted_pending = false;
+    if (!dev->null_queue_count || !dev->CreateCommandPool || !dev->DestroyCommandPool ||
+        !dev->AllocateCommandBuffers || !dev->BeginCommandBuffer || !dev->EndCommandBuffer ||
+        !dev->CmdPipelineBarrier || !dev->CmdClearColorImage || !dev->CreateFence || !dev->DestroyFence ||
+        !dev->QueueSubmit || !dev->WaitForFences)
+        return false;
+
+    uint32_t qcount = dev->null_queue_count;
+    uint32_t extra = qcount - 1;
+    if (extra && (!dev->CreateSemaphore || !dev->DestroySemaphore))
+        return false;
+
+    VkQueue queues[MAX_NULL_QUEUES] = {0};
+    for (uint32_t i = 0; i < qcount; i++) {
+        if (!get_null_queue(dev, &dev->null_queues[i], &queues[i]))
+            return false;
+    }
 
     VkCommandPool pool = VK_NULL_HANDLE;
     VkCommandPoolCreateInfo pinfo = {
         .sType = VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO,
         .flags = VK_COMMAND_POOL_CREATE_TRANSIENT_BIT,
-        .queueFamilyIndex = dev->null_queue_family,
+        .queueFamilyIndex = dev->null_queues[0].family,
     };
     if (dev->CreateCommandPool(dev->handle, &pinfo, NULL, &pool) != VK_SUCCESS)
         return false;
 
     VkCommandBuffer cmd = VK_NULL_HANDLE;
+    VkFence fences[MAX_NULL_QUEUES] = {0};
+    VkSemaphore sems[MAX_NULL_QUEUES] = {0};
+    bool submitted[MAX_NULL_QUEUES] = {0};
+    bool any_submitted = false;
+    bool all_handoffs_ok = true;
+    bool ok = false;
+
     VkCommandBufferAllocateInfo ainfo = {
         .sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO,
         .commandPool = pool,
         .level = VK_COMMAND_BUFFER_LEVEL_PRIMARY,
         .commandBufferCount = 1,
     };
-    VkFence fence = VK_NULL_HANDLE;
-    bool ok = false;
     if (dev->AllocateCommandBuffers(dev->handle, &ainfo, &cmd) != VK_SUCCESS)
         goto out;
     if (dev->set_device_loader_data && dev->set_device_loader_data(dev->handle, cmd) != VK_SUCCESS)
@@ -147,9 +169,9 @@ static bool init_null_image(struct device *dev)
     dev->CmdClearColorImage(cmd, dev->null_image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, &zero, 1, &range);
 
     VkPipelineStageFlags dst_stage = 0;
-    if (dev->null_queue_caps & VK_QUEUE_GRAPHICS_BIT)
+    if (dev->null_queues[0].caps & VK_QUEUE_GRAPHICS_BIT)
         dst_stage |= VK_PIPELINE_STAGE_ALL_GRAPHICS_BIT;
-    if (dev->null_queue_caps & VK_QUEUE_COMPUTE_BIT)
+    if (dev->null_queues[0].caps & VK_QUEUE_COMPUTE_BIT)
         dst_stage |= VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT;
     VkImageMemoryBarrier to_use = {
         .sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER,
@@ -168,24 +190,89 @@ static bool init_null_image(struct device *dev)
         goto out;
 
     VkFenceCreateInfo finfo = {.sType = VK_STRUCTURE_TYPE_FENCE_CREATE_INFO};
-    if (dev->CreateFence(dev->handle, &finfo, NULL, &fence) != VK_SUCCESS)
-        goto out;
+    for (uint32_t i = 0; i < qcount; i++) {
+        if (dev->CreateFence(dev->handle, &finfo, NULL, &fences[i]) != VK_SUCCESS)
+            goto out;
+    }
+    VkSemaphoreCreateInfo sinfo = {.sType = VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO};
+    for (uint32_t i = 0; i < extra; i++) {
+        if (dev->CreateSemaphore(dev->handle, &sinfo, NULL, &sems[i]) != VK_SUCCESS)
+            goto out;
+    }
 
     VkSubmitInfo submit = {
         .sType = VK_STRUCTURE_TYPE_SUBMIT_INFO,
         .commandBufferCount = 1,
         .pCommandBuffers = &cmd,
+        .signalSemaphoreCount = extra,
+        .pSignalSemaphores = extra ? sems : NULL,
     };
-    if (dev->QueueSubmit(queue, 1, &submit, fence) != VK_SUCCESS)
+    if (dev->QueueSubmit(queues[0], 1, &submit, fences[0]) != VK_SUCCESS)
         goto out;
-    if (dev->WaitForFences(dev->handle, 1, &fence, VK_TRUE, UINT64_MAX) != VK_SUCCESS)
-        goto out;
-    ok = true;
+    submitted[0] = true;
+    any_submitted = true;
+
+    /* Establish a device-side semaphore memory dependency on every other graphics/compute queue so
+     * the cleared GENERAL image is visible regardless of which queue consumes it first. */
+    for (uint32_t i = 1; i < qcount; i++) {
+        VkPipelineStageFlags wait_stage = VK_PIPELINE_STAGE_ALL_COMMANDS_BIT;
+        VkSubmitInfo handoff = {
+            .sType = VK_STRUCTURE_TYPE_SUBMIT_INFO,
+            .waitSemaphoreCount = 1,
+            .pWaitSemaphores = &sems[i - 1],
+            .pWaitDstStageMask = &wait_stage,
+        };
+        if (dev->QueueSubmit(queues[i], 1, &handoff, fences[i]) == VK_SUCCESS)
+            submitted[i] = true;
+        else
+            all_handoffs_ok = false;
+    }
+
+    bool all_confirmed = true;
+    bool all_completed = true;
+    for (uint32_t i = 0; i < qcount; i++) {
+        if (!submitted[i])
+            continue;
+        VkResult wr = dev->WaitForFences(dev->handle, 1, &fences[i], VK_TRUE, UINT64_MAX);
+        if (wr != VK_SUCCESS && wr != VK_ERROR_DEVICE_LOST && dev->QueueWaitIdle)
+            wr = dev->QueueWaitIdle(queues[i]);
+        if (wr != VK_SUCCESS) {
+            all_completed = false;
+            if (wr != VK_ERROR_DEVICE_LOST)
+                all_confirmed = false;
+        }
+    }
+
+    if (!all_confirmed) {
+        /* Submission may still be in flight: retain pool, fences, semaphores, and image until
+         * DestroyDevice rather than destroying pending GPU resources. */
+        *submitted_pending = true;
+        dev->null_pending_pool = pool;
+        for (uint32_t i = 0; i < qcount; i++) {
+            if (fences[i] != VK_NULL_HANDLE)
+                dev->null_pending_fences[dev->null_pending_fence_count++] = fences[i];
+        }
+        for (uint32_t i = 0; i < extra; i++) {
+            if (sems[i] != VK_NULL_HANDLE)
+                dev->null_pending_sems[dev->null_pending_sem_count++] = sems[i];
+        }
+        return false;
+    }
+
+    ok = all_completed && all_handoffs_ok;
 
 out:
-    if (fence != VK_NULL_HANDLE)
-        dev->DestroyFence(dev->handle, fence, NULL);
-    dev->DestroyCommandPool(dev->handle, pool, NULL);
+    if (!any_submitted || ok || !*submitted_pending) {
+        for (uint32_t i = 0; i < extra; i++) {
+            if (sems[i] != VK_NULL_HANDLE)
+                dev->DestroySemaphore(dev->handle, sems[i], NULL);
+        }
+        for (uint32_t i = 0; i < qcount; i++) {
+            if (fences[i] != VK_NULL_HANDLE)
+                dev->DestroyFence(dev->handle, fences[i], NULL);
+        }
+        dev->DestroyCommandPool(dev->handle, pool, NULL);
+    }
     return ok;
 }
 
@@ -229,7 +316,7 @@ static bool null_resources(struct device *dev)
         dev->UnmapMemory(dev->handle, dev->null_buffer_memory);
     }
 
-    if (dev->null_queue_family != UINT32_MAX) {
+    if (dev->null_queue_count) {
         VkImageCreateInfo iinfo = {
             .sType = VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO,
             .imageType = VK_IMAGE_TYPE_2D,
@@ -253,9 +340,10 @@ static bool null_resources(struct device *dev)
                 .allocationSize = ireq.size,
                 .memoryTypeIndex = memory_type(dev, ireq.memoryTypeBits, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT),
             };
+            bool submitted_pending = false;
             if (dev->AllocateMemory(dev->handle, &ialloc, NULL, &dev->null_image_memory) == VK_SUCCESS &&
                 dev->BindImageMemory(dev->handle, dev->null_image, dev->null_image_memory, 0) == VK_SUCCESS &&
-                init_null_image(dev)) {
+                init_null_image(dev, &submitted_pending)) {
                 VkImageViewCreateInfo vinfo = {
                     .sType = VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO,
                     .image = dev->null_image,
@@ -266,7 +354,7 @@ static bool null_resources(struct device *dev)
                 if (dev->CreateImageView(dev->handle, &vinfo, NULL, &dev->null_view) != VK_SUCCESS)
                     dev->null_view = VK_NULL_HANDLE;
             }
-            if (dev->null_view == VK_NULL_HANDLE) {
+            if (dev->null_view == VK_NULL_HANDLE && !submitted_pending) {
                 if (dev->null_image) {
                     dev->DestroyImage(dev->handle, dev->null_image, NULL);
                     dev->null_image = VK_NULL_HANDLE;
@@ -275,8 +363,9 @@ static bool null_resources(struct device *dev)
                     dev->FreeMemory(dev->handle, dev->null_image_memory, NULL);
                     dev->null_image_memory = VK_NULL_HANDLE;
                 }
-                layer_log("nullDescriptor: could not initialize 1x1 stand-in image");
             }
+            if (dev->null_view == VK_NULL_HANDLE)
+                layer_log("nullDescriptor: could not initialize 1x1 stand-in image");
         }
     }
     /* Texel views are optional: a write that needs one and has none keeps its null. */
@@ -316,6 +405,11 @@ void null_resources_destroy(struct device *dev)
         }
     }
     map_free(&dev->templates);
+    for (uint32_t i = 0; i < dev->null_pending_sem_count; i++)
+        dev->DestroySemaphore(dev->handle, dev->null_pending_sems[i], NULL);
+    for (uint32_t i = 0; i < dev->null_pending_fence_count; i++)
+        dev->DestroyFence(dev->handle, dev->null_pending_fences[i], NULL);
+    if (dev->null_pending_pool) dev->DestroyCommandPool(dev->handle, dev->null_pending_pool, NULL);
     if (dev->null_uniform_texel) dev->DestroyBufferView(dev->handle, dev->null_uniform_texel, NULL);
     if (dev->null_storage_texel) dev->DestroyBufferView(dev->handle, dev->null_storage_texel, NULL);
     if (dev->null_view) dev->DestroyImageView(dev->handle, dev->null_view, NULL);
@@ -680,6 +774,7 @@ VKAPI_ATTR void VKAPI_CALL DestroyPipeline(VkDevice device, VkPipeline pipeline,
     pthread_mutex_lock(&dev->lock);
     map_remove(&dev->depth_pipelines, (uint64_t)(uintptr_t)pipeline);
     pthread_mutex_unlock(&dev->lock);
+    pipeline_library_forget(dev, pipeline);
     dev->DestroyPipeline(device, pipeline, allocator);
 }
 

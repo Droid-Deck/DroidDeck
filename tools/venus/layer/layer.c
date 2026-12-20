@@ -706,7 +706,6 @@ static VKAPI_ATTR VkResult VKAPI_CALL CreateDevice(VkPhysicalDevice physical_dev
     dev->handle = *device;
     dev->gdpa = gdpa;
     dev->set_device_loader_data = set_device_loader_data;
-    dev->null_queue_family = UINT32_MAX;
     dev->emulated = requested | (gaps ? GAP_DEPTH_OP : 0) | (gaps & GAP_A2R10G10B10_SNORM);
     pthread_mutex_init(&dev->lock, NULL);
 #define LOAD(name) \
@@ -725,8 +724,10 @@ static VKAPI_ATTR VkResult VKAPI_CALL CreateDevice(VkPhysicalDevice physical_dev
         VkQueueFamilyProperties *qf_props = qf_count ? calloc(qf_count, sizeof(*qf_props)) : NULL;
         if (qf_props) {
             inst->GetPhysicalDeviceQueueFamilyProperties(physical_device, &qf_count, qf_props);
-            bool overflow = false;
+            bool family_overflow = false;
+            bool queue_overflow = false;
             int best_score = 0;
+            uint32_t best_idx = 0;
             for (uint32_t i = 0; i < info->queueCreateInfoCount; i++) {
                 const VkDeviceQueueCreateInfo *qci = &info->pQueueCreateInfos[i];
                 if (!qci->queueCount || qci->queueFamilyIndex >= qf_count)
@@ -743,7 +744,7 @@ static VKAPI_ATTR VkResult VKAPI_CALL CreateDevice(VkPhysicalDevice physical_dev
                         sizeof(dev->null_queue_families) / sizeof(dev->null_queue_families[0]))
                         dev->null_queue_families[dev->null_queue_family_count++] = qci->queueFamilyIndex;
                     else
-                        overflow = true;
+                        family_overflow = true;
                 }
                 if (qci->flags & VK_DEVICE_QUEUE_CREATE_PROTECTED_BIT)
                     continue;
@@ -755,15 +756,34 @@ static VKAPI_ATTR VkResult VKAPI_CALL CreateDevice(VkPhysicalDevice physical_dev
                 int score = (qflags & VK_QUEUE_GRAPHICS_BIT) ? 2 : 1;
                 if (!qci->flags)
                     score += 2;
-                if (score > best_score) {
-                    best_score = score;
-                    dev->null_queue_family = qci->queueFamilyIndex;
-                    dev->null_queue_caps = qflags;
-                    dev->null_queue_flags = qci->flags;
+                for (uint32_t qi = 0; qi < qci->queueCount; qi++) {
+                    if (dev->null_queue_count < MAX_NULL_QUEUES) {
+                        uint32_t slot = dev->null_queue_count++;
+                        dev->null_queues[slot] = (struct null_queue){
+                            .family = qci->queueFamilyIndex,
+                            .index = qi,
+                            .caps = qflags,
+                            .flags = qci->flags,
+                        };
+                        if (score > best_score) {
+                            best_score = score;
+                            best_idx = slot;
+                        }
+                    } else {
+                        queue_overflow = true;
+                    }
                 }
             }
-            if (overflow)
+            if (best_idx > 0 && best_idx < dev->null_queue_count) {
+                struct null_queue tmp = dev->null_queues[0];
+                dev->null_queues[0] = dev->null_queues[best_idx];
+                dev->null_queues[best_idx] = tmp;
+            }
+            if (family_overflow || queue_overflow) {
                 dev->null_queue_family_count = 0;
+                if (queue_overflow)
+                    dev->null_queue_count = 0;
+            }
             free(qf_props);
         }
     }
@@ -830,6 +850,7 @@ static VKAPI_ATTR void VKAPI_CALL DestroyDevice(VkDevice device, const VkAllocat
     map_free(&dev->shader_modules);
     map_free(&dev->depth_states);
     map_free(&dev->depth_pipelines);
+    map_free(&dev->pipeline_libraries);
     pthread_mutex_destroy(&dev->lock);
     free(dev);
 }
@@ -862,7 +883,7 @@ static const struct hook device_hooks[] = {
     HOOK(CmdSetDepthCompareOp, GAP_DEPTH_OP),
     HOOK_ALIAS(CmdSetDepthCompareOp, CmdSetDepthCompareOpEXT, GAP_DEPTH_OP),
     HOOK(CmdBindPipeline, GAP_DEPTH_OP),
-    HOOK(DestroyPipeline, GAP_DEPTH_OP),
+    HOOK(DestroyPipeline, GAP_DEPTH_OP | GAP_VERTEX_DIVISOR | GAP_A2R10G10B10_SNORM),
     HOOK(CreateImage, GAP_BC),
     HOOK(DestroyImage, GAP_BC),
     HOOK(CreateImageView, GAP_BC),
@@ -893,9 +914,10 @@ static const struct hook device_hooks[] = {
     HOOK(UnmapMemory2, GAP_BC),
     HOOK_ALIAS(UnmapMemory2, UnmapMemory2KHR, GAP_BC),
     HOOK(AllocateCommandBuffers, GAP_BC),
-    HOOK(FreeCommandBuffers, GAP_BC),
-    HOOK(BeginCommandBuffer, GAP_BC | GAP_DEPTH_OP),
-    HOOK(ResetCommandBuffer, GAP_BC),
+    HOOK(FreeCommandBuffers, GAP_BC | GAP_VERTEX_DIVISOR | GAP_A2R10G10B10_SNORM),
+    HOOK(BeginCommandBuffer, GAP_BC | GAP_DEPTH_OP | GAP_VERTEX_DIVISOR | GAP_A2R10G10B10_SNORM),
+    HOOK(EndCommandBuffer, GAP_VERTEX_DIVISOR | GAP_A2R10G10B10_SNORM),
+    HOOK(ResetCommandBuffer, GAP_BC | GAP_VERTEX_DIVISOR | GAP_A2R10G10B10_SNORM),
     HOOK(ResetCommandPool, GAP_BC),
     HOOK(DestroyCommandPool, GAP_BC),
     HOOK(CmdDrawIndirect, GAP_MULTI_DRAW),

@@ -327,6 +327,11 @@ static void VKAPI_CALL driver_set_vertex_input(VkCommandBuffer cmd, uint32_t bin
     driver_set_vertex_input_calls++;
 }
 
+static VkResult VKAPI_CALL driver_end_command_buffer(VkCommandBuffer cmd)
+{
+    return VK_SUCCESS;
+}
+
 static const VkShaderModuleCreateInfo app_module = {
     .sType = VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO,
     .codeSize = sizeof(newer),
@@ -425,6 +430,7 @@ static void check_pipelines(void)
     /* Scratch allocation failure during static A2R format remap unwinds prior rewrites and fails with OOM. */
     test_device.emulated = GAP_VERTEX_DIVISOR | GAP_A2R10G10B10_SNORM;
     test_device.CmdSetVertexInputEXT = driver_set_vertex_input;
+    test_device.EndCommandBuffer = driver_end_command_buffer;
     VkVertexInputBindingDivisorDescriptionEXT div_desc = {.binding = 0, .divisor = 4};
     VkBaseOutStructure div_tail = {.sType = VK_STRUCTURE_TYPE_MAX_ENUM};
     VkPipelineVertexInputDivisorStateCreateInfoEXT div_state = {
@@ -485,6 +491,10 @@ static void check_pipelines(void)
     CmdSetVertexInputEXT((VkCommandBuffer)&test_device, 40, many_bindings, 1, many_attribs);
     fail_allocations = false;
     check(driver_set_vertex_input_calls == 0, "CmdSetVertexInputEXT drops call on binding heap OOM");
+    check(EndCommandBuffer((VkCommandBuffer)&test_device) == VK_ERROR_OUT_OF_HOST_MEMORY,
+          "EndCommandBuffer reports OOM after CmdSetVertexInputEXT binding heap failure");
+    check(EndCommandBuffer((VkCommandBuffer)&test_device) == VK_SUCCESS,
+          "subsequent EndCommandBuffer succeeds once OOM state is cleared");
 
     many_bindings[39].divisor = 1;
     many_attribs[39].format = VK_FORMAT_A2R10G10B10_SNORM_PACK32;
@@ -493,6 +503,8 @@ static void check_pipelines(void)
     CmdSetVertexInputEXT((VkCommandBuffer)&test_device, 1, many_bindings, 40, many_attribs);
     fail_allocations = false;
     check(driver_set_vertex_input_calls == 0, "CmdSetVertexInputEXT drops call on attribute heap OOM");
+    check(EndCommandBuffer((VkCommandBuffer)&test_device) == VK_ERROR_OUT_OF_HOST_MEMORY,
+          "EndCommandBuffer reports OOM after CmdSetVertexInputEXT attribute heap failure");
 
     test_device.emulated = 0;
     pthread_mutex_destroy(&test_device.lock);
@@ -788,6 +800,12 @@ int main(int argc, char **argv)
     check(!spirv_fix_component_inputs(component_input_late_ptr4,
                                       sizeof(component_input_late_ptr4) / sizeof(uint32_t), &kept),
           "Component input with reused Input ptr4 defined after variable is left alone");
+    fail_allocations = true;
+    check(!spirv_fix_component_inputs(component_input_vertex,
+                                      sizeof(component_input_vertex) / sizeof(uint32_t), &kept),
+          "Component input rewrite handles load allocation failure cleanly");
+    fail_allocations = false;
+    check(kept.words == NULL, "failed Component input rewrite hands nothing back");
     check(spirv_fix_component_inputs(component_input_vertex,
                                      sizeof(component_input_vertex) / sizeof(uint32_t), &comp_out),
           "Vertex-stage Component-decorated Input variable is rewritten");
