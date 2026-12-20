@@ -2451,7 +2451,7 @@ def legacy_steam_dll(launch, env):
   if len(launch) < 3 or launch[1] != "waitforexitandrun":
     yield False
     return
-  client = os.environ.get("DD_X64_STEAM_ROOT") or os.environ.get("STEAM_COMPAT_CLIENT_INSTALL_PATH")
+  client = os.environ.get("DD_COD4_CLIENT") or os.environ.get("STEAM_COMPAT_CLIENT_INSTALL_PATH")
   program = Path(launch[2])
   if not legacy_steam_install(program, env, client):
     yield False

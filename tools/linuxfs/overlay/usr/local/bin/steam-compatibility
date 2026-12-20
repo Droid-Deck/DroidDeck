@@ -137,7 +137,7 @@ dd_desktop_gpu() {
     clear+=(-u "$name")
   done
   echo "droiddeck-gpu: the desktop starts this game on the GPU" >&2
-  exec env "${clear[@]}" "$gpu" "$0" "$verb" "$@"
+  exec env "${clear[@]}" "$gpu" "$0" "${dd_client_args[@]}" "$verb" "$@"
 }
 dd_desktop_gpu "$@"
 """
@@ -396,7 +396,7 @@ if [ -f "$here/bionic/launch.sh" ] && [ -z "${DDNATV_ROOT:-}" ]; then
   done | sort -V | tail -n 1 | cut -f 2-)
   if [ -n "$dd_fallback" ]; then
     echo "droiddeck-proton: DroidDeck-Bionic needs Run without proot; this launch uses ${dd_fallback##*/}" >&2
-    exec "$dd_fallback/droiddeck-proton-wrap" "$verb" "$@"
+    exec "$dd_fallback/droiddeck-proton-wrap" "${dd_client_args[@]}" "$verb" "$@"
   fi
   echo "droiddeck-proton: DroidDeck-Bionic needs Run without proot, and no DroidDeck-Proton is installed to run this launch instead; turn on Run without proot or install DroidDeck-Proton" >&2
   exit 1
@@ -493,7 +493,19 @@ dd_directaudio() {
 }
 """
 
-LAUNCHER_SH = """#!/bin/bash
+PROTON_ENTRY = """#!/bin/bash
+dd_client_args=()
+unset DD_COD4_CLIENT
+if [ "${1:-}" = --dd-x64-client ]; then
+  dd_client_args=("$1" "$2")
+  export DD_COD4_CLIENT=$2
+  shift 2
+elif [[ ${2,,} == */iw3sp.exe ]]; then
+  export DD_COD4_CLIENT=${STEAM_COMPAT_CLIENT_INSTALL_PATH:-}
+fi
+"""
+
+LAUNCHER_SH = PROTON_ENTRY + """
 verb=$1; shift
 steam_root=${STEAM_COMPAT_CLIENT_INSTALL_PATH:-${XDG_DATA_HOME:-$HOME/.local/share}/Steam}
 for fake in /usr/local/lib/libfakeinput.so /usr/local/lib/libddsession.so; do
@@ -567,7 +579,7 @@ EXTRA_MANIFEST_VDF = """"manifest"
 	"compatmanager_layer_name" "proton"
 }
 """ % EXTRA_WRAPPER
-EXTRA_WRAPPER_SH = """#!/bin/bash
+EXTRA_WRAPPER_SH = PROTON_ENTRY + """
 verb=$1; shift
 here=$(dirname "$0")
 for fake in /usr/local/lib/libfakeinput.so /usr/local/lib/libddsession.so; do

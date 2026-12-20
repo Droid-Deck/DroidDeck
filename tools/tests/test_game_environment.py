@@ -987,7 +987,7 @@ class LegacySteamLoaderTest(unittest.TestCase):
                     STEAM_COMPAT_INSTALL_PATH=str(game), STEAM_COMPAT_DATA_PATH=str(root / "7940"))
     self.command = ["proton", "waitforexitandrun", str(self.program)]
     client_env = patch.dict(os.environ, STEAM_COMPAT_CLIENT_INSTALL_PATH=str(self.client),
-                            DD_X64_STEAM_ROOT="", DD_PROTON_RUN_STEAM_ROOT="")
+                            DD_X64_STEAM_ROOT="", DD_PROTON_RUN_STEAM_ROOT="", DD_COD4_CLIENT="")
     client_env.start()
     self.addCleanup(client_env.stop)
 
@@ -1005,16 +1005,42 @@ class LegacySteamLoaderTest(unittest.TestCase):
       with MODULE["legacy_steam_dll"](self.command, env) as staged:
         self.assertTrue(staged)
         self.assertEqual(alternate, self.target.read_bytes())
-    for bridge, inherited, expected in [
-      ("", str(client), self.source.read_bytes()),
-      (str(client), str(self.client), alternate),
+    for bridge, expected in [
+      ("", self.source.read_bytes()),
+      (str(client), alternate),
     ]:
-      with self.subTest(bridge=bridge), patch.dict(os.environ, DD_X64_STEAM_ROOT=bridge,
-                                                   DD_PROTON_RUN_STEAM_ROOT=inherited):
-        profile = dict(env, DD_X64_STEAM_ROOT=inherited, DD_PROTON_RUN_STEAM_ROOT=inherited)
+      with self.subTest(bridge=bridge), patch.dict(os.environ, DD_X64_STEAM_ROOT=str(client),
+                                                   DD_COD4_CLIENT=bridge, DD_PROTON_RUN_STEAM_ROOT=str(client)):
+        profile = dict(env, DD_X64_STEAM_ROOT=str(client), DD_PROTON_RUN_STEAM_ROOT=str(client))
         with MODULE["legacy_steam_dll"](self.command, profile) as staged:
           self.assertTrue(staged)
           self.assertEqual(expected, self.target.read_bytes())
+
+  def test_both_generated_wrappers_discard_an_inherited_client_unless_the_bridge_passes_it(self):
+    for script in (COMPAT["launcher_sh"](), COMPAT["extra_wrapper_sh"]("proton")):
+      prologue = script.split("verb=$1; shift", 1)[0]
+      for bridge in ([], ["--dd-x64-client", "/x64 client"]):
+        output = subprocess.check_output(
+          ["bash", "-c", prologue + 'echo "$DD_COD4_CLIENT:$1"', "launcher", *bridge, *self.command[1:]],
+          env={"DD_COD4_CLIENT": "/inherited", "DD_X64_STEAM_ROOT": "/inherited",
+               "STEAM_COMPAT_CLIENT_INSTALL_PATH": "/native"}, text=True)
+        self.assertEqual(("/x64 client" if bridge else "/native") + ":waitforexitandrun", output.strip())
+
+  def test_bridge_hands_the_original_client_to_the_wrapper_without_changing_proton_arguments(self):
+    home = self.client.parent
+    (home / "arm-session.env").touch()
+    tool = home / ".local/share/Steam/compatibilitytools.d/Test"
+    tool.mkdir(parents=True)
+    (tool / "toolmanifest.vdf").write_text('"commandline" "/droiddeck-proton-wrap %verb%"\n')
+    wrapper = tool / "droiddeck-proton-wrap"
+    prologue = COMPAT["extra_wrapper_sh"]("proton").split("verb=$1; shift", 1)[0]
+    wrapper.write_text(prologue + 'printf "%s\\n" "$DD_COD4_CLIENT" "$@"\n')
+    wrapper.chmod(0o755)
+    output = subprocess.check_output(
+      ["bash", BIN / "droiddeck-x64-arm-proton", tool.name, *self.command[1:]],
+      env={"HOME": str(home), "STEAM_COMPAT_CLIENT_INSTALL_PATH": str(self.client),
+           "DD_COD4_CLIENT": "/inherited", "DD_X64_STEAM_ROOT": "/inherited"}, text=True, timeout=10)
+    self.assertEqual([str(self.client), *self.command[1:]], output.splitlines())
 
   def test_explicit_program_with_the_game_prefix_cannot_authorize_staging(self):
     runner = runpy.run_path(str(BIN / "droiddeck-proton-run"))

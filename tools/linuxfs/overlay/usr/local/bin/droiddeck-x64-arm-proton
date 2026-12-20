@@ -41,4 +41,8 @@ PY
 fi
 cmd=$(sed -n 's/^[[:space:]]*"commandline"[[:space:]]*"\([^"]*\)".*/\1/p' "$manifest" | head -n 1)
 entry=${cmd%% *}
+case "${entry#/}:${2,,}" in
+  droiddeck-proton:*/iw3sp.exe|droiddeck-proton-wrap:*/iw3sp.exe)
+    set -- --dd-x64-client "$DD_X64_STEAM_ROOT" "$@" ;;
+esac
 exec "$dir/${entry#/}" "$@"
