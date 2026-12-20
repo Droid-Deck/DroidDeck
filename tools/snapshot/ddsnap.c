@@ -380,6 +380,8 @@ static void die(const char *fmt, ...) {
 #define EXIT_UNTOUCHED 75
 // The same, for a session that cannot be saved however often it is tried: the app does not try again.
 #define EXIT_REFUSED 76
+// A retry could publish the temporary register or signal state of a failed step.
+#define EXIT_INCOMPLETE 77
 
 static void give_up_with(int code, const char *fmt, va_list ap) {
   char line[512];
@@ -407,6 +409,13 @@ static void refuse(const char *fmt, ...) {
   va_list ap;
   va_start(ap, fmt);
   give_up_with(EXIT_REFUSED, fmt, ap);
+  va_end(ap);
+}
+
+static void incomplete(const char *fmt, ...) {
+  va_list ap;
+  va_start(ap, fmt);
+  give_up_with(EXIT_INCOMPLETE, fmt, ap);
   va_end(ap);
 }
 
@@ -711,16 +720,16 @@ static long inject(pid_t tid, long nr, long a0, long a1, long a2, long a3) {
   struct user_pt_regs after;
   if (!failed && regs_get(tid, NT_PRSTATUS, &after, sizeof(after)) != 0) failed = "read regs";
   int error = errno;
-  if (regs_set(tid, NT_PRSTATUS, &saved, sizeof(saved)) != 0) {
-    failed = "restore regs";
-    error = errno;
-  }
+  int regs_lost = regs_set(tid, NT_PRSTATUS, &saved, sizeof(saved)) != 0;
+  if (regs_lost) error = errno;
   // A signal a kill or tgkill sent cannot be queued from another process with its siginfo; tgkill keeps it
   // pending, with this process named as its sender.
   for (int i = 0; i < nheld; i++)
     if (syscall(SYS_rt_tgsigqueueinfo, target, tid, held[i].si_signo, &held[i]) != 0 &&
         syscall(SYS_tgkill, target, tid, held[i].si_signo) != 0)
       say("thread %d: signal %d could not be given back: %s", tid, held[i].si_signo, strerror(errno));
+  if (regs_lost || stepped == STEP_MASK_LOST)
+    incomplete("thread %d: could not restore %s: %s", tid, regs_lost ? "registers" : "signal mask", strerror(error));
   if (failed) die("thread %d: could not %s during a call: %s", tid, failed, strerror(error));
   return stepped ? (long)after.regs[0] : -EINTR;
 }
@@ -974,6 +983,7 @@ static void step_to_call(pid_t tid, struct user_pt_regs *r, uint64_t ranges[][2]
       return;
     }
     int stepped = step_stopped(tid, &status);
+    if (stepped == STEP_MASK_LOST) incomplete("thread %d: could not restore signal mask: %s", tid, strerror(errno));
     if (stepped < 0) give_up("thread %d could not be stepped to a call: %s", tid, strerror(errno));
     if (!stepped) {
       // let go of the thread with the signal it stopped for: delivered as it came, siginfo and all

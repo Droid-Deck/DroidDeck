@@ -315,7 +315,7 @@ object SessionSnapshots {
 
     /**
      * Why a save failed; [untouched]: it failed before ddsnap ended anything, and the session runs on as it was;
-     * [final]: trying again cannot help (the session cannot be saved, or the storage is short).
+     * [final]: another attempt would be unsafe or cannot help.
      */
     class Failure(val why: String, val untouched: Boolean, val final: Boolean = false)
 
@@ -324,6 +324,8 @@ object SessionSnapshots {
 
     // ... and when it will not save this session however often it is asked.
     private const val DDSNAP_REFUSED = 76
+
+    private const val DDSNAP_INCOMPLETE = 77
 
     // A slot is the memory of the session's programs: 1.7 to 2.8 GB for the games tried. A save that runs out
     // of storage part way has already stopped the session.
@@ -337,7 +339,13 @@ object SessionSnapshots {
     /** Why a ddsnap dump that ended with [exit] (null: timed out) failed, from its [output]. */
     internal fun dumpFailure(exit: Int?, output: String): Failure {
         val why = output.lines().lastOrNull { it.startsWith("ddsnap:") } ?: "exit ${exit ?: "timeout"}"
-        return Failure(why, untouched = exit == DDSNAP_UNTOUCHED || exit == DDSNAP_REFUSED, final = exit == DDSNAP_REFUSED)
+        // A killed dumper may have left a thread with the temporary mask or registers of a single-step.
+        val interrupted = exit == null || exit >= 128 || exit == DDSNAP_INCOMPLETE
+        return Failure(
+            why,
+            untouched = exit == DDSNAP_UNTOUCHED || exit == DDSNAP_REFUSED,
+            final = interrupted || exit == DDSNAP_REFUSED,
+        )
     }
 
     /** How a second attempt after [first] ended: a session the first one partly ended is not left as it was. */

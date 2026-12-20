@@ -12,9 +12,11 @@ static int step_trap(const siginfo_t *info) {
   return info->si_code > 0 || (info->si_code == SI_USER && info->si_pid == 0);
 }
 
+#define STEP_MASK_LOST (-2)
+
 // Linux resets the process-wide handler to SIG_DFL when it forces a single-step trap on a thread
 // blocking SIGTRAP. Leave it unblocked only for the step, even when another signal stops it first.
-// Returns 1 for a step, 0 for a signal the caller must give back, or -1 on failure.
+// Returns 1 for a step, 0 for a signal to give back or a negative value on failure.
 static int step_stopped(pid_t tid, int *status) {
   const uint64_t trap = 1ULL << (SIGTRAP - 1);
   uint64_t mask;
@@ -38,6 +40,6 @@ static int step_stopped(pid_t tid, int *status) {
       errno = ESRCH;
     }
   }
-  if (mask != during && ptrace(PTRACE_SETSIGMASK, tid, sizeof(mask), &mask) != 0) return -1;
+  if (mask != during && ptrace(PTRACE_SETSIGMASK, tid, sizeof(mask), &mask) != 0) return STEP_MASK_LOST;
   return result;
 }

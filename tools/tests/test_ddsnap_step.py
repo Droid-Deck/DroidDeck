@@ -12,19 +12,22 @@ INTERRUPTED_CALL = r"""
 #include "ddsnap.c"
 #undef main
 
-static volatile sig_atomic_t attempts, restored;
+static volatile sig_atomic_t attempts, restored, lose_mask;
 
 long __wrap_ptrace(int request, pid_t tid, long addr, void *data) {
   switch (request) {
     case PTRACE_GETREGSET: memset(((struct iovec *)data)->iov_base, 0, sizeof(struct user_pt_regs)); break;
     case PTRACE_SETREGSET: restored = ((struct user_pt_regs *)((struct iovec *)data)->iov_base)->pc == 0; break;
-    case PTRACE_GETSIGMASK: *(uint64_t *)data = 0; break;
+    case PTRACE_GETSIGMASK: *(uint64_t *)data = lose_mask ? (1ULL << (SIGTRAP - 1)) : 0; break;
+    case PTRACE_SETSIGMASK:
+      if (*(uint64_t *)data) { errno = EIO; return -1; }
+      break;
     case PTRACE_SINGLESTEP:
       if (++attempts == 2) { errno = EIO; return -1; }
       break;
     case PTRACE_GETSIGINFO:
       *(siginfo_t *)data = (siginfo_t){.si_signo = SIGTRAP, .si_code = SI_USER};
-      ((siginfo_t *)data)->si_pid = getpid();
+      ((siginfo_t *)data)->si_pid = lose_mask ? 0 : getpid();
       break;
     default: _exit(4);
   }
@@ -38,7 +41,8 @@ pid_t __wrap_waitpid(pid_t tid, int *status, int options) {
 
 static void received(int sig) { _exit(restored && attempts == 2 ? 0 : 5); }
 
-int main(void) {
+int main(int argc, char **argv) {
+  lose_mask = argc > 1;
   target = getpid();
   svc_addr = 4;
   signal(SIGTRAP, received);
@@ -122,6 +126,8 @@ class DdsnapStepTest(unittest.TestCase):
                             "-Wl,--wrap=ptrace,--wrap=waitpid", "-x", "c", "-", "-o", str(exe)],
                            input=INTERRUPTED_CALL, text=True, check=True)
             subprocess.run([*prefix, exe], timeout=15, check=True)
+            result = subprocess.run([*prefix, exe, "lose-mask"], timeout=15, capture_output=True)
+            self.assertEqual(result.returncode, 77, result.stderr)
 
     def test_step_preserves_the_handler_and_original_thread_mask(self):
         import signal

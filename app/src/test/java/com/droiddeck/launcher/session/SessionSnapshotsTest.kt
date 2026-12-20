@@ -242,6 +242,14 @@ class SessionSnapshotsTest {
         assertFalse(crashed.final)
     }
 
+    @Test fun anInterruptedDumpCannotPublishARetryWithTemporaryThreadState() {
+        for (exit in listOf(null, 137, 77)) {
+            val interrupted = SessionSnapshots.dumpFailure(exit, "")
+            assertFalse(interrupted.untouched)
+            assertTrue(interrupted.final)
+        }
+    }
+
     @Test fun aSaveWithTooLittleStorageIsRefusedBeforeAnythingIsStopped() {
         assertFalse(SessionSnapshots.roomToSave(2L shl 30))
         assertTrue(SessionSnapshots.roomToSave(3L shl 30))
