@@ -410,7 +410,7 @@ internal fun InputSurfaceDialog(profile: String, onDismiss: () -> Unit, onChange
                     SurfaceToolbar(draft, ::save, ::leave)
                     SurfaceSelection(draft)
                 }
-                else -> Box(Modifier.fillMaxSize()) {
+                else -> Box(Modifier.fillMaxSize().then(if (editorFullscreen) Modifier else Modifier.windowInsetsPadding(WindowInsets.systemBars))) {
                     val session = (host as? SessionActivity)?.takeIf { role == InputRole.PRIMARY }
                     var frame by remember(session) { mutableStateOf(session?.inputEditorFrame()) }
                     if (session != null) DisposableEffect(session) {
@@ -642,7 +642,7 @@ private class SurfaceEditorPresentation(private val host: ComponentActivity, dis
         super.onCreate(savedInstanceState)
         setCancelable(false)
         window?.addFlags(WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE)
-        window?.prepareInputEditor()
+        window?.prepareInputEditor(extendCutout = false)
         window?.decorView?.let {
             it.setViewTreeLifecycleOwner(host); it.setViewTreeViewModelStoreOwner(host)
             it.setViewTreeSavedStateRegistryOwner(host); it.setViewTreeOnBackPressedDispatcherOwner(host)
@@ -656,12 +656,12 @@ private class SurfaceEditorPresentation(private val host: ComponentActivity, dis
 }
 
 @Suppress("DEPRECATION")
-internal fun Window.prepareInputEditor(fullscreen: Boolean = true) {
+internal fun Window.prepareInputEditor(fullscreen: Boolean = true, extendCutout: Boolean = fullscreen) {
     addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
     if (fullscreen) addFlags(WindowManager.LayoutParams.FLAG_FULLSCREEN)
     else clearFlags(WindowManager.LayoutParams.FLAG_FULLSCREEN)
     setLayout(WindowManager.LayoutParams.MATCH_PARENT, WindowManager.LayoutParams.MATCH_PARENT)
-    extendIntoCutout(fullscreen)
+    extendIntoCutout(extendCutout)
     decorView.systemUiVisibility = if (fullscreen)
         View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY or View.SYSTEM_UI_FLAG_FULLSCREEN or View.SYSTEM_UI_FLAG_HIDE_NAVIGATION or
             View.SYSTEM_UI_FLAG_LAYOUT_STABLE or View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN or View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION
