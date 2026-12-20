@@ -1,5 +1,6 @@
 package com.droiddeck.launcher.storage
 
+import com.droiddeck.launcher.session.ProtonDefault
 import com.droiddeck.launcher.session.SessionPrefs
 import java.io.File
 import org.junit.Assert.assertEquals
@@ -127,5 +128,25 @@ class StorageScanTest {
         assertEquals("Hades", byId.getValue(1145360L).name)
         assertEquals("Dragon's Dogma 2", byId.getValue(2054970L).name)
         assertEquals(null, byId.getValue(99999L).name)
+    }
+
+    @Test fun valveProtonIsIdleOnlyWhenNothingPointsAtIt() {
+        val dir = "Proton Experimental (ARM64)"
+        val own = "DroidDeck-Proton-11-19.4"
+        fun idle(
+            mappings: Collection<String>? = listOf(own, own), default: Pair<Boolean, String>? = false to "DroidDeck-Proton 11-19.4",
+            games: Collection<ProtonDefault.GameChoice?> = listOf(null), ownFirst: Boolean = true, appId: Int = SteamStorage.PROTON_ARM,
+        ) = StorageScan.valveProtonIdle(appId, dir, mappings, default, games, ownFirst)
+
+        assertTrue(idle())
+        assertFalse(idle(mappings = null))
+        assertFalse(idle(mappings = listOf(own, SteamStorage.ARM_TOOL)))
+        assertFalse(idle(mappings = listOf("proton_experimental")))
+        assertFalse(idle(default = true to dir))
+        assertFalse(idle(games = listOf(ProtonDefault.GameChoice(true, dir))))
+        assertFalse(idle(ownFirst = false))
+        assertTrue(idle(appId = SteamStorage.PROTON_11_ARM, ownFirst = false))
+        assertFalse(idle(appId = SteamStorage.PROTON_11_ARM, mappings = listOf("proton_11-arm64")))
+        assertFalse(idle(appId = SteamStorage.SNIPER))
     }
 }

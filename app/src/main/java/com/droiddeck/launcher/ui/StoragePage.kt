@@ -806,6 +806,7 @@ private fun ToolsView(report: StorageReport, sessionRunning: Boolean, onBack: ()
 private fun toolDetail(t: ToolUsage): String = when (t.reason) {
     ToolReason.DEFAULT_PROTON -> stringResource(R.string.storage_tool_default_proton)
     ToolReason.PROTON -> stringResource(R.string.storage_tool_proton)
+    ToolReason.VALVE_PROTON_IDLE -> stringResource(R.string.storage_tool_custom_unused)
     ToolReason.FEX_RUNTIME -> stringResource(R.string.storage_tool_fex_runtime)
     ToolReason.ARM_RUNTIME -> stringResource(R.string.storage_tool_arm_runtime)
     ToolReason.REDISTRIBUTABLES -> stringResource(R.string.storage_tool_redist)

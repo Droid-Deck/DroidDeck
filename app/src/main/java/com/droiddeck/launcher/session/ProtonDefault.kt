@@ -96,6 +96,8 @@ object ProtonDefault {
         return chosen(parseState(read(File(d, "state.json"))), parseRequest(read(File(d, "request.json"))))
     }
 
+    fun gameChoices(context: Context): Collection<GameChoice?> = parseGames(read(File(dir(context), GAMES))).values
+
     fun gameChoice(context: Context, scope: String): GameChoice? =
         parseGames(read(File(dir(context), GAMES)))[scope]
 

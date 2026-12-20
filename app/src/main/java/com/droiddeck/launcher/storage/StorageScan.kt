@@ -9,6 +9,8 @@ import com.droiddeck.launcher.runtime.LinuxRuntime
 import android.util.Log
 import com.droiddeck.launcher.runtime.FlatpakManager
 import com.droiddeck.launcher.session.ComponentsManager
+import com.droiddeck.launcher.session.ProtonDefault
+import com.droiddeck.launcher.session.ProtonExtras
 import com.droiddeck.launcher.session.SecondaryLibrary
 import com.droiddeck.launcher.session.SessionPaths
 import com.droiddeck.launcher.session.SessionPrefs
@@ -33,7 +35,7 @@ class GameUsage(
 }
 
 enum class ToolState { IN_USE, REQUIRED, UNUSED }
-enum class ToolReason { DEFAULT_PROTON, PROTON, FEX_RUNTIME, ARM_RUNTIME, REDISTRIBUTABLES, FEX, ANTICHEAT_RUNTIME, STEAM_TOOL, OLD_RUNTIME, X86_PROTON, CUSTOM, CUSTOM_UNKNOWN, X64_CLIENT }
+enum class ToolReason { DEFAULT_PROTON, PROTON, VALVE_PROTON_IDLE, FEX_RUNTIME, ARM_RUNTIME, REDISTRIBUTABLES, FEX, ANTICHEAT_RUNTIME, STEAM_TOOL, OLD_RUNTIME, X86_PROTON, CUSTOM, CUSTOM_UNKNOWN, X64_CLIENT }
 
 class ToolUsage(
     val key: String, val name: String, val bytes: Long, val state: ToolState, val reason: ToolReason,
@@ -152,6 +154,19 @@ object StorageScan {
         return if (walker.failed || list(dir) == null) null else total
     }
 
+    /** Whether nothing points at Valve's ARM64 Proton [appId] in folder [dir]: no Steam mapping, default or game choice. */
+    internal fun valveProtonIdle(
+        appId: Int, dir: String?, mappings: Collection<String>?, default: Pair<Boolean, String>?,
+        games: Collection<ProtonDefault.GameChoice?>, ownProtonFirst: Boolean,
+    ): Boolean {
+        val names = SteamStorage.VALVE_PROTON_NAMES[appId] ?: return false
+        if (dir == null || mappings == null || mappings.any { it in names }) return false
+        if (default?.first == true && default.second == dir) return false
+        if (games.any { it?.valve == true && it.dir == dir }) return false
+        // steam-compatibility fetches Experimental again at every start unless DroidDeck's own Proton comes first.
+        return appId != SteamStorage.PROTON_ARM || ownProtonFirst
+    }
+
     fun sizeKey(manifest: SteamStorage.Manifest) = "${manifest.file.path}|${manifest.file.lastModified()}"
 
     /** [known] holds the game and workshop bytes of removable-storage games already measured, by [sizeKey]. */
@@ -208,6 +223,9 @@ object StorageScan {
         val mappingsRead = armUse != null && x64Use != null
         val uses = listOfNotNull(armUse, x64Use)
         fun gamesOn(tool: String) = uses.sumOf { it.games(tool) }
+        val protonDefault = ProtonDefault.defaultChoice(context)
+        val protonGames = ProtonDefault.gameChoices(context)
+        val ownProtonFirst = SessionPrefs.ownProtonFirst(context) && ProtonExtras.ownProtonInstalled(context)
 
         val libraryDataRoots = File(files, "steam-libraries").listFiles().orEmpty().filter { it.isDirectory }
         val tools = LinkedHashMap<String, ToolUsage>()
@@ -226,7 +244,12 @@ object StorageScan {
                     val (state, reason) = if (lib.x64) ToolState.REQUIRED to ToolReason.X64_CLIENT else when (kind) {
                         SteamStorage.Kind.OLD_RUNTIME -> ToolState.UNUSED to ToolReason.OLD_RUNTIME
                         SteamStorage.Kind.X86_PROTON -> ToolState.UNUSED to ToolReason.X86_PROTON
-                        SteamStorage.Kind.ARM_PROTON -> ToolState.IN_USE to (if (m.appId == SteamStorage.PROTON_ARM) ToolReason.DEFAULT_PROTON else ToolReason.PROTON)
+                        SteamStorage.Kind.ARM_PROTON -> when {
+                            valveProtonIdle(m.appId, dir, armUse?.mappings?.values, protonDefault, protonGames, ownProtonFirst) ->
+                                ToolState.UNUSED to ToolReason.VALVE_PROTON_IDLE
+                            m.appId == SteamStorage.PROTON_ARM -> ToolState.IN_USE to ToolReason.DEFAULT_PROTON
+                            else -> ToolState.IN_USE to ToolReason.PROTON
+                        }
                         SteamStorage.Kind.REQUIRED -> ToolState.REQUIRED to when (m.appId) {
                             SteamStorage.SNIPER -> ToolReason.FEX_RUNTIME
                             SteamStorage.ARM_RUNTIME -> ToolReason.ARM_RUNTIME
