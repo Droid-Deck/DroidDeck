@@ -695,24 +695,29 @@ object ComponentsManager {
             return unpacked
         }
 
-        fun managed(comp: String, arches: Set<String>, files: Set<String>) = if (comp == "fex") FEX_FILES.toSet() else buildSet {
-            for (arch in arches) {
-              // An override for the other architecture must not delete this tool's 64-bit DLLs.
-              if (arch != I386 && files.none { "/$arch/" in it } && files.any { !owned(comp, it, arches) }) continue
-              for (dll in COMP_DLLS.getValue(comp)) add("${COMP_DIR.getValue(comp)}/$arch/$dll")
-            }
+        fun managed(comp: String, arches: Set<String>) = if (comp == "fex") FEX_FILES.toSet() else buildSet {
+            for (arch in arches) for (dll in COMP_DLLS.getValue(comp)) add("${COMP_DIR.getValue(comp)}/$arch/$dll")
         }
 
-        fun append(scope: String, p: Proton, comp: String, key: String, wcp: File) {
+        fun append(scope: String, p: Proton, comp: String, key: String, wcp: File, targets: Set<String> = peArches(p.dir)) {
             val unpacked = unpack(key, wcp, comp)
             val hashes = storeHashes.getOrPut(key) { StoreHashes(unpacked) }
             val files = unpacked.let { base ->
                 File(base, "files").walkTopDown().filter { it.isFile }.map { it.relativeTo(base).invariantSeparatorsPath }
                     .filter { owned(comp, it) }.associateWith { File(base, it) }
             }
+            // The wrapper inherits whole architectures from Default. Default itself inherits from the saved build.
+            val arches = if (comp == "fex" || wcp == originalFile(context, p, comp)) targets else {
+              val supplied = targets.filterTo(mutableSetOf()) { arch -> files.keys.any { "/$arch/" in it } }
+              if (scope == "*" && supplied != targets) {
+                val original = originalFile(context, p, comp)
+                check(original.isFile) { context.getString(R.string.cmgr_original_missing) }
+                append(scope, p, comp, "original-${p.id}-${safeName(p.version)}-$comp", original, targets - supplied)
+              }
+              supplied
+            }
             // A bionic tool never loses a FEX file: its launch.sh would put the whole bundled FEX back.
-            val arches = peArches(p.dir)
-            val removed = if (comp == "fex" && bionicTool(p.dir.name)) emptySet() else managed(comp, arches, files.keys) - files.keys
+            val removed = if (comp == "fex" && bionicTool(p.dir.name)) emptySet() else managed(comp, arches) - files.keys
             for (rel in removed) {
                 lines.append(scope).append('\t').append(p.dir.name).append('\t').append(p.version).append('\t').append(comp)
                     .append('\t').append(rel).append("\t-\t-\n")

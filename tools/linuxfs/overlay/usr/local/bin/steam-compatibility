@@ -184,7 +184,9 @@ dd_component_rows() {
       rows[++count] = $0
       scopes[count] = $1
       comps[count] = $4
-      if ($1 == app) specific[$4] = 1
+      if (($4 == "dxvk" || $4 == "vkd3d") && match($5, "/(aarch64|x86_64|i386)-windows/"))
+        comps[count] = $4 SUBSEP substr($5, RSTART, RLENGTH)
+      if ($1 == app) specific[comps[count]] = 1
     }
     END {
       for (i = 1; i <= count; i++)

@@ -765,12 +765,12 @@ class ComponentUpdatesTest {
 
       val generator = generateSequence(File("").absoluteFile) { it.parentFile }
         .map { File(it, "tools/linuxfs/overlay/usr/local/bin/steam-compatibility") }.first { it.isFile }
-      fun runGuest(vararg command: String) {
+      fun runGuest(vararg command: String, game: String = app) {
         val log = File(home, "wrapper.log")
         val process = ProcessBuilder(*command).redirectErrorStream(true).redirectOutput(log).apply {
           environment().keys.retainAll(setOf("PATH", "LANG"))
           environment()["HOME"] = home.absolutePath
-          environment()["STEAM_COMPAT_DATA_PATH"] = "/compatdata/$app"
+          environment()["STEAM_COMPAT_DATA_PATH"] = "/compatdata/$game"
         }.start()
         try {
           assertTrue("Wrapper timed out", process.waitFor(30, java.util.concurrent.TimeUnit.SECONDS))
@@ -782,15 +782,29 @@ class ComponentUpdatesTest {
       runGuest(generator.path, steam.path)
       val wrapper = File(tool, "droiddeck-proton-wrap")
       wrapper.writeText(wrapper.readText().replace("/usr/local/bin/droiddeck-fex", "/bin/true"))
-      fun launch() {
+      fun launch(game: String = app) {
         // The test host has no guest root mount.
         table.writeText(table.readText().replace("\t/root/", "\t${home.absolutePath}/"))
-        runGuest("bash", wrapper.path, "waitforexitandrun", "game.exe")
+        runGuest("bash", wrapper.path, "waitforexitandrun", "game.exe", game = game)
       }
       launch()
       for ((comp, relative) in graphics) {
         assertEquals("selected $comp", File(tool, "files/lib/wine/$relative").readText())
         assertEquals("32-bit $comp", File(tool, "files/lib/wine/${relative.replace("x86_64", "i386")}").readText())
+      }
+      wcp(context, "arm-only.wcp", mapOf(
+        "profile.json" to JSONObject().put("type", "DXVK-Linux").toString().toByteArray(),
+        "files/lib/wine/dxvk/aarch64-windows/dxgi.dll" to "ARM".toByteArray(),
+        "files/lib/wine/dxvk/i386-windows/dxgi.dll" to "shared".toByteArray(),
+      ))
+      val otherGame = "301"
+      ComponentsManager.setGameComponent(context, otherGame, "dxvk", "arm-only.wcp") { false }
+      launch(otherGame)
+      assertEquals("original dxvk", File(tool, "files/lib/wine/dxvk/x86_64-windows/dxgi.dll").readText())
+      assertEquals("shared", File(tool, "files/lib/wine/dxvk/i386-windows/dxgi.dll").readText())
+      launch()
+      for ((comp, relative) in graphics) {
+        assertEquals("selected $comp", File(tool, "files/lib/wine/$relative").readText())
         ComponentsManager.setGameComponent(context, app, comp, null) { false }
       }
       launch()
@@ -798,15 +812,14 @@ class ComponentUpdatesTest {
         assertEquals("original $comp", File(tool, "files/lib/wine/$relative").readText())
         assertFalse(File(tool, "files/lib/wine/${relative.replace("x86_64", "i386")}").exists())
       }
-      wcp(context, "arm-only.wcp", mapOf(
-        "profile.json" to JSONObject().put("type", "DXVK-Linux").toString().toByteArray(),
-        "files/lib/wine/dxvk/aarch64-windows/dxgi.dll" to "ARM".toByteArray(),
-        "files/lib/wine/dxvk/i386-windows/dxgi.dll" to "shared".toByteArray(),
-      ))
-      ComponentsManager.setGameComponent(context, app, "dxvk", "arm-only.wcp") { false }
+      val toolId = ComponentsManager.protons(context).single { it.dir == tool }.id
+      ComponentsManager.swap(context, toolId, "dxvk.wcp")
+      launch(otherGame)
+      assertEquals("selected dxvk", File(tool, "files/lib/wine/dxvk/x86_64-windows/dxgi.dll").readText())
+      assertEquals("shared", File(tool, "files/lib/wine/dxvk/i386-windows/dxgi.dll").readText())
+      ComponentsManager.swap(context, toolId, "arm-only.wcp")
       launch()
       assertEquals("original dxvk", File(tool, "files/lib/wine/dxvk/x86_64-windows/dxgi.dll").readText())
-      assertEquals("shared", File(tool, "files/lib/wine/dxvk/i386-windows/dxgi.dll").readText())
     }
 
     @Test fun aDirectGraphicsSwapDoesNotInstallOrRemoveTheOtherToolsDlls() {

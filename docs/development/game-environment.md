@@ -90,13 +90,16 @@ walk cannot inspect the original file, it keeps the record for a later retry.
 
 The launch table selects DXVK and VKD3D-Proton DLLs from `x86_64-windows`
 for x86-64 Proton and `aarch64-windows` for ARM64 Proton. Both use
-`i386-windows` for 32-bit DLLs. A package for the other architecture
-does not request removal of the tool's 64-bit DLLs.
+`i386-windows` for 32-bit DLLs. A game package that omits an architecture
+uses the Default DLLs for that architecture. If Default also omits it,
+the wrapper restores the saved Proton build's files, not the previous game's.
 
 Launches can read the same x86-64 Proton tool concurrently. A launch that
 applies component selections needs exclusive access. If the tool is busy,
 retry after the other launch exits. If installation stops partway through,
-retry with the full selection. The wrapper checks the staged file hashes
+retry with the full selection. If the system PowerVR runtime skips a pending
+DXVK repair, switch back to a driver that applies DXVK first.
+The wrapper checks the staged file hashes
 and does not start FEX with an incomplete batch.
 
 **Reset game profile** removes all overrides owned by the selected game: Proton,
