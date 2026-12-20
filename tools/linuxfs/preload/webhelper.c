@@ -90,16 +90,29 @@ static int started_by_its_own_app(const char *path) {
   return same;
 }
 
+static int kpad_chromium(const char *path, char *const envp[]) {
+  const char *model = env_value(envp, "DD_DEVICE_NAME");
+  const char *driver = env_value(envp, "DD_OPEN_DRIVER");
+  const char *base = strrchr(path, '/');
+  return model && !strcmp(model, "25079RPDCC") && driver && !strcmp(driver, "1") &&
+         !strcmp(base ? base + 1 : path, "chromium");
+}
+
 static char *const *chromium_argv(const char *path, char *const argv[], char *const envp[]) {
   if (!path || !argv || !argv[0]) return argv;
   int argc = 0, sandbox = 1, switches = 1, render_node = 0, headless = 0;
   const char *platform = NULL;
+  int gpu_choice = 0;
   for (; argv[argc]; argc++) {
     if (!argc) continue;
     const char *arg = argv[argc];
     if (!strcmp(arg, "--no-sandbox")) sandbox = 0;
     if (!strcmp(arg, "--")) switches = 0;
     if (!switches) continue;
+    if (!strncmp(arg, "--enable-gpu", 12) || !strncmp(arg, "--disable-gpu", 13) ||
+        !strncmp(arg, "--use-angle", 11) || !strncmp(arg, "--use-gl", 8) ||
+        !strncmp(arg, "--use-vulkan", 12) || !strcmp(arg, "--disable-software-rasterizer"))
+      gpu_choice = 1;
     if (!strncmp(arg, "--type=", 7)) return argv;
     if (!strncmp(arg, "--ozone-platform=", 17) || !strcmp(arg, "--ozone-platform")) platform = arg;
     if (!strncmp(arg, "--render-node-override=", 23) || !strcmp(arg, "--render-node-override")) render_node = 1;
@@ -115,13 +128,17 @@ static char *const *chromium_argv(const char *path, char *const argv[], char *co
   int skip_render_probe = desktop && !headless && !render_node &&
                           (!platform || !strcmp(platform, "--ozone-platform=wayland"));
   if (!sandbox && !ozone && !skip_render_probe) return argv;
-  char **out = calloc((size_t)argc + 4, sizeof *out);
+  // On the Redmi K Pad, Chromium can lose its first WebGL context when the
+  // window becomes visible. Keep WebGL accelerated and only change composition.
+  int stable_start = skip_render_probe && !platform && !gpu_choice && kpad_chromium(path, envp);
+  char **out = calloc((size_t)argc + 5, sizeof *out);
   if (!out) return argv;
   int n = 0;
   out[n++] = argv[0];
   if (sandbox) out[n++] = (char *)"--no-sandbox";
   if (ozone) out[n++] = (char *)ozone;
   if (skip_render_probe) out[n++] = (char *)"--render-node-override=";
+  if (stable_start) out[n++] = (char *)"--disable-gpu-compositing";
   for (int i = 1; i < argc; i++) out[n++] = argv[i];
   return out;
 }

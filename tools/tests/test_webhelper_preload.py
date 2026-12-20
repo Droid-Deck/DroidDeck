@@ -182,6 +182,30 @@ class WebhelperPreloadTest(unittest.TestCase):
         self.assertEqual(self.argv(chrome, session=desktop, node_child=True), [chrome])
         self.assertEqual(self.argv("/usr/bin/true", session=desktop), ["/usr/bin/true"])
 
+    def test_kpad_native_chromium_keeps_webgl_on_the_auto_wayland_route(self):
+        app = self.chromium("kpad", "chromium")
+        desktop = {"DD_MALI_RENDER_STANDIN": "1", "XDG_SESSION_TYPE": "wayland", "WAYLAND_DISPLAY": "wayland-1",
+                   "DD_OPEN_DRIVER": "1", "DD_DEVICE_NAME": "25079RPDCC"}
+        flag = "--disable-gpu-compositing"
+        out = self.argv(app, "--new-window", session=desktop)
+        self.assertIn(flag, out)
+        self.assertIn("--ozone-platform=wayland", out)
+        self.assertIn("--render-node-override=", out)
+        self.assertNotIn("--disable-gpu", out)
+        self.assertEqual(self.argv(app, flag, session=desktop).count(flag), 1)
+        for override in ("--ozone-platform=x11", "--ozone-platform=wayland", "--render-node-override=/dev/dri/renderD129",
+                         "--headless", "--type=gpu-process", "--use-angle=vulkan", "--use-gl=desktop",
+                         "--disable-gpu", "--enable-gpu-compositing", "--disable-software-rasterizer"):
+            with self.subTest(override=override):
+                out = self.argv(app, override, session=desktop)
+                self.assertNotIn(flag, out)
+                self.assertIn(override, out)
+        for change in ({"DD_DEVICE_NAME": "other"}, {"DD_OPEN_DRIVER": "0"}, {"DD_MALI_RENDER_STANDIN": "0"},
+                       {"GAMESCOPE_WAYLAND_DISPLAY": "gamescope-0"}, {"DD_DESKTOP_GPU_CHILD": "1"}):
+            with self.subTest(change=change):
+                self.assertNotIn(flag, self.argv(app, session={**desktop, **change}))
+        self.assertNotIn(flag, self.argv(self.chromium("other", "electron"), session=desktop))
+
     def test_nested_sessions_and_desktops_without_a_wayland_socket_keep_x11(self):
         chrome = self.chromium("mali-nested", "chrome")
         session = {"DD_MALI_RENDER_STANDIN": "1", "XDG_SESSION_TYPE": "wayland"}
