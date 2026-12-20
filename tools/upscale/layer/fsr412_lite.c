@@ -827,7 +827,7 @@ static void *l4_npu_exec_worker(void *arg) {
             const int prepass_timeout = !gpu_ready;
             if (exec_ok) { exec_fail_run = 0u; timeout_run = 0u; }
             else if (prepass_timeout) timeout_run++;
-            else exec_fail_run++;
+            else { exec_fail_run++; timeout_run = 0u; }
             int has_out = c->npu_stop ? 0 : l4_npu_settle_out(c, slot, seq, epoch, gpu_ready && c->npu_qnn, exec_ok);
             if (timeout_run >= L4_NPU_FAIL_MAX) {
                 __atomic_store_n(&c->npu_out_ready, 0, __ATOMIC_RELEASE);
