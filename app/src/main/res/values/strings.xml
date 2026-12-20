@@ -3528,8 +3528,6 @@
     <string name="edit_target">Target</string>
     <string name="edit_start_in">Start in</string>
     <string name="edit_launch_options">Launch options</string>
-    <string name="slayspire2_startup_workaround">Try startup workaround</string>
-    <string name="slayspire2_startup_workaround_hint">If the game closes at startup, try launching without its screen reader support. Review and save the launch option to apply it.</string>
     <string name="edit_launch_options_steam_hint">Shared with Steam\'s Properties: a change in either one shows in both.</string>
     <string name="edit_launch_options_not_saved">Could not save the launch options to Steam. Try again.</string>
     <string name="edit_launch_options_desktop">Steam may be open in the desktop session. Change the launch options in its Properties, or close the session first.</string>

@@ -1115,6 +1115,43 @@ class SystemGraphicsLaunchTest(unittest.TestCase):
             self.assertEqual(actual_env["DD_SYNC_PACK"], "selected")
 
 
+class SlayTheSpire2LaunchTest(unittest.TestCase):
+    def test_automatic_flag_reaches_the_real_proton_launch_entry_point(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            home = Path(tmp)
+            proton = home / "proton"
+            proton.write_text("#!" + sys.executable + "\nimport json, sys\nprint(json.dumps(sys.argv[1:]))\n")
+            proton.chmod(0o755)
+            cases = (
+                ("2868840", "waitforexitandrun", r"C:\Games\Slay the Spire 2\SlayTheSpire2.exe",
+                 [], ["--accessibility", "disabled"]),
+                ("2868840", "waitforexitandrun", "/games/Slay the Spire 2/SlayTheSpire2.exe",
+                 ["--accessibility", "always", "--rendering-driver", "vulkan", "--accessibility=auto",
+                  "--", "--accessibility", "mod value"],
+                 ["--rendering-driver", "vulkan", "--accessibility", "disabled", "--", "--accessibility", "mod value"]),
+                ("2868840", "waitforexitandrun", "SlayTheSpire2.exe",
+                 ["--accessibility", "disabled", "++", "a b"],
+                 ["--accessibility", "disabled", "++", "a b"]),
+                ("2868840", "waitforexitandrun", "SlayTheSpire2.exe",
+                 ["--accessibility", "--no-vsync"],
+                 ["--no-vsync", "--accessibility", "disabled"]),
+                ("42", "waitforexitandrun", "SlayTheSpire2.exe", [], []),
+                ("2868840", "waitforexitandrun", "setup.exe", [], []),
+                ("2868840", "waitforexitandrun", "SlayTheSpire2.x86_64", [], []),
+                ("2868840", "run", "SlayTheSpire2.exe", [], []),
+            )
+            for app_id, verb, exe, args, expected in cases:
+                with self.subTest(app_id=app_id, verb=verb, exe=exe, args=args):
+                    result = subprocess.run(
+                        [sys.executable, str(BIN / "droiddeck-game-env"), str(proton), verb, exe, *args],
+                        env={"HOME": tmp, "PATH": os.defpath, "DROIDDECK_FASTEST_CORES": "0",
+                             "STEAM_COMPAT_DATA_PATH": str(home / "compatdata" / app_id)},
+                        text=True, capture_output=True,
+                    )
+                    self.assertEqual(result.returncode, 0, result.stderr)
+                    self.assertEqual(json.loads(result.stdout), [verb, exe, *expected])
+
+
 class GameDebugLoggingTest(unittest.TestCase):
     def test_maintenance_precision_survives_run_with_performance_game_settings(self):
         with tempfile.TemporaryDirectory() as tmp:

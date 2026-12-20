@@ -605,6 +605,27 @@ def nvapi_off(env):
     return "NVAPI and nvcuda off (no NVIDIA driver; Proton cannot read /proc/modules to see that)"
 
 
+def slay_the_spire_2_launch(command, app_id):
+    if (app_id != "2868840" or len(command) < 3 or command[1] != "waitforexitandrun"
+            or os.path.basename(command[2].replace("\\", "/")).lower() != "slaythespire2.exe"):
+        return command
+    # Work around the Windows game's Godot accessibility initialization crash.
+    # Edit only engine arguments, not game/mod arguments after Godot's separator.
+    args = command[3:]
+    end = next((i for i, arg in enumerate(args) if arg in ("--", "++")), len(args))
+    engine = []
+    i = 0
+    while i < end:
+        arg = args[i]
+        i += 1
+        if arg == "--accessibility":
+            if i < end and not args[i].startswith("-"):
+                i += 1
+        elif not arg.startswith("--accessibility="):
+            engine.append(arg)
+    return command[:3] + engine + ["--accessibility", "disabled"] + args[end:]
+
+
 def skip_red_launcher(command):
     if len(command) > 2 and os.path.basename(command[2]).lower() == "redprelauncher.exe":
         game = os.path.join(os.path.dirname(command[2]), "bin", "x64", "Cyberpunk2077.exe")
@@ -2610,6 +2631,7 @@ def main():
             for note in notes:
                 print("droiddeck-game-env: " + note, file=sys.stderr)
             command += extra
+            command = slay_the_spire_2_launch(command, app_id)
             for key, value in companion_env.items():
                 own = fixes.get(key)
                 fixes[key] = own + ";" + value if key == "WINEDLLOVERRIDES" and own else value

@@ -273,8 +273,6 @@ private fun ArtOnlyEditor(
     if (logoOpen && loaded != null) LogoPositionHost(chosen, arts, loaded, onBack = { logoOpen = false }, onCloseAll = { logoOpen = false; close() }) { version++; onChanged() }
 }
 
-private data class LaunchOptionsEdit(val before: String, val initial: String)
-
 @Composable
 internal fun SteamLaunchOptionsPanel(appId: Int) {
     val app = LocalContext.current.applicationContext
@@ -282,7 +280,7 @@ internal fun SteamLaunchOptionsPanel(appId: Int) {
     val scope = rememberCoroutineScope()
     var options by remember(appId) { mutableStateOf<String?>(null) }
     var version by remember(appId) { mutableIntStateOf(0) }
-    var editing by remember(appId) { mutableStateOf<LaunchOptionsEdit?>(null) }
+    var editing by remember(appId) { mutableStateOf<String?>(null) }
     var saving by remember(appId) { mutableStateOf(false) }
     var loading by remember(appId) { mutableStateOf(false) }
     var error by remember(appId) { mutableStateOf<Int?>(null) }
@@ -306,21 +304,7 @@ internal fun SteamLaunchOptionsPanel(appId: Int) {
         MenuItem(
             stringResource(R.string.edit_launch_options), checked = false, enabled = value != null && !saving && !loading,
             detail = if (value == null || saving || loading) "…" else value.ifEmpty { "—" },
-        ) { if (!saving && !loading) options?.let { editing = LaunchOptionsEdit(it, it) } }
-        val workaround = value?.let { SteamLaunchOptions.startupWorkaround(appId, it) }
-        if (value != null && workaround != null) {
-            MenuItem(
-                stringResource(R.string.slayspire2_startup_workaround),
-                checked = false,
-                enabled = !saving && !loading,
-            ) { if (!saving && !loading) editing = LaunchOptionsEdit(value, workaround) }
-            Text(
-                stringResource(R.string.slayspire2_startup_workaround_hint),
-                fontSize = 12.sp,
-                color = colors.onSurfaceVariant,
-                modifier = Modifier.padding(start = 4.dp),
-            )
-        }
+        ) { if (!saving && !loading) options?.let { editing = it } }
         val message = error
         Text(
             stringResource(message ?: R.string.edit_launch_options_steam_hint),
@@ -329,13 +313,13 @@ internal fun SteamLaunchOptionsPanel(appId: Int) {
             modifier = Modifier.padding(start = 4.dp),
         )
     }
-    val edit = editing
-    if (edit != null) TextEntryDialog(stringResource(R.string.edit_launch_options), edit.initial, onDismiss = { editing = null }) { value ->
-        if (saving || value == edit.before.trim()) return@TextEntryDialog
+    val before = editing
+    if (before != null) TextEntryDialog(stringResource(R.string.edit_launch_options), before, onDismiss = { editing = null }) { value ->
+        if (saving || value == before.trim()) return@TextEntryDialog
         saving = true
         scope.launch {
             try {
-                val saved = withContext(Dispatchers.IO) { SteamLaunchOptions.set(app, appId, value, edit.before) }
+                val saved = withContext(Dispatchers.IO) { SteamLaunchOptions.set(app, appId, value, before) }
                 error = when (saved) {
                     SteamLaunchOptions.Saved.YES -> null
                     SteamLaunchOptions.Saved.DESKTOP -> R.string.edit_launch_options_desktop
