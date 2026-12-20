@@ -507,8 +507,16 @@ def still_pages(root):
     return True
 
 
+def session_size():
+    for names in (("DD_GAME_WIDTH", "DD_GAME_HEIGHT"), ("DD_WIDTH", "DD_HEIGHT")):
+        width, height = os.environ.get(names[0], ""), os.environ.get(names[1], "")
+        if width.isdigit() and height.isdigit() and int(width) > 0 and int(height) > 0:
+            return width, height
+    return "", ""
+
+
 def desktop_size():
-    width, height = os.environ.get("DD_WIDTH", ""), os.environ.get("DD_HEIGHT", "")
+    width, height = session_size()
     if width.isdigit() and height.isdigit() and 0 < int(width) <= 7680 and 0 < int(height) <= 4320:
         return int(width), int(height)
     return 1280, 720
@@ -1042,7 +1050,7 @@ def desktop_gpu():
 def proton_options():
     if os.environ.get("DD_DESKTOP") == "1" and not os.environ.get("DD_DESKTOP_GPU_CHILD"):
         return ["--window"]
-    width, height = os.environ.get("DD_WIDTH", ""), os.environ.get("DD_HEIGHT", "")
+    width, height = session_size()
     options = ["--desktop", "%sx%s" % (width, height)] if width.isdigit() and height.isdigit() else []
     game = os.environ.get("SteamGameId", "")
     return options + (["--game-id", game] if game.isdigit() and game != "0" else [])

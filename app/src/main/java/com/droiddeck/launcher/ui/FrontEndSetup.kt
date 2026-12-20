@@ -1201,6 +1201,7 @@ internal fun GameSettingsMenus(host: MenuHost, game: com.droiddeck.launcher.fron
     val sync = current?.let { runCatching { com.droiddeck.launcher.core.GameEnvironment.gameSync(it, scope) }.getOrNull() }
     val ready = current != null && !state.saving
     val launcher = game.library == com.droiddeck.launcher.frontend.Library.EPIC_LAUNCHER
+    val battleNet = game.library == com.droiddeck.launcher.frontend.Library.BATTLENET_LAUNCHER
     fun save(change: (android.content.Context) -> com.droiddeck.launcher.core.GameEnvironment.Config?) = state.save(change)
     val key = GAME_SETTINGS_MENU
     val fexKey = "game-settings-fex"
@@ -1319,7 +1320,7 @@ internal fun GameSettingsMenus(host: MenuHost, game: com.droiddeck.launcher.fron
             val on = !noSteam
             save { com.droiddeck.launcher.session.GameEnvironmentStore.setGameNoSteam(it, scope, on) }
         }
-        if (noSteam) MenuItem(
+        if (noSteam || battleNet) MenuItem(
             stringResource(R.string.game_res_title), checked = false, enabled = ready,
             detail = resolutionLabel(resolution),
             trailing = { Text("›", fontSize = 16.sp, color = colors.onSurfaceVariant) },
