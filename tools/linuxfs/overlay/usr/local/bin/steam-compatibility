@@ -33,8 +33,8 @@ ARM64_TOOL_DEPENDENCIES = (("1826330", "Proton EasyAntiCheat Runtime"),
 # default set to a tool built from it, or while no own Proton build is installed.
 VALVE_PROTON_ENV = "DD_VALVE_PROTON"
 # Linux builds that bundle an arm64 binary their launcher starts; Steamworks offers no arm64
-# launch-option architecture, so appinfo cannot say so (#1774).
-FEX_DEFAULT_APPS = frozenset({"4385780"})
+# launch-option architecture, so appinfo cannot say so (#1774, #2785).
+FEX_DEFAULT_APPS = frozenset({"427520", "4385780"})
 FULLY_INSTALLED = 4
 UPDATE_REQUIRED = 2
 REQUEST_HANDOFF_SECONDS = 30
@@ -703,16 +703,105 @@ dd_game_cpus
 # Fossilize follows the runtime's pipeline creation into an invalid jump; the runtime keeps its own pipeline cache.
 export DISABLE_VK_LAYER_VALVE_steam_fossilize_1=1
 data=${STEAM_COMPAT_DATA_PATH:-$HOME/.local/share/machlator/${SteamAppId:-0}}/machlator
+cloud=${DD_MACHLATOR_CLOUD:-/usr/local/bin/droiddeck-machlator-cloud}
+account=
+if [ "${SteamAppId:-}" = 1091500 ]; then
+  login=$(printf %s "${SteamAppUser:-}" | sha256sum | cut -d' ' -f1)
+  # Let the guest resolve env before clearing the preload that translates guest paths.
+  account=$(env LD_PRELOAD= "$cloud" account)
+  if [ -z "$account" ] && [ -n "${SteamAppUser:-}" ]; then
+    for home in "$data" "$data"-*; do
+      [ "$(cat "$home/windows-cloud/login" 2>/dev/null)" = "$login" ] || continue
+      account=$(cat "$home/windows-cloud/account" 2>/dev/null)
+      break
+    done
+  fi
+  if [[ $account =~ ^[0-9]{17}$ ]]; then
+    if [ "$(cat "$data/windows-cloud/account" 2>/dev/null)" != "$account" ]; then
+      data=$data-$account
+    fi
+  else
+    account=
+    data=$data-offline-$login
+  fi
+fi
 mkdir -p "$data/logs"
 if [ -z "${MACHLATOR_STEAM_LIBDIR:-}" ] && [ -f "${STEAM_COMPAT_CLIENT_INSTALL_PATH:-$HOME/.local/share/Steam}/linuxarm64/steamclient.so" ]; then
   export MACHLATOR_STEAM_LIBDIR=${STEAM_COMPAT_CLIENT_INSTALL_PATH:-$HOME/.local/share/Steam}/linuxarm64
 fi
+if [ -z "$account" ]; then
+  [ -z "${SteamAppId:-}" ] ||
+    echo "$SteamAppId $$ $(sed 's/.*) //' /proc/$$/stat | cut -d' ' -f20)" >> "${DD_MACHLATOR_APPS:-/tmp/droiddeck-machlator-apps}"
+  exec ${DD_TASKSET:-} @RUNTIME@ --data "$data" "$@" > "$data/logs/last-run.txt" 2>&1
+fi
+# A stop reaches whichever of the sync, the game or the sync after it is running.
+child=
+stopped=
+trap 'stopped=1; [ -z "$child" ] || kill -TERM "$child" 2>/dev/null' TERM INT HUP
+started() {
+  child=$1
+  [ -z "$stopped" ] || kill -TERM "$child" 2>/dev/null
+}
+reap() {
+  while :; do
+    wait "$child"
+    rc=$?
+    kill -0 "$child" 2>/dev/null || break
+  done
+  child=
+}
+windows_cloud() {
+  [ -n "${SteamAppId:-}" ] && [ -x "$cloud" ] || return 0
+  env LD_PRELOAD= "$cloud" sync "$@" "$data" "$SteamAppId" >> "$data/logs/windows-cloud.txt" 2>&1 9>&- &
+  started $!
+  reap
+}
+# A sync that Steam's UI asked for runs under this lock and gives way to a waiting launch. The launch holds the lock
+# until its last sync is done, so no such sync runs beside the game.
+if command -v flock > /dev/null 2>&1 && exec 9>> "$data/logs/windows-cloud.lock"; then
+  echo $$ > "$data/logs/windows-cloud.waiting"
+  flock 9 &
+  started $!
+  reap
+  rm -f "$data/logs/windows-cloud.waiting"
+  [ -z "$stopped" ] || exit 143
+  [ "$rc" = 0 ] || exit "$rc"
+else
+  echo "Could not lock Machlator saves" >&2
+  exit 1
+fi
+windows_cloud --budget 60
+if [ -n "${SteamAppUser:-}" ] && [ "$(cat "$data/windows-cloud/account" 2>/dev/null)" = "$account" ]; then
+  printf %s "$login" > "$data/windows-cloud/login"
+fi
+[ -z "$stopped" ] || exit 143
+# This launcher's pid and start time (/proc/<pid>/stat field 22): while that process lives, the game is being played.
+playing=$(sed 's/.*) //' "/proc/$$/stat" 2>/dev/null | cut -d' ' -f20)
+[ -z "$playing" ] || [ -z "${SteamAppId:-}" ] || : > "$data/logs/windows-cloud.playing.$$.$playing"
+if [ -n "${DD_LAUNCH_DIR:-}" ] && [ -s "$data/windows-cloud/account" ]; then
+  printf %s "$data" > "$DD_LAUNCH_DIR/machlator-cloud-pending"
+fi
+${DD_TASKSET:-} @RUNTIME@ --data "$data" "$@" > "$data/logs/last-run.txt" 2>&1 9>&- &
+started $!
 # droiddeck-session passes touches through to the games listed here while their process lives (Machlator makes a
-# finger the mouse). The exec below keeps this pid and its start time (/proc/<pid>/stat field 22), which tells the game
-# from a later process given the same pid.
-[ -z "${SteamAppId:-}" ] ||
-  echo "$SteamAppId $$ $(sed 's/.*) //' /proc/$$/stat | cut -d' ' -f20)" >> "${DD_MACHLATOR_APPS:-/tmp/droiddeck-machlator-apps}"
-exec ${DD_TASKSET:-} @RUNTIME@ --data "$data" "$@" > "$data/logs/last-run.txt" 2>&1
+# finger the mouse). The game's pid and its start time (/proc/<pid>/stat field 22) tell it from a later process given
+# the same pid.
+start=$(sed 's/.*) //' "/proc/$child/stat" 2>/dev/null | cut -d' ' -f20)
+[ -z "${SteamAppId:-}" ] || [ -z "$start" ] ||
+  echo "$SteamAppId $child $start" >> "${DD_MACHLATOR_APPS:-/tmp/droiddeck-machlator-apps}"
+reap
+game_rc=$rc
+# Steam stops this launcher together with the game, so the saves are not sent from here: the session's Steam helper
+# sees that the launcher a windows-cloud.playing file names is gone, however it ended, and runs the sync. That helper
+# follows only folders whose account a sync has written down; without it, or for another folder, the sync runs here,
+# and a stop can end it.
+stopped=
+if [ -s "$data/windows-cloud/account" ] && pgrep -f droiddeck-steam-compat > /dev/null 2>&1; then
+  exit "$game_rc"
+fi
+windows_cloud
+[ "$rc" != 0 ] || rm -f "$data/logs/windows-cloud.playing.$$.$playing"
+exit "$game_rc"
 """.replace("@RUNTIME@", MAC_RUNTIME)
 
 
@@ -1553,15 +1642,20 @@ def read_game_requests(directory=None):
 
 
 def write_game_requests(requests, original, directory=None):
+    import fcntl
     path = state_path("games.json", directory)
-    try:
-        with open(path, encoding="utf-8") as f:
-            if f.read() != original:
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    # Match ProtonDefault's FileChannel lock, without holding it across Steam requests.
+    with open(state_path("games.lock", directory), "a") as lock:
+        fcntl.lockf(lock, fcntl.LOCK_EX)
+        try:
+            with open(path, encoding="utf-8") as f:
+                if f.read() != original:
+                    return False
+        except FileNotFoundError:
+            if original is not None:
                 return False
-    except OSError:
-        if original is not None:
-            return False
-    return write_json(path, {"version": 1, "games": requests})
+        return write_json(path, {"version": 1, "games": requests})
 
 
 def valid_game_request(app, request):
@@ -1570,12 +1664,15 @@ def valid_game_request(app, request):
              request["dir"] != "" and isinstance(request.get("valve"), bool)))
 
 
-def settle_game_requests(requests, state, current, catalog, missing_is_cleared=False, removed=()):
+def previous_game_requests(requests, state):
     recorded = state.get("games_applied")
     if isinstance(recorded, dict):
-        applied = dict(recorded)
-    else:
-        applied = dict(requests) if "tools" in state else {}
+        return dict(recorded)
+    return dict(requests) if "tools" in state else {}
+
+
+def settle_game_requests(requests, state, current, catalog, missing_is_cleared=False, removed=()):
+    applied = previous_game_requests(requests, state)
     by_name = {t["name"]: t for t in catalog}
     gone = removed_dirs(state, removed)
     out = dict(requests)
@@ -2023,6 +2120,17 @@ def build_fex_tool(tool_dir):
     write_changed(os.path.join(tool_dir, FEX_LAUNCHER), FEX_LAUNCHER_SH, 0o755)
 
 
+def mac_tool_name(runtime):
+    """Machlator macOS and the version MacGames staged beside the runtime ("<version> <pack>")."""
+    try:
+        with open(os.path.join(os.path.dirname(runtime), "version"), encoding="utf-8") as f:
+            words = f.read().split()
+    except OSError:
+        words = []
+    version = "".join(c for c in words[0] if c.isalnum() or c in ".-+_") if words else ""
+    return "Machlator macOS " + version if version else "Machlator macOS"
+
+
 def build_mac_tool(tool_dir, runtime=MAC_RUNTIME):
     """Registers Machlator while its runtime is staged, and takes the tool away once it is not."""
     if os.path.islink(tool_dir):
@@ -2035,7 +2143,7 @@ def build_mac_tool(tool_dir, runtime=MAC_RUNTIME):
         return False
     os.makedirs(tool_dir, exist_ok=True)
     write_changed(os.path.join(tool_dir, "toolmanifest.vdf"), MAC_MANIFEST_VDF)
-    write_changed(os.path.join(tool_dir, "compatibilitytool.vdf"), MAC_COMPAT_TOOL_VDF % (MAC_TOOL, display_name("Machlator macOS")))
+    write_changed(os.path.join(tool_dir, "compatibilitytool.vdf"), MAC_COMPAT_TOOL_VDF % (MAC_TOOL, display_name(mac_tool_name(runtime))))
     write_changed(os.path.join(tool_dir, MAC_LAUNCHER), MAC_LAUNCHER_SH, 0o755)
     return True
 

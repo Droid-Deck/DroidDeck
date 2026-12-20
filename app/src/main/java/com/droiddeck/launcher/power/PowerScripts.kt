@@ -121,7 +121,15 @@ internal object PowerScripts {
         for (line in lines) append(line, next)
         add("mv -f $next $file")
         if (!launch) return@buildList
-        append("while [ -e /proc/$pid ] && [ -e $marker ]; do sleep 2; done; [ -e $marker ] && sh $file; rm -f $marker $file $loop", loop)
+        // The wait reads a FIFO nothing writes to, so it forks no sleep every two seconds; a read that returns at once
+        // (the FIFO could not be made or opened) falls back to sleep rather than spinning.
+        val fifo = "$loop.p"
+        append(
+            "mkfifo $fifo 2>/dev/null; while [ -e /proc/$pid ] && [ -e $marker ]; do s=\$SECONDS; " +
+                "read -t 2 x <> $fifo 2>/dev/null; [ \$SECONDS -gt \$s ] || sleep 2; done; " +
+                "[ -e $marker ] && sh $file; rm -f $marker $file $loop $fifo",
+            loop,
+        )
         add("setsid sh $loop </dev/null >/dev/null 2>&1 &")
     }
 }

@@ -11,6 +11,7 @@
 #include <android/native_window_jni.h>
 #include <android/hardware_buffer_jni.h>
 #include "vk_present.h"
+#include "vsync_idle.h"
 #include "droiddeck_ext.h"
 #include "ahb_swapchain.h"
 #include "sc_layer.h"
@@ -786,6 +787,7 @@ Java_com_droiddeck_launcher_wayland_WaylandCompositor_nativeSetRenderOnCommit(JN
 JNIEXPORT void JNICALL
 Java_com_droiddeck_launcher_wayland_WaylandCompositor_nativeSetBlackFrameInsertion(JNIEnv *env, jclass clazz, jboolean on) {
     g_bfi = on ? 1 : 0;
+    droiddeck_vsync_wake();
     __android_log_print(ANDROID_LOG_INFO, TAG, "black frame insertion %s", on ? "requested" : "off");
 }
 

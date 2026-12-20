@@ -286,7 +286,7 @@ static int copy_of_memfd(int src, int flags) {
     if (name_len >= 10 && strcmp(name + name_len - 10, " (deleted)") == 0) name[name_len -= 10] = '\0';
     if (name_len > 249) name[249] = '\0';
     struct stat st;
-    if (call_orig_syscall(SYS_fstat, (unsigned long)src, (unsigned long)&st, 0, 0, 0, 0) != 0 || !S_ISREG(st.st_mode)) return -1;
+    if (call_orig_syscall(SYS_fstat, (unsigned long)src, (unsigned long)&st, 0, 0, 0, 0) != 0 || !S_ISREG(st.st_mode) || st.st_size == 0) return -1;
     long seals = call_orig_syscall(SYS_fcntl, (unsigned long)src, F_GET_SEALS, 0, 0, 0, 0);
     if (seals < 0 || ((seals & F_SEAL_SEAL) && !(seals & F_SEAL_WRITE))) return -1;
     unsigned long mfd_flags = MFD_ALLOW_SEALING | ((flags & O_CLOEXEC) ? MFD_CLOEXEC : 0);
@@ -372,7 +372,7 @@ int openat(int dirfd, const char *pathname, int flags, ...) {
     static int (*orig_openat)(int, const char *, int, ...) = NULL;
     if (!orig_openat) orig_openat = (int (*)(int, const char *, int, ...))dlsym(RTLD_NEXT, "openat");
     init_ddnatv_hook();
-    DDNATV_AT_REMAP(dirfd, pathname);
+    DDNATV_AT_LOOKUP(dirfd, pathname, (flags & (O_ACCMODE | O_TRUNC)) == O_RDONLY && !open_needs_mode(flags));
     char exe_buf[PATH_MAX];
     if (is_proc_self_exe(pathname)) {
         if (g_real_exe[0] != '\0') {
@@ -813,7 +813,7 @@ int fstatat(int dirfd, const char *pathname, struct stat *statbuf, int flags) {
     static int (*orig_fstatat)(int, const char *, struct stat *, int) = NULL;
     if (!orig_fstatat) orig_fstatat = (int (*)(int, const char *, struct stat *, int))dlsym(RTLD_NEXT, "fstatat");
     const char *given = pathname;
-    DDNATV_AT_REMAP(dirfd, pathname);
+    DDNATV_AT_LOOKUP(dirfd, pathname, 1);
     char buf[PATH_MAX];
     const char *target = (pathname && pathname[0] == '/') ? ((flags & AT_SYMLINK_NOFOLLOW) ? rewrite_path : rewrite_path_follow)(pathname, buf, sizeof(buf)) : pathname;
     int ret = orig_fstatat ? orig_fstatat(dirfd, target, statbuf, flags) : -1;

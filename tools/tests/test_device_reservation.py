@@ -1,5 +1,7 @@
 import json
+import subprocess
 import sys
+import tempfile
 import unittest
 from pathlib import Path
 from unittest.mock import patch
@@ -23,6 +25,54 @@ class ReservationTest(unittest.TestCase):
                 lease.change(self.state, 105, 1005, "linux", action)
         self.assertFalse(self.take("linux"))
         self.assertNotIn("id", lease.public(self.state, 110, 900))
+
+    @unittest.skipUnless(sys.platform.startswith("linux"), "executes the device guard with procfs")
+    def test_bounded_dispatch_rechecks_revision_policy_boot_and_expiry(self):
+        with tempfile.TemporaryDirectory() as root, patch.dict(lease.os.environ, DD_LEASE="owner"):
+            policy = Path(root, "personal")
+            saved = Path(root, "state")
+            now = int(float(Path("/proc/uptime").read_text().split()[0]))
+            self.state["boot"] = Path("/proc/sys/kernel/random/boot_id").read_text().strip()
+            self.state["lease"].update(id=lease.hashlib.sha256(b"owner").hexdigest(), until=now+100)
+            with patch.object(lease, "ROOT", root), patch.object(lease, "CONTROL", str(policy)), \
+                    patch.object(lease, "snapshot", return_value=("rev", self.state, now, 1000)), \
+                    patch.object(lease.subprocess, "run") as dispatch:
+                lease.bounded_shell("adb", "device", "echo 'ready'", 60)
+                self.assertEqual(dispatch.call_args.kwargs["timeout"], 70)
+                self.assertFalse(dispatch.call_args.kwargs["capture_output"])
+                script = dispatch.call_args.args[0][-1]
+
+            def run(text):
+                return subprocess.run(["sh", "-c", text], capture_output=True, text=True).stdout
+
+            saved.write_text("rev\n")
+            self.assertEqual(run(script), "ready\n")
+            saved.write_text("successor\n")
+            self.assertEqual(run(script), "")
+            saved.write_text("rev\n")
+            policy.write_text("request")
+            self.assertEqual(run(script), "")
+            policy.unlink()
+            self.assertEqual(run(script.replace(self.state["boot"], "old")), "")
+            self.assertEqual(run(script.replace(f"-le {now+35}", "-le 0")), "")
+            self.assertEqual(self.state["lease"]["beat"], 100)
+
+    def test_new_work_refusal_leaves_expiry_and_heartbeat_alone(self):
+        for reason in ({"_requested": True}, {"queue": [{"owner": "next"}]}, {"_personal": {}}):
+            state = dict(self.state, **reason)
+            before = dict(state["lease"])
+            with self.assertRaises(lease.LeaseError):
+                lease.change(state, 900, 1800, "windows", "admit")
+            self.assertEqual(before, state["lease"])
+        self.state["lease"]["human"] = True
+        self.assertTrue(lease.change(self.state, 760, 1660, "windows", "admit", seconds=220))
+        with self.assertRaisesRegex(lease.LeaseError, "ending soon"):
+            lease.change(self.state, 760, 1660, "windows", "admit", seconds=480)
+        self.assertEqual(self.state["lease"]["until"], 1000)
+        for now in (761, 880, 910):
+            with self.assertRaisesRegex(lease.LeaseError, "ending soon"):
+                lease.change(self.state, now, now + 900, "windows", "admit", seconds=220)
+            self.assertEqual(self.state["lease"]["until"], 1000)
 
     def test_watermark_shows_task_without_changing_cli_identity(self):
         self.state["lease"].update(owner="Claude@desktop/abc", purpose="  Library\nratings ", pr=4114, hidden=140)

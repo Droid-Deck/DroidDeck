@@ -70,6 +70,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.foundation.shape.CircleShape
@@ -276,6 +277,10 @@ private fun RailItem(
     val focused by src.collectIsFocusedAsState()
     val hovered by src.collectIsHoveredAsState()
     val pressed by src.collectIsPressedAsState()
+    if (frontFocus != null) DisposableEffect(key) {
+        frontFocus.railAttached[key] = (frontFocus.railAttached[key] ?: 0) + 1
+        onDispose { frontFocus.railAttached[key] = (frontFocus.railAttached[key] ?: 1) - 1 }
+    }
     if (frontFocus != null) LaunchedEffect(focused) {
         if (focused) {
             frontFocus.focusedRail = key
