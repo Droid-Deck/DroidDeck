@@ -102,7 +102,7 @@ class SteamQamTest {
         assertTrue(script.contains("new MutationObserver"))
         assertTrue(script.contains("attributeFilter: ['class', 'style']"))
         assertTrue(script.contains("document.getAnimations().some(a => a.playState === 'running')"))
-        assertTrue(script.contains("if (!c.dirty && c.w === w && c.h === h && c.d === d)"))
+        assertTrue(script.contains("if (!c.dirty && c.w === w && c.h === h && c.d === d && c.css === css)"))
         assertTrue(script.contains("c.css === css"))
         assertTrue(script.contains("c.css = css; c.right = right; c.dirty = animating;"))
         assertTrue(script.contains("addEventListener('resize', c.resize)"))
