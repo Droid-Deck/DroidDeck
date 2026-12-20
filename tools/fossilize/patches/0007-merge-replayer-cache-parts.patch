@@ -1,17 +1,18 @@
 diff --git a/cli/fossilize_replay.cpp b/cli/fossilize_replay.cpp
-index 4134e9b..398e036 100644
+index 4134e9b..e1e54c9 100644
 --- a/cli/fossilize_replay.cpp
 +++ b/cli/fossilize_replay.cpp
-@@ -55,6 +55,8 @@
+@@ -55,6 +55,9 @@
  #include <utility>
  #include <map>
  #include <assert.h>
 +#include <dirent.h>
++#include <errno.h>
 +#include <stdio.h>
  
  #ifdef FOSSILIZE_REPLAYER_SPIRV_VAL
  #include "spirv-tools/libspirv.hpp"
-@@ -3814,6 +3816,76 @@ static void log_faulty_pipelines(ExternalReplayer &replayer)
+@@ -3814,6 +3817,102 @@ static void log_faulty_pipelines(ExternalReplayer &replayer)
  	                     &ExternalReplayer::get_faulty_raytracing_pipelines, "raytracing");
  }
  
@@ -29,6 +30,37 @@ index 4134e9b..398e036 100644
 +{
 +	return text.size() == 2 * VK_UUID_SIZE &&
 +	       std::all_of(text.begin(), text.end(), [](char c) { return (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f'); });
++}
++
++static bool merge_parts_into(const std::string &target, const std::vector<std::string> &paths)
++{
++	std::string staged = target + ".merge";
++	remove(staged.c_str());
++	errno = 0;
++	FILE *existing = fopen(target.c_str(), "rb");
++	if (existing)
++	{
++		fclose(existing);
++		if (!copy_file_contents(target, staged))
++		{
++			remove(staged.c_str());
++			return true;
++		}
++	}
++	else if (errno != ENOENT)
++		return true;
++	std::vector<const char *> sources;
++	for (auto &path : paths)
++		sources.push_back(path.c_str());
++	if (!merge_concurrent_databases(staged.c_str(), sources.data(), sources.size(), false) ||
++	    rename(staged.c_str(), target.c_str()) != 0)
++	{
++		remove(staged.c_str());
++		return false;
++	}
++	for (auto &path : paths)
++		remove(path.c_str());
++	return true;
 +}
 +
 +static void merge_replayer_cache(const std::string &base)
@@ -59,36 +91,31 @@ index 4134e9b..398e036 100644
 +	for (auto &group : parts)
 +	{
 +		std::string target = base + "." + group.first + ".foz";
-+		std::string staged = target + ".merge";
-+		remove(staged.c_str());
-+		FILE *existing = fopen(target.c_str(), "rb");
-+		if (existing)
-+		{
-+			fclose(existing);
-+			if (!copy_file_contents(target, staged))
-+			{
-+				remove(staged.c_str());
-+				continue;
-+			}
-+		}
-+		std::vector<const char *> sources;
++		std::vector<std::string> usable;
 +		for (auto &path : group.second)
-+			sources.push_back(path.c_str());
-+		if (merge_concurrent_databases(staged.c_str(), sources.data(), sources.size(), false) &&
-+		    rename(staged.c_str(), target.c_str()) == 0)
 +		{
-+			for (auto &path : group.second)
++			FILE *part = fopen(path.c_str(), "rb");
++			if (!part)
++				continue;
++			bool empty = fseek(part, 0, SEEK_END) == 0 && ftell(part) == 0;
++			fclose(part);
++			if (empty)
 +				remove(path.c_str());
++			else
++				usable.push_back(path);
 +		}
-+		else
-+			remove(staged.c_str());
++		if (usable.empty() || merge_parts_into(target, usable))
++			continue;
++		for (auto &path : usable)
++			if (!merge_parts_into(target, { path }))
++				rename(path.c_str(), (path + ".bad").c_str());
 +	}
 +}
 +
  static int run_progress_process(const VulkanDevice::Options &device_opts,
                                  const ThreadedReplayer::Options &replayer_opts,
                                  const vector<const char *> &databases,
-@@ -4796,6 +4868,9 @@ int main(int argc, char *argv[])
+@@ -4796,6 +4895,9 @@ int main(int argc, char *argv[])
  
  	int ret;
  #ifndef NO_ROBUST_REPLAYER
