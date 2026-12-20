@@ -249,7 +249,6 @@ static void handle_alloc(struct peer *p, const struct display_buffers_request *q
                                     q->size <= (uint64_t)q->stride * DISPLAY_BUFFERS_MAX_SIDE;
     const int wanted = compressed ? g_ubwc_promised : g_zero_copy;
     if (sane && wanted && ahb_swapchain_advertised()) {
-        if (p->count >= DISPLAY_BUFFERS_MAX_PER_CLIENT) peer_evict_oldest(p);
         ahb = compressed ? allocate_ubwc(q->width, q->height, format, q->stride, &fd, &need) : allocate(q, format, &fd);
     }
     if (ahb && fstat(fd, &st) == 0) e = calloc(1, sizeof(*e));
@@ -326,6 +325,7 @@ static void handle_alloc(struct peer *p, const struct display_buffers_request *q
         }
     }
     if (reply(p, &r, fd) != 0 && e) entry_free(e);
+    else if (e && p->count > DISPLAY_BUFFERS_MAX_PER_CLIENT) peer_evict_oldest(p);
 }
 
 static void peer_gone(struct peer *p) {
