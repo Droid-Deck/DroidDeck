@@ -848,6 +848,20 @@ class ProtonRunTest(Temp):
           self.assertEqual(expected, env["STEAM_COMPAT_CLIENT_INSTALL_PATH"])
           self.assertEqual(None if expected == str(self.root) else "/alternate", env.get("DD_X64_STEAM_ROOT"))
 
+    def test_a_client_override_cannot_enable_staging_for_an_unregistered_game(self):
+      alternate = self.root.parent / "alternate"
+      program = self.write("alternate/steamapps/common/COD4/iw3sp.exe", pe(0x14C))
+      self.write("alternate/steamapps/appmanifest_7940.acf", '"AppState" { "appid" "7940" "installdir" "COD4" }')
+      self.write("alternate/legacycompat/Steam.dll", pe(0x14C))
+      options = f'STEAM_COMPAT_CLIENT_INSTALL_PATH="{alternate}" %command%'
+      _, calls, _ = self.run_main(["--prefix", "7940", "--options", options, "--", str(program)])
+      _, command, env = calls[0]
+      self.assertEqual(str(alternate), env["STEAM_COMPAT_CLIENT_INSTALL_PATH"])
+      game = runpy.run_path(str(BIN / "droiddeck-game-env"))
+      self.assertTrue(game["legacy_steam_install"](program, env, str(alternate)))
+      with mock.patch.dict(os.environ, env, clear=True), game["legacy_steam_dll"](command, env):
+        self.assertFalse((program.parent / "Steam.dll").exists())
+
     def test_cod4_client_overrides_survive_an_ineligible_prefix_or_executable(self):
       program = self.game("7940", "Call of Duty 4", "iw3sp.exe")
       for appid, machine in [("42", 0x14C), ("7940", 0x8664)]:

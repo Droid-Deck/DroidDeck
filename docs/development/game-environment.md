@@ -108,7 +108,9 @@ borrow a temporary DLL from an overlapping launch.
 For direct launches, the client that selected Proton supplies the loader,
 even if launch options change the prefix. Steam launches use the native
 client or the original client saved by the x64 bridge. An inherited
-direct-launch marker or a game profile cannot change this choice.
+direct-launch marker or a game profile cannot change this choice. If the
+original client cannot verify the installation, a launch option can change
+Proton's client path but cannot enable a loader copy.
 
 For a verified launch, DroidDeck copies the Steam client's own 32-bit
 `legacycompat/Steam.dll` to a private folder in the game directory. It moves
