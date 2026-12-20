@@ -169,6 +169,12 @@ class SteamShortcutRecoveryTest(unittest.TestCase):
         self.assertEqual(0, result.returncode, result.stderr)
         self.assertEqual(["1245620", "3333273269", "730"], sorted(result.stdout.split()))
         self.assertEqual("", result.stderr)
+        (proc / "96").mkdir()
+        (proc / "96/comm").write_text("wineserver\n")
+        script = "%s\ncomm_running wineserver %s && ! comm_running wine %s && ! comm_running server %s" % (
+            FUNCTIONS, proc, proc, proc)
+        result = subprocess.run(["bash", "-c", script], text=True, capture_output=True, timeout=10)
+        self.assertEqual((0, ""), (result.returncode, result.stderr))
         empty = self.root / "empty"
         empty.mkdir()
         result = subprocess.run(["bash", "-c", "set -u\n%s\nsteam_launched_apps %s" % (FUNCTIONS, empty)],
