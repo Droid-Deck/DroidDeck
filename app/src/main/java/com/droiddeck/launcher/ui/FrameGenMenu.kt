@@ -118,6 +118,13 @@ internal fun FrameGenMenu(
         flowPercent = percent
         onLsfgFlowScale()
     }
+    var lsfgModel by remember(context) { mutableStateOf(FrameGen.lsfgModel(context)) }
+    val pickModel: (Int) -> Unit = { model ->
+        FrameGen.setLsfgModel(context, model)
+        lsfgModel = model
+        onLsfgFlowScale()
+    }
+    val lsfg4 = lsfgModel == FrameGen.LSFG_MODEL_4
     val engines = listOf(FrameGen.ENGINE_LSFG to "LSFG", FrameGen.ENGINE_DDFG to "DDFG", FrameGen.ENGINE_ZEROFG to "ZeroFG")
 
     if (legacyButtons) {
@@ -163,7 +170,8 @@ internal fun FrameGenMenu(
                 style = MaterialTheme.typography.bodySmall,
                 modifier = Modifier.padding(top = 6.dp),
             )
-            if (selectedEngine == FrameGen.ENGINE_LSFG) LsfgNpuRow(mode, pickMode, live = sessionHost != null)
+            if (selectedEngine == FrameGen.ENGINE_LSFG) LsfgModelRow(lsfgModel, lossless.ready, pickModel)
+            if (selectedEngine == FrameGen.ENGINE_LSFG && !lsfg4) LsfgNpuRow(mode, pickMode, live = sessionHost != null)
             if (selectedEngine == FrameGen.ENGINE_LSFG && !lossless.ready) {
                 Text(
                     need,
@@ -368,7 +376,8 @@ internal fun FrameGenMenu(
                 style = MaterialTheme.typography.bodySmall,
                 modifier = Modifier.padding(top = 6.dp),
             )
-            LsfgNpuRow(mode, pickMode, live = sessionHost != null)
+            LsfgModelRow(lsfgModel, lossless.ready, pickModel)
+            if (!lsfg4) LsfgNpuRow(mode, pickMode, live = sessionHost != null)
         }
 
         if (sessionHost == null && selectedEngine == FrameGen.ENGINE_LSFG && !lossless.ready) {
@@ -420,6 +429,24 @@ private fun LsfgFlowScaleButton(
             contentColor = if (selected) colors.secondary else colors.onSurface,
         ),
     ) { Text(stringResource(R.string.lsfg_flow_scale, percent)) }
+}
+
+@Composable
+private fun LsfgModelRow(model: Int, losslessReady: Boolean, onPick: (Int) -> Unit) {
+    val context = LocalContext.current
+    var available by remember(losslessReady) { mutableStateOf<Boolean?>(null) }
+    LaunchedEffect(losslessReady) {
+        available = withContext(Dispatchers.IO) { Lossless.hasLsfg4(context.applicationContext) }
+    }
+    val on = model == FrameGen.LSFG_MODEL_4
+    val title = stringResource(R.string.lsfg_model_title)
+    val hint = stringResource(if (available == false && losslessReady) R.string.lsfg_model_needs_update else R.string.lsfg_model_hint)
+    SettingsRow(title, hint) {
+        ToggleSwitch(
+            on, enabled = available == true || on, label = title,
+            modifier = Modifier.testTag("setting-lsfg-model"),
+        ) { checked -> onPick(if (checked) FrameGen.LSFG_MODEL_4 else FrameGen.LSFG_MODEL_31) }
+    }
 }
 
 @Composable

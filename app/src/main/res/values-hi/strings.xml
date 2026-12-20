@@ -68,6 +68,8 @@
     <string name="lsfg_npu_hud_hold_hint">NPU पर BacterIA न्यूरल मॉडल का उपयोग करके स्थिर HUD तत्वों को विकृत होने से बचाता है।</string>
     <string name="lsfg_flow_scale">फ़्लो स्केल %1$d%%</string>
     <string name="lsfg_flow_scale_hint">सभी गेम पर लागू होता है। अधिक मान पर कम आर्टिफ़ैक्ट दिखते हैं और GPU का उपयोग बढ़ता है</string>
+    <string name="lsfg_model_hint">Lossless Scaling का नया फ़्रेम जनरेशन मॉडल, जिसमें तेज़ गति में कम घोस्टिंग होती है। सभी गेम पर लागू होता है। केवल GPU पर चलता है।</string>
+    <string name="lsfg_model_needs_update">Lossless Scaling 3.3 या नया संस्करण आवश्यक है। इसे Steam में अपडेट करें।</string>
     <string name="hud_fg_unsupported">%1$s: असमर्थित</string>
     <string name="hud_fg_failed">%1$s: इंजन विफल</string>
     <string name="hud_fg_needs_lossless">%1$s: को Lossless Scaling चाहिए</string>

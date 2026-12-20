@@ -50,6 +50,11 @@ object Lossless {
 
     fun cacheFile(context: Context): File? = steamCacheId(context)?.let { cacheFor(context, it) }
 
+    /** The imported Lossless.dll is from Lossless Scaling 3.3 or later and its LSFG 4 shaders translated. */
+    fun hasLsfg4(context: Context): Boolean = cacheFile(context)?.takeIf { it.isFile }?.let {
+        runCatching { LsfgNative.nativeCacheHasLsfg4(it.path) }.getOrDefault(false)
+    } ?: false
+
     private fun steamCacheId(context: Context): String? = prefs(context).let {
         if (it.getString(KEY_SOURCE, null) == SOURCE_STEAM) it.getString(KEY_ID, null) else null
     }
