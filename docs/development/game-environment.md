@@ -99,6 +99,8 @@ Windows Steam folder. This can stop startup with "Application load error (0x02)"
 This workaround applies to the ARM64 Proton launcher, including launches
 from x64 Steam through the ARM bridge. If the wrapper predates the bridge's
 client argument, the bridge keeps the original arguments and skips staging.
+The Bionic fallback also checks the selected Proton wrapper before it forwards
+the client argument.
 The launcher checks that the 32-bit executable is in the install directory
 listed in the game's manifest in the client's own or registered library.
 Automatic SD discovery alone is not registration. Selecting prefix 7940 for

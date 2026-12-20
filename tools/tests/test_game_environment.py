@@ -1048,6 +1048,25 @@ class LegacySteamLoaderTest(unittest.TestCase):
       env={"HOME": str(home), "STEAM_COMPAT_CLIENT_INSTALL_PATH": str(self.client)}, text=True, timeout=10)
     self.assertEqual([str(self.client), "1", *self.command[1:]], output.splitlines())
 
+  def test_bionic_only_forwards_client_arguments_to_a_compatible_fallback(self):
+    home = self.client.parent
+    bionic = home / "DroidDeck-Bionic-1/droiddeck-proton-wrap"
+    fallback = home / "DroidDeck-Proton-1/droiddeck-proton-wrap"
+    (bionic.parent / "bionic").mkdir(parents=True)
+    (bionic.parent / "bionic/launch.sh").touch()
+    script = COMPAT["extra_wrapper_sh"]("proton")
+    bionic.write_text(script)
+    bionic.chmod(0o755)
+    fallback.parent.mkdir()
+    for modern in (False, True):
+      prologue = script.split("verb=$1; shift", 1)[0] if modern else "#!/bin/bash\n"
+      fallback.write_text(prologue + 'printf "%s\\n" "$DD_COD4_CLIENT" "$DD_COD4_SKIP_STAGING" "$@"\n')
+      fallback.chmod(0o755)
+      output = subprocess.check_output(
+        [bionic, "--dd-x64-client", str(self.client), *self.command[1:]],
+        env={"HOME": str(home), "PATH": os.defpath}, stderr=subprocess.PIPE, text=True, timeout=10)
+      self.assertEqual([str(self.client), "" if modern else "1", *self.command[1:]], output.splitlines())
+
   def test_explicit_program_with_the_game_prefix_cannot_authorize_staging(self):
     runner = runpy.run_path(str(BIN / "droiddeck-proton-run"))
     other = self.client.parent / "Other" / "iw3sp.exe"

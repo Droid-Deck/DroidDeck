@@ -396,6 +396,10 @@ if [ -f "$here/bionic/launch.sh" ] && [ -z "${DDNATV_ROOT:-}" ]; then
   done | sort -V | tail -n 1 | cut -f 2-)
   if [ -n "$dd_fallback" ]; then
     echo "droiddeck-proton: DroidDeck-Bionic needs Run without proot; this launch uses ${dd_fallback##*/}" >&2
+    if [ "${#dd_client_args[@]}" -gt 0 ] && ! grep -Fq -- '--dd-x64-client' "$dd_fallback/droiddeck-proton-wrap"; then
+      dd_client_args=()
+      export DD_COD4_SKIP_STAGING=1
+    fi
     exec "$dd_fallback/droiddeck-proton-wrap" "${dd_client_args[@]}" "$verb" "$@"
   fi
   echo "droiddeck-proton: DroidDeck-Bionic needs Run without proot, and no DroidDeck-Proton is installed to run this launch instead; turn on Run without proot or install DroidDeck-Proton" >&2
