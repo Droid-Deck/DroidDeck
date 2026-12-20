@@ -110,6 +110,7 @@ object ComponentUpdates {
       val processId: Long? = null, val occurrence: Int = 1,
     ) {
       val boundaryKey get() = "$tool/$app" + (processId?.let { "/$it" } ?: "")
+      val startKey get() = "$app $start $processId"
     }
 
     private val PROCESS = Regex("""^\[(\d{4}-\d\d-\d\d \d\d:\d\d:\d\d)] Game process (added|removed)\s*: AppID (\d+)(?: "(.*))?""")
@@ -131,11 +132,9 @@ object ComponentUpdates {
       .mapNotNull(::launchStart)
       .groupingBy { it.boundaryKey }.eachCount()
 
-    fun launches(log: Sequence<String>, after: String): List<Launch> {
-        val format = SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US)
+    internal fun openStarts(log: Sequence<String>, after: String, closed: (Launch, String) -> Unit = { _, _ -> }): Collection<Launch> {
         val open = HashMap<String, Launch>()
         val counts = HashMap<String, Int>()
-        val out = ArrayList<Launch>()
         for (line in log) {
             val m = PROCESS.find(line) ?: continue
             val (time, what, app) = m.destructured
@@ -147,12 +146,18 @@ object ComponentUpdates {
                 counts[key] = occurrence
                 open[app] = launch.copy(occurrence = occurrence)
             } else {
-                val launch = open.remove(app) ?: continue
-                val seconds = runCatching { (format.parse(time)!!.time - format.parse(launch.start)!!.time) / 1000 }.getOrNull() ?: continue
-                out += launch.copy(seconds = seconds)
+                open.remove(app)?.let { closed(it, time) }
             }
         }
-        return out
+        return open.values
+    }
+
+    fun launches(log: Sequence<String>, after: String): List<Launch> = buildList {
+      val format = SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US)
+      openStarts(log, after) { launch, end ->
+        val seconds = runCatching { (format.parse(end)!!.time - format.parse(launch.start)!!.time) / 1000 }.getOrNull()
+        if (seconds != null) add(launch.copy(seconds = seconds))
+      }
     }
 
     data class Trial(

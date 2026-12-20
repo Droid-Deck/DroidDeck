@@ -96,7 +96,7 @@ object ComponentsManager {
     private fun catalogFile(context: Context) = File(dataDir(context), "catalog.json")
     private const val LAUNCH_DIR = "root/.local/share/droiddeck-components"
     private const val LEGACY_LAUNCH_DIR = "root/.local/share/bannerlator-components"
-    private fun launchDir(context: Context): File {
+    internal fun launchDir(context: Context): File {
         migrateLaunchDir(context)
         return File(root(context), LAUNCH_DIR)
     }
@@ -848,7 +848,7 @@ object ComponentsManager {
             }
         }
         bundles.values.forEach { it.hashes.save() }
-        ComponentUpdater.recordFallbacks(context, state, fallbacks)
+        ComponentUpdater.recordFallbacks(context, state, fallbacks, lines.takeIf { readers })
         return PreparedLaunchState(lines.toString(), bundles.keys, readers)
     }
 

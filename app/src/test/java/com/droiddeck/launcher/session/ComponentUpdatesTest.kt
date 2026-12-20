@@ -135,9 +135,9 @@ class ComponentUpdatesTest {
       console.appendText(added(fallback))
       ComponentUpdater.recordFallbacks(context, state, emptySet())
       val history = state.getJSONObject("trialFallbacks")
-      assertFalse(ComponentUpdater.usedFallback(history, "fex", previous))
-      assertTrue(ComponentUpdater.usedFallback(history, "fex", fallback))
-      assertFalse(ComponentUpdater.usedFallback(history, "fex", previous.copy(app = "300")))
+      assertFalse(ComponentUpdater.usedFallback(context, history, "fex", previous))
+      assertTrue(ComponentUpdater.usedFallback(context, history, "fex", fallback))
+      assertFalse(ComponentUpdater.usedFallback(context, history, "fex", previous.copy(app = "300")))
     }
 
     @Test fun aSameSecondRetryUsesTheFallbackButTheFirstLaunchStillCounts() {
@@ -158,7 +158,7 @@ class ComponentUpdatesTest {
         console.appendText(start(789) + removed)
         val history = state.getJSONObject("trialFallbacks")
         val actual = ComponentUpdates.launches(console.readLines().asSequence(), "")
-        assertEquals(listOf(false, true, false), actual.map { ComponentUpdater.usedFallback(history, "fex", it) })
+        assertEquals(listOf(false, true, false), actual.map { ComponentUpdater.usedFallback(context, history, "fex", it) })
       }
     }
 
@@ -173,13 +173,13 @@ class ComponentUpdatesTest {
       console.writeText("[2026-11-05 13:01:00] before fallback")
       ComponentUpdater.recordFallbacks(context, state, setOf(before.tool to "fex"))
       val active = state.getJSONObject("trialFallbacks")
-      assertTrue(ComponentUpdater.usedFallback(active, "fex", fallback))
-      assertFalse(ComponentUpdater.usedFallback(active, "dxvk", fallback))
-      assertFalse(ComponentUpdater.usedFallback(active, "fex", fallback.copy(tool = "other")))
+      assertTrue(ComponentUpdater.usedFallback(context, active, "fex", fallback))
+      assertFalse(ComponentUpdater.usedFallback(context, active, "dxvk", fallback))
+      assertFalse(ComponentUpdater.usedFallback(context, active, "fex", fallback.copy(tool = "other")))
       console.writeText("[2026-11-05 13:14:00] after fallback")
       ComponentUpdater.recordFallbacks(context, state, emptySet())
       val history = state.getJSONObject("trialFallbacks")
-      val eligible = listOf(before, fallback, after).filterNot { ComponentUpdater.usedFallback(history, "fex", it) }
+      val eligible = listOf(before, fallback, after).filterNot { ComponentUpdater.usedFallback(context, history, "fex", it) }
       assertEquals(listOf(before, after), eligible)
       assertTrue(ComponentUpdates.judge(trial.copy(booted = mapOf("100" to trial.previous)), eligible).rollBack)
     }

@@ -9,6 +9,7 @@ import com.droiddeck.launcher.gpu.GpuInfo
 import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Locale
+import java.util.UUID
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -117,14 +118,17 @@ object ComponentUpdater {
         lines.mapNotNull { STAMP.find(it)?.groupValues?.get(1) }.maxOrNull() ?: "0"
 
     // Steam can report a completed game after the selected package has already been repaired.
-    internal fun recordFallbacks(context: Context, state: JSONObject, fallbacks: Set<Pair<String, String>>) {
+    internal fun recordFallbacks(
+      context: Context, state: JSONObject, fallbacks: Set<Pair<String, String>>, liveTable: StringBuilder? = null,
+    ) {
       if (fallbacks.isEmpty() && !state.has("trialFallbacks")) return
       val history = state.obj("trialFallbacks")
       val active = fallbacks.mapTo(HashSet()) { (tool, comp) -> "$tool/$comp" }
       val judged = load(context).optString("logMark")
       // Steam records only whole seconds, so launches can straddle a change at the same timestamp.
+      val lines by lazy { logLines(context).toList() }
+      val pending by lazy { ComponentUpdates.openStarts(lines.asSequence(), judged) }
       val boundary by lazy {
-        val lines = logLines(context).toList()
         val stamp = latestStamp(lines.asSequence())
         stamp to JSONObject(ComponentUpdates.startsAt(lines, stamp) as Map<*, *>)
       }
@@ -133,11 +137,29 @@ object ComponentUpdater {
       for (key in history.keys().asSequence().toSet() + active) {
         val periods = history.optJSONArray(key) ?: JSONArray()
         val open = periods.optJSONObject(periods.length() - 1)?.takeUnless { it.has("through") }
-        if (key in active && open == null) periods.put(mark(JSONObject(), "after"))
+        if (key in active && open == null) {
+          val period = mark(JSONObject(), "after")
+          if (liveTable != null) for (run in pending) {
+            if (run.tool == key.substringBeforeLast('/') && run.processId != null && run.occurrence == 1)
+              period.obj("pending").put(run.startKey, UUID.randomUUID().toString().replace("-", ""))
+          }
+          periods.put(period)
+        }
+        if (key in active && liveTable != null) {
+          val requests = periods.getJSONObject(periods.length() - 1).optJSONObject("pending")
+          for ((start, token) in requests.texts()) {
+            liveTable.append("@trial\t${key.substringBeforeLast('/')}\t${key.substringAfterLast('/')}\t")
+              .append(start.replaceFirst(' ', '\t')).append('\t').append(token).append('\n')
+          }
+        }
         if (key !in active && open != null) mark(open, "through")
         while (periods.length() > 0) {
           val first = periods.getJSONObject(0)
           if (!first.has("through") || first.getString("through") > judged) break
+          for (token in first.optJSONObject("pending").texts().values) {
+            val marker = receipt(context, token) ?: continue
+            if (marker.isDirectory && !marker.delete()) Log.w(TAG, "Could not retire component trial receipt")
+          }
           periods.remove(0)
         }
         if (periods.length() == 0) history.remove(key) else history.put(key, periods)
@@ -145,10 +167,15 @@ object ComponentUpdater {
       if (history.length() == 0) state.remove("trialFallbacks")
     }
 
-    internal fun usedFallback(history: JSONObject?, comp: String, run: ComponentUpdates.Launch): Boolean {
+    private fun receipt(context: Context, token: String) = token.takeIf { it.matches(Regex("[0-9a-f]{32}")) }
+      ?.let { File(ComponentsManager.launchDir(context), ".trial-$it") }
+
+    internal fun usedFallback(context: Context, history: JSONObject?, comp: String, run: ComponentUpdates.Launch): Boolean {
       val periods = history?.optJSONArray("${run.tool}/$comp") ?: return false
       return (0 until periods.length()).any { index ->
         val period = periods.getJSONObject(index)
+        val token = period.optJSONObject("pending")?.optString(run.startKey)
+        if (!token.isNullOrEmpty() && run.occurrence == 1 && receipt(context, token)?.isDirectory == true) return@any true
         fun startedBy(field: String): Boolean {
           val stamp = period.getString(field)
           if (run.start != stamp) return run.start < stamp
@@ -399,7 +426,7 @@ object ComponentUpdater {
             val onLine = HashMap<String, MutableList<ComponentUpdates.Launch>>()
             for (run in runs) {
                 val p = byTool[run.tool] ?: continue
-                if (usedFallback(fallbacks, comp, run)) continue
+                if (usedFallback(context, fallbacks, comp, run)) continue
                 if (ComponentsManager.gameComponents(context, run.app).containsKey(comp)) continue
                 val line = lineOf(context, state, p, comp) ?: continue
                 onLine.getOrPut(line.key) { ArrayList() } += run

@@ -437,6 +437,73 @@ class ComponentsRepublishTest {
       assertTrue(ComponentsManager.trialFallbacks(context)?.getJSONArray(historyKey)?.getJSONObject(0)?.has("through") == true)
     }
 
+    @Test fun aLiveFallbackReadAfterSteamLoggedTheStartDoesNotCountAsATrial() = fallbackBoundary(true)
+
+    @Test fun aLaterLaunchCannotClaimAnEarlierTrialAtTheLiveFallbackBoundary() = fallbackBoundary(false)
+
+    private fun fallbackBoundary(readFallback: Boolean) {
+      org.junit.Assume.assumeFalse(System.getProperty("os.name").orEmpty().startsWith("Windows"))
+      val name = "DroidDeck-Proton-11-14"
+      proton(name, "build")
+      val steam = protonDir(name).parentFile!!.parentFile!!.parentFile!!
+      val tool = File(steam, "compatibilitytools.d/$name")
+      tool.parentFile!!.mkdirs()
+      assertTrue(protonDir(name).renameTo(tool))
+      File(tool, "toolmanifest.vdf").writeText(""""manifest" { "commandline" "/proton %verb%" }""")
+      packageFile()
+      ComponentsManager.swap(context, name, fex)
+      val home = steam.parentFile!!.parentFile!!.parentFile!!
+      val generator = generateSequence(File("").absoluteFile) { it.parentFile }
+        .map { File(it, "tools/linuxfs/overlay/usr/local/bin/steam-compatibility") }.first { it.isFile }
+      fun run(vararg command: String) {
+        val log = File(home, "wrapper.log")
+        val process = ProcessBuilder(*command).redirectErrorStream(true).redirectOutput(log).apply {
+          environment().keys.retainAll(setOf("PATH", "LANG"))
+          environment()["HOME"] = home.absolutePath
+          environment()["STEAM_COMPAT_DATA_PATH"] = "/compatdata/100"
+        }.start()
+        try {
+          assertTrue("wrapper timeout", process.waitFor(30, TimeUnit.SECONDS))
+          assertEquals(log.readText(), 0, process.exitValue())
+        } finally { if (process.isAlive) process.destroyForcibly() }
+      }
+      run(generator.path, steam.path)
+      val wrapper = File(tool, "droiddeck-proton-wrap")
+      wrapper.writeText(wrapper.readText().replace("/usr/local/bin/droiddeck-game-env", "/bin/true"))
+      val console = File(ComponentsManager.steamLogs(context), "console_log.txt")
+      console.parentFile!!.mkdirs()
+      val added = "[2026-11-05 13:00:00] Game process added : AppID 100 \"/compatibilitytools.d/$name/proton\", ProcID 10276, IP 0.0.0.0:0\r\n"
+      console.writeText(added + "[2026-11-05 13:00:01] unrelated message\n")
+      val installed = File(tool, dll)
+      val cache = cachedDll("*")
+      fun handoff(expected: String) {
+        launchState().writeText(launchState().readText().replace("\t/root/", "\t${home.absolutePath}/"))
+        installed.writeText("outdated")
+        run("bash", wrapper.path, "waitforexitandrun", "game.exe")
+        assertEquals(expected, installed.readText())
+      }
+      whileRunning {
+        if (!readFallback) handoff("d2rfix28 wow64")
+        cache.writeBytes(ByteArray(11))
+        assertTrue(ComponentsManager.republish(context))
+        assertFalse(ComponentsManager.republish(context))
+        if (readFallback) handoff("bundled FEX build")
+        console.appendText("[2026-11-05 13:01:02] Game process removed: AppID 100 \"x\", ProcID 20174\r\n")
+        console.appendText(added.replace("10276", "20175"))
+        handoff("bundled FEX build")
+      }
+      assertTrue(ComponentsManager.republish(context))
+      val run = ComponentUpdates.launches(console.readLines().asSequence(), "").single()
+      val history = ComponentsManager.trialFallbacks(context)
+      assertEquals(readFallback, ComponentUpdater.usedFallback(context, history, "fex", run))
+      assertFalse(ComponentUpdater.usedFallback(context, history, "dxvk", run))
+      val receipts = { launchState().parentFile!!.listFiles().orEmpty().count { it.name.startsWith(".trial-") } }
+      assertEquals(if (readFallback) 1 else 0, receipts())
+      File(context.filesDir, "components/updates.json").writeText("""{"logMark":"2026-11-05 13:02:00"}""")
+      ComponentsManager.republish(context)
+      assertEquals(0, receipts())
+    }
+
     @Test fun aLiveRefreshDoesNotRebuildOrPruneFilesAlreadyHandedToTheGuest() {
       proton("DroidDeck-Proton-11-14", "build")
       packageFile()

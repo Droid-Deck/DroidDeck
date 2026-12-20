@@ -67,12 +67,20 @@ saved sessions remain. If publication fails, the download stays available for
 retry.
 
 Auto excludes launches that Steam logged during a fallback, even if the
-repair finishes before Auto reads the result. Steam records starts to the
-nearest second. DroidDeck records which starts it has already seen at each
-change. The log does not identify the component that the wrapper loaded.
-If Steam logs a start before the switch but the wrapper reads the new
-table afterward, Auto can credit the saved original's success to the trial
-build and clear its failure count. Avoid changing components during launch.
+repair finishes before Auto reads the result. To distinguish starts in the
+same second, it uses Steam's start process ID and counts repeated entries.
+The exit process ID can differ.
+
+If a live fallback begins with a launch in progress, the table can include
+a receipt request for that game, tool and component. Only a wrapper that
+selects the fallback checks the last 64 KiB of Steam's console log. It
+records a receipt only if the latest open start matches the expected game,
+time and process ID. The receipt excludes that launch from the trial.
+Auto removes receipts when it retires the fallback history.
+
+With no matching receipt, Auto uses the log boundary. A missing process ID,
+log rotation or a start between table preparation and publication can make
+that estimate inaccurate. Avoid changing components during launch.
 
 Xbox compatibility setup checks the game's choice again after the transfer
 and before it installs or publishes a shared component. If you changed the
