@@ -239,6 +239,89 @@ class AntiCheatRoutingTest(unittest.TestCase):
         self.assertLess(wrapper.index("dd_x86_64_proton() {"), wrapper.index("dd_fallback="))
         self.assertLess(wrapper.index('droiddeck-fex proton "$here/proton"'), wrapper.index('dd_components "$here"'))
         self.assertIn('! dd_x86_64_proton "$d"', wrapper)
+        self.assertIn('dd_store_launch "$@"', wrapper[:wrapper.index('dd_components "$here"')])
+        self.assertIn('dd_run ${DD_TASKSET:-} /usr/local/bin/droiddeck-fex proton "$here/proton"', wrapper)
+
+    def test_store_shortcut_with_empty_install_path_routes_and_exports_game_dir(self):
+        store_game = self.root / "Stores" / "Epic" / "Rocket League"
+        (store_game / "Binaries" / "Win64" / "EasyAntiCheat").mkdir(parents=True)
+        (store_game / ".droiddeck-store.json").write_text('{"store": "epic", "id": "Sugar"}')
+        launcher_bat = store_game / ".droiddeck-launch.bat"
+        launcher_bat.write_text("@echo off\n")
+        nested_exe = store_game / "Binaries" / "Win64" / "RocketLeague.exe"
+        nested_exe.write_text("")
+        (store_game / "Binaries" / "Win64" / "EasyAntiCheat" / "Settings.json").write_text("{}")
+        tool = self.tool("DroidDeck-Proton-11.0-1-x86_64")
+        runtime = self.runtime("Proton EasyAntiCheat Runtime", "easyanticheat_x64.so")
+        self.fex.write_text(
+            "#!/bin/bash\n"
+            "if [ \"$1\" = update ]; then exit 0; fi\n"
+            "python3 -c 'import json,os,sys; json.dump({\"argv\": sys.argv[2:], "
+            "\"install\": os.environ.get(\"STEAM_COMPAT_INSTALL_PATH\"), "
+            "\"eac\": os.environ.get(\"PROTON_EAC_RUNTIME\")}, open(sys.argv[1], \"w\"))' \"$DD_RECORD\" \"$@\"\n"
+        )
+        for target in (launcher_bat, nested_exe):
+            with self.subTest(target=target.name):
+                self.record.unlink(missing_ok=True)
+                script = SETUP.replace("/usr/local/bin/droiddeck-fex", str(self.fex)).replace(
+                    "/usr/local/share/fex-emu/.droiddeck-patches", str(self.patches)) + (
+                    "dd_game_cpus() { :; }\n"
+                    "verb=$1; shift\n"
+                    "dd_anticheat \"$@\"\n"
+                    "echo stayed\n")
+                env = {"PATH": os.environ["PATH"], "HOME": str(self.root), "DD_RECORD": str(self.record),
+                       "STEAM_COMPAT_INSTALL_PATH": "", "STEAM_COMPAT_CLIENT_INSTALL_PATH": str(self.steam)}
+                result = subprocess.run(["bash", "-c", script, "launcher", "waitforexitandrun", str(target)],
+                                        env=env, capture_output=True, text=True, timeout=30)
+                self.assertNotIn("stayed", result.stdout, result.stderr)
+                routed = json.loads(self.record.read_text())
+                self.assertEqual(routed["argv"][1], str(tool / "proton"))
+                self.assertEqual(routed["eac"], str(runtime))
+                self.assertEqual(routed["install"], str(store_game.resolve()))
+
+    def test_routed_store_shortcut_runs_store_launch_and_exit_callback(self):
+        store_game = self.root / "Stores" / "Epic" / "Rocket League"
+        (store_game / "Binaries" / "Win64" / "EasyAntiCheat").mkdir(parents=True)
+        (store_game / ".droiddeck-store.json").write_text('{"store": "epic", "id": "Sugar"}')
+        launcher_bat = store_game / ".droiddeck-launch.bat"
+        launcher_bat.write_text("@echo off\n")
+        (store_game / "Binaries" / "Win64" / "EasyAntiCheat" / "Settings.json").write_text("{}")
+        tool = self.tool("DroidDeck-Proton-11.0-1-x86_64")
+        self.runtime("Proton EasyAntiCheat Runtime", "easyanticheat_x64.so")
+        trace = self.root / "trace.log"
+        hook = self.root / "store-launch"
+        hook.write_text(
+            "#!/bin/bash\n"
+            f"echo \"store:$*\" >> \"{trace}\"\n"
+            "if [ \"$1\" = --exited ]; then exit 0; fi\n"
+            "exit 10\n"
+        )
+        hook.chmod(0o755)
+        self.fex.write_text(
+            "#!/bin/bash\n"
+            "if [ \"$1\" = update ]; then exit 0; fi\n"
+            f"echo \"fex:$*\" >> \"{trace}\"\n"
+            "exit 0\n"
+        )
+        store_setup = COMPAT["DD_STORE_SETUP"].replace("/usr/local/bin/droiddeck-store-launch", str(hook))
+        ac_setup = SETUP.replace("/usr/local/bin/droiddeck-fex", str(self.fex)).replace(
+            "/usr/local/share/fex-emu/.droiddeck-patches", str(self.patches))
+        script = store_setup + ac_setup + (
+            "dd_game_cpus() { :; }\n"
+            "verb=$1; shift\n"
+            "dd_anticheat \"$@\"\n"
+            "echo stayed\n")
+        env = {"PATH": os.environ["PATH"], "HOME": str(self.root),
+               "STEAM_COMPAT_INSTALL_PATH": "", "STEAM_COMPAT_CLIENT_INSTALL_PATH": str(self.steam)}
+        result = subprocess.run(["bash", "-c", script, "launcher", "waitforexitandrun", str(launcher_bat)],
+                                env=env, capture_output=True, text=True, timeout=30)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertNotIn("stayed", result.stdout)
+        lines = trace.read_text().splitlines()
+        self.assertEqual(len(lines), 3, lines)
+        self.assertEqual(lines[0], f"store:{launcher_bat}")
+        self.assertIn(f"fex:proton {tool / 'proton'} waitforexitandrun {launcher_bat}", lines[1])
+        self.assertEqual(lines[2], f"store:--exited --code 0 {launcher_bat}")
 
 
 if __name__ == "__main__":
