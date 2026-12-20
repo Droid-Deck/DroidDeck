@@ -64,6 +64,13 @@ object DeckyManager {
         return major < FIRST_UNSUPPORTED_MAJOR
     }
 
+    fun shouldInstall(installed: String?, candidate: String): Boolean {
+        if (installed == null) return true
+        if (installed == candidate) return false
+        if (isUpgrade(installed, candidate)) return true
+        return !supportsSteamClient(installed)
+    }
+
     fun isUpgrade(installed: String, candidate: String): Boolean {
         if (installed == candidate) return false
         val a = versionParts(installed)

@@ -55,6 +55,16 @@ class DeckyChannelTest {
         assertEquals(true, DeckyManager.isUpgrade("v3.4.0-pre1", "v3.4.0"))
     }
 
+    @Test fun unsupportedInstalledReleaseOffersCompatibleInstall() {
+        assertEquals(true, DeckyManager.shouldInstall("v4.0.0", "v3.3.1"))
+        assertEquals(true, DeckyManager.shouldInstall("v4.0.0-pre2", "v3.3.1"))
+        assertEquals(false, DeckyManager.shouldInstall("v3.3.1", "v3.3.1"))
+        assertEquals(false, DeckyManager.shouldInstall("v3.3.1", "v3.2.0"))
+        assertEquals(true, DeckyManager.shouldInstall("v3.2.2", "v3.2.3"))
+        assertEquals(true, DeckyManager.shouldInstall(null, "v3.3.1"))
+        assertEquals(true, DeckyManager.shouldInstall("installed", "v3.3.1"))
+    }
+
     private fun json(tag: String, prerelease: Boolean) =
         """{"tag_name":"$tag","prerelease":$prerelease,"draft":false,"assets":[{"name":"PluginLoader-arm64","browser_download_url":"https://example.invalid/$tag","digest":"sha256:${"a".repeat(64)}","size":10}]}"""
 
