@@ -111,8 +111,10 @@ object ComponentUpdater {
     private val HISTORY = Regex("""(\d{4}-\d\d-\d\d \d\d:\d\d:\d\d) (\S+)""")
     private val STAMP = Regex("""^\[(\d{4}-\d\d-\d\d \d\d:\d\d:\d\d)]""")
 
-    private fun latestStamp(context: Context): String =
-        logLines(context).mapNotNull { STAMP.find(it)?.groupValues?.get(1) }.maxOrNull() ?: "0"
+    private fun latestStamp(context: Context): String = latestStamp(logLines(context))
+
+    private fun latestStamp(lines: Sequence<String>): String =
+        lines.mapNotNull { STAMP.find(it)?.groupValues?.get(1) }.maxOrNull() ?: "0"
 
     // Steam can report a completed game after the selected package has already been repaired.
     internal fun recordFallbacks(context: Context, state: JSONObject, fallbacks: Set<Pair<String, String>>) {
@@ -120,12 +122,19 @@ object ComponentUpdater {
       val history = state.obj("trialFallbacks")
       val active = fallbacks.mapTo(HashSet()) { (tool, comp) -> "$tool/$comp" }
       val judged = load(context).optString("logMark")
-      val boundary by lazy { latestStamp(context) }
+      // Steam records only whole seconds, so launches can straddle a change at the same timestamp.
+      val boundary by lazy {
+        val lines = logLines(context).toList()
+        val stamp = latestStamp(lines.asSequence())
+        stamp to JSONObject(ComponentUpdates.startsAt(lines, stamp).associateWith { true } as Map<*, *>)
+      }
+      fun mark(period: JSONObject, field: String) =
+        period.put(field, boundary.first).put("${field}Starts", boundary.second)
       for (key in history.keys().asSequence().toSet() + active) {
         val periods = history.optJSONArray(key) ?: JSONArray()
         val open = periods.optJSONObject(periods.length() - 1)?.takeUnless { it.has("through") }
-        if (key in active && open == null) periods.put(JSONObject().put("after", boundary))
-        if (key !in active && open != null) open.put("through", boundary)
+        if (key in active && open == null) periods.put(mark(JSONObject(), "after"))
+        if (key !in active && open != null) mark(open, "through")
         while (periods.length() > 0) {
           val first = periods.getJSONObject(0)
           if (!first.has("through") || first.getString("through") > judged) break
@@ -140,7 +149,12 @@ object ComponentUpdater {
       val periods = history?.optJSONArray("${run.tool}/$comp") ?: return false
       return (0 until periods.length()).any { index ->
         val period = periods.getJSONObject(index)
-        run.start >= period.getString("after") && (!period.has("through") || run.start <= period.getString("through"))
+        fun startedBy(field: String): Boolean {
+          val stamp = period.getString(field)
+          if (run.start != stamp) return run.start < stamp
+          return period.optJSONObject("${field}Starts")?.has("${run.tool}/${run.app}") ?: (field == "through")
+        }
+        !startedBy("after") && (!period.has("through") || startedBy("through"))
       }
     }
 

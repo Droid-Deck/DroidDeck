@@ -121,6 +121,25 @@ class ComponentUpdatesTest {
 
     private val trial = ComponentUpdates.Trial("new.wcp", ComponentUpdates.ORIGINAL, "2026-11-05 12:00:00", emptyMap(), emptyMap())
 
+    @Test fun aTrialAlreadyStartedAtTheFallbackBoundaryStillCounts() {
+      val context = ApplicationProvider.getApplicationContext<Context>()
+      val state = JSONObject()
+      val console = File(ComponentsManager.steamLogs(context), "console_log.txt")
+      console.parentFile.mkdirs()
+      val previous = run("100", "2026-11-05 13:00:00", 4)
+      val fallback = previous.copy(app = "200")
+      fun added(launch: ComponentUpdates.Launch) =
+        "[${launch.start}] Game process added : AppID ${launch.app} \"/compatibilitytools.d/${launch.tool}/proton\"\n"
+      console.writeText(added(previous))
+      ComponentUpdater.recordFallbacks(context, state, setOf(previous.tool to "fex"))
+      console.appendText(added(fallback))
+      ComponentUpdater.recordFallbacks(context, state, emptySet())
+      val history = state.getJSONObject("trialFallbacks")
+      assertFalse(ComponentUpdater.usedFallback(history, "fex", previous))
+      assertTrue(ComponentUpdater.usedFallback(history, "fex", fallback))
+      assertFalse(ComponentUpdater.usedFallback(history, "fex", previous.copy(app = "300")))
+    }
+
     @Test fun aFallbackBootCannotClearTrialFailuresEvenAfterRepair() {
       val context = ApplicationProvider.getApplicationContext<Context>()
       val state = JSONObject()

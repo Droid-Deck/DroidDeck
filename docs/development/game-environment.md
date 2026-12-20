@@ -64,9 +64,10 @@ Stop the session before a repair that must rebuild those files. Save states
 for other games can also use those files. Load each save state, save your
 progress in-game, then quit without creating a new save state. Retry when no
 saved sessions remain. If publication fails, the download stays available for
-retry. Auto excludes runs on the saved
-original from the selected build's trial, even if repair finishes before Auto
-reads Steam's log.
+retry. Auto excludes runs on the saved original from the selected build's
+trial, even if repair finishes before Auto reads Steam's log. It checks which
+games had already started when the selection changed, because Steam records
+launches only to the nearest second.
 
 Xbox compatibility setup checks the game's choice again after the transfer
 and before it installs or publishes a shared component. If you changed the

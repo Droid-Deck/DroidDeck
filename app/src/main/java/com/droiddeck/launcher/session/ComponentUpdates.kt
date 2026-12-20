@@ -110,6 +110,16 @@ object ComponentUpdates {
     private val PROCESS = Regex("""^\[(\d{4}-\d\d-\d\d \d\d:\d\d:\d\d)] Game process (added|removed)\s*: AppID (\d+)(?: "(.*))?""")
     private val TOOL = Regex("""compatibilitytools\.d/([^/'"]+)['"]?/|steamapps/common/([^/'"]+)['"]?/proton""")
 
+    private fun launchTool(process: MatchResult) =
+      TOOL.find(process.groupValues[4])?.let { it.groupValues[1].ifEmpty { it.groupValues[2] } }
+
+    internal fun startsAt(log: List<String>, stamp: String): Set<String> = log.asSequence()
+      .filter { it.startsWith("[$stamp]") }
+      .mapNotNull { PROCESS.find(it) }
+      .filter { it.groupValues[2] == "added" }
+      .mapNotNull { process -> launchTool(process)?.let { tool -> "$tool/${process.groupValues[3]}" } }
+      .toSet()
+
     fun launches(log: Sequence<String>, after: String): List<Launch> {
         val format = SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US)
         val open = HashMap<String, Pair<String, String>>()
@@ -119,7 +129,7 @@ object ComponentUpdates {
             val (time, what, app) = m.destructured
             if (time <= after) continue
             if (what == "added") {
-                val tool = TOOL.find(m.groupValues[4])?.let { t -> t.groupValues[1].ifEmpty { t.groupValues[2] } } ?: continue
+                val tool = launchTool(m) ?: continue
                 open[app] = time to tool
             } else {
                 val (start, tool) = open.remove(app) ?: continue
