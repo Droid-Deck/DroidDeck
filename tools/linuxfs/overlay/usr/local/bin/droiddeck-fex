@@ -494,22 +494,32 @@ def overlay_scout_dir(scout_dir, root, pending):
         aliases = pending.setdefault(arch, [])
         for top in ("lib", "usr/lib"):
             src_dir = os.path.join(scout_dir, top, arch)
-            if not os.path.realpath(src_dir).startswith(source_root) or not os.path.isdir(src_dir):
+            if not os.path.realpath(src_dir).startswith(source_root):
                 continue
-            for name in sorted(os.listdir(src_dir)):
+            try:
+                names = os.listdir(src_dir)
+            except (FileNotFoundError, NotADirectoryError):
+                continue
+            for name in sorted(names):
                 if name in existing or scout_skip(name):
                     continue
                 src = os.path.join(src_dir, name)
-                linked = os.path.islink(src)
-                if linked and not os.path.realpath(src).startswith(source_root):
-                    continue
-                if not os.path.isfile(src):
+                mode = os.stat(src, follow_symlinks=False).st_mode
+                linked = stat.S_ISLNK(mode)
+                if linked:
+                    if not os.path.realpath(src).startswith(source_root):
+                        continue
+                    try:
+                        mode = os.stat(src).st_mode
+                    except (FileNotFoundError, NotADirectoryError):
+                        continue
+                if not stat.S_ISREG(mode):
                     continue
                 soname = elf_soname(src)
                 if soname == name:
                     dst = os.path.join(target, name)
                     try:
-                        clone(src, dst)
+                        shutil.copy2(src, dst)
                     except OSError:
                         with contextlib.suppress(OSError):
                             os.unlink(dst)

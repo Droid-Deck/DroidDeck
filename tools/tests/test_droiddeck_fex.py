@@ -1354,6 +1354,39 @@ class PrepareTest(FexTestCase):
                 self.assertIn(expected, said)
                 self.assertIn("scout incomplete", (Path(fex["rootfs"]) / ".droiddeck-fex").read_text())
 
+    def test_scout_child_stat_failure_preserves_the_root_and_retries_without_another_update(self):
+      self.fex_tool()
+      sniper = self.runtime()
+      FEX["materialize"](str(sniper))
+      self.graphics(sniper)
+      scout = self.steam / "ubuntu12_32/steam-runtime"
+      library = "lib/i386-linux-gnu/libpng12.so.0"
+      original = elf_with_soname(3, "libpng12.so.0")
+      source = self.write(scout / library, original)
+      (source.parent / "libfolder.so.1").mkdir()
+      (source.parent / "libbroken.so.1").symlink_to("absent")
+      fex, _ = self.quiet(FEX["prepare"])
+      root = Path(fex["rootfs"])
+      marker = root / ".droiddeck-fex"
+      previous = marker.read_bytes()
+      self.assertNotIn(b"scout incomplete", previous)
+      self.write(scout / "version.txt", "refresh")
+      self.write(source, original + b"new")
+      inspect = os.stat
+
+      def denied(path, *args, **options):
+        if path == str(source):
+          raise PermissionError("directory search denied")
+        return inspect(path, *args, **options)
+
+      with mock.patch("os.stat", side_effect=denied):
+        _, said = self.quiet(FEX["prepare"])
+      self.assertIn("directory search denied", said)
+      self.assertEqual(previous, marker.read_bytes())
+      self.assertEqual(original, (root / library).read_bytes())
+      self.quiet(FEX["prepare"])
+      self.assertEqual(original + b"new", (root / library).read_bytes())
+
     def test_scout_directory_error_is_best_effort_and_retries(self):
         self.fex_tool()
         sniper = self.runtime()
@@ -1363,15 +1396,15 @@ class PrepareTest(FexTestCase):
         png_bytes = elf_with_soname(3, "libpng12.so.0")
         self.write(scout / "lib/i386-linux-gnu/libpng12.so.0", png_bytes)
 
-        real_clone = G["clone"]
+        copy = shutil.copy2
 
-        def failing_clone(source, target, parents=()):
+        def failing_copy(source, target):
             if str(source).startswith(str(scout)):
                 Path(target).write_bytes(b"partial")
                 raise OSError("simulated read error")
-            return real_clone(source, target, parents)
+            return copy(source, target)
 
-        with mock.patch.dict(G, {"clone": failing_clone}):
+        with mock.patch("shutil.copy2", side_effect=failing_copy):
             fex, said = self.quiet(FEX["prepare"])
         rootfs = Path(fex["rootfs"])
         self.assertIn("could not read Steam Linux Runtime 1.0 (scout) libraries", said)

@@ -430,6 +430,8 @@ alone would then read as an installed client.
   If Scout is installed only on a card, use the client's copy or install
   Scout in the primary Steam library. Game files can stay on the card.
   The archive reader skips absolute links and links with a parent component.
+  A directory or file access error stops the refresh. The launcher retries
+  on the next start, even if the source version did not change again.
   A later source can supply the target of an earlier compatibility link.
   Its own file at the link name wins only if the link cannot resolve.
   Scout never replaces a base library. A rebuild checks the source stamps
