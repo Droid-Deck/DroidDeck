@@ -152,6 +152,7 @@ dd_component_rows() {
   cm_app=${STEAM_COMPAT_DATA_PATH}
   while [[ "$cm_app" == */ ]]; do cm_app=${cm_app%/}; done
   cm_app=${cm_app##*/}
+  local unnumbered=
   if [[ "$cm_app" =~ ^(-?)([0-9]+)$ ]]; then
     cm_sign=${BASH_REMATCH[1]}
     cm_digits=${BASH_REMATCH[2]}
@@ -169,13 +170,16 @@ dd_component_rows() {
     fi
   else
     cm_app=""
+    unnumbered=1
   fi
-  if [ "$cm_app" = 2929927072 ] && [[ "${SteamAppId:-}" =~ ^[0-9]{1,10}$ ]] && (( 10#$SteamAppId > 0 && 10#$SteamAppId <= 4294967295 )); then
-    cm_app=$((10#$SteamAppId))
-  elif [ "$cm_app" = 2929927072 ] && [[ "${SteamGameId:-}" =~ ^[1-9][0-9]{9,19}$ ]] &&
-       { [ ${#SteamGameId} -lt 20 ] || [[ ! "$SteamGameId" > 18446744073709551615 ]]; } &&
-       (( (10#$SteamGameId & 0xFFFFFFFF) == 0x02000000 && ((10#$SteamGameId >> 32) & 0xFFFFFFFF) != 0 )); then
-    cm_app=$(( (10#$SteamGameId >> 32) & 0xFFFFFFFF ))
+  if [[ "$cm_app" == 2929927072 || ( -n "$unnumbered" && "${1:-}" == x86_64 ) ]]; then
+    if [[ "${SteamAppId:-}" =~ ^[0-9]{1,10}$ ]] && (( 10#$SteamAppId > 0 && 10#$SteamAppId <= 4294967295 )); then
+      cm_app=$((10#$SteamAppId))
+    elif [[ "${SteamGameId:-}" =~ ^[1-9][0-9]{9,19}$ ]] &&
+         { [ ${#SteamGameId} -lt 20 ] || [[ ! "$SteamGameId" > 18446744073709551615 ]]; } &&
+         (( (10#$SteamGameId & 0xFFFFFFFF) == 0x02000000 && ((10#$SteamGameId >> 32) & 0xFFFFFFFF) != 0 )); then
+      cm_app=$(( (10#$SteamGameId >> 32) & 0xFFFFFFFF ))
+    fi
   fi
   if [ -z "$cm_app" ]; then
     echo "droiddeck-proton: components: invalid game prefix, left as it is" >&2

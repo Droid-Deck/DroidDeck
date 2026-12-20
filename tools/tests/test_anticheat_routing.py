@@ -337,6 +337,40 @@ class AntiCheatRoutingTest(unittest.TestCase):
         self.assertEqual("101", (tool / component).read_text())
         assert_busy(launch(alias))
 
+    def test_standalone_x86_selection_does_not_depend_on_a_numeric_directory_name(self):
+      tool = self.tool("Proton x86_64")
+      (tool / "version").write_text("1 build\n")
+      wrapper = tool / "droiddeck-proton-wrap"
+      wrapper.write_text(COMPAT["extra_wrapper_sh"]("proton").replace("/usr/local/bin/droiddeck-fex", str(self.fex)))
+      wrapper.chmod(0o755)
+      runner = runpy.run_path(str(BIN / "droiddeck-proton-run"))
+      state = self.root / ".local/share/droiddeck-components"
+      state.mkdir(parents=True)
+      dll = "files/lib/wine/dxvk/x86_64-windows/dxgi.dll"
+      with (state / "desired.tsv").open("w") as table:
+        for app in ("101", "2733369024", "*"):
+          source = state / ("stock" if app == "*" else app)
+          source.write_text(app)
+          digest = hashlib.sha256(app.encode()).hexdigest()
+          table.write(f"{app}\t{tool.name}\tbuild\tdxvk\t{dll}\t{digest}\t{source}\n")
+      self.file("game.exe")
+      program = str(self.game / "game.exe")
+      base = {"PATH": os.environ["PATH"], "HOME": str(self.root), "DD_RECORD": str(self.record)}
+      for verb in ("run", "waitforexitandrun"):
+        for app, expected in (("101", "101"), ("2733369024", "2733369024"), ("202", "*")):
+          with self.subTest(verb=verb, app=app):
+            target = runner["fixed"](program, str(self.steam), app, str(self.root / "custom prefix"))
+            env = runner["environment"](base, target, str(tool), str(self.steam))
+            result = subprocess.run([wrapper, verb, program],
+                                    env=env, capture_output=True, text=True, timeout=10)
+            self.assertEqual(0, result.returncode, result.stderr)
+            self.assertTrue((tool / dll).is_file(), result.stderr)
+            self.assertEqual(expected, (tool / dll).read_text())
+        for invalid in ("0", "4294967296"):
+          env = dict(base, STEAM_COMPAT_DATA_PATH=f"/compatdata/{invalid}", SteamAppId="101")
+          subprocess.run([wrapper, verb, program], env=env, check=True, capture_output=True, timeout=10)
+          self.assertEqual("*", (tool / dll).read_text())
+
     def test_x86_64_failed_component_batch_cannot_reach_fex_until_repaired(self):
       tool = self.tool("Proton x86_64")
       (tool / "version").write_text("1 build\n")
