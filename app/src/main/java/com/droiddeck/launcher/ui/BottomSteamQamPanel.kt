@@ -122,6 +122,7 @@ internal object QamLayout {
         "c.resize = () => { c.dirty = true; }; addEventListener('resize', c.resize); g.__ddQamBounds = c; } " +
         "const w = innerWidth, h = innerHeight, d = devicePixelRatio, sc = document.scrollingElement; " +
         "if (sc.scrollLeft) { sc.scrollLeft = 0; c.dirty = true; } " +
+        "if (document.getAnimations().some(a => a.playState === 'running')) c.dirty = true; " +
         "if (!c.dirty && c.w === w && c.h === h && c.d === d) return JSON.stringify([w, h, d, c.right]); " +
         "let right = 0; for (const e of document.body.querySelectorAll('*')) { " +
         "const r = e.getBoundingClientRect(); const tab = /(^| )tab_/.test(String(e.className)); " +
