@@ -809,6 +809,11 @@ object ComponentsManager {
         context.getString(R.string.cmgr_swap_done, LABEL[info.comp], info.version, p.name)
     }
 
+    internal fun hasManualQueuedPackage(context: Context, protonId: String, comp: String): Boolean = synchronized(lock) {
+        val queued = loadState(context).optJSONObject("queued")?.optJSONObject(protonId)?.optJSONObject(comp)
+        queued?.optString("kind") == "package" && !queued.optBoolean("auto")
+    }
+
     internal fun rollbackAutoSelection(
         context: Context, protonId: String, comp: String, expectedFile: String, targetFile: String,
         expectedGeneration: Long = -1L,
