@@ -1434,9 +1434,12 @@ object ComponentsManager {
 
     fun arm64x(context: Context, p: Proton, comp: String): Boolean? = stockProbe(context, p, comp)?.let(ComponentUpdates::arm64x)
 
-    fun packageArm64x(context: Context, file: String, comp: String): Boolean {
+    fun packageArm64x(context: Context, file: String, comp: String): Boolean =
+      packageArm64x(File(packagesDir(context), safeName(file)), comp)
+
+    private fun packageArm64x(f: File, comp: String): Boolean {
         val dir = "${COMP_DIR[comp] ?: return false}/aarch64-windows/"
-        val f = File(packagesDir(context), safeName(file)).takeIf { it.isFile } ?: return false
+        if (!f.isFile) return false
         val dlls = runCatching {
             readWcp(f) { tar ->
                 val found = HashMap<String, ByteArray>()
@@ -1735,12 +1738,24 @@ object ComponentsManager {
         }
     }
 
-    internal fun finishDownload(context: Context, item: CatalogItem, part: File): Package = synchronized(lock) {
+    internal fun downloadCandidate(
+      context: Context, item: CatalogItem, requireArm64x: Boolean,
+      fetch: (File) -> Boolean = { part -> transfer(item, part) {} },
+    ): Boolean = withDownload(context, item, fetch) { part ->
+      installDownload(context, item, part, requireArm64x) != null
+    }
+
+    internal fun finishDownload(context: Context, item: CatalogItem, part: File): Package =
+      checkNotNull(installDownload(context, item, part, requireArm64x = false))
+
+    private fun installDownload(context: Context, item: CatalogItem, part: File, requireArm64x: Boolean): Package? = synchronized(lock) {
       val dest = File(packagesDir(context), safeName(item.file))
       val info = runCatching {
         check(Hashes.sha256(part).equals(Hashes.githubSha256(item.digest), true)) { context.getString(R.string.cmgr_checksum_mismatch) }
         packageInfo(context, part).also { check(it.comp == item.comp) { "Wrong component in ${item.file}" } }
       }.getOrElse { part.delete(); throw it }
+      // Store can republish a damaged manual selection before Auto has switched to this candidate.
+      if (requireArm64x && !packageArm64x(part, item.comp)) return null
       storePackage(context, part, dest, item)
       info.copy(file = dest.name)
     }

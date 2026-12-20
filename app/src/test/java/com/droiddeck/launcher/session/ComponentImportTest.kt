@@ -158,6 +158,38 @@ class ComponentImportTest {
         assertFalse(unpacked.exists())
     }
 
+    @Test fun autoRejectsAnIncompatibleCandidateBeforePublishingARepair() {
+      val tool = File(LinuxRuntime.rootDir(context), "root/.local/share/Steam/steamapps/common/DroidDeck-Proton-11")
+      val relative = "files/lib/wine/dxvk/aarch64-windows/d3d11.dll"
+      File(tool, relative).apply { parentFile!!.mkdirs(); writeText("original") }
+      File(tool, "proton").writeText("")
+      File(tool, "version").writeText("1 build\n")
+      val source = createWcp("manual.wcp", "manual")
+      val name = "dxvk.wcp"
+      ComponentsManager.importPackage(context, source, name)
+      ComponentsManager.setGameComponent(context, "10", "dxvk", name) { false }
+      val launch = File(LinuxRuntime.rootDir(context), "root/.local/share/droiddeck-components")
+      val stored = File(context.filesDir, "components/packages/$name")
+      stored.writeBytes(ByteArray(10))
+      File(launch, "store/dxvk/$relative").writeBytes(ByteArray(10))
+      ComponentsManager.republish(context)
+      val table = File(launch, "desired.tsv")
+      val fallback = table.readText()
+      val url = "https://github.com/${ComponentsManager.DD_COMPONENTS}/releases/download/test/$name"
+      val item = ComponentsManager.CatalogItem(name, "dxvk", "Dxvk-arm64ec-Linux", url, source.length(), "sha256:" + Hashes.sha256(source))
+      fun transfer(part: File): Boolean {
+        source.copyTo(part, overwrite = true)
+        return true
+      }
+      val admitted = ComponentsManager.downloadCandidate(context, item, true, ::transfer)
+      assertEquals(fallback, table.readText())
+      assertFalse(admitted)
+      assertFalse(ComponentsManager.isStored(context, name))
+      assertEquals(name, ComponentsManager.gameComponents(context, "10")["dxvk"])
+      assertTrue(ComponentsManager.downloadCandidate(context, item, false, ::transfer))
+      assertTrue(table.readText().contains("/store/dxvk/$relative"))
+    }
+
     @Test fun deletingAPackageAGameProfileUsesClearsThatProfileEntry() {
         val wcpA = createWcp("src-a.wcp", "A")
         ComponentsManager.importPackage(context, wcpA, "dxvk.wcp")

@@ -257,6 +257,10 @@ object ComponentUpdater {
                 continue
             }
             val current = ls.optString("current")
+            val requireArm64x by lazy {
+              val stocks = protons.filter { lineOf(context, state, it, comp)?.key == line.key }.map { ComponentsManager.arm64x(context, it, comp) }
+              ComponentUpdates.needsArm64x(line, stocks)
+            }
             val missing = current.isNotEmpty() && !ComponentsManager.isStored(context, current)
             val relisted = if (missing) catalog.firstOrNull { it.file == current } else null
             if (relisted != null) {
@@ -265,8 +269,8 @@ object ComponentUpdater {
                     complete = false
                     continue
                 }
-                val got = runCatching { ComponentsManager.download(context, relisted) {} }
-                if (got.isFailure) {
+                val got = runCatching { ComponentsManager.downloadCandidate(context, relisted, requireArm64x) }
+                if (got.getOrNull() != true) {
                     Log.w(TAG, "download ${relisted.file} again", got.exceptionOrNull())
                     state.put("note", context.getString(R.string.comp_auto_check_failed))
                     complete = false
@@ -280,25 +284,26 @@ object ComponentUpdater {
                 ?: ComponentUpdates.pick(catalog, line, ls.strings("bad"))
             if (target == null || current == target.file) continue
             val stored = ComponentsManager.isStored(context, target.file)
-            if (!stored) {
+            val admitted = if (stored) {
+                !requireArm64x || ComponentsManager.packageArm64x(context, target.file, comp)
+            } else {
                 if (holdBack) {
                     state.put("note", context.getString(R.string.comp_auto_waits_unmetered))
                     complete = false
                     continue
                 }
-                val got = runCatching { ComponentsManager.download(context, target) {} }
+                val got = runCatching { ComponentsManager.downloadCandidate(context, target, requireArm64x) }
                 if (got.isFailure) {
                     Log.w(TAG, "download ${target.file}", got.exceptionOrNull())
                     state.put("note", context.getString(R.string.comp_auto_check_failed))
                     complete = false
                     continue
                 }
+                got.getOrThrow()
             }
-            val stocks = protons.filter { lineOf(context, state, it, comp)?.key == line.key }.map { ComponentsManager.arm64x(context, it, comp) }
-            if (ComponentUpdates.needsArm64x(line, stocks) && !ComponentsManager.packageArm64x(context, target.file, comp)) {
+            if (!admitted) {
                 Log.w(TAG, "${target.file} is not ARM64X like ${p.name}'s own ${line.key}; skipped")
                 ls.put("bad", JSONArray(ls.strings("bad") + target.file))
-                if (!stored) runCatching { ComponentsManager.deletePackage(context, target.file) }
                 continue
             }
             ls.put("previous", if (missing && relisted == null) ComponentUpdates.ORIGINAL else current.ifEmpty { ComponentUpdates.ORIGINAL })
