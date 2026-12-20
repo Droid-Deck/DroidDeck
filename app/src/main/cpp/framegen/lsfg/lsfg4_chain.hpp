@@ -50,10 +50,10 @@ public:
 
     void DispatchShared(VkCommandBuffer cmdbuf, uint64_t frame_count);
 
-    void SetTarget(const Device& device, size_t generation_count, size_t generation,
+    bool SetTarget(const Device& device, size_t generation_count, size_t generation,
                    uint32_t target, VkImageView view);
 
-    void DispatchGeneration(VkCommandBuffer cmdbuf, uint64_t frame_count, size_t generation_count,
+    bool DispatchGeneration(VkCommandBuffer cmdbuf, uint64_t frame_count, size_t generation_count,
                             size_t generation, uint32_t target, VkImage image, VkExtent2D extent);
 
     void ForgetTargets();

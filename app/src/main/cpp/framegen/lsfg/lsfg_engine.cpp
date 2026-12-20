@@ -341,21 +341,21 @@ void Engine::process(VkCommandBuffer cmd, VkImage source, uint32_t width, uint32
     if (warm_ && (generations > 0 || followEveryFrame())) chain_->DispatchShared(cmd, count);
 }
 
-void Engine::generateInto(VkCommandBuffer cmd, uint32_t generation, uint32_t targetIndex,
+bool Engine::generateInto(VkCommandBuffer cmd, uint32_t generation, uint32_t targetIndex,
                           VkImage targetImage, VkImageView targetView,
                           uint32_t width, uint32_t height) {
-    if (targetIndex >= LSFG_MAX_TARGETS) return;
+    if (targetIndex >= LSFG_MAX_TARGETS) return false;
     if (chain4_) {
-        chain4_->SetTarget(device_, lastGenerations_, generation, targetIndex, targetView);
-        chain4_->DispatchGeneration(cmd, lastCount_, lastGenerations_, generation, targetIndex,
-                                    targetImage, VkExtent2D{width, height});
-        return;
+        return chain4_->SetTarget(device_, lastGenerations_, generation, targetIndex, targetView)
+            && chain4_->DispatchGeneration(cmd, lastCount_, lastGenerations_, generation, targetIndex,
+                                           targetImage, VkExtent2D{width, height});
     }
-    if (!chain_ || !chain_->Valid()) return;
+    if (!chain_ || !chain_->Valid()) return false;
 
     chain_->SetTarget(device_, lastGenerations_, generation, targetIndex, targetView);
     chain_->DispatchGeneration(cmd, lastCount_, lastGenerations_, generation, targetIndex,
                                targetImage, VkExtent2D{width, height});
+    return true;
 }
 
 uint32_t Engine::npuFrame(VkCommandBuffer cmd, VkImage source, uint32_t planned, const VkImage* images,

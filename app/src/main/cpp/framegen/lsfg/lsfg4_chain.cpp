@@ -560,17 +560,17 @@ void Lsfg4Chain::DispatchShared(VkCommandBuffer cmdbuf, uint64_t frame_count) {
     }
 }
 
-void Lsfg4Chain::SetTarget(const Device& device_, size_t generation_count, size_t generation,
+bool Lsfg4Chain::SetTarget(const Device& device_, size_t generation_count, size_t generation,
                            uint32_t target, VkImageView view) {
-    if (!valid || target >= LSFG_MAX_TARGETS) return;
+    if (!valid || target >= LSFG_MAX_TARGETS) return false;
     const size_t slot = LsfgGenerationSlot(generation_count, generation);
-    if (slot >= LSFG_GENERATION_SLOTS) return;
+    if (slot >= LSFG_GENERATION_SLOTS) return false;
     Target& entry = generation_targets[slot][target];
-    if (entry.view == view) return;
+    if (entry.view == view) return true;
     if (entry.sets[0] == VK_NULL_HANDLE) entry.sets = AllocateSets(*Pass(404));
     if (entry.sets[0] == VK_NULL_HANDLE) {
         LSFG4_LOGE("no descriptor sets for generation target %u", target);
-        return;
+        return false;
     }
     entry.view = view;
     for (uint32_t parity = 0; parity < 2; ++parity) {
@@ -584,17 +584,18 @@ void Lsfg4Chain::SetTarget(const Device& device_, size_t generation_count, size_
         writer.AddStorageView(view);
         writer.Build(device_);
     }
+    return true;
 }
 
-void Lsfg4Chain::DispatchGeneration(VkCommandBuffer cmdbuf, uint64_t frame_count,
+bool Lsfg4Chain::DispatchGeneration(VkCommandBuffer cmdbuf, uint64_t frame_count,
                                     size_t generation_count, size_t generation, uint32_t target,
                                     VkImage image, VkExtent2D target_extent) {
-    if (!valid || target >= LSFG_MAX_TARGETS) return;
+    if (!valid || target >= LSFG_MAX_TARGETS) return false;
     const size_t slot = LsfgGenerationSlot(generation_count, generation);
-    if (slot >= LSFG_GENERATION_SLOTS) return;
+    if (slot >= LSFG_GENERATION_SLOTS) return false;
     const Target& entry = generation_targets[slot][target];
     const uint32_t parity = static_cast<uint32_t>(frame_count & 1);
-    if (entry.sets[parity] == VK_NULL_HANDLE) return;
+    if (entry.sets[parity] == VK_NULL_HANDLE) return false;
 
     const VkImageMemoryBarrier before =
         ToGeneral(image, 0, VK_ACCESS_SHADER_WRITE_BIT, VK_IMAGE_LAYOUT_UNDEFINED);
@@ -615,6 +616,7 @@ void Lsfg4Chain::DispatchGeneration(VkCommandBuffer cmdbuf, uint64_t frame_count
                            VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT |
                                VK_PIPELINE_STAGE_TRANSFER_BIT,
                            0, 0, nullptr, 0, nullptr, 1, &after);
+    return true;
 }
 
 void Lsfg4Chain::ForgetTargets() {

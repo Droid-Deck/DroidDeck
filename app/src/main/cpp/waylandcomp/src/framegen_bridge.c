@@ -725,19 +725,22 @@ int vkp_framegen_run(VkCommandBuffer cmd, VkImage scene, VkImageView scene_view,
                           0, 0, NULL, 0, NULL, nb, bars);
 
     if (n_gen) g_submitted_since_ready = 1;
+    uint32_t shown = n_gen;
     if (npu) {
         VkImage imgs[VKP_FG_MAX_GENERATIONS];
         VkImageView views[VKP_FG_MAX_GENERATIONS];
         for (uint32_t g = 0; g < g_ring_n; g++) { imgs[g] = g_ring[g].img; views[g] = g_ring[g].view; }
         n_gen = fge_lsfg_npu_frame(cmd, scene, n_gen, imgs, views, g_ring_n, g_run_serial);
         if (n_gen > g_ring_n) n_gen = g_ring_n;
-        g_planned = n_gen;
+        g_planned = shown = n_gen;
         for (uint32_t g = 0; g < n_gen; g++) gens[g] = g_ring[g].img;
     } else {
         fge_process(cmd, scene, scene_view, (uint32_t)w, (uint32_t)h, fmt, planning_sequence, n_gen);
         g_run_pending = 1;
         for (uint32_t g = 0; g < n_gen; g++) {
-            fge_generate(cmd, g, n_gen, g_ring[g].img, g_ring[g].view, (uint32_t)w, (uint32_t)h);
+            if (!fge_generate(cmd, g, n_gen, g_ring[g].img, g_ring[g].view, (uint32_t)w, (uint32_t)h)
+                && shown == n_gen)
+                shown = g;
             gens[g] = g_ring[g].img;
         }
     }
@@ -757,6 +760,15 @@ int vkp_framegen_run(VkCommandBuffer cmd, VkImage scene, VkImageView scene_view,
         vk.CmdPipelineBarrier(cmd, generated_stage, VK_PIPELINE_STAGE_TRANSFER_BIT,
                               0, 0, NULL, 0, NULL, nb, bars);
         log_generating(w, h, fmt);
+    }
+    if (shown < n_gen) {
+        static int unwritten_warning;
+        if (!unwritten_warning++)
+            FGLOG("the engine could not write generated frame %u of %u; the frames from it on are not shown",
+                  shown + 1, n_gen);
+        g_out_planned[shown] = g_out_planned[n_gen];
+        n_gen = shown;
+        g_planned = n_gen;
     }
     g_out_gens = (int)n_gen;
     if (n_gen > 0) g_completion_issue = issue;
