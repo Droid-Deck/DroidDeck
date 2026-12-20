@@ -154,17 +154,21 @@ object StorageScan {
         return if (walker.failed || list(dir) == null) null else total
     }
 
-    /** Whether nothing points at Valve's ARM64 Proton [appId] in folder [dir]: no Steam mapping, default or game choice. */
-    internal fun valveProtonIdle(
-        appId: Int, dir: String?, mappings: Collection<String>?, default: Pair<Boolean, String>?,
-        games: Collection<ProtonDefault.GameChoice?>, ownProtonFirst: Boolean,
+    /**
+     * Whether nothing can run Valve's Proton Experimental (ARM64) in folder [dir]: no Steam mapping, launcher default or game
+     * choice. Null [mappings] or [choices] could not be read.
+     */
+    internal fun experimentalIdle(
+        appId: Int, dir: String?, mappings: Collection<String>?, choices: Collection<ProtonDefault.GameChoice?>?,
+        ownProtonFirst: Boolean, x64Client: Boolean,
     ): Boolean {
-        val names = SteamStorage.VALVE_PROTON_NAMES[appId] ?: return false
-        if (dir == null || mappings == null || mappings.any { it in names }) return false
-        if (default?.first == true && default.second == dir) return false
-        if (games.any { it?.valve == true && it.dir == dir }) return false
+        // The Experimental wrapper falls back to Proton 11 when Experimental is missing, so Proton 11 is never judged idle;
+        // the x64 client's unmapped games run on the ARM wrapper.
+        if (appId != SteamStorage.PROTON_ARM || dir == null || mappings == null || choices == null || x64Client) return false
+        if (mappings.any { it in SteamStorage.EXPERIMENTAL_NAMES }) return false
+        if (choices.any { it?.valve == true && it.dir == dir }) return false
         // steam-compatibility fetches Experimental again at every start unless DroidDeck's own Proton comes first.
-        return appId != SteamStorage.PROTON_ARM || ownProtonFirst
+        return ownProtonFirst
     }
 
     fun sizeKey(manifest: SteamStorage.Manifest) = "${manifest.file.path}|${manifest.file.lastModified()}"
@@ -223,8 +227,7 @@ object StorageScan {
         val mappingsRead = armUse != null && x64Use != null
         val uses = listOfNotNull(armUse, x64Use)
         fun gamesOn(tool: String) = uses.sumOf { it.games(tool) }
-        val protonDefault = ProtonDefault.defaultChoice(context)
-        val protonGames = ProtonDefault.gameChoices(context)
+        val protonChoices = ProtonDefault.choices(context)
         val ownProtonFirst = SessionPrefs.ownProtonFirst(context) && ProtonExtras.ownProtonInstalled(context)
 
         val libraryDataRoots = File(files, "steam-libraries").listFiles().orEmpty().filter { it.isDirectory }
@@ -245,7 +248,7 @@ object StorageScan {
                         SteamStorage.Kind.OLD_RUNTIME -> ToolState.UNUSED to ToolReason.OLD_RUNTIME
                         SteamStorage.Kind.X86_PROTON -> ToolState.UNUSED to ToolReason.X86_PROTON
                         SteamStorage.Kind.ARM_PROTON -> when {
-                            valveProtonIdle(m.appId, dir, armUse?.mappings?.values, protonDefault, protonGames, ownProtonFirst) ->
+                            experimentalIdle(m.appId, dir, armUse?.mappings?.values, protonChoices, ownProtonFirst, x64Root != null) ->
                                 ToolState.UNUSED to ToolReason.VALVE_PROTON_IDLE
                             m.appId == SteamStorage.PROTON_ARM -> ToolState.IN_USE to ToolReason.DEFAULT_PROTON
                             else -> ToolState.IN_USE to ToolReason.PROTON
