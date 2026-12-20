@@ -171,6 +171,27 @@ class WirelessAdbFixTest {
     }
 
     @Test
+    fun savePairingStillBumpsVersionWhenConnectionWriteFails() {
+        val app = RuntimeEnvironment.getApplication()
+        val dir = app.noBackupFilesDir
+        val blocker = File(dir, "wireless-adb-connection.txt").apply {
+            deleteRecursively()
+            mkdirs()
+            File(this, "keep").writeText("non-empty")
+        }
+        val before = WirelessAdbFix.pairingStateVersion.value
+        try {
+            val thrown = runCatching { WirelessAdbFix.savePairing(app, WirelessAdbFix.LOOPBACK) }.exceptionOrNull()
+            assertTrue("connection file rename onto non-empty directory must fail", thrown != null)
+            assertEquals(before + 1, WirelessAdbFix.pairingStateVersion.value)
+        } finally {
+            blocker.deleteRecursively()
+            File(dir, "wireless-adb-host.txt").delete()
+            File(dir, "wireless-adb-connection.txt.tmp").delete()
+        }
+    }
+
+    @Test
     fun pollLivePortStopsImmediatelyOnRejectionButRetriesWhileMissing() {
         var now = 0L
         var rejectedAttempts = 0

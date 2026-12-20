@@ -78,9 +78,12 @@ object WirelessAdbFix {
 
     @Synchronized
     internal fun savePairing(app: Context, host: String) {
-        writeAtomically(app, File(app.noBackupFilesDir, HOST_FILE), host.toByteArray())
-        writeAtomically(app, File(app.noBackupFilesDir, CONNECTION_FILE), ByteArray(0))
-        notifyPairingChanged()
+        try {
+            writeAtomically(app, File(app.noBackupFilesDir, HOST_FILE), host.toByteArray())
+            writeAtomically(app, File(app.noBackupFilesDir, CONNECTION_FILE), ByteArray(0))
+        } finally {
+            notifyPairingChanged()
+        }
     }
 
     @Synchronized
