@@ -432,8 +432,8 @@ def main():
     tmp = path + ".droiddeck"
     with open(tmp, "wb") as f:
         f.write(write({"shortcuts": entries}))
-    save_record(record_path, record)
     os.replace(tmp, path)
+    save_record(record_path, record)
     print("droiddeck-steam-shortcuts: %d added game(s) written, %d of the client's own kept" % (len(ours), len(kept)))
     install_art(acct, [g for g in games if g.get("exe") and g.get("name")])
     try:

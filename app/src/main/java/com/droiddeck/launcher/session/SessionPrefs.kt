@@ -1869,6 +1869,15 @@ object SessionPrefs {
         return if (rev > 0 && !rec.isNullOrEmpty()) rec to rev else null
     }
 
+    fun addedGamePendingLaunchSeen(context: Context, folderPath: String): Pair<String, Int>? {
+        if (!prefs(context).getBoolean("addedLaunchSeenPending:$folderPath", false)) return null
+        return addedGameLaunchSeen(context, folderPath)
+    }
+
+    fun markAddedGameLaunchSeenDelivered(context: Context, folderPath: String) {
+        prefs(context).edit().putBoolean("addedLaunchSeenPending:$folderPath", false).apply()
+    }
+
     fun adoptAddedGameLaunch(context: Context, folderPath: String, value: String, recordId: String?, rev: Int) {
         val trimmed = value.trim()
         prefs(context).edit().apply {
@@ -1878,6 +1887,11 @@ object SessionPrefs {
             if (rev > 0 && !recordId.isNullOrEmpty()) {
                 putString("addedLaunchSeenRec:$folderPath", recordId)
                 putInt("addedLaunchSeenRev:$folderPath", rev)
+                putBoolean("addedLaunchSeenPending:$folderPath", true)
+            } else {
+                remove("addedLaunchSeenRec:$folderPath")
+                remove("addedLaunchSeenRev:$folderPath")
+                remove("addedLaunchSeenPending:$folderPath")
             }
         }.apply()
     }

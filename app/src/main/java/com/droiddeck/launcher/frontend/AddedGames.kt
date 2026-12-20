@@ -543,7 +543,7 @@ object AddedGames {
                     sidecar == null -> Triple(
                         SessionPrefs.addedGameLaunch(context, folder.path),
                         SessionPrefs.isAddedGameLaunchCleared(context, folder.path),
-                        SessionPrefs.addedGameLaunchSeen(context, folder.path),
+                        SessionPrefs.addedGamePendingLaunchSeen(context, folder.path),
                     )
                     sidecar.store == Store.UBISOFT -> Triple(
                         com.droiddeck.launcher.stores.ubisoft.UbisoftConnect.launchOptions(context),
@@ -649,8 +649,9 @@ object AddedGames {
             if (s != a) {
                 val launchRev = record.optInt("launchRev", 0)
                 synchronized(launchLock) {
+                    val seen = SessionPrefs.addedGameLaunchSeen(context, folder.path)
                     val alreadyAdopted = if (launchRev > 0 && !recordId.isNullOrEmpty()) {
-                        SessionPrefs.addedGameLaunchSeen(context, folder.path) == (recordId to launchRev)
+                        seen != null && seen.first == recordId && seen.second >= launchRev
                     } else {
                         SessionPrefs.addedGameAdopted(context, folder.path, "LaunchOptions") == s
                     }

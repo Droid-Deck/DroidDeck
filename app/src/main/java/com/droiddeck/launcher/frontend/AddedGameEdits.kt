@@ -2,6 +2,8 @@ package com.droiddeck.launcher.frontend
 
 import android.content.Context
 import com.droiddeck.launcher.session.SessionPrefs
+import com.droiddeck.launcher.session.SessionService
+import com.droiddeck.launcher.session.SessionState
 import com.droiddeck.launcher.stores.SteamLiveShortcuts
 import java.io.File
 
@@ -61,8 +63,22 @@ object AddedGameEdits {
             Triple(cur, value.trim(), true)
         }
         if (!changed) return current to false
+        val session = SessionState.sessionId.takeIf {
+            SessionState.running && SessionState.mode == SessionService.MODE_STEAM && !SessionState.stopRequested
+        }
         if (existing != null) {
-            publish(context) { SteamLiveShortcuts.setShortcutLaunchOptions(context, existing.appId, saved, expected = current) }
+            publish(context) {
+                if (session != null && SessionState.running && SessionState.mode == SessionService.MODE_STEAM &&
+                    !SessionState.stopRequested && SessionState.sessionId == session &&
+                    SteamLiveShortcuts.setShortcutLaunchOptions(context, existing.appId, saved, expected = current)
+                ) {
+                    synchronized(AddedGames.launchLock) {
+                        if (SessionPrefs.addedGameLaunch(context, folder) == saved) {
+                            SessionPrefs.markAddedGameLaunchSeenDelivered(context, folder)
+                        }
+                    }
+                }
+            }
         }
         return saved to true
     }
