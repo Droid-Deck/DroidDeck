@@ -144,7 +144,7 @@ object SteamQam {
             }
             if (!cache.dirty) return;
             cache.dirty = false;
-            for (const e of cache.elements) if (!e.isConnected) cache.elements.delete(e);
+            for (const e of cache.elements) if (!e.isConnected) { if (e.dataset.ddQam) { e.style.removeProperty("visibility"); delete e.dataset.ddQam; } cache.elements.delete(e); }
             for (const e of doc.querySelectorAll("div")) {
                 if (e.dataset.ddQam) { cache.elements.add(e); continue; }
                 const s = getComputedStyle(e), r = e.getBoundingClientRect(), v = doc.defaultView;
