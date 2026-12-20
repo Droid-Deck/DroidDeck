@@ -345,6 +345,33 @@ class RumbleComponentTest {
         assertTrue(external.vibrating)
     }
 
+    @Test fun stoppingBothSlotsSharingAControllerCancelsItOnTheLastStop() {
+        val external = FakeMotors()
+        rumble.controllerMotors = { id -> if (id == SECOND_PAD_ID) external else null }
+        rumble.deviceConnected = { true }
+        activeController(PAD_ID, slot = 0)
+        activeController(SECOND_PAD_ID, slot = 1)
+        effect(strong = 40000, weak = 1000, slot = 0)
+        effect(strong = 20000, weak = 500, slot = 1)
+        effect(strong = 0, weak = 0, slot = 0)
+        effect(strong = 0, weak = 0, slot = 1)
+        assertFalse(external.vibrating)
+    }
+
+    @Test fun aFallbackSlotStoppingKeepsAJoyConPairsRightHandRumbling() {
+        val left = FakeMotors()
+        val right = FakeMotors()
+        rumble.controllerMotors = { id -> if (id == PAD_ID) left else if (id == SECOND_PAD_ID) right else null }
+        rumble.deviceConnected = { true }
+        activeController(THIRD_PAD_ID, slot = 1)
+        activeController(SECOND_PAD_ID, slot = 2)
+        joyCons(0, PAD_ID, SECOND_PAD_ID)
+        effect(strong = 40000, weak = 1000, slot = 0)
+        effect(strong = 20000, weak = 500, slot = 1)
+        effect(strong = 0, weak = 0, slot = 1)
+        assertTrue(right.vibrating)
+    }
+
     @Test fun aSlotWithNoMotorsAndNoActiveMotorsFallsBackToThePhone() {
         rumble.controllerMotors = { null }
         activeController(PAD_ID, slot = 0)
@@ -483,6 +510,7 @@ class RumbleComponentTest {
     private companion object {
         const val PAD_ID = 7
         const val SECOND_PAD_ID = 8
+        const val THIRD_PAD_ID = 9
         const val SENDER = 4242
         const val OTHER_SENDER = 4343
     }

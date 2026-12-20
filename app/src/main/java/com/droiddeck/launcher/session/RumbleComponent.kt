@@ -192,7 +192,12 @@ class RumbleComponent : SessionPart() {
         return motors(active)
     }
 
-    private fun shared(slot: Int, target: Motors) = playing.any { (other, motors) -> other != slot && motors === target }
+    private fun shared(slot: Int, target: Motors): Boolean {
+        val now = SystemClock.uptimeMillis()
+        return playing.any { (other, motors) ->
+            other != slot && effects[other]?.live(now) == true && motors.parts.any { part -> target.parts.any { it === part } }
+        }
+    }
 
     private fun motors(id: Int): Motors? {
         if (!controllers.containsKey(id)) controllers[id] = try { controllerMotors(id) } catch (e: Exception) { null }
@@ -246,6 +251,8 @@ class RumbleComponent : SessionPart() {
         fun playing(now: Long) = playedMs != 0 && playedStrong == strong && playedWeak == weak && playedMs == ms &&
             (hold || now < until)
 
+        fun live(now: Long) = playedMs != 0 && (hold || now < until)
+
         fun played(now: Long, duration: Long) {
             playedStrong = strong
             playedWeak = weak
@@ -259,6 +266,7 @@ class RumbleComponent : SessionPart() {
 
     internal interface Motors {
         val name: String
+        val parts: List<Motors> get() = listOf(this)
         fun play(strong: Int, weak: Int, ms: Long)
         fun cancel()
     }
@@ -300,6 +308,7 @@ class RumbleComponent : SessionPart() {
 
     private class JoyConPairMotors(private val left: Motors, private val right: Motors) : Motors {
         override val name = "${left.name} and ${right.name}"
+        override val parts get() = left.parts + right.parts
         override fun play(strong: Int, weak: Int, ms: Long) {
             if (strong == 0) left.cancel() else left.play(strong, 0, ms)
             if (weak == 0) right.cancel() else right.play(0, weak, ms)
