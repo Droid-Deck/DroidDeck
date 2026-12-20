@@ -36,7 +36,7 @@ class GlassesVitureControlsTest {
     @Before fun prepare() {
         val context = RuntimeEnvironment.getApplication()
         context.getSharedPreferences("glasses", Context.MODE_PRIVATE).edit().clear().commit()
-        for (name in listOf("app", "handler", "model", "link", "linkDevice", "sink", "nativeHostTracking", "vrNativeDof")) {
+        for (name in listOf("app", "handler", "model", "link", "linkDevice", "failedSdkDevice", "linkGeneration", "sink", "nativeHostTracking", "vrNativeDof")) {
             fieldsBefore[name] = field(name).get(null)
         }
         field("app").set(null, context)
@@ -46,6 +46,7 @@ class GlassesVitureControlsTest {
         field("vrNativeDof").set(null, null)
         field("sink").set(null, null)
         field("linkDevice").set(null, null)
+        field("failedSdkDevice").set(null, null)
         (field("steamVrSpatialGate").get(null) as SteamVrSpatialGate).cancel()
         @Suppress("UNCHECKED_CAST")
         state = field("_state").get(null) as MutableStateFlow<GlassesState>
@@ -212,25 +213,67 @@ class GlassesVitureControlsTest {
         }
     }
 
-    @Test fun pro2FallsBackOnlyWhenTheSdkCannotOpen() {
-        val pid = VitureProtocol.PRO2_PRODUCT_ID
+    private fun vitureUsb(pid: Int, name: String = "/dev/bus/usb/001/002") =
+        Shadow.newInstanceOf(UsbDevice::class.java).also {
+            ReflectionHelpers.setField(it, "mName", name)
+            ReflectionHelpers.setField(it, "mVendorId", VitureProtocol.VENDOR_ID)
+            ReflectionHelpers.setField(it, "mProductId", pid)
+        }
+
+    @Test fun sdkPoseLossPrefersDirectUsbOnlyForTheFailedDevice() {
+        val luma = vitureUsb(0x1131)
+        field("linkDevice").set(null, luma)
+        val listener = Glasses::class.java.getDeclaredMethod("sdkListener", Long::class.javaPrimitiveType)
+            .apply { isAccessible = true }.invoke(Glasses, field("linkGeneration").getLong(null)) as VitureSdkLink.Listener
+        listener.onLost()
+        shadowOf(Looper.getMainLooper()).idle()
+        assertTrue(state.value.poseReadFailed)
+        assertNull(field("link").get(null))
+
+        val unexpected = { error("unexpected transport") }
+        val legacy = RecordingDevice()
+        val other = vitureUsb(0x1131, "/dev/bus/usb/001/003")
+        assertSame(device, Glasses.openVitureLink(other, true, { device }, unexpected, unexpected))
+        assertSame(legacy, Glasses.openVitureLink(vitureUsb(0x1131), true, unexpected, unexpected, { legacy }))
+        val attempts = mutableListOf<String>()
+        assertSame(device, Glasses.openVitureLink(luma, true, { attempts += "sdk"; device }, unexpected,
+            { attempts += "legacy"; null }))
+        assertEquals(listOf("legacy", "sdk"), attempts)
+    }
+
+    @Test fun poseRetryRespectsPro2AndSdkOnlyTransportSupport() {
+        val unexpected = { error("unexpected transport") }
+        val pro2 = vitureUsb(VitureProtocol.PRO2_PRODUCT_ID)
+        field("failedSdkDevice").set(null, pro2)
+        assertSame(device, Glasses.openVitureLink(pro2, true, unexpected, { device }, unexpected))
+        for (pid in listOf(0x1104, VitureProtocol.BEAST_PRODUCT_ID, 0xffff)) {
+            val usb = vitureUsb(pid)
+            field("failedSdkDevice").set(null, usb)
+            assertSame(device, Glasses.openVitureLink(usb, true, { device }, unexpected, unexpected))
+        }
+    }
+
+    @Test fun pro2FallsBackWhenTheSdkCannotOpen() {
+        val usb = vitureUsb(VitureProtocol.PRO2_PRODUCT_ID)
         val fallback = RecordingDevice()
         val unexpected = { error("unexpected transport") }
-        assertSame(device, Glasses.openVitureLink(pid, true, { device }, unexpected, unexpected))
-        assertSame(fallback, Glasses.openVitureLink(pid, true, { null }, { fallback }, unexpected))
-        assertSame(fallback, Glasses.openVitureLink(pid, false, unexpected, { fallback }, unexpected))
+        assertSame(device, Glasses.openVitureLink(usb, true, { device }, unexpected, unexpected))
+        assertSame(fallback, Glasses.openVitureLink(usb, true, { null }, { fallback }, unexpected))
+        assertSame(fallback, Glasses.openVitureLink(usb, false, unexpected, { fallback }, unexpected))
     }
 
     @Test fun legacyUsbFallbackRequiresAKnownDirectTransport() {
         val unexpected = { error("unexpected transport") }
         for (pid in listOf(0x1011, 0x1019, 0x1131)) {
-            assertSame(device, Glasses.openVitureLink(pid, true, { device }, unexpected, unexpected))
-            assertSame(device, Glasses.openVitureLink(pid, true, { null }, unexpected, { device }))
-            assertSame(device, Glasses.openVitureLink(pid, false, unexpected, unexpected, { device }))
+            val usb = vitureUsb(pid)
+            assertSame(device, Glasses.openVitureLink(usb, true, { device }, unexpected, unexpected))
+            assertSame(device, Glasses.openVitureLink(usb, true, { null }, unexpected, { device }))
+            assertSame(device, Glasses.openVitureLink(usb, false, unexpected, unexpected, { device }))
         }
         for (pid in listOf(0x1104, VitureProtocol.PHANTOM_PRODUCT_ID, 0xffff)) {
-            assertNull(Glasses.openVitureLink(pid, true, { null }, unexpected, unexpected))
-            assertNull(Glasses.openVitureLink(pid, false, unexpected, unexpected, unexpected))
+            val usb = vitureUsb(pid)
+            assertNull(Glasses.openVitureLink(usb, true, { null }, unexpected, unexpected))
+            assertNull(Glasses.openVitureLink(usb, false, unexpected, unexpected, unexpected))
         }
     }
 

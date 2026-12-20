@@ -152,6 +152,7 @@ object Glasses {
     @Volatile private var link: GlassesLink? = null
     @Volatile private var linkGeneration = 0L
     private var linkDevice: UsbDevice? = null
+    private var failedSdkDevice: UsbDevice? = null
     private var model: GlassesModel? = null
     private var asked = false
     private var lastModeSentAt = 0L
@@ -741,6 +742,7 @@ object Glasses {
                     refresh(ask = true)
                 }
                 UsbManager.ACTION_USB_DEVICE_DETACHED -> if (intent.device()?.let { isGlassesVendor(it.vendorId) } == true) {
+                    if (intent.device() == failedSdkDevice) failedSdkDevice = null
                     refresh()
                 }
             }
@@ -768,6 +770,7 @@ object Glasses {
         }
         val selected = known.firstOrNull { canOpenModel(it.second) } ?: known.firstOrNull()
         val device = selected?.first
+        if (device != failedSdkDevice) failedSdkDevice = null
         val detected = selected?.second
         val controllable = detected?.let(::canOpenModel) == true
         val permitted = controllable && device != null && (detected is XrealModel || usb.hasPermission(device))
@@ -942,11 +945,16 @@ object Glasses {
             device != null && linkDevice?.deviceName == device.deviceName) SpatialTracking.recenter(false)
     }
 
-    internal fun openVitureLink(productId: Int, sdkAvailable: Boolean, openSdk: () -> GlassesLink?,
+    internal fun openVitureLink(device: UsbDevice, sdkAvailable: Boolean, openSdk: () -> GlassesLink?,
         openV2: () -> GlassesLink?, openLegacy: () -> GlassesLink?): GlassesLink? {
-        if (sdkAvailable) openSdk()?.let { return it }
-        if (productId == VitureProtocol.PRO2_PRODUCT_ID) return openV2()
-        return if (VitureProtocol.model(productId, null)?.needsSdk == false) openLegacy() else null
+        fun sdk() = if (sdkAvailable) openSdk() else null
+        fun direct() = when {
+            device.productId == VitureProtocol.PRO2_PRODUCT_ID -> openV2()
+            VitureProtocol.model(device.productId, null)?.needsSdk == false -> openLegacy()
+            else -> null
+        }
+        val retry = failedSdkDevice == device && failedSdkDevice?.productId == device.productId
+        return if (retry) direct() ?: sdk() else sdk() ?: direct()
     }
 
     private fun openLink(device: UsbDevice, width: Int) {
@@ -955,7 +963,7 @@ object Glasses {
         calibrationKey = calibrationStore.key(device.vendorId, device.productId,
             runCatching { device.serialNumber }.getOrNull(), model?.name.orEmpty())
         val l = if (device.vendorId == VitureProtocol.VENDOR_ID) {
-            openVitureLink(device.productId, VitureSdk.available, openSdk = {
+            openVitureLink(device, VitureSdk.available, openSdk = {
                 Log.i(TAG, "opening VITURE SDK pid=0x%04X spatial=%s".format(device.productId, spatial))
                 VitureSdkLink.open(usb, device, File(app.noBackupFilesDir, "viture"), sdkListener(generation),
                     (model as? VitureProtocol.Model)?.family, spatial)
@@ -979,6 +987,7 @@ object Glasses {
             return
         }
         link = opened
+        failedSdkDevice = null
         if (opened is VitureSdkLink && opened.isCarina) SpatialTracking.connect(opened.sdkToken, generation,
             opened.spatialIdentity ?: runCatching { device.serialNumber }.getOrNull()?.takeIf { it.isNotBlank() }
                 ?.let { "${device.vendorId}:${device.productId}:$it" },
@@ -1122,6 +1131,7 @@ object Glasses {
         }
         override fun onLost() = post {
             if (generation != linkGeneration) return@post
+            failedSdkDevice = linkDevice
             closeLink()
             publish { it.copy(poseReadFailed = true, controlError = app.getString(R.string.tracking_recovery_read_error)) }
         }
