@@ -50,6 +50,8 @@
 #include <ucontext.h>
 #include <unistd.h>
 
+#include "step.h"
+
 #define SNAP_MAGIC 0x33706e7364644444ULL  // "DDdsnp3"
 #define MAX_PROCS 256
 #define MAX_THREADS 1024
@@ -694,10 +696,13 @@ static long inject(pid_t tid, long nr, long a0, long a1, long a2, long a3) {
   int nheld = 0, stepped = 0;
   for (int attempt = 0; attempt < 8 && !stepped; attempt++) {
     if (regs_set(tid, NT_PRSTATUS, &regs, sizeof(regs)) != 0) die("set regs of %d", tid);
-    if (ptrace(PTRACE_SINGLESTEP, tid, 0, 0) != 0) die("step %d", tid);
     int status;
-    if (waitpid(tid, &status, __WALL) != tid || !WIFSTOPPED(status)) die("thread %d left during a call", tid);
-    stepped = WSTOPSIG(status) == SIGTRAP;
+    stepped = step_stopped(tid, &status);
+    if (stepped < 0) {
+      int err = errno;
+      if (regs_set(tid, NT_PRSTATUS, &saved, sizeof(saved)) != 0) die("restore regs of %d", tid);
+      die("thread %d could not be stepped during a call: %s", tid, strerror(err));
+    }
     if (!stepped && ptrace(PTRACE_GETSIGINFO, tid, 0, &held[nheld]) == 0) nheld++;
   }
   struct user_pt_regs after;
@@ -960,9 +965,9 @@ static void step_to_call(pid_t tid, struct user_pt_regs *r, uint64_t ranges[][2]
       if (n) say("thread %d stepped %d instructions on to a call (nr %llu)", tid, n, (unsigned long long)r->regs[8]);
       return;
     }
-    if (ptrace(PTRACE_SINGLESTEP, tid, 0, 0) != 0 || waitpid(tid, &status, __WALL) != tid || !WIFSTOPPED(status))
-      give_up("thread %d could not be stepped to a call: %s", tid, strerror(errno));
-    if (WSTOPSIG(status) != SIGTRAP) {
+    int stepped = step_stopped(tid, &status);
+    if (stepped < 0) give_up("thread %d could not be stepped to a call: %s", tid, strerror(errno));
+    if (!stepped) {
       // let go of the thread with the signal it stopped for: delivered as it came, siginfo and all
       int sig = WSTOPSIG(status);
       if (ptrace(PTRACE_DETACH, tid, 0, (void *)(long)sig) != 0) {
