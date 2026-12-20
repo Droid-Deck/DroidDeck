@@ -128,4 +128,6 @@
     <string name="input_diagonal_neighbors">ทิศข้างเคียง</string>
     <string name="input_imported_keys_hint">ปุ่มหน้าจอเดิมของคุณถูกบันทึกเป็นโปรไฟล์ที่นำเข้าไว้ด้านล่าง เลือกหนึ่งรายการเพื่อใช้หรือแก้ไข ตัวเลือกโปรไฟล์ปัจจุบันยังคงอยู่</string>
     <string name="input_import_failed">ไม่สามารถนำเข้าปุ่มหน้าจอเดิมโดยอัตโนมัติได้ การตั้งค่าเดิมยังคงอยู่</string>
+    <string name="input_adaptive_capture">พื้นที่สัมผัสแบบปรับได้</string>
+    <string name="input_library_recovery_saved">การตั้งค่าคอนโทรลเลอร์ก่อนหน้าถูกบันทึกไว้ในสำเนาสำรองแล้ว คุณยังแก้ไขโปรไฟล์ปัจจุบันได้</string>
 </resources>

@@ -19,6 +19,19 @@ object SteamLaunchOptions {
     fun current(context: Context, appId: Int): String? =
         SteamLiveShortcuts.launchOptions(context, appId.toLong()) ?: steam(SessionPrefs.activeSteamRoot(context), appId)
 
+    private const val SLAY_THE_SPIRE_2 = 2868840
+    private const val GODOT_ACCESSIBILITY_WORKAROUND = "--accessibility disabled"
+    private val simpleLaunchOptions = Regex("[A-Za-z0-9_./:@=+% -]*")
+
+    /** Offer an editable suggestion only. Never change the game's screen reader by default. */
+    internal fun startupWorkaround(appId: Int, options: String): String? {
+        if (appId != SLAY_THE_SPIRE_2 || !simpleLaunchOptions.matches(options) ||
+            options.contains("--accessibility", ignoreCase = true) || "--" in options.split(' ')
+        ) return null
+        return listOf(options.trim(), GODOT_ACCESSIBILITY_WORKAROUND)
+            .filter { it.isNotEmpty() }.joinToString(" ")
+    }
+
     enum class Saved { YES, NO, DESKTOP }
 
     fun set(context: Context, appId: Int, options: String, shown: String): Saved {
