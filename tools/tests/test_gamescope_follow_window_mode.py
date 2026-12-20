@@ -15,6 +15,12 @@ def patched_rule():
     return text[start:text.index("\n}\n", start) + 3]
 
 
+def patched_fit():
+    text = "\n".join(line[1:] for line in PATCH.read_text().splitlines() if line.startswith("+") and not line.startswith("+++"))
+    start = text.index("static void\nfit_window_to_output(")
+    return text[start:text.index("\n}\n", start) + 3]
+
+
 PREAMBLE = r'''
 #include <cstdio>
 
@@ -106,6 +112,48 @@ class FrameControlsRuleTest(unittest.TestCase):
     def test_fullscreen_needs_a_screen_covering_steam_game_without_a_frame(self):
         text = PATCH.read_text()
         self.assertIn("+\tconst bool bFullscreen = w->isFullscreen || ( w->appID && bCoversScreen && !window_offers_frame_controls( ctx, w ) );", text)
+
+    def test_fit_uses_output_size_not_the_resizable_x_root(self):
+        text = PATCH.read_text()
+        self.assertIn("+\t\tfit_window_to_output( wantW, wantH, g_nOutputWidth, g_nOutputHeight );", text)
+        self.assertNotIn("fit_window_to_output( wantW, wantH, ctx->root_width", text)
+
+    def test_window_larger_than_output_is_clamped_to_fit(self):
+        preamble = '#include <cstdio>\n'
+        main = r"""
+static void check(int w, int h, int ow, int oh)
+{
+    fit_window_to_output(w, h, ow, oh);
+    printf("%dx%d\n", w, h);
+}
+
+int main()
+{
+    check(1280, 720, 1130, 800);
+    check(800, 1000, 1130, 800);
+    check(800, 600, 1130, 800);
+    check(1920, 1080, 1130, 800);
+    check(1130, 800, 1130, 800);
+    check(1280, 720, 0, 800);
+    check(1280, 720, 1130, 0);
+    return 0;
+}
+"""
+        with tempfile.TemporaryDirectory() as tmp:
+            source = Path(tmp) / "fit.cpp"
+            binary = Path(tmp) / "fit"
+            source.write_text(preamble + patched_fit() + main)
+            subprocess.run(["c++", "-std=c++17", "-Wall", "-Werror", str(source), "-o", str(binary)], check=True)
+            result = subprocess.run([str(binary)], capture_output=True, text=True, check=True).stdout.splitlines()
+            self.assertEqual(result, [
+                "1130x635",
+                "640x800",
+                "800x600",
+                "1130x635",
+                "1130x800",
+                "1280x720",
+                "1280x720",
+            ])
 
 
 if __name__ == "__main__":

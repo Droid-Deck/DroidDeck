@@ -1,0 +1,29 @@
+From: maxjivi05 <maxjividen@gmail.com>
+Date: Sat, 19 Dec 2026 13:11:33 -0500
+Subject: [PATCH 58/58] Windows: Stop treating a page as RWX once it loses
+ write access
+
+A protection change that keeps execute access but drops write access left the
+page in the RWX interval list. A later write fault on that page was taken as an
+FEX code write, and the page was made writable again behind the protection the
+process asked for.
+---
+ Source/Windows/Common/InvalidationTracker.cpp | 2 ++
+ 1 file changed, 2 insertions(+)
+
+diff --git a/Source/Windows/Common/InvalidationTracker.cpp b/Source/Windows/Common/InvalidationTracker.cpp
+index 9375e74..4be9612 100644
+--- a/Source/Windows/Common/InvalidationTracker.cpp
++++ b/Source/Windows/Common/InvalidationTracker.cpp
+@@ -66,6 +66,8 @@ void InvalidationTracker::HandleMemoryProtectionNotification(uint64_t Address, u
+       if (EffectiveRWX) {
+         LogMan::Msg::DFmt("Add SMC interval: {:X} - {:X}", AlignedBase, AlignedBase + AlignedSize);
+         RWXIntervals.Insert(ProtInterval);
++      } else {
++        RWXIntervals.Remove(ProtInterval);
+       }
+       if (DEPDisabled && !HasExec) {
+         DEPPromotedIntervals.Insert(ProtInterval);
+-- 
+2.43.0
+

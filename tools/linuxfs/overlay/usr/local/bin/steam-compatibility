@@ -33,8 +33,8 @@ ARM64_TOOL_DEPENDENCIES = (("1826330", "Proton EasyAntiCheat Runtime"),
 # default set to a tool built from it, or while no own Proton build is installed.
 VALVE_PROTON_ENV = "DD_VALVE_PROTON"
 # Linux builds that bundle an arm64 binary their launcher starts; Steamworks offers no arm64
-# launch-option architecture, so appinfo cannot say so (#1774).
-FEX_DEFAULT_APPS = frozenset({"4385780"})
+# launch-option architecture, so appinfo cannot say so (#1774, #2785).
+FEX_DEFAULT_APPS = frozenset({"427520", "4385780"})
 FULLY_INSTALLED = 4
 UPDATE_REQUIRED = 2
 REQUEST_HANDOFF_SECONDS = 30
@@ -1642,15 +1642,20 @@ def read_game_requests(directory=None):
 
 
 def write_game_requests(requests, original, directory=None):
+    import fcntl
     path = state_path("games.json", directory)
-    try:
-        with open(path, encoding="utf-8") as f:
-            if f.read() != original:
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    # Match ProtonDefault's FileChannel lock, without holding it across Steam requests.
+    with open(state_path("games.lock", directory), "a") as lock:
+        fcntl.lockf(lock, fcntl.LOCK_EX)
+        try:
+            with open(path, encoding="utf-8") as f:
+                if f.read() != original:
+                    return False
+        except FileNotFoundError:
+            if original is not None:
                 return False
-    except OSError:
-        if original is not None:
-            return False
-    return write_json(path, {"version": 1, "games": requests})
+        return write_json(path, {"version": 1, "games": requests})
 
 
 def valid_game_request(app, request):
@@ -1659,12 +1664,15 @@ def valid_game_request(app, request):
              request["dir"] != "" and isinstance(request.get("valve"), bool)))
 
 
-def settle_game_requests(requests, state, current, catalog, missing_is_cleared=False, removed=()):
+def previous_game_requests(requests, state):
     recorded = state.get("games_applied")
     if isinstance(recorded, dict):
-        applied = dict(recorded)
-    else:
-        applied = dict(requests) if "tools" in state else {}
+        return dict(recorded)
+    return dict(requests) if "tools" in state else {}
+
+
+def settle_game_requests(requests, state, current, catalog, missing_is_cleared=False, removed=()):
+    applied = previous_game_requests(requests, state)
     by_name = {t["name"]: t for t in catalog}
     gone = removed_dirs(state, removed)
     out = dict(requests)

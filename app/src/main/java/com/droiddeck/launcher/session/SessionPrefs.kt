@@ -383,6 +383,12 @@ object SessionPrefs {
         prefs(context).edit().putString("storesView", if (view in STORES_VIEWS) view else DEFAULT_STORES_VIEW).apply()
     }
 
+    fun portsSort(context: Context): String? = prefs(context).getString("portsSort", null)
+
+    fun setPortsSort(context: Context, sort: String) {
+        prefs(context).edit().putString("portsSort", sort).apply()
+    }
+
     fun libraryCardLevel(context: Context): Int = prefs(context).getInt("libraryCardLevel", 2)
 
     fun setLibraryCardLevel(context: Context, level: Int) {
@@ -539,6 +545,12 @@ object SessionPrefs {
 
     fun setStoresTabHidden(context: Context, hidden: Set<String>) {
         prefs(context).edit().putString("storesTabHidden", hidden.joinToString(",")).apply()
+    }
+
+    fun moreTabRows(context: Context): Boolean = prefs(context).getBoolean("moreTabRows", false)
+
+    fun setMoreTabRows(context: Context, rows: Boolean) {
+        prefs(context).edit().putBoolean("moreTabRows", rows).apply()
     }
 
     fun navTabOrder(context: Context): List<String> = idList(prefs(context).getString("navTabOrder", null))
