@@ -809,13 +809,17 @@ object ComponentsManager {
         context.getString(R.string.cmgr_swap_done, LABEL[info.comp], info.version, p.name)
     }
 
-    internal fun rollbackAutoSelection(context: Context, protonId: String, comp: String, expectedFile: String, targetFile: String): Boolean = synchronized(lock) {
+    internal fun rollbackAutoSelection(
+        context: Context, protonId: String, comp: String, expectedFile: String, targetFile: String,
+        expectedGeneration: Long = -1L,
+    ): Boolean = synchronized(lock) {
         val p = proton(context, protonId)
         val state = loadState(context)
         val active = state.optJSONObject("active")?.optJSONObject(p.id)?.optJSONObject(comp)
         val queued = state.optJSONObject("queued")?.optJSONObject(p.id)?.optJSONObject(comp)
         if (active == null || active.optString("file") != expectedFile || !active.optBoolean("auto") ||
-            active.optString("protonVersion") != p.version ||
+            active.optString("protonVersion") != p.version || expectedGeneration < 0L ||
+            active.optLong("trialGeneration", -1L) != expectedGeneration ||
             SessionPrefs.componentMode(context, "dxvk") != ComponentUpdates.AUTO ||
             (queued != null && (!queued.optBoolean("auto") || queued.optBoolean("rollback")))) return@synchronized false
         if (targetFile == ComponentUpdates.ORIGINAL) {
@@ -1232,11 +1236,13 @@ object ComponentsManager {
                             it.optBoolean("auto") && !it.optBoolean("bridge") &&
                             it.optString("file") == carriedEntry.optString("file")
                     } == true
-                    if (comp == "dxvk" && carriedEntry.optString("kind") == "package" && legacyQueuedBridge &&
-                        !carriedEntry.optBoolean("bridge") && com.droiddeck.launcher.core.DeviceSupport.vkBridge(context) &&
-                        !SessionPrefs.bridgeProtonDxvk(context) &&
-                        AppVulkan.detect(context)?.let { bridgeDxvk(it)?.file == carriedEntry.optString("file") } == true) {
-                        carriedEntry.put("bridge", true)
+                    val bridgeSession = comp == "dxvk" && carriedEntry.optString("kind") == "package" &&
+                        legacyQueuedBridge && !carriedEntry.optBoolean("bridge") &&
+                        com.droiddeck.launcher.core.DeviceSupport.vkBridge(context) &&
+                        !SessionPrefs.bridgeProtonDxvk(context)
+                    if (bridgeSession) {
+                        val detected = AppVulkan.detect(context) ?: return@synchronized
+                        if (bridgeDxvk(detected)?.file == carriedEntry.optString("file")) carriedEntry.put("bridge", true)
                     }
                     if (comp == "dxvk" && carriedEntry.optBoolean("auto") && carriedEntry.optString("file").startsWith("DD-dxvk-")) {
                         val baseline = active?.optJSONObject(comp)
