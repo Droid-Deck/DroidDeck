@@ -367,6 +367,7 @@ FRAME_LIMIT_JS = r"""
   const self = { timer: null };
   const write = value => (__SET_SETTING__)(21002, value);
   self.check = async () => {
+    if (!settings.clientSettings.gamescope_enable_app_target_framerate) return;
     let rates;
     try {
       const reply = await service.GetState({});
