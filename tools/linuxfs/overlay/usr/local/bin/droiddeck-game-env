@@ -2405,20 +2405,28 @@ def replay_env(env):
 
 
 def record_replay_env(env):
-    shader_dir = env.get("STEAM_COMPAT_SHADER_PATH", "")
-    if not shader_dir.startswith("/") or env.get("DROIDDECK_POWERVR_RUNTIME") or not os.path.isdir(shader_dir):
+    if env.get("DROIDDECK_POWERVR_RUNTIME"):
         return
+    folders = [env.get(key, "") for key in ("MESA_SHADER_CACHE_DIR", "STEAM_COMPAT_SHADER_PATH")]
     text = "".join("%s=%s\n" % item for item in sorted(replay_env(env).items()))
-    path = os.path.join(shader_dir, REPLAY_ENV_FILE)
-    staged = path + ".tmp"
-    try:
-        if os.path.islink(path) or os.path.islink(staged):
-            return
-        with open(staged, "w", encoding="utf-8") as out:
-            out.write(text)
-        os.replace(staged, path)
-    except OSError as error:
-        print("droiddeck-game-env: shader replay settings not saved (%s)" % error, file=sys.stderr)
+    seen = set()
+    for folder in folders:
+        if not folder.startswith("/") or not os.path.isdir(folder):
+            continue
+        real = os.path.realpath(folder)
+        if real in seen:
+            continue
+        seen.add(real)
+        path = os.path.join(folder, REPLAY_ENV_FILE)
+        staged = path + ".tmp"
+        try:
+            if os.path.islink(path) or os.path.islink(staged):
+                continue
+            with open(staged, "w", encoding="utf-8") as out:
+                out.write(text)
+            os.replace(staged, path)
+        except OSError as error:
+            print("droiddeck-game-env: shader replay settings not saved (%s)" % error, file=sys.stderr)
 
 
 class SystemGraphicsError(ValueError):
