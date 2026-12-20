@@ -68,6 +68,8 @@
     <string name="lsfg_npu_hud_hold_hint">Chrání statické prvky HUD před zkreslením pomocí neuronového modelu BacterIA na NPU.</string>
     <string name="lsfg_flow_scale">Měřítko toku %1$d%%</string>
     <string name="lsfg_flow_scale_hint">Platí pro všechny hry. Vyšší hodnota znamená méně artefaktů a vyšší zátěž GPU</string>
+    <string name="lsfg_model_hint">Novější model generování snímků od Lossless Scaling s menším duchováním při rychlém pohybu. Platí pro všechny hry. Běží pouze na GPU.</string>
+    <string name="lsfg_model_needs_update">Vyžaduje Lossless Scaling 3.3 nebo novější. Aktualizujte jej ve službě Steam.</string>
     <string name="hud_fg_unsupported">%1$s: nepodporováno</string>
     <string name="hud_fg_failed">%1$s: chyba enginu</string>
     <string name="hud_fg_needs_lossless">%1$s: vyžaduje Lossless Scaling</string>

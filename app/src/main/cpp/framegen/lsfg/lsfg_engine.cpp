@@ -1,6 +1,7 @@
 
 #include "lsfg_engine.h"
 
+#include "lsfg4_chain.hpp"
 #include "lsfg_chain.hpp"
 #include "lsfg_shaders.hpp"
 #include "lsfg_vkd.h"
@@ -23,6 +24,9 @@ constexpr uint64_t kTelemetryInterval = 120;
 constexpr float kFlowScaleMin   = 0.25f;
 constexpr float kFlowScaleMax   = 1.0f;
 constexpr float kFlowScaleSteps = 20.0f;
+// On an Adreno 740 at 348 MHz LSFG 4's analysis takes 15.2 ms per real frame at 60% motion and
+// 6.7 ms at 30% with the coarsest level dropped.
+constexpr float kLsfg4FlowScaleMax = 0.30f;
 
 VkImageMemoryBarrier makeTransition(VkImage image, VkAccessFlags srcAccess,
                                     VkAccessFlags dstAccess, VkImageLayout oldLayout,
@@ -88,7 +92,16 @@ Engine::~Engine() {
         (void)shaders_.release();
     }
     chain_.reset();
+    chain4_.reset();
     shaders_.reset();
+}
+
+bool Engine::wantLsfg4() const {
+    return model_ == kModelLsfg4 && !lsfg4Failed_ && shaders_ && shaders_->HasLsfg4();
+}
+
+bool Engine::built() const {
+    return chain_ || chain4_;
 }
 
 bool Engine::init(VkDevice device, VkPhysicalDevice physicalDevice, const std::string& cachePath,
@@ -115,7 +128,17 @@ bool Engine::init(VkDevice device, VkPhysicalDevice physicalDevice, const std::s
 }
 
 void Engine::configure(uint32_t multiplier, uint32_t targetRate, float flowScale,
-                       float refreshRate) {
+                       float refreshRate, uint32_t model) {
+    model = model == kModelLsfg4 ? kModelLsfg4 : kModelLsfg31;
+    if (model != model_) {
+        model_ = model;
+        unavailable_ = false;
+        lsfg4Failed_ = false;
+        if (model_ == kModelLsfg4 && shaders_ && !shaders_->HasLsfg4() && !warnedNoLsfg4_) {
+            warnedNoLsfg4_ = true;
+            LSFG_LOGW("LSFG 4 needs Lossless Scaling 3.3 or later; running LSFG 3.1");
+        }
+    }
     LsfgPacerConfig config = pacer_.Config();
     config.multiplier   = multiplier;
     config.target_rate  = targetRate;
@@ -144,15 +167,17 @@ void Engine::setGuestExtent(uint32_t width, uint32_t height) {
 }
 
 float Engine::effectiveFlowScale(uint32_t width) const {
-    if (width == 0 || peakGuestExtent_.width == 0) return flowScale_;
+    const float preset = wantLsfg4() ? std::min(flowScale_, kLsfg4FlowScaleMax) : flowScale_;
+    if (width == 0 || peakGuestExtent_.width == 0) return preset;
     const float ratio = (float)peakGuestExtent_.width / (float)width;
     const float stepped = std::ceil(ratio * kFlowScaleSteps) / kFlowScaleSteps;
-    return std::clamp(std::min(stepped, flowScale_), kFlowScaleMin, kFlowScaleMax);
+    return std::clamp(std::min(stepped, preset), kFlowScaleMin, kFlowScaleMax);
 }
 
 bool Engine::needsRebuild(uint32_t width, uint32_t height, VkFormat format) const {
     if (unavailable_) return false;
-    return !chain_
+    return !built()
+        || built4_ != wantLsfg4()
         || builtExtent_.width != width || builtExtent_.height != height
         || builtFormat_ != format
         || builtFlowScale_ != effectiveFlowScale(width)
@@ -163,7 +188,9 @@ bool Engine::needsRebuild(uint32_t width, uint32_t height, VkFormat format) cons
 bool Engine::prepare(uint32_t width, uint32_t height, VkFormat format) {
     if (unavailable_ || !shaders_) return false;
     if (width == 0 || height == 0 || format == VK_FORMAT_UNDEFINED) return false;
-    npuOn_ = npu_.enabled();
+    const bool lsfg4 = wantLsfg4();
+    // As the bridge decides Tier 2 and lending: no NPU while LSFG 4 is selected, also when 3.1 stands in for it.
+    npuOn_ = model_ != kModelLsfg4 && npu_.enabled();
     fitNow_ = VkExtent2D{};
     if (npuOn_) {
         // The engine may have offered another flow size than the one this chain would ask for.
@@ -177,11 +204,12 @@ bool Engine::prepare(uint32_t width, uint32_t height, VkFormat format) {
         return false;
     }
     if (!needsRebuild(width, height, format)) {
+        if (chain4_) return chain4_->Valid();
         if (npuOn_ && chain_ && chain_->Valid()) npu_.ensure(chain_.get(), builtExtent_, *shaders_, builtFormat_);
         return chain_ && chain_->Valid();
     }
 
-    const float scale = effectiveFlowScale(width);
+    float scale = effectiveFlowScale(width);
 
     if (!npu_.detach()) {
         (void)chain_.release();
@@ -189,10 +217,26 @@ bool Engine::prepare(uint32_t width, uint32_t height, VkFormat format) {
         return false;
     }
     chain_.reset();
-    chain_ = std::make_unique<LsfgChain>(device_, *shaders_, VkExtent2D{width, height}, format,
-                                         fitNow_.width ? (float)fitNow_.width / (float)width : scale,
-                                         fitNow_, npuOn_);
-    if (!chain_->Valid()) {
+    chain4_.reset();
+    built4_ = false;
+    if (lsfg4) {
+        chain4_ = std::make_unique<Lsfg4Chain>(device_, *shaders_, VkExtent2D{width, height}, format,
+                                               scale);
+        if (chain4_->Valid()) {
+            built4_ = true;
+        } else {
+            LSFG_LOGW("LSFG 4 chain build failed at %ux%u; running LSFG 3.1", width, height);
+            chain4_.reset();
+            lsfg4Failed_ = true;
+            scale = effectiveFlowScale(width);
+        }
+    }
+    if (!built4_) {
+        chain_ = std::make_unique<LsfgChain>(device_, *shaders_, VkExtent2D{width, height}, format,
+                                             fitNow_.width ? (float)fitNow_.width / (float)width : scale,
+                                             fitNow_, npuOn_);
+    }
+    if (!built4_ && !chain_->Valid()) {
         LSFG_LOGW("chain build failed at %ux%u; frame generation unavailable", width, height);
         chain_.reset();
         unavailable_ = true;
@@ -215,16 +259,16 @@ bool Engine::prepare(uint32_t width, uint32_t height, VkFormat format) {
     generating_ = false;
     pacer_.Reset();
     governor_.reset();
-    LSFG_LOGI("chain built at %ux%u, flow %ux%u scale %.2f (preset %.2f, guest %ux%u)",
-              width, height, chain_->FlowLevel(0).Extent().width,
-              chain_->FlowLevel(0).Extent().height,
+    const VkExtent2D flow = built4_ ? chain4_->FlowExtent() : chain_->FlowLevel(0).Extent();
+    LSFG_LOGI("%s chain built at %ux%u, flow %ux%u scale %.2f (preset %.2f, guest %ux%u)",
+              built4_ ? "LSFG 4" : "LSFG 3.1", width, height, flow.width, flow.height,
               (double)scale, (double)flowScale_,
               peakGuestExtent_.width, peakGuestExtent_.height);
     return true;
 }
 
 uint32_t Engine::plan(uint32_t capacity, uint64_t sourceFrames) {
-    if (unavailable_ || !chain_) return 0;
+    if (unavailable_ || !built()) return 0;
     if (npuOn_) capacity = std::min<uint32_t>(capacity, npu_.genCap());
 
     plan_ = pacer_.Plan(std::min<size_t>(capacity, kMaxGenerations), sourceFrames);
@@ -270,7 +314,7 @@ uint32_t Engine::plan(uint32_t capacity, uint64_t sourceFrames) {
 
 void Engine::process(VkCommandBuffer cmd, VkImage source, uint32_t width, uint32_t height,
                      uint32_t generations) {
-    if (!chain_ || !chain_->Valid()) return;
+    if (!(chain4_ && chain4_->Valid()) && !(chain_ && chain_->Valid())) return;
 
     const uint64_t count = frameCount_++;
     lastCount_ = count;
@@ -278,6 +322,16 @@ void Engine::process(VkCommandBuffer cmd, VkImage source, uint32_t width, uint32
 
     const bool needHistory = generations > 0 || primeHistory_ || followEveryFrame()
         || (governorEnabled_ && governor_.wantsHistory());
+    if (chain4_) {
+        // Each analysis compares against the previous frame's features, so it runs for every
+        // frame that is copied.
+        if (!needHistory) return;
+        copyPresentedFrame(cmd, source, chain4_->Input(count), VkExtent2D{width, height});
+        lastCopiedCount_ = count;
+        haveCopied_ = true;
+        chain4_->DispatchShared(cmd, count);
+        return;
+    }
     if (needHistory) {
         copyPresentedFrame(cmd, source, chain_->Input(count), VkExtent2D{width, height});
         lastCopiedCount_ = count;
@@ -287,15 +341,21 @@ void Engine::process(VkCommandBuffer cmd, VkImage source, uint32_t width, uint32
     if (warm_ && (generations > 0 || followEveryFrame())) chain_->DispatchShared(cmd, count);
 }
 
-void Engine::generateInto(VkCommandBuffer cmd, uint32_t generation, uint32_t targetIndex,
+bool Engine::generateInto(VkCommandBuffer cmd, uint32_t generation, uint32_t targetIndex,
                           VkImage targetImage, VkImageView targetView,
                           uint32_t width, uint32_t height) {
-    if (!chain_ || !chain_->Valid()) return;
-    if (targetIndex >= LSFG_MAX_TARGETS) return;
+    if (targetIndex >= LSFG_MAX_TARGETS) return false;
+    if (chain4_) {
+        return chain4_->SetTarget(device_, lastGenerations_, generation, targetIndex, targetView)
+            && chain4_->DispatchGeneration(cmd, lastCount_, lastGenerations_, generation, targetIndex,
+                                           targetImage, VkExtent2D{width, height});
+    }
+    if (!chain_ || !chain_->Valid()) return false;
 
     chain_->SetTarget(device_, lastGenerations_, generation, targetIndex, targetView);
     chain_->DispatchGeneration(cmd, lastCount_, lastGenerations_, generation, targetIndex,
                                targetImage, VkExtent2D{width, height});
+    return true;
 }
 
 uint32_t Engine::npuFrame(VkCommandBuffer cmd, VkImage source, uint32_t planned, const VkImage* images,
@@ -334,6 +394,7 @@ float Engine::sourceRate() const { return pacer_.Stats().source_rate; }
 
 void Engine::forgetTargets() {
     if (chain_) chain_->ForgetTargets();
+    if (chain4_) chain4_->ForgetTargets();
     npu_.forgetTargets();
 }
 

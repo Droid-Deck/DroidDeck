@@ -524,6 +524,10 @@ static int layer(const lnp_conv* cv, double in_scale, double out_scale, int offs
 /* ------------------------------------------------------------------------------------------------ the decode */
 typedef struct { const uint8_t* dll; size_t n; lnp_err* e; lsfg_npu_model* m; unsigned flags; int mid; uint32_t twin; } dec;
 
+/* DXBC to SPIR-V by the GPU path's translator, where this library is linked with it (lsfg_dxbc.cpp): a DLL with no
+   SPIR-V twins (Lossless Scaling 3.3 on) is read through the same translation the GPU runs. */
+extern int lsfg_npu_translate_dxbc(const uint8_t* dxbc, size_t n, uint32_t** words, size_t* nwords) __attribute__((weak));
+
 /* Every sample that is not warped reads one coordinate, the texel centre (stride gid + 0.5) / size, and every store
    writes at gid: the positions the kernels assume (stride 2 in alpha0 and alpha2 only). */
 static int check_grid(lnp_spv* s, int stride, lnp_err* e) {
@@ -569,7 +573,16 @@ static int analyse(dec* d, int mid, double T, int first, lnp_spv* s) {
     d->mid = mid;   /* (the reason of a refusal names it) */
     int rc = pe_resource(d->dll, d->n, (uint32_t)mid + d->twin, &p, &len, d->e);
     if (rc) return rc;
-    rc = lnp_spv_analyse(p, len, sets, first < 0 ? 0 : 3, mid == 302, s, d->e);
+    if (d->twin) rc = lnp_spv_analyse(p, len, sets, first < 0 ? 0 : 3, mid == 302, s, d->e);
+    else {
+        lnp_cbuf cb;
+        uint32_t* words = NULL;
+        size_t nwords = 0;
+        if ((rc = lnp_dxbc_cbuf(p, len, &cb, d->e))) return rc;
+        if (lsfg_npu_translate_dxbc(p, len, &words, &nwords)) return lnp_fail(d->e, ERR_SH, "module %d does not translate from DXBC", mid);
+        rc = lnp_spv_analyse_dxbc((const uint8_t*)words, nwords * 4, &cb, sets, first < 0 ? 0 : 3, mid == 302, s, d->e);
+        free(words);
+    }
     if (!rc && (rc = check_grid(s, mid == 290 || mid == 292 ? 2 : 1, d->e))) lnp_spv_free(s);
     return rc;
 }
@@ -587,6 +600,13 @@ static int pick_twin(dec* d) {
         }
         if (!bad[k]) { d->twin = twins[k]; return 0; }
     }
+    int dxbc = lsfg_npu_translate_dxbc != NULL;
+    for (uint32_t mid = 280; mid <= 302 && dxbc; mid++) {
+        const uint8_t* p = NULL;
+        size_t len = 0;
+        dxbc = !pe_resource(d->dll, d->n, mid, &p, &len, NULL) && len >= 4 && !memcmp(p, "DXBC", 4);
+    }
+    if (dxbc) { d->twin = 0; return 0; }
     return lnp_fail(d->e, ERR_FMT, "no SPIR-V twin set for modules 280..302: resource %u (FP16) and %u (FP32) missing or not SPIR-V", bad[0], bad[1]);
 }
 
