@@ -1361,6 +1361,19 @@ class LegacySteamLoaderTest(unittest.TestCase):
           self.assertCountEqual([self.program, self.target], self.target.parent.iterdir())
         self.target.unlink(missing_ok=True)
 
+  def test_the_loader_payload_is_checked_even_if_the_client_replaces_the_source(self):
+    read = Path.read_bytes
+
+    def update_before_read(path):
+      if path == self.source:
+        path.write_bytes(pe_image(0x8664))
+      return read(path)
+
+    with patch.object(Path, "read_bytes", update_before_read), MODULE["legacy_steam_dll"](self.command, self.env) as locked:
+      self.assertTrue(locked)
+      self.assertFalse(self.target.exists())
+    self.assertEqual(pe_image(0x8664), self.source.read_bytes())
+
   def test_existing_dll_of_any_case_or_dangling_link_is_not_touched(self):
     custom = self.target.with_name("STEAM.DLL")
     custom.write_bytes(b"mod")

@@ -126,7 +126,8 @@ Update the wrapper and bridge together. A volume that rejects the directory
 lock cannot safely share the installation, so the launch stops.
 
 For a verified launch, DroidDeck copies the Steam client's own 32-bit
-`legacycompat/Steam.dll` to a private folder in the game directory. It moves
+`legacycompat/Steam.dll` to a private folder in the game directory. It checks
+the machine type in the same bytes it writes, even during a client update. It moves
 the complete file next to the executable only if the name is free. A full disk
 cannot leave a partial DLL there. After Proton exits, DroidDeck reuses the private
 folder to remove only its own unchanged copy.

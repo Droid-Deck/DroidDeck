@@ -1,6 +1,7 @@
 #!/usr/bin/python3
 import fcntl
 import hashlib
+import io
 import json
 import mmap
 import os
@@ -2495,13 +2496,18 @@ def legacy_steam_dll(launch, env):
 @contextmanager
 def staged_steam_dll(target, client):
   source = Path(client) / "legacycompat/Steam.dll"
-  if pe_machine(source) != 0x14C:
+  try:
+    data = source.read_bytes()
+  except OSError as error:
+    print(f"droiddeck-game-env: could not read Steam.dll: {error}", file=sys.stderr)
+    yield
+    return
+  if PE["read_pe_machine"](io.BytesIO(data)) != 0x14C:
     yield
     return
   scratch = None
   owned = None
   try:
-    data = source.read_bytes()
     scratch = Path(tempfile.mkdtemp(prefix=STEAM_DLL_SCRATCH, dir=target.parent)) / "incoming"
     with scratch.open("xb") as output:
       owned = os.fstat(output.fileno())
