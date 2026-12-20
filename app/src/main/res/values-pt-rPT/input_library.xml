@@ -128,4 +128,6 @@
     <string name="input_diagonal_neighbors">Direções vizinhas</string>
     <string name="input_imported_keys_hint">As suas antigas teclas no ecrã foram guardadas como perfis importados abaixo. Selecione um para usar ou editar. As suas seleções de perfil atuais foram mantidas.</string>
     <string name="input_import_failed">As antigas teclas no ecrã não puderam ser importadas automaticamente. As definições originais foram mantidas.</string>
+    <string name="input_adaptive_capture">Área tátil adaptável</string>
+    <string name="input_library_recovery_saved">As definições do comando anteriores foram guardadas numa cópia de recuperação. Pode continuar a editar os seus perfis atuais.</string>
 </resources>

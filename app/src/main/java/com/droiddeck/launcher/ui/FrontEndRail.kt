@@ -47,6 +47,8 @@ import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.SportsEsports
+import androidx.compose.material.icons.filled.Extension
+import androidx.compose.material.icons.filled.Build
 import androidx.compose.material.icons.outlined.Save
 import androidx.compose.material.icons.filled.GridView
 import androidx.compose.material.icons.filled.LocalOffer
@@ -59,6 +61,7 @@ import androidx.compose.material.icons.filled.Apps
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.SdStorage
 import androidx.compose.material.icons.filled.Movie
+import androidx.compose.material.icons.filled.Memory
 import androidx.compose.material.icons.filled.Sync
 import androidx.compose.material.icons.filled.MoreHoriz
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
@@ -67,6 +70,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.foundation.shape.CircleShape
@@ -212,6 +216,9 @@ internal fun railLabelIcon(key: String): Pair<Int, ImageVector> = when (key) {
     "sync" -> R.string.rail_sync to Icons.Filled.Sync
     "decky" -> R.string.rail_decky to DeckyIcon
     "boot-movies" -> R.string.rail_boot_movies to Icons.Filled.Movie
+    "npu" -> R.string.rail_npu to Icons.Filled.Memory
+    COMPANIONS_TAB -> R.string.rail_companions to Icons.Filled.Extension
+    NEXUS_TAB -> R.string.rail_nexus to Icons.Filled.Build
     NavTabs.MORE -> R.string.rail_more to Icons.Filled.MoreHoriz
     else -> R.string.rail_updates to updatesIcon(RunningBuild.kind())
 }
@@ -270,6 +277,10 @@ private fun RailItem(
     val focused by src.collectIsFocusedAsState()
     val hovered by src.collectIsHoveredAsState()
     val pressed by src.collectIsPressedAsState()
+    if (frontFocus != null) DisposableEffect(key) {
+        frontFocus.railAttached[key] = (frontFocus.railAttached[key] ?: 0) + 1
+        onDispose { frontFocus.railAttached[key] = (frontFocus.railAttached[key] ?: 1) - 1 }
+    }
     if (frontFocus != null) LaunchedEffect(focused) {
         if (focused) {
             frontFocus.focusedRail = key

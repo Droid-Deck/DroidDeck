@@ -219,14 +219,9 @@ object BottomDesktop {
 
     fun sendText(text: String) {
         val target = service ?: return
-        if (text.isNotEmpty() && text.all { it == '\r' || it == '\n' || it == '\b' || it == '\u007f' || it == '\t' }) {
-            for (c in text) {
-                val evdev = when (c) {
-                    '\r', '\n' -> 28
-                    '\b' -> 14
-                    '\u007f' -> 111
-                    else -> 15
-                }
+        val keys = com.droiddeck.launcher.input.GuestKeys.softControlKeys(text)
+        if (keys != null) {
+            for (evdev in keys) {
                 sendKey(evdev, true)
                 sendKey(evdev, false)
             }

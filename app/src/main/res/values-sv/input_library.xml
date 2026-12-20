@@ -128,4 +128,6 @@
     <string name="input_diagonal_neighbors">Angränsande riktningar</string>
     <string name="input_imported_keys_hint">Dina gamla skärmtangenter är sparade som importerade profiler nedan. Välj en för att använda eller redigera den. Dina nuvarande profilval har behållits.</string>
     <string name="input_import_failed">De gamla skärmtangenterna kunde inte importeras automatiskt. De ursprungliga inställningarna har behållits.</string>
+    <string name="input_adaptive_capture">Adaptivt pekområde</string>
+    <string name="input_library_recovery_saved">De tidigare handkontrollsinställningarna sparades i en återställningskopia. Du kan fortsätta redigera dina nuvarande profiler.</string>
 </resources>

@@ -1,5 +1,6 @@
 import json
 import os
+import re
 from pathlib import Path
 import subprocess
 import sys
@@ -7,6 +8,7 @@ import tempfile
 import unittest
 
 SESSION = Path(__file__).resolve().parents[1] / "linuxfs/overlay/usr/local/bin/droiddeck-session"
+SERVICE = Path(__file__).resolve().parents[2] / "app/src/main/java/com/droiddeck/launcher/session/SessionService.kt"
 
 
 class SteamPresentationTest(unittest.TestCase):
@@ -21,7 +23,7 @@ class SteamPresentationTest(unittest.TestCase):
                   + 'steam_client=("$steam_root/steamrtarm64/steam")\n'
                   + source[command:command_end])
         env = dict(os.environ)
-        for key in ("DD_STEAM_GL_PRESENT", "DD_STEAM_SOFT_COMPOSITING", "DISABLE_GAMESCOPE_WSI", "LIBGL_KOPPER_DISABLE"):
+        for key in ("DD_STEAM_GL_PRESENT", "DD_STEAM_GPU_COMPOSITING", "DD_STEAM_SOFT_COMPOSITING", "DISABLE_GAMESCOPE_WSI", "LIBGL_KOPPER_DISABLE"):
             env.pop(key, None)
         if enabled is not None:
             env["DD_STEAM_GL_PRESENT"] = enabled
@@ -81,12 +83,27 @@ class SteamPresentationTest(unittest.TestCase):
         self.assertIn("-cef-disable-gpu-compositing", result["args"])
         self.assertIn("-cef-use-angle=gl", result["args"])
 
+    def test_powervr_presentation_honors_chosen_gpu_compositing(self):
+        result = self.launch("1", {"DD_STEAM_GPU_COMPOSITING": "1"})
+        self.assertNotIn("-cef-disable-gpu-compositing", result["args"])
+        self.assertIn("-cef-force-gpu", result["args"])
+        self.assertIn("-cef-use-angle=gl", result["args"])
+        self.assertEqual(result["disable"], "1")
+        self.assertEqual(result["kopper"], "true")
+
     def test_disabled_option_preserves_existing_environment(self):
         result = self.launch("0", {"DISABLE_GAMESCOPE_WSI": "0", "LIBGL_KOPPER_DISABLE": "false"})
         self.assertIn("-cef-use-angle=vulkan", result["args"])
         self.assertNotIn("-cef-disable-gpu-compositing", result["args"])
         self.assertEqual(result["disable"], "0")
         self.assertEqual(result["kopper"], "false")
+
+    def test_app_sends_the_name_the_session_reads(self):
+        sent = set(re.findall(r'guest\.add\("(DD_STEAM_\w*COMPOSITING)=1"\)', SERVICE.read_text()))
+        self.assertIn("DD_STEAM_GPU_COMPOSITING", sent)
+        script = SESSION.read_text()
+        for name in sent:
+            self.assertIn("${%s:" % name, script)
 
 
 if __name__ == "__main__":

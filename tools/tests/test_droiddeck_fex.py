@@ -1545,6 +1545,44 @@ class AppInfoTest(unittest.TestCase):
             self.assertEqual(self.COMPAT["read_config_mapping"](str(config)),
                              {"0": tool, "10": tool, "20": tool, "30": fex, "40": fex})
 
+    def test_a_native_choice_runs_its_x86_linux_build_through_fex(self):
+        def dual(installdir, linux, generic=False):
+            entry = {"executable": linux} if generic else {"executable": linux, "config": {"oslist": "linux"}}
+            return {"common": {"type": "game", "oslist": "windows,linux"},
+                    "config": {"installdir": installdir, "launch": {
+                        "0": {"executable": "game.exe", "config": {"oslist": "windows"}}, "1": entry}}}
+        with tempfile.TemporaryDirectory() as tmp:
+            steam = Path(tmp) / "Steam"
+            (steam / "appcache").mkdir(parents=True)
+            (steam / "appcache/appinfo.vdf").write_bytes(self.appinfo({
+                30: dual("X86", "game.x86_64"), 31: dual("Arm", "bin/game"), 32: dual("Script", "Start"),
+                33: dual("Fresh", "game.x86_64"), 34: dual("Missing", "game.x86_64"),
+                35: dual("Generic", "game.x86_64", generic=True),
+            }))
+            self.COMPAT["APPINFO_CACHE"].clear()
+            common = steam / "steamapps/common"
+            for folder, name, data in (("X86", "game.x86_64", elf(62)), ("Arm", "bin/game", elf(183)),
+                                       ("Script", "Start", b"#!/bin/sh\n"), ("Script", "lib/libgame.so", elf(62)),
+                                       ("Fresh", "game.x86_64", elf(62)), ("Generic", "game.x86_64", elf(62))):
+                (common / folder / name).parent.mkdir(parents=True, exist_ok=True)
+                (common / folder / name).write_bytes(data)
+            for app in ("30", "31", "32", "33", "34", "35"):
+                self.manifest(steam, app)
+            tool, fex = self.COMPAT["TOOL"], self.COMPAT["FEX_TOOL"]
+            state = Path(tmp) / "state"
+            state.mkdir()
+            (state / "state.json").write_text(json.dumps({"native_choices": ["30", "31", "32", "34", "35"]}))
+            catalog = [{"name": tool, "display": "Proton Experimental ARM64", "dir": "Proton Experimental (ARM64)", "valve": True}]
+            config = steam / "config/config.vdf"
+            config.parent.mkdir()
+            config.write_text('"InstallConfigStore" { "Software" { "Valve" { "Steam" { "CompatToolMapping" { '
+                              '"0" { "name" "%s" "config" "" "priority" "75" } } } } } }' % tool)
+            for _ in range(2):
+                self.COMPAT["register_default"](str(config), ["30", "31", "32", "33", "34", "35"], catalog=catalog, directory=str(state))
+                self.assertEqual(self.COMPAT["read_config_mapping"](str(config)),
+                                 {"0": tool, "30": fex, "32": fex, "33": tool, "35": fex})
+                self.assertEqual(json.loads((state / "state.json").read_text())["native_choices"], ["30", "31", "32", "34", "35"])
+
     def linux_shortcut_mapping(self, **options):
         with tempfile.TemporaryDirectory() as tmp:
             steam = Path(tmp) / "Steam"
@@ -1651,6 +1689,22 @@ class AppInfoTest(unittest.TestCase):
                 (steam / "steamapps/appmanifest_4427310.acf").unlink()
                 self.assertEqual(downloads(str(steam)), [("4427310", "install")])
 
+    def test_droiddeck_bionic_counts_as_own_proton_only_without_proot(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            steam = Path(tmp)
+            needed = self.COMPAT["valve_proton_needed"]
+            bionic = steam / "compatibilitytools.d/DroidDeck-Bionic-14.1-r223"
+            bionic.mkdir(parents=True)
+            (bionic / "droiddeck-proton-wrap").write_text("")
+            (bionic / "compatibilitytool.vdf").write_text(
+                '"compatibilitytools" { "compat_tools" { "DroidDeck-Bionic-14.1-r223" { "install_path" "." } } }')
+            with mock.patch.dict(os.environ, {"DD_VALVE_PROTON": "0"}):
+                os.environ.pop("DDNATV_ROOT", None)
+                self.assertTrue(needed(str(steam), {"DroidDeck-Bionic-14.1-r223"}))
+                os.environ["DDNATV_ROOT"] = "/data/rootfs"
+                self.assertFalse(needed(str(steam), {"DroidDeck-Bionic-14.1-r223"}))
+                self.assertTrue(needed(str(steam), {self.COMPAT["TOOL"]}))
+
     def test_titles_with_a_valve_pick_are_found_installed_or_not(self):
         def deck(oslist, runtime, kind="game"):
             common = {"type": kind, "oslist": oslist, "steam_deck_compatibility": {"configuration": {"recommended_runtime": runtime}}}
@@ -1752,6 +1806,93 @@ class GameEnvironmentTest(FexTestCase):
             started = G["game_environment"]({"SteamAppId": "1229490"}, proton[2:], proton[:1] + ["run"] + proton[2:])
         self.assertEqual(launched["FEX_SMCCHECKS"], "mtrack")
         self.assertEqual(started["FEX_SMCCHECKS"], "none")
+
+    def pe(self, machine):
+        image = bytearray(0x48)
+        image[0:2] = b"MZ"
+        struct.pack_into("<I", image, 60, 0x40)
+        image[0x40:0x44] = b"PE\0\0"
+        struct.pack_into("<H", image, 0x44, machine)
+        return bytes(image)
+
+    def x86_64_proton_and_prefix(self):
+        proton = self.write(self.tmp / "DroidDeck-Proton x86-64/proton", "#!/usr/bin/python3\n", 0o755)
+        wine = proton.parent / "files/lib/wine"
+        (wine / "x86_64-unix").mkdir(parents=True)
+        (wine / "i386-windows").mkdir(parents=True)
+        builtin = self.write(wine / "x86_64-windows/dinput8.dll", self.pe(0x8664))
+        compat = self.tmp / "compatdata/553850"
+        dll = self.write(compat / "pfx/drive_c/windows/system32/dinput8.dll", self.pe(0xAA64))
+        game = self.write(self.tmp / "Helldivers 2/bin/helldivers2.exe")
+        config = self.write(self.tmp / "game-environment.json", json.dumps({"version": 1}))
+        env = {"SteamAppId": "553850", "STEAM_COMPAT_DATA_PATH": str(compat) + "/"}
+        return [str(proton), "waitforexitandrun", str(game)], env, config, builtin, dll
+
+    def start_proton(self, proton, env, config):
+        log = io.StringIO()
+        with mock.patch.dict(G, {"launch": mock.Mock(return_value=0), "GAME_ENVIRONMENT": str(config)}), \
+                mock.patch.dict(os.environ, env, clear=True), contextlib.redirect_stderr(log):
+            FEX["main"](["proton"] + proton)
+            args, kwargs = G["launch"].call_args
+            kwargs["ready"]()
+        return args[1], log.getvalue()
+
+    def test_the_proton_route_puts_this_protons_system_dlls_back_in_the_prefix(self):
+        proton, env, config, builtin, dll = self.x86_64_proton_and_prefix()
+        _, log = self.start_proton(proton, env, config)
+        self.assertTrue(dll.is_symlink())
+        self.assertTrue(os.path.samefile(dll, builtin))
+        self.assertEqual(dll.with_name("dinput8.dll.foreign-arch").read_bytes(), self.pe(0xAA64))
+        self.assertIn("system32/dinput8.dll (machine 0xaa64)", log)
+
+    def test_the_prefix_the_game_settings_choose_is_the_one_repaired(self):
+        proton, env, config, builtin, dll = self.x86_64_proton_and_prefix()
+        chosen = self.tmp / "profile/553850"
+        chosen_dll = self.write(chosen / "pfx/drive_c/windows/system32/dinput8.dll", self.pe(0xAA64))
+        config.write_text(json.dumps({"version": 1, "games": {"553850": {"STEAM_COMPAT_DATA_PATH": str(chosen)}}}))
+        started, _ = self.start_proton(proton, env, config)
+        self.assertEqual(str(chosen), started["STEAM_COMPAT_DATA_PATH"])
+        self.assertTrue(os.path.samefile(chosen_dll, builtin))
+        self.assertFalse(dll.is_symlink())
+        self.assertEqual(dll.read_bytes(), self.pe(0xAA64))
+
+    def test_unreadable_game_settings_still_repair_the_prefix(self):
+        proton, env, config, builtin, dll = self.x86_64_proton_and_prefix()
+        config.write_text("{")
+        _, log = self.start_proton(proton, env, config)
+        self.assertIn("game settings were not applied", log)
+        self.assertTrue(os.path.samefile(dll, builtin))
+
+    def test_the_prefix_is_repaired_only_once_fex_is_ready(self):
+        proton = self.write(self.tmp / "Proton x86-64/proton", "#!/usr/bin/python3\n", 0o755)
+        ready = mock.Mock()
+        with mock.patch.dict(G, {"prepare": mock.Mock(return_value=None)}), contextlib.redirect_stderr(io.StringIO()):
+            self.assertEqual(126, G["launch"]([str(proton), "waitforexitandrun"], {}, "on", keep_compat=True, ready=ready))
+        ready.assert_not_called()
+        with mock.patch.dict(G, {"prepare": mock.Mock(return_value={"bin": "/fex"}),
+                                 "guest_environment": mock.Mock(return_value={}), "elf_arch": mock.Mock(return_value="x86_64")}), \
+                mock.patch("os.execve", side_effect=lambda *a: ready.started()) as execve, \
+                contextlib.redirect_stderr(io.StringIO()):
+            G["launch"]([str(proton), "waitforexitandrun"], {}, "on", keep_compat=True, ready=ready)
+        self.assertEqual(["call()", "call.started()"], [str(c) for c in ready.mock_calls])
+        execve.assert_called_once()
+
+    def test_a_path_query_through_proton_leaves_the_prefix_alone(self):
+        proton, env, config, builtin, dll = self.x86_64_proton_and_prefix()
+        with mock.patch.dict(G, {"launch": mock.Mock(return_value=0), "GAME_ENVIRONMENT": str(config)}), \
+                mock.patch.dict(os.environ, env, clear=True), contextlib.redirect_stderr(io.StringIO()):
+            FEX["main"](["proton", proton[0], "getcompatpath", "C:\\"])
+            self.assertIsNone(G["launch"].call_args[1]["ready"])
+
+    def test_a_steam_launch_leaves_the_prefix_alone(self):
+        proton, env, config, builtin, dll = self.x86_64_proton_and_prefix()
+        with mock.patch.dict(G, {"launch": mock.Mock(return_value=0), "GAME_ENVIRONMENT": str(config)}), \
+                mock.patch.dict(os.environ, env, clear=True), contextlib.redirect_stderr(io.StringIO()):
+            FEX["main"](["steam", "waitforexitandrun"] + proton[2:])
+            self.assertNotIn("ready", G["launch"].call_args[1])
+        self.assertFalse(dll.is_symlink())
+        self.assertEqual(dll.read_bytes(), self.pe(0xAA64))
+
 
 
 if __name__ == "__main__":

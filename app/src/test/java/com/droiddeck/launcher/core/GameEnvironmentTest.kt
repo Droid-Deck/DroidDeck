@@ -30,6 +30,19 @@ class GameEnvironmentTest {
         assertEquals("0", GameEnvironment.withKnownGames(shared).games["12100"]?.get("FEX_X87REDUCEDPRECISION"))
     }
 
+    @Test fun assassinsCreedKeepsFullX87PrecisionUnderAFastPreset() {
+        val shared = GameEnvironment.Config(shared = mapOf("FEX_X87REDUCEDPRECISION" to "1", "FEX_MULTIBLOCK" to "1"))
+        val game = GameEnvironment.effective(shared, "EXTREME_TSO", "15100")
+        assertEquals("0", game["FEX_X87REDUCEDPRECISION"])
+        assertEquals("1", game["FEX_MULTIBLOCK"])
+        assertEquals("1", GameEnvironment.effective(shared, "EXTREME_TSO", "15101")["FEX_X87REDUCEDPRECISION"])
+        val picked = GameEnvironment.withGameFexPreset(GameEnvironment.Config(), "15100", "EXTREME_TSO")
+        assertEquals("0", GameEnvironment.effective(picked, "PERFORMANCE_TSO", "15100")["FEX_X87REDUCEDPRECISION"])
+        assertEquals("EXTREME_TSO", GameEnvironment.gameFexPreset(picked, "15100"))
+        val own = shared.withEntries("15100", mapOf("FEX_X87REDUCEDPRECISION" to "1"))
+        assertEquals("1", GameEnvironment.effective(own, "EXTREME_TSO", "15100")["FEX_X87REDUCEDPRECISION"])
+    }
+
     @Test fun blasphemousRunsWithoutFexMonoHacks() {
         val none = GameEnvironment.Config()
         assertEquals("0", GameEnvironment.effective(none, "PERFORMANCE_TSO", "774361")["FEX_MONOHACKS"])

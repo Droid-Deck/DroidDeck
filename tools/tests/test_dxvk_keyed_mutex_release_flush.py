@@ -4,7 +4,7 @@ import tempfile
 import unittest
 
 ROOT = Path(__file__).resolve().parents[2]
-PATCH = ROOT / 'tools/dxvk/patches/0006-keyed-mutex-release-flushes-pending-work.patch'
+PATCH = ROOT / 'tools/dxvk/patches/0012-keyed-mutex-release-flushes-pending-work.patch'
 CHECK = ROOT / 'tools/dxvk/check_keyed_mutex_release_flush.py'
 TARGET = 'src/d3d11/d3d11_resource.cpp'
 SOURCE = '''namespace dxvk {
