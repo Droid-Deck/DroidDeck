@@ -510,14 +510,14 @@ def still_pages(root):
 def session_size():
     for names in (("DD_GAME_WIDTH", "DD_GAME_HEIGHT"), ("DD_WIDTH", "DD_HEIGHT")):
         width, height = os.environ.get(names[0], ""), os.environ.get(names[1], "")
-        if width.isdigit() and height.isdigit() and int(width) > 0 and int(height) > 0:
+        if width.isdigit() and height.isdigit() and 0 < int(width) <= 7680 and 0 < int(height) <= 7680:
             return width, height
     return "", ""
 
 
 def desktop_size():
     width, height = session_size()
-    if width.isdigit() and height.isdigit() and 0 < int(width) <= 7680 and 0 < int(height) <= 4320:
+    if width and height:
         return int(width), int(height)
     return 1280, 720
 

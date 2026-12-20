@@ -1416,6 +1416,15 @@ class LaunchTest(Harness):
             os.environ.pop("DD_DESKTOP", None)
             self.assertEqual(BNET["proton_options"](), ["--desktop", "2560x1600"])
 
+    def test_desktop_and_session_sizes_share_one_limit(self):
+        for game in ("7680", "7681"):
+            env = {"DD_WIDTH": "2560", "DD_HEIGHT": "1600", "DD_GAME_WIDTH": game, "DD_GAME_HEIGHT": "5000", "SteamGameId": "0"}
+            with mock.patch.dict(os.environ, env):
+                os.environ.pop("DD_DESKTOP", None)
+                width, height = BNET["desktop_size"]()
+                self.assertEqual(BNET["proton_options"](), ["--desktop", "%dx%d" % (width, height)])
+                self.assertEqual((width, height), (7680, 5000) if game == "7680" else (2560, 1600))
+
     def test_the_library_comes_before_the_action(self):
         seen = []
         self.addCleanup(BNET.__setitem__, "LIBRARY", None)
