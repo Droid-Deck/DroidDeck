@@ -56,28 +56,32 @@ internal fun DeckyGroups(s: ModeSettings, a: ModeSettingsActions, host: MenuHost
     val idle = s.deckyStage == null && !s.deckySessionRunning
     SettingsGroup(stringResource(R.string.mode_decky_loader)) {
         val updateAvailable = s.deckyInstalled != null && s.deckyLatestRelease != null &&
-            s.deckyInstalled != s.deckyLatestRelease.tag
+            DeckyManager.isUpgrade(s.deckyInstalled, s.deckyLatestRelease.tag)
+        val installAvailable = s.deckyLatestRelease != null &&
+            DeckyManager.shouldInstall(s.deckyInstalled, s.deckyLatestRelease.tag)
+        val compatibleInstall = installAvailable && s.deckyInstalled != null && !updateAvailable
         val status = when {
             s.deckyStage != null -> s.deckyStage
             s.deckyChecking -> stringResource(R.string.mode_decky_checking)
-            s.deckyInstalled == null && s.deckyLatestRelease != null -> stringResource(R.string.mode_decky_ready, s.deckyLatestRelease.tag)
+            s.deckyInstalled == null && installAvailable -> stringResource(R.string.mode_decky_ready, s.deckyLatestRelease.tag)
             s.deckyInstalled == null -> stringResource(R.string.mode_decky_none)
             s.deckyLatestRelease == null -> stringResource(R.string.mode_decky_installed, s.deckyInstalled)
             updateAvailable -> stringResource(R.string.mode_decky_update, s.deckyLatestRelease.tag)
+            compatibleInstall -> stringResource(R.string.mode_decky_ready, s.deckyLatestRelease.tag)
             else -> stringResource(R.string.mode_decky_current, s.deckyInstalled)
         }
         SettingsRow(stringResource(R.string.decky_status), status) {
             val action = when {
                 s.deckyStage != null -> stringResource(R.string.common_working)
                 s.deckyChecking -> stringResource(R.string.common_checking)
-                s.deckyInstalled == null && s.deckyLatestRelease != null -> stringResource(R.string.mode_decky_install_latest)
-                s.deckyInstalled != null && updateAvailable -> stringResource(R.string.common_update)
+                s.deckyInstalled == null && installAvailable -> stringResource(R.string.mode_decky_install_latest)
+                updateAvailable -> stringResource(R.string.common_update)
+                compatibleInstall -> stringResource(R.string.mode_decky_install_latest)
                 else -> stringResource(R.string.common_check)
             }
             Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 SecondaryButton(action, enabled = s.deckyStage == null && !s.deckyChecking && !s.deckySessionRunning) {
-                    if (s.deckyLatestRelease == null || (s.deckyInstalled != null && !updateAvailable)) a.onDeckyCheck()
-                    else s.deckyLatestRelease?.let(a.onDeckyInstall)
+                    if (installAvailable) s.deckyLatestRelease?.let(a.onDeckyInstall) else a.onDeckyCheck()
                 }
                 if (s.deckyInstalled != null) DeckyUninstall(enabled = idle, onUninstall = a.onDeckyUninstall)
             }
