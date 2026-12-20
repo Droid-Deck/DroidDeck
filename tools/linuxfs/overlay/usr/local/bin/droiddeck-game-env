@@ -2262,15 +2262,20 @@ def heal_shared_data_locked(root, journals):
     interrupted = {}
     for journal in journals:
       try:
-        for key in os.listxattr(journal):
-          if key.startswith(WINE_MODE_PREFIX):
-            marker = os.getxattr(journal, key)
-            if marker == WINE_MODE_RESTORED:
-              os.removexattr(journal, key)
-            else:
-              interrupted[journal, key] = marker
+        keys = os.listxattr(journal)
       except OSError:
         continue
+      for key in keys:
+        if not key.startswith(WINE_MODE_PREFIX):
+          continue
+        try:
+          marker = os.getxattr(journal, key)
+          if marker == WINE_MODE_RESTORED:
+            os.removexattr(journal, key)
+          else:
+            interrupted[journal, key] = marker
+        except OSError as error:
+          print(f"droiddeck-game-env: could not process Wine mode marker: {error}", file=sys.stderr)
     user = wine_user_sid()
     unlocked = []
     cleared = []

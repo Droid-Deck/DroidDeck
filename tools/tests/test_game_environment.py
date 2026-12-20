@@ -5287,6 +5287,38 @@ class SharedDataHealTest(unittest.TestCase):
       self.assertEqual(0o750, self.mode(tool))
       self.assertFalse(any(key.startswith(MODULE["WINE_MODE_PREFIX"]) for key in os.listxattr(self.compat / "pfx")))
 
+    def check_grant_after_marker_failure(self, failed):
+      prefix = self.compat / "pfx"
+      tool = self.root / "Tool.exe"
+      tool.touch()
+      self.own(tool, self.STALE)
+      self.interrupt_mode_restore(tool, 0o550)
+      pending, = [key for key in os.listxattr(prefix) if key.startswith(MODULE["WINE_MODE_PREFIX"]) and key != failed]
+      with patch("os.listxattr", side_effect=[[failed, pending], []]):
+        self.heal()
+      self.assertEqual(0o550, self.mode(tool))
+      self.assertNotIn(pending, os.listxattr(prefix))
+
+    def test_a_disappearing_marker_does_not_hide_later_grants(self):
+      self.check_grant_after_marker_failure(MODULE["WINE_MODE_PREFIX"] + "missing")
+
+    def test_a_completed_marker_that_cannot_be_removed_does_not_hide_later_grants(self):
+      prefix = self.compat / "pfx"
+      failed = MODULE["WINE_MODE_PREFIX"] + "first"
+      os.setxattr(prefix, failed, MODULE["WINE_MODE_RESTORED"])
+      remove = os.removexattr
+
+      def deny_cleanup(journal, key, **options):
+        if key == failed:
+          raise PermissionError("read-only journal")
+        remove(journal, key, **options)
+
+      with patch("os.removexattr", side_effect=deny_cleanup):
+        self.check_grant_after_marker_failure(failed)
+      self.assertEqual(MODULE["WINE_MODE_RESTORED"], os.getxattr(prefix, failed))
+      self.heal()
+      self.assertNotIn(failed, os.listxattr(prefix))
+
     def test_failed_restore_keeps_its_record_for_a_later_retry(self):
       tool = self.root / "Tool.exe"
       tool.touch()
