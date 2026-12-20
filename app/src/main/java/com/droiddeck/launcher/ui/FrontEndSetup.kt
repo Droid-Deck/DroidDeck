@@ -256,7 +256,7 @@ internal fun SetupPanel(
         }
     }
     val runtimeOk = s.ready && !s.busy && !s.removalPending
-    val checks = listOf(gpuOk || gpuPending, runtimeOk, !limitBlocks, signedIn)
+    val checks = listOf(gpuOk, runtimeOk, !limitBlocks, signedIn)
     val passing = checks.count { it }
     var showChecks by rememberSaveable { mutableStateOf(s.vkBridge) }
     Rise(0, Modifier.fillMaxSize()) {
@@ -439,11 +439,12 @@ internal fun SetupPanel(
                                 s.offlineAccount?.takeIf { it.isNotEmpty() }?.let { stringResource(R.string.setup_ready_signed_in, it) },
                             ).joinToString(" · "),
                             open = showChecks, onDetails = { showChecks = !showChecks },
+                            title = if (gpuPending) stringResource(R.string.common_checking) else null,
                         ) {
                             val shownChecks = all.filterIndexed { i, _ -> checks[i] }
                             shownChecks.forEachIndexed { i, check -> check(i < shownChecks.lastIndex) }
                         }
-                        val needsAttention = all.filterIndexed { i, _ -> !checks[i] && i != 1 }
+                        val needsAttention = all.filterIndexed { i, _ -> !checks[i] && i != 1 && !(i == 0 && gpuPending) }
                         if (needsAttention.isNotEmpty()) {
                             SectionTitle(stringResource(R.string.setup_needs_you), null)
                             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
