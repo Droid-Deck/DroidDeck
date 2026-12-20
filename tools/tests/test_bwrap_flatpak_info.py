@@ -159,6 +159,13 @@ class BwrapFlatpakInfoInPlaceTest(unittest.TestCase):
                 "/dev/shm/droiddeck-flatpak-info/info-1-abcd",
             ),
         )
+        self.assertEqual(
+            "/dev/shm/droiddeck-flatpak-info/info-1-abcd",
+            native_host_path(
+                {"DDNATV_ROOT": "/data/rootfs", "DDNATV_BINDS": "/dev/shm:/run/runtime"},
+                "/dev/shm/droiddeck-flatpak-info/info-1-abcd",
+            ),
+        )
 
     def test_stale_dead_pid_file_still_referenced_by_surviving_child_is_preserved(self):
         folder = self.rt / "droiddeck-flatpak-info"

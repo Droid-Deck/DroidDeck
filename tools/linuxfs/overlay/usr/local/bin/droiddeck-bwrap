@@ -408,18 +408,24 @@ def native_host_path(env, guest_path):
     guest_path = os.path.normpath(guest_path)
     best_src = None
     best_len = 0
+    matched_bind_src = False
     for item in filter(None, (env.get("DDNATV_BINDS") or "").split("|")):
         src, sep, dst = item.partition(":")
         if not sep:
             dst = src
+        src_clean = src.rstrip("/")
         dst = dst.rstrip("/")
-        if not src.startswith("/") or not dst.startswith("/") or len(dst) < 2:
+        if not src_clean.startswith("/") or not dst.startswith("/") or len(dst) < 2:
             continue
         if (guest_path == dst or guest_path.startswith(dst + "/")) and len(dst) > best_len:
-            best_src = src.rstrip("/")
+            best_src = src_clean
             best_len = len(dst)
+        if src_clean != dst and (guest_path == src_clean or guest_path.startswith(src_clean + "/")):
+            matched_bind_src = True
     if best_src is not None:
         return best_src + guest_path[best_len:]
+    if matched_bind_src:
+        return guest_path
     root = (env.get("DDNATV_ROOT") or "").rstrip("/")
     if root and (guest_path == "/dev/shm" or guest_path.startswith("/dev/shm/")):
         return root + "/tmp/shm" + guest_path[len("/dev/shm"):]
