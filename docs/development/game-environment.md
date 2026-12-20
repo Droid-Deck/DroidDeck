@@ -64,10 +64,15 @@ Stop the session before a repair that must rebuild those files. Save states
 for other games can also use those files. Load each save state, save your
 progress in-game, then quit without creating a new save state. Retry when no
 saved sessions remain. If publication fails, the download stays available for
-retry. Auto excludes runs on the saved original from the selected build's
-trial, even if repair finishes before Auto reads Steam's log. It checks which
-games had already started when the selection changed, because Steam records
-launches only to the nearest second.
+retry.
+
+Auto excludes launches that Steam logged during a fallback, even if the
+repair finishes before Auto reads the result. Steam records starts to the
+nearest second. DroidDeck records which starts it has already seen at each
+change. The log does not identify the component that the wrapper loaded.
+If Steam logs a start before the switch but the wrapper reads the new
+table afterward, Auto can credit the saved original's success to the trial
+build and clear its failure count. Avoid changing components during launch.
 
 Xbox compatibility setup checks the game's choice again after the transfer
 and before it installs or publishes a shared component. If you changed the
