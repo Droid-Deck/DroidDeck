@@ -603,6 +603,7 @@ static void *f411_npu_exec_worker(void *arg) {
     int low_pressure_frames = 0;
     int64_t last_dispatch_ns = 0;
     uint32_t exec_fail_run = 0;
+    uint32_t timeout_run = 0;
 
     for (;;) {
         pthread_mutex_lock(&p->npu_mu);
@@ -798,9 +799,17 @@ static void *f411_npu_exec_worker(void *arg) {
 
         if (gpu_ready || !p->npu_stop) {
             const int prepass_timeout = !gpu_ready;
-            if (exec_ok) exec_fail_run = 0u;
-            else if (!prepass_timeout) exec_fail_run++;
-            const int has_out = p->npu_stop ? 0 : f411_npu_settle_out(p, slot, seq, epoch, gpu_ready && p->npu_qnn, exec_ok);
+            if (exec_ok) { exec_fail_run = 0u; timeout_run = 0u; }
+            else if (prepass_timeout) timeout_run++;
+            else exec_fail_run++;
+            int has_out = p->npu_stop ? 0 : f411_npu_settle_out(p, slot, seq, epoch, gpu_ready && p->npu_qnn, exec_ok);
+            if (timeout_run >= F411_NPU_FAIL_MAX) {
+                for (int i = 0; i < 2; i++) {
+                    p->npu_out_ok[i] = 0;
+                    __atomic_store_n(&p->npu_out_pub[i], 0u, __ATOMIC_RELEASE);
+                }
+                has_out = 0;
+            }
             if (!exec_ok) {
                 const uint32_t n = __atomic_add_fetch(&p->npu_jobs_failed, 1u, __ATOMIC_RELAXED);
                 if ((n & (n - 1u)) == 0u) {
