@@ -73,7 +73,8 @@ static ANativeWindow *g_req_window, *g_window;
 static int g_req_pending, g_req_detached;
 static uint64_t g_req_generation, g_req_processed;
 static int g_req_handoff_ok = 1;
-static int g_swap_hdr_unavailable, g_swap_fail_logged;
+static int g_swap_hdr_unavailable, g_swap_fail_logged, g_fifo_backdrop;
+static int droiddeck_vsync_wake(void) { return 0; }
 static int64_t g_swap_retry_at_ns;
 static int quarantine_on_idle;
 static void destroy_swapchain(void) {
