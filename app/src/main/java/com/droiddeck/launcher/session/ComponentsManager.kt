@@ -765,11 +765,12 @@ object ComponentsManager {
             }
         }
         val active = state.sub("active")
+        val restored = state.optJSONObject("restoredDefaults")
         for (p in all) for (comp in COMPONENTS) {
             val entry = active.optJSONObject(p.id)?.optJSONObject(comp)
             val selected = entry?.takeIf { it.optString("protonVersion") == p.version }?.let { choice(p, comp, it) }
             if (selected != null) append("*", p, comp, selected.first, selected.second)
-            else if (comp in profiledComponents) {
+            else if (comp in profiledComponents || restored?.optJSONObject(p.id)?.optString(comp) == p.version) {
                 ensureOriginal(context, p, comp, state)
                 val original = originalFile(context, p, comp)
                 check(original.isFile) { context.getString(R.string.cmgr_original_missing) }
@@ -865,8 +866,11 @@ object ComponentsManager {
         if (!current) ensureOriginal(context, p, comp, state)
         installFiles(context, p.dir, comp, wcp)
         val active = state.sub("active").sub(p.id)
-        if (current) active.remove(comp)
-        else active.put(comp, JSONObject().put("file", "original $protonVersion").put("label", "Original from $protonVersion")
+        if (current) {
+          active.remove(comp)
+          // A failed x86 wrapper can still require rows for a tool-wide selection.
+          if (ProtonExtras.x86_64Build(p.dir)) state.sub("restoredDefaults").sub(p.id).put(comp, p.version)
+        } else active.put(comp, JSONObject().put("file", "original $protonVersion").put("label", "Original from $protonVersion")
             .put("protonVersion", p.version).put("files", JSONObject(fingerprint(p.dir, comp) as Map<*, *>)).put("at", System.currentTimeMillis() / 1000))
     }
 
@@ -1075,7 +1079,7 @@ object ComponentsManager {
         val id = safeName(dirName)
         if (protons(context).any { it.id == id }) return true
         val state = loadState(context)
-        val selected = listOf("active", "queued").map { state.sub(it).remove(id) != null }.any { it }
+        val selected = listOf("active", "queued", "restoredDefaults").map { state.sub(it).remove(id) != null }.any { it }
         val published = File(launchDir(context), "desired.tsv")
         val listed = published.takeIf { it.isFile }
             ?.useLines { rows -> rows.any { it.split('\t').getOrNull(1) == dirName } } == true

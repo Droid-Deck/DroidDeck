@@ -853,6 +853,45 @@ class ComponentUpdatesTest {
       }
     }
 
+    @Test fun restoringAnX86DefaultKeepsThePendingTargetsCoveredOnlyForThatBuild() {
+      val context = ApplicationProvider.getApplicationContext<Context>()
+      val tool = fexTool(context, "Proton-x86_64")
+      val dll = "files/lib/wine/vkd3d-proton/x86_64-windows/d3d12.dll"
+      val shared = dll.replace("x86_64", "i386")
+      for (dir in listOf(tool, fexTool(context, "Other"))) {
+        File(dir, "files/lib/wine/x86_64-unix").mkdirs()
+        File(dir, "proton").writeText("")
+        File(dir, "version").writeText("1 build\n")
+        File(dir, dll).apply { parentFile!!.mkdirs(); writeText("stock") }
+      }
+      wcp(context, "default.wcp", mapOf(
+        "profile.json" to JSONObject().put("type", "VKD3D-Linux").toString().toByteArray(),
+        dll to "selected".toByteArray(), shared to "shared".toByteArray(),
+      ))
+      val root = com.droiddeck.launcher.runtime.LinuxRuntime.rootDir(context)
+      val table = File(root, "root/.local/share/droiddeck-components/desired.tsv")
+      fun rows() = table.readLines().map { it.split('\t') }
+      ComponentsManager.swap(context, tool.name, "default.wcp")
+      val pending = rows().map { it[4] }.toSet()
+      assertTrue(pending.containsAll(listOf(dll, shared)))
+
+      ComponentsManager.restore(context, tool.name, "vkd3d", "build")
+      assertNull(ComponentsManager.activeChoices(context)[tool.name]?.get("vkd3d"))
+      assertEquals(pending, rows().map { it[4] }.toSet())
+      assertTrue(table.delete())
+      assertTrue(ComponentsManager.republish(context))
+      val stock = rows()
+      assertTrue(stock.all { it[0] == "*" && it[1] == tool.name && it[2] == "build" })
+      assertEquals(pending, stock.map { it[4] }.toSet())
+      val source = stock.single { it[4] == dll }[6]
+      assertEquals("stock", File(root, source.removePrefix("/")).readText())
+      assertEquals("-", stock.single { it[4] == shared }[6])
+
+      File(tool, "version").writeText("1 newer\n")
+      assertTrue(ComponentsManager.republish(context))
+      assertTrue(rows().isEmpty())
+    }
+
     @Test fun x86ToolWritesWaitForAllGuestsIncludingOneStillStarting() {
       org.junit.Assume.assumeFalse(System.getProperty("os.name").orEmpty().startsWith("Windows"))
       val context = ApplicationProvider.getApplicationContext<Context>()
