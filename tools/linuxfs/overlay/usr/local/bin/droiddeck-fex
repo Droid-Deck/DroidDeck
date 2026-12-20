@@ -451,14 +451,15 @@ def scout_sources():
 def scout_stamp(scout):
     kind, path = scout
     real = os.path.realpath(path)
+    identity = "\nscout " + json.dumps([kind, real]) + "\t"
     if kind == "tar":
         try:
             info = os.stat(path)
-            return "\nscout tar %s %d %d %d %d" % (real, info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns)
+            return identity + "%d %d %d %d" % (info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns)
         except OSError:
             return "\nscout missing"
     version = (read_text(os.path.join(path, "version.txt")) or "").strip()
-    parts = ["\nscout dir %s %s" % (real, version)]
+    parts = [identity + json.dumps(version)]
     for top in ("lib", "usr/lib"):
         for arch in ARCH_DIRS:
             d = os.path.join(path, top, arch)
@@ -571,9 +572,16 @@ def build_rootfs(base, provider):
     previous = read_text(os.path.join(rootfs, MARKER)) or ""
     keep_scout = previous.startswith(stamp + "\nscout ") and not previous.endswith(("\nscout missing", "\nscout incomplete"))
     scouts = tuple(scout_sources())
-    stamp += "".join(map(scout_stamp, scouts)) or "\nscout missing"
-    if previous == stamp or (keep_scout and not scouts):
+    sources = "".join(map(scout_stamp, scouts)) or "\nscout missing"
+    if previous == stamp + sources:
         return False
+    if keep_scout:
+        # A remaining source may be readable but lack libraries from an offline card.
+        old = {line.partition("\t")[0] for line in previous[len(stamp):].splitlines()}
+        current = {line.partition("\t")[0] for line in sources.splitlines()}
+        if old - current:
+            return False
+    stamp += sources
     for entry in os.listdir(STATE):
         if entry.startswith("rootfs."):
             remove_tree(os.path.join(STATE, entry))

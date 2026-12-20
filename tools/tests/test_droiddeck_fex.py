@@ -1065,6 +1065,31 @@ class PrepareTest(FexTestCase):
         self.assertEqual(gtk + b"updated", (installed / "libgtk-x11-2.0.so.0").read_bytes())
         self.assertNotIn("built the x86 runtime", self.quiet(FEX["prepare"])[1])
 
+    def test_incomplete_source_set_keeps_a_compatible_scout_root_without_a_walk(self):
+      self.fex_tool()
+      sniper = self.runtime()
+      FEX["materialize"](str(sniper))
+      self.graphics(sniper)
+      installed = self.tmp / "sd/steamapps/common/Steam Linux Runtime 1.0 (scout)/steam-runtime"
+      client = self.steam / "ubuntu12_32/steam-runtime"
+      png = "lib/i386-linux-gnu/libpng12.so.0"
+      gtk = "lib/i386-linux-gnu/libgtk.so.0"
+      self.write(installed / png, elf_with_soname(3, "libpng12.so.0"))
+      self.write(client / gtk, elf_with_soname(3, "libgtk.so.0"))
+      fex, _ = self.quiet(FEX["prepare"])
+      root = Path(fex["rootfs"])
+      marker = root / ".droiddeck-fex"
+      original = marker.read_text()
+      offline = installed.rename(installed.with_name("offline"))
+      self.write(client / "version.txt", "updated")
+      with mock.patch.dict(G, overlay_scout=mock.Mock(side_effect=AssertionError("unexpected rebuild"))):
+        self.quiet(FEX["prepare"])
+      self.assertEqual(original, marker.read_text())
+      self.assertTrue((root / png).is_file() and (root / gtk).is_file())
+      offline.rename(installed)
+      self.assertIn("built the x86 runtime", self.quiet(FEX["prepare"])[1])
+      self.assertNotEqual(original, marker.read_text())
+
     def test_scout_tarball_fallback_overlays_missing_sonames(self):
         self.fex_tool()
         sniper = self.runtime()
