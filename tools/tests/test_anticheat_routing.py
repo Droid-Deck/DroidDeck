@@ -326,13 +326,16 @@ class AntiCheatRoutingTest(unittest.TestCase):
         self.assertEqual(0, launch(twin).returncode)
         self.assertEqual("202", (twin / component).read_text())
         self.assertEqual("101", (tool / component).read_text())
-      for app, verb in [("303", "waitforexitandrun"), ("101", "run")]:
+      for app, verb in [("303", "waitforexitandrun"), ("303", "run")]:
         with running(app, verb):
           self.assertEqual(0, launch(tool, app="303").returncode)
           assert_busy(launch(alias))
           self.assertEqual("101", (tool / component).read_text())
       self.assertEqual(0, launch(tool).returncode)
       self.assertEqual("202", (tool / component).read_text())
+      with running("101", "run"):
+        self.assertEqual("101", (tool / component).read_text())
+        assert_busy(launch(alias))
 
     def test_x86_64_failed_component_batch_cannot_reach_fex_until_repaired(self):
       tool = self.tool("Proton x86_64")

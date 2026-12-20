@@ -96,6 +96,7 @@ for x86-64 Proton and `aarch64-windows` for ARM64 Proton. Both use
 uses the Default DLLs for that architecture. If Default also omits it,
 the wrapper restores the saved Proton build's files, not the previous game's.
 
+Both `run` and `waitforexitandrun` select components for x86-64 Proton.
 Launches can read the same x86-64 Proton tool concurrently. A launch that
 applies component selections needs exclusive access. If the tool is busy,
 retry after the other launch exits. If installation stops partway through,

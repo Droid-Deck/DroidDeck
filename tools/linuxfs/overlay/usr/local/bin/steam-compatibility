@@ -143,7 +143,10 @@ dd_desktop_gpu "$@"
 """
 DD_COMPONENTS_SETUP = """
 dd_component_rows() {
-  [ "${verb:-}" = waitforexitandrun ] || return 0
+  case "${verb:-}:${1:-}" in
+    waitforexitandrun:*|run:x86_64) ;;
+    *) return 0 ;;
+  esac
   case "${STEAM_COMPAT_DATA_PATH:-}" in ''|*/compatdata/0|*/compatdata/0/|*/compatdata/0-*) return 0 ;; esac
   [ -f "$cm_list" ] || return 0
   cm_app=${STEAM_COMPAT_DATA_PATH}
@@ -216,7 +219,7 @@ dd_components() {
   if declare -F dd_x86_64_proton >/dev/null && dd_x86_64_proton "$base"; then
     # Take the final lock mode once; a lock conversion could let a writer in during handoff.
     local cm_tool_id cm_lock_fd lock_mode=-s file_mode staged digest
-    dd_component_rows || exit 1
+    dd_component_rows x86_64 || exit 1
     [ ${#cm_rows[@]} -gt 0 ] && lock_mode=-x
     cm_tool_id=$(stat -Lc '%d-%i' -- "$base") || exit 1
     mkdir -p "$cm_dir" || exit 1
