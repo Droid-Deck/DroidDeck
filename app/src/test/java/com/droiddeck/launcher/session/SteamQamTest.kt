@@ -226,6 +226,8 @@ class SteamQamTest {
             rescan();
             if (rescans !== 2) throw Error("resize did not trigger a rescan");
         """.trimIndent()
+        val node = runCatching { ProcessBuilder("node", "--version").start().waitFor() == 0 }.getOrDefault(false)
+        org.junit.Assume.assumeTrue("node is not installed", node)
         val p = ProcessBuilder("node", "-e", harness).redirectErrorStream(true).start()
         val out = p.inputStream.bufferedReader().readText()
         assertEquals(out, 0, p.waitFor())
