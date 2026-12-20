@@ -165,6 +165,28 @@ static size_t proc_pid_text(int kind, const char *in, size_t len, char *out, siz
     return used;
 }
 
+// Return -2 to let the caller open the kernel file if the copy is unavailable.
+static int readonly_proc_copy(const char *name, const char *text, size_t len, int flags) {
+    int mfd = (int)syscall(SYS_memfd_create, name, MFD_CLOEXEC);
+    if (mfd < 0) return -2;
+    for (size_t written = 0; written < len;) {
+        ssize_t n = (ssize_t)syscall(SYS_write, mfd, text + written, len - written);
+        if (n < 0 && errno == EINTR) continue;
+        if (n <= 0) {
+            syscall(SYS_close, mfd);
+            return -2;
+        }
+        written += (size_t)n;
+    }
+    // Chromium checks O_ACCMODE on the copy before it shares a renderer's status over Mojo.
+    char link[48];
+    snprintf(link, sizeof(link), "/proc/self/fd/%d", mfd);
+    int rd = (int)call_orig_syscall(SYS_openat, (unsigned long)AT_FDCWD, (unsigned long)link,
+                                    O_RDONLY | (flags & (O_CLOEXEC | O_NONBLOCK)), 0, 0, 0);
+    syscall(SYS_close, mfd);
+    return rd < 0 ? -2 : rd;
+}
+
 // A process's stat or status file in old ids, in a memory file; -2 when path is no such file, nothing
 // is translated here, or it is opened for writing. [real_ids]: the ids in path are the kernel's already.
 static int open_proc_pid_file(const char *path, int flags, int real_ids) {
@@ -193,25 +215,7 @@ static int open_proc_pid_file(const char *path, int flags, int real_ids) {
         proc_status_as_root(out, &used);
     }
 #endif
-    int mfd = (int)syscall(SYS_memfd_create, kind == 1 ? "stat" : "status", MFD_CLOEXEC);
-    if (mfd < 0) return -2;
-    for (size_t written = 0; written < used;) {
-        ssize_t n = (ssize_t)syscall(SYS_write, mfd, out + written, used - written);
-        if (n < 0 && errno == EINTR) continue;
-        if (n <= 0) {
-            // a record cut short is no record: the kernel's own file is opened instead
-            syscall(SYS_close, mfd);
-            return -2;
-        }
-        written += (size_t)n;
-    }
-    // Chromium checks O_ACCMODE on the copy before it shares a renderer's status over Mojo.
-    char link[48];
-    snprintf(link, sizeof(link), "/proc/self/fd/%d", mfd);
-    int rd = (int)call_orig_syscall(SYS_openat, (unsigned long)AT_FDCWD, (unsigned long)link,
-                                    O_RDONLY | (flags & (O_CLOEXEC | O_NONBLOCK)), 0, 0, 0);
-    syscall(SYS_close, mfd);
-    return rd < 0 ? -2 : rd;
+    return readonly_proc_copy(kind == 1 ? "stat" : "status", out, used, flags);
 }
 
 // open_proc_pid_file() for name relative to dirfd: the directory's own ids are the kernel's, an id that

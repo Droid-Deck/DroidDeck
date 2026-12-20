@@ -27,7 +27,10 @@ static int lookup(int id, int to_real) {
   return id;
 }
 
-int dd_pid_translating(void) { return 1; }
+int dd_pid_translating(void) {
+  const char *map = getenv("DD_TEST_PIDS");
+  return map && *map;
+}
 int dd_pid_real(int old) { return lookup(old, 1); }
 int dd_pid_virtual(int real) { return lookup(real, 0); }
 """
@@ -247,8 +250,17 @@ class NativeHookProcPidsTest(unittest.TestCase):
         real = self.start("session")
         old = unused_pid()
         path = f"lastfd:/proc/{old}/status"
-        got = self.probe([(old, real)], path)
+        for reader in (None, self.ps):
+            with self.subTest(reader=reader):
+                got = self.probe([(old, real)], path, program=reader)
+                self.assertEqual([str(real)], self.field(got[path], "Pid"))
+
+    def test_monitor_status_without_pid_translation_is_read_only(self):
+        real = self.start("session")
+        path = f"/proc/{real}/status"
+        got = self.probe([], f"readonly:{path}", path, f"at:/proc/{real}|status", program=self.ps)
         self.assertEqual([str(real)], self.field(got[path], "Pid"))
+        self.assertEqual(["0"] * 4, self.field(got[path], "Uid"))
 
     def test_a_process_monitor_is_shown_root_ids_with_old_pids(self):
         if os.getuid() == 0:

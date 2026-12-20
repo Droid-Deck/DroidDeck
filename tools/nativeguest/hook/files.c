@@ -180,16 +180,7 @@ static int open_proc_status(const char *path, int flags) {
     syscall(SYS_close, fd);
     text[len] = '\0';
     proc_status_as_root(text, &len);
-    int mfd = (int)syscall(SYS_memfd_create, "status", (flags & O_CLOEXEC) ? MFD_CLOEXEC : 0);
-    if (mfd < 0) return (int)syscall(SYS_openat, AT_FDCWD, path, flags, 0);
-    size_t written = 0;
-    while (written < len) {
-        ssize_t n = (ssize_t)syscall(SYS_write, mfd, text + written, len - written);
-        if (n <= 0) break;
-        written += (size_t)n;
-    }
-    syscall(SYS_lseek, mfd, 0, SEEK_SET);
-    return mfd;
+    return readonly_proc_copy("status", text, len, flags);
 }
 
 // openat(dirfd, "status") with dirfd on /proc/<pid> or a thread of it
