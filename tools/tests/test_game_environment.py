@@ -945,6 +945,25 @@ class ReplayEnvRecordTest(unittest.TestCase):
                              "MESA_SHADER_CACHE_DIR=%s\nTU_DEBUG=sysmem\nVK_DRIVER_FILES=/drivers/icd.json\n" % tmp)
             self.assertEqual(execute.call_args.args[2], env)
 
+    def test_steam_cache_folder_wins_when_the_library_folder_is_missing(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            cache = Path(tmp) / "internal"
+            cache.mkdir()
+            self.launch(Path(tmp) / "card", MESA_SHADER_CACHE_DIR=str(cache))
+            self.assertTrue((cache / "droiddeck-replay.env").is_file())
+            self.assertFalse((Path(tmp) / "card").exists())
+
+    def test_custom_shader_cache_dir_still_records_settings_in_the_steam_folder(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            steam = Path(tmp) / "steam"
+            steam.mkdir()
+            custom = Path(tmp) / "custom"
+            custom.mkdir()
+            self.launch(steam, MESA_SHADER_CACHE_DIR=str(custom))
+            text = "MESA_SHADER_CACHE_DIR=%s\nTU_DEBUG=sysmem\nVK_DRIVER_FILES=/drivers/icd.json\n" % custom
+            self.assertEqual((steam / "droiddeck-replay.env").read_text(), text)
+            self.assertEqual((custom / "droiddeck-replay.env").read_text(), text)
+
     def test_other_calls_powervr_and_missing_folders_record_nothing(self):
         with tempfile.TemporaryDirectory() as tmp:
             self.launch(Path(tmp), ["/proton", "run", "setup.exe"])
