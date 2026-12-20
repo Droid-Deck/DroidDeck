@@ -401,6 +401,27 @@ class ComponentsRepublishTest {
       }
     }
 
+    @Test fun aSavedSlotBlocksRepairEvenWithNoRunningGuestAndExplainsHowToKeepProgress() {
+      proton("DroidDeck-Proton-11-14", "build")
+      packageFile()
+      ComponentsManager.setGameComponent(context, scope, "fex", fex)
+      val stored = File(context.filesDir, "components/packages/$fex")
+      val part = stored.copyTo(File(context.cacheDir, "saved.part"), overwrite = true)
+      stored.writeBytes(ByteArray(10))
+      cachedDll(scope).writeBytes(ByteArray(10))
+      val slot = File(SessionSnapshots.hostDir(context), "fA").apply { mkdirs() }
+      File(slot, "set").writeText("progress")
+      File(slot, "meta.json").writeText(JSONObject().put("build", com.droiddeck.launcher.BuildConfig.SOURCE_COMMIT)
+        .put("savedAt", 1L).put("gameId", "123").toString())
+
+      val error = assertThrows(IllegalStateException::class.java) {
+        ComponentsManager.finishDownload(context, fexDownload(part), part)
+      }
+      assertEquals(context.getString(com.droiddeck.launcher.R.string.cmgr_saved_session), error.message)
+      assertEquals("progress", File(slot, "set").readText())
+      assertFalse(ComponentsManager.isStored(context, fex))
+    }
+
     private fun whileRunning(action: () -> Unit) {
       val previous = SessionState.running
       try {

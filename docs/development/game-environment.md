@@ -55,8 +55,11 @@ you download a replacement.
 
 If a guest can still read the published file list, DroidDeck keeps its
 sources. A repair can replace only the archive if the active cache is intact.
-Stop the session before a repair that must rebuild those files. If publication
-fails, the download stays available for retry. Auto excludes runs on the saved
+Stop the session before a repair that must rebuild those files. Save states
+for other games can also use those files. Load each save state, save your
+progress in-game, then quit without creating a new save state. Retry when no
+saved sessions remain. If publication fails, the download stays available for
+retry. Auto excludes runs on the saved
 original from the selected build's trial, even if repair finishes before Auto
 reads Steam's log.
 

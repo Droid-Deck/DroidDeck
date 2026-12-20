@@ -634,6 +634,10 @@ object ComponentsManager {
       (!beforeGuest && SessionState.running) || SessionState.guestPid > 1 || SessionState.phase == SessionPhase.STOPPING ||
         SessionState.savingSnapshot || SessionSnapshots.any(context)
 
+    private fun repairBlocked(context: Context) = context.getString(
+      if (SessionState.savingSnapshot || SessionSnapshots.any(context)) R.string.cmgr_saved_session else R.string.pextra_stop_session
+    )
+
     private class PreparedLaunchState(val text: String, val keep: Set<String>, val readers: Boolean) {
       fun prune(dir: File) {
         // The guest can still be copying paths from the previous table.
@@ -724,7 +728,7 @@ object ComponentsManager {
         val lines = StringBuilder()
         val bundles = HashMap<String, LaunchBundle>()
         val readers = hasLaunchReaders(context, beforeGuest)
-        check(recovery == null || !readers) { context.getString(R.string.pextra_stop_session) }
+        check(recovery == null || !readers) { repairBlocked(context) }
         val fallbacks = mutableSetOf<Pair<String, String>>()
 
         fun unpack(key: String, archive: File, comp: String): LaunchBundle? {
@@ -1186,7 +1190,7 @@ object ComponentsManager {
               if (hasLaunchReaders(context)) {
                 // A live repair may restore the archive only if the guest already has usable sources.
                 check(publishedBundle(launchDir(context), cacheKey) && cachedBundle(unpacked, recovery.comp) != null) {
-                  context.getString(R.string.pextra_stop_session)
+                  repairBlocked(context)
                 }
               } else {
                 // A failed publish must leave both Auto and Downloads able to retry.
@@ -1195,7 +1199,7 @@ object ComponentsManager {
               check(part.renameTo(dest)) { "Could not restore ${dest.name}" }
               return
             }
-            check(!unpacked.exists() || !hasLaunchReaders(context)) { context.getString(R.string.pextra_stop_session) }
+            check(!unpacked.exists() || !hasLaunchReaders(context)) { repairBlocked(context) }
             val complete = File(unpacked, ".complete")
             if (complete.exists()) check(complete.delete()) { "Could not invalidate unpacked component ${dest.name}" }
             if (!part.renameTo(dest)) {

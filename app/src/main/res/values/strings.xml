@@ -3031,6 +3031,7 @@
     <string name="cmgr_list_predates_checksums">This package list predates checksums - refresh it and try again</string>
     <string name="cmgr_checksum_mismatch">Checksum mismatch</string>
     <string name="cmgr_recovery_mismatch">Cannot confirm that this download matches the selected package. Clear the game override or restore the original component before downloading a replacement.</string>
+    <string name="cmgr_saved_session">A saved session can still use these files. Load each save state, save in-game and quit the session. Then retry.</string>
 
     <string name="sprefs_upscaler_linear">Linear</string>
     <string name="sprefs_upscaler_nearest">Nearest</string>
