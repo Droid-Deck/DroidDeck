@@ -207,7 +207,6 @@ class RumbleComponent : SessionPart() {
 
     private fun restoreSurvivors(exceptSlot: Int, target: Motors) {
         val now = SystemClock.uptimeMillis()
-        val covered = HashSet<Motors>()
         playing.entries
             .filter { it.key != exceptSlot }
             .mapNotNull { (other, motors) ->
@@ -216,10 +215,8 @@ class RumbleComponent : SessionPart() {
                 val left = if (effect.hold) Long.MAX_VALUE else effect.remaining(now)
                 if (left <= 0L) null else Triple(motors, effect, left)
             }
-            .sortedByDescending { it.third }
+            .sortedBy { it.third }
             .forEach { (motors, effect, left) ->
-                if (motors.parts.all { it in covered }) return@forEach
-                covered.addAll(motors.parts)
                 val duration = if (effect.hold) HOLD_EFFECT_MS else left
                 try { motors.play(effect.playedStrong, effect.playedWeak, duration) } catch (e: Exception) { Log.w(TAG, "rumble: ${motors.name}: $e") }
             }
