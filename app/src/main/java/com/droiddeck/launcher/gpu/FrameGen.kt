@@ -21,6 +21,9 @@ object FrameGen {
     val ADAPTIVE_TARGETS = listOf(120, 90, 60)
     val LSFG_FLOW_PERCENTS = listOf(100, 80, 60)
 
+    const val LSFG_MODEL_31 = 3
+    const val LSFG_MODEL_4 = 4
+
     private const val PREFS = "frame_gen"
 
     data class Mode(
@@ -113,18 +116,32 @@ object FrameGen {
         context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putInt("lsfg_flow", percent).apply()
     }
 
+    /** LSFG 4 needs a Lossless.dll from Lossless Scaling 3.3 or later; with an older one LSFG 3.1 runs. */
+    fun lsfgModel(context: Context): Int =
+        if (context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getInt("lsfg_model", LSFG_MODEL_31) == LSFG_MODEL_4) {
+            LSFG_MODEL_4
+        } else {
+            LSFG_MODEL_31
+        }
+
+    fun setLsfgModel(context: Context, model: Int) {
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
+            .putInt("lsfg_model", if (model == LSFG_MODEL_4) LSFG_MODEL_4 else LSFG_MODEL_31).apply()
+    }
+
     fun label(context: Context): String = label(context, mode(context))
 
     fun label(context: Context, mode: Mode): String = when {
         mode.engine == ENGINE_DDFG -> context.getString(R.string.frame_gen_ddfg, mode.multiplier)
         mode.engine == ENGINE_LSFG && mode.target > 0 ->
-            context.getString(R.string.frame_gen_lsfg_adaptive, mode.target) + npuTag(mode)
-        mode.engine == ENGINE_LSFG -> context.getString(R.string.frame_gen_lsfg, mode.multiplier) + npuTag(mode)
+            context.getString(R.string.frame_gen_lsfg_adaptive, mode.target) + npuTag(context, mode)
+        mode.engine == ENGINE_LSFG -> context.getString(R.string.frame_gen_lsfg, mode.multiplier) + npuTag(context, mode)
         mode.engine == ENGINE_ZEROFG -> context.getString(R.string.frame_gen_zerofg, mode.multiplier)
         else -> context.getString(R.string.frame_gen_off)
     }
 
-    private fun npuTag(mode: Mode) = if (mode.npu) " · NPU" else ""
+    private fun npuTag(context: Context, mode: Mode) =
+        if (mode.npu && lsfgModel(context) != LSFG_MODEL_4) " · NPU" else ""
 
     data class PreparedApply internal constructor(
         val mode: Mode,
@@ -171,6 +188,7 @@ object FrameGen {
                 WaylandCompositor.nativeSetLsfgCachePath(cachePath)
                 WaylandCompositor.nativeSetLsfgNpu(mode.npu, LsfgNpu.dspDir(context).path, LsfgNpu.paramsDir(context).path)
                 WaylandCompositor.nativeSetLsfgNpuHudHold(mode.npu && mode.npuHudHold)
+                WaylandCompositor.nativeSetLsfgModel(lsfgModel(context))
                 WaylandCompositor.nativeSetFrameGenTuning(lsfgFlowPercent(context) / 100f, refreshHz)
                 WaylandCompositor.nativeSetFrameGenArmed(true, mode.multiplier, mode.target)
             }

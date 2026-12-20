@@ -68,6 +68,8 @@
     <string name="lsfg_npu_hud_hold_hint">يحمي عناصر HUD الثابتة من التشوّه باستخدام نموذج BacterIA العصبي على وحدة NPU.</string>
     <string name="lsfg_flow_scale">مقياس التدفق %1$d%%</string>
     <string name="lsfg_flow_scale_hint">ينطبق على جميع الألعاب. القيمة الأعلى تعرض تشوهات أقل وتستهلك المزيد من وحدة معالجة الرسومات</string>
+    <string name="lsfg_model_hint">نموذج توليد الإطارات الأحدث من Lossless Scaling، مع تشويش أقل في الحركة السريعة. ينطبق على جميع الألعاب. يعمل على وحدة معالجة الرسومات فقط.</string>
+    <string name="lsfg_model_needs_update">يتطلب Lossless Scaling 3.3 أو أحدث. حدّثه في Steam.</string>
     <string name="hud_fg_unsupported">%1$s: غير مدعوم</string>
     <string name="hud_fg_failed">%1$s: فشل المحرك</string>
     <string name="hud_fg_needs_lossless">%1$s: يتطلب Lossless Scaling</string>
@@ -3581,6 +3583,11 @@
     <string name="storage_default_hint">تُثبَّت ألعاب المتاجر الجديدة في الموقع المحدد. تبقى الألعاب الحالية في مكانها. تحتفظ مكتبات Steam بإعدادها الخاص.</string>
     <string name="storage_shared_mount">مساحة تخزين الهاتف في Linux</string>
     <string name="storage_shared_mount_hint">يربط مساحة التخزين الداخلية لهاتفك في /root/Storage. عند إيقافه، تُربط فقط مجلدات الألعاب التي أضفتها منها. لا تتأثر بطاقات SD. يُطبَّق في الجلسة التالية.</string>
+    <string name="storage_proton_card">إبقاء Proton على بطاقة SD</string>
+    <string name="storage_proton_card_hint">ينقل ملفات DroidDeck-Proton الخاصة بنظام Windows إلى البطاقة، بحجم نحو 1.7 غيغابايت لكل إصدار. تبدأ الألعاب بعد بضع ثوانٍ أبطأ، وتحتاج إلى إدخال البطاقة.</string>
+    <string name="storage_proton_card_moving">جارٍ نقل Proton… %1$d%%</string>
+    <string name="storage_proton_card_no_space">المساحة الحرة غير كافية: نقل Proton يحتاج نحو %1$s</string>
+    <string name="storage_proton_card_missing">يحفظ DroidDeck-Proton ملفاته على بطاقة SD غير مُدخلة. أدخلها، أو أوقف «إبقاء Proton على بطاقة SD» في التخزين.</string>
     <string name="storage_default_ask">السؤال في كل مرة</string>
     <string name="storage_default_ask_detail">اختر وجهة لكل تثبيت</string>
     <string name="storage_default_internal">مساحة التخزين الداخلية</string>

@@ -68,6 +68,8 @@
     <string name="lsfg_npu_hud_hold_hint">Schützt statische HUD-Elemente vor Verzerrungen mit dem neuronalen BacterIA-Modell auf der NPU.</string>
     <string name="lsfg_flow_scale">Flow-Skalierung %1$d%%</string>
     <string name="lsfg_flow_scale_hint">Gilt für alle Spiele. Höher zeigt weniger Artefakte und nutzt mehr GPU</string>
+    <string name="lsfg_model_hint">Das neuere Bildgenerierungsmodell von Lossless Scaling mit weniger Ghosting bei schnellen Bewegungen. Gilt für alle Spiele. Läuft nur auf der GPU.</string>
+    <string name="lsfg_model_needs_update">Erfordert Lossless Scaling 3.3 oder neuer. Aktualisiere es in Steam.</string>
     <string name="hud_fg_unsupported">%1$s: nicht unterstützt</string>
     <string name="hud_fg_failed">%1$s: Engine-Fehler</string>
     <string name="hud_fg_needs_lossless">%1$s: benötigt Lossless Scaling</string>
@@ -3457,6 +3459,11 @@
     <string name="storage_default_hint">Neue Store-Installationen landen am ausgewählten Ort. Vorhandene Spiele bleiben, wo sie sind. Steam-Bibliotheken behalten ihre eigene Einstellung.</string>
     <string name="storage_shared_mount">Telefonspeicher in Linux</string>
     <string name="storage_shared_mount_hint">Bindet den internen Speicher deines Telefons unter /root/Storage ein. Wenn aus, werden nur Spielordner eingebunden, die du daraus hinzugefügt hast. SD-Karten sind nicht betroffen. Gilt ab der nächsten Sitzung.</string>
+    <string name="storage_proton_card">Proton auf der SD-Karte behalten</string>
+    <string name="storage_proton_card_hint">Verschiebt die Windows-Dateien von DroidDeck-Proton auf die Karte, etwa 1,7 GB pro Version. Spiele starten einige Sekunden langsamer und brauchen die eingelegte Karte.</string>
+    <string name="storage_proton_card_moving">Proton wird verschoben… %1$d%%</string>
+    <string name="storage_proton_card_no_space">Nicht genug freier Speicher: Zum Verschieben von Proton werden etwa %1$s benötigt</string>
+    <string name="storage_proton_card_missing">DroidDeck-Proton speichert Dateien auf einer SD-Karte, die nicht eingelegt ist. Lege sie ein oder deaktiviere „Proton auf der SD-Karte behalten“ unter Speicher.</string>
     <string name="storage_default_ask">Jedes Mal fragen</string>
     <string name="storage_default_ask_detail">Für jede Installation ein Ziel wählen</string>
     <string name="storage_default_internal">Interner Speicher</string>

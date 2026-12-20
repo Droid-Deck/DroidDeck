@@ -68,6 +68,8 @@
     <string name="lsfg_npu_hud_hold_hint">Suojaa staattisia HUD-elementtejä vääristymiseltä NPU:lla ajettavalla BacterIA-neuroverkolla.</string>
     <string name="lsfg_flow_scale">Vuon skaalaus %1$d%%</string>
     <string name="lsfg_flow_scale_hint">Koskee kaikkia pelejä. Suurempi arvo näyttää vähemmän artefakteja ja kuormittaa GPU:ta enemmän</string>
+    <string name="lsfg_model_hint">Lossless Scalingin uudempi ruutujen generointimalli, jossa on vähemmän haamukuvia nopeassa liikkeessä. Koskee kaikkia pelejä. Toimii vain näytönohjaimella.</string>
+    <string name="lsfg_model_needs_update">Vaatii Lossless Scaling 3.3:n tai uudemman. Päivitä se Steamissa.</string>
     <string name="hud_fg_unsupported">%1$s: ei tuettu</string>
     <string name="hud_fg_failed">%1$s: moottori epäonnistui</string>
     <string name="hud_fg_needs_lossless">%1$s: vaatii Lossless Scalingin</string>
@@ -3457,6 +3459,11 @@
     <string name="storage_default_hint">Uudet kauppa-asennukset menevät valittuun sijaintiin. Nykyiset pelit pysyvät paikoillaan. Steam-kirjastoilla on oma asetuksensa.</string>
     <string name="storage_shared_mount">Puhelimen tallennustila Linuxissa</string>
     <string name="storage_shared_mount_hint">Liittää puhelimen sisäisen tallennustilan polkuun /root/Storage. Kun pois päältä, liitetään vain sieltä lisäämäsi pelikansiot. SD-kortit eivät muutu. Tulee voimaan seuraavassa istunnossa.</string>
+    <string name="storage_proton_card">Pidä Proton SD-kortilla</string>
+    <string name="storage_proton_card_hint">Siirtää DroidDeck-Protonin Windows-tiedostot kortille, noin 1,7 Gt per versio. Pelit käynnistyvät muutaman sekunnin hitaammin ja vaativat kortin paikallaan.</string>
+    <string name="storage_proton_card_moving">Siirretään Protonia… %1$d%%</string>
+    <string name="storage_proton_card_no_space">Vapaata tilaa ei ole tarpeeksi: Protonin siirto vaatii noin %1$s</string>
+    <string name="storage_proton_card_missing">DroidDeck-Proton tallentaa tiedostoja SD-kortille, joka ei ole paikallaan. Aseta kortti paikalleen tai poista käytöstä «Pidä Proton SD-kortilla» Tallennustilassa.</string>
     <string name="storage_default_ask">Kysy aina</string>
     <string name="storage_default_ask_detail">Valitse kohde jokaiselle asennukselle</string>
     <string name="storage_default_internal">Sisäinen tallennustila</string>

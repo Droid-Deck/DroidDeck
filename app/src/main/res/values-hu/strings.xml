@@ -68,6 +68,8 @@
     <string name="lsfg_npu_hud_hold_hint">Megvédi a statikus HUD-elemeket a torzulástól az NPU-n futó BacterIA neurális modellel.</string>
     <string name="lsfg_flow_scale">Áramlási lépték %1$d%%</string>
     <string name="lsfg_flow_scale_hint">Minden játékra érvényes. Magasabb értéknél kevesebb a műtermék, de nagyobb a GPU-terhelés</string>
+    <string name="lsfg_model_hint">A Lossless Scaling újabb képkocka-generáló modellje, kevesebb szellemképpel gyors mozgásnál. Minden játékra vonatkozik. Csak a GPU-n fut.</string>
+    <string name="lsfg_model_needs_update">Lossless Scaling 3.3 vagy újabb szükséges. Frissítsd a Steamben.</string>
     <string name="hud_fg_unsupported">%1$s: nem támogatott</string>
     <string name="hud_fg_failed">%1$s: a motor hibát jelzett</string>
     <string name="hud_fg_needs_lossless">%1$s: a Lossless Scaling szükséges</string>
@@ -3457,6 +3459,11 @@
     <string name="storage_default_hint">Az új áruházi telepítések a kiválasztott helyre kerülnek. A meglévő játékok a helyükön maradnak. A Steam-könyvtárak megtartják saját beállításukat.</string>
     <string name="storage_shared_mount">Telefontárhely a Linuxban</string>
     <string name="storage_shared_mount_hint">Csatolja a telefon belső tárhelyét a /root/Storage helyre. Kikapcsolva csak az onnan hozzáadott játékmappák lesznek csatolva. Az SD-kártyákat nem érinti. A következő munkamenettől érvényes.</string>
+    <string name="storage_proton_card">Proton megtartása az SD-kártyán</string>
+    <string name="storage_proton_card_hint">Áthelyezi a DroidDeck-Proton Windows-fájljait a kártyára, verziónként körülbelül 1,7 GB. A játékok néhány másodperccel lassabban indulnak, és a kártyának be kell lennie helyezve.</string>
+    <string name="storage_proton_card_moving">Proton áthelyezése… %1$d%%</string>
+    <string name="storage_proton_card_no_space">Nincs elég szabad hely: a Proton áthelyezéséhez körülbelül %1$s kell</string>
+    <string name="storage_proton_card_missing">A DroidDeck-Proton olyan SD-kártyán tárol fájlokat, amely nincs behelyezve. Helyezze be, vagy kapcsolja ki a „Proton megtartása az SD-kártyán” beállítást a Tárhelyen.</string>
     <string name="storage_default_ask">Kérdezzen rá minden alkalommal</string>
     <string name="storage_default_ask_detail">Célhely választása minden telepítésnél</string>
     <string name="storage_default_internal">Belső tárhely</string>

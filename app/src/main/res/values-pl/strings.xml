@@ -68,6 +68,8 @@
     <string name="lsfg_npu_hud_hold_hint">Chroni statyczne elementy HUD przed zniekształceniami za pomocą modelu neuronowego BacterIA na NPU.</string>
     <string name="lsfg_flow_scale">Skala przepływu %1$d%%</string>
     <string name="lsfg_flow_scale_hint">Dotyczy wszystkich gier. Wyższa wartość daje mniej artefaktów i bardziej obciąża GPU</string>
+    <string name="lsfg_model_hint">Nowszy model generowania klatek z Lossless Scaling, z mniejszym efektem smużenia przy szybkim ruchu. Dotyczy wszystkich gier. Działa tylko na GPU.</string>
+    <string name="lsfg_model_needs_update">Wymaga Lossless Scaling 3.3 lub nowszego. Zaktualizuj go w Steam.</string>
     <string name="hud_fg_unsupported">%1$s: nieobsługiwane</string>
     <string name="hud_fg_failed">%1$s: błąd silnika</string>
     <string name="hud_fg_needs_lossless">%1$s: wymaga Lossless Scaling</string>
@@ -3519,6 +3521,11 @@
     <string name="storage_default_hint">Nowe instalacje ze sklepów trafiają do wybranego miejsca. Istniejące gry zostają, gdzie są. Biblioteki Steam mają własne ustawienie.</string>
     <string name="storage_shared_mount">Pamięć telefonu w Linuksie</string>
     <string name="storage_shared_mount_hint">Montuje pamięć wewnętrzną telefonu w /root/Storage. Po wyłączeniu montowane są tylko dodane z niej foldery gier. Nie dotyczy kart SD. Działa od następnej sesji.</string>
+    <string name="storage_proton_card">Zachowaj Proton na karcie SD</string>
+    <string name="storage_proton_card_hint">Przenosi pliki Windows DroidDeck-Proton na kartę, około 1,7 GB na wersję. Gry uruchamiają się kilka sekund wolniej i wymagają włożonej karty.</string>
+    <string name="storage_proton_card_moving">Przenoszenie Protonu… %1$d%%</string>
+    <string name="storage_proton_card_no_space">Za mało wolnego miejsca: przeniesienie Protonu wymaga około %1$s</string>
+    <string name="storage_proton_card_missing">DroidDeck-Proton przechowuje pliki na karcie SD, która nie jest włożona. Włóż kartę albo wyłącz opcję Zachowaj Proton na karcie SD w ustawieniach Pamięci.</string>
     <string name="storage_default_ask">Pytaj za każdym razem</string>
     <string name="storage_default_ask_detail">Wybieraj miejsce przy każdej instalacji</string>
     <string name="storage_default_internal">Pamięć wewnętrzna</string>

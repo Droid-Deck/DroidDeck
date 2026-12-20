@@ -68,6 +68,8 @@
     <string name="lsfg_npu_hud_hold_hint">Skyddar statiska HUD-element från förvrängning med den neurala BacterIA-modellen på NPU:n.</string>
     <string name="lsfg_flow_scale">Flödesskala %1$d%%</string>
     <string name="lsfg_flow_scale_hint">Gäller alla spel. Högre ger färre artefakter och använder mer GPU</string>
+    <string name="lsfg_model_hint">Lossless Scalings nyare modell för bildgenerering, med mindre ghosting vid snabba rörelser. Gäller alla spel. Körs bara på GPU:n.</string>
+    <string name="lsfg_model_needs_update">Kräver Lossless Scaling 3.3 eller senare. Uppdatera det i Steam.</string>
     <string name="hud_fg_unsupported">%1$s: stöds inte</string>
     <string name="hud_fg_failed">%1$s: motorn misslyckades</string>
     <string name="hud_fg_needs_lossless">%1$s: kräver Lossless Scaling</string>
@@ -3457,6 +3459,11 @@
     <string name="storage_default_hint">Nya butiksinstallationer hamnar på den valda platsen. Befintliga spel stannar där de är. Steam-bibliotek har sin egen inställning.</string>
     <string name="storage_shared_mount">Telefonens lagring i Linux</string>
     <string name="storage_shared_mount_hint">Monterar telefonens interna lagring på /root/Storage. När det är av monteras bara spelmappar du har lagt till därifrån. SD-kort påverkas inte. Gäller från nästa session.</string>
+    <string name="storage_proton_card">Behåll Proton på SD-kortet</string>
+    <string name="storage_proton_card_hint">Flyttar DroidDeck-Protons Windows-filer till kortet, ca 1,7 GB per version. Spel startar några sekunder långsammare och kräver att kortet är isatt.</string>
+    <string name="storage_proton_card_moving">Flyttar Proton… %1$d%%</string>
+    <string name="storage_proton_card_no_space">Inte tillräckligt med ledigt utrymme: att flytta Proton kräver ca %1$s</string>
+    <string name="storage_proton_card_missing">DroidDeck-Proton sparar filer på ett SD-kort som inte är isatt. Sätt i det eller stäng av Behåll Proton på SD-kortet under Lagring.</string>
     <string name="storage_default_ask">Fråga varje gång</string>
     <string name="storage_default_ask_detail">Välj mål för varje installation</string>
     <string name="storage_default_internal">Intern lagring</string>

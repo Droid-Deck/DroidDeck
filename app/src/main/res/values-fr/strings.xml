@@ -68,6 +68,8 @@
     <string name="lsfg_npu_hud_hold_hint">Protège les éléments statiques du HUD contre la déformation grâce au modèle neuronal BacterIA sur le NPU.</string>
     <string name="lsfg_flow_scale">Échelle du flux %1$d %%</string>
     <string name="lsfg_flow_scale_hint">S\'applique à tous les jeux. Plus élevée, elle produit moins d\'artefacts et sollicite davantage le GPU</string>
+    <string name="lsfg_model_hint">Le modèle de génération d’images plus récent de Lossless Scaling, avec moins d’images fantômes dans les mouvements rapides. S’applique à tous les jeux. Fonctionne uniquement sur le GPU.</string>
+    <string name="lsfg_model_needs_update">Nécessite Lossless Scaling 3.3 ou une version ultérieure. Mettez-le à jour dans Steam.</string>
     <string name="hud_fg_unsupported">%1$s : non pris en charge</string>
     <string name="hud_fg_failed">%1$s : échec du moteur</string>
     <string name="hud_fg_needs_lossless">%1$s : nécessite Lossless Scaling</string>
@@ -3487,6 +3489,11 @@
     <string name="storage_default_hint">Les nouvelles installations depuis les boutiques vont à l\'emplacement sélectionné. Les jeux existants restent où ils sont. Les bibliothèques Steam gardent leur propre réglage.</string>
     <string name="storage_shared_mount">Stockage du téléphone dans Linux</string>
     <string name="storage_shared_mount_hint">Monte le stockage interne de votre téléphone dans /root/Storage. Désactivé, seuls les dossiers de jeux que vous y avez ajoutés sont montés. Les cartes SD ne sont pas concernées. S\'applique à la prochaine session.</string>
+    <string name="storage_proton_card">Garder Proton sur la carte SD</string>
+    <string name="storage_proton_card_hint">Déplace les fichiers Windows de DroidDeck-Proton sur la carte, environ 1,7 Go par version. Les jeux démarrent quelques secondes plus lentement et nécessitent que la carte soit insérée.</string>
+    <string name="storage_proton_card_moving">Déplacement de Proton… %1$d%%</string>
+    <string name="storage_proton_card_no_space">Espace libre insuffisant : le déplacement de Proton nécessite environ %1$s</string>
+    <string name="storage_proton_card_missing">DroidDeck-Proton conserve des fichiers sur une carte SD non insérée. Insérez-la ou désactivez « Garder Proton sur la carte SD » dans Stockage.</string>
     <string name="storage_default_ask">Toujours demander</string>
     <string name="storage_default_ask_detail">Choisir une destination pour chaque installation</string>
     <string name="storage_default_internal">Stockage interne</string>

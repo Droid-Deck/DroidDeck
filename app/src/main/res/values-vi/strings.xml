@@ -68,6 +68,8 @@
     <string name="lsfg_npu_hud_hold_hint">Bảo vệ các thành phần HUD tĩnh khỏi bị biến dạng bằng mô hình mạng nơ-ron BacterIA trên NPU.</string>
     <string name="lsfg_flow_scale">Tỷ lệ luồng %1$d%%</string>
     <string name="lsfg_flow_scale_hint">Áp dụng cho mọi trò chơi. Giá trị cao hơn cho ít lỗi hình hơn và dùng nhiều GPU hơn</string>
+    <string name="lsfg_model_hint">Mô hình tạo khung hình mới hơn của Lossless Scaling, ít bóng mờ hơn khi chuyển động nhanh. Áp dụng cho mọi trò chơi. Chỉ chạy trên GPU.</string>
+    <string name="lsfg_model_needs_update">Cần Lossless Scaling 3.3 trở lên. Hãy cập nhật trong Steam.</string>
     <string name="hud_fg_unsupported">%1$s: không hỗ trợ</string>
     <string name="hud_fg_failed">%1$s: engine lỗi</string>
     <string name="hud_fg_needs_lossless">%1$s: cần Lossless Scaling</string>
@@ -3427,6 +3429,11 @@
     <string name="storage_default_hint">Các bản cài mới từ cửa hàng sẽ vào vị trí đã chọn. Game hiện có vẫn ở nguyên chỗ. Thư viện Steam giữ thiết lập riêng.</string>
     <string name="storage_shared_mount">Bộ nhớ điện thoại trong Linux</string>
     <string name="storage_shared_mount_hint">Gắn bộ nhớ trong của điện thoại tại /root/Storage. Khi tắt, chỉ các thư mục trò chơi bạn đã thêm từ đó được gắn. Thẻ SD không bị ảnh hưởng. Áp dụng từ phiên tiếp theo.</string>
+    <string name="storage_proton_card">Giữ Proton trên thẻ SD</string>
+    <string name="storage_proton_card_hint">Chuyển các tệp Windows của DroidDeck-Proton sang thẻ, khoảng 1,7 GB mỗi phiên bản. Trò chơi khởi động chậm hơn vài giây và cần thẻ được lắp vào.</string>
+    <string name="storage_proton_card_moving">Đang chuyển Proton… %1$d%%</string>
+    <string name="storage_proton_card_no_space">Không đủ dung lượng trống: chuyển Proton cần khoảng %1$s</string>
+    <string name="storage_proton_card_missing">DroidDeck-Proton lưu tệp trên thẻ SD chưa được lắp. Hãy lắp thẻ vào hoặc tắt “Giữ Proton trên thẻ SD” trong Bộ nhớ.</string>
     <string name="storage_default_ask">Luôn hỏi</string>
     <string name="storage_default_ask_detail">Chọn nơi lưu cho mỗi lần cài</string>
     <string name="storage_default_internal">Bộ nhớ trong</string>

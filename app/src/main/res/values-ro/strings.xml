@@ -68,6 +68,8 @@
     <string name="lsfg_npu_hud_hold_hint">Protejează elementele statice ale HUD împotriva distorsionării folosind modelul neuronal BacterIA pe NPU.</string>
     <string name="lsfg_flow_scale">Scara fluxului %1$d%%</string>
     <string name="lsfg_flow_scale_hint">Se aplică tuturor jocurilor. O valoare mai mare afișează mai puține artefacte și folosește mai mult GPU</string>
+    <string name="lsfg_model_hint">Modelul mai nou de generare a cadrelor din Lossless Scaling, cu mai puține imagini fantomă la mișcări rapide. Se aplică tuturor jocurilor. Rulează doar pe GPU.</string>
+    <string name="lsfg_model_needs_update">Necesită Lossless Scaling 3.3 sau o versiune mai nouă. Actualizează-l în Steam.</string>
     <string name="hud_fg_unsupported">%1$s: neacceptat</string>
     <string name="hud_fg_failed">%1$s: motor eșuat</string>
     <string name="hud_fg_needs_lossless">%1$s: necesită Lossless Scaling</string>
@@ -3488,6 +3490,11 @@
     <string name="storage_default_hint">Instalările noi din magazine merg în locația selectată. Jocurile existente rămân unde sunt. Bibliotecile Steam își păstrează propria setare.</string>
     <string name="storage_shared_mount">Stocarea telefonului în Linux</string>
     <string name="storage_shared_mount_hint">Montează stocarea internă a telefonului în /root/Storage. Când este dezactivat, se montează doar folderele de jocuri pe care le-ați adăugat de acolo. Cardurile SD nu sunt afectate. Se aplică din următoarea sesiune.</string>
+    <string name="storage_proton_card">Păstrează Proton pe cardul SD</string>
+    <string name="storage_proton_card_hint">Mută fișierele Windows ale DroidDeck-Proton pe card, circa 1,7 GB per versiune. Jocurile pornesc cu câteva secunde mai lent și au nevoie de cardul introdus.</string>
+    <string name="storage_proton_card_moving">Se mută Proton… %1$d%%</string>
+    <string name="storage_proton_card_no_space">Spațiu liber insuficient: mutarea Proton necesită aproximativ %1$s</string>
+    <string name="storage_proton_card_missing">DroidDeck-Proton păstrează fișiere pe un card SD care nu este introdus. Introduceți cardul sau dezactivați Păstrează Proton pe cardul SD din Stocare.</string>
     <string name="storage_default_ask">Întreabă de fiecare dată</string>
     <string name="storage_default_ask_detail">Alege o destinație pentru fiecare instalare</string>
     <string name="storage_default_internal">Stocare internă</string>

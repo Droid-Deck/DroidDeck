@@ -68,6 +68,8 @@
     <string name="lsfg_npu_hud_hold_hint">NPU पर BacterIA न्यूरल मॉडल का उपयोग करके स्थिर HUD तत्वों को विकृत होने से बचाता है।</string>
     <string name="lsfg_flow_scale">फ़्लो स्केल %1$d%%</string>
     <string name="lsfg_flow_scale_hint">सभी गेम पर लागू होता है। अधिक मान पर कम आर्टिफ़ैक्ट दिखते हैं और GPU का उपयोग बढ़ता है</string>
+    <string name="lsfg_model_hint">Lossless Scaling का नया फ़्रेम जनरेशन मॉडल, जिसमें तेज़ गति में कम घोस्टिंग होती है। सभी गेम पर लागू होता है। केवल GPU पर चलता है।</string>
+    <string name="lsfg_model_needs_update">Lossless Scaling 3.3 या नया संस्करण आवश्यक है। इसे Steam में अपडेट करें।</string>
     <string name="hud_fg_unsupported">%1$s: असमर्थित</string>
     <string name="hud_fg_failed">%1$s: इंजन विफल</string>
     <string name="hud_fg_needs_lossless">%1$s: को Lossless Scaling चाहिए</string>
@@ -3457,6 +3459,11 @@
     <string name="storage_default_hint">स्टोर से नए इंस्टॉल चुनी गई जगह पर जाते हैं। मौजूदा गेम जहां हैं वहीं रहते हैं। Steam लाइब्रेरी अपनी सेटिंग रखती हैं।</string>
     <string name="storage_shared_mount">Linux में फ़ोन स्टोरेज</string>
     <string name="storage_shared_mount_hint">आपके फ़ोन का इंटरनल स्टोरेज /root/Storage पर माउंट करता है। बंद होने पर केवल वही गेम फ़ोल्डर माउंट होते हैं जो आपने उसमें से जोड़े हैं। SD कार्ड पर असर नहीं पड़ता। अगले सत्र से लागू होता है।</string>
+    <string name="storage_proton_card">Proton को SD कार्ड पर रखें</string>
+    <string name="storage_proton_card_hint">DroidDeck-Proton की Windows फ़ाइलों को कार्ड पर ले जाता है, प्रति संस्करण लगभग 1.7 GB। गेम कुछ सेकंड धीरे शुरू होते हैं और कार्ड लगा होना ज़रूरी है।</string>
+    <string name="storage_proton_card_moving">Proton ले जाया जा रहा है… %1$d%%</string>
+    <string name="storage_proton_card_no_space">पर्याप्त खाली जगह नहीं है: Proton ले जाने के लिए लगभग %1$s चाहिए</string>
+    <string name="storage_proton_card_missing">DroidDeck-Proton ऐसे SD कार्ड पर फ़ाइलें रखता है जो लगा नहीं है। उसे लगाएँ, या स्टोरेज में «Proton को SD कार्ड पर रखें» बंद करें।</string>
     <string name="storage_default_ask">हर बार पूछें</string>
     <string name="storage_default_ask_detail">हर इंस्टॉल के लिए जगह चुनें</string>
     <string name="storage_default_internal">इंटरनल स्टोरेज</string>

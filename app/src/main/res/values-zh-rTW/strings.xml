@@ -68,6 +68,8 @@
     <string name="lsfg_npu_hud_hold_hint">使用 NPU 上的 BacterIA 神經網路模型保護靜態 HUD 元素免於變形。</string>
     <string name="lsfg_flow_scale">光流比例 %1$d%%</string>
     <string name="lsfg_flow_scale_hint">適用於所有遊戲。數值越高，偽影越少，GPU 使用量越高</string>
+    <string name="lsfg_model_hint">Lossless Scaling 較新的畫格生成模型，快速移動時殘影更少。適用於所有遊戲。僅在 GPU 上執行。</string>
+    <string name="lsfg_model_needs_update">需要 Lossless Scaling 3.3 或更新版本。請在 Steam 中更新。</string>
     <string name="hud_fg_unsupported">%1$s：不支援</string>
     <string name="hud_fg_failed">%1$s：引擎失敗</string>
     <string name="hud_fg_needs_lossless">%1$s：需要 Lossless Scaling</string>
@@ -3424,6 +3426,11 @@
     <string name="storage_default_hint">從商店新安裝的遊戲會安裝到所選位置。現有遊戲維持原位。Steam 收藏庫保有自己的設定。</string>
     <string name="storage_shared_mount">在 Linux 中使用手機儲存空間</string>
     <string name="storage_shared_mount_hint">將手機內部儲存空間掛載到 /root/Storage。關閉後，只會掛載你從中加入的遊戲資料夾。不影響 SD 卡。下次工作階段生效。</string>
+    <string name="storage_proton_card">將 Proton 保留在 SD 卡上</string>
+    <string name="storage_proton_card_hint">將 DroidDeck-Proton 的 Windows 檔案移到卡上，每個版本約 1.7 GB。遊戲啟動會慢幾秒，且需要插入 SD 卡。</string>
+    <string name="storage_proton_card_moving">正在移動 Proton… %1$d%%</string>
+    <string name="storage_proton_card_no_space">可用空間不足：移動 Proton 約需 %1$s</string>
+    <string name="storage_proton_card_missing">DroidDeck-Proton 將檔案儲存在未插入的 SD 卡上。請插入 SD 卡，或在「儲存空間」中關閉「將 Proton 保留在 SD 卡上」。</string>
     <string name="storage_default_ask">每次都詢問</string>
     <string name="storage_default_ask_detail">每次安裝時選擇目標位置</string>
     <string name="storage_default_internal">內部儲存空間</string>

@@ -68,6 +68,8 @@
     <string name="lsfg_npu_hud_hold_hint">Protege os elementos estáticos do HUD contra distorções através do modelo neural BacterIA na NPU.</string>
     <string name="lsfg_flow_scale">Escala de fluxo %1$d%%</string>
     <string name="lsfg_flow_scale_hint">Aplica-se a todos os jogos. Um valor mais alto mostra menos artefactos e usa mais GPU</string>
+    <string name="lsfg_model_hint">O modelo de geração de fotogramas mais recente do Lossless Scaling, com menos fantasmas em movimentos rápidos. Aplica-se a todos os jogos. Funciona apenas na GPU.</string>
+    <string name="lsfg_model_needs_update">Requer o Lossless Scaling 3.3 ou posterior. Atualize-o no Steam.</string>
     <string name="hud_fg_unsupported">%1$s: não suportado</string>
     <string name="hud_fg_failed">%1$s: falha do motor</string>
     <string name="hud_fg_needs_lossless">%1$s: requer Lossless Scaling</string>
@@ -3501,6 +3503,11 @@
     <string name="storage_default_hint">As novas instalações das lojas vão para o local selecionado. Os jogos existentes ficam onde estão. As bibliotecas do Steam mantêm a sua própria definição.</string>
     <string name="storage_shared_mount">Armazenamento do telemóvel no Linux</string>
     <string name="storage_shared_mount_hint">Monta o armazenamento interno do telemóvel em /root/Storage. Desativado, só são montadas as pastas de jogos que adicionou a partir dele. Os cartões SD não são afetados. Aplica-se na próxima sessão.</string>
+    <string name="storage_proton_card">Manter o Proton no cartão SD</string>
+    <string name="storage_proton_card_hint">Move os ficheiros Windows do DroidDeck-Proton para o cartão, cerca de 1,7 GB por versão. Os jogos arrancam uns segundos mais devagar e precisam de o cartão estar inserido.</string>
+    <string name="storage_proton_card_moving">A mover o Proton… %1$d%%</string>
+    <string name="storage_proton_card_no_space">Espaço livre insuficiente: mover o Proton precisa de cerca de %1$s</string>
+    <string name="storage_proton_card_missing">O DroidDeck-Proton guarda ficheiros num cartão SD que não está inserido. Insira-o ou desative Manter o Proton no cartão SD em Armazenamento.</string>
     <string name="storage_default_ask">Perguntar sempre</string>
     <string name="storage_default_ask_detail">Escolha um destino para cada instalação</string>
     <string name="storage_default_internal">Armazenamento interno</string>
