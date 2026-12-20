@@ -4548,6 +4548,28 @@ class ForeignSystemDllTest(unittest.TestCase):
           self.assertFalse(target.samefile(builtins / name))
         self.assertEqual([], self.run_repair(compat, proton))
 
+    def test_disk_full_removes_the_partial_fex_copy_but_not_the_original(self):
+      with tempfile.TemporaryDirectory() as root:
+        proton, compat, windows = self.prefix(root)
+        target = windows / "system32/libwow64fex.dll"
+        target.write_bytes(bytes(64))
+        source = proton.parent / "files/lib/wine/aarch64-windows" / target.name
+        source.write_bytes(pe_image(0xAA64))
+        original = open
+
+        def partial_write(path, mode="r", *args, **kwargs):
+          stream = original(path, mode, *args, **kwargs)
+          if mode in ("wb", "xb"):
+            stream.write(b"MZ")
+            stream.write = mock.Mock(side_effect=OSError("disk full"))
+          return stream
+
+        with patch("builtins.open", side_effect=partial_write):
+          self.assertEqual([], self.run_repair(compat, proton))
+        self.assertEqual(bytes(64), target.read_bytes())
+        self.assertEqual([target], list(target.parent.iterdir()))
+        self.assertEqual(["system32/libwow64fex.dll (zero-filled)"], self.run_repair(compat, proton))
+
     def test_an_unreadable_or_unwritable_fex_copy_does_not_block_later_repairs(self):
       for operation in ("zeroed_fex_copy", "upscale_link"):
         with self.subTest(operation=operation), tempfile.TemporaryDirectory() as root:

@@ -1513,21 +1513,17 @@ def upscale_link(source, target, hard_link=True):
     equal."""
     if upscale_same_file(source, target):
         return
-    staged = target + ".droiddeck-tmp"
-    if os.path.lexists(staged):
-        os.unlink(staged)
-    try:
-        if not hard_link:
-            raise OSError("copy wanted")
-        os.link(source, staged)
-    except OSError:
-        with open(source, "rb") as src, open(staged, "wb") as dst:
-            while True:
-                chunk = src.read(1 << 20)
-                if not chunk:
-                    break
-                dst.write(chunk)
-    os.replace(staged, target)
+    with tempfile.TemporaryDirectory(dir=os.path.dirname(target)) as folder:
+      staged = os.path.join(folder, os.path.basename(target))
+      if hard_link:
+        try:
+          os.link(source, staged)
+        except OSError:
+          hard_link = False
+      if not hard_link:
+        with open(source, "rb") as src, open(staged, "xb") as dst:
+          shutil.copyfileobj(src, dst, 1 << 20)
+      os.replace(staged, target)
 
 
 # DLSS games load nvapi64.dll and NGX's core from system32 only (NGXCore FullPath is C:\windows\system32), which
