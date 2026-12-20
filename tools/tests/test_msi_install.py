@@ -209,7 +209,7 @@ class LayoutTest(unittest.TestCase):
         inst.select()
         self.assertEqual(inst.included_components, {"Up", "Wide"})
 
-    def runtime_package(self, native):
+    def runtime_package(self, native, out="/tmp/unused"):
         return installer({
             "Feature": rows("Feature Feature_Parent Level", ("Core", "", "1"), ("Off", "", "0")),
             "Component": rows("Component Directory_ Attributes Condition",
@@ -228,13 +228,33 @@ class LayoutTest(unittest.TestCase):
                          ("strings", "Strings", "mscorees.dll"),
                          ("legacy", "Legacy", "mscoree.dll"),
                          ("ancient", "Ancient", "abcd|mscoree.dll")),
-        }, summary={"template": "x64;1033"}, native=native)
+        }, out=out, summary={"template": "x64;1033"}, native=native)
+
+    def install_runtime(self, native, cabinet):
+        with tempfile.TemporaryDirectory() as tmp:
+            unpacked = {}
+            for key in cabinet:
+                unpacked[key] = Path(tmp) / "cab" / key
+                unpacked[key].parent.mkdir(exist_ok=True)
+                unpacked[key].write_bytes(b"MZ")
+            out = Path(tmp) / "out"
+            inst = self.runtime_package(native, out=str(out))
+            inst.select()
+            inst.install_files(unpacked)
+            placed = sorted(str(path.relative_to(out)) for path in out.rglob("*") if path.is_file())
+            return inst, placed
 
     def test_a_native_only_dll_that_windows_ships_from_vista_on_is_placed(self):
-        inst = self.runtime_package(["MSCOREE.dll"])
-        inst.select()
+        inst, placed = self.install_runtime(["MSCOREE.dll"], ["shim", "loader"])
         self.assertEqual(inst.included_components, {"Shim", "Loader"})
-        self.assertIn("placed for an older Windows, which did not ship them: mscoree.dll", inst.notes)
+        self.assertEqual(placed, ["drive_c/mscoree.dll", "drive_c/mscoreei.dll"])
+        self.assertEqual(inst.notes, ["placed for an older Windows, which did not ship them: mscoree.dll"])
+
+    def test_a_native_dll_missing_from_the_cabinets_is_not_reported_as_placed(self):
+        inst, placed = self.install_runtime(["mscoree"], ["shim"])
+        self.assertEqual(inst.included_components, {"Shim", "Loader"})
+        self.assertEqual(placed, ["drive_c/mscoreei.dll"])
+        self.assertEqual(inst.notes, ["1 file(s) were not in the package's cabinets"])
 
     def test_version_gated_files_stay_out_unless_asked_for_native(self):
         for native in ((), ["mscorees.dll_other"], ["vcruntime140"]):

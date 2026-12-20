@@ -337,6 +337,7 @@ class Installer:
         self.notes = []
         self.registry = []
         self.files = {}
+        self.native_components = set()
         self.counts = {"files": 0, "assemblies": 0, "registry": 0}
         template = self.pkg.summary.get("template", "")
         self.platform = template.split(";")[0].strip().lower()
@@ -482,25 +483,20 @@ class Installer:
         mapped = {}
         for row in self.pkg.table("FeatureComponents"):
             mapped.setdefault(row["Component_"], set()).add(row["Feature_"])
-        native_files = {}
-        if self.native:
-            for row in self.pkg.table("File"):
-                file_name = long_name(row["FileName"])
-                if file_name.lower().endswith(".dll") and dll_stem(file_name) in self.native:
-                    native_files[row["Component_"]] = file_name
+        native_owners = {row["Component_"] for row in self.pkg.table("File") if self.is_native(long_name(row["FileName"]))}
         before_vista = Conditions(dict(self.props, **BEFORE_VISTA), self.feature_state, self.component_state)
-        kept = []
         for name, row in self.components.items():
             owners = mapped.get(name)
             if owners is not None and not owners & self.included_features:
                 continue
             if not self.conditions.evaluate(row.get("Condition", ""), default=True):
-                if name not in native_files or not before_vista.evaluate(row.get("Condition", ""), default=True):
+                if name not in native_owners or not before_vista.evaluate(row.get("Condition", ""), default=True):
                     continue
-                kept.append(native_files[name])
+                self.native_components.add(name)
             self.included_components.add(name)
-        if kept:
-            self.notes.append("placed for an older Windows, which did not ship them: " + ", ".join(sorted(set(kept))))
+
+    def is_native(self, file_name):
+        return file_name.lower().endswith(".dll") and dll_stem(file_name) in self.native
 
     def assemblies(self):
         names = {}
@@ -584,6 +580,7 @@ class Installer:
         files = self.pkg.table("File")
         missing = 0
         destinations = {}
+        native_names = {}
         for row in files:
             comp = row["Component_"]
             if comp not in self.included_components:
@@ -591,6 +588,8 @@ class Installer:
             name = long_name(row["FileName"])
             if not name or "/" in name or "\\" in name or name in (".", ".."):
                 continue
+            if comp in self.native_components and self.is_native(name):
+                native_names[row["File"]] = name
             if comp in assemblies:
                 kind, ident, manifest = assemblies[comp]
                 if kind == 0:
@@ -616,6 +615,7 @@ class Installer:
             if rel:
                 self.files[key] = rel
         assembly_folders = set()
+        native_placed = set()
         todo = [(key, rel) for key, rel in destinations.items() if rel]
         last = -1
         for done, (key, rel) in enumerate(todo):
@@ -629,6 +629,8 @@ class Installer:
                 continue
             self.put(source, rel)
             self.counts["files"] += 1
+            if key in native_names:
+                native_placed.add(native_names[key])
             if "/assembly/" in rel or "/winsxs/" in rel:
                 assembly_folders.add(rel.rsplit("/", 1)[0])
         self.counts["assemblies"] = len(assembly_folders)
@@ -640,6 +642,8 @@ class Installer:
             source = self.out / self.files[row["File_"]]
             if folder and source.is_file() and "/" not in name and self.put(source, folder + "/" + name):
                 self.counts["files"] += 1
+        if native_placed:
+            self.notes.append("placed for an older Windows, which did not ship them: " + ", ".join(sorted(native_placed)))
         if missing:
             self.notes.append("%d file(s) were not in the package's cabinets" % missing)
 
