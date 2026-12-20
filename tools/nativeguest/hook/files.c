@@ -187,7 +187,7 @@ static int open_proc_status(const char *path, int flags) {
 static int open_proc_status_at(int dirfd, const char *name, int flags) {
     if (dirfd < 0 || !name || strcmp(name, "status") != 0 || (flags & O_ACCMODE) != O_RDONLY) return -2;
     char link[48], dir[PATH_MAX];
-    snprintf(link, sizeof(link), "/proc/self/fd/%d", dirfd);
+    snprintf(link, sizeof(link), "/proc/thread-self/fd/%d", dirfd);
     long n = syscall(SYS_readlinkat, AT_FDCWD, link, dir, sizeof(dir) - 8);
     if (n <= 0) return -2;
     dir[n] = '\0';

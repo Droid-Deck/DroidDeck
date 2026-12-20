@@ -104,7 +104,7 @@ int main(int argc, char **argv) {
       setenv("DD_TEST_PIDS", map, 1);
     } else if (strncmp(argv[i], "split:", 6) == 0) {
       pthread_t thread;
-      slot = open("/dev/null", O_RDONLY);
+      slot = bar ? open("/proc/self", O_RDONLY | O_DIRECTORY) : open("/dev/null", O_RDONLY);
       if (slot < 0 || pthread_create(&thread, NULL, split_status, argv[i])) return 7;
       if (pthread_join(thread, NULL)) return 8;
       if (close(slot)) {
@@ -305,6 +305,15 @@ class NativeHookProcPidsTest(unittest.TestCase):
         real = self.start("session")
         path = f"/proc/{real}/status"
         got = self.probe([], f"readonly:{path}", path, f"at:/proc/{real}|status", program=self.ps)
+        self.assertEqual([str(real)], self.field(got[path], "Pid"))
+        self.assertEqual(["0"] * 4, self.field(got[path], "Uid"))
+
+    def test_monitor_resolves_the_worker_directory_without_pid_translation(self):
+        real = self.start("session")
+        path = f"split:/proc/{real}|status"
+        got = self.probe([], path, program=self.ps)
+        if "unsupported" in got:
+            self.skipTest("the runner cannot unshare a worker's file table")
         self.assertEqual([str(real)], self.field(got[path], "Pid"))
         self.assertEqual(["0"] * 4, self.field(got[path], "Uid"))
 
