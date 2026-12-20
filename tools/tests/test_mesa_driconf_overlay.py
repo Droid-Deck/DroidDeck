@@ -7,6 +7,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 DRIRC = ROOT / "tools/linuxfs/overlay/usr/share/drirc.d/00-droiddeck-mesa.conf"
 BUILD_LOCAL = ROOT / "tools/build_local.sh"
+SESSION_FILES = ROOT / "app/src/main/java/com/droiddeck/launcher/session/SessionFiles.kt"
 RECIPE = ROOT / "tools/components/recipes/runtime.sh"
 
 
@@ -19,11 +20,14 @@ class MesaDriconfOverlayTest(unittest.TestCase):
         self.assertEqual("true", options.get("allow_glsl_builtin_variable_redeclaration"))
         self.assertEqual("true", options.get("force_glsl_extensions_warn"))
 
+    def loop_bounds(self, lines):
+        start = next(i for i, l in enumerate(lines) if l.startswith("for f in tools/linuxfs/overlay/usr/share/drirc.d/*; do"))
+        end = next(i for i in range(start, len(lines)) if lines[i] == "done")
+        return start, end
+
     def test_recipe_loop_stages_driconf_overlay(self):
         lines = RECIPE.read_text().splitlines()
-        start = next(i for i, l in enumerate(lines) if l.startswith("for f in tools/linuxfs/overlay/usr/share/drirc.d/*"))
-        end = next(i for i in range(start, len(lines)) if lines[i] == "done")
-        self.assertEqual("", "".join(l for l in lines[:start] if l.strip() in ("if false; then",)))
+        start, end = self.loop_bounds(lines)
         with tempfile.TemporaryDirectory() as tmp:
             tmp = Path(tmp)
             src = tmp / "tools/linuxfs/overlay/usr/share/drirc.d"
@@ -34,14 +38,36 @@ class MesaDriconfOverlayTest(unittest.TestCase):
             subprocess.run(["bash", str(script)], cwd=tmp, check=True)
             self.assertEqual("x", (tmp / "out/usr/share/drirc.d/00-droiddeck-mesa.conf").read_text())
 
-    def test_recipe_loop_is_unconditional(self):
+    def depth_before(self, lines, start):
+        depth = 0
+        for line in lines[:start]:
+            words = line.split()
+            if not words or words[0].startswith("#"):
+                continue
+            if words[0] in ("if", "for", "while", "until", "case") and words[-1] not in ("fi", "done", "esac"):
+                depth += 1
+            elif words[0] in ("fi", "done", "esac"):
+                depth -= 1
+        return depth
+
+    def test_recipe_loop_is_top_level(self):
         lines = RECIPE.read_text().splitlines()
-        start = next(i for i, l in enumerate(lines) if l.startswith("for f in tools/linuxfs/overlay/usr/share/drirc.d/*"))
-        self.assertFalse(lines[start].startswith((" ", "\t")))
+        start, _ = self.loop_bounds(lines)
+        self.assertEqual(0, self.depth_before(lines, start))
+
+    def test_wrapped_loop_is_not_top_level(self):
+        lines = ["if [ 1 -eq 0 ]; then", "for f in tools/linuxfs/overlay/usr/share/drirc.d/*; do", "done", "fi"]
+        self.assertEqual(1, self.depth_before(lines, 1))
 
     def test_build_local_loop_copies_driconf_overlay(self):
-        text = BUILD_LOCAL.read_text()
-        self.assertIn('put "$f" "$d/usr/share/drirc.d/$(basename "$f")"', text)
+        lines = BUILD_LOCAL.read_text().splitlines()
+        start = next(i for i, l in enumerate(lines) if l.strip() == "for f in tools/linuxfs/overlay/usr/share/drirc.d/*; do")
+        self.assertEqual('[ -f "$f" ] && put "$f" "$d/usr/share/drirc.d/$(basename "$f")"', lines[start + 1].strip())
+        self.assertEqual("done", lines[start + 2].strip())
+
+    def test_session_files_stage_driconf_overlay(self):
+        text = SESSION_FILES.read_text()
+        self.assertRegex(text, r'(?m)^\s*"usr/share/drirc\.d/00-droiddeck-mesa\.conf" to "usr/share/drirc\.d/00-droiddeck-mesa\.conf",$')
 
 
 if __name__ == "__main__":
