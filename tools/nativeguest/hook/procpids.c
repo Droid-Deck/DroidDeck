@@ -165,7 +165,6 @@ static size_t proc_pid_text(int kind, const char *in, size_t len, char *out, siz
     return used;
 }
 
-// Return -2 to let the caller open the kernel file if the copy is unavailable.
 static int readonly_proc_copy(const char *name, const char *text, size_t len, int flags) {
     int mfd = (int)syscall(SYS_memfd_create, name, MFD_CLOEXEC);
     if (mfd < 0) return -2;
@@ -187,6 +186,21 @@ static int readonly_proc_copy(const char *name, const char *text, size_t len, in
     return rd < 0 ? -2 : rd;
 }
 
+// A relative name can contain a saved pid. Opening it again in the kernel could select another process.
+static int finish_proc_read(int fd, const char *name, const char *text, size_t len, int flags) {
+    int copy = len ? readonly_proc_copy(name, text, len, flags) : -2;
+    if (copy >= 0) {
+        syscall(SYS_close, fd);
+        return copy;
+    }
+    if (syscall(SYS_lseek, fd, 0, SEEK_SET) == 0 &&
+        ((flags & O_CLOEXEC) || syscall(SYS_fcntl, fd, F_SETFD, 0) == 0)) return fd;
+    int saved = errno;
+    syscall(SYS_close, fd);
+    errno = saved;
+    return -1;
+}
+
 // A process's stat or status file in old ids, in a memory file; -2 when path is no such file, nothing
 // is translated here, or it is opened for writing. [real_ids]: the ids in path are the kernel's already.
 static int open_proc_pid_file(const char *path, int flags, int real_ids) {
@@ -196,7 +210,8 @@ static int open_proc_pid_file(const char *path, int flags, int real_ids) {
     if (!kind || (flags & O_ACCMODE) != O_RDONLY || (flags & (O_DIRECTORY | O_PATH)) || !proc_pids_on()) return -2;
     char real_path[PATH_MAX];
     const char *real = real_ids ? NULL : proc_pid_path(path, real_path, sizeof(real_path));
-    int fd = (int)call_orig_syscall(SYS_openat, (unsigned long)AT_FDCWD, (unsigned long)(real ? real : path), O_RDONLY | O_CLOEXEC, 0, 0, 0);
+    int fd = (int)call_orig_syscall(SYS_openat, (unsigned long)AT_FDCWD, (unsigned long)(real ? real : path),
+                                    O_RDONLY | O_CLOEXEC | (flags & O_NONBLOCK), 0, 0, 0);
     if (fd < 0) return -1;
     char in[8192], out[8448];
     size_t len = 0;
@@ -206,16 +221,14 @@ static int open_proc_pid_file(const char *path, int flags, int real_ids) {
         len += (size_t)n;
         if (len >= sizeof(in) - 1) break;
     }
-    syscall(SYS_close, fd);
     size_t used = proc_pid_text(kind, in, len, out, sizeof(out) - 1);
-    if (!used) return -2;
 #ifndef DDNATV_HOST_TEST
-    if (kind == 2) {
+    if (kind == 2 && used) {
         out[used] = '\0';
         proc_status_as_root(out, &used);
     }
 #endif
-    return readonly_proc_copy(kind == 1 ? "stat" : "status", out, used, flags);
+    return finish_proc_read(fd, kind == 1 ? "stat" : "status", out, used, flags);
 }
 
 // open_proc_pid_file() for name relative to dirfd: the directory's own ids are the kernel's, an id that

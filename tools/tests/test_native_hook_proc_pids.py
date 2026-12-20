@@ -135,6 +135,8 @@ int main(int argc, char **argv) {
         close(next);
       }
     } else if (strncmp(argv[i], "lastfd:", 7) == 0) {
+      int dir = bar ? open("/proc", O_RDONLY | O_DIRECTORY) : AT_FDCWD;
+      if (bar && dir < 0) return 3;
       struct rlimit limit;
       if (getrlimit(RLIMIT_NOFILE, &limit) < 0) return 3;
       limit.rlim_cur = 32;
@@ -143,8 +145,9 @@ int main(int argc, char **argv) {
       while ((next = dup(STDERR_FILENO)) >= 0) spare = next;
       if (spare < 0 || errno != EMFILE) return 4;
       close(spare);
-      int fd = open(argv[i] + 7, O_RDONLY);
-      if (fd != spare || (fcntl(fd, F_GETFL) & O_ACCMODE) != O_RDONLY) {
+      int fd = bar ? openat(dir, bar + 1, O_RDONLY | O_NONBLOCK) : open(argv[i] + 7, O_RDONLY);
+      if (fd != spare || (fcntl(fd, F_GETFL) & (O_ACCMODE | O_NONBLOCK)) != (bar ? O_NONBLOCK : 0) ||
+          fcntl(fd, F_GETFD) != 0) {
         fprintf(stderr, "expected read-only fd %d, got %d: %s\n", spare, fd, strerror(errno));
         return 5;
       }
@@ -295,11 +298,11 @@ class NativeHookProcPidsTest(unittest.TestCase):
     def test_reopen_without_a_spare_fd_falls_back_to_the_kernel_file(self):
         real = self.start("session")
         old = unused_pid()
-        path = f"lastfd:/proc/{old}/status"
         for reader in (None, self.ps):
-            with self.subTest(reader=reader):
-                got = self.probe([(old, real)], path, program=reader)
-                self.assertEqual([str(real)], self.field(got[path], "Pid"))
+            for path in (f"lastfd:/proc/{old}/status", f"lastfd:/proc|{old}/status"):
+                with self.subTest(reader=reader, path=path):
+                    got = self.probe([(old, real)], path, program=reader)
+                    self.assertEqual([str(real)], self.field(got[path], "Pid"))
 
     def test_monitor_status_without_pid_translation_is_read_only(self):
         real = self.start("session")
