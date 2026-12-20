@@ -206,10 +206,18 @@ dd_component_rows() {
   return 0
 }
 
+dd_pending_components() {
+  if [ "$#" -eq 0 ]; then
+    rm -f -- "$cm_pending" || exit 1
+  else
+    printf '%s\\n' "$@" >"$cm_pending.tmp" && mv -fT "$cm_pending.tmp" "$cm_pending" || exit 1
+  fi
+}
+
 dd_components() {
   local base=$1 cm_tool=${1##*/} cm_dir="${HOME:-/root}/.local/share/droiddeck-components"
   local cm_list="$cm_dir/desired.tsv" cm_pending= cm_fixed=0 cm_checked=0
-  local cm_rows=() cm_files=() row h p
+  local cm_rows=() cm_files=() cm_deferred=() row h p
   local -A cm_sums=() cm_targets=()
   if declare -F dd_x86_64_proton >/dev/null && dd_x86_64_proton "$base"; then
     # Take the final lock mode once; a lock conversion could let a writer in during handoff.
@@ -221,14 +229,18 @@ dd_components() {
     cm_pending="$cm_dir/tool-$cm_tool_id.pending"
     exec {cm_lock_fd}>>"$cm_dir/tool-$cm_tool_id.lock" || exit 1
     flock -n "$lock_mode" "$cm_lock_fd" || { echo "droiddeck-proton: components: $cm_tool is busy or could not be locked" >&2; exit 1; }
-    # A failed or interrupted batch must be fully covered by the next selection before FEX can run.
     if [ -e "$cm_pending" ]; then
       while IFS= read -r rel; do
+        # PowerVR supplies its own DXVK. The installed files still need repair on a later driver switch.
+        if [[ -n "${DROIDDECK_POWERVR_RUNTIME:-}" && "$rel" == files/lib/wine/dxvk/* ]]; then
+          cm_deferred+=("$rel")
+          continue
+        fi
         [ -n "${cm_targets[$rel]:-}" ] || { echo "droiddeck-proton: components: retry the incomplete selection for $cm_tool" >&2; exit 1; }
       done < "$cm_pending" || exit 1
     fi
     [ ${#cm_rows[@]} -gt 0 ] || return 0
-    printf '%s\\n' "${!cm_targets[@]}" >"$cm_pending.tmp" && mv -fT "$cm_pending.tmp" "$cm_pending" || exit 1
+    dd_pending_components "${!cm_targets[@]}" "${cm_deferred[@]}"
   else
     dd_component_rows || return 0
   fi
@@ -267,7 +279,7 @@ dd_components() {
     fi
     cm_fixed=$((cm_fixed + 1))
   done
-  if [ -n "$cm_pending" ]; then rm -- "$cm_pending" || exit 1; fi
+  if [ -n "$cm_pending" ]; then dd_pending_components "${cm_deferred[@]}"; fi
   [ "$cm_checked" -gt 0 ] && echo "droiddeck-proton: components: checked $cm_checked file(s) in $cm_tool for app $cm_app" >&2
   if [ "$cm_fixed" -gt 0 ]; then
     echo "droiddeck-proton: components: re-applied $cm_fixed of $cm_checked file(s) in $cm_tool before this launch" >&2

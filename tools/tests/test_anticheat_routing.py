@@ -369,6 +369,36 @@ class AntiCheatRoutingTest(unittest.TestCase):
       self.assertEqual(b"new", (tool / "files/first.dll").read_bytes())
       self.assertEqual(0, launch("run").returncode)
 
+    def test_runtime_dxvk_can_bypass_pending_dxvk_but_cannot_mark_it_repaired(self):
+      tool = self.tool("Proton x86_64")
+      (tool / "version").write_text("1 build\n")
+      wrapper = tool / "droiddeck-proton-wrap"
+      wrapper.write_text(COMPAT["extra_wrapper_sh"]("proton").replace("/usr/local/bin/droiddeck-fex", str(self.fex)))
+      state = self.root / ".local/share/droiddeck-components"
+      state.mkdir(parents=True)
+      dxvk = "files/lib/wine/dxvk/x86_64-windows/dxgi.dll"
+      vkd3d = "files/lib/wine/vkd3d-proton/x86_64-windows/d3d12.dll"
+      digest = hashlib.sha256(b"new").hexdigest()
+      (state / "vkd3d").write_bytes(b"new")
+      (state / "desired.tsv").write_text("".join(
+        f"101\t{tool.name}\tbuild\t{comp}\t{path}\t{digest}\t{state}/{comp}\n"
+        for comp, path in [("dxvk", dxvk), ("vkd3d", vkd3d)]))
+
+      def launch(verb, **extra):
+        env = dict(extra, PATH=os.environ["PATH"], HOME=str(self.root), DD_RECORD=str(self.record),
+                   STEAM_COMPAT_DATA_PATH="/compatdata/101")
+        return subprocess.run(["bash", wrapper, verb, "game.exe"], env=env, capture_output=True, timeout=10)
+
+      self.assertNotEqual(0, launch("waitforexitandrun").returncode)
+      self.assertEqual(0, launch("waitforexitandrun", DROIDDECK_POWERVR_RUNTIME="1").returncode)
+      self.assertEqual(b"new", (tool / vkd3d).read_bytes())
+      self.assertFalse((tool / dxvk).exists())
+      self.assertNotEqual(0, launch("run").returncode)
+      (state / "dxvk").write_bytes(b"new")
+      self.assertEqual(0, launch("waitforexitandrun").returncode)
+      self.assertEqual(b"new", (tool / dxvk).read_bytes())
+      self.assertEqual(0, launch("run").returncode)
+
     def test_x86_64_wrapper_applies_components_cleans_libpath_and_disables_pipewire(self):
         tool = self.tool("DroidDeck-Proton-11.0-1-x86_64", x86_64=True)
         (tool / "version").write_text("1700000000 build-1\n")
