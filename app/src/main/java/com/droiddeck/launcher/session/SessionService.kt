@@ -1307,11 +1307,12 @@ class SessionService : Service() {
             linuxDriverId,
         )
         val bridge = com.droiddeck.launcher.core.DeviceSupport.vkBridge(this)
-        if (SessionPrefs.systemDriverSteamPath(bridge, venus, linuxDriverId)) {
+        val systemDriverSteamPath = SessionPrefs.systemDriverSteamPath(bridge, venus, linuxDriverId)
+        if (systemDriverSteamPath) {
             SystemVulkanDriver.addEnvironment(this, guest)
             if (SessionPrefs.steamGpuCompositingChosen(this, SessionState.mode)) guest.add("DD_STEAM_GPU_COMPOSITING=1")
         }
-        if (!SessionPrefs.systemDriverSteamPath(bridge, venus, linuxDriverId) && isXclipseRadvSelection(linuxDriverId)) {
+        if (usesFirefoxSoftwareRender(bridge, venus, systemDriverSteamPath, isXclipseRadvSelection(linuxDriverId))) {
             guest.add("DD_FIREFOX_SOFTWARE_RENDER=1")
         }
         com.droiddeck.launcher.wayland.WaylandCompositor.nativeSetDisplayBufferDriver(
@@ -3217,6 +3218,9 @@ class SessionService : Service() {
 
     companion object {
         private const val TAG = "SessionService"
+
+        internal fun usesFirefoxSoftwareRender(bridge: Boolean, venus: Boolean, systemDriverSteamPath: Boolean, xclipseRadv: Boolean): Boolean =
+            !bridge && !venus && !systemDriverSteamPath && xclipseRadv
         private const val TRACER_NICE = -6
         private const val MIC_RELEASE_TIMEOUT_MS = 5_000L
         private const val TU_DEBUG_SWITCH = "Download/droiddeck-tu-debug"
