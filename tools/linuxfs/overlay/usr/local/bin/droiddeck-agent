@@ -1498,7 +1498,15 @@ def serve(agent_dir, focus=True, poll=0.1):
                              daemon=True, name="req").start()
 
 
+def ignore_profiler_signal():
+    try:
+        signal.signal(36, signal.SIG_IGN)
+    except (OSError, ValueError):
+        pass
+
+
 def main(argv):
+    ignore_profiler_signal()
     if argv and argv[0] == "--cdp-inspector":
         if len(argv) != 4:
             print("usage: droiddeck-agent --cdp-inspector <inspector url> <seconds> <expression>", file=sys.stderr)

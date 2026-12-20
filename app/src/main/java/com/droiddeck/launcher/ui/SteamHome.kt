@@ -402,7 +402,7 @@ private fun rememberCapsuleArt(model: Any, size: Size, radius: Float): Painter {
     val h = size.height.roundToInt().coerceAtLeast(1)
     return rememberAsyncImagePainter(
         remember(model, w, h, radius) {
-            ImageRequest.Builder(context).data(model).size(w, h).scale(Scale.FILL)
+            ImageRequest.Builder(context).data(model).apply { if (w > 0 && h > 0) this.size(w, h) }.scale(Scale.FILL)
                 .transformations(RoundedCornersTransformation(radius)).build()
         },
     )

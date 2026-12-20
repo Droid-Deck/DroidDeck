@@ -94,7 +94,12 @@ def hdr_request(payload, directory=CONTROLS_DIR):
 
 INSTALL_JS = r"""
 (() => {
-  if (window.__droiddeckCompat) return "present";
+  const existing = window.__droiddeckCompat;
+  if (existing) {
+    // An older transport in a surviving Steam context has only serial reads.
+    existing.resume ??= () => existing.get(0);
+    return "present";
+  }
   const enc = new TextEncoder(), dec = new TextDecoder();
   const varint = (value, out) => { let n = BigInt(value); do { let b = Number(n & 0x7fn); n >>= 7n; if (n) b |= 0x80; out.push(b); } while (n); };
   const key = (field, wire, out) => varint(field * 8 + wire, out);
@@ -185,22 +190,45 @@ INSTALL_JS = r"""
     if (!r.ok) throw Object.assign(new Error("GetCompatTools " + appid + " failed (" + r.eresult + " " + r.error + ")"), { eresult: r.eresult });
     return { selected: text(r.body, 3), fallback: text(r.body, 4), tools: (r.body[1] || []).map((t) => text(parse(t), 1)) };
   };
-  self.set = async (appid, name) => {
+  const assign = async (appid, name) => {
     await ready();
     const body = [];
     uint(1, appid, body);
     str(2, name, body);
-    const r = await send("CompatManager.SpecifyCompatTool#1", body);
+    const r = await send("CompatManager.SpecifyCompatTool#1", body).catch(() => null);
+    if (!r || (!r.ok && !r.eresult)) return false;
     if (!r.ok) throw new Error("SpecifyCompatTool " + appid + " " + name + " failed (" + r.eresult + " " + r.error + ")");
     return true;
   };
+  self.set = async (appid, name, receipt) => {
+    const job = assign(appid, name).then(ok => {
+      if (ok) self.receipt = receipt;
+      return ok;
+    });
+    self.active = { replies: Promise.allSettled([job]) };
+    try { return await job; }
+    finally { self.active = null; }
+  };
+  self.resume = async () => {
+    // A DevTools disconnect leaves the evaluation running in SharedJSContext.
+    if (self.active) {
+      self.active.cancelled = true;
+      await self.active.replies;
+    }
+    return { ...await self.get(0), receipt: self.receipt };
+  };
   self.many = async (apps) => {
     const out = {};
-    for (const app of apps) {
-      try {
-        out[app] = (await self.get(Number(app))).selected;
-      } catch (e) {
-        if (e.eresult !== 128) throw e;
+    for (let i = 0; i < apps.length; i += 8) {
+      const batch = apps.slice(i, i + 8);
+      const active = { replies: Promise.allSettled(batch.map((app) => self.get(Number(app)))) };
+      self.active = active;
+      const replies = await active.replies;
+      self.active = null;
+      if (active.cancelled) throw new Error("compatibility read superseded");
+      for (const [index, reply] of replies.entries()) {
+        if (reply.status === "fulfilled") out[batch[index]] = reply.value.selected;
+        else if (reply.reason?.eresult !== 128) throw reply.reason;
       }
     }
     return out;
@@ -947,29 +975,40 @@ class WebSocket:
         self.sock.sendall(("GET %s HTTP/1.1\r\nHost: 127.0.0.1:%d\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n"
                            "Sec-WebSocket-Key: %s\r\nSec-WebSocket-Version: 13\r\n\r\n" % (path, port, key)).encode())
         self.buffer = b""
+        deadline = time.monotonic() + 5
         while b"\r\n\r\n" not in self.buffer:
-            self.fill()
+            self.fill(deadline)
         head, _, self.buffer = self.buffer.partition(b"\r\n\r\n")
         if not head.startswith(b"HTTP/1.1 101"):
             raise OSError("devtools refused the websocket: %r" % head[:60])
-        self.sock.settimeout(None)
 
     def fileno(self):
         return self.sock.fileno()
 
-    def fill(self):
-        chunk = self.sock.recv(65536)
+    def bound(self, deadline):
+        left = deadline - time.monotonic()
+        if left <= 0:
+            raise Closed("devtools websocket timed out")
+        self.sock.settimeout(left)
+
+    def fill(self, deadline):
+        self.bound(deadline)
+        try:
+            chunk = self.sock.recv(65536)
+        except TimeoutError as e:
+            # A partial frame cannot be decoded again from the next byte.
+            raise Closed("devtools websocket timed out") from e
         if not chunk:
             raise Closed("devtools closed the connection")
         self.buffer += chunk
 
-    def take(self, n):
+    def take(self, n, deadline):
         while len(self.buffer) < n:
-            self.fill()
+            self.fill(deadline)
         data, self.buffer = self.buffer[:n], self.buffer[n:]
         return data
 
-    def send(self, text, opcode=1):
+    def send(self, text, deadline, opcode=1):
         payload = text.encode() if isinstance(text, str) else text
         mask = os.urandom(4)
         n = len(payload)
@@ -979,29 +1018,34 @@ class WebSocket:
             head = struct.pack("!BBH", 0x80 | opcode, 0xFE, n)
         else:
             head = struct.pack("!BBQ", 0x80 | opcode, 0xFF, n)
-        self.sock.sendall(head + mask + bytes(b ^ mask[i % 4] for i, b in enumerate(payload)))
+        frame = head + mask + bytes(b ^ mask[i % 4] for i, b in enumerate(payload))
+        self.bound(deadline)
+        try:
+            self.sock.sendall(frame)
+        except TimeoutError as e:
+            raise Closed("devtools websocket timed out") from e
 
     def pending(self):
         return len(self.buffer) > 0
 
-    def recv(self):
+    def recv(self, deadline):
         message = b""
         while True:
-            first, second = self.take(2)
+            first, second = self.take(2, deadline)
             n = second & 0x7F
             if n == 126:
-                n = struct.unpack("!H", self.take(2))[0]
+                n = struct.unpack("!H", self.take(2, deadline))[0]
             elif n == 127:
-                n = struct.unpack("!Q", self.take(8))[0]
-            mask = self.take(4) if second & 0x80 else None
-            payload = self.take(n)
+                n = struct.unpack("!Q", self.take(8, deadline))[0]
+            mask = self.take(4, deadline) if second & 0x80 else None
+            payload = self.take(n, deadline)
             if mask:
                 payload = bytes(b ^ mask[i % 4] for i, b in enumerate(payload))
             opcode = first & 0x0F
             if opcode == 8:
                 raise Closed("devtools closed the websocket")
             if opcode == 9:
-                self.send(payload, 10)
+                self.send(payload, deadline, 10)
                 continue
             if opcode == 10:
                 continue
@@ -1025,14 +1069,10 @@ class Page:
     def call(self, method, params=None, timeout=30):
         self.next_id += 1
         mine = self.next_id
-        self.ws.send(json.dumps({"id": mine, "method": method, "params": params or {}}))
         deadline = time.monotonic() + timeout
+        self.ws.send(json.dumps({"id": mine, "method": method, "params": params or {}}), deadline)
         while True:
-            if not self.ws.pending():
-                left = deadline - time.monotonic()
-                if left <= 0 or not select.select([self.ws], [], [], left)[0]:
-                    raise TimeoutError("%s timed out" % method)
-            message = json.loads(self.ws.recv())
+            message = json.loads(self.ws.recv(deadline))
             if message.get("id") == mine:
                 if "error" in message:
                     raise RuntimeError("%s: %s" % (method, message["error"].get("message")))
@@ -1054,10 +1094,11 @@ class Page:
         return self.evaluate("%s;\nwindow.__droiddeckCompat.%s" % (INSTALL_JS, call))
 
     def drain(self):
+        deadline = time.monotonic() + 30
         while True:
             if not self.ws.pending() and not select.select([self.ws], [], [], 0)[0]:
                 break
-            message = json.loads(self.ws.recv())
+            message = json.loads(self.ws.recv(deadline))
             if "method" in message:
                 self.events.append(message)
         events, self.events = self.events, []
@@ -1236,6 +1277,7 @@ class Helper:
         self.tools_asked = {}
         self.tools_checked = None
         self.valve_names = None
+        self.unconfirmed = {}
         self.vr_launch = None
         self.chooser = None
         self.controls_state = None
@@ -1616,7 +1658,7 @@ class Helper:
             if not self.steamos:
                 page.call("Runtime.addBinding", {"name": SWITCH_BINDING})
                 page.evaluate(SWITCH_JS)
-            page.compat("get(0)")
+            page.compat("resume()")
         except Exception:
             page.ws.close()
             raise
@@ -1638,7 +1680,8 @@ class Helper:
             state = COMPAT["read_json"](state_file)
             request = COMPAT["read_json"](COMPAT["state_path"]("request.json"))
             catalog = COMPAT["tool_catalog"](self.steam_root)
-            top = page.compat("get(0)")
+            started = time.monotonic()
+            top = page.compat("resume()")
             self.known = set(top["tools"])
             live = [t for t in catalog if t["name"] in self.known]
             wanted = COMPAT["requested_tool"](request, catalog)
@@ -1659,13 +1702,36 @@ class Helper:
             picked = COMPAT["picked_apps"](state)
             runnable = {t["name"].lower() for t in live}
             apps = sorted(set(installed) | set(picks) | set(prior_auto) | native_choices | set(tools), key=COMPAT["app_order"])
-            asked = [app for app, request in COMPAT["game_requests"]().items() if COMPAT["valid_game_request"](app, request)]
+            game_requests, original = COMPAT["read_game_requests"]()
+            asked = [app for app, choice in game_requests.items() if COMPAT["valid_game_request"](app, choice)]
             listed_linux = COMPAT["linux_shortcuts"]()
             linux = listed_linux or {}
             recorded = state.get("linux") if isinstance(state.get("linux"), list) else []
-            apps = sorted(set(apps) | set(asked) | set(linux) | set(recorded), key=COMPAT["app_order"])
-            current = dict(page.compat("many(%s)" % json.dumps(apps)) or {})
+            apps = sorted(set(apps) | set(asked) | set(linux) | set(recorded) | set(self.unconfirmed), key=COMPAT["app_order"])
+            # A single Runtime.evaluate deadline for the whole library can expire
+            # while Steam is still replying, restarting reconciliation from scratch.
+            def selections(ids):
+                result = {}
+                for offset in range(0, len(ids), 128):
+                    result.update(page.compat("many(%s)" % json.dumps(ids[offset:offset + 128])))
+                return result
+
+            current = selections(apps)
             live_tools = dict(current)
+            # A matching selection alone could be a player's pin. A surviving
+            # SharedJSContext can confirm the write even if DevTools detached.
+            recovered = {}
+            for app, (tool, owner, receipt) in list(self.unconfirmed.items()):
+                if (receipt and receipt != top.get("receipt")) or (app in current and current[app] != tool):
+                    del self.unconfirmed[app]
+                    continue
+                self.unconfirmed[app] = tool, owner, None
+                if app not in current:
+                    continue
+                if owner is COMPAT["NATIVE_CHOICE"]:
+                    native_choices.add(app)
+                else:
+                    recovered[app] = owner
             refused = set(apps) - set(current)
             refused_native = native_choices & refused
             if refused:
@@ -1704,33 +1770,116 @@ class Helper:
                 state["auto"] = {app: name for app, name in following.items() if app not in moved} if isinstance(following, dict) else {}
                 prior_auto = {app: name for app, name in prior_auto.items() if app not in moved}
                 current.update(moved)
-            requests = COMPAT["settled_game_requests"](state, current, catalog)
-            overrides = COMPAT["requested_games"](requests or {}, catalog, listed)
+            if "tools" in state and not isinstance(state.get("games_applied"), dict):
+                # Legacy requests predate the mirror. Only runnable choices could have been applied.
+                prior = COMPAT["requested_games"](game_requests, catalog, listed)
+                state["games_applied"] = COMPAT["applied_game_requests"](game_requests, prior, state)
+            requests, mirror = COMPAT["settle_game_requests"](game_requests, state, current, catalog)
+            requested = COMPAT["requested_games"](requests or {}, catalog, listed)
+            overrides = dict(requested)
             if listed_linux is not None:
                 overrides.update(COMPAT["released_linux"](state, linux, current))
             overrides = {app: tool for app, tool in overrides.items() if app not in refused}
+            following = COMPAT["followers"](state, current)
+            if recovered:
+                following = dict(following, **recovered) if isinstance(following, dict) else recovered
             changes, auto = COMPAT["plan_mapping"](
                 current, installed, listed, default,
-                COMPAT["followers"](state, current), native, picks, overrides,
+                following, native, picks, overrides,
                 prior_auto.keys(), native_choices, tools,
                 needs_fex=lambda app: live_tools.get(app) not in self.known - {COMPAT["FEX_TOOL"]} and
                 COMPAT["linux_build_needs_fex"](self.steam_root, app))
             changes = dict(moved, **changes)
-            for app, tool in sorted(changes.items(), key=lambda item: COMPAT["app_order"](item[0])):
-                if tool == COMPAT["FEX_TOOL"] and live_tools.get(app) == tool:
-                    continue
-                page.compat("set(%d, %s)" % (int(app), json.dumps(tool if tool is not None else "")))
-                say("%s -> %s" % ("default" if app == "0" else "app %s" % app,
-                                   tool if tool is not None else "Steam native default"))
+            satisfied = {app: target for app, target in requested.items()
+                         if app in overrides and target is not COMPAT["DEFERRED_GAME_TOOL"] and
+                         (target is None or changes.get(app, live_tools.get(app)) == target)}
+            writes = [app for app in sorted(changes, key=COMPAT["app_order"])
+                      if changes[app] != COMPAT["FEX_TOOL"] or live_tools.get(app) != changes[app]]
+            # Steam's picker ignores our lock. Validate slow scans before the first write
+            # so a changed selection cannot leave earlier assignments without ownership.
+            slow = time.monotonic() - started >= 30
+            if slow:
+                sampled = {app: live_tools.get(app, "") for app in writes}
+                sampled.update({app: live_tools[app] for app in asked if app in live_tools})
+                sampled["0"] = top["selected"]
+                try:
+                    verified = selections(list(sampled))
+                except (RuntimeError, TimeoutError) as e:
+                    say("rechecking Steam selections failed, retrying (%s)" % e)
+                    return False
+                if verified != sampled:
+                    return False
+            if (request != COMPAT["read_json"](COMPAT["state_path"]("request.json")) or
+                    original != COMPAT["read_game_requests"]()[1]):
+                return False
+            completed = {}
+            try:
+                for app in writes:
+                    # A later validation page or write can outlive an earlier selection.
+                    if slow or time.monotonic() - started >= 30:
+                        expected = {app: top["selected"] if app == "0" else live_tools.get(app, "")}
+                        if app != "0" and auto.get(app) == default:
+                            expected["0"] = completed.get("0", top["selected"])
+                        try:
+                            selected = selections(list(expected))
+                        except (RuntimeError, TimeoutError) as e:
+                            say("rechecking app %s failed, retrying (%s)" % (app, e))
+                            return False
+                        if selected != expected:
+                            return False
+                    tool = changes[app]
+                    receipt = os.urandom(12).hex()
+                    try:
+                        if page.compat("set(%d, %s, %s)" % (int(app), json.dumps(tool or ""), json.dumps(receipt))) is False:
+                            raise Closed("Steam did not acknowledge the assignment")
+                    except (OSError, Closed):
+                        if app in auto:
+                            self.unconfirmed[app] = tool, auto[app], receipt
+                        raise
+                    self.unconfirmed.pop(app, None)
+                    completed[app] = tool
+                    say("%s -> %s" % ("default" if app == "0" else "app %s" % app,
+                                       tool if tool is not None else "Steam native default"))
+            finally:
+                # The default sorts first. If it failed, its request is still pending on disk.
+                if completed and len(completed) < len(writes):
+                    owned = dict(following) if isinstance(following, dict) else {}
+                    native_owned = native_choices | refused_native
+                    applied = COMPAT["previous_game_requests"](game_requests, state)
+                    for app in completed:
+                        owned.pop(app, None)
+                        native_owned.discard(app)
+                        if app in satisfied and requests[app] == game_requests.get(app):
+                            applied[app] = requests[app]
+                        if auto.get(app) is COMPAT["NATIVE_CHOICE"]:
+                            native_owned.add(app)
+                        elif app in auto:
+                            owned[app] = auto[app]
+                    state.update(auto=owned, native_choices=sorted(native_owned), games_applied=applied, written=default,
+                                 picked=COMPAT["picked_after"](current, completed))
+                    COMPAT["write_json"](state_file, state)
             names = set(dict(current, **changes).values()) | {default}
             if COMPAT["uses_valve_proton"](names) and not COMPAT["uses_valve_proton"](self.valve_names or ()):
                 self.tools_checked = None
             self.valve_names = names
+            # A failed mirror must not turn a mirrored Steam pick into a new request.
+            retry = False
+            if mirror:
+                # Steam can change a mirrored pick while we assign a different game.
+                expected = {app: completed.get(app, live_tools[app]) or "" for app in game_requests
+                            if app in live_tools and (app not in requests or requests[app] != game_requests[app])}
+                try:
+                    retry = selections(list(expected)) != expected or not COMPAT["write_game_requests"](requests, original)
+                except (OSError, RuntimeError) as e:
+                    say("could not mirror game requests, retrying (%s)" % e)
+                    retry = True
+            if retry and not completed:
+                return False
             state.update(
                 auto={app: tool for app, tool in auto.items() if tool is not COMPAT["NATIVE_CHOICE"]},
                 native_choices=sorted(refused_native | {app for app, tool in auto.items() if tool is COMPAT["NATIVE_CHOICE"]}),
                 picked=COMPAT["picked_after"](current, changes), tools=catalog, live=True, written=default,
-                games_applied=COMPAT["applied_game_requests"](requests, overrides, state))
+                games_applied=COMPAT["applied_game_requests"](game_requests if retry else requests, satisfied, state))
             if listed_linux is not None:
                 state["linux"] = sorted({app for app in linux if app not in refused} | (set(recorded) & refused), key=COMPAT["app_order"])
             state.pop("native", None)
@@ -1740,15 +1889,18 @@ class Helper:
             else:
                 state.pop("pending", None)
             COMPAT["write_json"](state_file, state)
+            for app in set(self.unconfirmed) - refused:
+                del self.unconfirmed[app]
+            return not retry
 
-    def ensure_tools(self):
+    def ensure_tools(self, refresh=False):
         now = time.monotonic()
         if self.tools_checked is not None and now - self.tools_checked < TOOL_CHECK_SECONDS:
             return
         self.tools_checked = now
         if COMPAT["game_running"]():
             return
-        needed = COMPAT["valve_proton_needed"](self.steam_root, self.valve_names)
+        needed = COMPAT["valve_proton_needed"](self.steam_root, None if refresh else self.valve_names)
         for app, action in COMPAT["tool_downloads"](self.steam_root, needed):
             if now - self.tools_asked.get(app, -TOOL_RETRY_SECONDS) < TOOL_RETRY_SECONDS:
                 continue
@@ -1815,8 +1967,9 @@ class Helper:
         with open(COMPAT["state_path"]("live.pid"), "w") as f:
             f.write("%d\n" % os.getpid())
         say("attached to the client on port %d" % self.port)
-        self.reconcile()
-        self.ensure_tools()
+        retry = not self.reconcile()
+        retry_at, delay = 0, 1
+        self.ensure_tools(refresh=retry)
         while True:
             self.sync_controls()
             self.sync_frame_limit()
@@ -1833,9 +1986,9 @@ class Helper:
             ready = [self.page.ws] if queued else select.select(sources, [], [], 0.25)[0]
             if self.chooser is not None and self.chooser[1].stdout in ready:
                 self.chooser_done()
-            due = False
+            due = retry and (not retry_at or time.monotonic() >= retry_at)
             if self.page.ws in ready:
-                due = any(called(e, BINDING) for e in self.drain())
+                due |= any(called(e, BINDING) for e in self.drain())
             if (watcher in ready or watcher.fileno() < 0) and watcher.changed():
                 due = True
             if due:
@@ -1843,8 +1996,13 @@ class Helper:
                 if watcher.fileno() >= 0 and select.select([watcher], [], [], 0)[0]:
                     watcher.changed()
                 self.drain()
-                self.reconcile()
-            self.ensure_tools()
+                retry = not self.reconcile()
+                if retry:
+                    retry_at = time.monotonic() + delay
+                    delay = min(30, delay * 2)
+                else:
+                    retry_at, delay = 0, 1
+            self.ensure_tools(refresh=retry)
 
 
 def detach():
