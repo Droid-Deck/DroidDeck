@@ -197,7 +197,7 @@ def storage_mounted(target):
         return False
 
 
-def _merge(fresh, current, state, seen, launch_seen=0):
+def _merge(fresh, current, state, seen, launch_seen=0, launch_live=False):
     state = state if isinstance(state, dict) else {}
     rev = state.get("rev") if isinstance(state.get("rev"), int) else 0
     launch_rev = state.get("launchRev") if isinstance(state.get("launchRev"), int) else 0
@@ -209,6 +209,8 @@ def _merge(fresh, current, state, seen, launch_seen=0):
     if unquoted(current.get("Exe")) != unquoted(before.get("Exe")):
         rev += 1
     if current.get("LaunchOptions", "") != before.get("LaunchOptions", current.get("LaunchOptions", "")):
+        launch_rev += 1
+    elif launch_live and current.get("LaunchOptions", "") != fresh.get("LaunchOptions", ""):
         launch_rev += 1
     elif launch_rev == 0 and isinstance(state.get("app"), dict) and current.get("LaunchOptions", "") != base.get("LaunchOptions", ""):
         launch_rev = 1
@@ -232,6 +234,8 @@ def _merge(fresh, current, state, seen, launch_seen=0):
     if isinstance(state.get("app"), dict):
         for field in FOLLOWED:
             was = base.get(field, "" if field == "LaunchOptions" else current.get(field))
+            if field == "LaunchOptions" and launch_live:
+                continue
             if fresh[field] != was and current.get(field) == was:
                 entry[field] = fresh[field]
             elif (field == "LaunchOptions" and launch_seen > 0 and launch_seen == launch_rev
@@ -255,8 +259,9 @@ def merge(fresh, current, state, seen):
     return entry, rev
 
 
-def reconcile(existing, wanted, seen, record, launch_seen=None):
+def reconcile(existing, wanted, seen, record, launch_seen=None, launch_live=None):
     launch_seen = launch_seen or {}
+    launch_live = launch_live or set()
     games, away = record["games"], dict(record["away"])
     kept, ours, placed = [], [], {}
     claimed = {(unquoted(fresh["Exe"]), fresh["AppName"]) for fresh in wanted.values()}
@@ -277,7 +282,9 @@ def reconcile(existing, wanted, seen, record, launch_seen=None):
             away.pop(key, None)
             away[key] = {"entry": value, "state": games.get(key)}
             continue
-        entry, rev, launch_rev, launch_applied = _merge(fresh, value, games.get(key), seen.get(appid, 0), launch_seen.get(appid, 0))
+        entry, rev, launch_rev, launch_applied = _merge(
+            fresh, value, games.get(key), seen.get(appid, 0), launch_seen.get(appid, 0), appid in launch_live,
+        )
         placed[appid] = (len(ours), rev, launch_rev, launch_applied)
         ours.append(entry)
     for appid, fresh in wanted.items():
@@ -286,9 +293,13 @@ def reconcile(existing, wanted, seen, record, launch_seen=None):
         key = str(appid & 0xFFFFFFFF)
         stashed = away.get(key)
         if stashed:
-            entry, rev, launch_rev, launch_applied = _merge(fresh, stashed["entry"], stashed.get("state"), seen.get(appid, 0), launch_seen.get(appid, 0))
+            entry, rev, launch_rev, launch_applied = _merge(
+                fresh, stashed["entry"], stashed.get("state"), seen.get(appid, 0), launch_seen.get(appid, 0), appid in launch_live,
+            )
         else:
-            entry, rev, launch_rev, launch_applied = _merge(fresh, None, games.get(key), seen.get(appid, 0), launch_seen.get(appid, 0))
+            entry, rev, launch_rev, launch_applied = _merge(
+                fresh, None, games.get(key), seen.get(appid, 0), launch_seen.get(appid, 0), appid in launch_live,
+            )
         placed[appid] = (len(ours), rev, launch_rev, launch_applied)
         ours.append(entry)
     for appid in placed:
@@ -418,7 +429,7 @@ def main():
     record_path = os.path.join(config, RECORD)
     existing_record = read_record(record_path)
     record_id = existing_record["id"]
-    wanted, seen, launch_seen = {}, {}, {}
+    wanted, seen, launch_seen, launch_live = {}, {}, {}, set()
     for game in games:
         if game.get("exe") and game.get("name"):
             entry = shortcut(game)
@@ -427,7 +438,9 @@ def main():
                 seen[entry["appid"]] = game["seen"] if isinstance(game.get("seen"), int) else 0
                 if game.get("launchRecord") == record_id and isinstance(game.get("launchSeen"), int):
                     launch_seen[entry["appid"]] = game["launchSeen"]
-    kept, ours, record = reconcile(existing, wanted, seen, existing_record, launch_seen)
+                if game.get("launchLive") is True:
+                    launch_live.add(entry["appid"])
+    kept, ours, record = reconcile(existing, wanted, seen, existing_record, launch_seen, launch_live)
     entries = {str(i): v for i, v in enumerate(kept + ours)}
     tmp = path + ".droiddeck"
     with open(tmp, "wb") as f:

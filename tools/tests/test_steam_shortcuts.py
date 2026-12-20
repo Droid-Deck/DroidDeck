@@ -392,6 +392,24 @@ class ShortcutsTest(unittest.TestCase):
         entry = self.run_writer(dict(self.game(), launch='', launchRecord=record_id, launchSeen=1))[APPID]
         self.assertEqual('-dx12', entry['LaunchOptions'])
 
+    def test_live_delivered_launch_options_do_not_revert_later_steam_edits(self):
+        self.run_writer(self.game())
+        # Live toggle delivered '-nointro' to Steam; Steam exits with '-nointro'.
+        self.steam_edits(LaunchOptions='-nointro')
+        entry = self.run_writer(dict(self.game(), launch='-nointro', launchLive=True))[APPID]
+        self.assertEqual('-nointro', entry['LaunchOptions'])
+        self.assertEqual('-nointro', self.record()['games'][str(APPID)]['app']['LaunchOptions'])
+
+        # Fresh game: live toggle delivers '-nointro', then user clears back to '' in Steam before exit.
+        self.run_writer(self.game())
+        self.steam_edits(LaunchOptions='')
+        entry = self.run_writer(dict(self.game(), launch='-nointro', launchLive=True))[APPID]
+        self.assertEqual('', entry['LaunchOptions'])
+        rec = self.record()['games'][str(APPID)]
+        self.assertEqual('-nointro', rec['app']['LaunchOptions'])
+        self.assertEqual('', rec['steam']['LaunchOptions'])
+        self.assertGreaterEqual(rec['launchRev'], 1)
+
 
 if __name__ == '__main__':
     unittest.main()

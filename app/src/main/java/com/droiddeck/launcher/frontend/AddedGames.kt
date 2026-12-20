@@ -31,7 +31,6 @@ object AddedGames {
         val exeUncertain: Boolean = false,
         val launchOptions: String = "",
         val launchOptionsCleared: Boolean = false,
-        val launchSeen: Pair<String, Int>? = null,
         val single: Boolean = false,
         val linux: Boolean = false,
         val steamProgram: Boolean = true,
@@ -538,24 +537,17 @@ object AddedGames {
             val steamProgram = candidates.firstOrNull()?.let { canonical(it) == canonical(exe) } ?: true ||
                 SessionPrefs.addedGameAdopted(context, folder.path, "Exe")?.let { canonical(File(it)) == canonical(exe) } == true
             val steamId = config?.takeIf { steamProgram }?.let { steamRoute(it, appId) }
-            val (launchOptions, launchOptionsCleared, launchSeen) = synchronized(launchLock) {
+            val (launchOptions, launchOptionsCleared) = synchronized(launchLock) {
                 when {
-                    sidecar == null -> Triple(
-                        SessionPrefs.addedGameLaunch(context, folder.path),
-                        SessionPrefs.isAddedGameLaunchCleared(context, folder.path),
-                        SessionPrefs.addedGamePendingLaunchSeen(context, folder.path),
-                    )
-                    sidecar.store == Store.UBISOFT -> Triple(
-                        com.droiddeck.launcher.stores.ubisoft.UbisoftConnect.launchOptions(context),
-                        false,
-                        null,
-                    )
-                    sidecar.store == Store.EA -> Triple(
-                        SessionPrefs.addedGameLaunch(context, folder.path),
-                        SessionPrefs.isAddedGameLaunchCleared(context, folder.path),
-                        null,
-                    )
-                    else -> Triple("", false, null)
+                    sidecar == null ->
+                        SessionPrefs.addedGameLaunch(context, folder.path) to
+                            SessionPrefs.isAddedGameLaunchCleared(context, folder.path)
+                    sidecar.store == Store.UBISOFT ->
+                        com.droiddeck.launcher.stores.ubisoft.UbisoftConnect.launchOptions(context) to false
+                    sidecar.store == Store.EA ->
+                        SessionPrefs.addedGameLaunch(context, folder.path) to
+                            SessionPrefs.isAddedGameLaunchCleared(context, folder.path)
+                    else -> "" to false
                 }
             }
             out.add(Game(folder, name, exe, guestExe, guestDir, appId,
@@ -564,7 +556,6 @@ object AddedGames {
                 exeUncertain = sidecar == null && chosen == null && adopted == null && ranking.uncertain,
                 launchOptions = launchOptions,
                 launchOptionsCleared = launchOptionsCleared,
-                launchSeen = launchSeen,
                 single = single != null, steamProgram = steamProgram,
                 linux = sidecar?.extra?.get(com.droiddeck.launcher.stores.StoreGameSidecar.PLATFORM) == com.droiddeck.launcher.stores.StoreGameSidecar.LINUX))
         }
@@ -606,40 +597,6 @@ object AddedGames {
     }.getOrNull()
 
     internal val launchLock = Any()
-
-    internal fun recordLiveLaunchOptions(config: File?, appId: Long, options: String): Boolean {
-        if (config == null) return false
-        synchronized(launchLock) {
-            return runCatching {
-                val file = File(config, ".droiddeck-shortcuts.json")
-                if (!file.isFile) return true
-                val root = JSONObject(file.readText())
-                val entry = root.optJSONObject("games")?.optJSONObject((appId and 0xFFFFFFFFL).toString()) ?: return true
-                entry.optJSONObject("app")?.put("LaunchOptions", options)
-                entry.optJSONObject("steam")?.put("LaunchOptions", options)
-                val launchRev = entry.optInt("launchRev", 0)
-                if (launchRev > 0) entry.put("launchApplied", launchRev)
-                val tmp = File.createTempFile(".droiddeck-shortcuts.", ".tmp", config)
-                try {
-                    tmp.writeText(root.toString())
-                    try {
-                        java.nio.file.Files.move(
-                            tmp.toPath(),
-                            file.toPath(),
-                            java.nio.file.StandardCopyOption.ATOMIC_MOVE,
-                            java.nio.file.StandardCopyOption.REPLACE_EXISTING,
-                        )
-                    } catch (_: java.nio.file.AtomicMoveNotSupportedException) {
-                        java.nio.file.Files.move(tmp.toPath(), file.toPath(), java.nio.file.StandardCopyOption.REPLACE_EXISTING)
-                    }
-                } catch (e: Throwable) {
-                    tmp.delete()
-                    throw e
-                }
-                true
-            }.getOrDefault(false)
-        }
-    }
 
     private fun shortcutRecordWithId(config: File, appId: Long): Pair<String?, JSONObject>? = runCatching {
         val root = JSONObject(File(config, ".droiddeck-shortcuts.json").readText())
@@ -718,34 +675,53 @@ object AddedGames {
     fun writeListing(context: Context, games: List<Game>,
         extra: List<JSONObject> = listOfNotNull(com.droiddeck.launcher.stores.epic.EpicClient.steamListing(context))): File {
         val file = listingFile(context).apply { parentFile?.mkdirs() }
-        val json = StringBuilder("[")
-        games.forEachIndexed { i, g ->
-            if (i > 0) json.append(',')
-            json.append("{\"name\":").append(quote(g.name)).append(",\"exe\":").append(quote(g.guestExe))
-                .append(",\"folder\":").append(quote(guestPath(context, g.folder) ?: g.guestDir))
-                .append(",\"dir\":").append(quote(g.guestDir)).append(",\"appid\":").append(g.appId)
-                .append(",\"seen\":").append(SessionPrefs.addedGameExeSeen(context, g.folder.path))
-            if (g.launchOptions.isNotEmpty()) json.append(",\"launch\":").append(quote(g.launchOptions))
-            if (g.source == Library.ADDED) {
-                g.launchSeen?.let { (recId, launchSeen) ->
-                    json.append(",\"launchRecord\":").append(quote(recId)).append(",\"launchSeen\":").append(launchSeen)
+        synchronized(listing) {
+            val launchState = synchronized(launchLock) {
+                games.associate { g ->
+                    g.folder.path to when (g.source) {
+                        Library.ADDED -> Triple(
+                            SessionPrefs.addedGameLaunch(context, g.folder.path),
+                            SessionPrefs.addedGamePendingLaunchSeen(context, g.folder.path),
+                            SessionPrefs.isAddedGameLaunchLiveDelivered(context, g.folder.path),
+                        )
+                        Store.EA.id -> Triple(
+                            SessionPrefs.addedGameLaunch(context, g.folder.path),
+                            null,
+                            SessionPrefs.isAddedGameLaunchLiveDelivered(context, g.folder.path),
+                        )
+                        else -> Triple(g.launchOptions, null, false)
+                    }
                 }
             }
-            if (g.source != Library.ADDED) json.append(",\"store\":").append(quote(g.source))
-            if (g.linux) json.append(",\"linux\":true")
-            if (!g.steamProgram) json.append(",\"route\":false")
-            val art = AddedGameArt.resolve(context, g)
-            val pieces = listOf("p" to art.portrait, "header" to art.header, "hero" to art.hero, "logo" to art.logo, "icon" to art.icon)
-                .mapNotNull { (k, f) -> f?.let { file -> artGuestPath(context, file)?.let { k to it } } }
-            if (pieces.isNotEmpty()) json.append(",\"art\":{").append(pieces.joinToString(",") { (k, v) -> quote(k) + ":" + quote(v) }).append('}')
-            json.append('}')
-        }
-        extra.forEachIndexed { i, entry ->
-            if (games.isNotEmpty() || i > 0) json.append(',')
-            json.append(entry.toString())
-        }
-        val text = json.append(']').toString()
-        synchronized(listing) {
+            val json = StringBuilder("[")
+            games.forEachIndexed { i, g ->
+                if (i > 0) json.append(',')
+                val (launch, launchSeen, launchLive) = launchState.getValue(g.folder.path)
+                json.append("{\"name\":").append(quote(g.name)).append(",\"exe\":").append(quote(g.guestExe))
+                    .append(",\"folder\":").append(quote(guestPath(context, g.folder) ?: g.guestDir))
+                    .append(",\"dir\":").append(quote(g.guestDir)).append(",\"appid\":").append(g.appId)
+                    .append(",\"seen\":").append(SessionPrefs.addedGameExeSeen(context, g.folder.path))
+                if (launch.isNotEmpty()) json.append(",\"launch\":").append(quote(launch))
+                if (g.source == Library.ADDED) {
+                    launchSeen?.let { (recId, rev) ->
+                        json.append(",\"launchRecord\":").append(quote(recId)).append(",\"launchSeen\":").append(rev)
+                    }
+                }
+                if (launchLive) json.append(",\"launchLive\":true")
+                if (g.source != Library.ADDED) json.append(",\"store\":").append(quote(g.source))
+                if (g.linux) json.append(",\"linux\":true")
+                if (!g.steamProgram) json.append(",\"route\":false")
+                val art = AddedGameArt.resolve(context, g)
+                val pieces = listOf("p" to art.portrait, "header" to art.header, "hero" to art.hero, "logo" to art.logo, "icon" to art.icon)
+                    .mapNotNull { (k, f) -> f?.let { file -> artGuestPath(context, file)?.let { k to it } } }
+                if (pieces.isNotEmpty()) json.append(",\"art\":{").append(pieces.joinToString(",") { (k, v) -> quote(k) + ":" + quote(v) }).append('}')
+                json.append('}')
+            }
+            extra.forEachIndexed { i, entry ->
+                if (games.isNotEmpty() || i > 0) json.append(',')
+                json.append(entry.toString())
+            }
+            val text = json.append(']').toString()
             val partial = File(file.parentFile, file.name + ".part")
             try {
                 partial.writeText(text)

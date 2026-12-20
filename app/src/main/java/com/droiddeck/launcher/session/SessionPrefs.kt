@@ -1853,6 +1853,7 @@ object SessionPrefs {
         prefs(context).edit()
             .putString("addedLaunch:$folderPath", trimmed)
             .putBoolean("addedLaunchCleared:$folderPath", trimmed.isEmpty())
+            .putBoolean("addedLaunchLive:$folderPath", false)
             .apply()
     }
 
@@ -1874,8 +1875,14 @@ object SessionPrefs {
         return addedGameLaunchSeen(context, folderPath)
     }
 
-    fun markAddedGameLaunchSeenDelivered(context: Context, folderPath: String) {
-        prefs(context).edit().putBoolean("addedLaunchSeenPending:$folderPath", false).apply()
+    fun isAddedGameLaunchLiveDelivered(context: Context, folderPath: String): Boolean =
+        prefs(context).getBoolean("addedLaunchLive:$folderPath", false)
+
+    fun markAddedGameLaunchLiveDelivered(context: Context, folderPath: String) {
+        prefs(context).edit()
+            .putBoolean("addedLaunchSeenPending:$folderPath", false)
+            .putBoolean("addedLaunchLive:$folderPath", true)
+            .apply()
     }
 
     fun adoptAddedGameLaunch(context: Context, folderPath: String, value: String, recordId: String?, rev: Int) {
@@ -1884,6 +1891,7 @@ object SessionPrefs {
             putString("addedAdopted:LaunchOptions:$folderPath", value)
             putString("addedLaunch:$folderPath", trimmed)
             putBoolean("addedLaunchCleared:$folderPath", trimmed.isEmpty())
+            putBoolean("addedLaunchLive:$folderPath", false)
             if (rev > 0 && !recordId.isNullOrEmpty()) {
                 putString("addedLaunchSeenRec:$folderPath", recordId)
                 putInt("addedLaunchSeenRev:$folderPath", rev)
