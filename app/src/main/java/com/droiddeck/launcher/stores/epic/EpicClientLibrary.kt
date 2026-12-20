@@ -243,9 +243,11 @@ internal object EpicClientLibrary {
             val previous = before.optJSONObject(appName)
             if (previous != null && previous.optString("folder") != folder.path) {
                 val oldFolder = File(previous.optString("folder"))
-                StoreGameSidecar.read(oldFolder)?.takeIf { it.store == Store.EPIC && it.extra["clientManaged"] == "true" }?.let {
-                    StoreGameSidecar.file(oldFolder).delete()
-                    File(oldFolder, StoreLaunch.LAUNCHER).delete()
+                synchronized(StoreLaunch.launcherLock) {
+                    StoreGameSidecar.read(oldFolder)?.takeIf { it.store == Store.EPIC && it.extra["clientManaged"] == "true" }?.let {
+                        StoreGameSidecar.file(oldFolder).delete()
+                        File(oldFolder, StoreLaunch.LAUNCHER).delete()
+                    }
                 }
                 AddedExes.drop(app, oldFolder.path)
                 SessionPrefs.addedGameStoredAppId(app, oldFolder.path)?.let { SteamLiveShortcuts.remove(app, it) }
@@ -263,9 +265,11 @@ internal object EpicClientLibrary {
             ), commandArgs(item.optString("LaunchCommand")))
             val sidecarChanged = existing?.toJson()?.toString(2) != next.toJson().toString(2)
             val launcher = File(folder, StoreLaunch.LAUNCHER)
-            if (sidecarChanged || runCatching { launcher.readText() }.getOrNull() != StoreLaunch.launcherText(next)) {
-                StoreLaunch.writeLauncher(folder, next)
-                next.write(folder)
+            synchronized(StoreLaunch.launcherLock) {
+                if (sidecarChanged || runCatching { launcher.readText() }.getOrNull() != StoreLaunch.launcherText(next)) {
+                    StoreLaunch.writeLauncher(folder, next)
+                    next.write(folder)
+                }
             }
             if (addedExes.none { it.folder == folder.path && it.exe == executable.path && !it.picked }) {
                 AddedExes.put(app, AddedExes.Entry(folder.path, executable.path, picked = false))
@@ -283,10 +287,12 @@ internal object EpicClientLibrary {
             if (!scanComplete) { before.optJSONObject(name)?.let { after.put(name, it) }; continue }
             val record = before.optJSONObject(name) ?: continue
             val folder = File(record.optString("folder"))
-            val sidecar = StoreGameSidecar.read(folder)
-            if (sidecar?.store == Store.EPIC && sidecar.extra["clientManaged"] == "true") {
-                StoreGameSidecar.file(folder).delete()
-                File(folder, StoreLaunch.LAUNCHER).delete()
+            synchronized(StoreLaunch.launcherLock) {
+                val sidecar = StoreGameSidecar.read(folder)
+                if (sidecar?.store == Store.EPIC && sidecar.extra["clientManaged"] == "true") {
+                    StoreGameSidecar.file(folder).delete()
+                    File(folder, StoreLaunch.LAUNCHER).delete()
+                }
             }
             AddedExes.drop(app, folder.path)
             SessionPrefs.addedGameStoredAppId(app, folder.path)?.let { SteamLiveShortcuts.remove(app, it) }

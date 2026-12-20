@@ -200,7 +200,7 @@ object StoreLaunch {
             val folder = StoreInstallRoot.gameFolders(app).firstOrNull { f -> StoreGameSidecar.read(f)?.let { it.store == Store.EPIC && it.id == id } == true }
             val sidecar = folder?.let {
                 synchronized(launcherLock) {
-                    StoreGameSidecar.read(it)?.also { current -> refreshLauncher(it, current) }
+                    StoreGameSidecar.read(it)?.also { current -> runCatching { refreshLauncher(it, current) } }
                 }
             }
             val options = sidecar?.epic

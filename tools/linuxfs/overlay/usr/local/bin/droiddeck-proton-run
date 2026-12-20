@@ -382,6 +382,10 @@ def split_words(text):
         return (text or "").split()
 
 
+RESERVED_OPTION_ENV_PREFIXES = ("DROIDDECK_XBOX_", "XODUS_")
+RESERVED_OPTION_ENV_NAMES = frozenset({"DD_LAUNCH_DIR"})
+
+
 def split_options(text):
     words = split_words(text)
     if "%command%" not in words:
@@ -390,7 +394,9 @@ def split_options(text):
     env = {}
     for word in words[:at]:
         name, equals, value = word.partition("=")
-        if equals and re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", name):
+        if equals and re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", name) \
+                and not name.startswith(RESERVED_OPTION_ENV_PREFIXES) \
+                and name not in RESERVED_OPTION_ENV_NAMES:
             env[name] = value
     return env, words[at + 1:]
 

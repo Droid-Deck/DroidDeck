@@ -962,6 +962,10 @@ class ProtonRunTest(Temp):
         self.assertEqual(split(""), ({}, []))
         self.assertEqual(split("-windowed -w 1280"), ({}, ["-windowed", "-w", "1280"]))
         self.assertEqual(split("A=1 B=\"x y\" gamemoderun %command% -dx12"), ({"A": "1", "B": "x y"}, ["-dx12"]))
+        self.assertEqual(
+            split("DROIDDECK_XBOX_ACTIVE=1 XODUS_SOCKET=/tmp/x DD_LAUNCH_DIR=/tmp DXVK_HUD=fps %command% -windowed"),
+            ({"DXVK_HUD": "fps"}, ["-windowed"]),
+        )
         self.assertEqual(split("\"unterminated -x"), ({}, ["\"unterminated", "-x"]))
 
 
