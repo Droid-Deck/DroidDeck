@@ -12,18 +12,20 @@ index 4134e9b..e1e54c9 100644
  
  #ifdef FOSSILIZE_REPLAYER_SPIRV_VAL
  #include "spirv-tools/libspirv.hpp"
-@@ -3814,6 +3817,102 @@ static void log_faulty_pipelines(ExternalReplayer &replayer)
+@@ -3814,6 +3817,103 @@ static void log_faulty_pipelines(ExternalReplayer &replayer)
  	                     &ExternalReplayer::get_faulty_raytracing_pipelines, "raytracing");
  }
  
 +static bool copy_file_contents(const std::string &from, const std::string &to)
 +{
 +	std::ifstream in(from, std::ios::binary);
-+	if (!in)
-+		return false;
 +	std::ofstream out(to, std::ios::binary | std::ios::trunc);
-+	out << in.rdbuf();
-+	return bool(out.flush());
++	if (!in || !out)
++		return false;
++	if (in.peek() != std::char_traits<char>::eof())
++		out << in.rdbuf();
++	out.close();
++	return !in.bad() && !out.fail();
 +}
 +
 +static bool is_hex_name(const std::string &text)
@@ -107,8 +109,7 @@ index 4134e9b..e1e54c9 100644
 +		if (usable.empty() || merge_parts_into(target, usable))
 +			continue;
 +		for (auto &path : usable)
-+			if (!merge_parts_into(target, { path }))
-+				rename(path.c_str(), (path + ".bad").c_str());
++			merge_parts_into(target, { path });
 +	}
 +}
 +
