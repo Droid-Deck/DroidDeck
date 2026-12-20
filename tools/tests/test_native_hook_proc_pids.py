@@ -48,6 +48,10 @@ static void show(const char *what, int fd) {
     printf("-\n");
     return;
   }
+  if ((fcntl(fd, F_GETFL) & O_ACCMODE) != O_RDONLY) {
+    fprintf(stderr, "%s: expected a read-only descriptor\n", what);
+    exit(6);
+  }
   unsigned char buf[4096];
   ssize_t n;
   int any = 0;
@@ -67,6 +71,9 @@ int main(int argc, char **argv) {
       snprintf(map, sizeof(map), "%s=%d", argv[i] + 5, (int)getpid());
       setenv("DD_TEST_PIDS", map, 1);
     } else if (strncmp(argv[i], "readonly:", 9) == 0) {
+      int spare = dup(STDERR_FILENO);
+      if (spare < 0) return 1;
+      close(spare);
       int flags[] = {O_RDONLY, O_RDONLY | O_CLOEXEC, O_RDONLY | O_NONBLOCK | O_CLOEXEC};
       for (size_t n = 0; n < sizeof(flags) / sizeof(*flags); n++) {
         int fd = open(argv[i] + 9, flags[n]);
@@ -81,6 +88,9 @@ int main(int argc, char **argv) {
             write(copy, "x", 1) != -1 || errno != EBADF || read(fd, &c, 1) != 1) return 2;
         close(copy);
         close(fd);
+        int next = dup(STDERR_FILENO);
+        if (next != spare) return 3;
+        close(next);
       }
     } else if (strncmp(argv[i], "lastfd:", 7) == 0) {
       struct rlimit limit;
