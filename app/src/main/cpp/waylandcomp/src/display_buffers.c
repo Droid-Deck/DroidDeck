@@ -122,6 +122,13 @@ static void entry_free(struct entry *e) {
     free(e);
 }
 
+static void peer_evict_oldest(struct peer *p) {
+    struct entry *e, *oldest = NULL;
+    wl_list_for_each(e, &g_entries, link)
+        if (e->peer == p) oldest = e;
+    if (oldest) entry_free(oldest);
+}
+
 static AHardwareBuffer *allocate_ubwc(uint32_t w, uint32_t h, uint32_t format, uint32_t stride, int *fd, uint64_t *size) {
     const uint64_t tiers[2] = {SC_LAYER_AHB_USAGE_VENDOR_UBWC, 0};
     for (int i = 0; i < 2; i++) {
@@ -241,8 +248,10 @@ static void handle_alloc(struct peer *p, const struct display_buffers_request *q
                                   : q->offset == 0 && q->size >= (uint64_t)q->stride * q->height &&
                                     q->size <= (uint64_t)q->stride * DISPLAY_BUFFERS_MAX_SIDE;
     const int wanted = compressed ? g_ubwc_promised : g_zero_copy;
-    if (sane && wanted && ahb_swapchain_advertised() && p->count < DISPLAY_BUFFERS_MAX_PER_CLIENT)
+    if (sane && wanted && ahb_swapchain_advertised()) {
+        if (p->count >= DISPLAY_BUFFERS_MAX_PER_CLIENT) peer_evict_oldest(p);
         ahb = compressed ? allocate_ubwc(q->width, q->height, format, q->stride, &fd, &need) : allocate(q, format, &fd);
+    }
     if (ahb && fstat(fd, &st) == 0) e = calloc(1, sizeof(*e));
     if (e) {
         e->id = r.id = g_next_id++;
@@ -279,7 +288,7 @@ static void handle_alloc(struct peer *p, const struct display_buffers_request *q
         static int refused_limit_logged;
         uint32_t reason = !sized ? 1u : !sane ? 2u : !wanted ? 3u :
                           !ahb_swapchain_advertised() ? 4u :
-                          p->count >= DISPLAY_BUFFERS_MAX_PER_CLIENT ? 5u : 6u;
+                          6u;
         int seen = 0;
         for (unsigned i = 0; i < refused_count; i++) {
             if (refused[i].pid == p->pid && refused[i].width == q->width && refused[i].height == q->height &&
@@ -304,7 +313,6 @@ static void handle_alloc(struct peer *p, const struct display_buffers_request *q
                               reason == 2 ? "size/offset/layout sanity check failed" :
                               reason == 3 ? "zero-copy or UBWC offering is disabled" :
                               reason == 4 ? "AHardwareBuffer swapchain is not advertised" :
-                              reason == 5 ? "per-client allocation limit reached" :
                                             "gralloc allocation/fd/size validation failed";
             droiddeck_log(compressed ? "error" : "layer",
                           "display buffers: allocation refused for pid %d: %s; request %ux%u %c%c%c%c %s stride=%u offset=%u size=%llu modifier=0x%llx (client has %d allocations)",
