@@ -373,8 +373,9 @@ object AutoComponents {
                     val ids = games.getJSONArray(key)
                     for (i in 0 until ids.length()) {
                         val id = ids.getString(i)
-                        revisions.put(id, maxOf(before?.optInt(id, 0) ?: 0, required[id] ?: 0))
-                        val dlls = if (id in natives) natives[id]?.takeIf { it.isNotEmpty() }?.let { JSONArray(it) }
+                        val savedRevision = before?.optInt(id, 0) ?: 0
+                        revisions.put(id, maxOf(savedRevision, required[id] ?: 0))
+                        val dlls = if (id in natives && (required[id] ?: 0) >= savedRevision) natives[id]?.takeIf { it.isNotEmpty() }?.let { JSONArray(it) }
                             else saved?.optJSONObject("native")?.optJSONArray(id)
                         dlls?.let { native.put(id, it) }
                     }

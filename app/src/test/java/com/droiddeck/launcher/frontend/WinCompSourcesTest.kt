@@ -513,6 +513,21 @@ class WinCompSourcesTest {
         assertFalse(native().has(dotnet.name))
     }
 
+    @Test fun anOlderCatalogKeepsTheNativeDllsOfANewerPendingRevision() = withFakeWorker {
+        val installer = WinComponents.Step("install_exe", JSONObject().put("action", "install_exe").put("url", "https://download.microsoft.com/dotNetFx40_Full_x86_x64.exe"))
+        val step = WinComponents.Step("override_dll", JSONObject().put("action", "override_dll").put("dll", "mscoree").put("type", "native"))
+        val newer = WinComponents.Component("dotnet40", "", "", "ready", emptyList(), listOf(installer, step), revision = 1)
+        val older = WinComponents.Component("dotnet40", "", "", "ready", emptyList(), listOf(installer), revision = 0)
+        val pending = File(com.droiddeck.launcher.runtime.LinuxRuntime.rootDir(app), "root/.config/droiddeck/wincomponents-pending.json")
+        fun native() = JSONObject(pending.readText()).getJSONObject("native")
+        AutoComponents.Pending.add(app, "4242", listOf(newer.name), mapOf(newer.name to 1), AutoComponents.Pending.native(mapOf(newer.name to newer)))
+        AutoComponents.Pending.update(app, "other", mapOf(older.name to 0), AutoComponents.Pending.native(mapOf(older.name to older))) { listOf(older.name) }
+        assertEquals(1, AutoComponents.Pending.revision(app, newer.name))
+        assertEquals(listOf("mscoree"), native().getJSONArray(newer.name).let { a -> (0 until a.length()).map { a.getString(it) } })
+        AutoComponents.Pending.update(app, "other", mapOf(older.name to 1), mapOf(older.name to emptyList<String>())) { listOf(older.name) }
+        assertFalse(native().has(newer.name))
+    }
+
     @Test fun manualRepairKeepsPendingWhenCatalogIsOlderThanRequestedRevision() = withFakeWorker {
         val repair = WinComponents.Component("vcredist2010_dll", "", "", "ready", emptyList(), emptyList(), revision = 1)
         AutoComponents.catalogOf = { _, _ -> catalog3 + repair }
