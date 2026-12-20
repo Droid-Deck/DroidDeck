@@ -81,6 +81,12 @@ public final class RuntimeFileTree {
             "proc", "root", "run", "sbin", "sys", "tmp", "usr", "var"));
 
     static java.util.List<String> userPaths(File tree) throws IOException {
+        java.util.List<String> paths = builtinUserPaths(tree);
+        paths.addAll(customPreservePaths(tree));
+        return dedupeOverlappingPaths(paths);
+    }
+
+    private static java.util.List<String> builtinUserPaths(File tree) throws IOException {
         java.util.List<String> paths = new java.util.ArrayList<>(java.util.Arrays.asList(
                 "root", "home/linuxbrew", "opt/appimages/user", "opt/droiddeck-apps", "opt/droiddeck/wincomponents"));
         for (String n : children(new File(tree, "usr/local/share/applications"))) {
@@ -106,8 +112,7 @@ public final class RuntimeFileTree {
             if (hasMenu && !exists(new File(tree, "opt/appimages/" + id + ".AppImage").toPath()))
                 paths.add(n);
         }
-        paths.addAll(customPreservePaths(tree));
-        return dedupeOverlappingPaths(paths);
+        return paths;
     }
 
     static java.util.List<String> customPreservePaths(File tree) throws IOException {
@@ -250,8 +255,14 @@ public final class RuntimeFileTree {
     }
 
     private static java.util.Set<String> userPaths(File from, File to) throws IOException {
-        java.util.Set<String> paths = new java.util.LinkedHashSet<>(userPaths(from));
-        paths.addAll(userPaths(to));
+        java.util.Set<String> paths = new java.util.LinkedHashSet<>(builtinUserPaths(from));
+        paths.addAll(builtinUserPaths(to));
+        for (String rel : customPreservePaths(from)) {
+            if (hasValidParents(to, rel)) paths.add(rel);
+        }
+        for (String rel : customPreservePaths(to)) {
+            if (hasValidParents(from, rel)) paths.add(rel);
+        }
         return new java.util.LinkedHashSet<>(dedupeOverlappingPaths(paths));
     }
 
