@@ -153,6 +153,7 @@ import com.droiddeck.launcher.ui.DrawerActions
 import com.droiddeck.launcher.ui.LoadingOverlay
 import com.droiddeck.launcher.ui.SessionDrawer
 import com.droiddeck.launcher.ui.SessionPausedOverlay
+import com.droiddeck.launcher.ui.TrackingRecoveryView
 import com.droiddeck.launcher.ui.SecondScreenPresentation
 import com.droiddeck.launcher.ui.BottomPageActions
 import com.droiddeck.launcher.ui.DroidDeckTheme
@@ -869,6 +870,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
     private var thawing by mutableStateOf(false)
     private var thawImage by mutableStateOf<androidx.compose.ui.graphics.ImageBitmap?>(null)
     private var trackingRecovery by mutableStateOf<TrackingRecovery?>(null)
+    private var recoveryInput by mutableStateOf<TrackingRecoveryView?>(null)
     private var glasses3dForVr = false
     private var ended = false
     private var glassesPresent = false
@@ -1502,9 +1504,13 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
                 if (phonePanel) GlassesPhonePanel(glasses, steamVrStatus == SteamVr.Status.RUNNING, headTracking)
                 if (trackingRecovery != null && !drawerOpen && !pcKeyboardOpen && !loading.visible) {
                     androidx.compose.ui.viewinterop.AndroidView(
-                        factory = { com.droiddeck.launcher.ui.TrackingRecoveryView(it, onSettings = ::openGlassesSettings) },
+                        factory = { TrackingRecoveryView(it, onSettings = ::openGlassesSettings) },
                         modifier = Modifier.fillMaxSize(),
-                        update = { it.update(trackingRecovery, !glassesOutputActive && glasses.usable && glasses.sbs) },
+                        update = {
+                            it.update(trackingRecovery, !glassesOutputActive && glasses.usable && glasses.sbs)
+                            routeRecoveryInput(it.takeIf { view -> view.childCount > 0 })
+                        },
+                        onRelease = { if (recoveryInput === it) routeRecoveryInput(null) },
                     )
                 }
                 if (!phonePanel && trackingRecovery == null && GlassesRendering.usesGlasses(glasses, glassesOutputActive, steamVrStatus == SteamVr.Status.RUNNING) &&
@@ -1628,10 +1634,10 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
                         runCatching { com.droiddeck.launcher.session.TelemetryOutput.applyAutomatic(this@SessionActivity, nextGame) }
                     }
                 }
-                LaunchedEffect(drawerOpen, menuOwnsController, pcKeyboardOpen, achievementsOpen, gestureSettingsOpen, inputSettingsOpen, pipUi, SessionState.suspended, resumed, appTextFocus) {
+                LaunchedEffect(drawerOpen, menuOwnsController, pcKeyboardOpen, achievementsOpen, gestureSettingsOpen, inputSettingsOpen, pipUi, SessionState.suspended, resumed, appTextFocus, recoveryInput) {
                     updateOnScreenControls()
                     refreshAirTriggers()
-                    padBridge?.setInputEnabled(resumed && !menuOwnsController && !pcKeyboardOpen && !achievementsOpen && !gestureSettingsOpen && !inputSettingsOpen && !pipUi && !appTextFocus && !SessionState.suspended)
+                    padBridge?.setInputEnabled(resumed && recoveryInput == null && !menuOwnsController && !pcKeyboardOpen && !achievementsOpen && !gestureSettingsOpen && !inputSettingsOpen && !pipUi && !appTextFocus && !SessionState.suspended)
                     if (!drawerOpen && backTapOpenedDrawer) {
                         backTaps.cancel()
                         backQamInput.cancelTap()
@@ -4419,7 +4425,18 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         return dispatchSessionKeyEvent(normalized, orderedImeKey)
     }
 
-    private fun physicalInputAccepted() = resumed && !menuOwnsController && !pcKeyboardOpen && !achievementsOpen &&
+    private fun routeRecoveryInput(view: TrackingRecoveryView?) {
+        if (recoveryInput === view) return
+        releaseDrawerDirection()
+        if (view != null) {
+            releaseHeldGuestInput()
+            releasePads()
+            padBridge?.setInputEnabled(false)
+        }
+        recoveryInput = view
+    }
+
+    private fun physicalInputAccepted() = resumed && recoveryInput == null && !menuOwnsController && !pcKeyboardOpen && !achievementsOpen &&
         !inputSettingsOpen && !gestureSettingsOpen && !SessionState.suspended && !loading.visible
 
     private fun dispatchSessionKeyEvent(event: KeyEvent, orderedImeKey: Boolean): Boolean {
@@ -4439,6 +4456,12 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
                 }
                 return super.dispatchKeyEvent(event)
             }
+        }
+        if (event.keyCode != KeyEvent.KEYCODE_BACK) recoveryInput?.let { view ->
+            val key = com.droiddeck.launcher.input.JoyCon.normalize(event)
+            if (inputRouter != null && PadBridge.isControllerKeyEvent(key)) padBridge?.onKeyEvent(key)
+            view.navigate(key)
+            return true
         }
         if (penStream.holdsKey(event) || (penSettings.mode != SessionPrefs.PEN_TOUCH && PenStream.isPenKey(event))) return penStream.onKey(event)
         if (airTriggerInput?.onKey(event) { physicalInputAccepted() && !pipUi && !appTextFocus } == true) return true
@@ -4618,6 +4641,11 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
             padBridge?.setInputEnabled(false)
             padBridge?.onMotionEvent(event)
         }
+        if (recoveryInput != null && PadBridge.isControllerMotionEvent(event)) {
+            if (inputRouter != null) padBridge?.onMotionEvent(event)
+            if (event.actionMasked == MotionEvent.ACTION_MOVE) dispatchDrawerDirection(event)
+            return true
+        }
         if (menuOwnsController && PadBridge.isControllerMotionEvent(event)) {
             if (!drawerControllerActive) focusDrawer()
             drawerControllerActive = true
@@ -4754,6 +4782,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
             drawerDirectionDownTime, eventTime, action, drawerDirectionKey,
             repeatCount, 0, drawerDirectionDeviceId, 0, 0, InputDevice.SOURCE_DPAD,
         )
+        recoveryInput?.let { it.navigate(event); return }
         if (action == KeyEvent.ACTION_DOWN && repeatCount == 0) {
             Log.i(TAG, "drawer synthetic key=${KeyEvent.keyCodeToString(drawerDirectionKey)} viewFocused=${sessionOverlay.hasFocus()}")
         }
@@ -6666,7 +6695,8 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         pcKeyboardOpen && !drawerOpen && !achievementsOpen && !inputSettingsOpen && !pipUi && !glassesOutputActive && !touchEditorOpen && !wowChatOnTop
 
     private fun otherUiOwnsPointer(): Boolean =
-        pcKeyboardOpen || achievementsOpen || inputSettingsOpen || pipUi || glassesOutputActive || bottomOutputActive || touchEditorOpen || wowChatOnTop
+        pcKeyboardOpen || achievementsOpen || inputSettingsOpen || pipUi || glassesOutputActive || bottomOutputActive ||
+            touchEditorOpen || wowChatOnTop || trackingRecovery != null
 
     private fun appUiOwnsPointer(): Boolean = drawerOpen || otherUiOwnsPointer()
 

@@ -477,6 +477,7 @@ object Glasses {
             }
             if (command == VitureSdk.CONTROL_CARINA_RECENTER) SpatialTracking.invalidateOrigin(_settings.value.eyeHeightCm / 100f)
             readVitureDevice(sdk, next.copy(busy = false, error = null), allowHandoff)
+            if (command == VitureSdk.CONTROL_NATIVE_DOF && value == 0f) retryHostTrackingReadback(sdk, 2)
             if (command == VitureSdk.CONTROL_FILM) update { it.copy(sunblock = null) }
             if (originReset) SpatialTracking.recenter(false)
             if (command == VitureSdk.CONTROL_NATIVE_MODE || command == VitureSdk.CONTROL_NATIVE_DISPLAY) {
@@ -489,6 +490,16 @@ object Glasses {
         }
         updateImu()
         return rc == 0
+    }
+
+    private fun retryHostTrackingReadback(sdk: VitureDeviceLink, remaining: Int) {
+        val device = _state.value.viture ?: return
+        if (remaining == 0 || (device.nativeTrackingKnown && !device.nativeTracking)) return
+        handler.postDelayed({
+            if (link !== sdk || _state.value.viture !== device) return@postDelayed
+            readVitureDevice(sdk, allowHandoff = false)
+            retryHostTrackingReadback(sdk, remaining - 1)
+        }, 300)
     }
 
     private fun readVitureDevice(sdk: VitureDeviceLink, previous: VitureDeviceState? = _state.value.viture,
@@ -949,13 +960,16 @@ object Glasses {
 
     internal fun openVitureLink(device: UsbDevice, sdkAvailable: Boolean, openSdk: () -> GlassesLink?,
         openV2: () -> GlassesLink?, openLegacy: () -> GlassesLink?): GlassesLink? {
-        fun sdk() = if (sdkAvailable) openSdk() else null
-        fun direct() = when {
-            device.productId == VitureProtocol.PRO2_PRODUCT_ID -> openV2()
-            VitureProtocol.model(device.productId, null)?.needsSdk == false -> openLegacy()
-            else -> null
-        }
         val retry = failedSdkDevice == device && failedSdkDevice?.productId == device.productId
+        fun sdk() = if (sdkAvailable) openSdk() else null
+        fun direct(): GlassesLink? {
+            if (device.productId == VitureProtocol.PRO2_PRODUCT_ID) return openV2()
+            if (VitureProtocol.model(device.productId, null)?.needsSdk != false) return null
+            val legacy = openLegacy() ?: return null
+            if (!retry || legacy.hasImu) return legacy
+            legacy.close()
+            return null
+        }
         return if (retry) direct() ?: sdk() else sdk() ?: direct()
     }
 

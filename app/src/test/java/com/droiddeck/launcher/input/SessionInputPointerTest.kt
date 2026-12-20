@@ -1,9 +1,14 @@
 package com.droiddeck.launcher.input
 
+import android.hardware.input.InputManager
 import android.os.Looper
 import android.view.InputDevice
+import android.view.KeyCharacterMap
+import android.view.KeyEvent
 import android.view.MotionEvent
+import android.view.PointerIcon
 import android.view.SurfaceView
+import android.widget.FrameLayout
 import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.ui.geometry.Offset
@@ -11,6 +16,8 @@ import com.droiddeck.launcher.SessionActivity
 import com.droiddeck.launcher.glasses.TrackingRecovery
 import com.droiddeck.launcher.session.SessionService
 import com.droiddeck.launcher.session.SessionState
+import com.droiddeck.launcher.ui.TrackingRecoveryView
+import com.droiddeck.launcher.wayland.CompositorHost
 import com.droiddeck.launcher.wayland.WaylandCompositor
 import org.junit.After
 import org.junit.Assert.*
@@ -23,6 +30,7 @@ import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.Implementation
 import org.robolectric.annotation.Implements
+import org.robolectric.shadows.InputDeviceBuilder
 import org.robolectric.util.ReflectionHelpers
 import java.time.Duration
 import java.util.Collections
@@ -279,16 +287,73 @@ class SessionInputPointerTest {
         state<Boolean>("resumed").value = true
         val recovery = state<TrackingRecovery?>("trackingRecovery")
         fun sessionOwnsInput() = ReflectionHelpers.callInstanceMethod<Boolean>(activity, "sessionOwnsInput")
+        val root = FrameLayout(activity)
+        ReflectionHelpers.setField(activity, "sessionRoot", root)
+        fun pointer(): PointerIcon? {
+            val shown = ReflectionHelpers.callInstanceMethod<Boolean>(activity, "appUiOwnsPointer")
+            ReflectionHelpers.callInstanceMethod<Unit>(activity, "applyPlatformPointer",
+                ReflectionHelpers.ClassParameter.from(Boolean::class.javaPrimitiveType, shown))
+            return root.pointerIcon
+        }
 
         assertTrue(sessionOwnsInput())
+        assertSame(PointerIcon.getSystemIcon(activity, PointerIcon.TYPE_NULL), pointer())
         recovery.value = TrackingRecovery.READ_ERROR
+        assertNull(pointer())
         assertFalse(sessionOwnsInput())
         assertFalse(captured(MotionEvent.ACTION_BUTTON_PRESS, MotionEvent.BUTTON_PRIMARY))
         assertTrue(CompositorShadow.events.isEmpty())
         recovery.value = null
+        assertSame(PointerIcon.getSystemIcon(activity, PointerIcon.TYPE_NULL), pointer())
         assertTrue(sessionOwnsInput())
         assertTrue(captured(MotionEvent.ACTION_BUTTON_PRESS, MotionEvent.BUTTON_PRIMARY))
         assertTrue(captured(MotionEvent.ACTION_BUTTON_RELEASE, MotionEvent.BUTTON_PRIMARY))
+    }
+
+    @Test
+    @Config(sdk = [34], shadows = [PadBridgeRoutingTest.RegisteredKeyEvent::class, PadBridgeRoutingTest.RegisteredMotionEvent::class])
+    fun recoveryTakesKeyboardAndGamepadInputUntilDismissed() {
+        val pad = InputDeviceBuilder.newBuilder().setId(91).setName("Xbox").setDescriptor("recovery-pad")
+            .setExternal(true).setSources(InputDevice.SOURCE_GAMEPAD or InputDevice.SOURCE_JOYSTICK)
+            .setKeyCharacterMap(KeyCharacterMap.load(KeyCharacterMap.VIRTUAL_KEYBOARD)).build()
+        shadowOf(activity.getSystemService(InputManager::class.java)).addInputDevice(pad)
+        fun key(code: Int, controller: Boolean = false) {
+            for (action in listOf(KeyEvent.ACTION_DOWN, KeyEvent.ACTION_UP)) {
+                assertTrue(activity.dispatchKeyEvent(KeyEvent(1, 2, action, code, 0, 0, if (controller) pad.id else -1,
+                    0, 0, if (controller) InputDevice.SOURCE_GAMEPAD else InputDevice.SOURCE_KEYBOARD)))
+            }
+        }
+        fun route(view: TrackingRecoveryView?) = ReflectionHelpers.callInstanceMethod<Unit>(activity,
+            "routeRecoveryInput", ReflectionHelpers.ClassParameter.from(TrackingRecoveryView::class.java, view))
+        val actions = mutableListOf<String>()
+        val view = TrackingRecoveryView(activity, onSettings = { actions += "settings" }, onRetry = { actions += "retry" })
+        view.update(TrackingRecovery.READ_ERROR, false)
+        val started = CompositorHost.isStarted
+        ReflectionHelpers.setStaticField(CompositorHost::class.java, "started", true)
+        try {
+            ReflectionHelpers.getField<HeldInput>(activity, "heldKeys").set(8, 17, true)
+            route(view)
+            assertEquals(17 to 0, CompositorShadow.keys.last())
+            CompositorShadow.keys.clear()
+            key(KeyEvent.KEYCODE_TAB)
+            key(KeyEvent.KEYCODE_ENTER)
+            key(KeyEvent.KEYCODE_DPAD_LEFT, true)
+            key(KeyEvent.KEYCODE_BUTTON_A, true)
+            val motion = MotionEvent.obtain(0, 1, MotionEvent.ACTION_MOVE, 1,
+                arrayOf(MotionEvent.PointerProperties().apply { id = 0 }),
+                arrayOf(MotionEvent.PointerCoords().apply { setAxisValue(MotionEvent.AXIS_HAT_X, 1f) }),
+                0, 0, 1f, 1f, pad.id, 0, InputDevice.SOURCE_JOYSTICK, 0)
+            try { assertTrue(activity.dispatchGenericMotionEvent(motion)) } finally { motion.recycle() }
+            key(KeyEvent.KEYCODE_BUTTON_A, true)
+            assertEquals(listOf("settings", "retry", "settings"), actions)
+            assertTrue(CompositorShadow.keys.isEmpty())
+            route(null)
+            key(KeyEvent.KEYCODE_ENTER)
+            assertEquals(listOf(28 to 1, 28 to 0), CompositorShadow.keys)
+        } finally {
+            route(null)
+            ReflectionHelpers.setStaticField(CompositorHost::class.java, "started", started)
+        }
     }
 
     @Test fun holdingTheMiddleButtonOfACapturedMouseOpensTheMenu() {

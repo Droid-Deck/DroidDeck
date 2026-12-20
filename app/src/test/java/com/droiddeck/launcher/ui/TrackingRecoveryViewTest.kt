@@ -2,6 +2,7 @@ package com.droiddeck.launcher.ui
 
 import android.graphics.Bitmap
 import android.graphics.Canvas
+import android.view.KeyEvent
 import android.view.View
 import android.widget.Button
 import androidx.compose.ui.graphics.toArgb
@@ -102,6 +103,25 @@ class TrackingRecoveryViewTest {
         }
         assertEquals(3, retries)
         assertEquals(3, settings)
+    }
+
+    @Test fun activationNeedsAMatchingPressOnTheCurrentCardAndFiresOnceInStereo() {
+        val actions = mutableListOf<String>()
+        val view = TrackingRecoveryView(RuntimeEnvironment.getApplication(), onSettings = { actions += "settings" },
+            onRetry = { actions += "retry" }, onRecenter = { actions += "recenter" })
+        val down = KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_BUTTON_A)
+        val up = KeyEvent(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_BUTTON_A)
+        view.update(TrackingRecovery.READ_ERROR, true)
+        view.navigate(up)
+        view.navigate(down)
+        view.navigate(KeyEvent.changeFlags(up, KeyEvent.FLAG_CANCELED))
+        view.navigate(down)
+        view.update(TrackingRecovery.RECENTER, true)
+        view.navigate(up)
+        assertTrue(actions.isEmpty())
+        view.navigate(down)
+        view.navigate(up)
+        assertEquals(listOf("recenter"), actions)
     }
 
     @Test fun recenterIsAvailableInBothEyesOnlyWhenTrackingRequiresIt() {

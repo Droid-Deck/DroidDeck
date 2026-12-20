@@ -12,6 +12,7 @@ import android.text.StaticLayout
 import android.text.TextPaint
 import android.util.TypedValue
 import android.view.Gravity
+import android.view.KeyEvent
 import android.widget.Button
 import android.widget.FrameLayout
 import androidx.compose.ui.graphics.toArgb
@@ -29,6 +30,8 @@ internal class TrackingRecoveryView(
 ) : FrameLayout(context) {
     private var recovery: TrackingRecovery? = null
     private var stereo = false
+    private var selectedAction = 0
+    private var activation: Pair<Int, Int>? = null
     private var palette = Themes.current(context)
     private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
     private var blocks = emptyList<StaticLayout>()
@@ -73,7 +76,11 @@ internal class TrackingRecoveryView(
             }
         } ?: emptyList()
         if (state == null) contentDescription = null
-        if (rebuild) removeAllViews()
+        if (rebuild) {
+            selectedAction = 0
+            activation = null
+            removeAllViews()
+        }
         val actions = when (state) {
             TrackingRecovery.RECENTER -> listOf(R.string.glasses_phone_recenter to onRecenter)
             TrackingRecovery.READ_ERROR -> listOf(R.string.sync_failed_retry to onRetry, R.string.drawer_page_settings to onSettings)
@@ -102,6 +109,36 @@ internal class TrackingRecoveryView(
         }
         requestLayout()
         invalidate()
+    }
+
+    fun navigate(event: KeyEvent) {
+        val count = childCount / eyes
+        if (count == 0) return
+        val key = event.deviceId to event.keyCode
+        when (event.keyCode) {
+            KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER, KeyEvent.KEYCODE_NUMPAD_ENTER,
+            KeyEvent.KEYCODE_SPACE, KeyEvent.KEYCODE_BUTTON_A -> {
+                if (event.action == KeyEvent.ACTION_UP) {
+                    if (activation != key) return
+                    activation = null
+                    if (!event.isCanceled) getChildAt(selectedAction).performClick()
+                    return
+                }
+                if (event.action != KeyEvent.ACTION_DOWN || event.repeatCount != 0) return
+                activation = key
+            }
+            else -> {
+                if (event.action != KeyEvent.ACTION_DOWN) return
+                selectedAction = when (event.keyCode) {
+                    KeyEvent.KEYCODE_DPAD_LEFT, KeyEvent.KEYCODE_DPAD_UP -> (selectedAction - 1).coerceAtLeast(0)
+                    KeyEvent.KEYCODE_DPAD_RIGHT, KeyEvent.KEYCODE_DPAD_DOWN -> (selectedAction + 1).coerceAtMost(count - 1)
+                    KeyEvent.KEYCODE_TAB -> (selectedAction + if (event.isShiftPressed) count - 1 else 1) % count
+                    else -> return
+                }
+                activation = null
+            }
+        }
+        getChildAt(selectedAction).requestFocusFromTouch()
     }
 
     override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {

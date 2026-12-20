@@ -172,6 +172,7 @@ class GlassesVitureControlsTest {
     }
 
     @Test fun acceptedHostTrackingSurvivesFailedDofReadback() {
+        field("sink").set(null, Glasses.PoseSink { _, _, _, _, _ -> })
         device.nativeDof = 2f
         finishInitialization()
         Glasses.setHeadTracking(false)
@@ -185,10 +186,28 @@ class GlassesVitureControlsTest {
         assertTrue(settings.value.headTracking)
         val prefs = RuntimeEnvironment.getApplication().getSharedPreferences("glasses", Context.MODE_PRIVATE)
         assertTrue(prefs.getBoolean("headTracking", false))
+        assertFalse(state.value.tracking)
         device.failDofRead = false
-        finishInitialization()
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(300))
         assertFalse(state.value.viture!!.nativeTracking)
         assertTrue(settings.value.headTracking)
+        assertTrue(state.value.tracking)
+        assertEquals(listOf(true), device.trackingRequests)
+    }
+
+    @Test fun failedHandoffReadbackStopsRetryingWithoutStartingUnsafePolling() {
+        field("sink").set(null, Glasses.PoseSink { _, _, _, _, _ -> })
+        device.nativeDof = 2f
+        finishInitialization()
+        device.failDofRead = true
+        Glasses.setHeadTracking(true)
+        shadowOf(Looper.getMainLooper()).idle()
+        val reads = device.stateReads
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(3))
+        assertEquals(reads + 2, device.stateReads)
+        assertEquals(listOf(VitureSdk.CONTROL_NATIVE_DOF to 0f), device.controls)
+        assertTrue(device.trackingRequests.isEmpty())
+        assertFalse(state.value.tracking)
     }
 
     @Test fun explicitOffDuringNativeTrackingOverridesSavedPreference() {
@@ -261,11 +280,27 @@ class GlassesVitureControlsTest {
         assertEquals(listOf("legacy", "sdk"), attempts)
     }
 
+    @Test fun controlOnlyLegacyLinkIsClosedBeforeRetryingSdkForPoseRecovery() {
+        val usb = vitureUsb(0x1131)
+        val controls = RecordingDevice(hasImu = false)
+        val unexpected = { error("unexpected transport") }
+        assertSame(controls, Glasses.openVitureLink(usb, false, unexpected, unexpected, { controls }))
+        assertFalse(controls.closed)
+        field("failedSdkDevice").set(null, usb)
+        assertSame(device, Glasses.openVitureLink(usb, true, {
+            assertTrue(controls.closed)
+            device
+        }, unexpected, { controls }))
+        assertNull(Glasses.openVitureLink(usb, true, { null }, unexpected, { RecordingDevice(hasImu = false) }))
+    }
+
     @Test fun poseRetryRespectsPro2AndSdkOnlyTransportSupport() {
         val unexpected = { error("unexpected transport") }
         val pro2 = vitureUsb(VitureProtocol.PRO2_PRODUCT_ID)
         field("failedSdkDevice").set(null, pro2)
-        assertSame(device, Glasses.openVitureLink(pro2, true, unexpected, { device }, unexpected))
+        val initializing = RecordingDevice(hasImu = false)
+        assertSame(initializing, Glasses.openVitureLink(pro2, true, unexpected, { initializing }, unexpected))
+        assertFalse(initializing.closed)
         for (pid in listOf(0x1104, VitureProtocol.BEAST_PRODUCT_ID, 0xffff)) {
             val usb = vitureUsb(pid)
             field("failedSdkDevice").set(null, usb)
@@ -534,8 +569,8 @@ class GlassesVitureControlsTest {
         field("sink").set(null, Glasses.PoseSink { _, _, _, _, _ -> })
     }
 
-    private class RecordingDevice : VitureDeviceLink {
-        override val hasImu = true
+    private class RecordingDevice(override val hasImu: Boolean = true) : VitureDeviceLink {
+        var closed = false
         override var trackingEnabled = false
         var failStop = false
         var failStart = false
@@ -598,6 +633,6 @@ class GlassesVitureControlsTest {
             else -> true
         }
 
-        override fun close() {}
+        override fun close() { closed = true }
     }
 }
