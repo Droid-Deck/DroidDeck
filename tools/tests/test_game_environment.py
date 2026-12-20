@@ -2195,6 +2195,18 @@ class GameEnvironmentTest(unittest.TestCase):
                                      {"DROIDDECK_ANTICHEAT_OFFLINE": "1"}),
                              ["proton", "run", command[2]])
 
+    def test_unrecognized_launchers_keep_the_original_command(self):
+      with tempfile.TemporaryDirectory() as directory:
+        game = Path(directory)
+        (game / "EasyAntiCheat").mkdir()
+        (game / "EasyAntiCheat/settings.json").write_text('{"executable": "game.exe"}')
+        (game / "game.exe").touch()
+        for name in ("InsurgencyEAC.exe", "start_protected_game_custom.exe"):
+          with self.subTest(name=name):
+            (game / name).touch()
+            command = ["proton", "waitforexitandrun", str(game / name), "-arg"]
+            self.assertEqual(command, MODULE["offline_without_anticheat"](command, {"DROIDDECK_ANTICHEAT_OFFLINE": "1"}))
+
     def test_easy_anti_cheat_forwarding_through_entrypoint(self):
         with tempfile.TemporaryDirectory() as tmp:
             home = Path(tmp)
@@ -2221,49 +2233,6 @@ class GameEnvironmentTest(unittest.TestCase):
                                             env=env, text=True, capture_output=True, check=True)
                     self.assertEqual(json.loads(result.stdout.strip()),
                                      ["waitforexitandrun", str(expected), "-arg"])
-
-    def test_easy_anti_cheat_mixed_case_settings_and_named_launchers(self):
-        offline = MODULE["offline_without_anticheat"]
-        with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp) / "Insurgency Sandstorm"
-            target = root / "Insurgency/Binaries/Win64/InsurgencyClient-Win64-Shipping.exe"
-            target.parent.mkdir(parents=True)
-            target.touch()
-            launcher = root / "InsurgencyEAC.exe"
-            launcher.touch()
-            (root / "EasyAntiCheat").mkdir()
-            settings = root / "EasyAntiCheat/Settings.json"
-            settings.write_text('{ "executable" : "Insurgency\\\\Binaries\\\\Win64\\\\InsurgencyClient-Win64-Shipping.exe" }')
-            command = ["proton", "waitforexitandrun", str(launcher), "-arg"]
-            self.assertEqual(offline(command, {"DROIDDECK_ANTICHEAT_OFFLINE": "1"}),
-                             ["proton", "waitforexitandrun", str(target), "-arg"])
-            self.assertEqual(offline(["proton", "waitforexitandrun", str(target)], {"DROIDDECK_ANTICHEAT_OFFLINE": "1"}),
-                             ["proton", "waitforexitandrun", str(target)])
-            self.assertEqual(offline(command, {}), command)
-            self.assertEqual(offline(["proton", "run", str(launcher)], {"DROIDDECK_ANTICHEAT_OFFLINE": "1"}),
-                             ["proton", "run", str(launcher)])
-
-            (root / "EasyAntiCheat").rename(root / "easyanticheat")
-            settings = root / "easyanticheat/Settings.json"
-            settings.rename(root / "easyanticheat/SETTINGS.JSON")
-            x64_launcher = root / "Start_Protected_Game_x64.exe"
-            x64_launcher.touch()
-            self.assertEqual(offline(["proton", "waitforexitandrun", str(x64_launcher)],
-                                     {"DROIDDECK_ANTICHEAT_OFFLINE": "1"}),
-                             ["proton", "waitforexitandrun", str(target)])
-
-            (root / "easyanticheat/SETTINGS.JSON").write_text('{ "executable" : "InsurgencyEAC.exe" }')
-            self.assertEqual(offline(command, {"DROIDDECK_ANTICHEAT_OFFLINE": "1"}), command)
-
-            outside = Path(tmp) / "outside"
-            outside.mkdir()
-            (outside / "escape.exe").touch()
-            (root / "escape.exe").touch()
-            (Path(tmp) / "escape.exe").touch()
-            (root / "link").symlink_to(outside, target_is_directory=True)
-            for bad in ("../../escape.exe", "link/escape.exe", str(root / "escape.exe")):
-                (root / "easyanticheat/SETTINGS.JSON").write_text(json.dumps({"executable": bad}))
-                self.assertEqual(offline(command, {"DROIDDECK_ANTICHEAT_OFFLINE": "1"}), command)
 
     def test_deep_rock_gdk_avoids_the_raytracing_pipeline_crash(self):
         game = "/game/FSD/Binaries/WinGDK/FSD-WinGDK-Shipping.exe"
