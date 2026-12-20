@@ -25,10 +25,16 @@ static dev_t race_dev;
 static ino_t race_ino;
 
 static long trapped_nr = -1, unsupported_nr = -1;
+static int no_path_mnt_id;
+static int no_mnt_id;
 
 static long host_sys(long nr, long a, long b, long c, long d, long e, long f) {
   if (nr == trapped_nr || (nr == unsupported_nr && a != -1)) return -ENOSYS;
   long r = syscall(nr, a, b, c, d, e, f);
+  if (r == 0 && nr == SYS_statx) {
+    struct statx *sx = (struct statx *)(uintptr_t)e;
+    if (no_mnt_id || (no_path_mnt_id && !(c & AT_EMPTY_PATH))) sx->stx_mask &= ~STATX_MNT_ID;
+  }
   struct stat fs;
   if (r >= 0 && nr == SYS_fcntl && b == F_DUPFD_CLOEXEC && c == DIR_FD_FLOOR && race_from
       && syscall(SYS_fstat, a, &fs) == 0 && fs.st_dev == race_dev && fs.st_ino == race_ino) {
@@ -94,6 +100,10 @@ int main(int argc, char **argv) {
       printf("%d\n", fp_ready());
     } else if (!strcmp(op, "no-folders")) {
       unsupported_nr = SYS_mkdirat;
+    } else if (!strcmp(op, "no-path-mnt-id")) {
+      no_path_mnt_id = 1;
+    } else if (!strcmp(op, "no-mnt-id")) {
+      no_mnt_id = 1;
     } else if (!strcmp(op, "busy-cache")) {
       pthread_mutex_lock(&dir_lock);
     } else if (!strcmp(op, "mkdir")) {
@@ -387,6 +397,19 @@ class FastPathFuseDirsTest(unittest.TestCase):
 
     def test_same_directory_takeover_survives_slot_reuse(self):
         self.assertEqual(["open"], self.ask("same-dir-takeover", str(self.card)))
+
+    def test_cached_lookups_work_when_path_statx_omits_mount_id(self):
+        data = "/mnt/card/Games/steamapps/common/Game/Data"
+        out = self.ask("fuse", "no-path-mnt-id", "touch", f"{data}/a", "mv", f"{data}/a", f"{data}/b",
+                       "stat", f"{data}/b", "rm", f"{data}/b", "fds")
+        self.assertEqual(["ok", "ok", "ok", "ok"], out[:-1])
+        self.assertGreater(int(out[-1]), 0)
+
+    def test_no_mount_id_falls_back_to_absolute_paths(self):
+        data = "/mnt/card/Games/steamapps/common/Game/Data"
+        out = self.ask("fuse", "no-mnt-id", "touch", f"{data}/a", "mv", f"{data}/a", f"{data}/b",
+                       "stat", f"{data}/b", "rm", f"{data}/b", "fds")
+        self.assertEqual(["ok", "ok", "ok", "ok", "0"], out)
 
     def test_disabling_the_cache_keeps_absolute_paths_and_opens_no_folders(self):
         data = "/mnt/card/Games/steamapps/common/Game/Data"

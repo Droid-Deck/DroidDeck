@@ -475,7 +475,17 @@ static int fd_id(long fd, dev_t *dev, ino_t *ino) {
 
 static int mount_of(long dirfd, const char *path, int flags, uint64_t *mnt) {
   struct statx sx;
-  if (sc(SYS_statx, dirfd, (long)path, flags, STATX_MNT_ID, (long)&sx) != 0 || !(sx.stx_mask & STATX_MNT_ID)) return -1;
+  if (sc(SYS_statx, dirfd, (long)path, flags, STATX_MNT_ID, (long)&sx) != 0) return -1;
+  if (sx.stx_mask & STATX_MNT_ID) {
+    *mnt = sx.stx_mnt_id;
+    return 0;
+  }
+  if (flags & AT_EMPTY_PATH) return -1;
+  long fd = sc(SYS_openat, (int)dirfd, (long)path, O_PATH | O_CLOEXEC, 0, 0);
+  if (fd < 0) return -1;
+  int r = sc(SYS_statx, fd, (long)"", AT_EMPTY_PATH, STATX_MNT_ID, (long)&sx);
+  sc(SYS_close, fd, 0, 0, 0, 0);
+  if (r != 0 || !(sx.stx_mask & STATX_MNT_ID)) return -1;
   *mnt = sx.stx_mnt_id;
   return 0;
 }
