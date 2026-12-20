@@ -686,7 +686,7 @@ static const char *rewrite_normalized_in_root(const char *path, char *buffer, si
     return buffer;
 }
 
-static const char *rewrite_path_in_root(const char *path, char *buffer, size_t bufsize) {
+static const char *rewrite_at_in_root(const char *path, char *buffer, size_t bufsize, int fd, size_t base_len) {
     if (!path) return NULL;
     if (path[0] != '/' || g_ddnatv_root_len == 0) return path;
 
@@ -730,6 +730,10 @@ static const char *rewrite_path_in_root(const char *path, char *buffer, size_t b
             n = ddnatv_append(buffer, bufsize, n, path + b->dst_len, strlen(path + b->dst_len));
 #if defined(__aarch64__)
             if (bind_holds_no_links(&g_binds[i])) {
+                // A recorded mount ancestor can be renamed while its descriptor is still open.
+                if (fd >= 0 && b->dst_len <= base_len && n + 1 < bufsize &&
+                    !strstr(path, "/.") && !strstr(path, "//") && !is_path_prefix(path, "/proc", 5) &&
+                    fd_is_at(fd, buffer, b->src_len + base_len - b->dst_len)) return NULL;
                 t_plain_host = buffer;
                 t_plain_len = n;
                 return buffer;
@@ -783,6 +787,10 @@ static const char *rewrite_path_in_root(const char *path, char *buffer, size_t b
     size_t n = ddnatv_append(buffer, bufsize, 0, g_ddnatv_root, g_ddnatv_root_len);
     ddnatv_append(buffer, bufsize, n, path, strlen(path));
     return resolve_drive_links(buffer, buffer, bufsize);
+}
+
+static const char *rewrite_path_in_root(const char *path, char *buffer, size_t bufsize) {
+    return rewrite_at_in_root(path, buffer, bufsize, -1, 0);
 }
 
 // A link target the session's hook stored as a path in its rootfs, given back as the guest path it
@@ -1264,7 +1272,7 @@ static const char *map_parent_walk(int dirfd, const char *rel, char *buf, size_t
 #endif
 
 // The absolute host path for `rel` given relative to `dirfd`, or NULL when the call needs no change.
-static const char *map_at(int dirfd, const char *rel, char *buf, size_t size) {
+static const char *map_at_impl(int dirfd, const char *rel, char *buf, size_t size, int lookup) {
 #if defined(__aarch64__)
     if (!rel || rel[0] == '\0' || rel[0] == '/') return NULL;
 #ifndef DDNATV_HOST_TEST
@@ -1285,24 +1293,34 @@ static const char *map_at(int dirfd, const char *rel, char *buf, size_t size) {
         char guest[PATH_MAX];
         const char *base = g_at_dirs[i].guest;
         if (base[1] && climbs_past_root(base, rel)) return NULL;
-        size_t used = ddnatv_append(guest, sizeof(guest), 0, base, strlen(base));
+        size_t base_len = strlen(base);
+        size_t used = ddnatv_append(guest, sizeof(guest), 0, base, base_len);
         if (used > 1) used = ddnatv_append(guest, sizeof(guest), used, "/", 1);
-        ddnatv_append(guest, sizeof(guest), used, rel, strlen(rel));
-        const char *mapped = rewrite_path_in_root(guest, buf, size);
+        size_t len = strlen(rel);
+        ddnatv_append(guest, sizeof(guest), used, rel, len);
+        int fd = lookup && used + len < sizeof(guest) ? dirfd : -1;
+        const char *mapped = rewrite_at_in_root(guest, buf, size, fd, base_len);
+        if (!mapped) return NULL;
         if (mapped != buf) ddnatv_copy_cstr(buf, size, mapped);
         return buf;
     }
 #else
-    (void)dirfd; (void)rel; (void)buf; (void)size;
+    (void)dirfd; (void)rel; (void)buf; (void)size; (void)lookup;
 #endif
     return NULL;
 }
 
-#define DDNATV_AT_REMAP_NAMED(dirfd, pathname, buf)                               \
+static const char *map_at(int dirfd, const char *rel, char *buf, size_t size) {
+    return map_at_impl(dirfd, rel, buf, size, 0);
+}
+
+#define DDNATV_AT_REMAP_IMPL(dirfd, pathname, buf, lookup)                        \
     char buf[PATH_MAX];                                                           \
-    if (map_at((dirfd), (pathname), buf, sizeof(buf))) {                          \
+    if (map_at_impl((dirfd), (pathname), buf, sizeof(buf), (lookup))) {           \
         (dirfd) = AT_FDCWD;                                                       \
         (pathname) = buf;                                                         \
     }
+#define DDNATV_AT_REMAP_NAMED(dirfd, pathname, buf) DDNATV_AT_REMAP_IMPL(dirfd, pathname, buf, 0)
+#define DDNATV_AT_LOOKUP(dirfd, pathname, lookup) DDNATV_AT_REMAP_IMPL(dirfd, pathname, ddnatv_at_buf, lookup)
 #define DDNATV_AT_REMAP(dirfd, pathname) DDNATV_AT_REMAP_NAMED(dirfd, pathname, ddnatv_at_buf)
 #endif /* !DDNATV_HOST_TEST */

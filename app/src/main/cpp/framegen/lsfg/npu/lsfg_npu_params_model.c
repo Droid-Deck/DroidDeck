@@ -522,7 +522,7 @@ static int layer(const lnp_conv* cv, double in_scale, double out_scale, int offs
 }
 
 /* ------------------------------------------------------------------------------------------------ the decode */
-typedef struct { const uint8_t* dll; size_t n; lnp_err* e; lsfg_npu_model* m; unsigned flags; int mid; } dec;
+typedef struct { const uint8_t* dll; size_t n; lnp_err* e; lsfg_npu_model* m; unsigned flags; int mid; uint32_t twin; } dec;
 
 /* Every sample that is not warped reads one coordinate, the texel centre (stride gid + 0.5) / size, and every store
    writes at gid: the positions the kernels assume (stride 2 in alpha0 and alpha2 only). */
@@ -567,11 +567,27 @@ static int analyse(dec* d, int mid, double T, int first, lnp_spv* s) {
     const uint8_t* p = NULL;
     size_t len = 0;
     d->mid = mid;   /* (the reason of a refusal names it) */
-    int rc = pe_resource(d->dll, d->n, (uint32_t)mid + 49, &p, &len, d->e);   /* the native-FP16 twin */
+    int rc = pe_resource(d->dll, d->n, (uint32_t)mid + d->twin, &p, &len, d->e);
     if (rc) return rc;
     rc = lnp_spv_analyse(p, len, sets, first < 0 ? 0 : 3, mid == 302, s, d->e);
     if (!rc && (rc = check_grid(s, mid == 290 || mid == 292 ? 2 : 1, d->e))) lnp_spv_free(s);
     return rc;
+}
+
+static int is_spirv(const uint8_t* p, size_t n) { return n >= 20 && n % 4 == 0 && p[0] == 0x03 && p[1] == 0x02 && p[2] == 0x23 && p[3] == 0x07; }
+
+static int pick_twin(dec* d) {
+    static const uint32_t twins[2] = {49, 98};
+    uint32_t bad[2] = {0, 0};
+    for (int k = 0; k < 2; k++) {
+        for (uint32_t mid = 280; mid <= 302 && !bad[k]; mid++) {
+            const uint8_t* p = NULL;
+            size_t len = 0;
+            if (pe_resource(d->dll, d->n, mid + twins[k], &p, &len, NULL) || !is_spirv(p, len)) bad[k] = mid + twins[k];
+        }
+        if (!bad[k]) { d->twin = twins[k]; return 0; }
+    }
+    return lnp_fail(d->e, ERR_FMT, "no SPIR-V twin set for modules 280..302: resource %u (FP16) and %u (FP32) missing or not SPIR-V", bad[0], bad[1]);
 }
 
 /* a plain convolution pass of the expected shape */
@@ -980,7 +996,9 @@ int lsfg_npu_model_decode(const void* dll, size_t dll_len, unsigned flags, lsfg_
     if (!m) return lnp_fail(&e, LSFG_NPU_PARAMS_ENOMEM, "out of memory");
     char reason[160] = "";
     lnp_err in = {reason, sizeof reason};
-    dec d = {(const uint8_t*)dll, dll_len, &in, m, flags, 0};
+    dec d = {(const uint8_t*)dll, dll_len, &in, m, flags, 0, 0};
+    int picked = pick_twin(&d);
+    if (picked) { free(m); return lnp_fail(&e, picked, "%s", reason); }
     static int (*const step[])(dec*) = {pass0, gen_convs, motion, delta9, delta5, alpha, beta};
     for (size_t k = 0; k < sizeof step / sizeof *step; k++) {
         int rc = step[k](&d);
