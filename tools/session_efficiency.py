@@ -251,6 +251,7 @@ def script_for(binary, uid, seconds, layers, run_id=None):
         raise ValueError("invalid probe identifier")
     payload = base64.b64encode(gzip.compress(binary)).decode("ascii")
     digest = hashlib.sha256(binary).hexdigest()
+    layer_args = shlex.join(layers)
     queries = "\n".join(f"echo L {i}; dumpsys SurfaceFlinger --latency {shlex.quote(name)}"
                         for i, name in enumerate(layers))
     return f"""set -eu
@@ -280,16 +281,26 @@ sample_layers() {{
     {queries}
 }}
 condition
-sample_layers > "$tmp/display"
+if "$tmp/meter" --layers 0 {layer_args} > "$tmp/display"; then
+    reader=binder
+else
+    reader=dumpsys
+    sample_layers > "$tmp/display"
+fi
+echo "READER $reader"
 exec 3>"$tmp/sample"
 "$tmp/meter" {uid} {seconds} >&3 3>&- &
 pid=$!
 exec 3>&-
-for i in $(seq 1 {2 * seconds + 10}); do
-    kill -0 "$pid" 2>/dev/null || break
-    sleep .5
-    sample_layers >> "$tmp/display"
-done
+if [ "$reader" = binder ]; then
+    "$tmp/meter" --layers {seconds + 1} {layer_args} >> "$tmp/display"
+else
+    for i in $(seq 1 {2 * seconds + 10}); do
+        kill -0 "$pid" 2>/dev/null || break
+        sleep .5
+        sample_layers >> "$tmp/display"
+    done
+fi
 result=0
 wait "$pid" || result=$?
 pid=
