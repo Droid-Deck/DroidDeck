@@ -65,6 +65,80 @@ class ComponentImportTest {
         assertFalse(File(context.filesDir, "components/packages/dxvk.wcp.part").exists())
     }
 
+    private val linux = "FEXCore-2611.1-linux.wcp"
+    private val bionic = "FEXCore-2611.1-bionic.wcp"
+    private val fexDll = "files/lib/wine/aarch64-windows/libwow64fex.dll"
+
+    private fun selectCompanion(): File {
+      val tool = File(LinuxRuntime.rootDir(context), "root/.local/share/Steam/steamapps/common/DroidDeck-Bionic-11")
+      File(tool, fexDll).apply { parentFile!!.mkdirs(); writeText("original") }
+      File(tool, "proton").writeText("")
+      File(tool, "version").writeText("1 build\n")
+      ComponentsManager.importPackage(context, createWcp(linux, "Linux", "FEXCore-Linux"), linux)
+      val twin = createWcp(bionic, "Bionic", "FEXCore-Bionic")
+      ComponentsManager.importPackage(context, twin, bionic)
+      ComponentsManager.setGameComponent(context, "10", "fex", linux) { false }
+      return twin
+    }
+
+    @Test fun replacingAnImplicitFexCompanionRequiresClearingTheGameChoice() {
+      val twin = selectCompanion()
+      val stored = File(context.filesDir, "components/packages/$bionic")
+      val replacement = createWcp("other.wcp", "Other", "FEXCore-Bionic")
+      ComponentsManager.importPackage(context, twin, bionic)
+      assertThrows(IllegalStateException::class.java) { ComponentsManager.importPackage(context, replacement, bionic) }
+      assertEquals(Hashes.sha256(twin), Hashes.sha256(stored))
+      ComponentsManager.setGameComponent(context, "10", "fex", null) { false }
+      ComponentsManager.importPackage(context, replacement, bionic)
+      assertEquals(Hashes.sha256(replacement), Hashes.sha256(stored))
+      ComponentsManager.setGameComponent(context, "10", "fex", linux) { false }
+      val state = JSONObject(File(context.filesDir, "components/state.json").readText())
+      assertEquals(Hashes.sha256(replacement), state.getJSONObject("selectedSha256").getString(bionic))
+    }
+
+    private fun companionDownload(file: File) =
+      ComponentsManager.CatalogItem(bionic, "fex", "FEXCore-Bionic", "", file.length(), "sha256:" + Hashes.sha256(file))
+
+    @Test fun aLegacyCompanionCanRecoverFromItsLastPublishedHashes() {
+      val twin = selectCompanion()
+      val state = File(context.filesDir, "components/state.json")
+      state.writeText(JSONObject(state.readText()).apply { remove("selectedSha256") }.toString())
+      val stored = File(context.filesDir, "components/packages/$bionic")
+      val store = File(LinuxRuntime.rootDir(context), "root/.local/share/droiddeck-components/store")
+      val cached = File(store, "${bionic.removeSuffix(".wcp")}/$fexDll")
+      stored.writeBytes(ByteArray(10))
+      cached.writeBytes(ByteArray(10))
+      ComponentsManager.republish(context)
+      val different = createWcp("different.wcp", "Other", "FEXCore-Bionic")
+      assertThrows(IllegalStateException::class.java) {
+        ComponentsManager.finishDownload(context, companionDownload(different), different)
+      }
+      assertFalse(ComponentsManager.isStored(context, bionic))
+      val expected = Hashes.sha256(twin)
+      ComponentsManager.finishDownload(context, companionDownload(twin), twin)
+      assertEquals(expected, Hashes.sha256(stored))
+      assertEquals("dxvk-dll-Bionic", cached.readText())
+      assertEquals(linux, ComponentsManager.gameComponents(context, "10")["fex"])
+    }
+
+    @Test fun onlyTheSelectedArchiveCanReplaceAMalformedStoredPackage() {
+      val original = createWcp("source.wcp", "A")
+      ComponentsManager.importPackage(context, original, "dxvk.wcp")
+      ComponentsManager.setGameComponent(context, "10", "dxvk", "dxvk.wcp") { false }
+      val stored = File(context.filesDir, "components/packages/dxvk.wcp")
+      stored.writeText("damaged")
+      fun download(file: File) = ComponentsManager.CatalogItem("dxvk.wcp", "dxvk", "DXVK-Linux", "", file.length(),
+        "sha256:" + Hashes.sha256(file))
+      val replacement = createWcp("other.wcp", "B")
+      assertThrows(IllegalStateException::class.java) {
+        ComponentsManager.finishDownload(context, download(replacement), replacement)
+      }
+      assertEquals("damaged", stored.readText())
+      val expected = Hashes.sha256(original)
+      ComponentsManager.finishDownload(context, download(original), original)
+      assertEquals(expected, Hashes.sha256(stored))
+    }
+
     @Test fun invalidatesUnpackedStoreWhenReplacingUnreferencedPackage() {
         val wcpA = createWcp("src-a.wcp", "A")
         val wcpB = createWcp("src-b.wcp", "B")
@@ -108,10 +182,10 @@ class ComponentImportTest {
         )
     }
 
-    private fun createWcp(fileName: String, version: String): File {
+    private fun createWcp(fileName: String, version: String, type: String = "DXVK-Linux"): File {
         val out = File(context.cacheDir, fileName)
         val profile = JSONObject()
-            .put("type", "DXVK-Linux")
+            .put("type", type)
             .put("versionName", version)
             .put("description", "DXVK $version")
             .toString()
@@ -125,7 +199,8 @@ class ComponentImportTest {
             tar.write(profile)
             tar.closeArchiveEntry()
 
-            val dllEntry = TarArchiveEntry("files/lib/wine/dxvk/aarch64-windows/d3d11.dll").apply { size = dll.size.toLong() }
+            val path = if (type.startsWith("FEXCore-")) fexDll else "files/lib/wine/dxvk/aarch64-windows/d3d11.dll"
+            val dllEntry = TarArchiveEntry(path).apply { size = dll.size.toLong() }
             tar.putArchiveEntry(dllEntry)
             tar.write(dll)
             tar.closeArchiveEntry()

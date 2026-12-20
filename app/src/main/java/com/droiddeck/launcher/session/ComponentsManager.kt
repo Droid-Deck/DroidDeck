@@ -719,6 +719,19 @@ object ComponentsManager {
     private fun publishedBundle(dir: File, key: String) =
       FileUtils.readString(File(dir, "desired.tsv"))?.contains("\t/$LAUNCH_DIR/store/$key/") == true
 
+    // Capture a legacy companion's payload identity before a fallback replaces its launch rows.
+    private fun publishedCompanion(dir: File, name: String): JSONObject? {
+      val source = "/$LAUNCH_DIR/store/${unpackedCacheKey(name)}/"
+      val hashes = JSONObject()
+      FileUtils.readString(File(dir, "desired.tsv"))?.lineSequence()?.forEach { line ->
+        val row = line.split('\t')
+        if (row.size == 7 && row[0] != "*" && row[3] == "fex" && row[6] == source + row[4]) {
+          hashes.put(row[4], row[5])
+        }
+      }
+      return hashes.takeIf { it.length() > 0 }
+    }
+
     private fun cachedBundle(dir: File, comp: String): LaunchBundle? =
       if (FileUtils.readString(File(dir, ".complete")) == "1\n") LaunchBundle(dir, comp).takeIf { it.intact() } else null
 
@@ -839,10 +852,18 @@ object ComponentsManager {
                     val file = (if (comp == "fex") launchFex(p.dir.name, chosen) { File(packagesDir(context), it).isFile } else chosen) ?: continue
                     val wcp = File(packagesDir(context), file)
                     if (!wcp.isFile) continue
-                    if (!append(scope, p, comp, safeName(file.removeSuffix(".wcp")), wcp)) {
+                    val available = append(scope, p, comp, safeName(file.removeSuffix(".wcp")), wcp)
+                    if (!available) {
                       Log.w(TAG, "Cannot apply $file for $scope on ${p.name}; keeping the default $comp")
-                    } else if (file != chosen && !state.sub("selectedSha256").has(file) && !wcp.zeroFilled()) {
-                      state.sub("selectedSha256").put(file, Hashes.sha256(wcp))
+                    }
+                    if (file != chosen && !state.sub("selectedSha256").has(file)) {
+                      val archive = recovery?.takeIf { it.destination == wcp }?.verified ?: wcp
+                      if (available && !archive.zeroFilled() && runCatching { packageInfo(context, archive) }.isSuccess) {
+                        state.sub("selectedSha256").put(file, Hashes.sha256(archive))
+                        state.optJSONObject("legacyFexFiles")?.remove(file)
+                      } else if (state.optJSONObject("legacyFexFiles")?.has(file) != true) {
+                        publishedCompanion(dir, file)?.let { state.sub("legacyFexFiles").put(file, it) }
+                      }
                     }
                 }
             }
@@ -1073,7 +1094,9 @@ object ComponentsManager {
     }
 
     private fun checkPackageUnused(context: Context, state: JSONObject, name: String) {
-        val installed = protons(context).groupBy { it.id }
+        val tools = protons(context)
+        checkCompanionUnused(context, state, tools, name)
+        val installed = tools.groupBy { it.id }
         for (key in listOf("queued", "active")) {
             val byProton = state.sub(key)
             for (pid in byProton.keys()) {
@@ -1091,6 +1114,11 @@ object ComponentsManager {
             val profile = profiles.optJSONObject(scope) ?: continue
             check(COMPONENTS.none { profile.optString(it) == name }) { context.getString(R.string.cmgr_package_in_use, name, scope) }
         }
+    }
+
+    private fun checkCompanionUnused(context: Context, state: JSONObject, tools: List<Proton>, name: String) {
+      val user = twinUser(state, tools, name) ?: return
+      error(context.getString(R.string.cmgr_package_in_use, name, user.name))
     }
 
     fun carryOver(context: Context, fromDir: String, toDir: String) {
@@ -1153,16 +1181,19 @@ object ComponentsManager {
         true
     }
 
-    private fun matchesSelection(state: JSONObject, item: CatalogItem, part: File): Boolean {
+    private fun matchesSelection(context: Context, state: JSONObject, item: CatalogItem, part: File): Boolean {
       val name = safeName(item.file)
       val selected = state.optJSONObject("selectedSha256")
       if (selected?.has(name) == true) return selected.getString(name).equals(Hashes.githubSha256(item.digest), true)
 
       // Older selections recorded the installed payload hashes but not the archive digest.
       val active = state.sub("active")
+      val companion = if (item.comp == "fex" && twinUser(state, protons(context), name) != null) {
+        state.optJSONObject("legacyFexFiles")?.optJSONObject(name) ?: publishedCompanion(launchDir(context), name)
+      } else null
       val expected = active.keys().asSequence().mapNotNull { tool ->
         active.optJSONObject(tool)?.optJSONObject(item.comp)?.takeIf { it.optString("file") == name }?.optJSONObject("files")
-      }.toList()
+      }.toList() + listOfNotNull(companion)
       if (expected.isEmpty()) return false
       val payload = readWcp(part) { tar ->
         buildMap {
@@ -1185,15 +1216,16 @@ object ComponentsManager {
               if (download != null && dest.name in selectedPackages(context) && !hasLaunchReaders(context)) republish(context)
               return
             }
-            val recovery = download?.takeIf { dest.isFile && dest.zeroFilled() }
-            if (dest.exists() && recovery == null) checkPackageUnused(context, loadState(context), dest.name)
+            val recovery = download?.takeIf { dest.isFile && runCatching { packageInfo(context, dest) }.isFailure }
+            val state = loadState(context)
+            if (dest.exists() && recovery == null) checkPackageUnused(context, state, dest.name)
             FileInputStream(part).use { it.fd.sync() }
             val store = File(launchDir(context), "store").canonicalFile
             val cacheKey = unpackedCacheKey(dest.name)
             val unpacked = File(store, cacheKey).canonicalFile
             check(unpacked.parentFile == store) { "Invalid unpacked component cache path for ${dest.name}" }
             if (recovery != null && dest.name in selectedPackages(context)) {
-              check(matchesSelection(loadState(context), recovery, part)) { context.getString(R.string.cmgr_recovery_mismatch) }
+              check(matchesSelection(context, state, recovery, part)) { context.getString(R.string.cmgr_recovery_mismatch) }
               if (hasLaunchReaders(context)) {
                 // A live repair may restore the archive only if the guest already has usable sources.
                 check(publishedBundle(launchDir(context), cacheKey) && cachedBundle(unpacked, recovery.comp) != null) {
@@ -1217,6 +1249,11 @@ object ComponentsManager {
                 check(!complete.exists()) { "Could not invalidate unpacked component ${dest.name}" }
                 Log.w(TAG, "Could not remove stale unpacked files for ${dest.name}; cache marker is invalidated")
             }
+            // A subsequent implicit selection must adopt the replacement, not its predecessor.
+            val previous = state.optJSONObject("selectedSha256")?.remove(dest.name)
+            if (state.optJSONObject("legacyFexFiles")?.remove(dest.name) != null || previous != null) {
+              writeStateFile(stateFile(context), state.toString(2))
+            }
         } finally {
             part.delete()
         }
@@ -1229,9 +1266,9 @@ object ComponentsManager {
     fun deletePackage(context: Context, file: String): String = synchronized(lock) {
         val name = safeName(file)
         val state = loadState(context)
-        val twinTool = twinUser(state, protons(context), name)
-        check(twinTool == null) { context.getString(R.string.cmgr_package_in_use, name, twinTool?.name ?: "") }
-        val installed = protons(context).groupBy { it.id }
+        val tools = protons(context)
+        checkCompanionUnused(context, state, tools, name)
+        val installed = tools.groupBy { it.id }
         var changed = false
         for (key in listOf("queued", "active")) {
             val byProton = state.sub(key)
