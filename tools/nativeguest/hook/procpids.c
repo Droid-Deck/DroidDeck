@@ -190,8 +190,10 @@ static int readonly_proc_copy(const char *name, const char *text, size_t len, in
 static int finish_proc_read(int fd, const char *name, const char *text, size_t len, int flags) {
     int copy = len ? readonly_proc_copy(name, text, len, flags) : -2;
     if (copy >= 0) {
-        syscall(SYS_close, fd);
-        return copy;
+        // The original open reserved the lowest free descriptor, possibly stdin.
+        long result = call_orig_syscall(SYS_dup3, copy, fd, flags & O_CLOEXEC, 0, 0, 0);
+        syscall(SYS_close, copy);
+        if (result == fd) return fd;
     }
     if (syscall(SYS_lseek, fd, 0, SEEK_SET) == 0 &&
         ((flags & O_CLOEXEC) || syscall(SYS_fcntl, fd, F_SETFD, 0) == 0)) return fd;

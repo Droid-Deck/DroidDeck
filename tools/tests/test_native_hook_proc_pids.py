@@ -113,15 +113,16 @@ int main(int argc, char **argv) {
         printf("unsupported\t-\n");
       }
     } else if (strncmp(argv[i], "readonly:", 9) == 0) {
+      close(STDIN_FILENO);
       int spare = dup(STDERR_FILENO);
-      if (spare < 0) return 1;
+      if (spare != STDIN_FILENO) return 1;
       close(spare);
       int flags[] = {O_RDONLY, O_RDONLY | O_CLOEXEC, O_RDONLY | O_NONBLOCK | O_CLOEXEC};
       for (size_t n = 0; n < sizeof(flags) / sizeof(*flags); n++) {
         int fd = open(argv[i] + 9, flags[n]);
-        if (fd < 0 || (fcntl(fd, F_GETFL) & (O_ACCMODE | O_NONBLOCK)) != (flags[n] & O_NONBLOCK) ||
+        if (fd != spare || (fcntl(fd, F_GETFL) & (O_ACCMODE | O_NONBLOCK)) != (flags[n] & O_NONBLOCK) ||
             (fcntl(fd, F_GETFD) & FD_CLOEXEC) != ((flags[n] & O_CLOEXEC) ? FD_CLOEXEC : 0)) {
-          fprintf(stderr, "%s: expected a read-only fd, flags=%x\n", argv[i], flags[n]);
+          fprintf(stderr, "%s: expected read-only fd %d, got %d, flags=%x\n", argv[i], spare, fd, flags[n]);
           return 1;
         }
         int copy = dup(fd);
