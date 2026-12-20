@@ -785,7 +785,7 @@ def resolve(program, env):
     return shutil.which(program, path=env.get("PATH")) or program
 
 
-def launch(command, env, mode, decide=None, keep_compat=False):
+def launch(command, env, mode, decide=None, keep_compat=False, ready=None):
     program = resolve(command[0], env)
     use = mode == "on" or (mode == "auto" and needs_fex(decide or program))
     if not use:
@@ -793,6 +793,8 @@ def launch(command, env, mode, decide=None, keep_compat=False):
     fex = prepare(required_runtime(program))
     if fex is None:
         return 126
+    if ready:
+        ready()
     guest = guest_environment(fex, env, keep_compat)
     x86_64 = elf_arch(program) != "i386"
     thunks = "on" if "FEX_THUNKCONFIG" in guest else "off"
@@ -811,7 +813,6 @@ def game_environment(env, command, proton=None):
         env = game_env["game_gpu"](env)
         app = game_env["game_id"](env) or env.get("SteamAppId") or env.get("SteamGameId")
         if not app:
-            repair_proton_prefix(game_env, proton, env)
             return env
         fixes = {}
         game = game_env["Game"](resolve(command[0], env), command[1:])
@@ -826,7 +827,6 @@ def game_environment(env, command, proton=None):
         except FileNotFoundError:
             config = {"version": 1}
         env = game_env["apply_config"](env, config, str(app), fixes)
-        repair_proton_prefix(game_env, proton, env)
         if proton and len(proton) > 2 and proton[1] == "waitforexitandrun":
             for helper in ("keyboard_helper_off", "nvapi_off"):
                 note = game_env[helper](env)
@@ -848,29 +848,17 @@ def game_environment(env, command, proton=None):
         return env
 
 
-def repair_proton_prefix(game_env, proton, env):
-    prefix_path = env.get("STEAM_COMPAT_DATA_PATH", "").rstrip("/")
-    if not proton or not prefix_path:
+def heal_launch_prefix(env, proton):
+    prefix = env.get("STEAM_COMPAT_DATA_PATH", "").rstrip("/")
+    if not prefix:
         return
-    proton_bin = proton[0]
     try:
-        restored = game_env["restore_compatible_system_dlls"](prefix_path, proton_bin, env)
-        fixed = game_env["repair_foreign_system_dlls"](prefix_path, proton_bin, env)
-    except OSError as error:
-        restored = fixed = []
-        say("prefix system DLL check skipped (%s)" % error)
-    try:
-        unlocked, cleared = game_env["heal_shared_data"](prefix_path)
-    except OSError as error:
-        unlocked = cleared = []
-        say("ProgramData owner check skipped (%s)" % error)
-    if cleared:
-        say("cleared %d stale Windows owners in ProgramData; unlocked: %s"
-            % (len(cleared), ", ".join(unlocked) or "none"))
-    if restored:
-        say("restored system DLLs this Proton's own programs do not load: %s" % ", ".join(restored))
-    if fixed:
-        say("replaced foreign-architecture system DLLs with this Proton's own: %s" % ", ".join(fixed))
+        game_env = runpy.run_path(os.path.join(BIN_DIR, "droiddeck-game-env"))
+        game_env["heal_prefix"](prefix, resolve(proton[0], env), env)
+    except FileNotFoundError:
+        pass
+    except Exception as error:
+        say("prefix checks were not run (%s)" % error)
 
 
 def appimage_offset(path):
@@ -1043,7 +1031,9 @@ def main(argv):
     if action == "proton":
         if len(args) < 2:
             return 2
-        return launch(args, game_environment(dict(os.environ), args[2:] or args, args), "on", keep_compat=True)
+        env = game_environment(dict(os.environ), args[2:] or args, args)
+        heal = (lambda: heal_launch_prefix(env, args)) if args[1] in STEAM_VERBS else None
+        return launch(args, env, "on", keep_compat=True, ready=heal)
     if action == "run":
         try:
             mode, decide, command = parse_run(args)

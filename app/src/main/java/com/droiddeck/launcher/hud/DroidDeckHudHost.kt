@@ -12,6 +12,7 @@ import android.view.ViewGroup
 import android.widget.FrameLayout
 import com.droiddeck.launcher.gpu.GpuInfo
 import com.droiddeck.launcher.runtime.LinuxRuntime
+import com.droiddeck.launcher.session.MacGames
 import com.droiddeck.launcher.session.SessionPrefs
 import com.droiddeck.launcher.session.SessionState
 import com.droiddeck.launcher.ui.Motion
@@ -311,7 +312,7 @@ class DroidDeckHudHost(context: Context) {
             val pid = feed.pid
             if (pid > 0 && pid != protonPid) {
                 protonPid = pid
-                proton = protonName(pid) ?: proton
+                proton = protonName(pid)?.let { toolLabel(it, LinuxRuntime.rootDir(context)) } ?: proton
             }
             hud.setWineVersion(proton)
         }
@@ -637,5 +638,14 @@ class DroidDeckHudHost(context: Context) {
             val paths = environ.firstOrNull { it.startsWith("STEAM_COMPAT_TOOL_PATHS=") }?.substringAfter('=') ?: return null
             paths.split(':').firstOrNull { it.isNotBlank() }?.trimEnd('/')?.substringAfterLast('/')
         }.getOrNull()?.takeIf { it.isNotBlank() }
+
+        /** Machlator's tool folder (".machlator") reads as Machlator and the version MacGames staged. */
+        internal fun toolLabel(folder: String, root: File): String {
+            if (folder != ".machlator") return folder
+            val version = runCatching {
+                File(root, "${MacGames.DIR}/version").readText().trim().substringBefore(' ')
+            }.getOrNull().orEmpty()
+            return if (version.isEmpty()) "Machlator" else "Machlator $version"
+        }
     }
 }

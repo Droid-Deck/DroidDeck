@@ -2263,6 +2263,10 @@
     <string name="nexus_paste_key">Lipește cheia</string>
     <string name="nexus_clipboard_empty">Copiază mai întâi cheia API de pe Nexus Mods.</string>
     <string name="nexus_key_rejected">Nexus Mods nu a acceptat cheia.</string>
+    <string name="nexus_sign_in">Conectare</string>
+    <string name="nexus_account_browser">Pentru navigare nu ai nevoie de cont. Pentru descărcare, conectează-te în browser cu contul Nexus Mods sau lipește o cheie API personală.</string>
+    <string name="nexus_sign_in_waiting">Aprobă DroidDeck pe pagina Nexus Mods din browser, apoi revino aici.</string>
+    <string name="nexus_sign_in_failed">Conectarea la Nexus Mods nu s-a finalizat: %1$s</string>
     <string name="nexus_premium">Premium: modurile se descarcă imediat</string>
     <string name="nexus_free">Cont gratuit: fiecare descărcare deschide Nexus Mods, unde apeși \"Slow download\"</string>
     <string name="nexus_sign_out">Deconectare</string>
@@ -2320,6 +2324,11 @@
     <string name="nexus_needs">Necesită</string>
     <string name="nexus_need_missing">Lipsește</string>
     <string name="nexus_need_get">Obține</string>
+    <string name="nexus_need_page">Pagina modului</string>
+    <string name="nexus_need_install_file">Instalează fișierul</string>
+    <string name="nexus_need_download">Nu este instalat. Descarcă-l de pe pagina modului, apoi instalează fișierul.</string>
+    <string name="nexus_need_download_named">Nu este instalat. Descarcă fișierul numit „%1$s” de pe pagina modului, apoi instalează-l.</string>
+    <string name="nexus_need_pick">Alege fișierul %1$s descărcat</string>
     <string name="bottom_page_mirror">Oglindă</string>
     <string name="bottom_mirror_pick">Trage peste partea din joc care să apară aici, de exemplu minimapa.</string>
     <string name="bottom_mirror_save">Salvează zona</string>

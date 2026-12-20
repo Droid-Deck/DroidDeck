@@ -7,6 +7,7 @@ import os
 import platform
 import re
 import runpy
+import shutil
 import signal
 import stat
 import struct
@@ -1939,18 +1940,6 @@ pe_machine = PE["pe_machine"]
 
 
 def prefix_system_dlls(prefix, proton, env=None, *, backups_only=False):
-  try:
-    lock = os.open(Path(prefix) / "pfx", os.O_RDONLY | os.O_DIRECTORY)
-  except FileNotFoundError:
-    return
-  try:
-    fcntl.flock(lock, fcntl.LOCK_EX)
-    yield from locked_system_dlls(prefix, proton, env, backups_only)
-  finally:
-    os.close(lock)
-
-
-def locked_system_dlls(prefix, proton, env, backups_only):
     dist = Path(proton).parent / "files/lib/wine"
     windows = Path(prefix) / "pfx/drive_c/windows"
     machines_by_folder = PE["proton_pe_machines"](proton, env or {})
@@ -1963,10 +1952,7 @@ def locked_system_dlls(prefix, proton, env, backups_only):
         # Both restoration and repair may examine many DLLs. Index the backup
         # names from this directory listing instead of listing it for each DLL.
         backups = {}
-        staged = set()
         for entry in names:
-            if not backups_only and entry.endswith(".dd-new"):
-              staged.add(entry.removesuffix(".dd-new"))
             stem, marker, suffix = entry.partition(FOREIGN_SUFFIX)
             if not marker or not stem.lower().endswith(".dll"):
                 continue
@@ -1978,7 +1964,7 @@ def locked_system_dlls(prefix, proton, env, backups_only):
                 continue
             backups.setdefault(stem, []).append((serial, windows / folder / entry))
         if backups_only:
-          names = sorted(backups)
+          names = [name for name in names if name in backups]
           if not names:
             continue
         try:
@@ -1991,92 +1977,25 @@ def locked_system_dlls(prefix, proton, env, backups_only):
             builtin_name = builtin_names.get(name.lower())
             source = builtins / builtin_name if builtin_name else builtins / name
             if name.lower().endswith(".dll") and source.is_file():
-                path = windows / folder / name
-                if name in staged:
-                  pending = path.with_name(name + ".dd-new")
-                  try:
-                    if os.readlink(pending) == system_dll_target(source, path.parent, env):
-                      pending.unlink()
-                  except OSError as error:
-                    print(f"droiddeck-game-env: could not recover {pending}: {error}", file=sys.stderr)
-                yield folder, name, path, source, machines, builtins, backups.get(name, ())
+                yield folder, name, windows / folder / name, source, machines, builtins, backups.get(name, ())
 
 
 def newest_foreign_backup(backups):
     return backups[-1][1] if backups else None
 
 
-def guest_path(unix, env=None):
-    root = (env["DDNATV_ROOT"] if env and "DDNATV_ROOT" in env else os.environ.get("DDNATV_ROOT", "")).rstrip("/")
-    text = str(unix)
-    if not root:
-        return text
-    roots = [root]
-    # Android aliases /data/user/0 to /data/data, so native guest paths can carry either prefix.
-    if root.startswith("/data/user/0/"):
-        roots.append("/data/data/" + root[len("/data/user/0/"):])
-    elif root.startswith("/data/data/"):
-        roots.append("/data/user/0/" + root[len("/data/data/"):])
-    for prefix in roots:
-        if text == prefix or text.startswith(prefix + "/"):
-            return text[len(prefix):] or "/"
-    return text
-
-
-def system_dll_target(source, folder, env=None):
-    guest_source = guest_path(source, env)
-    guest_folder = guest_path(folder, env)
-    try:
-        common = os.path.commonpath((os.path.abspath(guest_source), os.path.abspath(guest_folder)))
-    except ValueError:
-        common = "/"
-    if common != "/":
-        return os.path.relpath(guest_source, guest_folder)
-    return guest_source
-
-
-def install_system_link(path, target, backup=None):
-  link = path.with_name(path.name + ".dd-new")
-  try:
-    os.symlink(target, link)
-  except OSError:
-    return False
-  try:
-    if backup is not None:
-      os.replace(path, backup)
-    try:
-      os.replace(link, path)
-    except OSError:
-      if backup is not None and not os.path.lexists(path) and os.path.lexists(backup):
-        os.replace(backup, path)
-      raise
-  except OSError:
-    if link.is_symlink():
-      link.unlink()
-    return False
-  return True
-
-
 def restore_compatible_system_dlls(prefix, proton, env=None):
     restored = []
     for folder, name, path, source, machines, builtins, backups in prefix_system_dlls(prefix, proton, env, backups_only=True):
-        backup = newest_foreign_backup(backups)
-        if backup is None or backup.is_symlink() or not backup.is_file():
+        if not path.is_symlink() or not path.is_file():
             continue
         try:
-            if not path.is_symlink():
-              if path.exists():
-                continue
-              # The launcher can stop after saving the original but before installing the link.
-              pending = path.with_name(name + ".dd-new")
-              target = system_dll_target(source, path.parent, env)
-              if os.readlink(pending) != target:
-                continue
-              os.symlink(target, path)
-              pending.unlink()
             if not os.path.samefile(path, source):
                 continue
         except OSError:
+            continue
+        backup = newest_foreign_backup(backups)
+        if backup is None or backup.is_symlink() or not backup.is_file():
             continue
         machine = pe_machine(backup)
         if machine is None or not PE["machine_compatible"](backup, machines, machine, builtins, name):
@@ -2089,25 +2008,100 @@ def restore_compatible_system_dlls(prefix, proton, env=None):
     return restored
 
 
+def relative_link_to(path, source):
+    try:
+        target = os.readlink(path)
+        if target.startswith("/"):
+            return False
+        # The kernel follows a relative link from a mounted library's real folder, so one that dangles here
+        # is judged by its target as written.
+        written = path if path.exists() else os.path.normpath(os.path.join(path.parent, target))
+        return os.path.samefile(written, source)
+    except OSError:
+        return False
+
+
 def repair_foreign_system_dlls(prefix, proton, env=None):
     repaired = []
     for folder, name, path, source, machines, builtins, backups in prefix_system_dlls(prefix, proton, env):
         if path.is_symlink():
-            if not path.is_file() and is_wine_dll_link(path):
-              if install_system_link(path, system_dll_target(source, path.parent, env)):
-                repaired.append(f"{folder}/{name} (dangling builtin link)")
+            if not relative_link_to(path, source):
+                continue
+            reason = "relative link"
+        elif path.is_file():
+            machine = pe_machine(path)
+            if machine is None or PE["machine_compatible"](path, machines, machine, builtins):
+                continue
+            reason = "machine 0x%x" % machine
+        else:
             continue
-        if not path.is_file():
-            continue
-        machine = pe_machine(path)
-        if machine is None or PE["machine_compatible"](path, machines, machine, builtins):
-            continue
+        link = path.parent / (name + ".dd-new")
         backup = path.parent / (name + FOREIGN_SUFFIX)
         if backups:
             backup = path.parent / (name + FOREIGN_SUFFIX + ".%d" % (backups[-1][0] + 1))
-        if install_system_link(path, system_dll_target(source, path.parent, env), backup):
-          repaired.append("%s/%s (machine 0x%x)" % (folder, name, machine))
+        backing_up = False
+        try:
+            if os.path.lexists(link):
+                link.unlink()
+            # Wine under FEX opens files through raw syscalls, which resolve a relative link from a mounted
+            # library's real folder at another depth; the native guest hook stores an absolute target as its real path.
+            os.symlink(os.path.abspath(source), link)
+            if not path.is_symlink():
+                # A copy, so the DLL's name never goes missing if the launch stops before the swap; created
+                # exclusively, so a repair only ever removes a backup it made.
+                private = lambda name, flags: os.open(name, flags, 0o600)
+                with open(path, "rb") as original, open(backup, "xb", opener=private) as copy:
+                    backing_up = True
+                    shutil.copyfileobj(original, copy)
+                shutil.copystat(path, backup)
+            os.replace(link, path)
+        except OSError:
+            if link.is_symlink():
+                link.unlink()
+            if backing_up and os.path.lexists(backup):
+                backup.unlink()
+            continue
+        repaired.append("%s/%s (%s)" % (folder, name, reason))
     return repaired
+
+
+def prefix_lock(prefix):
+    try:
+        lock = os.open(Path(prefix) / "pfx", os.O_RDONLY | os.O_DIRECTORY)
+    except OSError:
+        return None
+    try:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+    except OSError:
+        pass
+    return lock
+
+
+def heal_prefix(prefix_path, proton, env):
+    lock = prefix_lock(prefix_path)
+    try:
+        restored = restore_compatible_system_dlls(prefix_path, proton, env)
+        fixed = repair_foreign_system_dlls(prefix_path, proton, env)
+    except OSError as error:
+        restored = fixed = []
+        print("droiddeck-game-env: prefix system DLL check skipped (%s)" % error, file=sys.stderr)
+    finally:
+        if lock is not None:
+            os.close(lock)
+    try:
+        unlocked, cleared = heal_shared_data(prefix_path)
+    except OSError as error:
+        unlocked = cleared = []
+        print("droiddeck-game-env: ProgramData owner check skipped (%s)" % error, file=sys.stderr)
+    if cleared:
+        print("droiddeck-game-env: cleared %d stale Windows owners in ProgramData; unlocked: %s"
+              % (len(cleared), ", ".join(unlocked) or "none"), file=sys.stderr)
+    if restored:
+        print("droiddeck-game-env: restored system DLLs this Proton's own programs do not load: %s" % ", ".join(restored),
+              file=sys.stderr)
+    if fixed:
+        print("droiddeck-game-env: replaced foreign-architecture system DLLs with this Proton's own: %s" % ", ".join(fixed),
+              file=sys.stderr)
 
 
 def wine_user_sid():
@@ -2664,26 +2658,7 @@ def main():
     if waiting:
         components = win_components(prefix_path, app_id, command[0], effective_env)
     if prefix_path and command:
-        try:
-            restored = restore_compatible_system_dlls(prefix_path, command[0], effective_env)
-            fixed = repair_foreign_system_dlls(prefix_path, command[0], effective_env)
-        except OSError as error:
-            restored = fixed = []
-            print("droiddeck-game-env: prefix system DLL check skipped (%s)" % error, file=sys.stderr)
-        try:
-            unlocked, cleared = heal_shared_data(prefix_path)
-        except OSError as error:
-            unlocked = cleared = []
-            print("droiddeck-game-env: ProgramData owner check skipped (%s)" % error, file=sys.stderr)
-        if cleared:
-            print("droiddeck-game-env: cleared %d stale Windows owners in ProgramData; unlocked: %s"
-                  % (len(cleared), ", ".join(unlocked) or "none"), file=sys.stderr)
-        if restored:
-            print("droiddeck-game-env: restored system DLLs this Proton's own programs do not load: %s" % ", ".join(restored),
-                  file=sys.stderr)
-        if fixed:
-            print("droiddeck-game-env: replaced foreign-architecture system DLLs with this Proton's own: %s" % ", ".join(fixed),
-                  file=sys.stderr)
+        heal_prefix(prefix_path, command[0], effective_env)
     scripts = mark_install_scripts(command, effective_env)
     if scripts and install_scripts_done(scripts, env):
         print("droiddeck-game-env: install scripts already run in this prefix; evaluator skipped", file=sys.stderr)

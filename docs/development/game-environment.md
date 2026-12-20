@@ -79,11 +79,8 @@ incompatible DLLs, including those without a backup.
 
 For x86-64 Proton under FEX, these checks use the prefix selected after the
 game profile is applied. A launch without a Steam app ID uses the supplied
-prefix. Repair keeps a foreign DLL as a backup, but replaces a dangling Wine
-link without overwriting an earlier backup.
-
-If a launch stops between the backup and the new link, the next launch
-checks the pending link against Proton before it restores the missing name.
+prefix. Repair copies a foreign DLL to a backup before replacing it with
+an absolute link, so an interruption does not remove the original name.
 The prefix lock also protects pending links and temporary ProgramData
 permissions. On retry, repair removes only the recorded permission from the
 matching file and mode, even if the file moved within ProgramData.

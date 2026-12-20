@@ -1815,135 +1815,6 @@ class ProtonPrefixTest(FexTestCase):
         self.assertNotIn("PROTON_DISABLE_NVAPI", run_verb)
         self.assertNotIn("tabtip.exe=d", run_verb.get("WINEDLLOVERRIDES", ""))
 
-    def test_proton_launch_repairs_foreign_system_dlls_and_heals_shared_data(self):
-        def pe_image(machine):
-            image = bytearray(128)
-            image[:2] = b"MZ"
-            image[60:64] = (64).to_bytes(4, "little")
-            image[64:68] = b"PE\0\0"
-            image[68:70] = machine.to_bytes(2, "little")
-            return bytes(image)
-
-        proton_dir = self.tmp / "Proton-x86_64"
-        dist = proton_dir / "files/lib/wine"
-        (dist / "x86_64-unix").mkdir(parents=True)
-        for libdir, machine in (("x86_64-windows", 0x8664), ("i386-windows", 0x14C)):
-            (dist / libdir).mkdir(parents=True)
-            (dist / libdir / "ucrtbase.dll").write_bytes(pe_image(machine))
-            (dist / libdir / "vulkan-1.dll").write_bytes(pe_image(machine))
-        proton = self.write(proton_dir / "proton", "#!/bin/sh\n", 0o755)
-        compat = self.tmp / "compatdata/581320"
-        windows = compat / "pfx/drive_c/windows"
-        (windows / "system32").mkdir(parents=True)
-        (windows / "syswow64").mkdir(parents=True)
-        foreign = windows / "system32/ucrtbase.dll"
-        foreign.write_bytes(pe_image(0xAA64))
-        restored = windows / "system32/vulkan-1.dll"
-        restored.symlink_to(os.path.relpath(dist / "x86_64-windows/vulkan-1.dll", restored.parent))
-        (windows / "system32/vulkan-1.dll.foreign-arch").write_bytes(pe_image(0x8664) + b"orig")
-        (compat / "pfx/drive_c/ProgramData").mkdir(parents=True)
-        config = self.write(self.tmp / "game-environment.json", json.dumps({"version": 1}))
-        stderr = io.StringIO()
-        calls = []
-
-        def fake_heal(prefix):
-            calls.append(prefix)
-            return ["cfg"], ["old.dat"]
-
-        original_run_path = FEX["runpy"].run_path
-
-        def wrapped_run_path(path, *args, **kwargs):
-            mod = original_run_path(path, *args, **kwargs)
-            if path.endswith("droiddeck-game-env"):
-                mod["heal_shared_data"] = fake_heal
-            return mod
-
-        with mock.patch.dict(G, {"GAME_ENVIRONMENT": str(config)}), \
-                mock.patch.object(FEX["runpy"], "run_path", side_effect=wrapped_run_path), \
-                contextlib.redirect_stderr(stderr):
-            env = G["game_environment"]({"STEAM_COMPAT_DATA_PATH": str(compat)}, ["C:/game/game.exe"],
-                                        [str(proton), "waitforexitandrun", "C:/game/game.exe"])
-        self.assertTrue(foreign.is_symlink())
-        self.assertEqual(foreign.resolve(), (dist / "x86_64-windows/ucrtbase.dll").resolve())
-        self.assertTrue((windows / "system32/ucrtbase.dll.foreign-arch").is_file())
-        self.assertFalse(restored.is_symlink())
-        self.assertTrue(restored.read_bytes().endswith(b"orig"))
-        self.assertEqual(calls, [str(compat)])
-        self.assertEqual(env["PROTON_DISABLE_NVAPI"], "1")
-        self.assertIn("tabtip.exe=d", env["WINEDLLOVERRIDES"])
-        self.assertIn("replaced foreign-architecture system DLLs", stderr.getvalue())
-        self.assertIn("restored system DLLs", stderr.getvalue())
-        self.assertIn("cleared 1 stale Windows owners in ProgramData", stderr.getvalue())
-
-    def test_proton_launch_handles_prefix_hygiene_oserror_and_missing_prefix(self):
-        config = self.write(self.tmp / "game-environment.json", json.dumps({"version": 1}))
-        missing = str(self.tmp / "compatdata/581320")
-        proton = [str(self.tmp / "missing-proton/proton"), "waitforexitandrun", "C:/game/game.exe"]
-        with mock.patch.dict(G, {"GAME_ENVIRONMENT": str(config)}), contextlib.redirect_stderr(io.StringIO()):
-            env = G["game_environment"]({"STEAM_COMPAT_DATA_PATH": missing}, proton[2:], proton)
-        self.assertEqual(env["PROTON_DISABLE_NVAPI"], "1")
-        self.assertIn("tabtip.exe=d", env["WINEDLLOVERRIDES"])
-
-        original_run_path = FEX["runpy"].run_path
-
-        def failing_run_path(path, *args, **kwargs):
-            mod = original_run_path(path, *args, **kwargs)
-            if path.endswith("droiddeck-game-env"):
-                mod["repair_foreign_system_dlls"] = mock.Mock(side_effect=OSError("boom-dll"))
-                mod["heal_shared_data"] = mock.Mock(side_effect=OSError("boom-sd"))
-            return mod
-
-        stderr = io.StringIO()
-        with mock.patch.dict(G, {"GAME_ENVIRONMENT": str(config)}), \
-                mock.patch.object(FEX["runpy"], "run_path", side_effect=failing_run_path), \
-                contextlib.redirect_stderr(stderr):
-            env = G["game_environment"]({"STEAM_COMPAT_DATA_PATH": missing}, proton[2:], proton)
-        self.assertEqual(env["PROTON_DISABLE_NVAPI"], "1")
-        self.assertIn("tabtip.exe=d", env["WINEDLLOVERRIDES"])
-        self.assertIn("prefix system DLL check skipped (boom-dll)", stderr.getvalue())
-        self.assertIn("ProgramData owner check skipped (boom-sd)", stderr.getvalue())
-
-    def test_proton_prefix_repair_uses_post_config_compat_data_path(self):
-        original = str(self.tmp / "compatdata/original")
-        override = str(self.tmp / "compatdata/override")
-        config = self.write(self.tmp / "game-environment.json",
-                            json.dumps({"version": 1, "games": {"581320": {"STEAM_COMPAT_DATA_PATH": override}}}))
-        proton = [str(self.tmp / "proton/proton"), "waitforexitandrun", "C:/game/game.exe"]
-        repaired = []
-
-        original_run_path = FEX["runpy"].run_path
-
-        def tracking_run_path(path, *args, **kwargs):
-            mod = original_run_path(path, *args, **kwargs)
-            if path.endswith("droiddeck-game-env"):
-                mod["restore_compatible_system_dlls"] = lambda p, *a: repaired.append(("restore", p)) or []
-                mod["repair_foreign_system_dlls"] = lambda p, *a: repaired.append(("repair", p)) or []
-                mod["heal_shared_data"] = lambda p: repaired.append(("heal", p)) or ([], [])
-            return mod
-
-        with mock.patch.dict(G, {"GAME_ENVIRONMENT": str(config)}), \
-                mock.patch.object(FEX["runpy"], "run_path", side_effect=tracking_run_path), \
-                contextlib.redirect_stderr(io.StringIO()):
-            env = G["game_environment"]({"SteamAppId": "581320", "STEAM_COMPAT_DATA_PATH": original},
-                                        proton[2:], proton)
-        self.assertEqual(env["STEAM_COMPAT_DATA_PATH"], override)
-        self.assertEqual(repaired, [("restore", override), ("repair", override), ("heal", override)])
-
-    def test_proton_repairs_an_unnumbered_prefix_without_a_steam_profile(self):
-        prefix = str(self.tmp / "compatdata/custom")
-        env = {"STEAM_COMPAT_DATA_PATH": prefix}
-        game_env = {
-          "game_gpu": lambda original: original,
-          "game_id": lambda _: None,
-          "restore_compatible_system_dlls": mock.Mock(return_value=[]),
-          "repair_foreign_system_dlls": mock.Mock(return_value=[]),
-          "heal_shared_data": mock.Mock(return_value=([], [])),
-        }
-        with mock.patch.object(FEX["runpy"], "run_path", return_value=game_env):
-          G["game_environment"](env, ["game.exe"], ["/tool/proton", "run", "game.exe"])
-        game_env["repair_foreign_system_dlls"].assert_called_once_with(prefix, "/tool/proton", env)
-        game_env["heal_shared_data"].assert_called_once_with(prefix)
-
 
 class GameEnvironmentTest(FexTestCase):
     def test_a_mono_game_under_an_x86_64_proton_keeps_code_tracking(self):
@@ -1957,6 +1828,101 @@ class GameEnvironmentTest(FexTestCase):
             started = G["game_environment"]({"SteamAppId": "1229490"}, proton[2:], proton[:1] + ["run"] + proton[2:])
         self.assertEqual(launched["FEX_SMCCHECKS"], "mtrack")
         self.assertEqual(started["FEX_SMCCHECKS"], "none")
+
+    def pe(self, machine):
+        image = bytearray(0x48)
+        image[0:2] = b"MZ"
+        struct.pack_into("<I", image, 60, 0x40)
+        image[0x40:0x44] = b"PE\0\0"
+        struct.pack_into("<H", image, 0x44, machine)
+        return bytes(image)
+
+    def x86_64_proton_and_prefix(self):
+        proton = self.write(self.tmp / "DroidDeck-Proton x86-64/proton", "#!/usr/bin/python3\n", 0o755)
+        wine = proton.parent / "files/lib/wine"
+        (wine / "x86_64-unix").mkdir(parents=True)
+        (wine / "i386-windows").mkdir(parents=True)
+        builtin = self.write(wine / "x86_64-windows/dinput8.dll", self.pe(0x8664))
+        compat = self.tmp / "compatdata/553850"
+        dll = self.write(compat / "pfx/drive_c/windows/system32/dinput8.dll", self.pe(0xAA64))
+        game = self.write(self.tmp / "Helldivers 2/bin/helldivers2.exe")
+        config = self.write(self.tmp / "game-environment.json", json.dumps({"version": 1}))
+        env = {"SteamAppId": "553850", "STEAM_COMPAT_DATA_PATH": str(compat) + "/"}
+        return [str(proton), "waitforexitandrun", str(game)], env, config, builtin, dll
+
+    def start_proton(self, proton, env, config):
+        log = io.StringIO()
+        with mock.patch.dict(G, {"launch": mock.Mock(return_value=0), "GAME_ENVIRONMENT": str(config)}), \
+                mock.patch.dict(os.environ, env, clear=True), contextlib.redirect_stderr(log):
+            FEX["main"](["proton"] + proton)
+            args, kwargs = G["launch"].call_args
+            kwargs["ready"]()
+        return args[1], log.getvalue()
+
+    def test_the_proton_route_puts_this_protons_system_dlls_back_in_the_prefix(self):
+        proton, env, config, builtin, dll = self.x86_64_proton_and_prefix()
+        _, log = self.start_proton(proton, env, config)
+        self.assertTrue(dll.is_symlink())
+        self.assertTrue(os.path.samefile(dll, builtin))
+        self.assertEqual(dll.with_name("dinput8.dll.foreign-arch").read_bytes(), self.pe(0xAA64))
+        self.assertIn("system32/dinput8.dll (machine 0xaa64)", log)
+
+    def test_the_prefix_the_game_settings_choose_is_the_one_repaired(self):
+        proton, env, config, builtin, dll = self.x86_64_proton_and_prefix()
+        chosen = self.tmp / "profile/553850"
+        chosen_dll = self.write(chosen / "pfx/drive_c/windows/system32/dinput8.dll", self.pe(0xAA64))
+        config.write_text(json.dumps({"version": 1, "games": {"553850": {"STEAM_COMPAT_DATA_PATH": str(chosen)}}}))
+        started, _ = self.start_proton(proton, env, config)
+        self.assertEqual(str(chosen), started["STEAM_COMPAT_DATA_PATH"])
+        self.assertTrue(os.path.samefile(chosen_dll, builtin))
+        self.assertFalse(dll.is_symlink())
+        self.assertEqual(dll.read_bytes(), self.pe(0xAA64))
+
+    def test_an_unnumbered_prefix_is_repaired_at_fex_handoff(self):
+        proton, env, config, builtin, dll = self.x86_64_proton_and_prefix()
+        compat = Path(env["STEAM_COMPAT_DATA_PATH"])
+        custom = compat.rename(compat.with_name("custom"))
+        dll = custom / dll.relative_to(compat)
+        self.start_proton(proton, {"STEAM_COMPAT_DATA_PATH": str(custom)}, config)
+        self.assertTrue(dll.samefile(builtin))
+
+    def test_unreadable_game_settings_still_repair_the_prefix(self):
+        proton, env, config, builtin, dll = self.x86_64_proton_and_prefix()
+        config.write_text("{")
+        _, log = self.start_proton(proton, env, config)
+        self.assertIn("game settings were not applied", log)
+        self.assertTrue(os.path.samefile(dll, builtin))
+
+    def test_the_prefix_is_repaired_only_once_fex_is_ready(self):
+        proton = self.write(self.tmp / "Proton x86-64/proton", "#!/usr/bin/python3\n", 0o755)
+        ready = mock.Mock()
+        with mock.patch.dict(G, {"prepare": mock.Mock(return_value=None)}), contextlib.redirect_stderr(io.StringIO()):
+            self.assertEqual(126, G["launch"]([str(proton), "waitforexitandrun"], {}, "on", keep_compat=True, ready=ready))
+        ready.assert_not_called()
+        with mock.patch.dict(G, {"prepare": mock.Mock(return_value={"bin": "/fex"}),
+                                 "guest_environment": mock.Mock(return_value={}), "elf_arch": mock.Mock(return_value="x86_64")}), \
+                mock.patch("os.execve", side_effect=lambda *a: ready.started()) as execve, \
+                contextlib.redirect_stderr(io.StringIO()):
+            G["launch"]([str(proton), "waitforexitandrun"], {}, "on", keep_compat=True, ready=ready)
+        self.assertEqual(["call()", "call.started()"], [str(c) for c in ready.mock_calls])
+        execve.assert_called_once()
+
+    def test_a_path_query_through_proton_leaves_the_prefix_alone(self):
+        proton, env, config, builtin, dll = self.x86_64_proton_and_prefix()
+        with mock.patch.dict(G, {"launch": mock.Mock(return_value=0), "GAME_ENVIRONMENT": str(config)}), \
+                mock.patch.dict(os.environ, env, clear=True), contextlib.redirect_stderr(io.StringIO()):
+            FEX["main"](["proton", proton[0], "getcompatpath", "C:\\"])
+            self.assertIsNone(G["launch"].call_args[1]["ready"])
+
+    def test_a_steam_launch_leaves_the_prefix_alone(self):
+        proton, env, config, builtin, dll = self.x86_64_proton_and_prefix()
+        with mock.patch.dict(G, {"launch": mock.Mock(return_value=0), "GAME_ENVIRONMENT": str(config)}), \
+                mock.patch.dict(os.environ, env, clear=True), contextlib.redirect_stderr(io.StringIO()):
+            FEX["main"](["steam", "waitforexitandrun"] + proton[2:])
+            self.assertNotIn("ready", G["launch"].call_args[1])
+        self.assertFalse(dll.is_symlink())
+        self.assertEqual(dll.read_bytes(), self.pe(0xAA64))
+
 
 
 if __name__ == "__main__":
