@@ -496,7 +496,10 @@ dd_directaudio() {
 # Steam refuses a launch whose executable is missing, so a game the Storage page compressed keeps its executables and
 # its other files come back here, before the game starts.
 DD_UNPACK_GAME = """case $verb in
-  run | waitforexitandrun) [ ! -x /usr/local/bin/droiddeck-unpack-game ] || /usr/local/bin/droiddeck-unpack-game ;;
+  run | waitforexitandrun)
+    if [ -f "${STEAM_COMPAT_INSTALL_PATH:-/nonexistent}/.droiddeck-packed.tar.zst" ]; then
+      /usr/local/bin/droiddeck-unpack-game || { echo "droiddeck: the compressed game could not be unpacked" >&2; exit 1; }
+    fi ;;
 esac
 """
 

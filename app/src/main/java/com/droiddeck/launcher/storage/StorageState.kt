@@ -274,7 +274,10 @@ object StorageState {
         }
     }, onDone)
 
-    fun packGame(context: Context, game: GameUsage) = gamePack(context, game, pack = true)
+    /** The x86-64 client starts native games through droiddeck-direct, which cannot unpack them. */
+    fun canPack(game: GameUsage) = !game.x64 && game.gameDir != null
+
+    fun packGame(context: Context, game: GameUsage) { if (canPack(game)) gamePack(context, game, pack = true) }
 
     fun unpackGame(context: Context, game: GameUsage) = gamePack(context, game, pack = false)
 

@@ -6,7 +6,6 @@ import com.github.luben.zstd.ZstdOutputStream
 import org.apache.commons.compress.archivers.tar.TarArchiveEntry
 import org.apache.commons.compress.archivers.tar.TarArchiveInputStream
 import org.apache.commons.compress.archivers.tar.TarArchiveOutputStream
-import org.apache.commons.compress.archivers.tar.TarConstants
 import org.json.JSONObject
 import java.io.BufferedInputStream
 import java.io.BufferedOutputStream
@@ -20,7 +19,6 @@ import java.io.InterruptedIOException
 import java.io.OutputStream
 import java.nio.file.Files
 import java.nio.file.LinkOption
-import java.nio.file.Paths
 import java.nio.file.StandardCopyOption
 
 /**
@@ -41,7 +39,9 @@ object GamePack {
 
     class NoSpace(val needed: Long) : IOException("needs $needed bytes free")
 
-    private class Item(val file: File, val rel: String, val link: String?, val size: Long, val executable: Boolean, val mtime: Long)
+    private class Item(val file: File, val rel: String, val size: Long, val executable: Boolean, val mtime: Long) {
+        fun unchanged() = file.length() == size && file.lastModified() == mtime
+    }
 
     fun packed(dir: File): Boolean = File(dir, ARCHIVE).isFile
 
@@ -76,11 +76,12 @@ object GamePack {
                 val f = File(d, name)
                 val path = f.toPath()
                 val rel = prefix + name
+                // Links stay: one may name the launch executable, which Steam checks before the unpack runs.
                 when {
-                    Files.isSymbolicLink(path) -> out += Item(f, rel, Files.readSymbolicLink(path).toString(), 0, false, 0)
+                    Files.isSymbolicLink(path) -> Unit
                     Files.isDirectory(path, LinkOption.NOFOLLOW_LINKS) -> visit(f, "$rel/")
                     Files.isRegularFile(path, LinkOption.NOFOLLOW_LINKS) && !stays(f) ->
-                        out += Item(f, rel, null, f.length(), f.canExecute(), f.lastModified())
+                        out += Item(f, rel, f.length(), f.canExecute(), f.lastModified())
                 }
             }
         }
@@ -113,17 +114,12 @@ object GamePack {
                 tar.setBigNumberMode(TarArchiveOutputStream.BIGNUMBER_POSIX)
                 for (item in items) {
                     if (cancelled()) throw InterruptedIOException("cancelled")
-                    val entry = if (item.link != null) {
-                        TarArchiveEntry(item.rel, TarConstants.LF_SYMLINK).apply { linkName = item.link }
-                    } else {
-                        TarArchiveEntry(item.rel).apply {
-                            size = item.size
-                            mode = if (item.executable) 0x81ed else 0x81a4
-                            setModTime(item.mtime)
-                        }
-                    }
-                    tar.putArchiveEntry(entry)
-                    if (item.link == null) FileInputStream(item.file).use { input ->
+                    tar.putArchiveEntry(TarArchiveEntry(item.rel).apply {
+                        size = item.size
+                        mode = if (item.executable) 0x81ed else 0x81a4
+                        setModTime(item.mtime)
+                    })
+                    FileInputStream(item.file).use { input ->
                         var left = item.size
                         while (left > 0) {
                             val r = input.read(buf, 0, minOf(buf.size.toLong(), left).toInt())
@@ -145,6 +141,7 @@ object GamePack {
                 out.fd.sync()
             }
             val committed = commit {
+                items.firstOrNull { !it.unchanged() }?.let { throw IOException("${it.rel} changed while it was packed") }
                 Files.move(part.toPath(), File(dir, ARCHIVE).toPath(), StandardCopyOption.ATOMIC_MOVE)
                 moved = true
                 for (item in items) item.file.delete()
@@ -168,7 +165,7 @@ object GamePack {
                 val e = tar.nextEntry ?: break
                 var n = 0L
                 while (true) { val r = tar.read(buf); if (r < 0) break; n += r }
-                out[e.name] = if (e.isSymbolicLink) 0 else n
+                out[e.name] = n
             }
         }
         return out
@@ -197,13 +194,8 @@ object GamePack {
                 if (e.isDirectory) { target.mkdirs(); continue }
                 val path = target.toPath()
                 if (!overwrite && (Files.exists(path, LinkOption.NOFOLLOW_LINKS))) continue
-                target.parentFile?.mkdirs()
-                if (e.isSymbolicLink) {
-                    Files.deleteIfExists(path)
-                    Files.createSymbolicLink(path, Paths.get(e.linkName))
-                    continue
-                }
                 if (!e.isFile) continue
+                target.parentFile?.mkdirs()
                 val tmp = File(target.parentFile, UNPACKING)
                 FileOutputStream(tmp).use { out -> copy(tar, out, buf) { r -> done += r } }
                 tmp.setLastModified(e.modTime.time)

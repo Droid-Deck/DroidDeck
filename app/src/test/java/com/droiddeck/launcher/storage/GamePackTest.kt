@@ -38,6 +38,38 @@ class GamePackTest {
         dir.walkTopDown().filter { it.isFile }.associate { it.relativeTo(dir).invariantSeparatorsPath to it.readBytes().toList() }
 
     @Test
+    fun linksStayWhereTheyAre() {
+        val dir = game()
+        val link = File(dir, "Start.exe").toPath()
+        val made = runCatching { java.nio.file.Files.createSymbolicLink(link, java.nio.file.Paths.get("data/a.bin")) }.isSuccess
+        org.junit.Assume.assumeTrue(made)
+        GamePack.pack(dir, "100")
+        assertTrue(java.nio.file.Files.isSymbolicLink(link))
+        assertTrue(GamePack.unpack(dir, "100"))
+        assertEquals(300_000L, File(dir, "Start.exe").length())
+    }
+
+    @Test
+    fun aFileThatChangesBeforeTheCommitKeepsTheGameAsItWas() {
+        val dir = game()
+        try {
+            GamePack.pack(dir, "100", commit = { place ->
+                File(dir, "data/sub/b.txt").appendText("saved")
+                place()
+                true
+            })
+            fail("the pack should stop")
+        } catch (e: java.io.IOException) {
+            assertTrue(e.message.orEmpty().contains("changed"))
+        }
+        assertFalse(GamePack.packed(dir))
+        assertFalse(File(dir, GamePack.INFO).exists())
+        assertTrue(File(dir, "data/a.bin").isFile)
+        assertTrue(File(dir, "data/sub/b.txt").readText().endsWith("saved"))
+        assertEquals(listOf("Game.exe", "data", "engine.dll", "launcher.so"), dir.list()!!.sorted())
+    }
+
+    @Test
     fun aPackedGameKeepsItsFoldersAndLaunchersAndComesBackWhole() {
         val dir = game()
         val before = snapshot(dir)

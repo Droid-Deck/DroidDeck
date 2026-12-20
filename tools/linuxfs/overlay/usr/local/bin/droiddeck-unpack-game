@@ -9,13 +9,28 @@ info="$dir/.droiddeck-packed.json"
 app=${SteamAppId:-${STEAM_COMPAT_APP_ID:-0}}
 packed=$(sed -n 's/.*"build" *: *"\([0-9]*\)".*/\1/p' "$info" 2>/dev/null)
 now=$(sed -n 's/^[[:space:]]*"buildid"[[:space:]]*"\([0-9]*\)".*/\1/p' "$dir/../../appmanifest_$app.acf" 2>/dev/null | head -n 1)
-keep=--skip-old-files
-[ -n "$packed" ] && [ "$packed" = "$now" ] && keep=--overwrite
+keep=1
+[ -n "$packed" ] && [ "$packed" = "$now" ] && keep=0
+# Files land here first and are renamed into place whole, so a cut-short run leaves no partial file to be kept later.
+tmp="$dir/.droiddeck-unpack.tmp"
 echo "droiddeck: unpacking the compressed game in $dir" >&2
-if zstd -dcq -- "$archive" | tar -xf - -C "$dir" "$keep" --no-same-owner; then
-  rm -f -- "$archive" "$info"
-  echo "droiddeck: unpacked $dir" >&2
-else
+rm -rf -- "$tmp"
+if ! mkdir -p -- "$tmp" || ! zstd -dcq -- "$archive" | tar -xf - -C "$tmp" --no-same-owner; then
+  rm -rf -- "$tmp"
   echo "droiddeck: unpacking $dir failed; its archive stays for the next start or the Storage page" >&2
+  exit 1
 fi
+failed=0
+while IFS= read -r -d '' rel; do
+  rel=${rel#./}
+  if [ "$keep" = 1 ] && { [ -e "$dir/$rel" ] || [ -L "$dir/$rel" ]; }; then continue; fi
+  mkdir -p -- "$(dirname -- "$dir/$rel")" && mv -f -- "$tmp/$rel" "$dir/$rel" || failed=1
+done < <(cd "$tmp" && find . -type f -print0)
+rm -rf -- "$tmp"
+if [ "$failed" = 1 ]; then
+  echo "droiddeck: some files of $dir could not be put back; its archive stays for the next start or the Storage page" >&2
+  exit 1
+fi
+rm -f -- "$archive" "$info"
+echo "droiddeck: unpacked $dir" >&2
 exit 0

@@ -720,8 +720,9 @@ private fun GamesView(report: StorageReport, sessionRunning: Boolean, a: FrontEn
                 val uninstall = @Composable {
                     SecondaryButton(stringResource(R.string.storage_uninstall), compact = true, enabled = !sessionRunning) { confirm = g }
                 }
-                if (narrow) Column(verticalArrangement = Arrangement.spacedBy(6.dp), horizontalAlignment = Alignment.End) { packAction(); uninstall() }
-                else { packAction(); uninstall() }
+                val packable = g.packed || StorageState.canPack(g)
+                if (narrow) Column(verticalArrangement = Arrangement.spacedBy(6.dp), horizontalAlignment = Alignment.End) { if (packable) packAction(); uninstall() }
+                else { if (packable) packAction() else Spacer(Modifier.width(104.dp)); uninstall() }
             }
             }
             if (i < games.lastIndex) Box(Modifier.fillMaxWidth().height(1.dp).background(pal.line))
