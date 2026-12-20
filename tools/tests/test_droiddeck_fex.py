@@ -1098,6 +1098,40 @@ class PrepareTest(FexTestCase):
         _, steady = self.quiet(FEX["prepare"])
         self.assertNotIn("built the x86 runtime", steady)
 
+    def test_scout_refresh_failure_keeps_a_compatible_rootfs_until_retry(self):
+        self.fex_tool()
+        sniper = self.runtime()
+        FEX["materialize"](str(sniper))
+        self.graphics(sniper)
+        scout = self.steam / "ubuntu12_32/steam-runtime"
+        library = "lib/i386-linux-gnu/libpng12.so.0"
+        original = elf_with_soname(3, "libpng12.so.0")
+        self.write(scout / library, original)
+        fex, _ = self.quiet(FEX["prepare"])
+        rootfs = Path(fex["rootfs"])
+        marker = rootfs / ".droiddeck-fex"
+        good = marker.read_text()
+
+        offline = scout.rename(scout.with_name("offline"))
+        self.quiet(FEX["prepare"])
+        self.assertEqual(good, marker.read_text())
+        offline.rename(scout)
+        self.write(scout / "version.txt", "updated")
+        self.write(scout / library, original + b"new")
+        with mock.patch.dict(G, elf_soname=mock.Mock(side_effect=PermissionError("unreadable"))):
+            self.quiet(FEX["prepare"])
+        self.assertEqual(original, (rootfs / library).read_bytes())
+        self.assertEqual(good, marker.read_text())
+        self.assertFalse(list(rootfs.parent.glob("rootfs.*")))
+        self.quiet(FEX["prepare"])
+        self.assertEqual(original + b"new", (rootfs / library).read_bytes())
+
+        with mock.patch.dict(G, ROOTFS_LAYOUT=G["ROOTFS_LAYOUT"] + 1,
+                             elf_soname=mock.Mock(side_effect=PermissionError("unreadable"))):
+            self.quiet(FEX["prepare"])
+        self.assertIn("scout incomplete", marker.read_text())
+        self.assertFalse((rootfs / library).exists())
+
     def test_scout_corrupt_tarball_xz_errors_are_best_effort(self):
         self.fex_tool()
         sniper = self.runtime()

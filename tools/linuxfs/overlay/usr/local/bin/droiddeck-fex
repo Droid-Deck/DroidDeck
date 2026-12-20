@@ -587,8 +587,10 @@ def build_rootfs(base, provider, scout=None):
                                                         info.st_mtime_ns, info.st_ctime_ns)
                 except OSError:
                     stamp += "\n%s missing" % path
+    previous = read_text(os.path.join(rootfs, MARKER)) or ""
+    keep_scout = previous.startswith(stamp + "\nscout ") and not previous.endswith(("\nscout missing", "\nscout incomplete"))
     stamp += scout_stamp(scout)
-    if read_text(os.path.join(rootfs, MARKER)) == stamp:
+    if previous == stamp or (keep_scout and not scout):
         return False
     for entry in os.listdir(STATE):
         if entry.startswith("rootfs."):
@@ -612,6 +614,9 @@ def build_rootfs(base, provider, scout=None):
             else:
                 mirror(source, None, entry, os.path.join(tmp, top), tmp)
     if not overlay_scout(scout, tmp):
+        if keep_scout:
+            remove_tree(tmp)
+            return False
         stamp += "\nscout incomplete"
     write_if_changed(os.path.join(tmp, MARKER), stamp)
     old = "%s.%d.old" % (rootfs, os.getpid())
