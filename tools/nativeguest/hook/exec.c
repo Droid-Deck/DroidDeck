@@ -956,9 +956,9 @@ static int seg_all_digits(const char *s, size_t len) {
 
 static int is_proc_fd_alias(const char *p) {
     if (!p || p[0] != '/') return 0;
-    const char *segs[64];
-    size_t lens[64];
-    size_t n = 0;
+    const char *segs[5];
+    size_t lens[5];
+    size_t depth = 0;
     const char *cur = p;
     while (*cur) {
         while (*cur == '/') cur++;
@@ -971,20 +971,21 @@ static int is_proc_fd_alias(const char *p) {
             continue;
         }
         if (len == 2 && cur[0] == '.' && cur[1] == '.') {
-            if (n > 0) n--;
+            if (depth > 0) depth--;
             cur = end;
             continue;
         }
-        if (n >= sizeof(segs) / sizeof(segs[0])) return 1;
-        segs[n] = cur;
-        lens[n] = len;
-        n++;
-        if (n == 2 && seg_eq(segs[0], lens[0], "dev") && seg_eq(segs[1], lens[1], "fd")) return 1;
-        if (n == 3 && seg_eq(segs[0], lens[0], "proc") &&
+        if (depth < 5) {
+            segs[depth] = cur;
+            lens[depth] = len;
+        }
+        depth++;
+        if (depth == 2 && seg_eq(segs[0], lens[0], "dev") && seg_eq(segs[1], lens[1], "fd")) return 1;
+        if (depth == 3 && seg_eq(segs[0], lens[0], "proc") &&
             (seg_eq(segs[1], lens[1], "self") || seg_eq(segs[1], lens[1], "thread-self") ||
              seg_all_digits(segs[1], lens[1])) &&
             seg_eq(segs[2], lens[2], "fd")) return 1;
-        if (n == 5 && seg_eq(segs[0], lens[0], "proc") &&
+        if (depth == 5 && seg_eq(segs[0], lens[0], "proc") &&
             (seg_eq(segs[1], lens[1], "self") || seg_eq(segs[1], lens[1], "thread-self") ||
              seg_all_digits(segs[1], lens[1])) &&
             seg_eq(segs[2], lens[2], "task") && seg_all_digits(segs[3], lens[3]) &&

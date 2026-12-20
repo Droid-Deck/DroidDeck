@@ -255,6 +255,15 @@ int main(int argc, char **argv) {
   if (posix_spawn_file_actions_addchdir_np(&fa, "/root/work/sub") != 0) return 33;
   printf("recover_abs\t%s\n", absolutize_spawn_path("./helper", &fa, abs_buf, sizeof(abs_buf)));
   posix_spawn_file_actions_destroy(&fa);
+
+  // Ordinary paths with >64 components must not be misclassified as descriptor aliases
+  char deep[512];
+  deep[0] = '\0';
+  for (int k = 0; k < 70; k++) strcat(deep, "/a");
+  if (posix_spawn_file_actions_init(&fa) != 0) return 34;
+  if (posix_spawn_file_actions_addchdir_np(&fa, deep) != 0) return 35;
+  printf("deep_dir\t%s\n", absolutize_spawn_path("./helper", &fa, abs_buf, sizeof(abs_buf)));
+  posix_spawn_file_actions_destroy(&fa);
   return 0;
 }
 """)
@@ -285,6 +294,7 @@ int main(int argc, char **argv) {
             self.assertEqual("./helper", rows.get("dot_proc_fd"))
             self.assertEqual("./helper", rows.get("pid_proc_fd"))
             self.assertEqual(f"{target}/./helper", rows.get("recover_abs"))
+            self.assertEqual(f"{root}" + "/a" * 70 + "/./helper", rows.get("deep_dir"))
             self.assertEqual(str(target), (target / "out.txt").read_text().strip())
 
 
