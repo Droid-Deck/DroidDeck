@@ -350,6 +350,7 @@ object ComponentUpdater {
                     continue
                 }
                 val guarded = work.optBoolean("guarded")
+                if (!guarded && (comp !in wanted || ComponentsManager.hasManualQueuedPackage(context, id, comp))) continue
                 val applied = ls.optJSONObject("applied")?.optString(id).orEmpty()
                 if (active == null || active.file != from || active.protonVersion != p.version ||
                     (guarded && !active.auto) ||
@@ -429,7 +430,9 @@ object ComponentUpdater {
                 val badLine = if (bad.startsWith("DD-dxvk-arm64ec-")) "dxvk-arm64ec" else "dxvk"
                 badLine == key && bad in activeDxvkFiles
             }
-            if (pending.isEmpty() || key in unfinished || rejectedStillActive || (ls.optJSONObject("restore")?.length() ?: 0) > 0) continue
+            if (pending.isEmpty() || key in unfinished || rejectedStillActive ||
+                (ls.optJSONObject("restore")?.length() ?: 0) > 0 ||
+                (ls.optJSONObject("restoreTargets")?.length() ?: 0) > 0) continue
             ls.remove("pendingNote")
             ls.put("note", pending)
             notes += pending
