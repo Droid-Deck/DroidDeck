@@ -189,7 +189,8 @@ bool Engine::prepare(uint32_t width, uint32_t height, VkFormat format) {
     if (unavailable_ || !shaders_) return false;
     if (width == 0 || height == 0 || format == VK_FORMAT_UNDEFINED) return false;
     const bool lsfg4 = wantLsfg4();
-    npuOn_ = !lsfg4 && npu_.enabled();
+    // As the bridge decides Tier 2 and lending: no NPU while LSFG 4 is selected, also when 3.1 stands in for it.
+    npuOn_ = model_ != kModelLsfg4 && npu_.enabled();
     fitNow_ = VkExtent2D{};
     if (npuOn_) {
         // The engine may have offered another flow size than the one this chain would ask for.
