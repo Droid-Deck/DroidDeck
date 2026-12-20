@@ -64,9 +64,14 @@ class StoreGameSidecar(
     fun write(folder: File) {
         folder.mkdirs()
         val file = File(folder, FILE_NAME)
-        val tmp = File(folder, "$FILE_NAME.tmp")
-        tmp.writeText(toJson().toString(2))
-        if (!tmp.renameTo(file)) java.nio.file.Files.move(tmp.toPath(), file.toPath(), java.nio.file.StandardCopyOption.REPLACE_EXISTING)
+        val tmp = File.createTempFile("$FILE_NAME.", ".tmp", folder)
+        try {
+            tmp.writeText(toJson().toString(2))
+            java.nio.file.Files.move(tmp.toPath(), file.toPath(), java.nio.file.StandardCopyOption.REPLACE_EXISTING)
+        } catch (e: Throwable) {
+            tmp.delete()
+            throw e
+        }
     }
 
     companion object {
@@ -86,23 +91,23 @@ class StoreGameSidecar(
                 .mapNotNull { read(it) }
                 .firstOrNull { it.store == store && it.id == id }
 
-        fun updateEpic(folder: File, change: (EpicOptions) -> EpicOptions): StoreGameSidecar? {
-            val current = read(folder) ?: return null
+        fun updateEpic(folder: File, change: (EpicOptions) -> EpicOptions): StoreGameSidecar? = synchronized(StoreLaunch.launcherLock) {
+            val current = read(folder) ?: return@synchronized null
             val next = current.copy(epic = change(current.epic))
             next.write(folder)
-            return read(folder)?.takeIf { it.epic == next.epic }
+            read(folder)?.takeIf { it.epic == next.epic }
         }
 
-        fun updateCloud(folder: File, on: Boolean): StoreGameSidecar? {
-            val current = read(folder) ?: return null
+        fun updateCloud(folder: File, on: Boolean): StoreGameSidecar? = synchronized(StoreLaunch.launcherLock) {
+            val current = read(folder) ?: return@synchronized null
             current.copy(cloud = on).write(folder)
-            return read(folder)?.takeIf { it.cloud == on }
+            read(folder)?.takeIf { it.cloud == on }
         }
 
-        fun updateAchievements(folder: File, on: Boolean): StoreGameSidecar? {
-            val current = read(folder) ?: return null
+        fun updateAchievements(folder: File, on: Boolean): StoreGameSidecar? = synchronized(StoreLaunch.launcherLock) {
+            val current = read(folder) ?: return@synchronized null
             current.copy(achievements = on).write(folder)
-            return read(folder)?.takeIf { it.achievements == on }
+            read(folder)?.takeIf { it.achievements == on }
         }
 
         fun read(folder: File): StoreGameSidecar? {

@@ -29,13 +29,20 @@ object StoreLaunch {
     /** A sleeping stand-in that the launch hook installs; older EA SDKs require a running Origin process. */
     const val EA_ORIGIN = "C:\\Program Files (x86)\\Origin\\Origin.exe"
 
-    fun writeLauncher(folder: File, sidecar: StoreGameSidecar): StoreGameSidecar {
+    fun writeLauncher(folder: File, sidecar: StoreGameSidecar): StoreGameSidecar = synchronized(launcherLock) {
         val needs = sidecar.args.isNotEmpty() || sidecar.env.isNotEmpty() || sidecar.store == Store.EPIC || sidecar.store == Store.EA || sidecar.store == Store.UBISOFT || sidecar.store == Store.ROCKSTAR
         val file = File(folder, LAUNCHER)
-        if (sidecar.store == Store.ROCKSTAR && java.nio.file.Files.isSymbolicLink(file.toPath())) return sidecar.copy(launcher = null)
-        if (!needs) { file.delete(); return sidecar.copy(launcher = null) }
-        file.writeText(launcherText(sidecar))
-        return sidecar.copy(launcher = LAUNCHER)
+        if (sidecar.store == Store.ROCKSTAR && java.nio.file.Files.isSymbolicLink(file.toPath())) return@synchronized sidecar.copy(launcher = null)
+        if (!needs) { file.delete(); return@synchronized sidecar.copy(launcher = null) }
+        val tmp = File.createTempFile("$LAUNCHER.", ".tmp", folder)
+        try {
+            tmp.writeText(launcherText(sidecar))
+            java.nio.file.Files.move(tmp.toPath(), file.toPath(), java.nio.file.StandardCopyOption.REPLACE_EXISTING)
+        } catch (e: Throwable) {
+            tmp.delete()
+            throw e
+        }
+        sidecar.copy(launcher = LAUNCHER)
     }
 
     fun launcherText(sidecar: StoreGameSidecar): String {

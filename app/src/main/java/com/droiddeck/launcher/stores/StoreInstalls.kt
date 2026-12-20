@@ -14,25 +14,29 @@ object StoreInstalls {
     private const val TAG = "StoreInstalls"
 
     fun begin(folder: File, store: Store, id: String, title: String, cover: String?, hero: String?) {
-        val before = StoreGameSidecar.read(folder)
-        if (before?.isInstalled == true || before?.state == StoreGameSidecar.STATE_UPDATING) return
-        StoreGameSidecar(store, id, title, exe = "", cover = cover, hero = hero, state = StoreGameSidecar.STATE_INSTALLING).write(folder)
+        synchronized(StoreLaunch.launcherLock) {
+            val before = StoreGameSidecar.read(folder)
+            if (before?.isInstalled == true || before?.state == StoreGameSidecar.STATE_UPDATING) return
+            StoreGameSidecar(store, id, title, exe = "", cover = cover, hero = hero, state = StoreGameSidecar.STATE_INSTALLING).write(folder)
+        }
     }
 
     @JvmStatic
     fun markUpdating(folder: File) {
-        val before = StoreGameSidecar.read(folder) ?: return
-        if (!before.isInstalled) return
-        writeUpdating(folder, before)
+        synchronized(StoreLaunch.launcherLock) {
+            val before = StoreGameSidecar.read(folder) ?: return
+            if (!before.isInstalled) return
+            writeUpdating(folder, before)
+        }
     }
 
     /** True once the record says the game is being updated; false when the record cannot be read or is neither installed nor updating. */
-    fun markUpdatingChecked(folder: File, owns: (StoreGameSidecar) -> Boolean = { true }): Boolean {
-        val before = StoreGameSidecar.read(folder)?.takeIf(owns) ?: return false
-        if (before.state == StoreGameSidecar.STATE_UPDATING) return true
-        if (!before.isInstalled) return false
+    fun markUpdatingChecked(folder: File, owns: (StoreGameSidecar) -> Boolean = { true }): Boolean = synchronized(StoreLaunch.launcherLock) {
+        val before = StoreGameSidecar.read(folder)?.takeIf(owns) ?: return@synchronized false
+        if (before.state == StoreGameSidecar.STATE_UPDATING) return@synchronized true
+        if (!before.isInstalled) return@synchronized false
         writeUpdating(folder, before)
-        return StoreGameSidecar.read(folder)?.let { it.state == StoreGameSidecar.STATE_UPDATING && owns(it) } == true
+        StoreGameSidecar.read(folder)?.let { it.state == StoreGameSidecar.STATE_UPDATING && owns(it) } == true
     }
 
     private fun writeUpdating(folder: File, before: StoreGameSidecar) {
@@ -56,10 +60,13 @@ object StoreInstalls {
     fun complete(context: Context, folder: File, sidecar: StoreGameSidecar, onStep: ((Int, Int) -> Unit)? = null) {
         val app = context.applicationContext
         onStep?.invoke(0, STEPS)
-        val before = StoreGameSidecar.read(folder)
-        val finished = StoreLaunch.writeLauncher(folder, sidecar.copy(state = StoreGameSidecar.STATE_INSTALLED, epic = before?.epic ?: sidecar.epic, cloud = before?.cloud ?: sidecar.cloud, achievements = before?.achievements ?: sidecar.achievements, logo = sidecar.logo ?: before?.logo))
-        finished.write(folder)
-        if (StoreGameSidecar.read(folder)?.isInstalled != true) throw java.io.IOException("the install record could not be written in ${folder.name}")
+        val finished = synchronized(StoreLaunch.launcherLock) {
+            val before = StoreGameSidecar.read(folder)
+            val next = StoreLaunch.writeLauncher(folder, sidecar.copy(state = StoreGameSidecar.STATE_INSTALLED, epic = before?.epic ?: sidecar.epic, cloud = before?.cloud ?: sidecar.cloud, achievements = before?.achievements ?: sidecar.achievements, logo = sidecar.logo ?: before?.logo))
+            next.write(folder)
+            if (StoreGameSidecar.read(folder)?.isInstalled != true) throw java.io.IOException("the install record could not be written in ${folder.name}")
+            next
+        }
         onStep?.invoke(1, STEPS)
         try { StoreArt.fetchInto(folder, finished) } catch (e: Exception) { Log.w(TAG, "art for ${folder.name}: ${e.message}") }
         onStep?.invoke(2, STEPS)
