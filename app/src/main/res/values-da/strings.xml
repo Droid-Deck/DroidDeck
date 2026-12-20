@@ -647,6 +647,9 @@
     <string name="perf_gpuclock">Hold GPU’en på dens højeste clock</string>
     <string name="perf_menu_fan_off">Blæser slukket i DroidDecks menuer</string>
     <string name="perf_menu_fan_off_hint">Game Space kører blæseren, når DroidDeck er åben. Dette holder den slukket på startskærmen og i Steams menuer. Game Spaces blæserindstilling gælder igen, når et spil starter.</string>
+    <string name="perf_graphics_memory_limit">Grænse for grafikhukommelse</string>
+    <string name="perf_graphics_memory_limit_hint">Hvert spil i sessionen ser højst så meget videohukommelse, så spil, der tilpasser deres teksturer efter den, bruger mindre RAM. Spil kan stadig bruge mere, hvis de har brug for det. Gælder fra næste session.</string>
+    <string name="perf_graphics_memory_gb">%1$d GB</string>
     <string name="perf_fixes">Sessionsrettelser</string>
     <string name="perf_sysmem">Turnip: sysmem-rendering</string>
     <string name="perf_sysmem_hint">Gælder Steam-klienten og spil. Påkrævet på Adreno 710/720/722.</string>

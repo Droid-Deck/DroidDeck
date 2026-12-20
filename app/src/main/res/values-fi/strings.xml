@@ -647,6 +647,9 @@
     <string name="perf_gpuclock">Pidä GPU huippukellotaajuudessaan</string>
     <string name="perf_menu_fan_off">Tuuletin pois DroidDeckin valikoissa</string>
     <string name="perf_menu_fan_off_hint">Game Space pitää tuulettimen käynnissä aina, kun DroidDeck on auki. Tämä pitää sen pois päältä aloitusnäytössä ja Steamin valikoissa. Game Spacen tuuletinasetus on taas käytössä, kun peli alkaa.</string>
+    <string name="perf_graphics_memory_limit">Grafiikkamuistin raja</string>
+    <string name="perf_graphics_memory_limit_hint">Jokainen istunnon peli näkee enintään näin paljon videomuistia, joten pelit, jotka mitoittavat tekstuurinsa sen mukaan, käyttävät vähemmän RAM-muistia. Pelit voivat silti käyttää enemmän tarvittaessa. Tulee voimaan seuraavasta istunnosta.</string>
+    <string name="perf_graphics_memory_gb">%1$d Gt</string>
     <string name="perf_fixes">Istunnon korjaukset</string>
     <string name="perf_sysmem">Turnip: sysmem-renderöinti</string>
     <string name="perf_sysmem_hint">Koskee Steam-asiakasohjelmaa ja pelejä. Pakollinen Adreno 710/720/722:lla.</string>

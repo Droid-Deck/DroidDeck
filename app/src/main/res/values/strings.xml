@@ -754,6 +754,9 @@
     <string name="perf_gpuclock">Hold the GPU at its top clock</string>
     <string name="perf_menu_fan_off">Fan off on DroidDeck\'s menus</string>
     <string name="perf_menu_fan_off_hint">Game Space runs the fan whenever DroidDeck is open. This keeps it off on the home screen and Steam\'s menus. Game Space\'s fan setting applies again once a game starts.</string>
+    <string name="perf_graphics_memory_limit">Graphics memory limit</string>
+    <string name="perf_graphics_memory_limit_hint">Every game in the session sees at most this much video memory, so games that size their textures by it use less RAM. Games can still use more if they need it. Applies from the next session.</string>
+    <string name="perf_graphics_memory_gb">%1$d GB</string>
     <string name="perf_fixes">Session fixes</string>
     <string name="perf_sysmem">Turnip: sysmem rendering</string>
     <string name="perf_sysmem_hint">Applies to the Steam client and games. Required on Adreno 710/720/722.</string>
