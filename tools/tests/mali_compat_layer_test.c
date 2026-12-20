@@ -314,6 +314,23 @@ static void VKAPI_CALL mock_properties2(VkPhysicalDevice physical, VkPhysicalDev
     }
 }
 
+static void VKAPI_CALL mock_queue_family_properties(VkPhysicalDevice physical, uint32_t *count,
+                                                    VkQueueFamilyProperties *properties)
+{
+    static const VkQueueFamilyProperties families[3] = {
+        {.queueFlags = VK_QUEUE_GRAPHICS_BIT | VK_QUEUE_COMPUTE_BIT | VK_QUEUE_TRANSFER_BIT, .queueCount = 1},
+        {.queueFlags = VK_QUEUE_COMPUTE_BIT | VK_QUEUE_TRANSFER_BIT, .queueCount = 1},
+        {.queueFlags = VK_QUEUE_TRANSFER_BIT, .queueCount = 1},
+    };
+    if (!properties) {
+        *count = 3;
+        return;
+    }
+    uint32_t n = *count < 3 ? *count : 3;
+    memcpy(properties, families, n * sizeof(families[0]));
+    *count = n;
+}
+
 static void VKAPI_CALL mock_memory_properties(VkPhysicalDevice physical, VkPhysicalDeviceMemoryProperties *properties)
 {
     memset(properties, 0, sizeof(*properties));
@@ -413,11 +430,15 @@ static VkResult VKAPI_CALL mock_create_graphics_pipelines(VkDevice device, VkPip
                                                           const VkAllocationCallbacks *allocator, VkPipeline *pipelines)
 {
     const VkPipelineColorBlendStateCreateInfo *blend = infos[0].pColorBlendState;
-    driver_attachment_count = blend->attachmentCount;
-    memcpy(driver_attachments, blend->pAttachments, blend->attachmentCount * sizeof(*driver_attachments));
-    const VkShaderModuleCreateInfo *module = infos[0].pStages[0].pNext;
-    assert(module && module->sType == VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO);
-    capture_code(module->pCode, module->codeSize);
+    if (blend && blend->pAttachments) {
+        driver_attachment_count = blend->attachmentCount;
+        memcpy(driver_attachments, blend->pAttachments, blend->attachmentCount * sizeof(*driver_attachments));
+    }
+    if (infos[0].stageCount && infos[0].pStages) {
+        const VkShaderModuleCreateInfo *module = infos[0].pStages[0].pNext;
+        if (module && module->sType == VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO)
+            capture_code(module->pCode, module->codeSize);
+    }
     if (infos[0].pDepthStencilState)
         driver_pipeline_depth_op = infos[0].pDepthStencilState->depthCompareOp;
     driver_saw_pipeline_divisor = false;
@@ -430,7 +451,7 @@ static VkResult VKAPI_CALL mock_create_graphics_pipelines(VkDevice device, VkPip
         driver_pipeline_attrib_count = infos[0].pVertexInputState->vertexAttributeDescriptionCount;
         if (driver_pipeline_attrib_count > 4)
             driver_pipeline_attrib_count = 4;
-        if (driver_pipeline_attrib_count) {
+        if (driver_pipeline_attrib_count && infos[0].pVertexInputState->pVertexAttributeDescriptions) {
             memcpy(driver_pipeline_attribs, infos[0].pVertexInputState->pVertexAttributeDescriptions,
                    driver_pipeline_attrib_count * sizeof(*driver_pipeline_attribs));
         }
@@ -507,11 +528,143 @@ static const uint8_t *driver_copy_src;
 static VkBufferImageCopy driver_copy_region;
 static uint32_t driver_copy_count;
 
+static struct object mock_queue = {&device_table};
+static uint32_t driver_init_pool_family;
+static uint32_t driver_clear_calls;
+static uint32_t driver_barrier_calls;
+static uint32_t driver_queue_submit_calls;
+static uint32_t driver_fence_wait_calls;
+static VkPipelineStageFlags driver_last_barrier_dst_stage;
+static VkImageLayout driver_last_barrier_new_layout;
+static VkImageUsageFlags driver_last_image_usage;
+static VkDescriptorImageInfo driver_desc_images[8];
+static uint32_t driver_desc_image_count;
+static VkImageView driver_created_image_view;
+
 static VkResult VKAPI_CALL mock_create_image(VkDevice device, const VkImageCreateInfo *info,
                                              const VkAllocationCallbacks *allocator, VkImage *image)
 {
+    driver_last_image_usage = info->usage;
     *image = (VkImage)(uintptr_t)(mock_next_handle++);
     return VK_SUCCESS;
+}
+
+static void VKAPI_CALL mock_get_image_memory_requirements(VkDevice device, VkImage image, VkMemoryRequirements *req)
+{
+    memset(req, 0, sizeof(*req));
+    req->size = 256;
+    req->alignment = 64;
+    req->memoryTypeBits = 1;
+}
+
+static VkResult VKAPI_CALL mock_bind_image_memory(VkDevice device, VkImage image, VkDeviceMemory memory,
+                                                  VkDeviceSize offset)
+{
+    return VK_SUCCESS;
+}
+
+static VkResult VKAPI_CALL mock_create_image_view(VkDevice device, const VkImageViewCreateInfo *info,
+                                                  const VkAllocationCallbacks *allocator, VkImageView *view)
+{
+    driver_created_image_view = (VkImageView)(uintptr_t)(mock_next_handle++);
+    *view = driver_created_image_view;
+    return VK_SUCCESS;
+}
+
+static void VKAPI_CALL mock_destroy_image_view(VkDevice device, VkImageView view,
+                                               const VkAllocationCallbacks *allocator) {}
+
+static VkResult VKAPI_CALL mock_create_buffer_view(VkDevice device, const VkBufferViewCreateInfo *info,
+                                                   const VkAllocationCallbacks *allocator, VkBufferView *view)
+{
+    *view = (VkBufferView)(uintptr_t)(mock_next_handle++);
+    return VK_SUCCESS;
+}
+
+static void VKAPI_CALL mock_destroy_buffer_view(VkDevice device, VkBufferView view,
+                                                const VkAllocationCallbacks *allocator) {}
+
+static void VKAPI_CALL mock_get_device_queue(VkDevice device, uint32_t family, uint32_t index, VkQueue *queue)
+{
+    *queue = (VkQueue)&mock_queue;
+}
+
+static VkResult VKAPI_CALL mock_create_command_pool(VkDevice device, const VkCommandPoolCreateInfo *info,
+                                                    const VkAllocationCallbacks *allocator, VkCommandPool *pool)
+{
+    driver_init_pool_family = info->queueFamilyIndex;
+    *pool = (VkCommandPool)(uintptr_t)(mock_next_handle++);
+    return VK_SUCCESS;
+}
+
+static VkResult VKAPI_CALL mock_end_command_buffer(VkCommandBuffer cmd)
+{
+    return VK_SUCCESS;
+}
+
+static void VKAPI_CALL mock_cmd_pipeline_barrier(
+    VkCommandBuffer cmd, VkPipelineStageFlags src_stage, VkPipelineStageFlags dst_stage, VkDependencyFlags dep,
+    uint32_t mem_count, const VkMemoryBarrier *mem, uint32_t buf_count, const VkBufferMemoryBarrier *buf,
+    uint32_t img_count, const VkImageMemoryBarrier *img)
+{
+    driver_barrier_calls++;
+    driver_last_barrier_dst_stage = dst_stage;
+    if (img_count && img)
+        driver_last_barrier_new_layout = img[0].newLayout;
+}
+
+static void VKAPI_CALL mock_cmd_clear_color_image(VkCommandBuffer cmd, VkImage image, VkImageLayout layout,
+                                                  const VkClearColorValue *color, uint32_t range_count,
+                                                  const VkImageSubresourceRange *ranges)
+{
+    driver_clear_calls++;
+}
+
+static VkResult VKAPI_CALL mock_create_fence(VkDevice device, const VkFenceCreateInfo *info,
+                                             const VkAllocationCallbacks *allocator, VkFence *fence)
+{
+    *fence = (VkFence)(uintptr_t)(mock_next_handle++);
+    return VK_SUCCESS;
+}
+
+static VkResult VKAPI_CALL mock_wait_for_fences(VkDevice device, uint32_t count, const VkFence *fences,
+                                                VkBool32 wait_all, uint64_t timeout)
+{
+    driver_fence_wait_calls++;
+    return VK_SUCCESS;
+}
+
+static void VKAPI_CALL mock_destroy_fence(VkDevice device, VkFence fence, const VkAllocationCallbacks *allocator) {}
+
+static VkResult VKAPI_CALL mock_queue_submit(VkQueue queue, uint32_t count, const VkSubmitInfo *submits, VkFence fence)
+{
+    driver_queue_submit_calls++;
+    return VK_SUCCESS;
+}
+
+static void capture_desc_writes(uint32_t count, const VkWriteDescriptorSet *writes)
+{
+    driver_desc_image_count = 0;
+    for (uint32_t i = 0; i < count; i++) {
+        if (writes[i].pImageInfo) {
+            for (uint32_t j = 0; j < writes[i].descriptorCount && driver_desc_image_count < 8; j++)
+                driver_desc_images[driver_desc_image_count++] = writes[i].pImageInfo[j];
+        }
+    }
+}
+
+static void VKAPI_CALL mock_update_descriptor_sets(VkDevice device, uint32_t write_count,
+                                                   const VkWriteDescriptorSet *writes, uint32_t copy_count,
+                                                   const VkCopyDescriptorSet *copies)
+{
+    capture_desc_writes(write_count, writes);
+}
+
+static void VKAPI_CALL mock_cmd_push_descriptor_set(VkCommandBuffer cmd, VkPipelineBindPoint bind_point,
+                                                    VkPipelineLayout layout, uint32_t set, uint32_t write_count,
+                                                    const VkWriteDescriptorSet *writes)
+{
+    capture_desc_writes(write_count, writes);
 }
 
 static void VKAPI_CALL mock_destroy_image(VkDevice device, VkImage image, const VkAllocationCallbacks *allocator) {}
@@ -630,6 +783,7 @@ static VKAPI_ATTR PFN_vkVoidFunction VKAPI_CALL mock_gipa(VkInstance instance, c
     MOCK("vkGetPhysicalDeviceProperties", mock_properties);
     MOCK("vkGetPhysicalDeviceProperties2", mock_properties2);
     MOCK("vkGetPhysicalDeviceMemoryProperties", mock_memory_properties);
+    MOCK("vkGetPhysicalDeviceQueueFamilyProperties", mock_queue_family_properties);
     MOCK("vkGetPhysicalDeviceFormatProperties", mock_format_properties);
     MOCK("vkGetPhysicalDeviceFormatProperties2", mock_format_properties2);
     MOCK("vkGetPhysicalDeviceImageFormatProperties2", mock_image_format_properties2);
@@ -657,6 +811,23 @@ static VKAPI_ATTR PFN_vkVoidFunction VKAPI_CALL mock_gdpa(VkDevice device, const
     MOCK("vkNotARealCommandKHR", mock_begin_command_buffer);
     MOCK("vkCreateImage", mock_create_image);
     MOCK("vkDestroyImage", mock_destroy_image);
+    MOCK("vkGetImageMemoryRequirements", mock_get_image_memory_requirements);
+    MOCK("vkBindImageMemory", mock_bind_image_memory);
+    MOCK("vkCreateImageView", mock_create_image_view);
+    MOCK("vkDestroyImageView", mock_destroy_image_view);
+    MOCK("vkCreateBufferView", mock_create_buffer_view);
+    MOCK("vkDestroyBufferView", mock_destroy_buffer_view);
+    MOCK("vkGetDeviceQueue", mock_get_device_queue);
+    MOCK("vkCreateCommandPool", mock_create_command_pool);
+    MOCK("vkEndCommandBuffer", mock_end_command_buffer);
+    MOCK("vkCmdPipelineBarrier", mock_cmd_pipeline_barrier);
+    MOCK("vkCmdClearColorImage", mock_cmd_clear_color_image);
+    MOCK("vkCreateFence", mock_create_fence);
+    MOCK("vkWaitForFences", mock_wait_for_fences);
+    MOCK("vkDestroyFence", mock_destroy_fence);
+    MOCK("vkQueueSubmit", mock_queue_submit);
+    MOCK("vkUpdateDescriptorSets", mock_update_descriptor_sets);
+    MOCK("vkCmdPushDescriptorSet", mock_cmd_push_descriptor_set);
     MOCK("vkCreateBuffer", mock_create_buffer);
     MOCK("vkDestroyBuffer", mock_destroy_buffer);
     MOCK("vkGetBufferMemoryRequirements", mock_get_buffer_memory_requirements);
@@ -1075,6 +1246,221 @@ static void test_vertex_divisor_and_a2r_snorm(void)
     /* Clean call forwards original pointers without copying. */
     set_vi(cmd, 2, dyn_bindings, 1, dyn_attribs);
     assert(driver_dyn_bindings_ptr == dyn_bindings && driver_dyn_attribs_ptr == dyn_attribs);
+
+    /* 8. Ignored static pVertexInputState: dynamic vertex input, mesh shader, and non-VI pipeline library
+     *    must skip both static rewrites (even with nonzero attribute count and NULL array). */
+    PFN_vkCreateGraphicsPipelines create_gfx =
+        (PFN_vkCreateGraphicsPipelines)layer_gdpa(device, "vkCreateGraphicsPipelines");
+    VkPipelineVertexInputStateCreateInfo ignored_vi = {
+        .sType = VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO,
+        .pNext = &div_state,
+        .vertexAttributeDescriptionCount = 1,
+        .pVertexAttributeDescriptions = NULL,
+    };
+    struct spirv plain;
+    fragment_shader(&plain, 0x00010000, false);
+    VkShaderModuleCreateInfo plain_mod = {VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO, NULL, 0,
+                                          plain.n * sizeof(uint32_t), plain.w};
+    VkPipelineShaderStageCreateInfo plain_stage = {VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO, &plain_mod, 0,
+                                                   VK_SHADER_STAGE_FRAGMENT_BIT, VK_NULL_HANDLE, "main", NULL};
+    VkPipelineColorBlendStateCreateInfo plain_blend = {VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO, NULL,
+                                                       0, VK_FALSE, VK_LOGIC_OP_COPY, 1, &plain_attachment, {0}};
+    VkDynamicState dyn_vi_state = VK_DYNAMIC_STATE_VERTEX_INPUT_EXT;
+    VkPipelineDynamicStateCreateInfo dyn_vi = {
+        .sType = VK_STRUCTURE_TYPE_PIPELINE_DYNAMIC_STATE_CREATE_INFO,
+        .dynamicStateCount = 1,
+        .pDynamicStates = &dyn_vi_state,
+    };
+    VkGraphicsPipelineCreateInfo dyn_info = {
+        .sType = VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO,
+        .stageCount = 1,
+        .pStages = &plain_stage,
+        .pVertexInputState = &ignored_vi,
+        .pColorBlendState = &plain_blend,
+        .pDynamicState = &dyn_vi,
+    };
+    VkPipeline pipe = VK_NULL_HANDLE;
+    assert(create_gfx(device, VK_NULL_HANDLE, 1, &dyn_info, NULL, &pipe) == VK_SUCCESS);
+    assert(driver_saw_pipeline_divisor);
+
+    VkPipelineShaderStageCreateInfo mesh_stage = plain_stage;
+    mesh_stage.stage = VK_SHADER_STAGE_MESH_BIT_EXT;
+    VkGraphicsPipelineCreateInfo mesh_info = dyn_info;
+    mesh_info.pStages = &mesh_stage;
+    mesh_info.pDynamicState = NULL;
+    assert(create_gfx(device, VK_NULL_HANDLE, 1, &mesh_info, NULL, &pipe) == VK_SUCCESS);
+    assert(driver_saw_pipeline_divisor);
+
+    VkGraphicsPipelineLibraryCreateInfoEXT frag_lib_info = {
+        .sType = VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_LIBRARY_CREATE_INFO_EXT,
+        .flags = VK_GRAPHICS_PIPELINE_LIBRARY_FRAGMENT_SHADER_BIT_EXT,
+    };
+    VkGraphicsPipelineCreateInfo lib_info = {
+        .sType = VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO,
+        .pNext = &frag_lib_info,
+        .flags = VK_PIPELINE_CREATE_LIBRARY_BIT_KHR,
+        .stageCount = 1,
+        .pStages = &plain_stage,
+        .pVertexInputState = &ignored_vi,
+        .pColorBlendState = &plain_blend,
+    };
+    assert(create_gfx(device, VK_NULL_HANDLE, 1, &lib_info, NULL, &pipe) == VK_SUCCESS);
+    assert(driver_saw_pipeline_divisor);
+
+    /* Vertex-input pipeline library DOES rewrite its static pVertexInputState. */
+    VkGraphicsPipelineLibraryCreateInfoEXT vi_lib_info = {
+        .sType = VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_LIBRARY_CREATE_INFO_EXT,
+        .flags = VK_GRAPHICS_PIPELINE_LIBRARY_VERTEX_INPUT_INTERFACE_BIT_EXT,
+    };
+    VkPipelineVertexInputStateCreateInfo vi_lib_state = {
+        .sType = VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO,
+        .pNext = &div_state,
+        .vertexAttributeDescriptionCount = 2,
+        .pVertexAttributeDescriptions = attrs,
+    };
+    VkGraphicsPipelineCreateInfo vi_lib_create = {
+        .sType = VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO,
+        .pNext = &vi_lib_info,
+        .flags = VK_PIPELINE_CREATE_LIBRARY_BIT_KHR,
+        .pVertexInputState = &vi_lib_state,
+    };
+    assert(create_gfx(device, VK_NULL_HANDLE, 1, &vi_lib_create, NULL, &pipe) == VK_SUCCESS);
+    assert(!driver_saw_pipeline_divisor);
+    assert(driver_pipeline_attrib_count == 2 &&
+           driver_pipeline_attribs[1].format == VK_FORMAT_A2B10G10R10_SNORM_PACK32);
+    destroy_device(device);
+}
+
+static VkResult create_device_with_queues(VkPhysicalDevice physical, const char *const *extensions,
+                                          uint32_t extension_count, const VkDeviceQueueCreateInfo *queues,
+                                          uint32_t queue_count, VkDevice *device)
+{
+    VkLayerDeviceLink link = {NULL, mock_gipa, mock_gdpa};
+    VkLayerDeviceCreateInfo loader = {VK_STRUCTURE_TYPE_LOADER_DEVICE_CREATE_INFO, NULL, VK_LAYER_LINK_INFO, {&link}};
+    VkDeviceCreateInfo info = {
+        .sType = VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO,
+        .pNext = &loader,
+        .queueCreateInfoCount = queue_count,
+        .pQueueCreateInfos = queues,
+        .enabledExtensionCount = extension_count,
+        .ppEnabledExtensionNames = extensions,
+    };
+    PFN_vkCreateDevice create = (PFN_vkCreateDevice)layer_gipa((VkInstance)&mock_instance, "vkCreateDevice");
+    return create(physical, &info, NULL, device);
+}
+
+static void test_null_descriptor_init_and_layout(void)
+{
+    const char *robust_ext[] = {VK_EXT_ROBUSTNESS_2_EXTENSION_NAME};
+    float prio = 1.0f;
+
+    /* 1. Graphics+compute queue: stand-in image cleared and transitioned eagerly on a layer-owned submit. */
+    VkDeviceQueueCreateInfo gfx_q = {
+        .sType = VK_STRUCTURE_TYPE_DEVICE_QUEUE_CREATE_INFO,
+        .queueFamilyIndex = 0,
+        .queueCount = 1,
+        .pQueuePriorities = &prio,
+    };
+    driver_clear_calls = driver_barrier_calls = driver_queue_submit_calls = driver_fence_wait_calls = 0;
+    driver_last_barrier_dst_stage = 0;
+    driver_last_barrier_new_layout = VK_IMAGE_LAYOUT_UNDEFINED;
+    driver_last_image_usage = 0;
+    driver_created_image_view = VK_NULL_HANDLE;
+    VkDevice device;
+    assert(create_device_with_queues((VkPhysicalDevice)&mock_lacking, robust_ext, 1, &gfx_q, 1, &device) == VK_SUCCESS);
+    assert(driver_last_image_usage & VK_IMAGE_USAGE_TRANSFER_DST_BIT);
+    assert(driver_init_pool_family == 0);
+    assert(driver_clear_calls == 1 && driver_barrier_calls == 2);
+    assert(driver_queue_submit_calls == 1 && driver_fence_wait_calls == 1);
+    assert(driver_last_barrier_new_layout == VK_IMAGE_LAYOUT_GENERAL);
+    assert(driver_last_barrier_dst_stage ==
+           (VK_PIPELINE_STAGE_ALL_GRAPHICS_BIT | VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT));
+    assert(driver_created_image_view != VK_NULL_HANDLE);
+
+    /* BeginCommandBuffer (including secondary RENDER_PASS_CONTINUE_BIT) does not record any clear. */
+    PFN_vkBeginCommandBuffer begin = (PFN_vkBeginCommandBuffer)layer_gdpa(device, "vkBeginCommandBuffer");
+    VkCommandBufferBeginInfo secondary_begin = {
+        .sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO,
+        .flags = VK_COMMAND_BUFFER_USAGE_RENDER_PASS_CONTINUE_BIT,
+    };
+    assert(begin((VkCommandBuffer)&mock_command_buffer, &secondary_begin) == VK_SUCCESS);
+    assert(driver_clear_calls == 1 && driver_barrier_calls == 2);
+
+    /* Descriptor substitution normalizes sampled/combined/storage imageLayout to GENERAL, preserves input attachment
+     * and non-null descriptors, for both UpdateDescriptorSets and CmdPushDescriptorSet. */
+    PFN_vkUpdateDescriptorSets update_ds = (PFN_vkUpdateDescriptorSets)layer_gdpa(device, "vkUpdateDescriptorSets");
+    PFN_vkCmdPushDescriptorSet push_ds = (PFN_vkCmdPushDescriptorSet)layer_gdpa(device, "vkCmdPushDescriptorSet");
+    VkImageView real_view = (VkImageView)(uintptr_t)0x5555;
+    VkDescriptorImageInfo sampled_infos[2] = {
+        {.imageView = VK_NULL_HANDLE, .imageLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL},
+        {.imageView = real_view, .imageLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL},
+    };
+    VkDescriptorImageInfo combined_info = {
+        .imageView = VK_NULL_HANDLE, .imageLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
+    };
+    VkDescriptorImageInfo storage_info = {
+        .imageView = VK_NULL_HANDLE, .imageLayout = VK_IMAGE_LAYOUT_UNDEFINED,
+    };
+    VkDescriptorImageInfo input_info = {
+        .imageView = VK_NULL_HANDLE, .imageLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
+    };
+    VkWriteDescriptorSet writes[4] = {
+        {.sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, .descriptorCount = 2,
+         .descriptorType = VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, .pImageInfo = sampled_infos},
+        {.sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, .descriptorCount = 1,
+         .descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, .pImageInfo = &combined_info},
+        {.sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, .descriptorCount = 1,
+         .descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, .pImageInfo = &storage_info},
+        {.sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, .descriptorCount = 1,
+         .descriptorType = VK_DESCRIPTOR_TYPE_INPUT_ATTACHMENT, .pImageInfo = &input_info},
+    };
+    update_ds(device, 4, writes, 0, NULL);
+    assert(driver_desc_image_count == 5);
+    assert(driver_desc_images[0].imageView == driver_created_image_view &&
+           driver_desc_images[0].imageLayout == VK_IMAGE_LAYOUT_GENERAL);
+    assert(driver_desc_images[1].imageView == real_view &&
+           driver_desc_images[1].imageLayout == VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+    assert(driver_desc_images[2].imageView == driver_created_image_view &&
+           driver_desc_images[2].imageLayout == VK_IMAGE_LAYOUT_GENERAL);
+    assert(driver_desc_images[3].imageView == driver_created_image_view &&
+           driver_desc_images[3].imageLayout == VK_IMAGE_LAYOUT_GENERAL);
+    assert(driver_desc_images[4].imageView == driver_created_image_view &&
+           driver_desc_images[4].imageLayout == VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+
+    driver_desc_image_count = 0;
+    push_ds((VkCommandBuffer)&mock_command_buffer, VK_PIPELINE_BIND_POINT_GRAPHICS, VK_NULL_HANDLE, 0, 4, writes);
+    assert(driver_desc_image_count == 5);
+    assert(driver_desc_images[0].imageLayout == VK_IMAGE_LAYOUT_GENERAL);
+    assert(driver_desc_images[2].imageLayout == VK_IMAGE_LAYOUT_GENERAL);
+    assert(driver_desc_images[3].imageLayout == VK_IMAGE_LAYOUT_GENERAL);
+    assert(driver_desc_images[4].imageLayout == VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+    destroy_device(device);
+
+    /* 2. Compute-only queue: barrier uses only COMPUTE_SHADER stage (no ALL_GRAPHICS). */
+    VkDeviceQueueCreateInfo comp_q = {
+        .sType = VK_STRUCTURE_TYPE_DEVICE_QUEUE_CREATE_INFO,
+        .queueFamilyIndex = 1,
+        .queueCount = 1,
+        .pQueuePriorities = &prio,
+    };
+    driver_clear_calls = driver_barrier_calls = driver_queue_submit_calls = driver_fence_wait_calls = 0;
+    driver_last_barrier_dst_stage = 0;
+    assert(create_device_with_queues((VkPhysicalDevice)&mock_lacking, robust_ext, 1, &comp_q, 1, &device) == VK_SUCCESS);
+    assert(driver_init_pool_family == 1);
+    assert(driver_clear_calls == 1 && driver_queue_submit_calls == 1 && driver_fence_wait_calls == 1);
+    assert(driver_last_barrier_dst_stage == VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT);
+    destroy_device(device);
+
+    /* 3. Transfer-only queue: no invalid clear or submit is issued. */
+    VkDeviceQueueCreateInfo xfer_q = {
+        .sType = VK_STRUCTURE_TYPE_DEVICE_QUEUE_CREATE_INFO,
+        .queueFamilyIndex = 2,
+        .queueCount = 1,
+        .pQueuePriorities = &prio,
+    };
+    driver_clear_calls = driver_barrier_calls = driver_queue_submit_calls = driver_fence_wait_calls = 0;
+    assert(create_device_with_queues((VkPhysicalDevice)&mock_lacking, robust_ext, 1, &xfer_q, 1, &device) == VK_SUCCESS);
+    assert(driver_clear_calls == 0 && driver_queue_submit_calls == 0);
     destroy_device(device);
 }
 
@@ -1515,6 +1901,7 @@ int main(int argc, char **argv)
     test_capable_device();
     test_descriptor_set_limit();
     test_vertex_divisor_and_a2r_snorm();
+    test_null_descriptor_init_and_layout();
     test_depth_compare_op();
     test_promoted_command_aliases();
     test_bc_decode();

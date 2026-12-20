@@ -151,6 +151,14 @@ struct instance {
     X(CmdBindPipeline) \
     X(DestroyPipeline) \
     X(CmdSetVertexInputEXT) \
+    X(GetDeviceQueue) \
+    X(GetDeviceQueue2) \
+    X(CreateCommandPool) \
+    X(EndCommandBuffer) \
+    X(QueueSubmit) \
+    X(CreateFence) \
+    X(WaitForFences) \
+    X(DestroyFence) \
     X(CmdClearColorImage) \
     X(CmdPipelineBarrier)
 
@@ -182,7 +190,12 @@ struct device {
     struct handle_map depth_pipelines; /* VkPipeline -> packed depth dynamic-state flags (draw.c) */
     /* nullDescriptor stand-ins (draw.c): 0 not made yet, 1 ready, -1 failed. */
     int null_ready;
-    bool null_image_cleared;
+    PFN_vkSetDeviceLoaderData set_device_loader_data;
+    uint32_t null_queue_family;
+    VkQueueFlags null_queue_caps;
+    VkDeviceQueueCreateFlags null_queue_flags;
+    uint32_t null_queue_families[16];
+    uint32_t null_queue_family_count;
     VkBuffer null_buffer;
     VkDeviceMemory null_buffer_memory;
     VkImage null_image;
@@ -332,8 +345,8 @@ VKAPI_ATTR void VKAPI_CALL UpdateDescriptorSetWithTemplate(VkDevice device, VkDe
 VKAPI_ATTR void VKAPI_CALL CmdPushDescriptorSetWithTemplate(VkCommandBuffer cmd, VkDescriptorUpdateTemplate tmpl, VkPipelineLayout layout, uint32_t set, const void *data);
 VKAPI_ATTR void VKAPI_CALL CmdBindVertexBuffers(VkCommandBuffer cmd, uint32_t first, uint32_t count, const VkBuffer *buffers, const VkDeviceSize *offsets);
 VKAPI_ATTR void VKAPI_CALL CmdBindVertexBuffers2(VkCommandBuffer cmd, uint32_t first, uint32_t count, const VkBuffer *buffers, const VkDeviceSize *offsets, const VkDeviceSize *sizes, const VkDeviceSize *strides);
+void null_resources_init(struct device *dev);
 void null_resources_destroy(struct device *dev);
-void draw_prepare_null_image(struct device *dev, VkCommandBuffer cmd);
 VKAPI_ATTR void VKAPI_CALL CmdSetDepthTestEnable(VkCommandBuffer cmd, VkBool32 enable);
 VKAPI_ATTR void VKAPI_CALL CmdSetDepthCompareOp(VkCommandBuffer cmd, VkCompareOp op);
 VKAPI_ATTR void VKAPI_CALL CmdBindPipeline(VkCommandBuffer cmd, VkPipelineBindPoint point, VkPipeline pipeline);

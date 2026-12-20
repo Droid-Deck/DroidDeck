@@ -64,106 +64,64 @@ static uint32_t memory_type(const struct device *dev, uint32_t bits, VkMemoryPro
     return 0;
 }
 
-/* Made once per device, under its lock, the first time a null descriptor is seen. */
-static bool null_resources(struct device *dev)
+static bool init_null_image(struct device *dev)
 {
-    if (dev->null_ready)
-        return dev->null_ready > 0;
-    dev->null_ready = -1;
+    if (dev->null_queue_family == UINT32_MAX || !dev->CreateCommandPool || !dev->DestroyCommandPool ||
+        !dev->AllocateCommandBuffers || !dev->BeginCommandBuffer || !dev->EndCommandBuffer ||
+        !dev->CmdPipelineBarrier || !dev->CmdClearColorImage || !dev->CreateFence || !dev->DestroyFence ||
+        !dev->QueueSubmit || !dev->WaitForFences)
+        return false;
 
-    VkBufferCreateInfo binfo = {
-        .sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO,
-        .size = NULL_BUFFER_SIZE,
-        .usage = VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT | VK_BUFFER_USAGE_STORAGE_BUFFER_BIT |
-                 VK_BUFFER_USAGE_VERTEX_BUFFER_BIT | VK_BUFFER_USAGE_INDEX_BUFFER_BIT |
-                 VK_BUFFER_USAGE_UNIFORM_TEXEL_BUFFER_BIT | VK_BUFFER_USAGE_STORAGE_TEXEL_BUFFER_BIT,
-        .sharingMode = VK_SHARING_MODE_EXCLUSIVE,
-    };
-    if (dev->CreateBuffer(dev->handle, &binfo, NULL, &dev->null_buffer) != VK_SUCCESS)
-        return false;
-    VkMemoryRequirements breq;
-    dev->GetBufferMemoryRequirements(dev->handle, dev->null_buffer, &breq);
-    VkMemoryAllocateInfo balloc = {
-        .sType = VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO,
-        .allocationSize = breq.size,
-        .memoryTypeIndex = memory_type(dev, breq.memoryTypeBits,
-                                       VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT),
-    };
-    if (dev->AllocateMemory(dev->handle, &balloc, NULL, &dev->null_buffer_memory) != VK_SUCCESS)
-        return false;
-    dev->BindBufferMemory(dev->handle, dev->null_buffer, dev->null_buffer_memory, 0);
-    /* A null buffer reads as zeros. */
-    void *data = NULL;
-    if ((dev->memory_properties.memoryTypes[balloc.memoryTypeIndex].propertyFlags & VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT) &&
-        dev->MapMemory(dev->handle, dev->null_buffer_memory, 0, VK_WHOLE_SIZE, 0, &data) == VK_SUCCESS) {
-        memset(data, 0, (size_t)breq.size);
-        dev->UnmapMemory(dev->handle, dev->null_buffer_memory);
+    VkQueue queue = VK_NULL_HANDLE;
+    if (dev->null_queue_flags == 0) {
+        if (!dev->GetDeviceQueue)
+            return false;
+        dev->GetDeviceQueue(dev->handle, dev->null_queue_family, 0, &queue);
+    } else {
+        if (!dev->GetDeviceQueue2)
+            return false;
+        VkDeviceQueueInfo2 qinfo = {
+            .sType = VK_STRUCTURE_TYPE_DEVICE_QUEUE_INFO_2,
+            .flags = dev->null_queue_flags,
+            .queueFamilyIndex = dev->null_queue_family,
+            .queueIndex = 0,
+        };
+        dev->GetDeviceQueue2(dev->handle, &qinfo, &queue);
     }
+    if (queue == VK_NULL_HANDLE)
+        return false;
+    if (dev->set_device_loader_data && dev->set_device_loader_data(dev->handle, queue) != VK_SUCCESS)
+        return false;
 
-    VkImageCreateInfo iinfo = {
-        .sType = VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO,
-        .imageType = VK_IMAGE_TYPE_2D,
-        .format = VK_FORMAT_R8G8B8A8_UNORM,
-        .extent = {1, 1, 1},
-        .mipLevels = 1,
-        .arrayLayers = 1,
-        .samples = VK_SAMPLE_COUNT_1_BIT,
-        .tiling = VK_IMAGE_TILING_OPTIMAL,
-        .usage = VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_STORAGE_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT,
-        .sharingMode = VK_SHARING_MODE_EXCLUSIVE,
-        .initialLayout = VK_IMAGE_LAYOUT_UNDEFINED,
+    VkCommandPool pool = VK_NULL_HANDLE;
+    VkCommandPoolCreateInfo pinfo = {
+        .sType = VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO,
+        .flags = VK_COMMAND_POOL_CREATE_TRANSIENT_BIT,
+        .queueFamilyIndex = dev->null_queue_family,
     };
-    if (dev->CreateImage(dev->handle, &iinfo, NULL, &dev->null_image) != VK_SUCCESS)
+    if (dev->CreateCommandPool(dev->handle, &pinfo, NULL, &pool) != VK_SUCCESS)
         return false;
-    VkMemoryRequirements ireq;
-    dev->GetImageMemoryRequirements(dev->handle, dev->null_image, &ireq);
-    VkMemoryAllocateInfo ialloc = {
-        .sType = VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO,
-        .allocationSize = ireq.size,
-        .memoryTypeIndex = memory_type(dev, ireq.memoryTypeBits, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT),
-    };
-    if (dev->AllocateMemory(dev->handle, &ialloc, NULL, &dev->null_image_memory) != VK_SUCCESS)
-        return false;
-    dev->BindImageMemory(dev->handle, dev->null_image, dev->null_image_memory, 0);
-    VkImageViewCreateInfo vinfo = {
-        .sType = VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO,
-        .image = dev->null_image,
-        .viewType = VK_IMAGE_VIEW_TYPE_2D,
-        .format = VK_FORMAT_R8G8B8A8_UNORM,
-        .subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1},
-    };
-    if (dev->CreateImageView(dev->handle, &vinfo, NULL, &dev->null_view) != VK_SUCCESS)
-        return false;
-    /* Texel views are optional: a write that needs one and has none keeps its null. */
-    VkBufferViewCreateInfo tinfo = {
-        .sType = VK_STRUCTURE_TYPE_BUFFER_VIEW_CREATE_INFO,
-        .buffer = dev->null_buffer,
-        .format = VK_FORMAT_R8G8B8A8_UNORM,
-        .range = VK_WHOLE_SIZE,
-    };
-    if (dev->CreateBufferView(dev->handle, &tinfo, NULL, &dev->null_uniform_texel) != VK_SUCCESS)
-        dev->null_uniform_texel = VK_NULL_HANDLE;
-    tinfo.format = VK_FORMAT_R32_UINT;
-    if (dev->CreateBufferView(dev->handle, &tinfo, NULL, &dev->null_storage_texel) != VK_SUCCESS)
-        dev->null_storage_texel = VK_NULL_HANDLE;
-    dev->null_ready = 1;
-    layer_log("nullDescriptor: stand-in buffer and 1x1 image ready");
-    return true;
-}
 
-void draw_prepare_null_image(struct device *dev, VkCommandBuffer cmd)
-{
-    if (__atomic_load_n(&dev->null_ready, __ATOMIC_ACQUIRE) != 1 ||
-        __atomic_load_n(&dev->null_image_cleared, __ATOMIC_ACQUIRE))
-        return;
-    pthread_mutex_lock(&dev->lock);
-    bool do_clear = dev->null_ready == 1 && !dev->null_image_cleared &&
-                    dev->CmdPipelineBarrier && dev->CmdClearColorImage;
-    if (do_clear)
-        dev->null_image_cleared = true;
-    pthread_mutex_unlock(&dev->lock);
-    if (!do_clear)
-        return;
+    VkCommandBuffer cmd = VK_NULL_HANDLE;
+    VkCommandBufferAllocateInfo ainfo = {
+        .sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO,
+        .commandPool = pool,
+        .level = VK_COMMAND_BUFFER_LEVEL_PRIMARY,
+        .commandBufferCount = 1,
+    };
+    VkFence fence = VK_NULL_HANDLE;
+    bool ok = false;
+    if (dev->AllocateCommandBuffers(dev->handle, &ainfo, &cmd) != VK_SUCCESS)
+        goto out;
+    if (dev->set_device_loader_data && dev->set_device_loader_data(dev->handle, cmd) != VK_SUCCESS)
+        goto out;
+
+    VkCommandBufferBeginInfo binfo = {
+        .sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO,
+        .flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT,
+    };
+    if (dev->BeginCommandBuffer(cmd, &binfo) != VK_SUCCESS)
+        goto out;
 
     VkImageSubresourceRange range = {
         .aspectMask = VK_IMAGE_ASPECT_COLOR_BIT,
@@ -187,6 +145,12 @@ void draw_prepare_null_image(struct device *dev, VkCommandBuffer cmd)
                             0, NULL, 0, NULL, 1, &to_dst);
     VkClearColorValue zero = {.float32 = {0.0f, 0.0f, 0.0f, 0.0f}};
     dev->CmdClearColorImage(cmd, dev->null_image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, &zero, 1, &range);
+
+    VkPipelineStageFlags dst_stage = 0;
+    if (dev->null_queue_caps & VK_QUEUE_GRAPHICS_BIT)
+        dst_stage |= VK_PIPELINE_STAGE_ALL_GRAPHICS_BIT;
+    if (dev->null_queue_caps & VK_QUEUE_COMPUTE_BIT)
+        dst_stage |= VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT;
     VkImageMemoryBarrier to_use = {
         .sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER,
         .srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT,
@@ -198,10 +162,148 @@ void draw_prepare_null_image(struct device *dev, VkCommandBuffer cmd)
         .image = dev->null_image,
         .subresourceRange = range,
     };
-    dev->CmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_TRANSFER_BIT,
-                            VK_PIPELINE_STAGE_ALL_GRAPHICS_BIT | VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, 0,
+    dev->CmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_TRANSFER_BIT, dst_stage, 0,
                             0, NULL, 0, NULL, 1, &to_use);
-    layer_log("nullDescriptor: cleared and transitioned 1x1 stand-in image");
+    if (dev->EndCommandBuffer(cmd) != VK_SUCCESS)
+        goto out;
+
+    VkFenceCreateInfo finfo = {.sType = VK_STRUCTURE_TYPE_FENCE_CREATE_INFO};
+    if (dev->CreateFence(dev->handle, &finfo, NULL, &fence) != VK_SUCCESS)
+        goto out;
+
+    VkSubmitInfo submit = {
+        .sType = VK_STRUCTURE_TYPE_SUBMIT_INFO,
+        .commandBufferCount = 1,
+        .pCommandBuffers = &cmd,
+    };
+    if (dev->QueueSubmit(queue, 1, &submit, fence) != VK_SUCCESS)
+        goto out;
+    if (dev->WaitForFences(dev->handle, 1, &fence, VK_TRUE, UINT64_MAX) != VK_SUCCESS)
+        goto out;
+    ok = true;
+
+out:
+    if (fence != VK_NULL_HANDLE)
+        dev->DestroyFence(dev->handle, fence, NULL);
+    dev->DestroyCommandPool(dev->handle, pool, NULL);
+    return ok;
+}
+
+/* Made once per device (eagerly in CreateDevice so the stand-in image init submit happens before
+ * any application thread can use a queue or consume a stand-in descriptor). */
+static bool null_resources(struct device *dev)
+{
+    if (dev->null_ready)
+        return dev->null_ready > 0;
+    dev->null_ready = -1;
+
+    bool concurrent = dev->null_queue_family_count > 1;
+    VkBufferCreateInfo binfo = {
+        .sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO,
+        .size = NULL_BUFFER_SIZE,
+        .usage = VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT | VK_BUFFER_USAGE_STORAGE_BUFFER_BIT |
+                 VK_BUFFER_USAGE_VERTEX_BUFFER_BIT | VK_BUFFER_USAGE_INDEX_BUFFER_BIT |
+                 VK_BUFFER_USAGE_UNIFORM_TEXEL_BUFFER_BIT | VK_BUFFER_USAGE_STORAGE_TEXEL_BUFFER_BIT,
+        .sharingMode = concurrent ? VK_SHARING_MODE_CONCURRENT : VK_SHARING_MODE_EXCLUSIVE,
+        .queueFamilyIndexCount = concurrent ? dev->null_queue_family_count : 0,
+        .pQueueFamilyIndices = concurrent ? dev->null_queue_families : NULL,
+    };
+    if (dev->CreateBuffer(dev->handle, &binfo, NULL, &dev->null_buffer) != VK_SUCCESS)
+        return false;
+    VkMemoryRequirements breq;
+    dev->GetBufferMemoryRequirements(dev->handle, dev->null_buffer, &breq);
+    VkMemoryAllocateInfo balloc = {
+        .sType = VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO,
+        .allocationSize = breq.size,
+        .memoryTypeIndex = memory_type(dev, breq.memoryTypeBits,
+                                       VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT),
+    };
+    if (dev->AllocateMemory(dev->handle, &balloc, NULL, &dev->null_buffer_memory) != VK_SUCCESS)
+        return false;
+    dev->BindBufferMemory(dev->handle, dev->null_buffer, dev->null_buffer_memory, 0);
+    /* A null buffer reads as zeros. */
+    void *data = NULL;
+    if ((dev->memory_properties.memoryTypes[balloc.memoryTypeIndex].propertyFlags & VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT) &&
+        dev->MapMemory(dev->handle, dev->null_buffer_memory, 0, VK_WHOLE_SIZE, 0, &data) == VK_SUCCESS) {
+        memset(data, 0, (size_t)breq.size);
+        dev->UnmapMemory(dev->handle, dev->null_buffer_memory);
+    }
+
+    if (dev->null_queue_family != UINT32_MAX) {
+        VkImageCreateInfo iinfo = {
+            .sType = VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO,
+            .imageType = VK_IMAGE_TYPE_2D,
+            .format = VK_FORMAT_R8G8B8A8_UNORM,
+            .extent = {1, 1, 1},
+            .mipLevels = 1,
+            .arrayLayers = 1,
+            .samples = VK_SAMPLE_COUNT_1_BIT,
+            .tiling = VK_IMAGE_TILING_OPTIMAL,
+            .usage = VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_STORAGE_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT,
+            .sharingMode = concurrent ? VK_SHARING_MODE_CONCURRENT : VK_SHARING_MODE_EXCLUSIVE,
+            .queueFamilyIndexCount = concurrent ? dev->null_queue_family_count : 0,
+            .pQueueFamilyIndices = concurrent ? dev->null_queue_families : NULL,
+            .initialLayout = VK_IMAGE_LAYOUT_UNDEFINED,
+        };
+        if (dev->CreateImage(dev->handle, &iinfo, NULL, &dev->null_image) == VK_SUCCESS) {
+            VkMemoryRequirements ireq;
+            dev->GetImageMemoryRequirements(dev->handle, dev->null_image, &ireq);
+            VkMemoryAllocateInfo ialloc = {
+                .sType = VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO,
+                .allocationSize = ireq.size,
+                .memoryTypeIndex = memory_type(dev, ireq.memoryTypeBits, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT),
+            };
+            if (dev->AllocateMemory(dev->handle, &ialloc, NULL, &dev->null_image_memory) == VK_SUCCESS &&
+                dev->BindImageMemory(dev->handle, dev->null_image, dev->null_image_memory, 0) == VK_SUCCESS &&
+                init_null_image(dev)) {
+                VkImageViewCreateInfo vinfo = {
+                    .sType = VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO,
+                    .image = dev->null_image,
+                    .viewType = VK_IMAGE_VIEW_TYPE_2D,
+                    .format = VK_FORMAT_R8G8B8A8_UNORM,
+                    .subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1},
+                };
+                if (dev->CreateImageView(dev->handle, &vinfo, NULL, &dev->null_view) != VK_SUCCESS)
+                    dev->null_view = VK_NULL_HANDLE;
+            }
+            if (dev->null_view == VK_NULL_HANDLE) {
+                if (dev->null_image) {
+                    dev->DestroyImage(dev->handle, dev->null_image, NULL);
+                    dev->null_image = VK_NULL_HANDLE;
+                }
+                if (dev->null_image_memory) {
+                    dev->FreeMemory(dev->handle, dev->null_image_memory, NULL);
+                    dev->null_image_memory = VK_NULL_HANDLE;
+                }
+                layer_log("nullDescriptor: could not initialize 1x1 stand-in image");
+            }
+        }
+    }
+    /* Texel views are optional: a write that needs one and has none keeps its null. */
+    VkBufferViewCreateInfo tinfo = {
+        .sType = VK_STRUCTURE_TYPE_BUFFER_VIEW_CREATE_INFO,
+        .buffer = dev->null_buffer,
+        .format = VK_FORMAT_R8G8B8A8_UNORM,
+        .range = VK_WHOLE_SIZE,
+    };
+    if (dev->CreateBufferView &&
+        dev->CreateBufferView(dev->handle, &tinfo, NULL, &dev->null_uniform_texel) != VK_SUCCESS)
+        dev->null_uniform_texel = VK_NULL_HANDLE;
+    tinfo.format = VK_FORMAT_R32_UINT;
+    if (dev->CreateBufferView &&
+        dev->CreateBufferView(dev->handle, &tinfo, NULL, &dev->null_storage_texel) != VK_SUCCESS)
+        dev->null_storage_texel = VK_NULL_HANDLE;
+    dev->null_ready = 1;
+    layer_log("nullDescriptor: stand-in buffer%s ready",
+              dev->null_view != VK_NULL_HANDLE ? " and cleared 1x1 image" : "");
+    return true;
+}
+
+void null_resources_init(struct device *dev)
+{
+    pthread_mutex_lock(&dev->lock);
+    null_resources(dev);
+    pthread_mutex_unlock(&dev->lock);
 }
 
 void null_resources_destroy(struct device *dev)
@@ -256,11 +358,14 @@ static void fix_buffer(struct device *dev, VkDescriptorBufferInfo *info)
     info->range = VK_WHOLE_SIZE;
 }
 
-static void fix_image(struct device *dev, VkDescriptorImageInfo *info)
+static void fix_image(struct device *dev, VkDescriptorType type, VkDescriptorImageInfo *info)
 {
-    if (info->imageView != VK_NULL_HANDLE || !null_resources(dev))
+    if (info->imageView != VK_NULL_HANDLE || !null_resources(dev) || dev->null_view == VK_NULL_HANDLE)
         return;
     info->imageView = dev->null_view;
+    if (type == VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE || type == VK_DESCRIPTOR_TYPE_STORAGE_IMAGE ||
+        type == VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER)
+        info->imageLayout = VK_IMAGE_LAYOUT_GENERAL;
 }
 
 /* Copies of the writes with stand-ins for null handles; NULL when nothing needed changing. */
@@ -305,7 +410,7 @@ static VkWriteDescriptorSet *fix_writes(struct device *dev, uint32_t count, cons
             VkDescriptorImageInfo *im = malloc(w->descriptorCount * sizeof(*im));
             memcpy(im, w->pImageInfo, w->descriptorCount * sizeof(*im));
             for (uint32_t j = 0; j < w->descriptorCount; j++)
-                fix_image(dev, &im[j]);
+                fix_image(dev, w->descriptorType, &im[j]);
             copies[i].pImageInfo = im;
             (*scratch)[(*scratch_count)++] = im;
         }
@@ -432,7 +537,7 @@ static void *fix_template_data(struct device *dev, VkDescriptorUpdateTemplate tm
                 else if (texel)
                     fix_texel(dev, e->descriptorType, (VkBufferView *)((char *)copy + at));
                 else
-                    fix_image(dev, (VkDescriptorImageInfo *)((char *)copy + at));
+                    fix_image(dev, e->descriptorType, (VkDescriptorImageInfo *)((char *)copy + at));
             }
         }
     }

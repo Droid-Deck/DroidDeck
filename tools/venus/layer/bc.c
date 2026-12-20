@@ -1129,10 +1129,7 @@ VKAPI_ATTR VkResult VKAPI_CALL BeginCommandBuffer(VkCommandBuffer cmd, const VkC
     /* Dynamic state does not carry over from one recording to the next. */
     if (dev->emulated & GAP_DEPTH_OP)
         depth_state_forget(dev, cmd);
-    VkResult r = dev->BeginCommandBuffer(cmd, info);
-    if (r == VK_SUCCESS && (dev->emulated & GAP_NULL_DESCRIPTOR))
-        draw_prepare_null_image(dev, cmd);
-    return r;
+    return dev->BeginCommandBuffer(cmd, info);
 }
 
 VKAPI_ATTR VkResult VKAPI_CALL ResetCommandBuffer(VkCommandBuffer cmd, VkCommandBufferResetFlags flags)

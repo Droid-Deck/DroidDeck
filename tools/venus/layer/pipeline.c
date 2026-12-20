@@ -369,12 +369,14 @@ static bool single_source_equation(VkBlendFactor *src_color, VkBlendFactor *dst_
     return changed;
 }
 
-static void rewrite_blend(const VkGraphicsPipelineCreateInfo *info, struct pipeline_rewrite *rw)
+static bool rewrite_blend(const VkGraphicsPipelineCreateInfo *info, struct pipeline_rewrite *rw)
 {
     const VkPipelineColorBlendStateCreateInfo *blend = info->pColorBlendState;
     if (!blend || !blend->pAttachments || !blend->attachmentCount)
-        return;
-    rw->attachments = malloc(blend->attachmentCount * sizeof(*rw->attachments));
+        return true;
+    rw->attachments = calloc(blend->attachmentCount, sizeof(*rw->attachments));
+    if (!rw->attachments)
+        return false;
     memcpy(rw->attachments, blend->pAttachments, blend->attachmentCount * sizeof(*rw->attachments));
     bool changed = false;
     for (uint32_t i = 0; i < blend->attachmentCount; i++) {
@@ -385,13 +387,43 @@ static void rewrite_blend(const VkGraphicsPipelineCreateInfo *info, struct pipel
     if (!changed) {
         free(rw->attachments);
         rw->attachments = NULL;
-        return;
+        return true;
     }
     rw->blend = *blend;
     rw->blend.pAttachments = rw->attachments;
+    return true;
 }
 
-static void rewrite_pipeline(struct device *dev, VkGraphicsPipelineCreateInfo *info, struct pipeline_rewrite *rw)
+static bool uses_static_vertex_input(const VkGraphicsPipelineCreateInfo *info)
+{
+    if (!info->pVertexInputState)
+        return false;
+    if (info->pDynamicState && info->pDynamicState->pDynamicStates) {
+        for (uint32_t i = 0; i < info->pDynamicState->dynamicStateCount; i++) {
+            if (info->pDynamicState->pDynamicStates[i] == VK_DYNAMIC_STATE_VERTEX_INPUT_EXT)
+                return false;
+        }
+    }
+    if (info->pStages) {
+        for (uint32_t i = 0; i < info->stageCount; i++) {
+            if (info->pStages[i].stage == VK_SHADER_STAGE_MESH_BIT_EXT)
+                return false;
+        }
+    }
+    const VkGraphicsPipelineLibraryCreateInfoEXT *gpl = NULL;
+    for (const VkBaseInStructure *s = info->pNext; s; s = s->pNext) {
+        if (s->sType == VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_LIBRARY_CREATE_INFO_EXT)
+            gpl = (const VkGraphicsPipelineLibraryCreateInfoEXT *)s;
+        else if (s->sType == VK_STRUCTURE_TYPE_PIPELINE_LIBRARY_CREATE_INFO_KHR &&
+                 ((const VkPipelineLibraryCreateInfoKHR *)s)->libraryCount)
+            return false;
+    }
+    if (info->flags & VK_PIPELINE_CREATE_LIBRARY_BIT_KHR)
+        return gpl && (gpl->flags & VK_GRAPHICS_PIPELINE_LIBRARY_VERTEX_INPUT_INTERFACE_BIT_EXT) != 0;
+    return true;
+}
+
+static bool rewrite_pipeline(struct device *dev, VkGraphicsPipelineCreateInfo *info, struct pipeline_rewrite *rw)
 {
     if ((dev->emulated & GAP_FILL_MODE) && info->pRasterizationState &&
         info->pRasterizationState->polygonMode != VK_POLYGON_MODE_FILL) {
@@ -445,11 +477,13 @@ static void rewrite_pipeline(struct device *dev, VkGraphicsPipelineCreateInfo *i
         }
     }
     if (dev->emulated & GAP_DUAL_SRC_BLEND) {
-        rewrite_blend(info, rw);
+        if (!rewrite_blend(info, rw))
+            return false;
         if (rw->attachments)
             info->pColorBlendState = &rw->blend;
     }
-    if ((dev->emulated & GAP_VERTEX_DIVISOR) && info->pVertexInputState) {
+    bool static_vi = uses_static_vertex_input(info);
+    if ((dev->emulated & GAP_VERTEX_DIVISOR) && static_vi) {
         VkBaseOutStructure *prev = (VkBaseOutStructure *)info->pVertexInputState;
         while (prev->pNext &&
                prev->pNext->sType != VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_DIVISOR_STATE_CREATE_INFO_EXT)
@@ -458,10 +492,12 @@ static void rewrite_pipeline(struct device *dev, VkGraphicsPipelineCreateInfo *i
         if (node) {
             const VkPipelineVertexInputDivisorStateCreateInfoEXT *div =
                 (const VkPipelineVertexInputDivisorStateCreateInfoEXT *)node;
-            for (uint32_t i = 0; i < div->vertexBindingDivisorCount; i++) {
-                if (div->pVertexBindingDivisors[i].divisor != 1 && warn_once(WARN_DIVISOR)) {
-                    layer_log("vertex attribute divisor %u clamped to 1", div->pVertexBindingDivisors[i].divisor);
-                    break;
+            if (div->pVertexBindingDivisors) {
+                for (uint32_t i = 0; i < div->vertexBindingDivisorCount; i++) {
+                    if (div->pVertexBindingDivisors[i].divisor != 1 && warn_once(WARN_DIVISOR)) {
+                        layer_log("vertex attribute divisor %u clamped to 1", div->pVertexBindingDivisors[i].divisor);
+                        break;
+                    }
                 }
             }
             if (info->pVertexInputState != &rw->vertex_input) {
@@ -478,8 +514,9 @@ static void rewrite_pipeline(struct device *dev, VkGraphicsPipelineCreateInfo *i
         }
     }
     /* Best-effort stand-in for GL_ARB_vertex_type_2_10_10_10_rev (swaps R/B channels if ever drawn). */
-    if ((dev->emulated & GAP_A2R10G10B10_SNORM) && info->pVertexInputState &&
-        info->pVertexInputState->vertexAttributeDescriptionCount) {
+    if ((dev->emulated & GAP_A2R10G10B10_SNORM) && static_vi &&
+        info->pVertexInputState->vertexAttributeDescriptionCount &&
+        info->pVertexInputState->pVertexAttributeDescriptions) {
         bool need_remap = false;
         for (uint32_t i = 0; i < info->pVertexInputState->vertexAttributeDescriptionCount; i++) {
             if (info->pVertexInputState->pVertexAttributeDescriptions[i].format == VK_FORMAT_A2R10G10B10_SNORM_PACK32) {
@@ -488,26 +525,27 @@ static void rewrite_pipeline(struct device *dev, VkGraphicsPipelineCreateInfo *i
             }
         }
         if (need_remap) {
+            uint32_t n = info->pVertexInputState->vertexAttributeDescriptionCount;
+            rw->vertex_attribs = calloc(n, sizeof(*rw->vertex_attribs));
+            if (!rw->vertex_attribs)
+                return false;
             if (warn_once(WARN_A2R_SNORM))
                 layer_log("remapping vertex format A2R10G10B10_SNORM to A2B10G10R10_SNORM (R/B channels swapped)");
-            uint32_t n = info->pVertexInputState->vertexAttributeDescriptionCount;
-            rw->vertex_attribs = malloc(n * sizeof(*rw->vertex_attribs));
-            if (rw->vertex_attribs) {
-                memcpy(rw->vertex_attribs, info->pVertexInputState->pVertexAttributeDescriptions,
-                       n * sizeof(*rw->vertex_attribs));
-                for (uint32_t i = 0; i < n; i++) {
-                    if (rw->vertex_attribs[i].format == VK_FORMAT_A2R10G10B10_SNORM_PACK32)
-                        rw->vertex_attribs[i].format = VK_FORMAT_A2B10G10R10_SNORM_PACK32;
-                }
-                if (info->pVertexInputState != &rw->vertex_input) {
-                    rw->vertex_input = *info->pVertexInputState;
-                    info->pVertexInputState = &rw->vertex_input;
-                }
-                rw->vertex_input.pVertexAttributeDescriptions = rw->vertex_attribs;
+            memcpy(rw->vertex_attribs, info->pVertexInputState->pVertexAttributeDescriptions,
+                   n * sizeof(*rw->vertex_attribs));
+            for (uint32_t i = 0; i < n; i++) {
+                if (rw->vertex_attribs[i].format == VK_FORMAT_A2R10G10B10_SNORM_PACK32)
+                    rw->vertex_attribs[i].format = VK_FORMAT_A2B10G10R10_SNORM_PACK32;
             }
+            if (info->pVertexInputState != &rw->vertex_input) {
+                rw->vertex_input = *info->pVertexInputState;
+                info->pVertexInputState = &rw->vertex_input;
+            }
+            rw->vertex_input.pVertexAttributeDescriptions = rw->vertex_attribs;
         }
     }
     rewrite_shaders(dev, info, rw);
+    return true;
 }
 
 static void undo_rewrite(struct device *dev, struct pipeline_rewrite *rw)
@@ -542,7 +580,15 @@ VKAPI_ATTR VkResult VKAPI_CALL CreateGraphicsPipelines(VkDevice device, VkPipeli
     }
     for (uint32_t i = 0; i < count; i++) {
         copies[i] = infos[i];
-        rewrite_pipeline(dev, &copies[i], &rewrites[i]);
+        if (!rewrite_pipeline(dev, &copies[i], &rewrites[i])) {
+            for (uint32_t j = 0; j <= i; j++)
+                undo_rewrite(dev, &rewrites[j]);
+            for (uint32_t j = 0; j < count; j++)
+                pipelines[j] = VK_NULL_HANDLE;
+            free(rewrites);
+            free(copies);
+            return VK_ERROR_OUT_OF_HOST_MEMORY;
+        }
     }
     VkResult result = dev->CreateGraphicsPipelines(device, cache, count, copies, allocator, pipelines);
     for (uint32_t i = 0; i < count; i++) {
@@ -635,45 +681,56 @@ VKAPI_ATTR void VKAPI_CALL CmdSetVertexInputEXT(
     VkVertexInputAttributeDescription2EXT astack[VERTEX_INPUT_STACK_MAX];
     VkVertexInputBindingDescription2EXT *bcopy = NULL, *bheap = NULL;
     VkVertexInputAttributeDescription2EXT *acopy = NULL, *aheap = NULL;
+    bool oom = false;
     if ((dev->emulated & GAP_VERTEX_DIVISOR) && binding_count && bindings) {
         for (uint32_t i = 0; i < binding_count; i++) {
             if (bindings[i].inputRate == VK_VERTEX_INPUT_RATE_INSTANCE && bindings[i].divisor != 1) {
-                if (warn_once(WARN_DYN_DIVISOR))
-                    layer_log("dynamic vertex attribute divisor %u clamped to 1", bindings[i].divisor);
                 if (!bcopy) {
                     if (binding_count <= VERTEX_INPUT_STACK_MAX) {
                         bcopy = bstack;
                     } else {
-                        bheap = malloc(binding_count * sizeof(*bheap));
+                        bheap = calloc(binding_count, sizeof(*bheap));
                         bcopy = bheap;
                     }
-                    if (!bcopy)
+                    if (!bcopy) {
+                        oom = true;
                         break;
+                    }
                     memcpy(bcopy, bindings, binding_count * sizeof(*bcopy));
                 }
+                if (warn_once(WARN_DYN_DIVISOR))
+                    layer_log("dynamic vertex attribute divisor %u clamped to 1", bindings[i].divisor);
                 bcopy[i].divisor = 1;
             }
         }
     }
-    if ((dev->emulated & GAP_A2R10G10B10_SNORM) && attribute_count && attributes) {
+    if (!oom && (dev->emulated & GAP_A2R10G10B10_SNORM) && attribute_count && attributes) {
         for (uint32_t i = 0; i < attribute_count; i++) {
             if (attributes[i].format == VK_FORMAT_A2R10G10B10_SNORM_PACK32) {
-                if (warn_once(WARN_DYN_A2R_SNORM))
-                    layer_log("remapping dynamic vertex format A2R10G10B10_SNORM to A2B10G10R10_SNORM (R/B channels swapped)");
                 if (!acopy) {
                     if (attribute_count <= VERTEX_INPUT_STACK_MAX) {
                         acopy = astack;
                     } else {
-                        aheap = malloc(attribute_count * sizeof(*aheap));
+                        aheap = calloc(attribute_count, sizeof(*aheap));
                         acopy = aheap;
                     }
-                    if (!acopy)
+                    if (!acopy) {
+                        oom = true;
                         break;
+                    }
                     memcpy(acopy, attributes, attribute_count * sizeof(*acopy));
                 }
+                if (warn_once(WARN_DYN_A2R_SNORM))
+                    layer_log("remapping dynamic vertex format A2R10G10B10_SNORM to A2B10G10R10_SNORM (R/B channels swapped)");
                 acopy[i].format = VK_FORMAT_A2B10G10R10_SNORM_PACK32;
             }
         }
+    }
+    if (oom) {
+        layer_log("CmdSetVertexInputEXT: out of host memory; skipping unsupported vertex input");
+        free(bheap);
+        free(aheap);
+        return;
     }
     dev->CmdSetVertexInputEXT(cmd, binding_count, bcopy ? bcopy : bindings, attribute_count,
                               acopy ? acopy : attributes);

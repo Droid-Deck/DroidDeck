@@ -233,8 +233,10 @@ static void write_module(const char *path, const struct spirv_code *code)
 
 static struct device test_device;
 static int failed_allocations;
+static int fail_after_allocations = -1;
 static bool fail_allocations;
 static int driver_calls;
+static int driver_set_vertex_input_calls;
 static bool chain_was_layer_owned;
 static VkStructureType first_link;
 static uint32_t driver_version;
@@ -242,7 +244,7 @@ static uint32_t driver_subgroup_size;
 
 void *test_calloc(size_t count, size_t size)
 {
-    if (fail_allocations) {
+    if (fail_allocations || (fail_after_allocations >= 0 && fail_after_allocations-- == 0)) {
         failed_allocations++;
         return NULL;
     }
@@ -315,6 +317,14 @@ static VkResult VKAPI_CALL driver_graphics(VkDevice device, VkPipelineCache cach
 {
     read_stage(&infos[0].pStages[0], expected_chain);
     return VK_SUCCESS;
+}
+
+static void VKAPI_CALL driver_set_vertex_input(VkCommandBuffer cmd, uint32_t binding_count,
+                                               const VkVertexInputBindingDescription2EXT *bindings,
+                                               uint32_t attribute_count,
+                                               const VkVertexInputAttributeDescription2EXT *attributes)
+{
+    driver_set_vertex_input_calls++;
 }
 
 static const VkShaderModuleCreateInfo app_module = {
@@ -411,6 +421,80 @@ static void check_pipelines(void)
     check(graphics_outputs[0] == VK_NULL_HANDLE && graphics_outputs[1] == VK_NULL_HANDLE,
           "failed graphics pipeline outputs are cleared");
     check(driver_calls == 0, "the driver is not called without memory");
+
+    /* Scratch allocation failure during static A2R format remap unwinds prior rewrites and fails with OOM. */
+    test_device.emulated = GAP_VERTEX_DIVISOR | GAP_A2R10G10B10_SNORM;
+    test_device.CmdSetVertexInputEXT = driver_set_vertex_input;
+    VkVertexInputBindingDivisorDescriptionEXT div_desc = {.binding = 0, .divisor = 4};
+    VkBaseOutStructure div_tail = {.sType = VK_STRUCTURE_TYPE_MAX_ENUM};
+    VkPipelineVertexInputDivisorStateCreateInfoEXT div_state = {
+        .sType = VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_DIVISOR_STATE_CREATE_INFO_EXT,
+        .pNext = &div_tail,
+        .vertexBindingDivisorCount = 1,
+        .pVertexBindingDivisors = &div_desc,
+    };
+    VkBaseOutStructure div_head = {.sType = VK_STRUCTURE_TYPE_MAX_ENUM, .pNext = (VkBaseOutStructure *)&div_state};
+    VkVertexInputAttributeDescription a2r_attr = {0, 0, VK_FORMAT_A2R10G10B10_SNORM_PACK32, 0};
+    VkPipelineVertexInputStateCreateInfo vi0 = {
+        .sType = VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO,
+        .pNext = &div_head,
+    };
+    VkPipelineVertexInputStateCreateInfo vi1 = {
+        .sType = VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO,
+        .vertexAttributeDescriptionCount = 1,
+        .pVertexAttributeDescriptions = &a2r_attr,
+    };
+    VkGraphicsPipelineCreateInfo batch[2] = {
+        {.sType = VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO, .pVertexInputState = &vi0},
+        {.sType = VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO, .pVertexInputState = &vi1},
+    };
+    graphics_outputs[0] = (VkPipeline)(uintptr_t)1;
+    graphics_outputs[1] = (VkPipeline)(uintptr_t)2;
+    driver_calls = 0;
+    failed_allocations = 0;
+    /* Let copies and rewrites succeed (2 calloc calls), then fail rw->vertex_attribs (3rd calloc call). */
+    fail_after_allocations = 2;
+    graphics_result = CreateGraphicsPipelines(device, VK_NULL_HANDLE, 2, batch, NULL, graphics_outputs);
+    fail_after_allocations = -1;
+    check(failed_allocations == 1, "vertex attribute scratch allocation was made to fail");
+    check(graphics_result == VK_ERROR_OUT_OF_HOST_MEMORY,
+          "A2R scratch OOM returns VK_ERROR_OUT_OF_HOST_MEMORY");
+    check(driver_calls == 0, "A2R scratch OOM does not forward unsupported format to driver");
+    check(graphics_outputs[0] == VK_NULL_HANDLE && graphics_outputs[1] == VK_NULL_HANDLE,
+          "A2R scratch OOM clears pipeline outputs");
+    check(div_head.pNext == (VkBaseOutStructure *)&div_state && div_state.pNext == &div_tail,
+          "A2R scratch OOM unwinds prior pipeline pNext rewrites");
+
+    /* CmdSetVertexInputEXT heap-path OOM does not forward unsupported divisor or A2R format. */
+    VkVertexInputBindingDescription2EXT many_bindings[40];
+    VkVertexInputAttributeDescription2EXT many_attribs[40];
+    memset(many_bindings, 0, sizeof(many_bindings));
+    memset(many_attribs, 0, sizeof(many_attribs));
+    for (uint32_t i = 0; i < 40; i++) {
+        many_bindings[i].sType = VK_STRUCTURE_TYPE_VERTEX_INPUT_BINDING_DESCRIPTION_2_EXT;
+        many_bindings[i].binding = i;
+        many_bindings[i].inputRate = VK_VERTEX_INPUT_RATE_INSTANCE;
+        many_bindings[i].divisor = 1;
+        many_attribs[i].sType = VK_STRUCTURE_TYPE_VERTEX_INPUT_ATTRIBUTE_DESCRIPTION_2_EXT;
+        many_attribs[i].location = i;
+        many_attribs[i].format = VK_FORMAT_R32G32_SFLOAT;
+    }
+    many_bindings[39].divisor = 4;
+    driver_set_vertex_input_calls = 0;
+    fail_allocations = true;
+    CmdSetVertexInputEXT((VkCommandBuffer)&test_device, 40, many_bindings, 1, many_attribs);
+    fail_allocations = false;
+    check(driver_set_vertex_input_calls == 0, "CmdSetVertexInputEXT drops call on binding heap OOM");
+
+    many_bindings[39].divisor = 1;
+    many_attribs[39].format = VK_FORMAT_A2R10G10B10_SNORM_PACK32;
+    driver_set_vertex_input_calls = 0;
+    fail_allocations = true;
+    CmdSetVertexInputEXT((VkCommandBuffer)&test_device, 1, many_bindings, 40, many_attribs);
+    fail_allocations = false;
+    check(driver_set_vertex_input_calls == 0, "CmdSetVertexInputEXT drops call on attribute heap OOM");
+
+    test_device.emulated = 0;
     pthread_mutex_destroy(&test_device.lock);
 }
 
@@ -544,7 +628,29 @@ int main(int argc, char **argv)
 
     check_pipelines();
 
-    static const uint32_t component_input[] = {
+    static const uint32_t component_input_vertex[] = {
+        SpvMagicNumber, 0x00010300, 0, 13, 0,
+        (2u << 16) | SpvOpCapability, SpvCapabilityShader,
+        (3u << 16) | SpvOpMemoryModel, SpvAddressingModelLogical, SpvMemoryModelGLSL450,
+        (7u << 16) | SpvOpEntryPoint, SpvExecutionModelVertex, 1, 0x6e69616d, 0, 6, 7,
+        (4u << 16) | SpvOpDecorate, 6, SpvDecorationLocation, 2,
+        (4u << 16) | SpvOpDecorate, 6, SpvDecorationComponent, 3,
+        (4u << 16) | SpvOpDecorate, 7, SpvDecorationLocation, 0,
+        (2u << 16) | SpvOpTypeVoid, 2,
+        (3u << 16) | SpvOpTypeFloat, 3, 32,
+        (4u << 16) | SpvOpTypePointer, 4, SpvStorageClassInput, 3,
+        (4u << 16) | SpvOpTypePointer, 5, SpvStorageClassOutput, 3,
+        (4u << 16) | SpvOpVariable, 4, 6, SpvStorageClassInput,
+        (4u << 16) | SpvOpVariable, 5, 7, SpvStorageClassOutput,
+        (3u << 16) | SpvOpTypeFunction, 8, 2,
+        (5u << 16) | SpvOpFunction, 2, 1, 0, 8,
+        (2u << 16) | SpvOpLabel, 9,
+        (4u << 16) | SpvOpLoad, 3, 10, 6,
+        (3u << 16) | SpvOpStore, 7, 10,
+        (1u << 16) | SpvOpReturn,
+        (1u << 16) | SpvOpFunctionEnd,
+    };
+    static const uint32_t component_input_fragment[] = {
         SpvMagicNumber, 0x00010300, 0, 13, 0,
         (2u << 16) | SpvOpCapability, SpvCapabilityShader,
         (3u << 16) | SpvOpMemoryModel, SpvAddressingModelLogical, SpvMemoryModelGLSL450,
@@ -567,11 +673,124 @@ int main(int argc, char **argv)
         (1u << 16) | SpvOpReturn,
         (1u << 16) | SpvOpFunctionEnd,
     };
+    static const uint32_t component_input_f64[] = {
+        SpvMagicNumber, 0x00010300, 0, 13, 0,
+        (2u << 16) | SpvOpCapability, SpvCapabilityShader,
+        (2u << 16) | SpvOpCapability, SpvCapabilityFloat64,
+        (3u << 16) | SpvOpMemoryModel, SpvAddressingModelLogical, SpvMemoryModelGLSL450,
+        (7u << 16) | SpvOpEntryPoint, SpvExecutionModelVertex, 1, 0x6e69616d, 0, 6, 7,
+        (4u << 16) | SpvOpDecorate, 6, SpvDecorationLocation, 2,
+        (4u << 16) | SpvOpDecorate, 6, SpvDecorationComponent, 2,
+        (4u << 16) | SpvOpDecorate, 7, SpvDecorationLocation, 0,
+        (2u << 16) | SpvOpTypeVoid, 2,
+        (3u << 16) | SpvOpTypeFloat, 3, 64,
+        (4u << 16) | SpvOpTypePointer, 4, SpvStorageClassInput, 3,
+        (4u << 16) | SpvOpTypePointer, 5, SpvStorageClassOutput, 3,
+        (4u << 16) | SpvOpVariable, 4, 6, SpvStorageClassInput,
+        (4u << 16) | SpvOpVariable, 5, 7, SpvStorageClassOutput,
+        (3u << 16) | SpvOpTypeFunction, 8, 2,
+        (5u << 16) | SpvOpFunction, 2, 1, 0, 8,
+        (2u << 16) | SpvOpLabel, 9,
+        (4u << 16) | SpvOpLoad, 3, 10, 6,
+        (3u << 16) | SpvOpStore, 7, 10,
+        (1u << 16) | SpvOpReturn,
+        (1u << 16) | SpvOpFunctionEnd,
+    };
+    static const uint32_t component_input_shared_loc[] = {
+        SpvMagicNumber, 0x00010300, 0, 15, 0,
+        (2u << 16) | SpvOpCapability, SpvCapabilityShader,
+        (3u << 16) | SpvOpMemoryModel, SpvAddressingModelLogical, SpvMemoryModelGLSL450,
+        (8u << 16) | SpvOpEntryPoint, SpvExecutionModelVertex, 1, 0x6e69616d, 0, 6, 7, 11,
+        (4u << 16) | SpvOpDecorate, 6, SpvDecorationLocation, 2,
+        (4u << 16) | SpvOpDecorate, 6, SpvDecorationComponent, 3,
+        (4u << 16) | SpvOpDecorate, 11, SpvDecorationLocation, 2,
+        (4u << 16) | SpvOpDecorate, 11, SpvDecorationComponent, 0,
+        (4u << 16) | SpvOpDecorate, 7, SpvDecorationLocation, 0,
+        (2u << 16) | SpvOpTypeVoid, 2,
+        (3u << 16) | SpvOpTypeFloat, 3, 32,
+        (4u << 16) | SpvOpTypePointer, 4, SpvStorageClassInput, 3,
+        (4u << 16) | SpvOpTypePointer, 5, SpvStorageClassOutput, 3,
+        (4u << 16) | SpvOpVariable, 4, 6, SpvStorageClassInput,
+        (4u << 16) | SpvOpVariable, 4, 11, SpvStorageClassInput,
+        (4u << 16) | SpvOpVariable, 5, 7, SpvStorageClassOutput,
+        (3u << 16) | SpvOpTypeFunction, 8, 2,
+        (5u << 16) | SpvOpFunction, 2, 1, 0, 8,
+        (2u << 16) | SpvOpLabel, 9,
+        (4u << 16) | SpvOpLoad, 3, 10, 6,
+        (3u << 16) | SpvOpStore, 7, 10,
+        (1u << 16) | SpvOpReturn,
+        (1u << 16) | SpvOpFunctionEnd,
+    };
+    static const uint32_t component_input_late_vec4[] = {
+        SpvMagicNumber, 0x00010300, 0, 14, 0,
+        (2u << 16) | SpvOpCapability, SpvCapabilityShader,
+        (3u << 16) | SpvOpMemoryModel, SpvAddressingModelLogical, SpvMemoryModelGLSL450,
+        (7u << 16) | SpvOpEntryPoint, SpvExecutionModelVertex, 1, 0x6e69616d, 0, 6, 7,
+        (4u << 16) | SpvOpDecorate, 6, SpvDecorationLocation, 2,
+        (4u << 16) | SpvOpDecorate, 6, SpvDecorationComponent, 3,
+        (4u << 16) | SpvOpDecorate, 7, SpvDecorationLocation, 0,
+        (2u << 16) | SpvOpTypeVoid, 2,
+        (3u << 16) | SpvOpTypeFloat, 3, 32,
+        (4u << 16) | SpvOpTypePointer, 4, SpvStorageClassInput, 3,
+        (4u << 16) | SpvOpTypePointer, 5, SpvStorageClassOutput, 3,
+        (4u << 16) | SpvOpVariable, 4, 6, SpvStorageClassInput,
+        (4u << 16) | SpvOpVariable, 5, 7, SpvStorageClassOutput,
+        /* vec4 defined AFTER variable 6 */
+        (4u << 16) | SpvOpTypeVector, 11, 3, 4,
+        (3u << 16) | SpvOpTypeFunction, 8, 2,
+        (5u << 16) | SpvOpFunction, 2, 1, 0, 8,
+        (2u << 16) | SpvOpLabel, 9,
+        (4u << 16) | SpvOpLoad, 3, 10, 6,
+        (3u << 16) | SpvOpStore, 7, 10,
+        (1u << 16) | SpvOpReturn,
+        (1u << 16) | SpvOpFunctionEnd,
+    };
+    static const uint32_t component_input_late_ptr4[] = {
+        SpvMagicNumber, 0x00010300, 0, 14, 0,
+        (2u << 16) | SpvOpCapability, SpvCapabilityShader,
+        (3u << 16) | SpvOpMemoryModel, SpvAddressingModelLogical, SpvMemoryModelGLSL450,
+        (7u << 16) | SpvOpEntryPoint, SpvExecutionModelVertex, 1, 0x6e69616d, 0, 6, 7,
+        (4u << 16) | SpvOpDecorate, 6, SpvDecorationLocation, 2,
+        (4u << 16) | SpvOpDecorate, 6, SpvDecorationComponent, 3,
+        (4u << 16) | SpvOpDecorate, 7, SpvDecorationLocation, 0,
+        (2u << 16) | SpvOpTypeVoid, 2,
+        (3u << 16) | SpvOpTypeFloat, 3, 32,
+        (4u << 16) | SpvOpTypeVector, 11, 3, 4,
+        (4u << 16) | SpvOpTypePointer, 4, SpvStorageClassInput, 3,
+        (4u << 16) | SpvOpTypePointer, 5, SpvStorageClassOutput, 3,
+        (4u << 16) | SpvOpVariable, 4, 6, SpvStorageClassInput,
+        (4u << 16) | SpvOpVariable, 5, 7, SpvStorageClassOutput,
+        /* Input pointer to vec4 defined AFTER variable 6 */
+        (4u << 16) | SpvOpTypePointer, 12, SpvStorageClassInput, 11,
+        (3u << 16) | SpvOpTypeFunction, 8, 2,
+        (5u << 16) | SpvOpFunction, 2, 1, 0, 8,
+        (2u << 16) | SpvOpLabel, 9,
+        (4u << 16) | SpvOpLoad, 3, 10, 6,
+        (3u << 16) | SpvOpStore, 7, 10,
+        (1u << 16) | SpvOpReturn,
+        (1u << 16) | SpvOpFunctionEnd,
+    };
     struct spirv_code comp_out = {0};
     check(!spirv_fix_component_inputs(newer, newer_count, &kept),
           "module without Component decoration is left alone");
-    check(spirv_fix_component_inputs(component_input, sizeof(component_input) / sizeof(uint32_t), &comp_out),
-          "Component-decorated Input variable is rewritten");
+    check(!spirv_fix_component_inputs(component_input_fragment,
+                                      sizeof(component_input_fragment) / sizeof(uint32_t), &kept),
+          "Fragment-stage Component input is left alone to preserve interface matching");
+    check(!spirv_fix_component_inputs(component_input_f64,
+                                      sizeof(component_input_f64) / sizeof(uint32_t), &kept),
+          "64-bit Component input is left alone");
+    check(!spirv_fix_component_inputs(component_input_shared_loc,
+                                      sizeof(component_input_shared_loc) / sizeof(uint32_t), &kept),
+          "Component input sharing a Location with another input is left alone");
+    check(!spirv_fix_component_inputs(component_input_late_vec4,
+                                      sizeof(component_input_late_vec4) / sizeof(uint32_t), &kept),
+          "Component input with reused vec4 defined after variable is left alone");
+    check(!spirv_fix_component_inputs(component_input_late_ptr4,
+                                      sizeof(component_input_late_ptr4) / sizeof(uint32_t), &kept),
+          "Component input with reused Input ptr4 defined after variable is left alone");
+    check(spirv_fix_component_inputs(component_input_vertex,
+                                     sizeof(component_input_vertex) / sizeof(uint32_t), &comp_out),
+          "Vertex-stage Component-decorated Input variable is rewritten");
     if (comp_out.words) {
         check(count_opcodes(comp_out.words, comp_out.count, SpvOpCompositeExtract) == 1,
               "rewritten Component input extracts its component from vec4");
@@ -584,6 +803,8 @@ int main(int argc, char **argv)
                 has_comp_dec = true;
         }
         check(!has_comp_dec, "Component decoration is removed from rewritten Input");
+        if (argc > 9)
+            write_module(argv[9], &comp_out);
         free(comp_out.words);
     }
 

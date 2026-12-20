@@ -564,6 +564,7 @@ static VKAPI_ATTR VkResult VKAPI_CALL CreateInstance(const VkInstanceCreateInfo 
     LOAD(GetPhysicalDeviceProperties2)
     LOAD_KHR(GetPhysicalDeviceProperties2)
     LOAD(GetPhysicalDeviceMemoryProperties)
+    LOAD(GetPhysicalDeviceQueueFamilyProperties)
     LOAD(GetPhysicalDeviceFormatProperties)
     LOAD(GetPhysicalDeviceFormatProperties2)
     LOAD_KHR(GetPhysicalDeviceFormatProperties2)
@@ -612,6 +613,14 @@ static VKAPI_ATTR VkResult VKAPI_CALL CreateDevice(VkPhysicalDevice physical_dev
         link = (VkLayerDeviceCreateInfo *)link->pNext;
     if (!link)
         return VK_ERROR_INITIALIZATION_FAILED;
+    PFN_vkSetDeviceLoaderData set_device_loader_data = NULL;
+    for (const VkLayerDeviceCreateInfo *cb = (const VkLayerDeviceCreateInfo *)info->pNext; cb;
+         cb = (const VkLayerDeviceCreateInfo *)cb->pNext) {
+        if (cb->sType == VK_STRUCTURE_TYPE_LOADER_DEVICE_CREATE_INFO && cb->function == VK_LOADER_DATA_CALLBACK) {
+            set_device_loader_data = cb->u.pfnSetDeviceLoaderData;
+            break;
+        }
+    }
     PFN_vkGetInstanceProcAddr gipa = link->u.pLayerInfo->pfnNextGetInstanceProcAddr;
     PFN_vkGetDeviceProcAddr gdpa = link->u.pLayerInfo->pfnNextGetDeviceProcAddr;
     link->u.pLayerInfo = link->u.pLayerInfo->pNext;
@@ -696,6 +705,8 @@ static VKAPI_ATTR VkResult VKAPI_CALL CreateDevice(VkPhysicalDevice physical_dev
     dev->key = dispatch_key(*device);
     dev->handle = *device;
     dev->gdpa = gdpa;
+    dev->set_device_loader_data = set_device_loader_data;
+    dev->null_queue_family = UINT32_MAX;
     dev->emulated = requested | (gaps ? GAP_DEPTH_OP : 0) | (gaps & GAP_A2R10G10B10_SNORM);
     pthread_mutex_init(&dev->lock, NULL);
 #define LOAD(name) \
@@ -707,6 +718,57 @@ static VKAPI_ATTR VkResult VKAPI_CALL CreateDevice(VkPhysicalDevice physical_dev
     DEVICE_FUNCTIONS(LOAD)
 #undef LOAD
     inst->GetPhysicalDeviceMemoryProperties(physical_device, &dev->memory_properties);
+    if ((dev->emulated & GAP_NULL_DESCRIPTOR) && inst->GetPhysicalDeviceQueueFamilyProperties &&
+        info->queueCreateInfoCount && info->pQueueCreateInfos) {
+        uint32_t qf_count = 0;
+        inst->GetPhysicalDeviceQueueFamilyProperties(physical_device, &qf_count, NULL);
+        VkQueueFamilyProperties *qf_props = qf_count ? calloc(qf_count, sizeof(*qf_props)) : NULL;
+        if (qf_props) {
+            inst->GetPhysicalDeviceQueueFamilyProperties(physical_device, &qf_count, qf_props);
+            bool overflow = false;
+            int best_score = 0;
+            for (uint32_t i = 0; i < info->queueCreateInfoCount; i++) {
+                const VkDeviceQueueCreateInfo *qci = &info->pQueueCreateInfos[i];
+                if (!qci->queueCount || qci->queueFamilyIndex >= qf_count)
+                    continue;
+                bool seen = false;
+                for (uint32_t j = 0; j < dev->null_queue_family_count; j++) {
+                    if (dev->null_queue_families[j] == qci->queueFamilyIndex) {
+                        seen = true;
+                        break;
+                    }
+                }
+                if (!seen) {
+                    if (dev->null_queue_family_count <
+                        sizeof(dev->null_queue_families) / sizeof(dev->null_queue_families[0]))
+                        dev->null_queue_families[dev->null_queue_family_count++] = qci->queueFamilyIndex;
+                    else
+                        overflow = true;
+                }
+                if (qci->flags & VK_DEVICE_QUEUE_CREATE_PROTECTED_BIT)
+                    continue;
+                if (qci->flags && !dev->GetDeviceQueue2)
+                    continue;
+                VkQueueFlags qflags = qf_props[qci->queueFamilyIndex].queueFlags;
+                if (!(qflags & (VK_QUEUE_GRAPHICS_BIT | VK_QUEUE_COMPUTE_BIT)))
+                    continue;
+                int score = (qflags & VK_QUEUE_GRAPHICS_BIT) ? 2 : 1;
+                if (!qci->flags)
+                    score += 2;
+                if (score > best_score) {
+                    best_score = score;
+                    dev->null_queue_family = qci->queueFamilyIndex;
+                    dev->null_queue_caps = qflags;
+                    dev->null_queue_flags = qci->flags;
+                }
+            }
+            if (overflow)
+                dev->null_queue_family_count = 0;
+            free(qf_props);
+        }
+    }
+    if (dev->emulated & GAP_NULL_DESCRIPTOR)
+        null_resources_init(dev);
     VkPhysicalDeviceProperties properties;
     inst->GetPhysicalDeviceProperties(physical_device, &properties);
     dev->active = inst->active && (requested != 0 || (dev->emulated & GAP_A2R10G10B10_SNORM) != 0 ||
@@ -832,7 +894,7 @@ static const struct hook device_hooks[] = {
     HOOK_ALIAS(UnmapMemory2, UnmapMemory2KHR, GAP_BC),
     HOOK(AllocateCommandBuffers, GAP_BC),
     HOOK(FreeCommandBuffers, GAP_BC),
-    HOOK(BeginCommandBuffer, GAP_BC | GAP_DEPTH_OP | GAP_NULL_DESCRIPTOR),
+    HOOK(BeginCommandBuffer, GAP_BC | GAP_DEPTH_OP),
     HOOK(ResetCommandBuffer, GAP_BC),
     HOOK(ResetCommandPool, GAP_BC),
     HOOK(DestroyCommandPool, GAP_BC),
