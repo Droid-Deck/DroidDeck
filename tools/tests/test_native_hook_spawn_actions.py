@@ -117,6 +117,7 @@ class NativeHookSpawnActionsHostTest(unittest.TestCase):
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/stat.h>
 #include <sys/wait.h>
 #include <unistd.h>
 
@@ -138,6 +139,9 @@ static const char *absolutize_exec_path(const char *path, char *buf, size_t size
   (void)buf; (void)size; return path;
 }
 static ssize_t (*real_readlinkat_fn(void))(int, const char *, char *, size_t) { return readlinkat; }
+static int real_fstatat(int dirfd, const char *path, struct stat *st, int flags) {
+  return fstatat(dirfd, path, st, flags);
+}
 
 static const char *rewrite_stub(const char *path, char *buf, size_t size, int follow) {
   errno = ENOENT; // ensure wrapper preserves caller errno
@@ -264,6 +268,19 @@ int main(int argc, char **argv) {
   if (posix_spawn_file_actions_addchdir_np(&fa, deep) != 0) return 35;
   printf("deep_dir\t%s\n", absolutize_spawn_path("./helper", &fa, abs_buf, sizeof(abs_buf)));
   posix_spawn_file_actions_destroy(&fa);
+
+  // An open fd whose directory was removed must be treated as unknown (fallback to ../helper)
+  char gone_dir[PATH_MAX + 32];
+  snprintf(gone_dir, sizeof(gone_dir), "%s/root/work/gone", g_root);
+  if (mkdir(gone_dir, 0755) != 0) return 36;
+  int fd_gone = open(gone_dir, O_RDONLY | O_DIRECTORY);
+  if (fd_gone < 0) return 37;
+  if (rmdir(gone_dir) != 0) return 38;
+  if (posix_spawn_file_actions_init(&fa) != 0) return 39;
+  if (posix_spawn_file_actions_addfchdir_np(&fa, fd_gone) != 0) return 40;
+  printf("deleted_fchdir\t%s\n", absolutize_spawn_path("../helper", &fa, abs_buf, sizeof(abs_buf)));
+  posix_spawn_file_actions_destroy(&fa);
+  close(fd_gone);
   return 0;
 }
 """)
@@ -295,6 +312,7 @@ int main(int argc, char **argv) {
             self.assertEqual("./helper", rows.get("pid_proc_fd"))
             self.assertEqual(f"{target}/./helper", rows.get("recover_abs"))
             self.assertEqual(f"{root}" + "/a" * 70 + "/./helper", rows.get("deep_dir"))
+            self.assertEqual("../helper", rows.get("deleted_fchdir"))
             self.assertEqual(str(target), (target / "out.txt").read_text().strip())
 
 

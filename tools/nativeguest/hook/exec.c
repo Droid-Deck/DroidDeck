@@ -1081,9 +1081,17 @@ static int resolve_spawn_dir(const struct ddh_spawn_action *a, int count,
                     unknown = 1;
                 } else {
                     target[n] = '\0';
-                    ddnatv_copy_cstr(dir, cap, target);
-                    *changed = 1;
-                    unknown = 0;
+                    struct stat st_fd, st_path;
+                    if (real_fstatat(fd, "", &st_fd, AT_EMPTY_PATH) != 0 ||
+                        real_fstatat(AT_FDCWD, target, &st_path, 0) != 0 ||
+                        !S_ISDIR(st_path.st_mode) ||
+                        st_path.st_dev != st_fd.st_dev || st_path.st_ino != st_fd.st_ino) {
+                        unknown = 1;
+                    } else {
+                        ddnatv_copy_cstr(dir, cap, target);
+                        *changed = 1;
+                        unknown = 0;
+                    }
                 }
             }
         }
