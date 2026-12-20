@@ -21,7 +21,7 @@
 #define DISPLAY_BUFFERS_ALLOC 1u
 #define DISPLAY_BUFFERS_FREE 2u
 #define DISPLAY_BUFFERS_MAX_SIDE 16384u
-#define DISPLAY_BUFFERS_MAX_PER_CLIENT 256
+#define DISPLAY_BUFFERS_MAX_PER_CLIENT 4096
 #define DISPLAY_BUFFERS_PROBE_W 1280u
 #define DISPLAY_BUFFERS_PROBE_H 720u
 #define ALIGN_UP(v, a) (((v) + (a) - 1) / (a) * (a))
@@ -120,13 +120,6 @@ static void entry_free(struct entry *e) {
     e->peer->count--;
     AHardwareBuffer_release(e->ahb);
     free(e);
-}
-
-static void peer_evict_oldest(struct peer *p) {
-    struct entry *e, *oldest = NULL;
-    wl_list_for_each(e, &g_entries, link)
-        if (e->peer == p) oldest = e;
-    if (oldest) entry_free(oldest);
 }
 
 static AHardwareBuffer *allocate_ubwc(uint32_t w, uint32_t h, uint32_t format, uint32_t stride, int *fd, uint64_t *size) {
@@ -248,7 +241,8 @@ static void handle_alloc(struct peer *p, const struct display_buffers_request *q
                                   : q->offset == 0 && q->size >= (uint64_t)q->stride * q->height &&
                                     q->size <= (uint64_t)q->stride * DISPLAY_BUFFERS_MAX_SIDE;
     const int wanted = compressed ? g_ubwc_promised : g_zero_copy;
-    if (sane && wanted && ahb_swapchain_advertised()) {
+    const int over_cap = p->count >= DISPLAY_BUFFERS_MAX_PER_CLIENT;
+    if (sane && wanted && !over_cap && ahb_swapchain_advertised()) {
         ahb = compressed ? allocate_ubwc(q->width, q->height, format, q->stride, &fd, &need) : allocate(q, format, &fd);
     }
     if (ahb && fstat(fd, &st) == 0) e = calloc(1, sizeof(*e));
@@ -286,7 +280,7 @@ static void handle_alloc(struct peer *p, const struct display_buffers_request *q
         static unsigned refused_count;
         static int refused_limit_logged;
         uint32_t reason = !sized ? 1u : !sane ? 2u : !wanted ? 3u :
-                          !ahb_swapchain_advertised() ? 4u :
+                          !ahb_swapchain_advertised() ? 4u : over_cap ? 5u :
                           6u;
         int seen = 0;
         for (unsigned i = 0; i < refused_count; i++) {
@@ -312,6 +306,7 @@ static void handle_alloc(struct peer *p, const struct display_buffers_request *q
                               reason == 2 ? "size/offset/layout sanity check failed" :
                               reason == 3 ? "zero-copy or UBWC offering is disabled" :
                               reason == 4 ? "AHardwareBuffer swapchain is not advertised" :
+                              reason == 5 ? "per-client allocation limit reached" :
                                             "gralloc allocation/fd/size validation failed";
             droiddeck_log(compressed ? "error" : "layer",
                           "display buffers: allocation refused for pid %d: %s; request %ux%u %c%c%c%c %s stride=%u offset=%u size=%llu modifier=0x%llx (client has %d allocations)",
@@ -325,7 +320,6 @@ static void handle_alloc(struct peer *p, const struct display_buffers_request *q
         }
     }
     if (reply(p, &r, fd) != 0 && e) entry_free(e);
-    else if (e && p->count > DISPLAY_BUFFERS_MAX_PER_CLIENT) peer_evict_oldest(p);
 }
 
 static void peer_gone(struct peer *p) {

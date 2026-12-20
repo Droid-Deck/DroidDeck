@@ -24,6 +24,15 @@ class DesktopDisplayBuffersTest(unittest.TestCase):
                            check=True, timeout=20)
             self.assertEqual(sorted(path.name for path in runtime.iterdir()), sorted(kept))
 
+    def test_cap_refuses_without_evicting_live_registrations(self):
+        source = SOURCE.read_text()
+        cap = int(re.search(r"#define DISPLAY_BUFFERS_MAX_PER_CLIENT\s+(\d+)", source).group(1))
+        self.assertGreaterEqual(cap, 1024)
+        self.assertRegex(source, r"p->count\s*[<>]=?\s*DISPLAY_BUFFERS_MAX_PER_CLIENT")
+        self.assertIn("!over_cap", source)
+        self.assertNotIn("peer_evict_oldest", source)
+        self.assertIn("per-client allocation limit reached", source)
+
 
 if __name__ == "__main__":
     unittest.main()
