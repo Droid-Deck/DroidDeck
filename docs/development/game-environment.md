@@ -47,6 +47,12 @@ Auto and Downloads can fetch different packages at the same time. A second
 download for the same file waits until the first transfer, checksum check
 and installation finish. A failed transfer can still resume.
 
+Recovery checks the archive digest saved when you selected the package.
+For an older default, it can also check the installed file hashes. A matching
+filename is not sufficient. If the package does not match or the checksums
+are missing, clear the override or restore the original component before
+you download a replacement.
+
 If a guest can still read the published file list, DroidDeck keeps its
 sources. A repair can replace only the archive if the active cache is intact.
 Stop the session before a repair that must rebuild those files. If publication

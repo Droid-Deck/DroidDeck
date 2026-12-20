@@ -194,6 +194,65 @@ class ComponentsRepublishTest {
       assertEquals("d2rfix28 wow64", cachedDll("*").readText())
     }
 
+    @Test fun aCatalogNameCannotReplaceAnImportedSelectionWithDifferentContent() {
+      proton("DroidDeck-Proton-11-14", "build")
+      val packages = File(context.filesDir, "components/packages")
+      packageFile("custom.wcp", text = "imported")
+      ComponentsManager.importPackage(context, File(packages, "custom.wcp"), fex)
+      ComponentsManager.setGameComponent(context, scope, "fex", fex)
+      val stored = File(packages, fex)
+      val exact = stored.copyTo(File(context.cacheDir, "exact.part"), overwrite = true)
+      stored.writeBytes(ByteArray(10))
+      cachedDll(scope).writeBytes(ByteArray(10))
+      ComponentsManager.republish(context)
+      packageFile("catalog.wcp")
+      val other = File(packages, "catalog.wcp")
+
+      assertThrows(IllegalStateException::class.java) { ComponentsManager.finishDownload(context, fexDownload(other), other) }
+      assertFalse(ComponentsManager.isStored(context, fex))
+      assertEquals(fex, ComponentsManager.gameComponents(context, scope)["fex"])
+      assertTrue(scopedTools().isEmpty())
+      ComponentsManager.finishDownload(context, fexDownload(exact), exact)
+      assertEquals("imported", cachedDll(scope).readText())
+    }
+
+    @Test fun aLegacySelectionRequiresMatchingPayloadHashesRatherThanJustTheFilename() {
+      val tool = "DroidDeck-Proton-11-14"
+      proton(tool, "build")
+      packageFile()
+      ComponentsManager.swap(context, tool, fex)
+      forgetArchiveChecksums()
+      val stored = File(context.filesDir, "components/packages/$fex")
+      val exact = stored.copyTo(File(context.cacheDir, "original.part"), overwrite = true)
+      stored.writeBytes(ByteArray(10))
+      packageFile("different.wcp", text = "different")
+      val other = File(stored.parentFile, "different.wcp")
+      assertThrows(IllegalStateException::class.java) { ComponentsManager.finishDownload(context, fexDownload(other), other) }
+      assertFalse(ComponentsManager.isStored(context, fex))
+      ComponentsManager.finishDownload(context, fexDownload(exact), exact)
+      assertTrue(ComponentsManager.isStored(context, fex))
+    }
+
+    @Test fun aLegacyGameOverrideWithoutAnyDigestNeedsAnExplicitChoice() {
+      proton("DroidDeck-Proton-11-14", "build")
+      packageFile()
+      ComponentsManager.setGameComponent(context, scope, "fex", fex)
+      forgetArchiveChecksums()
+      val stored = File(context.filesDir, "components/packages/$fex")
+      val incoming = stored.copyTo(File(context.cacheDir, "unknown.part"), overwrite = true)
+      stored.writeBytes(ByteArray(10))
+      cachedDll(scope).writeBytes(ByteArray(10))
+      ComponentsManager.republish(context)
+      assertThrows(IllegalStateException::class.java) { ComponentsManager.finishDownload(context, fexDownload(incoming), incoming) }
+      assertFalse(ComponentsManager.isStored(context, fex))
+      assertEquals(fex, ComponentsManager.gameComponents(context, scope)["fex"])
+    }
+
+    private fun forgetArchiveChecksums() {
+      val file = File(context.filesDir, "components/state.json")
+      file.writeText(JSONObject(file.readText()).apply { remove("selectedSha256") }.toString())
+    }
+
     @Test fun twoDownloadsOfTheSamePackageCannotWriteThePartialFileAtTheSameTime() {
       packageFile()
       val stored = File(context.filesDir, "components/packages/$fex")

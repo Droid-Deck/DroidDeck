@@ -262,6 +262,7 @@ object ComponentsManager {
             require(packageInfo(context, wcp).comp == comp)
             for (proton in protons(context)) ensureOriginal(context, proton, comp, state)
             rememberProfiledComponent(state, comp)
+            state.sub("selectedSha256").put(name, Hashes.sha256(wcp))
             profile.put(comp, name)
         }
         saveState(context, state)
@@ -277,8 +278,7 @@ object ComponentsManager {
     internal fun assignGameComponent(context: Context, scope: String, comp: String, file: String, release: String,
                                      expected: String?, onSet: () -> Unit = {}): Assigned {
         val wcp = File(packagesDir(context), safeName(file))
-        if (!wcp.isFile || runCatching { packageInfo(context, wcp) }.isFailure) {
-            wcp.delete()
+        if (!usablePackage(context, wcp)) {
             download(context, catalogItem(context, file, release) ?: return Assigned.NOT_LISTED) {}
         }
         synchronized(lock) {
@@ -858,6 +858,7 @@ object ComponentsManager {
         requireSelectable(context, info.comp)
         requireFits(p, info)
         val state = loadState(context)
+        state.sub("selectedSha256").put(wcp.name, Hashes.sha256(wcp))
         if (inUse(context, p)) {
             state.sub("queued").sub(p.id).put(info.comp, JSONObject().put("kind", "package").put("file", wcp.name).put("label", info.version)
                 .apply { if (auto) put("auto", true) })
@@ -1141,6 +1142,31 @@ object ComponentsManager {
         true
     }
 
+    private fun matchesSelection(state: JSONObject, item: CatalogItem, part: File): Boolean {
+      val name = safeName(item.file)
+      val selected = state.optJSONObject("selectedSha256")
+      if (selected?.has(name) == true) return selected.getString(name).equals(Hashes.githubSha256(item.digest), true)
+
+      // Older selections recorded the installed payload hashes but not the archive digest.
+      val active = state.sub("active")
+      val expected = active.keys().asSequence().mapNotNull { tool ->
+        active.optJSONObject(tool)?.optJSONObject(item.comp)?.takeIf { it.optString("file") == name }?.optJSONObject("files")
+      }.toList()
+      if (expected.isEmpty()) return false
+      val payload = readWcp(part) { tar ->
+        buildMap {
+          while (true) {
+            val entry = tar.nextTarEntry ?: break
+            val path = normalize(entry.name)
+            if (!entry.isDirectory && path.startsWith("files/") && owned(item.comp, path)) put(path, Hashes.sha256(tar))
+          }
+        }
+      }
+      return payload.isNotEmpty() && expected.all { files ->
+        files.length() == payload.size && payload.all { (path, hash) -> files.optString(path) == hash }
+      }
+    }
+
     private fun storePackage(context: Context, part: File, dest: File, download: CatalogItem? = null) {
         try {
             if (dest.isFile && runCatching { Hashes.sha256(dest) }.getOrNull()?.equals(Hashes.sha256(part), true) == true) {
@@ -1156,6 +1182,7 @@ object ComponentsManager {
             val unpacked = File(store, cacheKey).canonicalFile
             check(unpacked.parentFile == store) { "Invalid unpacked component cache path for ${dest.name}" }
             if (recovery != null && dest.name in selectedPackages(context)) {
+              check(matchesSelection(loadState(context), recovery, part)) { context.getString(R.string.cmgr_recovery_mismatch) }
               if (hasLaunchReaders(context)) {
                 // A live repair may restore the archive only if the guest already has usable sources.
                 check(publishedBundle(launchDir(context), cacheKey) && cachedBundle(unpacked, recovery.comp) != null) {
@@ -1597,6 +1624,14 @@ object ComponentsManager {
         return lines.filter { it.isNotEmpty() }.joinToString("; ").ifEmpty { null }
     }
 
+    private fun usablePackage(context: Context, wcp: File): Boolean = synchronized(lock) {
+      if (!wcp.isFile) return false
+      if (runCatching { packageInfo(context, wcp) }.isSuccess) return true
+      // Removing a selected archive here would bypass identity checks on the next download.
+      if (wcp.name !in selectedPackages(context)) check(wcp.delete()) { "Could not remove ${wcp.name}" }
+      false
+    }
+
     private fun missingPackage(
         context: Context,
         rule: ForcedPackage,
@@ -1604,8 +1639,7 @@ object ComponentsManager {
         fetch: (CatalogItem) -> Unit,
     ): String? {
         val wcp = File(packagesDir(context), safeName(rule.file))
-        if (wcp.isFile && runCatching { packageInfo(context, wcp) }.isSuccess) return null
-        wcp.delete()
+        if (usablePackage(context, wcp)) return null
         val item = lookup(rule.file, rule.release)
             ?: return "${rule.file} is not in the package listing; ${LABEL.getValue(rule.comp)} stays on the Proton's copy"
         fetch(item)
