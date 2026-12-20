@@ -170,7 +170,8 @@ object WinComponents {
     internal fun installedVersion(directory: File, revision: Int, native: List<String> = emptyList()): String? = runCatching {
         val meta = JSONObject(File(directory, "component.json").readText())
         val placed = meta.optJSONArray(NATIVE_KEY)?.let { a -> (0 until a.length()).map { a.optString(it) } }.orEmpty()
-        if (meta.optInt("revision", 0) < revision || !placed.containsAll(native)) null else meta.optString("version", "?")
+        val installed = meta.optInt("revision", 0)
+        if (installed < revision || installed == revision && !placed.containsAll(native)) null else meta.optString("version", "?")
     }.getOrNull()
 
     private fun installedVersion(directory: File, c: Component?): String? =
@@ -341,10 +342,6 @@ object WinComponents {
             else -> return "unsupported step ${step.action}"
             }
         }
-        } finally {
-            runtimeDirs.forEach { FileUtils.delete(it) }
-            FileUtils.delete(temp)
-        }
         if (registry.isNotEmpty()) {
             val file = File(staging, "registry.json")
             val values = runCatching { JSONObject(file.readText()).optJSONArray("values") }.getOrNull() ?: JSONArray()
@@ -364,6 +361,11 @@ object WinComponents {
         FileUtils.delete(target)
         if (!staging.renameTo(target)) return "could not place the files"
         return null
+        } finally {
+            runtimeDirs.forEach { FileUtils.delete(it) }
+            FileUtils.delete(temp)
+            FileUtils.delete(staging)
+        }
     }
 
     private fun overrideEntries(step: Step): List<String> {

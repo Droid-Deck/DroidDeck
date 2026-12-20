@@ -106,6 +106,29 @@ class WinComponentRevisionTest {
         assertNull(WinComponents.installedVersion(directory, 2, listOf("mscoree")))
     }
 
+    @Test fun aNewerCopyIsKeptWhenAnOlderCatalogAsksForANativeDll() {
+        val directory = installed(2)
+        assertEquals("10.0.40219", WinComponents.installedVersion(directory, 1, listOf("mscoree")))
+        assertNull(WinComponents.installedVersion(directory, 2, listOf("mscoree")))
+    }
+
+    @Test fun aFailedInstallLeavesNoStagingFilesAndKeepsTheInstalledCopy() {
+        val context = RuntimeEnvironment.getApplication()
+        val id = "staging_probe"
+        val store = File(LinuxRuntime.rootDir(context), "opt/droiddeck/wincomponents").apply { mkdirs() }
+        val target = File(store, id).apply { mkdirs() }
+        File(target, "component.json").writeText("""{"version":"1.0","revision":0}""")
+        val c = WinComponents.Component(id, "", "", "ready", emptyList(),
+            listOf(WinComponents.Step("copy_dll", JSONObject().put("action", "copy_dll").put("file_name", "x.dll").put("dest", "system32"))))
+        try {
+            assertEquals("$id: a copy step before any archive", WinComponents.install(context, c, mapOf(id to c)) {})
+            assertFalse(File(store, ".$id.new").exists())
+            assertEquals("1.0", WinComponents.installedVersion(target, 0))
+        } finally {
+            com.droiddeck.launcher.core.FileUtils.delete(target)
+        }
+    }
+
     @Test fun missingOrInvalidInstallMetadataNeedsInstallation() {
         val directory = temp.newFolder()
         assertNull(WinComponents.installedVersion(directory, 0))

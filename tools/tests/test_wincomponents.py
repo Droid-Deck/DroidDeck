@@ -541,12 +541,14 @@ class PendingWaitTest(unittest.TestCase):
     def tearDown(self):
         self.tmp.cleanup()
 
-    def install(self, cid, revision=0):
+    def install(self, cid, revision=0, native=None):
         folder = self.store / cid
         folder.mkdir(parents=True, exist_ok=True)
         metadata = {"id": cid, "overrides": []}
         if revision is not None:
             metadata["revision"] = revision
+        if native is not None:
+            metadata["native"] = native
         (folder / "component.json").write_text(json.dumps(metadata))
 
     def clock(self):
@@ -597,6 +599,26 @@ class PendingWaitTest(unittest.TestCase):
                                            "revisions": {"vcredist2010_dll": 2}}))
         self.assertEqual(self.wait(timeout=1.0), "wincomp: 1262580 launched without vcredist2010_dll (not ready)")
         self.assertEqual(2, len(self.slept))
+
+    def test_a_native_repair_waits_for_the_copy_that_has_the_dll(self):
+        self.install("dotnet40", revision=1)
+        self.pending.write_text(json.dumps({"games": {"1262580": ["dotnet40"]},
+                                           "revisions": {"dotnet40": 1}, "native": {"dotnet40": ["mscoree"]}}))
+        note = self.wait(on_sleep=lambda n: self.install("dotnet40", revision=1, native=["mscoree"]) if n == 2 else None)
+        self.assertEqual(2, len(self.slept))
+        self.assertEqual("wincomp: 1262580 waited 1000ms for dotnet40", note)
+
+    def test_a_newer_copy_or_unrelated_native_entries_need_no_wait(self):
+        self.install("dotnet40", revision=2)
+        self.install("d3dx9", revision=1)
+        self.pending.write_text(json.dumps({"games": {"1262580": ["dotnet40", "d3dx9"]},
+                                           "revisions": {"dotnet40": 1, "d3dx9": 1},
+                                           "native": {"dotnet40": ["mscoree"], "other": ["x"]}}))
+        self.assertIsNone(self.wait())
+        self.pending.write_text(json.dumps({"games": {"1262580": ["d3dx9"]}, "revisions": {"d3dx9": 1},
+                                           "native": {"d3dx9": "mscoree"}}))
+        self.assertIsNone(self.wait())
+        self.assertEqual([], self.slept)
 
     def test_a_damaged_pending_file_is_no_wait(self):
         self.pending.write_text("{not json")

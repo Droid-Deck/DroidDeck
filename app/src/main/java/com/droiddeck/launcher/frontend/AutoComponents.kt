@@ -253,7 +253,7 @@ object AutoComponents {
             WinComponents.setAuto(context, key, kept)
             Log.i(TAG, "${game.name}: on by itself ${kept.keys.joinToString().ifEmpty { "(none)" }}")
         }
-        Pending.update(context, key, catalog.mapValues { it.value.revision }) { ids ->
+        Pending.update(context, key, catalog.mapValues { it.value.revision }, Pending.native(catalog)) { ids ->
             ids.filter { id -> user[id] != false && (id !in installed && id !in wanted || (Pending.revision(context, id) ?: 0) > (catalog[id]?.revision ?: 0)) } + missing
         }
         missing.forEach { id -> queueDownload(context, id, asked, inSession, catalog[id]?.revision) }
@@ -299,7 +299,9 @@ object AutoComponents {
                 apply(context, game, asked, inSession, knownCatalog = catalog)
             } catch (e: Exception) {
                 applied = false
-                appKey(game)?.let { key -> Pending.add(context, key, listOf(id), mapOf(id to (catalog[id]?.revision ?: requestedRevision ?: 0))) }
+                appKey(game)?.let { key ->
+                    Pending.add(context, key, listOf(id), mapOf(id to (catalog[id]?.revision ?: requestedRevision ?: 0)), Pending.native(catalog))
+                }
                 waitFor(game, id)
                 Log.w(TAG, "wincomp: $id installed, but ${game.name} was not updated: ${e.javaClass.simpleName}: ${e.message}")
             }
@@ -323,22 +325,27 @@ object AutoComponents {
         @Synchronized fun ids(context: Context, key: String): List<String> =
             read(context).optJSONArray(key)?.let { a -> (0 until a.length()).map { a.optString(it) } }.orEmpty()
 
-        @Synchronized fun update(context: Context, key: String, revisions: Map<String, Int>, transform: (List<String>) -> List<String>): Boolean {
+        fun native(catalog: Map<String, WinComponents.Component>): Map<String, List<String>> =
+            catalog.mapValues { WinComponents.nativePlaced(it.value) }
+
+        @Synchronized fun update(context: Context, key: String, revisions: Map<String, Int>, natives: Map<String, List<String>> = emptyMap(),
+            transform: (List<String>) -> List<String>): Boolean {
             val games = read(context)
             val current = games.optJSONArray(key)?.let { a -> (0 until a.length()).map { a.optString(it) } }.orEmpty()
             val ids = transform(current).distinct()
             if (ids.isEmpty()) games.remove(key) else games.put(key, JSONArray(ids))
-            return write(context, games, revisions)
+            return write(context, games, revisions, natives)
         }
 
         @Synchronized fun revision(context: Context, id: String): Int? =
             runCatching { JSONObject(file(context).readText()).optJSONObject("revisions")?.optInt(id) }.getOrNull()
 
-        @Synchronized fun add(context: Context, key: String, ids: List<String>, revisions: Map<String, Int> = emptyMap()) {
+        @Synchronized fun add(context: Context, key: String, ids: List<String>, revisions: Map<String, Int> = emptyMap(),
+            natives: Map<String, List<String>> = emptyMap()) {
             val games = read(context)
             val have = games.optJSONArray(key)?.let { a -> (0 until a.length()).map { a.optString(it) } }.orEmpty()
             games.put(key, JSONArray((have + ids).distinct()))
-            write(context, games, revisions)
+            write(context, games, revisions, natives)
         }
 
         @Synchronized fun drop(context: Context, id: String, throughRevision: Int? = null) {
@@ -352,21 +359,27 @@ object AutoComponents {
             write(context, games)
         }
 
-        private fun write(context: Context, games: JSONObject, required: Map<String, Int> = emptyMap()): Boolean {
+        private fun write(context: Context, games: JSONObject, required: Map<String, Int> = emptyMap(),
+            natives: Map<String, List<String>> = emptyMap()): Boolean {
             val f = file(context)
             return runCatching {
                 f.parentFile?.mkdirs()
                 val tmp = File(f.path + ".tmp")
-                val before = runCatching { JSONObject(f.readText()).optJSONObject("revisions") }.getOrNull()
+                val saved = runCatching { JSONObject(f.readText()) }.getOrNull()
+                val before = saved?.optJSONObject("revisions")
                 val revisions = JSONObject()
+                val native = JSONObject()
                 for (key in games.keys()) {
                     val ids = games.getJSONArray(key)
                     for (i in 0 until ids.length()) {
                         val id = ids.getString(i)
                         revisions.put(id, maxOf(before?.optInt(id, 0) ?: 0, required[id] ?: 0))
+                        val dlls = if (id in natives) natives[id]?.takeIf { it.isNotEmpty() }?.let { JSONArray(it) }
+                            else saved?.optJSONObject("native")?.optJSONArray(id)
+                        dlls?.let { native.put(id, it) }
                     }
                 }
-                tmp.writeText(JSONObject().put("games", games).put("revisions", revisions).toString())
+                tmp.writeText(JSONObject().put("games", games).put("revisions", revisions).put("native", native).toString())
                 if (!tmp.renameTo(f)) {
                     f.delete()
                     if (!tmp.renameTo(f)) throw java.io.IOException("Could not replace pending repair file")
@@ -467,7 +480,7 @@ object AutoComponents {
         val roots = selection.effective + wanted.keys.filter { user[it] != false }
         val required = withParts(roots.filter { WinComponents.validId(it) }, catalog)
         val missing = required.filter { user[it] != false && it !in installed }
-        val pendingSaved = Pending.update(context, key, catalog.mapValues { it.value.revision }) { ids ->
+        val pendingSaved = Pending.update(context, key, catalog.mapValues { it.value.revision }, Pending.native(catalog)) { ids ->
             ids.filter { id -> user[id] != false && (id !in installed && id !in wanted || (Pending.revision(context, id) ?: 0) > (catalog[id]?.revision ?: 0)) } + missing
         }
         missing.forEach { id ->
@@ -506,7 +519,7 @@ object AutoComponents {
         val lost = lostFor.values.flatten().distinct()
         if (lost.isNotEmpty()) {
             Log.i(TAG, "wincomp: reinstalling ${lost.joinToString()}, picked for games but missing from the runtime")
-            lostFor.forEach { (key, ids) -> Pending.add(context, key, ids, catalog!!.mapValues { it.value.revision }) }
+            lostFor.forEach { (key, ids) -> Pending.add(context, key, ids, catalog!!.mapValues { it.value.revision }, Pending.native(catalog)) }
         }
         Pending.read(context).keys().asSequence().toList().forEach { queuePending(context, it) }
         return lost

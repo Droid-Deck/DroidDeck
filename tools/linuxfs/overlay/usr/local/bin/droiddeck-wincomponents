@@ -496,22 +496,31 @@ def pending_for(app_id, pending=PENDING):
             config = json.load(source)
             ids = config.get("games", {}).get(str(app_id), [])
             revisions = config.get("revisions", {})
+            native = config.get("native", {})
     except (OSError, ValueError, AttributeError):
         return {}
     revisions = revisions if isinstance(revisions, dict) else {}
-    return {i: max(0, revisions[i]) if type(revisions.get(i)) is int else 0
+    native = native if isinstance(native, dict) else {}
+
+    def dlls(i):
+        names = native.get(i)
+        return [n for n in names if isinstance(n, str)] if isinstance(names, list) else []
+    return {i: (max(0, revisions[i]) if type(revisions.get(i)) is int else 0, dlls(i))
             for i in ids if valid_id(i)} if isinstance(ids, list) else {}
 
 
 def wait_for_pending(app_id, pending=PENDING, store=STORE, timeout=PENDING_WAIT, sleep=time.sleep, clock=time.monotonic):
     def missing():
         left = []
-        for cid, revision in pending_for(app_id, pending).items():
+        for cid, (revision, native) in pending_for(app_id, pending).items():
             try:
                 with open(Path(store) / cid / "component.json", encoding="utf-8") as source:
                     meta = json.load(source)
                 installed = meta.get("revision", 0)
-                ready = type(installed) is int and installed >= revision
+                placed = meta.get("native", [])
+                placed = placed if isinstance(placed, list) else []
+                ready = type(installed) is int and (installed > revision or
+                                                    installed == revision and all(n in placed for n in native))
             except (OSError, ValueError, AttributeError):
                 ready = False
             if not ready:

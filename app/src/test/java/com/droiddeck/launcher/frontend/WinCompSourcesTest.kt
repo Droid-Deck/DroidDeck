@@ -496,6 +496,23 @@ class WinCompSourcesTest {
         assertFalse(JSONObject(pending.readText()).getJSONObject("revisions").has(repair.name))
     }
 
+    @Test fun pendingRepairsCarryTheNativeDllsTheirCopyMustHave() = withFakeWorker {
+        val dotnet = WinComponents.Component("dotnet40", "", "", "ready", emptyList(), listOf(
+            WinComponents.Step("install_exe", JSONObject().put("action", "install_exe").put("url", "https://download.microsoft.com/dotNetFx40_Full_x86_x64.exe")),
+            WinComponents.Step("override_dll", JSONObject().put("action", "override_dll").put("dll", "mscoree").put("type", "native"))))
+        val catalog = (catalog3 + dotnet).associateBy { it.name }
+        val pending = File(com.droiddeck.launcher.runtime.LinuxRuntime.rootDir(app), "root/.config/droiddeck/wincomponents-pending.json")
+        fun native() = JSONObject(pending.readText()).getJSONObject("native")
+        AutoComponents.Pending.add(app, "4242", listOf(dotnet.name, "d3dx9"), mapOf(dotnet.name to 1), AutoComponents.Pending.native(catalog))
+        assertEquals(listOf("mscoree"), native().getJSONArray(dotnet.name).let { a -> (0 until a.length()).map { a.getString(it) } })
+        assertFalse(native().has("d3dx9"))
+        AutoComponents.Pending.set(app, "4242", listOf(dotnet.name))
+        assertTrue(native().has(dotnet.name))
+        assertEquals(1, AutoComponents.Pending.revision(app, dotnet.name))
+        AutoComponents.Pending.drop(app, dotnet.name)
+        assertFalse(native().has(dotnet.name))
+    }
+
     @Test fun manualRepairKeepsPendingWhenCatalogIsOlderThanRequestedRevision() = withFakeWorker {
         val repair = WinComponents.Component("vcredist2010_dll", "", "", "ready", emptyList(), emptyList(), revision = 1)
         AutoComponents.catalogOf = { _, _ -> catalog3 + repair }
