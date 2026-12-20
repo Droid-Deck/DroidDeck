@@ -39,6 +39,7 @@ class RumbleComponentTest {
         rumble = RumbleComponent().also {
             it.motorLooper = Looper.getMainLooper()
             it.gameRunning = { false }
+            it.deviceConnected = { true }
             it.attach(context)
             it.start()
         }
@@ -322,6 +323,18 @@ class RumbleComponentTest {
         assertFalse(shadowOf(vibrator).isVibrating)
     }
 
+    @Test fun aSlotWhoseCachedControllerWasRemovedUsesThePhone() {
+        val gone = FakeMotors()
+        rumble.controllerMotors = { gone }
+        activeController(PAD_ID, slot = 0)
+        effect(strong = 40000, weak = 1000, slot = 0)
+        gone.played.clear()
+        rumble.deviceConnected = { false }
+        effect(strong = 30000, weak = 500, slot = 0)
+        assertTrue(gone.played.isEmpty())
+        assertTrue(shadowOf(vibrator).isVibrating)
+    }
+
     @Test fun aSlotFallingBackToAnActiveControllerThatIsGoneUsesThePhone() {
         val external = FakeMotors()
         rumble.controllerMotors = { id -> if (id == SECOND_PAD_ID) external else null }
@@ -343,6 +356,18 @@ class RumbleComponentTest {
         effect(strong = 20000, weak = 500, slot = 1)
         effect(strong = 0, weak = 0, slot = 0)
         assertTrue(external.vibrating)
+    }
+
+    @Test fun aShorterEffectOnASharedControllerDoesNotCutTheLongerSlotShort() {
+        val external = FakeMotors()
+        rumble.controllerMotors = { id -> if (id == SECOND_PAD_ID) external else null }
+        activeController(PAD_ID, slot = 0)
+        activeController(SECOND_PAD_ID, slot = 1)
+        effect(strong = 40000, weak = 1000, slot = 1, ms = 5000)
+        idle(RumbleComponent.MIN_GAP_MS + 1)
+        effect(strong = 40000, weak = 1000, slot = 0, ms = 200)
+        idle(300)
+        assertTrue(external.played.last().third > 200L)
     }
 
     @Test fun stoppingBothSlotsSharingAControllerCancelsItOnTheLastStop() {

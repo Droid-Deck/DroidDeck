@@ -149,6 +149,7 @@ class RumbleComponent : SessionPart() {
         try {
             target.play(effect.strong, effect.weak, duration)
             effect.played(SystemClock.uptimeMillis(), duration)
+            if (!effect.hold) handler?.postDelayed({ restoreAfter(effect, target) }, duration + 1)
             if (effect.hold) {
                 effect.armed = true
                 handler?.postDelayed(effect, KEEPALIVE_MS)
@@ -156,6 +157,11 @@ class RumbleComponent : SessionPart() {
         } catch (e: Exception) {
             Log.w(TAG, "rumble: ${target.name}: $e")
         }
+    }
+
+    @Synchronized private fun restoreAfter(effect: Effect, target: Motors) {
+        if (effects[effect.slot] !== effect || playing[effect.slot] !== target || effect.live(SystemClock.uptimeMillis())) return
+        restoreSurvivors(effect.slot, target)
     }
 
     private fun gameRecently(): Boolean {
@@ -183,7 +189,7 @@ class RumbleComponent : SessionPart() {
             if (l != null && r != null) return JoyConPairMotors(l, r) { part, owner -> partOwnedByOther(part, owner) }.also { joyConPairs[key] = it }
         }
         val id = PadBridge.controllerForSlot(slot)
-        if (id != PadBridge.NO_CONTROLLER) motors(id)?.let { return it }
+        if (id != PadBridge.NO_CONTROLLER && deviceConnected(id)) motors(id)?.let { return it }
         return activeMotors(id) ?: phone
     }
 
@@ -201,14 +207,22 @@ class RumbleComponent : SessionPart() {
 
     private fun restoreSurvivors(exceptSlot: Int, target: Motors) {
         val now = SystemClock.uptimeMillis()
-        playing.forEach { (other, motors) ->
-            if (other == exceptSlot) return@forEach
-            val effect = effects[other] ?: return@forEach
-            if (!effect.live(now) || motors.parts.none { part -> target.parts.any { it === part } }) return@forEach
-            val left = if (effect.hold) HOLD_EFFECT_MS else effect.remaining(now)
-            if (left <= 0L) return@forEach
-            try { motors.play(effect.playedStrong, effect.playedWeak, left) } catch (e: Exception) { Log.w(TAG, "rumble: ${motors.name}: $e") }
-        }
+        val covered = HashSet<Motors>()
+        playing.entries
+            .filter { it.key != exceptSlot }
+            .mapNotNull { (other, motors) ->
+                val effect = effects[other] ?: return@mapNotNull null
+                if (!effect.live(now) || motors.parts.none { part -> target.parts.any { it === part } }) return@mapNotNull null
+                val left = if (effect.hold) Long.MAX_VALUE else effect.remaining(now)
+                if (left <= 0L) null else Triple(motors, effect, left)
+            }
+            .sortedByDescending { it.third }
+            .forEach { (motors, effect, left) ->
+                if (motors.parts.all { it in covered }) return@forEach
+                covered.addAll(motors.parts)
+                val duration = if (effect.hold) HOLD_EFFECT_MS else left
+                try { motors.play(effect.playedStrong, effect.playedWeak, duration) } catch (e: Exception) { Log.w(TAG, "rumble: ${motors.name}: $e") }
+            }
     }
 
     private fun ownedParts(exceptSlot: Int): Set<Motors> {
