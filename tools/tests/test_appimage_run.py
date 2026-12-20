@@ -41,17 +41,36 @@ class AppImageRunTest(unittest.TestCase):
         self.assertEqual(0, result.returncode, result.stderr)
         return dict(line.split("=", 1) for line in self.out.read_text().splitlines()), result.stdout
 
-    def test_launchers_do_not_continue_after_missing_chromium_helper(self):
-        desktop = RUN.parents[4] / "desktop/droiddeck-desktop"
-        for script in (RUN, RUN.with_name("droiddeck-flatpak-run"), desktop):
-            with self.subTest(script=script.name):
-                line = next(s for s in script.read_text().splitlines() if s.startswith("source ") and
-                            "droiddeck-chromium-desktop" in s)
-                line = line.replace("/usr/local/bin/droiddeck-chromium-desktop", "./droiddeck-chromium-desktop")
-                result = subprocess.run(["bash", "-c", line + "\necho launched"], cwd=self.tmp,
-                                        text=True, capture_output=True, timeout=10)
-                self.assertNotEqual(result.returncode, 0)
-                self.assertNotIn("launched", result.stdout)
+    def test_desktop_without_the_optional_helper_clears_the_marker_and_continues(self):
+        script = (RUN.parents[4] / "desktop/droiddeck-desktop").read_text()
+        block = script.split("export DD_DESKTOP=1", 1)[1].split("sh /usr/local/bin/droiddeck-diversion-stub", 1)[0]
+        block = block.replace("/usr/local/bin/droiddeck-chromium-desktop", "./missing")
+        result = subprocess.run(["bash", "-eu", "-c", block + '\necho ready-"${DD_MALI_RENDER_STANDIN:-unset}"'],
+                                env=dict(os.environ, DD_MALI_RENDER_STANDIN="1"), cwd=self.tmp,
+                                text=True, capture_output=True, timeout=10)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout.strip(), "ready-unset")
+
+    def test_missing_helper_preserves_appimage_classification_and_x11_default(self):
+        local = self.tmp / RUN.name
+        shutil.copyfile(RUN, local)
+        gpu = self.tmp / "droiddeck-game-gpu"
+        gpu.write_text('#!/bin/sh\nprintf "%s\\n" "$@"\n')
+        gpu.chmod(0o755)
+        env = dict(DESKTOP, PATH="/usr/bin:/bin", DD_MALI_RENDER_STANDIN="1",
+                   HOME=str(self.tmp), DBUS_SESSION_BUS_ADDRESS="unix:path=/dev/null")
+        for browser, partial in ((False, False), (True, False), (True, True)):
+            if browser:
+                self.bundle("chrome_100_percent.pak")
+            if partial:
+                (self.tmp / "droiddeck-chromium-desktop").write_text("dd_mali_wayland_desktop() { return 0; }\n")
+            with self.subTest(browser=browser, partial=partial):
+                result = subprocess.run(["bash", str(local), str(self.dir)], capture_output=True, text=True, timeout=10,
+                                        env=env)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual("--chromium" in result.stdout.splitlines(), browser)
+                self.assertEqual("--ozone-platform=x11" in result.stdout.splitlines(), browser)
+                self.assertNotIn("--ozone-platform=wayland", result.stdout)
 
     def test_only_the_mali_character_device_masquerading_as_a_render_node_matches(self):
         dev = self.tmp / "dev"

@@ -57,6 +57,22 @@ class GameGpuLaunchersTest(unittest.TestCase):
     def flatpak(self, session=SESSION):
         return self.run_env(["bash", str(BIN / "droiddeck-flatpak-run"), "--command=app", "org.example.App"], session)
 
+    def test_missing_helper_preserves_flatpak_command_and_arguments(self):
+        self.chromium()
+        runner = self.tools / "droiddeck-flatpak-run"
+        shutil.copyfile(BIN / runner.name, runner)
+        gpu = self.tools / "droiddeck-game-gpu"
+        gpu.write_text('#!/bin/sh\nwhile [ "$1" != -- ]; do shift; done\nshift\nprintf "%s\\n" "$@"\n')
+        gpu.chmod(0o755)
+        args = ["org.example.App", "first document"]
+        result = subprocess.run(["bash", str(runner), *args], capture_output=True, text=True, timeout=10,
+                                env=dict(HOME=str(self.tmp), PATH=str(self.tools) + ":/usr/bin:/bin",
+                                         WAYLAND_DISPLAY="wayland-1",
+                                         XDG_SESSION_TYPE="wayland", DD_MALI_RENDER_STANDIN="1",
+                                         DBUS_SESSION_BUS_ADDRESS="unix:path=/dev/null"))
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout.splitlines()[-4:], ["flatpak", "run", *args])
+
     def test_flatpak_graphics_flags_follow_the_ref_only_for_the_approved_browser_command(self):
         self.chromium()
         (self.app / "metadata").write_text("[Application]\ncommand=browser\n")

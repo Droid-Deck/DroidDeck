@@ -12,7 +12,7 @@ if [ -n "${DD_INSIDE:-}" ] || [ -n "${GAMESCOPE_WAYLAND_DISPLAY:-}" ]; then
   export XDG_SESSION_TYPE=x11
   socket=(--nosocket=wayland --socket=x11)
 fi
-source "${BASH_SOURCE[0]%/*}/droiddeck-chromium-desktop" || exit 1
+helper="${BASH_SOURCE[0]%/*}/droiddeck-chromium-desktop"
 gpu=("${BASH_SOURCE[0]%/*}/droiddeck-game-gpu")
 options=() installation=() branch=() command= inspect=1
 while (($#)); do
@@ -45,7 +45,8 @@ fi
 graphics=()
 if [[ -n $location ]]; then
   gpu+=(--for "$location/files")
-  if ((inspect)) && dd_mali_wayland_desktop && dd_chromium_bundle "$location/files"; then
+  if ((inspect)) && [[ -r $helper ]] && source "$helper" &&
+     dd_mali_wayland_desktop && dd_chromium_bundle "$location/files"; then
     # Flatpak desktop exports can name the default command explicitly.
     default_command=$(sed -n '/^\[Application\]$/,/^\[/{s/^command=//p;}' "$location/metadata" 2>/dev/null)
     if [[ -n $default_command && ( -z $command || $command == "$default_command" ) ]]; then
@@ -54,8 +55,8 @@ if [[ -n $location ]]; then
         "$app" "${branch[@]}" 2>/dev/null) || details=
       read -r commit checked_location <<<"$details"
       sockets=$(sed -n '/^\[Context\]$/,/^\[/{s/^sockets=//p;}' <<<"$details")
-      if [[ $commit =~ ^[0-9a-f]{64}$ && $checked_location == "$location" && ";${sockets%;};" == *';wayland;'* ]]; then
-        dd_chromium_wayland_flags "$@"
+      if [[ $commit =~ ^[0-9a-f]{64}$ && $checked_location == "$location" && ";${sockets%;};" == *';wayland;'* ]] &&
+         dd_chromium_wayland_flags "$@"; then
         graphics=("${dd_wayland_flags[@]}")
         if ((${#graphics[@]})); then socket+=("--commit=$commit"); fi
       fi
