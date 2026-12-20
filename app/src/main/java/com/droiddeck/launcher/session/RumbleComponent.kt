@@ -39,6 +39,7 @@ class RumbleComponent : SessionPart() {
     }
 
     internal var controllerMotors: (Int) -> Motors? = ::lookupController
+    internal var deviceConnected: (Int) -> Boolean = { InputDevice.getDevice(it) != null }
     internal var motorLooper: Looper? = null
     internal var processStart: (Int) -> String? = ::readProcessStart
     internal var gameRunning: () -> Boolean = { SteamGameProcess.running() }
@@ -108,7 +109,7 @@ class RumbleComponent : SessionPart() {
         val target = target(slot)
         val previous = playing[slot]
         if (target !== previous) {
-            previous?.cancel()
+            if (previous != null && !shared(slot, previous)) previous.cancel()
             forget(slot)
             if (target == null) playing.remove(slot) else playing[slot] = target
             target?.let { Log.i(TAG, "rumble: slot $slot playing on ${it.name}") }
@@ -117,7 +118,7 @@ class RumbleComponent : SessionPart() {
         if ((strong == 0 && weak == 0) || ms == 0) {
             val from = effects[slot]?.from ?: 0
             if (sender > 0 && from > 0 && from != sender) return
-            target.cancel()
+            if (!shared(slot, target)) target.cancel()
             forget(slot)
             return
         }
@@ -139,7 +140,7 @@ class RumbleComponent : SessionPart() {
         if (target == null || effects[effect.slot] !== effect) return
         if (keepalive && effect.hold && effect.armed) effect.orphaned()?.let { why ->
             Log.i(TAG, "rumble: slot ${effect.slot} stopped, $why")
-            target.cancel()
+            if (!shared(effect.slot, target)) target.cancel()
             forget(effect.slot)
             return
         }
@@ -181,16 +182,17 @@ class RumbleComponent : SessionPart() {
             if (l != null && r != null) return JoyConPairMotors(l, r).also { joyConPairs[key] = it }
         }
         val id = PadBridge.controllerForSlot(slot)
-        if (id == PadBridge.NO_CONTROLLER) {
-            val active = PadBridge.activeControllerId()
-            if (active != PadBridge.NO_CONTROLLER) motors(active)?.let { return it }
-            return phone
-        }
-        motors(id)?.let { return it }
-        val active = PadBridge.activeControllerId()
-        if (active != id && active != PadBridge.NO_CONTROLLER) motors(active)?.let { return it }
-        return phone
+        if (id != PadBridge.NO_CONTROLLER) motors(id)?.let { return it }
+        return activeMotors(id) ?: phone
     }
+
+    private fun activeMotors(except: Int): Motors? {
+        val active = PadBridge.activeControllerId()
+        if (active == PadBridge.NO_CONTROLLER || active == except || !deviceConnected(active)) return null
+        return motors(active)
+    }
+
+    private fun shared(slot: Int, target: Motors) = playing.any { (other, motors) -> other != slot && motors === target }
 
     private fun motors(id: Int): Motors? {
         if (!controllers.containsKey(id)) controllers[id] = try { controllerMotors(id) } catch (e: Exception) { null }

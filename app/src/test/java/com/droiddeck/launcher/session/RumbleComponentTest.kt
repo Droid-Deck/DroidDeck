@@ -314,11 +314,35 @@ class RumbleComponentTest {
     @Test fun aSlotWhoseControllerHasNoMotorsUsesTheActiveController() {
         val external = FakeMotors()
         rumble.controllerMotors = { id -> if (id == SECOND_PAD_ID) external else null }
+        rumble.deviceConnected = { true }
         activeController(PAD_ID, slot = 0)
         activeController(SECOND_PAD_ID, slot = 1)
         effect(strong = 40000, weak = 1000, slot = 0)
         assertEquals(listOf(Triple(40000, 1000, 5000L)), external.played)
         assertFalse(shadowOf(vibrator).isVibrating)
+    }
+
+    @Test fun aSlotFallingBackToAnActiveControllerThatIsGoneUsesThePhone() {
+        val external = FakeMotors()
+        rumble.controllerMotors = { id -> if (id == SECOND_PAD_ID) external else null }
+        rumble.deviceConnected = { false }
+        activeController(PAD_ID, slot = 0)
+        activeController(SECOND_PAD_ID, slot = 1)
+        effect(strong = 40000, weak = 1000, slot = 0)
+        assertTrue(external.played.isEmpty())
+        assertTrue(shadowOf(vibrator).isVibrating)
+    }
+
+    @Test fun aFallbackSlotStoppingKeepsTheOtherSlotsEffectOnTheSharedController() {
+        val external = FakeMotors()
+        rumble.controllerMotors = { id -> if (id == SECOND_PAD_ID) external else null }
+        rumble.deviceConnected = { true }
+        activeController(PAD_ID, slot = 0)
+        activeController(SECOND_PAD_ID, slot = 1)
+        effect(strong = 40000, weak = 1000, slot = 0)
+        effect(strong = 20000, weak = 500, slot = 1)
+        effect(strong = 0, weak = 0, slot = 0)
+        assertTrue(external.vibrating)
     }
 
     @Test fun aSlotWithNoMotorsAndNoActiveMotorsFallsBackToThePhone() {
