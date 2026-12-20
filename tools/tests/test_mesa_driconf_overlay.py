@@ -39,21 +39,29 @@ class MesaDriconfOverlayTest(unittest.TestCase):
             subprocess.run(["bash", str(script)], cwd=tmp, check=True)
             self.assertEqual("x", (tmp / "out/usr/share/drirc.d/00-droiddeck-mesa.conf").read_text())
 
-    def opens_function(self, line):
-        stripped = line.strip()
-        return bool(re.match(r"^(function\s+)?[A-Za-z_][\w-]*\s*(\(\s*\))?\s*\{$", stripped)) and stripped != "{"
+    def code_line(self, line):
+        return re.sub(r"\s+#.*$", "", line.strip())
+
+    def opens_function(self, lines, index):
+        stripped = self.code_line(lines[index])
+        if re.match(r"^(function\s+)?[A-Za-z_][\w-]*\s*(\(\s*\))?\s*\{$", stripped):
+            return True
+        if stripped == "{" and index > 0:
+            previous = self.code_line(lines[index - 1])
+            return bool(re.match(r"^(function\s+)?[A-Za-z_][\w-]*\s*(\(\s*\))?$", previous)) and previous.split()[0] not in ("if", "for", "while", "until", "case", "then", "do", "else")
+        return False
 
     def depth_before(self, lines, start):
         depth = 0
-        for line in lines[:start]:
-            words = line.split()
+        for index, line in enumerate(lines[:start]):
+            words = self.code_line(line).split()
             if not words or words[0].startswith("#"):
                 continue
             if words[0] in ("if", "for", "while", "until", "case") and words[-1] not in ("fi", "done", "esac"):
                 depth += 1
             elif words[0] in ("fi", "done", "esac"):
                 depth -= 1
-            if self.opens_function(line):
+            if self.opens_function(lines, index):
                 depth += 1
             elif words[0] == "}":
                 depth -= 1
@@ -69,9 +77,14 @@ class MesaDriconfOverlayTest(unittest.TestCase):
         self.assertEqual(1, self.depth_before(lines, 1))
 
     def test_function_wrapped_loop_is_not_top_level(self):
-        for header in ("stage_drirc() {", "function stage_drirc {", "stage_drirc () {"):
+        for header in ("stage_drirc() {", "function stage_drirc {", "stage_drirc () {", "stage_drirc() { # stage"):
             lines = [header, "for f in tools/linuxfs/overlay/usr/share/drirc.d/*; do", "done", "}"]
             self.assertEqual(1, self.depth_before(lines, 1), header)
+
+    def test_function_with_brace_on_next_line_is_not_top_level(self):
+        for header in ("stage_drirc()", "function stage_drirc", "stage_drirc ()"):
+            lines = [header, "{", "for f in tools/linuxfs/overlay/usr/share/drirc.d/*; do", "done", "}"]
+            self.assertEqual(1, self.depth_before(lines, 2), header)
 
     def test_build_local_loop_copies_driconf_overlay(self):
         lines = BUILD_LOCAL.read_text().splitlines()
@@ -83,8 +96,19 @@ class MesaDriconfOverlayTest(unittest.TestCase):
         lines = SESSION_FILES.read_text().splitlines()
         start = next(i for i, l in enumerate(lines) if l.strip() == "val files = arrayOf(")
         end = next(i for i in range(start + 1, len(lines)) if lines[i].strip() == ")")
-        body = "\n".join(l for l in lines[start:end + 1] if not l.strip().startswith(("//", "*", "/*")))
-        self.assertRegex(body, r'(?m)^\s*"usr/share/drirc\.d/00-droiddeck-mesa\.conf" to "usr/share/drirc\.d/00-droiddeck-mesa\.conf",$')
+        self.assertRegex(self.strip_comments("\n".join(lines[start:end + 1])), self.MAPPING)
+
+    MAPPING = r'(?m)^\s*"usr/share/drirc\.d/00-droiddeck-mesa\.conf" to "usr/share/drirc\.d/00-droiddeck-mesa\.conf",$'
+
+    def strip_comments(self, text):
+        text = re.sub(r"/\*.*?\*/", "", text, flags=re.S)
+        return "\n".join(re.sub(r"^\s*//.*$", "", line) for line in text.splitlines())
+
+    def test_block_commented_mapping_is_ignored(self):
+        mapping = '"usr/share/drirc.d/00-droiddeck-mesa.conf" to "usr/share/drirc.d/00-droiddeck-mesa.conf",'
+        for text in ("val files = arrayOf(\n/*\n" + mapping + "\n*/\n)", "val files = arrayOf(\n// " + mapping + "\n)"):
+            self.assertNotRegex(self.strip_comments(text), self.MAPPING)
+        self.assertRegex(self.strip_comments("val files = arrayOf(\n" + mapping + "\n)"), self.MAPPING)
 
 
 if __name__ == "__main__":
