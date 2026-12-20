@@ -463,11 +463,13 @@ object SessionPrefs {
         prefs(context).edit().apply { if (fps > 0) putInt(key, fps) else remove(key) }.apply()
     }
 
+    internal const val DRAWER_CORNER_TAP = "drawerCornerTap"
+
     fun drawerCornerTap(context: Context): Boolean =
-        prefs(context).getBoolean("drawerCornerTap", android.os.Build.MANUFACTURER.equals("Oculus", true) || android.os.Build.MANUFACTURER.equals("Meta", true))
+        prefs(context).getBoolean(DRAWER_CORNER_TAP, android.os.Build.MANUFACTURER.equals("Oculus", true) || android.os.Build.MANUFACTURER.equals("Meta", true))
 
     fun setDrawerCornerTap(context: Context, on: Boolean) {
-        prefs(context).edit().putBoolean("drawerCornerTap", on).apply()
+        prefs(context).edit().putBoolean(DRAWER_CORNER_TAP, on).apply()
     }
 
     fun drawerHintShown(context: Context): Int = prefs(context).getInt("drawerHintShown", 0)

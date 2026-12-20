@@ -2,6 +2,7 @@
 <resources>
     <string name="shortcuts_title">Scurtături pentru butoane fizice</string>
     <string name="shortcuts_dd_menu">Meniul DroidDeck</string>
+    <string name="input_corner_tap">Atinge de două ori colțul din dreapta sus pentru a deschide meniul din joc</string>
     <string name="shortcuts_capture">Atribuie: %1$s</string>
     <string name="shortcuts_press">Apasă și eliberează un buton. Atribuirea se salvează automat.</string>
     <string name="shortcuts_release">Eliberează butonul pentru a continua.</string>

@@ -2,6 +2,7 @@
 <resources>
     <string name="shortcuts_title">물리 버튼 바로가기</string>
     <string name="shortcuts_dd_menu">DroidDeck 메뉴</string>
+    <string name="input_corner_tap">오른쪽 위 모서리를 두 번 탭하여 게임 내 메뉴 열기</string>
     <string name="shortcuts_capture">지정: %1$s</string>
     <string name="shortcuts_press">버튼을 눌렀다 놓으세요. 할당은 자동으로 저장됩니다.</string>
     <string name="shortcuts_release">계속하려면 버튼을 놓으세요.</string>

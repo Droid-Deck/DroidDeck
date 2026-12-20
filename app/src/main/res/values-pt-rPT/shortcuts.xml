@@ -2,6 +2,7 @@
 <resources>
     <string name="shortcuts_title">Atalhos de botões físicos</string>
     <string name="shortcuts_dd_menu">Menu do DroidDeck</string>
+    <string name="input_corner_tap">Toque duas vezes no canto superior direito para abrir o menu do jogo</string>
     <string name="shortcuts_capture">Atribuir: %1$s</string>
     <string name="shortcuts_press">Prima e solte um botão. A atribuição é guardada automaticamente.</string>
     <string name="shortcuts_release">Solte o botão para continuar.</string>

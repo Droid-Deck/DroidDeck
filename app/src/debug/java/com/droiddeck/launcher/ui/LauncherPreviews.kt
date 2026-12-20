@@ -198,6 +198,11 @@ private fun LayoutEditorSelected() = PreviewHost {
 
 @DroidDeckPreviews @Composable private fun LayoutEditorSelectedPreview() = LayoutEditorSelected()
 @DroidDeckPreviews @Composable private fun ControllerSettingsPreview() = ControllerSettings()
+@DroidDeckPreviews @Composable private fun CornerTapPreview() = PreviewHost {
+    val context = LocalContext.current
+    androidx.compose.runtime.LaunchedEffect(Unit) { SettingsJump.to(context.getString(R.string.input_corner_tap)) }
+    InputSettingsPage(onBack = {})
+}
 @DroidDeckPreviews @Composable private fun ControllerButtonsPreview() = ControllerButtons()
 @Composable private fun FrozenTab() = PreviewHost { FrontEndScreen(sampleState(navigate = "frozen", frozen = samplePicture()), sampleActions) }
 @Composable private fun FrostMoment(lift: Float, frost: Float, shatter: Float = 0f) = PreviewHost { FrostStill(samplePicture(), lift = lift, frost = frost, shatter = shatter) }
@@ -267,6 +272,7 @@ internal val previewCases: List<PreviewCase> = portsPreviewCases + componentsPre
     PreviewCase("session-menu-docked-display") { DockedMenu(SessionDrawerPage.DISPLAY) },
     PreviewCase("bottom-panel-bar") { BottomPanelBar() },
     PreviewCase("controller-settings") { ControllerSettings() },
+    PreviewCase("controller-corner-tap") { CornerTapPreview() },
     PreviewCase("controller-buttons") { ControllerButtons() },
     PreviewCase("layout-editor-selected") { LayoutEditorSelected() },
     PreviewCase("frozen-tab") { FrozenTab() },

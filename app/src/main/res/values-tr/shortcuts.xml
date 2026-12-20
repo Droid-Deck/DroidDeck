@@ -2,6 +2,7 @@
 <resources>
     <string name="shortcuts_title">Fiziksel düğme kısayolları</string>
     <string name="shortcuts_dd_menu">DroidDeck menüsü</string>
+    <string name="input_corner_tap">Oyun içi menüyü açmak için sağ üst köşeye iki kez dokunun</string>
     <string name="shortcuts_capture">Ata: %1$s</string>
     <string name="shortcuts_press">Bir düğmeye basıp bırakın. Atama otomatik olarak kaydedilir.</string>
     <string name="shortcuts_release">Devam etmek için düğmeyi bırakın.</string>

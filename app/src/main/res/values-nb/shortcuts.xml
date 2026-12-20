@@ -2,6 +2,7 @@
 <resources>
     <string name="shortcuts_title">Snarveier for fysiske knapper</string>
     <string name="shortcuts_dd_menu">DroidDeck-meny</string>
+    <string name="input_corner_tap">Trykk to ganger øverst til høyre for å åpne menyen i spillet</string>
     <string name="shortcuts_capture">Tilordne: %1$s</string>
     <string name="shortcuts_press">Trykk på en knapp og slipp den. Tilordningen lagres automatisk.</string>
     <string name="shortcuts_release">Slipp knappen for å fortsette.</string>

@@ -2,6 +2,7 @@
 <resources>
     <string name="shortcuts_title">Pintasan butang fizikal</string>
     <string name="shortcuts_dd_menu">Menu DroidDeck</string>
+    <string name="input_corner_tap">Ketik dua kali sudut kanan atas untuk membuka menu dalam permainan</string>
     <string name="shortcuts_capture">Tetapkan: %1$s</string>
     <string name="shortcuts_press">Tekan dan lepaskan butang. Penetapan disimpan secara automatik.</string>
     <string name="shortcuts_release">Lepaskan butang untuk meneruskan.</string>

@@ -2,6 +2,7 @@
 <resources>
     <string name="shortcuts_title">Fizikai gombok parancsikonjai</string>
     <string name="shortcuts_dd_menu">DroidDeck-menü</string>
+    <string name="input_corner_tap">A játékon belüli menü megnyitása a jobb felső sarok dupla koppintásával</string>
     <string name="shortcuts_capture">Hozzárendelés: %1$s</string>
     <string name="shortcuts_press">Nyomj meg és engedj fel egy gombot. A hozzárendelés automatikusan mentődik.</string>
     <string name="shortcuts_release">A folytatáshoz engedje fel a gombot.</string>

@@ -2,6 +2,7 @@
 <resources>
     <string name="shortcuts_title">भौतिक बटन शॉर्टकट</string>
     <string name="shortcuts_dd_menu">DroidDeck मेनू</string>
+    <string name="input_corner_tap">गेम का मेन्यू खोलने के लिए ऊपर दाएँ कोने में दो बार टैप करें</string>
     <string name="shortcuts_capture">असाइन करें: %1$s</string>
     <string name="shortcuts_press">कोई बटन दबाकर छोड़ें। असाइनमेंट अपने आप सहेजा जाता है।</string>
     <string name="shortcuts_release">जारी रखने के लिए बटन छोड़ें।</string>

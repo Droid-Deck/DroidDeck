@@ -2,6 +2,7 @@
 <resources>
     <string name="shortcuts_title">Physische Tastenkürzel</string>
     <string name="shortcuts_dd_menu">DroidDeck-Menü</string>
+    <string name="input_corner_tap">Doppelt oben rechts in die Ecke tippen, um das Menü im Spiel zu öffnen</string>
     <string name="shortcuts_capture">Zuweisen: %1$s</string>
     <string name="shortcuts_press">Drücke eine Taste und lasse sie los. Die Zuweisung wird automatisch gespeichert.</string>
     <string name="shortcuts_release">Lasse die Taste los, um fortzufahren.</string>
