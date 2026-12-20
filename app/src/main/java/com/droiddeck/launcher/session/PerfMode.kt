@@ -98,6 +98,18 @@ object PerfMode {
     internal fun frameRateVote(requestedHz: Float, activeHz: Float): Float =
         requestedHz.takeIf { it > 1f } ?: activeHz
 
+    fun preferredModeRefreshHz(a: Activity): Float = try {
+        val display = display(a) ?: return 0f
+        val wanted = a.window.attributes.preferredDisplayModeId
+        display.supportedModes.firstOrNull { wanted != 0 && it.modeId == wanted }?.refreshRate ?: 0f
+    } catch (t: Throwable) { Log.w(TAG, "preferred mode", t); 0f }
+
+    fun selectedRefreshHz(a: Activity, fpsLimit: Int = 0, refreshLimit: Int = 0, requestedRefresh: Int = 0): Float? = try {
+        val display = display(a)
+        if (display == null || Build.VERSION.SDK_INT < 23) null
+        else selectMode(display.supportedModes, display.mode, fpsLimit, refreshCap(a, refreshLimit), requestedRefresh)?.refreshRate
+    } catch (t: Throwable) { Log.w(TAG, "selected refresh", t); null }
+
     internal class PanelHold(
         private val retryDelayMs: Long = 60_000L,
         private val maxRetries: Int = 1,
@@ -108,12 +120,23 @@ object PerfMode {
         val hasHoldState: Boolean get() = isHeld || consecutiveHolds > 0
         private var consecutiveHolds: Int = 0
         private var heldAvailableRates: IntArray? = null
+        private var heldTargetHz: Float = 0f
 
-        fun noteHeld(activeHz: Float, availableRates: IntArray = IntArray(0)): Long? {
+        fun noteHeld(activeHz: Float, availableRates: IntArray = IntArray(0), targetHz: Float = 0f): Long? {
             if (activeHz <= 1f) return null
             heldHz = activeHz
+            var changed = false
+            if (availableRates.isNotEmpty()) {
+                val previous = heldAvailableRates
+                if (previous != null && !previous.contentEquals(availableRates)) changed = true
+                heldAvailableRates = availableRates.copyOf()
+            }
+            if (targetHz > 1f) {
+                if (heldTargetHz > 1f && Math.abs(heldTargetHz - targetHz) > 0.5f) changed = true
+                heldTargetHz = targetHz
+            }
+            if (changed) consecutiveHolds = 0
             consecutiveHolds++
-            if (availableRates.isNotEmpty()) heldAvailableRates = availableRates.copyOf()
             return if (consecutiveHolds <= maxRetries) retryDelayMs else null
         }
 
@@ -121,6 +144,7 @@ object PerfMode {
             heldHz = 0f
             consecutiveHolds = 0
             heldAvailableRates = null
+            heldTargetHz = 0f
         }
 
         fun beginRetry(): Boolean {
@@ -144,11 +168,23 @@ object PerfMode {
             return reset()
         }
 
+        fun onTargetChanged(targetHz: Float?): Boolean {
+            if (!hasHoldState || targetHz == null || targetHz <= 1f) return false
+            val previous = heldTargetHz
+            if (previous <= 1f) {
+                heldTargetHz = targetHz
+                return false
+            }
+            if (Math.abs(previous - targetHz) <= 0.5f) return false
+            return reset()
+        }
+
         fun reset(): Boolean {
             val hadState = isHeld || consecutiveHolds > 0
             heldHz = 0f
             consecutiveHolds = 0
             heldAvailableRates = null
+            heldTargetHz = 0f
             return hadState
         }
     }

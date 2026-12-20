@@ -3839,7 +3839,8 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         if (held > 1f) {
             uiHandler.removeCallbacks(panelHeldRetry)
             val available = PerfMode.panelRates(this, mirrorRefreshLimit())
-            panelHold.noteHeld(held, available)?.let { delay -> uiHandler.postDelayed(panelHeldRetry, delay) }
+            val target = PerfMode.preferredModeRefreshHz(this)
+            panelHold.noteHeld(held, available, target)?.let { delay -> uiHandler.postDelayed(panelHeldRetry, delay) }
             applyOutputPacing()
         } else {
             panelHold.noteAccepted()
@@ -3857,11 +3858,6 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         if (glassesScreen == null && !(if (holder != null) bottomGame?.holder === holder else bottomOutputActive) && !panelHeld) minOf(PerfMode.frameRateVote(this, hz), PerfMode.peakRefreshCap(this), mirrorRefreshCap()) else hz
 
     private fun applyOutputPacing() {
-        if (glassesScreen == null && !bottomOutputActive && panelHold.hasHoldState &&
-            panelHold.onAvailableRatesChanged(PerfMode.panelRates(this, mirrorRefreshLimit()))) {
-            uiHandler.removeCallbacks(panelHeldRetry)
-        }
-        if (panelHeld) panelHold.updateRunning(PerfMode.heldRate(this, panelHeldHz))
         val frameGen = appliedFrameGenMode
         pacedFrameGenMode = frameGen
         val ownLimit = outputFpsLimit()
@@ -3872,6 +3868,15 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
             frameGenFactor, frameGenTarget,
         )
         val requested = PerfMode.requestedRefresh(ownLimit, guestRefresh, frameGenFactor, frameGenTarget)
+        if (glassesScreen == null && !bottomOutputActive && panelHold.hasHoldState) {
+            val ratesChanged = panelHold.onAvailableRatesChanged(PerfMode.panelRates(this, mirrorRefreshLimit()))
+            val targetChanged = !ratesChanged &&
+                panelHold.onTargetChanged(PerfMode.selectedRefreshHz(this, content, mirrorRefreshLimit(), requested))
+            if (ratesChanged || targetChanged) {
+                uiHandler.removeCallbacks(panelHeldRetry)
+            }
+        }
+        if (panelHeld) panelHold.updateRunning(PerfMode.heldRate(this, panelHeldHz))
         Log.i(TAG, "perf: " + PerfMode.apply(this, content, mirrorRefreshLimit(), requested, panelHeld))
         uiHandler.removeCallbacks(panelHeldCheck)
         if (!panelHeld) uiHandler.postDelayed(panelHeldCheck, PANEL_HELD_CHECK_MS)

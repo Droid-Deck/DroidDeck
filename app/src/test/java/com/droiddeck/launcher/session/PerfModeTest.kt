@@ -302,4 +302,36 @@ class PerfModeTest {
         assertTrue(hold.onAvailableRatesChanged(intArrayOf(60, 90, 120)))
         assertFalse(hold.isHeld)
     }
+
+    @Test
+    fun rateChangeObservedInNoteHeldResetsConsecutiveHoldCount() {
+        val hold = PerfMode.PanelHold(retryDelayMs = 60_000L, maxRetries = 1)
+        assertEquals(60_000L, hold.noteHeld(60f, intArrayOf(60, 120), targetHz = 120f))
+        assertTrue(hold.beginRetry())
+        // Mode list changed before the second refusal arrived: grant a fresh retry for the new rate set.
+        assertEquals(60_000L, hold.noteHeld(60f, intArrayOf(60, 90, 120), targetHz = 120f))
+        assertTrue(hold.beginRetry())
+        // Unchanged rate set on the next refusal exhausts retries.
+        assertEquals(null, hold.noteHeld(60f, intArrayOf(60, 90, 120), targetHz = 120f))
+    }
+
+    @Test
+    fun selectedRefreshTargetChangeClearsHoldWhileSameTargetKeepsRefusalHistory() {
+        val hold = PerfMode.PanelHold(retryDelayMs = 60_000L, maxRetries = 1)
+        val rates = intArrayOf(60, 90, 120)
+        assertEquals(60_000L, hold.noteHeld(60f, rates, targetHz = 120f))
+        assertTrue(hold.beginRetry())
+        assertEquals(null, hold.noteHeld(60f, rates, targetHz = 120f))
+        assertTrue(hold.isHeld)
+
+        // Same 120 Hz target (or null/unknown query) keeps the hold active.
+        assertFalse(hold.onTargetChanged(120f))
+        assertFalse(hold.onTargetChanged(null))
+        assertTrue(hold.isHeld)
+
+        // Switching to a 90 Hz target (e.g. 45 FPS cap) clears the hold so the new target can be attempted.
+        assertTrue(hold.onTargetChanged(90f))
+        assertFalse(hold.isHeld)
+        assertEquals(60_000L, hold.noteHeld(60f, rates, targetHz = 90f))
+    }
 }
