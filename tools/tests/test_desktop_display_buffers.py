@@ -29,7 +29,7 @@ class DesktopDisplayBuffersTest(unittest.TestCase):
         cap = int(re.search(r"#define DISPLAY_BUFFERS_MAX_PER_CLIENT\s+(\d+)", source).group(1))
         self.assertGreaterEqual(cap, 1024)
         self.assertRegex(source, r"const\s+int\s+over_cap\s*=\s*p->count\s*>=\s*DISPLAY_BUFFERS_MAX_PER_CLIENT\s*;")
-        self.assertIn("!over_cap", source)
+        self.assertRegex(source, r"if\s*\(sane\s*&&\s*wanted\s*&&\s*!over_cap\s*&&\s*ahb_swapchain_advertised\(\)\)\s*\{")
         self.assertNotIn("peer_evict_oldest", source)
         self.assertIn("per-client allocation limit reached", source)
 
