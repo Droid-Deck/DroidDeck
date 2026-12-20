@@ -101,7 +101,7 @@ class GameGpuLaunchersTest(unittest.TestCase):
         self.assertEqual("sysmem", self.flatpak({"TU_DEBUG": "sysmem"})["TU_DEBUG"])
 
     def test_a_flatpak_runs_without_home(self):
-        env = {k: v for k, v in os.environ.items() if k not in KEYS + ("DBUS_SESSION_BUS_ADDRESS", "GAMESCOPE_WAYLAND_DISPLAY", "HOME")}
+        env = {k: v for k, v in os.environ.items() if k not in KEYS + ("DBUS_SESSION_BUS_ADDRESS", "GAMESCOPE_WAYLAND_DISPLAY", "HOME", "XDG_DATA_DIRS")}
         env.update({"TU_DEBUG": "sysmem"}, PATH="%s:%s" % (self.tools, env.get("PATH", "/usr/bin:/bin")),
                    DBUS_SESSION_BUS_ADDRESS="unix:path=/dev/null")
         result = subprocess.run(["bash", str(BIN / "droiddeck-flatpak-run"), "--command=app", "org.example.App"],
