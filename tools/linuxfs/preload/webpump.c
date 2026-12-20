@@ -179,6 +179,11 @@ static void *stats_writer(void *arg) {
       }
     }
     bool retained = fd == regular_fd;
+    if (retained && (lseek(fd, 0, SEEK_SET) < 0 || ftruncate(fd, 0))) {
+      close(regular_fd);
+      regular_fd = -1;
+      continue;
+    }
     if (dprintf(fd, "ticks %ld held %ld by_push %ld by_x %ld by_time %ld sdl_events %ld\n",
                 snapshot.ticks, snapshot.held, snapshot.push, snapshot.x, snapshot.time, snapshot.events) < 0) {
       if (retained) {
