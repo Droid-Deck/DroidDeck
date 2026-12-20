@@ -2319,11 +2319,13 @@ class GameEnvironmentTest(unittest.TestCase):
             compat = Path(tmp) / "compatdata/409720"
             config = compat / "pfx/drive_c/users/steamuser/AppData/Roaming/BioshockHD/Bioshock2/Bioshock2SP.ini"
             config.parent.mkdir(parents=True)
-            config.write_bytes(b"[Bink]\r\nIntroMoviePC=..\\BinkMovies\\2KG_logo_720P.bik\r\n\r\n[Compatibility]\r\nRequireMinSpec=true\r\n\r\n[Havok]\r\nHavokNumThreads=2\r\n")
+            config.write_bytes(b"[Bink]\r\nIntroMoviePC=..\\BinkMovies\\2KG_logo_720P.bik\r\nTitle=A\x85B\r\n\r\n[Compatibility]\r\nRequireMinSpec=true\r\n\r\n[Havok]\r\nHavokNumThreads=2\r\n")
             MODULE["bioshock_2_remastered_min_spec"]("/games/BioShock 2 Remastered/Build/Final/Bioshock2HD.exe", {"STEAM_COMPAT_DATA_PATH": str(compat)})
-            updated = config.read_bytes().decode("latin-1")
+            updated_bytes = config.read_bytes()
+            updated = updated_bytes.decode("latin-1")
             self.assertIn("[Compatibility]\r\nRequireMinSpec=false\r\n", updated)
             self.assertIn("IntroMoviePC=..\\BinkMovies\\2KG_logo_720P.bik", updated)
+            self.assertIn(b"Title=A\x85B\r\n", updated_bytes)
             self.assertIn("[Havok]\r\nHavokNumThreads=2\r\n", updated)
 
             fresh = Path(tmp) / "compatdata/2661780583"

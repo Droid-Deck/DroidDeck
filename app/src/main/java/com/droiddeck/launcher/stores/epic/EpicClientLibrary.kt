@@ -359,10 +359,12 @@ internal object EpicClientLibrary {
                 write(File(manifests, "$guid.item"), item(install, tags, ownership == true).toString(2))
                 runCatching { egstore(install, guid) { token } }.onFailure { Log.w(TAG, "${install.appName}: .egstore not written (${it.javaClass.simpleName})") }
                 after.put(install.appName, JSONObject().put("guid", guid).put("signature", install.signature).apply { if (ownership != null) put("ownership", ownership) })
-                StoreGameSidecar.read(install.folder)?.let { sidecar ->
-                    val next = runCatching { manifestArgs(install, guid) }.getOrNull()?.let { withLaunchArgs(sidecar, it) } ?: sidecar
-                    if (next !== sidecar) next.write(install.folder)
-                    StoreLaunch.refreshLauncher(install.folder, next)
+                synchronized(StoreLaunch.launcherLock) {
+                    StoreGameSidecar.read(install.folder)?.let { sidecar ->
+                        val next = runCatching { manifestArgs(install, guid) }.getOrNull()?.let { withLaunchArgs(sidecar, it) } ?: sidecar
+                        if (next !== sidecar) next.write(install.folder)
+                        StoreLaunch.refreshLauncher(install.folder, next)
+                    }
                 }
             }
             for (name in before.keys().asSequence().toList()) {

@@ -131,6 +131,7 @@ object StoreLaunch {
     private const val CODE_VAR = "DD_X"
     private const val CLIENT_VAR = "DD_A"
     private const val PARENT_VAR = "DD_P"
+    internal val launcherLock = Any()
 
     fun installedGame(context: Context, store: Store, id: String): Library.SteamGame? {
         val folder = StoreInstallRoot.gameFolders(context).firstOrNull { folder ->
@@ -154,29 +155,31 @@ object StoreLaunch {
 
     fun refreshLauncher(folder: File, sidecar: StoreGameSidecar) {
         if (sidecar.launcher != LAUNCHER) return
-        val file = File(folder, LAUNCHER)
-        val text = launcherText(sidecar)
-        if (runCatching { file.readText() }.getOrNull() != text) {
-            val tmp = File(folder, "$LAUNCHER.tmp")
-            try {
-                tmp.writeText(text)
-                if (!tmp.renameTo(file)) {
+        synchronized(launcherLock) {
+            val file = File(folder, LAUNCHER)
+            val text = launcherText(sidecar)
+            if (runCatching { file.readText() }.getOrNull() != text) {
+                val tmp = File.createTempFile("$LAUNCHER.", ".tmp", folder)
+                try {
+                    tmp.writeText(text)
                     java.nio.file.Files.move(tmp.toPath(), file.toPath(), java.nio.file.StandardCopyOption.REPLACE_EXISTING)
+                } catch (e: Throwable) {
+                    tmp.delete()
+                    throw e
                 }
-            } catch (e: Throwable) {
-                tmp.delete()
-                throw e
+                Log.i(TAG, "launcher rewritten for ${sidecar.id}")
             }
-            Log.i(TAG, "launcher rewritten for ${sidecar.id}")
         }
     }
 
     fun refreshExistingLauncher(folder: File) {
-        val file = File(folder, LAUNCHER)
-        if (!file.isFile || java.nio.file.Files.isSymbolicLink(file.toPath())) return
-        val sidecar = StoreGameSidecar.read(folder) ?: return
-        if (sidecar.isInstalled && sidecar.store.supportsLaunchOptions) {
-            runCatching { refreshLauncher(folder, sidecar) }
+        synchronized(launcherLock) {
+            val file = File(folder, LAUNCHER)
+            if (!file.isFile || java.nio.file.Files.isSymbolicLink(file.toPath())) return
+            val sidecar = StoreGameSidecar.read(folder) ?: return
+            if (sidecar.isInstalled && sidecar.store.supportsLaunchOptions) {
+                runCatching { refreshLauncher(folder, sidecar) }
+            }
         }
     }
 
@@ -195,8 +198,11 @@ object StoreLaunch {
         val app = context.applicationContext
         val result = try {
             val folder = StoreInstallRoot.gameFolders(app).firstOrNull { f -> StoreGameSidecar.read(f)?.let { it.store == Store.EPIC && it.id == id } == true }
-            val sidecar = folder?.let { StoreGameSidecar.read(it) }
-            sidecar?.let { refreshLauncher(folder, it) }
+            val sidecar = folder?.let {
+                synchronized(launcherLock) {
+                    StoreGameSidecar.read(it)?.also { current -> refreshLauncher(it, current) }
+                }
+            }
             val options = sidecar?.epic
             if (folder == null) CodeResult(false, "not-installed")
             else if (options != null && !options.wantsCode) {

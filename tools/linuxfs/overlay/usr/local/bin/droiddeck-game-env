@@ -655,7 +655,8 @@ BIOSHOCK2_MIN_SPEC = {"RequireMinSpec": "false"}
 
 def with_ini_section(text, header, settings):
     newline = "\r\n" if "\r\n" in text else "\n"
-    lines = text.splitlines()
+    body = text[:-len(newline)] if text.endswith(newline) else text
+    lines = body.split(newline) if text else []
     try:
         section = next(i for i, line in enumerate(lines) if line.strip().lower() == header.lower())
     except StopIteration:
@@ -741,7 +742,9 @@ UBISOFT_SETTINGS = "drive_c/users/steamuser/AppData/Local/Ubisoft Game Launcher/
 
 
 def overlay_off(text):
-    lines = text.splitlines()
+    newline = "\r\n" if "\r\n" in text else "\n"
+    body = text[:-len(newline)] if text.endswith(newline) else text
+    lines = body.split(newline) if text else []
     try:
         start = next(i for i, line in enumerate(lines) if re.fullmatch(r"overlay:\s*(#.*)?", line))
     except StopIteration:
