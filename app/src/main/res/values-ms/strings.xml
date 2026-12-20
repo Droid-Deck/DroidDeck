@@ -3509,6 +3509,7 @@
     <string name="storage_remove">Alih keluar</string>
     <string name="storage_remove_title">Alih keluar %1$s?</string>
     <string name="storage_remove_body">Mengosongkan %1$s. Steam akan memuat turunnya semula jika ada permainan memerlukannya.</string>
+    <string name="storage_remove_body_steamvr">Mengosongkan %1$s.</string>
     <string name="storage_tool_fex_runtime">Diperlukan untuk permainan Linux x86 (FEX)</string>
     <string name="storage_tool_arm_runtime">Diperlukan untuk Proton ARM64</string>
     <string name="storage_tool_redist">Pemasangan VC++ dan DirectX yang diperlukan permainan</string>

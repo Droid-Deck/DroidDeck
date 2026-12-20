@@ -3536,6 +3536,7 @@
     <string name="storage_remove">Quitar</string>
     <string name="storage_remove_title">¿Quitar %1$s?</string>
     <string name="storage_remove_body">Libera %1$s. Steam lo volverá a descargar si algún juego lo pide.</string>
+    <string name="storage_remove_body_steamvr">Libera %1$s.</string>
     <string name="storage_tool_fex_runtime">Necesario para juegos Linux x86 (FEX)</string>
     <string name="storage_tool_arm_runtime">Lo necesitan los Proton ARM64</string>
     <string name="storage_tool_redist">Instaladores de VC++ y DirectX que piden los juegos</string>

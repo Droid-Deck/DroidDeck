@@ -3509,6 +3509,7 @@
     <string name="storage_remove">제거</string>
     <string name="storage_remove_title">%1$s 제거할까요?</string>
     <string name="storage_remove_body">%1$s이 확보됩니다. 나중에 게임이 필요로 하면 Steam이 다시 내려받습니다.</string>
+    <string name="storage_remove_body_steamvr">%1$s를 확보합니다.</string>
     <string name="storage_tool_fex_runtime">Linux x86 게임에 필요(FEX)</string>
     <string name="storage_tool_arm_runtime">ARM64 Proton에 필요</string>
     <string name="storage_tool_redist">게임이 요청한 VC++ 및 DirectX 설치 관리자</string>

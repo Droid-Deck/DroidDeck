@@ -3509,6 +3509,7 @@
     <string name="storage_remove">Gỡ</string>
     <string name="storage_remove_title">Gỡ %1$s?</string>
     <string name="storage_remove_body">Dọn %1$s. Steam sẽ tải lại nếu có game cần.</string>
+    <string name="storage_remove_body_steamvr">Giải phóng %1$s.</string>
     <string name="storage_tool_fex_runtime">Cần cho game Linux x86 (FEX)</string>
     <string name="storage_tool_arm_runtime">Cần cho Proton ARM64</string>
     <string name="storage_tool_redist">Bộ cài VC++ và DirectX mà game cần</string>

@@ -3539,6 +3539,7 @@
     <string name="storage_remove">Kaldır</string>
     <string name="storage_remove_title">%1$s kaldırılsın mı?</string>
     <string name="storage_remove_body">%1$s boşaltır. Bir oyun isterse Steam yeniden indirir.</string>
+    <string name="storage_remove_body_steamvr">%1$s yer açar.</string>
     <string name="storage_tool_fex_runtime">Linux x86 oyunları için gerekli (FEX)</string>
     <string name="storage_tool_arm_runtime">ARM64 Proton\'lar için gerekli</string>
     <string name="storage_tool_redist">Oyunların istediği VC++ ve DirectX yükleyicileri</string>

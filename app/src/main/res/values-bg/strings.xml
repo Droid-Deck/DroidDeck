@@ -3539,6 +3539,7 @@
     <string name="storage_remove">Премахни</string>
     <string name="storage_remove_title">Премахване на %1$s?</string>
     <string name="storage_remove_body">Освобождава %1$s. Steam ще го изтегли отново, ако игра го поиска.</string>
+    <string name="storage_remove_body_steamvr">Освобождава %1$s.</string>
     <string name="storage_tool_fex_runtime">Нужна за игри за Linux x86 (FEX)</string>
     <string name="storage_tool_arm_runtime">Нужна за Proton за ARM64</string>
     <string name="storage_tool_redist">Инсталации на VC++ и DirectX, нужни на игрите</string>

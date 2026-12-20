@@ -3601,6 +3601,7 @@
     <string name="storage_remove">Usuń</string>
     <string name="storage_remove_title">Usunąć %1$s?</string>
     <string name="storage_remove_body">Zwolni %1$s. Steam pobierze to ponownie, jeśli gra będzie tego potrzebować.</string>
+    <string name="storage_remove_body_steamvr">Zwalnia %1$s.</string>
     <string name="storage_tool_fex_runtime">Potrzebne dla gier Linux x86 (FEX)</string>
     <string name="storage_tool_arm_runtime">Potrzebne dla Protonów ARM64</string>
     <string name="storage_tool_redist">Instalacje VC++ i DirectX wymagane przez gry</string>

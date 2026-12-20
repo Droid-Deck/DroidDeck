@@ -3570,6 +3570,7 @@
     <string name="storage_remove">Elimină</string>
     <string name="storage_remove_title">Elimini %1$s?</string>
     <string name="storage_remove_body">Eliberează %1$s. Steam îl va descărca din nou dacă un joc are nevoie.</string>
+    <string name="storage_remove_body_steamvr">Eliberează %1$s.</string>
     <string name="storage_tool_fex_runtime">Necesar pentru jocurile Linux x86 (FEX)</string>
     <string name="storage_tool_arm_runtime">Necesar pentru Proton ARM64</string>
     <string name="storage_tool_redist">Instalări VC++ și DirectX cerute de jocuri</string>

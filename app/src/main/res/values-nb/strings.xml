@@ -3539,6 +3539,7 @@
     <string name="storage_remove">Fjern</string>
     <string name="storage_remove_title">Fjerne %1$s?</string>
     <string name="storage_remove_body">Frigjør %1$s. Steam laster det ned igjen hvis et spill trenger det.</string>
+    <string name="storage_remove_body_steamvr">Frigjør %1$s.</string>
     <string name="storage_tool_fex_runtime">Nødvendig for Linux x86-spill (FEX)</string>
     <string name="storage_tool_arm_runtime">Nødvendig for ARM64-Proton</string>
     <string name="storage_tool_redist">VC++- og DirectX-installasjoner spill krever</string>

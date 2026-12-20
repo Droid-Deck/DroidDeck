@@ -3539,6 +3539,7 @@
     <string name="storage_remove">Eltávolítás</string>
     <string name="storage_remove_title">Eltávolítod ezt: %1$s?</string>
     <string name="storage_remove_body">Felszabadít %1$s-t. A Steam újra letölti, ha egy játéknak kell.</string>
+    <string name="storage_remove_body_steamvr">%1$s helyet szabadít fel.</string>
     <string name="storage_tool_fex_runtime">Linux x86-os játékokhoz kell (FEX)</string>
     <string name="storage_tool_arm_runtime">ARM64-es Protonokhoz kell</string>
     <string name="storage_tool_redist">A játékokhoz szükséges VC++ és DirectX telepítések</string>

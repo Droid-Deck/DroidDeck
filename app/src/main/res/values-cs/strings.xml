@@ -3601,6 +3601,7 @@
     <string name="storage_remove">Odebrat</string>
     <string name="storage_remove_title">Odebrat %1$s?</string>
     <string name="storage_remove_body">Uvolní %1$s. Steam to znovu stáhne, pokud to nějaká hra bude potřebovat.</string>
+    <string name="storage_remove_body_steamvr">Uvolní %1$s.</string>
     <string name="storage_tool_fex_runtime">Potřebné pro hry pro Linux x86 (FEX)</string>
     <string name="storage_tool_arm_runtime">Potřebné pro Proton pro ARM64</string>
     <string name="storage_tool_redist">Instalace VC++ a DirectX, které hry potřebují</string>

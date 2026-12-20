@@ -3539,6 +3539,7 @@
     <string name="storage_remove">Poista</string>
     <string name="storage_remove_title">Poistetaanko %1$s?</string>
     <string name="storage_remove_body">Vapauttaa %1$s. Steam lataa sen uudelleen, jos jokin peli tarvitsee sitä.</string>
+    <string name="storage_remove_body_steamvr">Vapauttaa %1$s.</string>
     <string name="storage_tool_fex_runtime">Tarvitaan Linux x86 -peleille (FEX)</string>
     <string name="storage_tool_arm_runtime">Tarvitaan ARM64-Proton-versioille</string>
     <string name="storage_tool_redist">Pelien tarvitsemat VC++- ja DirectX-asennukset</string>

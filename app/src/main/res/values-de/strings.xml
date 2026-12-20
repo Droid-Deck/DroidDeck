@@ -3539,6 +3539,7 @@
     <string name="storage_remove">Entfernen</string>
     <string name="storage_remove_title">%1$s entfernen?</string>
     <string name="storage_remove_body">Gibt %1$s frei. Braucht später ein Spiel es, lädt Steam es erneut.</string>
+    <string name="storage_remove_body_steamvr">Gibt %1$s frei.</string>
     <string name="storage_tool_fex_runtime">Für Linux-x86-Spiele nötig (FEX)</string>
     <string name="storage_tool_arm_runtime">Für ARM64-Proton nötig</string>
     <string name="storage_tool_redist">VC++- und DirectX-Installationsprogramme, die Spiele anfordern</string>

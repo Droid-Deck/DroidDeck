@@ -3509,6 +3509,7 @@
     <string name="storage_remove">削除</string>
     <string name="storage_remove_title">%1$s を削除しますか？</string>
     <string name="storage_remove_body">%1$s を解放します。後でゲームが必要とすれば Steam が再ダウンロードします。</string>
+    <string name="storage_remove_body_steamvr">%1$s を解放します。</string>
     <string name="storage_tool_fex_runtime">Linux x86 ゲームに必要（FEX）</string>
     <string name="storage_tool_arm_runtime">ARM64 Proton に必要</string>
     <string name="storage_tool_redist">ゲームが要求した VC++ と DirectX のインストーラー</string>

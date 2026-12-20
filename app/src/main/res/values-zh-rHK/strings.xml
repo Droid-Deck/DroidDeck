@@ -3506,6 +3506,7 @@
     <string name="storage_remove">移除</string>
     <string name="storage_remove_title">要移除 %1$s 嗎？</string>
     <string name="storage_remove_body">釋放 %1$s。若之後有遊戲需要，Steam 會重新下載。</string>
+    <string name="storage_remove_body_steamvr">釋放 %1$s。</string>
     <string name="storage_tool_fex_runtime">Linux x86 遊戲所需（FEX）</string>
     <string name="storage_tool_arm_runtime">ARM64 Proton 所需</string>
     <string name="storage_tool_redist">遊戲要求的 VC++ 與 DirectX 安裝程式</string>

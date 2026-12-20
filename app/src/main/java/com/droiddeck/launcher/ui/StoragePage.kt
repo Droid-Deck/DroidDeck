@@ -774,7 +774,7 @@ private fun ToolsView(report: StorageReport, sessionRunning: Boolean, onBack: ()
         AlertDialog(
             onDismissRequest = { confirm = null },
             title = { Text(stringResource(R.string.storage_remove_title, t.name)) },
-            text = { Text(toolDetail(t) + "\n\n" + stringResource(R.string.storage_remove_body, gb(t.bytes)), fontSize = 14.sp) },
+            text = { Text(toolDetail(t) + "\n\n" + stringResource(if (t.reason == ToolReason.STEAMVR) R.string.storage_remove_body_steamvr else R.string.storage_remove_body, gb(t.bytes)), fontSize = 14.sp) },
             confirmButton = { FocusText(stringResource(R.string.storage_remove), colors.error) { confirm = null; StorageState.removeTool(ctx, t) { } } },
             dismissButton = {
                 val cancel = remember { FocusRequester() }

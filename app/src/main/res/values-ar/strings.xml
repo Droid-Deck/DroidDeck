@@ -3663,6 +3663,7 @@
     <string name="storage_remove">حذف</string>
     <string name="storage_remove_title">حذف %1$s؟</string>
     <string name="storage_remove_body">يحرر %1$s. سينزّله Steam من جديد إذا احتاجته لعبة.</string>
+    <string name="storage_remove_body_steamvr">يحرّر %1$s.</string>
     <string name="storage_tool_fex_runtime">يلزم لألعاب Linux x86 (FEX)</string>
     <string name="storage_tool_arm_runtime">يلزم لإصدارات Proton لـ ARM64</string>
     <string name="storage_tool_redist">تثبيتات VC++ وDirectX التي تحتاجها الألعاب</string>

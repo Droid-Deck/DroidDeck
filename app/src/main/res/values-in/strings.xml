@@ -3510,6 +3510,7 @@
     <string name="storage_remove">Hapus</string>
     <string name="storage_remove_title">Hapus %1$s?</string>
     <string name="storage_remove_body">Mengosongkan %1$s. Steam akan mengunduhnya lagi jika ada gim yang membutuhkan.</string>
+    <string name="storage_remove_body_steamvr">Mengosongkan %1$s.</string>
     <string name="storage_tool_fex_runtime">Diperlukan untuk gim Linux x86 (FEX)</string>
     <string name="storage_tool_arm_runtime">Diperlukan untuk Proton ARM64</string>
     <string name="storage_tool_redist">Instalan VC++ dan DirectX yang dibutuhkan gim</string>

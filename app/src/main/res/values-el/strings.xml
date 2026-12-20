@@ -3539,6 +3539,7 @@
     <string name="storage_remove">Αφαίρεση</string>
     <string name="storage_remove_title">Αφαίρεση του %1$s;</string>
     <string name="storage_remove_body">Ελευθερώνει %1$s. Το Steam θα το ξανακατεβάσει αν το χρειαστεί κάποιο παιχνίδι.</string>
+    <string name="storage_remove_body_steamvr">Ελευθερώνει %1$s.</string>
     <string name="storage_tool_fex_runtime">Απαραίτητο για παιχνίδια Linux x86 (FEX)</string>
     <string name="storage_tool_arm_runtime">Απαραίτητο για Proton ARM64</string>
     <string name="storage_tool_redist">Εγκαταστάσεις VC++ και DirectX που χρειάζονται τα παιχνίδια</string>

@@ -3539,6 +3539,7 @@
     <string name="storage_remove">हटाएँ</string>
     <string name="storage_remove_title">%1$s हटाएँ?</string>
     <string name="storage_remove_body">%1$s खाली होगा। किसी गेम को ज़रूरत होने पर Steam इसे फिर डाउनलोड करेगा।</string>
+    <string name="storage_remove_body_steamvr">%1$s खाली करता है।</string>
     <string name="storage_tool_fex_runtime">Linux x86 गेम के लिए ज़रूरी (FEX)</string>
     <string name="storage_tool_arm_runtime">ARM64 Proton के लिए ज़रूरी</string>
     <string name="storage_tool_redist">गेम को ज़रूरी VC++ और DirectX इंस्टॉल</string>

@@ -3509,6 +3509,7 @@
     <string name="storage_remove">นำออก</string>
     <string name="storage_remove_title">นำ %1$s ออกหรือไม่</string>
     <string name="storage_remove_body">ล้าง %1$s Steam จะดาวน์โหลดใหม่ถ้ามีเกมต้องการ</string>
+    <string name="storage_remove_body_steamvr">เพิ่มพื้นที่ว่าง %1$s</string>
     <string name="storage_tool_fex_runtime">จำเป็นสำหรับเกม Linux x86 (FEX)</string>
     <string name="storage_tool_arm_runtime">จำเป็นสำหรับ Proton ARM64</string>
     <string name="storage_tool_redist">ตัวติดตั้ง VC++ และ DirectX ที่เกมต้องใช้</string>

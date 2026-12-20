@@ -4087,6 +4087,7 @@
     <string name="storage_remove">Remove</string>
     <string name="storage_remove_title">Remove %1$s?</string>
     <string name="storage_remove_body">Frees %1$s. Steam downloads it again if a game ever asks for it.</string>
+    <string name="storage_remove_body_steamvr">Frees %1$s.</string>
     <string name="storage_tool_fex_runtime">Needed for Linux x86 games (FEX)</string>
     <string name="storage_tool_arm_runtime">Needed by the ARM64 Protons</string>
     <string name="storage_tool_redist">VC++ and DirectX installers games ask for</string>
