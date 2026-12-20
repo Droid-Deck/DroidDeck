@@ -321,9 +321,14 @@ object ComponentUpdater {
             val ls = lines.optJSONObject(key) ?: continue
             val pending = ls.optJSONObject("restoreTargets") ?: continue
             for (id in pending.keys().asSequence().toList()) {
+                fun clearRestore(id: String) {
+                    pending.remove(id)
+                    ls.optJSONObject("restore")?.remove(id)
+                    if ((ls.optJSONObject("restore")?.length() ?: 0) == 0) ls.remove("restore")
+                }
                 val work = pending.optJSONObject(id)
                 if (work == null) {
-                    pending.remove(id)
+                    clearRestore(id)
                     continue
                 }
                 val p = byId[id] ?: continue
@@ -331,16 +336,16 @@ object ComponentUpdater {
                 val from = work.optString("from")
                 val to = work.optString("to")
                 if (work.optString("version") != p.version) {
-                    pending.remove(id)
+                    clearRestore(id)
                     continue
                 }
                 val active = ComponentsManager.activeChoices(context)[id]?.get(comp)
                 if (active?.file == to || (to == ComponentUpdates.ORIGINAL && active == null)) {
-                    pending.remove(id)
+                    clearRestore(id)
                     continue
                 }
                 if (active == null || active.file != from || !active.auto || active.protonVersion != p.version) {
-                    pending.remove(id)
+                    clearRestore(id)
                     continue
                 }
                 val attempted = runCatching {
@@ -354,13 +359,9 @@ object ComponentUpdater {
                 }.onFailure { Log.w(TAG, "retry rollback ${p.name} $key", it) }.getOrDefault(false)
                 val after = ComponentsManager.activeChoices(context)[id]?.get(comp)
                 if (after?.file == to || (to == ComponentUpdates.ORIGINAL && after == null)) {
-                    pending.remove(id)
-                    ls.optJSONObject("restore")?.remove(id)
-                    if ((ls.optJSONObject("restore")?.length() ?: 0) == 0) ls.remove("restore")
+                    clearRestore(id)
                 } else if (after?.file != from || after.protonVersion != p.version) {
-                    pending.remove(id)
-                    ls.optJSONObject("restore")?.remove(id)
-                    if ((ls.optJSONObject("restore")?.length() ?: 0) == 0) ls.remove("restore")
+                    clearRestore(id)
                 } else if (!attempted) {
                     // Keep pending work while the source remains active and a manual choice blocks recovery.
                 }
@@ -368,7 +369,9 @@ object ComponentUpdater {
             if (pending.length() == 0) {
                 ls.remove("restoreTargets")
                 if ((ls.optJSONObject("restore")?.length() ?: 0) == 0 && ls.optString("pendingNote").isNotEmpty()) {
-                    ls.put("note", ls.optString("pendingNote")).remove("pendingNote")
+                    val completedNote = ls.optString("pendingNote")
+                    ls.put("note", completedNote).remove("pendingNote")
+                    notes += completedNote
                 }
             }
         }
@@ -545,6 +548,7 @@ object ComponentUpdater {
                 ls.put("failed", JSONObject(verdict.failed as Map<*, *>))
                 val current = ls.optString("current")
                 val forcedNightlyManaged = comp == "dxvk" && adreno6xx &&
+                    SessionPrefs.componentMode(context, "dxvk") == ComponentUpdates.AUTO &&
                     choices.values.any { selected ->
                         val choice = selected[comp]
                         forcedDxvkLine(choice)?.key == key && choice?.file == current
