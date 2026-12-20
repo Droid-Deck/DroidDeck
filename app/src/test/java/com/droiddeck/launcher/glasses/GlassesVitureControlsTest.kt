@@ -172,16 +172,22 @@ class GlassesVitureControlsTest {
         val session = SpatialTracking.session
         session.reset(42, 1.6f)
         val before = session.originGeneration
+        field("sink").set(null, Glasses.PoseSink { _, _, _, _, _ -> })
+        device.trackingEnabled = true
+        state.value = state.value.copy(tracking = true)
         try {
             device.failRecenter = true
             Glasses.setVitureControl(VitureSdk.CONTROL_CARINA_RECENTER)
             shadowOf(Looper.getMainLooper()).idle()
             assertNotNull(state.value.viture!!.error)
+            assertEquals(before, device.originAtRestart)
             assertEquals(before, session.originGeneration)
             assertFalse(session.needsRecenter)
             device.failRecenter = false
             Glasses.setVitureControl(VitureSdk.CONTROL_CARINA_RECENTER)
             shadowOf(Looper.getMainLooper()).idle()
+            assertEquals(listOf(false, true, false, true), device.trackingRequests)
+            assertEquals(before + 1, device.originAtRestart)
             assertEquals(before + 1, session.originGeneration)
             assertTrue(session.recenterPending)
         } finally {
@@ -336,8 +342,7 @@ class GlassesVitureControlsTest {
         assertFalse(state.value.tracking)
     }
 
-    @Test fun delayedStereoConfirmationClearsFailureForThisDeviceOnly() {
-        prepareUnknownNativeMode()
+    private fun prepareSavedStereoFailure() {
         val usb = Shadow.newInstanceOf(UsbDevice::class.java)
         ReflectionHelpers.setField(usb, "mProductId", 0x1104)
         field("linkDevice").set(null, usb)
@@ -345,6 +350,27 @@ class GlassesVitureControlsTest {
         prefs.edit().putStringSet("sbsFailed", setOf("1104", "1019")).commit()
         state.value = state.value.copy(width = 3840, sbsSupport = GlassesState.SBS_FAILS, supportsDisplayModeControl = true)
         device.nativeDisplay = 0x37
+    }
+
+    @Test fun initialReadUsesCurrentWidthEvenWhenSteamVrHandoffReadsAgain() {
+        prepareSavedStereoFailure()
+        state.value = state.value.copy(vrActive = true)
+        device.nativeDof = 2f
+
+        Glasses::class.java.getDeclaredMethod("readVitureDevice", VitureDeviceLink::class.java,
+            VitureDeviceState::class.java, Boolean::class.javaPrimitiveType, Int::class.javaPrimitiveType)
+            .apply { isAccessible = true }.invoke(Glasses, device, null, true, 1920)
+
+        assertEquals(2, device.stateReads)
+        assertFalse(state.value.sbs)
+        assertEquals(GlassesState.SBS_FAILS, state.value.sbsSupport)
+        val prefs = RuntimeEnvironment.getApplication().getSharedPreferences("glasses", Context.MODE_PRIVATE)
+        assertEquals(setOf("1104", "1019"), prefs.getStringSet("sbsFailed", null))
+    }
+
+    @Test fun delayedStereoConfirmationClearsFailureForThisDeviceOnly() {
+        prepareUnknownNativeMode()
+        prepareSavedStereoFailure()
         finishInitialization()
         assertFalse(state.value.can3d)
         device.nativeMode = 1f
@@ -352,6 +378,7 @@ class GlassesVitureControlsTest {
         assertTrue(state.value.sbs)
         assertTrue(state.value.can3d)
         assertEquals(GlassesState.SBS_WORKS, state.value.sbsSupport)
+        val prefs = RuntimeEnvironment.getApplication().getSharedPreferences("glasses", Context.MODE_PRIVATE)
         assertEquals(setOf("1019"), prefs.getStringSet("sbsFailed", null))
     }
 
@@ -431,6 +458,7 @@ class GlassesVitureControlsTest {
         var stateReads = 0
         var trackingDuringRead: Boolean? = null
         var trackingBeforeRestart: Boolean? = null
+        var originAtRestart = -1L
         val trackingRequests = mutableListOf<Boolean>()
         val controls = mutableListOf<Pair<Int, Float>>()
         val displays = mutableListOf<Int>()
@@ -465,7 +493,10 @@ class GlassesVitureControlsTest {
             VitureProtocol.MSG_IMU -> {
                 val enabled = payload[0].toInt() != 0
                 trackingRequests += enabled
-                if (enabled) trackingBeforeRestart = Glasses.state.value.tracking
+                if (enabled) {
+                    trackingBeforeRestart = Glasses.state.value.tracking
+                    originAtRestart = SpatialTracking.session.originGeneration
+                }
                 trackingEnabled = enabled && !failStart
                 if (enabled) !failStart else !failStop
             }

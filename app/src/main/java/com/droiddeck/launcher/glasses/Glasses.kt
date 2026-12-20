@@ -474,9 +474,9 @@ object Glasses {
                 VitureSdk.CONTROL_NATIVE_MODE, VitureSdk.CONTROL_NATIVE_DISPLAY -> old.copy(displaySelected = true)
                 else -> old
             }
+            if (command == VitureSdk.CONTROL_CARINA_RECENTER) SpatialTracking.invalidateOrigin(_settings.value.eyeHeightCm / 100f)
             readVitureDevice(sdk, next.copy(busy = false, error = null), allowHandoff)
             if (command == VitureSdk.CONTROL_FILM) update { it.copy(sunblock = null) }
-            if (command == VitureSdk.CONTROL_CARINA_RECENTER) SpatialTracking.invalidateOrigin(_settings.value.eyeHeightCm / 100f)
             if (originReset) SpatialTracking.recenter(false)
             if (command == VitureSdk.CONTROL_NATIVE_MODE || command == VitureSdk.CONTROL_NATIVE_DISPLAY) {
                 modeState.manualDisplayAccepted()
@@ -491,14 +491,14 @@ object Glasses {
     }
 
     private fun readVitureDevice(sdk: VitureDeviceLink, previous: VitureDeviceState? = _state.value.viture,
-        allowHandoff: Boolean = true) {
+        allowHandoff: Boolean = true, width: Int = _state.value.width) {
         val device = VitureDeviceState.read(sdk, previous, (model as? VitureProtocol.Model)?.family)
         if (link !== sdk) return
-        val stereo = isStereoDisplay(_state.value.width, device)
+        val stereo = isStereoDisplay(width, device)
         if (stereo) confirmStereo(linkDevice?.productId)
         publish { it.copy(viture = device, brightnessMax = device.brightnessMax ?: it.brightnessMax,
             volumeMax = device.volumeMax ?: it.volumeMax, hasSunblock = (device.filmMax ?: 0) > 0,
-            sbs = stereo, switching3d = modeState.pendingStereo,
+            width = width, sbs = stereo, switching3d = modeState.pendingStereo,
             sunblock = device.film?.let { voltage -> voltage > 0 } ?: it.sunblock) }
         syncVitureTracking(device, allowHandoff)
     }
@@ -784,7 +784,7 @@ object Glasses {
         val width = mode?.physicalWidth ?: 0
         val height = mode?.physicalHeight ?: 0
         if (controllable && device != null && !permitted && (ask || !asked) && _state.value.permission != Permission.ASKING) askPermission(device)
-        if (device != null && permitted && link == null) openLink(device)
+        if (device != null && permitted && link == null) openLink(device, width)
         val m = if (link is VitureV2Link) VitureProtocol.model(VitureProtocol.PRO2_PRODUCT_ID, null) else detected
         model = m
         val sbsByDisplay = isStereoDisplay(width, _state.value.viture)
@@ -945,7 +945,7 @@ object Glasses {
         return if (sdkAvailable) null else openLegacy()
     }
 
-    private fun openLink(device: UsbDevice) {
+    private fun openLink(device: UsbDevice, width: Int) {
         val generation = ++linkGeneration
         val spatial = steamVrSpatialGate.spatialEnabled(_settings.value.positionalTracking, SystemClock.uptimeMillis())
         calibrationKey = calibrationStore.key(device.vendorId, device.productId,
@@ -988,7 +988,7 @@ object Glasses {
         autoModeSent = false
         Log.i(TAG, "opened ${model?.name} pid=0x%04X imu=%s".format(device.productId, opened.hasImu))
         publish { it.copy(connected = opened.ready, controlError = null, poseReadFailed = false) }
-        if (opened is VitureSdkLink) readVitureDevice(opened)
+        if (opened is VitureSdkLink) readVitureDevice(opened, width = width)
         listOf(VitureProtocol.MSG_GET_BRIGHTNESS, VitureProtocol.MSG_GET_VOLUME, VitureProtocol.MSG_GET_DISPLAY).forEachIndexed { i, msg ->
             handler.postDelayed({ if (link === opened) opened.send(msg) }, VitureLink.COMMAND_GAP_MS * (i + 1))
         }

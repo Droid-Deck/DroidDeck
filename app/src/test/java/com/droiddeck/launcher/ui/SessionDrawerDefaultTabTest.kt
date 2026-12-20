@@ -123,6 +123,12 @@ class SessionDrawerDefaultTabTest {
         assertEquals(SessionDrawerPage.VR, drawerPage(activity))
 
         setDrawerOpen(activity, false)
+        setDrawerPage(activity, SessionDrawerPage.SESSION)
+        ReflectionHelpers.callInstanceMethod<Unit>(activity, "openGlassesSettings")
+        assertTrue(drawerOpen(activity))
+        assertEquals(SessionDrawerPage.VR, drawerPage(activity))
+
+        setDrawerOpen(activity, false)
         val agentHost = ReflectionHelpers.getField<AgentDrawer.Host>(activity, "agentDrawerHost")
         agentHost.drawer(open = true, page = "display")
         assertTrue(drawerOpen(activity))
