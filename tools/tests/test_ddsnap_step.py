@@ -78,7 +78,7 @@ class DdsnapStepTest(unittest.TestCase):
             subprocess.run(["cc", "-O2", "-Wall", "-Werror", "-I", str(SNAPSHOT), "-x", "c", "-", "-o", str(exe)],
                            input=HARNESS, text=True, check=True)
             for blocked, pending, fail in [(0, 0, 0), (1, 0, 0), (1, signal.SIGUSR1, 0),
-                                           (1, signal.SIGTRAP, 0), (1, 0, 1)]:
+                                           (0, signal.SIGTRAP, 0), (1, signal.SIGTRAP, 0), (1, 0, 1)]:
                 with self.subTest(blocked=blocked, pending=pending, fail=fail):
                     result = subprocess.run([exe, str(blocked), str(int(pending)), str(fail)], timeout=15)
                     if result.returncode == 77:

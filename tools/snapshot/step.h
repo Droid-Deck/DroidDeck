@@ -30,7 +30,7 @@ static int step_stopped(pid_t tid, int *status) {
     } while (stopped < 0 && errno == EINTR);
     if (stopped == tid && WIFSTOPPED(*status)) {
       result = WSTOPSIG(*status) == SIGTRAP;
-      if (result && mask != during) {
+      if (result) {
         siginfo_t info;
         result = ptrace(PTRACE_GETSIGINFO, tid, 0, &info) == 0 ? step_trap(&info) : -1;
       }
