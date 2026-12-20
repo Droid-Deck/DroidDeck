@@ -38,6 +38,12 @@ object NoSteamLaunch {
         else -> null
     }?.takeIf { it.isNotEmpty() && GameEnvironment.validScope(it) }
 
+    fun sessionScope(
+        program: String?, args: List<String>, gameId: String?,
+        battleNetTitle: (String) -> String? = { null },
+    ): String? = scopeOf(program, args, battleNetTitle)
+        ?: gameId?.takeIf { it.isNotEmpty() && GameEnvironment.validScope(it) }
+
     fun battleNetTitleScope(context: Context, code: String): String? =
         AddedGames.scan(context).firstOrNull { game ->
             game.source == com.droiddeck.launcher.stores.Store.BATTLENET.id &&

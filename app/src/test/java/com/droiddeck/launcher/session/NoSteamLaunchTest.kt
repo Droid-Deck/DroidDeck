@@ -109,4 +109,17 @@ class NoSteamLaunchTest {
         assertNull(NoSteamLaunch.nameFor("/usr/bin/retroarch", emptyList()))
         assertNull(NoSteamLaunch.nameFor(NoSteamLaunch.PROTON_RUN, listOf("/x/a.exe")))
     }
+
+    @Test fun theSessionScopeUsesTheLaunchedGameWhenNoSteamScopeIsAbsent() {
+        assertEquals(
+            com.droiddeck.launcher.runtime.BattleNet.APP_ID.toString(),
+            NoSteamLaunch.sessionScope(null, emptyList(), com.droiddeck.launcher.runtime.BattleNet.APP_ID.toString()),
+        )
+        assertEquals(
+            "413150",
+            NoSteamLaunch.sessionScope(NoSteamLaunch.PROTON_RUN, listOf("--app", "413150"), "999"),
+        )
+        assertNull(NoSteamLaunch.sessionScope(null, emptyList(), null))
+        assertNull(NoSteamLaunch.sessionScope(null, emptyList(), "../bad"))
+    }
 }
