@@ -2525,6 +2525,8 @@ static int ddh_app_group(pid_t pgid) {
 // and a signal to GROUP also goes to the group the program leads.
 #define DDH_GROUPS "/run/droiddeck-handoff-groups"
 
+extern long dd_pid_start(int, long) __attribute__((weak));
+
 static long ddh_start_time(pid_t pid) {
     char path[64], stat[512];
     // its main thread's, which is the process's: an emulator (qemu-user) answers /proc/<own pid>/stat
@@ -2540,7 +2542,8 @@ static long ddh_start_time(pid_t pid) {
     char *p = strrchr(stat, ')');
     // starttime is field 22; after ") " comes field 3
     for (int field = 2; p && field < 22; field++) p = strchr(p + 1, ' ');
-    return p ? atol(p + 1) : -1;
+    long live = p ? atol(p + 1) : -1;
+    return dd_pid_start ? dd_pid_start(pid, live) : live;
 }
 
 // The group a process stands for: its worker's (DDH_PGID) while it is in the group its worker leads.
@@ -2605,6 +2608,7 @@ static int ddh_parent_lives(pid_t parent, long child_start) {
     if (!s || s[1] != ' ' || s[2] == 'Z' || s[2] == 'X') return 0;
     for (int field = 2; s && field < 22; field++) s = strchr(s + 1, ' ');
     long start = s ? atol(s + 1) : -1;
+    if (dd_pid_start) start = dd_pid_start(parent, start);
     return !(start >= 0 && child_start >= 0 && start > child_start);
 }
 
