@@ -30,6 +30,7 @@ if(NOT DDFG_SHADER_INCLUDE_DIR)
 endif()
 
 set(DDFG_SPV "${CMAKE_CURRENT_BINARY_DIR}/ddfg_synth_fallback.spv")
+set(DDFG_DEPFILE "${CMAKE_CURRENT_BINARY_DIR}/ddfg_synth_fallback.d")
 if(DDFG_SHADER MATCHES "\\.spv$")
   add_custom_command(
     OUTPUT "${DDFG_SPV}"
@@ -39,12 +40,18 @@ if(DDFG_SHADER MATCHES "\\.spv$")
     VERBATIM
     COMMENT "Validating the unmodified upstream DDFG SPIR-V")
 else()
+  # Compile a build-directory copy so the snapshot directory cannot shadow
+  # sibling includes from the selected baseline include context.
+  set(DDFG_SHADER_INPUT "${CMAKE_CURRENT_BINARY_DIR}/ddfg_shader_input.comp")
+  configure_file("${DDFG_SHADER}" "${DDFG_SHADER_INPUT}" COPYONLY)
   add_custom_command(
     OUTPUT "${DDFG_SPV}"
     COMMAND "${DDFG_GLSLANG_VALIDATOR}" -V --target-env vulkan1.1 -S comp
-            "-I${DDFG_SHADER_INCLUDE_DIR}" -o "${DDFG_SPV}" "${DDFG_SHADER}"
+            -M -MF "${DDFG_DEPFILE}" "-I${DDFG_SHADER_INCLUDE_DIR}"
+            -o "${DDFG_SPV}" "${DDFG_SHADER_INPUT}"
     COMMAND "${DDFG_SPIRV_VAL}" --target-env vulkan1.1 "${DDFG_SPV}"
     DEPENDS "${DDFG_SHADER}"
+    DEPFILE "${DDFG_DEPFILE}"
     VERBATIM
     COMMENT "Compiling and validating the fork DDFG GLSL shader")
 endif()
