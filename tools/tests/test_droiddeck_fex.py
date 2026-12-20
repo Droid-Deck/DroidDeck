@@ -1807,6 +1807,93 @@ class GameEnvironmentTest(FexTestCase):
         self.assertEqual(launched["FEX_SMCCHECKS"], "mtrack")
         self.assertEqual(started["FEX_SMCCHECKS"], "none")
 
+    def pe(self, machine):
+        image = bytearray(0x48)
+        image[0:2] = b"MZ"
+        struct.pack_into("<I", image, 60, 0x40)
+        image[0x40:0x44] = b"PE\0\0"
+        struct.pack_into("<H", image, 0x44, machine)
+        return bytes(image)
+
+    def x86_64_proton_and_prefix(self):
+        proton = self.write(self.tmp / "DroidDeck-Proton x86-64/proton", "#!/usr/bin/python3\n", 0o755)
+        wine = proton.parent / "files/lib/wine"
+        (wine / "x86_64-unix").mkdir(parents=True)
+        (wine / "i386-windows").mkdir(parents=True)
+        builtin = self.write(wine / "x86_64-windows/dinput8.dll", self.pe(0x8664))
+        compat = self.tmp / "compatdata/553850"
+        dll = self.write(compat / "pfx/drive_c/windows/system32/dinput8.dll", self.pe(0xAA64))
+        game = self.write(self.tmp / "Helldivers 2/bin/helldivers2.exe")
+        config = self.write(self.tmp / "game-environment.json", json.dumps({"version": 1}))
+        env = {"SteamAppId": "553850", "STEAM_COMPAT_DATA_PATH": str(compat) + "/"}
+        return [str(proton), "waitforexitandrun", str(game)], env, config, builtin, dll
+
+    def start_proton(self, proton, env, config):
+        log = io.StringIO()
+        with mock.patch.dict(G, {"launch": mock.Mock(return_value=0), "GAME_ENVIRONMENT": str(config)}), \
+                mock.patch.dict(os.environ, env, clear=True), contextlib.redirect_stderr(log):
+            FEX["main"](["proton"] + proton)
+            args, kwargs = G["launch"].call_args
+            kwargs["ready"]()
+        return args[1], log.getvalue()
+
+    def test_the_proton_route_puts_this_protons_system_dlls_back_in_the_prefix(self):
+        proton, env, config, builtin, dll = self.x86_64_proton_and_prefix()
+        _, log = self.start_proton(proton, env, config)
+        self.assertTrue(dll.is_symlink())
+        self.assertTrue(os.path.samefile(dll, builtin))
+        self.assertEqual(dll.with_name("dinput8.dll.foreign-arch").read_bytes(), self.pe(0xAA64))
+        self.assertIn("system32/dinput8.dll (machine 0xaa64)", log)
+
+    def test_the_prefix_the_game_settings_choose_is_the_one_repaired(self):
+        proton, env, config, builtin, dll = self.x86_64_proton_and_prefix()
+        chosen = self.tmp / "profile/553850"
+        chosen_dll = self.write(chosen / "pfx/drive_c/windows/system32/dinput8.dll", self.pe(0xAA64))
+        config.write_text(json.dumps({"version": 1, "games": {"553850": {"STEAM_COMPAT_DATA_PATH": str(chosen)}}}))
+        started, _ = self.start_proton(proton, env, config)
+        self.assertEqual(str(chosen), started["STEAM_COMPAT_DATA_PATH"])
+        self.assertTrue(os.path.samefile(chosen_dll, builtin))
+        self.assertFalse(dll.is_symlink())
+        self.assertEqual(dll.read_bytes(), self.pe(0xAA64))
+
+    def test_unreadable_game_settings_still_repair_the_prefix(self):
+        proton, env, config, builtin, dll = self.x86_64_proton_and_prefix()
+        config.write_text("{")
+        _, log = self.start_proton(proton, env, config)
+        self.assertIn("game settings were not applied", log)
+        self.assertTrue(os.path.samefile(dll, builtin))
+
+    def test_the_prefix_is_repaired_only_once_fex_is_ready(self):
+        proton = self.write(self.tmp / "Proton x86-64/proton", "#!/usr/bin/python3\n", 0o755)
+        ready = mock.Mock()
+        with mock.patch.dict(G, {"prepare": mock.Mock(return_value=None)}), contextlib.redirect_stderr(io.StringIO()):
+            self.assertEqual(126, G["launch"]([str(proton), "waitforexitandrun"], {}, "on", keep_compat=True, ready=ready))
+        ready.assert_not_called()
+        with mock.patch.dict(G, {"prepare": mock.Mock(return_value={"bin": "/fex"}),
+                                 "guest_environment": mock.Mock(return_value={}), "elf_arch": mock.Mock(return_value="x86_64")}), \
+                mock.patch("os.execve", side_effect=lambda *a: ready.started()) as execve, \
+                contextlib.redirect_stderr(io.StringIO()):
+            G["launch"]([str(proton), "waitforexitandrun"], {}, "on", keep_compat=True, ready=ready)
+        self.assertEqual(["call()", "call.started()"], [str(c) for c in ready.mock_calls])
+        execve.assert_called_once()
+
+    def test_a_path_query_through_proton_leaves_the_prefix_alone(self):
+        proton, env, config, builtin, dll = self.x86_64_proton_and_prefix()
+        with mock.patch.dict(G, {"launch": mock.Mock(return_value=0), "GAME_ENVIRONMENT": str(config)}), \
+                mock.patch.dict(os.environ, env, clear=True), contextlib.redirect_stderr(io.StringIO()):
+            FEX["main"](["proton", proton[0], "getcompatpath", "C:\\"])
+            self.assertIsNone(G["launch"].call_args[1]["ready"])
+
+    def test_a_steam_launch_leaves_the_prefix_alone(self):
+        proton, env, config, builtin, dll = self.x86_64_proton_and_prefix()
+        with mock.patch.dict(G, {"launch": mock.Mock(return_value=0), "GAME_ENVIRONMENT": str(config)}), \
+                mock.patch.dict(os.environ, env, clear=True), contextlib.redirect_stderr(io.StringIO()):
+            FEX["main"](["steam", "waitforexitandrun"] + proton[2:])
+            self.assertNotIn("ready", G["launch"].call_args[1])
+        self.assertFalse(dll.is_symlink())
+        self.assertEqual(dll.read_bytes(), self.pe(0xAA64))
+
+
 
 if __name__ == "__main__":
     unittest.main()

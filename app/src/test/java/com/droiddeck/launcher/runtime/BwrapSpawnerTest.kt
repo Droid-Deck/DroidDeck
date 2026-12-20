@@ -132,6 +132,28 @@ class BwrapSpawnerPlanTest {
         runtime.deleteRecursively()
     }
 
+    @Test fun anEnvToolStoredAsALinkStandInKeepsItsOwnName() {
+        val bin = File(dir, "usr/bin").apply { mkdirs() }
+        val coreutils = File(bin, "coreutils").apply { writeText("multicall") }
+        val env = File(bin, "env")
+        assertTrue(LinuxRuntimeInstaller.l2sLink(coreutils, env))
+        val program = env.canonicalFile
+        assertTrue(program.name.startsWith(".l2s.coreutils"))
+        val plan = BwrapSpawner.Plan(dir, listOf(Bind(env.path, "/run/droiddeck-fex/bin/env")), "/",
+            listOf("/run/droiddeck-fex/bin/FEX", "/usr/bin/ldconfig"), mapOf("A" to "1"), "/run/droiddeck-fex/bin/env")
+        val loader = File(dir, "usr/lib/ld-linux-aarch64.so.1")
+        assertEquals(listOf(loader.path, "--argv0", "env", program.path, "-i", "A=1", "/run/droiddeck-fex/bin/FEX", "/usr/bin/ldconfig"),
+            BwrapSpawner.envToolLaunch(loader, program, plan))
+    }
+
+    @Test fun anEnvToolStoredAsAPlainFileStartsAsBefore() {
+        val program = File(dir, "usr/bin/env").apply { parentFile?.mkdirs(); writeText("env") }
+        val plan = BwrapSpawner.Plan(dir, emptyList(), "/", listOf("/app/bin/game"), emptyMap())
+        val loader = File(dir, "usr/lib/ld-linux-aarch64.so.1")
+        assertEquals(listOf(loader.path, "--argv0", "env", program.canonicalPath, "-i", "/app/bin/game"),
+            BwrapSpawner.envToolLaunch(loader, program.canonicalFile, plan))
+    }
+
     private fun op(vararg pairs: Pair<String, Any>) = JSONObject().apply { pairs.forEach { (k, v) -> put(k, v) } }
 
     private fun request(vararg ops: JSONObject) = JSONObject()

@@ -175,11 +175,20 @@ object CompositorHost {
             postVsync(generation)
             return
         }
-        vsyncHandler.post { postVsync(generation) }
+        vsyncHandler.post {
+            synchronized(this) {
+                if (!vsyncRunning || generation != vsyncGeneration) return@post
+                if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU || !WaylandCompositor.nativeStartVsync()) {
+                    postVsync(generation)
+                }
+            }
+        }
     }
 
     private fun pauseVsync() {
         vsyncRunning = false
+        ++vsyncGeneration
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) WaylandCompositor.nativeStopVsync()
     }
 
     @Synchronized
