@@ -993,15 +993,18 @@ NOT_GAMES = frozenset((
 ))
 
 
-def libraries(steam_root):
+def registered_libraries(steam_root):
     found = [steam_root]
     try:
         with open(os.path.join(steam_root, "steamapps", "libraryfolders.vdf"), encoding="utf-8", errors="replace") as f:
             found += [path.replace("\\\\", "\\") for path in re.findall(r'"path"\s+"((?:[^"\\]|\\.)*)"', f.read())]
     except OSError:
         pass
-    found.append(LIBRARY + "-sd")
     return list(dict.fromkeys(found))
+
+
+def libraries(steam_root):
+    return list(dict.fromkeys([*registered_libraries(steam_root), LIBRARY + "-sd"]))
 
 
 def installed_apps(steam_root):

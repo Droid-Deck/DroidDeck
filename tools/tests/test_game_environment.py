@@ -1027,6 +1027,24 @@ class LegacySteamLoaderTest(unittest.TestCase):
       self.assertFalse(staged)
       self.assertEqual([other], list(other.parent.iterdir()))
 
+  def test_implicit_sd_discovery_is_not_registration_for_legacy_staging(self):
+    client = self.client.parent / "native"
+    (client / "steamapps").mkdir(parents=True)
+    (client / "legacycompat").mkdir()
+    shutil.copyfile(self.source, client / "legacycompat/Steam.dll")
+    sd = self.client.rename(self.client.with_name("library-sd"))
+    program = sd / self.program.relative_to(self.client)
+    env = dict(self.env, STEAM_COMPAT_INSTALL_PATH=str(program.parent))
+    libraries = COMPAT["libraries"]
+    with patch.dict(libraries.__globals__, LIBRARY=str(sd.with_name("library"))), \
+        patch("runpy.run_path", return_value=COMPAT), patch.dict(os.environ, STEAM_COMPAT_CLIENT_INSTALL_PATH=str(client)):
+      self.assertIn(str(sd), libraries(str(client)))
+      with MODULE["legacy_steam_dll"]([*self.command[:2], str(program)], env) as staged:
+        self.assertFalse(staged)
+      (client / "steamapps/libraryfolders.vdf").write_text(f'"libraryfolders" {{ "1" {{ "path" "{sd}" }} }}')
+      with MODULE["legacy_steam_dll"]([*self.command[:2], str(program)], env) as staged:
+        self.assertTrue(staged)
+
   def test_manifest_must_identify_only_this_install_and_executable(self):
     original = self.manifest.read_text()
     self.manifest.unlink()
