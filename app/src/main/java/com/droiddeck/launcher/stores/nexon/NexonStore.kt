@@ -10,7 +10,6 @@ import com.droiddeck.launcher.stores.StoreAccounts
 import com.droiddeck.launcher.stores.StoreBackend
 import com.droiddeck.launcher.stores.StoreShelves
 import com.droiddeck.launcher.stores.StoresState
-import org.json.JSONObject
 import java.io.File
 
 object NexonBackend : StoreBackend {
@@ -19,8 +18,6 @@ object NexonBackend : StoreBackend {
     override fun signIn(context: Context) {
         val app = context.applicationContext
         Thread({
-            StoreAccounts.write(app, store, JSONObject().put("display_name", store.label))
-            StoresState.refresh(app)
             SetupDownload.openOrFetch(app, Nexon.CLIENT)
         }, "nexon-sign-in").start()
     }

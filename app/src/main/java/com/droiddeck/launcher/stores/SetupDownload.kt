@@ -15,11 +15,25 @@ import java.net.HttpURLConnection
 import java.net.URL
 import java.util.concurrent.atomic.AtomicBoolean
 
-internal class SetupDownload(private val app: Context, private val client: WindowsClient) : DownloadQueue.DownloadJob {
+internal class SetupDownload(
+    private val app: Context,
+    private val client: WindowsClient,
+) : DownloadQueue.DownloadJob {
     private val cancelled = AtomicBoolean(false)
     @Volatile private var connection: HttpURLConnection? = null
 
     override fun run(handle: DownloadQueue.JobHandle): String? {
+        try {
+            val result = download(handle)
+            settle(app, client, result != null)
+            return result
+        } catch (t: Throwable) {
+            settle(app, client, false)
+            throw t
+        }
+    }
+
+    private fun download(handle: DownloadQueue.JobHandle): String? {
         handle.stage(DownloadStage.DOWNLOAD)
         if (!LinuxRuntime.isInstalled(app)) throw IllegalStateException(app.getString(R.string.epic_client_no_runtime))
         val file = client.setup(app)
@@ -95,6 +109,7 @@ internal class SetupDownload(private val app: Context, private val client: Windo
         fun openOrFetch(app: Context, client: WindowsClient) {
             if (client.installed(app) || WindowsClient.setupReady(client.setup(app))) {
                 client.open()
+                settle(app, client, true)
                 return
             }
             StoresState.post {
@@ -105,6 +120,14 @@ internal class SetupDownload(private val app: Context, private val client: Windo
                 )
                 DownloadQueue.enqueue(app, entry) { SetupDownload(app, client) }
                 StoresState.openDownloads = true
+            }
+        }
+
+        internal fun settle(app: Context, client: WindowsClient, success: Boolean) {
+            if (client.store == Store.NEXON) {
+                if (success) StoreAccounts.write(app, client.store, org.json.JSONObject().put("display_name", client.store.label))
+                else StoreAccounts.clear(app, client.store)
+                StoresState.refresh(app)
             }
         }
     }
