@@ -243,11 +243,19 @@ class SessionSnapshotsTest {
     }
 
     @Test fun anInterruptedDumpCannotPublishARetryWithTemporaryThreadState() {
+        val fresh = File(base, "test.new").apply { mkdirs() }
+        for (exit in listOf(null, 137)) {
+            assertFalse(SessionSnapshots.dumpFailure(exit, "", fresh).final)
+        }
+        assertTrue(SessionSnapshots.dumpFailure(77, "", fresh).final)
+        File(fresh, "objects.data").createNewFile()
         for (exit in listOf(null, 137, 77)) {
-            val interrupted = SessionSnapshots.dumpFailure(exit, "")
+            val interrupted = SessionSnapshots.dumpFailure(exit, "", fresh)
             assertFalse(interrupted.untouched)
             assertTrue(interrupted.final)
         }
+        assertFalse(SessionSnapshots.dumpFailure(75, "", fresh).final)
+        assertFalse(SessionSnapshots.dumpFailure(1, "", fresh).final)
     }
 
     @Test fun aSaveWithTooLittleStorageIsRefusedBeforeAnythingIsStopped() {

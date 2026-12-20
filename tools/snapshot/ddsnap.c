@@ -2516,9 +2516,10 @@ static int cmd_dump(const char *dir, int kill_after, pid_t *roots, int nroots) {
   read_clock_shift(set.shift_ns);
   set.mono_ns = clock_ns(CLOCK_MONOTONIC) + set.shift_ns[0];
   set.boot_ns = clock_ns(CLOCK_BOOTTIME) + set.shift_ns[1];
+  // SessionSnapshots can retry an interrupted dump only if this file is still absent.
+  objdata = open_out(dir, "objects.data");
   step_all_to_calls(list, count);
   note_shared_files(list, count);
-  objdata = open_out(dir, "objects.data");
   stopped = clock_ns(CLOCK_MONOTONIC);
   for (int i = 0; i < count; i++) {
     struct snap_proc *p = &procs[i];

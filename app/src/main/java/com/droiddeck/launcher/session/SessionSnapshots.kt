@@ -6,6 +6,7 @@ import com.droiddeck.launcher.runtime.LinuxRuntime
 import com.droiddeck.launcher.runtime.NativeGuest
 import org.json.JSONObject
 import java.io.File
+import java.nio.file.Files
 import java.util.concurrent.TimeUnit
 
 /**
@@ -337,14 +338,15 @@ object SessionSnapshots {
         Failure("not enough storage to freeze: ${usableBytes shr 20} MB free, ${MIN_FREE_BYTES shr 20} MB needed", untouched = true, final = true)
 
     /** Why a ddsnap dump that ended with [exit] (null: timed out) failed, from its [output]. */
-    internal fun dumpFailure(exit: Int?, output: String): Failure {
+    internal fun dumpFailure(exit: Int?, output: String, fresh: File? = null): Failure {
         val why = output.lines().lastOrNull { it.startsWith("ddsnap:") } ?: "exit ${exit ?: "timeout"}"
-        // A killed dumper may have left a thread with the temporary mask or registers of a single-step.
-        val interrupted = exit == null || exit >= 128 || exit == DDSNAP_INCOMPLETE
+        // ddsnap creates objects.data before it can change a thread's mask or registers for a step.
+        val killedDuringDump = (exit == null || exit >= 128) &&
+            (fresh == null || !Files.notExists(File(fresh, "objects.data").toPath()))
         return Failure(
             why,
             untouched = exit == DDSNAP_UNTOUCHED || exit == DDSNAP_REFUSED,
-            final = interrupted || exit == DDSNAP_REFUSED,
+            final = killedDuringDump || exit == DDSNAP_INCOMPLETE || exit == DDSNAP_REFUSED,
         )
     }
 
@@ -437,8 +439,8 @@ object SessionSnapshots {
         output.lines().filter { it.startsWith("ddsnap:") || it.contains("GPU state") }.forEach { Log.i(TAG, it) }
         runCatching { File(base, "dump.log").writeText(output.toString()) }
         if (!finished || process.exitValue() != 0) {
+            val failure = dumpFailure(if (finished) process.exitValue() else null, output.toString(), fresh)
             fresh.deleteRecursively()
-            val failure = dumpFailure(if (finished) process.exitValue() else null, output.toString())
             Log.w(TAG, "saving the session failed after $ms ms: ${failure.why}")
             return failure
         }
