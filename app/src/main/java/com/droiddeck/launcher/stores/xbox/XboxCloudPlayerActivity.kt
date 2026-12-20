@@ -361,10 +361,13 @@ class XboxCloudPlayerActivity : ComponentActivity() {
                             val page = menuPage
                             XboxCloudSettingsPanel(current, regions, live = true, section = page, restoreRow = lastRow[page] ?: 0,
                                 onRowFocused = { lastRow[page] = it }, startedWith = startedWith) { changed ->
-                                current = changed
-                                settings = changed
-                                XboxCloudSettings.save(this@XboxCloudPlayerActivity, changed)
-                                web?.evaluateJavascript("window.__ddApply && window.__ddApply(${JSONObject.quote(pageSettings(changed))})", null)
+                                if (XboxCloudSettings.save(this@XboxCloudPlayerActivity, changed)) {
+                                    current = changed
+                                    settings = changed
+                                    web?.evaluateJavascript("window.__ddApply && window.__ddApply(${JSONObject.quote(pageSettings(changed))})", null)
+                                } else {
+                                    android.widget.Toast.makeText(this@XboxCloudPlayerActivity, "Could not save Xbox Cloud settings", android.widget.Toast.LENGTH_SHORT).show()
+                                }
                             }
                         }
                     }

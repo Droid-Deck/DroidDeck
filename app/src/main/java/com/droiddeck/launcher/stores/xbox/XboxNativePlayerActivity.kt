@@ -627,7 +627,7 @@ class XboxNativePlayerActivity : ComponentActivity() {
                                     XboxNativeVideo.FG_LSFG, XboxNativeVideo.FG_LSFG3, XboxNativeVideo.FG_LSFG4 ->
                                         "Lossless Scaling frame generation from the Steam installation; the frame-rate target caps the output"
                                     else -> "Show the stream's own frames only"
-                                }, choices[i]) { current = current.copy(frameGen = mode); setFrameGen(mode) }
+                                }, choices[i]) { if (setFrameGen(mode)) current = current.copy(frameGen = mode) }
                             }
                             if (!lsfg) androidx.compose.material3.Text("LSFG appears here once Lossless Scaling is installed through Steam.",
                                 style = androidx.compose.material3.MaterialTheme.typography.bodySmall, color = cs.onSurfaceVariant,
@@ -639,8 +639,7 @@ class XboxNativePlayerActivity : ComponentActivity() {
                             XboxCloudSettingsPanel(current, regionNames, live = true, section = "latency", restoreRow = null,
                                 startedWith = startedWith) { changed ->
                                 val before = current
-                                current = changed
-                                applyLive(before, changed)
+                                if (applyLive(before, changed)) current = changed
                             }
                             XboxMenuEntry("Restart the stream with these settings",
                                 "Ends this cloud session and starts a new one; the game restarts, unsaved progress is lost.") { restartStream() }
@@ -653,8 +652,7 @@ class XboxNativePlayerActivity : ComponentActivity() {
                             XboxCloudSettingsPanel(current, regions, live = true, section = page, restoreRow = lastRow[page] ?: 0,
                                 onRowFocused = { lastRow[page] = it }, startedWith = startedWith) { changed ->
                                 val before = current
-                                current = changed
-                                applyLive(before, changed)
+                                if (applyLive(before, changed)) current = changed
                             }
                         }
                     }
@@ -667,13 +665,17 @@ class XboxNativePlayerActivity : ComponentActivity() {
         view.requestFocus()
     }
 
-    private fun applyLive(before: XboxCloudSettings, changed: XboxCloudSettings) {
+    private fun applyLive(before: XboxCloudSettings, changed: XboxCloudSettings): Boolean {
+        if (!XboxCloudSettings.save(this, changed)) {
+            android.widget.Toast.makeText(this, "Could not save Xbox Cloud settings", android.widget.Toast.LENGTH_SHORT).show()
+            return false
+        }
         settings = changed
-        XboxCloudSettings.save(this, changed)
-        if (changed.frameGen != before.frameGen) setFrameGen(changed.frameGen)
+        if (changed.frameGen != before.frameGen) applyFrameGen()
         else if (changed.zeroCopy != before.zeroCopy) applyRoute()
         if (changed.fpsTarget != before.fpsTarget) { applyDisplayRate(changed.fpsTarget); video?.setFpsTarget(changed.fpsTarget); applyRoute() }
         applyOverlay()
+        return true
     }
 
     private fun zeroCopyWanted(s: XboxCloudSettings) =
@@ -710,9 +712,18 @@ class XboxNativePlayerActivity : ComponentActivity() {
         pad.reset()
     }
 
-    private fun setFrameGen(mode: String) {
-        settings = settings.copy(frameGen = mode)
-        XboxCloudSettings.save(this, settings)
+    private fun setFrameGen(mode: String): Boolean {
+        val next = settings.copy(frameGen = mode)
+        if (!XboxCloudSettings.save(this, next)) {
+            android.widget.Toast.makeText(this, "Could not save Xbox Cloud settings", android.widget.Toast.LENGTH_SHORT).show()
+            return false
+        }
+        settings = next
+        applyFrameGen()
+        return true
+    }
+
+    private fun applyFrameGen() {
         applyRoute()
         worker.execute { video?.setFrameGeneration(effectiveFrameGen()) }
     }

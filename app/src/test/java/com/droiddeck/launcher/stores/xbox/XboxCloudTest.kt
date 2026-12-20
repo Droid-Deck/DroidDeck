@@ -63,6 +63,32 @@ class XboxCloudTest {
         assertEquals("native", loaded.playerEngine)
     }
 
+    @Test fun failedAtomicSavePreservesPreviousFileAndReturnsFalse() {
+        val context = androidx.test.core.app.ApplicationProvider.getApplicationContext<android.content.Context>()
+        val initial = XboxCloudSettings(resolution = "1080p_hq", bitrateMbps = 18)
+        assertTrue(XboxCloudSettings.save(context, initial))
+
+        val failed = XboxCloudSettings.save(
+            context = context,
+            settings = XboxCloudSettings(resolution = "720p", bitrateMbps = 5),
+            dir = context.filesDir,
+            rename = { _, _ -> false },
+        )
+        assertFalse(failed)
+
+        val file = java.io.File(context.filesDir, "xbox_cloud_settings.json")
+        assertTrue("previous settings file must be preserved on failed rename", file.isFile)
+        assertEquals(initial, XboxCloudSettings.load(context))
+        assertEquals(
+            initial,
+            XboxCloudSettings.decode(context.getSharedPreferences("xbox_cloud", android.content.Context.MODE_PRIVATE).getString("settings", null)),
+        )
+        assertTrue(
+            "failed save must clean up temp files",
+            context.filesDir.listFiles { _, name -> name.startsWith("xbox_cloud_settings.json.") && name.endsWith(".tmp") }.orEmpty().isEmpty(),
+        )
+    }
+
     @Test fun addedCloudGamesKeepValidRowsOnly() {
         val list = listOf(XboxCloudGames.Entry("9AAAAAAAAAAA", "A game", "https://store-images.s-microsoft.com/p", null))
         val decoded = XboxCloudGames.decode(XboxCloudGames.encode(list))

@@ -52,8 +52,11 @@ class XboxCloudSettingsActivity : ComponentActivity() {
                             color = MaterialTheme.colorScheme.onBackground, modifier = Modifier.padding(horizontal = 16.dp))
                     }
                     XboxCloudSettingsPanel(settings, regions, live = false) { changed ->
-                        settings = changed
-                        XboxCloudSettings.save(this@XboxCloudSettingsActivity, changed)
+                        if (XboxCloudSettings.save(this@XboxCloudSettingsActivity, changed)) {
+                            settings = changed
+                        } else {
+                            android.widget.Toast.makeText(this@XboxCloudSettingsActivity, "Could not save Xbox Cloud settings", android.widget.Toast.LENGTH_SHORT).show()
+                        }
                     }
                 }
             }

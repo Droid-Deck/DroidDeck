@@ -106,25 +106,34 @@ data class XboxCloudSettings(
             )
         }.getOrNull()
 
-        fun save(context: Context, settings: XboxCloudSettings) {
+        fun save(context: Context, settings: XboxCloudSettings): Boolean =
+            save(context, settings, context.filesDir) { tmp, target -> tmp.renameTo(target) }
+
+        internal fun save(
+            context: Context,
+            settings: XboxCloudSettings,
+            dir: File,
+            rename: (File, File) -> Boolean,
+        ): Boolean {
             val json = settings.toJson()
-            val dir = context.filesDir
             val target = File(dir, FILE_NAME)
             val savedFile = runCatching {
                 dir.mkdirs()
                 val tmp = File.createTempFile("$FILE_NAME.", ".tmp", dir)
                 try {
                     tmp.writeText(json)
-                    if (!tmp.renameTo(target)) throw java.io.IOException("renameTo ${target.path} failed")
+                    if (!rename(tmp, target)) throw java.io.IOException("renameTo ${target.path} failed")
                 } catch (e: Exception) {
                     tmp.delete()
                     throw e
                 }
             }.isSuccess
-            if (savedFile || !target.exists() || target.delete()) {
-                context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putString(KEY, json).apply()
+            if (!savedFile) {
+                Log.w("XboxCloudSettings", "could not write ${target.path}")
+                return false
             }
-            if (!savedFile) Log.w("XboxCloudSettings", "could not write ${target.path}")
+            context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putString(KEY, json).apply()
+            return true
         }
 
         val LANGUAGES = listOf("" to "Device language", "en-US" to "English (US)", "en-GB" to "English (UK)", "de-DE" to "Deutsch",
