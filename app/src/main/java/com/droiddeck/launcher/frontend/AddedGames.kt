@@ -512,7 +512,7 @@ object AddedGames {
             val config = accountConfig(SessionPrefs.activeSteamRoot(context))
             val record = config?.let { shortcutRecord(it, appId) }
             val rev = record?.optInt("rev", 0) ?: 0
-            if (sidecar == null && record != null) adoptSteamEdits(context, folder, record)
+            if (sidecar == null && record != null) adoptSteamEdits(context, folder, record, config.parentFile?.name)
             val name = SessionPrefs.addedGameName(context, folder.path).takeIf { sidecar == null && it.isNotEmpty() } ?: autoName
             val adopted = guestPath(context, folder)
                 ?.let { steamTarget(folder, it, record, foundGuest, SessionPrefs.addedGameExeSeen(context, folder.path)) }
@@ -611,7 +611,7 @@ object AddedGames {
 
     private fun unquote(value: String?): String = value.orEmpty().trim().trim('"')
 
-    internal fun adoptSteamEdits(context: Context, folder: File, record: JSONObject) {
+    internal fun adoptSteamEdits(context: Context, folder: File, record: JSONObject, account: String? = null) {
         val app = record.optJSONObject("app") ?: return
         val steam = record.optJSONObject("steam") ?: return
         fun adopt(field: String, value: String, apply: (String) -> Unit) {
@@ -625,7 +625,13 @@ object AddedGames {
         }
         if (steam.has("LaunchOptions") && app.has("LaunchOptions")) {
             val s = steam.optString("LaunchOptions"); val a = app.optString("LaunchOptions")
-            if (s != a) adopt("LaunchOptions", s) { SessionPrefs.setAddedGameLaunch(context, folder.path, it) }
+            if (s != a) {
+                val launchRev = record.optInt("launchRev", 0)
+                if (launchRev > 0 && !account.isNullOrEmpty()) {
+                    SessionPrefs.setAddedGameLaunchSeen(context, folder.path, account, launchRev)
+                }
+                adopt("LaunchOptions", s) { SessionPrefs.setAddedGameLaunch(context, folder.path, it) }
+            }
         }
         if (steam.has("StartDir") && app.has("StartDir")) {
             val s = unquote(steam.optString("StartDir")); val a = unquote(app.optString("StartDir"))
@@ -659,8 +665,8 @@ object AddedGames {
                 .append(",\"seen\":").append(SessionPrefs.addedGameExeSeen(context, g.folder.path))
             if (g.launchOptions.isNotEmpty()) json.append(",\"launch\":").append(quote(g.launchOptions))
             if (g.source == Library.ADDED) {
-                SessionPrefs.addedGameAdopted(context, g.folder.path, "LaunchOptions")?.let { adopted ->
-                    json.append(",\"launchBase\":").append(quote(adopted))
+                SessionPrefs.addedGameLaunchSeen(context, g.folder.path)?.let { (acct, launchSeen) ->
+                    json.append(",\"launchAcct\":").append(quote(acct)).append(",\"launchSeen\":").append(launchSeen)
                 }
             }
             if (g.source != Library.ADDED) json.append(",\"store\":").append(quote(g.source))

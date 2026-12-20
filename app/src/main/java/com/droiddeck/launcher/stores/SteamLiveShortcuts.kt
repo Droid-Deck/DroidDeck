@@ -105,17 +105,30 @@ object SteamLiveShortcuts {
     fun setShortcutLaunchOptions(context: Context, appId: Long, options: String, expected: String? = null): Boolean {
         if (!clientRunning()) return false
         val id = appId and 0xFFFFFFFFL
-        if (expected != null) {
-            val live = launchOptions(context, id)
-            if (live != null && live.trim() != expected.trim()) {
-                Log.i(TAG, "live shortcuts: skipped launch options for $id (Steam options changed)")
-                return false
-            }
+        val js = if (expected == null) {
+            "(async () => { try { SteamClient.Apps.SetShortcutLaunchOptions($id, ${JSONObject.quote(options)}); return 'ok'; } catch (e) { return 'err'; } })()"
+        } else {
+            """
+            new Promise(done => {
+              let handle = null, answer;
+              const finish = d => { clearTimeout(timer); try { handle?.unregister(); } catch (e) {} done(d); };
+              const timer = setTimeout(() => finish(null), 4000);
+              handle = SteamClient.Apps.RegisterForAppDetails($id, d => { answer = d; if (handle) finish(d); });
+              if (answer !== undefined) finish(answer);
+            }).then(d => {
+              if (!d || typeof d.strLaunchOptions !== 'string') return 'unreadable';
+              if (d.strLaunchOptions.trim() !== ${JSONObject.quote(expected.trim())}) return 'conflict';
+              try { SteamClient.Apps.SetShortcutLaunchOptions($id, ${JSONObject.quote(options)}); return 'ok'; } catch (e) { return 'err'; }
+            })
+            """.trimIndent()
         }
-        val js = "(async () => { try { SteamClient.Apps.SetShortcutLaunchOptions($id, ${JSONObject.quote(options)}); } catch (e) {} return 1; })()"
-        val done = evaluate(context, js) != null
-        if (done) Log.i(TAG, "live shortcuts: launch options for $id")
-        return done
+        val result = evaluate(context, js)
+        if (result == "ok") {
+            Log.i(TAG, "live shortcuts: launch options for $id")
+            return true
+        }
+        if (result == "conflict") Log.i(TAG, "live shortcuts: skipped launch options for $id (Steam options changed)")
+        return false
     }
 
     fun launchOptions(context: Context, appId: Long): String? {

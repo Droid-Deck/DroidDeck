@@ -1863,6 +1863,20 @@ object SessionPrefs {
         prefs(context).edit().putString("addedAdopted:$field:$folderPath", value).apply()
     }
 
+    fun addedGameLaunchSeen(context: Context, folderPath: String): Pair<String, Int>? {
+        val rev = prefs(context).getInt("addedLaunchSeenRev:$folderPath", 0)
+        val acct = prefs(context).getString("addedLaunchSeenAcct:$folderPath", null)
+        return if (rev > 0 && !acct.isNullOrEmpty()) acct to rev else null
+    }
+
+    fun setAddedGameLaunchSeen(context: Context, folderPath: String, account: String, rev: Int) {
+        if (account.isEmpty() || rev <= 0) return
+        prefs(context).edit()
+            .putString("addedLaunchSeenAcct:$folderPath", account)
+            .putInt("addedLaunchSeenRev:$folderPath", rev)
+            .apply()
+    }
+
     fun addedGameArtSource(context: Context, folderPath: String, slot: String): String =
         prefs(context).getString("addedArt:$slot:$folderPath", "") ?: ""
 
