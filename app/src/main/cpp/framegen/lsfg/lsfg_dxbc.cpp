@@ -4,6 +4,7 @@
 #include "lsfg_dxbc.h"
 
 #include <algorithm>
+#include <cstdlib>
 #include <cstring>
 
 #include <dxbc_modinfo.h>
@@ -72,4 +73,17 @@ bool translateDxbc(const uint8_t* bytecode, uint32_t size, std::vector<uint32_t>
     }
 }
 
+}
+
+// The NPU's weight decoder reads a DLL without SPIR-V modules through this (lsfg_npu_params_model.c).
+extern "C" int lsfg_npu_translate_dxbc(const uint8_t* dxbc, size_t n, uint32_t** words, size_t* nwords) {
+    std::vector<uint32_t> out;
+    *words = nullptr;
+    *nwords = 0;
+    if (n > UINT32_MAX || !lsfg::translateDxbc(dxbc, static_cast<uint32_t>(n), out)) return -1;
+    *words = static_cast<uint32_t*>(malloc(out.size() * sizeof(uint32_t)));
+    if (!*words) return -1;
+    std::memcpy(*words, out.data(), out.size() * sizeof(uint32_t));
+    *nwords = out.size();
+    return 0;
 }
