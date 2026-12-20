@@ -181,6 +181,9 @@ Lsfg4Chain::Lsfg4Chain(const Device& device_, const LsfgShaders& shaders_, VkExt
         return made;
     };
 
+    // A frame in the history's format is copied straight into history, so pass 401 only builds the
+    // pyramid: over the motion image's tiles, since each tile's part comes from its own pixels, with
+    // its copy stores sent to a 1x1 sink (Vulkan discards stores outside an image).
     direct_capture = format == frame_format;
     if (direct_capture) {
         sink = image(VkExtent2D{1, 1}, frame_format);
