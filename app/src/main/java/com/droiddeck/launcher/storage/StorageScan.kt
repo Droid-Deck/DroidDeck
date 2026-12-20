@@ -305,7 +305,9 @@ object StorageScan {
                 if (!m.installed) continue
                 val gameDir = dir?.let { File(lib.root, "steamapps/common/$it") }?.takeIf { it.isDirectory }
                 val workshopDir = File(lib.root, "steamapps/workshop/content/${m.appId}").takeIf { it.isDirectory }
-                val sizeKey = if (lib.slow) sizeKey(m) else null
+                // Compressing changes the folder but not the manifest.
+                val packed = gameDir != null && GamePack.packed(gameDir)
+                val sizeKey = if (lib.slow) sizeKey(m) + (if (packed) "|packed" else "") else null
                 val measured = sizeKey?.let { known[it] }
                 val gameBytes = if (sizeKey == null) gameDir?.let { walker.measure(it) } ?: 0 else measured?.get(0) ?: -1
                 val workshop = if (sizeKey == null) workshopDir?.let { walker.measure(it) } ?: 0 else measured?.get(1) ?: -1

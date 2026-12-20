@@ -706,7 +706,7 @@ private fun GamesView(report: StorageReport, sessionRunning: Boolean, a: FrontEn
                     }
                     Text(
                         stringResource(R.string.storage_game_parts, gameSize(g), gb(g.data)),
-                        fontSize = 11.5.sp, color = colors.onSurfaceVariant, modifier = Modifier.padding(top = 3.dp), maxLines = 1,
+                        fontSize = 11.5.sp, color = colors.onSurfaceVariant, modifier = Modifier.padding(top = 3.dp), maxLines = 2,
                     )
                 }
                 Text(if (g.sized) gb(g.total) else "…", fontSize = 16.sp, fontWeight = FontWeight.SemiBold, color = colors.onBackground, modifier = Modifier.widthIn(min = 72.dp))
