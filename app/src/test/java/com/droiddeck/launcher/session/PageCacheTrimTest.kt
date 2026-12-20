@@ -83,7 +83,7 @@ class PageCacheTrimTest {
       val next = session()
       val deadline = PageCacheTrim.RESCAN_MS
 
-      assertSame(files, next.forTrim(card, deadline - 1))
+      assertSame(files, next.forTrim(card, deadline - 1)?.files)
       assertNull(next.forTrim(local, deadline - 1))
       assertNull(next.forTrim(File("/storage/other"), deadline - 1))
       assertFalse(next.needsScan(card, deadline - 1))
@@ -97,8 +97,8 @@ class PageCacheTrimTest {
       assertNull(first.forTrim(card, 0))
       val partial = Scan(card, 1, paths("/readable"), PageCacheTrim.Coverage.PARTIAL)
       assertTrue(first.publish(partial) { true })
-      assertSame(partial.files, first.forTrim(card, 2))
-      assertEquals(listOf("/readable"), first.takeLate().names())
+      assertSame(partial.files, first.forTrim(card, 2)?.files)
+      assertEquals(listOf("/readable"), first.takeLate().single().files.names())
       assertTrue(session().needsScan(card, 3))
     }
 
@@ -109,10 +109,46 @@ class PageCacheTrimTest {
       val next = session()
       assertFalse(next.needsScan(card, 2))
       assertTrue(next.takeLate().isEmpty())
-      assertEquals(listOf("/old"), next.forTrim(card, 3)?.names())
+      assertEquals(listOf("/old"), next.forTrim(card, 3)?.files?.names())
       next.publish(Scan(card, 1 + PageCacheTrim.RESCAN_MS, paths("/old", "/new"))) { true }
-      assertEquals(listOf("/new"), next.takeLate().names())
-      assertEquals(listOf("/old"), first.takeLate().names())
+      assertEquals(listOf("/new"), next.takeLate().single().files.names())
+      assertEquals(listOf("/old"), first.takeLate().single().files.names())
+    }
+
+    @Test fun refreshRetriesOnlyFailedNamesEvenWhenTheListWasBorrowed() {
+      val missing = byteArrayOf(0xff.toByte())
+      val sibling = byteArrayOf(0xfe.toByte())
+      session().publish(Scan(card, 0, listOf(missing, sibling))) { true }
+      val next = session()
+      val batch = requireNotNull(next.forTrim(card, 1))
+      next.finish(batch, listOf(missing))
+      assertFalse(next.needsScan(card, 2))
+      val recovered = missing.copyOf()
+      next.publish(Scan(card, PageCacheTrim.RESCAN_MS, listOf(recovered, sibling.copyOf()))) { true }
+      val retry = next.takeLate().single()
+      assertSame(recovered, retry.files.single())
+      next.finish(retry, emptyList())
+      next.publish(Scan(card, 2 * PageCacheTrim.RESCAN_MS, listOf(missing, sibling))) { true }
+      assertTrue(next.takeLate().isEmpty())
+    }
+
+    @Test fun failedAdviceRacingARefreshRetriesOnlyFilesStillListed() {
+      val lists = session()
+      lists.publish(Scan(card, 0, paths("/returned", "/gone", "/ok"))) { true }
+      val batch = requireNotNull(lists.forTrim(card, 1))
+      lists.publish(Scan(card, PageCacheTrim.RESCAN_MS, paths("/returned", "/ok"))) { true }
+      lists.finish(batch, batch.files.take(2))
+      assertEquals(listOf("/returned"), lists.takeLate().single().files.names())
+    }
+
+    @Test fun aSuccessfulTrimBeforeRefreshClearsTheEarlierFailure() {
+      val lists = session()
+      lists.publish(Scan(card, 0, paths("/game"))) { true }
+      val batch = requireNotNull(lists.forTrim(card, 1))
+      lists.finish(batch, batch.files)
+      lists.finish(requireNotNull(lists.forTrim(card, 2)), emptyList())
+      lists.publish(Scan(card, PageCacheTrim.RESCAN_MS, paths("/game"))) { true }
+      assertTrue(lists.takeLate().isEmpty())
     }
 
     @Test fun aCancelledCollectorCannotPublishItsPartialListWhenTheServiceRunsAgain() {
@@ -135,7 +171,7 @@ class PageCacheTrimTest {
       assertTrue(session().publish(Scan(card, 1000, current)) { true })
       assertFalse(first.publish(Scan(card, 2000, paths("/partial"))) { false })
       recent.expire(PageCacheTrim.RESCAN_MS)
-      assertSame(current, session().forTrim(card, PageCacheTrim.RESCAN_MS))
+      assertSame(current, session().forTrim(card, PageCacheTrim.RESCAN_MS)?.files)
       recent.expire(PageCacheTrim.RESCAN_MS + 1000)
       assertNull(session().forTrim(card, PageCacheTrim.RESCAN_MS + 1000))
     }

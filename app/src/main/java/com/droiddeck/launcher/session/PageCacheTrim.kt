@@ -70,18 +70,25 @@ internal object PageCacheTrim {
 
     internal fun stale(listedAt: Long, now: Long) = now - listedAt >= RESCAN_MS
 
-    /** Files no trim has advised: those new in a refreshed list, or a whole list a trim needed before it was made. */
-    internal fun unadvised(old: List<ByteArray>?, new: List<ByteArray>, missed: Boolean): List<ByteArray> {
+    private fun pathKey(path: ByteArray) = String(path, Charsets.ISO_8859_1)
+
+    internal fun unadvised(
+      old: List<ByteArray>?, new: List<ByteArray>, missed: Boolean, failed: Set<String> = emptySet(),
+    ): List<ByteArray> {
         if (missed) return new
         if (old == null) return emptyList()
-        val known = old.mapTo(HashSet()) { String(it, Charsets.ISO_8859_1) }
-        return new.filter { String(it, Charsets.ISO_8859_1) !in known }
+        val known = old.mapTo(HashSet(), ::pathKey)
+        known.removeAll(failed)
+        return new.filter { pathKey(it) !in known }
     }
+
+    internal class Advice(val scan: Scan, val files: List<ByteArray> = scan.files)
 
     internal class Lists(private val localRoot: File, private val recent: RecentScan) {
         private val scans = HashMap<File, Scan>()
         private val missed = HashSet<File>()
-        private val late = ArrayList<ByteArray>()
+        private val failed = HashMap<File, MutableSet<String>>()
+        private val late = ArrayList<Advice>()
 
         private fun current(root: File, now: Long): Scan? {
           if (root == localRoot) return scans[root]
@@ -95,14 +102,30 @@ internal object PageCacheTrim {
             if (root == localRoot || scan.coverage == Coverage.PARTIAL) {
               if (!active.asBoolean) return false
             } else if (!recent.publish(scan, active)) return false
-            late += unadvised(scans.put(root, scan)?.files, scan.files, missed.remove(root))
+            val old = scans.put(root, scan)?.files
+            enqueue(scan, unadvised(old, scan.files, missed.remove(root), failed.remove(root).orEmpty()))
             return true
         }
 
-        @Synchronized fun forTrim(root: File, now: Long): List<ByteArray>? =
-          current(root, now)?.files ?: null.also { missed += root }
+        private fun enqueue(scan: Scan, paths: List<ByteArray>) {
+          if (paths.isNotEmpty()) late += Advice(scan, paths)
+        }
 
-        @Synchronized fun takeLate(): List<ByteArray> = ArrayList(late).also { late.clear() }
+        @Synchronized fun forTrim(root: File, now: Long): Advice? =
+          current(root, now)?.let { Advice(it) } ?: null.also { missed += root }
+
+        @Synchronized fun takeLate(): List<Advice> = ArrayList(late).also { late.clear() }
+
+        @Synchronized fun finish(batch: Advice, errors: List<ByteArray>) {
+          val root = batch.scan.root
+          val current = scans.getValue(root)
+          if (current === batch.scan && batch.files === current.files) failed.remove(root)
+          if (errors.isEmpty()) return
+          val names = errors.mapTo(HashSet(), ::pathKey)
+          // A refresh can finish while the trim worker is opening these files.
+          if (current !== batch.scan) enqueue(current, current.files.filter { pathKey(it) in names })
+          else failed.getOrPut(root) { HashSet() }.addAll(names)
+        }
     }
 
     internal fun untilCancelled(alive: () -> Boolean): BooleanSupplier {
@@ -160,12 +183,14 @@ internal object PageCacheTrim {
         Thread({
             var baseline = 0L
             android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_BACKGROUND)
-            fun advise(files: List<ByteArray>): Boolean {
-                for (path in files) {
-                    if (!active.asBoolean) return false
-                    PageCacheNative.fadviseDontNeed(path, MIN_FILE_BYTES)
+            fun advise(batch: Advice): Int? {
+                val errors = ArrayList<ByteArray>()
+                for (path in batch.files) {
+                    if (!active.asBoolean) return null
+                    if (PageCacheNative.fadviseDontNeed(path, MIN_FILE_BYTES) != 0) errors.add(path)
                 }
-                return true
+                lists.finish(batch, errors)
+                return batch.files.size - errors.size
             }
             var trims = 0
             var failureLogged = false
@@ -173,9 +198,9 @@ internal object PageCacheTrim {
                 runCatching {
                     val late = lists.takeLate()
                     if (late.isNotEmpty()) {
-                        if (!advise(late)) return@Thread
+                        val advised = late.sumOf { advise(it) ?: return@Thread }
                         parse(File("/proc/meminfo").readText())?.let { baseline = minOf(baseline, it.fileKb) }
-                        Log.i(TAG, "advised ${late.size} files listed after a trim needed them")
+                        Log.i(TAG, "advised $advised files listed after a trim needed them")
                     }
                     val mem = parse(File("/proc/meminfo").readText())
                     if (mem != null && shouldTrim(mem, baseline)) {
@@ -186,9 +211,8 @@ internal object PageCacheTrim {
                         for (root in roots()) {
                             if (!active.asBoolean) return@Thread
                             if (!shouldTrim(after ?: mem, baseline)) break
-                            val files = lists.forTrim(root, SystemClock.elapsedRealtime()) ?: continue
-                            if (!advise(files)) return@Thread
-                            count += files.size
+                            val batch = lists.forTrim(root, SystemClock.elapsedRealtime()) ?: continue
+                            count += advise(batch) ?: return@Thread
                             after = parse(File("/proc/meminfo").readText())
                         }
                         baseline = after?.fileKb ?: mem.fileKb
