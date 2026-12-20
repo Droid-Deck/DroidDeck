@@ -1025,7 +1025,9 @@ static int replay(struct conn *k) {
     }
     if (ok && r->nfds) {
       for (int i = 0; i < r->nfds; i++) {
-        if (!r->inos[i]) continue;
+        // Only a restore replaces the live descriptor with a placeholder. A compositor
+        // reconnect can reuse it even though the broker still indexes it by the old inode.
+        if (!r->inos[i] || fd_dmabuf_identity(r->fds[i]) == r->inos[i]) continue;
         int nfd = broker_ask(r->inos[i]);
         if (nfd < 0) {
           say("no new dma-buf for %llu", (unsigned long long)r->inos[i]);

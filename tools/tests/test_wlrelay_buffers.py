@@ -75,6 +75,25 @@ static void attempt(struct conn *k, struct rec *r, int before, int after, int re
   assert(!r->inos[1] && identity(r->fds[1]) == identity(plain));
 }
 
+static void reconnect(struct conn *k, struct rec *r, int live) {
+  assert(replay(k) == 0);
+  assert(broker == -1);
+  assert(r->inos[0] == identity(live) && identity(r->fds[0]) == identity(live));
+  char control[CMSG_SPACE(2 * sizeof(int))];
+  uint32_t words[2];
+  struct iovec iov = {words, sizeof(words)};
+  struct msghdr msg = {.msg_iov = &iov, .msg_iovlen = 1, .msg_control = control, .msg_controllen = sizeof(control)};
+  assert(recvmsg(compositor, &msg, MSG_DONTWAIT) == sizeof(words));
+  struct cmsghdr *c = CMSG_FIRSTHDR(&msg);
+  assert(c && c->cmsg_type == SCM_RIGHTS && c->cmsg_len == CMSG_LEN(2 * sizeof(int)));
+  int fds[2];
+  memcpy(fds, CMSG_DATA(c), sizeof(fds));
+  assert(identity(fds[0]) == identity(live) && identity(fds[1]) == identity(plain));
+  close(fds[0]);
+  close(fds[1]);
+  close(compositor);
+}
+
 int main(void) {
   int first = memfd_create("first", 0), second = memfd_create("second", 0), third = memfd_create("third", 0);
   plain = memfd_create("plain", 0);
@@ -91,9 +110,14 @@ int main(void) {
   uint32_t words[] = {1, 8u << 16};
   int fds[] = {first, plain};
   struct rec *r = rec_add(k, target, 0, 'a', words, 2, fds, 2);
+  // A checkpoint replaces non-reopenable dma-buf descriptors with placeholders.
+  assert(dup2(plain, r->fds[0]) == r->fds[0]);
   attempt(k, r, first, second, 1);
   attempt(k, r, first, second, 0);
+  reconnect(k, r, second);
+  assert(dup2(plain, r->fds[0]) == r->fds[0]);
   attempt(k, r, second, third, 0);
+  reconnect(k, r, third);
   conn_free(k);
   close(first);
   close(second);
