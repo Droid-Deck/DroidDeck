@@ -19,6 +19,9 @@ import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
 import java.io.File
 import java.io.IOException
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [28], manifest = Config.NONE)
@@ -189,6 +192,48 @@ class ComponentsRepublishTest {
       assertFalse(ComponentsManager.isStored(context, fex))
       ComponentsManager.finishDownload(context, download, good)
       assertEquals("d2rfix28 wow64", cachedDll("*").readText())
+    }
+
+    @Test fun twoDownloadsOfTheSamePackageCannotWriteThePartialFileAtTheSameTime() {
+      packageFile()
+      val stored = File(context.filesDir, "components/packages/$fex")
+      val source = stored.copyTo(File(context.cacheDir, fex), overwrite = true)
+      val item = fexDownload(source).copy(url = "https://github.com/${ComponentsManager.DD_COMPONENTS}/releases/download/test/$fex")
+      assertTrue(stored.delete())
+      val workers = Executors.newFixedThreadPool(2)
+      val written = CountDownLatch(1)
+      val attempted = CountDownLatch(1)
+      val resume = CountDownLatch(1)
+      val competing = CountDownLatch(1)
+      try {
+        val first = workers.submit<ComponentsManager.Package> {
+          ComponentsManager.downloadPackage(context, item) { part ->
+            source.copyTo(part)
+            written.countDown()
+            resume.await(10, TimeUnit.SECONDS)
+          }
+        }
+        assertTrue(written.await(10, TimeUnit.SECONDS))
+        val second = workers.submit<ComponentsManager.Package> {
+          attempted.countDown()
+          ComponentsManager.downloadPackage(context, item) { part ->
+            competing.countDown()
+            assertEquals(Hashes.sha256(source), Hashes.sha256(stored))
+            source.copyTo(part)
+            true
+          }
+        }
+        assertTrue(attempted.await(10, TimeUnit.SECONDS))
+        assertFalse(competing.await(200, TimeUnit.MILLISECONDS))
+        resume.countDown()
+        assertEquals(fex, first.get(10, TimeUnit.SECONDS).file)
+        assertEquals(fex, second.get(10, TimeUnit.SECONDS).file)
+        assertEquals(Hashes.sha256(source), Hashes.sha256(stored))
+      } finally {
+        resume.countDown()
+        workers.shutdownNow()
+        assertTrue(workers.awaitTermination(10, TimeUnit.SECONDS))
+      }
     }
 
     @Test fun failedPublicationLeavesTheArchiveAvailableForAutomaticAndManualRetry() {

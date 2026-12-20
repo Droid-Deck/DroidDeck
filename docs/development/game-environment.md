@@ -43,6 +43,10 @@ For a damaged default, DroidDeck uses that Proton build's saved original.
 The selection stays in place for the next successful download. An import cannot
 replace a package that is in use.
 
+Auto and Downloads can fetch different packages at the same time. A second
+download for the same file waits until the first transfer, checksum check
+and installation finish. A failed transfer can still resume.
+
 If a guest can still read the published file list, DroidDeck keeps its
 sources. A repair can replace only the archive if the active cache is intact.
 Stop the session before a repair that must rebuild those files. If publication

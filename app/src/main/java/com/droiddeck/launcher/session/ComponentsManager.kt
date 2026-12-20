@@ -23,6 +23,7 @@ import java.io.BufferedOutputStream
 import java.io.File
 import java.io.FileInputStream
 import java.io.FileOutputStream
+import java.util.concurrent.ConcurrentHashMap
 
 object ComponentsManager {
     private const val TAG = "Components"
@@ -221,7 +222,6 @@ object ComponentsManager {
         if (comp == "fex" && file != null) fetchFexTwin(context, safeName(file))
     }
 
-    // Twin downloads in flight: one worker per name, so two profile changes cannot share one partial download.
     private val twinDownloads = HashSet<String>()
 
     private fun fetchFexTwin(context: Context, file: String) {
@@ -1622,15 +1622,27 @@ object ComponentsManager {
         refresh: () -> List<CatalogItem>,
     ): CatalogItem? = catalogMatch(cached(), file, release) ?: catalogMatch(refresh(), file, release)
 
-    fun download(context: Context, item: CatalogItem, progress: (Int) -> Unit): Package {
+    private val downloadLocks = ConcurrentHashMap<File, Any>()
+
+    fun download(context: Context, item: CatalogItem, progress: (Int) -> Unit): Package =
+      downloadPackage(context, item) { part ->
+        Downloader.downloadFile(item.url, part, true, item.digest.substringAfter(':')) { fraction ->
+          progress(if (fraction < 0) -1 else (fraction * 100).toInt().coerceIn(0, 100))
+        }
+      }
+
+    internal fun downloadPackage(context: Context, item: CatalogItem, transfer: (File) -> Boolean): Package {
         require(allowedDownload(item.url)) { context.getString(R.string.cmgr_nightlies_only) }
         require(Hashes.isGithubSha256(item.digest)) { context.getString(R.string.cmgr_list_predates_checksums) }
         val dest = File(packagesDir(context), safeName(item.file))
         val part = File(dest.parentFile, dest.name + ".part")
-        check(Downloader.downloadFile(item.url, part, true, item.digest.substringAfter(':')) { f -> progress(if (f < 0) -1 else (f * 100).toInt().coerceIn(0, 100)) }) {
+        // Keep the resumable partial and its ETag exclusive through verification and rename.
+        return synchronized(downloadLocks.computeIfAbsent(part) { Any() }) {
+          check(transfer(part)) {
             context.getString(if (item.release == DD_NIGHTLY) R.string.cmgr_nightly_replaced else R.string.user_apps_download_failed)
+          }
+          finishDownload(context, item, part)
         }
-        return finishDownload(context, item, part)
     }
 
     internal fun finishDownload(context: Context, item: CatalogItem, part: File): Package = synchronized(lock) {
