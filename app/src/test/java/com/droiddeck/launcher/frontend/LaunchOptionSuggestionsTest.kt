@@ -124,6 +124,16 @@ class LaunchOptionSuggestionsTest {
         val leadingNbspDisabled = LaunchOptionSuggestions.setEnabled(leadingNbsp, "-nointro", enabled = false)
         assertEquals("\"\u00A0\"foo", leadingNbspDisabled)
         assertEquals(leadingNbspDisabled, leadingNbspDisabled.trim())
+
+        val leadingSpaceThenNbsp = " \u00A0foo -nointro"
+        val leadingSpaceThenNbspDisabled = LaunchOptionSuggestions.setEnabled(leadingSpaceThenNbsp, "-nointro", enabled = false)
+        assertEquals(" \"\u00A0\"foo", leadingSpaceThenNbspDisabled)
+        assertEquals("\"\u00A0\"foo", leadingSpaceThenNbspDisabled.trim())
+
+        val trailingNbspThenSpace = "-nointro x\u00A0 "
+        val trailingNbspThenSpaceDisabled = LaunchOptionSuggestions.setEnabled(trailingNbspThenSpace, "-nointro", enabled = false)
+        assertEquals("x\"\u00A0\" ", trailingNbspThenSpaceDisabled)
+        assertEquals("x\"\u00A0\"", trailingNbspThenSpaceDisabled.trim())
     }
 
     @Test fun refusesToMutateMalformedShlexSyntax() {

@@ -577,6 +577,19 @@ object AddedGames {
     fun inSteam(context: Context, appId: Long): Boolean =
         accountConfig(SessionPrefs.activeSteamRoot(context))?.let { shortcutRecord(it, appId) } != null
 
+    internal fun shortcutLaunchOptions(context: Context, appId: Long): String? = runCatching {
+        val config = accountConfig(SessionPrefs.activeSteamRoot(context)) ?: return null
+        val bytes = File(config, "shortcuts.vdf").takeIf { it.isFile }?.readBytes() ?: return null
+        val vdf = SteamAppInfo.readMap(java.nio.ByteBuffer.wrap(bytes).order(java.nio.ByteOrder.LITTLE_ENDIAN), null)
+        val want = appId and 0xFFFFFFFFL
+        val shortcuts = (vdf["shortcuts"] as? Map<*, *>)?.values?.filterIsInstance<Map<*, *>>() ?: return null
+        val entry = shortcuts.firstOrNull { s ->
+            s.entries.firstOrNull { (it.key as? String).equals("appid", ignoreCase = true) }
+                ?.let { (it.value as? String)?.toLongOrNull() }?.and(0xFFFFFFFFL) == want
+        } ?: return null
+        entry.entries.firstOrNull { (it.key as? String).equals("LaunchOptions", ignoreCase = true) }?.value as? String
+    }.getOrNull()
+
     private fun shortcutRecord(config: File, appId: Long): JSONObject? = runCatching {
         JSONObject(File(config, ".droiddeck-shortcuts.json").readText()).optJSONObject("games")?.optJSONObject(appId.toString())
     }.getOrNull()

@@ -148,16 +148,17 @@ object LaunchOptionSuggestions {
         protectLeadingTrimmedWhitespace(protectTrailingTrimmedWhitespace(text))
 
     private fun protectLeadingTrimmedWhitespace(text: String): String {
-        if (text.isEmpty() || isRunnerSpace(text.first()) || !text.first().isWhitespace()) return text
-        var end = 0
+        var start = 0
+        while (start < text.length && isRunnerSpace(text[start])) start++
+        if (start >= text.length || !text[start].isWhitespace()) return text
+        var end = start
         while (end < text.length && text[end].isWhitespace() && !isRunnerSpace(text[end])) end++
-        return "\"${text.substring(0, end)}\"${text.substring(end)}"
+        return "${text.substring(0, start)}\"${text.substring(start, end)}\"${text.substring(end)}"
     }
 
     private fun protectTrailingTrimmedWhitespace(text: String): String {
-        if (text.isEmpty() || !text.last().isWhitespace()) return text
         val last = parse(text).tokens.lastOrNull() ?: return text
-        if (last.end != text.length) return text
+        if (last.end == 0 || !text[last.end - 1].isWhitespace()) return text
         var pos = last.start
         var quote: Char? = null
         val trailingWs = mutableListOf<Pair<Int, Char>>()
@@ -189,7 +190,7 @@ object LaunchOptionSuggestions {
         if (trailingWs.isEmpty()) return text
         val cut = trailingWs.first().first
         val ws = buildString { for ((_, ch) in trailingWs) append(ch) }
-        return "${text.substring(0, cut)}\"$ws\""
+        return "${text.substring(0, cut)}\"$ws\"${text.substring(last.end)}"
     }
 
     fun setEnabled(options: String, flag: String, enabled: Boolean): String {
