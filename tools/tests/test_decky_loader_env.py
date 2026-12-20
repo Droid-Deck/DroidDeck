@@ -20,17 +20,23 @@ class DeckyLoaderEnvironmentTest(unittest.TestCase):
         self.addCleanup(self.temp.cleanup)
         self.root = Path(self.temp.name)
         (self.root / "homebrew/services").mkdir(parents=True)
+        self.tmp = self.root / "tmp"
+        self.tmp.mkdir()
+        self.slots = self.root / "snapshots"
+        self.slots.mkdir()
 
     def loader_environment(self, inherited=None):
         job = decky_job()
         self.assertIsNotNone(job, "droiddeck-session has no _dd_job_decky()")
+        self.assertNotIn(" /tmp/", job, "the cleanup must only reach TMPDIR, which the test isolates")
+        job = job.replace("/var/lib/droiddeck-snapshots", str(self.slots))
         seen = self.root / "seen.env"
         loader = self.root / "PluginLoader"
         loader.write_text("#!/bin/sh\nenv > %s\nexit 1\n" % shlex.quote(str(seen)))
         loader.chmod(0o755)
         script = "sleep() { :; }\n" + job
         script += "decky_arch=arm64\ndecky_loader=%s\n_dd_job_decky\n" % shlex.quote(str(loader))
-        env = {"PATH": os.environ.get("PATH", "/usr/bin:/bin"), "HOME": str(self.root)}
+        env = {"PATH": os.environ.get("PATH", "/usr/bin:/bin"), "HOME": str(self.root), "TMPDIR": str(self.tmp)}
         env.update(inherited or {})
         out = subprocess.run(["bash", "-c", script], capture_output=True, text=True, timeout=30, env=env, check=True).stdout
         self.assertIn("stopped after 5 loader exits", out)
@@ -48,11 +54,20 @@ class DeckyLoaderEnvironmentTest(unittest.TestCase):
         self.assertNotIn("CHOWN_PLUGIN_PATH", env)
 
     def test_extractions_left_by_a_killed_loader_are_removed_before_it_starts_again(self):
-        tmp = self.root / "tmp"
         for path in ("_MEIstale1/decky_loader/static", "_MEIstale2/decky_loader", "_MEIother/someapp", "keep/decky_loader"):
-            (tmp / path).mkdir(parents=True)
-        self.loader_environment({"TMPDIR": str(tmp)})
-        self.assertEqual(["_MEIother", "keep"], sorted(p.name for p in tmp.iterdir()))
+            (self.tmp / path).mkdir(parents=True)
+        self.loader_environment()
+        self.assertEqual(["_MEIother", "keep"], sorted(p.name for p in self.tmp.iterdir()))
+
+    def test_an_extraction_a_frozen_session_still_maps_is_kept(self):
+        for name in ("_MEIfrozen", "_MEIstale"):
+            (self.tmp / name / "decky_loader").mkdir(parents=True)
+        slot = self.slots / "slot-1"
+        slot.mkdir()
+        record = b"\0" * 40 + b"/data/data/x/linuxfs/tmp/_MEIfrozen/libpython3.11.so.1.0" + b"\0" * 200
+        (slot / "p41.idx").write_bytes(record)
+        self.loader_environment()
+        self.assertEqual(["_MEIfrozen"], sorted(p.name for p in self.tmp.iterdir()))
 
     def test_only_the_decky_job_sets_live_reload(self):
         text = SESSION.read_text()
