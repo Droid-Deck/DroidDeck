@@ -74,6 +74,13 @@ object ProtonExtras {
 
     fun installedAll(context: Context, tool: Tool): List<String> = installedIn(toolsDir(context), tool)
 
+    /** The newest ARM64 DroidDeck-Proton folder: steam-compatibility's pick for its own Proton. */
+    fun newestOwn(context: Context): String? = installed(context, tools.first { it.id == OWN })
+
+    /** Every installed ARM64 DroidDeck-Proton build folder. */
+    fun ownBuildDirs(context: Context): List<File> =
+        installedAll(context, tools.first { it.id == OWN }).map { File(toolsDir(context), it) }
+
     /** DroidDeck-Bionic counts only without proot: with proot its launches fall back to DroidDeck-Proton. */
     fun ownProtonInstalled(context: Context): Boolean =
         installedAll(context, tools.first { it.id == OWN }).isNotEmpty() ||
@@ -516,6 +523,7 @@ object ProtonExtras {
                 unqueue(context, tool)
                 record(context, tool, placed, asset.tag)
                 if (tool.id in REPLACED) replaceOlder(context, tool)
+                if (tool.id == OWN) ProtonOnCard.follow(context)
                 // SessionService fetches these in the background once startup reaches the service.
                 // The optional network fetch should not hold the startup worker or its install lock.
                 if (!startingSession && EsyncPacks.enabled(context)) EsyncPacks.fetchInBackground(context, root)

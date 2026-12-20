@@ -3428,6 +3428,11 @@
     <string name="storage_default_hint">Instalasi toko baru akan disimpan di lokasi yang dipilih. Game yang sudah ada tetap di lokasinya. Library Steam memakai pengaturannya sendiri.</string>
     <string name="storage_shared_mount">Penyimpanan ponsel di Linux</string>
     <string name="storage_shared_mount_hint">Memasang penyimpanan internal ponsel Anda di /root/Storage. Jika nonaktif, hanya folder game yang Anda tambahkan dari sana yang dipasang. Kartu SD tidak terpengaruh. Berlaku pada sesi berikutnya.</string>
+    <string name="storage_proton_card">Simpan Proton di kartu SD</string>
+    <string name="storage_proton_card_hint">Memindahkan file Windows DroidDeck-Proton ke kartu, sekitar 1,7 GB per versi. Game membutuhkan waktu beberapa detik lebih lama untuk mulai dan kartu harus terpasang.</string>
+    <string name="storage_proton_card_moving">Memindahkan Proton… %1$d%%</string>
+    <string name="storage_proton_card_no_space">Ruang kosong tidak cukup: memindahkan Proton membutuhkan sekitar %1$s</string>
+    <string name="storage_proton_card_missing">DroidDeck-Proton menyimpan file di kartu SD yang tidak terpasang. Pasang kartunya, atau matikan Simpan Proton di kartu SD di Penyimpanan.</string>
     <string name="storage_default_ask">Tanyakan setiap kali</string>
     <string name="storage_default_ask_detail">Pilih target untuk setiap instalasi</string>
     <string name="storage_default_internal">Penyimpanan internal</string>

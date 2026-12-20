@@ -3427,6 +3427,11 @@
     <string name="storage_default_hint">新的商店安装将保存到所选位置。现有游戏保持原位。Steam 库使用各自的设置。</string>
     <string name="storage_shared_mount">在 Linux 中使用手机存储</string>
     <string name="storage_shared_mount_hint">将手机内部存储挂载到 /root/Storage。关闭后，只会挂载你从中添加的游戏文件夹。不影响 SD 卡。下次会话生效。</string>
+    <string name="storage_proton_card">将 Proton 保留在 SD 卡上</string>
+    <string name="storage_proton_card_hint">将 DroidDeck-Proton 的 Windows 文件移到卡上，每个版本约 1.7 GB。游戏启动会慢几秒，且需要插入 SD 卡。</string>
+    <string name="storage_proton_card_moving">正在移动 Proton… %1$d%%</string>
+    <string name="storage_proton_card_no_space">可用空间不足：移动 Proton 大约需要 %1$s</string>
+    <string name="storage_proton_card_missing">DroidDeck-Proton 将文件保存在未插入的 SD 卡上。请插入 SD 卡，或在“存储”中关闭“将 Proton 保留在 SD 卡上”。</string>
     <string name="storage_default_ask">每次询问</string>
     <string name="storage_default_ask_detail">每次安装时选择目标位置</string>
     <string name="storage_default_internal">内部存储</string>

@@ -3427,6 +3427,11 @@
     <string name="storage_default_hint">การติดตั้งใหม่จากสโตร์จะไปยังตำแหน่งที่เลือก เกมที่มีอยู่จะอยู่ที่เดิม ไลบรารี Steam ใช้การตั้งค่าของตัวเอง</string>
     <string name="storage_shared_mount">ที่เก็บข้อมูลโทรศัพท์ใน Linux</string>
     <string name="storage_shared_mount_hint">เมานต์ที่เก็บข้อมูลภายในของโทรศัพท์ไว้ที่ /root/Storage เมื่อปิด จะเมานต์เฉพาะโฟลเดอร์เกมที่คุณเพิ่มจากที่นั่น ไม่มีผลกับการ์ด SD มีผลในเซสชันถัดไป</string>
+    <string name="storage_proton_card">เก็บ Proton ไว้ในการ์ด SD</string>
+    <string name="storage_proton_card_hint">ย้ายไฟล์ Windows ของ DroidDeck-Proton ไปยังการ์ด ประมาณ 1.7 GB ต่อเวอร์ชัน เกมจะเริ่มช้ากว่าเดิมไม่กี่วินาที และต้องใส่การ์ดไว้</string>
+    <string name="storage_proton_card_moving">กำลังย้าย Proton… %1$d%%</string>
+    <string name="storage_proton_card_no_space">พื้นที่ว่างไม่พอ การย้าย Proton ต้องใช้ประมาณ %1$s</string>
+    <string name="storage_proton_card_missing">DroidDeck-Proton เก็บไฟล์ไว้ในการ์ด SD ที่ไม่ได้ใส่อยู่ ใส่การ์ดหรือปิด “เก็บ Proton ไว้ในการ์ด SD” ในพื้นที่จัดเก็บ</string>
     <string name="storage_default_ask">ถามทุกครั้ง</string>
     <string name="storage_default_ask_detail">เลือกปลายทางสำหรับการติดตั้งแต่ละครั้ง</string>
     <string name="storage_default_internal">พื้นที่จัดเก็บภายใน</string>
