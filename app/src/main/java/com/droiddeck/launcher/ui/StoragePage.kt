@@ -714,6 +714,7 @@ private fun GamesView(report: StorageReport, sessionRunning: Boolean, a: FrontEn
                     SecondaryButton(
                         stringResource(if (g.packed) R.string.storage_uncompress else R.string.storage_compress), compact = true,
                         enabled = !sessionRunning && !StorageState.busy && g.gameDir != null && g.sized,
+                        modifier = Modifier.widthIn(min = 104.dp),
                     ) { if (g.packed) StorageState.unpackGame(ctx, g) else StorageState.packGame(ctx, g) }
                 }
                 val uninstall = @Composable {
