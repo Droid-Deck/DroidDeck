@@ -87,6 +87,10 @@ object ComponentUpdater {
 
     internal fun rejectedDxvkNightlies(context: Context): Set<String> = rejectedDxvkNightlies(load(context))
 
+    internal fun <T> withRejectedDxvkNightlies(context: Context, action: (Set<String>) -> T): T = synchronized(lock) {
+        action(rejectedDxvkNightlies(load(context)))
+    }
+
     internal fun rejectedDxvkNightlies(state: JSONObject): Set<String> {
         val lines = state.optJSONObject("lines") ?: return emptySet()
         return lines.keys().asSequence().filter { it.startsWith("dxvk") }
