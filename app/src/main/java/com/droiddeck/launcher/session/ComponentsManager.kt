@@ -710,6 +710,7 @@ object ComponentsManager {
             for (arch in arches) for (dll in COMP_DLLS.getValue(comp)) add("${COMP_DIR.getValue(comp)}/$arch/$dll")
         }
 
+        val auxiliaryRemovals = mutableListOf<() -> Unit>()
         fun append(scope: String, p: Proton, comp: String, key: String, wcp: File, targets: Set<String> = peArches(p.dir)) {
             val unpacked = unpack(key, wcp, comp)
             val hashes = storeHashes.getOrPut(key) { StoreHashes(unpacked) }
@@ -728,10 +729,25 @@ object ComponentsManager {
               supplied
             }
             // A bionic tool never loses a FEX file: its launch.sh would put the whole bundled FEX back.
-            val removed = if (comp == "fex" && bionicTool(p.dir.name)) emptySet() else managed(comp, arches) - files.keys
-            for (rel in removed) {
+            val standard = if (comp == "fex" && bionicTool(p.dir.name)) emptySet() else managed(comp, arches)
+            fun remove(rel: String) {
                 lines.append(scope).append('\t').append(p.dir.name).append('\t').append(p.version).append('\t').append(comp)
                     .append('\t').append(rel).append("\t-\t-\n")
+            }
+            (standard - files.keys).forEach(::remove)
+            if (comp in COMP_DIR && ProtonExtras.x86_64Build(p.dir)) {
+              val extras = state.sub("x86PackageTargets").sub(p.id).sub(comp)
+              fun inScope(rel: String) = arches.any { rel.startsWith("${COMP_DIR.getValue(comp)}/$it/") } &&
+                rel.split('/').none { it == ".." || it == "." || it.isEmpty() } && rel.none(Char::isISOControl)
+              if (wcp != originalFile(context, p, comp)) {
+                for (rel in files.keys) if (inScope(rel) && rel !in standard) extras.put(rel, p.version)
+              }
+              // A later profile can introduce a package-only target that Default must also undo.
+              auxiliaryRemovals += {
+                for (rel in extras.keys()) {
+                  if (extras.optString(rel) == p.version && inScope(rel) && rel !in files && rel !in standard) remove(rel)
+                }
+              }
             }
             for ((rel, src) in files) {
                 if (!owned(comp, rel, arches)) continue
@@ -790,6 +806,7 @@ object ComponentsManager {
                 }
             }
         }
+        auxiliaryRemovals.forEach { it() }
         storeHashes.values.forEach { it.save() }
         return PreparedLaunchState(lines.toString(), keep)
     }
@@ -1079,7 +1096,7 @@ object ComponentsManager {
         val id = safeName(dirName)
         if (protons(context).any { it.id == id }) return true
         val state = loadState(context)
-        val selected = listOf("active", "queued", "restoredDefaults").map { state.sub(it).remove(id) != null }.any { it }
+        val selected = listOf("active", "queued", "restoredDefaults", "x86PackageTargets").map { state.sub(it).remove(id) != null }.any { it }
         val published = File(launchDir(context), "desired.tsv")
         val listed = published.takeIf { it.isFile }
             ?.useLines { rows -> rows.any { it.split('\t').getOrNull(1) == dirName } } == true

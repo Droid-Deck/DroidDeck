@@ -107,7 +107,9 @@ Android queues swaps and restores for these tools from guest startup through
 teardown. Android retains the previous table's files and blocks replacement
 of a cached package under its old name while a guest can still use it.
 Restoring a tool-wide Default publishes rows for that tool and build even
-if no game profile selected it. These rows can repair an interrupted swap.
+if no game profile selected it. The table also covers auxiliary files that
+an x86 graphics package supplied for that build. Restore can thus finish an
+interrupted swap without removing unrelated files.
 Launches can read the same x86-64 Proton tool concurrently. A launch that
 applies component selections needs exclusive access. If the tool is busy,
 retry after the other launch exits. If installation stops partway through,

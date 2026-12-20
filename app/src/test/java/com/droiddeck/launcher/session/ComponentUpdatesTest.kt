@@ -765,7 +765,7 @@ class ComponentUpdatesTest {
 
       val generator = generateSequence(File("").absoluteFile) { it.parentFile }
         .map { File(it, "tools/linuxfs/overlay/usr/local/bin/steam-compatibility") }.first { it.isFile }
-      fun runGuest(vararg command: String, game: String = app) {
+      fun runGuest(vararg command: String, game: String = app, success: Boolean = true) {
         val log = File(home, "wrapper.log")
         val process = ProcessBuilder(*command).redirectErrorStream(true).redirectOutput(log).apply {
           environment().keys.retainAll(setOf("PATH", "LANG"))
@@ -774,7 +774,7 @@ class ComponentUpdatesTest {
         }.start()
         try {
           assertTrue("Wrapper timed out", process.waitFor(30, java.util.concurrent.TimeUnit.SECONDS))
-          assertEquals(log.readText(), 0, process.exitValue())
+          assertEquals(log.readText(), success, process.exitValue() == 0)
         } finally {
           if (process.isAlive) process.destroyForcibly()
         }
@@ -782,10 +782,10 @@ class ComponentUpdatesTest {
       runGuest(generator.path, steam.path)
       val wrapper = File(tool, "droiddeck-proton-wrap")
       wrapper.writeText(wrapper.readText().replace("/usr/local/bin/droiddeck-fex", "/bin/true"))
-      fun launch(game: String = app) {
+      fun launch(game: String = app, success: Boolean = true) {
         // The test host has no guest root mount.
         table.writeText(table.readText().replace("\t/root/", "\t${home.absolutePath}/"))
-        runGuest("bash", wrapper.path, "waitforexitandrun", "game.exe", game = game)
+        runGuest("bash", wrapper.path, "waitforexitandrun", "game.exe", game = game, success = success)
       }
       launch()
       for ((comp, relative) in graphics) {
@@ -819,6 +819,27 @@ class ComponentUpdatesTest {
       assertEquals("shared", File(tool, "files/lib/wine/dxvk/i386-windows/dxgi.dll").readText())
       ComponentsManager.swap(context, toolId, "arm-only.wcp")
       launch()
+      assertEquals("original dxvk", File(tool, "files/lib/wine/dxvk/x86_64-windows/dxgi.dll").readText())
+
+      val extra = "files/lib/wine/dxvk/x86_64-windows/openvr_api_dxvk.dll"
+      wcp(context, "with-vr.wcp", mapOf(
+        "profile.json" to JSONObject().put("type", "DXVK-Linux").toString().toByteArray(),
+        extra to "VR".toByteArray(),
+      ))
+      ComponentsManager.swap(context, toolId, "with-vr.wcp")
+      val unrelated = File(tool, extra).resolveSibling("user.dll").apply { writeText("user") }
+      val target = File(tool, extra)
+      check(target.delete() && target.mkdir())
+      launch(success = false)
+      val journal = table.parentFile!!.listFiles()!!.single { it.extension == "pending" }
+      assertTrue(extra in journal.readLines())
+      check(target.delete())
+      target.writeText("partial")
+      ComponentsManager.restore(context, toolId, "dxvk", "build")
+      launch()
+      assertFalse(journal.exists())
+      assertFalse(target.exists())
+      assertEquals("user", unrelated.readText())
       assertEquals("original dxvk", File(tool, "files/lib/wine/dxvk/x86_64-windows/dxgi.dll").readText())
     }
 
@@ -858,6 +879,7 @@ class ComponentUpdatesTest {
       val tool = fexTool(context, "Proton-x86_64")
       val dll = "files/lib/wine/vkd3d-proton/x86_64-windows/d3d12.dll"
       val shared = dll.replace("x86_64", "i386")
+      val extra = dll.replace("d3d12.dll", "vendor-addon.dll")
       for (dir in listOf(tool, fexTool(context, "Other"))) {
         File(dir, "files/lib/wine/x86_64-unix").mkdirs()
         File(dir, "proton").writeText("")
@@ -867,13 +889,14 @@ class ComponentUpdatesTest {
       wcp(context, "default.wcp", mapOf(
         "profile.json" to JSONObject().put("type", "VKD3D-Linux").toString().toByteArray(),
         dll to "selected".toByteArray(), shared to "shared".toByteArray(),
+        extra to "auxiliary".toByteArray(),
       ))
       val root = com.droiddeck.launcher.runtime.LinuxRuntime.rootDir(context)
       val table = File(root, "root/.local/share/droiddeck-components/desired.tsv")
       fun rows() = table.readLines().map { it.split('\t') }
       ComponentsManager.swap(context, tool.name, "default.wcp")
       val pending = rows().map { it[4] }.toSet()
-      assertTrue(pending.containsAll(listOf(dll, shared)))
+      assertTrue(pending.containsAll(listOf(dll, shared, extra)))
 
       ComponentsManager.restore(context, tool.name, "vkd3d", "build")
       assertNull(ComponentsManager.activeChoices(context)[tool.name]?.get("vkd3d"))
@@ -886,6 +909,7 @@ class ComponentUpdatesTest {
       val source = stock.single { it[4] == dll }[6]
       assertEquals("stock", File(root, source.removePrefix("/")).readText())
       assertEquals("-", stock.single { it[4] == shared }[6])
+      assertEquals("-", stock.single { it[4] == extra }[6])
 
       File(tool, "version").writeText("1 newer\n")
       assertTrue(ComponentsManager.republish(context))
