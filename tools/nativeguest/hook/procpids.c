@@ -193,7 +193,7 @@ static int open_proc_pid_file(const char *path, int flags, int real_ids) {
         proc_status_as_root(out, &used);
     }
 #endif
-    int mfd = (int)syscall(SYS_memfd_create, kind == 1 ? "stat" : "status", (flags & O_CLOEXEC) ? MFD_CLOEXEC : 0);
+    int mfd = (int)syscall(SYS_memfd_create, kind == 1 ? "stat" : "status", MFD_CLOEXEC);
     if (mfd < 0) return -2;
     for (size_t written = 0; written < used;) {
         ssize_t n = (ssize_t)syscall(SYS_write, mfd, out + written, used - written);
@@ -205,8 +205,13 @@ static int open_proc_pid_file(const char *path, int flags, int real_ids) {
         }
         written += (size_t)n;
     }
-    syscall(SYS_lseek, mfd, 0, SEEK_SET);
-    return mfd;
+    // Chromium checks O_ACCMODE on the copy before it shares a renderer's status over Mojo.
+    char link[48];
+    snprintf(link, sizeof(link), "/proc/self/fd/%d", mfd);
+    int rd = (int)call_orig_syscall(SYS_openat, (unsigned long)AT_FDCWD, (unsigned long)link,
+                                    O_RDONLY | (flags & (O_CLOEXEC | O_NONBLOCK)), 0, 0, 0);
+    syscall(SYS_close, mfd);
+    return rd < 0 ? -2 : rd;
 }
 
 // open_proc_pid_file() for name relative to dirfd: the directory's own ids are the kernel's, an id that

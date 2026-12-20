@@ -34,10 +34,12 @@ int dd_pid_virtual(int real) { return lookup(real, 0); }
 
 PROBE = r"""
 #define _GNU_SOURCE
+#include <errno.h>
 #include <fcntl.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/resource.h>
 #include <unistd.h>
 
 static void show(const char *what, int fd) {
@@ -64,6 +66,37 @@ int main(int argc, char **argv) {
       char map[32];
       snprintf(map, sizeof(map), "%s=%d", argv[i] + 5, (int)getpid());
       setenv("DD_TEST_PIDS", map, 1);
+    } else if (strncmp(argv[i], "readonly:", 9) == 0) {
+      int flags[] = {O_RDONLY, O_RDONLY | O_CLOEXEC, O_RDONLY | O_NONBLOCK | O_CLOEXEC};
+      for (size_t n = 0; n < sizeof(flags) / sizeof(*flags); n++) {
+        int fd = open(argv[i] + 9, flags[n]);
+        if (fd < 0 || (fcntl(fd, F_GETFL) & (O_ACCMODE | O_NONBLOCK)) != (flags[n] & O_NONBLOCK) ||
+            (fcntl(fd, F_GETFD) & FD_CLOEXEC) != ((flags[n] & O_CLOEXEC) ? FD_CLOEXEC : 0)) {
+          fprintf(stderr, "%s: expected a read-only fd, flags=%x\n", argv[i], flags[n]);
+          return 1;
+        }
+        int copy = dup(fd);
+        char c;
+        if (copy < 0 || (fcntl(copy, F_GETFL) & O_ACCMODE) != O_RDONLY ||
+            write(copy, "x", 1) != -1 || errno != EBADF || read(fd, &c, 1) != 1) return 2;
+        close(copy);
+        close(fd);
+      }
+    } else if (strncmp(argv[i], "lastfd:", 7) == 0) {
+      struct rlimit limit;
+      if (getrlimit(RLIMIT_NOFILE, &limit) < 0) return 3;
+      limit.rlim_cur = 32;
+      if (setrlimit(RLIMIT_NOFILE, &limit) < 0) return 4;
+      int spare = -1, next;
+      while ((next = dup(STDERR_FILENO)) >= 0) spare = next;
+      if (spare < 0 || errno != EMFILE) return 4;
+      close(spare);
+      int fd = open(argv[i] + 7, O_RDONLY);
+      if (fd != spare || (fcntl(fd, F_GETFL) & O_ACCMODE) != O_RDONLY) {
+        fprintf(stderr, "expected read-only fd %d, got %d: %s\n", spare, fd, strerror(errno));
+        return 5;
+      }
+      show(argv[i], fd);
     } else if (strncmp(argv[i], "at:", 3) == 0 && bar) {
       *bar = 0;
       int dir = open(argv[i] + 3, O_RDONLY | O_DIRECTORY | O_CLOEXEC);
@@ -193,6 +226,19 @@ class NativeHookProcPidsTest(unittest.TestCase):
         for path in paths:
             self.assertEqual([str(old)], self.field(got[path], "Pid"), path)
         self.assertTrue(got[stat].startswith(f"{old} ("))
+
+    def test_translated_files_keep_read_only_access_when_duplicated(self):
+        real = self.start("session")
+        old = unused_pid()
+        self.probe([(old, real)], f"readonly:/proc/{old}/status", f"readonly:/proc/{old}/stat",
+                   f"readonly:/proc/{real}/status")
+
+    def test_reopen_without_a_spare_fd_falls_back_to_the_kernel_file(self):
+        real = self.start("session")
+        old = unused_pid()
+        path = f"lastfd:/proc/{old}/status"
+        got = self.probe([(old, real)], path)
+        self.assertEqual([str(real)], self.field(got[path], "Pid"))
 
     def test_a_process_monitor_is_shown_root_ids_with_old_pids(self):
         if os.getuid() == 0:
