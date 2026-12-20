@@ -25,7 +25,6 @@ Links of the form `droiddeck://settings/<section>` open a Settings section direc
 | Prepare shaders | Settings › Performance (`droiddeck://settings/performance`) | shader, precompile, pre-compile, fossilize, cache, stutter |
 | Clear cached apps before a session | Settings › Performance (`droiddeck://settings/performance`) | memory, ram, crash, sleep, killed |
 | Background apps during a session | Settings › Performance (`droiddeck://settings/performance`) | memory, ram, background apps |
-| Memory readout | Settings › Performance (`droiddeck://settings/performance`) | memory, ram, overlay |
 | Turnip: sysmem rendering | Settings › Performance (`droiddeck://settings/performance`) |  |
 | Skip Steam's xalia helper | Settings › Performance (`droiddeck://settings/performance`) |  |
 | droiddeck-esync | Settings › Performance (`droiddeck://settings/performance`) | esync, sync, wine |

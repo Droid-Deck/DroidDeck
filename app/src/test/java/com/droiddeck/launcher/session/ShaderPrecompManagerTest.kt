@@ -92,6 +92,11 @@ class ShaderPrecompManagerTest {
                 "--progress", "--num-threads", "2", "--timeout-seconds", "30", "/s/a.foz"),
             unpinned,
         )
+        val skipping = ShaderPrecompManager.replayCommand(emptyMap(), listOf("/s/a.foz"), 2, replayed = "/s/mesa_shader_cache_sf/droiddeck-replayed")
+        assertEquals(
+            listOf("--timeout-seconds", "30", "--replayer-cache", "/s/mesa_shader_cache_sf/droiddeck-replayed", "/s/a.foz"),
+            skipping.takeLast(5),
+        )
     }
 
     @Test fun aRunWithADeadWorkerIsNeitherFailedNorStamped() {
