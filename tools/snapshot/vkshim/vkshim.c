@@ -2255,6 +2255,12 @@ static VkResult replay_bind(struct shim_rec *r) {
 
 static int replay_create(struct shim_rec *r) {
   VkObjectType t = shim_cmd_objtype[r->cmd];
+  if (r->cmd == SHIM_vkCreateSwapchainKHR) {
+    // The driver may dereference oldSwapchain. Only pass it if that same swapchain was rebuilt.
+    struct rec_vkCreateSwapchainKHR *sc = (struct rec_vkCreateSwapchainKHR *)r;
+    VkSwapchainCreateInfoKHR *info = (VkSwapchainCreateInfoKHR *)sc->pCreateInfo;
+    if (!made_before((uint64_t)(uintptr_t)info->oldSwapchain, r)) info->oldSwapchain = VK_NULL_HANDLE;
+  }
   // the loader's dispatch pointers, which a fresh object would not have
   size_t n = dispatchable(t) ? r->nmade : 0;
   uint64_t first_small[64], *first = n <= 64 ? first_small : malloc(n * sizeof(*first));
