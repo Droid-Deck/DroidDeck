@@ -172,6 +172,23 @@ object StorageScan {
         return ownProtonFirst
     }
 
+    /**
+     * How many games and whether the default fall to the newest DroidDeck-Proton build [dir]: at the next start
+     * steam-compatibility moves what names a removed ARM64 DroidDeck-Proton build to it, and makes it the default while
+     * DroidDeck's own Proton comes first. [installed] holds the compat tool names and [folders] the folder names present.
+     */
+    internal fun ownProtonShare(
+        dir: String, newestOwn: String?, use: SteamStorage.ToolUse?, choices: Collection<ProtonDefault.GameChoice?>?,
+        installed: Set<String>, folders: Set<String>, ownProtonFirst: Boolean,
+    ): Pair<Int, Boolean> {
+        if (dir != newestOwn) return 0 to false
+        fun removed(name: String, prefix: String, names: Set<String>) =
+            name.startsWith(prefix) && !name.contains("x86") && name !in names
+        val gone = use?.mappings?.values.orEmpty().filter { removed(it, "DroidDeck-Proton-", installed) }.toSet()
+        val goneChoice = choices.orEmpty().any { it != null && !it.valve && removed(it.dir, "DroidDeck-Proton ", folders) }
+        return gone.sumOf { use?.games(it) ?: 0 } to (ownProtonFirst || goneChoice || gone.any { use?.isDefault(it) == true })
+    }
+
     fun sizeKey(manifest: SteamStorage.Manifest) = "${manifest.file.path}|${manifest.file.lastModified()}"
 
     /** [known] holds the game and workshop bytes of removable-storage games already measured, by [sizeKey]. */
@@ -300,14 +317,21 @@ object StorageScan {
         }
 
         phase("manifests and games")
-        File(steamRoot, "compatibilitytools.d").listFiles()?.sortedBy { it.name }?.forEach { dir ->
-            if (!dir.isDirectory) return@forEach
+        val compatDirs = File(steamRoot, "compatibilitytools.d").listFiles()?.filter { it.isDirectory }?.sortedBy { it.name }.orEmpty()
+        val toolNames = compatDirs.associateWith { dir ->
+            runCatching { SteamStorage.compatToolName(File(dir, "compatibilitytool.vdf").readText()) }.getOrNull() ?: dir.name
+        }
+        val newestOwn = runCatching { ProtonExtras.newestOwn(context) }.getOrNull()
+        compatDirs.forEach { dir ->
             val bytes = walker.measure(dir)
             if (dir.name.startsWith(".") || dir.name.startsWith("droiddeck-") || dir.name.startsWith("bannerlator-") ||
                 !File(dir, "toolmanifest.vdf").isFile) return@forEach
-            val name = runCatching { SteamStorage.compatToolName(File(dir, "compatibilitytool.vdf").readText()) }.getOrNull() ?: dir.name
-            val count = gamesOn(name)
-            val isDefault = uses.any { it.isDefault(name) }
+            val name = toolNames.getValue(dir)
+            val (moved, ownDefault) = ownProtonShare(
+                dir.name, newestOwn, armUse, protonChoices, toolNames.values.toSet(), compatDirs.map { it.name }.toSet(), ownProtonFirst,
+            )
+            val count = gamesOn(name) + moved
+            val isDefault = uses.any { it.isDefault(name) } || ownDefault
             tools["dir:${dir.name}"] = ToolUsage(
                 "dir:${dir.name}", dir.name, bytes,
                 when {

@@ -74,6 +74,9 @@ object ProtonExtras {
 
     fun installedAll(context: Context, tool: Tool): List<String> = installedIn(toolsDir(context), tool)
 
+    /** The newest ARM64 DroidDeck-Proton folder: steam-compatibility's pick for its own Proton. */
+    fun newestOwn(context: Context): String? = installed(context, tools.first { it.id == OWN })
+
     /** DroidDeck-Bionic counts only without proot: with proot its launches fall back to DroidDeck-Proton. */
     fun ownProtonInstalled(context: Context): Boolean =
         installedAll(context, tools.first { it.id == OWN }).isNotEmpty() ||
