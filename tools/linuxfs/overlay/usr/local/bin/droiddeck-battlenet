@@ -1088,14 +1088,15 @@ def serve_requests(pfx, processes=None, launch_dir=None):
         except OSError:
             continue
         if len(args) == 2 and args[0] == "install-game" and GAME_UID.fullmatch(args[1]):
-            spawn(client, "run", ["--install", "--game=%s" % args[1]])
+            status = spawn(client, "run", ["--install", "--game=%s" % args[1]])
         elif len(args) == 2 and args[0] == "launch" and CODE.fullmatch(args[1]):
-            spawn(client, "run", ["--exec=launch %s" % args[1]])
+            status = spawn(client, "run", ["--exec=launch %s" % args[1]])
         else:
             say("not a request: %s" % " ".join(args))
             continue
-        say("the app asked for %s" % " ".join(args))
-        served = True
+        if status == 0:
+            say("the app asked for %s" % " ".join(args))
+            served = True
     return served
 
 

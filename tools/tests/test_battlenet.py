@@ -808,6 +808,9 @@ class RequestTest(Temp):
             self.assertTrue(BNET["serve_requests"]("/p/pfx", self.UP, str(self.tmp)))
             (self.tmp / "battlenet-request.00000000000000000003").write_text("launch\nWTCG;reboot\n")
             self.assertFalse(BNET["serve_requests"]("/p/pfx", self.UP, str(self.tmp)))
+        with mock.patch.dict(BNET, {"spawn": lambda exe, verb, args=(): 127}):
+            (self.tmp / "battlenet-request.00000000000000000004").write_text("launch\nWTCG\n")
+            self.assertFalse(BNET["serve_requests"]("/p/pfx", self.UP, str(self.tmp)))
         client = "/p/pfx/drive_c/Program Files (x86)/Battle.net/Battle.net.exe"
         self.assertEqual(calls, [(client, "run", ["--install", "--game=hs_beta"]), (client, "run", ["--exec=launch WTCG"])])
         self.assertEqual(list(self.tmp.iterdir()), [])
