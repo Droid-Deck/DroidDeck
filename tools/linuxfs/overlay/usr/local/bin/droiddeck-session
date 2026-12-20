@@ -1114,7 +1114,7 @@ case $mode in
           } 2>/dev/null < "$1/cmdline"
         }
         dd_zram_scan() {
-          _dd_game=0 _dd_pids=() _dd_client=() _dd_others=() _dd_apps=
+          _dd_game=0 _dd_pids=() _dd_client=() _dd_others=() _dd_apps= _dd_reaper=
           local _d _c _args _name _a _id _fex _lower _p _bnet=() _bnet_game=0 _rest=()
           unset _dd_image
           declare -gA _dd_image=()
@@ -1128,7 +1128,10 @@ case $mode in
                     AppId=769) ;;
                     AppId=[0-9]*)
                       _id=${_a#AppId=}
-                      case $_id in *[!0-9]*) ;; *) _dd_game=1; _dd_apps="$_dd_apps $_id" ;; esac
+                      case $_id in
+                        *[!0-9]*) ;;
+                        *) _dd_game=1 _dd_apps="$_dd_apps $_id" _dd_reaper=${_d##*/} ;;
+                      esac
                       ;;
                   esac
                 done
@@ -1239,18 +1242,20 @@ case $mode in
           echo "$# processes, resident $((_rss / 1024)) MB, in zram $((_swap / 1024)) MB"
         }
         dd_memory_read() {
-          local _k _v _u _kind _fields _name _type _size _used _orig _comp _mem _dt _fall
+          local _k _v _u _kind _fields _name _type _size _used _orig _comp _mem _dt _fall _data
           local _stall=-1 _swap_total=0 _swap_free=0 _total=0 _room=0 _listed=0 _in=-1
           _dd_mem_total=0 _dd_available=-1
-          while read -r _k _v _u; do
-            case $_v in ''|*[!0-9]*) continue ;; esac
+          { _data=$(< /proc/meminfo); } 2>/dev/null || _data=
+          for _k in MemTotal: MemAvailable: SwapTotal: SwapFree:; do
+            [[ $_data =~ (^|$'\n')[[:blank:]]*$_k[[:blank:]]+([0-9]+)($|[[:space:]]) ]] || continue
+            _v=${BASH_REMATCH[2]}
             case $_k in
               MemTotal:) _dd_mem_total=$_v ;;
               MemAvailable:) _dd_available=$_v ;;
               SwapTotal:) _swap_total=$_v ;;
               SwapFree:) _swap_free=$_v ;;
             esac
-          done 2>/dev/null < /proc/meminfo
+          done
           while read -r _name _type _size _used _u; do
             _listed=1
             case $_name in */zram[0-9]*) ;; *) continue ;; esac
@@ -1277,11 +1282,10 @@ case $mode in
               case $_fields in ''|*[!0-9]*) ;; *) _stall=$_fields ;; esac
             done 2>/dev/null < /proc/pressure/memory
           fi
-          while read -r _k _v; do
-            [ "$_k" = pswpin ] || continue
-            case $_v in ''|*[!0-9]*) ;; *) _in=$((_v * _dd_page_kb)) ;; esac
-            break
-          done 2>/dev/null < /proc/vmstat
+          if { _data=$(< /proc/vmstat); } 2>/dev/null &&
+             [[ $_data =~ (^|$'\n')[[:blank:]]*pswpin[[:blank:]]+([0-9]+)[[:blank:]]*($|$'\n') ]]; then
+            _in=$((BASH_REMATCH[2] * _dd_page_kb))
+          fi
           _dt=$((SECONDS - ${_dd_sample_at:-$SECONDS}))
           if [ -z "${_dd_sample_at:-}" ]; then
             _dd_rate=0 _dd_psi=0 _dd_returned=0
@@ -1408,7 +1412,6 @@ case $mode in
         }
         dd_memory_relieve() {
           local _mode=2 _budget _gain=0 _rest _cap=$((256 * 1024)) _all=$((1024 * 1024))
-          dd_memory_need
           _dd_polls=0 _dd_pass_at=$SECONDS
           if [ "$_dd_need" -le 0 ]; then
             _dd_rest=0
@@ -1495,14 +1498,32 @@ case $mode in
           if [ "${DD_DESKTOP:-}" = 1 ] || [ -z "${DD_LAUNCH_DIR:-}" ]; then
             return 0
           fi
-          local id
-          id=$(sed -n 's/.*"focusedApp"[[:space:]]*:[[:space:]]*\([0-9][0-9]*\).*/\1/p' \
-            "$DD_LAUNCH_DIR/agent/focus.json" 2>/dev/null | head -1)
-          [ -n "$id" ] || return "${1:-2}"
+          local _json
+          { _json=$(< "$DD_LAUNCH_DIR/agent/focus.json"); } 2>/dev/null || return "${1:-2}"
+          [[ $_json =~ \"focusedApp\"[[:space:]]*:[[:space:]]*([0-9]+) ]] || return "${1:-2}"
           case " ${_dd_apps-} " in
-            *" $id "*) return 0 ;;
+            *" ${BASH_REMATCH[1]} "*) return 0 ;;
           esac
           return 1
+        }
+        dd_memory_scan_due() {
+          [ $((SECONDS - _dd_scan_at)) -ge 5 ] || return 1
+          [ "$_dd_need" -le 0 ] || return 0
+          [ "$_dd_focus" = 0 ] && [ "${_dd_game:-0}" = 1 ] && [ -n "${_dd_reaper:-}" ] || return 0
+          [ $((SECONDS - _dd_playing_at)) -ge 5 ] || return 1
+
+          # Only a known, still-focused game can skip the scan. Keep looking for new launches.
+          local _args _name _fex _a _app=${_dd_apps# }
+          [[ $_app == *" "* ]] && return 0
+          dd_proc_name "/proc/$_dd_reaper" || return 0
+          [ "${_name##*/}" = reaper ] || return 0
+          for _a in "${_args[@]}"; do
+            [ "$_a" = "AppId=$_app" ] || continue
+            dd_game_focused || return 0
+            _dd_playing_at=$SECONDS
+            return 1
+          done
+          return 0
         }
         dd_memory_poll_interval() {
           _dd_poll_seconds=5
@@ -1514,7 +1535,10 @@ case $mode in
           fi
         }
         dd_memory_tick() {
-          if [ $((SECONDS - _dd_scan_at)) -ge 5 ]; then
+          dd_memory_read
+          [ ! -e /tmp/.dd-zram.hold ] || return 0
+          dd_memory_need
+          if dd_memory_scan_due; then
             local _had_game=${_dd_game:-0}
             _dd_scan_at=$SECONDS
             dd_zram_scan
@@ -1531,15 +1555,13 @@ case $mode in
               _dd_away=
             fi
           fi
-          dd_memory_read
-          [ ! -e /tmp/.dd-zram.hold ] || return 0
           dd_memory_relieve
           dd_memory_note
           [ "$_dd_need" -gt 0 ] || dd_client_readback
         }
         declare -A _dd_deaf=() _dd_preloaded=() _dd_added=()
         _dd_blind=0
-        _dd_scan_at=-5 _dd_session_at=-1 _dd_session=() _dd_focus=1 _dd_away=
+        _dd_scan_at=-5 _dd_playing_at=-5 _dd_session_at=-1 _dd_session=() _dd_focus=1 _dd_away=
         _dd_page_kb=$(($(getconf PAGESIZE 2>/dev/null || echo 4096) / 1024)) _dd_returned=0 _dd_polls=0 _dd_pass_at=0 _dd_goal=0
         _dd_sample_at= _dd_freed=0 _dd_client_out=0 _dd_note_client=0 _dd_note_session=0
         _dd_trim_at=-30 _dd_back_at=-30 _dd_forced_at=-10 _dd_full_at=-60 _dd_noted_at=-5

@@ -51,6 +51,17 @@ class MemoryPressureTest(unittest.TestCase):
                        for total in (3584, 7168, 15360, 24576))
         self.assertEqual(['640', '896', '1920', '2048'], self.run_policy(body))
 
+    def test_proc_counter_names_and_values_must_match_whole_fields(self):
+        sample = self.sample() + f'rm -f {self.root}/swaps\n'
+        sample += ("printf '%s\\n' 'MemTotal: 7340032 kB' 'OldMemAvailable: 9999 kB' "
+                   "' MemAvailable:    1234 kB' 'SwapFree: 45678bad' 'SwapTotal: 500000 kB' "
+                   f"> {self.root}/meminfo\n")
+        sample += f"printf '%s\\n' 'xpswpin 99' 'pswpin  8 ' 'pswpout 17' > {self.root}/vmstat\n"
+        show = 'dd_memory_read; echo "$_dd_mem_total $_dd_available $_dd_sample_in $_dd_swap_room"\n'
+        missing = f'rm -f {self.root}/meminfo {self.root}/vmstat\nNOW=1\n'
+        self.assertEqual(['7340032 1234 32 -200000', '0 -1 32 -131072'],
+                         self.run_policy(sample + '_dd_page_kb=4\n' + show + missing + show))
+
     def test_game_start_samples_faster_without_scanning_processes_more_often(self):
         body = """
 dd_zram_scan() { _dd_game=$game; echo scan:$NOW; }
@@ -70,7 +81,7 @@ NOW=105 game=1; sample
         self.assertEqual(
             ['scan:0', '0:5', 'scan:5', '5:1', '6:1', 'scan:94', '94:1',
              '95:5', 'scan:100', '100:5', 'scan:105', '105:1'],
-            self.run_policy(self.sample() + body, 'dd_memory_tick', 'dd_memory_poll_interval'),
+            self.run_policy(self.sample() + body, 'dd_memory_scan_due', 'dd_memory_tick', 'dd_memory_poll_interval'),
         )
 
     def test_startup_burst_reaches_client_reclaim_before_swap_reserve_is_hit(self):
@@ -83,12 +94,12 @@ NOW=105 game=1; sample
                 body = (
                     f'_dd_launch_poll_until={launch_window}; NOW=0\n'
                     + self.sample(total=11162, available=5500)
-                    + 'echo "sample:$NOW"; dd_memory_read; dd_memory_relieve; dd_memory_poll_interval\n'
+                    + 'echo "sample:$NOW"; dd_memory_read; dd_memory_need; dd_memory_relieve; dd_memory_poll_interval\n'
                       'NOW=$_dd_poll_seconds; echo "sample:$NOW"; if [ "$NOW" = 1 ]; then\n'
                     + self.sample(total=11162, available=4400)
                     + 'else\n'
                     + self.sample(total=11162, available=720, zram=(6144, 5800))
-                    + 'fi; dd_memory_read; dd_memory_relieve\n'
+                    + 'fi; dd_memory_read; dd_memory_need; dd_memory_relieve\n'
                 )
                 self.assertEqual(expected, self.run_policy(
                     self.RELIEVE + body, 'dd_memory_poll_interval', 'dd_memory_relieve',
@@ -186,7 +197,7 @@ step() { echo "step:$*"; }
 dd_session_others() { echo others; _dd_session=(70 80); }
 dd_zram_usage() { _dd_anon=0; }
 dd_zram_trim() { echo "trim:$1:$(($2 / 1024)):${*:3}"; _dd_trimmed=${paged:-$2}; }
-relieve() { dd_memory_read; _dd_returned=${returned:-0}; _dd_rate=$((${2:-0} * 1024)) _dd_target=$((_dd_floor + ${2:-0} * 10240)); dd_memory_relieve; }
+relieve() { dd_memory_read; _dd_returned=${returned:-0}; _dd_rate=$((${2:-0} * 1024)) _dd_target=$((_dd_floor + ${2:-0} * 10240)); dd_memory_need; dd_memory_relieve; }
 _dd_pids=(10 20) _dd_client=(10 20) _dd_game=1 _dd_focus=0 _dd_saving=500
 '''
 
@@ -217,7 +228,7 @@ _dd_pids=(10 20) _dd_client=(10 20) _dd_game=1 _dd_focus=0 _dd_saving=500
     def test_startup_stalls_keep_the_game_resident_while_the_client_can_be_trimmed(self):
         self.assertEqual(['trim:2:333:10 20'], self.relieve(
             self.sample(available=2500) + 'dd_memory_read; paged=0; NOW=1\n' +
-            self.sample(available=2400, stall=20000) + 'dd_memory_read; dd_memory_relieve\n'))
+            self.sample(available=2400, stall=20000) + 'dd_memory_read; dd_memory_need; dd_memory_relieve\n'))
 
     def test_the_session_gives_what_the_client_could_not(self):
         self.assertEqual(['trim:2:660:10 20', 'others', 'trim:2:256:70 80', 'trim:2:660:10 20', 'trim:2:256:70 80'],
