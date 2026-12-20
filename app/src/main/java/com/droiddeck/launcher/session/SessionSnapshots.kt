@@ -352,7 +352,9 @@ object SessionSnapshots {
 
     /** How a second attempt after [first] ended: a session the first one partly ended is not left as it was. */
     fun retried(first: Failure, second: Failure?): Failure? =
-        if (second != null && second.untouched && !first.untouched) Failure(second.why, untouched = false) else second
+        if (second != null && second.untouched && !first.untouched) {
+            Failure(second.why, untouched = false, final = second.final)
+        } else second
 
     /**
      * Saves the running session into slot [id] and ends its processes. [root] is the pid the session was

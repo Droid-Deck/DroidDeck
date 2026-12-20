@@ -271,6 +271,8 @@ class SessionSnapshotsTest {
         val preflight = SessionSnapshots.Failure("the native userland is not available", untouched = true)
         assertFalse(SessionSnapshots.retried(dumpFailed, preflight)!!.untouched)
         assertTrue(SessionSnapshots.retried(preflight, preflight)!!.untouched)
+        val refused = SessionSnapshots.dumpFailure(76, "")
+        assertTrue(SessionSnapshots.retried(dumpFailed, refused)!!.final)
         assertNull(SessionSnapshots.retried(dumpFailed, null))
     }
 }

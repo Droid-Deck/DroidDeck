@@ -688,6 +688,14 @@ static int regs_set(pid_t tid, int type, void *buf, size_t len) {
 
 static long peek_mem(uint64_t addr, void *buf, size_t len) { return syscall(SYS_pread64, mem_fd, buf, len, addr); }
 
+static const char *dump_dir;
+static int objdata = -1;
+
+// SessionSnapshots can retry an interrupted inspection until the first step or injected call.
+static void begin_dump_changes(void) {
+  if (objdata < 0) objdata = open_out(dump_dir, "objects.data");
+}
+
 // Runs one system call in a stopped thread and puts its registers back.
 static long inject(pid_t tid, long nr, long a0, long a1, long a2, long a3) {
   struct user_pt_regs saved, regs;
@@ -704,6 +712,7 @@ static long inject(pid_t tid, long nr, long a0, long a1, long a2, long a3) {
   siginfo_t held[8];
   int nheld = 0, stepped = 0;
   const char *failed = NULL;
+  begin_dump_changes();
   for (int attempt = 0; attempt < 8 && !stepped; attempt++) {
     if (regs_set(tid, NT_PRSTATUS, &regs, sizeof(regs)) != 0) {
       failed = "set regs";
@@ -982,6 +991,7 @@ static void step_to_call(pid_t tid, struct user_pt_regs *r, uint64_t ranges[][2]
       if (n) say("thread %d stepped %d instructions on to a call (nr %llu)", tid, n, (unsigned long long)r->regs[8]);
       return;
     }
+    begin_dump_changes();
     int stepped = step_stopped(tid, &status);
     if (stepped == STEP_MASK_LOST) incomplete("thread %d: could not restore signal mask: %s", tid, strerror(errno));
     if (stepped < 0) give_up("thread %d could not be stepped to a call: %s", tid, strerror(errno));
@@ -1248,10 +1258,10 @@ static int obj_new(int kind, uint64_t dev, uint64_t ino) {
   return set.nobjs++;
 }
 
-static int objdata = -1;
 static uint64_t objdata_off;
 
 static void obj_append(struct snap_obj *o, const void *buf, size_t len) {
+  begin_dump_changes();
   if (o->data_len == 0) o->data_off = objdata_off;
   write_all(objdata, buf, len);
   o->data_len += len;
@@ -2516,8 +2526,7 @@ static int cmd_dump(const char *dir, int kill_after, pid_t *roots, int nroots) {
   read_clock_shift(set.shift_ns);
   set.mono_ns = clock_ns(CLOCK_MONOTONIC) + set.shift_ns[0];
   set.boot_ns = clock_ns(CLOCK_BOOTTIME) + set.shift_ns[1];
-  // SessionSnapshots can retry an interrupted dump only if this file is still absent.
-  objdata = open_out(dir, "objects.data");
+  dump_dir = dir;
   step_all_to_calls(list, count);
   note_shared_files(list, count);
   stopped = clock_ns(CLOCK_MONOTONIC);
@@ -2601,6 +2610,7 @@ static int cmd_dump(const char *dir, int kill_after, pid_t *roots, int nroots) {
       if (objs[i].kind == OBJ_SOCKET && sock_dups[i] >= 0)
         setsockopt(sock_dups[i], SOL_SOCKET, SO_LINGER, &(struct linger){1, 0}, sizeof(struct linger));
   pair_sockets();
+  begin_dump_changes();
   syscall(SYS_close, objdata);
   int out = open_out(dir, "set");
   write_all(out, &set, sizeof(set));

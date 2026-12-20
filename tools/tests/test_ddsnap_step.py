@@ -17,7 +17,10 @@ static volatile sig_atomic_t attempts, restored, lose_mask;
 long __wrap_ptrace(int request, pid_t tid, long addr, void *data) {
   switch (request) {
     case PTRACE_GETREGSET: memset(((struct iovec *)data)->iov_base, 0, sizeof(struct user_pt_regs)); break;
-    case PTRACE_SETREGSET: restored = ((struct user_pt_regs *)((struct iovec *)data)->iov_base)->pc == 0; break;
+    case PTRACE_SETREGSET:
+      if (objdata < 0 || access("objects.data", F_OK)) _exit(8);
+      restored = ((struct user_pt_regs *)((struct iovec *)data)->iov_base)->pc == 0;
+      break;
     case PTRACE_GETSIGMASK: *(uint64_t *)data = lose_mask ? (1ULL << (SIGTRAP - 1)) : 0; break;
     case PTRACE_SETSIGMASK:
       if (*(uint64_t *)data) { errno = EIO; return -1; }
@@ -45,6 +48,14 @@ int main(int argc, char **argv) {
   lose_mask = argc > 1;
   target = getpid();
   svc_addr = 4;
+  dump_dir = ".";
+  uint32_t svc = SVC_0;
+  struct user_pt_regs regs = {0};
+  uint64_t hook[][2] = {{0, 4}};
+  mem_fd = open("code", O_RDWR | O_CREAT | O_TRUNC, 0600);
+  if (mem_fd < 0 || write(mem_fd, &svc, sizeof(svc)) != sizeof(svc)) return 7;
+  step_to_call(target, &regs, hook, 1);
+  if (objdata >= 0 || !access("objects.data", F_OK)) return 9;
   signal(SIGTRAP, received);
   inject(target, SYS_getpid, 0, 0, 0, 0);
   return 6;
@@ -125,8 +136,9 @@ class DdsnapStepTest(unittest.TestCase):
             subprocess.run([cc, "-O1", "-w", "-I", str(SNAPSHOT),
                             "-Wl,--wrap=ptrace,--wrap=waitpid", "-x", "c", "-", "-o", str(exe)],
                            input=INTERRUPTED_CALL, text=True, check=True)
-            subprocess.run([*prefix, exe], timeout=15, check=True)
-            result = subprocess.run([*prefix, exe, "lose-mask"], timeout=15, capture_output=True)
+            subprocess.run([*prefix, exe], cwd=tmp, timeout=15, check=True)
+            (Path(tmp) / "objects.data").unlink()
+            result = subprocess.run([*prefix, exe, "lose-mask"], cwd=tmp, timeout=15, capture_output=True)
             self.assertEqual(result.returncode, 77, result.stderr)
 
     def test_step_preserves_the_handler_and_original_thread_mask(self):
