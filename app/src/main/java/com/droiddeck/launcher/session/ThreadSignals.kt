@@ -5,5 +5,9 @@ internal object ThreadSignals {
         System.loadLibrary("sdnative")
     }
 
+    fun prepare() {}
+
     @JvmStatic external fun tgkill(tgid: Int, tid: Int, signal: Int): Int
+
+    @JvmStatic external fun ignoreSignal(signal: Int): Int
 }

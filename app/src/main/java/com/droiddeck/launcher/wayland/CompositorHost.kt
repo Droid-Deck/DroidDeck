@@ -4,6 +4,7 @@ import android.os.Build
 import android.os.Handler
 import android.os.HandlerThread
 import android.os.Process
+import android.util.Log
 import android.view.Choreographer
 import android.view.Surface
 import com.droiddeck.launcher.session.SessionPrefs
@@ -68,6 +69,7 @@ object CompositorHost {
         refreshHz: Float,
         fpsLimit: Int,
         layerFpsLimit: Int = fpsLimit,
+        frameRateVote: Float = refreshHz,
     ): Boolean {
         WaylandCompositor.nativeSetClockControl(java.io.File(context.filesDir, "${com.droiddeck.launcher.runtime.LinuxRuntime.DIR}/tmp/.dd-clock").path)
         xrHandoff.supersede()
@@ -77,7 +79,7 @@ object CompositorHost {
         WaylandCompositor.nativeSetRenderOnCommit(SessionPrefs.renderOnCommit(context))
         blackFrameInsertion = SessionPrefs.blackFrameInsertion(context)
         WaylandCompositor.nativeSetBlackFrameInsertion(blackFrameInsertion)
-        pace(refreshHz, fpsLimit, layerFpsLimit)
+        pace(refreshHz, fpsLimit, layerFpsLimit, frameRateVote)
         if (!SessionState.running) WaylandCompositor.nativeSetOutputSize(outputWidth, outputHeight)
         if (started) {
             attached = surface
@@ -99,23 +101,25 @@ object CompositorHost {
     private var blackFrameInsertion = false
     private var pictureHolds = 0
 
-    private fun pace(refreshHz: Float, fpsLimit: Int, layerFpsLimit: Int) {
+    private fun pace(refreshHz: Float, fpsLimit: Int, layerFpsLimit: Int, frameRateVote: Float) {
         WaylandCompositor.nativeSetFpsLimit(fpsLimit)
-        WaylandCompositor.nativeSetLayerFrameRate(SessionPrefs.layerFrameRate(layerFpsLimit, refreshHz, blackFrameInsertion))
+        surfaceFrameRate = SessionPrefs.layerFrameRate(layerFpsLimit, frameRateVote, blackFrameInsertion)
+        applySurfaceFrameRate()
+        WaylandCompositor.nativeSetLayerFrameRate(surfaceFrameRate)
         WaylandCompositor.nativeSetOutputRefreshRate(refreshHz)
         SessionState.refreshHz = refreshHz
     }
 
     @Synchronized
-    fun updatePacing(refreshHz: Float, fpsLimit: Int, layerFpsLimit: Int = fpsLimit) {
-        if (started) pace(refreshHz, fpsLimit, layerFpsLimit)
+    fun updatePacing(refreshHz: Float, fpsLimit: Int, layerFpsLimit: Int = fpsLimit, frameRateVote: Float = refreshHz) {
+        if (started) pace(refreshHz, fpsLimit, layerFpsLimit, frameRateVote)
     }
 
     @Synchronized
-    fun setBlackFrameInsertion(on: Boolean, refreshHz: Float, fpsLimit: Int, layerFpsLimit: Int = fpsLimit) {
+    fun setBlackFrameInsertion(on: Boolean, refreshHz: Float, fpsLimit: Int, layerFpsLimit: Int = fpsLimit, frameRateVote: Float = refreshHz) {
         blackFrameInsertion = on
         WaylandCompositor.nativeSetBlackFrameInsertion(on)
-        if (started) pace(refreshHz, fpsLimit, layerFpsLimit)
+        if (started) pace(refreshHz, fpsLimit, layerFpsLimit, frameRateVote)
     }
 
     /** Presents only pictures until the matching release; false when nothing is strobing. */
@@ -165,8 +169,34 @@ object CompositorHost {
         scheduleRearm(screen, rearm)
     }
 
+    private var surfaceFrameRate = 0f
+    private var appliedSurfaceFrameRate = Float.NaN
     private var attached: Surface? = null
+        set(value) {
+            field = value
+            appliedSurfaceFrameRate = Float.NaN
+            applySurfaceFrameRate()
+        }
+
+    private fun applySurfaceFrameRate() {
+        val surface = attached ?: return
+        if (Build.VERSION.SDK_INT < 30 || !surface.isValid || appliedSurfaceFrameRate == surfaceFrameRate) return
+        try {
+            if (Build.VERSION.SDK_INT >= 31) {
+                surface.setFrameRate(surfaceFrameRate, Surface.FRAME_RATE_COMPATIBILITY_DEFAULT, Surface.CHANGE_FRAME_RATE_ALWAYS)
+            } else {
+                surface.setFrameRate(surfaceFrameRate, Surface.FRAME_RATE_COMPATIBILITY_DEFAULT)
+            }
+            appliedSurfaceFrameRate = surfaceFrameRate
+        } catch (t: IllegalArgumentException) {
+            Log.w("CompositorHost", "surface frame rate", t)
+        } catch (t: IllegalStateException) {
+            Log.w("CompositorHost", "surface frame rate", t)
+        }
+    }
+
     private var flatBinding = Any()
+
 
     // A failed XR transfer restores this binding. Reusing the Surface after a rebind does not.
     internal fun frameGenBinding(): Any? {
@@ -237,11 +267,20 @@ object CompositorHost {
             else Handler(main).post { if (generation == vsyncGeneration && vsyncRunning) postVsync(generation) }
             return
         }
-        vsyncHandler.post { postVsync(generation) }
+        vsyncHandler.post {
+            synchronized(this) {
+                if (!vsyncRunning || generation != vsyncGeneration) return@post
+                if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU || !WaylandCompositor.nativeStartVsync()) {
+                    postVsync(generation)
+                }
+            }
+        }
     }
 
     private fun pauseVsync() {
         vsyncRunning = false
+        ++vsyncGeneration
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) WaylandCompositor.nativeStopVsync()
     }
 
     @Synchronized

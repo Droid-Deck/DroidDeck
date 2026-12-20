@@ -180,6 +180,7 @@
     "script": "tools/components/recipes/arm64-preloads.sh",
     "inputs": [
       "tools/components/build-arm64-preloads.sh",
+      "tools/linuxfs/log-writer",
       "tools/linuxfs/preload",
       "app/src/main/cpp/fakeinput_steam.cpp",
       "tools/components/recipes/arm64-preloads.sh",
@@ -192,6 +193,7 @@
       "app/src/main/assets/linuxfs/libddaudit.so",
       "app/src/main/assets/linuxfs/libssbs.so",
       "app/src/main/assets/linuxfs/usr/local/bin/droiddeck-clipboard",
+      "app/src/main/assets/linuxfs/usr/local/bin/droiddeck-log-writer",
       "app/src/main/assets/linuxfs/libddnatv-hook.so"
     ],
     "packages": [
@@ -209,6 +211,7 @@
       "tools/proot/fastpath",
       "tools/linuxfs/ssbs",
       "tools/linuxfs/clipboard",
+      "tools/linuxfs/log-writer",
       "tools/nativeguest"
     ],
     "snapshot_outputs": [
@@ -218,6 +221,7 @@
       "libddaudit.so",
       "libssbs.so",
       "usr/local/bin/droiddeck-clipboard",
+      "usr/local/bin/droiddeck-log-writer",
       "libddnatv-hook.so"
     ]
   },

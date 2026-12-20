@@ -815,15 +815,25 @@ def register_ubisoft(folder, product, compat_data):
 UBISOFT_HIVES = {"HKEY_LOCAL_MACHINE": "system.reg", "HKEY_CURRENT_USER": "user.reg"}
 
 
+def expand_install_dir(text, folder):
+    if "$INSTALL_DIR" not in text:
+        return text
+    base = windows_path(str(folder)).rstrip("\\")
+    if text == "$INSTALL_DIR":
+        return base + "\\"
+    return text.replace("$INSTALL_DIR", base).replace("/", "\\")
+
+
 def manifest_value(values, folder, language):
     """The value Connect writes for a manifest registry entry: the install folder, the entry for the
     language being played, or the only entry there is."""
     entries = [v for v in values if isinstance(v, dict)]
     if not entries:
         return None
-    names = [str(v.get("name") or "") for v in entries]
-    if "$INSTALL_DIR" in names:
-        return windows_path(str(folder)).rstrip("\\") + "\\"
+    for v in entries:
+        name = str(v.get("name") or "")
+        if "$INSTALL_DIR" in name:
+            return expand_install_dir(name, folder)
     for v in entries:
         if str(v.get("value") or "").lower() == language.lower():
             return str(v.get("value"))
@@ -831,7 +841,7 @@ def manifest_value(values, folder, language):
     for v in entries:
         if str(v.get("value") or "").lower().split("-")[0] == prefix:
             return str(v.get("value"))
-    return str(entries[0].get("value") or entries[0].get("name") or "")
+    return expand_install_dir(str(entries[0].get("value") or entries[0].get("name") or ""), folder)
 
 
 def apply_manifest_registry(compat_data, registry, folder, language):
