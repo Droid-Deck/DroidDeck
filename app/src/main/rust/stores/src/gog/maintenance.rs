@@ -4,7 +4,7 @@ use std::fs::{self, File, OpenOptions};
 use std::io::{Read, Seek, SeekFrom, Write};
 use std::os::unix::fs::FileExt;
 use std::path::{Component, Path, PathBuf};
-use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use serde_json::Value;
 use crate::fetch_core::{run_fetch, FetchItem, FetchOptions, FetchSink, SinkError};
@@ -65,11 +65,14 @@ fn matches(path: &Path, file: &Value) -> bool {
     let Ok(mut input) = File::open(path) else { return false; };
     chunks.iter().all(|chunk| {
         let size = num(chunk, "size");
-        valid_md5(text(chunk, "md5")) && hash_range(&mut input, size).as_deref() == Some(text(chunk, "md5"))
+        valid_md5(text(chunk, "md5"))
+            && hash_range(&mut input, size)
+                .map(|h| h.eq_ignore_ascii_case(text(chunk, "md5")))
+                .unwrap_or(false)
     })
 }
 
-fn matches_file_hash(path: &Path, size: u64, md5: &str, sha256: &str) -> bool {
+fn matches_file_hash(path: &Path, size: u64, md5: &str, sha256: &str, chunks: &[(u64, String)]) -> bool {
     if !fs::metadata(path).map(|m| m.is_file() && m.len() == size).unwrap_or(false) { return false; }
     if valid_md5(md5) { return md5_hex_file(path).map(|h| h.eq_ignore_ascii_case(md5)).unwrap_or(false); }
     if sha256.len() == 64 {
@@ -79,7 +82,20 @@ fn matches_file_hash(path: &Path, size: u64, md5: &str, sha256: &str) -> bool {
         loop { let Ok(n) = input.read(&mut buffer) else { return false; }; if n == 0 { break; } digest.update(&buffer[..n]); }
         return super::to_hex(&digest.finalize()).eq_ignore_ascii_case(sha256);
     }
+    if !chunks.is_empty() {
+        let Ok(mut input) = File::open(path) else { return false; };
+        return chunks.iter().all(|(csize, cmd5)| {
+            valid_md5(cmd5) && hash_range(&mut input, *csize).map(|h| h.eq_ignore_ascii_case(cmd5)).unwrap_or(false)
+        });
+    }
     true
+}
+
+fn file_chunks(file: &Value) -> Vec<(u64, String)> {
+    array(file, "chunks")
+        .iter()
+        .map(|c| (num(c, "size"), text(c, "md5").to_string()))
+        .collect()
 }
 
 fn hash_range(input: &mut File, size: u64) -> Option<String> {
@@ -124,13 +140,71 @@ fn reusable(chunk: &Value, map: &ReuseMap) -> Option<Reuse> {
     }).cloned()
 }
 
+struct ProgressState {
+    done: u32,
+    wire: u64,
+    reused: u64,
+    applied: u64,
+}
+
+struct Progress<'a> {
+    state: Mutex<ProgressState>,
+    files_total: u32,
+    total_wire: u64,
+    events: &'a dyn GogEvents,
+}
+
+impl<'a> Progress<'a> {
+    fn new(files_total: u32, total_wire: u64, events: &'a dyn GogEvents) -> Self {
+        Self {
+            state: Mutex::new(ProgressState { done: 0, wire: 0, reused: 0, applied: 0 }),
+            files_total,
+            total_wire,
+            events,
+        }
+    }
+
+    fn add_wire(&self, delta: u64) {
+        let mut s = self.state.lock().expect("progress poisoned");
+        s.wire = s.wire.saturating_add(delta);
+        self.events.on_bytes(s.wire, self.total_wire.max(s.wire));
+    }
+
+    fn add_reused(&self, delta: u64) {
+        let mut s = self.state.lock().expect("progress poisoned");
+        s.reused = s.reused.saturating_add(delta);
+    }
+
+    fn dir_done(&self) {
+        let mut s = self.state.lock().expect("progress poisoned");
+        s.done = s.done.saturating_add(1);
+    }
+
+    fn file_skipped(&self, rel_path: &str, size: u64) {
+        let mut s = self.state.lock().expect("progress poisoned");
+        s.done = s.done.saturating_add(1);
+        self.events.on_file_done(rel_path, size, true, s.done, self.files_total, s.wire, self.total_wire.max(s.wire));
+    }
+
+    fn file_applied(&self, rel_path: &str, size: u64) {
+        let mut s = self.state.lock().expect("progress poisoned");
+        s.applied = s.applied.saturating_add(size);
+        s.done = s.done.saturating_add(1);
+        self.events.on_file_done(rel_path, size, false, s.done, self.files_total, s.wire, self.total_wire.max(s.wire));
+        self.events.on_maintenance(s.wire, s.reused, s.applied);
+    }
+
+    fn snapshot(&self) -> (u64, u64, u64, u32) {
+        let s = self.state.lock().expect("progress poisoned");
+        (s.wire, s.reused, s.applied, s.done)
+    }
+}
+
 struct Transfer<'a> {
     runtime: tokio::runtime::Runtime,
     client: reqwest::Client,
     cancel: &'a AtomicBool,
-    events: &'a dyn GogEvents,
-    wire: u64,
-    total: u64,
+    progress: &'a Progress<'a>,
 }
 
 impl Transfer<'_> {
@@ -151,8 +225,7 @@ impl Transfer<'_> {
                         if self.cancel.load(Ordering::Relaxed) { return Err("cancelled".into()); }
                         size += bytes.len() as u64;
                         if limit > 0 && size > limit { return Err("GOG response exceeds expected size".into()); }
-                        self.wire += bytes.len() as u64;
-                        self.events.on_bytes(self.wire, self.total.max(self.wire));
+                        self.progress.add_wire(bytes.len() as u64);
                         output.write_all(&bytes).map_err(|e| e.to_string())?;
                     }
                     if limit > 0 && size != limit { return Err("GOG download is incomplete".into()); }
@@ -228,13 +301,25 @@ struct PendingFileState {
 
 struct PendingFile {
     rel_path: String,
-    final_path: PathBuf,
     stage_path: PathBuf,
     size: u64,
     md5: String,
     sha256: String,
-    has_chunks: bool,
+    chunks: Vec<(u64, String)>,
     state: Mutex<PendingFileState>,
+}
+
+const MAX_UNDECLARED_CHUNK_BODY: u64 = 64 * 1024 * 1024;
+
+fn chunk_body_limit(compressed_size: u64, uncompressed_size: u64) -> u64 {
+    if compressed_size > 0 {
+        compressed_size
+    } else {
+        uncompressed_size
+            .saturating_add(uncompressed_size / 100)
+            .saturating_add(4096)
+            .min(MAX_UNDECLARED_CHUNK_BODY)
+    }
 }
 
 struct PendingChunk {
@@ -273,25 +358,64 @@ fn failing_item_id(err: &str) -> Option<usize> {
 }
 
 fn align_urls_to_hosts(items: &mut [FetchItem]) -> Vec<String> {
+    let mut host_order: Vec<String> = Vec::new();
+    let mut max_per_host: HashMap<String, usize> = HashMap::new();
+    for item in items.iter_mut() {
+        let mut deduped: Vec<String> = Vec::with_capacity(item.urls.len());
+        let mut counts: HashMap<String, usize> = HashMap::new();
+        for u in item.urls.drain(..) {
+            if u.is_empty() || deduped.iter().any(|seen| seen == &u) {
+                continue;
+            }
+            let key = host_key(&u);
+            if !host_order.iter().any(|h| h == &key) {
+                host_order.push(key.clone());
+            }
+            *counts.entry(key).or_insert(0) += 1;
+            deduped.push(u);
+        }
+        for (k, count) in counts {
+            let entry = max_per_host.entry(k).or_insert(0);
+            if count > *entry {
+                *entry = count;
+            }
+        }
+        item.urls = deduped;
+    }
+    if host_order.is_empty() {
+        return Vec::new();
+    }
     let mut hosts: Vec<String> = Vec::new();
-    for item in items.iter() {
-        for u in &item.urls {
-            let key = host_key(u);
-            if !hosts.iter().any(|h| h == &key) {
-                hosts.push(key);
+    let max_depth = max_per_host.values().copied().max().unwrap_or(0);
+    for round in 0..max_depth {
+        for h in &host_order {
+            if max_per_host.get(h).copied().unwrap_or(0) > round {
+                hosts.push(h.clone());
             }
         }
     }
     if hosts.len() > 1 {
         for item in items.iter_mut() {
-            if item.urls.is_empty() { continue; }
-            let fallback = item.urls[0].clone();
-            let mut aligned = Vec::with_capacity(hosts.len());
-            for h in &hosts {
-                if let Some(u) = item.urls.iter().find(|u| host_key(u) == *h) {
-                    aligned.push(u.clone());
-                } else {
-                    aligned.push(fallback.clone());
+            if item.urls.is_empty() {
+                continue;
+            }
+            let mut aligned = vec![String::new(); hosts.len()];
+            let mut placed: HashMap<String, usize> = HashMap::new();
+            for u in item.urls.drain(..) {
+                let key = host_key(&u);
+                let want_occ = placed.entry(key.clone()).or_insert(0);
+                let mut seen_occ = 0usize;
+                if let Some((slot, _)) = hosts.iter().enumerate().find(|(_, h)| {
+                    if *h == &key {
+                        let matched = seen_occ == *want_occ;
+                        seen_occ += 1;
+                        matched
+                    } else {
+                        false
+                    }
+                }) {
+                    aligned[slot] = u;
+                    *want_occ += 1;
                 }
             }
             item.urls = aligned;
@@ -301,51 +425,38 @@ fn align_urls_to_hosts(items: &mut [FetchItem]) -> Vec<String> {
 }
 
 fn finalize_staged_file(
+    root: &Path,
     file: &PendingFile,
     cancel: &AtomicBool,
-    done: &AtomicU32,
-    applied: &AtomicU64,
-    wire: &AtomicU64,
-    reused: &AtomicU64,
-    files_total: u32,
-    total_wire: u64,
-    events: &dyn GogEvents,
+    progress: &Progress<'_>,
 ) -> Result<(), String> {
     if cancel.load(Ordering::Relaxed) { return Err("cancelled".into()); }
-    let unhashed_range = !file.has_chunks && !valid_md5(&file.md5) && file.sha256.is_empty();
+    let unhashed_range = file.chunks.is_empty() && !valid_md5(&file.md5) && file.sha256.is_empty();
     let ok = if unhashed_range {
-        fs::metadata(&file.stage_path).map(|m| m.len() == file.size).unwrap_or(false)
+        fs::metadata(&file.stage_path).map(|m| m.is_file() && m.len() == file.size).unwrap_or(false)
     } else {
-        matches_file_hash(&file.stage_path, file.size, &file.md5, &file.sha256)
+        matches_file_hash(&file.stage_path, file.size, &file.md5, &file.sha256, &file.chunks)
     };
     if !ok {
         return Err(format!("GOG target verification failed: {}", file.rel_path));
     }
     if cancel.load(Ordering::Relaxed) { return Err("cancelled".into()); }
-    let parent = file.final_path.parent().ok_or("GOG file has no parent")?;
+    let final_path = inside(root, &file.rel_path)?;
+    let parent = final_path.parent().ok_or("GOG file has no parent")?;
     fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+    let final_path = inside(root, &file.rel_path)?;
     File::open(&file.stage_path).and_then(|f| f.sync_all()).map_err(|e| e.to_string())?;
-    fs::rename(&file.stage_path, &file.final_path).map_err(|e| e.to_string())?;
-    let a = applied.fetch_add(file.size, Ordering::Relaxed) + file.size;
-    let d = done.fetch_add(1, Ordering::Relaxed) + 1;
-    let w = wire.load(Ordering::Relaxed);
-    let r = reused.load(Ordering::Relaxed);
-    events.on_file_done(&file.rel_path, file.size, false, d, files_total, w, total_wire.max(w));
-    events.on_maintenance(w, r, a);
+    fs::rename(&file.stage_path, &final_path).map_err(|e| e.to_string())?;
+    progress.file_applied(&file.rel_path, file.size);
     Ok(())
 }
 
 struct ChunkSink<'a> {
+    root: &'a Path,
     files: &'a [PendingFile],
     chunks: Vec<PendingChunk>,
     cancel: &'a AtomicBool,
-    done: &'a AtomicU32,
-    applied: &'a AtomicU64,
-    wire: &'a AtomicU64,
-    reused: &'a AtomicU64,
-    files_total: u32,
-    total_wire: u64,
-    events: &'a dyn GogEvents,
+    progress: &'a Progress<'a>,
 }
 
 impl FetchSink for ChunkSink<'_> {
@@ -387,8 +498,7 @@ impl FetchSink for ChunkSink<'_> {
         handle.write_all_at(&decompressed, meta.offset).map_err(|e| SinkError::Fatal(e.to_string()))?;
         drop(handle);
 
-        let w = self.wire.fetch_add(raw_len, Ordering::Relaxed) + raw_len;
-        self.events.on_bytes(w, self.total_wire.max(w));
+        self.progress.add_wire(raw_len);
 
         let finished = {
             let mut state = file.state.lock().map_err(|_| SinkError::Fatal("file state poisoned".into()))?;
@@ -403,26 +513,18 @@ impl FetchSink for ChunkSink<'_> {
             }
         };
         if finished {
-            finalize_staged_file(
-                file, self.cancel, self.done, self.applied, self.wire, self.reused,
-                self.files_total, self.total_wire, self.events,
-            ).map_err(SinkError::Fatal)?;
+            finalize_staged_file(self.root, file, self.cancel, self.progress).map_err(SinkError::Fatal)?;
         }
         Ok(raw_len)
     }
 }
 
 struct RangeSink<'a> {
+    root: &'a Path,
     files: &'a [PendingFile],
     ranges: Vec<PendingRange>,
     cancel: &'a AtomicBool,
-    done: &'a AtomicU32,
-    applied: &'a AtomicU64,
-    wire: &'a AtomicU64,
-    reused: &'a AtomicU64,
-    files_total: u32,
-    total_wire: u64,
-    events: &'a dyn GogEvents,
+    progress: &'a Progress<'a>,
 }
 
 impl FetchSink for RangeSink<'_> {
@@ -448,8 +550,7 @@ impl FetchSink for RangeSink<'_> {
             }
         };
         handle.write_all_at(data, offset).map_err(|e| SinkError::Fatal(e.to_string()))?;
-        let w = self.wire.fetch_add(data.len() as u64, Ordering::Relaxed) + data.len() as u64;
-        self.events.on_bytes(w, self.total_wire.max(w));
+        self.progress.add_wire(data.len() as u64);
         Ok(())
     }
 
@@ -465,10 +566,7 @@ impl FetchSink for RangeSink<'_> {
                 h.set_len(file.size).map_err(|e| SinkError::Fatal(e.to_string()))?;
             }
         }
-        finalize_staged_file(
-            file, self.cancel, self.done, self.applied, self.wire, self.reused,
-            self.files_total, self.total_wire, self.events,
-        ).map_err(SinkError::Fatal)?;
+        finalize_staged_file(self.root, file, self.cancel, self.progress).map_err(SinkError::Fatal)?;
         Ok(total_len)
     }
 }
@@ -507,10 +605,7 @@ pub fn run(req: &GogRequest, cancel: &AtomicBool, events: &dyn GogEvents) -> Gog
 
         let files_total = files.len() as u32;
         let total_wire = num(&plan, "downloadBytes");
-        let done = AtomicU32::new(0);
-        let reused = AtomicU64::new(0);
-        let applied = AtomicU64::new(0);
-        let wire = AtomicU64::new(0);
+        let progress = Progress::new(files_total, total_wire, events);
 
         let mut delta_transfer: Option<Transfer> = None;
         let mut pending_files: Vec<PendingFile> = Vec::new();
@@ -525,29 +620,26 @@ pub fn run(req: &GogRequest, cancel: &AtomicBool, events: &dyn GogEvents) -> Gog
             let path = inside(&root, rel_path)?;
             if file.get("directory").and_then(Value::as_bool).unwrap_or(false) {
                 fs::create_dir_all(&path).map_err(|e| e.to_string())?;
-                done.fetch_add(1, Ordering::Relaxed);
+                progress.dir_done();
                 continue;
             }
             let file_size = num(file, "size");
             if matches(&path, file) {
-                let d = done.fetch_add(1, Ordering::Relaxed) + 1;
-                let w = wire.load(Ordering::Relaxed);
-                events.on_file_done(rel_path, file_size, true, d, files_total, w, total_wire.max(w));
+                progress.file_skipped(rel_path, file_size);
                 continue;
             }
             let stage = stages.join(md5_hex(rel_path.as_bytes()));
             if matches(&stage, file) {
                 let pending = PendingFile {
                     rel_path: rel_path.to_string(),
-                    final_path: path,
                     stage_path: stage,
                     size: file_size,
                     md5: text(file, "md5").to_string(),
                     sha256: text(file, "sha256").to_string(),
-                    has_chunks: !array(file, "chunks").is_empty(),
+                    chunks: file_chunks(file),
                     state: Mutex::new(PendingFileState { remaining: 0, handle: None }),
                 };
-                finalize_staged_file(&pending, cancel, &done, &applied, &wire, &reused, files_total, total_wire, events)?;
+                finalize_staged_file(&root, &pending, cancel, &progress)?;
                 continue;
             }
 
@@ -568,18 +660,15 @@ pub fn run(req: &GogRequest, cancel: &AtomicBool, events: &dyn GogEvents) -> Gog
                         delta_transfer = Some(Transfer {
                             runtime: tokio::runtime::Builder::new_current_thread().enable_all().build().map_err(|e| e.to_string())?,
                             client: http_client(std::time::Duration::from_secs(60))?,
-                            cancel, events, wire: wire.load(Ordering::Relaxed), total: total_wire,
+                            cancel, progress: &progress,
                         });
                     }
                     let tr = delta_transfer.as_mut().unwrap();
-                    let before = tr.wire;
                     match apply_delta(&root, file, patch, &plan, &stage, tr) {
                         Ok(()) => {
-                            wire.fetch_add(tr.wire.saturating_sub(before), Ordering::Relaxed);
                             delta_ok = true;
                         }
                         Err(e) => {
-                            wire.fetch_add(tr.wire.saturating_sub(before), Ordering::Relaxed);
                             if cancel.load(Ordering::Relaxed) || http_status_in(&e).map(is_link_expiry_status).unwrap_or(false) {
                                 return Err(e);
                             }
@@ -591,15 +680,14 @@ pub fn run(req: &GogRequest, cancel: &AtomicBool, events: &dyn GogEvents) -> Gog
             if delta_ok {
                 let pending = PendingFile {
                     rel_path: rel_path.to_string(),
-                    final_path: path,
                     stage_path: stage,
                     size: file_size,
                     md5: text(file, "md5").to_string(),
                     sha256: text(file, "sha256").to_string(),
-                    has_chunks: !array(file, "chunks").is_empty(),
+                    chunks: file_chunks(file),
                     state: Mutex::new(PendingFileState { remaining: 0, handle: None }),
                 };
-                finalize_staged_file(&pending, cancel, &done, &applied, &wire, &reused, files_total, total_wire, events)?;
+                finalize_staged_file(&root, &pending, cancel, &progress)?;
                 continue;
             }
 
@@ -608,15 +696,14 @@ pub fn run(req: &GogRequest, cancel: &AtomicBool, events: &dyn GogEvents) -> Gog
                 File::create(&stage).map_err(|e| e.to_string())?;
                 let pending = PendingFile {
                     rel_path: rel_path.to_string(),
-                    final_path: path,
                     stage_path: stage,
                     size: 0,
                     md5: text(file, "md5").to_string(),
                     sha256: text(file, "sha256").to_string(),
-                    has_chunks: false,
+                    chunks: Vec::new(),
                     state: Mutex::new(PendingFileState { remaining: 0, handle: None }),
                 };
-                finalize_staged_file(&pending, cancel, &done, &applied, &wire, &reused, files_total, total_wire, events)?;
+                finalize_staged_file(&root, &pending, cancel, &progress)?;
                 continue;
             }
 
@@ -632,12 +719,11 @@ pub fn run(req: &GogRequest, cancel: &AtomicBool, events: &dyn GogEvents) -> Gog
                 let file_idx = pending_files.len();
                 pending_files.push(PendingFile {
                     rel_path: rel_path.to_string(),
-                    final_path: path,
                     stage_path: stage,
                     size: file_size,
                     md5: text(file, "md5").to_string(),
                     sha256: text(file, "sha256").to_string(),
-                    has_chunks: false,
+                    chunks: Vec::new(),
                     state: Mutex::new(PendingFileState { remaining: 1, handle: None }),
                 });
                 let id = range_metas.len() as u64;
@@ -670,7 +756,7 @@ pub fn run(req: &GogRequest, cancel: &AtomicBool, events: &dyn GogEvents) -> Gog
                     false
                 };
                 if valid_stage {
-                    reused.fetch_add(csize, Ordering::Relaxed);
+                    progress.add_reused(csize);
                 } else if let Some(old) = reusable(chunk, &map) {
                     if stage_io.is_none() {
                         stage_io = Some(OpenOptions::new().create(true).truncate(false).read(true).write(true).open(&stage).map_err(|e| e.to_string())?);
@@ -681,7 +767,7 @@ pub fn run(req: &GogRequest, cancel: &AtomicBool, events: &dyn GogEvents) -> Gog
                     source.seek(SeekFrom::Start(old.offset)).map_err(|e| e.to_string())?;
                     let copied = std::io::copy(&mut source.take(old.size), out).map_err(|e| e.to_string())?;
                     if copied != old.size { return Err("GOG reused chunk is incomplete".into()); }
-                    reused.fetch_add(old.size, Ordering::Relaxed);
+                    progress.add_reused(old.size);
                 } else {
                     missing_for_file.push((offset, chunk));
                 }
@@ -693,15 +779,14 @@ pub fn run(req: &GogRequest, cancel: &AtomicBool, events: &dyn GogEvents) -> Gog
                 }
                 let pending = PendingFile {
                     rel_path: rel_path.to_string(),
-                    final_path: path,
                     stage_path: stage,
                     size: file_size,
                     md5: text(file, "md5").to_string(),
                     sha256: text(file, "sha256").to_string(),
-                    has_chunks: true,
+                    chunks: file_chunks(file),
                     state: Mutex::new(PendingFileState { remaining: 0, handle: None }),
                 };
-                finalize_staged_file(&pending, cancel, &done, &applied, &wire, &reused, files_total, total_wire, events)?;
+                finalize_staged_file(&root, &pending, cancel, &progress)?;
                 continue;
             }
             // Close stage_io so we don't hold thousands of FDs open across pending files
@@ -719,12 +804,11 @@ pub fn run(req: &GogRequest, cancel: &AtomicBool, events: &dyn GogEvents) -> Gog
             let remaining = file_items.len();
             pending_files.push(PendingFile {
                 rel_path: rel_path.to_string(),
-                final_path: path,
                 stage_path: stage,
                 size: file_size,
                 md5: text(file, "md5").to_string(),
                 sha256: text(file, "sha256").to_string(),
-                has_chunks: true,
+                chunks: file_chunks(file),
                 state: Mutex::new(PendingFileState { remaining, handle: None }),
             });
             for (chunk_offset, chunk, endpoints) in file_items {
@@ -734,7 +818,7 @@ pub fn run(req: &GogRequest, cancel: &AtomicBool, events: &dyn GogEvents) -> Gog
                 chunk_fetch_items.push(FetchItem {
                     id,
                     urls: endpoints,
-                    reserve: compressed_size,
+                    reserve: chunk_body_limit(compressed_size, csize),
                     range: None,
                 });
                 chunk_metas.push(PendingChunk {
@@ -755,7 +839,7 @@ pub fn run(req: &GogRequest, cancel: &AtomicBool, events: &dyn GogEvents) -> Gog
 
         if !chunk_fetch_items.is_empty() {
             let hosts = align_urls_to_hosts(&mut chunk_fetch_items);
-            let per_host_cap = per_host_cap_for(max_workers, hosts.len());
+            let per_host_cap = per_host_cap_for(max_workers, crate::fetch_core::distinct_host_count(&hosts));
             let opts = FetchOptions {
                 max_workers,
                 per_host_cap,
@@ -765,19 +849,17 @@ pub fn run(req: &GogRequest, cancel: &AtomicBool, events: &dyn GogEvents) -> Gog
                 process_workers,
                 label: if req.label.is_empty() { "gog-maintenance".to_string() } else { req.label.clone() },
                 stream: false,
-                body_limit: Some(|item| (item.reserve > 0).then_some(item.reserve)),
+                body_limit: Some(|item| Some(item.reserve)),
+                read_idle_timeout: Some(std::time::Duration::from_secs(60)),
+                require_partial_range: false,
+                sticky_status: Some(is_link_expiry_status),
             };
             let sink = ChunkSink {
+                root: &root,
                 files: &pending_files,
                 chunks: chunk_metas,
                 cancel,
-                done: &done,
-                applied: &applied,
-                wire: &wire,
-                reused: &reused,
-                files_total,
-                total_wire,
-                events,
+                progress: &progress,
             };
             let outcome = run_fetch(chunk_fetch_items, &hosts, &opts, &sink, cancel, &prog_cb, &log_cb);
             if outcome.cancelled || cancel.load(Ordering::Relaxed) {
@@ -794,7 +876,7 @@ pub fn run(req: &GogRequest, cancel: &AtomicBool, events: &dyn GogEvents) -> Gog
 
         if !range_fetch_items.is_empty() {
             let hosts = align_urls_to_hosts(&mut range_fetch_items);
-            let per_host_cap = per_host_cap_for(max_workers, hosts.len());
+            let per_host_cap = per_host_cap_for(max_workers, crate::fetch_core::distinct_host_count(&hosts));
             let opts = FetchOptions {
                 max_workers,
                 per_host_cap,
@@ -805,18 +887,16 @@ pub fn run(req: &GogRequest, cancel: &AtomicBool, events: &dyn GogEvents) -> Gog
                 label: if req.label.is_empty() { "gog-maintenance-gen1".to_string() } else { req.label.clone() },
                 stream: true,
                 body_limit: None,
+                read_idle_timeout: Some(std::time::Duration::from_secs(60)),
+                require_partial_range: true,
+                sticky_status: Some(is_link_expiry_status),
             };
             let sink = RangeSink {
+                root: &root,
                 files: &pending_files,
                 ranges: range_metas,
                 cancel,
-                done: &done,
-                applied: &applied,
-                wire: &wire,
-                reused: &reused,
-                files_total,
-                total_wire,
-                events,
+                progress: &progress,
             };
             let outcome = run_fetch(range_fetch_items, &hosts, &opts, &sink, cancel, &prog_cb, &log_cb);
             if outcome.cancelled || cancel.load(Ordering::Relaxed) {
@@ -839,10 +919,7 @@ pub fn run(req: &GogRequest, cancel: &AtomicBool, events: &dyn GogEvents) -> Gog
                 if matches(&path, old) { fs::remove_file(path).map_err(|e| e.to_string())?; }
             }
         }
-        let final_wire = wire.load(Ordering::Relaxed);
-        let final_reused = reused.load(Ordering::Relaxed);
-        let final_applied = applied.load(Ordering::Relaxed);
-        let final_done = done.load(Ordering::Relaxed);
+        let (final_wire, final_reused, final_applied, final_done) = progress.snapshot();
         events.on_log(&format!("gog: maintenance complete wire={final_wire} reused={final_reused} applied={final_applied}"));
         Ok((final_wire, final_done))
     };
@@ -1062,5 +1139,260 @@ mod tests {
             "chunks":[{"md5":hash,"compressedMd5":hash,"size":raw.len(),"compressedSize":raw.len()}]}]), json!([]), &server);
         assert!(result.success, "{}", result.error);
         assert_eq!(fs::read(temp.0.join("game")).unwrap(), raw);
+    }
+
+    #[test]
+    fn align_urls_retains_same_host_fallbacks_and_keeps_host_eligibility_disjoint() {
+        let mut items = vec![
+            FetchItem {
+                id: 0,
+                urls: vec![
+                    "https://cdn-a.example/p1/a1".into(),
+                    "https://cdn-b.example/p1/b1".into(),
+                    "https://cdn-a.example/p1/a2".into(),
+                    "https://cdn-a.example/p1/a1".into(),
+                ],
+                reserve: 1,
+                range: None,
+            },
+            FetchItem {
+                id: 1,
+                urls: vec!["https://cdn-b.example/p2/b1".into()],
+                reserve: 1,
+                range: None,
+            },
+        ];
+        let hosts = align_urls_to_hosts(&mut items);
+        assert_eq!(
+            hosts,
+            vec!["https://cdn-a.example", "https://cdn-b.example", "https://cdn-a.example"]
+        );
+        assert_eq!(
+            items[0].urls,
+            vec![
+                "https://cdn-a.example/p1/a1",
+                "https://cdn-b.example/p1/b1",
+                "https://cdn-a.example/p1/a2",
+            ]
+        );
+        assert_eq!(items[1].urls, vec!["", "https://cdn-b.example/p2/b1", ""]);
+    }
+
+    #[test]
+    fn same_host_fallback_url_succeeds_after_primary_and_mirror_fail() {
+        let temp = Temp::new();
+        let (c, path, packed) = chunk(b"fallback-ok");
+        let bad_listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let bad_base = format!("http://{}", bad_listener.local_addr().unwrap());
+        bad_listener.set_nonblocking(true).unwrap();
+        let good_listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let good_base = format!("http://{}", good_listener.local_addr().unwrap());
+        good_listener.set_nonblocking(true).unwrap();
+        let stop = Arc::new(AtomicBool::new(false));
+        let stop_bad = stop.clone();
+        let bad_t = std::thread::spawn(move || {
+            while !stop_bad.load(Ordering::Relaxed) {
+                if let Ok((mut s, _)) = bad_listener.accept() {
+                    let mut req = Vec::new(); let mut b = [0u8];
+                    while s.read(&mut b).unwrap_or(0) > 0 { req.push(b[0]); if req.ends_with(b"\r\n\r\n") { break; } }
+                    let _ = s.write_all(b"HTTP/1.1 503 Service Unavailable\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
+                } else { std::thread::sleep(std::time::Duration::from_millis(2)); }
+            }
+        });
+        let stop_good = stop.clone();
+        let ok_path = format!("/ok{path}");
+        let body_clone = packed.clone();
+        let good_t = std::thread::spawn(move || {
+            while !stop_good.load(Ordering::Relaxed) {
+                if let Ok((mut s, _)) = good_listener.accept() {
+                    let mut req = Vec::new(); let mut b = [0u8];
+                    while s.read(&mut b).unwrap_or(0) > 0 { req.push(b[0]); if req.ends_with(b"\r\n\r\n") { break; } }
+                    let line = String::from_utf8_lossy(&req);
+                    let target = line.split_whitespace().nth(1).unwrap_or("");
+                    if target == ok_path {
+                        let _ = write!(s, "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", body_clone.len());
+                        let _ = s.write_all(&body_clone);
+                    } else {
+                        let _ = s.write_all(b"HTTP/1.1 503 Service Unavailable\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
+                    }
+                } else { std::thread::sleep(std::time::Duration::from_millis(2)); }
+            }
+        });
+        let plan = json!({
+            "files": [{"path":"game", "product":"1", "size":11, "md5":md5_hex(b"fallback-ok"), "chunks":[c]}],
+            "oldFiles": [], "patches": [],
+            "links": {"1": [format!("{good_base}/bad/{{GALAXY_PATH}}"), format!("{bad_base}/{{GALAXY_PATH}}"), format!("{good_base}/ok/{{GALAXY_PATH}}")]},
+            "downloadBytes": packed.len()
+        });
+        let result = run(&GogRequest { install_dir: temp.0.to_string_lossy().into_owned(), depot_manifests: vec![plan.to_string()], ..Default::default() }, &AtomicBool::new(false), &Events);
+        stop.store(true, Ordering::Relaxed);
+        bad_t.join().unwrap();
+        good_t.join().unwrap();
+        assert!(result.success, "{}", result.error);
+        assert_eq!(fs::read(temp.0.join("game")).unwrap(), b"fallback-ok");
+    }
+
+    #[test]
+    fn finalize_verifies_chunks_without_file_hash_and_revalidates_destination_root() {
+        let temp = Temp::new();
+        let outside = Temp::new();
+        let stage = temp.0.join("stage.bin");
+        fs::write(&stage, b"bad!").unwrap();
+        let progress = Progress::new(1, 4, &Events);
+        let cancel = AtomicBool::new(false);
+        let pending_corrupt = PendingFile {
+            rel_path: "sub/file.bin".into(),
+            stage_path: stage.clone(),
+            size: 4,
+            md5: String::new(),
+            sha256: String::new(),
+            chunks: vec![(4, md5_hex(b"good"))],
+            state: Mutex::new(PendingFileState { remaining: 0, handle: None }),
+        };
+        assert!(finalize_staged_file(&temp.0, &pending_corrupt, &cancel, &progress).is_err());
+        assert!(!temp.0.join("sub/file.bin").exists());
+
+        fs::write(&stage, b"good").unwrap();
+        std::os::unix::fs::symlink(&outside.0, temp.0.join("sub")).unwrap();
+        assert!(finalize_staged_file(&temp.0, &pending_corrupt, &cancel, &progress).is_err());
+        assert!(!outside.0.join("file.bin").exists());
+    }
+
+    #[test]
+    fn gen1_range_rejects_http_200_even_with_matching_length() {
+        let temp = Temp::new();
+        let server = Server::new(HashMap::from([("/range".to_string(), b"xxxx".to_vec())]), false);
+        let files = json!([{"path":"game", "size":4, "chunks":[], "product":"1", "remotePath":"range", "offset":10}]);
+        let result = execute(&temp.0, files, json!([]), &server);
+        assert!(!result.success);
+        assert!(!temp.0.join("game").exists());
+    }
+
+    #[test]
+    fn sticky_link_expiry_survives_subsequent_502_retries() {
+        let temp = Temp::new();
+        let (c, _, _) = chunk(b"data");
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let base = format!("http://{}", listener.local_addr().unwrap());
+        listener.set_nonblocking(true).unwrap();
+        let stop = Arc::new(AtomicBool::new(false));
+        let stop_t = stop.clone();
+        let hits = Arc::new(AtomicU64::new(0));
+        let hits_t = hits.clone();
+        let t = std::thread::spawn(move || {
+            while !stop_t.load(Ordering::Relaxed) {
+                if let Ok((mut s, _)) = listener.accept() {
+                    let mut req = Vec::new(); let mut b = [0u8];
+                    while s.read(&mut b).unwrap_or(0) > 0 { req.push(b[0]); if req.ends_with(b"\r\n\r\n") { break; } }
+                    let n = hits_t.fetch_add(1, Ordering::Relaxed);
+                    let status = if n == 0 { "403 Forbidden" } else { "502 Bad Gateway" };
+                    let _ = write!(s, "HTTP/1.1 {status}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
+                } else { std::thread::sleep(std::time::Duration::from_millis(2)); }
+            }
+        });
+        let plan = json!({
+            "files": [{"path":"Data/pack.dat", "product":"1", "size":4, "md5":md5_hex(b"data"), "chunks":[c]}],
+            "oldFiles": [], "patches": [], "links": {"1": [base]}, "downloadBytes": 4
+        });
+        let result = run(&GogRequest { install_dir: temp.0.to_string_lossy().into_owned(), depot_manifests: vec![plan.to_string()], ..Default::default() }, &AtomicBool::new(false), &Events);
+        stop.store(true, Ordering::Relaxed);
+        t.join().unwrap();
+        assert!(!result.success);
+        assert!(hits.load(Ordering::Relaxed) >= 2);
+        assert!(result.link_expiry, "expected link_expiry=true, got err={}", result.error);
+        assert_eq!(result.error, "HTTP 403 file=Data/pack.dat");
+    }
+
+    #[test]
+    fn undeclared_compressed_size_allows_valid_zlib_larger_than_decoded_size() {
+        let temp = Temp::new();
+        let (mut c, path, packed) = chunk(b"tiny");
+        assert!(packed.len() > 4);
+        c.as_object_mut().unwrap().remove("compressedSize");
+        let server = Server::new(HashMap::from([(path, packed)]), false);
+        let files = json!([{"path":"small", "size":4, "md5":md5_hex(b"tiny"), "chunks":[c], "product":"1"}]);
+        let result = execute(&temp.0, files, json!([]), &server);
+        assert!(result.success, "{}", result.error);
+        assert_eq!(fs::read(temp.0.join("small")).unwrap(), b"tiny");
+    }
+
+    #[test]
+    fn transport_error_logs_do_not_leak_signed_url() {
+        let temp = Temp::new();
+        let (c, _, _) = chunk(b"data");
+        let secret = "top-secret-gog-token-987654";
+        let logs: Arc<Mutex<Vec<String>>> = Arc::new(Mutex::new(Vec::new()));
+        struct Capture(Arc<Mutex<Vec<String>>>);
+        impl GogEvents for Capture {
+            fn on_file_done(&self, _: &str, _: u64, _: bool, _: u32, _: u32, _: u64, _: u64) {}
+            fn on_log(&self, line: &str) { self.0.lock().unwrap().push(line.to_string()); }
+        }
+        // Closed local port triggers immediate connection refused transport error.
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        drop(listener);
+        let plan = json!({
+            "files": [{"path":"game", "product":"1", "size":4, "md5":md5_hex(b"data"), "chunks":[c]}],
+            "oldFiles": [], "patches": [],
+            "links": {"1": [format!("http://{addr}/{{GALAXY_PATH}}?token={secret}")]},
+            "downloadBytes": 4
+        });
+        let result = run(
+            &GogRequest { install_dir: temp.0.to_string_lossy().into_owned(), depot_manifests: vec![plan.to_string()], ..Default::default() },
+            &AtomicBool::new(false),
+            &Capture(logs.clone()),
+        );
+        assert!(!result.success);
+        assert!(!result.error.contains(secret), "error leaked URL: {}", result.error);
+        for line in logs.lock().unwrap().iter() {
+            assert!(!line.contains(secret), "log leaked URL: {line}");
+        }
+    }
+
+    #[test]
+    fn progress_notifications_remain_monotonic_under_parallel_updates() {
+        struct Monotonic {
+            last_wire: Mutex<u64>,
+            last_applied: Mutex<u64>,
+            last_done: Mutex<u32>,
+        }
+        impl GogEvents for Monotonic {
+            fn on_bytes(&self, done: u64, _: u64) {
+                let mut prev = self.last_wire.lock().unwrap();
+                assert!(done >= *prev, "wire regressed: {done} < {}", *prev);
+                *prev = done;
+            }
+            fn on_file_done(&self, _: &str, _: u64, _: bool, files_done: u32, _: u32, bytes_done: u64, _: u64) {
+                let mut d = self.last_done.lock().unwrap();
+                assert!(files_done >= *d, "done regressed: {files_done} < {}", *d);
+                *d = files_done;
+                let mut w = self.last_wire.lock().unwrap();
+                assert!(bytes_done >= *w, "wire regressed in on_file_done: {bytes_done} < {}", *w);
+                *w = bytes_done;
+            }
+            fn on_maintenance(&self, wire: u64, _: u64, applied: u64) {
+                let mut a = self.last_applied.lock().unwrap();
+                assert!(applied >= *a, "applied regressed: {applied} < {}", *a);
+                *a = applied;
+                let mut w = self.last_wire.lock().unwrap();
+                assert!(wire >= *w, "wire regressed in on_maintenance: {wire} < {}", *w);
+                *w = wire;
+            }
+            fn on_log(&self, _: &str) {}
+        }
+        let ev = Monotonic { last_wire: Mutex::new(0), last_applied: Mutex::new(0), last_done: Mutex::new(0) };
+        let progress = Progress::new(64, 6400, &ev);
+        std::thread::scope(|s| {
+            for t in 0..8 {
+                let p = &progress;
+                s.spawn(move || {
+                    for i in 0..8 {
+                        p.add_wire(100);
+                        p.file_applied(&format!("f-{t}-{i}"), 100);
+                    }
+                });
+            }
+        });
+        assert_eq!(progress.snapshot(), (6400, 0, 6400, 64));
     }
 }
