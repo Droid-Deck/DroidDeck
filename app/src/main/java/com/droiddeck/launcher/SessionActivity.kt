@@ -4439,6 +4439,22 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
     private fun physicalInputAccepted() = resumed && recoveryInput == null && !menuOwnsController && !pcKeyboardOpen && !achievementsOpen &&
         !inputSettingsOpen && !gestureSettingsOpen && !SessionState.suspended && !loading.visible
 
+    private fun handleResumeKey(event: KeyEvent, paused: Boolean): Boolean {
+        val resumeKey = event.keyCode == KeyEvent.KEYCODE_BUTTON_A || event.keyCode == KeyEvent.KEYCODE_BUTTON_START ||
+            event.keyCode == KeyEvent.KEYCODE_BUTTON_MODE || HomeGuideInput.isHome(event.keyCode)
+        val resumeKeyId = event.deviceId to event.keyCode
+        if (resumeKey && (paused || resumeKeyId in resumeKeysDown)) {
+            if (event.action == KeyEvent.ACTION_DOWN) {
+                resumeKeysDown.add(resumeKeyId)
+                if (event.repeatCount == 0 && paused) SessionService.resume(this)
+            } else if (event.action == KeyEvent.ACTION_UP) {
+                resumeKeysDown.remove(resumeKeyId)
+            }
+            return true
+        }
+        return false
+    }
+
     private fun dispatchSessionKeyEvent(event: KeyEvent, orderedImeKey: Boolean): Boolean {
         if (com.droiddeck.launcher.ui.AgentPet.handleBack(this, event)) return true
         when (event.keyCode) {
@@ -4459,8 +4475,12 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         }
         if (event.keyCode != KeyEvent.KEYCODE_BACK) recoveryInput?.let { view ->
             val key = com.droiddeck.launcher.input.JoyCon.normalize(event)
-            if (inputRouter != null && PadBridge.isControllerKeyEvent(key)) padBridge?.onKeyEvent(key)
-            view.navigate(key)
+            val paused = SessionState.suspended || SessionState.manualPause
+            if (PadBridge.isControllerKeyEvent(key)) {
+                if (inputRouter != null) padBridge?.onKeyEvent(key)
+                if (handleResumeKey(key, paused)) return true
+            }
+            if (!paused) view.navigate(key)
             return true
         }
         if (penStream.holdsKey(event) || (penSettings.mode != SessionPrefs.PEN_TOUCH && PenStream.isPenKey(event))) return penStream.onKey(event)
@@ -4588,18 +4608,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
             }
             return true
         }
-        val resumeKey = event.keyCode == KeyEvent.KEYCODE_BUTTON_A || event.keyCode == KeyEvent.KEYCODE_BUTTON_START ||
-            event.keyCode == KeyEvent.KEYCODE_BUTTON_MODE || HomeGuideInput.isHome(event.keyCode)
-        val resumeKeyId = event.deviceId to event.keyCode
-        if (fromController && resumeKey && (SessionState.suspended || resumeKeyId in resumeKeysDown)) {
-            if (event.action == KeyEvent.ACTION_DOWN) {
-                resumeKeysDown.add(resumeKeyId)
-                if (event.repeatCount == 0 && SessionState.suspended) SessionService.resume(this)
-            } else if (event.action == KeyEvent.ACTION_UP) {
-                resumeKeysDown.remove(resumeKeyId)
-            }
-            return true
-        }
+        if (fromController && handleResumeKey(event, SessionState.suspended)) return true
         if ((pcKeyboardOpen || achievementsOpen || inputSettingsOpen) && fromController) return super.dispatchKeyEvent(event)
         if (!fromController && event.keyCode != KeyEvent.KEYCODE_BACK && sendToTopDesktop(event)) return true
         if (joyConVr?.onKeyEvent(event) == true) return true
@@ -4637,14 +4646,15 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
     override fun dispatchGenericMotionEvent(event: MotionEvent): Boolean {
         if (pipUi) return true
         notePress(event)
+        if (recoveryInput != null && PadBridge.isControllerMotionEvent(event)) {
+            if (inputRouter != null) padBridge?.onMotionEvent(event)
+            if (SessionState.suspended || SessionState.manualPause) releaseDrawerDirection()
+            else if (event.actionMasked == MotionEvent.ACTION_MOVE) dispatchDrawerDirection(event)
+            return true
+        }
         if (PadBridge.isControllerMotionEvent(event) && (menuOwnsController || pcKeyboardOpen || achievementsOpen || inputSettingsOpen || gestureSettingsOpen || SessionState.suspended)) {
             padBridge?.setInputEnabled(false)
             padBridge?.onMotionEvent(event)
-        }
-        if (recoveryInput != null && PadBridge.isControllerMotionEvent(event)) {
-            if (inputRouter != null) padBridge?.onMotionEvent(event)
-            if (event.actionMasked == MotionEvent.ACTION_MOVE) dispatchDrawerDirection(event)
-            return true
         }
         if (menuOwnsController && PadBridge.isControllerMotionEvent(event)) {
             if (!drawerControllerActive) focusDrawer()
@@ -4782,7 +4792,10 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
             drawerDirectionDownTime, eventTime, action, drawerDirectionKey,
             repeatCount, 0, drawerDirectionDeviceId, 0, 0, InputDevice.SOURCE_DPAD,
         )
-        recoveryInput?.let { it.navigate(event); return }
+        recoveryInput?.let {
+            if (!SessionState.suspended && !SessionState.manualPause) it.navigate(event)
+            return
+        }
         if (action == KeyEvent.ACTION_DOWN && repeatCount == 0) {
             Log.i(TAG, "drawer synthetic key=${KeyEvent.keyCodeToString(drawerDirectionKey)} viewFocused=${sessionOverlay.hasFocus()}")
         }
@@ -6550,6 +6563,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
     }
 
     private fun onMouse(event: MotionEvent): Boolean {
+        if (recoveryInput != null) return true
         when (event.actionMasked) {
             MotionEvent.ACTION_HOVER_MOVE, MotionEvent.ACTION_MOVE, MotionEvent.ACTION_HOVER_ENTER ->
                 if (evdevMouseActive) sendMouseDelta(event.x, event.y) else movePointer(event.x, event.y, fromMouse = true)

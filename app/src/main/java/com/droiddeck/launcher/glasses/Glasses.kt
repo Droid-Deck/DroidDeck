@@ -66,6 +66,7 @@ data class GlassesState(
     val vitureDetected: Boolean = false,
     val vitureSdkAvailable: Boolean = false,
     val viture: VitureDeviceState? = null,
+    val vitureUsbName: String? = null,
 ) {
     val hasDisplay: Boolean get() = displayId != Display.INVALID_DISPLAY
     val usable: Boolean get() = hasDisplay && !noSignal
@@ -164,6 +165,7 @@ object Glasses {
     private var autoModeSent = false
     private var nativeHostTracking: Boolean? = null
     private var vrNativeDof: Int? = null
+    private var trackingChoice = 0L
 
     @Volatile private var sink: PoseSink? = null
     private val poseObservers = java.util.concurrent.CopyOnWriteArraySet<PoseSink>()
@@ -200,7 +202,9 @@ object Glasses {
     fun rescan() = post { refresh() }
 
     fun retryPoseReads() = post {
-        if (_state.value.poseReadFailed && link == null) refresh(ask = true)
+        if (!_state.value.poseReadFailed || link?.hasImu == true) return@post
+        closeLink()
+        refresh(ask = true)
     }
 
     internal suspend fun installVitureSdk(prepared: VitureSdkImport.Prepared): Unit = suspendCoroutine { result ->
@@ -456,7 +460,8 @@ object Glasses {
         }
         if (command == VitureSdk.CONTROL_CARINA_RESET) SpatialTracking.invalidateOrigin(_settings.value.eyeHeightCm / 100f)
         var rc = sdk.deviceControl(command, value, extra)
-        if (rc == 0 && command == VitureSdk.CONTROL_NATIVE_MODE && value == 1f && !old.nativeTracking) {
+        val handoff = command == VitureSdk.CONTROL_NATIVE_MODE && value == 1f && !old.nativeTracking
+        if (rc == 0 && handoff) {
             rc = sdk.deviceControl(VitureSdk.CONTROL_NATIVE_DOF, 0f)
         }
         if (rc < 0 && pause && old.supportsNative && !old.nativeTracking &&
@@ -464,6 +469,7 @@ object Glasses {
             sdk.deviceControl(VitureSdk.CONTROL_NATIVE_DOF, 0f)
         }
         if (rc == 0) {
+            if (command == VitureSdk.CONTROL_NATIVE_MODE || command == VitureSdk.CONTROL_NATIVE_DOF) trackingChoice++
             if (command == VitureSdk.CONTROL_NATIVE_MODE && value == 0f) vrNativeDof = null
             if (command == VitureSdk.CONTROL_NATIVE_DOF && !_state.value.vrActive) vrNativeDof = null
             val next = when (command) {
@@ -477,7 +483,7 @@ object Glasses {
             }
             if (command == VitureSdk.CONTROL_CARINA_RECENTER) SpatialTracking.invalidateOrigin(_settings.value.eyeHeightCm / 100f)
             readVitureDevice(sdk, next.copy(busy = false, error = null), allowHandoff)
-            if (command == VitureSdk.CONTROL_NATIVE_DOF && value == 0f) retryHostTrackingReadback(sdk, 2)
+            if (handoff || (command == VitureSdk.CONTROL_NATIVE_DOF && value == 0f)) retryHostTrackingReadback(sdk, 2)
             if (command == VitureSdk.CONTROL_FILM) update { it.copy(sunblock = null) }
             if (originReset) SpatialTracking.recenter(false)
             if (command == VitureSdk.CONTROL_NATIVE_MODE || command == VitureSdk.CONTROL_NATIVE_DISPLAY) {
@@ -495,8 +501,9 @@ object Glasses {
     private fun retryHostTrackingReadback(sdk: VitureDeviceLink, remaining: Int) {
         val device = _state.value.viture ?: return
         if (remaining == 0 || (device.nativeTrackingKnown && !device.nativeTracking)) return
+        val choice = trackingChoice
         handler.postDelayed({
-            if (link !== sdk || _state.value.viture !== device) return@postDelayed
+            if (link !== sdk || choice != trackingChoice || _state.value.viture == null) return@postDelayed
             readVitureDevice(sdk, allowHandoff = false)
             retryHostTrackingReadback(sdk, remaining - 1)
         }, 300)
@@ -601,7 +608,10 @@ object Glasses {
 
     fun setHeadTracking(on: Boolean) = post {
         if (on && !useHostTracking()) return@post
-        if (!on && nativeHostTracking != null) nativeHostTracking = false
+        if (!on) {
+            trackingChoice++
+            if (nativeHostTracking != null) nativeHostTracking = false
+        }
         update { it.copy(headTracking = on) }
         updateImu()
     }
@@ -822,6 +832,7 @@ object Glasses {
                     display?.let { output -> output.name.contains("VITURE", ignoreCase = true) ||
                         displayName(output)?.contains("VITURE", ignoreCase = true) == true } == true,
                 vitureSdkAvailable = VitureSdk.available,
+                vitureUsbName = linkDevice?.deviceName,
                 model = m?.name ?: namedViture?.let { runCatching { it.productName }.getOrNull() }
                     ?: display?.let(::displayName) ?: "VITURE",
                 controllable = controllable,
@@ -832,7 +843,7 @@ object Glasses {
                     else -> Permission.NONE
                 },
                 connected = link?.ready == true,
-                poseReadFailed = it.poseReadFailed && device?.vendorId == VitureProtocol.VENDOR_ID && link == null,
+                poseReadFailed = it.poseReadFailed && device?.vendorId == VitureProtocol.VENDOR_ID && link?.hasImu != true,
                 controlError = when {
                     m is VitureProtocol.Model && m.needsSdk && !VitureSdk.available -> app.getString(R.string.viture_sdk_required)
                     device == null || link?.ready == true -> null
@@ -965,12 +976,13 @@ object Glasses {
         fun direct(): GlassesLink? {
             if (device.productId == VitureProtocol.PRO2_PRODUCT_ID) return openV2()
             if (VitureProtocol.model(device.productId, null)?.needsSdk != false) return null
-            val legacy = openLegacy() ?: return null
-            if (!retry || legacy.hasImu) return legacy
-            legacy.close()
-            return null
+            return openLegacy()
         }
-        return if (retry) direct() ?: sdk() else sdk() ?: direct()
+        if (!retry) return sdk() ?: direct()
+        val fallback = direct() ?: return sdk()
+        if (fallback.hasImu || !sdkAvailable || device.productId == VitureProtocol.PRO2_PRODUCT_ID) return fallback
+        fallback.close()
+        return sdk() ?: openLegacy()
     }
 
     private fun openLink(device: UsbDevice, width: Int) {
@@ -1003,7 +1015,8 @@ object Glasses {
             return
         }
         link = opened
-        failedSdkDevice = null
+        val controlsOnly = failedSdkDevice == device && opened is VitureLink && !opened.hasImu
+        if (!controlsOnly) failedSdkDevice = null
         if (opened is VitureSdkLink && opened.isCarina) SpatialTracking.connect(opened.sdkToken, generation,
             opened.spatialIdentity ?: runCatching { device.serialNumber }.getOrNull()?.takeIf { it.isNotBlank() }
                 ?.let { "${device.vendorId}:${device.productId}:$it" },
@@ -1016,7 +1029,7 @@ object Glasses {
         glassesMode = 0
         autoModeSent = false
         Log.i(TAG, "opened ${model?.name} pid=0x%04X imu=%s".format(device.productId, opened.hasImu))
-        publish { it.copy(connected = opened.ready, controlError = null, poseReadFailed = false) }
+        publish { it.copy(connected = opened.ready, controlError = null, poseReadFailed = controlsOnly) }
         if (opened is VitureSdkLink) readVitureDevice(opened, width = width)
         listOf(VitureProtocol.MSG_GET_BRIGHTNESS, VitureProtocol.MSG_GET_VOLUME, VitureProtocol.MSG_GET_DISPLAY).forEachIndexed { i, msg ->
             handler.postDelayed({ if (link === opened) opened.send(msg) }, VitureLink.COMMAND_GAP_MS * (i + 1))
@@ -1124,7 +1137,10 @@ object Glasses {
                 else -> return@post
             }
             publish { it.copy(viture = next) }
-            if (id == 4) syncVitureTracking(next)
+            if (id == 4) {
+                trackingChoice++
+                syncVitureTracking(next)
+            }
             if (id == 2) refresh()
         }
         override fun onSpatial(pose: FloatArray, timeNs: Long, valid: Boolean) {
@@ -1243,7 +1259,7 @@ object Glasses {
         nativeHostTracking?.let { saved -> update { it.copy(headTracking = saved) } }
         nativeHostTracking = null
         vrNativeDof = null
-        publish { it.copy(connected = false, tracking = false, supportsScreen3dof = false, supportsSpatial = false, viture = null) }
+        publish { it.copy(connected = false, tracking = false, supportsScreen3dof = false, supportsSpatial = false, viture = null, vitureUsbName = null) }
         Log.i(TAG, "link closed")
     }
 

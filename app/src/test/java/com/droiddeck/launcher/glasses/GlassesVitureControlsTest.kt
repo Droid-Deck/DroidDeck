@@ -36,7 +36,7 @@ class GlassesVitureControlsTest {
     @Before fun prepare() {
         val context = RuntimeEnvironment.getApplication()
         context.getSharedPreferences("glasses", Context.MODE_PRIVATE).edit().clear().commit()
-        for (name in listOf("app", "handler", "model", "link", "linkDevice", "failedSdkDevice", "linkGeneration", "sink", "nativeHostTracking", "vrNativeDof")) {
+        for (name in listOf("app", "handler", "model", "link", "linkDevice", "failedSdkDevice", "linkGeneration", "sink", "nativeHostTracking", "vrNativeDof", "trackingChoice", "usb", "displays")) {
             fieldsBefore[name] = field(name).get(null)
         }
         field("app").set(null, context)
@@ -187,12 +187,49 @@ class GlassesVitureControlsTest {
         val prefs = RuntimeEnvironment.getApplication().getSharedPreferences("glasses", Context.MODE_PRIVATE)
         assertTrue(prefs.getBoolean("headTracking", false))
         assertFalse(state.value.tracking)
+        state.value = state.value.copy(viture = state.value.viture!!.copy(worn = true))
         device.failDofRead = false
         shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(300))
         assertFalse(state.value.viture!!.nativeTracking)
         assertTrue(settings.value.headTracking)
         assertTrue(state.value.tracking)
         assertEquals(listOf(true), device.trackingRequests)
+    }
+
+    @Test fun nativeModeActivationRetriesItsHostHandoffAfterAnUnknownReadback() {
+        val app = RuntimeEnvironment.getApplication()
+        val usb = app.getSystemService(android.hardware.usb.UsbManager::class.java)
+        val glasses = vitureUsb(0x1131)
+        shadowOf(usb).addOrUpdateUsbDevice(glasses, true)
+        field("usb").set(null, usb)
+        field("displays").set(null, app.getSystemService(android.hardware.display.DisplayManager::class.java))
+        field("linkDevice").set(null, glasses)
+        field("sink").set(null, Glasses.PoseSink { _, _, _, _, _ -> })
+        state.value = state.value.copy(viture = state.value.viture!!.copy(nativeMode = 0, nativeDof = null))
+        device.failDofRead = true
+        Glasses.setVitureNativeMode(true)
+        shadowOf(Looper.getMainLooper()).idle()
+        assertFalse(state.value.viture!!.nativeTrackingKnown)
+        assertFalse(state.value.tracking)
+        device.failDofRead = false
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(300))
+        assertEquals(0, state.value.viture!!.nativeDof)
+        assertTrue(state.value.tracking)
+    }
+
+    @Test fun newerNativeChoiceCancelsOutstandingHostReadback() {
+        device.nativeDof = 2f
+        finishInitialization()
+        device.failDofRead = true
+        Glasses.setHeadTracking(true)
+        shadowOf(Looper.getMainLooper()).idle()
+        device.failDofRead = false
+        Glasses.setVitureControl(VitureSdk.CONTROL_NATIVE_DOF, 1f)
+        shadowOf(Looper.getMainLooper()).idle()
+        val reads = device.stateReads
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(1))
+        assertEquals(reads, device.stateReads)
+        assertEquals(1, state.value.viture!!.nativeDof)
     }
 
     @Test fun failedHandoffReadbackStopsRetryingWithoutStartingUnsafePolling() {
@@ -259,6 +296,36 @@ class GlassesVitureControlsTest {
             ReflectionHelpers.setField(it, "mProductId", pid)
         }
 
+    @Test fun previewRequiresAnExplicitSourceEvenWithPermissionAndRejectsStaleSelection() {
+        val app = RuntimeEnvironment.getApplication()
+        shadowOf(app).grantPermissions(android.Manifest.permission.CAMERA)
+        val usb = shadowOf(app.getSystemService(android.hardware.usb.UsbManager::class.java))
+        val glasses = vitureUsb(0x1131)
+        val first = vitureUsb(0x2000, "/dev/bus/usb/001/003")
+        val other = vitureUsb(0x2000, "/dev/bus/usb/001/004")
+        usb.addOrUpdateUsbDevice(first, true)
+        val preview = VitureCamera(app, first.vendorId, first.productId, glasses.deviceName)
+        try {
+            preview.start()
+            assertEquals(VitureCamera.Status.DISCONNECTED, preview.status.value)
+            usb.addOrUpdateUsbDevice(glasses, true)
+            preview.start()
+            assertEquals(VitureCamera.Status.SELECT, preview.status.value)
+            val stale = checkNotNull(preview.source.value)
+            usb.addOrUpdateUsbDevice(other, true)
+            preview.start()
+            assertEquals(VitureCamera.Status.DISCONNECTED, preview.status.value)
+            usb.removeUsbDevice(first)
+            preview.start()
+            preview.select(stale)
+            assertEquals(VitureCamera.Status.SELECT, preview.status.value)
+            assertEquals(other.deviceName, preview.source.value?.path)
+            assertNull(preview.frame.value)
+        } finally {
+            preview.close()
+        }
+    }
+
     @Test fun sdkPoseLossPrefersDirectUsbOnlyForTheFailedDevice() {
         val luma = vitureUsb(0x1131)
         field("linkDevice").set(null, luma)
@@ -291,7 +358,13 @@ class GlassesVitureControlsTest {
             assertTrue(controls.closed)
             device
         }, unexpected, { controls }))
-        assertNull(Glasses.openVitureLink(usb, true, { null }, unexpected, { RecordingDevice(hasImu = false) }))
+        val fallback = RecordingDevice(hasImu = false)
+        val first = RecordingDevice(hasImu = false)
+        assertSame(fallback, Glasses.openVitureLink(usb, true, { null }, unexpected,
+            { if (first.closed) fallback else first }))
+        assertFalse(fallback.closed)
+        assertSame(fallback, Glasses.openVitureLink(usb, false, unexpected, unexpected, { fallback }))
+        assertFalse(fallback.closed)
     }
 
     @Test fun poseRetryRespectsPro2AndSdkOnlyTransportSupport() {

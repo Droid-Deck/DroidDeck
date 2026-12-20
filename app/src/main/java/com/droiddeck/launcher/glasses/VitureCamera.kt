@@ -18,8 +18,10 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import java.util.concurrent.atomic.AtomicLong
 
-internal class VitureCamera(context: Context, private val vendorId: Int, private val productId: Int) {
-    enum class Status { PAUSED, CAMERA_PERMISSION, USB_PERMISSION, USB_DENIED, STARTING, LIVE, DISCONNECTED, FAILED }
+internal class VitureCamera(context: Context, private val vendorId: Int, private val productId: Int,
+    private val glassesName: String) {
+    class Source(val path: String, val label: String)
+    enum class Status { PAUSED, SELECT, CAMERA_PERMISSION, USB_PERMISSION, USB_DENIED, STARTING, LIVE, DISCONNECTED, FAILED }
 
     private val app = context.applicationContext
     private val usb = app.getSystemService(Context.USB_SERVICE) as UsbManager
@@ -34,10 +36,31 @@ internal class VitureCamera(context: Context, private val vendorId: Int, private
     @Volatile private var resumed = false
     @Volatile private var activeDevice: String? = null
     private var permissionDevice: String? = null
+    private var selected: String? = null
+    private val _source = MutableStateFlow<Source?>(null)
+    val source = _source.asStateFlow()
 
     private val receiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) {
             if (closed) return
+            if (intent.action == UsbManager.ACTION_USB_DEVICE_DETACHED) {
+                @Suppress("DEPRECATION")
+                val detached = intent.getParcelableExtra<UsbDevice>(UsbManager.EXTRA_DEVICE)?.deviceName
+                val expected = selected ?: _source.value?.path
+                if (detached == glassesName || (expected != null &&
+                    (detached == expected || usb.deviceList[expected] == null))) {
+                    val restart = resumed
+                    stop()
+                    selected = null
+                    permissionDevice = null
+                    _source.value = null
+                    if (restart) {
+                        resumed = true
+                        _status.value = Status.DISCONNECTED
+                    }
+                    return
+                }
+            }
             if (!resumed) {
                 if (intent.action == permissionAction) permissionDevice = null
                 return
@@ -49,15 +72,6 @@ internal class VitureCamera(context: Context, private val vendorId: Int, private
                     val device = usb.deviceList[requested]
                     if (device != null && usb.hasPermission(device)) start()
                     else _status.value = if (device == null) Status.DISCONNECTED else Status.USB_DENIED
-                }
-                UsbManager.ACTION_USB_DEVICE_DETACHED -> {
-                    val expected = activeDevice ?: permissionDevice
-                    if (expected != null && usb.deviceList[expected] == null) {
-                        permissionDevice = null
-                        stop()
-                        resumed = true
-                        _status.value = Status.DISCONNECTED
-                    }
                 }
                 UsbManager.ACTION_USB_DEVICE_ATTACHED -> if (activeDevice == null) start()
             }
@@ -73,6 +87,19 @@ internal class VitureCamera(context: Context, private val vendorId: Int, private
         else app.registerReceiver(receiver, filter)
     }
 
+    @Synchronized fun select(source: Source) {
+        if (!resumed || closed || source !== _source.value) return
+        selected = source.path
+        _source.value = null
+        start()
+    }
+
+    private fun candidate(): UsbDevice? {
+        val devices = usb.deviceList
+        if (devices[glassesName]?.vendorId != VitureProtocol.VENDOR_ID) return null
+        return devices.values.singleOrNull { it.vendorId == vendorId && it.productId == productId }
+    }
+
     @Synchronized fun start() {
         if (closed) return
         resumed = true
@@ -81,9 +108,12 @@ internal class VitureCamera(context: Context, private val vendorId: Int, private
             _status.value = Status.CAMERA_PERMISSION
             return
         }
-        val device = usb.deviceList.values.singleOrNull { it.vendorId == vendorId && it.productId == productId }
-        if (device == null) {
-            _status.value = Status.DISCONNECTED
+        val device = candidate()
+        if (device == null || selected != device.deviceName) {
+            selected = null
+            permissionDevice = null
+            _source.value = device?.let { Source(it.deviceName, listOfNotNull(it.productName, it.deviceName).joinToString(" - ")) }
+            _status.value = if (device == null) Status.DISCONNECTED else Status.SELECT
             return
         }
         if (!usb.hasPermission(device)) {
@@ -132,6 +162,7 @@ internal class VitureCamera(context: Context, private val vendorId: Int, private
         var failure: Exception? = null
         try {
             check(VitureSdk.available) { "VITURE SDK unavailable" }
+            check(candidate()?.deviceName == device.deviceName)
             connection = checkNotNull(usb.openDevice(device)) { "Camera USB connection unavailable" }
             if (!current(generationId)) return
             token = nativeOpen(vendorId, productId, connection.fileDescriptor)

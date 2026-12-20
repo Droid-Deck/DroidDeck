@@ -325,6 +325,15 @@ class SessionInputPointerTest {
         }
         fun route(view: TrackingRecoveryView?) = ReflectionHelpers.callInstanceMethod<Unit>(activity,
             "routeRecoveryInput", ReflectionHelpers.ClassParameter.from(TrackingRecoveryView::class.java, view))
+        val bridge = PadBridge(activity.cacheDir)
+        val router = InputRouter(output)
+        bridge.setInputRouter(router)
+        ReflectionHelpers.setField(activity, "inputRouter", router)
+        ReflectionHelpers.setField(activity, "padBridge", bridge)
+        WriterShadow.pads.clear()
+        val running = SessionState.running
+        val suspended = SessionState.suspended
+        val requested = SessionState.resumeRequested
         val actions = mutableListOf<String>()
         val view = TrackingRecoveryView(activity, onSettings = { actions += "settings" }, onRetry = { actions += "retry" })
         view.update(TrackingRecovery.READ_ERROR, false)
@@ -347,11 +356,36 @@ class SessionInputPointerTest {
             key(KeyEvent.KEYCODE_BUTTON_A, true)
             assertEquals(listOf("settings", "retry", "settings"), actions)
             assertTrue(CompositorShadow.keys.isEmpty())
+            assertTrue(WriterShadow.pads.isNotEmpty())
+            assertFalse(WriterShadow.pads.any { it.isDown(PadState.A) || it.left || it.right })
+            val wheel = MotionEvent.obtain(0, 1, MotionEvent.ACTION_SCROLL, 1,
+                arrayOf(MotionEvent.PointerProperties().apply { id = 0 }),
+                arrayOf(MotionEvent.PointerCoords().apply { setAxisValue(MotionEvent.AXIS_VSCROLL, 1f) }),
+                0, 0, 1f, 1f, 0, 0, InputDevice.SOURCE_MOUSE, 0)
+            CompositorShadow.events.clear()
+            try { assertTrue(activity.dispatchGenericMotionEvent(wheel)) } finally { wheel.recycle() }
+            assertTrue(CompositorShadow.events.isEmpty())
+            SessionState.running = true
+            SessionState.suspended = true
+            for (code in listOf(KeyEvent.KEYCODE_BUTTON_A, KeyEvent.KEYCODE_BUTTON_START)) {
+                SessionState.resumeRequested = false
+                key(code, true)
+                assertTrue(SessionState.resumeRequested)
+            }
+            assertEquals(listOf("settings", "retry", "settings"), actions)
+            SessionState.suspended = false
             route(null)
+            bridge.setInputEnabled(true)
+            key(KeyEvent.KEYCODE_BUTTON_A, true)
+            assertTrue(WriterShadow.pads.any { it.isDown(PadState.A) })
             key(KeyEvent.KEYCODE_ENTER)
             assertEquals(listOf(28 to 1, 28 to 0), CompositorShadow.keys)
         } finally {
             route(null)
+            SessionState.running = running
+            SessionState.suspended = suspended
+            SessionState.resumeRequested = requested
+            bridge.stop()
             ReflectionHelpers.setStaticField(CompositorHost::class.java, "started", started)
         }
     }
@@ -530,6 +564,9 @@ class SessionInputPointerTest {
 
     @Implements(value = FakeInputWriter::class, isInAndroidSdk = false)
     class WriterShadow {
+        @Implementation fun open() = true
+        @Implementation fun close() = Unit
+        @Implementation fun writePad(state: PadState) { pads += PadState().apply { copyFrom(state) } }
         @Implementation fun writeMouseButton(code: Short, down: Boolean) { mouse += "button:$code:$down" }
         @Implementation fun writeMouseDelta(dx: Float, dy: Float) { mouse += "delta:$dx:$dy" }
         @Implementation fun writeMouseWheel(vertical: Int, horizontal: Int, value120: Int) {
@@ -539,6 +576,7 @@ class SessionInputPointerTest {
         @Implementation fun softRelease() { mouse += "release" }
         @Implementation fun destroy() { mouse += "destroy" }
         companion object {
+            val pads = mutableListOf<PadState>()
             val mouse: MutableList<String> = Collections.synchronizedList(mutableListOf())
             @Volatile var beforeWheel: (() -> Unit)? = null
             @JvmStatic @Implementation fun __staticInitializer__() {}

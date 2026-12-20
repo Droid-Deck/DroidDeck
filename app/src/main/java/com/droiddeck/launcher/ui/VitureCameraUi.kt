@@ -47,20 +47,22 @@ import com.droiddeck.launcher.glasses.VitureCamera
 @Composable
 internal fun VitureCameraControls(glasses: GlassesState) {
     val device = glasses.viture ?: return
+    val glassesName = glasses.vitureUsbName ?: return
     if (!glasses.canControl || device.cameraVid <= 0 || device.cameraPid <= 0) return
-    var preview by remember(device.cameraVid, device.cameraPid) { mutableStateOf(false) }
+    var preview by remember(glassesName, device.cameraVid, device.cameraPid) { mutableStateOf(false) }
     SettingsGroup(stringResource(R.string.viture_camera_title), key = "vr-viture-camera") {
         ActionRow(stringResource(R.string.viture_camera_live_view), stringResource(R.string.viture_camera_hint),
             stringResource(R.string.viture_camera_open), { preview = true }, modifier = Modifier.testTag("viture-camera-open"))
     }
-    if (preview) VitureCameraPreview(device.cameraVid, device.cameraPid) { preview = false }
+    if (preview) VitureCameraPreview(device.cameraVid, device.cameraPid, glassesName) { preview = false }
 }
 
 @Composable
-private fun VitureCameraPreview(vendorId: Int, productId: Int, onDismiss: () -> Unit) {
+private fun VitureCameraPreview(vendorId: Int, productId: Int, glassesName: String, onDismiss: () -> Unit) {
     val context = LocalContext.current
     val lifecycle = LocalLifecycleOwner.current.lifecycle
-    val camera = remember(vendorId, productId) { VitureCamera(context, vendorId, productId) }
+    val camera = remember(vendorId, productId, glassesName) { VitureCamera(context, vendorId, productId, glassesName) }
+    val source by camera.source.collectAsState()
     val status by camera.status.collectAsState()
     val frame by camera.frame.collectAsState()
     var permissionDenied by remember { mutableStateOf(false) }
@@ -101,6 +103,7 @@ private fun VitureCameraPreview(vendorId: Int, productId: Int, onDismiss: () -> 
                     if (status == VitureCamera.Status.STARTING) CircularProgressIndicator()
                 }
                 Text(stringResource(when (status) {
+                    VitureCamera.Status.SELECT -> R.string.viture_camera_live_view
                     VitureCamera.Status.PAUSED -> R.string.viture_camera_paused
                     VitureCamera.Status.CAMERA_PERMISSION -> R.string.viture_camera_permission
                     VitureCamera.Status.USB_PERMISSION -> R.string.viture_camera_usb_permission
@@ -112,6 +115,10 @@ private fun VitureCameraPreview(vendorId: Int, productId: Int, onDismiss: () -> 
                 }), color = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.testTag(if (status == VitureCamera.Status.LIVE) "viture-camera-live" else "viture-camera-status"))
                 when (status) {
+                    VitureCamera.Status.SELECT -> source?.let { candidate ->
+                        Text(candidate.label)
+                        SecondaryButton(stringResource(R.string.viture_camera_open), onClick = { camera.select(candidate) })
+                    }
                     VitureCamera.Status.CAMERA_PERMISSION -> SecondaryButton(
                         stringResource(if (permissionDenied) R.string.viture_camera_settings else R.string.viture_camera_allow),
                         onClick = {
