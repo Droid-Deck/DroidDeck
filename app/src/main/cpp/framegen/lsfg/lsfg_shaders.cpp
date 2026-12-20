@@ -26,7 +26,7 @@ LsfgShaders::LsfgShaders(const Device& device_, const std::string& cache_path,
     uint32_t lowered = 0;
     for (Module& module : set.modules) {
         if (module.words.size() > 1 && module.words[1] > spirv_target) {
-            if (set.variant != Variant::DxbcTranslated) {
+            if (set.variant != Variant::DxbcTranslated && module.id < kLsfg4First) {
                 SHADER_LOGE("shader %u: precompiled SPIR-V 0x%x is above this device's 0x%x; not lowering",
                             module.id, module.words[1], spirv_target);
                 return;
@@ -57,10 +57,11 @@ LsfgShaders::LsfgShaders(const Device& device_, const std::string& cache_path,
         modules.emplace(module.id, handle);
     }
 
-    valid = modules.size() == kShaderCount;
+    valid = set.complete();
+    lsfg4 = valid && set.hasLsfg4();
     if (valid) {
-        SHADER_LOGI("Created %zu LSFG shader modules, variant=%s", modules.size(),
-                    variantName(set.variant));
+        SHADER_LOGI("Created %zu LSFG shader modules, variant=%s%s", modules.size(),
+                    variantName(set.variant), lsfg4 ? ", LSFG 4 available" : "");
     } else {
         SHADER_LOGE("Expected %u shader modules, got %zu", kShaderCount, modules.size());
         Release();
@@ -79,6 +80,7 @@ void LsfgShaders::Release() {
     }
     modules.clear();
     valid = false;
+    lsfg4 = false;
 }
 
 VkShaderModule LsfgShaders::Get(uint32_t shader_id) const {

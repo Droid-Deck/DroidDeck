@@ -24,6 +24,7 @@ static _Atomic int   g_armed;
 static _Atomic int   g_mult = 2;
 static _Atomic int   g_target;
 static _Atomic int   g_model = 3;
+static _Atomic int   g_lsfg_model = 3;
 static _Atomic int   g_preset = 3;
 static _Atomic int   g_cfg_dirty = 1;
 static _Atomic int   g_lsfg_npu;
@@ -260,6 +261,11 @@ void vkp_framegen_set_tuning(float flow_scale, float refresh_hz) {
 void vkp_framegen_set_ddfg_tuning(int model, int perf_preset) {
     atomic_store(&g_model, model == 3 ? 3 : 4);
     atomic_store(&g_preset, perf_preset < 0 ? 0 : perf_preset > 3 ? 3 : perf_preset);
+    atomic_store(&g_cfg_dirty, 1);
+}
+
+void vkp_framegen_set_lsfg_model(int model) {
+    atomic_store(&g_lsfg_model, model == 4 ? 4 : 3);
     atomic_store(&g_cfg_dirty, 1);
 }
 
@@ -568,8 +574,10 @@ static int sync_engine_config(int mult) {
     dsp_dir = g_npu_dsp_dir ? strdup(g_npu_dsp_dir) : NULL;
     params_dir = g_npu_params_dir ? strdup(g_npu_params_dir) : NULL;
     pthread_mutex_unlock(&g_lock);
+    const int model = atomic_load(&g_kind) == VKP_FG_ENGINE_LSFG ? atomic_load(&g_lsfg_model)
+                                                                 : atomic_load(&g_model);
     const int configured = fge_configure((uint32_t)mult, (uint32_t)atomic_load(&g_target), flow, hz,
-                                         atomic_load(&g_model), atomic_load(&g_preset));
+                                         model, atomic_load(&g_preset));
     if (configured) atomic_store(&g_engine_flow_gen, flow_gen);
     fge_configure_lsfg_npu(atomic_load(&g_lsfg_npu), dsp_dir, params_dir);
     fge_lsfg_npu_set_hud_hold(atomic_load(&g_lsfg_npu) && atomic_load(&g_lsfg_npu_hud_hold));

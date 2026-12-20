@@ -364,7 +364,8 @@ int fge_configure(uint32_t multiplier, uint32_t target_fps, float flow_scale, fl
     if (g_kind == 2) { zfg_configure(multiplier, refresh_hz); return 1; }
     if (g_kind == 1) return g_ddfg && g_ddfg->configure(multiplier, target_fps, refresh_hz, model, perf_preset, flow_scale) ? 1 : 0;
     if (!g_lsfg) return 0;
-    g_lsfg->configure(multiplier, target_fps, flow_scale, refresh_hz);
+    g_lsfg->configure(multiplier, target_fps, flow_scale, refresh_hz,
+                      model == 4 ? lsfg::kModelLsfg4 : lsfg::kModelLsfg31);
     return 1;
 }
 

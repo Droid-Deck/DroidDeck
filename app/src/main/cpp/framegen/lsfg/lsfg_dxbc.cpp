@@ -23,7 +23,8 @@ struct BindingSlot {
 
 }
 
-bool translateDxbc(const uint8_t* bytecode, uint32_t size, std::vector<uint32_t>& outWords) {
+bool translateDxbc(const uint8_t* bytecode, uint32_t size, std::vector<uint32_t>& outWords,
+                   bool keepBindings) {
     outWords.clear();
     if (!bytecode || size < 4) return false;
 
@@ -53,7 +54,7 @@ bool translateDxbc(const uint8_t* bytecode, uint32_t size, std::vector<uint32_t>
         }
 
         uint32_t next = 0;
-        for (const uint32_t varId : varIdsInOrder) {
+        if (!keepBindings) for (const uint32_t varId : varIdsInOrder) {
             const BindingSlot& slot = slotsByVarId[varId];
             if (slot.bindingOffset == 0) continue;
             code.data()[slot.bindingOffset] = next++;
