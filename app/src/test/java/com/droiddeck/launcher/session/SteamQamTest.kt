@@ -101,6 +101,7 @@ class SteamQamTest {
         assertTrue(script.contains("g.__ddQamBounds"))
         assertTrue(script.contains("new MutationObserver"))
         assertTrue(script.contains("attributeFilter: ['class', 'style']"))
+        assertTrue(script.contains("document.getAnimations().some(a => a.playState === 'running')"))
         assertTrue(script.contains("if (!c.dirty && c.w === w && c.h === h && c.d === d)"))
         assertTrue(script.contains("addEventListener('resize', c.resize)"))
     }
