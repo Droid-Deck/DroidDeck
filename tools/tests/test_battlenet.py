@@ -1303,7 +1303,7 @@ class LaunchTest(Harness):
         sizes = {("1280", "720"): 96, ("1920", "1080"): 96, ("2400", "1504"): 120, ("2448", "1848"): 120,
                  ("1080", "2400"): 96, ("3840", "2160"): 192, ("2560", "1600"): 120}
         for (width, height), want in sizes.items():
-            with mock.patch.dict(os.environ, {"DD_WIDTH": width, "DD_HEIGHT": height}):
+            with mock.patch.dict(os.environ, {"DD_WIDTH": width, "DD_HEIGHT": height, "DD_GAME_WIDTH": "0", "DD_GAME_HEIGHT": "0"}):
                 self.assertEqual(BNET["desktop_dpi"](), want, (width, height))
 
     def test_battle_nets_desktop_scale_is_written_once_and_follows_the_size(self):
