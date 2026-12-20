@@ -52,14 +52,14 @@ def digest(path):
     return result.hexdigest()
 
 
-def copied(root, *, materialize=False):
+def copied(root):
     # Helper scripts are staged verbatim on every Gradle build and checked against the APK by
     # check_session_assets.py, so they are neither preparation inputs nor prepared outputs.
     if str(Path(__file__).resolve().parent) not in sys.path:
         sys.path.insert(0, str(Path(__file__).resolve().parent))
     from check_session_assets import OVERLAY, generated, source_assets
     overlay = root / OVERLAY.relative_to(ROOT)
-    found = source_assets(overlay, materialize=materialize)
+    found = source_assets(overlay)
     return {source.relative_to(root).as_posix(): 'app/src/main/' + asset
             for source, asset in found.items() if not generated(source, overlay)}
 
@@ -224,7 +224,7 @@ def verify(root=ROOT, stale_sources_ok=False):
         raise ValueError('Runtime inputs have not been prepared. Run tools/build_local.sh.')
     if data.get('version') != 1:
         raise ValueError('Runtime sources changed since preparation. Run tools/build_local.sh.')
-    copies = copied(root, materialize=True)
+    copies = copied(root)
     data['sources'] = {name: value for name, value in (data.get('sources') or {}).items() if name not in copies}
     data['outputs'] = {name: output for name, output in (data.get('outputs') or {}).items()
                        if output.get('path') not in copies.values()}

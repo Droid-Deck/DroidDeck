@@ -205,6 +205,20 @@ class RuntimeInputsTest(unittest.TestCase):
         self.helper('new helper')
         runtime.verify(self.root)
 
+    def test_verifying_prepared_inputs_does_not_fetch_desktop_components(self):
+        self.helper('local helper')
+        runtime.record(self.root)
+        import check_session_assets
+        original = check_session_assets.source_assets
+
+        def offline(overlay, *, materialize=False):
+            if materialize:
+                raise AssertionError('Manifest verification requested a download')
+            return original(overlay)
+
+        with patch.object(check_session_assets, 'source_assets', offline):
+            runtime.verify(self.root)
+
     def test_a_staged_helper_that_lags_its_source_is_rejected(self):
         source, _ = self.helper('old helper')
         runtime.record(self.root)
