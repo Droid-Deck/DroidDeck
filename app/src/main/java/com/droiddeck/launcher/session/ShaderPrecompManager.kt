@@ -87,7 +87,7 @@ object ShaderPrecompManager {
         fun walk(dir: File, depth: Int) {
             for (child in dir.listFiles().orEmpty().sortedBy { it.name }) {
                 if (Files.isSymbolicLink(child.toPath())) continue
-                if (child.isFile && child.name.endsWith(".foz") && !LIST_DB.containsMatchIn(child.name) && child.length() > 0L && hasPipelines(child)) found.add(child)
+                if (child.isFile && child.name.endsWith(".foz") && !LIST_DB.containsMatchIn(child.name) && child.length() > 0L) found.add(child)
                 else if (child.isDirectory && depth < 1) walk(child, depth + 1)
             }
         }
@@ -101,7 +101,7 @@ object ShaderPrecompManager {
         val found = runCatching {
             java.io.RandomAccessFile(archive, "r").use { file ->
                 val magic = ByteArray(FOZ_HEADER)
-                if (file.read(magic) != FOZ_HEADER || !magic.copyOf(FOZ_MAGIC.size).contentEquals(FOZ_MAGIC)) return@use true
+                if (file.read(magic) != FOZ_HEADER || !magic.copyOf(FOZ_MAGIC.size).contentEquals(FOZ_MAGIC) || magic[FOZ_HEADER - 1].toInt() !in FOZ_VERSIONS) return@use true
                 val name = ByteArray(FOZ_NAME)
                 val sizes = ByteArray(FOZ_PAYLOAD_HEADER)
                 val length = file.length()
@@ -137,6 +137,7 @@ object ShaderPrecompManager {
     private val LIST_DB = Regex("""_(white|black)list\.foz$""")
     private val FOZ_MAGIC = byteArrayOf(0x81.toByte()) + "FOSSILIZEDB".toByteArray(Charsets.US_ASCII)
     private const val FOZ_HEADER = 16
+    private val FOZ_VERSIONS = 5..6
     private const val FOZ_NAME = 40
     private const val FOZ_PAYLOAD_HEADER = 16
     private const val FOZ_TAG_START = 16
@@ -322,7 +323,7 @@ object ShaderPrecompManager {
             }
             val stamp = stamp(driver, env, dir, archives)
             val cached = Files.isDirectory(File(dir, CACHE_DIR).toPath(), LinkOption.NOFOLLOW_LINKS)
-            val pending = if (cached) pendingArchives(readStamp(dir), stamp, dir, archives) else archives
+            val pending = (if (cached) pendingArchives(readStamp(dir), stamp, dir, archives) else archives).filter(::hasPipelines)
             Game(game.shaderKey, game.name, dir, archives, env, stamp, pending)
         }
         return UiState(ready = ready, cacheBytes = ready.sumOf { dirBytes(File(it.shaderDir, CACHE_DIR)) }, supported = supported(context))
