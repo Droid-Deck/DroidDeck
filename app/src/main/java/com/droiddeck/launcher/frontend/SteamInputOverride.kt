@@ -70,14 +70,26 @@ object SteamInputOverride {
         val entry = KeyValues.parse(text).child("controller_config")?.child(key) ?: return text
         val template = entry.string("template") ?: return text
         if (!isEmptyGamepadTemplate(template)) return text
+        if (entry.string("autosave") != null || entry.string("workshop") != null) return text
         val start = Regex("""(^|\n)[ \t]*"${Regex.escape(key)}"\s*\{""", RegexOption.IGNORE_CASE).find(text) ?: return text
-        var depth = 0
+        var depth = 1
         var end = start.range.last + 1
-        depth = 1
+        var inString = false
+        var escaped = false
         while (end < text.length && depth > 0) {
-            when (text[end]) {
-                '{' -> depth++
-                '}' -> depth--
+            val c = text[end]
+            when {
+                escaped -> escaped = false
+                inString && c == '\\' -> escaped = true
+                inString && c == '"' -> inString = false
+                inString -> {}
+                c == '"' -> inString = true
+                c == '/' && end + 1 < text.length && text[end + 1] == '/' -> {
+                    while (end < text.length && text[end] != '\n') end++
+                    continue
+                }
+                c == '{' -> depth++
+                c == '}' -> depth--
             }
             end++
         }

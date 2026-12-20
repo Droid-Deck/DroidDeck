@@ -44,6 +44,18 @@ class SteamInputOverrideTest {
         assertEquals(text, out)
     }
 
+    @Test fun keepsAutosaveEntryWithEmptyTemplate() {
+        val text = "\"controller_config\"\n{\n\t\"1942280\"\n\t{\n\t\t\"autosave\" \"1\"\n\t\t\"template\" \"empty.vdf\"\n\t}\n}\n"
+        val out = SteamInputOverride.withoutEmptyTemplateEntry(text, "1942280")
+        assertEquals(text, out)
+    }
+
+    @Test fun keepsWorkshopEntryWithEmptyTemplate() {
+        val text = "\"controller_config\"\n{\n\t\"1942280\"\n\t{\n\t\t\"workshop\" \"1764689049\"\n\t\t\"template\" \"empty.vdf\"\n\t}\n}\n"
+        val out = SteamInputOverride.withoutEmptyTemplateEntry(text, "1942280")
+        assertEquals(text, out)
+    }
+
     @Test fun doesNotTouchOtherApps() {
         val text = configset("999" to "\"template\"\t\t\"empty.vdf\"")
         val out = SteamInputOverride.withoutEmptyTemplateEntry(text, "1942280")
@@ -62,6 +74,24 @@ class SteamInputOverrideTest {
         val out = SteamInputOverride.withoutEmptyTemplateEntry(text, "1")
         assertFalse(out.contains("\"1\""))
         assertTrue(out.contains("\"2\"") && out.contains("real.vdf"))
+        assertEquals(out.count { it == '{' }, out.count { it == '}' })
+    }
+
+    @Test fun keepsFollowingEntryWhenEmptyTemplateHasCommentedBrace() {
+        val text = "\"controller_config\"\n{\n\t\"1942280\"\n\t{\n\t\t\"template\" \"empty.vdf\"\n\t\t// {\n\t}\n\t\"413150\"\n\t{\n\t\t\"template\" \"controller_xbox360_gamepad_joystick.vdf\"\n\t}\n}\n"
+        val out = SteamInputOverride.withoutEmptyTemplateEntry(text, "1942280")
+        assertFalse(out.contains("\"1942280\""))
+        assertTrue(out.contains("\"413150\""))
+        assertTrue(out.contains("controller_xbox360_gamepad_joystick.vdf"))
+        assertEquals(out.count { it == '{' }, out.count { it == '}' })
+    }
+
+    @Test fun keepsFollowingEntryWhenEmptyTemplateHasQuotedBrace() {
+        val text = "\"controller_config\"\n{\n\t\"1942280\"\n\t{\n\t\t\"template\" \"empty.vdf\"\n\t\t\"note\" \"{\"\n\t}\n\t\"413150\"\n\t{\n\t\t\"template\" \"controller_xbox360_gamepad_joystick.vdf\"\n\t}\n}\n"
+        val out = SteamInputOverride.withoutEmptyTemplateEntry(text, "1942280")
+        assertFalse(out.contains("\"1942280\""))
+        assertTrue(out.contains("\"413150\""))
+        assertTrue(out.contains("controller_xbox360_gamepad_joystick.vdf"))
         assertEquals(out.count { it == '{' }, out.count { it == '}' })
     }
 
