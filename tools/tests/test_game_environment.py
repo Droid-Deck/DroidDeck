@@ -2553,6 +2553,10 @@ class GameEnvironmentTest(unittest.TestCase):
                     env, extra, notes = MODULE["engine_fixes"](exe, [], app_id)
                     self.assertEqual((env, extra), (fip, []))
                     self.assertTrue(notes)
+            late = Path(tmp) / "Late"
+            late.mkdir()
+            self.assertEqual(MODULE["engine_fixes"](loader(late / "Game.exe", section=b".cms_t", pe=0xF00, data=0x1200),
+                                                    [], ""), (fip, [], mock.ANY))
             plain = Path(tmp) / "Plain"
             plain.mkdir()
             for name, section in (("Game.exe", b".text"), ("Rsrc.exe", b".rsrc")):
