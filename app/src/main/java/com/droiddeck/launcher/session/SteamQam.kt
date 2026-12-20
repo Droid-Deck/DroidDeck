@@ -148,7 +148,7 @@ object SteamQam {
                 doc.defaultView?.addEventListener("resize", cache.resize);
             }
             if (!hide) {
-                for (const e of cache.elements) {
+                for (const e of doc.querySelectorAll("div")) {
                     if (e.dataset.ddQam) { e.style.removeProperty("visibility"); delete e.dataset.ddQam; }
                 }
                 cache.elements.clear();
