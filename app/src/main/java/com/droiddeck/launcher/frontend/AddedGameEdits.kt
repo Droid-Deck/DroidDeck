@@ -66,13 +66,17 @@ object AddedGameEdits {
         val session = SessionState.sessionId.takeIf {
             SessionState.running && SessionState.mode == SessionService.MODE_STEAM && !SessionState.stopRequested
         }
+        val configDir = session?.let { AddedGames.accountConfig(SessionPrefs.activeSteamRoot(context)) }
         if (existing != null) {
             publish(context) {
-                if (session != null && SessionState.running && SessionState.mode == SessionService.MODE_STEAM &&
-                    !SessionState.stopRequested && SessionState.sessionId == session &&
+                fun sameSession(): Boolean = session != null && SessionState.running &&
+                    SessionState.mode == SessionService.MODE_STEAM && !SessionState.stopRequested &&
+                    SessionState.sessionId == session
+                val delivered = sameSession() &&
                     SteamLiveShortcuts.setShortcutLaunchOptions(context, existing.appId, saved, expected = current)
-                ) {
+                if (delivered && sameSession()) {
                     synchronized(AddedGames.launchLock) {
+                        AddedGames.recordLiveLaunchOptions(configDir, existing.appId, saved)
                         if (SessionPrefs.addedGameLaunch(context, folder) == saved) {
                             SessionPrefs.markAddedGameLaunchSeenDelivered(context, folder)
                         }

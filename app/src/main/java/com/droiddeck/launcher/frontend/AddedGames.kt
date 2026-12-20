@@ -607,6 +607,39 @@ object AddedGames {
 
     internal val launchLock = Any()
 
+    internal fun recordLiveLaunchOptions(config: File?, appId: Long, options: String) {
+        if (config == null) return
+        synchronized(launchLock) {
+            runCatching {
+                val file = File(config, ".droiddeck-shortcuts.json")
+                if (!file.isFile) return
+                val root = JSONObject(file.readText())
+                val entry = root.optJSONObject("games")?.optJSONObject((appId and 0xFFFFFFFFL).toString()) ?: return
+                entry.optJSONObject("app")?.put("LaunchOptions", options)
+                entry.optJSONObject("steam")?.put("LaunchOptions", options)
+                val launchRev = entry.optInt("launchRev", 0)
+                if (launchRev > 0) entry.put("launchApplied", launchRev)
+                val tmp = File.createTempFile(".droiddeck-shortcuts.", ".tmp", config)
+                try {
+                    tmp.writeText(root.toString())
+                    try {
+                        java.nio.file.Files.move(
+                            tmp.toPath(),
+                            file.toPath(),
+                            java.nio.file.StandardCopyOption.ATOMIC_MOVE,
+                            java.nio.file.StandardCopyOption.REPLACE_EXISTING,
+                        )
+                    } catch (_: java.nio.file.AtomicMoveNotSupportedException) {
+                        java.nio.file.Files.move(tmp.toPath(), file.toPath(), java.nio.file.StandardCopyOption.REPLACE_EXISTING)
+                    }
+                } catch (e: Throwable) {
+                    tmp.delete()
+                    throw e
+                }
+            }
+        }
+    }
+
     private fun shortcutRecordWithId(config: File, appId: Long): Pair<String?, JSONObject>? = runCatching {
         val root = JSONObject(File(config, ".droiddeck-shortcuts.json").readText())
         val game = root.optJSONObject("games")?.optJSONObject(appId.toString()) ?: return null
