@@ -1246,7 +1246,11 @@ object ComponentsManager {
                         com.droiddeck.launcher.core.DeviceSupport.vkBridge(context) &&
                         !SessionPrefs.bridgeProtonDxvk(context)
                     if (bridgeSession) {
-                        val detected = AppVulkan.detect(context) ?: return@synchronized
+                        val detected = AppVulkan.detect(context)
+                        if (detected == null) {
+                            if (changed) saveState(context, state)
+                            throw IllegalStateException("Cannot classify legacy bridge request while Vulkan detection is unavailable")
+                        }
                         if (bridgeDxvk(detected)?.file == carriedEntry.optString("file")) carriedEntry.put("bridge", true)
                     }
                     if (comp == "dxvk" && carriedEntry.optBoolean("auto") && carriedEntry.optString("file").startsWith("DD-dxvk-")) {
