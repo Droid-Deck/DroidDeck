@@ -198,6 +198,7 @@ class SteamQamTest {
         assertTrue(script.contains("g.__ddQamBackdrop"))
         assertTrue(script.contains("new MutationObserver(() => { cache.dirty = true; })"))
         assertTrue(script.contains("if (!cache.dirty) return;"))
+        assertTrue(script.contains("if (!e.isConnected) { if (e.dataset.ddQam) { e.style.removeProperty(\\"visibility\\"); delete e.dataset.ddQam; } cache.elements.delete(e); }"))
         assertTrue(script.contains("cache.observer.disconnect()"))
         assertTrue(script.contains("delete g.__ddQamBackdrop"))
         assertTrue(script.contains("attributeFilter: [\"class\", \"style\"]"))
