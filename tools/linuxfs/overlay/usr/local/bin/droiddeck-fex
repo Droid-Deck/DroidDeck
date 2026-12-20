@@ -469,7 +469,7 @@ def scout_stamp(scout):
             d = os.path.join(path, top, arch)
             try:
                 info = os.stat(d)
-                parts.append("%s/%s:%d:%d" % (top, arch, info.st_ino, info.st_mtime_ns))
+                parts.append("%s/%s:%d:%d:%d" % (top, arch, info.st_ino, info.st_mtime_ns, info.st_ctime_ns))
             except OSError:
                 pass
     return " ".join(parts)
@@ -598,7 +598,19 @@ def overlay_scout(scout, root, pending):
 
 
 def compatible_scout_root(marker, stamp):
-  return marker.startswith(stamp + "\nscout ") and not marker.endswith(("\nscout missing", "\nscout incomplete"))
+  return marker.startswith(stamp + "\nscout ") and marker != stamp + "\nscout missing"
+
+
+def scout_names(root):
+  names = set()
+  for arch in ARCH_DIRS:
+    try:
+      entries = os.listdir(os.path.join(root, "lib", arch))
+    except FileNotFoundError:
+      continue
+    # The session preload adds PROOT_NSS after the runtime is built.
+    names.update((arch, name) for name in entries if name != PROOT_NSS and not scout_skip(name))
+  return names
 
 
 def build_rootfs(base, provider):
@@ -632,12 +644,9 @@ def build_rootfs(base, provider):
     sources = scout_stamps(scouts)
     if previous == stamp + sources:
         return False
-    if keep_scout:
-        # A remaining source can lack libraries from the unavailable runtime.
-        old = {line.partition("\t")[0] for line in previous[len(stamp):].splitlines()}
-        current = {line.partition("\t")[0] for line in sources.splitlines()}
-        if old - current:
-            return False
+    deferred = os.path.join(rootfs, MARKER + ".deferred")
+    if keep_scout and (not scouts or read_text(deferred) == sources):
+        return False
     stamp += sources
     for entry in os.listdir(STATE):
         if entry.startswith("rootfs."):
@@ -667,14 +676,23 @@ def build_rootfs(base, provider):
             complete = False
     try:
         resolve_scout_aliases(tmp, pending)
+        covered = not keep_scout or scout_names(rootfs) <= scout_names(tmp)
     except OSError as error:
-        say("could not resolve Scout library aliases (%s)" % error)
+        say("could not verify Scout libraries (%s)" % error)
         complete = False
     if not complete or scout_stamps(scout_sources()) != sources:
         if keep_scout:
             remove_tree(tmp)
             return False
         stamp += "\nscout incomplete"
+    elif not covered:
+        # Reconsider a stable but incomplete fallback only when its inputs change.
+        remove_tree(tmp)
+        try:
+            write_if_changed(deferred, sources)
+        except OSError as error:
+            say("could not record deferred Scout refresh (%s)" % error)
+        return False
     write_if_changed(os.path.join(tmp, MARKER), stamp)
     old = "%s.%d.old" % (rootfs, os.getpid())
     if os.path.lexists(rootfs):

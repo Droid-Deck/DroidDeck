@@ -435,10 +435,12 @@ alone would then read as an installed client.
   A later source can supply the target of an earlier compatibility link.
   Its own file at the link name wins only if the link cannot resolve.
   Scout never replaces a base library. A rebuild checks the source stamps
-  again before it publishes the root. If a refresh fails or a source
-  goes offline, the launcher keeps the last complete rootfs only when the
-  layout, base and graphics provider still match. An incomplete overlay
-  retries Scout on the next launch. If a swap stops between the two renames,
+  again before it publishes the root. While the layout, base and graphics
+  provider match, a refresh must keep the previous library names for each
+  architecture, including names from a partial build. The client copy can
+  replace a removed installation if it supplies those names. If a stable
+  fallback lacks names, the launcher waits for an input change before it
+  rebuilds again. If a swap stops between the two renames,
   the next launch restores the compatible saved root before it removes staging files.
 
 ## Libraries, SD card and sharing between clients

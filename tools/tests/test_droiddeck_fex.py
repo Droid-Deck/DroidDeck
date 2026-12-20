@@ -1119,7 +1119,7 @@ class PrepareTest(FexTestCase):
       (self.steam / runtime).symlink_to(self.tmp / "sd" / runtime)
       self.assertEqual([("dir", str(client.parent.parent))], list(FEX["scout_sources"]()))
 
-    def test_incomplete_source_set_keeps_a_compatible_scout_root_without_a_walk(self):
+    def test_incomplete_source_set_keeps_a_compatible_scout_root_without_repeated_walks(self):
       self.fex_tool()
       sniper = self.runtime()
       FEX["materialize"](str(sniper))
@@ -1136,6 +1136,7 @@ class PrepareTest(FexTestCase):
       original = marker.read_text()
       offline = installed.rename(installed.with_name("offline"))
       self.write(client / "version.txt", "updated")
+      self.quiet(FEX["prepare"])
       with mock.patch.dict(G, overlay_scout=mock.Mock(side_effect=AssertionError("unexpected rebuild"))):
         self.quiet(FEX["prepare"])
       self.assertEqual(original, marker.read_text())
@@ -1143,6 +1144,78 @@ class PrepareTest(FexTestCase):
       offline.rename(installed)
       self.assertIn("built the x86 runtime", self.quiet(FEX["prepare"])[1])
       self.assertNotEqual(original, marker.read_text())
+
+    def test_scout_subtree_loss_does_not_drop_libraries_from_the_other_architecture(self):
+      self.fex_tool()
+      sniper = self.runtime()
+      FEX["materialize"](str(sniper))
+      self.graphics(sniper)
+      scout = self.steam / "ubuntu12_32/steam-runtime"
+      png32 = "lib/i386-linux-gnu/libpng12.so.0"
+      png64 = "lib/x86_64-linux-gnu/libpng12.so.0"
+      original = elf_with_soname(3, "libpng12.so.0")
+      self.write(scout / png32, original)
+      self.write(scout / png64, elf_with_soname(62, "libpng12.so.0"))
+      fex, _ = self.quiet(FEX["prepare"])
+      root = Path(fex["rootfs"])
+      folder = (scout / png32).parent
+      offline = folder.rename(folder.with_name("offline"))
+      self.quiet(FEX["prepare"])
+      self.assertEqual(original, (root / png32).read_bytes())
+      self.assertTrue((root / png64).is_file())
+      self.write(offline / "libpng12.so.0", original + b"updated")
+      offline.rename(folder)
+      self.quiet(FEX["prepare"])
+      self.assertEqual(original + b"updated", (root / png32).read_bytes())
+
+    def test_scout_complete_client_fallback_replaces_a_removed_install(self):
+      self.fex_tool()
+      sniper = self.runtime()
+      FEX["materialize"](str(sniper))
+      self.graphics(sniper)
+      installed = self.steam / "steamapps/common/Steam Linux Runtime 1.0 (scout)/steam-runtime"
+      client = self.steam / "ubuntu12_32/steam-runtime"
+      png = "lib/i386-linux-gnu/libpng12.so.0"
+      library = elf_with_soname(3, "libpng12.so.0")
+      self.write(installed / png, library)
+      self.write(client / png, library + b"fallback")
+      self.write(Path(G["PRELOADS"]) / "i386/libddsession.so", b"preload")
+      fex, _ = self.quiet(FEX["prepare"])
+      root = Path(fex["rootfs"])
+      self.assertEqual(library, (root / png).read_bytes())
+      installed.rename(installed.with_name("removed"))
+      self.quiet(FEX["prepare"])
+      self.assertEqual(library + b"fallback", (root / png).read_bytes())
+      self.assertNotIn(str(installed), (root / ".droiddeck-fex").read_text())
+      with mock.patch.dict(G, overlay_scout=mock.Mock(side_effect=AssertionError("unexpected rebuild"))):
+        self.quiet(FEX["prepare"])
+
+    def test_scout_partial_root_survives_a_missing_source_and_an_interrupted_retry(self):
+      self.fex_tool()
+      sniper = self.runtime()
+      FEX["materialize"](str(sniper))
+      self.graphics(sniper)
+      installed = self.steam / "steamapps/common/Steam Linux Runtime 1.0 (scout)/steam-runtime"
+      client = self.steam / "ubuntu12_32/steam-runtime"
+      png = "lib/i386-linux-gnu/libpng12.so.0"
+      library = elf_with_soname(3, "libpng12.so.0")
+      self.write(installed / png, library)
+      archive = self.write(client.with_suffix(".tar.xz"), b"not a runtime")
+      fex, _ = self.quiet(FEX["prepare"])
+      root = Path(fex["rootfs"])
+      self.assertIn("scout incomplete", (root / ".droiddeck-fex").read_text())
+      archive.unlink()
+      installed.rename(installed.with_name("removed"))
+      self.write(client / "lib/i386-linux-gnu/libgtk.so.0", elf_with_soname(3, "libgtk.so.0"))
+      self.quiet(FEX["prepare"])
+      self.assertEqual(library, (root / png).read_bytes())
+      root.rename(root.with_name("rootfs.42.old"))
+      self.quiet(FEX["prepare"])
+      self.assertEqual(library, (root / png).read_bytes())
+      self.write(client / png, library + b"repaired")
+      self.quiet(FEX["prepare"])
+      self.assertEqual(library + b"repaired", (root / png).read_bytes())
+      self.assertNotIn("scout incomplete", (root / ".droiddeck-fex").read_text())
 
     def test_scout_source_lost_after_discovery_does_not_replace_a_working_root(self):
       self.fex_tool()
