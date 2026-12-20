@@ -167,6 +167,12 @@ class SessionService : Service() {
         }
     }
 
+    private fun isXclipseRadvSelection(linuxDriverId: String?): Boolean {
+        if (com.droiddeck.launcher.gpu.DriverPairs.isXclipseRadv(linuxDriverId)) return true
+        val bundleId = linuxDriverId?.let { com.droiddeck.launcher.gpu.DriverBundle.containing(this, it, true)?.id }
+        return com.droiddeck.launcher.gpu.DriverPairs.isXclipseRadv(bundleId)
+    }
+
     private fun readScreenOn(interactive: Boolean? = null): Boolean {
         val id = sessionDisplayId
         val state = if (id == Display.DEFAULT_DISPLAY) null
@@ -1305,7 +1311,7 @@ class SessionService : Service() {
             SystemVulkanDriver.addEnvironment(this, guest)
             if (SessionPrefs.steamGpuCompositingChosen(this, SessionState.mode)) guest.add("DD_STEAM_GPU_COMPOSITING=1")
         }
-        if (!SessionPrefs.systemDriverSteamPath(bridge, venus, linuxDriverId) && com.droiddeck.launcher.gpu.DriverPairs.isXclipseRadv(linuxDriverId)) {
+        if (!SessionPrefs.systemDriverSteamPath(bridge, venus, linuxDriverId) && isXclipseRadvSelection(linuxDriverId)) {
             guest.add("DD_FIREFOX_SOFTWARE_RENDER=1")
         }
         com.droiddeck.launcher.wayland.WaylandCompositor.nativeSetDisplayBufferDriver(
