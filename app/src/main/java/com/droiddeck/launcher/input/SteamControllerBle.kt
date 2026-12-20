@@ -13,6 +13,7 @@ import android.content.Context
 import android.os.Handler
 import android.os.HandlerThread
 import android.util.Log
+import com.droiddeck.launcher.core.SteamIntegration
 import com.droiddeck.launcher.session.SessionState
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
@@ -88,7 +89,7 @@ class SteamControllerBle(private val context: Context, router: InputRouter? = nu
 
     private fun connect() {
         if (stopped || slotOwner !== this || !running || gatt != null) return
-        if (SessionState.suspended) {
+        if (SessionState.suspended || !SteamIntegration.bluetoothAllowed(context)) {
             handler.postDelayed(::connect, RETRY_MS)
             return
         }
@@ -376,6 +377,7 @@ class SteamControllerBle(private val context: Context, router: InputRouter? = nu
 
         @JvmStatic
         fun hasPairedController(context: Context): Boolean {
+            if (!SteamIntegration.bluetoothAllowed(context)) return false
             val adapter = (context.getSystemService(Context.BLUETOOTH_SERVICE) as? BluetoothManager)?.adapter ?: return false
             return runCatching { adapter.isEnabled && adapter.bondedDevices.any(::isSteamController) }
                 .onFailure { Log.w(TAG, "paired devices unreadable", it) }

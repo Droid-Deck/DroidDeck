@@ -96,6 +96,18 @@ class SteamQamTest {
         assertFalse(QamLayout.contentScript(false).contains("#Footer"))
     }
 
+    @Test fun contentBoundsAreCachedUntilTheDomOrViewportChanges() {
+        val script = QamLayout.contentScript(true)
+        assertTrue(script.contains("g.__ddQamBounds"))
+        assertTrue(script.contains("new MutationObserver"))
+        assertTrue(script.contains("attributeFilter: ['class', 'style']"))
+        assertTrue(script.contains("document.getAnimations().some(a => a.playState === 'running')"))
+        assertTrue(script.contains("if (!c.dirty && c.w === w && c.h === h && c.d === d && c.css === css)"))
+        assertTrue(script.contains("c.css === css"))
+        assertTrue(script.contains("c.css = css; c.right = right; c.dirty = animating;"))
+        assertTrue(script.contains("addEventListener('resize', c.resize)"))
+    }
+
     @Test fun theMenuIsLaidOutAtThePanelsShapeOnlyWhileHeld() {
         assertTrue(SteamQam.script(true, 1.5f, owner = 3).contains("g.__ddQamOwner = 3; g.__ddQamUntil = Date.now() + ${SteamQam.LEASE_MS}; g.__ddQamAspect = 1.5; g.__ddQamSplit = false; }"))
         assertFalse(SteamQam.script(true).contains("g.__ddQamAspect ="))
