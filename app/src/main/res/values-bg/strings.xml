@@ -3536,6 +3536,8 @@
     <string name="storage_compressing">Компресиране на %1$s… %2$d%%</string>
     <string name="storage_uncompressing">Декомпресиране на %1$s… %2$d%%</string>
     <string name="storage_unpack_no_space">Няма достатъчно свободно място: декомпресирането изисква около %1$s</string>
+    <string name="storage_compress_saved">Запазено състояние държи файловете на тази игра. Заредете го или го изтрийте, преди да компресирате.</string>
+    <string name="storage_compress_native">%1$s има ARM версия, която се стартира без DroidDeck, затова не може да се разархивира сама. Остава некомпресирана.</string>
     <string name="storage_games_note">Деинсталирането отваря прозореца на Steam, за да го отчете Steam. За да преместиш игра на SD картата, използвай Steam › Настройки › Съхранение.</string>
     <string name="storage_uninstall_title">Деинсталиране на %1$s?</string>
     <string name="storage_uninstall_body">Steam се отваря и иска потвърждение. Това освобождава %1$s на играта. Префиксът остава, докато не почистиш остатъците, а записите в Steam Cloud остават в профила ти.</string>

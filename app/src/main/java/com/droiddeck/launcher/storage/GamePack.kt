@@ -36,8 +36,17 @@ object GamePack {
     private val LAUNCHERS = setOf("exe", "bat", "cmd", "sh", "x86", "x86_64")
     private val BUILD = Regex("^\\s*\"buildid\"\\s*\"(\\d+)\"", RegexOption.MULTILINE)
     private val ELF = byteArrayOf(0x7f, 'E'.code.toByte(), 'L'.code.toByte(), 'F'.code.toByte())
+    private const val EM_AARCH64 = 183
+    private val MACH_O = listOf(0xfeedface, 0xfeedfacf, 0xcefaedfe, 0xcffaedfe, 0xcafebabe).map { m ->
+        ByteArray(4) { i -> (m shr (24 - 8 * i)).toByte() }
+    }
 
     class NoSpace(val needed: Long) : IOException("needs $needed bytes free")
+
+    /** The game ships an ARM64 Linux build, which Steam starts without a compat tool to unpack it. */
+    class NativeArm : IOException("the game has an ARM64 build")
+
+    private enum class Kind { PACK, STAY, NATIVE_ARM }
 
     private class Item(val file: File, val rel: String, val size: Long, val executable: Boolean, val mtime: Long) {
         fun unchanged() = file.length() == size && file.lastModified() == mtime
@@ -50,11 +59,23 @@ object GamePack {
         BUILD.find(File(gameDir.parentFile?.parentFile, "appmanifest_$appId.acf").readText())?.groupValues?.get(1)
     }.getOrNull()
 
-    internal fun stays(file: File): Boolean {
-        if (file.name.substringAfterLast('.', "").lowercase() in LAUNCHERS) return true
-        val head = ByteArray(4)
+    internal fun stays(file: File): Boolean = kind(file) != Kind.PACK
+
+    // Anything Steam or a launch script may start stays: Windows launchers, scripts, ELF and Mach-O programs.
+    private fun kind(file: File): Kind {
+        if (file.name.substringAfterLast('.', "").lowercase() in LAUNCHERS) return Kind.STAY
+        val head = ByteArray(20)
         val n = runCatching { FileInputStream(file).use { readFully(it, head) } }.getOrDefault(0)
-        return n == 4 && head.contentEquals(ELF)
+        if (n >= 2 && head[0] == '#'.code.toByte() && head[1] == '!'.code.toByte()) return Kind.STAY
+        if (n < 4) return Kind.PACK
+        val magic = head.copyOf(4)
+        if (magic.contentEquals(ELF)) {
+            val little = head[5].toInt() == 1
+            val lo = head[if (little) 18 else 19].toInt() and 0xff
+            val hi = head[if (little) 19 else 18].toInt() and 0xff
+            return if (n >= 20 && (lo or (hi shl 8)) == EM_AARCH64) Kind.NATIVE_ARM else Kind.STAY
+        }
+        return if (MACH_O.any { magic.contentEquals(it) }) Kind.STAY else Kind.PACK
     }
 
     private fun readFully(input: InputStream, buf: ByteArray): Int {
@@ -69,6 +90,8 @@ object GamePack {
 
     private fun walk(dir: File): List<Item> {
         val out = ArrayList<Item>()
+        val linked = ArrayList<java.nio.file.Path>()
+        var nativeArm = false
         fun visit(d: File, prefix: String) {
             val names = d.list() ?: throw IOException("cannot list $d")
             for (name in names.sorted()) {
@@ -76,17 +99,24 @@ object GamePack {
                 val f = File(d, name)
                 val path = f.toPath()
                 val rel = prefix + name
-                // Links stay: one may name the launch executable, which Steam checks before the unpack runs.
+                // Links and what they point at stay: one may name the launch executable, which Steam checks before the
+                // unpack runs.
                 when {
-                    Files.isSymbolicLink(path) -> Unit
+                    Files.isSymbolicLink(path) -> runCatching { linked.add(path.toRealPath()) }
                     Files.isDirectory(path, LinkOption.NOFOLLOW_LINKS) -> visit(f, "$rel/")
-                    Files.isRegularFile(path, LinkOption.NOFOLLOW_LINKS) && !stays(f) ->
-                        out += Item(f, rel, f.length(), f.canExecute(), f.lastModified())
+                    Files.isRegularFile(path, LinkOption.NOFOLLOW_LINKS) -> when (kind(f)) {
+                        Kind.PACK -> out += Item(f, rel, f.length(), f.canExecute(), f.lastModified())
+                        Kind.NATIVE_ARM -> nativeArm = true
+                        Kind.STAY -> Unit
+                    }
                 }
             }
         }
         visit(dir, "")
-        return out
+        if (nativeArm) throw NativeArm()
+        if (linked.isEmpty()) return out
+        val root = dir.toPath().toRealPath()
+        return out.filter { item -> root.resolve(item.rel).normalize().let { p -> linked.none { p.startsWith(it) } } }
     }
 
     /**

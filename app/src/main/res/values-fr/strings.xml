@@ -3566,6 +3566,8 @@
     <string name="storage_compressing">Compression de %1$s… %2$d%%</string>
     <string name="storage_uncompressing">Décompression de %1$s… %2$d%%</string>
     <string name="storage_unpack_no_space">Espace libre insuffisant : la décompression nécessite environ %1$s</string>
+    <string name="storage_compress_saved">Un état sauvegardé utilise les fichiers de ce jeu. Chargez-le ou supprimez-le avant de compresser.</string>
+    <string name="storage_compress_native">%1$s a une version ARM qui démarre sans DroidDeck et ne pourrait donc pas se décompresser. Il reste non compressé.</string>
     <string name="storage_games_note">Désinstaller ouvre la boîte de dialogue de Steam pour que Steam en tienne compte. Pour déplacer un jeu sur la carte SD, utilisez Steam › Paramètres › Stockage.</string>
     <string name="storage_uninstall_title">Désinstaller %1$s ?</string>
     <string name="storage_uninstall_body">Steam s\'ouvre et vous demande de confirmer. Cela libère les %1$s du jeu. Son préfixe reste jusqu\'au nettoyage des résidus, et les sauvegardes Steam Cloud restent dans votre compte.</string>

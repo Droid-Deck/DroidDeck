@@ -3598,6 +3598,8 @@
     <string name="storage_compressing">Komprimuji %1$s… %2$d%%</string>
     <string name="storage_uncompressing">Rozbaluji %1$s… %2$d%%</string>
     <string name="storage_unpack_no_space">Nedostatek volného místa: rozbalení potřebuje přibližně %1$s</string>
+    <string name="storage_compress_saved">Uložený stav drží soubory této hry. Před komprimací ho načtěte nebo smažte.</string>
+    <string name="storage_compress_native">%1$s má verzi pro ARM, která se spouští bez DroidDecku, takže by se nemohla sama rozbalit. Zůstane nekomprimovaná.</string>
     <string name="storage_games_note">Odinstalování otevře okno Steamu, aby to Steam zaznamenal. Pro přesun hry na SD kartu použij Steam › Nastavení › Úložiště.</string>
     <string name="storage_uninstall_title">Odinstalovat %1$s?</string>
     <string name="storage_uninstall_body">Steam se otevře a požádá o potvrzení. Tím se uvolní %1$s hry. Prefix zůstane, dokud neuklidíš zbytky, a uložené pozice ve Steam Cloud zůstanou na účtu.</string>

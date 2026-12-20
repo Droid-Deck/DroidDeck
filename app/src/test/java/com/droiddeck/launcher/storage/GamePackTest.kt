@@ -45,8 +45,35 @@ class GamePackTest {
         org.junit.Assume.assumeTrue(made)
         GamePack.pack(dir, "100")
         assertTrue(java.nio.file.Files.isSymbolicLink(link))
+        assertEquals(300_000L, File(dir, "Start.exe").length())
+        assertFalse(File(dir, "data/sub/b.txt").exists())
         assertTrue(GamePack.unpack(dir, "100"))
         assertEquals(300_000L, File(dir, "Start.exe").length())
+    }
+
+    @Test
+    fun aScriptLauncherWithoutAnExtensionStays() {
+        val dir = game()
+        File(dir, "start").writeText("#!/bin/sh\nexec ./Game.x86_64\n")
+        GamePack.pack(dir, "100")
+        assertTrue(File(dir, "start").readText().startsWith("#!/bin/sh"))
+        assertFalse(File(dir, "data/a.bin").exists())
+    }
+
+    @Test
+    fun aGameWithAnArmBuildIsNotPacked() {
+        val dir = game()
+        val header = ByteArray(64).also { elf.copyInto(it) }
+        header[18] = 183.toByte()
+        File(dir, "bin/game").apply { parentFile!!.mkdirs() }.writeBytes(header)
+        val before = snapshot(dir)
+        try {
+            GamePack.pack(dir, "100")
+            fail("an ARM64 game should not be packed")
+        } catch (_: GamePack.NativeArm) {
+        }
+        assertEquals(before, snapshot(dir))
+        assertFalse(GamePack.packed(dir))
     }
 
     @Test

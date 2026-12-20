@@ -24,7 +24,7 @@ failed=0
 while IFS= read -r -d '' rel; do
   rel=${rel#./}
   if [ "$keep" = 1 ] && { [ -e "$dir/$rel" ] || [ -L "$dir/$rel" ]; }; then continue; fi
-  mkdir -p -- "$(dirname -- "$dir/$rel")" && mv -f -- "$tmp/$rel" "$dir/$rel" || failed=1
+  mkdir -p -- "$(dirname -- "$dir/$rel")" && mv -fT -- "$tmp/$rel" "$dir/$rel" || failed=1
 done < <(cd "$tmp" && find . -type f -print0)
 rm -rf -- "$tmp"
 if [ "$failed" = 1 ]; then

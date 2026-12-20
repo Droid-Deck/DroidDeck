@@ -3503,6 +3503,8 @@
     <string name="storage_compressing">正在壓縮 %1$s… %2$d%%</string>
     <string name="storage_uncompressing">正在解壓縮 %1$s… %2$d%%</string>
     <string name="storage_unpack_no_space">可用空間不足：解壓縮需要約 %1$s</string>
+    <string name="storage_compress_saved">有存檔狀態正在使用此遊戲的檔案。請先載入或刪除它再壓縮。</string>
+    <string name="storage_compress_native">%1$s 有不經 DroidDeck 啟動的 ARM 版本，無法自行解壓縮，因此不壓縮。</string>
     <string name="storage_games_note">解除安裝會開啟 Steam 內建的對話方塊，以便 Steam 記錄。若要將遊戲移到 SD 卡，請使用 Steam › 設定 › 儲存空間。</string>
     <string name="storage_uninstall_title">要解除安裝 %1$s 嗎？</string>
     <string name="storage_uninstall_body">Steam 會開啟並要求確認。這會釋放此遊戲的 %1$s。其前綴會保留到清理殘留時，Steam 雲端存檔仍留在你的帳號中。</string>

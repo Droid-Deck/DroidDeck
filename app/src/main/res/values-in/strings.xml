@@ -3507,6 +3507,8 @@
     <string name="storage_compressing">Mengompres %1$s… %2$d%%</string>
     <string name="storage_uncompressing">Mendekompres %1$s… %2$d%%</string>
     <string name="storage_unpack_no_space">Ruang kosong tidak cukup: dekompresi memerlukan sekitar %1$s</string>
+    <string name="storage_compress_saved">Status simpanan memakai file game ini. Muat atau hapus sebelum mengompres.</string>
+    <string name="storage_compress_native">%1$s punya build ARM yang berjalan tanpa DroidDeck, jadi tidak bisa membongkar dirinya. Game ini tetap tidak dikompres.</string>
     <string name="storage_games_note">Menghapus instalasi membuka jendela Steam agar Steam mencatatnya. Untuk memindahkan gim ke kartu SD, pakai Steam › Setelan › Penyimpanan.</string>
     <string name="storage_uninstall_title">Hapus instalasi %1$s?</string>
     <string name="storage_uninstall_body">Steam akan terbuka dan meminta konfirmasi. Ini mengosongkan %1$s gim. Prefix tetap ada sampai sisa dibersihkan, dan save Steam Cloud tetap di akun Anda.</string>

@@ -3536,6 +3536,8 @@
     <string name="storage_compressing">Pakataan %1$s… %2$d%%</string>
     <string name="storage_uncompressing">Puretaan %1$s… %2$d%%</string>
     <string name="storage_unpack_no_space">Vapaata tilaa ei ole tarpeeksi: purkaminen vaatii noin %1$s</string>
+    <string name="storage_compress_saved">Tallennettu tila pitää tämän pelin tiedostoja. Lataa tai poista se ennen pakkaamista.</string>
+    <string name="storage_compress_native">%1$s sisältää ARM-version, joka käynnistyy ilman DroidDeckiä, joten se ei voisi purkaa itseään. Se jää pakkaamatta.</string>
     <string name="storage_games_note">Asennuksen poisto avaa Steam-ikkunan, jotta Steam pitää kirjaa. Jos haluat siirtää pelin SD-kortille, käytä kohtaa Steam › Asetukset › Tallennustila.</string>
     <string name="storage_uninstall_title">Poistetaanko %1$s?</string>
     <string name="storage_uninstall_body">Steam avautuu ja pyytää vahvistusta. Se vapauttaa pelin %1$s. Etuliite jää, kunnes siivoat jäänteet, ja Steam Cloud -tallennukset pysyvät tililläsi.</string>

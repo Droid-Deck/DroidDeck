@@ -82,6 +82,15 @@ class UnpackGameTest(unittest.TestCase):
         self.assertTrue((self.game / ".droiddeck-packed.tar.zst").exists())
         self.assertFalse((self.game / ".droiddeck-unpack.tmp").exists())
 
+    def test_a_folder_where_a_packed_file_belongs_keeps_the_archive(self):
+        self.manifest("100")
+        self.pack("100")
+        (self.game / "data/a.pak").mkdir()
+        self.unpack(status=1)
+        self.assertTrue((self.game / "data/a.pak").is_dir())
+        self.assertEqual([], os.listdir(self.game / "data/a.pak"))
+        self.assertTrue((self.game / ".droiddeck-packed.tar.zst").is_file())
+
     def test_a_game_that_is_not_packed_is_left_alone(self):
         result = self.unpack()
         self.assertEqual("", result.stderr)
@@ -101,6 +110,7 @@ class LaunchersUnpackTest(unittest.TestCase):
             ("ARM Proton", compat.launcher_sh(), "droiddeck-game-env"),
             ("installed Proton", compat.extra_wrapper_sh("proton"), "droiddeck-game-env"),
             ("FEX", compat.FEX_LAUNCHER_SH, "droiddeck-fex steam"),
+            ("Machlator", compat.MAC_LAUNCHER_SH, "dd_game_cpus\n"),
         ):
             with self.subTest(name):
                 unpack = script.index(compat.DD_UNPACK_GAME)
@@ -110,15 +120,19 @@ class LaunchersUnpackTest(unittest.TestCase):
     @unittest.skipUnless(os.name == "posix" and shutil.which("sh"), "needs sh")
     def test_a_packed_game_does_not_start_when_it_cannot_be_unpacked(self):
         compat = load_compat()
-        with tempfile.TemporaryDirectory() as game:
-            script = "verb=run\n" + compat.DD_UNPACK_GAME + "echo started\n"
+        with tempfile.TemporaryDirectory() as game, tempfile.TemporaryDirectory() as bin_dir:
+            helper = Path(bin_dir, "droiddeck-unpack-game")
+            helper.write_text("#!/bin/sh\nexit 1\n")
+            helper.chmod(0o755)
+            hook = compat.DD_UNPACK_GAME.replace("/usr/local/bin/droiddeck-unpack-game", str(helper))
+            self.assertNotEqual(compat.DD_UNPACK_GAME, hook)
+            script = "verb=run\n" + hook + "echo started\n"
             env = dict(os.environ, STEAM_COMPAT_INSTALL_PATH=game)
             started = subprocess.run(["sh", "-c", script], env=env, capture_output=True, text=True)
             self.assertEqual((0, "started\n"), (started.returncode, started.stdout))
             Path(game, ".droiddeck-packed.tar.zst").write_bytes(b"x")
-            if not os.access("/usr/local/bin/droiddeck-unpack-game", os.X_OK):
-                stopped = subprocess.run(["sh", "-c", script], env=env, capture_output=True, text=True)
-                self.assertEqual((1, ""), (stopped.returncode, stopped.stdout))
+            stopped = subprocess.run(["sh", "-c", script], env=env, capture_output=True, text=True)
+            self.assertEqual((1, ""), (stopped.returncode, stopped.stdout))
 
 
 if __name__ == "__main__":

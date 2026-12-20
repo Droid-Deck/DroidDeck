@@ -3536,6 +3536,8 @@
     <string name="storage_compressing">Comprimeren van %1$s… %2$d%%</string>
     <string name="storage_uncompressing">Decomprimeren van %1$s… %2$d%%</string>
     <string name="storage_unpack_no_space">Onvoldoende vrije ruimte: decomprimeren heeft ongeveer %1$s nodig</string>
+    <string name="storage_compress_saved">Een opgeslagen staat gebruikt de bestanden van deze game. Laad of verwijder die voordat je comprimeert.</string>
+    <string name="storage_compress_native">%1$s heeft een ARM-versie die zonder DroidDeck start en zichzelf dus niet kan uitpakken. Het blijft ongecomprimeerd.</string>
     <string name="storage_games_note">Verwijderen opent het Steam-venster, zodat Steam het bijhoudt. Om een game naar de SD-kaart te verplaatsen gebruik je Steam › Instellingen › Opslag.</string>
     <string name="storage_uninstall_title">%1$s verwijderen?</string>
     <string name="storage_uninstall_body">Steam opent en vraagt om bevestiging. Dat maakt de %1$s van de game vrij. Het prefix blijft tot je de resten opruimt, en Steam Cloud-saves blijven in je account.</string>

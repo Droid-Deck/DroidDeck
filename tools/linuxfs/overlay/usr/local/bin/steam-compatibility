@@ -708,7 +708,7 @@ case $verb in
   run | waitforexitandrun) ;;
   *) exit 0 ;;
 esac
-""" + DD_GAME_CPUS_SETUP + """
+""" + DD_UNPACK_GAME + DD_GAME_CPUS_SETUP + """
 dd_game_cpus
 # Fossilize follows the runtime's pipeline creation into an invalid jump; the runtime keeps its own pipeline cache.
 export DISABLE_VK_LAYER_VALVE_steam_fossilize_1=1

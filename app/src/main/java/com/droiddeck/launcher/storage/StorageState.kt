@@ -13,6 +13,7 @@ import com.droiddeck.launcher.R
 import com.droiddeck.launcher.files.FileOps
 import com.droiddeck.launcher.runtime.FlatpakManager
 import com.droiddeck.launcher.session.ComponentsManager
+import com.droiddeck.launcher.session.ProtonExtras
 import com.droiddeck.launcher.session.ProtonOnCard
 import com.droiddeck.launcher.session.SessionPrefs
 import com.droiddeck.launcher.session.SessionState
@@ -289,13 +290,22 @@ object StorageState {
             val step = if (pack) R.string.storage_compressing else R.string.storage_uncompressing
             val shown = { pct: Int -> main.post { progress = app.getString(step, current.name, pct) }; Unit }
             val stop = { SessionState.running }
+            // A save state reopens the game's mapped files directly, without the launcher that unpacks them.
+            val held = { ProtonExtras.heldBySave(app) }
+            if (pack && held()) {
+                main.post { lastError = app.getString(R.string.storage_compress_saved) }
+                return@act false
+            }
             try {
                 if (pack) GamePack.pack(dir, build, stop, { place ->
-                    synchronized(SessionState.startLock) { !SessionState.running && run { place(); true } }
+                    synchronized(SessionState.startLock) { !SessionState.running && !held() && run { place(); true } }
                 }, shown) > 0
                 else GamePack.unpack(dir, build, stop, shown)
             } catch (e: GamePack.NoSpace) {
                 main.post { lastError = app.getString(R.string.storage_unpack_no_space, format(e.needed)) }
+                false
+            } catch (e: GamePack.NativeArm) {
+                main.post { lastError = app.getString(R.string.storage_compress_native, current.name) }
                 false
             }
         }, volume = dir, measure = pack)
