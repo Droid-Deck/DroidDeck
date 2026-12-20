@@ -2158,7 +2158,7 @@ def is_stale_owner(owner, user):
 WINE_MODE_PREFIX = "user.droiddeck.wine-mode."
 
 
-def heal_wine_entry(path, is_dir, user, journals, interrupted):
+def heal_wine_entry(path, name, is_dir, user, journals, interrupted):
   try:
     entry = os.lstat(path)
     if stat.S_ISLNK(entry.st_mode):
@@ -2168,15 +2168,30 @@ def heal_wine_entry(path, is_dir, user, journals, interrupted):
     def record(original, bit):
       return f"{entry.st_dev}:{entry.st_ino}:{original}:{bit}".encode()
 
+    def restore_mode(journal, key, original, bit):
+      current = os.lstat(path)
+      if not os.path.samestat(entry, current) or stat.S_IMODE(current.st_mode) != (original | bit):
+        raise OSError("Wine entry changed during repair")
+      checkpoint = b"\0".join((record(original, bit), os.fsencode(name), str(current.st_ctime_ns).encode()))
+      try:
+        os.setxattr(journal, key, checkpoint, os.XATTR_REPLACE)
+      except OSError as error:
+        print(f"droiddeck-game-env: could not update Wine mode marker: {error}", file=sys.stderr)
+      os.chmod(path, original, follow_symlinks=False)
+
     # The name can change before recovery. Only undo the recorded inode's exact grant.
     for (journal, key), saved in tuple(interrupted.items()):
       if not saved.startswith(f"{entry.st_dev}:{entry.st_ino}:".encode()):
         continue
       del interrupted[journal, key]
+      grant, _, checkpoint = saved.partition(b"\0")
+      previous_name, _, changed_at = checkpoint.partition(b"\0")
+      # A rename also changes ctime. At the same name, a new grant can look identical to ours.
+      changed = previous_name == os.fsencode(name) and changed_at != str(entry.st_ctime_ns).encode()
       for bit in (stat.S_IRUSR, stat.S_IWUSR):
-        if mode & bit and saved == record(mode & ~bit, bit):
+        if not changed and mode & bit and grant == record(mode & ~bit, bit):
           mode &= ~bit
-          os.chmod(path, mode, follow_symlinks=False)
+          restore_mode(journal, key, mode, bit)
           break
       os.removexattr(journal, key)
 
@@ -2196,7 +2211,7 @@ def heal_wine_entry(path, is_dir, user, journals, interrupted):
       try:
         return operation()
       finally:
-        os.chmod(path, mode, follow_symlinks=False)
+        restore_mode(journal, key, mode, bit)
         os.removexattr(journal, key)
 
     original = mode
@@ -2253,7 +2268,7 @@ def heal_shared_data_locked(root, journals):
     while pending:
         path, is_dir = pending.pop()
         name = os.path.relpath(path, root)
-        modes, was_cleared = heal_wine_entry(path, is_dir, user, journals, interrupted)
+        modes, was_cleared = heal_wine_entry(path, name, is_dir, user, journals, interrupted)
         if was_cleared:
             cleared.append(name)
         if modes is None:

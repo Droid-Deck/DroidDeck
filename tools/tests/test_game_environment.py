@@ -5250,6 +5250,36 @@ class SharedDataHealTest(unittest.TestCase):
       self.assertEqual(0o550, self.mode(tool))
       self.assertNotIn(key, os.listxattr(self.compat / "pfx"))
 
+    def test_a_later_owner_grant_survives_interrupted_journal_removal(self):
+      tool = self.root / "Tool.exe"
+      tool.touch()
+      self.own(tool, self.STALE)
+      tool.chmod(0o550)
+      remove = os.removexattr
+
+      def stop_after_restore(path, name, **options):
+        if name.startswith(MODULE["WINE_MODE_PREFIX"]):
+          raise SystemExit("interrupted")
+        remove(path, name, **options)
+
+      with patch("os.removexattr", side_effect=stop_after_restore), self.assertRaises(SystemExit):
+        self.heal()
+      self.assertEqual(0o550, self.mode(tool))
+      tool.chmod(0o750)
+      inspect = os.lstat
+
+      def after_owner_change(path, *args, **options):
+        entry = inspect(path, *args, **options)
+        if Path(path) == tool:
+          return mock.Mock(st_dev=entry.st_dev, st_ino=entry.st_ino, st_mode=entry.st_mode,
+                           st_ctime_ns=entry.st_ctime_ns + 1)
+        return entry
+
+      with patch("os.lstat", side_effect=after_owner_change):
+        self.heal()
+      self.assertEqual(0o750, self.mode(tool))
+      self.assertFalse(any(key.startswith(MODULE["WINE_MODE_PREFIX"]) for key in os.listxattr(self.compat / "pfx")))
+
     def test_failed_restore_keeps_its_record_for_a_later_retry(self):
       tool = self.root / "Tool.exe"
       tool.touch()
