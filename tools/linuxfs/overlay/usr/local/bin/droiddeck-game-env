@@ -113,6 +113,17 @@ def pe_sections(head):
     return int.from_bytes(head[pe + 4:pe + 6], "little"), sections
 
 
+SECUROM_SECTIONS = {b".cms_d", b".cms_t", b".securom"}
+
+
+def has_securom(path):
+    try:
+        with open(path, "rb") as exe, mmap.mmap(exe.fileno(), 0, access=mmap.ACCESS_READ) as image:
+            return any(name in SECUROM_SECTIONS for name, _, _ in pe_sections(image)[1])
+    except (OSError, ValueError):
+        return False
+
+
 def is_inno_setup(path):
     try:
         with open(path, "rb") as exe, mmap.mmap(exe.fileno(), 0, access=mmap.ACCESS_READ) as image:
@@ -450,9 +461,9 @@ def playstation_pc_sdk_x87(game):
 
 
 @fix
-def split_second_x87_fip(game):
-    if game.app_id == "297860" or game.stem == "splitsecond":
-        return {"FEX_JITFEATURES": "enablex87fip"}, [], "Split/Second: FEX x87 FIP emulation on (its SecuROM stops with error 8016 without it)"
+def securom_x87_fip(game):
+    if has_securom(game.exe):
+        return {"FEX_JITFEATURES": "enablex87fip"}, [], "SecuROM: FEX x87 FIP emulation on (its integrity check stops with error 8016 without it)"
 
 
 @fix
