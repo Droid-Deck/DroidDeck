@@ -349,7 +349,11 @@ object ComponentUpdater {
                     clearRestore(id)
                     continue
                 }
-                if (active == null || active.file != from || !active.auto || active.protonVersion != p.version) {
+                val guarded = work.optBoolean("guarded")
+                val applied = ls.optJSONObject("applied")?.optString(id).orEmpty()
+                if (active == null || active.file != from || active.protonVersion != p.version ||
+                    (guarded && !active.auto) ||
+                    (!guarded && ComponentUpdates.manual(active, applied, placed(state), ls.optString("current")))) {
                     clearRestore(id)
                     continue
                 }
@@ -367,17 +371,16 @@ object ComponentUpdater {
                     clearRestore(id)
                 } else if (after?.file != from || after?.protonVersion != p.version) {
                     clearRestore(id)
-                } else if (!attempted) {
-                    // Keep pending work while the source remains active and a manual choice blocks recovery.
+                } else {
+                    if (to == ComponentUpdates.ORIGINAL) ls.obj("restore").put(id, from)
+                    if (!attempted) {
+                        // Keep pending work and the legacy restore record until the rollback is applied or superseded.
+                    }
                 }
             }
             if (pending.length() == 0) {
                 ls.remove("restoreTargets")
-                if ((ls.optJSONObject("restore")?.length() ?: 0) == 0 && ls.optString("pendingNote").isNotEmpty()) {
-                    val completedNote = ls.optString("pendingNote")
-                    ls.put("note", completedNote).remove("pendingNote")
-                    notes += completedNote
-                }
+                // The rejected-package check below promotes pendingNote only after the destination is verified.
             }
         }
         val auto = placed(state)
