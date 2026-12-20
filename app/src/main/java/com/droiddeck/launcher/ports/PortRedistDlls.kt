@@ -149,14 +149,14 @@ internal object PortRedistDlls {
     }
 
     internal fun want32Bit(need: PortCatalog.DataNeed, source: File, target: File): Boolean? {
-        for (name in need.names) {
-            if (!name.endsWith(".exe", ignoreCase = true)) continue
-            val exe = findCaseInsensitive(target, name) ?: findCaseInsensitive(source, name) ?: continue
-            when (peMachine(exe)) {
-                MACHINE_I386 -> return true
-                MACHINE_AMD64 -> return false
-            }
-        }
+        val namedMachines = need.names
+            .filter { it.endsWith(".exe", ignoreCase = true) }
+            .mapNotNull { name -> findCaseInsensitive(target, name) ?: findCaseInsensitive(source, name) }
+            .mapNotNull(::peMachine)
+            .filter { it == MACHINE_I386 || it == MACHINE_AMD64 }
+            .distinct()
+        if (namedMachines.size == 1) return namedMachines.single() == MACHINE_I386
+        if (namedMachines.size > 1) return null
         val text = need.text
         val has32 = BIT32.containsMatchIn(text)
         val has64 = BIT64.containsMatchIn(text)

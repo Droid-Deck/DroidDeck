@@ -166,6 +166,23 @@ class PortRedistDllsTest {
         assertEquals(false, PortRedistDlls.want32Bit(need, source, target))
         assertEquals(true, PortRedistDlls.want32Bit(skyrimNeed(), source, target))
 
+        // Conflicting named executables (e.g. 32-bit launcher + 64-bit game) skip recovery.
+        val mixedDst = temp.newFolder("mixed-dst").apply {
+            File(this, "Launcher.exe").writeBytes(fakePe(0x014c))
+            File(this, "Game64.exe").writeBytes(fakePe(0x8664))
+        }
+        val mixedNeed = PortCatalog.DataNeed(
+            id = "mixed",
+            label = "64-bit game",
+            instructions = "Copy `Launcher.exe`, `Game64.exe`, and `d3dx9_43.dll`.",
+            delivery = PortCatalog.Delivery.IN_APP_PICKER,
+            path = null,
+            fileName = null,
+            zipOk = false,
+            names = listOf("Launcher.exe", "Game64.exe", "d3dx9_43.dll"),
+        )
+        assertEquals(null, PortRedistDlls.want32Bit(mixedNeed, source, mixedDst))
+
         // Instructions naming only a DLL still detect an unambiguous copied executable, and skip when unknown.
         val dllOnlyNeed = PortCatalog.DataNeed(
             id = "game",
