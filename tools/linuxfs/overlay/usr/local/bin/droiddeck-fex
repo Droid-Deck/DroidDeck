@@ -43,7 +43,7 @@ RUNTIMES = {SNIPER_APPID: ("sniper_platform_", "Steam Linux Runtime 3.0 (sniper"
             SLR4_APPID: ("steamrt4_platform_", "Steam Linux Runtime 4.0 (steamrt4")}
 MARKER = ".droiddeck-fex"
 LAYOUT = 1
-ROOTFS_LAYOUT = 11
+ROOTFS_LAYOUT = 12
 BLOB_DIRS = re.compile(r"^(?:\.ref|[0-9a-f]{2})$")
 ROOTFS_LIBRARY_DIRS = ("lib", "lib64")
 ARCH_DIRS = ("x86_64-linux-gnu", "i386-linux-gnu")
@@ -522,41 +522,27 @@ def overlay_scout(scout, root):
     extract_dir = "%s.scout.%d.tmp" % (os.path.join(STATE, "rootfs"), os.getpid())
     try:
         os.makedirs(extract_dir, exist_ok=True)
-        wanted = ["steam-runtime/%s/%s" % (top, arch) for top in ("lib", "usr/lib") for arch in ARCH_DIRS]
-        tar_bin = shutil.which("tar")
-        extracted_ok = False
-        if tar_bin:
-            rc = subprocess.call(
-                [tar_bin, "-xJf", path, "-C", extract_dir, "--ignore-failed-read"] + wanted,
-                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-            )
-            extracted_ok = rc == 0 and any(os.path.isdir(os.path.join(extract_dir, w)) for w in wanted)
-            if not extracted_ok:
-                remove_tree(extract_dir)
-                os.makedirs(extract_dir, exist_ok=True)
-        if not extracted_ok:
-            prefixes = tuple(w + "/" for w in wanted)
-            with tarfile.open(path, "r:xz") as tf:
-                for member in tf:
-                    norm = os.path.normpath(member.name)
-                    if norm.startswith(("/", "..")) or not norm.startswith(prefixes):
-                        continue
-                    dest = os.path.join(extract_dir, norm)
-                    if member.isdir():
-                        os.makedirs(dest, exist_ok=True)
-                    elif member.issym():
-                        if not member.linkname.startswith("/") and ".." not in member.linkname.split("/"):
-                            os.makedirs(os.path.dirname(dest), exist_ok=True)
-                            if os.path.lexists(dest):
-                                os.unlink(dest)
-                            os.symlink(member.linkname, dest)
-                    elif member.isfile():
-                        os.makedirs(os.path.dirname(dest), exist_ok=True)
-                        src_f = tf.extractfile(member)
-                        if src_f is not None:
-                            with src_f, open(dest, "wb") as dst_f:
-                                shutil.copyfileobj(src_f, dst_f)
-                            os.chmod(dest, member.mode & 0o777 or 0o755)
+        prefixes = tuple(f"steam-runtime/{top}/{arch}/" for top in ("lib", "usr/lib") for arch in ARCH_DIRS)
+        with tarfile.open(path, "r:xz") as archive:
+          for member in archive:
+            name = os.path.normpath(member.name)
+            if not name.startswith(prefixes) or ".." in member.name.split("/"):
+              continue
+            if member.issym():
+              if os.path.isabs(member.linkname) or ".." in member.linkname.split("/"):
+                continue
+            elif not member.isfile():
+              continue
+            dest = os.path.join(extract_dir, name)
+            os.makedirs(os.path.dirname(dest), exist_ok=True)
+            if os.path.lexists(dest):
+              os.unlink(dest)
+            if member.issym():
+              os.symlink(member.linkname, dest)
+            else:
+              with archive.extractfile(member) as source, open(dest, "xb") as output:
+                shutil.copyfileobj(source, output)
+              os.chmod(dest, member.mode & 0o777 or 0o755)
         overlay_scout_dir(os.path.join(extract_dir, "steam-runtime"), root)
     except (OSError, tarfile.TarError, lzma.LZMAError, EOFError) as error:
         say("could not read Steam Linux Runtime 1.0 (scout) libraries (%s)" % error)

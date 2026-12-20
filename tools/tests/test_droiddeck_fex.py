@@ -1082,15 +1082,46 @@ class PrepareTest(FexTestCase):
             link.type = tarfile.SYMTYPE
             link.linkname = "libpng12.so.0.46.0"
             tf.addfile(link)
-        for tar_path in (shutil.which("tar"), None):
-            with self.subTest(tar_path=bool(tar_path)):
-                state_rootfs = self.home / ".local/share/droiddeck-fex/rootfs"
-                if state_rootfs.exists():
-                    shutil.rmtree(state_rootfs)
-                with mock.patch("shutil.which", return_value=tar_path):
-                    fex, _ = self.quiet(FEX["prepare"])
-                self.assertEqual((Path(fex["rootfs"]) / "lib/i386-linux-gnu/libpng12.so.0").read_bytes(), png_bytes)
-                self.assertFalse([p for p in state_rootfs.parent.iterdir() if p.name.startswith("rootfs.")])
+        fex, _ = self.quiet(FEX["prepare"])
+        root = Path(fex["rootfs"])
+        self.assertEqual((root / "lib/i386-linux-gnu/libpng12.so.0").read_bytes(), png_bytes)
+        self.assertFalse(list(root.parent.glob("rootfs.*")))
+
+    def test_scout_tarball_rejects_absolute_and_parent_links(self):
+      self.fex_tool()
+      sniper = self.runtime()
+      FEX["materialize"](str(sniper))
+      self.graphics(sniper)
+      outside = self.write(self.tmp / "outside.so", elf_with_soname(3, "liboutside.so.0"))
+      archive = self.steam / "ubuntu12_32/steam-runtime.tar.xz"
+      archive.parent.mkdir(parents=True)
+      folder = "steam-runtime/lib/i386-linux-gnu/"
+      with tarfile.open(archive, "w:xz") as tar:
+        for top in ("lib", "usr/lib"):
+          for arch in G["ARCH_DIRS"]:
+            directory = tarfile.TarInfo(f"steam-runtime/{top}/{arch}")
+            directory.type = tarfile.DIRTYPE
+            directory.mode = 0o755
+            tar.addfile(directory)
+        valid = elf_with_soname(3, "libvalid.so.0")
+        library = tarfile.TarInfo(folder + "libvalid.so.0")
+        library.size = len(valid)
+        tar.addfile(library, io.BytesIO(valid))
+        body = elf_with_soname(3, "libparent.so.0")
+        library = tarfile.TarInfo(folder + "libparent.so.0.1")
+        library.size = len(body)
+        tar.addfile(library, io.BytesIO(body))
+        for name, target in (("liboutside.so.0", str(outside)), ("libparent.so.0", "../i386-linux-gnu/libparent.so.0.1")):
+          link = tarfile.TarInfo(folder + name)
+          link.type = tarfile.SYMTYPE
+          link.linkname = target
+          tar.addfile(link)
+
+      fex, _ = self.quiet(FEX["prepare"])
+      installed = Path(fex["rootfs"]) / "lib/i386-linux-gnu"
+      self.assertEqual(valid, (installed / "libvalid.so.0").read_bytes())
+      self.assertFalse((installed / "liboutside.so.0").exists())
+      self.assertFalse((installed / "libparent.so.0").exists())
 
     def test_scout_tarball_failure_marks_rootfs_incomplete_and_retries(self):
         self.fex_tool()
@@ -1106,16 +1137,14 @@ class PrepareTest(FexTestCase):
             real.mode = 0o755
             tf.addfile(real, io.BytesIO(png_bytes))
 
-        with mock.patch("shutil.which", return_value=None), \
-                mock.patch("tarfile.open", side_effect=OSError("no space left on device")):
+        with mock.patch("tarfile.open", side_effect=OSError("no space left on device")):
             fex, said = self.quiet(FEX["prepare"])
         rootfs = Path(fex["rootfs"])
         self.assertIn("could not read Steam Linux Runtime 1.0 (scout) libraries", said)
         self.assertIn("scout incomplete", (rootfs / ".droiddeck-fex").read_text())
         self.assertFalse((rootfs / "lib/i386-linux-gnu/libpng12.so.0").exists())
 
-        with mock.patch("shutil.which", return_value=None):
-            fex, retry = self.quiet(FEX["prepare"])
+        fex, retry = self.quiet(FEX["prepare"])
         self.assertIn("built the x86 runtime", retry)
         self.assertNotIn("scout incomplete", (rootfs / ".droiddeck-fex").read_text())
         self.assertEqual((rootfs / "lib/i386-linux-gnu/libpng12.so.0").read_bytes(), png_bytes)
@@ -1181,7 +1210,7 @@ class PrepareTest(FexTestCase):
                 state_rootfs = self.home / ".local/share/droiddeck-fex/rootfs"
                 if state_rootfs.exists():
                     shutil.rmtree(state_rootfs)
-                with mock.patch("shutil.which", return_value=None), patch_cm:
+                with patch_cm:
                     fex, said = self.quiet(FEX["prepare"])
                 self.assertIsNotNone(fex)
                 self.assertIn("could not read Steam Linux Runtime 1.0 (scout) libraries", said)
