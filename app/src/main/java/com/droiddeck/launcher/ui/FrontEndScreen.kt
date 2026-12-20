@@ -415,6 +415,8 @@ internal class FrontFocus {
     var primaryAttached by mutableStateOf(0)
     var focusedRail by mutableStateOf<String?>(null)
     fun railFor(key: String): FocusRequester = rail.getOrPut(key) { FocusRequester() }
+    val railAttached = HashMap<String, Int>()
+    fun railEntry(key: String): FocusRequester = if ((railAttached[key] ?: 0) > 0) railFor(key) else FocusRequester.Default
     val items = HashMap<String, FocusRequester>()
     val attached = HashMap<String, Int>()
     var last by mutableStateOf<String?>(null)
@@ -531,6 +533,8 @@ private fun FrontEndScreenBody(s: FrontEndState, a: FrontEndActions, page: (@Com
         when (target) {
             "stores:downloads" -> selected = "downloads"
             "components" -> a.onComponents(true)
+            // A page open over the rail (Components, Performance) would keep covering the NPU tab.
+            "npu", "updates" -> { if (s.pageKey != null) a.onPageBack(); selected = target }
             "setup:launcher" -> { SetupTabs.openLauncher = true; selected = "setup" }
             com.droiddeck.launcher.sync.SyncthingService.NAV -> com.droiddeck.launcher.sync.Syncthing.requestOpen()
             "setup:integration" -> { SetupTabs.openOverview = true; selected = "setup" }
@@ -773,7 +777,7 @@ private fun FrontEndScreenBody(s: FrontEndState, a: FrontEndActions, page: (@Com
                     inputModeManager.inputMode != InputMode.Keyboard
                 ) return@LaunchedEffect
                 if (anyFocused && frontFocus.focusedRail == key) return@LaunchedEffect
-                runCatching { frontFocus.railFor(key).requestFocus() }
+                runCatching { frontFocus.railEntry(key).requestFocus() }
                 if (anyFocused && frontFocus.focusedRail == key) return@LaunchedEffect
             }
         }
@@ -782,7 +786,7 @@ private fun FrontEndScreenBody(s: FrontEndState, a: FrontEndActions, page: (@Com
             snapshotFlow { window.isWindowFocused }.first { it }
             if (inputModeManager.inputMode != InputMode.Keyboard) inputModeManager.requestInputMode(InputMode.Keyboard)
             if (s.dualScreen && frontFocus.primaryAttached == 0) focusDualPane()
-            else focusWithinFrames({ anyFocused }) { if (frontFocus.primaryAttached > 0) frontFocus.primary else frontFocus.railFor(railSelection) }
+            else focusWithinFrames({ anyFocused }) { if (frontFocus.primaryAttached > 0) frontFocus.primary else frontFocus.railEntry(railSelection) }
         }
         var openPage by remember { mutableStateOf<String?>(null) }
         LaunchedEffect(s.pageKey) {
@@ -805,7 +809,7 @@ private fun FrontEndScreenBody(s: FrontEndState, a: FrontEndActions, page: (@Com
             }
             if (anyFocused) return@LaunchedEffect
             if (s.dualScreen && frontFocus.primaryAttached == 0) focusDualPane()
-            else focusWithinFrames({ anyFocused }) { if (frontFocus.primaryAttached > 0) frontFocus.primary else frontFocus.railFor(railSelection) }
+            else focusWithinFrames({ anyFocused }) { if (frontFocus.primaryAttached > 0) frontFocus.primary else frontFocus.railEntry(railSelection) }
         }
         LaunchedEffect(railPicks) {
             if (railPicks == 0 || processSettingsPageVisible) return@LaunchedEffect
@@ -821,16 +825,18 @@ private fun FrontEndScreenBody(s: FrontEndState, a: FrontEndActions, page: (@Com
         val paneFocus = Modifier
             .focusRequester(paneRequester)
             .focusProperties {
-                enter = { frontFocus.paneEntry() }
+                // Bottom-screen taps can trigger window focus search midway through a page swap.
+                // Let Compose find an attached target until the new pane's explicit focus pass.
+                enter = { if (s.dualScreen) FocusRequester.Default else frontFocus.paneEntry() }
                 exit = { direction ->
-                    if (bottomNavigation && direction == FocusDirection.Down) frontFocus.railFor(railSelection)
+                    if (!s.dualScreen && bottomNavigation && direction == FocusDirection.Down) frontFocus.railEntry(railSelection)
                     else FocusRequester.Default
                 }
             }
             .focusGroup()
         val railFocus = Modifier
             .focusProperties {
-                enter = { frontFocus.railFor(railSelection) }
+                enter = { frontFocus.railEntry(railSelection) }
                 if (bottomNavigation) up = frontFocus.paneEntry()
             }
             .focusGroup()
@@ -876,7 +882,7 @@ private fun FrontEndScreenBody(s: FrontEndState, a: FrontEndActions, page: (@Com
                             withFrameNanos { }
                             if (MainTabSteps.otherKeys != since || selected != owner) return@launch
                             if (pageKeyNow.value == ownPage) pageShown = true else if (pageShown) return@launch
-                            if (frontFocus.focusedRail != key) runCatching { frontFocus.railFor(key).requestFocus() }
+                            if (frontFocus.focusedRail != key) runCatching { frontFocus.railEntry(key).requestFocus() }
                         }
                     }
                 }
@@ -1004,7 +1010,7 @@ private fun FrontEndScreenBody(s: FrontEndState, a: FrontEndActions, page: (@Com
             }
             else -> {
                 if (inputModeManager.inputMode != InputMode.Keyboard) inputModeManager.requestInputMode(InputMode.Keyboard)
-                runCatching { frontFocus.railFor(railSelection).requestFocus() }
+                runCatching { frontFocus.railEntry(railSelection).requestFocus() }
             }
         }
     }
