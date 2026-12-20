@@ -424,7 +424,11 @@ alone would then read as an installed client.
   136), FEXServer never listened and the game ended at once. FEX's data folder in the runtime directory
   is short enough; the one under HOME is not, so `/tmp/fex` stands in for it.
 - For the arm64 client, `droiddeck-fex` fills missing library names from the
-  installed Scout runtime, then the client's runtime directory and archive.
+  Scout runtime in the primary Steam library, then the client's runtime
+  directory and archive. The shared runtime does not import Scout from
+  secondary game libraries or follow library links outside the source.
+  If Scout is installed only on a card, use the client's copy or install
+  Scout in the primary Steam library. Game files can stay on the card.
   The archive reader skips absolute links and links with a parent component.
   A later source can supply the target of an earlier compatibility link.
   Its own file at the link name wins only if the link cannot resolve.

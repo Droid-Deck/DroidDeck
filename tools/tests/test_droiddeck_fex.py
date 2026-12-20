@@ -1097,12 +1097,34 @@ class PrepareTest(FexTestCase):
       self.assertEqual(b"base", (installed / "libexisting.so.0").read_bytes())
       self.assertNotIn("built the x86 runtime", self.quiet(FEX["prepare"])[1])
 
+    def test_shared_scout_overlay_uses_client_files_not_secondary_library_files(self):
+      self.fex_tool()
+      sniper = self.runtime()
+      FEX["materialize"](str(sniper))
+      self.graphics(sniper)
+      runtime = "steamapps/common/Steam Linux Runtime 1.0 (scout)/steam-runtime"
+      arch = "lib/i386-linux-gnu"
+      card = self.tmp / "sd" / runtime / arch
+      client = self.steam / "ubuntu12_32/steam-runtime" / arch
+      png = elf_with_soname(3, "libpng12.so.0")
+      self.write(card / "libpng12.so.0", png + b"card")
+      self.write(client / "libpng12.so.0", png)
+      self.write(card / "libextra.so.0", elf_with_soname(3, "libextra.so.0"))
+      (client / "libextra.so.0").symlink_to(card / "libextra.so.0")
+      fex, _ = self.quiet(FEX["prepare"])
+      installed = Path(fex["rootfs"]) / arch
+      self.assertEqual(png, (installed / "libpng12.so.0").read_bytes())
+      self.assertFalse((installed / "libextra.so.0").exists())
+      (self.steam / runtime).parent.mkdir()
+      (self.steam / runtime).symlink_to(self.tmp / "sd" / runtime)
+      self.assertEqual([("dir", str(client.parent.parent))], list(FEX["scout_sources"]()))
+
     def test_incomplete_source_set_keeps_a_compatible_scout_root_without_a_walk(self):
       self.fex_tool()
       sniper = self.runtime()
       FEX["materialize"](str(sniper))
       self.graphics(sniper)
-      installed = self.tmp / "sd/steamapps/common/Steam Linux Runtime 1.0 (scout)/steam-runtime"
+      installed = self.steam / "steamapps/common/Steam Linux Runtime 1.0 (scout)/steam-runtime"
       client = self.steam / "ubuntu12_32/steam-runtime"
       png = "lib/i386-linux-gnu/libpng12.so.0"
       gtk = "lib/i386-linux-gnu/libgtk.so.0"

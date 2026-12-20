@@ -43,7 +43,7 @@ RUNTIMES = {SNIPER_APPID: ("sniper_platform_", "Steam Linux Runtime 3.0 (sniper"
             SLR4_APPID: ("steamrt4_platform_", "Steam Linux Runtime 4.0 (steamrt4")}
 MARKER = ".droiddeck-fex"
 LAYOUT = 1
-ROOTFS_LAYOUT = 14
+ROOTFS_LAYOUT = 15
 BLOB_DIRS = re.compile(r"^(?:\.ref|[0-9a-f]{2})$")
 ROOTFS_LIBRARY_DIRS = ("lib", "lib64")
 ARCH_DIRS = ("x86_64-linux-gnu", "i386-linux-gnu")
@@ -160,8 +160,8 @@ def libraries():
     return found
 
 
-def app_dir(appid):
-    for library in libraries():
+def app_dir(appid, roots=None):
+    for library in libraries() if roots is None else roots:
         steamapps = os.path.join(library, "steamapps")
         match = re.search(r'"installdir"\s+"([^"]+)"', read_text(os.path.join(steamapps, "appmanifest_%s.acf" % appid)) or "")
         for name in filter(None, (match.group(1) if match else None, INSTALL_DIRS.get(appid))):
@@ -435,16 +435,20 @@ def elf_soname(path):
 
 
 def scout_sources():
+    # These libraries become part of the shared runtime, not just the game on a card.
+    client = os.path.realpath(STEAM_ROOT) + os.sep
     candidates = []
-    tool = app_dir(SCOUT_APPID)
+    tool = app_dir(SCOUT_APPID, (STEAM_ROOT,))
     if tool:
         candidates.append(os.path.join(tool, "steam-runtime"))
     candidates.append(os.path.join(STEAM_ROOT, "ubuntu12_32", "steam-runtime"))
     for path in candidates:
+        if not os.path.realpath(path).startswith(client):
+            continue
         if any(os.path.isdir(os.path.join(path, top, arch)) for top in ("lib", "usr/lib") for arch in ARCH_DIRS):
             yield "dir", path
     archive = os.path.join(STEAM_ROOT, "ubuntu12_32", "steam-runtime.tar.xz")
-    if os.path.isfile(archive):
+    if os.path.realpath(archive).startswith(client) and os.path.isfile(archive):
         yield "tar", archive
 
 
@@ -477,6 +481,7 @@ def scout_skip(name):
 
 
 def overlay_scout_dir(scout_dir, root, pending):
+    source_root = os.path.realpath(scout_dir) + os.sep
     for arch in ARCH_DIRS:
         target = os.path.join(root, "lib", arch)
         if not os.path.isdir(target):
@@ -485,12 +490,15 @@ def overlay_scout_dir(scout_dir, root, pending):
         aliases = pending.setdefault(arch, [])
         for top in ("lib", "usr/lib"):
             src_dir = os.path.join(scout_dir, top, arch)
-            if not os.path.isdir(src_dir):
+            if not os.path.realpath(src_dir).startswith(source_root) or not os.path.isdir(src_dir):
                 continue
             for name in sorted(os.listdir(src_dir)):
                 if name in existing or scout_skip(name):
                     continue
                 src = os.path.join(src_dir, name)
+                linked = os.path.islink(src)
+                if linked and not os.path.realpath(src).startswith(source_root):
+                    continue
                 if not os.path.isfile(src):
                     continue
                 soname = elf_soname(src)
@@ -503,7 +511,7 @@ def overlay_scout_dir(scout_dir, root, pending):
                             os.unlink(dst)
                         raise
                     existing.add(name)
-                elif os.path.islink(src) and soname and soname != name:
+                elif linked and soname and soname != name:
                     aliases.append((name, soname))
 
 
