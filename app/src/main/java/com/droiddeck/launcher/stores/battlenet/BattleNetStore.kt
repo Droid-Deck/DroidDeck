@@ -16,6 +16,8 @@ import com.droiddeck.launcher.stores.StoreInstallRoot
 import com.droiddeck.launcher.stores.SetupDownload
 import com.droiddeck.launcher.stores.StoreShelves
 import com.droiddeck.launcher.stores.StoresState
+import com.droiddeck.launcher.stores.download.DownloadEntry
+import com.droiddeck.launcher.stores.download.DownloadQueue
 import org.json.JSONObject
 import java.io.File
 import java.util.concurrent.Executors
@@ -23,7 +25,6 @@ import java.util.concurrent.atomic.AtomicLong
 
 object BattleNetClient {
     private const val TAG = "BattleNetClient"
-    val DOWNLOAD_KEY: String get() = BattleNet.CLIENT.downloadKey
     const val REQUEST = "battlenet-request"
     private const val CONFIG = "pfx/drive_c/users/steamuser/AppData/Roaming/Battle.net/Battle.net.config"
     private val work = Executors.newSingleThreadExecutor { r -> Thread(r, "battlenet-client") }

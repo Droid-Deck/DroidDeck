@@ -102,6 +102,20 @@ class ShaderPrecompManagerTest {
         assertTrue(ShaderPrecompManager.replayFailed(-1))
     }
 
+    @Test fun aSecondPartialRunOfTheSameRecordingsAndDriverIsFinal() {
+        val partial = ShaderPrecompManager.PARTIAL_EXIT
+        assertTrue(ShaderPrecompManager.replayDone(0, "", "s"))
+        assertFalse(ShaderPrecompManager.replayDone(partial, "", "s"))
+        assertTrue(ShaderPrecompManager.replayDone(partial, "s", "s"))
+        assertFalse(ShaderPrecompManager.replayDone(partial, "old", "s"))
+        assertFalse(ShaderPrecompManager.replayDone(1, "s", "s"))
+
+        val shader = temp.newFolder("230410")
+        ShaderPrecompManager.writeStamp(shader, "s", ShaderPrecompManager.PARTIAL_FILE)
+        assertEquals("s", ShaderPrecompManager.readStamp(shader, ShaderPrecompManager.PARTIAL_FILE))
+        assertEquals("", ShaderPrecompManager.readStamp(shader))
+    }
+
     @Test fun progressLinesGivePipelinesDoneAndTotal() {
         assertEquals(340448 to 1028873, ShaderPrecompManager.pipelineCount("Fossilize INFO: Pipelines 340448 / 1028873"))
         assertEquals(0 to 0, ShaderPrecompManager.pipelineCount("Pipelines 0 / 0"))

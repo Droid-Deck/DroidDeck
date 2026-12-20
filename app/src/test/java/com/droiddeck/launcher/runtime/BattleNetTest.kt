@@ -80,9 +80,9 @@ class BattleNetTest {
     }
 
     @Test fun theEnvironmentEditorNamesBattleNetsProfileOnceItIsInstalled() {
-        assertNull(BattleNet.profile(context))
+        assertNull(BattleNet.CLIENT.profile(context))
         launcher().apply { parentFile!!.mkdirs(); writeText("MZ") }
-        assertEquals(BattleNet.APP_ID.toString() to "Battle.net", BattleNet.profile(context))
+        assertEquals(BattleNet.APP_ID.toString() to "Battle.net", BattleNet.CLIENT.profile(context))
     }
 
     @Test fun removeTakesThePrefixItsMenuEntryAndCacheButNothingItLinksTo() {

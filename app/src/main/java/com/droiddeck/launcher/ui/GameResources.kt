@@ -163,7 +163,7 @@ internal fun storePageUrl(
         Store.HUMBLE -> installed?.sidecar?.extra?.get(HumbleLibrary.ITEM_ID)
             ?.let(::safePathSegment)
             ?.let { "${HumbleApi.LIBRARY}/content/$it" }
-        Store.EPIC, Store.ITCH, Store.UBISOFT, Store.EA, Store.AMAZON -> null
+        Store.EPIC, Store.ITCH, Store.UBISOFT, Store.EA, Store.AMAZON, Store.NEXON -> null
     }?.let(::specificStoreUrl)
 }
 

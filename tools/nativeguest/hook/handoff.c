@@ -50,6 +50,18 @@ struct ddh_table {
     struct ddh_entry e[DDH_SLOTS];
 };
 
+// Claims try every slot in order. Even a failed handoff sets gen before freeing its slot,
+// so only a free slot with no generation rules out all later entries.
+static int ddh_scan_limit(const struct ddh_table *t) {
+    if (!t) return 0;
+    for (int i = 0; i < DDH_SLOTS; i = 2 * i + 1) {
+        const struct ddh_entry *e = &t->e[i];
+        if (__atomic_load_n(&e->state, __ATOMIC_ACQUIRE) == DDH_FREE &&
+            __atomic_load_n(&e->gen, __ATOMIC_RELAXED) == 0) return i;
+    }
+    return DDH_SLOTS;
+}
+
 static struct ddh_table *g_ddh;   // this process's table, for the children it forks
 // A table given up while a close from before it was kept may still be under way: open, unkept, and
 // tried again (not another made) until that close is over, so a close that never ends costs one fd.
@@ -1461,7 +1473,7 @@ static void ddh_try_as(const char *filename, char *const argv[], char *const env
     int slot = -1;
     for (int i = 0; i < DDH_SLOTS; i++) {
         int expected = DDH_FREE;
-        if (__atomic_compare_exchange_n(&table->e[i].state, &expected, DDH_CLAIMED, 0, __ATOMIC_ACQ_REL, __ATOMIC_RELAXED)) {
+        if (__atomic_compare_exchange_n(&table->e[i].state, &expected, DDH_CLAIMED, 0, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE)) {
             slot = i;
             break;
         }
@@ -1695,7 +1707,7 @@ static void ddh_try(const char *filename, char *const argv[], char *const envp[]
 static struct ddh_entry *ddh_find(pid_t child) {
     if (!__atomic_load_n(&g_ddh, __ATOMIC_ACQUIRE) || child <= 0) return NULL;
     pid_t me = getpid();
-    for (int i = 0; i < DDH_SLOTS; i++) {
+    for (int i = 0, n = ddh_scan_limit(g_ddh); i < n; i++) {
         struct ddh_entry *e = &g_ddh->e[i];
         int st = __atomic_load_n(&e->state, __ATOMIC_ACQUIRE);
         if ((st == DDH_HANDED || st == DDH_EXITED || st == DDH_TAKEN) && e->parent == me && e->child == child) return e;
@@ -2018,7 +2030,7 @@ static int ddh_take_for(struct ddh_entry *e, pid_t pid) {
 static int ddh_any_live(pid_t pid) {
     if (!__atomic_load_n(&g_ddh, __ATOMIC_ACQUIRE)) return 0;
     pid_t me = getpid();
-    for (int i = 0; i < DDH_SLOTS; i++) {
+    for (int i = 0, n = ddh_scan_limit(g_ddh); i < n; i++) {
         struct ddh_entry *e = &g_ddh->e[i];
         int st = __atomic_load_n(&e->state, __ATOMIC_ACQUIRE);
         if ((st == DDH_HANDED || st == DDH_EXITED || st == DDH_TAKEN || st == DDH_CLAIMED) && e->parent == me && ddh_selects(e, pid)) return 1;
@@ -2030,7 +2042,7 @@ static int ddh_any_live(pid_t pid) {
 static struct ddh_entry *ddh_claiming(pid_t child) {
     if (!__atomic_load_n(&g_ddh, __ATOMIC_ACQUIRE) || child <= 0) return NULL;
     pid_t me = getpid();
-    for (int i = 0; i < DDH_SLOTS; i++) {
+    for (int i = 0, n = ddh_scan_limit(g_ddh); i < n; i++) {
         struct ddh_entry *e = &g_ddh->e[i];
         if (__atomic_load_n(&e->state, __ATOMIC_ACQUIRE) == DDH_CLAIMED && e->parent == me && e->child == child) return e;
     }
@@ -2044,7 +2056,7 @@ static void ddh_check_gone(void) {
     struct ddh_table *t = __atomic_load_n(&g_ddh, __ATOMIC_ACQUIRE);
     if (!t) return;
     pid_t me = getpid();
-    for (int i = 0; i < DDH_SLOTS; i++) {
+    for (int i = 0, n = ddh_scan_limit(t); i < n; i++) {
         struct ddh_entry *e = &t->e[i];
         if (__atomic_load_n(&e->state, __ATOMIC_ACQUIRE) != DDH_HANDED || e->parent != me) continue;
         pid_t child = e->child;
@@ -2180,7 +2192,7 @@ static int ddh_reap_shim(ddh_wait4_f real, struct ddh_entry *e, pid_t child, int
 // later pass does) and the next one may be ready.
 static pid_t ddh_reap_exited(ddh_wait4_f real, pid_t pid, int *status, int keep, int flags) {
     struct ddh_table *t = __atomic_load_n(&g_ddh, __ATOMIC_ACQUIRE);
-    for (int i = 0; t && i < DDH_SLOTS; i++) {
+    for (int i = 0, n = ddh_scan_limit(t); i < n; i++) {
         struct ddh_entry *e = &t->e[i];
         if (__atomic_load_n(&e->state, __ATOMIC_ACQUIRE) != DDH_EXITED || !ddh_take_for(e, pid)) continue;
         pid_t child = e->child;

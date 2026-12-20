@@ -12,6 +12,7 @@ import android.view.inputmethod.InputConnection
 import com.droiddeck.launcher.SessionActivity
 import com.droiddeck.launcher.input.KeyboardHost
 import com.droiddeck.launcher.input.SecondScreenMode
+import com.droiddeck.launcher.session.SessionService
 import com.droiddeck.launcher.session.SessionState
 import com.droiddeck.launcher.wayland.WaylandCompositor
 import org.junit.After
@@ -45,6 +46,8 @@ class SecondScreenImeTest {
         previousDeckPad = SessionState.deckPad
         SessionState.deckPad = false
         CompositorShadow.commits.clear()
+        CompositorShadow.keys.clear()
+        CompositorShadow.heldKeys.clear()
     }
 
     @After fun tearDown() {
@@ -119,6 +122,59 @@ class SecondScreenImeTest {
         }
     }
 
+    @Test fun desktopSendsSoftEditingKeysAsOrderedKeysAndTextAsCommits() {
+        SessionState.mode = SessionService.MODE_DESKTOP
+        val fixture = keyboard(forField = false) {}
+        try {
+            assertTrue(fixture.connection.commitText("中文", 1))
+            assertTrue(fixture.connection.deleteSurroundingText(1, 0))
+            assertTrue(fixture.connection.performEditorAction(EditorInfo.IME_ACTION_NONE))
+            idle()
+
+            assertEquals(listOf("中文"), CompositorShadow.commits)
+            assertEquals(listOf(14 to 1, 14 to 0, 28 to 1, 28 to 0), CompositorShadow.keys)
+        } finally {
+            fixture.close()
+        }
+    }
+
+    @Test fun desktopSoftEditingKeyLeavesAPhysicallyHeldKeyDown() {
+        SessionState.mode = SessionService.MODE_DESKTOP
+        val fixture = keyboard(forField = false) {}
+        try {
+            val activity: SessionActivity = ReflectionHelpers.getField(fixture.panel, "sessionActivity")
+            ReflectionHelpers.callInstanceMethod<Any?>(
+                activity, "sendGuestKey",
+                ReflectionHelpers.ClassParameter.from(Int::class.javaPrimitiveType, 14),
+                ReflectionHelpers.ClassParameter.from(Boolean::class.javaPrimitiveType, true),
+                ReflectionHelpers.ClassParameter.from(Int::class.javaPrimitiveType, 8),
+                ReflectionHelpers.ClassParameter.from(Boolean::class.javaPrimitiveType, false),
+            )
+            assertTrue(fixture.connection.deleteSurroundingText(1, 0))
+            idle()
+
+            assertEquals(listOf(14 to 1), CompositorShadow.heldKeys)
+            assertTrue(CompositorShadow.keys.isEmpty())
+        } finally {
+            fixture.close()
+        }
+    }
+
+    @Test fun nonDesktopSessionsKeepSoftEditingKeysOnTheTextChannel() {
+        SessionState.mode = SessionService.MODE_STEAM
+        val fixture = keyboard(forField = false) {}
+        try {
+            assertTrue(fixture.connection.deleteSurroundingText(1, 0))
+            assertTrue(fixture.connection.performEditorAction(EditorInfo.IME_ACTION_NONE))
+            idle()
+
+            assertEquals(listOf("\b", "\r"), CompositorShadow.commits)
+            assertTrue(CompositorShadow.keys.isEmpty())
+        } finally {
+            fixture.close()
+        }
+    }
+
     private fun keyboard(forField: Boolean, onClosed: () -> Unit): Fixture {
         val activity = Robolectric.buildActivity(SessionActivity::class.java).get()
         val display = activity.getSystemService(DisplayManager::class.java).getDisplay(Display.DEFAULT_DISPLAY)
@@ -166,11 +222,21 @@ class SecondScreenImeTest {
     class CompositorShadow {
         companion object {
             val commits = mutableListOf<String>()
+            val keys = mutableListOf<Pair<Int, Int>>()
+            val heldKeys = mutableListOf<Pair<Int, Int>>()
 
             @JvmStatic @Implementation fun __staticInitializer__() {}
 
             @JvmStatic @Implementation fun textInputCommit(text: String) {
                 commits += text
+            }
+
+            @JvmStatic @Implementation fun nativeSendKeyOrdered(evdev: Int, state: Int) {
+                keys += evdev to state
+            }
+
+            @JvmStatic @Implementation fun nativeSendKey(evdev: Int, state: Int) {
+                heldKeys += evdev to state
             }
         }
     }

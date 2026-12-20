@@ -18,7 +18,10 @@ import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
 import java.io.File
 import java.util.zip.CRC32
+import kotlin.io.path.ExperimentalPathApi
+import kotlin.io.path.deleteRecursively
 
+@OptIn(ExperimentalPathApi::class)
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [28], manifest = Config.NONE)
 class WindowsClientTest {
@@ -26,7 +29,7 @@ class WindowsClientTest {
 
     @Before fun setUp() {
         context = RuntimeEnvironment.getApplication()
-        LinuxRuntime.rootDir(context).deleteRecursively()
+        LinuxRuntime.rootDir(context).toPath().deleteRecursively()
     }
 
     @Test fun eachClientHasItsOwnShortcutIdPrefixAndDownload() {

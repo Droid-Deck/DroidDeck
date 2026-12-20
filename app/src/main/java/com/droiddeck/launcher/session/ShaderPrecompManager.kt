@@ -28,6 +28,7 @@ object ShaderPrecompManager {
     internal const val ENV_FILE = "droiddeck-replay.env"
     internal const val CACHE_DIR = "mesa_shader_cache_sf"
     internal const val STAMP_FILE = "droiddeck-shaders-prepared"
+    internal const val PARTIAL_FILE = "droiddeck-shaders-partial"
     internal const val RUNTIME_ICD = "usr/share/vulkan/icd.d/freedreno_icd.json"
     internal const val PARTIAL_EXIT = 75
     private const val GUARD_MS = 3_000L
@@ -125,6 +126,9 @@ object ShaderPrecompManager {
 
     internal fun replayFailed(rc: Int): Boolean = rc != 0 && rc != PARTIAL_EXIT
 
+    internal fun replayDone(rc: Int, partialStamp: String, stamp: String): Boolean =
+        rc == 0 || (rc == PARTIAL_EXIT && partialStamp == stamp)
+
     // Excludes the prime cluster on 3+ tier SoCs and 2-tier perf+prime SoCs (lower tier >= half of max).
     internal fun backgroundCpus(cpuDir: File = File("/sys/devices/system/cpu")): String? {
         val entries = cpuDir.listFiles { f -> f.isDirectory && CPU_DIR.matches(f.name) }
@@ -215,15 +219,15 @@ object ShaderPrecompManager {
         return archives.filter { archiveEntry(shaderDir, it) !in entries }
     }
 
-    internal fun readStamp(shaderDir: File): String {
-        val file = File(shaderDir, STAMP_FILE)
+    internal fun readStamp(shaderDir: File, name: String = STAMP_FILE): String {
+        val file = File(shaderDir, name)
         if (!Files.isRegularFile(file.toPath(), LinkOption.NOFOLLOW_LINKS)) return ""
         return runCatching { file.readText().trim() }.getOrDefault("")
     }
 
-    internal fun writeStamp(shaderDir: File, stamp: String) {
-        val file = File(shaderDir, STAMP_FILE)
-        val staged = File(shaderDir, "$STAMP_FILE.tmp")
+    internal fun writeStamp(shaderDir: File, stamp: String, name: String = STAMP_FILE) {
+        val file = File(shaderDir, name)
+        val staged = File(shaderDir, "$name.tmp")
         if (Files.isSymbolicLink(file.toPath()) || Files.isSymbolicLink(staged.toPath())) return
         runCatching {
             staged.writeText(stamp + "\n")
@@ -504,10 +508,11 @@ object ShaderPrecompManager {
                 }
                 knownBytes = otherBytes + dirBytes(cache)
                 if (cancelled.get()) break
-                if (rc == 0) writeStamp(game.shaderDir, game.stamp) else if (replayFailed(rc)) {
+                if (replayDone(rc, readStamp(game.shaderDir, PARTIAL_FILE), game.stamp)) writeStamp(game.shaderDir, game.stamp) else if (replayFailed(rc)) {
                     failures.add(game.name)
                     Log.w(TAG, "${game.name}: replay exited $rc: $last")
                 } else {
+                    writeStamp(game.shaderDir, game.stamp, PARTIAL_FILE)
                     Log.i(TAG, "${game.name}: a replay worker died, the next preparation finishes its pipelines")
                 }
             }
@@ -531,7 +536,7 @@ object ShaderPrecompManager {
             try {
                 runCatching { scan(app, games) }.getOrNull()?.ready?.forEach {
                     ExperimentalProtons.deleteTree(File(it.shaderDir, CACHE_DIR))
-                    runCatching { Files.deleteIfExists(File(it.shaderDir, STAMP_FILE).toPath()) }
+                    runCatching { listOf(STAMP_FILE, PARTIAL_FILE).forEach { name -> Files.deleteIfExists(File(it.shaderDir, name).toPath()) } }
                         .onFailure { e -> Log.w(TAG, "${it.name}: preparation record not removed", e) }
                 }
             } finally {
