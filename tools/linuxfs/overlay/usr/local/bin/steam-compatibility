@@ -1173,6 +1173,8 @@ def appinfo_entries(path, wanted=None):
             entry["app_mappings"] = {str(m.get("appid", key)): str(m.get("tool", "")) for key, m in mappings.items()
                                      if isinstance(m, dict)} if isinstance(mappings, dict) else {}
         found[str(app)] = entry
+    # The recursive function closes over itself, the whole VDF and its string table.
+    del section
     covered = wanted
     if cached is not None and wanted is not None:
         cached[1].update(found)
