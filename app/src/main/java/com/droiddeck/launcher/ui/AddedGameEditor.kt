@@ -291,7 +291,7 @@ internal fun SteamLaunchOptionsPanel(
     var loading by remember(appId) { mutableStateOf(false) }
     var error by remember(appId) { mutableStateOf<Int?>(null) }
     fun saveOptions(value: String, before: String) {
-        if (saving || value == before.trim()) return
+        if (saving || value == before || value == before.trim()) return
         saving = true
         scope.launch {
             try {
@@ -350,12 +350,14 @@ internal fun SteamLaunchOptionsPanel(
             )
         }
         for (suggestion in suggestions) {
-            val checked = value != null && LaunchOptionSuggestions.isEnabled(value, suggestion.flag)
+            val editable = value != null && LaunchOptionSuggestions.canEdit(value)
+            val checked = editable && LaunchOptionSuggestions.isEnabled(value!!, suggestion.flag)
             MenuItem(
-                stringResource(suggestion.labelRes), checked = checked, enabled = ready,
+                stringResource(suggestion.labelRes), checked = checked, enabled = ready && editable,
                 detail = suggestion.flag,
             ) {
                 val current = options ?: return@MenuItem
+                if (!LaunchOptionSuggestions.canEdit(current)) return@MenuItem
                 saveOptions(LaunchOptionSuggestions.toggle(current, suggestion.flag), current)
             }
         }

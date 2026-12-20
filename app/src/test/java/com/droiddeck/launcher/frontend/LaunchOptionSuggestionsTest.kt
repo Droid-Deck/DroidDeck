@@ -109,5 +109,44 @@ class LaunchOptionSuggestionsTest {
         val nbspEnabled = LaunchOptionSuggestions.setEnabled(nbspArg, "-nointro", enabled = true)
         assertEquals("$nbspArg -nointro", nbspEnabled)
         assertEquals(nbspArg, LaunchOptionSuggestions.setEnabled(nbspEnabled, "-nointro", enabled = false))
+
+        val escapedNbsp = "-label=keep\\\u00A0 -nointro"
+        val escapedNbspDisabled = LaunchOptionSuggestions.setEnabled(escapedNbsp, "-nointro", enabled = false)
+        assertEquals("-label=keep\"\u00A0\"", escapedNbspDisabled)
+        assertEquals(escapedNbspDisabled, escapedNbspDisabled.trim())
+
+        val unescapedTrailingNbsp = "-label=keep\u00A0 -nointro"
+        val unescapedDisabled = LaunchOptionSuggestions.setEnabled(unescapedTrailingNbsp, "-nointro", enabled = false)
+        assertEquals("-label=keep\"\u00A0\"", unescapedDisabled)
+        assertEquals(unescapedDisabled, unescapedDisabled.trim())
+
+        val leadingNbsp = "-nointro \u00A0foo"
+        val leadingNbspDisabled = LaunchOptionSuggestions.setEnabled(leadingNbsp, "-nointro", enabled = false)
+        assertEquals("\"\u00A0\"foo", leadingNbspDisabled)
+        assertEquals(leadingNbspDisabled, leadingNbspDisabled.trim())
+    }
+
+    @Test fun refusesToMutateMalformedShlexSyntax() {
+        val trailingBackslash = """-logpath C:\logs\"""
+        assertFalse(LaunchOptionSuggestions.canEdit(trailingBackslash))
+        assertFalse(LaunchOptionSuggestions.isEnabled(trailingBackslash, "-nointro"))
+        assertEquals(trailingBackslash, LaunchOptionSuggestions.setEnabled(trailingBackslash, "-nointro", enabled = true))
+        assertEquals(trailingBackslash, LaunchOptionSuggestions.toggle(trailingBackslash, "-nointro"))
+
+        val unclosedDoubleQuote = """-path "C:\Games"""
+        assertFalse(LaunchOptionSuggestions.canEdit(unclosedDoubleQuote))
+        assertEquals(unclosedDoubleQuote, LaunchOptionSuggestions.setEnabled(unclosedDoubleQuote, "-nointro", enabled = true))
+
+        val unclosedSingleQuote = """-path 'C:\Games"""
+        assertFalse(LaunchOptionSuggestions.canEdit(unclosedSingleQuote))
+        assertEquals(unclosedSingleQuote, LaunchOptionSuggestions.setEnabled(unclosedSingleQuote, "-nointro", enabled = true))
+
+        val escapedBackslash = """-logpath C:\logs\\"""
+        assertTrue(LaunchOptionSuggestions.canEdit(escapedBackslash))
+        assertEquals("""-logpath C:\logs\\ -nointro""", LaunchOptionSuggestions.setEnabled(escapedBackslash, "-nointro", enabled = true))
+
+        val singleQuotedTrailingBackslash = """-path 'C:\logs\'"""
+        assertTrue(LaunchOptionSuggestions.canEdit(singleQuotedTrailingBackslash))
+        assertEquals("""-path 'C:\logs\' -nointro""", LaunchOptionSuggestions.setEnabled(singleQuotedTrailingBackslash, "-nointro", enabled = true))
     }
 }

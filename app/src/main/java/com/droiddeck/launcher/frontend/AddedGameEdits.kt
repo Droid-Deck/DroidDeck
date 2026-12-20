@@ -31,6 +31,11 @@ object AddedGameEdits {
 
     fun setLaunchOptions(context: Context, folder: String, options: String): AddedGames.Game? {
         SessionPrefs.setAddedGameLaunch(context, folder, options)
+        return apply(context, folder)
+    }
+
+    fun setLaunchOptionsOnly(context: Context, folder: String, options: String): AddedGames.Game? {
+        SessionPrefs.setAddedGameLaunch(context, folder, options)
         val game = game(context, folder)
         if (game != null) publish(context) { SteamLiveShortcuts.setShortcutLaunchOptions(context, game.appId, game.launchOptions) }
         return game

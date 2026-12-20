@@ -30,6 +30,7 @@ object AddedGames {
         val storeId: String? = null,
         val exeUncertain: Boolean = false,
         val launchOptions: String = "",
+        val launchOptionsSet: Boolean = false,
         val single: Boolean = false,
         val linux: Boolean = false,
         val steamProgram: Boolean = true,
@@ -543,6 +544,11 @@ object AddedGames {
                     sidecar.store == Store.UBISOFT -> com.droiddeck.launcher.stores.ubisoft.UbisoftConnect.launchOptions(context)
                     sidecar.store == Store.EA -> SessionPrefs.addedGameLaunch(context, folder.path)
                     else -> ""
+                },
+                launchOptionsSet = when {
+                    sidecar == null -> SessionPrefs.hasAddedGameLaunch(context, folder.path)
+                    sidecar.store == Store.EA -> SessionPrefs.hasAddedGameLaunch(context, folder.path)
+                    else -> false
                 },
                 single = single != null, steamProgram = steamProgram,
                 linux = sidecar?.extra?.get(com.droiddeck.launcher.stores.StoreGameSidecar.PLATFORM) == com.droiddeck.launcher.stores.StoreGameSidecar.LINUX))

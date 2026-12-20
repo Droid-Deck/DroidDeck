@@ -1846,6 +1846,8 @@ object SessionPrefs {
 
     fun addedGameLaunch(context: Context, folderPath: String): String = prefs(context).getString("addedLaunch:$folderPath", "") ?: ""
 
+    fun hasAddedGameLaunch(context: Context, folderPath: String): Boolean = prefs(context).contains("addedLaunch:$folderPath")
+
     fun setAddedGameLaunch(context: Context, folderPath: String, options: String) {
         prefs(context).edit().putString("addedLaunch:$folderPath", options.trim()).apply()
     }

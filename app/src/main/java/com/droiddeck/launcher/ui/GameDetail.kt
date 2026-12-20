@@ -1104,18 +1104,21 @@ private fun StoreLaunchOptions(
     var saved by remember(folder.path) { mutableStateOf(SessionPrefs.addedGameLaunch(app, folder.path)) }
     var saving by remember(folder.path) { mutableStateOf(false) }
     var editing by remember(folder.path) { mutableStateOf(false) }
-    fun save(next: (String) -> String) {
+    fun save(publishFullShortcut: Boolean, next: (String) -> String) {
         if (saving) return
         saving = true
         scope.launch {
             try {
-                val updated = withContext(Dispatchers.IO) {
-                    val value = next(SessionPrefs.addedGameLaunch(app, folder.path))
-                    AddedGameEdits.setLaunchOptions(app, folder.path, value)
-                    value
+                val result = withContext(Dispatchers.IO) {
+                    val current = SessionPrefs.addedGameLaunch(app, folder.path)
+                    val value = next(current)
+                    if (!publishFullShortcut && value == current) return@withContext current to false
+                    if (publishFullShortcut) AddedGameEdits.setLaunchOptions(app, folder.path, value)
+                    else AddedGameEdits.setLaunchOptionsOnly(app, folder.path, value)
+                    value to true
                 }
-                saved = updated
-                a.onAddedGamesChanged(listOf(folder.path))
+                saved = result.first
+                if (result.second) a.onAddedGamesChanged(listOf(folder.path))
             } finally {
                 saving = false
             }
@@ -1126,16 +1129,20 @@ private fun StoreLaunchOptions(
             stringResource(R.string.edit_launch_options), checked = false, enabled = !saving,
             detail = if (saving) "…" else saved.ifEmpty { "—" },
         ) { if (!saving) editing = true }
+        val editable = LaunchOptionSuggestions.canEdit(saved)
         for (suggestion in suggestions) {
-            val checked = LaunchOptionSuggestions.isEnabled(saved, suggestion.flag)
+            val checked = editable && LaunchOptionSuggestions.isEnabled(saved, suggestion.flag)
             val desired = !checked
-            MenuItem(stringResource(suggestion.labelRes), checked = checked, enabled = !saving, detail = suggestion.flag) {
-                save { current -> LaunchOptionSuggestions.setEnabled(current, suggestion.flag, desired) }
+            MenuItem(stringResource(suggestion.labelRes), checked = checked, enabled = !saving && editable, detail = suggestion.flag) {
+                save(publishFullShortcut = false) { current ->
+                    if (!LaunchOptionSuggestions.canEdit(current)) current
+                    else LaunchOptionSuggestions.setEnabled(current, suggestion.flag, desired)
+                }
             }
         }
     }
     if (editing) TextEntryDialog(stringResource(R.string.edit_launch_options), saved, onDismiss = { editing = false }) { value ->
-        save { value }
+        save(publishFullShortcut = true) { value }
     }
 }
 
@@ -1168,21 +1175,25 @@ private fun ShortcutFields(
             stringResource(R.string.edit_launch_options), checked = false, enabled = !saving,
             detail = if (saving) "…" else savedLaunch.ifEmpty { "—" },
         ) { edit(false) }
+        val editable = LaunchOptionSuggestions.canEdit(savedLaunch)
         for (suggestion in suggestions) {
-            val checked = LaunchOptionSuggestions.isEnabled(savedLaunch, suggestion.flag)
+            val checked = editable && LaunchOptionSuggestions.isEnabled(savedLaunch, suggestion.flag)
             val desired = !checked
-            MenuItem(stringResource(suggestion.labelRes), checked = checked, enabled = !saving, detail = suggestion.flag) {
-                if (saving) return@MenuItem
+            MenuItem(stringResource(suggestion.labelRes), checked = checked, enabled = !saving && editable, detail = suggestion.flag) {
+                if (saving || !editable) return@MenuItem
                 saving = true
                 scope.launch {
                     try {
-                        val updated = withContext(Dispatchers.IO) {
-                            val value = LaunchOptionSuggestions.setEnabled(SessionPrefs.addedGameLaunch(app, folder.path), suggestion.flag, desired)
-                            AddedGameEdits.setLaunchOptions(app, folder.path, value)
-                            value
+                        val result = withContext(Dispatchers.IO) {
+                            val current = SessionPrefs.addedGameLaunch(app, folder.path)
+                            if (!LaunchOptionSuggestions.canEdit(current)) return@withContext current to false
+                            val value = LaunchOptionSuggestions.setEnabled(current, suggestion.flag, desired)
+                            if (value == current) return@withContext current to false
+                            AddedGameEdits.setLaunchOptionsOnly(app, folder.path, value)
+                            value to true
                         }
-                        savedLaunch = updated
-                        a.onAddedGamesChanged(listOf(folder.path))
+                        savedLaunch = result.first
+                        if (result.second) a.onAddedGamesChanged(listOf(folder.path))
                     } finally {
                         saving = false
                     }
