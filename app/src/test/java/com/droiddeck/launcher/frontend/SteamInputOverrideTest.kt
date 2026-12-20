@@ -95,6 +95,30 @@ class SteamInputOverrideTest {
         assertEquals(out.count { it == '{' }, out.count { it == '}' })
     }
 
+    @Test fun keepsAutosaveAfterNestedBlock() {
+        val text = "\"controller_config\"\n{\n\t\"1942280\"\n\t{\n\t\t\"template\" \"empty.vdf\"\n\t\t\"group\"\n\t\t{\n\t\t\t\"id\" \"1\"\n\t\t}\n\t\t\"autosave\" \"1\"\n\t}\n}\n"
+        val out = SteamInputOverride.withoutEmptyTemplateEntry(text, "1942280")
+        assertEquals(text, out)
+    }
+
+    @Test fun keepsWorkshopAfterNestedBlock() {
+        val text = "\"controller_config\"\n{\n\t\"1942280\"\n\t{\n\t\t\"template\" \"empty.vdf\"\n\t\t\"group\"\n\t\t{\n\t\t\t\"id\" \"1\"\n\t\t}\n\t\t\"workshop\" \"1764689049\"\n\t}\n}\n"
+        val out = SteamInputOverride.withoutEmptyTemplateEntry(text, "1942280")
+        assertEquals(text, out)
+    }
+
+    @Test fun keepsAutosaveAfterQuotedBraceValue() {
+        val text = "\"controller_config\"\n{\n\t\"1942280\"\n\t{\n\t\t\"template\" \"empty.vdf\"\n\t\t\"note\" \"{\"\n\t\t\"autosave\" \"1\"\n\t}\n}\n"
+        val out = SteamInputOverride.withoutEmptyTemplateEntry(text, "1942280")
+        assertEquals(text, out)
+    }
+
+    @Test fun keepsWorkshopAfterQuotedBraceValue() {
+        val text = "\"controller_config\"\n{\n\t\"1942280\"\n\t{\n\t\t\"template\" \"empty.vdf\"\n\t\t\"note\" \"}\"\n\t\t\"workshop\" \"1764689049\"\n\t}\n}\n"
+        val out = SteamInputOverride.withoutEmptyTemplateEntry(text, "1942280")
+        assertEquals(text, out)
+    }
+
     @Test fun unchangedTextIsReturnedSame() {
         val text = configset("1942280" to "\"template\" \"real.vdf\"")
         assertEquals(text, SteamInputOverride.withoutEmptyTemplateEntry(text, "1942280"))

@@ -76,6 +76,7 @@ object SteamInputOverride {
         var inString = false
         var escaped = false
         val topLevel = mutableListOf<String>()
+        var awaitingValue = false
         val current = StringBuilder()
         while (end < text.length && depth > 0) {
             val c = text[end]
@@ -84,7 +85,12 @@ object SteamInputOverride {
                 inString && c == '\\' -> escaped = true
                 inString && c == '"' -> {
                     inString = false
-                    if (depth == 1) topLevel += current.toString()
+                    if (depth == 1) {
+                        if (awaitingValue) awaitingValue = false else {
+                            topLevel += current.toString()
+                            awaitingValue = true
+                        }
+                    }
                 }
                 inString -> if (depth == 1) current.append(c)
                 c == '"' -> {
@@ -95,14 +101,16 @@ object SteamInputOverride {
                     while (end < text.length && text[end] != '\n') end++
                     continue
                 }
-                c == '{' -> depth++
+                c == '{' -> {
+                    if (depth == 1) awaitingValue = false
+                    depth++
+                }
                 c == '}' -> depth--
             }
             end++
         }
         if (depth != 0) return text
-        val protectedKeys = topLevel.filterIndexed { index, _ -> index % 2 == 0 }
-        if (protectedKeys.any { it.equals("autosave", true) || it.equals("workshop", true) }) return text
+        if (topLevel.any { it.equals("autosave", true) || it.equals("workshop", true) }) return text
         return text.removeRange(start.range.first + start.groupValues[1].length, end).replace(Regex("\n[ \\t]*\n(?=[ \\t]*[\"}])"), "\n")
     }
 
