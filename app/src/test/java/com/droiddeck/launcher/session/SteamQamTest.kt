@@ -199,7 +199,7 @@ class SteamQamTest {
         assertTrue(script.contains("new MutationObserver((records) => {"))
         assertTrue(script.contains("known: new WeakSet()"))
         assertTrue(script.contains("if (cache.known.has(e)) {"))
-        assertTrue(script.contains("e.style.setProperty(\\"visibility\\", \\"hidden\\", \\"important\\");"))
+        assertTrue(script.contains("e.style.setProperty(\"visibility\", \"hidden\", \"important\");"))
         assertTrue(script.contains("cache.known.add(e)"))
         assertTrue(script.contains("if (!cache.dirty) return;"))
         assertTrue(script.contains("if (!e.isConnected) { if (e.dataset.ddQam) { e.style.removeProperty(\"visibility\"); delete e.dataset.ddQam; } cache.elements.delete(e); }"))
