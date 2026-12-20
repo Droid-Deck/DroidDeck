@@ -8,6 +8,7 @@ import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.ui.geometry.Offset
 import com.droiddeck.launcher.SessionActivity
+import com.droiddeck.launcher.glasses.TrackingRecovery
 import com.droiddeck.launcher.session.SessionService
 import com.droiddeck.launcher.session.SessionState
 import com.droiddeck.launcher.wayland.WaylandCompositor
@@ -272,6 +273,22 @@ class SessionInputPointerTest {
             assertEquals(state, 17 to 0, CompositorShadow.keys.last())
             open.value = false
         }
+    }
+
+    @Test fun trackingRecoveryTakesPointerInputUntilDismissed() {
+        state<Boolean>("resumed").value = true
+        val recovery = state<TrackingRecovery?>("trackingRecovery")
+        fun sessionOwnsInput() = ReflectionHelpers.callInstanceMethod<Boolean>(activity, "sessionOwnsInput")
+
+        assertTrue(sessionOwnsInput())
+        recovery.value = TrackingRecovery.READ_ERROR
+        assertFalse(sessionOwnsInput())
+        assertFalse(captured(MotionEvent.ACTION_BUTTON_PRESS, MotionEvent.BUTTON_PRIMARY))
+        assertTrue(CompositorShadow.events.isEmpty())
+        recovery.value = null
+        assertTrue(sessionOwnsInput())
+        assertTrue(captured(MotionEvent.ACTION_BUTTON_PRESS, MotionEvent.BUTTON_PRIMARY))
+        assertTrue(captured(MotionEvent.ACTION_BUTTON_RELEASE, MotionEvent.BUTTON_PRIMARY))
     }
 
     @Test fun holdingTheMiddleButtonOfACapturedMouseOpensTheMenu() {

@@ -43,7 +43,7 @@ tracking rate, or native display processing simply because the SDK was imported.
 | --- | --- |
 | Brightness, speaker volume, lens tint | SDK 2.4.1+ reports device-specific ranges. Beast/Phantom tint exposes all nine levels; binary film remains a toggle on other supporting models. |
 | Native display processing | Beast/Phantom: bypass/native selection, four documented bypass modes, eight documented native modes including ultrawide. Ultrawide is not interpreted as SBS. Firmware and Android output confirmation still apply. |
-| Built-in tracking | Beast/Phantom: off, fixed-screen 3DoF, smooth follow, and recenter. Host tracking pauses while native tracking is active, and its saved preference is restored afterwards. SteamVR uses host tracking. |
+| Built-in tracking | Beast and Phantom support fixed-screen 3DoF, smooth follow, recenter, and turning built-in tracking off. Host tracking pauses while native tracking is active. SteamVR uses host tracking and restores the prior native mode on exit unless the user explicitly selects host tracking. |
 | Native screen controls | Beast/Phantom: five screen sizes, distance steps 1–10, and side mode. |
 | Power-on mode and physical 2D/3D button | Luma/Luma Pro capability: save the current mode in the glasses; enable/lock the physical switch until the next power cycle. |
 | Panel illumination and wear detection | Duty-cycle adjustment and live wear status when the device accepts the relevant getters. |
@@ -63,9 +63,10 @@ loading and no link dependency on proprietary libraries. Vendor headers and
 binaries are not stored in the repository or required for an ordinary build.
 Without an imported SDK, legacy VITURE and the experimental Pro 2
 USB transports remain available, alongside the other glasses integrations.
-If the SDK cannot open a Pro 2 with USB product ID `0x1301`, DroidDeck tries
-the direct V2 transport for orientation. SDK-only controls stay hidden on
-that connection.
+If the SDK cannot open a known One, Pro, or Luma model with direct USB support,
+DroidDeck retries its legacy transport. Pro 2 with USB product ID `0x1301` uses
+the direct V2 fallback for orientation. SDK-only controls stay hidden on these
+connections. Luma Ultra and Beast still require the SDK.
 
 Builds do not bundle the proprietary SDK. Non-empty legacy SDK-directory build
 options are rejected; users supply the official Android SDK ZIP after installing

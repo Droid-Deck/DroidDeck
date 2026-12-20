@@ -521,8 +521,8 @@ object Glasses {
     }
 
     private fun useHostTracking(): Boolean {
-        if (_state.value.viture?.nativeTracking == true) return controlViture(VitureSdk.CONTROL_NATIVE_DOF, 0f)
-        if (!_state.value.vrActive) vrNativeDof = null
+        if (_state.value.viture?.nativeTracking == true && !controlViture(VitureSdk.CONTROL_NATIVE_DOF, 0f)) return false
+        vrNativeDof = null
         return true
     }
 
@@ -785,7 +785,11 @@ object Glasses {
         val height = mode?.physicalHeight ?: 0
         if (controllable && device != null && !permitted && (ask || !asked) && _state.value.permission != Permission.ASKING) askPermission(device)
         if (device != null && permitted && link == null) openLink(device, width)
-        val m = if (link is VitureV2Link) VitureProtocol.model(VitureProtocol.PRO2_PRODUCT_ID, null) else detected
+        val m = when (link) {
+            is VitureV2Link -> VitureProtocol.model(VitureProtocol.PRO2_PRODUCT_ID, null)
+            is VitureLink -> device?.let { VitureProtocol.model(it.productId, runCatching { it.productName }.getOrNull()) }
+            else -> detected
+        }
         model = m
         val sbsByDisplay = isStereoDisplay(width, _state.value.viture)
         val noSignal = display != null && width in 1 until 1280
@@ -942,7 +946,7 @@ object Glasses {
         openV2: () -> GlassesLink?, openLegacy: () -> GlassesLink?): GlassesLink? {
         if (sdkAvailable) openSdk()?.let { return it }
         if (productId == VitureProtocol.PRO2_PRODUCT_ID) return openV2()
-        return if (sdkAvailable) null else openLegacy()
+        return if (VitureProtocol.model(productId, null)?.needsSdk == false) openLegacy() else null
     }
 
     private fun openLink(device: UsbDevice, width: Int) {

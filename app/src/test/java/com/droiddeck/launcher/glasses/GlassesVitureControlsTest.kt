@@ -154,6 +154,22 @@ class GlassesVitureControlsTest {
         assertFalse(state.value.tracking)
     }
 
+    @Test fun choosingHostTrackingDuringSteamVrCancelsThePendingNativeRestore() {
+        device.nativeDof = 2f
+        state.value = state.value.copy(viture = state.value.viture!!.copy(nativeDof = 2))
+        Glasses.setVrActive(true)
+        shadowOf(Looper.getMainLooper()).idle()
+        assertEquals(0, state.value.viture!!.nativeDof)
+
+        Glasses.setHeadTracking(true)
+        Glasses.setVrActive(false)
+        shadowOf(Looper.getMainLooper()).idle()
+
+        assertTrue(settings.value.headTracking)
+        assertEquals(0, state.value.viture!!.nativeDof)
+        assertEquals(listOf(VitureSdk.CONTROL_NATIVE_DOF to 0f), device.controls)
+    }
+
     @Test fun explicitOffDuringNativeTrackingOverridesSavedPreference() {
         device.nativeDof = 2f
         finishInitialization()
@@ -203,8 +219,19 @@ class GlassesVitureControlsTest {
         assertSame(device, Glasses.openVitureLink(pid, true, { device }, unexpected, unexpected))
         assertSame(fallback, Glasses.openVitureLink(pid, true, { null }, { fallback }, unexpected))
         assertSame(fallback, Glasses.openVitureLink(pid, false, unexpected, { fallback }, unexpected))
-        assertNull(Glasses.openVitureLink(0x1104, true, { null }, unexpected, unexpected))
-        assertSame(device, Glasses.openVitureLink(0x1019, false, unexpected, unexpected, { device }))
+    }
+
+    @Test fun legacyUsbFallbackRequiresAKnownDirectTransport() {
+        val unexpected = { error("unexpected transport") }
+        for (pid in listOf(0x1011, 0x1019, 0x1131)) {
+            assertSame(device, Glasses.openVitureLink(pid, true, { device }, unexpected, unexpected))
+            assertSame(device, Glasses.openVitureLink(pid, true, { null }, unexpected, { device }))
+            assertSame(device, Glasses.openVitureLink(pid, false, unexpected, unexpected, { device }))
+        }
+        for (pid in listOf(0x1104, VitureProtocol.PHANTOM_PRODUCT_ID, 0xffff)) {
+            assertNull(Glasses.openVitureLink(pid, true, { null }, unexpected, unexpected))
+            assertNull(Glasses.openVitureLink(pid, false, unexpected, unexpected, unexpected))
+        }
     }
 
     private fun rejectTrackingRestore() {
