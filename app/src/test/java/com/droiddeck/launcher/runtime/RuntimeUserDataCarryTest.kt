@@ -334,7 +334,8 @@ class RuntimeUserDataCarryTest {
 
     @Test fun customPreservePathsRejectsProtectedSystemRootsAndTraversal() {
         val rejected = listOf(
-            "", "   ", "# /nix", "/", "/etc", "/etc/hosts", "/usr/bin", "/usr/local/bin/foo",
+            "", "   ", "# /nix", "/", "/.version", ".version", "/.droiddeck-carry", "/.droiddeck-pkg-foo",
+            "/etc", "/etc/hosts", "/usr/bin", "/usr/local/bin/foo",
             "/var/lib", "/lib/x", "/bin/sh", "/sbin/init", "/dev/null", "/proc/self",
             "/sys/class", "/run/lock", "/tmp/scratch", "/boot/vmlinuz", "/root", "/root/.bashrc",
             "/opt", "/opt/droiddeck", "/opt/droiddeck/foo", "/opt/appimages", "/opt/appimages/foo",
@@ -347,18 +348,43 @@ class RuntimeUserDataCarryTest {
         assertEquals("opt/custom/bin", RuntimeFileTree.normalizeCustomPath("/opt//custom/bin/"))
 
         val old = tmp.newFolder("old").also {
-            put(it, RuntimeFileTree.CUSTOM_PRESERVE_FILE, "/etc/custom\n/usr/local/custom\n/opt\n../escape\n")
+            put(it, RuntimeFileTree.CUSTOM_PRESERVE_FILE, "/.version\n/etc/custom\n/usr/local/custom\n/opt\n../escape\n")
+            put(it, ".version", "old-version")
             put(it, "etc/custom", "old etc")
             put(it, "usr/local/custom", "old usr")
         }
         val staging = tmp.newFolder("new").also {
+            put(it, ".version", "new-version")
             put(it, "etc/custom", "new etc")
             put(it, "usr/local/custom", "new usr")
         }
 
         RuntimeFileTree.carryUserData(old, staging, false)
+        assertEquals("new-version", File(staging, ".version").readText())
         assertEquals("new etc", File(staging, "etc/custom").readText())
         assertEquals("new usr", File(staging, "usr/local/custom").readText())
+    }
+
+    @Test fun malformedUtf8LinesInCustomPreservePathsAreSkippedWithoutBlockingCarry() {
+        val old = tmp.newFolder("old").also {
+            put(it, "nix/store/tool", "nix-tool")
+            put(it, "opt/my-tools/app", "my-tool")
+            val cfg = File(it, RuntimeFileTree.CUSTOM_PRESERVE_FILE)
+            cfg.parentFile.mkdirs()
+            cfg.writeBytes(
+                "/nix\n".toByteArray(Charsets.UTF_8) +
+                    byteArrayOf(0xFF.toByte(), 0xFE.toByte(), '\n'.code.toByte()) +
+                    "/opt/my-tools\r\n".toByteArray(Charsets.UTF_8),
+            )
+        }
+        val staging = tmp.newFolder("new")
+
+        val moved = RuntimeFileTree.carryUserData(old, staging, false)
+
+        assertTrue("nix" in moved)
+        assertTrue("opt/my-tools" in moved)
+        assertEquals("nix-tool", File(staging, "nix/store/tool").readText())
+        assertEquals("my-tool", File(staging, "opt/my-tools/app").readText())
     }
 
     @Test fun overlappingCustomPreservePathsKeepShallowestAncestorWithoutDataLoss() {

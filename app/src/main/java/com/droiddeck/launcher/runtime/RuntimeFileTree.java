@@ -77,7 +77,7 @@ public final class RuntimeFileTree {
     static final String CUSTOM_PRESERVE_FILE = "root/.config/droiddeck/preserve-paths";
     private static final long MAX_CUSTOM_PRESERVE_BYTES = 64 * 1024;
     private static final java.util.Set<String> PROTECTED_ROOTS = new java.util.HashSet<>(java.util.Arrays.asList(
-            "bin", "boot", "dev", "etc", "lib", "lib32", "lib64", "libx32",
+            ".version", "bin", "boot", "dev", "etc", "lib", "lib32", "lib64", "libx32",
             "proc", "root", "run", "sbin", "sys", "tmp", "usr", "var"));
 
     static java.util.List<String> userPaths(File tree) throws IOException {
@@ -117,10 +117,28 @@ public final class RuntimeFileTree {
         catch (NoSuchFileException e) { return java.util.Collections.emptyList(); }
         if (!attrs.isRegularFile() || attrs.size() > MAX_CUSTOM_PRESERVE_BYTES)
             return java.util.Collections.emptyList();
+        byte[] raw = Files.readAllBytes(file);
+        if (raw.length > MAX_CUSTOM_PRESERVE_BYTES)
+            return java.util.Collections.emptyList();
+        java.nio.charset.CharsetDecoder decoder = java.nio.charset.StandardCharsets.UTF_8.newDecoder()
+                .onMalformedInput(java.nio.charset.CodingErrorAction.REPORT)
+                .onUnmappableCharacter(java.nio.charset.CodingErrorAction.REPORT);
         java.util.List<String> paths = new java.util.ArrayList<>();
-        for (String line : Files.readAllLines(file, java.nio.charset.StandardCharsets.UTF_8)) {
-            String normalized = normalizeCustomPath(line);
-            if (normalized != null) paths.add(normalized);
+        int start = 0;
+        for (int i = 0; i <= raw.length; i++) {
+            if (i < raw.length && raw[i] != '\n') continue;
+            int end = i;
+            if (end > start && raw[end - 1] == '\r') end--;
+            if (end > start) {
+                decoder.reset();
+                try {
+                    String line = decoder.decode(java.nio.ByteBuffer.wrap(raw, start, end - start)).toString();
+                    String normalized = normalizeCustomPath(line);
+                    if (normalized != null) paths.add(normalized);
+                } catch (java.nio.charset.CharacterCodingException ignored) {
+                }
+            }
+            start = i + 1;
         }
         return paths;
     }
@@ -138,7 +156,7 @@ public final class RuntimeFileTree {
         }
         if (parts.isEmpty()) return null;
         String first = parts.get(0);
-        if (PROTECTED_ROOTS.contains(first)) return null;
+        if (PROTECTED_ROOTS.contains(first) || first.startsWith(".droiddeck-")) return null;
         if (first.equals("opt")) {
             if (parts.size() < 2) return null;
             String second = parts.get(1);
