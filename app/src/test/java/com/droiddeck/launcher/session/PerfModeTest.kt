@@ -117,6 +117,20 @@ class PerfModeTest {
         assertEquals(modes[2], PerfMode.selectMode(modes, current, 0, Float.POSITIVE_INFINITY, 0))
     }
 
+    @Test fun frameGenerationScalesAGuestRefreshRequestInsteadOfPinningThePanelLow() {
+        val modes = arrayOf(mode(1, 60f), mode(2, 90f), mode(3, 120f), mode(4, 144f))
+        val current = modes[0]
+        assertEquals(60, PerfMode.requestedRefresh(0, 60, 1, 0))
+        assertEquals(0, PerfMode.requestedRefresh(60, 60, 2, 0))
+        assertEquals(0, PerfMode.requestedRefresh(0, 0, 2, 0))
+        assertEquals(120, PerfMode.requestedRefresh(0, 60, 2, 0))
+        assertEquals(90, PerfMode.requestedRefresh(0, 60, 2, 90))
+        assertEquals(180, PerfMode.requestedRefresh(0, 60, 3, 0))
+        assertEquals(modes[2], PerfMode.selectMode(modes, current, 0, Float.POSITIVE_INFINITY, PerfMode.requestedRefresh(0, 60, 2, 0)))
+        assertEquals(modes[1], PerfMode.selectMode(modes, current, 0, Float.POSITIVE_INFINITY, PerfMode.requestedRefresh(0, 60, 2, 90)))
+        assertEquals(modes[3], PerfMode.selectMode(modes, current, 0, Float.POSITIVE_INFINITY, PerfMode.requestedRefresh(0, 60, 3, 0)))
+    }
+
     @Test fun panelRatesListOnlyTheCurrentSizeWithinTheCap() {
         val modes = arrayOf(mode(1, 60f), mode(2, 120f), mode(3, 144f), mode(4, 90f, 720), mode(5, 59.94f))
         assertEquals(listOf(60, 120, 144), PerfMode.panelRates(modes, modes[1], Float.POSITIVE_INFINITY).toList())
