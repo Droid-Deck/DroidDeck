@@ -814,6 +814,24 @@ object ComponentsManager {
         queued?.optString("kind") == "package" && !queued.optBoolean("auto")
     }
 
+    internal fun retryManagedRollback(
+        context: Context, protonId: String, comp: String, expectedFile: String, targetFile: String, expectedVersion: String,
+    ): Boolean = synchronized(lock) {
+        val p = proton(context, protonId)
+        val state = loadState(context)
+        val active = state.optJSONObject("active")?.optJSONObject(p.id)?.optJSONObject(comp)
+        val queued = state.optJSONObject("queued")?.optJSONObject(p.id)?.optJSONObject(comp)
+        if (p.version != expectedVersion || active?.optString("file") != expectedFile ||
+            active.optString("protonVersion") != expectedVersion ||
+            SessionPrefs.componentMode(context, comp) != ComponentUpdates.AUTO || queued != null) return@synchronized false
+        if (targetFile == ComponentUpdates.ORIGINAL) {
+            restore(context, p.id, comp, safeName(p.version))
+        } else {
+            swap(context, p.id, targetFile)
+        }
+        true
+    }
+
     internal fun rollbackAutoSelection(
         context: Context, protonId: String, comp: String, expectedFile: String, targetFile: String,
         expectedGeneration: Long = -1L,
