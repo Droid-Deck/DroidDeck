@@ -2158,11 +2158,7 @@ def is_stale_owner(owner, user):
 WINE_MODE_PREFIX = "user.droiddeck.wine-mode."
 
 
-def wine_mode_key(name):
-  return WINE_MODE_PREFIX + hashlib.sha256(os.fsencode(name)).hexdigest()
-
-
-def heal_wine_entry(path, name, is_dir, user, journals, interrupted):
+def heal_wine_entry(path, is_dir, user, journals, interrupted):
   try:
     entry = os.lstat(path)
     if stat.S_ISLNK(entry.st_mode):
@@ -2188,7 +2184,7 @@ def heal_wine_entry(path, name, is_dir, user, journals, interrupted):
       if mode & bit:
         return operation()
       # A read-only entry cannot hold its own recovery marker before chmod.
-      key = wine_mode_key(name)
+      key = f"{WINE_MODE_PREFIX}{entry.st_dev}.{entry.st_ino}"
       for journal in journals:
         try:
           os.setxattr(journal, key, record(mode, bit), os.XATTR_CREATE)
@@ -2257,7 +2253,7 @@ def heal_shared_data_locked(root, journals):
     while pending:
         path, is_dir = pending.pop()
         name = os.path.relpath(path, root)
-        modes, was_cleared = heal_wine_entry(path, name, is_dir, user, journals, interrupted)
+        modes, was_cleared = heal_wine_entry(path, is_dir, user, journals, interrupted)
         if was_cleared:
             cleared.append(name)
         if modes is None:

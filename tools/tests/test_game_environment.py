@@ -5238,6 +5238,18 @@ class SharedDataHealTest(unittest.TestCase):
       self.assertEqual(0o750, self.mode(tool))
       self.assertFalse(any(key.startswith(MODULE["WINE_MODE_PREFIX"]) for key in os.listxattr(self.compat / "pfx")))
 
+    def test_legacy_path_key_still_restores_the_recorded_inode(self):
+      tool = self.root / "Moved.exe"
+      tool.touch()
+      tool.chmod(0o750)
+      entry = tool.stat()
+      key = MODULE["WINE_MODE_PREFIX"] + hashlib.sha256(b"Tool.exe").hexdigest()
+      record = f"{entry.st_dev}:{entry.st_ino}:{0o550}:{0o200}".encode()
+      os.setxattr(self.compat / "pfx", key, record)
+      self.heal()
+      self.assertEqual(0o550, self.mode(tool))
+      self.assertNotIn(key, os.listxattr(self.compat / "pfx"))
+
     def test_failed_restore_keeps_its_record_for_a_later_retry(self):
       tool = self.root / "Tool.exe"
       tool.touch()
@@ -5276,7 +5288,15 @@ class SharedDataHealTest(unittest.TestCase):
       with patch("os.setxattr", side_effect=refuse_prefix):
         self.interrupt_mode_restore(tool, 0o444)
       self.assertTrue(any(key.startswith(MODULE["WINE_MODE_PREFIX"]) for key in os.listxattr(self.compat)))
-      tool = tool.rename(vendor / "Moved.exe")
+      original = tool.rename(self.compat / "Outside.exe")
+      tool.touch()
+      self.own(tool, self.STALE)
+      tool.chmod(0o444)
+      with patch("os.setxattr", side_effect=refuse_prefix):
+        self.assertEqual(([], ["Vendor/Tool.exe"]), self.heal())
+      self.assertEqual(0o444, self.mode(tool))
+      self.assertNotIn("user.wine.sd", os.listxattr(tool))
+      tool = original.rename(vendor / "Moved.exe")
       self.assertEqual(([], []), self.heal())
       self.assertFalse(any(key.startswith(MODULE["WINE_MODE_PREFIX"]) for key in os.listxattr(self.compat)))
       self.assertEqual(0o555, self.mode(prefix))
