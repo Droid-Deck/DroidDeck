@@ -143,6 +143,7 @@ static const char *rewrite_stub(const char *path, char *buf, size_t size, int fo
   errno = ENOENT; // ensure wrapper preserves caller errno
   if (follow) g_follow_calls++; else g_nofollow_calls++;
   if (!path || path[0] != '/') return path;
+  if (strncmp(path, "/proc/", 6) == 0 || strncmp(path, "/dev/", 5) == 0) return path;
   if (strncmp(path, g_root, strlen(g_root)) == 0) return path;
   snprintf(buf, size, "%s%s", g_root, path);
   return buf;
@@ -236,6 +237,24 @@ int main(int argc, char **argv) {
   if (posix_spawn_file_actions_addfchdir_np(&fa, 10) != 0) return 26;
   printf("empty_open_fchdir\t%s\n", absolutize_spawn_path("./helper", &fa, abs_buf, sizeof(abs_buf)));
   posix_spawn_file_actions_destroy(&fa);
+
+  // Non-canonical /proc and /dev fd alias spellings must be rejected (fallback to ./helper)
+  if (posix_spawn_file_actions_init(&fa) != 0) return 27;
+  if (posix_spawn_file_actions_addchdir_np(&fa, "/proc/self/./fd/4") != 0) return 28;
+  printf("dot_proc_fd\t%s\n", absolutize_spawn_path("./helper", &fa, abs_buf, sizeof(abs_buf)));
+  posix_spawn_file_actions_destroy(&fa);
+
+  if (posix_spawn_file_actions_init(&fa) != 0) return 29;
+  if (posix_spawn_file_actions_addchdir_np(&fa, "/proc/1234/fd/4") != 0) return 30;
+  printf("pid_proc_fd\t%s\n", absolutize_spawn_path("./helper", &fa, abs_buf, sizeof(abs_buf)));
+  posix_spawn_file_actions_destroy(&fa);
+
+  // A later absolute CHDIR after a rejected proc-fd alias must restore directory resolution
+  if (posix_spawn_file_actions_init(&fa) != 0) return 31;
+  if (posix_spawn_file_actions_addchdir_np(&fa, "/proc/self/fd/4") != 0) return 32;
+  if (posix_spawn_file_actions_addchdir_np(&fa, "/root/work/sub") != 0) return 33;
+  printf("recover_abs\t%s\n", absolutize_spawn_path("./helper", &fa, abs_buf, sizeof(abs_buf)));
+  posix_spawn_file_actions_destroy(&fa);
   return 0;
 }
 """)
@@ -263,6 +282,9 @@ int main(int argc, char **argv) {
             self.assertTrue((rows.get("repeat_fchdir") or "").startswith(f"{target}/") and
                             (rows.get("repeat_fchdir") or "").endswith("/./helper"), rows.get("repeat_fchdir"))
             self.assertEqual("./helper", rows.get("empty_open_fchdir"))
+            self.assertEqual("./helper", rows.get("dot_proc_fd"))
+            self.assertEqual("./helper", rows.get("pid_proc_fd"))
+            self.assertEqual(f"{target}/./helper", rows.get("recover_abs"))
             self.assertEqual(str(target), (target / "out.txt").read_text().strip())
 
 

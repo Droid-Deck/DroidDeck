@@ -942,10 +942,56 @@ struct ddh_spawn_action {
     } action;
 };
 
+static int seg_eq(const char *s, size_t len, const char *lit) {
+    return strlen(lit) == len && memcmp(s, lit, len) == 0;
+}
+
+static int seg_all_digits(const char *s, size_t len) {
+    if (len == 0) return 0;
+    for (size_t i = 0; i < len; i++) {
+        if (s[i] < '0' || s[i] > '9') return 0;
+    }
+    return 1;
+}
+
 static int is_proc_fd_alias(const char *p) {
-    return strncmp(p, "/proc/self/fd/", 14) == 0 ||
-           strncmp(p, "/proc/thread-self/fd/", 21) == 0 ||
-           strncmp(p, "/dev/fd/", 8) == 0;
+    if (!p || p[0] != '/') return 0;
+    const char *segs[64];
+    size_t lens[64];
+    size_t n = 0;
+    const char *cur = p;
+    while (*cur) {
+        while (*cur == '/') cur++;
+        if (!*cur) break;
+        const char *end = cur;
+        while (*end && *end != '/') end++;
+        size_t len = (size_t)(end - cur);
+        if (len == 1 && cur[0] == '.') {
+            cur = end;
+            continue;
+        }
+        if (len == 2 && cur[0] == '.' && cur[1] == '.') {
+            if (n > 0) n--;
+            cur = end;
+            continue;
+        }
+        if (n >= sizeof(segs) / sizeof(segs[0])) return 1;
+        segs[n] = cur;
+        lens[n] = len;
+        n++;
+        if (n == 2 && seg_eq(segs[0], lens[0], "dev") && seg_eq(segs[1], lens[1], "fd")) return 1;
+        if (n == 3 && seg_eq(segs[0], lens[0], "proc") &&
+            (seg_eq(segs[1], lens[1], "self") || seg_eq(segs[1], lens[1], "thread-self") ||
+             seg_all_digits(segs[1], lens[1])) &&
+            seg_eq(segs[2], lens[2], "fd")) return 1;
+        if (n == 5 && seg_eq(segs[0], lens[0], "proc") &&
+            (seg_eq(segs[1], lens[1], "self") || seg_eq(segs[1], lens[1], "thread-self") ||
+             seg_all_digits(segs[1], lens[1])) &&
+            seg_eq(segs[2], lens[2], "task") && seg_all_digits(segs[3], lens[3]) &&
+            seg_eq(segs[4], lens[4], "fd")) return 1;
+        cur = end;
+    }
+    return 0;
 }
 
 static int join_spawn_dir(char *dir, size_t cap, int *changed, const char *p) {
@@ -974,12 +1020,19 @@ static int resolve_spawn_dir(const struct ddh_spawn_action *a, int count,
     if (!a || count <= 0) return 0;
     char **open_paths = NULL;
     int rc = 0;
+    int unknown = 0;
     for (int i = 0; i < count; i++) {
         if (a[i].tag == DDH_DO_CHDIR) {
-            if (join_spawn_dir(dir, cap, changed, a[i].action.chdir_action.path) != 0) { rc = -1; break; }
+            const char *p = a[i].action.chdir_action.path;
+            if (p && p[0] == '/') {
+                if (join_spawn_dir(dir, cap, changed, p) == 0) unknown = 0;
+                else unknown = 1;
+            } else if (unknown || join_spawn_dir(dir, cap, changed, p) != 0) {
+                unknown = 1;
+            }
         } else if (a[i].tag == DDH_DO_OPEN) {
             const char *p = a[i].action.open_action.path;
-            if (p && *p) {
+            if (p && *p && (!unknown || p[0] == '/')) {
                 if (!open_paths) {
                     open_paths = (char **)calloc((size_t)count, sizeof(*open_paths));
                     if (!open_paths) { rc = -1; break; }
@@ -1008,20 +1061,29 @@ static int resolve_spawn_dir(const struct ddh_spawn_action *a, int count,
                     break;
                 }
             }
-            if (closed) { rc = -1; break; }
-            if (opened_at >= 0) {
-                if (!open_paths || !open_paths[opened_at]) { rc = -1; break; }
-                ddnatv_copy_cstr(dir, cap, open_paths[opened_at]);
-                *changed = 1;
+            if (closed) {
+                unknown = 1;
+            } else if (opened_at >= 0) {
+                if (!open_paths || !open_paths[opened_at]) {
+                    unknown = 1;
+                } else {
+                    ddnatv_copy_cstr(dir, cap, open_paths[opened_at]);
+                    *changed = 1;
+                    unknown = 0;
+                }
             } else {
                 char link[64], target[PATH_MAX];
                 snprintf(link, sizeof(link), "/proc/self/fd/%d", fd);
                 ssize_t (*rl)(int, const char *, char *, size_t) = real_readlinkat_fn();
                 ssize_t n = rl ? rl(AT_FDCWD, link, target, sizeof(target) - 1) : -1;
-                if (n <= 0 || target[0] != '/') { rc = -1; break; }
-                target[n] = '\0';
-                ddnatv_copy_cstr(dir, cap, target);
-                *changed = 1;
+                if (n <= 0 || target[0] != '/') {
+                    unknown = 1;
+                } else {
+                    target[n] = '\0';
+                    ddnatv_copy_cstr(dir, cap, target);
+                    *changed = 1;
+                    unknown = 0;
+                }
             }
         }
     }
@@ -1029,7 +1091,7 @@ static int resolve_spawn_dir(const struct ddh_spawn_action *a, int count,
         for (int k = 0; k < count; k++) free(open_paths[k]);
         free(open_paths);
     }
-    return rc;
+    return (rc == 0 && !unknown) ? 0 : -1;
 }
 
 static const char *absolutize_spawn_path(const char *path, const posix_spawn_file_actions_t *fa,
