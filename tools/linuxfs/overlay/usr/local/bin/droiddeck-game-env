@@ -2156,6 +2156,7 @@ def is_stale_owner(owner, user):
 
 
 WINE_MODE_PREFIX = "user.droiddeck.wine-mode."
+WINE_MODE_RESTORED = b"restored"
 
 
 def heal_wine_entry(path, name, is_dir, user, journals, interrupted):
@@ -2178,6 +2179,11 @@ def heal_wine_entry(path, name, is_dir, user, journals, interrupted):
       except OSError as error:
         print(f"droiddeck-game-env: could not update Wine mode marker: {error}", file=sys.stderr)
       os.chmod(path, original, follow_symlinks=False)
+      # Cleanup can fail or be interrupted. A completed grant must not follow a rename.
+      try:
+        os.setxattr(journal, key, WINE_MODE_RESTORED, os.XATTR_REPLACE)
+      except OSError as error:
+        print(f"droiddeck-game-env: could not mark Wine mode restored: {error}", file=sys.stderr)
 
     # The name can change before recovery. Only undo the recorded inode's exact grant.
     for (journal, key), saved in tuple(interrupted.items()):
@@ -2258,7 +2264,11 @@ def heal_shared_data_locked(root, journals):
       try:
         for key in os.listxattr(journal):
           if key.startswith(WINE_MODE_PREFIX):
-            interrupted[journal, key] = os.getxattr(journal, key)
+            marker = os.getxattr(journal, key)
+            if marker == WINE_MODE_RESTORED:
+              os.removexattr(journal, key)
+            else:
+              interrupted[journal, key] = marker
       except OSError:
         continue
     user = wine_user_sid()

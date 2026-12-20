@@ -5251,6 +5251,11 @@ class SharedDataHealTest(unittest.TestCase):
       self.assertNotIn(key, os.listxattr(self.compat / "pfx"))
 
     def test_a_later_owner_grant_survives_interrupted_journal_removal(self):
+      for rename in (False, True):
+        with self.subTest(rename=rename):
+          self.check_owner_grant_after_restore(rename)
+
+    def check_owner_grant_after_restore(self, rename):
       tool = self.root / "Tool.exe"
       tool.touch()
       self.own(tool, self.STALE)
@@ -5265,6 +5270,8 @@ class SharedDataHealTest(unittest.TestCase):
       with patch("os.removexattr", side_effect=stop_after_restore), self.assertRaises(SystemExit):
         self.heal()
       self.assertEqual(0o550, self.mode(tool))
+      if rename:
+        tool = tool.rename(self.root / "Moved.exe")
       tool.chmod(0o750)
       inspect = os.lstat
 

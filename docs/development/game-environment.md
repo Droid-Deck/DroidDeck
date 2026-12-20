@@ -87,6 +87,8 @@ The prefix lock also protects pending links and temporary ProgramData
 permissions. On retry, repair removes only the recorded permission from the
 matching file and mode, even if the file moved within ProgramData. If the
 walk cannot inspect the original file, it keeps the record for a later retry.
+After restoring the mode, repair marks the grant complete before it removes
+the record. A completed record cannot revoke a later grant after a rename.
 
 The launch table selects DXVK and VKD3D-Proton DLLs from `x86_64-windows`
 for x86-64 Proton and `aarch64-windows` for ARM64 Proton. Both use
