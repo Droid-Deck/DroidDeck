@@ -34,8 +34,57 @@ class WirelessAdbFixTest {
     }
 
     @Test
-    fun cachedPortAuthRejectionClearsPairingWithoutDiscovery() {
-        var discovered = false
+    fun cachedPortAuthRejectionRecoversViaDiscoveredPortWithoutClearing() {
+        var discoveredExclude: Int? = null
+        var cleared = false
+        var usedPort: Int? = null
+
+        WirelessAdbFix.runWithSavedPairing(
+            host = WirelessAdbFix.LOOPBACK,
+            cachedPort = 35555,
+            discover = { exclude -> discoveredExclude = exclude; 36666 },
+            noPortError = { error("no port") },
+            onPairingRejected = { cleared = true },
+            action = { _, port ->
+                if (port == 35555) throw SSLProtocolException("SSLV3_ALERT_CERTIFICATE_UNKNOWN")
+                usedPort = port
+            },
+        )
+
+        assertEquals(35555, discoveredExclude)
+        assertEquals(36666, usedPort)
+        assertFalse(cleared)
+    }
+
+    @Test
+    fun cachedPortAuthRejectionClearsPairingWhenDiscoveredPortAlsoRejects() {
+        var discoveredExclude: Int? = null
+        var cleared = false
+        val cachedError = SSLProtocolException("SSLV3_ALERT_CERTIFICATE_UNKNOWN")
+        val retryError = IOException("Adb pair unauthorized")
+
+        val thrown = runCatching {
+            WirelessAdbFix.runWithSavedPairing(
+                host = WirelessAdbFix.LOOPBACK,
+                cachedPort = 35555,
+                discover = { exclude -> discoveredExclude = exclude; 36666 },
+                noPortError = { error("no port") },
+                onPairingRejected = { cleared = true },
+                action = { _, port ->
+                    if (port == 35555) throw cachedError
+                    throw retryError
+                },
+            )
+        }.exceptionOrNull()
+
+        assertEquals(35555, discoveredExclude)
+        assertSame(retryError, thrown)
+        assertTrue(cleared)
+    }
+
+    @Test
+    fun cachedPortAuthRejectionClearsPairingWhenNoOtherPortDiscovered() {
+        var discoveredExclude: Int? = null
         var cleared = false
         val authError = IOException("Adb pair unauthorized")
 
@@ -43,16 +92,41 @@ class WirelessAdbFixTest {
             WirelessAdbFix.runWithSavedPairing(
                 host = WirelessAdbFix.LOOPBACK,
                 cachedPort = 35555,
-                discover = { discovered = true; 36666 },
+                discover = { exclude -> discoveredExclude = exclude; null },
                 noPortError = { error("no port") },
                 onPairingRejected = { cleared = true },
                 action = { _, _ -> throw authError },
             )
         }.exceptionOrNull()
 
+        assertEquals(35555, discoveredExclude)
         assertSame(authError, thrown)
         assertTrue(cleared)
-        assertFalse(discovered)
+    }
+
+    @Test
+    fun cachedPortAuthRejectionKeepsPairingWhenDiscoveredPortFailsTransiently() {
+        var discoveredExclude: Int? = null
+        var cleared = false
+        val retryError = ConnectException("refused")
+
+        val thrown = runCatching {
+            WirelessAdbFix.runWithSavedPairing(
+                host = WirelessAdbFix.LOOPBACK,
+                cachedPort = 35555,
+                discover = { exclude -> discoveredExclude = exclude; 36666 },
+                noPortError = { error("no port") },
+                onPairingRejected = { cleared = true },
+                action = { _, port ->
+                    if (port == 35555) throw SSLProtocolException("SSLV3_ALERT_CERTIFICATE_UNKNOWN")
+                    throw retryError
+                },
+            )
+        }.exceptionOrNull()
+
+        assertEquals(35555, discoveredExclude)
+        assertSame(retryError, thrown)
+        assertFalse(cleared)
     }
 
     @Test

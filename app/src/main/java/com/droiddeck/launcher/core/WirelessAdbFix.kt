@@ -477,10 +477,7 @@ object WirelessAdbFix {
             val cachedResult = runCatching { action(host, cachedPort) }
             if (cachedResult.isSuccess) return
             val cachedError = cachedResult.exceptionOrNull()!!
-            if (isPairingRejected(cachedError)) {
-                onPairingRejected()
-                throw cachedError
-            }
+            val cachedRejected = isPairingRejected(cachedError)
             val discoveredPort = discover(cachedPort)
             if (discoveredPort != null && discoveredPort != cachedPort) {
                 val retryResult = runCatching { action(host, discoveredPort) }
@@ -489,6 +486,7 @@ object WirelessAdbFix {
                 if (isPairingRejected(retryError)) onPairingRejected()
                 throw retryError
             } else {
+                if (cachedRejected) onPairingRejected()
                 throw cachedError
             }
         } else {
