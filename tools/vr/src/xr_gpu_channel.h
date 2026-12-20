@@ -31,8 +31,8 @@ inline XrGpuFrameState xr_gpu_frame_state(const XrGpuFrame &frame, uint32_t widt
         return XrGpuFrameState::Invalid;
     const int64_t age = now - frame.header.captured_ns;
     // A suspend adjustment can move the guest clock behind an in-flight frame.
-    if (age < -100000000LL)
-        return clock == XrGpuClock::SuspendAdjusted ? XrGpuFrameState::Stale : XrGpuFrameState::Invalid;
+    if (age < 0 && clock == XrGpuClock::SuspendAdjusted) return XrGpuFrameState::Stale;
+    if (age < -100000000LL) return XrGpuFrameState::Invalid;
     return age > 200000000LL ? XrGpuFrameState::Stale : XrGpuFrameState::Ready;
 }
 

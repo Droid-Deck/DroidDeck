@@ -104,9 +104,11 @@ static void tracking_and_gpu(int control) {
         if (shift) assert(xr_gpu_frame_state(gpu, 8, 4, 0, host_now) == XrGpuFrameState::Stale);
         gpu.header.captured_ns = guest_now - 1000000000LL;
         assert(guest_state() == XrGpuFrameState::Stale);
-        gpu.header.captured_ns = guest_now + 100000000LL;
-        assert(guest_state() == XrGpuFrameState::Ready);
-        assert(xr_gpu_frame_state(gpu, 8, 4, 0, guest_now) == XrGpuFrameState::Ready);
+        for (auto lead : {1LL, 10000000LL, 100000000LL}) {
+            gpu.header.captured_ns = guest_now + lead;
+            assert(guest_state() == XrGpuFrameState::Stale);
+            assert(xr_gpu_frame_state(gpu, 8, 4, 0, guest_now) == XrGpuFrameState::Ready);
+        }
         gpu.header.captured_ns++;
         assert(guest_state() == XrGpuFrameState::Stale);
         assert(xr_gpu_frame_state(gpu, 8, 4, 0, guest_now) == XrGpuFrameState::Invalid);

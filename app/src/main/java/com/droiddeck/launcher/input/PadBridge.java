@@ -539,7 +539,8 @@ public final class PadBridge {
     }
 
     static final class XrCapture {
-        static final int LEFT_TRIGGER = 4, RIGHT_TRIGGER = 8, HAT_X = 16, HAT_Y = 32;
+        static final int LEFT_TRIGGER = 4, RIGHT_TRIGGER = 8;
+        private static final int HAT_LEFT = 16, HAT_RIGHT = 32, HAT_UP = 64, HAT_DOWN = 128;
         private int held, blocked;
         private final BitSet heldKeys = new BitSet();
         private final BitSet blockedKeys = new BitSet();
@@ -569,16 +570,22 @@ public final class PadBridge {
             switch (code) {
                 case KeyEvent.KEYCODE_BUTTON_L2: return LEFT_TRIGGER;
                 case KeyEvent.KEYCODE_BUTTON_R2: return RIGHT_TRIGGER;
-                case KeyEvent.KEYCODE_DPAD_LEFT:
-                case KeyEvent.KEYCODE_DPAD_RIGHT: return HAT_X;
-                case KeyEvent.KEYCODE_DPAD_UP:
-                case KeyEvent.KEYCODE_DPAD_DOWN: return HAT_Y;
+                case KeyEvent.KEYCODE_DPAD_LEFT: return HAT_LEFT;
+                case KeyEvent.KEYCODE_DPAD_RIGHT: return HAT_RIGHT;
+                case KeyEvent.KEYCODE_DPAD_UP: return HAT_UP;
+                case KeyEvent.KEYCODE_DPAD_DOWN: return HAT_DOWN;
                 default: return 0;
             }
         }
 
         boolean suppressAxis(int key, boolean active, boolean menu) {
             return suppress(axisForKey(key), active, menu || blockedKeys.get(key));
+        }
+
+        boolean suppressHat(int negativeKey, int positiveKey, float value, boolean menu) {
+            boolean negative = suppressAxis(negativeKey, value < -.5f, menu);
+            boolean positive = suppressAxis(positiveKey, value > .5f, menu);
+            return negative || positive;
         }
 
         boolean blocked(int control) { return (blocked & control) != 0; }
@@ -633,10 +640,8 @@ public final class PadBridge {
             if (side < 0 && capture.suppressStick(RIGHT_STICK, rx, ry, stickDeadZone, menu)) rx = ry = 0f;
             if (hasLeft && capture.suppressAxis(KeyEvent.KEYCODE_BUTTON_L2, lt != 0f, menu)) lt = 0f;
             if (hasRight && capture.suppressAxis(KeyEvent.KEYCODE_BUTTON_R2, rt != 0f, menu)) rt = 0f;
-            if (capture.suppressAxis(hatX < 0f ? KeyEvent.KEYCODE_DPAD_LEFT : KeyEvent.KEYCODE_DPAD_RIGHT,
-                    Math.abs(hatX) > .5f, menu)) hatX = 0f;
-            if (capture.suppressAxis(hatY < 0f ? KeyEvent.KEYCODE_DPAD_UP : KeyEvent.KEYCODE_DPAD_DOWN,
-                    Math.abs(hatY) > .5f, menu)) hatY = 0f;
+            if (capture.suppressHat(KeyEvent.KEYCODE_DPAD_LEFT, KeyEvent.KEYCODE_DPAD_RIGHT, hatX, menu)) hatX = 0f;
+            if (capture.suppressHat(KeyEvent.KEYCODE_DPAD_UP, KeyEvent.KEYCODE_DPAD_DOWN, hatY, menu)) hatY = 0f;
             if (menu) return true;
         }
         int slot = slotFor(device);

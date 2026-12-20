@@ -67,9 +67,11 @@ internal class XrGamepadInput(
     context: Context,
     private val nowNs: () -> Long = System::nanoTime,
     private val orientation: XrJoyConMotionSource = XrJoyConMotion(context, nowNs),
+    inputPolicy: String? = null,
     private val bridge: () -> PadBridge?,
 ) : InputManager.InputDeviceListener {
     private val auraPuck = XrPlatform.isAuraPuck()
+    private val usesHybridInput = auraPuck && inputPolicy != "controllers"
     private var auraJoyCons = false
     private val controllerListener = SharedPreferences.OnSharedPreferenceChangeListener { _, _ ->
         refreshJoyConMode()
@@ -113,7 +115,7 @@ internal class XrGamepadInput(
     @Synchronized fun resume() {
         if (resumed) return
         resumed = true
-        if (auraPuck) {
+        if (usesHybridInput) {
             ControllerPrefs.prefs(preferencesContext).registerOnSharedPreferenceChangeListener(controllerListener)
             auraJoyCons = ControllerPrefs.joyConVr(preferencesContext)
         }
@@ -126,7 +128,7 @@ internal class XrGamepadInput(
         if (!resumed) return
         resumed = false
         manager.unregisterInputDeviceListener(this)
-        if (auraPuck) ControllerPrefs.prefs(preferencesContext).unregisterOnSharedPreferenceChangeListener(controllerListener)
+        if (usesHybridInput) ControllerPrefs.prefs(preferencesContext).unregisterOnSharedPreferenceChangeListener(controllerListener)
         release()
         releaseJoyCons()
     }
@@ -147,7 +149,7 @@ internal class XrGamepadInput(
         joyConBridge = null
     }
 
-    @Synchronized fun close() { pause(); if (auraPuck) orientation.close() }
+    @Synchronized fun close() { pause(); if (usesHybridInput) orientation.close() }
 
     @Synchronized fun nativeJoyConState(): IntArray? =
         if (auraPuck && (!resumed || !focused)) null else joyConState()

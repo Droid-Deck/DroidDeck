@@ -45,7 +45,7 @@ open class AndroidXrActivity : NativeActivity() {
     private val auraMenu: Boolean get() = this is AuraXrActivity && XrPlatform.isAuraPuck()
     override fun onCreate(savedInstanceState: Bundle?) {
         applyAndroidXrDefaults(intent)
-        gamepad = XrGamepadInput(this) { SessionState.padBridge }
+        gamepad = XrGamepadInput(this, inputPolicy = intent.getStringExtra("xr_input")) { SessionState.padBridge }
         sessionId = SessionState.sessionId
         publishVisibility(true)
         super.onCreate(savedInstanceState)
@@ -160,8 +160,8 @@ open class AndroidXrActivity : NativeActivity() {
                        repeat: Int, meta: Int, flags: Int, downTime: Long, eventTime: Long): Boolean {
         val event = KeyEvent(downTime, eventTime, action, code, repeat, meta, device, scan, flags, source)
         if (!menuRequested.get()) return gamepad.key(event)
-        if (code == KeyEvent.KEYCODE_BACK && JoyCon.side(event.device) < 0) return false
         gamepad.key(event)
+        if (code == KeyEvent.KEYCODE_BACK && JoyCon.side(event.device) < 0) return false
         val key = JoyCon.normalize(event)
         val trigger = JoyCon.vrButton(gamepad.hybridSide(event.device), scan) == JoyCon.VR_TRIGGER
         val target = menuPresentation

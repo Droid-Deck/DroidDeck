@@ -5,9 +5,11 @@ import android.view.InputDevice
 import android.view.KeyCharacterMap
 import android.view.KeyEvent
 import android.view.MotionEvent
+import com.droiddeck.launcher.AndroidXrActivity
 import com.droiddeck.launcher.glasses.Quaternion
 import com.droiddeck.launcher.xr.AuraXrSettings
 import java.nio.file.Files
+import java.util.concurrent.atomic.AtomicBoolean
 import org.junit.After
 import org.junit.Assert.*
 import org.junit.Before
@@ -356,6 +358,50 @@ class XrGamepadInputTest {
         assertEquals(.7f, pad().leftX)
     }
 
+    @Test fun menuBackReleaseClearsCaptureAndStillReachesNativeNavigation() {
+        val activity = AndroidXrActivity()
+        ReflectionHelpers.setField(activity, "gamepad", input)
+        val requested = ReflectionHelpers.getField<AtomicBoolean>(activity, "menuRequested")
+        fun back(action: Int) = activity.onXrGamepadKey(device.id, InputDevice.SOURCE_GAMEPAD,
+            action, KeyEvent.KEYCODE_BACK, 0, 0, 0, 0, 1L, 2L)
+
+        assertTrue(back(KeyEvent.ACTION_DOWN))
+        assertTrue(pad().isDown(PadState.SELECT))
+        input.setMenuOpen(true)
+        requested.set(true)
+        assertFalse(back(KeyEvent.ACTION_UP))
+        assertFalse(pad().isDown(PadState.SELECT))
+        requested.set(false)
+        input.setMenuOpen(false)
+        assertTrue(back(KeyEvent.ACTION_DOWN))
+        assertTrue(pad().isDown(PadState.SELECT))
+    }
+
+    @Test fun capturedDpadCanReverseWithoutAnIntermediateCenterReport() {
+        fun hat(x: Float, y: Float) {
+            assertTrue(joyMotion(device, MotionEvent.AXIS_HAT_X to x, MotionEvent.AXIS_HAT_Y to y))
+        }
+        input.setMenuOpen(true)
+        assertTrue(key(KeyEvent.KEYCODE_DPAD_RIGHT))
+        assertTrue(key(KeyEvent.KEYCODE_DPAD_UP))
+        hat(1f, -1f)
+        input.setMenuOpen(false)
+        hat(1f, -1f)
+        assertFalse(pad().right || pad().up)
+        assertTrue(key(KeyEvent.KEYCODE_DPAD_RIGHT, KeyEvent.ACTION_UP))
+        assertTrue(key(KeyEvent.KEYCODE_DPAD_UP, KeyEvent.ACTION_UP))
+        assertTrue(key(KeyEvent.KEYCODE_DPAD_LEFT))
+        assertTrue(key(KeyEvent.KEYCODE_DPAD_DOWN))
+        assertTrue(pad().left && pad().down)
+        hat(-1f, 1f)
+        assertTrue(pad().left && pad().down)
+        assertTrue(key(KeyEvent.KEYCODE_DPAD_LEFT, KeyEvent.ACTION_UP))
+        assertTrue(key(KeyEvent.KEYCODE_DPAD_DOWN, KeyEvent.ACTION_UP))
+        assertTrue(key(KeyEvent.KEYCODE_DPAD_RIGHT))
+        assertTrue(key(KeyEvent.KEYCODE_DPAD_UP))
+        assertTrue(pad().right && pad().up)
+    }
+
     @Test fun triggersAndHatAxesReleaseIndependentlyAfterMenuCapture() {
         fun report(left: Float, right: Float, x: Float, y: Float) {
             assertTrue(joyMotion(device, MotionEvent.AXIS_LTRIGGER to left, MotionEvent.AXIS_RTRIGGER to right,
@@ -476,6 +522,28 @@ class XrGamepadInputTest {
         assertFalse(chord.key(1, KeyEvent.KEYCODE_BUTTON_START, KeyEvent.ACTION_DOWN, 0).request)
         chord.clear()
         assertFalse(chord.key(1, KeyEvent.KEYCODE_BUTTON_SELECT, KeyEvent.ACTION_DOWN, 0).request)
+    }
+
+    @Test fun controllersOnlyKeepsJoyConsOnTheGamepadRouteEvenWhenVrIsEnabled() {
+        input.pause()
+        val app = RuntimeEnvironment.getApplication()
+        ControllerPrefs.setJoyConVr(app, true)
+        val left = joyCon(101, JoyCon.LEFT, MotionEvent.AXIS_X, MotionEvent.AXIS_Y)
+        val right = joyCon(102, JoyCon.RIGHT, MotionEvent.AXIS_RX, MotionEvent.AXIS_RY)
+        input = XrGamepadInput(app, { now }, orientation, inputPolicy = "controllers") { bridge }
+        input.resume()
+        input.focus(true)
+        assertEquals(left.id, PadBridge.joyConForSlot(1, JoyCon.LEFT))
+        assertEquals(right.id, PadBridge.joyConForSlot(1, JoyCon.RIGHT))
+        ControllerPrefs.setJoyConVr(app, false)
+        ControllerPrefs.setJoyConVr(app, true)
+        assertTrue(joyKey(right, 0x130))
+        assertTrue(joyMotion(left, MotionEvent.AXIS_X to .75f))
+        val pair = JoyConPadTest.RecordingWriter.pads[1]!!
+        assertTrue(pair.isDown(PadState.A))
+        assertEquals(.75f, pair.leftX)
+        assertNull(orientation.owned[JoyCon.RIGHT])
+        assertArrayEquals(IntArray(XrJoyConSnapshot.SIZE), input.joyConState())
     }
 
     @Test fun auraHonorsTheControllerPreferenceOnResumeAndWhilePlaying() {
