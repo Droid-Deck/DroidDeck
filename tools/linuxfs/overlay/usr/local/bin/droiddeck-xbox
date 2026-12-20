@@ -552,11 +552,13 @@ def renew_lease(ask, channel, product, lease, stopped):
             return
 
 
-def _ancestor_pids():
-    pids = set()
+def _ancestor_chain():
+    pids = []
+    seen = set()
     cur = os.getppid()
-    while cur > 1 and cur not in pids:
-        pids.add(cur)
+    while cur > 1 and cur not in seen:
+        seen.add(cur)
+        pids.append(cur)
         try:
             text = Path('/proc/%d/stat' % cur).read_text(encoding='utf-8')
             rest = text[text.rindex(')') + 2:].split()
@@ -564,6 +566,24 @@ def _ancestor_pids():
         except (OSError, ValueError, IndexError):
             break
     return pids
+
+
+def _ancestor_pids():
+    return set(_ancestor_chain())
+
+
+def _ancestor_launch_dir():
+    for pid in reversed(_ancestor_chain()):
+        try:
+            raw = Path('/proc/%d/environ' % pid).read_bytes()
+        except OSError:
+            continue
+        for entry in raw.split(b'\0'):
+            if entry.startswith(b'DD_LAUNCH_DIR='):
+                value = entry[len(b'DD_LAUNCH_DIR='):].decode('utf-8', 'surrogateescape')
+                if value:
+                    return value
+    return None
 
 
 def _is_prepared(env):
@@ -581,6 +601,8 @@ def _is_prepared(env):
         if not stat.S_ISDIR(parent_st.st_mode) or parent_st.st_uid != uid or (parent_st.st_mode & 0o777) != 0o700:
             return False
         data = json.loads(path.read_text(encoding='utf-8'))
+        if not isinstance(data, dict):
+            return False
         pid = data.get('pid')
         expected = data.get('token')
         if not isinstance(pid, int) or not isinstance(expected, str):
@@ -608,6 +630,7 @@ def launch(command, env):
     launch_dir = env.get('DD_LAUNCH_DIR')
     if not launch_dir:
         raise RuntimeError('No Xbox account channel; start the game from DroidDeck')
+    launch_dir = _ancestor_launch_dir() or launch_dir
     reply = store['ask'](Path(launch_dir) / 'stores', {'op': 'xbox-prepare', 'id': sidecar['id']}, timeout=190)
     if not reply or not reply.get('ok'):
         raise RuntimeError((reply or {}).get('reason') or 'Xbox account service is unavailable; sign in again and retry')

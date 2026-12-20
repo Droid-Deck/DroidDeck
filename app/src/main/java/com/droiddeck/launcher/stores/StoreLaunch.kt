@@ -37,7 +37,7 @@ object StoreLaunch {
         val tmp = File.createTempFile("$LAUNCHER.", ".tmp", folder)
         try {
             tmp.writeText(launcherText(sidecar))
-            java.nio.file.Files.move(tmp.toPath(), file.toPath(), java.nio.file.StandardCopyOption.REPLACE_EXISTING)
+            atomicMove(tmp, file)
         } catch (e: Throwable) {
             tmp.delete()
             throw e
@@ -140,6 +140,14 @@ object StoreLaunch {
     private const val PARENT_VAR = "DD_P"
     internal val launcherLock = Any()
 
+    internal fun atomicMove(from: File, to: File) {
+        try {
+            java.nio.file.Files.move(from.toPath(), to.toPath(), java.nio.file.StandardCopyOption.ATOMIC_MOVE, java.nio.file.StandardCopyOption.REPLACE_EXISTING)
+        } catch (_: java.nio.file.AtomicMoveNotSupportedException) {
+            java.nio.file.Files.move(from.toPath(), to.toPath(), java.nio.file.StandardCopyOption.REPLACE_EXISTING)
+        }
+    }
+
     fun installedGame(context: Context, store: Store, id: String): Library.SteamGame? {
         val folder = StoreInstallRoot.gameFolders(context).firstOrNull { folder ->
             StoreGameSidecar.read(folder)?.let { it.store == store && it.id == id && it.isInstalled } == true
@@ -169,7 +177,7 @@ object StoreLaunch {
                 val tmp = File.createTempFile("$LAUNCHER.", ".tmp", folder)
                 try {
                     tmp.writeText(text)
-                    java.nio.file.Files.move(tmp.toPath(), file.toPath(), java.nio.file.StandardCopyOption.REPLACE_EXISTING)
+                    atomicMove(tmp, file)
                 } catch (e: Throwable) {
                     tmp.delete()
                     throw e

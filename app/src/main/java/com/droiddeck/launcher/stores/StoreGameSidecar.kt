@@ -67,7 +67,7 @@ class StoreGameSidecar(
         val tmp = File.createTempFile("$FILE_NAME.", ".tmp", folder)
         try {
             tmp.writeText(toJson().toString(2))
-            java.nio.file.Files.move(tmp.toPath(), file.toPath(), java.nio.file.StandardCopyOption.REPLACE_EXISTING)
+            StoreLaunch.atomicMove(tmp, file)
         } catch (e: Throwable) {
             tmp.delete()
             throw e
