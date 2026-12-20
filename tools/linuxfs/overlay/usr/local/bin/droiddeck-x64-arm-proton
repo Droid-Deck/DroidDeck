@@ -48,7 +48,7 @@ case "${entry#/}:${2,,}" in
     if [ -n "$x64_client" ] && grep -Fq -- '--dd-x64-client' "$dir/${entry#/}"; then
       set -- --dd-x64-client "$x64_client" "$@"
     else
-      export DD_COD4_SKIP_STAGING=1
+      export DD_COD4_CLIENT=$x64_client DD_COD4_SKIP_STAGING=1
     fi ;;
 esac
 exec "$dir/${entry#/}" "$@"

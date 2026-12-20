@@ -105,8 +105,8 @@ Automatic SD discovery alone is not registration. Selecting prefix 7940 for
 another program does not enable this workaround. A single-player launch locks
 that directory until Proton exits, even when the DLL is already installed.
 If a second launch cannot get the lock, it stops. Try again after the
-first launch exits. The `run` verb can read the installation but cannot
-borrow a temporary DLL from an overlapping launch.
+first launch exits. The `run` verb and verified launches with staging disabled
+take a shared lock. They cannot borrow a temporary DLL from another launch.
 
 For direct launches, the client that selected Proton supplies the loader,
 even if launch options change the prefix. Steam launches use the native

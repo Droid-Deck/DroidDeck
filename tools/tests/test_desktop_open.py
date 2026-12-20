@@ -859,8 +859,31 @@ class ProtonRunTest(Temp):
       self.assertEqual(str(alternate), env["STEAM_COMPAT_CLIENT_INSTALL_PATH"])
       game = runpy.run_path(str(BIN / "droiddeck-game-env"))
       self.assertTrue(game["legacy_steam_install"](program, env, str(alternate)))
-      with mock.patch.dict(os.environ, env, clear=True), game["legacy_steam_dll"](command, env):
+      with mock.patch.dict(os.environ, env, clear=True), game["legacy_steam_dll"](command, env) as locked:
+        self.assertTrue(locked)
         self.assertFalse((program.parent / "Steam.dll").exists())
+
+    def test_redirected_cod4_without_staging_must_still_take_the_install_lock(self):
+      program = self.game("7940", "Call of Duty 4", "iw3sp.exe")
+      program.write_bytes(pe(0x14C))
+      source = self.write("Steam/legacycompat/Steam.dll", pe(0x14C))
+      options = "STEAM_COMPAT_DATA_PATH=/library/7940 %command%"
+      _, calls, _ = self.run_main(["--prefix", "42", "--options", options, "--", str(program)])
+      _, command, env = calls[0]
+      game = runpy.run_path(str(BIN / "droiddeck-game-env"))
+      loader = game["legacy_steam_dll"]
+      with mock.patch.dict(os.environ, env, clear=True):
+        with loader(command, env) as locked:
+          self.assertTrue(locked)
+          self.assertFalse((program.parent / "Steam.dll").exists())
+          with mock.patch.dict(os.environ, DD_COD4_SKIP_STAGING=""), self.assertRaises(game["SteamLoaderError"]):
+            with loader(command, env):
+              self.fail("a writer entered while a reader held the install")
+        with mock.patch.dict(os.environ, DD_COD4_SKIP_STAGING=""), loader(command, env):
+          self.assertEqual(source.read_bytes(), (program.parent / "Steam.dll").read_bytes())
+          with mock.patch.dict(os.environ, DD_COD4_SKIP_STAGING="1"), self.assertRaises(game["SteamLoaderError"]):
+            with loader(command, env):
+              self.fail("a reader borrowed a live loader")
 
     def test_cod4_client_overrides_survive_an_ineligible_prefix_or_executable(self):
       program = self.game("7940", "Call of Duty 4", "iw3sp.exe")

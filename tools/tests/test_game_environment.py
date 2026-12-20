@@ -987,7 +987,7 @@ class LegacySteamLoaderTest(unittest.TestCase):
                     STEAM_COMPAT_INSTALL_PATH=str(game), STEAM_COMPAT_DATA_PATH=str(root / "7940"))
     self.command = ["proton", "waitforexitandrun", str(self.program)]
     client_env = patch.dict(os.environ, STEAM_COMPAT_CLIENT_INSTALL_PATH=str(self.client),
-                            DD_X64_STEAM_ROOT="", DD_PROTON_RUN_STEAM_ROOT="", DD_COD4_CLIENT="")
+                            DD_X64_STEAM_ROOT="", DD_PROTON_RUN_STEAM_ROOT="", DD_COD4_CLIENT="", DD_COD4_SKIP_STAGING="")
     client_env.start()
     self.addCleanup(client_env.stop)
 
@@ -1041,11 +1041,11 @@ class LegacySteamLoaderTest(unittest.TestCase):
       env={"HOME": str(home), "STEAM_COMPAT_CLIENT_INSTALL_PATH": str(self.client),
            "DD_COD4_CLIENT": "/inherited", "DD_X64_STEAM_ROOT": "/inherited"}, text=True, timeout=10)
     self.assertEqual([str(self.client), *self.command[1:]], output.splitlines())
-    wrapper.write_text('#!/bin/bash\nprintf "%s\\n" "$DD_COD4_SKIP_STAGING" "$@"\n')
+    wrapper.write_text('#!/bin/bash\nprintf "%s\\n" "$DD_COD4_CLIENT" "$DD_COD4_SKIP_STAGING" "$@"\n')
     output = subprocess.check_output(
       ["bash", BIN / "droiddeck-x64-arm-proton", tool.name, *self.command[1:]],
       env={"HOME": str(home), "STEAM_COMPAT_CLIENT_INSTALL_PATH": str(self.client)}, text=True, timeout=10)
-    self.assertEqual(["1", *self.command[1:]], output.splitlines())
+    self.assertEqual([str(self.client), "1", *self.command[1:]], output.splitlines())
 
   def test_explicit_program_with_the_game_prefix_cannot_authorize_staging(self):
     runner = runpy.run_path(str(BIN / "droiddeck-proton-run"))
