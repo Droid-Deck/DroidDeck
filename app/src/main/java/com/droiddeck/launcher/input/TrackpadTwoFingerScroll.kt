@@ -21,9 +21,7 @@ class TrackpadTwoFingerScroll(private val listener: Listener) {
 
     private var activeDeviceId = NO_DEVICE
     private var activeDownTime = NO_DOWN_TIME
-    private var retiredDeviceId = NO_DEVICE
-    private var retiredDownTime = NO_DOWN_TIME
-    private var hasRetiredStream = false
+    private val retiredStreams = HashMap<Int, Long>()
     private var scrolled = false
     private var lastX = Float.NaN
     private var lastY = Float.NaN
@@ -34,12 +32,12 @@ class TrackpadTwoFingerScroll(private val listener: Listener) {
         val deviceId = event.deviceId
         val downTime = event.downTime
         return (active && deviceId == activeDeviceId && downTime == activeDownTime) ||
-            (hasRetiredStream && deviceId == retiredDeviceId && downTime == retiredDownTime)
+            retiredStreams[deviceId] == downTime
     }
 
     fun onMotion(event: MotionEvent): Boolean {
         val swipe = isTwoFingerSwipe(event)
-        if (!swipe && !active && !hasRetiredStream) return false
+        if (!swipe && !active && retiredStreams.isEmpty()) return false
         val action = event.actionMasked
         var axisX = 0f
         var axisY = 0f
@@ -74,16 +72,16 @@ class TrackpadTwoFingerScroll(private val listener: Listener) {
         downTime: Long = 0L,
     ): Boolean {
         val swipe = classification == TWO_FINGER_SWIPE
-        if (hasRetiredStream && deviceId == retiredDeviceId && downTime == retiredDownTime) {
+        if (retiredStreams[deviceId] == downTime) {
             if (actionMasked == MotionEvent.ACTION_UP || actionMasked == MotionEvent.ACTION_CANCEL) {
-                hasRetiredStream = false
+                retiredStreams.remove(deviceId)
                 return true
             }
             if (swipe && actionMasked == MotionEvent.ACTION_MOVE) return true
             if (actionMasked == MotionEvent.ACTION_DOWN) {
-                hasRetiredStream = false
+                retiredStreams.remove(deviceId)
             } else {
-                if (actionMasked == MotionEvent.ACTION_MOVE) hasRetiredStream = false
+                if (actionMasked == MotionEvent.ACTION_MOVE) retiredStreams.remove(deviceId)
                 return false
             }
         }
@@ -105,7 +103,7 @@ class TrackpadTwoFingerScroll(private val listener: Listener) {
         }
         when (actionMasked) {
             MotionEvent.ACTION_DOWN -> {
-                if (hasRetiredStream && deviceId == retiredDeviceId) hasRetiredStream = false
+                retiredStreams.remove(deviceId)
                 if (active) finish()
                 start(deviceId, downTime, x, y)
             }
@@ -114,7 +112,7 @@ class TrackpadTwoFingerScroll(private val listener: Listener) {
                     finish()
                 }
                 if (!active) {
-                    if (hasRetiredStream && deviceId == retiredDeviceId) hasRetiredStream = false
+                    retiredStreams.remove(deviceId)
                     start(deviceId, downTime, x, y)
                 }
                 val dx: Float
@@ -144,9 +142,7 @@ class TrackpadTwoFingerScroll(private val listener: Listener) {
 
     fun cancel() {
         if (active) {
-            retiredDeviceId = activeDeviceId
-            retiredDownTime = activeDownTime
-            hasRetiredStream = true
+            retiredStreams[activeDeviceId] = activeDownTime
         }
         finish()
     }

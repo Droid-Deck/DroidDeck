@@ -3727,8 +3727,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         if (::twoFingerGestures.isInitialized) twoFingerGestures.cancel()
         if (::scrollTouch.isInitialized) scrollTouch.cancel()
         trackpadTwoFingerScroll.cancel()
-        mouseHScrollRest = 0f
-        mouseHScrollDeviceId = Int.MIN_VALUE
+        mouseHScrollRest.clear()
         if (sessionTouchDown || penDown) dismissTouch = true
         cancelPen()
         scrollTouchGesture = false
@@ -6339,21 +6338,15 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         }
     }
 
-    private var mouseHScrollRest = 0f
-    private var mouseHScrollDeviceId = Int.MIN_VALUE
+    private val mouseHScrollRest = HashMap<Int, Float>()
 
     private fun sendHorizontalScroll(deviceId: Int, axis: Float) {
         if (axis == 0f) return
-        if (deviceId != mouseHScrollDeviceId) {
-            mouseHScrollDeviceId = deviceId
-            mouseHScrollRest = 0f
-        }
-        mouseHScrollRest += axis
-        val steps = mouseHScrollRest.toInt()
-        if (steps != 0) {
-            mouseHScrollRest -= steps
-            sendSceneWheel(steps, horizontal = true)
-        }
+        val total = (mouseHScrollRest[deviceId] ?: 0f) + axis
+        val steps = total.toInt()
+        val rem = total - steps
+        if (rem == 0f) mouseHScrollRest.remove(deviceId) else mouseHScrollRest[deviceId] = rem
+        if (steps != 0) sendSceneWheel(steps, horizontal = true)
     }
 
     private val trackpadTwoFingerScroll = com.droiddeck.launcher.input.TrackpadTwoFingerScroll(

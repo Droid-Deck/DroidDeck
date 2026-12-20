@@ -300,19 +300,24 @@ class TrackpadTwoFingerScrollTest {
             assertFalse("continuation move after cancel must not reactivate scrolling", scroll.active)
             assertEquals(listOf(0f to 20f), recorder.scrolls)
 
-            // Another device starting a swipe must not clear device 7's retired stream.
+            // Another device starting and also being cancelled must not overwrite device 7's retired stream.
             val otherDown = motionEvent(MotionEvent.ACTION_DOWN, 100f, 100f, MotionEvent.CLASSIFICATION_TWO_FINGER_SWIPE, deviceId = 8, downTime = 150L)
-            val otherUp = motionEvent(MotionEvent.ACTION_UP, 100f, 100f, MotionEvent.CLASSIFICATION_TWO_FINGER_SWIPE, deviceId = 8, downTime = 150L)
+            val otherMove = motionEvent(MotionEvent.ACTION_MOVE, 100f, 80f, MotionEvent.CLASSIFICATION_TWO_FINGER_SWIPE, axisScrollY = 15f, deviceId = 8, downTime = 150L)
+            val otherUp = motionEvent(MotionEvent.ACTION_UP, 100f, 80f, MotionEvent.CLASSIFICATION_TWO_FINGER_SWIPE, deviceId = 8, downTime = 150L)
             try {
                 assertTrue(scroll.onMotion(otherDown))
                 assertTrue(scroll.active)
-                assertTrue("retired stream from device 7 stays suppressed while device 8 is active", scroll.onMotion(continuationMove))
-                assertTrue("retired stream must not terminate device 8's active swipe", scroll.active)
+                scroll.cancel()
+                assertFalse(scroll.active)
+                assertTrue("retired stream from device 7 stays suppressed after device 8 is also cancelled", scroll.onMotion(continuationMove))
+                assertFalse(scroll.active)
+                assertTrue("retired stream from device 8 stays suppressed after cancel", scroll.onMotion(otherMove))
+                assertFalse(scroll.active)
                 assertEquals(listOf(0f to 20f), recorder.scrolls)
                 assertTrue(scroll.onMotion(otherUp))
-                assertFalse(scroll.active)
             } finally {
                 otherDown.recycle()
+                otherMove.recycle()
                 otherUp.recycle()
             }
 
@@ -340,6 +345,9 @@ class TrackpadTwoFingerScrollTest {
         val activity = Robolectric.buildActivity(SessionActivity::class.java).get()
 
         val events = List(4) { scrollEvent(hScroll = 0.25f, deviceId = 9, downTime = 0L) }
+        val devAFirst = scrollEvent(hScroll = 0.75f, deviceId = 11, downTime = 0L)
+        val devB = scrollEvent(hScroll = 1.0f, deviceId = 12, downTime = 0L)
+        val devASecond = scrollEvent(hScroll = 0.25f, deviceId = 11, downTime = 0L)
         try {
             for (i in 0 until 3) {
                 assertTrue(onMouse(activity, events[i]))
@@ -350,8 +358,25 @@ class TrackpadTwoFingerScrollTest {
                 listOf(Triple(WaylandCompositor.SCENE_AXIS, 0, WaylandCompositor.WHEEL_STEP_UNITS)),
                 CompositorShadow.events,
             )
+
+            CompositorShadow.events.clear()
+            assertTrue(onMouse(activity, devAFirst))
+            assertTrue(CompositorShadow.events.isEmpty())
+            assertTrue(onMouse(activity, devB))
+            assertEquals(1, CompositorShadow.events.size)
+            assertTrue(onMouse(activity, devASecond))
+            assertEquals(
+                listOf(
+                    Triple(WaylandCompositor.SCENE_AXIS, 0, WaylandCompositor.WHEEL_STEP_UNITS),
+                    Triple(WaylandCompositor.SCENE_AXIS, 0, WaylandCompositor.WHEEL_STEP_UNITS),
+                ),
+                CompositorShadow.events,
+            )
         } finally {
             events.forEach { it.recycle() }
+            devAFirst.recycle()
+            devB.recycle()
+            devASecond.recycle()
         }
     }
 
