@@ -116,6 +116,7 @@ public final class RuntimeFileTree {
     }
 
     static java.util.List<String> customPreservePaths(File tree) throws IOException {
+        if (!hasValidParents(tree, CUSTOM_PRESERVE_FILE)) return java.util.Collections.emptyList();
         Path file = new File(tree, CUSTOM_PRESERVE_FILE).toPath();
         BasicFileAttributes attrs;
         try { attrs = Files.readAttributes(file, BasicFileAttributes.class, LinkOption.NOFOLLOW_LINKS); }

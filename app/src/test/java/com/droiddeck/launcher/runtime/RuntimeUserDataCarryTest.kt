@@ -416,6 +416,16 @@ class RuntimeUserDataCarryTest {
         assertEquals("outside", File(outside, "data/secret.txt").readText())
         assertFalse(File(staging, "opt/link/data").exists())
         assertTrue(File(old, "opt/destlink/data/item.txt").exists())
+
+        // A regular file at root/.config/droiddeck must not break reading the optional preserve-paths config.
+        val nonDirCfg = tmp.newFolder("nondir-cfg").also {
+            put(it, "root/.config/droiddeck", "not a directory")
+            put(it, "home/linuxbrew/.linuxbrew/bin/brew", "brew")
+        }
+        val nonDirDst = tmp.newFolder("nondir-dst")
+        val moved = RuntimeFileTree.carryUserData(nonDirCfg, nonDirDst, false)
+        assertTrue("home/linuxbrew" in moved)
+        assertEquals("not a directory", File(nonDirDst, "root/.config/droiddeck").readText())
     }
 
     @Test fun overlappingCustomPreservePathsKeepShallowestAncestorWithoutDataLoss() {
