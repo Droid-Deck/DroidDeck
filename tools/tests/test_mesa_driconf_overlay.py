@@ -1,3 +1,4 @@
+import re
 import subprocess
 import tempfile
 import unittest
@@ -38,6 +39,10 @@ class MesaDriconfOverlayTest(unittest.TestCase):
             subprocess.run(["bash", str(script)], cwd=tmp, check=True)
             self.assertEqual("x", (tmp / "out/usr/share/drirc.d/00-droiddeck-mesa.conf").read_text())
 
+    def opens_function(self, line):
+        stripped = line.strip()
+        return bool(re.match(r"^(function\s+)?[A-Za-z_][\w-]*\s*(\(\s*\))?\s*\{$", stripped)) and stripped != "{"
+
     def depth_before(self, lines, start):
         depth = 0
         for line in lines[:start]:
@@ -47,6 +52,10 @@ class MesaDriconfOverlayTest(unittest.TestCase):
             if words[0] in ("if", "for", "while", "until", "case") and words[-1] not in ("fi", "done", "esac"):
                 depth += 1
             elif words[0] in ("fi", "done", "esac"):
+                depth -= 1
+            if self.opens_function(line):
+                depth += 1
+            elif words[0] == "}":
                 depth -= 1
         return depth
 
@@ -59,6 +68,11 @@ class MesaDriconfOverlayTest(unittest.TestCase):
         lines = ["if [ 1 -eq 0 ]; then", "for f in tools/linuxfs/overlay/usr/share/drirc.d/*; do", "done", "fi"]
         self.assertEqual(1, self.depth_before(lines, 1))
 
+    def test_function_wrapped_loop_is_not_top_level(self):
+        for header in ("stage_drirc() {", "function stage_drirc {", "stage_drirc () {"):
+            lines = [header, "for f in tools/linuxfs/overlay/usr/share/drirc.d/*; do", "done", "}"]
+            self.assertEqual(1, self.depth_before(lines, 1), header)
+
     def test_build_local_loop_copies_driconf_overlay(self):
         lines = BUILD_LOCAL.read_text().splitlines()
         start = next(i for i, l in enumerate(lines) if l.strip() == "for f in tools/linuxfs/overlay/usr/share/drirc.d/*; do")
@@ -66,8 +80,11 @@ class MesaDriconfOverlayTest(unittest.TestCase):
         self.assertEqual("done", lines[start + 2].strip())
 
     def test_session_files_stage_driconf_overlay(self):
-        text = SESSION_FILES.read_text()
-        self.assertRegex(text, r'(?m)^\s*"usr/share/drirc\.d/00-droiddeck-mesa\.conf" to "usr/share/drirc\.d/00-droiddeck-mesa\.conf",$')
+        lines = SESSION_FILES.read_text().splitlines()
+        start = next(i for i, l in enumerate(lines) if l.strip() == "val files = arrayOf(")
+        end = next(i for i in range(start + 1, len(lines)) if lines[i].strip() == ")")
+        body = "\n".join(l for l in lines[start:end + 1] if not l.strip().startswith(("//", "*", "/*")))
+        self.assertRegex(body, r'(?m)^\s*"usr/share/drirc\.d/00-droiddeck-mesa\.conf" to "usr/share/drirc\.d/00-droiddeck-mesa\.conf",$')
 
 
 if __name__ == "__main__":
