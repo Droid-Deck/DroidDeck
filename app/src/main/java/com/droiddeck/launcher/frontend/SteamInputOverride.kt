@@ -1,6 +1,8 @@
 package com.droiddeck.launcher.frontend
 
 import android.content.Context
+import android.util.Log
+import com.droiddeck.launcher.input.KeyValues
 import com.droiddeck.launcher.input.SteamTouchConfig
 import com.droiddeck.launcher.session.SessionPrefs
 import com.droiddeck.launcher.session.SessionState
@@ -44,7 +46,7 @@ object SteamInputOverride {
         val dir = SteamTouchConfig.configDir(context) ?: return
         val key = Integer.toUnsignedString(appId)
         dir.listFiles()?.filter { isGamepadConfigSet(it) }?.forEach { file ->
-            runCatching {
+            try {
                 val text = file.readText()
                 val updated = withoutEmptyTemplateEntry(text, key)
                 if (updated != text) {
@@ -52,6 +54,8 @@ object SteamInputOverride {
                     tmp.writeText(updated)
                     if (!tmp.renameTo(file)) tmp.delete()
                 }
+            } catch (e: Exception) {
+                Log.w("SteamInputOverride", "clear ${file.name} failed", e)
             }
         }
     }
@@ -60,15 +64,25 @@ object SteamInputOverride {
 
     internal fun isGamepadConfigSetName(name: String): Boolean =
         name.startsWith("configset_controller_") && name.endsWith(".vdf") &&
-            !name.equals("configset_controller_mobile_touch.vdf", true)
+            !name.equals(SteamTouchConfig.CONFIGSET, true) && !name.equals(SteamTouchConfig.DEVICE_CONFIGSET, true)
 
     internal fun withoutEmptyTemplateEntry(text: String, key: String): String {
-        val block = Regex("""\n\s*"${Regex.escape(key)}"\s*\{[^}]*\}""", RegexOption.IGNORE_CASE)
-        return block.replace(text) { m ->
-            val body = m.value
-            val template = Regex(""""template"\s+"([^"]+)"""", RegexOption.IGNORE_CASE).find(body)?.groupValues?.get(1)
-            if (template != null && isEmptyGamepadTemplate(template)) "" else body
+        val entry = KeyValues.parse(text).child("controller_config")?.child(key) ?: return text
+        val template = entry.string("template") ?: return text
+        if (!isEmptyGamepadTemplate(template)) return text
+        val start = Regex("""(^|\n)[ \t]*"${Regex.escape(key)}"\s*\{""", RegexOption.IGNORE_CASE).find(text) ?: return text
+        var depth = 0
+        var end = start.range.last + 1
+        depth = 1
+        while (end < text.length && depth > 0) {
+            when (text[end]) {
+                '{' -> depth++
+                '}' -> depth--
+            }
+            end++
         }
+        if (depth != 0) return text
+        return text.removeRange(start.range.first + start.groupValues[1].length, end).replace(Regex("\n[ \\t]*\n(?=[ \\t]*[\"}])"), "\n")
     }
 
     private fun isEmptyGamepadTemplate(name: String): Boolean {

@@ -1,6 +1,7 @@
 package com.droiddeck.launcher.session
 
 import com.droiddeck.launcher.core.AddonPack
+import com.droiddeck.launcher.frontend.SteamInputOverride
 import com.droiddeck.launcher.gpu.LinuxVulkanDriver
 import com.droiddeck.launcher.gpu.LinuxVulkanDriverManager
 import com.droiddeck.launcher.gpu.SystemVulkanDriver
@@ -528,7 +529,7 @@ class SessionService : Service() {
             ProtonExtras.awaitReplacement(120_000)
             if (SessionState.mode == MODE_STEAM) {
                 val appId = resolvedGameId?.removePrefix("steam://rungameid/")?.substringBefore('/')?.toIntOrNull()
-                if (appId != null) com.droiddeck.launcher.frontend.SteamInputOverride.clearEmptyGamepadOverrides(this, appId)
+                if (appId != null) SteamInputOverride.clearEmptyGamepadOverrides(this, appId)
             }
             runSession(gen, launchSteamUrl, frontendSteamGame)
         }, "session-start").start()

@@ -1,5 +1,6 @@
 package com.droiddeck.launcher.frontend
 
+import com.droiddeck.launcher.input.SteamTouchConfig
 import java.io.File
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -54,5 +55,32 @@ class SteamInputOverrideTest {
         assertTrue(SteamInputOverride.isGamepadConfigSetName("configset_controller_generic.vdf"))
         assertFalse(SteamInputOverride.isGamepadConfigSetName("configset_controller_mobile_touch.vdf"))
         assertFalse(SteamInputOverride.isGamepadConfigSetName("configset_MT-DROIDDECK0001.vdf"))
+    }
+
+    @Test fun removesOnlyEmptyEntryWithNestedBlocks() {
+        val text = "\"controller_config\"\n{\n\t\"1\"\n\t{\n\t\t\"template\" \"empty.vdf\"\n\t\t\"x\"\n\t\t{\n\t\t\t\"a\" \"b\"\n\t\t}\n\t}\n\t\"2\"\n\t{\n\t\t\"template\" \"real.vdf\"\n\t}\n}\n"
+        val out = SteamInputOverride.withoutEmptyTemplateEntry(text, "1")
+        assertFalse(out.contains("\"1\""))
+        assertTrue(out.contains("\"2\"") && out.contains("real.vdf"))
+        assertEquals(out.count { it == '{' }, out.count { it == '}' })
+    }
+
+    @Test fun unchangedTextIsReturnedSame() {
+        val text = configset("1942280" to "\"template\" \"real.vdf\"")
+        assertEquals(text, SteamInputOverride.withoutEmptyTemplateEntry(text, "1942280"))
+    }
+
+    @Test fun clearsGamepadConfigsetFilesOnly() {
+        val d = java.nio.file.Files.createTempDirectory("ovr").toFile()
+        val empty = configset("1942280" to "\"template\" \"empty.vdf\"")
+        val touch = File(d, SteamTouchConfig.CONFIGSET).apply { writeText(empty) }
+        val pad = File(d, "configset_controller_xbox360.vdf").apply { writeText(empty) }
+        d.listFiles()?.filter(SteamInputOverride::isGamepadConfigSet)?.forEach {
+            it.writeText(SteamInputOverride.withoutEmptyTemplateEntry(it.readText(), "1942280"))
+        }
+        assertEquals(empty, touch.readText())
+        assertFalse(pad.readText().contains("1942280"))
+        d.listFiles()?.forEach { it.delete() }
+        d.delete()
     }
 }
