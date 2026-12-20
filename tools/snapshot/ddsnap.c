@@ -694,26 +694,34 @@ static long inject(pid_t tid, long nr, long a0, long a1, long a2, long a3) {
   // the signal queued back afterwards, so neither the call's result nor the signal is lost.
   siginfo_t held[8];
   int nheld = 0, stepped = 0;
+  const char *failed = NULL;
   for (int attempt = 0; attempt < 8 && !stepped; attempt++) {
-    if (regs_set(tid, NT_PRSTATUS, &regs, sizeof(regs)) != 0) die("set regs of %d", tid);
+    if (regs_set(tid, NT_PRSTATUS, &regs, sizeof(regs)) != 0) {
+      failed = "set regs";
+      break;
+    }
     int status;
     stepped = step_stopped(tid, &status);
     if (stepped < 0) {
-      int err = errno;
-      if (regs_set(tid, NT_PRSTATUS, &saved, sizeof(saved)) != 0) die("restore regs of %d", tid);
-      die("thread %d could not be stepped during a call: %s", tid, strerror(err));
+      failed = "single-step";
+      break;
     }
     if (!stepped && ptrace(PTRACE_GETSIGINFO, tid, 0, &held[nheld]) == 0) nheld++;
   }
   struct user_pt_regs after;
-  if (regs_get(tid, NT_PRSTATUS, &after, sizeof(after)) != 0) die("regs of %d", tid);
-  if (regs_set(tid, NT_PRSTATUS, &saved, sizeof(saved)) != 0) die("restore regs of %d", tid);
+  if (!failed && regs_get(tid, NT_PRSTATUS, &after, sizeof(after)) != 0) failed = "read regs";
+  int error = errno;
+  if (regs_set(tid, NT_PRSTATUS, &saved, sizeof(saved)) != 0) {
+    failed = "restore regs";
+    error = errno;
+  }
   // A signal a kill or tgkill sent cannot be queued from another process with its siginfo; tgkill keeps it
   // pending, with this process named as its sender.
   for (int i = 0; i < nheld; i++)
     if (syscall(SYS_rt_tgsigqueueinfo, target, tid, held[i].si_signo, &held[i]) != 0 &&
         syscall(SYS_tgkill, target, tid, held[i].si_signo) != 0)
       say("thread %d: signal %d could not be given back: %s", tid, held[i].si_signo, strerror(errno));
+  if (failed) die("thread %d: could not %s during a call: %s", tid, failed, strerror(error));
   return stepped ? (long)after.regs[0] : -EINTR;
 }
 

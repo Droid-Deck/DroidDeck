@@ -7,6 +7,46 @@ import unittest
 
 SNAPSHOT = Path(__file__).resolve().parents[1] / "snapshot"
 
+INTERRUPTED_CALL = r"""
+#define main ddsnap_main
+#include "ddsnap.c"
+#undef main
+
+static volatile sig_atomic_t attempts, restored;
+
+long __wrap_ptrace(int request, pid_t tid, long addr, void *data) {
+  switch (request) {
+    case PTRACE_GETREGSET: memset(((struct iovec *)data)->iov_base, 0, sizeof(struct user_pt_regs)); break;
+    case PTRACE_SETREGSET: restored = ((struct user_pt_regs *)((struct iovec *)data)->iov_base)->pc == 0; break;
+    case PTRACE_GETSIGMASK: *(uint64_t *)data = 0; break;
+    case PTRACE_SINGLESTEP:
+      if (++attempts == 2) { errno = EIO; return -1; }
+      break;
+    case PTRACE_GETSIGINFO:
+      *(siginfo_t *)data = (siginfo_t){.si_signo = SIGTRAP, .si_code = SI_USER};
+      ((siginfo_t *)data)->si_pid = getpid();
+      break;
+    default: _exit(4);
+  }
+  return 0;
+}
+
+pid_t __wrap_waitpid(pid_t tid, int *status, int options) {
+  *status = (SIGTRAP << 8) | 0x7f;
+  return tid;
+}
+
+static void received(int sig) { _exit(restored && attempts == 2 ? 0 : 5); }
+
+int main(void) {
+  target = getpid();
+  svc_addr = 4;
+  signal(SIGTRAP, received);
+  inject(target, SYS_getpid, 0, 0, 0, 0);
+  return 6;
+}
+"""
+
 HARNESS = r"""
 #define _GNU_SOURCE
 #include <sys/ptrace.h>
@@ -70,6 +110,19 @@ int main(int argc, char **argv) {
 
 @unittest.skipUnless(sys.platform == "linux" and shutil.which("cc"), "needs a native Linux compiler")
 class DdsnapStepTest(unittest.TestCase):
+    def test_interrupted_call_gives_back_the_signal_if_the_next_step_fails(self):
+        from tools.tests.test_usr2_preload import runner
+
+        cc, prefix = runner()
+        if cc is None:
+            self.skipTest("no aarch64 compiler and runner")
+        with tempfile.TemporaryDirectory() as tmp:
+            exe = Path(tmp) / "interrupted"
+            subprocess.run([cc, "-O1", "-w", "-I", str(SNAPSHOT),
+                            "-Wl,--wrap=ptrace,--wrap=waitpid", "-x", "c", "-", "-o", str(exe)],
+                           input=INTERRUPTED_CALL, text=True, check=True)
+            subprocess.run([*prefix, exe], timeout=15, check=True)
+
     def test_step_preserves_the_handler_and_original_thread_mask(self):
         import signal
 
