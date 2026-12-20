@@ -19,8 +19,11 @@ Each pass reads four things:
   `/sys/block/zram0/mm_stat` (bounded to 1.2:1–6:1, 2.5:1 before 64 MiB has been stored).
   Disk swap is not counted as room: paging to storage is what causes long stalls.
 
-The monitor sleeps five seconds between passes while more than two fifths of RAM is available
-and memory is steady, and one second otherwise.
+The monitor sleeps five seconds between passes while at least two fifths of RAM is available
+and memory is steady, and one second otherwise. After first detecting a running Steam game,
+it also samples once per second for 90 seconds, even while free memory is high. That gives
+the existing fall-rate policy an earlier sample during startup allocation bursts. The process
+scan still runs at most every five seconds; reclaim thresholds and process selection stay the same.
 
 ## Levels
 

@@ -541,6 +541,7 @@ class SessionService : Service() {
         try {
             GraphicsReport.finish(dir)
             SessionArtifacts.collect(this, dir, "session stopped", steamArch)
+            SessionArtifacts.prune(this)
         } finally {
             SessionPaths.release(this, dir)
         }
