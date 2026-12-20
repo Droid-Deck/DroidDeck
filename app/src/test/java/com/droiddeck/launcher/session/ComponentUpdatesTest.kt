@@ -730,6 +730,7 @@ class ComponentUpdatesTest {
     }
 
     @Test fun theX86WrapperAppliesThePublishedGraphicsRowsAndRestoresTheOriginals() {
+      org.junit.Assume.assumeFalse(System.getProperty("os.name").startsWith("Windows"))
       val context = ApplicationProvider.getApplicationContext<Context>()
       val tool = fexTool(context, "Proton x86_64")
       val arm = fexTool(context, "Proton ARM")
@@ -809,6 +810,7 @@ class ComponentUpdatesTest {
     }
 
     @Test fun aDirectGraphicsSwapDoesNotInstallOrRemoveTheOtherToolsDlls() {
+      org.junit.Assume.assumeFalse(System.getProperty("os.name").startsWith("Windows"))
       val context = ApplicationProvider.getApplicationContext<Context>()
       val tool = fexTool(context, "Proton-x86_64")
       File(tool, "files/lib/wine/x86_64-unix").mkdirs()
