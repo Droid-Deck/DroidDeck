@@ -29,6 +29,14 @@ state() {
     fi
 }
 
+supported_runtime() {
+    # The nested Wayland backend can lack QPainter even in newer KWin builds.
+    for package in kwin-wayland libkwin6; do
+        installed=$(dpkg-query -W -f='${db:Status-Status} ${Version}' "$package" 2>/dev/null) || return 1
+        [ "$installed" = "installed 4:6.6.7-0ubuntu0.1+droiddeck1" ] || return 1
+    done
+}
+
 plasma_entry() {
     if [ -e "$config/autostart/$name" ] || [ -L "$config/autostart/$name" ]; then
         echo "This user has a custom Plasma autostart entry: $config/autostart/$name" >&2
@@ -62,6 +70,10 @@ plasma_entry() {
 
 case "${1:-}" in
     --prepare)
+        # A split desktop can clear DD_VKBRIDGE for clients while KWin still uses the bridge.
+        [ "${DD_VKBRIDGE:-0}" = 0 ] && [ -z "${VKBRIDGE_SOCKET:-}" ] &&
+            [ -z "${DD_VKBRIDGE_FALLBACK_ICD:-}" ] && [ "${DD_XWAYLAND_PANVK_ROUTE:-0}" = 0 ] || exit 1
+        supported_runtime || exit 1
         dir=${XDG_RUNTIME_DIR:?}/droiddeck-qpainter/autostart
         umask 077
         mkdir -p -- "$dir"
@@ -80,6 +92,9 @@ case "${1:-}" in
         if [ "$1" = disable ]; then
             if [ "$current" = enabled ]; then rm -f -- "$hook"; fi
             echo "Disabled. Restart KDE to use the configured compositor."
+        elif ! supported_runtime; then
+            echo "This KWin build has no verified nested QPainter support. Kept the saved preference." >&2
+            exit 1
         elif [ "$current" = enabled ]; then
             echo "Already enabled for this KDE user."
         else
@@ -89,7 +104,7 @@ case "${1:-}" in
             trap 'rm -f -- "$temp"' EXIT
             hook_contents > "$temp"
             ln -T -- "$temp" "$hook" 2>/dev/null || [ "$(state)" = enabled ]
-            echo "Enabled. Restart KDE to use QPainter."
+            echo "Enabled. Turn off MaliBridge and restart KDE to use QPainter."
         fi
         ;;
     *) echo "Usage: droiddeck-kwin-qpainter {status|enable|disable}" >&2; exit 2 ;;
