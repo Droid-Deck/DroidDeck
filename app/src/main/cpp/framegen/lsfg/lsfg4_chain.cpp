@@ -564,11 +564,13 @@ void Lsfg4Chain::SetTarget(const Device& device_, size_t generation_count, size_
     if (slot >= LSFG_GENERATION_SLOTS) return;
     Target& entry = generation_targets[slot][target];
     if (entry.view == view) return;
+    if (entry.sets[0] == VK_NULL_HANDLE) entry.sets = AllocateSets(*Pass(404));
+    if (entry.sets[0] == VK_NULL_HANDLE) {
+        LSFG4_LOGE("no descriptor sets for generation target %u", target);
+        return;
+    }
     entry.view = view;
-    const LsfgPass* pass = Pass(404);
-    if (entry.sets[0] == VK_NULL_HANDLE) entry.sets = AllocateSets(*pass);
     for (uint32_t parity = 0; parity < 2; ++parity) {
-        if (entry.sets[parity] == VK_NULL_HANDLE) continue;
         LsfgDescriptorWriter writer(entry.sets[parity]);
         writer.AddUniformBuffer(slot_constants[slot].Handle(), sizeof(Lsfg4Constants))
             .AddSampler(sampler_border)
