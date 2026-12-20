@@ -155,6 +155,8 @@ Lsfg4Chain::Lsfg4Chain(const Device& device_, const LsfgShaders& shaders_, VkExt
     const uint32_t smaller = std::min(flow.width, flow.height);
     levels = MAX_LEVELS;
     while (levels > 1 && ShiftCeil(smaller, levels + 1) < 2) --levels;
+    // The coarsest level is a few pixels across: it costs its ~30 passes' fixed overhead and adds little.
+    if (levels > 2) --levels;
 
     descriptor_pool = CreatePool(device_);
     if (descriptor_pool == VK_NULL_HANDLE) return;

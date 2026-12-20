@@ -24,6 +24,9 @@ constexpr uint64_t kTelemetryInterval = 120;
 constexpr float kFlowScaleMin   = 0.25f;
 constexpr float kFlowScaleMax   = 1.0f;
 constexpr float kFlowScaleSteps = 20.0f;
+// On an Adreno 740 at 348 MHz LSFG 4's analysis takes 15.2 ms per real frame at 60% motion and
+// 6.7 ms at 30% with the coarsest level dropped.
+constexpr float kLsfg4FlowScaleMax = 0.30f;
 
 VkImageMemoryBarrier makeTransition(VkImage image, VkAccessFlags srcAccess,
                                     VkAccessFlags dstAccess, VkImageLayout oldLayout,
@@ -164,10 +167,11 @@ void Engine::setGuestExtent(uint32_t width, uint32_t height) {
 }
 
 float Engine::effectiveFlowScale(uint32_t width) const {
-    if (width == 0 || peakGuestExtent_.width == 0) return flowScale_;
+    const float preset = wantLsfg4() ? std::min(flowScale_, kLsfg4FlowScaleMax) : flowScale_;
+    if (width == 0 || peakGuestExtent_.width == 0) return preset;
     const float ratio = (float)peakGuestExtent_.width / (float)width;
     const float stepped = std::ceil(ratio * kFlowScaleSteps) / kFlowScaleSteps;
-    return std::clamp(std::min(stepped, flowScale_), kFlowScaleMin, kFlowScaleMax);
+    return std::clamp(std::min(stepped, preset), kFlowScaleMin, kFlowScaleMax);
 }
 
 bool Engine::needsRebuild(uint32_t width, uint32_t height, VkFormat format) const {
@@ -204,7 +208,7 @@ bool Engine::prepare(uint32_t width, uint32_t height, VkFormat format) {
         return chain_ && chain_->Valid();
     }
 
-    const float scale = effectiveFlowScale(width);
+    float scale = effectiveFlowScale(width);
 
     if (!npu_.detach()) {
         (void)chain_.release();
@@ -223,6 +227,7 @@ bool Engine::prepare(uint32_t width, uint32_t height, VkFormat format) {
             LSFG_LOGW("LSFG 4 chain build failed at %ux%u; running LSFG 3.1", width, height);
             chain4_.reset();
             lsfg4Failed_ = true;
+            scale = effectiveFlowScale(width);
         }
     }
     if (!built4_) {
