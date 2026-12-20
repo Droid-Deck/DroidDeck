@@ -647,7 +647,7 @@
     <string name="perf_menu_fan_off_hint">Το Game Space ενεργοποιεί τον ανεμιστήρα όσο το DroidDeck είναι ανοιχτό. Αυτό τον κρατά κλειστό στην αρχική οθόνη και στα μενού του Steam. Η ρύθμιση ανεμιστήρα του Game Space ισχύει ξανά μόλις ξεκινήσει ένα παιχνίδι.</string>
     <string name="perf_fixes">Διορθώσεις συνεδρίας</string>
     <string name="perf_sysmem">Turnip: απόδοση sysmem</string>
-    <string name="perf_sysmem_hint">Ισχύει για το πρόγραμμα-πελάτη Steam και τα παιχνίδια. Απαιτείται σε Adreno 710/720/722.</string>
+    <string name="perf_sysmem_hint">Ισχύει για τις συνεδρίες, όχι για τα παιχνίδια. Απαιτείται σε Adreno 710/720.</string>
     <string name="perf_xalia">Παράβλεψη του βοηθού xalia του Steam</string>
     <string name="perf_fastsync">droiddeck-ntsync</string>
     <string name="perf_fastsync_hint">Ένα υποκατάστατο σε επίπεδο χρήστη για το πρόγραμμα οδήγησης ntsync του Linux. Όσο είναι ενεργό, το Proton το χρησιμοποιεί αντί για το droiddeck-esync και το droiddeck-fsync. Λειτουργεί με Proton Experimental ARM64, GE-Proton και proton-cachyos. Εφαρμόζεται στην επόμενη συνεδρία.</string>
@@ -4038,13 +4038,6 @@
     <string name="setup_clear_cached">Κλείσιμο εφαρμογών στην προσωρινή μνήμη πριν από τη συνεδρία</string>
     <string name="setup_clear_cached_hint">Όταν ξεκινά μια συνεδρία, το DroidDeck κλείνει τις εφαρμογές που το Android κρατά στο παρασκήνιο, ώστε το παιχνίδι να έχει περισσότερη μνήμη. Ο Ασύρματος εντοπισμός σφαλμάτων πρέπει να είναι ενεργός.</string>
     <string name="setup_clear_cached_unpaired">Απαιτεί σύζευξη του DroidDeck με τον Ασύρματο εντοπισμό σφαλμάτων (Σύζευξη, παρακάτω).</string>
-    <string name="setup_memory_hud">Ένδειξη μνήμης</string>
-    <string name="setup_memory_hud_hint">Μνήμη και swap σε χρήση, στην οθόνη της συνεδρίας. Με την επιλογή «Για προχωρημένους» χωρίζεται σε παιχνίδι, DroidDeck, Android και GPU.</string>
-    <string name="setup_memory_hud_simple">Απλή</string>
-    <string name="setup_memory_hud_advanced">Για προχωρημένους</string>
-    <string name="memory_hud_simple">RAM %1$s/%2$s GB · swap %3$s/%4$s GB</string>
-    <string name="memory_hud_split">παιχνίδι %1$s · DroidDeck %2$s · Android %3$s GB</string>
-    <string name="memory_hud_gpu">GPU %1$s GB</string>
     <string name="setup_bg_limit">Εφαρμογές παρασκηνίου κατά τη συνεδρία</string>
     <string name="setup_bg_limit_hint">Όσο εκτελείται μια συνεδρία, το Android κρατά στην προσωρινή μνήμη το πολύ τόσες εφαρμογές και κλείνει τις υπόλοιπες, ώστε το παιχνίδι να πάρει τη μνήμη τους. Το DroidDeck επαναφέρει το όριο όπως ήταν όταν τελειώσει η συνεδρία. Ο Ασύρματος εντοπισμός σφαλμάτων πρέπει να είναι ενεργός.</string>
     <string name="setup_bg_limit_4">Το πολύ 4</string>

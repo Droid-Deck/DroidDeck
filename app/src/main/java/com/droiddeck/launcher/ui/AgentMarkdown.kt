@@ -2,6 +2,7 @@ package com.droiddeck.launcher.ui
 
 import android.content.Context
 import android.content.Intent
+import android.graphics.Paint
 import android.net.Uri
 import android.text.Selection
 import android.text.Spannable
@@ -22,8 +23,11 @@ import com.droiddeck.launcher.R
 import io.noties.markwon.AbstractMarkwonPlugin
 import io.noties.markwon.Markwon
 import io.noties.markwon.MarkwonConfiguration
+import io.noties.markwon.MarkwonSpansFactory
 import io.noties.markwon.MarkwonVisitor
 import io.noties.markwon.core.MarkwonTheme
+import io.noties.markwon.core.spans.CodeBlockSpan
+import io.noties.markwon.core.spans.CodeSpan
 import io.noties.markwon.ext.strikethrough.StrikethroughPlugin
 import io.noties.markwon.ext.tables.TableAwareMovementMethod
 import io.noties.markwon.ext.tables.TablePlugin
@@ -35,7 +39,10 @@ import org.commonmark.ext.gfm.tables.TableCell
 import org.commonmark.ext.gfm.tables.TableHead
 import org.commonmark.ext.gfm.tables.TableRow
 import org.commonmark.node.AbstractVisitor
+import org.commonmark.node.Code
 import org.commonmark.node.CustomNode
+import org.commonmark.node.FencedCodeBlock
+import org.commonmark.node.IndentedCodeBlock
 import org.commonmark.node.Node
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -146,9 +153,8 @@ internal fun AgentMarkdown(text: String, modifier: Modifier) {
     val density = LocalDensity.current
     val textSize = with(density) { 15.sp.toPx() }
     val lineSpacing = with(density) { 3.sp.toPx() }
-    val renderer = remember(context, pal.primary2, pal.surfaceVariant, density) {
-        agentMarkdownRenderer(context, pal.primary2.toArgb(), pal.surfaceVariant.toArgb())
-    }
+    val theme = remember(context, pal.id, density) { AgentMarkdownTheme(context) }
+    val renderer = remember(theme) { agentMarkdownRenderer(context, theme) }
     val rendered = remember(renderer, text) { renderer.toMarkdown(text) }
     AndroidView(
         modifier = modifier,
@@ -162,12 +168,25 @@ internal fun AgentMarkdown(text: String, modifier: Modifier) {
             view.setLinkTextColor(pal.primary2.toArgb())
             view.setTextSize(android.util.TypedValue.COMPLEX_UNIT_PX, textSize)
             view.setLineSpacing(lineSpacing, 1f)
+            val codeBackground = pal.surfaceVariant.toArgb()
+            if (theme.codeBackground != codeBackground) {
+                theme.codeBackground = codeBackground
+                view.invalidate()
+            }
             setAgentMarkdown(view, renderer, rendered)
         },
     )
 }
 
-internal fun agentMarkdownRenderer(context: Context, linkColor: Int, codeBackground: Int): Markwon =
+internal class AgentMarkdownTheme(context: Context) : MarkwonTheme(MarkwonTheme.builderWithDefaults(context)) {
+    var codeBackground = 0
+
+    override fun getCodeBackgroundColor(paint: Paint) = codeBackground
+
+    override fun getCodeBlockBackgroundColor(paint: Paint) = codeBackground
+}
+
+internal fun agentMarkdownRenderer(context: Context, theme: AgentMarkdownTheme): Markwon =
     Markwon.builder(context)
         .usePlugin(StrikethroughPlugin.create())
         .usePlugin(TablePlugin.create(context))
@@ -204,8 +223,10 @@ internal fun agentMarkdownRenderer(context: Context, linkColor: Int, codeBackgro
                 builder.append(text)
             }
 
-            override fun configureTheme(builder: MarkwonTheme.Builder) {
-                builder.linkColor(linkColor).codeBackgroundColor(codeBackground)
+            override fun configureSpansFactory(builder: MarkwonSpansFactory.Builder) {
+                builder.setFactory(Code::class.java) { _, _ -> CodeSpan(theme) }
+                builder.setFactory(FencedCodeBlock::class.java) { _, _ -> CodeBlockSpan(theme) }
+                builder.setFactory(IndentedCodeBlock::class.java) { _, _ -> CodeBlockSpan(theme) }
             }
 
             override fun configureConfiguration(builder: MarkwonConfiguration.Builder) {

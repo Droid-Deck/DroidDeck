@@ -647,7 +647,7 @@
     <string name="perf_menu_fan_off_hint">Game Space kjører viften når DroidDeck er åpen. Dette holder den av på startskjermen og i Steams menyer. Viftevalget i Game Space gjelder igjen når et spill starter.</string>
     <string name="perf_fixes">Sesjonsfikser</string>
     <string name="perf_sysmem">Turnip: sysmem-rendering</string>
-    <string name="perf_sysmem_hint">Gjelder Steam-klienten og spill. Påkrevd på Adreno 710/720/722.</string>
+    <string name="perf_sysmem_hint">Gjelder økter, ikke spill. Påkrevd på Adreno 710/720.</string>
     <string name="perf_xalia">Hopp over Steams xalia-hjelper</string>
     <string name="perf_fastsync">droiddeck-ntsync</string>
     <string name="perf_fastsync_hint">En erstatning i brukerrom for Linux-driveren ntsync. Mens dette er på, bruker Proton den i stedet for droiddeck-esync og droiddeck-fsync. Fungerer med Proton Experimental ARM64, GE-Proton og proton-cachyos. Gjelder fra neste sesjon.</string>
@@ -4038,13 +4038,6 @@
     <string name="setup_clear_cached">Lukk bufrede apper før en sesjon</string>
     <string name="setup_clear_cached_hint">Når en sesjon starter, lukker DroidDeck appene Android holder parkert i bakgrunnen, slik at spillet får mer minne. Trådløs feilsøking må være på.</string>
     <string name="setup_clear_cached_unpaired">Krever at DroidDeck er paret med trådløs feilsøking (Koble sammen, nedenfor).</string>
-    <string name="setup_memory_hud">Minnevisning</string>
-    <string name="setup_memory_hud_hint">Minne og swap i bruk, på sesjonsskjermen. Avansert fordeler det på spillet, DroidDeck, Android og GPU-en.</string>
-    <string name="setup_memory_hud_simple">Enkel</string>
-    <string name="setup_memory_hud_advanced">Avansert</string>
-    <string name="memory_hud_simple">RAM %1$s/%2$s GB · swap %3$s/%4$s GB</string>
-    <string name="memory_hud_split">spill %1$s · DroidDeck %2$s · Android %3$s GB</string>
-    <string name="memory_hud_gpu">GPU %1$s GB</string>
     <string name="setup_bg_limit">Bakgrunnsapper under en sesjon</string>
     <string name="setup_bg_limit_hint">Mens en sesjon kjører, holder Android høyst så mange apper i hurtiglageret og lukker resten, slik at spillet får minnet deres. DroidDeck setter grensen tilbake slik den var når sesjonen avsluttes. Trådløs feilsøking må være på.</string>
     <string name="setup_bg_limit_4">Høyst 4</string>

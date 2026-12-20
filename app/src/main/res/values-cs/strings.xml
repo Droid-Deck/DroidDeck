@@ -651,7 +651,7 @@
     <string name="perf_menu_fan_off_hint">Game Space spouští ventilátor, kdykoli je DroidDeck otevřený. Tato volba ho nechá vypnutý na domovské obrazovce a v nabídkách Steamu. Nastavení ventilátoru v Game Space platí znovu, jakmile začne hra.</string>
     <string name="perf_fixes">Opravy relace</string>
     <string name="perf_sysmem">Turnip: vykreslování sysmem</string>
-    <string name="perf_sysmem_hint">Platí pro klienta Steam i hry. Vyžadováno na Adreno 710/720/722.</string>
+    <string name="perf_sysmem_hint">Platí pro relace, ne pro hry. Vyžadováno na Adreno 710/720.</string>
     <string name="perf_xalia">Vynechat Steamova pomocníka xalia</string>
     <string name="perf_fastsync">droiddeck-ntsync</string>
     <string name="perf_fastsync_hint">Uživatelská náhrada linuxového ovladače ntsync. Když je zapnuto, Proton ho používá místo droiddeck-esync a droiddeck-fsync. Funguje s Proton Experimental ARM64, GE-Proton a proton-cachyos. Použije se od příští relace.</string>
@@ -4118,13 +4118,6 @@
     <string name="setup_clear_cached">Zavřít aplikace v mezipaměti před relací</string>
     <string name="setup_clear_cached_hint">Při spuštění relace DroidDeck zavře aplikace, které Android drží na pozadí, aby hra měla více paměti. Musí být zapnuté Bezdrátové ladění.</string>
     <string name="setup_clear_cached_unpaired">Vyžaduje DroidDeck spárovaný přes Bezdrátové ladění (Spárovat, níže).</string>
-    <string name="setup_memory_hud">Ukazatel paměti</string>
-    <string name="setup_memory_hud_hint">Využitá paměť a swap na obrazovce relace. Pokročilé zobrazení ji rozdělí na hru, DroidDeck, Android a GPU.</string>
-    <string name="setup_memory_hud_simple">Jednoduché</string>
-    <string name="setup_memory_hud_advanced">Pokročilé</string>
-    <string name="memory_hud_simple">RAM %1$s/%2$s GB · swap %3$s/%4$s GB</string>
-    <string name="memory_hud_split">hra %1$s · DroidDeck %2$s · Android %3$s GB</string>
-    <string name="memory_hud_gpu">GPU %1$s GB</string>
     <string name="setup_bg_limit">Aplikace na pozadí během relace</string>
     <string name="setup_bg_limit_hint">Během relace Android ponechá v mezipaměti nejvýše tolik aplikací a ostatní zavře, aby hra dostala jejich paměť. Po skončení relace DroidDeck vrátí limit na původní hodnotu. Musí být zapnuté Bezdrátové ladění.</string>
     <string name="setup_bg_limit_4">Nejvýše 4</string>

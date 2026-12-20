@@ -647,7 +647,7 @@
     <string name="perf_menu_fan_off_hint">Game Space laat de ventilator draaien zolang DroidDeck open is. Hiermee blijft hij uit op het startscherm en in de menu\'s van Steam. Zodra een game start, geldt de ventilatorinstelling van Game Space weer.</string>
     <string name="perf_fixes">Sessiefixes</string>
     <string name="perf_sysmem">Turnip: sysmem-rendering</string>
-    <string name="perf_sysmem_hint">Geldt voor de Steam-client en games. Vereist op Adreno 710/720/722.</string>
+    <string name="perf_sysmem_hint">Geldt voor sessies, niet voor games. Vereist op Adreno 710/720.</string>
     <string name="perf_xalia">Sla de xalia-helper van Steam over</string>
     <string name="perf_fastsync">droiddeck-ntsync</string>
     <string name="perf_fastsync_hint">Een userspace-vervanger voor de ntsync-driver van Linux. Terwijl dit aan staat, gebruikt Proton dit in plaats van droiddeck-esync en droiddeck-fsync. Werkt met Proton Experimental ARM64, GE-Proton en proton-cachyos. Geldt vanaf de volgende sessie.</string>
@@ -4036,13 +4036,6 @@
     <string name="setup_clear_cached">Gecachete apps sluiten voor een sessie</string>
     <string name="setup_clear_cached_hint">Als een sessie start, sluit DroidDeck de apps die Android op de achtergrond geparkeerd houdt, zodat de game meer geheugen heeft. Draadloos debuggen moet aanstaan.</string>
     <string name="setup_clear_cached_unpaired">DroidDeck moet gekoppeld zijn met Draadloos debuggen (Koppelen, hieronder).</string>
-    <string name="setup_memory_hud">Geheugenweergave</string>
-    <string name="setup_memory_hud_hint">Gebruikt geheugen en swap, op het sessiescherm. Geavanceerd verdeelt het over de game, DroidDeck, Android en de GPU.</string>
-    <string name="setup_memory_hud_simple">Eenvoudig</string>
-    <string name="setup_memory_hud_advanced">Geavanceerd</string>
-    <string name="memory_hud_simple">RAM %1$s/%2$s GB · swap %3$s/%4$s GB</string>
-    <string name="memory_hud_split">game %1$s · DroidDeck %2$s · Android %3$s GB</string>
-    <string name="memory_hud_gpu">GPU %1$s GB</string>
     <string name="setup_bg_limit">Achtergrond-apps tijdens een sessie</string>
     <string name="setup_bg_limit_hint">Tijdens een sessie houdt Android maximaal dit aantal apps in de cache en sluit de rest, zodat de game hun geheugen krijgt. DroidDeck zet de limiet terug zoals hij was als de sessie eindigt. Draadloos debuggen moet aanstaan.</string>
     <string name="setup_bg_limit_4">Maximaal 4</string>

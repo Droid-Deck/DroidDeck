@@ -645,7 +645,7 @@
     <string name="perf_menu_fan_off_hint">Game Space는 DroidDeck이 열려 있으면 팬을 돌립니다. 이 옵션은 홈 화면과 Steam 메뉴에서 팬을 꺼 둡니다. 게임이 시작되면 Game Space의 팬 설정이 다시 적용됩니다.</string>
     <string name="perf_fixes">세션 수정</string>
     <string name="perf_sysmem">Turnip: sysmem 렌더링</string>
-    <string name="perf_sysmem_hint">Steam 클라이언트와 게임에 적용됩니다. Adreno 710/720/722에 필수입니다.</string>
+    <string name="perf_sysmem_hint">세션에 적용되며 게임에는 적용되지 않습니다. Adreno 710/720에 필수입니다.</string>
     <string name="perf_xalia">Steam의 xalia 도우미 건너뛰기</string>
     <string name="perf_fastsync">droiddeck-ntsync</string>
     <string name="perf_fastsync_hint">Linux ntsync 드라이버를 사용자 공간에서 대신하는 기능입니다. 켜져 있으면 Proton이 droiddeck-esync와 droiddeck-fsync 대신 이 기능을 사용합니다. Proton Experimental ARM64, GE-Proton 및 proton-cachyos에서 작동합니다. 다음 세션에 적용됩니다.</string>
@@ -4008,13 +4008,6 @@
     <string name="setup_clear_cached">세션 전에 캐시된 앱 닫기</string>
     <string name="setup_clear_cached_hint">세션이 시작될 때 Android가 백그라운드에 보관 중인 앱을 닫아 게임이 메모리를 더 쓸 수 있게 합니다. 무선 디버깅이 켜져 있어야 합니다.</string>
     <string name="setup_clear_cached_unpaired">DroidDeck을 무선 디버깅과 페어링해야 합니다(아래 페어링).</string>
-    <string name="setup_memory_hud">메모리 표시</string>
-    <string name="setup_memory_hud_hint">사용 중인 메모리와 스왑을 세션 화면에 표시합니다. 고급에서는 게임, DroidDeck, Android, GPU로 나눠 보여 줍니다.</string>
-    <string name="setup_memory_hud_simple">간단</string>
-    <string name="setup_memory_hud_advanced">고급</string>
-    <string name="memory_hud_simple">RAM %1$s/%2$s GB · 스왑 %3$s/%4$s GB</string>
-    <string name="memory_hud_split">게임 %1$s · DroidDeck %2$s · Android %3$s GB</string>
-    <string name="memory_hud_gpu">GPU %1$s GB</string>
     <string name="setup_bg_limit">세션 중 백그라운드 앱</string>
     <string name="setup_bg_limit_hint">세션이 실행되는 동안 Android가 캐시에 두는 앱을 이 개수까지로 제한하고 나머지는 닫아 게임이 그 메모리를 쓰게 합니다. 세션이 끝나면 원래대로 돌아갑니다. 무선 디버깅이 켜져 있어야 합니다.</string>
     <string name="setup_bg_limit_4">최대 4개</string>

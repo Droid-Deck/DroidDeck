@@ -645,7 +645,7 @@
     <string name="perf_menu_fan_off_hint">Game Space menghidupkan kipas setiap kali DroidDeck dibuka. Pilihan ini memastikan kipas kekal mati pada skrin utama dan menu Steam. Tetapan kipas Game Space digunakan semula apabila permainan bermula.</string>
     <string name="perf_fixes">Pembetulan sesi</string>
     <string name="perf_sysmem">Turnip: rendering sysmem</string>
-    <string name="perf_sysmem_hint">Terpakai pada klien Steam dan permainan. Diperlukan pada Adreno 710/720/722.</string>
+    <string name="perf_sysmem_hint">Terpakai pada sesi, bukan permainan. Diperlukan pada Adreno 710/720.</string>
     <string name="perf_xalia">Langkau pembantu xalia Steam</string>
     <string name="perf_fastsync">droiddeck-ntsync</string>
     <string name="perf_fastsync_hint">Pengganti ruang pengguna untuk pemacu ntsync Linux. Semasa ia hidup, Proton menggunakannya sebagai ganti droiddeck-esync dan droiddeck-fsync. Berfungsi dengan Proton Experimental ARM64, GE-Proton dan proton-cachyos. Berkuat kuasa pada sesi seterusnya.</string>
@@ -4006,13 +4006,6 @@
     <string name="setup_clear_cached">Tutup apl dalam cache sebelum sesi</string>
     <string name="setup_clear_cached_hint">Apabila sesi bermula, DroidDeck menutup apl yang disimpan Android di latar belakang supaya permainan mendapat lebih banyak memori. Debugging Wayarles mesti dihidupkan.</string>
     <string name="setup_clear_cached_unpaired">Memerlukan DroidDeck digandingkan dengan Debugging Wayarles (Gandingkan, di bawah).</string>
-    <string name="setup_memory_hud">Paparan memori</string>
-    <string name="setup_memory_hud_hint">Memori dan swap yang digunakan, pada skrin sesi. Lanjutan memecahkannya kepada permainan, DroidDeck, Android dan GPU.</string>
-    <string name="setup_memory_hud_simple">Ringkas</string>
-    <string name="setup_memory_hud_advanced">Lanjutan</string>
-    <string name="memory_hud_simple">RAM %1$s/%2$s GB · swap %3$s/%4$s GB</string>
-    <string name="memory_hud_split">permainan %1$s · DroidDeck %2$s · Android %3$s GB</string>
-    <string name="memory_hud_gpu">GPU %1$s GB</string>
     <string name="setup_bg_limit">Apl latar belakang semasa sesi</string>
     <string name="setup_bg_limit_hint">Semasa sesi berjalan, Android menyimpan paling banyak bilangan apl ini dalam cache dan menutup selebihnya, supaya permainan mendapat memori apl tersebut. DroidDeck memulihkan had seperti asal apabila sesi tamat. Debugging Wayarles mesti dihidupkan.</string>
     <string name="setup_bg_limit_4">Paling banyak 4</string>

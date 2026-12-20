@@ -645,7 +645,7 @@
     <string name="perf_menu_fan_off_hint">只要 DroidDeck 处于打开状态，游戏空间就会开启风扇。开启此项后，主屏幕和 Steam 菜单中风扇保持关闭。游戏开始后，游戏空间的风扇设置重新生效。</string>
     <string name="perf_fixes">会话修复</string>
     <string name="perf_sysmem">Turnip：sysmem 渲染</string>
-    <string name="perf_sysmem_hint">适用于 Steam 客户端和游戏。Adreno 710/720/722 必需。</string>
+    <string name="perf_sysmem_hint">适用于会话，不适用于游戏。Adreno 710/720 必需。</string>
     <string name="perf_xalia">跳过 Steam 的 xalia 助手</string>
     <string name="perf_fastsync">droiddeck-ntsync</string>
     <string name="perf_fastsync_hint">Linux ntsync 驱动的用户态替代品。开启时，Proton 使用它代替 droiddeck-esync 和 droiddeck-fsync。适用于 Proton Experimental ARM64、GE-Proton 和 proton-cachyos。将在下次会话生效。</string>
@@ -4012,13 +4012,6 @@
     <string name="setup_clear_cached">会话前关闭缓存的应用</string>
     <string name="setup_clear_cached_hint">会话开始时关闭 Android 留在后台的应用，让游戏有更多内存可用。需要开启无线调试。</string>
     <string name="setup_clear_cached_unpaired">需要先将 DroidDeck 与无线调试配对（见下方“配对”）。</string>
-    <string name="setup_memory_hud">内存读数</string>
-    <string name="setup_memory_hud_hint">在会话画面上显示已用内存和交换空间。高级模式会分别显示游戏、DroidDeck、Android 和 GPU。</string>
-    <string name="setup_memory_hud_simple">简单</string>
-    <string name="setup_memory_hud_advanced">高级</string>
-    <string name="memory_hud_simple">内存 %1$s/%2$s GB · 交换 %3$s/%4$s GB</string>
-    <string name="memory_hud_split">游戏 %1$s · DroidDeck %2$s · Android %3$s GB</string>
-    <string name="memory_hud_gpu">GPU %1$s GB</string>
     <string name="setup_bg_limit">会话期间的后台应用</string>
     <string name="setup_bg_limit_hint">会话运行期间，Android 最多缓存这么多个应用并关闭其余应用，让游戏使用它们的内存。会话结束后恢复原状。需要开启无线调试。</string>
     <string name="setup_bg_limit_4">最多 4 个</string>

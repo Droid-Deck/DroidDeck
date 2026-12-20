@@ -649,7 +649,7 @@
     <string name="perf_menu_fan_off_hint">Game Space enciende el ventilador siempre que DroidDeck está abierto. Esto lo mantiene apagado en la pantalla de inicio y los menús de Steam. La configuración del ventilador de Game Space vuelve a aplicarse cuando empieza un juego.</string>
     <string name="perf_fixes">Correcciones de sesión</string>
     <string name="perf_sysmem">Turnip: renderizado sysmem</string>
-    <string name="perf_sysmem_hint">Se aplica al cliente de Steam y a los juegos. Obligatorio en Adreno 710/720/722.</string>
+    <string name="perf_sysmem_hint">Se aplica a las sesiones, no a los juegos. Obligatorio en Adreno 710/720.</string>
     <string name="perf_xalia">Omitir el asistente xalia de Steam</string>
     <string name="perf_fastsync">droiddeck-ntsync</string>
     <string name="perf_fastsync_hint">Un sustituto en espacio de usuario del controlador ntsync de Linux. Mientras está activado, Proton lo usa en lugar de droiddeck-esync y droiddeck-fsync. Funciona con Proton Experimental ARM64, GE-Proton y proton-cachyos. Se aplica en la próxima sesión.</string>
@@ -4078,13 +4078,6 @@
     <string name="setup_clear_cached">Cerrar apps en caché antes de una sesión</string>
     <string name="setup_clear_cached_hint">Al iniciar una sesión, DroidDeck cierra las apps que Android mantiene en segundo plano para que el juego tenga más memoria. La Depuración inalámbrica debe estar activada.</string>
     <string name="setup_clear_cached_unpaired">DroidDeck debe estar vinculado con la Depuración inalámbrica (Vincular, abajo).</string>
-    <string name="setup_memory_hud">Indicador de memoria</string>
-    <string name="setup_memory_hud_hint">Memoria y swap en uso, en la pantalla de la sesión. Avanzado lo divide entre el juego, DroidDeck, Android y la GPU.</string>
-    <string name="setup_memory_hud_simple">Simple</string>
-    <string name="setup_memory_hud_advanced">Avanzado</string>
-    <string name="memory_hud_simple">RAM %1$s/%2$s GB · swap %3$s/%4$s GB</string>
-    <string name="memory_hud_split">juego %1$s · DroidDeck %2$s · Android %3$s GB</string>
-    <string name="memory_hud_gpu">GPU %1$s GB</string>
     <string name="setup_bg_limit">Apps en segundo plano durante una sesión</string>
     <string name="setup_bg_limit_hint">Mientras una sesión está en curso, Android mantiene en caché como máximo esta cantidad de apps y cierra las demás para que el juego use su memoria. DroidDeck restablece el límite anterior cuando termina la sesión. La Depuración inalámbrica debe estar activada.</string>
     <string name="setup_bg_limit_4">Como máximo 4</string>

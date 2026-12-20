@@ -647,7 +647,7 @@
     <string name="perf_menu_fan_off_hint">Game Space, DroidDeck açık olduğu sürece fanı çalıştırır. Bu seçenek fanı ana ekranda ve Steam menülerinde kapalı tutar. Bir oyun başladığında Game Space fan ayarı yeniden geçerli olur.</string>
     <string name="perf_fixes">Oturum düzeltmeleri</string>
     <string name="perf_sysmem">Turnip: sysmem işleme</string>
-    <string name="perf_sysmem_hint">Steam istemcisi ve oyunlar için geçerlidir. Adreno 710/720/722\'de gereklidir.</string>
+    <string name="perf_sysmem_hint">Oturumlar için geçerlidir, oyunlar için değil. Adreno 710/720\'de gereklidir.</string>
     <string name="perf_xalia">Steam\'in xalia yardımcısını atla</string>
     <string name="perf_fastsync">droiddeck-ntsync</string>
     <string name="perf_fastsync_hint">Linux ntsync sürücüsünün kullanıcı alanında çalışan bir yedeği. Açıkken Proton, droiddeck-esync ve droiddeck-fsync yerine bunu kullanır. Proton Experimental ARM64, GE-Proton ve proton-cachyos ile çalışır. Sonraki oturumda uygulanır.</string>
@@ -4035,13 +4035,6 @@
     <string name="setup_clear_cached">Oturumdan önce önbellekteki uygulamaları kapat</string>
     <string name="setup_clear_cached_hint">Bir oturum başladığında DroidDeck, Android\'in arka planda tuttuğu uygulamaları kapatır; böylece oyuna daha fazla bellek kalır. Kablosuz hata ayıklama açık olmalıdır.</string>
     <string name="setup_clear_cached_unpaired">DroidDeck\'in Kablosuz hata ayıklama ile eşlenmesi gerekir (Eşle, aşağıda).</string>
-    <string name="setup_memory_hud">Bellek göstergesi</string>
-    <string name="setup_memory_hud_hint">Oturum ekranında kullanılan bellek ve swap. Gelişmiş, bunu oyun, DroidDeck, Android ve GPU olarak ayırır.</string>
-    <string name="setup_memory_hud_simple">Basit</string>
-    <string name="setup_memory_hud_advanced">Gelişmiş</string>
-    <string name="memory_hud_simple">RAM %1$s/%2$s GB · swap %3$s/%4$s GB</string>
-    <string name="memory_hud_split">oyun %1$s · DroidDeck %2$s · Android %3$s GB</string>
-    <string name="memory_hud_gpu">GPU %1$s GB</string>
     <string name="setup_bg_limit">Oturum sırasında arka plan uygulamaları</string>
     <string name="setup_bg_limit_hint">Oturum sürerken Android önbellekte en fazla bu kadar uygulama tutar ve gerisini kapatır; böylece onların belleği oyuna kalır. Oturum bittiğinde DroidDeck sınırı eski haline getirir. Kablosuz hata ayıklama açık olmalıdır.</string>
     <string name="setup_bg_limit_4">En fazla 4</string>
