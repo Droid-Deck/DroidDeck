@@ -15,6 +15,7 @@ import android.window.OnBackInvokedDispatcher
 import com.droiddeck.launcher.input.XrGamepadInput
 import com.droiddeck.launcher.input.JoyCon
 import com.droiddeck.launcher.gpu.SteamVr
+import com.droiddeck.launcher.session.SessionFiles
 import com.droiddeck.launcher.session.SessionService
 import com.droiddeck.launcher.session.SessionState
 import com.droiddeck.launcher.wayland.CompositorHost
@@ -209,6 +210,10 @@ open class AndroidXrActivity : NativeActivity() {
             steamVrStarted = true
             Thread({
                 try {
+                    if (!SessionFiles.xrGuestReady(this)) {
+                        if (!closing) leaveXr(getString(R.string.session_graphics_runtime_failed), sessionAlive())
+                        return@Thread
+                    }
                     val started = synchronized(steamVrLock) {
                         if (closing || !sessionAlive()) false else {
                             steamVrOwner = this

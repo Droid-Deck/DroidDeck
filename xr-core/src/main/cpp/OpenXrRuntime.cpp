@@ -368,7 +368,8 @@ private:
     XrAction primary_ = XR_NULL_HANDLE, secondary_ = XR_NULL_HANDLE, menu_ = XR_NULL_HANDLE;
     XrAction triggerTouch_ = XR_NULL_HANDLE, stickTouch_ = XR_NULL_HANDLE, primaryTouch_ = XR_NULL_HANDLE;
     XrAction secondaryTouch_ = XR_NULL_HANDLE, thumbrestTouch_ = XR_NULL_HANDLE;
-    DroidDeckXrHand inputs_[2]{};
+    std::array<DroidDeckXrHand, 2> inputs_{};
+    std::array<MenuActionValidity, 2> actionValidity_{};
     PFN_xrConvertTimeToTimespecTimeKHR convertTime_ = nullptr;
     bool timespecSupported_ = false;
     PFN_xrPerfSettingsSetPerformanceLevelEXT setPerformance_ = nullptr;
@@ -1106,7 +1107,7 @@ private:
         else menuPointer_.cancel([&](int action, float x, float y) { callbacks_->menuPointer(action, x, y); });
         auto guestInput = handPacket_;
         menuInput_.filter(guestInput, packet, menuLifecycle_.capturing(), joyConsReady,
-            {(joyCons[0] & kJoyConStickReleased) != 0, (joyCons[kJoyConSnapshotStride] & kJoyConStickReleased) != 0});
+            {(joyCons[0] & kJoyConStickReleased) != 0, (joyCons[kJoyConSnapshotStride] & kJoyConStickReleased) != 0}, actionValidity_);
         if (!inputAdapter_.publishInput(guestInput)) throw std::runtime_error("Hand input publication failed");
         uint32_t sequence = __atomic_load_n(&tracking_->seq, __ATOMIC_RELAXED);
         __atomic_store_n(&tracking_->seq, sequence | 1u, __ATOMIC_SEQ_CST);
@@ -1373,6 +1374,7 @@ private:
                         }
                     }
                 } else if (state_ == XR_SESSION_STATE_STOPPING) {
+                    if (menuLifecycle_.closing()) closeMenu(500);
                     check(xrEndSession(session_), "xrEndSession"); running_ = false;
                     if (quitRequested_) exit_ = true;
                 } else if (state_ == XR_SESSION_STATE_EXITING || state_ == XR_SESSION_STATE_LOSS_PENDING) exit_ = true;
@@ -1430,6 +1432,8 @@ private:
         const auto joyCons = inputPolicy_ != "controllers" && state_ == XR_SESSION_STATE_FOCUSED
             ? callbacks_->joyConState(joyConsReady) : JoyConSnapshot{};
         sampleHands(frameState.predictedDisplayTime, joyCons, joyConsReady);
+        inputs_ = {};
+        actionValidity_ = {};
         if (!handMode_ && state_ == XR_SESSION_STATE_FOCUSED && !neutralFrames_) {
             for (int hand = 0; hand < 2; hand++) {
                 XrActionStateGetInfo get{XR_TYPE_ACTION_STATE_GET_INFO}; get.action = grip_; get.subactionPath = hands_[hand];
@@ -1438,15 +1442,17 @@ private:
                 check(xrLocateSpace(handSpaces_[hand], world_, frameState.predictedDisplayTime, &handLocations_[hand]), "hand pose");
                 get.action = trigger_;
                 XrActionStateFloat trigger{XR_TYPE_ACTION_STATE_FLOAT}; check(xrGetActionStateFloat(session_, &get, &trigger), "trigger state");
+                actionValidity_[hand].trigger = trigger.isActive;
                 inputs_[hand].trigger = trigger.isActive ? trigger.currentState : 0;
                 get.action = squeeze_;
                 XrActionStateFloat squeeze{XR_TYPE_ACTION_STATE_FLOAT}; check(xrGetActionStateFloat(session_, &get, &squeeze), "squeeze state");
+                actionValidity_[hand].squeeze = squeeze.isActive;
                 inputs_[hand].squeeze = squeeze.isActive ? squeeze.currentState : 0;
                 get.action = stick_;
                 XrActionStateVector2f stick{XR_TYPE_ACTION_STATE_VECTOR2F}; check(xrGetActionStateVector2f(session_, &get, &stick), "stick state");
+                actionValidity_[hand].stick = stick.isActive;
                 inputs_[hand].stick[0] = stick.isActive ? stick.currentState.x : 0;
                 inputs_[hand].stick[1] = stick.isActive ? stick.currentState.y : 0;
-                inputs_[hand].buttons = 0;
                 const std::pair<XrAction, uint32_t> buttons[] = {
                     {stickClick_, DROIDDECK_XR_STICK_CLICK}, {primary_, DROIDDECK_XR_PRIMARY_CLICK},
                     {secondary_, DROIDDECK_XR_SECONDARY_CLICK}, {menu_, DROIDDECK_XR_MENU_CLICK},
@@ -1456,7 +1462,9 @@ private:
                 for (const auto &button : buttons) {
                     get.action = button.first;
                     XrActionStateBoolean value{XR_TYPE_ACTION_STATE_BOOLEAN}; check(xrGetActionStateBoolean(session_, &get, &value), "button state");
-                    if (value.isActive && value.currentState) inputs_[hand].buttons |= button.second;
+                    if (!value.isActive) continue;
+                    actionValidity_[hand].buttons |= button.second;
+                    if (value.currentState) inputs_[hand].buttons |= button.second;
                 }
             }
         }

@@ -200,6 +200,18 @@ class AuraXrMenuPresentationTest {
         } finally { KeyWindows.remove(content); popup.dismiss() }
     }
 
+    @Test fun shutdownReleasesTheDisplayEvenWhenPauseIsDelayed() {
+        val shown = open()
+        val id = shown.display.displayId
+        assertFalse(shown.detachSurface())
+        assertTrue(shown.detachSurface(1))
+        assertNull(activity.get().getSystemService(DisplayManager::class.java).getDisplay(id))
+        acknowledgeDetach(shown)
+        shown.close()
+        shadowOf(Looper.getMainLooper()).idle()
+        assertEquals(1, closes)
+    }
+
     @Test fun detachThenCloseIsIdempotentAndRemovesTheDisplay() {
         val shown = open()
         val id = shown.display.displayId

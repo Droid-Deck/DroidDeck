@@ -132,7 +132,9 @@ static void testGripLoss() {
         DroidDeckXrTracking packet{};
         packet.hands[0].active = active;
         packet.hands[0].trigger = trigger;
-        filter.filter(input, packet, open);
+        std::array<MenuActionValidity, 2> actions{};
+        actions[0].trigger = active;
+        filter.filter(input, packet, open, true, {}, actions);
         return packet.hands[0].trigger;
     };
     assert(sample(true, false, 1) == 0);
@@ -141,6 +143,39 @@ static void testGripLoss() {
     assert(sample(false, true, 1) == 0);
     assert(sample(false, true, 0) == 0);
     assert(sample(false, true, 1) == 1);
+}
+
+static void testInactiveActions() {
+    MenuInputSuppression filter;
+    auto input = droiddeck_xr_input_v2_neutral(1, 1);
+    input.flags = DROIDDECK_XR_INPUT_FOCUSED;
+    constexpr auto primary = DROIDDECK_XR_PRIMARY_CLICK;
+    constexpr auto secondary = DROIDDECK_XR_SECONDARY_CLICK;
+    const MenuActionValidity all{true, true, true, primary | secondary};
+    const auto sample = [&](bool open, MenuActionValidity valid, bool down) {
+        DroidDeckXrTracking packet{};
+        auto &hand = packet.hands[0];
+        hand.active = 1;
+        if (down) {
+            hand.trigger = hand.squeeze = hand.stick[1] = 1;
+            hand.buttons = primary | secondary;
+        }
+        std::array<MenuActionValidity, 2> actions{};
+        actions[0] = valid;
+        filter.filter(input, packet, open, true, {}, actions);
+        return hand;
+    };
+    sample(true, all, true);
+    sample(false, {false, true, false, secondary}, false);
+    auto held = sample(false, all, true);
+    assert(!held.trigger && held.squeeze == 1 && !held.stick[1] && held.buttons == secondary);
+    sample(false, all, false);
+    auto pressed = sample(false, all, true);
+    assert(pressed.trigger == 1 && pressed.stick[1] == 1 && pressed.buttons == (primary | secondary));
+    sample(true, all, true);
+    sample(false, {true, false, true, primary}, false);
+    held = sample(false, all, true);
+    assert(held.trigger == 1 && !held.squeeze && held.stick[1] == 1 && held.buttons == primary);
 }
 
 static void testInputSuppression() {
@@ -263,6 +298,6 @@ static void testJoyConRayUsesExistingPose() {
 }
 
 int main() {
-    testGeometry(); testPointer(); testDelayedDetach(); testMenuTimeout(); testGripLoss();
+    testGeometry(); testPointer(); testDelayedDetach(); testMenuTimeout(); testGripLoss(); testInactiveActions();
     testInputSuppression(); testStickHandoff(); testJoyConRayUsesExistingPose();
 }

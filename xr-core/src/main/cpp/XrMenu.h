@@ -114,10 +114,15 @@ inline void menuSuppressInput(DroidDeckXrHand &hand) {
     hand.buttons &= DROIDDECK_XR_JOYCON_6DOF;
 }
 
+struct MenuActionValidity {
+    bool trigger = false, squeeze = false, stick = false;
+    uint32_t buttons = 0;
+};
+
 class MenuInputSuppression {
 public:
     void filter(DroidDeckXrInputV2 &input, DroidDeckXrTracking &tracking, bool open, bool controlsReady = true,
-                std::array<bool, 2> stickReleased = {}) {
+                std::array<bool, 2> stickReleased = {}, std::array<MenuActionValidity, 2> actions = {}) {
         if (generation_ != input.session_generation || epoch_ != input.origin_epoch) {
             held_ = buttons_ = {};
             wasOpen_ = false;
@@ -135,34 +140,41 @@ public:
         for (int side = 0; side < 2; ++side) {
             auto &hand = tracking.hands[side];
             auto &optical = input.hands[side];
-            const bool controller = hand.active != 0;
-            // Grip pose and trigger actions can become inactive independently.
-            const auto suppress = [&](float &value, uint32_t bit, bool canRelease = true) {
+            const bool joyCon = hand.active == DROIDDECK_XR_JOYCON_ACTIVE;
+            const auto valid = joyCon ? MenuActionValidity{true, true, true, ~0u} : actions[side];
+            const auto suppress = [&](float &value, uint32_t bit, bool canRelease) {
                 if (std::isfinite(value) && std::abs(value) <= .25f) {
                     if (canRelease) held_[side] &= ~bit;
                 } else if (capture) held_[side] |= bit;
                 if (open || (held_[side] & bit)) { value = 0; return true; }
                 return false;
             };
-            suppress(hand.trigger, 1, controller);
-            suppress(hand.squeeze, 2, controller);
-            if (controller) {
-                const float x = hand.stick[0], y = hand.stick[1];
-                // Android can observe a physical center between two focused XR frames.
-                const bool released = !open && hand.active == DROIDDECK_XR_JOYCON_ACTIVE && stickReleased[side];
-                if (released || x*x + y*y <= .1f*.1f) held_[side] &= ~4u;
+            suppress(hand.trigger, 1, valid.trigger);
+            suppress(hand.squeeze, 2, valid.squeeze);
+            const float x = hand.stick[0], y = hand.stick[1];
+            // Android can observe a physical center between two focused XR frames.
+            if (!open && joyCon && stickReleased[side]) held_[side] &= ~4u;
+            else if (valid.stick) {
+                if (x*x + y*y <= .1f*.1f) held_[side] &= ~4u;
                 else if (capture) held_[side] |= 4u;
-                if (held_[side] & 4u) {
-                    hand.stick[0] = hand.stick[1] = 0;
-                    hand.buttons &= ~DROIDDECK_XR_STICK_TOUCH;
-                }
-                buttons_[side] &= hand.buttons;
-                if (capture) buttons_[side] |= hand.buttons & ~DROIDDECK_XR_JOYCON_6DOF;
-                hand.buttons &= ~buttons_[side];
-            } else {
-                if (suppress(optical.select, 8)) optical.ready_bits &= ~DROIDDECK_XR_SELECT;
-                if (suppress(optical.pinch, 16)) optical.ready_bits &= ~DROIDDECK_XR_PINCH;
-                if (suppress(optical.grasp, 32)) optical.ready_bits &= ~DROIDDECK_XR_GRASP;
+            }
+            buttons_[side] &= hand.buttons | ~valid.buttons;
+            if (capture) buttons_[side] |= hand.buttons & ~DROIDDECK_XR_JOYCON_6DOF;
+            hand.buttons &= ~buttons_[side];
+            if (held_[side] & 4u) {
+                hand.stick[0] = hand.stick[1] = 0;
+                hand.buttons &= ~DROIDDECK_XR_STICK_TOUCH;
+            }
+            if (!hand.active) {
+                const auto ready = [&](uint32_t bit, uint32_t active) {
+                    return (optical.ready_bits & bit) && (optical.status_bits & active);
+                };
+                if (suppress(optical.select, 8, ready(DROIDDECK_XR_SELECT, DROIDDECK_XR_SELECT_ACTIVE)))
+                    optical.ready_bits &= ~DROIDDECK_XR_SELECT;
+                if (suppress(optical.pinch, 16, ready(DROIDDECK_XR_PINCH, DROIDDECK_XR_PINCH_ACTIVE)))
+                    optical.ready_bits &= ~DROIDDECK_XR_PINCH;
+                if (suppress(optical.grasp, 32, ready(DROIDDECK_XR_GRASP, DROIDDECK_XR_GRASP_ACTIVE)))
+                    optical.ready_bits &= ~DROIDDECK_XR_GRASP;
             }
         }
         if (open) {

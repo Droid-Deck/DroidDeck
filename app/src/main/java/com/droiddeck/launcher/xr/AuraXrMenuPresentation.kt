@@ -155,7 +155,8 @@ class AuraXrMenuPresentation private constructor(
 
     fun detachSurface(timeoutMs: Long = 0): Boolean {
         synchronized(outputLock) {
-            if (!released && !detached) {
+            if (released) return true
+            if (!detached) {
                 detached = true
                 output.surface = null
                 // Process any queued resume before accepting a standby pause as acknowledgment.
@@ -168,7 +169,11 @@ class AuraXrMenuPresentation private constructor(
                 callbackHandler.post { displayCallbacks.beginDetach() }
             }
         }
-        return displayCallbacks.awaitPaused(timeoutMs)
+        if (displayCallbacks.awaitPaused(timeoutMs)) return true
+        if (timeoutMs == 0L) return false
+        // Session teardown cannot leave the virtual display attached to a retiring swapchain.
+        releaseDisplay()
+        return true
     }
 
     fun close() {
@@ -189,7 +194,7 @@ class AuraXrMenuPresentation private constructor(
 
     private fun releaseDisplay() {
         synchronized(outputLock) {
-            if (!released) { released = true; output.release() }
+            if (!released) { output.release(); released = true }
         }
     }
 
