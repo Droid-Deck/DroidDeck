@@ -1138,6 +1138,19 @@ class LegacySteamLoaderTest(unittest.TestCase):
     self.assertFalse(self.target.exists())
     fcntl.flock(contender, fcntl.LOCK_EX | fcntl.LOCK_NB)
 
+  def test_run_cannot_borrow_a_temporary_loader_or_allow_one_to_appear(self):
+    run = ["proton", "run", str(self.program)]
+    with MODULE["legacy_steam_dll"](self.command, self.env):
+      with self.assertRaisesRegex(MODULE["SteamLoaderError"], "already running"):
+        with MODULE["legacy_steam_dll"](run, self.env):
+          self.fail("run borrowed a temporary loader")
+    def reader(*args, **kwargs):
+      self.assertFalse(self.target.exists())
+      self.assert_launch_refused("already running")
+      return mock.Mock(wait=lambda: 0)
+    with patch("subprocess.Popen", side_effect=reader), patch("os.execvpe", side_effect=AssertionError("must wait")):
+      self.assertEqual(0, MODULE["start"](run, self.env, None))
+
   def test_failed_spawn_removes_our_copy_but_a_game_replacement_is_kept(self):
     with patch("subprocess.Popen", side_effect=FileNotFoundError), self.assertRaises(FileNotFoundError):
       MODULE["start"](self.command, self.env, None)
@@ -1178,7 +1191,7 @@ class LegacySteamLoaderTest(unittest.TestCase):
       (self.command, dict(self.env, STEAM_COMPAT_DATA_PATH="/compatdata/42")),
       (self.command, dict(self.env, STEAM_COMPAT_INSTALL_PATH="/other")),
       ([*self.command[:2], str(self.target.with_name("iw3mp.exe"))], self.env),
-      (["proton", "run", self.command[2]], self.env),
+      (["proton", "getcompatpath", self.command[2]], self.env),
     ]:
       with patch("fcntl.flock", side_effect=AssertionError("unrelated launch")), MODULE["legacy_steam_dll"](command, env) as staged:
         self.assertFalse(staged)
