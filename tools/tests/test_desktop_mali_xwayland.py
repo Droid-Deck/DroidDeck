@@ -53,6 +53,8 @@ printf 'driverID = DRIVER_ID_%s\\ndeviceName = %s\\ndriverInfo = %s\\n' "$id" "$
         route = route.replace("/dev/dri/renderD", str(self.root / "renderD"))
         route = route.replace("/usr/bin/vulkaninfo --summary", f"{self.root}/vulkaninfo --summary")
         route = route.replace("/usr/local/libexec/droiddeck-panvk-x11/Xwayland", str(self.private))
+        self.wrapper = self.program("path-wrapper", "exit 0")
+        route = route.replace("/usr/local/libexec/droiddeck-kwin/Xwayland", str(self.wrapper))
         self.route = self.program("route", route.replace("/usr/local/bin/droiddeck-kwin-mesa", str(self.mesa)))
 
     def script(self, name):
@@ -66,6 +68,16 @@ printf 'driverID = DRIVER_ID_%s\\ndeviceName = %s\\ndriverInfo = %s\\n' "$id" "$
 
     def activate(self, **extra):
         return subprocess.run([self.route], env=self.env | extra, capture_output=True, timeout=10).returncode == 0
+
+    def test_redraw_needs_the_private_path_wrapper(self):
+        self.wrapper.chmod(0o644)
+        self.assertFalse(self.activate())
+        self.wrapper.unlink()
+        self.assertFalse(self.activate(DD_XWAYLAND_REDRAW="on"))
+        state, kwin = self.run_desktop()
+        self.assertIn("droiddeck-kwin-vulkan", kwin)
+        self.assertNotIn("DD_XWAYLAND_PANVK_ROUTE", kwin)
+        self.assertEqual(state, [self.env["DD_VKBRIDGE_FALLBACK_ICD"], "unset"])
 
     def test_automatic_checks_device_gpu_driver_and_both_package_versions(self):
         for changed in ({"DD_XWAYLAND_KPAD": "0"}, {"GPU": "Mali-G610"}, {"DRIVER": "other build"},

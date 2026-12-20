@@ -45,9 +45,21 @@ def source_assets(overlay=OVERLAY, *, materialize=False):
     return result
 
 
+def generated(source, overlay):
+    return source.is_relative_to(overlay.parents[2] / 'build/mali-xwayland')
+
+
 def stage(target=OVERLAY.parents[2] / 'app/src/main', overlay=OVERLAY):
     for source, asset in source_assets(overlay, materialize=True).items():
         path = target / asset
+        if generated(source, overlay):
+            # Gradle reads the verified zip. Migrate only byte-identical copies left by earlier PR builds.
+            if path.exists() or path.is_symlink():
+                if (path.resolve() != target.resolve() / asset or not path.is_file()
+                        or path.stat().st_size != source.stat().st_size or path.read_bytes() != source.read_bytes()):
+                    raise ValueError('Check obsolete Mali component in source assets: ' + str(path))
+                path.unlink()
+            continue
         if not path.is_file() or path.read_bytes() != source.read_bytes():
             path.parent.mkdir(parents=True, exist_ok=True)
             shutil.copyfile(source, path)

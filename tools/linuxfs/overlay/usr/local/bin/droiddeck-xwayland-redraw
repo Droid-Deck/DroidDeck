@@ -16,7 +16,8 @@ case ${VK_DRIVER_FILES:-} in
     '') [ "${DD_BOTTOM_DESKTOP:-}" = 1 ] || exit 1 ;;
     *) exit 1 ;;
 esac
-[ -x /usr/local/libexec/droiddeck-panvk-x11/Xwayland ] &&
+[ -x /usr/local/libexec/droiddeck-kwin/Xwayland ] &&
+    [ -x /usr/local/libexec/droiddeck-panvk-x11/Xwayland ] &&
     [ "$(dpkg-query -W -f='${Version}' xwayland 2>/dev/null)" = '2:24.1.10-1' ] &&
     /usr/local/bin/droiddeck-kwin-mesa --available || exit 1
 

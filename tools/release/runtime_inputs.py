@@ -6,7 +6,6 @@ from pathlib import Path
 import subprocess
 import sys
 import tarfile
-import shutil
 from zipfile import ZipFile
 
 
@@ -58,9 +57,11 @@ def copied(root, *, materialize=False):
     # check_session_assets.py, so they are neither preparation inputs nor prepared outputs.
     if str(Path(__file__).resolve().parent) not in sys.path:
         sys.path.insert(0, str(Path(__file__).resolve().parent))
-    from check_session_assets import OVERLAY, source_assets
-    found = source_assets(root / OVERLAY.relative_to(ROOT), materialize=materialize)
-    return {source.relative_to(root).as_posix(): 'app/src/main/' + asset for source, asset in found.items()}
+    from check_session_assets import OVERLAY, generated, source_assets
+    overlay = root / OVERLAY.relative_to(ROOT)
+    found = source_assets(overlay, materialize=materialize)
+    return {source.relative_to(root).as_posix(): 'app/src/main/' + asset
+            for source, asset in found.items() if not generated(source, overlay)}
 
 
 def sources(root, paths=SOURCE_PATHS):
@@ -184,11 +185,8 @@ def verify_powervr(root):
 
 def record(root=ROOT, *, expected_mali=None):
     if root == ROOT:
-        from check_session_assets import source_assets
-        for source, asset in source_assets(materialize=True).items():
-            target = root / 'app/src/main' / asset
-            target.parent.mkdir(parents=True, exist_ok=True)
-            shutil.copyfile(source, target)
+        from check_session_assets import stage
+        stage()
     paths = outputs(root)
     missing = [name for name in required() if name not in paths or not (root / paths[name]).is_file()]
     if missing:
