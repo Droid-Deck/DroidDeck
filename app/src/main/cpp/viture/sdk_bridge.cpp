@@ -275,6 +275,8 @@ int set_native_mode(Session& s, int mode, int display) {
     int rc = sdk.api.xr_device_provider_native_set_mode(s.device, mode);
     if (rc == 0) rc = mode == 1 ? sdk.api.xr_device_provider_native_set_display_mode(s.device, display) :
         sdk.api.xr_device_provider_set_display_mode(s.device, display);
+    if (rc == 0 && mode == 1 && (previous_mode == 0 || previous_dof == VITURE_NATIVE_DOF_0))
+        rc = sdk.api.xr_device_provider_native_set_dof(s.device, VITURE_NATIVE_DOF_0);
     if (rc < 0) {
         int rollback = sdk.api.xr_device_provider_native_set_mode(s.device, previous_mode);
         if (rollback == 0) rollback = previous_mode == 1 ?

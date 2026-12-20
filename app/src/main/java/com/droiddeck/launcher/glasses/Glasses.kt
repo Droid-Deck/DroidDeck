@@ -154,6 +154,7 @@ object Glasses {
     @Volatile private var linkGeneration = 0L
     private var linkDevice: UsbDevice? = null
     private var failedSdkDevice: UsbDevice? = null
+    private var retriedSdkDevice: UsbDevice? = null
     private var model: GlassesModel? = null
     private var asked = false
     private var lastModeSentAt = 0L
@@ -459,12 +460,9 @@ object Glasses {
             }
         }
         if (command == VitureSdk.CONTROL_CARINA_RESET) SpatialTracking.invalidateOrigin(_settings.value.eyeHeightCm / 100f)
-        var rc = sdk.deviceControl(command, value, extra)
+        val rc = sdk.deviceControl(command, value, extra)
         val handoff = command == VitureSdk.CONTROL_NATIVE_MODE && value == 1f && !old.nativeTracking
-        if (rc == 0 && handoff) {
-            rc = sdk.deviceControl(VitureSdk.CONTROL_NATIVE_DOF, 0f)
-        }
-        if (rc < 0 && pause && old.supportsNative && !old.nativeTracking &&
+        if (rc < 0 && pause && command != VitureSdk.CONTROL_NATIVE_MODE && old.supportsNative && !old.nativeTracking &&
             sdk.deviceValue(VitureSdk.VALUE_NATIVE_MODE) == 1f) {
             sdk.deviceControl(VitureSdk.CONTROL_NATIVE_DOF, 0f)
         }
@@ -766,6 +764,7 @@ object Glasses {
                 }
                 UsbManager.ACTION_USB_DEVICE_DETACHED -> if (intent.device()?.let { isGlassesVendor(it.vendorId) } == true) {
                     if (intent.device() == failedSdkDevice) failedSdkDevice = null
+                    if (intent.device() == retriedSdkDevice) retriedSdkDevice = null
                     refresh()
                 }
             }
@@ -794,6 +793,7 @@ object Glasses {
         val selected = known.firstOrNull { canOpenModel(it.second) } ?: known.firstOrNull()
         val device = selected?.first
         if (device != failedSdkDevice) failedSdkDevice = null
+        if (device != retriedSdkDevice) retriedSdkDevice = null
         val detected = selected?.second
         val controllable = detected?.let(::canOpenModel) == true
         val permitted = controllable && device != null && (detected is XrealModel || usb.hasPermission(device))
@@ -979,7 +979,11 @@ object Glasses {
             if (VitureProtocol.model(device.productId, null)?.needsSdk != false) return null
             return openLegacy(++candidate)
         }
-        val opened = if (!retry) sdk() ?: direct() else {
+        val preferDirect = retry && (device.productId == VitureProtocol.PRO2_PRODUCT_ID ||
+            (retriedSdkDevice == device && retriedSdkDevice?.productId == device.productId))
+        val opened = if (!preferDirect) {
+            sdk()?.also { if (retry) retriedSdkDevice = device } ?: direct()
+        } else {
             val fallback = direct()
             when {
                 fallback == null -> sdk()
@@ -1128,10 +1132,18 @@ object Glasses {
             val sdk = link as? VitureDeviceLink ?: return@post
             val next = when (id) {
                 2 -> {
-                    val mode = sdk.deviceValue(VitureSdk.VALUE_NATIVE_MODE).toInt().takeIf { it >= 0 }
+                    val mode = sdk.deviceValue(VitureSdk.VALUE_NATIVE_MODE).takeIf { it == 0f || it == 1f }?.toInt()
+                        ?: return@post
+                    val enteringNative = mode == 1 && current.nativeMode != 1
+                    val dof = when {
+                        mode == 0 -> null
+                        enteringNative -> sdk.deviceValue(VitureSdk.VALUE_NATIVE_DOF)
+                            .takeIf { it == 0f || it == 1f || it == 2f }?.toInt()
+                        else -> current.nativeDof
+                    }
                     val display = if (mode == 1) sdk.deviceValue(VitureSdk.VALUE_NATIVE_DISPLAY).toInt() else sdk.deviceDisplayMode()
-                    if (display < 0) return@post
-                    current.copy(nativeMode = mode, displayMode = display).retainingNativeTracking(current)
+                    current.copy(nativeMode = mode, nativeDof = dof, displayMode = display.takeIf { it >= 0 }
+                        ?: current.displayMode.takeIf { mode == current.nativeMode })
                 }
                 3 -> current.copy(film = value.toFloat() / (current.filmMax ?: 1).coerceAtLeast(1))
                 4 -> {
@@ -1147,9 +1159,16 @@ object Glasses {
                 else -> return@post
             }
             publish { it.copy(viture = next) }
-            if (id == 4 || (id == 2 && current.nativeMode != 0 && next.nativeMode == 0)) {
+            if (id == 4 || (id == 2 && current.nativeMode != next.nativeMode)) {
                 trackingChoice++
-                syncVitureTracking(next)
+                if (next.nativeTrackingKnown) syncVitureTracking(next)
+                else {
+                    if (sdk.trackingEnabled) {
+                        sdk.send(VitureProtocol.MSG_IMU, byteArrayOf(0))
+                        publish { it.copy(tracking = sdk.trackingEnabled) }
+                    }
+                    retryHostTrackingReadback(sdk, 2)
+                }
             }
             if (id == 2) refresh()
         }

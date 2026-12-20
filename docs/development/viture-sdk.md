@@ -66,9 +66,11 @@ USB transports remain available, alongside the other glasses integrations.
 If the SDK cannot open a known One, Pro, or Luma model with direct USB support,
 DroidDeck retries its legacy transport. Pro 2 with USB product ID `0x1301` uses
 the direct V2 fallback for orientation. If the SDK opens the glasses but repeated
-pose reads fail, the next connection attempt for that device tries direct USB
-first and retries the SDK if direct USB cannot open. Disconnecting the glasses
-resets this preference. SDK-only controls stay hidden on direct connections.
+pose reads fail, Try again retries the SDK once for One, Pro, and Luma to keep
+SDK controls available. If pose reads fail again, DroidDeck prefers direct USB
+when it can provide tracking. Pro 2 tries its direct transport on the first retry.
+Disconnecting the glasses resets this preference. SDK-only controls stay hidden
+on direct connections.
 Luma Ultra and Beast still require the SDK.
 
 Builds do not bundle the proprietary SDK. Non-empty legacy SDK-directory build

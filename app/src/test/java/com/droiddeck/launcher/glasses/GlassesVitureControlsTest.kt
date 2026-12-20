@@ -36,7 +36,7 @@ class GlassesVitureControlsTest {
     @Before fun prepare() {
         val context = RuntimeEnvironment.getApplication()
         context.getSharedPreferences("glasses", Context.MODE_PRIVATE).edit().clear().commit()
-        for (name in listOf("app", "handler", "model", "link", "linkDevice", "failedSdkDevice", "linkGeneration", "sink", "nativeHostTracking", "vrNativeDof", "trackingChoice", "usb", "displays")) {
+        for (name in listOf("app", "handler", "model", "link", "linkDevice", "failedSdkDevice", "retriedSdkDevice", "linkGeneration", "sink", "nativeHostTracking", "vrNativeDof", "trackingChoice", "usb", "displays")) {
             fieldsBefore[name] = field(name).get(null)
         }
         field("app").set(null, context)
@@ -222,6 +222,37 @@ class GlassesVitureControlsTest {
         assertEquals(0, state.value.viture!!.nativeMode)
     }
 
+    @Test fun nativeDisplayEventStopsHostPollingWithoutASeparateTrackingEvent() {
+        attachGlasses()
+        state.value = state.value.copy(tracking = true, viture = state.value.viture!!.copy(nativeMode = 0, nativeDof = null))
+        device.trackingEnabled = true
+        device.nativeDof = 2f
+        val listener = Glasses::class.java.getDeclaredMethod("sdkListener", Long::class.javaPrimitiveType)
+            .apply { isAccessible = true }.invoke(Glasses, field("linkGeneration").getLong(null)) as VitureSdkLink.Listener
+        listener.onDeviceState(2, 0)
+        shadowOf(Looper.getMainLooper()).idle()
+        assertEquals(2, state.value.viture!!.nativeDof)
+        assertFalse(state.value.tracking)
+        assertFalse(device.trackingEnabled)
+        assertFalse(settings.value.headTracking)
+    }
+
+    @Test fun unknownNativeDisplayTrackingPausesHostUntilReadback() {
+        attachGlasses()
+        state.value = state.value.copy(tracking = true, viture = state.value.viture!!.copy(nativeMode = 0, nativeDof = null))
+        device.trackingEnabled = true
+        device.failDofRead = true
+        val listener = Glasses::class.java.getDeclaredMethod("sdkListener", Long::class.javaPrimitiveType)
+            .apply { isAccessible = true }.invoke(Glasses, field("linkGeneration").getLong(null)) as VitureSdkLink.Listener
+        listener.onDeviceState(2, 0)
+        shadowOf(Looper.getMainLooper()).idle()
+        assertFalse(state.value.tracking)
+        device.failDofRead = false
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(300))
+        assertEquals(listOf(false, true), device.trackingRequests)
+        assertTrue(state.value.tracking)
+    }
+
     @Test fun nativeModeActivationRetriesItsHostHandoffAfterAnUnknownReadback() {
         attachGlasses()
         state.value = state.value.copy(viture = state.value.viture!!.copy(nativeMode = 0, nativeDof = null))
@@ -229,6 +260,7 @@ class GlassesVitureControlsTest {
         Glasses.setVitureNativeMode(true)
         shadowOf(Looper.getMainLooper()).idle()
         assertFalse(state.value.viture!!.nativeTrackingKnown)
+        assertEquals(listOf(VitureSdk.CONTROL_NATIVE_MODE to 1f), device.controls)
         assertFalse(state.value.tracking)
         device.failDofRead = false
         shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(300))
@@ -345,7 +377,7 @@ class GlassesVitureControlsTest {
         }
     }
 
-    @Test fun sdkPoseLossPrefersDirectUsbOnlyForTheFailedDevice() {
+    @Test fun sdkPoseLossRetriesSdkOnceBeforePreferringDirectUsbForTheFailedDevice() {
         val luma = vitureUsb(0x1131)
         field("linkDevice").set(null, luma)
         val listener = Glasses::class.java.getDeclaredMethod("sdkListener", Long::class.javaPrimitiveType)
@@ -359,6 +391,7 @@ class GlassesVitureControlsTest {
         val legacy = RecordingDevice()
         val other = vitureUsb(0x1131, "/dev/bus/usb/001/003")
         assertSame(device, Glasses.openVitureLink(other, true, { device }, unexpected, unexpected))
+        assertSame(device, Glasses.openVitureLink(luma, true, { device }, unexpected, unexpected))
         assertSame(legacy, Glasses.openVitureLink(vitureUsb(0x1131), true, unexpected, unexpected, { legacy }))
         val attempts = mutableListOf<String>()
         assertSame(device, Glasses.openVitureLink(luma, true, { attempts += "sdk"; device }, unexpected,
@@ -370,6 +403,7 @@ class GlassesVitureControlsTest {
         val usb = vitureUsb(0x1131)
         field("failedSdkDevice").set(null, usb)
         val controls = RecordingDevice(hasImu = false)
+        field("retriedSdkDevice").set(null, usb)
         val adopted = Glasses.openVitureLink(usb, true, { device }, { error("unexpected transport") }) { generation ->
             val reader = Glasses::class.java.getDeclaredMethod("linkListener", Long::class.javaPrimitiveType)
                 .apply { isAccessible = true }.invoke(Glasses, generation) as VitureLink.Listener
@@ -390,6 +424,7 @@ class GlassesVitureControlsTest {
         assertSame(controls, Glasses.openVitureLink(usb, false, unexpected, unexpected, { controls }))
         assertFalse(controls.closed)
         field("failedSdkDevice").set(null, usb)
+        field("retriedSdkDevice").set(null, usb)
         assertSame(device, Glasses.openVitureLink(usb, true, {
             assertTrue(controls.closed)
             device

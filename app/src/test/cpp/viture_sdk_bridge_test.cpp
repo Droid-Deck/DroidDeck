@@ -12,6 +12,8 @@ int mode_calls;
 int dof_calls;
 int set_dof_calls;
 int applied_dof;
+int bypass_display;
+int mode_changes;
 
 int set_display_mode(XRDeviceProviderHandle handle, int value) {
     assert(handle == &device);
@@ -62,6 +64,28 @@ int change_display() {
 }
 
 int main() {
+    reset();
+    session->tracking = false;
+    mode_result = 0;
+    sdk.api.xr_device_provider_native_set_mode = [](XRDeviceProviderHandle, int mode) {
+        ++mode_changes;
+        mode_result = mode;
+        return 0;
+    };
+    sdk.api.xr_device_provider_get_display_mode = [](XRDeviceProviderHandle) { return 0x41; };
+    sdk.api.xr_device_provider_set_display_mode = [](XRDeviceProviderHandle, int display) {
+        bypass_display = display;
+        return 0;
+    };
+    set_dof_result = -7;
+    assert(set_native_mode(*session, 1, 0x3d) == -7);
+    assert(mode_changes == 2 && mode_result == 0 && bypass_display == 0x41);
+    assert(display_calls == 1 && set_dof_calls == 1);
+    set_dof_result = 0;
+    assert(set_native_mode(*session, 1, 0x3d) == 0);
+    assert(mode_changes == 3 && mode_result == 1 && set_dof_calls == 2);
+    assert(applied_dof == VITURE_NATIVE_DOF_0);
+
     reset();
     assert(change_display() == 0);
     assert(display_calls == 1 && mode_calls == 1 && dof_calls == 1 && set_dof_calls == 1);
