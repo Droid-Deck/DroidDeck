@@ -189,6 +189,23 @@ class StorageScanTest {
         try { steamVrIsARemovableRuntime() } finally { StorageScan.diskBytes = blocks }
     }
 
+    @Test fun aToolIsRemovedOnlyWhileNoSessionRunsAndLeavesNothingAside() {
+        val opt = tmp.newFolder("rootfs", "opt")
+        val vr = File(opt, "steamvr/bin").apply { mkdirs() }.parentFile!!
+        File(vr, "bin/vrserver").writeText("x")
+        val tool = ToolUsage("steamvr", "SteamVR", 1, ToolState.UNUSED, ToolReason.STEAMVR, 0, false, emptyList(), listOf(vr))
+        com.droiddeck.launcher.session.SessionState.running = true
+        try {
+            assertTrue(runCatching { StorageState.deleteTool(tool) }.isFailure)
+        } finally {
+            com.droiddeck.launcher.session.SessionState.running = false
+        }
+        assertTrue(File(vr, "bin/vrserver").isFile)
+        StorageState.deleteTool(tool)
+        assertFalse(vr.exists())
+        assertEquals(listOf("opt"), opt.parentFile!!.list()!!.toList())
+    }
+
     private fun steamVrIsARemovableRuntime() {
         SessionPrefs.setGameStorage(app, SessionPrefs.GAME_STORAGE_OFF, "")
         val rootfs = com.droiddeck.launcher.runtime.LinuxRuntime.rootDir(app)
