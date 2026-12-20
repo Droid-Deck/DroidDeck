@@ -154,22 +154,24 @@ internal fun FrameGenMenu(
                     ),
                 ) { Text(FrameGen.label(context, option)) }
             }
-            FrameGen.LSFG_FLOW_PERCENTS.forEach { percent ->
-                LsfgFlowScaleButton(
-                    percent = percent,
-                    selected = flowPercent == percent,
-                    enabled = lossless.ready,
-                    modifier = Modifier.fillMaxWidth().padding(top = 6.dp),
-                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
-                    onClick = { pickFlow(percent) },
+            if (!(selectedEngine == FrameGen.ENGINE_LSFG && lsfg4)) {
+                FrameGen.LSFG_FLOW_PERCENTS.forEach { percent ->
+                    LsfgFlowScaleButton(
+                        percent = percent,
+                        selected = flowPercent == percent,
+                        enabled = lossless.ready,
+                        modifier = Modifier.fillMaxWidth().padding(top = 6.dp),
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+                        onClick = { pickFlow(percent) },
+                    )
+                }
+                Text(
+                    flowHint,
+                    color = colors.onSurfaceVariant,
+                    style = MaterialTheme.typography.bodySmall,
+                    modifier = Modifier.padding(top = 6.dp),
                 )
             }
-            Text(
-                flowHint,
-                color = colors.onSurfaceVariant,
-                style = MaterialTheme.typography.bodySmall,
-                modifier = Modifier.padding(top = 6.dp),
-            )
             if (selectedEngine == FrameGen.ENGINE_LSFG) LsfgModelRow(lsfgModel, lossless.ready, pickModel)
             if (selectedEngine == FrameGen.ENGINE_LSFG && !lsfg4) LsfgNpuRow(mode, pickMode, live = sessionHost != null)
             if (selectedEngine == FrameGen.ENGINE_LSFG && !lossless.ready) {
@@ -334,7 +336,9 @@ internal fun FrameGenMenu(
             }
         }
 
-        if (selectedEngine == FrameGen.ENGINE_LSFG) {
+        if (selectedEngine == FrameGen.ENGINE_LSFG && lsfg4) {
+            LsfgModelRow(lsfgModel, lossless.ready, pickModel)
+        } else if (selectedEngine == FrameGen.ENGINE_LSFG) {
             if (listLayout) {
                 Column(
                     Modifier.fillMaxWidth().padding(top = 8.dp),
@@ -377,7 +381,7 @@ internal fun FrameGenMenu(
                 modifier = Modifier.padding(top = 6.dp),
             )
             LsfgModelRow(lsfgModel, lossless.ready, pickModel)
-            if (!lsfg4) LsfgNpuRow(mode, pickMode, live = sessionHost != null)
+            LsfgNpuRow(mode, pickMode, live = sessionHost != null)
         }
 
         if (sessionHost == null && selectedEngine == FrameGen.ENGINE_LSFG && !lossless.ready) {
