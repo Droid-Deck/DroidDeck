@@ -423,9 +423,11 @@ alone would then read as an installed client.
   say. Under the app's data folder that path passed the 108 bytes a socket path may have (Half-Life:
   136), FEXServer never listened and the game ended at once. FEX's data folder in the runtime directory
   is short enough; the one under HOME is not, so `/tmp/fex` stands in for it.
-- If the Scout overlay fails to refresh, `droiddeck-fex` keeps the last complete
-  rootfs only when the layout, base and graphics provider still match. A new
-  runtime without a usable overlay retries Scout on the next launch.
+- For the arm64 client, `droiddeck-fex` fills missing library names from the
+  installed Scout runtime, then the client's runtime directory and archive.
+  Later sources do not replace earlier libraries. If a refresh fails, it keeps
+  the last complete rootfs only when the layout, base and graphics provider
+  still match. An incomplete overlay retries Scout on the next launch.
 
 ## Libraries, SD card and sharing between clients
 

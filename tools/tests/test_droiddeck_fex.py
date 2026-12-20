@@ -1041,6 +1041,30 @@ class PrepareTest(FexTestCase):
         _, second = self.quiet(FEX["prepare"])
         self.assertNotIn("built the x86 runtime", second)
 
+    def test_partial_scout_sources_fill_gaps_in_priority_order_and_invalidate_the_cache(self):
+        self.fex_tool()
+        sniper = self.runtime()
+        FEX["materialize"](str(sniper))
+        self.graphics(sniper)
+        primary = self.steam / "steamapps/common/Steam Linux Runtime 1.0 (scout)/steam-runtime"
+        fallback = self.steam / "ubuntu12_32/steam-runtime"
+        arch = "lib/i386-linux-gnu"
+        png = elf_with_soname(3, "libpng12.so.0")
+        gtk = elf_with_soname(3, "libgtk-x11-2.0.so.0")
+        self.write(primary / arch / "libpng12.so.0", png)
+        self.write(fallback / arch / "libpng12.so.0", png + b"fallback")
+        self.write(fallback / arch / "libgtk-x11-2.0.so.0", gtk)
+        fex, _ = self.quiet(FEX["prepare"])
+        installed = Path(fex["rootfs"]) / arch
+        self.assertEqual(png, (installed / "libpng12.so.0").read_bytes())
+        self.assertEqual(gtk, (installed / "libgtk-x11-2.0.so.0").read_bytes())
+
+        self.write(fallback / "version.txt", "updated")
+        self.write(fallback / arch / "libgtk-x11-2.0.so.0", gtk + b"updated")
+        self.quiet(FEX["prepare"])
+        self.assertEqual(gtk + b"updated", (installed / "libgtk-x11-2.0.so.0").read_bytes())
+        self.assertNotIn("built the x86 runtime", self.quiet(FEX["prepare"])[1])
+
     def test_scout_tarball_fallback_overlays_missing_sonames(self):
         self.fex_tool()
         sniper = self.runtime()
@@ -1048,7 +1072,7 @@ class PrepareTest(FexTestCase):
         self.graphics(sniper)
         png_bytes = elf_with_soname(3, "libpng12.so.0")
         archive = self.steam / "ubuntu12_32/steam-runtime.tar.xz"
-        archive.parent.mkdir(parents=True, exist_ok=True)
+        (archive.parent / "steam-runtime/lib/x86_64-linux-gnu").mkdir(parents=True)
         with tarfile.open(archive, "w:xz") as tf:
             real = tarfile.TarInfo("steam-runtime/lib/i386-linux-gnu/libpng12.so.0.46.0")
             real.size = len(png_bytes)

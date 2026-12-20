@@ -434,7 +434,7 @@ def elf_soname(path):
     return None
 
 
-def scout_source():
+def scout_sources():
     candidates = []
     tool = app_dir(SCOUT_APPID)
     if tool:
@@ -442,16 +442,13 @@ def scout_source():
     candidates.append(os.path.join(STEAM_ROOT, "ubuntu12_32", "steam-runtime"))
     for path in candidates:
         if any(os.path.isdir(os.path.join(path, top, arch)) for top in ("lib", "usr/lib") for arch in ARCH_DIRS):
-            return ("dir", path)
+            yield "dir", path
     archive = os.path.join(STEAM_ROOT, "ubuntu12_32", "steam-runtime.tar.xz")
     if os.path.isfile(archive):
-        return ("tar", archive)
-    return None
+        yield "tar", archive
 
 
 def scout_stamp(scout):
-    if not scout:
-        return "\nscout missing"
     kind, path = scout
     real = os.path.realpath(path)
     if kind == "tar":
@@ -514,8 +511,6 @@ def overlay_scout_dir(scout_dir, root):
 
 
 def overlay_scout(scout, root):
-    if not scout:
-        return True
     kind, path = scout
     if kind == "dir":
         try:
@@ -572,7 +567,7 @@ def overlay_scout(scout, root):
     return True
 
 
-def build_rootfs(base, provider, scout=None):
+def build_rootfs(base, provider):
     base_files, provider_files = os.path.join(base, "files"), os.path.join(provider, "files")
     rootfs = os.path.join(STATE, "rootfs")
     stamp = "%d\n%s\n%s%s\n%s" % (ROOTFS_LAYOUT, os.path.realpath(base), read_text(os.path.join(base_files, MARKER)) or "",
@@ -589,8 +584,9 @@ def build_rootfs(base, provider, scout=None):
                     stamp += "\n%s missing" % path
     previous = read_text(os.path.join(rootfs, MARKER)) or ""
     keep_scout = previous.startswith(stamp + "\nscout ") and not previous.endswith(("\nscout missing", "\nscout incomplete"))
-    stamp += scout_stamp(scout)
-    if previous == stamp or (keep_scout and not scout):
+    scouts = tuple(scout_sources())
+    stamp += "".join(map(scout_stamp, scouts)) or "\nscout missing"
+    if previous == stamp or (keep_scout and not scouts):
         return False
     for entry in os.listdir(STATE):
         if entry.startswith("rootfs."):
@@ -613,7 +609,11 @@ def build_rootfs(base, provider, scout=None):
                     mirror(path, provided, name, os.path.join(tmp, top, entry), tmp)
             else:
                 mirror(source, None, entry, os.path.join(tmp, top), tmp)
-    if not overlay_scout(scout, tmp):
+    complete = True
+    for scout in scouts:
+        if not overlay_scout(scout, tmp):
+            complete = False
+    if not complete:
         if keep_scout:
             remove_tree(tmp)
             return False
@@ -813,8 +813,7 @@ def prepare(app=SNIPER_APPID):
                 say("%s has no newer C and C++ libraries than %s" % (os.path.basename(provider), os.path.basename(platform)))
                 provider = None
             else:
-                scout = scout_source()
-                if build_rootfs(platform, provider, scout):
+                if build_rootfs(platform, provider):
                     say("built the x86 runtime from %s with the C and C++ libraries of %s"
                         % (os.path.basename(platform), os.path.basename(provider)))
                 root = os.path.join(STATE, "rootfs")
