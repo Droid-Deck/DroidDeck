@@ -105,7 +105,7 @@ class TrackpadTwoFingerScroll(private val listener: Listener) {
         }
         when (actionMasked) {
             MotionEvent.ACTION_DOWN -> {
-                hasRetiredStream = false
+                if (hasRetiredStream && deviceId == retiredDeviceId) hasRetiredStream = false
                 if (active) finish()
                 start(deviceId, downTime, x, y)
             }
@@ -114,7 +114,7 @@ class TrackpadTwoFingerScroll(private val listener: Listener) {
                     finish()
                 }
                 if (!active) {
-                    hasRetiredStream = false
+                    if (hasRetiredStream && deviceId == retiredDeviceId) hasRetiredStream = false
                     start(deviceId, downTime, x, y)
                 }
                 val dx: Float

@@ -3728,6 +3728,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         if (::scrollTouch.isInitialized) scrollTouch.cancel()
         trackpadTwoFingerScroll.cancel()
         mouseHScrollRest = 0f
+        mouseHScrollDeviceId = Int.MIN_VALUE
         if (sessionTouchDown || penDown) dismissTouch = true
         cancelPen()
         scrollTouchGesture = false
@@ -6339,9 +6340,14 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
     }
 
     private var mouseHScrollRest = 0f
+    private var mouseHScrollDeviceId = Int.MIN_VALUE
 
-    private fun sendHorizontalScroll(axis: Float) {
+    private fun sendHorizontalScroll(deviceId: Int, axis: Float) {
         if (axis == 0f) return
+        if (deviceId != mouseHScrollDeviceId) {
+            mouseHScrollDeviceId = deviceId
+            mouseHScrollRest = 0f
+        }
         mouseHScrollRest += axis
         val steps = mouseHScrollRest.toInt()
         if (steps != 0) {
@@ -6551,7 +6557,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
             MotionEvent.ACTION_SCROLL -> {
                 val v = event.getAxisValue(MotionEvent.AXIS_VSCROLL)
                 if (v != 0f) sendSceneWheel(-Math.round(v))
-                sendHorizontalScroll(event.getAxisValue(MotionEvent.AXIS_HSCROLL))
+                sendHorizontalScroll(event.deviceId, event.getAxisValue(MotionEvent.AXIS_HSCROLL))
             }
             MotionEvent.ACTION_DOWN, MotionEvent.ACTION_UP -> {}
             else -> return false
@@ -6736,7 +6742,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
             MotionEvent.ACTION_SCROLL -> {
                 val v = event.getAxisValue(MotionEvent.AXIS_VSCROLL)
                 if (v != 0f) sendSceneWheel(-Math.round(v))
-                sendHorizontalScroll(event.getAxisValue(MotionEvent.AXIS_HSCROLL))
+                sendHorizontalScroll(event.deviceId, event.getAxisValue(MotionEvent.AXIS_HSCROLL))
             }
             MotionEvent.ACTION_DOWN, MotionEvent.ACTION_UP -> {}
             else -> return false

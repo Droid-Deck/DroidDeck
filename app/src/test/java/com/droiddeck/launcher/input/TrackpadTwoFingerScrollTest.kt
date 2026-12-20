@@ -299,6 +299,23 @@ class TrackpadTwoFingerScrollTest {
             assertTrue("continuation move after cancel must be consumed", scroll.onMotion(continuationMove))
             assertFalse("continuation move after cancel must not reactivate scrolling", scroll.active)
             assertEquals(listOf(0f to 20f), recorder.scrolls)
+
+            // Another device starting a swipe must not clear device 7's retired stream.
+            val otherDown = motionEvent(MotionEvent.ACTION_DOWN, 100f, 100f, MotionEvent.CLASSIFICATION_TWO_FINGER_SWIPE, deviceId = 8, downTime = 150L)
+            val otherUp = motionEvent(MotionEvent.ACTION_UP, 100f, 100f, MotionEvent.CLASSIFICATION_TWO_FINGER_SWIPE, deviceId = 8, downTime = 150L)
+            try {
+                assertTrue(scroll.onMotion(otherDown))
+                assertTrue(scroll.active)
+                assertTrue("retired stream from device 7 stays suppressed while device 8 is active", scroll.onMotion(continuationMove))
+                assertTrue("retired stream must not terminate device 8's active swipe", scroll.active)
+                assertEquals(listOf(0f to 20f), recorder.scrolls)
+                assertTrue(scroll.onMotion(otherUp))
+                assertFalse(scroll.active)
+            } finally {
+                otherDown.recycle()
+                otherUp.recycle()
+            }
+
             assertTrue("terminal UP of retired stream must be consumed", scroll.onMotion(retiredUp))
 
             assertTrue("late-classified move of a new stream must still activate", scroll.onMotion(nextLateMove))
