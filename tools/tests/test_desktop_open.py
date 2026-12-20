@@ -820,17 +820,21 @@ class ProtonRunTest(Temp):
     def test_direct_cod4_loader_uses_the_original_client_even_when_options_redirect_the_prefix(self):
       options = ("DD_X64_STEAM_ROOT=/alternate STEAM_COMPAT_CLIENT_INSTALL_PATH=/alternate "
                  "DD_PROTON_RUN_STEAM_ROOT=/alternate STEAM_COMPAT_DATA_PATH=/library/7940 DXVK_HUD=1 %command%")
-      for appid, executable in [("7940", "iw3sp.exe"), ("7940", "iw3mp.exe"), ("42", "iw3sp.exe")]:
-        with self.subTest(appid=appid, executable=executable):
+      for appid, executable, flags, expected in [
+        ("7940", "iw3sp.exe", [], str(self.root)),
+        ("42", "iw3sp.exe", [], str(self.root)),
+        ("7940", "iw3mp.exe", [], "/alternate"),
+        ("7940", "iw3sp.exe", ["--verb", "run"], "/alternate"),
+        ("7940", "iw3sp.exe", ["--desktop", "1280x720"], "/alternate"),
+      ]:
+        with self.subTest(appid=appid, executable=executable, flags=flags):
           program = self.game(appid, "Game " + appid, executable)
-          _, calls, _ = self.run_main(["--prefix", appid, "--options", options, "--", str(program)])
+          _, calls, _ = self.run_main(["--prefix", appid, *flags, "--options", options, "--", str(program)])
           env = calls[0][2]
           self.assertEqual("1", env["DXVK_HUD"])
           self.assertEqual("/library/7940", env["STEAM_COMPAT_DATA_PATH"])
-          self.assertEqual("/alternate", env["STEAM_COMPAT_CLIENT_INSTALL_PATH"])
-          self.assertEqual("/alternate", env["DD_X64_STEAM_ROOT"])
-          expected = str(self.root) if executable == "iw3sp.exe" else "/alternate"
-          self.assertEqual(expected, env["DD_PROTON_RUN_STEAM_ROOT"])
+          self.assertEqual(expected, env["STEAM_COMPAT_CLIENT_INSTALL_PATH"])
+          self.assertEqual(None if expected == str(self.root) else "/alternate", env.get("DD_X64_STEAM_ROOT"))
 
     def test_without_steam_a_steam_game_starts_its_default_windows_launch(self):
         info = {"common": {"type": "Game", "oslist": "windows,linux"}, "config": {"launch": {

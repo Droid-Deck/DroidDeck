@@ -1005,17 +1005,16 @@ class LegacySteamLoaderTest(unittest.TestCase):
       with MODULE["legacy_steam_dll"](self.command, env) as staged:
         self.assertTrue(staged)
         self.assertEqual(alternate, self.target.read_bytes())
-    with MODULE["legacy_steam_dll"](self.command, dict(env, DD_X64_STEAM_ROOT=str(client))) as staged:
-      self.assertTrue(staged)
-      self.assertEqual(self.source.read_bytes(), self.target.read_bytes())
-    with patch.dict(os.environ, DD_X64_STEAM_ROOT=str(client)):
-      with MODULE["legacy_steam_dll"](self.command, self.env) as staged:
-        self.assertTrue(staged)
-        self.assertEqual(alternate, self.target.read_bytes())
-      with patch.dict(os.environ, DD_PROTON_RUN_STEAM_ROOT=str(self.client)):
-        with MODULE["legacy_steam_dll"](self.command, dict(env, DD_PROTON_RUN_STEAM_ROOT=str(client))) as staged:
+    for bridge, inherited, expected in [
+      ("", str(client), self.source.read_bytes()),
+      (str(client), str(self.client), alternate),
+    ]:
+      with self.subTest(bridge=bridge), patch.dict(os.environ, DD_X64_STEAM_ROOT=bridge,
+                                                   DD_PROTON_RUN_STEAM_ROOT=inherited):
+        profile = dict(env, DD_X64_STEAM_ROOT=inherited, DD_PROTON_RUN_STEAM_ROOT=inherited)
+        with MODULE["legacy_steam_dll"](self.command, profile) as staged:
           self.assertTrue(staged)
-          self.assertEqual(self.source.read_bytes(), self.target.read_bytes())
+          self.assertEqual(expected, self.target.read_bytes())
 
   def test_explicit_program_with_the_game_prefix_cannot_authorize_staging(self):
     runner = runpy.run_path(str(BIN / "droiddeck-proton-run"))

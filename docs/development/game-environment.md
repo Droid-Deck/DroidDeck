@@ -103,9 +103,9 @@ temporary DLL in that directory, a second launch stops. Try again after the
 first launch exits.
 
 For direct launches, the client that selected Proton supplies the loader,
-even if launch options change the prefix.
-The x64 Steam bridge uses the original x64 client. Game profile edits do
-not change the loader source.
+even if launch options change the prefix. Steam launches use the native
+client or the original client saved by the x64 bridge. An inherited
+direct-launch marker or a game profile cannot change this choice.
 
 For a verified launch, DroidDeck copies the Steam client's own 32-bit
 `legacycompat/Steam.dll` to a private folder in the game directory. It moves
