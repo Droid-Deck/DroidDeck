@@ -2132,6 +2132,13 @@ WINE_MODE_PREFIX = "user.droiddeck.wine-mode."
 WINE_MODE_RESTORED = b"restored"
 
 
+def retire_wine_mode(journal, key):
+  try:
+    os.removexattr(journal, key)
+  except OSError as error:
+    print(f"droiddeck-game-env: could not remove Wine mode marker: {error}", file=sys.stderr)
+
+
 def heal_wine_entry(path, name, is_dir, user, journals, interrupted):
   try:
     entry = os.lstat(path)
@@ -2172,7 +2179,7 @@ def heal_wine_entry(path, name, is_dir, user, journals, interrupted):
           mode &= ~bit
           restore_mode(journal, key, mode, bit)
           break
-      os.removexattr(journal, key)
+      retire_wine_mode(journal, key)
 
     def with_permission(bit, operation):
       if mode & bit:
@@ -2191,7 +2198,7 @@ def heal_wine_entry(path, name, is_dir, user, journals, interrupted):
         return operation()
       finally:
         restore_mode(journal, key, mode, bit)
-        os.removexattr(journal, key)
+        retire_wine_mode(journal, key)
 
     original = mode
     owner = with_permission(stat.S_IRUSR, lambda: wine_sd_owner(path))
@@ -2244,7 +2251,7 @@ def heal_shared_data_locked(root, journals):
         try:
           marker = os.getxattr(journal, key)
           if marker == WINE_MODE_RESTORED:
-            os.removexattr(journal, key)
+            retire_wine_mode(journal, key)
           else:
             interrupted[journal, key] = marker
         except OSError as error:

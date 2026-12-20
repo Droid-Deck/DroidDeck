@@ -5356,6 +5356,30 @@ class SharedDataHealTest(unittest.TestCase):
       self.heal()
       self.assertNotIn(failed, os.listxattr(prefix))
 
+    def test_completed_directory_grant_cleanup_does_not_hide_its_children(self):
+      folder = self.root / "Vendor"
+      folder.mkdir()
+      tool = folder / "Tool.exe"
+      tool.touch()
+      self.own(folder, self.STALE)
+      self.own(tool, self.STALE)
+      self.interrupt_mode_restore(folder, 0o550)
+      key, = [name for name in os.listxattr(self.compat / "pfx") if name.startswith(MODULE["WINE_MODE_PREFIX"])]
+      remove = os.removexattr
+
+      def deny_cleanup(journal, name, **options):
+        if name == key:
+          raise PermissionError("journal is read-only")
+        remove(journal, name, **options)
+
+      with patch("os.removexattr", side_effect=deny_cleanup):
+        self.assertEqual(([], ["Vendor/Tool.exe"]), self.heal())
+      self.assertEqual(0o550, self.mode(folder))
+      self.assertNotIn("user.wine.sd", os.listxattr(tool))
+      self.assertIn(key, os.listxattr(self.compat / "pfx"))
+      self.heal()
+      self.assertNotIn(key, os.listxattr(self.compat / "pfx"))
+
     def test_failed_restore_keeps_its_record_for_a_later_retry(self):
       tool = self.root / "Tool.exe"
       tool.touch()
