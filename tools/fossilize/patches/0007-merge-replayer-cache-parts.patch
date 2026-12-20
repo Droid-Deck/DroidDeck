@@ -74,7 +74,7 @@ index 4134e9b..398e036 100644
 +		std::vector<const char *> sources;
 +		for (auto &path : group.second)
 +			sources.push_back(path.c_str());
-+		if (merge_concurrent_databases(staged.c_str(), sources.data(), sources.size(), true) &&
++		if (merge_concurrent_databases(staged.c_str(), sources.data(), sources.size(), false) &&
 +		    rename(staged.c_str(), target.c_str()) == 0)
 +		{
 +			for (auto &path : group.second)
