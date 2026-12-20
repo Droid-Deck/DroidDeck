@@ -304,8 +304,10 @@ static int post_delayed(int thread, dd_cef_task *task, int64_t delay_ms) {
   int64_t now = now_ns();
   pthread_mutex_lock(&lock);
   st_ticks++;
-  if (!held) {
+  if (!held && now - __atomic_load_n(&last_activity_ns, __ATOMIC_SEQ_CST) >= idle_after_ns) {
+    /* Publish the transition only when we may actually hold this task. */
     __atomic_store_n(&holding, 1, __ATOMIC_SEQ_CST);
+    /* Recheck after publishing so a concurrent activity cannot be missed. */
     if (now - __atomic_load_n(&last_activity_ns, __ATOMIC_SEQ_CST) >= idle_after_ns) {
       held = task;
       x_seen = 0;
