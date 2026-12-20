@@ -1984,13 +1984,25 @@ def newest_foreign_backup(backups):
     return backups[-1][1] if backups else None
 
 
+def previous_builtin(path, source, backups):
+  if not backups:
+    return False
+  try:
+    target = Path(os.readlink(path))
+    return (target.name.lower() == source.name.lower() and is_wine_dll_link(path)
+            and target.parent.parent.parts[-3:] == ("files", "lib", "wine")
+            and (not path.exists() or not path.samefile(source)))
+  except OSError:
+    return False
+
+
 def restore_compatible_system_dlls(prefix, proton, env=None):
     restored = []
     for folder, name, path, source, machines, builtins, backups in prefix_system_dlls(prefix, proton, env, backups_only=True):
-        if not path.is_symlink() or not path.is_file():
+        if not path.is_symlink():
             continue
         try:
-            if not os.path.samefile(path, source):
+            if not previous_builtin(path, source, backups) and not os.path.samefile(path, source):
                 continue
         except OSError:
             continue
@@ -2025,9 +2037,12 @@ def repair_foreign_system_dlls(prefix, proton, env=None):
     repaired = []
     for folder, name, path, source, machines, builtins, backups in prefix_system_dlls(prefix, proton, env):
         if path.is_symlink():
-            if not relative_link_to(path, source):
+            if relative_link_to(path, source):
+                reason = "relative link"
+            elif previous_builtin(path, source, backups):
+                reason = "previous Proton link"
+            else:
                 continue
-            reason = "relative link"
         elif path.is_file():
             machine = pe_machine(path)
             if machine is None or PE["machine_compatible"](path, machines, machine, builtins):

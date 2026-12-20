@@ -81,6 +81,8 @@ For x86-64 Proton under FEX, these checks use the prefix selected after the
 game profile is applied. A launch without a Steam app ID uses the supplied
 prefix. Repair copies a foreign DLL to a backup before replacing it with
 an absolute link, so an interruption does not remove the original name.
+When the user switches tools, a link to an earlier Proton build with a
+backup is checked even if the old build is still installed.
 The prefix lock also protects pending links and temporary ProgramData
 permissions. On retry, repair removes only the recorded permission from the
 matching file and mode, even if the file moved within ProgramData. If the

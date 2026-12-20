@@ -5008,6 +5008,23 @@ class ForeignSystemDllTest(unittest.TestCase):
             self.assertEqual(0x8664, MODULE["pe_machine"](windows / "system32/ucrtbase.dll"))
             self.assertEqual([], self.run_repair(Path(tmp) / "missing", proton))
 
+    def test_switching_tools_repairs_a_link_even_while_the_previous_proton_exists(self):
+        with tempfile.TemporaryDirectory() as root:
+          proton, compat, windows = self.prefix(root)
+          other = Path(root) / "Other Proton/files/lib/wine/x86_64-windows"
+          other.mkdir(parents=True)
+          system = windows / "system32"
+          for name in ("ucrtbase.dll", "rpcrt4.dll"):
+            (other / name).write_bytes(pe_image(0x8664))
+            (system / name).symlink_to(other / name)
+          saved = pe_image(0xAA64) + b"original"
+          (system / "ucrtbase.dll.foreign-arch").write_bytes(saved)
+          (system / "rpcrt4.dll.foreign-arch").write_bytes(pe_image(0x8664))
+          MODULE["heal_prefix"](str(compat), str(proton), {})
+          self.assertEqual(saved, (system / "ucrtbase.dll").read_bytes())
+          self.assertTrue((system / "rpcrt4.dll").samefile(proton.parent / "files/lib/wine/aarch64-windows/rpcrt4.dll"))
+          self.assertTrue((system / "rpcrt4.dll.foreign-arch").is_file())
+
     def test_an_interrupted_backup_never_removes_the_original_dll(self):
         with tempfile.TemporaryDirectory() as root:
           proton, compat, windows = self.prefix(root)
