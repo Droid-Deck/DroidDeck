@@ -3225,6 +3225,7 @@
     <string name="load_starting_steam_x64">Memulakan Steam x86-64</string>
     <string name="storage_game_x64">%1$s · x86-64</string>
     <string name="storage_tool_x64_client">Digunakan oleh klien Steam x86-64</string>
+    <string name="storage_tool_steamvr">Dimuat turun semula, kira-kira 570 MB, apabila anda memulakan SteamVR</string>
     <string name="storage_uninstall_in_x64">Salinan ini berada dalam klien Steam x86-64. Pilih x86-64 di bawah Klien Steam, kemudian nyahpasangnya di sini.</string>
     <string name="storage_uninstall_in_arm64">Salinan ini berada dalam klien Steam ARM64. Pilih ARM64 di bawah Klien Steam, kemudian nyahpasangnya di sini.</string>
     <string name="drawer_page_glasses">Cermin mata</string>

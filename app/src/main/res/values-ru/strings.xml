@@ -3315,6 +3315,7 @@
     <string name="load_starting_steam_x64">Запуск Steam x86-64</string>
     <string name="storage_game_x64">%1$s · x86-64</string>
     <string name="storage_tool_x64_client">Используется клиентом Steam x86-64</string>
+    <string name="storage_tool_steamvr">Загрузится снова, около 570 МБ, при запуске SteamVR</string>
     <string name="storage_uninstall_in_x64">Эта копия находится в клиенте Steam x86-64. Выберите x86-64 в пункте «Клиент Steam», затем удалите её здесь.</string>
     <string name="storage_uninstall_in_arm64">Эта копия находится в клиенте Steam ARM64. Выберите ARM64 в пункте «Клиент Steam», затем удалите её здесь.</string>
     <string name="drawer_page_glasses">Очки</string>

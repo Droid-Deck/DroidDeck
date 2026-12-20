@@ -832,6 +832,7 @@ private fun toolDetail(t: ToolUsage): String = when (t.reason) {
     ToolReason.X86_PROTON -> stringResource(R.string.storage_tool_x86_proton)
     ToolReason.CUSTOM_UNKNOWN -> stringResource(R.string.storage_tool_custom_unknown)
     ToolReason.X64_CLIENT -> stringResource(R.string.storage_tool_x64_client)
+    ToolReason.STEAMVR -> stringResource(R.string.storage_tool_steamvr)
     ToolReason.CUSTOM -> when {
         t.isDefault -> stringResource(R.string.storage_tool_custom_default)
         t.games > 0 -> pluralStringResource(R.plurals.storage_tool_custom_games, t.games, t.games)

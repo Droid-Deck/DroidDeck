@@ -182,4 +182,20 @@ class StorageScanTest {
         File(d, "games.json").mkdirs()
         assertEquals(null, ProtonDefault.choices(app))
     }
+
+    @Test fun anInstalledSteamVrIsARemovableRuntimeAndLeavesTheSystemTotal() {
+        SessionPrefs.setGameStorage(app, SessionPrefs.GAME_STORAGE_OFF, "")
+        val rootfs = com.droiddeck.launcher.runtime.LinuxRuntime.rootDir(app)
+        File(rootfs, "usr/bin/tool").apply { parentFile?.mkdirs(); writeBytes(ByteArray(8192)) }
+        val without = StorageScan.scan(app)
+        assertTrue(without.tools.none { it.key == "steamvr" })
+
+        File(rootfs, "${StorageScan.STEAMVR_DIR}/bin/linuxarm64/vrserver").apply { parentFile?.mkdirs(); writeBytes(ByteArray(65536)) }
+        val with = StorageScan.scan(app)
+        val vr = with.tools.single { it.key == "steamvr" }
+        assertEquals(ToolState.UNUSED, vr.state)
+        assertEquals(ToolReason.STEAMVR, vr.reason)
+        assertEquals(without.buckets.getValue(Bucket.TOOLS) + vr.bytes, with.buckets.getValue(Bucket.TOOLS))
+        assertEquals(without.buckets.getValue(Bucket.SYSTEM), with.buckets.getValue(Bucket.SYSTEM))
+    }
 }

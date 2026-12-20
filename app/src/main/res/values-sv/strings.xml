@@ -3255,6 +3255,7 @@
     <string name="load_starting_steam_x64">Startar Steam x86-64</string>
     <string name="storage_game_x64">%1$s · x86-64</string>
     <string name="storage_tool_x64_client">Används av x86-64-Steam-klienten</string>
+    <string name="storage_tool_steamvr">Laddas ned igen, cirka 570 MB, när du startar SteamVR</string>
     <string name="storage_uninstall_in_x64">Den här kopian finns i x86-64-Steam-klienten. Välj x86-64 under Steam-klient och avinstallera den sedan här.</string>
     <string name="storage_uninstall_in_arm64">Den här kopian finns i ARM64-Steam-klienten. Välj ARM64 under Steam-klient och avinstallera den sedan här.</string>
     <string name="drawer_page_glasses">Glasögon</string>

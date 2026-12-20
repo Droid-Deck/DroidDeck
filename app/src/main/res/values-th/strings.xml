@@ -3225,6 +3225,7 @@
     <string name="load_starting_steam_x64">กำลังเริ่ม Steam x86-64</string>
     <string name="storage_game_x64">%1$s · x86-64</string>
     <string name="storage_tool_x64_client">ใช้โดยไคลเอนต์ Steam x86-64</string>
+    <string name="storage_tool_steamvr">จะดาวน์โหลดอีกครั้ง ประมาณ 570 MB เมื่อคุณเริ่ม SteamVR</string>
     <string name="storage_uninstall_in_x64">สำเนานี้อยู่ในไคลเอนต์ Steam x86-64 เลือก x86-64 ในไคลเอนต์ Steam แล้วถอนการติดตั้งที่นี่</string>
     <string name="storage_uninstall_in_arm64">สำเนานี้อยู่ในไคลเอนต์ Steam ARM64 เลือก ARM64 ในไคลเอนต์ Steam แล้วถอนการติดตั้งที่นี่</string>
     <string name="drawer_page_glasses">แว่นตา</string>

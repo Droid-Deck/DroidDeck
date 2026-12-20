@@ -3317,6 +3317,7 @@
     <string name="load_starting_steam_x64">Spouštění Steamu x86-64</string>
     <string name="storage_game_x64">%1$s · x86-64</string>
     <string name="storage_tool_x64_client">Používá klient Steam x86-64</string>
+    <string name="storage_tool_steamvr">Při spuštění SteamVR se znovu stáhne, asi 570 MB</string>
     <string name="storage_uninstall_in_x64">Tato kopie je v klientovi Steam x86-64. V nastavení Klient Steam vyberte x86-64 a pak ji odinstalujte tady.</string>
     <string name="storage_uninstall_in_arm64">Tato kopie je v klientovi Steam ARM64. V nastavení Klient Steam vyberte ARM64 a pak ji odinstalujte tady.</string>
     <string name="drawer_page_glasses">Brýle</string>

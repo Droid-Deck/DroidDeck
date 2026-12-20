@@ -3255,6 +3255,7 @@
     <string name="load_starting_steam_x64">Käynnistetään Steam x86-64</string>
     <string name="storage_game_x64">%1$s · x86-64</string>
     <string name="storage_tool_x64_client">x86-64-Steam-asiakasohjelman käytössä</string>
+    <string name="storage_tool_steamvr">Ladataan uudelleen, noin 570 Mt, kun käynnistät SteamVR:n</string>
     <string name="storage_uninstall_in_x64">Tämä kopio on x86-64-Steam-asiakasohjelmassa. Valitse x86-64 kohdassa Steam-asiakasohjelma ja poista sen asennus sitten täältä.</string>
     <string name="storage_uninstall_in_arm64">Tämä kopio on ARM64-Steam-asiakasohjelmassa. Valitse ARM64 kohdassa Steam-asiakasohjelma ja poista sen asennus sitten täältä.</string>
     <string name="drawer_page_glasses">Lasit</string>

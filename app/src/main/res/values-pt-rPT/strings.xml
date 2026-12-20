@@ -3288,6 +3288,7 @@
     <string name="load_starting_steam_x64">A iniciar o Steam x86-64</string>
     <string name="storage_game_x64">%1$s · x86-64</string>
     <string name="storage_tool_x64_client">Usado pelo cliente Steam x86-64</string>
+    <string name="storage_tool_steamvr">É transferido novamente, cerca de 570 MB, quando iniciar o SteamVR</string>
     <string name="storage_uninstall_in_x64">Esta cópia está no cliente Steam x86-64. Escolha x86-64 em Cliente Steam e depois desinstale-a aqui.</string>
     <string name="storage_uninstall_in_arm64">Esta cópia está no cliente Steam ARM64. Escolha ARM64 em Cliente Steam e depois desinstale-a aqui.</string>
     <string name="drawer_page_glasses">Óculos</string>

@@ -3255,6 +3255,7 @@
     <string name="load_starting_steam_x64">Starter Steam x86-64</string>
     <string name="storage_game_x64">%1$s · x86-64</string>
     <string name="storage_tool_x64_client">Brukes av x86-64-Steam-klienten</string>
+    <string name="storage_tool_steamvr">Lastes ned på nytt, omtrent 570 MB, når du starter SteamVR</string>
     <string name="storage_uninstall_in_x64">Denne kopien ligger i x86-64-Steam-klienten. Velg x86-64 under Steam-klient, og avinstaller den så her.</string>
     <string name="storage_uninstall_in_arm64">Denne kopien ligger i ARM64-Steam-klienten. Velg ARM64 under Steam-klient, og avinstaller den så her.</string>
     <string name="drawer_page_glasses">Briller</string>

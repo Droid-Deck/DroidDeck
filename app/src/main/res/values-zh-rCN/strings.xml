@@ -3225,6 +3225,7 @@
     <string name="load_starting_steam_x64">正在启动 Steam x86-64</string>
     <string name="storage_game_x64">%1$s · x86-64</string>
     <string name="storage_tool_x64_client">由 x86-64 Steam 客户端使用</string>
+    <string name="storage_tool_steamvr">启动 SteamVR 时会重新下载，约 570 MB</string>
     <string name="storage_uninstall_in_x64">此副本位于 x86-64 Steam 客户端中。请在“Steam 客户端”中选择 x86-64，然后在此处卸载。</string>
     <string name="storage_uninstall_in_arm64">此副本位于 ARM64 Steam 客户端中。请在“Steam 客户端”中选择 ARM64，然后在此处卸载。</string>
     <string name="drawer_page_glasses">眼镜</string>

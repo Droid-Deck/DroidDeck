@@ -3255,6 +3255,7 @@
     <string name="load_starting_steam_x64">Steam x86-64 शुरू हो रहा है</string>
     <string name="storage_game_x64">%1$s · x86-64</string>
     <string name="storage_tool_x64_client">x86-64 Steam क्लाइंट इसका उपयोग करता है</string>
+    <string name="storage_tool_steamvr">SteamVR शुरू करने पर फिर से डाउनलोड होता है, लगभग 570 MB</string>
     <string name="storage_uninstall_in_x64">यह कॉपी x86-64 Steam क्लाइंट में है। Steam क्लाइंट में x86-64 चुनें, फिर इसे यहाँ अनइंस्टॉल करें।</string>
     <string name="storage_uninstall_in_arm64">यह कॉपी ARM64 Steam क्लाइंट में है। Steam क्लाइंट में ARM64 चुनें, फिर इसे यहाँ अनइंस्टॉल करें।</string>
     <string name="drawer_page_glasses">चश्मा</string>

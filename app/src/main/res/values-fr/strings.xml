@@ -3282,6 +3282,7 @@
     <string name="load_starting_steam_x64">Démarrage de Steam x86-64</string>
     <string name="storage_game_x64">%1$s · x86-64</string>
     <string name="storage_tool_x64_client">Utilisé par le client Steam x86-64</string>
+    <string name="storage_tool_steamvr">Se télécharge à nouveau, environ 570 Mo, au lancement de SteamVR</string>
     <string name="storage_uninstall_in_x64">Cette copie se trouve dans le client Steam x86-64. Choisissez x86-64 sous Client Steam, puis désinstallez-la ici.</string>
     <string name="storage_uninstall_in_arm64">Cette copie se trouve dans le client Steam ARM64. Choisissez ARM64 sous Client Steam, puis désinstallez-la ici.</string>
     <string name="drawer_page_glasses">Lunettes</string>

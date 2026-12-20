@@ -3255,6 +3255,7 @@
     <string name="load_starting_steam_x64">Steam x86-64 indítása</string>
     <string name="storage_game_x64">%1$s · x86-64</string>
     <string name="storage_tool_x64_client">Az x86-64-es Steam-kliens használja</string>
+    <string name="storage_tool_steamvr">A SteamVR indításakor újra letöltődik, körülbelül 570 MB</string>
     <string name="storage_uninstall_in_x64">Ez a példány az x86-64 Steam-kliensben van. Válassza az x86-64 lehetőséget a Steam-kliens beállításnál, majd itt távolítsa el.</string>
     <string name="storage_uninstall_in_arm64">Ez a példány az ARM64 Steam-kliensben van. Válassza az ARM64 lehetőséget a Steam-kliens beállításnál, majd itt távolítsa el.</string>
     <string name="drawer_page_glasses">Szemüveg</string>
