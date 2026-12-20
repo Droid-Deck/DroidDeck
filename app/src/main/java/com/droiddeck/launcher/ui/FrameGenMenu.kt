@@ -353,17 +353,16 @@ private fun rememberLsfgNpuState(on: Boolean, percent: Int, game: String?, live:
     val liveFlow = if (live && on) percent else 0
     var current by remember(on, liveFlow, game) { mutableStateOf(LsfgNpu.State.NONE) }
     LaunchedEffect(on, liveFlow, game) {
-        var attempts = 0
-        while (liveFlow != 0 || attempts < 15) {
-            val generation = LsfgNpu.reportGeneration
-            val answer = withContext(Dispatchers.IO) {
-                LsfgNpu.check(app, liveFlow, probeIfIdle = attempts == 0)
+        var poll = LsfgNpu.Poll(liveFlow)
+        while (true) {
+            poll.next(app) { flow ->
+                // Clear the live warning before a potentially slow DSP capability check.
+                if (flow != liveFlow) current = poll.current
+                withContext(Dispatchers.IO) { LsfgNpu.check(app, flow) }
             }
-            if (answer == null || LsfgNpu.record(app, answer, generation)) {
-                current = LsfgNpu.updated(current, answer)
-                if (answer != null && (liveFlow == 0 || answer.status == LsfgNpu.NO_TRANSPORT)) break
-            }
-            attempts++
+            if (poll.generation != LsfgNpu.reportGeneration) poll = LsfgNpu.Poll(liveFlow)
+            current = poll.current
+            if (poll.finished) break
             delay(1000)
         }
     }

@@ -49,6 +49,8 @@ public:
     static constexpr int kDllRefused = -3;
     // A positive liveFlow reads only the active pipeline. It never starts a DSP session.
     static constexpr int kIdle = -4;
+    // The pipeline may engage between a live idle answer and the drawer's capability probe.
+    static constexpr int kCapabilityOnly = -1;
     static int probe(const char* dspDir, const char* paramsDir, char* reason, size_t n, int liveFlow = 0);
     static void gameChanged();
     void setFlowPercent(int percent);

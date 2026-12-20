@@ -2,6 +2,7 @@ package com.droiddeck.launcher.gpu
 
 import android.content.Context
 import com.droiddeck.launcher.wayland.WaylandCompositor
+import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -49,14 +50,120 @@ class LsfgNpuTest {
         }
     }
 
-    @Test fun busyKeepsTheRefusalUntilIdleOrANewAnswer() {
+    @Test fun busyKeepsTheRefusalUntilIdleOrANewAnswer() = runBlocking {
+        val poll = LsfgNpu.Poll(80)
         val memory = LsfgNpu.State(LsfgNpu.FLOW_MEMORY)
         val ok = LsfgNpu.State(LsfgNpu.OK)
-        assertEquals(memory, LsfgNpu.updated(memory, memory))
-        assertEquals(memory, LsfgNpu.updated(memory, null))
-        assertEquals(LsfgNpu.State.NONE, LsfgNpu.updated(memory, LsfgNpu.State.NONE))
-        assertEquals(ok, LsfgNpu.updated(memory, ok))
-        assertEquals(ok, LsfgNpu.updated(ok, null))
+        poll.next(context) { memory }
+        poll.next(context) { null }
+        assertEquals(memory, poll.current)
+        poll.next(context) { ok }
+        poll.next(context) { null }
+        assertEquals(ok, poll.current)
+        poll.next(context) { memory }
+        poll.next(context) {
+            if (it == 80) LsfgNpu.State.NONE else {
+                assertEquals(LsfgNpu.State.NONE, poll.current)
+                assertTrue(LsfgNpu.report(context).startsWith("no current result; last check "))
+                null
+            }
+        }
+        assertEquals(LsfgNpu.State.NONE, poll.current)
+        assertEquals(memory, LsfgNpu.lastCheck(context)?.state)
+        assertTrue(LsfgNpu.report(context).startsWith("no current result; last check "))
+    }
+
+    @Test fun idleReusesCapabilityAndRetiresOnlyTheLiveWarning() = runBlocking {
+        for (status in listOf(LsfgNpu.OK, LsfgNpu.DSP_UNSUITABLE, LsfgNpu.DLL_REFUSED)) {
+            val poll = LsfgNpu.Poll(80)
+            val capability = LsfgNpu.State(status)
+            val memory = LsfgNpu.State(LsfgNpu.FLOW_MEMORY)
+            var probes = 0
+            var live = LsfgNpu.State.NONE
+            suspend fun step() = poll.next(context) { flow ->
+                if (flow == 80) live else {
+                    assertEquals(-1, flow)
+                    probes++
+                    capability
+                }
+            }
+            repeat(2) {
+                step()
+                assertEquals(capability, poll.current)
+            }
+            live = memory
+            step()
+            assertEquals(memory, poll.current)
+            val last = requireNotNull(LsfgNpu.lastCheck(context))
+            live = LsfgNpu.State.NONE
+            repeat(2) { step() }
+            assertEquals(capability, poll.current)
+            assertEquals(1, probes)
+            assertEquals(last, LsfgNpu.lastCheck(context))
+            assertEquals(LsfgNpu.report(LsfgNpu.State.NONE, last), LsfgNpu.report(context))
+        }
+    }
+
+    @Test fun aBusyFallbackRetriesOnIdleEvenAfterManyLivePolls() = runBlocking {
+        val poll = LsfgNpu.Poll(60)
+        val ready = LsfgNpu.State(LsfgNpu.OK)
+        repeat(20) { poll.next(context) { null } }
+        var probes = 0
+        repeat(3) {
+            poll.next(context) { flow ->
+                if (flow == 60) LsfgNpu.State.NONE else if (++probes == 1) null else ready
+            }
+        }
+        assertEquals(2, probes)
+        assertEquals(ready, poll.current)
+        assertFalse(poll.finished)
+    }
+
+    @Test fun exhaustingTheProbeBudgetDoesNotStopLivePolling() = runBlocking {
+        val poll = LsfgNpu.Poll(80)
+        var probes = 0
+        repeat(20) {
+            poll.next(context) { flow ->
+                if (flow == 80) LsfgNpu.State.NONE else {
+                    probes++
+                    null
+                }
+            }
+        }
+        assertEquals(15, probes)
+        assertFalse(poll.finished)
+        val memory = LsfgNpu.State(LsfgNpu.FLOW_MEMORY)
+        poll.next(context) { memory }
+        assertEquals(memory, poll.current)
+    }
+
+    @Test fun aLateCapabilityResultCannotSurviveAProfileChange() = runBlocking {
+        val poll = LsfgNpu.Poll(80)
+        poll.next(context) { flow ->
+            if (flow == 80) LsfgNpu.State.NONE else {
+                LsfgNpu.resetReport()
+                LsfgNpu.State(LsfgNpu.OK)
+            }
+        }
+        assertEquals(LsfgNpu.State.NONE, poll.current)
+        assertNull(LsfgNpu.lastCheck(context))
+        poll.next(context) { error("Obsolete poll queried a new profile") }
+    }
+
+    @Test fun standaloneChecksStopOnAnAnswerOrAfterFifteenAttempts() = runBlocking {
+        val busy = LsfgNpu.Poll(0)
+        repeat(15) {
+            assertFalse(busy.finished)
+            busy.next(context) { null }
+        }
+        assertTrue(busy.finished)
+        busy.next(context) { error("Exceeded the probe budget") }
+        val ready = LsfgNpu.Poll(0)
+        ready.next(context) { LsfgNpu.State(LsfgNpu.OK) }
+        assertTrue(ready.finished)
+        val absent = LsfgNpu.Poll(80)
+        absent.next(context) { if (it == 80) LsfgNpu.State.NONE else LsfgNpu.State(LsfgNpu.NO_TRANSPORT) }
+        assertTrue(absent.finished)
     }
 
     @Test fun changingFlowKeepsOnlyTheOriginalLastCheckWhileTheNewPipelineIsBusy() {
@@ -71,8 +178,7 @@ class LsfgNpuTest {
         assertEquals("status 32514 80% flow", LsfgNpu.report(context))
 
         FrameGen.setLsfgFlowPercent(context, 60)
-        assertNull(LsfgNpu.check(context, liveFlow = 80, probeIfIdle = false))
-        assertEquals(LsfgNpu.State.NONE, LsfgNpu.updated(LsfgNpu.State.NONE, null))
+        assertNull(LsfgNpu.check(context, liveFlow = 80))
         assertEquals(LsfgNpu.report(LsfgNpu.State.NONE, last), LsfgNpu.report(context))
         assertFalse(LsfgNpu.record(context, failure, previous))
         assertEquals(last, LsfgNpu.lastCheck(context))
@@ -92,10 +198,14 @@ class LsfgNpuTest {
         assertEquals("not checked", LsfgNpu.report(context))
     }
 
-    @Test fun idleClearsBlockedRowsWhileBusyRetainsTheLastAnswer() {
+    @Test fun idleClearsBlockedRowsWhileBusyRetainsTheLastAnswer() = runBlocking {
+        val poll = LsfgNpu.Poll(80)
         val blocked = LsfgNpu.State(LsfgNpu.DSP_UNSUITABLE)
-        assertEquals(blocked, LsfgNpu.updated(blocked, null))
-        assertEquals(LsfgNpu.State.NONE, LsfgNpu.updated(blocked, LsfgNpu.State.NONE))
+        poll.next(context) { blocked }
+        poll.next(context) { null }
+        assertEquals(blocked, poll.current)
+        poll.next(context) { if (it == 80) LsfgNpu.State.NONE else null }
+        assertEquals(LsfgNpu.State.NONE, poll.current)
     }
 
     @Test fun idleClearsTheCurrentFailureButKeepsItsHistory() {

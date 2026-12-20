@@ -519,6 +519,7 @@ static void unopened() {
     clockMs += 11000;
     assert(NpuHost::probe("/dsp", "/params", why, sizeof why, 60) == LSFG_NPU_LOCAL_FAILED);
     host.release();
+    assert(NpuHost::probe("/dsp", "/params", why, sizeof why, NpuHost::kCapabilityOnly) == LSFG_NPU_LOCAL_OK);
     assert(NpuHost::probe("/dsp", "/params", why, sizeof why, 60) == NpuHost::kIdle);
     helloResult = -1;
     assert(!frame());
@@ -537,6 +538,7 @@ static void unopened() {
     assert(NpuHost::probe("/dsp", "/params", why, sizeof why) == LSFG_NPU_LOCAL_OK);
     run(10);
     drain();
+    assert(NpuHost::probe("/dsp", "/params", why, sizeof why, NpuHost::kCapabilityOnly) == NpuHost::kBusy);
     assert(NpuHost::probe("/dsp", "/params", why, sizeof why) == LSFG_NPU_LOCAL_OK);
 }
 

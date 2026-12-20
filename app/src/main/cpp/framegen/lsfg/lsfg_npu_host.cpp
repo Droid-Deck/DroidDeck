@@ -209,6 +209,7 @@ int NpuHost::probe(const char* dspDir, const char* paramsDir, char* reason, size
     std::unique_lock<std::mutex> lock(g_gate, std::try_to_lock);
     if (!lock.owns_lock()) return kBusy;
     if (g_engaged.load()) {
+        if (liveFlow == kCapabilityOnly) return kBusy;
         if (g_open.load()) return (int)LSFG_NPU_LOCAL_OK;
         const Refusal failed = g_refusal.load();
         if (failed.flow && liveFlow > 0 && failed.generation == g_gameGeneration.load()) {
@@ -221,7 +222,7 @@ int NpuHost::probe(const char* dspDir, const char* paramsDir, char* reason, size
         if (reason && n) std::snprintf(reason, n, "The engine has not opened for %.0f s.", (nowMs() - closed) / 1e3);
         return (int)LSFG_NPU_LOCAL_FAILED;
     }
-    if (liveFlow) return kIdle;
+    if (liveFlow > 0) return kIdle;
     lsfg_npu_local_config config;
     lsfg_npu_local_config_init(&config);
     config.dsp_dir = dspDir;

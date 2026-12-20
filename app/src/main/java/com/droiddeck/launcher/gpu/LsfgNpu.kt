@@ -22,6 +22,8 @@ object LsfgNpu {
     const val FLOW_MEMORY = 0x7f02
     private const val BUSY = -1
     private const val IDLE = -4
+    private const val CAPABILITY_ONLY = -1
+    private const val MAX_PROBES = 15
 
     fun lowerFlow(percent: Int) = FrameGen.LSFG_FLOW_PERCENTS.filter { it < percent }.maxOrNull()
 
@@ -89,10 +91,10 @@ object LsfgNpu {
     }
 
     // Only a capability check opens a DSP session and may decode Lossless.dll.
-    internal fun check(context: Context, liveFlow: Int, probeIfIdle: Boolean): State? {
+    internal fun check(context: Context, liveFlow: Int): State? {
         // The old drawer effect can start another poll before Compose handles a preset change.
         if (liveFlow > 0 && liveFlow != FrameGen.lsfgFlowPercent(context)) return null
-        if (liveFlow == 0) install(context)
+        if (liveFlow <= 0) install(context)
         val detail = arrayOfNulls<String>(1)
         val status = try {
             LsfgNative.nativeNpuStatus(dspDir(context).path, paramsDir(context).path, detail, liveFlow)
@@ -102,12 +104,42 @@ object LsfgNpu {
         }
         return when (status) {
             BUSY -> null
-            IDLE -> if (probeIfIdle) check(context, 0, false) else State.NONE
+            IDLE -> State.NONE
             else -> State(status, detail[0].orEmpty())
         }
     }
 
-    internal fun updated(current: State, answer: State?): State = answer ?: current
+    internal class Poll(private val liveFlow: Int) {
+        val generation = reportGeneration
+        private var attempts = 0
+        private var capability: State? = null
+        private var live = State.NONE
+
+        val current: State get() = if (live != State.NONE) live else capability ?: State.NONE
+        val finished: Boolean get() = current.status == NO_TRANSPORT ||
+            (liveFlow == 0 && (capability != null || attempts >= MAX_PROBES))
+
+        suspend fun next(context: Context, read: suspend (Int) -> State?) {
+            if (finished || generation != reportGeneration) return
+            if (liveFlow == 0) attempts++
+            val answer = read(liveFlow) ?: return
+            if (generation != reportGeneration) return
+            if (liveFlow == 0) {
+                if (record(context, answer, generation)) capability = answer
+            } else if (answer != State.NONE) {
+                if (record(context, answer, generation)) live = answer
+            } else {
+                if (live == State.NONE && capability != null) return
+                if (!record(context, State.NONE, generation)) return
+                live = State.NONE
+                // Returning to a cached capability must not timestamp it as a new observation.
+                if (capability != null || attempts >= MAX_PROBES) return
+                attempts++
+                val result = read(CAPABILITY_ONLY) ?: return
+                if (record(context, result, generation)) capability = result
+            }
+        }
+    }
 
     // A drawer check can finish after a game or preset change has reset the report.
     internal fun record(context: Context, found: State, generation: Long): Boolean = synchronized(reportLock) {
