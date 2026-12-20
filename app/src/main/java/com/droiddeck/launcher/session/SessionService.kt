@@ -1305,6 +1305,9 @@ class SessionService : Service() {
             SystemVulkanDriver.addEnvironment(this, guest)
             if (SessionPrefs.steamGpuCompositingChosen(this, SessionState.mode)) guest.add("DD_STEAM_GPU_COMPOSITING=1")
         }
+        if (!SessionPrefs.systemDriverSteamPath(bridge, venus, linuxDriverId) && com.droiddeck.launcher.gpu.DriverPairs.isXclipseRadv(linuxDriverId)) {
+            guest.add("DD_FIREFOX_SOFTWARE_RENDER=1")
+        }
         com.droiddeck.launcher.wayland.WaylandCompositor.nativeSetDisplayBufferDriver(
             !bridge && !venus && LinuxVulkanDriverManager(this).rendersToDisplayBuffers(linuxDriverId),
         )
