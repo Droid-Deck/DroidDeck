@@ -9,9 +9,12 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import com.droiddeck.launcher.R
 import com.droiddeck.launcher.files.FileOps
 import com.droiddeck.launcher.runtime.FlatpakManager
 import com.droiddeck.launcher.session.ComponentsManager
+import com.droiddeck.launcher.session.ProtonOnCard
+import com.droiddeck.launcher.session.SessionPrefs
 import com.droiddeck.launcher.session.SessionState
 import com.droiddeck.launcher.stores.StoreGameSidecar
 
@@ -251,6 +254,20 @@ object StorageState {
             finish(app, freed, onDone)
         }, "storage-$name").start()
     }
+
+    fun protonOnCard(context: Context, on: Boolean, onDone: (Long?) -> Unit) = act(context, "proton-card", { app, _ ->
+        try {
+            ProtonOnCard.apply(app, on, { SessionState.running }) { pct ->
+                main.post { progress = app.getString(R.string.storage_proton_card_moving, pct) }
+            }
+            SessionPrefs.setProtonOnCard(app, on)
+            // Bringing the files back frees nothing worth reporting.
+            on
+        } catch (e: ProtonOnCard.NoSpace) {
+            main.post { lastError = app.getString(R.string.storage_proton_card_no_space, format(e.needed)) }
+            false
+        }
+    }, onDone)
 
     fun clearShaders(context: Context, appId: Int, x64: Boolean = false) = act(context, "shaders-$appId", { _, fresh ->
         val dirs = fresh.games.firstOrNull { it.appId == appId && it.x64 == x64 }?.shaderDirs.orEmpty()

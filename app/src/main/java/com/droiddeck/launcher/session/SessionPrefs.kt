@@ -1257,6 +1257,12 @@ object SessionPrefs {
     @JvmStatic
     fun mountSharedStorage(context: Context): Boolean = prefs(context).getBoolean("mountSharedStorage", true)
 
+    fun protonOnCard(context: Context): Boolean = prefs(context).getBoolean("protonOnCard", false)
+
+    fun setProtonOnCard(context: Context, on: Boolean) {
+        prefs(context).edit().putBoolean("protonOnCard", on).apply()
+    }
+
     fun setMountSharedStorage(context: Context, on: Boolean) {
         prefs(context).edit().putBoolean("mountSharedStorage", on).apply()
     }
