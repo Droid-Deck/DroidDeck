@@ -102,5 +102,12 @@ class LaunchOptionSuggestionsTest {
 
         assertEquals("-dx11 -nointro", LaunchOptionSuggestions.setEnabled("-dx11 -nointro", "-nointro", enabled = true))
         assertEquals("-dx11", LaunchOptionSuggestions.setEnabled("-dx11", "-nointro", enabled = false))
+
+        val nbspArg = "-label=keep\u00A0-nointro"
+        assertFalse(LaunchOptionSuggestions.isEnabled(nbspArg, "-nointro"))
+        assertEquals(nbspArg, LaunchOptionSuggestions.setEnabled(nbspArg, "-nointro", enabled = false))
+        val nbspEnabled = LaunchOptionSuggestions.setEnabled(nbspArg, "-nointro", enabled = true)
+        assertEquals("$nbspArg -nointro", nbspEnabled)
+        assertEquals(nbspArg, LaunchOptionSuggestions.setEnabled(nbspEnabled, "-nointro", enabled = false))
     }
 }

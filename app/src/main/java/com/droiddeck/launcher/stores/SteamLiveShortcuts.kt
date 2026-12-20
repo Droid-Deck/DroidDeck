@@ -102,6 +102,13 @@ object SteamLiveShortcuts {
         if (evaluate(context, js) != null) Log.i(TAG, "live shortcuts: updated $id")
     }
 
+    fun setShortcutLaunchOptions(context: Context, appId: Long, options: String) {
+        if (!clientRunning()) return
+        val id = appId and 0xFFFFFFFFL
+        val js = "(async () => { try { SteamClient.Apps.SetShortcutLaunchOptions($id, ${JSONObject.quote(options)}); } catch (e) {} return 1; })()"
+        if (evaluate(context, js) != null) Log.i(TAG, "live shortcuts: launch options for $id")
+    }
+
     fun launchOptions(context: Context, appId: Long): String? {
         if (!clientRunning()) return null
         val js = """

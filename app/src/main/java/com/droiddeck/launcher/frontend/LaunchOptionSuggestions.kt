@@ -70,12 +70,14 @@ object LaunchOptionSuggestions {
 
     private data class Token(val raw: String, val decoded: String, val start: Int, val end: Int, val plain: Boolean)
 
+    private fun isRunnerSpace(c: Char): Boolean = c == ' ' || c == '\t' || c == '\r' || c == '\n'
+
     private fun tokenize(options: String): List<Token> {
         val tokens = mutableListOf<Token>()
         var i = 0
         val n = options.length
         while (i < n) {
-            while (i < n && options[i].isWhitespace()) i++
+            while (i < n && isRunnerSpace(options[i])) i++
             if (i >= n) break
             val start = i
             val decoded = StringBuilder()
@@ -102,7 +104,7 @@ object LaunchOptionSuggestions {
                 } else if (c == '"' || c == '\'') {
                     quote = c
                     hasQuotes = true
-                } else if (c.isWhitespace()) {
+                } else if (isRunnerSpace(c)) {
                     break
                 } else {
                     decoded.append(c)
@@ -130,7 +132,7 @@ object LaunchOptionSuggestions {
     }
 
     private fun protectTrailingEscapedSpace(text: String): String {
-        if (text.isEmpty() || !text.last().isWhitespace()) return text
+        if (text.isEmpty() || !isRunnerSpace(text.last())) return text
         val last = tokenize(text).lastOrNull() ?: return text
         if (last.end != text.length) return text
         var pos = last.start
@@ -146,7 +148,7 @@ object LaunchOptionSuggestions {
             } else if (quote == '\'') {
                 if (c == '\'') quote = null
             } else if (c == '\\' && pos + 1 < last.end) {
-                if (text[pos + 1].isWhitespace()) escapedWs += pos to text[pos + 1]
+                if (isRunnerSpace(text[pos + 1])) escapedWs += pos to text[pos + 1]
                 else escapedWs.clear()
                 pos += 2; continue
             } else {
