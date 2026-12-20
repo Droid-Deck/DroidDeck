@@ -343,16 +343,27 @@ object ComponentUpdater {
                     pending.remove(id)
                     continue
                 }
-                runCatching {
-                    if (to == ComponentUpdates.ORIGINAL) {
-                        ComponentsManager.restore(context, id, comp, ComponentsManager.safeName(p.version))
+                val attempted = runCatching {
+                    if (work.optBoolean("guarded")) {
+                        ComponentsManager.rollbackAutoSelection(context, id, comp, from, to, work.optLong("generation", -1L))
                     } else {
-                        ComponentsManager.swap(context, id, to, auto = true, rollbackOwned = true,
-                            rollbackExpectedFile = from, rollbackExpectedVersion = p.version)
+                        if (to == ComponentUpdates.ORIGINAL) ComponentsManager.restore(context, id, comp, ComponentsManager.safeName(p.version))
+                        else ComponentsManager.swap(context, id, to)
+                        true
                     }
-                }.onFailure { Log.w(TAG, "retry rollback ${p.name} $key", it) }
+                }.onFailure { Log.w(TAG, "retry rollback ${p.name} $key", it) }.getOrDefault(false)
                 val after = ComponentsManager.activeChoices(context)[id]?.get(comp)
-                if (after?.file != from || after?.protonVersion != p.version) pending.remove(id)
+                if (after?.file == to || (to == ComponentUpdates.ORIGINAL && after == null)) {
+                    pending.remove(id)
+                    ls.optJSONObject("restore")?.remove(id)
+                    if ((ls.optJSONObject("restore")?.length() ?: 0) == 0) ls.remove("restore")
+                } else if (after?.file != from || after.protonVersion != p.version) {
+                    pending.remove(id)
+                    ls.optJSONObject("restore")?.remove(id)
+                    if ((ls.optJSONObject("restore")?.length() ?: 0) == 0) ls.remove("restore")
+                } else if (!attempted) {
+                    // Keep pending work while the source remains active and a manual choice blocks recovery.
+                }
             }
             if (pending.length() == 0) {
                 ls.remove("restoreTargets")
@@ -581,9 +592,25 @@ object ComponentUpdater {
                         ComponentsManager.packageArm64x(context, previous, comp)))
             } ?: ComponentUpdates.ORIGINAL
             intendedByProton[p.id] = targetBack
+        }
+        // Commit the rejection and exact restore targets before changing any Proton files.
+        val pending = ls.obj("restoreTargets")
+        for (p in candidates) pending.put(p.id, JSONObject()
+            .put("comp", comp).put("from", bad).put("to", intendedByProton.getValue(p.id))
+            .put("version", p.version).put("generation", ComponentsManager.activeTrialGeneration(context, p.id))
+            .put("guarded", onlyAutoOwned))
+        ls.put("bad", JSONArray(ls.strings("bad") + bad)).put("current", back).put("previous", ComponentUpdates.ORIGINAL)
+            .put("since", latestStamp(context)).put("failed", JSONObject())
+        val initialNote = context.getString(R.string.comp_auto_rolled_back, ComponentsManager.LABEL[comp],
+            bad.removeSuffix(".wcp"), back.ifEmpty { context.getString(R.string.comp_tag_original) }.removeSuffix(".wcp"))
+        ls.put("pendingNote", initialNote)
+        if (!save(context, state)) return
+        for (p in candidates) {
+            val targetBack = intendedByProton.getValue(p.id)
             val attempt = runCatching {
                 if (onlyAutoOwned) {
-                    ComponentsManager.rollbackAutoSelection(context, p.id, comp, bad, targetBack)
+                    ComponentsManager.rollbackAutoSelection(context, p.id, comp, bad, targetBack,
+                        ComponentsManager.activeTrialGeneration(context, p.id))
                 } else {
                     if (targetBack == ComponentUpdates.ORIGINAL) ComponentsManager.restore(context, p.id, comp, ComponentsManager.safeName(p.version))
                     else ComponentsManager.swap(context, p.id, targetBack)
@@ -594,15 +621,16 @@ object ComponentUpdater {
                 targets += p
                 restoredByProton[p.id] = targetBack
             }
+            val afterOne = ComponentsManager.activeChoices(context)[p.id]?.get(comp)
+            if (afterOne?.file == targetBack || (targetBack == ComponentUpdates.ORIGINAL && afterOne == null)) {
+                pending.remove(p.id)
+                ls.optJSONObject("restore")?.remove(p.id)
+                if ((ls.optJSONObject("restore")?.length() ?: 0) == 0) ls.remove("restore")
+                save(context, state)
+            }
         }
         val after = ComponentsManager.activeChoices(context)
         val pendingRestore = candidates.filter { after.fileOf(it, comp) == bad }
-        if (pendingRestore.isNotEmpty()) {
-            val pending = ls.obj("restoreTargets")
-            for (p in pendingRestore) pending.put(p.id, JSONObject()
-                .put("comp", comp).put("from", bad).put("to", intendedByProton[p.id] ?: back)
-                .put("version", p.version))
-        }
         val unfinished = targets.filter { after.fileOf(it, comp) == bad }
         for (p in targets - unfinished.toSet()) {
             val targetBack = restoredByProton[p.id] ?: back
