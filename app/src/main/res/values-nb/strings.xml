@@ -3457,6 +3457,11 @@
     <string name="storage_default_hint">Nye butikkinstallasjoner havner på valgt plassering. Eksisterende spill blir der de er. Steam-biblioteker beholder sin egen innstilling.</string>
     <string name="storage_shared_mount">Telefonlagring i Linux</string>
     <string name="storage_shared_mount_hint">Monterer telefonens interne lagring på /root/Storage. Når det er av, monteres bare spillmapper du har lagt til derfra. SD-kort påvirkes ikke. Gjelder fra neste økt.</string>
+    <string name="storage_proton_card">Behold Proton på SD-kortet</string>
+    <string name="storage_proton_card_hint">Flytter DroidDeck-Protons Windows-filer til kortet, omtrent 1,7 GB per versjon. Spill starter noen sekunder tregere og krever at kortet er satt inn.</string>
+    <string name="storage_proton_card_moving">Flytter Proton… %1$d%%</string>
+    <string name="storage_proton_card_no_space">Ikke nok ledig plass: flytting av Proton krever omtrent %1$s</string>
+    <string name="storage_proton_card_missing">DroidDeck-Proton lagrer filer på et SD-kort som ikke er satt inn. Sett det inn, eller slå av Behold Proton på SD-kortet under Lagring.</string>
     <string name="storage_default_ask">Spør hver gang</string>
     <string name="storage_default_ask_detail">Velg et mål for hver installasjon</string>
     <string name="storage_default_internal">Intern lagring</string>

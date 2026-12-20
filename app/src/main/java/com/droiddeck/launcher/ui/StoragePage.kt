@@ -85,6 +85,7 @@ import coil.compose.AsyncImage
 import com.droiddeck.launcher.R
 import com.droiddeck.launcher.files.InAppFilePicker
 import com.droiddeck.launcher.session.GameStorage
+import com.droiddeck.launcher.session.ProtonOnCard
 import com.droiddeck.launcher.session.SessionPrefs
 import com.droiddeck.launcher.storage.Bucket
 import com.droiddeck.launcher.storage.CleanItem
@@ -761,6 +762,8 @@ private fun ToolsView(report: StorageReport, sessionRunning: Boolean, onBack: ()
             enabled = !sessionRunning && !StorageState.busy) { confirmAll = true }
     }
     if (sessionRunning) { Note(stringResource(R.string.storage_session_running)); Spacer(Modifier.height(4.dp)) }
+    ActionStatus()
+    ProtonCardGroup(sessionRunning)
     SectionTitle(stringResource(R.string.storage_in_use), null)
     ToolList(inUse, sessionRunning) { }
     if (unused.isNotEmpty()) {
@@ -796,9 +799,21 @@ private fun ToolsView(report: StorageReport, sessionRunning: Boolean, onBack: ()
             FocusText(stringResource(R.string.common_cancel), colors.onBackground, modifier = Modifier.focusRequester(cancel)) { confirmAll = false }
         },
     )
-    if (StorageState.cleaning) Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.padding(top = 10.dp)) {
-        CircularProgressIndicator(strokeWidth = 2.dp, modifier = Modifier.size(16.dp), color = pal.signal)
-        Text(stringResource(R.string.storage_cleaning), fontSize = 13.sp, color = colors.onBackground)
+}
+
+@Composable
+private fun ProtonCardGroup(sessionRunning: Boolean) {
+    val ctx = LocalContext.current
+    val card = remember { ProtonOnCard.card(ctx) }
+    var on by remember { mutableStateOf(SessionPrefs.protonOnCard(ctx)) }
+    if (card == null && !on) return
+    SettingsGroup(stringResource(R.string.gstore_sd_card)) {
+        SettingsRow(stringResource(R.string.storage_proton_card), stringResource(R.string.storage_proton_card_hint)) {
+            ToggleSwitch(
+                on, enabled = !sessionRunning && !StorageState.busy && (card != null || on),
+                label = stringResource(R.string.storage_proton_card), modifier = Modifier.testTag("setting-proton-card"),
+            ) { StorageState.protonOnCard(ctx, it) { on = SessionPrefs.protonOnCard(ctx) } }
+        }
     }
 }
 
