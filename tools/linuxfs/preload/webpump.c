@@ -279,7 +279,6 @@ static int post_delayed(int thread, dd_cef_task *task, int64_t delay_ms) {
   int learned_site = site == pump_site;
   pthread_mutex_unlock(&learn_lock);
   if (!learned_site) return real_post_delayed(thread, task, delay_ms);
-  if (!pump_site) return real_post_delayed(thread, task, delay_ms);
   if (!pacing) {
     /* One caller claims the start; any other passes its task through until the pacer is up. */
     if (__atomic_compare_exchange_n(&state, &pacing, 2, false, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE)) {
