@@ -822,10 +822,10 @@ static void *l4_npu_exec_worker(void *arg) {
                 }
             }
         }
-        // Sync and GPU-wait K1/K2 are recorded before the job runs, so a dead HTP is only caught here. A job whose
-        // prepass never arrived in time failed too; a wait cut short by shutdown is not counted.
         if (gpu_ready || !c->npu_stop) {
-            exec_fail_run = exec_ok ? 0u : exec_fail_run + 1u;
+            const int prepass_timeout = !gpu_ready;
+            if (exec_ok) exec_fail_run = 0u;
+            else if (!prepass_timeout) exec_fail_run++;
             const int has_out = c->npu_stop ? 0 : l4_npu_settle_out(c, slot, seq, epoch, gpu_ready && c->npu_qnn, exec_ok);
             if (!exec_ok) {
                 const uint32_t n = __atomic_add_fetch(&c->npu_jobs_failed, 1u, __ATOMIC_RELAXED);

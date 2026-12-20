@@ -796,10 +796,10 @@ static void *f411_npu_exec_worker(void *arg) {
             }
         }
 
-        // Sync and GPU-wait pass 27 is recorded before the job runs: its output region gets a result first. A job whose
-        // prepass never arrived in time failed too; a wait cut short by shutdown is not counted.
         if (gpu_ready || !p->npu_stop) {
-            exec_fail_run = exec_ok ? 0u : exec_fail_run + 1u;
+            const int prepass_timeout = !gpu_ready;
+            if (exec_ok) exec_fail_run = 0u;
+            else if (!prepass_timeout) exec_fail_run++;
             const int has_out = p->npu_stop ? 0 : f411_npu_settle_out(p, slot, seq, epoch, gpu_ready && p->npu_qnn, exec_ok);
             if (!exec_ok) {
                 const uint32_t n = __atomic_add_fetch(&p->npu_jobs_failed, 1u, __ATOMIC_RELAXED);
