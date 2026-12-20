@@ -1248,7 +1248,6 @@ object ComponentsManager {
                     if (bridgeSession) {
                         val detected = AppVulkan.detect(context)
                         if (detected == null) {
-                            if (changed) saveState(context, state)
                             throw IllegalStateException("Cannot classify legacy bridge request while Vulkan detection is unavailable")
                         }
                         if (bridgeDxvk(detected)?.file == carriedEntry.optString("file")) carriedEntry.put("bridge", true)
