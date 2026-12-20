@@ -6,6 +6,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
@@ -14,6 +15,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.Modifier
@@ -199,9 +202,13 @@ private fun LayoutEditorSelected() = PreviewHost {
 @DroidDeckPreviews @Composable private fun LayoutEditorSelectedPreview() = LayoutEditorSelected()
 @DroidDeckPreviews @Composable private fun ControllerSettingsPreview() = ControllerSettings()
 @DroidDeckPreviews @Composable private fun CornerTapPreview() = PreviewHost {
-    val context = LocalContext.current
-    androidx.compose.runtime.LaunchedEffect(Unit) { SettingsJump.to(context.getString(R.string.input_corner_tap)) }
-    InputSettingsPage(onBack = {})
+    BoxWithConstraints(Modifier.fillMaxSize()) {
+        CompositionLocalProvider(LocalNarrowPane provides (maxWidth < NarrowPaneWidth)) {
+            val context = LocalContext.current
+            LaunchedEffect(Unit) { SettingsJump.to(context.getString(R.string.input_corner_tap)) }
+            InputSettingsPage(onBack = {}, embedded = true)
+        }
+    }
 }
 @DroidDeckPreviews @Composable private fun ControllerButtonsPreview() = ControllerButtons()
 @Composable private fun FrozenTab() = PreviewHost { FrontEndScreen(sampleState(navigate = "frozen", frozen = samplePicture()), sampleActions) }

@@ -69,6 +69,12 @@ class InputSettingsTest {
         compose.runOnIdle { assertNull(SettingsJump.target) }
     }
 
+    @Test @Config(qualifiers = "nb-rNO-w1000dp-h900dp")
+    fun cornerTapIsSearchableByNorwegianCorner() {
+        val result = SettingsIndex.search(context, "hjørne").single { it.title == R.string.input_corner_tap }
+        assertEquals(SettingsSection.CONTROLLER, result.section)
+    }
+
     @Test fun commandSymbolsAreSelectableForAnyCustomButton() {
         val element = mutableStateOf(InputSurfaceElement(InputControl.A, .1f, .1f, .2f, .2f, name = "Custom button"))
         compose.setContent { DroidDeckTheme {
