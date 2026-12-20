@@ -89,6 +89,10 @@ matching file and mode, even if the file moved within ProgramData. If the
 walk cannot inspect the original file, it keeps the record for a later retry.
 After restoring the mode, repair marks the grant complete before it removes
 the record. A completed record cannot revoke a later grant after a rename.
+If a record cannot be read or removed, repair continues with the other
+records. A hard stop between the mode change and the completion write is
+different: after a rename, a new grant of the same bit can look like the
+temporary grant. Finish recovery before you rename or change permissions.
 
 The launch table selects DXVK and VKD3D-Proton DLLs from `x86_64-windows`
 for x86-64 Proton and `aarch64-windows` for ARM64 Proton. Both use
@@ -97,9 +101,13 @@ uses the Default DLLs for that architecture. If Default also omits it,
 the wrapper restores the saved Proton build's files, not the previous game's.
 
 Both `run` and `waitforexitandrun` select components for x86-64 Proton.
+For an unnumbered prefix, the wrapper uses the Steam app or shortcut ID
+from the launcher. A numbered game prefix still takes precedence.
 Android queues swaps and restores for these tools from guest startup through
-teardown. It also keeps the previous launch table's source files until an
-idle publication. This protects a wrapper that has not started Proton yet.
+teardown. Android retains the previous table's files and blocks replacement
+of a cached package under its old name while a guest can still use it.
+Restoring a tool-wide Default publishes rows for that tool and build even
+if no game profile selected it. These rows can repair an interrupted swap.
 Launches can read the same x86-64 Proton tool concurrently. A launch that
 applies component selections needs exclusive access. If the tool is busy,
 retry after the other launch exits. If installation stops partway through,
