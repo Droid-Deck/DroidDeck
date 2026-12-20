@@ -536,6 +536,10 @@ it found. The same limit applies to the Java fallback. A delayed cleanup
 releases the shared list. Session start and lookup also discard expired
 entries if device sleep delayed the callback.
 
+The path can refer to a different file by the time the trim worker opens
+it. Check the open descriptor before giving cache advice. The file must
+still be a regular file of at least 8 MiB.
+
 A read-only Android test on the same library took 51.2 and 39.1 seconds for
 two native walks. Looking up the first result took 25 microseconds. Both walks
 returned identical path bytes. This measures the avoided background work, not

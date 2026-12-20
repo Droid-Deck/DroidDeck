@@ -337,13 +337,17 @@ Java_com_droiddeck_launcher_session_PageCacheNative_collect(JNIEnv *env, jclass 
 }
 
 JNIEXPORT jint JNICALL
-Java_com_droiddeck_launcher_session_PageCacheNative_fadviseDontNeed(JNIEnv *env, jclass clazz, jbyteArray bytes) {
+Java_com_droiddeck_launcher_session_PageCacheNative_fadviseDontNeed(JNIEnv *env, jclass clazz, jbyteArray bytes, jlong minimum) {
     (void)clazz;
     char path[PATH_MAX];
     if (!copy_path(env, bytes, path)) return EINVAL;
     int fd = open(path, O_RDONLY | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK);
     if (fd < 0) return errno;
-    int rc = posix_fadvise(fd, 0, 0, POSIX_FADV_DONTNEED);
+    struct stat st;
+    int rc;
+    if (fstat(fd, &st) != 0) rc = errno;
+    else if (!S_ISREG(st.st_mode) || st.st_size < minimum) rc = ESTALE;
+    else rc = posix_fadvise(fd, 0, 0, POSIX_FADV_DONTNEED);
     close(fd);
     return rc;
 }

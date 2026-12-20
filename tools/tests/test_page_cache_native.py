@@ -101,7 +101,7 @@ class PageCacheNative {
     static int collect(byte[] root, long minimum, ArrayList<byte[]> results, java.util.function.BooleanSupplier active) {
         return collect(root, minimum, results, active, null);
     }
-    static native int fadviseDontNeed(byte[] path);
+    static native int fadviseDontNeed(byte[] path, long minimum);
 
     static void expect(String root, int status, String... expected) {
         ArrayList<byte[]> paths = new ArrayList<>();
@@ -190,10 +190,24 @@ class PageCacheNative {
         if (collect("alias".getBytes(), 4, paths, () -> true) != COMPLETE || paths.size() != 2) throw new AssertionError("complete");
         boolean raw = false;
         for (byte[] path : paths) {
-            if (fadviseDontNeed(path) != 0) throw new AssertionError();
+            if (fadviseDontNeed(path, 4) != 0) throw new AssertionError();
             raw |= path[path.length - 1] == -1;
         }
         if (!raw) throw new AssertionError();
+        Path target = Path.of("root/large");
+        byte[] retained = "alias/large".getBytes();
+        Files.delete(target);
+        if (fadviseDontNeed(retained, 4) == 0) throw new AssertionError("missing file");
+        Files.writeString(target, "123");
+        long beforeAdvice = openCount();
+        if (fadviseDontNeed(retained, 4) == 0) throw new AssertionError("smaller replacement");
+        Files.delete(target);
+        Files.createDirectory(target);
+        if (fadviseDontNeed(retained, 4) == 0) throw new AssertionError("directory replacement");
+        Files.delete(target);
+        Files.writeString(target, "1234");
+        if (fadviseDontNeed(retained, 4) != 0) throw new AssertionError("recovered file at threshold");
+        if (openCount() != beforeAdvice) throw new AssertionError("advice descriptor leak");
         Files.createDirectory(Path.of("root/unreadable"));
         Files.writeString(Path.of("root/unreadable/hidden"), "12345");
         paths.clear();

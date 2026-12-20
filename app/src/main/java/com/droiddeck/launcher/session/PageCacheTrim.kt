@@ -163,7 +163,7 @@ internal object PageCacheTrim {
             fun advise(files: List<ByteArray>): Boolean {
                 for (path in files) {
                     if (!active.asBoolean) return false
-                    PageCacheNative.fadviseDontNeed(path)
+                    PageCacheNative.fadviseDontNeed(path, MIN_FILE_BYTES)
                 }
                 return true
             }
@@ -283,5 +283,5 @@ internal object PageCacheNative {
     @JvmStatic external fun collect(root: ByteArray, minimum: Long, results: ArrayList<ByteArray>, active: BooleanSupplier, watch: IntArray?): Int
     @JvmStatic external fun unchanged(watch: IntArray, root: ByteArray, minimum: Long): Boolean
     @JvmStatic external fun closeWatch(fd: Int)
-    @JvmStatic external fun fadviseDontNeed(path: ByteArray): Int
+    @JvmStatic external fun fadviseDontNeed(path: ByteArray, minimum: Long): Int
 }
