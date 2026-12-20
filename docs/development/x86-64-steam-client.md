@@ -426,8 +426,9 @@ alone would then read as an installed client.
 - For the arm64 client, `droiddeck-fex` fills missing library names from the
   installed Scout runtime, then the client's runtime directory and archive.
   The archive reader skips absolute links and links with a parent component.
-  A later source can supply the target of an earlier compatibility link
-  but cannot replace an installed library. If a refresh fails or a source
+  A later source can supply the target of an earlier compatibility link.
+  Its own file at the link name wins only if the link cannot resolve.
+  Scout never replaces a base library. If a refresh fails or a source
   goes offline, the launcher keeps the last complete rootfs only when the
   layout, base and graphics provider still match. An incomplete overlay
   retries Scout on the next launch.

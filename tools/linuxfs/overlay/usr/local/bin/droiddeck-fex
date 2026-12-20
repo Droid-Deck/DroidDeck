@@ -43,7 +43,7 @@ RUNTIMES = {SNIPER_APPID: ("sniper_platform_", "Steam Linux Runtime 3.0 (sniper"
             SLR4_APPID: ("steamrt4_platform_", "Steam Linux Runtime 4.0 (steamrt4")}
 MARKER = ".droiddeck-fex"
 LAYOUT = 1
-ROOTFS_LAYOUT = 13
+ROOTFS_LAYOUT = 14
 BLOB_DIRS = re.compile(r"^(?:\.ref|[0-9a-f]{2})$")
 ROOTFS_LIBRARY_DIRS = ("lib", "lib64")
 ARCH_DIRS = ("x86_64-linux-gnu", "i386-linux-gnu")
@@ -505,11 +505,31 @@ def overlay_scout_dir(scout_dir, root, pending):
                     existing.add(name)
                 elif os.path.islink(src) and soname and soname != name:
                     aliases.append((name, soname))
-        # A later source can supply the SONAME for an earlier source's compatibility link.
+
+
+def resolve_scout_aliases(root, pending):
+    for arch, aliases in pending.items():
+        target = os.path.join(root, "lib", arch)
+        existing = set(os.listdir(target))
         for name, soname in aliases:
-            if name not in existing and soname in existing:
-                os.symlink(soname, os.path.join(target, name))
-                existing.add(name)
+            source = os.path.join(target, soname)
+            if soname not in existing or not os.path.isfile(source):
+                continue
+            dest = os.path.join(target, name)
+            # Only names free when the alias was seen can have a lower-priority fallback here.
+            if name in existing:
+                if os.path.islink(dest) or os.path.samefile(source, dest):
+                    continue
+                staged = root + ".alias"
+                os.symlink(soname, staged)
+                try:
+                    os.replace(staged, dest)
+                except OSError:
+                    os.unlink(staged)
+                    raise
+            else:
+                os.symlink(soname, dest)
+            existing.add(name)
 
 
 def overlay_scout(scout, root, pending):
@@ -609,6 +629,11 @@ def build_rootfs(base, provider):
     for scout in scouts:
         if not overlay_scout(scout, tmp, pending):
             complete = False
+    try:
+        resolve_scout_aliases(tmp, pending)
+    except OSError as error:
+        say("could not resolve Scout library aliases (%s)" % error)
+        complete = False
     if not complete:
         if keep_scout:
             remove_tree(tmp)
