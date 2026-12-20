@@ -119,12 +119,19 @@ internal object PageCacheTrim {
         @Synchronized fun finish(batch: Advice, errors: List<ByteArray>) {
           val root = batch.scan.root
           val current = scans.getValue(root)
-          if (current === batch.scan && batch.files === current.files) failed.remove(root)
+          if (current === batch.scan) {
+            if (batch.files === current.files) failed.remove(root)
+            else failed[root]?.let { previous -> batch.files.forEach { previous.remove(pathKey(it)) } }
+            if (errors.isNotEmpty()) errors.mapTo(failed.getOrPut(root) { HashSet() }, ::pathKey)
+            return
+          }
           if (errors.isEmpty()) return
+          // Publication can already have queued the same path while the trim was in flight.
           val names = errors.mapTo(HashSet(), ::pathKey)
-          // A refresh can finish while the trim worker is opening these files.
-          if (current !== batch.scan) enqueue(current, current.files.filter { pathKey(it) in names })
-          else failed.getOrPut(root) { HashSet() }.addAll(names)
+          for (queued in late) {
+            if (queued.scan === current) queued.files.forEach { names.remove(pathKey(it)) }
+          }
+          if (names.isNotEmpty()) enqueue(current, current.files.filter { names.remove(pathKey(it)) })
         }
     }
 

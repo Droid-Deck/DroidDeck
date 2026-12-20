@@ -151,6 +151,30 @@ class PageCacheTrimTest {
       assertTrue(lists.takeLate().isEmpty())
     }
 
+    @Test fun aSuccessfulSubsetRetryClearsOnlyTheAttemptedNames() {
+      val lists = session()
+      val scan = Scan(card, 0, paths("/recovered", "/failed"))
+      lists.publish(scan) { true }
+      lists.finish(requireNotNull(lists.forTrim(card, 1)), scan.files)
+      lists.finish(PageCacheTrim.Advice(scan, paths("/recovered")), emptyList())
+      lists.publish(Scan(card, PageCacheTrim.RESCAN_MS, paths("/recovered", "/failed"))) { true }
+      assertEquals(listOf("/failed"), lists.takeLate().single().files.names())
+    }
+
+    @Test fun publicationAndLateFailureQueueEachRawPathOnlyOnce() {
+      val lists = session()
+      val first = byteArrayOf(0xff.toByte())
+      val second = byteArrayOf(0xfe.toByte())
+      lists.publish(Scan(card, 0, listOf(first, second))) { true }
+      lists.finish(requireNotNull(lists.forTrim(card, 1)), listOf(first))
+      val outstanding = requireNotNull(lists.forTrim(card, 2))
+      val refreshed = listOf(first.copyOf(), second.copyOf())
+      lists.publish(Scan(card, PageCacheTrim.RESCAN_MS, refreshed)) { true }
+      lists.finish(outstanding, outstanding.files)
+      assertEquals(refreshed, lists.takeLate().flatMap { it.files })
+      assertTrue(lists.takeLate().isEmpty())
+    }
+
     @Test fun aCancelledCollectorCannotPublishItsPartialListWhenTheServiceRunsAgain() {
       var running = true
       val active = PageCacheTrim.untilCancelled { running }

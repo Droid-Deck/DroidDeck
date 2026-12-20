@@ -543,7 +543,9 @@ still be a regular file of at least 8 MiB.
 If a trim fails, the next scan of that root retries only failed names that
 are still eligible, in addition to newly listed files. A failed trim does
 not force a new walk. The session tracks failures without modifying the
-shared list, and compares names as raw bytes.
+shared list, and compares names as raw bytes. If a refresh and a failed
+trim overlap, the worker queues each name once for the new scan. A
+successful retry clears the failure for that name only.
 
 A read-only Android test on the same library took 51.2 and 39.1 seconds for
 two native walks. Looking up the first result took 25 microseconds. Both walks
