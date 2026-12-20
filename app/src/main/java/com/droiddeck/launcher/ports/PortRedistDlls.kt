@@ -237,7 +237,12 @@ internal object PortRedistDlls {
         val archWrong = if (want32Bit) "x64" else "x86"
         val keywords = buildList {
             add(stem)
-            if (stem.startsWith("x3daudio") || stem.startsWith("xaudio") || stem.startsWith("xapofx")) add("xaudio")
+            if (stem.startsWith("x3daudio")) {
+                add("x3daudio")
+                add("xaudio")
+            } else if (stem.startsWith("xaudio") || stem.startsWith("xapofx")) {
+                add("xaudio")
+            }
             if (stem.startsWith("xact")) add("xact")
             if (stem.startsWith("xinput")) add("xinput")
         }

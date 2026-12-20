@@ -192,11 +192,13 @@ class PortRedistDllsTest {
 
     @Test fun ranksXAudioAndXactFamilyCabsForVersionedDlls() {
         val dir = temp.newFolder("cabs")
+        val x3dCab = File(dir, "Feb2010_x3daudio_x86.cab").apply { writeText("0") }
         val xaudioCab = File(dir, "Jun2010_XAudio_x86.cab").apply { writeText("a") }
         val xactCab = File(dir, "Jun2010_XACT_x86.cab").apply { writeText("b") }
         val xaudio64 = File(dir, "Jun2010_XAudio_x64.cab").apply { writeText("c") }
-        val cabs = listOf(xaudioCab, xactCab, xaudio64)
+        val cabs = listOf(x3dCab, xaudioCab, xactCab, xaudio64)
 
+        assertEquals(listOf(x3dCab, xaudioCab), PortRedistDlls.rankCabs(cabs, "X3DAudio1_7.dll", want32Bit = true))
         assertEquals(listOf(xaudioCab), PortRedistDlls.rankCabs(cabs, "XAudio2_7.dll", want32Bit = true))
         assertEquals(listOf(xaudio64), PortRedistDlls.rankCabs(cabs, "XAudio2_7.dll", want32Bit = false))
         assertEquals(listOf(xactCab), PortRedistDlls.rankCabs(cabs, "xactengine3_7.dll", want32Bit = true))
