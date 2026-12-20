@@ -97,6 +97,7 @@ WEBHELPER = r"""
 #include <pthread.h>
 #include <stdint.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <time.h>
 #include <unistd.h>
 
@@ -159,7 +160,7 @@ static long latency_ms(void *(*act)(void *)) {
   return (long)((hit - mark) / 1000000);
 }
 
-int main(void) {
+int main(int argc, char **argv) {
   pump();
   run(1600);
   printf("idle %d\n", run(2000));
@@ -170,6 +171,7 @@ int main(void) {
   fake_sdl_event(0x400);
   printf("event %d\n", run(500));
   printf("pushes %d\n", fake_pushes);
+  if (argc > 1) run(atoi(argv[1]));
   return 0;
 }
 """
@@ -287,6 +289,15 @@ class WebpumpPreloadTest(unittest.TestCase):
         self.assertGreaterEqual(int(out["idle"]), 5)
         self.assertLess(int(out["idle"]), 20)
         self.assert_woken(out, "push_ms")
+
+    def test_a_stats_file_holds_only_the_latest_snapshot(self):
+        stats = self.dir / "stats.txt"
+        stats.write_text("old " * 100 + "\n")
+        self.run_program("steamwebhelper", "4000", DD_WEBPUMP_STATS=str(stats))
+        lines = stats.read_text().splitlines()
+        self.assertEqual(1, len(lines), lines)
+        record = dict(zip(lines[0].split()[::2], map(int, lines[0].split()[1::2])))
+        self.assertGreater(record["ticks"], 0)
 
     def test_an_sdl_event_restores_the_stock_cadence(self):
         self.assertGreater(int(self.paced()["event"]), 18)
