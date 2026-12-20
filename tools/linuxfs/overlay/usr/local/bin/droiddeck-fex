@@ -43,7 +43,7 @@ RUNTIMES = {SNIPER_APPID: ("sniper_platform_", "Steam Linux Runtime 3.0 (sniper"
             SLR4_APPID: ("steamrt4_platform_", "Steam Linux Runtime 4.0 (steamrt4")}
 MARKER = ".droiddeck-fex"
 LAYOUT = 1
-ROOTFS_LAYOUT = 12
+ROOTFS_LAYOUT = 13
 BLOB_DIRS = re.compile(r"^(?:\.ref|[0-9a-f]{2})$")
 ROOTFS_LIBRARY_DIRS = ("lib", "lib64")
 ARCH_DIRS = ("x86_64-linux-gnu", "i386-linux-gnu")
@@ -476,13 +476,13 @@ def scout_skip(name):
             or name.startswith(SCOUT_SKIP_PREFIXES))
 
 
-def overlay_scout_dir(scout_dir, root):
+def overlay_scout_dir(scout_dir, root, pending):
     for arch in ARCH_DIRS:
         target = os.path.join(root, "lib", arch)
         if not os.path.isdir(target):
             continue
         existing = set(os.listdir(target))
-        aliases = []
+        aliases = pending.setdefault(arch, [])
         for top in ("lib", "usr/lib"):
             src_dir = os.path.join(scout_dir, top, arch)
             if not os.path.isdir(src_dir):
@@ -505,17 +505,18 @@ def overlay_scout_dir(scout_dir, root):
                     existing.add(name)
                 elif os.path.islink(src) and soname and soname != name:
                     aliases.append((name, soname))
+        # A later source can supply the SONAME for an earlier source's compatibility link.
         for name, soname in aliases:
             if name not in existing and soname in existing:
                 os.symlink(soname, os.path.join(target, name))
                 existing.add(name)
 
 
-def overlay_scout(scout, root):
+def overlay_scout(scout, root, pending):
     kind, path = scout
     if kind == "dir":
         try:
-            overlay_scout_dir(path, root)
+            overlay_scout_dir(path, root, pending)
         except OSError as error:
             say("could not read Steam Linux Runtime 1.0 (scout) libraries (%s)" % error)
             return False
@@ -544,7 +545,7 @@ def overlay_scout(scout, root):
               with archive.extractfile(member) as source, open(dest, "xb") as output:
                 shutil.copyfileobj(source, output)
               os.chmod(dest, member.mode & 0o777 or 0o755)
-        overlay_scout_dir(os.path.join(extract_dir, "steam-runtime"), root)
+        overlay_scout_dir(os.path.join(extract_dir, "steam-runtime"), root, pending)
     except (OSError, tarfile.TarError, lzma.LZMAError, EOFError) as error:
         say("could not read Steam Linux Runtime 1.0 (scout) libraries (%s)" % error)
         return False
@@ -604,8 +605,9 @@ def build_rootfs(base, provider):
             else:
                 mirror(source, None, entry, os.path.join(tmp, top), tmp)
     complete = True
+    pending = {}
     for scout in scouts:
-        if not overlay_scout(scout, tmp):
+        if not overlay_scout(scout, tmp, pending):
             complete = False
     if not complete:
         if keep_scout:

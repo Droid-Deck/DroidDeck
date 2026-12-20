@@ -1065,6 +1065,30 @@ class PrepareTest(FexTestCase):
         self.assertEqual(gtk + b"updated", (installed / "libgtk-x11-2.0.so.0").read_bytes())
         self.assertNotIn("built the x86 runtime", self.quiet(FEX["prepare"])[1])
 
+    def test_scout_aliases_wait_for_other_sources_and_keep_priority(self):
+      self.fex_tool()
+      sniper = self.runtime()
+      FEX["materialize"](str(sniper))
+      self.graphics(sniper)
+      arch = "lib/i386-linux-gnu"
+      primary = self.steam / "steamapps/common/Steam Linux Runtime 1.0 (scout)/steam-runtime" / arch
+      fallback = self.steam / "ubuntu12_32/steam-runtime" / arch
+      library = elf_with_soname(3, "libexample.so.1")
+      self.write(primary / "libexample.so.1.2", library)
+      (primary / "libexample.so.0").symlink_to("libexample.so.1.2")
+      (primary / "libexisting.so.0").symlink_to("libexample.so.1.2")
+      self.write(sniper / "files" / arch / "libexisting.so.0", b"base")
+      self.write(fallback / "libexample.so.1", library + b"client")
+      self.write(fallback / "libexample.so.2", elf_with_soname(3, "libexample.so.2"))
+      (fallback / "libexample.so.0").symlink_to("libexample.so.2")
+
+      fex, _ = self.quiet(FEX["prepare"])
+      installed = Path(fex["rootfs"]) / arch
+      self.assertEqual("libexample.so.1", os.readlink(installed / "libexample.so.0"))
+      self.assertEqual(library + b"client", (installed / "libexample.so.0").read_bytes())
+      self.assertEqual(b"base", (installed / "libexisting.so.0").read_bytes())
+      self.assertNotIn("built the x86 runtime", self.quiet(FEX["prepare"])[1])
+
     def test_incomplete_source_set_keeps_a_compatible_scout_root_without_a_walk(self):
       self.fex_tool()
       sniper = self.runtime()
