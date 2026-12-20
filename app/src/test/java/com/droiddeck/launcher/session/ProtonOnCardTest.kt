@@ -31,6 +31,7 @@ class ProtonOnCardTest {
         file(File(b, "files/lib/wine/nvapi/nvapi64.dll"), 1000)
         file(File(b, "files/share/wine/gecko/wine-gecko/xul.dll"), 1_500_000)
         File(b, "files/share/wine/nls/one.nls").apply { parentFile?.mkdirs(); writeBytes(elf) }
+        file(File(b, "files/share/default_pfx_arm64/drive_c/windows/globalization/icu.dat"), 1_300_000)
         return b
     }
 

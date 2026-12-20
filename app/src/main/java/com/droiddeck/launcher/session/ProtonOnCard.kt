@@ -26,6 +26,10 @@ object ProtonOnCard {
     private const val MIN_BYTES = 1L shl 20
     private const val SPARE_BYTES = 256L shl 20
     private val ROOTS = listOf("files/lib/wine", "files/share")
+
+    // Proton copies the template prefix into every new prefix and keeps directory links as links,
+    // so a moved folder there would tie each new prefix to the card.
+    private fun template(name: String) = name.startsWith("default_pfx")
     private val ELF = byteArrayOf(0x7f, 'E'.code.toByte(), 'L'.code.toByte(), 'F'.code.toByte())
 
     class NoSpace(val needed: Long) : IOException("needs $needed bytes free")
@@ -76,7 +80,7 @@ object ProtonOnCard {
     internal fun movable(build: File): List<String> {
         val out = ArrayList<String>()
         fun visit(dir: File, rel: String, depth: Int) {
-            if (dir.name.endsWith(COPYING) || dir.name.endsWith(LEAVING)) return
+            if (dir.name.endsWith(COPYING) || dir.name.endsWith(LEAVING) || template(dir.name)) return
             val s = scan(dir)
             if (s.clean) {
                 if (s.bytes >= MIN_BYTES) out += rel
