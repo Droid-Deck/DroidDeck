@@ -155,9 +155,8 @@ _dd_pids=(10 20) _dd_client=(10 20) _dd_game=1 _dd_focus=0 _dd_saving=500
         self.assertEqual(['trim:2:326:10 20'], self.relieve(self.sample(available=1000) + '_dd_focus=2; relieve 1000 30\n'))
 
     def test_the_client_is_not_trimmed_right_after_it_was_read_back(self):
-        self.assertEqual(['trim:2:326:10 20'], [line for line in self.relieve(
-            self.sample(available=1000) + 'NOW=100 _dd_back_at=80; relieve 1000 30\nNOW=110; relieve 1000 30\n')
-            if line.endswith('10 20')])
+        self.assertEqual(['trim:2:326:10 20'], self.relieve(
+            self.sample(available=1000) + f'returned={255 * MB}\nNOW=100 _dd_back_at=80; relieve 1000 30\nNOW=110; relieve 1000 30\n'))
 
     def test_without_a_game_only_the_floor_trims(self):
         self.assertEqual(['trim:2:160:10 20'], self.relieve(
@@ -180,6 +179,14 @@ _dd_pids=(10 20) _dd_client=(10 20) _dd_game=1 _dd_focus=0 _dd_saving=500
     def test_the_session_does_not_trim_when_falling_fast_near_the_floor_and_client_is_in_front(self):
         self.assertEqual([], self.relieve(
             self.sample(available=2400, total=15360) + f'_dd_focus=1\npaged={128 * MB}; relieve 2400 100\n'))
+
+    def test_the_session_is_left_alone_at_one_and_a_half_times_the_floor(self):
+        self.assertEqual(['trim:2:333:10 20'], self.relieve(
+            self.sample(available=2880, total=15360) + f'paged={128 * MB}; relieve 2880 100\n'))
+
+    def test_the_session_is_left_alone_when_the_client_covers_a_hard_shortfall(self):
+        self.assertEqual(['trim:2:1024:10 20'], self.relieve(
+            self.sample(available=1900, total=15360) + f'paged={400 * MB}; relieve 1900 100\n'))
 
     def test_the_session_gets_what_the_client_left_of_the_pass(self):
         self.assertEqual(['trim:3:1024:10 20', 'others', 'trim:3:24:70 80'], self.relieve(
@@ -241,10 +248,10 @@ _dd_pids=(10 20) _dd_client=(10 20) _dd_game=1 _dd_focus=0 _dd_saving=500
             self.sample(available=800, zram=(6144, 3710)) + 'relieve 800\nNOW=30; relieve 800\n'))
 
     def test_small_trims_are_not_logged(self):
-        self.assertEqual(['step:memory: available 1400 MB, falling 60 MB/s, compressed 20 MB of the client and 0 MB of the session'],
+        self.assertEqual(['step:memory: available 1000 MB, falling 30 MB/s, compressed 20 MB of the client and 0 MB of the session'],
                          [line for line in self.relieve(
-                             self.sample(available=1400) + f'paged={10 * MB}\nrelieve 1400 60; dd_memory_note\n'
-                             'NOW=1; relieve 1400 60; dd_memory_note\nNOW=2; dd_memory_note\n')
+                             self.sample(available=1000) + f'returned={255 * MB} paged={10 * MB}\nrelieve 1000 30; dd_memory_note\n'
+                             'NOW=1; relieve 1000 30; dd_memory_note\nNOW=2; dd_memory_note\n')
                           if line.startswith('step')])
 
     TRIM = '''
