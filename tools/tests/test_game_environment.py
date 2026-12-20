@@ -1,5 +1,6 @@
 import contextlib
 import fcntl
+from functools import partial
 import hashlib
 import io
 import json
@@ -1171,6 +1172,25 @@ class LegacySteamLoaderTest(unittest.TestCase):
       return mock.Mock(wait=lambda: 0)
     with patch("subprocess.Popen", side_effect=reader), patch("os.execvpe", side_effect=AssertionError("must wait")):
       self.assertEqual(0, MODULE["start"](run, self.env, None))
+
+  def test_proton_keeps_the_reader_lock_if_the_wrapper_exits_first(self):
+    proton = self.client.parent / "proton"
+    proton.write_text("#!/bin/sh\nread -r release\n")
+    proton.chmod(0o755)
+    interrupted = mock.Mock(side_effect=SystemExit)
+    spawn = partial(subprocess.Popen, stdin=subprocess.PIPE)
+    with patch.dict(MODULE["start"].__globals__, wait_forwarding_signals_raw=interrupted), \
+        patch("subprocess.Popen", spawn), self.assertRaises(SystemExit):
+      MODULE["start"]([str(proton), "run", str(self.program)], self.env, None)
+    child = interrupted.call_args.args[0]
+    try:
+      self.assertIsNone(child.poll())
+      self.assert_launch_refused("already running")
+    finally:
+      child.communicate(b"release\n", timeout=10)
+    self.assertEqual(0, child.returncode)
+    with MODULE["legacy_steam_dll"](self.command, self.env):
+      self.assertEqual(self.source.read_bytes(), self.target.read_bytes())
 
   def test_failed_spawn_removes_our_copy_but_a_game_replacement_is_kept(self):
     with patch("subprocess.Popen", side_effect=FileNotFoundError), self.assertRaises(FileNotFoundError):

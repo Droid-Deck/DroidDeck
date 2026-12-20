@@ -2449,12 +2449,12 @@ def steam_loader_slot_free(target):
 def legacy_steam_dll(launch, env):
   # COD4 SP searches the executable's ancestors, never Proton's Program Files (x86)/Steam.
   if len(launch) < 3 or launch[1] not in ("waitforexitandrun", "run"):
-    yield False
+    yield ()
     return
   client = os.environ.get("DD_COD4_CLIENT") or os.environ.get("STEAM_COMPAT_CLIENT_INSTALL_PATH")
   program = Path(launch[2])
   if not legacy_steam_install(program, env, client):
-    yield False
+    yield ()
     return
   target = program.parent / "Steam.dll"
   reader = launch[1] == "run" or bool(os.environ.get("DD_COD4_SKIP_STAGING"))
@@ -2468,9 +2468,9 @@ def legacy_steam_dll(launch, env):
       raise SteamLoaderError("another Call of Duty 4 launch is already running") from error
     except OSError as error:
       raise SteamLoaderError(f"cannot lock or inspect {program.parent}: {error}") from error
-    # Exec drops the directory lock, even when the launch needs no temporary DLL.
+    # Proton must retain the lock if the wrapper dies before the game exits.
     with staged_steam_dll(target, client) if free and not reader else nullcontext():
-      yield True
+      yield (lock,)
   finally:
     if lock is not None:
       os.close(lock)
@@ -2532,8 +2532,8 @@ def staged_steam_dll(target, client):
 def start(launch, launch_env, digest, after=None, diagnostic_app_id=None):
     with GAME_DEBUG["desktop_program_logs"](launch_env) as (env, output):
         try:
-          with legacy_steam_dll(launch, env) as wait_for_loader:
-            code = start_process(launch, env, digest, after, diagnostic_app_id, output, wait_for_loader)
+          with legacy_steam_dll(launch, env) as loader_fds:
+            code = start_process(launch, env, digest, after, diagnostic_app_id, output, loader_fds)
         except SteamLoaderError as error:
           print(f"droiddeck-game-env: {error}", file=sys.stderr)
           return 1
@@ -2545,14 +2545,14 @@ def start(launch, launch_env, digest, after=None, diagnostic_app_id=None):
         return code
 
 
-def start_process(launch, launch_env, digest, after=None, diagnostic_app_id=None, output=None, wait_for_loader=False):
+def start_process(launch, launch_env, digest, after=None, diagnostic_app_id=None, output=None, loader_fds=()):
     if len(launch) > 1 and launch[1] == "waitforexitandrun":
         ubisoft_composition_off(launch[0], launch_env)
     launch, launch_env = system_graphics_launch(launch, launch_env)
     if len(launch) > 1 and launch[1] == "waitforexitandrun":
         record_replay_env(launch_env)
-    if wait_for_loader or after or diagnostic_app_id is not None or output is not None:
-        process = subprocess.Popen(launch, env=launch_env, stderr=output)
+    if loader_fds or after or diagnostic_app_id is not None or output is not None:
+        process = subprocess.Popen(launch, env=launch_env, stderr=output, pass_fds=loader_fds)
         if diagnostic_app_id is not None:
             diagnostic_game_event("game_start", diagnostic_app_id)
         try:
