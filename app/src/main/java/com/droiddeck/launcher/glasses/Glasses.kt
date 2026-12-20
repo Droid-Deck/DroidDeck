@@ -523,6 +523,8 @@ object Glasses {
 
     private fun useHostTracking(): Boolean {
         if (_state.value.viture?.nativeTracking == true && !controlViture(VitureSdk.CONTROL_NATIVE_DOF, 0f)) return false
+        // A failed DOF readback can leave the previous native mode active in the cached state.
+        if (nativeHostTracking != null) nativeHostTracking = true
         vrNativeDof = null
         return true
     }

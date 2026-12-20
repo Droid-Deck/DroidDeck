@@ -171,6 +171,26 @@ class GlassesVitureControlsTest {
         assertEquals(listOf(VitureSdk.CONTROL_NATIVE_DOF to 0f), device.controls)
     }
 
+    @Test fun acceptedHostTrackingSurvivesFailedDofReadback() {
+        device.nativeDof = 2f
+        finishInitialization()
+        Glasses.setHeadTracking(false)
+        shadowOf(Looper.getMainLooper()).idle()
+        device.failDofRead = true
+        Glasses.setHeadTracking(true)
+        shadowOf(Looper.getMainLooper()).idle()
+
+        assertEquals(0f, device.nativeDof)
+        assertTrue(state.value.viture!!.nativeTracking)
+        assertTrue(settings.value.headTracking)
+        val prefs = RuntimeEnvironment.getApplication().getSharedPreferences("glasses", Context.MODE_PRIVATE)
+        assertTrue(prefs.getBoolean("headTracking", false))
+        device.failDofRead = false
+        finishInitialization()
+        assertFalse(state.value.viture!!.nativeTracking)
+        assertTrue(settings.value.headTracking)
+    }
+
     @Test fun explicitOffDuringNativeTrackingOverridesSavedPreference() {
         device.nativeDof = 2f
         finishInitialization()
@@ -523,6 +543,7 @@ class GlassesVitureControlsTest {
         var nativeDof = 0f
         var failRestore = false
         var failHandoff = false
+        var failDofRead = false
         var failRecenter = false
         var nativeDisplay = 0x34
         var stateReads = 0
@@ -541,7 +562,7 @@ class GlassesVitureControlsTest {
 
         override fun deviceValue(key: Int): Float = when (key) {
             VitureSdk.VALUE_NATIVE_MODE -> nativeMode
-            VitureSdk.VALUE_NATIVE_DOF -> nativeDof
+            VitureSdk.VALUE_NATIVE_DOF -> if (failDofRead) -1f else nativeDof
             VitureSdk.VALUE_NATIVE_DISPLAY -> nativeDisplay.toFloat()
             else -> -4f
         }
