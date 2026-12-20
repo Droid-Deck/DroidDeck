@@ -20,7 +20,9 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -438,8 +440,13 @@ private fun LsfgFlowScaleButton(
 @Composable
 private fun LsfgModelRow(model: Int, losslessReady: Boolean, onPick: (Int) -> Unit) {
     val context = LocalContext.current
+    var cacheChanges by remember { mutableIntStateOf(0) }
+    DisposableEffect(Unit) {
+        val stop = Lossless.watchCache(context.applicationContext) { cacheChanges++ }
+        onDispose { stop() }
+    }
     var available by remember(losslessReady) { mutableStateOf<Boolean?>(null) }
-    LaunchedEffect(losslessReady) {
+    LaunchedEffect(losslessReady, cacheChanges) {
         available = withContext(Dispatchers.IO) { Lossless.hasLsfg4(context.applicationContext) }
     }
     val on = model == FrameGen.LSFG_MODEL_4

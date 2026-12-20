@@ -1,6 +1,7 @@
 package com.droiddeck.launcher.gpu
 
 import android.content.Context
+import android.content.SharedPreferences
 import android.util.Log
 import com.droiddeck.launcher.runtime.LinuxRuntime
 import com.droiddeck.launcher.session.GameStorage
@@ -54,6 +55,16 @@ object Lossless {
     fun hasLsfg4(context: Context): Boolean = cacheFile(context)?.takeIf { it.isFile }?.let {
         runCatching { LsfgNative.nativeCacheHasLsfg4(it.path) }.getOrDefault(false)
     } ?: false
+
+    /** Calls [onChange] when an import replaces the shader cache; the returned function stops watching. */
+    fun watchCache(context: Context, onChange: () -> Unit): () -> Unit {
+        val settings = prefs(context)
+        val listener = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
+            if (key == null || key == KEY_ID) onChange()
+        }
+        settings.registerOnSharedPreferenceChangeListener(listener)
+        return { settings.unregisterOnSharedPreferenceChangeListener(listener) }
+    }
 
     private fun steamCacheId(context: Context): String? = prefs(context).let {
         if (it.getString(KEY_SOURCE, null) == SOURCE_STEAM) it.getString(KEY_ID, null) else null
