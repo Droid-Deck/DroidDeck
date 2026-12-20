@@ -1101,6 +1101,7 @@ object ComponentsManager {
             val cacheKey = unpackedCacheKey(dest.name)
             val unpacked = File(store, cacheKey).canonicalFile
             check(unpacked.parentFile == store) { "Invalid unpacked component cache path for ${dest.name}" }
+            check(guestTools.isEmpty() || !unpacked.exists()) { context.getString(R.string.upd_stop_session) }
             val complete = File(unpacked, ".complete")
             if (complete.exists()) check(complete.delete()) { "Could not invalidate unpacked component ${dest.name}" }
             if (!part.renameTo(dest)) {

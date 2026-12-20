@@ -84,6 +84,34 @@ class ComponentImportTest {
         assertFalse(unpacked.exists())
     }
 
+    @Test fun reimportCannotInvalidateRetiredSourcesUntilTheLastGuestExits() {
+      val share = File(LinuxRuntime.rootDir(context), "root/.local/share")
+      val tool = File(share, "Steam/compatibilitytools.d/Proton")
+      File(tool, "files/lib/wine").mkdirs()
+      File(tool, "proton").writeText("")
+      File(tool, "version").writeText("1 build\n")
+      val first = createWcp("src-a.wcp", "A")
+      val next = createWcp("src-b.wcp", "B")
+      val name = "dxvk.wcp"
+      ComponentsManager.importPackage(context, first, name)
+      ComponentsManager.setGameComponent(context, "10", "dxvk", name) { false }
+      val stored = File(context.filesDir, "components/packages/$name")
+      val bundle = File(share, "droiddeck-components/store/dxvk")
+      val source = File(bundle, "files/lib/wine/dxvk/aarch64-windows/d3d11.dll")
+      ComponentsManager.reserveGuestTools().use {
+        ComponentsManager.setGameComponent(context, "10", "dxvk", null) { false }
+        assertEquals("A", ComponentsManager.importPackage(context, first, name).version)
+        assertEquals("B", ComponentsManager.importPackage(context, next, "other.wcp").version)
+        assertThrows(IllegalStateException::class.java) { ComponentsManager.importPackage(context, next, name) }
+        assertEquals(Hashes.sha256(first), Hashes.sha256(stored))
+        assertFalse(File(stored.parentFile, "$name.part").exists())
+        assertTrue(File(bundle, ".complete").isFile)
+        assertEquals("dxvk-dll-A", source.readText())
+      }
+      assertEquals("B", ComponentsManager.importPackage(context, next, name).version)
+      assertFalse(bundle.exists())
+    }
+
     @Test fun deletingAPackageAGameProfileUsesClearsThatProfileEntry() {
         val wcpA = createWcp("src-a.wcp", "A")
         ComponentsManager.importPackage(context, wcpA, "dxvk.wcp")
