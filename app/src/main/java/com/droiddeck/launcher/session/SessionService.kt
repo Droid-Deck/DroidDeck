@@ -769,7 +769,8 @@ class SessionService : Service() {
         guest.add("DD_WIDTH=" + size.first)
         guest.add("DD_HEIGHT=" + size.second)
         runCatching {
-            val scope = NoSteamLaunch.sessionScope(
+            val scope = NoSteamLaunch.resolutionScope(
+                SessionState.mode,
                 SessionState.program,
                 SessionState.programArgs,
                 SessionState.gameId,

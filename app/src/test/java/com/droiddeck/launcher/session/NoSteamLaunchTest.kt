@@ -122,4 +122,13 @@ class NoSteamLaunchTest {
         assertNull(NoSteamLaunch.sessionScope(null, emptyList(), null))
         assertNull(NoSteamLaunch.sessionScope(null, emptyList(), "../bad"))
     }
+
+    @Test fun theResolutionScopeIsLimitedToBattleNetAndNoSteamSessions() {
+        val battleNet = com.droiddeck.launcher.runtime.BattleNet.APP_ID.toString()
+        assertEquals(battleNet, NoSteamLaunch.resolutionScope("steam", null, emptyList(), battleNet))
+        assertEquals("413150", NoSteamLaunch.resolutionScope("run", NoSteamLaunch.PROTON_RUN, listOf("--app", "413150"), "999"))
+        assertNull(NoSteamLaunch.resolutionScope("steam", null, emptyList(), "413150"))
+        assertNull(NoSteamLaunch.resolutionScope("desktop", null, emptyList(), "413150"))
+        assertNull(NoSteamLaunch.resolutionScope("steam", NoSteamLaunch.PROTON_RUN, listOf("--app", "413150"), "413150"))
+    }
 }

@@ -44,6 +44,17 @@ object NoSteamLaunch {
     ): String? = scopeOf(program, args, battleNetTitle)
         ?: gameId?.takeIf { it.isNotEmpty() && GameEnvironment.validScope(it) }
 
+    fun resolutionScope(
+        mode: String?, program: String?, args: List<String>, gameId: String?,
+        battleNetTitle: (String) -> String? = { null },
+    ): String? = when {
+        mode == com.droiddeck.launcher.runtime.LinuxRuntime.MODE_RUN && program in setOf(PROTON_RUN, EPIC, BATTLENET) ->
+            scopeOf(program, args, battleNetTitle)
+        program == BATTLENET || gameId == com.droiddeck.launcher.runtime.BattleNet.APP_ID.toString() ->
+            sessionScope(BATTLENET, args, gameId, battleNetTitle)
+        else -> null
+    }
+
     fun battleNetTitleScope(context: Context, code: String): String? =
         AddedGames.scan(context).firstOrNull { game ->
             game.source == com.droiddeck.launcher.stores.Store.BATTLENET.id &&
