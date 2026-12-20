@@ -101,6 +101,10 @@ class StorageReport(
 object StorageScan {
     /** Where droiddeck-steamvr installs SteamVR; its launch downloads it again when missing. */
     const val STEAMVR_DIR = "opt/steamvr"
+    /** Bytes a file takes on disk. Tests swap it: Robolectric reports no blocks. */
+    @androidx.annotation.VisibleForTesting
+    internal var diskBytes: (android.system.StructStat) -> Long = { it.st_blocks * 512 }
+
     private class Walker(
         private val list: (File) -> Array<String>? = { it.list() },
         private val vanished: (File) -> Boolean = ::vanished,
@@ -122,7 +126,7 @@ object StorageScan {
             if (st.st_nlink > 1 && !OsConstants.S_ISDIR(st.st_mode)) {
                 if (!seen.add(st.st_ino xor (st.st_dev shl 40))) return 0
             }
-            var total = st.st_blocks * 512
+            var total = diskBytes(st)
             if (OsConstants.S_ISDIR(st.st_mode)) {
                 val names = list(file)
                 if (names == null && !vanished(file)) failed = true

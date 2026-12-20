@@ -184,6 +184,12 @@ class StorageScanTest {
     }
 
     @Test fun anInstalledSteamVrIsARemovableRuntimeAndLeavesTheSystemTotal() {
+        val blocks = StorageScan.diskBytes
+        StorageScan.diskBytes = { if (android.system.OsConstants.S_ISREG(it.st_mode)) it.st_size else 0 }
+        try { steamVrIsARemovableRuntime() } finally { StorageScan.diskBytes = blocks }
+    }
+
+    private fun steamVrIsARemovableRuntime() {
         SessionPrefs.setGameStorage(app, SessionPrefs.GAME_STORAGE_OFF, "")
         val rootfs = com.droiddeck.launcher.runtime.LinuxRuntime.rootDir(app)
         File(rootfs, "usr/bin/tool").apply { parentFile?.mkdirs(); writeBytes(ByteArray(8192)) }
@@ -195,6 +201,7 @@ class StorageScanTest {
         val vr = with.tools.single { it.key == "steamvr" }
         assertEquals(ToolState.UNUSED, vr.state)
         assertEquals(ToolReason.STEAMVR, vr.reason)
+        assertEquals(65536L, vr.bytes)
         assertEquals(without.buckets.getValue(Bucket.TOOLS) + vr.bytes, with.buckets.getValue(Bucket.TOOLS))
         assertEquals(without.buckets.getValue(Bucket.SYSTEM), with.buckets.getValue(Bucket.SYSTEM))
     }
