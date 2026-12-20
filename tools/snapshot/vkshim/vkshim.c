@@ -2255,6 +2255,24 @@ static VkResult replay_bind(struct shim_rec *r) {
 
 static int replay_create(struct shim_rec *r) {
   VkObjectType t = shim_cmd_objtype[r->cmd];
+  if (t == VK_OBJECT_TYPE_QUEUE) {
+    // A queue lives in its device's allocations, outside made[]. Replay bypasses the loader
+    // trampoline that normally installs the device's dispatch table on the returned queue.
+    uint64_t queue = *(uint64_t *)r->out;
+    shim_replay(r);
+    if (*(uint64_t *)r->out != queue) {
+      shim_log("%s: queue address changed on replay", shim_cmd_names[r->cmd]);
+      return -1;
+    }
+    if (queue) *(uint64_t *)(uintptr_t)queue = *(uint64_t *)(uintptr_t)r->owner;
+    return 0;
+  }
+  if (r->cmd == SHIM_vkCreateSwapchainKHR) {
+    // The driver may dereference oldSwapchain. Only pass it if that same swapchain was rebuilt.
+    struct rec_vkCreateSwapchainKHR *sc = (struct rec_vkCreateSwapchainKHR *)r;
+    VkSwapchainCreateInfoKHR *info = (VkSwapchainCreateInfoKHR *)sc->pCreateInfo;
+    if (!made_before((uint64_t)(uintptr_t)info->oldSwapchain, r)) info->oldSwapchain = VK_NULL_HANDLE;
+  }
   // the loader's dispatch pointers, which a fresh object would not have
   size_t n = dispatchable(t) ? r->nmade : 0;
   uint64_t first_small[64], *first = n <= 64 ? first_small : malloc(n * sizeof(*first));
