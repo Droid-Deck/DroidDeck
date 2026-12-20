@@ -243,7 +243,8 @@ void vkp_framegen_set_lsfg_npu_hud_hold(int on) {
 }
 
 int vkp_framegen_lsfg_npu(void) {
-    return atomic_load(&g_lsfg_npu) && atomic_load(&g_kind) == VKP_FG_ENGINE_LSFG;
+    /* LSFG 4 has no NPU path; the engine keeps the request for 3.1. */
+    return atomic_load(&g_lsfg_npu) && atomic_load(&g_kind) == VKP_FG_ENGINE_LSFG && atomic_load(&g_lsfg_model) != 4;
 }
 
 void vkp_framegen_set_tuning(float flow_scale, float refresh_hz) {
@@ -850,7 +851,7 @@ int vkp_framegen_t2_supported(int w, int h) {
     const int kind = atomic_load(&g_kind);
     const int armed = atomic_load(&g_armed);
     if (!armed || !engine_usable() || kind != VKP_FG_ENGINE_LSFG ||
-        !atomic_load(&g_lsfg_npu) || w <= 0 || h <= 0)
+        !vkp_framegen_lsfg_npu() || w <= 0 || h <= 0)
         return 0;
     /* Before anything that builds or asks: off, Tier 1 alone runs, as if this were never called. */
     if (!atomic_load(&g_t2_on)) {
