@@ -240,10 +240,13 @@ internal class XrGamepadInput(
                 event.actionMasked != MotionEvent.ACTION_MOVE) return true
             val hand = joyCon(event.deviceId, side) ?: return true
             val axes = JoyCon.stickAxes(side, device!!, event.source)
-            val stick = JoyConControls.stick(event.getAxisValue(axes[0]), -event.getAxisValue(axes[1]))
+            val rawX = event.getAxisValue(axes[0])
+            val rawY = -event.getAxisValue(axes[1])
+            val stick = JoyConControls.stick(rawX, rawY)
             val x = stickValue(stick.x)
             val y = stickValue(stick.y)
-            captureFor(event.deviceId).suppress(PadBridge.LEFT_STICK, x != 0 || y != 0, menuOpen)
+            val deadZone = bridge()?.joyConCaptureDeadZone() ?: JoyConControls.STICK_DEADZONE
+            captureFor(event.deviceId).suppressStick(PadBridge.LEFT_STICK, rawX, rawY, deadZone, menuOpen)
             if (focused) {
                 hand.stickX = x
                 hand.stickY = y

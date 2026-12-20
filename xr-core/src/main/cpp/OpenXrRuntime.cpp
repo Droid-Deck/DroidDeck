@@ -1233,7 +1233,9 @@ private:
     void updateMenu() {
         if (menuLifecycle_.closing()) return;
         if (!callbacks_->menuRequested()) { closeMenu(); return; }
-        menuLifecycle_.request();
+        const auto now = xr_monotonic_ns();
+        menuLifecycle_.request(now);
+        if (menuLifecycle_.timedOut(now)) { closeMenu(); return; }
         if (!menuEnabled_ || state_ != XR_SESSION_STATE_FOCUSED) { closeMenu(); return; }
         if (!menuSwapchain_) {
             menuPose_ = menuPlacement(posePacket(head_.pose, head_.locationFlags));
@@ -1255,7 +1257,7 @@ private:
             if (reference == JNILocalRefType) env_->DeleteLocalRef(surface);
             if (!menuSurface_) throw std::runtime_error("Menu surface reference unavailable");
         }
-        menuLifecycle_.frameReady(callbacks_->menuSurface(menuSurface_));
+        menuLifecycle_.frameReady(callbacks_->menuSurface(menuSurface_), now);
     }
 
     void updateMenuPointer(const DroidDeckXrTracking &tracking) {

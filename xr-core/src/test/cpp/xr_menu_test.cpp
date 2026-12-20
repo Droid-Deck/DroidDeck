@@ -89,22 +89,58 @@ static void testDelayedDetach() {
     const auto close = [&] {
         menu.close([&] { ++hidden; }, [&] { return paused; }, [&] { ++destroyed; });
     };
-    menu.request();
+    menu.request(0);
     assert(menu.capturing() && !menu.visible());
-    menu.frameReady(true);
+    menu.frameReady(true, 0);
     assert(menu.visible());
     close();
     assert(menu.closing() && !menu.visible() && !menu.capturing());
-    menu.request();
-    menu.frameReady(true);
+    menu.request(0);
+    menu.frameReady(true, 0);
     close();
     assert(menu.closing() && !menu.visible() && hidden == 1 && destroyed == 0);
     paused = true;
     close();
     close();
     assert(!menu.closing() && hidden == 1 && destroyed == 1);
-    menu.request();
+    menu.request(0);
     assert(menu.capturing() && !menu.visible());
+}
+
+static void testMenuTimeout() {
+    MenuLifecycle menu;
+    constexpr int64_t second = 1'000'000'000;
+    menu.request(0);
+    menu.request(4 * second);
+    menu.frameReady(false, 4 * second);
+    assert(!menu.timedOut(4 * second) && menu.timedOut(5 * second));
+    menu.close([] {}, [] { return true; }, [] {});
+    assert(!menu.capturing());
+    menu.request(6 * second);
+    assert(!menu.timedOut(6 * second));
+    menu.frameReady(true, 7 * second);
+    assert(!menu.timedOut(30 * second));
+    menu.frameReady(false, 30 * second);
+    assert(!menu.timedOut(31 * second) && menu.timedOut(35 * second));
+}
+
+static void testGripLoss() {
+    MenuInputSuppression filter;
+    auto input = droiddeck_xr_input_v2_neutral(1, 1);
+    input.flags = DROIDDECK_XR_INPUT_FOCUSED;
+    const auto sample = [&](bool open, bool active, float trigger) {
+        DroidDeckXrTracking packet{};
+        packet.hands[0].active = active;
+        packet.hands[0].trigger = trigger;
+        filter.filter(input, packet, open);
+        return packet.hands[0].trigger;
+    };
+    assert(sample(true, false, 1) == 0);
+    assert(sample(false, false, 1) == 0);
+    assert(sample(false, false, 0) == 0);
+    assert(sample(false, true, 1) == 0);
+    assert(sample(false, true, 0) == 0);
+    assert(sample(false, true, 1) == 1);
 }
 
 static void testInputSuppression() {
@@ -227,5 +263,6 @@ static void testJoyConRayUsesExistingPose() {
 }
 
 int main() {
-    testGeometry(); testPointer(); testDelayedDetach(); testInputSuppression(); testStickHandoff(); testJoyConRayUsesExistingPose();
+    testGeometry(); testPointer(); testDelayedDetach(); testMenuTimeout(); testGripLoss();
+    testInputSuppression(); testStickHandoff(); testJoyConRayUsesExistingPose();
 }

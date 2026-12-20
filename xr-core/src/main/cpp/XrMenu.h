@@ -24,8 +24,17 @@ public:
     bool visible() const { return state_ == Visible; }
     bool closing() const { return state_ == Detaching; }
 
-    void request() { if (state_ == Closed) state_ = Waiting; }
-    void frameReady(bool ready) { if (capturing()) state_ = ready ? Visible : Waiting; }
+    void request(int64_t now) {
+        if (state_ == Closed) { state_ = Waiting; waitingSince_ = now; }
+    }
+    bool timedOut(int64_t now) const {
+        return state_ == Waiting && now - waitingSince_ >= 5'000'000'000LL;
+    }
+    void frameReady(bool ready, int64_t now) {
+        if (!capturing()) return;
+        if (!ready && visible()) waitingSince_ = now;
+        state_ = ready ? Visible : Waiting;
+    }
 
     template<class Hide, class Detached, class Destroy>
     void close(Hide hide, Detached detached, Destroy destroy) {
@@ -40,6 +49,7 @@ public:
     }
 
 private:
+    int64_t waitingSince_ = 0;
     enum { Closed, Waiting, Visible, Detaching } state_ = Closed;
 };
 
@@ -109,7 +119,7 @@ public:
     void filter(DroidDeckXrInputV2 &input, DroidDeckXrTracking &tracking, bool open, bool controlsReady = true,
                 std::array<bool, 2> stickReleased = {}) {
         if (generation_ != input.session_generation || epoch_ != input.origin_epoch) {
-            held_ = buttons_ = {}; controller_ = {};
+            held_ = buttons_ = {};
             wasOpen_ = false;
             generation_ = input.session_generation; epoch_ = input.origin_epoch;
         }
@@ -126,15 +136,17 @@ public:
             auto &hand = tracking.hands[side];
             auto &optical = input.hands[side];
             const bool controller = hand.active != 0;
-            if (controller != controller_[side]) { held_[side] = buttons_[side] = 0; controller_[side] = controller; }
-            const auto suppress = [&](float &value, uint32_t bit, float threshold) {
-                if (std::isfinite(value) && std::abs(value) <= threshold) held_[side] &= ~bit;
-                else if (capture) held_[side] |= bit;
+            // Grip pose and trigger actions can become inactive independently.
+            const auto suppress = [&](float &value, uint32_t bit, bool canRelease = true) {
+                if (std::isfinite(value) && std::abs(value) <= .25f) {
+                    if (canRelease) held_[side] &= ~bit;
+                } else if (capture) held_[side] |= bit;
                 if (open || (held_[side] & bit)) { value = 0; return true; }
                 return false;
             };
+            suppress(hand.trigger, 1, controller);
+            suppress(hand.squeeze, 2, controller);
             if (controller) {
-                suppress(hand.trigger, 1, .25f); suppress(hand.squeeze, 2, .25f);
                 const float x = hand.stick[0], y = hand.stick[1];
                 // Android can observe a physical center between two focused XR frames.
                 const bool released = !open && hand.active == DROIDDECK_XR_JOYCON_ACTIVE && stickReleased[side];
@@ -148,9 +160,9 @@ public:
                 if (capture) buttons_[side] |= hand.buttons & ~DROIDDECK_XR_JOYCON_6DOF;
                 hand.buttons &= ~buttons_[side];
             } else {
-                if (suppress(optical.select, 1, .25f)) optical.ready_bits &= ~DROIDDECK_XR_SELECT;
-                if (suppress(optical.pinch, 2, .25f)) optical.ready_bits &= ~DROIDDECK_XR_PINCH;
-                if (suppress(optical.grasp, 4, .25f)) optical.ready_bits &= ~DROIDDECK_XR_GRASP;
+                if (suppress(optical.select, 8)) optical.ready_bits &= ~DROIDDECK_XR_SELECT;
+                if (suppress(optical.pinch, 16)) optical.ready_bits &= ~DROIDDECK_XR_PINCH;
+                if (suppress(optical.grasp, 32)) optical.ready_bits &= ~DROIDDECK_XR_GRASP;
             }
         }
         if (open) {
@@ -161,7 +173,6 @@ public:
 
 private:
     std::array<uint32_t, 2> held_{}, buttons_{};
-    std::array<bool, 2> controller_{};
     bool wasOpen_ = false;
     uint64_t generation_ = 0, epoch_ = 0;
 };

@@ -662,6 +662,10 @@ public final class PadBridge {
         return Math.max(Math.abs(x), Math.abs(y)) >= DEAD_ZONE;
     }
 
+    synchronized float joyConCaptureDeadZone() {
+        return Math.min(stickDeadZone, JoyConControls.STICK_DEADZONE);
+    }
+
     static final class XrCapture {
         static final int LEFT_TRIGGER = 4, RIGHT_TRIGGER = 8;
         private static final int HAT_LEFT = 16, HAT_RIGHT = 32, HAT_UP = 64, HAT_DOWN = 128;
@@ -769,7 +773,7 @@ public final class PadBridge {
         float hatY = event.getAxisValue(MotionEvent.AXIS_HAT_Y);
         if (capture != null) {
             // A Joy-Con can switch from VR input to PadBridge while its stick is captured.
-            float captureDeadZone = side >= 0 ? Math.min(stickDeadZone, JoyConControls.STICK_DEADZONE) : stickDeadZone;
+            float captureDeadZone = side >= 0 ? joyConCaptureDeadZone() : stickDeadZone;
             if (capture.suppressStick(LEFT_STICK, lx, ly, captureDeadZone, menu)) lx = ly = 0f;
             if (side < 0 && capture.suppressStick(RIGHT_STICK, rx, ry, stickDeadZone, menu)) rx = ry = 0f;
             if (hasLeft && capture.suppressAxis(KeyEvent.KEYCODE_BUTTON_L2, lt != 0f, menu)) lt = 0f;
