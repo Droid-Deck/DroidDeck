@@ -1,5 +1,5 @@
 diff --git a/cli/fossilize_replay.cpp b/cli/fossilize_replay.cpp
-index 4134e9b..e1e54c9 100644
+index 4134e9b..042214b 100644
 --- a/cli/fossilize_replay.cpp
 +++ b/cli/fossilize_replay.cpp
 @@ -55,6 +55,9 @@
@@ -12,7 +12,7 @@ index 4134e9b..e1e54c9 100644
  
  #ifdef FOSSILIZE_REPLAYER_SPIRV_VAL
  #include "spirv-tools/libspirv.hpp"
-@@ -3814,6 +3817,103 @@ static void log_faulty_pipelines(ExternalReplayer &replayer)
+@@ -3814,6 +3817,106 @@ static void log_faulty_pipelines(ExternalReplayer &replayer)
  	                     &ExternalReplayer::get_faulty_raytracing_pipelines, "raytracing");
  }
  
@@ -34,7 +34,7 @@ index 4134e9b..e1e54c9 100644
 +	       std::all_of(text.begin(), text.end(), [](char c) { return (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f'); });
 +}
 +
-+static bool merge_parts_into(const std::string &target, const std::vector<std::string> &paths)
++static void merge_parts_into(const std::string &target, const std::vector<std::string> &paths)
 +{
 +	std::string staged = target + ".merge";
 +	remove(staged.c_str());
@@ -46,11 +46,11 @@ index 4134e9b..e1e54c9 100644
 +		if (!copy_file_contents(target, staged))
 +		{
 +			remove(staged.c_str());
-+			return true;
++			return;
 +		}
 +	}
 +	else if (errno != ENOENT)
-+		return true;
++		return;
 +	std::vector<const char *> sources;
 +	for (auto &path : paths)
 +		sources.push_back(path.c_str());
@@ -58,11 +58,10 @@ index 4134e9b..e1e54c9 100644
 +	    rename(staged.c_str(), target.c_str()) != 0)
 +	{
 +		remove(staged.c_str());
-+		return false;
++		return;
 +	}
 +	for (auto &path : paths)
 +		remove(path.c_str());
-+	return true;
 +}
 +
 +static void merge_replayer_cache(const std::string &base)
@@ -102,21 +101,25 @@ index 4134e9b..e1e54c9 100644
 +			bool empty = fseek(part, 0, SEEK_END) == 0 && ftell(part) == 0;
 +			fclose(part);
 +			if (empty)
++			{
 +				remove(path.c_str());
-+			else
++				continue;
++			}
++			auto db = std::unique_ptr<DatabaseInterface>(create_stream_archive_database(path.c_str(), DatabaseMode::ReadOnly));
++			if (db && db->prepare())
 +				usable.push_back(path);
++			else
++				rename(path.c_str(), (path + ".bad").c_str());
 +		}
-+		if (usable.empty() || merge_parts_into(target, usable))
-+			continue;
-+		for (auto &path : usable)
-+			merge_parts_into(target, { path });
++		if (!usable.empty())
++			merge_parts_into(target, usable);
 +	}
 +}
 +
  static int run_progress_process(const VulkanDevice::Options &device_opts,
                                  const ThreadedReplayer::Options &replayer_opts,
                                  const vector<const char *> &databases,
-@@ -4796,6 +4895,9 @@ int main(int argc, char *argv[])
+@@ -4796,6 +4899,9 @@ int main(int argc, char *argv[])
  
  	int ret;
  #ifndef NO_ROBUST_REPLAYER
