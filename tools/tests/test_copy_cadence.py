@@ -114,7 +114,7 @@ int main(void) {
         source = extract_function(SOURCE.read_text(), "render_scene")
         first = source.index("const int fifo_result =")
         attempt = source[first:source.index("if (r == 0) {", first)]
-        start = source.index("if (!fifo_copy) sc_layer_hide();")
+        start = source.index("if (!fifo_copy) hide_unless_layered();")
         block = source[start:source.index("\n        }", start)]
         program = """
 #include <assert.h>
@@ -127,6 +127,7 @@ static int hidden, attempted, child;
 #define vkp_render(...) (attempted++, fifo_copy ? 0 : result)
 #define vkp_try_fifo_copy(...) (assert(fifo_copy), attempted++, result)
 #define sc_layer_hide() do { assert(attempted == (fifo_copy ? 1 + child : 0)); hidden++; } while (0)
+#define hide_unless_layered() sc_layer_hide()
 static void run(int fifo_copy, int result, int child_result) {
     struct surface s = {{1}}, *ls = &s;
     int rendered, copy = 0;
