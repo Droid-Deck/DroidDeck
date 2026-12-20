@@ -475,6 +475,10 @@ def scout_stamp(scout):
     return " ".join(parts)
 
 
+def scout_stamps(sources):
+    return "".join(map(scout_stamp, sources)) or "\nscout missing"
+
+
 def scout_skip(name):
     return (".so" not in name or name in PROVIDED or GLIBC_BUILD.match(name) is not None
             or name.startswith(SCOUT_SKIP_PREFIXES))
@@ -615,11 +619,11 @@ def build_rootfs(base, provider):
     previous = read_text(os.path.join(rootfs, MARKER)) or ""
     keep_scout = compatible_scout_root(previous, stamp)
     scouts = tuple(scout_sources())
-    sources = "".join(map(scout_stamp, scouts)) or "\nscout missing"
+    sources = scout_stamps(scouts)
     if previous == stamp + sources:
         return False
     if keep_scout:
-        # A remaining source may be readable but lack libraries from an offline card.
+        # A remaining source can lack libraries from the unavailable runtime.
         old = {line.partition("\t")[0] for line in previous[len(stamp):].splitlines()}
         current = {line.partition("\t")[0] for line in sources.splitlines()}
         if old - current:
@@ -656,7 +660,7 @@ def build_rootfs(base, provider):
     except OSError as error:
         say("could not resolve Scout library aliases (%s)" % error)
         complete = False
-    if not complete:
+    if not complete or scout_stamps(scout_sources()) != sources:
         if keep_scout:
             remove_tree(tmp)
             return False

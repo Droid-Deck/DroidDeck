@@ -1144,6 +1144,31 @@ class PrepareTest(FexTestCase):
       self.assertIn("built the x86 runtime", self.quiet(FEX["prepare"])[1])
       self.assertNotEqual(original, marker.read_text())
 
+    def test_scout_source_lost_after_discovery_does_not_replace_a_working_root(self):
+      self.fex_tool()
+      sniper = self.runtime()
+      FEX["materialize"](str(sniper))
+      self.graphics(sniper)
+      scout = self.steam / "ubuntu12_32/steam-runtime"
+      library = "lib/i386-linux-gnu/libpng12.so.0"
+      png = elf_with_soname(3, "libpng12.so.0")
+      self.write(scout / library, png)
+      fex, _ = self.quiet(FEX["prepare"])
+      root = Path(fex["rootfs"])
+      marker = root / ".droiddeck-fex"
+      previous = marker.read_bytes()
+      self.write(scout / "version.txt", "refresh")
+
+      def disconnect(*args):
+        scout.rename(scout.with_name("offline"))
+        return FEX["overlay_scout"](*args)
+
+      with mock.patch.dict(G, overlay_scout=disconnect):
+        self.quiet(FEX["prepare"])
+      self.assertEqual(previous, marker.read_bytes())
+      self.assertEqual(png, (root / library).read_bytes())
+      self.assertFalse(list(root.parent.glob("rootfs.*")))
+
     def test_scout_tarball_fallback_overlays_missing_sonames(self):
         self.fex_tool()
         sniper = self.runtime()
