@@ -99,8 +99,9 @@ Windows Steam folder. This can stop startup with "Application load error (0x02)"
 The launcher checks that the 32-bit executable is in the install directory
 listed in the game's manifest in the client's own or registered library.
 Automatic SD discovery alone is not registration. Selecting prefix 7940 for
-another program does not enable this workaround. If a launch already uses a
-temporary DLL in that directory, a second launch stops. Try again after the
+another program does not enable this workaround. A single-player launch locks
+that directory until Proton exits, even when the DLL is already installed.
+If a second launch cannot get the lock, it stops. Try again after the
 first launch exits. The `run` verb can read the installation but cannot
 borrow a temporary DLL from an overlapping launch.
 

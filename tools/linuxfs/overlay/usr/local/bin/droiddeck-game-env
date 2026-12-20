@@ -14,7 +14,7 @@ import struct
 import subprocess
 import sys
 import tempfile
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 from pathlib import Path
 import xml.etree.ElementTree as ElementTree
 
@@ -2468,15 +2468,9 @@ def legacy_steam_dll(launch, env):
       raise SteamLoaderError("another Call of Duty 4 launch is already running") from error
     except OSError as error:
       raise SteamLoaderError(f"cannot lock or inspect {program.parent}: {error}") from error
-    if reader:
-      # Wait for Proton so the shared lock survives until this reader exits.
+    # Exec drops the directory lock, even when the launch needs no temporary DLL.
+    with staged_steam_dll(target, client) if free and not reader else nullcontext():
       yield True
-      return
-    if not free:
-      yield False
-      return
-    with staged_steam_dll(target, client) as staged:
-      yield staged
   finally:
     if lock is not None:
       os.close(lock)
@@ -2486,7 +2480,7 @@ def legacy_steam_dll(launch, env):
 def staged_steam_dll(target, client):
   source = Path(client) / "legacycompat/Steam.dll"
   if pe_machine(source) != 0x14C:
-    yield False
+    yield
     return
   scratch = None
   owned = None
@@ -2514,7 +2508,7 @@ def staged_steam_dll(target, client):
     if owned is not None and not isinstance(error, FileExistsError):
       raise SteamLoaderError(f"could not stage Steam.dll: {error}") from error
     print(f"droiddeck-game-env: could not stage Steam.dll: {error}", file=sys.stderr)
-    yield False
+    yield
     return
   try:
     try:
@@ -2525,7 +2519,7 @@ def staged_steam_dll(target, client):
         raise SteamLoaderError("Steam.dll changed during launch; retry after the update")
     except OSError as error:
       raise SteamLoaderError(f"cannot verify {target}: {error}") from error
-    yield True
+    yield
   finally:
     try:
       remove_staged_steam_dll(target, scratch.with_name(target.name), owned, data)

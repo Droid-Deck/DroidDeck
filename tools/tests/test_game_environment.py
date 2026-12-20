@@ -999,11 +999,11 @@ class LegacySteamLoaderTest(unittest.TestCase):
     (client / "legacycompat/Steam.dll").write_bytes(alternate)
     env = dict(self.env, STEAM_COMPAT_CLIENT_INSTALL_PATH=str(client))
     with patch.dict(os.environ, STEAM_COMPAT_CLIENT_INSTALL_PATH=str(client)):
-      with MODULE["legacy_steam_dll"](self.command, env) as staged:
-        self.assertFalse(staged)
+      with MODULE["legacy_steam_dll"](self.command, env) as locked:
+        self.assertFalse(locked)
       (client / "steamapps/libraryfolders.vdf").write_text(f'"libraryfolders" {{ "0" {{ "path" "{self.client}" }} }}')
-      with MODULE["legacy_steam_dll"](self.command, env) as staged:
-        self.assertTrue(staged)
+      with MODULE["legacy_steam_dll"](self.command, env) as locked:
+        self.assertTrue(locked)
         self.assertEqual(alternate, self.target.read_bytes())
     for bridge, expected in [
       ("", self.source.read_bytes()),
@@ -1012,8 +1012,8 @@ class LegacySteamLoaderTest(unittest.TestCase):
       with self.subTest(bridge=bridge), patch.dict(os.environ, DD_X64_STEAM_ROOT=str(client),
                                                    DD_COD4_CLIENT=bridge, DD_PROTON_RUN_STEAM_ROOT=str(client)):
         profile = dict(env, DD_X64_STEAM_ROOT=str(client), DD_PROTON_RUN_STEAM_ROOT=str(client))
-        with MODULE["legacy_steam_dll"](self.command, profile) as staged:
-          self.assertTrue(staged)
+        with MODULE["legacy_steam_dll"](self.command, profile) as locked:
+          self.assertTrue(locked)
           self.assertEqual(expected, self.target.read_bytes())
 
   def test_both_generated_wrappers_discard_an_inherited_client_unless_the_bridge_passes_it(self):
@@ -1049,8 +1049,8 @@ class LegacySteamLoaderTest(unittest.TestCase):
     other.write_bytes(self.program.read_bytes())
     target = runner["fixed"](str(other), str(self.client), "7940")
     env = runner["environment"]({}, target, "proton", str(self.client))
-    with MODULE["legacy_steam_dll"]([*self.command[:2], str(other)], env) as staged:
-      self.assertFalse(staged)
+    with MODULE["legacy_steam_dll"]([*self.command[:2], str(other)], env) as locked:
+      self.assertFalse(locked)
       self.assertEqual([other], list(other.parent.iterdir()))
 
   def test_implicit_sd_discovery_is_not_registration_for_legacy_staging(self):
@@ -1065,17 +1065,17 @@ class LegacySteamLoaderTest(unittest.TestCase):
     with patch.dict(libraries.__globals__, LIBRARY=str(sd.with_name("library"))), \
         patch("runpy.run_path", return_value=COMPAT), patch.dict(os.environ, STEAM_COMPAT_CLIENT_INSTALL_PATH=str(client)):
       self.assertIn(str(sd), libraries(str(client)))
-      with MODULE["legacy_steam_dll"]([*self.command[:2], str(program)], env) as staged:
-        self.assertFalse(staged)
+      with MODULE["legacy_steam_dll"]([*self.command[:2], str(program)], env) as locked:
+        self.assertFalse(locked)
       (client / "steamapps/libraryfolders.vdf").write_text(f'"libraryfolders" {{ "1" {{ "path" "{sd}" }} }}')
-      with MODULE["legacy_steam_dll"]([*self.command[:2], str(program)], env) as staged:
-        self.assertTrue(staged)
+      with MODULE["legacy_steam_dll"]([*self.command[:2], str(program)], env) as locked:
+        self.assertTrue(locked)
 
   def test_manifest_must_identify_only_this_install_and_executable(self):
     original = self.manifest.read_text()
     self.manifest.unlink()
-    with MODULE["legacy_steam_dll"](self.command, self.env) as staged:
-      self.assertFalse(staged)
+    with MODULE["legacy_steam_dll"](self.command, self.env) as locked:
+      self.assertFalse(locked)
     for contents in [
       original.replace("7940", "42"), original.replace("Call of Duty 4", "Other"),
       original.replace("Call of Duty 4", "../common/Call of Duty 4"),
@@ -1083,18 +1083,18 @@ class LegacySteamLoaderTest(unittest.TestCase):
     ]:
       with self.subTest(contents=contents):
         self.manifest.write_text(contents)
-        with MODULE["legacy_steam_dll"](self.command, self.env) as staged:
-          self.assertFalse(staged)
+        with MODULE["legacy_steam_dll"](self.command, self.env) as locked:
+          self.assertFalse(locked)
     self.manifest.write_text(original)
     self.program.write_bytes(pe_image(0x8664))
-    with MODULE["legacy_steam_dll"](self.command, self.env) as staged:
-      self.assertFalse(staged)
+    with MODULE["legacy_steam_dll"](self.command, self.env) as locked:
+      self.assertFalse(locked)
     self.program.unlink()
-    with MODULE["legacy_steam_dll"](self.command, self.env) as staged:
-      self.assertFalse(staged)
+    with MODULE["legacy_steam_dll"](self.command, self.env) as locked:
+      self.assertFalse(locked)
     self.program.symlink_to(self.source)
-    with MODULE["legacy_steam_dll"](self.command, self.env) as staged:
-      self.assertFalse(staged)
+    with MODULE["legacy_steam_dll"](self.command, self.env) as locked:
+      self.assertFalse(locked)
 
   def test_single_player_sees_the_client_copy_only_until_proton_exits(self):
     def launch(*args, **kwargs):
@@ -1131,12 +1131,28 @@ class LegacySteamLoaderTest(unittest.TestCase):
       move(source, target)
 
     with patch.dict(move.__globals__, move_steam_dll_if_absent=move_under_lock):
-      with MODULE["legacy_steam_dll"](self.command, self.env) as staged:
-        self.assertTrue(staged)
+      with MODULE["legacy_steam_dll"](self.command, self.env) as locked:
+        self.assertTrue(locked)
         self.assert_launch_refused("already running")
         self.assertEqual(self.source.read_bytes(), self.target.read_bytes())
     self.assertFalse(self.target.exists())
     fcntl.flock(contender, fcntl.LOCK_EX | fcntl.LOCK_NB)
+
+  def test_eligible_launch_waits_under_the_lock_even_without_a_staged_copy(self):
+    def launch(*args, **kwargs):
+      self.assert_launch_refused("already running")
+      return mock.Mock(wait=lambda: 17)
+
+    for existing in (True, False):
+      if existing:
+        self.target.write_bytes(b"installed")
+      else:
+        self.target.unlink()
+        self.source.unlink()
+      with self.subTest(existing=existing), patch("subprocess.Popen", side_effect=launch), \
+          patch("os.execvpe", side_effect=AssertionError("exec drops the directory lock")):
+        self.assertEqual(17, MODULE["start"](self.command, self.env, None))
+        self.assertEqual(existing, self.target.exists())
 
   def test_run_cannot_borrow_a_temporary_loader_or_allow_one_to_appear(self):
     run = ["proton", "run", str(self.program)]
@@ -1155,8 +1171,8 @@ class LegacySteamLoaderTest(unittest.TestCase):
     with patch("subprocess.Popen", side_effect=FileNotFoundError), self.assertRaises(FileNotFoundError):
       MODULE["start"](self.command, self.env, None)
     self.assertFalse(self.target.exists())
-    with MODULE["legacy_steam_dll"](self.command, self.env) as staged:
-      self.assertTrue(staged)
+    with MODULE["legacy_steam_dll"](self.command, self.env) as locked:
+      self.assertTrue(locked)
       self.target.chmod(0o644)
       self.target.write_bytes(b"custom")
     self.assertEqual(b"custom", self.target.read_bytes())
@@ -1169,8 +1185,8 @@ class LegacySteamLoaderTest(unittest.TestCase):
       move(source, destination)
 
     with patch.dict(move.__globals__, move_steam_dll_if_absent=check_before_publish):
-      with MODULE["legacy_steam_dll"](self.command, self.env) as staged:
-        self.assertTrue(staged)
+      with MODULE["legacy_steam_dll"](self.command, self.env) as locked:
+        self.assertTrue(locked)
         self.assertEqual(0, self.target.stat().st_mode & 0o222)
         self.target.chmod(0o644)
         update = self.target.open("r+b")
@@ -1193,12 +1209,12 @@ class LegacySteamLoaderTest(unittest.TestCase):
       ([*self.command[:2], str(self.target.with_name("iw3mp.exe"))], self.env),
       (["proton", "getcompatpath", self.command[2]], self.env),
     ]:
-      with patch("fcntl.flock", side_effect=AssertionError("unrelated launch")), MODULE["legacy_steam_dll"](command, env) as staged:
-        self.assertFalse(staged)
+      with patch("fcntl.flock", side_effect=AssertionError("unrelated launch")), MODULE["legacy_steam_dll"](command, env) as locked:
+        self.assertFalse(locked)
         self.assertFalse(self.target.exists())
     self.source.write_bytes(pe_image(0x8664))
-    with MODULE["legacy_steam_dll"](self.command, self.env) as staged:
-      self.assertFalse(staged)
+    with MODULE["legacy_steam_dll"](self.command, self.env) as locked:
+      self.assertTrue(locked)
       self.assertFalse(self.target.exists())
 
   def test_another_file_swapped_in_during_cleanup_is_not_removed(self):
@@ -1212,8 +1228,8 @@ class LegacySteamLoaderTest(unittest.TestCase):
         replacement.replace(file)
       return data
 
-    with patch.object(Path, "read_bytes", swap_after_read), MODULE["legacy_steam_dll"](self.command, self.env) as staged:
-      self.assertTrue(staged)
+    with patch.object(Path, "read_bytes", swap_after_read), MODULE["legacy_steam_dll"](self.command, self.env) as locked:
+      self.assertTrue(locked)
     self.assertEqual(b"replacement", self.target.read_bytes())
 
   def test_replacement_at_capture_is_restored_without_overwriting_a_newer_dll(self):
@@ -1236,8 +1252,8 @@ class LegacySteamLoaderTest(unittest.TestCase):
 
         race = patch.dict(move.__globals__, move_steam_dll_if_absent=replace_before_capture)
         with race, contextlib.redirect_stderr(io.StringIO()) as errors:
-          with MODULE["legacy_steam_dll"](self.command, self.env) as staged:
-            self.assertTrue(staged)
+          with MODULE["legacy_steam_dll"](self.command, self.env) as locked:
+            self.assertTrue(locked)
         if recreate == "file":
           self.assertEqual(b"newer", self.target.read_bytes())
         elif recreate == "symlink":
@@ -1261,20 +1277,20 @@ class LegacySteamLoaderTest(unittest.TestCase):
   def test_existing_dll_of_any_case_or_dangling_link_is_not_touched(self):
     custom = self.target.with_name("STEAM.DLL")
     custom.write_bytes(b"mod")
-    with MODULE["legacy_steam_dll"](self.command, self.env) as staged:
-      self.assertFalse(staged)
+    with MODULE["legacy_steam_dll"](self.command, self.env) as locked:
+      self.assertTrue(locked)
       self.assertFalse(self.target.is_file() and not custom.samefile(self.target))
     self.assertEqual(b"mod", custom.read_bytes())
     custom.unlink()
     self.target.symlink_to("missing")
-    with MODULE["legacy_steam_dll"](self.command, self.env) as staged:
-      self.assertFalse(staged)
+    with MODULE["legacy_steam_dll"](self.command, self.env) as locked:
+      self.assertTrue(locked)
     self.assertTrue(self.target.is_symlink())
 
   def test_missing_cleanup_space_skips_staging_before_creating_the_dll(self):
     with patch("tempfile.mkdtemp", side_effect=OSError("disk full")):
-      with MODULE["legacy_steam_dll"](self.command, self.env) as staged:
-        self.assertFalse(staged)
+      with MODULE["legacy_steam_dll"](self.command, self.env) as locked:
+        self.assertTrue(locked)
         self.assertEqual([self.program], list(self.target.parent.iterdir()))
 
   def test_a_dll_installed_during_staging_wins(self):
@@ -1287,8 +1303,8 @@ class LegacySteamLoaderTest(unittest.TestCase):
       return handle
 
     with patch.object(Path, "open", competing_open):
-      with MODULE["legacy_steam_dll"](self.command, self.env) as staged:
-        self.assertFalse(staged)
+      with MODULE["legacy_steam_dll"](self.command, self.env) as locked:
+        self.assertTrue(locked)
         self.assertCountEqual([self.program, self.target], self.target.parent.iterdir())
     self.assertEqual(b"installed", self.target.read_bytes())
 
@@ -1306,8 +1322,8 @@ class LegacySteamLoaderTest(unittest.TestCase):
 
         with patch.dict(move.__globals__, move_steam_dll_if_absent=compete):
           if arrival == "before":
-            with MODULE["legacy_steam_dll"](self.command, self.env) as staged:
-              self.assertFalse(staged)
+            with MODULE["legacy_steam_dll"](self.command, self.env) as locked:
+              self.assertTrue(locked)
           else:
             self.assert_launch_refused("Steam.dll")
         self.assertEqual(b"installed", alternate.read_bytes())
@@ -1316,8 +1332,8 @@ class LegacySteamLoaderTest(unittest.TestCase):
 
   def test_capture_does_not_overwrite_a_file_left_in_the_reserved_directory(self):
     with contextlib.redirect_stderr(io.StringIO()) as errors:
-      with MODULE["legacy_steam_dll"](self.command, self.env) as staged:
-        self.assertTrue(staged)
+      with MODULE["legacy_steam_dll"](self.command, self.env) as locked:
+        self.assertTrue(locked)
         folder, = self.target.parent.glob(".droiddeck-steam-*")
         other = folder / self.target.name
         other.write_bytes(b"newer")
@@ -1332,16 +1348,16 @@ class LegacySteamLoaderTest(unittest.TestCase):
     self.assertFalse(self.target.exists())
     self.assertEqual(b"replacement", saved.read_bytes())
     saved.rename(self.target)
-    with MODULE["legacy_steam_dll"](self.command, self.env) as staged:
-      self.assertFalse(staged)
+    with MODULE["legacy_steam_dll"](self.command, self.env) as locked:
+      self.assertTrue(locked)
       self.assertEqual(b"replacement", self.target.read_bytes())
 
   def test_interrupted_private_write_is_not_a_captured_replacement(self):
     partial = self.target.parent / ".droiddeck-steam-interrupted" / "incoming"
     partial.parent.mkdir()
     partial.write_bytes(b"MZ")
-    with MODULE["legacy_steam_dll"](self.command, self.env) as staged:
-      self.assertTrue(staged)
+    with MODULE["legacy_steam_dll"](self.command, self.env) as locked:
+      self.assertTrue(locked)
       self.assertEqual(self.source.read_bytes(), self.target.read_bytes())
     self.assertEqual(b"MZ", partial.read_bytes())
     self.assertFalse(self.target.exists())
