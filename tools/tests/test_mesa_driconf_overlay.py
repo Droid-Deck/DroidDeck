@@ -101,13 +101,26 @@ class MesaDriconfOverlayTest(unittest.TestCase):
     MAPPING = r'(?m)^\s*"usr/share/drirc\.d/00-droiddeck-mesa\.conf" to "usr/share/drirc\.d/00-droiddeck-mesa\.conf",$'
 
     def strip_comments(self, text):
-        text = re.sub(r"/\*.*?\*/", "", text, flags=re.S)
+        kept = []
+        depth = 0
+        for token in re.split(r"(/\*|\*/)", text):
+            if token == "/*":
+                depth += 1
+            elif token == "*/":
+                depth = max(0, depth - 1)
+            elif depth == 0:
+                kept.append(token)
+        text = "".join(kept)
         return "\n".join(re.sub(r"^\s*//.*$", "", line) for line in text.splitlines())
 
     def test_block_commented_mapping_is_ignored(self):
         mapping = '"usr/share/drirc.d/00-droiddeck-mesa.conf" to "usr/share/drirc.d/00-droiddeck-mesa.conf",'
         for text in ("val files = arrayOf(\n/*\n" + mapping + "\n*/\n)", "val files = arrayOf(\n// " + mapping + "\n)"):
             self.assertNotRegex(self.strip_comments(text), self.MAPPING)
+        nested = "val files = arrayOf(\n/* a /* b */\n" + mapping + "\n*/\n)"
+        self.assertNotRegex(self.strip_comments(nested), self.MAPPING)
+        closed = "val files = arrayOf(\n/* a /* b */ */\n" + mapping + "\n)"
+        self.assertRegex(self.strip_comments(closed), self.MAPPING)
         self.assertRegex(self.strip_comments("val files = arrayOf(\n" + mapping + "\n)"), self.MAPPING)
 
 
