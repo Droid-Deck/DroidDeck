@@ -14,7 +14,17 @@ PROGRAM = r"""
 #undef NDEBUG
 #include <assert.h>
 
-int main(void) {
+int main(int argc, char **argv) {
+  if (argc == 2) {
+    snapdir = argv[1];
+    set.magic = SNAP_MAGIC;
+    set.nprocs = MAX_PROCS + 1;
+    int fd = open_out(snapdir, "set");
+    write_all(fd, &set, sizeof(set));
+    close(fd);
+    load_set();
+    return 2;
+  }
   bar = mmap(NULL, sizeof(*bar), PROT_READ | PROT_WRITE, MAP_SHARED | MAP_ANONYMOUS, -1, 0);
   assert(bar != MAP_FAILED);
   set.nprocs = 3;
@@ -75,3 +85,6 @@ class DdsnapChildrenTest(unittest.TestCase):
             exe = Path(tmp) / "children"
             subprocess.run([cc, "-O1", "-I", SNAPSHOT, src, "-o", exe], check=True)
             subprocess.run([*prefix, exe], check=True, timeout=30)
+            bad = subprocess.run([*prefix, exe, tmp], capture_output=True, text=True, timeout=30)
+            self.assertEqual(1, bad.returncode)
+            self.assertIn("invalid snapshot process count", bad.stderr)

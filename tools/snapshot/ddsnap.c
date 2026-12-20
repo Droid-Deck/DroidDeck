@@ -2794,6 +2794,7 @@ static void load_set(void) {
   int in = open_in(snapdir, "set");
   read_all(in, &set, sizeof(set), 0);
   if (set.magic != SNAP_MAGIC) die("%s is not a snapshot", snapdir);
+  if (set.nprocs < 1 || set.nprocs > MAX_PROCS) die("invalid snapshot process count %d", set.nprocs);
   procs = xcalloc((size_t)set.nprocs, sizeof(*procs));
   objs = xcalloc((size_t)set.nobjs + 1, sizeof(*objs));
   epolls = xcalloc((size_t)set.nepoll + 1, sizeof(*epolls));
@@ -4604,9 +4605,11 @@ static int cmd_restore(void) {
   syscall(SYS_dup3, pmfd, PIDMAP_FD, 0);
   syscall(SYS_close, pmfd);
   int bfd = (int)syscall(SYS_memfd_create, "ddsnap-barrier", 0);
-  syscall(SYS_ftruncate, bfd, (long)sizeof(struct barrier));
-  syscall(SYS_dup3, bfd, BARRIER_FD, 0);
-  syscall(SYS_close, bfd);
+  if (bfd < 0 || syscall(SYS_ftruncate, bfd, (long)sizeof(struct barrier)) != 0) die("create the barrier");
+  if (bfd != BARRIER_FD) {
+    if (syscall(SYS_dup3, bfd, BARRIER_FD, 0) < 0) die("set the barrier fd");
+    syscall(SYS_close, bfd);
+  }
   bar = mmap(NULL, sizeof(struct barrier), PROT_READ | PROT_WRITE, MAP_SHARED, BARRIER_FD, 0);
   if (bar == MAP_FAILED) die("map the barrier");
   create_objects();
