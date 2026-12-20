@@ -2237,6 +2237,10 @@
     <string name="nexus_paste_key">Klistra in nyckel</string>
     <string name="nexus_clipboard_empty">Kopiera först din API-nyckel från Nexus Mods.</string>
     <string name="nexus_key_rejected">Nexus Mods godtog inte den nyckeln.</string>
+    <string name="nexus_sign_in">Logga in</string>
+    <string name="nexus_account_browser">Du kan bläddra utan konto. För att ladda ned loggar du in med ditt Nexus Mods-konto i webbläsaren eller klistrar in en personlig API-nyckel.</string>
+    <string name="nexus_sign_in_waiting">Godkänn DroidDeck på Nexus Mods-sidan i webbläsaren och kom sedan tillbaka hit.</string>
+    <string name="nexus_sign_in_failed">Inloggningen på Nexus Mods slutfördes inte: %1$s</string>
     <string name="nexus_premium">Premium: moddar laddas ned direkt</string>
     <string name="nexus_free">Gratiskonto: varje nedladdning öppnar Nexus Mods, där du trycker på \"Slow download\"</string>
     <string name="nexus_sign_out">Logga ut</string>
@@ -2294,6 +2298,11 @@
     <string name="nexus_needs">Kräver</string>
     <string name="nexus_need_missing">Saknas</string>
     <string name="nexus_need_get">Hämta</string>
+    <string name="nexus_need_page">Modsida</string>
+    <string name="nexus_need_install_file">Installera fil</string>
+    <string name="nexus_need_download">Inte installerad. Ladda ned den från modsidan och installera sedan filen.</string>
+    <string name="nexus_need_download_named">Inte installerad. Ladda ned filen som heter ”%1$s” från modsidan och installera den sedan.</string>
+    <string name="nexus_need_pick">Välj %1$s-filen du laddade ned</string>
     <string name="bottom_page_mirror">Spegel</string>
     <string name="bottom_mirror_pick">Dra över den del av spelet som ska visas här, till exempel minikartan.</string>
     <string name="bottom_mirror_save">Spara område</string>

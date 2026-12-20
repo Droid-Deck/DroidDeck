@@ -9,9 +9,12 @@ import android.util.Log
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import com.droiddeck.launcher.hud.MangoReadings
+import com.droiddeck.launcher.runtime.LinuxRuntime
 import com.droiddeck.launcher.session.SessionService
 import com.droiddeck.launcher.session.SessionState
 import com.droiddeck.launcher.wayland.WaylandCompositor
+import java.io.File
 import java.util.concurrent.ConcurrentLinkedDeque
 import java.util.concurrent.Executors
 import java.util.concurrent.ScheduledFuture
@@ -21,13 +24,14 @@ import java.util.concurrent.atomic.AtomicInteger
 /** One second of what the chip is doing, for the page. */
 class PowerLive(
     val fps: Double = 0.0,
-    val socC: Double? = null,
+    val socC: Double? = null, // Conservative raw sensor maximum for power control, not display.
     val fanPercent: Int? = null,
     val watts: Double? = null,
     val clustersMhz: List<Int> = emptyList(),
     val batteryC: Double? = null,
     val hoursLeft: Double? = null,
     val thermalStatus: Int = 0,
+    val displayChipC: Int? = null,
 )
 
 /** Why DroidDeck stopped writing while the session carries on. */
@@ -109,6 +113,7 @@ object PowerManager {
     internal var screenOnOverride: ((Context) -> Boolean)? = null
     private var fanInfo: FanInfo? = null
     private var sensors: PowerSensors? = null
+    private var temperatureReadings: MangoReadings? = null
 
     private var game: String? = null
     private var governor: AutoGovernor? = null
@@ -425,7 +430,7 @@ object PowerManager {
             Log.w(TAG, "could not restore all the state left over from an earlier session; trying again next time")
             return false
         }
-        w.exec("rm -f $WATCH_MARKER $WATCH_FILE $WATCH_LOOP")
+        w.exec("rm -f $WATCH_MARKER $WATCH_FILE $WATCH_LOOP $WATCH_LOOP.p")
         PowerStore.setSnapshot(context, null)
         Log.w(TAG, "restored state left over from an earlier session")
         return true
@@ -818,7 +823,7 @@ object PowerManager {
             if (appliedDeviceMode != null) before.performanceMode?.let { ok = PowerDevice.set(w, it) && ok }
             if (touchedFan) before.fan?.let { ok = PowerFan.restore(w, it) && ok }
             // A restore that did not fully run keeps the watchdog and the snapshot, so a later start tries again.
-            if (ok) w.exec("rm -f $WATCH_MARKER $WATCH_FILE $WATCH_LOOP")
+            if (ok) w.exec("rm -f $WATCH_MARKER $WATCH_FILE $WATCH_LOOP $WATCH_LOOP.p")
         } else if (before != null) {
             ok = false
         } else if (PowerStore.snapshot(context) != null) {
@@ -884,7 +889,12 @@ object PowerManager {
         val status = runCatching { context.getSystemService(android.os.PowerManager::class.java)?.currentThermalStatus ?: 0 }.getOrDefault(0)
         val bm = context.getSystemService(BatteryManager::class.java)
         val currentNow = bm?.getIntProperty(BatteryManager.BATTERY_PROPERTY_CURRENT_NOW)?.takeIf { it != Int.MIN_VALUE }
-        return PowerLive(fps, soc, fan, watts(battery, currentNow), mhz, batteryC, hoursLeft(battery, bm, currentNow), status)
+        // Reuse the HUD's sensor selection for the page. The governor and fan still use the
+        // conservative reading above and Android's thermal status, not this display value.
+        val readings = temperatureReadings ?: MangoReadings(File(context.filesDir, "session"), LinuxRuntime.rootDir(context))
+            .also { temperatureReadings = it }
+        return PowerLive(fps, soc, fan, watts(battery, currentNow), mhz, batteryC, hoursLeft(battery, bm, currentNow),
+            status, displayChipC = readings.chipTempC())
     }
 
     private val runtime = com.droiddeck.launcher.session.BatteryRuntimeEstimator()

@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 . tools/linuxfs/debian-image.env
-docker run --rm --pull never --platform linux/amd64 -v "$PWD:/src" -w /src "$DEBIAN_IMAGE" bash -c '
+docker run --rm --pull never --platform linux/amd64 -v "$PWD:/src" -w /src "droiddeck-debian:${DEBIAN_IMAGE##*sha256:}" bash -c '
   set -euo pipefail
   install_compilers() {
     apt-get -o Acquire::Check-Valid-Until=false update -qq &&

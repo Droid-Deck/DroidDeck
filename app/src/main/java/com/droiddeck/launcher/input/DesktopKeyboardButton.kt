@@ -110,8 +110,11 @@ class DesktopKeyboardButton(context: Context, private val onTap: () -> Unit) : V
         return true
     }
 
-    private companion object {
-        const val SIZE = 52f
+    companion object {
+        fun shouldShow(textInput: Boolean, textField: Boolean, pcKeyboardOpen: Boolean, hardKeyboard: Boolean, keyboardCovering: Boolean) =
+            textInput && textField && !pcKeyboardOpen && !hardKeyboard && !keyboardCovering
+
+        private const val SIZE = 52f
         const val CENTER_X = 90f
         const val CENTER_Y = 34f
     }
