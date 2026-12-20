@@ -2405,8 +2405,11 @@ def replay_env(env):
 
 
 def record_replay_env(env):
-    shader_dir = env.get("STEAM_COMPAT_SHADER_PATH", "")
-    if not shader_dir.startswith("/") or env.get("DROIDDECK_POWERVR_RUNTIME") or not os.path.isdir(shader_dir):
+    if env.get("DROIDDECK_POWERVR_RUNTIME"):
+        return
+    folders = [env.get(key, "") for key in ("MESA_SHADER_CACHE_DIR", "STEAM_COMPAT_SHADER_PATH")]
+    shader_dir = next((folder for folder in folders if folder.startswith("/") and os.path.isdir(folder)), "")
+    if not shader_dir:
         return
     text = "".join("%s=%s\n" % item for item in sorted(replay_env(env).items()))
     path = os.path.join(shader_dir, REPLAY_ENV_FILE)
