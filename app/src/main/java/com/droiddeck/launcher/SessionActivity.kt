@@ -3842,7 +3842,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
             val target = PerfMode.preferredModeRefreshHz(this)
             panelHold.noteHeld(held, available, target)?.let { delay -> uiHandler.postDelayed(panelHeldRetry, delay) }
             applyOutputPacing()
-        } else {
+        } else if (PerfMode.preferredModeRefreshHz(this) > 1f) {
             panelHold.noteAccepted()
         }
     }
@@ -8216,6 +8216,10 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
             retryFieldKeyboard(true)
             applySessionFullscreen()
             refreshClipboard()
+        }
+        if (hasFocus && !isDestroyed && !panelHeld && PerfMode.preferredModeRefreshHz(this) > 1f) {
+            uiHandler.removeCallbacks(panelHeldCheck)
+            uiHandler.postDelayed(panelHeldCheck, PANEL_HELD_CHECK_MS)
         }
         updatePointerCapture()
     }
