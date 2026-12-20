@@ -79,7 +79,7 @@ VkFormat bc_substitute(VkFormat format)
 static const struct bc_format *physical_bc(VkPhysicalDevice physical_device, VkFormat format, struct instance **inst)
 {
     *inst = instance_from_handle(physical_device);
-    if (!(physical_device_gaps(*inst, physical_device) & GAP_BC))
+    if (!(physical_device_gaps(*inst, physical_device, NULL) & GAP_BC))
         return NULL;
     return find_bc(format);
 }

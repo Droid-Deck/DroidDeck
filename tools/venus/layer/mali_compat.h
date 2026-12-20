@@ -303,7 +303,7 @@ void bc_destroy_device(struct device *dev);
 /* layer.c */
 struct instance *instance_from_handle(const void *dispatchable);
 /* What the GPU lacks of the features the layer can make up for. */
-uint32_t physical_device_gaps(struct instance *inst, VkPhysicalDevice physical_device);
+uint32_t physical_device_gaps(struct instance *inst, VkPhysicalDevice physical_device, bool *failed);
 
 /* trace.c (DROIDDECK_MALI_COMPAT_TRACE=1) */
 void trace_load(struct instance *inst);
