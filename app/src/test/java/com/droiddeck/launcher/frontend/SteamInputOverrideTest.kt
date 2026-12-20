@@ -119,6 +119,11 @@ class SteamInputOverrideTest {
         assertEquals(text, out)
     }
 
+    @Test fun conditionalAnnotationDoesNotHideAutosave() {
+        val text = "\"controller_config\"\n{\n\t\"1942280\"\n\t{\n\t\t\"template\" \"empty.vdf\" [\$LINUX]\n\t\t\"autosave\" \"1\"\n\t}\n}\n"
+        assertEquals(text, SteamInputOverride.withoutEmptyTemplateEntry(text, "1942280"))
+    }
+
     @Test fun unchangedTextIsReturnedSame() {
         val text = configset("1942280" to "\"template\" \"real.vdf\"")
         assertEquals(text, SteamInputOverride.withoutEmptyTemplateEntry(text, "1942280"))

@@ -51,8 +51,12 @@ object SteamInputOverride {
                 val updated = withoutEmptyTemplateEntry(text, key)
                 if (updated != text) {
                     val tmp = File.createTempFile(file.name, ".tmp", file.parentFile)
-                    tmp.writeText(updated)
-                    if (!tmp.renameTo(file)) tmp.delete()
+                    try {
+                        tmp.writeText(updated)
+                        if (!tmp.renameTo(file)) tmp.delete()
+                    } finally {
+                        tmp.delete()
+                    }
                 }
             } catch (e: Exception) {
                 Log.w("SteamInputOverride", "clear ${file.name} failed", e)
@@ -105,7 +109,8 @@ object SteamInputOverride {
                 c != '{' && c != '}' && !c.isWhitespace() -> {
                     val from = end
                     while (end < text.length && !text[end].isWhitespace() && text[end] != '{' && text[end] != '}' && text[end] != '"') end++
-                    if (depth == 1) token(text.substring(from, end))
+                    val bare = text.substring(from, end)
+                    if (depth == 1 && !(bare.startsWith("[") && bare.endsWith("]"))) token(bare)
                     continue
                 }
                 c == '{' -> {
