@@ -145,6 +145,12 @@ internal class StepOutScope(private val items: List<Animatable<Float, AnimationV
     }
 }
 
+internal object OpenMenus {
+    val leave = ArrayList<(Boolean) -> Unit>()
+
+    fun leaveAll(withPage: Boolean) = leave.toList().forEach { it(withPage) }
+}
+
 private val OutPull = 6.dp
 private val OutBoxCorner = 16.dp
 private val OutFillet = 10.dp
@@ -194,13 +200,25 @@ private fun StepOutPanel(
     val glide = LocalFocusGlide.current
     val opener = remember { arrayOfNulls<GlideSource>(1) }
     val openNow = androidx.compose.runtime.rememberUpdatedState(open)
+    val dismissNow = androidx.compose.runtime.rememberUpdatedState(onDismiss)
+    val leavesWithPage = remember { booleanArrayOf(false) }
+    val presence = remember { Animatable(1f) }
+    if (open) androidx.compose.runtime.DisposableEffect(Unit) {
+        val leave = { withPage: Boolean ->
+            opener[0] = null
+            leavesWithPage[0] = withPage
+            dismissNow.value()
+        }
+        OpenMenus.leave += leave
+        onDispose { OpenMenus.leave -= leave }
+    }
     var moving by remember { mutableStateOf(false) }
     val placed = remember { arrayOfNulls<Any>(3) }
     if (moving) VeilRing()
     val pull = with(density) { OutPull.toPx() }
     val corner = pillCorner?.let { with(density) { it.toPx() } } ?: minOf(pill.height, pill.width) / 2f
 
-    BoxWithConstraints(Modifier.fillMaxSize()) {
+    BoxWithConstraints(Modifier.fillMaxSize().graphicsLayer { alpha = presence.value }) {
         val hostWidth = constraints.maxWidth.toFloat()
         val hostHeight = constraints.maxHeight.toFloat()
         val availableHeight = with(density) {
@@ -221,9 +239,11 @@ private fun StepOutPanel(
             if (grown && flipped) edge.snapTo(if (open) out else rest)
             val boxBottom = pill.bottom + pull + c.height
             if (open) {
+                leavesWithPage[0] = false
+                presence.snapTo(1f)
                 if (!grown) {
                     opener[0] = glide?.current
-                    edge.snapTo(rest); bottom.snapTo(pill.bottom); tint.snapTo(0f)
+                    edge.snapTo(rest); bottom.snapTo(pill.bottom); tint.snapTo(0f); dim.snapTo(0f)
                     pieces.forEach { it.snapTo(0f) }
                     grown = true
                 }
@@ -241,7 +261,10 @@ private fun StepOutPanel(
             } else {
                 opener[0]?.let { o -> if (inputMode.inputMode == InputMode.Keyboard) runCatching { o.requester.requestFocus() } }
                 opener[0] = null
-                coroutineScope {
+                if (leavesWithPage[0]) {
+                    moving = true
+                    presence.animateTo(0f, Motion.tw(160))
+                } else coroutineScope {
                     pieces.forEach { launch { it.animateTo(0f, Motion.tw(90)) } }
                     launch { delay(Motion.ms(60).toLong()); dim.animateTo(0f, Motion.tw(300)) }
                     moving = true

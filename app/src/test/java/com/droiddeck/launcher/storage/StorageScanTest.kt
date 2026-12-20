@@ -3,8 +3,11 @@ package com.droiddeck.launcher.storage
 import com.droiddeck.launcher.session.SessionPrefs
 import java.io.File
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
+import org.junit.Rule
 import org.junit.Test
+import org.junit.rules.TemporaryFolder
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
@@ -14,6 +17,60 @@ import org.robolectric.annotation.Config
 @Config(sdk = [33])
 class StorageScanTest {
     private val app get() = RuntimeEnvironment.getApplication()
+    @get:Rule val tmp = TemporaryFolder()
+
+    @Test fun gamesOnRemovableStorageWaitForTheirOwnMeasurement() {
+        val card = tmp.newFolder("Card")
+        File(card, "steamapps/common/Example/data.bin").apply { parentFile!!.mkdirs(); writeBytes(ByteArray(8192)) }
+        File(card, "steamapps/appmanifest_10.acf").writeText(manifest(10, "Example"))
+        val arm = SessionPrefs.steamRoot(app, "arm64")
+        File(arm, "steamapps/common/Inside/data.bin").apply { parentFile!!.mkdirs(); writeBytes(ByteArray(8192)) }
+        File(arm, "steamapps/appmanifest_20.acf").writeText(manifest(20, "Inside"))
+        SessionPrefs.setGameStorage(app, card.path, "Card")
+
+        val first = StorageScan.scan(app).games.associateBy { it.appId }
+        assertFalse(first.getValue(10).sized)
+        assertEquals(File(card, "steamapps/common/Example"), first.getValue(10).gameDir)
+        assertTrue(first.getValue(20).sized)
+        assertEquals(null, first.getValue(20).sizeKey)
+
+        val second = StorageScan.scan(app, mapOf(first.getValue(10).sizeKey!! to longArrayOf(4096, 0))).games.single { it.appId == 10 }
+        assertTrue(second.sized)
+        assertEquals(4096L, second.game)
+    }
+
+    @Test fun aFolderThatCannotBeListedIsNotMeasuredAsEmpty() {
+        assertEquals(null, StorageScan.measureFolder(File(tmp.root, "ejected")))
+        assertTrue(StorageScan.measureFolder(tmp.newFolder("empty")) != null)
+    }
+
+    @Test fun aSubfolderThatCannotBeListedFailsTheMeasurementUntilItCanBe() {
+        val game = tmp.newFolder("Game")
+        val nested = File(game, "data").apply { mkdirs() }
+        File(nested, "pak.bin").writeBytes(ByteArray(8192))
+        assertEquals(null, StorageScan.measureFolder(game, list = { if (it == nested) null else it.list() }))
+        assertTrue(StorageScan.measureFolder(game) != null)
+    }
+
+    @Test fun onlyNoSuchFileCountsAsVanished() {
+        val dir = File("data")
+        fun failing(errno: Int): (String) -> Unit = { throw android.system.ErrnoException("lstat", errno) }
+        assertTrue(android.system.OsConstants.ENOENT != android.system.OsConstants.EIO)
+        assertTrue(StorageScan.vanished(dir, failing(android.system.OsConstants.ENOENT)))
+        assertFalse(StorageScan.vanished(dir, failing(android.system.OsConstants.EIO)))
+        assertFalse(StorageScan.vanished(dir, failing(android.system.OsConstants.EACCES)))
+        assertFalse(StorageScan.vanished(dir) {})
+    }
+
+    @Test fun onlyASubfolderThatIsGoneMayBeSkipped() {
+        val game = tmp.newFolder("Game")
+        val nested = File(game, "data").apply { mkdirs() }
+        val unlisted = { f: File -> if (f == nested) null else f.list() }
+        assertEquals(null, StorageScan.measureFolder(game, unlisted) { false })
+        assertTrue(StorageScan.measureFolder(game, unlisted) { it == nested } != null)
+    }
+
+    private fun manifest(id: Int, dir: String) = "\"appid\" \"$id\"\n\"StateFlags\" \"4\"\n\"installdir\" \"$dir\"\n"
 
     @Test fun eachClientsLeftoversAreCheckedAgainstItsOwnGames() {
         SessionPrefs.setGameStorage(app, SessionPrefs.GAME_STORAGE_OFF, "")
@@ -27,5 +84,48 @@ class StorageScanTest {
         val report = StorageScan.scan(app)
         assertTrue(report.leftoversChecked)
         assertEquals(listOf(removed.path), report.leftovers.map { it.prefix?.path })
+    }
+
+    @Test fun leftoverNonStubPrefixesResolveNamesInBatchFromAppinfo() {
+        SessionPrefs.setGameStorage(app, SessionPrefs.GAME_STORAGE_OFF, "")
+        val arm = SessionPrefs.steamRoot(app, "arm64")
+        val p1 = File(arm, "steamapps/compatdata/1145360").apply { mkdirs() }
+        File(p1, "user.reg").writeText("x")
+        val p2 = File(arm, "steamapps/compatdata/2054970").apply { mkdirs() }
+        File(p2, "user.reg").writeText("x")
+        File(arm, "steamapps/compatdata/99999").mkdirs()
+
+        val strings = listOf("appinfo", "common", "name")
+        fun key(s: String) = java.nio.ByteBuffer.allocate(4).order(java.nio.ByteOrder.LITTLE_ENDIAN).putInt(strings.indexOf(s)).array()
+        val recs = java.io.ByteArrayOutputStream()
+        for ((id, title) in listOf(1145360 to "Hades", 2054970 to "Dragon's Dogma 2")) {
+            val kv = java.io.ByteArrayOutputStream().apply {
+                write(0x00); write(key("appinfo"))
+                write(0x00); write(key("common"))
+                write(0x01); write(key("name")); write(title.toByteArray()); write(0)
+                write(0x08); write(0x08); write(0x08)
+            }.toByteArray()
+            val body = ByteArray(60) + kv
+            recs.write(java.nio.ByteBuffer.allocate(8).order(java.nio.ByteOrder.LITTLE_ENDIAN).putInt(id).putInt(body.size).array())
+            recs.write(body)
+        }
+        recs.write(ByteArray(4))
+        val recBytes = recs.toByteArray()
+        val table = java.io.ByteArrayOutputStream().apply {
+            write(java.nio.ByteBuffer.allocate(4).order(java.nio.ByteOrder.LITTLE_ENDIAN).putInt(strings.size).array())
+            strings.forEach { write(it.toByteArray()); write(0) }
+        }.toByteArray()
+        val head = java.nio.ByteBuffer.allocate(16).order(java.nio.ByteOrder.LITTLE_ENDIAN)
+            .putInt(0x07564429).putInt(1).putLong(16L + recBytes.size).array()
+        File(arm, "appcache/appinfo.vdf").apply {
+            parentFile!!.mkdirs()
+            writeBytes(head + recBytes + table)
+        }
+
+        val report = StorageScan.scan(app)
+        val byId = report.leftovers.associateBy { it.appId }
+        assertEquals("Hades", byId.getValue(1145360L).name)
+        assertEquals("Dragon's Dogma 2", byId.getValue(2054970L).name)
+        assertEquals(null, byId.getValue(99999L).name)
     }
 }

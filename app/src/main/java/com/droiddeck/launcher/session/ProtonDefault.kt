@@ -6,6 +6,9 @@ import com.droiddeck.launcher.core.GameEnvironment
 import com.droiddeck.launcher.runtime.LinuxRuntime
 import org.json.JSONObject
 import java.io.File
+import java.io.RandomAccessFile
+import java.nio.file.Files
+import java.nio.file.StandardCopyOption
 
 object ProtonDefault {
     private const val TAG = "ProtonDefault"
@@ -52,8 +55,11 @@ object ProtonDefault {
         return tool.valve to tool.dir
     }
 
-    internal fun runnable(state: State, proton: ComponentsManager.Proton): Boolean =
-        state.tools.isEmpty() || state.tools.any { it.valve == proton.valve && it.dir == proton.dir.name }
+    internal fun runnable(state: State, proton: ComponentsManager.Proton): Boolean = listed(state, GameChoice(proton.valve, proton.dir.name))
+
+    /** The guest resolves a pick against the tools it lists; before it has listed any, nothing counts as missing. */
+    internal fun listed(state: State, choice: GameChoice): Boolean =
+        state.tools.isEmpty() || state.tools.any { it.valve == choice.valve && it.dir == choice.dir }
 
     private fun read(file: File): String? = runCatching { file.readText() }.getOrNull()
 
@@ -84,8 +90,18 @@ object ProtonDefault {
         }
     }
 
+    /** The Proton the default points at now (a newer request first): (Valve tool, folder name). */
+    fun defaultChoice(context: Context): Pair<Boolean, String>? {
+        val d = dir(context)
+        return chosen(parseState(read(File(d, "state.json"))), parseRequest(read(File(d, "request.json"))))
+    }
+
     fun gameChoice(context: Context, scope: String): GameChoice? =
         parseGames(read(File(dir(context), GAMES)))[scope]
+
+    /** A request to follow the default (a null choice) counts too. */
+    fun hasGameRequest(context: Context, scope: String): Boolean =
+        scope in parseGames(read(File(dir(context), GAMES)))
 
     fun gameSelectedId(context: Context, scope: String, protons: List<ComponentsManager.Proton>): String? {
         val pick = gameChoice(context, scope) ?: return null
@@ -112,7 +128,7 @@ object ProtonDefault {
         try {
             d.mkdirs()
             staged.writeText(body)
-            if (!staged.renameTo(File(d, "request.json"))) throw java.io.IOException("rename failed")
+            Files.move(staged.toPath(), File(d, "request.json").toPath(), StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE)
         } catch (e: Exception) {
             staged.delete()
             Log.w(TAG, "could not write the Proton request", e)
@@ -154,9 +170,10 @@ object ProtonDefault {
         val d = dir(context)
         bionicDefault(state(context), parseRequest(read(File(d, "request.json"))), prefix, newest, System.currentTimeMillis())
             ?.let { writeRequest(d, it) }
-        val games = parseGames(read(File(d, GAMES)))
-        val stale = games.values.filterNotNull().filter { !it.valve && it.dir.startsWith(prefix) && it.dir != newest }.map { it.dir }.toSet()
-        if (stale.isNotEmpty()) movedGames(games, stale, newest)?.let { writeGames(d, it) }
+        editGames(d) { games ->
+            val stale = games.values.filterNotNull().filter { !it.valve && it.dir.startsWith(prefix) && it.dir != newest }.map { it.dir }.toSet()
+            movedGames(games, stale, newest)
+        }
     }
 
     internal fun movedGames(choices: Map<String, GameChoice?>, from: Set<String>, to: String): Map<String, GameChoice?>? {
@@ -166,9 +183,19 @@ object ProtonDefault {
 
     @Synchronized
     fun moveGames(context: Context, from: Set<String>, to: String) {
-        val d = dir(context)
-        val moved = movedGames(parseGames(read(File(d, GAMES))), from, to) ?: return
-        writeGames(d, moved)
+        editGames(dir(context)) { movedGames(it, from, to) }
+    }
+
+    private inline fun editGames(d: File, edit: (Map<String, GameChoice?>) -> Map<String, GameChoice?>?): Boolean {
+        d.mkdirs()
+        // The guest uses lockf on the same stable file. Both writers replace games.json by rename.
+        RandomAccessFile(File(d, "games.lock"), "rw").use { file ->
+            file.channel.lock().use {
+                val choices = edit(parseGames(read(File(d, GAMES)))) ?: return false
+                writeGames(d, choices)
+                return true
+            }
+        }
     }
 
     private fun writeGames(d: File, choices: Map<String, GameChoice?>) {
@@ -178,9 +205,8 @@ object ProtonDefault {
         }
         val staged = File(d, "$GAMES.staged")
         try {
-            d.mkdirs()
             staged.writeText(JSONObject().put("version", 1).put("games", games).toString(1) + "\n")
-            if (!staged.renameTo(File(d, GAMES))) throw java.io.IOException("rename failed")
+            Files.move(staged.toPath(), File(d, GAMES).toPath(), StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE)
         } catch (e: Exception) {
             staged.delete()
             Log.w(TAG, "could not write the per-game Proton request", e)
@@ -188,13 +214,18 @@ object ProtonDefault {
         }
     }
 
+    /** Writes a follow-the-default request only when the game has none, so a pick saved meanwhile is kept. */
+    @Synchronized
+    fun requestDefaultIfAbsent(context: Context, scope: String): Boolean {
+        require(GameEnvironment.validScope(scope))
+        return editGames(dir(context)) { if (scope in it) null else it + (scope to null) }
+    }
+
     @Synchronized
     fun requestGame(context: Context, scope: String, proton: ComponentsManager.Proton?): Outcome {
         require(GameEnvironment.validScope(scope))
-        val d = dir(context)
-        val choices = parseGames(read(File(d, GAMES))).toMutableMap()
-        choices[scope] = proton?.let { GameChoice(it.valve, it.dir.name) }
-        writeGames(d, choices)
+        val choice = proton?.let { GameChoice(it.valve, it.dir.name) }
+        editGames(dir(context)) { it + (scope to choice) }
         val state = state(context)
         val tool = proton?.let { selected -> state.tools.firstOrNull { it.valve == selected.valve && it.dir == selected.dir.name } }
         return if (SessionState.running && state.live && (proton == null || tool != null && state.pending != tool.name)) {

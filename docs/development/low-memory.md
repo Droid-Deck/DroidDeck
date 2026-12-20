@@ -1,8 +1,8 @@
 # Automatic memory management
 
-The Steam session keeps enough memory free on its own. There are no memory settings: the
-session monitor in `droiddeck-session` measures how much memory is available and how fast it is
-being taken, and compresses just enough idle memory into zRAM to stay ahead of it.
+The Steam session monitor in `droiddeck-session` measures how much memory is available and how
+fast it is being taken. It asks processes to compress idle memory into zRAM. Android can still
+end the session if the game and its graphics allocations exceed what the device can hold.
 
 ## What the monitor measures
 
@@ -15,7 +15,7 @@ Each pass reads four things:
 - Memory stall: the change in the `some` total of `/proc/pressure/memory`, as a percentage of
   the time between passes. A missing PSI file reads as no stall.
 - zRAM room and saving: free space on the zRAM swap devices in `/proc/swaps` after a reserve
-  of one eighth of zRAM (at least 128 MiB), and the measured saving per compressed byte from
+  of two fifths of zRAM (at least 128 MiB), and the measured saving per compressed byte from
   `/sys/block/zram0/mm_stat` (bounded to 1.2:1–6:1, 2.5:1 before 64 MiB has been stored).
   Disk swap is not counted as room: paging to storage is what causes long stalls.
 
@@ -30,17 +30,28 @@ and memory is steady, and one second otherwise.
 | Target | floor + ten seconds of the fall rate | Where the monitor wants available memory to stay. |
 | Burst | two seconds of the fall rate, when that is at least 64 MiB and less than two fifths of RAM is available | Memory that will be taken before the next passes can react. |
 
-The amount to free is the distance to the target or the burst, whichever is larger. The hard
-part of it is what available memory is short of the floor, and nothing when it is above. With
-a memory stall of at least 1% the hard part is two seconds of the fall rate when that is
-larger, whatever the size of the fall and however much memory is available.
+The amount to free is the distance to the target or the burst, whichever is larger. Normally
+only the shortfall below the floor is urgent. When memory stalls take at least 1% of the sample
+interval, the monitor also looks two seconds ahead. Above the floor it counts only the part of
+that projected drop that would cross the floor as urgent. At or below the floor it keeps the
+larger of the current shortfall and the full projected drop.
+
+For example, with a floor of 896 MiB and a fall of 100 MiB/s during a stall, 1,000 MiB
+available leaves 104 MiB of headroom. The client can still be trimmed toward the target,
+but the game and its helpers only need to cover what remains of 96 MiB after the client trim.
 
 ## What gets compressed, in order
 
 1. The Steam client and hidden launchers, while a game is running and the client is not known
    to be in front (unreadable focus data counts as not in front), or at any time when there is
    a hard need. Without a hard need the client is left alone for 30 seconds after
-   it was read back.
+   it was read back. While the running game has a window in front, every other Windows
+   program the session started outside the Windows folder (a publisher launcher, its service,
+   its web helper) is compressed with the client, unless it is the program that owns the
+   focused window (any window of the game when the focused one is not reported). Focus is read
+   again right before each of these programs is asked, and the focused process's program is
+   read from its current command line, so a program that came to the front since the last scan
+   is left out. If the focused process cannot be read, none of them is asked in that pass. The client group is trimmed largest first.
 2. Processes of the session that loaded `libddsession.so` (the game, Wine and its services),
    largest first, only for the hard part that the client did not cover. One pass moves at
    most 256 MiB.
@@ -58,6 +69,11 @@ reads `pswpin` from `/proc/vmstat`: what was read back from swap, fading over ha
 is taken off what one pass may move (1 GiB in all, at most 256 MiB of it from the session). A device
 whose working set does not fit therefore stops being trimmed and is left to the kernel, until
 the forced level is reached.
+
+The preload indexes the 32,768 history slots by the high bits of a multiplicative hash of
+the page number. On a 4 KiB kernel, consecutive 1 MiB chunks are 256 pages apart. Using the
+low bits of the product gave them just 128 starting positions with 16 probes each. After
+2,048 such chunks the table could forget recently used memory even with most slots empty.
 
 A pass that gives back less than a quarter of what the floor is short by is followed by a wait:
 five seconds, doubling after each such pass up to a minute. The wait ends early when available
@@ -87,15 +103,44 @@ is no longer compressed on a timer.
 
 ## Reading the client back
 
-Once the client has been compressed, it is read back in one request when the game has exited,
+Once the client has been compressed, Steam and its hidden launchers are read back in one request when the game has exited,
 or the client has been in front of the game for five seconds, and at least 30 seconds have
 passed since the last request, and available memory covers the client's swap plus the target
-and the floor. Missing or unreadable focus data never counts as the client in front. Demand
+and the floor. Launchers compressed with the client stay compressed and come back on demand.
+Missing or unreadable focus data never counts as the client in front. Demand
 paging alone left the Steam library and menus blank for about half a minute in that case.
 Suspending the session while it is asleep, hidden or the screen is off still pages everything
 out, and resuming reads it back when available memory is at least twice what those processes
 have in swap at that moment and, after it, 1 GiB or a tenth of RAM, whichever is larger, stays
 available.
+
+## Writing a sleeping session to storage
+
+With the `diskSpill` session pref on, the suspend for sleep writes each preloaded process's
+private memory to storage instead of zram (request `4`). Only the AArch64 preload does this; the
+x86_64 and i386 preloads take request `4` as a page-out to zram. The preload's worker starts a helper
+process that shares the process's memory, stops every other thread with ptrace (which also holds
+threads that block every signal, as Mesa's queue threads do, and which `SIGCONT` does not undo),
+writes readable private anonymous memory to an unlinked file next to the control file, drops it,
+and answers the kB it wrote in `/tmp/.dd-zram.ack.<pid>`. Regions registered with userfaultfd,
+locked or I/O memory and the preload's own memory stay. The app adds one to
+`/tmp/.dd-zram.resume` before it continues any process; the helper then reads everything back
+(through `/proc/<pid>/mem` where the pages are not writable), answers `/tmp/.dd-zram.restored.<pid>`
+and lets the threads go. A process that cannot be traced, or whose spill wrote nothing, answers `0`
+and pages out to zram instead. A helper that ends before it puts everything back takes the
+process with it, and a restore that fails kills the process without answering.
+
+The request carries the resume count it was asked under (`4 <count>`), and the restore marker names
+that count, so a late marker from an earlier spill cannot complete a later one. A request that
+reaches the handler after a resume has moved the count is dropped, and one cancelled by a resume
+answers `-2`. The app keeps asking resume until every spilled process has its marker: a resume whose
+count cannot be written, or whose restore does not finish, leaves the session held and is retried with
+growing delays (five attempts, starting at five seconds). A process that ended without its memory
+back is counted as lost: the resume finishes, but the session stays reported as failed, because no
+retry can bring that memory back.
+
+On an AYN Thor with Bully at its menu, 30 processes wrote 1,227 MB in 2.1 seconds and read it
+back in 1.3 seconds; system anonymous memory fell from 2.53 to 1.21 GB while asleep.
 
 ## Threads
 
@@ -123,6 +168,20 @@ five seconds:
 
 No root settings, swap sizes, compression algorithms, Android process priorities or
 game-specific settings are changed.
+
+## Why two fifths of zRAM stays free
+
+Some device makers' memory managers judge pressure by the share of swap that is free, not by
+available RAM. One measured on a 16 GB phone (Android 17) treats under 30.5% free swap as
+critical (35% on 4 GB models) and then kills the largest app process outright: Android records
+`ApplicationExitInfo` reason `OTHER KILLS BY SYSTEM`, subreason `KILL PID`, and the game dies with
+`SIGKILL` while RAM is still available. With a reserve of one eighth, compressing the client took
+free swap to 21% during a load and the 2 GiB game process was killed. With a reserve of two
+fifths the monitor sizes each pass from free swap at the start of the pass, so it only compresses
+down to two fifths free as measured then. That leaves a margin for the game and the system and
+still leaves three fifths of zRAM for the client. It does not stop
+other swap use from crossing those lines: a game and launcher with enough memory of their own can
+still take free swap below 30.5% on such a device.
 
 ## Measurements behind the levels
 
@@ -203,3 +262,97 @@ constraint: a transparent heap-wide pager cannot assume every access comes from 
 Wine/FEX signal handling, syscall buffers, shared and GPU memory, mapping changes, concurrent
 writes and allocation overhead would all need a correctness design before enabling such a
 pager in a real game. The experiment is deliberately excluded from runtime builds.
+
+## Android's low-memory killer and GPU memory
+
+On the AYN Thor (Snapdragon 8 Gen 2, 12 GB, Android 13) the session was killed while a game loaded
+and while a frozen session was thawed, with gigabytes of memory available. The cause, from the
+vendor `lmkd` source (CodeLinaro `platform/system/memory/lmkd`, the `LA.QSSI.13.0` branches; the
+device's binary carries the same log strings) and from `/proc/zoneinfo` and `/proc/vmstat` on the
+device:
+
+- Free memory sits in the Movable zone (3.1 GB free of 4 GB). The Normal zone, which every
+  allocation that cannot move must come from, holds about 80 MB free of 7 GB, with 53 MB between its
+  min and high watermarks. GPU memory (KGSL) cannot move.
+- `lmkd` leaves a zone out of its count once reclaim has skipped that zone's pages (`pgskip_*` in
+  `/proc/vmstat`). A reclaim for the Normal zone skips Movable pages, so `lmkd` then sees only the
+  Normal zone and calls the device low on memory.
+- A critical event (a PSI `full` stall of 70 ms in a second, or four medium events in a row that
+  each saw direct reclaim) with that watermark breached kills from `oom_score_adj` 1000 down to 50,
+  the heaviest process of each level first, one every 100 ms while it lasts. A compaction stall with
+  the watermark breached kills down to 100.
+- The app and its workers are at 0 while the session's activity is the top one. With the second
+  screen's own launcher focused they are at 50 (a visible activity with a foreground service that
+  was on top), inside the range the critical event kills. An app cannot keep 0 without the focus.
+- The event's first victims include that launcher (100). Android restarts it on its screen and it
+  takes the focus about 0.5 s later, which drops the session to 50 and gets it killed about 0.3 s
+  after that. While the session runs and memory stalls (PSI `full` avg10 of 0.5 or more), the
+  session's activity therefore moves its task back to the front whenever it loses the focus, at
+  most once every 250 ms. It does not while the session is in picture-in-picture or the session's
+  typing window holds the focus, and leaves the focus alone when memory does not stall.
+- That stall test misses it on the Thor: the focus goes about 35 ms after the launcher is killed,
+  before it restarts, and the session dies 100 to 200 ms later, while `full` avg10 reads under 0.5.
+  When one of DroidDeck's pages covers the second screen (a companion, the stats), nothing there can
+  take the focus on purpose except a touch on that page, since the page lies over every activity
+  on that screen. So while it covers the screen and has not been touched for 1.5 s, the session
+  takes the focus back at once whatever the pressure.
+- A touch on that page moves the focus too, to the launcher underneath, and the session used to get
+  it back only when the page closed, which with a companion is the end of the game. It now takes it
+  back 0.4 s after the touch, unless the touch put the cursor in a text field there or the page is
+  the terminal.
+- Taking the focus back still leaves a gap: the workers stay at 50 for about 80 ms after it, and
+  lmkd killed them there. So while a page covers the second screen, a transparent DroidDeck activity
+  (`KeepTopActivity`) sits on that screen under it. A killed launcher then restarts below it, the
+  focus stays with DroidDeck, and a touch on the page that moves the focus moves it to DroidDeck,
+  so the app stays at 0 throughout. The activity takes no touches or focus of its own, and it goes
+  when the page closes, the session leaves the front or goes into picture-in-picture, so the
+  launcher there and apps opened over it are never covered. This guard was tried once before and
+  dropped for three side effects: it swallowed touches meant for the launcher, apps that track the
+  top activity of that screen saw it, and the Thor played the game at the bottom screen's volume.
+  The first two came from leaving it up without a page over it.
+- The Thor's Game Assistant plays every app with a task on the second screen at that screen's
+  volume, unless the app holds the audio focus it asked for while focused on the first screen. On
+  devices with the Game Assistant the session therefore asks for transient audio focus (game usage,
+  so music from other apps is ducked rather than stopped) when it comes to the front with a page
+  up, keeps it until it leaves the front, and only then raises the guard.
+- With no page up, an app on the second screen (Cocoon, a browser) takes the focus when it is
+  touched, and the session drops to 50 for as long as it keeps it. On the Thor lmkd killed a session
+  there 2.5 minutes after a touch on Cocoon. The session now takes the focus back 5 s after such a
+  touch. A touch on that app within 10 s of that means it is being used (a keyboard open there
+  closes when the focus leaves), so it then keeps the focus until the session is next in front.
+
+What a game does to the zone, measured with a probe that takes GPU memory through the same ioctl:
+
+| GPU memory taken | Reclaim stalls (`allocstall_normal`) | Normal zone free afterwards |
+| --- | --- | --- |
+| 256 MB in 4 MB objects, as fast as it goes (79 ms) | 196 | 11 MB |
+| 512 MB in 4 MB objects, 2 ms apart (1.15 GB/s) | 1, and 19 compaction stalls | 23 MB |
+| 512 MB in 4 MB objects, 5 ms apart (580 MB/s) | 0 | 95 MB |
+| 512 MB in 1 MB objects, 1 ms apart (670 MB/s) | 0 | 132 MB |
+| one 256 MB object, after 256 MB was taken in steps and freed 200 ms earlier | 0 | 89 MB |
+
+A thaw of Trails in the Sky takes 1.4 GB of GPU memory in 1.3 s.
+
+`preload/kgslpace.c` therefore holds a process's GPU memory growth to 480 MB/s after a 48 MB burst.
+Before an object larger than 12 MB it takes 192 MB (or the object's size) in 2 MB pieces at
+320 MB/s, gives them back and waits 150 ms (the driver frees on a worker), so the object and those
+after it find the zone free. It does not do that with less than 1.5 GB available. It is on only in a
+session with snapshots on (`DD_SNAPSHOTS=1`); any other session allocates as it always did.
+`DD_KGSL_PACE=0` turns it off there too. The Steam client, its webhelper, Gamescope and Xwayland are
+not paced while they draw: they allocate on the thread that draws, so emptying ahead of one Big Picture
+hero image held the next frame for about 850 ms (AYN Thor, 1080p: 1-2 presses in 20, none with pacing
+off). A thaw's rebuild of their GPU memory runs on vkshim's control thread and is still paced.
+
+File reads fill the same zone: page cache comes only from the Normal zone, and kswapd keeps that
+zone's free pages near its high watermark. Skyrim's launch and save load on the Thor read about
+1 GB/s, which brought the critical event and killed the session at every launch until the cache was
+dropped by hand first. `PageCacheTrim` drops the page cache of the session's big files
+(`fadvise(DONTNEED)` on every file of 8 MB or more under the guest tree and the game storage) once
+the cache has grown 256 MB since the last trim, polling every 0.5 s. Each trim gives the zone back
+as many free pages as it drops. MemFree is no guide: it counts the Movable zone, and a session was
+killed in a load with 3.7 GB of it free. The files are listed when the session starts: the guest
+tree holds over half a million entries and takes 15 to 20 s to walk, so a list made on demand left
+the first trim 40 s late. The walks run on their own thread, so a trim never waits for one, and
+files a later walk finds are advised as soon as it ends. With the list ready a trim takes 0.1 to
+0.4 s. Trimming makes the critical
+event rarer; it cannot stop every one in a 1 GB/s read.

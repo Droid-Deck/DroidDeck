@@ -1,0 +1,38 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent" android:layout_height="wrap_content"
+    android:orientation="horizontal" android:gravity="center_vertical" android:layoutDirection="ltr"
+    android:background="@drawable/wireless_pairing_panel" android:paddingHorizontal="3dp" android:paddingVertical="1dp">
+    <LinearLayout android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:orientation="vertical">
+        <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="horizontal">
+            <Button style="@style/DroidDeckPairKey" android:id="@+id/pair_key_1" android:text="1" />
+            <Button style="@style/DroidDeckPairKey" android:id="@+id/pair_key_2" android:text="2" />
+            <Button style="@style/DroidDeckPairKey" android:id="@+id/pair_key_3" android:text="3" />
+        </LinearLayout>
+        <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="horizontal">
+            <Button style="@style/DroidDeckPairKey" android:id="@+id/pair_key_7" android:text="7" />
+            <Button style="@style/DroidDeckPairKey" android:id="@+id/pair_key_8" android:text="8" />
+            <Button style="@style/DroidDeckPairKey" android:id="@+id/pair_key_9" android:text="9" />
+        </LinearLayout>
+    </LinearLayout>
+
+    <TextView android:id="@+id/pair_key_code"
+        android:layout_width="76dp" android:layout_height="38dp"
+        android:gravity="center" android:maxLines="1" android:scrollHorizontally="false"
+        android:fontFamily="monospace" android:textStyle="bold"
+        android:includeFontPadding="false" android:textColor="#F4F7FC"
+        android:autoSizeTextType="uniform" android:autoSizeMinTextSize="10sp"
+        android:autoSizeMaxTextSize="17sp" android:autoSizeStepGranularity="1sp" />
+    <LinearLayout android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:orientation="vertical">
+        <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="horizontal">
+            <Button style="@style/DroidDeckPairKey" android:id="@+id/pair_key_4" android:text="4" />
+            <Button style="@style/DroidDeckPairKey" android:id="@+id/pair_key_5" android:text="5" />
+            <Button style="@style/DroidDeckPairKey" android:id="@+id/pair_key_6" android:text="6" />
+        </LinearLayout>
+        <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="horizontal">
+            <Button style="@style/DroidDeckPairKey" android:id="@+id/pair_key_0" android:text="0" />
+            <Button style="@style/DroidDeckPairKey" android:id="@+id/pair_key_delete" android:text="⌫" android:contentDescription="@string/adbpair_keypad_delete" />
+            <Button style="@style/DroidDeckPairKey" android:id="@+id/pair_key_submit" android:text="✓" android:contentDescription="@string/agent_action_pair" />
+        </LinearLayout>
+    </LinearLayout>
+</LinearLayout>

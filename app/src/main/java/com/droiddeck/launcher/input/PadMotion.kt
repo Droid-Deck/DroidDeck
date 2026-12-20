@@ -9,6 +9,7 @@ import android.os.Handler
 import android.os.HandlerThread
 import android.util.Log
 import android.view.Surface
+import com.droiddeck.launcher.agent.AgentGuest
 import kotlin.math.roundToInt
 
 class PadMotion(private val context: Context, private val rotation: () -> Int) : SensorEventListener {
@@ -18,6 +19,7 @@ class PadMotion(private val context: Context, private val rotation: () -> Int) :
     private val accel = ShortArray(3)
     private val gyro = ShortArray(3)
     private var reading = false
+    private var samplingUs = 0
     private var idlePolls = 0
     private var turn = Surface.ROTATION_0
     private var turnAt = 0L
@@ -62,12 +64,22 @@ class PadMotion(private val context: Context, private val rotation: () -> Int) :
         val wanted = FakeInputWriter.readImuMode(SLOT) != 0 ||
             touch != null && touch.plugged && touch.gyroRequested && touch.motionEnabled
         idlePolls = if (wanted) 0 else idlePolls + 1
-        if (wanted && !reading) {
-            reading = true
+        val period = if (inSteamUi()) MENU_SAMPLING_US else SAMPLING_US
+        if (wanted && (!reading || period != samplingUs)) {
+            if (reading) sensors?.unregisterListener(this)
             turnAt = 0L
-            gyroscope?.let { sensors?.registerListener(this, it, SAMPLING_US, handler) }
-            accelerometer?.let { sensors?.registerListener(this, it, SAMPLING_US, handler) }
-            Log.i(TAG, "pad motion: reading")
+            val registered = listOfNotNull(gyroscope, accelerometer).all { sensors?.registerListener(this, it, period, handler) == true }
+            if (registered) {
+                reading = true
+                samplingUs = period
+                Log.i(TAG, "pad motion: reading at ${1_000_000 / period} Hz")
+            } else {
+                // a half-registered pair stays off, so the next poll registers both again
+                sensors?.unregisterListener(this)
+                reading = false
+                still()
+                Log.w(TAG, "pad motion: could not read at ${1_000_000 / period} Hz; retrying")
+            }
         } else if (reading && idlePolls >= 2) {
             reading = false
             sensors?.unregisterListener(this)
@@ -75,6 +87,10 @@ class PadMotion(private val context: Context, private val rotation: () -> Int) :
             Log.i(TAG, "pad motion: paused, the client wants none")
         }
     }
+
+    /** Steam keeps the pad's IMU on in its own UI; at 250 Hz that stream cost a quarter of a core at idle (AYN Thor). */
+    private fun inSteamUi(): Boolean =
+        AgentGuest.focus(context)?.optLong("focusedApp", 0L) == STEAM_UI_APP
 
     private fun still() {
         gyro.fill(0)
@@ -120,6 +136,8 @@ class PadMotion(private val context: Context, private val rotation: () -> Int) :
         private const val TAG = "PadMotion"
         private const val SLOT = 0
         private const val SAMPLING_US = 4000
+        private const val MENU_SAMPLING_US = 10_000
+        private const val STEAM_UI_APP = 769L
         private const val POLL_MS = 500L
         private const val ROTATION_REFRESH_NS = 250_000_000L
         private const val ACCEL_COUNTS_PER_M_S2 = 16384f / SensorManager.GRAVITY_EARTH

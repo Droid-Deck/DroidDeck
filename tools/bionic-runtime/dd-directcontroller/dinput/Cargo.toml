@@ -1,0 +1,26 @@
+# dd-directcontroller's DirectInput DLLs (dinput.dll / dinput8.dll for DroidDeck-Bionic), built by build.sh
+# with the pinned llvm-mingw of ../build.sh. Based on Bannerlator's BANNERIN-DInput
+# (The412Banner/Bannerlator, GPL-3.0). No external crates.
+[package]
+name = "dd-directcontroller-dinput"
+version = "1.0.0"
+edition = "2021"
+license = "GPL-3.0-or-later"
+publish = false
+
+[lib]
+crate-type = ["rlib"]  # build.sh makes the staticlib: cargo rustc --crate-type staticlib
+path = "src/lib.rs"
+
+[workspace]
+
+[profile.release]
+panic = "abort"
+opt-level = 2
+lto = true
+codegen-units = 1
+debug = false
+overflow-checks = false
+
+[profile.dev]
+panic = "abort"

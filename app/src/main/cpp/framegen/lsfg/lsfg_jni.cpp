@@ -1,5 +1,6 @@
 
 #include "lsfg_dll.h"
+#include "lsfg_npu_host.hpp"
 
 #include <jni.h>
 #include <string>
@@ -45,4 +46,16 @@ Java_com_droiddeck_launcher_gpu_LsfgNative_nativeStatusName(JNIEnv* env, jclass,
 extern "C" JNIEXPORT jstring JNICALL
 Java_com_droiddeck_launcher_gpu_LsfgNative_nativeVariantName(JNIEnv* env, jclass, jint variant) {
     return env->NewStringUTF(lsfg::variantName((lsfg::Variant)variant));
+}
+
+extern "C" JNIEXPORT jint JNICALL
+Java_com_droiddeck_launcher_gpu_LsfgNative_nativeNpuStatus(JNIEnv* env, jclass, jstring dspDir,
+                                                       jstring paramsDir, jobjectArray detail) {
+    char reason[192];
+    const int state = lsfg::NpuHost::probe(toStdString(env, dspDir).c_str(), toStdString(env, paramsDir).c_str(), reason,
+                                           sizeof reason);
+    if (detail && env->GetArrayLength(detail) > 0) {
+        if (jstring text = env->NewStringUTF(reason)) env->SetObjectArrayElement(detail, 0, text);
+    }
+    return (jint)state;
 }

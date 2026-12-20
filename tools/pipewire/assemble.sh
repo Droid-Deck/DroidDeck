@@ -7,7 +7,7 @@ trap 'rm -rf "$work"' EXIT
 b=$work/bundle
 mkdir -p "$b/bin" "$b/lib/pipewire-0.3" "$b/lib/spa-0.2" "$b/lib/wireplumber-0.5" "$b/share/licenses"
 
-for tool in pipewire wireplumber wpctl; do cp "$src/usr/bin/$tool" "$b/bin/$tool"; done
+for tool in pipewire wireplumber wpctl pw-metadata; do cp "$src/usr/bin/$tool" "$b/bin/$tool"; done
 for library in libpipewire-0.3.so.0 libwireplumber-0.5.so.0; do cp -L "$src/usr/lib/$library" "$b/lib/$library"; done
 for module in "$src"/usr/lib/pipewire-0.3/libpipewire-module-*.so; do
     case ${module##*/} in *jack*) continue ;; esac

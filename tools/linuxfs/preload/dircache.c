@@ -708,16 +708,18 @@ static struct dirent64 *entry(struct handle *h) {
   return &h->out;
 }
 
+struct dirent64 *dd_pid_dirent(DIR *d, struct dirent64 *e) __attribute__((visibility("hidden")));
+
 struct dirent64 *readdir64(DIR *d) {
   NEXT(readdir64);
   struct handle *h = lookup(d);
-  return h ? entry(h) : next_readdir64(d);
+  return h ? entry(h) : dd_pid_dirent(d, next_readdir64(d));
 }
 
 struct dirent *readdir(DIR *d) {
   NEXT(readdir);
   struct handle *h = lookup(d);
-  return h ? (struct dirent *)entry(h) : next_readdir(d);
+  return h ? (struct dirent *)entry(h) : (struct dirent *)dd_pid_dirent(d, (struct dirent64 *)next_readdir(d));
 }
 
 #pragma GCC diagnostic push

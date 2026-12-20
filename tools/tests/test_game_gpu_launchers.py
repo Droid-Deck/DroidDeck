@@ -32,7 +32,8 @@ class GameGpuLaunchersTest(unittest.TestCase):
         flatpak = self.tools / "flatpak"
         flatpak.write_text("#!/bin/sh\n"
                            "if [ \"$1\" = info ]; then [ \"$3\" = org.example.App ] && echo %s; exit 0; fi\n"
-                           "exec %s\n" % (self.app, self.report))
+                           "printf %%s \"$XDG_DATA_DIRS\" > %s\n"
+                           "exec %s\n" % (self.app, self.tmp / "xdg", self.report))
         flatpak.chmod(0o755)
 
     def chromium(self):
@@ -136,6 +137,17 @@ class GameGpuLaunchersTest(unittest.TestCase):
 
     def test_a_flatpak_without_the_game_setting_is_unchanged(self):
         self.assertEqual("sysmem", self.flatpak({"TU_DEBUG": "sysmem"})["TU_DEBUG"])
+
+    def test_a_flatpak_runs_without_home(self):
+        env = {k: v for k, v in os.environ.items() if k not in KEYS + ("DBUS_SESSION_BUS_ADDRESS", "GAMESCOPE_WAYLAND_DISPLAY", "HOME", "XDG_DATA_DIRS")}
+        env.update({"TU_DEBUG": "sysmem"}, PATH="%s:%s" % (self.tools, env.get("PATH", "/usr/bin:/bin")),
+                   DBUS_SESSION_BUS_ADDRESS="unix:path=/dev/null")
+        result = subprocess.run(["bash", str(BIN / "droiddeck-flatpak-run"), "--command=app", "org.example.App"],
+                                env=env, capture_output=True, text=True, timeout=30)
+        self.assertEqual(0, result.returncode, result.stderr)
+        self.assertEqual("sysmem", dict(line.split("=", 1) for line in self.out.read_text().splitlines())["TU_DEBUG"])
+        self.assertEqual("/root/.local/share/flatpak/exports/share:/usr/local/share:/usr/share",
+                         (self.tmp / "xdg").read_text())
 
     def test_a_snap_gets_the_game_setting_unless_it_is_chromium(self):
         try:

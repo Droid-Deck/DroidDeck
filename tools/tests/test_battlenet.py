@@ -68,6 +68,16 @@ class StoreDebugEnvironmentTest(Temp):
         self.assertEqual(result["PROTON_LOG_DIR"], str(self.tmp / "session"))
         self.assertIn("+seh", result["WINEDEBUG"])
 
+    def test_store_handoff_does_not_replace_the_running_clients_proton_log(self):
+        self.config(True)
+        with mock.patch.dict(os.environ, self.env({"SteamGameId": "11150221161898442752"}), clear=True):
+            client = BNET["proton_env"]()
+            (self.tmp / "session/steam-11150221161898442752.log").write_text("client\n")
+            handoff = BNET["proton_env"]()
+        self.assertEqual(client["PROTON_LOG_DIR"], str(self.tmp / "session"))
+        self.assertEqual(Path(handoff["PROTON_LOG_DIR"]).parent, self.tmp / "session/proton-runs")
+        self.assertEqual(handoff["DXVK_LOG_PATH"], handoff["PROTON_LOG_DIR"])
+
     def test_store_proton_command_keeps_debug_off_when_disabled(self):
         self.config(False)
         with mock.patch.dict(os.environ, self.env(), clear=True):
@@ -106,6 +116,8 @@ class ProtonRunOptionsTest(Temp):
         self.write("Steam/compatibilitytools.d/droiddeck-proton-arm64/toolmanifest.vdf",
                    '"manifest"\n{\n  "commandline" "/droiddeck-proton %verb%"\n}\n')
         self.write("Steam/compatibilitytools.d/droiddeck-proton-arm64/droiddeck-proton", b"#!/bin/sh\n", 0o755)
+        self.write("Steam/steamapps/common/Proton Experimental (ARM64)/proton", b"#!/bin/sh\n", 0o755)
+        self.write("Steam/steamapps/common/Proton Experimental (ARM64)/files/bin-arm64/wine", b"#!/bin/sh\n", 0o755)
         self.entry = str(folder / "droiddeck-proton")
         patcher = mock.patch.dict(RUN, {"EXTRA_LIBRARIES": (), "SYSTEM_TOOLS": (), "STATE": str(self.tmp / "state.json"),
                                         "say": lambda message: None})
