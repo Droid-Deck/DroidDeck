@@ -598,6 +598,10 @@ object AddedGames {
 
     internal val launchLock = Any()
 
+    internal fun shortcutRecordId(config: File?): String? = config?.let {
+        runCatching { JSONObject(File(it, ".droiddeck-shortcuts.json").readText()).optString("id", "").ifEmpty { null } }.getOrNull()
+    }
+
     private fun shortcutRecordWithId(config: File, appId: Long): Pair<String?, JSONObject>? = runCatching {
         val root = JSONObject(File(config, ".droiddeck-shortcuts.json").readText())
         val game = root.optJSONObject("games")?.optJSONObject(appId.toString()) ?: return null
@@ -682,14 +686,14 @@ object AddedGames {
                         Library.ADDED -> Triple(
                             SessionPrefs.addedGameLaunch(context, g.folder.path),
                             SessionPrefs.addedGamePendingLaunchSeen(context, g.folder.path),
-                            SessionPrefs.isAddedGameLaunchLiveDelivered(context, g.folder.path),
+                            SessionPrefs.addedGameLaunchLive(context, g.folder.path),
                         )
                         Store.EA.id -> Triple(
                             SessionPrefs.addedGameLaunch(context, g.folder.path),
                             null,
-                            SessionPrefs.isAddedGameLaunchLiveDelivered(context, g.folder.path),
+                            SessionPrefs.addedGameLaunchLive(context, g.folder.path),
                         )
-                        else -> Triple(g.launchOptions, null, false)
+                        else -> Triple(g.launchOptions, null, null)
                     }
                 }
             }
@@ -707,7 +711,11 @@ object AddedGames {
                         json.append(",\"launchRecord\":").append(quote(recId)).append(",\"launchSeen\":").append(rev)
                     }
                 }
-                if (launchLive) json.append(",\"launchLive\":true")
+                launchLive?.let { (recId, value, seq) ->
+                    json.append(",\"launchLiveRecord\":").append(quote(recId))
+                        .append(",\"launchLiveVal\":").append(quote(value))
+                        .append(",\"launchLiveSeq\":").append(seq)
+                }
                 if (g.source != Library.ADDED) json.append(",\"store\":").append(quote(g.source))
                 if (g.linux) json.append(",\"linux\":true")
                 if (!g.steamProgram) json.append(",\"route\":false")

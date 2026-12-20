@@ -392,23 +392,53 @@ class ShortcutsTest(unittest.TestCase):
         entry = self.run_writer(dict(self.game(), launch='', launchRecord=record_id, launchSeen=1))[APPID]
         self.assertEqual('-dx12', entry['LaunchOptions'])
 
-    def test_live_delivered_launch_options_do_not_revert_later_steam_edits(self):
+    def test_live_delivered_launch_options_keep_delivered_value_without_bumping_rev(self):
         self.run_writer(self.game())
-        # Live toggle delivered '-nointro' to Steam; Steam exits with '-nointro'.
+        record_id = self.record()['id']
         self.steam_edits(LaunchOptions='-nointro')
-        entry = self.run_writer(dict(self.game(), launch='-nointro', launchLive=True))[APPID]
+        game = dict(self.game(), launch='-nointro', launchLiveRecord=record_id, launchLiveVal='-nointro', launchLiveSeq=1)
+        entry = self.run_writer(game)[APPID]
         self.assertEqual('-nointro', entry['LaunchOptions'])
-        self.assertEqual('-nointro', self.record()['games'][str(APPID)]['app']['LaunchOptions'])
+        rec = self.record()['games'][str(APPID)]
+        self.assertEqual('-nointro', rec['app']['LaunchOptions'])
+        self.assertNotIn('launchRev', rec)
+        self.assertEqual(1, rec['launchLiveSeq'])
+        # Identical replay remains stable.
+        entry = self.run_writer(game)[APPID]
+        self.assertEqual('-nointro', entry['LaunchOptions'])
+        self.assertNotIn('launchRev', self.record()['games'][str(APPID)])
 
-        # Fresh game: live toggle delivers '-nointro', then user clears back to '' in Steam before exit.
+    def test_live_delivery_followed_by_steam_clear_advances_rev_once(self):
         self.run_writer(self.game())
-        self.steam_edits(LaunchOptions='')
-        entry = self.run_writer(dict(self.game(), launch='-nointro', launchLive=True))[APPID]
+        record_id = self.record()['id']
+        game = dict(self.game(), launch='-nointro', launchLiveRecord=record_id, launchLiveVal='-nointro', launchLiveSeq=1)
+        entry = self.run_writer(game)[APPID]
         self.assertEqual('', entry['LaunchOptions'])
         rec = self.record()['games'][str(APPID)]
         self.assertEqual('-nointro', rec['app']['LaunchOptions'])
         self.assertEqual('', rec['steam']['LaunchOptions'])
-        self.assertGreaterEqual(rec['launchRev'], 1)
+        self.assertEqual(1, rec['launchRev'])
+        # Identical replay must not advance launchRev past 1.
+        entry = self.run_writer(game)[APPID]
+        self.assertEqual('', entry['LaunchOptions'])
+        self.assertEqual(1, self.record()['games'][str(APPID)]['launchRev'])
+
+    def test_failed_live_clear_recovers_using_previous_live_receipt(self):
+        self.run_writer(self.game())
+        record_id = self.record()['id']
+        # First live toggle delivered '-nointro', then user cleared to '' and that live write timed out.
+        self.steam_edits(LaunchOptions='-nointro')
+        game = dict(self.game(), launch='', launchLiveRecord=record_id, launchLiveVal='-nointro', launchLiveSeq=1)
+        entry = self.run_writer(game)[APPID]
+        self.assertEqual('', entry['LaunchOptions'])
+        self.assertNotIn('launchRev', self.record()['games'][str(APPID)])
+
+    def test_live_receipt_from_another_record_does_not_suppress_updates(self):
+        self.run_writer(self.game())
+        game = dict(self.game(), launch='-nointro', launchLiveRecord='other-record', launchLiveVal='-nointro', launchLiveSeq=1)
+        entry = self.run_writer(game)[APPID]
+        self.assertEqual('-nointro', entry['LaunchOptions'])
+        self.assertNotIn('launchRev', self.record()['games'][str(APPID)])
 
 
 if __name__ == '__main__':
