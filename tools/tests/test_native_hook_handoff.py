@@ -2303,6 +2303,17 @@ class NativeHookHandoffTest(unittest.TestCase):
         self.addCleanup(forker.kill)
         self.assertEqual(str(forker.pid), self.ppid_in_worker(forker.pid))
 
+    def test_a_restored_parent_from_a_longer_boot_keeps_its_new_child(self):
+        # The saved identity exceeds this boot's child_start. Only the live times are ordered.
+        source = PIDFDPPID + """
+long dd_pid_start(int pid, long live) {
+  return pid == getpid() ? live : (1L << 62) + 1;
+}
+"""
+        parent, result, out = self.run_worker_program("restoredparent", source, cflags=("-rdynamic",))
+        self.assertEqual(str(parent), result.get("parent"), out.stdout + out.stderr)
+        self.assertEqual("1", result.get("pidfd"), out.stdout + out.stderr)
+
     def test_a_handed_off_program_whose_forking_process_is_gone_has_init_as_parent(self):
         self.assertEqual("1", self.ppid_in_worker(4194303))
 
@@ -2539,14 +2550,14 @@ class NativeHookHandoffTest(unittest.TestCase):
     def test_any_other_program_has_its_real_parent(self):
         self.assertEqual(str(os.getpid()), self.ppid_in_worker(None))
 
-    def run_worker_program(self, name, source, table_fd=None, parent=None):
+    def run_worker_program(self, name, source, table_fd=None, parent=None, cflags=()):
         # As a worker's program with a table of its own: slot 0 for a child that started after any
         # parent, which is a live process here. Returns the parent's pid, what the program printed
         # and the run.
         tmp = Path(self.tmp.name)
         probe = tmp / name
         (tmp / (name + ".c")).write_text(source)
-        subprocess.run([self.cc, "-O1", "-pthread", "-o", str(probe), str(tmp / (name + ".c"))], check=True)
+        subprocess.run([self.cc, "-O1", "-pthread", *cflags, "-o", str(probe), str(tmp / (name + ".c"))], check=True)
         table = os.memfd_create("ddh-test-table", 0)
         self.addCleanup(os.close, table)
         os.ftruncate(table, 64 + 1024 * 64)
