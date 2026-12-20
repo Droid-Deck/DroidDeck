@@ -30,14 +30,17 @@ object AddedGameEdits {
     }
 
     fun setLaunchOptions(context: Context, folder: String, options: String): AddedGames.Game? {
-        SessionPrefs.setAddedGameLaunch(context, folder, options)
+        synchronized(AddedGames.launchLock) { SessionPrefs.setAddedGameLaunch(context, folder, options) }
         return apply(context, folder)
     }
 
     fun effectiveLaunchOptions(context: Context, folder: String, existing: AddedGames.Game? = null): String {
         val resolved = existing ?: game(context, folder)
-        val local = SessionPrefs.addedGameLaunch(context, folder)
-        if (local.isNotEmpty() || SessionPrefs.isAddedGameLaunchCleared(context, folder)) return local
+        val local = synchronized(AddedGames.launchLock) {
+            val value = SessionPrefs.addedGameLaunch(context, folder)
+            if (value.isNotEmpty() || SessionPrefs.isAddedGameLaunchCleared(context, folder)) return value
+            value
+        }
         if (resolved != null && resolved.source == Library.ADDED) {
             AddedGames.shortcutLaunchOptions(context, resolved.appId)?.let { return it }
         }
@@ -46,24 +49,22 @@ object AddedGameEdits {
 
     fun updateLaunchOptionsOnly(context: Context, folder: String, next: (String) -> String): Pair<String, Boolean> {
         val existing = game(context, folder)
-        val current = effectiveLaunchOptions(context, folder, existing)
-        val value = next(current)
-        if (value == current) return current to false
-        SessionPrefs.setAddedGameLaunch(context, folder, value)
-        val saved = value.trim()
+        val fallback = if (existing != null && existing.source == Library.ADDED) {
+            AddedGames.shortcutLaunchOptions(context, existing.appId)
+        } else null
+        val (current, saved, changed) = synchronized(AddedGames.launchLock) {
+            val local = SessionPrefs.addedGameLaunch(context, folder)
+            val cur = if (local.isNotEmpty() || SessionPrefs.isAddedGameLaunchCleared(context, folder)) local else (fallback ?: local)
+            val value = next(cur)
+            if (value == cur) return@synchronized Triple(cur, cur, false)
+            SessionPrefs.setAddedGameLaunch(context, folder, value)
+            Triple(cur, value.trim(), true)
+        }
+        if (!changed) return current to false
         if (existing != null) {
-            val expected = if (AddedGames.inSteam(context, existing.appId)) current else null
-            publish(context) { SteamLiveShortcuts.setShortcutLaunchOptions(context, existing.appId, saved, expected = expected) }
+            publish(context) { SteamLiveShortcuts.setShortcutLaunchOptions(context, existing.appId, saved, expected = current) }
         }
         return saved to true
-    }
-
-    fun setLaunchOptionsOnly(context: Context, folder: String, options: String): AddedGames.Game? {
-        val existing = game(context, folder)
-        SessionPrefs.setAddedGameLaunch(context, folder, options)
-        val saved = options.trim()
-        if (existing != null) publish(context) { SteamLiveShortcuts.setShortcutLaunchOptions(context, existing.appId, saved) }
-        return existing
     }
 
     fun setArt(context: Context, folder: String, slot: AddedGameArt.Slot, option: AddedGameArt.Option): Boolean {

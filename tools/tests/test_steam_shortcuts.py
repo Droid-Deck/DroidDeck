@@ -372,22 +372,24 @@ class ShortcutsTest(unittest.TestCase):
         self.run_writer(self.game())
         self.steam_edits(LaunchOptions='-nointro')
         self.run_writer(self.game())
-        self.assertEqual(1, self.record()['games'][str(APPID)]['launchRev'])
-        # A different account's launchSeen must never clear this account's Steam edit.
-        entry = self.run_writer(dict(self.game(), launch='', launchAcct='999', launchSeen=1))[APPID]
+        rec = self.record()
+        record_id = rec['id']
+        self.assertEqual(1, rec['games'][str(APPID)]['launchRev'])
+        # A different record history's launchSeen must never clear this record's Steam edit.
+        entry = self.run_writer(dict(self.game(), launch='', launchRecord='other-record', launchSeen=1))[APPID]
         self.assertEqual('-nointro', entry['LaunchOptions'])
-        # Matching account and adopted launchRev clears the shortcut once.
-        entry = self.run_writer(dict(self.game(), launch='', launchAcct='123', launchSeen=1))[APPID]
+        # Matching record history and adopted launchRev clears the shortcut once.
+        entry = self.run_writer(dict(self.game(), launch='', launchRecord=record_id, launchSeen=1))[APPID]
         self.assertEqual('', entry['LaunchOptions'])
         # A later Steam edit back to the same value survives repeated unchanged runs.
         self.steam_edits(LaunchOptions='-nointro')
-        entry = self.run_writer(dict(self.game(), launch='', launchAcct='123', launchSeen=1))[APPID]
+        entry = self.run_writer(dict(self.game(), launch='', launchRecord=record_id, launchSeen=1))[APPID]
         self.assertEqual('-nointro', entry['LaunchOptions'])
         self.assertEqual(2, self.record()['games'][str(APPID)]['launchRev'])
-        entry = self.run_writer(dict(self.game(), launch='', launchAcct='123', launchSeen=1))[APPID]
+        entry = self.run_writer(dict(self.game(), launch='', launchRecord=record_id, launchSeen=1))[APPID]
         self.assertEqual('-nointro', entry['LaunchOptions'])
         self.steam_edits(LaunchOptions='-dx12')
-        entry = self.run_writer(dict(self.game(), launch='', launchAcct='123', launchSeen=1))[APPID]
+        entry = self.run_writer(dict(self.game(), launch='', launchRecord=record_id, launchSeen=1))[APPID]
         self.assertEqual('-dx12', entry['LaunchOptions'])
 
 

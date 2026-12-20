@@ -31,6 +31,7 @@ object AddedGames {
         val exeUncertain: Boolean = false,
         val launchOptions: String = "",
         val launchOptionsCleared: Boolean = false,
+        val launchSeen: Pair<String, Int>? = null,
         val single: Boolean = false,
         val linux: Boolean = false,
         val steamProgram: Boolean = true,
@@ -510,9 +511,11 @@ object AddedGames {
             val appId = SessionPrefs.addedGameAppId(context, folder.path, crc or 0x80000000L)
             if (sidecar?.store == Store.ROCKSTAR) com.droiddeck.launcher.stores.rockstar.RockstarLaunch.applyDefaults(context, sidecar.id, appId)
             val config = accountConfig(SessionPrefs.activeSteamRoot(context))
-            val record = config?.let { shortcutRecord(it, appId) }
+            val recordPair = config?.let { shortcutRecordWithId(it, appId) }
+            val recordId = recordPair?.first
+            val record = recordPair?.second
             val rev = record?.optInt("rev", 0) ?: 0
-            if (sidecar == null && record != null) adoptSteamEdits(context, folder, record, config.parentFile?.name)
+            if (sidecar == null && record != null) adoptSteamEdits(context, folder, record, recordId)
             val name = SessionPrefs.addedGameName(context, folder.path).takeIf { sidecar == null && it.isNotEmpty() } ?: autoName
             val adopted = guestPath(context, folder)
                 ?.let { steamTarget(folder, it, record, foundGuest, SessionPrefs.addedGameExeSeen(context, folder.path)) }
@@ -535,21 +538,33 @@ object AddedGames {
             val steamProgram = candidates.firstOrNull()?.let { canonical(it) == canonical(exe) } ?: true ||
                 SessionPrefs.addedGameAdopted(context, folder.path, "Exe")?.let { canonical(File(it)) == canonical(exe) } == true
             val steamId = config?.takeIf { steamProgram }?.let { steamRoute(it, appId) }
+            val (launchOptions, launchOptionsCleared, launchSeen) = synchronized(launchLock) {
+                when {
+                    sidecar == null -> Triple(
+                        SessionPrefs.addedGameLaunch(context, folder.path),
+                        SessionPrefs.isAddedGameLaunchCleared(context, folder.path),
+                        SessionPrefs.addedGameLaunchSeen(context, folder.path),
+                    )
+                    sidecar.store == Store.UBISOFT -> Triple(
+                        com.droiddeck.launcher.stores.ubisoft.UbisoftConnect.launchOptions(context),
+                        false,
+                        null,
+                    )
+                    sidecar.store == Store.EA -> Triple(
+                        SessionPrefs.addedGameLaunch(context, folder.path),
+                        SessionPrefs.isAddedGameLaunchCleared(context, folder.path),
+                        null,
+                    )
+                    else -> Triple("", false, null)
+                }
+            }
             out.add(Game(folder, name, exe, guestExe, guestDir, appId,
                 steamId?.toLong() ?: ((appId shl 32) or 0x02000000L), candidates, steamId,
                 source = sidecar?.store?.id ?: Library.ADDED, storeId = sidecar?.id,
                 exeUncertain = sidecar == null && chosen == null && adopted == null && ranking.uncertain,
-                launchOptions = when {
-                    sidecar == null -> SessionPrefs.addedGameLaunch(context, folder.path)
-                    sidecar.store == Store.UBISOFT -> com.droiddeck.launcher.stores.ubisoft.UbisoftConnect.launchOptions(context)
-                    sidecar.store == Store.EA -> SessionPrefs.addedGameLaunch(context, folder.path)
-                    else -> ""
-                },
-                launchOptionsCleared = when {
-                    sidecar == null -> SessionPrefs.isAddedGameLaunchCleared(context, folder.path)
-                    sidecar.store == Store.EA -> SessionPrefs.isAddedGameLaunchCleared(context, folder.path)
-                    else -> false
-                },
+                launchOptions = launchOptions,
+                launchOptionsCleared = launchOptionsCleared,
+                launchSeen = launchSeen,
                 single = single != null, steamProgram = steamProgram,
                 linux = sidecar?.extra?.get(com.droiddeck.launcher.stores.StoreGameSidecar.PLATFORM) == com.droiddeck.launcher.stores.StoreGameSidecar.LINUX))
         }
@@ -590,9 +605,15 @@ object AddedGames {
         entry.entries.firstOrNull { (it.key as? String).equals("LaunchOptions", ignoreCase = true) }?.value as? String
     }.getOrNull()
 
-    private fun shortcutRecord(config: File, appId: Long): JSONObject? = runCatching {
-        JSONObject(File(config, ".droiddeck-shortcuts.json").readText()).optJSONObject("games")?.optJSONObject(appId.toString())
+    internal val launchLock = Any()
+
+    private fun shortcutRecordWithId(config: File, appId: Long): Pair<String?, JSONObject>? = runCatching {
+        val root = JSONObject(File(config, ".droiddeck-shortcuts.json").readText())
+        val game = root.optJSONObject("games")?.optJSONObject(appId.toString()) ?: return null
+        root.optString("id", "").ifEmpty { null } to game
     }.getOrNull()
+
+    private fun shortcutRecord(config: File, appId: Long): JSONObject? = shortcutRecordWithId(config, appId)?.second
 
     internal fun steamTarget(folder: File, folderGuest: String, record: JSONObject?, guestExe: String, seen: Int): File? {
         if (record == null || record.optInt("rev", 0) == seen) return null
@@ -611,7 +632,7 @@ object AddedGames {
 
     private fun unquote(value: String?): String = value.orEmpty().trim().trim('"')
 
-    internal fun adoptSteamEdits(context: Context, folder: File, record: JSONObject, account: String? = null) {
+    internal fun adoptSteamEdits(context: Context, folder: File, record: JSONObject, recordId: String? = null) {
         val app = record.optJSONObject("app") ?: return
         val steam = record.optJSONObject("steam") ?: return
         fun adopt(field: String, value: String, apply: (String) -> Unit) {
@@ -627,10 +648,16 @@ object AddedGames {
             val s = steam.optString("LaunchOptions"); val a = app.optString("LaunchOptions")
             if (s != a) {
                 val launchRev = record.optInt("launchRev", 0)
-                if (launchRev > 0 && !account.isNullOrEmpty()) {
-                    SessionPrefs.setAddedGameLaunchSeen(context, folder.path, account, launchRev)
+                synchronized(launchLock) {
+                    val alreadyAdopted = if (launchRev > 0 && !recordId.isNullOrEmpty()) {
+                        SessionPrefs.addedGameLaunchSeen(context, folder.path) == (recordId to launchRev)
+                    } else {
+                        SessionPrefs.addedGameAdopted(context, folder.path, "LaunchOptions") == s
+                    }
+                    if (!alreadyAdopted) {
+                        SessionPrefs.adoptAddedGameLaunch(context, folder.path, s, recordId, launchRev)
+                    }
                 }
-                adopt("LaunchOptions", s) { SessionPrefs.setAddedGameLaunch(context, folder.path, it) }
             }
         }
         if (steam.has("StartDir") && app.has("StartDir")) {
@@ -665,8 +692,8 @@ object AddedGames {
                 .append(",\"seen\":").append(SessionPrefs.addedGameExeSeen(context, g.folder.path))
             if (g.launchOptions.isNotEmpty()) json.append(",\"launch\":").append(quote(g.launchOptions))
             if (g.source == Library.ADDED) {
-                SessionPrefs.addedGameLaunchSeen(context, g.folder.path)?.let { (acct, launchSeen) ->
-                    json.append(",\"launchAcct\":").append(quote(acct)).append(",\"launchSeen\":").append(launchSeen)
+                g.launchSeen?.let { (recId, launchSeen) ->
+                    json.append(",\"launchRecord\":").append(quote(recId)).append(",\"launchSeen\":").append(launchSeen)
                 }
             }
             if (g.source != Library.ADDED) json.append(",\"store\":").append(quote(g.source))

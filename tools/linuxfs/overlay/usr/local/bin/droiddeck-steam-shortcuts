@@ -8,6 +8,7 @@ import importlib.util
 import json
 import os
 import re
+import secrets
 import shutil
 import struct
 import sys
@@ -148,7 +149,9 @@ def read_record(path):
     if not isinstance(record, dict):
         record = {}
     games, away = record.get("games"), record.get("away")
+    record_id = record.get("id") if isinstance(record.get("id"), str) and record.get("id") else secrets.token_hex(8)
     return {
+        "id": record_id,
         "games": {k: v for k, v in games.items() if isinstance(v, dict)} if isinstance(games, dict) else {},
         "away": {k: v for k, v in away.items() if isinstance(v, dict) and isinstance(v.get("entry"), dict)} if isinstance(away, dict) else {},
     }
@@ -305,7 +308,10 @@ def reconcile(existing, wanted, seen, record, launch_seen=None):
         if launch_applied:
             record_entry["launchApplied"] = launch_applied
         state[str(appid & 0xFFFFFFFF)] = record_entry
-    return kept, ours, {"games": state, "away": away}
+    out_record = {"games": state, "away": away}
+    if isinstance(record.get("id"), str) and record.get("id"):
+        out_record["id"] = record["id"]
+    return kept, ours, out_record
 
 
 def save_record(path, record):
@@ -409,7 +415,9 @@ def main():
         except (OSError, ValueError) as e:
             print("droiddeck-steam-shortcuts: could not read the Android apps (%s); keeping the file unchanged" % e)
             return 1
-    acct_name = os.path.basename(acct)
+    record_path = os.path.join(config, RECORD)
+    existing_record = read_record(record_path)
+    record_id = existing_record["id"]
     wanted, seen, launch_seen = {}, {}, {}
     for game in games:
         if game.get("exe") and game.get("name"):
@@ -417,16 +425,15 @@ def main():
             if entry["appid"] not in wanted:
                 wanted[entry["appid"]] = entry
                 seen[entry["appid"]] = game["seen"] if isinstance(game.get("seen"), int) else 0
-                if game.get("launchAcct") == acct_name and isinstance(game.get("launchSeen"), int):
+                if game.get("launchRecord") == record_id and isinstance(game.get("launchSeen"), int):
                     launch_seen[entry["appid"]] = game["launchSeen"]
-    record_path = os.path.join(config, RECORD)
-    kept, ours, record = reconcile(existing, wanted, seen, read_record(record_path), launch_seen)
+    kept, ours, record = reconcile(existing, wanted, seen, existing_record, launch_seen)
     entries = {str(i): v for i, v in enumerate(kept + ours)}
     tmp = path + ".droiddeck"
     with open(tmp, "wb") as f:
         f.write(write({"shortcuts": entries}))
-    os.replace(tmp, path)
     save_record(record_path, record)
+    os.replace(tmp, path)
     print("droiddeck-steam-shortcuts: %d added game(s) written, %d of the client's own kept" % (len(ours), len(kept)))
     install_art(acct, [g for g in games if g.get("exe") and g.get("name")])
     try:
