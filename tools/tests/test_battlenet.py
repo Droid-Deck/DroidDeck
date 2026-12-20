@@ -1209,14 +1209,35 @@ class LaunchTest(Harness):
             self.assertTrue(BNET["follow"]("/pfx", poll=0, grace=15, ask=lambda: asks.append(1)))
         self.assertEqual(len(asks), 2)
 
-    def test_battle_net_is_asked_at_most_three_times(self):
+    def test_battle_net_keeps_asking_across_slow_agent_warmup_until_launch_window(self):
+        up = self.clients()
+        game = (40, self.GAME + ["-uid", "wowf"])
+        self.states = [up] * 9 + [up + [game], [game], [], []]
+        asks = []
+        times = iter([0, 15, 30, 45, 60, 75, 90, 105, 120, 125, 126, 130, 150])
+        with mock.patch.object(BNET["time"], "monotonic", lambda: next(times)):
+            self.assertTrue(BNET["follow"]("/pfx", poll=0, grace=15, ask=lambda: asks.append(1)))
+        self.assertEqual(len(asks), 8)
+
+    def test_battle_net_stops_asking_once_the_launch_window_expires(self):
         up = self.clients()
         self.states = [up] * 6 + [[], []]
         asks = []
-        times = iter([0, 20, 40, 60, 80, 100, 101, 130])
+        times = iter([0, 100, 200, 300, 320, 340, 341, 360])
         with mock.patch.object(BNET["time"], "monotonic", lambda: next(times)):
             self.assertFalse(BNET["follow"]("/pfx", poll=0, grace=15, ask=lambda: asks.append(1)))
-        self.assertEqual(len(asks), 2)
+        self.assertEqual(len(asks), 3)
+
+    def test_a_new_app_request_supersedes_pending_launch_retries(self):
+        up = self.clients()
+        self.states = [up, up, up, [], []]
+        asks = []
+        times = iter([0, 20, 40, 41, 60])
+        served = iter([False, True, False, False, False])
+        with mock.patch.object(BNET["time"], "monotonic", lambda: next(times)), \
+                mock.patch.dict(BNET, {"serve_requests": lambda *a, **k: next(served)}):
+            self.assertFalse(BNET["follow"]("/pfx", poll=0, grace=15, ask=lambda: asks.append(1)))
+        self.assertEqual(len(asks), 0)
 
     def test_the_wallpaper_is_droiddecks_logo_on_its_dark_gradient(self):
         bmp = BNET["wallpaper_bmp"](192, 108)

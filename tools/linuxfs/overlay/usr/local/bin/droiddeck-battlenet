@@ -56,7 +56,7 @@ READY_SETTLE = 5
 CLIENT_WAIT = 300
 GAME_GRACE = 15
 LAUNCH_WAIT = 15
-LAUNCH_ASKS = 3
+LAUNCH_WINDOW = CLIENT_WAIT
 CLIENT_PATH = re.compile(r"[a-z]:\\(program files \(x86\)\\battle\.net\\([^\\]+$|battle\.net\.\d+\\)|programdata\\battle\.net\\)")
 IDLE = {"agent.exe", "conhost.exe", "explorer.exe", "lsass.exe", "plugplay.exe", "rpcss.exe", "services.exe",
         "start.exe", "steam.exe", "svchost.exe", "tabtip.exe", "winedevice.exe", "wineserver"}
@@ -1313,14 +1313,16 @@ def wait_ready(pfx, wait=None, poll=None, settle=None):
         time.sleep(POLL if poll is None else poll)
 
 
-def follow(pfx, poll=None, grace=None, tidy=None, ask=None):
+def follow(pfx, poll=None, grace=None, tidy=None, ask=None, launch_window=None):
     seen, gone_at = False, None
-    asked, asks = None, 1
+    started_at, asked = None, None
     grace = GAME_GRACE if grace is None else grace
     tidy = Tidy() if tidy is None else tidy
+    window = LAUNCH_WINDOW if launch_window is None else launch_window
     while True:
         processes = wine_processes(pfx)
-        serve_requests(pfx, processes)
+        if serve_requests(pfx, processes):
+            ask = None
         now = time.monotonic()
         if tidy(processes, now):
             processes = wine_processes(pfx)
@@ -1336,11 +1338,12 @@ def follow(pfx, poll=None, grace=None, tidy=None, ask=None):
                 return seen
         else:
             gone_at = None
-            asked = now if asked is None else asked
-            if ask is not None and asks < LAUNCH_ASKS and now - asked >= LAUNCH_WAIT:
+            if started_at is None:
+                started_at = asked = now
+            if ask is not None and now - started_at <= window and now - asked >= LAUNCH_WAIT:
                 say("Battle.net has not started the game yet; asking again")
                 ask()
-                asked, asks = now, asks + 1
+                asked = now
         time.sleep(POLL if poll is None else poll)
 
 
