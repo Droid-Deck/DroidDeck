@@ -29,7 +29,7 @@ class DeckyLoaderEnvironmentTest(unittest.TestCase):
         job = decky_job()
         self.assertIsNotNone(job, "droiddeck-session has no _dd_job_decky()")
         self.assertNotIn(" /tmp/", job, "the cleanup must only reach TMPDIR, which the test isolates")
-        job = job.replace("/var/lib/droiddeck-snapshots", str(self.slots))
+        job = job.replace("/var/lib/droiddeck-snapshots", shlex.quote(str(self.slots)))
         seen = self.root / "seen.env"
         loader = self.root / "PluginLoader"
         loader.write_text("#!/bin/sh\nenv > %s\nexit 1\n" % shlex.quote(str(seen)))
