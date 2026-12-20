@@ -1881,6 +1881,11 @@ case $mode in
           # The guest has no "deck" user, which Decky otherwise requires at startup.
           export UNPRIVILEGED_USER=root
           export LIVE_RELOAD=0
+          # The loader is a PyInstaller onefile: one killed with its session (an app update, a failed session) leaves
+          # its 80 MB extraction behind. No loader runs yet, so every one found is stale.
+          for decky_old in "${TMPDIR:-/tmp}"/_MEI*/decky_loader /tmp/_MEI*/decky_loader; do
+            [ -d "$decky_old" ] && rm -rf "${decky_old%/decky_loader}"
+          done
           while :; do
             if [ "$decky_arch" = x86_64 ]; then /usr/local/bin/droiddeck-fex run --mode on -- "$decky_loader" >>"$HOME/homebrew/services/PluginLoader.log" 2>&1 &
             else "$decky_loader" >>"$HOME/homebrew/services/PluginLoader.log" 2>&1 &

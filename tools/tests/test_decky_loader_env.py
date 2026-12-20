@@ -47,6 +47,13 @@ class DeckyLoaderEnvironmentTest(unittest.TestCase):
         self.assertEqual("root", env.get("UNPRIVILEGED_USER"))
         self.assertNotIn("CHOWN_PLUGIN_PATH", env)
 
+    def test_extractions_left_by_a_killed_loader_are_removed_before_it_starts_again(self):
+        tmp = self.root / "tmp"
+        for path in ("_MEIstale1/decky_loader/static", "_MEIstale2/decky_loader", "_MEIother/someapp", "keep/decky_loader"):
+            (tmp / path).mkdir(parents=True)
+        self.loader_environment({"TMPDIR": str(tmp)})
+        self.assertEqual(["_MEIother", "keep"], sorted(p.name for p in tmp.iterdir()))
+
     def test_only_the_decky_job_sets_live_reload(self):
         text = SESSION.read_text()
         job = decky_job()
