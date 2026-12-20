@@ -1064,7 +1064,9 @@ class LegacySteamLoaderTest(unittest.TestCase):
       fallback.write_text(prologue + 'printf "%s\\n" "$DD_COD4_CLIENT" "$DD_COD4_SKIP_STAGING" "$@"\n')
       fallback.chmod(0o755)
       output = subprocess.check_output(
-        [bionic, "--dd-x64-client", str(self.client), *self.command[1:]],
+        # The native Android runner adds DDNATV_ROOT at exec even with a clean environment.
+        ["bash", "-c", 'unset DDNATV_ROOT; source "$0" "$@"', str(bionic),
+         "--dd-x64-client", str(self.client), *self.command[1:]],
         env={"HOME": str(home), "PATH": os.defpath}, stderr=subprocess.PIPE, text=True, timeout=10)
       self.assertEqual([str(self.client), "" if modern else "1", *self.command[1:]], output.splitlines())
 
