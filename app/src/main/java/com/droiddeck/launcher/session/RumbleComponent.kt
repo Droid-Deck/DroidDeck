@@ -106,6 +106,9 @@ class RumbleComponent : SessionPart() {
 
     @Synchronized private fun buzz(strong: Int, weak: Int, ms: Int, slot: Int, sender: Int, ownUser: Boolean) {
         if (!enabled || quiet) return
+        val stopping = (strong == 0 && weak == 0) || ms == 0
+        val held = effects[slot]?.from ?: 0
+        if (stopping && sender > 0 && held > 0 && held != sender) return
         val target = target(slot)
         val previous = playing[slot]
         if (target !== previous) {
@@ -115,19 +118,17 @@ class RumbleComponent : SessionPart() {
             target?.let { Log.i(TAG, "rumble: slot $slot playing on ${it.name}") }
         }
         if (target == null) return
-        if ((strong == 0 && weak == 0) || ms == 0) {
-            val from = effects[slot]?.from ?: 0
-            if (sender > 0 && from > 0 && from != sender) return
+        if (stopping) {
             cancelUnshared(slot, target)
             forget(slot)
             return
         }
         val handler = handler ?: return
         val effect = effects.getOrPut(slot) { Effect(slot) }
-        val held = effect.hold
+        val wasHeld = effect.hold
         effect.want(strong, weak, ms)
         effect.from = sender
-        if (effect.hold && (!held || effect.owner != sender)) effect.claim(sender, ownUser)
+        if (effect.hold && (!wasHeld || effect.owner != sender)) effect.claim(sender, ownUser)
         val now = SystemClock.uptimeMillis()
         if (effect.playing(now)) return
         handler.removeCallbacks(effect)
@@ -195,6 +196,19 @@ class RumbleComponent : SessionPart() {
     private fun cancelUnshared(slot: Int, target: Motors) {
         val owned = ownedParts(slot)
         target.parts.forEach { part -> if (part !in owned) part.cancel() }
+        restoreSurvivors(slot, target)
+    }
+
+    private fun restoreSurvivors(exceptSlot: Int, target: Motors) {
+        val now = SystemClock.uptimeMillis()
+        playing.forEach { (other, motors) ->
+            if (other == exceptSlot) return@forEach
+            val effect = effects[other] ?: return@forEach
+            if (!effect.live(now) || motors.parts.none { part -> target.parts.any { it === part } }) return@forEach
+            val left = if (effect.hold) HOLD_EFFECT_MS else effect.remaining(now)
+            if (left <= 0L) return@forEach
+            try { motors.play(effect.playedStrong, effect.playedWeak, left) } catch (e: Exception) { Log.w(TAG, "rumble: ${motors.name}: $e") }
+        }
     }
 
     private fun ownedParts(exceptSlot: Int): Set<Motors> {
@@ -269,6 +283,8 @@ class RumbleComponent : SessionPart() {
 
         fun playing(now: Long) = playedMs != 0 && playedStrong == strong && playedWeak == weak && playedMs == ms &&
             (hold || now < until)
+
+        fun remaining(now: Long) = until - now
 
         fun live(now: Long) = playedMs != 0 && (hold || now < until)
 
