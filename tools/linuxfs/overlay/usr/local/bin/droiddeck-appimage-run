@@ -18,7 +18,7 @@ if [ -s /etc/ld.so.preload ]; then
   export LD_PRELOAD="${preload%:}${LD_PRELOAD:+:$LD_PRELOAD}" SHARUN_ALLOW_LD_PRELOAD=1
 fi
 flags=()
-source "${BASH_SOURCE[0]%/*}/droiddeck-chromium-desktop"
+source "${BASH_SOURCE[0]%/*}/droiddeck-chromium-desktop" || exit 1
 if dd_chromium_bundle "$APPDIR"; then
   flags+=(--no-sandbox)
   if dd_mali_wayland_desktop; then

@@ -62,12 +62,16 @@ class GameGpuLaunchersTest(unittest.TestCase):
         (self.app / "metadata").write_text("[Application]\ncommand=browser\n")
         permissions = self.tmp / "permissions"
         args_file = self.tmp / "argv"
+        commit = "a" * 64
+        current = self.tmp / "observed-deployment"
+        current.write_text(commit + " " + str(self.app) + "\n")
         (self.tools / "flatpak").write_text(
             '#!/bin/sh\ncase " $* " in\n'
+            '  *" --show-commit "*) cat "%s" "%s";;\n'
             '  *" --show-location "*) echo "%s";;\n'
             '  *" --show-permissions "*) cat "%s";;\n'
             '  *) printf "%%s\\n" "$@" > "%s"; exec "%s";;\nesac\n' %
-            (self.app, permissions, args_file, self.report))
+            (current, permissions, self.app, permissions, args_file, self.report))
         desktop = {"DD_MALI_RENDER_STANDIN": "1", "WAYLAND_DISPLAY": "wayland-1", "XDG_SESSION_TYPE": "wayland"}
         before = ["--user", "--branch=stable", "--arch=aarch64", "--file-forwarding"]
         ref = "org.example.App"
@@ -86,7 +90,15 @@ class GameGpuLaunchersTest(unittest.TestCase):
             with self.subTest(sockets=sockets, opts=opts, args=args):
                 permissions.write_text("[Context]\nsockets=%s\n" % sockets)
                 self.run_env(["bash", str(BIN / "droiddeck-flatpak-run"), *before, *opts, ref, *args], desktop)
-                self.assertEqual(["run", *before, *opts, ref, *added, *args], args_file.read_text().splitlines())
+                pinned = ["--commit=" + commit] if added else []
+                self.assertEqual(["run", *pinned, *before, *opts, ref, *added, *args], args_file.read_text().splitlines())
+        for changed in (commit + " /another/deployment", "invalid " + str(self.app), ""):
+            with self.subTest(observed=changed):
+                current.write_text(changed + "\n")
+                permissions.write_text("[Context]\nsockets=wayland;\n")
+                self.run_env(["bash", str(BIN / "droiddeck-flatpak-run"), ref, *files], desktop)
+                self.assertEqual(["run", ref, *files], args_file.read_text().splitlines())
+        current.write_text(commit + " " + str(self.app) + "\n")
         (self.app / "files/lib/browser/chrome_100_percent.pak").unlink()
         self.run_env(["bash", str(BIN / "droiddeck-flatpak-run"), ref, *files], desktop)
         self.assertEqual(["run", ref, *files], args_file.read_text().splitlines())

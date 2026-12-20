@@ -182,6 +182,13 @@ class WebhelperPreloadTest(unittest.TestCase):
         self.assertEqual(self.argv(chrome, session=desktop, node_child=True), [chrome])
         self.assertEqual(self.argv("/usr/bin/true", session=desktop), ["/usr/bin/true"])
 
+    def test_process_marker_after_option_terminator_does_not_enable_injection(self):
+        chrome = self.chromium("positional-marker", "chromium")
+        args = [chrome, "--", "--type=renderer"]
+        self.assertEqual(self.argv(*args), args)
+        session = {"DD_MALI_RENDER_STANDIN": "1", "XDG_SESSION_TYPE": "wayland", "WAYLAND_DISPLAY": "wayland-1"}
+        self.assertEqual(self.argv(*args, session=session), args)
+
     def test_kpad_native_chromium_keeps_webgl_on_the_auto_wayland_route(self):
         app = self.chromium("kpad", "chromium")
         desktop = {"DD_MALI_RENDER_STANDIN": "1", "XDG_SESSION_TYPE": "wayland", "WAYLAND_DISPLAY": "wayland-1",

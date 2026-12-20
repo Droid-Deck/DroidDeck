@@ -106,6 +106,8 @@ static char *const *chromium_argv(const char *path, char *const argv[], char *co
   for (; argv[argc]; argc++) {
     if (!argc) continue;
     const char *arg = argv[argc];
+    // Preserve the original no-injection rule even for a positional process marker.
+    if (!strncmp(arg, "--type=", 7)) return argv;
     if (!strcmp(arg, "--no-sandbox")) sandbox = 0;
     if (!strcmp(arg, "--")) switches = 0;
     if (!switches) continue;
@@ -113,7 +115,6 @@ static char *const *chromium_argv(const char *path, char *const argv[], char *co
         !strncmp(arg, "--use-angle", 11) || !strncmp(arg, "--use-gl", 8) ||
         !strncmp(arg, "--use-vulkan", 12) || !strcmp(arg, "--disable-software-rasterizer"))
       gpu_choice = 1;
-    if (!strncmp(arg, "--type=", 7)) return argv;
     if (!strncmp(arg, "--ozone-platform=", 17) || !strcmp(arg, "--ozone-platform")) platform = arg;
     if (!strncmp(arg, "--render-node-override=", 23) || !strcmp(arg, "--render-node-override")) render_node = 1;
     if (!strcmp(arg, "--headless") || !strncmp(arg, "--headless=", 11)) headless = 1;

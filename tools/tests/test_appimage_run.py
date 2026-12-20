@@ -41,6 +41,18 @@ class AppImageRunTest(unittest.TestCase):
         self.assertEqual(0, result.returncode, result.stderr)
         return dict(line.split("=", 1) for line in self.out.read_text().splitlines()), result.stdout
 
+    def test_launchers_do_not_continue_after_missing_chromium_helper(self):
+        desktop = RUN.parents[4] / "desktop/droiddeck-desktop"
+        for script in (RUN, RUN.with_name("droiddeck-flatpak-run"), desktop):
+            with self.subTest(script=script.name):
+                line = next(s for s in script.read_text().splitlines() if s.startswith("source ") and
+                            "droiddeck-chromium-desktop" in s)
+                line = line.replace("/usr/local/bin/droiddeck-chromium-desktop", "./droiddeck-chromium-desktop")
+                result = subprocess.run(["bash", "-c", line + "\necho launched"], cwd=self.tmp,
+                                        text=True, capture_output=True, timeout=10)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertNotIn("launched", result.stdout)
+
     def test_only_the_mali_character_device_masquerading_as_a_render_node_matches(self):
         dev = self.tmp / "dev"
         (dev / "dri").mkdir(parents=True)
