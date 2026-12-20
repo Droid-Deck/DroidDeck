@@ -1255,7 +1255,8 @@ private:
         receiveFrame();
         transferMs_ = (xr_monotonic_ns() - transferBegin) / 1e6;
         sourceAgeMs_ = sourceHeader_.frame_id ? (xr_frame_now() - sourceHeader_.captured_ns) / 1e6 : 0;
-        valid = valid && sourceHeader_.frame_id && xr_frame_now() - sourceHeader_.captured_ns < 500000000LL;
+        valid = guestAttached_ && valid && sourceHeader_.frame_id &&
+            xr_frame_now() - sourceHeader_.captured_ns < 500000000LL;
         if (valid) for (int eye = 0; eye < 2; eye++) {
             auto source = xr_frame_view(sourceHeader_, eye);
             views[eye].pose.orientation = {source.orientation[0], source.orientation[1], source.orientation[2], source.orientation[3]};

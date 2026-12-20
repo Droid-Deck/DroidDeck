@@ -1,5 +1,6 @@
 """Verify retry and visibility-loss callbacks with the production XR code."""
 from pathlib import Path
+import re
 import shutil
 import subprocess
 import tempfile
@@ -62,6 +63,40 @@ int main() {
     assert(!runtime.guestAttached_ && callbacks.deactivations == 2);
 }
 '''.replace('/* METHOD */', method)
+                source = Path(tmp) / 'probe.cpp'
+                binary = Path(tmp) / 'probe'
+                source.write_text(harness)
+                subprocess.run(['c++', '-std=c++17', '-Wall', '-Wextra', '-Werror',
+                                str(source), '-o', str(binary)], check=True)
+                subprocess.run([str(binary)], check=True, timeout=5)
+
+    def test_recent_guest_frame_requires_confirmed_attachment(self):
+        for path in SOURCES:
+            with self.subTest(path=path), tempfile.TemporaryDirectory() as tmp:
+                text = (ROOT / path).read_text()
+                # Extract the actual projection predicate, including its line wrap.
+                match = re.search(r'(?:bool )?valid = [^;]*sourceHeader_\.frame_id &&\s*xr_frame_now\(\) - sourceHeader_\.captured_ns < 500000000LL;', text)
+                self.assertIsNotNone(match)
+                statement = match.group().removeprefix('bool ')
+                harness = r'''
+#include <cassert>
+#include <cstdint>
+static int64_t xr_frame_now() { return 1000000000LL; }
+static bool projects(bool guestAttached_, bool viewsValid, uint64_t frame,
+                     int64_t captured) {
+    struct { uint64_t frame_id; int64_t captured_ns; } sourceHeader_{frame, captured};
+    bool valid = viewsValid;
+    /* PREDICATE */
+    return valid;
+}
+int main() {
+    assert(!projects(false, true, 1, 999000000LL));
+    assert(projects(true, true, 1, 999000000LL));
+    assert(!projects(true, false, 1, 999000000LL));
+    assert(!projects(true, true, 0, 999000000LL));
+    assert(!projects(true, true, 1, 500000000LL));
+}
+'''.replace('/* PREDICATE */', statement)
                 source = Path(tmp) / 'probe.cpp'
                 binary = Path(tmp) / 'probe'
                 source.write_text(harness)

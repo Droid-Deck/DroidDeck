@@ -846,7 +846,8 @@ private:
         const bool viewsValid = frameState.shouldRender && count == 2 &&
             (viewState.viewStateFlags & (XR_VIEW_STATE_ORIENTATION_VALID_BIT | XR_VIEW_STATE_POSITION_VALID_BIT))
             == (XR_VIEW_STATE_ORIENTATION_VALID_BIT | XR_VIEW_STATE_POSITION_VALID_BIT);
-        bool valid = viewsValid && sourceHeader_.frame_id && xr_frame_now() - sourceHeader_.captured_ns < 500000000LL;
+        bool valid = guestAttached_ && viewsValid && sourceHeader_.frame_id &&
+            xr_frame_now() - sourceHeader_.captured_ns < 500000000LL;
         if (valid) for (int eye = 0; eye < 2; eye++) {
             auto source = xr_frame_view(sourceHeader_, eye);
             views[eye].pose.orientation = {source.orientation[0], source.orientation[1], source.orientation[2], source.orientation[3]};
