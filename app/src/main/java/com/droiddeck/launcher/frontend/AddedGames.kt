@@ -607,14 +607,14 @@ object AddedGames {
 
     internal val launchLock = Any()
 
-    internal fun recordLiveLaunchOptions(config: File?, appId: Long, options: String) {
-        if (config == null) return
+    internal fun recordLiveLaunchOptions(config: File?, appId: Long, options: String): Boolean {
+        if (config == null) return false
         synchronized(launchLock) {
-            runCatching {
+            return runCatching {
                 val file = File(config, ".droiddeck-shortcuts.json")
-                if (!file.isFile) return
+                if (!file.isFile) return true
                 val root = JSONObject(file.readText())
-                val entry = root.optJSONObject("games")?.optJSONObject((appId and 0xFFFFFFFFL).toString()) ?: return
+                val entry = root.optJSONObject("games")?.optJSONObject((appId and 0xFFFFFFFFL).toString()) ?: return true
                 entry.optJSONObject("app")?.put("LaunchOptions", options)
                 entry.optJSONObject("steam")?.put("LaunchOptions", options)
                 val launchRev = entry.optInt("launchRev", 0)
@@ -636,7 +636,8 @@ object AddedGames {
                     tmp.delete()
                     throw e
                 }
-            }
+                true
+            }.getOrDefault(false)
         }
     }
 

@@ -1073,10 +1073,12 @@ private fun LaunchTab(game: Library.SteamGame, s: FrontEndState, a: FrontEndActi
     val host = rememberMenuHost()
     val app = LocalContext.current.applicationContext
     val folder = game.gameFiles
+    val routedSteamApp = game.library == Library.ADDED && game.appId > 0 && game.gameId == game.appId.toLong()
     val suggestions by produceState<List<LaunchOptionSuggestions.Suggestion>>(
-        emptyList(), game.appId, game.source, game.storeId, folder?.path, GamesDialogState.editing,
+        emptyList(), game.appId, game.gameId, game.source, game.storeId, folder?.path, GamesDialogState.editing, routedSteamApp,
     ) {
         value = emptyList()
+        if (routedSteamApp) return@produceState
         value = withContext(Dispatchers.IO) {
             val selectedExe = folder?.takeIf { game.library == Library.ADDED && game.source == Library.ADDED }
                 ?.let { SessionPrefs.addedGameExe(app, it.path) }
