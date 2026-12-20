@@ -857,7 +857,7 @@ class ProtonRunTest(Temp):
         with self.subTest(modern=modern):
           prologue = RUN["compat"]()["PROTON_ENTRY"] if modern else "#!/bin/bash\n"
           for wrapper in self.root.glob("compatibilitytools.d/*/droiddeck-proton"):
-            wrapper.write_text(prologue + 'printf "%s\\n" "$STEAM_COMPAT_CLIENT_INSTALL_PATH" "$DD_COD4_CLIENT" "$DD_COD4_SKIP_STAGING" "$@"\n')
+            wrapper.write_text(prologue + 'printf "%s\\n" "$STEAM_COMPAT_CLIENT_INSTALL_PATH" "$DD_COD4_CLIENT_V1" "$DD_COD4_SKIP_STAGING" "$@"\n')
           _, calls, _ = self.run_main(["--options", options, "--", str(program)])
           _, command, env = calls[0]
           output = subprocess.check_output(command, env=env, text=True, timeout=10)
@@ -888,7 +888,7 @@ class ProtonRunTest(Temp):
       _, command, env = calls[0]
       game = runpy.run_path(str(BIN / "droiddeck-game-env"))
       loader = game["legacy_steam_dll"]
-      with mock.patch.dict(os.environ, env, clear=True):
+      with mock.patch.dict(os.environ, dict(env, DD_COD4_CLIENT_V1=str(self.root)), clear=True):
         with loader(command, env) as locked:
           self.assertTrue(locked)
           self.assertFalse((program.parent / "Steam.dll").exists())
@@ -914,7 +914,7 @@ class ProtonRunTest(Temp):
           _, command, env = calls[0]
           self.assertEqual("explorer.exe", command[2])
           writer = [command[0], "waitforexitandrun", str(program)]
-          with mock.patch.dict(os.environ, env, clear=True):
+          with mock.patch.dict(os.environ, dict(env, DD_COD4_CLIENT_V1=str(self.root)), clear=True):
             with loader(command, env) as reader:
               self.assertTrue(reader)
               self.assertFalse(target.exists())
@@ -929,6 +929,15 @@ class ProtonRunTest(Temp):
               self.fail("virtual desktop skipped the interrupted capture")
             captured.unlink()
             captured.parent.rmdir()
+
+    def test_launch_options_cannot_set_the_private_loader_handoff_for_an_old_wrapper(self):
+      program = self.game("7940", "Call of Duty 4", "iw3sp.exe")
+      program.write_bytes(pe(0x14C))
+      options = "DD_COD4_CLIENT=/other DD_COD4_CLIENT_V1=/other %command%"
+      _, calls, _ = self.run_main(["--options", options, "--", str(program)])
+      env = calls[0][2]
+      self.assertNotIn("DD_COD4_CLIENT", env)
+      self.assertNotIn("DD_COD4_CLIENT_V1", env)
 
     def test_cod4_client_overrides_survive_an_ineligible_prefix_or_executable(self):
       program = self.game("7940", "Call of Duty 4", "iw3sp.exe")

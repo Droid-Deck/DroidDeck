@@ -499,13 +499,13 @@ dd_directaudio() {
 
 PROTON_ENTRY = """#!/bin/bash
 dd_client_args=()
-unset DD_COD4_CLIENT
+unset DD_COD4_CLIENT_V1
 if [ "${1:-}" = --dd-x64-client ]; then
   dd_client_args=("$1" "$2")
-  export DD_COD4_CLIENT=$2
+  export DD_COD4_CLIENT_V1=$2
   shift 2
-elif [[ ${2,,} == */iw3sp.exe ]]; then
-  export DD_COD4_CLIENT=${STEAM_COMPAT_CLIENT_INSTALL_PATH:-}
+elif [[ ${2,,} == */iw3sp.exe && -z "${DD_X64_STEAM_ROOT:-}" ]]; then
+  export DD_COD4_CLIENT_V1=${STEAM_COMPAT_CLIENT_INSTALL_PATH:-}
 fi
 """
 

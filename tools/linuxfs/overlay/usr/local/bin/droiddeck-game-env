@@ -2464,7 +2464,7 @@ def legacy_steam_dll(launch, env):
   if len(launch) < 3 or launch[1] not in ("waitforexitandrun", "run"):
     yield ()
     return
-  client = os.environ.get("DD_COD4_CLIENT") or os.environ.get("STEAM_COMPAT_CLIENT_INSTALL_PATH")
+  client = os.environ.get("DD_COD4_CLIENT_V1")
   desktop = len(launch) >= 5 and launch[2] == "explorer.exe" and launch[3].startswith("/desktop=droiddeck,")
   program = Path(os.environ.get("DD_COD4_DESKTOP_PROGRAM", "") if desktop else launch[2])
   if not legacy_steam_program(program):

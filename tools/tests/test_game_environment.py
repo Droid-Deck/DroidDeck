@@ -988,7 +988,8 @@ class LegacySteamLoaderTest(unittest.TestCase):
                     STEAM_COMPAT_INSTALL_PATH=str(game), STEAM_COMPAT_DATA_PATH=str(root / "7940"))
     self.command = ["proton", "waitforexitandrun", str(self.program)]
     client_env = patch.dict(os.environ, STEAM_COMPAT_CLIENT_INSTALL_PATH=str(self.client),
-                            DD_X64_STEAM_ROOT="", DD_PROTON_RUN_STEAM_ROOT="", DD_COD4_CLIENT="", DD_COD4_SKIP_STAGING="")
+                            DD_X64_STEAM_ROOT="", DD_PROTON_RUN_STEAM_ROOT="", DD_COD4_CLIENT_V1=str(self.client),
+                            DD_COD4_SKIP_STAGING="")
     client_env.start()
     self.addCleanup(client_env.stop)
 
@@ -999,7 +1000,7 @@ class LegacySteamLoaderTest(unittest.TestCase):
     alternate = self.source.read_bytes() + b"alternate"
     (client / "legacycompat/Steam.dll").write_bytes(alternate)
     env = dict(self.env, STEAM_COMPAT_CLIENT_INSTALL_PATH=str(client))
-    with patch.dict(os.environ, STEAM_COMPAT_CLIENT_INSTALL_PATH=str(client)):
+    with patch.dict(os.environ, STEAM_COMPAT_CLIENT_INSTALL_PATH=str(client), DD_COD4_CLIENT_V1=str(client)):
       with MODULE["legacy_steam_dll"](self.command, env) as locked:
         self.assertTrue(locked)
         self.assertFalse(self.target.exists())
@@ -1008,25 +1009,34 @@ class LegacySteamLoaderTest(unittest.TestCase):
         self.assertTrue(locked)
         self.assertEqual(alternate, self.target.read_bytes())
     for bridge, expected in [
-      ("", self.source.read_bytes()),
+      (str(self.client), self.source.read_bytes()),
       (str(client), alternate),
     ]:
       with self.subTest(bridge=bridge), patch.dict(os.environ, DD_X64_STEAM_ROOT=str(client),
-                                                   DD_COD4_CLIENT=bridge, DD_PROTON_RUN_STEAM_ROOT=str(client)):
+                                                   DD_COD4_CLIENT_V1=bridge, DD_PROTON_RUN_STEAM_ROOT=str(client)):
         profile = dict(env, DD_X64_STEAM_ROOT=str(client), DD_PROTON_RUN_STEAM_ROOT=str(client))
         with MODULE["legacy_steam_dll"](self.command, profile) as locked:
           self.assertTrue(locked)
           self.assertEqual(expected, self.target.read_bytes())
 
+  def test_a_legacy_wrapper_without_an_explicit_handoff_can_only_read_the_install(self):
+    with patch.dict(os.environ, DD_COD4_CLIENT_V1="", DD_COD4_CLIENT=str(self.client)), \
+        MODULE["legacy_steam_dll"](self.command, self.env) as locked:
+      self.assertTrue(locked)
+      self.assertFalse(self.target.exists())
+
   def test_both_generated_wrappers_discard_an_inherited_client_unless_the_bridge_passes_it(self):
     for script in (COMPAT["launcher_sh"](), COMPAT["extra_wrapper_sh"]("proton")):
       prologue = script.split("verb=$1; shift", 1)[0]
-      for bridge in ([], ["--dd-x64-client", "/x64 client"]):
+      for bridge, old_root, expected in [
+        ([], "", "/native"), ([], "/old-bridge", ""),
+        (["--dd-x64-client", "/x64 client"], "/x64 client", "/x64 client"),
+      ]:
         output = subprocess.check_output(
-          ["bash", "-c", prologue + 'echo "$DD_COD4_CLIENT:$1"', "launcher", *bridge, *self.command[1:]],
-          env={"DD_COD4_CLIENT": "/inherited", "DD_X64_STEAM_ROOT": "/inherited",
+          ["bash", "-c", prologue + 'echo "$DD_COD4_CLIENT_V1:$1"', "launcher", *bridge, *self.command[1:]],
+          env={"DD_COD4_CLIENT_V1": "/inherited", "DD_X64_STEAM_ROOT": old_root,
                "STEAM_COMPAT_CLIENT_INSTALL_PATH": "/native"}, text=True)
-        self.assertEqual(("/x64 client" if bridge else "/native") + ":waitforexitandrun", output.strip())
+        self.assertEqual(expected + ":waitforexitandrun", output.strip())
 
   def test_bridge_hands_the_original_client_to_the_wrapper_without_changing_proton_arguments(self):
     home = self.client.parent
@@ -1036,14 +1046,14 @@ class LegacySteamLoaderTest(unittest.TestCase):
     (tool / "toolmanifest.vdf").write_text('"commandline" "/droiddeck-proton-wrap %verb%"\n')
     wrapper = tool / "droiddeck-proton-wrap"
     prologue = COMPAT["extra_wrapper_sh"]("proton").split("verb=$1; shift", 1)[0]
-    wrapper.write_text(prologue + 'printf "%s\\n" "$DD_COD4_CLIENT" "$@"\n')
+    wrapper.write_text(prologue + 'printf "%s\\n" "$DD_COD4_CLIENT_V1" "$@"\n')
     wrapper.chmod(0o755)
     output = subprocess.check_output(
       ["bash", BIN / "droiddeck-x64-arm-proton", tool.name, *self.command[1:]],
       env={"HOME": str(home), "STEAM_COMPAT_CLIENT_INSTALL_PATH": str(self.client),
-           "DD_COD4_CLIENT": "/inherited", "DD_X64_STEAM_ROOT": "/inherited"}, text=True, timeout=10)
+           "DD_COD4_CLIENT_V1": "/inherited", "DD_X64_STEAM_ROOT": "/inherited"}, text=True, timeout=10)
     self.assertEqual([str(self.client), *self.command[1:]], output.splitlines())
-    wrapper.write_text('#!/bin/bash\nprintf "%s\\n" "$DD_COD4_CLIENT" "$DD_COD4_SKIP_STAGING" "$@"\n')
+    wrapper.write_text('#!/bin/bash\nprintf "%s\\n" "$DD_COD4_CLIENT_V1" "$DD_COD4_SKIP_STAGING" "$@"\n')
     output = subprocess.check_output(
       ["bash", BIN / "droiddeck-x64-arm-proton", tool.name, *self.command[1:]],
       env={"HOME": str(home), "STEAM_COMPAT_CLIENT_INSTALL_PATH": str(self.client)}, text=True, timeout=10)
@@ -1061,7 +1071,7 @@ class LegacySteamLoaderTest(unittest.TestCase):
     fallback.parent.mkdir()
     for modern in (False, True):
       prologue = script.split("verb=$1; shift", 1)[0] if modern else "#!/bin/bash\n"
-      fallback.write_text(prologue + 'printf "%s\\n" "$DD_COD4_CLIENT" "$DD_COD4_SKIP_STAGING" "$@"\n')
+      fallback.write_text(prologue + 'printf "%s\\n" "$DD_COD4_CLIENT_V1" "$DD_COD4_SKIP_STAGING" "$@"\n')
       fallback.chmod(0o755)
       output = subprocess.check_output(
         # The native Android runner adds DDNATV_ROOT at exec even with a clean environment.
@@ -1091,7 +1101,7 @@ class LegacySteamLoaderTest(unittest.TestCase):
     env = dict(self.env, STEAM_COMPAT_INSTALL_PATH=str(program.parent))
     libraries = COMPAT["libraries"]
     with patch.dict(libraries.__globals__, LIBRARY=str(sd.with_name("library"))), \
-        patch("runpy.run_path", return_value=COMPAT), patch.dict(os.environ, STEAM_COMPAT_CLIENT_INSTALL_PATH=str(client)):
+        patch("runpy.run_path", return_value=COMPAT), patch.dict(os.environ, DD_COD4_CLIENT_V1=str(client)):
       self.assertIn(str(sd), libraries(str(client)))
       with MODULE["legacy_steam_dll"]([*self.command[:2], str(program)], env) as locked:
         self.assertTrue(locked)
@@ -1099,6 +1109,7 @@ class LegacySteamLoaderTest(unittest.TestCase):
       (client / "steamapps/libraryfolders.vdf").write_text(f'"libraryfolders" {{ "1" {{ "path" "{sd}" }} }}')
       with MODULE["legacy_steam_dll"]([*self.command[:2], str(program)], env) as locked:
         self.assertTrue(locked)
+        self.assertTrue((program.parent / "Steam.dll").is_file())
 
   def test_manifest_must_identify_only_this_install_and_executable(self):
     original = self.manifest.read_text()
@@ -1260,14 +1271,14 @@ class LegacySteamLoaderTest(unittest.TestCase):
       with self.subTest(verb=verb, client=client, options=options):
         guest = [self.command[0], verb, self.command[2]]
         env = dict(self.env, **options)
-        with loader(self.command, self.env), patch.dict(os.environ, DD_COD4_CLIENT=client):
+        with loader(self.command, self.env), patch.dict(os.environ, DD_COD4_CLIENT_V1=client):
           with self.assertRaisesRegex(MODULE["SteamLoaderError"], "already running"):
             with loader(guest, env):
               self.fail("a reader borrowed a temporary loader")
-        with patch.dict(os.environ, DD_COD4_CLIENT=client), loader(guest, env) as locked:
+        with patch.dict(os.environ, DD_COD4_CLIENT_V1=client), loader(guest, env) as locked:
           self.assertTrue(locked)
           self.assertFalse(self.target.exists())
-          with patch.dict(os.environ, DD_COD4_CLIENT=str(self.client)):
+          with patch.dict(os.environ, DD_COD4_CLIENT_V1=str(self.client)):
             self.assert_launch_refused("already running")
 
   def test_another_prefix_still_reports_a_stranded_capture(self):
