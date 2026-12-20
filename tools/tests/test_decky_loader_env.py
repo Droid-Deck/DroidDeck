@@ -1,9 +1,8 @@
-import mmap
 import os
 import re
 import shlex
+import shutil
 import subprocess
-import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -26,12 +25,29 @@ class DeckyLoaderEnvironmentTest(unittest.TestCase):
         self.tmp.mkdir()
         self.slots = self.root / "snapshots"
         self.slots.mkdir()
+        self.proc = self.root / "proc"
+        self.proc.mkdir()
+
+    def add_process(self, pid, maps, uid=None):
+        """A stand-in /proc entry; maps=None gives one whose map cannot be read, even by root."""
+        entry = self.proc / str(pid)
+        entry.mkdir()
+        uid = os.getuid() if uid is None else uid
+        (entry / "status").write_text("Name:\tx\nUid:\t%d\t%d\t%d\t%d\n" % (uid, uid, uid, uid))
+        if maps is None:
+            # As in /proc, the open itself fails.
+            (entry / "maps").symlink_to(entry / "gone")
+        else:
+            (entry / "maps").write_text(maps)
+        return entry
 
     def loader_environment(self, inherited=None):
         job = decky_job()
         self.assertIsNotNone(job, "droiddeck-session has no _dd_job_decky()")
         self.assertNotIn(" /tmp/", job, "the cleanup must only reach TMPDIR, which the test isolates")
         job = job.replace("/var/lib/droiddeck-snapshots", shlex.quote(str(self.slots)))
+        self.assertIn("/proc/[0-9]*", job)
+        job = job.replace("/proc/[0-9]*", shlex.quote(str(self.proc)) + "/[0-9]*")
         seen = self.root / "seen.env"
         loader = self.root / "PluginLoader"
         loader.write_text("#!/bin/sh\nenv > %s\nexit 1\n" % shlex.quote(str(seen)))
@@ -75,30 +91,23 @@ class DeckyLoaderEnvironmentTest(unittest.TestCase):
         live = self.tmp / "_MEIlive"
         (live / "decky_loader").mkdir(parents=True)
         (self.tmp / "_MEIstale" / "decky_loader").mkdir(parents=True)
-        (live / "libpython3.11.so.1.0").write_bytes(b"\0" * 4096)
-        with open(live / "libpython3.11.so.1.0", "rb") as f, mmap.mmap(f.fileno(), 0, access=mmap.ACCESS_READ):
-            self.loader_environment()
+        self.add_process(41, "7f00-7f10 r-xp 00000000 fd:00 12 %s/libpython3.11.so.1.0\n" % live)
+        self.loader_environment()
         self.assertEqual(["_MEIlive"], sorted(p.name for p in self.tmp.iterdir()))
 
     def test_nothing_is_removed_while_a_process_of_this_user_hides_its_map(self):
         (self.tmp / "_MEIstale" / "decky_loader").mkdir(parents=True)
-        hidden = subprocess.Popen([sys.executable, "-c",
-                                   "import ctypes, sys, time\n"
-                                   "ctypes.CDLL(None).prctl(4, 0, 0, 0, 0)\n"
-                                   "print(flush=True)\n"
-                                   "time.sleep(30)\n"], stdout=subprocess.PIPE)
-        self.addCleanup(hidden.wait)
-        self.addCleanup(hidden.kill)
-        hidden.stdout.readline()
-        try:
-            Path("/proc/%d/maps" % hidden.pid).read_text()
-            self.skipTest("this host can read a process's map even when it is not dumpable")
-        except OSError:
-            pass
+        hidden = self.add_process(41, None)
         self.loader_environment()
         self.assertEqual(["_MEIstale"], sorted(p.name for p in self.tmp.iterdir()))
-        hidden.kill()
-        hidden.wait()
+        shutil.rmtree(hidden)
+        self.loader_environment()
+        self.assertEqual([], sorted(p.name for p in self.tmp.iterdir()))
+
+    def test_another_users_unreadable_map_does_not_stop_the_cleanup(self):
+        (self.tmp / "_MEIstale" / "decky_loader").mkdir(parents=True)
+        self.add_process(41, None, uid=os.getuid() + 1)
+        self.add_process(42, "7f00-7f10 r-xp 00000000 fd:00 12 /usr/lib/libc.so.6\n")
         self.loader_environment()
         self.assertEqual([], sorted(p.name for p in self.tmp.iterdir()))
 
