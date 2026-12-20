@@ -1,7 +1,6 @@
 import os
 import re
 import shlex
-import shutil
 import subprocess
 import tempfile
 import unittest
@@ -70,23 +69,37 @@ class DeckyLoaderEnvironmentTest(unittest.TestCase):
         self.loader_environment()
         self.assertEqual(["_MEIfrozen"], sorted(p.name for p in self.tmp.iterdir()))
 
-    def test_an_extraction_is_kept_when_its_slot_is_moved_into_place_during_the_check(self):
+    def test_cleanup_resumes_after_a_save_moves_its_indexes_into_place(self):
         (self.tmp / "_MEIfrozen" / "decky_loader").mkdir(parents=True)
+        (self.tmp / "_MEIstale" / "decky_loader").mkdir(parents=True)
         staged = self.slots / "slot-1.new"
         staged.mkdir()
         (staged / "p41.idx").write_bytes(b"\0" * 8 + b"/x/tmp/_MEIfrozen/libpython3.11.so.1.0" + b"\0" * 64)
+        self.loader_environment()
+        self.assertEqual(["_MEIfrozen", "_MEIstale"], sorted(p.name for p in self.tmp.iterdir()))
+        staged.rename(self.slots / "slot-1")
+        self.loader_environment()
+        self.assertEqual(["_MEIfrozen"], sorted(p.name for p in self.tmp.iterdir()))
+
+    def test_an_unreadable_index_does_not_authorize_removal(self):
+        (self.tmp / "_MEIfrozen/decky_loader").mkdir(parents=True)
+        slot = self.slots / "slot-1"
+        slot.mkdir()
+        (slot / "p41.idx").write_bytes(b"/tmp/_MEIfrozen/libpython.so")
         bin_dir = self.root / "bin"
         bin_dir.mkdir()
-        real_grep = shutil.which("grep")
-        # The first check's file names were taken before the save renamed the slot, as in a real overlap.
-        (bin_dir / "grep").write_text(
-            "#!/bin/sh\n[ -d %s ] && mv %s %s\nexec %s \"$@\"\n" % (
-                shlex.quote(str(staged)), shlex.quote(str(staged)), shlex.quote(str(self.slots / "slot-1")),
-                shlex.quote(real_grep)))
+        (bin_dir / "grep").write_text("#!/bin/sh\nexit 2\n")
         (bin_dir / "grep").chmod(0o755)
         self.loader_environment({"PATH": str(bin_dir) + os.pathsep + os.environ.get("PATH", "/usr/bin:/bin")})
-        self.assertTrue((self.slots / "slot-1" / "p41.idx").exists())
-        self.assertEqual(["_MEIfrozen"], sorted(p.name for p in self.tmp.iterdir()))
+        self.assertTrue((self.tmp / "_MEIfrozen/decky_loader").is_dir())
+
+    def test_cleanup_waits_for_the_loader_index_in_an_unfinished_save(self):
+        (self.tmp / "_MEIsaving/decky_loader").mkdir(parents=True)
+        staged = self.slots / "slot-1.new"
+        staged.mkdir()
+        (staged / "p40.idx").write_bytes(b"/tmp/other")
+        self.loader_environment()
+        self.assertTrue((self.tmp / "_MEIsaving/decky_loader").is_dir())
 
     def test_only_the_decky_job_sets_live_reload(self):
         text = SESSION.read_text()

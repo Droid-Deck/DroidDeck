@@ -1883,15 +1883,23 @@ case $mode in
           export LIVE_RELOAD=0
           # The loader is a PyInstaller onefile: one killed with its session (an app update, a failed session) leaves
           # its 80 MB extraction behind. No loader runs yet, so every one found is stale, unless a frozen session's
-          # loader still maps it: a slot keeps the paths its processes mapped in its p<pid>.idx files. A save
-          # renames its <id>.new into place once, so a second look finds a slot the first one lost to that rename.
-          for decky_old in "${TMPDIR:-/tmp}"/_MEI*/decky_loader; do
-            [ -d "$decky_old" ] || continue
-            decky_old=${decky_old%/decky_loader}
-            grep -qsF "/${decky_old##*/}/" /var/lib/droiddeck-snapshots/*/p*.idx && continue
-            grep -qsF "/${decky_old##*/}/" /var/lib/droiddeck-snapshots/*/p*.idx && continue
-            rm -rf "$decky_old"
-          done
+          # loader still maps it. Wait for all slots to be committed before taking the list of indexes:
+          # a save writes them one process at a time, then renames its <id>.new into place.
+          (
+            shopt -s nullglob
+            decky_pending=(/var/lib/droiddeck-snapshots/*.new)
+            [ "${#decky_pending[@]}" = 0 ] || exit 0
+            decky_indexes=(/var/lib/droiddeck-snapshots/*/p*.idx)
+            for decky_old in "${TMPDIR:-/tmp}"/_MEI*/decky_loader; do
+              [ -d "$decky_old" ] || continue
+              decky_old=${decky_old%/decky_loader}
+              if [ "${#decky_indexes[@]}" != 0 ]; then
+                grep -qsF "/${decky_old##*/}/" "${decky_indexes[@]}"
+                [ "$?" = 1 ] || continue
+              fi
+              rm -rf -- "$decky_old"
+            done
+          )
           while :; do
             if [ "$decky_arch" = x86_64 ]; then /usr/local/bin/droiddeck-fex run --mode on -- "$decky_loader" >>"$HOME/homebrew/services/PluginLoader.log" 2>&1 &
             else "$decky_loader" >>"$HOME/homebrew/services/PluginLoader.log" 2>&1 &
