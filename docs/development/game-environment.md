@@ -88,6 +88,11 @@ permissions. On retry, repair removes only the recorded permission from the
 matching file and mode, even if the file moved within ProgramData. If the
 walk cannot inspect the original file, it keeps the record for a later retry.
 
+The launch table selects DXVK and VKD3D-Proton DLLs from `x86_64-windows`
+for x86-64 Proton and `aarch64-windows` for ARM64 Proton. Both use
+`i386-windows` for 32-bit DLLs. A package for the other architecture
+does not request removal of the tool's 64-bit DLLs.
+
 Launches can read the same x86-64 Proton tool concurrently. A launch that
 applies component selections needs exclusive access. If the tool is busy,
 retry after the other launch exits. If installation stops partway through,

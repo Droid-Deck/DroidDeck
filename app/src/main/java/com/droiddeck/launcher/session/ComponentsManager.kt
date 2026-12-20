@@ -54,7 +54,10 @@ object ComponentsManager {
         "$WINE/aarch64-unix/libwow64fex.so",
     )
     private val COMP_DIR = mapOf("dxvk" to "$WINE/dxvk", "vkd3d" to "$WINE/vkd3d-proton")
-    private val PE_ARCHES = listOf("aarch64-windows", "i386-windows")
+    private const val I386 = "i386-windows"
+    private val ARM_ARCHES = setOf("aarch64-windows", I386)
+    private val X86_ARCHES = setOf("x86_64-windows", I386)
+    private val PE_ARCHES = ARM_ARCHES + X86_ARCHES
     private val COMP_DLLS = mapOf(
         "dxvk" to setOf("d3d8.dll", "d3d9.dll", "d3d10.dll", "d3d10_1.dll", "d3d10core.dll", "d3d11.dll", "dxgi.dll"),
         "vkd3d" to setOf("d3d12.dll", "d3d12core.dll"),
@@ -420,7 +423,10 @@ object ComponentsManager {
         return base.walkTopDown().filter { it.isFile }.map { it.relativeTo(dir).invariantSeparatorsPath }.sorted().toList()
     }
 
-    private fun owned(comp: String, rel: String) = comp == "fex" || PE_ARCHES.any { "/$it/" in rel }
+    private fun peArches(dir: File) = if (ProtonExtras.x86_64Build(dir)) X86_ARCHES else ARM_ARCHES
+
+    private fun owned(comp: String, rel: String, arches: Collection<String> = PE_ARCHES) =
+      comp == "fex" || arches.any { "/$it/" in rel }
 
     private fun fingerprint(dir: File, comp: String): Map<String, String> =
         compFiles(dir, comp).filter { owned(comp, it) }.associateWith { Hashes.sha256(File(dir, it)) }
@@ -468,8 +474,9 @@ object ComponentsManager {
             }
             require(File(staged, "files").isDirectory) { "${wcp.name} has no files/" }
             if (comp == "fex" && !bionicTool(dir.name)) FEX_FILES.filter { it.endsWith(".so") && !File(staged, it).isFile }.forEach { File(dir, it).delete() }
+            val arches = peArches(dir)
             COMP_DIR[comp]?.let { compDir ->
-                for (arch in PE_ARCHES) {
+                for (arch in arches) {
                     val target = File(dir, "$compDir/$arch")
                     if (!File(staged, "$compDir/$arch").isDirectory || !target.isDirectory) continue
                     target.listFiles()?.filter { it.name.lowercase() in COMP_DLLS.getValue(comp) }?.forEach { it.delete() }
@@ -478,6 +485,7 @@ object ComponentsManager {
             val hashes = LinkedHashMap<String, String>()
             File(staged, "files").walkTopDown().filter { it.isFile }.forEach { src ->
                 val rel = src.relativeTo(staged).path
+                if (owned(comp, rel) && !owned(comp, rel, arches)) return@forEach
                 val dst = File(dir, rel)
                 dst.parentFile?.mkdirs()
                 val tmp = File(dst.parentFile, dst.name + ".dcm-new")
@@ -687,8 +695,12 @@ object ComponentsManager {
             return unpacked
         }
 
-        fun managed(comp: String): Set<String> = if (comp == "fex") FEX_FILES.toSet() else buildSet {
-            for (arch in PE_ARCHES) for (dll in COMP_DLLS.getValue(comp)) add("${COMP_DIR.getValue(comp)}/$arch/$dll")
+        fun managed(comp: String, arches: Set<String>, files: Set<String>) = if (comp == "fex") FEX_FILES.toSet() else buildSet {
+            for (arch in arches) {
+              // An override for the other architecture must not delete this tool's 64-bit DLLs.
+              if (arch != I386 && files.none { "/$arch/" in it } && files.any { !owned(comp, it, arches) }) continue
+              for (dll in COMP_DLLS.getValue(comp)) add("${COMP_DIR.getValue(comp)}/$arch/$dll")
+            }
         }
 
         fun append(scope: String, p: Proton, comp: String, key: String, wcp: File) {
@@ -699,12 +711,14 @@ object ComponentsManager {
                     .filter { owned(comp, it) }.associateWith { File(base, it) }
             }
             // A bionic tool never loses a FEX file: its launch.sh would put the whole bundled FEX back.
-            val removed = if (comp == "fex" && bionicTool(p.dir.name)) emptySet() else managed(comp) - files.keys
+            val arches = peArches(p.dir)
+            val removed = if (comp == "fex" && bionicTool(p.dir.name)) emptySet() else managed(comp, arches, files.keys) - files.keys
             for (rel in removed) {
                 lines.append(scope).append('\t').append(p.dir.name).append('\t').append(p.version).append('\t').append(comp)
                     .append('\t').append(rel).append("\t-\t-\n")
             }
             for ((rel, src) in files) {
+                if (!owned(comp, rel, arches)) continue
                 val guestSrc = "/" + src.relativeTo(root(context)).invariantSeparatorsPath
                 lines.append(scope).append('\t').append(p.dir.name).append('\t').append(p.version).append('\t').append(comp)
                     .append('\t').append(rel).append('\t').append(hashes.of(rel, src)).append('\t').append(guestSrc).append('\n')

@@ -729,6 +729,104 @@ class ComponentUpdatesTest {
         assertFalse(ComponentUpdates.allArm64x(emptyMap(), owned))
     }
 
+    @Test fun theX86WrapperAppliesThePublishedGraphicsRowsAndRestoresTheOriginals() {
+      val context = ApplicationProvider.getApplicationContext<Context>()
+      val tool = fexTool(context, "Proton x86_64")
+      val arm = fexTool(context, "Proton ARM")
+      val steam = tool.parentFile!!.parentFile!!
+      val home = steam.parentFile!!.parentFile!!.parentFile!!
+      val table = File(home, ".local/share/droiddeck-components/desired.tsv")
+      val graphics = mapOf("dxvk" to "dxvk/x86_64-windows/dxgi.dll", "vkd3d" to "vkd3d-proton/x86_64-windows/d3d12.dll")
+      val app = "581320"
+      for (dir in listOf(tool, arm)) {
+        File(dir, "files/lib/wine").mkdirs()
+        File(dir, "proton").writeText("")
+        File(dir, "version").writeText("1 build\n")
+      }
+      File(tool, "files/lib/wine/x86_64-unix").mkdir()
+      File(tool, "toolmanifest.vdf").writeText(""""manifest" { "commandline" "/proton %verb%" }""")
+      for ((comp, relative) in graphics) {
+        val dll = "files/lib/wine/$relative"
+        File(tool, dll).apply { parentFile!!.mkdirs(); writeText("original $comp") }
+        val profile = JSONObject().put("type", "${comp.uppercase()}-Linux")
+        wcp(context, "$comp.wcp", mapOf(
+          "profile.json" to profile.toString().toByteArray(),
+          dll to "selected $comp".toByteArray(),
+          dll.replace("x86_64", "i386") to "32-bit $comp".toByteArray(),
+          dll.replace("x86_64", "aarch64") to "arm $comp".toByteArray(),
+        ))
+        ComponentsManager.setGameComponent(context, app, comp, "$comp.wcp") { false }
+      }
+      val rows = table.readLines().map { it.split('\t') }
+      assertFalse(rows.any { it[1] == tool.name && "/aarch64-windows/" in it[4] })
+      assertFalse(rows.any { it[1] == arm.name && "/x86_64-windows/" in it[4] })
+      assertTrue(rows.any { it[1] == arm.name && it[0] == app && "/aarch64-windows/" in it[4] && it[6] != "-" })
+
+      val generator = generateSequence(File("").absoluteFile) { it.parentFile }
+        .map { File(it, "tools/linuxfs/overlay/usr/local/bin/steam-compatibility") }.first { it.isFile }
+      fun runGuest(vararg command: String) {
+        val log = File(home, "wrapper.log")
+        val process = ProcessBuilder(*command).redirectErrorStream(true).redirectOutput(log).apply {
+          environment().keys.retainAll(setOf("PATH", "LANG"))
+          environment()["HOME"] = home.absolutePath
+          environment()["STEAM_COMPAT_DATA_PATH"] = "/compatdata/$app"
+        }.start()
+        try {
+          assertTrue("Wrapper timed out", process.waitFor(30, java.util.concurrent.TimeUnit.SECONDS))
+          assertEquals(log.readText(), 0, process.exitValue())
+        } finally {
+          if (process.isAlive) process.destroyForcibly()
+        }
+      }
+      runGuest(generator.path, steam.path)
+      val wrapper = File(tool, "droiddeck-proton-wrap")
+      wrapper.writeText(wrapper.readText().replace("/usr/local/bin/droiddeck-fex", "/bin/true"))
+      fun launch() {
+        // The test host has no guest root mount.
+        table.writeText(table.readText().replace("\t/root/", "\t${home.absolutePath}/"))
+        runGuest("bash", wrapper.path, "waitforexitandrun", "game.exe")
+      }
+      launch()
+      for ((comp, relative) in graphics) {
+        assertEquals("selected $comp", File(tool, "files/lib/wine/$relative").readText())
+        assertEquals("32-bit $comp", File(tool, "files/lib/wine/${relative.replace("x86_64", "i386")}").readText())
+        ComponentsManager.setGameComponent(context, app, comp, null) { false }
+      }
+      launch()
+      for ((comp, relative) in graphics) {
+        assertEquals("original $comp", File(tool, "files/lib/wine/$relative").readText())
+        assertFalse(File(tool, "files/lib/wine/${relative.replace("x86_64", "i386")}").exists())
+      }
+      wcp(context, "arm-only.wcp", mapOf(
+        "profile.json" to JSONObject().put("type", "DXVK-Linux").toString().toByteArray(),
+        "files/lib/wine/dxvk/aarch64-windows/dxgi.dll" to "ARM".toByteArray(),
+        "files/lib/wine/dxvk/i386-windows/dxgi.dll" to "shared".toByteArray(),
+      ))
+      ComponentsManager.setGameComponent(context, app, "dxvk", "arm-only.wcp") { false }
+      launch()
+      assertEquals("original dxvk", File(tool, "files/lib/wine/dxvk/x86_64-windows/dxgi.dll").readText())
+      assertEquals("shared", File(tool, "files/lib/wine/dxvk/i386-windows/dxgi.dll").readText())
+    }
+
+    @Test fun aDirectGraphicsSwapDoesNotInstallOrRemoveTheOtherToolsDlls() {
+      val context = ApplicationProvider.getApplicationContext<Context>()
+      val tool = fexTool(context, "Proton-x86_64")
+      File(tool, "files/lib/wine/x86_64-unix").mkdirs()
+      File(tool, "proton").writeText("")
+      File(tool, "version").writeText("1 build\n")
+      val graphics = "files/lib/wine/vkd3d-proton"
+      val x64 = "$graphics/x86_64-windows/d3d12.dll"
+      val arm = "$graphics/aarch64-windows/d3d12.dll"
+      File(tool, arm).apply { parentFile!!.mkdirs(); writeText("untouched") }
+      wcp(context, "mixed.wcp", mapOf(
+        "profile.json" to JSONObject().put("type", "VKD3D-Linux").toString().toByteArray(),
+        x64 to "x64".toByteArray(), arm to "ARM".toByteArray(),
+      ))
+      ComponentsManager.swap(context, tool.name, "mixed.wcp")
+      assertEquals("x64", File(tool, x64).readText())
+      assertEquals("untouched", File(tool, arm).readText())
+    }
+
     private fun wcp(context: Context, name: String, dlls: Map<String, ByteArray>) {
         val out = File(context.filesDir, "components/packages/$name").apply { parentFile!!.mkdirs() }
         TarArchiveOutputStream(ZstdOutputStream(out.outputStream())).use { tar ->
