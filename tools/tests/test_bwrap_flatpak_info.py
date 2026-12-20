@@ -1,5 +1,6 @@
 import json
 import os
+import runpy
 import stat
 import subprocess
 import sys
@@ -143,6 +144,59 @@ class BwrapFlatpakInfoInPlaceTest(unittest.TestCase):
         got = json.loads(self.run_shim({"XDG_RUNTIME_DIR": str(self.rt)}))
         self.assertIsNone(got["binds"])
         self.assertFalse((self.rt / "droiddeck-flatpak-info").exists())
+
+    def test_dev_shm_guest_path_maps_to_rootfs_tmp_shm_unless_explicitly_bound(self):
+        mod = runpy.run_path(str(BWRAP), run_name="droiddeck_bwrap")
+        native_host_path = mod["native_host_path"]
+        self.assertEqual(
+            "/data/rootfs/tmp/shm/droiddeck-flatpak-info/info-1-abcd",
+            native_host_path({"DDNATV_ROOT": "/data/rootfs"}, "/dev/shm/droiddeck-flatpak-info/info-1-abcd"),
+        )
+        self.assertEqual(
+            "/custom/shm/droiddeck-flatpak-info/info-1-abcd",
+            native_host_path(
+                {"DDNATV_ROOT": "/data/rootfs", "DDNATV_BINDS": "/custom/shm:/dev/shm"},
+                "/dev/shm/droiddeck-flatpak-info/info-1-abcd",
+            ),
+        )
+
+    def test_stale_dead_pid_file_still_referenced_by_surviving_child_is_preserved(self):
+        folder = self.rt / "droiddeck-flatpak-info"
+        folder.mkdir(mode=0o700)
+        in_use = folder / "info-99999999-aabbccdd"
+        unused = folder / "info-99999998-11223344"
+        for f in (in_use, unused):
+            f.write_bytes(INFO)
+            old_time = time.time() - 7200
+            os.utime(f, (old_time, old_time))
+
+        child_env = dict(os.environ)
+        child_env["DDNATV_BINDS"] = f"{in_use}:/.flatpak-info"
+        child = subprocess.Popen(
+            [sys.executable, "-c", "import sys, time; sys.stdout.write('ready\\n'); sys.stdout.flush(); time.sleep(30)"],
+            env=child_env, stdout=subprocess.PIPE, text=True,
+        )
+        try:
+            self.assertEqual("ready\n", child.stdout.readline())
+            self.run_shim({
+                "DDNATV_ROOT": "/data/rootfs",
+                "XDG_RUNTIME_DIR": str(self.rt),
+                "DDNATV_BINDS": f"{self.rt}:{self.rt}",
+            })
+            self.assertTrue(in_use.exists())
+            self.assertFalse(unused.exists())
+        finally:
+            child.terminate()
+            child.wait(timeout=10)
+            if child.stdout:
+                child.stdout.close()
+
+        self.run_shim({
+            "DDNATV_ROOT": "/data/rootfs",
+            "XDG_RUNTIME_DIR": str(self.rt),
+            "DDNATV_BINDS": f"{self.rt}:{self.rt}",
+        })
+        self.assertFalse(in_use.exists())
 
 
 if __name__ == "__main__":

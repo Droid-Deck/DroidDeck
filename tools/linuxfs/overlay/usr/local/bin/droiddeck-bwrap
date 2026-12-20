@@ -420,21 +420,58 @@ def native_host_path(env, guest_path):
             best_len = len(dst)
     if best_src is not None:
         return best_src + guest_path[best_len:]
+    root = (env.get("DDNATV_ROOT") or "").rstrip("/")
+    if root and (guest_path == "/dev/shm" or guest_path.startswith("/dev/shm/")):
+        return root + "/tmp/shm" + guest_path[len("/dev/shm"):]
     if is_android_host_path(guest_path):
         return guest_path
-    root = (env.get("DDNATV_ROOT") or "").rstrip("/")
     if root and guest_path != root and not guest_path.startswith(root + "/"):
         return root + guest_path
     return guest_path
 
 
-def prune_flatpak_info_dir(folder):
+def referenced_flatpak_info_names(proc="/proc"):
+    used = set()
+    marker = (FLATPAK_INFO_DIR + "/").encode()
+    uid = os.geteuid()
+    try:
+        entries = os.listdir(proc)
+    except OSError:
+        return used
+    for entry in entries:
+        if not entry.isdigit():
+            continue
+        p = os.path.join(proc, entry)
+        try:
+            if os.stat(p).st_uid != uid:
+                continue
+            with open(os.path.join(p, "environ"), "rb") as f:
+                env_bytes = f.read()
+        except OSError:
+            continue
+        if marker not in env_bytes:
+            continue
+        for kv in env_bytes.split(b"\0"):
+            if not kv.startswith(b"DDNATV_BINDS="):
+                continue
+            for item in kv[len(b"DDNATV_BINDS="):].split(b"|"):
+                src, sep, dst = item.partition(b":")
+                if sep and dst == b"/.flatpak-info":
+                    idx = src.rfind(marker)
+                    if idx >= 0:
+                        name = src[idx + len(marker):].decode("utf-8", "ignore")
+                        if name and "/" not in name:
+                            used.add(name)
+    return used
+
+
+def prune_flatpak_info_dir(folder, proc="/proc"):
     try:
         names = os.listdir(folder)
     except OSError:
         return
     now = time.time()
-    dead_recent = []
+    dead_candidates = []
     for name in names:
         if not name.startswith("info-"):
             continue
@@ -458,13 +495,21 @@ def prune_flatpak_info_dir(folder):
             continue
         if not stat.S_ISREG(st.st_mode):
             continue
-        if now - st.st_mtime >= FLATPAK_INFO_STALE_SECONDS:
+        dead_candidates.append((name, st.st_mtime, path))
+    if not dead_candidates:
+        return
+    referenced = referenced_flatpak_info_names(proc)
+    dead_recent = []
+    for name, mtime, path in dead_candidates:
+        if name in referenced:
+            continue
+        if now - mtime >= FLATPAK_INFO_STALE_SECONDS:
             try:
                 os.unlink(path)
             except OSError:
                 pass
         else:
-            dead_recent.append((st.st_mtime, path))
+            dead_recent.append((mtime, path))
     excess = len(dead_recent) - FLATPAK_INFO_MAX_FILES
     if excess > 0:
         dead_recent.sort()
