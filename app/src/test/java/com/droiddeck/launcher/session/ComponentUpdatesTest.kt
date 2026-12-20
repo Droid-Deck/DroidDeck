@@ -842,6 +842,59 @@ class ComponentUpdatesTest {
       assertEquals("untouched", File(tool, arm).readText())
     }
 
+    @Test fun aGuestReservationDoesNotQueueAnUnusedArmTool() {
+      val context = ApplicationProvider.getApplicationContext<Context>()
+      val tool = "DroidDeck-Proton-11-12.8"
+      fexProton(context, tool, "original")
+      fexPackage(context, "DD-FEXCore-2611+50-nightly.wcp", "selected")
+      ComponentsManager.reserveGuestTools().use {
+        ComponentsManager.swap(context, tool, "DD-FEXCore-2611+50-nightly.wcp")
+        assertEquals("selected", File(fexTool(context, tool), fexDll).readText())
+      }
+    }
+
+    @Test fun x86ToolWritesWaitForAllGuestsIncludingOneStillStarting() {
+      org.junit.Assume.assumeFalse(System.getProperty("os.name").orEmpty().startsWith("Windows"))
+      val context = ApplicationProvider.getApplicationContext<Context>()
+      val tool = fexTool(context, "Proton-x86_64")
+      val relative = "files/lib/wine/vkd3d-proton/x86_64-windows/d3d12.dll"
+      val dll = File(tool, relative).apply { parentFile!!.mkdirs(); writeText("original") }
+      File(tool, "files/lib/wine/x86_64-unix").mkdirs()
+      File(tool, "proton").writeText("")
+      File(tool, "version").writeText("1 build\n")
+      wcp(context, "selected.wcp", mapOf(
+        "profile.json" to JSONObject().put("type", "VKD3D-Linux").toString().toByteArray(),
+        relative to "selected".toByteArray(),
+      ))
+      val first = ComponentsManager.reserveGuestTools()
+      ComponentsManager.reserveGuestTools().use {
+        first.close()
+        ComponentsManager.swap(context, tool.name, "selected.wcp")
+        assertEquals("original", dll.readText())
+        assertTrue(ComponentsManager.applyQueued(context).isEmpty())
+        assertEquals("original", dll.readText())
+      }
+      assertEquals(1, ComponentsManager.applyQueued(context).size)
+      assertEquals("selected", dll.readText())
+      ComponentsManager.reserveGuestTools().use {
+        ComponentsManager.restore(context, tool.name, "vkd3d", "build")
+        assertEquals("selected", dll.readText())
+        assertTrue(ComponentsManager.applyQueued(context).isEmpty())
+      }
+      assertEquals(1, ComponentsManager.applyQueued(context).size)
+      assertEquals("original", dll.readText())
+      ComponentsManager.setGameComponent(context, "581320", "vkd3d", "selected.wcp") { false }
+      val store = File(tool.parentFile!!.parentFile!!.parentFile!!, "droiddeck-components/store")
+      val source = File(store, "selected/$relative")
+      assertEquals("selected", source.readText())
+      ComponentsManager.reserveGuestTools().use {
+        ComponentsManager.setGameComponent(context, "581320", "vkd3d", null) { false }
+        assertEquals("selected", source.readText())
+      }
+      ComponentsManager.cancelQueued(context, tool.name, "vkd3d")
+      assertFalse(source.exists())
+    }
+
     private fun wcp(context: Context, name: String, dlls: Map<String, ByteArray>) {
         val out = File(context.filesDir, "components/packages/$name").apply { parentFile!!.mkdirs() }
         TarArchiveOutputStream(ZstdOutputStream(out.outputStream())).use { tar ->

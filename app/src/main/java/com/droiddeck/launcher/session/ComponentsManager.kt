@@ -20,6 +20,7 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.io.BufferedInputStream
 import java.io.BufferedOutputStream
+import java.io.Closeable
 import java.io.File
 import java.io.FileInputStream
 import java.io.FileOutputStream
@@ -85,7 +86,14 @@ object ComponentsManager {
     data class Catalog(val items: List<CatalogItem>, val fetchedAt: Long)
 
     private val lock = Any()
+    private val guestTools = mutableSetOf<Any>()
 
+    // The wrapper can be staging x86 DLLs before Proton or Wine is visible in /proc.
+    internal fun reserveGuestTools(): Closeable = synchronized(lock) {
+      val owner = Any()
+      guestTools.add(owner)
+      Closeable { synchronized(lock) { guestTools.remove(owner) } }
+    }
 
     private fun root(context: Context) = LinuxRuntime.rootDir(context)
     private fun steam(context: Context) = File(root(context), "root/.local/share/Steam")
@@ -177,6 +185,8 @@ object ComponentsManager {
         } finally {
             if (!pendingStateFile(context).exists()) tmp.delete()
         }
+        // A running wrapper can still be copying files named by the previous table.
+        if (guestTools.isNotEmpty()) return
         File(dir, "store").listFiles()?.filter { it.isDirectory && it.name !in prepared.keep }
             ?.forEach { it.deleteRecursively() }
     }
@@ -377,6 +387,7 @@ object ComponentsManager {
     // in place.
     fun inUse(context: Context, proton: Proton): Boolean =
         SessionState.savingSnapshot || SessionSnapshots.any(context) ||
+            (synchronized(lock) { guestTools.isNotEmpty() } && ProtonExtras.x86_64Build(proton.dir)) ||
             anyProcess(context, proton) { paths, text -> processUsesProton(paths, text, gameOnly = false) }
 
     fun gameRunning(context: Context, proton: Proton): Boolean =
