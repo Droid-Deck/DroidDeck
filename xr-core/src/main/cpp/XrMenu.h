@@ -120,7 +120,7 @@ public:
             for (auto &hand : tracking.hands) menuSuppressInput(hand);
             return;
         }
-        const bool captureSticks = open || wasOpen_;
+        const bool capture = open || wasOpen_;
         wasOpen_ = open;
         for (int side = 0; side < 2; ++side) {
             auto &hand = tracking.hands[side];
@@ -129,7 +129,7 @@ public:
             if (controller != controller_[side]) { held_[side] = buttons_[side] = 0; controller_[side] = controller; }
             const auto suppress = [&](float &value, uint32_t bit, float threshold) {
                 if (std::isfinite(value) && std::abs(value) <= threshold) held_[side] &= ~bit;
-                else if (open) held_[side] |= bit;
+                else if (capture) held_[side] |= bit;
                 if (open || (held_[side] & bit)) { value = 0; return true; }
                 return false;
             };
@@ -139,13 +139,13 @@ public:
                 // Android can observe a physical center between two focused XR frames.
                 const bool released = !open && hand.active == DROIDDECK_XR_JOYCON_ACTIVE && stickReleased[side];
                 if (released || x*x + y*y <= .1f*.1f) held_[side] &= ~4u;
-                else if (captureSticks) held_[side] |= 4u;
+                else if (capture) held_[side] |= 4u;
                 if (held_[side] & 4u) {
                     hand.stick[0] = hand.stick[1] = 0;
                     hand.buttons &= ~DROIDDECK_XR_STICK_TOUCH;
                 }
                 buttons_[side] &= hand.buttons;
-                if (open) buttons_[side] |= hand.buttons & ~DROIDDECK_XR_JOYCON_6DOF;
+                if (capture) buttons_[side] |= hand.buttons & ~DROIDDECK_XR_JOYCON_6DOF;
                 hand.buttons &= ~buttons_[side];
             } else {
                 if (suppress(optical.select, 1, .25f)) optical.ready_bits &= ~DROIDDECK_XR_SELECT;

@@ -469,6 +469,24 @@ class XrGamepadInputTest {
         assertTrue(JoyConPadTest.RecordingWriter.pads[1]!!.isDown(PadState.A))
     }
 
+    @Test fun largerGamepadDeadZoneCannotReleaseAHeldHybridStick() {
+        val left = joyCon(101, JoyCon.LEFT, MotionEvent.AXIS_X, MotionEvent.AXIS_Y)
+        input.onInputDeviceAdded(left.id)
+        bridge.setStickDeadZone(25)
+        input.setMenuOpen(true)
+        assertTrue(joyMotion(left, MotionEvent.AXIS_X to .8f))
+        ControllerPrefs.setJoyConVr(RuntimeEnvironment.getApplication(), false)
+        assertTrue(joyMotion(left, MotionEvent.AXIS_X to .18f))
+        input.setMenuOpen(false)
+        assertTrue(joyMotion(left, MotionEvent.AXIS_X to .8f))
+        assertEquals(0f, JoyConPadTest.RecordingWriter.pads[1]!!.leftX)
+        assertTrue(joyMotion(left, MotionEvent.AXIS_X to .05f))
+        assertTrue(joyMotion(left, MotionEvent.AXIS_X to .18f))
+        assertEquals(0f, JoyConPadTest.RecordingWriter.pads[1]!!.leftX)
+        assertTrue(joyMotion(left, MotionEvent.AXIS_X to .8f))
+        assertEquals(.8f, JoyConPadTest.RecordingWriter.pads[1]!!.leftX)
+    }
+
     @Test fun captureSurvivesFocusAndDeviceRefreshUntilPhysicalRadialNeutral() {
         input.setMenuOpen(true)
         joyMotion(device, MotionEvent.AXIS_X to .9f)

@@ -768,7 +768,9 @@ public final class PadBridge {
         float hatX = event.getAxisValue(MotionEvent.AXIS_HAT_X);
         float hatY = event.getAxisValue(MotionEvent.AXIS_HAT_Y);
         if (capture != null) {
-            if (capture.suppressStick(LEFT_STICK, lx, ly, stickDeadZone, menu)) lx = ly = 0f;
+            // A Joy-Con can switch from VR input to PadBridge while its stick is captured.
+            float captureDeadZone = side >= 0 ? Math.min(stickDeadZone, JoyConControls.STICK_DEADZONE) : stickDeadZone;
+            if (capture.suppressStick(LEFT_STICK, lx, ly, captureDeadZone, menu)) lx = ly = 0f;
             if (side < 0 && capture.suppressStick(RIGHT_STICK, rx, ry, stickDeadZone, menu)) rx = ry = 0f;
             if (hasLeft && capture.suppressAxis(KeyEvent.KEYCODE_BUTTON_L2, lt != 0f, menu)) lt = 0f;
             if (hasRight && capture.suppressAxis(KeyEvent.KEYCODE_BUTTON_R2, rt != 0f, menu)) rt = 0f;

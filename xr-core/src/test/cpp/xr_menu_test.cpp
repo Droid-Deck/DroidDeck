@@ -119,7 +119,7 @@ static void testInputSuppression() {
         hand.status_bits = DROIDDECK_XR_GRIP_ACTIVE | DROIDDECK_XR_AIM_ACTIVE | DROIDDECK_XR_SELECT_ACTIVE |
             DROIDDECK_XR_PINCH_ACTIVE | DROIDDECK_XR_GRASP_ACTIVE;
     }
-    raw.hands[0].pinch = raw.hands[0].select = raw.hands[0].grasp = 1;
+    raw.hands[0].pinch = raw.hands[0].grasp = 1;
     raw.hands[1].grasp = 1;
     DroidDeckXrTracking tracking{};
     tracking.hands[1].active = DROIDDECK_XR_JOYCON_ACTIVE;
@@ -136,22 +136,29 @@ static void testInputSuppression() {
     assert(packet.hands[1].active == DROIDDECK_XR_JOYCON_ACTIVE);
     assert(std::memcmp(&packet.hands[1].pose, &tracking.hands[1].pose, sizeof(DroidDeckXrPose)) == 0);
     assert(std::memcmp(&input.hands[0].aim, &raw.hands[0].aim, sizeof(DroidDeckXrPoseV2)) == 0);
-    input = raw; packet = tracking;
-    packet.hands[1].stick[0] = .7f;
-    packet.hands[1].buttons |= DROIDDECK_XR_SECONDARY_CLICK;
-    suppression.filter(input, packet, false);
-    assert(input.hands[0].pinch == 0 && input.hands[0].grasp == 0);
-    assert(packet.hands[1].trigger == 0 && packet.hands[1].stick[0] == 0);
-    assert(packet.hands[1].buttons == (DROIDDECK_XR_JOYCON_6DOF | DROIDDECK_XR_SECONDARY_CLICK));
+    raw.hands[0].select = 1;
+    tracking.hands[1].squeeze = 1;
+    tracking.hands[1].buttons |= DROIDDECK_XR_SECONDARY_CLICK;
+    tracking.hands[1].stick[0] = .7f;
+    for (int frame = 0; frame < 2; ++frame) {
+        input = raw; packet = tracking;
+        suppression.filter(input, packet, false);
+        assert(input.hands[0].pinch == 0 && input.hands[0].grasp == 0 && input.hands[0].select == 0);
+        assert(!(input.hands[0].ready_bits & DROIDDECK_XR_SELECT));
+        assert(packet.hands[1].trigger == 0 && packet.hands[1].stick[0] == 0 && packet.hands[1].squeeze == 0);
+        assert(packet.hands[1].buttons == DROIDDECK_XR_JOYCON_6DOF);
+    }
     raw.hands[0].pinch = raw.hands[0].select = 0;
-    tracking.hands[1].trigger = tracking.hands[1].stick[0] = 0;
+    tracking.hands[1].trigger = tracking.hands[1].squeeze = tracking.hands[1].stick[0] = 0;
     tracking.hands[1].buttons = DROIDDECK_XR_JOYCON_6DOF;
     input = raw; packet = tracking; suppression.filter(input, packet, false);
     raw.hands[0].pinch = raw.hands[0].select = 1;
     tracking.hands[1].stick[0] = .6f;
-    tracking.hands[1].trigger = 1; tracking.hands[1].buttons |= DROIDDECK_XR_PRIMARY_CLICK;
+    tracking.hands[1].trigger = tracking.hands[1].squeeze = 1;
+    tracking.hands[1].buttons |= DROIDDECK_XR_PRIMARY_CLICK | DROIDDECK_XR_SECONDARY_CLICK;
     input = raw; packet = tracking; suppression.filter(input, packet, false);
-    assert(input.hands[0].pinch == 1 && input.hands[0].grasp == 0);
+    assert(input.hands[0].pinch == 1 && input.hands[0].select == 1 && input.hands[0].grasp == 0);
+    assert(packet.hands[1].squeeze == 1 && (packet.hands[1].buttons & DROIDDECK_XR_SECONDARY_CLICK));
     assert(packet.hands[1].trigger == 1 && (packet.hands[1].buttons & DROIDDECK_XR_PRIMARY_CLICK));
     assert(input.hands[1].grasp == 1 && packet.hands[1].stick[0] == .6f);
     ++raw.origin_epoch;
