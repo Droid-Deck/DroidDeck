@@ -425,6 +425,50 @@ class XrGamepadInputTest {
         assertTrue(pad().down)
     }
 
+    @Test fun unfocusedCenterReleasesCapturedSticksWithoutPublishingMotion() {
+        val left = joyCon(101, JoyCon.LEFT, MotionEvent.AXIS_X, MotionEvent.AXIS_Y)
+        input.onInputDeviceAdded(left.id)
+        fun move(x: Float) {
+            assertTrue(joyMotion(device, MotionEvent.AXIS_X to x))
+            assertTrue(joyMotion(left, MotionEvent.AXIS_X to x))
+        }
+        input.setMenuOpen(true)
+        move(1f)
+        input.focus(false)
+        input.setMenuOpen(false)
+        move(0f)
+        move(.8f)
+        assertNull(input.nativeJoyConState())
+        input.focus(true)
+        assertEquals(0f, pad().leftX)
+        assertEquals(0, controls()[1])
+        move(1f)
+        assertEquals(1f, pad().leftX)
+        val snapshot = input.nativeJoyConState()!!
+        assertEquals(32767, snapshot[XrJoyConSnapshot.STICK_X])
+        assertTrue(snapshot[0] and XrJoyConSnapshot.STICK_RELEASED != 0)
+        input.setMenuOpen(true)
+        input.setMenuOpen(false)
+        assertEquals(0, controls()[1])
+        assertEquals(0, controls()[0] and XrJoyConSnapshot.STICK_RELEASED)
+    }
+
+    @Test fun heldHybridMenuKeyStaysCapturedWhenSwitchingToOrdinaryJoyCons() {
+        val app = RuntimeEnvironment.getApplication()
+        val right = joyCon(102, JoyCon.RIGHT)
+        input.onInputDeviceAdded(right.id)
+        input.setMenuOpen(true)
+        assertTrue(joyKey(right, 0x130))
+        assertEquals(CONNECTED or JoyCon.VR_A, controls()[3])
+        ControllerPrefs.setJoyConVr(app, false)
+        input.setMenuOpen(false)
+        assertTrue(joyKey(right, 0x130, repeat = 1))
+        assertFalse(JoyConPadTest.RecordingWriter.pads[1]?.isDown(PadState.A) == true)
+        assertTrue(joyKey(right, 0x130, KeyEvent.ACTION_UP))
+        assertTrue(joyKey(right, 0x130))
+        assertTrue(JoyConPadTest.RecordingWriter.pads[1]!!.isDown(PadState.A))
+    }
+
     @Test fun captureSurvivesFocusAndDeviceRefreshUntilPhysicalRadialNeutral() {
         input.setMenuOpen(true)
         joyMotion(device, MotionEvent.AXIS_X to .9f)

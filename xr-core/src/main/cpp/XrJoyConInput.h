@@ -13,6 +13,7 @@ namespace droiddeck::xr {
 
 constexpr int kJoyConSnapshotStride = 13;
 constexpr int32_t kJoyConPositionalTracking = 1 << 7, kJoyConOpticalHeading = 1 << 8;
+constexpr int32_t kJoyConStickReleased = 1 << 9;
 using JoyConSnapshot = std::array<int32_t, 2*kJoyConSnapshotStride>;
 
 class XrHandMode {

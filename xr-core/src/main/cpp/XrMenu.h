@@ -106,7 +106,8 @@ inline void menuSuppressInput(DroidDeckXrHand &hand) {
 
 class MenuInputSuppression {
 public:
-    void filter(DroidDeckXrInputV2 &input, DroidDeckXrTracking &tracking, bool open, bool controlsReady = true) {
+    void filter(DroidDeckXrInputV2 &input, DroidDeckXrTracking &tracking, bool open, bool controlsReady = true,
+                std::array<bool, 2> stickReleased = {}) {
         if (generation_ != input.session_generation || epoch_ != input.origin_epoch) {
             held_ = buttons_ = {}; controller_ = {};
             wasOpen_ = false;
@@ -135,7 +136,9 @@ public:
             if (controller) {
                 suppress(hand.trigger, 1, .25f); suppress(hand.squeeze, 2, .25f);
                 const float x = hand.stick[0], y = hand.stick[1];
-                if (x*x + y*y <= .1f*.1f) held_[side] &= ~4u;
+                // Android can observe a physical center between two focused XR frames.
+                const bool released = !open && hand.active == DROIDDECK_XR_JOYCON_ACTIVE && stickReleased[side];
+                if (released || x*x + y*y <= .1f*.1f) held_[side] &= ~4u;
                 else if (captureSticks) held_[side] |= 4u;
                 if (held_[side] & 4u) {
                     hand.stick[0] = hand.stick[1] = 0;

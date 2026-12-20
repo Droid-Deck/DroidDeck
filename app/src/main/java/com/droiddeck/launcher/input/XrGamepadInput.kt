@@ -32,6 +32,7 @@ internal object XrJoyConSnapshot {
     const val RECENTER_SEQUENCE = 12
     const val POSITIONAL_TRACKING = 1 shl 7
     const val OPTICAL_HEADING = 1 shl 8
+    const val STICK_RELEASED = 1 shl 9
 }
 
 internal class XrGamepadMenu {
@@ -87,11 +88,6 @@ internal class XrGamepadInput(
         var stickY = 0
         fun release() {
             buttons.clear(); stickX = 0; stickY = 0
-        }
-        fun stick(x: Float, y: Float) {
-            val normalized = JoyConControls.stick(x, y)
-            stickX = stickValue(normalized.x)
-            stickY = stickValue(normalized.y)
         }
     }
     private val joyCons = arrayOfNulls<JoyConState>(2)
@@ -177,7 +173,11 @@ internal class XrGamepadInput(
             val hand = joyCons[side] ?: continue
             val base = side * XrJoyConSnapshot.STRIDE
             state[base + XrJoyConSnapshot.BUTTONS] = JOYCON_CONNECTED or options or hand.buttons.buttons(now) { orientation.recenter(side) }
-            if (menuOpen || captures[hand.deviceId]?.blocked(PadBridge.LEFT_STICK) != true) {
+            val capture = captures[hand.deviceId]
+            if (capture?.stickReleased() == true) {
+                state[base + XrJoyConSnapshot.BUTTONS] = state[base + XrJoyConSnapshot.BUTTONS] or XrJoyConSnapshot.STICK_RELEASED
+            }
+            if (menuOpen || capture?.blocked(PadBridge.LEFT_STICK) != true) {
                 state[base + XrJoyConSnapshot.STICK_X] = hand.stickX
                 state[base + XrJoyConSnapshot.STICK_Y] = hand.stickY
             }
@@ -199,8 +199,11 @@ internal class XrGamepadInput(
     }
 
     @Synchronized fun key(event: KeyEvent): Boolean {
+        val normalized = JoyCon.normalize(event)
         val side = hybridSide(event.device)
         if (side >= 0) {
+            // A live preference change can route the next repeat or release to PadBridge.
+            if (PadBridge.isControllerKeyEvent(normalized)) captureFor(event.deviceId).suppressKey(normalized, menuOpen)
             if (!resumed || !focused) return true
             val hand = joyCon(event.deviceId, side) ?: return true
             if (JoyCon.vrButton(side, event.scanCode) == 0) return true
@@ -211,7 +214,6 @@ internal class XrGamepadInput(
             }
             return true
         }
-        val normalized = JoyCon.normalize(event)
         if (!isController(normalized.device) || !PadBridge.isControllerKeyEvent(normalized)) return false
         if (auraPuck && captureFor(normalized.deviceId).suppressKey(normalized, menuOpen)) return true
         if (!resumed || !focused) return true
@@ -234,19 +236,25 @@ internal class XrGamepadInput(
         val device = event.device
         val side = hybridSide(device)
         if (side >= 0) {
-            if (!resumed || !focused || !event.isFromSource(InputDevice.SOURCE_JOYSTICK) ||
+            if (!resumed || !event.isFromSource(InputDevice.SOURCE_JOYSTICK) ||
                 event.actionMasked != MotionEvent.ACTION_MOVE) return true
             val hand = joyCon(event.deviceId, side) ?: return true
             val axes = JoyCon.stickAxes(side, device!!, event.source)
-            hand.stick(event.getAxisValue(axes[0]), -event.getAxisValue(axes[1]))
-            captureFor(event.deviceId).suppress(PadBridge.LEFT_STICK, hand.stickX != 0 || hand.stickY != 0, menuOpen)
+            val stick = JoyConControls.stick(event.getAxisValue(axes[0]), -event.getAxisValue(axes[1]))
+            val x = stickValue(stick.x)
+            val y = stickValue(stick.y)
+            captureFor(event.deviceId).suppress(PadBridge.LEFT_STICK, x != 0 || y != 0, menuOpen)
+            if (focused) {
+                hand.stickX = x
+                hand.stickY = y
+            }
             return true
         }
         if (!PadBridge.isControllerMotionEvent(event) || !isController(event.device)) return false
-        if (!resumed || !focused) return true
+        if (!resumed || (!auraPuck && !focused)) return true
         val pad = bridge() ?: return true
         if (!auraPuck) return pad.onMotionEvent(event)
-        return pad.onMotionEvent(event, captureFor(event.deviceId), menuOpen)
+        return pad.onMotionEvent(event, captureFor(event.deviceId), menuOpen, focused)
     }
 
     @Synchronized override fun onInputDeviceAdded(deviceId: Int) {

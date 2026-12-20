@@ -1105,7 +1105,8 @@ private:
         if (joyConsReady) updateMenuPointer(packet);
         else menuPointer_.cancel([&](int action, float x, float y) { callbacks_->menuPointer(action, x, y); });
         auto guestInput = handPacket_;
-        menuInput_.filter(guestInput, packet, menuLifecycle_.capturing(), joyConsReady);
+        menuInput_.filter(guestInput, packet, menuLifecycle_.capturing(), joyConsReady,
+            {(joyCons[0] & kJoyConStickReleased) != 0, (joyCons[kJoyConSnapshotStride] & kJoyConStickReleased) != 0});
         if (!inputAdapter_.publishInput(guestInput)) throw std::runtime_error("Hand input publication failed");
         uint32_t sequence = __atomic_load_n(&tracking_->seq, __ATOMIC_RELAXED);
         __atomic_store_n(&tracking_->seq, sequence | 1u, __ATOMIC_SEQ_CST);

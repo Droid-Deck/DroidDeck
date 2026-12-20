@@ -542,11 +542,15 @@ public final class PadBridge {
         static final int LEFT_TRIGGER = 4, RIGHT_TRIGGER = 8;
         private static final int HAT_LEFT = 16, HAT_RIGHT = 32, HAT_UP = 64, HAT_DOWN = 128;
         private int held, blocked;
+        private boolean stickReleased;
+
+        boolean stickReleased() { return stickReleased; }
         private final BitSet heldKeys = new BitSet();
         private final BitSet blockedKeys = new BitSet();
 
         void capture() {
             blocked = held;
+            stickReleased = false;
             blockedKeys.or(heldKeys);
         }
 
@@ -593,8 +597,12 @@ public final class PadBridge {
         boolean suppress(int control, boolean active, boolean menu) {
             if (active) {
                 held |= control;
-                if (menu) blocked |= control;
+                if (menu) {
+                    blocked |= control;
+                    if (control == LEFT_STICK) stickReleased = false;
+                }
             } else {
+                if (control == LEFT_STICK && blocked(control)) stickReleased = true;
                 held &= ~control;
                 blocked &= ~control;
             }
@@ -607,10 +615,10 @@ public final class PadBridge {
     }
 
     public boolean onMotionEvent(MotionEvent event) {
-        return onMotionEvent(event, null, false);
+        return onMotionEvent(event, null, false, true);
     }
 
-    synchronized boolean onMotionEvent(MotionEvent event, XrCapture capture, boolean menu) {
+    synchronized boolean onMotionEvent(MotionEvent event, XrCapture capture, boolean menu, boolean focused) {
         InputDevice device = event.getDevice();
         if (!isControllerMotionEvent(event, device) || isExcluded(event.getDeviceId())) return false;
         if (event.getAction() != MotionEvent.ACTION_MOVE) return false;
@@ -642,7 +650,7 @@ public final class PadBridge {
             if (hasRight && capture.suppressAxis(KeyEvent.KEYCODE_BUTTON_R2, rt != 0f, menu)) rt = 0f;
             if (capture.suppressHat(KeyEvent.KEYCODE_DPAD_LEFT, KeyEvent.KEYCODE_DPAD_RIGHT, hatX, menu)) hatX = 0f;
             if (capture.suppressHat(KeyEvent.KEYCODE_DPAD_UP, KeyEvent.KEYCODE_DPAD_DOWN, hatY, menu)) hatY = 0f;
-            if (menu) return true;
+            if (menu || !focused) return true;
         }
         int slot = slotFor(device);
         if (slot < 0) return false;

@@ -163,13 +163,13 @@ static void testStickHandoff() {
     MenuInputSuppression filter;
     auto input = droiddeck_xr_input_v2_neutral(1, 1);
     input.flags = DROIDDECK_XR_INPUT_FOCUSED;
-    const auto sample = [&](bool open, float x, float y, bool ready = true) {
+    const auto sample = [&](bool open, float x, float y, bool ready = true, bool released = false) {
         DroidDeckXrTracking packet{};
         auto &hand = packet.hands[0];
         hand.active = ready ? DROIDDECK_XR_JOYCON_ACTIVE : 0;
         hand.stick[0] = x; hand.stick[1] = y;
         hand.buttons = DROIDDECK_XR_STICK_TOUCH;
-        filter.filter(input, packet, open, ready);
+        filter.filter(input, packet, open, ready, {released, false});
         return hand;
     };
     sample(true, 0, 0);
@@ -184,6 +184,9 @@ static void testStickHandoff() {
     assert(sample(false, .8f, 0).stick[0] == 0);
     sample(false, 0, 0);
     assert(sample(false, 0, .8f).stick[1] == .8f);
+    sample(true, .8f, 0);
+    sample(false, 0, 0, false);
+    assert(sample(false, .8f, 0, true, true).stick[0] == .8f);
     sample(true, .8f, 0);
     sample(false, 0, 0);
     assert(sample(false, .8f, 0).stick[0] == .8f);
