@@ -475,6 +475,10 @@ static VKAPI_ATTR void VKAPI_CALL GetPhysicalDeviceProperties2(VkPhysicalDevice 
                                                                VkPhysicalDeviceProperties2 *properties)
 {
     struct instance *inst = instance_from_handle(physical_device);
+    for (VkBaseOutStructure *s = properties->pNext; s; s = s->pNext) {
+        if (s->sType == VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DRM_PROPERTIES_EXT)
+            ((VkPhysicalDeviceDrmPropertiesEXT *)s)->hasRender = VK_FALSE;
+    }
     inst->GetPhysicalDeviceProperties2(physical_device, properties);
     report_limits(&properties->properties, physical_device_gaps(inst, physical_device, NULL));
     report_render_node(properties);
@@ -492,7 +496,10 @@ static VKAPI_ATTR VkResult VKAPI_CALL EnumerateDeviceExtensionProperties(VkPhysi
     struct instance *inst = instance_from_handle(physical_device);
     if (layer_name)
         return inst->EnumerateDeviceExtensionProperties(physical_device, layer_name, count, properties);
-    uint32_t gaps = physical_device_gaps(inst, physical_device, NULL);
+    bool gaps_failed = false;
+    uint32_t gaps = physical_device_gaps(inst, physical_device, &gaps_failed);
+    if (gaps_failed)
+        return VK_ERROR_OUT_OF_HOST_MEMORY;
     VkExtensionProperties extra[3];
     uint32_t extra_count = 0;
     bool extensions_failed = false;

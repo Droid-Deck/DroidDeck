@@ -76,10 +76,13 @@ VkFormat bc_substitute(VkFormat format)
      VK_FORMAT_FEATURE_TRANSFER_DST_BIT | VK_FORMAT_FEATURE_BLIT_SRC_BIT)
 #define BC_USAGE (VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT)
 
-static const struct bc_format *physical_bc(VkPhysicalDevice physical_device, VkFormat format, struct instance **inst)
+static const struct bc_format *physical_bc(VkPhysicalDevice physical_device, VkFormat format, struct instance **inst,
+                                            bool *failed)
 {
     *inst = instance_from_handle(physical_device);
-    if (!(physical_device_gaps(*inst, physical_device, NULL) & GAP_BC))
+    *failed = false;
+    uint32_t gaps = physical_device_gaps(*inst, physical_device, failed);
+    if (*failed || !(gaps & GAP_BC))
         return NULL;
     return find_bc(format);
 }
@@ -88,7 +91,8 @@ VKAPI_ATTR void VKAPI_CALL GetPhysicalDeviceFormatProperties(VkPhysicalDevice ph
                                                              VkFormatProperties *properties)
 {
     struct instance *inst;
-    const struct bc_format *bc = physical_bc(physical_device, format, &inst);
+    bool failed;
+    const struct bc_format *bc = physical_bc(physical_device, format, &inst, &failed);
     inst->GetPhysicalDeviceFormatProperties(physical_device, bc ? bc->substitute : format, properties);
     if (bc) {
         properties->optimalTilingFeatures &= BC_FEATURES;
@@ -101,7 +105,8 @@ VKAPI_ATTR void VKAPI_CALL GetPhysicalDeviceFormatProperties2(VkPhysicalDevice p
                                                               VkFormatProperties2 *properties)
 {
     struct instance *inst;
-    const struct bc_format *bc = physical_bc(physical_device, format, &inst);
+    bool failed;
+    const struct bc_format *bc = physical_bc(physical_device, format, &inst, &failed);
     inst->GetPhysicalDeviceFormatProperties2(physical_device, bc ? bc->substitute : format, properties);
     if (!bc)
         return;
@@ -127,7 +132,10 @@ VKAPI_ATTR VkResult VKAPI_CALL GetPhysicalDeviceImageFormatProperties(
     VkImageUsageFlags usage, VkImageCreateFlags flags, VkImageFormatProperties *properties)
 {
     struct instance *inst;
-    const struct bc_format *bc = physical_bc(physical_device, format, &inst);
+    bool failed;
+    const struct bc_format *bc = physical_bc(physical_device, format, &inst, &failed);
+    if (failed)
+        return VK_ERROR_OUT_OF_HOST_MEMORY;
     if (!bc)
         return inst->GetPhysicalDeviceImageFormatProperties(physical_device, format, type, tiling, usage, flags,
                                                            properties);
@@ -195,7 +203,10 @@ VKAPI_ATTR VkResult VKAPI_CALL GetPhysicalDeviceImageFormatProperties2(
     VkImageFormatProperties2 *properties)
 {
     struct instance *inst;
-    const struct bc_format *bc = physical_bc(physical_device, info->format, &inst);
+    bool failed;
+    const struct bc_format *bc = physical_bc(physical_device, info->format, &inst, &failed);
+    if (failed)
+        return VK_ERROR_OUT_OF_HOST_MEMORY;
     if (!bc)
         return inst->GetPhysicalDeviceImageFormatProperties2(physical_device, info, properties);
     if (info->tiling != VK_IMAGE_TILING_OPTIMAL || (info->usage & ~BC_USAGE))
