@@ -3651,9 +3651,22 @@ static void restore_process(int index) {
   restore_in_place(index);
 }
 
+struct stack_room {
+  uint64_t start, end;
+};
+
+static int guest_mapping(uint64_t start, uint64_t end, struct stack_room room) {
+  // The kernel can keep the restorer's [stack] label. The next save must include
+  // the guest's extra stack pages even if they are a separate, unnamed mapping.
+  if (overlaps(start, end, room.start, room.end)) return 1;
+  for (int v = 0; v < nvmas; v++)
+    if (overlaps(start, end, vmas[v].start, vmas[v].end)) return 1;
+  return 0;
+}
+
 // Every mapping of this process that is not one of the saved process's is the restorer's own: listed for
 // the next save (see load_own_ranges). No libc here beyond syscall(): the process's own is in place.
-static void mark_own_memory(void) {
+static void mark_own_memory(struct stack_room room) {
   size_t size = 16 + (size_t)OWN_MAX * 16;
   long at = syscall(SYS_mmap, 0, size, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
   if ((unsigned long)at > -4096UL) return;
@@ -3677,9 +3690,7 @@ static void mark_own_memory(void) {
         else if (ch >= 'a' && ch <= 'f') range[which] = range[which] * 16 + (uint64_t)(ch - 'a' + 10);
         else which++;
       }
-      int saved = 0;
-      for (int v = 0; v < nvmas && !saved; v++) saved = range[0] < vmas[v].end && range[1] > vmas[v].start;
-      if (!saved && n < OWN_MAX) {
+      if (!guest_mapping(range[0], range[1], room) && n < OWN_MAX) {
         table[1 + 2 * n] = range[0];
         table[2 + 2 * n] = range[1];
         n++;
@@ -3844,6 +3855,7 @@ static void restore_in_place(int index) {
   }
   // The kernel grew the main thread's stack on demand; the restored one is an ordinary mapping of the size
   // it had, so the room it may still grow into is reserved below it (a child forked later would overflow it).
+  struct stack_room extra = {0};
   for (int i = 0; i < nvmas; i++) {
     struct snap_vma *v = &vmas[i];
     if (v->kind != VMA_ANON || strcmp(v->path, "[stack]")) continue;
@@ -3856,6 +3868,7 @@ static void restore_in_place(int index) {
       long got = syscall(SYS_mmap, v->start - room, room, PROT_READ | PROT_WRITE,
                          MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE | MAP_FIXED_NOREPLACE, -1, 0);
       if (got == (long)(v->start - room)) {
+        extra = (struct stack_room){v->start - room, v->start};
         say("stack %llx-%llx may grow by %llu KB", (unsigned long long)v->start, (unsigned long long)v->end,
             (unsigned long long)(room >> 10));
         break;
@@ -3915,7 +3928,7 @@ static void restore_in_place(int index) {
   }
   if (p->rewatch_addr) ((void (*)(void))p->rewatch_addr)();
   if (p->shift_addr) ((int (*)(int64_t, int64_t))p->shift_addr)(clock_shift[0], clock_shift[1]);
-  mark_own_memory();
+  mark_own_memory(extra);
   // glibc's own idea of the break, made the kernel's (raised above the saved heap at the start, see
   // raise_break()): its heap then grows from there as from a foreign sbrk, and shrinks only what it grew.
   if (kernel_break)
