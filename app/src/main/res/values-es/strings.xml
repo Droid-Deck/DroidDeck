@@ -3561,6 +3561,12 @@
     <string name="storage_never_played">Nunca jugado</string>
     <string name="storage_game_parts">Juego %1$s · datos %2$s</string>
     <string name="storage_uninstall">Desinstalar</string>
+    <string name="storage_compress">Comprimir</string>
+    <string name="storage_uncompress">Descomprimir</string>
+    <string name="storage_compressed">Comprimido, se descomprime al iniciar</string>
+    <string name="storage_compressing">Comprimiendo %1$s… %2$d%%</string>
+    <string name="storage_uncompressing">Descomprimiendo %1$s… %2$d%%</string>
+    <string name="storage_unpack_no_space">Espacio libre insuficiente: descomprimir necesita unos %1$s</string>
     <string name="storage_games_note">Desinstalar abre el diálogo de Steam para que Steam lo registre. Para mover un juego a la tarjeta SD, usa Steam › Ajustes › Almacenamiento.</string>
     <string name="storage_uninstall_title">¿Desinstalar %1$s?</string>
     <string name="storage_uninstall_body">Steam se abre y te pide confirmación. Esto libera los %1$s del juego. Su prefijo se queda hasta que limpies los restos, y las partidas guardadas en Steam Cloud siguen en tu cuenta.</string>

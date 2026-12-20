@@ -3530,6 +3530,12 @@
     <string name="storage_never_played">कभी नहीं खेला</string>
     <string name="storage_game_parts">गेम %1$s · डेटा %2$s</string>
     <string name="storage_uninstall">अनइंस्टॉल करें</string>
+    <string name="storage_compress">संपीड़ित करें</string>
+    <string name="storage_uncompress">असंपीड़ित करें</string>
+    <string name="storage_compressed">संपीड़ित, शुरू होने पर खुल जाता है</string>
+    <string name="storage_compressing">%1$s संपीड़ित हो रहा है… %2$d%%</string>
+    <string name="storage_uncompressing">%1$s असंपीड़ित हो रहा है… %2$d%%</string>
+    <string name="storage_unpack_no_space">पर्याप्त खाली जगह नहीं है: असंपीड़ित करने में लगभग %1$s चाहिए</string>
     <string name="storage_games_note">अनइंस्टॉल करने पर Steam विंडो खुलती है ताकि Steam इसे दर्ज करे। गेम को SD कार्ड पर ले जाने के लिए Steam › सेटिंग › स्टोरेज इस्तेमाल करें।</string>
     <string name="storage_uninstall_title">%1$s अनइंस्टॉल करें?</string>
     <string name="storage_uninstall_body">Steam खुलेगा और पुष्टि माँगेगा। इससे गेम की %1$s खाली होती है। अवशेष साफ़ करने तक प्रीफ़िक्स बना रहता है, और Steam Cloud सेव आपके खाते में रहते हैं।</string>

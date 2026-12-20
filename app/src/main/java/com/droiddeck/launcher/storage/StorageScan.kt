@@ -28,6 +28,7 @@ class GameUsage(
     val sized: Boolean get() = game >= 0
     val data: Long get() = prefix + shaders + workshop.coerceAtLeast(0)
     val total: Long get() = game.coerceAtLeast(0) + data
+    val packed: Boolean = gameDir != null && GamePack.packed(gameDir)
 
     fun withSizes(game: Long, workshop: Long) = GameUsage(
         appId, name, art, library, internal, lastPlayed, game, prefix, shaders, workshop, shaderDirs, x64, prefixDir, gameDir, workshopDir, sizeKey,

@@ -238,18 +238,22 @@ object StorageState {
         }, "storage-remove-tool").start()
     }
 
-    private fun act(context: Context, name: String, action: (Context, StorageReport) -> Boolean, onDone: (Long?) -> Unit = {}) {
+    private fun act(
+        context: Context, name: String, action: (Context, StorageReport) -> Boolean, onDone: (Long?) -> Unit = {},
+        volume: File? = null, measure: Boolean = true,
+    ) {
         if (busy || SessionState.running) { onDone(null); return }
         val app = context.applicationContext
         appContext = app
         cleaning = true
         lastError = null
         Thread({
-            val before = freeBytes(app)
+            val free = { volume?.let { v -> runCatching { StatFs(v.path).availableBytes }.getOrDefault(0L) } ?: freeBytes(app) }
+            val before = free()
             val fresh = runCatching { scan(app) }.getOrNull()
             val done = fresh != null && !SessionState.running &&
                 runCatching { action(app, fresh) }.onFailure { Log.w(TAG, "$name failed", it); main.post { lastError = it.message } }.getOrDefault(false)
-            val freed = if (done) (freeBytes(app) - before).coerceAtLeast(0) else null
+            val freed = if (done && measure) (free() - before).coerceAtLeast(0) else null
             Log.i(TAG, "$name: freed $freed bytes")
             main.post { progress = null }
             finish(app, freed, onDone)
@@ -269,6 +273,30 @@ object StorageState {
             false
         }
     }, onDone)
+
+    fun packGame(context: Context, game: GameUsage) = gamePack(context, game, pack = true)
+
+    fun unpackGame(context: Context, game: GameUsage) = gamePack(context, game, pack = false)
+
+    private fun gamePack(context: Context, game: GameUsage, pack: Boolean) {
+        val dir = game.gameDir ?: return
+        act(context, (if (pack) "pack-" else "unpack-") + game.appId, { app, fresh ->
+            val current = fresh.games.firstOrNull { it.appId == game.appId && it.x64 == game.x64 && it.gameDir == dir } ?: return@act false
+            val build = GamePack.build(dir, current.appId)
+            val step = if (pack) R.string.storage_compressing else R.string.storage_uncompressing
+            val shown = { pct: Int -> main.post { progress = app.getString(step, current.name, pct) }; Unit }
+            val stop = { SessionState.running }
+            try {
+                if (pack) GamePack.pack(dir, build, stop, { place ->
+                    synchronized(SessionState.startLock) { !SessionState.running && run { place(); true } }
+                }, shown) > 0
+                else GamePack.unpack(dir, build, stop, shown)
+            } catch (e: GamePack.NoSpace) {
+                main.post { lastError = app.getString(R.string.storage_unpack_no_space, format(e.needed)) }
+                false
+            }
+        }, volume = dir, measure = pack)
+    }
 
     fun clearShaders(context: Context, appId: Int, x64: Boolean = false) = act(context, "shaders-$appId", { _, fresh ->
         val dirs = fresh.games.firstOrNull { it.appId == appId && it.x64 == x64 }?.shaderDirs.orEmpty()

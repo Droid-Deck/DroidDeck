@@ -1,0 +1,21 @@
+#!/bin/bash
+# Restores a game the Storage page compressed (GamePack.kt) before its compat tool starts it. Files that exist are kept
+# when Steam changed the build since the pack (an update wrote them) and replaced otherwise.
+set -o pipefail
+dir=${1:-${STEAM_COMPAT_INSTALL_PATH:-}}
+archive="$dir/.droiddeck-packed.tar.zst"
+info="$dir/.droiddeck-packed.json"
+[ -n "$dir" ] && [ -f "$archive" ] || exit 0
+app=${SteamAppId:-${STEAM_COMPAT_APP_ID:-0}}
+packed=$(sed -n 's/.*"build" *: *"\([0-9]*\)".*/\1/p' "$info" 2>/dev/null)
+now=$(sed -n 's/^[[:space:]]*"buildid"[[:space:]]*"\([0-9]*\)".*/\1/p' "$dir/../../appmanifest_$app.acf" 2>/dev/null | head -n 1)
+keep=--skip-old-files
+[ -n "$packed" ] && [ "$packed" = "$now" ] && keep=--overwrite
+echo "droiddeck: unpacking the compressed game in $dir" >&2
+if zstd -dcq -- "$archive" | tar -xf - -C "$dir" "$keep" --no-same-owner; then
+  rm -f -- "$archive" "$info"
+  echo "droiddeck: unpacked $dir" >&2
+else
+  echo "droiddeck: unpacking $dir failed; its archive stays for the next start or the Storage page" >&2
+fi
+exit 0

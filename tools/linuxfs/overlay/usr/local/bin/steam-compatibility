@@ -493,6 +493,13 @@ dd_directaudio() {
 }
 """
 
+# Steam refuses a launch whose executable is missing, so a game the Storage page compressed keeps its executables and
+# its other files come back here, before the game starts.
+DD_UNPACK_GAME = """case $verb in
+  run | waitforexitandrun) [ ! -x /usr/local/bin/droiddeck-unpack-game ] || /usr/local/bin/droiddeck-unpack-game ;;
+esac
+"""
+
 LAUNCHER_SH = """#!/bin/bash
 verb=$1; shift
 steam_root=${STEAM_COMPAT_CLIENT_INSTALL_PATH:-${XDG_DATA_HOME:-$HOME/.local/share}/Steam}
@@ -549,7 +556,7 @@ LAUNCHER_TEMPLATE = LAUNCHER_SH
 
 def launcher_sh(sources=SOURCES):
     return (LAUNCHER_TEMPLATE % " ".join('"%s"' % n for n in sources)).replace(
-        "verb=$1; shift", "verb=$1; shift\n" + DD_DRIVER_QUERY_SKIP + DD_DESKTOP_GPU_SETUP + DD_DIRECTAUDIO_SETUP + DD_GAME_CPUS_SETUP + DD_IDTECH3_SETUP
+        "verb=$1; shift", "verb=$1; shift\n" + DD_UNPACK_GAME + DD_DRIVER_QUERY_SKIP + DD_DESKTOP_GPU_SETUP + DD_DIRECTAUDIO_SETUP + DD_GAME_CPUS_SETUP + DD_IDTECH3_SETUP
         + DD_VACDIAG_SETUP + DD_COMPONENTS_SETUP + DD_LIBPATH_SETUP + DD_STORE_SETUP + DD_ANTICHEAT_SETUP, 1)
 
 
@@ -606,7 +613,7 @@ dd_run ${DD_TASKSET:-} /usr/local/bin/droiddeck-game-env "$DD_STORE_PROTON" "$ve
 def extra_wrapper_sh(entry_point):
     return (EXTRA_WRAPPER_SH % (entry_point, entry_point)).replace(
         'here=$(dirname "$0")',
-        'here=$(dirname "$0")\n' + DD_ANTICHEAT_SETUP + DD_BIONIC_PROOT_FALLBACK + DD_DRIVER_QUERY_SKIP + DD_DESKTOP_GPU_SETUP + DD_DIRECTAUDIO_SETUP + DD_GAME_CPUS_SETUP
+        'here=$(dirname "$0")\n' + DD_UNPACK_GAME + DD_ANTICHEAT_SETUP + DD_BIONIC_PROOT_FALLBACK + DD_DRIVER_QUERY_SKIP + DD_DESKTOP_GPU_SETUP + DD_DIRECTAUDIO_SETUP + DD_GAME_CPUS_SETUP
         + DD_IDTECH3_SETUP + DD_VACDIAG_SETUP + DD_COMPONENTS_SETUP + DD_LIBPATH_SETUP + DD_STORE_SETUP, 1)
 
 
@@ -652,7 +659,7 @@ verb=$1; shift
 case $verb in
   getcompatpath | getnativepath) printf '%s\\n' "$1"; exit 0 ;;
 esac
-""" + DD_DESKTOP_GPU_SETUP + DD_GAME_CPUS_SETUP + """
+""" + DD_UNPACK_GAME + DD_DESKTOP_GPU_SETUP + DD_GAME_CPUS_SETUP + """
 dd_game_cpus
 if [ -x /usr/local/bin/droiddeck-steamvr-flat ] && /usr/local/bin/droiddeck-steamvr-flat "$verb"; then
   exec /usr/local/bin/droiddeck-steamvr-game ${DD_TASKSET:-} /usr/local/bin/droiddeck-fex steam "$verb" "$@"

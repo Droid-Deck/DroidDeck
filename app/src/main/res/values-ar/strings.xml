@@ -3654,6 +3654,12 @@
     <string name="storage_never_played">لم تُلعب قط</string>
     <string name="storage_game_parts">اللعبة %1$s · البيانات %2$s</string>
     <string name="storage_uninstall">إلغاء التثبيت</string>
+    <string name="storage_compress">ضغط</string>
+    <string name="storage_uncompress">فك الضغط</string>
+    <string name="storage_compressed">مضغوطة، تُفك عند بدء التشغيل</string>
+    <string name="storage_compressing">جارٍ ضغط %1$s… %2$d%%</string>
+    <string name="storage_uncompressing">جارٍ فك ضغط %1$s… %2$d%%</string>
+    <string name="storage_unpack_no_space">المساحة الحرة غير كافية: فك الضغط يحتاج نحو %1$s</string>
     <string name="storage_games_note">إلغاء التثبيت يفتح نافذة Steam ليُسجّل Steam العملية. لنقل لعبة إلى بطاقة SD استخدم Steam › الإعدادات › التخزين.</string>
     <string name="storage_uninstall_title">إلغاء تثبيت %1$s؟</string>
     <string name="storage_uninstall_body">يفتح Steam ويطلب التأكيد. هذا يحرر %1$s الخاصة باللعبة. تبقى البادئة حتى تنظّف البقايا، وتبقى حفظات Steam Cloud في حسابك.</string>

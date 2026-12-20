@@ -1,0 +1,120 @@
+package com.droiddeck.launcher.storage
+
+import org.junit.Assert.assertArrayEquals
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Assert.fail
+import org.junit.Rule
+import org.junit.Test
+import org.junit.rules.TemporaryFolder
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import java.io.File
+import java.io.InterruptedIOException
+import kotlin.random.Random
+
+@RunWith(RobolectricTestRunner::class)
+class GamePackTest {
+    @get:Rule val tmp = TemporaryFolder()
+
+    private val elf = byteArrayOf(0x7f, 'E'.code.toByte(), 'L'.code.toByte(), 'F'.code.toByte(), 2, 1, 1)
+
+    private fun game(build: String = "100"): File {
+        val apps = tmp.newFolder("steamapps")
+        File(apps, "appmanifest_42.acf").writeText("\"AppState\"\n{\n\t\"appid\"\t\t\"42\"\n\t\"buildid\"\t\t\"$build\"\n}\n")
+        val dir = File(apps, "common/Game").apply { mkdirs() }
+        File(dir, "Game.exe").writeBytes(byteArrayOf(0x4d, 0x5a, 1, 2))
+        File(dir, "data/sub").mkdirs()
+        File(dir, "data/a.bin").writeBytes(Random(1).nextBytes(300_000))
+        File(dir, "data/sub/b.txt").writeText("level ".repeat(5000))
+        File(dir, "data/empty").mkdirs()
+        File(dir, "launcher.so").writeBytes(elf)
+        File(dir, "engine.dll").writeBytes(Random(2).nextBytes(4096))
+        return dir
+    }
+
+    private fun snapshot(dir: File): Map<String, List<Byte>> =
+        dir.walkTopDown().filter { it.isFile }.associate { it.relativeTo(dir).invariantSeparatorsPath to it.readBytes().toList() }
+
+    @Test
+    fun aPackedGameKeepsItsFoldersAndLaunchersAndComesBackWhole() {
+        val dir = game()
+        val before = snapshot(dir)
+        val packed = GamePack.pack(dir, GamePack.build(dir, 42))
+        assertTrue(packed > 300_000)
+        assertTrue(GamePack.packed(dir))
+        assertTrue(File(dir, "Game.exe").isFile)
+        assertTrue(File(dir, "launcher.so").isFile)
+        assertFalse(File(dir, "data/a.bin").exists())
+        assertFalse(File(dir, "engine.dll").exists())
+        assertTrue(File(dir, "data/sub").isDirectory)
+        assertTrue(File(dir, "data/empty").isDirectory)
+        assertTrue(File(dir, GamePack.ARCHIVE).length() < 330_000)
+
+        assertTrue(GamePack.unpack(dir, GamePack.build(dir, 42)))
+        assertFalse(GamePack.packed(dir))
+        assertFalse(File(dir, GamePack.INFO).exists())
+        assertEquals(before, snapshot(dir))
+    }
+
+    @Test
+    fun anUpdateWrittenWhilePackedWinsAndALeftoverFromACutUnpackDoesNot() {
+        val dir = game()
+        val original = File(dir, "data/a.bin").readBytes()
+        GamePack.pack(dir, "100")
+        File(dir, "data/a.bin").writeText("partial")
+        GamePack.unpack(dir, "100")
+        assertArrayEquals(original, File(dir, "data/a.bin").readBytes())
+
+        GamePack.pack(dir, "100")
+        File(dir, "data/a.bin").writeText("updated")
+        GamePack.unpack(dir, "101")
+        assertEquals("updated", File(dir, "data/a.bin").readText())
+        assertEquals("level ".repeat(5000), File(dir, "data/sub/b.txt").readText())
+    }
+
+    @Test
+    fun aDroppedCommitLeavesTheGameAsItWas() {
+        val dir = game()
+        val before = snapshot(dir)
+        try {
+            GamePack.pack(dir, "100", commit = { false })
+            fail("pack should stop")
+        } catch (_: InterruptedIOException) {
+        }
+        assertEquals(before, snapshot(dir))
+        assertEquals(listOf("Game.exe", "data", "engine.dll", "launcher.so"), dir.list()!!.sorted())
+    }
+
+    @Test
+    fun aCancelledPackLeavesNoArchive() {
+        val dir = game()
+        try {
+            GamePack.pack(dir, "100", cancelled = { true })
+            fail("pack should stop")
+        } catch (_: InterruptedIOException) {
+        }
+        assertFalse(GamePack.packed(dir))
+        assertEquals(listOf("Game.exe", "data", "engine.dll", "launcher.so"), dir.list()!!.sorted())
+    }
+
+    @Test
+    fun launchFilesStay() {
+        val dir = tmp.newFolder("g")
+        fun file(name: String, bytes: ByteArray = byteArrayOf(1, 2, 3, 4)) = File(dir, name).apply { writeBytes(bytes) }
+        assertTrue(GamePack.stays(file("Game.EXE")))
+        assertTrue(GamePack.stays(file("start.sh")))
+        assertTrue(GamePack.stays(file("game.x86_64")))
+        assertTrue(GamePack.stays(file("game", elf)))
+        assertFalse(GamePack.stays(file("data.pak")))
+        assertFalse(GamePack.stays(file("tiny", byteArrayOf(0x7f))))
+    }
+
+    @Test
+    fun theBuildComesFromTheLibraryManifest() {
+        val dir = game("12345")
+        assertEquals("12345", GamePack.build(dir, 42))
+        assertEquals(null, GamePack.build(dir, 7))
+    }
+}
