@@ -29,7 +29,7 @@ class LosslessTest {
         flag.delete()
     }
 
-    @Test fun watchCacheReportsOnlyANewCacheUntilStopped() {
+    @Test fun watchCacheReportsOnlyANewOrRebuiltCacheUntilStopped() {
         val prefs = context.getSharedPreferences("lossless", Context.MODE_PRIVATE)
         var changes = 0
         val stop = Lossless.watchCache(context) { changes++ }
@@ -39,10 +39,13 @@ class LosslessTest {
         prefs.edit().putString("id", "new").commit()
         shadowOf(Looper.getMainLooper()).idle()
         assertEquals(1, changes)
+        prefs.edit().putInt("cacheBuilds", 1).commit()
+        shadowOf(Looper.getMainLooper()).idle()
+        assertEquals(2, changes)
         stop()
         prefs.edit().putString("id", "newer").commit()
         shadowOf(Looper.getMainLooper()).idle()
-        assertEquals(1, changes)
+        assertEquals(2, changes)
     }
 
     @Test fun nothingIsOwnedOrReadyUntilTheSessionSaysSo() {
