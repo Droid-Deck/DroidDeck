@@ -937,13 +937,16 @@ class ComponentUpdatesTest {
         assertTrue(ComponentsManager.applyQueued(context).isEmpty())
         assertEquals("original", dll.readText())
       }
+      assertFalse(ComponentsManager.replaceUnlessQueued(context, tool.name) { error("discarded queued swap") })
       assertEquals(1, ComponentsManager.applyQueued(context).size)
       assertEquals("selected", dll.readText())
+      assertTrue(ComponentsManager.replaceUnlessQueued(context, tool.name) { true })
       ComponentsManager.reserveGuestTools().use {
         ComponentsManager.restore(context, tool.name, "vkd3d", "build")
         assertEquals("selected", dll.readText())
         assertTrue(ComponentsManager.applyQueued(context).isEmpty())
       }
+      assertFalse(ComponentsManager.replaceUnlessQueued(context, tool.name) { error("discarded queued restore") })
       assertEquals(1, ComponentsManager.applyQueued(context).size)
       assertEquals("original", dll.readText())
       ComponentsManager.setGameComponent(context, "581320", "vkd3d", "selected.wcp") { false }

@@ -712,6 +712,9 @@ class SessionService : Service() {
         val size = SessionState.outputSize
         val guest = ArrayList<String>()
         val steamHere = SessionState.mode == MODE_STEAM || SessionState.mode == MODE_DESKTOP
+        // The frontend may have resumed before the previous guest released its tools.
+        if (restoreFrom == null) runCatching { ComponentsManager.applyQueued(this) }
+            .onFailure { Log.w(TAG, "queued component changes", it) }
         runCatching { SessionEvents.step("components-xbox") { XboxBackCompatComponents.ensure(this) } }
             .onSuccess { if (it != null) Log.i(TAG, it) }
             .onFailure { Log.w(TAG, "original Xbox components", it) }

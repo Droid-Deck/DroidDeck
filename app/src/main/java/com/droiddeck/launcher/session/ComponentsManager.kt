@@ -1092,6 +1092,12 @@ object ComponentsManager {
         }
     }
 
+    internal fun replaceUnlessQueued(context: Context, dirName: String, place: () -> Boolean): Boolean = synchronized(lock) {
+      // The old tree disappears briefly during replacement. A queue drain must not see that gap.
+      val queued = loadState(context).optJSONObject("queued")?.optJSONObject(safeName(dirName))
+      guestTools.isEmpty() && (queued?.length() ?: 0) == 0 && place()
+    }
+
     fun forgetProton(context: Context, dirName: String): Boolean = synchronized(lock) {
         val id = safeName(dirName)
         if (protons(context).any { it.id == id }) return true

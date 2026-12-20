@@ -236,7 +236,8 @@ object ExperimentalProtons {
             if (Files.isRegularFile(settings.toPath(), java.nio.file.LinkOption.NOFOLLOW_LINKS)) {
                 settings.copyTo(ownFile(tree, USER_SETTINGS))
             }
-            if (!placeTree(tree, tools, name, forget)) return context.getString(R.string.xproton_place_failed)
+            val placed = ComponentsManager.replaceUnlessQueued(context, name) { placeTree(tree, tools, name, forget) }
+            if (!placed) return context.getString(R.string.xproton_place_failed)
 
             onProgress(context.getString(R.string.pextra_installing, name), -1)
             runGuest(context, listOf("steam-compatibility", "/root/.local/share/Steam"))
