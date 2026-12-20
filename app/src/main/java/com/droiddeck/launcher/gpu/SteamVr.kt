@@ -37,7 +37,7 @@ object SteamVr {
     }.getOrDefault(Status.UNAVAILABLE)
 
     fun run(context: Context, action: String): Boolean = runCatching {
-        require(action in setOf("install", "start", "stop"))
+        require(action in setOf("install", "start", "start-android-xr", "stop"))
         succeeded(action, AgentGuest.call(context, JSONObject().put("kind", "vr").put("action", action), ACTION_TIMEOUT_MS))
     }.getOrDefault(false)
 

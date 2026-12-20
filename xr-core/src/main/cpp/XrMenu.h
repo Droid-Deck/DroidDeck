@@ -124,7 +124,8 @@ public:
     void filter(DroidDeckXrInputV2 &input, DroidDeckXrTracking &tracking, bool open, bool controlsReady = true,
                 std::array<bool, 2> stickReleased = {}, std::array<MenuActionValidity, 2> actions = {}) {
         if (generation_ != input.session_generation || epoch_ != input.origin_epoch) {
-            held_ = buttons_ = {};
+            held_ = buttons_ = seen_ = seenButtons_ = {};
+            sources_ = {};
             wasOpen_ = false;
             generation_ = input.session_generation; epoch_ = input.origin_epoch;
         }
@@ -142,7 +143,20 @@ public:
             auto &optical = input.hands[side];
             const bool joyCon = hand.active == DROIDDECK_XR_JOYCON_ACTIVE;
             const auto valid = joyCon ? MenuActionValidity{true, true, true, ~0u} : actions[side];
+            const auto source = joyCon ? JoyCon : (input.flags & DROIDDECK_XR_INPUT_HAND_MODE)
+                ? (optical.status_bits ? Optical : None)
+                : (hand.active || hand.trigger || hand.squeeze || valid.trigger || valid.squeeze || valid.stick || valid.buttons ? Controller : None);
+            if (source != None && source != sources_[side]) {
+                sources_[side] = source;
+                held_[side] = buttons_[side] = seen_[side] = seenButtons_[side] = 0;
+            }
+            // Previously bound actions need a real release even if inactive throughout the menu.
+            if (capture) {
+                held_[side] |= seen_[side];
+                buttons_[side] |= seenButtons_[side];
+            }
             const auto suppress = [&](float &value, uint32_t bit, bool canRelease) {
+                if (canRelease) seen_[side] |= bit;
                 if (std::isfinite(value) && std::abs(value) <= .25f) {
                     if (canRelease) held_[side] &= ~bit;
                 } else if (capture) held_[side] |= bit;
@@ -151,6 +165,8 @@ public:
             };
             suppress(hand.trigger, 1, valid.trigger);
             suppress(hand.squeeze, 2, valid.squeeze);
+            if (valid.stick) seen_[side] |= 4u;
+            seenButtons_[side] |= valid.buttons & ~DROIDDECK_XR_JOYCON_6DOF;
             const float x = hand.stick[0], y = hand.stick[1];
             // Android can observe a physical center between two focused XR frames.
             if (!open && joyCon && stickReleased[side]) held_[side] &= ~4u;
@@ -165,7 +181,7 @@ public:
                 hand.stick[0] = hand.stick[1] = 0;
                 hand.buttons &= ~DROIDDECK_XR_STICK_TOUCH;
             }
-            if (!hand.active) {
+            if (!hand.active && (input.flags & DROIDDECK_XR_INPUT_HAND_MODE)) {
                 const auto ready = [&](uint32_t bit, uint32_t active) {
                     return (optical.ready_bits & bit) && (optical.status_bits & active);
                 };
@@ -184,7 +200,9 @@ public:
     }
 
 private:
-    std::array<uint32_t, 2> held_{}, buttons_{};
+    enum Source { None, Controller, Optical, JoyCon };
+    std::array<Source, 2> sources_{};
+    std::array<uint32_t, 2> held_{}, buttons_{}, seen_{}, seenButtons_{};
     bool wasOpen_ = false;
     uint64_t generation_ = 0, epoch_ = 0;
 };

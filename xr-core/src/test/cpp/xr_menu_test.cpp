@@ -165,6 +165,12 @@ static void testInactiveActions() {
         filter.filter(input, packet, open, true, {}, actions);
         return hand;
     };
+    sample(false, {true, false, true, primary}, false);
+    sample(true, {}, false);
+    sample(false, {}, false);
+    const auto recovered = sample(false, all, true);
+    assert(!recovered.trigger && !recovered.stick[1] && recovered.squeeze == 1 && recovered.buttons == secondary);
+    sample(false, all, false);
     sample(true, all, true);
     sample(false, {false, true, false, secondary}, false);
     auto held = sample(false, all, true);
@@ -176,6 +182,37 @@ static void testInactiveActions() {
     sample(false, {true, false, true, primary}, false);
     held = sample(false, all, true);
     assert(held.trigger == 1 && !held.squeeze && held.stick[1] == 1 && held.buttons == primary);
+}
+
+static void testOpticalHandoff() {
+    MenuInputSuppression filter;
+    const auto sample = [&](bool open, bool ready, float pinch) {
+        auto input = droiddeck_xr_input_v2_neutral(1, 1);
+        input.flags = DROIDDECK_XR_INPUT_FOCUSED | DROIDDECK_XR_INPUT_HAND_MODE;
+        auto &hand = input.hands[0];
+        if (ready) {
+            hand.status_bits = DROIDDECK_XR_PINCH_ACTIVE;
+            hand.ready_bits = DROIDDECK_XR_PINCH;
+            hand.pinch = pinch;
+        }
+        DroidDeckXrTracking packet{};
+        filter.filter(input, packet, open);
+        return hand.pinch;
+    };
+    sample(false, true, 0);
+    sample(true, false, 0);
+    sample(false, false, 0);
+    assert(sample(false, true, 1) == 0);
+    sample(false, true, 0);
+    assert(sample(false, true, 1) == 1);
+    sample(true, true, 1);
+    sample(false, false, 0);
+    DroidDeckXrTracking packet{};
+    packet.hands[0].active = DROIDDECK_XR_JOYCON_ACTIVE;
+    auto input = droiddeck_xr_input_v2_neutral(1, 1);
+    input.flags = DROIDDECK_XR_INPUT_FOCUSED;
+    filter.filter(input, packet, false);
+    assert(sample(false, true, 1) == 1);
 }
 
 static void testInputSuppression() {
@@ -299,5 +336,5 @@ static void testJoyConRayUsesExistingPose() {
 
 int main() {
     testGeometry(); testPointer(); testDelayedDetach(); testMenuTimeout(); testGripLoss(); testInactiveActions();
-    testInputSuppression(); testStickHandoff(); testJoyConRayUsesExistingPose();
+    testInputSuppression(); testOpticalHandoff(); testStickHandoff(); testJoyConRayUsesExistingPose();
 }

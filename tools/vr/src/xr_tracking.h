@@ -44,7 +44,8 @@ struct DroidDeckXrTracking {
 
 static_assert(sizeof(DroidDeckXrTracking) == 296, "XR tracking IPC layout");
 
-inline constexpr uint32_t DROIDDECK_ANDROID_XR_ACTIVE = 3u;
+inline constexpr uint32_t DROIDDECK_ANDROID_XR_LEGACY_ACTIVE = 3u;
+inline constexpr uint32_t DROIDDECK_ANDROID_XR_ACTIVE = 4u;
 
 namespace droiddeck::xr {
 // Joy-Con poses are orientation-only. The upper 28 flag bits carry IMU age in
@@ -63,6 +64,10 @@ inline int64_t joyConSampleTime(const DroidDeckXrTracking &tracking, int hand) {
 }
 
 inline bool isAndroidXr(const DroidDeckXrTracking &tracking) {
+    return tracking.active == DROIDDECK_ANDROID_XR_LEGACY_ACTIVE || tracking.active == DROIDDECK_ANDROID_XR_ACTIVE;
+}
+
+inline bool usesGuestClock(const DroidDeckXrTracking &tracking) {
     return tracking.active == DROIDDECK_ANDROID_XR_ACTIVE;
 }
 }

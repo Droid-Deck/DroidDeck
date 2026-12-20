@@ -43,7 +43,7 @@ struct CaptureSlot {
     VkFence fence{};
     uint64_t uses{};
     bool busy{}, queued{};
-    bool androidXr{};
+    bool guestClock{};
     DroidDeckXrFrameHeader header{};
     ~CaptureSlot() { Clear(); }
     void Clear() {
@@ -219,7 +219,7 @@ struct Swapchain {
             if (result == VK_SUCCESS && !gpu) result = d.InvalidateMappedMemoryRanges(d.handle, 1, &range);
             int64_t invalidated = XrTrackingFile::Now();
             bool posted = false;
-            if (result == VK_SUCCESS && XrTrackingFile::Now(slot->androidXr) - header.captured_ns < 200000000LL) {
+            if (result == VK_SUCCESS && XrTrackingFile::Now(slot->guestClock) - header.captured_ns < 200000000LL) {
                 if (gpu) {
                     uint32_t flags = (format == VK_FORMAT_B8G8R8A8_UNORM || format == VK_FORMAT_B8G8R8A8_SRGB) ? XR_GPU_BGRA : 0;
                     if (!gpuSender.Post(header, static_cast<uint32_t>(slot - slots.data()), flags)) result = VK_ERROR_DEVICE_LOST;
@@ -278,12 +278,12 @@ struct Swapchain {
         failed = true; slot.busy = false;
         return result;
     }
-    bool Header(DroidDeckXrFrameHeader &header, bool &androidXr) {
+    bool Header(DroidDeckXrFrameHeader &header, bool &guestClock) {
         DroidDeckXrTracking latest{};
         if (!tracking.Read(&latest) || !XrTrackingFile::Fresh(latest)) return false;
-        androidXr = droiddeck::xr::isAndroidXr(latest);
+        guestClock = droiddeck::xr::usesGuestClock(latest);
         DroidDeckXrTracking packet = latest;
-        if (!androidXr) {
+        if (!droiddeck::xr::isAndroidXr(latest)) {
             if (latched && XrTrackingFile::Fresh(previous)) packet = previous;
             previous = latest; latched = true;
             latch.Write(latest);
@@ -293,7 +293,7 @@ struct Swapchain {
         header.width = extent.width; header.height = extent.height;
         header.bytes = extent.width * extent.height * 4;
         header.color_space = DROIDDECK_XR_COLOR_SRGB_RGBA8;
-        header.frame_id = ++frame; header.captured_ns = XrTrackingFile::Now(androidXr);
+        header.frame_id = ++frame; header.captured_ns = XrTrackingFile::Now(guestClock);
         for (int eye = 0; eye < 2; eye++) {
             const auto &pose = packet.eyes[eye].pose;
             const float x = pose.orientation[0], y = pose.orientation[1], z = pose.orientation[2], w = pose.orientation[3];
@@ -331,7 +331,7 @@ struct Swapchain {
         if (!selected) return VK_SUCCESS;
         auto &slot = *selected;
         DroidDeckXrFrameHeader header{};
-        if (!Header(header, slot.androidXr)) { std::lock_guard<std::mutex> lock(sendMutex); slot.busy = false; return VK_SUCCESS; }
+        if (!Header(header, slot.guestClock)) { std::lock_guard<std::mutex> lock(sendMutex); slot.busy = false; return VK_SUCCESS; }
         auto &command = slot.command;
         auto &buffer = slot.buffer;
         auto &fence = slot.fence;

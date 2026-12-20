@@ -266,7 +266,7 @@ class DirectMode : public IVRDriverDirectModeComponent {
 public:
     void ConfigureXr(const DroidDeckXrTracking &tracking) {
         xrWidth_ = tracking.eyes[0].width * 2; xrHeight_ = tracking.eyes[0].height;
-        androidXr_ = droiddeck::xr::isAndroidXr(tracking);
+        guestClock_ = droiddeck::xr::usesGuestClock(tracking);
         for (int eye = 0; eye < 2; eye++) eyeToHead_[eye] = XrEyeToHead(tracking.head, tracking.eyes[eye].pose);
     }
     struct Set {
@@ -360,7 +360,7 @@ public:
 
     void Present(SharedTextureHandle_t sync) override {
         frames_++;
-        frame_.render.frame_id = frames_; frame_.render.captured_ns = XrTrackingFile::Now(androidXr_);
+        frame_.render.frame_id = frames_; frame_.render.captured_ns = XrTrackingFile::Now(guestClock_);
         frame_.layers = layerInFrame_;
         if (layerInFrame_) droiddeck::Presenter::Submit(frame_);
         if (layerInFrame_ != lastLayerCount_) {
@@ -402,7 +402,7 @@ private:
     int layerInFrame_ = 0, lastLayerCount_ = -1;
     droiddeck::EyeFrame frame_{};
     uint32_t xrWidth_ = 0, xrHeight_ = 0;
-    bool androidXr_ = false;
+    bool guestClock_ = false;
     HmdMatrix34_t eyeToHead_[2]{};
 };
 
@@ -1157,7 +1157,8 @@ public:
             Log("%s controller inputs cleared: error=%d", right_ ? "right" : "left", int(error));
     }
 
-    void UpdateXr(const DroidDeckXrHand &hand, int64_t predicted, const XrTouchInput *bridge = nullptr, bool inferredPosition = false) {
+    void UpdateXr(const DroidDeckXrHand &hand, int64_t predicted, const XrTouchInput *bridge = nullptr, bool inferredPosition = false,
+                  int64_t now = XrTrackingFile::Now()) {
         if (id_ == k_unTrackedDeviceIndexInvalid) return;
         DriverPose_t pose{};
         pose.qWorldFromDriverRotation.w = pose.qDriverFromHeadRotation.w = 1;
@@ -1174,7 +1175,7 @@ public:
         if (pose.poseIsValid) {
             pose.qRotation = {hand.pose.orientation[3], hand.pose.orientation[0], hand.pose.orientation[1], hand.pose.orientation[2]};
             for (int axis = 0; axis < 3; axis++) pose.vecPosition[axis] = hand.pose.position[axis];
-            pose.poseTimeOffset = XrTrackingFile::PoseTimeOffset(predicted, XrTrackingFile::Now(androidXr_));
+            pose.poseTimeOffset = XrTrackingFile::PoseTimeOffset(predicted, now);
         }
         pose.result = pose.poseIsValid && XrTrackingFile::Tracked(hand.pose) ? TrackingResult_Running_OK : TrackingResult_Running_OutOfRange;
         pose_ = pose;
@@ -1316,7 +1317,7 @@ public:
             in->UpdateBooleanComponent(trackpadTouch_, false, 0);
         }
         const int64_t predicted = packet.flags & DROIDDECK_XR_INPUT_PREDICTED_TIME_CONVERTIBLE ? packet.predicted_monotonic_ns : 0;
-        UpdateXr(state, predicted, &input, controls.active);
+        UpdateXr(state, predicted, &input, controls.active, now);
     }
 
     VRInputComponentHandle_t Haptic() const { return id_ == k_unTrackedDeviceIndexInvalid ? 0 : haptic_; }
@@ -1643,7 +1644,7 @@ public:
         if (p.poseIsValid) {
             p.qRotation = {xr.head.orientation[3], xr.head.orientation[0], xr.head.orientation[1], xr.head.orientation[2]};
             for (int axis = 0; axis < 3; axis++) p.vecPosition[axis] = xr.head.position[axis];
-            p.poseTimeOffset = XrTrackingFile::PoseTimeOffset(xr.predicted_ns, XrTrackingFile::Now(droiddeck::xr::isAndroidXr(xr)));
+            p.poseTimeOffset = XrTrackingFile::PoseTimeOffset(xr.predicted_ns, XrTrackingFile::Now(droiddeck::xr::usesGuestClock(xr)));
         }
         return p;
     }
@@ -1807,7 +1808,7 @@ private:
                         xrInput_.read("/run/droiddeck/" DROIDDECK_XR_INPUT_V2_FILE, input);
                         DroidDeckXrSkeleton skeleton{};
                         if (!xrSkeleton_.read("/run/droiddeck/" DROIDDECK_XR_SKELETON_FILE, skeleton)) skeleton = {};
-                        const int64_t xrNow = xr_monotonic_ns();
+                        const int64_t xrNow = XrTrackingFile::Now(droiddeck::xr::usesGuestClock(xr));
                         const auto *tracking = fresh ? &xr : nullptr;
                         input = droiddeck::xr::xrHandInputForTracking(tracking, input, xrNow);
                         if (droiddeck::xr::inputFresh(input, xrNow))
@@ -1832,7 +1833,7 @@ private:
                                 auto buttons = xr_touch_input(state, hand == 1);
                                 if (menu.suppress) { buttons.trigger = buttons.grip = 0; buttons.triggerClick = buttons.gripClick = false; }
                                 if (menu.system && hand == 0) { buttons.systemClick = true; state.active = true; }
-                                pad->UpdateXr(state, fresh ? xr.predicted_ns : 0, &buttons);
+                                pad->UpdateXr(state, fresh ? xr.predicted_ns : 0, &buttons, false, xrNow);
                             }
                         }
                     } else {

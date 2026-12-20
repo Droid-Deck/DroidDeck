@@ -89,6 +89,13 @@ static void tracking_and_gpu(int control) {
         packet.sampled_ns = guest_now + 1000000000LL;
         assert(!XrTrackingFile::Fresh(packet));
 
+        packet.active = 3;
+        assert(droiddeck::xr::isAndroidXr(packet) && !droiddeck::xr::usesGuestClock(packet));
+        packet.sampled_ns = XrTrackingFile::Now();
+        assert(XrTrackingFile::Fresh(packet));
+        packet.sampled_ns = guest_now;
+        assert(!XrTrackingFile::Fresh(packet));
+
         packet.active = 1;
         packet.sampled_ns = XrTrackingFile::Now();
         assert(XrTrackingFile::Fresh(packet));

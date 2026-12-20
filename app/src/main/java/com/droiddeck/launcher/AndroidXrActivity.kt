@@ -217,7 +217,7 @@ open class AndroidXrActivity : NativeActivity() {
                     val started = synchronized(steamVrLock) {
                         if (closing || !sessionAlive()) false else {
                             steamVrOwner = this
-                            SteamVr.run(this, "start")
+                            SteamVr.run(this, "start-android-xr")
                         }
                     }
                     if (!started) {

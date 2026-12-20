@@ -39,8 +39,8 @@ public:
         }
         return false;
     }
-    // Android XR uses the suspend-adjusted guest clock. Quest timestamps use the host monotonic clock.
-    static int64_t Now(bool androidXr = false) {
+    // Quest and older Android XR writers publish host monotonic timestamps.
+    static int64_t Now(bool guestClock = false) {
         using ClockGettime = int (*)(clockid_t, timespec *);
         static const ClockGettime real = [] {
             void *libc = dlopen("libc.so.6", RTLD_LAZY | RTLD_NOLOAD);
@@ -48,14 +48,14 @@ public:
             return symbol ? reinterpret_cast<ClockGettime>(symbol) : &clock_gettime;
         }();
         timespec now{};
-        (androidXr ? &clock_gettime : real)(CLOCK_MONOTONIC, &now);
+        (guestClock ? &clock_gettime : real)(CLOCK_MONOTONIC, &now);
         return (int64_t)now.tv_sec * 1000000000LL + now.tv_nsec;
     }
     static double PoseTimeOffset(int64_t predicted, int64_t now) {
         return predicted > 0 ? (static_cast<double>(predicted) - static_cast<double>(now)) / 1000000000.0 : 0;
     }
     static bool Fresh(const DroidDeckXrTracking &packet) {
-        return Fresh(packet, Now(droiddeck::xr::isAndroidXr(packet)));
+        return Fresh(packet, Now(droiddeck::xr::usesGuestClock(packet)));
     }
     static bool Fresh(const DroidDeckXrTracking &packet, int64_t now) {
         int64_t age = now - packet.sampled_ns;

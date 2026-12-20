@@ -1165,7 +1165,7 @@ def quit_game(agent_dir, app_id, timeout):
 
 
 VR_HELPER = "/usr/local/bin/droiddeck-steamvr"
-VR_ACTIONS = ("status", "install", "start", "stop")
+VR_ACTIONS = ("status", "install", "start", "start-android-xr", "stop")
 
 
 def steamvr(req):
@@ -1173,6 +1173,10 @@ def steamvr(req):
     if action not in VR_ACTIONS:
         raise AgentError("INVALID_REQUEST", "vr action must be one of " + ", ".join(VR_ACTIONS))
     helper = os.environ.get("DROIDDECK_VR_HELPER", VR_HELPER)
+    if action == "start-android-xr":
+        if helper != VR_HELPER or os.environ.get("DROIDDECK_VR_DIR") not in (None, "", "/usr/local/lib/droiddeck-vr"):
+            raise AgentError("UNAVAILABLE", "Android XR requires the packaged SteamVR helper and driver directory")
+        action = "start"
     if not os.path.isfile(helper):
         raise AgentError("UNAVAILABLE", "this runtime has no " + helper)
     if action == "install":
