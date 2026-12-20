@@ -87,6 +87,30 @@ class ComponentsRepublishTest {
         }
     }
 
+    @Test fun aLateImplicitFexTwinRecoversWithoutLosingTheGameChoice() {
+      proton("DroidDeck-Bionic-12.8-r24", "build")
+      packageFile()
+      ComponentsManager.setGameComponent(context, scope, "fex", fex) { false }
+      val twin = requireNotNull(ComponentsManager.fexTwin(fex))
+      packageFile(twin, "FEXCore-Bionic", "android wow64")
+      assertTrue(ComponentsManager.republish(context))
+      val archive = File(context.filesDir, "components/packages/$twin")
+      val good = archive.copyTo(File(context.cacheDir, "twin.part"), overwrite = true)
+      val item = fexDownload(good).copy(file = twin)
+      archive.writeBytes(ByteArray(10))
+      assertTrue(cachedDll(scope).delete())
+      assertTrue(ComponentsManager.republish(context))
+      assertEquals("bundled FEX build", cachedDll("*").readText())
+      packageFile("different.wcp", "FEXCore-Bionic", "another build")
+      val other = File(archive.parentFile, "different.wcp")
+      assertThrows(IllegalStateException::class.java) {
+        ComponentsManager.finishDownload(context, fexDownload(other).copy(file = twin), other)
+      }
+      ComponentsManager.finishDownload(context, item, good)
+      assertEquals("android wow64", cachedDll(scope).readText())
+      assertEquals(fex, ComponentsManager.gameComponents(context, scope)["fex"])
+    }
+
     @Test fun aProtonsFexIsOnlyEverSwappedToABuildOfItsFlavor() {
         proton("DroidDeck-Proton-11-12.8", "DroidDeck-Proton-11-12.8")
         proton("DroidDeck-Bionic-12.8-r24", "DroidDeck-Bionic-12.8-r24")

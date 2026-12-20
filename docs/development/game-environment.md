@@ -53,6 +53,11 @@ filename is not sufficient. If the package does not match or the checksums
 are missing, clear the override or restore the original component before
 you download a replacement.
 
+If a game needs the companion FEX build for a different Proton type,
+DroidDeck records that archive's digest when it first uses the companion.
+If the companion and its cache are damaged, the game uses the tool's default
+until a matching download restores the override. The game choice stays set.
+
 If a guest can still read the published file list, DroidDeck keeps its
 sources. A repair can replace only the archive if the active cache is intact.
 Stop the session before a repair that must rebuild those files. Save states
@@ -65,8 +70,8 @@ reads Steam's log.
 
 Wine can keep a separate copy of each FEX loader DLL in a game's Windows
 prefix. Before launch, DroidDeck replaces a copy that contains only zeros with
-a compatible DLL from the selected Proton. It leaves working copies and links
-alone.
+a compatible DLL from the selected Proton. If the copy fails, it removes the
+partial file and leaves the original in place.
 
 FEX, DXVK and VKD3D-Proton each have an **Auto** or **Manual** mode on the Default
 Components page. Auto is the default unless a component already uses a package the

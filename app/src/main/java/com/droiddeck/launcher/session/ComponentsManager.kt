@@ -191,11 +191,11 @@ object ComponentsManager {
         val saved = stateFile(context)
         if (saved.exists() && runCatching { JSONObject(saved.readText()) }.isFailure) return false
         val state = loadState(context)
-        val history = state.optJSONObject("trialFallbacks")?.toString()
+        val previous = state.toString()
         val prepared = prepareLaunchState(context, state, beforeGuest, recovery)
         val dir = launchDir(context)
         if ((FileUtils.readString(File(dir, "desired.tsv")) ?: "") == prepared.text) {
-          if (history != state.optJSONObject("trialFallbacks")?.toString()) writeStateFile(saved, state.toString(2))
+          if (previous != state.toString()) writeStateFile(saved, state.toString(2))
           prepared.prune(dir)
           return false
         }
@@ -836,7 +836,11 @@ object ComponentsManager {
                     val file = (if (comp == "fex") launchFex(p.dir.name, chosen) { File(packagesDir(context), it).isFile } else chosen) ?: continue
                     val wcp = File(packagesDir(context), file)
                     if (!wcp.isFile) continue
-                    append(scope, p, comp, safeName(file.removeSuffix(".wcp")), wcp)
+                    if (!append(scope, p, comp, safeName(file.removeSuffix(".wcp")), wcp)) {
+                      Log.w(TAG, "Cannot apply $file for $scope on ${p.name}; keeping the default $comp")
+                    } else if (file != chosen && !state.sub("selectedSha256").has(file) && !wcp.zeroFilled()) {
+                      state.sub("selectedSha256").put(file, Hashes.sha256(wcp))
+                    }
                 }
             }
         }
