@@ -369,12 +369,13 @@ class RuntimeUserDataCarryTest {
         val old = tmp.newFolder("old").also {
             put(it, "nix/store/tool", "nix-tool")
             put(it, "opt/my-tools/app", "my-tool")
+            put(it, "opt/cr-dir/data", "cr-data")
             val cfg = File(it, RuntimeFileTree.CUSTOM_PRESERVE_FILE)
-            cfg.parentFile.mkdirs()
+            cfg.parentFile?.mkdirs()
             cfg.writeBytes(
-                "/nix\n".toByteArray(Charsets.UTF_8) +
+                "/nix\r".toByteArray(Charsets.UTF_8) +
                     byteArrayOf(0xFF.toByte(), 0xFE.toByte(), '\n'.code.toByte()) +
-                    "/opt/my-tools\r\n".toByteArray(Charsets.UTF_8),
+                    "/opt/my-tools\r\n/opt/cr-dir\r".toByteArray(Charsets.UTF_8),
             )
         }
         val staging = tmp.newFolder("new")
@@ -383,8 +384,31 @@ class RuntimeUserDataCarryTest {
 
         assertTrue("nix" in moved)
         assertTrue("opt/my-tools" in moved)
+        assertTrue("opt/cr-dir" in moved)
         assertEquals("nix-tool", File(staging, "nix/store/tool").readText())
         assertEquals("my-tool", File(staging, "opt/my-tools/app").readText())
+        assertEquals("cr-data", File(staging, "opt/cr-dir/data").readText())
+    }
+
+    @Test fun customPreservePathsSkipsEntriesBeneathSymlinkOrNonDirectoryParents() {
+        val outside = tmp.newFolder("outside").also { put(it, "data/secret.txt", "outside") }
+        val old = tmp.newFolder("old").also {
+            put(it, "opt/valid/file.txt", "keep")
+            put(it, "opt/plainfile", "not a dir")
+            Files.createSymbolicLink(File(it, "opt/link").toPath(), outside.toPath())
+            put(it, RuntimeFileTree.CUSTOM_PRESERVE_FILE, "/opt/link/data\n/opt/plainfile/child\n/opt/valid\n")
+        }
+        val staging = tmp.newFolder("new")
+
+        val paths = RuntimeFileTree.existingUserPaths(old, staging)
+        assertTrue("opt/valid" in paths)
+        assertFalse("opt/link/data" in paths)
+        assertFalse("opt/plainfile/child" in paths)
+
+        RuntimeFileTree.carryUserData(old, staging, false, paths)
+        assertEquals("keep", File(staging, "opt/valid/file.txt").readText())
+        assertEquals("outside", File(outside, "data/secret.txt").readText())
+        assertFalse(File(staging, "opt/link/data").exists())
     }
 
     @Test fun overlappingCustomPreservePathsKeepShallowestAncestorWithoutDataLoss() {

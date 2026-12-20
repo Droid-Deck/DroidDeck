@@ -126,21 +126,38 @@ public final class RuntimeFileTree {
         java.util.List<String> paths = new java.util.ArrayList<>();
         int start = 0;
         for (int i = 0; i <= raw.length; i++) {
-            if (i < raw.length && raw[i] != '\n') continue;
-            int end = i;
-            if (end > start && raw[end - 1] == '\r') end--;
-            if (end > start) {
+            boolean atEnd = i == raw.length;
+            boolean isLf = !atEnd && raw[i] == '\n';
+            boolean isCr = !atEnd && raw[i] == '\r';
+            if (!atEnd && !isLf && !isCr) continue;
+            if (i > start) {
                 decoder.reset();
                 try {
-                    String line = decoder.decode(java.nio.ByteBuffer.wrap(raw, start, end - start)).toString();
+                    String line = decoder.decode(java.nio.ByteBuffer.wrap(raw, start, i - start)).toString();
                     String normalized = normalizeCustomPath(line);
-                    if (normalized != null) paths.add(normalized);
+                    if (normalized != null && hasValidParents(tree, normalized)) paths.add(normalized);
                 } catch (java.nio.charset.CharacterCodingException ignored) {
                 }
             }
+            if (isCr && i + 1 < raw.length && raw[i + 1] == '\n') i++;
             start = i + 1;
         }
         return paths;
+    }
+
+    private static boolean hasValidParents(File tree, String rel) throws IOException {
+        Path relative = java.nio.file.Paths.get(rel);
+        Path current = tree.toPath();
+        for (int i = 0; i < relative.getNameCount() - 1; i++) {
+            current = current.resolve(relative.getName(i));
+            try {
+                BasicFileAttributes attrs = Files.readAttributes(current, BasicFileAttributes.class, LinkOption.NOFOLLOW_LINKS);
+                if (!attrs.isDirectory()) return false;
+            } catch (NoSuchFileException ignored) {
+                return true;
+            }
+        }
+        return true;
     }
 
     static String normalizeCustomPath(String raw) {
