@@ -1883,10 +1883,12 @@ case $mode in
           export LIVE_RELOAD=0
           # The loader is a PyInstaller onefile: one killed with its session (an app update, a failed session) leaves
           # its 80 MB extraction behind. No loader runs yet, so every one found is stale, unless a frozen session's
-          # loader still maps it: a slot keeps the paths its processes mapped in its p<pid>.idx files.
+          # loader still maps it: a slot keeps the paths its processes mapped in its p<pid>.idx files. A save
+          # renames its <id>.new into place once, so a second look finds a slot the first one lost to that rename.
           for decky_old in "${TMPDIR:-/tmp}"/_MEI*/decky_loader; do
             [ -d "$decky_old" ] || continue
             decky_old=${decky_old%/decky_loader}
+            grep -qsF "/${decky_old##*/}/" /var/lib/droiddeck-snapshots/*/p*.idx && continue
             grep -qsF "/${decky_old##*/}/" /var/lib/droiddeck-snapshots/*/p*.idx && continue
             rm -rf "$decky_old"
           done

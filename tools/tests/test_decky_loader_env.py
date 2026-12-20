@@ -1,6 +1,7 @@
 import os
 import re
 import shlex
+import shutil
 import subprocess
 import tempfile
 import unittest
@@ -67,6 +68,24 @@ class DeckyLoaderEnvironmentTest(unittest.TestCase):
         record = b"\0" * 40 + b"/data/data/x/linuxfs/tmp/_MEIfrozen/libpython3.11.so.1.0" + b"\0" * 200
         (slot / "p41.idx").write_bytes(record)
         self.loader_environment()
+        self.assertEqual(["_MEIfrozen"], sorted(p.name for p in self.tmp.iterdir()))
+
+    def test_an_extraction_is_kept_when_its_slot_is_moved_into_place_during_the_check(self):
+        (self.tmp / "_MEIfrozen" / "decky_loader").mkdir(parents=True)
+        staged = self.slots / "slot-1.new"
+        staged.mkdir()
+        (staged / "p41.idx").write_bytes(b"\0" * 8 + b"/x/tmp/_MEIfrozen/libpython3.11.so.1.0" + b"\0" * 64)
+        bin_dir = self.root / "bin"
+        bin_dir.mkdir()
+        real_grep = shutil.which("grep")
+        # The first check's file names were taken before the save renamed the slot, as in a real overlap.
+        (bin_dir / "grep").write_text(
+            "#!/bin/sh\n[ -d %s ] && mv %s %s\nexec %s \"$@\"\n" % (
+                shlex.quote(str(staged)), shlex.quote(str(staged)), shlex.quote(str(self.slots / "slot-1")),
+                shlex.quote(real_grep)))
+        (bin_dir / "grep").chmod(0o755)
+        self.loader_environment({"PATH": str(bin_dir) + os.pathsep + os.environ.get("PATH", "/usr/bin:/bin")})
+        self.assertTrue((self.slots / "slot-1" / "p41.idx").exists())
         self.assertEqual(["_MEIfrozen"], sorted(p.name for p in self.tmp.iterdir()))
 
     def test_only_the_decky_job_sets_live_reload(self):
