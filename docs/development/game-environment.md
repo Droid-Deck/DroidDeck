@@ -48,13 +48,18 @@ download for the same file waits until the first transfer, checksum check
 and installation finish. A failed transfer can still resume.
 
 Recovery checks the archive digest saved when you selected the package.
-For an older default, it can also check the installed file hashes. A matching
+For an older default, it can also check the installed file hashes. An
+unreadable archive needs the same evidence as a zero-filled one. Auto checks
+the required ARM64X format before it publishes a graphics repair. A matching
 filename is not sufficient. If the package does not match or the checksums
 are missing, clear the override or restore the original component before
 you download a replacement.
 
 If a game needs the companion FEX build for a different Proton type,
 DroidDeck records that archive's digest when it first uses the companion.
+An import cannot replace a companion while it is selected indirectly.
+For an older selection, DroidDeck can use the hashes from the last published
+companion files when no archive digest is available.
 If the companion and its cache are damaged, the game uses the tool's default
 until a matching download restores the override. The game choice stays set.
 
