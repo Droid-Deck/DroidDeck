@@ -97,7 +97,7 @@ object ShaderPrecompManager {
 
     internal fun hasPipelines(archive: File): Boolean {
         val key = "${archive.path}:${archive.length()}:${archive.lastModified()}"
-        pipelineArchives[key]?.let { return it }
+        synchronized(pipelineArchives) { pipelineArchives[key]?.let { return it } }
         val found = runCatching {
             java.io.RandomAccessFile(archive, "r").use { file ->
                 val magic = ByteArray(FOZ_HEADER)
@@ -116,7 +116,7 @@ object ShaderPrecompManager {
                 false
             }
         }.getOrDefault(true)
-        pipelineArchives[key] = found
+        synchronized(pipelineArchives) { pipelineArchives[key] = found }
         return found
     }
 
@@ -143,7 +143,11 @@ object ShaderPrecompManager {
     private const val FOZ_TAG_START = 16
     private const val FOZ_TAG_LENGTH = 8
     private val PIPELINE_TAGS = setOf(6, 7, 9)
-    private val pipelineArchives = java.util.concurrent.ConcurrentHashMap<String, Boolean>()
+    private const val PIPELINE_ARCHIVE_CACHE_LIMIT = 256
+    private val pipelineArchives = object : LinkedHashMap<String, Boolean>(PIPELINE_ARCHIVE_CACHE_LIMIT, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Boolean>?): Boolean =
+            size > PIPELINE_ARCHIVE_CACHE_LIMIT
+    }
 
     internal fun usesSingleFileCache(env: Map<String, String>): Boolean =
         env["MESA_DISK_CACHE_SINGLE_FILE"]?.trim()?.lowercase() in setOf("1", "true", "yes", "y")
