@@ -40,6 +40,7 @@ static dd_post_delayed_fn real_post_delayed;
 static dd_post_fn real_post;
 static dd_push_fn real_push;
 static pthread_mutex_t lock = PTHREAD_MUTEX_INITIALIZER;
+static pthread_mutex_t learn_lock = PTHREAD_MUTEX_INITIALIZER;
 static dd_cef_task *held;
 static int holding, kick_fd = -1, x_fd = -1, x_seen;
 static int64_t due_ns, interval_ns, last_run_ns, last_activity_ns;
@@ -270,12 +271,15 @@ static int post_delayed(int thread, dd_cef_task *task, int64_t delay_ms) {
   if (thread != CEF_UI_THREAD || delay_ms < 1 || delay_ms > 17 || pacing < 0)
     return real_post_delayed(thread, task, delay_ms);
   uintptr_t site = (uintptr_t)__builtin_return_address(0);
+  pthread_mutex_lock(&learn_lock);
   if (!pump_site) {
     if (site != candidate_site) candidate_site = site, candidate_posts = 0;
-    if (++candidate_posts < LEARN_POSTS) return real_post_delayed(thread, task, delay_ms);
-    pump_site = site;
+    if (++candidate_posts >= LEARN_POSTS) pump_site = site;
   }
-  if (site != pump_site) return real_post_delayed(thread, task, delay_ms);
+  int learned_site = site == pump_site;
+  pthread_mutex_unlock(&learn_lock);
+  if (!learned_site) return real_post_delayed(thread, task, delay_ms);
+  if (!pump_site) return real_post_delayed(thread, task, delay_ms);
   if (!pacing) {
     /* One caller claims the start; any other passes its task through until the pacer is up. */
     if (__atomic_compare_exchange_n(&state, &pacing, 2, false, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE)) {
@@ -285,7 +289,7 @@ static int post_delayed(int thread, dd_cef_task *task, int64_t delay_ms) {
   }
   static unsigned lookups;
   int current_x_fd = __atomic_load_n(&x_fd, __ATOMIC_ACQUIRE);
-  if (pacing != 1 || (current_x_fd < 0 && (lookups++ % 64 || ((current_x_fd = sdl_x11_fd()) < 0 ? true : (__atomic_store_n(&x_fd, current_x_fd, __ATOMIC_RELEASE), false)))))
+  if (pacing != 1 || (current_x_fd < 0 && (__atomic_fetch_add(&lookups, 1, __ATOMIC_RELAXED) % 64 || ((current_x_fd = sdl_x11_fd()) < 0 ? true : (__atomic_store_n(&x_fd, current_x_fd, __ATOMIC_RELEASE), false)))))
     return real_post_delayed(thread, task, delay_ms);
   int64_t now = now_ns();
   pthread_mutex_lock(&lock);
