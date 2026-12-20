@@ -5,14 +5,14 @@ Subject: [PATCH 58/58] Windows: Stop treating a page as RWX once it loses
 
 A protection change that keeps execute access but drops write access left the
 page in the RWX interval list. A later write fault on that page was taken as an
-FEX code write: the old untrap path made the page writable again, and the ntdll
-write-trap path faulted on it forever.
+FEX code write, and the page was made writable again behind the protection the
+process asked for.
 ---
  Source/Windows/Common/InvalidationTracker.cpp | 2 ++
  1 file changed, 2 insertions(+)
 
 diff --git a/Source/Windows/Common/InvalidationTracker.cpp b/Source/Windows/Common/InvalidationTracker.cpp
-index e3e70d6..7516937 100644
+index 9375e74..4be9612 100644
 --- a/Source/Windows/Common/InvalidationTracker.cpp
 +++ b/Source/Windows/Common/InvalidationTracker.cpp
 @@ -66,6 +66,8 @@ void InvalidationTracker::HandleMemoryProtectionNotification(uint64_t Address, u
