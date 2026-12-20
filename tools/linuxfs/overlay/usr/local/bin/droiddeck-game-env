@@ -2351,35 +2351,48 @@ def diagnostic_game_exit(app_id, raw_code, source=None, wrapper_status=None):
     diagnostic_game_event("game_exit", app_id, values)
 
 
-def registered_steam_game(program, app_id, client, install):
-  # An explicit --prefix launch sets the install path to the selected program's parent.
+COD4_APP_ID = "7940"
+
+
+def legacy_steam_program(program):
   folder = program.parent
+  common = folder.parent
+  if (program.name.lower() != "iw3sp.exe" or not program.is_absolute() or ".." in program.parts
+      or common.name.lower() != "common" or common.parent.name.lower() != "steamapps"
+      or program.is_symlink() or not program.is_file() or folder.is_symlink() or pe_machine(program) != 0x14C):
+    return False
   try:
-    if (not client or not install or not program.is_absolute() or ".." in program.parts
-        or program.is_symlink() or not program.is_file() or folder.is_symlink() or not folder.samefile(install)):
-      return False
-    steam = runpy.run_path(str(Path(__file__).with_name("steam-compatibility")))
-    for library in steam["registered_libraries"](client):
-      manifest = Path(library) / "steamapps" / f"appmanifest_{app_id}.acf"
-      common = manifest.parent / "common"
-      if not common.is_dir() or not common.samefile(folder.parent):
-        continue
-      (name, fields), = read_vdf(manifest.read_text(encoding="utf-8"))
-      if name.lower() != "appstate" or not isinstance(fields, list):
-        return False
-      return ([value for key, value in fields if key.lower() == "appid"] == [app_id]
-              and [value for key, value in fields if key.lower() == "installdir"] == [folder.name])
+    manifest = common.parent / f"appmanifest_{COD4_APP_ID}.acf"
+    (name, fields), = read_vdf(manifest.read_text(encoding="utf-8"))
+    return (name.lower() == "appstate" and isinstance(fields, list)
+            and [value for key, value in fields if key.lower() == "appid"] == [COD4_APP_ID]
+            and [value for key, value in fields if key.lower() == "installdir"] == [folder.name])
   except (OSError, ValueError, RecursionError) as error:
     print(f"droiddeck-game-env: cannot verify Steam install: {error}", file=sys.stderr)
+    return False
+
+
+def registered_loader_client(program, env, client):
+  install = env.get("STEAM_COMPAT_INSTALL_PATH")
+  if not client or not install or game_id(env) != COD4_APP_ID:
+    return False
+  try:
+    if not program.parent.samefile(install):
+      return False
+    steam = runpy.run_path(str(Path(__file__).with_name("steam-compatibility")))
+    installed = program.parent.parent
+    for library in steam["registered_libraries"](client):
+      common = Path(library) / "steamapps/common"
+      if common.is_dir() and common.samefile(installed) and common.parent.samefile(installed.parent):
+        return True
+  except OSError as error:
+    print(f"droiddeck-game-env: cannot verify Steam library: {error}", file=sys.stderr)
   return False
 
 
 def legacy_steam_install(program, env, client):
   program = Path(program)
-  app_id = "7940"
-  return (program.name.lower() == "iw3sp.exe" and game_id(env) == app_id
-          and registered_steam_game(program, app_id, client, env.get("STEAM_COMPAT_INSTALL_PATH"))
-          and pe_machine(program) == 0x14C)
+  return legacy_steam_program(program) and registered_loader_client(program, env, client)
 
 
 def other_steam_dll_spelling(target):
@@ -2453,11 +2466,13 @@ def legacy_steam_dll(launch, env):
     return
   client = os.environ.get("DD_COD4_CLIENT") or os.environ.get("STEAM_COMPAT_CLIENT_INSTALL_PATH")
   program = Path(launch[2])
-  if not legacy_steam_install(program, env, client):
+  if not legacy_steam_program(program):
     yield ()
     return
   target = program.parent / "Steam.dll"
-  reader = launch[1] == "run" or bool(os.environ.get("DD_COD4_SKIP_STAGING"))
+  # A different prefix or client can still see the same executable-side DLL.
+  reader = (launch[1] == "run" or bool(os.environ.get("DD_COD4_SKIP_STAGING"))
+            or not registered_loader_client(program, env, client))
   lock = None
   try:
     try:

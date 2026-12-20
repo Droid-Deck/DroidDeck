@@ -1001,7 +1001,8 @@ class LegacySteamLoaderTest(unittest.TestCase):
     env = dict(self.env, STEAM_COMPAT_CLIENT_INSTALL_PATH=str(client))
     with patch.dict(os.environ, STEAM_COMPAT_CLIENT_INSTALL_PATH=str(client)):
       with MODULE["legacy_steam_dll"](self.command, env) as locked:
-        self.assertFalse(locked)
+        self.assertTrue(locked)
+        self.assertFalse(self.target.exists())
       (client / "steamapps/libraryfolders.vdf").write_text(f'"libraryfolders" {{ "0" {{ "path" "{self.client}" }} }}')
       with MODULE["legacy_steam_dll"](self.command, env) as locked:
         self.assertTrue(locked)
@@ -1091,7 +1092,8 @@ class LegacySteamLoaderTest(unittest.TestCase):
         patch("runpy.run_path", return_value=COMPAT), patch.dict(os.environ, STEAM_COMPAT_CLIENT_INSTALL_PATH=str(client)):
       self.assertIn(str(sd), libraries(str(client)))
       with MODULE["legacy_steam_dll"]([*self.command[:2], str(program)], env) as locked:
-        self.assertFalse(locked)
+        self.assertTrue(locked)
+        self.assertFalse((program.parent / "Steam.dll").exists())
       (client / "steamapps/libraryfolders.vdf").write_text(f'"libraryfolders" {{ "1" {{ "path" "{sd}" }} }}')
       with MODULE["legacy_steam_dll"]([*self.command[:2], str(program)], env) as locked:
         self.assertTrue(locked)
@@ -1246,10 +1248,38 @@ class LegacySteamLoaderTest(unittest.TestCase):
       self.assert_launch_refused("read-only")
     self.assertEqual([self.program], list(self.program.parent.iterdir()))
 
-  def test_other_games_verbs_install_folders_and_incompatible_sources_get_no_copy(self):
+  def test_another_prefix_or_client_cannot_borrow_or_publish_a_loader(self):
+    loader = MODULE["legacy_steam_dll"]
+    for verb, client, options in [
+      ("run", "/other", {}),
+      ("waitforexitandrun", str(self.client), {"STEAM_COMPAT_DATA_PATH": "/compatdata/42"}),
+      ("waitforexitandrun", str(self.client), {"STEAM_COMPAT_INSTALL_PATH": "/other"}),
+    ]:
+      with self.subTest(verb=verb, client=client, options=options):
+        guest = [self.command[0], verb, self.command[2]]
+        env = dict(self.env, **options)
+        with loader(self.command, self.env), patch.dict(os.environ, DD_COD4_CLIENT=client):
+          with self.assertRaisesRegex(MODULE["SteamLoaderError"], "already running"):
+            with loader(guest, env):
+              self.fail("a reader borrowed a temporary loader")
+        with patch.dict(os.environ, DD_COD4_CLIENT=client), loader(guest, env) as locked:
+          self.assertTrue(locked)
+          self.assertFalse(self.target.exists())
+          with patch.dict(os.environ, DD_COD4_CLIENT=str(self.client)):
+            self.assert_launch_refused("already running")
+
+  def test_another_prefix_still_reports_a_stranded_capture(self):
+    saved = self.program.parent / (MODULE["STEAM_DLL_SCRATCH"] + "saved") / "Steam.dll"
+    saved.parent.mkdir()
+    saved.write_bytes(b"installer")
+    with self.assertRaisesRegex(MODULE["SteamLoaderError"], "inspect"):
+      with MODULE["legacy_steam_dll"](self.command, dict(self.env, STEAM_COMPAT_DATA_PATH="/compatdata/42")):
+        self.fail("a reader ignored interrupted cleanup")
+    self.assertEqual(b"installer", saved.read_bytes())
+    self.assertFalse(self.target.exists())
+
+  def test_other_games_verbs_and_incompatible_sources_get_no_copy(self):
     for command, env in [
-      (self.command, dict(self.env, STEAM_COMPAT_DATA_PATH="/compatdata/42")),
-      (self.command, dict(self.env, STEAM_COMPAT_INSTALL_PATH="/other")),
       ([*self.command[:2], str(self.target.with_name("iw3mp.exe"))], self.env),
       (["proton", "getcompatpath", self.command[2]], self.env),
     ]:
