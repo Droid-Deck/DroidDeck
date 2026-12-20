@@ -68,6 +68,10 @@ retry. Auto excludes runs on the saved
 original from the selected build's trial, even if repair finishes before Auto
 reads Steam's log.
 
+Xbox compatibility setup checks the game's choice again after the transfer
+and before it installs or publishes a shared component. If you changed the
+choice during the transfer, setup keeps your choice and skips installation.
+
 Wine can keep a separate copy of each FEX loader DLL in a game's Windows
 prefix. Before launch, DroidDeck replaces a copy that contains only zeros with
 a compatible DLL from the selected Proton. If the copy fails, it removes the

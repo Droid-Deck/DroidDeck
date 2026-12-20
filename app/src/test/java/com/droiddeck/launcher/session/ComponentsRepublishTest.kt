@@ -277,6 +277,33 @@ class ComponentsRepublishTest {
       file.writeText(JSONObject(file.readText()).apply { remove("selectedSha256") }.toString())
     }
 
+    @Test fun aChangedAssignmentCannotPublishAnotherGamesDamagedSelection() {
+      proton("DroidDeck-Proton-11-14", "build")
+      packageFile()
+      ComponentsManager.setGameComponent(context, scope, "fex", fex)
+      val archive = File(context.filesDir, "components/packages/$fex")
+      val good = archive.copyTo(File(context.cacheDir, "assignment.wcp"), overwrite = true)
+      archive.writeBytes(ByteArray(10))
+      assertTrue(cachedDll(scope).delete())
+      ComponentsManager.republish(context)
+      packageFile("manual.wcp", text = "chosen by player")
+      val item = fexDownload(good)
+      val listed = JSONObject().put("file", fex).put("release", item.release).put("comp", item.comp)
+        .put("digest", item.digest).put("url", "https://github.com/${ComponentsManager.DD_COMPONENTS}/releases/download/test/$fex")
+      File(context.filesDir, "components/catalog.json").writeText(JSONObject().append("items", listed).toString())
+
+      val result = ComponentsManager.assignGameComponent(context, "42", "fex", fex, item.release, null, fetch = { _, part ->
+        good.copyTo(part)
+        ComponentsManager.setGameComponent(context, "42", "fex", "manual.wcp") { false }
+        true
+      })
+
+      assertEquals(ComponentsManager.Assigned.CHANGED, result)
+      assertTrue(scopedTools().isEmpty())
+      assertFalse(ComponentsManager.isStored(context, fex))
+      assertEquals("manual.wcp", ComponentsManager.gameComponents(context, "42")["fex"])
+    }
+
     @Test fun twoDownloadsOfTheSamePackageCannotWriteThePartialFileAtTheSameTime() {
       packageFile()
       val stored = File(context.filesDir, "components/packages/$fex")

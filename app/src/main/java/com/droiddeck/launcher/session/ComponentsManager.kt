@@ -276,17 +276,20 @@ object ComponentsManager {
      * chose one during the download), nothing is written. [onSet] runs under the same lock as the write.
      */
     internal fun assignGameComponent(context: Context, scope: String, comp: String, file: String, release: String,
-                                     expected: String?, onSet: () -> Unit = {}): Assigned {
-        val wcp = File(packagesDir(context), safeName(file))
-        if (!usablePackage(context, wcp)) {
-            download(context, catalogItem(context, file, release) ?: return Assigned.NOT_LISTED) {}
+                                     expected: String?, fetch: (CatalogItem, File) -> Boolean = { item, part -> transfer(item, part) {} },
+                                     onSet: () -> Unit = {}): Assigned {
+        fun assign(install: () -> Unit): Assigned = synchronized(lock) {
+          if (gameComponents(context, scope)[comp] != expected) return Assigned.CHANGED
+          install()
+          setGameComponent(context, scope, comp, file) { runtimeManaged(context, it) }
+          onSet()
+          Assigned.SET
         }
-        synchronized(lock) {
-            if (gameComponents(context, scope)[comp] != expected) return Assigned.CHANGED
-            setGameComponent(context, scope, comp, file) { runtimeManaged(context, it) }
-            onSet()
+        if (usablePackage(context, File(packagesDir(context), safeName(file)))) return assign {}
+        val item = catalogItem(context, file, release) ?: return Assigned.NOT_LISTED
+        return withDownload(context, item, { fetch(item, it) }) { part ->
+          assign { finishDownload(context, item, part) }
         }
-        return Assigned.SET
     }
 
     fun clearGameComponents(context: Context, scope: String) = synchronized(lock) {
@@ -1667,13 +1670,17 @@ object ComponentsManager {
     private val downloadLocks = ConcurrentHashMap<File, Any>()
 
     fun download(context: Context, item: CatalogItem, progress: (Int) -> Unit): Package =
-      downloadPackage(context, item) { part ->
-        Downloader.downloadFile(item.url, part, true, item.digest.substringAfter(':')) { fraction ->
-          progress(if (fraction < 0) -1 else (fraction * 100).toInt().coerceIn(0, 100))
-        }
+      downloadPackage(context, item) { part -> transfer(item, part, progress) }
+
+    private fun transfer(item: CatalogItem, part: File, progress: (Int) -> Unit) =
+      Downloader.downloadFile(item.url, part, true, item.digest.substringAfter(':')) { fraction ->
+        progress(if (fraction < 0) -1 else (fraction * 100).toInt().coerceIn(0, 100))
       }
 
-    internal fun downloadPackage(context: Context, item: CatalogItem, transfer: (File) -> Boolean): Package {
+    internal fun downloadPackage(context: Context, item: CatalogItem, transfer: (File) -> Boolean): Package =
+      withDownload(context, item, transfer) { part -> finishDownload(context, item, part) }
+
+    private fun <T> withDownload(context: Context, item: CatalogItem, transfer: (File) -> Boolean, finish: (File) -> T): T {
         require(allowedDownload(item.url)) { context.getString(R.string.cmgr_nightlies_only) }
         require(Hashes.isGithubSha256(item.digest)) { context.getString(R.string.cmgr_list_predates_checksums) }
         val dest = File(packagesDir(context), safeName(item.file))
@@ -1683,7 +1690,11 @@ object ComponentsManager {
           check(transfer(part)) {
             context.getString(if (item.release == DD_NIGHTLY) R.string.cmgr_nightly_replaced else R.string.user_apps_download_failed)
           }
-          finishDownload(context, item, part)
+          try {
+            finish(part)
+          } finally {
+            part.delete()
+          }
         }
     }
 
