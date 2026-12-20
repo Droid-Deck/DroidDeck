@@ -836,7 +836,7 @@ static void *l4_npu_exec_worker(void *arg) {
             }
             if (exec_fail_run == L4_NPU_FAIL_MAX) {
                 snprintf(c->npu_fail_reason, sizeof c->npu_fail_reason, "npu_exec_failed");
-                L4_LOGW("FSR 4.1.2 Lite NPU job failed or timed out %u times in a row — GPU DP4a path takes over",
+                L4_LOGW("FSR 4.1.2 Lite NPU job failed %u times in a row — GPU DP4a path takes over",
                         exec_fail_run);
                 __atomic_store_n(&c->npu_init_state, -1, __ATOMIC_RELEASE);
             }
