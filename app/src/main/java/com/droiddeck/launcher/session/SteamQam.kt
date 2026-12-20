@@ -125,6 +125,7 @@ object SteamQam {
             let cache = g.__ddQamBackdrop;
             if (!cache || cache.doc !== doc) {
                 cache?.observer?.disconnect();
+                cache?.doc?.defaultView?.removeEventListener("resize", cache.resize);
                 cache = g.__ddQamBackdrop = { doc, dirty: true, elements: new Set(), observer: null, resize: null };
                 cache.observer = new MutationObserver(() => { cache.dirty = true; });
                 cache.observer.observe(doc.documentElement, { subtree: true, childList: true, attributes: true, attributeFilter: ["class", "style"] });
@@ -136,7 +137,9 @@ object SteamQam {
                     if (e.dataset.ddQam) { e.style.removeProperty("visibility"); delete e.dataset.ddQam; }
                 }
                 cache.elements.clear();
-                cache.dirty = true;
+                cache.observer.disconnect();
+                doc.defaultView?.removeEventListener("resize", cache.resize);
+                delete g.__ddQamBackdrop;
                 return;
             }
             if (!cache.dirty) return;
