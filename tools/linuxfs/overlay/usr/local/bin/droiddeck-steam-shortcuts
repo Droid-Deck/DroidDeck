@@ -194,7 +194,7 @@ def storage_mounted(target):
         return False
 
 
-def merge(fresh, current, state, seen):
+def merge(fresh, current, state, seen, launch_base=None):
     state = state if isinstance(state, dict) else {}
     rev = state.get("rev") if isinstance(state.get("rev"), int) else 0
     if current is None:
@@ -223,6 +223,10 @@ def merge(fresh, current, state, seen):
     if isinstance(state.get("app"), dict):
         for field in FOLLOWED:
             was = base.get(field, "" if field == "LaunchOptions" else current.get(field))
+            if (field == "LaunchOptions" and isinstance(launch_base, str)
+                    and current.get(field) == launch_base
+                    and before.get(field, launch_base) == launch_base):
+                was = launch_base
             if fresh[field] != was and current.get(field) == was:
                 entry[field] = fresh[field]
     tags = dict(current["tags"]) if isinstance(current.get("tags"), dict) else {}
@@ -237,7 +241,8 @@ def merge(fresh, current, state, seen):
     return entry, rev
 
 
-def reconcile(existing, wanted, seen, record):
+def reconcile(existing, wanted, seen, record, launch_bases=None):
+    launch_bases = launch_bases or {}
     games, away = record["games"], dict(record["away"])
     kept, ours, placed = [], [], {}
     claimed = {(unquoted(fresh["Exe"]), fresh["AppName"]) for fresh in wanted.values()}
@@ -258,7 +263,7 @@ def reconcile(existing, wanted, seen, record):
             away.pop(key, None)
             away[key] = {"entry": value, "state": games.get(key)}
             continue
-        entry, rev = merge(fresh, value, games.get(key), seen.get(appid, 0))
+        entry, rev = merge(fresh, value, games.get(key), seen.get(appid, 0), launch_bases.get(appid))
         placed[appid] = (len(ours), rev)
         ours.append(entry)
     for appid, fresh in wanted.items():
@@ -267,9 +272,9 @@ def reconcile(existing, wanted, seen, record):
         key = str(appid & 0xFFFFFFFF)
         stashed = away.get(key)
         if stashed:
-            entry, rev = merge(fresh, stashed["entry"], stashed.get("state"), seen.get(appid, 0))
+            entry, rev = merge(fresh, stashed["entry"], stashed.get("state"), seen.get(appid, 0), launch_bases.get(appid))
         else:
-            entry, rev = merge(fresh, None, games.get(key), seen.get(appid, 0))
+            entry, rev = merge(fresh, None, games.get(key), seen.get(appid, 0), launch_bases.get(appid))
         placed[appid] = (len(ours), rev)
         ours.append(entry)
     for appid in placed:
@@ -388,15 +393,17 @@ def main():
         except (OSError, ValueError) as e:
             print("droiddeck-steam-shortcuts: could not read the Android apps (%s); keeping the file unchanged" % e)
             return 1
-    wanted, seen = {}, {}
+    wanted, seen, launch_bases = {}, {}, {}
     for game in games:
         if game.get("exe") and game.get("name"):
             entry = shortcut(game)
             if entry["appid"] not in wanted:
                 wanted[entry["appid"]] = entry
                 seen[entry["appid"]] = game["seen"] if isinstance(game.get("seen"), int) else 0
+                if isinstance(game.get("launchBase"), str):
+                    launch_bases[entry["appid"]] = game["launchBase"]
     record_path = os.path.join(config, RECORD)
-    kept, ours, record = reconcile(existing, wanted, seen, read_record(record_path))
+    kept, ours, record = reconcile(existing, wanted, seen, read_record(record_path), launch_bases)
     entries = {str(i): v for i, v in enumerate(kept + ours)}
     tmp = path + ".droiddeck"
     with open(tmp, "wb") as f:

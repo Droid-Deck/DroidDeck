@@ -30,7 +30,7 @@ object AddedGames {
         val storeId: String? = null,
         val exeUncertain: Boolean = false,
         val launchOptions: String = "",
-        val launchOptionsSet: Boolean = false,
+        val launchOptionsCleared: Boolean = false,
         val single: Boolean = false,
         val linux: Boolean = false,
         val steamProgram: Boolean = true,
@@ -545,9 +545,9 @@ object AddedGames {
                     sidecar.store == Store.EA -> SessionPrefs.addedGameLaunch(context, folder.path)
                     else -> ""
                 },
-                launchOptionsSet = when {
-                    sidecar == null -> SessionPrefs.hasAddedGameLaunch(context, folder.path)
-                    sidecar.store == Store.EA -> SessionPrefs.hasAddedGameLaunch(context, folder.path)
+                launchOptionsCleared = when {
+                    sidecar == null -> SessionPrefs.isAddedGameLaunchCleared(context, folder.path)
+                    sidecar.store == Store.EA -> SessionPrefs.isAddedGameLaunchCleared(context, folder.path)
                     else -> false
                 },
                 single = single != null, steamProgram = steamProgram,
@@ -658,6 +658,11 @@ object AddedGames {
                 .append(",\"dir\":").append(quote(g.guestDir)).append(",\"appid\":").append(g.appId)
                 .append(",\"seen\":").append(SessionPrefs.addedGameExeSeen(context, g.folder.path))
             if (g.launchOptions.isNotEmpty()) json.append(",\"launch\":").append(quote(g.launchOptions))
+            if (g.source == Library.ADDED) {
+                SessionPrefs.addedGameAdopted(context, g.folder.path, "LaunchOptions")?.let { adopted ->
+                    json.append(",\"launchBase\":").append(quote(adopted))
+                }
+            }
             if (g.source != Library.ADDED) json.append(",\"store\":").append(quote(g.source))
             if (g.linux) json.append(",\"linux\":true")
             if (!g.steamProgram) json.append(",\"route\":false")

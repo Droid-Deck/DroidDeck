@@ -63,7 +63,7 @@ class NoSteamLaunchTest {
         )
         val plain = NoSteamLaunch.addedCommand(AddedGames.Game(game.folder, game.name, game.exe, game.guestExe, game.guestDir, 2733369024L, 0L, emptyList(), source = "gog"))
         assertEquals(listOf("--app", "2733369024", "--dir", game.guestDir, "--", game.guestExe), plain.args)
-        val cleared = NoSteamLaunch.addedCommand(AddedGames.Game(game.folder, game.name, game.exe, game.guestExe, game.guestDir, 2733369024L, 0L, emptyList(), source = "gog", launchOptions = "", launchOptionsSet = true))
+        val cleared = NoSteamLaunch.addedCommand(AddedGames.Game(game.folder, game.name, game.exe, game.guestExe, game.guestDir, 2733369024L, 0L, emptyList(), source = "gog", launchOptions = "", launchOptionsCleared = true))
         assertEquals(listOf("--app", "2733369024", "--dir", game.guestDir, "--options", "", "--", game.guestExe), cleared.args)
         assertNull(NoSteamLaunch.command(shortcut, null))
         val steam = NoSteamLaunch.command(steamGame, null)!!

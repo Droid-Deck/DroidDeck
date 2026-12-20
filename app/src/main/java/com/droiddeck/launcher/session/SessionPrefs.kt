@@ -1846,10 +1846,14 @@ object SessionPrefs {
 
     fun addedGameLaunch(context: Context, folderPath: String): String = prefs(context).getString("addedLaunch:$folderPath", "") ?: ""
 
-    fun hasAddedGameLaunch(context: Context, folderPath: String): Boolean = prefs(context).contains("addedLaunch:$folderPath")
+    fun isAddedGameLaunchCleared(context: Context, folderPath: String): Boolean = prefs(context).getBoolean("addedLaunchCleared:$folderPath", false)
 
     fun setAddedGameLaunch(context: Context, folderPath: String, options: String) {
-        prefs(context).edit().putString("addedLaunch:$folderPath", options.trim()).apply()
+        val trimmed = options.trim()
+        prefs(context).edit()
+            .putString("addedLaunch:$folderPath", trimmed)
+            .putBoolean("addedLaunchCleared:$folderPath", trimmed.isEmpty())
+            .apply()
     }
 
     fun addedGameAdopted(context: Context, folderPath: String, field: String): String? =

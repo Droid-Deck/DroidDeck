@@ -36,11 +36,15 @@ object AddedGameEdits {
 
     fun effectiveLaunchOptions(context: Context, folder: String, existing: AddedGames.Game? = null): String {
         val resolved = existing ?: game(context, folder)
-        if (SessionPrefs.hasAddedGameLaunch(context, folder)) return SessionPrefs.addedGameLaunch(context, folder)
+        if (resolved != null && resolved.source == Library.ADDED) {
+            SteamLiveShortcuts.launchOptions(context, resolved.appId)?.let { return it }
+        }
+        val local = SessionPrefs.addedGameLaunch(context, folder)
+        if (local.isNotEmpty() || SessionPrefs.isAddedGameLaunchCleared(context, folder)) return local
         if (resolved != null && resolved.source == Library.ADDED) {
             AddedGames.shortcutLaunchOptions(context, resolved.appId)?.let { return it }
         }
-        return SessionPrefs.addedGameLaunch(context, folder)
+        return local
     }
 
     fun updateLaunchOptionsOnly(context: Context, folder: String, next: (String) -> String): Pair<String, Boolean> {
@@ -48,9 +52,12 @@ object AddedGameEdits {
         val current = effectiveLaunchOptions(context, folder, existing)
         val value = next(current)
         if (value == current) return current to false
+        if (existing?.source == Library.ADDED && current != SessionPrefs.addedGameLaunch(context, folder)) {
+            SessionPrefs.setAddedGameAdopted(context, folder, "LaunchOptions", current)
+        }
         SessionPrefs.setAddedGameLaunch(context, folder, value)
         val saved = value.trim()
-        if (existing != null) publish(context) { SteamLiveShortcuts.setShortcutLaunchOptions(context, existing.appId, saved) }
+        if (existing != null) publish(context) { SteamLiveShortcuts.setShortcutLaunchOptions(context, existing.appId, saved, expected = current) }
         return saved to true
     }
 

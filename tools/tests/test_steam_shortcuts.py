@@ -368,6 +368,19 @@ class ShortcutsTest(unittest.TestCase):
         entry = self.run_writer(dict(self.game(), launch='-safe'))[APPID]
         self.assertEqual('-safe', entry['LaunchOptions'])
 
+    def test_clearing_adopted_steam_launch_options_reconciles_to_empty(self):
+        self.run_writer(self.game())
+        self.steam_edits(LaunchOptions='-nointro')
+        self.run_writer(self.game())
+        entry = self.run_writer(dict(self.game(), launch='', launchBase='-nointro'))[APPID]
+        self.assertEqual('', entry['LaunchOptions'])
+        self.steam_edits(LaunchOptions='-nointro')
+        entry = self.run_writer(dict(self.game(), launch='', launchBase='-nointro'))[APPID]
+        self.assertEqual('-nointro', entry['LaunchOptions'])
+        self.steam_edits(LaunchOptions='-dx12')
+        entry = self.run_writer(dict(self.game(), launch='', launchBase='-nointro'))[APPID]
+        self.assertEqual('-dx12', entry['LaunchOptions'])
+
 
 if __name__ == '__main__':
     unittest.main()
