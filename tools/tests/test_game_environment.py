@@ -5172,7 +5172,42 @@ class SharedDataHealTest(unittest.TestCase):
       replacement.replace(tool)
       self.heal()
       self.assertEqual(0o750, self.mode(tool))
-      self.assertFalse(any(key.startswith(MODULE["WINE_MODE_PREFIX"]) for key in os.listxattr(self.compat / "pfx")))
+      self.assertTrue(any(key.startswith(MODULE["WINE_MODE_PREFIX"]) for key in os.listxattr(self.compat / "pfx")))
+
+    def test_a_failed_stat_keeps_the_grant_until_its_inode_is_inspected(self):
+      tool = self.root / "Tool.exe"
+      tool.touch()
+      self.own(tool, self.STALE)
+      self.interrupt_mode_restore(tool, 0o550)
+      inspect = os.lstat
+
+      def skip_tool(path, *args, **kwargs):
+        if Path(path) == tool:
+          raise PermissionError
+        return inspect(path, *args, **kwargs)
+
+      with patch("os.lstat", side_effect=skip_tool):
+        self.heal()
+      self.assertEqual(0o750, self.mode(tool))
+      self.heal()
+      self.assertEqual(0o550, self.mode(tool))
+
+    def test_a_replacement_cannot_retire_the_grant_of_a_skipped_original(self):
+      tool = self.root / "Tool.exe"
+      tool.touch()
+      self.own(tool, self.STALE)
+      self.interrupt_mode_restore(tool, 0o550)
+      hidden = self.root / "hidden"
+      hidden.mkdir()
+      moved = tool.rename(hidden / tool.name)
+      tool.touch(mode=0o750)
+      hidden.chmod(0o400)
+      self.heal()
+      hidden.chmod(0o700)
+      self.assertEqual(0o750, self.mode(moved))
+      self.heal()
+      self.assertEqual(0o550, self.mode(moved))
+      self.assertEqual(0o750, self.mode(tool))
 
     def test_interrupted_grant_follows_the_inode_not_its_old_name(self):
       tool = self.root / "Tool.exe"

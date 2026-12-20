@@ -2235,7 +2235,6 @@ def heal_shared_data_locked(root, journals):
             interrupted[journal, key] = os.getxattr(journal, key)
       except OSError:
         continue
-    replaced = set()
     user = wine_user_sid()
     unlocked = []
     cleared = []
@@ -2243,9 +2242,6 @@ def heal_shared_data_locked(root, journals):
     while pending:
         path, is_dir = pending.pop()
         name = os.path.relpath(path, root)
-        if interrupted:
-          key = wine_mode_key(name)
-          replaced.update((journal, key) for journal in journals if (journal, key) in interrupted)
         modes, was_cleared = heal_wine_entry(path, name, is_dir, user, journals, interrupted)
         if was_cleared:
             cleared.append(name)
@@ -2268,12 +2264,6 @@ def heal_shared_data_locked(root, journals):
                         continue
         except OSError:
             continue
-    # A replacement at the old name can be visited before the renamed original.
-    for journal, key in replaced.intersection(interrupted):
-      try:
-        os.removexattr(journal, key)
-      except OSError as error:
-        print(f"droiddeck-game-env: could not retire Wine mode marker: {error}", file=sys.stderr)
     return sorted(unlocked), sorted(cleared)
 
 

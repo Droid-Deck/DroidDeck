@@ -83,7 +83,8 @@ prefix. Repair copies a foreign DLL to a backup before replacing it with
 an absolute link, so an interruption does not remove the original name.
 The prefix lock also protects pending links and temporary ProgramData
 permissions. On retry, repair removes only the recorded permission from the
-matching file and mode, even if the file moved within ProgramData.
+matching file and mode, even if the file moved within ProgramData. If the
+walk cannot inspect the original file, it keeps the record for a later retry.
 
 Launches can read the same x86-64 Proton tool concurrently. A launch that
 applies component selections needs exclusive access. If the tool is busy,
