@@ -1,5 +1,6 @@
 package com.droiddeck.launcher.storage
 
+import com.droiddeck.launcher.session.ProtonDefault
 import com.droiddeck.launcher.session.SessionPrefs
 import java.io.File
 import org.junit.Assert.assertEquals
@@ -127,5 +128,58 @@ class StorageScanTest {
         assertEquals("Hades", byId.getValue(1145360L).name)
         assertEquals("Dragon's Dogma 2", byId.getValue(2054970L).name)
         assertEquals(null, byId.getValue(99999L).name)
+    }
+
+    @Test fun valveExperimentalIsIdleOnlyWhenNothingCanRunIt() {
+        val dir = "Proton Experimental (ARM64)"
+        val own = "DroidDeck-Proton-11-19.4"
+        val ownDefault = ProtonDefault.GameChoice(false, "DroidDeck-Proton 11-19.4")
+        fun idle(
+            mappings: Collection<String>? = listOf(own, own), choices: Collection<ProtonDefault.GameChoice?>? = listOf(ownDefault, null),
+            ownFirst: Boolean = true, x64: Boolean = false, held: Boolean = false, appId: Int = SteamStorage.PROTON_ARM,
+            folder: String = dir,
+        ) = StorageScan.experimentalIdle(appId, folder, mappings, choices, ownFirst, x64, held)
+
+        assertTrue(idle())
+        assertFalse(idle(mappings = null))
+        assertFalse(idle(choices = null))
+        assertFalse(idle(mappings = listOf(own, SteamStorage.ARM_TOOL)))
+        assertFalse(idle(mappings = listOf("proton_experimental")))
+        assertFalse(idle(choices = listOf(ProtonDefault.GameChoice(true, dir))))
+        assertFalse(idle(ownFirst = false))
+        assertFalse(idle(x64 = true))
+        assertFalse(idle(held = true))
+        assertFalse(idle(folder = "SteamLinuxRuntime_sniper"))
+        assertFalse(idle(appId = SteamStorage.PROTON_11_ARM))
+    }
+
+    @Test fun theNewestOwnProtonTakesWhatARemovedBuildRanAndTheDefaultWhileItComesFirst() {
+        val newest = "DroidDeck-Proton 11-19.5"
+        val names = setOf("DroidDeck-Proton-11-19.5", "DroidDeck-Proton-11-19.1-x86_64", "droiddeck-proton-arm64")
+        val folders = setOf(newest, "DroidDeck-Proton 11-19.1 x86-64")
+        val installed = setOf("1", "2", "3")
+        fun share(
+            mappings: Map<String, String>, ownFirst: Boolean = false, dir: String = newest,
+            choices: List<ProtonDefault.GameChoice?> = listOf(null),
+        ) = StorageScan.ownProtonShare(dir, newest, SteamStorage.ToolUse(mappings, installed), choices, names, folders, ownFirst)
+
+        assertEquals(0 to false, share(mapOf("1" to "DroidDeck-Proton-11-19.5")))
+        assertEquals(0 to true, share(emptyMap(), ownFirst = true))
+        assertEquals(2 to false, share(mapOf("1" to "DroidDeck-Proton-11-19.4", "2" to "DroidDeck-Proton-11-19.3", "9" to "DroidDeck-Proton-11-19.4")))
+        assertEquals(0 to true, share(mapOf("0" to "DroidDeck-Proton-11-19.4")))
+        assertEquals(0 to false, share(mapOf("1" to "DroidDeck-Proton-11-18.1-x86_64")))
+        assertEquals(0 to true, share(emptyMap(), choices = listOf(ProtonDefault.GameChoice(false, "DroidDeck-Proton 11-19.4"))))
+        assertEquals(0 to false, share(emptyMap(), choices = listOf(ProtonDefault.GameChoice(false, newest))))
+        assertEquals(0 to false, share(mapOf("1" to "DroidDeck-Proton-11-19.4"), ownFirst = true, dir = "DroidDeck-Proton 11-19.1 x86-64"))
+    }
+
+    @Test fun anUnreadableProtonChoiceIsNotTakenForNoChoice() {
+        val d = File(com.droiddeck.launcher.runtime.LinuxRuntime.rootDir(app), "root/.local/share/droiddeck-compat").apply { mkdirs() }
+        assertEquals(listOf(null), ProtonDefault.choices(app))
+        File(d, "games.json").writeText("""{"version":1,"games":{"10":{"valve":true,"dir":"Proton Experimental (ARM64)"}}}""")
+        assertEquals(listOf(null, ProtonDefault.GameChoice(true, "Proton Experimental (ARM64)")), ProtonDefault.choices(app))
+        File(d, "games.json").delete()
+        File(d, "games.json").mkdirs()
+        assertEquals(null, ProtonDefault.choices(app))
     }
 }

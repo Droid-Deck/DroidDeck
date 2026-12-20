@@ -3457,6 +3457,11 @@
     <string name="storage_default_hint">Nieuwe winkelinstallaties gaan naar de gekozen locatie. Bestaande games blijven waar ze zijn. Steam-bibliotheken houden hun eigen instelling.</string>
     <string name="storage_shared_mount">Telefoonopslag in Linux</string>
     <string name="storage_shared_mount_hint">Koppelt de interne opslag van je telefoon aan /root/Storage. Als dit uit staat, worden alleen gamemappen gekoppeld die je daaruit hebt toegevoegd. SD-kaarten veranderen niet. Geldt vanaf de volgende sessie.</string>
+    <string name="storage_proton_card">Proton op de SD-kaart houden</string>
+    <string name="storage_proton_card_hint">Verplaatst de Windows-bestanden van DroidDeck-Proton naar de kaart, ongeveer 1,7 GB per versie. Games starten enkele seconden trager en de kaart moet erin zitten.</string>
+    <string name="storage_proton_card_moving">Proton verplaatsen… %1$d%%</string>
+    <string name="storage_proton_card_no_space">Te weinig vrije ruimte: Proton verplaatsen vereist ongeveer %1$s</string>
+    <string name="storage_proton_card_missing">DroidDeck-Proton slaat bestanden op een SD-kaart op die niet is geplaatst. Plaats de kaart of zet Proton op de SD-kaart houden uit bij Opslag.</string>
     <string name="storage_default_ask">Elke keer vragen</string>
     <string name="storage_default_ask_detail">Kies voor elke installatie een doel</string>
     <string name="storage_default_internal">Interne opslag</string>
