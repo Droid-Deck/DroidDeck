@@ -47,7 +47,7 @@ else()
   add_custom_command(
     OUTPUT "${DDFG_SPV}"
     COMMAND "${DDFG_GLSLANG_VALIDATOR}" -V --target-env vulkan1.1 -S comp
-            -M -MF "${DDFG_DEPFILE}" "-I${DDFG_SHADER_INCLUDE_DIR}"
+            -MD -MF "${DDFG_DEPFILE}" "-I${DDFG_SHADER_INCLUDE_DIR}"
             -o "${DDFG_SPV}" "${DDFG_SHADER_INPUT}"
     COMMAND "${DDFG_SPIRV_VAL}" --target-env vulkan1.1 "${DDFG_SPV}"
     DEPENDS "${DDFG_SHADER}"
