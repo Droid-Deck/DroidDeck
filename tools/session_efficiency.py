@@ -231,12 +231,18 @@ def check_session(appid, package=PACKAGE):
 
 def game_layers(package):
     names = shell("dumpsys SurfaceFlinger --list").splitlines()
-    layers = sorted(n for n in names if re.search(r"#\d+$", n) and
-                    (n.startswith("droiddeck_wayland_game#") or
-                     (n.startswith(f"SurfaceView[{package}/") and "(BLAST)" in n)))
+    view = re.compile(rf"(?:[0-9a-fA-F]+ )?SurfaceView\[{re.escape(package)}/[^\]]+\]\(BLAST\)#\d+")
+    layers = []
+    for name in names:
+        # Android 16 can wrap the layer name in a state dump. --latency still takes the bare name.
+        state = re.fullmatch(r"RequestedLayerState\{(.+?#\d+)(?:\s+[^{}]*)?\}", name)
+        if state:
+            name = state[1]
+        if re.fullmatch(r"droiddeck_wayland_game#\d+", name) or view.fullmatch(name):
+            layers.append(name)
     if not 1 <= len(layers) <= 5:
         raise ValueError("no bounded game surface set")
-    return layers
+    return sorted(layers)
 
 
 def script_for(binary, uid, seconds, layers, run_id=None):
@@ -265,7 +271,9 @@ echo {payload} | base64 -d | gzip -dc > "$tmp/meter"
 test "$(sha256sum "$tmp/meter" | cut -d' ' -f1)" = {digest}
 chmod 700 "$tmp/meter"
 condition() {{
-    echo P $(settings get system screen_brightness) $(dumpsys SurfaceFlinger --displays | grep activeModeId)
+    echo P $(settings get system screen_brightness) $(dumpsys SurfaceFlinger --displays | awk -F '[=,]' '
+        /activeModeId=/ {{ print }}
+        /^[[:space:]]*activeMode=[{{]id=[0-9]+,/ {{ print "activeModeId=" $3 }}')
     dumpsys thermalservice | grep 'Thermal Status:' || true
 }}
 sample_layers() {{
