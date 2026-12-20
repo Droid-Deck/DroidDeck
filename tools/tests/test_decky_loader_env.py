@@ -1,3 +1,4 @@
+import mmap
 import os
 import re
 import shlex
@@ -68,6 +69,15 @@ class DeckyLoaderEnvironmentTest(unittest.TestCase):
         (slot / "p41.idx").write_bytes(record)
         self.loader_environment()
         self.assertEqual(["_MEIfrozen"], sorted(p.name for p in self.tmp.iterdir()))
+
+    def test_an_extraction_a_running_loader_maps_is_kept_until_it_is_saved(self):
+        live = self.tmp / "_MEIlive"
+        (live / "decky_loader").mkdir(parents=True)
+        (self.tmp / "_MEIstale" / "decky_loader").mkdir(parents=True)
+        (live / "libpython3.11.so.1.0").write_bytes(b"\0" * 4096)
+        with open(live / "libpython3.11.so.1.0", "rb") as f, mmap.mmap(f.fileno(), 0, access=mmap.ACCESS_READ):
+            self.loader_environment()
+        self.assertEqual(["_MEIlive"], sorted(p.name for p in self.tmp.iterdir()))
 
     def test_cleanup_resumes_after_a_save_moves_its_indexes_into_place(self):
         (self.tmp / "_MEIfrozen" / "decky_loader").mkdir(parents=True)

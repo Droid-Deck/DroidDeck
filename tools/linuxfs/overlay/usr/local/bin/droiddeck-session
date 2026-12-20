@@ -1884,15 +1884,18 @@ case $mode in
           # The loader is a PyInstaller onefile: one killed with its session (an app update, a failed session) leaves
           # its 80 MB extraction behind. No loader runs yet, so every one found is stale, unless a frozen session's
           # loader still maps it. Wait for all slots to be committed before taking the list of indexes:
-          # a save writes them one process at a time, then renames its <id>.new into place.
+          # a save writes them one process at a time, then renames its <id>.new into place. A save that has not yet
+          # made its <id>.new has not ended the old loader either, so what live processes map is read first.
           (
             shopt -s nullglob
+            decky_live=$(cat /proc/[0-9]*/maps 2>/dev/null)
             decky_pending=(/var/lib/droiddeck-snapshots/*.new)
             [ "${#decky_pending[@]}" = 0 ] || exit 0
             decky_indexes=(/var/lib/droiddeck-snapshots/*/p*.idx)
             for decky_old in "${TMPDIR:-/tmp}"/_MEI*/decky_loader; do
               [ -d "$decky_old" ] || continue
               decky_old=${decky_old%/decky_loader}
+              [[ $decky_live == *"/${decky_old##*/}/"* ]] && continue
               if [ "${#decky_indexes[@]}" != 0 ]; then
                 grep -qsF "/${decky_old##*/}/" "${decky_indexes[@]}"
                 [ "$?" = 1 ] || continue
