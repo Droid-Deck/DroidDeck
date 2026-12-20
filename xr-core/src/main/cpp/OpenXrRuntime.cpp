@@ -298,7 +298,7 @@ private:
     XrSpaceLocation handLocations_[2]{{XR_TYPE_SPACE_LOCATION}, {XR_TYPE_SPACE_LOCATION}};
     bool handActive_[2]{};
     bool running_ = false, exit_ = false, quitRequested_ = false;
-    bool guestAttached_ = false, verifyPixels_ = false;
+    bool guestAttached_ = false, guestVisibilityRequested_ = false, verifyPixels_ = false;
     XrFrameReceiver receiver_;
     XrGpuFrames gpuFrames_;
     DroidDeckXrFrameHeader sourceHeader_{};
@@ -980,7 +980,8 @@ private:
     }
 
     void attachGuest(bool attach) {
-        if (attach == guestAttached_) return;
+        if (attach ? guestAttached_ : !guestVisibilityRequested_) return;
+        guestVisibilityRequested_ = attach;
         const bool ready = callbacks_ && callbacks_->onActiveChanged(attach);
         guestAttached_ = attach && ready;
     }

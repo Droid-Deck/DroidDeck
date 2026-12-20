@@ -46,7 +46,7 @@ class QuestXrActivity : NativeActivity(), XrLayerSource {
             }
         } finally {
             XrPanels.setDrawing(ready)
-            SessionService.setXrActivityVisible(this, ready)
+            SessionService.setXrActivityVisible(this, !closing && (ready || retryAttachAt != 0L))
         }
         if (ready) startSteamVr()
         return ready

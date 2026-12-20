@@ -71,7 +71,7 @@ class AndroidXrActivity : NativeActivity() {
             }
         } finally {
             xrVisible = ready
-            publishVisibility(ready)
+            publishVisibility(ready || retryAttachAt != 0L)
         }
         if (ready) startSteamVr()
         return ready
