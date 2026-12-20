@@ -126,8 +126,23 @@ object SteamQam {
             if (!cache || cache.doc !== doc) {
                 cache?.observer?.disconnect();
                 cache?.doc?.defaultView?.removeEventListener("resize", cache.resize);
-                cache = g.__ddQamBackdrop = { doc, dirty: true, elements: new Set(), observer: null, resize: null };
-                cache.observer = new MutationObserver(() => { cache.dirty = true; });
+                cache = g.__ddQamBackdrop = { doc, dirty: true, elements: new Set(), known: new WeakSet(), observer: null, resize: null };
+                cache.observer = new MutationObserver((records) => {
+                    cache.dirty = true;
+                    for (const r of records) for (const n of r.addedNodes) {
+                        if (n.nodeType !== 1) continue;
+                        const pending = [n];
+                        while (pending.length) {
+                            const e = pending.pop();
+                            if (cache.known.has(e)) {
+                                e.dataset.ddQam = "1";
+                                e.style.setProperty("visibility", "hidden", "important");
+                                cache.elements.add(e);
+                            }
+                            pending.push(...(e.children || []));
+                        }
+                    }
+                });
                 cache.observer.observe(doc.documentElement, { subtree: true, childList: true, attributes: true, attributeFilter: ["class", "style"] });
                 cache.resize = () => { cache.dirty = true; };
                 doc.defaultView?.addEventListener("resize", cache.resize);
@@ -146,11 +161,12 @@ object SteamQam {
             cache.dirty = false;
             for (const e of cache.elements) if (!e.isConnected) { if (e.dataset.ddQam) { e.style.removeProperty("visibility"); delete e.dataset.ddQam; } cache.elements.delete(e); }
             for (const e of doc.querySelectorAll("div")) {
-                if (e.dataset.ddQam) { cache.elements.add(e); continue; }
+                if (e.dataset.ddQam) { cache.known.add(e); cache.elements.add(e); continue; }
                 const s = getComputedStyle(e), r = e.getBoundingClientRect(), v = doc.defaultView;
                 if (s.backdropFilter && s.backdropFilter !== "none" && r.width >= v.innerWidth - 2 && r.height >= v.innerHeight - 2) {
                     e.dataset.ddQam = "1";
                     e.style.setProperty("visibility", "hidden", "important");
+                    cache.known.add(e);
                     cache.elements.add(e);
                 }
             }
