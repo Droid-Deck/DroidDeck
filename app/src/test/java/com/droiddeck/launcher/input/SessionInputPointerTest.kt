@@ -283,6 +283,23 @@ class SessionInputPointerTest {
         }
     }
 
+    @Test fun recoveryCancelsControllerScrollingAndDisablesTheCachedMouseRoute() {
+        val mouse = PadMouse(ReflectionHelpers.getField(activity, "padMouseListener"))
+        ReflectionHelpers.setField(activity, "padMouse", mouse)
+        ReflectionHelpers.setField(activity, "padMouseOn", true)
+        mouse.onTouchPad(PadState().apply { rightY = 1f })
+        assertTrue(ReflectionHelpers.getField<Boolean>(mouse, "running"))
+        val view = TrackingRecoveryView(activity, onSettings = {}, onRetry = {})
+        fun route(target: TrackingRecoveryView?) = ReflectionHelpers.callInstanceMethod<Unit>(activity,
+            "routeRecoveryInput", ReflectionHelpers.ClassParameter.from(TrackingRecoveryView::class.java, target))
+        route(view)
+        assertFalse(ReflectionHelpers.getField<Boolean>(mouse, "running"))
+        assertFalse(ReflectionHelpers.getField<Boolean>(activity, "padMouseOn"))
+        assertFalse(ReflectionHelpers.callInstanceMethod<Boolean>(activity, "padMouseMode"))
+        route(null)
+        assertFalse(ReflectionHelpers.callInstanceMethod<Boolean>(mouse, "moving"))
+    }
+
     @Test fun trackingRecoveryTakesPointerInputUntilDismissed() {
         state<Boolean>("resumed").value = true
         val recovery = state<TrackingRecovery?>("trackingRecovery")

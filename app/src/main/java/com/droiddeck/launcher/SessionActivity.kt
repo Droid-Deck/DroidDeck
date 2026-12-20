@@ -1282,8 +1282,11 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         bridge.setTouchRoute(object : PadBridge.TouchRoute {
             override fun active(): Boolean = if (Looper.myLooper() == Looper.getMainLooper()) padMouseMode() else padMouseOn
             override fun accept(state: PadState) {
-                if (Looper.myLooper() == Looper.getMainLooper()) padMouse.onTouchPad(state)
-                else PadState().also { it.copyFrom(state) }.let { copy -> uiHandler.post { padMouse.onTouchPad(copy) } }
+                if (Looper.myLooper() == Looper.getMainLooper()) {
+                    if (recoveryInput == null) padMouse.onTouchPad(state)
+                } else PadState().also { it.copyFrom(state) }.let { copy ->
+                    uiHandler.post { if (recoveryInput == null) padMouse.onTouchPad(copy) }
+                }
             }
         })
         scrollTouch = ScrollTouchGestures(PointerGestures.slop(this),
@@ -4428,12 +4431,15 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
     private fun routeRecoveryInput(view: TrackingRecoveryView?) {
         if (recoveryInput === view) return
         releaseDrawerDirection()
+        recoveryInput = view
+        padMouseCheckedAt = 0L
         if (view != null) {
+            padMouseOn = false
+            if (::padMouse.isInitialized) padMouse.reset()
             releaseHeldGuestInput()
             releasePads()
             padBridge?.setInputEnabled(false)
         }
-        recoveryInput = view
     }
 
     private fun physicalInputAccepted() = resumed && recoveryInput == null && !menuOwnsController && !pcKeyboardOpen && !achievementsOpen &&
@@ -5077,7 +5083,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
 
     private fun padMouseMode(): Boolean {
         val now = android.os.SystemClock.uptimeMillis()
-        if (inputUsesLocalActions) {
+        if (recoveryInput != null || inputUsesLocalActions) {
             if (padMouseOn) padMouse.reset()
             padMouseOn = false
             return false
