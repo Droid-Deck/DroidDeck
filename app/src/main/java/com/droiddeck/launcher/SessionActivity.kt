@@ -3867,16 +3867,22 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
             PerfMode.pacedRate(ownLimit, guestFrameRate, guestRefresh, contentCadence.rate),
             frameGenFactor, frameGenTarget,
         )
+        val targetContent = PerfMode.contentRate(
+            PerfMode.pacedRate(ownLimit, guestFrameRate, guestRefresh, targetCadence.rate),
+            frameGenFactor, frameGenTarget,
+        )
         val requested = PerfMode.requestedRefresh(ownLimit, guestRefresh, frameGenFactor, frameGenTarget)
         if (glassesScreen == null && !bottomOutputActive && panelHold.hasHoldState) {
             val ratesChanged = panelHold.onAvailableRatesChanged(PerfMode.panelRates(this, mirrorRefreshLimit()))
             val targetChanged = !ratesChanged &&
-                panelHold.onTargetChanged(PerfMode.selectedRefreshHz(this, content, mirrorRefreshLimit(), requested))
-            if (ratesChanged || targetChanged) {
+                panelHold.onTargetChanged(PerfMode.selectedRefreshHz(this, targetContent, mirrorRefreshLimit(), requested))
+            val reachedTarget = !ratesChanged && !targetChanged && panelHold.updateRunning(PerfMode.activeRefreshHz(this))
+            if (ratesChanged || targetChanged || reachedTarget) {
                 uiHandler.removeCallbacks(panelHeldRetry)
             }
+        } else if (panelHeld && panelHold.updateRunning(PerfMode.activeRefreshHz(this))) {
+            uiHandler.removeCallbacks(panelHeldRetry)
         }
-        if (panelHeld) panelHold.updateRunning(PerfMode.heldRate(this, panelHeldHz))
         Log.i(TAG, "perf: " + PerfMode.apply(this, content, mirrorRefreshLimit(), requested, panelHeld))
         uiHandler.removeCallbacks(panelHeldCheck)
         if (!panelHeld) uiHandler.postDelayed(panelHeldCheck, PANEL_HELD_CHECK_MS)
@@ -4856,15 +4862,16 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
     @Volatile private var guestFrameRate = 0
     private var pacedFrameGenMode: FrameGen.Mode? = null
     private val contentCadence = ContentCadence()
+    private val targetCadence = ContentCadence()
     private val contentRateListener = WaylandCompositor.ContentRateListener { fps ->
         runOnUiThread {
             if (isDestroyed) return@runOnUiThread
+            val targetChanged = if (fps > 0) targetCadence.note(fps, PerfMode.panelRates(this, mirrorRefreshLimit()))
+                                else targetCadence.reset()
             val changed = if (fps > 0) contentCadence.note(fps, PerfMode.panelRates(this, mirrorRefreshLimit(), panelHeldHz))
                           else contentCadence.reset()
-            if (changed) {
-                Log.i(TAG, "perf: steady content rate " + contentCadence.rate + " fps")
-                applyOutputPacing()
-            }
+            if (changed) Log.i(TAG, "perf: steady content rate " + contentCadence.rate + " fps")
+            if (changed || (targetChanged && panelHold.hasHoldState)) applyOutputPacing()
         }
     }
     private val refreshTargetListener = WaylandCompositor.RefreshTargetListener { refresh, frameRate ->

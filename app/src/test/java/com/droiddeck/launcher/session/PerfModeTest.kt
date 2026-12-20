@@ -242,14 +242,22 @@ class PerfModeTest {
     }
 
     @Test
-    fun updateRunningTracksUpwardRateChangesWithoutClearingHold() {
+    fun updateRunningTracksUpwardRateChangesAndClearsHoldWhenRefusedTargetIsReached() {
         val hold = PerfMode.PanelHold(retryDelayMs = 60_000L, maxRetries = 1)
-        hold.noteHeld(60f)
-        hold.updateRunning(30f)
+        hold.noteHeld(60f, intArrayOf(60, 90, 120), targetHz = 120f)
+        assertFalse(hold.updateRunning(30f))
         assertEquals(60f, hold.heldHz, 0f)
-        hold.updateRunning(90f)
+        assertFalse(hold.updateRunning(90f))
         assertEquals(90f, hold.heldHz, 0f)
         assertTrue(hold.isHeld)
+
+        // Exhaust retries, then confirm reaching the refused 120 Hz target clears the hold and refusal history.
+        assertTrue(hold.beginRetry())
+        assertEquals(null, hold.noteHeld(90f, intArrayOf(60, 90, 120), targetHz = 120f))
+        assertTrue(hold.updateRunning(120f))
+        assertFalse(hold.isHeld)
+        assertFalse(hold.hasHoldState)
+        assertEquals(60_000L, hold.noteHeld(60f, intArrayOf(60, 90, 120), targetHz = 120f))
     }
 
     @Test

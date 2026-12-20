@@ -98,6 +98,10 @@ object PerfMode {
     internal fun frameRateVote(requestedHz: Float, activeHz: Float): Float =
         requestedHz.takeIf { it > 1f } ?: activeHz
 
+    fun activeRefreshHz(a: Activity): Float = try {
+        display(a)?.mode?.refreshRate ?: 0f
+    } catch (t: Throwable) { Log.w(TAG, "active refresh", t); 0f }
+
     fun preferredModeRefreshHz(a: Activity): Float = try {
         val display = display(a) ?: return 0f
         val wanted = a.window.attributes.preferredDisplayModeId
@@ -153,8 +157,14 @@ object PerfMode {
             return true
         }
 
-        fun updateRunning(runningHz: Float) {
-            if (isHeld) heldHz = heldRate(heldHz, runningHz)
+        fun updateRunning(runningHz: Float): Boolean {
+            if (!isHeld || runningHz <= 1f) return false
+            if (heldTargetHz > 1f && !panelHeld(heldTargetHz, runningHz)) {
+                noteAccepted()
+                return true
+            }
+            heldHz = heldRate(heldHz, runningHz)
+            return false
         }
 
         fun onAvailableRatesChanged(availableRates: IntArray): Boolean {
