@@ -207,14 +207,23 @@ class RumbleComponent : SessionPart() {
 
     private fun restoreSurvivors(exceptSlot: Int, target: Motors) {
         val now = SystemClock.uptimeMillis()
-        playing.entries
+        val touched = HashSet<Motors>(target.parts)
+        val live = playing.entries
             .filter { it.key != exceptSlot }
             .mapNotNull { (other, motors) ->
                 val effect = effects[other] ?: return@mapNotNull null
-                if (!effect.live(now) || motors.parts.none { part -> target.parts.any { it === part } }) return@mapNotNull null
+                if (!effect.live(now)) return@mapNotNull null
                 val left = if (effect.hold) Long.MAX_VALUE else effect.remaining(now)
                 if (left <= 0L) null else Triple(motors, effect, left)
             }
+        val replay = HashSet<Triple<Motors, Effect, Long>>()
+        do {
+            val grew = live.any { entry ->
+                entry !in replay && entry.first.parts.any { part -> touched.any { it === part } } &&
+                    replay.add(entry) && touched.addAll(entry.first.parts)
+            }
+        } while (grew)
+        replay
             .sortedBy { it.third }
             .forEach { (motors, effect, left) ->
                 val duration = if (effect.hold) HOLD_EFFECT_MS else left
