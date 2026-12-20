@@ -175,6 +175,31 @@ class SessionEfficiencyTest(unittest.TestCase):
                       trace=sample()["trace"].replace(meter.HOST, package[-15:]))
         self.assertAlmostEqual(meter.analyze(record)["groups"]["host"]["core_pct"], 10)
 
+    def test_layer_names_survive_requested_state_dump(self):
+        view = f"3a8f479 SurfaceView[{meter.PACKAGE}/.SessionActivity](BLAST)#8188"
+        game = "droiddeck_wayland_game#8197"
+        for names, expected in [
+                ([f"RequestedLayerState{{{game} parentId=8188 z=1}}",
+                  f"RequestedLayerState{{{view} parentId=8187}}",
+                  f"RequestedLayerState{{Background for {view} parentId=8187}}",
+                  f"RequestedLayerState{{{view.replace(meter.PACKAGE, 'example.app')} parentId=8187}}",
+                  f"RequestedLayerState{{{game}BackgroundColorLayer#8198 parentId=8197}}"], [view, game]),
+                ([game, view.split(" ", 1)[1]], [view.split(" ", 1)[1], game])]:
+            with self.subTest(names=names), patch.object(meter, "shell", return_value="\n".join(names)):
+                self.assertEqual(expected, meter.game_layers(meter.PACKAGE))
+
+    def test_display_mode_dump_formats(self):
+        script = meter.script_for(b"unused", 10001, 8, ["surface"])
+        condition = script[script.index("condition()"):script.index("sample_layers()")]
+        for raw, mode in [("activeModeId=1\nactiveModeId=0", "activeModeId=1 activeModeId=0"),
+                          ("  activeMode={id=12, hwcId=1, resolution=1080x1920, vsyncRate=120.00 Hz}", "activeModeId=12"),
+                          ("activeMode={id=unknown, hwcId=1}", "")]:
+            with self.subTest(raw=raw):
+                mock = 'settings() { echo 57; }\ndumpsys() { echo "$1" | grep -q thermal && return 0; echo "$RAW"; }\n'
+                result = subprocess.run(["sh", "-c", mock + condition + "\ncondition"], env={"RAW": raw},
+                                        capture_output=True, text=True, check=True)
+                self.assertEqual(("P 57 " + mode).strip(), result.stdout.strip())
+
     def test_new_probe_admitted_by_controller(self):
         with patch.object(subprocess, "Popen") as popen:
             proc = popen.return_value.__enter__.return_value
