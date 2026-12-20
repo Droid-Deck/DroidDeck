@@ -23,6 +23,10 @@ def elf(machine, extra=b""):
     return bytes(head)
 
 
+def pe(machine):
+  return struct.pack("<2s58xI4sH", b"MZ", 64, b"PE\0\0", machine)
+
+
 class Temp(unittest.TestCase):
     def setUp(self):
         self.tmp = Path(tempfile.mkdtemp())
@@ -818,23 +822,44 @@ class ProtonRunTest(Temp):
         return code, calls, dirs
 
     def test_direct_cod4_loader_uses_the_original_client_even_when_options_redirect_the_prefix(self):
+      x86 = pe(0x14C)
+      player = self.game("7940", "Call of Duty 4", "iw3sp.exe")
+      multiplayer = self.game("7940", "Call of Duty 4", "iw3mp.exe")
+      other = self.game("42", "Other game", "iw3sp.exe")
+      unregistered = self.write("Downloads/iw3sp.exe", x86)
+      for program in (player, multiplayer, other):
+        program.write_bytes(x86)
       options = ("DD_X64_STEAM_ROOT=/alternate STEAM_COMPAT_CLIENT_INSTALL_PATH=/alternate "
                  "DD_PROTON_RUN_STEAM_ROOT=/alternate STEAM_COMPAT_DATA_PATH=/library/7940 DXVK_HUD=1 %command%")
-      for appid, executable, flags, expected in [
-        ("7940", "iw3sp.exe", [], str(self.root)),
-        ("42", "iw3sp.exe", [], str(self.root)),
-        ("7940", "iw3mp.exe", [], "/alternate"),
-        ("7940", "iw3sp.exe", ["--verb", "run"], "/alternate"),
-        ("7940", "iw3sp.exe", ["--desktop", "1280x720"], "/alternate"),
+      for appid, program, flags, expected in [
+        ("7940", player, [], str(self.root)),
+        ("42", other, [], "/alternate"),
+        ("42", player, [], "/alternate"),
+        ("7940", unregistered, [], "/alternate"),
+        ("7940", multiplayer, [], "/alternate"),
+        ("7940", player, ["--verb", "run"], "/alternate"),
+        ("7940", player, ["--desktop", "1280x720"], "/alternate"),
       ]:
-        with self.subTest(appid=appid, executable=executable, flags=flags):
-          program = self.game(appid, "Game " + appid, executable)
+        with self.subTest(appid=appid, program=program, flags=flags):
           _, calls, _ = self.run_main(["--prefix", appid, *flags, "--options", options, "--", str(program)])
           env = calls[0][2]
           self.assertEqual("1", env["DXVK_HUD"])
           self.assertEqual("/library/7940", env["STEAM_COMPAT_DATA_PATH"])
           self.assertEqual(expected, env["STEAM_COMPAT_CLIENT_INSTALL_PATH"])
           self.assertEqual(None if expected == str(self.root) else "/alternate", env.get("DD_X64_STEAM_ROOT"))
+
+    def test_cod4_client_overrides_survive_an_ineligible_prefix_or_executable(self):
+      program = self.game("7940", "Call of Duty 4", "iw3sp.exe")
+      for appid, machine in [("42", 0x14C), ("7940", 0x8664)]:
+        with self.subTest(appid=appid, machine=machine):
+          program.write_bytes(pe(machine))
+          options = ("DD_X64_STEAM_ROOT=/bridge STEAM_COMPAT_CLIENT_INSTALL_PATH=/alternate "
+                     f"STEAM_COMPAT_DATA_PATH=/library/{appid} %command%")
+          _, calls, _ = self.run_main(["--options", options, "--", str(program)])
+          env = calls[0][2]
+          self.assertEqual("7940", env["SteamAppId"])
+          self.assertEqual("/alternate", env["STEAM_COMPAT_CLIENT_INSTALL_PATH"])
+          self.assertEqual("/bridge", env["DD_X64_STEAM_ROOT"])
 
     def test_without_steam_a_steam_game_starts_its_default_windows_launch(self):
         info = {"common": {"type": "Game", "oslist": "windows,linux"}, "config": {"launch": {
