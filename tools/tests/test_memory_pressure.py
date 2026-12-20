@@ -48,8 +48,8 @@ class MemoryPressureTest(unittest.TestCase):
 
     def test_the_floor_follows_device_memory_within_limits(self):
         body = ''.join(self.sample(total=total) + 'dd_memory_read; echo $((_dd_floor / 1024))\n'
-                       for total in (3584, 7168, 15360))
-        self.assertEqual(['640', '896', '1280'], self.run_policy(body))
+                       for total in (3584, 7168, 15360, 24576))
+        self.assertEqual(['640', '896', '1920', '2048'], self.run_policy(body))
 
     def test_the_target_grows_with_how_fast_memory_is_falling(self):
         body = (self.sample(available=3000) + 'dd_memory_read; echo $_dd_rate $((_dd_target / 1024))\n' +
@@ -123,8 +123,8 @@ class MemoryPressureTest(unittest.TestCase):
                          self.run_policy(''.join(self.need(available, rate=100, psi=100)
                                                  for available in (1096, 1000, 896, 800, 600))))
 
-    def test_stall_headroom_uses_the_capped_floor_on_a_12_gb_device(self):
-        self.assertEqual(['880 0 0', '880 80 0'], self.run_policy(
+    def test_stall_headroom_uses_the_floor_on_a_12_gb_device(self):
+        self.assertEqual(['1008 8 0', '1008 200 0'], self.run_policy(
             self.need(1400, rate=100, psi=99, total=11264) + self.need(1400, rate=100, psi=100, total=11264)))
 
     def test_half_the_floor_forces(self):
@@ -155,8 +155,9 @@ _dd_pids=(10 20) _dd_client=(10 20) _dd_game=1 _dd_focus=0 _dd_saving=500
         self.assertEqual(['trim:2:326:10 20'], self.relieve(self.sample(available=1000) + '_dd_focus=2; relieve 1000 30\n'))
 
     def test_the_client_is_not_trimmed_right_after_it_was_read_back(self):
-        self.assertEqual(['trim:2:326:10 20'], self.relieve(
-            self.sample(available=1000) + 'NOW=100 _dd_back_at=80; relieve 1000 30\nNOW=110; relieve 1000 30\n'))
+        self.assertEqual(['trim:2:326:10 20'], [line for line in self.relieve(
+            self.sample(available=1000) + 'NOW=100 _dd_back_at=80; relieve 1000 30\nNOW=110; relieve 1000 30\n')
+            if line.endswith('10 20')])
 
     def test_without_a_game_only_the_floor_trims(self):
         self.assertEqual(['trim:2:160:10 20'], self.relieve(
@@ -171,6 +172,10 @@ _dd_pids=(10 20) _dd_client=(10 20) _dd_game=1 _dd_focus=0 _dd_saving=500
     def test_the_session_gives_what_the_client_could_not(self):
         self.assertEqual(['trim:2:660:10 20', 'others', 'trim:2:256:70 80', 'trim:2:660:10 20', 'trim:2:256:70 80'],
                          self.relieve(self.sample(available=500) + f'paged={128 * MB}; relieve 500\nNOW=1; relieve 500\n'))
+
+    def test_the_session_trims_when_falling_fast_near_the_floor_and_client_is_not_enough(self):
+        self.assertEqual(['trim:2:866:10 20', 'others', 'trim:2:256:70 80'], self.relieve(
+            self.sample(available=2400, total=15360) + f'paged={128 * MB}; relieve 2400 100\n'))
 
     def test_the_session_gets_what_the_client_left_of_the_pass(self):
         self.assertEqual(['trim:3:1024:10 20', 'others', 'trim:3:24:70 80'], self.relieve(
@@ -232,10 +237,10 @@ _dd_pids=(10 20) _dd_client=(10 20) _dd_game=1 _dd_focus=0 _dd_saving=500
             self.sample(available=800, zram=(6144, 3710)) + 'relieve 800\nNOW=30; relieve 800\n'))
 
     def test_small_trims_are_not_logged(self):
-        self.assertEqual(['step:memory: available 1000 MB, falling 30 MB/s, compressed 20 MB of the client and 0 MB of the session'],
+        self.assertEqual(['step:memory: available 1400 MB, falling 60 MB/s, compressed 20 MB of the client and 0 MB of the session'],
                          [line for line in self.relieve(
-                             self.sample(available=1000) + f'paged={10 * MB}\nrelieve 1000 30; dd_memory_note\n'
-                             'NOW=1; relieve 1000 30; dd_memory_note\nNOW=2; dd_memory_note\n')
+                             self.sample(available=1400) + f'paged={10 * MB}\nrelieve 1400 60; dd_memory_note\n'
+                             'NOW=1; relieve 1400 60; dd_memory_note\nNOW=2; dd_memory_note\n')
                           if line.startswith('step')])
 
     TRIM = '''

@@ -1300,7 +1300,7 @@ case $mode in
           fi
           _dd_floor=$((_dd_mem_total / 8))
           [ "$_dd_floor" -ge $((640 * 1024)) ] || _dd_floor=$((640 * 1024))
-          [ "$_dd_floor" -le $((1280 * 1024)) ] || _dd_floor=$((1280 * 1024))
+          [ "$_dd_floor" -le $((2048 * 1024)) ] || _dd_floor=$((2048 * 1024))
           _dd_target=$((_dd_floor + _dd_rate * 10))
         }
         dd_memory_need() {
@@ -1447,13 +1447,17 @@ case $mode in
             [ "$_dd_trimmed" = 0 ] || _dd_trim_at=$SECONDS
           fi
           _rest=$((_dd_hard - _gain))
+          if [ "$_rest" -le 0 ] && [ "$_dd_hard" -le 0 ] && [ $((_dd_need - _gain)) -ge 4096 ] &&
+             [ "$_dd_available" -lt $((_dd_floor * 3 / 2)) ] && [ "$_dd_focus" != 1 ]; then
+            _rest=$((_dd_need - _gain))
+          fi
           if [ "$_rest" -gt 0 ] && [ "$_cap" -ge 4096 ] && [ "$_dd_swap_room" -ge $((64 * 1024)) ]; then
             [ "$_dd_session_at" = "$_dd_scan_at" ] || dd_session_others
             _dd_session_at=$_dd_scan_at
             _budget=$((_rest * 1000 / _dd_saving))
             [ "$_budget" -le "$_cap" ] || _budget=$_cap
             [ "$_budget" -le "$_dd_swap_room" ] || _budget=$_dd_swap_room
-            _dd_goal=$((_dd_available + _dd_hard))
+            _dd_goal=$((_dd_available + (_dd_hard > 0 ? _dd_hard : _rest)))
             dd_zram_trim "$_mode" "$_budget" "${_dd_session[@]}"
             _gain=$((_gain + _dd_trimmed * _dd_saving / 1000))
             _dd_note_session=$((_dd_note_session + _dd_trimmed))
