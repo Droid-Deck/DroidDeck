@@ -12,7 +12,7 @@ object WinlatorLayouts {
     const val INDEX_URL = BASE + "index.txt"
     /** The smallest control side, as [InputSurfaceElement.bounded] allows. */
     private const val MIN_SIZE = .03f
-    private const val MIN_FRACTION = .002f
+    private const val MIN_FRACTION = .03f
 
     fun fileUrl(name: String) = BASE + URLEncoder.encode(name, "UTF-8").replace("+", "%20")
 

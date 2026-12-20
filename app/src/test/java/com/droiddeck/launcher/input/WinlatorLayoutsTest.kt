@@ -239,12 +239,12 @@ class WinlatorLayoutsTest {
     }
 
     @Test fun tinyControlsKeepTheirProportionsAtTheMinimumSize() {
-        val raw = """{"cursorSpeed":1,"elements":[{"type":"BUTTON","shape":"CIRCLE","bindings":["KEY_A"],"scale":0.02,"x":0.5,"y":0.5},{"type":"BUTTON","shape":"RECT","aspect":100,"bindings":["KEY_A"],"scale":0.01,"x":0.5,"y":0.5}]}"""
+        val raw = """{"cursorSpeed":1,"elements":[{"type":"BUTTON","shape":"CIRCLE","bindings":["KEY_A"],"scale":0.02,"x":0.5,"y":0.5},{"type":"BUTTON","shape":"RECT","aspect":10,"bindings":["KEY_A"],"scale":0.01,"x":0.5,"y":0.5}]}"""
         val (layout, _) = WinlatorLayouts.import(raw, "x", InputLayoutScreen.MAIN, 2400, 1080)!!
         val (circle, bar) = layout.elements
         assertEquals(circle.width * 2400, circle.height * 1080, 0.01f)
-        assertTrue(circle.width >= .002f && circle.height >= .002f)
-        assertEquals(100f, bar.width * 2400 / (bar.height * 1080), 0.5f)
+        assertTrue(circle.width >= .03f && circle.height >= .03f)
+        assertEquals(10f, bar.width * 2400 / (bar.height * 1080), 0.5f)
     }
 
     @Test fun rejectsAFileWithNothingToPlace() {

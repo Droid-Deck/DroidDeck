@@ -46,8 +46,8 @@ data class InputSurfaceElement(
 
     val hasClick get() = kind == InputElementKind.STICK || kind == InputElementKind.TRACKPAD
 
-    fun bounded() = copy(x = x.coerceIn(0f, 0.998f), y = y.coerceIn(0f, 0.998f),
-        width = width.coerceIn(0.002f, (1f - x.coerceIn(0f, 0.998f)).coerceAtLeast(0.002f)), height = height.coerceIn(0.002f, (1f - y.coerceIn(0f, 0.998f)).coerceAtLeast(0.002f)))
+    fun bounded() = copy(x = x.coerceIn(0f, 0.97f), y = y.coerceIn(0f, 0.97f),
+        width = width.coerceIn(0.03f, (1f - x.coerceIn(0f, 0.97f)).coerceAtLeast(0.03f)), height = height.coerceIn(0.03f, (1f - y.coerceIn(0f, 0.97f)).coerceAtLeast(0.03f)))
 }
 
 internal val QUICK_BUTTONS = listOf(InputCommand.STEAM, InputCommand.QUICK_ACCESS, InputCommand.KEYBOARD)
@@ -61,8 +61,8 @@ val InputSurfaceElement.quickButton: InputCommand? get() = when {
 
 internal fun List<InputSurfaceElement>.scaled(factor: Float): List<InputSurfaceElement> = map { e ->
     fun anchor(centre: Float) = when { centre < 1f / 3f -> 0f; centre > 2f / 3f -> 1f; else -> .5f }
-    val w = (e.width * factor).coerceIn(.002f, 1f)
-    val h = (e.height * factor).coerceIn(.002f, 1f)
+    val w = (e.width * factor).coerceIn(.03f, 1f)
+    val h = (e.height * factor).coerceIn(.03f, 1f)
     val cx = e.x + e.width / 2
     val cy = e.y + e.height / 2
     val ax = anchor(cx)
@@ -85,7 +85,7 @@ internal fun List<InputSurfaceElement>.frame(): InputSurfaceElement {
 internal fun List<InputSurfaceElement>.resizedAroundCentre(factor: Float): List<InputSurfaceElement> {
     if (isEmpty()) return this
     val f = frame()
-    val k = factor.coerceIn(.002f / minOf { min(it.width, it.height) }, 1f / max(f.width, f.height))
+    val k = factor.coerceIn(.03f / minOf { min(it.width, it.height) }, 1f / max(f.width, f.height))
     val w = f.width * k; val h = f.height * k
     val left = (f.x + f.width / 2 - w / 2).coerceIn(0f, 1f - w)
     val top = (f.y + f.height / 2 - h / 2).coerceIn(0f, 1f - h)
