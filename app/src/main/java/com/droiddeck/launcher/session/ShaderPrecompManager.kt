@@ -87,11 +87,36 @@ object ShaderPrecompManager {
         fun walk(dir: File, depth: Int) {
             for (child in dir.listFiles().orEmpty().sortedBy { it.name }) {
                 if (Files.isSymbolicLink(child.toPath())) continue
-                if (child.isFile && child.name.endsWith(".foz") && !LIST_DB.containsMatchIn(child.name) && child.length() > 0L) found.add(child)
+                if (child.isFile && child.name.endsWith(".foz") && !LIST_DB.containsMatchIn(child.name) && child.length() > 0L && hasPipelines(child)) found.add(child)
                 else if (child.isDirectory && depth < 1) walk(child, depth + 1)
             }
         }
         if (Files.isDirectory(root.toPath(), LinkOption.NOFOLLOW_LINKS)) walk(root, 0)
+        return found
+    }
+
+    internal fun hasPipelines(archive: File): Boolean {
+        val key = "${archive.path}:${archive.length()}:${archive.lastModified()}"
+        pipelineArchives[key]?.let { return it }
+        val found = runCatching {
+            java.io.RandomAccessFile(archive, "r").use { file ->
+                val magic = ByteArray(FOZ_HEADER)
+                if (file.read(magic) != FOZ_HEADER || !magic.copyOf(FOZ_MAGIC.size).contentEquals(FOZ_MAGIC)) return@use true
+                val name = ByteArray(FOZ_NAME)
+                val sizes = ByteArray(FOZ_PAYLOAD_HEADER)
+                val length = file.length()
+                while (file.filePointer + FOZ_NAME + FOZ_PAYLOAD_HEADER <= length) {
+                    file.readFully(name)
+                    file.readFully(sizes)
+                    val stored = java.nio.ByteBuffer.wrap(sizes).order(java.nio.ByteOrder.LITTLE_ENDIAN).int.toLong() and 0xffffffffL
+                    val tag = String(name, FOZ_TAG_START, FOZ_TAG_LENGTH, Charsets.US_ASCII).toIntOrNull(16) ?: return@use true
+                    if (tag in PIPELINE_TAGS && stored > 0L) return@use true
+                    file.seek(file.filePointer + stored)
+                }
+                false
+            }
+        }.getOrDefault(true)
+        pipelineArchives[key] = found
         return found
     }
 
@@ -110,6 +135,14 @@ object ShaderPrecompManager {
     private val LIBRARY_PATH = Regex(""""library_path"\s*:\s*"([^"]*)"""")
     private val LIBRARY_DIRS = listOf("usr/lib/aarch64-linux-gnu", "usr/lib64", "usr/lib")
     private val LIST_DB = Regex("""_(white|black)list\.foz$""")
+    private val FOZ_MAGIC = byteArrayOf(0x81.toByte()) + "FOSSILIZEDB".toByteArray(Charsets.US_ASCII)
+    private const val FOZ_HEADER = 16
+    private const val FOZ_NAME = 40
+    private const val FOZ_PAYLOAD_HEADER = 16
+    private const val FOZ_TAG_START = 16
+    private const val FOZ_TAG_LENGTH = 8
+    private val PIPELINE_TAGS = setOf(6, 7, 9)
+    private val pipelineArchives = java.util.concurrent.ConcurrentHashMap<String, Boolean>()
 
     internal fun usesSingleFileCache(env: Map<String, String>): Boolean =
         env["MESA_DISK_CACHE_SINGLE_FILE"]?.trim()?.lowercase() in setOf("1", "true", "yes", "y")

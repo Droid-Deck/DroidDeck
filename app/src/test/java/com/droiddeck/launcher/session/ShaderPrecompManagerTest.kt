@@ -34,6 +34,28 @@ class ShaderPrecompManagerTest {
         assertEquals(emptyList<File>(), ShaderPrecompManager.findArchives(linkedGame))
     }
 
+    private fun foz(name: String, vararg entries: Pair<Int, Int>): File {
+        val out = java.io.ByteArrayOutputStream()
+        out.write(byteArrayOf(0x81.toByte()) + "FOSSILIZEDB".toByteArray() + byteArrayOf(0, 0, 0, 6))
+        entries.forEachIndexed { index, (tag, size) ->
+            out.write(("%016x%08x%016x".format(index, tag, index)).toByteArray())
+            val sizes = java.nio.ByteBuffer.allocate(16).order(java.nio.ByteOrder.LITTLE_ENDIAN)
+            sizes.putInt(size).putInt(0).putInt(0).putInt(size)
+            out.write(sizes.array())
+            out.write(ByteArray(size))
+        }
+        return temp.newFile(name).apply { writeBytes(out.toByteArray()) }
+    }
+
+    @Test fun archivesWithoutPipelineDataAreNotOffered() {
+        assertFalse(ShaderPrecompManager.hasPipelines(foz("meta.foz", 0 to 12, 1 to 8, 2 to 20, 3 to 16, 8 to 4)))
+        assertFalse(ShaderPrecompManager.hasPipelines(foz("hashes.foz", 6 to 0, 7 to 0)))
+        assertFalse(ShaderPrecompManager.hasPipelines(foz("header.foz")))
+        assertTrue(ShaderPrecompManager.hasPipelines(foz("graphics.foz", 4 to 32, 6 to 24)))
+        assertTrue(ShaderPrecompManager.hasPipelines(foz("compute.foz", 1 to 8, 7 to 10)))
+        assertTrue(ShaderPrecompManager.hasPipelines(temp.newFile("other.foz").apply { writeBytes(byteArrayOf(1, 2, 3)) }))
+    }
+
     @Test fun recordedEnvKeepsDriverAndCacheModeKeysAndDropsTheCacheLocation() {
         val file = temp.newFile("env").apply {
             writeText("MESA_SHADER_CACHE_DIR=/old\nTU_DEBUG=sysmem\nVK_DRIVER_FILES=/d/icd.json\nPATH=/bin\nMESA_DISK_CACHE_SINGLE_FILE=1\nMESA_DISK_CACHE_DATABASE=1\nbroken\n")
