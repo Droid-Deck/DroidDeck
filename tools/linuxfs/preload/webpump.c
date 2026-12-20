@@ -5,6 +5,7 @@
 #include <link.h>
 #include <poll.h>
 #include <pthread.h>
+#include <signal.h>
 #include <stdbool.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -32,7 +33,7 @@ enum { CEF_UI_THREAD = 0, LEARN_POSTS = 32, SDL_EVENT_POLL_SENTINEL = 0x7f00 };
 
 static const int64_t idle_after_ns = 1000000000LL;
 static int64_t idle_delay_ns = 250000000LL;
-static int state; /* 0 not started, 1 pacing, -1 off */
+static int state; /* 0 not started, 2 starting, 1 pacing, -1 off */
 static uintptr_t pump_site, candidate_site;
 static int candidate_posts;
 static dd_post_delayed_fn real_post_delayed;
@@ -142,6 +143,11 @@ static void queue_stats(void) {
 /* Filesystem access and formatting happen only on this dedicated writer. */
 static void *stats_writer(void *arg) {
   (void)arg;
+  /* A FIFO reader that goes away turns a write into EPIPE here rather than a SIGPIPE for the browser. */
+  sigset_t pipe_signal;
+  sigemptyset(&pipe_signal);
+  sigaddset(&pipe_signal, SIGPIPE);
+  pthread_sigmask(SIG_BLOCK, &pipe_signal, NULL);
   int regular_fd = -1;
   for (;;) {
     pthread_mutex_lock(&stats_lock);
@@ -184,6 +190,7 @@ static void *stats_writer(void *arg) {
     }
     if (!retained) close(fd);
   }
+  return NULL;
 }
 
 /* Data on SDL's connection may be a reply for another thread or input; one tick finds out. */
@@ -259,7 +266,8 @@ static int start(void) {
 }
 
 static int post_delayed(int thread, dd_cef_task *task, int64_t delay_ms) {
-  if (thread != CEF_UI_THREAD || delay_ms < 1 || delay_ms > 17 || state < 0)
+  int pacing = __atomic_load_n(&state, __ATOMIC_ACQUIRE);
+  if (thread != CEF_UI_THREAD || delay_ms < 1 || delay_ms > 17 || pacing < 0)
     return real_post_delayed(thread, task, delay_ms);
   uintptr_t site = (uintptr_t)__builtin_return_address(0);
   if (!pump_site) {
@@ -268,10 +276,16 @@ static int post_delayed(int thread, dd_cef_task *task, int64_t delay_ms) {
     pump_site = site;
   }
   if (site != pump_site) return real_post_delayed(thread, task, delay_ms);
-  if (!state) __atomic_store_n(&state, start(), __ATOMIC_RELEASE);
+  if (!pacing) {
+    /* One caller claims the start; any other passes its task through until the pacer is up. */
+    if (__atomic_compare_exchange_n(&state, &pacing, 2, false, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE)) {
+      pacing = start();
+      __atomic_store_n(&state, pacing, __ATOMIC_RELEASE);
+    }
+  }
   static unsigned lookups;
   int current_x_fd = __atomic_load_n(&x_fd, __ATOMIC_ACQUIRE);
-  if (state < 0 || (current_x_fd < 0 && (lookups++ % 64 || ((current_x_fd = sdl_x11_fd()) < 0 ? true : (__atomic_store_n(&x_fd, current_x_fd, __ATOMIC_RELEASE), false)))))
+  if (pacing != 1 || (current_x_fd < 0 && (lookups++ % 64 || ((current_x_fd = sdl_x11_fd()) < 0 ? true : (__atomic_store_n(&x_fd, current_x_fd, __ATOMIC_RELEASE), false)))))
     return real_post_delayed(thread, task, delay_ms);
   int64_t now = now_ns();
   pthread_mutex_lock(&lock);
@@ -297,7 +311,7 @@ static int post_delayed(int thread, dd_cef_task *task, int64_t delay_ms) {
 static void push(void *queue, void *node) {
   real_push(queue, node);
   activity();
-  if (__atomic_load_n(&state, __ATOMIC_ACQUIRE) <= 0) return;
+  if (__atomic_load_n(&state, __ATOMIC_ACQUIRE) != 1) return;
   if (!__atomic_load_n(&holding, __ATOMIC_SEQ_CST)) return;
   pthread_mutex_lock(&lock);
   if (held) due_ns = 0;
