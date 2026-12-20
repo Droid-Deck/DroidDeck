@@ -360,7 +360,7 @@ object ComponentUpdater {
                 val after = ComponentsManager.activeChoices(context)[id]?.get(comp)
                 if (after?.file == to || (to == ComponentUpdates.ORIGINAL && after == null)) {
                     clearRestore(id)
-                } else if (after?.file != from || after.protonVersion != p.version) {
+                } else if (after?.file != from || after?.protonVersion != p.version) {
                     clearRestore(id)
                 } else if (!attempted) {
                     // Keep pending work while the source remains active and a manual choice blocks recovery.
