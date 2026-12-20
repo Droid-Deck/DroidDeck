@@ -1730,31 +1730,32 @@ object ComponentsManager {
         }?.toList().orEmpty()
     }
 
-    internal fun ensureForcedPackages(context: Context, rejected: Set<String>): String? {
-        pendingForcedDxvkTrials(context).forEach {
-            ComponentUpdater.recordForcedDxvkTrial(context, it.proton, it.previous, it.target, it.generation)
+    internal fun ensureForcedPackages(context: Context, rejected: Set<String>): String? =
+        ComponentUpdater.withRejectedDxvkNightlies(context) { rejectedAtCommit ->
+            pendingForcedDxvkTrials(context).forEach {
+                ComponentUpdater.recordForcedDxvkTrial(context, it.proton, it.previous, it.target, it.generation)
+            }
+            val pinnedAuto = pinnedAutoDxvk(context, rejectedAtCommit) != null
+            val trials = mutableListOf<ForcedDxvkTrial>()
+            val result = synchronized(forcedLock) { ensureForcedPackages(
+                context, GpuInfo.detect(),
+                { file, release -> catalogItem(context, file, release) },
+                { download(context, it) {} },
+                { id, file -> swap(context, id, file) },
+                vulkan = AppVulkan.detect(context),
+                bridgeSession = com.droiddeck.launcher.core.DeviceSupport.vkBridge(context),
+                applyAuto = { id, file -> swap(context, id, file, auto = true) },
+                undoAuto = { id, comp -> undoAutoChoice(context, id, comp) },
+                keepProtonDxvk = SessionPrefs.bridgeProtonDxvk(context),
+                autoPossible = !com.droiddeck.launcher.core.DeviceSupport.adreno(),
+                dxvkAuto = pinnedAuto,
+                applyBridge = { id, file -> swap(context, id, file, auto = true, bridgeOwned = true) },
+                recordedTrials = trials,
+                rejectedDxvkNightlies = rejectedAtCommit,
+            ) }
+            trials.forEach { ComponentUpdater.recordForcedDxvkTrial(context, it.proton, it.previous, it.target, it.generation) }
+            result
         }
-        val pinnedAuto = pinnedAutoDxvk(context, rejected) != null
-        val trials = mutableListOf<ForcedDxvkTrial>()
-        val result = synchronized(forcedLock) { ensureForcedPackages(
-            context, GpuInfo.detect(),
-            { file, release -> catalogItem(context, file, release) },
-            { download(context, it) {} },
-            { id, file -> swap(context, id, file) },
-            vulkan = AppVulkan.detect(context),
-            bridgeSession = com.droiddeck.launcher.core.DeviceSupport.vkBridge(context),
-            applyAuto = { id, file -> swap(context, id, file, auto = true) },
-            undoAuto = { id, comp -> undoAutoChoice(context, id, comp) },
-            keepProtonDxvk = SessionPrefs.bridgeProtonDxvk(context),
-            autoPossible = !com.droiddeck.launcher.core.DeviceSupport.adreno(),
-            dxvkAuto = pinnedAuto,
-            applyBridge = { id, file -> swap(context, id, file, auto = true, bridgeOwned = true) },
-            recordedTrials = trials,
-            rejectedDxvkNightlies = rejected,
-        ) }
-        trials.forEach { ComponentUpdater.recordForcedDxvkTrial(context, it.proton, it.previous, it.target, it.generation) }
-        return result
-    }
 
     fun settleAutoDxvk(context: Context) {
         val app = context.applicationContext
