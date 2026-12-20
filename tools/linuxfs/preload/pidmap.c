@@ -90,8 +90,10 @@ static int32_t pm_to_virtual(int32_t r) {
 }
 
 static long pm_pid_arg(long pid) {
+  // A variadic syscall can pass a negative pid_t in the low 32 bits with zeroes above it.
+  pid = (int32_t)pid;
   if (pid > 0) return pm_to_real((int32_t)pid);
-  if (pid < -1) return -(long)pm_to_real((int32_t)-pid);
+  if (pid < -1 && pid != INT32_MIN) return -(long)pm_to_real((int32_t)-pid);
   return pid;
 }
 

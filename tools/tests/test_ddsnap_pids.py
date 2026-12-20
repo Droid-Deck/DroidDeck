@@ -10,6 +10,7 @@ PRELOAD = Path(__file__).resolve().parents[1] / "linuxfs/preload"
 PROGRAM = r"""
 #define _GNU_SOURCE
 #include <assert.h>
+#include <limits.h>
 #include <stddef.h>
 #include <stdio.h>
 #include <unistd.h>
@@ -18,6 +19,7 @@ PROGRAM = r"""
 extern int dd_pidmap_arm(int fd);
 extern void dd_pidmap_off(void);
 extern int dd_pid_real(int virt);
+extern long dd_pid_arg(long pid);
 extern long dd_pid_start(int virt, long live);
 
 static void load(struct pm_table *table, size_t size) {
@@ -33,6 +35,11 @@ int main(void) {
   table.starts[3] = (struct pm_start){111, 222, saved, first};
   load(&table, sizeof(table));
   assert(dd_pid_real(111) == 222 && dd_pid_start(111, first) == saved);
+  assert(dd_pid_arg(-111L) == -222);
+  assert(dd_pid_arg((uint32_t)-111) == -222);
+  assert(dd_pid_arg((uint32_t)-1) == -1 && dd_pid_arg(0) == 0);
+  assert(dd_pid_arg((uint32_t)INT_MIN) == INT_MIN);
+  assert(dd_pid_arg((uint32_t)-112) == -112);
   assert(dd_pid_start(111, first + 1) == first + 1);
   assert(dd_pid_start(112, first) == first && dd_pid_start(111, -1) == -1);
   assert(pm_start_time(table.starts, 111, 333, first) == (uint64_t)first);
