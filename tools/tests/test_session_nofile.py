@@ -13,16 +13,16 @@ def limit_block():
     return match.group(0)
 
 
-def usable_hard():
+def usable_hard(cap=4096):
     hard = resource.getrlimit(resource.RLIMIT_NOFILE)[1]
-    if hard == resource.RLIM_INFINITY or hard > 4096:
-        hard = 4096
+    if hard == resource.RLIM_INFINITY or hard > cap:
+        hard = cap
     return hard
 
 
-def run(env_extra=""):
-    hard = usable_hard()
-    soft = hard // 2
+def run(env_extra="", hard_cap=4096):
+    hard = usable_hard(hard_cap)
+    soft = min(hard // 2, 256)
 
     def limits():
         resource.setrlimit(resource.RLIMIT_NOFILE, (soft, hard))
@@ -45,6 +45,16 @@ class SessionNofileTest(unittest.TestCase):
     def test_nested_session_keeps_limit(self):
         soft, _, result = run("export DD_INSIDE=1\n")
         self.assertEqual(result, soft)
+
+    def test_snapshot_session_caps_soft_limit_at_ddsnap_max(self):
+        if usable_hard(8192) <= 6144:
+            self.skipTest("hard open-files limit too low for snapshot cap")
+        _, _, result = run("export DD_SNAPSHOTS=1\n", hard_cap=8192)
+        self.assertEqual(result, 6144)
+
+    def test_snapshot_session_uses_hard_limit_when_below_ddsnap_max(self):
+        _, hard, result = run("export DD_SNAPSHOTS=1\n", hard_cap=4096)
+        self.assertEqual(result, hard)
 
 
 if __name__ == "__main__":

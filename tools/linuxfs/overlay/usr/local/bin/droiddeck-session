@@ -5,10 +5,12 @@ set -u
 trap '' 36
 if [ -z "${DD_INSIDE:-}" ]; then
   dd_nofile_was="$(ulimit -Sn)/$(ulimit -Hn)"
-  ulimit -Sn "$(ulimit -Hn)" 2>/dev/null || true
+  dd_nofile_cap="$(ulimit -Hn)"
+  if [ "${DD_SNAPSHOTS:-0}" = 1 ] && [ "$dd_nofile_cap" -gt 6144 ] 2>/dev/null; then dd_nofile_cap=6144; fi
+  ulimit -Sn "$dd_nofile_cap" 2>/dev/null || true
   echo "== open files: soft/hard $dd_nofile_was -> soft $(ulimit -Sn)"
   [ -n "${DD_DEBUG_DIR:-}" ] && echo "soft/hard $dd_nofile_was -> soft $(ulimit -Sn) (session tree)" > "$DD_DEBUG_DIR/limits.txt" 2>/dev/null
-  unset dd_nofile_was
+  unset dd_nofile_was dd_nofile_cap
 fi
 export HOME=${HOME:-/root}
 if grep -qs '/liblse_emu\.so$' /etc/ld.so.preload; then
