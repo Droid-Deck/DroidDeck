@@ -968,6 +968,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
             notifyActivityDisplayStateChanged(displayId)
             refreshSecondScreenDisplays()
             updateBottomGame()
+            updateOnScreenControls()
         }
         override fun onDisplayRemoved(displayId: Int) {
             if (refreshActivityDisplayId() && started) {
@@ -975,12 +976,14 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
             }
             updateBottomGame()
             refreshSecondScreenDisplays()
+            updateOnScreenControls()
         }
         override fun onDisplayChanged(displayId: Int) {
             notifyActivityDisplayStateChanged(displayId)
             followPanelRefresh(displayId)
             updateBottomGame()
             refreshSecondScreenDisplays()
+            updateOnScreenControls()
         }
     }
 
@@ -1147,6 +1150,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         applySessionFullscreen()
         volumeControlStream = android.media.AudioManager.STREAM_MUSIC
         displayManager = getSystemService(DISPLAY_SERVICE) as DisplayManager
+        refreshActivityDisplayId()
         refreshSecondScreenDisplays()
 
         if (!LinuxRuntime.isInstalled(this)) Log.i(TAG, "the Linux runtime is not installed; the loading screen installs it")
@@ -3705,6 +3709,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         applyFollowOrientation(newConfig)
         applyNotchInset()
         applyUnfoldedControls()
+        updateOnScreenControls()
         resizeOutputForWindow(surfaceW, surfaceH)
     }
 
@@ -6829,14 +6834,18 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
             applyTouchRouting()
         }
         controls.setButtonsOnly(buttonsOnly)
+        val desktopHostAutoHide = ::displayManager.isInitialized &&
+            com.droiddeck.launcher.input.DesktopControlsPolicy.shouldAutoHide(
+                this, displayManager, sessionActivityDisplayId, pointerAttached(),
+            )
         val show = when (forced) {
             SessionPrefs.OSC_ALWAYS -> true
             SessionPrefs.OSC_STEAM_QAM -> true
             SessionPrefs.OSC_NEVER -> false
             SessionPrefs.OSC_STEAM_TOUCH -> SessionState.mode == SessionService.MODE_STEAM ||
-                (!PadBridge.anyControllerConnected() && SessionState.mode != SessionService.MODE_DESKTOP)
+                (!PadBridge.anyControllerConnected() && SessionState.mode != SessionService.MODE_DESKTOP && !desktopHostAutoHide)
             else -> !PadBridge.anyControllerConnected() && !SteamControllerBle.connected &&
-                SessionState.mode != SessionService.MODE_DESKTOP
+                SessionState.mode != SessionService.MODE_DESKTOP && !desktopHostAutoHide
         }
         onScreenButtonsVisible = show
         val drawn = show && !keyboardCoversPad()
