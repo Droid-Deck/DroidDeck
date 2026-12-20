@@ -380,6 +380,7 @@ def little_nightmares_threads(game):
 
 UNHOBBLEX_LOADER = "/usr/local/lib/droiddeck-unhobblex/PhysXLoader.dll"
 UNHOBBLEX_MARKER = b"physx_loader attach"
+LAUNCH_CONFIG_VALID = True
 PHYSX_GAMES = {
     "49520": "Borderlands 2",
     "35140": "Batman: Arkham Asylum GOTY",
@@ -415,7 +416,7 @@ def setup_local_unhobblex(exe):
     source = unhobblex_loader_source()
     if not source:
         return None
-    folder = os.path.dirname(exe)
+    folder = os.path.dirname(exe) or "."
     found = None
     try:
         with os.scandir(folder) as entries:
@@ -426,6 +427,8 @@ def setup_local_unhobblex(exe):
     except OSError:
         return None
     if not found:
+        return None
+    if pe_machine(source) != 0x14C or pe_machine(found) != 0x14C:
         return None
     lock_file = os.path.join(folder, ".unhobblex.lock")
     lock_fd = None
@@ -466,9 +469,33 @@ def setup_local_unhobblex(exe):
                 pass
 
 
+def is_unhobblex_loader(path):
+    if not path or not os.path.isfile(path):
+        return False
+    try:
+        with open(path, "rb") as f:
+            return UNHOBBLEX_MARKER in f.read(2 << 20)
+    except OSError:
+        return False
+
+
+def is_system_physx_unhobblex(game):
+    if game.app_id not in PHYSX_GAMES and game.stem not in PHYSX_STEMS:
+        return False
+    prefix = os.environ.get("STEAM_COMPAT_DATA_PATH")
+    if prefix:
+        sys_loader = os.path.join(
+            prefix.rstrip("/"), "pfx/drive_c/Program Files (x86)/NVIDIA Corporation/PhysX/Common/PhysXLoader.dll"
+        )
+        if is_unhobblex_loader(sys_loader):
+            return True
+    store_loader = "/opt/droiddeck/wincomponents/physx/drive_c/Program Files (x86)/NVIDIA Corporation/PhysX/Common/PhysXLoader.dll"
+    return is_unhobblex_loader(store_loader)
+
+
 @fix
 def unhobblex_physx(game):
-    if not unhobblex_loader_source():
+    if not LAUNCH_CONFIG_VALID or not unhobblex_loader_source():
         return
     is_physx = (
         game.app_id in PHYSX_GAMES
@@ -479,6 +506,10 @@ def unhobblex_physx(game):
     if not is_physx:
         return
     local_note = setup_local_unhobblex(game.exe)
+    folder = os.path.dirname(game.exe) or "."
+    local_loader = os.path.join(folder, "PhysXLoader.dll")
+    if not is_unhobblex_loader(local_loader) and not is_system_physx_unhobblex(game):
+        return
     try:
         cores = len(os.sched_getaffinity(0))
     except (AttributeError, OSError):
@@ -609,24 +640,27 @@ def read_text_preserving_encoding(path):
             raw.decode("utf-8")
             enc = "utf-8"
         except UnicodeDecodeError:
-            enc = "cp1252"
-    text = raw.decode(enc, errors="replace").lstrip("\ufeff")
+            enc = "latin-1"
+    text = raw.decode(enc).lstrip("\ufeff")
     return text, enc
 
 
 def write_text_preserving_encoding(path, text, enc):
     if enc == "utf-16-be":
-        payload = b"\xfe\xff" + text.encode("utf-16-be", errors="replace")
+        payload = b"\xfe\xff" + text.encode("utf-16-be")
     elif enc == "utf-16":
-        payload = b"\xff\xfe" + text.encode("utf-16-le", errors="replace")
+        payload = b"\xff\xfe" + text.encode("utf-16-le")
     elif enc == "utf-8-sig":
-        payload = b"\xef\xbb\xbf" + text.encode("utf-8", errors="replace")
+        payload = b"\xef\xbb\xbf" + text.encode("utf-8")
     else:
-        payload = text.encode(enc, errors="replace")
-    staged = path.with_name(".%s.tmp.%d" % (path.name, os.getpid()))
+        payload = text.encode(enc)
+    real_path = Path(os.path.realpath(path))
+    staged = real_path.with_name(".%s.tmp.%d" % (real_path.name, os.getpid()))
     try:
         staged.write_bytes(payload)
-        os.replace(staged, path)
+        if real_path.exists():
+            os.chmod(staged, real_path.stat().st_mode & 0o7777)
+        os.replace(staged, real_path)
     except OSError:
         if staged.exists():
             staged.unlink()
@@ -644,39 +678,39 @@ def physx_game_config(exe, env):
     if not users.is_dir():
         return
     if stem == "borderlands2":
-        for u in users.iterdir():
-            config = u / "Documents/My Games/Borderlands 2/WillowGame/Config/WillowEngine.ini"
-            if config.is_file():
-                try:
+        try:
+            for u in users.iterdir():
+                config = u / "Documents/My Games/Borderlands 2/WillowGame/Config/WillowEngine.ini"
+                if config.is_file():
                     text, enc = read_text_preserving_encoding(config)
                     updated = with_system_settings(text, {"PhysXLevel": "2"})
                     if updated != text:
                         write_text_preserving_encoding(config, updated, enc)
                         print("droiddeck-game-env: Borderlands 2: PhysXLevel=2 set in WillowEngine.ini", file=sys.stderr)
-                except OSError as error:
-                    print("droiddeck-game-env: Borderlands 2 PhysX configuration left as is (%s)" % error, file=sys.stderr)
+        except OSError as error:
+            print("droiddeck-game-env: Borderlands 2 PhysX configuration left as is (%s)" % error, file=sys.stderr)
     elif stem == "mirrorsedge":
-        for u in users.iterdir():
-            config = u / "Documents/EA Games/Mirror's Edge/TdGame/Config/TdEngine.ini"
-            if config.is_file():
-                try:
+        try:
+            for u in users.iterdir():
+                config = u / "Documents/EA Games/Mirror's Edge/TdGame/Config/TdEngine.ini"
+                if config.is_file():
                     text, enc = read_text_preserving_encoding(config)
                     updated = with_system_settings(text, {"PhysXEnhanced": "True"})
                     if updated != text:
                         write_text_preserving_encoding(config, updated, enc)
                         print("droiddeck-game-env: Mirror's Edge: PhysXEnhanced=True set in TdEngine.ini", file=sys.stderr)
-                except OSError as error:
-                    print("droiddeck-game-env: Mirror's Edge PhysX configuration left as is (%s)" % error, file=sys.stderr)
+        except OSError as error:
+            print("droiddeck-game-env: Mirror's Edge PhysX configuration left as is (%s)" % error, file=sys.stderr)
     elif stem in ("metro2033", "metroll"):
         patterns = (
             ["*/AppData/Local/4A Games/Metro 2033/user.cfg"]
             if stem == "metro2033"
             else ["*/AppData/Local/4A Games/Metro LL/*/user.cfg", "*/AppData/Local/4A Games/Metro LL/user.cfg"]
         )
-        for pattern in patterns:
-            for cfg in users.glob(pattern):
-                if cfg.is_file():
-                    try:
+        try:
+            for pattern in patterns:
+                for cfg in users.glob(pattern):
+                    if cfg.is_file():
                         text, enc = read_text_preserving_encoding(cfg)
                         lines = text.splitlines()
                         found = False
@@ -693,8 +727,8 @@ def physx_game_config(exe, env):
                         if updated != text:
                             write_text_preserving_encoding(cfg, updated, enc)
                             print("droiddeck-game-env: Metro: ph_advanced_physX 1 set in %s" % cfg.name, file=sys.stderr)
-                    except OSError as error:
-                        print("droiddeck-game-env: Metro PhysX configuration left as is (%s)" % error, file=sys.stderr)
+        except OSError as error:
+            print("droiddeck-game-env: Metro PhysX configuration left as is (%s)" % error, file=sys.stderr)
     elif stem in ("shippingpc-bmgame", "batmanac"):
         patterns = (
             ["*/Documents/Square Enix/Batman Arkham Asylum GOTY/BmGame/Config/BmEngine.ini"]
@@ -704,17 +738,17 @@ def physx_game_config(exe, env):
                 "*/Documents/WB Games/Batman Arkham City GOTY/BmGame/Config/BmEngine.ini",
             ]
         )
-        for pat in patterns:
-            for cfg in users.glob(pat):
-                if cfg.is_file():
-                    try:
+        try:
+            for pat in patterns:
+                for cfg in users.glob(pat):
+                    if cfg.is_file():
                         text, enc = read_text_preserving_encoding(cfg)
                         updated = with_ini_section(text, "Engine.Engine", {"PhysXLevel": "2"})
                         if updated != text:
                             write_text_preserving_encoding(cfg, updated, enc)
                             print("droiddeck-game-env: Batman: PhysXLevel=2 set in %s" % cfg.name, file=sys.stderr)
-                    except OSError as error:
-                        print("droiddeck-game-env: Batman PhysX configuration left as is (%s)" % error, file=sys.stderr)
+        except OSError as error:
+            print("droiddeck-game-env: Batman PhysX configuration left as is (%s)" % error, file=sys.stderr)
 
 
 # The game ignores -ini: overrides and deletes a writable Engine.ini after reading it, so this runs at every launch.
@@ -2063,6 +2097,8 @@ def main():
                 launch_config_valid = False
         if not launch_config_valid:
             print("droiddeck-game-env: invalid configuration; using inherited environment", file=sys.stderr)
+        global LAUNCH_CONFIG_VALID
+        LAUNCH_CONFIG_VALID = launch_config_valid
     if waiting:
         components = win_components(prefix_path, app_id, command[0], effective_env)
     if prefix_path and command:

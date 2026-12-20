@@ -4247,10 +4247,6 @@ class SharedDataHealTest(unittest.TestCase):
         self.assertEqual(([], []), MODULE["heal_shared_data"](str(Path(self.tmp.name) / "missing")))
 
 
-if __name__ == "__main__":
-    unittest.main()
-
-
 class ForceSsbsTest(unittest.TestCase):
     def test_libssbs_is_preloaded_only_when_asked_and_only_into_arm64_proton(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -4277,6 +4273,8 @@ class ForceSsbsTest(unittest.TestCase):
 
 class UnhobblexPhysxTest(unittest.TestCase):
 
+    FAKE_PE32 = b"MZ" + b"\0" * 58 + (64).to_bytes(4, "little") + b"PE\0\0" + (0x14C).to_bytes(2, "little") + b"stock_physx"
+
     def test_unhobblex_applied_to_borderlands2(self):
         with tempfile.TemporaryDirectory() as tmp:
             game_dir = Path(tmp) / "Binaries/Win32"
@@ -4284,7 +4282,7 @@ class UnhobblexPhysxTest(unittest.TestCase):
             exe = game_dir / "Borderlands2.exe"
             exe.write_bytes(b"MZ" + b"\0" * 100)
             loader = game_dir / "PhysXLoader.dll"
-            loader.write_bytes(b"stock_physx_loader_bytes")
+            loader.write_bytes(self.FAKE_PE32)
 
             env, extra, notes = MODULE["engine_fixes"](str(exe), [], "49520")
             self.assertIn("PXPAR", env)
@@ -4295,13 +4293,13 @@ class UnhobblexPhysxTest(unittest.TestCase):
             # Verify local loader replacement and backup
             orig = game_dir / "PhysXLoader.dll.orig"
             self.assertTrue(orig.exists())
-            self.assertEqual(orig.read_bytes(), b"stock_physx_loader_bytes")
+            self.assertEqual(orig.read_bytes(), self.FAKE_PE32)
             self.assertTrue(loader.exists())
             self.assertIn(b"physx_loader attach", loader.read_bytes())
 
             # Second run should detect it's already UnhobbleX and not re-backup
             _, _, notes2 = MODULE["engine_fixes"](str(exe), [], "49520")
-            self.assertEqual(orig.read_bytes(), b"stock_physx_loader_bytes")
+            self.assertEqual(orig.read_bytes(), self.FAKE_PE32)
             self.assertFalse(any("UnhobbleX PhysX loader installed" in n for n in notes2))
 
     def test_unhobblex_start_modes(self):
@@ -4406,14 +4404,32 @@ class UnhobblexPhysxTest(unittest.TestCase):
             exe = game_dir / "Borderlands2.exe"
             exe.write_bytes(b"MZ")
             loader = game_dir / "PhysXLoader.dll"
-            loader.write_bytes(b"valid_original_loader_bytes")
+            loader.write_bytes(self.FAKE_PE32)
             # Simulate interrupted 0-byte backup from previous crash
             orig = game_dir / "PhysXLoader.dll.orig"
             orig.write_bytes(b"")
 
             res = MODULE["setup_local_unhobblex"](str(exe))
             self.assertIn("UnhobbleX PhysX loader installed", res)
-            self.assertEqual(orig.read_bytes(), b"valid_original_loader_bytes")
+            self.assertEqual(orig.read_bytes(), self.FAKE_PE32)
+
+    def test_unhobblex_refuses_invalid_pe_or_64bit(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            game_dir = Path(tmp) / "Binaries/Win32"
+            game_dir.mkdir(parents=True)
+            exe = game_dir / "Borderlands2.exe"
+            exe.write_bytes(b"MZ")
+            loader = game_dir / "PhysXLoader.dll"
+
+            # 1. Unparseable file
+            loader.write_bytes(b"not_a_valid_pe")
+            self.assertIsNone(MODULE["setup_local_unhobblex"](str(exe)))
+
+            # 2. 64-bit PE (0x8664)
+            pe64 = b"MZ" + b"\0" * 58 + (64).to_bytes(4, "little") + b"PE\0\0" + (0x8664).to_bytes(2, "little")
+            loader.write_bytes(pe64)
+            self.assertIsNone(MODULE["setup_local_unhobblex"](str(exe)))
+            self.assertEqual(loader.read_bytes(), pe64)
 
     def test_physx_game_config_preserves_bom_and_encoding(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -4434,3 +4450,55 @@ class UnhobblexPhysxTest(unittest.TestCase):
             self.assertTrue(raw.startswith(b"\xff\xfe"), "UTF-16 BOM missing")
             decoded = raw.decode("utf-16")
             self.assertIn("PhysXLevel=2", decoded)
+
+    def test_setup_local_unhobblex_bare_exe_name(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            cwd = os.getcwd()
+            try:
+                os.chdir(tmp)
+                exe = Path("Borderlands2.exe")
+                exe.write_bytes(b"MZ")
+                loader = Path("PhysXLoader.dll")
+                loader.write_bytes(self.FAKE_PE32)
+                res = MODULE["setup_local_unhobblex"]("Borderlands2.exe")
+                self.assertIn("UnhobbleX PhysX loader installed", res)
+                self.assertTrue(Path("PhysXLoader.dll.orig").exists())
+            finally:
+                os.chdir(cwd)
+
+    def test_unhobblex_skips_when_invalid_launch_config(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            game_dir = Path(tmp) / "Binaries/Win32"
+            game_dir.mkdir(parents=True)
+            exe = game_dir / "Borderlands2.exe"
+            exe.write_bytes(b"MZ")
+            loader = game_dir / "PhysXLoader.dll"
+            loader.write_bytes(self.FAKE_PE32)
+
+            g = MODULE["unhobblex_physx"].__globals__
+            old = g.get("LAUNCH_CONFIG_VALID", True)
+            g["LAUNCH_CONFIG_VALID"] = False
+            try:
+                res = MODULE["unhobblex_physx"](MODULE["Game"](str(exe), [], "49520"))
+                self.assertIsNone(res)
+                self.assertFalse((game_dir / "PhysXLoader.dll.orig").exists())
+            finally:
+                g["LAUNCH_CONFIG_VALID"] = old
+
+    def test_write_text_preserving_encoding_symlink_and_permissions(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            real_file = Path(tmp) / "real.ini"
+            real_file.write_text("[SystemSettings]\r\nPhysXLevel=0\r\n", encoding="utf-8")
+            real_file.chmod(0o640)
+            symlink = Path(tmp) / "link.ini"
+            symlink.symlink_to(real_file)
+
+            MODULE["write_text_preserving_encoding"](symlink, "[SystemSettings]\r\nPhysXLevel=2\r\n", "utf-8")
+
+            self.assertTrue(symlink.is_symlink())
+            self.assertIn("PhysXLevel=2", real_file.read_text(encoding="utf-8"))
+            self.assertEqual(real_file.stat().st_mode & 0o777, 0o640)
+
+
+if __name__ == "__main__":
+    unittest.main()
