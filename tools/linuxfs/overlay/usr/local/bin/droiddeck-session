@@ -1888,7 +1888,17 @@ case $mode in
           # made its <id>.new has not ended the old loader either, so what live processes map is read first.
           (
             shopt -s nullglob
-            decky_live=$(cat /proc/[0-9]*/maps 2>/dev/null)
+            # Only a process of this user can be a loader. One whose map cannot be read (it is not dumpable) might be,
+            # so nothing is removed this time.
+            decky_live=
+            for decky_proc in /proc/[0-9]*; do
+              decky_key=
+              while read -r decky_key decky_uid _; do [ "$decky_key" = Uid: ] && break; done 2>/dev/null < "$decky_proc/status"
+              [ "$decky_key" = Uid: ] && [ "$decky_uid" = "$UID" ] || continue
+              if mapfile -t decky_maps 2>/dev/null < "$decky_proc/maps"; then decky_live+=" ${decky_maps[*]}"
+              elif [ -e "$decky_proc" ]; then exit 0
+              fi
+            done
             decky_pending=(/var/lib/droiddeck-snapshots/*.new)
             [ "${#decky_pending[@]}" = 0 ] || exit 0
             decky_indexes=(/var/lib/droiddeck-snapshots/*/p*.idx)

@@ -3,6 +3,7 @@ import os
 import re
 import shlex
 import subprocess
+import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -78,6 +79,28 @@ class DeckyLoaderEnvironmentTest(unittest.TestCase):
         with open(live / "libpython3.11.so.1.0", "rb") as f, mmap.mmap(f.fileno(), 0, access=mmap.ACCESS_READ):
             self.loader_environment()
         self.assertEqual(["_MEIlive"], sorted(p.name for p in self.tmp.iterdir()))
+
+    def test_nothing_is_removed_while_a_process_of_this_user_hides_its_map(self):
+        (self.tmp / "_MEIstale" / "decky_loader").mkdir(parents=True)
+        hidden = subprocess.Popen([sys.executable, "-c",
+                                   "import ctypes, sys, time\n"
+                                   "ctypes.CDLL(None).prctl(4, 0, 0, 0, 0)\n"
+                                   "print(flush=True)\n"
+                                   "time.sleep(30)\n"], stdout=subprocess.PIPE)
+        self.addCleanup(hidden.wait)
+        self.addCleanup(hidden.kill)
+        hidden.stdout.readline()
+        try:
+            Path("/proc/%d/maps" % hidden.pid).read_text()
+            self.skipTest("this host can read a process's map even when it is not dumpable")
+        except OSError:
+            pass
+        self.loader_environment()
+        self.assertEqual(["_MEIstale"], sorted(p.name for p in self.tmp.iterdir()))
+        hidden.kill()
+        hidden.wait()
+        self.loader_environment()
+        self.assertEqual([], sorted(p.name for p in self.tmp.iterdir()))
 
     def test_cleanup_resumes_after_a_save_moves_its_indexes_into_place(self):
         (self.tmp / "_MEIfrozen" / "decky_loader").mkdir(parents=True)
