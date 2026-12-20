@@ -205,6 +205,46 @@ class SteamQamTest {
         assertTrue(script.contains("if (v.__ddMain && w > 0) mainStyle(false);"))
     }
 
+    @Test fun backdropScanningIsCachedUntilTheDomOrViewportChanges() {
+        val script = SteamQam.script(true)
+        assertTrue(script.contains("g.__ddQamBackdrop"))
+        assertTrue(script.contains("new MutationObserver((records) => {"))
+        assertTrue(script.contains("known: new WeakSet()"))
+        assertTrue(script.contains("if (cache.known.has(e)) {"))
+        assertTrue(script.contains("e.style.setProperty(\"visibility\", \"hidden\", \"important\");"))
+        assertTrue(script.contains("cache.known.add(e)"))
+        assertTrue(script.contains("if (!cache.dirty) return;"))
+        assertTrue(script.contains("if (!hide) {\n                for (const e of doc.querySelectorAll(\"div\")) {"))
+        assertTrue(script.contains("if (e.dataset.ddQam) { e.style.removeProperty(\"visibility\"); delete e.dataset.ddQam; }"))
+        assertTrue(script.contains("if (!e.isConnected) { if (e.dataset.ddQam) { e.style.removeProperty(\"visibility\"); delete e.dataset.ddQam; } cache.elements.delete(e); }"))
+        assertTrue(script.contains("cache.observer.disconnect()"))
+        assertTrue(script.contains("delete g.__ddQamBackdrop"))
+        assertTrue(script.contains("attributeFilter: [\"class\", \"style\"]"))
+        assertTrue(script.contains("addEventListener(\"resize\", cache.resize)"))
+        val observer = Regex("cache\\.observer = new MutationObserver\\((\\(records\\) => \\{.*?\\n                \\})\\);", RegexOption.DOT_MATCHES_ALL)
+            .find(script)?.groupValues?.get(1) ?: error("backdrop mutation callback not found")
+        val resize = Regex("cache\\.resize = (\\(\\) => \\{.*?\\});")
+            .find(script)?.groupValues?.get(1) ?: error("backdrop resize callback not found")
+        val harness = """
+            const cache = { dirty: false };
+            let rescans = 0;
+            const rescan = () => { if (cache.dirty) { cache.dirty = false; rescans++; } };
+            const mutation = ${observer};
+            mutation([]);
+            rescan();
+            if (rescans !== 1) throw Error("DOM mutation did not trigger a rescan");
+            const onResize = ${resize};
+            onResize();
+            rescan();
+            if (rescans !== 2) throw Error("resize did not trigger a rescan");
+        """.trimIndent()
+        val node = runCatching { ProcessBuilder("node", "--version").start().waitFor() == 0 }.getOrDefault(false)
+        org.junit.Assume.assumeTrue("node is not installed", node)
+        val p = ProcessBuilder("node", "-e", harness).redirectErrorStream(true).start()
+        val out = p.inputStream.bufferedReader().readText()
+        assertEquals(out, 0, p.waitFor())
+    }
+
     @Test fun theScriptsParse() {
         val node = runCatching { ProcessBuilder("node", "--version").start().waitFor() == 0 }.getOrDefault(false)
         org.junit.Assume.assumeTrue("node is not installed", node)
