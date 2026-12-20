@@ -50,7 +50,7 @@ object SteamInputOverride {
                 val text = file.readText()
                 val updated = withoutEmptyTemplateEntry(text, key)
                 if (updated != text) {
-                    val tmp = File(file.path + ".tmp")
+                    val tmp = File.createTempFile(file.name, ".tmp", file.parentFile)
                     tmp.writeText(updated)
                     if (!tmp.renameTo(file)) tmp.delete()
                 }
@@ -78,6 +78,12 @@ object SteamInputOverride {
         val topLevel = mutableListOf<String>()
         var awaitingValue = false
         val current = StringBuilder()
+        fun token(value: String) {
+            if (awaitingValue) awaitingValue = false else {
+                topLevel += value
+                awaitingValue = true
+            }
+        }
         while (end < text.length && depth > 0) {
             val c = text[end]
             when {
@@ -85,12 +91,7 @@ object SteamInputOverride {
                 inString && c == '\\' -> escaped = true
                 inString && c == '"' -> {
                     inString = false
-                    if (depth == 1) {
-                        if (awaitingValue) awaitingValue = false else {
-                            topLevel += current.toString()
-                            awaitingValue = true
-                        }
-                    }
+                    if (depth == 1) token(current.toString())
                 }
                 inString -> if (depth == 1) current.append(c)
                 c == '"' -> {
@@ -99,6 +100,12 @@ object SteamInputOverride {
                 }
                 c == '/' && end + 1 < text.length && text[end + 1] == '/' -> {
                     while (end < text.length && text[end] != '\n') end++
+                    continue
+                }
+                c != '{' && c != '}' && !c.isWhitespace() -> {
+                    val from = end
+                    while (end < text.length && !text[end].isWhitespace() && text[end] != '{' && text[end] != '}' && text[end] != '"') end++
+                    if (depth == 1) token(text.substring(from, end))
                     continue
                 }
                 c == '{' -> {
