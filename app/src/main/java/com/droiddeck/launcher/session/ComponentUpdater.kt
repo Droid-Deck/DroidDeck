@@ -340,6 +340,11 @@ object ComponentUpdater {
                     continue
                 }
                 val active = ComponentsManager.activeChoices(context)[id]?.get(comp)
+                if (work.optBoolean("guarded") && SessionPrefs.componentMode(context, "dxvk") != ComponentUpdates.AUTO &&
+                    !ComponentsManager.hasManualQueuedPackage(context, id, comp)) {
+                    clearRestore(id)
+                    continue
+                }
                 if (active?.file == to || (to == ComponentUpdates.ORIGINAL && active == null)) {
                     clearRestore(id)
                     continue
