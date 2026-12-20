@@ -186,10 +186,12 @@ static void VKAPI_CALL stub_destroy_shader(VkDevice dev, VkShaderModule mod, con
     (void)dev; (void)mod; (void)alloc;
 }
 static int succeed_pipeline_create;
+static int pipeline_create_calls;
 static VkResult VKAPI_CALL stub_create_pipeline(VkDevice dev, VkPipelineCache cache, uint32_t count,
                                                 const VkGraphicsPipelineCreateInfo *infos,
                                                 const VkAllocationCallbacks *alloc, VkPipeline *out) {
     (void)dev; (void)cache; (void)count; (void)infos; (void)alloc;
+    pipeline_create_calls++;
     if (succeed_pipeline_create) {
         *out = (VkPipeline)(uintptr_t)74;
         return VK_SUCCESS;
@@ -222,18 +224,41 @@ static void check_crt_fallback(void) {
     assert(g_ready == 1 && g_pipe[P_CRT] == (VkPipeline)(uintptr_t)70 && last_bound_pipeline == g_pipe[P_CRT]);
     fail_shader_create = 0;
 
-    /* Failing to compile an optional CRT variant falls back to Classic, and reselecting recovers once creation succeeds. */
+    /* Selecting Off with no other effects resets failed attempts so reselecting LCD retries once creation can succeed. */
+    vkp_effects_set_screen(0, 0, 1, 100, 0, 0, 0, 0, 0);
+    assert(vkp_effects_active() == 0);
+    assert(vkp_effects_run(VK_NULL_HANDLE, input, 1280, 720, 1280, 720, &w, &h) == input);
+    pipeline_create_calls = 0;
+    vkp_effects_set_screen(0, 0, 1, 100, 0, 0, 6, 0, 0);
+    last_bound_pipeline = VK_NULL_HANDLE;
+    assert(vkp_effects_run(VK_NULL_HANDLE, input, 1280, 720, 1280, 720, &w, &h) == g_t[0].img);
+    assert(pipeline_create_calls == 1 && last_bound_pipeline == g_pipe[P_CRT]);
+    /* Staying on LCD does not retry every frame. */
+    assert(vkp_effects_run(VK_NULL_HANDLE, input, 1280, 720, 1280, 720, &w, &h) == g_t[0].img);
+    assert(pipeline_create_calls == 1 && last_bound_pipeline == g_pipe[P_CRT]);
+    /* Switching LCD -> Off (inactive path) -> LCD retries and succeeds without dropping built pipelines later. */
+    vkp_effects_set_screen(0, 0, 1, 100, 0, 0, 0, 0, 0);
+    assert(vkp_effects_active() == 0);
+    succeed_pipeline_create = 1;
+    vkp_effects_set_screen(0, 0, 1, 100, 0, 0, 6, 0, 0);
+    assert(vkp_effects_run(VK_NULL_HANDLE, input, 1280, 720, 1280, 720, &w, &h) == g_t[0].img);
+    assert(pipeline_create_calls == 2 && g_pipe[P_CRT_LCD] == (VkPipeline)(uintptr_t)74 && last_bound_pipeline == g_pipe[P_CRT_LCD]);
+    /* Successful pipelines are preserved across Off -> LCD without rebuilding. */
+    vkp_effects_set_screen(0, 0, 1, 100, 0, 0, 0, 0, 0);
+    assert(vkp_effects_run(VK_NULL_HANDLE, input, 1280, 720, 1280, 720, &w, &h) == input);
+    vkp_effects_set_screen(0, 0, 1, 100, 0, 0, 6, 0, 0);
+    assert(vkp_effects_run(VK_NULL_HANDLE, input, 1280, 720, 1280, 720, &w, &h) == g_t[0].img);
+    assert(pipeline_create_calls == 2 && g_pipe[P_CRT_LCD] == (VkPipeline)(uintptr_t)74 && last_bound_pipeline == g_pipe[P_CRT_LCD]);
+    succeed_pipeline_create = 0;
+
+    /* Failing to compile an optional CRT variant falls back to Classic, and switching modes recovers. */
     vkp_effects_set_screen(0, 0, 1, 100, 0, 0, 8, 1, 0);
     last_bound_pipeline = VK_NULL_HANDLE;
     assert(vkp_effects_run(VK_NULL_HANDLE, input, 1280, 720, 1280, 720, &w, &h) == g_t[0].img);
     assert(g_ready == 1 && last_bound_pipeline == g_pipe[P_CRT]);
     vkp_effects_set_screen(0, 0, 1, 100, 0, 0, 1, 0, 0);
     assert(vkp_effects_run(VK_NULL_HANDLE, input, 1280, 720, 1280, 720, &w, &h) == g_t[0].img);
-    succeed_pipeline_create = 1;
-    vkp_effects_set_screen(0, 0, 1, 100, 0, 0, 6, 0, 0);
-    assert(vkp_effects_run(VK_NULL_HANDLE, input, 1280, 720, 1280, 720, &w, &h) == g_t[0].img);
-    assert(g_pipe[P_CRT_LCD] == (VkPipeline)(uintptr_t)74 && last_bound_pipeline == g_pipe[P_CRT_LCD]);
-    succeed_pipeline_create = 0;
+    assert(last_bound_pipeline == g_pipe[P_CRT]);
 
     /* Failed glow vkCreateImage leaves target handle NULL (never commits undefined Vulkan output). */
     g_pipe[P_CRT_GLOW_H] = (VkPipeline)(uintptr_t)71;

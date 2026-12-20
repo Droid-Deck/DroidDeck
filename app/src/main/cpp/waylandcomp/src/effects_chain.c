@@ -189,6 +189,8 @@ static void log_settings(const struct fx_settings *s) {
     droiddeck_log("effects", "%s", line);
 }
 
+static void crt_reset_attempts_if_changed(int crt);
+
 int vkp_effects_sync(void) {
     if (!g_changed && g_cur_valid) return 0;
     pthread_mutex_lock(&g_lock);
@@ -196,6 +198,7 @@ int vkp_effects_sync(void) {
     g_cur = g_set;
     pthread_mutex_unlock(&g_lock);
     g_cur_valid = 1;
+    crt_reset_attempts_if_changed(g_cur.crt);
     log_settings(&g_cur);
     return 1;
 }
@@ -283,6 +286,13 @@ enum { P_SGSR, P_SGSR_HQ, P_NIS, P_EASU, P_RCAS, P_CAS, P_COLOR, P_FXAA, P_FXAA_
 static VkPipeline g_pipe[P_COUNT];
 static unsigned char g_crt_pipe_attempted[P_COUNT];
 static int g_crt_pipe_mode;
+
+static void crt_reset_attempts_if_changed(int crt) {
+    if (crt != g_crt_pipe_mode) {
+        memset(g_crt_pipe_attempted, 0, sizeof(g_crt_pipe_attempted));
+        g_crt_pipe_mode = crt;
+    }
+}
 
 static int crt_needs_glow(int crt) { return (crt >= 2 && crt <= 5) || crt == 7 || crt == 8; }
 static int crt_variant_slot(int crt) {
@@ -887,10 +897,7 @@ static int pipelines_ensure(int spatial, const struct fx_settings *s) {
     if (s->hdr_on) MK(1, P_HDR, hdr_code, "hdr");
     if (s->ntsc) MK(1, P_NTSC, ntsc_code, "ntsc");
     if (s->crt) MK(1, P_CRT, crt_code, "crt");
-    if (s->crt != g_crt_pipe_mode) {
-        memset(g_crt_pipe_attempted, 0, sizeof(g_crt_pipe_attempted));
-        g_crt_pipe_mode = s->crt;
-    }
+    crt_reset_attempts_if_changed(s->crt);
     if (s->crt >= 2 && s->crt <= 8) {
         int vert_failed = 0;
 #define MK_OPT(slot, code, name) do { \
@@ -1042,6 +1049,8 @@ static VkImage effects_run(VkCommandBuffer cmd, VkImage scene, int scene_w, int 
     const int chain_passes = ((spatial || resize) ? 1 : 0) +
         effect_count(s) - (fuse_toon_color ? 1 : 0) -
         (fuse_fxaa_toon ? 1 : 0);
+
+    if (!frozen) crt_reset_attempts_if_changed(s->crt);
 
     if ((spatial || nfx) && objects_ensure() == 0 && pipelines_ensure(spatial, s) == 0 && scene_ensure(scene, scene_w, scene_h) == 0 &&
         target_ensure(&g_t[0], cw, ch, FX_TARGET_USAGE, "chain") == 0 && (chain_passes < 2 || target_ensure(&g_t[1], cw, ch, FX_TARGET_USAGE, "chain") == 0) &&
