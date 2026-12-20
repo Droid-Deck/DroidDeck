@@ -369,7 +369,7 @@ class AntiCheatRoutingTest(unittest.TestCase):
       self.assertEqual(b"new", (tool / "files/first.dll").read_bytes())
       self.assertEqual(0, launch("run").returncode)
 
-    def test_runtime_dxvk_can_bypass_pending_dxvk_but_cannot_mark_it_repaired(self):
+    def test_a_powervr_setting_cannot_clear_or_skip_a_pending_dxvk_repair_under_fex(self):
       tool = self.tool("Proton x86_64")
       (tool / "version").write_text("1 build\n")
       wrapper = tool / "droiddeck-proton-wrap"
@@ -380,23 +380,33 @@ class AntiCheatRoutingTest(unittest.TestCase):
       vkd3d = "files/lib/wine/vkd3d-proton/x86_64-windows/d3d12.dll"
       digest = hashlib.sha256(b"new").hexdigest()
       (state / "vkd3d").write_bytes(b"new")
-      (state / "desired.tsv").write_text("".join(
-        f"101\t{tool.name}\tbuild\t{comp}\t{path}\t{digest}\t{state}/{comp}\n"
-        for comp, path in [("dxvk", dxvk), ("vkd3d", vkd3d)]))
+      desired = state / "desired.tsv"
+      desired.write_text(f"101\t{tool.name}\tbuild\tdxvk\t{dxvk}\t{digest}\t{state}/dxvk\n")
 
       def launch(verb, **extra):
         env = dict(extra, PATH=os.environ["PATH"], HOME=str(self.root), DD_RECORD=str(self.record),
                    STEAM_COMPAT_DATA_PATH="/compatdata/101")
         return subprocess.run(["bash", wrapper, verb, "game.exe"], env=env, capture_output=True, timeout=10)
 
-      self.assertNotEqual(0, launch("waitforexitandrun").returncode)
       self.assertEqual(0, launch("waitforexitandrun", DROIDDECK_POWERVR_RUNTIME="1").returncode)
-      self.assertEqual(b"new", (tool / vkd3d).read_bytes())
-      self.assertFalse((tool / dxvk).exists())
-      self.assertNotEqual(0, launch("run").returncode)
+      self.record.unlink()
+      self.assertNotEqual(0, launch("waitforexitandrun").returncode)
+      pending, = state.glob("*.pending")
+      with desired.open("a") as rows:
+        rows.write(f"101\t{tool.name}\tbuild\tvkd3d\t{vkd3d}\t{digest}\t{state}/vkd3d\n")
+      for verb in ("run", "waitforexitandrun"):
+        with self.subTest(verb=verb):
+          blocked = launch(verb, DROIDDECK_POWERVR_RUNTIME="1")
+          self.assertNotEqual(0, blocked.returncode)
+          self.assertIn(b"incomplete selection", blocked.stderr)
+          self.assertEqual([dxvk], pending.read_text().splitlines())
+          self.assertFalse(self.record.exists())
+          self.assertFalse((tool / vkd3d).exists())
       (state / "dxvk").write_bytes(b"new")
       self.assertEqual(0, launch("waitforexitandrun").returncode)
       self.assertEqual(b"new", (tool / dxvk).read_bytes())
+      self.assertEqual(b"new", (tool / vkd3d).read_bytes())
+      self.assertFalse(pending.exists())
       self.assertEqual(0, launch("run").returncode)
 
     def test_x86_64_wrapper_applies_components_cleans_libpath_and_disables_pipewire(self):
