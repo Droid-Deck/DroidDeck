@@ -27,6 +27,7 @@ object ShaderPrecompManager {
     internal const val REPLAY = "usr/local/bin/droiddeck-fossilize-replay"
     internal const val ENV_FILE = "droiddeck-replay.env"
     internal const val CACHE_DIR = "mesa_shader_cache_sf"
+    internal const val REPLAYED_FILE = "droiddeck-replayed"
     internal const val STAMP_FILE = "droiddeck-shaders-prepared"
     internal const val PARTIAL_FILE = "droiddeck-shaders-partial"
     internal const val RUNTIME_ICD = "usr/share/vulkan/icd.d/freedreno_icd.json"
@@ -158,10 +159,12 @@ object ShaderPrecompManager {
         archives: List<String>,
         threads: Int,
         cpus: String? = null,
+        replayed: String? = null,
     ): List<String> =
         listOf("/usr/bin/env") + env.toSortedMap().map { (k, v) -> "$k=$v" } +
             listOf("/bin/sh", "-c", REPLAY_WRAPPER, "_", cpus.orEmpty(), GUEST_REPLAY,
-                "--progress", "--num-threads", threads.toString(), "--timeout-seconds", "30") + archives
+                "--progress", "--num-threads", threads.toString(), "--timeout-seconds", "30") +
+            replayed?.let { listOf("--replayer-cache", it) }.orEmpty() + archives
 
     internal fun pipelineCount(line: String): Pair<Int, Int>? =
         PIPELINES.find(line)?.let { m -> m.groupValues[1].toIntOrNull()?.let { done -> m.groupValues[2].toIntOrNull()?.let { done to it } } }
@@ -491,7 +494,7 @@ object ShaderPrecompManager {
                 val rc = try {
                     GuestCommand.run(
                         context = context,
-                        argv = replayCommand(replayEnv(game.env, shaderDir, driver), archives, threads(auto = auto), backgroundCpus()),
+                        argv = replayCommand(replayEnv(game.env, shaderDir, driver), archives, threads(auto = auto), backgroundCpus(), "$shaderDir/$CACHE_DIR/$REPLAYED_FILE"),
                         logName = "shader-precomp-${game.key}",
                         extraBinds = binds.takeIf { it.isNotEmpty() },
                         cancelled = cancelled,
