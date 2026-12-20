@@ -80,27 +80,47 @@ printf 'driverID = DRIVER_ID_%s\\ndeviceName = %s\\ndriverInfo = %s\\n' "$id" "$
         (self.root / "renderD129").symlink_to("/dev/zero")
         self.assertFalse(self.activate(DD_XWAYLAND_REDRAW="on"))
 
-    def test_only_kwin_uses_bridge_after_manual_opt_in_on_another_mali(self):
+    def run_desktop(self, **settings):
         start = DESKTOP.index("  mkdir -p /run/droiddeck/kwin")
         end = DESKTOP.index("\nfi", start)
         block = DESKTOP[start:end].replace("/run/droiddeck/kwin", str(self.root / "bin"))
         block = block.replace("/usr/local/bin/droiddeck-xwayland-redraw", str(self.route))
-        for mode in ("on", "off"):
-            output = subprocess.check_output(["bash", "-eu", "-c", block + '\nprintf "%s\\n" "$VK_DRIVER_FILES" "${VKBRIDGE_SOCKET:-unset}"'],
-                                             env=self.env | dict(DD_XWAYLAND_REDRAW=mode, DD_XWAYLAND_KPAD="0",
-                                                                 GPU="Mali-G610", DRIVER="other build"), text=True)
-            kwin = (self.root / "bin/kwin_wayland").read_text()
-            if mode == "on":
-                self.assertEqual(output.splitlines()[-2:], [self.env["DD_VKBRIDGE_FALLBACK_ICD"], "unset"])
-                self.assertIn("DD_XWAYLAND_PANVK_ROUTE=1", kwin)
-                profile = self.root / "droiddeck-xwayland-redraw/vulkan/loader_settings.d/vk_loader_settings.json"
-                settings = json.loads(profile.read_text())["settings"]
-                self.assertEqual(settings["app_keys"], ["/usr/bin/kwin_wayland"])
-                self.assertEqual(settings["additional_drivers"], [{"path": BRIDGE}])
-                self.assertTrue(settings["additional_drivers_use_exclusively"])
-            else:
-                self.assertEqual(output.splitlines()[-2:], [BRIDGE, self.env["VKBRIDGE_SOCKET"]])
+        helper = self.script("droiddeck-kwin-vulkan").replace("timeout 8 /usr/bin/vulkaninfo",
+                                                            f"timeout 8 {self.root}/vulkaninfo")
+        block = block.replace("/usr/local/bin/droiddeck-kwin-vulkan", str(self.program("standard", helper)))
+        output = subprocess.check_output(
+            ["bash", "-eu", "-c", block + '\nprintf "%s\\n" "$VK_DRIVER_FILES" "${VKBRIDGE_SOCKET:-unset}"'],
+            env=self.env | settings, text=True, timeout=10)
+        return output.splitlines()[-2:], (self.root / "bin/kwin_wayland").read_text()
+
+    def test_only_kwin_uses_bridge_after_manual_opt_in_on_another_mali(self):
+        state, kwin = self.run_desktop(DD_XWAYLAND_REDRAW="on", DD_XWAYLAND_KPAD="0",
+                                       GPU="Mali-G610", DRIVER="other build")
+        self.assertEqual(state, [self.env["DD_VKBRIDGE_FALLBACK_ICD"], "unset"])
+        self.assertIn("DD_XWAYLAND_PANVK_ROUTE=1", kwin)
+        self.assertNotIn("droiddeck-kwin-vulkan", kwin)
+        self.assertFalse((self.root / "droiddeck-kwin-vulkan").exists())
+        profile = self.root / "droiddeck-xwayland-redraw/vulkan/loader_settings.d/vk_loader_settings.json"
+        settings = json.loads(profile.read_text())["settings"]
+        self.assertEqual(settings["app_keys"], ["/usr/bin/kwin_wayland"])
+        self.assertEqual(settings["additional_drivers"], [{"path": BRIDGE}])
+        self.assertTrue(settings["additional_drivers_use_exclusively"])
+
+    def test_declined_redraw_keeps_the_standard_kwin_split(self):
+        for settings in (dict(DD_XWAYLAND_REDRAW="off"), dict(DD_XWAYLAND_KPAD="0"),
+                         dict(XWL_VERSION="2:24.1.10-2"), dict(DD_XWAYLAND_REDRAW="on", MESA_VERSION="26.2.0-1")):
+            with self.subTest(settings=settings):
+                state, kwin = self.run_desktop(**settings)
+                self.assertEqual(state, [self.env["DD_VKBRIDGE_FALLBACK_ICD"], "unset"])
+                self.assertIn("droiddeck-kwin-vulkan", kwin)
                 self.assertNotIn("DD_XWAYLAND_PANVK_ROUTE", kwin)
+                self.assertNotIn("droiddeck-kwin-mesa", kwin)
+
+    def test_neither_route_works_keeps_the_inherited_driver(self):
+        state, kwin = self.run_desktop(PROBE="MESA_PANVK")
+        self.assertEqual(state, [BRIDGE, self.env["VKBRIDGE_SOCKET"]])
+        self.assertNotIn("DD_XWAYLAND_PANVK_ROUTE", kwin)
+        self.assertNotIn("XDG_CONFIG_DIRS", kwin)
 
     def bottom_launcher(self):
         top = self.root / "top session"

@@ -785,7 +785,7 @@ def resolve(program, env):
     return shutil.which(program, path=env.get("PATH")) or program
 
 
-def launch(command, env, mode, decide=None, keep_compat=False):
+def launch(command, env, mode, decide=None, keep_compat=False, ready=None):
     program = resolve(command[0], env)
     use = mode == "on" or (mode == "auto" and needs_fex(decide or program))
     if not use:
@@ -793,6 +793,8 @@ def launch(command, env, mode, decide=None, keep_compat=False):
     fex = prepare(required_runtime(program))
     if fex is None:
         return 126
+    if ready:
+        ready()
     guest = guest_environment(fex, env, keep_compat)
     x86_64 = elf_arch(program) != "i386"
     thunks = "on" if "FEX_THUNKCONFIG" in guest else "off"
@@ -840,6 +842,19 @@ def game_environment(env, command, proton=None):
     except Exception as error:
         say("game settings were not applied (%s)" % error)
         return env
+
+
+def heal_launch_prefix(env, proton):
+    prefix = env.get("STEAM_COMPAT_DATA_PATH", "").rstrip("/")
+    if not prefix:
+        return
+    try:
+        game_env = runpy.run_path(os.path.join(BIN_DIR, "droiddeck-game-env"))
+        game_env["heal_prefix"](prefix, resolve(proton[0], env), env)
+    except FileNotFoundError:
+        pass
+    except Exception as error:
+        say("prefix checks were not run (%s)" % error)
 
 
 def appimage_offset(path):
@@ -1012,7 +1027,9 @@ def main(argv):
     if action == "proton":
         if len(args) < 2:
             return 2
-        return launch(args, game_environment(dict(os.environ), args[2:] or args, args), "on", keep_compat=True)
+        env = game_environment(dict(os.environ), args[2:] or args, args)
+        heal = (lambda: heal_launch_prefix(env, args)) if args[1] in STEAM_VERBS else None
+        return launch(args, env, "on", keep_compat=True, ready=heal)
     if action == "run":
         try:
             mode, decide, command = parse_run(args)

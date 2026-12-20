@@ -72,6 +72,11 @@ settings file is updated, the next component read recovers the matching settings
 An interruption before publication leaves the previous selections in place.
 Unused staged packages are removed only after both files have been saved.
 
+Before Proton starts, DroidDeck checks for DLL backups in the game's Windows
+prefix. The restore pass checks file metadata only for DLLs with a matching
+`.foreign-arch` or numbered backup. The separate repair pass still checks for
+incompatible DLLs, including those without a backup.
+
 **Reset game profile** removes all overrides owned by the selected game: Proton,
 FEX preset, component packages, environment variables, texture filtering and
 Windows components. The game then inherits the Default profile again.

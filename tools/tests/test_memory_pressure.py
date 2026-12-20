@@ -94,8 +94,8 @@ class MemoryPressureTest(unittest.TestCase):
                        for stored in (None, (32, 30), (1000, 250), (1000, 950), (1000, 20)))
         self.assertEqual(['600', '600', '750', '167', '833'], self.run_policy(body))
 
-    def need(self, available, rate=0, psi=0):
-        return (self.sample(available=available) +
+    def need(self, available, rate=0, psi=0, total=7168):
+        return (self.sample(available=available, total=total) +
                 f'dd_memory_read; _dd_rate=$(({rate} * 1024)) _dd_psi={psi}\n'
                 '_dd_target=$((_dd_floor + _dd_rate * 10))\n'
                 'dd_memory_need; echo $((_dd_need / 1024)) $((_dd_hard / 1024)) $_dd_force\n')
@@ -113,10 +113,19 @@ class MemoryPressureTest(unittest.TestCase):
         self.assertEqual(['0 0 0', '200 0 0', '0 0 0'],
                          self.run_policy(self.need(2500, rate=20) + self.need(2500, rate=100) + self.need(4000, rate=100)))
 
-    def test_stalls_make_a_fall_urgent(self):
-        self.assertEqual(['200 0 0', '200 200 0', '0 0 0'],
+    def test_stalls_only_make_the_projected_shortfall_urgent(self):
+        self.assertEqual(['200 0 0', '200 0 0', '0 0 0'],
                          self.run_policy(self.need(2500, rate=100) + self.need(2500, rate=100, psi=100) +
                                          self.need(2000, psi=900)))
+
+    def test_stalls_count_only_the_part_of_the_burst_that_crosses_the_floor(self):
+        self.assertEqual(['800 0 0', '896 96 0', '1000 200 0', '1096 200 0', '1296 296 0'],
+                         self.run_policy(''.join(self.need(available, rate=100, psi=100)
+                                                 for available in (1096, 1000, 896, 800, 600))))
+
+    def test_stall_headroom_uses_the_capped_floor_on_a_12_gb_device(self):
+        self.assertEqual(['880 0 0', '880 80 0'], self.run_policy(
+            self.need(1400, rate=100, psi=99, total=11264) + self.need(1400, rate=100, psi=100, total=11264)))
 
     def test_half_the_floor_forces(self):
         self.assertEqual(['446 446 0', '456 456 1'], self.run_policy(self.need(450) + self.need(440)))
@@ -153,6 +162,11 @@ _dd_pids=(10 20) _dd_client=(10 20) _dd_game=1 _dd_focus=0 _dd_saving=500
         self.assertEqual(['trim:2:160:10 20'], self.relieve(
             self.sample(available=1000) + '_dd_game=0 _dd_focus=1; relieve 1000 30\n' +
             self.sample(available=800) + 'relieve 800\n'))
+
+    def test_startup_stalls_keep_the_game_resident_while_the_client_can_be_trimmed(self):
+        self.assertEqual(['trim:2:333:10 20'], self.relieve(
+            self.sample(available=2500) + 'dd_memory_read; paged=0; NOW=1\n' +
+            self.sample(available=2400, stall=20000) + 'dd_memory_read; dd_memory_relieve\n'))
 
     def test_the_session_gives_what_the_client_could_not(self):
         self.assertEqual(['trim:2:660:10 20', 'others', 'trim:2:256:70 80', 'trim:2:660:10 20', 'trim:2:256:70 80'],
