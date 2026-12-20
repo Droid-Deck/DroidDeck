@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 repo=$(cd "$(dirname "$0")/../.." && pwd)
-. "$repo/tools/docker_platform.sh"
+. "$repo/tools/docker_platform.sh" --prepare
 image=${DROIDDECK_BUILD_IMAGE}
 platform=${DROIDDECK_DOCKER_PLATFORM}
 rust_cache="${HOME}/.cache/droiddeck-comet-rust${platform#linux/amd64}"
