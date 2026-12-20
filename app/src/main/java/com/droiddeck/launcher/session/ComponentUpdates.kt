@@ -105,36 +105,51 @@ object ComponentUpdates {
     fun needsArm64x(line: Line, stocks: List<Boolean?>): Boolean =
         line.key.endsWith("-arm64ec") && stocks.any { it != false }
 
-    data class Launch(val app: String, val tool: String, val start: String, val seconds: Long)
+    data class Launch(
+      val app: String, val tool: String, val start: String, val seconds: Long,
+      val processId: Long? = null, val occurrence: Int = 1,
+    ) {
+      val boundaryKey get() = "$tool/$app" + (processId?.let { "/$it" } ?: "")
+    }
 
     private val PROCESS = Regex("""^\[(\d{4}-\d\d-\d\d \d\d:\d\d:\d\d)] Game process (added|removed)\s*: AppID (\d+)(?: "(.*))?""")
     private val TOOL = Regex("""compatibilitytools\.d/([^/'"]+)['"]?/|steamapps/common/([^/'"]+)['"]?/proton""")
 
-    private fun launchTool(process: MatchResult) =
-      TOOL.find(process.groupValues[4])?.let { it.groupValues[1].ifEmpty { it.groupValues[2] } }
+    private val START_PID = Regex("""", ProcID (\d+)(?:, IP [^"]*)?$""")
 
-    internal fun startsAt(log: List<String>, stamp: String): Set<String> = log.asSequence()
+    private fun launchStart(process: MatchResult): Launch? {
+      val command = process.groupValues[4]
+      val tool = TOOL.find(command)?.let { it.groupValues[1].ifEmpty { it.groupValues[2] } } ?: return null
+      val pid = START_PID.find(command)?.groupValues?.get(1)?.toLongOrNull()
+      return Launch(process.groupValues[3], tool, process.groupValues[1], 0, pid)
+    }
+
+    internal fun startsAt(log: List<String>, stamp: String) = log.asSequence()
       .filter { it.startsWith("[$stamp]") }
       .mapNotNull { PROCESS.find(it) }
       .filter { it.groupValues[2] == "added" }
-      .mapNotNull { process -> launchTool(process)?.let { tool -> "$tool/${process.groupValues[3]}" } }
-      .toSet()
+      .mapNotNull(::launchStart)
+      .groupingBy { it.boundaryKey }.eachCount()
 
     fun launches(log: Sequence<String>, after: String): List<Launch> {
         val format = SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US)
-        val open = HashMap<String, Pair<String, String>>()
+        val open = HashMap<String, Launch>()
+        val counts = HashMap<String, Int>()
         val out = ArrayList<Launch>()
         for (line in log) {
             val m = PROCESS.find(line) ?: continue
             val (time, what, app) = m.destructured
             if (time <= after) continue
             if (what == "added") {
-                val tool = launchTool(m) ?: continue
-                open[app] = time to tool
+                val launch = launchStart(m) ?: continue
+                val key = "$time/${launch.boundaryKey}"
+                val occurrence = (counts[key] ?: 0) + 1
+                counts[key] = occurrence
+                open[app] = launch.copy(occurrence = occurrence)
             } else {
-                val (start, tool) = open.remove(app) ?: continue
-                val seconds = runCatching { (format.parse(time)!!.time - format.parse(start)!!.time) / 1000 }.getOrNull() ?: continue
-                out += Launch(app, tool, start, seconds)
+                val launch = open.remove(app) ?: continue
+                val seconds = runCatching { (format.parse(time)!!.time - format.parse(launch.start)!!.time) / 1000 }.getOrNull() ?: continue
+                out += launch.copy(seconds = seconds)
             }
         }
         return out

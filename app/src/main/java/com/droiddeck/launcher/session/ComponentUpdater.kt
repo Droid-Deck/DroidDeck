@@ -126,7 +126,7 @@ object ComponentUpdater {
       val boundary by lazy {
         val lines = logLines(context).toList()
         val stamp = latestStamp(lines.asSequence())
-        stamp to JSONObject(ComponentUpdates.startsAt(lines, stamp).associateWith { true } as Map<*, *>)
+        stamp to JSONObject(ComponentUpdates.startsAt(lines, stamp) as Map<*, *>)
       }
       fun mark(period: JSONObject, field: String) =
         period.put(field, boundary.first).put("${field}Starts", boundary.second)
@@ -152,7 +152,9 @@ object ComponentUpdater {
         fun startedBy(field: String): Boolean {
           val stamp = period.getString(field)
           if (run.start != stamp) return run.start < stamp
-          return period.optJSONObject("${field}Starts")?.has("${run.tool}/${run.app}") ?: (field == "through")
+          val starts = period.optJSONObject("${field}Starts") ?: return field == "through"
+          val legacy = if (starts.optBoolean("${run.tool}/${run.app}")) 1 else 0
+          return run.occurrence <= starts.optInt(run.boundaryKey, legacy)
         }
         !startedBy("after") && (!period.has("through") || startedBy("through"))
       }

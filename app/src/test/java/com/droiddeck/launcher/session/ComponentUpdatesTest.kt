@@ -140,6 +140,28 @@ class ComponentUpdatesTest {
       assertFalse(ComponentUpdater.usedFallback(history, "fex", previous.copy(app = "300")))
     }
 
+    @Test fun aSameSecondRetryUsesTheFallbackButTheFirstLaunchStillCounts() {
+      val context = ApplicationProvider.getApplicationContext<Context>()
+      val console = File(ComponentsManager.steamLogs(context), "console_log.txt")
+      console.parentFile!!.mkdirs()
+      val tool = "DroidDeck-Proton 11-12.1"
+      val date = "[2026-11-05 13:00:00]"
+      val added = "$date Game process added : AppID 100 \"/compatibilitytools.d/$tool/proton\""
+      val removed = "$date Game process removed: AppID 100 \"x\", ProcID 999\r\n"
+      for (pid in listOf(true, false)) {
+        val state = JSONObject()
+        fun start(number: Int) = added + (if (pid) ", ProcID $number, IP 0.0.0.0:0" else "") + "\r\n"
+        console.writeText(start(123) + removed)
+        ComponentUpdater.recordFallbacks(context, state, setOf(tool to "fex"))
+        console.appendText(start(456) + removed)
+        ComponentUpdater.recordFallbacks(context, state, emptySet())
+        console.appendText(start(789) + removed)
+        val history = state.getJSONObject("trialFallbacks")
+        val actual = ComponentUpdates.launches(console.readLines().asSequence(), "")
+        assertEquals(listOf(false, true, false), actual.map { ComponentUpdater.usedFallback(history, "fex", it) })
+      }
+    }
+
     @Test fun aFallbackBootCannotClearTrialFailuresEvenAfterRepair() {
       val context = ApplicationProvider.getApplicationContext<Context>()
       val state = JSONObject()
