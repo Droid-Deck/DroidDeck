@@ -5,7 +5,7 @@ use std::io::{Read, Seek, SeekFrom, Write};
 use std::os::unix::fs::FileExt;
 use std::path::{Component, Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::Mutex;
 use serde_json::Value;
 use crate::fetch_core::{run_fetch, FetchItem, FetchOptions, FetchSink, SinkError};
 use super::engine::{
@@ -303,7 +303,6 @@ fn apply_delta(root: &Path, file: &Value, patch: &Value, plan: &Value, stage: &P
 
 struct PendingFileState {
     remaining: usize,
-    handle: Option<Arc<File>>,
 }
 
 struct PendingFile {
@@ -471,46 +470,55 @@ impl FetchSink for ChunkSink<'_> {
             return Err(SinkError::Retry("GOG compressed chunk checksum mismatch".into()));
         }
         let stored = meta.size == meta.compressed_size && meta.md5.eq_ignore_ascii_case(&meta.compressed_md5);
-        let decompressed = if !stored && body.first().copied() == Some(0x78) {
-            let mut decoder = flate2::read::ZlibDecoder::new(&body[..]);
-            let mut out = Vec::with_capacity(meta.size.min(16 * 1024 * 1024) as usize);
-            let mut limited = (&mut decoder).take(meta.size + 1);
-            limited.read_to_end(&mut out).map_err(|_| SinkError::Retry("GOG chunk decompression failed".into()))?;
-            out
+        let file = &self.files[meta.file_idx];
+        let stage_handle = OpenOptions::new()
+            .create(true)
+            .truncate(false)
+            .write(true)
+            .open(&file.stage_path)
+            .map_err(|e| SinkError::Fatal(e.to_string()))?;
+        let mut digest = crate::md5_small::Md5::new();
+        let mut written = 0u64;
+        if !stored && body.first().copied() == Some(0x78) {
+            let mut decoder = flate2::read::ZlibDecoder::new(&body[..]).take(meta.size + 1);
+            let mut buf = [0u8; 64 * 1024];
+            loop {
+                let n = decoder.read(&mut buf).map_err(|_| SinkError::Retry("GOG chunk decompression failed".into()))?;
+                if n == 0 {
+                    break;
+                }
+                if self.cancel.load(Ordering::Relaxed) {
+                    return Err(SinkError::Fatal("cancelled".into()));
+                }
+                let next_written = written.saturating_add(n as u64);
+                if next_written > meta.size {
+                    return Err(SinkError::Retry("GOG chunk checksum mismatch".into()));
+                }
+                digest.update(&buf[..n]);
+                stage_handle.write_all_at(&buf[..n], meta.offset + written).map_err(|e| SinkError::Fatal(e.to_string()))?;
+                written = next_written;
+            }
         } else {
-            body
-        };
-        if decompressed.len() as u64 != meta.size || !md5_hex(&decompressed).eq_ignore_ascii_case(&meta.md5) {
+            if raw_len != meta.size {
+                return Err(SinkError::Retry("GOG chunk checksum mismatch".into()));
+            }
+            digest.update(&body);
+            stage_handle.write_all_at(&body, meta.offset).map_err(|e| SinkError::Fatal(e.to_string()))?;
+            written = raw_len;
+        }
+        if written != meta.size || !super::to_hex(&digest.finalize()).eq_ignore_ascii_case(&meta.md5) {
             return Err(SinkError::Retry("GOG chunk checksum mismatch".into()));
         }
-        let file = &self.files[meta.file_idx];
-        let handle = {
-            let mut state = file.state.lock().map_err(|_| SinkError::Fatal("file state poisoned".into()))?;
-            if let Some(h) = &state.handle {
-                Arc::clone(h)
-            } else {
-                let f = OpenOptions::new().create(true).truncate(false).write(true).open(&file.stage_path)
-                    .map_err(|e| SinkError::Fatal(e.to_string()))?;
-                let arc = Arc::new(f);
-                state.handle = Some(Arc::clone(&arc));
-                arc
-            }
-        };
-        handle.write_all_at(&decompressed, meta.offset).map_err(|e| SinkError::Fatal(e.to_string()))?;
-        drop(handle);
 
         let finished = {
             let mut state = file.state.lock().map_err(|_| SinkError::Fatal("file state poisoned".into()))?;
             state.remaining = state.remaining.saturating_sub(1);
-            if state.remaining == 0 {
-                if let Some(h) = state.handle.take() {
-                    h.set_len(file.size).map_err(|e| SinkError::Fatal(e.to_string()))?;
-                }
-                true
-            } else {
-                false
-            }
+            state.remaining == 0
         };
+        if finished {
+            stage_handle.set_len(file.size).map_err(|e| SinkError::Fatal(e.to_string()))?;
+        }
+        drop(stage_handle);
         if finished {
             finalize_staged_file(self.root, file, self.cancel, self.progress).map_err(SinkError::Fatal)?;
         }
@@ -541,16 +549,15 @@ impl FetchSink for RangeSink<'_> {
             return Err(SinkError::Retry("GOG response exceeds expected size".into()));
         }
         let file = &self.files[meta.file_idx];
-        let handle = {
-            let mut state = file.state.lock().map_err(|_| SinkError::Fatal("file state poisoned".into()))?;
-            if offset == 0 || state.handle.is_none() {
-                let f = File::create(&file.stage_path).map_err(|e| SinkError::Fatal(e.to_string()))?;
-                let arc = Arc::new(f);
-                state.handle = Some(Arc::clone(&arc));
-                arc
-            } else {
-                Arc::clone(state.handle.as_ref().unwrap())
-            }
+        let handle = if offset == 0 {
+            File::create(&file.stage_path).map_err(|e| SinkError::Fatal(e.to_string()))?
+        } else {
+            OpenOptions::new()
+                .create(true)
+                .truncate(false)
+                .write(true)
+                .open(&file.stage_path)
+                .map_err(|e| SinkError::Fatal(e.to_string()))?
         };
         handle.write_all_at(data, offset).map_err(|e| SinkError::Fatal(e.to_string()))?;
         Ok(())
@@ -566,12 +573,14 @@ impl FetchSink for RangeSink<'_> {
             return Err(SinkError::Retry("GOG download is incomplete".into()));
         }
         let file = &self.files[meta.file_idx];
-        {
-            let mut state = file.state.lock().map_err(|_| SinkError::Fatal("file state poisoned".into()))?;
-            if let Some(h) = state.handle.take() {
-                h.set_len(file.size).map_err(|e| SinkError::Fatal(e.to_string()))?;
-            }
-        }
+        let handle = OpenOptions::new()
+            .create(true)
+            .truncate(false)
+            .write(true)
+            .open(&file.stage_path)
+            .map_err(|e| SinkError::Fatal(e.to_string()))?;
+        handle.set_len(file.size).map_err(|e| SinkError::Fatal(e.to_string()))?;
+        drop(handle);
         finalize_staged_file(self.root, file, self.cancel, self.progress).map_err(SinkError::Fatal)?;
         Ok(total_len)
     }
@@ -643,7 +652,7 @@ pub fn run(req: &GogRequest, cancel: &AtomicBool, events: &dyn GogEvents) -> Gog
                     md5: text(file, "md5").to_string(),
                     sha256: text(file, "sha256").to_string(),
                     chunks: file_chunks(file),
-                    state: Mutex::new(PendingFileState { remaining: 0, handle: None }),
+                    state: Mutex::new(PendingFileState { remaining: 0 }),
                 };
                 finalize_staged_file(&root, &pending, cancel, &progress)?;
                 continue;
@@ -691,7 +700,7 @@ pub fn run(req: &GogRequest, cancel: &AtomicBool, events: &dyn GogEvents) -> Gog
                     md5: text(file, "md5").to_string(),
                     sha256: text(file, "sha256").to_string(),
                     chunks: file_chunks(file),
-                    state: Mutex::new(PendingFileState { remaining: 0, handle: None }),
+                    state: Mutex::new(PendingFileState { remaining: 0 }),
                 };
                 finalize_staged_file(&root, &pending, cancel, &progress)?;
                 continue;
@@ -707,7 +716,7 @@ pub fn run(req: &GogRequest, cancel: &AtomicBool, events: &dyn GogEvents) -> Gog
                     md5: text(file, "md5").to_string(),
                     sha256: text(file, "sha256").to_string(),
                     chunks: Vec::new(),
-                    state: Mutex::new(PendingFileState { remaining: 0, handle: None }),
+                    state: Mutex::new(PendingFileState { remaining: 0 }),
                 };
                 finalize_staged_file(&root, &pending, cancel, &progress)?;
                 continue;
@@ -730,7 +739,7 @@ pub fn run(req: &GogRequest, cancel: &AtomicBool, events: &dyn GogEvents) -> Gog
                     md5: text(file, "md5").to_string(),
                     sha256: text(file, "sha256").to_string(),
                     chunks: Vec::new(),
-                    state: Mutex::new(PendingFileState { remaining: 1, handle: None }),
+                    state: Mutex::new(PendingFileState { remaining: 1 }),
                 });
                 let id = range_metas.len() as u64;
                 range_fetch_items.push(FetchItem {
@@ -790,7 +799,7 @@ pub fn run(req: &GogRequest, cancel: &AtomicBool, events: &dyn GogEvents) -> Gog
                     md5: text(file, "md5").to_string(),
                     sha256: text(file, "sha256").to_string(),
                     chunks: file_chunks(file),
-                    state: Mutex::new(PendingFileState { remaining: 0, handle: None }),
+                    state: Mutex::new(PendingFileState { remaining: 0 }),
                 };
                 finalize_staged_file(&root, &pending, cancel, &progress)?;
                 continue;
@@ -815,7 +824,7 @@ pub fn run(req: &GogRequest, cancel: &AtomicBool, events: &dyn GogEvents) -> Gog
                 md5: text(file, "md5").to_string(),
                 sha256: text(file, "sha256").to_string(),
                 chunks: file_chunks(file),
-                state: Mutex::new(PendingFileState { remaining, handle: None }),
+                state: Mutex::new(PendingFileState { remaining }),
             });
             for (chunk_offset, chunk, endpoints) in file_items {
                 let id = chunk_metas.len() as u64;
@@ -1253,7 +1262,7 @@ mod tests {
             md5: String::new(),
             sha256: String::new(),
             chunks: vec![(4, md5_hex(b"good"))],
-            state: Mutex::new(PendingFileState { remaining: 0, handle: None }),
+            state: Mutex::new(PendingFileState { remaining: 0 }),
         };
         assert!(finalize_staged_file(&temp.0, &pending_corrupt, &cancel, &progress).is_err());
         assert!(!temp.0.join("sub/file.bin").exists());

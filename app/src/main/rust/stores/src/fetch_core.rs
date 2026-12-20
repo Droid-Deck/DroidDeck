@@ -2900,17 +2900,22 @@ mod tests {
         let addr_b = fast_b.local_addr().unwrap();
 
         let b_done = Arc::new(AtomicBool::new(false));
+        let b_done_before_a_release = Arc::new(AtomicBool::new(false));
         let b_done_for_a = Arc::clone(&b_done);
+        let b_before_a = Arc::clone(&b_done_before_a_release);
         let b_done_for_b = Arc::clone(&b_done);
 
         let ta = std::thread::spawn(move || {
-            for _ in 0..2 {
+            for i in 0..2 {
                 let (mut s, _) = slow_a.accept().unwrap();
                 let mut req = [0u8; 1024];
                 let _ = s.read(&mut req);
                 let deadline = Instant::now() + Duration::from_secs(2);
                 while !b_done_for_a.load(Ordering::Relaxed) && Instant::now() < deadline {
                     std::thread::sleep(Duration::from_millis(10));
+                }
+                if i == 0 {
+                    b_before_a.store(b_done_for_a.load(Ordering::Relaxed), Ordering::Relaxed);
                 }
                 let _ = s.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 1\r\nConnection: close\r\n\r\na");
             }
@@ -2943,7 +2948,10 @@ mod tests {
         ta.join().unwrap();
         tb.join().unwrap();
         assert!(outcome.ok(), "{outcome:?}");
-        assert!(b_done.load(Ordering::Relaxed), "host-b item should complete while host-a is busy");
+        assert!(
+            b_done_before_a_release.load(Ordering::Relaxed),
+            "host-b item should complete before host-a releases its first response"
+        );
     }
 
     #[test]
