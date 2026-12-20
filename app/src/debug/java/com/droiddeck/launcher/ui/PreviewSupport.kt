@@ -14,12 +14,10 @@ import com.droiddeck.launcher.input.SecondScreenDisplay
 import com.droiddeck.launcher.input.SecondScreenMode
 import com.droiddeck.launcher.session.SessionPrefs
 
-/**
- * Debug-only support for Compose previews: the production theme around a screen, and sample state and no-op actions so
- * production composables render without a device, a runtime or a network. See docs/compose-previews.md.
- */
+// Debug-only support for Compose previews: the production theme around a screen, and sample state and no-op actions so
+// production composables render without a device, a runtime or a network. See docs/compose-previews.md.
 
-/** The sizes the previews come in. The Duo's top screen is 1920x1080 at xhdpi, i.e. 960x540 dp. */
+//  The sizes the previews come in. The Duo's top screen is 1920x1080 at xhdpi, i.e. 960x540 dp.
 @Preview(name = "Handheld", widthDp = 960, heightDp = 540, device = "spec:width=960dp,height=540dp,dpi=320,orientation=landscape")
 @Preview(name = "Portrait", widthDp = 540, heightDp = 960, device = "spec:width=540dp,height=960dp,dpi=320")
 internal annotation class DroidDeckPreviews
@@ -31,10 +29,8 @@ internal fun PreviewHost(content: @Composable () -> Unit) {
     }
 }
 
-/**
- * A case the render test draws: a name for its PNG and the preview's content. [ready] is what the test waits for before
- * drawing, for a screen that loads something off the main thread first.
- */
+// A case the render test draws: a name for its PNG and the preview's content. [ready] is what the test waits for before
+// drawing, for a screen that loads something off the main thread first.
 internal class PreviewCase(val name: String, val ready: () -> Boolean = { true }, val content: @Composable () -> Unit) {
     override fun toString() = name
 }
@@ -69,7 +65,7 @@ internal val sampleActions: FrontEndActions = FrontEndActions(
     onSetPhantomProcessLimit = { _, _ -> },
 )
 
-/** The in-game menu's actions with settled sample values; its switches do nothing. */
+//  The in-game menu's actions with settled sample values; its switches do nothing.
 internal fun sampleDrawerActions(
     steam: Boolean = true, desktop: Boolean = false, secondScreen: SecondScreenMode? = null, inputGame: Pair<String, String>? = null,
     snapshotsOn: Boolean = false,
