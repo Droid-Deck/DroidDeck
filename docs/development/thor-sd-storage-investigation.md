@@ -546,7 +546,9 @@ a reduction of 39 seconds in the game's launch time.
 An SD-card download that wrote out of order could block inside the kernel for
 minutes, and the block could not be cancelled. A Steam install whose reservation
 was stuck could not be cancelled or uninstalled, and the reservation restarted
-after a force-close. A related report on the Thor saw a stalled SD download,
+after a force-close. The reporter's messages describe the Steam client's own
+"reserving space" download, whose writes DroidDeck does not control, so the fix
+below covers only DroidDeck's own Steam, Epic and EA downloads. A related report on the Thor saw a stalled SD download,
 then Android's own uninstall of DroidDeck freeze the device while the storage
 service waited on the same file (issue #3278).
 
@@ -571,12 +573,18 @@ which closed #3278:
   consistent.
 - The Steam depot writer queues each file's chunks in offset order, and
   pre-sizing and finalizing use the same bounded growth. Epic and EA use the
-  same bounded growth; GOG already appends sequentially or within a small
-  window.
-- A cancel that stops a fill ends the install as cancelled rather than failed,
-  so finished parts remain available for resume.
+  same bounded growth. GOG schedules chunks through the ungated `run_fetch`
+  and writes each at its planned offset, so a later chunk arriving first can
+  leave a gap as large as the earlier chunks; GOG is not excluded from the
+  stall mechanism.
+- A cancel that stops a fill ends the install as cancelled rather than failed.
+  Pause keeps finished parts for resume (`deleteFiles = false`); a user
+  cancellation passes `deleteFiles = true` and discards the unfinished
+  download.
 - Uninstall cancels a running download, waits up to 30 s for it to stop, then
-  removes the game instead of refusing while it is active.
+  removes the game instead of refusing while it is active. If the download is
+  still busy after 30 s, `stopForRemoval` returns false and the game is kept.
+  Cleanup and another pending removal can make the total wait longer than 30 s.
 
 Measurements from #3313 on an SD card:
 
