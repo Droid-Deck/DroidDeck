@@ -2465,13 +2465,14 @@ def legacy_steam_dll(launch, env):
     yield ()
     return
   client = os.environ.get("DD_COD4_CLIENT") or os.environ.get("STEAM_COMPAT_CLIENT_INSTALL_PATH")
-  program = Path(launch[2])
+  desktop = len(launch) >= 5 and launch[2] == "explorer.exe" and launch[3].startswith("/desktop=droiddeck,")
+  program = Path(os.environ.get("DD_COD4_DESKTOP_PROGRAM", "") if desktop else launch[2])
   if not legacy_steam_program(program):
     yield ()
     return
   target = program.parent / "Steam.dll"
   # A different prefix or client can still see the same executable-side DLL.
-  reader = (launch[1] == "run" or bool(os.environ.get("DD_COD4_SKIP_STAGING"))
+  reader = (desktop or launch[1] == "run" or bool(os.environ.get("DD_COD4_SKIP_STAGING"))
             or not registered_loader_client(program, env, client))
   lock = None
   try:

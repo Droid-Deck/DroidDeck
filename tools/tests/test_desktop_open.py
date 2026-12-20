@@ -901,6 +901,35 @@ class ProtonRunTest(Temp):
             with loader(command, env):
               self.fail("a reader borrowed a live loader")
 
+    def test_cod4_virtual_desktop_is_an_install_reader_not_a_loader_writer(self):
+      program = self.game("7940", "Call of Duty 4", "iw3sp.exe")
+      program.write_bytes(pe(0x14C))
+      self.write("Steam/legacycompat/Steam.dll", pe(0x14C))
+      game = runpy.run_path(str(BIN / "droiddeck-game-env"))
+      loader = game["legacy_steam_dll"]
+      target = program.parent / "Steam.dll"
+      for verb in ("waitforexitandrun", "run"):
+        with self.subTest(verb=verb):
+          _, calls, _ = self.run_main(["--verb", verb, "--desktop", "1280x720", "--", str(program)])
+          _, command, env = calls[0]
+          self.assertEqual("explorer.exe", command[2])
+          writer = [command[0], "waitforexitandrun", str(program)]
+          with mock.patch.dict(os.environ, env, clear=True):
+            with loader(command, env) as reader:
+              self.assertTrue(reader)
+              self.assertFalse(target.exists())
+            with loader(writer, env):
+              self.assertTrue(target.exists())
+              with self.assertRaisesRegex(game["SteamLoaderError"], "already running"), loader(command, env):
+                self.fail("virtual desktop borrowed a staged loader")
+            captured = program.parent / (game["STEAM_DLL_SCRATCH"] + "old") / target.name
+            captured.parent.mkdir()
+            captured.write_bytes(b"installer")
+            with self.assertRaisesRegex(game["SteamLoaderError"], "interrupted"), loader(command, env):
+              self.fail("virtual desktop skipped the interrupted capture")
+            captured.unlink()
+            captured.parent.rmdir()
+
     def test_cod4_client_overrides_survive_an_ineligible_prefix_or_executable(self):
       program = self.game("7940", "Call of Duty 4", "iw3sp.exe")
       for appid, machine in [("42", 0x14C), ("7940", 0x8664)]:
