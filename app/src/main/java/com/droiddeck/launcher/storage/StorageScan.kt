@@ -160,11 +160,12 @@ object StorageScan {
      */
     internal fun experimentalIdle(
         appId: Int, dir: String?, mappings: Collection<String>?, choices: Collection<ProtonDefault.GameChoice?>?,
-        ownProtonFirst: Boolean, x64Client: Boolean,
+        ownProtonFirst: Boolean, x64Client: Boolean, heldBySave: Boolean,
     ): Boolean {
         // The Experimental wrapper falls back to Proton 11 when Experimental is missing, so Proton 11 is never judged idle;
-        // the x64 client's unmapped games run on the ARM wrapper.
-        if (appId != SteamStorage.PROTON_ARM || dir == null || mappings == null || choices == null || x64Client) return false
+        // the x64 client's unmapped games run on the ARM wrapper; a saved session maps its Proton's files by path.
+        if (appId != SteamStorage.PROTON_ARM || dir != SteamStorage.EXPERIMENTAL_DIR || mappings == null || choices == null ||
+            x64Client || heldBySave) return false
         if (mappings.any { it in SteamStorage.EXPERIMENTAL_NAMES }) return false
         if (choices.any { it?.valve == true && it.dir == dir }) return false
         // steam-compatibility fetches Experimental again at every start unless DroidDeck's own Proton comes first.
@@ -228,6 +229,7 @@ object StorageScan {
         val uses = listOfNotNull(armUse, x64Use)
         fun gamesOn(tool: String) = uses.sumOf { it.games(tool) }
         val protonChoices = ProtonDefault.choices(context)
+        val protonHeld = ProtonExtras.heldBySave(context)
         val ownProtonFirst = SessionPrefs.ownProtonFirst(context) && ProtonExtras.ownProtonInstalled(context)
 
         val libraryDataRoots = File(files, "steam-libraries").listFiles().orEmpty().filter { it.isDirectory }
@@ -248,7 +250,7 @@ object StorageScan {
                         SteamStorage.Kind.OLD_RUNTIME -> ToolState.UNUSED to ToolReason.OLD_RUNTIME
                         SteamStorage.Kind.X86_PROTON -> ToolState.UNUSED to ToolReason.X86_PROTON
                         SteamStorage.Kind.ARM_PROTON -> when {
-                            experimentalIdle(m.appId, dir, armUse?.mappings?.values, protonChoices, ownProtonFirst, x64Root != null) ->
+                            experimentalIdle(m.appId, dir, armUse?.mappings?.values, protonChoices, ownProtonFirst, x64Root != null, protonHeld) ->
                                 ToolState.UNUSED to ToolReason.VALVE_PROTON_IDLE
                             m.appId == SteamStorage.PROTON_ARM -> ToolState.IN_USE to ToolReason.DEFAULT_PROTON
                             else -> ToolState.IN_USE to ToolReason.PROTON

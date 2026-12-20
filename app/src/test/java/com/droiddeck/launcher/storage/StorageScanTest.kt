@@ -136,8 +136,9 @@ class StorageScanTest {
         val ownDefault = ProtonDefault.GameChoice(false, "DroidDeck-Proton 11-19.4")
         fun idle(
             mappings: Collection<String>? = listOf(own, own), choices: Collection<ProtonDefault.GameChoice?>? = listOf(ownDefault, null),
-            ownFirst: Boolean = true, x64: Boolean = false, appId: Int = SteamStorage.PROTON_ARM,
-        ) = StorageScan.experimentalIdle(appId, dir, mappings, choices, ownFirst, x64)
+            ownFirst: Boolean = true, x64: Boolean = false, held: Boolean = false, appId: Int = SteamStorage.PROTON_ARM,
+            folder: String = dir,
+        ) = StorageScan.experimentalIdle(appId, folder, mappings, choices, ownFirst, x64, held)
 
         assertTrue(idle())
         assertFalse(idle(mappings = null))
@@ -147,6 +148,8 @@ class StorageScanTest {
         assertFalse(idle(choices = listOf(ProtonDefault.GameChoice(true, dir))))
         assertFalse(idle(ownFirst = false))
         assertFalse(idle(x64 = true))
+        assertFalse(idle(held = true))
+        assertFalse(idle(folder = "SteamLinuxRuntime_sniper"))
         assertFalse(idle(appId = SteamStorage.PROTON_11_ARM))
     }
 
