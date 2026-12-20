@@ -1242,6 +1242,39 @@ class PrepareTest(FexTestCase):
         self.assertIn("scout incomplete", marker.read_text())
         self.assertFalse((rootfs / library).exists())
 
+    def test_interrupted_scout_promotion_recovers_the_last_compatible_root_before_cleanup(self):
+      self.fex_tool()
+      sniper = self.runtime()
+      FEX["materialize"](str(sniper))
+      self.graphics(sniper)
+      scout = self.steam / "ubuntu12_32/steam-runtime"
+      library = "lib/i386-linux-gnu/libpng12.so.0"
+      original = elf_with_soname(3, "libpng12.so.0")
+      self.write(scout / library, original)
+      fex, _ = self.quiet(FEX["prepare"])
+      root = Path(fex["rootfs"])
+      rename = os.rename
+
+      def stop_after_backup(source, destination):
+        rename(source, destination)
+        if Path(source) == root:
+          raise SystemExit("interrupted")
+
+      self.write(scout / "version.txt", "updated")
+      self.write(scout / library, original + b"unpublished")
+      with mock.patch("os.rename", side_effect=stop_after_backup), self.assertRaises(SystemExit):
+        self.quiet(FEX["prepare"])
+      self.assertFalse(root.exists())
+      scout.rename(scout.with_name("offline"))
+      self.quiet(FEX["prepare"])
+      self.assertEqual(original, (root / library).read_bytes())
+      self.assertFalse(list(root.parent.glob("rootfs.*")))
+
+      root.rename(root.with_name("rootfs.42.old"))
+      with mock.patch.dict(G, ROOTFS_LAYOUT=G["ROOTFS_LAYOUT"] + 1):
+        self.quiet(FEX["prepare"])
+      self.assertFalse((root / library).exists())
+
     def test_scout_corrupt_tarball_xz_errors_are_best_effort(self):
         self.fex_tool()
         sniper = self.runtime()

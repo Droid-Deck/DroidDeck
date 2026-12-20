@@ -575,6 +575,10 @@ def overlay_scout(scout, root, pending):
     return True
 
 
+def compatible_scout_root(marker, stamp):
+  return marker.startswith(stamp + "\nscout ") and not marker.endswith(("\nscout missing", "\nscout incomplete"))
+
+
 def build_rootfs(base, provider):
     base_files, provider_files = os.path.join(base, "files"), os.path.join(provider, "files")
     rootfs = os.path.join(STATE, "rootfs")
@@ -590,8 +594,18 @@ def build_rootfs(base, provider):
                                                         info.st_mtime_ns, info.st_ctime_ns)
                 except OSError:
                     stamp += "\n%s missing" % path
+    if not os.path.lexists(rootfs):
+        # A stopped promotion can leave the previous root between the two renames.
+        for entry in os.listdir(STATE):
+            if not re.fullmatch(r"rootfs\.\d+\.old", entry):
+                continue
+            saved = os.path.join(STATE, entry)
+            if not os.path.islink(saved) and compatible_scout_root(read_text(os.path.join(saved, MARKER)) or "", stamp):
+                os.rename(saved, rootfs)
+                remove_tree(saved.removesuffix(".old") + ".tmp")
+                break
     previous = read_text(os.path.join(rootfs, MARKER)) or ""
-    keep_scout = previous.startswith(stamp + "\nscout ") and not previous.endswith(("\nscout missing", "\nscout incomplete"))
+    keep_scout = compatible_scout_root(previous, stamp)
     scouts = tuple(scout_sources())
     sources = "".join(map(scout_stamp, scouts)) or "\nscout missing"
     if previous == stamp + sources:

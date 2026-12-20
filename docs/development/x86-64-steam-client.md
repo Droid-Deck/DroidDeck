@@ -431,7 +431,8 @@ alone would then read as an installed client.
   Scout never replaces a base library. If a refresh fails or a source
   goes offline, the launcher keeps the last complete rootfs only when the
   layout, base and graphics provider still match. An incomplete overlay
-  retries Scout on the next launch.
+  retries Scout on the next launch. If a swap stops between the two renames,
+  the next launch restores the compatible saved root before it removes staging files.
 
 ## Libraries, SD card and sharing between clients
 
