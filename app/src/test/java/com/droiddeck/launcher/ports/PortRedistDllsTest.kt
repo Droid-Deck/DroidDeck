@@ -155,8 +155,8 @@ class PortRedistDllsTest {
         File(target, "Game64.exe").writeBytes(fakePe(0x8664))
         val need = PortCatalog.DataNeed(
             id = "game",
-            label = "64-bit game",
-            instructions = "Copy `Game64.exe` and `d3dx9_43.dll`.",
+            label = "Game",
+            instructions = "Copy `Game64.exe` and `d3dx9_43.dll` (note: older 32-bit redist notes may appear).",
             delivery = PortCatalog.Delivery.IN_APP_PICKER,
             path = null,
             fileName = null,
