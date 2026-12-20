@@ -195,7 +195,7 @@ class DownloadQueueRetryTest {
             object : DownloadQueue.DownloadJob {
                 override fun run(handle: DownloadQueue.JobHandle): String? {
                     cancelStarted.countDown()
-                    cancelRelease.await(5, TimeUnit.SECONDS)
+                    cancelRelease.await()
                     return null
                 }
                 override fun cancel(deleteFiles: Boolean) {}
@@ -225,7 +225,7 @@ class DownloadQueueRetryTest {
             object : DownloadQueue.DownloadJob {
                 override fun run(handle: DownloadQueue.JobHandle): String? {
                     pauseStarted.countDown()
-                    pauseRelease.await(5, TimeUnit.SECONDS)
+                    pauseRelease.await()
                     return null
                 }
                 override fun cancel(deleteFiles: Boolean) {}
@@ -257,7 +257,7 @@ class DownloadQueueRetryTest {
             object : DownloadQueue.DownloadJob {
                 override fun run(handle: DownloadQueue.JobHandle): String? {
                     ptcStarted.countDown()
-                    ptcRelease.await(5, TimeUnit.SECONDS)
+                    ptcRelease.await()
                     return null
                 }
                 override fun cancel(deleteFiles: Boolean) {}
@@ -288,7 +288,7 @@ class DownloadQueueRetryTest {
         val jobCancelled = AtomicBoolean(false)
         DownloadQueue.enqueue(app, DownloadEntry(earlyPauseItem.store, earlyPauseItem.id, earlyPauseItem.title), { SavedQueue.remember(app, earlyPauseItem, null) }) {
             inFactory.countDown()
-            releaseFactory.await(5, TimeUnit.SECONDS)
+            releaseFactory.await()
             object : DownloadQueue.DownloadJob {
                 override fun run(handle: DownloadQueue.JobHandle): String? {
                     observedCancelledInRun.set(jobCancelled.get() && handle.isCancelled)
