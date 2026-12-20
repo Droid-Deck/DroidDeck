@@ -109,7 +109,7 @@ class RumbleComponent : SessionPart() {
         val target = target(slot)
         val previous = playing[slot]
         if (target !== previous) {
-            if (previous != null && !shared(slot, previous)) previous.cancel()
+            if (previous != null) cancelUnshared(slot, previous)
             forget(slot)
             if (target == null) playing.remove(slot) else playing[slot] = target
             target?.let { Log.i(TAG, "rumble: slot $slot playing on ${it.name}") }
@@ -118,7 +118,7 @@ class RumbleComponent : SessionPart() {
         if ((strong == 0 && weak == 0) || ms == 0) {
             val from = effects[slot]?.from ?: 0
             if (sender > 0 && from > 0 && from != sender) return
-            if (!shared(slot, target)) target.cancel()
+            cancelUnshared(slot, target)
             forget(slot)
             return
         }
@@ -140,7 +140,7 @@ class RumbleComponent : SessionPart() {
         if (target == null || effects[effect.slot] !== effect) return
         if (keepalive && effect.hold && effect.armed) effect.orphaned()?.let { why ->
             Log.i(TAG, "rumble: slot ${effect.slot} stopped, $why")
-            if (!shared(effect.slot, target)) target.cancel()
+            cancelUnshared(effect.slot, target)
             forget(effect.slot)
             return
         }
@@ -179,7 +179,7 @@ class RumbleComponent : SessionPart() {
             joyConPairs[key]?.let { return it }
             val l = motors(left)
             val r = motors(right)
-            if (l != null && r != null) return JoyConPairMotors(l, r).also { joyConPairs[key] = it }
+            if (l != null && r != null) return JoyConPairMotors(l, r) { part, owner -> partOwnedByOther(part, owner) }.also { joyConPairs[key] = it }
         }
         val id = PadBridge.controllerForSlot(slot)
         if (id != PadBridge.NO_CONTROLLER) motors(id)?.let { return it }
@@ -192,10 +192,29 @@ class RumbleComponent : SessionPart() {
         return motors(active)
     }
 
-    private fun shared(slot: Int, target: Motors): Boolean {
+    private fun cancelUnshared(slot: Int, target: Motors) {
+        val owned = ownedParts(slot)
+        target.parts.forEach { part -> if (part !in owned) part.cancel() }
+    }
+
+    private fun ownedParts(exceptSlot: Int): Set<Motors> {
+        val now = SystemClock.uptimeMillis()
+        val owned = HashSet<Motors>()
+        playing.forEach { (other, motors) ->
+            if (other == exceptSlot) return@forEach
+            val effect = effects[other] ?: return@forEach
+            if (!effect.live(now)) return@forEach
+            motors.parts.forEach { part -> if (motors.drives(part, effect.playedStrong, effect.playedWeak)) owned.add(part) }
+        }
+        return owned
+    }
+
+    private fun partOwnedByOther(part: Motors, owner: Motors): Boolean {
         val now = SystemClock.uptimeMillis()
         return playing.any { (other, motors) ->
-            other != slot && effects[other]?.live(now) == true && motors.parts.any { part -> target.parts.any { it === part } }
+            if (motors === owner) return@any false
+            val effect = effects[other] ?: return@any false
+            effect.live(now) && motors.parts.any { it === part } && motors.drives(part, effect.playedStrong, effect.playedWeak)
         }
     }
 
@@ -216,8 +235,8 @@ class RumbleComponent : SessionPart() {
         var weak = 0
         var ms = 0
         var at = -MIN_GAP_MS
-        private var playedStrong = 0
-        private var playedWeak = 0
+        var playedStrong = 0
+        var playedWeak = 0
         private var playedMs = 0
         private var until = 0L
         var owner = 0
@@ -267,6 +286,7 @@ class RumbleComponent : SessionPart() {
     internal interface Motors {
         val name: String
         val parts: List<Motors> get() = listOf(this)
+        fun drives(part: Motors, strong: Int, weak: Int): Boolean = part === this && (strong != 0 || weak != 0)
         fun play(strong: Int, weak: Int, ms: Long)
         fun cancel()
     }
@@ -306,12 +326,18 @@ class RumbleComponent : SessionPart() {
         override fun cancel() = manager.cancel()
     }
 
-    private class JoyConPairMotors(private val left: Motors, private val right: Motors) : Motors {
+    private class JoyConPairMotors(
+        private val left: Motors,
+        private val right: Motors,
+        private val partOwnedByOther: (Motors, Motors) -> Boolean = { _, _ -> false }
+    ) : Motors {
         override val name = "${left.name} and ${right.name}"
         override val parts get() = left.parts + right.parts
+        override fun drives(part: Motors, strong: Int, weak: Int): Boolean =
+            (strong != 0 && left.parts.any { it === part }) || (weak != 0 && right.parts.any { it === part })
         override fun play(strong: Int, weak: Int, ms: Long) {
-            if (strong == 0) left.cancel() else left.play(strong, 0, ms)
-            if (weak == 0) right.cancel() else right.play(0, weak, ms)
+            if (strong == 0) { if (!partOwnedByOther(left, this)) left.cancel() } else left.play(strong, 0, ms)
+            if (weak == 0) { if (!partOwnedByOther(right, this)) right.cancel() } else right.play(0, weak, ms)
         }
         override fun cancel() {
             left.cancel()
