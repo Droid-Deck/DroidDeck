@@ -180,7 +180,7 @@ static int readonly_proc_copy(const char *name, const char *text, size_t len, in
     }
     // Chromium checks O_ACCMODE on the copy before it shares a renderer's status over Mojo.
     char link[48];
-    snprintf(link, sizeof(link), "/proc/self/fd/%d", mfd);
+    snprintf(link, sizeof(link), "/proc/thread-self/fd/%d", mfd);
     int rd = (int)call_orig_syscall(SYS_openat, (unsigned long)AT_FDCWD, (unsigned long)link,
                                     O_RDONLY | (flags & (O_CLOEXEC | O_NONBLOCK)), 0, 0, 0);
     syscall(SYS_close, mfd);

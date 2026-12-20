@@ -39,11 +39,17 @@ PROBE = r"""
 #define _GNU_SOURCE
 #include <errno.h>
 #include <fcntl.h>
+#include <pthread.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/resource.h>
+#include <sys/syscall.h>
 #include <unistd.h>
+
+#ifndef CLOSE_RANGE_UNSHARE
+#define CLOSE_RANGE_UNSHARE (1U << 1)
+#endif
 
 static void show(const char *what, int fd) {
   printf("%s\t", what);
@@ -66,6 +72,19 @@ static void show(const char *what, int fd) {
   close(fd);
 }
 
+static int slot;
+
+static void *split_status(void *arg) {
+  const char *path = arg;
+  if (syscall(SYS_close_range, slot, slot, CLOSE_RANGE_UNSHARE) < 0) {
+    if (errno != ENOSYS && errno != EINVAL && errno != EPERM) exit(7);
+    printf("unsupported\t-\n");
+    return NULL;
+  }
+  show(path, open(path + 6, O_RDONLY));
+  return NULL;
+}
+
 int main(int argc, char **argv) {
   for (int i = 1; i < argc; i++) {
     char *bar = strchr(argv[i], '|');
@@ -73,6 +92,11 @@ int main(int argc, char **argv) {
       char map[32];
       snprintf(map, sizeof(map), "%s=%d", argv[i] + 5, (int)getpid());
       setenv("DD_TEST_PIDS", map, 1);
+    } else if (strncmp(argv[i], "split:", 6) == 0) {
+      pthread_t thread;
+      slot = open("/dev/null", O_RDONLY);
+      if (slot < 0 || pthread_create(&thread, NULL, split_status, argv[i])) return 7;
+      if (pthread_join(thread, NULL) || close(slot)) return 8;
     } else if (strncmp(argv[i], "readonly:", 9) == 0) {
       int spare = dup(STDERR_FILENO);
       if (spare < 0) return 1;
@@ -165,7 +189,7 @@ class NativeHookProcPidsTest(unittest.TestCase):
         subprocess.run([cls.cc, "-shared", "-fPIC", "-O1", "-o", str(cls.pidmap), str(tmp / "pidmap.c")], check=True)
         for name, source in (("probe", PROBE), ("sleeper", SLEEPER)):
             (tmp / f"{name}.c").write_text(source)
-            subprocess.run([cls.cc, "-O1", "-o", str(tmp / name), str(tmp / f"{name}.c")], check=True)
+            subprocess.run([cls.cc, "-O1", "-pthread", "-o", str(tmp / name), str(tmp / f"{name}.c")], check=True)
         # process monitors are shown root's ids in status files
         cls.ps = tmp / "bin/ps"
         cls.ps.parent.mkdir()
@@ -245,6 +269,16 @@ class NativeHookProcPidsTest(unittest.TestCase):
         old = unused_pid()
         self.probe([(old, real)], f"readonly:/proc/{old}/status", f"readonly:/proc/{old}/stat",
                    f"readonly:/proc/{real}/status")
+
+    def test_reopen_uses_the_worker_descriptor_table(self):
+        real = self.start("session")
+        old = unused_pid()
+        path = f"split:/proc/{old}/status"
+        got = self.probe([(old, real)], path)
+        if "unsupported" in got:
+            self.skipTest("the runner cannot unshare a worker's file table")
+        self.assertIn("Pid:", got[path])
+        self.assertEqual([str(old)], self.field(got[path], "Pid"))
 
     def test_reopen_without_a_spare_fd_falls_back_to_the_kernel_file(self):
         real = self.start("session")
