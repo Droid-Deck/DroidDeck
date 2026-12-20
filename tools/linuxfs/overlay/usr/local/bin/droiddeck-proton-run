@@ -609,19 +609,21 @@ def main(argv):
         say(missing_proton(root))
         return 69
     folder, command = available[name]
+    entry = os.path.join(folder, command)
     os.makedirs(target.compatdata, exist_ok=True)
     env = environment(os.environ, target, folder, root, window, game_id)
     env.update(extra)
+    client_args = []
     if verb == VERB and not desktop and os.path.basename(program).lower() == "iw3sp.exe":
       game_env = runpy.run_path(os.path.join(BIN_DIR, "droiddeck-game-env"))
-      if target.appid == "7940" and game_env["legacy_steam_install"](program, env, root):
-        # A direct launch has no x64 bridge. Keep the client that selected Proton.
-        env["STEAM_COMPAT_CLIENT_INSTALL_PATH"] = root
-        env.pop("DD_X64_STEAM_ROOT", None)
-        env.pop("DD_COD4_SKIP_STAGING", None)
-      else:
-        # Proton can use an override, but it cannot authorize a loader copy.
+      if target.appid != "7940" or not game_env["legacy_steam_install"](program, env, root):
         env["DD_COD4_SKIP_STAGING"] = "1"
+      elif env["STEAM_COMPAT_CLIENT_INSTALL_PATH"] != root:
+        # Preserve Proton's client override without letting it supply the loader.
+        if command in (compat()["LAUNCHER"], compat()["EXTRA_WRAPPER"]) and "--dd-x64-client" in (read_text(entry) or ""):
+          client_args = ["--dd-x64-client", root]
+        else:
+          env["DD_COD4_SKIP_STAGING"] = "1"
     if not argv:
         install = env["STEAM_COMPAT_INSTALL_PATH"]
         handoff = verb == VERB and desktop is None and os.path.isabs(install) and not x86_64_tool(folder) \
@@ -641,8 +643,7 @@ def main(argv):
         os.chdir(target.start)
     except OSError:
         os.chdir(os.path.dirname(program) if os.path.isfile(program) else target.install)
-    entry = os.path.join(folder, command)
-    os.execve(entry, [entry, verb] + arguments(program, args, desktop, target.compatdata), env)
+    os.execve(entry, [entry, *client_args, verb] + arguments(program, args, desktop, target.compatdata), env)
 
 
 if __name__ == "__main__":

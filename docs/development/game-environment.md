@@ -111,8 +111,9 @@ If a second launch cannot get the lock, it stops. Try again after the
 first launch exits. The `run` verb and verified launches with staging disabled
 take a shared lock. They cannot borrow a temporary DLL from another launch.
 
-For direct launches, the client that selected Proton supplies the loader,
-even if launch options change the prefix. Steam launches use the native
+For direct launches, the client that selected Proton supplies the loader.
+Launch options can select another client for Proton itself. A wrapper that
+cannot pass both client paths skips staging. Steam launches use the native
 client or the original client saved by the x64 bridge. An inherited
 direct-launch marker or a game profile cannot change this choice. If the
 original client cannot verify the installation, a launch option can change

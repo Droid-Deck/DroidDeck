@@ -4,6 +4,7 @@ from pathlib import Path
 import runpy
 import shutil
 import struct
+import subprocess
 import tempfile
 import threading
 import time
@@ -821,7 +822,7 @@ class ProtonRunTest(Temp):
             code = RUN["main"](argv)
         return code, calls, dirs
 
-    def test_direct_cod4_loader_uses_the_original_client_even_when_options_redirect_the_prefix(self):
+    def test_direct_cod4_preserves_proton_client_overrides(self):
       x86 = pe(0x14C)
       player = self.game("7940", "Call of Duty 4", "iw3sp.exe")
       multiplayer = self.game("7940", "Call of Duty 4", "iw3mp.exe")
@@ -831,22 +832,37 @@ class ProtonRunTest(Temp):
         program.write_bytes(x86)
       options = ("DD_X64_STEAM_ROOT=/alternate STEAM_COMPAT_CLIENT_INSTALL_PATH=/alternate "
                  "DD_PROTON_RUN_STEAM_ROOT=/alternate STEAM_COMPAT_DATA_PATH=/library/7940 DXVK_HUD=1 %command%")
-      for appid, program, flags, expected in [
-        ("7940", player, [], str(self.root)),
-        ("42", other, [], "/alternate"),
-        ("42", player, [], "/alternate"),
-        ("7940", unregistered, [], "/alternate"),
-        ("7940", multiplayer, [], "/alternate"),
-        ("7940", player, ["--verb", "run"], "/alternate"),
-        ("7940", player, ["--desktop", "1280x720"], "/alternate"),
+      for appid, program, flags in [
+        ("7940", player, []),
+        ("42", other, []),
+        ("42", player, []),
+        ("7940", unregistered, []),
+        ("7940", multiplayer, []),
+        ("7940", player, ["--verb", "run"]),
+        ("7940", player, ["--desktop", "1280x720"]),
       ]:
         with self.subTest(appid=appid, program=program, flags=flags):
           _, calls, _ = self.run_main(["--prefix", appid, *flags, "--options", options, "--", str(program)])
           env = calls[0][2]
           self.assertEqual("1", env["DXVK_HUD"])
           self.assertEqual("/library/7940", env["STEAM_COMPAT_DATA_PATH"])
-          self.assertEqual(expected, env["STEAM_COMPAT_CLIENT_INSTALL_PATH"])
-          self.assertEqual(None if expected == str(self.root) else "/alternate", env.get("DD_X64_STEAM_ROOT"))
+          self.assertEqual("/alternate", env["STEAM_COMPAT_CLIENT_INSTALL_PATH"])
+          self.assertEqual("/alternate", env["DD_X64_STEAM_ROOT"])
+
+    def test_direct_override_changes_proton_client_but_not_the_loader_source(self):
+      program = self.game("7940", "Call of Duty 4", "iw3sp.exe")
+      program.write_bytes(pe(0x14C))
+      options = "STEAM_COMPAT_CLIENT_INSTALL_PATH=/alternate %command%"
+      for modern in (False, True):
+        with self.subTest(modern=modern):
+          prologue = RUN["compat"]()["PROTON_ENTRY"] if modern else "#!/bin/bash\n"
+          for wrapper in self.root.glob("compatibilitytools.d/*/droiddeck-proton"):
+            wrapper.write_text(prologue + 'printf "%s\\n" "$STEAM_COMPAT_CLIENT_INSTALL_PATH" "$DD_COD4_CLIENT" "$DD_COD4_SKIP_STAGING" "$@"\n')
+          _, calls, _ = self.run_main(["--options", options, "--", str(program)])
+          _, command, env = calls[0]
+          output = subprocess.check_output(command, env=env, text=True, timeout=10)
+          self.assertEqual(["/alternate", str(self.root) if modern else "", "" if modern else "1",
+                            "waitforexitandrun", str(program)], output.splitlines())
 
     def test_a_client_override_cannot_enable_staging_for_an_unregistered_game(self):
       alternate = self.root.parent / "alternate"
