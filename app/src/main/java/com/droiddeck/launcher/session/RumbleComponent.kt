@@ -156,7 +156,11 @@ class RumbleComponent : SessionPart() {
             }
         } catch (e: Exception) {
             Log.w(TAG, "rumble: ${target.name}: $e")
-            if (keepalive && effect.hold) effect.lapse()
+            if (keepalive && effect.hold) {
+                val left = effect.remaining(SystemClock.uptimeMillis())
+                effect.lapse()
+                handler?.postDelayed({ restoreAfter(effect, target) }, left.coerceAtLeast(0L) + 1)
+            }
         }
     }
 
@@ -214,7 +218,7 @@ class RumbleComponent : SessionPart() {
             .mapNotNull { (other, motors) ->
                 val effect = effects[other] ?: return@mapNotNull null
                 if (!effect.live(now)) return@mapNotNull null
-                val left = if (effect.hold) Long.MAX_VALUE else effect.remaining(now)
+                val left = if (effect.playedHold) Long.MAX_VALUE else effect.remaining(now)
                 if (left <= 0L) null else Triple(motors, effect, left)
             }
         val replay = HashSet<Triple<Motors, Effect, Long>>()
@@ -227,7 +231,7 @@ class RumbleComponent : SessionPart() {
         replay
             .sortedBy { it.third }
             .forEach { (motors, effect, left) ->
-                val duration = if (effect.hold) HOLD_EFFECT_MS else left
+                val duration = if (effect.playedHold) HOLD_EFFECT_MS else left
                 try { motors.play(effect.playedStrong, effect.playedWeak, duration) } catch (e: Exception) { Log.w(TAG, "rumble: ${motors.name}: $e") }
             }
     }
@@ -281,6 +285,7 @@ class RumbleComponent : SessionPart() {
         private var duringGame = false
         var armed = false
         val hold get() = ms == HOLD_MS
+        val playedHold get() = playedMs == HOLD_MS
 
         fun claim(sender: Int, ownUser: Boolean) {
             owner = sender
@@ -312,7 +317,7 @@ class RumbleComponent : SessionPart() {
             armed = false
         }
 
-        fun live(now: Long) = playedMs != 0 && (hold || now < until)
+        fun live(now: Long) = playedMs != 0 && (playedHold || now < until)
 
         fun played(now: Long, duration: Long) {
             playedStrong = strong

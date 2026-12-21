@@ -390,6 +390,39 @@ class RumbleComponentTest {
         assertEquals(40000, external.played.last().first)
     }
 
+    @Test fun aFailedHoldRenewalGivesTheSharedControllerBackToTheOtherSlot() {
+        val external = FakeMotors()
+        rumble.controllerMotors = { id -> if (id == SECOND_PAD_ID) external else null }
+        activeController(PAD_ID, slot = 0)
+        activeController(SECOND_PAD_ID, slot = 1)
+        effect(strong = 20000, weak = 500, slot = 1, ms = 5000)
+        effect(strong = 40000, weak = 1000, slot = 0, ms = RumbleComponent.HOLD_MS)
+        external.failing = true
+        idle(RumbleComponent.KEEPALIVE_MS + 10)
+        external.failing = false
+        idle(RumbleComponent.HOLD_EFFECT_MS)
+        assertEquals(20000, external.played.last().first)
+    }
+
+    @Test fun aFailedHoldDoesNotReviveAnExpiredTimedEffect() {
+        val external = FakeMotors()
+        rumble.controllerMotors = { id -> if (id == SECOND_PAD_ID) external else null }
+        activeController(PAD_ID, slot = 0)
+        activeController(SECOND_PAD_ID, slot = 1)
+        effect(strong = 40000, weak = 1000, slot = 0, ms = 200)
+        idle(RumbleComponent.MIN_GAP_MS + 1)
+        external.failing = true
+        effect(strong = 40000, weak = 1000, slot = 0, ms = RumbleComponent.HOLD_MS)
+        external.failing = false
+        idle(300)
+        effect(strong = 20000, weak = 500, slot = 1, ms = 1000)
+        val before = external.played.size
+        effect(strong = 0, weak = 0, slot = 1)
+        idle(RumbleComponent.HOLD_EFFECT_MS)
+        assertEquals(before, external.played.size)
+        assertFalse(external.vibrating)
+    }
+
     @Test fun aShorterEffectOnASharedControllerDoesNotCutTheLongerSlotShort() {
         val external = FakeMotors()
         rumble.controllerMotors = { id -> if (id == SECOND_PAD_ID) external else null }
