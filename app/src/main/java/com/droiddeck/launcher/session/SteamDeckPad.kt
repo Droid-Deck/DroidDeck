@@ -80,6 +80,10 @@ object SteamDeckPad {
 
     private val TRITON_WIRED_REPORT_DESCRIPTOR = TRITON_REPORT_DESCRIPTOR.copyOf().also { it[15] = 0x42 }
 
+    internal fun pairedControllerRing(rings: String?, nativePads: Boolean, paired: Boolean): String? =
+        if (nativePads && paired) rings?.split(';')?.firstOrNull { it.startsWith("0=") }
+            ?.substringAfter('=')?.takeIf { it.isNotEmpty() } else null
+
     fun listingDir(sessionRoot: File) = File(sessionRoot, "sys/deck/listing")
 
     private val padNodes = mutableMapOf<Int, String>()
@@ -110,7 +114,7 @@ object SteamDeckPad {
     }
 
     fun prepare(context: Context, sessionRoot: File, touch: Boolean = false, triton: Boolean = false,
-                padType: Int = com.droiddeck.launcher.input.FakeInputWriter.PAD_TYPE_DECK): List<String> {
+                padType: Int = com.droiddeck.launcher.input.FakeInputWriter.PAD_TYPE_DECK, builtin: Boolean = true): List<String> {
         val base = File(sessionRoot, "sys/deck")
         val devices = File(base, "devices")
         val hidrawClass = File(base, "class-hidraw")
@@ -124,43 +128,52 @@ object SteamDeckPad {
                 Os.symlink(target, file.path)
             }
 
-            write(USB, "uevent", "DEVTYPE=usb_device\nPRODUCT=28de/1205/100\nTYPE=0/0/0\nBUSNUM=001\nDEVNUM=002\n")
-            write(USB, "idVendor", "28de\n")
-            write(USB, "idProduct", "1205\n")
-            write(USB, "bcdDevice", "0100\n")
-            write(USB, "manufacturer", "Valve Software\n")
-            write(USB, "product", "Steam Deck Controller\n")
-            write(USB, "serial", "$SERIAL\n")
-            link(File(dir(USB), "subsystem"), "/sys/bus/usb")
-
-            write(INTERFACE, "uevent", "DEVTYPE=usb_interface\nPRODUCT=28de/1205/100\nINTERFACE=3/0/0\n")
-            write(INTERFACE, "bInterfaceNumber", "02\n")
-            write(INTERFACE, "bInterfaceClass", "03\n")
-            link(File(dir(INTERFACE), "subsystem"), "/sys/bus/usb")
-
-            write(HID, "uevent", "DRIVER=hid-steam\nHID_ID=0003:000028DE:00001205\n" +
-                "HID_NAME=Valve Software Steam Deck Controller\nHID_PHYS=usb-droiddeck-1/input2\n" +
-                "HID_UNIQ=$SERIAL\nMODALIAS=hid:b0003g0001v000028DEp00001205\n")
-            File(dir(HID), "report_descriptor").writeBytes(REPORT_DESCRIPTOR)
-            link(File(dir(HID), "subsystem"), "/sys/bus/hid")
-
-            write(HIDRAW, "uevent", "MAJOR=$MAJOR\nMINOR=$MINOR\nDEVNAME=$NODE\n")
-            write(HIDRAW, "dev", "$MAJOR:$MINOR\n")
-            link(File(dir(HIDRAW), "subsystem"), "/sys/class/hidraw")
-            link(File(dir(HIDRAW), "device"), HID)
-
             hidrawClass.mkdirs()
             padNodes.clear()
-            padNodes[MINOR] = HIDRAW
 
             val listing = listingDir(sessionRoot)
             for (name in listOf("sys/bus", "sys/class", "sys/devices", "class/hidraw", "bus")) File(listing, name).mkdirs()
-            link(File(LinuxRuntime.liveDir(context), "drm/sys/$MAJOR:$MINOR"), HIDRAW)
-
             val udevData = File(LinuxRuntime.rootDir(context), "run/udev/data").apply { mkdirs() }
-            File(udevData, "c$MAJOR:$MINOR").writeText("I:1\nE:ID_INPUT=1\nE:ID_INPUT_JOYSTICK=1\n")
+            if (!builtin) {
+                for (minor in listOf(MINOR, TOUCH_MINOR, TRITON_PAD_MINOR, SONY_DS4_MINOR, SONY_DUALSENSE_MINOR)) {
+                    File(udevData, "c$MAJOR:$minor").delete()
+                    File(LinuxRuntime.liveDir(context), "drm/sys/$MAJOR:$minor").delete()
+                }
+            }
 
-            if (touch) {
+            if (builtin) {
+                write(USB, "uevent", "DEVTYPE=usb_device\nPRODUCT=28de/1205/100\nTYPE=0/0/0\nBUSNUM=001\nDEVNUM=002\n")
+                write(USB, "idVendor", "28de\n")
+                write(USB, "idProduct", "1205\n")
+                write(USB, "bcdDevice", "0100\n")
+                write(USB, "manufacturer", "Valve Software\n")
+                write(USB, "product", "Steam Deck Controller\n")
+                write(USB, "serial", "$SERIAL\n")
+                link(File(dir(USB), "subsystem"), "/sys/bus/usb")
+
+                write(INTERFACE, "uevent", "DEVTYPE=usb_interface\nPRODUCT=28de/1205/100\nINTERFACE=3/0/0\n")
+                write(INTERFACE, "bInterfaceNumber", "02\n")
+                write(INTERFACE, "bInterfaceClass", "03\n")
+                link(File(dir(INTERFACE), "subsystem"), "/sys/bus/usb")
+
+                write(HID, "uevent", "DRIVER=hid-steam\nHID_ID=0003:000028DE:00001205\n" +
+                    "HID_NAME=Valve Software Steam Deck Controller\nHID_PHYS=usb-droiddeck-1/input2\n" +
+                    "HID_UNIQ=$SERIAL\nMODALIAS=hid:b0003g0001v000028DEp00001205\n")
+                File(dir(HID), "report_descriptor").writeBytes(REPORT_DESCRIPTOR)
+                link(File(dir(HID), "subsystem"), "/sys/bus/hid")
+
+                write(HIDRAW, "uevent", "MAJOR=$MAJOR\nMINOR=$MINOR\nDEVNAME=$NODE\n")
+                write(HIDRAW, "dev", "$MAJOR:$MINOR\n")
+                link(File(dir(HIDRAW), "subsystem"), "/sys/class/hidraw")
+                link(File(dir(HIDRAW), "device"), HID)
+
+                padNodes[MINOR] = HIDRAW
+                link(File(LinuxRuntime.liveDir(context), "drm/sys/$MAJOR:$MINOR"), HIDRAW)
+
+                File(udevData, "c$MAJOR:$MINOR").writeText("I:1\nE:ID_INPUT=1\nE:ID_INPUT_JOYSTICK=1\n")
+            }
+
+            if (builtin && touch) {
                 write(TOUCH_USB, "uevent", "DEVTYPE=usb_device\nPRODUCT=0/11fb/0\nTYPE=0/0/0\nBUSNUM=002\nDEVNUM=002\n")
                 write(TOUCH_USB, "idVendor", "0000\n")
                 write(TOUCH_USB, "idProduct", "11fb\n")
@@ -259,14 +272,17 @@ object SteamDeckPad {
                 File(udevData, "c$MAJOR:$minor").writeText("I:1\nE:ID_INPUT=1\nE:ID_INPUT_JOYSTICK=1\n")
                 Log.i(TAG, "playstation pad: /dev/$node described as 054c:$product")
             }
-            describeSony(dualSense = false)
-            describeSony(dualSense = true)
-            describeTriton(wired = true)
+            if (builtin) {
+                describeSony(dualSense = false)
+                describeSony(dualSense = true)
+                describeTriton(wired = true)
+            }
             if (triton) describeTriton(wired = false)
             hidrawClassDir = hidrawClass
-            showPad(padType)
-
-            Log.i(TAG, "deck pad: /dev/$NODE described as a Steam Deck controller (28de:1205)")
+            if (builtin) {
+                showPad(padType)
+                Log.i(TAG, "deck pad: /dev/$NODE described as a Steam Deck controller (28de:1205)")
+            }
             listOf(devices.path + ":" + GUEST_DEVICES, hidrawClass.path + ":/sys/class/hidraw")
         } catch (e: Exception) {
             Log.w(TAG, "deck pad: could not describe the pad as a Deck controller: $e")

@@ -38,6 +38,7 @@ enum { LSFG_NPU_LEVELS = 7, LSFG_NPU_BETAS = 6, LSFG_NPU_MOTIONS = 8 };
 enum { LSFG_NPU_HELLO = 1, LSFG_NPU_READY, LSFG_NPU_RUN, LSFG_NPU_DONE, LSFG_NPU_FAIL, LSFG_NPU_T2_MAP = 6, LSFG_NPU_T2_UNMAP = 7, LSFG_NPU_T2_RUN = 8, LSFG_NPU_BAC_T1 = 9 };
 enum { LSFG_NPU_PLAN_PRE = 1, LSFG_NPU_PLAN_FULL = 2, LSFG_NPU_PLAN_MOTION = 3 };   // MOTION: as FULL, and the alpha and beta regions may be left unwritten (asked only of a service whose READY.plan has its bit)
 enum { LSFG_NPU_PLAN_AGAIN = 4, LSFG_NPU_PLAN_F16 = 5, LSFG_NPU_PLAN_TIER2 = 6, LSFG_NPU_PLAN_BACTERIA = 7 };   // AGAIN: other timestamps; F16: motion regions already IEEE FP16; TIER2: CALL 12 direct linear AHB mipmaps+flow+generate; BACTERIA: V2.1 HVX HUD hold
+enum { LSFG_NPU_FAIL_FLOW_MEMORY = 0x7f02 };   // FAIL.status only in reply to HELLO
 enum { LSFG_NPU_FAIL_SESSION_GONE = 5 };   // FAIL.status when the DSP session was retired/killed and the client must reconnect
 #define LSFG_NPU_TS(k, n) ((uint32_t)(k) << 8 | (uint32_t)(n))   // RUN.status, DONE.status: generated frame k of a multiplier n (0 < k < n <= 8)
 static inline uint32_t lsfg_npu_ts_num(uint32_t ts) { return ts ? (ts >> 8) & 255u : 1u; }
@@ -70,8 +71,9 @@ typedef struct {
 
 typedef struct lsfg_npu lsfg_npu;
 lsfg_npu *lsfg_npu_open_fd(int fd, uint32_t w, uint32_t h);   // takes over a connected socket (lsfg_npu_local_connect) and asks for the size; NULL: not connected
-int lsfg_npu_ready(lsfg_npu *n);                    // 1 ready, 0 still preparing, -1 failed (close it)
-void lsfg_npu_offer(const lsfg_npu *n, uint32_t *w, uint32_t *h);   // after -1: the flow size the service offered instead (0: none)
+enum { LSFG_NPU_READY_FLOW_MEMORY = -2 };
+int lsfg_npu_ready(lsfg_npu *n);                    // 1 ready, 0 preparing, negative failed (-1 generic, -2 flow memory)
+void lsfg_npu_offer(const lsfg_npu *n, uint32_t *w, uint32_t *h);   // after failure: the flow size the service offered instead (0: none)
 const lsfg_npu_msg *lsfg_npu_layout(const lsfg_npu *n);   // once ready
 uint8_t *lsfg_npu_mem(const lsfg_npu *n);                 // once ready
 int lsfg_npu_mem_fd(const lsfg_npu *n);                   // once ready: shared rpcmem DMA-BUF fd (-1 if unavailable)
