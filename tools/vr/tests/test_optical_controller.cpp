@@ -57,6 +57,7 @@ struct Input : IVRDriverInput {
     std::map<std::string, VRInputComponentHandle_t> handles;
     std::map<VRInputComponentHandle_t, EVRInputError> failures;
     unsigned skeletonUpdates = 0;
+    std::map<EVRSkeletalMotionRange, std::array<VRBoneTransform_t, 31>> skeletons;
     std::map<VRInputComponentHandle_t, HmdMatrix34_t> poses;
     EVRInputError CreateBooleanComponent(PropertyContainerHandle_t, const char *name, VRInputComponentHandle_t *h) override {
         *h = values.size()+1; values[*h]=0; handles[name]=*h; return VRInputError_None;
@@ -74,12 +75,13 @@ struct Input : IVRDriverInput {
     EVRInputError CreateSkeletonComponent(PropertyContainerHandle_t c, const char *name, const char *, const char *, EVRSkeletalTrackingLevel, const VRBoneTransform_t *, uint32_t, VRInputComponentHandle_t *h) override {
         return CreateBooleanComponent(c, name, h);
     }
-    EVRInputError UpdateSkeletonComponent(VRInputComponentHandle_t h, EVRSkeletalMotionRange, const VRBoneTransform_t *bones, uint32_t count) override {
+    EVRInputError UpdateSkeletonComponent(VRInputComponentHandle_t h, EVRSkeletalMotionRange range, const VRBoneTransform_t *bones, uint32_t count) override {
         assert(h && count == 31);
         for (uint32_t i = 0; i < count; ++i) {
             for (float p : bones[i].position.v) assert(std::isfinite(p));
             assert(std::isfinite(bones[i].orientation.w));
         }
+        std::copy_n(bones, count, skeletons[range].begin());
         ++skeletonUpdates;
         return VRInputError_None;
     }
@@ -262,7 +264,7 @@ static void testXrJoyConHybrid() {
         palm.flags = 10; palm.position[0] = NAN;
         update();
         assertHybridPose(wrist.position);
-        assert(context.input.skeletonUpdates == beforeSkeleton);
+        assert(context.input.skeletonUpdates == beforeSkeleton + 6);
         joyCon.trigger = joyCon.squeeze = 1;
         skeleton.sample_monotonic_ns = now - 100000001;
         update();
@@ -319,11 +321,12 @@ static void testXrJoyConHybrid() {
         joyCon.active = DROIDDECK_XR_JOYCON_ACTIVE;
         update();
         assert(model() == controllerModel);
+        const auto beforeOptical = context.input.skeletonUpdates;
         joyCon.active = 0;
         skeleton.active[side] = 1;
         for (auto &joint : skeleton.joints[side]) joint = hand.grip;
         update();
-        assert(model() == localHandModel && context.input.skeletonUpdates == beforeSkeleton + 2);
+        assert(model() == localHandModel && context.input.skeletonUpdates == beforeOptical + 2);
         controller.Deactivate();
         assert(value("/input/trigger/value") == 0 && value("/input/grip/value") == 0 && value("/input/grip/force") == 0);
         VR_CLEANUP_SERVER_DRIVER_CONTEXT();
@@ -900,7 +903,6 @@ static void testXrJoyConRestController() {
         VR_CLEANUP_SERVER_DRIVER_CONTEXT(); VRDriverContext() = &context;
         CardboardController controller(side == 1);
         assert(controller.ConfigureAndroidXr() && controller.Activate(5) == VRInitError_None);
-        const auto initialSkeletonUpdates = context.input.skeletonUpdates;
         JoyConRestFixture f(opticalPosition);
         ArmModel arm(side == 1);
         f.packet.flags |= DROIDDECK_XR_INPUT_LOCAL_HAND_MESH;
@@ -916,11 +918,12 @@ static void testXrJoyConRestController() {
         const std::string model = side ? "{indexcontroller}valve_controller_knu_1_0_right" : "{indexcontroller}valve_controller_knu_1_0_left";
         for (double yaw : {0., .8}) {
             f.head(AboutY(yaw) * AboutX(.5), {.6, 1.9, -.8});
+            const auto initialSkeletonUpdates = context.input.skeletonUpdates;
             update(); update();
             const auto pose = controller.GetPose();
             assert(pose.poseIsValid && pose.deviceIsConnected && pose.result == TrackingResult_Running_OutOfRange);
             assert(context.properties.strings.at({6, Prop_RenderModelName_String}) == model);
-            assert(context.input.skeletonUpdates == initialSkeletonUpdates);
+            assert(context.input.skeletonUpdates == initialSkeletonUpdates + 4);
             assert(value("/input/a/click") == 1 && value("/input/system/click") == 1 && value("/input/thumbstick/click") == 1);
             assert(value("/input/thumbstick/x") == .5f && value("/input/thumbstick/y") == -.5f);
             assert(value("/input/trigger/value") == 0 && value("/input/grip/value") == 0);
@@ -937,7 +940,20 @@ static void testXrJoyConRestController() {
             for (int row = 0; row < 3; ++row)
                 for (int col = 0; col < 4; ++col) assert(std::abs(worldTip.m[row][col] - wanted.m[row][col]) < .00001);
         }
-        joy.trigger = joy.squeeze = 1;
+        joy.trigger = 1;
+        f.stamp(f.now + 50000000);
+        context.input.skeletons.clear();
+        update();
+        const auto index = value("/input/finger/index");
+        assert(index > 0 && value("/input/finger/middle") == 0);
+        VRBoneTransform_t expected[31];
+        droiddeck::HandSkeleton(side == 1, {0, index, 0, 0, 0}, expected);
+        for (auto range : {VRSkeletalMotionRange_WithController, VRSkeletalMotionRange_WithoutController}) {
+            const auto &bones = context.input.skeletons.at(range);
+            for (int bone : {8, 13, 18, 23})
+                assert(std::abs(bones[bone].orientation.w - expected[bone].orientation.w) < 1e-5);
+        }
+        joy.squeeze = 1;
         f.tracking.head.flags = 0;
         update();
         assert(!controller.GetPose().poseIsValid && value("/input/trigger/value") == 1 && value("/input/grip/value") == 1);
