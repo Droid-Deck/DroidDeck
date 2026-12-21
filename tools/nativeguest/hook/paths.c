@@ -78,6 +78,8 @@ static struct ddnatv_bind *g_binds = NULL;
 static int g_nbinds = 0;
 static char *g_binds_raw = NULL;
 static char *g_binds_kernel = NULL;
+// The phone's internal storage is mounted at its own path only when the user lets Linux see it
+static int g_shared_storage_hidden = 0;
 // The session's host name (DDNATV_HOSTNAME), what proot put in uname(): Android's kernel says "localhost"
 static char g_hostname[65];
 // A Flatpak sandbox's: the session's rootfs (DDNATV_LINK_ROOT), whose hook stored absolute guest
@@ -180,6 +182,9 @@ static void ddnatv_load_binds(const char *spec, const char *known) {
     free(copy);
     qsort(g_binds, (size_t)g_nbinds, sizeof(g_binds[0]), ddnatv_bind_longer_first);
     g_binds_raw = raw;
+    g_shared_storage_hidden = g_nbinds > 0;
+    for (int i = 0; i < g_nbinds; i++)
+        if (g_binds[i].identity && strncmp(g_binds[i].dst, "/storage/emulated/", 18) == 0) g_shared_storage_hidden = 0;
 }
 
 // Appends s[0..len) to out[0..used) and NUL-terminates, truncating like snprintf.
@@ -252,7 +257,9 @@ static int is_android_host_path(const char *path) {
     case 'l': return is_path_prefix(path, "/linkerconfig", 13);
     case 'o': return is_path_prefix(path, "/odm", 4) || is_path_prefix(path, "/oem", 4);
     case 'p': return is_path_prefix(path, "/proc", 5) || is_path_prefix(path, "/product", 8);
-    case 's': return strcmp(path, "/sbin/su") == 0 || strcmp(path, "/su") == 0 ||
+    case 's': if (g_shared_storage_hidden && (is_path_prefix(path, "/sdcard", 7) ||
+                  is_path_prefix(path, "/storage/emulated", 17) || is_path_prefix(path, "/storage/self", 13))) return 0;
+              return strcmp(path, "/sbin/su") == 0 || strcmp(path, "/su") == 0 ||
                      is_path_prefix(path, "/sys", 4) || is_path_prefix(path, "/system", 7) ||
                      is_path_prefix(path, "/system_ext", 11) || is_path_prefix(path, "/sdcard", 7) ||
                      is_path_prefix(path, "/storage", 8);

@@ -872,6 +872,7 @@ class SessionService : Service() {
         GameStorage.effective(this)?.let { guest.add("DD_LIBRARY_LABEL=" + it.label.replace('"', ' ')) }
         if (SessionState.mode == MODE_STEAM && SessionState.steamUi == "desktop") guest.add("DD_STEAM_UI=desktop")
         if (SessionPrefs.desktopAsUser(this)) guest.add("DD_DESKTOP_USER=1")
+        if (LinuxRuntime.sharedStorage(this) == null) guest.add("DD_SHARED_STORAGE=0")
         // Detailed graphics logs: per-game logs and the guest's Vulkan summary (a GPU that is not
         // an Adreno, or Setup's switch), and graphics-report.txt for every session.
         if (GraphicsReport.detailed(this)) guest.add("DD_GAME_LOGS=1")

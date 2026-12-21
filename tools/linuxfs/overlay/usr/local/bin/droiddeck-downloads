@@ -25,7 +25,24 @@ share() {
   fi
   ln -s "$android" "$link"
 }
+# Without the phone's storage, a link made by an earlier session would still show it: a native session
+# stores the target as Android's own path, which it reaches whether or not the storage is mounted.
+unshare() {
+  local link=$HOME/$1 target
+  [ -L "$link" ] || return 0
+  target=$(readlink "$link")
+  case $target in
+    "$HOME/Storage"|"$HOME/Storage/"*|/root/Storage/*|/storage/*|/sdcard|/sdcard/*|/mnt/user/*) ;;
+    *) return 0 ;;
+  esac
+  rm -f "$link" && mkdir "$link"
+}
 status=0
+if [ "${DD_SHARED_STORAGE:-1}" = 0 ]; then
+  unshare Downloads || status=1
+  unshare Documents || status=1
+  exit $status
+fi
 share Download Downloads || status=1
 share Documents Documents || status=1
 exit $status
