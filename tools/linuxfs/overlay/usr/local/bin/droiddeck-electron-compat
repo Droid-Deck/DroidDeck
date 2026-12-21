@@ -85,7 +85,7 @@ def confirm_retry(argv, stamp):
     if not before or mode != "ask" or not stamp or stamp != identity(argv):
         return False
     if key and key in grants:
-        return before == revision()
+        return before if before == revision() else None
     name = Path(argv[0]).name
     if not re.fullmatch(r"[\w .+-]{1,80}", name) or name.startswith("-"):
         name = "Application"
@@ -116,15 +116,15 @@ def confirm_retry(argv, stamp):
                 return False
             if choice == b"remember":
                 atomic(setting(), "ask\n" + "\n".join(sorted(grants | {key})) + "\n")
+            return revision()
     except OSError:
         return False
-    return True
 
 
-def approved_exec(argv, stamp, retry_as):
+def approved_exec(argv, stamp, retry_as, approval):
     # The guest loader recognizes guest paths. Scripts also locate siblings relative to $0.
     executable = shutil.which(argv[0])
-    if not stamp or not executable:
+    if not stamp or not executable or not approval:
         return
     target = os.path.abspath(executable)
     try:
@@ -134,10 +134,12 @@ def approved_exec(argv, stamp, retry_as):
     try:
         env = retry_env()
         command = [*retry_as, target, "--no-sandbox", *argv[1:]]
-        # Check both the open file and the exact path used below, after all retry setup.
-        if policy()[0] != "ask" or identity([target], fd) != stamp or identity([target]) != stamp:
-            return
-        os.execve(command[0], command, env)
+        # Reset and handoff share a lock. A settings change during setup cancels the old decision.
+        with (setting().parent / "electron-launchers.lock").open("a") as lock:
+            fcntl.flock(lock, fcntl.LOCK_SH)
+            if approval != revision() or identity([target], fd) != stamp or identity([target]) != stamp:
+                return
+            os.execve(command[0], command, env)
     finally:
         os.close(fd)
 
@@ -284,12 +286,12 @@ def start(argv):
         # A root refusal can disappear under the regular desktop identity with the sandbox intact.
         retry_as = [guest_user]
         status, retry = first_attempt([guest_user, *argv])
-    if retry and ((mode == "auto" and policy()[0] == "auto") or
-                  (mode == "ask" and confirm_retry(argv, key))):
+    approval = confirm_retry(argv, key) if retry and mode == "ask" else None
+    if approval or (retry and mode == "auto" and policy()[0] == "auto"):
         write_stderr(b"DroidDeck is retrying this application once with --no-sandbox "
                      b"after sandbox initialization failed\n")
         if mode == "ask":
-            approved_exec(argv, key, retry_as)
+            approved_exec(argv, key, retry_as, approval)
         else:
             os.execvpe(argv[0], [argv[0], "--no-sandbox", *argv[1:]], retry_env())
     return status if status >= 0 else 128 - status
@@ -450,9 +452,7 @@ def sync(action=None):
     lock.parent.mkdir(parents=True, exist_ok=True)
     with lock.open("a") as stream:
         fcntl.flock(stream, fcntl.LOCK_EX)
-        if action == "init":
-            if os.path.lexists(setting()):
-                return 0
+        if action == "init" and not os.path.lexists(setting()):
             atomic(setting(), "ask\n")
         elif action == "enable":
             atomic(setting(), "auto\n")

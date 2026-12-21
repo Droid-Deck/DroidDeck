@@ -132,15 +132,25 @@ class ElectronCompatibility(unittest.TestCase):
         self.assertFalse(self.cfg.exists())
 
     def test_init_respects_existing_preferences_and_skips_non_native_sessions(self):
+        env = dict(self.env, XDG_DATA_HOME=str(self.user.parent), XDG_DATA_DIRS=str(self.sys.parent))
         for mode in ("auto\n", "off\n", "ask\n" + "a" * 64 + "\n", "unknown\n"):
             self.cfg.write_text(mode)
-            subprocess.run([sys.executable, str(SCRIPT), "init"], check=True, env=self.env, capture_output=True)
+            subprocess.run([sys.executable, str(SCRIPT), "init"], check=True, env=env, capture_output=True)
             self.assertEqual(self.cfg.read_text(), mode)
         self.cfg.unlink()
         result = subprocess.run([sys.executable, str(SCRIPT), "init"], env=dict(self.env, DDNATV_ROOT=""),
                                 capture_output=True)
         self.assertNotEqual(result.returncode, 0)
         self.assertFalse(self.cfg.exists())
+
+    def test_init_resumes_interrupted_menu_setup_without_waiting_for_the_watcher(self):
+        self.prefer_prompt()
+        self.cfg.write_text("ask\n" + "a" * 64 + "\n")
+        (self.sys / "new.desktop").write_text(self.entry)
+        env = dict(self.env, XDG_DATA_HOME=str(self.user.parent), XDG_DATA_DIRS=str(self.sys.parent))
+        subprocess.run([sys.executable, str(SCRIPT), "init"], check=True, env=env, capture_output=True)
+        self.assertEqual((self.user / "new.desktop").read_text(), COMPAT["decorated"](self.entry, "copy"))
+        self.assertEqual(self.cfg.read_text(), "ask\n" + "a" * 64 + "\n")
 
     def test_prompt_can_allow_once_without_saving_or_disclosing_arguments(self):
         self.prefer_prompt()
@@ -188,6 +198,19 @@ class ElectronCompatibility(unittest.TestCase):
             self.assertEqual(len(self.launches(ANSWER="0", CHOICE=choice, RESET=str(self.cfg))[1]), 1)
             self.assertEqual(self.cfg.read_text(), 'ask\n')
 
+    def test_forgetting_a_saved_choice_during_handoff_stops_the_inflight_retry(self):
+        self.prefer_prompt()
+        argv = [str(self.app)]
+        self.cfg.write_text("ask\n" + COMPAT["identity"](argv) + "\n")
+        def forget(_):
+            COMPAT["atomic"](self.cfg, "ask\n")
+        with patch.dict(os.environ, self.env), patch.object(os, 'geteuid', return_value=1000), \
+                patch.object(os, 'execve') as execute, \
+                patch.dict(COMPAT["start"].__globals__, first_attempt=lambda _: (1, True), write_stderr=forget):
+            self.assertEqual(COMPAT["start"](argv), 1)
+            self.assertEqual(self.cfg.read_text(), "ask\n")
+            execute.assert_not_called()
+
     def test_confirmation_uses_the_desktop_provider(self):
         self.prefer_prompt()
         with patch.dict(os.environ, self.env), patch.object(subprocess, "run") as run:
@@ -213,7 +236,7 @@ class ElectronCompatibility(unittest.TestCase):
         with patch.dict(os.environ, self.env), patch.object(os, "execve") as execute:
             os.environ["PATH"] = "/usr/bin:/bin"
             for prefix in ([], ["/usr/local/bin/droiddeck-user"]):
-                COMPAT["approved_exec"](argv, COMPAT["identity"](argv), prefix)
+                COMPAT["approved_exec"](argv, COMPAT["identity"](argv), prefix, COMPAT["revision"]())
                 target, args, env = execute.call_args.args
                 self.assertEqual(target, prefix[0] if prefix else "/usr/bin/true")
                 self.assertEqual(args, [*prefix, "/usr/bin/true", "--no-sandbox"])
@@ -230,7 +253,7 @@ class ElectronCompatibility(unittest.TestCase):
         self.prefer_prompt()
         with patch.dict(os.environ, self.env), patch.object(os, "execve") as start, \
                 patch.dict(COMPAT["approved_exec"].__globals__, retry_env=replace_before_exec):
-            COMPAT["approved_exec"](argv, stamp, ["/usr/local/bin/droiddeck-user"])
+            COMPAT["approved_exec"](argv, stamp, ["/usr/local/bin/droiddeck-user"], COMPAT["revision"]())
             start.assert_not_called()
 
     def test_interrupted_first_setup_does_not_leave_an_empty_preference(self):
