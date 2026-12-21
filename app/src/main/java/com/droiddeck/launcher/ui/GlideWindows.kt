@@ -79,6 +79,10 @@ internal fun WindowDialog(
         Dialog(onDismissRequest, properties) { SolidSurfaces(content) }
         return
     }
+    // Native Back enters through the presentation, while controller Back targets the popup.
+    if (androidx.activity.compose.LocalOnBackPressedDispatcherOwner.current != null) {
+        androidx.activity.compose.BackHandler { if (properties.dismissOnBackPress) onDismissRequest() }
+    }
     Popup(
         OriginPosition, onDismissRequest,
         PopupProperties(focusable = true, dismissOnBackPress = properties.dismissOnBackPress, dismissOnClickOutside = false, clippingEnabled = false),

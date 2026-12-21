@@ -65,8 +65,6 @@ internal fun InputEditorDialog(onDismissRequest: () -> Unit, properties: DialogP
             override val onBackPressedDispatcher = OnBackPressedDispatcher { dismiss() }
         }
     }
-    // Native Back enters through the presentation, while controller Back targets the popup.
-    BackHandler { if (properties.dismissOnBackPress) owner.onBackPressedDispatcher.onBackPressed() }
     GlideDialog(owner.onBackPressedDispatcher::onBackPressed, properties) {
         CompositionLocalProvider(LocalOnBackPressedDispatcherOwner provides owner, content = content)
     }

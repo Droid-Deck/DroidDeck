@@ -85,6 +85,37 @@ class InputSettingsTest {
         menu.destroy()
     }
 
+    @Test @Config(sdk = [28, 34]) fun nativePresentationBackHonorsTheAlertBeforeTheEditor() {
+        val calls = mutableListOf<String>()
+        val menu = com.droiddeck.launcher.xr.MenuOwner { calls += "menu" }.apply { resume() }
+        val alert = mutableStateOf(true)
+        val dismissible = mutableStateOf(false)
+        compose.setContent { DroidDeckTheme {
+            androidx.compose.runtime.CompositionLocalProvider(
+                LocalPresentationWindow provides true,
+                androidx.activity.compose.LocalOnBackPressedDispatcherOwner provides menu,
+            ) {
+                InputEditorDialog({ calls += "dismiss" }, androidx.compose.ui.window.DialogProperties()) {
+                    androidx.activity.compose.BackHandler { calls += "editor" }
+                    if (alert.value) GlideAlertDialog(
+                        onDismissRequest = { calls += "alert"; alert.value = false },
+                        confirmButton = {},
+                        properties = androidx.compose.ui.window.DialogProperties(dismissOnBackPress = dismissible.value),
+                    )
+                }
+            }
+        } }
+        fun back() = compose.runOnIdle { menu.onBackPressedDispatcher.onBackPressed() }
+        back()
+        assertTrue(calls.isEmpty())
+        dismissible.value = true
+        back()
+        assertEquals(listOf("alert"), calls)
+        back()
+        assertEquals(listOf("alert", "editor"), calls)
+        menu.destroy()
+    }
+
     @Test fun inputCaptureCanOpenWithoutADialogWindow() {
         compose.setContent { DroidDeckTheme {
             androidx.compose.runtime.CompositionLocalProvider(LocalPresentationWindow provides true) {
