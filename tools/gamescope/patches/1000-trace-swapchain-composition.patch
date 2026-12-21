@@ -1,0 +1,81 @@
+diff --git a/src/Backends/WaylandBackend.cpp b/src/Backends/WaylandBackend.cpp
+index 54619c7..0d0a18e 100644
+--- a/src/Backends/WaylandBackend.cpp
++++ b/src/Backends/WaylandBackend.cpp
+@@ -1199,11 +1199,13 @@ namespace gamescope
+         }
+     }
+
+-    static bool CanForwardOpaqueSwapchain( const FrameInfo_t &frame )
++    static bool CanForwardOpaqueSwapchain( const FrameInfo_t &frame, int &stage )
+     {
++        stage = 1;
+         if ( frame.layers.count() != 1 || g_bOutputHDREnabled || g_uCompositeDebug )
+             return false;
+
++        stage = 2;
+         const auto &layer = frame.layers.get( 0 );
+         if ( layer.uOpaqueSwapchainImages < 4 || !layer.tex || layer.zpos != g_zposBase ||
+              layer.opacity != 1.0f || layer.isYcbcr() || layer.hdr_metadata_blob || layer.ctm ||
+@@ -1213,7 +1215,13 @@ namespace gamescope
+
+         auto *fb = layer.tex->GetBackendFb();
+         auto *imported = fb ? static_cast<CWaylandFb *>( fb->EnsureImported() ) : nullptr;
+-        return imported && imported->ShowsClientBuffer() && imported->GetHostBuffer();
++        if ( !imported || !imported->ShowsClientBuffer() )
++        {
++            stage = !fb ? 3 : !imported ? 4 : 5;
++            return false;
++        }
++        stage = 6;
++        return imported->GetHostBuffer() != nullptr;
+     }
+
+     int CWaylandConnector::Present( const FrameInfo_t *pFrameInfo, bool bAsync )
+@@ -1260,7 +1268,21 @@ namespace gamescope
+             // Scanout holds a forwarded image for one extra refresh. Three-image clients
+             // still need our output ring so that they can draw at the full refresh rate.
+             const bool bEarlyRelease = m_pBackend->HostReleasesBeforeScanout();
+-            const bool bForwardOpaque = bEarlyRelease && !bNeedsFullComposite && CanForwardOpaqueSwapchain( *pFrameInfo );
++            int stage = 0;
++            const bool bForwardOpaque = bEarlyRelease && !bNeedsFullComposite && CanForwardOpaqueSwapchain( *pFrameInfo, stage );
++            static thread_local uint32_t nVisible = 0;
++            if ( ++nVisible <= 36000 && ( nVisible == 1 || nVisible % 300 == 0 ) && pFrameInfo->layers.count() )
++            {
++                const auto &l = pFrameInfo->layers.get( 0 );
++                xdg_log.infof( "Opaque present n=%u early=%d other=%d stage=%d forward=%d layers=%u hdr=%d debug=%d images=%u z=%d next=%d opacity=%.6f yuv=%d metadata=%d ctm=%d scale=%.6fx%.6f offset=%.4fx%.4f texture=%ux%u out=%ux%u",
++                    nVisible, int( bEarlyRelease ), int( bNeedsFullComposite ), stage, int( bForwardOpaque ),
++                    unsigned( pFrameInfo->layers.count() ), int( g_bOutputHDREnabled ), int( !!g_uCompositeDebug ),
++                    l.uOpaqueSwapchainImages, l.zpos, pFrameInfo->layers.count() > 1 ? pFrameInfo->layers.get( 1 ).zpos : -1,
++                    l.opacity, int( l.isYcbcr() ), int( !!l.hdr_metadata_blob ), int( !!l.ctm ),
++                    l.scale.x, l.scale.y, l.offset.x, l.offset.y,
++                    l.tex ? unsigned( l.tex->width() ) : 0u, l.tex ? unsigned( l.tex->height() ) : 0u,
++                    unsigned( g_nOutputWidth ), unsigned( g_nOutputHeight ) );
++            }
+             bNeedsFullComposite |= bEarlyRelease && !bForwardOpaque;
+             if ( bForwardOpaque && !m_bReportedForwarding )
+             {
+diff --git a/src/steamcompmgr.cpp b/src/steamcompmgr.cpp
+index 1cb0c91..e311442 100644
+--- a/src/steamcompmgr.cpp
++++ b/src/steamcompmgr.cpp
+@@ -2745,6 +2745,19 @@ paint_window_commit( const gamescope::Rc<commit_t> &lastCommit, steamcompmgr_win
+ 	     lastCommit->feedback->vk_colorspace == VK_COLOR_SPACE_SRGB_NONLINEAR_KHR )
+ 		layer->uOpaqueSwapchainImages = lastCommit->feedback->image_count;
+
++	if ( flags & PaintWindowFlag::BasePlane )
++	{
++		static thread_local uint32_t nBase = 0;
++		if ( ++nBase <= 36000 && ( nBase == 1 || nBase % 300 == 0 ) )
++		{
++			const auto &fb = lastCommit->feedback;
++			xwm_log.infof( "Opaque base n=%u steam=%d direct=%d feedback=%d images=%u transform=%d alpha=%d color=%d eligible=%u",
++				nBase, int( lastCommit->is_steam ), int( layer->tex == lastCommit->vulkanTex ), int( !!fb ),
++				fb ? unsigned( fb->image_count ) : 0u, fb ? int( fb->vk_pre_transform ) : -1,
++				fb ? int( fb->vk_composite_alpha ) : -1, fb ? int( fb->vk_colorspace ) : -1, layer->uOpaqueSwapchainImages );
++		}
++	}
++
+ 	if ( flags & PaintWindowFlag::NoScale )
+ 	{
+ 		sourceWidth = baseWidth = currentOutputWidth;
