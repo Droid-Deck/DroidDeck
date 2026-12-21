@@ -4059,7 +4059,11 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
                 }
                 refresh()
                 com.droiddeck.launcher.agent.AgentHost.refresh(this)
-                if (ok == true && LinuxRuntime.isInstalled(this)) { protons.checkUpdates(); protons.ensureSteamClient() }
+                if (ok == true && LinuxRuntime.isInstalled(this)) {
+                    protons.ensureAutoUpdates()
+                    protons.checkUpdates()
+                    protons.ensureSteamClient()
+                }
                 if (autoSteamPending) { autoSteamPending = false; autoStartSteam() }
             }
         }, "runtime-operation").start()

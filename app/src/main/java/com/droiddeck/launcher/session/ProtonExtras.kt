@@ -34,6 +34,7 @@ object ProtonExtras {
         private set
     @Volatile private var checkedArchive: Triple<String, Long, Long>? = null
     @Volatile private var checkedDigest: String? = null
+    @Volatile private var prefetchedAsset: Pair<String, Asset>? = null
 
     private fun fingerprint(archive: File) = Triple(archive.path, archive.length(), archive.lastModified())
     @Volatile
@@ -426,15 +427,52 @@ object ProtonExtras {
 
     private fun prefetchNow(context: Context, tool: Tool, onProgress: (String, Int) -> Unit): String? {
         val asset = releases(tool)?.let { pickAsset(tool, it) } ?: return context.getString(R.string.pextra_no_release, tool.name, tool.arch)
+        runCatching {
+            synchronized(checkLock) {
+                val latest = readJson(latestFile(context))
+                if (recordLatest(latest, tool, asset.tag, System.currentTimeMillis())) latestFile(context).writeText(latest.toString())
+            }
+        }
         val downloads = File(context.filesDir, "proton-downloads").apply { mkdirs() }
         val archive = File(downloads, "${tool.id}-${asset.name}")
         if (asset.size > 0 && archive.length() > asset.size) archive.delete()
         val missing = (asset.size - archive.length()).coerceAtLeast(0L)
         if (StatFs(context.filesDir.path).availableBytes < NEED_BYTES + missing) return context.getString(R.string.pextra_no_space, tool.name)
         val problem = fetchArchive(context, tool, asset, archive, onProgress)
-        checkedArchive = if (problem == null && asset.sha256 != null && asset.size > 0 && archive.length() == asset.size) fingerprint(archive) else null
-        checkedDigest = if (checkedArchive != null) asset.sha256 else null
+        if (problem == null) rememberPrefetch(tool.id, asset, archive) else clearPrefetch()
         return problem
+    }
+
+    internal fun rememberPrefetch(toolId: String, asset: Asset, archive: File) {
+        val valid = asset.sha256 != null && asset.size > 0 && archive.length() == asset.size
+        checkedArchive = if (valid) fingerprint(archive) else null
+        checkedDigest = if (valid) asset.sha256 else null
+        prefetchedAsset = toolId to asset
+    }
+
+    internal fun clearPrefetch() {
+        prefetchedAsset = null
+        checkedArchive = null
+        checkedDigest = null
+    }
+
+    internal fun usablePrefetch(
+        context: Context,
+        tool: Tool,
+        downloads: File = File(context.filesDir, "proton-downloads"),
+    ): Asset? {
+        val asset = prefetchedAsset?.takeIf { it.first == tool.id }?.second ?: return null
+        val known = cachedLatest(context, tool)
+        if (known != null && compareVersions(asset.tag, known) < 0) {
+            if (prefetchedAsset?.first == tool.id) prefetchedAsset = null
+            return null
+        }
+        val f = File(downloads, "${tool.id}-${asset.name}")
+        if (asset.sha256 == null || asset.size <= 0 || checkedArchive != fingerprint(f) ||
+            !checkedDigest.equals(asset.sha256, ignoreCase = true)) {
+            return null
+        }
+        return asset
     }
 
     private fun installNow(context: Context, tool: Tool, cancelled: java.util.function.BooleanSupplier?,
@@ -444,14 +482,26 @@ object ProtonExtras {
         cleanRemoved(toolsDir(context), cancelled)
         if (cancelled?.asBoolean == true) return context.getString(R.string.pextra_interrupted)
 
-        val asset = releases(tool, cancelled)?.let { pickAsset(tool, it) }
+        val downloads = File(context.filesDir, "proton-downloads").apply { mkdirs() }
+        val cachedPrefetch = usablePrefetch(context, tool, downloads)
+        val asset = cachedPrefetch ?: releases(tool, cancelled)?.let { pickAsset(tool, it) }
         if (cancelled?.asBoolean == true) return context.getString(R.string.pextra_interrupted)
         if (asset == null) return context.getString(R.string.pextra_no_release, tool.name, tool.arch)
         if (installedAlready(context, tool, asset.tag)) {
+            if (prefetchedAsset?.first == tool.id) {
+                prefetchedAsset?.second?.let { prefetched ->
+                    val prefetchedFile = File(downloads, "${tool.id}-${prefetched.name}")
+                    if (checkedArchive == fingerprint(prefetchedFile)) {
+                        checkedArchive = null
+                        checkedDigest = null
+                    }
+                    prefetchedFile.delete()
+                }
+                prefetchedAsset = null
+            }
             settleLatest(context, tool, asset.tag)
             return null
         }
-        val downloads = File(context.filesDir, "proton-downloads").apply { mkdirs() }
         val archive = File(downloads, "${tool.id}-${asset.name}")
         if (asset.size > 0 && archive.length() > asset.size) archive.delete()
         val missing = (asset.size - archive.length()).coerceAtLeast(0L)
@@ -499,27 +549,50 @@ object ProtonExtras {
             val root = LinuxRuntime.rootDir(context)
             LinuxRuntime.writeAccounts(context)
             com.droiddeck.launcher.session.SessionFiles.stage(context, root)
-            val guest = listOf(
-                "/usr/bin/env", "-i", "HOME=/root", "USER=root", "PATH=/usr/local/bin:/usr/bin:/bin",
-                "LANG=C.UTF-8", "XDG_DATA_HOME=/root/.local/share",
-                "/usr/local/bin/droiddeck-proton-extra", "/root/.local/share/Steam", archive.absolutePath,
-            )
-            val process = guestProcess(context, guest)
-            val child = process.start()
-            var placed: String? = null
-            child.inputStream.bufferedReader().useLines { lines ->
-                lines.forEach { line ->
-                    Log.i(TAG, line)
-                    line.substringAfter("droiddeck-proton-extra: installed ", "").takeIf { it.isNotEmpty() }?.let { placed = it }
-                    if (line.contains("unpacking", ignoreCase = true) || line.contains("adopted", ignoreCase = true)) {
-                        onProgress(installing, -1)
+            val tools = toolsDir(context).apply { mkdirs() }
+            var placed: String? = runCatching {
+                extractProtonArchive(archive, tools, cancelled) { pct -> onProgress(installing, pct) }
+            }.onFailure {
+                if (cancelled?.asBoolean != true) {
+                    Log.w(TAG, "native Proton extraction failed for ${tool.id}; falling back to guest tar", it)
+                }
+            }.getOrNull()
+            if (placed == null && cancelled?.asBoolean == true) return context.getString(R.string.pextra_interrupted)
+            var status = 0
+            if (placed != null) {
+                val compatGuest = listOf(
+                    "/usr/bin/env", "-i", "HOME=/root", "USER=root", "PATH=/usr/local/bin:/usr/bin:/bin",
+                    "LANG=C.UTF-8", "XDG_DATA_HOME=/root/.local/share",
+                    "/usr/local/bin/steam-compatibility", "/root/.local/share/Steam",
+                )
+                runCatching {
+                    val child = guestProcess(context, compatGuest).start()
+                    child.inputStream.bufferedReader().useLines { lines -> lines.forEach { Log.i(TAG, it) } }
+                    child.waitFor()
+                }.onFailure { Log.w(TAG, "steam-compatibility after native Proton extract", it) }
+            } else {
+                val guest = listOf(
+                    "/usr/bin/env", "-i", "HOME=/root", "USER=root", "PATH=/usr/local/bin:/usr/bin:/bin",
+                    "LANG=C.UTF-8", "XDG_DATA_HOME=/root/.local/share",
+                    "/usr/local/bin/droiddeck-proton-extra", "/root/.local/share/Steam", archive.absolutePath,
+                )
+                val process = guestProcess(context, guest)
+                val child = process.start()
+                child.inputStream.bufferedReader().useLines { lines ->
+                    lines.forEach { line ->
+                        Log.i(TAG, line)
+                        line.substringAfter("droiddeck-proton-extra: installed ", "").takeIf { it.isNotEmpty() }?.let { placed = it }
+                        if (line.contains("unpacking", ignoreCase = true) || line.contains("adopted", ignoreCase = true)) {
+                            onProgress(installing, -1)
+                        }
                     }
                 }
+                status = child.waitFor()
             }
-            val status = child.waitFor()
             if (status != 0) context.getString(R.string.pextra_install_failed, tool.name, status)
             else {
                 archive.delete()
+                if (prefetchedAsset?.first == tool.id) prefetchedAsset = null
                 unqueue(context, tool)
                 record(context, tool, placed, asset.tag)
                 if (tool.id in REPLACED) replaceOlder(context, tool)
@@ -532,6 +605,228 @@ object ProtonExtras {
         } catch (e: Exception) {
             Log.e(TAG, "install ${tool.id}", e)
             e.message ?: context.getString(R.string.pextra_could_not_install, tool.name)
+        }
+    }
+
+    private fun safeTarPath(basePath: java.nio.file.Path, raw: String): java.nio.file.Path? {
+        var clean = raw
+        while (clean.startsWith("/")) clean = clean.substring(1)
+        if (clean.isEmpty()) return null
+        val resolved = basePath.resolve(clean).normalize()
+        return if (resolved.startsWith(basePath) && resolved != basePath) resolved else null
+    }
+
+    private fun linkOrCopy(link: java.nio.file.Path, target: java.nio.file.Path) {
+        if (link == target) {
+            if (java.nio.file.Files.exists(target, java.nio.file.LinkOption.NOFOLLOW_LINKS)) return
+            throw java.nio.file.NoSuchFileException(target.toString())
+        }
+        runCatching { java.nio.file.Files.deleteIfExists(link) }
+        try {
+            java.nio.file.Files.createLink(link, target)
+        } catch (e: Exception) {
+            when {
+                java.nio.file.Files.isSymbolicLink(target) ->
+                    java.nio.file.Files.createSymbolicLink(link, java.nio.file.Files.readSymbolicLink(target))
+                java.nio.file.Files.isRegularFile(target, java.nio.file.LinkOption.NOFOLLOW_LINKS) -> {
+                    java.nio.file.Files.copy(target, link, java.nio.file.StandardCopyOption.REPLACE_EXISTING)
+                    val src = target.toFile()
+                    val dst = link.toFile()
+                    if (src.canExecute()) dst.setExecutable(true, false)
+                    val mtime = src.lastModified()
+                    if (mtime >= 0L) dst.setLastModified(mtime)
+                }
+                else -> throw e
+            }
+        }
+    }
+
+    /** Extracts a Proton .tar.gz / .tar.xz / .tar.zst natively on Android without proot ptrace overhead. */
+    internal fun extractProtonArchive(
+        archive: File,
+        toolsDir: File,
+        cancelled: java.util.function.BooleanSupplier? = null,
+        onProgress: (Int) -> Unit = {},
+    ): String {
+        val staging = File(toolsDir, ".droiddeck-download")
+        val unpacked = File(staging, "unpacked")
+        val backup = File(staging, "replaced")
+        FileUtils.delete(unpacked)
+        FileUtils.delete(backup)
+        if (!unpacked.mkdirs() && !unpacked.isDirectory) throw java.io.IOException("could not create $unpacked")
+        val basePath = unpacked.canonicalFile.toPath()
+        val archiveLen = archive.length().coerceAtLeast(1L)
+        var lastPct = -1
+        val links = LinkedHashMap<File, String>()
+        val deferredHardLinks = LinkedHashMap<File, java.nio.file.Path>()
+        val dirMtimes = LinkedHashMap<File, Long>()
+        try {
+            val counting = object : java.io.FilterInputStream(java.io.BufferedInputStream(java.io.FileInputStream(archive), 1 shl 18)) {
+                var readBytes = 0L
+                override fun read(): Int = super.read().also { if (it >= 0) advance(1) }
+                override fun read(b: ByteArray, off: Int, len: Int): Int = super.read(b, off, len).also { if (it > 0) advance(it.toLong()) }
+                private fun advance(n: Long) {
+                    readBytes += n
+                    val pct = ((readBytes * 95L) / archiveLen).toInt().coerceIn(0, 95)
+                    if (pct > lastPct) {
+                        lastPct = pct
+                        onProgress(pct)
+                    }
+                }
+            }
+            counting.use { stream ->
+                val decompressed: java.io.InputStream = when {
+                    archive.name.endsWith(".tar.gz", ignoreCase = true) || archive.name.endsWith(".tgz", ignoreCase = true) ->
+                        java.util.zip.GZIPInputStream(stream, 1 shl 18)
+                    archive.name.endsWith(".tar.xz", ignoreCase = true) ->
+                        org.apache.commons.compress.compressors.xz.XZCompressorInputStream(stream, true)
+                    archive.name.endsWith(".tar.zst", ignoreCase = true) ->
+                        org.apache.commons.compress.compressors.zstandard.ZstdCompressorInputStream(stream)
+                    else -> throw java.io.IOException("unsupported Proton archive format: ${archive.name}")
+                }
+                val buf = ByteArray(1 shl 16)
+                org.apache.commons.compress.archivers.tar.TarArchiveInputStream(decompressed).use { tar ->
+                    while (true) {
+                        if (cancelled?.asBoolean == true) throw InterruptedException("cancelled")
+                        val entry = tar.nextEntry ?: break
+                        val resolved = safeTarPath(basePath, entry.name) ?: continue
+                        val file = resolved.toFile()
+                        if (entry.isDirectory) {
+                            links.remove(file)
+                            deferredHardLinks.remove(file)
+                            file.mkdirs()
+                            dirMtimes[file] = entry.modTime.time
+                            continue
+                        }
+                        file.parentFile?.let { if (!it.isDirectory) it.mkdirs() }
+                        when {
+                            entry.isSymbolicLink -> {
+                                links.remove(file)
+                                deferredHardLinks.remove(file)
+                                links[file] = entry.linkName
+                            }
+                            entry.isLink -> {
+                                val targetPath = safeTarPath(basePath, entry.linkName) ?: continue
+                                if (resolved == targetPath && (file in links || file in deferredHardLinks ||
+                                        java.nio.file.Files.exists(targetPath, java.nio.file.LinkOption.NOFOLLOW_LINKS))) {
+                                    continue
+                                }
+                                links.remove(file)
+                                deferredHardLinks.remove(file)
+                                val targetFile = targetPath.toFile()
+                                if (targetFile in links || targetFile in deferredHardLinks ||
+                                    !java.nio.file.Files.exists(targetPath, java.nio.file.LinkOption.NOFOLLOW_LINKS)) {
+                                    deferredHardLinks[file] = targetPath
+                                } else {
+                                    linkOrCopy(resolved, targetPath)
+                                }
+                            }
+                            entry.isFile -> {
+                                links.remove(file)
+                                deferredHardLinks.remove(file)
+                                java.nio.file.Files.deleteIfExists(resolved)
+                                java.io.FileOutputStream(file).use { out ->
+                                    while (true) {
+                                        val n = tar.read(buf)
+                                        if (n < 0) break
+                                        out.write(buf, 0, n)
+                                    }
+                                }
+                                if ((entry.mode and 0x49) != 0) file.setExecutable(true, false)
+                                val mtime = entry.modTime.time
+                                if (mtime >= 0L) file.setLastModified(mtime)
+                            }
+                        }
+                    }
+                }
+            }
+            for ((file, target) in links) {
+                if (cancelled?.asBoolean == true) throw InterruptedException("cancelled")
+                val parent = file.parentFile ?: continue
+                val canonicalParent = runCatching { parent.canonicalFile.toPath() }.getOrNull() ?: continue
+                if (!canonicalParent.startsWith(basePath)) {
+                    Log.w(TAG, "skipping symlink outside staging: $file")
+                    continue
+                }
+                val p = file.toPath()
+                runCatching { java.nio.file.Files.deleteIfExists(p) }
+                java.nio.file.Files.createSymbolicLink(p, java.nio.file.Paths.get(target))
+            }
+            var pendingHardLinks: List<Map.Entry<File, java.nio.file.Path>> = deferredHardLinks.entries.toList()
+            while (pendingHardLinks.isNotEmpty()) {
+                val remaining = pendingHardLinks.mapTo(HashSet()) { it.key }
+                val next = mutableListOf<Map.Entry<File, java.nio.file.Path>>()
+                var progressed = false
+                for (item in pendingHardLinks) {
+                    if (cancelled?.asBoolean == true) throw InterruptedException("cancelled")
+                    val (file, targetPath) = item
+                    val targetFile = targetPath.toFile()
+                    if (targetFile in remaining && targetFile != file) {
+                        next += item
+                        continue
+                    }
+                    val parent = file.parentFile
+                    val canonicalParent = parent?.let { runCatching { it.canonicalFile.toPath() }.getOrNull() }
+                    if (canonicalParent == null || !canonicalParent.startsWith(basePath)) {
+                        Log.w(TAG, "skipping hardlink outside staging: $file")
+                        progressed = true
+                        continue
+                    }
+                    val targetParent = targetPath.parent?.toFile()
+                    val canonicalTargetParent = targetParent?.let { runCatching { it.canonicalFile.toPath() }.getOrNull() }
+                    if (canonicalTargetParent == null || !canonicalTargetParent.startsWith(basePath)) {
+                        Log.w(TAG, "skipping hardlink target outside staging: $targetPath")
+                        progressed = true
+                        continue
+                    }
+                    if (!java.nio.file.Files.isSymbolicLink(targetPath)) {
+                        val canonicalTarget = runCatching { targetPath.toFile().canonicalFile.toPath() }.getOrNull()
+                        if (canonicalTarget == null || !canonicalTarget.startsWith(basePath)) {
+                            Log.w(TAG, "skipping hardlink target outside staging: $targetPath")
+                            progressed = true
+                            continue
+                        }
+                    }
+                    linkOrCopy(file.toPath(), targetPath)
+                    progressed = true
+                }
+                if (!progressed && next.isNotEmpty()) {
+                    throw java.io.IOException("cyclic hardlink in ${archive.name}: ${next.first().key}")
+                }
+                pendingHardLinks = next
+            }
+            for ((dir, mtime) in dirMtimes.entries.sortedByDescending { it.key.path.length }) {
+                if (mtime >= 0L && !java.nio.file.Files.isSymbolicLink(dir.toPath()) && dir.isDirectory) {
+                    val canonical = runCatching { dir.canonicalFile.toPath() }.getOrNull()
+                    if (canonical != null && canonical.startsWith(basePath)) {
+                        dir.setLastModified(mtime)
+                    }
+                }
+            }
+            if (cancelled?.asBoolean == true) throw InterruptedException("cancelled")
+            val entries = unpacked.listFiles().orEmpty().filter { !it.name.startsWith(".") }.sortedBy { it.name }
+            val tree = entries.firstOrNull { !java.nio.file.Files.isSymbolicLink(it.toPath()) && it.isDirectory && File(it, "toolmanifest.vdf").isFile }
+                ?: entries.singleOrNull()?.takeIf { !java.nio.file.Files.isSymbolicLink(it.toPath()) && it.isDirectory }
+                ?: throw java.io.IOException("no Proton tree in ${archive.name}")
+            val finalDir = File(toolsDir, tree.name)
+            var backedUp = false
+            if (finalDir.exists() || java.nio.file.Files.isSymbolicLink(finalDir.toPath())) {
+                backedUp = finalDir.renameTo(backup)
+                if (!backedUp) FileUtils.delete(finalDir)
+            }
+            try {
+                if (!tree.renameTo(finalDir)) {
+                    java.nio.file.Files.move(tree.toPath(), finalDir.toPath(), java.nio.file.StandardCopyOption.REPLACE_EXISTING)
+                }
+            } catch (e: Exception) {
+                if (backedUp && !finalDir.exists()) backup.renameTo(finalDir)
+                throw e
+            }
+            onProgress(100)
+            return finalDir.name
+        } finally {
+            FileUtils.delete(unpacked)
+            FileUtils.delete(backup)
         }
     }
 

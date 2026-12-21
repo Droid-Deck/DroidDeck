@@ -579,4 +579,38 @@ class ProtonExtrasTest {
         ProtonExtras.cleanRemoved(tools)
         assertFalse(File(tools, ProtonExtras.REMOVED).exists())
     }
+
+    @Test
+    fun stalePrefetchedAssetIsRejectedWhenCachedLatestIsNewer() {
+        val context = RuntimeEnvironment.getApplication()
+        val droiddeck = tool("droiddeck")
+        val downloads = File(context.filesDir, "proton-downloads").apply { mkdirs() }
+        val sha = "ab".repeat(32)
+        val oldArchive = File(downloads, "${droiddeck.id}-DroidDeck-Proton-11-7.5-aarch64.tar.gz").apply {
+            writeText("cached-tarball")
+        }
+        val oldAsset = ProtonExtras.Asset(
+            tag = "DroidDeck-Proton-11-7.5",
+            name = "DroidDeck-Proton-11-7.5-aarch64.tar.gz",
+            url = "https://example.test/old.tar.gz",
+            sha512 = null,
+            size = oldArchive.length(),
+            sha256 = sha,
+        )
+        try {
+            File(context.filesDir, "proton-latest.json").writeText(
+                """{"droiddeck":{"tag":"DroidDeck-Proton-11-7.5","at":1}}""",
+            )
+            ProtonExtras.rememberPrefetch(droiddeck.id, oldAsset, oldArchive)
+            assertEquals(oldAsset, ProtonExtras.usablePrefetch(context, droiddeck, downloads))
+
+            File(context.filesDir, "proton-latest.json").writeText(
+                """{"droiddeck":{"tag":"DroidDeck-Proton-11-7.6","at":2}}""",
+            )
+            assertNull(ProtonExtras.usablePrefetch(context, droiddeck, downloads))
+        } finally {
+            ProtonExtras.clearPrefetch()
+            oldArchive.delete()
+        }
+    }
 }
