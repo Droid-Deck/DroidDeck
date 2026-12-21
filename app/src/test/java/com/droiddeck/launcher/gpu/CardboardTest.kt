@@ -99,54 +99,70 @@ class CardboardTest {
         }
     }
 
-    @Test fun menuStopUsesBundledOrderingChecksOnlyWhenTheAgentLacksTheAction() = inSession {
-        val unsupported = JSONObject().put("ok", false).put("error", JSONObject()
-            .put("code", "INVALID_REQUEST").put("message", "vr action must be one of status, install, start, stop"))
-        val sent = mutableListOf<JSONObject>()
-        assertTrue(SteamVr.stopBefore(123L, { "bundled agent" }, "original") { request ->
-            sent += request
-            when (sent.size) {
-                1 -> unsupported
-                2 -> JSONObject().put("ok", true).put("exitCode", 76)
-                else -> JSONObject().put("ok", true).put("exitCode", 0)
+    @Test fun bothMenuActionsKeepTheirTimestampEvenWithAnOlderAgent() {
+        for ((action, command) in listOf("start" to "start", "stop" to "stop-before")) {
+            val current = SteamVr.menuRequest(action, 123L, JSONObject().put("orderedVrMenu", true)) {
+                error("unexpected fallback")
             }
-        })
-        assertEquals(3, sent.size)
-        assertEquals(sent[1], sent[2])
-        assertEquals("stop-before", sent.first().getString("action"))
-        assertEquals(123L, sent.first().getLong("requestedAtNs"))
-        assertEquals("exec", sent.last().getString("kind"))
-        val argv = sent.last().getJSONArray("argv")
-        assertEquals("bundled agent", sent.last().getString("stdin"))
-        assertEquals(listOf("python3", "-I", "-", "--steamvr-stop-before", "123"),
-            (0 until argv.length()).map { argv.getString(it) })
-        for (error in listOf(JSONObject().put("ok", true).put("exitCode", 75),
-            JSONObject().put("ok", false).put("error", JSONObject().put("code", "INVALID_REQUEST")))) {
-            assertFalse(SteamVr.stopBefore(123L, { error("unexpected fallback") }, "original") { request ->
-                assertEquals("vr", request.getString("kind"))
-                error
-            })
+            assertEquals("vr", current.getString("kind"))
+            assertEquals(command, current.getString("action"))
+            assertEquals(123L, current.getLong("requestedAtNs"))
+            val fallback = SteamVr.menuRequest(action, 123L, JSONObject()) { "bundled agent" }
+            assertEquals("exec", fallback.getString("kind"))
+            val argv = fallback.getJSONArray("argv")
+            assertEquals("bundled agent", fallback.getString("stdin"))
+            assertEquals(listOf("python3", "-I", "-", "--steamvr-$command", "123"),
+                (0 until argv.length()).map { argv.getString(it) })
         }
+        assertEquals("install", SteamVr.menuRequest("install", 0L, null) { error("fallback") }.getString("action"))
     }
 
-    @Test fun menuStopRetriesOnlyWithinItsOriginalSession() = inSession {
-        val busy = JSONObject().put("ok", true).put("exitCode", 76).put("lockTimedOut", true)
-        val done = JSONObject().put("ok", true).put("exitCode", 0)
+    @Test fun onlyRetryExplicitStopContention() {
+        val answer = JSONObject().put("ok", true).put("exitCode", 76)
+        assertEquals(SteamVr.MenuResult.FAILED, SteamVr.menuResult("stop", false, answer))
+        assertEquals(SteamVr.MenuResult.LOCK_TIMEOUT, SteamVr.menuResult("stop", true, answer))
+        answer.put("lockTimedOut", true)
+        assertEquals(SteamVr.MenuResult.LOCK_TIMEOUT, SteamVr.menuResult("stop", false, answer))
+        assertEquals(SteamVr.MenuResult.FAILED, SteamVr.menuResult("start", true, answer))
+        answer.put("exitCode", 75)
+        assertEquals(SteamVr.MenuResult.FAILED, SteamVr.menuResult("stop", true, answer))
+    }
+
+    @Test fun menuStopYieldsTheWorkerAndAnnouncesContentionOnlyOnce() = inSession {
+        val queue = ArrayDeque<Runnable>()
+        val events = mutableListOf<String>()
         var calls = 0
-        assertTrue(SteamVr.stopBefore(123L, { error("unexpected fallback") }, "original") { request ->
-            assertEquals(123L, request.getLong("requestedAtNs"))
-            if (++calls <= 2) busy else done
-        })
-        assertEquals(3, calls)
-        assertFalse(SteamVr.stopBefore(123L, { error("unexpected fallback") }, "original") {
-            SessionState.sessionId = "replacement"
-            assertEquals(4, ++calls)
-            busy
-        })
-        assertEquals(4, calls)
-        assertFalse(SteamVr.stopBefore(123L, { error("unexpected fallback") }, "original") {
-            error("must not send a queued Stop to the replacement session")
-        })
+        SteamVr.runMenu("original", { 0L }, {
+            if (++calls <= 2) SteamVr.MenuResult.LOCK_TIMEOUT else SteamVr.MenuResult.DONE
+        }, { events += "pending" }, { queue.addLast(it) }) { events += "done $it" }
+        assertEquals(1, calls)
+        events += "new action"
+        queue.removeFirst().run()
+        queue.removeFirst().run()
+        assertTrue(queue.isEmpty())
+        assertEquals(listOf("pending", "new action", "done true"), events)
+    }
+
+    @Test fun menuStopHasADeadlineAndCannotEscapeItsSession() = inSession {
+        var now = 0L
+        var calls = 0
+        val queue = ArrayDeque<Runnable>()
+        val finished = mutableListOf<Boolean>()
+        fun stop() = SteamVr.runMenu("original", { now }, {
+            calls++
+            SteamVr.MenuResult.LOCK_TIMEOUT
+        }, {}, { queue.addLast(it) }) { finished += it }
+        stop()
+        now += 60_000L
+        queue.removeFirst().run()
+        assertEquals(listOf(false), finished)
+        stop()
+        SessionState.sessionId = "replacement"
+        queue.removeFirst().run()
+        stop()
+        assertEquals(2, calls)
+        assertEquals(listOf(false), finished)
+        assertTrue(queue.isEmpty())
     }
 
     @Test fun steamVrActionsSucceedOnlyWhenTheHelperDid() {

@@ -43,12 +43,55 @@ object SteamVr {
         parse(AgentGuest.call(context, JSONObject().put("kind", "vr").put("action", "status"), STATUS_TIMEOUT_MS))
     }.getOrDefault(Status.UNAVAILABLE)
 
-    fun run(context: Context, action: String, requestedAtNs: Long): Boolean = runCatching {
+    internal enum class MenuResult { DONE, LOCK_TIMEOUT, FAILED }
+
+    internal fun menuAction(context: Context, action: String, requestedAtNs: Long, session: String): MenuResult = runCatching {
+        val request = menuRequest(action, requestedAtNs, AgentGuest.hello(context)) {
+            context.assets.open("linuxfs/usr/local/bin/droiddeck-agent").bufferedReader().use { it.readText() }
+        }
+        if (SessionState.sessionId != session) return MenuResult.FAILED
+        val bundled = request.getString("kind") == "exec"
+        val result = AgentGuest.call(context, request, ACTION_TIMEOUT_MS, trusted = bundled)
+        menuResult(action, bundled, result)
+    }.getOrDefault(MenuResult.FAILED)
+
+    internal fun menuRequest(action: String, requestedAtNs: Long, hello: JSONObject?, bundledAgent: () -> String): JSONObject {
         require(action in setOf("install", "start", "stop"))
-        val request = JSONObject().put("kind", "vr").put("action", action)
-        if (action == "start") request.put("requestedAtNs", requestedAtNs)
-        succeeded(action, AgentGuest.call(context, request, ACTION_TIMEOUT_MS))
-    }.getOrDefault(false)
+        val command = if (action == "stop") "stop-before" else action
+        val request = JSONObject().put("kind", "vr").put("action", command)
+        if (action == "install") return request
+        require(requestedAtNs > 0)
+        // Older agents silently drop Start timestamps, so negotiate ordering before issuing either command.
+        if (hello?.optBoolean("orderedVrMenu") == true) return request.put("requestedAtNs", requestedAtNs)
+        val argv = JSONArray().put("python3").put("-I").put("-")
+            .put("--steamvr-$command").put(requestedAtNs.toString())
+        return JSONObject().put("kind", "exec").put("argv", argv)
+            .put("stdin", bundledAgent()).put("timeout", 36)
+    }
+
+    internal fun menuResult(action: String, bundled: Boolean, answer: JSONObject): MenuResult = when {
+        succeeded(action, answer) -> MenuResult.DONE
+        action == "stop" && answer.optBoolean("ok") && answer.optInt("exitCode", -1) == 76 &&
+            (bundled || answer.optBoolean("lockTimedOut")) -> MenuResult.LOCK_TIMEOUT
+        else -> MenuResult.FAILED
+    }
+
+    internal fun runMenu(session: String, now: () -> Long, attempt: () -> MenuResult,
+        pending: () -> Unit, enqueueRetry: (Runnable) -> Unit, complete: (Boolean) -> Unit) {
+        val deadline = now() + 60_000L
+        var announced = false
+        fun runAttempt() {
+            if (SessionState.sessionId != session) return
+            val result = if (now() < deadline) attempt() else MenuResult.FAILED
+            if (SessionState.sessionId != session) return
+            if (result == MenuResult.LOCK_TIMEOUT && now() < deadline) {
+                if (!announced) pending()
+                announced = true
+                enqueueRetry(Runnable { runAttempt() })
+            } else complete(result == MenuResult.DONE)
+        }
+        runAttempt()
+    }
 
     internal enum class XrStart {
         STARTED, BUSY, LOCK_TIMEOUT, REJECTED, FAILED;
@@ -65,40 +108,6 @@ object SteamVr {
             val result = start()
             if (result != XrStart.LOCK_TIMEOUT) return result
         }
-    }
-
-    internal fun stopBefore(context: Context, requestedAtNs: Long, session: String?): Boolean = runCatching {
-        if (session == null) return false
-        stopBefore(requestedAtNs, {
-            context.assets.open("linuxfs/usr/local/bin/droiddeck-agent").bufferedReader().use { it.readText() }
-        }, session) { request ->
-            AgentGuest.call(context, request, ACTION_TIMEOUT_MS, trusted = true)
-        }
-    }.getOrDefault(false)
-
-    internal inline fun stopBefore(requestedAtNs: Long, bundledAgent: () -> String, session: String,
-        call: (JSONObject) -> JSONObject): Boolean {
-        require(requestedAtNs > 0)
-        if (SessionState.sessionId != session) return false
-        var request = JSONObject().put("kind", "vr").put("action", "stop-before").put("requestedAtNs", requestedAtNs)
-        var result = call(request)
-        val error = result.optJSONObject("error")
-        // Either guest file can be stale. Run the APK's ordering checks in the selected helper's environment.
-        val legacyAgent = !result.optBoolean("ok") && error?.optString("code") == "INVALID_REQUEST" &&
-            error.optString("message") == "vr action must be one of status, install, start, stop"
-        if (legacyAgent) {
-            val argv = JSONArray().put("python3").put("-I").put("-")
-                .put("--steamvr-stop-before").put(requestedAtNs.toString())
-            request = JSONObject().put("kind", "exec").put("argv", argv)
-                .put("stdin", bundledAgent()).put("timeout", 36)
-            if (SessionState.sessionId != session) return false
-            result = call(request)
-        }
-        while (result.optBoolean("ok") && result.optInt("exitCode", -1) == 76 &&
-            (legacyAgent || result.optBoolean("lockTimedOut")) && SessionState.sessionId == session) {
-            result = call(request)
-        }
-        return succeeded("stop-before", result)
     }
 
     internal fun xrStartResult(answer: JSONObject): XrStart = when {

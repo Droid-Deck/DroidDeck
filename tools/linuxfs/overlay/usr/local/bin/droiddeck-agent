@@ -1232,11 +1232,14 @@ def legacy_menu_action(helper, action, requested, timeout):
                 return 75
             fcntl.flock(lock, fcntl.LOCK_UN)
             env = dict(os.environ, DROIDDECK_VR_MENU_START_NS=str(requested))
-            code = subprocess.run(["sh", helper, "start"], stdin=subprocess.DEVNULL, capture_output=True,
-                                  timeout=timeout, env=env).returncode
-            if code == 0:
+            done = subprocess.run(["sh", helper, "start"], stdin=subprocess.DEVNULL, capture_output=True,
+                                  timeout=timeout, env=env)
+            # The original helper reports a lost start.lock race as success.
+            if done.returncode == 0 and done.stdout.strip() == b"SteamVR start already in progress":
+                return 75
+            if done.returncode == 0:
                 write_json(started, requested)
-            return code
+            return done.returncode
         if requested > latest_stop:
             write_json(stopped, requested)
         if requested < latest_start:
@@ -1520,7 +1523,7 @@ def announce(agent_dir, can_focus):
     (agent_dir / "req").mkdir(parents=True, exist_ok=True)
     (agent_dir / "resp").mkdir(parents=True, exist_ok=True)
     write_json(agent_dir / "hello.json", {"pid": real_pid(), "version": VERSION, "started": int(time.time() * 1000),
-                                          "displays": displays(), "focus": can_focus})
+                                          "displays": displays(), "focus": can_focus, "orderedVrMenu": True})
 
 
 IN_DELETE_SELF, IN_MOVE_SELF, IN_Q_OVERFLOW, IN_IGNORED = 0x400, 0x800, 0x4000, 0x8000
@@ -1643,11 +1646,11 @@ def ignore_profiler_signal():
 
 def main(argv):
     ignore_profiler_signal()
-    if argv and argv[0] == "--steamvr-stop-before":
+    if argv and argv[0] in ("--steamvr-start", "--steamvr-stop-before"):
         if len(argv) != 2 or not re.fullmatch(r"[1-9][0-9]{0,18}", argv[1]):
             return 2
         try:
-            result = steamvr({"action": "stop-before", "requestedAtNs": int(argv[1])})
+            result = steamvr({"action": argv[0].removeprefix("--steamvr-"), "requestedAtNs": int(argv[1])})
             if result.get("lockTimedOut"):
                 return 76
             return result["exitCode"] if result["exitCode"] in (0, 75) else 1

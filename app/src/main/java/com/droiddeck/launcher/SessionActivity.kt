@@ -7856,39 +7856,40 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
             Glasses.cancelSteamVrStart()
             AndroidXrActivity.stopAuraSession(session)
         }
-        fun executeAction(): Boolean = when (action) {
-            "stop" -> SteamVr.stopBefore(applicationContext, requestedAtNs, session)
-            else -> SteamVr.run(this, action, requestedAtNs)
-        }
-        if (glasses.present) {
-            if (action == "install") steamVrStatus = SteamVr.Status.INSTALLING
-            runSteamVrAction(action, ::currentRequest) {
-                val ok = executeAction()
-                val now = SteamVr.status(this)
-                uiHandler.post {
-                    if (!currentRequest()) return@post
-                    if (!ok && now != SteamVr.Status.RUNNING) Glasses.cancelSteamVrStart()
-                    onSteamVrStatus(now)
-                    if (!ok) Toast.makeText(this, getString(R.string.cardboard_steamvr_failed), Toast.LENGTH_LONG).show()
-                }
-            }
-            return
-        }
-        if (action == "start") {
+        val glassesAction = glasses.present
+        if (!glassesAction && action == "start") {
             switchPictureForSteamVr()
             steamVrSeenRunning = false
         }
-        if (action == "stop") restoreSteamVrPicture()
+        if (!glassesAction && action == "stop") restoreSteamVrPicture()
         if (action == "install") steamVrStatus = SteamVr.Status.INSTALLING
+        val app = applicationContext
         runSteamVrAction(action, ::currentRequest) {
-            val ok = executeAction()
-            val now = SteamVr.status(this)
-            uiHandler.post {
-                if (!currentRequest()) return@post
-                if (!ok && now != SteamVr.Status.RUNNING) Glasses.cancelSteamVrStart()
-                if (!ok && action == "start" && now != SteamVr.Status.RUNNING) restoreSteamVrPicture()
-                onSteamVrStatus(now)
-                if (!ok) Toast.makeText(this, getString(R.string.cardboard_steamvr_failed), Toast.LENGTH_LONG).show()
+            if (session == null) return@runSteamVrAction
+            SteamVr.runMenu(session, SystemClock::elapsedRealtime,
+                attempt = { SteamVr.menuAction(app, action, requestedAtNs, session) },
+                pending = {
+                    uiHandler.post {
+                        if (session == SessionState.sessionId && request == steamVrRequestGeneration) {
+                            val label = app.getString(R.string.glasses_phone_stop_steamvr)
+                            Toast.makeText(app, "$label · ${app.getString(R.string.common_working)}", Toast.LENGTH_SHORT).show()
+                        }
+                    }
+                },
+                enqueueRetry = { retry -> uiHandler.postDelayed({ steamVrWorker.execute(retry) }, 500L) },
+            ) { ok ->
+                val now = SteamVr.status(app)
+                uiHandler.post {
+                    if (!ok && session == SessionState.sessionId && request == steamVrRequestGeneration) {
+                        Toast.makeText(app, R.string.cardboard_steamvr_failed, Toast.LENGTH_LONG).show()
+                    }
+                    if (!currentRequest()) return@post
+                    if (!ok && now != SteamVr.Status.RUNNING) {
+                        Glasses.cancelSteamVrStart()
+                        if (!glassesAction && action == "start") restoreSteamVrPicture()
+                    }
+                    onSteamVrStatus(now)
+                }
             }
         }
     }

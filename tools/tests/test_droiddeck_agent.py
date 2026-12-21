@@ -257,6 +257,26 @@ class AgentTest(unittest.TestCase):
             self.assertIn("known-good copy", log.call_args.args[0])
             self.assertEqual("{", backup.read_text())
 
+    def test_legacy_ignored_start_does_not_advance_ordering_but_reuse_does(self):
+        runtime = self.dir / "runtime"
+        started = runtime / "droiddeck-steamvr/started-ns"
+        helper = self.vr_helper('case "$1" in lifecycle) exit 2 ;; start) echo "SteamVR start already in progress" ;; esac\n')
+        with patch.dict(os.environ, {"XDG_RUNTIME_DIR": str(runtime)}):
+            self.assertEqual(75, agent.main(["--steamvr-start", "200"]))
+            self.assertFalse(started.exists())
+            helper.write_text('case "$1" in lifecycle) exit 2 ;; start) echo "DroidDeck SteamVR is already running" ;; esac\n')
+            self.assertEqual(0, agent.main(["--steamvr-start", "100"]))
+            self.assertEqual("100", started.read_text().strip())
+
+    def test_bundled_menu_passes_both_original_times_to_the_ordered_helper(self):
+        marker = self.dir / "actions"
+        self.vr_helper('if [ "$1" = lifecycle ]; then echo ordered-v2; else echo "$@" >> "%s"; fi\n' % marker)
+        for action, stamp in (("start", "100"), ("stop-before", "200")):
+            req = {"kind": "exec", "argv": ["python3", "-I", "-", "--steamvr-" + action, stamp],
+                   "stdin": SCRIPT.read_text()}
+            self.assertEqual(0, self.ask(req)["exitCode"])
+        self.assertEqual(["start 100", "stop-before 200"], marker.read_text().splitlines())
+
     def test_legacy_menu_start_and_stop_preserve_request_order(self):
         actions = self.dir / "actions"
         self.vr_helper('case "$1" in lifecycle) exit 2 ;; *) echo "$@" >> "%s" ;; esac\n' % actions)
@@ -934,6 +954,7 @@ class AgentTest(unittest.TestCase):
             time.sleep(0.02)
         hello = json.loads((agent_dir / "hello.json").read_text())
         self.assertEqual(server.pid, hello["pid"])
+        self.assertTrue(hello["orderedVrMenu"])
         self.assertFalse(hello["focus"])
         (agent_dir / "req" / "a.json.tmp").write_text(json.dumps({"kind": "ping"}))
         os.replace(agent_dir / "req" / "a.json.tmp", agent_dir / "req" / "a.json")
