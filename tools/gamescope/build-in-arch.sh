@@ -49,6 +49,10 @@ pkg/test-nested-swapchain
 g++ -std=c++17 -Wall -Wextra -Werror -UNDEBUG -I pkg/arch/src/gamescope/src \
   tools/gamescope/tests/producer-acquire.cpp -o pkg/test-producer-acquire
 env -u GAMESCOPE_DROIDDECK_PRODUCER_ACQUIRE pkg/test-producer-acquire
+awk '/^vec3 perform_3dlut_tetrahedral\(/,/^}/' pkg/arch/src/gamescope/src/shaders/colorimetry.h > pkg/color-lookup.inc
+g++ -std=c++17 -Wall -Wextra -Werror -UNDEBUG -I pkg -isystem pkg/arch/src/gamescope/subprojects/glm \
+  tools/gamescope/tests/color-lookup.cpp -o pkg/test-color-lookup
+pkg/test-color-lookup
 rm -rf out && mkdir -p out/usr/local/bin
 PKG=$(ls pkg/arch/gamescope-*.pkg.tar.* | grep -v -- '-debug-' | head -1)
 tar -xf "$PKG" -C out --strip-components=2 usr/bin/gamescope
