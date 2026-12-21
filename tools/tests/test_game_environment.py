@@ -984,20 +984,36 @@ class ReplayEnvRecordTest(unittest.TestCase):
             select = MODULE["compiled_cache_env"]
             env = {"STEAM_COMPAT_SHADER_PATH": str(missing), "STEAM_COMPAT_CLIENT_INSTALL_PATH": str(client),
                    "MESA_SHADER_CACHE_DISABLE": "false"}
-            self.assertEqual(select(env), env)
+            used = {**env, **MODULE["STEAM_CACHE_SETTINGS"],
+                    "MESA_SHADER_CACHE_DIR": str(shader), "MESA_GLSL_CACHE_DIR": str(shader)}
+            self.assertEqual(select(env), (used, False))
             (shader / "droiddeck-shaders-prepared").write_text("x")
-            used = {**env, "MESA_SHADER_CACHE_DIR": str(shader), "MESA_DISK_CACHE_SINGLE_FILE": "1"}
-            self.assertEqual(select(env), used)
+            self.assertEqual(select(env), (used, True))
             self.assertEqual(select({**env, "STEAM_COMPAT_SHADER_PATH": str(shader)}),
-                             {**used, "STEAM_COMPAT_SHADER_PATH": str(shader)})
-            self.launch(shader, MESA_SHADER_CACHE_DIR="")
-            self.assertIn("MESA_DISK_CACHE_SINGLE_FILE=1\nMESA_SHADER_CACHE_DIR=%s\n" % shader,
-                          (shader / "droiddeck-replay.env").read_text())
+                             ({**used, "STEAM_COMPAT_SHADER_PATH": str(shader)}, True))
+            self.assertEqual(select({**env, "MESA_SHADER_CACHE_MAX_SIZE": "1G"}),
+                             ({**used, "MESA_SHADER_CACHE_MAX_SIZE": "1G"}, True))
             for name, value in (("MESA_SHADER_CACHE_DIR", "/chosen"), ("MESA_DISK_CACHE_SINGLE_FILE", "0"),
                                 ("MESA_SHADER_CACHE_DISABLE", "true"), ("DROIDDECK_POWERVR_RUNTIME", "/runtime"),
                                 ("STEAM_COMPAT_SHADER_PATH", str(missing.with_name("..")))):
                 changed = {**env, name: value}
-                self.assertEqual(select(changed), changed)
+                self.assertEqual(select(changed), (changed, False))
+
+    def test_a_launch_without_steam_caching_records_the_same_settings_as_one_with_it(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            shader = Path(tmp) / "42"
+            shader.mkdir()
+            recorded = shader / "droiddeck-replay.env"
+            self.launch(shader, MESA_GLSL_CACHE_DIR=str(shader), **MODULE["STEAM_CACHE_SETTINGS"])
+            steam = recorded.read_text()
+            launched = self.launch(shader, MESA_SHADER_CACHE_DIR="")[1].call_args.args[2]
+            self.assertEqual(recorded.read_text(), steam)
+            self.assertNotIn("MESA_DISK_CACHE_SINGLE_FILE", launched)
+            (shader / "mesa_shader_cache_sf").mkdir()
+            (shader / "droiddeck-shaders-prepared").write_text("x")
+            launched = self.launch(shader, MESA_SHADER_CACHE_DIR="")[1].call_args.args[2]
+            self.assertEqual(recorded.read_text(), steam)
+            self.assertEqual(launched["MESA_DISK_CACHE_SINGLE_FILE"], "1")
 
     def test_a_linked_settings_file_is_left_alone(self):
         with tempfile.TemporaryDirectory() as tmp:

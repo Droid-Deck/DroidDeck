@@ -2398,8 +2398,10 @@ def start_process(launch, launch_env, digest, after=None, diagnostic_app_id=None
         ubisoft_composition_off(launch[0], launch_env)
     launch, launch_env = system_graphics_launch(launch, launch_env)
     if len(launch) > 1 and launch[1] == "waitforexitandrun":
-        launch_env = compiled_cache_env(launch_env)
-        record_replay_env(launch_env)
+        cache_env, compiled = compiled_cache_env(launch_env)
+        record_replay_env(cache_env)
+        if compiled:
+            launch_env = cache_env
     if after or diagnostic_app_id is not None or output is not None:
         process = subprocess.Popen(launch, env=launch_env, stderr=output)
         if diagnostic_app_id is not None:
@@ -2433,23 +2435,35 @@ CACHE_CHOICES = ("MESA_SHADER_CACHE_DIR", "MESA_GLSL_CACHE_DIR", "MESA_DISK_CACH
 CACHE_DISABLES = ("MESA_SHADER_CACHE_DISABLE", "MESA_GLSL_CACHE_DISABLE")
 
 
+STEAM_CACHE_SETTINGS = {
+    "MESA_DISK_CACHE_READ_ONLY_FOZ_DBS": "steam_cache",
+    "MESA_DISK_CACHE_SINGLE_FILE": "1",
+    "MESA_GLSL_CACHE_MAX_SIZE": "5G",
+    "MESA_SHADER_CACHE_MAX_SIZE": "5G",
+}
+
+
 def compiled_cache_env(env):
     if any(env.get(key) for key in CACHE_CHOICES) or env.get("DROIDDECK_POWERVR_RUNTIME"):
-        return env
+        return env, False
     if any(env.get(key, "").strip().lower() in ("1", "true", "yes", "y") for key in CACHE_DISABLES):
-        return env
+        return env, False
     shader = env.get("STEAM_COMPAT_SHADER_PATH", "")
     key = os.path.basename(shader)
     if not shader.startswith("/") or not re.fullmatch(r"[1-9][0-9]*", key):
-        return env
+        return env, False
     folders = [shader]
     client = env.get("STEAM_COMPAT_CLIENT_INSTALL_PATH", "")
     if client.startswith("/"):
         folders.append(os.path.join(client, "steamapps/shadercache", key))
-    for folder in folders:
-        if os.path.isfile(os.path.join(folder, COMPILED_STAMP)) and os.path.isdir(os.path.join(folder, COMPILED_CACHE)):
-            return {**env, "MESA_SHADER_CACHE_DIR": folder, "MESA_DISK_CACHE_SINGLE_FILE": "1"}
-    return env
+    folders = [folder for folder in folders if os.path.isdir(folder)]
+    compiled = [folder for folder in folders if os.path.isfile(os.path.join(folder, COMPILED_STAMP))
+                and os.path.isdir(os.path.join(folder, COMPILED_CACHE))]
+    if not folders:
+        return env, False
+    folder = (compiled or folders)[0]
+    chosen = {key: value for key, value in env.items() if value or key not in CACHE_CHOICES}
+    return {**STEAM_CACHE_SETTINGS, **chosen, "MESA_SHADER_CACHE_DIR": folder, "MESA_GLSL_CACHE_DIR": folder}, bool(compiled)
 
 
 REPLAY_ENV_FILE = "droiddeck-replay.env"
