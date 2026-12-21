@@ -1137,20 +1137,30 @@ class DownloaderParallelTest {
         val data = ByteArray(4 * chunkSize) { (it * 19 + 5).toByte() }
         val sha = sha256(data)
         val fullGetCount = AtomicInteger(0)
+        val rangeSeen = CountDownLatch(1)
         val (badSrv, stopBad) = startServer(data) { socket, req ->
             val out = socket.getOutputStream()
             if (req.range != null) {
+                rangeSeen.countDown()
                 out.write("HTTP/1.1 416 Range Not Satisfiable\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".toByteArray())
                 out.flush()
                 true
-            } else if (fullGetCount.incrementAndGet() >= 2) {
-                out.write(("HTTP/1.1 206 Partial Content\r\nContent-Range: bytes 0-${data.size - 1}/${data.size}\r\n" +
-                    "ETag: \"v1\"\r\nContent-Length: ${data.size}\r\nConnection: close\r\n\r\n").toByteArray())
-                out.write(data)
-                out.flush()
-                true
             } else {
-                false
+                val n = fullGetCount.incrementAndGet()
+                if (n == 1) {
+                    val headers = "HTTP/1.1 200 OK\r\nAccept-Ranges: bytes\r\nETag: \"v1\"\r\nContent-Length: ${data.size}\r\nConnection: close\r\n\r\n"
+                    out.write(headers.toByteArray())
+                    out.flush()
+                    rangeSeen.await(5, TimeUnit.SECONDS)
+                    runCatching { out.write(data); out.flush() }
+                    true
+                } else {
+                    out.write(("HTTP/1.1 206 Partial Content\r\nContent-Range: bytes 0-${data.size - 1}/${data.size}\r\n" +
+                        "ETag: \"v1\"\r\nContent-Length: ${data.size}\r\nConnection: close\r\n\r\n").toByteArray())
+                    out.write(data)
+                    out.flush()
+                    true
+                }
             }
         }
         val (goodSrv, stopGood) = startServer(data)
@@ -1163,6 +1173,7 @@ class DownloaderParallelTest {
             assertTrue(Downloader.downloadCandidates(badUrl, listOf(badUrl, goodUrl), dest, true, sha, null))
             assertArrayEquals(data, dest.readBytes())
         } finally {
+            rangeSeen.countDown()
             stopBad()
             stopGood()
         }
@@ -1213,15 +1224,24 @@ class DownloaderParallelTest {
         val sha = sha256(data)
         val fullGets = AtomicInteger(0)
         val rangeGets = AtomicInteger(0)
+        val rangeSeen = CountDownLatch(1)
         val (srv, stop) = startServer(data) { socket, req ->
             if (req.range != null) {
                 rangeGets.incrementAndGet()
+                rangeSeen.countDown()
                 val out = socket.getOutputStream()
                 out.write("HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".toByteArray())
                 out.flush()
                 true
+            } else if (fullGets.incrementAndGet() == 1) {
+                val out = socket.getOutputStream()
+                val headers = "HTTP/1.1 200 OK\r\nAccept-Ranges: bytes\r\nETag: \"v1\"\r\nContent-Length: ${data.size}\r\nConnection: close\r\n\r\n"
+                out.write(headers.toByteArray())
+                out.flush()
+                rangeSeen.await(5, TimeUnit.SECONDS)
+                runCatching { out.write(data); out.flush() }
+                true
             } else {
-                fullGets.incrementAndGet()
                 false
             }
         }
@@ -1233,6 +1253,7 @@ class DownloaderParallelTest {
             assertTrue("expected at least one range 404", rangeGets.get() >= 1)
             assertEquals("expected initial GET plus full-GET fallback", 2, fullGets.get())
         } finally {
+            rangeSeen.countDown()
             stop()
         }
     }
