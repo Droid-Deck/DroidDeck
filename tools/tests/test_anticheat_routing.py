@@ -158,8 +158,19 @@ class AntiCheatRoutingTest(unittest.TestCase):
         tool = self.tool("DroidDeck-Proton-11.0-1-x86_64")
         self.runtime("Proton EasyAntiCheat Runtime", "easyanticheat_x64.so")
         for program in (link / "game.exe", link / "Binaries/Win64/game.exe"):
+            self.record.unlink(missing_ok=True)
             result, routed = self.launch(extra={"STEAM_COMPAT_INSTALL_PATH": ""}, program=program)
             self.assertEqual(routed["argv"][1], str(tool / "proton"))
+            self.assertIn(program.name, routed["argv"][-1])
+
+    def test_a_nested_program_finds_a_battleye_folder_at_the_game_root(self):
+        self.file("BattlEye/BEClient_x64.so")
+        (self.game / "Binaries/Win64").mkdir(parents=True)
+        tool = self.tool("DroidDeck-Proton-11.0-1-x86_64")
+        self.runtime("Proton BattlEye Runtime", "beclient_x64.so")
+        result, routed = self.launch(extra={"STEAM_COMPAT_INSTALL_PATH": ""},
+                                     program=self.game / "Binaries/Win64/game.exe")
+        self.assertEqual(routed["argv"][1], str(tool / "proton"))
 
     def test_a_relative_program_path_finds_anti_cheat_files_at_its_game_root(self):
         self.file("EasyAntiCheat/Settings.json")

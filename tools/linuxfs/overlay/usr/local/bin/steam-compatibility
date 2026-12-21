@@ -337,8 +337,9 @@ dd_x86_64_proton() {
 
 dd_anticheat_find() {
   if [ -n "${3:-}" ]; then
-    find "$1" -maxdepth "$2" \\( -ipath "$1/easyanticheat/settings.json" -o -not -path "$1/*/*" \\( -iname 'easyanticheat_x64.so' \\
-      -o -iname 'beclient_x64.so' -o -iname 'beservice_x64.exe' \\) \\) -print 2>/dev/null
+    find "$1" -maxdepth "$2" \\( -ipath "$1/easyanticheat/settings.json" -o -ipath "$1/easyanticheat/easyanticheat_x64.so" \\
+      -o -ipath "$1/battleye/beclient_x64.so" -o -ipath "$1/battleye/beservice_x64.exe" \\
+      -o -not -path "$1/*/*" \\( -iname 'easyanticheat_x64.so' -o -iname 'beclient_x64.so' -o -iname 'beservice_x64.exe' \\) \\) -print 2>/dev/null
     return
   fi
   find "$1" -maxdepth "$2" \\( -ipath '*/easyanticheat/settings.json' -o -iname 'easyanticheat_x64.so' \\
@@ -352,16 +353,21 @@ dd_anticheat() {
   if [ ! -d "$game" ] || [ "$game" = / ]; then
     game=$(dirname -- "${1:-}")
     [ -d "$game" ] && [ "$game" != / ] || return 0
-    game=$(cd -P -- "$game" 2>/dev/null && pwd -P) || return 0
-    markers=$(dd_anticheat_find "$game" 5)
-    while [ -z "$markers" ] && [ "$up" -lt 3 ]; do
-      game=$(dirname -- "$game")
-      case $game in
-        / | "$HOME" | */steamapps | */steamapps/common | */drive_c) break ;;
-      esac
-      up=$((up + 1))
-      markers=$(dd_anticheat_find "$game" 2 root)
-    done
+    game=$(CDPATH= cd -P -- "$game" 2>/dev/null && pwd -P) || return 0
+    case $game in
+      / | "$HOME" | */steamapps | */steamapps/common | */drive_c) markers=$(dd_anticheat_find "$game" 2 root) ;;
+      *)
+        markers=$(dd_anticheat_find "$game" 5)
+        while [ -z "$markers" ] && [ "$up" -lt 3 ]; do
+          game=$(dirname -- "$game")
+          case $game in
+            / | "$HOME" | */steamapps | */steamapps/common | */drive_c) break ;;
+          esac
+          up=$((up + 1))
+          markers=$(dd_anticheat_find "$game" 2 root)
+        done
+        ;;
+    esac
   else
     markers=$(dd_anticheat_find "$game" 5)
   fi
