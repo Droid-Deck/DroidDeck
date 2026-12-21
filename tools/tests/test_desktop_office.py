@@ -110,8 +110,9 @@ class DesktopOfficeTest(unittest.TestCase):
     def test_missing_language_after_runtime_upgrade_restores_the_setup_action(self):
         selected = [*self.ns["PACKAGES"], "libreoffice-l10n-zh-cn"]
         (self.state / 'office.packages').write_text('\n'.join(selected))
+        (self.state / 'packages.txt').write_text('\n'.join(selected))
         ns = runpy.run_path(str(SCRIPT))['installed'].__globals__
-        ns.update(STATE=self.state, APT=self.apt, available=lambda: True)
+        ns.update(STATE=self.state, APT=self.apt, RESTORE=self.root / 'autostart', available=lambda: True)
         missing = ''.join(name + '\tinstalled\n' for name in selected[:-1])
         with patch.object(Path, 'is_file', return_value=True), patch.object(subprocess, 'run') as query:
             query.return_value = subprocess.CompletedProcess([], 0, stdout=missing)
@@ -119,6 +120,19 @@ class DesktopOfficeTest(unittest.TestCase):
             self.assertTrue(self.entry.exists())
             self.assertIn(selected[-1], query.call_args.args[0])
             query.return_value.stdout += selected[-1] + '\tinstalled\n'
+            ns['refresh']()
+            self.assertFalse(self.entry.exists())
+
+    def test_installed_but_unrecorded_selection_keeps_the_setup_entry(self):
+        selected = self.ns["PACKAGES"]
+        (self.state / 'office.packages').write_text('\n'.join(selected))
+        (self.state / 'packages.txt').write_text('\n'.join(selected[:-1]))
+        ns = runpy.run_path(str(SCRIPT))['installed'].__globals__
+        ns.update(STATE=self.state, APT=self.apt, RESTORE=self.root / 'autostart', available=lambda: True)
+        with patch.object(Path, 'is_file', return_value=True), patch.dict(ns, configured=lambda names: True):
+            ns['refresh']()
+            self.assertTrue(self.entry.exists())
+            (self.apt / 'system-manual.txt').write_text(selected[-1] + '\n')
             ns['refresh']()
             self.assertFalse(self.entry.exists())
 
@@ -148,6 +162,37 @@ class DesktopOfficeTest(unittest.TestCase):
         self.ns["refresh"]()
         self.assertTrue(self.entry.is_symlink())
         self.assertEqual(self.ns["ENTRY"], target.read_text())
+
+    def test_user_entry_saved_during_retirement_survives(self):
+        self.ns['refresh']()
+        self.ns['installed'] = lambda: True
+        read = Path.read_bytes
+        def edit_after_read(path):
+            data = read(path)
+            if path == self.entry and data == self.ns['ENTRY'].encode():
+                replacement = self.root / 'custom'
+                replacement.write_text("personal launcher")
+                replacement.replace(self.entry)
+            return data
+        with patch.object(Path, 'read_bytes', edit_after_read):
+            self.ns['refresh']()
+        self.assertEqual('personal launcher', self.entry.read_text())
+        self.assertEqual([self.entry], list(self.entry.parent.iterdir()))
+
+    def test_competing_edits_are_preserved_when_restoring_a_claimed_entry(self):
+        self.ns['refresh']()
+        self.ns['installed'] = lambda: True
+        rename = Path.rename
+        def replace_twice(source, claimed):
+            source.write_text('first edit')
+            rename(source, claimed)
+            source.write_text('later edit')
+        with patch.object(Path, 'rename', replace_twice), patch('sys.stderr') as log:
+            self.ns['refresh']()
+        self.assertEqual('later edit', self.entry.read_text())
+        saved, = self.entry.parent.glob('.office-*/launcher')
+        self.assertEqual('first edit', saved.read_text())
+        self.assertIn(str(saved), str(log.write.call_args_list))
 
     def test_cancel_does_not_start_a_terminal_or_query_apt(self):
         self.ns["refresh"]()
@@ -213,7 +258,7 @@ class DesktopOfficeTest(unittest.TestCase):
         with patch.object(subprocess, 'run', side_effect=apt):
             self.assertNotEqual(0, self.ns["packages"]())
             self.ns['installed'] = runpy.run_path(str(SCRIPT))['installed']
-            self.ns['installed'].__globals__.update(STATE=self.state)
+            self.ns['installed'].__globals__.update(STATE=self.state, APT=self.apt, RESTORE=self.root / 'autostart')
             with patch.object(Path, "is_file", return_value=True):
                 self.assertFalse(self.ns["installed"]())
             self.ns["refresh"]()

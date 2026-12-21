@@ -70,14 +70,14 @@ class AptRememberTest(unittest.TestCase):
         self.run_remember()
         self.assertEqual("vlc\n", (self.state / "packages.txt").read_text())
 
-    def restore(self, wanted, approved=None, pending=None, fail=False, before_restore=""):
+    def restore(self, wanted, approved=None, pending=None, fail=False, before_restore="", expect_status=0):
         self.state.mkdir(exist_ok=True)
         bindir = self.top / "bin"
         for name, text in {
                 "sudo": before_restore + '\nexec "$@"',
                 "apt-cache": "exit 0",
                 "apt-get": ('echo "$*" >> "$REPORT"\n'
-                            'case "$*" in *--no-remove*) exit "$FAIL_OFFICE" ;; esac'),
+                            'case "$*" in *--no-remove*libreoffice-*) exit "$FAIL_OFFICE" ;; esac'),
                 "droiddeck-text": 'echo "$1"', "notify-send": "exit 0"}.items():
             path = bindir / name
             path.write_text("#!/bin/bash\n" + text + "\n")
@@ -96,7 +96,7 @@ class AptRememberTest(unittest.TestCase):
         script = script.replace("/usr/local/bin/sudo", "sudo")
         report = self.top / "requests"
         env = dict(os.environ, PATH=f"{bindir}:{os.environ['PATH']}", REPORT=str(report), FAIL_OFFICE=str(int(fail)))
-        subprocess.run(["bash", "-c", script], env=env, check=True, timeout=10)
+        self.assertEqual(expect_status, subprocess.run(["bash", "-c", script], env=env, timeout=10).returncode)
         return report.read_text().splitlines() if report.exists() else []
 
     def test_restore_keeps_the_office_plan_scoped_to_selected_manual_packages(self):
@@ -116,6 +116,15 @@ class AptRememberTest(unittest.TestCase):
         self.restore("libreoffice-kf6\n", approved="libreoffice-kf6\n", fail=True)
         self.assertEqual("previous", (self.state / "restored").read_text().strip())
 
+    def test_office_conflict_does_not_skip_unrelated_apps_or_claim_success(self):
+        calls = self.restore("editor\nlibreoffice-calc\npaint\n", approved="libreoffice-calc\n", fail=True)
+        self.assertEqual(["update",
+                          "install -y --no-remove --no-upgrade --no-install-recommends libreoffice-calc",
+                          "install -y --no-remove --no-upgrade --no-install-recommends editor paint"], calls)
+        self.assertEqual("previous", (self.state / "restored").read_text().strip())
+        self.assertFalse((self.state / "attempted").exists())
+        self.assertEqual("editor\nlibreoffice-calc\npaint\n", (self.state / "packages.txt").read_text())
+
     def test_last_retry_holds_snapshot_until_the_package_transaction_finishes(self):
         self.state.mkdir()
         (self.state / "tries").write_text("new 2\n")
@@ -123,8 +132,8 @@ class AptRememberTest(unittest.TestCase):
         # Invoke the real remember hook after reading wanted, before the second read under sudo.
         commands = self.restore("old-app\nlibreoffice-calc\n", approved="libreoffice-calc\n", fail=True,
                                 before_restore=f'unset DROIDDECK_APT_RESTORING; bash "{self.script}"')
-        self.assertNotIn("install -y old-app", commands)
-        self.assertIn("libreoffice-calc", commands[-1])
+        self.assertIn("libreoffice-calc", commands[-2])
+        self.assertEqual("install -y --no-remove --no-upgrade --no-install-recommends old-app", commands[-1])
         self.assertEqual("old-app\nlibreoffice-calc\n", (self.state / "packages.txt").read_text())
         self.assertEqual("new", (self.state / "attempted").read_text().strip())
         self.run_remember()
@@ -144,6 +153,21 @@ class AptRememberTest(unittest.TestCase):
         self.assertEqual("new", (self.state / "attempted").read_text().strip())
         backup, = self.state.glob("failed-restore.*")
         self.assertEqual("vlc\n", (backup / "packages.txt").read_text())
+
+    def test_failed_snapshot_can_retry_packages_on_the_next_boot(self):
+        self.state.mkdir()
+        (self.state / "tries").write_text("new 2\n")
+        cp = self.top / "bin/cp"
+        cp.write_text("#!/bin/sh\nexit 1\n")
+        cp.chmod(0o755)
+        self.restore("libreoffice-kf6\n", approved="libreoffice-kf6\n", fail=True, expect_status=1)
+        self.assertFalse((self.state / "attempted").exists())
+        self.assertEqual("previous\n", (self.state / "restored").read_text())
+        self.assertEqual("libreoffice-kf6\n", (self.state / "packages.txt").read_text())
+        cp.unlink()
+        (self.top / "requests").unlink()
+        self.assertIn("libreoffice-kf6", self.restore("libreoffice-kf6\n")[-1])
+        self.assertEqual("new\n", (self.state / "restored").read_text())
 
 
 if __name__ == "__main__":

@@ -54,7 +54,7 @@ def installed():
             and (program / "libvclplug_kf6lo.so").is_file()):
         return False
     selected = contents(STATE / "office.packages").splitlines()
-    return not selected or configured(selected)
+    return not selected or recorded(selected)
 
 
 def available():
@@ -101,11 +101,38 @@ def publish(path, text, replace=False):
         temporary.unlink(missing_ok=True)
 
 
+def retire(entry):
+    # A desktop editor can replace the pathname after the initial check.
+    try:
+        if entry.is_symlink() or not entry.is_file() or entry.read_bytes() != ENTRY.encode():
+            return
+    except FileNotFoundError:
+        return
+    holding = Path(tempfile.mkdtemp(prefix=".office-", dir=entry.parent))
+    claimed = holding / "launcher"
+    try:
+        try:
+            entry.rename(claimed)
+        except FileNotFoundError:
+            return
+        if not claimed.is_symlink() and claimed.is_file() and claimed.read_bytes() == ENTRY.encode():
+            claimed.unlink()
+        else:
+            rename_new(claimed, entry)
+    except OSError:
+        if os.path.lexists(claimed):
+            print(f"Preserved competing Office launcher at {claimed}", file=sys.stderr)
+        else:
+            raise
+    finally:
+        if not os.path.lexists(claimed):
+            holding.rmdir()
+
+
 def refresh():
     entry = entry_path()
     if not available() or installed():
-        if entry.is_file() and not entry.is_symlink() and entry.read_bytes() == ENTRY.encode():
-            entry.unlink()
+        retire(entry)
         return
     entry.parent.mkdir(parents=True, exist_ok=True)
     if entry.exists() or entry.is_symlink():

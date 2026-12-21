@@ -10,7 +10,7 @@ flock -n 9 || exit 0
 [ "$(cat "$state/restored" 2>/dev/null)" = "$runtime" ] && exit 0
 [ "$(cat "$state/attempted" 2>/dev/null)" = "$runtime" ] && exit 0
 tries=$(cat "$state/tries" 2>/dev/null)
-exhausted() {
+save_recovery() {
   # A later APT operation can now replace the live inventory. Preserve the inputs for manual recovery.
   local recovery part
   recovery=$(mktemp -d "$state/failed-restore.XXXXXXXX") || return 1
@@ -19,6 +19,13 @@ exhausted() {
   done
   printf 'Restore inputs saved to %s\n' "$recovery" >> "$log"
   echo "$runtime" > "$state/attempted"
+}
+exhausted() {
+  save_recovery && return 0
+  # Keep the inventory protected, but allow another real restore after a failed backup.
+  echo "$runtime 2" > "$state/tries"
+  printf 'Could not preserve restore inputs. Will retry packages at next login.\n' >> "$log"
+  return 1
 }
 count=0
 [ "${tries% *}" = "$runtime" ] && count=${tries##* }
@@ -68,15 +75,20 @@ for p in "${wanted[@]}"; do
     found+=("$p")
   fi
 done
-# Resolve Office first so the generic transaction cannot pull it in with recommendations.
+# A rejected Office plan must not skip independent applications.
+limits=(--no-remove --no-upgrade --no-install-recommends)
+remaining=()
 if [ ${#office[@]} -gt 0 ]; then
-  DEBIAN_FRONTEND=noninteractive apt-get install -y --no-remove --no-upgrade --no-install-recommends "${office[@]}" || exit 1
+  DEBIAN_FRONTEND=noninteractive apt-get install -y "${limits[@]}" "${office[@]}" || remaining=("${limits[@]}")
 fi
-if [ ${#found[@]} -gt 0 ]; then DEBIAN_FRONTEND=noninteractive apt-get install -y "${found[@]}" || exit 1; fi
+if [ ${#found[@]} -gt 0 ]; then
+  DEBIAN_FRONTEND=noninteractive apt-get install -y "${remaining[@]}" "${found[@]}" || exit 1
+fi
 if [ ${#unknown[@]} -gt 0 ]; then
   printf 'not in any source: %s\n' "${unknown[*]}"
   exit 1
 fi
+[ ${#remaining[@]} -eq 0 ] || exit 1
 ROOT
 } >> "$log" 2>&1
 if [ "$ok" = 1 ]; then
