@@ -6,25 +6,38 @@ import android.os.BatteryManager
 import android.util.Log
 import com.droiddeck.launcher.core.SessionPart
 import java.io.File
+import java.nio.file.Files
+import java.nio.file.LinkOption
+import java.nio.file.attribute.BasicFileAttributes
+import java.nio.file.attribute.FileTime
+import java.util.concurrent.atomic.AtomicInteger
 import kotlin.math.abs
 
 class BatteryComponent(val dir: File, private val vpowerDir: File) : SessionPart() {
+    private data class Written(
+        val text: String,
+        val size: Long,
+        val modified: FileTime,
+        val fileKey: Any?,
+    )
+
     @Volatile private var running = false
+    private val cacheEpoch = AtomicInteger(0)
+    private var observedEpoch = -1
     private var thread: Thread? = null
     private val runtimeEstimator = BatteryRuntimeEstimator()
     private var lastDischarging: Boolean? = null
     private val writeLock = Any()
-    private val lastWritten = HashMap<File, String>()
+    private val lastWritten = HashMap<File, Written>()
     private var ueventDirty = true
+    internal var diskWrites = 0
+        private set
     private val batDir = File(dir, "BAT1")
     private val modelName = android.os.Build.MODEL.replace(' ', '_')
     private val manufacturer = android.os.Build.MANUFACTURER.replace(' ', '_')
 
     override fun start() {
-        synchronized(writeLock) {
-            lastWritten.clear()
-            ueventDirty = true
-        }
+        cacheEpoch.incrementAndGet()
         File(dir, "BAT0").deleteRecursively()
         running = true
         write()
@@ -39,17 +52,21 @@ class BatteryComponent(val dir: File, private val vpowerDir: File) : SessionPart
 
     override fun stop() {
         running = false
+        cacheEpoch.incrementAndGet()
         thread?.interrupt()
         thread = null
-        synchronized(writeLock) {
-            lastWritten.clear()
-            ueventDirty = true
-        }
         for (name in VPOWER_FILES) File(vpowerDir, name).delete()
     }
 
     internal fun write() = synchronized(writeLock) {
+        if (!running) return@synchronized
         val ctx = app() ?: return@synchronized
+        val epoch = cacheEpoch.get()
+        if (epoch != observedEpoch) {
+            lastWritten.clear()
+            ueventDirty = true
+            observedEpoch = epoch
+        }
         try {
             val bm = ctx.getSystemService(BatteryManager::class.java)
             val sticky: Intent? = ctx.registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
@@ -91,6 +108,7 @@ class BatteryComponent(val dir: File, private val vpowerDir: File) : SessionPart
                 pct <= 15 -> "Low"
                 else -> "Normal"
             }
+            if (!running) return@synchronized
             if (!batDir.isDirectory) batDir.mkdirs()
             val attrs = linkedMapOf(
                 "type" to "Battery",
@@ -120,16 +138,19 @@ class BatteryComponent(val dir: File, private val vpowerDir: File) : SessionPart
                 "scope" to "System",
             )
             for ((k, v) in attrs) {
+                if (!running) return@synchronized
                 if (put(File(batDir, k), v + "\n")) ueventDirty = true
             }
+            if (!running) return@synchronized
             val ueventFile = File(batDir, "uevent")
-            if (ueventDirty || !ueventFile.isFile) {
+            if (ueventDirty || !matchesCached(ueventFile, lastWritten[ueventFile])) {
                 ueventDirty = true
                 val uevent = StringBuilder("POWER_SUPPLY_NAME=BAT1\n")
                 for ((k, v) in attrs) uevent.append("POWER_SUPPLY_").append(k.uppercase()).append('=').append(v).append('\n')
                 put(ueventFile, uevent.toString())
                 ueventDirty = false
             }
+            if (!running) return@synchronized
             val plugged = (sticky?.getIntExtra(BatteryManager.EXTRA_PLUGGED, 0) ?: 0) != 0
             if (!vpowerDir.isDirectory) vpowerDir.mkdirs()
             val vpower = linkedMapOf(
@@ -139,19 +160,42 @@ class BatteryComponent(val dir: File, private val vpowerDir: File) : SessionPart
                 "secs_until_battery_full" to (if (timeToFullS > 0) timeToFullS else -1L).toString(),
                 "secs_until_shutdown_request" to (if (timeToEmptyS > 0) timeToEmptyS else -1L).toString(),
             )
-            for ((k, v) in vpower) put(File(vpowerDir, k), v + "\n")
+            for ((k, v) in vpower) {
+                if (!running) return@synchronized
+                put(File(vpowerDir, k), v + "\n")
+            }
         } catch (t: Throwable) {
             Log.w(TAG, "battery: could not write", t)
         }
     }
 
+    private fun readAttrs(target: File): BasicFileAttributes? = try {
+        Files.readAttributes(target.toPath(), BasicFileAttributes::class.java, LinkOption.NOFOLLOW_LINKS)
+    } catch (_: Throwable) {
+        null
+    }
+
+    private fun matchesCached(target: File, cached: Written?): Boolean {
+        if (cached == null) return false
+        val attrs = readAttrs(target) ?: return false
+        if (!attrs.isRegularFile) return false
+        if (attrs.size() != cached.size || attrs.lastModifiedTime() != cached.modified) return false
+        val key = attrs.fileKey()
+        return cached.fileKey == null || key == cached.fileKey
+    }
+
     private fun put(target: File, text: String): Boolean {
-        if (lastWritten[target] == text && target.isFile) return false
+        val cached = lastWritten[target]
+        if (cached != null && cached.text == text && matchesCached(target, cached)) return false
         lastWritten.remove(target)
         val tmp = File(target.parentFile, "." + target.name + ".tmp")
         tmp.writeText(text)
         if (!tmp.renameTo(target)) { target.writeText(text); tmp.delete() }
-        lastWritten[target] = text
+        diskWrites++
+        val attrs = readAttrs(target)
+        if (attrs != null && attrs.isRegularFile) {
+            lastWritten[target] = Written(text, attrs.size(), attrs.lastModifiedTime(), attrs.fileKey())
+        }
         return true
     }
 

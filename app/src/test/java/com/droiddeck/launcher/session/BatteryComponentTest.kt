@@ -92,19 +92,29 @@ class BatteryComponentTest {
         assertEquals("50.00", File(vpower, "battery_percent").readText().trim())
     }
 
+    private fun snapshot(file: File): Pair<java.nio.file.attribute.FileTime, Any?> {
+        val attrs = java.nio.file.Files.readAttributes(
+            file.toPath(),
+            java.nio.file.attribute.BasicFileAttributes::class.java,
+            java.nio.file.LinkOption.NOFOLLOW_LINKS,
+        )
+        return attrs.lastModifiedTime() to attrs.fileKey()
+    }
+
     @Test fun unchangedTicksSkipRewritingIdenticalFiles() {
         val supplies = tmp.newFolder("power_supply")
         val vpower = tmp.newFolder("vpower")
         start(supplies, vpower, -2_000_000L)
         val bat1 = File(supplies, "BAT1")
         val files = bat1.listFiles()!!.toList() + vpower.listFiles()!!.toList()
-        val sentinel = 1_000_000_000L
-        files.forEach { assertTrue(it.setLastModified(sentinel)) }
+        val before = files.associateWith(::snapshot)
+        val writesBefore = battery!!.diskWrites
 
         battery!!.write()
 
+        assertEquals(writesBefore, battery!!.diskWrites)
         files.forEach { f ->
-            assertEquals("unchanged file ${f.name} should not be rewritten", sentinel, f.lastModified())
+            assertEquals("unchanged file ${f.name} should not be rewritten", before[f], snapshot(f))
         }
     }
 
@@ -113,8 +123,8 @@ class BatteryComponentTest {
         val vpower = tmp.newFolder("vpower")
         start(supplies, vpower, -2_000_000L, level = 50)
         val bat1 = File(supplies, "BAT1")
-        val sentinel = 1_000_000_000L
-        (bat1.listFiles()!!.toList() + vpower.listFiles()!!.toList()).forEach { assertTrue(it.setLastModified(sentinel)) }
+        val before = (bat1.listFiles()!!.toList() + vpower.listFiles()!!.toList()).associateWith(::snapshot)
+        val writesBefore = battery!!.diskWrites
 
         val present = File(bat1, "present")
         assertTrue(present.delete())
@@ -127,16 +137,17 @@ class BatteryComponentTest {
 
         battery!!.write()
 
+        assertTrue(battery!!.diskWrites > writesBefore)
         assertEquals("49", File(bat1, "capacity").readText().trim())
         assertEquals("49.00", File(vpower, "battery_percent").readText().trim())
         assertEquals("1", present.readText().trim())
-        assertNotEquals(sentinel, File(bat1, "capacity").lastModified())
-        assertNotEquals(sentinel, File(bat1, "uevent").lastModified())
-        assertNotEquals(sentinel, File(vpower, "battery_percent").lastModified())
-        assertEquals(sentinel, File(bat1, "type").lastModified())
-        assertEquals(sentinel, File(bat1, "model_name").lastModified())
-        assertEquals(sentinel, File(bat1, "manufacturer").lastModified())
-        assertEquals(sentinel, File(vpower, "ac_status").lastModified())
+        assertNotEquals(before[File(bat1, "capacity")], snapshot(File(bat1, "capacity")))
+        assertNotEquals(before[File(bat1, "uevent")], snapshot(File(bat1, "uevent")))
+        assertNotEquals(before[File(vpower, "battery_percent")], snapshot(File(vpower, "battery_percent")))
+        assertEquals(before[File(bat1, "type")], snapshot(File(bat1, "type")))
+        assertEquals(before[File(bat1, "model_name")], snapshot(File(bat1, "model_name")))
+        assertEquals(before[File(bat1, "manufacturer")], snapshot(File(bat1, "manufacturer")))
+        assertEquals(before[File(vpower, "ac_status")], snapshot(File(vpower, "ac_status")))
     }
 
     @Test fun failedUeventWriteRetriesOnNextUnchangedTick() {
@@ -168,9 +179,52 @@ class BatteryComponentTest {
         assertTrue(uevent.readText().contains("POWER_SUPPLY_CAPACITY=49\n"))
 
         // Once recovered, a further unchanged tick skips rewriting uevent.
-        val sentinel = 1_000_000_000L
-        assertTrue(uevent.setLastModified(sentinel))
+        val before = snapshot(uevent)
+        val writesBefore = battery!!.diskWrites
         battery!!.write()
-        assertEquals(sentinel, uevent.lastModified())
+        assertEquals(writesBefore, battery!!.diskWrites)
+        assertEquals(before, snapshot(uevent))
+    }
+
+    @Test fun outOfBandEditsAreDetectedAndRepairedOnNextUnchangedTick() {
+        val supplies = tmp.newFolder("power_supply")
+        val vpower = tmp.newFolder("vpower")
+        start(supplies, vpower, -2_000_000L, level = 50)
+        val bat1 = File(supplies, "BAT1")
+        val acStatus = File(vpower, "ac_status")
+        val capacity = File(bat1, "capacity")
+        val uevent = File(bat1, "uevent")
+        assertEquals("Disconnected", acStatus.readText().trim())
+
+        // Simulate an in-place guest/external edit of ac_status and an atomic replacement of capacity.
+        acStatus.writeText("Connected\n")
+        val replacement = File(bat1, ".external-capacity.tmp")
+        replacement.writeText("12\n")
+        assertTrue(replacement.renameTo(capacity))
+
+        battery!!.write()
+
+        assertEquals("Disconnected", acStatus.readText().trim())
+        assertEquals("50", capacity.readText().trim())
+        assertTrue(uevent.readText().contains("POWER_SUPPLY_CAPACITY=50\n"))
+
+        // Simulate an external edit to uevent alone; next unchanged tick repairs uevent too.
+        uevent.writeText("POWER_SUPPLY_NAME=BAT1\nPOWER_SUPPLY_CAPACITY=12\n")
+        battery!!.write()
+        assertTrue(uevent.readText().contains("POWER_SUPPLY_CAPACITY=50\n"))
+    }
+
+    @Test fun stoppedComponentSkipsLateWrites() {
+        val supplies = tmp.newFolder("power_supply")
+        val vpower = tmp.newFolder("vpower")
+        start(supplies, vpower, -2_000_000L, level = 50)
+        battery!!.stop()
+        val writesAfterStop = battery!!.diskWrites
+        assertFalse(File(vpower, "ac_status").exists())
+
+        battery!!.write()
+
+        assertEquals(writesAfterStop, battery!!.diskWrites)
+        assertFalse(File(vpower, "ac_status").exists())
     }
 }
