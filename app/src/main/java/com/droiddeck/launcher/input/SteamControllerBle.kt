@@ -30,7 +30,11 @@ class SteamControllerBle(private val context: Context, router: InputRouter? = nu
     private val thread = HandlerThread("steam-controller-ble").apply { start() }
     private val handler = Handler(thread.looper)
     private val outputReports = mutableMapOf<Int, UUID>()
-    private val queuedWrites = ArrayDeque<Pair<UUID, ByteArray?>>()
+    private val queuedWrites = ArrayDeque<OutputWrite>()
+    private data class OutputWrite(val uuid: UUID, val value: ByteArray?, val kind: OutputKind = OutputKind.OTHER)
+    internal enum class OutputKind { OTHER, NATIVE_RUMBLE, FALLBACK_RUMBLE;
+        val retry get() = this != FALLBACK_RUMBLE
+    }
     private var gatt: BluetoothGatt? = null
     private var running = false
     private var input: UUID? = null
@@ -292,20 +296,24 @@ class SteamControllerBle(private val context: Context, router: InputRouter? = nu
             outputSequence = ByteBuffer.wrap(output, 0, 8).order(ByteOrder.LITTLE_ENDIAN).long
             val report = output.copyOfRange(9, output.size)
             val feature = output[8] != 0.toByte()
-            if (!feature && report.firstOrNull() == RUMBLE_REPORT.toByte()) lastNativeRumble = SystemClock.uptimeMillis()
-            sendOutputReport(feature, report)
+            val kind = if (!feature && report.firstOrNull() == RUMBLE_REPORT.toByte()) OutputKind.NATIVE_RUMBLE else OutputKind.OTHER
+            sendOutputReport(feature, report, kind)
         }
         val request = FakeInputWriter.readTritonFeatureRequest(SLOT)
         if (request != 0L && request != featureRead) {
             featureRead = request
-            queuedWrites.addLast(REPORT to null)
+            queuedWrites.addLast(OutputWrite(REPORT, null))
             writeNextOutput()
         }
         val now = SystemClock.uptimeMillis()
-        if (now < fallbackRumbleUntil && now >= nextFallbackRumble &&
-            now - lastNativeRumble >= RUMBLE_TIMEOUT_MS && !outputWritePending && queuedWrites.isEmpty()) {
-            sendOutputReport(false, fallbackRumbleReport)
-            nextFallbackRumble = now + RUMBLE_RESEND_MS
+        if (fallbackRumbleAllowed(now, fallbackRumbleUntil, nextFallbackRumble, lastNativeRumble) &&
+            !outputWritePending && queuedWrites.isEmpty()) {
+            if (!PadBridge.nativeSteamControllerPrimary() || PadBridge.anyGuestControllerConnected()) {
+                fallbackRumbleUntil = 0L
+            } else {
+                sendOutputReport(false, fallbackRumbleReport, OutputKind.FALLBACK_RUMBLE)
+                nextFallbackRumble = now + RUMBLE_RESEND_MS
+            }
         }
         handler.postDelayed(::pollOutput, OUTPUT_POLL_MS)
     }
@@ -319,7 +327,7 @@ class SteamControllerBle(private val context: Context, router: InputRouter? = nu
         writeNextOutput()
     }
 
-    private fun sendOutputReport(feature: Boolean, report: ByteArray) {
+    private fun sendOutputReport(feature: Boolean, report: ByteArray, kind: OutputKind = OutputKind.OTHER) {
         if (report.size < 2) return
         val characteristic = if (feature) {
             REPORT
@@ -330,18 +338,19 @@ class SteamControllerBle(private val context: Context, router: InputRouter? = nu
                 return
             }
         }
-        enqueueOutput(characteristic, report.copyOfRange(1, report.size - 1))
+        enqueueOutput(characteristic, report.copyOfRange(1, report.size - 1), kind)
     }
 
-    private fun enqueueOutput(characteristic: UUID, value: ByteArray?) {
-        queuedWrites.addLast(characteristic to value)
+    private fun enqueueOutput(characteristic: UUID, value: ByteArray?, kind: OutputKind = OutputKind.OTHER) {
+        queuedWrites.addLast(OutputWrite(characteristic, value, kind))
         writeNextOutput()
     }
 
     private fun writeNextOutput() = withSlot {
         if (outputWritePending) return@withSlot
         val g = gatt ?: return@withSlot
-        val (uuid, value) = queuedWrites.pollFirst() ?: return@withSlot
+        val write = queuedWrites.pollFirst() ?: return@withSlot
+        val (uuid, value, kind) = write
         val characteristic = g.getService(SERVICE)?.getCharacteristic(uuid)
         if (characteristic == null) {
             Log.w(TAG, "BLE output characteristic $uuid disappeared")
@@ -351,7 +360,7 @@ class SteamControllerBle(private val context: Context, router: InputRouter? = nu
             if (g.readCharacteristic(characteristic)) {
                 outputWritePending = true
             } else {
-                queuedWrites.addFirst(uuid to null)
+                queuedWrites.addFirst(write)
                 handler.postDelayed(::writeNextOutput, OUTPUT_RETRY_MS)
             }
             return@withSlot
@@ -362,9 +371,12 @@ class SteamControllerBle(private val context: Context, router: InputRouter? = nu
         characteristic.value = value
         @Suppress("DEPRECATION")
         if (!g.writeCharacteristic(characteristic)) {
-            queuedWrites.addFirst(uuid to value)
-            handler.postDelayed(::writeNextOutput, OUTPUT_RETRY_MS)
+            if (kind.retry) {
+                queuedWrites.addFirst(write)
+                handler.postDelayed(::writeNextOutput, OUTPUT_RETRY_MS)
+            }
         } else {
+            if (kind == OutputKind.NATIVE_RUMBLE) lastNativeRumble = SystemClock.uptimeMillis()
             outputWritePending = true
         }
     }
@@ -389,6 +401,9 @@ class SteamControllerBle(private val context: Context, router: InputRouter? = nu
                 putShort(4, strong.coerceIn(0, 65535).toShort())
                 putShort(7, weak.coerceIn(0, 65535).toShort())
             }.array()
+
+        internal fun fallbackRumbleAllowed(now: Long, until: Long, next: Long, lastNative: Long): Boolean =
+            now < until && now >= next && now - lastNative >= RUMBLE_TIMEOUT_MS
 
         fun virtualRumble(strong: Int, weak: Int, durationMs: Long) {
             val owner = slotOwner ?: return

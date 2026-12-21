@@ -144,6 +144,12 @@ class RumbleComponent : SessionPart() {
     @Synchronized private fun play(effect: Effect, keepalive: Boolean = false) {
         val target = playing[effect.slot]
         if (target == null || effects[effect.slot] !== effect) return
+        if (target === nativeSteamMotors && !nativeSteamControllerActive()) {
+            target.cancel()
+            forget(effect.slot)
+            playing.remove(effect.slot)
+            return
+        }
         if (keepalive && effect.hold && effect.armed) effect.orphaned()?.let { why ->
             Log.i(TAG, "rumble: slot ${effect.slot} stopped, $why")
             target.cancel()

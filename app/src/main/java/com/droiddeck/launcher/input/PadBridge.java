@@ -222,10 +222,9 @@ public final class PadBridge {
     public static boolean acceptsGuestController(InputDevice device) {
         if (!isFromController(device)) return false;
         if (!nativeSteamControllerPrimary) return true;
-        // The paired BLE controller is published through its hidraw bridge; keep the handheld
-        // and any duplicate Android gamepad endpoint out of Steam's player order.
-        return (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q || device.isExternal())
-                && !(device.getVendorId() == 0x28de && device.getProductId() == 0x1303);
+        // Android's vendor/product IDs cannot distinguish a second physical controller from
+        // an endpoint of the paired BLE controller.
+        return Build.VERSION.SDK_INT < Build.VERSION_CODES.Q || device.isExternal();
     }
 
 
@@ -417,6 +416,7 @@ public final class PadBridge {
     }
 
     public synchronized void syncConnectedControllers(java.util.function.Predicate<InputDevice> accepts) {
+        reconcileGuestControllers();
         for (int deviceId : InputDevice.getDeviceIds()) {
             InputDevice device = InputDevice.getDevice(deviceId);
             if (!acceptsGuestController(device) || excluded.test(deviceId) || !accepts.test(device)) continue;
@@ -1305,7 +1305,23 @@ public final class PadBridge {
         publish();
     }
 
+    public synchronized void reconcileGuestControllers() {
+        if (!nativeSteamControllerPrimary) return;
+        for (int slot = 0; slot < SLOTS; slot++) {
+            if (slot < firstPlayerSlot()) {
+                if (owners[slot] != NO_CONTROLLER) free(slot);
+                continue;
+            }
+            int partner = partners[slot], owner = owners[slot];
+            if (partner != NO_CONTROLLER && !acceptsGuestController(InputDevice.getDevice(partner))) leave(slot, partner);
+            if (owner != NO_CONTROLLER && !acceptsGuestController(InputDevice.getDevice(owner))) leave(slot, owner);
+        }
+        if (!acceptsGuestController(InputDevice.getDevice(activeControllerId))) activeControllerId = NO_CONTROLLER;
+    }
+
     private int slotFor(InputDevice device) {
+        if (nativeSteamControllerPrimary && firstPlayerSlot() > 0 && owners[0] != NO_CONTROLLER)
+            reconcileGuestControllers();
         int id = device.getId();
         if (owners[0] == id || partners[0] == id) return 0;
         for (int slot = 1; slot < SLOTS; slot++) {

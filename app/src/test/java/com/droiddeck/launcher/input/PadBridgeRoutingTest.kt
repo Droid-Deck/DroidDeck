@@ -96,10 +96,10 @@ class PadBridgeRoutingTest {
         assertTrue(PadBridge.anyControllerConnected())
     }
 
-    @Test fun nativeSteamControllerAloneDoesNotExposeHandheldOrDuplicateAndroidPad() {
+    @Test fun nativeSteamControllerPrimarySuppressesOnlyHandheldControllers() {
         val internal = device(InputDevice.SOURCE_GAMEPAD, InputDevice.KEYBOARD_TYPE_NON_ALPHABETIC,
             name = "Odin Controller", external = false, vendor = 0x2020, product = 0x0111)
-        val duplicate = device(InputDevice.SOURCE_GAMEPAD, InputDevice.KEYBOARD_TYPE_NON_ALPHABETIC,
+        val sameModel = device(InputDevice.SOURCE_GAMEPAD, InputDevice.KEYBOARD_TYPE_NON_ALPHABETIC,
             name = "Steam Controller", external = true, vendor = 0x28de, product = 0x1303)
         val external = device(InputDevice.SOURCE_GAMEPAD, InputDevice.KEYBOARD_TYPE_NON_ALPHABETIC,
             name = "External pad", external = true, vendor = 0x045e, product = 0x028e)
@@ -107,16 +107,35 @@ class PadBridgeRoutingTest {
         PadBridge.setNativeSteamControllerPrimary(true)
         try {
             assertFalse(PadBridge.acceptsGuestController(internal))
-            assertFalse(PadBridge.acceptsGuestController(duplicate))
+            assertTrue(PadBridge.acceptsGuestController(sameModel))
             assertTrue(PadBridge.acceptsGuestController(external))
             val bridge = PadBridge(java.io.File(RuntimeEnvironment.getApplication().cacheDir, "native-route"))
             assertTrue(bridge.onKeyEvent(key(internal, KeyEvent.KEYCODE_BUTTON_A, KeyEvent.ACTION_DOWN)))
-            assertTrue(bridge.onKeyEvent(key(duplicate, KeyEvent.KEYCODE_BUTTON_A, KeyEvent.ACTION_DOWN)))
         } finally {
             PadBridge.setNativeSteamControllerPrimary(false)
         }
         assertTrue(PadBridge.acceptsGuestController(internal))
-        assertTrue(PadBridge.acceptsGuestController(duplicate))
+        assertTrue(PadBridge.acceptsGuestController(sameModel))
+    }
+
+    @Test fun existingStartupOwnerMovesOutOfReservedSlotZero() {
+        val bridge = PadBridge(java.io.File(RuntimeEnvironment.getApplication().cacheDir, "startup-native-route"))
+        bridge.setBuiltinPad(false)
+        val external = device(InputDevice.SOURCE_GAMEPAD, InputDevice.KEYBOARD_TYPE_NON_ALPHABETIC)
+        val slotFor = PadBridge::class.java.getDeclaredMethod("slotFor", InputDevice::class.java).apply { isAccessible = true }
+        PadBridge.setFirstSlot(0)
+        try {
+            assertEquals(0, slotFor.invoke(bridge, external))
+            PadBridge.setNativeSteamControllerPrimary(true)
+            PadBridge.setFirstSlot(1)
+            bridge.reconcileGuestControllers()
+            assertEquals(1, slotFor.invoke(bridge, external))
+            val next = device(InputDevice.SOURCE_GAMEPAD, InputDevice.KEYBOARD_TYPE_NON_ALPHABETIC)
+            assertEquals(2, slotFor.invoke(bridge, next))
+        } finally {
+            PadBridge.setFirstSlot(0)
+            PadBridge.setNativeSteamControllerPrimary(false)
+        }
     }
 
     @Test fun homeShortcutsIgnoreHomeFromSystemKeys() {

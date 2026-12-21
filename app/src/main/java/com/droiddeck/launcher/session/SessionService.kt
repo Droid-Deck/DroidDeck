@@ -1570,6 +1570,7 @@ class SessionService : Service() {
         val hiddenPad = SessionState.mode == MODE_STEAM && !builtinPad &&
             (nativeSteamControllerPrimary || !com.droiddeck.launcher.input.PadBridge.anyControllerConnected())
         com.droiddeck.launcher.input.PadBridge.setFirstSlot(if (hiddenPad) 1 else 0)
+        SessionState.padBridge?.reconcileGuestControllers()
         fakeInputDir.listFiles()?.forEach { file ->
             val node = Regex("event(\\d+)").matchEntire(file.name)?.groupValues?.get(1)?.toIntOrNull()
             if (file.name.startsWith(".uinput-") || (node != null && node >= FIRST_VIRTUAL_PAD) ||

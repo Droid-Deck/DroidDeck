@@ -380,6 +380,20 @@ class RumbleComponentTest {
         assertTrue(shadowOf(vibrator).isVibrating)
     }
 
+    @Test fun nativeHoldStopsAfterAnotherControllerBecomesEligible() {
+        val ble = FakeMotors()
+        var soleNativeController = true
+        rumble.nativeSteamMotors = ble
+        rumble.nativeSteamControllerActive = { soleNativeController }
+        effect(slot = 16, ms = RumbleComponent.HOLD_MS)
+        assertTrue(ble.vibrating)
+        soleNativeController = false
+        idle(RumbleComponent.KEEPALIVE_MS + 100)
+        assertFalse(ble.vibrating)
+        assertEquals(1, ble.played.size)
+        assertFalse(shadowOf(vibrator).isVibrating)
+    }
+
     @Test fun eachVrHandRumblesItsOwnJoyConAndNeverThePhone() {
         val left = FakeMotors()
         val right = FakeMotors()
