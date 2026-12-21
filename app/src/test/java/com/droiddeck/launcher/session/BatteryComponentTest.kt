@@ -196,11 +196,11 @@ class BatteryComponentTest {
         val uevent = File(bat1, "uevent")
         assertEquals("Disconnected", acStatus.readText().trim())
 
-        // Simulate an in-place guest/external edit of ac_status and an atomic replacement of capacity.
+        // Simulate a same-length in-place edit that preserves original mtime, plus an edit to ac_status.
+        val originalMtime = capacity.lastModified()
+        capacity.writeText("12\n")
+        assertTrue(capacity.setLastModified(originalMtime))
         acStatus.writeText("Connected\n")
-        val replacement = File(bat1, ".external-capacity.tmp")
-        replacement.writeText("12\n")
-        assertTrue(replacement.renameTo(capacity))
 
         battery!!.write()
 

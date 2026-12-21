@@ -6,30 +6,20 @@ import android.os.BatteryManager
 import android.util.Log
 import com.droiddeck.launcher.core.SessionPart
 import java.io.File
+import java.io.FileInputStream
 import java.nio.file.Files
 import java.nio.file.LinkOption
 import java.nio.file.attribute.BasicFileAttributes
-import java.nio.file.attribute.FileTime
-import java.util.concurrent.atomic.AtomicInteger
 import kotlin.math.abs
 
 class BatteryComponent(val dir: File, private val vpowerDir: File) : SessionPart() {
-    private data class Written(
-        val text: String,
-        val size: Long,
-        val modified: FileTime,
-        val fileKey: Any?,
-    )
-
     @Volatile private var running = false
-    private val cacheEpoch = AtomicInteger(0)
-    private var observedEpoch = -1
     private var thread: Thread? = null
     private val runtimeEstimator = BatteryRuntimeEstimator()
     private var lastDischarging: Boolean? = null
     private val writeLock = Any()
-    private val lastWritten = HashMap<File, Written>()
-    private var ueventDirty = true
+    private val readBuf = ByteArray(1024)
+    private val ueventBuf = StringBuilder(640)
     internal var diskWrites = 0
         private set
     private val batDir = File(dir, "BAT1")
@@ -37,7 +27,6 @@ class BatteryComponent(val dir: File, private val vpowerDir: File) : SessionPart
     private val manufacturer = android.os.Build.MANUFACTURER.replace(' ', '_')
 
     override fun start() {
-        cacheEpoch.incrementAndGet()
         File(dir, "BAT0").deleteRecursively()
         running = true
         write()
@@ -52,7 +41,6 @@ class BatteryComponent(val dir: File, private val vpowerDir: File) : SessionPart
 
     override fun stop() {
         running = false
-        cacheEpoch.incrementAndGet()
         thread?.interrupt()
         thread = null
         for (name in VPOWER_FILES) File(vpowerDir, name).delete()
@@ -61,12 +49,6 @@ class BatteryComponent(val dir: File, private val vpowerDir: File) : SessionPart
     internal fun write() = synchronized(writeLock) {
         if (!running) return@synchronized
         val ctx = app() ?: return@synchronized
-        val epoch = cacheEpoch.get()
-        if (epoch != observedEpoch) {
-            lastWritten.clear()
-            ueventDirty = true
-            observedEpoch = epoch
-        }
         try {
             val bm = ctx.getSystemService(BatteryManager::class.java)
             val sticky: Intent? = ctx.registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
@@ -139,17 +121,13 @@ class BatteryComponent(val dir: File, private val vpowerDir: File) : SessionPart
             )
             for ((k, v) in attrs) {
                 if (!running) return@synchronized
-                if (put(File(batDir, k), v + "\n")) ueventDirty = true
+                put(File(batDir, k), v + "\n")
             }
             if (!running) return@synchronized
-            val ueventFile = File(batDir, "uevent")
-            if (ueventDirty || !matchesCached(ueventFile, lastWritten[ueventFile])) {
-                ueventDirty = true
-                val uevent = StringBuilder("POWER_SUPPLY_NAME=BAT1\n")
-                for ((k, v) in attrs) uevent.append("POWER_SUPPLY_").append(k.uppercase()).append('=').append(v).append('\n')
-                put(ueventFile, uevent.toString())
-                ueventDirty = false
-            }
+            ueventBuf.setLength(0)
+            ueventBuf.append("POWER_SUPPLY_NAME=BAT1\n")
+            for ((k, v) in attrs) ueventBuf.append("POWER_SUPPLY_").append(k.uppercase()).append('=').append(v).append('\n')
+            put(File(batDir, "uevent"), ueventBuf.toString())
             if (!running) return@synchronized
             val plugged = (sticky?.getIntExtra(BatteryManager.EXTRA_PLUGGED, 0) ?: 0) != 0
             if (!vpowerDir.isDirectory) vpowerDir.mkdirs()
@@ -169,33 +147,40 @@ class BatteryComponent(val dir: File, private val vpowerDir: File) : SessionPart
         }
     }
 
-    private fun readAttrs(target: File): BasicFileAttributes? = try {
-        Files.readAttributes(target.toPath(), BasicFileAttributes::class.java, LinkOption.NOFOLLOW_LINKS)
-    } catch (_: Throwable) {
-        null
-    }
-
-    private fun matchesCached(target: File, cached: Written?): Boolean {
-        if (cached == null) return false
-        val attrs = readAttrs(target) ?: return false
-        if (!attrs.isRegularFile) return false
-        if (attrs.size() != cached.size || attrs.lastModifiedTime() != cached.modified) return false
-        val key = attrs.fileKey()
-        return cached.fileKey == null || key == cached.fileKey
+    private fun fileMatches(target: File, expected: ByteArray): Boolean {
+        val attrs = try {
+            Files.readAttributes(target.toPath(), BasicFileAttributes::class.java, LinkOption.NOFOLLOW_LINKS)
+        } catch (_: Throwable) {
+            return false
+        }
+        if (!attrs.isRegularFile || attrs.size() != expected.size.toLong()) return false
+        val buf = if (expected.size <= readBuf.size) readBuf else ByteArray(expected.size)
+        return try {
+            FileInputStream(target).use { input ->
+                var offset = 0
+                while (offset < expected.size) {
+                    val got = input.read(buf, offset, expected.size - offset)
+                    if (got <= 0) return false
+                    offset += got
+                }
+                if (input.read() != -1) return false
+            }
+            for (i in expected.indices) {
+                if (buf[i] != expected[i]) return false
+            }
+            true
+        } catch (_: Throwable) {
+            false
+        }
     }
 
     private fun put(target: File, text: String): Boolean {
-        val cached = lastWritten[target]
-        if (cached != null && cached.text == text && matchesCached(target, cached)) return false
-        lastWritten.remove(target)
+        val bytes = text.toByteArray(Charsets.UTF_8)
+        if (fileMatches(target, bytes)) return false
         val tmp = File(target.parentFile, "." + target.name + ".tmp")
-        tmp.writeText(text)
-        if (!tmp.renameTo(target)) { target.writeText(text); tmp.delete() }
+        tmp.writeBytes(bytes)
+        if (!tmp.renameTo(target)) { target.writeBytes(bytes); tmp.delete() }
         diskWrites++
-        val attrs = readAttrs(target)
-        if (attrs != null && attrs.isRegularFile) {
-            lastWritten[target] = Written(text, attrs.size(), attrs.lastModifiedTime(), attrs.fileKey())
-        }
         return true
     }
 
