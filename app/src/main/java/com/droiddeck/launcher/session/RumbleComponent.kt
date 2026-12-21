@@ -156,6 +156,7 @@ class RumbleComponent : SessionPart() {
             }
         } catch (e: Exception) {
             Log.w(TAG, "rumble: ${target.name}: $e")
+            if (keepalive) effect.lapse()
         }
     }
 
@@ -305,6 +306,11 @@ class RumbleComponent : SessionPart() {
             (hold || now < until)
 
         fun remaining(now: Long) = until - now
+
+        fun lapse() {
+            playedMs = 0
+            armed = false
+        }
 
         fun live(now: Long) = playedMs != 0 && (hold || now < until)
 

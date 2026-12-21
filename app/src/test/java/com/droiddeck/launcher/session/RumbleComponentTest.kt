@@ -358,6 +358,22 @@ class RumbleComponentTest {
         assertTrue(external.vibrating)
     }
 
+    @Test fun aFailedHoldRenewalIsNotReplayedWhenAnotherSlotOnTheSharedControllerStops() {
+        val external = FakeMotors()
+        rumble.controllerMotors = { id -> if (id == SECOND_PAD_ID) external else null }
+        activeController(PAD_ID, slot = 0)
+        activeController(SECOND_PAD_ID, slot = 1)
+        effect(strong = 40000, weak = 1000, slot = 0, ms = RumbleComponent.HOLD_MS)
+        effect(strong = 20000, weak = 500, slot = 1, ms = RumbleComponent.HOLD_MS)
+        external.failing = true
+        idle(RumbleComponent.KEEPALIVE_MS + 100)
+        external.failing = false
+        val before = external.played.size
+        effect(strong = 0, weak = 0, slot = 1)
+        idle(RumbleComponent.KEEPALIVE_MS * 3)
+        assertEquals("a slot whose renewal failed was replayed", before, external.played.size)
+    }
+
     @Test fun aShorterEffectOnASharedControllerDoesNotCutTheLongerSlotShort() {
         val external = FakeMotors()
         rumble.controllerMotors = { id -> if (id == SECOND_PAD_ID) external else null }
@@ -574,7 +590,8 @@ class RumbleComponentTest {
         override val name = "fake pad"
         val played = mutableListOf<Triple<Int, Int, Long>>()
         var vibrating = false
-        override fun play(strong: Int, weak: Int, ms: Long) { played += Triple(strong, weak, ms); vibrating = true }
+        var failing = false
+        override fun play(strong: Int, weak: Int, ms: Long) { if (failing) throw IOException("play failed"); played += Triple(strong, weak, ms); vibrating = true }
         override fun cancel() { vibrating = false }
     }
 
