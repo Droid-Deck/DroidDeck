@@ -1,0 +1,116 @@
+From 936c0b8fec08becdebcc6b40b05339237f638fcc Mon Sep 17 00:00:00 2001
+From: maxjivi05 <maxjividen@gmail.com>
+Date: Mon, 21 Dec 2026 16:30:48 -0500
+Subject: [PATCH 59/59] LookupCache: Never match address zero against an empty
+ entry
+
+Empty lookup entries hold guest address zero with no host code. A jump, call
+or return to address zero matched them and branched the host to zero with the
+emulator stack still active, so the access violation could not be delivered to
+the guest.
+
+Keep the L1 slot of address zero on a tag that cannot match, invalidate L1
+entries with a tag that belongs to another slot, and require host code for L2
+and call-return stack matches.
+---
+ FEXCore/Source/Interface/Core/Dispatcher/Dispatcher.cpp | 1 +
+ FEXCore/Source/Interface/Core/JIT/BranchOps.cpp         | 5 ++++-
+ FEXCore/Source/Interface/Core/LookupCache.cpp           | 3 +++
+ FEXCore/Source/Interface/Core/LookupCache.h             | 9 +++++++--
+ 4 files changed, 15 insertions(+), 3 deletions(-)
+
+diff --git a/FEXCore/Source/Interface/Core/Dispatcher/Dispatcher.cpp b/FEXCore/Source/Interface/Core/Dispatcher/Dispatcher.cpp
+index 1fb812a..4d7b38c 100644
+--- a/FEXCore/Source/Interface/Core/Dispatcher/Dispatcher.cpp
++++ b/FEXCore/Source/Interface/Core/Dispatcher/Dispatcher.cpp
+@@ -130,6 +130,7 @@ void Dispatcher::EmitDispatcher() {
+   // EC_CALL_CHECKER_PC_REG is REG_PF which isn't touched by any of the above
+   sub(ARMEmitter::Size::i64Bit, TMP1, EC_CALL_CHECKER_PC_REG, TMP1);
+   (void)cbnz(ARMEmitter::Size::i64Bit, TMP1, &LoopTop);
++  (void)cbz(ARMEmitter::Size::i64Bit, TMP2, &LoopTop);
+ 
+   // If the entry at the TOS is for the target address, pop it and return to the JIT code
+   add(ARMEmitter::Size::i64Bit, REG_CALLRET_SP, REG_CALLRET_SP, 0x10);
+diff --git a/FEXCore/Source/Interface/Core/JIT/BranchOps.cpp b/FEXCore/Source/Interface/Core/JIT/BranchOps.cpp
+index 7b9c15b..a653766 100644
+--- a/FEXCore/Source/Interface/Core/JIT/BranchOps.cpp
++++ b/FEXCore/Source/Interface/Core/JIT/BranchOps.cpp
+@@ -212,9 +212,12 @@ DEF_OP(ExitFunction) {
+ 
+     if (Op->Hint == IR::BranchHint::Return) {
+       // First try to pop from the call-ret stack, otherwise follow the normal path (but ending in a ret)
++      ARMEmitter::ForwardLabel CallRetMiss;
+       ldp<ARMEmitter::IndexType::POST>(TMP1, TMP2, REG_CALLRET_SP, 0x10);
+       sub(TMP1, TMP1, RipReg.X());
+-      (void)cbz(ARMEmitter::Size::i64Bit, TMP1, &SkipFullLookup);
++      (void)cbnz(ARMEmitter::Size::i64Bit, TMP1, &CallRetMiss);
++      (void)cbnz(ARMEmitter::Size::i64Bit, TMP2, &SkipFullLookup);
++      (void)Bind(&CallRetMiss);
+     }
+ 
+     // L1 Cache
+diff --git a/FEXCore/Source/Interface/Core/LookupCache.cpp b/FEXCore/Source/Interface/Core/LookupCache.cpp
+index 0b23030..dd54e41 100644
+--- a/FEXCore/Source/Interface/Core/LookupCache.cpp
++++ b/FEXCore/Source/Interface/Core/LookupCache.cpp
+@@ -68,6 +68,8 @@ LookupCache::LookupCache(FEXCore::Context::ContextImpl* CTX)
+     // Start at maximum instead.
+     L1PointerMask = MAX_L1_ENTRIES - 1;
+   }
++
++  MarkNullL1EntryEmpty();
+ }
+ 
+ LookupCache::~LookupCache() {
+@@ -90,6 +92,7 @@ void LookupCache::ClearThreadLocalCaches(const LookupCacheWriteLockToken&) {
+   // TODO: Preserve code cache entries?
+   // Clear L1 and L2 by clearing the full cache.
+   FEXCore::Allocator::VirtualDontNeed(reinterpret_cast<void*>(PagePointer), TotalCacheSize, false);
++  MarkNullL1EntryEmpty();
+ 
+   // TODO: Rename this member to avoid confusion with code caching
+   CachedCodePages.clear();
+diff --git a/FEXCore/Source/Interface/Core/LookupCache.h b/FEXCore/Source/Interface/Core/LookupCache.h
+index 228d039..6d09db1 100644
+--- a/FEXCore/Source/Interface/Core/LookupCache.h
++++ b/FEXCore/Source/Interface/Core/LookupCache.h
+@@ -211,7 +211,7 @@ public:
+           // Find there pointer for the address in the blocks
+           auto BlockPointers = reinterpret_cast<LookupCacheEntry*>(LocalPagePointer);
+ 
+-          if (BlockPointers[PageOffset].GuestCode == Address) {
++          if (BlockPointers[PageOffset].GuestCode == Address && BlockPointers[PageOffset].HostCode) {
+             L1Entry.GuestCode = Address;
+             L1Entry.HostCode = BlockPointers[PageOffset].HostCode;
+             HostPtr = L1Entry.HostCode;
+@@ -254,6 +254,7 @@ public:
+         if (CurrentL1Entries < MAX_L1_ENTRIES) {
+           // Entries whose address has the new mask bit set would be unreachable by InvalidateCache
+           FEXCore::Allocator::VirtualDontNeed(reinterpret_cast<void*>(L1Pointer), CurrentL1Entries * sizeof(LookupCacheEntry), false);
++          MarkNullL1EntryEmpty();
+ 
+           CurrentL1Entries <<= 1;
+           L1PointerMask = CurrentL1Entries - 1;
+@@ -324,7 +325,7 @@ public:
+     // Do L1
+     auto& L1Entry = reinterpret_cast<LookupCacheEntry*>(L1Pointer)[Address & L1PointerMask];
+     if (L1Entry.GuestCode == Address) {
+-      L1Entry.GuestCode = 0;
++      L1Entry.GuestCode = ~Address;
+       // Leave L1Entry.HostCode as is, so that concurrent lookups won't read a null pointer
+       // This is a soft guarantee for cross thread invalidation, as atomics are not used
+       // and it hasn't been thoroughly tested
+@@ -401,6 +402,10 @@ public:
+   }
+ 
+ private:
++  void MarkNullL1EntryEmpty() {
++    reinterpret_cast<LookupCacheEntry*>(L1Pointer)->GuestCode = ~0ULL;
++  }
++
+   void AddL1Entry(uint64_t GuestAddress, uint64_t HostCode) {
+     auto& L1Entry = reinterpret_cast<LookupCacheEntry*>(L1Pointer)[GuestAddress & L1PointerMask];
+     L1Entry.GuestCode = GuestAddress;
+-- 
+2.43.0
+
