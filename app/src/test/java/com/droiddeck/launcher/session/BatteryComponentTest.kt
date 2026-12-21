@@ -159,7 +159,6 @@ class BatteryComponentTest {
         val initialUevent = uevent.readText()
         assertTrue(initialUevent.contains("POWER_SUPPLY_CAPACITY=50\n"))
 
-        // Block uevent write by replacing it with a non-empty directory while capacity changes to 49.
         assertTrue(uevent.delete())
         assertTrue(uevent.mkdirs())
         File(uevent, "blocker").writeText("x")
@@ -171,14 +170,13 @@ class BatteryComponentTest {
         })
         battery!!.write()
         assertEquals("49", File(bat1, "capacity").readText().trim())
+        assertTrue(File(bat1, ".uevent.tmp").readText().contains("POWER_SUPPLY_CAPACITY=49\n"))
 
-        // Restore stale uevent file at old contents; next unchanged tick must still rewrite it.
         assertTrue(uevent.deleteRecursively())
         uevent.writeText(initialUevent)
         battery!!.write()
         assertTrue(uevent.readText().contains("POWER_SUPPLY_CAPACITY=49\n"))
 
-        // Once recovered, a further unchanged tick skips rewriting uevent.
         val before = snapshot(uevent)
         val writesBefore = battery!!.diskWrites
         battery!!.write()
@@ -196,7 +194,6 @@ class BatteryComponentTest {
         val uevent = File(bat1, "uevent")
         assertEquals("Disconnected", acStatus.readText().trim())
 
-        // Simulate a same-length in-place edit that preserves original mtime, plus an edit to ac_status.
         val originalMtime = java.nio.file.Files.getLastModifiedTime(capacity.toPath())
         capacity.writeText("12\n")
         java.nio.file.Files.setLastModifiedTime(capacity.toPath(), originalMtime)
@@ -209,7 +206,6 @@ class BatteryComponentTest {
         assertEquals("50", capacity.readText().trim())
         assertTrue(uevent.readText().contains("POWER_SUPPLY_CAPACITY=50\n"))
 
-        // Simulate an external edit to uevent alone; next unchanged tick repairs uevent too.
         uevent.writeText("POWER_SUPPLY_NAME=BAT1\nPOWER_SUPPLY_CAPACITY=12\n")
         battery!!.write()
         assertTrue(uevent.readText().contains("POWER_SUPPLY_CAPACITY=50\n"))
