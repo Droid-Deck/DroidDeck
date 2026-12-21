@@ -647,6 +647,9 @@
     <string name="perf_gpuclock">GPU को उसकी टॉप क्लॉक पर बनाए रखें</string>
     <string name="perf_menu_fan_off">DroidDeck के मेनू पर फ़ैन बंद</string>
     <string name="perf_menu_fan_off_hint">DroidDeck खुला रहने पर Game Space फ़ैन चलाता है। यह विकल्प होम स्क्रीन और Steam के मेनू पर उसे बंद रखता है। गेम शुरू होते ही Game Space की फ़ैन सेटिंग फिर से लागू होती है।</string>
+    <string name="perf_graphics_memory_limit">ग्राफ़िक्स मेमोरी सीमा</string>
+    <string name="perf_graphics_memory_limit_hint">सत्र का हर गेम अधिकतम इतनी वीडियो मेमोरी देखता है, इसलिए जो गेम इसके अनुसार टेक्सचर चुनते हैं वे कम RAM इस्तेमाल करते हैं। ज़रूरत होने पर गेम फिर भी ज़्यादा इस्तेमाल कर सकते हैं। अगले सत्र से लागू होता है।</string>
+    <string name="perf_graphics_memory_gb">%1$d GB</string>
     <string name="perf_fixes">सेशन फ़िक्स</string>
     <string name="perf_sysmem">Turnip: sysmem रेंडरिंग</string>
     <string name="perf_sysmem_hint">Steam क्लाइंट और गेम पर लागू। Adreno 710/720/722 पर ज़रूरी।</string>

@@ -11,6 +11,8 @@ vrdir=${DROIDDECK_VR_DIR:-/usr/local/lib/droiddeck-vr}
 export VK_LAYER_PATH="$vrdir/layer${VK_LAYER_PATH:+:$VK_LAYER_PATH}"
 export VK_INSTANCE_LAYERS="VK_LAYER_DROIDDECK_vr${VK_INSTANCE_LAYERS:+:$VK_INSTANCE_LAYERS}"
 export VK_LOADER_LAYERS_DISABLE="${VK_LOADER_LAYERS_DISABLE:-~implicit~}"
+# The graphics memory limit stays on: allowed layers still follow their own enable_environment.
+export VK_LOADER_LAYERS_ALLOW="VK_LAYER_DROIDDECK_vram_cap${VK_LOADER_LAYERS_ALLOW:+,$VK_LOADER_LAYERS_ALLOW}"
 if [ -S "/run/droiddeck/droiddeck-xr-frames" ]; then
     export gamescope_vr_use_modifiers=${gamescope_vr_use_modifiers:-false}
 fi

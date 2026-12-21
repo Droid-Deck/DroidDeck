@@ -649,6 +649,9 @@
     <string name="perf_gpuclock">Manter a GPU na frequência máxima</string>
     <string name="perf_menu_fan_off">Ventoinha desligada nos menus do DroidDeck</string>
     <string name="perf_menu_fan_off_hint">O Game Space liga a ventoinha sempre que o DroidDeck está aberto. Esta opção mantém-na desligada no ecrã inicial e nos menus do Steam. A definição de ventoinha do Game Space volta a aplicar-se quando um jogo começa.</string>
+    <string name="perf_graphics_memory_limit">Limite de memória gráfica</string>
+    <string name="perf_graphics_memory_limit_hint">Cada jogo da sessão vê no máximo esta quantidade de memória de vídeo, por isso os jogos que ajustam as texturas com base nela usam menos RAM. Os jogos podem ainda usar mais se precisarem. Aplica-se a partir da próxima sessão.</string>
+    <string name="perf_graphics_memory_gb">%1$d GB</string>
     <string name="perf_fixes">Correções da sessão</string>
     <string name="perf_sysmem">Turnip: renderização em sysmem</string>
     <string name="perf_sysmem_hint">Aplica-se ao cliente Steam e aos jogos. Obrigatório no Adreno 710/720/722.</string>

@@ -645,6 +645,9 @@
     <string name="perf_gpuclock">ตรึง GPU ไว้ที่ความเร็วสัญญาณนาฬิกาสูงสุด</string>
     <string name="perf_menu_fan_off">ปิดพัดลมในเมนูของ DroidDeck</string>
     <string name="perf_menu_fan_off_hint">Game Space เปิดพัดลมทุกครั้งที่ DroidDeck เปิดอยู่ ตัวเลือกนี้จะปิดพัดลมไว้ที่หน้าจอหลักและเมนูของ Steam การตั้งค่าพัดลมของ Game Space จะกลับมาใช้เมื่อเริ่มเกม</string>
+    <string name="perf_graphics_memory_limit">ขีดจำกัดหน่วยความจำกราฟิก</string>
+    <string name="perf_graphics_memory_limit_hint">ทุกเกมในเซสชันจะเห็นหน่วยความจำวิดีโอไม่เกินค่านี้ เกมที่ปรับเท็กซ์เจอร์ตามค่านี้จึงใช้ RAM น้อยลง เกมยังใช้มากกว่านี้ได้หากจำเป็น มีผลตั้งแต่เซสชันถัดไป</string>
+    <string name="perf_graphics_memory_gb">%1$d GB</string>
     <string name="perf_fixes">การแก้ไขเซสชัน</string>
     <string name="perf_sysmem">Turnip: การเรนเดอร์ sysmem</string>
     <string name="perf_sysmem_hint">ใช้กับไคลเอนต์ Steam และเกม จำเป็นสำหรับ Adreno 710/720/722</string>
