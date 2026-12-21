@@ -589,6 +589,10 @@ class PlayFabProxyTest(unittest.TestCase):
                 self.assertEqual(xbox['launch'](['/proton', 'waitforexitandrun', str(smapi_exe)],
                                                 {'DD_LAUNCH_DIR': '/launch'}), 0)
                 self.assertEqual(wine.call_args.args[0], [str(smapi_exe)])
+                # Backslash-separated custom target normalizes identically to forward slashes.
+                self.assertEqual(xbox['launch'](['/proton', 'waitforexitandrun', str(smapi_exe).replace('/', '\\')],
+                                                {'DD_LAUNCH_DIR': '/launch'}), 0)
+                self.assertEqual(wine.call_args.args[0], [str(smapi_exe)])
                 # Custom exe present in the materialized view launches from the view.
                 view_smapi = view / 'Content' / 'StardewModdingAPI.exe'
                 view_smapi.write_bytes(b'MZ')
@@ -601,5 +605,19 @@ class PlayFabProxyTest(unittest.TestCase):
                 link = game / 'Content' / 'escape.exe'
                 link.symlink_to(outside)
                 self.assertEqual(xbox['launch'](['/proton', 'waitforexitandrun', str(link)],
+                                                {'DD_LAUNCH_DIR': '/launch'}), 0)
+                self.assertEqual(wine.call_args.args[0], [str(prepared_exe)])
+                # A cyclic symlink falls back to the prepared exe instead of raising.
+                cyclic = game / 'Content' / 'loop.exe'
+                cyclic.symlink_to(cyclic)
+                self.assertEqual(xbox['launch'](['/proton', 'waitforexitandrun', str(cyclic)],
+                                                {'DD_LAUNCH_DIR': '/launch'}), 0)
+                self.assertEqual(wine.call_args.args[0], [str(prepared_exe)])
+                # A symlinked stock default executable still resolves to Xodus's prepared exe.
+                real_stock = game / 'Content' / 'RealStardew.exe'
+                real_stock.write_bytes(b'MZ')
+                default_exe.unlink()
+                default_exe.symlink_to(real_stock)
+                self.assertEqual(xbox['launch'](['/proton', 'waitforexitandrun', str(default_exe)],
                                                 {'DD_LAUNCH_DIR': '/launch'}), 0)
                 self.assertEqual(wine.call_args.args[0], [str(prepared_exe)])

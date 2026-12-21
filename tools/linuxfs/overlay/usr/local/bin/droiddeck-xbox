@@ -555,17 +555,26 @@ def resolve_launch_exe(folder, sidecar, requested, prepared):
     default = (sidecar.get('exe') or '').replace('\\', '/').lstrip('/')
     if not default or not requested:
         return prepared
+    normalized = requested.replace('\\', '/')
     try:
         folder_real = Path(folder).resolve()
-        req_path = Path(requested)
+        req_path = Path(normalized)
         req_real = req_path.resolve()
         if not req_path.is_file() or not req_real.is_relative_to(folder_real):
             return prepared
         rel = req_real.relative_to(folder_real)
-    except OSError:
+    except (OSError, RuntimeError):
         return prepared
+    stock_targets = {default.lower(), '.droiddeck-launch.bat'}
+    for stock_rel in (default, '.droiddeck-launch.bat'):
+        try:
+            stock_real = (folder_real / stock_rel).resolve()
+            if stock_real.is_relative_to(folder_real):
+                stock_targets.add(stock_real.relative_to(folder_real).as_posix().lower())
+        except (OSError, RuntimeError):
+            pass
     rel_posix = rel.as_posix()
-    if rel_posix.lower() in (default.lower(), '.droiddeck-launch.bat'):
+    if rel_posix.lower() in stock_targets:
         return prepared
     prepared_path = Path(prepared)
     default_parts = [p.lower() for p in default.split('/') if p and p != '.']
