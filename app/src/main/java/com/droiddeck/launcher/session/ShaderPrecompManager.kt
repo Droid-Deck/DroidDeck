@@ -29,7 +29,7 @@ object ShaderPrecompManager {
     internal const val CACHE_DIR = "mesa_shader_cache_sf"
     internal const val REPLAYED_FILE = "droiddeck-replayed"
     internal const val STAMP_FILE = "droiddeck-shaders-prepared"
-    private const val STAMP_FORMAT = "replay-inputs-2"
+    private const val STAMP_FORMAT = "replay-inputs-3"
     internal const val PARTIAL_FILE = "droiddeck-shaders-partial"
     internal const val RUNTIME_ICD = "usr/share/vulkan/icd.d/freedreno_icd.json"
     internal const val PARTIAL_EXIT = 75
@@ -142,6 +142,9 @@ object ShaderPrecompManager {
     private val ENV_KEY = Regex("""(VK_ICD_FILENAMES|VK_DRIVER_FILES|(TU|FD|IR3|MESA)_[A-Z0-9_]+)""")
     private val OWN_KEYS = setOf("MESA_SHADER_CACHE_DIR", "MESA_SHADER_CACHE_DISABLE")
     private val DRIVER_KEYS = setOf("VK_ICD_FILENAMES", "VK_DRIVER_FILES")
+    private val STORAGE_KEYS = setOf(
+        "MESA_DISK_CACHE_READ_ONLY_FOZ_DBS", "MESA_GLSL_CACHE_DIR", "MESA_GLSL_CACHE_MAX_SIZE", "MESA_SHADER_CACHE_MAX_SIZE",
+    )
     private val PIPELINES = Regex("""Pipelines (\d+) / (\d+)""")
     private val LIBRARY_PATH = Regex(""""library_path"\s*:\s*"([^"]*)"""")
     private val LIBRARY_DIRS = listOf("usr/lib/aarch64-linux-gnu", "usr/lib64", "usr/lib")
@@ -262,7 +265,7 @@ object ShaderPrecompManager {
             append(STAMP_FORMAT).append('\n')
             if (mixed) append("recorded-profile-3\n")
             append(driver.id).append('\n')
-            env.filterKeys { it !in DRIVER_KEYS }.toSortedMap().forEach { (k, v) -> append(k).append('=').append(v).append('\n') }
+            env.filterKeys { it !in DRIVER_KEYS && it !in STORAGE_KEYS }.toSortedMap().forEach { (k, v) -> append(k).append('=').append(v).append('\n') }
         }
         val header = MessageDigest.getInstance("SHA-256").digest(text.toByteArray()).joinToString("") { "%02x".format(it) }
         return (listOf(header) + archives.map { archiveEntry(shaderDir, it) }).joinToString("\n")

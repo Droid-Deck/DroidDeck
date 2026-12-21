@@ -295,6 +295,11 @@ class ShaderPrecompManagerTest {
         val a = ShaderPrecompManager.Driver(emptyMap(), "a")
         val first = ShaderPrecompManager.stamp(a, env, shader, listOf(archive))
         assertEquals(first, ShaderPrecompManager.stamp(a, env + ("VK_DRIVER_FILES" to "/x"), shader, listOf(archive)))
+        val storage = mapOf(
+            "MESA_DISK_CACHE_READ_ONLY_FOZ_DBS" to "steam_cache,steam_precompiled", "MESA_GLSL_CACHE_DIR" to "/other",
+            "MESA_GLSL_CACHE_MAX_SIZE" to "5G", "MESA_SHADER_CACHE_MAX_SIZE" to "5G",
+        )
+        assertEquals(first, ShaderPrecompManager.stamp(a, env + storage, shader, listOf(archive)))
         assertTrue(first != ShaderPrecompManager.stamp(ShaderPrecompManager.Driver(emptyMap(), "b"), env, shader, listOf(archive)))
         archive.writeBytes(byteArrayOf(1, 2))
         assertTrue(first != ShaderPrecompManager.stamp(a, env, shader, listOf(archive)))
