@@ -128,4 +128,6 @@
     <string name="input_diagonal_neighbors">पड़ोसी दिशाएँ</string>
     <string name="input_imported_keys_hint">आपकी पुरानी स्क्रीन कुंजियाँ नीचे आयातित प्रोफ़ाइल के रूप में सहेजी गई हैं। उपयोग या संपादन के लिए एक चुनें। आपके वर्तमान प्रोफ़ाइल चयन रखे गए हैं।</string>
     <string name="input_import_failed">पुरानी स्क्रीन कुंजियाँ स्वचालित रूप से आयात नहीं हो सकीं। मूल सेटिंग्स रखी गई हैं।</string>
+    <string name="input_adaptive_capture">अनुकूली टच क्षेत्र</string>
+    <string name="input_library_recovery_saved">पिछली कंट्रोलर सेटिंग को रिकवरी कॉपी में सहेजा गया था। आप अपनी मौजूदा प्रोफ़ाइल में बदलाव जारी रख सकते हैं।</string>
 </resources>

@@ -30,7 +30,7 @@ typedef struct {
     uint64_t used;
 } t2_fd_entry;
 
-typedef struct { int have, ok; lsfg_npu_msg done; const lsfg_npu_xfer *x; double ms[4]; int sets; const uint8_t *stash; size_t set_bytes; } pipe_owed;
+typedef struct { int have, ok; lsfg_npu_msg done; const lsfg_npu_xfer *x; double ms[4]; int sets; const uint8_t *stash; size_t set_bytes; int bac_ok; double bac_ms; } pipe_owed;
 
 struct lsfg_npu_pipe {
     lsfg_npu_host host;
@@ -53,6 +53,7 @@ struct lsfg_npu_pipe {
     int t2_draining, t2_closing;
     int t2_conn_broken;
     _Atomic int t2_refused;
+    _Atomic int bacteria;
     _Atomic int t2_out_rot;
     uint32_t t2_history;
     int t2_last_cur_slot;
@@ -186,6 +187,10 @@ int lsfg_npu_pipe_out_f16(const lsfg_npu_pipe *p) { return p && p->n && p->told 
 int lsfg_npu_pipe_t2_ok(const lsfg_npu_pipe *p) {
     return p && p->n && p->told && !atomic_load(&p->t2_refused) && ((lsfg_npu_layout(p->n)->plan >> LSFG_NPU_PLAN_TIER2) & 1u);
 }
+int lsfg_npu_pipe_bac_ok(const lsfg_npu_pipe *p) {
+    return p && p->n && p->told && (((lsfg_npu_layout(p->n)->plan >> LSFG_NPU_PLAN_BACTERIA) & 1u) != 0);
+}
+void lsfg_npu_pipe_set_bacteria(lsfg_npu_pipe *p, int on) { if (p) atomic_store(&p->bacteria, on ? 1 : 0); }
 // The host's cooldown after a refused map ran out: the next Tier 2 job maps its buffers afresh (a refused entry keeps no slot)
 void lsfg_npu_pipe_t2_clear_refused(lsfg_npu_pipe *p) { if (p) atomic_store(&p->t2_refused, 0); }
 int lsfg_npu_pipe_t2_refused(const lsfg_npu_pipe *p) { return p && atomic_load(&p->t2_refused); }
@@ -485,9 +490,14 @@ static void pipe_run_t2(lsfg_npu_pipe *p, uint64_t token, uint64_t count, int pr
         int32_t t2[16];
         memset(t2, 0, sizeof t2);
         const int do_gen = got >= 1 && prev_slot >= 1 && out_slots[0] >= 1;
+        /* The HUD hold only where READY offered it, the rule t2Supported's budget counts it by: a service that offers Tier 2
+         * but not BacterIA (its slot 0 did not map) is never asked for work the budget left out. */
+        const int do_bac = do_gen && atomic_load(&p->bacteria) && lsfg_npu_pipe_bac_ok(p) &&
+                           ((img_w & 3u) == 0) && ((img_h & 3u) == 0);
         int flags = TFG_DO_MIPMAPS | TFG_CACHE_INV_CUR;
         if (do_gen) {
             flags |= TFG_DO_GENERATE | TFG_CACHE_FLUSH_OUT;
+            if (do_bac) flags |= TFG_DO_BACTERIA;
             if (prev_slot != p->t2_last_cur_slot) flags |= TFG_CACHE_INV_PREV;
         }
         t2[TFG_ARG_FLAGS] = flags;
@@ -523,7 +533,7 @@ static void pipe_run_t2(lsfg_npu_pipe *p, uint64_t token, uint64_t count, int pr
         } else if (do_gen && got > 1) {
             for (int k = 2; ok && k <= got; k++) {
                 const int g = k - 1;
-                t2[TFG_ARG_FLAGS] = TFG_DO_GENERATE | TFG_CACHE_FLUSH_OUT;
+                t2[TFG_ARG_FLAGS] = TFG_DO_GENERATE | TFG_CACHE_FLUSH_OUT | (do_bac ? TFG_DO_BACTERIA : 0);
                 t2[TFG_ARG_OUT_SLOT] = out_slots[g];
                 t2[TFG_ARG_OUT_STRIDE] = (int32_t)out_bufs[g].stride;
                 t2[TFG_ARG_REAL_ROT_SLOT] = -1;
@@ -595,6 +605,7 @@ static void pipe_finish(lsfg_npu_pipe *p, pipe_owed *o, int early) {
     while (p->res_ready) pthread_cond_wait(&p->cv, &p->mu);   // (the answer before this one is always taken first)
     p->res.ok = o->ok; p->res.sets = mot; p->res.done = o->done; memcpy(p->res.ms, o->ms, sizeof p->res.ms);
     p->res.early = early; p->res.mot_ms = mot_ms; p->res.mot_direct = mot_direct;
+    p->res.bac_ok = o->bac_ok; p->res.bac_ms = o->bac_ms;
     p->res_ready = 1;
     pthread_cond_broadcast(&p->cv);
     pthread_mutex_unlock(&p->mu);
@@ -699,8 +710,35 @@ static void *pipe_main(void *arg) {
             if (ok) stash_set(p, stash + (size_t)(ng - 1) * sb);   // and the last set too (the conversion waits for the motion area, the service does not)
             if (!ok) sets = 0;
         }
+        int bac_ok = 0; double bac_ms = 0.0;
+        if (ok && x->bac_on && x->bac_in && x->bac_out &&
+            x->bac_w >= 4 && x->bac_h >= 4 && ((x->bac_w & 3u) == 0) && ((x->bac_h & 3u) == 0)) {
+            const lsfg_npu_msg *L = lsfg_npu_layout(p->n);
+            const uint32_t qw = x->bac_w >> 2, qh = x->bac_h >> 2;
+            const size_t in_b = (size_t)qw * (size_t)qh * 5u;
+            const size_t out_b = (size_t)qw * (size_t)qh;
+            if (((L->plan >> LSFG_NPU_PLAN_BACTERIA) & 1u) &&
+                L->t2[1] > 0 && L->t2[2] > 0 && L->t2[3] > 0 &&
+                in_b <= (size_t)L->t2[3] &&
+                (size_t)L->t2[1] + in_b <= L->mem_size &&
+                (size_t)L->t2[2] + out_b <= L->mem_size) {
+                uint8_t *shm = lsfg_npu_mem(p->n);
+                const double tb0 = mono_s();
+                memcpy(shm + (size_t)L->t2[1], x->bac_in, in_b);
+                lsfg_npu_msg bd = {0};
+                const int brc = lsfg_npu_bac_t1(p->n, x->bac_w, x->bac_h, x->bac_reset, deadline_ms, &bd);
+                if (brc == 1) {
+                    memcpy(x->bac_out, shm + (size_t)L->t2[2], out_b);
+                    bac_ok = 1;
+                    bac_ms = (mono_s() - tb0) * 1e3;
+                } else if (brc < 0) {
+                    ok = 0;
+                    sets = 0;
+                }
+            }
+        }
         t3 = mono_s();
-        owed = (pipe_owed){.have = 1, .ok = ok, .done = done, .x = x, .ms = {(t1 - t0) * 1e3, (t2 - t1) * 1e3, (t3 - t2) * 1e3, 0}, .sets = sets, .stash = sets > 1 ? stash : NULL, .set_bytes = sb};
+        owed = (pipe_owed){.have = 1, .ok = ok, .done = done, .x = x, .ms = {(t1 - t0) * 1e3, (t2 - t1) * 1e3, (t3 - t2) * 1e3, 0}, .sets = sets, .stash = sets > 1 ? stash : NULL, .set_bytes = sb, .bac_ok = bac_ok, .bac_ms = bac_ms};
         pthread_mutex_lock(&p->mu);
     }
     return NULL;

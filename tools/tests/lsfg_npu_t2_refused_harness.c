@@ -61,8 +61,9 @@ uint32_t fge_plan(uint32_t capacity, uint64_t source_frames, float presented_rat
 void fge_process(VkCommandBuffer c, VkImage s, VkImageView v, uint32_t w, uint32_t h, VkFormat f, uint64_t q, uint32_t g) {
     (void)c; (void)s; (void)v; (void)w; (void)h; (void)f; (void)q; (void)g; assert(!"the NPU path does not draw here");
 }
-void fge_generate(VkCommandBuffer c, uint32_t g, uint32_t k, VkImage i, VkImageView v, uint32_t w, uint32_t h) {
+int fge_generate(VkCommandBuffer c, uint32_t g, uint32_t k, VkImage i, VkImageView v, uint32_t w, uint32_t h) {
     (void)c; (void)g; (void)k; (void)i; (void)v; (void)w; (void)h; assert(!"the NPU path does not draw here");
+    return 0;
 }
 void fge_forget_targets(void) { n.engine++; n.forget++; }
 void fge_timing_submitted(void) { n.engine++; }
@@ -110,6 +111,7 @@ uint32_t fge_lsfg_npu_queue_out(VkCommandBuffer c, const VkImage *i, const VkIma
 void fge_lsfg_npu_queue_drop(void) { n.engine++; n.t2_other++; }
 int fge_lsfg_npu_answer_fd(void) { n.engine++; return -1; }
 void fge_lsfg_npu_set_t2_callbacks(const fge_t2_callbacks *cb) { (void)cb; n.engine++; n.t2_other++; }
+void fge_lsfg_npu_set_hud_hold(int on) { (void)on; n.engine++; }
 void fge_lsfg_npu_t2_set_rot(int rot) { n.engine++; n.t2_rot++; eng_rot = rot; }
 /* The engine's own check asks for a chain of this size, and for the rotation to have been said first. */
 int fge_lsfg_npu_t2_supported(uint32_t w, uint32_t h) {
