@@ -260,7 +260,7 @@ object ShaderPrecompManager {
         }
         val text = buildString {
             append(STAMP_FORMAT).append('\n')
-            if (mixed) append("recorded-profile-1\n")
+            if (mixed) append("recorded-profile-2\n")
             append(driver.id).append('\n')
             env.filterKeys { it !in DRIVER_KEYS }.toSortedMap().forEach { (k, v) -> append(k).append('=').append(v).append('\n') }
         }

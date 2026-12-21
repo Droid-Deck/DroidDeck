@@ -11,17 +11,17 @@ import unittest
 import zlib
 
 
-def older_profile(archive):
+def set_profile(archive, minor, key):
     data = archive.read_bytes()
     assert data[:16] == b"\x81FOSSILIZEDB\0\0\0\x06"
     assert int(data[16:40], 16) == 0
     length, encoding, _, _ = struct.unpack_from("<4I", data, 56)
     record = data[72:72 + length]
     profile = json.loads(zlib.decompress(record) if encoding == 2 else record)
-    profile["applicationInfo"]["apiVersion"] = (1 << 22) | (1 << 12)
+    profile["applicationInfo"]["apiVersion"] = (1 << 22) | (minor << 12)
     record = json.dumps(profile).encode()
-    # The first 24 hex digits select the resource tag. Make the application hash sort first.
-    entry = b"0" * 39 + b"1" + struct.pack("<4I", len(record), 1, zlib.crc32(record), len(record))
+    # The first 24 hex digits select the resource tag. The next 16 determine replay order.
+    entry = b"0" * 24 + f"{key:016x}".encode() + struct.pack("<4I", len(record), 1, zlib.crc32(record), len(record))
     archive.write_bytes(data[:16] + entry + record + data[72 + length:])
 
 
@@ -35,7 +35,7 @@ class RecordedApplicationTest(unittest.TestCase):
         self.local = self.root / "steamapprun_pipeline_cache.abc" / "steamapp_pipeline_cache.foz"
         self.local.parent.mkdir()
         self.synthesize(self.download, "1.1", 3)
-        older_profile(self.download)
+        set_profile(self.download, 1, 1)
         self.synthesize(self.local, "1.3", 8)
 
     @staticmethod
@@ -79,6 +79,24 @@ void main() { result = value; }
 
     def test_download_by_itself(self):
         self.assertEqual(self.replay(self.download), (3, 3, 0, 0))
+
+    def test_recover_skipped_pipelines_without_clearing_the_cache(self):
+        unmarked = self.root / "unmarked.foz"
+        shutil.copyfile(self.local, unmarked)
+        self.assertEqual(self.replay(self.download, unmarked), (3, 11, 8, 0))
+        self.assertEqual(self.replay(self.download, self.local), (8, 11, 0, 3))
+        self.assertEqual(self.replay(self.download, self.local), (0, 11, 0, 11))
+
+    def test_older_recording_cannot_downgrade_the_download(self):
+        newer = self.local.read_bytes()
+        self.local.write_bytes(self.download.read_bytes())
+        set_profile(self.local, 1, (1 << 64) - 1)
+        self.download.write_bytes(newer)
+        self.assertEqual(self.replay(self.download, self.local), (11, 11, 0, 0))
+
+    def test_unsupported_recording_falls_back_to_the_original_profile(self):
+        set_profile(self.local, 127, (1 << 64) - 1)
+        self.assertEqual(self.replay(self.download, self.local), (3, 11, 8, 0))
 
 
 if __name__ == "__main__":
