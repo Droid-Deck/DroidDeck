@@ -284,7 +284,11 @@ The engine runs in the app's own process and needs no root. It does the same
 calculations as Lossless Scaling's motion estimation shaders and was written by
 analysing them. It contains none of their code or data. It reads the weights
 from the user's own `Lossless.dll`, on the device, which takes 2 to 3 seconds
-the first time.
+the first time. Up to Lossless Scaling 3.2 it reads the SPIR-V copies of the
+shaders that the DLL ships. From 3.3 the DLL ships only DXBC, so it reads the
+same DXVK translation of the DXBC that the GPU path runs. For 3.1's DLL both
+give the same weights, byte for byte, as its FP32 copies. 3.3 keeps 3.1's
+network, so the NPU runs LSFG 3.1 with either DLL. LSFG 4 runs on the GPU only.
 
 ## Where it works
 

@@ -94,6 +94,33 @@ class FrameGenMenuTest {
         }
     }
 
+    @Test fun lsfg4HidesFlowScaleInBothLayouts() {
+        FrameGen.setLsfgModel(context, FrameGen.LSFG_MODEL_4)
+        val legacy = mutableStateOf(false)
+        compose.setContent {
+            DroidDeckTheme {
+                Column(Modifier.verticalScroll(rememberScrollState())) {
+                    FrameGenMenu(
+                        mode = FrameGen.Mode(FrameGen.ENGINE_LSFG, 2),
+                        lossless = Lossless.State(owned = true, ready = true),
+                        onPick = {},
+                        legacyButtons = legacy.value,
+                    )
+                }
+            }
+        }
+
+        val hint = context.getString(R.string.lsfg_flow_scale_hint)
+        listOf(false, true).forEach { legacyButtons ->
+            compose.runOnIdle { legacy.value = legacyButtons }
+            FrameGen.LSFG_FLOW_PERCENTS.forEach { percent ->
+                compose.onNodeWithText(context.getString(R.string.lsfg_flow_scale, percent)).assertDoesNotExist()
+            }
+            compose.onNodeWithText(hint).assertDoesNotExist()
+            compose.onNodeWithText(context.getString(R.string.lsfg_model_title)).assertExists()
+        }
+    }
+
     @Test fun flowScaleButtonsAreDisabledWhenLosslessIsNotReady() {
         compose.setContent {
             DroidDeckTheme {
