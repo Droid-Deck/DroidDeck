@@ -236,7 +236,7 @@ internal fun SetupPanel(
     var tabTurned by remember { mutableStateOf(false) }
     remember { SettingsSearchHistory.load(ctx) }
     var fromHistory by remember { mutableStateOf(false) }
-    val keepSearch = { if (searching && SettingsIndex.search(ctx, query, frostRow).isNotEmpty()) SettingsSearchHistory.add(ctx, query) }
+    val keepSearch = { if (searching && SettingsIndex.search(ctx, query, frostRow, s.controller != null && a.controller != null).isNotEmpty()) SettingsSearchHistory.add(ctx, query) }
     val pick: (Int) -> Unit = { i -> keepSearch(); tab = i; tabTurned = true; searching = false; query = ""; if (i == DEVELOPER_TAB) logsRefresh++ }
     val inputModeManager = LocalInputModeManager.current
     LaunchedEffect(Unit) {
