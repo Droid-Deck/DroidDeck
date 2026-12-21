@@ -28,6 +28,7 @@ case ${DBUS_SESSION_BUS_ADDRESS:-} in
      fi ;;
 esac
 rc=$?
+wait_rc=1
 if command -v python3 >/dev/null 2>&1; then
   python3 - "$folder" "$$" <<'PY'
 import os, sys, time
@@ -88,7 +89,8 @@ except KeyboardInterrupt:
 PY
   wait_rc=$?
   [ "$wait_rc" -ge 128 ] && exit "$wait_rc"
-else
+fi
+if [ "$wait_rc" -ne 0 ]; then
   running() {
     local p exe arg cwd
     for p in /proc/[0-9]*; do

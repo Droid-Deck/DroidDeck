@@ -229,6 +229,16 @@ class AppImageRunTest(unittest.TestCase):
         self.assertTrue(marker.exists(), "wrapper exited before background app finished")
         self.assertFalse(readlink_log.exists(), "python3 wait loop must not fork external readlink")
 
+        # When python3 fails to start (exit 1-127), fall back to the Bash wait loop
+        marker.unlink()
+        py_shim = shim_dir / "python3"
+        py_shim.write_text("#!/bin/sh\nexit 1\n")
+        py_shim.chmod(0o755)
+        fallback = subprocess.run(["bash", str(RUN), str(self.dir)], env=env, capture_output=True, text=True, timeout=30)
+        self.assertEqual(7, fallback.returncode, fallback.stderr)
+        self.assertTrue(marker.exists(), "bash fallback exited before background app finished")
+        self.assertTrue(readlink_log.exists(), "bash fallback should have run when python3 failed")
+
     def test_wait_loop_matches_direct_fex_cmdline_cwd_and_sibling_handoff(self):
         script_run = RUN.with_name("droiddeck-script-run")
         for script_path in (RUN, script_run):
