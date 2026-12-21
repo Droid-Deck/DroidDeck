@@ -56,6 +56,7 @@ public final class Downloader {
 
     static volatile long parallelMinBytes = 4L << 20;
     static volatile int parallelWorkers = 8;
+    static volatile int maxParallelChunks = 4096;
     static volatile long crawlWarmupMs = 3_000L;
     static volatile long crawlWindowMs = 8_000L;
     static volatile long crawlMinBytesPerSec = 256L * 1024L;
@@ -357,7 +358,7 @@ public final class Downloader {
                     if (expectedSha256 != null && total > 0 && dest.length() == total
                             && chunkSize >= MIN_CHUNK_BYTES && chunkSize <= MAX_CHUNK_BYTES) {
                         long chunksLong = (total - 1L) / chunkSize + 1L;
-                        if (chunksLong > 0 && chunksLong <= Integer.MAX_VALUE) {
+                        if (chunksLong > 0 && chunksLong <= maxParallelChunks) {
                             BitSet bits = decodeBitSet(doneHex, (int) chunksLong);
                             if (bits != null) {
                                 identity.source = source;
@@ -653,12 +654,13 @@ public final class Downloader {
                     && acceptsRanges(connection) && strongETag(etag)) {
                 String finalUrl = connection.getURL().toString();
                 long chunkSize = chooseChunkSize(total, workers);
-                if (chunkCount(total, chunkSize) > 1) {
+                long chunksLong = (total - 1L) / chunkSize + 1L;
+                if (chunksLong > 1 && chunksLong <= maxParallelChunks) {
                     identity.source = url;
                     identity.etag = etag;
                     identity.total = total;
                     identity.chunkSize = chunkSize;
-                    identity.doneChunks = new BitSet(chunkCount(total, chunkSize));
+                    identity.doneChunks = new BitSet((int) chunksLong);
                     saveIdentity(destination, identity, expectedSha256);
                     InputStream initialStream = connection.getInputStream();
                     HttpURLConnection initialConn = connection;
@@ -708,6 +710,11 @@ public final class Downloader {
                 failed(url, "HTTP " + code);
                 return new AttemptResult(code == HttpURLConnection.HTTP_NOT_FOUND || code == HttpURLConnection.HTTP_GONE
                         ? Outcome.FATAL : Outcome.RETRY);
+            }
+            if (code == HttpURLConnection.HTTP_PARTIAL) {
+                Log.w(TAG, url + " -> unsolicited HTTP 206");
+                failed(url, "HTTP 206");
+                return new AttemptResult(Outcome.RETRY);
             }
             String etag = connection.getHeaderField("ETag");
             long total = connection.getContentLengthLong();
@@ -762,6 +769,11 @@ public final class Downloader {
                     progress.report(total > 0 ? written / (float) total : -1f, null);
                 }
             }
+        } catch (IOException e) {
+            if (isCancelled(cancelled)) return new AttemptResult(Outcome.CANCELLED, written > have);
+            Log.w(TAG, "download " + url, e);
+            failed(url, describe(e));
+            return new AttemptResult(Outcome.RETRY, written > have);
         } finally {
             if (cancelled instanceof Cancellation) ((Cancellation) cancelled).detach(input);
         }
@@ -818,7 +830,6 @@ public final class Downloader {
         final AtomicBoolean abort = new AtomicBoolean(false);
         final AtomicBoolean rangeUnsupported = new AtomicBoolean(false);
         final AtomicBoolean crawling = new AtomicBoolean(false);
-        final AtomicBoolean fatal = new AtomicBoolean(false);
         final AtomicReference<String> firstError = new AtomicReference<>();
         final CrawlWatch crawl = new CrawlWatch(enforceCrawl);
         final Set<HttpURLConnection> activeConns = ConcurrentHashMap.newKeySet();
@@ -862,7 +873,7 @@ public final class Downloader {
                         }
                         runRangeWorker(sourceUrl, activeUrl, channel, destination, identity, expectedSha256,
                                 state, queueLock, downloaded, lastReported, crawl, abort,
-                                abortLatch, rangeUnsupported, crawling, fatal, firstError, activeConns,
+                                abortLatch, rangeUnsupported, crawling, firstError, activeConns,
                                 activeStreams, abortAll, cancelled, progress);
                     }));
                 } catch (RejectedExecutionException e) {
@@ -905,10 +916,6 @@ public final class Downloader {
             Log.w(TAG, "dropping crawling source " + sourceUrl);
             failed(sourceUrl, "crawling");
             return new AttemptResult(Outcome.CRAWLING, madeProgress);
-        }
-        if (fatal.get()) {
-            if (firstError.get() != null) failed(sourceUrl, firstError.get());
-            return new AttemptResult(Outcome.FATAL, madeProgress);
         }
         synchronized (queueLock) {
             for (int s : state) {
@@ -1009,7 +1016,7 @@ public final class Downloader {
                                        AtomicLong lastReported, CrawlWatch crawl,
                                        AtomicBoolean abort, CountDownLatch abortLatch,
                                        AtomicBoolean rangeUnsupported, AtomicBoolean crawling,
-                                       AtomicBoolean fatal, AtomicReference<String> firstError,
+                                       AtomicReference<String> firstError,
                                        Set<HttpURLConnection> activeConns, Set<InputStream> activeStreams,
                                        Runnable abortAll, java.util.function.BooleanSupplier cancelled,
                                        MonotonicProgress progress) {
@@ -1050,20 +1057,19 @@ public final class Downloader {
                     conn.setRequestProperty("Range", "bytes=" + start + "-" + end);
                     conn.setRequestProperty("If-Range", identity.etag);
                     int code = conn.getResponseCode();
-                    if ((code == HttpURLConnection.HTTP_UNAUTHORIZED || code == HttpURLConnection.HTTP_FORBIDDEN)
+                    if ((code == HttpURLConnection.HTTP_UNAUTHORIZED
+                            || code == HttpURLConnection.HTTP_FORBIDDEN
+                            || code == HttpURLConnection.HTTP_NOT_FOUND
+                            || code == HttpURLConnection.HTTP_GONE)
                             && !targetUrl.equals(sourceUrl)) {
-                        // Signed redirect URLs expire; re-resolve via the original URL.
+                        // Signed or rotated redirect URLs expire; re-resolve via the original URL.
                         activeUrl.compareAndSet(targetUrl, sourceUrl);
                         skipBackoff = true;
                         continue;
                     }
-                    if (code == HttpURLConnection.HTTP_NOT_FOUND || code == HttpURLConnection.HTTP_GONE) {
-                        firstError.compareAndSet(null, "HTTP " + code);
-                        fatal.set(true);
-                        abortAll.run();
-                        break;
-                    }
                     if (code == HttpURLConnection.HTTP_OK
+                            || code == HttpURLConnection.HTTP_NOT_FOUND
+                            || code == HttpURLConnection.HTTP_GONE
                             || code == HTTP_RANGE_NOT_SATISFIABLE
                             || code == HttpURLConnection.HTTP_PRECON_FAILED) {
                         rangeUnsupported.set(true);

@@ -26,6 +26,7 @@ class DownloaderParallelTest {
     private lateinit var dir: File
     private var savedMinBytes = 0L
     private var savedWorkers = 0
+    private var savedMaxChunks = 0
     private var savedWarmup = 0L
     private var savedWindow = 0L
     private var savedMinBps = 0L
@@ -35,6 +36,7 @@ class DownloaderParallelTest {
         dir = Files.createTempDirectory("downloader-parallel").toFile()
         savedMinBytes = Downloader.parallelMinBytes
         savedWorkers = Downloader.parallelWorkers
+        savedMaxChunks = Downloader.maxParallelChunks
         savedWarmup = Downloader.crawlWarmupMs
         savedWindow = Downloader.crawlWindowMs
         savedMinBps = Downloader.crawlMinBytesPerSec
@@ -44,6 +46,7 @@ class DownloaderParallelTest {
     @After fun tearDown() {
         Downloader.parallelMinBytes = savedMinBytes
         Downloader.parallelWorkers = savedWorkers
+        Downloader.maxParallelChunks = savedMaxChunks
         Downloader.crawlWarmupMs = savedWarmup
         Downloader.crawlWindowMs = savedWindow
         Downloader.crawlMinBytesPerSec = savedMinBps
@@ -363,7 +366,16 @@ class DownloaderParallelTest {
                 out.write(data, start, minOf(4096, len))
                 out.flush()
                 rangeEntered.countDown()
-                releaseServer.await(5, TimeUnit.SECONDS)
+                var off = start + minOf(4096, len)
+                val deadlineNs = System.nanoTime() + TimeUnit.SECONDS.toNanos(30)
+                while (off <= end && System.nanoTime() < deadlineNs && !releaseServer.await(25, TimeUnit.MILLISECONDS)) {
+                    try {
+                        out.write(data[off++].toInt())
+                        out.flush()
+                    } catch (_: Exception) {
+                        break
+                    }
+                }
                 true
             } else {
                 val headers = "HTTP/1.1 200 OK\r\nAccept-Ranges: bytes\r\nETag: \"v1\"\r\nContent-Length: ${data.size}\r\nConnection: close\r\n\r\n"
@@ -371,7 +383,16 @@ class DownloaderParallelTest {
                 out.write(data, 0, 4096)
                 out.flush()
                 initialEntered.countDown()
-                releaseServer.await(5, TimeUnit.SECONDS)
+                var off = 4096
+                val deadlineNs = System.nanoTime() + TimeUnit.SECONDS.toNanos(30)
+                while (off < data.size && System.nanoTime() < deadlineNs && !releaseServer.await(25, TimeUnit.MILLISECONDS)) {
+                    try {
+                        out.write(data[off++].toInt())
+                        out.flush()
+                    } catch (_: Exception) {
+                        break
+                    }
+                }
                 true
             }
         }
@@ -430,14 +451,33 @@ class DownloaderParallelTest {
                 out.write(data, start, minOf(4096, len))
                 out.flush()
                 rangeEntered.countDown()
+                var off = start + minOf(4096, len)
+                val deadlineNs = System.nanoTime() + TimeUnit.SECONDS.toNanos(30)
+                while (off <= end && System.nanoTime() < deadlineNs && !releaseServer.await(25, TimeUnit.MILLISECONDS)) {
+                    try {
+                        out.write(data[off++].toInt())
+                        out.flush()
+                    } catch (_: Exception) {
+                        break
+                    }
+                }
             } else {
                 val headers = "HTTP/1.1 200 OK\r\nAccept-Ranges: bytes\r\nETag: \"v1\"\r\nContent-Length: ${data.size}\r\nConnection: close\r\n\r\n"
                 out.write(headers.toByteArray())
                 out.write(data, 0, 4096)
                 out.flush()
                 initialEntered.countDown()
+                var off = 4096
+                val deadlineNs = System.nanoTime() + TimeUnit.SECONDS.toNanos(30)
+                while (off < data.size && System.nanoTime() < deadlineNs && !releaseServer.await(25, TimeUnit.MILLISECONDS)) {
+                    try {
+                        out.write(data[off++].toInt())
+                        out.flush()
+                    } catch (_: Exception) {
+                        break
+                    }
+                }
             }
-            releaseServer.await(5, TimeUnit.SECONDS)
             true
         }
         val cancellation = Downloader.Cancellation()
@@ -1085,6 +1125,133 @@ class DownloaderParallelTest {
             assertTrue(Downloader.downloadCandidates(url, listOf(url), dest, true, sha, null))
             assertArrayEquals(data, dest.readBytes())
             assertEquals("parallelWorkers=1 must not spawn multiple workers on resume", 1, maxConcurrent.get())
+        } finally {
+            stop()
+        }
+    }
+
+    @Test fun fallbackSingleStreamRejectsUnsolicitedHttp206() {
+        Downloader.parallelMinBytes = 2L shl 20
+        Downloader.parallelWorkers = 2
+        val chunkSize = 1 shl 20
+        val data = ByteArray(4 * chunkSize) { (it * 19 + 5).toByte() }
+        val sha = sha256(data)
+        val fullGetCount = AtomicInteger(0)
+        val (badSrv, stopBad) = startServer(data) { socket, req ->
+            val out = socket.getOutputStream()
+            if (req.range != null) {
+                out.write("HTTP/1.1 416 Range Not Satisfiable\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".toByteArray())
+                out.flush()
+                true
+            } else if (fullGetCount.incrementAndGet() >= 2) {
+                out.write(("HTTP/1.1 206 Partial Content\r\nContent-Range: bytes 0-${data.size - 1}/${data.size}\r\n" +
+                    "ETag: \"v1\"\r\nContent-Length: ${data.size}\r\nConnection: close\r\n\r\n").toByteArray())
+                out.write(data)
+                out.flush()
+                true
+            } else {
+                false
+            }
+        }
+        val (goodSrv, stopGood) = startServer(data)
+        try {
+            val badUrl = "http://127.0.0.1:${badSrv.localPort}/fallback-206.bin"
+            val goodUrl = "http://127.0.0.1:${goodSrv.localPort}/clean.bin"
+            val dest = File(dir, "fallback-206.bin")
+            assertFalse(Downloader.downloadCandidates(badUrl, listOf(badUrl), dest, true, sha, null))
+            assertTrue("expected fallback GET to be rejected", fullGetCount.get() >= 2)
+            assertTrue(Downloader.downloadCandidates(badUrl, listOf(badUrl, goodUrl), dest, true, sha, null))
+            assertArrayEquals(data, dest.readBytes())
+        } finally {
+            stopBad()
+            stopGood()
+        }
+    }
+
+    @Test fun streamingReadExceptionAfterProgressRetriesSameSource() {
+        Downloader.parallelMinBytes = 100L shl 20
+        val data = ByteArray(256 * 1024) { (it * 37 + 9).toByte() }
+        val sha = sha256(data)
+        val primaryConns = AtomicInteger(0)
+        val fallbackConns = AtomicInteger(0)
+        val (primarySrv, stopPrimary) = startServer(data) { socket, req ->
+            if (primaryConns.incrementAndGet() == 1 && req.range == null) {
+                socket.setSoLinger(true, 0)
+                val out = socket.getOutputStream()
+                val headers = "HTTP/1.1 200 OK\r\nAccept-Ranges: bytes\r\nETag: \"v1\"\r\nContent-Length: ${data.size}\r\nConnection: close\r\n\r\n"
+                out.write(headers.toByteArray())
+                out.write(data, 0, 64 * 1024)
+                out.flush()
+                true
+            } else {
+                false
+            }
+        }
+        val (fallbackSrv, stopFallback) = startServer(data) { _, _ ->
+            fallbackConns.incrementAndGet()
+            false
+        }
+        try {
+            val u1 = "http://127.0.0.1:${primarySrv.localPort}/reset.bin"
+            val u2 = "http://127.0.0.1:${fallbackSrv.localPort}/fallback.bin"
+            val dest = File(dir, "reset.bin")
+            assertTrue(Downloader.downloadCandidates(u1, listOf(u1, u2), dest, true, sha, null))
+            assertArrayEquals(data, dest.readBytes())
+            assertEquals("primary should be retried after TCP reset with progress", 2, primaryConns.get())
+            assertEquals("fallback should not be contacted when same-source retry succeeds", 0, fallbackConns.get())
+        } finally {
+            stopPrimary()
+            stopFallback()
+        }
+    }
+
+    @Test fun rangeWorkerHttp404FallsBackToFullGet() {
+        Downloader.parallelMinBytes = 2L shl 20
+        Downloader.parallelWorkers = 2
+        val chunkSize = 1 shl 20
+        val data = ByteArray(4 * chunkSize) { (it * 41 + 6).toByte() }
+        val sha = sha256(data)
+        val fullGets = AtomicInteger(0)
+        val rangeGets = AtomicInteger(0)
+        val (srv, stop) = startServer(data) { socket, req ->
+            if (req.range != null) {
+                rangeGets.incrementAndGet()
+                val out = socket.getOutputStream()
+                out.write("HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".toByteArray())
+                out.flush()
+                true
+            } else {
+                fullGets.incrementAndGet()
+                false
+            }
+        }
+        try {
+            val url = "http://127.0.0.1:${srv.localPort}/range-404.bin"
+            val dest = File(dir, "range-404.bin")
+            assertTrue(Downloader.downloadCandidates(url, listOf(url), dest, true, sha, null))
+            assertArrayEquals(data, dest.readBytes())
+            assertTrue("expected at least one range 404", rangeGets.get() >= 1)
+            assertEquals("expected initial GET plus full-GET fallback", 2, fullGets.get())
+        } finally {
+            stop()
+        }
+    }
+
+    @Test fun parallelModeSkipsWhenChunkCountExceedsBudget() {
+        Downloader.parallelMinBytes = 2L shl 20
+        Downloader.parallelWorkers = 4
+        Downloader.maxParallelChunks = 2
+        val chunkSize = 1 shl 20
+        val data = ByteArray(4 * chunkSize) { (it * 53 + 8).toByte() }
+        val sha = sha256(data)
+        val ranges = CopyOnWriteArrayList<String?>()
+        val (srv, stop) = startServer(data, rangesLog = ranges)
+        try {
+            val url = "http://127.0.0.1:${srv.localPort}/budget.bin"
+            val dest = File(dir, "budget.bin")
+            assertTrue(Downloader.downloadCandidates(url, listOf(url), dest, true, sha, null))
+            assertArrayEquals(data, dest.readBytes())
+            assertEquals("chunk budget exceeded must stay single-stream", listOf<String?>(null), ranges.toList())
         } finally {
             stop()
         }
