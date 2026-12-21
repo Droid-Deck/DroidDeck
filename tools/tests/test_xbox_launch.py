@@ -555,3 +555,51 @@ class PlayFabProxyTest(unittest.TestCase):
                                                     {'DD_LAUNCH_DIR': '/launch', 'WINEDLLOVERRIDES': 'd3d11=n'}), 0)
                 self.assertEqual(wine.call_args.args[1]['WINEDLLOVERRIDES'], 'd3d11=n')
             self.assertEqual(staged, [root])
+
+    def test_custom_target_executable_inside_xbox_game_folder_is_honored(self):
+        with tempfile.TemporaryDirectory() as root:
+            root = Path(root)
+            runtime = root / 'windows'
+            runtime.mkdir()
+            for name in xbox['DLLS']:
+                (runtime / name).touch()
+            game = root / 'Stardew Valley'
+            (game / 'Content').mkdir(parents=True)
+            default_exe = game / 'Content' / 'Stardew Valley.exe'
+            smapi_exe = game / 'Content' / 'StardewModdingAPI.exe'
+            default_exe.write_bytes(b'MZ')
+            smapi_exe.write_bytes(b'MZ')
+            view = root / 'droiddeck-xbox-view'
+            (view / 'Content').mkdir(parents=True)
+            prepared_exe = view / 'Content' / 'Stardew Valley.exe'
+            prepared_exe.write_bytes(b'MZ')
+            sidecar = {'store': 'xbox', 'id': 'STARDEW', 'exe': 'Content/Stardew Valley.exe'}
+            store = {'find_store_game': lambda argv: (game, sidecar),
+                     'ask': unittest.mock.Mock(return_value={'ok': True, 'socket': '/service', 'lease': 'lease-1',
+                                                            'exe': str(prepared_exe)})}
+            wine = unittest.mock.Mock(return_value=0)
+            with patch('runpy.run_path', return_value=store), \
+                 patch.dict(xbox['launch'].__globals__, RUNTIME=root, bridge=lambda path: (1, 'key', lambda: None),
+                            wine=wine):
+                # Default exe keeps Xodus's prepared view executable.
+                self.assertEqual(xbox['launch'](['/proton', 'waitforexitandrun', str(default_exe)],
+                                                {'DD_LAUNCH_DIR': '/launch'}), 0)
+                self.assertEqual(wine.call_args.args[0], [str(prepared_exe)])
+                # Custom exe absent from the view launches the chosen file in the game folder.
+                self.assertEqual(xbox['launch'](['/proton', 'waitforexitandrun', str(smapi_exe)],
+                                                {'DD_LAUNCH_DIR': '/launch'}), 0)
+                self.assertEqual(wine.call_args.args[0], [str(smapi_exe)])
+                # Custom exe present in the materialized view launches from the view.
+                view_smapi = view / 'Content' / 'StardewModdingAPI.exe'
+                view_smapi.write_bytes(b'MZ')
+                self.assertEqual(xbox['launch'](['/proton', 'waitforexitandrun', str(smapi_exe)],
+                                                {'DD_LAUNCH_DIR': '/launch'}), 0)
+                self.assertEqual(wine.call_args.args[0], [str(view_smapi)])
+                # A symlink escaping the game folder falls back to the prepared exe.
+                outside = root / 'escape.exe'
+                outside.write_bytes(b'MZ')
+                link = game / 'Content' / 'escape.exe'
+                link.symlink_to(outside)
+                self.assertEqual(xbox['launch'](['/proton', 'waitforexitandrun', str(link)],
+                                                {'DD_LAUNCH_DIR': '/launch'}), 0)
+                self.assertEqual(wine.call_args.args[0], [str(prepared_exe)])

@@ -551,6 +551,33 @@ def renew_lease(ask, channel, product, lease, stopped):
             return
 
 
+def resolve_launch_exe(folder, sidecar, requested, prepared):
+    default = (sidecar.get('exe') or '').replace('\\', '/').lstrip('/')
+    if not default or not requested:
+        return prepared
+    try:
+        folder_real = Path(folder).resolve()
+        req_path = Path(requested)
+        req_real = req_path.resolve()
+        if not req_path.is_file() or not req_real.is_relative_to(folder_real):
+            return prepared
+        rel = req_real.relative_to(folder_real)
+    except OSError:
+        return prepared
+    rel_posix = rel.as_posix()
+    if rel_posix.lower() in (default.lower(), '.droiddeck-launch.bat'):
+        return prepared
+    prepared_path = Path(prepared)
+    default_parts = [p.lower() for p in default.split('/') if p and p != '.']
+    prepared_parts = [p.lower() for p in prepared_path.parts]
+    if default_parts and len(prepared_parts) > len(default_parts) and prepared_parts[-len(default_parts):] == default_parts:
+        view_root = prepared_path.parents[len(default_parts) - 1]
+        in_view = view_root.joinpath(*rel.parts)
+        if in_view.is_file():
+            return str(in_view)
+    return str(req_path)
+
+
 def launch(command, env):
     if len(command) < 3 or command[1] != 'waitforexitandrun' or env.get('DROIDDECK_XBOX_ACTIVE') == '1':
         return None
@@ -612,7 +639,7 @@ def launch(command, env):
                 stage_playfab_proxy(folder)
             except Exception as error:
                 print('droiddeck-xbox: PlayFab save proxy skipped (%s)' % error, file=sys.stderr)
-            return wine([reply['exe']], owned_env)
+            return wine([resolve_launch_exe(folder, sidecar, command[2], reply['exe'])], owned_env)
     finally:
         stopped.set()
         close()
