@@ -38,6 +38,7 @@ object SessionFiles {
         "usr/local/bin/droiddeck-desktop-gpu" to "usr/local/bin/droiddeck-desktop-gpu",
         "usr/local/bin/droiddeck-device-info" to "usr/local/bin/droiddeck-device-info",
         "usr/local/bin/droiddeck-desktop-window-rules" to "usr/local/bin/droiddeck-desktop-window-rules",
+        "usr/local/bin/droiddeck-kwin-vulkan" to "usr/local/bin/droiddeck-kwin-vulkan",
         "usr/local/bin/droiddeck-library-perms" to "usr/local/bin/droiddeck-library-perms",
         "usr/local/bin/droiddeck-ime" to "usr/local/bin/droiddeck-ime",
         "usr/local/bin/kwin_wayland_wrapper" to "usr/local/bin/kwin_wayland_wrapper",
@@ -132,6 +133,7 @@ object SessionFiles {
         catch (e: Exception) { Log.w(TAG, "LXQt cleanup will retry next session", e) }
         GameEnvironmentStore.publish(context)
         WinComponents.publish(context)
+        runCatching { MacGames.stage(context, root) }.onFailure { Log.w(TAG, "Machlator runtime not staged", it) }
         val files = arrayOf(
             "usr/local/bin/droiddeck-game-env" to "usr/local/bin/droiddeck-game-env",
             "usr/local/bin/droiddeck-game-debug" to "usr/local/bin/droiddeck-game-debug",
@@ -155,6 +157,8 @@ object SessionFiles {
             "usr/local/bin/droiddeck-fonts" to "usr/local/bin/droiddeck-fonts",
             "usr/local/bin/droiddeck-agent" to "usr/local/bin/droiddeck-agent",
             "usr/local/bin/steam-compatibility" to "usr/local/bin/steam-compatibility",
+            "usr/local/bin/droiddeck-unpack-game" to "usr/local/bin/droiddeck-unpack-game",
+            "usr/local/bin/droiddeck-machlator-cloud" to "usr/local/bin/droiddeck-machlator-cloud",
             "usr/local/bin/droiddeck-clipboard" to "usr/local/bin/droiddeck-clipboard",
             "usr/local/bin/droiddeck-spawn" to "usr/local/bin/droiddeck-spawn",
             "usr/local/bin/droiddeck-log-writer" to "usr/local/bin/droiddeck-log-writer",
@@ -181,6 +185,7 @@ object SessionFiles {
             "usr/local/bin/droiddeck-qam-relay" to "usr/local/bin/droiddeck-qam-relay",
             "usr/local/bin/droiddeck-desktop-games" to "usr/local/bin/droiddeck-desktop-games",
             "usr/local/bin/droiddeck-desktop-programs" to "usr/local/bin/droiddeck-desktop-programs",
+            "usr/local/bin/droiddeck-electron-compat" to "usr/local/bin/droiddeck-electron-compat",
             "usr/local/bin/droiddeck-desktop-bookmarks" to "usr/local/bin/droiddeck-desktop-bookmarks",
             "usr/local/bin/droiddeck-downloads" to "usr/local/bin/droiddeck-downloads",
             "usr/local/bin/droiddeck-root" to "usr/local/bin/droiddeck-root",
@@ -220,6 +225,7 @@ object SessionFiles {
             "usr/local/bin/droiddeck-bwrap" to "usr/local/bin/droiddeck-bwrap",
             "usr/local/bin/droiddeck-flatpak" to "usr/local/bin/droiddeck-flatpak",
             "usr/local/bin/droiddeck-flatpak-setup" to "usr/local/bin/droiddeck-flatpak-setup",
+            "usr/local/bin/droiddeck-chromium-desktop" to "usr/local/bin/droiddeck-chromium-desktop",
             "usr/local/bin/droiddeck-flatpak-run" to "usr/local/bin/droiddeck-flatpak-run",
             "usr/local/bin/droiddeck-appimage-run" to "usr/local/bin/droiddeck-appimage-run",
             "usr/local/bin/droiddeck-appimage-exec" to "usr/local/bin/droiddeck-appimage-exec",
@@ -237,6 +243,7 @@ object SessionFiles {
             "usr/local/lib/droiddeck-inno/libboost_random.so.1.92.0" to "usr/local/lib/droiddeck-inno/libboost_random.so.1.92.0",
             "usr/local/share/licenses/droiddeck-inno/LICENSE.innoextract" to "usr/local/share/licenses/droiddeck-inno/LICENSE.innoextract",
             "usr/local/share/licenses/droiddeck-inno/LICENSE.boost" to "usr/local/share/licenses/droiddeck-inno/LICENSE.boost",
+            "usr/share/drirc.d/00-droiddeck-mesa.conf" to "usr/share/drirc.d/00-droiddeck-mesa.conf",
             "usr/bin/steamos-update" to "usr/bin/steamos-update",
             "usr/bin/steamos-select-branch" to "usr/bin/steamos-select-branch",
             "usr/bin/steamos-session-select" to "usr/bin/steamos-session-select",

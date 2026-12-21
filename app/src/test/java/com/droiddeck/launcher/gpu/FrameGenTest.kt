@@ -75,6 +75,29 @@ class FrameGenTest {
         assertEquals(80, FrameGen.lsfgFlowPercent(context))
     }
 
+    @Test fun lsfgModelDefaultsToLsfg31() {
+        assertEquals(FrameGen.LSFG_MODEL_31, FrameGen.lsfgModel(context))
+    }
+
+    @Test fun lsfgModelStaysGlobalAcrossGameProfiles() {
+        FrameGen.setLsfgModel(context, FrameGen.LSFG_MODEL_4)
+        FrameGen.setForGame(context, "42", FrameGen.Mode(FrameGen.ENGINE_LSFG, 3))
+        FrameGen.clearGlobal(context)
+        assertEquals(FrameGen.LSFG_MODEL_4, FrameGen.lsfgModel(context))
+    }
+
+    @Test fun anUnknownLsfgModelFallsBackToLsfg31() {
+        context.getSharedPreferences("frame_gen", Context.MODE_PRIVATE).edit().putInt("lsfg_model", 7).commit()
+        assertEquals(FrameGen.LSFG_MODEL_31, FrameGen.lsfgModel(context))
+    }
+
+    @Test fun lsfg4HidesTheNpuTag() {
+        val mode = FrameGen.Mode(FrameGen.ENGINE_LSFG, 2, npu = true)
+        assertTrue(FrameGen.label(context, mode).endsWith(" · NPU"))
+        FrameGen.setLsfgModel(context, FrameGen.LSFG_MODEL_4)
+        assertFalse(FrameGen.label(context, mode).contains("NPU"))
+    }
+
     @Test fun aSavedWinFgChoiceBecomesDdFg() {
         context.getSharedPreferences("frame_gen", Context.MODE_PRIVATE).edit()
             .putString("engine", "winfg").putInt("multiplier", 2).commit()
@@ -130,6 +153,40 @@ class FrameGenTest {
     @Test fun switchingFrameGenerationOffKeepsTheNpuChoice() {
         FrameGen.set(context, FrameGen.Mode.OFF.copy(multiplier = 3, npu = true))
         assertEquals(FrameGen.Mode(FrameGen.ENGINE_OFF, 3, npu = true), FrameGen.mode(context))
+    }
+
+    @Test fun hudHoldIsOffUntilPicked() {
+        FrameGen.set(context, FrameGen.Mode(FrameGen.ENGINE_LSFG, 3, npu = true))
+        assertFalse(FrameGen.mode(context).npuHudHold)
+    }
+
+    @Test fun hudHoldRoundTripsGloballyAndPerGameAndClearsCleanly() {
+        val global = FrameGen.Mode(FrameGen.ENGINE_LSFG, target = 90, npu = true, npuHudHold = true)
+        val game = FrameGen.Mode(FrameGen.ENGINE_LSFG, 2, npu = true, npuHudHold = false)
+
+        FrameGen.set(context, global)
+        FrameGen.setForGame(context, "12345", game)
+
+        assertEquals(global, FrameGen.mode(context))
+        assertEquals(game, FrameGen.mode(context, "12345"))
+
+        FrameGen.setForGame(context, "12345", game.copy(npuHudHold = true))
+        FrameGen.set(context, global.copy(npuHudHold = false))
+
+        assertTrue(FrameGen.mode(context, "12345").npuHudHold)
+        assertFalse(FrameGen.mode(context).npuHudHold)
+
+        FrameGen.clearGame(context, "12345")
+        FrameGen.set(context, global)
+        assertEquals(global, FrameGen.mode(context, "12345"))
+
+        FrameGen.clearGlobal(context)
+        assertEquals(FrameGen.Mode.OFF, FrameGen.mode(context))
+    }
+
+    @Test fun switchingFrameGenerationOrNpuOffKeepsHudHoldPreference() {
+        FrameGen.set(context, FrameGen.Mode.OFF.copy(multiplier = 3, npu = false, npuHudHold = true))
+        assertEquals(FrameGen.Mode(FrameGen.ENGINE_OFF, 3, npu = false, npuHudHold = true), FrameGen.mode(context))
     }
 
 }

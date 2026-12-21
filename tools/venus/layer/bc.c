@@ -8,6 +8,7 @@
 
 #include <stdlib.h>
 #include <string.h>
+#include <unistd.h>
 
 #define BCDEC_IMPLEMENTATION
 #define BCDEC_STATIC
@@ -600,6 +601,280 @@ static void decode_block(const struct bc_format *bc, const uint8_t *block, uint8
     }
 }
 
+static void decode_full_block(const struct bc_format *bc, const uint8_t *block, uint8_t *dst, size_t pitch)
+{
+    switch (bc->kind) {
+    case BC1:
+        bcdec_bc1(block, dst, (int)pitch);
+        if (bc->opaque) {
+            for (int y = 0; y < 4; y++) {
+                uint8_t *r = dst + (size_t)y * pitch;
+                for (int x = 0; x < 4; x++)
+                    r[x * 4 + 3] = 0xff;
+            }
+        }
+        break;
+    case BC2:
+        bcdec_bc2(block, dst, (int)pitch);
+        break;
+    case BC3:
+        bcdec_bc3(block, dst, (int)pitch);
+        break;
+    case BC4:
+        bcdec_bc4(block, dst, (int)pitch, bc->is_signed);
+        break;
+    case BC5:
+        bcdec_bc5(block, dst, (int)pitch, bc->is_signed);
+        break;
+    case BC6H: {
+        uint16_t rgb[16 * 3];
+        bcdec_bc6h_half(block, rgb, 12, bc->is_signed);
+        for (int y = 0; y < 4; y++) {
+            uint16_t *r = (uint16_t *)(dst + (size_t)y * pitch);
+            for (int x = 0; x < 4; x++) {
+                int i = y * 4 + x;
+                r[x * 4 + 0] = rgb[i * 3 + 0];
+                r[x * 4 + 1] = rgb[i * 3 + 1];
+                r[x * 4 + 2] = rgb[i * 3 + 2];
+                r[x * 4 + 3] = 0x3c00;
+            }
+        }
+        break;
+    }
+    case BC7:
+        bcdec_bc7(block, dst, (int)pitch);
+        break;
+    }
+}
+
+struct bc_scratch {
+    uint8_t *in_row;
+    size_t in_cap;
+    uint8_t *out_strip;
+    size_t out_cap;
+};
+
+static bool ensure_scratch(struct bc_scratch *sc, size_t in_need, size_t out_need)
+{
+    if (in_need > sc->in_cap) {
+        uint8_t *p = realloc(sc->in_row, in_need);
+        if (!p)
+            return false;
+        sc->in_row = p;
+        sc->in_cap = in_need;
+    }
+    if (out_need > sc->out_cap) {
+        uint8_t *p = realloc(sc->out_strip, out_need);
+        if (!p)
+            return false;
+        sc->out_strip = p;
+        sc->out_cap = out_need;
+    }
+    return true;
+}
+
+static void free_scratch(struct bc_scratch *sc)
+{
+    free(sc->in_row);
+    free(sc->out_strip);
+    memset(sc, 0, sizeof(*sc));
+}
+
+struct bc_job {
+    const struct bc_format *bc;
+    const uint8_t *in;
+    uint8_t *out;
+    uint32_t width;
+    uint32_t height;
+    uint32_t blocks_x;
+    uint32_t blocks_y;
+    uint32_t total_strips;
+    size_t source_row;
+    size_t source_slice;
+    size_t row_bytes;
+};
+
+static void decode_strip(const struct bc_job *job, uint32_t strip_idx, struct bc_scratch *sc)
+{
+    const struct bc_format *bc = job->bc;
+    uint32_t s = strip_idx / job->blocks_y;
+    uint32_t by = strip_idx % job->blocks_y;
+    uint32_t rows = job->height - by * 4 < 4 ? job->height - by * 4 : 4;
+    size_t in_bytes = (size_t)job->blocks_x * bc->block_bytes;
+    size_t strip_bytes = (size_t)4 * job->row_bytes;
+
+    uint8_t stack_in[2048];
+    uint8_t stack_out[8192];
+    uint8_t *in_row = stack_in;
+    uint8_t *out_strip = stack_out;
+    if (in_bytes > sizeof(stack_in) || strip_bytes > sizeof(stack_out)) {
+        if (!ensure_scratch(sc, in_bytes, strip_bytes)) {
+            uint8_t texels[16 * 8];
+            for (uint32_t bx = 0; bx < job->blocks_x; bx++) {
+                decode_block(bc, job->in + (size_t)s * job->source_slice + (size_t)by * job->source_row +
+                                 (size_t)bx * bc->block_bytes,
+                             texels);
+                uint32_t columns = job->width - bx * 4 < 4 ? job->width - bx * 4 : 4;
+                for (uint32_t y = 0; y < rows; y++) {
+                    memcpy(job->out + ((size_t)s * job->height + by * 4 + y) * job->row_bytes +
+                               (size_t)bx * 4 * bc->texel_bytes,
+                           texels + (size_t)y * 4 * bc->texel_bytes, (size_t)columns * bc->texel_bytes);
+                }
+            }
+            return;
+        }
+        in_row = sc->in_row;
+        out_strip = sc->out_strip;
+    }
+
+    /* Venus HOST_COHERENT memory is uncached; stage each block row in L1 before decoding and flush whole scanlines. */
+    memcpy(in_row, job->in + (size_t)s * job->source_slice + (size_t)by * job->source_row, in_bytes);
+
+    uint32_t full_blocks = job->width / 4;
+    for (uint32_t bx = 0; bx < full_blocks; bx++) {
+        decode_full_block(bc, in_row + (size_t)bx * bc->block_bytes,
+                          out_strip + (size_t)bx * 4 * bc->texel_bytes, job->row_bytes);
+    }
+
+    uint32_t tail_cols = job->width & 3;
+    if (tail_cols) {
+        uint8_t texels[16 * 8];
+        decode_block(bc, in_row + (size_t)full_blocks * bc->block_bytes, texels);
+        for (uint32_t y = 0; y < rows; y++) {
+            memcpy(out_strip + (size_t)y * job->row_bytes + (size_t)full_blocks * 4 * bc->texel_bytes,
+                   texels + (size_t)y * 4 * bc->texel_bytes, (size_t)tail_cols * bc->texel_bytes);
+        }
+    }
+
+    memcpy(job->out + ((size_t)s * job->height + (size_t)by * 4) * job->row_bytes, out_strip,
+           (size_t)rows * job->row_bytes);
+}
+
+#define BC_MT_MIN_BLOCKS 1024u
+#define BC_MT_MIN_STRIPS 4u
+#define BC_MAX_WORKERS 3u
+
+struct bc_pool {
+    pthread_mutex_t dispatch_lock;
+    pthread_mutex_t lock;
+    pthread_cond_t work_cv;
+    pthread_cond_t done_cv;
+    pthread_t workers[BC_MAX_WORKERS];
+    struct bc_scratch worker_scratch[BC_MAX_WORKERS];
+    struct bc_scratch caller_scratch;
+    uint32_t n_workers;
+    uint64_t generation;
+    uint32_t active;
+    bool stop;
+    struct bc_job job;
+    uint32_t next_strip;
+};
+
+struct bc_worker_arg {
+    struct bc_pool *pool;
+    uint32_t id;
+};
+
+static void *bc_worker_main(void *arg)
+{
+    struct bc_worker_arg *w = arg;
+    struct bc_pool *pool = w->pool;
+    uint32_t id = w->id;
+    free(w);
+
+    uint64_t seen = 0;
+    for (;;) {
+        pthread_mutex_lock(&pool->lock);
+        while (!pool->stop && pool->generation == seen)
+            pthread_cond_wait(&pool->work_cv, &pool->lock);
+        if (pool->stop) {
+            pthread_mutex_unlock(&pool->lock);
+            break;
+        }
+        seen = pool->generation;
+        struct bc_job job = pool->job;
+        pthread_mutex_unlock(&pool->lock);
+
+        for (;;) {
+            uint32_t idx = __atomic_fetch_add(&pool->next_strip, 1, __ATOMIC_RELAXED);
+            if (idx >= job.total_strips)
+                break;
+            decode_strip(&job, idx, &pool->worker_scratch[id]);
+        }
+
+        pthread_mutex_lock(&pool->lock);
+        if (--pool->active == 0)
+            pthread_cond_signal(&pool->done_cv);
+        pthread_mutex_unlock(&pool->lock);
+    }
+    return NULL;
+}
+
+static struct bc_pool *get_bc_pool(struct device *dev)
+{
+    pthread_mutex_lock(&dev->lock);
+    struct bc_pool *pool = dev->bc_pool;
+    if (!pool) {
+        long cpus = sysconf(_SC_NPROCESSORS_ONLN);
+        uint32_t n = cpus > 1 ? (uint32_t)(cpus - 1) : 0;
+        if (n > BC_MAX_WORKERS)
+            n = BC_MAX_WORKERS;
+        if (n > 0) {
+            pool = calloc(1, sizeof(*pool));
+            if (pool) {
+                pthread_mutex_init(&pool->dispatch_lock, NULL);
+                pthread_mutex_init(&pool->lock, NULL);
+                pthread_cond_init(&pool->work_cv, NULL);
+                pthread_cond_init(&pool->done_cv, NULL);
+                for (uint32_t i = 0; i < n; i++) {
+                    struct bc_worker_arg *arg = malloc(sizeof(*arg));
+                    if (!arg)
+                        break;
+                    arg->pool = pool;
+                    arg->id = i;
+                    if (pthread_create(&pool->workers[i], NULL, bc_worker_main, arg) != 0) {
+                        free(arg);
+                        break;
+                    }
+                    pool->n_workers++;
+                }
+                if (pool->n_workers == 0) {
+                    pthread_cond_destroy(&pool->done_cv);
+                    pthread_cond_destroy(&pool->work_cv);
+                    pthread_mutex_destroy(&pool->lock);
+                    pthread_mutex_destroy(&pool->dispatch_lock);
+                    free(pool);
+                    pool = NULL;
+                } else {
+                    dev->bc_pool = pool;
+                }
+            }
+        }
+    }
+    pthread_mutex_unlock(&dev->lock);
+    return pool;
+}
+
+static void destroy_bc_pool(struct bc_pool *pool)
+{
+    if (!pool)
+        return;
+    pthread_mutex_lock(&pool->lock);
+    pool->stop = true;
+    pthread_cond_broadcast(&pool->work_cv);
+    pthread_mutex_unlock(&pool->lock);
+    for (uint32_t i = 0; i < pool->n_workers; i++) {
+        pthread_join(pool->workers[i], NULL);
+        free_scratch(&pool->worker_scratch[i]);
+    }
+    free_scratch(&pool->caller_scratch);
+    pthread_cond_destroy(&pool->done_cv);
+    pthread_cond_destroy(&pool->work_cv);
+    pthread_mutex_destroy(&pool->lock);
+    pthread_mutex_destroy(&pool->dispatch_lock);
+    free(pool);
+}
+
 struct upload {
     VkDeviceSize offset;
     uint32_t row_length;
@@ -641,20 +916,54 @@ static void upload_region(struct device *dev, VkCommandBuffer cmd, const struct 
         warn_once(1u << 0, "out of staging memory for BC texture uploads; textures left empty");
         return;
     }
-    uint8_t *out = block->data + offset;
-    const uint8_t *in = source + region->offset;
-    uint8_t texels[16 * 8];
-    for (uint32_t s = 0; s < slices; s++) {
-        for (uint32_t by = 0; by < (height + 3) / 4; by++) {
-            for (uint32_t bx = 0; bx < (width + 3) / 4; bx++) {
-                decode_block(bc, in + s * source_slice + by * source_row + (size_t)bx * bc->block_bytes, texels);
-                for (uint32_t y = 0; y < 4 && by * 4 + y < height; y++) {
-                    uint32_t columns = width - bx * 4 < 4 ? width - bx * 4 : 4;
-                    memcpy(out + ((size_t)s * height + by * 4 + y) * row_bytes + (size_t)bx * 4 * bc->texel_bytes,
-                           texels + (size_t)y * 4 * bc->texel_bytes, (size_t)columns * bc->texel_bytes);
-                }
-            }
+
+    uint32_t blocks_x = (width + 3) / 4;
+    uint32_t blocks_y = (height + 3) / 4;
+    uint32_t total_strips = slices * blocks_y;
+    struct bc_job job = {
+        .bc = bc,
+        .in = source + region->offset,
+        .out = block->data + offset,
+        .width = width,
+        .height = height,
+        .blocks_x = blocks_x,
+        .blocks_y = blocks_y,
+        .total_strips = total_strips,
+        .source_row = source_row,
+        .source_slice = source_slice,
+        .row_bytes = row_bytes,
+    };
+
+    size_t total_blocks = (size_t)total_strips * blocks_x;
+    struct bc_pool *pool = (total_blocks >= BC_MT_MIN_BLOCKS && total_strips >= BC_MT_MIN_STRIPS)
+                               ? get_bc_pool(dev)
+                               : NULL;
+    if (pool && pthread_mutex_trylock(&pool->dispatch_lock) == 0) {
+        pool->job = job;
+        __atomic_store_n(&pool->next_strip, 0, __ATOMIC_RELAXED);
+        pthread_mutex_lock(&pool->lock);
+        pool->active = pool->n_workers;
+        pool->generation++;
+        pthread_cond_broadcast(&pool->work_cv);
+        pthread_mutex_unlock(&pool->lock);
+
+        for (;;) {
+            uint32_t idx = __atomic_fetch_add(&pool->next_strip, 1, __ATOMIC_RELAXED);
+            if (idx >= total_strips)
+                break;
+            decode_strip(&job, idx, &pool->caller_scratch);
         }
+
+        pthread_mutex_lock(&pool->lock);
+        while (pool->active > 0)
+            pthread_cond_wait(&pool->done_cv, &pool->lock);
+        pthread_mutex_unlock(&pool->lock);
+        pthread_mutex_unlock(&pool->dispatch_lock);
+    } else {
+        struct bc_scratch local = {0};
+        for (uint32_t idx = 0; idx < total_strips; idx++)
+            decode_strip(&job, idx, &local);
+        free_scratch(&local);
     }
 
     VkBufferImageCopy copy = {
@@ -870,4 +1179,6 @@ void bc_destroy_device(struct device *dev)
         dev->free_staging = block->next;
         destroy_block(dev, block);
     }
+    destroy_bc_pool(dev->bc_pool);
+    dev->bc_pool = NULL;
 }

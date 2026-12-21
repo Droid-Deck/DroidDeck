@@ -29,6 +29,7 @@ constexpr DWORD D3DUSAGE_RENDERTARGET = 1, D3DUSAGE_DEPTHSTENCIL = 2,
 constexpr DWORD D3DPRESENTFLAG_LOCKABLE_BACKBUFFER = 1, D3DPRESENTFLAG_DISCARD_DEPTHSTENCIL = 2;
 constexpr int D3DDEVTYPE_HAL = 1, VK_IMAGE_LAYOUT_UNDEFINED = 0;
 struct Extent { uint32_t width, height, depth = 1; };
+namespace caps { constexpr uint32_t MaxTextureDimension = 16384, MaxVolumeExtent = 8192; }
 namespace util {
 uint32_t computeMipLevelCount(Extent e) {
   uint32_t n = std::max({e.width, e.height, e.depth}), levels = 0;
@@ -116,7 +117,7 @@ struct D3D9SwapChainEx;
 struct D3D9Surface {
   D3D9CommonTexture texture;
   D3D9DeviceEx* device;
-  D3D9Surface(D3D9DeviceEx* d, D3D9_COMMON_TEXTURE_DESC* desc, bool, D3D9SwapChainEx*, void*) : device(d) {
+  D3D9Surface(D3D9DeviceEx* d, D3D9_COMMON_TEXTURE_DESC* desc, bool, D3D9SwapChainEx*, void*, void* = nullptr) : device(d) {
     if (++d->attempts == d->failAt) throw DxvkError("controlled allocation failure");
     VkSampleCountFlagBits samples;
     if (FAILED(DecodeMultiSampleType(desc->MultiSample, desc->MultisampleQuality, &samples)))

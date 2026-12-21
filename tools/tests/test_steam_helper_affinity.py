@@ -11,7 +11,7 @@ WRAPPER = Path(__file__).resolve().parents[1] / "linuxfs/overlay/usr/local/bin/d
 
 
 class SteamHelperAffinityTest(unittest.TestCase):
-    def launch(self, status, form="helper", configured=True, capacities=None):
+    def launch(self, status, form="helper", configured=True, capacities=None, client_cpus=None):
         with tempfile.TemporaryDirectory(prefix="droiddeck-helper-") as temporary:
             root = Path(temporary)
             cpus = root / "cpu"
@@ -53,8 +53,11 @@ class SteamHelperAffinityTest(unittest.TestCase):
                 args = []
             env = dict(os.environ, TRACE=str(root / "trace"), STARTS=str(root / "starts"))
             env.pop("DD_STEAM_WEBHELPER", None)
+            env.pop("DD_CLIENT_CPUS", None)
             if configured:
                 env["DD_STEAM_WEBHELPER"] = str(helper)
+            if client_cpus is not None:
+                env["DD_CLIENT_CPUS"] = client_cpus
             result = subprocess.run(["bash", str(wrapper), *args], env=env,
                                     capture_output=True, text=True, timeout=5)
             trace = [json.loads(x) for x in (root / "trace").read_text().splitlines()]
@@ -83,25 +86,75 @@ class SteamHelperAffinityTest(unittest.TestCase):
         self.assertEqual(result.returncode, 23)
         self.assertEqual(starts, [args[2:]])
 
-    def test_helper_runs_on_the_cores_above_the_smallest(self):
-        # Snapdragon 8 Gen 2: CPUs 0-2 little, 3-6 big, 7 prime; Valve's 0x7c would take CPU 2 and skip 7.
-        result, trace, starts, args = self.launch(0, capacities=[280, 280, 280, 855, 855, 855, 855, 1024])
+    def test_helper_uses_non_prime_cores_on_three_tier_socs(self):
+        for capacities in (
+            [280, 280, 280, 855, 855, 855, 855, 1024],
+            [280, 280, 280, 280, 855, 855, 855, 1024],
+        ):
+            with self.subTest(capacities=capacities):
+                result, trace, starts, args = self.launch(0, capacities=capacities)
+                self.assertEqual(result.returncode, 23)
+                self.assertEqual(starts, [args[2:]])
+                self.assertEqual(trace[0][:2], ["-p", "0x7f"])
+
+    def test_helper_uses_performance_cores_on_two_tier_perf_prime_soc(self):
+        # Snapdragon 8 Elite: 6 performance cores (0-5) and 2 prime cores (6-7).
+        result, trace, starts, args = self.launch(0, capacities=[792, 792, 792, 792, 792, 792, 1024, 1024])
         self.assertEqual(result.returncode, 23)
         self.assertEqual(starts, [args[2:]])
-        self.assertEqual(trace[0][:2], ["-p", "0xf8"])
+        self.assertEqual(trace[0][:2], ["-p", "0x3f"])
 
-    def test_uniform_or_unreadable_capacity_keeps_valves_mask(self):
-        for capacities in ([1024] * 8, [280, None, 855], []):
+    def test_two_tier_little_big_soc_keeps_valves_mask(self):
+        for capacities in (
+            [400, 400, 400, 400, 1024, 1024, 1024, 1024],
+            [350, 350, 350, 350, 350, 350, 1024, 1024],
+        ):
             with self.subTest(capacities=capacities):
                 result, trace, _, _ = self.launch(0, capacities=capacities)
                 self.assertEqual(result.returncode, 23)
                 self.assertEqual(trace[0][:2], ["-p", "0x7c"])
 
+    def test_uniform_or_unreadable_capacity_keeps_valves_mask(self):
+        for capacities in ([1024] * 8, [280, None, 855], [], [0, 855, 1024], ["bad", 855, 1024]):
+            with self.subTest(capacities=capacities):
+                result, trace, _, _ = self.launch(0, capacities=capacities)
+                self.assertEqual(result.returncode, 23)
+                self.assertEqual(trace[0][:2], ["-p", "0x7c"])
+
+    def test_client_cpus_override_takes_precedence(self):
+        result, trace, starts, args = self.launch(
+            0,
+            capacities=[280, 280, 280, 280, 855, 855, 855, 1024],
+            client_cpus="4,5,6",
+        )
+        self.assertEqual(result.returncode, 23)
+        self.assertEqual(starts, [args[2:]])
+        self.assertEqual(len(trace), 1)
+        self.assertEqual(trace[0][:2], ["-cp", "4,5,6"])
+        self.assertRegex(trace[0][2], r"^[1-9][0-9]*$")
+        self.assertNotIn("pinning unavailable", result.stderr)
+
+    def test_client_cpus_denied_pinning_still_executes_helper_once(self):
+        result, trace, starts, args = self.launch(1, client_cpus="0-3")
+        self.assertEqual(result.returncode, 23)
+        self.assertEqual(starts, [args[2:]])
+        self.assertEqual(trace[0][:2], ["-cp", "0-3"])
+        self.assertIn("using the allowed CPUs", result.stderr)
+
+    def test_empty_client_cpus_uses_automatic_mask(self):
+        result, trace, _, _ = self.launch(
+            0,
+            capacities=[280, 280, 280, 855, 855, 855, 855, 1024],
+            client_cpus="",
+        )
+        self.assertEqual(result.returncode, 23)
+        self.assertEqual(trace[0][:2], ["-p", "0x7f"])
+
     def test_other_taskset_forms_and_targets_pass_through(self):
         for form, configured in [("other", True), ("query", True), ("invalid", True),
                                  ("empty", True), ("helper", False)]:
             with self.subTest(form=form, configured=configured):
-                result, trace, starts, args = self.launch(47, form, configured)
+                result, trace, starts, args = self.launch(47, form, configured, client_cpus="4,5,6")
                 self.assertEqual(result.returncode, 47)
                 self.assertEqual(trace, [args])
                 self.assertEqual(starts, [])

@@ -128,4 +128,6 @@
     <string name="input_diagonal_neighbors">Naboretninger</string>
     <string name="input_imported_keys_hint">De gamle skjermtastene dine er lagret som importerte profiler nedenfor. Velg en for å bruke eller redigere den. Dine nåværende profilvalg er beholdt.</string>
     <string name="input_import_failed">De gamle skjermtastene kunne ikke importeres automatisk. De opprinnelige innstillingene er beholdt.</string>
+    <string name="input_adaptive_capture">Adaptivt berøringsområde</string>
+    <string name="input_library_recovery_saved">De forrige kontrollerinnstillingene ble lagret i en gjenopprettingskopi. Du kan fortsette å redigere de gjeldende profilene dine.</string>
 </resources>

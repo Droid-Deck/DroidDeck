@@ -24,6 +24,7 @@ import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.click
 import androidx.compose.ui.test.performTouchInput
@@ -90,6 +91,25 @@ class SessionControlDesignTest {
         engine(FrameGen.ENGINE_ZEROFG).assertDoesNotExist()
         assertEquals(FrameGen.Mode(FrameGen.ENGINE_ZEROFG, 3), mode.value)
         engineAnchor.assertIsFocused()
+    }
+
+    @Test
+    fun lsfgCanBePickedToInstallLosslessScaling() {
+        val mode = mutableStateOf(FrameGen.Mode(FrameGen.ENGINE_DDFG, 3))
+        compose.setContent {
+            DroidDeckTheme {
+                Box(Modifier.width(300.dp)) {
+                    FrameGenMenu(
+                        mode.value, Lossless.State.NONE, { mode.value = it },
+                        sessionHost = rememberMenuHost(), installLossless = true,
+                    )
+                }
+            }
+        }
+
+        engineAnchor.performClick()
+        engine(FrameGen.ENGINE_LSFG).assertIsEnabled().performClick()
+        compose.runOnIdle { assertEquals(FrameGen.Mode(FrameGen.ENGINE_LSFG, 3), mode.value) }
     }
 
     @Test
@@ -232,6 +252,36 @@ class SessionControlDesignTest {
         }
         engineAnchor.assertDoesNotExist()
         compose.onNodeWithText("ZeroFG 2×").assertExists()
+    }
+
+    @Test
+    fun npuHudHoldAppearsOnlyWhenLsfgNpuIsOn() {
+        val mode = mutableStateOf(FrameGen.Mode(FrameGen.ENGINE_LSFG, 2, npu = false))
+        compose.setContent {
+            DroidDeckTheme {
+                Box(Modifier.width(300.dp)) {
+                    FrameGenMenu(
+                        mode = mode.value,
+                        lossless = Lossless.State(owned = true, ready = true),
+                        onPick = { mode.value = it },
+                    )
+                }
+            }
+        }
+        compose.onNodeWithTag("setting-lsfg-npu").assertExists()
+        compose.onNodeWithTag("setting-lsfg-npu-hud-hold").assertDoesNotExist()
+
+        mode.value = mode.value.copy(npu = true, npuHudHold = true)
+        compose.onNodeWithTag("setting-lsfg-npu-hud-hold").assertExists()
+        compose.onNodeWithText("HUD hold (BacterIA)").assertExists()
+
+        // Picking another multiplier preserves both npu and npuHudHold.
+        compose.onNodeWithText("3×").performTouchInput { click() }
+        assertEquals(FrameGen.Mode(FrameGen.ENGINE_LSFG, 3, npu = true, npuHudHold = true), mode.value)
+
+        // Turning NPU off hides HUD hold again.
+        mode.value = mode.value.copy(npu = false)
+        compose.onNodeWithTag("setting-lsfg-npu-hud-hold").assertDoesNotExist()
     }
 
     @Test
