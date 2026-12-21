@@ -353,10 +353,14 @@ class AddedGamesRemoveTest {
             assertEquals(listOf(alpha.path), SessionPrefs.removedAddedGames(app))
             assertEquals(emptyList<String>(), AddedExes.list(app))
 
-            // addFolder on the same exact root must also retain the removal record when AddedExes save fails
-            val addRes = AddedGames.addFolder(app, alpha)
+            // addFolder on a separate removed root (no listed descendants) must also reach AddedExes.put and retain removal on save failure
+            val solo = File(storage, "Solo").apply { mkdirs() }
+            File(solo, "Solo.exe").writeText("game")
+            SessionPrefs.setAddedGameRemoved(app, solo.path, true)
+            val addRes = AddedGames.addFolder(app, solo)
+            assertEquals(0, addRes.already)
             assertEquals(emptyList<String>(), addRes.added.map { it.name })
-            assertEquals(listOf(alpha.path), SessionPrefs.removedAddedGames(app))
+            assertEquals(listOf(alpha.path, solo.path), SessionPrefs.removedAddedGames(app))
         } finally {
             sentinel.delete()
             blocker.delete()
