@@ -271,10 +271,11 @@ available=4000
         with tempfile.TemporaryDirectory() as tmp:
             (Path(tmp) / 'agent').mkdir()
             (Path(tmp) / 'agent/focus.json').write_text('{"focusedApp" : 413150, "focusedWindow":10}\n')
-            result = run_bash(function_source('dd_game_focused') +
-                              '\nPATH=/nonexistent DD_LAUNCH_DIR=%s _dd_apps=" 413150" dd_game_focused' % shlex.quote(tmp))
-        self.assertEqual(0, result.returncode, result.stderr)
-        self.assertEqual('', result.stderr)
+            command = '\nPATH=/nonexistent DD_DESKTOP=0 DD_LAUNCH_DIR=%s _dd_apps=" %d" dd_game_focused'
+            for app, expected in ((413150, 0), (41315, 1)):
+                result = run_bash(function_source('dd_game_focused') + command % (shlex.quote(tmp), app))
+                self.assertEqual(expected, result.returncode, result.stderr)
+                self.assertEqual('', result.stderr)
 
     def test_focus_must_be_the_running_game(self):
         focus = function_source('dd_game_focused')
