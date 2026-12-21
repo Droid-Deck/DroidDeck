@@ -1230,6 +1230,7 @@ class GlassesVitureControlsTest {
         assertEquals(2, device.controls.size)
         device.displayResult = 0
         device.nativeDisplay = display
+        settings.value = settings.value.copy(resolutionVr = "1920x1200", resolution2d = "1920x1080")
         Glasses.setVrActive(false)
         shadowOf(Looper.getMainLooper()).idle()
     }
@@ -1277,6 +1278,34 @@ class GlassesVitureControlsTest {
         Glasses.setVitureDisplayMode(0x3d)
         Glasses.setVrActive(false)
         shadowOf(Looper.getMainLooper()).idle()
+    }
+
+    @Test fun verifiedReopenRestoresAfterUnansweredManualReadbacks() {
+        stopWithUnconfirmedManualChoice()
+        reopenWithDisplay("serial-a", -7)
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(2))
+        assertEquals(listOf(VitureSdk.CONTROL_NATIVE_DISPLAY to 0x33.toFloat()), device.controls)
+        assertNull(field("pendingDisplay").get(null))
+    }
+
+    @Test fun delayedOwnerVerificationRestartsManualReadbacks() {
+        stopWithUnconfirmedManualChoice()
+        reopenWithDisplay(null, -7)
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(2))
+        assertTrue(device.controls.isEmpty())
+        field("linkDevice").set(null, glasses("serial-a"))
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(2))
+        assertEquals(listOf(VitureSdk.CONTROL_NATIVE_DISPLAY to 0x33.toFloat()), device.controls)
+    }
+
+    @Test fun verifiedReopenAcceptsLateConfirmationBeforeRestoring() {
+        stopWithUnconfirmedManualChoice()
+        reopenWithDisplay("serial-a", -7)
+        device.nativeDisplay = 0x3d
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(2))
+        assertTrue(device.controls.isEmpty())
+        assertTrue(state.value.viture!!.displaySelected)
+        assertFalse((field("modeState").get(null) as GlassesModeState).restorePending)
     }
 
     @Test fun mixedIdentitySourcesPreserveRestoreWhenManualWriteDidNotApply() {

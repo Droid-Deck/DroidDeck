@@ -372,6 +372,7 @@ object Glasses {
 
     fun setVrActive(on: Boolean) = post {
         val s = _state.value
+        val manualAtExit = !on && pendingDisplay?.manual == true
         val trackingChanged = steamVrSpatialGate.setRunning(on, SystemClock.uptimeMillis())
         if (trackingChanged) {
             handler.removeCallbacks(resumeSteamVrSpatial)
@@ -391,7 +392,7 @@ object Glasses {
         val restore2d = !on && stopVrDisplay()
         val stereo = (s.sbs || modeState.pendingStereo) && !restore2d
         val selected = GlassesDisplayModes.selected(_settings.value, _state.value, stereo)
-        if (pendingDisplay?.manual != true && s.canControl && s.usable && (restore2d ||
+        if (!manualAtExit && pendingDisplay?.manual != true && s.canControl && s.usable && (restore2d ||
             (previous != selected && model?.resolutions?.isNotEmpty() == true)) &&
             !(on && _settings.value.auto3d && !s.sbs)) sendMode(stereo)
         updateSpatialMode()
@@ -567,7 +568,17 @@ object Glasses {
             pendingDisplay = null
             if (pending.manual) resumePendingRestore()
         }
-        if (device.nativeMode != 1 || device.displayMode == null) return device
+        if (device.nativeMode != 1) return device
+        if (device.displayMode == null) {
+            // Reopen invalidated the old callbacks. Only a verified pair can resume the deferred restore.
+            if (pending.inherited && verifiedVrGeneration == linkGeneration && modeState.vrOwnerKey != null) {
+                val sdk = link as? VitureDeviceLink ?: return device
+                val resumed = pending.copy(inherited = false, readbackExhausted = false)
+                pendingDisplay = resumed
+                retryNativeDisplay(sdk, resumed, 1)
+            }
+            return device
+        }
         pendingDisplay = null
         if (device.displayMode != pending.code) {
             if (pending.forVr && device.selectedDisplayMode?.stereo == false) modeState.manual()
@@ -586,17 +597,21 @@ object Glasses {
             error = app.getString(R.string.viture_display_unconfirmed)))
         publish { it.copy(viture = device, sbs = isStereoDisplay(it.width, device), switching3d = modeState.pendingStereo) }
         if (actual == null && retries > 0) {
-            handler.postDelayed({
-                if (link === sdk && pendingDisplay === pending && _state.value.viture?.nativeMode == 1) {
-                    reconcileNativeDisplay(sdk, pending, retries - 1)
-                }
-            }, 300)
+            retryNativeDisplay(sdk, pending, retries - 1)
         } else if (actual == null && pending.manual && pendingDisplay === pending) {
             if (modeState.restorePending) {
                 pendingDisplay = null
                 resumePendingRestore()
             } else pendingDisplay = pending.copy(readbackExhausted = true)
         }
+    }
+
+    private fun retryNativeDisplay(sdk: VitureDeviceLink, pending: PendingDisplay, retries: Int) {
+        handler.postDelayed({
+            if (link === sdk && pendingDisplay === pending && _state.value.viture?.nativeMode == 1) {
+                reconcileNativeDisplay(sdk, pending, retries)
+            }
+        }, 300)
     }
 
     private fun controlViture(command: Int, value: Float, extra: Int = 0, automaticDof: Boolean = false): Boolean {
