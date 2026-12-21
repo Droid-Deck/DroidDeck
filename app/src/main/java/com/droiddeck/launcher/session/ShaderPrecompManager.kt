@@ -95,30 +95,39 @@ object ShaderPrecompManager {
         return found
     }
 
-    internal fun replayInputs(unprepared: List<File>): List<File> = if (unprepared.any(::hasPipelines)) unprepared else emptyList()
+    internal enum class ArchiveKind { PIPELINES, LAYOUTS, HASHES }
 
-    internal fun hasPipelines(archive: File): Boolean {
+    internal fun replayInputs(unprepared: List<File>): List<File> {
+        val inputs = unprepared.filter { archiveKind(it) != ArchiveKind.HASHES }
+        return if (inputs.any { archiveKind(it) == ArchiveKind.PIPELINES }) inputs else emptyList()
+    }
+
+    internal fun hasPipelines(archive: File): Boolean = archiveKind(archive) == ArchiveKind.PIPELINES
+
+    internal fun archiveKind(archive: File): ArchiveKind {
         val key = "${archive.path}:${archive.length()}:${archive.lastModified()}"
         synchronized(pipelineArchives) { pipelineArchives[key]?.let { return it } }
         val found = runCatching {
             java.io.RandomAccessFile(archive, "r").use { file ->
                 val magic = ByteArray(FOZ_HEADER)
-                if (file.read(magic) != FOZ_HEADER || !magic.copyOf(FOZ_MAGIC.size).contentEquals(FOZ_MAGIC) || magic[FOZ_HEADER - 1].toInt() !in FOZ_VERSIONS) return@use true
+                if (file.read(magic) != FOZ_HEADER || !magic.copyOf(FOZ_MAGIC.size).contentEquals(FOZ_MAGIC) || magic[FOZ_HEADER - 1].toInt() !in FOZ_VERSIONS) return@use ArchiveKind.PIPELINES
                 val name = ByteArray(FOZ_NAME)
                 val sizes = ByteArray(FOZ_PAYLOAD_HEADER)
                 val length = file.length()
+                var hashes = false
                 while (file.filePointer < length) {
-                    if (file.filePointer + FOZ_NAME + FOZ_PAYLOAD_HEADER > length) return@use true
+                    if (file.filePointer + FOZ_NAME + FOZ_PAYLOAD_HEADER > length) return@use ArchiveKind.PIPELINES
                     file.readFully(name)
                     file.readFully(sizes)
                     val stored = java.nio.ByteBuffer.wrap(sizes).order(java.nio.ByteOrder.LITTLE_ENDIAN).int.toLong() and 0xffffffffL
-                    val tag = String(name, FOZ_TAG_START, FOZ_TAG_LENGTH, Charsets.US_ASCII).toIntOrNull(16) ?: return@use true
-                    if ((tag in PIPELINE_TAGS && stored > 0L) || file.filePointer + stored > length) return@use true
+                    val tag = String(name, FOZ_TAG_START, FOZ_TAG_LENGTH, Charsets.US_ASCII).toIntOrNull(16) ?: return@use ArchiveKind.PIPELINES
+                    if ((tag in PIPELINE_TAGS && stored > 0L) || file.filePointer + stored > length) return@use ArchiveKind.PIPELINES
+                    if (tag in PIPELINE_TAGS) hashes = true
                     file.seek(file.filePointer + stored)
                 }
-                false
+                if (hashes) ArchiveKind.HASHES else ArchiveKind.LAYOUTS
             }
-        }.getOrDefault(true)
+        }.getOrDefault(ArchiveKind.PIPELINES)
         synchronized(pipelineArchives) { pipelineArchives[key] = found }
         return found
     }
@@ -147,8 +156,8 @@ object ShaderPrecompManager {
     private const val FOZ_TAG_LENGTH = 8
     private val PIPELINE_TAGS = setOf(6, 7, 9)
     private const val PIPELINE_ARCHIVE_CACHE_LIMIT = 256
-    private val pipelineArchives = object : LinkedHashMap<String, Boolean>(PIPELINE_ARCHIVE_CACHE_LIMIT, 0.75f, true) {
-        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Boolean>?): Boolean =
+    private val pipelineArchives = object : LinkedHashMap<String, ArchiveKind>(PIPELINE_ARCHIVE_CACHE_LIMIT, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, ArchiveKind>?): Boolean =
             size > PIPELINE_ARCHIVE_CACHE_LIMIT
     }
 
