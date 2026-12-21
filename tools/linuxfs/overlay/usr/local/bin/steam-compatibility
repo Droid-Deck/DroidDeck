@@ -335,14 +335,30 @@ dd_x86_64_proton() {
   [ -d "$1/files/lib/wine/x86_64-unix" ] && [ ! -d "$1/files/bin-arm64" ]
 }
 
+dd_anticheat_find() {
+  find "$1" -maxdepth "$2" \\( -ipath '*/easyanticheat/settings.json' -o -iname 'easyanticheat_x64.so' \\
+    -o -iname 'beclient_x64.so' -o -iname 'beservice_x64.exe' \\) -print 2>/dev/null
+}
+
 dd_anticheat() {
   case ${verb:-} in waitforexitandrun | run) ;; *) return 0 ;; esac
   case ${DROIDDECK_ANTICHEAT:-auto} in off | 0 | false) return 0 ;; esac
-  local game=${STEAM_COMPAT_INSTALL_PATH:-} found markers eac battleye tool runtime=
-  [ -d "$game" ] || game=$(dirname -- "${1:-}")
-  [ -d "$game" ] && [ "$game" != / ] || return 0
-  markers=$(find "$game" -maxdepth 5 \\( -ipath '*/easyanticheat/settings.json' -o -iname 'easyanticheat_x64.so' \\
-    -o -iname 'beclient_x64.so' -o -iname 'beservice_x64.exe' \\) -print 2>/dev/null)
+  local game=${STEAM_COMPAT_INSTALL_PATH:-} found markers eac battleye tool runtime= up=0
+  if [ ! -d "$game" ] || [ "$game" = / ]; then
+    game=$(dirname -- "${1:-}")
+    [ -d "$game" ] && [ "$game" != / ] || return 0
+    markers=$(dd_anticheat_find "$game" 5)
+    while [ -z "$markers" ] && [ "$up" -lt 3 ]; do
+      game=$(dirname -- "$game")
+      case $game in
+        / | "$HOME" | */steamapps | */steamapps/common | */drive_c) break ;;
+      esac
+      up=$((up + 1))
+      markers=$(dd_anticheat_find "$game" 2)
+    done
+  else
+    markers=$(dd_anticheat_find "$game" 5)
+  fi
   eac=$(printf '%s\\n' "$markers" | grep -i easyanticheat | head -n 1)
   battleye=$(printf '%s\\n' "$markers" | grep -iv easyanticheat | grep . | head -n 1)
   found=${eac:-$battleye}
