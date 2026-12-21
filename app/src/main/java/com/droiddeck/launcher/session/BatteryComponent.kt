@@ -124,6 +124,7 @@ class BatteryComponent(val dir: File, private val vpowerDir: File) : SessionPart
             }
             val ueventFile = File(batDir, "uevent")
             if (ueventDirty || !ueventFile.isFile) {
+                ueventDirty = true
                 val uevent = StringBuilder("POWER_SUPPLY_NAME=BAT1\n")
                 for ((k, v) in attrs) uevent.append("POWER_SUPPLY_").append(k.uppercase()).append('=').append(v).append('\n')
                 put(ueventFile, uevent.toString())
