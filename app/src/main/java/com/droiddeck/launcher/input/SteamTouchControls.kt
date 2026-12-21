@@ -66,6 +66,7 @@ class SteamTouchControls(
 
     private var active = false
     private var windowVisible = false
+    private var revalidateOnPoll = false
 
     private fun isActive(): Boolean = isAttachedToWindow && windowVisible && isShown
 
@@ -160,7 +161,7 @@ class SteamTouchControls(
             }
             if (redraw) invalidate()
             updateShake()
-            configApp = -1
+            if (configApp != -1) revalidateOnPoll = true
             handler.removeCallbacks(poll)
             handler.post(poll)
         } else {
@@ -200,10 +201,13 @@ class SteamTouchControls(
         val state = device.state()
         val app = if (state.appId == 0) BIG_PICTURE else state.appId
         val reconnected = state.opened > 0 && opened == 0
+        val revalidate = revalidateOnPoll
+        revalidateOnPoll = false
         opened = state.opened
-        if (app != configApp || reconnected) {
+        val appChanged = app != configApp
+        if (appChanged || reconnected || revalidate) {
             configApp = app
-            reload(app)
+            reload(app, keepHeld = !appChanged && !reconnected && revalidate)
         }
         if (state.actionSeq != actionSeq) {
             actionSeq = state.actionSeq
@@ -214,14 +218,14 @@ class SteamTouchControls(
         }
     }
 
-    private fun reload(app: Int) {
+    private fun reload(app: Int, keepHeld: Boolean = false) {
         loader.execute {
             val loaded = SteamTouchConfig.load(context, app)
             handler.post {
                 if (app != configApp) return@post
                 config = loaded
                 appId = app
-                rebuild()
+                rebuild(keepHeld = keepHeld)
             }
         }
     }

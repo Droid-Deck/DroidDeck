@@ -158,9 +158,17 @@ class SteamTouchControlsTest {
         assertTrue(hitsThumb(view))
     }
 
+    private fun drainLoader(view: SteamTouchControls) {
+        val loader = SteamTouchControls::class.java.getDeclaredField("loader").apply { isAccessible = true }
+            .get(view) as java.util.concurrent.ExecutorService
+        loader.submit {}.get(2, java.util.concurrent.TimeUnit.SECONDS)
+        shadowOf(Looper.getMainLooper()).idle()
+    }
+
     @Test
     fun reactivationRevalidatesCachedConfigWhenOpenCountAndAppIdAreUnchanged() {
         val (view, _, _) = mount(shakeToHide = false)
+        drainLoader(view)
         val bufferField = SteamTouchDevice::class.java.getDeclaredField("buffer").apply { isAccessible = true }
         val buffer = bufferField.get(view.device) as java.nio.ByteBuffer
         val offOpened = SteamTouchDevice::class.java.getDeclaredField("OFF_OPENED").apply { isAccessible = true }.getInt(null)
@@ -170,28 +178,49 @@ class SteamTouchControlsTest {
         buffer.putInt(offAppId, 440)
         buffer.putLong(offStateSeq, 2L)
 
-        // Advance one poll so SteamTouchControls records opened = 1 and configApp = 440.
+        // Advance one poll and wait deterministically for the initial app-440 load + UI callback to finish.
         shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(600))
-        Thread.sleep(50)
-        shadowOf(Looper.getMainLooper()).idle()
+        drainLoader(view)
 
         val configField = SteamTouchControls::class.java.getDeclaredField("config").apply { isAccessible = true }
         val configAppField = SteamTouchControls::class.java.getDeclaredField("configApp").apply { isAccessible = true }
         val openedField = SteamTouchControls::class.java.getDeclaredField("opened").apply { isAccessible = true }
+        val fingersField = SteamTouchControls::class.java.getDeclaredField("fingers").apply { isAccessible = true }
+        val loader = SteamTouchControls::class.java.getDeclaredField("loader").apply { isAccessible = true }
+            .get(view) as java.util.concurrent.ExecutorService
         org.junit.Assert.assertEquals(440, configAppField.getInt(view))
         org.junit.Assert.assertEquals(1, openedField.getInt(view))
 
-        // Place a sentinel cached config while active, then suspend and reactivate with the same opened=1 and appId=440.
+        // Install a sentinel cached config after the initial load settled, then suspend and reactivate with the same opened=1 and appId=440.
         configField.set(view, SteamTouchConfig.Config(null, "stale", null, emptyMap()))
         view.visibility = View.GONE
-        view.visibility = View.VISIBLE
-        shadowOf(Looper.getMainLooper()).idle()
-        val deadline = System.currentTimeMillis() + 2000
-        while ((configField.get(view) as SteamTouchConfig.Config).text == "stale" && System.currentTimeMillis() < deadline) {
-            Thread.sleep(10)
+        val gate = java.util.concurrent.CountDownLatch(1)
+        loader.execute { gate.await(2, java.util.concurrent.TimeUnit.SECONDS) }
+        try {
+            view.visibility = View.VISIBLE
             shadowOf(Looper.getMainLooper()).idle()
+
+            // Press a control while the resume-time revalidation load is still pending on loader.
+            val elementsField = SteamTouchControls::class.java.getDeclaredField("elements").apply { isAccessible = true }
+            @Suppress("UNCHECKED_CAST")
+            val target = (elementsField.get(view) as List<SteamTouchConfig.Element>).first { it.type == SteamTouchConfig.A }
+            val now = SystemClock.uptimeMillis()
+            val down = android.view.MotionEvent.obtain(
+                now, now, android.view.MotionEvent.ACTION_DOWN, target.x * view.width, target.y * view.height, 0,
+            )
+            try {
+                assertTrue(view.onTouchEvent(down))
+            } finally {
+                down.recycle()
+            }
+            assertFalse((fingersField.get(view) as Map<*, *>).isEmpty())
+        } finally {
+            gate.countDown()
         }
+
+        drainLoader(view)
         assertFalse((configField.get(view) as SteamTouchConfig.Config).text == "stale")
         org.junit.Assert.assertEquals(440, configAppField.getInt(view))
+        assertFalse("same-app resume revalidation must preserve newly held fingers", (fingersField.get(view) as Map<*, *>).isEmpty())
     }
 }
