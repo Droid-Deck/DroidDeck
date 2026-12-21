@@ -25,27 +25,33 @@ static inline int open_needs_mode(int flags) {
 // call is made once more, and the directory then has the mode it had (repaired_dirs_restore): the right
 // is only lent for that call, as root would not have needed it. Returns 1 when the directory was opened
 // (the call can be made again).
-static __thread struct { int dirfd; char parent[PATH_MAX]; mode_t mode, lent; } t_repaired[2];
+// The directory is held open (O_PATH, which needs no rights) while it is lent them, so that its mode is put
+// back on it even when it was moved meanwhile and another took its name.
+static __thread struct { int fd; mode_t mode, lent; } t_repaired[2];
 static __thread int t_repaired_n;
 
+static int repaired_chmod(int fd, mode_t mode) {
+    char link[64];
+    snprintf(link, sizeof(link), "/proc/self/fd/%d", fd);
+    return (int)call_orig_syscall(SYS_fchmodat, AT_FDCWD, (unsigned long)link, mode, 0, 0, 0);
+}
+
 static void repaired_dirs_restore(void) {
-    static int (*orig_fchmodat)(int, const char *, mode_t, int) = NULL;
     if (!t_repaired_n) return;
     int saved = errno;
-    if (!orig_fchmodat) orig_fchmodat = (int (*)(int, const char *, mode_t, int))dlsym(RTLD_NEXT, "fchmodat");
     while (t_repaired_n > 0) {
         int i = --t_repaired_n;
         struct stat st;
         // unless the mode was changed meanwhile, by the call itself or another
-        if (orig_fchmodat && real_fstatat(t_repaired[i].dirfd, t_repaired[i].parent, &st, 0) == 0 &&
+        if (call_orig_syscall(SYS_fstat, (unsigned long)t_repaired[i].fd, (unsigned long)&st, 0, 0, 0, 0) == 0 &&
             (st.st_mode & 07777) == t_repaired[i].lent)
-            orig_fchmodat(t_repaired[i].dirfd, t_repaired[i].parent, t_repaired[i].mode, 0);
+            repaired_chmod(t_repaired[i].fd, t_repaired[i].mode);
+        call_orig_syscall(SYS_close, (unsigned long)t_repaired[i].fd, 0, 0, 0, 0, 0);
     }
     errno = saved;
 }
 
 static int give_dir_owner_rights(int dirfd, const char *name) {
-    static int (*orig_fchmodat)(int, const char *, mode_t, int) = NULL;
     if (!name || !*name) return 0;
     char parent[PATH_MAX];
     size_t len = strlen(name);
@@ -60,18 +66,20 @@ static int give_dir_owner_rights(int dirfd, const char *name) {
     } else {
         *slash = '\0';
     }
-    struct stat st;
-    if (real_fstatat(dirfd, parent, &st, 0) != 0 || !S_ISDIR(st.st_mode)) return 0;
-    if (__atomic_load_n(&g_app_uid, __ATOMIC_RELAXED) == (uid_t)-1) load_app_ids();
-    if (st.st_uid != __atomic_load_n(&g_app_uid, __ATOMIC_RELAXED)) return 0;
-    if ((st.st_mode & 0700) == 0700) return 0;
-    if (!orig_fchmodat) orig_fchmodat = (int (*)(int, const char *, mode_t, int))dlsym(RTLD_NEXT, "fchmodat");
     if (t_repaired_n >= 2) return 0;
-    mode_t lent = (st.st_mode | 0700) & 07777;
-    if (!orig_fchmodat || orig_fchmodat(dirfd, parent, lent, 0) != 0) return 0;
+    int fd = (int)call_orig_syscall(SYS_openat, (unsigned long)dirfd, (unsigned long)parent, O_PATH | O_DIRECTORY | O_CLOEXEC, 0, 0, 0);
+    if (fd < 0) return 0;
+    struct stat st;
+    if (__atomic_load_n(&g_app_uid, __ATOMIC_RELAXED) == (uid_t)-1) load_app_ids();
+    mode_t lent = 0;
+    if (call_orig_syscall(SYS_fstat, (unsigned long)fd, (unsigned long)&st, 0, 0, 0, 0) != 0 ||
+        st.st_uid != __atomic_load_n(&g_app_uid, __ATOMIC_RELAXED) || (st.st_mode & 0700) == 0700 ||
+        repaired_chmod(fd, lent = (st.st_mode | 0700) & 07777) != 0) {
+        call_orig_syscall(SYS_close, (unsigned long)fd, 0, 0, 0, 0, 0);
+        return 0;
+    }
     int i = t_repaired_n++;
-    t_repaired[i].dirfd = dirfd;
-    memcpy(t_repaired[i].parent, parent, strlen(parent) + 1);
+    t_repaired[i].fd = fd;
     t_repaired[i].mode = st.st_mode & 07777;
     t_repaired[i].lent = lent;
     return 1;
@@ -671,6 +679,9 @@ FILE *freopen(const char *pathname, const char *mode, FILE *stream) {
     // the stream keeps the access it was opened with: only a new file it can use replaces its own
     int fits = had >= 0 && ((flags & O_ACCMODE) == (had & O_ACCMODE) || (had & O_ACCMODE) == O_RDWR);
     if (fits && phone_target_at(AT_FDCWD, target)) {
+        // what the stream still holds goes to its old file first, as freopen() closes it before opening:
+        // after a truncating open of the same file it would land in the new contents
+        fflush(stream);
         int routed = phone_open_first(AT_FDCWD, target, flags);
         int fd = routed ? -1 : open(target, flags, 0666);
         if (fd < 0) fd = phone_open(AT_FDCWD, target, flags, routed ? EACCES : errno);
@@ -679,7 +690,6 @@ FILE *freopen(const char *pathname, const char *mode, FILE *stream) {
             fclose(stream);
             return NULL;
         }
-        fflush(stream);
         if (sfd == fd || dup3(fd, sfd, (flags & O_CLOEXEC) ? O_CLOEXEC : 0) < 0) {
             int e = errno;
             close(fd);
@@ -1080,6 +1090,19 @@ int statx(int dirfd, const char *pathname, int flags, unsigned int mask, struct 
     const char *target = (pathname && pathname[0] == '/') ? ((flags & AT_SYMLINK_NOFOLLOW) ? rewrite_path : rewrite_path_follow)(pathname, buf, sizeof(buf)) : pathname;
     if (target && target[0] != '/' && g_phone_base_len) phone_prepare_at(dirfd, target);
     int ret = orig_statx ? orig_statx(dirfd, target, flags, mask, statxbuf) : -1;
+    // the file as the kernel describes it, for the owner kept for it (owners.c)
+    struct stat kernel;
+    memset(&kernel, 0, sizeof(kernel));
+    if (ret == 0 && statxbuf) {
+        kernel.st_mode = statxbuf->stx_mode;
+        kernel.st_dev = makedev(statxbuf->stx_dev_major, statxbuf->stx_dev_minor);
+        kernel.st_ino = statxbuf->stx_ino;
+        kernel.st_size = (off_t)statxbuf->stx_size;
+        kernel.st_mtim.tv_sec = statxbuf->stx_mtime.tv_sec;
+        kernel.st_mtim.tv_nsec = statxbuf->stx_mtime.tv_nsec;
+    }
+    int whole = ret == 0 && statxbuf && (statxbuf->stx_mask & (STATX_TYPE | STATX_INO | STATX_SIZE | STATX_MTIME)) ==
+                                            (STATX_TYPE | STATX_INO | STATX_SIZE | STATX_MTIME);
     if (ret == 0 && statxbuf && (statxbuf->stx_mask & STATX_INO)) {
         dev_t dev = makedev(statxbuf->stx_dev_major, statxbuf->stx_dev_minor);
         ino_t ino = (ino_t)statxbuf->stx_ino;
@@ -1124,14 +1147,9 @@ int statx(int dirfd, const char *pathname, int flags, unsigned int mask, struct 
         uid_t uid = (uid_t)statxbuf->stx_uid;
         gid_t gid = (gid_t)statxbuf->stx_gid;
         present_owner_as_root((statxbuf->stx_mask & STATX_UID) ? &uid : NULL, (statxbuf->stx_mask & STATX_GID) ? &gid : NULL);
-        struct stat kind;
         uid_t kept_uid;
         gid_t kept_gid;
-        kind.st_mode = statxbuf->stx_mode;
-        kind.st_dev = makedev(statxbuf->stx_dev_major, statxbuf->stx_dev_minor);
-        kind.st_ino = statxbuf->stx_ino;
-        if ((statxbuf->stx_mask & (STATX_TYPE | STATX_INO)) == (STATX_TYPE | STATX_INO) &&
-            owner_recorded(&kind, dirfd, target, &kept_uid, &kept_gid)) {
+        if (whole && owner_recorded(&kernel, dirfd, target, &kept_uid, &kept_gid)) {
             if (statxbuf->stx_mask & STATX_UID) uid = kept_uid;
             if (statxbuf->stx_mask & STATX_GID) gid = kept_gid;
         }

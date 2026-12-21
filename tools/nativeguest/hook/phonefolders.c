@@ -81,7 +81,8 @@ static const char *phone_app_path(const char *host, char *out, size_t size) {
 // Files the app opened for this process, as the kernel describes them and as their shadow does:
 // stat() of the path and fstat() of the file must agree, or cp and others think the file was replaced.
 #define PHONE_FDS 256
-static struct { int fd; dev_t real_dev, shadow_dev; ino_t real_ino, shadow_ino; } g_phone_fds[PHONE_FDS];
+// stale: the descriptor noted is closed; a dup() of it may still show the file, by its identity
+static struct { int fd, stale; dev_t real_dev, shadow_dev; ino_t real_ino, shadow_ino; } g_phone_fds[PHONE_FDS];
 static int g_phone_fds_used;
 static pthread_mutex_t g_phone_fds_lock = PTHREAD_MUTEX_INITIALIZER;
 
@@ -108,6 +109,7 @@ static void phone_note_fd(int fd, const char *host) {
         return;
     }
     g_phone_fds[slot].fd = fd;
+    g_phone_fds[slot].stale = 0;
     g_phone_fds[slot].real_dev = real.st_dev;
     g_phone_fds[slot].real_ino = real.st_ino;
     g_phone_fds[slot].shadow_dev = shadow.st_dev;
@@ -423,10 +425,12 @@ static void phone_present_written(struct stat *st, int dirfd, const char *path) 
     int live = 0, found = 0;
     pthread_mutex_lock(&g_phone_fds_lock);
     for (int i = 0; i < g_phone_fds_used && !found; i++) {
-        if (g_phone_fds[i].shadow_dev != st->st_dev || g_phone_fds[i].shadow_ino != st->st_ino) continue;
+        if (g_phone_fds[i].stale || g_phone_fds[i].shadow_dev != st->st_dev || g_phone_fds[i].shadow_ino != st->st_ino) continue;
         found = 1;
-        live = phone_fd_live(i) && call_orig_syscall(SYS_fstat, (unsigned long)g_phone_fds[i].fd, (unsigned long)&real, 0, 0, 0, 0) == 0;
-        if (!live) g_phone_fds[i].shadow_ino = 0;
+        // one fstat(): the descriptor can be closed and taken by another file between two
+        live = call_orig_syscall(SYS_fstat, (unsigned long)g_phone_fds[i].fd, (unsigned long)&real, 0, 0, 0, 0) == 0 &&
+               real.st_dev == g_phone_fds[i].real_dev && real.st_ino == g_phone_fds[i].real_ino;
+        if (!live) g_phone_fds[i].stale = 1;
     }
     pthread_mutex_unlock(&g_phone_fds_lock);
     if (found && !live) {
@@ -520,8 +524,10 @@ static int phone_open(int dirfd, const char *path, int flags, int refused) {
     int fd = -1;
     int e = phone_ask("OPEN", host, text, NULL, &fd, (flags & O_CLOEXEC) != 0);
     if (e != 0) return phone_fail(e);
-    int status = flags & (O_APPEND | O_NONBLOCK);
-    if (status) call_orig_syscall(SYS_fcntl, (unsigned long)fd, F_SETFL, (unsigned long)status, 0, 0, 0);
+    // the flags asked for, and no others: a write-only file comes from the app appending (PhoneFolderBridge.open)
+    long had = call_orig_syscall(SYS_fcntl, (unsigned long)fd, F_GETFL, 0, 0, 0, 0);
+    long status = had < 0 ? 0 : (had & ~(long)(O_APPEND | O_NONBLOCK)) | (flags & (O_APPEND | O_NONBLOCK));
+    if (had >= 0 && status != had) call_orig_syscall(SYS_fcntl, (unsigned long)fd, F_SETFL, (unsigned long)status, 0, 0, 0);
     int saved = errno;
     phone_note_fd(fd, host);
     errno = saved;

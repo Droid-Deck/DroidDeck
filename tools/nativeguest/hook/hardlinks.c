@@ -411,6 +411,16 @@ static int hl_read(ddnatv_hl_table_t *t, uint64_t dev, uint64_t ino, ddnatv_hl_s
 
 // Makes a stat() result of an emulated hard link look like a real one: the inode number of the
 // original and the number of copies as the link count.
+// The group an emulated hard link's copy is in (its first copy's device and inode): 1 when it is one
+static int hl_group_of(const struct stat *st, uint64_t *dev, uint64_t *ino) {
+    if (!st || !hardlinks_maybe_any()) return 0;
+    ddnatv_hl_slot_t s;
+    if (!hl_read(g_hl_table, st->st_dev, st->st_ino, &s) || s.mtime_sec != (int64_t)st->st_mtim.tv_sec) return 0;
+    *dev = s.group_dev;
+    *ino = s.group_ino;
+    return 1;
+}
+
 static void apply_emulated_hardlink(struct stat *st) {
     if (!st || !hardlinks_maybe_any()) return;
     ddnatv_hl_slot_t s;
@@ -509,9 +519,10 @@ static void present_owner_as_root(uid_t *uid, gid_t *gid) {
 // file is `path` relative to `dirfd`, or the file dirfd when path is NULL (-1 and NULL: not known).
 static void apply_stat_emulation(struct stat *st, int dirfd, const char *path) {
     if (!st) return;
+    struct stat kernel = *st;
     apply_emulated_hardlink(st);
     present_owner_as_root(&st->st_uid, &st->st_gid);
-    owner_recorded(st, dirfd, path, &st->st_uid, &st->st_gid);
+    owner_recorded(&kernel, dirfd, path, &st->st_uid, &st->st_gid);
     phone_present_written(st, dirfd, path);
     phone_present_identity(&st->st_dev, &st->st_ino);
     phone_present_mode(st->st_dev, &st->st_mode, dirfd, path);
@@ -643,6 +654,12 @@ static int ddnatv_emulate_hardlinkat(int olddirfd, const char *rold, int newdirf
     }
 
     register_emulated_hardlink(&st, &st_new);
+#ifndef DDNATV_HOST_TEST
+    // the copy is the same file: it has the owner kept for it (owners.c)
+    uid_t kept_uid;
+    gid_t kept_gid;
+    if (owner_recorded(&st, olddirfd, rold, &kept_uid, &kept_gid)) owner_record(&st_new, newdirfd, rnew, kept_uid, kept_gid, 1);
+#endif
     return 0;
 }
 

@@ -431,6 +431,7 @@ __asm__(
     "  stp x9, x10, [sp, #-16]!\n"
     "  stp x0, x8, [sp, #-16]!\n"
     "  cbz x1, 40f\n"
+    "  cbz x3, 40f\n"
     "  adr x4, 50f\n"
     "  mov x5, x1\n"
     "10: ldrb w6, [x4], #1\n"
@@ -526,29 +527,33 @@ static int a64_branch(uint32_t op, uint64_t from, uint64_t to, uint32_t *insn) {
 #define EXE_SEG_ALIGN 0x10000ull
 
 // Sends the readlinkat calls of the static AArch64 program in `wfd` (a copy of `path`) to the code
-// above. 1 when done, 0 when the copy has none or no room in its program header table (it then runs
-// with the copy's path), -1 on a failure to write.
+// above: 1 when done, 0 when it makes none, -1 on a failure to write, -2 when the code cannot be put where
+// its calls reach it (the copy then runs with its own path). The code goes in a segment of its own, whose
+// entry in the program header table takes that of a PT_NOTE; a program without one gets the table in the
+// new segment, at the address the kernel gives the program for it (AT_PHDR: the first segment's offset
+// and address apart, as all kernels count it).
 static int redirect_own_path(int wfd, const char *path) {
     unsigned char eh[64];
     struct stat st;
     if (fstat(wfd, &st) != 0 || pread(wfd, eh, 64, 0) != 64 || eh[4] != 2 || rd16(eh + 18) != EM_AARCH64) return 0;
     uint64_t phoff = rd64(eh + 32);
     uint16_t phentsize = rd16(eh + 54), phnum = rd16(eh + 56);
-    if (phentsize != 56 || phnum == 0 || phnum > 64) return 0;
+    if (phentsize != 56 || phnum == 0 || phnum >= 64) return 0;
     unsigned char old[64 * 56], table[64 * 56];
     size_t size = (size_t)phnum * 56;
     if (pread(wfd, old, size, (off_t)phoff) != (ssize_t)size) return 0;
-    int note = -1, last_load = -1;
+    int note = -1, first_load = -1, last_load = -1;
     uint64_t top = 0;
     for (int i = 0; i < phnum; i++) {
         const unsigned char *e = old + (size_t)i * 56;
         if (rd32(e) == 4 /* PT_NOTE */ && note < 0) note = i;
         if (rd32(e) == 1 /* PT_LOAD */) {
+            if (first_load < 0) first_load = i;
             last_load = i;
             if (rd64(e + 16) + rd64(e + 40) > top) top = rd64(e + 16) + rd64(e + 40);
         }
     }
-    if (note < 0 || last_load < 0) return 0;
+    if (last_load < 0) return 0;
 
     // the sites: "mov w8/x8, #78" and its "svc #0", as a64_patch_seccomp_syscalls finds the blocked ones
     uint64_t site_off[EXE_MAX_SITES], site_v[EXE_MAX_SITES];
@@ -582,55 +587,80 @@ static int redirect_own_path(int wfd, const char *path) {
     }
     if (sites == 0) return 0;
 
+    int moved = note < 0;  // the table goes into the new segment
+    size_t table_size = moved ? size + 56 : 0;
+    size_t stub_at = (table_size + 15) & ~(size_t)15;
     size_t stub = (size_t)(ddnatv_exe_stub_end - ddnatv_exe_stub);
     size_t path_len = strlen(path);
-    size_t thunks_at = (stub + path_len + 1 + 15) & ~(size_t)15;
+    size_t thunks_at = (stub_at + stub + path_len + 1 + 15) & ~(size_t)15;
     size_t seg_size = thunks_at + (size_t)sites * 16;
-    uint64_t seg_off = ((uint64_t)st.st_size + EXE_SEG_ALIGN - 1) & ~(EXE_SEG_ALIGN - 1);
-    uint64_t seg_v = (top + EXE_SEG_ALIGN - 1) & ~(EXE_SEG_ALIGN - 1);
-    unsigned char *seg = (unsigned char *)calloc(1, seg_size);
-    if (!seg) return -1;
-    memcpy(seg, ddnatv_exe_stub, stub);
-    wr64(seg + stub - 8, path_len);
-    memcpy(seg + stub, path, path_len);
-    uint32_t site_insn[EXE_MAX_SITES];
+    const unsigned char *fl = old + (size_t)first_load * 56;
+    uint64_t bias = rd64(fl + 16) - rd64(fl + 8);
+    // after everything the program maps, its offset in the file as far from the first segment's as its
+    // address is. It cannot go below the first segment: kernels before 5.18 count AT_PHDR from that one.
+    uint64_t after = (uint64_t)st.st_size > top - bias ? (uint64_t)st.st_size : top - bias;
+    uint64_t seg_off = (after + EXE_SEG_ALIGN - 1) & ~(EXE_SEG_ALIGN - 1);
+    uint64_t seg_v = bias + seg_off;
+    uint32_t site_insn[EXE_MAX_SITES], bl[EXE_MAX_SITES], back[EXE_MAX_SITES];
     for (int k = 0; k < sites; k++) {
         uint64_t t = seg_v + thunks_at + (uint64_t)k * 16;
-        unsigned char *th = seg + thunks_at + (size_t)k * 16;
-        uint32_t bl, back;
-        if (!a64_branch(0x94000000u, t + 4, seg_v, &bl) || !a64_branch(0x14000000u, t + 12, site_v[k] + 4, &back) ||
-            !a64_branch(0x14000000u, site_v[k], t, &site_insn[k])) {
-            free(seg);
-            return 0;
-        }
-        wr32(th, 0xa9bf7bfdu);      // stp x29, x30, [sp, #-16]!
-        wr32(th + 4, bl);           // bl the code
-        wr32(th + 8, 0xa8c17bfdu);  // ldp x29, x30, [sp], #16
-        wr32(th + 12, back);        // b the instruction after the call
+        if (!a64_branch(0x94000000u, t + 4, seg_v + stub_at, &bl[k]) || !a64_branch(0x14000000u, t + 12, site_v[k] + 4, &back[k]) ||
+            !a64_branch(0x14000000u, site_v[k], t, &site_insn[k]))
+            return -2;
     }
-    // the note's entry becomes the new segment's, after the last loadable one (they stay in address order)
+
+    unsigned char *seg = (unsigned char *)calloc(1, seg_size);
+    if (!seg) return -1;
+    memcpy(seg + stub_at, ddnatv_exe_stub, stub);
+    wr64(seg + stub_at + stub - 8, path_len);
+    memcpy(seg + stub_at + stub, path, path_len);
+    for (int k = 0; k < sites; k++) {
+        unsigned char *th = seg + thunks_at + (size_t)k * 16;
+        wr32(th, 0xa9bf7bfdu);      // stp x29, x30, [sp, #-16]!
+        wr32(th + 4, bl[k]);        // bl the code
+        wr32(th + 8, 0xa8c17bfdu);  // ldp x29, x30, [sp], #16
+        wr32(th + 12, back[k]);     // b the instruction after the call
+    }
+    // the new segment's entry, among the loadable ones in address order
+    unsigned char added[56];
+    memset(added, 0, sizeof(added));
+    wr32(added, 1);
+    wr32(added + 4, 5 /* PF_R | PF_X */);
+    wr64(added + 8, seg_off);
+    wr64(added + 16, seg_v);
+    wr64(added + 24, seg_v);
+    wr64(added + 32, seg_size);
+    wr64(added + 40, seg_size);
+    wr64(added + 48, EXE_SEG_ALIGN);
     int k = 0;
     for (int i = 0; i < phnum; i++) {
         if (i == note) continue;
         memcpy(table + (size_t)k * 56, old + (size_t)i * 56, 56);
-        k++;
-        if (i == last_load) {
+        if (moved && rd32(table + (size_t)k * 56) == 6 /* PT_PHDR */) {
             unsigned char *e = table + (size_t)k * 56;
-            memset(e, 0, 56);
-            wr32(e, 1);
-            wr32(e + 4, 5 /* PF_R | PF_X */);
             wr64(e + 8, seg_off);
             wr64(e + 16, seg_v);
             wr64(e + 24, seg_v);
-            wr64(e + 32, seg_size);
-            wr64(e + 40, seg_size);
-            wr64(e + 48, EXE_SEG_ALIGN);
-            k++;
+            wr64(e + 32, table_size);
+            wr64(e + 40, table_size);
         }
+        k++;
+        if (i == last_load) memcpy(table + (size_t)k++ * 56, added, 56);
     }
-    int ok = pwrite(wfd, seg, seg_size, (off_t)seg_off) == (ssize_t)seg_size &&
-             pwrite(wfd, table, size, (off_t)phoff) == (ssize_t)size;
+    size_t new_size = (size_t)k * 56;
+    if (moved) memcpy(seg, table, new_size);
+    int ok = pwrite(wfd, seg, seg_size, (off_t)seg_off) == (ssize_t)seg_size;
     free(seg);
+    if (ok && moved) {
+        unsigned char w[8];
+        wr64(w, seg_off);
+        ok = pwrite(wfd, w, 8, 32) == 8;
+        uint16_t count = (uint16_t)k;
+        unsigned char c[2] = { (unsigned char)count, (unsigned char)(count >> 8) };
+        ok = ok && pwrite(wfd, c, 2, 56) == 2;
+    } else if (ok) {
+        ok = pwrite(wfd, table, new_size, (off_t)phoff) == (ssize_t)new_size;
+    }
     for (int i = 0; ok && i < sites; i++) {
         unsigned char w[4];
         wr32(w, site_insn[i]);
@@ -652,8 +682,9 @@ static int go_code_in_file(int fd, const struct ddnatv_phdr *ph, int n) {
 }
 
 #ifdef DDNATV_HAVE_GOSYS
-// the program a copy being patched was made from: the code shows it as the program's own path
-static char g_go_exe[PATH_MAX];
+// the program a copy being patched was made from: the code shows it as the program's own path. One per
+// thread: two threads may prepare two programs at once.
+static __thread char g_go_exe[PATH_MAX];
 
 #endif
 
@@ -668,6 +699,13 @@ static const char *prepare_static_program_ex(const char *path, int go_only, char
     struct stat st;
     char dir[PATH_MAX], name[128], none[PATH_MAX + 160];
     if (fstat(fd, &st) != 0 || !S_ISREG(st.st_mode) || !program_cache_dir(dir, sizeof(dir))) {
+        close(fd);
+        return path;
+    }
+    // the program's own rights decide whether it runs: its copy can always be run (the kernel's answer
+    // for the program itself, as the hook's access() is root's). One for Android's linker is started
+    // through ld.so, which needs no exec bit (exec.c).
+    if (!go_only && call_orig_syscall(SYS_faccessat, AT_FDCWD, (unsigned long)path, X_OK, 0, 0, 0) != 0) {
         close(fd);
         return path;
     }
@@ -697,7 +735,8 @@ static const char *prepare_static_program_ex(const char *path, int go_only, char
     int go = n >= 0 && machine == EM_AARCH64 && elf_is_go(fd, ph, n);
     int wanted = 0;
 #ifdef DDNATV_HAVE_GOSYS
-    if (go) wanted = !go_disabled();
+    // with the code turned off, a program an older hook patched where it is runs from a copy without it
+    if (go) wanted = !go_disabled() || go_code_in_file(fd, ph, n);
 #endif
     if (!go && !go_only && n >= 0 && (machine == EM_AARCH64 || machine == EM_ARM))
         wanted = patch_static_code(fd, -1, ph, n, &st, machine) > 0;
@@ -716,20 +755,20 @@ static const char *prepare_static_program_ex(const char *path, int go_only, char
         ok = fstat(wfd, &copy) == 0;
 #ifdef DDNATV_HAVE_GOSYS
         if (ok && go) {
-            // 0 is a Go program the code cannot serve, or one that already has it (patched where it is
-            // by an older hook, and not given back)
+            // a copy is served when it has the code, or, with the code turned off, when it has it no more
             snprintf(g_go_exe, sizeof(g_go_exe), "%s", path);
             ok = prepare_go_program(wfd, tmp, &copy) >= 0;
             g_go_exe[0] = '\0';
             if (ok) {
                 int m = read_elf_phdrs(wfd, &machine, ph, 64);
-                served = m >= 0 && go_code_in_file(wfd, ph, m);
+                served = m >= 0 && go_code_in_file(wfd, ph, m) == !go_disabled();
             }
         }
 #endif
         if (ok && !go) ok = patch_static_code(fd, wfd, ph, n, &st, machine) > 0;
 #if defined(__aarch64__)
-        if (ok && !go && machine == EM_AARCH64) ok = redirect_own_path(wfd, path) >= 0;
+        // -2, code its calls cannot reach: the copy runs, and shows its own path
+        if (ok && !go && machine == EM_AARCH64) ok = redirect_own_path(wfd, path) != -1;
 #endif
         ok = ok && served && fchmod(wfd, (st.st_mode & 0755) | 0700) == 0;
     }

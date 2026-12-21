@@ -452,7 +452,8 @@ struct ph_mount {
 };
 
 // A file the app opened, as the kernel describes it and as its shadow does (hook/phonefolders.c phone_note_fd)
-struct ph_fd { i64 fd; u64 real_dev, real_ino, shadow_dev, shadow_ino; };
+// stale as in hook/phonefolders.c g_phone_fds
+struct ph_fd { i64 fd; u64 real_dev, real_ino, shadow_dev, shadow_ino; u32 stale; };
 
 struct ph_state {
     u32 known;  // 0: not read yet, 3: being read, 1: no folders, 2: read
@@ -591,23 +592,72 @@ static struct ph_state *ph_get(const struct gosys_hdr *h, char *buf) {
     return have ? st : 0;
 }
 
-// `path` in a chosen folder's mount as its shadow path in out, or 0
-static const char *ph_map(const struct ph_state *st, const char *path, char *out, u64 cap) {
+static u32 ph_mode_of(const u64 *sb);
+
+static const struct ph_mount *ph_deepest(const struct ph_state *st, const char *path) {
     // the deepest folder, as the hook's binds: a folder chosen inside another has its own tree
     const struct ph_mount *m = 0;
     for (u32 i = 0; i < st->n; i++)
         if (pre(path, st->mounts[i].guest, st->mounts[i].guest_len) && (!m || st->mounts[i].guest_len > m->guest_len))
             m = &st->mounts[i];
-    if (m) {
-        u64 rest = slen(path + m->guest_len);
-        if (st->base_len + 1 + m->key_len + rest + 1 > cap) return 0;
-        mcopy(out, st->base, st->base_len);
-        out[st->base_len] = '/';
-        mcopy(out + st->base_len + 1, m->key, m->key_len);
-        mcopy(out + st->base_len + 1 + m->key_len, path + m->guest_len, rest + 1);
-        return out;
+    return m;
+}
+
+static const char *ph_shadow_of(const struct ph_state *st, const struct ph_mount *m, const char *path, u64 rest, char *out, u64 cap) {
+    if (st->base_len + 1 + m->key_len + rest + 1 > cap) return 0;
+    mcopy(out, st->base, st->base_len);
+    out[st->base_len] = '/';
+    mcopy(out + st->base_len + 1, m->key, m->key_len);
+    mcopy(out + st->base_len + 1 + m->key_len, path + m->guest_len, rest);
+    out[st->base_len + 1 + m->key_len + rest] = '\0';
+    return out;
+}
+
+// `path` in a chosen folder's mount as its shadow path in out, or 0. Each tree is its own folder under
+// the base, so a ".." at the top of a folder chosen inside another leaves for the one it is in, by the
+// guest path: the kernel would walk to the base. What it walks first must be a folder of the tree, which
+// is looked at in the tree itself. `tmp` holds the guest path meanwhile (4K).
+static const char *ph_map(const struct ph_state *st, const char *path, char *out, u64 cap, char *tmp) {
+    u64 len = slen(path);
+    if (len >= 4096) return 0;
+    mcopy(tmp, path, len + 1);
+    const struct ph_mount *m = ph_deepest(st, tmp);
+    for (int round = 0; m && round < 16; round++) {
+        u64 i = m->guest_len, climb = 0;
+        int depth = 0;
+        while (tmp[i] && !climb) {
+            while (tmp[i] == '/') i++;
+            u64 start = i;
+            while (tmp[i] && tmp[i] != '/') i++;
+            u64 n = i - start;
+            if (n == 2 && tmp[start] == '.' && tmp[start + 1] == '.') {
+                if (depth == 0) climb = start;
+                else depth--;
+            } else if (n && !(n == 1 && tmp[start] == '.')) {
+                depth++;
+            }
+        }
+        if (!climb) break;
+        u64 sb[16];
+        if (!ph_shadow_of(st, m, tmp, climb - m->guest_len, out, cap) || sc(NR_NEWFSTATAT, AT_FDCWD, (i64)out, (i64)sb, 0, 0, 0) != 0 ||
+            (ph_mode_of(sb) & S_IFMT_) != S_IFDIR_)
+            break;
+        // the folder's guest path without its last name, then what follows the ".."
+        u64 parent = m->guest_len;
+        while (parent > 0 && m->guest[parent - 1] != '/') parent--;
+        if (parent > 0) parent--;
+        u64 tail = climb + 2;
+        for (u64 k = 0; tail + k <= len; k++) tmp[parent + k] = tmp[tail + k];
+        len = parent + (len - tail);
+        if (len == 0 || tmp[0] != '/') {
+            tmp[0] = '/';
+            tmp[1] = '\0';
+            len = 1;
+        }
+        m = ph_deepest(st, tmp);
     }
-    return 0;
+    if (!m) return 0;
+    return ph_shadow_of(st, m, tmp, len - m->guest_len, out, cap);
 }
 
 static int ph_under(const char *host, const char *base, u32 len) {
@@ -917,6 +967,7 @@ static void ph_note_fd(struct ph_state *st, i64 fd, const char *host) {
     if (slot < PH_FDS) {
         struct ph_fd *f = &st->fds[slot];
         f->fd = fd;
+        f->stale = 0;
         f->real_dev = real[0];
         f->real_ino = real[1];
         f->shadow_dev = shadow[0];
@@ -933,10 +984,10 @@ static void ph_present_written(struct ph_state *st, char *line, const char *host
     int live = 0, found = 0;
     ph_lock(st);
     for (u32 i = 0; i < st->fds_used && !found; i++) {
-        if (st->fds[i].shadow_dev != sb[0] || st->fds[i].shadow_ino != sb[1]) continue;
+        if (st->fds[i].stale || st->fds[i].shadow_dev != sb[0] || st->fds[i].shadow_ino != sb[1]) continue;
         found = 1;
-        live = ph_fd_live(&st->fds[i]) && sc(NR_FSTAT, st->fds[i].fd, (i64)real, 0, 0, 0, 0) == 0;
-        if (!live) st->fds[i].shadow_ino = 0;
+        live = sc(NR_FSTAT, st->fds[i].fd, (i64)real, 0, 0, 0, 0) == 0 && real[0] == st->fds[i].real_dev && real[1] == st->fds[i].real_ino;
+        if (!live) st->fds[i].stale = 1;
     }
     ph_unlock(st);
     if (found && !live)
@@ -958,8 +1009,6 @@ static void ph_present_identity(struct ph_state *st, u64 *sb) {
     ph_unlock(st);
 }
 
-// A change of modes or times in a shadow tree, which the app keeps: 0 for a node that is there, the
-// kernel's error for one that is not, 1 when the call is not one for it (hook/phonefolders.c phone_meta_at)
 // A change of mode or times in a shadow tree, as hook/phonefolders.c phone_mode_at and phone_times_at;
 // 1 for flags that are not for the app.
 static i64 ph_meta(struct ph_state *st, char *line, i64 nr, const i64 *a, const char *host) {
@@ -1012,7 +1061,10 @@ static i64 ph_after(struct ph_state *st, char *slot, i64 nr, i64 *a, i64 r) {
         i64 fd;
         i64 e = ph_ask(st, line, "OPEN", host, text, &fd, (flags & O_CLOEXEC_) != 0);
         if (e) return -e;
-        if (flags & (O_APPEND_ | O_NONBLOCK_)) sc(NR_FCNTL, fd, 4 /* F_SETFL */, flags & (O_APPEND_ | O_NONBLOCK_), 0, 0, 0);
+        // as hook/phonefolders.c phone_open: the flags asked for, and no others
+        i64 had = sc(NR_FCNTL, fd, 3 /* F_GETFL */, 0, 0, 0, 0);
+        i64 status = had < 0 ? 0 : (had & ~(i64)(O_APPEND_ | O_NONBLOCK_)) | (flags & (O_APPEND_ | O_NONBLOCK_));
+        if (had >= 0 && status != had) sc(NR_FCNTL, fd, 4 /* F_SETFL */, status, 0, 0, 0);
         ph_note_fd(st, fd, host);
         return fd;
     }
@@ -1101,7 +1153,7 @@ static int ph_socket_in_tree(const struct gosys_hdr *h, u32 *held, const unsigne
     if (max > 108) max = 108;
     mcopy(name, (const char *)sa + 2, max);
     name[max] = '\0';
-    const char *shadow = name[0] == '/' ? ph_map(st, name, slot + SLOT_PATH_B, SLOT_PATH_CAP) : 0;
+    const char *shadow = name[0] == '/' ? ph_map(st, name, slot + SLOT_PATH_B, SLOT_PATH_CAP, slot + PH_TMP) : 0;
     return ph_in(st, ph_at(st, slot + PH_LINE, AT_FDCWD, shadow ? shadow : name, slot + SLOT_ARGV));
 }
 
@@ -1159,6 +1211,7 @@ static i64 with_paths(const struct gosys_hdr *h, u32 *held, i64 nr, i64 *a, int 
     char *slot = take_slot(h, held);
     // the program runs from a patched copy: its own path is the one it was started by
     if (nr == NR_READLINKAT && h->exe_len && h->exe_len < GOSYS_PATH_MAX && self_exe_link((const char *)a[1])) {
+        if (a[3] <= 0) return -E_INVAL;
         char *out = slot + SLOT_PATH_A;
         mcopy(out, h->exe, h->exe_len);
         i64 n = unmap_prefix(h, out, (i64)h->exe_len, 0);
@@ -1176,7 +1229,7 @@ static i64 with_paths(const struct gosys_hdr *h, u32 *held, i64 nr, i64 *a, int 
         if (!p || p[0] != '/') continue;
         if (nr == NR_READLINKAT && k == 0 && pre(p, "/proc", 5)) proc_link = 1;
         char *out = slot + (k ? SLOT_PATH_B : SLOT_PATH_A);
-        const char *shadow = st ? ph_map(st, p, out, SLOT_PATH_CAP) : 0;
+        const char *shadow = st ? ph_map(st, p, out, SLOT_PATH_CAP, slot + PH_TMP) : 0;
         a[i] = (i64)(shadow ? shadow : rw_path(h, p, out, SLOT_PATH_CAP));
     }
     int in_tree = 0;

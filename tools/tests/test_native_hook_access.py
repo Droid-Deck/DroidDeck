@@ -39,6 +39,7 @@ int main(int argc, char **argv) {
         case 'g': printf("%d:%d ", (int)getxattr(a, "user.droiddeck.owner", v, sizeof(v)), errno); break;
         case 'n': printf("%d ", (int)listxattr(a, v, sizeof(v))); break;
         case 'm': printf("%d ", rename(a, b) ? errno : 0); break;
+        case 'k': printf("%d ", link(a, b) ? errno : 0); break;
       }
     }
     printf("\n");
@@ -78,11 +79,13 @@ class NativeHookAccessTest(unittest.TestCase):
     def tearDownClass(cls):
         cls.tmp.cleanup()
 
-    def run_program(self, *args):
-        env = {"LD_PRELOAD": str(self.hook), "DDNATV_ROOT": str(self.root)}
-        cmd = list(self.prefix) + [a for k, v in env.items() for a in ("-E", "%s=%s" % (k, v))] if self.prefix else []
+    def run_program(self, *args, cwd=None, user=False, extra=None):
+        env = {"LD_PRELOAD": str(self.hook), "DDNATV_ROOT": str(self.root), **(extra or {})}
+        cmd = ["setpriv", "--reuid=65534", "--regid=65534", "--clear-groups"] if user else []
+        if self.prefix:
+            cmd += list(self.prefix) + [a for k, v in env.items() for a in ("-E", "%s=%s" % (k, v))]
         run_env = dict(os.environ) if self.prefix else {**os.environ, **env}
-        return subprocess.run(cmd + [str(self.program), *args], env=run_env, capture_output=True, text=True, timeout=120)
+        return subprocess.run(cmd + [str(self.program), *args], env=run_env, capture_output=True, text=True, timeout=120, cwd=cwd)
 
     def test_chown_reports_files_that_are_not_there(self):
         own = self.root / "usr/bin/owned"
@@ -102,6 +105,57 @@ class NativeHookAccessTest(unittest.TestCase):
         self.assertEqual(result.stdout.split(), ["0", "0:0"], result)
         self.assertNotIn("user.droiddeck.owner", os.listxattr(self.root / "usr/bin/moved"))
 
+    def user_files(self):
+        if os.getuid() != 0 or not shutil.which("setpriv"):
+            self.skipTest("needs root, to run the program as another user")
+        for d in (Path(self.tmp.name), self.root, self.root / "usr", self.root / "usr/bin"):
+            d.chmod(0o755)
+        self.hook.chmod(0o755)
+        self.program.chmod(0o755)
+        home = self.root / "home"
+        home.mkdir(exist_ok=True)
+        os.chown(home, 65534, 65534)
+        # the app's one user owns the rootfs on a phone, its records too
+        (self.root / "var/lib").mkdir(parents=True, exist_ok=True)
+        for d in [self.root / "var"] + list((self.root / "var").rglob("*")):
+            os.lchown(d, 65534, 65534)
+        return home
+
+    def make(self, home, name, mode):
+        f = home / name
+        f.write_text("x")
+        os.chown(f, 65534, 65534)
+        f.chmod(mode)
+        return f
+
+    def test_owners_of_files_without_their_owner_s_rights_are_kept(self):
+        home = self.user_files()
+        ro = self.make(home, "read-only", 0o444)
+        hidden = self.make(home, "unreadable", 0o600)
+        result = self.run_program("do", "c:/home/read-only:42:43", "s:/home/read-only", "c:/home/unreadable:44:45", user=True)
+        self.assertEqual(result.stdout.split(), ["0", "42:43", "0"], result)
+        self.assertEqual(ro.stat().st_mode & 0o7777, 0o444)
+        hidden.chmod(0)
+        result = self.run_program("do", "s:/home/unreadable", "x:/home/unreadable", user=True)
+        self.assertEqual(result.stdout.split(), ["44:45", "44:45"], result)
+        # an ordinary user sees the kernel's owners, which it can change
+        result = self.run_program("do", "s:/home/read-only", "c:/home/read-only:65534:65534", user=True, extra={"DDNATV_USER": "app"})
+        self.assertEqual(result.stdout.split(), ["65534:65534", "0"], result)
+
+    def test_an_emulated_hard_link_has_the_owner_of_its_file(self):
+        home = self.user_files()
+        # a file of another user, which the kernel does not link for this one (protected_hardlinks)
+        theirs = home / "theirs"
+        theirs.write_text("x")
+        theirs.chmod(0o644)
+        os.setxattr(theirs, "user.droiddeck.owner", b"42:43")
+        (self.root / "var/lib/droiddeck-owners").mkdir(parents=True, exist_ok=True)
+        os.chown(self.root / "var/lib/droiddeck-owners", 65534, 65534)
+        result = self.run_program("do", "k:/home/theirs:/home/linked", "s:/home/linked", "c:/home/linked:50:51", "s:/home/theirs",
+                                  user=True)
+        self.assertEqual(result.stdout.split(), ["0", "42:43", "0", "50:51"], result)
+        self.assertNotEqual(os.stat(home / "linked").st_ino, theirs.stat().st_ino)
+
     def test_a_symlink_keeps_its_own_owner(self):
         target = self.root / "usr/bin/pointed"
         target.write_text("x")
@@ -118,6 +172,15 @@ class NativeHookAccessTest(unittest.TestCase):
         if os.lstat(link2).st_ino == ino:
             self.assertEqual(self.run_program("do", "L:/usr/bin/pointer2").stdout.split(), ["0:0"])
 
+    def test_a_script_the_hook_does_not_start_needs_its_exec_bit(self):
+        outside = Path(self.tmp.name) / "outside"
+        outside.mkdir(exist_ok=True)
+        script = outside / "script-no-x"
+        script.write_text("#!/bin/sh\necho hi\n")
+        script.chmod(0o644)
+        result = self.run_program("script-no-x", cwd=outside)
+        self.assertEqual(result.stdout.split(), ["13"], result)
+
     def test_files_without_exec_bits_in_bin(self):
         dynamic = self.root / "usr/bin/dynamic-no-x"
         shutil.copy(self.program, dynamic)
@@ -131,11 +194,7 @@ class NativeHookAccessTest(unittest.TestCase):
         marked = self.root / "usr/bin/data-x"
         marked.write_text("not a program\n")
         marked.chmod(0o755)
-        env = {"LD_PRELOAD": str(self.hook), "DDNATV_ROOT": str(self.root)}
-        cmd = list(self.prefix) + [a for k, v in env.items() for a in ("-E", "%s=%s" % (k, v))] if self.prefix else []
-        run_env = dict(os.environ) if self.prefix else {**os.environ, **env}
-        result = subprocess.run(cmd + [str(self.program), "/usr/bin/dynamic-no-x", "/usr/bin/script-no-x", "/usr/bin/data-no-x", "/usr/bin/data-x"],
-                                env=run_env, capture_output=True, text=True, timeout=120)
+        result = self.run_program("/usr/bin/dynamic-no-x", "/usr/bin/script-no-x", "/usr/bin/data-no-x", "/usr/bin/data-x")
         self.assertEqual(result.stdout.split(), ["0", "0", "13", "0"], result)
 
 

@@ -6,7 +6,7 @@
 
 #ifndef DDNATV_HOST_TEST
 
-static int runs_without_exec_bit(int dirfd, const char *path);
+static int runs_without_exec_bit(const char *given, int dirfd, const char *path);
 
 // Hook faccessat
 int faccessat(int dirfd, const char *pathname, int mode, int flags) {
@@ -15,6 +15,7 @@ int faccessat(int dirfd, const char *pathname, int mode, int flags) {
         errno = EFAULT;
         return -1;
     }
+    const char *given = pathname;
     DDNATV_AT_REMAP(dirfd, pathname);
 
     struct stat st;
@@ -31,7 +32,7 @@ int faccessat(int dirfd, const char *pathname, int mode, int flags) {
         if (S_ISDIR(st.st_mode)) return 0;
         if ((st.st_mode & 0111) != 0) return 0;
         // what the hook starts without the bit (exec.c)
-        if (S_ISREG(st.st_mode) && runs_without_exec_bit(dirfd, pathname)) return 0;
+        if (S_ISREG(st.st_mode) && runs_without_exec_bit(given, dirfd, pathname)) return 0;
         errno = EACCES;
         return -1;
     }

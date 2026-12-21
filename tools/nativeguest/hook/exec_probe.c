@@ -949,14 +949,32 @@ static void probe_exec_file(const char *path, struct exec_probe *p) {
     close(fd);
 }
 
-// Whether exec.c starts the file at `path` (relative to dirfd) without its exec bit: a dynamic program
-// it hands to ld.so, or a "#!" script it hands to its interpreter (faccessat)
-static int runs_without_exec_bit(int dirfd, const char *path) {
-    char buf[PATH_MAX];
-    if (path[0] != '/' && dirfd != AT_FDCWD) {
-        if (snprintf(buf, sizeof(buf), "/proc/self/fd/%d/%s", dirfd, path) >= (int)sizeof(buf)) return 0;
-        path = buf;
+static int is_bound_guest_program(const char *path);
+
+// Whether exec.c starts the file at `path` (relative to dirfd; `given` is the name the program used)
+// without its exec bit: one it takes over (ddnatv_execve: in the rootfs, or reached by a guest path), and
+// that is a dynamic program it hands to ld.so or a "#!" script it hands to its interpreter (faccessat)
+static int runs_without_exec_bit(const char *given, int dirfd, const char *path) {
+    char buf[PATH_MAX], host[PATH_MAX];
+    if (path[0] != '/') {
+        if (dirfd == AT_FDCWD) {
+            if (syscall(SYS_getcwd, buf, sizeof(buf)) <= 0) return 0;
+        } else {
+            char link[64];
+            snprintf(link, sizeof(link), "/proc/self/fd/%d", dirfd);
+            long n = syscall(SYS_readlinkat, AT_FDCWD, link, buf, sizeof(buf) - 1);
+            if (n <= 0) return 0;
+            buf[n] = '\0';
+        }
+        if (snprintf(host, sizeof(host), "%s/%s", buf, path) >= (int)sizeof(host)) return 0;
+        path = host;
+    } else {
+        path = rewrite_path_follow(path, host, sizeof(host));
     }
+    int taken = (g_ddnatv_root[0] != '\0' && strncmp(path, g_ddnatv_root, g_ddnatv_root_len) == 0 &&
+                 (path[g_ddnatv_root_len] == '/' || path[g_ddnatv_root_len] == '\0')) ||
+                is_mapped_guest_path(given) || is_mapped_guest_path(path) || is_bound_guest_program(path);
+    if (!taken) return 0;
     struct exec_probe p;
     probe_exec_file(path, &p);
     return (p.is_elf && p.is_dynamic && !p.android_interp) || (!p.is_elf && p.n >= 2 && p.hdr[0] == '#' && p.hdr[1] == '!');

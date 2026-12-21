@@ -33,6 +33,21 @@ int main(int argc, char **argv) {
 }
 """
 
+# write() and exit() only: nothing the hook patches
+PLAIN = r"""
+void _start(void) {
+  register long x0 __asm__("x0") = 1;
+  register const char *x1 __asm__("x1") = "ran\n";
+  register long x2 __asm__("x2") = 4;
+  register long x8 __asm__("x8") = 64;
+  __asm__ volatile("svc #0" : "+r"(x0) : "r"(x1), "r"(x2), "r"(x8) : "memory");
+  register long code __asm__("x0") = 0;
+  register long nr __asm__("x8") = 93;
+  __asm__ volatile("svc #0" : : "r"(code), "r"(nr));
+  for (;;) {}
+}
+"""
+
 LAUNCHER = r"""
 #include <unistd.h>
 
@@ -63,6 +78,9 @@ class NativeHookProgramCacheTest(unittest.TestCase):
         built = subprocess.run([cls.cc, "-O1", "-static", "-o", str(cls.static), str(tmp / "program.c")], capture_output=True)
         if built.returncode != 0:
             raise unittest.SkipTest("no static aarch64 C library")
+        (tmp / "plain.c").write_text(PLAIN)
+        cls.plain = tmp / "plain"
+        subprocess.run([cls.cc, "-O1", "-static", "-nostdlib", "-o", str(cls.plain), str(tmp / "plain.c")], check=True)
         cls.root = tmp / "root"
         (cls.root / "usr/bin").mkdir(parents=True)
 
@@ -114,6 +132,30 @@ class NativeHookProgramCacheTest(unittest.TestCase):
         self.assertEqual(result.stdout.split(), [str(program), "somewhere/else", "4", str(program)], result)
         self.assertEqual(len(self.cache_entries(program)), 1)
 
+    def test_a_static_program_without_a_note_still_knows_its_own_path(self):
+        program = self.root / "usr/bin/static-no-note"
+        data = bytearray(self.static.read_bytes())
+        phoff = int.from_bytes(data[32:40], "little")
+        phnum = int.from_bytes(data[56:58], "little")
+        for i in range(phnum):
+            at = phoff + 56 * i
+            if int.from_bytes(data[at:at + 4], "little") == 4:
+                data[at:at + 4] = (0).to_bytes(4, "little")
+        program.write_bytes(bytes(data))
+        program.chmod(0o755)
+        link = self.root / "usr/bin/b-link"
+        link.symlink_to("somewhere/else")
+        result = self.start(program, "exe", str(link))
+        self.assertEqual(result.stdout.split(), [str(program), "somewhere/else", "4", str(program)], result)
+
+    def test_a_static_program_without_its_exec_bits_is_not_run_from_a_copy(self):
+        program = self.root / "usr/bin/static-no-x"
+        shutil.copy2(self.static, program)
+        program.chmod(0o644)
+        result = self.start(program)
+        self.assertEqual(result.returncode, 127, result)
+        self.assertEqual(self.cache_entries(program), [])
+
     def test_a_changed_program_gets_a_new_copy_and_the_old_one_goes(self):
         program = self.root / "usr/bin/static-changing"
         shutil.copy2(self.static, program)
@@ -153,13 +195,13 @@ class NativeHookProgramCacheTest(unittest.TestCase):
         self.assertNotEqual(first, second)
 
     def test_a_program_with_nothing_to_patch_runs_as_it_is(self):
-        program = self.root / "usr/bin/script-like"
-        program.write_text("#!/bin/sh\necho ran\n")
-        program.chmod(0o755)
+        program = self.root / "usr/bin/plain"
+        shutil.copy2(self.plain, program)
         before = program.read_bytes()
-        self.start(program)
+        result = self.start(program)
+        self.assertEqual(result.stdout, "ran\n", result)
         self.assertEqual(program.read_bytes(), before)
-        self.assertTrue(all(e.name.endswith(".none") for e in self.cache_entries(program)))
+        self.assertEqual([e.name.endswith(".none") for e in self.cache_entries(program)], [True])
 
 
 if __name__ == "__main__":
