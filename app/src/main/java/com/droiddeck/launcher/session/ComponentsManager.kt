@@ -1000,7 +1000,7 @@ object ComponentsManager {
                             active?.let {
                                 it.optString("file") != q.optString("rollbackExpectedFile") ||
                                     it.optString("protonVersion") != q.optString("rollbackExpectedVersion") ||
-                                    !it.optBoolean("auto")
+                                    (auto && !it.optBoolean("auto"))
                             } != false
                         if (manual) {
                             val selected = active?.optString("file").orEmpty()
