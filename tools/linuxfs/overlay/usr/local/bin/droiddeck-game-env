@@ -2398,6 +2398,7 @@ def start_process(launch, launch_env, digest, after=None, diagnostic_app_id=None
         ubisoft_composition_off(launch[0], launch_env)
     launch, launch_env = system_graphics_launch(launch, launch_env)
     if len(launch) > 1 and launch[1] == "waitforexitandrun":
+        launch_env = compiled_cache_env(launch_env)
         record_replay_env(launch_env)
     if after or diagnostic_app_id is not None or output is not None:
         process = subprocess.Popen(launch, env=launch_env, stderr=output)
@@ -2424,6 +2425,31 @@ def start_process(launch, launch_env, digest, after=None, diagnostic_app_id=None
             record_install_scripts(digest, launch_env)
         return code
     return os.execvpe(launch[0], launch, launch_env)
+
+
+COMPILED_CACHE = "mesa_shader_cache_sf"
+COMPILED_STAMP = "droiddeck-shaders-prepared"
+CACHE_CHOICES = ("MESA_SHADER_CACHE_DIR", "MESA_GLSL_CACHE_DIR", "MESA_DISK_CACHE_SINGLE_FILE")
+CACHE_DISABLES = ("MESA_SHADER_CACHE_DISABLE", "MESA_GLSL_CACHE_DISABLE")
+
+
+def compiled_cache_env(env):
+    if any(env.get(key) for key in CACHE_CHOICES) or env.get("DROIDDECK_POWERVR_RUNTIME"):
+        return env
+    if any(env.get(key, "").strip().lower() in ("1", "true", "yes", "y") for key in CACHE_DISABLES):
+        return env
+    shader = env.get("STEAM_COMPAT_SHADER_PATH", "")
+    key = os.path.basename(shader)
+    if not shader.startswith("/") or not re.fullmatch(r"[1-9][0-9]*", key):
+        return env
+    folders = [shader]
+    client = env.get("STEAM_COMPAT_CLIENT_INSTALL_PATH", "")
+    if client.startswith("/"):
+        folders.append(os.path.join(client, "steamapps/shadercache", key))
+    for folder in folders:
+        if os.path.isfile(os.path.join(folder, COMPILED_STAMP)) and os.path.isdir(os.path.join(folder, COMPILED_CACHE)):
+            return {**env, "MESA_SHADER_CACHE_DIR": folder, "MESA_DISK_CACHE_SINGLE_FILE": "1"}
+    return env
 
 
 REPLAY_ENV_FILE = "droiddeck-replay.env"

@@ -975,6 +975,30 @@ class ReplayEnvRecordTest(unittest.TestCase):
                 self.launch(Path(tmp), DROIDDECK_POWERVR_RUNTIME="/runtime")
             self.assertFalse((Path(tmp) / "droiddeck-replay.env").exists())
 
+    def test_a_compiled_cache_is_used_when_steam_names_no_cache(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            client = Path(tmp) / "Steam"
+            shader = client / "steamapps/shadercache/42"
+            (shader / "mesa_shader_cache_sf").mkdir(parents=True)
+            missing = Path(tmp) / "card/steamapps/shadercache/42"
+            select = MODULE["compiled_cache_env"]
+            env = {"STEAM_COMPAT_SHADER_PATH": str(missing), "STEAM_COMPAT_CLIENT_INSTALL_PATH": str(client),
+                   "MESA_SHADER_CACHE_DISABLE": "false"}
+            self.assertEqual(select(env), env)
+            (shader / "droiddeck-shaders-prepared").write_text("x")
+            used = {**env, "MESA_SHADER_CACHE_DIR": str(shader), "MESA_DISK_CACHE_SINGLE_FILE": "1"}
+            self.assertEqual(select(env), used)
+            self.assertEqual(select({**env, "STEAM_COMPAT_SHADER_PATH": str(shader)}),
+                             {**used, "STEAM_COMPAT_SHADER_PATH": str(shader)})
+            self.launch(shader, MESA_SHADER_CACHE_DIR="")
+            self.assertIn("MESA_DISK_CACHE_SINGLE_FILE=1\nMESA_SHADER_CACHE_DIR=%s\n" % shader,
+                          (shader / "droiddeck-replay.env").read_text())
+            for name, value in (("MESA_SHADER_CACHE_DIR", "/chosen"), ("MESA_DISK_CACHE_SINGLE_FILE", "0"),
+                                ("MESA_SHADER_CACHE_DISABLE", "true"), ("DROIDDECK_POWERVR_RUNTIME", "/runtime"),
+                                ("STEAM_COMPAT_SHADER_PATH", str(missing.with_name("..")))):
+                changed = {**env, name: value}
+                self.assertEqual(select(changed), changed)
+
     def test_a_linked_settings_file_is_left_alone(self):
         with tempfile.TemporaryDirectory() as tmp:
             target = Path(tmp) / "target"
