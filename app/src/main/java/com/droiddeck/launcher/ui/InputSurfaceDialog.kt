@@ -369,7 +369,7 @@ internal fun InputSurfaceDialog(profile: String, onDismiss: () -> Unit, onChange
     val editorFullscreen = if (host is SessionActivity && role == InputRole.PRIMARY && !remote)
         host.hidesSessionSystemBars(LocalConfiguration.current.orientation) else true
     // Compose 1.6 custom dialog sizing subtracts system bars even when they are hidden.
-    WindowDialog(onDismissRequest = ::leave, properties = DialogProperties(usePlatformDefaultWidth = true, decorFitsSystemWindows = false)) {
+    InputEditorDialog(onDismissRequest = ::leave, properties = DialogProperties(usePlatformDefaultWidth = true, decorFitsSystemWindows = false)) {
         val editorWindow = (LocalView.current.parent as? DialogWindowProvider)?.window
         DisposableEffect(editorWindow, editorFullscreen) {
             editorWindow?.prepareInputEditor(editorFullscreen)

@@ -57,7 +57,7 @@ internal data class InputEditorTarget(
 
 @Composable
 internal fun InputEditorWindow(target: InputEditorTarget, onDismiss: () -> Unit, onChanged: () -> Unit) {
-    if (target.role == InputRole.PHYSICAL) WindowDialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
+    if (target.role == InputRole.PHYSICAL) InputEditorDialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
         Surface(Modifier.fillMaxSize().systemBarsPadding().padding(8.dp), color = MaterialTheme.colorScheme.surface, shape = RoundedCornerShape(18.dp)) {
             val library by rememberInputLibrary()
             val base = library.profiles.firstOrNull { it.id == target.profile }?.binding(InputRole.PHYSICAL)

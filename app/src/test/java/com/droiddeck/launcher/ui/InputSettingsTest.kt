@@ -39,14 +39,26 @@ class InputSettingsTest {
         context.getSharedPreferences("controller", Context.MODE_PRIVATE).edit().clear().commit()
     }
 
-    @Test fun inputSettingsUseThePresentationPopup() {
+    @Test @Config(sdk = [28, 34]) fun inputSettingsUseThePresentationPopup() {
+        var closed = false
         compose.setContent { DroidDeckTheme {
             androidx.compose.runtime.CompositionLocalProvider(LocalPresentationWindow provides true) {
-                InputSettingsDialog(onBack = {}, onChanged = {})
+                InputSettingsDialog(onBack = { closed = true }, onChanged = {})
             }
         } }
         compose.onNode(isPopup()).assertExists()
         compose.onNode(isDialog()).assertDoesNotExist()
+        compose.onNodeWithTag("input-profile-game").performScrollTo().performClick()
+        fun back() = compose.runOnIdle {
+            val popup = checkNotNull(KeyWindows.topOn(Display.DEFAULT_DISPLAY)).rootView
+            for (action in listOf(android.view.KeyEvent.ACTION_DOWN, android.view.KeyEvent.ACTION_UP))
+                popup.dispatchKeyEvent(android.view.KeyEvent(action, android.view.KeyEvent.KEYCODE_BACK))
+        }
+        back()
+        compose.onNodeWithTag("input-profile-game").assertExists()
+        assertFalse(closed)
+        back()
+        assertTrue(closed)
     }
 
     @Test fun inputCaptureCanOpenWithoutADialogWindow() {

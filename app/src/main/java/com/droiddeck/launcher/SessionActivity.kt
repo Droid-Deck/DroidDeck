@@ -7815,7 +7815,6 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
     private fun steamVrAction(action: String) {
         if (action == "stop") {
             auraMenuPresentation?.close()
-            AndroidXrActivity.stopAuraSession(SessionState.sessionId)
         }
         if (action == "start") auraMenuPresentation?.close()
         if (action == "start" && com.droiddeck.launcher.session.QuestExperimental.isSupported()) {
@@ -7845,6 +7844,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         if (action == "stop") {
             SessionState.steamVr = false
             Glasses.cancelSteamVrStart()
+            if (AndroidXrActivity.stopAuraSession(session)) return
         }
         if (glasses.present) {
             if (action == "install") steamVrStatus = SteamVr.Status.INSTALLING

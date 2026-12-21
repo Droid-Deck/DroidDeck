@@ -210,7 +210,11 @@ class SteamVrHelperTest(unittest.TestCase):
         ordinary = subprocess.run(['sh', str(self.helper), 'start'], env=self.environment,
                                   capture_output=True, timeout=8)
         self.assertNotEqual(0, ordinary.returncode)
+        self.assertFalse((self.runtime / 'droiddeck-steamvr/active').exists())
+        self.assertFalse((self.home / '.config/openvr/openvrpaths.vrpath').exists())
+        self.assertFalse((self.home / '.config/openxr/1/active_runtime.json').is_symlink())
         self.assertNotEqual(0, self.xr('start', 'owner').returncode)
+        self.assertFalse((self.runtime / 'droiddeck-steamvr/active').exists())
         self.assertEqual(0, self.xr('stop', 'owner').returncode)
 
     def test_idle_xr_registration_expires_without_losing_cleanup_owner(self):

@@ -247,7 +247,7 @@ open class AndroidXrActivity : NativeActivity() {
                     }
                 } finally {
                     if (cleanup) synchronized(steamVrLock) {
-                        if (sessionAlive()) SteamVr.stopAndroidXr(this, owner)
+                        if (sessionAlive()) SteamVr.stopAndroidXr(applicationContext, owner, sessionId)
                     }
                 }
             }, "xr-steamvr-start").start()
@@ -308,10 +308,11 @@ open class AndroidXrActivity : NativeActivity() {
     companion object {
         private var auraActivity = WeakReference<AndroidXrActivity>(null)
 
-        fun stopAuraSession(sessionId: String?) {
-            val activity = auraActivity.get() ?: return
-            if (activity.auraMenu && sessionId != null && activity.sessionId == sessionId)
-                activity.leaveXr("SteamVR stopped from DroidDeck menu", false)
+        fun stopAuraSession(sessionId: String?): Boolean {
+            val activity = auraActivity.get() ?: return false
+            if (!activity.auraMenu || sessionId == null || activity.sessionId != sessionId) return false
+            activity.leaveXr("SteamVR stopped from DroidDeck menu", false)
+            return true
         }
 
         fun launchIntent(context: Context): Intent = if (XrPlatform.isAuraPuck())

@@ -64,6 +64,15 @@ class CardboardTest {
             SteamVr.parse(answer("ok" to true, "installed" to true, "driver" to true).put("exitCode", 1)))
     }
 
+    @Test fun xrCleanupRetriesOnlyForTheOriginalSessionAndStopsAtTheLimit() {
+        var calls = 0
+        assertTrue(SteamVr.retryXrCleanup({ true }, {}) { ++calls == 2 })
+        assertEquals(2, calls)
+        assertTrue(SteamVr.retryXrCleanup({ false }, {}) { error("session changed") })
+        assertFalse(SteamVr.retryXrCleanup({ true }, {}) { calls++; false })
+        assertEquals(4, calls)
+    }
+
     @Test fun steamVrActionsSucceedOnlyWhenTheHelperDid() {
         fun answer(ok: Boolean, exitCode: Int? = null, started: Boolean? = null) = JSONObject().apply {
             put("ok", ok)

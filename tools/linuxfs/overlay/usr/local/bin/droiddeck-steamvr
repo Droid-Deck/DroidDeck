@@ -214,6 +214,15 @@ start|start-android-xr)
         stop "$1" || exit 1
         sleep 1
     fi
+    rollback_start() {
+        unregister
+        if [ "${DROIDDECK_VR_PRESENT:-}" = questwsi ]; then
+            steam_ui_priority 0 || :
+            restore_settings || return 1
+        fi
+        rm -f "$state/active"
+    }
+    trap rollback_start EXIT
     mkdir -p "$HOME/.config/openvr" "$HOME/.config/openxr/1" "$logs" "$HOME/.local/share/Steam/config"
     if [ -S "/run/droiddeck/droiddeck-xr-frames" ] && [ -z "${DROIDDECK_VR_PRESENT:-}" ]; then
         export DROIDDECK_VR_PRESENT=questwsi
@@ -303,8 +312,6 @@ JSON
     if [ "${DROIDDECK_VR_PRESENT:-}" = questwsi ]; then
         quest_settings apply || exit 1
         steam_ui_priority 10 || :
-        startup_handed_off=0
-        trap '[ "$startup_handed_off" = 1 ] || { quest_settings restore; steam_ui_priority 0 || :; }' EXIT
         cvp=$steamvr/drivers/cv/bin/linuxarm64/libArcturusPerception.so
         if [ -f "$cvp" ]; then
             disabled=$cvp.droiddeck-disabled
@@ -336,7 +343,7 @@ JSON
     # Keep the start lock until exec makes vrstartup visible to stop.
     python3 -I -c 'import subprocess
 subprocess.Popen(["./vrstartup"], start_new_session=True)' 8>&- 9>&- > "$startup_log" 2>&1 < /dev/null || exit 1
-    startup_handed_off=1
+    trap - EXIT
     echo "SteamVR starting; logs in $logs and $state/vrstartup.log"
     ;;
 *)

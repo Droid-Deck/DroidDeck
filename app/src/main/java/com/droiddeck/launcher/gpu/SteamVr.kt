@@ -1,7 +1,9 @@
 package com.droiddeck.launcher.gpu
 
 import android.content.Context
+import com.droiddeck.launcher.R
 import com.droiddeck.launcher.agent.AgentGuest
+import com.droiddeck.launcher.session.SessionState
 import org.json.JSONObject
 
 object SteamVr {
@@ -54,8 +56,33 @@ object SteamVr {
         xrStartResult(xrRequest(context, "start-android-xr", owner))
     }.getOrDefault(XrStart.FAILED)
 
-    internal fun stopAndroidXr(context: Context, owner: String) {
-        runCatching { xrRequest(context, "stop-android-xr", owner) }
+    internal fun stopAndroidXr(context: Context, owner: String, sessionId: String?) {
+        fun stop() = runCatching {
+            succeeded("stop-android-xr", xrRequest(context, "stop-android-xr", owner))
+        }.getOrDefault(false)
+        if (stop()) return
+        android.util.Log.w("DroidDeckXR", "Retrying SteamVR shutdown and preference restoration")
+        Thread({
+            val finished = retryXrCleanup(
+                current = { sessionId != null && SessionState.sessionId == sessionId &&
+                    SessionState.running && !SessionState.stopRequested },
+                wait = { Thread.sleep(it) }, stop = ::stop,
+            )
+            if (!finished) {
+                android.util.Log.e("DroidDeckXR", "SteamVR shutdown or preference restoration failed after retries")
+                android.os.Handler(context.mainLooper).post {
+                    android.widget.Toast.makeText(context, R.string.cardboard_steamvr_failed, android.widget.Toast.LENGTH_LONG).show()
+                }
+            }
+        }, "xr-steamvr-cleanup").start()
+    }
+
+    internal fun retryXrCleanup(current: () -> Boolean, wait: (Long) -> Unit, stop: () -> Boolean): Boolean {
+        for (delay in listOf(500L, 2000L)) {
+            wait(delay)
+            if (!current() || stop()) return true
+        }
+        return false
     }
 
     private fun xrRequest(context: Context, action: String, owner: String): JSONObject =

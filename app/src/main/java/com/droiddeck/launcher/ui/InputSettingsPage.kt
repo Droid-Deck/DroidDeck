@@ -4,7 +4,10 @@ import android.content.Context
 import android.net.Uri
 import android.provider.OpenableColumns
 import android.util.DisplayMetrics
+import androidx.activity.OnBackPressedDispatcher
+import androidx.activity.OnBackPressedDispatcherOwner
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.LocalOnBackPressedDispatcherOwner
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.focusGroup
@@ -42,8 +45,28 @@ fun InputSettingsDialog(onBack: () -> Unit, onChanged: () -> Unit) {
 
 @Composable
 private fun InputSettingsWindow(onBack: () -> Unit, onChanged: () -> Unit) {
-    WindowDialog(onDismissRequest = onBack, properties = DialogProperties(usePlatformDefaultWidth = false)) {
+    InputEditorDialog(onDismissRequest = onBack, properties = DialogProperties(usePlatformDefaultWidth = false)) {
         InputSettingsPane(onBack, onChanged)
+    }
+}
+
+@Composable
+internal fun InputEditorDialog(onDismissRequest: () -> Unit, properties: DialogProperties, content: @Composable () -> Unit) {
+    if (!LocalPresentationWindow.current) {
+        WindowDialog(onDismissRequest, properties, content)
+        return
+    }
+    // A presentation popup has no dialog dispatcher for nested editor Back handlers.
+    val lifecycleOwner = androidx.lifecycle.compose.LocalLifecycleOwner.current
+    val dismiss by rememberUpdatedState(onDismissRequest)
+    val owner = remember(lifecycleOwner) {
+        object : OnBackPressedDispatcherOwner {
+            override val lifecycle = lifecycleOwner.lifecycle
+            override val onBackPressedDispatcher = OnBackPressedDispatcher { dismiss() }
+        }
+    }
+    GlideDialog(owner.onBackPressedDispatcher::onBackPressed, properties) {
+        CompositionLocalProvider(LocalOnBackPressedDispatcherOwner provides owner, content = content)
     }
 }
 
