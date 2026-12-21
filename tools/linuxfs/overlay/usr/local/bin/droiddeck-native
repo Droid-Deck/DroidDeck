@@ -30,8 +30,21 @@ def load_catalog(path):
         raise ValueError("Invalid recipe catalog")
     if not isinstance(data.get("listings"), list):
         raise ValueError("Missing listings")
+    for listing in data["listings"]:
+        if (not isinstance(listing, dict) or not isinstance(listing.get("id"), str)
+                or not isinstance(listing.get("game"), str) or not isinstance(listing.get("steam"), list)
+                or not all(isinstance(s, str) and s.isdecimal() for s in listing["steam"])
+                or not isinstance(listing.get("ports"), list)):
+            raise ValueError("Invalid catalog listing")
+        for port in listing["ports"]:
+            if (not isinstance(port, dict) or not isinstance(port.get("repo"), str)
+                    or not isinstance(port.get("route"), str)
+                    or not isinstance(port.get("sha256"), str)
+                    or not isinstance(port.get("bytes"), int) or port["bytes"] < 0):
+                raise ValueError("Invalid catalog port")
     for app, game in data["games"].items():
-        if (not re.fullmatch("[a-z0-9-]+", app) or game["status"] not in ("enabled", "experimental")
+        if (not isinstance(game, dict) or not isinstance(game.get("status"), str)
+                or not re.fullmatch("[a-z0-9-]+", app) or game["status"] not in ("enabled", "experimental")
                 or (game["status"] == "enabled" and not app.isdecimal())):
             raise ValueError("Unknown runtime status")
         if not (game.get("local") or game.get("android")):
@@ -276,6 +289,11 @@ def install(steam, app, package, *, apk_core=False, direct_pad=False):
     if release.exists():
         if any(digest(release / name) != value for name, value in hashes.items()):
             raise ValueError(f"Damaged engine cache: {release}")
+        engine_path = release / spec["engine"]
+        if not os.access(engine_path, os.X_OK):
+            engine_path.chmod(engine_path.stat().st_mode | 0o111)
+        if not os.access(engine_path, os.X_OK):
+            raise ValueError(f"Engine is not executable: {engine_path}")
     else:
         with tempfile.TemporaryDirectory(dir=slot) as stage:
             base = Path(stage) / "release"
@@ -335,6 +353,10 @@ def catalog_command(args):
         if len(ports) != 1:
             cli.error("select one listing and port with --repo, see --list")
         port = ports[0]
+        if (not isinstance(port.get("url"), str) or not isinstance(port.get("bytes"), int)
+                or port["bytes"] <= 0 or not isinstance(port.get("sha256"), str)
+                or not re.fullmatch(r"[a-f0-9]{64}", port["sha256"])):
+            raise ValueError("Invalid listing release pin")
         if not port["sha256"]:
             raise ValueError("No pinned release available")
         path = pinned_download(port["url"], port["sha256"], port["bytes"], Path.home() / ".cache/droiddeck-native")
