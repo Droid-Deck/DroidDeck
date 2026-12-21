@@ -70,6 +70,8 @@ plasma_entry() {
 
 case "${1:-}" in
     --prepare)
+        # The guest can retain both an old hook and this helper after an APK rollback.
+        [ "${DD_KWIN_QPAINTER_HOOK:-0}" = 1 ] || exit 1
         # A split desktop can clear DD_VKBRIDGE for clients while KWin still uses the bridge.
         [ "${DD_VKBRIDGE:-0}" = 0 ] && [ -z "${VKBRIDGE_SOCKET:-}" ] &&
             [ -z "${DD_VKBRIDGE_FALLBACK_ICD:-}" ] && [ "${DD_XWAYLAND_PANVK_ROUTE:-0}" = 0 ] || exit 1
