@@ -32,8 +32,11 @@ The switch is greyed out when the NPU can't be used:
 | The NPU engine didn't start | Anything else. The reason is in the log under `LsfgNpu`, and the last check's status and reason are in `graphics-report.txt` (`lsfg on the npu:`) of every later session's shared logs. |
 
 If the NPU runs out of memory while opening the frame pipeline (`0x7f02`),
-the in-game menu suggests the next lower **Flow scale**. Select it to try it
-across all games. At the lowest scale, try reducing the game's resolution.
+the in-game menu suggests trying the next lower **Flow scale**. This setting
+applies to all games. Two presets can use the same flow dimensions when
+parameters are available for only some sizes, so lowering the scale may
+leave memory requirements unchanged. At the lowest scale, try reducing the
+game's resolution.
 The switch stays on and the engine keeps retrying with your settings.
 
 DroidDeck checks by opening a session on the NPU while the switch is on screen.

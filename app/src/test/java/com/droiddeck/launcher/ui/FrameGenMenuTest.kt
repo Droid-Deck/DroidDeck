@@ -6,6 +6,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.onNodeWithTag
@@ -70,6 +71,7 @@ class FrameGenMenuTest {
         }
     }
 
+    @Config(qualifiers = "en-rUS-w800dp-h600dp")
     @Test fun flowFailureWaitsForThePlayerAndForANewAnswer() {
         val mode = mutableStateOf(FrameGen.Mode(FrameGen.ENGINE_LSFG, 2, npu = true))
         val flow = mutableStateOf(80)
@@ -87,7 +89,8 @@ class FrameGenMenuTest {
         }
         val lower = context.getString(R.string.lsfg_npu_lower_flow, 60)
         val resolution = context.getString(R.string.lsfg_npu_lower_resolution)
-        compose.onNodeWithText(lower).assertExists()
+        compose.onNodeWithText(lower).assertIsDisplayed()
+        compose.onNodeWithText("60%. This may not reduce memory requirements.", substring = true).assertIsDisplayed()
         compose.onNodeWithTag("setting-lsfg-npu").assertIsEnabled()
         compose.runOnIdle { assertEquals(80, flow.value) }
         compose.onNodeWithText(context.getString(R.string.lsfg_flow_scale, 60)).performClick()
@@ -104,6 +107,21 @@ class FrameGenMenuTest {
         }
         compose.onNodeWithText(resolution).assertDoesNotExist()
         compose.onNodeWithTag("setting-lsfg-npu").assertIsEnabled()
+    }
+
+    @Config(qualifiers = "zh-rCN-w411dp-h960dp")
+    @Test fun lowerFlowAdviceExplainsThatMemoryNeedsMayStayTheSameInChinese() {
+        compose.setContent {
+            DroidDeckTheme {
+                Column {
+                    LsfgSettings(
+                        FrameGen.Mode(FrameGen.ENGINE_LSFG, npu = true), {}, 100, {}, true,
+                        LsfgNpu.State(LsfgNpu.FLOW_MEMORY), FrameGen.LSFG_MODEL_31, {},
+                    )
+                }
+            }
+        }
+        compose.onNodeWithText("80%，但所需内存可能不会减少", substring = true).assertIsDisplayed()
     }
 
     @Test fun legacyButtonsSaveFlowScaleAndNotifyCallback() {
