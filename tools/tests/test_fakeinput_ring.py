@@ -745,13 +745,18 @@ int main() {
     signal(SIGUSR1, [](int) {});
     pthread_t self = pthread_self();
     for (int call = 0; call < 2; call++) {
-        std::thread interrupt([&] { sleep_us(1000); pthread_kill(self, SIGUSR1); });
+        std::atomic<bool> returned{false};
+        std::thread interrupt([&] {
+            for (int i = 0; i < 1000 && !returned; i++) { sleep_us(1000); pthread_kill(self, SIGUSR1); }
+        });
         check(pads[0]);
         check(pads[1]);
         struct timespec wait = {0, 4000000}, left = {9, 9};
-        assert((call ? usleep(4000) : nanosleep(&wait, &left)) == -1 && errno == EINTR);
-        assert(call || (left.tv_sec == 0 && left.tv_nsec < 4000000));
+        int result = call ? usleep(4000) : nanosleep(&wait, &left), error = errno;
+        returned = true;
         interrupt.join();
+        assert(result == -1 && error == EINTR);
+        assert(call || (left.tv_sec == 0 && left.tv_nsec <= 4000000));
         turns(50);
     }
 
@@ -782,7 +787,7 @@ int main() {
         binary = self.tmp / "steam"
         subprocess.run(["g++", "-std=c++17", "-O2", "-Wno-attributes", "-pthread", "-include",
                         str(SOURCE), str(probe), "-ldl", "-o", str(binary)], check=True)
-        env = dict(os.environ, FAKE_EVDEV_DECK="1", FAKE_EVDEV_DIR=str(self.tmp))
+        env = dict(os.environ, FAKE_EVDEV_DECK="1", FAKE_EVDEV_DIR=str(self.tmp), FAKE_EVDEV_IDLE_POLL_MS="16")
         subprocess.run([str(binary)], check=True, timeout=60, env=env)
 
     def test_a_pad_at_rest_sends_only_keepalives_and_anything_held_keeps_the_full_rate(self):
