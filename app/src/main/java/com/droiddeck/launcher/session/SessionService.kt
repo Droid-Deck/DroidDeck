@@ -1,6 +1,7 @@
 package com.droiddeck.launcher.session
 
 import com.droiddeck.launcher.core.AddonPack
+import com.droiddeck.launcher.frontend.SteamInputOverride
 import com.droiddeck.launcher.gpu.LinuxVulkanDriver
 import com.droiddeck.launcher.gpu.LinuxVulkanDriverManager
 import com.droiddeck.launcher.gpu.SystemVulkanDriver
@@ -487,6 +488,7 @@ class SessionService : Service() {
             SessionPrefs.screenEffectsProfileId(SessionState.mode, resolvedGameId, SessionState.program),
         )
         com.droiddeck.launcher.stores.battlenet.BattleNetClient.clearRequests(LinuxRuntime.sessionRoot(this))
+        File(LinuxRuntime.sessionRoot(this), MACHLATOR_SYNC).delete()
         QuestSteamVrLaunch.clearRequest(this)
         val gen = synchronized(SessionState.startLock) {
             synchronized(stopLock) {
@@ -500,7 +502,8 @@ class SessionService : Service() {
         }
         val trimGen = gen
         PageCacheTrim.start(
-            roots = { listOfNotNull(File(filesDir, "linuxfs"), GameStorage.effective(applicationContext)?.let { File(it.path) }).filter(File::isDirectory) },
+            localRoot = File(filesDir, "linuxfs"),
+            libraryRoot = { GameStorage.effective(applicationContext)?.let { File(it.path) } },
             alive = { SessionState.running && sessionGen == trimGen },
         )
         if (SessionState.stopRequested) {
@@ -524,6 +527,10 @@ class SessionService : Service() {
         Thread({
             OrphanReaper.reap("session starting")
             ProtonExtras.awaitReplacement(120_000)
+            if (SessionState.mode == MODE_STEAM) {
+                val appId = resolvedGameId?.removePrefix("steam://rungameid/")?.substringBefore('/')?.toIntOrNull()
+                if (appId != null) SteamInputOverride.clearEmptyGamepadOverrides(this, appId)
+            }
             runSession(gen, launchSteamUrl, frontendSteamGame)
         }, "session-start").start()
         return START_NOT_STICKY
@@ -534,6 +541,7 @@ class SessionService : Service() {
         try {
             GraphicsReport.finish(dir)
             SessionArtifacts.collect(this, dir, "session stopped", steamArch)
+            SessionArtifacts.prune(this)
         } finally {
             SessionPaths.release(this, dir)
         }
@@ -632,6 +640,10 @@ class SessionService : Service() {
             mainHandler.post {
                 Toast.makeText(this, R.string.session_directaudio_missing, Toast.LENGTH_LONG).show()
             }
+        }
+        if (runCatching { ProtonOnCard.missing(this) }.getOrDefault(false)) {
+            Log.w(TAG, "DroidDeck-Proton has files on an SD card that is not mounted")
+            mainHandler.post { Toast.makeText(this, R.string.storage_proton_card_missing, Toast.LENGTH_LONG).show() }
         }
         if (!LinuxRuntime.patchedProot(this)) {
             if (LinuxRuntime.stockProotAllowed(this)) {
@@ -1333,8 +1345,8 @@ class SessionService : Service() {
                 Log.i(TAG, "steam: software web compositing for the open driver pair (GPU raster kept)")
             }
             guest.add("DD_OPEN_DRIVER=1")
-            LinuxRuntime.gpuStandIn(this)?.takeIf { it == LinuxRuntime.MALI_DEVICE }?.let { guest.add("DD_DRM_STANDIN=$it") }
         }
+        if (!bridge) LinuxRuntime.gpuStandIn(this)?.takeIf { it == LinuxRuntime.MALI_DEVICE }?.let { guest.add("DD_DRM_STANDIN=$it") }
         val tuOverride = tuDebugOverride()
         val tuDriver = sysmemDriver(linuxDriverId)
         if (!venus && com.droiddeck.launcher.core.DeviceSupport.adreno()) (tuOverride ?: "sysmem".takeIf { tuDriver || SessionPrefs.tuSysmem(this) })?.let { guest.add("TU_DEBUG=$it") }
@@ -1346,6 +1358,10 @@ class SessionService : Service() {
         if (SessionPrefs.noGlError(this)) guest.add("MESA_NO_ERROR=1")
         guest.add("MESA_DISK_CACHE_DATABASE=1")
         guest.addAll(GpuStatsComponent.guestEnv(LinuxRuntime.rootDir(this)))
+        SessionPrefs.graphicsMemoryLimitMb(this).let { mb ->
+            guest.addAll(VramCap.guestEnv(mb))
+            if (mb > VramCap.OFF) Log.i(TAG, "graphics memory limit: Vulkan reports at most $mb MB of device-local memory")
+        }
         guest.addAll(UpscaleComponent.guestEnv(this))
         UpscaleComponent.prepare(this)
         guest.add("GLIBC_TUNABLES=glibc.pthread.rseq=0:glibc.malloc.top_pad=16777216")
@@ -1651,7 +1667,7 @@ class SessionService : Service() {
                 File(LinuxRuntime.rootDir(this), "mnt/bannerlator-sd").mkdirs()
                 try {
                     val configured = File(library.path)
-                    val content = SecondaryLibrary.contentPath(configured)
+                    val content = SecondaryLibrary.contentPath(configured) { Log.i(TAG, "game storage: native card path not used: $it") }
                     binds.addAll(SecondaryLibrary.binds(filesDir, configured, content = content))
                     storageDiagnosticLibrary = content
                     steamLibraryMounts = SecondaryLibrary.CARD_GUESTS.associateWith { content }
@@ -1758,7 +1774,7 @@ class SessionService : Service() {
                 val room = if (fastPath) {
                     ProotFastPath.MAX_BINDS - LinuxRuntime.binds(this, sessionRoot, runtimeDir, sharedStorage, binds).size
                 } else Int.MAX_VALUE
-                val content = SecondaryLibrary.contentPath(entry.host)
+                val content = SecondaryLibrary.contentPath(entry.host) { Log.i(TAG, "added steam library: native card path not used: $it") }
                 val extra = SecondaryLibrary.binds(filesDir, entry.host, listOf(entry.guest), content = content)
                 if (extra.size > room) {
                     Log.w(TAG, "added steam library: ${entry.path} needs ${extra.size} binds, $room left for the fast path; not a library this session")
@@ -2271,7 +2287,12 @@ class SessionService : Service() {
         SessionPrefs.screenEffects(this, null).push(SessionPrefs.screenEffectsUpscaler(this, null))
     }
 
-    private fun returnAfterGame(gameId: String, gen: Int, token: Int) {
+    private fun returnAfterGame(
+        gameId: String,
+        gen: Int,
+        token: Int,
+        syncDeadline: Long = SystemClock.elapsedRealtime() + MACHLATOR_SYNC_TIMEOUT_MS
+    ) {
         mainHandler.postDelayed({
             if (token != gameExitWatchToken || gen != sessionGen || !SessionState.running ||
                 SessionState.stopRequested || SessionState.mode != MODE_STEAM ||
@@ -2298,7 +2319,13 @@ class SessionService : Service() {
                 return@postDelayed
             }
 
-            val written = runCatching { File(LinuxRuntime.sessionRoot(this), "steam-stop").writeText("") }
+            val session = LinuxRuntime.sessionRoot(this)
+            // The save upload uses the running Steam client's connection. Explicit Stop still exits immediately.
+            if (SystemClock.elapsedRealtime() < syncDeadline && File(session, MACHLATOR_SYNC).isFile) {
+                returnAfterGame(gameId, gen, token, syncDeadline)
+                return@postDelayed
+            }
+            val written = runCatching { File(session, "steam-stop").writeText("") }
                 .onFailure { Log.w(TAG, "could not ask the client to exit after game $gameId", it) }.isSuccess
             if (!written) return@postDelayed
 
@@ -3257,6 +3284,8 @@ class SessionService : Service() {
         private const val GAME_START_TIMEOUT_MS = 20 * 60_000L
         private const val GAME_EXIT_GRACE_MS = 10_000L
         private const val GAME_EXIT_CONFIRM_MS = 2_000L
+        private const val MACHLATOR_SYNC = "machlator-cloud-pending"
+        private const val MACHLATOR_SYNC_TIMEOUT_MS = 120_000L
         private const val GAME_EXIT_POLL_MS = 2_000L
         private const val NO_PAD_SWITCH = "Download/droiddeck-no-pad"
         private const val NO_UINPUT_SWITCH = "Download/droiddeck-no-uinput"

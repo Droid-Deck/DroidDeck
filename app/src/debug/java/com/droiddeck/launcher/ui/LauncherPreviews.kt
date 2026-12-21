@@ -6,31 +6,68 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.ui.Alignment
+import com.droiddeck.launcher.gpu.FrameGen
+import com.droiddeck.launcher.gpu.LsfgNpu
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import com.droiddeck.launcher.R
 import com.droiddeck.launcher.input.SecondScreenMode
+import com.droiddeck.launcher.session.SessionPrefs
 
 /** The launcher as a whole: rail and page, opened on each tab through FrontEndState.navigate. */
 @Composable
 private fun Launcher(tab: String, games: List<com.droiddeck.launcher.frontend.Library.SteamGame> = sampleGames, ready: Boolean = true) =
     PreviewHost { FrontEndScreen(sampleState(games = games, navigate = tab, ready = ready), sampleActions) }
 
+@DroidDeckPreviews @Composable private fun NpuFlowPreview() = NpuFlow(80)
+@DroidDeckPreviews @Composable private fun NpuResolutionPreview() = NpuFlow(60)
+
+@Composable
+private fun NpuFlow(percent: Int) = PreviewHost {
+    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+        Column(Modifier.widthIn(max = 440.dp).padding(16.dp)) {
+            LsfgSettings(
+                FrameGen.Mode(FrameGen.ENGINE_LSFG, 2, npu = true), {}, percent, {}, true,
+                LsfgNpu.State(LsfgNpu.FLOW_MEMORY), FrameGen.LSFG_MODEL_31, {},
+            )
+        }
+    }
+}
+
 @DroidDeckPreviews @Composable private fun SteamTabPreview() = Launcher("steam")
 @DroidDeckPreviews @Composable private fun SteamEmptyPreview() = Launcher("steam", games = emptyList())
 @DroidDeckPreviews @Composable private fun LibraryPreview() = Launcher("games")
 @DroidDeckPreviews @Composable private fun LibraryEmptyPreview() = Launcher("games", games = emptyList())
 @DroidDeckPreviews @Composable private fun LibraryRatingsPreview() = RatedLibrary()
+
+@Composable
+private fun MoreLayout(rows: Boolean) = PreviewHost {
+    val context = LocalContext.current
+    remember(context, rows) {
+        NavTabs.load(context)
+        SessionPrefs.setMoreTabRows(context, rows)
+    }
+    FrontEndScreen(sampleState(navigate = "more"), sampleActions)
+}
+
+@DroidDeckPreviews @Composable private fun MoreGridPreview() = MoreLayout(rows = false)
+@DroidDeckPreviews @Composable private fun MoreListPreview() = MoreLayout(rows = true)
 
 /** The Library sorted by Metacritic score with ratings on the cards; the scores are seeded so nothing is looked up. */
 @Composable
@@ -190,6 +227,15 @@ private fun LayoutEditorSelected() = PreviewHost {
 
 @DroidDeckPreviews @Composable private fun LayoutEditorSelectedPreview() = LayoutEditorSelected()
 @DroidDeckPreviews @Composable private fun ControllerSettingsPreview() = ControllerSettings()
+@DroidDeckPreviews @Composable private fun CornerTapPreview() = PreviewHost {
+    BoxWithConstraints(Modifier.fillMaxSize()) {
+        CompositionLocalProvider(LocalNarrowPane provides (maxWidth < NarrowPaneWidth)) {
+            val context = LocalContext.current
+            LaunchedEffect(Unit) { SettingsJump.to(context.getString(R.string.input_corner_tap)) }
+            InputSettingsPage(onBack = {}, embedded = true)
+        }
+    }
+}
 @DroidDeckPreviews @Composable private fun ControllerButtonsPreview() = ControllerButtons()
 @Composable private fun FrozenTab() = PreviewHost { FrontEndScreen(sampleState(navigate = "frozen", frozen = samplePicture()), sampleActions) }
 @Composable private fun FrostMoment(lift: Float, frost: Float, shatter: Float = 0f) = PreviewHost { FrostStill(samplePicture(), lift = lift, frost = frost, shatter = shatter) }
@@ -234,6 +280,10 @@ private val storesLoaded = { com.droiddeck.launcher.stores.StoresState.accountsL
 
 /** Every preview above, for the render test. Add a case when adding a preview. */
 internal val previewCases: List<PreviewCase> = portsPreviewCases + componentsPreviewCases + nexusPreviewCases + listOf(
+    PreviewCase("more-grid") { MoreLayout(rows = false) },
+    PreviewCase("more-list") { MoreLayout(rows = true) },
+    PreviewCase("npu-flow") { NpuFlowPreview() },
+    PreviewCase("npu-resolution") { NpuResolutionPreview() },
     PreviewCase("steam-tab") { Launcher("steam") },
     PreviewCase("library", storesLoaded) { Launcher("games") },
     PreviewCase("library-empty", storesLoaded) { Launcher("games", games = emptyList()) },
@@ -258,6 +308,7 @@ internal val previewCases: List<PreviewCase> = portsPreviewCases + componentsPre
     PreviewCase("session-menu-docked-display") { DockedMenu(SessionDrawerPage.DISPLAY) },
     PreviewCase("bottom-panel-bar") { BottomPanelBar() },
     PreviewCase("controller-settings") { ControllerSettings() },
+    PreviewCase("controller-corner-tap") { CornerTapPreview() },
     PreviewCase("controller-buttons") { ControllerButtons() },
     PreviewCase("layout-editor-selected") { LayoutEditorSelected() },
     PreviewCase("frozen-tab") { FrozenTab() },

@@ -351,8 +351,9 @@ work in every window.
 
 ## 0132 sdl, steamcompmgr: follow a game's window mode
 With `--follow-game-window-mode`, the outer window of a nested SDL gamescope follows the focused game window. A window
-asking for `_NET_WM_STATE_FULLSCREEN`, or a Steam game covering the X screen without minimise or maximise functions or
-decorations in `_MOTIF_WM_HINTS`, makes the outer window fullscreen on the desktop. Anything else makes it a normal window of the
+asking for `_NET_WM_STATE_FULLSCREEN`, or a Steam game covering the X screen without a frame, makes the outer window fullscreen
+on the desktop. A frame is read from the decorations in `_MOTIF_WM_HINTS`; minimise or maximise functions count only when the
+hints carry no decorations field (a functions field with `MWM_FUNC_ALL` offers every function it does not list), since Wine keeps those functions on undecorated borderless and fullscreen windows. Anything else makes it a normal window of the
 game window's size, or a maximised one when that size does not fit the desktop with its title bar and panel. A change is applied only when the wanted mode changes, so a manual resize or Super+F stays.
 
 ## 0133 steamcompmgr, wlserver: a pointer constraint is relative only while the game holds the X pointer
@@ -560,6 +561,23 @@ On the Nova, before the patch, every launcher start hovered the search bar (7 of
 in such a session moved the hover to the bottom bar. With the patch, 46 of 47 launcher starts hovered only the bottom
 bar. The one exception was in an early batch whose log was not kept, so it may not have run the patched binary. The
 last 40 starts in a row were clean.
+
+## 0151 steamcompmgr: a window under 32 pixels on a side does not take focus from a larger one
+
+Easy Anti-Cheat's launcher (STAR WARS: Squadrons, 1222730) draws its splash as a 640x360 window. It maps its close button
+as a separate 15x15 window, owned by a hidden error window, and a 640x21 progress bar transient for the splash. All of
+them carry the game's app id, and gamescope ranks game windows by map order, so the close button, mapped last, became the
+focus window and was scaled to fill the screen: a large blurred X instead of the splash for the launcher's 25 seconds.
+A window narrower or shorter than 32 pixels now ranks below any window that is not, right after the existing rule for
+1x1 windows. The transient walk from the focus window passes through such a window to reach a larger one it owns, but
+never stops on it; from the splash it would have stopped on the progress bar. A focus window that is itself that small
+still follows its transients, and an app whose windows are all that small is focused as before. Every resize chooses
+focus again, so a window that grows past 32 pixels is ranked at its new size. `tools/tests/test_gamescope_tiny_focus.py`
+compiles the size rule and the transient walk from this patch and runs the launcher's windows through them.
+
+On the Odin3 with DroidDeck-Bionic 19.1, stock gamescope's `focus_info` named the close icon (`0x120000e`) as the focus
+window and the screen showed the blurred X. With the patch it named the splash (`0x1200006`), and the splash filled the
+screen in 4 of 4 launches.
 
 ## 0998 Wayland backend: verified producer acquire fences for forwarded frames
 

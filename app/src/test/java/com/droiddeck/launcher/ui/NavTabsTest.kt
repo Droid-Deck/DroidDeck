@@ -18,7 +18,7 @@ class NavTabsTest : NavTabsFixture() {
 
     @Test fun aFreshInstallShowsTheDefaultBarMoreAndHiddenTabs() {
         assertEquals(listOf("steam", "desktop", "games", "downloads", "setup", "updates", NavTabs.MORE), navigationKeys(state()))
-        assertEquals(listOf("frozen", "stores", "recomps", "soundtracks", "components", "storage", "sync", "decky", "boot-movies", "npu", "nexus"), NavTabs.more(state()))
+        assertEquals(listOf("frozen", "stores", "recomps", "soundtracks", "components", "storage", "sync", "decky", "boot-movies", "npu"), NavTabs.more(state()))
         assertEquals(TabPlace.HIDDEN, NavTabs.place(state(), "android-apps"))
         assertEquals(TabPlace.HIDDEN, NavTabs.place(state(), "agent"))
         assertFalse(com.droiddeck.launcher.agent.AgentTab.shown)
@@ -49,7 +49,7 @@ class NavTabsTest : NavTabsFixture() {
     @Test fun shelvedTabsLeaveTheBarAndAddMoreAtTheEnd() {
         place("desktop", TabPlace.MORE)
         val s = state()
-        assertEquals(listOf("desktop", "frozen", "stores", "recomps", "soundtracks", "components", "storage", "sync", "decky", "boot-movies", "npu", "nexus"), NavTabs.more(s))
+        assertEquals(listOf("desktop", "frozen", "stores", "recomps", "soundtracks", "components", "storage", "sync", "decky", "boot-movies", "npu"), NavTabs.more(s))
         assertEquals(NavTabs.MORE, navigationKeys(s).last())
         assertFalse("desktop" in navigationKeys(s))
     }
@@ -89,7 +89,7 @@ class NavTabsTest : NavTabsFixture() {
         NavTabs.load(ctx)
         val s = state()
         assertEquals(listOf("steam", "games", "desktop", "components", "setup", "updates", NavTabs.MORE), navigationKeys(s))
-        assertEquals(listOf("frozen", "recomps", "storage", "sync", "decky", "boot-movies", "npu", "nexus"), NavTabs.more(s))
+        assertEquals(listOf("frozen", "recomps", "storage", "sync", "decky", "boot-movies", "npu"), NavTabs.more(s))
         listOf("stores", "downloads", "soundtracks", "android-apps", "agent").forEach { assertEquals(it, TabPlace.HIDDEN, NavTabs.place(s, it)) }
         val prefs = ctx.getSharedPreferences("session", Context.MODE_PRIVATE)
         assertFalse(prefs.contains("gameStoresEnabled"))
@@ -128,7 +128,7 @@ class NavTabsTest : NavTabsFixture() {
         assertEquals(TabPlace.HIDDEN, NavTabs.place(state(), "stores"))
         assertEquals(TabPlace.MORE, NavTabs.place(state(), "components"))
         assertEquals(TabPlace.BAR, NavTabs.place(state(), "downloads"))
-        assertEquals(listOf("frozen", "recomps", "components", "storage", "sync", "decky", "boot-movies", "npu", "nexus"), NavTabs.more(state()))
+        assertEquals(listOf("frozen", "recomps", "components", "storage", "sync", "decky", "boot-movies", "npu"), NavTabs.more(state()))
     }
 
     @Test fun movingSwapsWithTheNextVisibleTabAndPersists() {
@@ -145,9 +145,17 @@ class NavTabsTest : NavTabsFixture() {
             NavTabs.arrange(listOf("games", "steam", "setup", "stores", "desktop", "components", "android-apps", "updates", "bogus")))
     }
 
+    @Test fun nexusIsListedOnlyWithAnOAuthClient() {
+        assertFalse(NEXUS_TAB in NavTabs.listed(state()))
+        assertFalse(NEXUS_TAB in NavTabs.listed(dualScreen()))
+        com.droiddeck.launcher.nexus.NexusOAuth.client = "test-client"
+        assertTrue(NEXUS_TAB in NavTabs.listed(state()))
+        assertTrue(NEXUS_TAB in NavTabs.listed(dualScreen()))
+    }
+
     @Test fun companionsSitInMoreOnDualScreenDevicesOnly() {
         assertFalse("companions" in NavTabs.listed(state()))
-        assertEquals(listOf("frozen", "stores", "recomps", "soundtracks", "components", "storage", "sync", "decky", "boot-movies", "npu", "companions", "nexus"),
+        assertEquals(listOf("frozen", "stores", "recomps", "soundtracks", "components", "storage", "sync", "decky", "boot-movies", "npu", "companions"),
             NavTabs.more(dualScreen()))
         ctx.getSharedPreferences("session", Context.MODE_PRIVATE).edit()
             .putInt("navTabLayout", 3)
@@ -163,7 +171,7 @@ class NavTabsTest : NavTabsFixture() {
             .putString("navTabOrder", "steam,games,soundtracks,stores,desktop,agent,components,android-apps,setup,updates")
             .putString("navTabShelved", "soundtracks").commit()
         NavTabs.load(ctx)
-        assertEquals(listOf("frozen", "soundtracks", "recomps", "storage", "sync", "decky", "boot-movies", "npu", "nexus"), NavTabs.more(state()))
+        assertEquals(listOf("frozen", "soundtracks", "recomps", "storage", "sync", "decky", "boot-movies", "npu"), NavTabs.more(state()))
         place("sync", TabPlace.BAR)
         NavTabs.load(ctx)
         assertTrue("sync" in navigationKeys(state()))
@@ -185,7 +193,17 @@ class NavTabsTest : NavTabsFixture() {
 abstract class NavTabsFixture {
     protected val ctx: Context = ApplicationProvider.getApplicationContext()
 
-    @Before @After fun reset() {
+    @Before fun reset() {
+        com.droiddeck.launcher.nexus.NexusOAuth.client = ""
+        clear()
+    }
+
+    @After fun restore() {
+        clear()
+        com.droiddeck.launcher.nexus.NexusOAuth.client = com.droiddeck.launcher.BuildConfig.NEXUS_OAUTH_CLIENT
+    }
+
+    private fun clear() {
         ctx.getSharedPreferences("session", Context.MODE_PRIVATE).edit().clear().commit()
         NavTabs.load(ctx)
     }

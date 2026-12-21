@@ -117,6 +117,72 @@ class RuntimeInputsTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'sources changed'):
             runtime.verify(self.root)
 
+    def test_changed_mali_layer_inputs_reject_old_outputs(self):
+        for name in ('tools/venus/layer/mali_compat.c', 'tools/venus/layer/new_shader.c',
+                     'tools/venus/layer/VkLayer_droiddeck_mali_compat.json', 'tools/venus/build-layer.sh'):
+            with self.subTest(name=name):
+                source = self.root / name
+                source.parent.mkdir(parents=True, exist_ok=True)
+                source.write_text('current source')
+                runtime.record(self.root)
+                source.write_text('changed source')
+                with self.assertRaisesRegex(ValueError, 'sources changed'):
+                    runtime.verify(self.root)
+
+    def test_local_record_rejects_mali_edits_after_component_selection(self):
+        layer = self.root / 'tools/venus/layer'
+        layer.mkdir(parents=True)
+        source = layer / 'mali_compat.c'
+        builder = layer.parent / 'build-layer.sh'
+        source.write_text('compiled source')
+        builder.write_text('original build flags')
+        selected = runtime.sources(self.root, runtime.MALI_SOURCE_PATHS)
+        self.assertEqual(selected, runtime.mali_sources(runtime.sources(self.root)))
+        runtime.record(self.root, expected_mali=selected)
+        manifest = self.root / runtime.MANIFEST
+        original = manifest.read_bytes()
+        for path in (source, layer / 'new.c', builder):
+            with self.subTest(path=path):
+                previous = path.read_bytes() if path.exists() else None
+                path.write_text('edited after the layer was built')
+                with self.assertRaisesRegex(ValueError, 'Mali layer sources changed'):
+                    runtime.record(self.root, expected_mali=selected)
+                self.assertEqual(original, manifest.read_bytes())
+                if previous is None:
+                    path.unlink()
+                else:
+                    path.write_bytes(previous)
+        source.unlink()
+        with self.assertRaisesRegex(ValueError, 'Mali layer sources changed'):
+            runtime.record(self.root, expected_mali=selected)
+
+    def test_missing_mali_layer_payload_cannot_be_attested(self):
+        for name in ('assets/linuxfs/usr/local/lib/droiddeck-mali/libVkLayer_droiddeck_mali_compat.so',
+                     'assets/linuxfs/usr/local/share/vulkan/implicit_layer.d/VkLayer_droiddeck_mali_compat.json'):
+            with self.subTest(name=name):
+                path = self.root / 'app/src/main' / name
+                content = path.read_bytes()
+                path.unlink()
+                with self.assertRaisesRegex(ValueError, 'Missing runtime inputs:'):
+                    runtime.record(self.root)
+                path.write_bytes(content)
+
+    def test_stale_or_missing_mali_layer_in_apk_is_rejected(self):
+        for name in ('assets/linuxfs/usr/local/lib/droiddeck-mali/libVkLayer_droiddeck_mali_compat.so',
+                     'assets/linuxfs/usr/local/share/vulkan/implicit_layer.d/VkLayer_droiddeck_mali_compat.json'):
+            for content in (None, b'stale layer'):
+                with self.subTest(name=name, content=content):
+                    apk = self.current_apk(self.root / 'current.apk')
+                    modified = self.root / 'stale.apk'
+                    with ZipFile(apk) as source, ZipFile(modified, 'w') as package:
+                        for entry in source.namelist():
+                            if entry != name:
+                                package.writestr(entry, source.read(entry))
+                            elif content is not None:
+                                package.writestr(entry, content)
+                    with self.assertRaisesRegex(ValueError, 'APK missing|stale runtime input'):
+                        runtime.check_apk(modified, self.root)
+
     def test_dev_loop_can_reuse_assets_from_other_sources(self):
         runtime.record(self.root)
         self.source.write_text('new implementation')
