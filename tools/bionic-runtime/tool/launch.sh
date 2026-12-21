@@ -446,9 +446,10 @@ programs_left() { # a program of this prefix is still running, apart from Wine's
     [ -O "$p" ] || continue
     [ "$q" = "$$" ] || [ "$q" = "${GT:-x}" ] && continue
     c=; read -r c < "$p/comm" 2>/dev/null
-    case "$c" in
-      ""|wineserver|services.exe|winedevice.exe|plugplay.exe|explorer.exe|svchost.exe|rpcss.exe|conhost.exe|start.exe|\
-      winemenubuilder|wineboot.exe|tabtip.exe) continue ;;
+    exe=$(readlink "$p/exe" 2>/dev/null)
+    case "$c:$exe" in
+      :*|wineserver:*|*:/wineserver|*:/wineserver.exe|services.exe:*|winedevice.exe:*|plugplay.exe:*|explorer.exe:*|svchost.exe:*|rpcss.exe:*|conhost.exe:*|start.exe:*|\
+      winemenubuilder:*|wineboot.exe:*|tabtip.exe:*) continue ;;
     esac
     tr '\0' '\n' 2>/dev/null < "$p/environ" | grep -qx "WINEPREFIX=$COMPAT/pfx" && return 0
   done
