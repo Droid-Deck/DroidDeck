@@ -19,7 +19,7 @@ int main(int argc, char **argv) {
 """
 
 PATHS = ["/sdcard/marker", "/storage/emulated/0/marker", "/storage/self/primary/marker", "/storage/ABCD-1234/marker",
-         "/root/Storage/Games/Added/marker"]
+         "/root/Storage/Games/Added/marker", "/storage//emulated/0/marker", "/storage/./emulated//0/marker"]
 
 
 class NativeHookSharedStorageTest(unittest.TestCase):
@@ -61,11 +61,15 @@ class NativeHookSharedStorageTest(unittest.TestCase):
 
     def test_internal_storage_stays_in_the_rootfs_when_it_is_not_mounted(self):
         seen = self.access([f"{self.added}:/root/Storage/Games/Added"])
-        self.assertEqual(["found", "found", "found", "missing", "found"], seen)
+        self.assertEqual(["found", "found", "found", "missing", "found", "found", "found"], seen)
+
+    def test_a_mounted_folder_inside_internal_storage_does_not_show_the_rest(self):
+        seen = self.access(["/storage/emulated/0/Scripts:/storage/emulated/0/Scripts"])
+        self.assertEqual(["found", "found", "found", "missing", "missing", "found", "found"], seen)
 
     def test_internal_storage_is_android_s_own_when_it_is_mounted(self):
         seen = self.access(["/storage/emulated/0:/storage/emulated/0", "/storage/emulated/0:/root/Storage"])
-        self.assertEqual(["missing", "missing", "missing", "missing", "missing"], seen)
+        self.assertEqual(["missing"] * 7, seen)
 
 
 if __name__ == "__main__":

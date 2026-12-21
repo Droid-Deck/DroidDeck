@@ -29,13 +29,16 @@ share() {
 # stores the target as Android's own path, which it reaches whether or not the storage is mounted.
 unshare() {
   local link=$HOME/$1 target
-  [ -L "$link" ] || return 0
-  target=$(readlink "$link")
-  case $target in
-    "$HOME/Storage"|"$HOME/Storage/"*|/root/Storage/*|/storage/*|/sdcard|/sdcard/*|/mnt/user/*) ;;
-    *) return 0 ;;
-  esac
-  rm -f "$link" && mkdir "$link"
+  if [ -L "$link" ]; then
+    target=$(readlink "$link")
+    case $target in
+      "$HOME/Storage"|"$HOME/Storage/"*|/root/Storage|/root/Storage/*|/sdcard|/sdcard/*|\
+      /storage/emulated|/storage/emulated/*|/storage/self|/storage/self/*|/mnt/user/*/emulated/*) ;;
+      *) return 0 ;;
+    esac
+    rm -f "$link" || return 1
+  fi
+  [ -e "$link" ] || mkdir "$link"
 }
 status=0
 if [ "${DD_SHARED_STORAGE:-1}" = 0 ]; then

@@ -82,6 +82,24 @@ class DesktopDownloadsTest(unittest.TestCase):
             self.assertEqual(str(elsewhere), os.readlink(home / "Downloads"))
             self.assertEqual("mine", (home / "Documents/note.txt").read_text())
 
+    def test_links_to_an_sd_card_stay_when_storage_is_not_mounted(self):
+        with tempfile.TemporaryDirectory() as temp:
+            home = Path(temp) / "home"
+            home.mkdir()
+            os.symlink("/storage/ABCD-1234/Download", home / "Downloads")
+            self.run_script(home, shared="0")
+            self.assertEqual("/storage/ABCD-1234/Download", os.readlink(home / "Downloads"))
+            self.assertTrue((home / "Documents").is_dir())
+
+    def test_a_missing_folder_is_made_again_when_storage_is_not_mounted(self):
+        with tempfile.TemporaryDirectory() as temp:
+            home = Path(temp) / "home"
+            home.mkdir()
+            self.run_script(home, shared="0")
+            for link in ("Downloads", "Documents"):
+                self.assertTrue((home / link).is_dir())
+                self.assertFalse((home / link).is_symlink())
+
     def test_folders_link_to_phone_storage_again_when_it_is_mounted(self):
         with tempfile.TemporaryDirectory() as temp:
             home = self.make_home(temp)
