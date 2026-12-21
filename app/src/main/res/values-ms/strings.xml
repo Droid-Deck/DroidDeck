@@ -645,6 +645,9 @@
     <string name="perf_gpuclock">Kekalkan GPU pada kelajuan tertinggi</string>
     <string name="perf_menu_fan_off">Kipas dimatikan pada menu DroidDeck</string>
     <string name="perf_menu_fan_off_hint">Game Space menghidupkan kipas setiap kali DroidDeck dibuka. Pilihan ini memastikan kipas kekal mati pada skrin utama dan menu Steam. Tetapan kipas Game Space digunakan semula apabila permainan bermula.</string>
+    <string name="perf_graphics_memory_limit">Had memori grafik</string>
+    <string name="perf_graphics_memory_limit_hint">Setiap permainan dalam sesi melihat memori video paling banyak sebanyak ini, jadi permainan yang menyesuaikan teksturnya mengikutinya menggunakan kurang RAM. Permainan masih boleh menggunakan lebih jika perlu. Digunakan mulai sesi seterusnya.</string>
+    <string name="perf_graphics_memory_gb">%1$d GB</string>
     <string name="perf_fixes">Pembetulan sesi</string>
     <string name="perf_sysmem">Turnip: rendering sysmem</string>
     <string name="perf_sysmem_hint">Terpakai pada klien Steam dan permainan. Diperlukan pada Adreno 710/720/722.</string>

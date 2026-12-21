@@ -651,6 +651,9 @@
     <string name="perf_gpuclock">Utrzymuj GPU na najwyższym taktowaniu</string>
     <string name="perf_menu_fan_off">Wentylator wyłączony w menu DroidDecka</string>
     <string name="perf_menu_fan_off_hint">Game Space włącza wentylator, gdy DroidDeck jest otwarty. Ta opcja utrzymuje go wyłączonym na ekranie głównym i w menu Steama. Ustawienie wentylatora w Game Space wraca, gdy zaczyna się gra.</string>
+    <string name="perf_graphics_memory_limit">Limit pamięci graficznej</string>
+    <string name="perf_graphics_memory_limit_hint">Każda gra w sesji widzi co najwyżej tyle pamięci wideo, więc gry dobierające według niej tekstury zużywają mniej RAM. W razie potrzeby gry nadal mogą użyć więcej. Obowiązuje od następnej sesji.</string>
+    <string name="perf_graphics_memory_gb">%1$d GB</string>
     <string name="perf_fixes">Poprawki sesji</string>
     <string name="perf_sysmem">Turnip: renderowanie sysmem</string>
     <string name="perf_sysmem_hint">Dotyczy klienta Steam i gier. Wymagane na Adreno 710/720/722.</string>
