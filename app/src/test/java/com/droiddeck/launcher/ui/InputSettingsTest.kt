@@ -61,6 +61,30 @@ class InputSettingsTest {
         assertTrue(closed)
     }
 
+    @Test @Config(sdk = [28, 34]) fun nativePresentationBackReachesTheInnermostEditorFirst() {
+        val calls = mutableListOf<String>()
+        val menu = com.droiddeck.launcher.xr.MenuOwner { calls += "menu" }.apply { resume() }
+        val settings = mutableStateOf(true)
+        val editing = mutableStateOf(true)
+        val properties = androidx.compose.ui.window.DialogProperties()
+        compose.setContent { DroidDeckTheme {
+            androidx.compose.runtime.CompositionLocalProvider(
+                LocalPresentationWindow provides true,
+                androidx.activity.compose.LocalOnBackPressedDispatcherOwner provides menu,
+            ) {
+                if (settings.value) InputEditorDialog({ calls += "dismiss" }, properties) {
+                    androidx.activity.compose.BackHandler { calls += "settings"; settings.value = false }
+                    if (editing.value) InputEditorDialog({ calls += "discard" }, properties) {
+                        androidx.activity.compose.BackHandler { calls += "confirm"; editing.value = false }
+                    }
+                }
+            }
+        } }
+        repeat(3) { compose.runOnIdle { menu.onBackPressedDispatcher.onBackPressed() } }
+        assertEquals(listOf("confirm", "settings", "menu"), calls)
+        menu.destroy()
+    }
+
     @Test fun inputCaptureCanOpenWithoutADialogWindow() {
         compose.setContent { DroidDeckTheme {
             androidx.compose.runtime.CompositionLocalProvider(LocalPresentationWindow provides true) {
