@@ -72,6 +72,7 @@ object ShaderPrecompManager {
         val pipelinesTotal: Int = 0,
         val clearing: Boolean = false,
         val failed: String? = null,
+        internal val caches: List<Game> = ready,
     )
 
     var uiState by mutableStateOf(UiState())
@@ -111,6 +112,7 @@ object ShaderPrecompManager {
 
     private val ENV_KEY = Regex("""(VK_ICD_FILENAMES|VK_DRIVER_FILES|(TU|FD|IR3|MESA)_[A-Z0-9_]+)""")
     private val OWN_KEYS = setOf("MESA_SHADER_CACHE_DIR", "MESA_SHADER_CACHE_DISABLE")
+    private val BIONIC_TOOL = Regex("DroidDeck-Bionic-[A-Za-z0-9_.-]+")
     private val DRIVER_KEYS = setOf("VK_ICD_FILENAMES", "VK_DRIVER_FILES")
     private val PIPELINES = Regex("""Pipelines (\d+) / (\d+)""")
     private val LIBRARY_PATH = Regex(""""library_path"\s*:\s*"([^"]*)"""")
@@ -286,21 +288,39 @@ object ShaderPrecompManager {
             .distinctBy { it.shaderKey }
 
     internal fun scan(context: Context, games: List<Library.SteamGame>, driver: Driver = driver(context)): UiState {
-        val roots = shaderCacheRoots(context)
+        return inventory(context.filesDir, shaderCacheRoots(context), games, driver, supported(context)) {
+            BionicShaderReplay.resolve(context, it, driver)
+        }
+    }
+
+    internal fun inventory(
+        files: File, roots: List<File>, games: List<Library.SteamGame>, driver: Driver, supported: Boolean,
+        resolveBionic: (String) -> Driver?,
+    ): UiState {
         val found = candidates(games).flatMap { game -> realDirs(roots.map { File(it, game.shaderKey) }).map { game to it } }
         val fallback = fallbackEnv(recordedEnvs(roots))
         val androidDrivers = mutableMapOf<String, Driver?>()
+        val cacheOnly = mutableListOf<Game>()
         val ready = found.mapNotNull { (game, dir) ->
             val archives = findArchives(dir)
-            if (archives.isEmpty()) return@mapNotNull null
             val env = readEnv(File(dir, ENV_FILE)).ifEmpty { fallback }
             val tool = env[BionicShaderReplay.TOOL]
             val target: Driver
             val cache: File
             if (tool != null) {
-                cache = BionicShaderReplay.cache(context.filesDir, dir) ?: return@mapNotNull null
-                if (tool !in androidDrivers) androidDrivers[tool] = BionicShaderReplay.resolve(context, tool, driver)
-                target = androidDrivers[tool] ?: return@mapNotNull null
+                if (!BIONIC_TOOL.matches(tool)) return@mapNotNull null
+                cache = BionicShaderReplay.cache(files, dir) ?: return@mapNotNull null
+                if (archives.isNotEmpty() && tool !in androidDrivers) androidDrivers[tool] = resolveBionic(tool)
+                val android = androidDrivers[tool]
+                if (android == null || archives.isEmpty()) {
+                    if (Files.isDirectory(cache.toPath(), LinkOption.NOFOLLOW_LINKS)) {
+                        cacheOnly.add(Game(game.shaderKey, game.name, dir, archives, env, cacheDir = cache))
+                    }
+                    return@mapNotNull null
+                }
+                target = android
+            } else if (archives.isEmpty()) {
+                return@mapNotNull null
             } else if (!usesSingleFileCache(env)) {
                 val reason = if (env.isEmpty()) "no recorded launch settings" else "recorded launch does not use Mesa's single-file cache"
                 Log.i(TAG, "${game.name}: $reason; skipped")
@@ -315,7 +335,8 @@ object ShaderPrecompManager {
             val pending = if (cached) pendingArchives(readStamp(dir), stamp, dir, archives) else archives
             Game(game.shaderKey, game.name, dir, archives, env, stamp, pending, cache)
         }
-        return UiState(ready = ready, cacheBytes = ready.sumOf { it.cacheBytes() }, supported = supported(context))
+        val caches = ready + cacheOnly
+        return UiState(ready = ready, cacheBytes = caches.sumOf { it.cacheBytes() }, supported = supported, caches = caches)
     }
 
     fun refreshAsync(context: Context, games: List<Library.SteamGame>) {
@@ -565,7 +586,7 @@ object ShaderPrecompManager {
         uiState = uiState.copy(clearing = true)
         val started = launch("shader-precomp-clear") {
             try {
-                runCatching { scan(app, games) }.getOrNull()?.ready?.forEach {
+                runCatching { scan(app, games) }.getOrNull()?.caches?.forEach {
                     if (it.bionic && BionicShaderReplay.cache(app.filesDir, it.shaderDir) != it.cacheDir) return@forEach
                     ExperimentalProtons.deleteTree(it.cacheDir)
                     runCatching { listOf(STAMP_FILE, PARTIAL_FILE).forEach { name -> Files.deleteIfExists(File(it.shaderDir, name).toPath()) } }

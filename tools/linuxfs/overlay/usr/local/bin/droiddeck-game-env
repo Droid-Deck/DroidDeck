@@ -2437,10 +2437,13 @@ def bionic_replay_env(env, tool):
         names = set()
     except (AttributeError, OSError, TypeError, ValueError):
         return unsupported
-    if "MESA_SHADER_CACHE_DISABLE" in names and env.get("MESA_SHADER_CACHE_DISABLE", "").lower() not in ("0", "false"):
+    # Replay resolves the session's driver pair. An override can also remove either selector.
+    if names.intersection(("DD_VK_DRIVER", "DROIDDECK_DISPLAY_DRIVER")):
         return unsupported
     for name in names & env.keys():
-        if name == "MESA_SHADER_CACHE_DISABLE" or name in BIONIC_REPLAY_KEYS:
+        if name == "MESA_SHADER_CACHE_DISABLE" and env[name].lower() in ("0", "false"):
+            continue
+        if name in BIONIC_REPLAY_KEYS:
             continue
         if name == "XDG_CACHE_HOME" or name.startswith(REPLAY_ENV_PREFIXES):
             return unsupported

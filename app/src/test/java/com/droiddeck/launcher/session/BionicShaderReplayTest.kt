@@ -1,5 +1,6 @@
 package com.droiddeck.launcher.session
 
+import com.droiddeck.launcher.frontend.Library
 import com.droiddeck.launcher.runtime.GuestCommand
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -91,5 +92,34 @@ class BionicShaderReplayTest {
         assertEquals(0L, BionicShaderReplay.bytes(temp.root))
         index.writeBytes(byteArrayOf(0, 16, 1, 0, 0, 0, 0, 0))
         assertEquals(69632L, BionicShaderReplay.bytes(temp.root))
+    }
+
+    @Test fun removedBuildKeepsCacheVisibleAndClearableWithoutOfferingReplay() {
+        val apps = temp.newFolder("steamapps")
+        val dir = File(apps, "shadercache/42").apply { mkdirs() }
+        val recordings = File(dir, "fozpipelinesv6").apply { mkdirs() }
+        val archive = File(recordings, "pipelines.foz").apply { writeText("recording") }
+        val env = File(dir, "droiddeck-replay.env").apply { writeText("DD_REPLAY_BIONIC=DroidDeck-Bionic-19.1-r1\n") }
+        val cache = File(apps, "compatdata/42/.cache/mesa_shader_cache").apply { mkdirs() }
+        File(cache, "index").writeBytes(byteArrayOf(0, 16, 1, 0, 0, 0, 0, 0))
+        val driver = ShaderPrecompManager.Driver(emptyMap(), "current")
+        val game = Library.SteamGame(42, "Game", null, "internal")
+        fun scan(installed: Boolean) = ShaderPrecompManager.inventory(temp.root, listOf(File(apps, "shadercache")),
+            listOf(game), driver, true) { if (installed) driver else null }
+        val present = scan(true)
+        assertFalse(present.ready.single().prepared)
+        assertEquals(69632L, present.cacheBytes)
+        val removed = scan(false)
+        assertTrue(removed.ready.isEmpty())
+        assertEquals(69632L, removed.cacheBytes)
+        assertEquals(cache, removed.caches.single().cacheDir)
+        env.writeText("DD_REPLAY_BIONIC=unknown\n")
+        assertTrue(scan(false).caches.isEmpty())
+        env.writeText("DD_REPLAY_BIONIC=DroidDeck-Bionic-19.1-r1\n")
+        assertTrue(archive.delete())
+        assertEquals(cache, scan(true).caches.single().cacheDir)
+        assertTrue(scan(true).ready.isEmpty())
+        env.writeText("DD_REPLAY_BIONIC=-\n")
+        assertTrue(scan(false).caches.isEmpty())
     }
 }

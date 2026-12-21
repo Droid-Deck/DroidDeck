@@ -946,6 +946,8 @@ class ReplayEnvRecordTest(unittest.TestCase):
             (root / ".config/droiddeck/game-environment.json").write_text(json.dumps(config))
         extra = {"STEAM_COMPAT_DATA_PATH": str(home), "MESA_DISK_CACHE_SINGLE_FILE": "1",
                  "MESA_DISK_CACHE_DATABASE": "1", "MESA_SHADER_CACHE_DISABLE": "false", **overrides}
+        if config is not None:
+            extra = MODULE["apply_config"](extra, {"version": 1, **config}, "42")
         with mock.patch.object(Path, "home", return_value=root):
             env, execute = self.launch(shader, [str(tool / "proton"), "waitforexitandrun", "game.exe"], **extra)
         self.assertEqual(execute.call_args.args[2], env)
@@ -955,6 +957,23 @@ class ReplayEnvRecordTest(unittest.TestCase):
     def test_bionic_records_only_settings_that_reach_android(self):
         with tempfile.TemporaryDirectory() as tmp:
             text = self.bionic(Path(tmp), {"shared": {"MESA_SHADER_CACHE_DISABLE": "false"}})
+            self.assertEqual(text, "DD_REPLAY_BIONIC=DroidDeck-Bionic-19.1-r1\nTU_DEBUG=sysmem\n")
+
+    def test_bionic_removing_cache_disable_allows_the_default_cache(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            config = {"shared": {"MESA_SHADER_CACHE_DISABLE": "1"}, "games": {"42": {"MESA_SHADER_CACHE_DISABLE": None}}}
+            self.assertEqual(self.bionic(Path(tmp), config), "DD_REPLAY_BIONIC=DroidDeck-Bionic-19.1-r1\nTU_DEBUG=sysmem\n")
+
+    def test_bionic_never_substitutes_global_drivers_for_launch_overrides(self):
+        for name, value in (("DD_VK_DRIVER", "/drivers/C/icd.json"), ("DROIDDECK_DISPLAY_DRIVER", "D"),
+                            ("DD_VK_DRIVER", None), ("DROIDDECK_DISPLAY_DRIVER", None)):
+            with self.subTest(name=name, value=value), tempfile.TemporaryDirectory() as tmp:
+                config = {"games": {"42": {name: value}}}
+                self.assertEqual(self.bionic(Path(tmp), config), "DD_REPLAY_BIONIC=-\n")
+
+    def test_bionic_session_drivers_are_not_launch_overrides(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            text = self.bionic(Path(tmp), DD_VK_DRIVER="/drivers/A/icd.json", DROIDDECK_DISPLAY_DRIVER="B")
             self.assertEqual(text, "DD_REPLAY_BIONIC=DroidDeck-Bionic-19.1-r1\nTU_DEBUG=sysmem\n")
 
     def test_bionic_keeps_android_driver_features(self):
