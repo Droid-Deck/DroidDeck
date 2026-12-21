@@ -3451,7 +3451,11 @@
     <string name="storage_droiddeck_uses">DroidDeck %1$s इस्तेमाल करता है। %2$s पर मापा गया।</string>
     <string name="storage_rescanning">फिर से माप रहे हैं…</string>
     <string name="storage_other_apps">दूसरे Android ऐप</string>
-    <string name="storage_safe_now">अभी खाली की जा सकती है</string>
+    <string name="storage_safe_now">संभावित रूप से खाली की जा सकने वाली जगह</string>
+    <string name="storage_safe_hint_protected">अनुमान में सुरक्षित रखे गए बचे हुए गेम प्रीफ़िक्स शामिल नहीं हैं; सुरक्षा चालू होने पर सफ़ाई संवाद बताता है कि कितनी जगह खाली की जा सकती है।</string>
+    <string name="storage_keep_game_files">स्थानीय गेम फ़ाइलें सुरक्षित रखें</string>
+    <string name="storage_keep_game_files_detail">बचे हुए गेम प्रीफ़िक्स और शेडर कैश छोड़ देता है। इन्हें सफ़ाई में शामिल करने के लिए इसे बंद करें।</string>
+    <string name="storage_only_game_files">केवल सुरक्षित गेम फ़ाइलें बाकी हैं।</string>
     <string name="storage_safe_hint">अप्रयुक्त रनटाइम, बचे अवशेष, पुराने लॉग</string>
     <string name="storage_clean_up">साफ़ कर रहे हैं…</string>
     <string name="storage_session_running">साफ़ करने या कुछ हटाने के लिए सेशन रोकें। आकार दिखते रहेंगे।</string>
@@ -3530,14 +3534,6 @@
     <string name="storage_never_played">कभी नहीं खेला</string>
     <string name="storage_game_parts">गेम %1$s · डेटा %2$s</string>
     <string name="storage_uninstall">अनइंस्टॉल करें</string>
-    <string name="storage_compress">संपीड़ित करें</string>
-    <string name="storage_uncompress">असंपीड़ित करें</string>
-    <string name="storage_compressed">संपीड़ित, शुरू होने पर खुल जाता है</string>
-    <string name="storage_compressing">%1$s संपीड़ित हो रहा है… %2$d%%</string>
-    <string name="storage_uncompressing">%1$s असंपीड़ित हो रहा है… %2$d%%</string>
-    <string name="storage_unpack_no_space">पर्याप्त खाली जगह नहीं है: असंपीड़ित करने में लगभग %1$s चाहिए</string>
-    <string name="storage_compress_saved">एक सेव स्टेट इस गेम की फ़ाइलें रखता है। कंप्रेस करने से पहले उसे लोड करें या हटाएँ।</string>
-    <string name="storage_compress_native">%1$s में ARM बिल्ड है जो DroidDeck के बिना शुरू होता है, इसलिए यह खुद अनपैक नहीं हो सकता। यह बिना कंप्रेस के रहेगा।</string>
     <string name="storage_games_note">अनइंस्टॉल करने पर Steam विंडो खुलती है ताकि Steam इसे दर्ज करे। गेम को SD कार्ड पर ले जाने के लिए Steam › सेटिंग › स्टोरेज इस्तेमाल करें।</string>
     <string name="storage_uninstall_title">%1$s अनइंस्टॉल करें?</string>
     <string name="storage_uninstall_body">Steam खुलेगा और पुष्टि माँगेगा। इससे गेम की %1$s खाली होती है। अवशेष साफ़ करने तक प्रीफ़िक्स बना रहता है, और Steam Cloud सेव आपके खाते में रहते हैं।</string>

@@ -3506,7 +3506,11 @@
     <string name="storage_droiddeck_uses">O DroidDeck ocupa %1$s. Medido em %2$s.</string>
     <string name="storage_rescanning">medindo de novo…</string>
     <string name="storage_other_apps">Outros apps Android</string>
-    <string name="storage_safe_now">Dá para liberar agora</string>
+    <string name="storage_safe_now">Espaço que pode ser liberado</string>
+    <string name="storage_safe_hint_protected">A estimativa não inclui os prefixos de jogos restantes protegidos; a janela de limpeza mostra o que pode ser liberado com a proteção ativada.</string>
+    <string name="storage_keep_game_files">Manter arquivos locais dos jogos</string>
+    <string name="storage_keep_game_files_detail">Ignora os prefixos de jogos restantes e os caches de shaders. Desative para incluí-los na limpeza.</string>
+    <string name="storage_only_game_files">Só restam arquivos de jogos protegidos.</string>
     <string name="storage_safe_hint">Runtimes sem uso, restos, logs antigos</string>
     <string name="storage_clean_up">Limpar…</string>
     <string name="storage_session_running">Encerre a sessão para limpar ou remover algo. Os tamanhos continuam visíveis.</string>
@@ -3585,14 +3589,6 @@
     <string name="storage_never_played">Nunca jogado</string>
     <string name="storage_game_parts">Jogo %1$s · dados %2$s</string>
     <string name="storage_uninstall">Desinstalar</string>
-    <string name="storage_compress">Compactar</string>
-    <string name="storage_uncompress">Descompactar</string>
-    <string name="storage_compressed">Compactado, descompacta ao iniciar</string>
-    <string name="storage_compressing">Compactando %1$s… %2$d%%</string>
-    <string name="storage_uncompressing">Descompactando %1$s… %2$d%%</string>
-    <string name="storage_unpack_no_space">Espaço livre insuficiente: descompactar precisa de cerca de %1$s</string>
-    <string name="storage_compress_saved">Um estado salvo usa os arquivos deste jogo. Carregue-o ou exclua-o antes de comprimir.</string>
-    <string name="storage_compress_native">%1$s tem uma versão ARM que inicia sem o DroidDeck, então não conseguiria se descompactar. Continua sem compressão.</string>
     <string name="storage_games_note">Desinstalar abre a janela da Steam, para a Steam registrar. Para mover um jogo para o cartão SD, use Steam › Configurações › Armazenamento.</string>
     <string name="storage_uninstall_title">Desinstalar %1$s?</string>
     <string name="storage_uninstall_body">A Steam abre e pede confirmação. Isso libera os %1$s do jogo. O prefixo fica até você limpar os restos, e os saves do Steam Cloud continuam na sua conta.</string>

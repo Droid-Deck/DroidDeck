@@ -3575,7 +3575,11 @@
     <string name="storage_droiddeck_uses">يستخدم DroidDeck %1$s. قيس في %2$s.</string>
     <string name="storage_rescanning">جارٍ القياس من جديد…</string>
     <string name="storage_other_apps">تطبيقات Android الأخرى</string>
-    <string name="storage_safe_now">يمكن تحريره الآن</string>
+    <string name="storage_safe_now">مساحة محتملة للتحرير</string>
+    <string name="storage_safe_hint_protected">تستثني التقديرات بادئات الألعاب المتبقية المحمية؛ يعرض مربع التنظيف ما يمكن تحريره مع تفعيل الحماية.</string>
+    <string name="storage_keep_game_files">الاحتفاظ بملفات الألعاب المحلية</string>
+    <string name="storage_keep_game_files_detail">يتخطى بادئات الألعاب المتبقية وذاكرة تظليل الشيدر. أوقفه لتضمينها في التنظيف.</string>
+    <string name="storage_only_game_files">لم يتبقَّ سوى ملفات الألعاب المحمية.</string>
     <string name="storage_safe_hint">بيئات تشغيل غير مستخدمة وبقايا وسجلات قديمة</string>
     <string name="storage_clean_up">جارٍ التنظيف…</string>
     <string name="storage_session_running">أوقف الجلسة لتنظيف التخزين أو حذف شيء. تبقى الأحجام ظاهرة.</string>
@@ -3654,14 +3658,6 @@
     <string name="storage_never_played">لم تُلعب قط</string>
     <string name="storage_game_parts">اللعبة %1$s · البيانات %2$s</string>
     <string name="storage_uninstall">إلغاء التثبيت</string>
-    <string name="storage_compress">ضغط</string>
-    <string name="storage_uncompress">فك الضغط</string>
-    <string name="storage_compressed">مضغوطة، تُفك عند بدء التشغيل</string>
-    <string name="storage_compressing">جارٍ ضغط %1$s… %2$d%%</string>
-    <string name="storage_uncompressing">جارٍ فك ضغط %1$s… %2$d%%</string>
-    <string name="storage_unpack_no_space">المساحة الحرة غير كافية: فك الضغط يحتاج نحو %1$s</string>
-    <string name="storage_compress_saved">حالة حفظ تحتفظ بملفات هذه اللعبة. حمّلها أو احذفها قبل الضغط.</string>
-    <string name="storage_compress_native">لدى %1$s إصدار ARM يعمل دون DroidDeck، لذا لا يمكنه فك ضغط نفسه. ستبقى غير مضغوطة.</string>
     <string name="storage_games_note">إلغاء التثبيت يفتح نافذة Steam ليُسجّل Steam العملية. لنقل لعبة إلى بطاقة SD استخدم Steam › الإعدادات › التخزين.</string>
     <string name="storage_uninstall_title">إلغاء تثبيت %1$s؟</string>
     <string name="storage_uninstall_body">يفتح Steam ويطلب التأكيد. هذا يحرر %1$s الخاصة باللعبة. تبقى البادئة حتى تنظّف البقايا، وتبقى حفظات Steam Cloud في حسابك.</string>

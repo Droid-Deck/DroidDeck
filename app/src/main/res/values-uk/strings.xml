@@ -3513,7 +3513,11 @@
     <string name="storage_droiddeck_uses">DroidDeck використовує %1$s. Виміряно на %2$s.</string>
     <string name="storage_rescanning">повторне сканування…</string>
     <string name="storage_other_apps">Інші застосунки Android</string>
-    <string name="storage_safe_now">Можна звільнити зараз</string>
+    <string name="storage_safe_now">Потенційно доступне для звільнення місце</string>
+    <string name="storage_safe_hint_protected">Оцінка не враховує захищені залишкові префікси ігор; вікно очищення показує, що можна звільнити, коли захист увімкнено.</string>
+    <string name="storage_keep_game_files">Зберігати локальні файли ігор</string>
+    <string name="storage_keep_game_files_detail">Пропускає залишкові префікси ігор і кеші шейдерів. Вимкніть, щоб включити їх до очищення.</string>
+    <string name="storage_only_game_files">Залишилися лише захищені файли ігор.</string>
     <string name="storage_safe_hint">Невикористані середовища виконання, залишки, старі журнали</string>
     <string name="storage_clean_up">Очищення…</string>
     <string name="storage_session_running">Зупиніть сеанс, щоб очистити або видалити будь-що. Розміри залишаться видними.</string>
@@ -3592,14 +3596,6 @@
     <string name="storage_never_played">Ніколи не грали</string>
     <string name="storage_game_parts">Гра %1$s · дані %2$s</string>
     <string name="storage_uninstall">Видалити</string>
-    <string name="storage_compress">Стиснути</string>
-    <string name="storage_uncompress">Розпакувати</string>
-    <string name="storage_compressed">Стиснуто, розпаковується під час запуску</string>
-    <string name="storage_compressing">Стиснення %1$s… %2$d%%</string>
-    <string name="storage_uncompressing">Розпакування %1$s… %2$d%%</string>
-    <string name="storage_unpack_no_space">Недостатньо вільного місця: для розпакування потрібно близько %1$s</string>
-    <string name="storage_compress_saved">Збережений стан використовує файли цієї гри. Завантажте або видаліть його перед стисненням.</string>
-    <string name="storage_compress_native">%1$s має ARM-версію, що запускається без DroidDeck, тож не зможе розпакуватися сама. Гра лишається нестисненою.</string>
     <string name="storage_games_note">Видалення відкриває вікно Steam, щоб Steam це зафіксував. Щоб перемістити гру на SD-карту, скористайтеся Steam › Налаштування › Сховище.</string>
     <string name="storage_uninstall_title">Видалити %1$s?</string>
     <string name="storage_uninstall_body">Steam відкриється й попросить підтвердження. Це звільнить %1$s гри. Префікс залишиться, доки не очищено залишки, а збереження Steam Cloud залишаться у вашому обліковому записі.</string>

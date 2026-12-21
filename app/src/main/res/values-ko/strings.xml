@@ -3421,7 +3421,11 @@
     <string name="storage_droiddeck_uses">DroidDeck 사용량 %1$s. 계산 시각 %2$s.</string>
     <string name="storage_rescanning">다시 계산 중…</string>
     <string name="storage_other_apps">다른 Android 앱</string>
-    <string name="storage_safe_now">지금 안전하게 확보 가능</string>
+    <string name="storage_safe_now">확보할 수 있는 예상 공간</string>
+    <string name="storage_safe_hint_protected">예상치에는 보호된 잔여 게임 프리픽스가 포함되지 않습니다. 보호가 켜져 있을 때 확보할 수 있는 공간은 정리 대화상자에서 확인할 수 있습니다.</string>
+    <string name="storage_keep_game_files">로컬 게임 파일 유지</string>
+    <string name="storage_keep_game_files_detail">남은 게임 프리픽스와 셰이더 캐시를 건너뜁니다. 정리에 포함하려면 끄세요.</string>
+    <string name="storage_only_game_files">보호된 게임 파일만 남아 있습니다.</string>
     <string name="storage_safe_hint">사용하지 않는 런타임, 잔여물, 오래된 로그</string>
     <string name="storage_clean_up">정리…</string>
     <string name="storage_session_running">세션을 중지해야 정리하거나 제거할 수 있습니다. 용량은 계속 표시됩니다.</string>
@@ -3500,14 +3504,6 @@
     <string name="storage_never_played">플레이한 적 없음</string>
     <string name="storage_game_parts">게임 %1$s · 데이터 %2$s</string>
     <string name="storage_uninstall">제거</string>
-    <string name="storage_compress">압축</string>
-    <string name="storage_uncompress">압축 해제</string>
-    <string name="storage_compressed">압축됨, 실행할 때 압축이 풀립니다</string>
-    <string name="storage_compressing">%1$s 압축 중… %2$d%%</string>
-    <string name="storage_uncompressing">%1$s 압축 해제 중… %2$d%%</string>
-    <string name="storage_unpack_no_space">여유 공간이 부족합니다: 압축 해제에 약 %1$s가 필요합니다</string>
-    <string name="storage_compress_saved">저장 상태가 이 게임의 파일을 사용 중입니다. 압축하기 전에 불러오거나 삭제하세요.</string>
-    <string name="storage_compress_native">%1$s에는 DroidDeck 없이 시작되는 ARM 빌드가 있어 스스로 압축을 풀 수 없습니다. 압축하지 않습니다.</string>
     <string name="storage_games_note">제거하면 Steam 기본 대화 상자가 열려 Steam에 기록됩니다. 게임을 SD 카드로 옮기려면 Steam › 설정 › 저장 공간을 사용하세요.</string>
     <string name="storage_uninstall_title">%1$s 제거할까요?</string>
     <string name="storage_uninstall_body">Steam이 열리고 확인을 요청합니다. 이 게임의 %1$s이 확보됩니다. 프리픽스는 잔여물을 정리할 때까지 남고, Steam 클라우드 저장 파일은 계정에 남습니다.</string>

@@ -5,16 +5,14 @@ import android.os.Handler
 import android.os.Looper
 import android.os.StatFs
 import android.util.Log
+import com.droiddeck.launcher.R
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
-import com.droiddeck.launcher.R
 import com.droiddeck.launcher.files.FileOps
-import com.droiddeck.launcher.gpu.LosslessInstall
 import com.droiddeck.launcher.runtime.FlatpakManager
 import com.droiddeck.launcher.session.ComponentsManager
-import com.droiddeck.launcher.session.ProtonExtras
 import com.droiddeck.launcher.session.ProtonOnCard
 import com.droiddeck.launcher.session.SessionPrefs
 import com.droiddeck.launcher.session.SessionState
@@ -23,10 +21,92 @@ import java.io.File
 
 enum class CleanItem { OLD_TOOLS, LEFTOVERS, LEFTOVERS_UNSURE, LOGS, SYSTEM_CACHES, UNUSED_CUSTOM, UNUSED_COMPONENTS, SHADERS }
 
+data class CleanResult(val freedBytes: Long?, val skippedItems: Set<CleanItem> = emptySet(), val interrupted: Boolean = false, val failedItems: Set<CleanItem> = emptySet())
+
 object StorageState {
     private const val TAG = "StorageState"
     const val LOW_SPACE_BYTES = 10L * 1024 * 1024 * 1024
     private const val FRESH_MS = 5L * 60 * 1000
+
+    private val preservationLock = Any()
+    private val policyLock = Any()
+    private val cleanupRunLock = Any()
+    private var nextCleanupRunId = 0L
+    @Volatile private var activeCleanupRunId: Long? = null
+    @Volatile private var cancelledCleanupRunId = -1L
+
+    private fun cleanupCancelled(runId: Long) = cancelledCleanupRunId == runId
+
+    var preserveGameFiles by mutableStateOf(true)
+        private set
+
+    private fun preservationPreferences(context: Context) =
+        context.applicationContext.getSharedPreferences("storage-cleanup", Context.MODE_PRIVATE)
+
+    private fun hasLauncherPolicyMarker(context: Context, value: Boolean): Boolean =
+        runCatching {
+            context.applicationContext.openFileInput("storage-cleanup-policy-owner").bufferedReader().use { it.readText() == "v1:$value" }
+        }.getOrDefault(false)
+
+    private fun writeLauncherPolicyMarker(context: Context, value: Boolean): Boolean =
+        runCatching {
+            context.applicationContext.openFileOutput("storage-cleanup-policy-owner", Context.MODE_PRIVATE).bufferedWriter().use { it.write("v1:$value") }
+            true
+        }.getOrDefault(false)
+
+    fun loadGameFilePreservation(context: Context) = synchronized(policyLock) {
+        val preferences = preservationPreferences(context)
+        val stored = preferences.all["preserve_game_files"] as? Boolean ?: true
+        if (!hasLauncherPolicyMarker(context, stored)) {
+            if (preferences.edit().putBoolean("preserve_game_files", true).putBoolean("policy_initialized", true).commit()) {
+                writeLauncherPolicyMarker(context, true)
+            }
+            preserveGameFiles = true
+        } else {
+            preserveGameFiles = stored
+        }
+    }
+
+    fun setGameFilePreservation(context: Context, enabled: Boolean): Boolean = synchronized(policyLock) {
+        val preferences = preservationPreferences(context)
+        val storedPrevious = preferences.all["preserve_game_files"] as? Boolean ?: true
+        val previous = if (hasLauncherPolicyMarker(context, storedPrevious)) storedPrevious else true
+        val wasInitialized = preferences.all["policy_initialized"] as? Boolean ?: false
+        if (preferences.edit().putBoolean("preserve_game_files", enabled).putBoolean("policy_initialized", true).commit()) {
+            if (writeLauncherPolicyMarker(context, enabled)) {
+                preserveGameFiles = enabled
+                return@synchronized true
+            }
+        }
+        // SharedPreferences may update its in-memory map even when the disk write fails.
+        preferences.edit().putBoolean("preserve_game_files", previous).putBoolean("policy_initialized", wasInitialized).commit()
+        writeLauncherPolicyMarker(context, previous)
+        preserveGameFiles = previous
+        false
+    }
+
+    fun resetGameFilePreservation(context: Context): Boolean {
+        synchronized(cleanupRunLock) {
+            activeCleanupRunId?.let { cancelledCleanupRunId = it }
+        }
+        return synchronized(preservationLock) deletionLock@ {
+            synchronized(policyLock) policyUpdate@ {
+                val preferences = preservationPreferences(context)
+                val storedPrevious = preferences.all["preserve_game_files"] as? Boolean ?: true
+                val previous = if (hasLauncherPolicyMarker(context, storedPrevious)) storedPrevious else true
+                val wasInitialized = preferences.all["policy_initialized"] as? Boolean ?: false
+                if (preferences.edit().putBoolean("preserve_game_files", true).putBoolean("policy_initialized", true).commit() &&
+                    writeLauncherPolicyMarker(context, true)) {
+                    preserveGameFiles = true
+                    return@policyUpdate true
+                }
+                preferences.edit().putBoolean("preserve_game_files", previous).putBoolean("policy_initialized", wasInitialized).commit()
+                writeLauncherPolicyMarker(context, previous)
+                preserveGameFiles = previous
+                false
+            }
+        }
+    }
 
     var report by mutableStateOf<StorageReport?>(null)
         private set
@@ -205,57 +285,88 @@ object StorageState {
 
     fun safeBytes(report: StorageReport): Long = SAFE.sumOf { bytes(report, it) }
 
-    fun clean(context: Context, items: Set<CleanItem>, onDone: (Long?) -> Unit) {
-        if (busy || SessionState.running) { onDone(null); return }
+    fun clean(context: Context, items: Set<CleanItem>, onDone: (CleanResult) -> Unit) {
+        if (busy || SessionState.running) { onDone(CleanResult(null)); return }
         val app = context.applicationContext
         appContext = app
+        val runId = synchronized(cleanupRunLock) {
+            (++nextCleanupRunId).also { activeCleanupRunId = it }
+        }
         cleaning = true
         Thread({
             val before = freeBytes(app)
             val fresh = runCatching { scan(app) }.onFailure { Log.w(TAG, "storage scan before cleanup failed", it) }.getOrNull()
+            val skipped = mutableSetOf<CleanItem>()
+            val failedItems = mutableSetOf<CleanItem>()
             if (fresh != null && !SessionState.running) {
-                for (item in items) runCatching { cleanItem(fresh, item) }.onFailure { Log.w(TAG, "could not clean $item", it) }
+                val protectedItems = setOf(CleanItem.LEFTOVERS, CleanItem.LEFTOVERS_UNSURE, CleanItem.SHADERS)
+                for (item in items) {
+                    if (cleanupCancelled(runId)) break
+                    synchronized(preservationLock) {
+                        if (!cleanupCancelled(runId)) {
+                            if (synchronized(policyLock) { preserveGameFiles } && item in protectedItems) {
+                                skipped += item
+                            } else {
+                                runCatching { cleanItem(fresh, item, runId, failedItems) }.onFailure {
+                                    if (it !is java.util.concurrent.CancellationException) failedItems += item
+                                    Log.w(TAG, "could not clean $item", it)
+                                }
+                            }
+                        }
+                    }
+                }
             }
             val freed = if (fresh == null) null else (freeBytes(app) - before).coerceAtLeast(0)
             Log.i(TAG, "cleaned ${items.joinToString()} and freed $freed bytes")
-            finish(app, freed, onDone)
+            synchronized(cleanupRunLock) {
+                if (activeCleanupRunId == runId) activeCleanupRunId = null
+            }
+            val interrupted = cleanupCancelled(runId)
+            finish(app, freed) { onDone(CleanResult(it, skipped, interrupted, failedItems)) }
         }, "storage-clean").start()
     }
 
-    fun removeTool(context: Context, tool: ToolUsage, onDone: (Long?) -> Unit) {
+    fun removeTool(context: Context, tool: ToolUsage, onDone: (Long?) -> Unit, onFailure: () -> Unit = {}) {
         if (tool.state != ToolState.UNUSED || busy || SessionState.running) { onDone(null); return }
         val app = context.applicationContext
         cleaning = true
         Thread({
             val before = freeBytes(app)
             val current = runCatching { scan(app) }.getOrNull()?.tools?.firstOrNull { it.key == tool.key }
+            var failed = false
             val freed = if (current?.state == ToolState.UNUSED && !SessionState.running) {
-                runCatching { deleteTool(current) }.onFailure { Log.w(TAG, "could not remove ${tool.key}", it) }
+                val removed = runCatching { deleteTool(current) }.onFailure {
+                    Log.w(TAG, "could not remove ${tool.key}", it)
+                }.getOrDefault(false)
+                if (!removed) {
+                    failed = true
+                    Log.w(TAG, "incomplete removal of ${tool.key}")
+                }
                 (freeBytes(app) - before).coerceAtLeast(0)
             } else {
+                failed = true
                 Log.w(TAG, "kept ${tool.key}: it is in use now or could not be checked")
                 null
             }
-            finish(app, freed, onDone)
+            finish(app, freed) {
+                if (failed) onFailure()
+                onDone(it)
+            }
         }, "storage-remove-tool").start()
     }
 
-    private fun act(
-        context: Context, name: String, action: (Context, StorageReport) -> Boolean, onDone: (Long?) -> Unit = {},
-        volume: File? = null, measure: Boolean = true,
-    ) {
+    private fun act(context: Context, name: String, action: (Context, StorageReport) -> Boolean, onDone: (Long?) -> Unit = {}) {
         if (busy || SessionState.running) { onDone(null); return }
         val app = context.applicationContext
         appContext = app
         cleaning = true
         lastError = null
         Thread({
-            val free = { volume?.let { v -> runCatching { StatFs(v.path).availableBytes }.getOrDefault(0L) } ?: freeBytes(app) }
-            val before = free()
+            val before = freeBytes(app)
             val fresh = runCatching { scan(app) }.getOrNull()
             val done = fresh != null && !SessionState.running &&
                 runCatching { action(app, fresh) }.onFailure { Log.w(TAG, "$name failed", it); main.post { lastError = it.message } }.getOrDefault(false)
-            val freed = if (done && measure) (free() - before).coerceAtLeast(0) else null
+            val freed = if (done) (freeBytes(app) - before).coerceAtLeast(0) else null
             Log.i(TAG, "$name: freed $freed bytes")
             main.post { progress = null }
             finish(app, freed, onDone)
@@ -276,48 +387,6 @@ object StorageState {
         }
     }, onDone)
 
-    /**
-     * The x86-64 client starts native games through droiddeck-direct, which cannot unpack them. Frame generation reads
-     * Lossless Scaling's files directly, without starting it.
-     */
-    fun canPack(game: GameUsage) = !game.x64 && game.gameDir != null && game.appId != LosslessInstall.APP_ID
-
-    fun packGame(context: Context, game: GameUsage) { if (canPack(game)) gamePack(context, game, pack = true) }
-
-    fun unpackGame(context: Context, game: GameUsage) = gamePack(context, game, pack = false)
-
-    private fun gamePack(context: Context, game: GameUsage, pack: Boolean) {
-        val dir = game.gameDir ?: return
-        act(context, (if (pack) "pack-" else "unpack-") + game.appId, { app, fresh ->
-            val current = fresh.games.firstOrNull { it.appId == game.appId && it.x64 == game.x64 && it.gameDir == dir } ?: return@act false
-            val build = GamePack.build(dir, current.appId)
-            val step = if (pack) R.string.storage_compressing else R.string.storage_uncompressing
-            val shown = { pct: Int -> main.post { progress = app.getString(step, current.name, pct) }; Unit }
-            val stop = { SessionState.running }
-            // A save state reopens the game's mapped files directly, without the launcher that unpacks them.
-            val held = { ProtonExtras.heldBySave(app) }
-            if (pack && held()) {
-                main.post { lastError = app.getString(R.string.storage_compress_saved) }
-                return@act false
-            }
-            try {
-                if (pack) GamePack.pack(dir, build, stop, { place ->
-                    synchronized(SessionState.startLock) { !SessionState.running && !held() && run { place(); true } }
-                }, shown) > 0
-                else GamePack.unpack(dir, build, stop, shown)
-            } catch (e: GamePack.NoSpace) {
-                main.post { lastError = app.getString(R.string.storage_unpack_no_space, format(e.needed)) }
-                false
-            } catch (e: GamePack.NativeArm) {
-                main.post { lastError = app.getString(R.string.storage_compress_native, current.name) }
-                false
-            } finally {
-                // A run that stopped partway keeps its archive, and so its size key, with other files in the folder.
-                current.sizeKey?.let { cardSizes.remove(it) }
-            }
-        }, volume = dir, measure = pack)
-    }
-
     fun clearShaders(context: Context, appId: Int, x64: Boolean = false) = act(context, "shaders-$appId", { _, fresh ->
         val dirs = fresh.games.firstOrNull { it.appId == appId && it.x64 == x64 }?.shaderDirs.orEmpty()
         dirs.isNotEmpty() && dirs.map { FileOps.delete(it) }.all { it }
@@ -330,12 +399,22 @@ object StorageState {
         true
     })
 
-    fun removeLeftover(context: Context, l: Leftover) = act(context, "leftover-${l.appId}", { _, fresh ->
-        val leftover = fresh.leftovers.firstOrNull { it.appId == l.appId && it.prefix?.path == l.prefix?.path && it.shaders?.path == l.shaders?.path }
-            ?: return@act false
-        deleteLeftover(leftover)
-        true
-    })
+    fun removeLeftover(context: Context, l: Leftover, onProtected: () -> Unit = {}) {
+        var blockedByProtection = false
+        act(context, "leftover-${l.appId}", { app, fresh ->
+            synchronized(preservationLock) {
+                if (synchronized(policyLock) { preserveGameFiles }) {
+                    blockedByProtection = true
+                    return@synchronized false
+                }
+                val leftover = fresh.leftovers.firstOrNull { it.appId == l.appId && it.prefix?.path == l.prefix?.path && it.shaders?.path == l.shaders?.path }
+                    ?: return@synchronized false
+                val deleted = deleteLeftover(leftover)
+                if (!deleted) main.post { lastError = app.getString(R.string.storage_leftover_remove_failed) }
+                deleted
+            }
+        }, onDone = { if (blockedByProtection) onProtected() })
+    }
 
     /**
      * Whether a kept prefix may be removed. A store app's prefix can go, as Wine makes a new one and the app can be set up
@@ -387,15 +466,23 @@ object StorageState {
         true
     })
 
-    fun removeDirs(context: Context, dirs: List<java.io.File>) = act(context, "remove-${dirs.size}", { _, fresh ->
-        val allowed = (fresh.games.flatMap { it.shaderDirs + listOfNotNull(it.prefixDir) } + fresh.leftovers.flatMap { listOfNotNull(it.prefix, it.shaders) } +
-            fresh.kept.filter { keptRemovable(fresh, it) }.flatMap { listOfNotNull(it.dir, it.shaders) }).mapTo(HashSet()) { it.path }
-        val wanted = dirs.distinctBy { it.path }
-        val targets = wanted.filter { it.path in allowed }
-        if (targets.size < wanted.size) Log.w(TAG, "kept ${wanted.size - targets.size} folders that are no longer safe to remove")
-        targets.forEach { check(FileOps.delete(it)) { "cannot delete $it" } }
-        targets.isNotEmpty()
-    })
+    fun removeDirs(context: Context, dirs: List<java.io.File>, onProtected: (Int) -> Unit = {}) {
+        var protectedCount = 0
+        act(context, "remove-${dirs.size}", { _, fresh ->
+            synchronized(preservationLock) {
+                val allowed = (fresh.games.flatMap { it.shaderDirs + listOfNotNull(it.prefixDir) } + fresh.leftovers.flatMap { listOfNotNull(it.prefix, it.shaders) } +
+                    fresh.kept.filter { keptRemovable(fresh, it) }.flatMap { listOfNotNull(it.dir, it.shaders) }).mapTo(HashSet()) { it.path }
+                val preserve = synchronized(policyLock) { preserveGameFiles }
+                val protected = if (preserve) fresh.leftovers.flatMap { listOfNotNull(it.prefix, it.shaders) }.mapTo(HashSet()) { it.path } else emptySet()
+                val wanted = dirs.distinctBy { it.path }
+                protectedCount = wanted.count { it.path in protected }
+                val targets = wanted.filter { it.path in allowed && it.path !in protected }
+                if (targets.size < wanted.size) Log.w(TAG, "kept ${wanted.size - targets.size} folders that are no longer safe to remove")
+                targets.forEach { check(FileOps.delete(it)) { "cannot delete $it" } }
+                targets.isNotEmpty()
+            }
+        }, onDone = { onProtected(protectedCount) })
+    }
 
     fun removeComponent(context: Context, usage: ComponentUsage) = act(context, "component", { app, fresh ->
         val current = fresh.components.firstOrNull { it.packageFile == usage.packageFile && it.protonId == usage.protonId &&
@@ -436,39 +523,116 @@ object StorageState {
         }
     }
 
-    private fun cleanItem(report: StorageReport, item: CleanItem) {
-        when (item) {
-            CleanItem.OLD_TOOLS -> report.unusedTools.filter { it.reason != ToolReason.CUSTOM }.forEach(::deleteTool)
-            CleanItem.UNUSED_CUSTOM -> report.unusedTools.filter { it.reason == ToolReason.CUSTOM }.forEach(::deleteTool)
-            CleanItem.UNUSED_COMPONENTS -> report.unusedComponents.forEach { deleteComponent(appContext!!, it) }
-            CleanItem.LEFTOVERS -> report.leftovers.filter { it.safe }.forEach(::deleteLeftover)
-            CleanItem.LEFTOVERS_UNSURE -> report.leftovers.filter { !it.safe }.forEach(::deleteLeftover)
-            CleanItem.LOGS -> report.logs.forEach { FileOps.delete(it) }
-            CleanItem.SHADERS -> report.games.flatMap { it.shaderDirs }.forEach { FileOps.delete(it) }
-            CleanItem.SYSTEM_CACHES -> report.systemCaches.flatMap { it.files }.forEach { FileOps.delete(it) }
+    private fun cleanItem(report: StorageReport, item: CleanItem, runId: Long, failedItems: MutableSet<CleanItem>) {
+        fun checkCleanup() {
+            if (cleanupCancelled(runId)) throw java.util.concurrent.CancellationException("Storage cleanup cancelled")
         }
-    }
-
-    // A session could start mid-delete and find half a tool, so it is moved aside under the start lock first. The
-    // aside folder is one level up, where Steam does not look for tools, and on the same volume.
-    internal fun deleteTool(tool: ToolUsage) {
-        val aside = tool.dirs.map { File(File(it.parentFile?.parentFile, ".droiddeck-removing"), it.name) }
-        aside.forEach { FileOps.delete(it) }
-        synchronized(SessionState.startLock) {
-            check(!SessionState.running) { "a session started" }
-            tool.manifests.forEach { check(!it.exists() || it.delete()) { "cannot delete $it" } }
-            tool.dirs.zip(aside).forEach { (dir, to) ->
-                to.parentFile?.mkdirs()
-                check(!dir.exists() || dir.renameTo(to)) { "cannot move $dir aside" }
+        fun delete(file: java.io.File?): Boolean {
+            checkCleanup()
+            return FileOps.delete(file) { cleanupCancelled(runId) }
+        }
+        fun cleanTools(tools: List<ToolUsage>) {
+            tools.forEach { tool ->
+                checkCleanup()
+                try {
+                    if (!deleteTool(tool)) {
+                        failedItems += item
+                        Log.w(TAG, "incomplete removal of tool ${tool.key}")
+                    }
+                } catch (e: java.util.concurrent.CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    failedItems += item
+                    Log.w(TAG, "could not remove tool ${tool.key}", e)
+                }
             }
         }
-        aside.forEach { FileOps.delete(it) }
-        aside.mapNotNull { it.parentFile }.distinct().forEach { if (it.list()?.isEmpty() == true) it.delete() }
+        when (item) {
+            CleanItem.OLD_TOOLS -> cleanTools(report.unusedTools.filter { it.reason != ToolReason.CUSTOM })
+            CleanItem.UNUSED_CUSTOM -> cleanTools(report.unusedTools.filter { it.reason == ToolReason.CUSTOM })
+            CleanItem.UNUSED_COMPONENTS -> report.unusedComponents.forEach {
+                checkCleanup()
+                if (!deleteComponent(appContext!!, it)) failedItems += item
+            }
+            // Finish each prefix and its shader directory before checking reset cancellation for the next leftover.
+            CleanItem.LEFTOVERS -> report.leftovers.filter { it.safe }.forEach {
+                checkCleanup()
+                if (!deleteLeftover(it)) {
+                    failedItems += item
+                    Log.w(TAG, "incomplete removal of leftover ${it.appId}")
+                }
+            }
+            CleanItem.LEFTOVERS_UNSURE -> report.leftovers.filter { !it.safe }.forEach {
+                checkCleanup()
+                if (!deleteLeftover(it)) {
+                    failedItems += item
+                    Log.w(TAG, "incomplete removal of leftover ${it.appId}")
+                }
+            }
+            CleanItem.LOGS -> report.logs.forEach { if (!delete(it)) failedItems += item }
+            CleanItem.SHADERS -> report.games.flatMap { it.shaderDirs }.forEach { if (!delete(it)) failedItems += item }
+            CleanItem.SYSTEM_CACHES -> report.systemCaches.flatMap { it.files }.forEach { if (!delete(it)) failedItems += item }
+        }
     }
 
-    private fun deleteLeftover(leftover: Leftover) {
-        leftover.prefix?.let { FileOps.delete(it) }
-        leftover.shaders?.let { FileOps.delete(it) }
+    // Hide tools from Steam before deleting them; retain manifests until all directories are gone.
+    internal fun deleteTool(tool: ToolUsage, isCancelled: () -> Boolean = { false }): Boolean {
+        val aside = tool.dirs.map { File(File(it.parentFile?.parentFile, ".droiddeck-removing"), it.name) }
+        for (path in aside) check(!path.exists() || FileOps.delete(path, isCancelled)) { "cannot clear $path" }
+
+        val moved = mutableListOf<Pair<File, File>>()
+        synchronized(SessionState.startLock) {
+            check(!isCancelled()) { "storage cleanup cancelled" }
+            check(!SessionState.running) { "a session started" }
+            for ((dir, target) in tool.dirs.zip(aside)) {
+                check(!isCancelled()) { "storage cleanup cancelled" }
+                if (!dir.exists()) continue
+                target.parentFile?.mkdirs()
+                check(dir.renameTo(target)) { "cannot move $dir aside" }
+                moved += dir to target
+            }
+        }
+
+        var directoriesDeleted = true
+        for ((_, path) in moved) {
+            try {
+                if (!FileOps.delete(path, isCancelled)) directoriesDeleted = false
+            } catch (e: java.util.concurrent.CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.w(TAG, "could not delete tool directory $path", e)
+                directoriesDeleted = false
+            }
+        }
+        if (!directoriesDeleted) {
+            synchronized(SessionState.startLock) {
+                if (!SessionState.running) {
+                    for ((dir, path) in moved.asReversed()) {
+                        if (path.exists()) {
+                            dir.parentFile?.mkdirs()
+                            if (!path.renameTo(dir)) Log.w(TAG, "could not restore tool directory $path to $dir")
+                        }
+                    }
+                }
+            }
+            return false
+        }
+
+        var manifestsDeleted = true
+        synchronized(SessionState.startLock) {
+            for (manifest in tool.manifests) {
+                if (manifest.exists() && !manifest.delete()) manifestsDeleted = false
+            }
+        }
+        aside.mapNotNull { it.parentFile }.distinct().forEach { if (it.list()?.isEmpty() == true) it.delete() }
+        return manifestsDeleted
+    }
+
+    private fun deleteLeftover(leftover: Leftover, isCancelled: () -> Boolean = { false }): Boolean {
+        var success = true
+        leftover.prefix?.let { if (!FileOps.delete(it, isCancelled)) success = false }
+        leftover.shaders?.let { if (!FileOps.delete(it, isCancelled)) success = false }
+        return success
     }
 
     fun format(bytes: Long): String {

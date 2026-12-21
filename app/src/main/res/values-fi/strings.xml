@@ -3451,7 +3451,11 @@
     <string name="storage_droiddeck_uses">DroidDeck käyttää %1$s. Mitattu %2$s.</string>
     <string name="storage_rescanning">mitataan uudelleen…</string>
     <string name="storage_other_apps">Muut Android-sovellukset</string>
-    <string name="storage_safe_now">Vapautettavissa nyt</string>
+    <string name="storage_safe_now">Mahdollisesti vapautettavaa tilaa</string>
+    <string name="storage_safe_hint_protected">Arvio ei sisällä suojattuja jäljelle jääneitä pelupäätteitä; siivousikkuna näyttää, mitä voidaan vapauttaa suojauksen ollessa käytössä.</string>
+    <string name="storage_keep_game_files">Säilytä paikalliset pelitiedostot</string>
+    <string name="storage_keep_game_files_detail">Ohittaa jäljelle jääneet pelupäätteet ja shader-välimuistit. Poista käytöstä, jos haluat sisällyttää ne siivoukseen.</string>
+    <string name="storage_only_game_files">Vain suojattuja pelitiedostoja on jäljellä.</string>
     <string name="storage_safe_hint">Käyttämättömät ajonaikaympäristöt, jäänteet, vanhat lokit</string>
     <string name="storage_clean_up">Siivotaan…</string>
     <string name="storage_session_running">Pysäytä istunto, jos haluat siivota tai poistaa jotain. Koot näkyvät silti.</string>
@@ -3530,14 +3534,6 @@
     <string name="storage_never_played">Ei koskaan pelattu</string>
     <string name="storage_game_parts">Peli %1$s · tiedot %2$s</string>
     <string name="storage_uninstall">Poista asennus</string>
-    <string name="storage_compress">Pakkaa</string>
-    <string name="storage_uncompress">Pura pakkaus</string>
-    <string name="storage_compressed">Pakattu, purkautuu käynnistyessä</string>
-    <string name="storage_compressing">Pakataan %1$s… %2$d%%</string>
-    <string name="storage_uncompressing">Puretaan %1$s… %2$d%%</string>
-    <string name="storage_unpack_no_space">Vapaata tilaa ei ole tarpeeksi: purkaminen vaatii noin %1$s</string>
-    <string name="storage_compress_saved">Tallennettu tila pitää tämän pelin tiedostoja. Lataa tai poista se ennen pakkaamista.</string>
-    <string name="storage_compress_native">%1$s sisältää ARM-version, joka käynnistyy ilman DroidDeckiä, joten se ei voisi purkaa itseään. Se jää pakkaamatta.</string>
     <string name="storage_games_note">Asennuksen poisto avaa Steam-ikkunan, jotta Steam pitää kirjaa. Jos haluat siirtää pelin SD-kortille, käytä kohtaa Steam › Asetukset › Tallennustila.</string>
     <string name="storage_uninstall_title">Poistetaanko %1$s?</string>
     <string name="storage_uninstall_body">Steam avautuu ja pyytää vahvistusta. Se vapauttaa pelin %1$s. Etuliite jää, kunnes siivoat jäänteet, ja Steam Cloud -tallennukset pysyvät tililläsi.</string>

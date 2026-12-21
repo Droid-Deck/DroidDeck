@@ -3451,7 +3451,11 @@
     <string name="storage_droiddeck_uses">DroidDeck gebruikt %1$s. Gemeten op %2$s.</string>
     <string name="storage_rescanning">opnieuw meten…</string>
     <string name="storage_other_apps">Andere Android-apps</string>
-    <string name="storage_safe_now">Nu vrij te maken</string>
+    <string name="storage_safe_now">Potentieel vrij te maken ruimte</string>
+    <string name="storage_safe_hint_protected">De schatting sluit beschermde overgebleven gameprefixen uit; het opruimvenster toont wat kan worden vrijgemaakt wanneer bescherming is ingeschakeld.</string>
+    <string name="storage_keep_game_files">Lokale gamebestanden behouden</string>
+    <string name="storage_keep_game_files_detail">Slaat overgebleven gameprefixen en shadercaches over. Schakel uit om ze bij het opruimen mee te nemen.</string>
+    <string name="storage_only_game_files">Alleen beschermde gamebestanden zijn over.</string>
     <string name="storage_safe_hint">Ongebruikte runtimes, resten, oude logs</string>
     <string name="storage_clean_up">Opruimen…</string>
     <string name="storage_session_running">Stop de sessie om op te ruimen of iets te verwijderen. De groottes blijven zichtbaar.</string>
@@ -3530,14 +3534,6 @@
     <string name="storage_never_played">Nooit gespeeld</string>
     <string name="storage_game_parts">Game %1$s · gegevens %2$s</string>
     <string name="storage_uninstall">Verwijderen</string>
-    <string name="storage_compress">Comprimeren</string>
-    <string name="storage_uncompress">Decomprimeren</string>
-    <string name="storage_compressed">Gecomprimeerd, wordt uitgepakt bij het starten</string>
-    <string name="storage_compressing">Comprimeren van %1$s… %2$d%%</string>
-    <string name="storage_uncompressing">Decomprimeren van %1$s… %2$d%%</string>
-    <string name="storage_unpack_no_space">Onvoldoende vrije ruimte: decomprimeren heeft ongeveer %1$s nodig</string>
-    <string name="storage_compress_saved">Een opgeslagen staat gebruikt de bestanden van deze game. Laad of verwijder die voordat je comprimeert.</string>
-    <string name="storage_compress_native">%1$s heeft een ARM-versie die zonder DroidDeck start en zichzelf dus niet kan uitpakken. Het blijft ongecomprimeerd.</string>
     <string name="storage_games_note">Verwijderen opent het Steam-venster, zodat Steam het bijhoudt. Om een game naar de SD-kaart te verplaatsen gebruik je Steam › Instellingen › Opslag.</string>
     <string name="storage_uninstall_title">%1$s verwijderen?</string>
     <string name="storage_uninstall_body">Steam opent en vraagt om bevestiging. Dat maakt de %1$s van de game vrij. Het prefix blijft tot je de resten opruimt, en Steam Cloud-saves blijven in je account.</string>

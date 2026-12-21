@@ -3421,7 +3421,11 @@
     <string name="storage_droiddeck_uses">DroidDeck が %1$s を使用しています。集計時刻 %2$s。</string>
     <string name="storage_rescanning">再集計しています…</string>
     <string name="storage_other_apps">その他の Android アプリ</string>
-    <string name="storage_safe_now">今すぐ安全に解放できます</string>
+    <string name="storage_safe_now">解放できる可能性のある容量</string>
+    <string name="storage_safe_hint_protected">この推定には保護された残存ゲームプレフィックスは含まれません。保護が有効な場合に解放できる容量は、クリーンアップ画面で確認できます。</string>
+    <string name="storage_keep_game_files">ローカルのゲームファイルを保持</string>
+    <string name="storage_keep_game_files_detail">残存ゲームプレフィックスとシェーダーキャッシュを対象外にします。クリーンアップに含めるにはオフにしてください。</string>
+    <string name="storage_only_game_files">保護されたゲームファイルのみが残っています。</string>
     <string name="storage_safe_hint">未使用のランタイム、残留、古いログ</string>
     <string name="storage_clean_up">クリーンアップ…</string>
     <string name="storage_session_running">セッションを停止するとクリーンアップや削除ができます。容量は引き続き表示されます。</string>
@@ -3500,14 +3504,6 @@
     <string name="storage_never_played">未プレイ</string>
     <string name="storage_game_parts">ゲーム %1$s · データ %2$s</string>
     <string name="storage_uninstall">アンインストール</string>
-    <string name="storage_compress">圧縮</string>
-    <string name="storage_uncompress">圧縮解除</string>
-    <string name="storage_compressed">圧縮済み、起動時に展開されます</string>
-    <string name="storage_compressing">%1$s を圧縮中… %2$d%%</string>
-    <string name="storage_uncompressing">%1$s を展開中… %2$d%%</string>
-    <string name="storage_unpack_no_space">空き容量が足りません: 展開には約 %1$s が必要です</string>
-    <string name="storage_compress_saved">セーブステートがこのゲームのファイルを使用しています。圧縮する前に読み込むか削除してください。</string>
-    <string name="storage_compress_native">%1$s には DroidDeck を介さずに起動する ARM 版があるため、自動で展開できません。圧縮しません。</string>
     <string name="storage_games_note">アンインストールすると Steam 標準のダイアログが開き、Steam 側に記録されます。ゲームを SD カードへ移すには Steam › 設定 › ストレージを使用してください。</string>
     <string name="storage_uninstall_title">%1$s をアンインストールしますか？</string>
     <string name="storage_uninstall_body">Steam が開いて確認を求めます。このゲームの %1$s が解放されます。プレフィックスは残留のクリーンアップまで残り、Steam クラウドのセーブデータはアカウントに残ります。</string>

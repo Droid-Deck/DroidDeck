@@ -3451,7 +3451,11 @@
     <string name="storage_droiddeck_uses">A DroidDeck %1$s-t használ. Mérve: %2$s.</string>
     <string name="storage_rescanning">újramérés…</string>
     <string name="storage_other_apps">Egyéb Android-alkalmazások</string>
-    <string name="storage_safe_now">Most felszabadítható</string>
+    <string name="storage_safe_now">Felszabadítható tárhely</string>
+    <string name="storage_safe_hint_protected">A becslés nem tartalmazza a védett, megmaradt játékprefixeket; a tisztítási párbeszédablak mutatja, mi szabadítható fel bekapcsolt védelem mellett.</string>
+    <string name="storage_keep_game_files">Helyi játékfájlok megtartása</string>
+    <string name="storage_keep_game_files_detail">Kihagyja a megmaradt játékprefixeket és shader-gyorsítótárakat. Kapcsold ki, ha ezeket is bele szeretnéd venni a tisztításba.</string>
+    <string name="storage_only_game_files">Már csak védett játékfájlok maradtak.</string>
     <string name="storage_safe_hint">Nem használt futtatókörnyezetek, maradványok, régi naplók</string>
     <string name="storage_clean_up">Takarítás…</string>
     <string name="storage_session_running">A takarításhoz vagy törléshez állítsd le a munkamenetet. A méretek láthatók maradnak.</string>
@@ -3530,14 +3534,6 @@
     <string name="storage_never_played">Sosem játszott</string>
     <string name="storage_game_parts">Játék %1$s · adatok %2$s</string>
     <string name="storage_uninstall">Eltávolítás</string>
-    <string name="storage_compress">Tömörítés</string>
-    <string name="storage_uncompress">Kicsomagolás</string>
-    <string name="storage_compressed">Tömörítve, indításkor kicsomagolódik</string>
-    <string name="storage_compressing">%1$s tömörítése… %2$d%%</string>
-    <string name="storage_uncompressing">%1$s kicsomagolása… %2$d%%</string>
-    <string name="storage_unpack_no_space">Nincs elég szabad hely: a kicsomagoláshoz körülbelül %1$s kell</string>
-    <string name="storage_compress_saved">Egy mentett állapot használja a játék fájljait. Tömörítés előtt töltsd be vagy töröld.</string>
-    <string name="storage_compress_native">A(z) %1$s ARM-es változata DroidDeck nélkül indul, így nem tudná kicsomagolni magát. Tömörítetlen marad.</string>
     <string name="storage_games_note">Az eltávolítás megnyitja a Steam ablakát, hogy a Steam nyilvántartsa. A játék SD-kártyára mozgatásához használd a Steam › Beállítások › Tárhely menüpontot.</string>
     <string name="storage_uninstall_title">Eltávolítod ezt: %1$s?</string>
     <string name="storage_uninstall_body">A Steam megnyílik és megerősítést kér. Ez felszabadítja a játék %1$s-ját. A prefix a maradványok takarításáig megmarad, a Steam Cloud mentések pedig a fiókodban maradnak.</string>

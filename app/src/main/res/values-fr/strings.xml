@@ -3481,7 +3481,11 @@
     <string name="storage_droiddeck_uses">DroidDeck utilise %1$s. Mesuré le %2$s.</string>
     <string name="storage_rescanning">nouvelle mesure…</string>
     <string name="storage_other_apps">Autres applications Android</string>
-    <string name="storage_safe_now">Libérable maintenant</string>
+    <string name="storage_safe_now">Espace potentiellement libérable</string>
+    <string name="storage_safe_hint_protected">L’estimation exclut les préfixes de jeux restants protégés ; la fenêtre de nettoyage indique ce qui peut être libéré lorsque la protection est activée.</string>
+    <string name="storage_keep_game_files">Conserver les fichiers de jeu locaux</string>
+    <string name="storage_keep_game_files_detail">Ignore les préfixes de jeux restants et les caches de shaders. Désactivez cette option pour les inclure dans le nettoyage.</string>
+    <string name="storage_only_game_files">Il ne reste que des fichiers de jeu protégés.</string>
     <string name="storage_safe_hint">Environnements d\'exécution inutilisés, résidus, anciens journaux</string>
     <string name="storage_clean_up">Nettoyer…</string>
     <string name="storage_session_running">Arrêtez la session pour nettoyer ou supprimer quoi que ce soit. Les tailles restent affichées.</string>
@@ -3560,14 +3564,6 @@
     <string name="storage_never_played">Jamais joué</string>
     <string name="storage_game_parts">Jeu %1$s · données %2$s</string>
     <string name="storage_uninstall">Désinstaller</string>
-    <string name="storage_compress">Compresser</string>
-    <string name="storage_uncompress">Décompresser</string>
-    <string name="storage_compressed">Compressé, se décompresse au lancement</string>
-    <string name="storage_compressing">Compression de %1$s… %2$d%%</string>
-    <string name="storage_uncompressing">Décompression de %1$s… %2$d%%</string>
-    <string name="storage_unpack_no_space">Espace libre insuffisant : la décompression nécessite environ %1$s</string>
-    <string name="storage_compress_saved">Un état sauvegardé utilise les fichiers de ce jeu. Chargez-le ou supprimez-le avant de compresser.</string>
-    <string name="storage_compress_native">%1$s a une version ARM qui démarre sans DroidDeck et ne pourrait donc pas se décompresser. Il reste non compressé.</string>
     <string name="storage_games_note">Désinstaller ouvre la boîte de dialogue de Steam pour que Steam en tienne compte. Pour déplacer un jeu sur la carte SD, utilisez Steam › Paramètres › Stockage.</string>
     <string name="storage_uninstall_title">Désinstaller %1$s ?</string>
     <string name="storage_uninstall_body">Steam s\'ouvre et vous demande de confirmer. Cela libère les %1$s du jeu. Son préfixe reste jusqu\'au nettoyage des résidus, et les sauvegardes Steam Cloud restent dans votre compte.</string>

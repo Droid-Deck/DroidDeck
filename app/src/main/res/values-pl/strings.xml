@@ -3513,7 +3513,11 @@
     <string name="storage_droiddeck_uses">DroidDeck używa %1$s. Zmierzono o %2$s.</string>
     <string name="storage_rescanning">mierzenie ponownie…</string>
     <string name="storage_other_apps">Inne aplikacje Android</string>
-    <string name="storage_safe_now">Do zwolnienia teraz</string>
+    <string name="storage_safe_now">Potencjalne miejsce do zwolnienia</string>
+    <string name="storage_safe_hint_protected">Szacunek nie obejmuje chronionych pozostałości prefiksów gier; okno czyszczenia pokazuje, co można zwolnić przy włączonej ochronie.</string>
+    <string name="storage_keep_game_files">Zachowaj lokalne pliki gier</string>
+    <string name="storage_keep_game_files_detail">Pomija pozostałości prefiksów gier i pamięci podręczne shaderów. Wyłącz, aby uwzględnić je w czyszczeniu.</string>
+    <string name="storage_only_game_files">Pozostały tylko chronione pliki gier.</string>
     <string name="storage_safe_hint">Nieużywane środowiska, pozostałości, stare logi</string>
     <string name="storage_clean_up">Czyszczenie…</string>
     <string name="storage_session_running">Zatrzymaj sesję, aby wyczyścić lub coś usunąć. Rozmiary pozostają widoczne.</string>
@@ -3592,14 +3596,6 @@
     <string name="storage_never_played">Nigdy nie grana</string>
     <string name="storage_game_parts">Gra %1$s · dane %2$s</string>
     <string name="storage_uninstall">Odinstaluj</string>
-    <string name="storage_compress">Spakuj</string>
-    <string name="storage_uncompress">Rozpakuj</string>
-    <string name="storage_compressed">Spakowane, rozpakuje się po uruchomieniu</string>
-    <string name="storage_compressing">Pakowanie: %1$s… %2$d%%</string>
-    <string name="storage_uncompressing">Rozpakowywanie: %1$s… %2$d%%</string>
-    <string name="storage_unpack_no_space">Za mało wolnego miejsca: rozpakowanie wymaga około %1$s</string>
-    <string name="storage_compress_saved">Zapisany stan używa plików tej gry. Wczytaj go lub usuń przed kompresją.</string>
-    <string name="storage_compress_native">%1$s ma wersję ARM uruchamianą bez DroidDecka, więc nie mogłaby się sama rozpakować. Pozostaje nieskompresowana.</string>
     <string name="storage_games_note">Odinstalowanie otwiera okno Steam, żeby Steam to zarejestrował. Aby przenieść grę na kartę SD, użyj Steam › Ustawienia › Pamięć.</string>
     <string name="storage_uninstall_title">Odinstalować %1$s?</string>
     <string name="storage_uninstall_body">Steam otworzy się i poprosi o potwierdzenie. To zwolni %1$s gry. Prefiks zostanie do czasu wyczyszczenia pozostałości, a zapisy Steam Cloud pozostaną na koncie.</string>
