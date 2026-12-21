@@ -1,5 +1,6 @@
 package com.droiddeck.launcher.stores.xbox
 
+import com.droiddeck.launcher.stores.StoreAccounts
 import org.junit.Assert.*
 import org.junit.Test
 import java.io.Closeable
@@ -104,5 +105,36 @@ class XboxLaunchLeasesTest {
         assertFalse(leases.valid(token, "game", "account", "session", suspended = true))
         assertThrows(IllegalStateException::class.java) { combined.close() }
         assertEquals(listOf("second", "first"), events)
+    }
+    @Test fun temporaryCredentialOutagePreservesBoundedRecoveryWindowUntilVerifiedOrExpired() {
+        val token = launch()
+        assertTrue(leases.renew(token, "game", StoreAccounts.AccountState.SignedIn("account"), "session"))
+
+        time = 30_000
+        leases.stale(StoreAccounts.AccountState.Unavailable, "session", suspended = false).forEach { it.close() }
+        assertEquals(0, closed)
+        assertTrue(leases.renew(token, "game", StoreAccounts.AccountState.Unavailable, "session"))
+
+        time = 59_999
+        leases.stale(StoreAccounts.AccountState.Unavailable, "session", suspended = false).forEach { it.close() }
+        assertEquals(0, closed)
+        assertTrue(leases.renew(token, "game", StoreAccounts.AccountState.SignedIn("account"), "session"))
+
+        time = 90_000
+        assertTrue(leases.renew(token, "game", StoreAccounts.AccountState.Unavailable, "session"))
+        time = 119_999
+        leases.stale(StoreAccounts.AccountState.Unavailable, "session", suspended = true).forEach { it.close() }
+        assertEquals(0, closed)
+
+        time = 180_000
+        assertFalse(leases.renew(token, "game", StoreAccounts.AccountState.Unavailable, "session"))
+        leases.stale(StoreAccounts.AccountState.Unavailable, "session", suspended = false).forEach { it.close() }
+        assertEquals(1, closed)
+        assertFalse(leases.active("game"))
+
+        val next = launch()
+        assertFalse(leases.renew(next, "game", StoreAccounts.AccountState.SignedOut, "session"))
+        leases.stale(StoreAccounts.AccountState.SignedOut, "session", suspended = false).forEach { it.close() }
+        assertEquals(2, closed)
     }
 }

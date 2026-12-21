@@ -12,6 +12,8 @@ import java.util.concurrent.Future
 import java.util.concurrent.ScheduledExecutorService
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.locks.ReentrantLock
+import kotlin.concurrent.withLock
 
 internal class XboxTitlePresence(
     private val current: () -> Boolean = { true },
@@ -28,16 +30,98 @@ internal class XboxTitlePresence(
     private val now: () -> Long = { android.os.SystemClock.uptimeMillis() },
     private val wallNow: () -> Long = { System.currentTimeMillis() },
     private val watchdogIntervalMs: Long = 1_000L,
+    private val coordinator: Coordinator = Coordinator(),
+    private val deleteMaxAttempts: Int = DELETE_MAX_ATTEMPTS,
+    private val deleteRetryDelayMs: Long = DELETE_RETRY_DELAY_MS,
+    private val deleteMaxRetryDelayMs: Long = DELETE_MAX_RETRY_DELAY_MS,
 ) {
     internal enum class Lifecycle { ACTIVE, UNAVAILABLE, REVOKED }
 
     internal data class HttpResult(val status: Int, val retryAfter: String? = null)
+
+    internal class Coordinator {
+        private class Lane(val executor: ExecutorService, var pending: Int = 0)
+
+        private val lock = ReentrantLock()
+        private val epochChanged = lock.newCondition()
+        private var nextEpoch = 0L
+        private val currentEpochs = HashMap<String, Long>()
+        private val lanes = HashMap<String, Lane>()
+
+        fun claim(user: String): Long = lock.withLock {
+            val epoch = ++nextEpoch
+            currentEpochs[user] = epoch
+            epochChanged.signalAll()
+            epoch
+        }
+
+        fun isCurrent(user: String, epoch: Long): Boolean = lock.withLock {
+            currentEpochs[user] == epoch
+        }
+
+        fun waitWhileCurrent(user: String, epoch: Long, delayMs: Long): Boolean {
+            if (delayMs <= 0L) return isCurrent(user, epoch)
+            var remainingNs = TimeUnit.MILLISECONDS.toNanos(delayMs)
+            lock.withLock {
+                while (currentEpochs[user] == epoch) {
+                    if (remainingNs <= 0L) return true
+                    remainingNs = try {
+                        epochChanged.awaitNanos(remainingNs)
+                    } catch (_: InterruptedException) {
+                        Thread.currentThread().interrupt()
+                        return false
+                    }
+                }
+                return false
+            }
+        }
+
+        fun submit(user: String, task: () -> Unit): CompletableFuture<Unit> {
+            val done = CompletableFuture<Unit>()
+            lock.withLock {
+                val lane = lanes.getOrPut(user) {
+                    Lane(
+                        Executors.newSingleThreadExecutor { runnable ->
+                            Thread(runnable, "xbox-presence-http").apply { isDaemon = true }
+                        },
+                    )
+                }
+                lane.pending++
+                try {
+                    lane.executor.execute {
+                        try {
+                            task()
+                        } finally {
+                            lock.withLock {
+                                lane.pending--
+                                if (lane.pending == 0 && lanes[user] === lane) {
+                                    lanes.remove(user)
+                                    runCatching { lane.executor.shutdown() }
+                                }
+                            }
+                            done.complete(Unit)
+                        }
+                    }
+                } catch (t: Throwable) {
+                    lane.pending--
+                    if (lane.pending == 0 && lanes[user] === lane) {
+                        lanes.remove(user)
+                        runCatching { lane.executor.shutdown() }
+                    }
+                    done.complete(Unit)
+                    throw t
+                }
+            }
+            return done
+        }
+    }
 
     private data class Credentials(val user: String, val authorization: String, val post: String, val remove: String)
 
     private val lock = Any()
     private var credentials: Credentials? = null
     private var user: String? = null
+    private var epoch = 0L
     private var lastSeen = 0L
     private var nextAttempt = 0L
     private var sent = false
@@ -45,7 +129,6 @@ internal class XboxTitlePresence(
     private var retiring = false
     private var postInFlight = false
     private var activeCancel: (() -> Unit)? = null
-    private var httpExecutor: ExecutorService? = null
     private var watchdogExecutor: ScheduledExecutorService? = null
     private var closing: CompletableFuture<Unit>? = null
 
@@ -68,6 +151,9 @@ internal class XboxTitlePresence(
             this.user = user
             this.credentials = creds
             this.lastSeen = currentTime
+            if (retiring || epoch == 0L || !coordinator.isCurrent(user, epoch)) {
+                epoch = coordinator.claim(user)
+            }
             ensureWatchdogLocked()
             if (!retiring && !postInFlight && currentTime >= nextAttempt) {
                 schedulePostLocked(creds, currentTime)
@@ -77,17 +163,16 @@ internal class XboxTitlePresence(
     }
 
     private fun schedulePostLocked(creds: Credentials, currentTime: Long) {
-        val exec = ensureHttpExecutorLocked()
+        val postEpoch = epoch
         nextAttempt = currentTime + MIN_REFRESH_MS
         postInFlight = true
         sent = true
-        exec.execute { sendPost(creds) }
-    }
-
-    private fun ensureHttpExecutorLocked(): ExecutorService {
-        return httpExecutor ?: Executors.newSingleThreadExecutor { runnable ->
-            Thread(runnable, "xbox-presence-http").apply { isDaemon = true }
-        }.also { httpExecutor = it }
+        try {
+            coordinator.submit(creds.user) { sendPost(creds, postEpoch) }
+        } catch (_: Throwable) {
+            postInFlight = false
+            nextAttempt = 0L
+        }
     }
 
     private fun ensureWatchdogLocked() {
@@ -120,10 +205,10 @@ internal class XboxTitlePresence(
         else runCatching { cancel?.invoke() }
     }
 
-    private fun sendPost(creds: Credentials) {
+    private fun sendPost(creds: Credentials, postEpoch: Long) {
         try {
             val state = synchronized(lock) {
-                if (closed || retiring) return
+                if (closed || retiring || !coordinator.isCurrent(creds.user, postEpoch)) return
                 lifecycle()
             }
             if (state != Lifecycle.ACTIVE) {
@@ -151,6 +236,25 @@ internal class XboxTitlePresence(
                 activeCancel = null
                 postInFlight = false
             }
+        }
+    }
+
+    private fun sendDeleteWithRetry(creds: Credentials, deleteEpoch: Long) {
+        val attempts = deleteMaxAttempts.coerceAtLeast(1)
+        for (attempt in 1..attempts) {
+            if (!coordinator.isCurrent(creds.user, deleteEpoch)) return
+            val result = send("DELETE", creds, abortable = false)
+            if (result != null && result.status in DELETE_OK) return
+            if (result != null && result.status in 400..499 && result.status != 408 && result.status != 429) return
+            if (attempt >= attempts) return
+            val delayMs = if (result?.status == 429) {
+                val retryAfterMs = parseRetryAfterMs(result.retryAfter, wallNow())
+                if (retryAfterMs > deleteMaxRetryDelayMs) return
+                maxOf(deleteRetryDelayMs, retryAfterMs)
+            } else {
+                deleteRetryDelayMs * attempt
+            }
+            if (!coordinator.waitWhileCurrent(creds.user, deleteEpoch, delayMs)) return
         }
     }
 
@@ -188,16 +292,17 @@ internal class XboxTitlePresence(
     private fun retireLocked(): (() -> Unit)? {
         val creds = credentials
         val wasSent = sent
+        val deleteEpoch = epoch
         val cancel = activeCancel
         credentials = null
         sent = false
-        val exec = if (wasSent && creds != null) ensureHttpExecutorLocked() else httpExecutor
-        if (exec == null) return cancel
+        val currentUser = creds?.user ?: user ?: return cancel
+        if (!wasSent && !postInFlight) return cancel
         retiring = true
         try {
-            exec.execute {
+            coordinator.submit(currentUser) {
                 try {
-                    if (wasSent && creds != null) send("DELETE", creds, abortable = false)
+                    if (wasSent && creds != null) sendDeleteWithRetry(creds, deleteEpoch)
                 } finally {
                     synchronized(lock) {
                         retiring = false
@@ -223,11 +328,11 @@ internal class XboxTitlePresence(
             val future: Future<Unit> = synchronized(lock) {
                 if (closed) {
                     closing ?: return true
+                } else if (!postInFlight && !retiring) {
+                    return true
                 } else {
-                    val exec = httpExecutor ?: return true
-                    CompletableFuture<Unit>().also { done ->
-                        exec.execute { done.complete(Unit) }
-                    }
+                    val currentUser = user ?: return true
+                    coordinator.submit(currentUser) {}
                 }
             }
             if (runCatching { future.get(remainingMs, TimeUnit.MILLISECONDS); true }.isFailure) return false
@@ -246,32 +351,25 @@ internal class XboxTitlePresence(
             closed = true
             val creds = credentials
             val wasSent = sent
+            val deleteEpoch = epoch
+            val currentUser = creds?.user ?: user
             cancel = activeCancel
             watch = watchdogExecutor
-            val exec = if (wasSent && creds != null) ensureHttpExecutorLocked() else httpExecutor
             credentials = null
             sent = false
             watchdogExecutor = null
-            httpExecutor = null
-            done = CompletableFuture()
-            closing = done
-            if (exec == null) {
-                done.complete(Unit)
+            done = if (currentUser == null || (!wasSent && !postInFlight && !retiring)) {
+                CompletableFuture.completedFuture(Unit)
             } else {
                 try {
-                    exec.execute {
-                        try {
-                            if (wasSent && creds != null) send("DELETE", creds, abortable = false)
-                        } finally {
-                            done.complete(Unit)
-                        }
+                    coordinator.submit(currentUser) {
+                        if (wasSent && creds != null) sendDeleteWithRetry(creds, deleteEpoch)
                     }
                 } catch (_: Throwable) {
-                    done.complete(Unit)
-                } finally {
-                    runCatching { exec.shutdown() }
+                    CompletableFuture.completedFuture(Unit)
                 }
             }
+            closing = done
         }
         runCatching { watch?.shutdownNow() }
         runCatching { cancel?.invoke() }
@@ -292,6 +390,9 @@ internal class XboxTitlePresence(
         private const val THROTTLE_MIN_MS = 300_000L
         private const val THROTTLE_MAX_MS = 86_400_000L
         private const val SERVER_ERROR_BACKOFF_MS = 60_000L
+        private const val DELETE_MAX_ATTEMPTS = 3
+        private const val DELETE_RETRY_DELAY_MS = 2_000L
+        private const val DELETE_MAX_RETRY_DELAY_MS = 10_000L
         private val POST_OK = setOf(200, 201)
         private val DELETE_OK = setOf(200, 204, 404)
         private val XUID_PATTERN = Regex("^[1-9][0-9]{0,19}$")

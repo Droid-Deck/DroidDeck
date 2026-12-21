@@ -224,6 +224,7 @@ class XboxTitlePresenceTest {
             },
             now = { time.get() },
             watchdogIntervalMs = 0L,
+            deleteRetryDelayMs = 0L,
         )
         assertTrue(presence.accept("42", auth, postSig, removeSig))
         assertTrue(presence.awaitIdle())
@@ -252,7 +253,8 @@ class XboxTitlePresenceTest {
         assertEquals(3, calls.size)
 
         presence.stop()
-        assertEquals(4, calls.size)
+        assertEquals(6, calls.size)
+        assertEquals(listOf("POST", "POST", "POST", "DELETE", "DELETE", "DELETE"), calls.map { it.method })
         val joined = logs.joinToString("\n")
         assertFalse(joined.contains("secret-token"))
         assertFalse(joined.contains("synthetic-account"))
@@ -684,6 +686,180 @@ class XboxTitlePresenceTest {
             bridge.stopAndAwait()
         }
         assertEquals(listOf("POST", "DELETE"), methods)
+    }
+
+    @Test fun retriesUnconfirmedDeleteUpToBoundAndStopsOnPermanentClientError() {
+        val deleteAttempts = AtomicInteger(0)
+        val transientMethods = Collections.synchronizedList(ArrayList<String>())
+        val transient = XboxTitlePresence(
+            current = { true },
+            request = { _, method, _, _, _ ->
+                transientMethods.add(method)
+                if (method == "DELETE") {
+                    when (deleteAttempts.incrementAndGet()) {
+                        1 -> XboxTitlePresence.HttpResult(503)
+                        2 -> throw java.io.IOException("network down")
+                        else -> XboxTitlePresence.HttpResult(204)
+                    }
+                } else {
+                    XboxTitlePresence.HttpResult(200)
+                }
+            },
+            now = { 1_000L },
+            watchdogIntervalMs = 0L,
+            deleteRetryDelayMs = 0L,
+        )
+        assertTrue(transient.accept("42", auth, postSig, removeSig))
+        assertTrue(transient.awaitIdle())
+        transient.stop()
+        assertEquals(listOf("POST", "DELETE", "DELETE", "DELETE"), transientMethods)
+
+        val permanentMethods = Collections.synchronizedList(ArrayList<String>())
+        val permanent = XboxTitlePresence(
+            current = { true },
+            request = { _, method, _, _, _ ->
+                permanentMethods.add(method)
+                XboxTitlePresence.HttpResult(if (method == "POST") 200 else 403)
+            },
+            now = { 1_000L },
+            watchdogIntervalMs = 0L,
+            deleteRetryDelayMs = 0L,
+        )
+        assertTrue(permanent.accept("42", auth, postSig, removeSig))
+        assertTrue(permanent.awaitIdle())
+        permanent.stop()
+        assertEquals(listOf("POST", "DELETE"), permanentMethods)
+    }
+
+    @Test fun rapidRelaunchCancelsPredecessorDeleteRetryAndOrdersPostAfterInFlightDelete() {
+        val coordinator = XboxTitlePresence.Coordinator()
+        val firstDeleteStarted = CountDownLatch(1)
+        val releaseFirstDelete = CountDownLatch(1)
+        val events = Collections.synchronizedList(ArrayList<String>())
+        val launchA = XboxTitlePresence(
+            current = { true },
+            request = { _, method, headers, _, _ ->
+                events.add("A:$method:${headers["Signature"]}")
+                if (method == "DELETE") {
+                    firstDeleteStarted.countDown()
+                    releaseFirstDelete.await()
+                    XboxTitlePresence.HttpResult(503)
+                } else {
+                    XboxTitlePresence.HttpResult(200)
+                }
+            },
+            now = { 1_000L },
+            watchdogIntervalMs = 0L,
+            coordinator = coordinator,
+            deleteRetryDelayMs = 30_000L,
+        )
+        val nextPost = "C".repeat(102) + "=="
+        val nextRemove = "D".repeat(102) + "=="
+        val secondDeleteStarted = CountDownLatch(1)
+        val launchB = XboxTitlePresence(
+            current = { true },
+            request = { _, method, headers, _, _ ->
+                events.add("B:$method:${headers["Signature"]}")
+                if (method == "DELETE") {
+                    secondDeleteStarted.countDown()
+                    XboxTitlePresence.HttpResult(503)
+                } else {
+                    XboxTitlePresence.HttpResult(200)
+                }
+            },
+            now = { 2_000L },
+            watchdogIntervalMs = 0L,
+            coordinator = coordinator,
+            deleteRetryDelayMs = 30_000L,
+        )
+        val thirdPost = "E".repeat(102) + "=="
+        val thirdRemove = "F".repeat(102) + "=="
+        val launchC = XboxTitlePresence(
+            current = { true },
+            request = { _, method, headers, _, _ ->
+                events.add("C:$method:${headers["Signature"]}")
+                XboxTitlePresence.HttpResult(if (method == "POST") 200 else 204)
+            },
+            now = { 3_000L },
+            watchdogIntervalMs = 0L,
+            coordinator = coordinator,
+            deleteRetryDelayMs = 0L,
+        )
+        try {
+            assertTrue(launchA.accept("42", auth, postSig, removeSig))
+            assertTrue(launchA.awaitIdle())
+
+            val stopA = launchA.stopAsync()
+            assertTrue(firstDeleteStarted.await(3, TimeUnit.SECONDS))
+
+            assertTrue(launchB.accept("42", auth, nextPost, nextRemove))
+            releaseFirstDelete.countDown()
+            stopA.get(3, TimeUnit.SECONDS)
+            assertTrue(launchB.awaitIdle())
+            assertEquals(
+                listOf("A:POST:$postSig", "A:DELETE:$removeSig", "B:POST:$nextPost"),
+                events,
+            )
+
+            val stopB = launchB.stopAsync()
+            assertTrue(secondDeleteStarted.await(3, TimeUnit.SECONDS))
+
+            assertTrue(launchC.accept("42", auth, thirdPost, thirdRemove))
+            stopB.get(3, TimeUnit.SECONDS)
+            assertTrue(launchC.awaitIdle())
+            assertEquals(
+                listOf(
+                    "A:POST:$postSig",
+                    "A:DELETE:$removeSig",
+                    "B:POST:$nextPost",
+                    "B:DELETE:$nextRemove",
+                    "C:POST:$thirdPost",
+                ),
+                events,
+            )
+        } finally {
+            releaseFirstDelete.countDown()
+            launchA.stop()
+            launchB.stop()
+            launchC.stop()
+        }
+    }
+
+    @Test fun inactivityRetirementRetryAbortsImmediatelyWhenHeartbeatResumes() {
+        val time = AtomicLong(1_000L)
+        val deleteFailed = CountDownLatch(1)
+        val methods = Collections.synchronizedList(ArrayList<String>())
+        val presence = XboxTitlePresence(
+            current = { true },
+            request = { _, method, _, _, _ ->
+                methods.add(method)
+                if (method == "DELETE" && methods.size == 2) {
+                    deleteFailed.countDown()
+                    XboxTitlePresence.HttpResult(503)
+                } else {
+                    XboxTitlePresence.HttpResult(if (method == "POST") 200 else 204)
+                }
+            },
+            now = { time.get() },
+            watchdogIntervalMs = 0L,
+            deleteRetryDelayMs = 30_000L,
+        )
+        try {
+            assertTrue(presence.accept("42", auth, postSig, removeSig))
+            assertTrue(presence.awaitIdle())
+
+            time.addAndGet(90_000L)
+            presence.watchTick()
+            assertTrue(deleteFailed.await(3, TimeUnit.SECONDS))
+
+            val nextPost = "C".repeat(102) + "=="
+            val nextRemove = "D".repeat(102) + "=="
+            assertTrue(presence.accept("42", auth, nextPost, nextRemove))
+            assertTrue(presence.awaitIdle(3_000L))
+            assertEquals(listOf("POST", "DELETE", "POST"), methods)
+        } finally {
+            presence.stop()
+        }
     }
 
     @Test fun runtimePresenceLifecycleUsesAccountSnapshot() {

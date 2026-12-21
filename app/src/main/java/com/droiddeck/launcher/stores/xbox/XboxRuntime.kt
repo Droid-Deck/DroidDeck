@@ -15,10 +15,11 @@ internal object XboxRuntime {
     private var generation = 0L
     private val views = XboxLaunchViews()
     private val launches = XboxLaunchLeases { android.os.SystemClock.uptimeMillis() }
+    private val presenceCoordinator = XboxTitlePresence.Coordinator()
     fun isActive(id: String): Boolean = launches.active(id)
     fun released(token: String) { runCatching { launches.release(token)?.close() } }
     fun renew(app: Context, id: String, token: String): Boolean = launches.renew(token, id,
-        StoreAccounts.signedInAs(app, Store.XBOX), SessionState.sessionId.takeIf { SessionState.running })
+        StoreAccounts.accountState(app, Store.XBOX), SessionState.sessionId.takeIf { SessionState.running })
 
     private data class Authorization(val account: String, val token: String, val runtime: Long, val credentials: String)
 
@@ -30,13 +31,17 @@ internal object XboxRuntime {
             StoreGameSidecar.read(folder)?.takeIf { it.store == Store.XBOX && it.id == id && it.isInstalled }?.let { folder to it }
         }.firstOrNull() ?: error("Xbox game is not installed")
         val (account, token, current, credentials) = XboxCredentials.lifecycle(app) { epoch ->
-            val account = StoreAccounts.signedInAs(app, Store.XBOX) ?: error("Sign in to Xbox before playing")
+            val account = when (val state = StoreAccounts.accountState(app, Store.XBOX)) {
+                is StoreAccounts.AccountState.SignedIn -> state.name
+                StoreAccounts.AccountState.Unavailable -> error("Xbox sign-in is temporarily unavailable")
+                StoreAccounts.AccountState.SignedOut -> error("Sign in to Xbox before playing")
+            }
             synchronized(state) { Authorization(account, launches.begin(id, account, session), generation, epoch) }
         }
         Thread({
             while (isActive(id)) {
                 Thread.sleep(10_000)
-                launches.stale(StoreAccounts.signedInAs(app, Store.XBOX), SessionState.sessionId.takeIf { SessionState.running },
+                launches.stale(StoreAccounts.accountState(app, Store.XBOX), SessionState.sessionId.takeIf { SessionState.running },
                     SessionState.suspended).forEach { runCatching { it.close() } }
             }
         }, "xbox-launch-expiry").start()
@@ -75,7 +80,12 @@ internal object XboxRuntime {
                 }
                 val report: (String) -> Unit = { line -> StoresState.logLine("Xbox: $line") }
                 runCatching {
-                    val presence = XboxTitlePresence(lifecycle = lifecycle, suspended = { SessionState.suspended }, report = report)
+                    val presence = XboxTitlePresence(
+                        lifecycle = lifecycle,
+                        suspended = { SessionState.suspended },
+                        report = report,
+                        coordinator = presenceCoordinator,
+                    )
                     XboxPresenceBridge(titleId, { lifecycle() != XboxTitlePresence.Lifecycle.REVOKED }, presence)
                 }.onFailure { error ->
                     runCatching {
