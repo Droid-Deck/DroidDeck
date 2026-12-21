@@ -360,6 +360,19 @@ class NativeCompatibilityTest(unittest.TestCase):
         self.assertEqual(self.route("10150", *args).stdout.strip(), "droiddeck-proton")
         self.assertEqual(self.route("10150", "getcompatpath", "p").stdout.strip(), "droiddeck-proton")
 
+    def test_invalid_effective_driver_falls_back_before_creating_state(self):
+        runner = runpy.run_path(str(SOURCE / "droiddeck-native-run"))
+        wrapper = self.tool.parent / "DroidDeck-Proton-11/droiddeck-proton-wrap"
+        args = ["waitforexitandrun", str(self.exe), "--keep", "two words"]
+        runner["resolve_launch"] = lambda original: ("10150", self.pkg, {"direct_vulkan": True}, {})
+        runner["direct_vulkan"] = lambda env, check=False: (_ for _ in ()).throw(
+            ValueError("invalid per-game driver"))
+        runner["proton"] = lambda tools: wrapper
+        with mock.patch("os.execv") as execute:
+            runner["main"](args)
+        execute.assert_called_once_with(wrapper, [str(wrapper), *args])
+        self.assertFalse((self.home / ".local/share/droiddeck-native").exists())
+
     def test_prepare_copies_assets_and_never_writes_through_to_steam(self):
         source = self.game / "movie.rcf"
         source.write_bytes(b"Steam-owned data")
