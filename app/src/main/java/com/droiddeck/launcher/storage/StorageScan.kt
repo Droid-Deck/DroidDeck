@@ -358,16 +358,19 @@ object StorageScan {
         )
 
         // Surface parked directories from failed tool purges so a later scan can retry them.
-        val pendingRoots = (listOf(steamRoot) + libs.map { File(it.root, "steamapps") } + libs.map { File(it.data, "steamapps") })
+        val pendingRoots = (listOf(steamRoot, rootfs) + libs.map { File(it.root, "steamapps") } + libs.map { File(it.data, "steamapps") })
             .distinctBy { it.absolutePath }
             .map { File(it, ".droiddeck-removing") }
         for (pendingRoot in pendingRoots) {
             pendingRoot.listFiles().orEmpty().filter { it.isDirectory }.forEach { pending ->
-                val key = "pending-removal:" + pending.absolutePath
-                tools.putIfAbsent(key, ToolUsage(
-                    key, "Pending removal: " + pending.name, walker.measure(pending), ToolState.UNUSED,
-                    ToolReason.CUSTOM, 0, false, emptyList(), listOf(pending),
-                ))
+                val marker = File(pendingRoot, ".droiddeck-pending-${pending.name}")
+                if (runCatching { marker.readText() == "v1:${pending.absolutePath}" }.getOrDefault(false)) {
+                    val key = "pending-removal:" + pending.absolutePath
+                    tools.putIfAbsent(key, ToolUsage(
+                        key, "Pending removal: " + pending.name, walker.measure(pending), ToolState.UNUSED,
+                        ToolReason.CUSTOM, 0, false, emptyList(), listOf(pending),
+                    ))
+                }
             }
         }
 
@@ -497,9 +500,15 @@ object StorageScan {
         val privateRoots = File(files, "steam-libraries").listFiles().orEmpty().filter { it.isDirectory }
         fun m(file: File): Long = if (file.exists()) walker.measure(file) else 0
         fun inApps(name: String): Long = apps.sumOf { m(File(it, name)) }
-        val toolDirs = tools.values.flatMap { it.dirs }.distinctBy { it.path }
+        val pendingToolDirs = tools.values.filter { it.key.startsWith("pending-removal:") }.flatMap { it.dirs }.distinctBy { it.path }
+        val toolDirs = tools.values.filterNot { it.key.startsWith("pending-removal:") }.flatMap { it.dirs }.distinctBy { it.path }
         val toolsInApps = toolDirs.filter { d -> apps.any { d.path.startsWith(it.path + "/") } }.sumOf { walker.known[it.path] ?: 0 }
         val toolsPrivate = toolDirs.filter { d -> privateRoots.any { d.path.startsWith(it.path + "/") } }.sumOf { walker.known[it.path] ?: 0 }
+        val pendingInApps = pendingToolDirs.filter { d -> apps.any { d.path.startsWith(it.path + "/") } }.sumOf { walker.known[it.path] ?: 0 }
+        val pendingPrivate = pendingToolDirs.filter { d -> privateRoots.any { d.path.startsWith(it.path + "/") } }.sumOf { walker.known[it.path] ?: 0 }
+        val pendingOther = pendingToolDirs.filterNot { d -> apps.any { d.path.startsWith(it.path + "/") } || privateRoots.any { d.path.startsWith(it.path + "/") } }
+            .sumOf { walker.known[it.path] ?: 0 }
+        val pendingInRootfs = pendingToolDirs.filter { it.path.startsWith(rootfs.path + "/") }.sumOf { walker.known[it.path] ?: 0 }
         val compatTools = clientRoots.sumOf { m(File(it, "compatibilitytools.d")) }
         val installs = inApps("common") + inApps("downloading") + inApps("temp")
         val privatePrefixes = privateRoots.sumOf { m(File(it, "steamapps/compatdata")) }
@@ -515,7 +524,7 @@ object StorageScan {
         val checkouts = SystemCaches.checkouts(rootfs).map { CheckoutUsage(it, walker.measure(it)) }.sortedByDescending { it.bytes }
         val privateBytes = privateRoots.sumOf { m(it) }
         val system = rootfsBytes - installs - inApps("compatdata") - inApps("shadercache") - workshop -
-            compatTools - stores - flatpak - steamVrBytes
+            compatTools - stores - flatpak - steamVrBytes - pendingInRootfs
         val componentBytes = m(componentsDir)
         val droiddeck = m(files) + m(context.cacheDir) - rootfsBytes - privateBytes - componentBytes +
             (privateBytes - toolsPrivate - privatePrefixes - privateShaders)
@@ -527,7 +536,7 @@ object StorageScan {
             mapOf(
                 Bucket.GAMES to (installs - toolsInApps).coerceAtLeast(0),
                 Bucket.GAME_DATA to (prefixes + shaders + workshop),
-                Bucket.TOOLS to toolsInApps + toolsPrivate + compatTools + steamVrBytes,
+                Bucket.TOOLS to toolsInApps + toolsPrivate + pendingInApps + pendingPrivate + pendingOther + compatTools + steamVrBytes,
                 Bucket.COMPONENTS to componentBytes,
                 Bucket.STORES to stores,
                 Bucket.DESKTOP to flatpak,
