@@ -36,11 +36,12 @@ int main() {
 
     assert(touch_click_tap_down(tap, 272, 10, 100 * MS, 50.0, 60.0, true) == k_ulTouchClickHoverNs);
     assert(tap.bPressPending);
-    assert(!touch_click_tap_motion(tap, 55.0, 64.0));
-    assert(touch_click_tap_motion(tap, 80.0, 60.0));
+    assert(!touch_click_tap_motion(tap, 11, 55.0, 64.0));
+    assert(touch_click_tap_motion(tap, 12, 80.0, 60.0));
+    assert(tap.uTime == 12);
     assert(touch_click_tap_fire(tap, 134 * MS, &delay) == TouchClickStep::Press);
     assert(delay == 0);
-    assert(!touch_click_tap_motion(tap, 300.0, 300.0));
+    assert(!touch_click_tap_motion(tap, 13, 300.0, 300.0));
     assert(!touch_click_tap_up(tap, 400, 500 * MS, &delay));
 
     assert(touch_click_tap_down(tap, 272, 10, 100 * MS, 50.0, 60.0, true) > 0);
@@ -48,7 +49,7 @@ int main() {
     assert(delay == 0);
     assert(touch_click_tap_fire(tap, 134 * MS, &delay) == TouchClickStep::Press);
     assert(delay == k_ulTouchClickHoldNs);
-    assert(touch_click_tap_time(tap, 134 * MS) == 44);
+    assert(tap.uTime == 15);
     assert(touch_click_tap_fire(tap, 184 * MS, &delay) == TouchClickStep::Release);
     assert(touch_click_tap_fire(tap, 200 * MS, &delay) == TouchClickStep::Idle);
 
@@ -57,6 +58,12 @@ int main() {
     assert(touch_click_tap_up(tap, 30, 120 * MS, &delay));
     assert(delay == 30 * MS);
     assert(touch_click_tap_fire(tap, 150 * MS, &delay) == TouchClickStep::Release);
+
+    assert(touch_click_tap_down(tap, 272, 1, 100 * MS, 50.0, 60.0, true) > 0);
+    assert(touch_click_tap_fire(tap, 134 * MS, &delay) == TouchClickStep::Press);
+    assert(tap.uTime == 1);
+    assert(touch_click_tap_up(tap, 2, 160 * MS, &delay));
+    assert(touch_click_tap_fire(tap, 184 * MS, &delay) == TouchClickStep::Release);
 
     assert(touch_click_tap_down(tap, 273, 10, 100 * MS, 0.0, 0.0, false) == 0);
     assert(!touch_click_tap_up(tap, 90, 180 * MS, &delay));
@@ -84,7 +91,7 @@ class GamescopeTouchClickHoverTest(unittest.TestCase):
         self.assertIn("bMoved = flFromX != wlserver.mouse_surface_cursorx || flFromY != wlserver.mouse_surface_cursory;", added)
         self.assertIn("if ( !ulDelay || !touch_click_tap_arm( ulDelay ) )", added)
         self.assertIn("touch_click_tap_settle( ulNow );", added)
-        self.assertEqual(1, added.count("touch_click_tap_motion( s_TouchTap, tx, ty )"))
+        self.assertEqual(1, added.count("touch_click_tap_motion( s_TouchTap, time, tx, ty )"))
         self.assertIn("if ( bClickTouch && !touch_click_tap_up( s_TouchTap, time, get_time_in_nanos(), &ulDelay ) )", added)
 
 

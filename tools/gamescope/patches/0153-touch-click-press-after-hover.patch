@@ -1,7 +1,7 @@
 diff --git a/src/wlserver.cpp b/src/wlserver.cpp
 --- a/src/wlserver.cpp
 +++ b/src/wlserver.cpp
-@@ -3315,6 +3315,167 @@ static bool touch_click_lift( TouchClickState &state, int nTouchId )
+@@ -3315,6 +3315,160 @@ static bool touch_click_lift( TouchClickState &state, int nTouchId )
  	return !bTracked && state.nOwner < 0;
  }
  
@@ -41,7 +41,6 @@ diff --git a/src/wlserver.cpp b/src/wlserver.cpp
 +{
 +	uint32_t uButton = 0;
 +	uint32_t uTime = 0;
-+	uint64_t ulEventAt = 0;
 +	uint64_t ulPressedAt = 0;
 +	double flDownX = 0.0;
 +	double flDownY = 0.0;
@@ -54,7 +53,6 @@ diff --git a/src/wlserver.cpp b/src/wlserver.cpp
 +	tap = TouchClickTap{};
 +	tap.uButton = uButton;
 +	tap.uTime = uTime;
-+	tap.ulEventAt = ulNow;
 +	tap.flDownX = flX;
 +	tap.flDownY = flY;
 +	tap.bPressPending = bMoved;
@@ -63,8 +61,9 @@ diff --git a/src/wlserver.cpp b/src/wlserver.cpp
 +	return bMoved ? k_ulTouchClickHoverNs : 0;
 +}
 +
-+static bool touch_click_tap_motion( const TouchClickTap &tap, double flX, double flY )
++static bool touch_click_tap_motion( TouchClickTap &tap, uint32_t uTime, double flX, double flY )
 +{
++	tap.uTime = uTime;
 +	return tap.bPressPending && std::hypot( flX - tap.flDownX, flY - tap.flDownY ) > k_flTouchClickSlop;
 +}
 +
@@ -78,7 +77,6 @@ diff --git a/src/wlserver.cpp b/src/wlserver.cpp
 +{
 +	tap.bLifted = true;
 +	tap.uTime = uTime;
-+	tap.ulEventAt = ulNow;
 +	*pDelay = 0;
 +	if ( tap.bPressPending )
 +		return true;
@@ -110,11 +108,6 @@ diff --git a/src/wlserver.cpp b/src/wlserver.cpp
 +	return TouchClickStep::Idle;
 +}
 +
-+static uint32_t touch_click_tap_time( const TouchClickTap &tap, uint64_t ulNow )
-+{
-+	return tap.uTime + uint32_t( ( ulNow - tap.ulEventAt ) / 1'000'000ul );
-+}
-+
 +static TouchClickTap s_TouchTap;
 +static struct wl_event_source *s_pTouchTapTimer = nullptr;
 +
@@ -125,7 +118,7 @@ diff --git a/src/wlserver.cpp b/src/wlserver.cpp
 +		{
 +			uint64_t ulDelay = 0;
 +			const uint64_t ulNow = get_time_in_nanos();
-+			const uint32_t uTime = touch_click_tap_time( s_TouchTap, ulNow );
++			const uint32_t uTime = s_TouchTap.uTime;
 +			const uint32_t uButton = s_TouchTap.uButton;
 +			const TouchClickStep eStep = touch_click_tap_fire( s_TouchTap, ulNow, &ulDelay );
 +			if ( eStep == TouchClickStep::Press )
@@ -153,7 +146,7 @@ diff --git a/src/wlserver.cpp b/src/wlserver.cpp
 +	if ( s_pTouchTapTimer )
 +		wl_event_source_timer_update( s_pTouchTapTimer, 0 );
 +	uint64_t ulDelay = 0;
-+	const uint32_t uTime = touch_click_tap_time( s_TouchTap, ulNow );
++	const uint32_t uTime = s_TouchTap.uTime;
 +	const uint32_t uButton = s_TouchTap.uButton;
 +	TouchClickStep eStep = touch_click_tap_fire( s_TouchTap, ulNow, &ulDelay );
 +	if ( eStep == TouchClickStep::Press )
@@ -169,17 +162,17 @@ diff --git a/src/wlserver.cpp b/src/wlserver.cpp
  void wlserver_touchmotion( double x, double y, int touch_id, uint32_t time, bool bAlwaysWarpCursor, gamescope::IBackendConnector* connector )
  {
  	assert( wlserver_is_lock_held() );
-@@ -3372,6 +3533,9 @@ void wlserver_touchmotion( double x, double y, int touch_id, uint32_t time, bool
+@@ -3372,6 +3526,9 @@ void wlserver_touchmotion( double x, double y, int touch_id, uint32_t time, bool
  		{
  			g_bPendingTouchMovement = true;
  
-+			if ( touch_click_drives( s_TouchClick, touch_id ) && touch_click_tap_motion( s_TouchTap, tx, ty ) )
++			if ( touch_click_drives( s_TouchClick, touch_id ) && touch_click_tap_motion( s_TouchTap, time, tx, ty ) )
 +				touch_click_tap_settle( get_time_in_nanos() );
 +
  			wlserver_mousewarp( tx, ty, time, false, !bAlwaysWarpCursor );
  		}
  	}
-@@ -3426,18 +3590,30 @@ void wlserver_touchdown( double x, double y, int touch_id, uint32_t time, gamesc
+@@ -3426,18 +3583,30 @@ void wlserver_touchdown( double x, double y, int touch_id, uint32_t time, gamesc
  		{
  			g_bPendingTouchMovement = true;
  
@@ -212,7 +205,7 @@ diff --git a/src/wlserver.cpp b/src/wlserver.cpp
  			}
  		}
  	}
-@@ -3450,28 +3626,12 @@ void wlserver_touchup( int touch_id, uint32_t time )
+@@ -3450,28 +3619,12 @@ void wlserver_touchup( int touch_id, uint32_t time )
  	assert( wlserver_is_lock_held() );
  
  	// Release whatever the touch pressed even if its surface is gone, or the seat keeps the button down.
