@@ -290,7 +290,7 @@ class AgentTest(unittest.TestCase):
         with patch.dict(os.environ, {"XDG_RUNTIME_DIR": str(runtime)}), patch.object(
                 agent, "legacy_runtime_predates", return_value=False) as older:
             self.assertEqual(75, self.ask(req)["exitCode"])
-            older.assert_called_once_with(123, require_server=False)
+            older.assert_called_once_with(123, require_server=False, started=0)
             self.assertFalse(stopped.exists())
             older.return_value = True
             with (runtime / "droiddeck-steamvr/start.lock").open("a") as lock:
@@ -332,6 +332,27 @@ class AgentTest(unittest.TestCase):
                 (server / "stat").write_text("111 (vrserver) S " + "0 " * 18 + "1 0")
                 self.assertEqual(0, self.ask(req)["exitCode"])
                 self.assertTrue(stopped.exists())
+
+    def test_legacy_stop_recognizes_a_delayed_launch_but_not_a_replacement(self):
+        proc = self.dir / "proc"
+        pid = proc / "100"
+        pid.mkdir(parents=True)
+        stopped = self.dir / "stopped"
+        self.vr_helper('case "$1" in lifecycle) exit 2 ;; '
+                       'start) printf "DROIDDECK_VR_MENU_START_NS=%%s\\0" "$DROIDDECK_VR_MENU_START_NS" > "%s" ;; '
+                       'stop) touch "%s" ;; esac\n' % (pid / "environ", stopped))
+        original = agent.legacy_runtime_predates
+        with patch.dict(os.environ, {"XDG_RUNTIME_DIR": str(self.dir / "runtime")}), patch.object(
+                agent, "legacy_runtime_predates", side_effect=lambda stamp, **kw: original(stamp, proc, **kw)):
+            self.assertEqual(0, self.ask({"kind": "vr", "action": "start", "requestedAtNs": 100})["exitCode"])
+            req = {"kind": "vr", "action": "stop-before", "requestedAtNs": 200}
+            for name in ("vrstartup", "vrserver"):
+                (pid / "stat").write_text(f"100 ({name}) S " + "0 " * 18 + "1 0")
+                self.assertEqual(0, self.ask(req)["exitCode"])
+                stopped.unlink()
+            (pid / "environ").write_bytes(b"DROIDDECK_VR_MENU_START_NS=300\0")
+            self.assertEqual(75, self.ask(req)["exitCode"])
+            self.assertFalse(stopped.exists())
 
     def test_legacy_stop_allows_idle_and_late_compositor_but_spares_a_new_launcher(self):
         proc = self.dir / "proc"
