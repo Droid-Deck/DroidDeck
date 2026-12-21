@@ -77,13 +77,21 @@ unregister() {
     esac
 }
 
+retire_display() {
+    # Only active enables the Vulkan display stand-in. A restore retry needs the owner alone.
+    if [ -s "$state/active" ]; then
+        mv -f "$state/active" "$state/restore-owner"
+    else
+        rm -f "$state/active"
+    fi
+}
+
 unregister_if_idle() (
     flock -n 9 || exit 0
     if alive 'vrserver|vrstartup'; then exit 0; fi
     if [ -f "$state/active" ]; then
         [ -n "$(find "$state/active" -mmin +2 2>/dev/null)" ] || exit 0
-        # An XR owner can still retry preference restoration after the runtime goes idle.
-        [ -s "$state/active" ] || rm -f "$state/active"
+        if ! alive "$steamvr_processes"; then retire_display || exit 1; fi
     fi
     unregister
 ) 9>"$state/start.lock"
@@ -115,17 +123,12 @@ stop() {
     clear_idle_ipc
     unregister
     steam_ui_priority 0 || :
-    if ! restore_settings; then
-        [ "$1" = start ] || return 1
-        # A deferred preference retry must not grant permission to stop a later session.
-        if [ -s "$state/active" ]; then
-            mv -f "$state/active" "$state/restore-owner" || return 1
-        fi
+    if [ "$attempts" -ge 20 ] && { [ "$1" != start ] || alive "$runtime_processes"; }; then
+        quest_settings restore
+        return 1
     fi
-    if [ "$attempts" -ge 20 ]; then
-        [ "$1" = start ] && ! alive "$runtime_processes" || return 1
-    fi
-    rm -f "$state/active"
+    retire_display || return 1
+    restore_settings || [ "$1" = start ]
 }
 
 case "${1:-status}" in
@@ -180,7 +183,6 @@ stop|stop-android-xr|stop-before)
             started=$(cat "$state/started-ns") || exit 1
             [ "$started" -le "$2" ] || exit 0
         fi
-        if [ ! -f "$state/active" ] && ! alive "$runtime_processes"; then exit 0; fi
     fi
     if [ "$1" = stop-android-xr ]; then
         [ -n "${2:-}" ] || exit 0
@@ -214,9 +216,15 @@ start|start-android-xr)
     if [ -S "/run/droiddeck/droiddeck-xr-frames" ] && [ -z "${DROIDDECK_VR_PRESENT:-}" ]; then
         export DROIDDECK_VR_PRESENT=questwsi
     fi
-    started=$(python3 -I -c 'import time; print(time.clock_gettime_ns(time.CLOCK_BOOTTIME))') || exit 1
+    if [ "$1" = start ] && [ -n "${2:-}" ] && [ "$2" != --wait ]; then
+        case "$2" in *[!0-9]*) exit 2 ;; esac
+        started=$2
+    else
+        started=$(python3 -I -c 'import time; print(time.clock_gettime_ns(time.CLOCK_BOOTTIME))') || exit 1
+    fi
     settings_applied=0
     if [ "$1" = start-android-xr ]; then
+        retire_display || exit 1
         if ! restore_settings; then
             # Only the same presenter can reuse a validated backup and retry restoration at shutdown.
             [ "${DROIDDECK_VR_PRESENT:-}" = questwsi ] && [ -f "$backup" ] && quest_settings apply || exit 1
@@ -234,14 +242,15 @@ start|start-android-xr)
         sleep 1
     fi
     rollback_start() {
+        retire_display || return 1
         unregister
         if [ "${DROIDDECK_VR_PRESENT:-}" = questwsi ]; then
             steam_ui_priority 0 || :
             restore_settings || return 1
         fi
-        rm -f "$state/active"
     }
     trap rollback_start EXIT
+    if [ "$settings_applied" = 1 ]; then rm -f "$state/restore-owner" || exit 1; fi
     printf '%s\n' "$started" > "$state/started-ns" || exit 1
     mkdir -p "$HOME/.config/openvr" "$HOME/.config/openxr/1" "$logs" "$HOME/.local/share/Steam/config"
     python3 - "$HOME/.local/share/Steam/config/steamvr.vrsettings" <<'PY'

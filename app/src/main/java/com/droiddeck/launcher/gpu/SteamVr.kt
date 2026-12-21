@@ -38,9 +38,11 @@ object SteamVr {
         parse(AgentGuest.call(context, JSONObject().put("kind", "vr").put("action", "status"), STATUS_TIMEOUT_MS))
     }.getOrDefault(Status.UNAVAILABLE)
 
-    fun run(context: Context, action: String): Boolean = runCatching {
+    fun run(context: Context, action: String, requestedAtNs: Long = android.os.SystemClock.elapsedRealtimeNanos()): Boolean = runCatching {
         require(action in setOf("install", "start", "stop"))
-        succeeded(action, AgentGuest.call(context, JSONObject().put("kind", "vr").put("action", action), ACTION_TIMEOUT_MS))
+        val request = JSONObject().put("kind", "vr").put("action", action)
+        if (action == "start") request.put("requestedAtNs", requestedAtNs)
+        succeeded(action, AgentGuest.call(context, request, ACTION_TIMEOUT_MS))
     }.getOrDefault(false)
 
     internal enum class XrStart {

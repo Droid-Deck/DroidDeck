@@ -1174,7 +1174,7 @@ def steamvr(req):
         raise AgentError("INVALID_REQUEST", "vr action must be one of " + ", ".join(VR_ACTIONS))
     helper = os.environ.get("DROIDDECK_VR_HELPER", VR_HELPER)
     args = ["sh", helper, action]
-    if action == "stop-before":
+    if action == "stop-before" or (action == "start" and "requestedAtNs" in req):
         requested = req.get("requestedAtNs")
         if type(requested) is not int or not 0 < requested < 2**63:
             raise AgentError("INVALID_REQUEST", "Expected a positive boot-time timestamp")

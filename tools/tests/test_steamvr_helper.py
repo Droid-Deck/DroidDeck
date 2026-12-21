@@ -109,6 +109,23 @@ class SteamVrHelperTest(unittest.TestCase):
         self.menu_stop(time.clock_gettime_ns(time.CLOCK_BOOTTIME))
         self.assertFalse(active.exists())
 
+    def test_menu_stop_orders_android_requests_before_guest_dispatch(self):
+        active = self.runtime / 'droiddeck-steamvr/active'
+        for start, survives in ((100, False), (300, True)):
+            subprocess.run(['sh', str(self.helper), 'start', str(start)], env=self.environment,
+                           check=True, capture_output=True, timeout=8)
+            self.menu_stop(200)
+            self.assertEqual(survives, active.exists())
+
+    def test_menu_stop_cleans_helpers_even_without_an_active_marker(self):
+        dashboard = self.root / 'dashboard'
+        dashboard.touch()
+        self.executable(self.commands / 'pgrep', f'case "$2" in *vrdashboard*) [ -f "{dashboard}" ] && echo "$PPID";; esac')
+        self.helper.write_text(self.helper.read_text().replace('kill "$p"', f'rm -f "{dashboard}"'))
+        self.menu_stop(time.clock_gettime_ns(time.CLOCK_BOOTTIME))
+        self.assertFalse(dashboard.exists())
+        self.assertEqual(0, self.xr('start', 'next').returncode)
+
     def test_menu_stop_checks_the_launch_after_acquiring_the_lock(self):
         self.start()
         state = self.runtime / 'droiddeck-steamvr'
@@ -146,10 +163,12 @@ class SteamVrHelperTest(unittest.TestCase):
         original = backup.read_bytes()
         backup.write_text('{')
         self.assertNotEqual(0, self.xr('stop', 'owner').returncode)
-        self.assertEqual('owner', active.read_text().strip())
+        self.assertFalse(active.exists())
+        pending = active.with_name('restore-owner')
+        self.assertEqual('owner', pending.read_text().strip())
+        self.assertNotEqual(0, self.xr('stop', 'owner').returncode)
         del self.environment['DROIDDECK_VR_PRESENT']
         self.start()
-        pending = active.with_name('restore-owner')
         self.assertEqual('owner', pending.read_text().strip())
         self.assertEqual('', active.read_text())
         backup.write_bytes(original)
@@ -238,7 +257,8 @@ class SteamVrHelperTest(unittest.TestCase):
         backup.write_text('{')
         del self.environment['DROIDDECK_VR_PRESENT']
         self.assertNotEqual(0, self.xr('start', 'next').returncode)
-        self.assertEqual('owner', active.read_text().strip())
+        self.assertFalse(active.exists())
+        self.assertEqual('owner', active.with_name('restore-owner').read_text().strip())
         backup.write_bytes(original)
         self.assertEqual(0, self.xr('start', 'next').returncode)
         self.assertFalse(backup.exists())
@@ -261,6 +281,7 @@ class SteamVrHelperTest(unittest.TestCase):
         backup.write_bytes(original)
         self.assertEqual(0, self.xr('start', 'next').returncode)
         self.assertEqual(original, backup.read_bytes())
+        self.assertFalse((self.runtime / 'droiddeck-steamvr/restore-owner').exists())
         self.assertEqual(0, self.xr('stop', 'owner').returncode)
         self.assertTrue(backup.exists())
         self.environment['DROIDDECK_VR_SETTINGS_HELPER'] = helper
@@ -297,13 +318,14 @@ class SteamVrHelperTest(unittest.TestCase):
         self.assertFalse(xr.is_symlink())
         self.assertEqual('owner', active.read_text().strip())
 
-    def test_status_only_expires_unowned_idle_markers(self):
+    def test_idle_status_retires_display_but_keeps_the_restore_owner(self):
         active = self.runtime / 'droiddeck-steamvr/active'
         active.parent.mkdir(parents=True)
         active.write_text('owner')
         os.utime(active, (1, 1))
         self.helper_action('status')
-        self.assertEqual('owner', active.read_text())
+        self.assertFalse(active.exists())
+        self.assertEqual('owner', active.with_name('restore-owner').read_text())
         active.write_text('')
         os.utime(active, (1, 1))
         with (active.parent / 'start.lock').open('w') as lock:
