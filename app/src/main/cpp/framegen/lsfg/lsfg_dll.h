@@ -35,6 +35,11 @@ constexpr uint32_t kShaderChainFirst= 280u;
 constexpr uint32_t kShaderChainLast = 302u;
 constexpr uint32_t kShaderCount     = 25u;
 
+// LSFG 4 (Lossless Scaling 3.3 and later) ships these as D3D11 only.
+constexpr uint32_t kLsfg4First = 401u;
+constexpr uint32_t kLsfg4Last  = 432u;
+constexpr uint32_t kLsfg4Count = kLsfg4Last - kLsfg4First + 1u;
+
 constexpr uint32_t LSFG_SHADER_MIPMAPS  = kShaderMipmaps;
 constexpr uint32_t LSFG_SHADER_GENERATE = kShaderGenerate;
 
@@ -49,6 +54,7 @@ struct ModuleSet {
 
     const std::vector<uint32_t>* find(uint32_t id) const;
     bool complete() const;
+    bool hasLsfg4() const;
 };
 
 const std::vector<uint32_t>& shaderIds();
@@ -63,6 +69,8 @@ DllStatus buildCache(const std::string& dllPath, const std::string& cachePath, b
 DllStatus loadModules(const std::string& cachePath, ModuleSet& outSet);
 
 DllStatus cacheVariant(const std::string& cachePath, Variant& outVariant);
+
+bool cacheHasLsfg4(const std::string& cachePath);
 
 bool downgradeSpirv(std::vector<uint32_t>& words, uint32_t targetVersion);
 
