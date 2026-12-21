@@ -633,7 +633,14 @@ object StorageState {
             }
             return deleted
         }
-        val aside = tool.dirs.map { File(File(it.parentFile?.parentFile, ".droiddeck-removing"), it.name) }
+        val aside = tool.dirs.map { dir ->
+            val parent = File(dir.parentFile?.parentFile, ".droiddeck-removing")
+            val path = File(parent, dir.name)
+            val marker = File(parent, ".droiddeck-pending-${path.name}")
+            val owned = runCatching { marker.readText() == "v1:${path.absolutePath}" }.getOrDefault(false)
+            // Never claim an unowned parked directory left by an older failed purge.
+            if (path.exists() && !owned) File(parent, "${dir.name}-${System.nanoTime()}") else path
+        }
         for (path in aside) {
             val marker = File(path.parentFile, ".droiddeck-pending-${path.name}")
             val owned = runCatching { marker.readText() == "v1:${path.absolutePath}" }.getOrDefault(false)
@@ -642,6 +649,7 @@ object StorageState {
         }
 
         val moved = mutableListOf<Pair<File, File>>()
+        val detachedManifests = mutableListOf<Pair<File, File>>()
         synchronized(SessionState.startLock) {
             check(!isCancelled()) { "storage cleanup cancelled" }
             check(!SessionState.running) { "a session started" }
@@ -660,7 +668,29 @@ object StorageState {
                     }
                     moved += dir to target
                 }
+                // Hide registrations before releasing the startup lock, so a new session cannot
+                // plan mounts from a tool whose files have already been parked.
+                for (manifest in tool.manifests) {
+                    if (!manifest.exists()) continue
+                    val expected = tool.manifestContents[manifest.path]
+                        ?: runCatching { manifest.readText() }.getOrDefault("")
+                    check(runCatching { manifest.readText() == expected }.getOrDefault(false)) {
+                        "manifest changed since storage scan: $manifest"
+                    }
+                    val detached = File(manifest.parentFile, ".droiddeck-removing-${manifest.name}-${System.nanoTime()}")
+                    check(manifest.renameTo(detached)) { "cannot detach manifest $manifest" }
+                    detachedManifests += manifest to detached
+                    if (!runCatching { detached.readText() == expected }.getOrDefault(false)) {
+                        if (!manifest.exists() && !detached.renameTo(manifest))
+                            Log.w(TAG, "could not restore changed manifest $detached to $manifest")
+                        error("manifest changed during removal: $manifest")
+                    }
+                }
             } catch (e: Throwable) {
+                for ((manifest, detached) in detachedManifests.asReversed()) {
+                    if (detached.exists() && !manifest.exists() && !detached.renameTo(manifest))
+                        Log.w(TAG, "could not restore manifest $detached to $manifest")
+                }
                 for ((dir, target) in moved.asReversed()) {
                     if (target.exists()) {
                         dir.parentFile?.mkdirs()
@@ -672,10 +702,39 @@ object StorageState {
             }
         }
 
+        // Delete detached manifests before purging directories. A Steam-written successor at the
+        // original path survives because only the captured detached instance is removed.
+        var manifestsDeleted = true
+        for ((manifest, detached) in detachedManifests) {
+            if (detached.exists() && !FileOps.delete(detached, isCancelled)) {
+                manifestsDeleted = false
+                synchronized(SessionState.startLock) {
+                    if (!manifest.exists() && detached.exists() && !detached.renameTo(manifest))
+                        Log.w(TAG, "could not restore manifest $detached to $manifest")
+                }
+            }
+        }
+        if (!manifestsDeleted) {
+            synchronized(SessionState.startLock) {
+                for ((dir, target) in moved.asReversed()) {
+                    if (target.exists() && !dir.exists()) {
+                        dir.parentFile?.mkdirs()
+                        if (!target.renameTo(dir)) Log.w(TAG, "could not restore tool directory $target to $dir")
+                        else File(target.parentFile, ".droiddeck-pending-${target.name}").delete()
+                    }
+                }
+            }
+            return false
+        }
+
         var directoriesDeleted = true
         for ((_, path) in moved) {
             try {
-                if (!FileOps.delete(path, isCancelled)) directoriesDeleted = false
+                if (FileOps.delete(path, isCancelled)) {
+                    File(path.parentFile, ".droiddeck-pending-${path.name}").delete()
+                } else {
+                    directoriesDeleted = false
+                }
             } catch (e: java.util.concurrent.CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -683,35 +742,11 @@ object StorageState {
                 directoriesDeleted = false
             }
         }
-        if (!directoriesDeleted) {
-            // Keep failed purge remnants parked; Steam must not see a partially deleted installation.
-            return false
+        // Failed purges keep their markers for a later retry; successful purges remove theirs.
+        aside.mapNotNull { it.parentFile }.distinct().forEach { parent ->
+            if (parent.list()?.isEmpty() == true) parent.delete()
         }
-
-        // Detach the selected manifests while session startup is excluded. Delete only these
-        // detached files after releasing the lock, so a replacement at the original path survives.
-        val detachedManifests = mutableListOf<Pair<File, File>>()
-        var manifestsDetached = true
-        synchronized(SessionState.startLock) {
-            for (manifest in tool.manifests) {
-                if (!manifest.exists()) continue
-                val detached = File(manifest.parentFile, ".droiddeck-removing-${manifest.name}-${System.nanoTime()}")
-                if (manifest.renameTo(detached)) detachedManifests += manifest to detached
-                else manifestsDetached = false
-            }
-        }
-        var manifestsDeleted = manifestsDetached
-        for ((manifest, detached) in detachedManifests) {
-            if (detached.exists() && !FileOps.delete(detached, isCancelled)) {
-                manifestsDeleted = false
-                synchronized(SessionState.startLock) {
-                    if (!manifest.exists() && detached.exists() && !detached.renameTo(manifest)) Log.w(TAG, "could not restore manifest $detached to $manifest")
-                }
-            }
-        }
-        aside.mapNotNull { it.parentFile }.distinct().forEach { if (it.list()?.isEmpty() == true) it.delete() }
-        return manifestsDeleted
-    }
+        return directoriesDeleted
 
     private fun deleteLeftover(leftover: Leftover, isCancelled: () -> Boolean = { false }): Boolean {
         var success = true
