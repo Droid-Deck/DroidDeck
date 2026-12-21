@@ -81,6 +81,20 @@ class AntiCheatRoutingTest(unittest.TestCase):
         self.assertEqual(routed["eac"], str(runtime))
         self.assertIn("running DroidDeck-Proton-11.0-10-x86_64 under FEX", result.stderr)
 
+    def test_a_shortcut_without_an_install_path_is_found_from_its_program(self):
+        self.file("EasyAntiCheat/Settings.json")
+        newest = self.tool("DroidDeck-Proton-11.0-10-x86_64")
+        self.runtime("Proton EasyAntiCheat Runtime", "easyanticheat_x64.so")
+        result, routed = self.launch(extra={"STEAM_COMPAT_INSTALL_PATH": ""})
+        self.assertEqual(routed["argv"][1], str(newest / "proton"))
+        self.assertIn("running DroidDeck-Proton-11.0-10-x86_64 under FEX", result.stderr)
+
+    def test_a_shortcut_without_an_install_path_or_markers_stays_on_arm64(self):
+        self.tool("DroidDeck-Proton-11.0-10-x86_64")
+        result, routed = self.launch(extra={"STEAM_COMPAT_INSTALL_PATH": ""})
+        self.assertIsNone(routed)
+        self.assertIn("stayed", result.stdout)
+
     def test_battleye_sets_its_own_runtime(self):
         self.file("BattlEye/BEClient_x64.so")
         tool = self.tool("DroidDeck-Proton-11.0-1-x86_64")

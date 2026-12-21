@@ -339,7 +339,8 @@ dd_anticheat() {
   case ${verb:-} in waitforexitandrun | run) ;; *) return 0 ;; esac
   case ${DROIDDECK_ANTICHEAT:-auto} in off | 0 | false) return 0 ;; esac
   local game=${STEAM_COMPAT_INSTALL_PATH:-} found markers eac battleye tool runtime=
-  [ -d "$game" ] || return 0
+  [ -d "$game" ] || game=$(dirname -- "${1:-}")
+  [ -d "$game" ] && [ "$game" != / ] || return 0
   markers=$(find "$game" -maxdepth 5 \\( -ipath '*/easyanticheat/settings.json' -o -iname 'easyanticheat_x64.so' \\
     -o -iname 'beclient_x64.so' -o -iname 'beservice_x64.exe' \\) -print 2>/dev/null)
   eac=$(printf '%s\\n' "$markers" | grep -i easyanticheat | head -n 1)
