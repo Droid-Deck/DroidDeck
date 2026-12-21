@@ -24,6 +24,7 @@ class AntiCheatRoutingTest(unittest.TestCase):
         self.game.mkdir(parents=True)
         self.tools.mkdir(parents=True)
         self.record = self.root / "record.json"
+        self.scanner = BIN / "droiddeck-anticheat-scan"
         self.fex = self.root / "droiddeck-fex"
         self.fex.write_text("#!/bin/bash\nif [ \"$1\" = update ]; then echo \"$1\" >> \"$DD_RECORD.update\"; "
                             "[ -n \"${DD_UPDATED_PATCHES:-}\" ] && printf '%s\\n' \"$DD_UPDATED_PATCHES\" > \"$DD_PATCHES\"; exit 0; fi\n"
@@ -56,6 +57,7 @@ class AntiCheatRoutingTest(unittest.TestCase):
 
     def launch(self, verb="waitforexitandrun", extra=None):
         script = SETUP.replace("/usr/local/bin/droiddeck-fex", str(self.fex)).replace(
+            "/usr/local/bin/droiddeck-anticheat-scan", str(self.scanner)).replace(
             "/usr/local/share/fex-emu/.droiddeck-patches", str(self.patches)) + (
             "dd_game_cpus() { :; }\n"
             "verb=$1; shift\n"
@@ -80,6 +82,13 @@ class AntiCheatRoutingTest(unittest.TestCase):
         self.assertEqual(routed["argv"], ["proton", str(newest / "proton"), "waitforexitandrun", str(self.game / "game.exe")])
         self.assertEqual(routed["eac"], str(runtime))
         self.assertIn("running DroidDeck-Proton-11.0-10-x86_64 under FEX", result.stderr)
+
+    def test_a_failing_scanner_falls_back_to_find(self):
+        self.file("Game/Binaries/Win64/EasyAntiCheat/Settings.json")
+        newest = self.tool("DroidDeck-Proton-11.0-10-x86_64")
+        self.runtime("Proton EasyAntiCheat Runtime", "easyanticheat_x64.so")
+        self.scanner = self.root / "missing"
+        self.assertEqual(self.launch()[1]["argv"][1], str(newest / "proton"))
 
     def test_battleye_sets_its_own_runtime(self):
         self.file("BattlEye/BEClient_x64.so")
