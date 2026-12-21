@@ -479,12 +479,13 @@ object Glasses {
 
     private fun settleNativeDisplay(readback: VitureDeviceState): VitureDeviceState {
         val local = pendingDisplay?.takeIf { it.manual && !it.inherited }
-        val confirmedHere = local != null && readback.nativeMode == 1 && readback.displayMode == local.code
-        if (!confirmedHere && modeState.identityDeadline != null) {
+        val localResult = local != null && (readback.nativeMode == 0 ||
+            (readback.nativeMode == 1 && readback.displayMode != null))
+        if (!localResult && modeState.identityDeadline != null) {
             if (expireDisplayChoice()) {
                 if (local == null) return readback.copy(error = app.getString(R.string.viture_display_identity_unknown))
             } else {
-                resumeDisplayChoice(nativeRestoreKey() ?: return readback)
+                resumeDisplayChoice(returningDisplayOwner() ?: return readback)
             }
         }
         val device = if (readback.error != null && readback.error == app.getString(R.string.viture_display_identifying))
@@ -545,18 +546,33 @@ object Glasses {
             }
         }
         if (command == VitureSdk.CONTROL_CARINA_RESET) SpatialTracking.invalidateOrigin(_settings.value.eyeHeightCm / 100f)
-        if (explicitTracking && !stageNativeChoice()) {
+        val explicitOff = explicitTracking && command == VitureSdk.CONTROL_NATIVE_DOF && value == 0f
+        val prior = if (explicitOff) {
+            // Off is also the suspended VR state, so a later read cannot distinguish the user's choice.
+            val key = vrNativeDof?.key ?: nativeRestoreKey()
+            val dof = key?.let(::savedNativeRestore)?.takeIf { it in 1..2 } ?: vrNativeDof?.dof
+            if (!clearNativeRestore(key = key)) {
+                updateImu()
+                return false
+            }
+            dof?.let { NativeRestore(it, linkGeneration, key) }
+        } else null
+        if (explicitTracking && !explicitOff && !stageNativeChoice()) {
             updateImu()
             return false
         }
         val rc = sdk.deviceControl(command, value, extra)
+        if (rc != 0 && prior != null) {
+            vrNativeDof = prior
+            if (!saveNativeRestore(prior)) Log.w(TAG, "Could not persist native tracking restore after rejected Off")
+        }
         val handoff = command == VitureSdk.CONTROL_NATIVE_MODE && value == 1f && !old.nativeTracking
-        if (rc < 0 && pause && command != VitureSdk.CONTROL_NATIVE_MODE && old.supportsNative && !old.nativeTracking &&
+        if (rc < 0 && pause && !explicitOff && command != VitureSdk.CONTROL_NATIVE_MODE && old.supportsNative && !old.nativeTracking &&
             sdk.deviceValue(VitureSdk.VALUE_NATIVE_MODE) == 1f) {
             sdk.deviceControl(VitureSdk.CONTROL_NATIVE_DOF, 0f)
         }
         if (rc == 0) {
-            val choiceSaved = !explicitTracking || clearNativeRestore(accepted = true)
+            val choiceSaved = !explicitTracking || explicitOff || clearNativeRestore(accepted = true)
             if (command == VitureSdk.CONTROL_NATIVE_MODE || command == VitureSdk.CONTROL_NATIVE_DOF) trackingChoice++
             if (command == VitureSdk.CONTROL_NATIVE_DISPLAY || command == VitureSdk.CONTROL_NATIVE_MODE) pendingDisplay = null
             val next = when (command) {
@@ -584,7 +600,7 @@ object Glasses {
             }
             if (!choiceSaved) vitureError(-10)
         } else if (command == VitureSdk.CONTROL_NATIVE_DISPLAY && rc == VitureSdk.NATIVE_DISPLAY_UNCONFIRMED) {
-            reconcileNativeDisplay(sdk, PendingDisplay(value.toInt(), forVr = false, manual = true, ownerKey = nativeRestoreKey()) { modeState.manualDisplayAccepted() })
+            reconcileNativeDisplay(sdk, PendingDisplay(value.toInt(), forVr = false, manual = true, ownerKey = displayOwnerKey()) { modeState.manualDisplayAccepted() })
         } else {
             readVitureDevice(sdk, old.copy(busy = false), allowHandoff)
             vitureError(rc)
@@ -657,8 +673,7 @@ object Glasses {
         return false
     }
 
-    private fun clearNativeRestore(accepted: Boolean = false): Boolean {
-        val key = vrNativeDof?.key ?: nativeRestoreKey()
+    private fun clearNativeRestore(accepted: Boolean = false, key: String? = vrNativeDof?.key ?: nativeRestoreKey()): Boolean {
         if (key != null) {
             val prefs = app.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
             val saved = savedNativeRestore(key)
@@ -1256,7 +1271,7 @@ object Glasses {
         _calibration.value = GlassesCalibrationState(supported = opened is RayNeoLink,
             saved = opened is RayNeoLink && calibrationKey?.let(calibrationStore::load) != null)
         linkDevice = device
-        resumeDisplayChoice(nativeRestoreKey())
+        resumeDisplayChoice(returningDisplayOwner())
         glassesMode = 0
         autoModeSent = false
         Log.i(TAG, "opened ${model?.name} pid=0x%04X imu=%s".format(device.productId, opened.hasImu))
@@ -1495,10 +1510,29 @@ object Glasses {
         }
     }
 
+    private fun displayOwnerKey(): String? = nativeRestoreKey() ?: sdkDisplayOwner()
+
+    private fun sdkDisplayOwner(): String? {
+        val product = linkDevice?.productId ?: return null
+        return (link as? VitureDeviceLink)?.displayIdentity?.let { "sdk.$product.$it" }
+    }
+
+    private fun returningDisplayOwner(): String? {
+        val expected = pendingDisplay?.takeIf { it.inherited }?.ownerKey ?: modeState.vrOwnerKey
+        return if (expected?.startsWith("sdk.") == true) sdkDisplayOwner() else nativeRestoreKey()
+    }
+
     private fun resumeDisplayChoice(key: String?) {
         val verifying = modeState.identityDeadline != null
         if (expireDisplayChoice()) return
         val inherited = pendingDisplay?.takeIf { it.inherited }
+        if (modeState.missingVrOwner && inherited?.ownerKey == null) {
+            val generation = linkGeneration
+            post {
+                if (generation == linkGeneration && _state.value.viture?.selectedDisplayMode?.stereo == true)
+                    publish { it.copy(viture = it.viture?.copy(error = app.getString(R.string.viture_display_identity_unknown))) }
+            }
+        }
         modeState.linkOpened(key, SystemClock.uptimeMillis(), inherited?.ownerKey)
         if (modeState.identityDeadline != null) {
             retryDisplayIdentity(linkGeneration)
@@ -1531,7 +1565,7 @@ object Glasses {
                 if (pendingDisplay == null) publish { it.copy(switching3d = false, viture = it.viture?.copy(
                     error = app.getString(R.string.viture_display_identity_unknown))) }
             } else {
-                val key = nativeRestoreKey()
+                val key = returningDisplayOwner()
                 if (key == null) retryDisplayIdentity(generation)
                 else {
                     resumeDisplayChoice(key)
@@ -1545,10 +1579,9 @@ object Glasses {
         val l = link ?: return
         linkGeneration++
         // Retain the manual choice for same-unit readback, never the old link's scheduled work.
-        val owner = nativeRestoreKey()
-        modeState.captureVrOwner(owner)
+        if (modeState.missingVrOwner) modeState.captureVrOwner(displayOwnerKey())
         pendingDisplay = pendingDisplay?.takeIf { it.manual }?.let {
-            it.copy(inherited = true, ownerKey = if (it.inherited) it.ownerKey else it.ownerKey ?: owner)
+            it.copy(inherited = true, ownerKey = if (it.inherited) it.ownerKey else it.ownerKey ?: displayOwnerKey())
         }
         SpatialTracking.disconnect()
         link = null
@@ -1633,8 +1666,9 @@ object Glasses {
                 when (result) {
                     VitureSdk.NATIVE_DISPLAY_UNCONFIRMED -> {
                         // A stereo write can take effect before readback or a USB reconnect.
-                        if (forVr) modeState.startUnconfirmedVr(nativeRestoreKey())
-                        return reconcileNativeDisplay(sdk, PendingDisplay(selected.code, forVr, manual, nativeRestoreKey()) {
+                        val owner = displayOwnerKey()
+                        if (forVr) modeState.startUnconfirmedVr(owner)
+                        return reconcileNativeDisplay(sdk, PendingDisplay(selected.code, forVr, manual, owner) {
                             recordModeSent(mode, sbs, manual)
                         })
                     }

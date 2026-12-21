@@ -9,6 +9,7 @@ import java.io.File
 
 internal interface VitureDeviceLink : GlassesLink {
     val trackingEnabled: Boolean
+    val displayIdentity: String? get() = null
     fun deviceCapabilities(): Int
     fun deviceValue(key: Int): Float
     fun deviceDisplayMode(): Int
@@ -36,9 +37,14 @@ internal class VitureSdkLink private constructor(
     internal val firmware = VitureSdk.nativeFirmware(token)
     internal fun spatialDiagnostics() = if (running && spatial) VitureSdk.nativeSpatialDiagnostics(token) else null
     internal val isCarina = VitureSdk.nativeType(token) == VitureSdk.CARINA
-    internal val spatialIdentity = if (isCarina) VitureSpatialIdentity.fromSerialHash(VitureSdk.nativeSerialHash(token)) else null
     private val lock = Any()
     @Volatile private var running = true
+    private var serialIdentity: String? = null
+    override val displayIdentity: String? get() = synchronized(lock) {
+        if (!running) null else serialIdentity ?: VitureSpatialIdentity.fromSerialHash(VitureSdk.nativeSerialHash(token))
+            ?.also { serialIdentity = it }
+    }
+    internal val spatialIdentity = if (isCarina) displayIdentity else null
     @Volatile private var tracking = false
     @Volatile private var pollDelayMs = 4L
     private var carinaPollingRate = 3

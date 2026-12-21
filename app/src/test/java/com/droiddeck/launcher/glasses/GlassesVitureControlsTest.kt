@@ -696,6 +696,31 @@ class GlassesVitureControlsTest {
         assertTrue(device.controls.isEmpty())
     }
 
+    @Test fun explicitOffRetiresTheRestoreBeforeUsbCanAcceptIt() {
+        reconnectAfterRejectedRestore("serial-a", "serial-a", refuse = true)
+        val prefs = RuntimeEnvironment.getApplication().getSharedPreferences("glasses", Context.MODE_PRIVATE)
+        assertTrue(prefs.all.keys.any { it.startsWith("nativeRestore.") })
+        var clearedAtWrite = false
+        device.beforeHandoff = { clearedAtWrite = prefs.all.keys.none { it.startsWith("nativeRestore.") } }
+        Glasses.setVitureControl(VitureSdk.CONTROL_NATIVE_DOF, 0f)
+        shadowOf(Looper.getMainLooper()).idle()
+        assertTrue(clearedAtWrite)
+        reconnect("serial-a")
+        assertTrue(device.controls.isEmpty())
+        assertEquals(0f, device.nativeDof)
+    }
+
+    @Test fun rejectedOffRestoresThePreviousObligationAcrossRestart() {
+        reconnectAfterRejectedRestore("serial-a", "serial-a", refuse = true)
+        field("vrNativeDof").set(null, null)
+        device.failHandoff = true
+        Glasses.setVitureControl(VitureSdk.CONTROL_NATIVE_DOF, 0f)
+        shadowOf(Looper.getMainLooper()).idle()
+        assertNotNull(state.value.viture!!.error)
+        reconnect("serial-a")
+        assertEquals(2f, device.nativeDof)
+    }
+
     @Test fun interruptedTrackingReplacementKeepsThePreviousModeRecoverable() {
         reconnectAfterRejectedRestore("serial-a", "serial-a", refuse = true)
         val stage = Glasses::class.java.getDeclaredMethod("stageNativeChoice").apply { isAccessible = true }
@@ -933,14 +958,14 @@ class GlassesVitureControlsTest {
         assertFalse(state.value.sbs)
     }
 
-    private fun reopenWithDisplay(serial: String?, display: Int) {
+    private fun reopenWithDisplay(serial: String?, display: Int, sdkIdentity: String? = null) {
         Glasses::class.java.getDeclaredMethod("closeLink").apply { isAccessible = true }.invoke(Glasses)
-        device = RecordingDevice().apply { nativeDisplay = display }
+        device = RecordingDevice().apply { nativeDisplay = display; displayIdentity = sdkIdentity }
         field("linkDevice").set(null, glasses(serial))
-        val key = Glasses::class.java.getDeclaredMethod("nativeRestoreKey").apply { isAccessible = true }.invoke(Glasses)
+        field("link").set(null, device)
+        val key = Glasses::class.java.getDeclaredMethod("returningDisplayOwner").apply { isAccessible = true }.invoke(Glasses)
         Glasses::class.java.getDeclaredMethod("resumeDisplayChoice", String::class.java)
             .apply { isAccessible = true }.invoke(Glasses, key)
-        field("link").set(null, device)
         state.value = state.value.copy(connected = true)
         finishInitialization()
     }
@@ -1014,6 +1039,65 @@ class GlassesVitureControlsTest {
             state.value.viture!!.error)
         assertNull((field("modeState").get(null) as GlassesModeState).identityDeadline)
         assertEquals(1, device.controls.size)
+    }
+
+    @Test fun mismatchedLocalReadbackClearsTheRequestWithoutTrustingTheNewPair() {
+        stopWithUnconfirmedManualChoice()
+        reopenWithDisplay(null, 0x37)
+        device.displayResult = VitureSdk.NATIVE_DISPLAY_UNCONFIRMED
+        Glasses.setVitureDisplayMode(0x33)
+        shadowOf(Looper.getMainLooper()).idle()
+        assertNull(field("pendingDisplay").get(null))
+        assertNotNull((field("modeState").get(null) as GlassesModeState).identityDeadline)
+        assertFalse(state.value.viture!!.displaySelected)
+        device.displayResult = 0
+        field("linkDevice").set(null, glasses("serial-a"))
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(1))
+        assertEquals(listOf(0x33, 0x33), device.controls.map { it.second.toInt() })
+    }
+
+    @Test fun matchingSdkIdentityAllowsRestoreWithoutAnAndroidSerial() {
+        field("linkDevice").set(null, glasses(null))
+        device.displayIdentity = "sdk-a"
+        startUnconfirmedVrStereo()
+        reopenWithDisplay("late-serial", 0x37, "sdk-a")
+        Glasses.setVrActive(false)
+        shadowOf(Looper.getMainLooper()).idle()
+        assertEquals(listOf(VitureSdk.CONTROL_NATIVE_DISPLAY to 0x33.toFloat()), device.controls)
+    }
+
+    @Test fun lateSdkIdentityCanVerifyTheReturningPair() {
+        field("linkDevice").set(null, glasses(null))
+        device.displayIdentity = "sdk-a"
+        startUnconfirmedVrStereo()
+        reopenWithDisplay(null, 0x37)
+        Glasses.setVrActive(false)
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(400))
+        assertTrue(device.controls.isEmpty())
+        device.displayIdentity = "sdk-a"
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(1))
+        assertEquals(listOf(VitureSdk.CONTROL_NATIVE_DISPLAY to 0x33.toFloat()), device.controls)
+    }
+
+    @Test fun differentSdkIdentityCannotInheritTheRestore() {
+        field("linkDevice").set(null, glasses(null))
+        device.displayIdentity = "sdk-a"
+        startUnconfirmedVrStereo()
+        reopenWithDisplay(null, 0x37, "sdk-b")
+        Glasses.setVrActive(false)
+        shadowOf(Looper.getMainLooper()).idle()
+        assertTrue(device.controls.isEmpty())
+    }
+
+    @Test fun missingOriginalIdentityWarnsInsteadOfChangingAnUnverifiedDisplay() {
+        field("linkDevice").set(null, glasses(null))
+        startUnconfirmedVrStereo()
+        reopenWithDisplay(null, 0x37)
+        Glasses.setVrActive(false)
+        shadowOf(Looper.getMainLooper()).idle()
+        assertTrue(device.controls.isEmpty())
+        assertEquals(RuntimeEnvironment.getApplication().getString(R.string.viture_display_identity_unknown),
+            state.value.viture!!.error)
     }
 
     @Test fun rejectedManualChoiceRetainsTheInheritedIdentityWait() {
@@ -1402,6 +1486,7 @@ class GlassesVitureControlsTest {
         var beforeHandoff: (() -> Unit)? = null
         var failDofRead = false
         var failRecenter = false
+        override var displayIdentity: String? = null
         var nativeDisplay = 0x34
         var displayResult = 0
         var stateReads = 0

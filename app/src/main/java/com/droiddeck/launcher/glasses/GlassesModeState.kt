@@ -10,7 +10,9 @@ internal class GlassesModeState(private val timeoutMs: Long) {
     private var reconnectDeadline: Long? = null
     private var vrOwned = false
     private var verifyVrOwner = false
-    private var vrOwnerKey: String? = null
+    var vrOwnerKey: String? = null
+        private set
+    val missingVrOwner: Boolean get() = verifyVrOwner && vrOwnerKey == null
     private var reconnectedUntil: Long? = null
     var identityDeadline: Long? = null
         private set
