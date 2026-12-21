@@ -64,7 +64,6 @@ class SteamTouchControlsTest {
             View.MeasureSpec.makeMeasureSpec(720, View.MeasureSpec.EXACTLY),
         )
         root.layout(0, 0, 1280, 720)
-        // Drive initial config load and layout rebuild.
         shadowOf(Looper.getMainLooper()).idle()
         Thread.sleep(50)
         shadowOf(Looper.getMainLooper()).idle()
@@ -109,7 +108,6 @@ class SteamTouchControlsTest {
         assertTrue(shadowSensors.hasListener(listener))
         assertTrue(hitsThumb(view))
 
-        // Queue a shake toggle right before the window stops, then stop before the main looper runs it.
         val constructor = android.hardware.SensorEvent::class.java.getDeclaredConstructor(Int::class.javaPrimitiveType).apply { isAccessible = true }
         val event = constructor.newInstance(3)
         android.hardware.SensorEvent::class.java.getField("sensor").set(event, accel)
@@ -136,20 +134,17 @@ class SteamTouchControlsTest {
         shake(view, accel)
         assertFalse(hitsThumb(view))
 
-        // Toggling view visibility off and back on restores controls.
         view.visibility = View.GONE
         view.visibility = View.VISIBLE
         shadowOf(Looper.getMainLooper()).idle()
         assertTrue(hitsThumb(view))
 
-        // Shaking again, then entering and leaving edit mode restores controls.
         shake(view, accel)
         assertFalse(hitsThumb(view))
         view.startEditing()
         view.cancelEditing()
         assertTrue(hitsThumb(view))
 
-        // Shaking again, then suspending/resuming the window restores controls.
         shake(view, accel)
         assertFalse(hitsThumb(view))
         view.dispatchWindowVisibilityChanged(View.GONE)
@@ -178,7 +173,6 @@ class SteamTouchControlsTest {
         buffer.putInt(offAppId, 440)
         buffer.putLong(offStateSeq, 2L)
 
-        // Advance one poll and wait deterministically for the initial app-440 load + UI callback to finish.
         shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(600))
         drainLoader(view)
 
@@ -191,7 +185,6 @@ class SteamTouchControlsTest {
         org.junit.Assert.assertEquals(440, configAppField.getInt(view))
         org.junit.Assert.assertEquals(1, openedField.getInt(view))
 
-        // Install a sentinel cached config after the initial load settled, then suspend and reactivate with the same opened=1 and appId=440.
         configField.set(view, SteamTouchConfig.Config(null, "stale", null, emptyMap()))
         view.visibility = View.GONE
         val gate = java.util.concurrent.CountDownLatch(1)
@@ -200,7 +193,6 @@ class SteamTouchControlsTest {
             view.visibility = View.VISIBLE
             shadowOf(Looper.getMainLooper()).idle()
 
-            // Press a control while the resume-time revalidation load is still pending on loader.
             val elementsField = SteamTouchControls::class.java.getDeclaredField("elements").apply { isAccessible = true }
             @Suppress("UNCHECKED_CAST")
             val target = (elementsField.get(view) as List<SteamTouchConfig.Element>).first { it.type == SteamTouchConfig.A }
