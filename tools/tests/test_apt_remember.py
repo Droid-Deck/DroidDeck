@@ -1,3 +1,4 @@
+import fcntl
 import hashlib
 import os
 import subprocess
@@ -69,11 +70,11 @@ class AptRememberTest(unittest.TestCase):
         self.run_remember()
         self.assertEqual("vlc\n", (self.state / "packages.txt").read_text())
 
-    def restore(self, wanted, approved=None, pending=None, fail=False):
-        self.state.mkdir()
+    def restore(self, wanted, approved=None, pending=None, fail=False, before_restore=""):
+        self.state.mkdir(exist_ok=True)
         bindir = self.top / "bin"
         for name, text in {
-                "sudo": 'exec "$@"',
+                "sudo": before_restore + '\nexec "$@"',
                 "apt-cache": "exit 0",
                 "apt-get": ('echo "$*" >> "$REPORT"\n'
                             'case "$*" in *--no-remove*) exit "$FAIL_OFFICE" ;; esac'),
@@ -96,7 +97,7 @@ class AptRememberTest(unittest.TestCase):
         report = self.top / "requests"
         env = dict(os.environ, PATH=f"{bindir}:{os.environ['PATH']}", REPORT=str(report), FAIL_OFFICE=str(int(fail)))
         subprocess.run(["bash", "-c", script], env=env, check=True, timeout=10)
-        return report.read_text().splitlines()
+        return report.read_text().splitlines() if report.exists() else []
 
     def test_restore_keeps_the_office_plan_scoped_to_selected_manual_packages(self):
         calls = self.restore("vlc\nlibreoffice-calc\nlibreoffice-writer\nlibreoffice-draw\n",
@@ -113,6 +114,30 @@ class AptRememberTest(unittest.TestCase):
     def test_failed_office_restore_keeps_previous_runtime_marker(self):
         self.restore("libreoffice-kf6\n", approved="libreoffice-kf6\n", fail=True)
         self.assertEqual("previous", (self.state / "restored").read_text().strip())
+
+    def test_last_retry_holds_snapshot_until_the_package_transaction_finishes(self):
+        self.state.mkdir()
+        (self.state / "tries").write_text("new 2\n")
+        (self.autostart / "droiddeck-apt-restore.desktop").touch()
+        # Invoke the real remember hook after reading wanted, before the second read under sudo.
+        commands = self.restore("old-app\nlibreoffice-calc\n", approved="libreoffice-calc\n", fail=True,
+                                before_restore=f'unset DROIDDECK_APT_RESTORING; bash "{self.script}"')
+        self.assertIn("install -y old-app", commands)
+        self.assertIn("libreoffice-calc", commands[-1])
+        self.assertEqual("old-app\nlibreoffice-calc\n", (self.state / "packages.txt").read_text())
+        self.assertEqual("new", (self.state / "attempted").read_text().strip())
+        self.run_remember()
+        self.assertEqual("vlc\n", (self.state / "packages.txt").read_text())
+
+    def test_repeated_start_cannot_release_a_running_last_retry(self):
+        self.state.mkdir()
+        (self.state / "tries").write_text("new 3\n")
+        with (self.state / "restore.lock").open("a") as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            self.assertEqual([], self.restore("vlc\n"))
+            self.assertFalse((self.state / "attempted").exists())
+        self.assertEqual([], self.restore("vlc\n"))
+        self.assertEqual("new", (self.state / "attempted").read_text().strip())
 
 
 if __name__ == "__main__":

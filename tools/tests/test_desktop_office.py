@@ -1,3 +1,4 @@
+import errno
 import fcntl
 import os
 from pathlib import Path
@@ -69,6 +70,27 @@ class DesktopOfficeTest(unittest.TestCase):
         self.assertEqual([], list(self.entry.parent.iterdir()))
         self.ns['refresh']()
         self.assertEqual(self.ns["ENTRY"], self.entry.read_text())
+
+    def test_no_hard_links_needed_on_android_app_data(self):
+        for exc in (PermissionError(), OSError(errno.EOPNOTSUPP, "unsupported")):
+            with self.subTest(exc=exc), patch.object(os, "link", side_effect=exc):
+                self.ns["refresh"]()
+                self.assertEqual(self.ns["ENTRY"], self.entry.read_text())
+                self.assertEqual([self.entry], list(self.entry.parent.iterdir()))
+                self.entry.unlink()
+
+    def test_fallback_keeps_a_concurrent_user_entry_and_cleans_failed_writes(self):
+        def race(*_):
+            self.entry.write_text("custom")
+            raise PermissionError()
+        with patch.object(os, "link", side_effect=race):
+            self.ns["refresh"]()
+        self.assertEqual("custom", self.entry.read_text())
+        self.entry.unlink()
+        with patch.object(os, "link", side_effect=PermissionError()), \
+                patch.object(os, "fsync", side_effect=[None, OSError("disk full")]), self.assertRaises(OSError):
+            self.ns["refresh"]()
+        self.assertEqual([], list(self.entry.parent.iterdir()))
 
     def test_user_file_created_during_publication_wins(self):
         link = os.link

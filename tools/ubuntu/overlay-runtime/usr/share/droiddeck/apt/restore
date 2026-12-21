@@ -4,15 +4,21 @@ state=/root/.local/share/droiddeck/apt
 log=/root/.cache/droiddeck/apt-restore.log
 [ -r "$dir/runtime-id" ] || exit 0
 runtime=$(cat "$dir/runtime-id")
+mkdir -p "$state" "${log%/*}" || exit 1
+exec 9>>"$state/restore.lock" || exit 1
+flock -n 9 || exit 0
 [ "$(cat "$state/restored" 2>/dev/null)" = "$runtime" ] && exit 0
 [ "$(cat "$state/attempted" 2>/dev/null)" = "$runtime" ] && exit 0
-mkdir -p "$state" "${log%/*}"
 tries=$(cat "$state/tries" 2>/dev/null)
 count=0
 [ "${tries% *}" = "$runtime" ] && count=${tries##* }
+# A killed last attempt still counts, but never release the snapshot during replay.
+if [ "$count" -ge 3 ]; then
+  echo "$runtime" > "$state/attempted"
+  exit 0
+fi
 count=$((count + 1))
 echo "$runtime $count" > "$state/tries"
-[ "$count" -ge 3 ] && echo "$runtime" > "$state/attempted"
 mapfile -t wanted < <(grep -v '^$' "$state/packages.txt" 2>/dev/null)
 have_sources=0
 for f in "$state"/sources/* "$state"/keyrings/*; do [ -f "$f" ] && have_sources=1; done
@@ -66,6 +72,7 @@ if [ "$ok" = 1 ]; then
   echo "$runtime" > "$state/restored"
   notify "$(droiddeck-text desktop_restore_done_title)" "$(droiddeck-text desktop_restore_done_body)"
 else
+  [ "$count" -ge 3 ] && echo "$runtime" > "$state/attempted"
   [ ${#wanted[@]} -eq 0 ] || printf 'sudo apt install %s\n' "${wanted[*]}" >> "$log"
   notify "$(droiddeck-text desktop_restore_failed_title)" "$(droiddeck-text desktop_restore_failed_body)"
 fi

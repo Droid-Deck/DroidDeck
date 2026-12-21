@@ -1,5 +1,6 @@
 #!/usr/bin/python3
 """Optional desktop office suite. Publishing the menu entry never contacts APT."""
+import errno
 import fcntl
 import os
 from pathlib import Path
@@ -63,6 +64,24 @@ def entry_path():
     return Path(data) / "applications/droiddeck-office.desktop"
 
 
+def write_entry(path, text):
+    # Some Android app-data mounts reject hard links even within a directory.
+    stream = path.open("x", encoding="utf-8")
+    created = os.fstat(stream.fileno())
+    try:
+        with stream:
+            stream.write(text)
+            stream.flush()
+            os.fsync(stream.fileno())
+    except BaseException:
+        try:
+            if os.path.samestat(created, path.lstat()):
+                path.unlink()
+        except FileNotFoundError:
+            pass
+        raise
+
+
 def publish(path, text, replace=False):
     stream = tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", dir=path.parent, delete=False)
     temporary = Path(stream.name)
@@ -74,7 +93,13 @@ def publish(path, text, replace=False):
         if replace:
             temporary.replace(path)
         else:
-            os.link(temporary, path)
+            try:
+                os.link(temporary, path)
+            except OSError as error:
+                if not isinstance(error, PermissionError) and error.errno not in (
+                        errno.EOPNOTSUPP, errno.ENOSYS, errno.EXDEV, errno.EMLINK):
+                    raise
+                write_entry(path, text)
     finally:
         temporary.unlink(missing_ok=True)
 
