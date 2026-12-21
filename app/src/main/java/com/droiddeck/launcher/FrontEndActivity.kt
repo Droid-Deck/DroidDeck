@@ -3993,7 +3993,8 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
         busy || LinuxRuntimeInstaller.isBusy() || SessionState.running ||
             SessionState.phase !in setOf(SessionPhase.IDLE, SessionPhase.FAILED) ||
             protons.protonBusyId != null || ProtonExtras.installInProgress || pkgStage != null || componentsQueueBusy ||
-            components.compBusy != null || saveBusy != null || com.droiddeck.launcher.store.UserAppsState.working != null
+            components.compBusy != null || saveBusy != null || com.droiddeck.launcher.store.UserAppsState.working != null ||
+            com.droiddeck.launcher.session.SteamClientPrefetch.applying()
 
     private fun removeDesktop() {
         if (runtimeChangesBlocked()) return
@@ -4075,7 +4076,10 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
                 !com.droiddeck.launcher.frontend.AutoComponents.online(this) || com.droiddeck.launcher.frontend.AutoComponents.firstRunHeldBack(this))) return
         if (com.droiddeck.launcher.runtime.RuntimeAutoUpdate.claim(this, installed, release.version)) {
             Log.i(TAG, "runtime: installing ${release.version} over ${installed ?: "nothing"} by itself")
-            if (installed == null) protons.prefetchOwn()
+            if (installed == null) {
+                protons.prefetchOwn()
+                protons.prefetchSteam()
+            }
             install(release)
         }
     }
