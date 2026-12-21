@@ -495,29 +495,36 @@ object AddedGames {
             .forEach { SessionPrefs.setAddedGameRemoved(context, it, false) }
     }
 
-    private fun isSingleGameDir(dir: File, entries: Set<String>, removed: Set<String>): Boolean {
+    private class SingleTarget(val preferredExe: File? = null)
+
+    private fun singleGameTarget(dir: File, entries: Set<String>, removed: Set<String>): SingleTarget? {
         val path = canonical(dir)
-        if (entries.any { canonical(File(it)) == path } || removed.any { canonical(File(it)) == path }) return true
-        if (groupGames(dir) != null) return false
-        val files = dir.listFiles() ?: return false
+        if (entries.any { canonical(File(it)) == path } || removed.any { canonical(File(it)) == path }) return SingleTarget()
+        if (groupGames(dir) != null) return null
+        val files = dir.listFiles() ?: return null
         val hasDirectExe = files.any { it.isFile && it.name.endsWith(".exe", ignoreCase = true) && !skipExe(it.name) }
         val hasDeclared = declaredExes(dir).isNotEmpty()
         val dirs = files.filter { it.isDirectory && !it.name.startsWith(".") && !isSteamLibraryFolder(it.name) }
         val hasGamePart = dirs.any { it.name.lowercase() in GAME_PARTS }
-        if (!hasDirectExe && !hasDeclared && !hasGamePart) return false
-        if (hasDeclared) return true
+        if (!hasDirectExe && !hasDeclared && !hasGamePart) return null
+        if (hasDeclared) return SingleTarget()
         val hasEngine = dirs.any { it.name.equals("engine", ignoreCase = true) }
         if (!hasDirectExe) {
             val dirsWithExes = dirs.filter { !GameExePicker.auxiliaryDir(it) && rank(it).exes.isNotEmpty() }
             val nonEngine = dirsWithExes.filter { !it.name.equals("engine", ignoreCase = true) }
-            if (hasEngine && nonEngine.size == 1 && isUnrealProjectSubdir(nonEngine.single())) return true
-            if (dirsWithExes.size != 1) return false
-            return dirsWithExes.single().name.lowercase() in GAME_PARTS
+            if (hasEngine && nonEngine.size == 1 && isUnrealProjectSubdir(nonEngine.single())) {
+                return SingleTarget(preferredExe = rank(nonEngine.single()).exes.firstOrNull())
+            }
+            if (dirsWithExes.size != 1) return null
+            val only = dirsWithExes.single()
+            return if (only.name.lowercase() in GAME_PARTS) SingleTarget(preferredExe = rank(only).exes.firstOrNull()) else null
         }
         val gameSubdirs = dirs.filter { it.name.lowercase() !in GAME_PARTS && !GameExePicker.auxiliaryDir(it) && rank(it).exes.isNotEmpty() }
-        if (gameSubdirs.isEmpty()) return rank(dir).exes.isNotEmpty()
-        if (hasEngine && gameSubdirs.size == 1 && isUnrealProjectSubdir(gameSubdirs.single())) return rank(dir).exes.isNotEmpty()
-        return false
+        if (gameSubdirs.isEmpty()) return if (rank(dir).exes.isNotEmpty()) SingleTarget() else null
+        if (hasEngine && gameSubdirs.size == 1 && isUnrealProjectSubdir(gameSubdirs.single())) {
+            return if (rank(dir).exes.isNotEmpty()) SingleTarget() else null
+        }
+        return null
     }
 
     private fun isUnrealProjectSubdir(sub: File): Boolean {
@@ -537,17 +544,19 @@ object AddedGames {
         var already = 0
         val fresh = ArrayList<String>()
         val added = ArrayList<Game>()
-        val targets = if (isSingleGameDir(dir, entries, removed)) listOf(dir)
+        val singleTarget = singleGameTarget(dir, entries, removed)
+        val targets = if (singleTarget != null) listOf(dir)
         else dir.listFiles { f -> f.isDirectory && (showHidden || !f.name.startsWith(".")) }
             ?.sortedBy { it.name.lowercase() }.orEmpty().flatMap { expand(it, entries) }
         for (sub in targets) {
             val path = canonical(sub)
             if (listed.any { it == path || inside(path, it) || inside(it, path) }) { already++; continue }
             onChecking(sub.name)
-            val best = rank(sub).exes.firstOrNull() ?: continue
+            val preferred = if (singleTarget != null && sub == dir) singleTarget.preferredExe else null
+            val best = preferred ?: rank(sub).exes.firstOrNull() ?: continue
             if (guestPath(app, best) == null) continue
             clearRemoved(app, sub, removed)
-            AddedExes.put(app, AddedExes.Entry(sub.path, best.path, picked = false))
+            AddedExes.put(app, AddedExes.Entry(sub.path, best.path, picked = preferred != null))
             fresh.add(sub.path)
             single(app, sub.path)?.let { added.add(it); onGame(it) }
         }

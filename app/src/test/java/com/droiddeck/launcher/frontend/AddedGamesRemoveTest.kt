@@ -382,14 +382,25 @@ class AddedGamesRemoveTest {
         val ueRes = AddedGames.addFolder(app, ueGame)
         assertEquals(listOf("UeDirectBinaries"), ueRes.added.map { it.name })
 
-        // Unreal layout with populated Engine/Binaries helper exe + Project/Binaries/Win64 game exe stays a single game
+        // Unreal layout with populated Engine/Binaries helper exe + Project/Binaries/Win64/Project.exe picks Project.exe over Engine helper
         val uePopulated = tmp.newFolder("UePopulatedEngine")
         File(uePopulated, "Engine/Binaries/Win64/UnrealCEFSubProcess.exe").apply { parentFile!!.mkdirs() }.writeText("cef")
-        val projectExe = File(uePopulated, "Project/Binaries/Win64/Project-Win64-Shipping.exe").apply { parentFile!!.mkdirs() }
+        val projectExe = File(uePopulated, "Project/Binaries/Win64/Project.exe").apply { parentFile!!.mkdirs() }
         projectExe.writeText("game")
         val uePopRes = AddedGames.addFolder(app, uePopulated)
         assertEquals(listOf("UePopulatedEngine"), uePopRes.added.map { it.name })
         assertEquals(uePopulated.path, uePopRes.added.single().folder.path)
         assertEquals(projectExe.path, uePopRes.added.single().exe.path)
+
+        // Unreal layout with >WALK_BUDGET dirs under Engine/Content still adds the game with Project.exe
+        val ueHuge = tmp.newFolder("UeHugeEngine")
+        val contentDir = File(ueHuge, "Engine/Content").apply { mkdirs() }
+        for (i in 0 until 405) File(contentDir, "d%03d".format(i)).mkdir()
+        val hugeExe = File(ueHuge, "Project/Binaries/Win64/Project.exe").apply { parentFile!!.mkdirs() }
+        hugeExe.writeText("game")
+        val ueHugeRes = AddedGames.addFolder(app, ueHuge)
+        assertEquals(listOf("UeHugeEngine"), ueHugeRes.added.map { it.name })
+        assertEquals(ueHuge.path, ueHugeRes.added.single().folder.path)
+        assertEquals(hugeExe.path, ueHugeRes.added.single().exe.path)
     }
 }
