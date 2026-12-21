@@ -363,6 +363,8 @@ class SessionService : Service() {
                 if (!SessionState.running) return START_NOT_STICKY
                 suspendPolicy = SessionPrefs.suspendPolicy(this, SessionState.mode)
                 steamDownloadsInBackground = SessionPrefs.steamDownloadsInBackground(this)
+                SessionEvents.record("session.suspend_policy", mapOf(
+                    "policy" to suspendPolicy, "keepDownloads" to steamDownloadsInBackground))
                 updateDownloadMonitoring()
                 suspendAttemptFailed = false
                 updateSuspendPolicy()

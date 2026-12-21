@@ -110,7 +110,7 @@ object DeviceReport {
             b.append('\n').append(title).append('\n').append("-".repeat(title.length)).append('\n')
         }
         fun k(key: String, value: Any?) {
-            b.append(key.padEnd(24)).append(value ?: "unknown").append('\n')
+            b.append(key.padEnd(maxOf(24, key.length + 1))).append(value ?: "unknown").append('\n')
         }
 
         b.append("DroidDeck session report\n")
@@ -312,6 +312,9 @@ object DeviceReport {
         k("DirectAudio for games", SessionPrefs.directAudio(context))
         k("Stretch 16:9 to panel", SessionPrefs.stretch16x9(context))
         k("Avoid notch", SessionPrefs.avoidNotch(context))
+        k("Background behavior (Steam)", SessionPrefs.suspendPolicy(context, SessionService.MODE_STEAM))
+        k("Background behavior (Desktop)", SessionPrefs.suspendPolicy(context, SessionService.MODE_DESKTOP))
+        k("Keep Steam downloads running", SessionPrefs.steamDownloadsInBackground(context))
         k("Return to launcher after a game", SessionPrefs.returnAfterGame(context))
         k("Valve Proton only when needed", SessionPrefs.valveProtonOnDemand(context))
         k("Microphone", SessionPrefs.micEnabled(context))

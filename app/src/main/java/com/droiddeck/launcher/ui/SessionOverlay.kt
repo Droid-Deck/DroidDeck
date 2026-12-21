@@ -1240,10 +1240,10 @@ private fun DrawerSessionPage(host: MenuHost, a: DrawerActions, track: (String) 
         if (a.micAvailable) ToggleRow(host, "microphone", stringResource(R.string.mode_mic),
             stringResource(R.string.drawer_mic_hint), a.micEnabled,
             chipModifier = track("microphone"), onChange = a.onMicEnabled)
-        ChoiceRow(
-            host, "suspend", stringResource(R.string.mode_suspend), null, suspendChoices, a.suspendPolicy,
+        SuspendPolicyRow(
+            host, stringResource(R.string.mode_suspend), null, suspendChoices, a.suspendPolicy,
             note = stringResource(if (a.steam) R.string.mode_suspend_steam_note else R.string.mode_suspend_note),
-            chipModifier = track("suspend"), onPick = a.onSuspendPolicy,
+            steam = a.steam, chipModifier = track("suspend"), onPick = a.onSuspendPolicy,
         )
         if (a.steam && a.suspendPolicy != SessionPrefs.SUSPEND_NEVER) ToggleRow(
             host, "background-downloads", stringResource(R.string.mode_background_downloads),
