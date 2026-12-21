@@ -364,7 +364,9 @@ def prepare(apk, rebuilt_dir, gamescope, llvm_strip=None, rebuilt_vr=None, vk_in
         checked_output(target)
         plan[target] = data
         origins[target] = 'regenerated from checksum-pinned RPMs; never reused from donor'
-    expected = set(plan) | {'app/src/main/' + name for name in helpers.values()}
+    # Leave legacy copies at exact component paths for APK staging to verify and migrate.
+    # They are excluded from the donor plan and never counted as prepared outputs.
+    expected = set(plan) | {'app/src/main/' + name for name in inventory.values()}
     for tree in ('linuxfs', 'directaudio', 'droiddeck-esync'):
         base = ROOT / 'app/src/main/assets' / tree
         for path in base.rglob('*'):
