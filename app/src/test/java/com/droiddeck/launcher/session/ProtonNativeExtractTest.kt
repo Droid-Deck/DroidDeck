@@ -113,6 +113,7 @@ class ProtonNativeExtractTest {
             assertTrue(File(dir, "proton").canExecute())
             assertTrue(Files.isSymbolicLink(File(dir, "proton-link").toPath()))
             assertEquals("proton", Files.readSymbolicLink(File(dir, "proton-link").toPath()).toString())
+            assertFalse(File(toolsDir, ".droiddeck-download/escape.txt").exists())
             assertFalse(File(toolsDir, "escape.txt").exists())
             assertFalse(File(toolsDir.parentFile, "escape.txt").exists())
         }
@@ -210,6 +211,7 @@ class ProtonNativeExtractTest {
         val dir = File(toolsDir, placed)
         assertEquals("bin", File(dir, "files/bin/tool").readText())
         assertEquals("bin", File(dir, "files/bin/tool-alias").readText())
+        assertFalse(File(toolsDir, ".droiddeck-download/outside-leading.txt").exists())
         assertFalse(File(toolsDir, "outside-leading.txt").exists())
         assertFalse(File(toolsDir.parentFile, "outside-leading.txt").exists())
     }

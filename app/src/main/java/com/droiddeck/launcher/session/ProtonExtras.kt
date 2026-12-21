@@ -161,8 +161,9 @@ object ProtonExtras {
         choices(context).edit().putBoolean("$id.declined", declined).apply()
     }
 
-    fun cachedLatest(context: Context, tool: Tool): String? =
+    fun cachedLatest(context: Context, tool: Tool): String? = synchronized(checkLock) {
         readJson(latestFile(context)).optJSONObject(tool.id)?.optString("tag")?.ifEmpty { null }
+    }
 
     private val checkLock = Any()
     private const val RETRY_MS = 15L * 60 * 1000
@@ -189,7 +190,11 @@ object ProtonExtras {
         synchronized(checkLock) {
             val cache = readJson(file)
             for ((tool, array) in fetched) {
-                if (cache.optJSONObject(tool.id).toString() == seen[tool.id]) updateLatest(cache, tool, array, now)
+                if (cache.optJSONObject(tool.id).toString() == seen[tool.id]) {
+                    updateLatest(cache, tool, array, now)
+                } else if (array != null) {
+                    pickAsset(tool, array)?.tag?.let { tag -> recordLatest(cache, tool, tag, now) }
+                }
             }
             runCatching { file.writeText(cache.toString()) }
         }
@@ -565,11 +570,10 @@ object ProtonExtras {
                     "LANG=C.UTF-8", "XDG_DATA_HOME=/root/.local/share",
                     "/usr/local/bin/steam-compatibility", "/root/.local/share/Steam",
                 )
-                runCatching {
-                    val child = guestProcess(context, compatGuest).start()
-                    child.inputStream.bufferedReader().useLines { lines -> lines.forEach { Log.i(TAG, it) } }
-                    child.waitFor()
-                }.onFailure { Log.w(TAG, "steam-compatibility after native Proton extract", it) }
+                val child = guestProcess(context, compatGuest).start()
+                child.inputStream.bufferedReader().useLines { lines -> lines.forEach { Log.i(TAG, it) } }
+                val compatStatus = child.waitFor()
+                if (compatStatus == 126 || compatStatus == 127) status = compatStatus
             } else {
                 val guest = listOf(
                     "/usr/bin/env", "-i", "HOME=/root", "USER=root", "PATH=/usr/local/bin:/usr/bin:/bin",
@@ -652,7 +656,7 @@ object ProtonExtras {
         val unpacked = File(staging, "unpacked")
         val backup = File(staging, "replaced")
         FileUtils.delete(unpacked)
-        FileUtils.delete(backup)
+        var restoreFailed = false
         if (!unpacked.mkdirs() && !unpacked.isDirectory) throw java.io.IOException("could not create $unpacked")
         val basePath = unpacked.canonicalFile.toPath()
         val archiveLen = archive.length().coerceAtLeast(1L)
@@ -811,22 +815,26 @@ object ProtonExtras {
             val finalDir = File(toolsDir, tree.name)
             var backedUp = false
             if (finalDir.exists() || java.nio.file.Files.isSymbolicLink(finalDir.toPath())) {
+                FileUtils.delete(backup)
                 backedUp = finalDir.renameTo(backup)
-                if (!backedUp) FileUtils.delete(finalDir)
+                if (!backedUp) throw java.io.IOException("could not back up ${finalDir.name}")
             }
             try {
                 if (!tree.renameTo(finalDir)) {
                     java.nio.file.Files.move(tree.toPath(), finalDir.toPath(), java.nio.file.StandardCopyOption.REPLACE_EXISTING)
                 }
             } catch (e: Exception) {
-                if (backedUp && !finalDir.exists()) backup.renameTo(finalDir)
+                if (backedUp && !finalDir.exists() && !backup.renameTo(finalDir)) {
+                    restoreFailed = true
+                    Log.w(TAG, "could not restore previous Proton backup at ${backup.path} to ${finalDir.path}")
+                }
                 throw e
             }
             onProgress(100)
             return finalDir.name
         } finally {
             FileUtils.delete(unpacked)
-            FileUtils.delete(backup)
+            if (!restoreFailed) FileUtils.delete(backup)
         }
     }
 
