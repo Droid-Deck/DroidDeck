@@ -71,9 +71,15 @@ class PadMotion(private val context: Context, private val rotation: () -> Int) {
 
         fun start() {
             handler.post(object : Runnable {
+                private var settled = false
+
                 override fun run() {
                     if (stopped) return
                     follow()
+                    if (!settled) {
+                        settled = true
+                        if (!activePlan.active) still()
+                    }
                     handler.postDelayed(this, POLL_MS)
                 }
             })
