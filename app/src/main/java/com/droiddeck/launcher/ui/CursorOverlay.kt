@@ -14,7 +14,7 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 @Composable
 fun CursorOverlay(
     positionOf: () -> Offset, visible: Boolean, scale: Float,
-    image: ImageBitmap? = null, hotX: Int = 0, hotY: Int = 0, imageScale: Float = 1f, cursorScale: Float = 1f,
+    image: ImageBitmap? = null, hotX: Float = 0f, hotY: Float = 0f, imageScale: Float = 1f, cursorScale: Float = 1f,
 ) {
     if (!visible) return
     Canvas(modifier = Modifier.fillMaxSize()) {
