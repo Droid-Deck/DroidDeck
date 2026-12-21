@@ -40,6 +40,9 @@ ln -sf /usr/local/bin/droiddeck-steam-launch /usr/local/bin/steamdeck-steam 2>/d
 ln -sf /usr/local/bin/droiddeck-steam-shim /usr/local/bin/steam 2>/dev/null
 python3 /usr/local/bin/droiddeck-desktop-games 2>&1 | sed 's/^/[games] /'
 python3 /usr/local/bin/droiddeck-desktop-programs 2>&1 | sed 's/^/[programs] /'
+if [ -x /usr/local/bin/droiddeck-office ]; then
+  /usr/local/bin/droiddeck-office refresh
+fi
 # Plasma lays out the SteamOS panel only for a profile without one. The layout is written at every
 # start, and a panel made before this version (Kubuntu's own, or the first SteamOS one without the
 # pager, clock and Plasma's stock pins) is set aside once so Plasma lays out the current one.
