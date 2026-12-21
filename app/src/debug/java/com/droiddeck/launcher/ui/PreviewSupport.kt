@@ -12,7 +12,6 @@ import com.droiddeck.launcher.gpu.FrameGen
 import com.droiddeck.launcher.gpu.Lossless
 import com.droiddeck.launcher.input.SecondScreenDisplay
 import com.droiddeck.launcher.input.SecondScreenMode
-import com.droiddeck.launcher.session.SessionDisplay
 import com.droiddeck.launcher.session.SessionPrefs
 
 /**
@@ -92,7 +91,7 @@ internal fun sampleDrawerActions(
     selectedSecondScreenDisplay = if (monitor) 3 else if (secondScreen != null) 2 else -1, onSecondScreenDisplay = {},
     gameSwapAvailable = secondScreen != null || monitor, sessionPanelsAvailable = secondScreen != null,
     gameOnBottom = monitor, gameSwapBuiltIn = !monitor,
-    monitorSize = (3440 to 1440).takeIf { monitor }, monitorResolution = SessionDisplay.DEFAULT_RESOLUTION,
+    monitorSize = (3440 to 1440).takeIf { monitor },
     onKeyboard = {}, onHardwareKeyboard = {},
     onSteamMenu = if (steam) ({}) else null, onQam = if (steam) ({}) else null,
     onLaunchAndroidApp = { _, _ -> }, onBackground = {}, onShareLogs = {}, onStop = {}, onClose = {},

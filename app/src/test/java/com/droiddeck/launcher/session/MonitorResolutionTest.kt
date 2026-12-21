@@ -17,44 +17,46 @@ class MonitorResolutionTest {
 
     @Test fun theMonitorRowOffersPresetsAtTheMonitorsShape() {
         assertEquals(listOf(1720 to 720, 2150 to 900, 2580 to 1080, 3440 to 1440),
-            SessionDisplay.resolutionOptions(ultrawide, SessionPrefs.SHAPE_EXACT).filterNot(SessionDisplay::isFollow)
-                .map { SessionDisplay.resolveChoice(ultrawide, it, shape = SessionPrefs.SHAPE_EXACT) })
+            SessionDisplay.monitorChoices(ultrawide).map { SessionDisplay.externalMonitorSize(ultrawide, it) })
     }
 
-    @Test fun onlyMonitorPresetsAndNativeSizeCanBecomeExplicitOverrides() {
+    @Test fun onlyFittingMonitorPresetsAndNativeDefaultAreOffered() {
         val panel = 1280 to 720
-        val inherited = "1920x1080"
-        assertEquals(1920 to 1080, SessionDisplay.externalMonitorSize(panel, panel, null, inherited))
-        assertEquals(listOf(SessionDisplay.MATCH_SCREEN), SessionDisplay.monitorChoices(panel))
-        assertEquals(listOf("720p", "900p", "1080p", SessionDisplay.MATCH_SCREEN), SessionDisplay.monitorChoices(ultrawide))
+        assertEquals(listOf(SessionDisplay.MONITOR_DEFAULT), SessionDisplay.monitorChoices(panel))
+        assertEquals(listOf("720p", "900p", "1080p", SessionDisplay.MONITOR_DEFAULT), SessionDisplay.monitorChoices(ultrawide))
+        for (invalid in listOf("1920x1080", "follow/2", "1080p", SessionDisplay.MATCH_SCREEN)) {
+            assertEquals(SessionDisplay.MONITOR_DEFAULT, SessionDisplay.monitorSelection(panel, invalid))
+            assertEquals(panel, SessionDisplay.externalMonitorSize(panel, invalid))
+        }
     }
 
     @Test fun aMonitorNarrowerThanWidescreenKeepsItsShape() {
-        assertEquals(1152 to 720, SessionDisplay.resolveChoice(1600 to 1000, "720p", shape = SessionPrefs.SHAPE_EXACT))
+        assertEquals(1152 to 720, SessionDisplay.externalMonitorSize(1600 to 1000, "720p"))
     }
 
-    @Test fun aMonitorStartsAtThePhonesPresetAndKeepsItsOwnChoice() {
-        val surface = 1720 to 720
+    @Test fun eachMonitorStartsAtNativeAndKeepsItsOwnChoice() {
         assertNull(SessionPrefs.monitorResolution(context, "Ultrawide"))
-        assertEquals(1720 to 720, SessionDisplay.externalMonitorSize(ultrawide, surface,
-            SessionPrefs.monitorResolution(context, "Ultrawide"), "720p"))
+        assertEquals(ultrawide, SessionDisplay.externalMonitorSize(ultrawide,
+            SessionPrefs.monitorResolution(context, "Ultrawide")))
 
         SessionPrefs.setMonitorResolution(context, "Ultrawide", "1080p")
-        assertEquals(2580 to 1080, SessionDisplay.externalMonitorSize(ultrawide, surface,
-            SessionPrefs.monitorResolution(context, "Ultrawide"), "720p"))
+        assertEquals(2580 to 1080, SessionDisplay.externalMonitorSize(ultrawide,
+            SessionPrefs.monitorResolution(context, "Ultrawide")))
         assertNull(SessionPrefs.monitorResolution(context, "TV"))
+        assertEquals(1920 to 1080, SessionDisplay.externalMonitorSize(1920 to 1080,
+            SessionPrefs.monitorResolution(context, "TV")))
         SessionPrefs.setMonitorResolution(context, "Ultrawide", null)
         assertNull(SessionPrefs.monitorResolution(context, "Ultrawide"))
+        assertEquals(ultrawide, SessionDisplay.externalMonitorSize(ultrawide,
+            SessionPrefs.monitorResolution(context, "Ultrawide")))
     }
 
-    @Test fun inheritedFollowUsesTheActualSurfaceAndMinimumSizeGuard() {
-        assertEquals(860 to 360, SessionDisplay.externalMonitorSize(ultrawide, 1720 to 720, null, "follow/2"))
-        assertNull(SessionDisplay.externalMonitorSize(ultrawide, 640 to 360, null, "follow"))
-        assertEquals(2580 to 1080, SessionDisplay.externalMonitorSize(ultrawide, 1720 to 720, "1080p", "follow/2"))
-        assertEquals(720 to 1720, SessionDisplay.externalMonitorSize(1440 to 3440, 720 to 1720, null, "720p"))
+    @Test fun rotatedMonitorUsesOrientedNativeSizeAndPresets() {
+        assertEquals(1440 to 3440, SessionDisplay.externalMonitorSize(1440 to 3440, null))
+        assertEquals(720 to 1720, SessionDisplay.externalMonitorSize(1440 to 3440, "720p"))
     }
 
-    @Test fun returningToPhoneWithAnUndersizedSurfaceDoesNotRetainMonitorSize() {
+    @Test fun returningToPhoneOrBuiltInScreenDoesNotRetainMonitorSize() {
         val previous = 2580 to 1080
         val phone = 1280 to 720
         val unavailable = SessionDisplay.followSize(640, 360)
@@ -62,6 +64,8 @@ class MonitorResolutionTest {
         assertEquals(phone, SessionDisplay.attachedOutputSize(unavailable, previous, true, true) { phone })
         assertEquals(previous, SessionDisplay.attachedOutputSize(unavailable, previous, true, false) { phone })
         assertEquals(640 to 480, SessionDisplay.attachedOutputSize(640 to 480, previous, true, true) { phone })
+        val nextMonitor = SessionDisplay.externalMonitorSize(1920 to 1080, null)
+        assertEquals(nextMonitor, SessionDisplay.attachedOutputSize(nextMonitor, previous, true, true) { phone })
     }
 
     @Test fun identicalFriendlyNamesDoNotCollapseDistinctProductsOrModeInventories() {

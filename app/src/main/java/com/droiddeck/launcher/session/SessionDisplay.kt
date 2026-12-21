@@ -80,7 +80,7 @@ object SessionDisplay {
     }
 
     fun monitorChoices(panel: Pair<Int, Int>): List<String> =
-        resolutionOptions(panel, SessionPrefs.SHAPE_EXACT).filterNot(::isFollow)
+        resolutionOptions(panel, SessionPrefs.SHAPE_EXACT).filter { presetHeight(it) != null } + MONITOR_DEFAULT
 
     fun monitorKey(display: Display): String {
         val product = if (Build.VERSION.SDK_INT >= 31) display.deviceProductInfo else null
@@ -98,18 +98,19 @@ object SessionDisplay {
         return identity.joinToString("|") { "${it.length}:$it" }
     }
 
-    internal fun externalMonitorSize(
-        monitor: Pair<Int, Int>, surface: Pair<Int, Int>, savedChoice: String?, inherited: String,
-    ): Pair<Int, Int>? {
-        val choice = savedChoice ?: inherited
-        followScale(choice)?.let { return followSize(surface.first, surface.second, scale = it) }
-        return resolveChoice(monitor, choice, portrait = monitor.second > monitor.first, shape = SessionPrefs.SHAPE_EXACT)
+    internal fun monitorSelection(monitor: Pair<Int, Int>, savedChoice: String?): String =
+        savedChoice?.takeIf { it in monitorChoices(monitor) } ?: MONITOR_DEFAULT
+
+    internal fun externalMonitorSize(monitor: Pair<Int, Int>, savedChoice: String?): Pair<Int, Int> {
+        val choice = monitorSelection(monitor, savedChoice)
+        return resolveChoice(monitor, if (choice == MONITOR_DEFAULT) MATCH_SCREEN else choice,
+            portrait = monitor.second > monitor.first, shape = SessionPrefs.SHAPE_EXACT)
     }
 
     internal fun attachedOutputSize(
-        live: Pair<Int, Int>?, previous: Pair<Int, Int>, running: Boolean, restoringPhone: Boolean,
+        live: Pair<Int, Int>?, previous: Pair<Int, Int>, running: Boolean, restoringAfterMonitor: Boolean,
         defaultSize: () -> Pair<Int, Int>,
-    ): Pair<Int, Int> = live ?: if (running && !restoringPhone) previous else defaultSize()
+    ): Pair<Int, Int> = live ?: if (running && !restoringAfterMonitor) previous else defaultSize()
 
     fun followSize(width: Int, height: Int, controlsBelow: Boolean = false, scale: Float = 1f): Pair<Int, Int>? =
         if (width <= 0 || height <= 0 ||

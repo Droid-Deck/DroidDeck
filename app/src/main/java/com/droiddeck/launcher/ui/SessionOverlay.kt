@@ -325,9 +325,7 @@ class DrawerActions(
     val gameSwapBuiltIn: Boolean = true,
     val onGameOnBottom: (Boolean) -> Unit = {},
     val monitorSize: Pair<Int, Int>? = null,
-    val monitorResolution: String = "",
-    val monitorUsesDefault: Boolean = false,
-    val monitorDefaultSize: Pair<Int, Int>? = null,
+    val monitorResolution: String? = null,
     val onMonitorResolution: (String) -> Unit = {},
     val sessionPanelsAvailable: Boolean = false,
     val desktopAvailable: Boolean = false,
@@ -1948,30 +1946,15 @@ private fun SecondScreenGroup(host: MenuHost, a: DrawerActions, track: (String) 
             a.secondScreenDisplays.map { it.id to it.label }, a.selectedSecondScreenDisplay,
             chipModifier = track("second-screen-display"), onPick = a.onSecondScreenDisplay)
         a.monitorSize?.let { monitor ->
-            val portrait = monitor.second > monitor.first
             val choices = SessionDisplay.monitorChoices(monitor)
-            val applied = SessionDisplay.resolveChoice(monitor, a.monitorResolution, portrait = portrait, shape = SessionPrefs.SHAPE_EXACT)
-            val selected = when {
-                a.monitorUsesDefault && a.monitorDefaultSize != null -> SessionDisplay.MONITOR_DEFAULT
-                SessionDisplay.isFollow(a.monitorResolution) -> a.monitorResolution
-                else -> choices.firstOrNull { SessionDisplay.resolveChoice(monitor, it, portrait = portrait, shape = SessionPrefs.SHAPE_EXACT) == applied } ?: a.monitorResolution
-            }
+            val selected = SessionDisplay.monitorSelection(monitor, a.monitorResolution)
             ChoiceRow(host, "monitor-resolution", stringResource(R.string.monitor_resolution), null,
-                (choices + selected + listOfNotNull(SessionDisplay.MONITOR_DEFAULT.takeIf { a.monitorDefaultSize != null })).distinct().map {
-                    val size = SessionDisplay.resolveChoice(monitor, it, portrait = portrait, shape = SessionPrefs.SHAPE_EXACT)
-                    it to when {
-                        it == SessionDisplay.MONITOR_DEFAULT -> {
-                            val inherited = a.monitorDefaultSize
-                            val label = stringResource(R.string.game_settings_default)
-                            if (inherited == null) label else "$label (${inherited.first}×${inherited.second})"
-                        }
-                        SessionDisplay.isFollow(it) -> stringResource(R.string.game_settings_default)
-                        it == SessionDisplay.MATCH_SCREEN -> stringResource(R.string.display_match_screen, size.first, size.second)
-                        else -> "${size.first}×${size.second}"
-                    }
-                }, selected, chipModifier = track("monitor-resolution"), onPick = {
-                    if (it in choices || it == SessionDisplay.MONITOR_DEFAULT && a.monitorDefaultSize != null) a.onMonitorResolution(it)
-                })
+                choices.map {
+                    val size = SessionDisplay.externalMonitorSize(monitor, it)
+                    it to if (it == SessionDisplay.MONITOR_DEFAULT)
+                        "${stringResource(R.string.game_settings_default)} (${size.first}×${size.second})"
+                    else "${size.first}×${size.second}"
+                }, selected, chipModifier = track("monitor-resolution"), onPick = a.onMonitorResolution)
         }
     }
 }
