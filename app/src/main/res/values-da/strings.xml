@@ -3534,6 +3534,14 @@
     <string name="storage_never_played">Aldrig spillet</string>
     <string name="storage_game_parts">Spil %1$s · data %2$s</string>
     <string name="storage_uninstall">Afinstaller</string>
+    <string name="storage_compress">Komprimer</string>
+    <string name="storage_uncompress">Dekomprimer</string>
+    <string name="storage_compressed">Komprimeret, udpakkes ved start</string>
+    <string name="storage_compressing">Komprimerer %1$s… %2$d%%</string>
+    <string name="storage_uncompressing">Dekomprimerer %1$s… %2$d%%</string>
+    <string name="storage_unpack_no_space">Ikke nok ledig plads: dekomprimering kræver cirka %1$s</string>
+    <string name="storage_compress_saved">En gemt tilstand bruger dette spils filer. Indlæs eller slet den, før du komprimerer.</string>
+    <string name="storage_compress_native">%1$s har en ARM-version, der starter uden DroidDeck, så den kan ikke pakke sig selv ud. Den forbliver ukomprimeret.</string>
     <string name="storage_games_note">Afinstallation åbner Steam-vinduet, så Steam registrerer det. For at flytte et spil til SD-kortet bruger du Steam › Indstillinger › Lager.</string>
     <string name="storage_uninstall_title">Afinstaller %1$s?</string>
     <string name="storage_uninstall_body">Steam åbnes og beder om bekræftelse. Det frigør spillets %1$s. Præfikset bliver, til du rydder resterne op, og Steam Cloud-gemte spil bliver på kontoen.</string>

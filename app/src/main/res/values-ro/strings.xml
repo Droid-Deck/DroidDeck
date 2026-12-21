@@ -3565,6 +3565,14 @@
     <string name="storage_never_played">Nejucat niciodată</string>
     <string name="storage_game_parts">Joc %1$s · date %2$s</string>
     <string name="storage_uninstall">Dezinstalează</string>
+    <string name="storage_compress">Comprimă</string>
+    <string name="storage_uncompress">Decomprimă</string>
+    <string name="storage_compressed">Comprimat, se dezarhivează la pornire</string>
+    <string name="storage_compressing">Se comprimă %1$s… %2$d%%</string>
+    <string name="storage_uncompressing">Se decomprimă %1$s… %2$d%%</string>
+    <string name="storage_unpack_no_space">Spațiu liber insuficient: decomprimarea necesită aproximativ %1$s</string>
+    <string name="storage_compress_saved">O stare salvată folosește fișierele acestui joc. Încarc-o sau șterge-o înainte de comprimare.</string>
+    <string name="storage_compress_native">%1$s are o versiune ARM care pornește fără DroidDeck, deci nu s-ar putea dezarhiva singur. Rămâne necomprimat.</string>
     <string name="storage_games_note">Dezinstalarea deschide fereastra Steam ca Steam să o înregistreze. Pentru a muta un joc pe cardul SD, folosește Steam › Setări › Stocare.</string>
     <string name="storage_uninstall_title">Dezinstalezi %1$s?</string>
     <string name="storage_uninstall_body">Steam se va deschide și va cere confirmarea. Asta eliberează %1$s din joc. Prefixul rămâne până când resturile sunt curățate, iar salvările din Steam Cloud rămân în contul tău.</string>

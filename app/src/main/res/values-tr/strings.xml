@@ -3534,6 +3534,14 @@
     <string name="storage_never_played">Hiç oynanmadı</string>
     <string name="storage_game_parts">Oyun %1$s · veri %2$s</string>
     <string name="storage_uninstall">Yüklemeyi kaldır</string>
+    <string name="storage_compress">Sıkıştır</string>
+    <string name="storage_uncompress">Sıkıştırmayı aç</string>
+    <string name="storage_compressed">Sıkıştırıldı, başlatıldığında açılır</string>
+    <string name="storage_compressing">%1$s sıkıştırılıyor… %2$d%%</string>
+    <string name="storage_uncompressing">%1$s sıkıştırması açılıyor… %2$d%%</string>
+    <string name="storage_unpack_no_space">Yeterli boş alan yok: sıkıştırmayı açmak yaklaşık %1$s gerektirir</string>
+    <string name="storage_compress_saved">Kaydedilmiş bir durum bu oyunun dosyalarını kullanıyor. Sıkıştırmadan önce yükleyin veya silin.</string>
+    <string name="storage_compress_native">%1$s, DroidDeck olmadan başlayan bir ARM sürümüne sahip, bu yüzden kendini açamaz. Sıkıştırılmadan kalır.</string>
     <string name="storage_games_note">Yüklemeyi kaldırma, Steam\'in kendi iletişim kutusunu açar; böylece Steam kaydı tutar. Bir oyunu SD karta taşımak için Steam › Ayarlar › Depolama\'yı kullanın.</string>
     <string name="storage_uninstall_title">%1$s kaldırılsın mı?</string>
     <string name="storage_uninstall_body">Steam açılır ve onay ister. Bu, oyunun %1$s alanını boşaltır. Öneki, artıkları temizleyene kadar kalır ve Steam Cloud kayıtları hesabınızda durur.</string>

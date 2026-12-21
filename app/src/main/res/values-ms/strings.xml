@@ -3504,6 +3504,14 @@
     <string name="storage_never_played">Belum pernah dimainkan</string>
     <string name="storage_game_parts">Permainan %1$s · data %2$s</string>
     <string name="storage_uninstall">Nyahpasang</string>
+    <string name="storage_compress">Mampat</string>
+    <string name="storage_uncompress">Nyahmampat</string>
+    <string name="storage_compressed">Dimampatkan, dinyahmampat apabila dimulakan</string>
+    <string name="storage_compressing">Memampatkan %1$s… %2$d%%</string>
+    <string name="storage_uncompressing">Menyahmampatkan %1$s… %2$d%%</string>
+    <string name="storage_unpack_no_space">Ruang kosong tidak mencukupi: nyahmampatkan memerlukan kira-kira %1$s</string>
+    <string name="storage_compress_saved">Keadaan simpanan memegang fail permainan ini. Muatkan atau padamkannya sebelum memampatkan.</string>
+    <string name="storage_compress_native">%1$s mempunyai binaan ARM yang bermula tanpa DroidDeck, jadi ia tidak dapat menyahmampat dirinya. Ia kekal tidak dimampatkan.</string>
     <string name="storage_games_note">Menyahpasang membuka tetingkap Steam supaya Steam merekodkannya. Untuk memindahkan permainan ke kad SD, gunakan Steam › Tetapan › Storan.</string>
     <string name="storage_uninstall_title">Nyahpasang %1$s?</string>
     <string name="storage_uninstall_body">Steam akan terbuka dan meminta pengesahan. Ini mengosongkan %1$s permainan. Awalan kekal sehingga sisa dibersihkan, dan simpanan Steam Cloud kekal dalam akaun anda.</string>

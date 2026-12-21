@@ -3504,6 +3504,14 @@
     <string name="storage_never_played">ไม่เคยเล่น</string>
     <string name="storage_game_parts">เกม %1$s · ข้อมูล %2$s</string>
     <string name="storage_uninstall">ถอนการติดตั้ง</string>
+    <string name="storage_compress">บีบอัด</string>
+    <string name="storage_uncompress">คลายการบีบอัด</string>
+    <string name="storage_compressed">บีบอัดแล้ว จะคลายเมื่อเริ่มทำงาน</string>
+    <string name="storage_compressing">กำลังบีบอัด %1$s… %2$d%%</string>
+    <string name="storage_uncompressing">กำลังคลายการบีบอัด %1$s… %2$d%%</string>
+    <string name="storage_unpack_no_space">พื้นที่ว่างไม่พอ: การคลายการบีบอัดต้องใช้ประมาณ %1$s</string>
+    <string name="storage_compress_saved">สถานะที่บันทึกไว้ใช้ไฟล์ของเกมนี้อยู่ โหลดหรือลบก่อนบีบอัด</string>
+    <string name="storage_compress_native">%1$s มีบิลด์ ARM ที่เริ่มทำงานโดยไม่ผ่าน DroidDeck จึงแตกไฟล์เองไม่ได้ เกมนี้จะไม่ถูกบีบอัด</string>
     <string name="storage_games_note">การถอนการติดตั้งจะเปิดหน้าต่าง Steam เพื่อให้ Steam บันทึกไว้ ย้ายเกมไปการ์ด SD ได้ที่ Steam › การตั้งค่า › พื้นที่จัดเก็บ</string>
     <string name="storage_uninstall_title">ถอนการติดตั้ง %1$s หรือไม่</string>
     <string name="storage_uninstall_body">Steam จะเปิดขึ้นและขอการยืนยัน การทำเช่นนี้จะล้าง %1$s ของเกม Prefix จะยังอยู่จนกว่าจะล้างเศษ และเซฟ Steam Cloud ยังอยู่ในบัญชีของคุณ</string>

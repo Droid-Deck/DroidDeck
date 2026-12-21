@@ -3596,6 +3596,14 @@
     <string name="storage_never_played">Ніколи не грали</string>
     <string name="storage_game_parts">Гра %1$s · дані %2$s</string>
     <string name="storage_uninstall">Видалити</string>
+    <string name="storage_compress">Стиснути</string>
+    <string name="storage_uncompress">Розпакувати</string>
+    <string name="storage_compressed">Стиснуто, розпаковується під час запуску</string>
+    <string name="storage_compressing">Стиснення %1$s… %2$d%%</string>
+    <string name="storage_uncompressing">Розпакування %1$s… %2$d%%</string>
+    <string name="storage_unpack_no_space">Недостатньо вільного місця: для розпакування потрібно близько %1$s</string>
+    <string name="storage_compress_saved">Збережений стан використовує файли цієї гри. Завантажте або видаліть його перед стисненням.</string>
+    <string name="storage_compress_native">%1$s має ARM-версію, що запускається без DroidDeck, тож не зможе розпакуватися сама. Гра лишається нестисненою.</string>
     <string name="storage_games_note">Видалення відкриває вікно Steam, щоб Steam це зафіксував. Щоб перемістити гру на SD-карту, скористайтеся Steam › Налаштування › Сховище.</string>
     <string name="storage_uninstall_title">Видалити %1$s?</string>
     <string name="storage_uninstall_body">Steam відкриється й попросить підтвердження. Це звільнить %1$s гри. Префікс залишиться, доки не очищено залишки, а збереження Steam Cloud залишаться у вашому обліковому записі.</string>

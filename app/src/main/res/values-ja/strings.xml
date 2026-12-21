@@ -3504,6 +3504,14 @@
     <string name="storage_never_played">未プレイ</string>
     <string name="storage_game_parts">ゲーム %1$s · データ %2$s</string>
     <string name="storage_uninstall">アンインストール</string>
+    <string name="storage_compress">圧縮</string>
+    <string name="storage_uncompress">圧縮解除</string>
+    <string name="storage_compressed">圧縮済み、起動時に展開されます</string>
+    <string name="storage_compressing">%1$s を圧縮中… %2$d%%</string>
+    <string name="storage_uncompressing">%1$s を展開中… %2$d%%</string>
+    <string name="storage_unpack_no_space">空き容量が足りません: 展開には約 %1$s が必要です</string>
+    <string name="storage_compress_saved">セーブステートがこのゲームのファイルを使用しています。圧縮する前に読み込むか削除してください。</string>
+    <string name="storage_compress_native">%1$s には DroidDeck を介さずに起動する ARM 版があるため、自動で展開できません。圧縮しません。</string>
     <string name="storage_games_note">アンインストールすると Steam 標準のダイアログが開き、Steam 側に記録されます。ゲームを SD カードへ移すには Steam › 設定 › ストレージを使用してください。</string>
     <string name="storage_uninstall_title">%1$s をアンインストールしますか？</string>
     <string name="storage_uninstall_body">Steam が開いて確認を求めます。このゲームの %1$s が解放されます。プレフィックスは残留のクリーンアップまで残り、Steam クラウドのセーブデータはアカウントに残ります。</string>

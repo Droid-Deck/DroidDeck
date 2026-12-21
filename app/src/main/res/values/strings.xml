@@ -4093,6 +4093,14 @@
     <string name="storage_never_played">Never played</string>
     <string name="storage_game_parts">Game %1$s · data %2$s</string>
     <string name="storage_uninstall">Uninstall</string>
+    <string name="storage_compress">Compress</string>
+    <string name="storage_uncompress">Uncompress</string>
+    <string name="storage_compressed">Compressed, unpacks when it starts</string>
+    <string name="storage_compressing">Compressing %1$s… %2$d%%</string>
+    <string name="storage_uncompressing">Uncompressing %1$s… %2$d%%</string>
+    <string name="storage_unpack_no_space">Not enough free space: uncompressing needs about %1$s</string>
+    <string name="storage_compress_saved">A save state holds the files of this game. Load or delete it before compressing.</string>
+    <string name="storage_compress_native">%1$s has an ARM build that starts without DroidDeck, so it could not unpack itself. It stays uncompressed.</string>
     <string name="storage_games_note">Uninstall opens Steam’s own dialog so Steam keeps track. To move a game to the SD card, use Steam › Settings › Storage.</string>
     <string name="storage_uninstall_title">Uninstall %1$s?</string>
     <string name="storage_uninstall_body">Steam opens and asks you to confirm. This frees the game’s %1$s. Its prefix stays until you clean up leftovers, and Steam Cloud saves stay in your account.</string>
