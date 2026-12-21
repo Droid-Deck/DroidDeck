@@ -257,6 +257,11 @@ if [ "$(cat /usr/share/droiddeck/kwin-compositor 2>/dev/null)" = opengl ]; then
   printf '#!/bin/sh\n%s\nGALLIUM_THREAD=0 exec /usr/bin/kwin_wayland "$@"\n' "$kwin_loader_env" > /run/droiddeck/kwin/kwin_wayland
   chmod 755 /run/droiddeck/kwin/kwin_wayland
   export PATH=/run/droiddeck/kwin:$PATH
+  # On the Redmi K Pad, Wayland Firefox loses glyphs with PanVK behind zink.
+  if [[ ${DD_DEVICE_NAME:-} == 25079RPDCC && ${DD_MALI_RENDER_STANDIN:-} == 1 &&
+        ${DD_OPEN_DRIVER:-} == 1 && ! -v MOZ_ACCELERATED ]]; then
+    export MOZ_ACCELERATED=0
+  fi
 fi
 # Plasma uses the rootfs libpipewire; the bundle's module and plugin paths leave it without a shell.
 if ! /usr/local/bin/droiddeck-pipewire start; then
