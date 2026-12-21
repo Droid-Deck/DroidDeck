@@ -8,11 +8,22 @@
 #include <sys/stat.h>
 #include <time.h>
 #include <unistd.h>
+#ifdef __ANDROID__
+#include <android/binder_ibinder.h>
+#include <dlfcn.h>
+#endif
 
 static int64_t now(void) {
     struct timespec ts;
     if (clock_gettime(CLOCK_MONOTONIC, &ts)) exit(2);
     return (int64_t)ts.tv_sec * 1000000000 + ts.tv_nsec;
+}
+
+static void wait_until(int64_t at) {
+    struct timespec ts = {at / 1000000000, at % 1000000000};
+    int rc;
+    do { rc = clock_nanosleep(CLOCK_MONOTONIC, TIMER_ABSTIME, &ts, NULL); } while (rc == EINTR);
+    if (rc) exit(4);
 }
 
 static int line(const char *path, char *out, size_t size) {
@@ -88,7 +99,39 @@ static void snapshot(uid_t uid, int mark) {
     closedir(procs);
 }
 
+#ifdef __ANDROID__
+// A single SurfaceFlinger connection avoids launching dumpsys for every layer and sample.
+static int layers(int seconds, int count, char **names) {
+    if (seconds < 0 || seconds > 121 || count < 1 || count > 5) return 1;
+    alarm(seconds + 5);
+    void *lib = dlopen("libbinder_ndk.so", RTLD_NOW | RTLD_LOCAL);
+    if (!lib) return 2;
+    AIBinder *(*check)(const char *) = dlsym(lib, "AServiceManager_checkService");
+    __typeof__(&AIBinder_dump) dump = dlsym(lib, "AIBinder_dump");
+    __typeof__(&AIBinder_decStrong) release = dlsym(lib, "AIBinder_decStrong");
+    if (!check || !dump || !release) return 2;
+    AIBinder *sf = check("SurfaceFlinger");
+    if (!sf) return 2;
+    int64_t start = now();
+    for (int i = 0; i <= seconds * 2; ++i) {
+        wait_until(start + (int64_t)i * 500000000);
+        for (int j = 0; j < count; ++j) {
+            const char *args[] = {"--latency", names[j]};
+            if (dprintf(STDOUT_FILENO, "L %d\n", j) < 0) return 5;
+            off_t before = lseek(STDOUT_FILENO, 0, SEEK_CUR);
+            if (before < 0 || dump(sf, STDOUT_FILENO, args, 2) != STATUS_OK ||
+                lseek(STDOUT_FILENO, 0, SEEK_CUR) <= before) return 5;
+        }
+    }
+    release(sf);
+    return 0;
+}
+#endif
+
 int main(int argc, char **argv) {
+#ifdef __ANDROID__
+    if (argc >= 4 && !strcmp(argv[1], "--layers")) return layers(atoi(argv[2]), argc - 3, argv + 3);
+#endif
     if (argc != 3) return 1;
     int uid = atoi(argv[1]), seconds = atoi(argv[2]);
     if (uid < 10000 || seconds < 8 || seconds > 120) return 1;
@@ -100,11 +143,7 @@ int main(int argc, char **argv) {
             struct stat out;
             if (fstat(STDOUT_FILENO, &out) || (S_ISREG(out.st_mode) && !out.st_nlink)) return 6;
         }
-        int64_t at = start + (int64_t)i * 62500000;
-        struct timespec ts = {at / 1000000000, at % 1000000000};
-        int rc;
-        do { rc = clock_nanosleep(CLOCK_MONOTONIC, TIMER_ABSTIME, &ts, NULL); } while (rc == EINTR);
-        if (rc) return 4;
+        wait_until(start + (int64_t)i * 62500000);
         int64_t before = now();
         long uv = reading("/sys/class/power_supply/usb/voltage_now");
         long ua = reading("/sys/class/power_supply/usb/current_now");
