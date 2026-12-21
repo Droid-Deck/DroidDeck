@@ -81,6 +81,22 @@ class CpuStatComponentTest {
         component.sample()
         component.write()
         assertEquals("cpu1 30 0 0 120 0 0 0 0 0 0", out.readLines()[2])
+
+        // Tick 4: core 1 idle file disappears (invalidation resets baseline too); tick counts as idle.
+        assertTrue(c1s0.delete())
+        clock += 500L
+        c0s0.writeText("2100000\n")
+        component.sample()
+        component.write()
+        assertEquals("cpu1 30 0 0 170 0 0 0 0 0 0", out.readLines()[2])
+
+        // Tick 5: core 1 returns with a lower counter (0); fresh baseline avoids a spurious 100% busy spike.
+        writeState(cpuRoot, 1, 0, 0L)
+        clock += 500L
+        c0s0.writeText("2600000\n")
+        component.sample()
+        component.write()
+        assertEquals("cpu1 30 0 0 220 0 0 0 0 0 0", out.readLines()[2])
     }
 
     @Test fun prepareReturnsFalseWhenProcStatIsReadableOrCpuidleIsMissing() {

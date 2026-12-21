@@ -100,6 +100,7 @@ class CpuStatComponent @JvmOverloads constructor(
         for (timeFile in files) {
             total += readAsciiLong(timeFile, readBuf) ?: run {
                 idleTimeFiles[core] = null
+                hasBaseline[core] = false
                 return null
             }
         }
