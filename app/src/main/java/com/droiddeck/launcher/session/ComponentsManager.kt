@@ -1641,7 +1641,8 @@ object ComponentsManager {
         pinnedAutoDxvk(context, ComponentUpdater.rejectedDxvkNightlies(context))
 
     internal fun pinnedAutoDxvk(context: Context, rejected: Set<String>): String? {
-        if (SessionPrefs.componentMode(context, "dxvk") != ComponentUpdates.AUTO) return null
+        if (SessionPrefs.componentMode(context, "dxvk") != ComponentUpdates.AUTO ||
+            ComponentUpdater.hasPendingDxvkRestore(context)) return null
         val gpu = GpuInfo.detect()
         if (gpu.family != GpuInfo.Family.A6XX) return autoDxvk(gpu)?.file
         val (plainNightly, arm64ecNightly) = adreno6xxNightlies(catalog(context, false).items, rejected)
@@ -1766,8 +1767,9 @@ object ComponentsManager {
         }?.toList().orEmpty()
     }
 
-    internal fun ensureForcedPackages(context: Context, rejected: Set<String>): String? =
-        ComponentUpdater.withRejectedDxvkNightlies(context, rejected) { rejectedAtCommit ->
+    internal fun ensureForcedPackages(context: Context, rejected: Set<String>): String? {
+        if (ComponentUpdater.hasPendingDxvkRestore(context)) return null
+        return ComponentUpdater.withRejectedDxvkNightlies(context, rejected) { rejectedAtCommit ->
             pendingForcedDxvkTrials(context).forEach {
                 ComponentUpdater.recordForcedDxvkTrial(context, it.proton, it.previous, it.target, it.generation)
             }
@@ -1792,6 +1794,7 @@ object ComponentsManager {
             trials.forEach { ComponentUpdater.recordForcedDxvkTrial(context, it.proton, it.previous, it.target, it.generation) }
             result
         }
+    }
 
     fun settleAutoDxvk(context: Context) {
         val app = context.applicationContext
