@@ -4,7 +4,10 @@ Settings > Performance > Graphics memory limit (Off, 2, 3, 4 or 6 GB) caps the v
 DroidDeck session sees. It is session state, not game configuration: `SessionService` adds `DROIDDECK_VRAM_CAP=1` and
 `DROIDDECK_VRAM_CAP_MB` to the guest environment, Steam and everything it starts inherit them, and the implicit layer
 `VK_LAYER_DROIDDECK_vram_cap` (`tools/gpuload/src/vk_layer_droiddeck_vramcap.c`) applies them. No `DXVK_CONFIG`,
-`dxvk.conf` or VKD3D-Proton option is written, so a game profile or a game's own configuration cannot drop it.
+`dxvk.conf` or VKD3D-Proton option is written, so a game's own configuration cannot drop it. A game profile's
+environment applies over the session's, so one game can opt out with `DROIDDECK_VRAM_CAP_DISABLE=1` or set its own
+`DROIDDECK_VRAM_CAP_MB`. The SteamVR wrappers turn implicit layers off but keep this one through
+`VK_LOADER_LAYERS_ALLOW`.
 
 The layer lowers, in `vkGetPhysicalDeviceMemoryProperties` and `...2`/`...2KHR`:
 
