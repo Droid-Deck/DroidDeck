@@ -4643,8 +4643,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
             }
             else -> return super.dispatchGenericMotionEvent(event)
         }
-        if ((event.isFromSource(android.view.InputDevice.SOURCE_MOUSE) ||
-                event.isFromSource(android.view.InputDevice.SOURCE_TOUCHPAD)) && !drawerOpen) {
+        if (com.droiddeck.launcher.input.PointerCapture.isMouse(event) && !drawerOpen) {
             if (appUiOwnsPointer()) {
                 if (super.dispatchGenericMotionEvent(event)) return true
                 if (touchEditorOpen) return false
@@ -6580,8 +6579,10 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         bottomOutputActive && bottomGame?.display?.let(com.droiddeck.launcher.input.DualScreen::builtIn) == false
 
     private fun panelOwnsInput(): Boolean = com.droiddeck.launcher.ui.GameScreenSwap.panelOwnsInput(
-        bottomOutputActive, !gameOnMonitor(),
-        secondScreenMode == SecondScreenMode.DESKTOP && com.droiddeck.launcher.session.BottomDesktop.available())
+        bottomOutputActive, !gameOnMonitor(), phonePanelShowsDesktop())
+
+    private fun phonePanelShowsDesktop(): Boolean =
+        secondScreenMode == SecondScreenMode.DESKTOP && com.droiddeck.launcher.session.BottomDesktop.available()
 
     private fun updatePointerCapture() {
         if (!::surfaceView.isInitialized) return
@@ -7986,7 +7987,8 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
 
     private fun onBottomGameHover(event: MotionEvent): Boolean {
         val pen = PenStream.penIndex(event)
-        if (pipUi || pen < 0) return false
+        if (pipUi) return false
+        if (pen < 0) return onBottomGameMouse(event)
         return when (routePen(event, pen)) {
             PenRouter.Route.TOUCH -> false
             PenRouter.Route.PEN -> {
@@ -7998,8 +8000,16 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         }
     }
 
+    private fun onBottomGameMouse(event: MotionEvent): Boolean {
+        if (PenStream.penIndex(event) >= 0 || !com.droiddeck.launcher.input.PointerCapture.isMouse(event)) return false
+        notePress(event)
+        onMouse(event)
+        return true
+    }
+
     private fun onBottomGameTouch(event: MotionEvent): Boolean {
         if (pipUi) return true
+        if (onBottomGameMouse(event)) return true
         if (!event.isFromSource(InputDevice.SOURCE_TOUCHSCREEN) && PenStream.penIndex(event) < 0) return false
         notePress(event)
         if (event.actionMasked == MotionEvent.ACTION_DOWN) {
@@ -8030,7 +8040,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
                 .pointerInput(Unit) { awaitPointerEventScope { while (true) awaitPointerEvent() } },
         ) {
             when {
-                secondScreenMode == SecondScreenMode.DESKTOP && com.droiddeck.launcher.session.BottomDesktop.available() ->
+                phonePanelShowsDesktop() ->
                     androidx.compose.ui.viewinterop.AndroidView(
                         factory = { context ->
                             com.droiddeck.launcher.ui.BottomDesktopPanel(context, openMenu, openMenu,
