@@ -45,9 +45,9 @@ object DeviceReport {
         SimpleDateFormat("yyyy-MM-dd HH:mm 'UTC'", Locale.US).apply { timeZone = TimeZone.getTimeZone("UTC") }.format(Date(it))
     }
 
-    fun write(context: Context, target: File, mode: String) {
+    fun write(context: Context, target: File, mode: String, active: ActiveSuspend? = null) {
         try {
-            target.writeText(build(context, mode))
+            target.writeText(build(context, mode, active))
         } catch (e: Exception) {
             Log.w(TAG, "could not write $target", e)
         }
@@ -104,7 +104,10 @@ object DeviceReport {
             if (!description.isNullOrBlank()) append("  ").append(description.trim())
         }
 
-    fun build(context: Context, mode: String): String {
+    /** The background behavior a running session took at its start, which a later edit to the saved choice does not change. */
+    data class ActiveSuspend(val policy: String, val keepDownloads: Boolean)
+
+    fun build(context: Context, mode: String, active: ActiveSuspend? = null): String {
         val b = StringBuilder()
         fun h(title: String) {
             b.append('\n').append(title).append('\n').append("-".repeat(title.length)).append('\n')
@@ -312,9 +315,11 @@ object DeviceReport {
         k("DirectAudio for games", SessionPrefs.directAudio(context))
         k("Stretch 16:9 to panel", SessionPrefs.stretch16x9(context))
         k("Avoid notch", SessionPrefs.avoidNotch(context))
-        k("Background behavior (Steam)", SessionPrefs.suspendPolicy(context, SessionService.MODE_STEAM))
-        k("Background behavior (Desktop)", SessionPrefs.suspendPolicy(context, SessionService.MODE_DESKTOP))
-        k("Keep Steam downloads running", SessionPrefs.steamDownloadsInBackground(context))
+        for ((label, m) in listOf("Steam" to SessionService.MODE_STEAM, "Desktop" to SessionService.MODE_DESKTOP)) {
+            k("Background behavior ($label)", active?.takeIf { SessionPrefs.prefMode(mode) == m }?.policy
+                ?: SessionPrefs.suspendPolicy(context, m))
+        }
+        k("Keep Steam downloads running", active?.keepDownloads ?: SessionPrefs.steamDownloadsInBackground(context))
         k("Return to launcher after a game", SessionPrefs.returnAfterGame(context))
         k("Valve Proton only when needed", SessionPrefs.valveProtonOnDemand(context))
         k("Microphone", SessionPrefs.micEnabled(context))

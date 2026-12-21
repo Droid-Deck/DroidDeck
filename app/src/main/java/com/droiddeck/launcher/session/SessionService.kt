@@ -1254,7 +1254,8 @@ class SessionService : Service() {
         SessionState.eventsFile = File(sessionDir, "events.jsonl")
         SessionEvents.record("session.logs_ready", mapOf("logDir" to sessionDir.path))
         if (EnhancedDiagnostics.isActive(this, sessionDir)) SessionEvents.record("diagnostics.enhanced", mapOf("schema" to 1))
-        DeviceReport.write(this, File(sessionDir, "device.txt"), SessionState.mode)
+        DeviceReport.write(this, File(sessionDir, "device.txt"), SessionState.mode,
+            DeviceReport.ActiveSuspend(suspendPolicy, steamDownloadsInBackground))
         NetworkReport.write(this, File(sessionDir, "network.txt"))
         SessionLogCapture.start(File(sessionDir, "app.log"), SessionPaths.startedAt(sessionDir))
         MemoryLog.start()

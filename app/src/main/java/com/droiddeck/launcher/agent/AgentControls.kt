@@ -232,8 +232,13 @@ object AgentSettings {
                 if (same && attempt > 0) break
             }
         }
+        if (awaitingConfirmation(changed, before.opt("value"), after.opt("value"))) throw AgentException("NOT_APPLIED",
+            "The app did not apply '$value'; it is asking on screen to confirm. Answer there with ui click, or leave it")
         return result.put("previous", before.opt("value")).put("setting", after).put("changed", changed)
     }
+
+    /** Some choices, like Never for background behavior, wait for a confirmation the user answers on screen. */
+    internal fun awaitingConfirmation(attempted: Boolean, before: Any?, after: Any?): Boolean = attempted && before == after
 
     /** A choice chip's text without the menu arrow drawn after it. */
     internal fun chipText(text: String): String = text.trim().trimEnd('▾', '▼', '⌄').trim()

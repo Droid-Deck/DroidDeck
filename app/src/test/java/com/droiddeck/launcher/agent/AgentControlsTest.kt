@@ -20,6 +20,13 @@ class AgentControlsTest {
     }
 
     @Test
+    fun aWriteThatLeftTheValueIsAwaitingConfirmation() {
+        assertTrue(AgentSettings.awaitingConfirmation(true, "Native", "Native"))
+        assertFalse(AgentSettings.awaitingConfirmation(true, "Native", "Never"))
+        assertFalse(AgentSettings.awaitingConfirmation(false, "Never", "Never"))
+    }
+
+    @Test
     fun chipTextLosesItsMenuArrow() {
         assertEquals("Follow device rotation", AgentSettings.chipText(" Follow device rotation ▾"))
         assertEquals("30 fps", AgentSettings.chipText("30 fps"))
