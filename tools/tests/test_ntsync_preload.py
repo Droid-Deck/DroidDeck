@@ -561,8 +561,9 @@ class NtsyncPreloadTest(unittest.TestCase):
     def tearDownClass(cls):
         cls.tmp.cleanup()
 
-    def run_program(self):
+    def run_program(self, **extra_env):
         env = dict(os.environ, LD_PRELOAD=str(self.preload), DD_SYNC="1")
+        env.update(extra_env)
         return subprocess.run([str(self.program)], env=env, capture_output=True, text=True, timeout=90)
 
     def test_emulation_matches_the_ntsync_driver(self):
@@ -574,6 +575,204 @@ class NtsyncPreloadTest(unittest.TestCase):
         for _ in range(3):
             out = self.run_program()
             self.assertEqual(out.returncode, 0, out.stdout + out.stderr)
+
+    def test_proton_no_ntsync_hides_device(self):
+        out = self.run_program(PROTON_NO_NTSYNC="1")
+        self.assertNotEqual(out.returncode, 0)
+        self.assertIn("no device 2", out.stdout)
+
+    def test_kernel_ntsync_probe_fallback_and_passthrough(self):
+        tmp = Path(self.tmp.name)
+        harness = tmp / "probe_test.c"
+        harness.write_text(r"""
+#define _GNU_SOURCE
+#include <errno.h>
+#include <fcntl.h>
+#include <linux/ioctl.h>
+#include <stdarg.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/syscall.h>
+#include <unistd.h>
+
+static int mode;
+static int mock_dev = -1;
+static int mock_sem = -1;
+static int mock_mtx = -1;
+static int mock_ev = -1;
+static int openat_calls;
+
+static long mock_syscall(long num, ...);
+#define syscall(...) mock_syscall(__VA_ARGS__)
+#include "ntsync.c"
+#undef syscall
+
+int dd_pac_signal(int sig) { (void)sig; return 0; }
+int dd_pac_sigaction(int sig, const struct sigaction *a, struct sigaction *o,
+                     int (*real)(int, const struct sigaction *, struct sigaction *)) {
+  (void)sig; (void)a; (void)o; (void)real; return 0;
+}
+int dd_fault_sigaction(const struct sigaction *a, struct sigaction *o) { (void)a; (void)o; return 0; }
+int dd_from_ntdll(const void *addr) { (void)addr; return 0; }
+int dd_udevmon_recvmsg(int fd, struct msghdr *m, int f, ssize_t (*r)(int, struct msghdr *, int), ssize_t *out) {
+  (void)fd; (void)m; (void)f; (void)r; (void)out; return 0;
+}
+int dd_nl_recvmsg(int fd, struct msghdr *m, int f, ssize_t (*r)(int, struct msghdr *, int), ssize_t *out) {
+  (void)fd; (void)m; (void)f; (void)r; (void)out; return 0;
+}
+void dd_nl_received(struct msghdr *m) { (void)m; }
+void dd_nl_closed(int fd) { (void)fd; }
+void dd_nl_range_closed(unsigned int a, unsigned int b) { (void)a; (void)b; }
+int dd_nl_before_dup(int fd, void **s) { (void)fd; *s = NULL; return 0; }
+void dd_nl_after_dup(void *s, int fd) { (void)s; (void)fd; }
+void dd_fsync_fds_closed(unsigned int a, unsigned int b) { (void)a; (void)b; }
+void dd_venc_closed(int fd) { (void)fd; }
+void dd_vdec_closed(int fd) { (void)fd; }
+
+static long mock_syscall(long num, ...) {
+  va_list ap;
+  va_start(ap, num);
+  if (num == SYS_openat) {
+    int dirfd = va_arg(ap, int);
+    const char *path = va_arg(ap, const char *);
+    int flags = va_arg(ap, int);
+    int perm = va_arg(ap, int);
+    va_end(ap);
+    if (path && strcmp(path, "/dev/ntsync") == 0) {
+      openat_calls++;
+      mock_dev = open("/dev/null", O_RDONLY | O_CLOEXEC);
+      return mock_dev;
+    }
+    return syscall(num, dirfd, path, flags, perm);
+  }
+  if (num == SYS_ioctl) {
+    int fd = va_arg(ap, int);
+    unsigned long req = va_arg(ap, unsigned long);
+    void *arg = va_arg(ap, void *);
+    va_end(ap);
+    if (fd == mock_dev) {
+      if (mode == 1) { errno = ENOTTY; return -1; }
+      if (mode == 2 && req == NS_CREATE_SEM) return 0;
+      if (mode == 3 && req == NS_CREATE_EVENT) { errno = ENOTTY; return -1; }
+      if (req == NS_CREATE_SEM) { mock_sem = open("/dev/null", O_RDONLY | O_CLOEXEC); return mock_sem; }
+      if (req == NS_CREATE_MUTEX) { mock_mtx = open("/dev/null", O_RDONLY | O_CLOEXEC); return mock_mtx; }
+      if (req == NS_CREATE_EVENT) { mock_ev = open("/dev/null", O_RDONLY | O_CLOEXEC); return mock_ev; }
+      if (req == NS_WAIT_ANY) {
+        struct ns_wait_args *w = (struct ns_wait_args *)arg;
+        w->index = 0;
+        return 0;
+      }
+      errno = ENOTTY;
+      return -1;
+    }
+    if (fd == mock_sem && req == NS_SEM_READ) {
+      struct ns_sem_args *s = (struct ns_sem_args *)arg;
+      s->count = 1; s->max = 1;
+      return 0;
+    }
+    if (fd == mock_mtx && req == NS_MUTEX_READ) {
+      struct ns_mutex_args *m = (struct ns_mutex_args *)arg;
+      m->owner = 1; m->count = 1;
+      return 0;
+    }
+    if (fd == mock_ev && req == NS_EVENT_READ) {
+      struct ns_event_args *e = (struct ns_event_args *)arg;
+      e->manual = 1; e->signaled = 1;
+      return 0;
+    }
+    return syscall(num, fd, req, arg);
+  }
+  if (num == SYS_fstat) {
+    int fd = va_arg(ap, int);
+    void *st = va_arg(ap, void *);
+    va_end(ap);
+    return syscall(num, fd, st);
+  }
+  if (num == SYS_gettid) {
+    va_end(ap);
+    return syscall(num);
+  }
+  if (num == SYS_futex) {
+    void *uaddr = va_arg(ap, void *);
+    int op = va_arg(ap, int);
+    uint32_t val = va_arg(ap, uint32_t);
+    void *t = va_arg(ap, void *);
+    void *u2 = va_arg(ap, void *);
+    uint32_t v3 = va_arg(ap, uint32_t);
+    va_end(ap);
+    return syscall(num, uaddr, op, val, t, u2, v3);
+  }
+  if (num == SYS_tgkill) {
+    int p = va_arg(ap, int), t = va_arg(ap, int), s = va_arg(ap, int);
+    va_end(ap);
+    return syscall(num, p, t, s);
+  }
+  if (num == SYS_rt_tgsigqueueinfo) {
+    int p = va_arg(ap, int), t = va_arg(ap, int), s = va_arg(ap, int);
+    void *si = va_arg(ap, void *);
+    va_end(ap);
+    return syscall(num, p, t, s, si);
+  }
+  va_end(ap);
+  errno = ENOSYS;
+  return -1;
+}
+
+static int verify_emulated(int dev) {
+  struct ns_event_args ev = { 1, 1 };
+  int efd = -1;
+  if (!dd_ntsync_ioctl(dev, NS_CREATE_EVENT, &ev, &efd) || efd < 0) return 0;
+  uint32_t obj = (uint32_t)efd;
+  struct ns_wait_args w = { 0, (uint64_t)(uintptr_t)&obj, 1, 0xdead, 0, 1, 0, 0 };
+  int rc = -1;
+  int ok = dd_ntsync_ioctl(dev, NS_WAIT_ANY, &w, &rc) && rc == 0 && w.index == 0;
+  close(efd);
+  return ok;
+}
+
+int main(void) {
+  setenv("DD_SYNC", "1", 1);
+  unsetenv("PROTON_NO_NTSYNC");
+  int stdin_was_open = fcntl(0, F_GETFD) >= 0;
+
+  /* Modes 1..3: ENOTTY on CREATE_SEM, legacy RFC return 0, partial backport missing CREATE_EVENT */
+  for (mode = 1; mode <= 3; mode++) {
+    int dev = dd_ntsync_open("/dev/ntsync", O_RDWR | O_CLOEXEC);
+    if (dev < 0 || !verify_emulated(dev)) { printf("FAIL fallback mode=%d\n", mode); return 1; }
+    if (stdin_was_open && fcntl(0, F_GETFD) < 0) { printf("FAIL closed stdin mode=%d\n", mode); return 1; }
+    close(dev);
+  }
+
+  /* Mode 4: fully compatible kernel /dev/ntsync passes through directly */
+  mode = 4;
+  int dev = dd_ntsync_open("/dev/ntsync", O_RDWR | O_CLOEXEC);
+  if (dev < 0 || dev != mock_dev) { printf("FAIL passthrough dev=%d mock=%d\n", dev, mock_dev); return 1; }
+  int dummy = 0;
+  if (dd_ntsync_ioctl(dev, NS_CREATE_EVENT, NULL, &dummy)) { printf("FAIL passthrough tracked as emulated\n"); return 1; }
+  close(dev);
+
+  /* PROTON_NO_NTSYNC=1 hides /dev/ntsync without calling host openat */
+  int before = openat_calls;
+  setenv("PROTON_NO_NTSYNC", "1", 1);
+  errno = 0;
+  dev = dd_ntsync_open("/dev/ntsync", O_RDWR | O_CLOEXEC);
+  if (dev != -1 || errno != ENOENT || openat_calls != before) {
+    printf("FAIL no_ntsync dev=%d errno=%d calls=%d/%d\n", dev, errno, openat_calls, before);
+    return 1;
+  }
+
+  printf("probe ok\n");
+  return 0;
+}
+""")
+        binary = tmp / "probe_test"
+        subprocess.run(["cc", "-O2", "-Wall", "-pthread", "-I", str(PRELOAD), "-o", str(binary), str(harness), "-ldl"],
+                       check=True)
+        out = subprocess.run([str(binary)], capture_output=True, text=True, timeout=30)
+        self.assertEqual(out.returncode, 0, out.stdout + out.stderr)
+        self.assertIn("probe ok", out.stdout)
 
 
 if __name__ == "__main__":

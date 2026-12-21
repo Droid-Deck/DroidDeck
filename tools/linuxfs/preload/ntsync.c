@@ -1424,11 +1424,70 @@ int dd_ntsync_ioctl(int fd, unsigned long req, void *arg, int *rc) {
   return 1;
 }
 
+static int ns_env_truthy(const char *name) {
+  const char *e = getenv(name);
+  return e && e[0] != '\0' && strcmp(e, "0") != 0;
+}
+
+static int ns_fd_open(int fd) {
+  return fd >= 0 && fcntl(fd, F_GETFD) >= 0;
+}
+
+/* Verify a host /dev/ntsync speaks the mainline Linux 6.14 ioctl ABI before trusting it;
+ * backported Android 6.6 kernels can expose /dev/ntsync with older or partial ioctls. */
+static int ns_probe_kernel(int dev) {
+  int zero_open = ns_fd_open(0);
+  struct ns_sem_args sem = { 1, 1 };
+  int sfd = (int)syscall(SYS_ioctl, dev, (unsigned long)NS_CREATE_SEM, &sem);
+  if (sfd < 0 || (sfd == 0 && zero_open)) return 0;
+  struct ns_sem_args sread = { 0, 0 };
+  int ok = (int)syscall(SYS_ioctl, sfd, (unsigned long)NS_SEM_READ, &sread) == 0
+           && sread.count == 1 && sread.max == 1;
+  ns_close_fd(sfd);
+  if (!ok) return 0;
+
+  zero_open = ns_fd_open(0);
+  struct ns_mutex_args mtx = { 1, 1 };
+  int mfd = (int)syscall(SYS_ioctl, dev, (unsigned long)NS_CREATE_MUTEX, &mtx);
+  if (mfd < 0 || (mfd == 0 && zero_open)) return 0;
+  struct ns_mutex_args mread = { 0, 0 };
+  ok = (int)syscall(SYS_ioctl, mfd, (unsigned long)NS_MUTEX_READ, &mread) == 0
+       && mread.owner == 1 && mread.count == 1;
+  ns_close_fd(mfd);
+  if (!ok) return 0;
+
+  zero_open = ns_fd_open(0);
+  struct ns_event_args ev = { 1, 1 };
+  int efd = (int)syscall(SYS_ioctl, dev, (unsigned long)NS_CREATE_EVENT, &ev);
+  if (efd < 0 || (efd == 0 && zero_open)) return 0;
+  struct ns_event_args eread = { 0, 0 };
+  uint32_t obj = (uint32_t)efd;
+  struct ns_wait_args w = { 0, (uint64_t)(uintptr_t)&obj, 1, 0xdead, 0, 1, 0, 0 };
+  ok = (int)syscall(SYS_ioctl, efd, (unsigned long)NS_EVENT_READ, &eread) == 0
+       && eread.manual == 1 && eread.signaled == 1
+       && (int)syscall(SYS_ioctl, dev, (unsigned long)NS_WAIT_ANY, &w) == 0
+       && w.index == 0;
+  ns_close_fd(efd);
+  return ok;
+}
+
 int dd_ntsync_open(const char *path, int flags) __attribute__((visibility("hidden")));
 int dd_ntsync_open(const char *path, int flags) {
-  if (!path || strcmp(path, "/dev/ntsync") != 0 || !ns_on()) return -2;
+  if (!path || strcmp(path, "/dev/ntsync") != 0) return -2;
+  if (ns_env_truthy("PROTON_NO_NTSYNC")) {
+    errno = ENOENT;
+    return -1;
+  }
+  if (!ns_on()) return -2;
   int fd = (int)syscall(SYS_openat, AT_FDCWD, path, flags, 0);
-  if (fd >= 0) return fd;
+  if (fd >= 0) {
+    int saved_errno = errno;
+    if (ns_probe_kernel(fd)) {
+      errno = saved_errno;
+      return fd;
+    }
+    ns_close_fd(fd);
+  }
   fd = memfd_create("droiddeck-ntsync", (flags & O_CLOEXEC) ? MFD_CLOEXEC : 0);
   if (fd < 0) return -1;
   uint32_t tag = 0;
