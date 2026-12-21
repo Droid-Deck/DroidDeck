@@ -51,8 +51,9 @@ class QuestXrActivity : NativeActivity(), XrLayerSource {
                 try {
                     val started = synchronized(steamVrLock) {
                         if (closing || !sessionAlive()) false else {
-                            steamVrOwner = this
-                            SteamVr.run(this, "start")
+                            SteamVr.run(this, "start").also { acquired ->
+                                if (acquired) steamVrOwner = this
+                            }
                         }
                     }
                     if (!started) {

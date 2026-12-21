@@ -54,7 +54,6 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
-import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.compose.ui.window.DialogWindowProvider
 import androidx.lifecycle.Lifecycle
@@ -307,7 +306,7 @@ internal fun InputSurfaceDialog(profile: String, onDismiss: () -> Unit, onChange
             manager.getDisplay(displays.firstOrNull { it.id == SessionState.secondScreenDisplay }?.id ?: displays.firstOrNull()?.id ?: -1)
         }
     }
-    val remote = target != null && target.displayId != host?.window?.decorView?.display?.displayId
+    val remote = !LocalPresentationWindow.current && target != null && target.displayId != host?.window?.decorView?.display?.displayId
     fun leave() { if (draft.dirty) discard = true else onDismiss() }
     fun save() {
         if (!draft.dirty) {
@@ -370,7 +369,7 @@ internal fun InputSurfaceDialog(profile: String, onDismiss: () -> Unit, onChange
     val editorFullscreen = if (host is SessionActivity && role == InputRole.PRIMARY && !remote)
         host.hidesSessionSystemBars(LocalConfiguration.current.orientation) else true
     // Compose 1.6 custom dialog sizing subtracts system bars even when they are hidden.
-    Dialog(onDismissRequest = ::leave, properties = DialogProperties(usePlatformDefaultWidth = true, decorFitsSystemWindows = false)) {
+    WindowDialog(onDismissRequest = ::leave, properties = DialogProperties(usePlatformDefaultWidth = true, decorFitsSystemWindows = false)) {
         val editorWindow = (LocalView.current.parent as? DialogWindowProvider)?.window
         DisposableEffect(editorWindow, editorFullscreen) {
             editorWindow?.prepareInputEditor(editorFullscreen)
@@ -426,7 +425,7 @@ internal fun InputSurfaceDialog(profile: String, onDismiss: () -> Unit, onChange
             }
         }
     }
-    if (draft.adding) AlertDialog(onDismissRequest = { draft.adding = false }, title = { Text(stringResource(R.string.input_add_element)) }, confirmButton = {}, text = { Column(Modifier.verticalScroll(rememberScrollState())) {
+    if (draft.adding) GlideAlertDialog(onDismissRequest = { draft.adding = false }, title = { Text(stringResource(R.string.input_add_element)) }, confirmButton = {}, text = { Column(Modifier.verticalScroll(rememberScrollState())) {
         for (kind in InputElementKind.entries) PadTextButton(onClick = { draft.checkpoint()
             val w = if (kind.control.dimensions == 2) .4f else .2f
             val h = .3f
@@ -440,10 +439,10 @@ internal fun InputSurfaceDialog(profile: String, onDismiss: () -> Unit, onChange
             Text(PadKit.forOverlay(context, savedLayout)?.name(element.control)?.takeIf { element.name == element.control.label } ?: element.name)
         }
     } })
-    if (discard) AlertDialog(onDismissRequest = { discard = false }, title = { Text(stringResource(R.string.input_editor_discard)) },
+    if (discard) GlideAlertDialog(onDismissRequest = { discard = false }, title = { Text(stringResource(R.string.input_editor_discard)) },
         confirmButton = { PadTextButton(onClick = onDismiss) { Text(stringResource(R.string.common_ok)) } },
         dismissButton = { PadTextButton(onClick = { discard = false }) { Text(stringResource(R.string.common_cancel)) } })
-    failure?.let { AlertDialog(onDismissRequest = { failure = null }, title = { Text(stringResource(R.string.input_save_failed)) }, text = { Text(it) },
+    failure?.let { GlideAlertDialog(onDismissRequest = { failure = null }, title = { Text(stringResource(R.string.input_save_failed)) }, text = { Text(it) },
         confirmButton = { PadTextButton(onClick = { failure = null }) { Text(stringResource(R.string.common_ok)) } }) }
 }
 

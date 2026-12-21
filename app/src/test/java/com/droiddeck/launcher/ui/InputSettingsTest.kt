@@ -39,6 +39,26 @@ class InputSettingsTest {
         context.getSharedPreferences("controller", Context.MODE_PRIVATE).edit().clear().commit()
     }
 
+    @Test fun inputSettingsUseThePresentationPopup() {
+        compose.setContent { DroidDeckTheme {
+            androidx.compose.runtime.CompositionLocalProvider(LocalPresentationWindow provides true) {
+                InputSettingsDialog(onBack = {}, onChanged = {})
+            }
+        } }
+        compose.onNode(isPopup()).assertExists()
+        compose.onNode(isDialog()).assertDoesNotExist()
+    }
+
+    @Test fun inputCaptureCanOpenWithoutADialogWindow() {
+        compose.setContent { DroidDeckTheme {
+            androidx.compose.runtime.CompositionLocalProvider(LocalPresentationWindow provides true) {
+                InputCaptureDialog(onDismiss = {}, onPick = {})
+            }
+        } }
+        compose.onNode(isPopup()).assertExists()
+        compose.onNodeWithText(context.getString(R.string.input_capture_hint)).assertExists()
+    }
+
     @Test fun cornerTapSharesTheInGamePreferenceWhileSettingsAreOpen() {
         SessionPrefs.setDrawerCornerTap(context, false)
         var changes = 0

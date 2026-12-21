@@ -141,7 +141,7 @@ launch)
         echo "asked DroidDeck to open the Quest's immersive view, which starts SteamVR"
         exit 0
     fi
-    "$0" start
+    "$0" start --wait
     ;;
 status)
     i=0; installed && i=1
@@ -194,6 +194,9 @@ start|start-android-xr)
         flock -n 9 || exit 75
         # An existing server can still have the previous APK's clock readers mapped.
         if alive "$steamvr_processes"; then exit 75; fi
+    elif [ "${2:-}" = --wait ]; then
+        # Library launches run asynchronously, so the caller cannot retry a busy result.
+        flock -w 20 9 || { echo "SteamVR remained busy" >&2; exit 75; }
     else
         flock -n 9 || { echo "SteamVR is busy; retry the launch" >&2; exit 75; }
     fi

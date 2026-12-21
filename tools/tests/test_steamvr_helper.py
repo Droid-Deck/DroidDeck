@@ -126,6 +126,22 @@ class SteamVrHelperTest(unittest.TestCase):
         self.assertFalse(pending.exists())
         self.assertFalse(active.exists())
 
+    def test_library_launch_waits_for_a_concurrent_stop(self):
+        state = self.runtime / 'droiddeck-steamvr'
+        state.mkdir(parents=True)
+        self.helper.chmod(0o755)
+        with (state / 'start.lock').open('w') as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            launch = subprocess.Popen(['sh', str(self.helper), 'launch'], env=self.environment)
+            try:
+                with self.assertRaises(subprocess.TimeoutExpired):
+                    launch.wait(timeout=0.3)
+            finally:
+                fcntl.flock(lock, fcntl.LOCK_UN)
+                launch.wait(timeout=8)
+        self.assertEqual(0, launch.returncode)
+        self.assertTrue((state / 'active').exists())
+
     def test_ordinary_launch_reports_lock_contention(self):
         state = self.runtime / 'droiddeck-steamvr'
         state.mkdir(parents=True)
