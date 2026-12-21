@@ -50,6 +50,7 @@
     <string name="viture_ultrawide">Ultralebar</string>
     <string name="viture_tint">Kegelapan kanta</string>
     <string name="viture_device_display_hint">Pilih pemprosesan paparan, resolusi dan penjejakan terbina dalam pada tab Lanjutan.</string>
+    <string name="viture_display_identifying">Sedang mengenal pasti cermin mata. Cuba lagi sebentar lagi.</string>
     <string name="viture_display_identity_unknown">Cermin mata tidak dapat dikenal pasti. Semak mod paparan.</string>
     <string name="viture_display_confirmed_tracking_failed">Mod paparan disahkan. Penjejakan gagal.</string>
     <string name="viture_display_unconfirmed">Penjejakan gagal. Semak mod paparan cermin mata.</string>

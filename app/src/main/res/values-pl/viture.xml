@@ -50,6 +50,7 @@
     <string name="viture_ultrawide">Ultraszeroki</string>
     <string name="viture_tint">Przyciemnienie soczewek</string>
     <string name="viture_device_display_hint">Wybierz przetwarzanie obrazu, rozdzielczość i wbudowane śledzenie na karcie Zaawansowane.</string>
+    <string name="viture_display_identifying">Trwa identyfikacja okularów. Spróbuj ponownie za chwilę.</string>
     <string name="viture_display_identity_unknown">Nie udało się zidentyfikować okularów. Sprawdź tryb wyświetlania.</string>
     <string name="viture_display_confirmed_tracking_failed">Potwierdzono tryb wyświetlania. Śledzenie nie powiodło się.</string>
     <string name="viture_display_unconfirmed">Śledzenie nie powiodło się. Sprawdź tryb wyświetlania w okularach.</string>

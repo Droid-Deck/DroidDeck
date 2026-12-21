@@ -50,6 +50,7 @@
     <string name="viture_ultrawide">กว้างพิเศษ</string>
     <string name="viture_tint">ความเข้มของเลนส์</string>
     <string name="viture_device_display_hint">เลือกการประมวลผลภาพ ความละเอียด และการติดตามในตัวได้ในแท็บขั้นสูง</string>
+    <string name="viture_display_identifying">กำลังระบุแว่นตา โปรดลองอีกครั้งในอีกสักครู่</string>
     <string name="viture_display_identity_unknown">ระบุแว่นตาไม่ได้ โปรดตรวจสอบโหมดการแสดงผล</string>
     <string name="viture_display_confirmed_tracking_failed">ยืนยันโหมดการแสดงผลแล้ว การติดตามล้มเหลว</string>
     <string name="viture_display_unconfirmed">การติดตามล้มเหลว โปรดตรวจสอบโหมดการแสดงผลของแว่นตา</string>

@@ -79,6 +79,10 @@ internal class GlassesModeState(private val timeoutMs: Long) {
         vrOwnerKey = key
     }
 
+    fun captureVrOwner(key: String?) {
+        if (verifyVrOwner && vrOwnerKey == null) vrOwnerKey = key
+    }
+
     fun stopVr(): Boolean {
         if (vrOwned) {
             vrOwned = false

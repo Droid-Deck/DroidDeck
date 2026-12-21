@@ -50,6 +50,7 @@
     <string name="viture_ultrawide">Ultrapanorámica</string>
     <string name="viture_tint">Tinte de las lentes</string>
     <string name="viture_device_display_hint">Elige el procesamiento de imagen, la resolución y el seguimiento integrado en la pestaña Avanzado.</string>
+    <string name="viture_display_identifying">Identificando las gafas. Vuelve a intentarlo en un momento.</string>
     <string name="viture_display_identity_unknown">No se pudieron identificar las gafas. Revisa el modo de pantalla.</string>
     <string name="viture_display_confirmed_tracking_failed">Modo de pantalla confirmado. Falló el seguimiento.</string>
     <string name="viture_display_unconfirmed">Falló el seguimiento. Revisa el modo de pantalla de los lentes.</string>

@@ -999,6 +999,95 @@ class GlassesVitureControlsTest {
         assertEquals(listOf(VitureSdk.CONTROL_NATIVE_DISPLAY to 0x33.toFloat()), device.controls)
     }
 
+    @Test fun freshManualReadbackWinsWhileTheInheritedOwnerIsUnknown() {
+        stopWithUnconfirmedManualChoice()
+        reopenWithDisplay(null, 0x37)
+        device.displayResult = VitureSdk.NATIVE_DISPLAY_UNCONFIRMED
+        device.nativeDisplay = -7
+        Glasses.setVitureDisplayMode(0x33)
+        shadowOf(Looper.getMainLooper()).idle()
+        device.nativeDisplay = 0x33
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(21))
+        assertTrue(state.value.viture!!.displaySelected)
+        assertEquals(0x33, state.value.viture!!.displayMode)
+        assertEquals(RuntimeEnvironment.getApplication().getString(R.string.viture_display_confirmed_tracking_failed),
+            state.value.viture!!.error)
+        assertNull((field("modeState").get(null) as GlassesModeState).identityDeadline)
+        assertEquals(1, device.controls.size)
+    }
+
+    @Test fun rejectedManualChoiceRetainsTheInheritedIdentityWait() {
+        stopWithUnconfirmedManualChoice()
+        reopenWithDisplay(null, 0x37)
+        val pending = field("pendingDisplay").get(null)
+        device.displayResult = -7
+        Glasses.setVitureDisplayMode(0x33)
+        shadowOf(Looper.getMainLooper()).idle()
+        assertNotNull((field("modeState").get(null) as GlassesModeState).identityDeadline)
+        assertEquals(pending, field("pendingDisplay").get(null))
+        device.displayResult = 0
+        field("linkDevice").set(null, glasses("serial-a"))
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(1))
+        assertEquals(listOf(0x33, 0x33), device.controls.map { it.second.toInt() })
+    }
+
+    @Test fun identityWaitRejectsUnsatisfiedRateAndResolutionChanges() {
+        stopWithUnconfirmedManualChoice()
+        reopenWithDisplay(null, 0x37)
+        val before = settings.value
+        Glasses.setSbsHz(90)
+        Glasses.setRefreshHz(60)
+        Glasses.setResolution(GlassesDisplayProfile.THREE_D, "1920x1080")
+        shadowOf(Looper.getMainLooper()).idle()
+        assertEquals(before, settings.value)
+        assertTrue(device.controls.isEmpty())
+        assertEquals(RuntimeEnvironment.getApplication().getString(R.string.viture_display_identifying),
+            state.value.viture!!.error)
+        field("linkDevice").set(null, glasses("serial-a"))
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(1))
+        assertNull(state.value.viture!!.error)
+        Glasses.setRefreshHz(60)
+        shadowOf(Looper.getMainLooper()).idle()
+        assertEquals(60, settings.value.refreshHz)
+    }
+
+    @Test fun tintReadbackCanFinishTheDeferredVrRestoreBeforeTheIdentityTimer() {
+        field("linkDevice").set(null, glasses("serial-a"))
+        startUnconfirmedVrStereo()
+        reopenWithDisplay(null, 0x37)
+        Glasses.setVrActive(false)
+        shadowOf(Looper.getMainLooper()).idle()
+        field("linkDevice").set(null, glasses("serial-a"))
+        Glasses.setVitureControl(VitureSdk.CONTROL_FILM, 0.5f)
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(1))
+        assertEquals(listOf(VitureSdk.CONTROL_FILM to 0.5f, VitureSdk.CONTROL_NATIVE_DISPLAY to 0x33.toFloat()),
+            device.controls)
+    }
+
+    @Test fun secondReopenCannotExtendTheOriginalIdentityDeadline() {
+        field("linkDevice").set(null, glasses("serial-a"))
+        startUnconfirmedVrStereo()
+        reopenWithDisplay(null, 0x37)
+        Glasses.setVrActive(false)
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(15))
+        Glasses::class.java.getDeclaredMethod("closeLink").apply { isAccessible = true }.invoke(Glasses)
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(6))
+        reopenWithDisplay("serial-a", 0x37)
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(1))
+        assertTrue(device.controls.isEmpty())
+        assertFalse((field("modeState").get(null) as GlassesModeState).restorePending)
+    }
+
+    @Test fun originalLinkCanSupplyItsVrOwnerAfterTheStereoWrite() {
+        field("linkDevice").set(null, glasses(null))
+        startUnconfirmedVrStereo()
+        field("linkDevice").set(null, glasses("serial-a"))
+        reopenWithDisplay("serial-a", 0x37)
+        Glasses.setVrActive(false)
+        shadowOf(Looper.getMainLooper()).idle()
+        assertEquals(listOf(VitureSdk.CONTROL_NATIVE_DISPLAY to 0x33.toFloat()), device.controls)
+    }
+
     @Test fun lateReplacementSerialCannotClaimTheVrRestore() {
         field("linkDevice").set(null, glasses("serial-a"))
         startUnconfirmedVrStereo()

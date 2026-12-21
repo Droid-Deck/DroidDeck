@@ -173,7 +173,7 @@ object Glasses {
     private var vrNativeDof: NativeRestore? = null
     private var trackingChoice = 0L
     private data class PendingDisplay(val code: Int, val forVr: Boolean, val manual: Boolean,
-        val ownerKey: String? = null, val onApplied: () -> Unit)
+        val ownerKey: String? = null, val inherited: Boolean = false, val onApplied: () -> Unit)
     private var pendingDisplay: PendingDisplay? = null
 
     @Volatile private var sink: PoseSink? = null
@@ -297,7 +297,14 @@ object Glasses {
         refresh(ask = true)
     }
 
+    private fun waitingForDisplayIdentity(): Boolean {
+        if (modeState.identityDeadline == null || expireDisplayChoice()) return false
+        publish { it.copy(viture = it.viture?.copy(error = app.getString(R.string.viture_display_identifying))) }
+        return true
+    }
+
     fun setRefreshHz(hz: Int) = post {
+        if (waitingForDisplayIdentity()) return@post
         if (hz == 30 && (_state.value.sbs || !GlassesRendering.native30HzAvailable(_settings.value, _state.value))) return@post
         update { it.copy(refreshHz = if (hz == 30) 30 else hz.coerceIn(60, 120)) }
         if (!_state.value.sbs) {
@@ -306,12 +313,14 @@ object Glasses {
     }
 
     fun setSbsHz(hz: Int) = post {
+        if (waitingForDisplayIdentity()) return@post
         if (hz == 30 && (!_state.value.sbs || !GlassesRendering.native30HzAvailable(_settings.value, _state.value))) return@post
         update { it.copy(sbsHz = when { hz == 30 -> 30; hz >= 90 -> 90; else -> 60 }) }
         if (hz != 30 && _state.value.sbs && _state.value.can3d) sendMode(true, preserveDisplayShape = true)
     }
 
     fun setResolution(profile: GlassesDisplayProfile, value: String) = post {
+        if (waitingForDisplayIdentity()) return@post
         val s = _state.value
         val choice = if (value == "auto") "" else value
         if (choice.isNotEmpty() && s.resolutions.none { it.key == choice }) return@post
@@ -468,20 +477,28 @@ object Glasses {
         it.copy(viture = it.viture?.copy(busy = false, error = app.getString(R.string.viture_control_failed, code)))
     }
 
-    private fun settleNativeDisplay(device: VitureDeviceState): VitureDeviceState {
-        if (modeState.identityDeadline != null) {
-            if (expireDisplayChoice()) return device.copy(error = app.getString(R.string.viture_display_identity_unknown))
-            resumeDisplayChoice(nativeRestoreKey() ?: return device)
+    private fun settleNativeDisplay(readback: VitureDeviceState): VitureDeviceState {
+        val local = pendingDisplay?.takeIf { it.manual && !it.inherited }
+        val confirmedHere = local != null && readback.nativeMode == 1 && readback.displayMode == local.code
+        if (!confirmedHere && modeState.identityDeadline != null) {
+            if (expireDisplayChoice()) {
+                if (local == null) return readback.copy(error = app.getString(R.string.viture_display_identity_unknown))
+            } else {
+                resumeDisplayChoice(nativeRestoreKey() ?: return readback)
+            }
         }
+        val device = if (readback.error != null && readback.error == app.getString(R.string.viture_display_identifying))
+            readback.copy(error = null) else readback
         val pending = pendingDisplay ?: return device
-        if (device.nativeMode == 0) pendingDisplay = null
+        if (device.nativeMode == 0) {
+            pendingDisplay = null
+            if (pending.manual) resumePendingRestore()
+        }
         if (device.nativeMode != 1 || device.displayMode == null) return device
         pendingDisplay = null
         if (device.displayMode != pending.code) {
             if (pending.forVr && device.selectedDisplayMode?.stereo == false) modeState.manual()
-            if (pending.manual && modeState.restorePending) post {
-                if (modeState.restorePending) applyMode(force = false)
-            }
+            if (pending.manual) resumePendingRestore()
             return device
         }
         pending.onApplied()
@@ -1479,20 +1496,29 @@ object Glasses {
     }
 
     private fun resumeDisplayChoice(key: String?) {
-        val pending = pendingDisplay
-        modeState.linkOpened(key, SystemClock.uptimeMillis(), pending?.ownerKey)
+        val verifying = modeState.identityDeadline != null
+        if (expireDisplayChoice()) return
+        val inherited = pendingDisplay?.takeIf { it.inherited }
+        modeState.linkOpened(key, SystemClock.uptimeMillis(), inherited?.ownerKey)
         if (modeState.identityDeadline != null) {
             retryDisplayIdentity(linkGeneration)
-        } else if (pending != null && (key == null || key != pending.ownerKey)) {
+        } else if (inherited != null && (key == null || key != inherited.ownerKey)) {
             pendingDisplay = null
             modeState.manualDisplayAccepted()
-        }
+        } else if (verifying && pendingDisplay == null) resumePendingRestore()
+    }
+
+    private fun resumePendingRestore() {
+        if (!modeState.restorePending) return
+        // Any SDK read can establish identity. Finish publishing that read before restoring.
+        val generation = linkGeneration
+        post { if (generation == linkGeneration && modeState.restorePending) applyMode(force = false) }
     }
 
     private fun expireDisplayChoice(): Boolean {
         val deadline = modeState.identityDeadline ?: return false
         if (SystemClock.uptimeMillis() < deadline) return false
-        pendingDisplay = null
+        if (pendingDisplay?.inherited == true) pendingDisplay = null
         modeState.manualDisplayAccepted()
         return true
     }
@@ -1502,7 +1528,7 @@ object Glasses {
         handler.postAtTime({
             if (generation != linkGeneration || modeState.identityDeadline != deadline) return@postAtTime
             if (expireDisplayChoice()) {
-                publish { it.copy(switching3d = false, viture = it.viture?.copy(
+                if (pendingDisplay == null) publish { it.copy(switching3d = false, viture = it.viture?.copy(
                     error = app.getString(R.string.viture_display_identity_unknown))) }
             } else {
                 val key = nativeRestoreKey()
@@ -1510,7 +1536,6 @@ object Glasses {
                 else {
                     resumeDisplayChoice(key)
                     (link as? VitureDeviceLink)?.let { readVitureDevice(it) }
-                    applyMode(force = false)
                 }
             }
         }, minOf(deadline, SystemClock.uptimeMillis() + 300))
@@ -1520,7 +1545,11 @@ object Glasses {
         val l = link ?: return
         linkGeneration++
         // Retain the manual choice for same-unit readback, never the old link's scheduled work.
-        pendingDisplay = pendingDisplay?.takeIf { it.manual }?.copy()
+        val owner = nativeRestoreKey()
+        modeState.captureVrOwner(owner)
+        pendingDisplay = pendingDisplay?.takeIf { it.manual }?.let {
+            it.copy(inherited = true, ownerKey = if (it.inherited) it.ownerKey else it.ownerKey ?: owner)
+        }
         SpatialTracking.disconnect()
         link = null
         linkDevice = null
