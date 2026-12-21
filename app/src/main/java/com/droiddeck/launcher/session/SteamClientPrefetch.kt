@@ -3,7 +3,6 @@ package com.droiddeck.launcher.session
 import android.content.Context
 import android.util.Log
 import com.droiddeck.launcher.core.DownloadSource
-import com.droiddeck.launcher.core.Hashes
 import com.droiddeck.launcher.runtime.LinuxRuntime
 import com.droiddeck.launcher.runtime.LinuxRuntimeInstaller
 import java.io.BufferedInputStream
@@ -87,14 +86,7 @@ object SteamClientPrefetch {
 
     internal fun cacheDir(context: Context): File = File(context.filesDir, "steam-client-cache")
 
-    fun cancel() {
-        val current: Thread?
-        synchronized(lock) {
-            cancelled = true
-            process?.destroy()
-            current = thread
-        }
-        current?.interrupt()
+    private fun disconnectActiveHttp() {
         val conns = activeConnections.toList()
         val streams = activeStreams.toList()
         if (conns.isNotEmpty() || streams.isNotEmpty()) {
@@ -107,6 +99,17 @@ object SteamClientPrefetch {
                 }
             }
         }
+    }
+
+    fun cancel() {
+        val current: Thread?
+        synchronized(lock) {
+            cancelled = true
+            process?.destroy()
+            current = thread
+        }
+        current?.interrupt()
+        disconnectActiveHttp()
     }
 
     fun awaitStopped(timeoutMs: Long): Boolean {
@@ -692,10 +695,19 @@ object SteamClientPrefetch {
                 }
             }
         } finally {
+            if (failed.get() || isCancelled() || SessionState.running) {
+                disconnectActiveHttp()
+            }
             pool.shutdownNow()
             val wasInterrupted = Thread.interrupted()
             try {
-                runCatching { pool.awaitTermination(5, TimeUnit.SECONDS) }
+                var terminated = false
+                while (!terminated) {
+                    try {
+                        terminated = pool.awaitTermination(1, TimeUnit.SECONDS)
+                    } catch (_: InterruptedException) {
+                    }
+                }
             } finally {
                 if (wasInterrupted) Thread.currentThread().interrupt()
             }
@@ -875,7 +887,11 @@ object SteamClientPrefetch {
                 return PkgOutcome(PkgState.RETRY_SAME, "truncated $readTotal/$expectedLen")
             }
             val actualSha = digest?.digest()?.joinToString("") { "%02x".format(it.toInt() and 0xFF) }
-                ?: Hashes.sha256(part)
+                ?: sha256Cancellable(part)
+            if (actualSha == null) {
+                reportDelta(-reportedInAttempt)
+                return PkgOutcome(PkgState.CANCELLED)
+            }
             if (block.preferredSha256.isEmpty() || !actualSha.equals(block.preferredSha256, ignoreCase = true)) {
                 part.delete()
                 reportDelta(-reportedInAttempt)
