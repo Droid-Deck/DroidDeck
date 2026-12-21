@@ -1483,6 +1483,7 @@ case $mode in
           [ "$_dd_game" = 0 ] || { [ -n "$_dd_away" ] && [ $((SECONDS - _dd_away)) -ge 5 ]; } || return 0
           [ $((SECONDS - _dd_trim_at)) -ge 30 ] || return 0
           dd_zram_usage "${_dd_client[@]}" > /dev/null
+          [ ! -e /tmp/.dd-zram.hold ] || return 0
           if [ "$_dd_swap" -lt $((16 * 1024)) ]; then
             _dd_client_out=0
             return 0
@@ -1561,6 +1562,7 @@ case $mode in
             _dd_sample_at=$_at _dd_sample_available=$_available _dd_sample_stall=$_stall _dd_sample_in=$_in
             _dd_rate=$_rate _dd_psi=$_psi _dd_returned=$_returned _dd_freed=$_freed
             dd_memory_read
+            [ ! -e /tmp/.dd-zram.hold ] || return 0
             dd_memory_need
           fi
           dd_memory_relieve

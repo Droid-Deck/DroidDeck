@@ -162,6 +162,26 @@ run() { for NOW in $(seq "$1" "$2"); do dd_memory_tick; done; }
         self.assertEqual(['scan:3', 'trim:3'], self.tick(
             'trace_scan=1; : > /tmp/.dd-zram.hold; run 0 2\nrm /tmp/.dd-zram.hold; run 3 3\n'))
 
+    def test_a_hold_created_during_a_scan_prevents_readback_until_release(self):
+        self.assertEqual(['trim:0', 'usage:0', 'back:31'], self.tick('''
+run 0 0
+available=4000 usage=0
+dd_zram_scan() { _dd_game=0; : > /tmp/.dd-zram.hold; }
+dd_zram_usage() { usage=1; _dd_swap=$((64 * 1024)); }
+run 30 30
+echo "usage:$usage"
+rm /tmp/.dd-zram.hold
+run 31 31
+'''))
+
+    def test_a_hold_created_while_measuring_client_swap_prevents_readback(self):
+        self.assertEqual(['trim:0'], self.tick('''
+run 0 0
+game=0 available=4000
+dd_zram_usage() { _dd_swap=$((64 * 1024)); : > /tmp/.dd-zram.hold; }
+run 30 30
+'''))
+
     PLAYING = '''
 DD_LAUNCH_DIR=/launch DD_DESKTOP=0 trace_scan=1 _dd_reaper=42 name=/usr/bin/reaper app=413150
 dd_proc_name() {
