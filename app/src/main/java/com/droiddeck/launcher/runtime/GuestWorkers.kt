@@ -494,7 +494,8 @@ object GuestWorkers {
      */
     internal fun withHook(env: MutableMap<String, String>, root: File) {
         val current = env["LD_PRELOAD"].orEmpty().split(':', ' ').filter { it.isNotEmpty() }
-        if (current.any { it.endsWith("/" + NativeGuest.HOOK.substringAfterLast('/')) }) return
+        val hook = NativeGuest.HOOK.substringAfterLast('/')
+        if (current.any { it == hook || it.endsWith("/$hook") }) return
         val session = NativeGuest.sessionEnvironment(root, emptyList(), "/usr/bin/bash", lseEmu = env["LSE_EMU"])
         env["LD_PRELOAD"] = (listOfNotNull(session["LD_PRELOAD"]) + current).joinToString(":")
         session["DDNATV_PRELOAD"]?.let { env.putIfAbsent("DDNATV_PRELOAD", it) }

@@ -45,4 +45,12 @@ class GuestWorkersHookTest {
         GuestWorkers.withHook(env, root)
         assertEquals(preload, env["LD_PRELOAD"])
     }
+
+    @Test
+    fun aBareHookNameIsLeftAlone() {
+        val root = root()
+        val env = linkedMapOf("LD_PRELOAD" to "/opt/own.so:libddnatv-hook.so")
+        GuestWorkers.withHook(env, root)
+        assertEquals("/opt/own.so:libddnatv-hook.so", env["LD_PRELOAD"])
+    }
 }
