@@ -15,7 +15,7 @@ import com.droiddeck.launcher.session.SessionService
 import com.droiddeck.launcher.session.SessionState
 import kotlin.math.roundToInt
 
-class PadMotion(private val context: Context, private val rotation: () -> Int) : SensorEventListener {
+class PadMotion(private val context: Context, private val rotation: () -> Int) {
     internal data class MotionPlan(
         val wantGyro: Boolean,
         val wantAccel: Boolean,
@@ -31,155 +31,169 @@ class PadMotion(private val context: Context, private val rotation: () -> Int) :
     }
 
     private val sensors = context.getSystemService(SensorManager::class.java)
-    private var thread: HandlerThread? = null
-    @Volatile private var active = false
-    private val accel = ShortArray(3)
-    private val gyro = ShortArray(3)
-    private var activePlan = MotionPlan.OFF
-    private var currentPriority = Process.THREAD_PRIORITY_BACKGROUND
-    private var idlePolls = 0
-    private var turn = Surface.ROTATION_0
-    private var turnAt = 0L
+    @Volatile private var activeWorker: Worker? = null
 
     fun start() {
-        if (thread != null || sensors == null) return
+        if (activeWorker != null || sensors == null) return
         val gyroscope = sensors.getDefaultSensor(Sensor.TYPE_GYROSCOPE)
         val accelerometer = sensors.getDefaultSensor(Sensor.TYPE_ACCELEROMETER)
         if (gyroscope == null && accelerometer == null) {
             Log.i(TAG, "pad motion: this device has no gyro or accelerometer")
             return
         }
-        val worker = HandlerThread("pad-motion", Process.THREAD_PRIORITY_BACKGROUND).apply { start() }
-        thread = worker
-        currentPriority = Process.THREAD_PRIORITY_BACKGROUND
-        val handler = Handler(worker.looper)
-        active = true
-        handler.post(object : Runnable {
-            override fun run() {
-                if (!active) return
-                follow(handler, gyroscope, accelerometer)
-                handler.postDelayed(this, POLL_MS)
-            }
-        })
+        val thread = HandlerThread("pad-motion", Process.THREAD_PRIORITY_BACKGROUND).apply { start() }
+        val worker = Worker(thread, gyroscope, accelerometer)
+        activeWorker = worker
+        worker.start()
         Log.i(TAG, "pad motion: gyro ${gyroscope?.name ?: "none"}, accelerometer ${accelerometer?.name ?: "none"}")
     }
 
     fun stop() {
-        val worker = thread ?: return
-        thread = null
-        active = false
-        Handler(worker.looper).post {
-            sensors?.unregisterListener(this)
-            activePlan = MotionPlan.OFF
-            idlePolls = 0
-            setWorkerPriority(false)
-            still()
-        }
-        worker.quitSafely()
+        val worker = activeWorker ?: return
+        activeWorker = null
+        worker.stop()
     }
 
-    private fun follow(handler: Handler, gyroscope: Sensor?, accelerometer: Sensor?) {
-        val request = FakeInputWriter.readImuRequest(SLOT)
-        val touch = SteamTouchDevice.current
-        val touchWanted = touch != null && touch.plugged && touch.gyroRequested && touch.motionEnabled
-        val focusedApp = if (SessionState.running) AgentGuest.focusedApp else null
-        val desired = planFor(
-            imuMode = request.mode,
-            remoteWanted = request.remoteWanted,
-            touchWanted = touchWanted,
-            sessionMode = SessionState.mode,
-            focusedApp = focusedApp,
-            hasGyro = gyroscope != null,
-            hasAccel = accelerometer != null,
-        )
-        idlePolls = if (desired.active) 0 else idlePolls + 1
-        if (desired.active && desired != activePlan) {
-            val droppedGyro = activePlan.wantGyro && !desired.wantGyro
-            val droppedAccel = activePlan.wantAccel && !desired.wantAccel
-            if (activePlan.active) sensors?.unregisterListener(this)
-            if (droppedGyro) gyro.fill(0)
-            if (droppedAccel) accel.fill(0)
-            if (droppedGyro || droppedAccel) publish(sampling = false)
-            turnAt = 0L
-            setWorkerPriority(desired.highPriority)
-            val targets = buildList {
-                if (desired.wantGyro && gyroscope != null) add(gyroscope)
-                if (desired.wantAccel && accelerometer != null) add(accelerometer)
-            }
-            val registered = targets.isNotEmpty() && targets.all {
-                sensors?.registerListener(this, it, desired.samplingUs, desired.maxReportLatencyUs, handler) == true
-            }
-            if (registered) {
-                activePlan = desired
-                Log.i(
-                    TAG,
-                    "pad motion: reading ${describeSensors(desired)} at ${1_000_000 / desired.samplingUs} Hz" +
-                        if (desired.maxReportLatencyUs > 0) " (batch ${desired.maxReportLatencyUs / 1000} ms)" else "",
-                )
-            } else {
-                // a half-registered pair stays off, so the next poll registers them again
+    private inner class Worker(
+        private val thread: HandlerThread,
+        private val gyroscope: Sensor?,
+        private val accelerometer: Sensor?,
+    ) : SensorEventListener {
+        private val handler = Handler(thread.looper)
+        @Volatile private var stopped = false
+        private val accel = ShortArray(3)
+        private val gyro = ShortArray(3)
+        private var activePlan = MotionPlan.OFF
+        private var currentPriority = Process.THREAD_PRIORITY_BACKGROUND
+        private var idlePolls = 0
+        private var turn = Surface.ROTATION_0
+        private var turnAt = 0L
+
+        fun start() {
+            handler.post(object : Runnable {
+                override fun run() {
+                    if (stopped) return
+                    follow()
+                    handler.postDelayed(this, POLL_MS)
+                }
+            })
+        }
+
+        fun stop() {
+            stopped = true
+            handler.post {
                 sensors?.unregisterListener(this)
                 activePlan = MotionPlan.OFF
+                idlePolls = 0
+                setWorkerPriority(false)
+                if (activeWorker == null) still()
+            }
+            thread.quitSafely()
+        }
+
+        private fun follow() {
+            val request = FakeInputWriter.readImuRequest(SLOT)
+            val touch = SteamTouchDevice.current
+            val touchWanted = touch != null && touch.plugged && touch.gyroRequested && touch.motionEnabled
+            val focusedApp = if (SessionState.running) AgentGuest.focusedApp else null
+            val desired = planFor(
+                imuMode = request.mode,
+                remoteWanted = request.remoteWanted,
+                touchWanted = touchWanted,
+                sessionMode = SessionState.mode,
+                focusedApp = focusedApp,
+                hasGyro = gyroscope != null,
+                hasAccel = accelerometer != null,
+            )
+            idlePolls = if (desired.active) 0 else idlePolls + 1
+            if (desired.active && desired != activePlan) {
+                val droppedGyro = activePlan.wantGyro && !desired.wantGyro
+                val droppedAccel = activePlan.wantAccel && !desired.wantAccel
+                if (activePlan.active) sensors?.unregisterListener(this)
+                if (droppedGyro) gyro.fill(0)
+                if (droppedAccel) accel.fill(0)
+                if (droppedGyro || droppedAccel) publish(sampling = false)
+                turnAt = 0L
+                setWorkerPriority(desired.highPriority)
+                val targets = buildList {
+                    if (desired.wantGyro && gyroscope != null) add(gyroscope)
+                    if (desired.wantAccel && accelerometer != null) add(accelerometer)
+                }
+                val registered = targets.isNotEmpty() && targets.all {
+                    sensors?.registerListener(this, it, desired.samplingUs, desired.maxReportLatencyUs, handler) == true
+                }
+                if (registered) {
+                    activePlan = desired
+                    Log.i(
+                        TAG,
+                        "pad motion: reading ${describeSensors(desired)} at ${1_000_000 / desired.samplingUs} Hz" +
+                            if (desired.maxReportLatencyUs > 0) " (batch ${desired.maxReportLatencyUs / 1000} ms)" else "",
+                    )
+                } else {
+                    // a half-registered pair stays off, so the next poll registers them again
+                    sensors?.unregisterListener(this)
+                    activePlan = MotionPlan.OFF
+                    setWorkerPriority(false)
+                    still()
+                    Log.w(TAG, "pad motion: could not read at ${1_000_000 / desired.samplingUs} Hz; retrying")
+                }
+            } else if (activePlan.active && idlePolls >= 2) {
+                activePlan = MotionPlan.OFF
+                sensors?.unregisterListener(this)
                 setWorkerPriority(false)
                 still()
-                Log.w(TAG, "pad motion: could not read at ${1_000_000 / desired.samplingUs} Hz; retrying")
+                Log.i(TAG, "pad motion: paused, the client wants none")
             }
-        } else if (activePlan.active && idlePolls >= 2) {
-            activePlan = MotionPlan.OFF
-            sensors?.unregisterListener(this)
-            setWorkerPriority(false)
-            still()
-            Log.i(TAG, "pad motion: paused, the client wants none")
         }
-    }
 
-    private fun setWorkerPriority(high: Boolean) {
-        val target = if (high) Process.THREAD_PRIORITY_DISPLAY else Process.THREAD_PRIORITY_BACKGROUND
-        if (currentPriority == target) return
-        runCatching { Process.setThreadPriority(target) }
-        currentPriority = target
-    }
-
-    private fun publish(sampling: Boolean) {
-        FakeInputWriter.writeMotion(SLOT, accel, gyro, sampling)
-        SteamTouchDevice.current?.setMotion(accel, gyro)
-    }
-
-    private fun still() {
-        gyro.fill(0)
-        publish(sampling = false)
-    }
-
-    override fun onSensorChanged(event: SensorEvent) {
-        if (!active) return
-        val values = event.values
-        if (event.timestamp - turnAt > ROTATION_REFRESH_NS) {
-            turn = rotation()
-            turnAt = event.timestamp
+        private fun setWorkerPriority(high: Boolean) {
+            val target = if (high) Process.THREAD_PRIORITY_DISPLAY else Process.THREAD_PRIORITY_BACKGROUND
+            if (currentPriority == target) return
+            runCatching { Process.setThreadPriority(target) }
+            currentPriority = target
         }
-        val x: Float
-        val y: Float
-        when (turn) {
-            Surface.ROTATION_90 -> { x = -values[1]; y = values[0] }
-            Surface.ROTATION_180 -> { x = -values[0]; y = -values[1] }
-            Surface.ROTATION_270 -> { x = values[1]; y = -values[0] }
-            else -> { x = values[0]; y = values[1] }
-        }
-        val z = values[2]
-        val target: ShortArray
-        val scale: Float
-        when (event.sensor.type) {
-            Sensor.TYPE_GYROSCOPE -> { target = gyro; scale = GYRO_COUNTS_PER_RAD_S }
-            Sensor.TYPE_ACCELEROMETER -> { target = accel; scale = ACCEL_COUNTS_PER_M_S2 }
-            else -> return
-        }
-        target[0] = counts(x * scale)
-        target[1] = counts(-z * scale)
-        target[2] = counts(y * scale)
-        publish(sampling = true)
-    }
 
-    override fun onAccuracyChanged(sensor: Sensor?, accuracy: Int) = Unit
+        private fun publish(sampling: Boolean) {
+            FakeInputWriter.writeMotion(SLOT, accel, gyro, sampling)
+            SteamTouchDevice.current?.setMotion(accel, gyro)
+        }
+
+        private fun still() {
+            gyro.fill(0)
+            publish(sampling = false)
+        }
+
+        override fun onSensorChanged(event: SensorEvent) {
+            if (stopped) return
+            val values = event.values
+            if (event.timestamp - turnAt > ROTATION_REFRESH_NS) {
+                turn = rotation()
+                turnAt = event.timestamp
+            }
+            val x: Float
+            val y: Float
+            when (turn) {
+                Surface.ROTATION_90 -> { x = -values[1]; y = values[0] }
+                Surface.ROTATION_180 -> { x = -values[0]; y = -values[1] }
+                Surface.ROTATION_270 -> { x = values[1]; y = -values[0] }
+                else -> { x = values[0]; y = values[1] }
+            }
+            val z = values[2]
+            val target: ShortArray
+            val scale: Float
+            when (event.sensor.type) {
+                Sensor.TYPE_GYROSCOPE -> { target = gyro; scale = GYRO_COUNTS_PER_RAD_S }
+                Sensor.TYPE_ACCELEROMETER -> { target = accel; scale = ACCEL_COUNTS_PER_M_S2 }
+                else -> return
+            }
+            target[0] = counts(x * scale)
+            target[1] = counts(-z * scale)
+            target[2] = counts(y * scale)
+            publish(sampling = true)
+        }
+
+        override fun onAccuracyChanged(sensor: Sensor?, accuracy: Int) = Unit
+    }
 
     private fun counts(value: Float): Short = value.roundToInt().coerceIn(-32768, 32767).toShort()
 
