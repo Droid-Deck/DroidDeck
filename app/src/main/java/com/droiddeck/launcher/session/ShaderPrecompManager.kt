@@ -29,6 +29,7 @@ object ShaderPrecompManager {
     internal const val CACHE_DIR = "mesa_shader_cache_sf"
     internal const val REPLAYED_FILE = "droiddeck-replayed"
     internal const val STAMP_FILE = "droiddeck-shaders-prepared"
+    private const val RECORDING = "steamapprun_pipeline_cache."
     private const val STAMP_FORMAT = "replay-inputs-3"
     internal const val PARTIAL_FILE = "droiddeck-shaders-partial"
     internal const val RUNTIME_ICD = "usr/share/vulkan/icd.d/freedreno_icd.json"
@@ -106,29 +107,55 @@ object ShaderPrecompManager {
     internal fun archiveKind(archive: File): ArchiveKind {
         val key = "${archive.path}:${archive.length()}:${archive.lastModified()}"
         synchronized(pipelineArchives) { pipelineArchives[key]?.let { return it } }
-        val found = runCatching {
-            java.io.RandomAccessFile(archive, "r").use { file ->
-                val magic = ByteArray(FOZ_HEADER)
-                if (file.read(magic) != FOZ_HEADER || !magic.copyOf(FOZ_MAGIC.size).contentEquals(FOZ_MAGIC) || magic[FOZ_HEADER - 1].toInt() !in FOZ_VERSIONS) return@use ArchiveKind.PIPELINES
-                val name = ByteArray(FOZ_NAME)
-                val sizes = ByteArray(FOZ_PAYLOAD_HEADER)
-                val length = file.length()
-                var hashes = false
-                while (file.filePointer < length) {
-                    if (file.filePointer + FOZ_NAME + FOZ_PAYLOAD_HEADER > length) return@use ArchiveKind.PIPELINES
-                    file.readFully(name)
-                    file.readFully(sizes)
-                    val stored = java.nio.ByteBuffer.wrap(sizes).order(java.nio.ByteOrder.LITTLE_ENDIAN).int.toLong() and 0xffffffffL
-                    val tag = String(name, FOZ_TAG_START, FOZ_TAG_LENGTH, Charsets.US_ASCII).toIntOrNull(16) ?: return@use ArchiveKind.PIPELINES
-                    if ((tag in PIPELINE_TAGS && stored > 0L) || file.filePointer + stored > length) return@use ArchiveKind.PIPELINES
-                    if (tag in PIPELINE_TAGS) hashes = true
-                    file.seek(file.filePointer + stored)
-                }
-                if (hashes) ArchiveKind.HASHES else ArchiveKind.LAYOUTS
-            }
-        }.getOrDefault(ArchiveKind.PIPELINES)
+        var hashes = false
+        val dataFree = readEntries(archive) { _, tag, stored ->
+            if (tag in PIPELINE_TAGS) hashes = true
+            tag !in PIPELINE_TAGS || stored == 0L
+        }
+        val found = if (!dataFree) ArchiveKind.PIPELINES else if (hashes) ArchiveKind.HASHES else ArchiveKind.LAYOUTS
         synchronized(pipelineArchives) { pipelineArchives[key] = found }
         return found
+    }
+
+    private fun readEntries(archive: File, visit: (String, Int, Long) -> Boolean): Boolean = runCatching {
+        java.io.RandomAccessFile(archive, "r").use { file ->
+            val magic = ByteArray(FOZ_HEADER)
+            if (file.read(magic) != FOZ_HEADER || !magic.copyOf(FOZ_MAGIC.size).contentEquals(FOZ_MAGIC) || magic[FOZ_HEADER - 1].toInt() !in FOZ_VERSIONS) return@use false
+            val name = ByteArray(FOZ_NAME)
+            val sizes = ByteArray(FOZ_PAYLOAD_HEADER)
+            val length = file.length()
+            while (file.filePointer < length) {
+                if (file.filePointer + FOZ_NAME + FOZ_PAYLOAD_HEADER > length) return@use false
+                file.readFully(name)
+                file.readFully(sizes)
+                val stored = java.nio.ByteBuffer.wrap(sizes).order(java.nio.ByteOrder.LITTLE_ENDIAN).int.toLong() and 0xffffffffL
+                val tag = String(name, FOZ_TAG_START, FOZ_TAG_LENGTH, Charsets.US_ASCII).toIntOrNull(16) ?: return@use false
+                if (file.filePointer + stored > length) return@use false
+                if (!visit(String(name, FOZ_TAG_START, FOZ_NAME - FOZ_TAG_START, Charsets.US_ASCII), tag, stored)) return@use false
+                file.seek(file.filePointer + stored)
+            }
+            true
+        }
+    }.getOrDefault(false)
+
+    private fun isRecording(archive: File): Boolean =
+        archive.name.startsWith(RECORDING) || archive.parentFile?.name?.startsWith(RECORDING) == true
+
+    private fun replayedLists(cacheDir: File): List<File> =
+        cacheDir.listFiles().orEmpty()
+            .filter { it.name.startsWith("$REPLAYED_FILE.") && it.name.endsWith(".foz") && Files.isRegularFile(it.toPath(), LinkOption.NOFOLLOW_LINKS) }
+            .groupBy { it.name.removePrefix("$REPLAYED_FILE.").substringBefore('.') }
+            .values.maxByOrNull { files -> files.maxOf { it.lastModified() } }.orEmpty()
+
+    private fun onlyRepeats(recordings: List<File>, cacheDir: File): Boolean {
+        if (!recordings.all { isRecording(it) }) return false
+        val missing = HashSet<String>()
+        if (!recordings.all { readEntries(it) { name, tag, _ -> if (tag in PIPELINE_TAGS) missing.add(name); true } }) return false
+        for (list in replayedLists(cacheDir)) {
+            if (missing.isEmpty()) break
+            readEntries(list) { name, _, _ -> missing.remove(name); missing.isNotEmpty() }
+        }
+        return missing.isEmpty()
     }
 
     internal fun readEnv(file: File): Map<String, String> {
@@ -257,10 +284,7 @@ object ShaderPrecompManager {
     )
 
     internal fun stamp(driver: Driver, env: Map<String, String>, shaderDir: File, archives: List<File>): String {
-        val recording = "steamapprun_pipeline_cache."
-        val mixed = archives.size > 1 && archives.any {
-            it.name.startsWith(recording) || it.parentFile?.name?.startsWith(recording) == true
-        }
+        val mixed = archives.size > 1 && archives.any { isRecording(it) }
         val text = buildString {
             append(STAMP_FORMAT).append('\n')
             if (mixed) append("recorded-profile-3\n")
@@ -277,7 +301,8 @@ object ShaderPrecompManager {
         val done = stored.lines()
         if (done.first() != stamp.lines().first()) return archives
         val entries = done.drop(1).toHashSet()
-        return archives.filter { archiveEntry(shaderDir, it) !in entries }
+        val added = archives.filter { archiveEntry(shaderDir, it) !in entries }
+        return if (onlyRepeats(added, File(shaderDir, CACHE_DIR))) emptyList() else added
     }
 
     internal fun readStamp(shaderDir: File, name: String = STAMP_FILE): String {
