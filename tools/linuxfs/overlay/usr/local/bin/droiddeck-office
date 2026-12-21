@@ -68,9 +68,11 @@ def entry_path():
 
 
 def rename_new(temporary, path):
-    # Android can deny hard links. Never expose a partial launcher or replace a user's file.
+    # DroidDeck can emulate a hard link by copying directly into the final pathname.
     import ctypes
-    rename = ctypes.CDLL(None, use_errno=True).renameat2
+    rename = getattr(ctypes.CDLL(None, use_errno=True), "renameat2", None)
+    if rename is None:
+        raise OSError(errno.ENOSYS, "renameat2 unavailable")
     rename.argtypes = [ctypes.c_int, ctypes.c_char_p, ctypes.c_int, ctypes.c_char_p, ctypes.c_uint]
     at_fdcwd, noreplace = -100, 1
     if rename(at_fdcwd, os.fsencode(temporary), at_fdcwd, os.fsencode(path), noreplace) != 0:
@@ -90,12 +92,11 @@ def publish(path, text, replace=False):
             temporary.replace(path)
         else:
             try:
-                os.link(temporary, path)
-            except OSError as error:
-                if not isinstance(error, PermissionError) and error.errno not in (
-                        errno.EOPNOTSUPP, errno.ENOSYS, errno.EXDEV, errno.EMLINK):
-                    raise
                 rename_new(temporary, path)
+            except OSError as error:
+                if os.getenv("DDNATV_ROOT") or error.errno not in (errno.EOPNOTSUPP, errno.ENOSYS, errno.EINVAL):
+                    raise
+                os.link(temporary, path)
     finally:
         temporary.unlink(missing_ok=True)
 

@@ -49,8 +49,9 @@ class DesktopOfficeTest(unittest.TestCase):
         self.assertFalse(self.entry.exists())
 
     def test_failed_write_close_or_publish_leaves_no_partial_launcher(self):
-        for failure in ("fsync", "link"):
-            with self.subTest(failure=failure), patch.object(os, failure, side_effect=OSError("disk full")):
+        for failure in (patch.object(os, "fsync", side_effect=OSError("disk full")),
+                        patch.dict(self.ns, rename_new=unittest.mock.Mock(side_effect=OSError("disk full")))):
+            with self.subTest(failure=failure), failure:
                 with self.assertRaises(OSError):
                     self.ns['refresh']()
                 self.assertEqual([], list(self.entry.parent.iterdir()))
@@ -72,26 +73,39 @@ class DesktopOfficeTest(unittest.TestCase):
         self.assertEqual(self.ns["ENTRY"], self.entry.read_text())
 
     def test_no_hard_links_needed_on_android_app_data(self):
-        for exc in (PermissionError(), OSError(errno.EOPNOTSUPP, "unsupported")):
-            with self.subTest(exc=exc), patch.object(os, "link", side_effect=exc):
+        with patch.dict(os.environ, DDNATV_ROOT="/native"), \
+                patch.object(os, "link", side_effect=AssertionError("emulated link")):
+            self.ns["refresh"]()
+            self.assertEqual(self.ns["ENTRY"], self.entry.read_text())
+            self.assertEqual([self.entry], list(self.entry.parent.iterdir()))
+            self.entry.unlink()
+            unsupported = unittest.mock.Mock(side_effect=OSError(errno.ENOSYS, "unsupported"))
+            with patch.dict(self.ns, rename_new=unsupported), self.assertRaises(OSError):
                 self.ns["refresh"]()
+            self.assertEqual([], list(self.entry.parent.iterdir()))
+
+    def test_publish_preserves_a_concurrent_user_entry(self):
+        rename = self.ns["rename_new"]
+        def race(src, dst):
+            self.entry.write_text("custom")
+            rename(src, dst)
+        with patch.dict(self.ns, rename_new=race):
+            self.ns["refresh"]()
+        self.assertEqual("custom", self.entry.read_text())
+        self.assertEqual([self.entry], list(self.entry.parent.iterdir()))
+
+    def test_link_fallback_outside_native_mode_keeps_existing_files(self):
+        for code in (errno.ENOSYS, errno.EOPNOTSUPP, errno.EINVAL):
+            unavailable = unittest.mock.Mock(side_effect=OSError(code, "unsupported"))
+            with self.subTest(code=code), patch.dict(os.environ, DDNATV_ROOT=""), \
+                    patch.dict(self.ns, rename_new=unavailable):
+                self.ns["refresh"]()
+                self.assertEqual(self.ns["ENTRY"], self.entry.read_text())
+                with self.assertRaises(FileExistsError):
+                    self.ns["publish"](self.entry, "other")
                 self.assertEqual(self.ns["ENTRY"], self.entry.read_text())
                 self.assertEqual([self.entry], list(self.entry.parent.iterdir()))
                 self.entry.unlink()
-
-    def test_fallback_keeps_a_concurrent_user_entry_and_cleans_failed_writes(self):
-        def race(*_):
-            self.entry.write_text("custom")
-            raise PermissionError()
-        with patch.object(os, "link", side_effect=race):
-            self.ns["refresh"]()
-        self.assertEqual("custom", self.entry.read_text())
-        self.entry.unlink()
-        with patch.object(os, "link", side_effect=PermissionError()), \
-                patch.dict(self.ns, rename_new=unittest.mock.Mock(side_effect=OSError("disk full"))), \
-                self.assertRaises(OSError):
-            self.ns["refresh"]()
-        self.assertEqual([], list(self.entry.parent.iterdir()))
 
     def test_missing_language_after_runtime_upgrade_restores_the_setup_action(self):
         selected = [*self.ns["PACKAGES"], "libreoffice-l10n-zh-cn"]
@@ -113,7 +127,9 @@ class DesktopOfficeTest(unittest.TestCase):
         def race(temp, target):
             self.entry.write_text("custom")
             link(temp, target)
-        with patch.object(os, 'link', side_effect=race):
+        unavailable = unittest.mock.Mock(side_effect=OSError(errno.ENOSYS, "unsupported"))
+        with patch.dict(os.environ, DDNATV_ROOT=""), patch.dict(self.ns, rename_new=unavailable), \
+                patch.object(os, 'link', side_effect=race):
             self.ns["refresh"]()
         self.assertEqual("custom", self.entry.read_text())
         self.assertEqual([self.entry], list(self.entry.parent.iterdir()))
