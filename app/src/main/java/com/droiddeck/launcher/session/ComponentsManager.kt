@@ -1314,10 +1314,9 @@ object ComponentsManager {
             wanted.forEach { (comp, entry) ->
                 if (comp == "fex" && !fexFits(target.dir.name, entry.optString("file"))) return@forEach
                 if (active?.has(comp) != true && !queued.has(comp)) {
-                    val carriedEntry = JSONObject(entry.toString())
-                        .put("expectedProtonVersion", target.version)
-                        .remove("replayFailed")
-                        .remove("rollbackExpectedVersion")
+                    val carriedEntry = JSONObject(entry.toString()).put("expectedProtonVersion", target.version)
+                    carriedEntry.remove("replayFailed")
+                    carriedEntry.remove("rollbackExpectedVersion")
                     val legacyQueuedBridge = state.optJSONObject("queued")?.optJSONObject(safeName(fromDir))?.optJSONObject(comp)?.let {
                         it.optString("kind") == "package" && !it.has("expectedProtonVersion") &&
                             it.optBoolean("auto") && !it.optBoolean("bridge") &&
