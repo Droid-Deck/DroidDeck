@@ -82,9 +82,16 @@ def mali_sources(inputs):
             if any(name == path or name.startswith(path + '/') for path in MALI_SOURCE_PATHS)}
 
 
+def staged_paths(copies):
+    # APK staging migrates old component copies out of src/main. Do not attest them as
+    # runtime outputs even if record runs before staging in a reused worktree.
+    from check_session_assets import mali_component
+    return set(copies.values()) | {'app/src/main/assets/' + name for name in mali_component().MEMBERS}
+
+
 def outputs(root):
     result = {}
-    skipped = set(copied(root).values())
+    skipped = staged_paths(copied(root))
     for tree in ['linuxfs', 'directaudio', 'droiddeck-esync', 'desktop-removal', 'hybris']:
         base = root / 'app/src/main/assets' / tree
         for path in base.rglob('*'):
@@ -225,9 +232,10 @@ def verify(root=ROOT, stale_sources_ok=False):
     if data.get('version') != 1:
         raise ValueError('Runtime sources changed since preparation. Run tools/build_local.sh.')
     copies = copied(root)
+    staged = staged_paths(copies)
     data['sources'] = {name: value for name, value in (data.get('sources') or {}).items() if name not in copies}
     data['outputs'] = {name: output for name, output in (data.get('outputs') or {}).items()
-                       if output.get('path') not in copies.values()}
+                       if output.get('path') not in staged}
     current = sources(root)
     if data.get('sources') != current:
         if not stale_sources_ok:

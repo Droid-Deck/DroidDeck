@@ -39,12 +39,18 @@ def helper_assets(overlay=OVERLAY):
     return result
 
 
+def mali_component():
+    # The member list is static. Reading it must not resolve a release or touch the cache.
+    spec = importlib.util.spec_from_file_location('mali_assets', Path(__file__).resolve().parents[1] / 'mali-xwayland/assets.py')
+    component = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(component)
+    return component
+
+
 def source_assets(overlay=OVERLAY, *, materialize=False):
     result = helper_assets(overlay)
     if overlay == OVERLAY:
-        spec = importlib.util.spec_from_file_location('mali_assets', overlay.parents[1] / 'mali-xwayland/assets.py')
-        component = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(component)
+        component = mali_component()
         root = overlay.parents[2]
         result.update(component.assets(root, component.read_release(root),
                                       os.getenv('DROIDDECK_MALI_XWAYLAND_ARCHIVE'), materialize=materialize))

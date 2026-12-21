@@ -228,6 +228,30 @@ class RuntimeInputsTest(unittest.TestCase):
             with patch('sys.stderr', new_callable=io.StringIO):
                 runtime.verify(self.root, stale_sources_ok=True)
 
+    def test_record_before_migrating_the_old_component_survives_apk_staging(self):
+        import check_session_assets
+        target = self.root / 'app/src/main'
+        asset = 'assets/linuxfs/usr/local/libexec/droiddeck-panvk-x11/Xwayland'
+        old = target / asset
+        old.parent.mkdir(parents=True)
+        old.write_bytes(b'private server')
+        other = old.with_name('another-runtime-file')
+        other.write_bytes(b'keep checking this')
+        extracted = self.root / 'build/mali-xwayland/pin/unpacked' / asset.removeprefix('assets/')
+        extracted.parent.mkdir(parents=True)
+        extracted.write_bytes(old.read_bytes())
+
+        with patch.object(check_session_assets, 'source_assets', side_effect=AssertionError('read component pin')):
+            runtime.record(self.root)
+            self.assertTrue(old.is_file())
+        with patch.object(check_session_assets, 'source_assets', return_value={extracted: asset}):
+            check_session_assets.stage(target, self.root / 'tools/linuxfs/overlay')
+        self.assertFalse(old.exists())
+        self.assertNotIn(asset, runtime.verify(self.root)['outputs'])
+        other.write_bytes(b'changed')
+        with self.assertRaisesRegex(ValueError, 'Missing or changed runtime input'):
+            runtime.verify(self.root, stale_sources_ok=True)
+
     def test_a_staged_helper_that_lags_its_source_is_rejected(self):
         source, _ = self.helper('old helper')
         runtime.record(self.root)

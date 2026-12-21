@@ -87,6 +87,10 @@ class XwaylandRedrawTest {
         }
         write(identity, entries)
         for (bottom in listOf(false, true)) assertEquals(listOf("DD_XWAYLAND_REDRAW=on"), launch(bottom))
+        // A conflicting custom or inherited assignment must not re-enable a disabled route.
+        SessionPrefs.setXwaylandRedraw(app, XwaylandRedraw.OFF)
+        for (bottom in listOf(false, true)) assertEquals(off, launch(bottom))
+        SessionPrefs.setXwaylandRedraw(app, XwaylandRedraw.ON)
         File(root, entries.first().substringBefore('\t')).appendText("changed")
         assertEquals(off, launch(false))
         assertEquals(XwaylandRedraw.ON, SessionPrefs.xwaylandRedraw(app))

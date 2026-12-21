@@ -58,15 +58,19 @@ object SessionFiles {
     ).map { "usr/local/lib/droiddeck-x11-mesa-26.0.8/$it" } +
         "usr/local/libexec/droiddeck-panvk-x11/Xwayland").map { it to it }
 
+    // Removal can run after clearing the install marker, independently of the current GPU.
+    internal val allDesktopAssets = DESKTOP_FILES.asList() + maliXwaylandFiles
+
     internal fun desktopAssets(installed: Boolean, mali: Boolean = installed && DeviceSupport.mali()): List<Pair<String, String>> {
         if (!installed) return emptyList()
-        val desktop = DESKTOP_FILES.asList()
-        return if (mali) desktop + maliXwaylandFiles else desktop
+        return if (mali) allDesktopAssets else DESKTOP_FILES.asList()
     }
 
     internal fun guardMaliRedraw(context: Context, root: File, guest: MutableList<String>) {
+        // A saved Off must also win over custom, agent and inherited environment assignments.
+        val disabled = SessionPrefs.xwaylandRedraw(context) == SessionPrefs.XwaylandRedraw.OFF
         // A failed per-file rename leaves a readable file from the previous APK.
-        val ready = synchronized(STAGE_LOCK) {
+        val ready = !disabled && synchronized(STAGE_LOCK) {
             val ledger = StageLedger(File(root, STAGED_LEDGER), apkIdentity(context))
             maliXwaylandFiles.all { (_, path) ->
                 val file = File(root, path)
@@ -76,7 +80,7 @@ object SessionFiles {
         if (!ready) {
             guest.removeAll { it.startsWith("DD_XWAYLAND_REDRAW=") }
             guest.add("DD_XWAYLAND_REDRAW=off")
-            Log.w(TAG, "Mali desktop bundle incomplete for this APK; using stock Xwayland")
+            if (!disabled) Log.w(TAG, "Mali desktop bundle incomplete for this APK; using stock Xwayland")
         }
     }
 
