@@ -1299,14 +1299,25 @@ object ComponentsManager {
         synchronized(lock) {
             val target = protons(context).firstOrNull { it.id == safeName(toDir) } ?: return
             val state = loadState(context)
-            val wanted = carried(state, safeName(fromDir)) { File(packagesDir(context), it).isFile }
+            val sourceId = safeName(fromDir)
+            val sourceQueued = state.optJSONObject("queued")?.optJSONObject(sourceId)
+            val pendingPackageRollback = sourceQueued?.keys()?.asSequence()?.any { comp ->
+                comp in setOf("dxvk", "vkd3d") && sourceQueued.optJSONObject(comp)?.let {
+                    it.optString("kind") == "package" && it.optBoolean("rollback")
+                } == true
+            } == true
+            check(!pendingPackageRollback) { "Deferring Proton handoff until queued DXVK/VKD3D rollback completes" }
+            val wanted = carried(state, sourceId) { File(packagesDir(context), it).isFile }
             val active = state.sub("active").optJSONObject(target.id)
             val queued = state.sub("queued").sub(target.id)
             var changed = false
             wanted.forEach { (comp, entry) ->
                 if (comp == "fex" && !fexFits(target.dir.name, entry.optString("file"))) return@forEach
                 if (active?.has(comp) != true && !queued.has(comp)) {
-                    val carriedEntry = JSONObject(entry.toString()).put("expectedProtonVersion", target.version)
+                    val carriedEntry = JSONObject(entry.toString())
+                        .put("expectedProtonVersion", target.version)
+                        .remove("replayFailed")
+                        .remove("rollbackExpectedVersion")
                     val legacyQueuedBridge = state.optJSONObject("queued")?.optJSONObject(safeName(fromDir))?.optJSONObject(comp)?.let {
                         it.optString("kind") == "package" && !it.has("expectedProtonVersion") &&
                             it.optBoolean("auto") && !it.optBoolean("bridge") &&
@@ -1317,11 +1328,9 @@ object ComponentsManager {
                         com.droiddeck.launcher.core.DeviceSupport.vkBridge(context) &&
                         !SessionPrefs.bridgeProtonDxvk(context)
                     if (bridgeSession) {
-                        val detected = AppVulkan.detect(context)
-                        if (detected == null) {
-                            throw IllegalStateException("Cannot classify legacy bridge request while Vulkan detection is unavailable")
+                        AppVulkan.detect(context)?.let { detected ->
+                            if (bridgeDxvk(detected)?.file == carriedEntry.optString("file")) carriedEntry.put("bridge", true)
                         }
-                        if (bridgeDxvk(detected)?.file == carriedEntry.optString("file")) carriedEntry.put("bridge", true)
                     }
                     if (comp == "dxvk" && carriedEntry.optBoolean("auto") && carriedEntry.optString("file").startsWith("DD-dxvk-")) {
                         val baseline = active?.optJSONObject(comp)
@@ -1358,7 +1367,7 @@ object ComponentsManager {
             queued.keys().forEach { comp ->
                 val entry = queued.optJSONObject(comp) ?: return@forEach
                 if (comp in COMPONENTS && entry.optString("kind") == "package" &&
-                    !entry.optBoolean("replayFailed") && present(entry.optString("file"))) put(comp, entry)
+                    present(entry.optString("file"))) put(comp, entry)
             }
         }
     }
