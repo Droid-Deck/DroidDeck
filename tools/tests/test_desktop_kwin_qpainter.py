@@ -32,7 +32,7 @@ class KWinQPainterTest(unittest.TestCase):
         self.tool.chmod(0o755)
         self.dirs = f"{self.system}:{self.stock}"
         self.env = dict(os.environ, HOME=str(self.root), XDG_CONFIG_HOME=str(self.user), XDG_CONFIG_DIRS=self.dirs,
-                        XDG_RUNTIME_DIR=str(self.runtime), DD_DESKTOP="1", DD_KWIN_QPAINTER_HOOK="1", KWIN_COMPOSE="O2")
+                        XDG_RUNTIME_DIR=str(self.runtime), DD_DESKTOP="1", DD_KWIN_QPAINTER_APK="1", KWIN_COMPOSE="O2")
         self.env.pop("QT_QUICK_BACKEND", None)
         for name in ("DD_VKBRIDGE", "VKBRIDGE_SOCKET", "DD_VKBRIDGE_FALLBACK_ICD", "DD_XWAYLAND_PANVK_ROUTE"):
             self.env.pop(name, None)
@@ -72,17 +72,17 @@ exit "${TEST_QUERY_RC:-0}"
         self.command("disable")
         self.assertEqual(self.command("status"), "disabled")
 
-    def test_saved_hook_stays_dormant_after_rolling_back_the_launcher(self):
-        launcher = Path(__file__).resolve().parents[1] / "linuxfs/desktop/droiddeck-desktop"
-        self.assertIn("export DD_KWIN_QPAINTER_HOOK=1", launcher.read_text().splitlines())
+    def test_older_apk_leaves_the_hook_dormant_even_if_the_newer_launcher_remains(self):
         self.command("enable")
         saved = self.hook.read_bytes()
-        self.env.pop("DD_KWIN_QPAINTER_HOOK")
-        self.assertEqual(self.start(), ["O2", "unset", self.dirs])
-        self.assertFalse(self.override.exists())
+        self.env.pop("DD_KWIN_QPAINTER_APK")
+        for launcher in ({}, {"DD_KWIN_QPAINTER_HOOK": "1"}):
+            with self.subTest(launcher=launcher):
+                self.assertEqual(self.start(**launcher), ["O2", "unset", self.dirs])
+                self.assertFalse(self.override.exists())
         self.assertEqual(self.hook.read_bytes(), saved)
         self.assertEqual(self.command("status"), "enabled")
-        self.assertEqual(self.start(DD_KWIN_QPAINTER_HOOK="1")[0], "Q")
+        self.assertEqual(self.start(DD_KWIN_QPAINTER_APK="1")[0], "Q")
         self.command("disable")
         self.assertFalse(self.hook.exists())
 

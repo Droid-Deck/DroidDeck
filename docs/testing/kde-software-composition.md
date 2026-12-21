@@ -12,6 +12,6 @@ droiddeck-kwin-qpainter enable
 
 Use `droiddeck-kwin-qpainter status` to check the saved preference. It can remain enabled while a bridge or split KWin route is active, or after a runtime upgrade. In those cases the hook leaves the compositor and Plasma autostart settings alone. To restore the configured compositor, run `droiddeck-kwin-qpainter disable` and restart KDE. If you previously used MaliBridge, turn it back on before starting KDE.
 
-The desktop launcher exports `DD_KWIN_QPAINTER_HOOK=1` to signal support. If you roll back to a launcher without this signal, the saved hook leaves KWin and Plasma unchanged. Returning to a supported launcher reuses the preference.
+The Android app sets `DD_KWIN_QPAINTER_APK=1` for the main and bottom desktops. After rolling back to an app without this signal, the saved hook leaves KWin and Plasma unchanged even if the guest retains a newer launcher. Returning to a supported app reuses the preference.
 
 The override applies to DroidDeck's OpenGL KDE sessions. It respects a custom Plasma autostart entry in the user's configuration. Spectacle timed out in this configuration on the K Pad. Android screen capture worked. Frame rate, power use and other GPU models still need verification.

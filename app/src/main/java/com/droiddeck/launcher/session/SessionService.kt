@@ -891,6 +891,10 @@ class SessionService : Service() {
             add("cd \"\$HOME\" && exec /bin/bash -i")
         }
         val desktopGuest = ArrayList(guest)
+        // The guest launcher may survive an APK rollback if restaging fails.
+        val qpainterSupport = "DD_KWIN_QPAINTER_APK=1"
+        desktopGuest.add(qpainterSupport)
+        if (SessionState.mode == MODE_DESKTOP) guest.add(qpainterSupport)
         val restoring = restoreFrom
         val snapshots = SessionState.mode == MODE_STEAM && (restoring != null || SessionPrefs.sessionSnapshots(this)) &&
             com.droiddeck.launcher.runtime.NativeGuest.enabled(this) && SessionSnapshots.toolsStaged(this)
