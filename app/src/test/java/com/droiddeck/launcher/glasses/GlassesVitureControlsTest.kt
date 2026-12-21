@@ -731,6 +731,7 @@ class GlassesVitureControlsTest {
         Glasses.setVitureControl(VitureSdk.CONTROL_NATIVE_DOF, 0f)
         shadowOf(Looper.getMainLooper()).idle()
         assertNotNull(state.value.viture!!.error)
+        device.nativeDof = 0f
         shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(1))
         assertEquals(listOf(VitureSdk.CONTROL_NATIVE_DOF to 0f, VitureSdk.CONTROL_NATIVE_DOF to 2f), device.controls)
         assertEquals(2f, device.nativeDof)
@@ -764,19 +765,75 @@ class GlassesVitureControlsTest {
         assertTrue(device.controls.isEmpty())
     }
 
-    @Test fun explicitOffRetiresTheRestoreBeforeUsbCanAcceptIt() {
+    @Test fun sdkModeRestoredByPausingTrackingWinsOverTheOlderVrRestore() {
+        field("linkDevice").set(null, glasses("serial-a"))
+        device.nativeDof = 2f
+        finishInitialization()
+        Glasses.setVrActive(true)
+        shadowOf(Looper.getMainLooper()).idle()
+        assertEquals(0f, device.nativeDof)
+        device.controls.clear()
+        device.trackingEnabled = true
+        device.dofOnPause = 1f
+        Glasses.setVrActive(false)
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(1))
+        assertEquals(1f, device.nativeDof)
+        assertEquals(1, state.value.viture!!.nativeDof)
+        assertTrue(device.controls.isEmpty())
+        reconnect("serial-a")
+        assertTrue(device.controls.isEmpty())
+    }
+
+    @Test fun unavailableDofDefersRestoreUntilANewerModeCanBeVerified() {
+        field("linkDevice").set(null, glasses("serial-a"))
+        rejectTrackingRestore()
+        device.controls.clear()
+        device.failDofRead = true
+        Glasses.setVrActive(false)
+        shadowOf(Looper.getMainLooper()).idle()
+        assertTrue(device.controls.isEmpty())
+        assertNotNull(field("vrNativeDof").get(null))
+        device.nativeDof = 1f
+        device.failDofRead = false
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(1))
+        assertTrue(device.controls.isEmpty())
+        assertEquals(1, state.value.viture!!.nativeDof)
+        assertNull(field("vrNativeDof").get(null))
+    }
+
+    @Test fun interruptedOffOffersManualRecoveryOnlyForTheSameGlasses() {
         reconnectAfterRejectedRestore("serial-a", "serial-a", refuse = true)
         val prefs = RuntimeEnvironment.getApplication().getSharedPreferences("glasses", Context.MODE_PRIVATE)
         assertTrue(prefs.all.keys.any { it.startsWith("nativeRestore.") })
         device.nativeDof = 1f
-        var clearedAtWrite = false
-        device.beforeHandoff = { clearedAtWrite = prefs.all.keys.none { it.startsWith("nativeRestore.") } }
+        var atWrite = emptyMap<String, Int>()
+        device.beforeHandoff = {
+            atWrite = prefs.all.filterKeys { it.startsWith("nativeRestore.") }.mapValues { it.value as Int }
+        }
         Glasses.setVitureControl(VitureSdk.CONTROL_NATIVE_DOF, 0f)
         shadowOf(Looper.getMainLooper()).idle()
-        assertTrue(clearedAtWrite)
+        assertEquals(listOf(-2), atWrite.values.toList())
+        assertFalse(prefs.all.keys.any { it.startsWith("nativeRestore.") })
+        val editor = prefs.edit()
+        atWrite.forEach { (key, value) -> editor.putInt(key, value) }
+        editor.commit()
+        reconnect("serial-b")
+        assertNull(state.value.viture!!.interruptedNativeDof)
         reconnect("serial-a")
         assertTrue(device.controls.isEmpty())
         assertEquals(0f, device.nativeDof)
+        val recovery = state.value.viture!!
+        assertEquals(2, recovery.interruptedNativeDof)
+        reconnect("serial-b")
+        Glasses.restoreInterruptedTracking(recovery)
+        shadowOf(Looper.getMainLooper()).idle()
+        assertTrue(device.controls.isEmpty())
+        reconnect("serial-a")
+        Glasses.restoreInterruptedTracking(state.value.viture!!)
+        shadowOf(Looper.getMainLooper()).idle()
+        assertEquals(2f, device.nativeDof)
+        assertNull(state.value.viture!!.interruptedNativeDof)
+        assertFalse(prefs.all.keys.any { it.startsWith("nativeRestore.") })
     }
 
     @Test fun rejectedOffRestoresThePreviousObligationAcrossRestart() {
@@ -1550,6 +1607,7 @@ class GlassesVitureControlsTest {
         var failStart = false
         var nativeMode = 1f
         var nativeDof = 0f
+        var dofOnPause: Float? = null
         var failRestore = false
         var failBypass = false
         var failHandoff = false
@@ -1600,6 +1658,7 @@ class GlassesVitureControlsTest {
             VitureProtocol.MSG_IMU -> {
                 val enabled = payload[0].toInt() != 0
                 trackingRequests += enabled
+                if (!enabled) dofOnPause?.let { nativeDof = it }
                 if (enabled) {
                     trackingBeforeRestart = Glasses.state.value.tracking
                     originAtRestart = SpatialTracking.session.originGeneration

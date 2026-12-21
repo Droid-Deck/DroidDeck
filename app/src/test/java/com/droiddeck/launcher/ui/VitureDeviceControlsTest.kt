@@ -45,6 +45,25 @@ class VitureDeviceControlsTest {
         }
     }
 
+    @Test fun interruptedOffOffersTheSavedModeOnlyOutsideVr() {
+        val restored = mutableListOf<Int?>()
+        val state = mutableStateOf(GlassesState(connected = true, controllable = true,
+            viture = VitureDeviceState(capabilities = VitureSdk.CAP_NATIVE, nativeMode = 1, nativeDof = 0,
+                interruptedNativeDof = 2)))
+        compose.setContent {
+            Column(Modifier.verticalScroll(rememberScrollState())) {
+                VitureDeviceControls(rememberMenuHost(), state.value,
+                    actions = VitureDeviceActions(restoreTracking = { restored += it.interruptedNativeDof }))
+            }
+        }
+        compose.renderPendingChanges()
+        compose.onNodeWithTag("viture-native-restore").performScrollTo().performClick()
+        assertEquals(listOf(2), restored)
+        compose.runOnIdle { state.value = state.value.copy(vrActive = true) }
+        compose.renderPendingChanges()
+        compose.onNodeWithTag("viture-native-restore").assertDoesNotExist()
+    }
+
     @Test fun unsupportedControlsRemainHiddenAndDisconnectRemovesControls() {
         val state = mutableStateOf(GlassesState(connected = true, controllable = true,
             viture = VitureDeviceState(imuRate = 3, imuRateMask = (1 shl 3) or (1 shl 5))))

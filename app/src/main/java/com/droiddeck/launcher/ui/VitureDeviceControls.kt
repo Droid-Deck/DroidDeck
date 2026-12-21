@@ -22,6 +22,7 @@ internal data class VitureDeviceActions(
     val nativeMode: (Boolean) -> Unit = Glasses::setVitureNativeMode,
     val displayMode: (Int) -> Unit = Glasses::setVitureDisplayMode,
     val saveDisplay: () -> Unit = Glasses::saveVitureDefaultDisplay,
+    val restoreTracking: (VitureDeviceState) -> Unit = Glasses::restoreInterruptedTracking,
 )
 
 @Composable
@@ -46,6 +47,13 @@ internal fun VitureDeviceControls(host: MenuHost, g: GlassesState, track: (Strin
                             2 to stringResource(R.string.viture_native_follow)), dof,
                         enabled = enabled && !g.vrActive, chipModifier = track("viture-native-tracking")) {
                         actions.control(VitureSdk.CONTROL_NATIVE_DOF, it.toFloat(), 0)
+                    }
+                    if (dof == 0 && !g.vrActive) d.interruptedNativeDof?.let { saved ->
+                        DeviceAction(stringResource(R.string.viture_native_tracking),
+                            stringResource(if (saved == 1) R.string.viture_native_fixed else R.string.viture_native_follow),
+                            stringResource(R.string.common_restore), "viture-native-restore", enabled) {
+                            actions.restoreTracking(d)
+                        }
                     }
                     if (d.nativeTracking) DeviceAction(stringResource(R.string.glasses_recenter), null,
                         stringResource(R.string.cardboard_recenter_button), "viture-native-recenter", enabled) {

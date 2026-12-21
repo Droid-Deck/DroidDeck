@@ -445,6 +445,16 @@ object Glasses {
         controlViture(command, value, extra)
     }
 
+    internal fun restoreInterruptedTracking(device: VitureDeviceState) = post {
+        val saved = device.interruptedNativeDof ?: return@post
+        if (_state.value.viture !== device || _state.value.vrActive) return@post
+        if (nativeRestoreKey()?.let(::savedNativeRestore) != -saved) {
+            vitureError(-10)
+            return@post
+        }
+        controlViture(VitureSdk.CONTROL_NATIVE_DOF, saved.toFloat())
+    }
+
     fun setVitureNativeMode(native: Boolean) = post {
         val tall = _state.value.height == 1200
         controlViture(VitureSdk.CONTROL_NATIVE_MODE, if (native) 1f else 0f,
@@ -545,6 +555,17 @@ object Glasses {
                 return false
             }
         }
+        if (automaticDof && command == VitureSdk.CONTROL_NATIVE_DOF && value > 0f) {
+            // Pausing host tracking can restore a newer mode captured by the SDK poller.
+            val mode = sdk.deviceValue(VitureSdk.VALUE_NATIVE_MODE)
+            val dof = if (mode == 1f) sdk.deviceValue(VitureSdk.VALUE_NATIVE_DOF) else null
+            if (dof != 0f) {
+                readVitureDevice(sdk, old.copy(busy = false), allowHandoff = false)
+                if (mode == 0f || dof == 1f || dof == 2f) return true
+                vitureError(-10)
+                return false
+            }
+        }
         if (command == VitureSdk.CONTROL_CARINA_RESET) SpatialTracking.invalidateOrigin(_settings.value.eyeHeightCm / 100f)
         val explicitOff = explicitTracking && command == VitureSdk.CONTROL_NATIVE_DOF && value == 0f
         if (explicitTracking && !explicitOff && !stageNativeChoice()) {
@@ -621,7 +642,7 @@ object Glasses {
         allowHandoff: Boolean = true, width: Int = _state.value.width) {
         val readback = VitureDeviceState.read(sdk, previous, (model as? VitureProtocol.Model)?.family)
         if (link !== sdk) return
-        val device = settleNativeDisplay(readback)
+        val device = settleNativeDisplay(readback).withTrackingRecovery()
         val stereo = isStereoDisplay(width, device)
         if (stereo) confirmStereo(linkDevice?.productId)
         publish { it.copy(viture = device, brightnessMax = device.brightnessMax ?: it.brightnessMax,
@@ -645,27 +666,32 @@ object Glasses {
         }
     }
 
+    private fun VitureDeviceState.withTrackingRecovery(): VitureDeviceState {
+        val saved = if (nativeMode == 1 && nativeDof == 0) nativeRestoreKey()?.let(::savedNativeRestore) else null
+        return copy(interruptedNativeDof = saved?.takeIf { it in -2..-1 }?.let { -it })
+    }
+
     private fun explicitNativeOff(sdk: VitureDeviceLink): Int {
         val queued = vrNativeDof
         val key = queued?.key ?: nativeRestoreKey()
         if (key == null && unidentifiedNativeRestore()) return -10
-        val saved = key?.let(::savedNativeRestore)?.takeIf { it in 1..2 }
-        if (queued == null && saved == null) return sdk.deviceControl(VitureSdk.CONTROL_NATIVE_DOF, 0f, 0)
+        val saved = key?.let(::savedNativeRestore) ?: 0
+        if (queued == null && saved == 0) return sdk.deviceControl(VitureSdk.CONTROL_NATIVE_DOF, 0f, 0)
 
-        // A suspended device is already Off. Cancelling the restore is the entire change.
         if (sdk.deviceValue(VitureSdk.VALUE_NATIVE_MODE) != 1f) return -10
-        val current = sdk.deviceValue(VitureSdk.VALUE_NATIVE_DOF)
-        if (current != 0f && current != 1f && current != 2f) return -10
-        if (!clearNativeRestore(key = key)) return -10
-        if (current == 0f) return 0
-
+        when (sdk.deviceValue(VitureSdk.VALUE_NATIVE_DOF)) {
+            0f -> return if (clearNativeRestore(key = key)) 0 else -10
+            1f, 2f -> Unit
+            else -> return -10
+        }
+        // An interrupted Off cannot be distinguished from an accepted Off. Keep the prior
+        // mode as a negative value for manual recovery only, never an automatic write.
+        if (key != null && saved in 1..2 && !stageNativeChoice(key, saved, -saved)) return -10
         val rc = sdk.deviceControl(VitureSdk.CONTROL_NATIVE_DOF, 0f, 0)
-        if (rc != 0) {
-            // Scheduled retries compare the original object by identity.
-            vrNativeDof = queued
-            if (saved != null && !saveNativeRestore(NativeRestore(saved, linkGeneration, key))) {
-                Log.w(TAG, "Could not persist native tracking restore after rejected Off")
-            }
+        if (rc == 0) {
+            if (!clearNativeRestore(accepted = true, key = key)) Log.w(TAG, "Could not clear interrupted Off")
+        } else if (saved in 1..2 && !saveNativeRestore(NativeRestore(saved, linkGeneration, key))) {
+            Log.w(TAG, "Could not persist native tracking restore after rejected Off")
         }
         return rc
     }
@@ -682,10 +708,12 @@ object Glasses {
     private fun stageNativeChoice(): Boolean {
         val key = vrNativeDof?.key ?: nativeRestoreKey() ?: return true
         val saved = savedNativeRestore(key)
-        if (saved !in 1..2) return true
-        // Keep the old mode recoverable if the process dies before the USB write.
+        return saved !in 1..2 || stageNativeChoice(key, saved, saved)
+    }
+
+    private fun stageNativeChoice(key: String, saved: Int, staged: Int): Boolean {
         val prefs = app.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-        if (prefs.edit().apply { remove(key); putInt("$key.replacing", saved) }.commit()) return true
+        if (prefs.edit().apply { remove(key); putInt("$key.replacing", staged) }.commit()) return true
         prefs.edit().remove("$key.replacing").putInt(key, saved).apply()
         vitureError(-10)
         return false
@@ -784,7 +812,7 @@ object Glasses {
             }
         } else if (device?.nativeTracking == true && key != null) {
             // A process exit between USB Off and the settings commit must leave a recoverable mode.
-            if (savedNativeRestore(key) == 0 &&
+            if (savedNativeRestore(key) !in 1..2 &&
                 !saveNativeRestore(NativeRestore(checkNotNull(device.nativeDof), linkGeneration, key))) {
                 app.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().remove(key).apply()
                 vitureError(-10)
@@ -800,7 +828,14 @@ object Glasses {
                 vitureError(-10)
                 return
             }
-        } else settingsEditor(next).apply()
+        } else {
+            val editor = settingsEditor(next)
+            if (key != null && saved != null && saved < 0) {
+                editor.remove(key).remove("$key.replacing")
+                publish { it.copy(viture = it.viture?.copy(interruptedNativeDof = null)) }
+            }
+            editor.apply()
+        }
         vrNativeDof = null
         if (nativeHostTracking != null) nativeHostTracking = true
         _settings.value = next
@@ -1412,7 +1447,8 @@ object Glasses {
                 7 -> current.copy(size = value)
                 else -> return@post
             }
-            publish { it.copy(viture = next) }
+            val reported = if (id == 2 || id == 4) next.withTrackingRecovery() else next
+            publish { it.copy(viture = reported) }
             if (id == 4 || (id == 2 && (current.nativeModePending || current.nativeMode != next.nativeMode))) {
                 trackingChoice++
                 if (next.nativeTrackingKnown) syncVitureTracking(next)
