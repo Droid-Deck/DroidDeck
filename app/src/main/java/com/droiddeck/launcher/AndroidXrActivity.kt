@@ -208,6 +208,7 @@ open class AndroidXrActivity : NativeActivity() {
     private fun startSteamVr() {
         if (!steamVrStarted) {
             steamVrStarted = true
+            val requestedAtNs = SystemClock.elapsedRealtimeNanos()
             Thread({
                 val owner = java.util.UUID.randomUUID().toString()
                 var cleanup = false
@@ -218,7 +219,7 @@ open class AndroidXrActivity : NativeActivity() {
                     }
                     val result = synchronized(steamVrLock) {
                         if (closing || !sessionAlive()) return@Thread
-                        SteamVr.startAndroidXr(this, owner)
+                        SteamVr.startAndroidXr(this, owner, requestedAtNs)
                     }
                     cleanup = result.needsCleanup
                     if (result != SteamVr.XrStart.STARTED) {

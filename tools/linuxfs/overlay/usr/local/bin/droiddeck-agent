@@ -1165,7 +1165,7 @@ def quit_game(agent_dir, app_id, timeout):
 
 
 VR_HELPER = "/usr/local/bin/droiddeck-steamvr"
-VR_ACTIONS = ("status", "install", "start", "start-android-xr", "stop", "stop-android-xr", "stop-before")
+VR_ACTIONS = ("status", "install", "start", "start-android-xr", "stop", "stop-android-xr", "stop-before", "stop-if-started")
 
 
 def steamvr(req):
@@ -1174,11 +1174,6 @@ def steamvr(req):
         raise AgentError("INVALID_REQUEST", "vr action must be one of " + ", ".join(VR_ACTIONS))
     helper = os.environ.get("DROIDDECK_VR_HELPER", VR_HELPER)
     args = ["sh", helper, action]
-    if action == "stop-before" or (action == "start" and "requestedAtNs" in req):
-        requested = req.get("requestedAtNs")
-        if type(requested) is not int or not 0 < requested < 2**63:
-            raise AgentError("INVALID_REQUEST", "Expected a positive boot-time timestamp")
-        args.append(str(requested))
     if action in ("start-android-xr", "stop-android-xr"):
         if helper != VR_HELPER or os.environ.get("DROIDDECK_VR_DIR") not in (None, "", "/usr/local/lib/droiddeck-vr"):
             raise AgentError("UNAVAILABLE", "Android XR requires the packaged SteamVR helper and driver directory")
@@ -1186,6 +1181,12 @@ def steamvr(req):
         if not isinstance(owner, str) or not re.fullmatch(r"[a-f0-9-]{36}", owner):
             raise AgentError("INVALID_REQUEST", "Android XR requires a launch ID")
         args.append(owner)
+    if action in ("stop-before", "stop-if-started") or (
+            action in ("start", "start-android-xr") and "requestedAtNs" in req):
+        requested = req.get("requestedAtNs")
+        if type(requested) is not int or not 0 < requested < 2**63:
+            raise AgentError("INVALID_REQUEST", "Expected a positive boot-time timestamp")
+        args.append(str(requested))
     if not os.path.isfile(helper):
         raise AgentError("UNAVAILABLE", "this runtime has no " + helper)
     if action == "install":
@@ -1198,7 +1199,7 @@ def steamvr(req):
     try:
         done = subprocess.run(args, stdin=subprocess.DEVNULL, capture_output=True, timeout=request_timeout(req, 30))
     except subprocess.TimeoutExpired:
-        if action != "start-android-xr":
+        if action not in ("start", "start-android-xr"):
             raise
         return {"action": action, "exitCode": 124, "output": "SteamVR start timed out"}
     out = done.stdout.decode("utf-8", "replace").strip()

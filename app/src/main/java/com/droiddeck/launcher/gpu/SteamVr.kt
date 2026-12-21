@@ -38,7 +38,7 @@ object SteamVr {
         parse(AgentGuest.call(context, JSONObject().put("kind", "vr").put("action", "status"), STATUS_TIMEOUT_MS))
     }.getOrDefault(Status.UNAVAILABLE)
 
-    fun run(context: Context, action: String, requestedAtNs: Long = android.os.SystemClock.elapsedRealtimeNanos()): Boolean = runCatching {
+    fun run(context: Context, action: String, requestedAtNs: Long): Boolean = runCatching {
         require(action in setOf("install", "start", "stop"))
         val request = JSONObject().put("kind", "vr").put("action", action)
         if (action == "start") request.put("requestedAtNs", requestedAtNs)
@@ -64,13 +64,28 @@ object SteamVr {
         else -> XrStart.FAILED
     }
 
-    internal fun startAndroidXr(context: Context, owner: String): XrStart = runCatching {
-        xrStartResult(xrRequest(context, "start-android-xr", owner))
+    internal fun startAndroidXr(context: Context, owner: String, requestedAtNs: Long): XrStart =
+        startXr(context, "start-android-xr", requestedAtNs, owner)
+
+    internal fun startQuest(context: Context, requestedAtNs: Long): XrStart =
+        startXr(context, "start", requestedAtNs, null)
+
+    private fun startXr(context: Context, action: String, requestedAtNs: Long, owner: String?): XrStart = runCatching {
+        val request = JSONObject().put("kind", "vr").put("action", action).put("requestedAtNs", requestedAtNs)
+        if (owner != null) request.put("owner", owner)
+        xrStartResult(AgentGuest.call(context, request, ACTION_TIMEOUT_MS))
     }.getOrDefault(XrStart.FAILED)
 
-    internal fun stopAndroidXr(context: Context, owner: String, sessionId: String?) {
+    internal fun stopAndroidXr(context: Context, owner: String, sessionId: String?) =
+        stopXr(context, sessionId, JSONObject().put("action", "stop-android-xr").put("owner", owner))
+
+    internal fun stopQuest(context: Context, requestedAtNs: Long, sessionId: String?) =
+        stopXr(context, sessionId, JSONObject().put("action", "stop-if-started").put("requestedAtNs", requestedAtNs))
+
+    private fun stopXr(context: Context, sessionId: String?, request: JSONObject) {
+        request.put("kind", "vr")
         fun stop() = runCatching {
-            succeeded("stop-android-xr", xrRequest(context, "stop-android-xr", owner))
+            succeeded(request.getString("action"), AgentGuest.call(context, request, ACTION_TIMEOUT_MS))
         }.getOrDefault(false)
         if (stop()) return
         android.util.Log.w("DroidDeckXR", "Retrying SteamVR shutdown and preference restoration")
@@ -96,9 +111,6 @@ object SteamVr {
         }
         return false
     }
-
-    private fun xrRequest(context: Context, action: String, owner: String): JSONObject =
-        AgentGuest.call(context, JSONObject().put("kind", "vr").put("action", action).put("owner", owner), ACTION_TIMEOUT_MS)
 
     fun succeeded(action: String, answer: JSONObject): Boolean = when {
         !answer.optBoolean("ok", false) -> false

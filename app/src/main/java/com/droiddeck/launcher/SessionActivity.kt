@@ -7846,7 +7846,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
             AndroidXrActivity.stopAuraSession(session)
         }
         fun executeAction(): Boolean = when (action) {
-            "stop" -> !currentRequest() || SteamVr.stopBefore(this, requestedAtNs)
+            "stop" -> session != SessionState.sessionId || SteamVr.stopBefore(applicationContext, requestedAtNs)
             else -> SteamVr.run(this, action, requestedAtNs)
         }
         if (glasses.present) {

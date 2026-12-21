@@ -77,6 +77,18 @@ unregister() {
     esac
 }
 
+record_time() {
+    printf '%s\n' "$2" > "$state/$1.tmp" && mv -f "$state/$1.tmp" "$state/$1"
+}
+
+record_latest() {
+    if [ -f "$state/$1" ]; then
+        previous=$(cat "$state/$1") || return 1
+        if [ "$previous" -ge "$2" ]; then return 0; fi
+    fi
+    record_time "$1" "$2"
+}
+
 retire_display() {
     # Only active enables the Vulkan display stand-in. A restore retry needs the owner alone.
     if [ -s "$state/active" ]; then
@@ -91,7 +103,7 @@ unregister_if_idle() (
     if alive 'vrserver|vrstartup'; then exit 0; fi
     if [ -f "$state/active" ]; then
         [ -n "$(find "$state/active" -mmin +2 2>/dev/null)" ] || exit 0
-        if ! alive "$steamvr_processes"; then retire_display || exit 1; fi
+        if ! alive "$runtime_processes"; then retire_display || exit 1; fi
     fi
     unregister
 ) 9>"$state/start.lock"
@@ -123,11 +135,11 @@ stop() {
     clear_idle_ipc
     unregister
     steam_ui_priority 0 || :
+    retire_display || return 1
     if [ "$attempts" -ge 20 ] && { [ "$1" != start ] || alive "$runtime_processes"; }; then
         quest_settings restore
         return 1
     fi
-    retire_display || return 1
     restore_settings || [ "$1" = start ]
 }
 
@@ -173,15 +185,18 @@ install)
     rm -rf "$steamvr" && mv "$tmp/opt/steamvr" "$steamvr" && rm -rf "$tmp" "$pkg"
     echo "SteamVR installed in $steamvr"
     ;;
-stop|stop-android-xr|stop-before)
+stop|stop-android-xr|stop-before|stop-if-started)
     exec 9>"$state/start.lock"
     flock -w 20 9 || exit 1
-    if [ "$1" = stop-before ]; then
-        # The Android request and the guest use the same boot clock, including standby.
+    if [ "$1" = stop-before ] || [ "$1" = stop-if-started ]; then
         case "${2:-}" in ''|*[!0-9]*) exit 2 ;; esac
-        if [ -f "$state/started-ns" ]; then
-            started=$(cat "$state/started-ns") || exit 1
+        started=0
+        if [ -f "$state/started-ns" ]; then started=$(cat "$state/started-ns") || exit 1; fi
+        if [ "$1" = stop-if-started ]; then
+            [ "$started" = "$2" ] || exit 0
+        else
             [ "$started" -le "$2" ] || exit 0
+            record_latest stopped-ns "$2" || exit 1
         fi
     fi
     if [ "$1" = stop-android-xr ]; then
@@ -189,8 +204,7 @@ stop|stop-android-xr|stop-before)
         if [ "$(cat "$state/active" 2>/dev/null)" != "$2" ]; then
             [ "$(cat "$state/restore-owner" 2>/dev/null)" = "$2" ] || exit 0
             if [ -f "$state/active" ] || alive "$runtime_processes"; then exit 75; fi
-            restore_settings
-            exit $?
+            if ! alive "$steamvr_processes"; then restore_settings; exit $?; fi
         fi
     fi
     stop "$1" || exit 1
@@ -216,11 +230,15 @@ start|start-android-xr)
     if [ -S "/run/droiddeck/droiddeck-xr-frames" ] && [ -z "${DROIDDECK_VR_PRESENT:-}" ]; then
         export DROIDDECK_VR_PRESENT=questwsi
     fi
-    if [ "$1" = start ] && [ -n "${2:-}" ] && [ "$2" != --wait ]; then
-        case "$2" in *[!0-9]*) exit 2 ;; esac
-        started=$2
-    else
-        started=$(python3 -I -c 'import time; print(time.clock_gettime_ns(time.CLOCK_BOOTTIME))') || exit 1
+    # Android and the guest share the boot clock, including standby.
+    if [ "$1" = start-android-xr ]; then started=${3:-}; else started=${2:-}; fi
+    case "$started" in
+        ''|--wait) started=$(python3 -I -c 'import time; print(time.clock_gettime_ns(time.CLOCK_BOOTTIME))') || exit 1 ;;
+        *[!0-9]*) exit 2 ;;
+    esac
+    if [ -f "$state/stopped-ns" ]; then
+        stopped=$(cat "$state/stopped-ns") || exit 1
+        [ "$started" -gt "$stopped" ] || exit 75
     fi
     settings_applied=0
     if [ "$1" = start-android-xr ]; then
@@ -235,6 +253,7 @@ start|start-android-xr)
         printf '%s\n' "$2" > "$state/active" || exit 1
     else
         if [ -f "$state/active" ] && { running || alive vrstartup; }; then
+            record_latest started-ns "$started" || exit 1
             echo "DroidDeck SteamVR is already running"
             exit 0
         fi
@@ -251,7 +270,7 @@ start|start-android-xr)
     }
     trap rollback_start EXIT
     if [ "$settings_applied" = 1 ]; then rm -f "$state/restore-owner" || exit 1; fi
-    printf '%s\n' "$started" > "$state/started-ns" || exit 1
+    record_time started-ns "$started" || exit 1
     mkdir -p "$HOME/.config/openvr" "$HOME/.config/openxr/1" "$logs" "$HOME/.local/share/Steam/config"
     python3 - "$HOME/.local/share/Steam/config/steamvr.vrsettings" <<'PY'
 import json

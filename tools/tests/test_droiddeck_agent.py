@@ -190,6 +190,8 @@ class AgentTest(unittest.TestCase):
             self.assertEqual("UNAVAILABLE", self.ask(req)["error"]["code"])
             with patch.object(agent, "VR_HELPER", str(helper)):
                 self.assertEqual("start-android-xr " + req["owner"], self.ask(req)["output"])
+                self.assertEqual("start-android-xr " + req["owner"] + " 700", self.ask(dict(req, requestedAtNs=700))["output"])
+                self.assertEqual("INVALID_REQUEST", self.ask(dict(req, requestedAtNs=-1))["error"]["code"])
                 self.assertEqual("stop-android-xr " + req["owner"], self.ask(dict(req, action="stop-android-xr"))["output"])
                 self.assertEqual("INVALID_REQUEST", self.ask(dict(req, owner=""))["error"]["code"])
                 os.environ["DROIDDECK_VR_DIR"] = "/old/vr"
@@ -214,11 +216,18 @@ class AgentTest(unittest.TestCase):
 
     def test_vr_menu_requests_forward_only_valid_boot_clock_timestamps(self):
         self.vr_helper('echo "$@"\n')
-        for action in ("start", "stop-before"):
+        for action in ("start", "stop-before", "stop-if-started"):
             req = {"kind": "vr", "action": action}
             for value in (None, False, 0, -1, "1000", 1.2, 2**63):
                 self.assertEqual("INVALID_REQUEST", self.ask(dict(req, requestedAtNs=value))["error"]["code"])
             self.assertEqual(action + " 123456789012345", self.ask(dict(req, requestedAtNs=123456789012345))["output"])
+
+    def test_timed_out_quest_start_reports_uncertain_launch(self):
+        self.vr_helper('exit 0\n')
+        with patch.object(agent.subprocess, "run", side_effect=subprocess.TimeoutExpired("start", 30)):
+            answer = self.ask({"kind": "vr", "action": "start", "requestedAtNs": 123})
+        self.assertTrue(answer["ok"])
+        self.assertEqual(124, answer["exitCode"])
 
     def test_vr_without_a_helper_is_unavailable(self):
         os.environ["DROIDDECK_VR_HELPER"] = str(self.dir / "missing")

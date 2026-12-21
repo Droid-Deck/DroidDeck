@@ -47,16 +47,16 @@ class QuestXrActivity : NativeActivity(), XrLayerSource {
     private fun startSteamVr() {
         if (!steamVrStarted) {
             steamVrStarted = true
+            val requestedAtNs = SystemClock.elapsedRealtimeNanos()
             Thread({
+                var cleanup = false
                 try {
-                    val started = synchronized(steamVrLock) {
-                        if (closing || !sessionAlive()) false else {
-                            SteamVr.run(this, "start").also { acquired ->
-                                if (acquired) steamVrOwner = this
-                            }
-                        }
+                    val result = synchronized(steamVrLock) {
+                        if (closing || !sessionAlive()) return@Thread
+                        SteamVr.startQuest(this, requestedAtNs)
                     }
-                    if (!started) {
+                    cleanup = result.needsCleanup
+                    if (result != SteamVr.XrStart.STARTED) {
                         if (!closing) leaveXr("SteamVR start failed", sessionAlive())
                         return@Thread
                     }
@@ -77,11 +77,8 @@ class QuestXrActivity : NativeActivity(), XrLayerSource {
                         Thread.sleep(1000)
                     }
                 } finally {
-                    synchronized(steamVrLock) {
-                        if (steamVrOwner === this) {
-                            if (sessionAlive()) SteamVr.run(this, "stop")
-                            steamVrOwner = null
-                        }
+                    if (cleanup) synchronized(steamVrLock) {
+                        if (sessionAlive()) SteamVr.stopQuest(applicationContext, requestedAtNs, sessionId)
                     }
                 }
             }, "quest-steamvr-start").start()
@@ -143,6 +140,5 @@ class QuestXrActivity : NativeActivity(), XrLayerSource {
 
     companion object {
         private val steamVrLock = Any()
-        private var steamVrOwner: QuestXrActivity? = null
     }
 }

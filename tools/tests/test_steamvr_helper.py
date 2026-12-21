@@ -117,6 +117,44 @@ class SteamVrHelperTest(unittest.TestCase):
             self.menu_stop(200)
             self.assertEqual(survives, active.exists())
 
+    def timed_action(self, *args):
+        return subprocess.run(['sh', str(self.helper), *args], env=self.environment,
+                              capture_output=True, text=True, timeout=8).returncode
+
+    def test_xr_request_order_survives_guest_delay_and_reordering(self):
+        active = self.runtime / 'droiddeck-steamvr/active'
+        self.assertEqual(0, self.timed_action('start-android-xr', 'owner', '100'))
+        self.menu_stop(200)
+        self.assertFalse(active.exists())
+        self.assertEqual(75, self.timed_action('start-android-xr', 'late', '150'))
+        self.assertEqual(0, self.timed_action('start-android-xr', 'next', '300'))
+        self.menu_stop(250)
+        self.assertEqual('next', active.read_text().strip())
+
+    def test_quest_cleanup_after_lost_reply_only_stops_matching_request(self):
+        active = self.runtime / 'droiddeck-steamvr/active'
+        self.assertEqual(0, self.timed_action('start', '100'))
+        self.assertEqual(0, self.timed_action('stop-if-started', '200'))
+        self.assertTrue(active.exists())
+        self.assertEqual(0, self.timed_action('stop-if-started', '100'))
+        self.assertFalse(active.exists())
+        self.assertEqual(0, self.timed_action('start-android-xr', 'next', '300'))
+        self.assertEqual(0, self.timed_action('stop-if-started', '100'))
+        self.assertEqual('next', active.read_text().strip())
+
+    def test_reuse_preserves_the_newest_start_for_explicit_and_quest_stop(self):
+        active = self.runtime / 'droiddeck-steamvr/active'
+        self.assertEqual(0, self.timed_action('start', '100'))
+        self.executable(self.commands / 'pgrep', 'if [ "$2" = vrserver ]; then echo "$PPID"; fi')
+        self.assertEqual(0, self.timed_action('start', '300'))
+        self.assertEqual(0, self.timed_action('start', '150'))
+        self.executable(self.commands / 'pgrep', 'exit 1')
+        self.menu_stop(200)
+        self.assertEqual(0, self.timed_action('stop-if-started', '100'))
+        self.assertTrue(active.exists())
+        self.assertEqual(0, self.timed_action('stop-if-started', '300'))
+        self.assertFalse(active.exists())
+
     def test_menu_stop_cleans_helpers_even_without_an_active_marker(self):
         dashboard = self.root / 'dashboard'
         dashboard.touch()
@@ -235,7 +273,9 @@ class SteamVrHelperTest(unittest.TestCase):
         self.assertNotEqual(0, self.xr('stop', 'owner').returncode)
         self.assertFalse(backup.exists())
         active = self.runtime / 'droiddeck-steamvr/active'
-        self.assertEqual('owner', active.read_text().strip())
+        self.assertFalse(active.exists())
+        self.assertEqual('owner', active.with_name('restore-owner').read_text().strip())
+        self.assertNotEqual(0, self.xr('stop', 'owner').returncode)
         self.executable(self.commands / 'pgrep', 'exit 1')
         self.assertEqual(0, self.xr('stop', 'owner').returncode)
         self.assertFalse(active.exists())
@@ -326,6 +366,7 @@ class SteamVrHelperTest(unittest.TestCase):
         self.helper_action('status')
         self.assertFalse(active.exists())
         self.assertEqual('owner', active.with_name('restore-owner').read_text())
+        self.executable(self.commands / 'pgrep', 'case "$2" in *vrmonitor*) echo "$PPID";; esac')
         active.write_text('')
         os.utime(active, (1, 1))
         with (active.parent / 'start.lock').open('w') as lock:
