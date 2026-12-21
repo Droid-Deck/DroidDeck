@@ -16,6 +16,9 @@ spec.loader.exec_module(prepare)
 
 
 class WindowsRuntimePreparationTest(unittest.TestCase):
+    def test_bionic_replayer_is_extracted_from_the_donor(self):
+        self.assertIn('libddfossilize.so', prepare.JNI)
+
     def test_archive_paths_cannot_escape_destination(self):
         for name in ('../outside', '/absolute', 'dir/../../outside', 'C:/absolute', 'dir\\outside', '.'):
             with self.subTest(name=name), self.assertRaises(ValueError):

@@ -425,7 +425,7 @@ else
     fossilize_out="${staging_dir}/fossilize"
     fossilize_key=$(inputs_hash "${ndk_version}" tools/fossilize)
     if ! restore_step fossilize "${fossilize_key}" "${fossilize_out}"; then
-        bash tools/fossilize/build.sh --android-only "${fossilize_out}"
+        bash "${repo_root}/tools/fossilize/build.sh" --android-only "${fossilize_out}"
         save_step fossilize "${fossilize_key}" "${fossilize_out}"
     fi
     mkdir -p "${proot_out}"

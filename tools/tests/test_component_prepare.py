@@ -84,6 +84,12 @@ class ComponentPrepareTest(unittest.TestCase):
             run.assert_called_once_with(['bash', 'tools/ci/install-ubuntu-packages.sh', 'cmake', 'gcc', 'qemu-user'],
                                         cwd=self.root, check=True)
 
+    def test_prepared_handoff_includes_every_native_recipe_output(self):
+        for recipe in components.registry().values():
+            for path in recipe['outputs']:
+                if path.startswith('app/src/main/jniLibs/'):
+                    self.assertIn(path, components.LIBRARIES)
+
     def test_prepared_handoff_verifies_every_file_and_source_tree(self):
         components.prepare('fake', self.root)
         archive = self.root / 'prepared.tar.gz'
