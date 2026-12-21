@@ -212,6 +212,13 @@ class AgentTest(unittest.TestCase):
         self.assertFalse(answer["ok"])
         self.assertEqual("INVALID_REQUEST", answer["error"]["code"])
 
+    def test_vr_menu_stop_requires_a_boot_clock_timestamp(self):
+        self.vr_helper('echo "$@"\n')
+        req = {"kind": "vr", "action": "stop-before"}
+        for value in (None, False, 0, -1, "1000", 1.2, 2**63):
+            self.assertEqual("INVALID_REQUEST", self.ask(dict(req, requestedAtNs=value))["error"]["code"])
+        self.assertEqual("stop-before 123456789012345", self.ask(dict(req, requestedAtNs=123456789012345))["output"])
+
     def test_vr_without_a_helper_is_unavailable(self):
         os.environ["DROIDDECK_VR_HELPER"] = str(self.dir / "missing")
         self.addCleanup(os.environ.pop, "DROIDDECK_VR_HELPER")

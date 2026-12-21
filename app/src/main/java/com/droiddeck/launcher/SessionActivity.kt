@@ -919,6 +919,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
     }
 
     private fun launchAndroidXr() {
+        ++steamVrRequestGeneration
         auraMenuSessionId = SessionState.sessionId
         auraMenuHost = java.lang.ref.WeakReference(this)
         startActivity(AndroidXrActivity.launchIntent(this))
@@ -7813,10 +7814,8 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
     }
 
     private fun steamVrAction(action: String) {
-        if (action == "stop") {
-            auraMenuPresentation?.close()
-        }
-        if (action == "start") auraMenuPresentation?.close()
+        val stopAt = if (action == "stop") SystemClock.elapsedRealtimeNanos() else null
+        if (action == "start" || action == "stop") auraMenuPresentation?.close()
         if (action == "start" && com.droiddeck.launcher.session.QuestExperimental.isSupported()) {
             startActivity(android.content.Intent(this, QuestXrActivity::class.java))
             return
@@ -7841,15 +7840,13 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
             SessionState.steamVr = true
             steamVrAutoTried = true
         }
-        val auraLaunch = if (action == "stop") {
+        if (action == "stop") {
             SessionState.steamVr = false
             Glasses.cancelSteamVrStart()
             AndroidXrActivity.stopAuraSession(session)
-        } else null
-        fun executeAction(): Boolean {
-            if (auraLaunch != null && (!auraLaunch.needsOrdinaryStop() || !currentRequest())) return true
-            return SteamVr.run(this, action)
         }
+        fun executeAction(): Boolean = if (stopAt == null) SteamVr.run(this, action)
+            else !currentRequest() || SteamVr.stopBefore(this, stopAt)
         if (glasses.present) {
             if (action == "install") steamVrStatus = SteamVr.Status.INSTALLING
             runSteamVrAction(action, ::currentRequest) {

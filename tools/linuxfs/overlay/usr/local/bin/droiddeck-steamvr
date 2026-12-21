@@ -170,9 +170,18 @@ install)
     rm -rf "$steamvr" && mv "$tmp/opt/steamvr" "$steamvr" && rm -rf "$tmp" "$pkg"
     echo "SteamVR installed in $steamvr"
     ;;
-stop|stop-android-xr)
+stop|stop-android-xr|stop-before)
     exec 9>"$state/start.lock"
     flock -w 20 9 || exit 1
+    if [ "$1" = stop-before ]; then
+        # The Android request and the guest use the same boot clock, including standby.
+        case "${2:-}" in ''|*[!0-9]*) exit 2 ;; esac
+        if [ -f "$state/started-ns" ]; then
+            started=$(cat "$state/started-ns") || exit 1
+            [ "$started" -le "$2" ] || exit 0
+        fi
+        if [ ! -f "$state/active" ] && ! alive "$runtime_processes"; then exit 0; fi
+    fi
     if [ "$1" = stop-android-xr ]; then
         [ -n "${2:-}" ] || exit 0
         if [ "$(cat "$state/active" 2>/dev/null)" != "$2" ]; then
@@ -205,6 +214,7 @@ start|start-android-xr)
     if [ -S "/run/droiddeck/droiddeck-xr-frames" ] && [ -z "${DROIDDECK_VR_PRESENT:-}" ]; then
         export DROIDDECK_VR_PRESENT=questwsi
     fi
+    started=$(python3 -I -c 'import time; print(time.clock_gettime_ns(time.CLOCK_BOOTTIME))') || exit 1
     settings_applied=0
     if [ "$1" = start-android-xr ]; then
         if ! restore_settings; then
@@ -232,6 +242,7 @@ start|start-android-xr)
         rm -f "$state/active"
     }
     trap rollback_start EXIT
+    printf '%s\n' "$started" > "$state/started-ns" || exit 1
     mkdir -p "$HOME/.config/openvr" "$HOME/.config/openxr/1" "$logs" "$HOME/.local/share/Steam/config"
     python3 - "$HOME/.local/share/Steam/config/steamvr.vrsettings" <<'PY'
 import json

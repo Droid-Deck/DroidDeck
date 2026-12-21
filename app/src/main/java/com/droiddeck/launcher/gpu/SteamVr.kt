@@ -50,15 +50,10 @@ object SteamVr {
         val needsCleanup: Boolean get() = this == STARTED || this == FAILED
     }
 
-    internal class XrLaunch(private val lock: Any) {
-        private var result: XrStart? = null
-
-        fun start(ready: () -> Boolean, request: () -> XrStart): XrStart? = synchronized(lock) {
-            if (!ready()) null else request().also { result = it }
-        }
-
-        fun needsOrdinaryStop(): Boolean = synchronized(lock) { result?.needsCleanup != true }
-    }
+    internal fun stopBefore(context: Context, requestedAtNs: Long): Boolean = runCatching {
+        val request = JSONObject().put("kind", "vr").put("action", "stop-before").put("requestedAtNs", requestedAtNs)
+        succeeded("stop-before", AgentGuest.call(context, request, ACTION_TIMEOUT_MS))
+    }.getOrDefault(false)
 
     internal fun xrStartResult(answer: JSONObject): XrStart = when {
         !answer.optBoolean("ok") -> XrStart.REJECTED

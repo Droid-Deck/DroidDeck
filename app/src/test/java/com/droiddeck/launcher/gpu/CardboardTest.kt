@@ -64,16 +64,11 @@ class CardboardTest {
             SteamVr.parse(answer("ok" to true, "installed" to true, "driver" to true).put("exitCode", 1)))
     }
 
-    @Test fun auraStopFallsBackOnlyIfTheLaunchNeverAcquiredSteamVr() {
-        val pending = SteamVr.XrLaunch(Any())
-        assertTrue(pending.needsOrdinaryStop())
-        assertEquals(null, pending.start({ false }) { error("already closing") })
-        for (result in SteamVr.XrStart.values()) {
-            val launch = SteamVr.XrLaunch(Any())
-            assertEquals(result, launch.start({ true }) { result })
-            assertEquals(result == SteamVr.XrStart.BUSY || result == SteamVr.XrStart.REJECTED,
-                launch.needsOrdinaryStop())
-        }
+    @Test fun xrCleanupRemainsScopedToStartedOrPossiblyStartedLaunches() {
+        assertFalse(SteamVr.XrStart.BUSY.needsCleanup)
+        assertFalse(SteamVr.XrStart.REJECTED.needsCleanup)
+        assertTrue(SteamVr.XrStart.STARTED.needsCleanup)
+        assertTrue(SteamVr.XrStart.FAILED.needsCleanup)
     }
 
     @Test fun xrCleanupRetriesOnlyForTheOriginalSessionAndStopsAtTheLimit() {

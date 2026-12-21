@@ -89,6 +89,45 @@ class SteamVrHelperTest(unittest.TestCase):
         self.assertEqual(0, self.xr('stop', 'second').returncode)
         self.assertFalse(active.exists())
 
+    def menu_stop(self, requested):
+        subprocess.run(['sh', str(self.helper), 'stop-before', str(requested)],
+                       env=self.environment, check=True, capture_output=True, timeout=8)
+
+    def test_delayed_menu_stop_cannot_stop_a_replacement_xr_or_library_launch(self):
+        active = self.runtime / 'droiddeck-steamvr/active'
+        self.start()
+        first = time.clock_gettime_ns(time.CLOCK_BOOTTIME)
+        self.assertEqual(0, self.xr('start', 'replacement').returncode)
+        self.menu_stop(first)
+        self.assertEqual('replacement', active.read_text().strip())
+        second = time.clock_gettime_ns(time.CLOCK_BOOTTIME)
+        self.start()
+        self.menu_stop(second)
+        self.assertEqual('', active.read_text())
+        self.assertEqual(0, self.xr('stop', 'replacement').returncode)
+        self.assertTrue(active.exists())
+        self.menu_stop(time.clock_gettime_ns(time.CLOCK_BOOTTIME))
+        self.assertFalse(active.exists())
+
+    def test_menu_stop_checks_the_launch_after_acquiring_the_lock(self):
+        self.start()
+        state = self.runtime / 'droiddeck-steamvr'
+        with (state / 'start.lock').open('w') as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            requested = time.clock_gettime_ns(time.CLOCK_BOOTTIME)
+            with subprocess.Popen(['sh', str(self.helper), 'stop-before', str(requested)], env=self.environment) as stop:
+                try:
+                    with self.assertRaises(subprocess.TimeoutExpired):
+                        stop.wait(timeout=0.15)
+                    (state / 'started-ns').write_text(str(requested + 1))
+                    (state / 'active').write_text('replacement')
+                finally:
+                    fcntl.flock(lock, fcntl.LOCK_UN)
+                self.assertEqual(0, stop.wait(timeout=8))
+        self.assertEqual('replacement', (state / 'active').read_text())
+        self.menu_stop(time.clock_gettime_ns(time.CLOCK_BOOTTIME))
+        self.assertFalse((state / 'active').exists())
+
     def test_xr_start_clears_stale_ipc_only_after_rejecting_live_instances(self):
         ipc = self.root / 'u1000-ValveIPCSharedObj-SteamVR'
         ipc.touch()
