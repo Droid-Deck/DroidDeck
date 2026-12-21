@@ -567,40 +567,7 @@ static int ddnatv_emulate_hardlinkat(int olddirfd, const char *rold, int newdirf
         return -1;
     }
 
-    // Clean up stale dangling symlink or stale dead-process lock file at rnew
-#ifndef DDNATV_HOST_TEST
-    struct stat lst;
-    int have_lst = 0;
-    if (orig_fstatat) {
-        if (orig_fstatat(newdirfd, rnew, &lst, AT_SYMLINK_NOFOLLOW) == 0) have_lst = 1;
-    } else {
-        if (fstatat(newdirfd, rnew, &lst, AT_SYMLINK_NOFOLLOW) == 0) have_lst = 1;
-    }
-    if (have_lst) {
-        if (S_ISLNK(lst.st_mode)) {
-            unlinkat(newdirfd, rnew, 0);
-        } else if (strstr(rnew, ".lock")) {
-            static int (*orig_openat)(int, const char *, int, ...) = NULL;
-            if (!orig_openat) orig_openat = (int (*)(int, const char *, int, ...))dlsym(RTLD_NEXT, "openat");
-            int rfd = orig_openat ? orig_openat(newdirfd, rnew, O_RDONLY | O_CLOEXEC)
-                                  : openat(newdirfd, rnew, O_RDONLY | O_CLOEXEC);
-            if (rfd >= 0) {
-                char pbuf[32] = {0};
-                ssize_t pr = read(rfd, pbuf, sizeof(pbuf) - 1);
-                close(rfd);
-                if (pr > 0) {
-                    pid_t lpid = (pid_t)atoi(pbuf);
-                    if (lpid > 0 && kill(lpid, 0) == -1 && errno == ESRCH) {
-                        unlinkat(newdirfd, rnew, 0);
-                    }
-                } else {
-                    unlinkat(newdirfd, rnew, 0);
-                }
-            }
-        }
-    }
-#endif
-
+    // a name already there stays: link() gives EEXIST for it (O_EXCL below), whatever it is
 #ifdef DDNATV_HOST_TEST
     int fd_new = openat(newdirfd, rnew, O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, st.st_mode & 0777);
     if (fd_new < 0) return -1;

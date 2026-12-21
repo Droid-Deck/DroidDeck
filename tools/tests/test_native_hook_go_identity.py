@@ -124,7 +124,7 @@ class NativeHookGoIdentityTest(unittest.TestCase):
         st = program.stat()
         prefix = "%x-%x-" % (st.st_dev, st.st_ino)
         cache = self.root / "var/cache/droiddeck-programs"
-        found = [p for p in cache.glob(prefix + "*") if not p.name.endswith(".none") and ".tmp-" not in p.name] if cache.is_dir() else []
+        found = [p for p in cache.glob(prefix + "*") if not p.name.endswith((".none", ".src")) and ".tmp-" not in p.name] if cache.is_dir() else []
         self.assertLessEqual(len(found), 1, found)
         return found[0] if found else None
 
@@ -212,20 +212,19 @@ class NativeHookGoIdentityTest(unittest.TestCase):
         program.rename(moved)
         self.assertEqual(self.start(moved, "exe"), ["/usr/bin/go-whereami-moved", "<nil>"])
 
-    def test_a_go_program_an_older_hook_patched_where_it_is_is_given_back(self):
+    def test_a_go_program_an_older_hook_patched_where_it_is_is_left_as_it_is(self):
         program = self.root / "usr/bin/go-patched-in-place"
         shutil.copy2(self.static, program)
-        original = program.read_bytes()
-        times = program.stat().st_mtime_ns
         self.start(program)
         patched = self.copy_of(program).read_bytes()
         # what an older hook left: the code in the program's own file
         program.write_bytes(patched)
-        os.utime(program, ns=(times, times))
+        times = program.stat().st_mtime_ns
         self.assertEqual(self.start(program), ["0", "0", "0", "true"])
-        self.assertEqual(program.read_bytes(), original)
+        # still never written: its copy is the one given the code again
+        self.assertEqual(program.read_bytes(), patched)
         self.assertEqual(program.stat().st_mtime_ns, times)
-        self.assertEqual(self.copy_of(program).read_bytes(), patched)
+        self.assertIn(b"CXGOSYS1", self.copy_of(program).read_bytes())
 
     def test_static_go_program_sees_the_session_identity(self):
         self.check_identity(self.static)

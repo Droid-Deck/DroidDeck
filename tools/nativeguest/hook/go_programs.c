@@ -241,7 +241,20 @@ static uint32_t go_blob_fingerprint(void) {
 // is shortened, the instruction is a "svc #0" again; an added segment is taken off the file's end
 // with the program header table it replaced.
 static int go_undo(int fd, int wfd, struct go_ph *ph, int n, int cave_seg, const struct gosys_trailer *tr, const int64_t *site_off, int sites) {
+    // the trailer is read from the file: what it names must be in it
+    struct stat st;
+    if (fstat(fd, &st) != 0 || cave_seg < 0 || cave_seg >= n || n > GO_MAX_PH || sites < 0) return -1;
+    uint64_t size = (uint64_t)st.st_size;
+    if (tr->total_size == 0 || tr->total_size > ph[cave_seg].filesz || ph[cave_seg].offset > size ||
+        ph[cave_seg].filesz > size - ph[cave_seg].offset)
+        return -1;
     uint64_t cave_off = ph[cave_seg].offset + ph[cave_seg].filesz - tr->total_size;
+    for (int k = 0; k < sites; k++)
+        if (site_off[k] < 0 || (uint64_t)site_off[k] > size - 4) return -1;
+    if (tr->placement == GOSYS_PLACED_APPENDED &&
+        (tr->orig_file_size > cave_off || cave_off + tr->total_size + (uint64_t)n * 56 > size))
+        return -1;
+    if (tr->placement != GOSYS_PLACED_APPENDED && tr->rw_index < GO_MAX_PH && (int)tr->rw_index >= n) return -1;
     unsigned char word[4];
     wr32(word, GO_SVC);
     for (int k = sites - 1; k >= 0; k--)
@@ -275,7 +288,6 @@ static int go_undo(int fd, int wfd, struct go_ph *ph, int n, int cave_seg, const
 // in one is taken out again, so that a program can be run as it was built, to see whether a fault
 // is the program's or the code's. The name of a program's copy in the program cache says it.
 static int go_disabled(void) {
-    if (g_go_restoring) return 1;
     const char *v = getenv("DDNATV_NO_GOSYS");
     return v && v[0] != '\0' && strcmp(v, "0") != 0;
 }

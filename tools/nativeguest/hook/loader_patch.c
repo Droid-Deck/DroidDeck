@@ -236,6 +236,21 @@ static int loader_install(const char *temp, const char *target, const struct loa
     return ok;
 }
 
+// The rootfs's own library folder as the kernel names it (symlinks resolved), in `out`; 0 when unknown
+static int loader_lib_dir(char *out, size_t size) {
+    char dir[PATH_MAX];
+    if (snprintf(dir, sizeof(dir), "%s/usr/lib", g_ddnatv_root) >= (int)sizeof(dir)) return 0;
+    int fd = (int)syscall(SYS_openat, AT_FDCWD, dir, O_PATH | O_DIRECTORY | O_CLOEXEC);
+    if (fd < 0) return 0;
+    char link[64];
+    snprintf(link, sizeof(link), "/proc/self/fd/%d", fd);
+    long n = syscall(SYS_readlinkat, AT_FDCWD, link, out, size - 1);
+    syscall(SYS_close, fd);
+    if (n <= 0) return 0;
+    out[n] = 0;
+    return 1;
+}
+
 static int loader_repatch_file(const char *path, const struct loader_sig *expected, struct loader_sig *result) {
     int fd = (int)syscall(SYS_openat, AT_FDCWD, path, O_RDONLY | O_CLOEXEC);
     if (fd < 0) return 0;
@@ -254,6 +269,13 @@ static int loader_repatch_file(const char *path, const struct loader_sig *expect
         return 0;
     }
     target[target_len] = 0;
+    // a link to a loader or libc of the user's own, outside the rootfs's libraries, is theirs: left as it is
+    char libs[PATH_MAX];
+    size_t libs_len = loader_lib_dir(libs, sizeof(libs)) ? strlen(libs) : 0;
+    if (!libs_len || strncmp(target, libs, libs_len) != 0 || target[libs_len] != '/') {
+        syscall(SYS_close, fd);
+        return 0;
+    }
     struct loader_sig opened;
     loader_sig_of(&st, &opened);
     if (memcmp(&opened, expected, sizeof(opened)) != 0) {

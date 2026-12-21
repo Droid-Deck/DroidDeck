@@ -106,7 +106,6 @@ int mkfifoat(int dirfd, const char *pathname, mode_t mode);
 
 int mknodat(int dirfd, const char *pathname, mode_t mode, dev_t dev) {
     DDNATV_AT_REMAP(dirfd, pathname);
-    (void)dev;
     if (!pathname) {
         errno = EFAULT;
         return -1;
@@ -129,7 +128,11 @@ int mknodat(int dirfd, const char *pathname, mode_t mode, dev_t dev) {
     if (S_ISFIFO(mode)) {
         return mkfifoat(dirfd, target, mode);
     }
-    return 0;
+    if (phone_refuse_special(dirfd, target)) return -1;
+    if (S_ISSOCK(mode)) return (int)call_orig_syscall(SYS_mknodat, (unsigned long)dirfd, (unsigned long)target, mode, dev, 0, 0);
+    // a device needs CAP_MKNOD, which no app has: refused as for any user who is not root
+    errno = EPERM;
+    return -1;
 }
 
 int mknod(const char *pathname, mode_t mode, dev_t dev) {

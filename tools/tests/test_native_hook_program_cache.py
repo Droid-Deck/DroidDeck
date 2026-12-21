@@ -68,7 +68,7 @@ class NativeHookProgramCacheTest(unittest.TestCase):
     def cache_entries(self, program):
         st = program.stat()
         cache = self.root / "var/cache/droiddeck-programs"
-        return sorted(cache.glob("%x-%x-*" % (st.st_dev, st.st_ino))) if cache.is_dir() else []
+        return sorted(p for p in cache.glob("%x-%x-*" % (st.st_dev, st.st_ino)) if not p.name.endswith(".src")) if cache.is_dir() else []
 
     def test_a_static_program_runs_from_a_patched_copy(self):
         program = self.root / "usr/bin/static-tool"
@@ -96,6 +96,33 @@ class NativeHookProgramCacheTest(unittest.TestCase):
         [first] = self.cache_entries(program)
         with open(program, "ab") as f:
             f.write(b"\0" * 16)
+        self.assertEqual(self.start(program).stdout, "ran\n")
+        [second] = self.cache_entries(program)
+        self.assertNotEqual(first, second)
+
+    def test_copies_of_programs_that_are_gone_are_removed(self):
+        gone = self.root / "usr/bin/static-gone"
+        shutil.copy2(self.static, gone)
+        self.start(gone)
+        [copy] = self.cache_entries(gone)
+        gone.unlink()
+        other = self.root / "usr/bin/static-other"
+        shutil.copy2(self.static, other)
+        other.write_bytes(other.read_bytes() + b"\0")
+        self.assertEqual(self.start(other).stdout, "ran\n")
+        self.assertFalse(copy.exists())
+        self.assertFalse(Path(str(copy) + ".src").exists())
+
+    def test_a_program_rewritten_with_its_size_and_time_kept_gets_a_new_copy(self):
+        program = self.root / "usr/bin/static-rewritten"
+        shutil.copy2(self.static, program)
+        self.start(program)
+        [first] = self.cache_entries(program)
+        st = program.stat()
+        with open(program, "r+b") as f:
+            f.seek(st.st_size - 1)
+            f.write(b"\1")
+        os.utime(program, ns=(st.st_atime_ns, st.st_mtime_ns))
         self.assertEqual(self.start(program).stdout, "ran\n")
         [second] = self.cache_entries(program)
         self.assertNotEqual(first, second)

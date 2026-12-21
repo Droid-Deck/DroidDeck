@@ -246,9 +246,12 @@ static int go_disabled(void);
 // A program is never changed where it is: it may be the user's own (a download, a build, a file in a
 // chosen folder). A patched copy of it is kept in the rootfs' program cache and started in its place.
 // A copy is named for the file it was made from (its device and inode) and for what it was made of: its
-// size and modification time, the rootfs, the code Go programs are given and whether that is off. A file
-// that needs nothing gets an empty ".none" entry, so it is not scanned again.
+// path, size and modification and change times, the rootfs, the code Go programs are given and whether
+// that is off. A file that needs nothing gets a ".none" entry, so it is not scanned again. Beside each
+// entry is the path it was made for (".src", or the ".none" entry itself), by which entries of programs
+// that are gone or changed are removed, and the cache is kept under DDNATV_PROGRAM_CACHE_MAX.
 #define DDNATV_PROGRAM_CACHE "/var/cache/droiddeck-programs"
+#define DDNATV_PROGRAM_CACHE_MAX (2ll << 30)
 
 static int program_cache_dir(char *dir, size_t size) {
     if (!g_ddnatv_root_len) return 0;
@@ -273,27 +276,100 @@ static void program_cache_key(const char *path, const struct stat *st, int go_on
 #endif
     char text[PATH_MAX + 128];
     char text_path[PATH_MAX * 2 + 160];
-    snprintf(text, sizeof(text), "4 %lld %lld.%09ld %08x %d %s%s", (long long)st->st_size, (long long)st->st_mtim.tv_sec,
-             (long)st->st_mtim.tv_nsec, fingerprint, go_only, g_ddnatv_root, off);
+    // the change time too: a program rewritten with its size and modification time kept is another
+    snprintf(text, sizeof(text), "5 %lld %lld.%09ld %lld.%09ld %08x %d %s%s", (long long)st->st_size,
+             (long long)st->st_mtim.tv_sec, (long)st->st_mtim.tv_nsec, (long long)st->st_ctim.tv_sec,
+             (long)st->st_ctim.tv_nsec, fingerprint, go_only, g_ddnatv_root, off);
     snprintf(text_path, sizeof(text_path), "%s %s", text, path);
     uint64_t h = 1469598103934665603ull;
     for (const char *p = text_path; *p; p++) h = (h ^ (unsigned char)*p) * 1099511628211ull;
     snprintf(buf, size, "%llx-%llx-%016llx", (unsigned long long)st->st_dev, (unsigned long long)st->st_ino, (unsigned long long)h);
 }
 
-// Removes the older copies of the file whose copy is `name` (the entries with its device and inode)
-static void program_cache_prune(const char *dir, const char *name) {
-    const char *dash = strchr(name, '-');
-    dash = dash ? strchr(dash + 1, '-') : NULL;
-    if (!dash) return;
-    size_t prefix = (size_t)(dash - name) + 1;
-    DIR *d = opendir(dir);
+// The path an entry of the cache was made for (see above), or "" when it does not say
+static void program_cache_source(int dir, const char *entry, char *out, size_t size) {
+    out[0] = '\0';
+    char side[NAME_MAX + 8];
+    size_t len = strlen(entry);
+    if (len > 5 && !strcmp(entry + len - 5, ".none")) snprintf(side, sizeof(side), "%s", entry);
+    else snprintf(side, sizeof(side), "%s.src", entry);
+    int fd = openat(dir, side, O_RDONLY | O_CLOEXEC);
+    if (fd < 0) return;
+    ssize_t n = read(fd, out, size - 1);
+    close(fd);
+    out[n > 0 ? n : 0] = '\0';
+}
+
+static int program_cache_write_source(const char *file, const char *path) {
+    int fd = open(file, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0600);
+    if (fd < 0) return -1;
+    size_t len = strlen(path);
+    int ok = write(fd, path, len) == (ssize_t)len;
+    close(fd);
+    return ok ? 0 : -1;
+}
+
+static void program_cache_remove(int dir, const char *entry) {
+    unlinkat(dir, entry, 0);
+    size_t len = strlen(entry);
+    if (len > 5 && !strcmp(entry + len - 5, ".none")) return;
+    char side[NAME_MAX + 8];
+    snprintf(side, sizeof(side), "%s.src", entry);
+    unlinkat(dir, side, 0);
+}
+
+// Takes out of the cache: the other entries made for `path`, those of programs that are gone or are
+// another file now, copies left half made, and then the oldest copies past DDNATV_PROGRAM_CACHE_MAX.
+// `keep` is the entry just made.
+static void program_cache_sweep(const char *dir_path, const char *path, const char *keep) {
+    DIR *d = opendir(dir_path);
     if (!d) return;
+    int dir = dirfd(d);
+    struct { char name[64]; time_t made; off_t size; } kept[512];
+    int nkept = 0;
+    long long total = 0;
+    time_t now = time(NULL);
     struct dirent *e;
     while ((e = readdir(d)) != NULL) {
-        if (strncmp(e->d_name, name, prefix) != 0 || strncmp(e->d_name, name, strlen(name)) == 0) continue;
-        if (strstr(e->d_name, ".tmp-")) continue;
-        unlinkat(dirfd(d), e->d_name, 0);
+        const char *name = e->d_name;
+        if (name[0] == '.') continue;
+        size_t len = strlen(name);
+        if (len > 4 && !strcmp(name + len - 4, ".src")) continue;
+        struct stat st;
+        if (fstatat(dir, name, &st, AT_SYMLINK_NOFOLLOW) != 0) continue;
+        if (strstr(name, ".tmp-")) {
+            if (now - st.st_mtime > 600) unlinkat(dir, name, 0);
+            continue;
+        }
+        if (!strcmp(name, keep)) {
+            total += st.st_size;
+            continue;
+        }
+        char source[PATH_MAX];
+        program_cache_source(dir, name, source, sizeof(source));
+        unsigned long long dev = 0, ino = 0;
+        struct stat src;
+        int same = source[0] && sscanf(name, "%llx-%llx-", &dev, &ino) == 2 && stat(source, &src) == 0 &&
+                   (unsigned long long)src.st_dev == dev && (unsigned long long)src.st_ino == ino;
+        if (!same || !strcmp(source, path)) {
+            program_cache_remove(dir, name);
+            continue;
+        }
+        total += st.st_size;
+        if (nkept < (int)(sizeof(kept) / sizeof(kept[0])) && len < sizeof(kept[0].name) && st.st_size > 0) {
+            snprintf(kept[nkept].name, sizeof(kept[nkept].name), "%s", name);
+            kept[nkept].made = st.st_mtime;
+            kept[nkept].size = st.st_size;
+            nkept++;
+        }
+    }
+    while (total > DDNATV_PROGRAM_CACHE_MAX && nkept > 0) {
+        int oldest = 0;
+        for (int i = 1; i < nkept; i++)
+            if (kept[i].made < kept[oldest].made) oldest = i;
+        program_cache_remove(dir, kept[oldest].name);
+        total -= kept[oldest].size;
+        kept[oldest] = kept[--nkept];
     }
     closedir(d);
 }
@@ -350,23 +426,9 @@ static int go_code_in_file(int fd, const struct ddnatv_phdr *ph, int n) {
 }
 
 #ifdef DDNATV_HAVE_GOSYS
-static int g_go_restoring;
 // the program a copy being patched was made from: the code shows it as the program's own path
 static char g_go_exe[PATH_MAX];
 
-// A Go program an older hook patched where it is: given back as it was built (go_programs.c records
-// what it changed). Its copy is made from it as it is now.
-static void restore_go_program(const char *path) {
-    int fd = open(path, O_RDONLY | O_CLOEXEC);
-    if (fd < 0) return;
-    struct stat st;
-    if (fstat(fd, &st) == 0) {
-        g_go_restoring = 1;
-        prepare_go_program(fd, path, &st);
-        g_go_restoring = 0;
-    }
-    close(fd);
-}
 #endif
 
 // The program to start for `path` (see "The program cache" above): `path` itself when it needs nothing
@@ -374,13 +436,7 @@ static void restore_go_program(const char *path) {
 // an AArch64 Go program; that is for a program that asks for Android's linker (GOOS=android): it is
 // started like the dynamic ones, but it makes its own system calls, so it gets the code of the static Go
 // programs (#42). A copy that cannot be made leaves the program to start as it is.
-static const char *prepare_program_copy(const char *path, int go_only, char *out, size_t size, int may_restore);
-
 static const char *prepare_static_program_ex(const char *path, int go_only, char *out, size_t size) {
-    return prepare_program_copy(path, go_only, out, size, 1);
-}
-
-static const char *prepare_program_copy(const char *path, int go_only, char *out, size_t size, int may_restore) {
     int fd = open(path, O_RDONLY | O_CLOEXEC);
     if (fd < 0) return path;
     struct stat st;
@@ -389,17 +445,15 @@ static const char *prepare_program_copy(const char *path, int go_only, char *out
         close(fd);
         return path;
     }
+    // a copy is started as it is
+    size_t dir_len = strlen(dir);
+    if (!strncmp(path, dir, dir_len) && path[dir_len] == '/') {
+        close(fd);
+        return path;
+    }
     struct ddnatv_phdr ph[64];
     uint16_t machine = 0;
     int n = read_elf_phdrs(fd, &machine, ph, 64);
-#ifdef DDNATV_HAVE_GOSYS
-    // an older hook's code in the file itself, which may have kept its size and time: looked for first
-    if (may_restore && n >= 0 && machine == EM_AARCH64 && go_code_in_file(fd, ph, n)) {
-        close(fd);
-        restore_go_program(path);
-        return prepare_program_copy(path, go_only, out, size, 0);
-    }
-#endif
     program_cache_key(path, &st, go_only, name, sizeof(name));
     if (snprintf(out, size, "%s/%s", dir, name) >= (int)size || snprintf(none, sizeof(none), "%s.none", out) >= (int)sizeof(none)) {
         close(fd);
@@ -422,8 +476,7 @@ static const char *prepare_program_copy(const char *path, int go_only, char *out
     if (!go && !go_only && n >= 0 && (machine == EM_AARCH64 || machine == EM_ARM))
         wanted = patch_static_code(fd, -1, ph, n, &st, machine) > 0;
     if (!wanted) {
-        int marker = open(none, O_WRONLY | O_CREAT | O_CLOEXEC, 0600);
-        if (marker >= 0) close(marker);
+        if (program_cache_write_source(none, path) == 0) program_cache_sweep(dir, path, strrchr(none, '/') + 1);
         close(fd);
         return path;
     }
@@ -453,15 +506,14 @@ static const char *prepare_program_copy(const char *path, int go_only, char *out
     }
     if (wfd >= 0) close(wfd);
     close(fd);
-    if (!served) {
-        int marker = open(none, O_WRONLY | O_CREAT | O_CLOEXEC, 0600);
-        if (marker >= 0) close(marker);
-    }
-    if (!ok || rename(tmp, out) != 0) {
+    if (!served && program_cache_write_source(none, path) == 0) program_cache_sweep(dir, path, strrchr(none, '/') + 1);
+    char side[PATH_MAX + 168];
+    snprintf(side, sizeof(side), "%s.src", out);
+    if (!ok || program_cache_write_source(side, path) != 0 || rename(tmp, out) != 0) {
         unlink(tmp);
         return path;
     }
-    program_cache_prune(dir, name);
+    program_cache_sweep(dir, path, name);
     return out;
 }
 

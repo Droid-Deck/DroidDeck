@@ -66,6 +66,16 @@ int main(int argc, char **argv) {
     struct sockaddr_un sun = { .sun_family = AF_UNIX };
     strcpy(sun.sun_path, "sock");
     printf("%d\n", bind(s, (struct sockaddr *)&sun, sizeof(sun)) == 0 ? 0 : errno);
+  } else if (!strcmp(op, "meta")) {
+    char p[512], d[512];
+    snprintf(p, sizeof(p), "%s/save.dat", argv[2]);
+    snprintf(d, sizeof(d), "%s/sub", argv[2]);
+    printf("%d ", chmod(p, 0644) == 0 ? 0 : errno);
+    printf("%d ", chmod(p, 0600) == 0 ? 0 : errno);
+    printf("%d ", chmod(d, 0755) == 0 ? 0 : errno);
+    struct timespec ts[2] = {{1000000000, 0}, {1000000000, 0}};
+    printf("%d ", utimensat(AT_FDCWD, p, ts, 0) == 0 ? 0 : errno);
+    printf("%d\n", utimensat(AT_FDCWD, d, ts, 0) == 0 ? 0 : errno);
   } else if (!strcmp(op, "rawsyscall")) {
     if (chdir(argv[2]) != 0) return 1;
     long fd = syscall(SYS_openat, AT_FDCWD, "raw.txt", O_WRONLY | O_CREAT | O_TRUNC, 0644);
@@ -116,7 +126,9 @@ class FakeBridge:
             return
         if not shadow.exists():
             shadow.touch(mode=0)
-        os.truncate(shadow, real.stat().st_size)
+        st = real.stat()
+        os.truncate(shadow, st.st_size)
+        os.utime(shadow, ns=(st.st_atime_ns, st.st_mtime_ns))
         os.chmod(shadow, 0)
 
     def answer(self, fields):
@@ -228,20 +240,20 @@ class NativeHookPhoneFoldersTest(unittest.TestCase):
     def test_mkstemp_makes_the_file_through_the_app(self):
         result = self.run_program("mkstemp", "/phone/k")
         name = result.stdout.strip()
-        self.assertTrue(name.startswith("tmp") and "X" not in name, result)
+        self.assertTrue(name.startswith("tmp") and name != "tmpXXXXXX", result)
         self.assertEqual((self.real / name).read_bytes(), b"kept")
         self.assertEqual(self.shadow_written(), [])
 
     def test_mkstemps_keeps_the_suffix(self):
         result = self.run_program("mkstemps", "/phone/k")
         name = result.stdout.strip()
-        self.assertTrue(name.endswith(".sav") and "X" not in name, result)
+        self.assertTrue(name.endswith(".sav") and name != "tmpXXXXXX.sav", result)
         self.assertTrue((self.real / name).is_file())
 
     def test_mkdtemp_makes_the_folder_through_the_app(self):
         result = self.run_program("mkdtemp", "/phone/k")
         name = result.stdout.strip()
-        self.assertTrue(name.startswith("dir") and "X" not in name, result)
+        self.assertTrue(name.startswith("dir") and name != "dirXXXXXX", result)
         self.assertTrue((self.real / name).is_dir())
 
     def test_freopen_sends_the_stream_to_the_app_s_file(self):
@@ -253,6 +265,17 @@ class NativeHookPhoneFoldersTest(unittest.TestCase):
         (self.real / "save.dat").write_bytes(b"0123456789")
         self.assertEqual(self.run_program("truncate", "/phone/k", "save.dat").stdout, "0\n")
         self.assertEqual((self.real / "save.dat").read_bytes(), b"012")
+
+    def test_modes_that_cannot_be_kept_are_refused_and_times_are_set(self):
+        (self.real / "save.dat").write_bytes(b"data")
+        (self.real / "sub").mkdir()
+        for p in (self.real / "save.dat", self.real / "sub"):
+            os.chown(p, 65534, 65534)
+        result = self.run_program("meta", "/phone/k")
+        # the mode files are shown with, one they cannot have, a folder's; the times of a file, a folder's
+        self.assertEqual(result.stdout, "0 1 0 0 1\n", result)
+        self.assertEqual((self.real / "save.dat").stat().st_mtime, 1000000000)
+        self.assertEqual((self.base / "k" / "save.dat").stat().st_mtime, 1000000000)
 
     def test_links_pipes_and_sockets_are_refused(self):
         result = self.run_program("special", "/phone/k")

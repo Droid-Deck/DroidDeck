@@ -960,7 +960,9 @@ static void ph_present_identity(struct ph_state *st, u64 *sb) {
 
 // A change of modes or times in a shadow tree, which the app keeps: 0 for a node that is there, the
 // kernel's error for one that is not, 1 when the call is not one for it (hook/phonefolders.c phone_meta_at)
-static i64 ph_meta(i64 nr, const i64 *a, const char *host) {
+// A change of mode or times in a shadow tree, as hook/phonefolders.c phone_mode_at and phone_times_at;
+// 1 for flags that are not for the app.
+static i64 ph_meta(struct ph_state *st, char *line, i64 nr, const i64 *a, const char *host) {
     i64 flags = nr == NR_FCHMODAT ? 0 : a[3];
     if (flags & ~(i64)(AT_SYMLINK_NOFOLLOW_ | (nr == NR_UTIMENSAT ? AT_EMPTY_PATH_ : 0))) return 1;
     if (nr == NR_UTIMENSAT && a[2]) {
@@ -971,7 +973,20 @@ static i64 ph_meta(i64 nr, const i64 *a, const char *host) {
         }
     }
     u64 sb[16];
-    return sc(NR_NEWFSTATAT, AT_FDCWD, (i64)host, (i64)sb, flags & AT_SYMLINK_NOFOLLOW_, 0, 0);
+    i64 r = sc(NR_NEWFSTATAT, AT_FDCWD, (i64)host, (i64)sb, flags & AT_SYMLINK_NOFOLLOW_, 0, 0);
+    if (r != 0) return r;
+    int dir = (ph_mode_of(sb) & S_IFMT_) == S_IFDIR_;
+    if (nr != NR_UTIMENSAT) return ((u32)a[2] & 07777u) == (dir ? 0755u : 0644u) ? 0 : -E_PERM;
+    const i64 *ts = (const i64 *)a[2];
+    if (ts && ts[1] == UTIME_OMIT_ && ts[3] == UTIME_OMIT_) return 0;
+    if (dir) return -E_PERM;
+    i64 fd;
+    i64 e = ph_ask(st, line, "OPEN", host, "0", &fd, 1);
+    if (e) return -e;
+    r = sc(NR_UTIMENSAT, fd, 0, a[2], 0, 0, 0);
+    sc(NR_CLOSE, fd, 0, 0, 0, 0, 0);
+    if (r == 0) ph_ask(st, line, "REFRESH", host, 0, 0, 1);
+    return r;
 }
 
 // What a call the kernel refused in a shadow tree becomes: the app does it. `r` is the call's
@@ -1034,7 +1049,7 @@ static i64 ph_after(struct ph_state *st, char *slot, i64 nr, i64 *a, i64 r) {
     case NR_FCHMODAT: case NR_FCHMODAT2: case NR_UTIMENSAT: {
         const char *host = ph_at(st, line, a[0], (const char *)a[1], pa);
         if (!ph_in(st, host)) return r;
-        i64 m = ph_meta(nr, a, host);
+        i64 m = ph_meta(st, line, nr, a, host);
         return m == 1 ? r : m;
     }
     case NR_FACCESSAT: case NR_FACCESSAT2: {
@@ -1173,7 +1188,7 @@ static i64 with_paths(const struct gosys_hdr *h, u32 *held, i64 nr, i64 *a, int 
         if (in_tree) ph_prepare(st, slot + PH_LINE, slot + PH_TMP, host);
         if (in_tree && (nr == NR_FCHMODAT || nr == NR_FCHMODAT2 || nr == NR_UTIMENSAT)) {
             // the shadow's modes and times are the app's
-            i64 m = ph_meta(nr, a, host);
+            i64 m = ph_meta(st, slot + PH_LINE, nr, a, host);
             if (m != 1) return m;
         }
         // What would change a tree goes to the app before the kernel sees it: the app makes the folder it

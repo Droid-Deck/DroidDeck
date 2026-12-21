@@ -22,7 +22,28 @@ static inline int open_needs_mode(int flags) {
 // its owner's rights: an earlier version left the directories dpkg makes (with mode 0) at mode 0 when the
 // chmod that follows did not take effect, and a package can ship a read-only one (#44). When a call that
 // makes or removes a name is refused in such a directory, the directory is given its owner's rights and the
-// call is made once more. Returns 1 when the directory was repaired (the call can be made again).
+// call is made once more, and the directory then has the mode it had (repaired_dirs_restore): the right
+// is only lent for that call, as root would not have needed it. Returns 1 when the directory was opened
+// (the call can be made again).
+static __thread struct { int dirfd; char parent[PATH_MAX]; mode_t mode, lent; } t_repaired[2];
+static __thread int t_repaired_n;
+
+static void repaired_dirs_restore(void) {
+    static int (*orig_fchmodat)(int, const char *, mode_t, int) = NULL;
+    if (!t_repaired_n) return;
+    int saved = errno;
+    if (!orig_fchmodat) orig_fchmodat = (int (*)(int, const char *, mode_t, int))dlsym(RTLD_NEXT, "fchmodat");
+    while (t_repaired_n > 0) {
+        int i = --t_repaired_n;
+        struct stat st;
+        // unless the mode was changed meanwhile, by the call itself or another
+        if (orig_fchmodat && real_fstatat(t_repaired[i].dirfd, t_repaired[i].parent, &st, 0) == 0 &&
+            (st.st_mode & 07777) == t_repaired[i].lent)
+            orig_fchmodat(t_repaired[i].dirfd, t_repaired[i].parent, t_repaired[i].mode, 0);
+    }
+    errno = saved;
+}
+
 static int give_dir_owner_rights(int dirfd, const char *name) {
     static int (*orig_fchmodat)(int, const char *, mode_t, int) = NULL;
     if (!name || !*name) return 0;
@@ -45,7 +66,15 @@ static int give_dir_owner_rights(int dirfd, const char *name) {
     if (st.st_uid != __atomic_load_n(&g_app_uid, __ATOMIC_RELAXED)) return 0;
     if ((st.st_mode & 0700) == 0700) return 0;
     if (!orig_fchmodat) orig_fchmodat = (int (*)(int, const char *, mode_t, int))dlsym(RTLD_NEXT, "fchmodat");
-    return orig_fchmodat && orig_fchmodat(dirfd, parent, (st.st_mode | 0700) & 07777, 0) == 0;
+    if (t_repaired_n >= 2) return 0;
+    mode_t lent = (st.st_mode | 0700) & 07777;
+    if (!orig_fchmodat || orig_fchmodat(dirfd, parent, lent, 0) != 0) return 0;
+    int i = t_repaired_n++;
+    t_repaired[i].dirfd = dirfd;
+    memcpy(t_repaired[i].parent, parent, strlen(parent) + 1);
+    t_repaired[i].mode = st.st_mode & 07777;
+    t_repaired[i].lent = lent;
+    return 1;
 }
 
 // For the calls that were refused (EACCES): whether the directory of `name` was repaired, so that the call
@@ -355,7 +384,10 @@ int open(const char *pathname, int flags, ...) {
         mode_t mode = va_arg(args, mode_t);
         va_end(args);
         int fd = orig_open(target, flags, mode);
-        if (fd < 0 && (flags & O_CREAT) && refused_in_repaired_dir(AT_FDCWD, target)) fd = orig_open(target, flags, mode);
+        if (fd < 0 && (flags & O_CREAT) && refused_in_repaired_dir(AT_FDCWD, target)) {
+            fd = orig_open(target, flags, mode);
+            repaired_dirs_restore();
+        }
         if (fd < 0) { int bridged = phone_open(AT_FDCWD, target, flags, errno); if (bridged != -2) fd = bridged; }
         forget_proc_root_fd(fd);
         return fd;
@@ -401,7 +433,10 @@ int openat(int dirfd, const char *pathname, int flags, ...) {
         mode_t mode = va_arg(args, mode_t);
         va_end(args);
         int fd = orig_openat(dirfd, target, flags, mode);
-        if (fd < 0 && (flags & O_CREAT) && refused_in_repaired_dir(dirfd, target)) fd = orig_openat(dirfd, target, flags, mode);
+        if (fd < 0 && (flags & O_CREAT) && refused_in_repaired_dir(dirfd, target)) {
+            fd = orig_openat(dirfd, target, flags, mode);
+            repaired_dirs_restore();
+        }
         if (fd < 0) { int bridged = phone_open(dirfd, target, flags, errno); if (bridged != -2) fd = bridged; }
         forget_proc_root_fd(fd);
         return fd;

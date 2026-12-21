@@ -138,9 +138,13 @@ static const char *ddnatv_hook_library(char *buf, size_t bufsz) {
     return access(buf, F_OK) == 0 ? buf : NULL;
 }
 
-// ld.so does not need the exec bit on the program it loads, but other tools look at it: set
-// it as the old access(X_OK)/chmod() pair did, using the mode the probe already has.
 // Rootfs path of a "#!" interpreter; a missing /bin/sh falls back to Android's shell.
+// The rootfs's ld.so without its exec bits (an unusual restore): given them, its mode otherwise kept
+static int ldso_exec_bits(const char *ld_so) {
+    struct stat st;
+    return stat(ld_so, &st) == 0 && S_ISREG(st.st_mode) && chmod(ld_so, (st.st_mode & 07777) | 0111) == 0;
+}
+
 static const char *shebang_interpreter(const char *interp, char *buf, size_t bufsz) {
     const char *rewritten = rewrite_path(interp, buf, bufsz);
     if (strcmp(interp, "/bin/sh") == 0 && access(rewritten, F_OK) != 0 && access("/system/bin/sh", X_OK) == 0) {
@@ -489,7 +493,7 @@ static int ddnatv_execve(const char *filename, char *const argv[], char *const e
                     return -1;
                 }
                 int ret = run_execve(orig_execve, ld_so, new_argv, new_env);
-                if (errno == EACCES && chmod(ld_so, 0755) == 0) {
+                if (errno == EACCES && ldso_exec_bits(ld_so)) {
                     // ld.so without its exec bit (an unusual restore): fix it once and retry
                     ret = run_execve(orig_execve, ld_so, new_argv, new_env);
                 }
@@ -1054,7 +1058,7 @@ static int ddnatv_posix_spawn(pid_t *pid, const char *path,
         } else {
             if (orig_posix_spawn) {
                 ret = run_spawn(orig_posix_spawn, pid, ld_so, file_actions, attrp, new_argv, new_envp);
-                if (ret == EACCES && chmod(ld_so, 0755) == 0) {
+                if (ret == EACCES && ldso_exec_bits(ld_so)) {
                     // ld.so without its exec bit (an unusual restore): fix it once and retry
                     ret = run_spawn(orig_posix_spawn, pid, ld_so, file_actions, attrp, new_argv, new_envp);
                 }

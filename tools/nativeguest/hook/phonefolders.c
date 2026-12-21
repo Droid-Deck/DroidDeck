@@ -128,17 +128,6 @@ static void phone_present_identity(dev_t *dev, ino_t *ino) {
     pthread_mutex_unlock(&g_phone_fds_lock);
 }
 
-// Whether fd is a file the app opened from a chosen folder
-static int phone_bridged_fd(int fd) {
-    if (fd < 0 || !__atomic_load_n(&g_phone_fds_used, __ATOMIC_RELAXED)) return 0;
-    struct stat st;
-    if (call_orig_syscall(SYS_fstat, (unsigned long)fd, (unsigned long)&st, 0, 0, 0, 0) != 0) return 0;
-    dev_t dev = st.st_dev;
-    ino_t ino = st.st_ino;
-    phone_present_identity(&dev, &ino);
-    return dev != st.st_dev || ino != st.st_ino;
-}
-
 static void phone_list(const char *dir);
 
 // stat of absolute `p` (0 or -errno), after listing what would bring it into its shadow tree: a tree
@@ -471,16 +460,41 @@ static int phone_open_first(int dirfd, const char *path, int flags) {
     return 1;
 }
 
-// A change of modes or times in a shadow tree, which Android keeps itself and refuses to change: done
-// for a node that is there, with the kernel's error for one that is not.
-static int phone_meta_at(int dirfd, const char *path, int follow) {
+// A change of mode in a shadow tree. Android's shared storage keeps no modes (its FUSE daemon ignores
+// them): only the mode a node is shown with (phone_present_mode) is no change, any other is refused,
+// as Linux refuses it on storage that keeps none.
+static int phone_mode_at(int dirfd, const char *path, mode_t mode, int follow) {
     char buf[PATH_MAX];
     const char *host = phone_host_at(dirfd, path, buf, sizeof(buf));
     if (!host) return phone_fail(ENOENT);
     phone_prepare(host);
     struct stat st;
     long r = raw_fstatat(AT_FDCWD, host, &st, follow ? 0 : AT_SYMLINK_NOFOLLOW);
-    return r == 0 ? 0 : phone_fail((int)-r);
+    if (r != 0) return phone_fail((int)-r);
+    return (mode & 07777) == (S_ISDIR(st.st_mode) ? 0755u : 0644u) ? 0 : phone_fail(EPERM);
+}
+
+// A change of times in a shadow tree, made on the file the app opens: Android's FUSE daemon sets the
+// times of a file through a descriptor it opened (pf_setattr). A folder's cannot be set that way.
+static int phone_times_at(int dirfd, const char *path, const struct timespec times[2], int follow) {
+    char buf[PATH_MAX];
+    const char *host = phone_host_at(dirfd, path, buf, sizeof(buf));
+    if (!host) return phone_fail(ENOENT);
+    phone_prepare(host);
+    struct stat st;
+    long r = raw_fstatat(AT_FDCWD, host, &st, follow ? 0 : AT_SYMLINK_NOFOLLOW);
+    if (r != 0) return phone_fail((int)-r);
+    if (times && times[0].tv_nsec == UTIME_OMIT && times[1].tv_nsec == UTIME_OMIT) return 0;
+    if (S_ISDIR(st.st_mode)) return phone_fail(EPERM);
+    int fd = -1;
+    int e = phone_ask("OPEN", host, "0", NULL, &fd, 1);
+    if (e != 0) return phone_fail(e);
+    long set = call_orig_syscall(SYS_utimensat, (unsigned long)fd, 0, (unsigned long)times, 0, 0, 0);
+    int err = errno;
+    call_orig_syscall(SYS_close, (unsigned long)fd, 0, 0, 0, 0, 0);
+    if (set != 0) return phone_fail(err);
+    phone_ask("REFRESH", host, NULL, NULL, NULL, 1);
+    return 0;
 }
 
 static int phone_times_valid(const struct timespec times[2]) {
