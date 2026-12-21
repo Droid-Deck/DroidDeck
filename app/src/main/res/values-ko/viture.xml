@@ -75,6 +75,7 @@
     <string name="viture_sdk_download_failed">VITURE 웹사이트를 열지 못했습니다</string>
     <string name="viture_sdk_download_fallback">브라우저에서 https://www.viture.com/developer 를 열어 VITURE XR Glasses SDK for Android (2.4.x)를 다운로드하세요. ZIP 압축을 풀지 말고 여기로 돌아와 가져오세요.</string>
     <string name="viture_sdk_ready">VITURE SDK를 불러왔습니다</string>
+    <string name="viture_sdk_session_only">SDK를 저장할 수 없습니다. 이번 세션에서만 사용할 수 있습니다.</string>
     <string name="viture_sdk_ready_hint">지원되는 SDK 기능을 사용할 수 있습니다. Luma Ultra에서 6DoF를 사용하려면 추적 설정에서 위치 추적을 활성화하세요.</string>
     <string name="viture_sdk_checking">SDK 파일 확인 중…</string>
     <string name="viture_sdk_installing">SDK를 가져오고 안경을 다시 연결하는 중…</string>

@@ -88,7 +88,7 @@ internal fun VitureSdkImportControls(glasses: GlassesState, visible: Boolean) {
         }
     }
     if (visible && glasses.vitureDetected) SettingsGroup(stringResource(R.string.viture_sdk_title), key = "vr-viture-sdk") {
-        VitureSdkImportRow(glasses.vitureDetected, glasses.vitureSdkAvailable, busy, installing, onGetSdk = {
+        VitureSdkImportRow(glasses.vitureDetected, glasses.vitureSdkAvailable, busy, installing, glasses.vitureSdkSessionOnly, onGetSdk = {
             error = null
             runCatching {
                 context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://www.viture.com/developer"))
@@ -148,14 +148,15 @@ internal fun VitureSdkImportControls(glasses: GlassesState, visible: Boolean) {
 
 @Composable
 internal fun VitureSdkImportRow(detected: Boolean, available: Boolean, busy: Boolean, installing: Boolean = false,
-    onGetSdk: () -> Unit, onImport: () -> Unit) {
+    sessionOnly: Boolean = false, onGetSdk: () -> Unit, onImport: () -> Unit) {
     if (!detected) return
     when {
         busy -> SettingsRow(stringResource(R.string.viture_sdk_title),
             stringResource(if (installing) R.string.viture_sdk_installing else R.string.viture_sdk_checking)) {
             LinearProgressIndicator(Modifier.testTag("viture-sdk-progress"))
         }
-        available -> SettingsRow(stringResource(R.string.viture_sdk_ready), stringResource(R.string.viture_sdk_ready_hint)) {}
+        available -> SettingsRow(stringResource(R.string.viture_sdk_ready),
+            stringResource(if (sessionOnly) R.string.viture_sdk_session_only else R.string.viture_sdk_ready_hint)) {}
         else -> SettingsRow(stringResource(R.string.viture_sdk_title), stringResource(R.string.viture_sdk_import_hint), stacked = true) {
             Actions {
                 SecondaryButton(stringResource(R.string.viture_sdk_get), modifier = Modifier.testTag("viture-sdk-get"), onClick = onGetSdk)

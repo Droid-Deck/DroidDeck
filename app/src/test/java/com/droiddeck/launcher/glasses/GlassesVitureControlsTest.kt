@@ -419,43 +419,22 @@ class GlassesVitureControlsTest {
         assertEquals(listOf("legacy", "sdk"), attempts)
     }
 
-    @Test fun discardedLegacyReaderCannotDisconnectTheAdoptedTransport() {
+    @Test fun repeatedSdkPoseFailureKeepsCommandOnlyUsbAndIgnoresOldSdkCallbacks() {
         val usb = vitureUsb(0x1131)
         field("failedSdkDevice").set(null, usb)
-        val controls = RecordingDevice(hasImu = false)
         field("retriedSdkDevice").set(null, usb)
-        val adopted = Glasses.openVitureLink(usb, true, { device }, { error("unexpected transport") }) { generation ->
-            val reader = Glasses::class.java.getDeclaredMethod("linkListener", Long::class.javaPrimitiveType)
-                .apply { isAccessible = true }.invoke(Glasses, generation) as VitureLink.Listener
-            reader.onLost()
-            controls
-        }
-        assertSame(device, adopted)
-        assertTrue(controls.closed)
-        shadowOf(Looper.getMainLooper()).idle()
-        assertSame(device, field("link").get(null))
-        assertFalse(device.closed)
-    }
-
-    @Test fun controlOnlyLegacyLinkIsClosedBeforeRetryingSdkForPoseRecovery() {
-        val usb = vitureUsb(0x1131)
+        val old = Glasses::class.java.getDeclaredMethod("sdkListener", Long::class.javaPrimitiveType)
+            .apply { isAccessible = true }.invoke(Glasses, field("linkGeneration").getLong(null)) as VitureSdkLink.Listener
         val controls = RecordingDevice(hasImu = false)
         val unexpected = { _: Long -> error("unexpected transport") }
-        assertSame(controls, Glasses.openVitureLink(usb, false, unexpected, unexpected, { controls }))
+        val adopted = Glasses.openVitureLink(usb, true, unexpected, unexpected, { controls })
+        assertSame(controls, adopted)
+        field("link").set(null, adopted)
+        old.onLost()
+        shadowOf(Looper.getMainLooper()).idle()
+        assertSame(controls, field("link").get(null))
         assertFalse(controls.closed)
-        field("failedSdkDevice").set(null, usb)
-        field("retriedSdkDevice").set(null, usb)
-        assertSame(device, Glasses.openVitureLink(usb, true, {
-            assertTrue(controls.closed)
-            device
-        }, unexpected, { controls }))
-        val fallback = RecordingDevice(hasImu = false)
-        val first = RecordingDevice(hasImu = false)
-        assertSame(fallback, Glasses.openVitureLink(usb, true, { null }, unexpected,
-            { if (first.closed) fallback else first }))
-        assertFalse(fallback.closed)
-        assertSame(fallback, Glasses.openVitureLink(usb, false, unexpected, unexpected, { fallback }))
-        assertFalse(fallback.closed)
+        assertSame(device, Glasses.openVitureLink(usb, true, { device }, unexpected, { null }))
     }
 
     @Test fun poseRetryRespectsPro2AndSdkOnlyTransportSupport() {
@@ -511,6 +490,34 @@ class GlassesVitureControlsTest {
         assertNotNull(state.value.viture!!.error)
         assertEquals(0, state.value.viture!!.nativeDof)
         device.failRestore = false
+    }
+
+    private fun reconnectAfterRejectedRestore(original: String?, replacement: String?) {
+        fun glasses(serial: String?) = vitureUsb(0x1131).also {
+            ReflectionHelpers.setField(it, "mSerialNumber", serial)
+        }
+        field("linkDevice").set(null, glasses(original))
+        rejectTrackingRestore()
+        Glasses::class.java.getDeclaredMethod("closeLink").apply { isAccessible = true }.invoke(Glasses)
+        device = RecordingDevice()
+        field("linkDevice").set(null, glasses(replacement))
+        field("link").set(null, device)
+        finishInitialization()
+    }
+
+    @Test fun reconnectRestoresPendingTrackingForTheSameSerial() {
+        reconnectAfterRejectedRestore("serial-a", "serial-a")
+        assertEquals(2f, device.nativeDof)
+    }
+
+    @Test fun reusedUsbPathDoesNotRestoreTrackingToAnotherPair() {
+        reconnectAfterRejectedRestore("serial-a", "serial-b")
+        assertTrue(device.controls.isEmpty())
+    }
+
+    @Test fun noSerialDoesNotTransferTrackingAfterReconnect() {
+        reconnectAfterRejectedRestore(null, null)
+        assertTrue(device.controls.isEmpty())
     }
 
     @Test fun repeatedSteamVrStopRetriesRejectedNativeTrackingUntilAccepted() {

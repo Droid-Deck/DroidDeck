@@ -75,6 +75,7 @@
     <string name="viture_sdk_download_failed">无法打开 VITURE 网站</string>
     <string name="viture_sdk_download_fallback">在浏览器中打开 https://www.viture.com/developer，下载 VITURE XR Glasses SDK for Android (2.4.x)。不要解压 ZIP，然后返回此处导入。</string>
     <string name="viture_sdk_ready">VITURE SDK 已加载</string>
+    <string name="viture_sdk_session_only">无法保存 SDK。仅在本次会话中可用。</string>
     <string name="viture_sdk_ready_hint">支持的 SDK 功能已可用。在 Luma Ultra 上，请在“追踪”中启用位置追踪以使用 6DoF。</string>
     <string name="viture_sdk_checking">正在检查 SDK 文件…</string>
     <string name="viture_sdk_installing">正在导入 SDK 并重新连接眼镜…</string>

@@ -333,8 +333,8 @@ class GlassesUsbTest {
     }
 
     private fun refresh(ask: Boolean = false) {
-        Glasses::class.java.getDeclaredMethod("refresh", Boolean::class.javaPrimitiveType)
-            .apply { isAccessible = true }.invoke(Glasses, ask)
+        Glasses::class.java.getDeclaredMethod("refresh", Boolean::class.javaPrimitiveType, UsbDevice::class.java)
+            .apply { isAccessible = true }.invoke(Glasses, ask, null)
     }
 
     @Test fun xrealOneFamilyUsesExactIdentityAndExcludesAirAndRecoveryProducts() {

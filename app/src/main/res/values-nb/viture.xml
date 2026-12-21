@@ -75,6 +75,7 @@
     <string name="viture_sdk_download_failed">Kunne ikke åpne VITUREs nettsted</string>
     <string name="viture_sdk_download_fallback">Åpne https://www.viture.com/developer i en nettleser for å laste ned VITURE XR Glasses SDK for Android (2.4.x). La ZIP-filen være urørt, og kom tilbake hit for å importere den.</string>
     <string name="viture_sdk_ready">VITURE SDK er lastet</string>
+    <string name="viture_sdk_session_only">Kunne ikke lagre SDK-en. Den er bare tilgjengelig i denne økten.</string>
     <string name="viture_sdk_ready_hint">Støttede SDK-funksjoner er tilgjengelige. På Luma Ultra slår du på posisjonssporing under Sporing for 6DoF.</string>
     <string name="viture_sdk_checking">Kontrollerer SDK-filer…</string>
     <string name="viture_sdk_installing">Importerer SDK og kobler til brillene på nytt…</string>

@@ -26,7 +26,7 @@ during archive validation.
 Confirmed libraries and notices are stored in the app's private, non-backed-up
 storage. Failed validation or activation does not replace an existing install.
 The app loads a successful import immediately and reconnects VITURE USB control;
-grant USB permission if prompted. It restores the SDK on subsequent launches.
+grant USB permission if prompted. If the SDK could not be saved, settings warns that it is available for this session only.
 The import action is replaced by an SDK-ready status while the SDK is active.
 
 The import unlocks supported device controls and the existing Luma Ultra
@@ -67,8 +67,10 @@ If the SDK cannot open a known One, Pro, or Luma model with direct USB support,
 DroidDeck retries its legacy transport. Pro 2 with USB product ID `0x1301` uses
 the direct V2 fallback for orientation. If the SDK opens the glasses but repeated
 pose reads fail, Try again retries the SDK once for One, Pro, and Luma to keep
-SDK controls available. If pose reads fail again, DroidDeck prefers direct USB
-when it can provide tracking. Pro 2 tries its direct transport on the first retry.
+SDK controls available. If pose reads fail again, DroidDeck tries direct USB.
+A command-only connection keeps display, brightness and volume controls available
+while the read error stays visible. Try again makes another SDK attempt.
+Pro 2 tries its direct transport on the first retry.
 Disconnecting the glasses resets this preference. SDK-only controls stay hidden
 on direct connections.
 Luma Ultra and Beast still require the SDK.
@@ -113,7 +115,9 @@ until stop/shutdown/destroy finish. A generation token rejects callbacks from an
 old connection. Device brightness, volume and dimming events update the app.
 Beast native and standard display codes have separate meanings; they are mapped
 explicitly. Host tracking suspends native DOF to prevent applying rotation twice
-and restores the previous native DOF on stop. If the glasses reconnect during
+and restores the previous native DOF on stop. A pending restore survives a
+reconnection only for a matching USB product and nonempty serial number, while
+the glasses still report native tracking as Off. If the glasses reconnect during
 SteamVR, DroidDeck requests the same handoff when the device reports its
 tracking mode. If the glasses reject it, SteamVR stays active and the glasses
 keep tracking until a successful handoff. Choosing **Off** for host tracking

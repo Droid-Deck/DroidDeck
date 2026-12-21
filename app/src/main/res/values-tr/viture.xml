@@ -75,6 +75,7 @@
     <string name="viture_sdk_download_failed">VITURE web sitesi açılamadı</string>
     <string name="viture_sdk_download_fallback">VITURE XR Glasses SDK for Android (2.4.x) paketini indirmek için tarayıcıda https://www.viture.com/developer adresini açın. ZIP dosyasını açmadan bırakın, ardından içe aktarmak için buraya dönün.</string>
     <string name="viture_sdk_ready">VITURE SDK yüklendi</string>
+    <string name="viture_sdk_session_only">SDK kaydedilemedi. Yalnızca bu oturumda kullanılabilir.</string>
     <string name="viture_sdk_ready_hint">Desteklenen SDK özellikleri kullanılabilir. Luma Ultra üzerinde 6DoF için İzleme bölümünde konumsal izlemeyi etkinleştirin.</string>
     <string name="viture_sdk_checking">SDK dosyaları kontrol ediliyor…</string>
     <string name="viture_sdk_installing">SDK içe aktarılıyor ve gözlük yeniden bağlanıyor…</string>

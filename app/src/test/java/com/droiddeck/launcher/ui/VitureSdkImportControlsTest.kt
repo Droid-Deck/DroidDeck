@@ -90,6 +90,15 @@ class VitureSdkImportControlsTest {
         compose.onNodeWithText(text(R.string.viture_sdk_ready)).assertDoesNotExist()
     }
 
+    @Test fun returningToSettingsShowsWhenSdkWasOnlyLoadedForThisSession() {
+        compose.setContent {
+            Column { VitureSdkImportRow(true, true, false, sessionOnly = true, onGetSdk = {}) {} }
+        }
+        compose.renderPendingChanges()
+        compose.onNodeWithText(text(R.string.viture_sdk_session_only)).assertExists()
+        compose.onNodeWithText(text(R.string.viture_sdk_ready_hint)).assertDoesNotExist()
+    }
+
     @Test fun checkingAndInstallingPreventDuplicateImports() {
         val installing = mutableStateOf(false)
         compose.setContent {

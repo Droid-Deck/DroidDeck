@@ -75,6 +75,7 @@
     <string name="viture_sdk_download_failed">Impossible d’ouvrir le site VITURE</string>
     <string name="viture_sdk_download_fallback">Ouvrez https://www.viture.com/developer dans un navigateur pour télécharger VITURE XR Glasses SDK for Android (2.4.x). Conservez le ZIP intact, puis revenez ici pour l’importer.</string>
     <string name="viture_sdk_ready">SDK VITURE chargé</string>
+    <string name="viture_sdk_session_only">Impossible d’enregistrer le SDK. Il est disponible uniquement pour cette session.</string>
     <string name="viture_sdk_ready_hint">Les fonctions prises en charge par le SDK sont disponibles. Sur les Luma Ultra, activez le suivi de position dans Suivi pour le 6DoF.</string>
     <string name="viture_sdk_checking">Vérification des fichiers du SDK…</string>
     <string name="viture_sdk_installing">Importation du SDK et reconnexion des lunettes…</string>
