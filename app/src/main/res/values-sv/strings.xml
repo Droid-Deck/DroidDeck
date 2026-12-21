@@ -64,6 +64,8 @@
     <string name="lsfg_npu_unavailable">Appar kan inte använda den här enhetens NPU</string>
     <string name="lsfg_npu_dll">Den här versionen av Lossless Scaling fungerar inte med NPU:n</string>
     <string name="lsfg_npu_failed">NPU-motorn startade inte</string>
+    <string name="lsfg_npu_lower_flow">Minnet räcker inte för att generera bildrutor med NPU:n. Prova att sänka flödesskalan till %1$d %%. Det kan fortfarande krävas lika mycket minne.</string>
+    <string name="lsfg_npu_lower_resolution">Minnet räcker inte för att generera bildrutor med NPU:n. Prova att sänka spelets upplösning.</string>
     <string name="lsfg_npu_hud_hold_title">HUD-låsning (BacterIA)</string>
     <string name="lsfg_npu_hud_hold_hint">Skyddar statiska HUD-element från förvrängning med den neurala BacterIA-modellen på NPU:n.</string>
     <string name="lsfg_flow_scale">Flödesskala %1$d%%</string>
@@ -2776,6 +2778,7 @@
     <string name="bnet_dl_failed">Blizzards nedladdare stoppades: %1$s</string>
     <string name="bnet_dl_stalled">Blizzards nedladdare slutade göra framsteg.</string>
     <string name="bnet_dl_agent_error">Blizzard-fel %1$s</string>
+    <string name="bnet_dl_folder_access">Blizzard kunde inte komma åt spelmappen (fel 703). Kontrollera behörigheterna eller välj en annan mapp.</string>
     <string name="bnet_update">Uppdatera</string>
     <string name="bnet_store">Blizzard-spel</string>
     <string name="stores_resume_install">Återuppta installation</string>

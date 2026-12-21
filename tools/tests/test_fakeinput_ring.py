@@ -605,6 +605,53 @@ int main() {
                         str(SOURCE), str(probe), "-ldl", "-o", str(binary)], check=True)
         subprocess.run([str(binary)], check=True, timeout=5)
 
+    def test_quiet_wait_detects_publication_before_sleep_and_wakes_all_readers(self):
+        probe = self.tmp / "wait.cpp"
+        probe.write_text(r"""
+#include <cassert>
+#include <thread>
+int main() {
+    DeckHidraw pad;
+    QuietReports quiet(8, 24, 30, 44, 16);
+    quiet.sent_us = monotonic_us();
+    assert(!deck_imu(pad));
+    assert(!wait_quiet_report(nullptr, 0, quiet));
+    DeckImu imu{};
+    assert(!wait_quiet_report(&imu, -1, quiet));
+    imu.report_signal = 2;
+    assert(wait_quiet_report(&imu, 1, quiet) && errno == EAGAIN);
+    std::atomic<int> parked{0};
+    auto reader = [&] {
+        for (;;) {
+            QuietReports cycle = quiet;
+            cycle.sent_us = monotonic_us();
+            int signal = __atomic_load_n(&imu.report_signal, __ATOMIC_ACQUIRE);
+            if (signal < 0) break;
+            ++parked;
+            assert(wait_quiet_report(&imu, signal, cycle));
+        }
+    };
+    std::thread first(reader), second(reader);
+    while (parked < 2) std::this_thread::yield();
+    int woken = 0;
+    for (int i = 0; i < 2000 && woken != 2; ++i) {
+        usleep(1000);
+        woken = syscall(SYS_futex, &imu.report_signal, FUTEX_WAKE, INT_MAX, nullptr, nullptr, 0);
+    }
+    assert(woken == 2);
+    __atomic_store_n(&imu.report_signal, -2, __ATOMIC_RELEASE);
+    syscall(SYS_futex, &imu.report_signal, FUTEX_WAKE, INT_MAX, nullptr, nullptr, 0);
+    first.join();
+    second.join();
+    quiet.sent_us = monotonic_us() - QuietReports::KEEPALIVE_US;
+    assert(wait_quiet_report(&imu, 2, quiet));
+}
+""")
+        binary = self.tmp / "wait"
+        subprocess.run(["g++", "-std=c++17", "-O2", "-Wno-attributes", "-pthread", "-include",
+                        str(SOURCE), str(probe), "-ldl", "-o", str(binary)], check=True)
+        subprocess.run([str(binary)], check=True, timeout=5)
+
     def test_a_pad_at_rest_sends_only_keepalives_and_anything_held_keeps_the_full_rate(self):
         probe = self.tmp / "quiet.cpp"
         probe.write_text(r"""

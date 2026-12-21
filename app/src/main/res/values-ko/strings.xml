@@ -64,6 +64,8 @@
     <string name="lsfg_npu_unavailable">앱에서 이 기기의 NPU를 사용할 수 없습니다</string>
     <string name="lsfg_npu_dll">이 버전의 Lossless Scaling은 NPU와 함께 작동하지 않습니다</string>
     <string name="lsfg_npu_failed">NPU 엔진이 시작되지 않았습니다</string>
+    <string name="lsfg_npu_lower_flow">메모리가 부족해 NPU 프레임 생성을 시작할 수 없습니다. 플로우 스케일을 %1$d%%로 낮춰 보세요. 필요한 메모리 용량이 줄어들지 않을 수도 있습니다.</string>
+    <string name="lsfg_npu_lower_resolution">메모리가 부족해 NPU 프레임 생성을 시작할 수 없습니다. 게임 해상도를 낮춰 보세요.</string>
     <string name="lsfg_npu_hud_hold_title">HUD 고정 (BacterIA)</string>
     <string name="lsfg_npu_hud_hold_hint">NPU의 BacterIA 신경망 모델을 사용해 고정된 HUD 요소가 왜곡되지 않도록 보호합니다.</string>
     <string name="lsfg_flow_scale">플로우 스케일 %1$d%%</string>
@@ -2750,6 +2752,7 @@
     <string name="bnet_dl_failed">Blizzard 다운로더가 중지됨: %1$s</string>
     <string name="bnet_dl_stalled">Blizzard 다운로더가 더 이상 진행되지 않습니다.</string>
     <string name="bnet_dl_agent_error">Blizzard 오류 %1$s</string>
+    <string name="bnet_dl_folder_access">Blizzard가 게임 폴더에 액세스할 수 없습니다(오류 703). 권한을 확인하거나 다른 폴더를 선택하세요.</string>
     <string name="bnet_update">업데이트</string>
     <string name="bnet_store">Blizzard 게임</string>
     <string name="stores_resume_install">설치 재개</string>
