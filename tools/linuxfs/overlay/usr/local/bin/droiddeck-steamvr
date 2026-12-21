@@ -75,7 +75,7 @@ unregister() {
 
 unregister_if_idle() (
     flock -n 9 || exit 0
-    if alive "$runtime_processes"; then exit 0; fi
+    if alive 'vrserver|vrstartup'; then exit 0; fi
     if [ -f "$state/active" ]; then
         [ -n "$(find "$state/active" -mmin +2 2>/dev/null)" ] || exit 0
         # An XR owner can still retry preference restoration after the runtime goes idle.
@@ -101,17 +101,23 @@ stop() {
         if [ "$attempts" = 10 ]; then
             for p in $(pgrep -x "$steamvr_processes"); do kill -KILL "$p" 2>/dev/null; done
         fi
-        [ "$attempts" -lt 20 ] || { echo 'SteamVR did not stop; preferences remain backed up' >&2; return 1; }
+        if [ "$attempts" -ge 20 ]; then
+            echo 'SteamVR did not stop completely' >&2
+            if alive "$runtime_processes"; then return 1; fi
+            break
+        fi
         sleep 0.1
     done
     clear_idle_ipc
     unregister
     steam_ui_priority 0 || :
-    if quest_settings restore; then
-        rm -f "$state/active"
-    else
-        [ "${1:-}" != stop-android-xr ]
+    if ! quest_settings restore; then
+        # A previous XR owner must never be able to stop a new ordinary session.
+        [ ! -s "$state/active" ] && [ "$attempts" -lt 20 ] || return 1
+        return 0
     fi
+    [ "$attempts" -lt 20 ] || return 1
+    rm -f "$state/active"
 }
 
 case "${1:-status}" in
@@ -162,7 +168,7 @@ stop|stop-android-xr)
     if [ "$1" = stop-android-xr ]; then
         [ -n "${2:-}" ] && [ "$(cat "$state/active" 2>/dev/null)" = "$2" ] || exit 0
     fi
-    stop "$1" || exit 1
+    stop || exit 1
     ;;
 unregister)
     unregister_if_idle

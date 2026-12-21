@@ -107,10 +107,29 @@ class SteamVrHelperTest(unittest.TestCase):
         original = backup.read_bytes()
         backup.write_text('{')
         self.assertNotEqual(0, self.xr('stop', 'owner').returncode)
+        del self.environment['DROIDDECK_VR_PRESENT']
+        ordinary = subprocess.run(['sh', str(self.helper), 'start'], env=self.environment,
+                                  capture_output=True, timeout=8)
+        self.assertNotEqual(0, ordinary.returncode)
         self.assertEqual('owner', active.read_text().strip())
         backup.write_bytes(original)
         self.assertEqual(0, self.xr('stop', 'owner').returncode)
         self.assertFalse(backup.exists())
+        self.assertFalse(active.exists())
+
+    def test_lingering_helper_does_not_block_restore_or_lose_stop_owner(self):
+        self.environment['DROIDDECK_VR_PRESENT'] = 'questwsi'
+        self.assertEqual(0, self.xr('start', 'owner').returncode)
+        backup = self.home / '.local/share/droiddeck/steamvr-quest-settings.json'
+        self.assertTrue(backup.is_file())
+        self.helper.write_text(self.helper.read_text().replace('kill ', 'true '))
+        self.executable(self.commands / 'pgrep', 'case "$2" in *vrwebhelper*) echo "$PPID";; esac')
+        self.assertNotEqual(0, self.xr('stop', 'owner').returncode)
+        self.assertFalse(backup.exists())
+        active = self.runtime / 'droiddeck-steamvr/active'
+        self.assertEqual('owner', active.read_text().strip())
+        self.executable(self.commands / 'pgrep', 'exit 1')
+        self.assertEqual(0, self.xr('stop', 'owner').returncode)
         self.assertFalse(active.exists())
 
     def test_xr_rejects_surviving_helpers_before_replacing_owner(self):
@@ -151,11 +170,11 @@ class SteamVrHelperTest(unittest.TestCase):
         self.helper_action('status')
         self.assertTrue(vrpath.exists())
         os.utime(active, (1, 1))
-        self.executable(self.commands / 'pgrep', 'case "$2" in *vrcompositor*) echo "$PPID";; esac')
+        self.executable(self.commands / 'pgrep', 'case "$2" in *vrstartup*) echo "$PPID";; esac')
         self.helper_action('status')
         self.assertTrue(vrpath.exists())
         self.assertTrue(xr.is_symlink())
-        self.executable(self.commands / 'pgrep', 'case "$2" in *vrwebhelper*) echo "$PPID";; esac')
+        self.executable(self.commands / 'pgrep', 'case "$2" in *vrcompositor*) echo "$PPID";; esac')
         self.helper_action('status')
         self.assertEqual(75, self.xr('start', 'blocked').returncode)
         self.assertFalse(vrpath.exists())
