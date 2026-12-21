@@ -210,6 +210,26 @@ class BinfmtPreloadTest(unittest.TestCase):
                                           PATH="%s:%s:/usr/bin:/bin" % (first, second)),
                          (0, "exit 7", None))
 
+    def test_the_appimage_launcher_routes_an_appimage_found_after_a_failing_program(self):
+        first, second = self.dir / "a", self.dir / "b"
+        first.mkdir()
+        second.mkdir()
+        broken = first / "tool"
+        broken.write_text("#!/nonexistent/interpreter\n")
+        broken.chmod(0o755)
+        image = self.arm64_appimage("tool", b"hsqs\0\0")
+        image = image.rename(second / "tool")
+        self.assertEqual(self.run_program("spawnp", "tool", "y", desktop=False, DD_APPIMAGE_EXEC="1",
+                                          PATH="%s:%s:/usr/bin:/bin" % (first, second)),
+                         (0, "exit 7", ["appimage", str(image), "y"]))
+
+    def test_the_appimage_launcher_does_not_wait_on_a_fifo(self):
+        fifo = self.dir / "pipe"
+        os.mkfifo(fifo)
+        fifo.chmod(0o755)
+        self.assertEqual(self.run_program("spawn", fifo, desktop=False, DD_APPIMAGE_EXEC="1"),
+                         (3, "errno %d" % errno.EACCES, None))
+
     def test_the_desktop_keeps_its_own_appimage_handler(self):
         program = self.arm64_appimage("App.AppImage", b"hsqs\0\0")
         self.assertEqual(self.run_program("execve", program, DD_APPIMAGE_EXEC="1"), (7, "", ["--exec", str(program)]))

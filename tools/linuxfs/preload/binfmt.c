@@ -77,7 +77,8 @@ static int appimage(int fd, const unsigned char *head, ssize_t n) {
 
 static int appimage_file(const char *path, int executable) {
   if (!path || !routing_appimages() || !strcmp(path, APPIMAGE_HANDLER)) return 0;
-  int fd = open(path, O_RDONLY | O_CLOEXEC);
+  // nonblocking: a FIFO would wait for a writer before fstat could turn it away
+  int fd = open(path, O_RDONLY | O_CLOEXEC | O_NONBLOCK);
   if (fd < 0) return 0;
   struct stat st;
   unsigned char head[sizeof(Elf64_Ehdr)];
@@ -119,7 +120,8 @@ static void report_denied(const char *path) {
 
 static int foreign(const char *path, int error) {
   if (!path || !strcmp(path, BINFMT_HANDLER)) return 0;
-  int fd = open(path, O_RDONLY | O_CLOEXEC);
+  // nonblocking: a FIFO would wait for a writer before fstat could turn it away
+  int fd = open(path, O_RDONLY | O_CLOEXEC | O_NONBLOCK);
   if (fd < 0) return 0;
   struct stat st;
   unsigned char head[sizeof(Elf64_Ehdr)];
@@ -232,6 +234,56 @@ int execvpe(const char *file, char *const argv[], char *const envp[]) {
   return dd_binfmt_after_search(file, (char *const *)adjusted, envp, errno);
 }
 
+// Calls `each` on the candidates for `file` along PATH, in order, until it returns nonzero; that value, or 0
+static int along_path(const char *file, int (*each)(const char *candidate, void *data), void *data) {
+  const char *paths = getenv("PATH");
+  if (!paths) paths = "/bin:/usr/bin";
+  char candidate[PATH_MAX];
+  for (const char *p = paths;; ) {
+    const char *end = strchrnul(p, ':');
+    int n = end > p ? snprintf(candidate, sizeof candidate, "%.*s/%s", (int)(end - p), p, file)
+                    : snprintf(candidate, sizeof candidate, "%s", file);
+    if (n > 0 && n < (int)sizeof candidate) {
+      int r = each(candidate, data);
+      if (r) return r;
+    }
+    if (!*end) return 0;
+    p = end + 1;
+  }
+}
+
+static int is_appimage_candidate(const char *candidate, void *data) {
+  (void)data;
+  return routed_appimage(candidate);
+}
+
+struct path_spawn {
+  pid_t *pid;
+  const posix_spawn_file_actions_t *fa;
+  const posix_spawnattr_t *attr;
+  char *const *argv, *const *envp;
+  spawn_fn spawn;
+  int error;
+};
+
+static int spawn_candidate(const char *candidate, void *data) {
+  struct path_spawn *s = data;
+  int error = dd_binfmt_spawn(s->pid, candidate, s->fa, s->attr, (char *const *)s->argv, (char *const *)s->envp, s->spawn);
+  switch (error) {
+  case 0:
+    return 1;
+  case EACCES:
+    s->error = EACCES;
+    return 0;
+  // the errors glibc's posix_spawnp goes on along PATH after
+  case ENOENT: case ESTALE: case ENOTDIR: case ENODEV: case ETIMEDOUT:
+    return 0;
+  default:
+    s->error = error;
+    return -1;
+  }
+}
+
 int posix_spawnp(pid_t *pid, const char *file, const posix_spawn_file_actions_t *fa, const posix_spawnattr_t *attr,
                  char *const argv[], char *const envp[]) {
   char path[PATH_MAX];
@@ -240,6 +292,12 @@ int posix_spawnp(pid_t *pid, const char *file, const posix_spawn_file_actions_t 
   static spawn_fn real, spawn;
   if (!real) real = (spawn_fn)dlsym(RTLD_NEXT, "posix_spawnp");
   if (!spawn) spawn = (spawn_fn)dlsym(RTLD_NEXT, "posix_spawn");
+  // an AppImage anywhere along PATH, where the search may reach it after a program that fails: the search is done
+  // here, the way posix_spawnp does it, so that the AppImage is routed
+  if (found && routing_appimages() && !strchr(file, '/') && along_path(file, is_appimage_candidate, NULL)) {
+    struct path_spawn s = { pid, fa, attr, adjusted, envp, spawn, ENOENT };
+    return along_path(file, spawn_candidate, &s) > 0 ? 0 : s.error;
+  }
   // only AppImages are routed: anything else keeps posix_spawnp's own search, which goes on along PATH past a program that fails
   if (!found || !watching() || (!handing_off() && !routed_appimage(path))) {
     int error = real(pid, file, fa, attr, (char *const *)adjusted, envp);
