@@ -169,6 +169,11 @@ static int go_make_header(struct gosys_hdr *h) {
         memcpy(h->libs, buf, used);
     }
     if (h->ldso_len == 0 || h->runner_len == 0) h->runner_len = 0; // Ubuntu programs cannot be started
+    size_t exe = strlen(g_go_exe);
+    if (exe > 0 && exe < GOSYS_PATH_MAX) {
+        h->exe_len = (uint32_t)exe;
+        memcpy(h->exe, g_go_exe, exe);
+    }
     return 0;
 }
 

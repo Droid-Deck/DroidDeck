@@ -263,7 +263,8 @@ static int program_cache_dir(char *dir, size_t size) {
     return stat(dir, &st) == 0 && S_ISDIR(st.st_mode);
 }
 
-static void program_cache_key(const struct stat *st, int go_only, char *buf, size_t size) {
+// The path is part of it: a copy tells a Go program where it was started from (go_make_header)
+static void program_cache_key(const char *path, const struct stat *st, int go_only, char *buf, size_t size) {
     unsigned fingerprint = 0;
     const char *off = "";
 #ifdef DDNATV_HAVE_GOSYS
@@ -271,10 +272,12 @@ static void program_cache_key(const struct stat *st, int go_only, char *buf, siz
     if (go_disabled()) off = " off";
 #endif
     char text[PATH_MAX + 128];
+    char text_path[PATH_MAX * 2 + 160];
     snprintf(text, sizeof(text), "4 %lld %lld.%09ld %08x %d %s%s", (long long)st->st_size, (long long)st->st_mtim.tv_sec,
              (long)st->st_mtim.tv_nsec, fingerprint, go_only, g_ddnatv_root, off);
+    snprintf(text_path, sizeof(text_path), "%s %s", text, path);
     uint64_t h = 1469598103934665603ull;
-    for (const char *p = text; *p; p++) h = (h ^ (unsigned char)*p) * 1099511628211ull;
+    for (const char *p = text_path; *p; p++) h = (h ^ (unsigned char)*p) * 1099511628211ull;
     snprintf(buf, size, "%llx-%llx-%016llx", (unsigned long long)st->st_dev, (unsigned long long)st->st_ino, (unsigned long long)h);
 }
 
@@ -348,6 +351,8 @@ static int go_code_in_file(int fd, const struct ddnatv_phdr *ph, int n) {
 
 #ifdef DDNATV_HAVE_GOSYS
 static int g_go_restoring;
+// the program a copy being patched was made from: the code shows it as the program's own path
+static char g_go_exe[PATH_MAX];
 
 // A Go program an older hook patched where it is: given back as it was built (go_programs.c records
 // what it changed). Its copy is made from it as it is now.
@@ -384,7 +389,18 @@ static const char *prepare_program_copy(const char *path, int go_only, char *out
         close(fd);
         return path;
     }
-    program_cache_key(&st, go_only, name, sizeof(name));
+    struct ddnatv_phdr ph[64];
+    uint16_t machine = 0;
+    int n = read_elf_phdrs(fd, &machine, ph, 64);
+#ifdef DDNATV_HAVE_GOSYS
+    // an older hook's code in the file itself, which may have kept its size and time: looked for first
+    if (may_restore && n >= 0 && machine == EM_AARCH64 && go_code_in_file(fd, ph, n)) {
+        close(fd);
+        restore_go_program(path);
+        return prepare_program_copy(path, go_only, out, size, 0);
+    }
+#endif
+    program_cache_key(path, &st, go_only, name, sizeof(name));
     if (snprintf(out, size, "%s/%s", dir, name) >= (int)size || snprintf(none, sizeof(none), "%s.none", out) >= (int)sizeof(none)) {
         close(fd);
         return path;
@@ -398,20 +414,10 @@ static const char *prepare_program_copy(const char *path, int go_only, char *out
         return path;
     }
 
-    struct ddnatv_phdr ph[64];
-    uint16_t machine = 0;
-    int n = read_elf_phdrs(fd, &machine, ph, 64);
     int go = n >= 0 && machine == EM_AARCH64 && elf_is_go(fd, ph, n);
     int wanted = 0;
 #ifdef DDNATV_HAVE_GOSYS
-    if (go) {
-        if (may_restore && go_code_in_file(fd, ph, n)) {
-            close(fd);
-            restore_go_program(path);
-            return prepare_program_copy(path, go_only, out, size, 0);
-        }
-        wanted = !go_disabled();
-    }
+    if (go) wanted = !go_disabled();
 #endif
     if (!go && !go_only && n >= 0 && (machine == EM_AARCH64 || machine == EM_ARM))
         wanted = patch_static_code(fd, -1, ph, n, &st, machine) > 0;
@@ -433,7 +439,9 @@ static const char *prepare_program_copy(const char *path, int go_only, char *out
         if (ok && go) {
             // 0 is a Go program the code cannot serve, or one that already has it (patched where it is
             // by an older hook, and not given back)
+            snprintf(g_go_exe, sizeof(g_go_exe), "%s", path);
             ok = prepare_go_program(wfd, tmp, &copy) >= 0;
+            g_go_exe[0] = '\0';
             if (ok) {
                 int m = read_elf_phdrs(wfd, &machine, ph, 64);
                 served = m >= 0 && go_code_in_file(wfd, ph, m);

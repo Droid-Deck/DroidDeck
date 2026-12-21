@@ -1075,8 +1075,33 @@ static int ph_open_first(i64 flags, const char *host) {
     return sc(NR_NEWFSTATAT, AT_FDCWD, (i64)host, (i64)sb, 0, 0, 0) == 0;
 }
 
+static int same_str(const char *a, const char *b) {
+    while (*a && *a == *b) a++, b++;
+    return *a == *b;
+}
+
+// Whether `p` names this process's own executable in /proc
+static int self_exe_link(const char *p) {
+    if (!p || !pre(p, "/proc", 5) || p[5] != '/') return 0;
+    p += 6;
+    if (same_str(p, "self/exe") || same_str(p, "thread-self/exe")) return 1;
+    u64 pid = 0;
+    const char *d = p;
+    while (*d >= '0' && *d <= '9') pid = pid * 10 + (u64)(*d++ - '0');
+    return d > p && same_str(d, "/exe") && (i64)pid == sc(172 /* getpid */, 0, 0, 0, 0, 0, 0);
+}
+
 static i64 with_paths(const struct gosys_hdr *h, u32 *held, i64 nr, i64 *a, int i1, int i2) {
     char *slot = take_slot(h, held);
+    // the program runs from a patched copy: its own path is the one it was started by
+    if (nr == NR_READLINKAT && h->exe_len && h->exe_len < GOSYS_PATH_MAX && self_exe_link((const char *)a[1])) {
+        char *out = slot + SLOT_PATH_A;
+        mcopy(out, h->exe, h->exe_len);
+        i64 n = unmap_prefix(h, out, (i64)h->exe_len, 0);
+        if ((u64)n > (u64)a[3]) n = a[3];
+        mcopy((char *)a[2], out, (u64)n);
+        return n;
+    }
     int proc_link = 0;
     int idx[2] = { i1, i2 };
     struct ph_state *st = ph_get(h, slot + SLOT_ENV);
