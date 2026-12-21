@@ -22,13 +22,20 @@ class CpuStatComponent @JvmOverloads constructor(
     private val busy = LongArray(cores.size)
     private val idle = LongArray(cores.size)
     private val lastIdleUs = LongArray(cores.size)
+    private val hasBaseline = BooleanArray(cores.size)
     private var lastMs = 0L
     private val bootSeconds = (System.currentTimeMillis() - nowMs()) / 1000
 
     fun prepare(): Boolean {
         if (procStat.canRead() || cores.isEmpty() || idleUs(0) == null) return false
         lastMs = nowMs()
-        for (i in cores) lastIdleUs[i] = idleUs(i) ?: 0L
+        for (i in cores) {
+            val us = idleUs(i)
+            if (us != null) {
+                lastIdleUs[i] = us
+                hasBaseline[i] = true
+            }
+        }
         write()
         Log.i(TAG, "hud: /proc/stat from the cores' idle times (${cores.size} cores)")
         return true
@@ -59,8 +66,15 @@ class CpuStatComponent @JvmOverloads constructor(
         lastMs += elapsed * MS_PER_TICK
         for (i in cores) {
             val us = idleUs(i)
-            val idleTicks = if (us == null) elapsed else ((us - lastIdleUs[i]) / US_PER_TICK).coerceIn(0, elapsed)
-            if (us != null) lastIdleUs[i] = us
+            val idleTicks = when {
+                us == null -> elapsed
+                !hasBaseline[i] -> {
+                    hasBaseline[i] = true
+                    lastIdleUs[i] = us
+                    elapsed
+                }
+                else -> ((us - lastIdleUs[i]) / US_PER_TICK).coerceIn(0, elapsed).also { lastIdleUs[i] = us }
+            }
             idle[i] += idleTicks
             busy[i] += elapsed - idleTicks
         }
@@ -81,10 +95,13 @@ class CpuStatComponent @JvmOverloads constructor(
     }
 
     private fun idleUs(core: Int): Long? {
-        val files = idleTimeFiles[core] ?: return null
+        val files = idleTimeFiles[core] ?: discoverIdleFiles(cpuRoot, core)?.also { idleTimeFiles[core] = it } ?: return null
         var total = 0L
         for (timeFile in files) {
-            total += readAsciiLong(timeFile, readBuf) ?: return null
+            total += readAsciiLong(timeFile, readBuf) ?: run {
+                idleTimeFiles[core] = null
+                return null
+            }
         }
         return total
     }

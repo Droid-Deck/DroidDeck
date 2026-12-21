@@ -47,6 +47,42 @@ class CpuStatComponentTest {
         assertEquals("cpu1 0 0 0 50 0 0 0 0 0 0", lines[2])
     }
 
+    @Test fun retriesCpuidleDiscoveryWhenCoreIdleFilesAppearAfterPrepare() {
+        val cpuRoot = tmp.newFolder("cpu-late")
+        val missingProcStat = File(tmp.root, "no-proc-stat-late")
+        val out = File(tmp.root, "proc-stat-late")
+        val c0s0 = writeState(cpuRoot, 0, 0, 100_000L)
+        // Core 1 exists at construction time, but its cpuidle directory is not yet populated.
+        File(cpuRoot, "cpu1").mkdirs()
+
+        var clock = 1_000L
+        val component = CpuStatComponent(out, cpuRoot = cpuRoot, procStat = missingProcStat) { clock }
+        assertTrue(component.prepare())
+
+        // Tick 1: core 1 still has no cpuidle files, so its elapsed ticks count as idle.
+        clock += 500L
+        c0s0.writeText("600000\n")
+        component.sample()
+        component.write()
+        assertEquals("cpu1 0 0 0 50 0 0 0 0 0 0", out.readLines()[2])
+
+        // Tick 2: core 1 cpuidle appears and records its initial baseline cleanly.
+        val c1s0 = writeState(cpuRoot, 1, 0, 500_000L)
+        clock += 500L
+        c0s0.writeText("1100000\n")
+        component.sample()
+        component.write()
+        assertEquals("cpu1 0 0 0 100 0 0 0 0 0 0", out.readLines()[2])
+
+        // Tick 3: core 1 adds 200 ms idle out of 500 ms (20 idle, 30 busy), proving recovery.
+        clock += 500L
+        c0s0.writeText("1600000\n")
+        c1s0.writeText("700000\n")
+        component.sample()
+        component.write()
+        assertEquals("cpu1 30 0 0 120 0 0 0 0 0 0", out.readLines()[2])
+    }
+
     @Test fun prepareReturnsFalseWhenProcStatIsReadableOrCpuidleIsMissing() {
         val cpuRoot = tmp.newFolder("cpu-empty")
         val readable = tmp.newFile("proc-stat-readable")
