@@ -493,7 +493,7 @@ object GuestWorkers {
      * the worker's shell resolves guest paths against Android's root and the exec fails with 127.
      */
     internal fun withHook(env: MutableMap<String, String>, root: File) {
-        val current = env["LD_PRELOAD"].orEmpty().split(':').filter { it.isNotEmpty() }
+        val current = env["LD_PRELOAD"].orEmpty().split(':', ' ').filter { it.isNotEmpty() }
         if (current.any { it.endsWith("/" + NativeGuest.HOOK.substringAfterLast('/')) }) return
         val session = NativeGuest.sessionEnvironment(root, emptyList(), "/usr/bin/bash", lseEmu = env["LSE_EMU"])
         env["LD_PRELOAD"] = (listOfNotNull(session["LD_PRELOAD"]) + current).joinToString(":")

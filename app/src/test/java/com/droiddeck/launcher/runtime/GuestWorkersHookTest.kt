@@ -36,4 +36,13 @@ class GuestWorkersHookTest {
         GuestWorkers.withHook(env, root)
         assertEquals("/data/data/x/files/linuxfs/usr/lib/libddnatv-hook.so", env["LD_PRELOAD"])
     }
+
+    @Test
+    fun aSpaceSeparatedPreloadWithTheHookIsLeftAlone() {
+        val root = root()
+        val preload = "/opt/first.so /data/data/x/files/linuxfs/usr/lib/libddnatv-hook.so /opt/last.so"
+        val env = linkedMapOf("LD_PRELOAD" to preload)
+        GuestWorkers.withHook(env, root)
+        assertEquals(preload, env["LD_PRELOAD"])
+    }
 }
