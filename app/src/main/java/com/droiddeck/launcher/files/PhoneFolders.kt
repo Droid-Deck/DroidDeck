@@ -15,6 +15,12 @@ object PhoneFolders {
 
     private const val AUTHORITY = "com.android.externalstorage.documents"
 
+    /** As many as the native userland's Go support maps (tools/nativeguest/gosys/gosys.c PH_MAX_MOUNTS). */
+    const val MAX_FOLDERS = 20
+
+    /** Keeps a folder's path and its /root/Storage name within gosys.c's PH_GUEST_MAX. */
+    private const val MAX_PATH_BYTES = 240
+
     fun list(context: Context): List<Folder> = context.contentResolver.persistedUriPermissions
         .filter { it.isReadPermission }
         .mapNotNull { grant -> path(grant.uri)?.let { Folder(grant.uri, it) } }
@@ -25,7 +31,9 @@ object PhoneFolders {
 
     /** Keeps [uri]'s grant; false when it is not a folder of the phone's storage. */
     fun add(context: Context, uri: Uri): Boolean {
-        if (path(uri) == null) return false
+        val path = path(uri) ?: return false
+        val chosen = list(context)
+        if (chosen.size >= MAX_FOLDERS && chosen.none { it.path == path }) return false
         val flags = Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION
         return runCatching { context.contentResolver.takePersistableUriPermission(uri, flags) }.isSuccess
     }
@@ -42,7 +50,9 @@ object PhoneFolders {
         val volume = id.substringBefore(':')
         val rest = id.substringAfter(':', "").trim('/')
         if (volume.isEmpty() || rest.isEmpty() || rest.split('/').any { it == ".." || it == "." }) return null
+        // '|' separates the session's mounts, and tabs and line ends the bridge's requests
+        if (rest.any { it == '|' || it == '\t' || it == '\n' }) return null
         val root = if (volume == "primary") Environment.getExternalStorageDirectory().path else "/storage/$volume"
-        return "$root/$rest"
+        return "$root/$rest".takeIf { it.toByteArray().size <= MAX_PATH_BYTES }
     }
 }

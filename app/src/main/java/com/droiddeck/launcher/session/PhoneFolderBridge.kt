@@ -346,7 +346,8 @@ class PhoneFolderBridge private constructor(
         val truncate = flags and OsConstants.O_TRUNC != 0 && access != OsConstants.O_RDONLY
         val mode = when (access) {
             OsConstants.O_RDONLY -> "r"
-            OsConstants.O_WRONLY -> if (truncate) "wt" else "w"
+            // "w" truncates on some Android versions, so a write that keeps the contents asks for "rw"
+            OsConstants.O_WRONLY -> if (truncate) "wt" else "rw"
             else -> if (truncate) "rwt" else "rw"
         }
         val pfd = resolver.openFileDescriptor(docUri(root, rel), mode) ?: return OsConstants.EIO
@@ -403,18 +404,18 @@ class PhoneFolderBridge private constructor(
         if (replaced != null) {
             if (replaced.directory != moving.directory) return if (replaced.directory) OsConstants.EISDIR else OsConstants.ENOTDIR
             if (replaced.directory && children(root, to).isNotEmpty()) return OsConstants.ENOTEMPTY
-            if (!DocumentsContract.deleteDocument(resolver, docUri(root, to))) return OsConstants.EIO
         }
-        var uri = docUri(root, from)
         if (parentOf(from) != parentOf(to)) {
             val target = query(root, parentOf(to)) ?: return OsConstants.ENOENT
             if (!target.directory) return OsConstants.ENOTDIR
-            uri = DocumentsContract.moveDocument(resolver, uri, docUri(root, parentOf(from)), docUri(root, parentOf(to)))
-                ?: return OsConstants.EIO
         }
-        if (nameOf(from) != nameOf(to)) {
-            uri = DocumentsContract.renameDocument(resolver, uri, nameOf(to)) ?: return OsConstants.EIO
-        }
+        // Providers neither replace nor move and rename in one step: the destination is set aside until
+        // the document is in its place, and put back if it cannot be
+        val aside = if (replaced == null) null else
+            DocumentsContract.renameDocument(resolver, docUri(root, to), stagingName()) ?: return OsConstants.EIO
+        val putBack = { if (aside != null) recover("put back $to") { DocumentsContract.renameDocument(resolver, aside, nameOf(to)) } }
+        val uri = undoing(putBack) { place(root, from, to) } ?: return OsConstants.EIO
+        if (aside != null) recover("remove the replaced $to") { DocumentsContract.deleteDocument(resolver, aside) }
         if (DocumentsContract.getDocumentId(uri) != docId(root, to)) {
             Log.w(TAG, "phone folder: $from became ${DocumentsContract.getDocumentId(uri)}, not $to")
         }
@@ -431,6 +432,43 @@ class PhoneFolderBridge private constructor(
         if (!moved) runCatching { list(root, parentOf(to)) }
         return 0
     }
+
+    /** Puts document [from] at the free name [to]; null when the provider refused, with [from] back where it was. */
+    private fun place(root: Root, from: String, to: String): Uri? {
+        val source = docUri(root, from)
+        if (parentOf(from) == parentOf(to)) return DocumentsContract.renameDocument(resolver, source, nameOf(to))
+        val fromParent = docUri(root, parentOf(from))
+        val toParent = docUri(root, parentOf(to))
+        // a move keeps the name, which another entry of the destination folder may have
+        val staging = nameOf(from) != nameOf(to)
+        val staged = if (!staging) source else DocumentsContract.renameDocument(resolver, source, stagingName()) ?: return null
+        val unstage = { if (staging) recover("rename back $from") { DocumentsContract.renameDocument(resolver, staged, nameOf(from)) } }
+        val moved = undoing(unstage) { DocumentsContract.moveDocument(resolver, staged, fromParent, toParent) } ?: return null
+        if (!staging) return moved
+        return undoing({
+            recover("move back $from") {
+                DocumentsContract.moveDocument(resolver, moved, toParent, fromParent)?.let { DocumentsContract.renameDocument(resolver, it, nameOf(from)) }
+            }
+        }) { DocumentsContract.renameDocument(resolver, moved, nameOf(to)) }
+    }
+
+    /** [step], running [undo] when it fails. */
+    private inline fun undoing(undo: () -> Unit, step: () -> Uri?): Uri? {
+        val result = try {
+            step()
+        } catch (e: Exception) {
+            undo()
+            throw e
+        }
+        if (result == null) undo()
+        return result
+    }
+
+    private inline fun recover(what: String, block: () -> Any?) {
+        runCatching(block).onFailure { Log.w(TAG, "phone folder: could not $what", it) }
+    }
+
+    private fun stagingName() = ".dd-rename-" + UUID.randomUUID()
 
     /** Whether [e] is the document provider saying the document is not there (it wraps that in IllegalArgumentException). */
     private fun gone(e: Throwable?): Boolean {
@@ -460,7 +498,8 @@ class PhoneFolderBridge private constructor(
             val roots = LinkedHashMap<String, Root>()
             val mounts = ArrayList<Mount>()
             val names = HashSet<String>()
-            for (folder in folders) {
+            if (folders.size > PhoneFolders.MAX_FOLDERS) Log.w(TAG, "phone folders: only the first ${PhoneFolders.MAX_FOLDERS} of ${folders.size} are mounted")
+            for (folder in folders.take(PhoneFolders.MAX_FOLDERS)) {
                 val key = MessageDigest.getInstance("SHA-256").digest(folder.docId.toByteArray())
                     .take(8).joinToString("") { "%02x".format(it) }
                 if (key in roots) continue

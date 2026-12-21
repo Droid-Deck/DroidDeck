@@ -4021,6 +4021,7 @@
     <string name="storage_access_turn_off">Turn off in Android</string>
     <string name="storage_access_needs_all">Needs All files access</string>
     <string name="storage_access_needs_all_hint">Android hasn\'t given DroidDeck access to all files.</string>
+    <string name="storage_access_folders_proot_hint">With PRoot, chosen folders only open while All files access is on.</string>
     <string name="storage_access_allow">Allow in Android</string>
     <string name="storage_access_android">Android\'s All files access</string>
     <string name="storage_access_android_on">On</string>
