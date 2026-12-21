@@ -13,9 +13,19 @@ from unittest import mock
 
 
 SOURCE = Path(__file__).resolve().parents[1] / "linuxfs/overlay/usr/local/bin"
-INSTALLER = runpy.run_path(str(SOURCE / "droiddeck-native"))
-INSTALL = INSTALLER["install"]
-DIRECT = runpy.run_path(str(SOURCE / "droiddeck-native-run"))["direct_vulkan"]
+_test_home = tempfile.TemporaryDirectory()
+_old_home = os.environ.get("HOME")
+os.environ["HOME"] = _test_home.name
+try:
+    INSTALLER = runpy.run_path(str(SOURCE / "droiddeck-native"))
+    INSTALL = INSTALLER["install"]
+    DIRECT = runpy.run_path(str(SOURCE / "droiddeck-native-run"))["direct_vulkan"]
+finally:
+    if _old_home is None:
+        os.environ.pop("HOME", None)
+    else:
+        os.environ["HOME"] = _old_home
+    _test_home.cleanup()
 COMPAT = runpy.run_path(str(SOURCE / "steam-compatibility"))
 
 
