@@ -559,7 +559,7 @@ nap() {
 # line count at that moment, so an error's line number in session.log points at what had just
 # started. Pure bash over /proc (no execs: see nap).
 watch_processes() {
-  local out=$DD_DEBUG_DIR/processes.txt log=$DD_DEBUG_DIR/session.log i p pid comm lines=0 log_fd= partial=0 _line
+  local out=$DD_DEBUG_DIR/processes.txt log=$DD_DEBUG_DIR/session.log i p pid comm lines=0 log_fd= partial=0 _chunk
   local -a argv new
   local -A seen=()
   echo "# seconds  session.log-lines  pid  name  command line" > "$out" 2>/dev/null || return 0
@@ -583,11 +583,20 @@ watch_processes() {
         exec {log_fd}<"$log" 2>/dev/null || log_fd=
       fi
       if [ -n "$log_fd" ]; then
-        while IFS= read -r _line; do
-          lines=$((lines + 1))
-          partial=0
+        _chunk=
+        while IFS= read -r -d '' _chunk; do
+          if [ -n "$_chunk" ]; then
+            mapfile -t argv <<< "$_chunk"
+            lines=$((lines + ${#argv[@]} - 1))
+          fi
+          partial=1
         done <&"$log_fd"
-        [ -n "${_line:-}" ] && partial=1
+        if [ -n "$_chunk" ]; then
+          mapfile -t argv <<< "$_chunk"
+          lines=$((lines + ${#argv[@]} - 1))
+          case $_chunk in *$'\n') partial=0 ;; *) partial=1 ;; esac
+        fi
+        argv=() _chunk=
       fi
       for p in "${new[@]}"; do printf '%s\t%s\t%.200s\n' "$SECONDS" "$((lines + partial))" "$p"; done >> "$out"
     fi

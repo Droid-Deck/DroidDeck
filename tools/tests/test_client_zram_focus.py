@@ -475,7 +475,7 @@ check "" "" " 413150"
             proc.mkdir()
             dbg = root / 'dbg'
             dbg.mkdir()
-            # Mutate fake proc & session.log across 6 ticks, including partial lines without trailing '\n'
+            # Mutate fake proc & session.log across ticks, including partial lines, NUL bytes, and rotation
             harness = f"""
 DD_DEBUG_DIR={shlex.quote(str(dbg))}
 tick=0
@@ -515,19 +515,39 @@ nap() {{
       printf 'cmd5\\0' > {shlex.quote(str(proc))}/1005/cmdline
       ;;
     6)
-      # Append another complete line + partial tail (total lines = 6; NUL-truncated partial check would report 5)
-      printf 'next\\ntail' >> "$DD_DEBUG_DIR/session.log"
+      # Append a NUL-only partial line (total lines = 5, matching mapfile)
+      printf '\\0' >> "$DD_DEBUG_DIR/session.log"
       mkdir -p {shlex.quote(str(proc))}/1006
       printf 'proc6\\n' > {shlex.quote(str(proc))}/1006/comm
       printf 'cmd6\\0' > {shlex.quote(str(proc))}/1006/cmdline
       ;;
     7)
-      # Rotate session.log to session.log.1 and start a new 2-line session.log (total lines = 2)
-      mv -f "$DD_DEBUG_DIR/session.log" "$DD_DEBUG_DIR/session.log.1"
-      printf 'fresh1\\nfresh2\\n' > "$DD_DEBUG_DIR/session.log"
+      # Idle tick while NUL-only partial line remains open (total lines stays 5)
       mkdir -p {shlex.quote(str(proc))}/1007
       printf 'proc7\\n' > {shlex.quote(str(proc))}/1007/comm
       printf 'cmd7\\0' > {shlex.quote(str(proc))}/1007/cmdline
+      ;;
+    8)
+      # Complete the NUL-only partial line, append a complete line + another NUL-only partial tail (total lines = 7)
+      printf '\\nnext\\n\\0' >> "$DD_DEBUG_DIR/session.log"
+      mkdir -p {shlex.quote(str(proc))}/1008
+      printf 'proc8\\n' > {shlex.quote(str(proc))}/1008/comm
+      printf 'cmd8\\0' > {shlex.quote(str(proc))}/1008/cmdline
+      ;;
+    9)
+      # Finish that NUL-only partial line + append a text partial tail (total lines = 8)
+      printf 'more\\ntail' >> "$DD_DEBUG_DIR/session.log"
+      mkdir -p {shlex.quote(str(proc))}/1009
+      printf 'proc9\\n' > {shlex.quote(str(proc))}/1009/comm
+      printf 'cmd9\\0' > {shlex.quote(str(proc))}/1009/cmdline
+      ;;
+    10)
+      # Rotate session.log to session.log.1 and start a new 2-line session.log (total lines = 2)
+      mv -f "$DD_DEBUG_DIR/session.log" "$DD_DEBUG_DIR/session.log.1"
+      printf 'fresh1\\nfresh2\\n' > "$DD_DEBUG_DIR/session.log"
+      mkdir -p {shlex.quote(str(proc))}/1010
+      printf 'proc10\\n' > {shlex.quote(str(proc))}/1010/comm
+      printf 'cmd10\\0' > {shlex.quote(str(proc))}/1010/cmdline
       ;;
     *) i=360 ;;
   esac
@@ -539,7 +559,11 @@ watch_processes
             self.assertEqual(0, result.returncode, result.stderr)
             rows = [line.split('\t') for line in (dbg / 'processes.txt').read_text().splitlines()[1:]]
         got = [(r[2], int(r[1])) for r in rows]
-        self.assertEqual([('1001', 2), ('1002', 3), ('1003', 3), ('1004', 3), ('1005', 4), ('1006', 6), ('1007', 2)], got)
+        self.assertEqual(
+            [('1001', 2), ('1002', 3), ('1003', 3), ('1004', 3), ('1005', 4),
+             ('1006', 5), ('1007', 5), ('1008', 7), ('1009', 8), ('1010', 2)],
+            got,
+        )
 
     @staticmethod
     def write_cmd(root, pid, args):
