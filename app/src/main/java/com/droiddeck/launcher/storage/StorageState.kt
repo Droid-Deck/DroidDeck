@@ -311,6 +311,9 @@ object StorageState {
             } catch (e: GamePack.NativeArm) {
                 main.post { lastError = app.getString(R.string.storage_compress_native, current.name) }
                 false
+            } finally {
+                // A run that stopped partway keeps its archive, and so its size key, with other files in the folder.
+                current.sizeKey?.let { cardSizes.remove(it) }
             }
         }, volume = dir, measure = pack)
     }

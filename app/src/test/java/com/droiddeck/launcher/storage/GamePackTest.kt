@@ -63,6 +63,17 @@ class GamePackTest {
     }
 
     @Test
+    fun aGameFileWithTheStagingNameIsPackedAndRestored() {
+        val dir = game()
+        File(dir, "data/.droiddeck-unpack.tmp").writeText("mod")
+        val before = snapshot(dir)
+        GamePack.pack(dir, "100")
+        assertFalse(File(dir, "data/.droiddeck-unpack.tmp").exists())
+        assertTrue(GamePack.unpack(dir, "100"))
+        assertEquals(before, snapshot(dir))
+    }
+
+    @Test
     fun aScriptLauncherWithoutAnExtensionStays() {
         val dir = game()
         File(dir, "start").writeText("#!/bin/sh\nexec ./Game.x86_64\n")

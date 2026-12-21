@@ -31,6 +31,7 @@ object GamePack {
     const val INFO = ".droiddeck-packed.json"
     private const val PART = ".droiddeck-packed.part"
     private const val UNPACKING = ".droiddeck-unpack.tmp"
+    private const val PART_PREFIX = ".droiddeck-unpack-"
     private const val LEVEL = 9
     private val OWN = setOf(ARCHIVE, INFO, PART)
     private val LAUNCHERS = setOf("exe", "bat", "cmd", "sh", "x86", "x86_64")
@@ -95,7 +96,7 @@ object GamePack {
         fun visit(d: File, prefix: String) {
             val names = d.list() ?: throw IOException("cannot list $d")
             for (name in names.sorted()) {
-                if (prefix.isEmpty() && name in OWN || name == UNPACKING) continue
+                if (prefix.isEmpty() && (name in OWN || name == UNPACKING)) continue
                 val f = File(d, name)
                 val path = f.toPath()
                 val rel = prefix + name
@@ -226,11 +227,16 @@ object GamePack {
                 if (!overwrite && (Files.exists(path, LinkOption.NOFOLLOW_LINKS))) continue
                 if (!e.isFile) continue
                 target.parentFile?.mkdirs()
-                val tmp = File(target.parentFile, UNPACKING)
-                FileOutputStream(tmp).use { out -> copy(tar, out, buf) { r -> done += r } }
-                tmp.setLastModified(e.modTime.time)
-                if (e.mode and 0x49 != 0) tmp.setExecutable(true, false)
-                Files.move(tmp.toPath(), path, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE)
+                // Created exclusively, so no file of the game's own is ever opened as the staging file.
+                val tmp = Files.createTempFile(target.parentFile!!.toPath(), PART_PREFIX, null).toFile()
+                try {
+                    FileOutputStream(tmp).use { out -> copy(tar, out, buf) { r -> done += r } }
+                    tmp.setLastModified(e.modTime.time)
+                    if (e.mode and 0x49 != 0) tmp.setExecutable(true, false)
+                    Files.move(tmp.toPath(), path, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE)
+                } finally {
+                    tmp.delete()
+                }
                 val pct = if (total > 0) (done * 100 / total).toInt().coerceAtMost(100) else 0
                 if (pct != shown) { shown = pct; onProgress(pct) }
             }

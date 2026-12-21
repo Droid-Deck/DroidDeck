@@ -27,7 +27,13 @@ import sys
 
 tmp, dst, keep = sys.argv[1], sys.argv[2], sys.argv[3] == "1"
 failed = False
-for root, _, files in os.walk(tmp):
+
+
+def unlisted(error):
+    raise error
+
+
+for root, _, files in os.walk(tmp, onerror=unlisted):
     rel = os.path.relpath(root, tmp)
     out = dst if rel == "." else os.path.join(dst, rel)
     for name in files:
