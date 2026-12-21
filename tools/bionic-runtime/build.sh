@@ -54,10 +54,11 @@ VULKAN_HEADERS_TAG=v1.4.341
 # merged onto that Valve base, plus CachyOS's wineserver memory-view tree, FSR fullscreen fixes and ARM spin-lock series.
 LAYER_URL=https://github.com/The412Banner/proton-wine/releases/download/build-bionic-layers-20261215-ge1119/DroidDeck-Proton-11.0-19.1-arm64ec.wcp
 LAYER_SHA256=8a65241ff3ebf08d3b82dda6bf02a0ae82da4acba9111470efcddd3d1f4ec44a   # proton-wine cab24cd7 (run 49541584989), GE-Proton11-19 Valve base
-LAYER_VERSION=19.1
+# The DroidDeck-Bionic release version, on DroidDeck-Proton's numbering; it can move ahead of the layer file's own.
+LAYER_VERSION=19.6
 # Builds count r1, r2, ... per layer version: the pack run number before the first build of this LAYER_VERSION.
 # Set it again when LAYER_VERSION changes.
-LAYER_REV_BASE=423
+LAYER_REV_BASE=535
 # Packed into the DroidDeck-Bionic tool next to the layer: FEX with Android-built unix libraries, and default
 # DXVK / VKD3D-Proton (DroidDeck components can swap these in files/lib/wine/{dxvk,vkd3d-proton} later).
 FEX_URL=https://github.com/Droid-Deck/DroidDeck-Components/releases/download/FEXCore-2611.1/FEXCore-2611.1-unix.wcp

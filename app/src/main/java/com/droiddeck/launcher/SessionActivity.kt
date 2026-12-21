@@ -910,8 +910,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
             startActivity(android.content.Intent(this, AndroidXrActivity::class.java))
     }
     private var frameGen by mutableStateOf(FrameGen.Mode.OFF)
-    /** [appliedFrameGenMode] as the menu sees it: what the compositor was last given, null before that or after a failure. */
-    private var liveFrameGen by mutableStateOf<FrameGen.Mode?>(null)
+    private var liveFrameGen by mutableStateOf<FrameGen.Profile?>(null)
     private var frameGenActiveGameId by mutableStateOf<Long?>(null)
     private var frameGenActiveGameName by mutableStateOf<String?>(null)
     private var frameGenHasGameOverride by mutableStateOf(false)
@@ -934,7 +933,8 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
     @Volatile private var frameGenInventoryRefreshDue = false
     @Volatile private var frameGenInventoryMissedAppId = 0L
 
-    @Volatile private var appliedFrameGenMode: FrameGen.Mode? = null
+    @Volatile private var appliedFrameGen: FrameGen.Profile? = null
+    private val appliedFrameGenMode get() = appliedFrameGen?.mode
     @Volatile private var appliedFrameGenHz: Float? = null
     private var fexPreset by mutableStateOf("")
     private var suspendPolicy by mutableStateOf(SessionPrefs.SUSPEND_MANUAL)
@@ -3893,13 +3893,11 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         }, 15_000L)
     }
 
-    private fun frameGenModeForActiveGame(request: Int): FrameGen.Mode {
+    private fun activeFrameGenProfile(request: Int): FrameGen.Profile {
         if (SessionState.mode == SessionService.MODE_RUN) {
-            val activeAppId = (
-                SessionState.gameId?.takeIf { it.toLongOrNull() != null }
-                    ?: intent.getStringExtra(SessionService.EXTRA_GAME_ID)
-            )?.toLongOrNull()
-            return FrameGen.mode(this, activeAppId?.toString())
+            val gameId = (SessionState.gameId?.toLongOrNull()
+                ?: intent.getStringExtra(SessionService.EXTRA_GAME_ID)?.toLongOrNull())?.toString()
+            return FrameGen.profile(this, gameId)
         }
 
         val cachedIds = LibraryCache.load(this)
@@ -4023,9 +4021,10 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
                 }
             }
             if (rescan) uiHandler.post { if (!isFinishing && !isDestroyed) applyFrameGen() }
-            return FrameGen.Mode.OFF
+            return FrameGen.Profile(null, FrameGen.Mode.OFF)
         }
-        return FrameGen.mode(this, activeAppId.toString())
+        val gameId = activeAppId.toString()
+        return FrameGen.profile(this, gameId)
     }
 
     private fun applyFrameGen(force: Boolean = false) {
@@ -4036,14 +4035,14 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         val hz = refreshHz()
         val pip = pipUi && mirrorRefreshLimit() <= 0
         Thread({
-            val mode = if (pip) FrameGen.Mode.OFF else frameGenModeForActiveGame(request)
+            val profile = if (pip) FrameGen.Profile(null, FrameGen.Mode.OFF) else activeFrameGenProfile(request)
+            val mode = profile.mode
             val needsApply = synchronized(frameGenGlobalLock) {
                 if (frameGenActivityGeneration != frameGenGlobalGeneration.get()) return@Thread
                 if (request != frameGenRequests.get()) return@Thread
                 if (!frameGenActivityActive || isFinishing || isDestroyed) return@Thread
                 val lastAppliedHz = appliedFrameGenHz
-                frameGenForcePending.get() || appliedFrameGenMode == null ||
-                    mode != appliedFrameGenMode || lastAppliedHz == null ||
+                frameGenForcePending.get() || !profile.canReuse(appliedFrameGen) || lastAppliedHz == null ||
                     kotlin.math.abs(lastAppliedHz - hz) > 0.1f
             }
             val prepared = if (needsApply) FrameGen.prepareApply(this, mode) else null
@@ -4053,20 +4052,22 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
                 if (!frameGenActivityActive || isFinishing || isDestroyed) return@Thread
                 val forcePending = frameGenForcePending.get()
                 val lastAppliedHz = appliedFrameGenHz
-                if (!forcePending && appliedFrameGenMode != null && mode == appliedFrameGenMode &&
+                if (!forcePending && profile.canReuse(appliedFrameGen) &&
                     lastAppliedHz != null && kotlin.math.abs(lastAppliedHz - hz) <= 0.1f
                 ) {
+                    appliedFrameGen = profile
                     null
                 } else {
                     val ready = prepared ?: return@Thread
                     frameGenForcePending.set(false)
                     lsfgAwaitsInstall = ready.lsfgMissing
-                    FrameGen.applyPrepared(this, ready, hz).also { problem ->
+                    val profileChanged = !profile.canReuse(appliedFrameGen)
+                    FrameGen.applyPrepared(this, ready, hz, profileChanged, profile.lsfgModel).also { problem ->
                         if (problem == null) {
-                            appliedFrameGenMode = mode
+                            appliedFrameGen = profile
                             appliedFrameGenHz = hz
                         } else {
-                            appliedFrameGenMode = null
+                            appliedFrameGen = null
                             appliedFrameGenHz = null
                         }
                     }
@@ -4076,7 +4077,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
             runOnUiThread {
                 if (frameGenActivityGeneration != frameGenGlobalGeneration.get()) return@runOnUiThread
                 lossless = state
-                liveFrameGen = appliedFrameGenMode
+                liveFrameGen = appliedFrameGen
                 if (problem != null) Toast.makeText(this, problem, Toast.LENGTH_LONG).show()
                 if (appliedFrameGenMode != pacedFrameGenMode) applyOutputPacing()
             }
