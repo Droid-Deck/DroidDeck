@@ -29,6 +29,7 @@ object ShaderPrecompManager {
     internal const val CACHE_DIR = "mesa_shader_cache_sf"
     internal const val REPLAYED_FILE = "droiddeck-replayed"
     internal const val STAMP_FILE = "droiddeck-shaders-prepared"
+    private const val STAMP_FORMAT = "replay-inputs-2"
     internal const val PARTIAL_FILE = "droiddeck-shaders-partial"
     internal const val RUNTIME_ICD = "usr/share/vulkan/icd.d/freedreno_icd.json"
     internal const val PARTIAL_EXIT = 75
@@ -97,10 +98,8 @@ object ShaderPrecompManager {
 
     internal enum class ArchiveKind { PIPELINES, LAYOUTS, HASHES }
 
-    internal fun replayInputs(unprepared: List<File>): List<File> {
-        val inputs = unprepared.filter { archiveKind(it) != ArchiveKind.HASHES }
-        return if (inputs.any { archiveKind(it) == ArchiveKind.PIPELINES }) inputs else emptyList()
-    }
+    internal fun replayInputs(unprepared: List<File>, archives: List<File> = unprepared): List<File> =
+        if (unprepared.any { archiveKind(it) == ArchiveKind.PIPELINES }) archives.filter { archiveKind(it) != ArchiveKind.HASHES } else emptyList()
 
     internal fun hasPipelines(archive: File): Boolean = archiveKind(archive) == ArchiveKind.PIPELINES
 
@@ -256,6 +255,7 @@ object ShaderPrecompManager {
 
     internal fun stamp(driver: Driver, env: Map<String, String>, shaderDir: File, archives: List<File>): String {
         val text = buildString {
+            append(STAMP_FORMAT).append('\n')
             append(driver.id).append('\n')
             env.filterKeys { it !in DRIVER_KEYS }.toSortedMap().forEach { (k, v) -> append(k).append('=').append(v).append('\n') }
         }
@@ -339,7 +339,7 @@ object ShaderPrecompManager {
             }
             val stamp = stamp(driver, env, dir, archives)
             val cached = Files.isDirectory(File(dir, CACHE_DIR).toPath(), LinkOption.NOFOLLOW_LINKS)
-            val pending = replayInputs(if (cached) pendingArchives(readStamp(dir), stamp, dir, archives) else archives)
+            val pending = replayInputs(if (cached) pendingArchives(readStamp(dir), stamp, dir, archives) else archives, archives)
             Game(game.shaderKey, game.name, dir, archives, env, stamp, pending)
         }
         return UiState(ready = ready, cacheBytes = ready.sumOf { dirBytes(File(it.shaderDir, CACHE_DIR)) }, supported = supported(context))

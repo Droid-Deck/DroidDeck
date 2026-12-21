@@ -64,6 +64,8 @@ class ShaderPrecompManagerTest {
         val replayed = foz("replayed.foz", 6 to 0, 6 to 0, 7 to 0)
         assertEquals(listOf(layouts, pipelines), ShaderPrecompManager.replayInputs(listOf(layouts, replayed, pipelines)))
         assertEquals(emptyList<File>(), ShaderPrecompManager.replayInputs(listOf(layouts, replayed)))
+        assertEquals(listOf(layouts, pipelines), ShaderPrecompManager.replayInputs(listOf(pipelines), listOf(layouts, replayed, pipelines)))
+        assertEquals(emptyList<File>(), ShaderPrecompManager.replayInputs(listOf(layouts, replayed), listOf(layouts, replayed, pipelines)))
         val dir = temp.newFolder("442")
         val meta = foz("meta-only.foz", 0 to 12, 2 to 20).copyTo(File(dir, "fozpipelinesv6/meta-only.foz"))
         assertEquals(listOf(meta), ShaderPrecompManager.findArchives(dir))
