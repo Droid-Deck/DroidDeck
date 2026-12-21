@@ -187,12 +187,11 @@ class RumbleComponent : SessionPart() {
             val r = motors(right)
             if (l != null && r != null) return JoyConPairMotors(l, r).also { joyConPairs[key] = it }
         }
+        // Steam's virtual pad does not forward force-feedback to its uinput creator.
+        // The native BLE controller is the only owner when there is no other Android pad.
+        if (slot in 16..63 && nativeSteamControllerActive()) return nativeSteamMotors
         val id = PadBridge.controllerForSlot(slot)
-        if (id == PadBridge.NO_CONTROLLER) {
-            // Steam's virtual pad does not forward force-feedback to its uinput creator.
-            // The native BLE controller is the only owner when there is no other Android pad.
-            return if (slot in 16..63 && nativeSteamControllerActive()) nativeSteamMotors else phone
-        }
+        if (id == PadBridge.NO_CONTROLLER) return phone
         return motors(id) ?: phone
     }
 
