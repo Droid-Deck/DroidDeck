@@ -42,8 +42,7 @@ internal class SettingsEntry(
     val frost: Boolean = false,
     val gameSpaceFan: Boolean = false,
     val discordPresence: Boolean = false,
-    val controllerDependent: Boolean = section == SettingsSection.CONTROLLER ||
-        (place == SettingsPlace.DRAWER && group == R.string.drawer_page_controller),
+    val controllerDependent: Boolean = section == SettingsSection.CONTROLLER && title != R.string.perf_cursor_size,
 ) {
     /** Settings that only some devices or choices draw: [frost] is whether the frosted launcher is on. */
     fun shown(frost: Boolean, controllerAvailable: Boolean = true): Boolean =
@@ -70,8 +69,15 @@ internal object SettingsIndex {
     private fun s(section: SettingsSection, @StringRes title: Int, vararg words: String) =
         SettingsEntry(SettingsPlace.SETTINGS, title, section = section, words = words.toList())
 
-    private fun d(@StringRes group: Int, @StringRes title: Int, vararg words: String) =
-        SettingsEntry(SettingsPlace.DRAWER, title, group = group, words = words.toList())
+    private fun d(
+        @StringRes group: Int,
+        @StringRes title: Int,
+        vararg words: String,
+        controllerDependent: Boolean = false,
+    ) = SettingsEntry(
+        SettingsPlace.DRAWER, title, group = group, words = words.toList(),
+        controllerDependent = controllerDependent,
+    )
 
     private fun sh(@StringRes group: Int, @StringRes title: Int, vararg words: String) =
         SettingsEntry(SettingsPlace.SHEET, title, group = group, words = words.toList())
