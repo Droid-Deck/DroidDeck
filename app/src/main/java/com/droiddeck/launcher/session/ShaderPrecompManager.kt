@@ -29,7 +29,7 @@ object ShaderPrecompManager {
     internal const val CACHE_DIR = "mesa_shader_cache_sf"
     internal const val REPLAYED_FILE = "droiddeck-replayed"
     internal const val STAMP_FILE = "droiddeck-shaders-prepared"
-    private const val STAMP_FORMAT = "replay-inputs-3"
+    private const val STAMP_FORMAT = "replay-inputs-2"
     internal const val PARTIAL_FILE = "droiddeck-shaders-partial"
     internal const val RUNTIME_ICD = "usr/share/vulkan/icd.d/freedreno_icd.json"
     internal const val PARTIAL_EXIT = 75
