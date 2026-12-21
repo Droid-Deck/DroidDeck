@@ -634,7 +634,12 @@ object StorageState {
             return deleted
         }
         val aside = tool.dirs.map { File(File(it.parentFile?.parentFile, ".droiddeck-removing"), it.name) }
-        for (path in aside) check(!path.exists() || FileOps.delete(path, isCancelled)) { "cannot clear $path" }
+        for (path in aside) {
+            val marker = File(path.parentFile, ".droiddeck-pending-${path.name}")
+            val owned = runCatching { marker.readText() == "v1:${path.absolutePath}" }.getOrDefault(false)
+            check(!path.exists() || (owned && FileOps.delete(path, isCancelled))) { "cannot clear unowned or undeletable $path" }
+            if (owned && !path.exists()) marker.delete()
+        }
 
         val moved = mutableListOf<Pair<File, File>>()
         synchronized(SessionState.startLock) {
