@@ -360,6 +360,20 @@ class NativeCompatibilityTest(unittest.TestCase):
         self.assertEqual(self.route("10150", *args).stdout.strip(), "droiddeck-proton")
         self.assertEqual(self.route("10150", "getcompatpath", "p").stdout.strip(), "droiddeck-proton")
 
+    def test_prepare_copies_assets_and_never_writes_through_to_steam(self):
+        source = self.game / "movie.rcf"
+        source.write_bytes(b"Steam-owned data")
+        state = self.home / "private"
+        prepare = runpy.run_path(str(SOURCE / "droiddeck-native-run"))["prepare"]
+        private = prepare(state, {"movie.rcf": source})
+        staged = private / "movie.rcf"
+        self.assertFalse(staged.is_symlink())
+        staged.write_bytes(b"native game save")
+        self.assertEqual(source.read_bytes(), b"Steam-owned data")
+        self.assertEqual(staged.read_bytes(), b"native game save")
+        prepare(state, {"movie.rcf": source})
+        self.assertEqual(staged.read_bytes(), b"native game save")
+
     def test_direct_driver_is_scoped_to_selected_icd(self):
         driver = self.home / "driver.so"
         driver.touch()
