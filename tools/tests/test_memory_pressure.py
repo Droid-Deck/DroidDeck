@@ -48,8 +48,59 @@ class MemoryPressureTest(unittest.TestCase):
 
     def test_the_floor_follows_device_memory_within_limits(self):
         body = ''.join(self.sample(total=total) + 'dd_memory_read; echo $((_dd_floor / 1024))\n'
-                       for total in (3584, 7168, 15360))
-        self.assertEqual(['640', '896', '1280'], self.run_policy(body))
+                       for total in (3584, 7168, 15360, 24576))
+        self.assertEqual(['640', '896', '1920', '2048'], self.run_policy(body))
+
+    def test_game_start_samples_faster_without_scanning_processes_more_often(self):
+        body = """
+dd_zram_scan() { _dd_game=$game; echo scan:$NOW; }
+dd_game_focused() { :; }
+dd_memory_relieve() { _dd_need=0; }
+dd_memory_note() { :; }
+dd_client_readback() { :; }
+sample() { dd_memory_tick; dd_memory_poll_interval; echo "$NOW:$_dd_poll_seconds"; }
+game=0; sample
+NOW=5 game=1; sample
+NOW=6; sample
+NOW=94; sample
+NOW=95; sample
+NOW=100 game=0; sample
+NOW=105 game=1; sample
+"""
+        self.assertEqual(
+            ['scan:0', '0:5', 'scan:5', '5:1', '6:1', 'scan:94', '94:1',
+             '95:5', 'scan:100', '100:5', 'scan:105', '105:1'],
+            self.run_policy(self.sample() + body, 'dd_memory_tick', 'dd_memory_poll_interval'),
+        )
+
+    def test_startup_burst_reaches_client_reclaim_before_swap_reserve_is_hit(self):
+        for launch_window, expected in (
+            (0, ['sample:0', 'sample:5',
+                 'step:memory: available 720 MB and zRAM has no room left']),
+            (90, ['sample:0', 'sample:1', 'trim:2:1024:10 20']),
+        ):
+            with self.subTest(launch_window=launch_window):
+                body = (
+                    f'_dd_launch_poll_until={launch_window}; NOW=0\n'
+                    + self.sample(total=11162, available=5500)
+                    + 'echo "sample:$NOW"; dd_memory_read; dd_memory_relieve; dd_memory_poll_interval\n'
+                      'NOW=$_dd_poll_seconds; echo "sample:$NOW"; if [ "$NOW" = 1 ]; then\n'
+                    + self.sample(total=11162, available=4400)
+                    + 'else\n'
+                    + self.sample(total=11162, available=720, zram=(6144, 5800))
+                    + 'fi; dd_memory_read; dd_memory_relieve\n'
+                )
+                self.assertEqual(expected, self.run_policy(
+                    self.RELIEVE + body, 'dd_memory_poll_interval', 'dd_memory_relieve',
+                    'dd_largest_first', 'dd_trim_group',
+                ))
+
+    def test_bad_memory_read_does_not_poll_faster_during_startup(self):
+        self.assertEqual(['5'], self.run_policy(
+            '_dd_game=1 _dd_launch_poll_until=90 _dd_available=-1; '
+            'dd_memory_poll_interval; echo "$_dd_poll_seconds"\n',
+            'dd_memory_poll_interval',
+        ))
 
     def test_the_target_grows_with_how_fast_memory_is_falling(self):
         body = (self.sample(available=3000) + 'dd_memory_read; echo $_dd_rate $((_dd_target / 1024))\n' +
@@ -123,8 +174,8 @@ class MemoryPressureTest(unittest.TestCase):
                          self.run_policy(''.join(self.need(available, rate=100, psi=100)
                                                  for available in (1096, 1000, 896, 800, 600))))
 
-    def test_stall_headroom_uses_the_capped_floor_on_a_12_gb_device(self):
-        self.assertEqual(['880 0 0', '880 80 0'], self.run_policy(
+    def test_stall_headroom_uses_the_floor_on_a_12_gb_device(self):
+        self.assertEqual(['1008 8 0', '1008 200 0'], self.run_policy(
             self.need(1400, rate=100, psi=99, total=11264) + self.need(1400, rate=100, psi=100, total=11264)))
 
     def test_half_the_floor_forces(self):
@@ -156,7 +207,7 @@ _dd_pids=(10 20) _dd_client=(10 20) _dd_game=1 _dd_focus=0 _dd_saving=500
 
     def test_the_client_is_not_trimmed_right_after_it_was_read_back(self):
         self.assertEqual(['trim:2:326:10 20'], self.relieve(
-            self.sample(available=1000) + 'NOW=100 _dd_back_at=80; relieve 1000 30\nNOW=110; relieve 1000 30\n'))
+            self.sample(available=1000) + f'returned={255 * MB}\nNOW=100 _dd_back_at=80; relieve 1000 30\nNOW=110; relieve 1000 30\n'))
 
     def test_without_a_game_only_the_floor_trims(self):
         self.assertEqual(['trim:2:160:10 20'], self.relieve(
@@ -171,6 +222,22 @@ _dd_pids=(10 20) _dd_client=(10 20) _dd_game=1 _dd_focus=0 _dd_saving=500
     def test_the_session_gives_what_the_client_could_not(self):
         self.assertEqual(['trim:2:660:10 20', 'others', 'trim:2:256:70 80', 'trim:2:660:10 20', 'trim:2:256:70 80'],
                          self.relieve(self.sample(available=500) + f'paged={128 * MB}; relieve 500\nNOW=1; relieve 500\n'))
+
+    def test_the_session_trims_when_falling_fast_near_the_floor_and_client_is_not_enough(self):
+        self.assertEqual(['trim:2:866:10 20', 'others', 'trim:2:256:70 80'], self.relieve(
+            self.sample(available=2400, total=15360) + f'paged={128 * MB}; relieve 2400 100\n'))
+
+    def test_the_session_does_not_trim_when_falling_fast_near_the_floor_and_client_is_in_front(self):
+        self.assertEqual([], self.relieve(
+            self.sample(available=2400, total=15360) + f'_dd_focus=1\npaged={128 * MB}; relieve 2400 100\n'))
+
+    def test_the_session_is_left_alone_at_one_and_a_half_times_the_floor(self):
+        self.assertEqual(['trim:2:333:10 20'], self.relieve(
+            self.sample(available=2880, total=15360) + f'paged={128 * MB}; relieve 2880 100\n'))
+
+    def test_the_session_is_left_alone_when_the_client_covers_a_hard_shortfall(self):
+        self.assertEqual(['trim:2:1024:10 20'], self.relieve(
+            self.sample(available=1900, total=15360) + f'paged={400 * MB}; relieve 1900 100\n'))
 
     def test_the_session_gets_what_the_client_left_of_the_pass(self):
         self.assertEqual(['trim:3:1024:10 20', 'others', 'trim:3:24:70 80'], self.relieve(
@@ -234,7 +301,7 @@ _dd_pids=(10 20) _dd_client=(10 20) _dd_game=1 _dd_focus=0 _dd_saving=500
     def test_small_trims_are_not_logged(self):
         self.assertEqual(['step:memory: available 1000 MB, falling 30 MB/s, compressed 20 MB of the client and 0 MB of the session'],
                          [line for line in self.relieve(
-                             self.sample(available=1000) + f'paged={10 * MB}\nrelieve 1000 30; dd_memory_note\n'
+                             self.sample(available=1000) + f'returned={255 * MB} paged={10 * MB}\nrelieve 1000 30; dd_memory_note\n'
                              'NOW=1; relieve 1000 30; dd_memory_note\nNOW=2; dd_memory_note\n')
                           if line.startswith('step')])
 
