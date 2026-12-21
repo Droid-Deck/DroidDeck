@@ -1,5 +1,6 @@
 #define _POSIX_C_SOURCE 200809L
 #include "vk_present.h"
+#include "vsync_idle.h"
 #include "vk_loader.h"
 #include "vk_external_image_sync.h"
 #include "vk_linear_dmabuf.h"
@@ -442,6 +443,7 @@ void vk_present_set_window(ANativeWindow *window) {
     if (!window) g_req_detached = 1;
     pthread_mutex_unlock(&g_req_lock);
     if (superseded) ANativeWindow_release(superseded);
+    droiddeck_vsync_wake();
 }
 
 static void window_request_applied(uint64_t generation) {
@@ -3504,6 +3506,8 @@ int vkp_child_backdrop(int scene_w, int scene_h) {
     if (!sc_layer_needs_backdrop()) return sc_layer_scene_queued() ? 0 : -1;
     return cover_fifo_backdrop();
 }
+
+int vkp_backdrop_pending(void) { return g_backdrop_retry_ns != 0; }
 
 void vkp_retry_backdrop(int64_t now) {
     if (!g_backdrop_retry_ns || now < g_backdrop_retry_ns) return;

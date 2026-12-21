@@ -68,6 +68,8 @@
     <string name="lsfg_npu_hud_hold_hint">Beskytter statiske HUD-elementer mot forvrengning med den nevrale BacterIA-modellen på NPU-en.</string>
     <string name="lsfg_flow_scale">Flytskala %1$d%%</string>
     <string name="lsfg_flow_scale_hint">Gjelder alle spill. Høyere gir færre artefakter og bruker mer GPU</string>
+    <string name="lsfg_model_hint">Lossless Scalings nyere modell for bildegenerering, med mindre ghosting i raske bevegelser. Gjelder alle spill. Kjører bare på GPU-en.</string>
+    <string name="lsfg_model_needs_update">Krever Lossless Scaling 3.3 eller nyere. Oppdater det i Steam.</string>
     <string name="hud_fg_unsupported">%1$s: ikke støttet</string>
     <string name="hud_fg_failed">%1$s: motoren feilet</string>
     <string name="hud_fg_needs_lossless">%1$s: krever Lossless Scaling</string>
@@ -3255,6 +3257,7 @@
     <string name="load_starting_steam_x64">Starter Steam x86-64</string>
     <string name="storage_game_x64">%1$s · x86-64</string>
     <string name="storage_tool_x64_client">Brukes av x86-64-Steam-klienten</string>
+    <string name="storage_tool_steamvr">Lastes ned på nytt, omtrent 570 MB, når du starter SteamVR</string>
     <string name="storage_uninstall_in_x64">Denne kopien ligger i x86-64-Steam-klienten. Velg x86-64 under Steam-klient, og avinstaller den så her.</string>
     <string name="storage_uninstall_in_arm64">Denne kopien ligger i ARM64-Steam-klienten. Velg ARM64 under Steam-klient, og avinstaller den så her.</string>
     <string name="drawer_page_glasses">Briller</string>
@@ -3457,6 +3460,11 @@
     <string name="storage_default_hint">Nye butikkinstallasjoner havner på valgt plassering. Eksisterende spill blir der de er. Steam-biblioteker beholder sin egen innstilling.</string>
     <string name="storage_shared_mount">Telefonlagring i Linux</string>
     <string name="storage_shared_mount_hint">Monterer telefonens interne lagring på /root/Storage. Når det er av, monteres bare spillmapper du har lagt til derfra. SD-kort påvirkes ikke. Gjelder fra neste økt.</string>
+    <string name="storage_proton_card">Behold Proton på SD-kortet</string>
+    <string name="storage_proton_card_hint">Flytter DroidDeck-Protons Windows-filer til kortet, omtrent 1,7 GB per versjon. Spill starter noen sekunder tregere og krever at kortet er satt inn.</string>
+    <string name="storage_proton_card_moving">Flytter Proton… %1$d%%</string>
+    <string name="storage_proton_card_no_space">Ikke nok ledig plass: flytting av Proton krever omtrent %1$s</string>
+    <string name="storage_proton_card_missing">DroidDeck-Proton lagrer filer på et SD-kort som ikke er satt inn. Sett det inn, eller slå av Behold Proton på SD-kortet under Lagring.</string>
     <string name="storage_default_ask">Spør hver gang</string>
     <string name="storage_default_ask_detail">Velg et mål for hver installasjon</string>
     <string name="storage_default_internal">Intern lagring</string>
@@ -3522,6 +3530,14 @@
     <string name="storage_never_played">Aldri spilt</string>
     <string name="storage_game_parts">Spill %1$s · data %2$s</string>
     <string name="storage_uninstall">Avinstaller</string>
+    <string name="storage_compress">Komprimer</string>
+    <string name="storage_uncompress">Dekomprimer</string>
+    <string name="storage_compressed">Komprimert, pakkes ut ved oppstart</string>
+    <string name="storage_compressing">Komprimerer %1$s… %2$d%%</string>
+    <string name="storage_uncompressing">Dekomprimerer %1$s… %2$d%%</string>
+    <string name="storage_unpack_no_space">For lite ledig plass: dekomprimering trenger omtrent %1$s</string>
+    <string name="storage_compress_saved">En lagret tilstand bruker filene til dette spillet. Last inn eller slett den før du komprimerer.</string>
+    <string name="storage_compress_native">%1$s har en ARM-versjon som starter uten DroidDeck, så den kan ikke pakke seg selv ut. Den forblir ukomprimert.</string>
     <string name="storage_games_note">Avinstallering åpner Steam-vinduet, slik at Steam holder orden. For å flytte et spill til SD-kortet bruker du Steam › Innstillinger › Lagring.</string>
     <string name="storage_uninstall_title">Avinstallere %1$s?</string>
     <string name="storage_uninstall_body">Steam åpnes og ber om bekreftelse. Det frigjør spillets %1$s. Prefikset blir til du rydder restene, og Steam Cloud-lagringer blir på kontoen.</string>
@@ -3533,6 +3549,7 @@
     <string name="storage_remove">Fjern</string>
     <string name="storage_remove_title">Fjerne %1$s?</string>
     <string name="storage_remove_body">Frigjør %1$s. Steam laster det ned igjen hvis et spill trenger det.</string>
+    <string name="storage_remove_body_steamvr">Frigjør %1$s.</string>
     <string name="storage_tool_fex_runtime">Nødvendig for Linux x86-spill (FEX)</string>
     <string name="storage_tool_arm_runtime">Nødvendig for ARM64-Proton</string>
     <string name="storage_tool_redist">VC++- og DirectX-installasjoner spill krever</string>
@@ -4038,13 +4055,6 @@
     <string name="setup_clear_cached">Lukk bufrede apper før en sesjon</string>
     <string name="setup_clear_cached_hint">Når en sesjon starter, lukker DroidDeck appene Android holder parkert i bakgrunnen, slik at spillet får mer minne. Trådløs feilsøking må være på.</string>
     <string name="setup_clear_cached_unpaired">Krever at DroidDeck er paret med trådløs feilsøking (Koble sammen, nedenfor).</string>
-    <string name="setup_memory_hud">Minnevisning</string>
-    <string name="setup_memory_hud_hint">Minne og swap i bruk, på sesjonsskjermen. Avansert fordeler det på spillet, DroidDeck, Android og GPU-en.</string>
-    <string name="setup_memory_hud_simple">Enkel</string>
-    <string name="setup_memory_hud_advanced">Avansert</string>
-    <string name="memory_hud_simple">RAM %1$s/%2$s GB · swap %3$s/%4$s GB</string>
-    <string name="memory_hud_split">spill %1$s · DroidDeck %2$s · Android %3$s GB</string>
-    <string name="memory_hud_gpu">GPU %1$s GB</string>
     <string name="setup_bg_limit">Bakgrunnsapper under en sesjon</string>
     <string name="setup_bg_limit_hint">Mens en sesjon kjører, holder Android høyst så mange apper i hurtiglageret og lukker resten, slik at spillet får minnet deres. DroidDeck setter grensen tilbake slik den var når sesjonen avsluttes. Trådløs feilsøking må være på.</string>
     <string name="setup_bg_limit_4">Høyst 4</string>

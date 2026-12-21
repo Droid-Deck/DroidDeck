@@ -68,6 +68,8 @@
     <string name="lsfg_npu_hud_hold_hint">ป้องกันองค์ประกอบ HUD แบบคงที่จากการบิดเบี้ยวด้วยโมเดลประสาทเทียม BacterIA บน NPU</string>
     <string name="lsfg_flow_scale">สเกลโฟลว์ %1$d%%</string>
     <string name="lsfg_flow_scale_hint">ใช้กับทุกเกม ค่าที่สูงขึ้นแสดงสิ่งแปลกปลอมน้อยลงและใช้ GPU มากขึ้น</string>
+    <string name="lsfg_model_hint">โมเดลสร้างเฟรมรุ่นใหม่ของ Lossless Scaling ที่มีภาพซ้อนน้อยลงเมื่อเคลื่อนไหวเร็ว ใช้กับทุกเกม ทำงานบน GPU เท่านั้น</string>
+    <string name="lsfg_model_needs_update">ต้องใช้ Lossless Scaling 3.3 ขึ้นไป อัปเดตได้ใน Steam</string>
     <string name="hud_fg_unsupported">%1$s: ไม่รองรับ</string>
     <string name="hud_fg_failed">%1$s: เอนจินล้มเหลว</string>
     <string name="hud_fg_needs_lossless">%1$s: ต้องใช้ Lossless Scaling</string>
@@ -3225,6 +3227,7 @@
     <string name="load_starting_steam_x64">กำลังเริ่ม Steam x86-64</string>
     <string name="storage_game_x64">%1$s · x86-64</string>
     <string name="storage_tool_x64_client">ใช้โดยไคลเอนต์ Steam x86-64</string>
+    <string name="storage_tool_steamvr">จะดาวน์โหลดอีกครั้ง ประมาณ 570 MB เมื่อคุณเริ่ม SteamVR</string>
     <string name="storage_uninstall_in_x64">สำเนานี้อยู่ในไคลเอนต์ Steam x86-64 เลือก x86-64 ในไคลเอนต์ Steam แล้วถอนการติดตั้งที่นี่</string>
     <string name="storage_uninstall_in_arm64">สำเนานี้อยู่ในไคลเอนต์ Steam ARM64 เลือก ARM64 ในไคลเอนต์ Steam แล้วถอนการติดตั้งที่นี่</string>
     <string name="drawer_page_glasses">แว่นตา</string>
@@ -3427,6 +3430,11 @@
     <string name="storage_default_hint">การติดตั้งใหม่จากสโตร์จะไปยังตำแหน่งที่เลือก เกมที่มีอยู่จะอยู่ที่เดิม ไลบรารี Steam ใช้การตั้งค่าของตัวเอง</string>
     <string name="storage_shared_mount">ที่เก็บข้อมูลโทรศัพท์ใน Linux</string>
     <string name="storage_shared_mount_hint">เมานต์ที่เก็บข้อมูลภายในของโทรศัพท์ไว้ที่ /root/Storage เมื่อปิด จะเมานต์เฉพาะโฟลเดอร์เกมที่คุณเพิ่มจากที่นั่น ไม่มีผลกับการ์ด SD มีผลในเซสชันถัดไป</string>
+    <string name="storage_proton_card">เก็บ Proton ไว้ในการ์ด SD</string>
+    <string name="storage_proton_card_hint">ย้ายไฟล์ Windows ของ DroidDeck-Proton ไปยังการ์ด ประมาณ 1.7 GB ต่อเวอร์ชัน เกมจะเริ่มช้ากว่าเดิมไม่กี่วินาที และต้องใส่การ์ดไว้</string>
+    <string name="storage_proton_card_moving">กำลังย้าย Proton… %1$d%%</string>
+    <string name="storage_proton_card_no_space">พื้นที่ว่างไม่พอ การย้าย Proton ต้องใช้ประมาณ %1$s</string>
+    <string name="storage_proton_card_missing">DroidDeck-Proton เก็บไฟล์ไว้ในการ์ด SD ที่ไม่ได้ใส่อยู่ ใส่การ์ดหรือปิด “เก็บ Proton ไว้ในการ์ด SD” ในพื้นที่จัดเก็บ</string>
     <string name="storage_default_ask">ถามทุกครั้ง</string>
     <string name="storage_default_ask_detail">เลือกปลายทางสำหรับการติดตั้งแต่ละครั้ง</string>
     <string name="storage_default_internal">พื้นที่จัดเก็บภายใน</string>
@@ -3492,6 +3500,14 @@
     <string name="storage_never_played">ไม่เคยเล่น</string>
     <string name="storage_game_parts">เกม %1$s · ข้อมูล %2$s</string>
     <string name="storage_uninstall">ถอนการติดตั้ง</string>
+    <string name="storage_compress">บีบอัด</string>
+    <string name="storage_uncompress">คลายการบีบอัด</string>
+    <string name="storage_compressed">บีบอัดแล้ว จะคลายเมื่อเริ่มทำงาน</string>
+    <string name="storage_compressing">กำลังบีบอัด %1$s… %2$d%%</string>
+    <string name="storage_uncompressing">กำลังคลายการบีบอัด %1$s… %2$d%%</string>
+    <string name="storage_unpack_no_space">พื้นที่ว่างไม่พอ: การคลายการบีบอัดต้องใช้ประมาณ %1$s</string>
+    <string name="storage_compress_saved">สถานะที่บันทึกไว้ใช้ไฟล์ของเกมนี้อยู่ โหลดหรือลบก่อนบีบอัด</string>
+    <string name="storage_compress_native">%1$s มีบิลด์ ARM ที่เริ่มทำงานโดยไม่ผ่าน DroidDeck จึงแตกไฟล์เองไม่ได้ เกมนี้จะไม่ถูกบีบอัด</string>
     <string name="storage_games_note">การถอนการติดตั้งจะเปิดหน้าต่าง Steam เพื่อให้ Steam บันทึกไว้ ย้ายเกมไปการ์ด SD ได้ที่ Steam › การตั้งค่า › พื้นที่จัดเก็บ</string>
     <string name="storage_uninstall_title">ถอนการติดตั้ง %1$s หรือไม่</string>
     <string name="storage_uninstall_body">Steam จะเปิดขึ้นและขอการยืนยัน การทำเช่นนี้จะล้าง %1$s ของเกม Prefix จะยังอยู่จนกว่าจะล้างเศษ และเซฟ Steam Cloud ยังอยู่ในบัญชีของคุณ</string>
@@ -3503,6 +3519,7 @@
     <string name="storage_remove">นำออก</string>
     <string name="storage_remove_title">นำ %1$s ออกหรือไม่</string>
     <string name="storage_remove_body">ล้าง %1$s Steam จะดาวน์โหลดใหม่ถ้ามีเกมต้องการ</string>
+    <string name="storage_remove_body_steamvr">เพิ่มพื้นที่ว่าง %1$s</string>
     <string name="storage_tool_fex_runtime">จำเป็นสำหรับเกม Linux x86 (FEX)</string>
     <string name="storage_tool_arm_runtime">จำเป็นสำหรับ Proton ARM64</string>
     <string name="storage_tool_redist">ตัวติดตั้ง VC++ และ DirectX ที่เกมต้องใช้</string>
@@ -4007,13 +4024,6 @@
     <string name="setup_clear_cached">ปิดแอปที่แคชไว้ก่อนเริ่มเซสชัน</string>
     <string name="setup_clear_cached_hint">เมื่อเซสชันเริ่ม DroidDeck จะปิดแอปที่ Android พักไว้ในพื้นหลัง เพื่อให้เกมมีหน่วยความจำมากขึ้น ต้องเปิด Wireless debugging ไว้</string>
     <string name="setup_clear_cached_unpaired">ต้องจับคู่ DroidDeck กับ Wireless debugging ก่อน (จับคู่ ด้านล่าง)</string>
-    <string name="setup_memory_hud">การแสดงหน่วยความจำ</string>
-    <string name="setup_memory_hud_hint">หน่วยความจำและ swap ที่ใช้อยู่ บนหน้าจอเซสชัน โหมดขั้นสูงจะแยกเป็นเกม, DroidDeck, Android และ GPU</string>
-    <string name="setup_memory_hud_simple">แบบง่าย</string>
-    <string name="setup_memory_hud_advanced">ขั้นสูง</string>
-    <string name="memory_hud_simple">RAM %1$s/%2$s GB · swap %3$s/%4$s GB</string>
-    <string name="memory_hud_split">เกม %1$s · DroidDeck %2$s · Android %3$s GB</string>
-    <string name="memory_hud_gpu">GPU %1$s GB</string>
     <string name="setup_bg_limit">แอปพื้นหลังระหว่างเซสชัน</string>
     <string name="setup_bg_limit_hint">ระหว่างที่เซสชันทำงาน Android จะเก็บแอปไว้ในแคชไม่เกินจำนวนนี้และปิดแอปที่เหลือ เพื่อให้เกมได้หน่วยความจำของแอปเหล่านั้น DroidDeck จะคืนค่าขีดจำกัดเดิมเมื่อเซสชันสิ้นสุด ต้องเปิด Wireless debugging ไว้</string>
     <string name="setup_bg_limit_4">ไม่เกิน 4</string>

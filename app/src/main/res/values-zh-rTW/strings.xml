@@ -68,6 +68,8 @@
     <string name="lsfg_npu_hud_hold_hint">使用 NPU 上的 BacterIA 神經網路模型保護靜態 HUD 元素免於變形。</string>
     <string name="lsfg_flow_scale">光流比例 %1$d%%</string>
     <string name="lsfg_flow_scale_hint">適用於所有遊戲。數值越高，偽影越少，GPU 使用量越高</string>
+    <string name="lsfg_model_hint">Lossless Scaling 較新的畫格生成模型，快速移動時殘影更少。適用於所有遊戲。僅在 GPU 上執行。</string>
+    <string name="lsfg_model_needs_update">需要 Lossless Scaling 3.3 或更新版本。請在 Steam 中更新。</string>
     <string name="hud_fg_unsupported">%1$s：不支援</string>
     <string name="hud_fg_failed">%1$s：引擎失敗</string>
     <string name="hud_fg_needs_lossless">%1$s：需要 Lossless Scaling</string>
@@ -3222,6 +3224,7 @@
     <string name="load_starting_steam_x64">正在啟動 Steam x86-64</string>
     <string name="storage_game_x64">%1$s · x86-64</string>
     <string name="storage_tool_x64_client">由 x86-64 Steam 用戶端使用</string>
+    <string name="storage_tool_steamvr">啟動 SteamVR 時會重新下載，約 570 MB</string>
     <string name="storage_uninstall_in_x64">此副本位於 x86-64 Steam 用戶端中。請在「Steam 用戶端」中選擇 x86-64，然後在此解除安裝。</string>
     <string name="storage_uninstall_in_arm64">此副本位於 ARM64 Steam 用戶端中。請在「Steam 用戶端」中選擇 ARM64，然後在此解除安裝。</string>
     <string name="drawer_page_glasses">眼鏡</string>
@@ -3424,6 +3427,11 @@
     <string name="storage_default_hint">從商店新安裝的遊戲會安裝到所選位置。現有遊戲維持原位。Steam 收藏庫保有自己的設定。</string>
     <string name="storage_shared_mount">在 Linux 中使用手機儲存空間</string>
     <string name="storage_shared_mount_hint">將手機內部儲存空間掛載到 /root/Storage。關閉後，只會掛載你從中加入的遊戲資料夾。不影響 SD 卡。下次工作階段生效。</string>
+    <string name="storage_proton_card">將 Proton 保留在 SD 卡上</string>
+    <string name="storage_proton_card_hint">將 DroidDeck-Proton 的 Windows 檔案移到卡上，每個版本約 1.7 GB。遊戲啟動會慢幾秒，且需要插入 SD 卡。</string>
+    <string name="storage_proton_card_moving">正在移動 Proton… %1$d%%</string>
+    <string name="storage_proton_card_no_space">可用空間不足：移動 Proton 約需 %1$s</string>
+    <string name="storage_proton_card_missing">DroidDeck-Proton 將檔案儲存在未插入的 SD 卡上。請插入 SD 卡，或在「儲存空間」中關閉「將 Proton 保留在 SD 卡上」。</string>
     <string name="storage_default_ask">每次都詢問</string>
     <string name="storage_default_ask_detail">每次安裝時選擇目標位置</string>
     <string name="storage_default_internal">內部儲存空間</string>
@@ -3489,6 +3497,14 @@
     <string name="storage_never_played">從未遊玩</string>
     <string name="storage_game_parts">遊戲 %1$s · 資料 %2$s</string>
     <string name="storage_uninstall">解除安裝</string>
+    <string name="storage_compress">壓縮</string>
+    <string name="storage_uncompress">解壓縮</string>
+    <string name="storage_compressed">已壓縮，啟動時會自動解壓</string>
+    <string name="storage_compressing">正在壓縮 %1$s… %2$d%%</string>
+    <string name="storage_uncompressing">正在解壓縮 %1$s… %2$d%%</string>
+    <string name="storage_unpack_no_space">可用空間不足：解壓縮需要約 %1$s</string>
+    <string name="storage_compress_saved">有存檔狀態正在使用此遊戲的檔案。請先載入或刪除它再壓縮。</string>
+    <string name="storage_compress_native">%1$s 有不經 DroidDeck 啟動的 ARM 版本，無法自行解壓縮，因此不壓縮。</string>
     <string name="storage_games_note">解除安裝會開啟 Steam 內建的對話方塊，以便 Steam 記錄。若要將遊戲移到 SD 卡，請使用 Steam › 設定 › 儲存空間。</string>
     <string name="storage_uninstall_title">要解除安裝 %1$s 嗎？</string>
     <string name="storage_uninstall_body">Steam 會開啟並要求確認。這會釋放此遊戲的 %1$s。其前綴會保留到清理殘留時，Steam 雲端存檔仍留在你的帳號中。</string>
@@ -3500,6 +3516,7 @@
     <string name="storage_remove">移除</string>
     <string name="storage_remove_title">要移除 %1$s 嗎？</string>
     <string name="storage_remove_body">釋放 %1$s。若之後有遊戲需要，Steam 會重新下載。</string>
+    <string name="storage_remove_body_steamvr">釋放 %1$s。</string>
     <string name="storage_tool_fex_runtime">Linux x86 遊戲所需（FEX）</string>
     <string name="storage_tool_arm_runtime">ARM64 Proton 所需</string>
     <string name="storage_tool_redist">遊戲要求的 VC++ 與 DirectX 安裝程式</string>
@@ -4009,13 +4026,6 @@
     <string name="setup_clear_cached">工作階段前關閉快取的應用程式</string>
     <string name="setup_clear_cached_hint">工作階段開始時關閉 Android 留在背景的應用程式，讓遊戲有更多記憶體可用。需要開啟無線偵錯。</string>
     <string name="setup_clear_cached_unpaired">需要先將 DroidDeck 與無線偵錯配對（見下方「配對」）。</string>
-    <string name="setup_memory_hud">記憶體讀數</string>
-    <string name="setup_memory_hud_hint">在工作階段畫面上顯示已用記憶體和交換空間。進階模式會分別顯示遊戲、DroidDeck、Android 和 GPU。</string>
-    <string name="setup_memory_hud_simple">簡單</string>
-    <string name="setup_memory_hud_advanced">進階</string>
-    <string name="memory_hud_simple">記憶體 %1$s/%2$s GB · 交換 %3$s/%4$s GB</string>
-    <string name="memory_hud_split">遊戲 %1$s · DroidDeck %2$s · Android %3$s GB</string>
-    <string name="memory_hud_gpu">GPU %1$s GB</string>
     <string name="setup_bg_limit">工作階段期間的背景應用程式</string>
     <string name="setup_bg_limit_hint">工作階段執行期間，Android 最多快取這麼多個應用程式並關閉其餘的，讓遊戲使用它們的記憶體。工作階段結束後還原。需要開啟無線偵錯。</string>
     <string name="setup_bg_limit_4">最多 4 個</string>

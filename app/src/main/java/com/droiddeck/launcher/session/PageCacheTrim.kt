@@ -14,6 +14,7 @@ import java.nio.file.attribute.BasicFileAttributes
 import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicLong
+import java.util.concurrent.atomic.AtomicReference
 import java.util.function.BooleanSupplier
 
 internal object PageCacheTrim {
@@ -22,11 +23,16 @@ internal object PageCacheTrim {
     private const val POLL_MS = 500L
     internal const val RESCAN_MS = 120_000L
     private val generation = AtomicLong()
+    private val watchOwner = AtomicReference<CardWatch>()
     private val library = RecentScan()
 
     data class Mem(val freeKb: Long, val fileKb: Long)
     internal enum class Coverage { COMPLETE, PARTIAL }
-    internal class Scan(val root: File, val at: Long, val files: List<ByteArray>, val coverage: Coverage = Coverage.COMPLETE)
+    internal class Scan(val root: File, val at: Long, val files: List<ByteArray>, val coverage: Coverage = Coverage.COMPLETE) {
+        // A write through a hard link created outside the watched directories can be invisible.
+        fun canTrustWatch(dir: File, now: Long) =
+            coverage == Coverage.COMPLETE && dir == root && now - at in 0L until 2 * RESCAN_MS
+    }
 
     internal class RecentScan {
       private var last: Scan? = null
@@ -121,22 +127,34 @@ internal object PageCacheTrim {
         // on a low-memory kill, so the lists are made on their own thread from the start and a trim never waits.
         Thread({
             android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_BACKGROUND)
-            while (active.asBoolean) {
-                runCatching {
-                    for (root in roots()) {
-                        if (!active.asBoolean) return@Thread
-                        val began = SystemClock.elapsedRealtime()
-                        if (!lists.needsScan(root, began)) continue
-                        val collecting = untilCancelled { active.asBoolean }
-                        val found = scan(root, collecting)
-                        if (!lists.publish(found, collecting)) return@Thread
-                        if (root != localRoot && found.coverage == Coverage.COMPLETE) Handler(Looper.getMainLooper()).postDelayed({
-                          library.expire(SystemClock.elapsedRealtime())
-                        }, RESCAN_MS)
-                        Log.i(TAG, "scan: ${found.files.size} files, ${found.at - began} ms")
+            CardWatch().use { watch ->
+                while (active.asBoolean) {
+                    runCatching {
+                        for (root in roots()) {
+                            if (!active.asBoolean) return@Thread
+                            val began = SystemClock.elapsedRealtime()
+                            if (!lists.needsScan(root, began)) continue
+                            val card = root != localRoot
+                            if (card && watch.unchanged(root, began)) continue
+                            val collecting = untilCancelled { active.asBoolean }
+                            val found = scan(root, collecting, if (card) watch.reset() else null)
+                            if (!lists.publish(found, collecting)) return@Thread
+                            if (card) watch.finish(found)
+                            if (card && found.coverage == Coverage.COMPLETE) {
+                                Handler(Looper.getMainLooper()).postDelayed({
+                                    library.expire(SystemClock.elapsedRealtime())
+                                }, RESCAN_MS)
+                            }
+                            Log.i(TAG, "scan: ${found.files.size} files, ${found.at - began} ms")
+                        }
+                    }.onFailure {
+                        watch.close()
+                        Log.w(TAG, "scan failed: $it")
                     }
-                }.onFailure { Log.w(TAG, "scan failed: $it") }
-                while (active.asBoolean && refresh.poll(1, TimeUnit.SECONDS) == null) Unit
+                    do {
+                        watch.expire(SystemClock.elapsedRealtime())
+                    } while (active.asBoolean && refresh.poll(1, TimeUnit.SECONDS) == null)
+                }
             }
         }, "page-cache-list").apply { isDaemon = true }.start()
         Thread({
@@ -215,9 +233,40 @@ internal object PageCacheTrim {
         return out
     }
 
-    private fun scan(root: File, active: BooleanSupplier): Scan {
+    // Owned by one list worker. A list reused across sessions has no active watch.
+    internal class CardWatch : AutoCloseable {
+        private val state = intArrayOf(-1, 0, 0)
+        var scan: Scan? = null
+
+        fun unchanged(dir: File, now: Long) = scan?.canTrustWatch(dir, now) == true && state[0] >= 0 &&
+            PageCacheNative.unchanged(state, dir.absolutePath.toByteArray(), MIN_FILE_BYTES)
+
+        fun reset(): IntArray? {
+            close()
+            // A cancelled worker can still hold the previous session's watch budget.
+            return if (watchOwner.compareAndSet(null, this)) state else null
+        }
+
+        fun finish(found: Scan) {
+            if (state[0] < 0 || found.coverage != Coverage.COMPLETE) close() else scan = found
+        }
+
+        fun expire(now: Long) {
+            val last = scan ?: return
+            if (!last.canTrustWatch(last.root, now)) close()
+        }
+
+        override fun close() {
+            scan = null
+            if (state[0] >= 0) PageCacheNative.closeWatch(state[0])
+            state[0] = -1
+            watchOwner.compareAndSet(this, null)
+        }
+    }
+
+    private fun scan(root: File, active: BooleanSupplier, watch: IntArray?): Scan {
         val paths = ArrayList<ByteArray>()
-        val status = PageCacheNative.collect(root.absolutePath.toByteArray(), MIN_FILE_BYTES, paths, active)
+        val status = PageCacheNative.collect(root.absolutePath.toByteArray(), MIN_FILE_BYTES, paths, active, watch)
         val files = if (status == PageCacheNative.FALLBACK) bigFiles(root).map { it.path.toByteArray() } else paths
         val coverage = if (status == PageCacheNative.COMPLETE) Coverage.COMPLETE else Coverage.PARTIAL
         return Scan(root, SystemClock.elapsedRealtime(), files, coverage)
@@ -231,6 +280,8 @@ internal object PageCacheNative {
         System.loadLibrary("sdnative")
     }
 
-    @JvmStatic external fun collect(root: ByteArray, minimum: Long, results: ArrayList<ByteArray>, active: BooleanSupplier): Int
+    @JvmStatic external fun collect(root: ByteArray, minimum: Long, results: ArrayList<ByteArray>, active: BooleanSupplier, watch: IntArray?): Int
+    @JvmStatic external fun unchanged(watch: IntArray, root: ByteArray, minimum: Long): Boolean
+    @JvmStatic external fun closeWatch(fd: Int)
     @JvmStatic external fun fadviseDontNeed(path: ByteArray): Int
 }

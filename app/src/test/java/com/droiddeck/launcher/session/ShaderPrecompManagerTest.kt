@@ -92,6 +92,11 @@ class ShaderPrecompManagerTest {
                 "--progress", "--num-threads", "2", "--timeout-seconds", "30", "/s/a.foz"),
             unpinned,
         )
+        val skipping = ShaderPrecompManager.replayCommand(emptyMap(), listOf("/s/a.foz"), 2, replayed = "/s/mesa_shader_cache_sf/droiddeck-replayed")
+        assertEquals(
+            listOf("--timeout-seconds", "30", "--replayer-cache", "/s/mesa_shader_cache_sf/droiddeck-replayed", "/s/a.foz"),
+            skipping.takeLast(5),
+        )
     }
 
     @Test fun aRunWithADeadWorkerIsNeitherFailedNorStamped() {
@@ -100,6 +105,20 @@ class ShaderPrecompManagerTest {
         assertTrue(ShaderPrecompManager.replayFailed(1))
         assertTrue(ShaderPrecompManager.replayFailed(2))
         assertTrue(ShaderPrecompManager.replayFailed(-1))
+    }
+
+    @Test fun aSecondPartialRunOfTheSameRecordingsAndDriverIsFinal() {
+        val partial = ShaderPrecompManager.PARTIAL_EXIT
+        assertTrue(ShaderPrecompManager.replayDone(0, "", "s"))
+        assertFalse(ShaderPrecompManager.replayDone(partial, "", "s"))
+        assertTrue(ShaderPrecompManager.replayDone(partial, "s", "s"))
+        assertFalse(ShaderPrecompManager.replayDone(partial, "old", "s"))
+        assertFalse(ShaderPrecompManager.replayDone(1, "s", "s"))
+
+        val shader = temp.newFolder("230410")
+        ShaderPrecompManager.writeStamp(shader, "s", ShaderPrecompManager.PARTIAL_FILE)
+        assertEquals("s", ShaderPrecompManager.readStamp(shader, ShaderPrecompManager.PARTIAL_FILE))
+        assertEquals("", ShaderPrecompManager.readStamp(shader))
     }
 
     @Test fun progressLinesGivePipelinesDoneAndTotal() {

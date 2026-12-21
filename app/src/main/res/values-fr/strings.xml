@@ -68,6 +68,8 @@
     <string name="lsfg_npu_hud_hold_hint">Protège les éléments statiques du HUD contre la déformation grâce au modèle neuronal BacterIA sur le NPU.</string>
     <string name="lsfg_flow_scale">Échelle du flux %1$d %%</string>
     <string name="lsfg_flow_scale_hint">S\'applique à tous les jeux. Plus élevée, elle produit moins d\'artefacts et sollicite davantage le GPU</string>
+    <string name="lsfg_model_hint">Le modèle de génération d’images plus récent de Lossless Scaling, avec moins d’images fantômes dans les mouvements rapides. S’applique à tous les jeux. Fonctionne uniquement sur le GPU.</string>
+    <string name="lsfg_model_needs_update">Nécessite Lossless Scaling 3.3 ou une version ultérieure. Mettez-le à jour dans Steam.</string>
     <string name="hud_fg_unsupported">%1$s : non pris en charge</string>
     <string name="hud_fg_failed">%1$s : échec du moteur</string>
     <string name="hud_fg_needs_lossless">%1$s : nécessite Lossless Scaling</string>
@@ -3282,6 +3284,7 @@
     <string name="load_starting_steam_x64">Démarrage de Steam x86-64</string>
     <string name="storage_game_x64">%1$s · x86-64</string>
     <string name="storage_tool_x64_client">Utilisé par le client Steam x86-64</string>
+    <string name="storage_tool_steamvr">Se télécharge à nouveau, environ 570 Mo, au lancement de SteamVR</string>
     <string name="storage_uninstall_in_x64">Cette copie se trouve dans le client Steam x86-64. Choisissez x86-64 sous Client Steam, puis désinstallez-la ici.</string>
     <string name="storage_uninstall_in_arm64">Cette copie se trouve dans le client Steam ARM64. Choisissez ARM64 sous Client Steam, puis désinstallez-la ici.</string>
     <string name="drawer_page_glasses">Lunettes</string>
@@ -3487,6 +3490,11 @@
     <string name="storage_default_hint">Les nouvelles installations depuis les boutiques vont à l\'emplacement sélectionné. Les jeux existants restent où ils sont. Les bibliothèques Steam gardent leur propre réglage.</string>
     <string name="storage_shared_mount">Stockage du téléphone dans Linux</string>
     <string name="storage_shared_mount_hint">Monte le stockage interne de votre téléphone dans /root/Storage. Désactivé, seuls les dossiers de jeux que vous y avez ajoutés sont montés. Les cartes SD ne sont pas concernées. S\'applique à la prochaine session.</string>
+    <string name="storage_proton_card">Garder Proton sur la carte SD</string>
+    <string name="storage_proton_card_hint">Déplace les fichiers Windows de DroidDeck-Proton sur la carte, environ 1,7 Go par version. Les jeux démarrent quelques secondes plus lentement et nécessitent que la carte soit insérée.</string>
+    <string name="storage_proton_card_moving">Déplacement de Proton… %1$d%%</string>
+    <string name="storage_proton_card_no_space">Espace libre insuffisant : le déplacement de Proton nécessite environ %1$s</string>
+    <string name="storage_proton_card_missing">DroidDeck-Proton conserve des fichiers sur une carte SD non insérée. Insérez-la ou désactivez « Garder Proton sur la carte SD » dans Stockage.</string>
     <string name="storage_default_ask">Toujours demander</string>
     <string name="storage_default_ask_detail">Choisir une destination pour chaque installation</string>
     <string name="storage_default_internal">Stockage interne</string>
@@ -3552,6 +3560,14 @@
     <string name="storage_never_played">Jamais joué</string>
     <string name="storage_game_parts">Jeu %1$s · données %2$s</string>
     <string name="storage_uninstall">Désinstaller</string>
+    <string name="storage_compress">Compresser</string>
+    <string name="storage_uncompress">Décompresser</string>
+    <string name="storage_compressed">Compressé, se décompresse au lancement</string>
+    <string name="storage_compressing">Compression de %1$s… %2$d%%</string>
+    <string name="storage_uncompressing">Décompression de %1$s… %2$d%%</string>
+    <string name="storage_unpack_no_space">Espace libre insuffisant : la décompression nécessite environ %1$s</string>
+    <string name="storage_compress_saved">Un état sauvegardé utilise les fichiers de ce jeu. Chargez-le ou supprimez-le avant de compresser.</string>
+    <string name="storage_compress_native">%1$s a une version ARM qui démarre sans DroidDeck et ne pourrait donc pas se décompresser. Il reste non compressé.</string>
     <string name="storage_games_note">Désinstaller ouvre la boîte de dialogue de Steam pour que Steam en tienne compte. Pour déplacer un jeu sur la carte SD, utilisez Steam › Paramètres › Stockage.</string>
     <string name="storage_uninstall_title">Désinstaller %1$s ?</string>
     <string name="storage_uninstall_body">Steam s\'ouvre et vous demande de confirmer. Cela libère les %1$s du jeu. Son préfixe reste jusqu\'au nettoyage des résidus, et les sauvegardes Steam Cloud restent dans votre compte.</string>
@@ -3563,6 +3579,7 @@
     <string name="storage_remove">Supprimer</string>
     <string name="storage_remove_title">Supprimer %1$s ?</string>
     <string name="storage_remove_body">Libère %1$s. Steam le retéléchargera si un jeu le demande.</string>
+    <string name="storage_remove_body_steamvr">Libère %1$s.</string>
     <string name="storage_tool_fex_runtime">Nécessaire pour les jeux Linux x86 (FEX)</string>
     <string name="storage_tool_arm_runtime">Nécessaire aux Proton ARM64</string>
     <string name="storage_tool_redist">Programmes d\'installation VC++ et DirectX demandés par les jeux</string>
@@ -4076,13 +4093,6 @@
     <string name="setup_clear_cached">Fermer les applis en cache avant une session</string>
     <string name="setup_clear_cached_hint">Au début d\'une session, ferme les applis qu\'Android garde en arrière-plan, pour laisser plus de mémoire au jeu. Le débogage sans fil doit être activé.</string>
     <string name="setup_clear_cached_unpaired">DroidDeck doit être associé au débogage sans fil (Associer, ci-dessous).</string>
-    <string name="setup_memory_hud">Indicateur de mémoire</string>
-    <string name="setup_memory_hud_hint">Mémoire et swap utilisés, sur l\'écran de la session. Avancé détaille le jeu, DroidDeck, Android et le GPU.</string>
-    <string name="setup_memory_hud_simple">Simple</string>
-    <string name="setup_memory_hud_advanced">Avancé</string>
-    <string name="memory_hud_simple">RAM %1$s/%2$s Go · swap %3$s/%4$s Go</string>
-    <string name="memory_hud_split">jeu %1$s · DroidDeck %2$s · Android %3$s Go</string>
-    <string name="memory_hud_gpu">GPU %1$s Go</string>
     <string name="setup_bg_limit">Applis en arrière-plan pendant une session</string>
     <string name="setup_bg_limit_hint">Pendant une session, Android garde au plus ce nombre d\'applis en cache et ferme les autres, pour laisser leur mémoire au jeu. Rétabli à la fin de la session. Le débogage sans fil doit être activé.</string>
     <string name="setup_bg_limit_4">4 au maximum</string>

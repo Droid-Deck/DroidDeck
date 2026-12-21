@@ -37,6 +37,14 @@ class MachlatorToolTest(unittest.TestCase):
         self.assertIn('"/machlator-tool %verb%"', (self.tool / "toolmanifest.vdf").read_text())
         self.assertTrue(os.access(self.tool / COMPAT["MAC_LAUNCHER"], os.X_OK))
 
+    def test_steam_lists_it_with_the_staged_version(self):
+        self.make_runtime()
+        COMPAT["build_mac_tool"](str(self.tool), str(self.runtime))
+        self.assertIn('"display_name" "Machlator macOS"', (self.tool / "compatibilitytool.vdf").read_text())
+        (self.runtime.parent / "version").write_text("0.4.58-1 4f0c2a")
+        COMPAT["build_mac_tool"](str(self.tool), str(self.runtime))
+        self.assertIn('"display_name" "Machlator macOS 0.4.58-1"', (self.tool / "compatibilitytool.vdf").read_text())
+
     def test_taken_away_when_the_runtime_is_not_staged(self):
         self.tool.mkdir()
         (self.tool / "compatibilitytool.vdf").write_text("old")

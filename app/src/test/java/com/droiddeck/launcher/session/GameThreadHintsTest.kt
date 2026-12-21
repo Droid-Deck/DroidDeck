@@ -6,6 +6,31 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class GameThreadHintsTest {
+    private fun stat(user: String, system: String) =
+        "87 (Game ) worker (2)) S 1 2 3 4 5 6 7 8 9 10 $user $system 123 456 0".toByteArray()
+
+    @Test fun `reads only user and system ticks despite parentheses in the task name`() {
+        val row = stat("4294967301", "17")
+        assertEquals(4294967318L, GameThreadHints.parseCpuTicks(row, row.size))
+        val idle = stat("0", "0")
+        idle.copyInto(row)
+        assertEquals(0L, GameThreadHints.parseCpuTicks(row, idle.size))
+    }
+
+    @Test fun `a partial read cannot borrow digits from the previous task`() {
+        val row = stat("34", "9876")
+        val end = String(row).indexOf("9876") + 4
+        for (size in -1..end) assertEquals(null, GameThreadHints.parseCpuTicks(row, size))
+        assertEquals(9910L, GameThreadHints.parseCpuTicks(row, end + 1))
+    }
+
+    @Test fun `unreadable tick counters do not contribute to thread selection`() {
+        for (row in listOf(stat("?", "6"), stat("2", "-3"), stat("", "8"), stat("9", ""),
+            stat("9223372036854775808", "0"), stat("1", Long.MAX_VALUE.toString()), "missing".toByteArray())) {
+            assertEquals(null, GameThreadHints.parseCpuTicks(row, row.size))
+        }
+    }
+
     @Test fun `hints run on the Snapdragon 8 Elite and 8 Gen 2`() {
         assertTrue(GameThreadHints.supported("CQ8725S"))
         assertTrue(GameThreadHints.supported("SM8750"))
