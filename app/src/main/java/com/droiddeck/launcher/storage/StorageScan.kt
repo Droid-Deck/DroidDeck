@@ -357,6 +357,20 @@ object StorageScan {
             "steamvr", "SteamVR", steamVrBytes, ToolState.UNUSED, ToolReason.STEAMVR, 0, false, emptyList(), listOf(steamVr),
         )
 
+        // Surface parked directories from failed tool purges so a later scan can retry them.
+        val pendingRoots = (listOf(steamRoot) + libs.map { File(it.root, "steamapps") } + libs.map { File(it.data, "steamapps") })
+            .distinctBy { it.absolutePath }
+            .map { File(it, ".droiddeck-removing") }
+        for (pendingRoot in pendingRoots) {
+            pendingRoot.listFiles().orEmpty().filter { it.isDirectory }.forEach { pending ->
+                val key = "pending-removal:" + pending.absolutePath
+                tools.putIfAbsent(key, ToolUsage(
+                    key, "Pending removal: " + pending.name, walker.measure(pending), ToolState.UNUSED,
+                    ToolReason.CUSTOM, 0, false, emptyList(), listOf(pending),
+                ))
+            }
+        }
+
         phase("compat tools")
         val leftovers = ArrayList<Leftover>()
         for (lib in libs) {
