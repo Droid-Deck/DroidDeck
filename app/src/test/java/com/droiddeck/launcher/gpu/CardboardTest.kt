@@ -88,11 +88,11 @@ class CardboardTest {
         assertEquals(4, calls)
     }
 
-    @Test fun menuStopUsesTheOrderedHelperDirectlyOnlyWhenTheAgentLacksTheAction() {
+    @Test fun menuStopUsesBundledOrderingChecksOnlyWhenTheAgentLacksTheAction() {
         val unsupported = JSONObject().put("ok", false).put("error", JSONObject()
             .put("code", "INVALID_REQUEST").put("message", "vr action must be one of status, install, start, stop"))
         val sent = mutableListOf<JSONObject>()
-        assertTrue(SteamVr.stopBefore(123L) { request ->
+        assertTrue(SteamVr.stopBefore(123L, { "bundled agent" }) { request ->
             sent += request
             if (sent.size == 1) unsupported else JSONObject().put("ok", true).put("exitCode", 0)
         })
@@ -100,11 +100,12 @@ class CardboardTest {
         assertEquals(123L, sent.first().getLong("requestedAtNs"))
         assertEquals("exec", sent.last().getString("kind"))
         val argv = sent.last().getJSONArray("argv")
-        assertEquals(listOf("sh", "/usr/local/bin/droiddeck-steamvr", "stop-before", "123"),
+        assertEquals("bundled agent", sent.last().getString("stdin"))
+        assertEquals(listOf("python3", "-I", "-", "--steamvr-stop-before", "123"),
             (0 until argv.length()).map { argv.getString(it) })
         for (error in listOf(JSONObject().put("ok", true).put("exitCode", 75),
             JSONObject().put("ok", false).put("error", JSONObject().put("code", "INVALID_REQUEST")))) {
-            assertFalse(SteamVr.stopBefore(123L) { request ->
+            assertFalse(SteamVr.stopBefore(123L, { error("unexpected fallback") }) { request ->
                 assertEquals("vr", request.getString("kind"))
                 error
             })

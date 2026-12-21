@@ -229,6 +229,34 @@ class AgentTest(unittest.TestCase):
                 self.assertEqual("INVALID_REQUEST", self.ask(dict(req, requestedAtNs=value))["error"]["code"])
             self.assertEqual(action + " 123456789012345", self.ask(dict(req, requestedAtNs=123456789012345))["output"])
 
+    def test_bundled_stop_preserves_the_selected_helper_with_a_stale_agent(self):
+        marker = self.dir / "action"
+        helper = self.vr_helper('if [ "$1" = lifecycle ]; then echo ordered-v2; else echo "$@" > "%s"; fi\n' % marker)
+        stamp = str(time.clock_gettime_ns(time.CLOCK_BOOTTIME))
+        request = {"kind": "exec", "argv": ["python3", "-I", "-", "--steamvr-stop-before", stamp],
+                   "stdin": SCRIPT.read_text(), "env": {"XDG_RUNTIME_DIR": str(self.dir / "runtime")}}
+        self.assertEqual(0, self.ask(request)["exitCode"])
+        self.assertEqual("stop-before " + stamp, marker.read_text().strip())
+        helper.write_text('case "$1" in lifecycle) exit 2 ;; stop) echo "$@" > "%s" ;; *) exit 2 ;; esac\n' % marker)
+        self.assertEqual(0, self.ask(request)["exitCode"])
+        self.assertEqual("stop", marker.read_text().strip())
+        marker.unlink()
+        (self.dir / "runtime/droiddeck-steamvr/active").touch()
+        self.assertEqual(75, self.ask(request)["exitCode"])
+        self.assertFalse(marker.exists())
+
+    def test_pending_preference_restore_reports_idle_repair_without_modifying_the_backup(self):
+        backup = self.dir / ".local/share/droiddeck/steamvr-quest-settings.json"
+        backup.parent.mkdir(parents=True)
+        with patch.dict(os.environ, {"HOME": str(self.dir)}), patch.object(agent, "log") as log:
+            agent.report_pending_steamvr_restore()
+            log.assert_not_called()
+            backup.write_text("{")
+            agent.report_pending_steamvr_restore()
+            self.assertIn("droiddeck-steamvr restore-settings", log.call_args.args[0])
+            self.assertIn("known-good copy", log.call_args.args[0])
+            self.assertEqual("{", backup.read_text())
+
     def test_legacy_menu_stop_holds_the_start_lock_and_spares_replacements(self):
         import fcntl
         stopped = self.dir / "stopped"
@@ -238,7 +266,7 @@ class AgentTest(unittest.TestCase):
         with patch.dict(os.environ, {"XDG_RUNTIME_DIR": str(runtime)}), patch.object(
                 agent, "legacy_runtime_predates", return_value=False) as older:
             self.assertEqual(75, self.ask(req)["exitCode"])
-            older.assert_called_once_with(123)
+            older.assert_called_once_with(123, require_server=False)
             self.assertFalse(stopped.exists())
             older.return_value = True
             with (runtime / "droiddeck-steamvr/start.lock").open("a") as lock:
@@ -261,16 +289,21 @@ class AgentTest(unittest.TestCase):
                 req = {"kind": "vr", "action": action, "owner": "a" * 36, "requestedAtNs": 123, "claimedAtNs": 150}
                 self.assertEqual("UNAVAILABLE", self.ask(req)["error"]["code"])
             original = agent.legacy_runtime_predates
-            with patch.object(agent, "legacy_runtime_predates", side_effect=lambda stamp: original(stamp, proc)):
+            with patch.object(agent, "legacy_runtime_predates", side_effect=lambda stamp, **kw: original(stamp, proc, **kw)):
                 req = {"kind": "vr", "action": "stop-before", "requestedAtNs": time.clock_gettime_ns(time.CLOCK_BOOTTIME)}
                 self.assertEqual(0, self.ask(req)["exitCode"])
                 self.assertTrue(stopped.exists())
                 stopped.unlink()
                 active = runtime / "droiddeck-steamvr/active"
                 active.touch()
-                os.utime(active, (time.time() + 1, time.time() + 1))
+                os.utime(active, (time.time() + 60, time.time() + 60))
                 self.assertEqual(75, self.ask(req)["exitCode"])
                 self.assertFalse(stopped.exists())
+                server = proc / "111"
+                server.mkdir()
+                (server / "stat").write_text("111 (vrserver) S " + "0 " * 18 + "1 0")
+                self.assertEqual(0, self.ask(req)["exitCode"])
+                self.assertTrue(stopped.exists())
 
     def test_legacy_stop_allows_idle_and_late_compositor_but_spares_a_new_launcher(self):
         proc = self.dir / "proc"

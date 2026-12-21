@@ -215,13 +215,13 @@ class SteamVrHelperTest(unittest.TestCase):
     def test_menu_stop_checks_the_launch_after_acquiring_the_lock(self):
         self.start()
         state = self.runtime / 'droiddeck-steamvr'
+        self.signal_start_lock_attempt()
         with (state / 'start.lock').open('w') as lock:
             fcntl.flock(lock, fcntl.LOCK_EX)
             requested = time.clock_gettime_ns(time.CLOCK_BOOTTIME)
             with subprocess.Popen(['sh', str(self.helper), 'stop-before', str(requested)], env=self.environment) as stop:
                 try:
-                    with self.assertRaises(subprocess.TimeoutExpired):
-                        stop.wait(timeout=0.15)
+                    self.wait_for_start_lock_attempt(stop)
                     (state / 'started-ns').write_text(str(requested + 1))
                     (state / 'active').write_text('replacement')
                 finally:
@@ -335,19 +335,35 @@ class SteamVrHelperTest(unittest.TestCase):
         self.assertEqual('300', (state / 'quest-request-ns').read_text().strip())
 
     def test_quest_lock_timeout_is_distinct_from_a_stale_start(self):
-        self.executable(self.commands / 'flock', 'exit 1')
+        self.executable(self.commands / 'flock', 'case "$*" in *"-E 76"*) exit 76 ;; *) exit 1 ;; esac')
         self.assertEqual(76, self.timed_action('start-quest', 'owner', '200', '250'))
         self.assertFalse((self.runtime / 'droiddeck-steamvr/quest-claimed-ns').exists())
+
+    def signal_start_lock_attempt(self):
+        flock = shutil.which('flock')
+        self.assertIsNotNone(flock)
+        self.executable(self.commands / 'flock',
+                        f'case "$*" in "-w "*9) "{flock}" -n 9 || touch "$XDG_RUNTIME_DIR/waiting" ;; esac\n'
+                        f'exec "{flock}" "$@"')
+
+    def wait_for_start_lock_attempt(self, child):
+        deadline = time.monotonic() + 5
+        while not (self.runtime / 'waiting').exists():
+            self.assertIsNone(child.poll(), 'Child exited before trying the start lock')
+            self.assertLess(time.monotonic(), deadline, 'Child did not reach the start lock')
+            time.sleep(0.01)
+        with self.assertRaises(subprocess.TimeoutExpired):
+            child.wait(timeout=0.3)
 
     def test_quest_waits_for_a_stop_to_finish_before_checking_request_order(self):
         state = self.runtime / 'droiddeck-steamvr'
         state.mkdir(parents=True)
+        self.signal_start_lock_attempt()
         with (state / 'start.lock').open('w') as lock:
             fcntl.flock(lock, fcntl.LOCK_EX)
             launch = subprocess.Popen(['sh', str(self.helper), 'start-quest', 'owner', '200', '250'], env=self.environment)
             try:
-                with self.assertRaises(subprocess.TimeoutExpired):
-                    launch.wait(timeout=0.3)
+                self.wait_for_start_lock_attempt(launch)
                 (state / 'stopped-ns').write_text('300')
             finally:
                 fcntl.flock(lock, fcntl.LOCK_UN)
@@ -361,12 +377,12 @@ class SteamVrHelperTest(unittest.TestCase):
         state = self.runtime / 'droiddeck-steamvr'
         state.mkdir(parents=True)
         self.helper.chmod(0o755)
+        self.signal_start_lock_attempt()
         with (state / 'start.lock').open('w') as lock:
             fcntl.flock(lock, fcntl.LOCK_EX)
             launch = subprocess.Popen(['sh', str(self.helper), 'launch'], env=self.environment)
             try:
-                with self.assertRaises(subprocess.TimeoutExpired):
-                    launch.wait(timeout=0.3)
+                self.wait_for_start_lock_attempt(launch)
             finally:
                 fcntl.flock(lock, fcntl.LOCK_UN)
                 launch.wait(timeout=8)
@@ -535,12 +551,12 @@ class SteamVrHelperTest(unittest.TestCase):
         state.mkdir(parents=True)
         active = state / 'active'
         active.write_text('owner')
+        self.signal_start_lock_attempt()
         with (state / 'start.lock').open('w') as lock:
             fcntl.flock(lock, fcntl.LOCK_EX)
             stop = subprocess.Popen(['sh', str(self.helper), 'stop'], env=self.environment)
             try:
-                with self.assertRaises(subprocess.TimeoutExpired):
-                    stop.wait(timeout=0.3)
+                self.wait_for_start_lock_attempt(stop)
                 self.assertTrue(active.exists())
             finally:
                 fcntl.flock(lock, fcntl.LOCK_UN)

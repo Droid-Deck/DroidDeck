@@ -258,13 +258,11 @@ start|start-quest|start-android-xr)
         flock -n 9 || exit 75
         # An existing server can still have the previous APK's clock readers mapped.
         if alive "$steamvr_processes"; then exit 75; fi
-    elif [ "$1" = start-quest ] || [ "${2:-}" = --wait ]; then
-        # The guest or Android has already consumed the library launch request.
-        flock -w 20 9 || {
-            echo "SteamVR remained busy" >&2
-            if [ "$1" = start-quest ]; then exit 76; fi
-            exit 75
-        }
+    elif [ "$1" = start-quest ]; then
+        # Only a lock timeout leaves the consumed library request eligible for another wait.
+        flock -w 20 -E 76 9 || exit $?
+    elif [ "${2:-}" = --wait ]; then
+        flock -w 20 9 || { echo "SteamVR remained busy" >&2; exit 75; }
     else
         flock -n 9 || { echo "SteamVR is busy; retry the launch" >&2; exit 75; }
     fi

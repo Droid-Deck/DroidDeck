@@ -62,23 +62,27 @@ object SteamVr {
 
     internal fun stopBefore(context: Context, requestedAtNs: Long): Boolean = runCatching {
         val session = SessionState.sessionId ?: return false
-        stopBefore(requestedAtNs) { request ->
+        stopBefore(requestedAtNs, {
+            context.assets.open("linuxfs/usr/local/bin/droiddeck-agent").bufferedReader().use { it.readText() }
+        }) { request ->
             if (SessionState.sessionId != session) return false
             AgentGuest.call(context, request, ACTION_TIMEOUT_MS, trusted = true)
         }
     }.getOrDefault(false)
 
-    internal inline fun stopBefore(requestedAtNs: Long, call: (JSONObject) -> JSONObject): Boolean {
+    internal inline fun stopBefore(requestedAtNs: Long, bundledAgent: () -> String, call: (JSONObject) -> JSONObject): Boolean {
         require(requestedAtNs > 0)
         val request = JSONObject().put("kind", "vr").put("action", "stop-before").put("requestedAtNs", requestedAtNs)
         val result = call(request)
         val error = result.optJSONObject("error")
-        // A partially staged update can leave the old agent in front of the ordered helper.
+        // Either guest file can be stale. Run the APK's ordering checks in the selected helper's environment.
         if (!result.optBoolean("ok") && error?.optString("code") == "INVALID_REQUEST" &&
             error.optString("message") == "vr action must be one of status, install, start, stop") {
-            val argv = JSONArray().put("sh").put("/usr/local/bin/droiddeck-steamvr")
-                .put("stop-before").put(requestedAtNs.toString())
-            return succeeded("stop-before", call(JSONObject().put("kind", "exec").put("argv", argv)))
+            val argv = JSONArray().put("python3").put("-I").put("-")
+                .put("--steamvr-stop-before").put(requestedAtNs.toString())
+            val fallback = JSONObject().put("kind", "exec").put("argv", argv)
+                .put("stdin", bundledAgent()).put("timeout", 36)
+            return succeeded("stop-before", call(fallback))
         }
         return succeeded("stop-before", result)
     }

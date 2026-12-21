@@ -1168,7 +1168,7 @@ VR_HELPER = "/usr/local/bin/droiddeck-steamvr"
 VR_ACTIONS = ("status", "install", "start", "start-quest", "start-android-xr", "stop", "stop-quest", "stop-android-xr", "stop-before", "stop-if-started")
 
 
-def legacy_runtime_predates(requested, proc=Path("/proc")):
+def legacy_runtime_predates(requested, proc=Path("/proc"), require_server=False):
     ticks = os.sysconf("SC_CLK_TCK")
     older_server = False
     later_compositor = False
@@ -1192,7 +1192,7 @@ def legacy_runtime_predates(requested, proc=Path("/proc")):
             later_compositor = True
         elif name == b"vrserver":
             older_server = True
-    return older_server or not later_compositor
+    return older_server or (not require_server and not later_compositor)
 
 
 def stop_legacy_runtime(helper, requested, timeout):
@@ -1213,18 +1213,27 @@ def stop_legacy_runtime(helper, requested, timeout):
                     return 75
                 time.sleep(min(0.05, remaining))
         # The legacy launcher touches active before forking, even when vrstartup is not yet visible.
+        require_server = False
         try:
             marked = (state / "active").stat().st_mtime_ns
         except FileNotFoundError:
             pass
         else:
             offset = time.time_ns() - time.clock_gettime_ns(time.CLOCK_BOOTTIME)
-            if marked >= requested + offset:
-                return 75
-        if not legacy_runtime_predates(requested):
+            # A clock rollback can put an existing marker in the future. Require boot-clock evidence.
+            require_server = marked >= requested + offset
+        if not legacy_runtime_predates(requested, require_server=require_server):
             return 75
         return subprocess.run(["sh", helper, "stop"], stdin=subprocess.DEVNULL, capture_output=True,
                               timeout=timeout, pass_fds=(lock.fileno(),)).returncode
+
+
+def report_pending_steamvr_restore():
+    backup = os.path.expanduser("~/.local/share/droiddeck/steamvr-quest-settings.json")
+    if os.path.isfile(backup):
+        log(f"SteamVR preference restore pending at {backup}. When SteamVR is idle, run "
+            "droiddeck-steamvr restore-settings. If the backup is invalid, preserve it and recover "
+            "a known-good copy from this installation before retrying.")
 
 
 def steamvr(req):
@@ -1276,6 +1285,8 @@ def steamvr(req):
         if action not in ("start", "start-android-xr", "start-quest"):
             raise
         return {"action": action, "exitCode": 124, "output": "SteamVR start timed out"}
+    if done.returncode not in (0, 75, 76) and action.startswith(("start", "stop")):
+        report_pending_steamvr_restore()
     out = done.stdout.decode("utf-8", "replace").strip()
     result = {"action": action, "exitCode": done.returncode, "output": out[-2000:]}
     if action == "status":
@@ -1599,6 +1610,13 @@ def ignore_profiler_signal():
 
 def main(argv):
     ignore_profiler_signal()
+    if argv and argv[0] == "--steamvr-stop-before":
+        if len(argv) != 2 or not re.fullmatch(r"[1-9][0-9]{0,18}", argv[1]):
+            return 2
+        try:
+            return steamvr({"action": "stop-before", "requestedAtNs": int(argv[1])})["exitCode"]
+        except (AgentError, OSError, subprocess.TimeoutExpired):
+            return 1
     if argv and argv[0] == "--cdp-inspector":
         if len(argv) != 4:
             print("usage: droiddeck-agent --cdp-inspector <inspector url> <seconds> <expression>", file=sys.stderr)
@@ -1714,6 +1732,7 @@ def main(argv):
             return 0 if steam_clear_pending_interstitial(Path(base) / "agent", argv[1]) else 1
         except (AgentError, OSError, ValueError):
             return 1
+    report_pending_steamvr_restore()
     serve(Path(base) / "agent", focus="--no-focus" not in argv)
     return 0
 

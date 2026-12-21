@@ -22,12 +22,15 @@ class XrSteamVrWatchTest {
         assertTrue(launch.needsCleanup)
     }
 
-    @Test fun onlyLockTimeoutRetriesTheSameQuestRequestOnce() {
-        for (result in XrStart.entries) {
+    @Test fun lockContentionRetainsTheQuestRequestUntilAdmissionOrCancellation() {
+        for (result in XrStart.entries.filterNot { it == XrStart.LOCK_TIMEOUT }) {
             var calls = 0
             val launch = QuestSteamVrLaunch()
-            assertEquals(result, launch.publish({ 100L }) { calls++; result })
-            assertEquals(if (result == XrStart.LOCK_TIMEOUT) 2 else 1, calls)
+            assertEquals(result, launch.publish({ 100L }) { requested ->
+                assertEquals(100L, requested)
+                if (++calls <= 3) XrStart.LOCK_TIMEOUT else result
+            })
+            assertEquals(4, calls)
             assertEquals(result.needsCleanup, launch.needsCleanup)
         }
     }
