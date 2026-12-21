@@ -222,6 +222,15 @@ static int elf_is_go(int fd, const struct ddnatv_phdr *ph, int n) {
             at = next;
         }
     }
+    // a Go program given its code in a segment of its own: that segment's header was the note's
+    // (go_programs.c go_append), and it ends in the code's trailer
+    for (int i = 0; i < n; i++) {
+        char magic[8];
+        if (ph[i].type != 1 /* PT_LOAD */ || ph[i].filesz < 64) continue;
+        if (pread(fd, magic, sizeof(magic), (off_t)(ph[i].offset + ph[i].filesz - 64)) == (ssize_t)sizeof(magic) &&
+            memcmp(magic, "CXGOEND1", 8) == 0)
+            return 1;
+    }
     return 0;
 }
 

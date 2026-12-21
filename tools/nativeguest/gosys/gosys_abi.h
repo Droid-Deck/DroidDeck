@@ -70,10 +70,16 @@ struct gosys_trailer {
     uint32_t text_index;         // their numbers in the program header table
     uint32_t rw_index;
     uint32_t text_orig_flags;
-    uint32_t reserved;
+    uint32_t placement;          // GOSYS_PLACED_*
     uint64_t site_file_off;      // the instruction that was replaced (a "svc #0")
-    uint64_t reserved2;
+    uint64_t orig_file_size;     // GOSYS_PLACED_APPENDED: the file's size before
 };
+
+// In the padding after a segment, which was made longer; or in a segment of its own added at the end of
+// the file, whose program header was the PT_NOTE's (the program header table as it was is kept right
+// after the trailer)
+#define GOSYS_PLACED_PADDING 0u
+#define GOSYS_PLACED_APPENDED 1u
 
 _Static_assert(sizeof(struct gosys_trailer) == 64, "the trailer is 64 bytes");
 _Static_assert(sizeof(struct gosys_hdr) % 16 == 0, "the header keeps the code after it aligned");

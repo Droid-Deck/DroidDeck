@@ -101,9 +101,9 @@ class NativeHookGoIdentityTest(unittest.TestCase):
     def tearDownClass(cls):
         cls.tmp.cleanup()
 
-    def prepare(self, program):
+    def prepare(self, program, **extra):
         env = {k: v for k, v in os.environ.items() if k not in ("LD_PRELOAD", "DDNATV_ROOT")}
-        hook_env = {"DDNATV_ROOT": str(self.root), "LD_PRELOAD": str(self.hook)}
+        hook_env = {"DDNATV_ROOT": str(self.root), "LD_PRELOAD": str(self.hook), **extra}
         if self.prefix:
             cmd = list(self.prefix) + [arg for key, value in hook_env.items() for arg in ("-E", f"{key}={value}")]
         else:
@@ -133,6 +133,41 @@ class NativeHookGoIdentityTest(unittest.TestCase):
             moved.rename(self.root)
         if os.getuid() != 0:
             self.assertEqual(away, before)
+
+    @staticmethod
+    def forget(program):
+        """Drops the hook's record of what it did to the program (a newer hook's code differs from it)."""
+        try:
+            os.removexattr(program, "user.ddnatv.seccomp")
+        except OSError:
+            pass
+
+    def test_a_go_program_without_room_for_the_code_is_given_back_whole(self):
+        program = self.root / "usr/bin/go-roomless"
+        shutil.copy2(self.static, program)
+        original = program.read_bytes()
+        times = program.stat().st_mtime_ns
+        self.assertTrue(self.prepare(program))
+        # this program's padding is smaller than the code: it went to a segment at the end of the file
+        self.assertGreater(program.stat().st_size, len(original))
+        self.assertEqual(program.stat().st_mtime_ns, times)
+        self.assertEqual(self.run_go(program), ["0", "0", "0", "true"])
+        patched = program.read_bytes()
+        # without the record of what was done, the program is looked at again and found as it should be
+        self.forget(program)
+        self.assertTrue(self.prepare(program))
+        self.assertEqual(program.read_bytes(), patched)
+        # code that differs (an older version's) is taken out and put in again
+        older = bytearray(patched)
+        older[patched.index(b"CXGOSYS1") + 512] ^= 0xff
+        program.write_bytes(bytes(older))
+        os.utime(program, ns=(times, times))
+        self.forget(program)
+        self.assertTrue(self.prepare(program))
+        self.assertEqual(program.read_bytes(), patched)
+        self.assertFalse(self.prepare(program, DDNATV_NO_GOSYS="1"))
+        self.assertEqual(program.read_bytes(), original)
+        self.assertEqual(program.stat().st_mtime_ns, times)
 
     def test_static_go_program_sees_the_session_identity(self):
         self.check_identity(self.static)
