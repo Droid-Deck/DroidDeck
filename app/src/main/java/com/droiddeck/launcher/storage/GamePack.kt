@@ -20,6 +20,7 @@ import java.io.OutputStream
 import java.nio.file.Files
 import java.nio.file.LinkOption
 import java.nio.file.StandardCopyOption
+import java.nio.file.attribute.PosixFilePermission
 
 /**
  * Packs an installed game's files into one zstd tar inside its own folder, and back. Folders and launch executables stay
@@ -49,7 +50,7 @@ object GamePack {
 
     private enum class Kind { PACK, STAY, NATIVE_ARM }
 
-    private class Item(val file: File, val rel: String, val size: Long, val executable: Boolean, val mtime: Long) {
+    private class Item(val file: File, val rel: String, val size: Long, val mode: Int, val mtime: Long) {
         fun unchanged() = file.length() == size && file.lastModified() == mtime
     }
 
@@ -106,7 +107,7 @@ object GamePack {
                     Files.isSymbolicLink(path) -> runCatching { linked.add(path.toRealPath()) }
                     Files.isDirectory(path, LinkOption.NOFOLLOW_LINKS) -> visit(f, "$rel/")
                     Files.isRegularFile(path, LinkOption.NOFOLLOW_LINKS) -> when (kind(f)) {
-                        Kind.PACK -> out += Item(f, rel, f.length(), f.canExecute(), f.lastModified())
+                        Kind.PACK -> out += Item(f, rel, f.length(), modeOf(f), f.lastModified())
                         Kind.NATIVE_ARM -> nativeArm = true
                         Kind.STAY -> Unit
                     }
@@ -147,7 +148,7 @@ object GamePack {
                     if (cancelled()) throw InterruptedIOException("cancelled")
                     tar.putArchiveEntry(TarArchiveEntry(item.rel).apply {
                         size = item.size
-                        mode = if (item.executable) 0x81ed else 0x81a4
+                        mode = 0x8000 or item.mode
                         setModTime(item.mtime)
                     })
                     FileInputStream(item.file).use { input ->
@@ -232,7 +233,7 @@ object GamePack {
                 try {
                     FileOutputStream(tmp).use { out -> copy(tar, out, buf) { r -> done += r } }
                     tmp.setLastModified(e.modTime.time)
-                    if (e.mode and 0x49 != 0) tmp.setExecutable(true, false)
+                    restoreMode(tmp, e.mode)
                     Files.move(tmp.toPath(), path, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE)
                 } finally {
                     tmp.delete()
@@ -244,6 +245,21 @@ object GamePack {
         archive.delete()
         File(dir, INFO).delete()
         return true
+    }
+
+    private fun modeOf(file: File): Int = runCatching {
+        Files.getPosixFilePermissions(file.toPath()).sumOf { 0x100 shr it.ordinal }
+    }.getOrElse { if (file.canExecute()) 0x1ed else 0x1a4 }
+
+    /**
+     * The mode the file was packed with, always readable and writable by its owner. A volume without POSIX modes, such
+     * as an SD card, only gets the exec bit.
+     */
+    private fun restoreMode(file: File, mode: Int) {
+        val perms = PosixFilePermission.entries.filterIndexed { i, _ -> (mode or 0x180) and (0x100 shr i) != 0 }.toSet()
+        if (runCatching { Files.setPosixFilePermissions(file.toPath(), perms) }.isFailure && mode and 0x49 != 0) {
+            file.setExecutable(true, false)
+        }
     }
 
     private inline fun copy(input: InputStream, out: OutputStream, buf: ByteArray, counted: (Int) -> Unit) {

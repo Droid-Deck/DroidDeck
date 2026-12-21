@@ -63,6 +63,17 @@ class GamePackTest {
     }
 
     @Test
+    fun filesComeBackWithTheModeTheyHad() {
+        val dir = game()
+        val bin = File(dir, "data/a.bin").toPath()
+        val modes = runCatching { java.nio.file.Files.setPosixFilePermissions(bin, java.nio.file.attribute.PosixFilePermissions.fromString("rwx------")) }
+        org.junit.Assume.assumeTrue(modes.isSuccess)
+        GamePack.pack(dir, "100")
+        assertTrue(GamePack.unpack(dir, "100"))
+        assertEquals("rwx------", java.nio.file.attribute.PosixFilePermissions.toString(java.nio.file.Files.getPosixFilePermissions(bin)))
+    }
+
+    @Test
     fun aGameFileWithTheStagingNameIsPackedAndRestored() {
         val dir = game()
         File(dir, "data/.droiddeck-unpack.tmp").writeText("mod")
