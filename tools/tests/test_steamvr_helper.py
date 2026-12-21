@@ -41,7 +41,6 @@ class SteamVrHelperTest(unittest.TestCase):
         self.executable(self.commands / 'pgrep', 'exit 1')
         self.executable(self.commands / 'sleep', 'exit 0')
         self.executable(self.commands / 'xset', 'exit 0')
-        self.executable(self.commands / 'setsid', 'exec "$@"')
         self.executable(self.driver / 'xr-display-mode', 'echo 3360x1760@120')
         self.executable(self.steamvr / 'bin/linuxarm64/vrstartup',
                         'echo "display=${DROIDDECK_VR_DISPLAY_MODE:-unset}"')
@@ -114,8 +113,34 @@ class SteamVrHelperTest(unittest.TestCase):
         self.assertFalse(backup.exists())
         self.assertFalse(active.exists())
 
-    def test_xr_launch_waits_for_exec(self):
+    def test_xr_rejects_surviving_helpers_before_replacing_owner(self):
+        self.assertEqual(0, self.xr('start', 'owner').returncode)
+        active = self.runtime / 'droiddeck-steamvr/active'
+        for helper in ('vrdashboard', 'vrwebhelper', 'vrmonitor'):
+            self.executable(self.commands / 'pgrep', f'case "$2" in *{helper}*) echo "$PPID";; esac')
+            self.assertEqual(75, self.xr('start', 'next').returncode)
+            self.assertEqual('owner', active.read_text().strip())
+
+    def test_fresh_xr_start_restores_preferences_before_replacing_owner(self):
+        self.environment['DROIDDECK_VR_PRESENT'] = 'questwsi'
+        self.assertEqual(0, self.xr('start', 'owner').returncode)
+        active = self.runtime / 'droiddeck-steamvr/active'
+        backup = self.home / '.local/share/droiddeck/steamvr-quest-settings.json'
+        original = backup.read_bytes()
+        backup.write_text('{')
+        del self.environment['DROIDDECK_VR_PRESENT']
+        self.assertNotEqual(0, self.xr('start', 'next').returncode)
+        self.assertEqual('owner', active.read_text().strip())
+        backup.write_bytes(original)
+        self.assertEqual(0, self.xr('start', 'next').returncode)
+        self.assertFalse(backup.exists())
+        self.assertEqual('next', active.read_text().strip())
+
+    def test_launch_waits_for_exec(self):
         (self.steamvr / 'bin/linuxarm64/vrstartup').write_text('#!/missing/interpreter\n')
+        ordinary = subprocess.run(['sh', str(self.helper), 'start'], env=self.environment,
+                                  capture_output=True, timeout=8)
+        self.assertNotEqual(0, ordinary.returncode)
         self.assertNotEqual(0, self.xr('start', 'owner').returncode)
         self.assertEqual(0, self.xr('stop', 'owner').returncode)
 

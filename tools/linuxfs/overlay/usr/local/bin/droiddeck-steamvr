@@ -24,6 +24,7 @@ alive() {
     return 1
 }
 running() { alive vrserver; }
+steamvr_processes='vrserver|vrcompositor|vrstartup|vrdashboard|vrwebhelper|vrmonitor'
 installed() { [ -x "$steamvr/bin/linuxarm64/vrstartup" ]; }
 quest_settings() {
     backup=$HOME/.local/share/droiddeck/steamvr-quest-settings.json
@@ -73,7 +74,7 @@ unregister() {
 
 unregister_if_idle() (
     flock -n 9 || exit 0
-    if alive 'vrserver|vrstartup|vrcompositor'; then exit 0; fi
+    if alive "$steamvr_processes"; then exit 0; fi
     if [ -f "$state/active" ]; then
         [ -n "$(find "$state/active" -mmin +2 2>/dev/null)" ] || exit 0
         # An XR owner can still retry preference restoration after the runtime goes idle.
@@ -85,7 +86,7 @@ unregister_if_idle() (
 clear_idle_ipc() {
     # A SteamVR process killed while holding the IPC mutex in this file leaves it locked, and the next vrserver
     # gives up on it ("failed to acquire SysMgrMutex"), so the headset shows an empty void.
-    alive 'vrserver|vrcompositor|vrstartup|vrdashboard|vrwebhelper' || rm -f /dev/shm/u*-ValveIPCSharedObj-SteamVR
+    alive "$steamvr_processes" || rm -f /dev/shm/u*-ValveIPCSharedObj-SteamVR
 }
 
 stop() {
@@ -94,10 +95,10 @@ stop() {
     done
     for p in $(pgrep -f "$steamvr/bin/linuxarm64/vrcompositor-launcher"); do kill "$p" 2>/dev/null; done
     attempts=0
-    while alive 'vrserver|vrcompositor|vrstartup'; do
+    while alive "$steamvr_processes"; do
         attempts=$((attempts + 1))
         if [ "$attempts" = 10 ]; then
-            for p in $(pgrep -x 'vrserver|vrcompositor|vrstartup'); do kill -KILL "$p" 2>/dev/null; done
+            for p in $(pgrep -x "$steamvr_processes"); do kill -KILL "$p" 2>/dev/null; done
         fi
         [ "$attempts" -lt 20 ] || { echo 'SteamVR did not stop; preferences remain backed up' >&2; return 1; }
         sleep 0.1
@@ -171,13 +172,14 @@ start|start-android-xr)
         [ -n "${2:-}" ] || exit 1
         flock -n 9 || exit 75
         # An existing server can still have the previous APK's clock readers mapped.
-        if alive 'vrserver|vrstartup|vrcompositor'; then exit 75; fi
+        if alive "$steamvr_processes"; then exit 75; fi
     else
         flock -n 9 || { echo "SteamVR start already in progress"; exit 0; }
     fi
     installed || { echo "SteamVR is not installed (droiddeck-steamvr install)"; exit 1; }
     [ -f "$driver/bin/linuxarm64/driver_droiddeck.so" ] || { echo "the Cardboard driver is missing from $driver"; exit 1; }
     if [ "$1" = start-android-xr ]; then
+        quest_settings restore || exit 1
         clear_idle_ipc
         printf '%s\n' "$2" > "$state/active" || exit 1
     else
@@ -306,13 +308,9 @@ JSON
     cd "$steamvr/bin/linuxarm64" || exit 1
     startup_log=$logs/droiddeck-vrstartup.log
     ln -sf "$startup_log" "$state/vrstartup.log"
-    if [ "$1" = start-android-xr ]; then
-        # Keep the start lock until exec makes vrstartup visible to stop.
-        python3 -c 'import subprocess
+    # Keep the start lock until exec makes vrstartup visible to stop.
+    python3 -I -c 'import subprocess
 subprocess.Popen(["./vrstartup"], start_new_session=True)' 8>&- 9>&- > "$startup_log" 2>&1 < /dev/null || exit 1
-    else
-        setsid ./vrstartup 8>&- 9>&- > "$startup_log" 2>&1 < /dev/null &
-    fi
     startup_handed_off=1
     echo "SteamVR starting; logs in $logs and $state/vrstartup.log"
     ;;
