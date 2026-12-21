@@ -68,6 +68,8 @@
     <string name="lsfg_npu_hud_hold_hint">Melindungi elemen HUD statik daripada herotan menggunakan model neural BacterIA pada NPU.</string>
     <string name="lsfg_flow_scale">Skala aliran %1$d%%</string>
     <string name="lsfg_flow_scale_hint">Digunakan untuk semua permainan. Nilai lebih tinggi memaparkan kurang artifak dan menggunakan lebih banyak GPU</string>
+    <string name="lsfg_model_hint">Model penjanaan bingkai terbaharu Lossless Scaling, dengan kurang bayangan dalam pergerakan pantas. Digunakan untuk semua permainan. Berjalan pada GPU sahaja.</string>
+    <string name="lsfg_model_needs_update">Memerlukan Lossless Scaling 3.3 atau lebih baharu. Kemas kininya dalam Steam.</string>
     <string name="hud_fg_unsupported">%1$s: tidak disokong</string>
     <string name="hud_fg_failed">%1$s: enjin gagal</string>
     <string name="hud_fg_needs_lossless">%1$s: memerlukan Lossless Scaling</string>
@@ -3225,6 +3227,7 @@
     <string name="load_starting_steam_x64">Memulakan Steam x86-64</string>
     <string name="storage_game_x64">%1$s · x86-64</string>
     <string name="storage_tool_x64_client">Digunakan oleh klien Steam x86-64</string>
+    <string name="storage_tool_steamvr">Dimuat turun semula, kira-kira 570 MB, apabila anda memulakan SteamVR</string>
     <string name="storage_uninstall_in_x64">Salinan ini berada dalam klien Steam x86-64. Pilih x86-64 di bawah Klien Steam, kemudian nyahpasangnya di sini.</string>
     <string name="storage_uninstall_in_arm64">Salinan ini berada dalam klien Steam ARM64. Pilih ARM64 di bawah Klien Steam, kemudian nyahpasangnya di sini.</string>
     <string name="drawer_page_glasses">Cermin mata</string>
@@ -3427,6 +3430,11 @@
     <string name="storage_default_hint">Pemasangan kedai baharu pergi ke lokasi yang dipilih. Permainan sedia ada kekal di tempatnya. Pustaka Steam mengekalkan tetapan sendiri.</string>
     <string name="storage_shared_mount">Storan telefon dalam Linux</string>
     <string name="storage_shared_mount_hint">Melekapkan storan dalaman telefon anda di /root/Storage. Apabila dimatikan, hanya folder permainan yang anda tambah dari situ dilekapkan. Kad SD tidak terjejas. Berkuat kuasa pada sesi seterusnya.</string>
+    <string name="storage_proton_card">Kekalkan Proton pada kad SD</string>
+    <string name="storage_proton_card_hint">Mengalihkan fail Windows DroidDeck-Proton ke kad, kira-kira 1.7 GB setiap versi. Permainan bermula beberapa saat lebih perlahan dan memerlukan kad dimasukkan.</string>
+    <string name="storage_proton_card_moving">Mengalih Proton… %1$d%%</string>
+    <string name="storage_proton_card_no_space">Ruang kosong tidak mencukupi: mengalih Proton memerlukan kira-kira %1$s</string>
+    <string name="storage_proton_card_missing">DroidDeck-Proton menyimpan fail pada kad SD yang tidak dimasukkan. Masukkan kad itu, atau matikan Kekalkan Proton pada kad SD dalam Storan.</string>
     <string name="storage_default_ask">Tanya setiap kali</string>
     <string name="storage_default_ask_detail">Pilih destinasi bagi setiap pemasangan</string>
     <string name="storage_default_internal">Storan dalaman</string>
@@ -3503,6 +3511,7 @@
     <string name="storage_remove">Alih keluar</string>
     <string name="storage_remove_title">Alih keluar %1$s?</string>
     <string name="storage_remove_body">Mengosongkan %1$s. Steam akan memuat turunnya semula jika ada permainan memerlukannya.</string>
+    <string name="storage_remove_body_steamvr">Mengosongkan %1$s.</string>
     <string name="storage_tool_fex_runtime">Diperlukan untuk permainan Linux x86 (FEX)</string>
     <string name="storage_tool_arm_runtime">Diperlukan untuk Proton ARM64</string>
     <string name="storage_tool_redist">Pemasangan VC++ dan DirectX yang diperlukan permainan</string>

@@ -68,6 +68,8 @@
     <string name="lsfg_npu_hud_hold_hint">Προστατεύει τα στατικά στοιχεία του HUD από παραμόρφωση με το νευρωνικό μοντέλο BacterIA στην NPU.</string>
     <string name="lsfg_flow_scale">Κλίμακα ροής %1$d%%</string>
     <string name="lsfg_flow_scale_hint">Ισχύει για όλα τα παιχνίδια. Υψηλότερη τιμή δίνει λιγότερα σφάλματα εικόνας και χρησιμοποιεί περισσότερη GPU</string>
+    <string name="lsfg_model_hint">Το νεότερο μοντέλο δημιουργίας καρέ του Lossless Scaling, με λιγότερο ghosting στη γρήγορη κίνηση. Ισχύει για όλα τα παιχνίδια. Εκτελείται μόνο στη GPU.</string>
+    <string name="lsfg_model_needs_update">Απαιτεί Lossless Scaling 3.3 ή νεότερο. Ενημερώστε το στο Steam.</string>
     <string name="hud_fg_unsupported">%1$s: μη υποστηριζόμενο</string>
     <string name="hud_fg_failed">%1$s: αποτυχία μηχανής</string>
     <string name="hud_fg_needs_lossless">%1$s: απαιτεί το Lossless Scaling</string>
@@ -3255,6 +3257,7 @@
     <string name="load_starting_steam_x64">Εκκίνηση του Steam x86-64</string>
     <string name="storage_game_x64">%1$s · x86-64</string>
     <string name="storage_tool_x64_client">Χρησιμοποιείται από τον πελάτη Steam x86-64</string>
+    <string name="storage_tool_steamvr">Κατεβαίνει ξανά, περίπου 570 MB, όταν ξεκινάτε το SteamVR</string>
     <string name="storage_uninstall_in_x64">Αυτό το αντίγραφο βρίσκεται στον πελάτη Steam x86-64. Επιλέξτε x86-64 στο «Πελάτης Steam» και, στη συνέχεια, απεγκαταστήστε το εδώ.</string>
     <string name="storage_uninstall_in_arm64">Αυτό το αντίγραφο βρίσκεται στον πελάτη Steam ARM64. Επιλέξτε ARM64 στο «Πελάτης Steam» και, στη συνέχεια, απεγκαταστήστε το εδώ.</string>
     <string name="drawer_page_glasses">Γυαλιά</string>
@@ -3457,6 +3460,11 @@
     <string name="storage_default_hint">Οι νέες εγκαταστάσεις από καταστήματα πηγαίνουν στην επιλεγμένη τοποθεσία. Τα υπάρχοντα παιχνίδια μένουν όπου είναι. Οι βιβλιοθήκες Steam διατηρούν τη δική τους ρύθμιση.</string>
     <string name="storage_shared_mount">Αποθηκευτικός χώρος τηλεφώνου στο Linux</string>
     <string name="storage_shared_mount_hint">Προσαρτά τον εσωτερικό χώρο αποθήκευσης του τηλεφώνου σας στο /root/Storage. Όταν είναι απενεργοποιημένο, προσαρτώνται μόνο οι φάκελοι παιχνιδιών που προσθέσατε από αυτόν. Οι κάρτες SD δεν επηρεάζονται. Ισχύει από την επόμενη συνεδρία.</string>
+    <string name="storage_proton_card">Διατήρηση του Proton στην κάρτα SD</string>
+    <string name="storage_proton_card_hint">Μετακινεί τα αρχεία των Windows του DroidDeck-Proton στην κάρτα, περίπου 1,7 GB ανά έκδοση. Τα παιχνίδια ξεκινούν λίγα δευτερόλεπτα πιο αργά και χρειάζονται την κάρτα τοποθετημένη.</string>
+    <string name="storage_proton_card_moving">Μετακίνηση του Proton… %1$d%%</string>
+    <string name="storage_proton_card_no_space">Δεν υπάρχει αρκετός ελεύθερος χώρος: η μετακίνηση του Proton χρειάζεται περίπου %1$s</string>
+    <string name="storage_proton_card_missing">Το DroidDeck-Proton διατηρεί αρχεία σε κάρτα SD που δεν είναι τοποθετημένη. Τοποθετήστε την ή απενεργοποιήστε το «Διατήρηση του Proton στην κάρτα SD» στον αποθηκευτικό χώρο.</string>
     <string name="storage_default_ask">Ερώτηση κάθε φορά</string>
     <string name="storage_default_ask_detail">Επιλογή προορισμού για κάθε εγκατάσταση</string>
     <string name="storage_default_internal">Εσωτερικός αποθηκευτικός χώρος</string>
@@ -3533,6 +3541,7 @@
     <string name="storage_remove">Αφαίρεση</string>
     <string name="storage_remove_title">Αφαίρεση του %1$s;</string>
     <string name="storage_remove_body">Ελευθερώνει %1$s. Το Steam θα το ξανακατεβάσει αν το χρειαστεί κάποιο παιχνίδι.</string>
+    <string name="storage_remove_body_steamvr">Ελευθερώνει %1$s.</string>
     <string name="storage_tool_fex_runtime">Απαραίτητο για παιχνίδια Linux x86 (FEX)</string>
     <string name="storage_tool_arm_runtime">Απαραίτητο για Proton ARM64</string>
     <string name="storage_tool_redist">Εγκαταστάσεις VC++ και DirectX που χρειάζονται τα παιχνίδια</string>

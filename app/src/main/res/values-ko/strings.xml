@@ -68,6 +68,8 @@
     <string name="lsfg_npu_hud_hold_hint">NPU의 BacterIA 신경망 모델을 사용해 고정된 HUD 요소가 왜곡되지 않도록 보호합니다.</string>
     <string name="lsfg_flow_scale">플로우 스케일 %1$d%%</string>
     <string name="lsfg_flow_scale_hint">모든 게임에 적용됩니다. 높을수록 아티팩트가 줄고 GPU 사용량이 늘어납니다</string>
+    <string name="lsfg_model_hint">Lossless Scaling의 새로운 프레임 생성 모델로, 빠른 움직임에서 잔상이 적습니다. 모든 게임에 적용됩니다. GPU에서만 실행됩니다.</string>
+    <string name="lsfg_model_needs_update">Lossless Scaling 3.3 이상이 필요합니다. Steam에서 업데이트하세요.</string>
     <string name="hud_fg_unsupported">%1$s: 지원되지 않음</string>
     <string name="hud_fg_failed">%1$s: 엔진 실패</string>
     <string name="hud_fg_needs_lossless">%1$s: Lossless Scaling 필요</string>
@@ -3225,6 +3227,7 @@
     <string name="load_starting_steam_x64">Steam x86-64 시작 중</string>
     <string name="storage_game_x64">%1$s · x86-64</string>
     <string name="storage_tool_x64_client">x86-64 Steam 클라이언트에서 사용</string>
+    <string name="storage_tool_steamvr">SteamVR을 시작하면 다시 다운로드됩니다(약 570MB)</string>
     <string name="storage_uninstall_in_x64">이 사본은 x86-64 Steam 클라이언트에 있습니다. Steam 클라이언트에서 x86-64를 선택한 다음 여기에서 제거하세요.</string>
     <string name="storage_uninstall_in_arm64">이 사본은 ARM64 Steam 클라이언트에 있습니다. Steam 클라이언트에서 ARM64를 선택한 다음 여기에서 제거하세요.</string>
     <string name="drawer_page_glasses">안경</string>
@@ -3427,6 +3430,11 @@
     <string name="storage_default_hint">새 스토어 설치는 선택한 위치에 저장됩니다. 기존 게임은 그대로 유지됩니다. Steam 라이브러리는 자체 설정을 따릅니다.</string>
     <string name="storage_shared_mount">Linux에서 휴대폰 저장소</string>
     <string name="storage_shared_mount_hint">휴대폰 내부 저장소를 /root/Storage에 마운트합니다. 끄면 그곳에서 추가한 게임 폴더만 마운트됩니다. SD 카드에는 영향이 없습니다. 다음 세션부터 적용됩니다.</string>
+    <string name="storage_proton_card">Proton을 SD 카드에 유지</string>
+    <string name="storage_proton_card_hint">DroidDeck-Proton의 Windows 파일을 카드로 옮깁니다. 버전당 약 1.7 GB입니다. 게임 시작이 몇 초 느려지며 카드가 꽂혀 있어야 합니다.</string>
+    <string name="storage_proton_card_moving">Proton 이동 중… %1$d%%</string>
+    <string name="storage_proton_card_no_space">여유 공간이 부족합니다. Proton을 옮기려면 약 %1$s가 필요합니다</string>
+    <string name="storage_proton_card_missing">DroidDeck-Proton은 꽂혀 있지 않은 SD 카드에 파일을 보관합니다. 카드를 꽂거나 저장 공간에서 “Proton을 SD 카드에 유지”를 끄세요.</string>
     <string name="storage_default_ask">매번 묻기</string>
     <string name="storage_default_ask_detail">설치할 때마다 위치 선택</string>
     <string name="storage_default_internal">내부 저장소</string>
@@ -3503,6 +3511,7 @@
     <string name="storage_remove">제거</string>
     <string name="storage_remove_title">%1$s 제거할까요?</string>
     <string name="storage_remove_body">%1$s이 확보됩니다. 나중에 게임이 필요로 하면 Steam이 다시 내려받습니다.</string>
+    <string name="storage_remove_body_steamvr">%1$s를 확보합니다.</string>
     <string name="storage_tool_fex_runtime">Linux x86 게임에 필요(FEX)</string>
     <string name="storage_tool_arm_runtime">ARM64 Proton에 필요</string>
     <string name="storage_tool_redist">게임이 요청한 VC++ 및 DirectX 설치 관리자</string>

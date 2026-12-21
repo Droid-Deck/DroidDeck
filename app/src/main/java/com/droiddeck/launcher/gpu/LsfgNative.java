@@ -18,6 +18,7 @@ final class LsfgNative {
     static native int nativeValidateDll(String dllPath);
     static native int nativeBuildCache(String dllPath, String cachePath, boolean preferFp16);
     static native int nativeCacheVariant(String cachePath);
+    static native boolean nativeCacheHasLsfg4(String cachePath);
     static native String nativeStatusName(int status);
     static native String nativeVariantName(int variant);
     static native int nativeNpuStatus(String dspDir, String paramsDir, String[] detail);

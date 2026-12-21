@@ -38,6 +38,11 @@ Java_com_droiddeck_launcher_gpu_LsfgNative_nativeCacheVariant(JNIEnv* env, jclas
     return (jint)variant;
 }
 
+extern "C" JNIEXPORT jboolean JNICALL
+Java_com_droiddeck_launcher_gpu_LsfgNative_nativeCacheHasLsfg4(JNIEnv* env, jclass, jstring cachePath) {
+    return lsfg::cacheHasLsfg4(toStdString(env, cachePath)) ? JNI_TRUE : JNI_FALSE;
+}
+
 extern "C" JNIEXPORT jstring JNICALL
 Java_com_droiddeck_launcher_gpu_LsfgNative_nativeStatusName(JNIEnv* env, jclass, jint status) {
     return env->NewStringUTF(lsfg::statusName((lsfg::DllStatus)status));

@@ -68,6 +68,8 @@
     <string name="lsfg_npu_hud_hold_hint">Protejează elementele statice ale HUD împotriva distorsionării folosind modelul neuronal BacterIA pe NPU.</string>
     <string name="lsfg_flow_scale">Scara fluxului %1$d%%</string>
     <string name="lsfg_flow_scale_hint">Se aplică tuturor jocurilor. O valoare mai mare afișează mai puține artefacte și folosește mai mult GPU</string>
+    <string name="lsfg_model_hint">Modelul mai nou de generare a cadrelor din Lossless Scaling, cu mai puține imagini fantomă la mișcări rapide. Se aplică tuturor jocurilor. Rulează doar pe GPU.</string>
+    <string name="lsfg_model_needs_update">Necesită Lossless Scaling 3.3 sau o versiune mai nouă. Actualizează-l în Steam.</string>
     <string name="hud_fg_unsupported">%1$s: neacceptat</string>
     <string name="hud_fg_failed">%1$s: motor eșuat</string>
     <string name="hud_fg_needs_lossless">%1$s: necesită Lossless Scaling</string>
@@ -3286,6 +3288,7 @@
     <string name="load_starting_steam_x64">Se pornește Steam x86-64</string>
     <string name="storage_game_x64">%1$s · x86-64</string>
     <string name="storage_tool_x64_client">Folosit de clientul Steam x86-64</string>
+    <string name="storage_tool_steamvr">Se descarcă din nou, aproximativ 570 MB, când pornești SteamVR</string>
     <string name="storage_uninstall_in_x64">Această copie este în clientul Steam x86-64. Alege x86-64 la Client Steam, apoi dezinstaleaz-o aici.</string>
     <string name="storage_uninstall_in_arm64">Această copie este în clientul Steam ARM64. Alege ARM64 la Client Steam, apoi dezinstaleaz-o aici.</string>
     <string name="drawer_page_glasses">Ochelari</string>
@@ -3488,6 +3491,11 @@
     <string name="storage_default_hint">Instalările noi din magazine merg în locația selectată. Jocurile existente rămân unde sunt. Bibliotecile Steam își păstrează propria setare.</string>
     <string name="storage_shared_mount">Stocarea telefonului în Linux</string>
     <string name="storage_shared_mount_hint">Montează stocarea internă a telefonului în /root/Storage. Când este dezactivat, se montează doar folderele de jocuri pe care le-ați adăugat de acolo. Cardurile SD nu sunt afectate. Se aplică din următoarea sesiune.</string>
+    <string name="storage_proton_card">Păstrează Proton pe cardul SD</string>
+    <string name="storage_proton_card_hint">Mută fișierele Windows ale DroidDeck-Proton pe card, circa 1,7 GB per versiune. Jocurile pornesc cu câteva secunde mai lent și au nevoie de cardul introdus.</string>
+    <string name="storage_proton_card_moving">Se mută Proton… %1$d%%</string>
+    <string name="storage_proton_card_no_space">Spațiu liber insuficient: mutarea Proton necesită aproximativ %1$s</string>
+    <string name="storage_proton_card_missing">DroidDeck-Proton păstrează fișiere pe un card SD care nu este introdus. Introduceți cardul sau dezactivați Păstrează Proton pe cardul SD din Stocare.</string>
     <string name="storage_default_ask">Întreabă de fiecare dată</string>
     <string name="storage_default_ask_detail">Alege o destinație pentru fiecare instalare</string>
     <string name="storage_default_internal">Stocare internă</string>
@@ -3564,6 +3572,7 @@
     <string name="storage_remove">Elimină</string>
     <string name="storage_remove_title">Elimini %1$s?</string>
     <string name="storage_remove_body">Eliberează %1$s. Steam îl va descărca din nou dacă un joc are nevoie.</string>
+    <string name="storage_remove_body_steamvr">Eliberează %1$s.</string>
     <string name="storage_tool_fex_runtime">Necesar pentru jocurile Linux x86 (FEX)</string>
     <string name="storage_tool_arm_runtime">Necesar pentru Proton ARM64</string>
     <string name="storage_tool_redist">Instalări VC++ și DirectX cerute de jocuri</string>

@@ -68,6 +68,8 @@
     <string name="lsfg_npu_hud_hold_hint">Melindungi elemen HUD statis dari distorsi menggunakan model neural BacterIA di NPU.</string>
     <string name="lsfg_flow_scale">Skala aliran %1$d%%</string>
     <string name="lsfg_flow_scale_hint">Berlaku untuk semua game. Nilai lebih tinggi menampilkan lebih sedikit artefak dan memakai lebih banyak GPU</string>
+    <string name="lsfg_model_hint">Model pembuatan frame terbaru dari Lossless Scaling, dengan ghosting lebih sedikit pada gerakan cepat. Berlaku untuk semua game. Hanya berjalan di GPU.</string>
+    <string name="lsfg_model_needs_update">Memerlukan Lossless Scaling 3.3 atau yang lebih baru. Perbarui di Steam.</string>
     <string name="hud_fg_unsupported">%1$s: tidak didukung</string>
     <string name="hud_fg_failed">%1$s: mesin gagal</string>
     <string name="hud_fg_needs_lossless">%1$s: memerlukan Lossless Scaling</string>
@@ -3226,6 +3228,7 @@
     <string name="load_starting_steam_x64">Memulai Steam x86-64</string>
     <string name="storage_game_x64">%1$s · x86-64</string>
     <string name="storage_tool_x64_client">Digunakan oleh klien Steam x86-64</string>
+    <string name="storage_tool_steamvr">Diunduh lagi, sekitar 570 MB, saat Anda memulai SteamVR</string>
     <string name="storage_uninstall_in_x64">Salinan ini ada di klien Steam x86-64. Pilih x86-64 di Klien Steam, lalu hapus instalasinya di sini.</string>
     <string name="storage_uninstall_in_arm64">Salinan ini ada di klien Steam ARM64. Pilih ARM64 di Klien Steam, lalu hapus instalasinya di sini.</string>
     <string name="drawer_page_glasses">Kacamata</string>
@@ -3428,6 +3431,11 @@
     <string name="storage_default_hint">Instalasi toko baru akan disimpan di lokasi yang dipilih. Game yang sudah ada tetap di lokasinya. Library Steam memakai pengaturannya sendiri.</string>
     <string name="storage_shared_mount">Penyimpanan ponsel di Linux</string>
     <string name="storage_shared_mount_hint">Memasang penyimpanan internal ponsel Anda di /root/Storage. Jika nonaktif, hanya folder game yang Anda tambahkan dari sana yang dipasang. Kartu SD tidak terpengaruh. Berlaku pada sesi berikutnya.</string>
+    <string name="storage_proton_card">Simpan Proton di kartu SD</string>
+    <string name="storage_proton_card_hint">Memindahkan file Windows DroidDeck-Proton ke kartu, sekitar 1,7 GB per versi. Game membutuhkan waktu beberapa detik lebih lama untuk mulai dan kartu harus terpasang.</string>
+    <string name="storage_proton_card_moving">Memindahkan Proton… %1$d%%</string>
+    <string name="storage_proton_card_no_space">Ruang kosong tidak cukup: memindahkan Proton membutuhkan sekitar %1$s</string>
+    <string name="storage_proton_card_missing">DroidDeck-Proton menyimpan file di kartu SD yang tidak terpasang. Pasang kartunya, atau matikan Simpan Proton di kartu SD di Penyimpanan.</string>
     <string name="storage_default_ask">Tanyakan setiap kali</string>
     <string name="storage_default_ask_detail">Pilih target untuk setiap instalasi</string>
     <string name="storage_default_internal">Penyimpanan internal</string>
@@ -3504,6 +3512,7 @@
     <string name="storage_remove">Hapus</string>
     <string name="storage_remove_title">Hapus %1$s?</string>
     <string name="storage_remove_body">Mengosongkan %1$s. Steam akan mengunduhnya lagi jika ada gim yang membutuhkan.</string>
+    <string name="storage_remove_body_steamvr">Mengosongkan %1$s.</string>
     <string name="storage_tool_fex_runtime">Diperlukan untuk gim Linux x86 (FEX)</string>
     <string name="storage_tool_arm_runtime">Diperlukan untuk Proton ARM64</string>
     <string name="storage_tool_redist">Instalan VC++ dan DirectX yang dibutuhkan gim</string>

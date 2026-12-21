@@ -304,7 +304,7 @@ static int post_delayed(int thread, dd_cef_task *task, int64_t delay_ms) {
   int64_t now = now_ns();
   pthread_mutex_lock(&lock);
   st_ticks++;
-  if (!held) {
+  if (!held && now - __atomic_load_n(&last_activity_ns, __ATOMIC_SEQ_CST) >= idle_after_ns) {
     __atomic_store_n(&holding, 1, __ATOMIC_SEQ_CST);
     if (now - __atomic_load_n(&last_activity_ns, __ATOMIC_SEQ_CST) >= idle_after_ns) {
       held = task;

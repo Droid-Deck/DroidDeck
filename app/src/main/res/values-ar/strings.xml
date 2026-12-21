@@ -68,6 +68,8 @@
     <string name="lsfg_npu_hud_hold_hint">يحمي عناصر HUD الثابتة من التشوّه باستخدام نموذج BacterIA العصبي على وحدة NPU.</string>
     <string name="lsfg_flow_scale">مقياس التدفق %1$d%%</string>
     <string name="lsfg_flow_scale_hint">ينطبق على جميع الألعاب. القيمة الأعلى تعرض تشوهات أقل وتستهلك المزيد من وحدة معالجة الرسومات</string>
+    <string name="lsfg_model_hint">نموذج توليد الإطارات الأحدث من Lossless Scaling، مع تشويش أقل في الحركة السريعة. ينطبق على جميع الألعاب. يعمل على وحدة معالجة الرسومات فقط.</string>
+    <string name="lsfg_model_needs_update">يتطلب Lossless Scaling 3.3 أو أحدث. حدّثه في Steam.</string>
     <string name="hud_fg_unsupported">%1$s: غير مدعوم</string>
     <string name="hud_fg_failed">%1$s: فشل المحرك</string>
     <string name="hud_fg_needs_lossless">%1$s: يتطلب Lossless Scaling</string>
@@ -3379,6 +3381,7 @@
     <string name="load_starting_steam_x64">جارٍ تشغيل Steam x86-64</string>
     <string name="storage_game_x64">%1$s · x86-64</string>
     <string name="storage_tool_x64_client">يستخدمه عميل Steam x86-64</string>
+    <string name="storage_tool_steamvr">يُنزَّل مجددًا، نحو 570 ميغابايت، عند تشغيل SteamVR</string>
     <string name="storage_uninstall_in_x64">هذه النسخة موجودة في عميل Steam x86-64. اختر x86-64 في عميل Steam، ثم ألغِ تثبيتها هنا.</string>
     <string name="storage_uninstall_in_arm64">هذه النسخة موجودة في عميل Steam ARM64. اختر ARM64 في عميل Steam، ثم ألغِ تثبيتها هنا.</string>
     <string name="drawer_page_glasses">النظارة</string>
@@ -3581,6 +3584,11 @@
     <string name="storage_default_hint">تُثبَّت ألعاب المتاجر الجديدة في الموقع المحدد. تبقى الألعاب الحالية في مكانها. تحتفظ مكتبات Steam بإعدادها الخاص.</string>
     <string name="storage_shared_mount">مساحة تخزين الهاتف في Linux</string>
     <string name="storage_shared_mount_hint">يربط مساحة التخزين الداخلية لهاتفك في /root/Storage. عند إيقافه، تُربط فقط مجلدات الألعاب التي أضفتها منها. لا تتأثر بطاقات SD. يُطبَّق في الجلسة التالية.</string>
+    <string name="storage_proton_card">إبقاء Proton على بطاقة SD</string>
+    <string name="storage_proton_card_hint">ينقل ملفات DroidDeck-Proton الخاصة بنظام Windows إلى البطاقة، بحجم نحو 1.7 غيغابايت لكل إصدار. تبدأ الألعاب بعد بضع ثوانٍ أبطأ، وتحتاج إلى إدخال البطاقة.</string>
+    <string name="storage_proton_card_moving">جارٍ نقل Proton… %1$d%%</string>
+    <string name="storage_proton_card_no_space">المساحة الحرة غير كافية: نقل Proton يحتاج نحو %1$s</string>
+    <string name="storage_proton_card_missing">يحفظ DroidDeck-Proton ملفاته على بطاقة SD غير مُدخلة. أدخلها، أو أوقف «إبقاء Proton على بطاقة SD» في التخزين.</string>
     <string name="storage_default_ask">السؤال في كل مرة</string>
     <string name="storage_default_ask_detail">اختر وجهة لكل تثبيت</string>
     <string name="storage_default_internal">مساحة التخزين الداخلية</string>
@@ -3657,6 +3665,7 @@
     <string name="storage_remove">حذف</string>
     <string name="storage_remove_title">حذف %1$s؟</string>
     <string name="storage_remove_body">يحرر %1$s. سينزّله Steam من جديد إذا احتاجته لعبة.</string>
+    <string name="storage_remove_body_steamvr">يحرّر %1$s.</string>
     <string name="storage_tool_fex_runtime">يلزم لألعاب Linux x86 (FEX)</string>
     <string name="storage_tool_arm_runtime">يلزم لإصدارات Proton لـ ARM64</string>
     <string name="storage_tool_redist">تثبيتات VC++ وDirectX التي تحتاجها الألعاب</string>

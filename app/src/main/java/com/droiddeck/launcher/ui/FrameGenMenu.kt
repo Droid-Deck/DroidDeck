@@ -20,7 +20,9 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -118,6 +120,13 @@ internal fun FrameGenMenu(
         flowPercent = percent
         onLsfgFlowScale()
     }
+    var lsfgModel by remember(context) { mutableStateOf(FrameGen.lsfgModel(context)) }
+    val pickModel: (Int) -> Unit = { model ->
+        FrameGen.setLsfgModel(context, model)
+        lsfgModel = model
+        onLsfgFlowScale()
+    }
+    val lsfg4 = lsfgModel == FrameGen.LSFG_MODEL_4
     val engines = listOf(FrameGen.ENGINE_LSFG to "LSFG", FrameGen.ENGINE_DDFG to "DDFG", FrameGen.ENGINE_ZEROFG to "ZeroFG")
 
     if (legacyButtons) {
@@ -147,23 +156,26 @@ internal fun FrameGenMenu(
                     ),
                 ) { Text(FrameGen.label(context, option)) }
             }
-            FrameGen.LSFG_FLOW_PERCENTS.forEach { percent ->
-                LsfgFlowScaleButton(
-                    percent = percent,
-                    selected = flowPercent == percent,
-                    enabled = lossless.ready,
-                    modifier = Modifier.fillMaxWidth().padding(top = 6.dp),
-                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
-                    onClick = { pickFlow(percent) },
+            if (!(selectedEngine == FrameGen.ENGINE_LSFG && lsfg4)) {
+                FrameGen.LSFG_FLOW_PERCENTS.forEach { percent ->
+                    LsfgFlowScaleButton(
+                        percent = percent,
+                        selected = flowPercent == percent,
+                        enabled = lossless.ready,
+                        modifier = Modifier.fillMaxWidth().padding(top = 6.dp),
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+                        onClick = { pickFlow(percent) },
+                    )
+                }
+                Text(
+                    flowHint,
+                    color = colors.onSurfaceVariant,
+                    style = MaterialTheme.typography.bodySmall,
+                    modifier = Modifier.padding(top = 6.dp),
                 )
             }
-            Text(
-                flowHint,
-                color = colors.onSurfaceVariant,
-                style = MaterialTheme.typography.bodySmall,
-                modifier = Modifier.padding(top = 6.dp),
-            )
-            if (selectedEngine == FrameGen.ENGINE_LSFG) LsfgNpuRow(mode, pickMode, live = sessionHost != null)
+            if (selectedEngine == FrameGen.ENGINE_LSFG) LsfgModelRow(lsfgModel, lossless.ready, pickModel)
+            if (selectedEngine == FrameGen.ENGINE_LSFG && !lsfg4) LsfgNpuRow(mode, pickMode, live = sessionHost != null)
             if (selectedEngine == FrameGen.ENGINE_LSFG && !lossless.ready) {
                 Text(
                     need,
@@ -326,7 +338,9 @@ internal fun FrameGenMenu(
             }
         }
 
-        if (selectedEngine == FrameGen.ENGINE_LSFG) {
+        if (selectedEngine == FrameGen.ENGINE_LSFG && lsfg4) {
+            LsfgModelRow(lsfgModel, lossless.ready, pickModel)
+        } else if (selectedEngine == FrameGen.ENGINE_LSFG) {
             if (listLayout) {
                 Column(
                     Modifier.fillMaxWidth().padding(top = 8.dp),
@@ -368,6 +382,7 @@ internal fun FrameGenMenu(
                 style = MaterialTheme.typography.bodySmall,
                 modifier = Modifier.padding(top = 6.dp),
             )
+            LsfgModelRow(lsfgModel, lossless.ready, pickModel)
             LsfgNpuRow(mode, pickMode, live = sessionHost != null)
         }
 
@@ -420,6 +435,29 @@ private fun LsfgFlowScaleButton(
             contentColor = if (selected) colors.secondary else colors.onSurface,
         ),
     ) { Text(stringResource(R.string.lsfg_flow_scale, percent)) }
+}
+
+@Composable
+private fun LsfgModelRow(model: Int, losslessReady: Boolean, onPick: (Int) -> Unit) {
+    val context = LocalContext.current
+    var cacheChanges by remember { mutableIntStateOf(0) }
+    DisposableEffect(Unit) {
+        val stop = Lossless.watchCache(context.applicationContext) { cacheChanges++ }
+        onDispose { stop() }
+    }
+    var available by remember(losslessReady) { mutableStateOf<Boolean?>(null) }
+    LaunchedEffect(losslessReady, cacheChanges) {
+        available = withContext(Dispatchers.IO) { Lossless.hasLsfg4(context.applicationContext) }
+    }
+    val on = model == FrameGen.LSFG_MODEL_4
+    val title = stringResource(R.string.lsfg_model_title)
+    val hint = stringResource(if (available == false && losslessReady) R.string.lsfg_model_needs_update else R.string.lsfg_model_hint)
+    SettingsRow(title, hint) {
+        ToggleSwitch(
+            on, enabled = available == true || on, label = title,
+            modifier = Modifier.testTag("setting-lsfg-model"),
+        ) { checked -> onPick(if (checked) FrameGen.LSFG_MODEL_4 else FrameGen.LSFG_MODEL_31) }
+    }
 }
 
 @Composable

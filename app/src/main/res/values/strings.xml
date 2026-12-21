@@ -96,6 +96,9 @@
     <string name="lsfg_npu_hud_hold_hint">Protects static HUD elements from warping using the BacterIA neural model on the NPU.</string>
     <string name="lsfg_flow_scale">Flow scale %1$d%%</string>
     <string name="lsfg_flow_scale_hint">Applies to all games. Higher shows fewer artifacts and uses more GPU</string>
+    <string name="lsfg_model_title" translatable="false">LSFG 4</string>
+    <string name="lsfg_model_hint">Lossless Scaling\'s newer frame generation model, with less ghosting in fast motion. Applies to all games. Runs on the GPU only.</string>
+    <string name="lsfg_model_needs_update">Needs Lossless Scaling 3.3 or later. Update it in Steam.</string>
     <string name="hud_fg_unsupported">%1$s: unsupported</string>
     <string name="hud_fg_failed">%1$s: engine failed</string>
     <string name="hud_fg_needs_lossless">%1$s: needs Lossless Scaling</string>
@@ -3800,6 +3803,7 @@
     <string name="load_starting_steam_x64">Starting Steam x86-64</string>
     <string name="storage_game_x64">%1$s · x86-64</string>
     <string name="storage_tool_x64_client">Used by the x86-64 Steam client</string>
+    <string name="storage_tool_steamvr">Downloads again, about 570 MB, when you start SteamVR</string>
     <string name="storage_uninstall_in_x64">This copy is in the x86-64 Steam client. Choose x86-64 under Steam client, then uninstall it here.</string>
     <string name="storage_uninstall_in_arm64">This copy is in the ARM64 Steam client. Choose ARM64 under Steam client, then uninstall it here.</string>
     <string name="drawer_page_glasses">Glasses</string>
@@ -4005,6 +4009,11 @@
     <string name="storage_default_hint">New store installs go to the selected location. Existing games stay where they are. Steam libraries keep their own setting.</string>
     <string name="storage_shared_mount">Phone storage in Linux</string>
     <string name="storage_shared_mount_hint">Mounts your phone\'s internal storage at /root/Storage. When off, only game folders you\'ve added from it are mounted. SD cards are not affected. Applies to the next session.</string>
+    <string name="storage_proton_card">Keep Proton on the SD card</string>
+    <string name="storage_proton_card_hint">Moves DroidDeck-Proton\'s Windows files to the card, about 1.7 GB per version. Games start a few seconds slower and need the card inserted.</string>
+    <string name="storage_proton_card_moving">Moving Proton… %1$d%%</string>
+    <string name="storage_proton_card_no_space">Not enough free space: moving Proton needs about %1$s</string>
+    <string name="storage_proton_card_missing">DroidDeck-Proton keeps files on an SD card that is not inserted. Insert it, or turn off Keep Proton on the SD card in Storage.</string>
     <string name="storage_default_ask">Ask every time</string>
     <string name="storage_default_ask_detail">Choose a target for each install</string>
     <string name="storage_default_internal">Internal storage</string>
@@ -4081,6 +4090,7 @@
     <string name="storage_remove">Remove</string>
     <string name="storage_remove_title">Remove %1$s?</string>
     <string name="storage_remove_body">Frees %1$s. Steam downloads it again if a game ever asks for it.</string>
+    <string name="storage_remove_body_steamvr">Frees %1$s.</string>
     <string name="storage_tool_fex_runtime">Needed for Linux x86 games (FEX)</string>
     <string name="storage_tool_arm_runtime">Needed by the ARM64 Protons</string>
     <string name="storage_tool_redist">VC++ and DirectX installers games ask for</string>

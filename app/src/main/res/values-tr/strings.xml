@@ -68,6 +68,8 @@
     <string name="lsfg_npu_hud_hold_hint">NPU üzerindeki BacterIA sinir ağı modelini kullanarak sabit HUD öğelerini bozulmadan korur.</string>
     <string name="lsfg_flow_scale">Akış ölçeği %%%1$d</string>
     <string name="lsfg_flow_scale_hint">Tüm oyunlar için geçerlidir. Daha yüksek değer daha az bozulma gösterir ve daha fazla GPU kullanır</string>
+    <string name="lsfg_model_hint">Lossless Scaling’in daha yeni kare oluşturma modeli; hızlı harekette daha az gölgelenme. Tüm oyunlara uygulanır. Yalnızca GPU’da çalışır.</string>
+    <string name="lsfg_model_needs_update">Lossless Scaling 3.3 veya daha yenisi gerekir. Steam’de güncelleyin.</string>
     <string name="hud_fg_unsupported">%1$s: desteklenmiyor</string>
     <string name="hud_fg_failed">%1$s: motor hatası</string>
     <string name="hud_fg_needs_lossless">%1$s: Lossless Scaling gerekli</string>
@@ -3244,6 +3246,7 @@
     <string name="load_starting_steam_x64">Steam x86-64 başlatılıyor</string>
     <string name="storage_game_x64">%1$s · x86-64</string>
     <string name="storage_tool_x64_client">x86-64 Steam istemcisi tarafından kullanılıyor</string>
+    <string name="storage_tool_steamvr">SteamVR başlatıldığında yeniden indirilir, yaklaşık 570 MB</string>
     <string name="storage_uninstall_in_x64">Bu kopya x86-64 Steam istemcisinde. Steam istemcisi altında x86-64 seçin, ardından burada kaldırın.</string>
     <string name="storage_uninstall_in_arm64">Bu kopya ARM64 Steam istemcisinde. Steam istemcisi altında ARM64 seçin, ardından burada kaldırın.</string>
     <string name="drawer_page_glasses">Gözlük</string>
@@ -3457,6 +3460,11 @@
     <string name="storage_default_hint">Yeni mağaza yüklemeleri seçilen konuma gider. Mevcut oyunlar yerinde kalır. Steam kütüphaneleri kendi ayarlarını korur.</string>
     <string name="storage_shared_mount">Linux\'ta telefon depolaması</string>
     <string name="storage_shared_mount_hint">Telefonunuzun dahili depolamasını /root/Storage konumuna bağlar. Kapalıyken yalnızca oradan eklediğiniz oyun klasörleri bağlanır. SD kartlar etkilenmez. Sonraki oturumda uygulanır.</string>
+    <string name="storage_proton_card">Proton\'u SD kartta tut</string>
+    <string name="storage_proton_card_hint">DroidDeck-Proton\'un Windows dosyalarını karta taşır, sürüm başına yaklaşık 1,7 GB. Oyunlar birkaç saniye daha yavaş başlar ve kartın takılı olmasını gerektirir.</string>
+    <string name="storage_proton_card_moving">Proton taşınıyor… %1$d%%</string>
+    <string name="storage_proton_card_no_space">Yeterli boş alan yok: Proton\'u taşımak için yaklaşık %1$s gerekir</string>
+    <string name="storage_proton_card_missing">DroidDeck-Proton dosyalarını takılı olmayan bir SD kartta tutuyor. Kartı takın veya Depolama bölümünde «Proton\'u SD kartta tut» seçeneğini kapatın.</string>
     <string name="storage_default_ask">Her seferinde sor</string>
     <string name="storage_default_ask_detail">Her yükleme için bir hedef seçin</string>
     <string name="storage_default_internal">Dahili depolama</string>
@@ -3533,6 +3541,7 @@
     <string name="storage_remove">Kaldır</string>
     <string name="storage_remove_title">%1$s kaldırılsın mı?</string>
     <string name="storage_remove_body">%1$s boşaltır. Bir oyun isterse Steam yeniden indirir.</string>
+    <string name="storage_remove_body_steamvr">%1$s yer açar.</string>
     <string name="storage_tool_fex_runtime">Linux x86 oyunları için gerekli (FEX)</string>
     <string name="storage_tool_arm_runtime">ARM64 Proton\'lar için gerekli</string>
     <string name="storage_tool_redist">Oyunların istediği VC++ ve DirectX yükleyicileri</string>

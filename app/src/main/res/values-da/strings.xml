@@ -68,6 +68,8 @@
     <string name="lsfg_npu_hud_hold_hint">Beskytter statiske HUD-elementer mod forvrængning med den neurale BacterIA-model på NPU\'en.</string>
     <string name="lsfg_flow_scale">Flowskala %1$d%%</string>
     <string name="lsfg_flow_scale_hint">Gælder alle spil. Højere giver færre artefakter og bruger mere GPU</string>
+    <string name="lsfg_model_hint">Lossless Scalings nyere model til billedgenerering med mindre ghosting ved hurtige bevægelser. Gælder for alle spil. Kører kun på GPU’en.</string>
+    <string name="lsfg_model_needs_update">Kræver Lossless Scaling 3.3 eller nyere. Opdater det i Steam.</string>
     <string name="hud_fg_unsupported">%1$s: ikke understøttet</string>
     <string name="hud_fg_failed">%1$s: motoren fejlede</string>
     <string name="hud_fg_needs_lossless">%1$s: kræver Lossless Scaling</string>
@@ -3255,6 +3257,7 @@
     <string name="load_starting_steam_x64">Starter Steam x86-64</string>
     <string name="storage_game_x64">%1$s · x86-64</string>
     <string name="storage_tool_x64_client">Bruges af x86-64-Steam-klienten</string>
+    <string name="storage_tool_steamvr">Hentes igen, cirka 570 MB, når du starter SteamVR</string>
     <string name="storage_uninstall_in_x64">Denne kopi ligger i x86-64-Steam-klienten. Vælg x86-64 under Steam-klient, og afinstaller den så her.</string>
     <string name="storage_uninstall_in_arm64">Denne kopi ligger i ARM64-Steam-klienten. Vælg ARM64 under Steam-klient, og afinstaller den så her.</string>
     <string name="drawer_page_glasses">Brille</string>
@@ -3457,6 +3460,11 @@
     <string name="storage_default_hint">Nye butiksinstallationer går til den valgte placering. Eksisterende spil bliver, hvor de er. Steam-biblioteker har deres egen indstilling.</string>
     <string name="storage_shared_mount">Telefonens lager i Linux</string>
     <string name="storage_shared_mount_hint">Monterer telefonens interne lager på /root/Storage. Når det er slået fra, monteres kun de spilmapper, du har tilføjet derfra. SD-kort påvirkes ikke. Træder i kraft ved næste session.</string>
+    <string name="storage_proton_card">Behold Proton på SD-kortet</string>
+    <string name="storage_proton_card_hint">Flytter DroidDeck-Protons Windows-filer til kortet, ca. 1,7 GB pr. version. Spil starter nogle sekunder langsommere og kræver, at kortet er isat.</string>
+    <string name="storage_proton_card_moving">Flytter Proton… %1$d%%</string>
+    <string name="storage_proton_card_no_space">Ikke nok ledig plads: flytning af Proton kræver ca. %1$s</string>
+    <string name="storage_proton_card_missing">DroidDeck-Proton gemmer filer på et SD-kort, der ikke er isat. Isæt det, eller slå Behold Proton på SD-kortet fra under Lager.</string>
     <string name="storage_default_ask">Spørg hver gang</string>
     <string name="storage_default_ask_detail">Vælg en placering for hver installation</string>
     <string name="storage_default_internal">Internt lager</string>
@@ -3533,6 +3541,7 @@
     <string name="storage_remove">Fjern</string>
     <string name="storage_remove_title">Fjern %1$s?</string>
     <string name="storage_remove_body">Frigør %1$s. Steam henter det igen, hvis et spil får brug for det.</string>
+    <string name="storage_remove_body_steamvr">Frigør %1$s.</string>
     <string name="storage_tool_fex_runtime">Nødvendigt for Linux x86-spil (FEX)</string>
     <string name="storage_tool_arm_runtime">Nødvendigt for ARM64-Proton</string>
     <string name="storage_tool_redist">VC++- og DirectX-installationer, som spil kræver</string>

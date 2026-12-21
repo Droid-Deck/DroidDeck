@@ -9,11 +9,15 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import com.droiddeck.launcher.R
 import com.droiddeck.launcher.files.FileOps
 import com.droiddeck.launcher.runtime.FlatpakManager
 import com.droiddeck.launcher.session.ComponentsManager
+import com.droiddeck.launcher.session.ProtonOnCard
+import com.droiddeck.launcher.session.SessionPrefs
 import com.droiddeck.launcher.session.SessionState
 import com.droiddeck.launcher.stores.StoreGameSidecar
+import java.io.File
 
 enum class CleanItem { OLD_TOOLS, LEFTOVERS, LEFTOVERS_UNSURE, LOGS, SYSTEM_CACHES, UNUSED_CUSTOM, UNUSED_COMPONENTS, SHADERS }
 
@@ -252,6 +256,20 @@ object StorageState {
         }, "storage-$name").start()
     }
 
+    fun protonOnCard(context: Context, on: Boolean, onDone: (Long?) -> Unit) = act(context, "proton-card", { app, _ ->
+        try {
+            ProtonOnCard.apply(app, on, { SessionState.running }) { pct ->
+                main.post { progress = app.getString(R.string.storage_proton_card_moving, pct) }
+            }
+            SessionPrefs.setProtonOnCard(app, on)
+            // Bringing the files back frees nothing worth reporting.
+            on
+        } catch (e: ProtonOnCard.NoSpace) {
+            main.post { lastError = app.getString(R.string.storage_proton_card_no_space, format(e.needed)) }
+            false
+        }
+    }, onDone)
+
     fun clearShaders(context: Context, appId: Int, x64: Boolean = false) = act(context, "shaders-$appId", { _, fresh ->
         val dirs = fresh.games.firstOrNull { it.appId == appId && it.x64 == x64 }?.shaderDirs.orEmpty()
         dirs.isNotEmpty() && dirs.map { FileOps.delete(it) }.all { it }
@@ -383,9 +401,21 @@ object StorageState {
         }
     }
 
-    private fun deleteTool(tool: ToolUsage) {
-        tool.manifests.forEach { check(!it.exists() || it.delete()) { "cannot delete $it" } }
-        tool.dirs.forEach { FileOps.delete(it) }
+    // A session could start mid-delete and find half a tool, so it is moved aside under the start lock first. The
+    // aside folder is one level up, where Steam does not look for tools, and on the same volume.
+    internal fun deleteTool(tool: ToolUsage) {
+        val aside = tool.dirs.map { File(File(it.parentFile?.parentFile, ".droiddeck-removing"), it.name) }
+        aside.forEach { FileOps.delete(it) }
+        synchronized(SessionState.startLock) {
+            check(!SessionState.running) { "a session started" }
+            tool.manifests.forEach { check(!it.exists() || it.delete()) { "cannot delete $it" } }
+            tool.dirs.zip(aside).forEach { (dir, to) ->
+                to.parentFile?.mkdirs()
+                check(!dir.exists() || dir.renameTo(to)) { "cannot move $dir aside" }
+            }
+        }
+        aside.forEach { FileOps.delete(it) }
+        aside.mapNotNull { it.parentFile }.distinct().forEach { if (it.list()?.isEmpty() == true) it.delete() }
     }
 
     private fun deleteLeftover(leftover: Leftover) {

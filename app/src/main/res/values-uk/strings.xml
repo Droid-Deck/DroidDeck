@@ -68,6 +68,8 @@
     <string name="lsfg_npu_hud_hold_hint">Захищає статичні елементи HUD від спотворень за допомогою нейромережевої моделі BacterIA на NPU.</string>
     <string name="lsfg_flow_scale">Масштаб потоку %1$d%%</string>
     <string name="lsfg_flow_scale_hint">Діє для всіх ігор. Що вище, то менше артефактів і більше навантаження на GPU</string>
+    <string name="lsfg_model_hint">Новіша модель генерації кадрів Lossless Scaling із меншими шлейфами під час швидкого руху. Застосовується до всіх ігор. Працює лише на GPU.</string>
+    <string name="lsfg_model_needs_update">Потрібен Lossless Scaling 3.3 або новіший. Оновіть його в Steam.</string>
     <string name="hud_fg_unsupported">%1$s: не підтримується</string>
     <string name="hud_fg_failed">%1$s: збій рушія</string>
     <string name="hud_fg_needs_lossless">%1$s: потрібен Lossless Scaling</string>
@@ -3317,6 +3319,7 @@
     <string name="load_starting_steam_x64">Запуск Steam x86-64</string>
     <string name="storage_game_x64">%1$s · x86-64</string>
     <string name="storage_tool_x64_client">Використовується клієнтом Steam x86-64</string>
+    <string name="storage_tool_steamvr">Завантажиться знову, приблизно 570 МБ, під час запуску SteamVR</string>
     <string name="storage_uninstall_in_x64">Ця копія в клієнті Steam x86-64. Виберіть x86-64 у пункті «Клієнт Steam», потім видаліть її тут.</string>
     <string name="storage_uninstall_in_arm64">Ця копія в клієнті Steam ARM64. Виберіть ARM64 у пункті «Клієнт Steam», потім видаліть її тут.</string>
     <string name="drawer_page_glasses">Окуляри</string>
@@ -3519,6 +3522,11 @@
     <string name="storage_default_hint">Нові встановлення з магазинів потрапляють у вибране місце. Наявні ігри залишаються на місці. Бібліотеки Steam мають власне налаштування.</string>
     <string name="storage_shared_mount">Пам\'ять телефона в Linux</string>
     <string name="storage_shared_mount_hint">Підключає внутрішню пам\'ять телефона в /root/Storage. Якщо вимкнено, підключаються лише додані з неї папки з іграми. На SD-картки не впливає. Застосовується з наступного сеансу.</string>
+    <string name="storage_proton_card">Зберігати Proton на SD-картці</string>
+    <string name="storage_proton_card_hint">Переносить файли Windows з DroidDeck-Proton на картку, близько 1,7 ГБ на версію. Ігри запускаються на кілька секунд повільніше й потребують вставленої картки.</string>
+    <string name="storage_proton_card_moving">Перенесення Proton… %1$d%%</string>
+    <string name="storage_proton_card_no_space">Недостатньо вільного місця: для перенесення Proton потрібно близько %1$s</string>
+    <string name="storage_proton_card_missing">DroidDeck-Proton зберігає файли на SD-картці, яку не вставлено. Вставте її або вимкніть «Зберігати Proton на SD-картці» в розділі «Сховище».</string>
     <string name="storage_default_ask">Питати щоразу</string>
     <string name="storage_default_ask_detail">Вибирати місце для кожного встановлення</string>
     <string name="storage_default_internal">Внутрішнє сховище</string>
@@ -3595,6 +3603,7 @@
     <string name="storage_remove">Видалити</string>
     <string name="storage_remove_title">Видалити %1$s?</string>
     <string name="storage_remove_body">Звільнить %1$s. Steam завантажить його знову, якщо якійсь грі знадобиться.</string>
+    <string name="storage_remove_body_steamvr">Звільнить %1$s.</string>
     <string name="storage_tool_fex_runtime">Потрібно для ігор Linux x86 (FEX)</string>
     <string name="storage_tool_arm_runtime">Потрібно для Proton ARM64</string>
     <string name="storage_tool_redist">Інсталятори VC++ і DirectX, потрібні іграм</string>
