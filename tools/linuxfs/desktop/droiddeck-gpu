@@ -1,6 +1,7 @@
 #!/bin/bash
 set -u
 [ $# -gt 0 ] || { echo "usage: droiddeck-gpu <program> [args...]" >&2; exit 64; }
+unset LD_PRELOAD LD_LIBRARY_PATH ENABLE_VK_LAYER_VALVE_steam_overlay_1 ENABLE_VK_LAYER_VALVE_steam_fossilize_1
 if [ -n "${DD_DEBUG_DIR:-}" ]; then
   exec >>"$DD_DEBUG_DIR/desktop.log" 2>&1
 fi

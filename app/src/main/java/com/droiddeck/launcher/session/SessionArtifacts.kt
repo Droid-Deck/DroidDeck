@@ -713,11 +713,29 @@ object SessionArtifacts {
         else -> reason.toString()
     }
 
+    private val packaging = HashMap<String, Int>()
+
+    private fun packagingKey(folder: File) = folder.absoluteFile.normalize().path
+
+    /** Runs [block] with [folder] kept out of [prune] until it returns. */
+    fun <T> keeping(folder: File, block: () -> T): T {
+        val key = packagingKey(folder)
+        synchronized(packaging) { packaging[key] = (packaging[key] ?: 0) + 1 }
+        try {
+            return block()
+        } finally {
+            synchronized(packaging) {
+                val left = (packaging[key] ?: 1) - 1
+                if (left > 0) packaging[key] = left else packaging.remove(key)
+            }
+        }
+    }
+
     @Synchronized
-    fun prune(context: Context) {
+    fun prune(context: Context): Unit = synchronized(packaging) {
         val current = SessionPaths.current()
         val finished = SessionPaths.sessionFolders(context).filter { it != current && File(it, COMPLETE_MARKER).exists() }
-        val old = finished.dropLast(SessionPaths.KEEP_SESSIONS)
+        val old = finished.dropLast(SessionPaths.KEEP_SESSIONS).filter { packagingKey(it) !in packaging }
         old.forEach { com.droiddeck.launcher.core.FileUtils.delete(it) }
         if (old.isNotEmpty()) Log.i(TAG, "deleted ${old.size} session folder(s) past the newest ${SessionPaths.KEEP_SESSIONS}")
     }
