@@ -698,6 +698,8 @@ game_pids() { # processes of this prefix with the game's name (two prefixes can 
 # sees gamescope's real modes and refresh rate, and gamescope manages its windows.
 # Start Wine's server in foreground mode first. On Android, the detached auto-started server can exit
 # before the first client connects, leaving a stale socket and failing the game launch.
+GT=
+trap 'echo "$(date +%H:%M:%S) stopped by Steam"; [ -n "$GT" ] && kill "$GT" 2>/dev/null; stop_wine; exit 0' TERM INT HUP
 wineserver_ -f &
 sleep 2
 wine_ "$EXE" "$@" &
@@ -705,13 +707,11 @@ WP=$!
 # Steam's overlay library marks a game's windows with the app ID Steam tracks (STEAM_GAME); that library is
 # glibc-only, so this prefix's windows (WM_CLASS = the Windows program name) are tagged from outside, or gamescope
 # never shows them.
-GT=
 if [ "${SteamAppId:-0}" != 0 ]; then
   XD=${DISPLAY#*:}; XD=${XD%%.*}
   "$LINKER" "$PACK/bin/gstag" "${XD:-0}" "$SteamAppId" .exe 86400 > "$COMPAT/gstag.log" 2>&1 &
   GT=$!
 fi
-trap 'echo "$(date +%H:%M:%S) stopped by Steam"; [ -n "$GT" ] && kill $GT 2>/dev/null; stop_wine; exit 0' TERM INT HUP
 n=0
 while [ $n -lt 90 ] && [ -z "$(game_pids)" ]; do
   # A program that ended before it was seen (Steam's install-script step takes about a second) leaves nothing
