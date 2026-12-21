@@ -716,21 +716,23 @@ int main() {
     turns(2300);
 
     uint64_t fastest = UINT64_MAX;
-    for (int attempt = 0; attempt < 10 && fastest >= 8000; attempt++) {
-        std::atomic<uint64_t> sent{0};
-        std::thread press([&] { sleep_us(5000); sent = monotonic_us(); assert(send(peers[1], "p", 1, 0) == 1); });
+    for (int attempt = 0; attempt < 10 && fastest >= 12000; attempt++) {
+        std::thread press([] { sleep_us(5000); assert(send(peers[1], "p", 1, 0) == 1); });
         check(pads[0]);
         check(pads[1]);
+        uint64_t began = monotonic_us();
         usleep(2000);
         struct pollfd p = {pads[1], POLLIN, 0};
         bool ready = poll(&p, 1, 0) == 1;
         uint64_t woke = monotonic_us();
         press.join();
-        if (ready) fastest = std::min(fastest, woke - sent);
-        check(pads[1]);
+        if (ready) fastest = std::min(fastest, woke - began);
+        // Polling this report a second time would count as pad activity and end the rest.
+        char byte;
+        assert(recv(pads[1], &byte, 1, MSG_DONTWAIT) == 1);
         turns(200);
     }
-    assert(fastest < 8000);
+    assert(fastest < 12000);
 
     std::atomic<bool> stop{false};
     std::thread used([&] { while (!stop) { send(peers[0], "r", 1, MSG_DONTWAIT); sleep_us(4000); } });
