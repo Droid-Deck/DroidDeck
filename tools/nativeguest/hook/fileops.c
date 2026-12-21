@@ -582,7 +582,7 @@ int is_selinux_enabled(void) { return 0; }
 ssize_t getxattr(const char *path, const char *name, void *value, size_t size) {
     static ssize_t (*orig_getxattr)(const char *, const char *, void *, size_t) = NULL;
     if (!orig_getxattr) orig_getxattr = (ssize_t (*)(const char *, const char *, void *, size_t))dlsym(RTLD_NEXT, "getxattr");
-    if (is_selinux_xattr(name) || (name && strcmp(name, "security.capability") == 0)) {
+    if (is_selinux_xattr(name) || is_owner_xattr(name) || (name && strcmp(name, "security.capability") == 0)) {
         errno = ENODATA;
         return -1;
     }
@@ -593,7 +593,7 @@ ssize_t getxattr(const char *path, const char *name, void *value, size_t size) {
 ssize_t lgetxattr(const char *path, const char *name, void *value, size_t size) {
     static ssize_t (*orig_lgetxattr)(const char *, const char *, void *, size_t) = NULL;
     if (!orig_lgetxattr) orig_lgetxattr = (ssize_t (*)(const char *, const char *, void *, size_t))dlsym(RTLD_NEXT, "lgetxattr");
-    if (is_selinux_xattr(name) || (name && strcmp(name, "security.capability") == 0)) {
+    if (is_selinux_xattr(name) || is_owner_xattr(name) || (name && strcmp(name, "security.capability") == 0)) {
         errno = ENODATA;
         return -1;
     }
@@ -620,7 +620,7 @@ ssize_t llistxattr(const char *path, char *list, size_t size) {
 ssize_t fgetxattr(int fd, const char *name, void *value, size_t size) {
     static ssize_t (*orig_fgetxattr)(int, const char *, void *, size_t) = NULL;
     if (!orig_fgetxattr) orig_fgetxattr = (ssize_t (*)(int, const char *, void *, size_t))dlsym(RTLD_NEXT, "fgetxattr");
-    if (is_selinux_xattr(name) || (name && strcmp(name, "security.capability") == 0)) {
+    if (is_selinux_xattr(name) || is_owner_xattr(name) || (name && strcmp(name, "security.capability") == 0)) {
         errno = ENODATA;
         return -1;
     }
@@ -635,6 +635,10 @@ ssize_t flistxattr(int fd, char *list, size_t size) {
 }
 
 int setxattr(const char *path, const char *name, const void *value, size_t size, int flags) {
+    if (is_owner_xattr(name)) {
+        errno = EPERM;
+        return -1;
+    }
     if (name && strcmp(name, "security.capability") == 0) return 0;
     static int (*orig_setxattr)(const char *, const char *, const void *, size_t, int) = NULL;
     if (!orig_setxattr) orig_setxattr = (int (*)(const char *, const char *, const void *, size_t, int))dlsym(RTLD_NEXT, "setxattr");
@@ -643,6 +647,10 @@ int setxattr(const char *path, const char *name, const void *value, size_t size,
 }
 
 int lsetxattr(const char *path, const char *name, const void *value, size_t size, int flags) {
+    if (is_owner_xattr(name)) {
+        errno = EPERM;
+        return -1;
+    }
     if (name && strcmp(name, "security.capability") == 0) return 0;
     static int (*orig_lsetxattr)(const char *, const char *, const void *, size_t, int) = NULL;
     if (!orig_lsetxattr) orig_lsetxattr = (int (*)(const char *, const char *, const void *, size_t, int))dlsym(RTLD_NEXT, "lsetxattr");
@@ -651,6 +659,10 @@ int lsetxattr(const char *path, const char *name, const void *value, size_t size
 }
 
 int removexattr(const char *path, const char *name) {
+    if (is_owner_xattr(name)) {
+        errno = EPERM;
+        return -1;
+    }
     if (name && strcmp(name, "security.capability") == 0) return 0;
     static int (*orig_removexattr)(const char *, const char *) = NULL;
     if (!orig_removexattr) orig_removexattr = (int (*)(const char *, const char *))dlsym(RTLD_NEXT, "removexattr");
@@ -659,6 +671,10 @@ int removexattr(const char *path, const char *name) {
 }
 
 int lremovexattr(const char *path, const char *name) {
+    if (is_owner_xattr(name)) {
+        errno = EPERM;
+        return -1;
+    }
     if (name && strcmp(name, "security.capability") == 0) return 0;
     static int (*orig_lremovexattr)(const char *, const char *) = NULL;
     if (!orig_lremovexattr) orig_lremovexattr = (int (*)(const char *, const char *))dlsym(RTLD_NEXT, "lremovexattr");
@@ -667,6 +683,10 @@ int lremovexattr(const char *path, const char *name) {
 }
 
 int fsetxattr(int fd, const char *name, const void *value, size_t size, int flags) {
+    if (is_owner_xattr(name)) {
+        errno = EPERM;
+        return -1;
+    }
     static int (*orig)(int, const char *, const void *, size_t, int) = NULL;
     if (name && strcmp(name, "security.capability") == 0) return 0;
     if (!orig) orig = dlsym(RTLD_NEXT, "fsetxattr");
@@ -674,6 +694,10 @@ int fsetxattr(int fd, const char *name, const void *value, size_t size, int flag
 }
 
 int fremovexattr(int fd, const char *name) {
+    if (is_owner_xattr(name)) {
+        errno = EPERM;
+        return -1;
+    }
     static int (*orig)(int, const char *) = NULL;
     if (name && strcmp(name, "security.capability") == 0) return 0;
     if (!orig) orig = dlsym(RTLD_NEXT, "fremovexattr");

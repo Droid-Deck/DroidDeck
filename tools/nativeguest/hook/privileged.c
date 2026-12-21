@@ -92,25 +92,37 @@ __attribute__((constructor(102))) static void find_translator_files(void) {
 }
 
 // The file must be there, and an owner the stat() family already shows is no change. In app user
-// mode the kernel decides the rest, as for any user. As root, any other owner is taken as set and is
-// not kept: no app may give a file to another user (that needs CAP_CHOWN), and dpkg stops at the first
-// file whose owner it cannot set.
+// mode the kernel decides the rest, as for any user. As root, any other owner is kept beside the file
+// (owners.c): no app may give a file to another user, which needs CAP_CHOWN. Android's storage keeps
+// no owners, and refuses them as FAT does.
 static int chown_at(int dirfd, const char *pathname, uid_t owner, gid_t group, int flags) {
     char buf[PATH_MAX];
     const char *target = pathname;
     if (pathname && pathname[0] == '/') target = rewrite_path(pathname, buf, sizeof(buf));
+    if (!target) target = "";
     struct stat st;
-    if (call_orig_syscall(SYS_newfstatat, (unsigned long)dirfd, (unsigned long)(target ? target : ""), (unsigned long)&st,
+    if (call_orig_syscall(SYS_newfstatat, (unsigned long)dirfd, (unsigned long)target, (unsigned long)&st,
                           (unsigned long)(flags & (AT_SYMLINK_NOFOLLOW | AT_EMPTY_PATH)), 0, 0) != 0)
         return -1;
-    uid_t uid = st.st_uid;
-    gid_t gid = st.st_gid;
-    present_owner_as_root(&uid, &gid);
-    if ((owner == (uid_t)-1 || owner == uid) && (group == (gid_t)-1 || group == gid)) return 0;
+    uid_t base_uid = st.st_uid, uid;
+    gid_t base_gid = st.st_gid, gid;
+    present_owner_as_root(&base_uid, &base_gid);
+    if (!owner_recorded(&st, dirfd, target, &uid, &gid)) {
+        uid = base_uid;
+        gid = base_gid;
+    }
+    uid_t want_uid = owner == (uid_t)-1 ? uid : owner;
+    gid_t want_gid = group == (gid_t)-1 ? gid : group;
+    if (want_uid == uid && want_gid == gid) return 0;
     if (app_user_mode())
-        return (int)call_orig_syscall(SYS_fchownat, (unsigned long)dirfd, (unsigned long)(target ? target : ""), owner, group,
+        return (int)call_orig_syscall(SYS_fchownat, (unsigned long)dirfd, (unsigned long)target, owner, group,
                                       (unsigned long)flags, 0);
-    return 0;
+    if (target[0] ? phone_target_at(dirfd, target) : phone_target_node(dirfd)) {
+        errno = EPERM;
+        return -1;
+    }
+    int keep = want_uid != base_uid || want_gid != base_gid;
+    return owner_record(&st, dirfd, target, want_uid, want_gid, keep);
 }
 
 int chown(const char *pathname, uid_t owner, gid_t group) {

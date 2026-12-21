@@ -1106,12 +1106,14 @@ static ssize_t postprocess_readlink(const char *linkpath, char *buf, ssize_t ret
 
 // Android's SELinux label, which the xattr hooks keep away from Ubuntu programs.
 static const char k_selinux_xattr[] = "security.selinux";
+// owners.c
+static const char k_owner_xattr[] = "user.droiddeck.owner";
 
 static int is_selinux_xattr(const char *name) {
     return name != NULL && strcmp(name, k_selinux_xattr) == 0;
 }
 
-// Removes "security.selinux" from a listxattr() result (NUL-separated names); returns the new length.
+// Removes "security.selinux" and the hook's own owner (owners.c) from a listxattr() result (NUL-separated names); returns the new length.
 static ssize_t drop_selinux_xattr(char *list, ssize_t len) {
     if (!list || len <= 0) return len;
     ssize_t out = 0;
@@ -1120,7 +1122,9 @@ static ssize_t drop_selinux_xattr(char *list, ssize_t len) {
         size_t name_len = strnlen(list + i, (size_t)(len - i));
         ssize_t entry = (ssize_t)name_len + 1;
         if (entry > len - i) entry = len - i;
-        if (name_len != sizeof(k_selinux_xattr) - 1 || memcmp(list + i, k_selinux_xattr, name_len) != 0) {
+        int hidden = (name_len == sizeof(k_selinux_xattr) - 1 && memcmp(list + i, k_selinux_xattr, name_len) == 0) ||
+                     (name_len == sizeof(k_owner_xattr) - 1 && memcmp(list + i, k_owner_xattr, name_len) == 0);
+        if (!hidden) {
             memmove(list + out, list + i, (size_t)entry);
             out += entry;
         }

@@ -1124,6 +1124,17 @@ int statx(int dirfd, const char *pathname, int flags, unsigned int mask, struct 
         uid_t uid = (uid_t)statxbuf->stx_uid;
         gid_t gid = (gid_t)statxbuf->stx_gid;
         present_owner_as_root((statxbuf->stx_mask & STATX_UID) ? &uid : NULL, (statxbuf->stx_mask & STATX_GID) ? &gid : NULL);
+        struct stat kind;
+        uid_t kept_uid;
+        gid_t kept_gid;
+        kind.st_mode = statxbuf->stx_mode;
+        kind.st_dev = makedev(statxbuf->stx_dev_major, statxbuf->stx_dev_minor);
+        kind.st_ino = statxbuf->stx_ino;
+        if ((statxbuf->stx_mask & (STATX_TYPE | STATX_INO)) == (STATX_TYPE | STATX_INO) &&
+            owner_recorded(&kind, dirfd, target, &kept_uid, &kept_gid)) {
+            if (statxbuf->stx_mask & STATX_UID) uid = kept_uid;
+            if (statxbuf->stx_mask & STATX_GID) gid = kept_gid;
+        }
         statxbuf->stx_uid = (uint32_t)uid;
         statxbuf->stx_gid = (uint32_t)gid;
     }

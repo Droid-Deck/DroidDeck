@@ -10,12 +10,40 @@ from tools.tests.test_usr2_preload import runner
 HOOK_BUILD = Path(__file__).resolve().parents[1] / "nativeguest/build.sh"
 
 PROGRAM = r"""
+#define _GNU_SOURCE
 #include <errno.h>
+#include <fcntl.h>
 #include <stdio.h>
+#include <stdlib.h>
+#include <sys/stat.h>
+#include <sys/xattr.h>
 #include <string.h>
 #include <unistd.h>
 
 int main(int argc, char **argv) {
+  if (argc > 1 && !strcmp(argv[1], "do")) {
+    for (int i = 2; i < argc; i++) {
+      char op = argv[i][0], *a = argv[i] + 2, *b = strchr(a, ':'), *c = NULL;
+      if (b) { *b++ = 0; c = strchr(b, ':'); if (c) *c++ = 0; }
+      struct stat st;
+      struct statx sx;
+      char v[64];
+      int r = 0;
+      switch (op) {
+        case 'c': r = chown(a, (uid_t)atoi(b), (gid_t)atoi(c)); printf("%d ", r ? errno : 0); break;
+        case 'l': r = lchown(a, (uid_t)atoi(b), (gid_t)atoi(c)); printf("%d ", r ? errno : 0); break;
+        case 'f': { int fd = open(a, O_RDONLY); r = fchown(fd, (uid_t)atoi(b), (gid_t)atoi(c)); close(fd); printf("%d ", r ? errno : 0); break; }
+        case 's': stat(a, &st); printf("%u:%u ", st.st_uid, st.st_gid); break;
+        case 'L': lstat(a, &st); printf("%u:%u ", st.st_uid, st.st_gid); break;
+        case 'x': statx(AT_FDCWD, a, AT_SYMLINK_NOFOLLOW, STATX_BASIC_STATS, &sx); printf("%u:%u ", sx.stx_uid, sx.stx_gid); break;
+        case 'g': printf("%d:%d ", (int)getxattr(a, "user.droiddeck.owner", v, sizeof(v)), errno); break;
+        case 'n': printf("%d ", (int)listxattr(a, v, sizeof(v))); break;
+        case 'm': printf("%d ", rename(a, b) ? errno : 0); break;
+      }
+    }
+    printf("\n");
+    return 0;
+  }
   if (argc > 1 && !strcmp(argv[1], "chown")) {
     for (int i = 2; i < argc; i++) printf("%d ", chown(argv[i], 0, 0) == 0 ? 0 : errno);
     printf("%d\n", fchown(1000, 0, 0) == 0 ? 0 : errno);
@@ -61,6 +89,34 @@ class NativeHookAccessTest(unittest.TestCase):
         own.write_text("x")
         result = self.run_program("chown", "/usr/bin/owned", "/usr/bin/missing")
         self.assertEqual(result.stdout.split(), ["0", "2", "9"], result)
+
+    def test_owners_set_as_root_are_kept_and_shown(self):
+        owned = self.root / "usr/bin/kept"
+        owned.write_text("x")
+        result = self.run_program("do", "c:/usr/bin/kept:42:43", "s:/usr/bin/kept", "x:/usr/bin/kept", "g:/usr/bin/kept",
+                                  "n:/usr/bin/kept", "c:/usr/bin/kept:-1:0", "s:/usr/bin/kept")
+        self.assertEqual(result.stdout.split(), ["0", "42:43", "42:43", "-1:61", "0", "0", "42:0"], result)
+        self.assertEqual(os.getxattr(owned, "user.droiddeck.owner"), b"42:0")
+        self.assertEqual(self.run_program("do", "m:/usr/bin/kept:/usr/bin/moved", "s:/usr/bin/moved").stdout.split(), ["0", "42:0"])
+        result = self.run_program("do", "c:/usr/bin/moved:0:0", "s:/usr/bin/moved")
+        self.assertEqual(result.stdout.split(), ["0", "0:0"], result)
+        self.assertNotIn("user.droiddeck.owner", os.listxattr(self.root / "usr/bin/moved"))
+
+    def test_a_symlink_keeps_its_own_owner(self):
+        target = self.root / "usr/bin/pointed"
+        target.write_text("x")
+        link = self.root / "usr/bin/pointer"
+        link.symlink_to("pointed")
+        result = self.run_program("do", "l:/usr/bin/pointer:7:8", "L:/usr/bin/pointer", "s:/usr/bin/pointer",
+                                  "m:/usr/bin/pointer:/usr/bin/pointer2", "L:/usr/bin/pointer2", "x:/usr/bin/pointer2")
+        self.assertEqual(result.stdout.split(), ["0", "7:8", "0:0", "0", "7:8", "7:8"], result)
+        # a link removed without the hook leaves its record, which the next link to take the inode does not get
+        link2 = self.root / "usr/bin/pointer2"
+        ino = os.lstat(link2).st_ino
+        link2.unlink()
+        link2.symlink_to("elsewhere")
+        if os.lstat(link2).st_ino == ino:
+            self.assertEqual(self.run_program("do", "L:/usr/bin/pointer2").stdout.split(), ["0:0"])
 
     def test_files_without_exec_bits_in_bin(self):
         dynamic = self.root / "usr/bin/dynamic-no-x"
