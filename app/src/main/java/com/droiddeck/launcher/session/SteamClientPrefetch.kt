@@ -623,6 +623,7 @@ object SteamClientPrefetch {
                     return t.message ?: t.javaClass.simpleName
                 }
             } else {
+                if (isCancelled() || SessionState.running || Thread.currentThread().isInterrupted) return CANCELLED
                 if (target.exists()) target.delete()
                 todo.add(idx to block)
             }
@@ -772,6 +773,9 @@ object SteamClientPrefetch {
                 if (verifySha256(part, block.preferredSha256)) {
                     reportDelta(have)
                     return PkgOutcome(PkgState.DONE)
+                }
+                if (isCancelled() || SessionState.running || Thread.currentThread().isInterrupted) {
+                    return PkgOutcome(PkgState.CANCELLED)
                 }
                 part.delete()
                 have = 0L

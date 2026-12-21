@@ -529,8 +529,11 @@ class SessionService : Service() {
         Thread({
             OrphanReaper.reap("session starting")
             SteamClientPrefetch.cancel()
-            if (!SteamClientPrefetch.awaitStopped(10_000L)) {
-                Log.w(TAG, "SteamClientPrefetch did not stop within 10s before session start")
+            if (!SteamClientPrefetch.awaitStopped(15_000L)) {
+                Log.w(TAG, "SteamClientPrefetch did not stop within 15s before session start")
+                failSession(gen, "STEAM_PREFETCH_BUSY", "Steam client preparation is still stopping; please try again", -1)
+                stopSession(-1, gen)
+                return@Thread
             }
             ProtonExtras.awaitReplacement(120_000)
             if (SessionState.mode == MODE_STEAM) {

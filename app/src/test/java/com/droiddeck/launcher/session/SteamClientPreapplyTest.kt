@@ -458,11 +458,12 @@ class SteamClientPreapplyTest {
         val steamRoot = File(guestHome, ".local/share/Steam")
         val manifestName = "steam_client_steamdeck_publicbeta_linuxarm64"
 
-        // Pre-seed stale .installed, droiddeck-cached, and droiddeck-installed to prove they are cleared on start/cancel.
+        // Pre-seed stale .installed, droiddeck-cached, droiddeck-installed, and legacy bannerlator-installed.
         val pkgMeta = File(steamRoot, "package").apply { mkdirs() }
         val installedFile = File(pkgMeta, "$manifestName.installed").apply { writeText("stale\n") }
         val cachedFile = File(pkgMeta, "droiddeck-cached").apply { writeText("old\n") }
         val stampFile = File(pkgMeta, "droiddeck-installed").apply { writeText("old\n") }
+        val legacyStampFile = File(pkgMeta, "bannerlator-installed").apply { writeText("old\n") }
 
         val big = ByteArray(512 * 1024) { (it % 239).toByte() }
         val z0 = buildRawZip(listOf(RawZipEntry("big0.bin", big, 0x81A4)))
@@ -509,6 +510,7 @@ class SteamClientPreapplyTest {
         assertFalse(installedFile.exists())
         assertFalse(cachedFile.exists())
         assertFalse(stampFile.exists())
+        assertFalse(legacyStampFile.exists())
 
         assertThrows(InterruptedException::class.java) {
             session.use { it.finish() }
@@ -517,6 +519,7 @@ class SteamClientPreapplyTest {
         assertFalse(installedFile.exists())
         assertFalse(cachedFile.exists())
         assertFalse(stampFile.exists())
+        assertFalse(legacyStampFile.exists())
         assertFalse(File(pkgDir, ".preapply-tmp").exists())
     }
 
@@ -1135,7 +1138,7 @@ class SteamClientPreapplyTest {
 
         val goodStarted = CountDownLatch(1)
         val goodExited = AtomicBoolean(false)
-        assertThrows(Exception::class.java) {
+        assertThrows(IOException::class.java) {
             SteamClientPreapply.Session(
                 steamRoot = steamRoot,
                 guestHome = guestHome,

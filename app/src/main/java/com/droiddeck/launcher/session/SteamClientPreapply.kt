@@ -43,6 +43,7 @@ import java.util.concurrent.Semaphore
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicReference
 import java.util.concurrent.locks.ReentrantLock
 import java.util.zip.CRC32
 
@@ -299,6 +300,7 @@ internal object SteamClientPreapply {
         private val submittedArchives = ConcurrentHashMap<Int, File>()
         private val doneCount = AtomicInteger(0)
         private val aborted = AtomicBoolean(false)
+        private val firstFailure = AtomicReference<Throwable?>(null)
         private val sessionCancelled: () -> Boolean = {
             aborted.get() || cancelled() || Thread.currentThread().isInterrupted
         }
@@ -324,6 +326,7 @@ internal object SteamClientPreapply {
             File(pkgDir, "$manifestName.installed").delete()
             File(pkgDir, "droiddeck-cached").delete()
             File(pkgDir, "droiddeck-installed").delete()
+            File(pkgDir, "bannerlator-installed").delete()
 
             workDir = File(packageDir, ".preapply-tmp").apply {
                 deleteRecursively()
@@ -368,6 +371,9 @@ internal object SteamClientPreapply {
                     onBlockDone(finished, manifest.blocks.size)
                     rows
                 } catch (t: Throwable) {
+                    if (t !is InterruptedException && t !is CancellationException) {
+                        firstFailure.compareAndSet(null, t)
+                    }
                     if (aborted.compareAndSet(false, true)) {
                         submitted.values.forEach { if (it !== taskRef) it.cancel(true) }
                     }
@@ -425,7 +431,8 @@ internal object SteamClientPreapply {
                 }
             }
             if (cancelled()) throw InterruptedException("cancelled")
-            if (firstError != null) throw firstError
+            val error = firstError ?: firstFailure.get()
+            if (error != null) throw error
             if (firstCancel != null) throw firstCancel
 
             val merged = LinkedHashMap<String, InstalledRow>(16384)
@@ -509,6 +516,7 @@ internal object SteamClientPreapply {
                     File(pkgDir, "$manifestName.installed").delete()
                     File(pkgDir, "droiddeck-cached").delete()
                     File(pkgDir, "droiddeck-installed").delete()
+                    File(pkgDir, "bannerlator-installed").delete()
                 }
                 workDir.deleteRecursively()
             } finally {
