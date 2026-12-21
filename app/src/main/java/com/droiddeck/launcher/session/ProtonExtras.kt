@@ -656,7 +656,7 @@ object ProtonExtras {
         val unpacked = File(staging, "unpacked")
         val backup = File(staging, "replaced")
         FileUtils.delete(unpacked)
-        var restoreFailed = false
+        var placedSuccessfully = false
         if (!unpacked.mkdirs() && !unpacked.isDirectory) throw java.io.IOException("could not create $unpacked")
         val basePath = unpacked.canonicalFile.toPath()
         val archiveLen = archive.length().coerceAtLeast(1L)
@@ -825,16 +825,16 @@ object ProtonExtras {
                 }
             } catch (e: Exception) {
                 if (backedUp && !finalDir.exists() && !backup.renameTo(finalDir)) {
-                    restoreFailed = true
                     Log.w(TAG, "could not restore previous Proton backup at ${backup.path} to ${finalDir.path}")
                 }
                 throw e
             }
+            placedSuccessfully = true
             onProgress(100)
             return finalDir.name
         } finally {
             FileUtils.delete(unpacked)
-            if (!restoreFailed) FileUtils.delete(backup)
+            if (placedSuccessfully) FileUtils.delete(backup)
         }
     }
 
