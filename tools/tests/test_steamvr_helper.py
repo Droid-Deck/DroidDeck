@@ -166,6 +166,19 @@ class SteamVrHelperTest(unittest.TestCase):
         self.assertEqual(0, self.timed_action('stop-quest', 'new'))
         self.assertFalse(active.exists())
 
+    def test_ordinary_reuse_does_not_prevent_quest_recreation_or_rewind_menu_order(self):
+        state = self.runtime / 'droiddeck-steamvr'
+        self.assertEqual(0, self.timed_action('start-quest', 'old', '100', '110'))
+        self.executable(self.commands / 'pgrep', 'if [ "$2" = vrserver ]; then echo "$PPID"; fi')
+        self.assertEqual(0, self.timed_action('start', '200'))
+        self.assertEqual(0, self.timed_action('start-quest', 'new', '100', '250'))
+        self.executable(self.commands / 'pgrep', 'exit 1')
+        self.menu_stop(150)
+        self.assertEqual(0, self.timed_action('stop-quest', 'old'))
+        self.assertEqual('new', (state / 'active').read_text())
+        self.assertEqual(0, self.timed_action('stop-quest', 'new'))
+        self.assertFalse((state / 'active').exists())
+
     def test_ordinary_reuse_preserves_cleanup_by_the_running_xr_owner(self):
         active = self.runtime / 'droiddeck-steamvr/active'
         self.assertEqual(0, self.timed_action('start-android-xr', 'old', '100'))
@@ -297,6 +310,38 @@ class SteamVrHelperTest(unittest.TestCase):
             self.assertEqual(0, self.timed_action('launch'))
             self.assertEqual(max(300, stamp), int(request.read_text()))
 
+    def test_claimed_quest_mailbox_does_not_let_older_launch_publish_again(self):
+        state = self.runtime / 'droiddeck-steamvr'
+        state.mkdir(parents=True)
+        (state / 'quest-immersive').touch()
+        request = state / 'xr-request'
+        self.executable(self.commands / 'python3', 'echo "$BOOT_TIME"')
+        for stamp in (300, 100, 300, 400):
+            self.environment['BOOT_TIME'] = str(stamp)
+            self.assertEqual(0, self.timed_action('launch'))
+            if stamp == 300 and not (state / 'claimed').exists():
+                request.rename(state / 'claimed')
+            elif stamp <= 300:
+                self.assertFalse(request.exists())
+            else:
+                self.assertEqual(stamp, int(request.read_text()))
+
+    def test_quest_waits_for_a_stop_to_finish_before_checking_request_order(self):
+        state = self.runtime / 'droiddeck-steamvr'
+        state.mkdir(parents=True)
+        with (state / 'start.lock').open('w') as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            launch = subprocess.Popen(['sh', str(self.helper), 'start-quest', 'owner', '200', '250'], env=self.environment)
+            try:
+                with self.assertRaises(subprocess.TimeoutExpired):
+                    launch.wait(timeout=0.3)
+                (state / 'stopped-ns').write_text('100')
+            finally:
+                fcntl.flock(lock, fcntl.LOCK_UN)
+                launch.wait(timeout=8)
+        self.assertEqual(0, launch.returncode)
+        self.assertEqual('owner', (state / 'active').read_text())
+
     def test_library_launch_waits_for_a_concurrent_stop(self):
         state = self.runtime / 'droiddeck-steamvr'
         state.mkdir(parents=True)
@@ -363,7 +408,7 @@ class SteamVrHelperTest(unittest.TestCase):
             self.assertEqual(75, self.xr('start', 'next').returncode)
             self.assertEqual('owner', active.read_text().strip())
 
-    def test_fresh_xr_start_restores_preferences_before_replacing_owner(self):
+    def test_non_quest_presenter_defers_failed_restore_until_shutdown(self):
         self.environment['DROIDDECK_VR_PRESENT'] = 'questwsi'
         self.assertEqual(0, self.xr('start', 'owner').returncode)
         active = self.runtime / 'droiddeck-steamvr/active'
@@ -371,23 +416,27 @@ class SteamVrHelperTest(unittest.TestCase):
         original = backup.read_bytes()
         backup.write_text('{')
         del self.environment['DROIDDECK_VR_PRESENT']
-        self.assertNotEqual(0, self.xr('start', 'next').returncode)
-        self.assertFalse(active.exists())
-        self.assertEqual('owner', active.with_name('restore-owner').read_text().strip())
-        backup.write_bytes(original)
         self.assertEqual(0, self.xr('start', 'next').returncode)
-        self.assertFalse(backup.exists())
         self.assertEqual('next', active.read_text().strip())
+        self.assertEqual('{', backup.read_text())
+        backup.write_bytes(original)
+        self.assertEqual(0, self.xr('stop', 'next').returncode)
+        self.assertFalse(backup.exists())
 
     def test_manual_restore_is_idle_only_and_preserves_an_invalid_backup_for_repair(self):
         self.environment['DROIDDECK_VR_PRESENT'] = 'questwsi'
         self.assertEqual(0, self.xr('start', 'owner').returncode)
         backup = self.home / '.local/share/droiddeck/steamvr-quest-settings.json'
         original = backup.read_bytes()
+        active = self.runtime / 'droiddeck-steamvr/active'
+        self.executable(self.commands / 'pgrep', 'case "$2" in *vrserver*) echo "$PPID";; esac')
         self.assertEqual(75, self.timed_action('restore-settings'))
+        self.assertEqual('owner', active.read_text())
+        self.executable(self.commands / 'pgrep', 'exit 1')
         backup.write_text('{')
-        self.assertNotEqual(0, self.xr('stop', 'owner').returncode)
         self.assertNotEqual(0, self.timed_action('restore-settings'))
+        self.assertFalse(active.exists())
+        self.assertEqual('owner', active.with_name('restore-owner').read_text())
         self.assertEqual('{', backup.read_text())
         backup.write_bytes(original)
         self.assertEqual(0, self.timed_action('restore-settings'))

@@ -22,20 +22,29 @@ class SessionFilesXrTest {
         val apk = File(app.applicationInfo.sourceDir)
         val identity = "${apk.path} ${apk.length()} ${apk.lastModified()}"
         val ledger = File(root, "usr/local/.droiddeck-staged")
-        fun stage(name: String): String {
-            val path = "usr/local/lib/droiddeck-vr/$name"
+        fun stage(path: String): String {
             val file = File(root, path)
             file.parentFile!!.mkdirs()
-            file.writeText(name)
+            file.writeText(path)
             return "$path\t${file.length()} ${file.lastModified()} ${file.canExecute()}"
         }
-        val driver = stage("droiddeck/bin/linuxarm64/driver_droiddeck.so")
-        val layer = stage("layer/libVkLayer_droiddeck_vr.so")
-        for (missing in listOf("$identity\n$driver", "$identity\n$layer", "old\n$driver\n$layer")) {
+        val driver = stage("usr/local/lib/droiddeck-vr/droiddeck/bin/linuxarm64/driver_droiddeck.so")
+        val layer = stage("usr/local/lib/droiddeck-vr/layer/libVkLayer_droiddeck_vr.so")
+        val scripts = listOf("droiddeck-agent", "droiddeck-steamvr", "droiddeck-steamvr-settings")
+            .map { stage("usr/local/bin/$it") }.joinToString("\n")
+        ledger.writeText("$identity\n$scripts")
+        assertTrue(SessionFiles.xrGuestReady(app, root, requireClockReaders = false))
+        for (missing in listOf("$identity\n$scripts\n$driver", "$identity\n$scripts\n$layer", "old\n$scripts\n$driver\n$layer")) {
             ledger.writeText(missing)
             assertFalse(SessionFiles.xrGuestReady(app, root))
         }
-        ledger.writeText("$identity\n$driver\n$layer")
+        ledger.writeText("$identity\n$scripts\n$driver\n$layer")
+        assertTrue(SessionFiles.xrGuestReady(app, root))
+        val helper = File(root, "usr/local/bin/droiddeck-steamvr")
+        helper.appendText("old")
+        assertFalse(SessionFiles.xrGuestReady(app, root, requireClockReaders = false))
+        assertFalse(SessionFiles.xrGuestReady(app, root))
+        ledger.writeText("$identity\n$scripts\n$driver\n$layer\n" + stage("usr/local/bin/droiddeck-steamvr"))
         assertTrue(SessionFiles.xrGuestReady(app, root))
         File(root, "usr/local/lib/droiddeck-vr/layer/libVkLayer_droiddeck_vr.so").appendText("changed")
         assertFalse(SessionFiles.xrGuestReady(app, root))

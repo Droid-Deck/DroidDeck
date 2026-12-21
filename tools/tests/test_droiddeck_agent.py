@@ -184,7 +184,7 @@ class AgentTest(unittest.TestCase):
         return helper
 
     def test_android_xr_uses_only_the_checked_driver_directory(self):
-        helper = self.vr_helper('echo "$@"\n')
+        helper = self.vr_helper('if [ "$1" = lifecycle ]; then echo ordered-v2; else echo "$@"; fi\n')
         req = {"kind": "vr", "action": "start-android-xr", "owner": "a" * 36}
         with patch.dict(os.environ, {"DROIDDECK_VR_DIR": ""}):
             self.assertEqual("UNAVAILABLE", self.ask(req)["error"]["code"])
@@ -248,18 +248,43 @@ class AgentTest(unittest.TestCase):
             self.assertEqual(0, self.ask(req)["exitCode"])
             self.assertTrue(stopped.exists())
 
-    def test_legacy_stop_requires_a_live_runtime_strictly_older_than_the_request(self):
+    def test_packaged_legacy_helper_is_probed_before_xr_and_supports_idle_stop(self):
+        stopped = self.dir / "stopped"
+        helper = self.vr_helper('case "$1" in lifecycle) exit 2 ;; stop) touch "%s" ;; *) exit 1 ;; esac\n' % stopped)
+        runtime = self.dir / "runtime"
+        proc = self.dir / "empty-proc"
+        proc.mkdir()
+        with patch.dict(os.environ, {"XDG_RUNTIME_DIR": str(runtime), "DROIDDECK_VR_DIR": ""}), \
+                patch.object(agent, "VR_HELPER", str(helper)):
+            for action in ("start-android-xr", "start-quest", "start"):
+                req = {"kind": "vr", "action": action, "owner": "a" * 36, "requestedAtNs": 123, "claimedAtNs": 150}
+                self.assertEqual("UNAVAILABLE", self.ask(req)["error"]["code"])
+            original = agent.legacy_runtime_predates
+            with patch.object(agent, "legacy_runtime_predates", side_effect=lambda stamp: original(stamp, proc)):
+                req = {"kind": "vr", "action": "stop-before", "requestedAtNs": time.clock_gettime_ns(time.CLOCK_BOOTTIME)}
+                self.assertEqual(0, self.ask(req)["exitCode"])
+                self.assertTrue(stopped.exists())
+                stopped.unlink()
+                active = runtime / "droiddeck-steamvr/active"
+                active.touch()
+                os.utime(active, (time.time() + 1, time.time() + 1))
+                self.assertEqual(75, self.ask(req)["exitCode"])
+                self.assertFalse(stopped.exists())
+
+    def test_legacy_stop_allows_idle_and_late_compositor_but_spares_a_new_launcher(self):
         proc = self.dir / "proc"
         pid = proc / "100"
         pid.mkdir(parents=True)
         ticks = os.sysconf("SC_CLK_TCK")
         def stat(name, start):
             return "100 (%s) S %s%d 0" % (name, "0 " * 18, start)
-        self.assertFalse(agent.legacy_runtime_predates(2_000_000_000, proc))
+        self.assertTrue(agent.legacy_runtime_predates(2_000_000_000, proc))
         (pid / "stat").write_text(stat("vrserver", ticks))
         self.assertTrue(agent.legacy_runtime_predates(2_000_000_000, proc))
         other = proc / "101"
         other.mkdir()
+        (other / "stat").write_text(stat("vrcompositor", 2 * ticks))
+        self.assertTrue(agent.legacy_runtime_predates(2_000_000_001, proc))
         (other / "stat").write_text(stat("vrstartup", 2 * ticks))
         self.assertFalse(agent.legacy_runtime_predates(2_000_000_001, proc))
 
@@ -279,7 +304,8 @@ class AgentTest(unittest.TestCase):
     def test_timed_out_quest_start_reports_uncertain_launch(self):
         helper = self.vr_helper('exit 0\n')
         with patch.object(agent, "VR_HELPER", str(helper)), patch.object(
-                agent.subprocess, "run", side_effect=subprocess.TimeoutExpired("start", 30)):
+                agent.subprocess, "run", side_effect=[subprocess.CompletedProcess([], 0, b"ordered-v2"),
+                                                      subprocess.TimeoutExpired("start", 30)]):
             answer = self.ask({"kind": "vr", "action": "start-quest", "owner": "a" * 36, "requestedAtNs": 123, "claimedAtNs": 150})
         self.assertTrue(answer["ok"])
         self.assertEqual(124, answer["exitCode"])

@@ -7,6 +7,7 @@ import android.util.Log
 import android.view.Surface
 import android.widget.Toast
 import com.droiddeck.launcher.gpu.SteamVr
+import com.droiddeck.launcher.session.SessionFiles
 import com.droiddeck.launcher.session.SessionService
 import com.droiddeck.launcher.session.SessionState
 import com.droiddeck.launcher.session.xr.XrLayerSource
@@ -64,6 +65,10 @@ class QuestXrActivity : NativeActivity(), XrLayerSource {
             Thread({
                 var cleanup = false
                 try {
+                    if (!SessionFiles.xrGuestReady(this, requireClockReaders = false)) {
+                        if (!closing) leaveXr("SteamVR guest scripts were not updated", sessionAlive())
+                        return@Thread
+                    }
                     val result = synchronized(steamVrLock) {
                         if (closing || !sessionAlive()) return@Thread
                         SteamVr.startQuest(this, owner, requestedAtNs)

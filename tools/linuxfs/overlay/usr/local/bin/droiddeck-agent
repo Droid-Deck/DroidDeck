@@ -1170,7 +1170,8 @@ VR_ACTIONS = ("status", "install", "start", "start-quest", "start-android-xr", "
 
 def legacy_runtime_predates(requested, proc=Path("/proc")):
     ticks = os.sysconf("SC_CLK_TCK")
-    found = False
+    older_server = False
+    later_compositor = False
     for entry in proc.iterdir():
         if not entry.name.isdigit():
             continue
@@ -1186,9 +1187,12 @@ def legacy_runtime_predates(requested, proc=Path("/proc")):
             continue
         # /proc stat field 22 is boot time in ticks. An overlapping tick is ambiguous.
         if (int(fields[19]) + 1) * 1_000_000_000 > requested * ticks:
-            return False
-        found = True
-    return found
+            if name != b"vrcompositor":
+                return False
+            later_compositor = True
+        elif name == b"vrserver":
+            older_server = True
+    return older_server or not later_compositor
 
 
 def stop_legacy_runtime(helper, requested, timeout):
@@ -1202,6 +1206,15 @@ def stop_legacy_runtime(helper, requested, timeout):
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError:
             return 75
+        # The legacy launcher touches active before forking, even when vrstartup is not yet visible.
+        try:
+            marked = (state / "active").stat().st_mtime_ns
+        except FileNotFoundError:
+            pass
+        else:
+            offset = time.time_ns() - time.clock_gettime_ns(time.CLOCK_BOOTTIME)
+            if marked >= requested + offset:
+                return 75
         if not legacy_runtime_predates(requested):
             return 75
         return subprocess.run(["sh", helper, "stop"], stdin=subprocess.DEVNULL, capture_output=True,
@@ -1235,13 +1248,13 @@ def steamvr(req):
         args.append(str(claimed))
     if not os.path.isfile(helper):
         raise AgentError("UNAVAILABLE", "this runtime has no " + helper)
-    quest = action in ("start-quest", "stop-quest")
-    if helper != VR_HELPER and (quest or action == "stop-before" or (action == "start" and "requestedAtNs" in req)):
+    xr = action in ("start-quest", "stop-quest", "start-android-xr", "stop-android-xr")
+    if xr or action in ("stop-before", "stop-if-started") or (action == "start" and "requestedAtNs" in req):
         probe = subprocess.run(["sh", helper, "lifecycle"], stdin=subprocess.DEVNULL, capture_output=True, timeout=3)
         if action == "stop-before" and probe.returncode == 2:
             code = stop_legacy_runtime(helper, requested, request_timeout(req, 30))
             return {"action": action, "exitCode": code, "output": ""}
-        supported = (b"ordered-v2",) if quest else (b"ordered-v1", b"ordered-v2")
+        supported = (b"ordered-v2",) if xr else (b"ordered-v1", b"ordered-v2")
         if probe.returncode or probe.stdout.strip() not in supported:
             raise AgentError("UNAVAILABLE", "SteamVR helper does not support ordered start and stop")
     if action == "install":

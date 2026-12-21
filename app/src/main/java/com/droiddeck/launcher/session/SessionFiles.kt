@@ -111,11 +111,15 @@ object SessionFiles {
     private const val XR_DRIVER = "droiddeck/bin/linuxarm64/driver_droiddeck.so"
     private const val XR_LAYER = "layer/libVkLayer_droiddeck_vr.so"
 
-    internal fun xrGuestReady(context: Context, root: File = LinuxRuntime.rootDir(context)): Boolean =
-        synchronized(STAGE_LOCK) {
-            // Both readers must use the runtime's suspend-adjusted tracking clock.
+    internal fun xrGuestReady(context: Context, root: File = LinuxRuntime.rootDir(context),
+        requireClockReaders: Boolean = true): Boolean = synchronized(STAGE_LOCK) {
             val ledger = StageLedger(File(root, STAGED_LEDGER), apkIdentity(context))
-            listOf(XR_DRIVER, XR_LAYER).all {
+            for (name in listOf("droiddeck-agent", "droiddeck-steamvr", "droiddeck-steamvr-settings")) {
+                val path = "usr/local/bin/$name"
+                if (!ledger.current(path, File(root, path))) return@synchronized false
+            }
+            // Both readers must use the runtime's suspend-adjusted tracking clock.
+            !requireClockReaders || listOf(XR_DRIVER, XR_LAYER).all {
                 val path = "usr/local/lib/droiddeck-vr/$it"
                 ledger.current(path, File(root, path))
             }
