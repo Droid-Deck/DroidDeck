@@ -19,6 +19,7 @@ import time
 
 
 HELPER = "/usr/local/bin/droiddeck-electron-compat"
+DIALOG = "/usr/bin/kdialog"
 PREFIX = HELPER + " run "
 MARK = "X-DroidDeck-Electron-Compat="
 DBUS_MARK = "X-DroidDeck-Electron-DBus=true"
@@ -54,13 +55,13 @@ def enabled():
     return policy()[0] != "off"
 
 
-def identity(argv):
+def identity(argv, fd=None):
     executable = shutil.which(argv[0])
     if not executable:
         return None
     try:
         path = Path(executable).resolve(strict=True)
-        info = path.stat()
+        info = path.stat() if fd is None else os.fstat(fd)
     except (OSError, RuntimeError):
         return None
     stamp = (os.path.abspath(executable), str(path), info.st_dev, info.st_ino, info.st_size,
@@ -68,14 +69,23 @@ def identity(argv):
     return hashlib.sha256(os.fsencode(repr(stamp))).hexdigest()
 
 
+def revision():
+    try:
+        info = setting().stat()
+        return info.st_dev, info.st_ino, info.st_mtime_ns, info.st_ctime_ns
+    except OSError:
+        return None
+
+
 def confirm_retry(argv, stamp):
     # A file or login URL must never reuse or create a persistent approval.
     key = stamp if len(argv) == 1 else None
+    before = revision()
     mode, grants = policy()
-    if mode != "ask" or not stamp or stamp != identity(argv):
+    if not before or mode != "ask" or not stamp or stamp != identity(argv):
         return False
     if key and key in grants:
-        return True
+        return before == revision()
     name = Path(argv[0]).name
     if not re.fullmatch(r"[\w .+-]{1,80}", name) or name.startswith("-"):
         name = "Application"
@@ -93,21 +103,43 @@ def confirm_retry(argv, stamp):
         if key:
             choices += ["remember", "Allow retries until this launcher file changes"]
     try:
-        answer = subprocess.run(["kdialog", "--title", "DroidDeck", "--default", "cancel",
-                                 "--menu", message, *choices], stdout=subprocess.PIPE)
+        answer = subprocess.run([DIALOG, "--title", "DroidDeck", "--default", "cancel",
+                                 "--menu", message, *choices], stdout=subprocess.PIPE,
+                                env=dict(os.environ, PATH="/usr/bin:/bin"))
         choice = answer.stdout.strip()
         if answer.returncode or not (choice == b"once" or (key and choice == b"remember")):
             return False
         with (setting().parent / "electron-launchers.lock").open("a") as lock:
             fcntl.flock(lock, fcntl.LOCK_EX)
             mode, grants = policy()
-            if mode != "ask" or stamp != identity(argv):
+            if mode != "ask" or before != revision() or stamp != identity(argv):
                 return False
             if choice == b"remember":
                 atomic(setting(), "ask\n" + "\n".join(sorted(grants | {key})) + "\n")
     except OSError:
         return False
     return True
+
+
+def approved_exec(argv, stamp, retry_as):
+    # Keep the same launcher open through droiddeck-user and the native guest's exec hook.
+    executable = shutil.which(argv[0])
+    if not executable:
+        return
+    try:
+        fd = os.open(executable, os.O_PATH)
+    except OSError:
+        return
+    try:
+        target = f"/proc/self/fd/{fd}"
+        if not os.access(target, os.X_OK) or identity(argv, fd) != stamp or identity(argv) != stamp:
+            return
+        env = retry_env()
+        command = [*retry_as, target, "--no-sandbox", *argv[1:]]
+        os.set_inheritable(fd, True)
+        os.execve(command[0], command, env)
+    finally:
+        os.close(fd)
 
 
 def command_index(argv):
@@ -256,8 +288,10 @@ def start(argv):
                   (mode == "ask" and confirm_retry(argv, key))):
         write_stderr(b"DroidDeck is retrying this application once with --no-sandbox "
                      b"after sandbox initialization failed\n")
-        command = [*retry_as, argv[0], "--no-sandbox", *argv[1:]]
-        os.execvpe(command[0], command, retry_env())
+        if mode == "ask":
+            approved_exec(argv, key, retry_as)
+        else:
+            os.execvpe(argv[0], [argv[0], "--no-sandbox", *argv[1:]], retry_env())
     return status if status >= 0 else 128 - status
 
 
@@ -417,11 +451,9 @@ def sync(action=None):
     with lock.open("a") as stream:
         fcntl.flock(stream, fcntl.LOCK_EX)
         if action == "init":
-            try:
-                with setting().open("x") as config:
-                    config.write("ask\n")
-            except FileExistsError:
+            if os.path.lexists(setting()):
                 return 0
+            atomic(setting(), "ask\n")
         elif action == "enable":
             atomic(setting(), "auto\n")
         elif action == "ask":

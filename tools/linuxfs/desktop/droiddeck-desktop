@@ -202,10 +202,12 @@ done
 skel_done=$HOME/.local/share/droiddeck/skel-copied
 if [ -d /etc/skel ] && [ ! -e "$skel_done" ]; then
   cp -rn /etc/skel/. "$HOME/" 2>/dev/null
-  if [ -n "${DDNATV_ROOT:-}" ] && command -v kdialog >/dev/null && [ -x /usr/local/bin/droiddeck-electron-compat ]; then
-    /usr/local/bin/droiddeck-electron-compat init
+  if [ -n "${DDNATV_ROOT:-}" ] && [ -x /usr/bin/kdialog ] && [ -x /usr/local/bin/droiddeck-electron-compat ]; then
+    /usr/local/bin/droiddeck-electron-compat init || skel_retry=1
   fi
-  mkdir -p "${skel_done%/*}" && : > "$skel_done"
+  if [ -z "${skel_retry:-}" ]; then
+    mkdir -p "${skel_done%/*}" && : > "$skel_done"
+  fi
 fi
 if [ -x /usr/lib/snapd/snap-confine ] && [ ! -d /var/lib/pacman ]; then
   /usr/local/bin/droiddeck-snapd >/dev/null 2>&1 &

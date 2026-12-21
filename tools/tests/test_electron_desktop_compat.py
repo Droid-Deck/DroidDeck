@@ -12,6 +12,7 @@ import tempfile
 import textwrap
 import time
 import unittest
+from unittest.mock import patch
 
 
 SCRIPT = Path(__file__).resolve().parents[1] / "linuxfs/overlay/usr/local/bin/droiddeck-electron-compat"
@@ -54,7 +55,7 @@ class ElectronCompatibility(unittest.TestCase):
 
     def launches(self, argv=(), wrapper=(), **env):
         self.log.unlink(missing_ok=True)
-        result = subprocess.run([sys.executable, str(SCRIPT), "run", *wrapper, str(self.app), *argv],
+        result = subprocess.run([sys.executable, str(getattr(self, "script", SCRIPT)), "run", *wrapper, str(self.app), *argv],
                                 env={**self.env, **env}, capture_output=True, timeout=6)
         return result.returncode, [json.loads(s) for s in self.log.read_text().splitlines()]
 
@@ -67,15 +68,17 @@ class ElectronCompatibility(unittest.TestCase):
     def prefer_prompt(self):
         self.cfg.write_text("ask\n")
         self.prompts = self.base / 'prompts'
-        self.dialog = self.base / 'kdialog'
+        self.dialog = self.base / 'fixture-dialog'
+        self.script = self.base / "fixture-compat"
+        self.script.write_text(SCRIPT.read_text().replace(COMPAT['DIALOG'], str(self.dialog)))
         self.dialog.write_text(
             '#!/bin/sh\nprintf "%s\\n" "$@" >> "$PROMPTS"\n'
             'if [ -n "$DURING" ]; then printf "off\\n" > "$DURING"; fi\n'
+            'if [ -n "$RESET" ]; then printf "ask\\n" > "$RESET.next"; mv "$RESET.next" "$RESET"; fi\n'
             'printf "%s\\n" "$CHOICE"\nexit "$ANSWER"\n'
         )
         self.dialog.chmod(0o755)
-        self.env.update(PATH=str(self.base) + os.pathsep + os.environ["PATH"],
-                        PROMPTS=str(self.prompts), ANSWER="1", CHOICE="cancel")
+        self.env.update(PROMPTS=str(self.prompts), ANSWER="1", CHOICE="cancel")
 
     def test_prompt_mode_is_only_for_recognized_failed_starts(self):
         self.prefer_prompt()
@@ -105,12 +108,17 @@ class ElectronCompatibility(unittest.TestCase):
         helper.chmod(0o755)
         block = block.replace("/etc/skel", str(skel)).replace(COMPAT['HELPER'], str(helper))
         self.prefer_prompt()
+        block = block.replace(COMPAT['DIALOG'], str(self.dialog))
         self.cfg.unlink()
         env = dict(self.env, HOME=str(home), PY=sys.executable, HELPER=str(SCRIPT),
                    XDG_DATA_HOME=str(self.user.parent), XDG_DATA_DIRS=str(self.sys.parent))
         (self.sys / "new.desktop").write_text(self.entry)
         def boot():
             subprocess.run(["bash", "-eu", "-c", block], env=env, check=True, capture_output=True)
+        helper.write_text("#!/bin/sh\nexit 1\n")
+        boot()
+        self.assertFalse((home / ".local/share/droiddeck/skel-copied").exists())
+        helper.write_text('#!/bin/sh\nexec "$PY" "$HELPER" "$@"\n')
         boot()
         self.assertEqual(self.cfg.read_text(), "ask\n")
         self.assertEqual((self.user / "new.desktop").read_text(), COMPAT["decorated"](self.entry, "copy"))
@@ -174,6 +182,43 @@ class ElectronCompatibility(unittest.TestCase):
         self.assertEqual(len(self.launches(ANSWER="0", CHOICE="remember", DURING=str(self.cfg))[1]), 1)
         self.assertEqual(self.cfg.read_text(), 'off\n')
 
+    def test_reset_rejects_outstanding_decisions_even_if_mode_remains_ask(self):
+        self.prefer_prompt()
+        for choice in ("once", "remember"):
+            self.assertEqual(len(self.launches(ANSWER="0", CHOICE=choice, RESET=str(self.cfg))[1]), 1)
+            self.assertEqual(self.cfg.read_text(), 'ask\n')
+
+    def test_confirmation_uses_the_desktop_provider(self):
+        self.prefer_prompt()
+        with patch.dict(os.environ, self.env), patch.object(subprocess, "run") as run:
+            run.return_value = subprocess.CompletedProcess([], 1, stdout=b"")
+            argv = [str(self.app)]
+            self.assertFalse(COMPAT["confirm_retry"](argv, COMPAT["identity"](argv)))
+            self.assertEqual("/usr/bin/kdialog", run.call_args.args[0][0])
+            self.assertEqual("/usr/bin:/bin", run.call_args.kwargs["env"]["PATH"])
+
+    def test_retry_exec_uses_the_approved_file_through_rename(self):
+        argv = [str(self.app)]
+        stamp = COMPAT["identity"](argv)
+        inode = self.app.stat().st_ino
+        def replace_before_exec(command, args, env):
+            self.app.rename(self.app.with_name("previous"))
+            self.app.write_text("replacement")
+            self.app.chmod(0o755)
+            self.assertEqual(inode, os.stat(args[1]).st_ino)
+            self.assertEqual(["--no-sandbox"], args[2:])
+        with patch.dict(os.environ, self.env), patch.object(os, "execve", side_effect=replace_before_exec) as start:
+            COMPAT["approved_exec"](argv, stamp, ["/usr/local/bin/droiddeck-user"])
+            COMPAT["approved_exec"](argv, stamp, ["/usr/local/bin/droiddeck-user"])
+            start.assert_called_once()
+
+    def test_interrupted_first_setup_does_not_leave_an_empty_preference(self):
+        self.cfg.unlink()
+        with patch.dict(os.environ, self.env), patch.object(os, "replace", side_effect=OSError("full")):
+            with self.assertRaises(OSError):
+                COMPAT['sync']("init")
+        self.assertFalse(self.cfg.exists())
+
     def test_retry_is_bound_to_the_invoked_path_and_executable(self):
         self.prefer_prompt()
         self.assertEqual(len(self.launches(ANSWER="0", CHOICE="remember")[1]), 2)
@@ -183,7 +228,6 @@ class ElectronCompatibility(unittest.TestCase):
         self.assertEqual(len(self.launches()[1]), 1)
 
     def test_non_root_path_can_succeed_without_relaxing_the_sandbox(self):
-        from unittest.mock import patch
         self.prefer_prompt()
         with patch.dict(os.environ, self.env), patch.object(os, 'geteuid', return_value=0), \
                 patch.object(os, 'access', return_value=True), \
