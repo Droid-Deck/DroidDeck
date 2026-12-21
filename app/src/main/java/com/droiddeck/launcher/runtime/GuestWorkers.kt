@@ -488,6 +488,19 @@ object GuestWorkers {
         // as bash's own startup: a file that is not there is skipped, and errexit does not end the shell in it
         "unset ${GuestWorker.BASH_ENV_VAR}; if [ -r \"\$BASH_ENV\" ]; then . \"\$BASH_ENV\" || :; fi; fi;"
 
+    /**
+     * A program that clears LD_PRELOAD still gets the hook back on a local exec (hook/env.c); without it
+     * the worker's shell resolves guest paths against Android's root and the exec fails with 127.
+     */
+    internal fun withHook(env: MutableMap<String, String>, root: File) {
+        val current = env["LD_PRELOAD"].orEmpty().split(':', ' ').filter { it.isNotEmpty() }
+        val hook = NativeGuest.HOOK.substringAfterLast('/')
+        if (current.any { it == hook || it.endsWith("/$hook") }) return
+        val session = NativeGuest.sessionEnvironment(root, emptyList(), "/usr/bin/bash", lseEmu = env["LSE_EMU"])
+        env["LD_PRELOAD"] = (listOfNotNull(session["LD_PRELOAD"]) + current).joinToString(":")
+        session["DDNATV_PRELOAD"]?.let { env.putIfAbsent("DDNATV_PRELOAD", it) }
+    }
+
     // Belt-and-suspenders alongside GuestWorker.exec ignoring signal 36 before execve; placed
     // before PLACE_FDS so deferred BASH_ENV also runs with signal 36 ignored.
     internal fun spawnArgs(cwd: String, file: String, argv: List<String>): List<String> =
@@ -1046,6 +1059,7 @@ object GuestWorkers {
                 out.write("error no guest root or program\n".toByteArray())
                 return
             }
+            withHook(env, root)
             val shell = listOf("/usr/bin/bash", "/bin/bash").first { File(root, it.removePrefix("/")).isFile }
             val args = spawnArgs(cwd, file, argv)
             val command = NativeGuest.command(root, shell, args)
