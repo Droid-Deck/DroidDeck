@@ -414,11 +414,18 @@ nap() {{
       printf 'cmd4\\0' > {shlex.quote(str(proc))}/1004/cmdline
       ;;
     5)
-      # Append two complete lines + a new partial line (total lines = 6)
-      printf 'line4\\nline5\\ntail' >> "$DD_DEBUG_DIR/session.log"
+      # Append a complete line containing a NUL byte as the final line (total lines = 4)
+      printf 'abc\\0xyz\\n' >> "$DD_DEBUG_DIR/session.log"
       mkdir -p {shlex.quote(str(proc))}/1005
       printf 'proc5\\n' > {shlex.quote(str(proc))}/1005/comm
       printf 'cmd5\\0' > {shlex.quote(str(proc))}/1005/cmdline
+      ;;
+    6)
+      # Append another complete line + partial tail (total lines = 6; NUL-truncated partial check would report 5)
+      printf 'next\\ntail' >> "$DD_DEBUG_DIR/session.log"
+      mkdir -p {shlex.quote(str(proc))}/1006
+      printf 'proc6\\n' > {shlex.quote(str(proc))}/1006/comm
+      printf 'cmd6\\0' > {shlex.quote(str(proc))}/1006/cmdline
       ;;
     *) i=360 ;;
   esac
@@ -430,7 +437,7 @@ watch_processes
             self.assertEqual(0, result.returncode, result.stderr)
             rows = [line.split('\t') for line in (dbg / 'processes.txt').read_text().splitlines()[1:]]
         got = [(r[2], int(r[1])) for r in rows]
-        self.assertEqual([('1001', 2), ('1002', 3), ('1003', 3), ('1004', 3), ('1005', 6)], got)
+        self.assertEqual([('1001', 2), ('1002', 3), ('1003', 3), ('1004', 3), ('1005', 4), ('1006', 6)], got)
 
     @staticmethod
     def write_cmd(root, pid, args):
