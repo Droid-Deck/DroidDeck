@@ -41,6 +41,8 @@ object AgentGuest {
     @Volatile private var routeDir: File? = null
     private const val TAG = "AgentGuest"
     private const val POLL_MS = 50L
+    private const val EXEC_KILL_GRACE_MS = 10_000L
+    private const val GAMESCOPECTL_TIMEOUT_MS = 5_000L
     private val lock = Any()
     private var observer: FileObserver? = null
     private var lastFocusKey: String? = null
@@ -247,8 +249,11 @@ object AgentGuest {
         val request = JSONObject()
             .put("kind", "exec")
             .put("argv", org.json.JSONArray(listOf("gamescopectl", name, value.toString())))
-            .put("timeout", 5.0)
-        val result = runCatching { call(context, request, 8_000, trusted = true) }
+            .put("timeout", GAMESCOPECTL_TIMEOUT_MS / 1000.0)
+        val result = runCatching {
+            call(context, request, GAMESCOPECTL_TIMEOUT_MS + 3_000, trusted = true,
+                settleMs = GAMESCOPECTL_TIMEOUT_MS + EXEC_KILL_GRACE_MS)
+        }
         val answer = result.getOrNull()
         val applied = answer?.optBoolean("ok") == true
             && answer.optInt("exitCode", -1) == 0
@@ -257,10 +262,11 @@ object AgentGuest {
         return applied
     }
 
-    fun call(context: Context, request: JSONObject, timeoutMs: Long, trusted: Boolean = false): JSONObject {
+    fun call(context: Context, request: JSONObject, timeoutMs: Long, trusted: Boolean = false, settleMs: Long = 0): JSONObject {
         if (!trusted && request.optString("kind") in setOf("exec", "cdp")) AgentAccess.requireCommands(context)
         if (!SessionState.running) throw AgentException("NO_ACTIVE_SESSION", "There is no running session")
-        hello(context) ?: throw AgentException("AGENT_UNAVAILABLE", "The guest agent is not running in this session (yet)")
+        val agentPid = hello(context)?.optInt("pid")
+            ?: throw AgentException("AGENT_UNAVAILABLE", "The guest agent is not running in this session (yet)")
         val dir = dir(context)
         val requests = File(dir, "req").apply { mkdirs() }
         val answers = File(dir, "resp").apply { mkdirs() }
@@ -274,21 +280,38 @@ object AgentGuest {
             throw AgentException("AGENT_UNAVAILABLE", "Could not hand the request to the guest agent")
         }
         val deadline = System.currentTimeMillis() + timeoutMs
-        while (System.currentTimeMillis() < deadline) {
-            if (answer.isFile) {
-                if (answer.length() > 1024 * 1024) {
-                    answer.delete()
-                    throw AgentException("RESPONSE_TOO_LARGE", "The guest response exceeds 1 MiB")
-                }
-                val result = readJson(answer)
+        val settled = awaitAnswer(answer::isFile, deadline, deadline + settleMs) {
+            hello(context)?.optInt("pid") == agentPid
+        }
+        if (settled) {
+            if (answer.length() > 1024 * 1024) {
                 answer.delete()
-                return result ?: throw AgentException("INVALID_AGENT_RESPONSE", "The guest agent's answer was not JSON")
+                throw AgentException("RESPONSE_TOO_LARGE", "The guest response exceeds 1 MiB")
             }
-            Thread.sleep(POLL_MS)
+            val result = readJson(answer)
+            answer.delete()
+            return result ?: throw AgentException("INVALID_AGENT_RESPONSE", "The guest agent's answer was not JSON")
         }
         published.delete()
         Log.w(TAG, "no answer to ${request.optString("kind")} in ${timeoutMs}ms")
         throw AgentException("TIMEOUT", "The guest agent did not answer within ${timeoutMs / 1000}s")
+    }
+
+    internal fun awaitAnswer(
+        answered: () -> Boolean,
+        deadline: Long,
+        settleDeadline: Long,
+        pollMs: Long = POLL_MS,
+        now: () -> Long = System::currentTimeMillis,
+        sleep: (Long) -> Unit = { Thread.sleep(it) },
+        agentAlive: () -> Boolean,
+    ): Boolean {
+        while (!answered()) {
+            val time = now()
+            if (time >= settleDeadline || (time >= deadline && !agentAlive())) return answered()
+            sleep(pollMs)
+        }
+        return true
     }
 
     private fun readJson(file: File): JSONObject? = try {

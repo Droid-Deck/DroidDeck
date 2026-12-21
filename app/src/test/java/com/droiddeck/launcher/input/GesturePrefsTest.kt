@@ -32,6 +32,11 @@ class GesturePrefsTest {
         assertEquals(auto, TouchGestureConfig.gamescopeRelativeMouse(auto, mouseAttached = false, touchpad = true))
     }
 
+    @Test fun touchCursorSwitchDecidesWhetherGamescopeShowsTheCursorForAFinger() {
+        assertEquals(0, TouchGestureConfig.gamescopeTouchCursor(touchCursor = false))
+        assertEquals(1, TouchGestureConfig.gamescopeTouchCursor(touchCursor = true))
+    }
+
     @Test fun aChosenRelativeMouseModeIsSentAsIs() {
         for (mode in listOf(TouchGestureConfig.RELATIVE_MOUSE_ON, TouchGestureConfig.RELATIVE_MOUSE_OFF))
             for (mouse in listOf(false, true)) for (pad in listOf(false, true))

@@ -221,6 +221,8 @@ data class TouchGestureConfig(
             else -> RELATIVE_MOUSE_OFF
         }
 
+        fun gamescopeTouchCursor(touchCursor: Boolean): Int = if (touchCursor) 1 else 0
+
         private fun normalizeRelativeMouseMode(mode: Int): Int {
             return if (mode in RELATIVE_MOUSE_AUTO..RELATIVE_MOUSE_OFF) mode else RELATIVE_MOUSE_AUTO
         }
