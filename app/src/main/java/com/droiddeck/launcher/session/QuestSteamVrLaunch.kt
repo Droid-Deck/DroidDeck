@@ -40,13 +40,24 @@ object QuestSteamVrLaunch {
     internal fun prepareClock(dir: File, boot: Int?) {
         dir.mkdirs()
         val marker = File(dir, "clock-boot")
-        if (boot != null && marker.isFile && marker.readText() == boot.toString()) return
+        if (boot != null && readClock(marker) == boot.toLong()) return
         for (name in listOf("started-ns", "stopped-ns", "clock-boot")) {
             val file = File(dir, name)
             check(!file.exists() || file.delete()) { "Cannot reset $name" }
         }
         if (boot != null) marker.writeText(boot.toString())
     }
+
+    internal fun readClock(file: File): Long? = runCatching {
+        if (!file.isFile) return null
+        val size = file.length().takeIf { it in 1L..20L } ?: return null
+        val bytes = ByteArray(size.toInt())
+        file.inputStream().use { input ->
+            java.io.DataInputStream(input).readFully(bytes)
+            if (input.read() != -1) return null
+        }
+        bytes.toString(Charsets.US_ASCII).trimEnd('\n').toLongOrNull()
+    }.getOrNull()
 
     fun takeRequest(context: Context): Long? {
         if (!QuestExperimental.isSupported()) return null
@@ -55,7 +66,7 @@ object QuestSteamVrLaunch {
         if (!request.renameTo(claimed)) return null
         return try {
             val now = SystemClock.elapsedRealtimeNanos()
-            runCatching { claimed.readText().trim().toLongOrNull() }.getOrNull()?.takeIf { it in 1..now }
+            readClock(claimed)?.takeIf { it in 1..now }
         } finally {
             claimed.delete()
         }

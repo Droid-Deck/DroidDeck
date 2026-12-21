@@ -244,23 +244,21 @@ open class AndroidXrActivity : NativeActivity() {
                         }
                         return@Thread
                     }
-                    val startupDeadline = SystemClock.elapsedRealtime() + 30_000
-                    var lastRunning: Long? = null
+                    val watch = XrSteamVrWatch(SystemClock.elapsedRealtime())
                     while (!closing) {
                         if (!sessionAlive()) {
                             leaveXr("Steam session ended", false)
                             break
                         }
-                        if (!xrVisible) { lastRunning = SystemClock.elapsedRealtime(); Thread.sleep(500); continue }
-                        steamVrStatus = SteamVr.status(this)
-                        val now = SystemClock.elapsedRealtime()
-                        if (steamVrStatus == SteamVr.Status.RUNNING) lastRunning = now
-                        val deadline = lastRunning?.plus(5_000) ?: startupDeadline
-                        if (steamVrStatus != SteamVr.Status.RUNNING && now >= deadline) {
+                        val pausedBefore = pollingPaused()
+                        val status = if (pausedBefore) SteamVr.Status.UNAVAILABLE else SteamVr.status(this)
+                        val paused = pausedBefore || pollingPaused()
+                        if (!paused) steamVrStatus = status
+                        if (watch.stopped(SystemClock.elapsedRealtime(), status, paused)) {
                             leaveXr("SteamVR stopped or did not finish starting", true)
                             break
                         }
-                        Thread.sleep(1000)
+                        Thread.sleep(if (paused) 500L else 1000L)
                     }
                 } finally {
                     if (cleanup) synchronized(steamVrLock) {
@@ -276,6 +274,8 @@ open class AndroidXrActivity : NativeActivity() {
             SessionService.setXrActivityVisible(this, anyVisible)
         }
     }
+
+    private fun pollingPaused() = !xrVisible || SessionState.suspending || SessionState.suspended || SessionState.resuming
 
     private fun sessionAlive() = SessionState.running && !SessionState.stopRequested &&
         sessionId != null && SessionState.sessionId == sessionId

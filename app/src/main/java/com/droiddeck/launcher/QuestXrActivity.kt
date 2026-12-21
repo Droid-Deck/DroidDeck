@@ -78,7 +78,7 @@ class QuestXrActivity : NativeActivity(), XrLayerSource {
                         }
                         return@Thread
                     }
-                    val watch = QuestSteamVrWatch(SystemClock.elapsedRealtime())
+                    val watch = XrSteamVrWatch(SystemClock.elapsedRealtime())
                     while (!closing) {
                         if (!sessionAlive()) {
                             leaveXr("Steam session ended", false)

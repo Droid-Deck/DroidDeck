@@ -45,6 +45,18 @@ class AndroidXrDefaultsTest {
         }
     }
 
+    @Test fun clockReadsAcceptGuestTimestampsAndRejectOversizedRecords() {
+        val file = Files.createTempFile("vr-clock", ".txt").toFile()
+        try {
+            file.writeText(Long.MAX_VALUE.toString() + "\n")
+            assertEquals(Long.MAX_VALUE, QuestSteamVrLaunch.readClock(file))
+            file.writeText("0".repeat(4096) + "123")
+            assertEquals(null, QuestSteamVrLaunch.readClock(file))
+        } finally {
+            file.delete()
+        }
+    }
+
     @Test fun defaultAllowsRuntimeHandsAndControllers() {
         val intent = Intent()
         applyAndroidXrDefaults(intent)

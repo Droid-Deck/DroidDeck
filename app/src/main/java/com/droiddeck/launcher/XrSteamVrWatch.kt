@@ -2,8 +2,8 @@ package com.droiddeck.launcher
 
 import com.droiddeck.launcher.gpu.SteamVr
 
-internal class QuestSteamVrWatch(start: Long) {
-    private var startupDeadline = start + STARTUP_MS
+internal class XrSteamVrWatch(start: Long) {
+    private val startupDeadline = start + STARTUP_MS
     private var lastRunning: Long? = null
     private var graceUntil = start
     private var wasPaused = false
