@@ -50,6 +50,7 @@
     <string name="viture_ultrawide">Ultralargo</string>
     <string name="viture_tint">Tonalidade das lentes</string>
     <string name="viture_device_display_hint">Escolhe o processamento de imagem, a resolução e o seguimento integrado no separador Avançado.</string>
+    <string name="viture_display_unconfirmed">Falha no seguimento. Verifique o modo de visualização dos óculos.</string>
     <string name="viture_control_failed">Os óculos não conseguiram aplicar esta alteração (código %1$d).</string>
     <string name="viture_camera_title">Câmara dos óculos</string>
     <string name="viture_camera_live_view">Vista em direto da câmara</string>

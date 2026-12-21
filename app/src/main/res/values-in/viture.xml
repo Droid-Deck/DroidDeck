@@ -50,6 +50,7 @@
     <string name="viture_ultrawide">Ultralebar</string>
     <string name="viture_tint">Kegelapan lensa</string>
     <string name="viture_device_display_hint">Pilih pemrosesan tampilan, resolusi, dan pelacakan bawaan di tab Lanjutan.</string>
+    <string name="viture_display_unconfirmed">Pelacakan gagal. Periksa mode tampilan kacamata.</string>
     <string name="viture_control_failed">Kacamata tidak dapat menerapkan perubahan ini (kode %1$d).</string>
     <string name="viture_camera_title">Kamera kacamata</string>
     <string name="viture_camera_live_view">Tampilan kamera langsung</string>

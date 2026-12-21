@@ -50,6 +50,7 @@
     <string name="viture_ultrawide">Ultraleveä</string>
     <string name="viture_tint">Linssien sävytys</string>
     <string name="viture_device_display_hint">Valitse kuvankäsittely, tarkkuus ja sisäinen seuranta Lisäasetukset-välilehdellä.</string>
+    <string name="viture_display_unconfirmed">Seuranta epäonnistui. Tarkista lasien näyttötila.</string>
     <string name="viture_control_failed">Lasit eivät voineet ottaa tätä muutosta käyttöön (koodi %1$d).</string>
     <string name="viture_camera_title">Lasien kamera</string>
     <string name="viture_camera_live_view">Kameran livekuva</string>

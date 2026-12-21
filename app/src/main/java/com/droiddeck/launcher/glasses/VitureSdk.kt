@@ -106,6 +106,7 @@ internal object VitureSdk {
     const val CONTROL_NATIVE_DOF = 4
     const val CONTROL_NATIVE_RECENTER = 5
     const val CONTROL_NATIVE_DISPLAY = 6
+    const val NATIVE_DISPLAY_UNCONFIRMED = -10001
     const val CONTROL_NATIVE_DISTANCE = 7
     const val CONTROL_NATIVE_SIZE = 8
     const val CONTROL_NATIVE_SIDE = 9

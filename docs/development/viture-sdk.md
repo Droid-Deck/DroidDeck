@@ -16,7 +16,9 @@ The importer requires the three Android ARM64 libraries (`libglasses.so`,
 `libcarina_vio.so`, and `libcloud_protocol.so`), the SDK version header, and
 a matching pair of LICENSE and NOTICE files at the SDK root or under `android/`.
 SDK 2.4.3 also needs the included ARM64 `libusb-1.0.so`. Select the original
-download, leaving the inner `viture_glasses_sdk.zip` inside it. DroidDeck checks
+download. The version header and Android libraries are in the outer ZIP.
+DroidDeck ignores the separate `viture_glasses_sdk.zip` inside it and does
+not search nested archives for missing files. DroidDeck checks
 paths, size limits, ARM64 library identities, USB dependencies and required
 exports before confirmation. Each library must have an in-file `PT_DYNAMIC`
 segment matching the dynamic section used for those checks. Download directly
@@ -115,9 +117,12 @@ until stop/shutdown/destroy finish. A generation token rejects callbacks from an
 old connection. Device brightness, volume and dimming events update the app.
 Beast native and standard display codes have separate meanings; they are mapped
 explicitly. Host tracking suspends native DOF to prevent applying rotation twice
-and restores the previous native DOF on stop. A pending restore survives a
-reconnection only for a matching USB product and nonempty serial number, while
-the glasses still report native tracking as Off. If the glasses reconnect during
+and restores the previous native DOF on stop. Before switching tracking off,
+DroidDeck saves the previous mode for glasses with a readable USB serial number.
+After a reconnect or app restart it restores only for a matching product and
+serial when the glasses still report native tracking as Off. A failed restore
+gets up to two delayed retries. Without a serial the restore is limited to the
+current connection. If the glasses reconnect during
 SteamVR, DroidDeck requests the same handoff when the device reports its
 tracking mode. If the glasses reject it, SteamVR stays active and the glasses
 keep tracking until a successful handoff. Choosing **Off** for host tracking

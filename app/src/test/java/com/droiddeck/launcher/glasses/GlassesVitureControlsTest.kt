@@ -437,6 +437,24 @@ class GlassesVitureControlsTest {
         assertSame(device, Glasses.openVitureLink(usb, true, { device }, unexpected, { null }))
     }
 
+    @Test fun manualRetryWithNoRemainingLinkTriesSdkBeforeLegacyUsb() {
+        val app = RuntimeEnvironment.getApplication()
+        val usb = app.getSystemService(android.hardware.usb.UsbManager::class.java)
+        val glasses = vitureUsb(0x1131)
+        shadowOf(usb).addOrUpdateUsbDevice(glasses, false)
+        field("usb").set(null, usb)
+        field("displays").set(null, app.getSystemService(android.hardware.display.DisplayManager::class.java))
+        field("link").set(null, null)
+        field("failedSdkDevice").set(null, glasses)
+        field("retriedSdkDevice").set(null, glasses)
+        state.value = state.value.copy(permission = Glasses.Permission.ASKING, poseReadFailed = true)
+        Glasses.retryPoseReads()
+        shadowOf(Looper.getMainLooper()).idle()
+        assertSame(glasses, field("failedSdkDevice").get(null))
+        val unexpected = { _: Long -> error("unexpected direct transport") }
+        assertSame(device, Glasses.openVitureLink(glasses, true, { device }, unexpected, unexpected))
+    }
+
     @Test fun poseRetryRespectsPro2AndSdkOnlyTransportSupport() {
         val unexpected = { _: Long -> error("unexpected transport") }
         val pro2 = vitureUsb(VitureProtocol.PRO2_PRODUCT_ID)
@@ -492,17 +510,61 @@ class GlassesVitureControlsTest {
         device.failRestore = false
     }
 
-    private fun reconnectAfterRejectedRestore(original: String?, replacement: String?) {
-        fun glasses(serial: String?) = vitureUsb(0x1131).also {
-            ReflectionHelpers.setField(it, "mSerialNumber", serial)
-        }
-        field("linkDevice").set(null, glasses(original))
-        rejectTrackingRestore()
+    private fun glasses(serial: String?) = vitureUsb(0x1131).also {
+        ReflectionHelpers.setField(it, "mSerialNumber", serial)
+    }
+
+    private fun reconnect(serial: String?, refuse: Boolean = false) {
         Glasses::class.java.getDeclaredMethod("closeLink").apply { isAccessible = true }.invoke(Glasses)
-        device = RecordingDevice()
-        field("linkDevice").set(null, glasses(replacement))
+        device = RecordingDevice().apply { failRestore = refuse }
+        field("linkDevice").set(null, glasses(serial))
         field("link").set(null, device)
         finishInitialization()
+    }
+
+    private fun reconnectAfterRejectedRestore(original: String?, replacement: String?, refuse: Boolean = false) {
+        field("linkDevice").set(null, glasses(original))
+        rejectTrackingRestore()
+        reconnect(replacement, refuse)
+    }
+
+    @Test fun reconnectRetriesRejectedTrackingRestoreWithoutAnotherStop() {
+        reconnectAfterRejectedRestore("serial-a", "serial-a", refuse = true)
+        assertEquals(0f, device.nativeDof)
+        device.failRestore = false
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(1))
+        assertEquals(2f, device.nativeDof)
+        assertEquals(2, device.controls.count { it == VitureSdk.CONTROL_NATIVE_DOF to 2f })
+    }
+
+    @Test fun reconnectRetriesAreBoundedAndAnExplicitHostChoiceCancelsThem() {
+        reconnectAfterRejectedRestore("serial-a", "serial-a", refuse = true)
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(3))
+        assertEquals(3, device.controls.count { it == VitureSdk.CONTROL_NATIVE_DOF to 2f })
+        reconnect("serial-a", refuse = true)
+        device.failRestore = false
+        Glasses.setHeadTracking(true)
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(1))
+        assertEquals(0f, device.nativeDof)
+        reconnect("serial-a")
+        assertTrue(device.controls.isEmpty())
+    }
+
+    @Test fun interruptedVrRestoresOnlyTheOriginalGlassesAfterProcessRestart() {
+        field("linkDevice").set(null, glasses("serial-a"))
+        device.nativeDof = 2f
+        state.value = state.value.copy(viture = state.value.viture!!.copy(nativeDof = 2))
+        Glasses.setVrActive(true)
+        shadowOf(Looper.getMainLooper()).idle()
+        assertEquals(0f, device.nativeDof)
+        field("vrNativeDof").set(null, null)
+        state.value = state.value.copy(vrActive = false)
+        reconnect("serial-b")
+        assertTrue(device.controls.isEmpty())
+        reconnect("serial-a")
+        assertEquals(2f, device.nativeDof)
+        reconnect("serial-a")
+        assertTrue(device.controls.isEmpty())
     }
 
     @Test fun reconnectRestoresPendingTrackingForTheSameSerial() {
@@ -546,6 +608,21 @@ class GlassesVitureControlsTest {
         shadowOf(Looper.getMainLooper()).idle()
         assertEquals(0, state.value.viture!!.nativeDof)
         assertTrue(settings.value.headTracking)
+    }
+
+    @Test fun failedDisplayRollbackUsesReadbackAndWarnsAboutUncertainTracking() {
+        device.nativeDisplay = 0x36
+        device.displayResult = VitureSdk.NATIVE_DISPLAY_UNCONFIRMED
+        Glasses.setVitureDisplayMode(0x36)
+        shadowOf(Looper.getMainLooper()).idle()
+        assertEquals(0x36, state.value.viture!!.displayMode)
+        assertTrue(state.value.viture!!.displaySelected)
+        assertNotNull(state.value.viture!!.error)
+        device.nativeDisplay = -7
+        Glasses.setVitureDisplayMode(0x34)
+        shadowOf(Looper.getMainLooper()).idle()
+        assertNull(state.value.viture!!.displayMode)
+        assertNotNull(state.value.viture!!.error)
     }
 
     @Test fun nativeRefreshPreservesAdvancedResolutionOverSavedProfiles() {
@@ -752,6 +829,7 @@ class GlassesVitureControlsTest {
         var failDofRead = false
         var failRecenter = false
         var nativeDisplay = 0x34
+        var displayResult = 0
         var stateReads = 0
         var trackingDuringRead: Boolean? = null
         var trackingBeforeRestart: Boolean? = null
@@ -777,6 +855,7 @@ class GlassesVitureControlsTest {
 
         override fun deviceControl(command: Int, value: Float, extra: Int): Int {
             controls += command to value
+            if (command == VitureSdk.CONTROL_NATIVE_DISPLAY) return displayResult
             if (command == VitureSdk.CONTROL_CARINA_RECENTER && failRecenter) return -10
             if (command == VitureSdk.CONTROL_NATIVE_DOF) {
                 if (failRestore && value > 0f) return -7

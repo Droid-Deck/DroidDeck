@@ -49,5 +49,6 @@
     <string name="viture_ultrawide">Ultrawide</string>
     <string name="viture_tint">Lens tint</string>
     <string name="viture_device_display_hint">Choose display processing, resolution and built-in tracking in the Advanced tab.</string>
+    <string name="viture_display_unconfirmed">Tracking failed. Check the display mode on the glasses.</string>
     <string name="viture_control_failed">The glasses could not apply this change (code %1$d).</string>
 </resources>

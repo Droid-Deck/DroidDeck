@@ -139,6 +139,22 @@ int main() {
     assert(change_display() == -9);
     assert(display_calls == 2 && native_display == 0x34);
     assert(set_dof_calls == 2 && applied_dof == VITURE_NATIVE_DOF_0);
+    assert(session->pose_error == -10);
+
+    reset();
+    sdk.api.xr_device_provider_native_set_dof = [](XRDeviceProviderHandle, int) {
+        return ++set_dof_calls == 1 ? -7 : 0;
+    };
+    assert(change_display() == -7);
+    assert(native_display == 0x34 && session->pose_error == 0);
+
+    reset();
+    set_dof_result = -9;
+    sdk.api.xr_device_provider_native_set_display_mode = [](XRDeviceProviderHandle handle, int value) {
+        return value == 0x34 ? -6 : set_display_mode(handle, value);
+    };
+    assert(change_display() == kNativeDisplayUnconfirmed);
+    assert(native_display == 0x3d && session->pose_error == -10);
 
     sdk.api.GetVersionString = [] { return "2.4.2"; };
     assert(JNI_METHOD(nativeAvailable)(nullptr, nullptr) == JNI_TRUE);

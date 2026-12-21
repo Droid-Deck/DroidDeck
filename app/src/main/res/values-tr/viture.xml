@@ -50,6 +50,7 @@
     <string name="viture_ultrawide">Ultra geniş</string>
     <string name="viture_tint">Cam karartma</string>
     <string name="viture_device_display_hint">Gelişmiş sekmesinden görüntü işleme, çözünürlük ve yerleşik takip seçeneklerini belirleyin.</string>
+    <string name="viture_display_unconfirmed">Takip başarısız oldu. Gözlüğün görüntüleme modunu kontrol edin.</string>
     <string name="viture_control_failed">Gözlük bu değişikliği uygulayamadı (kod %1$d).</string>
     <string name="viture_camera_title">Gözlük kamerası</string>
     <string name="viture_camera_live_view">Canlı kamera görüntüsü</string>

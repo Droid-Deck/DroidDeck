@@ -166,7 +166,7 @@ object Glasses {
     private var glassesMode = 0
     private var autoModeSent = false
     private var nativeHostTracking: Boolean? = null
-    private data class NativeRestore(val dof: Int, val generation: Long, val device: GlassesModeState.Device?)
+    private data class NativeRestore(val dof: Int, val generation: Long, val key: String?)
     private var vrNativeDof: NativeRestore? = null
     private var trackingChoice = 0L
 
@@ -206,7 +206,7 @@ object Glasses {
 
     fun retryPoseReads() = post {
         if (!_state.value.poseReadFailed || link?.hasImu == true) return@post
-        if (link is VitureLink) retriedSdkDevice = null
+        retriedSdkDevice = null
         closeLink()
         refresh(ask = true)
     }
@@ -344,9 +344,7 @@ object Glasses {
         }
         if (s.vrActive != on) publish { it.copy(vrActive = on) }
         if (on && s.viture?.nativeTracking == true) syncVitureTracking(s.viture)
-        if (!on) vrNativeDof?.takeIf { it.generation == linkGeneration }?.let {
-            controlViture(VitureSdk.CONTROL_NATIVE_DOF, it.dof.toFloat())
-        }
+        if (!on) vrNativeDof?.let { restoreNativeTracking(it) }
         if (s.vrActive == on) {
             if (trackingChanged) updateSpatialMode()
             return@post
@@ -441,6 +439,18 @@ object Glasses {
         it.copy(viture = it.viture?.copy(busy = false, error = app.getString(R.string.viture_control_failed, code)))
     }
 
+    private fun reconcileNativeDisplay(sdk: VitureDeviceLink, requested: Int): Boolean {
+        val actual = sdk.deviceValue(VitureSdk.VALUE_NATIVE_DISPLAY).takeIf { it.isFinite() && it >= 0 }?.toInt()
+        val applied = actual == requested
+        publish { state ->
+            state.copy(viture = state.viture?.let {
+                it.copy(displayMode = actual, displaySelected = applied || it.displaySelected, busy = false,
+                    error = app.getString(R.string.viture_display_unconfirmed))
+            })
+        }
+        return applied
+    }
+
     private fun controlViture(command: Int, value: Float, extra: Int = 0): Boolean {
         val sdk = link as? VitureDeviceLink ?: return false
         val old = _state.value.viture ?: return false
@@ -471,8 +481,8 @@ object Glasses {
         }
         if (rc == 0) {
             if (command == VitureSdk.CONTROL_NATIVE_MODE || command == VitureSdk.CONTROL_NATIVE_DOF) trackingChoice++
-            if (command == VitureSdk.CONTROL_NATIVE_MODE && value == 0f) vrNativeDof = null
-            if (command == VitureSdk.CONTROL_NATIVE_DOF && !_state.value.vrActive) vrNativeDof = null
+            if (command == VitureSdk.CONTROL_NATIVE_MODE && value == 0f) clearNativeRestore()
+            if (command == VitureSdk.CONTROL_NATIVE_DOF && !_state.value.vrActive) clearNativeRestore()
             val next = when (command) {
                 VitureSdk.CONTROL_DISPLAY_BUTTON -> old.copy(displayButtonEnabled = value != 0f)
                 VitureSdk.CONTROL_DEFAULT_DISPLAY -> old.copy(defaultDisplay = value.toInt())
@@ -491,6 +501,8 @@ object Glasses {
                 modeState.manualDisplayAccepted()
                 refresh()
             }
+        } else if (command == VitureSdk.CONTROL_NATIVE_DISPLAY && rc == VitureSdk.NATIVE_DISPLAY_UNCONFIRMED) {
+            if (reconcileNativeDisplay(sdk, value.toInt())) modeState.manualDisplayAccepted()
         } else {
             readVitureDevice(sdk, old.copy(busy = false), allowHandoff)
             vitureError(rc)
@@ -523,30 +535,54 @@ object Glasses {
         syncVitureTracking(device, allowHandoff)
     }
 
-    private fun nativeDeviceIdentity(): GlassesModeState.Device? {
-        val usbDevice = linkDevice?.takeIf { it.vendorId == VitureProtocol.VENDOR_ID } ?: return null
-        val serial = runCatching { usbDevice.serialNumber }.getOrNull()?.takeIf { it.isNotBlank() } ?: return null
-        return GlassesModeState.Device(usbDevice.productId, serial)
+    private fun nativeRestoreKey(): String? {
+        val device = linkDevice?.takeIf { it.vendorId == VitureProtocol.VENDOR_ID } ?: return null
+        val serial = runCatching { device.serialNumber }.getOrNull()?.takeIf { it.isNotBlank() } ?: return null
+        val hash = java.security.MessageDigest.getInstance("SHA-256").digest(serial.toByteArray())
+        return "nativeRestore.${device.productId}.${VitureSpatialIdentity.fromSerialHash(hash) ?: return null}"
+    }
+
+    private fun clearNativeRestore() {
+        val key = vrNativeDof?.key ?: nativeRestoreKey()
+        vrNativeDof = null
+        if (key != null) app.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().remove(key).commit()
+    }
+
+    private fun restoreNativeTracking(pending: NativeRestore, retries: Int = 2) {
+        if (vrNativeDof !== pending || linkGeneration != pending.generation || _state.value.vrActive) return
+        val choice = trackingChoice
+        if (controlViture(VitureSdk.CONTROL_NATIVE_DOF, pending.dof.toFloat()) || retries == 0) return
+        handler.postDelayed({
+            if (choice == trackingChoice) restoreNativeTracking(pending, retries - 1)
+        }, 300)
     }
 
     private fun syncVitureTracking(device: VitureDeviceState, allowHandoff: Boolean = true) {
         if (!device.nativeTrackingKnown) return
-        val pending = vrNativeDof
-        if (pending != null && pending.generation != linkGeneration) {
-            vrNativeDof = null
-            if (device.nativeMode == 1 && device.nativeDof == 0 &&
-                pending.device != null && pending.device == nativeDeviceIdentity()) {
-                vrNativeDof = pending.copy(generation = linkGeneration)
-                if (!_state.value.vrActive) {
-                    controlViture(VitureSdk.CONTROL_NATIVE_DOF, pending.dof.toFloat())
-                    return
-                }
+        if (allowHandoff && device.supportsNative && vrNativeDof == null) {
+            val key = nativeRestoreKey()
+            val saved = key?.let { app.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getInt(it, 0) }
+            if (saved != null && saved in 1..2) {
+                if (device.nativeMode == 1 && device.nativeDof == 0) {
+                    val pending = NativeRestore(saved, linkGeneration, key)
+                    vrNativeDof = pending
+                    if (!_state.value.vrActive) {
+                        restoreNativeTracking(pending)
+                        return
+                    }
+                } else clearNativeRestore()
             }
         }
         if (allowHandoff && _state.value.vrActive && device.nativeTracking) {
-            vrNativeDof = NativeRestore(checkNotNull(device.nativeDof), linkGeneration, nativeDeviceIdentity())
-            controlViture(VitureSdk.CONTROL_NATIVE_DOF, 0f)
-            return
+            val pending = NativeRestore(checkNotNull(device.nativeDof), linkGeneration, nativeRestoreKey())
+            // The glasses can stay in Off across a process restart.
+            if (pending.key == null || app.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+                    .edit().putInt(pending.key, pending.dof).commit()) {
+                vrNativeDof = pending
+                controlViture(VitureSdk.CONTROL_NATIVE_DOF, 0f)
+                return
+            }
+            vitureError(-10)
         }
         if (device.nativeTracking) {
             if (nativeHostTracking == null) nativeHostTracking = _settings.value.headTracking
@@ -562,7 +598,7 @@ object Glasses {
         if (_state.value.viture?.nativeTracking == true && !controlViture(VitureSdk.CONTROL_NATIVE_DOF, 0f)) return false
         // A failed DOF readback can leave the previous native mode active in the cached state.
         if (nativeHostTracking != null) nativeHostTracking = true
-        vrNativeDof = null
+        clearNativeRestore()
         return true
     }
 
@@ -1300,7 +1336,7 @@ object Glasses {
         l.close()
         nativeHostTracking?.let { saved -> update { it.copy(headTracking = saved) } }
         nativeHostTracking = null
-        if (vrNativeDof?.device == null) vrNativeDof = null
+        vrNativeDof = null
         publish { it.copy(connected = false, tracking = false, supportsScreen3dof = false, supportsSpatial = false, viture = null, vitureUsbName = null) }
         Log.i(TAG, "link closed")
     }
@@ -1367,10 +1403,16 @@ object Glasses {
             val requestedHz = if (sbs) g.sbsHz else g.refreshHz
             val selected = sized.filter { it.hz <= requestedHz }.maxByOrNull { it.hz } ?: sized.minByOrNull { it.hz }
             if (selected == null) false else {
-                val success = if (device.nativeMode == 1) sdk.deviceControl(VitureSdk.CONTROL_NATIVE_DISPLAY, selected.code.toFloat()) == 0
-                    else sdk.send(VitureProtocol.MSG_DISPLAY, byteArrayOf(selected.code.toByte()))
-                if (success) publish { it.copy(viture = device.copy(displayMode = selected.code, displaySelected = true)) }
-                success
+                val result = if (device.nativeMode == 1) sdk.deviceControl(VitureSdk.CONTROL_NATIVE_DISPLAY, selected.code.toFloat())
+                    else if (sdk.send(VitureProtocol.MSG_DISPLAY, byteArrayOf(selected.code.toByte()))) 0 else -1
+                when (result) {
+                    VitureSdk.NATIVE_DISPLAY_UNCONFIRMED -> reconcileNativeDisplay(sdk, selected.code)
+                    0 -> {
+                        publish { it.copy(viture = device.copy(displayMode = selected.code, displaySelected = true)) }
+                        true
+                    }
+                    else -> false
+                }
             }
         } else link?.send(VitureProtocol.MSG_DISPLAY, byteArrayOf(mode.toByte())) == true
         if (accepted) {

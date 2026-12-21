@@ -225,6 +225,8 @@ int get_display(Session& s) {
     return sdk.api.xr_device_provider_get_display_mode(s.device);
 }
 
+constexpr int kNativeDisplayUnconfirmed = -10001;
+
 int set_native_display(Session& s, int display) {
     if (!s.native_dof) return -4;
     if (!s.tracking) return sdk.api.xr_device_provider_native_set_display_mode(s.device, display);
@@ -236,7 +238,10 @@ int set_native_display(Session& s, int display) {
     if (rc < 0) {
         const int rollback = sdk.api.xr_device_provider_native_set_display_mode(s.device, previous);
         report("rollback native display", rollback);
-        if (rollback == 0) report("restore host tracking", suspend_native_dof(s));
+        const int restore = suspend_native_dof(s);
+        report("restore host tracking", restore);
+        if (restore < 0) s.pose_error = -10;
+        if (rollback < 0) return kNativeDisplayUnconfirmed;
     }
     return rc;
 }

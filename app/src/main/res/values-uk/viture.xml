@@ -50,6 +50,7 @@
     <string name="viture_ultrawide">Надширокий</string>
     <string name="viture_tint">Затемнення лінз</string>
     <string name="viture_device_display_hint">Виберіть обробку зображення, роздільну здатність і вбудоване відстеження на вкладці «Додатково».</string>
+    <string name="viture_display_unconfirmed">Збій відстеження. Перевірте режим відображення в окулярах.</string>
     <string name="viture_control_failed">Окуляри не змогли застосувати цю зміну (код %1$d).</string>
     <string name="viture_camera_title">Камера окулярів</string>
     <string name="viture_camera_live_view">Зображення з камери наживо</string>

@@ -58,6 +58,12 @@ class VitureSdkImportTest {
         put("android/arm64-v8a/libusb-1.0.so", elf("libusb-1.0.so", listOf("libusb_init", "libusb_exit")))
     }
 
+    @Test fun officialDownloadUsesOuterSdkFilesAndIgnoresTheBundledZip() {
+        val files = sdk243().apply { put("viture_glasses_sdk.zip", zip(entries())) }
+        prepare(files).use { assertEquals("2.4.3", it.version) }
+        rejected(files.apply { remove("include/viture_version.h") })
+    }
+
     @Test fun importsRootNoticesAndChecksTheUsbDependencyAcrossActivation() {
         for (prefix in listOf("", "VITURE/")) {
             val sdk = sdk243()

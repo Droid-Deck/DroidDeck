@@ -50,6 +50,7 @@
     <string name="viture_ultrawide">Ultralat</string>
     <string name="viture_tint">Nuanța lentilelor</string>
     <string name="viture_device_display_hint">Alege procesarea imaginii, rezoluția și urmărirea integrată în fila Avansat.</string>
+    <string name="viture_display_unconfirmed">Urmărirea a eșuat. Verifică modul de afișare al ochelarilor.</string>
     <string name="viture_control_failed">Ochelarii nu au putut aplica această modificare (cod %1$d).</string>
     <string name="viture_camera_title">Camera ochelarilor</string>
     <string name="viture_camera_live_view">Imagine în direct de la cameră</string>
