@@ -160,6 +160,7 @@ class SteamTouchControls(
             }
             if (redraw) invalidate()
             updateShake()
+            configApp = -1
             handler.removeCallbacks(poll)
             handler.post(poll)
         } else {

@@ -157,4 +157,41 @@ class SteamTouchControlsTest {
         shadowOf(Looper.getMainLooper()).idle()
         assertTrue(hitsThumb(view))
     }
+
+    @Test
+    fun reactivationRevalidatesCachedConfigWhenOpenCountAndAppIdAreUnchanged() {
+        val (view, _, _) = mount(shakeToHide = false)
+        val bufferField = SteamTouchDevice::class.java.getDeclaredField("buffer").apply { isAccessible = true }
+        val buffer = bufferField.get(view.device) as java.nio.ByteBuffer
+        val offOpened = SteamTouchDevice::class.java.getDeclaredField("OFF_OPENED").apply { isAccessible = true }.getInt(null)
+        val offAppId = SteamTouchDevice::class.java.getDeclaredField("OFF_APPID").apply { isAccessible = true }.getInt(null)
+        val offStateSeq = SteamTouchDevice::class.java.getDeclaredField("OFF_STATE_SEQ").apply { isAccessible = true }.getInt(null)
+        buffer.putInt(offOpened, 1)
+        buffer.putInt(offAppId, 440)
+        buffer.putLong(offStateSeq, 2L)
+
+        // Advance one poll so SteamTouchControls records opened = 1 and configApp = 440.
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(600))
+        Thread.sleep(50)
+        shadowOf(Looper.getMainLooper()).idle()
+
+        val configField = SteamTouchControls::class.java.getDeclaredField("config").apply { isAccessible = true }
+        val configAppField = SteamTouchControls::class.java.getDeclaredField("configApp").apply { isAccessible = true }
+        val openedField = SteamTouchControls::class.java.getDeclaredField("opened").apply { isAccessible = true }
+        org.junit.Assert.assertEquals(440, configAppField.getInt(view))
+        org.junit.Assert.assertEquals(1, openedField.getInt(view))
+
+        // Place a sentinel cached config while active, then suspend and reactivate with the same opened=1 and appId=440.
+        configField.set(view, SteamTouchConfig.Config(null, "stale", null, emptyMap()))
+        view.visibility = View.GONE
+        view.visibility = View.VISIBLE
+        shadowOf(Looper.getMainLooper()).idle()
+        val deadline = System.currentTimeMillis() + 2000
+        while ((configField.get(view) as SteamTouchConfig.Config).text == "stale" && System.currentTimeMillis() < deadline) {
+            Thread.sleep(10)
+            shadowOf(Looper.getMainLooper()).idle()
+        }
+        assertFalse((configField.get(view) as SteamTouchConfig.Config).text == "stale")
+        org.junit.Assert.assertEquals(440, configAppField.getInt(view))
+    }
 }
