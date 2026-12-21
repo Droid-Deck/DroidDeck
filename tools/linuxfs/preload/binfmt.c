@@ -75,16 +75,31 @@ static int appimage(int fd, const unsigned char *head, ssize_t n) {
   return pread(fd, magic, sizeof magic, at) == (ssize_t)sizeof magic && (!memcmp(magic, "hsqs", 4) || !memcmp(magic, "DWARFS", 6));
 }
 
-static int routed_appimage(const char *path) {
+static int appimage_file(const char *path, int executable) {
   if (!path || !routing_appimages() || !strcmp(path, APPIMAGE_HANDLER)) return 0;
   int fd = open(path, O_RDONLY | O_CLOEXEC);
   if (fd < 0) return 0;
   struct stat st;
   unsigned char head[sizeof(Elf64_Ehdr)];
-  ssize_t n = fstat(fd, &st) == 0 && S_ISREG(st.st_mode) && (st.st_mode & 0111) ? read(fd, head, sizeof head) : -1;
+  ssize_t n = fstat(fd, &st) == 0 && S_ISREG(st.st_mode) && (!executable || (st.st_mode & 0111)) ? read(fd, head, sizeof head) : -1;
   int found = n >= (ssize_t)sizeof head && !memcmp(head, ELFMAG, SELFMAG) && appimage(fd, head, n);
   close(fd);
   return found;
+}
+
+static int routed_appimage(const char *path) {
+  return appimage_file(path, 1);
+}
+
+static int denied_appimage(const char *path, int error) {
+  return error == EACCES && appimage_file(path, 0);
+}
+
+static void report_denied(const char *path, char *const envp[]) {
+  static int (*real)(const char *, char *const[], char *const[]);
+  if (!real) real = (int (*)(const char *, char *const[], char *const[]))dlsym(RTLD_NEXT, "execve");
+  char *args[] = {"droiddeck-appimage-exec", "--denied", (char *)path, NULL};
+  real(APPIMAGE_HANDLER, args, envp);
 }
 
 static int foreign(const char *path, int error) {
@@ -157,6 +172,7 @@ __attribute__((visibility("hidden"))) void dd_binfmt_before(const char *path, ch
 
 __attribute__((visibility("hidden"))) int dd_binfmt_retry(const char *path, char *const argv[], char *const envp[], int error) {
   if (wanted(path, error)) hand_off(path, argv, envp);
+  else if (denied_appimage(path, error)) report_denied(path, envp);
   errno = error;
   return -1;
 }
@@ -168,7 +184,7 @@ __attribute__((visibility("hidden"))) void dd_binfmt_before_search(const char *f
 
 __attribute__((visibility("hidden"))) int dd_binfmt_after_search(const char *file, char *const argv[], char *const envp[], int error) {
   char path[PATH_MAX];
-  if (handing_off() && dd_program_lookup(file, path, sizeof path)) return dd_binfmt_retry(path, argv, envp, error);
+  if (watching() && dd_program_lookup(file, path, sizeof path)) return dd_binfmt_retry(path, argv, envp, error);
   errno = error;
   return -1;
 }

@@ -2449,6 +2449,14 @@ class SessionService : Service() {
                     }
                     return
                 }
+                if (path != null && path.startsWith("appimage-denied-") && path.endsWith(".notice")) {
+                    val notice = File(dir, path)
+                    val image = runCatching { notice.readText().trim() }.getOrNull() ?: return
+                    notice.delete()
+                    val name = image.substringAfterLast('/').ifEmpty { image }
+                    mainHandler.post { Toast.makeText(this@SessionService, getString(R.string.appimage_not_executable, name), Toast.LENGTH_LONG).show() }
+                    return
+                }
                 if (path != null && path.startsWith("desktop-import-") && path.endsWith(".request")) {
                     val request = File(dir, path)
                     val text = runCatching { request.readText() }.getOrNull() ?: return

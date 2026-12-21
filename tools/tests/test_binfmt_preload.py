@@ -180,11 +180,11 @@ class BinfmtPreloadTest(unittest.TestCase):
         self.assertEqual(self.run_program("execve", runtime, desktop=False, DD_APPIMAGE_EXEC="1"),
                          (3, "errno %d" % errno.ENOEXEC, None))
 
-    def test_an_appimage_without_execute_permission_is_not_sent_to_the_launcher(self):
+    def test_an_appimage_without_execute_permission_is_only_reported(self):
         program = self.arm64_appimage("App.AppImage", b"hsqs\0\0")
         program.chmod(0o644)
         self.assertEqual(self.run_program("execve", program, desktop=False, DD_APPIMAGE_EXEC="1"),
-                         (3, "errno %d" % errno.EACCES, None))
+                         (7, "", ["appimage", "--denied", str(program)]))
 
     def test_the_desktop_keeps_its_own_appimage_handler(self):
         program = self.arm64_appimage("App.AppImage", b"hsqs\0\0")

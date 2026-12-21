@@ -1,5 +1,13 @@
 #!/bin/bash
 set -u
+if [ "${1:-}" = --denied ]; then
+  echo "droiddeck-appimage-exec: ${2:-} has no permission to run" >&2
+  if [ -n "${DD_LAUNCH_DIR:-}" ] && [ -d "$DD_LAUNCH_DIR" ]; then
+    notice=$DD_LAUNCH_DIR/appimage-denied-$$.notice
+    printf '%s\n' "${2:-}" > "$notice.tmp" && mv -f "$notice.tmp" "$notice"
+  fi
+  exit 126
+fi
 image=${1:?usage: droiddeck-appimage-exec <AppImage> [args...]}
 shift
 export APPIMAGE_EXTRACT_AND_RUN=1
