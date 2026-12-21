@@ -134,6 +134,20 @@ class AntiCheatRoutingTest(unittest.TestCase):
             self.assertIsNone(routed)
             self.assertIn("stayed", result.stdout)
 
+    def test_a_bracketed_parent_folder_does_not_take_a_neighbouring_games_marker(self):
+        games = self.root / "compatdata/3894039885/pfx/drive_c/Games [2024]"
+        self.game = games / "Some Game"
+        (self.game / "Binaries/Win64").mkdir(parents=True)
+        self.tool("DroidDeck-Proton-11.0-1-x86_64")
+        self.runtime("Proton EasyAntiCheat Runtime", "easyanticheat_x64.so")
+        sibling = games / "Other Game" / "easyanticheat_x64.so"
+        sibling.parent.mkdir(parents=True)
+        sibling.write_text("")
+        for program in (self.game / "game.exe", self.game / "Binaries/Win64/game.exe"):
+            result, routed = self.launch(extra={"STEAM_COMPAT_INSTALL_PATH": ""}, program=program)
+            self.assertIsNone(routed)
+            self.assertIn("stayed", result.stdout)
+
     def test_a_program_in_a_prefix_does_not_take_anti_cheat_files_from_a_neighbouring_game(self):
         games = self.root / "compatdata/3894039885/pfx/drive_c/Games"
         self.game = games / "Some Game"
