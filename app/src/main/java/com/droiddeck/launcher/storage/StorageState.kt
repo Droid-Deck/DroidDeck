@@ -618,13 +618,14 @@ object StorageState {
                 }
             }
             CleanItem.LOGS -> report.logs.forEach { if (!delete(it)) failedItems += item }
-            CleanItem.SHADERS -> report.games.flatMap { it.shaderDirs }.distinctBy { runCatching { it.canonicalPath }.getOrDefault(it.absolutePath) }.forEach { if (!delete(it)) failedItems += item }
+            CleanItem.SHADERS -> report.games.flatMap { it.shaderDirs }.distinctBy { it.toPath().toAbsolutePath().normalize().toString() }.forEach { if (!delete(it)) failedItems += item }
             CleanItem.SYSTEM_CACHES -> report.systemCaches.flatMap { it.files }.forEach { if (!delete(it)) failedItems += item }
         }
     }
 
     // Hide tools from Steam before deleting them; retain manifests until all directories are gone.
     internal fun deleteTool(tool: ToolUsage, isCancelled: () -> Boolean = { false }): Boolean {
+        if (tool.key.startsWith("pending-removal:")) return tool.dirs.all { FileOps.delete(it, isCancelled) }
         val aside = tool.dirs.map { File(File(it.parentFile?.parentFile, ".droiddeck-removing"), it.name) }
         for (path in aside) check(!path.exists() || FileOps.delete(path, isCancelled)) { "cannot clear $path" }
 
@@ -663,14 +664,7 @@ object StorageState {
             }
         }
         if (!directoriesDeleted) {
-            synchronized(SessionState.startLock) {
-                for ((dir, path) in moved.asReversed()) {
-                    if (path.exists()) {
-                        dir.parentFile?.mkdirs()
-                        if (!path.renameTo(dir)) Log.w(TAG, "could not restore tool directory $path to $dir")
-                    }
-                }
-            }
+            // Keep failed purge remnants parked; Steam must not see a partially deleted installation.
             return false
         }
 
@@ -687,8 +681,14 @@ object StorageState {
             }
         }
         var manifestsDeleted = manifestsDetached
-        for (detached in detachedManifests) {
-            if (detached.exists() && !FileOps.delete(detached, isCancelled)) manifestsDeleted = false
+        for (manifest in tool.manifests) {
+            val detached = detachedManifests.firstOrNull { it.name.startsWith(".droiddeck-removing-" + manifest.name + "-") } ?: continue
+            if (detached.exists() && !FileOps.delete(detached, isCancelled)) {
+                manifestsDeleted = false
+                synchronized(SessionState.startLock) {
+                    if (!manifest.exists() && detached.exists() && !detached.renameTo(manifest)) Log.w(TAG, "could not restore manifest $detached to $manifest")
+                }
+            }
         }
         aside.mapNotNull { it.parentFile }.distinct().forEach { if (it.list()?.isEmpty() == true) it.delete() }
         return manifestsDeleted
