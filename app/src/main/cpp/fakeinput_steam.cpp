@@ -3011,7 +3011,9 @@ ioctl_deck(DeckHidraw &deck, ioctl_request_t op, void *argp) {
 
 __attribute__((visibility("hidden"))) static void triton_queue_output(DeckHidraw &triton, const uint8_t *data,
                                                                          size_t size, bool feature) {
-  if (!feature) haptics_us.store(monotonic_us(), std::memory_order_relaxed);
+  // Steam also sends haptics as feature reports: a pulse, a haptic command and rumble.
+  if (!feature || (data && size > 1 && (data[1] == 0x8f || data[1] == 0xea || data[1] == 0xeb)))
+    haptics_us.store(monotonic_us(), std::memory_order_relaxed);
   if (!data || !size || size > 64 || triton.mapping_size < TRITON_SHARED_OFFSET + TRITON_SHARED_BLOCK_SIZE) return;
   auto *shared = reinterpret_cast<TritonSharedData *>(reinterpret_cast<uint8_t *>(triton.ring) + TRITON_SHARED_OFFSET);
   if (__atomic_load_n(&shared->magic, __ATOMIC_ACQUIRE) != TRITON_SHARED_MAGIC) return;
@@ -4626,32 +4628,43 @@ static bool only_hid_pads(const struct pollfd *fds, int n) {
   return true;
 }
 
-// True when the wait stood in for the sleep; false leaves the caller to sleep.
-static bool waited_for_pads(uint64_t us) {
-  if (pad_poll_loop.count == 0) return false;
+enum class PadWait { NotTaken, Done, Interrupted };
+
+static PadWait wait_for_pads(uint64_t us) {
+  if (pad_poll_loop.count == 0) return PadWait::NotTaken;
   struct pollfd fds[PadPollLoop::MAX_FDS];
   const int n = pad_poll_loop.take(us, fds);
-  if (n == 0 || low_latency(LATENCY_CONTROLLER) || !only_hid_pads(fds, n)) return false;
-  if (next_symbol<decltype(&::poll)>(Next::poll)(fds, n, idle_poll_ms()) < 0) return false;
+  if (n == 0 || low_latency(LATENCY_CONTROLLER) || !only_hid_pads(fds, n)) return PadWait::NotTaken;
+  if (next_symbol<decltype(&::poll)>(Next::poll)(fds, n, idle_poll_ms()) < 0)
+    return errno == EINTR ? PadWait::Interrupted : PadWait::NotTaken;
   for (int i = 0; i < n; i++)
-    if (fds[i].revents & (POLLERR | POLLHUP | POLLNVAL)) return false;
-  return true;
+    if (fds[i].revents & (POLLERR | POLLHUP | POLLNVAL)) return PadWait::NotTaken;
+  return PadWait::Done;
 }
 
 EXPORT int usleep(useconds_t us) {
   const int saved_errno = errno;
-  if (waited_for_pads(us)) return 0;
+  const PadWait waited = wait_for_pads(us);
+  if (waited == PadWait::Interrupted) return -1;
   errno = saved_errno;
-  return next_symbol<decltype(&::usleep)>(Next::usleep)(us);
+  return waited == PadWait::Done ? 0 : next_symbol<decltype(&::usleep)>(Next::usleep)(us);
 }
 
 EXPORT int nanosleep(const struct timespec *wait, struct timespec *left) {
+  if (pad_poll_loop.count == 0) return real_nanosleep(wait, left);
   const int saved_errno = errno;
-  if (pad_poll_loop.count && wait && wait->tv_sec == 0 && wait->tv_nsec > 0 && wait->tv_nsec < 1000000000L &&
-      waited_for_pads(wait->tv_nsec / 1000))
-    return 0;
+  // Every sleep ends the turn, so one too long or invalid to replace passes 0.
+  const bool brief = wait && wait->tv_sec == 0 && wait->tv_nsec > 0 && wait->tv_nsec < 1000000000L;
+  const uint64_t began = monotonic_us(), us = brief ? wait->tv_nsec / 1000 : 0;
+  const PadWait waited = wait_for_pads(us);
+  if (waited == PadWait::Interrupted) {
+    const uint64_t slept = monotonic_us() - began;
+    if (left) *left = {0, static_cast<long>(slept < us ? us - slept : 0) * 1000L};
+    errno = EINTR;
+    return -1;
+  }
   errno = saved_errno;
-  return real_nanosleep(wait, left);
+  return waited == PadWait::Done ? 0 : real_nanosleep(wait, left);
 }
 #endif
 
@@ -4671,6 +4684,9 @@ EXPORT int poll(struct pollfd *fds, nfds_t nfds, int timeout) {
 EXPORT int ppoll(struct pollfd *fds, nfds_t nfds,
                  const struct timespec *timeout, const sigset_t *sigmask) {
   const auto my_ppoll = next_symbol<decltype(&::ppoll)>(Next::ppoll);
+#ifdef __GLIBC__
+  pad_poll_loop.other = true;
+#endif
   for (nfds_t i = 0; any_watched() && i < nfds; ++i) {
     if (!is_fake_input_fd(fds[i].fd)) continue;
     if (timeout && (timeout->tv_sec < 0 || timeout->tv_nsec < 0 || timeout->tv_nsec >= 1000000000L)) {
@@ -4709,6 +4725,9 @@ EXPORT int __ppoll_chk(struct pollfd *fds, nfds_t nfds, const struct timespec *t
 EXPORT int select(int nfds, fd_set *readfds, fd_set *writefds,
                   fd_set *exceptfds, struct timeval *timeout) {
   const auto my_select = next_symbol<decltype(&::select)>(Next::select);
+#ifdef __GLIBC__
+  pad_poll_loop.other = true;
+#endif
   if (!any_watched())
     return my_select ? my_select(nfds, readfds, writefds, exceptfds, timeout) : -1;
 

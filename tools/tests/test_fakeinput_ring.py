@@ -663,7 +663,7 @@ static void check(int fd) {
     char byte;
     if (poll(&p, 1, 0) > 0) assert(recv(fd, &byte, 1, 0) >= 0);
 }
-enum Turn { Plain, Scans, SkipsPad, PollsBoth };
+enum Turn { Plain, Scans, SkipsPad, PollsBoth, UsesPpoll };
 static int turns(int ms, Turn turn = Plain, int sleep_us = 2000) {
     int n = 0;
     uint64_t scan = 0;
@@ -677,6 +677,11 @@ static int turns(int ms, Turn turn = Plain, int sleep_us = 2000) {
         if (turn == PollsBoth) {
             struct pollfd both[2] = {{pads[0], POLLIN, 0}, {pads[1], POLLIN, 0}};
             poll(both, 2, 0);
+        }
+        if (turn == UsesPpoll) {
+            struct pollfd p = {plain, POLLIN, 0};
+            struct timespec none = {};
+            ppoll(&p, 1, &none, nullptr);
         }
         struct timespec wait = {0, sleep_us * 1000L};
         if (n / 8 % 2) usleep(sleep_us);
@@ -734,7 +739,31 @@ int main() {
     int scans = turns(1000, Scans);
     assert(scans > 30 && scans < 110);
     assert(turns(500, PollsBoth) > 100);
+    assert(turns(500, UsesPpoll) > 100);
     assert(turns(200) < 30);
+
+    signal(SIGUSR1, [](int) {});
+    pthread_t self = pthread_self();
+    for (int call = 0; call < 2; call++) {
+        std::thread interrupt([&] { sleep_us(1000); pthread_kill(self, SIGUSR1); });
+        check(pads[0]);
+        check(pads[1]);
+        struct timespec wait = {0, 4000000}, left = {9, 9};
+        assert((call ? usleep(4000) : nanosleep(&wait, &left)) == -1 && errno == EINTR);
+        assert(call || (left.tv_sec == 0 && left.tv_nsec < 4000000));
+        interrupt.join();
+        turns(50);
+    }
+
+    check(pads[0]);
+    check(pads[1]);
+    struct timespec whole = {1, 0}, brief = {0, 2000000};
+    nanosleep(&whole, nullptr);
+    uint64_t alone = monotonic_us();
+    nanosleep(&brief, nullptr);
+    assert(monotonic_us() - alone < 12000);
+    turns(2200);
+
     send_vibration(1, 1, 1, 0);
     assert(turns(500) > 100);
     turns(1600);
