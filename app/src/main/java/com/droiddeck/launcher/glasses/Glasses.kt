@@ -546,17 +546,23 @@ object Glasses {
         val originReset = command == VitureSdk.CONTROL_CARINA_RESET || command == VitureSdk.CONTROL_CARINA_RECENTER
         val allowHandoff = command != VitureSdk.CONTROL_NATIVE_DOF
         val pause = originReset || command == VitureSdk.CONTROL_NATIVE_MODE || command == VitureSdk.CONTROL_NATIVE_DOF
+        // Pausing the SDK poller can restore a different native mode, even if closing the IMU fails.
+        fun readAfterFailure() {
+            val previous = if (pause && old.supportsNative) {
+                old.copy(nativeModePending = true, nativeDof = null, busy = false)
+            } else old.copy(busy = false)
+            readVitureDevice(sdk, previous, allowHandoff)
+        }
         if (pause && sdk.trackingEnabled) {
             val paused = sdk.send(VitureProtocol.MSG_IMU, byteArrayOf(0))
             publish { it.copy(tracking = sdk.trackingEnabled) }
             if (!paused) {
-                readVitureDevice(sdk, old.copy(busy = false), allowHandoff)
+                readAfterFailure()
                 vitureError(-10)
                 return false
             }
         }
         if (automaticDof && command == VitureSdk.CONTROL_NATIVE_DOF && value > 0f) {
-            // Pausing host tracking can restore a newer mode captured by the SDK poller.
             val mode = sdk.deviceValue(VitureSdk.VALUE_NATIVE_MODE)
             val dof = if (mode == 1f) sdk.deviceValue(VitureSdk.VALUE_NATIVE_DOF) else null
             if (mode == 0f || dof == 1f || dof == 2f) {
@@ -566,7 +572,7 @@ object Glasses {
                 return true
             }
             if (dof != 0f) {
-                readVitureDevice(sdk, old.copy(busy = false), allowHandoff = false)
+                readAfterFailure()
                 vitureError(-10)
                 return false
             }
@@ -574,15 +580,12 @@ object Glasses {
         if (command == VitureSdk.CONTROL_CARINA_RESET) SpatialTracking.invalidateOrigin(_settings.value.eyeHeightCm / 100f)
         val explicitOff = explicitTracking && command == VitureSdk.CONTROL_NATIVE_DOF && value == 0f
         if (explicitTracking && !explicitOff && !stageNativeChoice()) {
-            updateImu()
+            readAfterFailure()
+            vitureError(-10)
             return false
         }
         val rc = if (explicitOff) explicitNativeOff(sdk) else sdk.deviceControl(command, value, extra)
         val handoff = command == VitureSdk.CONTROL_NATIVE_MODE && value == 1f && !old.nativeTracking
-        if (rc < 0 && pause && !explicitOff && command != VitureSdk.CONTROL_NATIVE_MODE && old.supportsNative && !old.nativeTracking &&
-            sdk.deviceValue(VitureSdk.VALUE_NATIVE_MODE) == 1f) {
-            sdk.deviceControl(VitureSdk.CONTROL_NATIVE_DOF, 0f)
-        }
         if (rc == 0) {
             val choiceSaved = !explicitTracking || explicitOff || clearNativeRestore(accepted = true)
             if (command == VitureSdk.CONTROL_NATIVE_MODE || command == VitureSdk.CONTROL_NATIVE_DOF) trackingChoice++
@@ -614,7 +617,7 @@ object Glasses {
         } else if (command == VitureSdk.CONTROL_NATIVE_DISPLAY && rc == VitureSdk.NATIVE_DISPLAY_UNCONFIRMED) {
             reconcileNativeDisplay(sdk, PendingDisplay(value.toInt(), forVr = false, manual = true, ownerKey = displayOwnerKey()) { modeState.manualDisplayAccepted() })
         } else {
-            readVitureDevice(sdk, old.copy(busy = false), allowHandoff)
+            readAfterFailure()
             vitureError(rc)
         }
         updateImu()

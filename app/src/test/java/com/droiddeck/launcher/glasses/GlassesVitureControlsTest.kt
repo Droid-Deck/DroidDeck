@@ -807,6 +807,43 @@ class GlassesVitureControlsTest {
         assertNull(field("vrNativeDof").get(null))
     }
 
+    @Test fun unknownModeAfterPauseCannotRestartHostPollingFromCachedOff() {
+        field("linkDevice").set(null, glasses("serial-a"))
+        rejectTrackingRestore()
+        field("sink").set(null, Glasses.PoseSink { _, _, _, _, _ -> })
+        device.trackingEnabled = true
+        device.dofOnPause = 1f
+        device.failDofRead = true
+        device.controls.clear()
+        device.trackingRequests.clear()
+        Glasses.setVrActive(false)
+        shadowOf(Looper.getMainLooper()).idle()
+        assertFalse(state.value.viture!!.nativeTrackingKnown)
+        assertNotNull(state.value.viture!!.error)
+        assertNotNull(field("vrNativeDof").get(null))
+        assertEquals(listOf(false), device.trackingRequests)
+        device.failDofRead = false
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(1))
+        assertEquals(1, state.value.viture!!.nativeDof)
+        assertEquals(listOf(false), device.trackingRequests)
+        assertTrue(device.controls.isEmpty())
+        assertNull(field("vrNativeDof").get(null))
+    }
+
+    @Test fun rejectedChoiceCannotSwitchOffTrackingRestoredByTheSdk() {
+        field("sink").set(null, Glasses.PoseSink { _, _, _, _, _ -> })
+        device.trackingEnabled = true
+        device.dofOnPause = 1f
+        device.failRestore = true
+        Glasses.setVitureControl(VitureSdk.CONTROL_NATIVE_DOF, 2f)
+        shadowOf(Looper.getMainLooper()).idle()
+        assertEquals(listOf(VitureSdk.CONTROL_NATIVE_DOF to 2f), device.controls)
+        assertEquals(listOf(false), device.trackingRequests)
+        assertEquals(1, state.value.viture!!.nativeDof)
+        assertNotNull(state.value.viture!!.error)
+        assertFalse(state.value.viture!!.busy)
+    }
+
     @Test fun unavailableDofDefersRestoreUntilANewerModeCanBeVerified() {
         field("linkDevice").set(null, glasses("serial-a"))
         rejectTrackingRestore()
