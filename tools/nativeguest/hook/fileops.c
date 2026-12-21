@@ -145,7 +145,8 @@ int unlinkat(int dirfd, const char *pathname, int flags) {
         unlink_mapped_unix_socket(target);
         hardlinked = lookup_emulated_hardlink_at(dirfd, target, &hl_dev, &hl_ino);
     }
-    if (phone_target_at(dirfd, target)) return phone_change((flags & AT_REMOVEDIR) ? "RMDIR" : "UNLINK", dirfd, target, EACCES);
+    if (!(flags & ~AT_REMOVEDIR) && phone_target_at(dirfd, target))
+        return phone_change((flags & AT_REMOVEDIR) ? "RMDIR" : "UNLINK", dirfd, target, EACCES);
     int ret = orig_unlinkat ? orig_unlinkat(dirfd, target, flags) : -1;
     if (ret != 0 && orig_unlinkat && refused_in_repaired_dir(dirfd, target)) {
         hardlinked = target ? lookup_emulated_hardlink_at(dirfd, target, &hl_dev, &hl_ino) : 0;
@@ -288,16 +289,29 @@ int ftw64(const char *dir, int (*fn)(const char *, const struct stat64 *, int), 
 // keeps its owner's read, write and search rights.
 #define NEW_DIR_OWNER_RIGHTS S_IRWXU
 
+// phone_change for a new directory, whose name may end in a slash
+static int phone_mkdir(int dirfd, const char *path, int refused) {
+    t_phone_making_dir = 1;
+    int ret = phone_change("MKDIR", dirfd, path, refused);
+    int saved = errno;
+    t_phone_making_dir = 0;
+    errno = saved;
+    return ret;
+}
+
 // Hook mkdir
 int mkdir(const char *pathname, mode_t mode) {
     static int (*orig_mkdir)(const char *, mode_t) = NULL;
     if (!orig_mkdir) orig_mkdir = (int (*)(const char *, mode_t))dlsym(RTLD_NEXT, "mkdir");
     char buf[PATH_MAX];
     const char *target = rewrite_path(pathname, buf, sizeof(buf));
-    if (phone_target_at(AT_FDCWD, target)) return phone_change("MKDIR", AT_FDCWD, target, EACCES);
+    t_phone_making_dir = 1;
+    int phone = phone_target_at(AT_FDCWD, target);
+    t_phone_making_dir = 0;
+    if (phone) return phone_mkdir(AT_FDCWD, target, EACCES);
     int ret = orig_mkdir(target, mode | NEW_DIR_OWNER_RIGHTS);
     if (ret != 0 && refused_in_repaired_dir(AT_FDCWD, target)) ret = orig_mkdir(target, mode | NEW_DIR_OWNER_RIGHTS);
-    if (ret != 0) { int bridged = phone_change("MKDIR", AT_FDCWD, target, errno); if (bridged != -2) return bridged; }
+    if (ret != 0) { int bridged = phone_mkdir(AT_FDCWD, target, errno); if (bridged != -2) return bridged; }
     return ret;
 }
 
@@ -308,10 +322,13 @@ int mkdirat(int dirfd, const char *pathname, mode_t mode) {
     DDNATV_AT_REMAP(dirfd, pathname);
     char buf[PATH_MAX];
     const char *target = (pathname && pathname[0] == '/') ? rewrite_path(pathname, buf, sizeof(buf)) : pathname;
-    if (phone_target_at(dirfd, target)) return phone_change("MKDIR", dirfd, target, EACCES);
+    t_phone_making_dir = 1;
+    int phone = phone_target_at(dirfd, target);
+    t_phone_making_dir = 0;
+    if (phone) return phone_mkdir(dirfd, target, EACCES);
     int ret = orig_mkdirat(dirfd, target, mode | NEW_DIR_OWNER_RIGHTS);
     if (ret != 0 && refused_in_repaired_dir(dirfd, target)) ret = orig_mkdirat(dirfd, target, mode | NEW_DIR_OWNER_RIGHTS);
-    if (ret != 0) { int bridged = phone_change("MKDIR", dirfd, target, errno); if (bridged != -2) return bridged; }
+    if (ret != 0) { int bridged = phone_mkdir(dirfd, target, errno); if (bridged != -2) return bridged; }
     return ret;
 }
 

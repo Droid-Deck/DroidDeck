@@ -669,18 +669,44 @@ static u64 ph_put_path(const struct ph_state *st, char *line, u64 n, const char 
     return n + l;
 }
 
-// Absolute path `p` without "." and ".." components or repeated slashes, in place (hook/phonefolders.c phone_clean)
-static void ph_clean(char *p) {
+static u32 ph_mode_of(const u64 *sb);
+
+// Whether p[0..len) (absolute) is a directory (hook/phonefolders.c phone_walks)
+static int ph_walks(char *p, u64 len) {
+    if (len == 0) return 1;
+    char kept = p[len];
+    p[len] = '\0';
+    u64 sb[16];
+    int dir = sc(NR_NEWFSTATAT, AT_FDCWD, (i64)p, (i64)sb, 0, 0, 0) == 0 && (ph_mode_of(sb) & S_IFMT_) == S_IFDIR_;
+    p[len] = kept;
+    return dir;
+}
+
+// Absolute path `p` without "." and ".." components or repeated slashes, in place; 0 when the kernel
+// would refuse the path itself (hook/phonefolders.c phone_clean)
+static int ph_clean(char *p, int making_dir) {
     u64 r = 0, w = 0;
+    int dir = 0;
     while (p[r]) {
         while (p[r] == '/') r++;
         u64 start = r;
         while (p[r] && p[r] != '/') r++;
         u64 len = r - start;
-        if (len == 0 || (len == 1 && p[start] == '.')) continue;
+        if (len == 0) {
+            dir = w > 0;
+            continue;
+        }
+        dir = 0;
+        if (len == 1 && p[start] == '.') {
+            if (!ph_walks(p, w)) return 0;
+            dir = 1;
+            continue;
+        }
         if (len == 2 && p[start] == '.' && p[start + 1] == '.') {
+            if (!ph_walks(p, w)) return 0;
             while (w > 0 && p[w - 1] != '/') w--;
             if (w > 0) w--;
+            dir = 1;
             continue;
         }
         p[w++] = '/';
@@ -689,17 +715,21 @@ static void ph_clean(char *p) {
     }
     if (w == 0) p[w++] = '/';
     p[w] = '\0';
+    u64 sb[16];
+    if (dir && (sc(NR_NEWFSTATAT, AT_FDCWD, (i64)p, (i64)sb, 0, 0, 0) == 0 ? (ph_mode_of(sb) & S_IFMT_) != S_IFDIR_ : !making_dir))
+        return 0;
+    return 1;
 }
 
 // The absolute path of `path` relative to dirfd (the file dirfd for ""), made plain, into out (4K), or 0
-static const char *ph_at(i64 dirfd, const char *path, char *out) {
+// The cleaned host path of `path` at `dirfd`; `making_dir` lets a missing name end in a slash
+static const char *ph_at_dir(i64 dirfd, const char *path, char *out, int making_dir) {
     if (!path) return 0;
     if (path[0] == '/') {
         u64 pl = slen(path);
         if (pl >= 4096) return 0;
         mcopy(out, path, pl + 1);
-        ph_clean(out);
-        return out;
+        return ph_clean(out, making_dir) ? out : 0;
     }
     char link[40];
     if (dirfd == AT_FDCWD) {
@@ -716,9 +746,10 @@ static const char *ph_at(i64 dirfd, const char *path, char *out) {
     if (n + 1 + pl + 1 > 4096) return 0;
     if (pl && n > 1) out[n++] = '/';
     mcopy(out + n, path, pl + 1);
-    ph_clean(out);
-    return out;
+    return ph_clean(out, making_dir) ? out : 0;
 }
+
+static const char *ph_at(i64 dirfd, const char *path, char *out) { return ph_at_dir(dirfd, path, out, 0); }
 
 struct ph_iovec { void *base; u64 len; };
 struct ph_msghdr { void *name; u32 namelen; u32 pad; struct ph_iovec *iov; u64 iovlen; void *control; u64 controllen; int flags; int pad2; };
@@ -925,7 +956,7 @@ static i64 ph_after(struct ph_state *st, char *slot, i64 nr, i64 *a, i64 r) {
     }
     case NR_MKDIRAT: case NR_UNLINKAT: {
         if (r == -E_XDEV) return r;
-        const char *host = ph_at(a[0], (const char *)a[1], pa);
+        const char *host = ph_at_dir(a[0], (const char *)a[1], pa, nr == NR_MKDIRAT);
         if (!ph_in(st, host)) return r;
         const char *op = nr == NR_MKDIRAT ? "MKDIR" : (a[2] & AT_REMOVEDIR_) ? "RMDIR" : "UNLINK";
         return -ph_ask(st, line, op, host, 0, 0, 1);
@@ -985,7 +1016,7 @@ static i64 with_paths(const struct gosys_hdr *h, u32 *held, i64 nr, i64 *a, int 
     }
     int in_tree = 0;
     if (st && i1 >= 0 && a[i1]) {
-        const char *host = ph_at(i1 == 1 ? a[0] : AT_FDCWD, (const char *)a[i1], slot + SLOT_ARGV);
+        const char *host = ph_at_dir(i1 == 1 ? a[0] : AT_FDCWD, (const char *)a[i1], slot + SLOT_ARGV, nr == NR_MKDIRAT);
         in_tree = ph_in(st, host);
         int other = (nr == NR_RENAMEAT || nr == NR_RENAMEAT2) && ph_in(st, ph_at(a[2], (const char *)a[3], slot + SLOT_ARGV + 4096));
         if (in_tree) ph_prepare(st, slot + PH_LINE, slot + PH_TMP, host);
@@ -997,6 +1028,8 @@ static i64 with_paths(const struct gosys_hdr *h, u32 *held, i64 nr, i64 *a, int 
         // What would change a tree goes to the app before the kernel sees it: the app makes the folder it
         // updates writable for a moment, and the kernel would then change the tree alone (hook/phonefolders.c)
         int renames = nr == NR_RENAMEAT || nr == NR_RENAMEAT2;
+        // flags the kernel refuses are refused before anything is asked of the app
+        if (in_tree && nr == NR_UNLINKAT && (a[2] & ~(i64)AT_REMOVEDIR_)) return -E_INVAL;
         if ((in_tree && (renames || nr == NR_MKDIRAT || nr == NR_UNLINKAT || (nr == NR_OPENAT && (a[2] & O_CREAT_)))) || other)
             return ph_after(st, slot, nr, a, -E_ACCES);
         if (in_tree && nr == NR_OPENAT2) {

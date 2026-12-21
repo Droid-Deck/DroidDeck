@@ -139,19 +139,47 @@ static int phone_bridged_fd(int fd) {
     return dev != st.st_dev || ino != st.st_ino;
 }
 
+// Whether p[0..len) (absolute) is a directory: what the kernel would have to walk through
+static int phone_walks(char *p, size_t len) {
+    if (len == 0) return 1;
+    char kept = p[len];
+    p[len] = '\0';
+    struct stat st;
+    int dir = raw_fstatat(AT_FDCWD, p, &st, 0) == 0 && S_ISDIR(st.st_mode);
+    p[len] = kept;
+    return dir;
+}
+
 // Absolute path `p` without "." and ".." components or repeated slashes, in place: the app takes
-// only plain names in a shadow tree. The trees hold no symbolic links, so ".." is the parent.
-static void phone_clean(char *p) {
+// only plain names in a shadow tree. The trees hold no symbolic links, so ".." is the parent. 0 when
+// the kernel would refuse the path itself (a "." or ".." after what is no directory, or a trailing
+// slash on what is not one, or on a missing name that is not being made a directory): such a path is
+// left to the kernel, which gives its error.
+static __thread int t_phone_making_dir;
+
+static int phone_clean(char *p) {
     size_t r = 0, w = 0;
+    int dir = 0;
     while (p[r]) {
         while (p[r] == '/') r++;
         size_t start = r;
         while (p[r] && p[r] != '/') r++;
         size_t len = r - start;
-        if (len == 0 || (len == 1 && p[start] == '.')) continue;
+        if (len == 0) {
+            dir = w > 0;
+            continue;
+        }
+        dir = 0;
+        if (len == 1 && p[start] == '.') {
+            if (!phone_walks(p, w)) return 0;
+            dir = 1;
+            continue;
+        }
         if (len == 2 && p[start] == '.' && p[start + 1] == '.') {
+            if (!phone_walks(p, w)) return 0;
             while (w > 0 && p[w - 1] != '/') w--;
             if (w > 0) w--;
+            dir = 1;
             continue;
         }
         p[w++] = '/';
@@ -160,6 +188,9 @@ static void phone_clean(char *p) {
     }
     if (w == 0) p[w++] = '/';
     p[w] = '\0';
+    struct stat st;
+    if (dir && (raw_fstatat(AT_FDCWD, p, &st, 0) == 0 ? !S_ISDIR(st.st_mode) : !t_phone_making_dir)) return 0;
+    return 1;
 }
 
 // Host path of `path` relative to `dirfd` (the file `dirfd` for ""), made plain, into `out`; NULL when it cannot be told.
@@ -167,8 +198,7 @@ static const char *phone_host_at(int dirfd, const char *path, char *out, size_t 
     if (!path) return NULL;
     if (path[0] == '/') {
         if (ddnatv_copy_cstr(out, size, path) >= size - 1) return NULL;
-        phone_clean(out);
-        return out;
+        return phone_clean(out) ? out : NULL;
     }
     if (!phone_active()) return NULL;
     char link[64];
@@ -183,8 +213,7 @@ static const char *phone_host_at(int dirfd, const char *path, char *out, size_t 
         used = ddnatv_append(out, size, used, path, strlen(path));
         if (used >= size - 1) return NULL;
     }
-    phone_clean(out);
-    return out;
+    return phone_clean(out) ? out : NULL;
 }
 
 // The shadow tree's nodes as Linux should see them: writable folders and readable files. The node is
@@ -318,9 +347,7 @@ static void phone_list(const char *dir) {
 static void phone_prepare(const char *host) {
     if (!phone_in(host)) return;
     char dir[PATH_MAX];
-    if (ddnatv_copy_cstr(dir, sizeof(dir), host) >= sizeof(dir) - 1) return;
-    phone_clean(dir);
-    if (!phone_in(dir)) return;
+    if (ddnatv_copy_cstr(dir, sizeof(dir), host) >= sizeof(dir) - 1 || !phone_clean(dir) || !phone_in(dir)) return;
     char *slash = strrchr(dir, '/');
     size_t base_len = phone_under(dir, g_phone_base, g_phone_base_len) ? g_phone_base_len : g_phone_kbase_len;
     if (slash && (size_t)(slash - dir) > base_len) {

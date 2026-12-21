@@ -429,6 +429,10 @@ int __openat_2(int dirfd, const char *pathname, int flags) {
 // openat2/open_how local definition: avoids depending on <linux/openat2.h>,
 // which old NDK/cross headers may lack. Layout matches UAPI ver0
 // (flags, mode, resolve = 3 x __u64); extra fields are never read here.
+// the kernel's VALID_OPEN_FLAGS
+#define DDNATV_OPENAT2_FLAGS (O_ACCMODE | O_CREAT | O_EXCL | O_NOCTTY | O_TRUNC | O_APPEND | O_NONBLOCK | O_DSYNC | O_SYNC | \
+                              FASYNC | O_DIRECT | O_LARGEFILE | O_DIRECTORY | O_NOFOLLOW | O_NOATIME | O_CLOEXEC | O_PATH | O_TMPFILE)
+
 struct ddnatv_open_how {
     uint64_t flags;
     uint64_t mode;
@@ -497,6 +501,12 @@ int openat2(int dirfd, const char *pathname, struct ddnatv_open_how *how, size_t
     char buf[PATH_MAX];
     const char *target = (pathname[0] == '/') ? rewrite_path(pathname, buf, sizeof(buf)) : pathname;
     if (how && phone_target_at(dirfd, target)) {
+        // what the kernel's openat2 refuses before any lookup: a short struct and flags open() does not know
+        if (usize < sizeof(struct ddnatv_open_how) || (how->flags & ~(uint64_t)DDNATV_OPENAT2_FLAGS) || (how->mode & ~07777ull) ||
+            (how->mode && !open_needs_mode((int)how->flags))) {
+            errno = EINVAL;
+            return -1;
+        }
         // the app opens a chosen folder's files by name, where no resolve restriction can be kept: the caller walks the path itself
         if (how->resolve) {
             errno = ENOSYS;
