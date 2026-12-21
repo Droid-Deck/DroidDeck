@@ -1251,6 +1251,7 @@ unsigned sc_layer_drops_take(void) {
 int sc_layer_present_ahb(AHardwareBuffer *ahb, int w, int h, int acquire_fd, void *token, int scene_w, int scene_h,
                          const struct vkp_draw *draw,
                          const struct droiddeck_color *color, uint32_t ahb_format) {
+    if (vkp_completion_unknown()) goto unavailable;
     struct layer *l = layer_of(SC_LAYER_GAME);
     int r[8];
     queue_drop(l);
@@ -1314,6 +1315,7 @@ int sc_layer_present(struct vkp_image *src, int scene_w, int scene_h, const stru
                      const struct droiddeck_color *color, const struct vkp_draw *over, int *over_shown) {
     struct layer *l = layer_of(SC_LAYER_GAME);
     *over_shown = 0;
+    if (vkp_completion_unknown()) return -1;
     queue_drop(l);
     if (!src || ensure_sc(l) != 0) return -1;
     int sw = vkp_image_width(src), sh = vkp_image_height(src);
@@ -1360,6 +1362,7 @@ int sc_layer_present(struct vkp_image *src, int scene_w, int scene_h, const stru
 }
 
 int sc_layer_present_pass(const struct vkp_draw *draws, int n, int scene_w, int scene_h) {
+    if (vkp_completion_unknown()) return -1;
     struct layer *l = layer_of(SC_LAYER_GAME);
     int rw = 0, rh = 0, r[8];
     queue_drop(l);
@@ -1937,7 +1940,9 @@ static void queue_drop(struct layer *l) {
     pool_shrink(l);
 }
 
-int sc_layer_queue_fd(void) { return g_queued_n ? g_queued[0].fd : -1; }
+int sc_layer_queue_fd(void) {
+    return !vkp_completion_unknown() && g_queued_n ? g_queued[0].fd : -1;
+}
 
 static int place_generated(struct layer *l, int n, int rw, int rh, const struct vkp_hdr_frame *hf,
                            int scene_w, int scene_h, int composed, const struct droiddeck_color *color) {
@@ -2077,7 +2082,7 @@ static int place_queued_direct(struct layer *l, int make_room, int pw, int ph, i
     return 1;
 }
 
-void sc_layer_queue_pump(int make_room) {
+static void pump_queued_frames(int make_room) {
     struct layer *l = layer_of(SC_LAYER_GAME);
     int rw = 0, rh = 0, n;
     t2_flush_retired();
@@ -2146,11 +2151,20 @@ void sc_layer_queue_pump(int make_room) {
     }
 }
 
+void sc_layer_queue_pump(int make_room) {
+    /* A picture's ready fence does not end device-wide quarantine.
+     * Leave queued pictures and their GPU resources retained. */
+    if (vkp_completion_unknown()) return;
+    pump_queued_frames(make_room);
+}
+
 int sc_layer_present_generated(const struct vkp_draw *draws, int n_draws, const struct vkp_hdr_frame *hf,
                                int scene_w, int scene_h, int composed, const struct droiddeck_color *color) {
     struct layer *l = layer_of(SC_LAYER_GAME);
     int rw = 0, rh = 0;
+    if (vkp_completion_unknown()) return -1;
     sc_layer_queue_pump(1);
+    if (vkp_completion_unknown()) return -1;
     g_group_index = 0;
     g_group_frames = 1;
     if (!draws || n_draws <= 0 || ensure_sc(l) != 0) return -1;
@@ -2241,6 +2255,7 @@ int sc_layer_present_generated(const struct vkp_draw *draws, int n_draws, const 
 
 int sc_layer_present_hdr_scene(const struct vkp_draw *draws, int n, const struct vkp_hdr_frame *hf,
                                int scene_w, int scene_h, const struct droiddeck_color *color) {
+    if (vkp_completion_unknown()) return -1;
     struct layer *l = layer_of(SC_LAYER_GAME);
     int rw = 0, rh = 0, r[8];
     queue_drop(l);
@@ -2335,6 +2350,7 @@ static int overlay_shown(struct layer *l, int idx, const int geo[8], int translu
 }
 
 int sc_layer_present_overlay(struct vkp_image *src, const int geo[8], int translucent) {
+    if (vkp_completion_unknown()) return SC_OVERLAY_FAILED;
     struct layer *l = layer_of(SC_LAYER_OVERLAY);
     if (!geo) return -1;
     int idx;
@@ -2416,7 +2432,13 @@ static int hide_layer(struct layer *l) {
     return 0;
 }
 
+static void hide_quarantined_layers(void);
+
 void sc_layer_hide(void) {
+    if (vkp_completion_unknown()) {
+        hide_quarantined_layers();
+        return;
+    }
     layers_init();
     queue_drop(&g_layers[SC_LAYER_GAME]);
     int said = g_layers[SC_LAYER_GAME].shown || g_layers[SC_LAYER_OVERLAY].sc;
@@ -2428,6 +2450,7 @@ void sc_layer_hide(void) {
 }
 
 void sc_layer_hide_overlay(void) {
+    if (vkp_completion_unknown()) return;
     layers_init();
     struct layer *l = &g_layers[SC_LAYER_OVERLAY];
     free_idle_pools();
@@ -2440,7 +2463,25 @@ void sc_layer_hide_overlay(void) {
     }
 }
 
+static void hide_quarantined_layers(void) {
+    if (api.state != 1) return;
+    ASurfaceTransaction *tx = api.txCreate();
+    if (!tx) return;
+
+    /* Withdraw the old picture without touching its buffer or release fences. */
+    if (g_base_sc) api.setVisibility(tx, g_base_sc, ASC_VISIBILITY_HIDE);
+    for (int i = 0; i < SC_LAYER_COUNT; i++) {
+        if (g_layers[i].sc) api.setVisibility(tx, g_layers[i].sc, ASC_VISIBILITY_HIDE);
+    }
+    api.txApply(tx);
+    api.txDelete(tx);
+}
+
 void sc_layer_window_gone(void) {
+    if (vkp_completion_unknown()) {
+        hide_quarantined_layers();
+        return;
+    }
     queue_drop(layer_of(SC_LAYER_GAME));
     vkp_framegen_set_t2_callbacks(NULL);
     g_t2_callbacks_set = 0;

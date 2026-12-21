@@ -55,7 +55,7 @@ class AndroidCallbacks {
 public:
     AndroidCallbacks(android_app *app, JNIEnv *env) : app_(app), env_(env) {
         jclass type = env_->GetObjectClass(app_->activity->clazz);
-        active_ = env_->GetMethodID(type, "onXrActive", "(Z)V");
+        active_ = env_->GetMethodID(type, "onXrActive", "(Z)Z");
         frame_ = env_->GetMethodID(type, "onXrFrame", "(J)V");
         status_ = env_->GetMethodID(type, "onXrStatus", "()I");
         error_ = env_->GetMethodID(type, "onXrError", "(Ljava/lang/String;)V");
@@ -124,8 +124,10 @@ public:
         checked();
         return handled;
     }
-    void onActiveChanged(bool active) {
-        env_->CallVoidMethod(app_->activity->clazz, active_, jboolean(active)); checked();
+    bool onActiveChanged(bool active) {
+        const auto ready = env_->CallBooleanMethod(app_->activity->clazz, active_, jboolean(active));
+        checked();
+        return ready;
     }
     void onFrame(int64_t time) {
         env_->CallVoidMethod(app_->activity->clazz, frame_, jlong(time)); checked();
@@ -296,7 +298,7 @@ private:
     XrSpaceLocation handLocations_[2]{{XR_TYPE_SPACE_LOCATION}, {XR_TYPE_SPACE_LOCATION}};
     bool handActive_[2]{};
     bool running_ = false, exit_ = false, quitRequested_ = false;
-    bool guestAttached_ = false, verifyPixels_ = false;
+    bool guestAttached_ = false, guestVisibilityRequested_ = false, verifyPixels_ = false;
     XrFrameReceiver receiver_;
     XrGpuFrames gpuFrames_;
     DroidDeckXrFrameHeader sourceHeader_{};
@@ -978,9 +980,10 @@ private:
     }
 
     void attachGuest(bool attach) {
-        if (attach == guestAttached_) return;
-        if (callbacks_) callbacks_->onActiveChanged(attach);
-        guestAttached_ = attach;
+        if (attach ? guestAttached_ : !guestVisibilityRequested_) return;
+        guestVisibilityRequested_ = attach;
+        const bool ready = callbacks_ && callbacks_->onActiveChanged(attach);
+        guestAttached_ = attach && ready;
     }
 
     void pollHaptics() {
@@ -1252,7 +1255,8 @@ private:
         receiveFrame();
         transferMs_ = (xr_monotonic_ns() - transferBegin) / 1e6;
         sourceAgeMs_ = sourceHeader_.frame_id ? (xr_frame_now() - sourceHeader_.captured_ns) / 1e6 : 0;
-        valid = valid && sourceHeader_.frame_id && xr_frame_now() - sourceHeader_.captured_ns < 500000000LL;
+        valid = guestAttached_ && valid && sourceHeader_.frame_id &&
+            xr_frame_now() - sourceHeader_.captured_ns < 500000000LL;
         if (valid) for (int eye = 0; eye < 2; eye++) {
             auto source = xr_frame_view(sourceHeader_, eye);
             views[eye].pose.orientation = {source.orientation[0], source.orientation[1], source.orientation[2], source.orientation[3]};
