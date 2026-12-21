@@ -606,6 +606,13 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
         }
     }
     private var settingsMode by mutableStateOf<String?>(null)
+    // The in-game menu on the other screen can change these while this sheet stays open.
+    private val suspendPrefListener = android.content.SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
+        if (SessionPrefs.isSuspendKey(key)) ui.post {
+            settingsMode?.let { suspendPolicy = SessionPrefs.suspendPolicy(this, it) }
+            steamDownloadsInBackground = SessionPrefs.steamDownloadsInBackground(this)
+        }
+    }
     private var resolution by mutableStateOf(com.droiddeck.launcher.session.SessionDisplay.DEFAULT_RESOLUTION)
     private var resolutionPortrait by mutableStateOf(com.droiddeck.launcher.session.SessionDisplay.LINK_LANDSCAPE)
     private var fexPreset by mutableStateOf("")
@@ -1380,6 +1387,7 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
     override fun onCreate(savedInstanceState: Bundle?) {
         setTheme(R.style.AppTheme)
         super.onCreate(savedInstanceState)
+        SessionPrefs.sessionPrefs(this).registerOnSharedPreferenceChangeListener(suspendPrefListener)
         drivers.restartBlocked = ::runtimeChangesBlocked
         drivers.onRouteChanged = { ui.post { refreshSteamGpuDrawing() } }
         drivers.loadTpUbwcMode()
@@ -2478,6 +2486,8 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
         if (settingsMode == SessionService.MODE_STEAM) refreshFoundSteamLibraries()
         settingsMode?.let { mode ->
             hdrOn = SessionPrefs.hdr(this, mode)
+            suspendPolicy = SessionPrefs.suspendPolicy(this, mode)
+            steamDownloadsInBackground = SessionPrefs.steamDownloadsInBackground(this)
             if (mode == SessionService.MODE_STEAM) loadPicturePositions()
         }
         compatLaunchVisible = true
@@ -2621,6 +2631,7 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
     }
 
     override fun onDestroy() {
+        SessionPrefs.sessionPrefs(this).unregisterOnSharedPreferenceChangeListener(suspendPrefListener)
         // The queued launch was saved before this; a restored activity keeps its copy, and this one must not start it too.
         if (com.droiddeck.launcher.session.Onboarding.onFirstRunReady === firstRunReady) com.droiddeck.launcher.session.Onboarding.onFirstRunReady = null
         queuedLaunchRunner.destroy()
@@ -3137,10 +3148,15 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
                 },
                 onTouch = { t -> SessionPrefs.setTouchMode(this, t); touchMode = t },
                 onPen = { key, value -> SessionPrefs.setPenSetting(this, key, value); pen = SessionPrefs.pen(this) },
-                onSuspendPolicy = { policy -> SessionPrefs.setSuspendPolicy(this, mode, policy); suspendPolicy = policy },
+                onSuspendPolicy = { policy ->
+                    SessionPrefs.setSuspendPolicy(this, mode, policy)
+                    suspendPolicy = policy
+                    if (SessionPrefs.prefMode(SessionState.mode) == SessionPrefs.prefMode(mode)) SessionService.suspendPolicyChanged(this)
+                },
                 onSteamDownloadsInBackground = { enabled ->
                     SessionPrefs.setSteamDownloadsInBackground(this, enabled)
                     steamDownloadsInBackground = enabled
+                    if (SessionPrefs.prefMode(SessionState.mode) == SessionService.MODE_STEAM) SessionService.suspendPolicyChanged(this)
                 },
                 onDiskSpill = { on -> SessionPrefs.setDiskSpill(this, on); diskSpill = on },
                 onPipAutoEnter = { on -> SessionPrefs.setPipAutoEnter(this, on); pipAutoEnter = on },

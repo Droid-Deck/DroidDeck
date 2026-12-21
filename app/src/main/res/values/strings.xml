@@ -92,6 +92,8 @@
     <string name="lsfg_npu_unavailable">Apps can\'t use this device\'s NPU</string>
     <string name="lsfg_npu_dll">This version of Lossless Scaling doesn\'t work with the NPU</string>
     <string name="lsfg_npu_failed">The NPU engine didn\'t start</string>
+    <string name="lsfg_npu_lower_flow">Not enough memory to start NPU frame generation. Try lowering the flow scale to %1$d%%. This may not reduce memory requirements.</string>
+    <string name="lsfg_npu_lower_resolution">Not enough memory to start NPU frame generation. Try lowering the game resolution.</string>
     <string name="lsfg_npu_hud_hold_title">HUD hold (BacterIA)</string>
     <string name="lsfg_npu_hud_hold_hint">Protects static HUD elements from warping using the BacterIA neural model on the NPU.</string>
     <string name="lsfg_flow_scale">Flow scale %1$d%%</string>
@@ -365,7 +367,10 @@
     <string name="mode_suspend_hint">When the app is hidden or the screen turns off.</string>
     <string name="mode_suspend_manual">Manual</string>
     <string name="mode_suspend_native">Native</string>
-    <string name="mode_suspend_steam_note">Auto pauses and resumes when shown. Native prepares Steam for sleep first. Manual waits for Resume. Never keeps running.</string>
+    <string name="mode_suspend_steam_note">Auto pauses and resumes when shown. Native prepares Steam for sleep first. Manual waits for Resume. Never keeps running, even with the screen off.</string>
+    <string name="mode_suspend_never_warning">Games keep running with the screen off, even after you press power, so the device stays warm and the battery drains.</string>
+    <string name="mode_suspend_never_downloads">To finish a download, choose Native and turn on Keep downloads running instead.</string>
+    <string name="mode_suspend_never_confirm">Use Never</string>
     <string name="mode_background_downloads">Keep downloads running</string>
     <string name="mode_background_downloads_hint">Delay background suspension while Steam is actively downloading.</string>
     <string name="session_snapshots">Save states</string>
@@ -386,7 +391,7 @@
     <string name="snapshot_save_failed">The session could not be saved: %1$s</string>
     <string name="mode_disk_spill">Sleep to storage</string>
     <string name="mode_disk_spill_hint">While a session sleeps, eligible memory can be written to storage instead of staying in RAM, so Android is less likely to end it. Applies to every mode. Waking takes a little longer.</string>
-    <string name="mode_suspend_note">Auto pauses in the background and resumes when shown. Manual waits for Resume. Never keeps running.</string>
+    <string name="mode_suspend_note">Auto pauses in the background and resumes when shown. Manual waits for Resume. Never keeps running, even with the screen off.</string>
     <string name="mode_startup">Startup</string>
     <string name="mode_startup_session">Open at launch</string>
     <string name="mode_startup_session_hint">Starts this session when DroidDeck launches.</string>
@@ -3272,6 +3277,7 @@
     <string name="bnet_dl_failed">Blizzard\'s downloader stopped: %1$s</string>
     <string name="bnet_dl_stalled">Blizzard\'s downloader stopped making progress.</string>
     <string name="bnet_dl_agent_error">Blizzard error %1$s</string>
+    <string name="bnet_dl_folder_access">Blizzard could not access the game folder (error 703). Check its permissions or choose a different folder.</string>
     <string name="bnet_update">Update</string>
     <string name="bnet_store">Blizzard games</string>
     <string name="stores_resume_install">Resume install</string>

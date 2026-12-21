@@ -1,0 +1,132 @@
+diff --git a/hw/xwayland/xwayland-glamor-gbm.c b/hw/xwayland/xwayland-glamor-gbm.c
+--- a/hw/xwayland/xwayland-glamor-gbm.c
++++ b/hw/xwayland/xwayland-glamor-gbm.c
+@@ -75,6 +75,8 @@
+     Bool glamor_gles;
+     Bool implicit_sync;
+     Bool supports_syncobjs;
++    Bool panvk_present_sync;
++    Bool present_sync_warned;
+ 
+     /* Set if wl_drm is available */
+     struct wl_drm *drm;
+@@ -466,6 +468,58 @@
+     return glamor_destroy_pixmap(pixmap);
+ }
+ 
++/*
++ * Device quirk for the G925 PanVK-kbase / MaliBridge pair. The compositor can
++ * sample old rows after glamor flushes a rendered LINEAR pixmap. On this
++ * dma-buf exporter, a READ CPU-access transition before wl_surface.commit
++ * restores visibility. This is not a GPU fence or a portable dma-buf rule.
++ */
++void
++xwl_glamor_gbm_prepare_present(struct xwl_screen *xwl_screen, PixmapPtr pixmap)
++{
++#if defined(DMA_BUF_IOCTL_SYNC) && defined(GBM_BO_FD_FOR_PLANE)
++    struct xwl_gbm_private *gbm = xwl_gbm_get(xwl_screen);
++    struct xwl_pixmap *priv;
++    struct dma_buf_sync sync = { .flags = DMA_BUF_SYNC_START | DMA_BUF_SYNC_READ };
++    int fd, ret;
++
++    if (!gbm || !gbm->panvk_present_sync || xwl_screen->explicit_sync ||
++        !pixmap || xwl_is_client_pixmap(pixmap))
++        return;
++    priv = xwl_pixmap_get(pixmap);
++    if (!priv || !priv->bo || gbm_bo_get_plane_count(priv->bo) != 1 ||
++        gbm_bo_get_modifier(priv->bo) != DRM_FORMAT_MOD_LINEAR)
++        return;
++    switch (gbm_bo_get_format(priv->bo)) {
++    case GBM_FORMAT_ARGB8888:
++    case GBM_FORMAT_XRGB8888:
++        break;
++    default:
++        return;
++    }
++    fd = gbm_bo_get_fd_for_plane(priv->bo, 0);
++    if (fd >= 0) {
++        do {
++            ret = ioctl(fd, DMA_BUF_IOCTL_SYNC, &sync);
++        } while (ret == -1 && (errno == EINTR || errno == EAGAIN));
++        if (ret == 0) {
++            sync.flags = DMA_BUF_SYNC_END | DMA_BUF_SYNC_READ;
++            do {
++                ret = ioctl(fd, DMA_BUF_IOCTL_SYNC, &sync);
++            } while (ret == -1 && (errno == EINTR || errno == EAGAIN));
++        }
++        close(fd);
++        if (ret == 0)
++            return;
++    }
++    if (!gbm->present_sync_warned) {
++        LogMessage(X_WARNING, "Could not synchronize the PanVK presentation buffer.\n");
++        gbm->present_sync_warned = TRUE;
++    }
++    glamor_finish(xwl_screen->screen);
++#endif
++}
++
+ static const struct wl_buffer_listener xwl_glamor_gbm_buffer_listener = {
+     xwl_pixmap_buffer_release_cb,
+ };
+@@ -1783,6 +1837,8 @@
+         ErrorF("Could not determine EGL vendor\n");
+         goto error;
+     }
++    xwl_gbm->panvk_present_sync =
++        getenv("DD_XWAYLAND_PANVK_PRESENT") && !strcmp(getenv("DD_XWAYLAND_PANVK_PRESENT"), "1");
+     /* NVIDIA driver does not support implicit sync */
+     xwl_gbm->implicit_sync = !strstr(egl_vendor, "NVIDIA");
+ #ifdef DRI3
+diff --git a/hw/xwayland/xwayland-glamor-gbm.h b/hw/xwayland/xwayland-glamor-gbm.h
+--- a/hw/xwayland/xwayland-glamor-gbm.h
++++ b/hw/xwayland/xwayland-glamor-gbm.h
+@@ -36,6 +36,7 @@
+ 
+ #include "xwayland-types.h"
+ 
++void xwl_glamor_gbm_prepare_present(struct xwl_screen *xwl_screen, PixmapPtr pixmap);
+ Bool xwl_glamor_init_gbm(struct xwl_screen *xwl_screen);
+ Bool xwl_glamor_has_wl_drm(struct xwl_screen *xwl_screen);
+ Bool xwl_glamor_gbm_init_egl(struct xwl_screen *xwl_screen);
+diff --git a/hw/xwayland/xwayland-screen.c b/hw/xwayland/xwayland-screen.c
+--- a/hw/xwayland/xwayland-screen.c
++++ b/hw/xwayland/xwayland-screen.c
+@@ -466,6 +466,12 @@
+ 
+     xorg_list_for_each_entry_safe(xwl_window, next_xwl_window,
+                                   &commit_window_list, link_damage) {
++#ifdef XWL_HAS_GLAMOR
++        if (xwl_screen->glamor) {
++            xwl_glamor_gbm_prepare_present(xwl_screen, xwl_window->pending_glamor_present);
++            xwl_window->pending_glamor_present = NULL;
++        }
++#endif
+         wl_surface_commit(xwl_window->surface);
+         xorg_list_del(&xwl_window->link_damage);
+     }
+diff --git a/hw/xwayland/xwayland-window.c b/hw/xwayland/xwayland-window.c
+--- a/hw/xwayland/xwayland-window.c
++++ b/hw/xwayland/xwayland-window.c
+@@ -2041,6 +2041,9 @@
+         return FALSE;
+     }
+ 
++#ifdef XWL_HAS_GLAMOR
++    xwl_window->pending_glamor_present = pixmap;
++#endif
+     wl_surface_attach(xwl_window->surface, buffer, 0, 0);
+ 
+     /* Arbitrary limit to try to avoid flooding the Wayland
+diff --git a/hw/xwayland/xwayland-window.h b/hw/xwayland/xwayland-window.h
+--- a/hw/xwayland/xwayland-window.h
++++ b/hw/xwayland/xwayland-window.h
+@@ -82,6 +82,8 @@
+      * can also be used for the X dimensions of the Wayland surface though.
+      */
+     WindowPtr surface_window;
++    /* Borrowed until xwl_screen_post_damage commits this surface in the same call. */
++    PixmapPtr pending_glamor_present;
+     RegionPtr surface_window_damage;
+ 
+     struct xorg_list link_damage;

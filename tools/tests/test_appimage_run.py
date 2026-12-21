@@ -1,3 +1,5 @@
+import ctypes
+import json
 import os
 import shutil
 import subprocess
@@ -211,6 +213,172 @@ class AppImageRunTest(unittest.TestCase):
         for session in (RUN_MODE, DESKTOP):
             env, _ = self.launch(session)
             self.assertEqual("1", env["QTWEBENGINE_DISABLE_SANDBOX"])
+
+    def test_wait_loop_waits_for_background_app_without_forking_readlink(self):
+        sleep_bin = shutil.which("sleep")
+        if not sleep_bin:
+            self.skipTest("sleep binary unavailable")
+        bg = self.dir / "app/bg-sleep"
+        shutil.copyfile(sleep_bin, bg)
+        bg.chmod(0o755)
+        marker = self.tmp / "bg-done"
+        (self.dir / "app/AppRun").write_text(
+            f"#!/bin/sh\n( {bg} 3 && : > {marker} ) >/dev/null 2>&1 &\nexit 7\n"
+        )
+        shim_dir = self.tmp / "shims"
+        shim_dir.mkdir()
+        readlink_log = self.tmp / "readlink.calls"
+        real_readlink = shutil.which("readlink")
+        shim = shim_dir / "readlink"
+        shim.write_text(f"#!/bin/sh\necho x >> {readlink_log}\nexec {real_readlink} \"$@\"\n")
+        shim.chmod(0o755)
+        env = {k: v for k, v in os.environ.items() if k not in KEYS}
+        env.update(
+            RUN_MODE,
+            HOME=str(self.tmp / "home"),
+            DBUS_SESSION_BUS_ADDRESS="unix:path=/dev/null",
+            PATH=f"{shim_dir}:{os.environ.get('PATH', '/usr/bin:/bin')}",
+        )
+        result = subprocess.run(["bash", str(RUN), str(self.dir)], env=env, capture_output=True, text=True, timeout=30)
+        self.assertEqual(7, result.returncode, result.stderr)
+        self.assertTrue(marker.exists(), "wrapper exited before background app finished")
+        self.assertFalse(readlink_log.exists(), "python3 wait loop must not fork external readlink")
+
+        # When python3 fails to start (exit 1-127), fall back to the Bash wait loop
+        marker.unlink()
+        py_shim = shim_dir / "python3"
+        py_shim.write_text("#!/bin/sh\nexit 1\n")
+        py_shim.chmod(0o755)
+        fallback = subprocess.run(["bash", str(RUN), str(self.dir)], env=env, capture_output=True, text=True, timeout=30)
+        self.assertEqual(7, fallback.returncode, fallback.stderr)
+        self.assertTrue(marker.exists(), "bash fallback exited before background app finished")
+        self.assertTrue(readlink_log.exists(), "bash fallback should have run when python3 failed")
+
+    def test_wait_loop_matches_direct_fex_cmdline_cwd_and_sibling_handoff(self):
+        script_run = RUN.with_name("droiddeck-script-run")
+        for script_path in (RUN, script_run):
+            with self.subTest(script=script_path.name):
+                src = script_path.read_text()
+                py_body = src.split("<<'PY'\n", 1)[1].split("\nPY\n", 1)[0]
+                fake_proc = self.tmp / f"proc-{script_path.name}"
+                fake_proc.mkdir()
+                app_root = self.tmp / f"app-{script_path.name}"
+                app_root.mkdir()
+                (app_root / "sub").mkdir()
+
+                def add_proc(pid, exe, cmdline=None, cwd=None):
+                    p = fake_proc / str(pid)
+                    p.mkdir()
+                    (p / "exe").symlink_to(exe)
+                    if cmdline is not None:
+                        (p / "cmdline").write_bytes(cmdline)
+                    if cwd is not None:
+                        (p / "cwd").symlink_to(cwd)
+
+                add_proc(100, "/usr/bin/unrelated")
+                add_proc(101, f"{app_root}/bin/game")
+                add_proc(102, "/usr/bin/FEXInterpreter", b"/usr/bin/FEXInterpreter\0" + os.fsencode(f"{app_root}/bin/x86game") + b"\0\xffbad\0")
+                add_proc(103, "/usr/bin/FEX", b"/usr/bin/FEX\0/other/bin\0", cwd=str(app_root / "sub"))
+                add_proc(104, "/usr/bin/FEX", b"/usr/bin/FEX\0/other/bin\0", cwd=str(app_root))
+                add_proc(105, "/usr/bin/FEX", b"/usr/bin/FEX\0/other/bin\0", cwd=f"{app_root}-sibling")
+
+                # Execute the extracted waiter against fake_proc: remove the matched PID across ticks to verify
+                # fast-path reuse and sibling handoff across direct exe, FEX cmdline, and FEX cwd matches.
+                driver = (
+                    "import os, shutil, sys, time\n"
+                    "scandirs = 0\n"
+                    "sleeps = 0\n"
+                    "seen = set()\n"
+                    "real_scandir = os.scandir\n"
+                    "def counting_scandir(p):\n"
+                    "    global scandirs\n"
+                    "    if p == sys.argv[3]:\n"
+                    "        scandirs += 1\n"
+                    "    return real_scandir(p)\n"
+                    "os.scandir = counting_scandir\n"
+                    "def fake_sleep(_):\n"
+                    "    global sleeps\n"
+                    "    sleeps += 1\n"
+                    "    seen.add(last)\n"
+                    "    # Keep first matched PID alive for one extra tick to confirm O(1) fast-path skips os.scandir\n"
+                    "    if sleeps == 1:\n"
+                    "        return\n"
+                    "    shutil.rmtree(os.path.join(sys.argv[3], last), ignore_errors=True)\n"
+                    "time.sleep = fake_sleep\n"
+                    + py_body.replace('proc = "/proc"', 'proc = sys.argv[3]')
+                    + "\nprint(f'sleeps={sleeps} scandirs={scandirs} seen={sorted(seen)}')\n"
+                )
+                done = subprocess.run(
+                    ["python3", "-c", driver, str(app_root), "999999", str(fake_proc)],
+                    capture_output=True, text=True, timeout=15,
+                )
+                self.assertEqual(0, done.returncode, done.stderr)
+                self.assertEqual("sleeps=5 scandirs=5 seen=['101', '102', '103', '104']", done.stdout.strip())
+
+    def test_the_launcher_waits_for_a_helper_outside_the_app(self):
+        marker = self.tmp / "helper-done"
+        (self.dir / "app/AppRun").write_text(f"#!/bin/sh\n(sleep 3; : > {marker}) >/dev/null 2>&1 &\nexit 7\n")
+        shims = self.tmp / "shims"
+        shims.mkdir()
+        python = shims / "python3"
+        # Every session process is a child subreaper (preload/subreaper.c); exec keeps the mark.
+        prctl = ctypes.CDLL(None).prctl
+        for waiter in ("python3", "bash"):
+            with self.subTest(waiter=waiter):
+                if waiter == "bash":
+                    python.write_text("#!/bin/sh\nexit 1\n")
+                    python.chmod(0o755)
+                env = dict(os.environ, HOME=str(self.tmp / "home"), DBUS_SESSION_BUS_ADDRESS="unix:path=/dev/null",
+                           PATH=f"{shims}:{os.environ['PATH']}")
+                result = subprocess.run(["bash", str(RUN), str(self.dir)], env=env, capture_output=True, text=True,
+                                        timeout=30, preexec_fn=lambda: prctl(36, 1, 0, 0, 0))
+                self.assertEqual(7, result.returncode, result.stderr)
+                self.assertTrue(marker.exists(), "the launcher ended before the helper")
+                marker.unlink()
+
+    def wait_on(self, processes, later=None, **env):
+        """Runs the waiter on a made-up /proc; every sleep ends the first process, or starts [later] once none is left."""
+        proc = self.tmp / "proc"
+        shutil.rmtree(proc, True)
+        proc.mkdir()
+        driver = (
+            "import json, os, shutil, sys, time\n"
+            "fake, processes, later = sys.argv[3], json.loads(sys.argv[4]), json.loads(sys.argv[5])\n"
+            "slept = []\n"
+            "def add(pid, exe, comm, state, ppid):\n"
+            "    os.mkdir(f'{fake}/{pid}')\n"
+            "    os.symlink(exe, f'{fake}/{pid}/exe')\n"
+            "    open(f'{fake}/{pid}/stat', 'w').write(f'{pid} ({comm}) {state} {ppid} 1 1')\n"
+            "def sleep(_):\n"
+            "    global later\n"
+            "    if len(slept) > 20: sys.exit('never ends')\n"
+            "    alive = [p[0] for p in processes if os.path.isdir(f'{fake}/{p[0]}')]\n"
+            "    slept.append(alive[0] if alive else None)\n"
+            "    if alive: shutil.rmtree(f'{fake}/{alive[0]}')\n"
+            "    elif later: add(*later); processes.append(later); later = None\n"
+            "for p in processes: add(*p)\n"
+            "add(os.getpid(), '/usr/bin/python3', 'python3', 'S', sys.argv[2])\n"
+            "time.sleep = sleep\n"
+            + RUN.read_text().split("<<'PY'\n", 1)[1].split("\nPY\n", 1)[0].replace('proc = "/proc"', "proc = fake")
+            + "\nprint(json.dumps(slept))\n"
+        )
+        environ = {k: v for k, v in os.environ.items() if k != "APPIMAGE"}
+        done = subprocess.run(["python3", "-c", driver, "/app", "50", str(proc), json.dumps(processes), json.dumps(later)],
+                              env=dict(environ, **env), capture_output=True, text=True, timeout=15)
+        self.assertEqual(0, done.returncode, done.stderr)
+        return json.loads(done.stdout)
+
+    def test_the_waiter_follows_descendants_but_not_the_bus_zombies_or_itself(self):
+        self.assertEqual([], self.wait_on([[60, "/usr/bin/other", "other", "S", 1]]))
+        self.assertEqual([61], self.wait_on([[61, "/bin/sh", "a ) (b", "S", 50]]))
+        self.assertEqual([62], self.wait_on([[62, "/bin/sh", "sh", "S", 63], [63, "/bin/sh", "sh", "S", 50]])[:1])
+        self.assertEqual([], self.wait_on([[64, "/usr/bin/dbus-daemon", "dbus-daemon", "S", 50]]))
+        self.assertEqual([], self.wait_on([[65, "/bin/sh", "sh", "Z", 50]]))
+
+    def test_an_app_that_can_update_itself_gets_a_second_look(self):
+        old, new = [70, "/app/AppRun", "AppRun", "S", 50], [71, "/app/AppRun", "AppRun", "S", 50]
+        self.assertEqual([70, None, 71], self.wait_on([old], new, APPIMAGE="/image.AppImage"))
+        self.assertEqual([70], self.wait_on([old], new))
 
     def test_a_program_drops_the_sessions_sysmem_like_a_steam_game(self):
         env, _ = self.launch(dict(RUN_MODE, TU_DEBUG="sysmem", DROIDDECK_GAME_TU_DEBUG=""))

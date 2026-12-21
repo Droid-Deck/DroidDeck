@@ -64,6 +64,8 @@
     <string name="lsfg_npu_unavailable">Las aplicaciones no pueden usar la NPU de este dispositivo</string>
     <string name="lsfg_npu_dll">Esta versión de Lossless Scaling no funciona con la NPU</string>
     <string name="lsfg_npu_failed">El motor de la NPU no se ha iniciado</string>
+    <string name="lsfg_npu_lower_flow">No hay suficiente memoria para generar fotogramas con la NPU. Prueba a reducir la escala de flujo al %1$d %%. Es posible que se siga necesitando la misma cantidad de memoria.</string>
+    <string name="lsfg_npu_lower_resolution">No hay suficiente memoria para generar fotogramas con la NPU. Prueba a bajar la resolución del juego.</string>
     <string name="lsfg_npu_hud_hold_title">Estabilizar HUD (BacterIA)</string>
     <string name="lsfg_npu_hud_hold_hint">Protege los elementos estáticos del HUD de deformaciones mediante el modelo neuronal BacterIA en la NPU.</string>
     <string name="lsfg_flow_scale">Escala de flujo %1$d%%</string>
@@ -2803,6 +2805,7 @@
     <string name="bnet_dl_failed">El descargador de Blizzard se ha detenido: %1$s</string>
     <string name="bnet_dl_stalled">El descargador de Blizzard ha dejado de avanzar.</string>
     <string name="bnet_dl_agent_error">Error de Blizzard %1$s</string>
+    <string name="bnet_dl_folder_access">Blizzard no pudo acceder a la carpeta del juego (error 703). Comprueba sus permisos o elige otra carpeta.</string>
     <string name="bnet_update">Actualizar</string>
     <string name="bnet_store">Juegos de Blizzard</string>
     <string name="stores_resume_install">Reanudar instalación</string>

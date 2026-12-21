@@ -309,6 +309,28 @@ class ShaderPrecompManagerTest {
         assertEquals("keep", outside.readText())
     }
 
+    @Test fun onlyMixedRecordingsNeedTheProfileSelectionRetry() {
+        val shader = temp.newFolder("mixed")
+        val foz = File(shader, "fozpipelinesv6").apply { mkdirs() }
+        val download = File(foz, "steam_pipeline_cache.foz")
+        val layouts = File(foz, "layouts.foz")
+        val flat = File(foz, "steamapprun_pipeline_cache.abc.1.foz")
+        val bucket = File(foz, "steamapprun_pipeline_cache.abc").apply { mkdirs() }
+        val nested = File(bucket, "steamapp_pipeline_cache.foz")
+        val driver = ShaderPrecompManager.Driver(emptyMap(), "driver")
+        fun stamp(vararg files: File) = ShaderPrecompManager.stamp(driver, emptyMap(), shader, files.toList())
+        val original = stamp(download).lineSequence().first()
+        assertEquals(original, stamp(download, layouts).lineSequence().first())
+        for (recording in listOf(flat, nested)) {
+            assertEquals(original, stamp(recording).lineSequence().first())
+            val mixed = stamp(download, recording)
+            val old = original + mixed.substring(mixed.indexOf('\n'))
+            val both = listOf(download, recording)
+            assertEquals(both, ShaderPrecompManager.pendingArchives(old, mixed, shader, both))
+            assertTrue(ShaderPrecompManager.pendingArchives(mixed, mixed, shader, both).isEmpty())
+        }
+    }
+
     @Test fun playingAddsOnlyItsNewRecordingsAndDriverChangesPrepareEverything() {
         val shader = temp.newFolder("1174180")
         val foz = File(shader, "fozpipelinesv6").apply { mkdirs() }

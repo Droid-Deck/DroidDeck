@@ -150,49 +150,147 @@ if [ "$rc" -ne 0 ] && [ -n "$started" ]; then
     done
 fi
 rm -f "$started"
-image_running() {
-  local p exe arg cwd
-  for p in /proc/[0-9]*; do
-    [ -e "$p/exe" ] || continue
-    exe=$(readlink "$p/exe" 2>/dev/null) || continue
-    case $exe in "$APPDIR"/*) return 0 ;; esac
-    case $exe in
-      */FEX|*/FEXInterpreter)
-        arg=$(tr '\0' '\n' < "$p/cmdline" 2>/dev/null | sed -n 2p)
-        cwd=$(readlink "$p/cwd" 2>/dev/null)
-        case $arg in "$APPDIR"/*) return 0 ;; esac
-        case $cwd in "$APPDIR"|"$APPDIR"/*) return 0 ;; esac
-        ;;
-    esac
-  done
-  return 1
-}
-descendants_running() {
-  local -A parent=()
-  local stat line pid comm rest state up _
-  for stat in /proc/[0-9]*/stat; do
-    read -r line < "$stat" 2>/dev/null || continue
-    pid=${line%% *}
-    comm=${line#*(}; comm=${comm%)*}
-    rest=${line##*) }
-    state=${rest%% *}; rest=${rest#* }
-    case $state:$comm in Z:*|*:dbus-daemon|*:dbus-launch) continue ;; esac
-    parent[$pid]=${rest%% *}
-  done
-  for pid in "${!parent[@]}"; do
-    up=$pid
-    for _ in {1..64}; do
-      up=${parent[$up]:-}
-      [ -z "$up" ] && break
-      [ "$up" = "$$" ] && return 0
+wait_rc=1
+if command -v python3 >/dev/null 2>&1; then
+  python3 - "$APPDIR" "$$" <<'PY'
+import os, sys, time
+
+root = sys.argv[1].rstrip("/") or "/"
+prefix = "/" if root == "/" else root + "/"
+prefix_b = os.fsencode(prefix)
+launcher = sys.argv[2]
+skip = {str(os.getpid()), launcher}
+proc = "/proc"
+
+
+def matches(pid):
+    pdir = os.path.join(proc, pid)
+    try:
+        exe = os.readlink(os.path.join(pdir, "exe"))
+    except OSError:
+        return False
+    if exe.startswith(prefix):
+        return True
+    if exe.endswith(("/FEX", "/FEXInterpreter")):
+        try:
+            with open(os.path.join(pdir, "cmdline"), "rb") as f:
+                parts = f.read(262144).split(b"\0", 2)
+            if len(parts) > 1 and parts[1].startswith(prefix_b):
+                return True
+        except OSError:
+            pass
+        try:
+            cwd = os.readlink(os.path.join(pdir, "cwd"))
+            if cwd == root or cwd.startswith(prefix):
+                return True
+        except OSError:
+            pass
+    return False
+
+
+def parent(pid):
+    try:
+        with open(os.path.join(proc, pid, "stat"), "rb") as f:
+            head, _, tail = f.read().rpartition(b")")
+    except OSError:
+        return None
+    fields = tail.split()
+    if len(fields) < 2 or fields[0] == b"Z" or head.partition(b"(")[2] in (b"dbus-daemon", b"dbus-launch"):
+        return None
+    return fields[1].decode()
+
+
+def descendant(pids):
+    parents = {pid: parent(pid) for pid in pids if pid not in skip}
+    for pid in parents:
+        up = pid
+        for _ in range(64):
+            up = parents.get(up)
+            if up is None:
+                break
+            if up == launcher:
+                return pid
+    return None
+
+
+# An app that updates itself may be gone for a moment before its new version starts.
+looks = 2 if os.environ.get("APPIMAGE") else 1
+last = None
+try:
+    while True:
+        if last is not None and matches(last):
+            time.sleep(2)
+            continue
+        last = None
+        pids = []
+        try:
+            with os.scandir(proc) as it:
+                for entry in it:
+                    name = entry.name
+                    if not name.isdigit():
+                        continue
+                    pids.append(name)
+                    if name not in skip and matches(name):
+                        last = name
+                        break
+        except OSError:
+            break
+        if last is None and descendant(pids) is None:
+            looks -= 1
+            if looks == 0:
+                break
+        time.sleep(2)
+except KeyboardInterrupt:
+    sys.exit(130)
+PY
+  wait_rc=$?
+  [ "$wait_rc" -ge 128 ] && exit "$wait_rc"
+fi
+if [ "$wait_rc" -ne 0 ]; then
+  image_running() {
+    local p exe arg cwd
+    for p in /proc/[0-9]*; do
+      [ -e "$p/exe" ] || continue
+      exe=$(readlink "$p/exe" 2>/dev/null) || continue
+      case $exe in "$APPDIR"/*) return 0 ;; esac
+      case $exe in
+        */FEX|*/FEXInterpreter)
+          arg=$(tr '\0' '\n' < "$p/cmdline" 2>/dev/null | sed -n 2p)
+          cwd=$(readlink "$p/cwd" 2>/dev/null)
+          case $arg in "$APPDIR"/*) return 0 ;; esac
+          case $cwd in "$APPDIR"|"$APPDIR"/*) return 0 ;; esac
+          ;;
+      esac
     done
-  done
-  return 1
-}
-lingering() { image_running || descendants_running; }
-while lingering; do sleep 2; done
-if [ -n "${APPIMAGE:-}" ]; then
-  sleep 2
+    return 1
+  }
+  descendants_running() {
+    local -A parent=()
+    local stat line pid comm rest state up _
+    for stat in /proc/[0-9]*/stat; do
+      read -r line < "$stat" 2>/dev/null || continue
+      pid=${line%% *}
+      comm=${line#*(}; comm=${comm%)*}
+      rest=${line##*) }
+      state=${rest%% *}; rest=${rest#* }
+      case $state:$comm in Z:*|*:dbus-daemon|*:dbus-launch) continue ;; esac
+      parent[$pid]=${rest%% *}
+    done
+    for pid in "${!parent[@]}"; do
+      up=$pid
+      for _ in {1..64}; do
+        up=${parent[$up]:-}
+        [ -z "$up" ] && break
+        [ "$up" = "$$" ] && return 0
+      done
+    done
+    return 1
+  }
+  lingering() { image_running || descendants_running; }
   while lingering; do sleep 2; done
+  if [ -n "${APPIMAGE:-}" ]; then
+    sleep 2
+    while lingering; do sleep 2; done
+  fi
 fi
 exit $rc

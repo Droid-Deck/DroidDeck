@@ -158,6 +158,66 @@ class InputSurfaceGesturesTest {
         }
     }
 
+    @Test fun cancelledTrackpadSwipeDoesNotStartInertiaWhileNormalLiftDoes() {
+        for (gestures in listOf(true, false)) {
+            var nowNs = 1_000_000_000L
+            var motionRequests = 0
+            val coastMoves = mutableListOf<Pair<Float, Float>>()
+            val localRouter = InputRouter(object : InputOutput {
+                override fun key(code: Int, down: Boolean) {}
+                override fun button(code: Int, down: Boolean) {}
+                override fun pointer(dx: Float, dy: Float) { coastMoves += dx to dy }
+                override fun scroll(steps: Int) {}
+                override fun command(command: InputCommand) {}
+                override fun requestMotion() { motionRequests++ }
+            }, clockNanos = { nowNs })
+            val localBridge = PadBridge(activity.cacheDir)
+            val padElement = InputSurfaceElement(InputControl.RIGHT_PAD, 0f, 0f, 1f, 1f, "inertia-$gestures", mouseGestures = gestures)
+            localBridge.setInputRouter(localRouter)
+            localBridge.setInputProfile(InputProfile("test",
+                elements = mapOf(InputRole.SECONDARY to mapOf(padElement.id to InputAction.Pointer(900f))),
+                clicks = mapOf(InputRole.SECONDARY to mapOf(padElement.id to InputAction.MouseButton(272)))))
+            val localPanel = InputSurfaceView(activity, localBridge, listOf(padElement))
+            activity.setContentView(localPanel)
+            localPanel.measure(View.MeasureSpec.makeMeasureSpec(1000, View.MeasureSpec.EXACTLY), View.MeasureSpec.makeMeasureSpec(600, View.MeasureSpec.EXACTLY))
+            localPanel.layout(0, 0, 1000, 600)
+            val trackpad = descendants(localPanel).first { it.javaClass.simpleName == "TrackpadView" }
+            try {
+                // Fast swipe ending in ACTION_CANCEL must not coast.
+                touchAt(trackpad, MotionEvent.ACTION_DOWN, 200f to 300f)
+                nowNs += 16_000_000L
+                touchAt(trackpad, MotionEvent.ACTION_MOVE, 350f to 300f)
+                nowNs += 16_000_000L
+                touchAt(trackpad, MotionEvent.ACTION_MOVE, 500f to 300f)
+                nowNs += 16_000_000L
+                touchAt(trackpad, MotionEvent.ACTION_MOVE, 650f to 300f)
+                val beforeCancel = coastMoves.size
+                touchAt(trackpad, MotionEvent.ACTION_CANCEL, 650f to 300f)
+                assertEquals("ACTION_CANCEL must not request inertia frames (mouseGestures=$gestures)", 0, motionRequests)
+                assertFalse("ACTION_CANCEL must not coast (mouseGestures=$gestures)", localRouter.tick(0.016f))
+                assertEquals(beforeCancel, coastMoves.size)
+
+                // Same fast swipe ending in ACTION_UP must coast.
+                nowNs += 100_000_000L
+                touchAt(trackpad, MotionEvent.ACTION_DOWN, 200f to 300f)
+                nowNs += 16_000_000L
+                touchAt(trackpad, MotionEvent.ACTION_MOVE, 350f to 300f)
+                nowNs += 16_000_000L
+                touchAt(trackpad, MotionEvent.ACTION_MOVE, 500f to 300f)
+                nowNs += 16_000_000L
+                touchAt(trackpad, MotionEvent.ACTION_MOVE, 650f to 300f)
+                val beforeUp = coastMoves.size
+                touchAt(trackpad, MotionEvent.ACTION_UP, 650f to 300f)
+                assertTrue("ACTION_UP should request inertia frames (mouseGestures=$gestures)", motionRequests > 0)
+                assertTrue("ACTION_UP should coast (mouseGestures=$gestures)", localRouter.tick(0.016f))
+                assertTrue(coastMoves.size > beforeUp)
+            } finally {
+                localPanel.releaseInputs()
+                localBridge.stop()
+            }
+        }
+    }
+
     private fun touch(action: Int, y: Float = 200f, fingers: Int = 1) {
         val points = Array(fingers) { i -> (200f + 100 * i) to y }
         touchAt(pad, action, *points)
