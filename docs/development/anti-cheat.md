@@ -17,7 +17,7 @@ every tool in `compatibilitytools.d`) check each `run` and `waitforexitandrun` b
   file from a manifest, such as a game its launcher downloaded, is searched to the full five levels. Files added by
   hand three or more levels deep inside a shipped folder are not found. Listing a whole game through Android's FUSE
   on a card can take minutes. Without complete manifests, during an unfinished
-  update (one that is only waiting, with nothing staged, does not count), or when a listed file is missing, it lists all five levels in parallel. Listings are kept in
+  update (one that is only waiting, with nothing downloaded or staged, does not count), or when a listed file is missing, it lists all five levels in parallel. Listings are kept in
   `~/.cache/droiddeck/anticheat-scan` with each folder's modification and change times. Every launch checks those
   times and lists changed folders again. New manifests or an unreadable cache list everything, and a failed scan
   falls back to `find`.

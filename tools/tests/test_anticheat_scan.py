@@ -56,12 +56,12 @@ class AntiCheatScanTest(unittest.TestCase):
         path.write_bytes(part(0x71F617D0, content) + part(0x1F4812BE, info) + (0x32C415AB).to_bytes(4, "little"))
         return path
 
-    def install(self, *depots, app=480, state=4, folder="Some Game", staged=0):
-        text = "".join('\t\t"%s"\n\t\t{\n\t\t\t"manifest"\t\t"%s"\n\t\t\t"size"\t\t"9"\n\t\t}\n' % tuple(depot.split("_"))
-                       if "_" in depot else '\t\t"%s"\n\t\t{\n\t\t\t"size"\t\t"9"\n\t\t}\n' % depot for depot in depots)
+    def install(self, *depots, app=480, state=4, folder="Some Game", downloaded=0, staged=0, target=()):
+        text, waiting = ("".join('\t\t"%s"\n\t\t{\n\t\t\t"manifest"\t\t"%s"\n\t\t\t"size"\t\t"9"\n\t\t}\n' % tuple(depot.split("_"))
+                       if "_" in depot else '\t\t"%s"\n\t\t{\n\t\t\t"size"\t\t"9"\n\t\t}\n' % depot for depot in listed) for listed in (depots, target))
         (self.library / ("appmanifest_%d.acf" % app)).write_text(
-            '"AppState"\n{\n\t"appid"\t\t"%d"\n\t"StateFlags"\t\t"%d"\n\t"installdir"\t\t"%s"\n\t"BytesStaged"\t\t"%d"\n'
-            '\t"InstalledDepots"\n\t{\n%s\t}\n\t"SharedDepots"\n\t{\n\t\t"1"\t\t"2"\n\t}\n}\n' % (app, state, folder, staged, text))
+            '"AppState"\n{\n\t"appid"\t\t"%d"\n\t"StateFlags"\t\t"%d"\n\t"installdir"\t\t"%s"\n\t"BytesDownloaded"\t\t"%d"\n\t"BytesStaged"\t\t"%d"\n'
+            '\t"StagedDepots"\n\t{\n%s\t}\n\t"InstalledDepots"\n\t{\n%s\t}\n\t"SharedDepots"\n\t{\n\t\t"1"\t\t"2"\n\t}\n}\n' % (app, state, folder, downloaded, staged, waiting, text))
 
     def scan(self, folder=None):
         env = {"PATH": os.environ["PATH"], "HOME": str(self.root), "STEAM_COMPAT_CLIENT_INSTALL_PATH": str(self.root / "Steam")}
@@ -236,6 +236,15 @@ class AntiCheatScanTest(unittest.TestCase):
         self.manifest("491_1", ["a/b/c/BEClient_x64.so"])
         self.assertEqual(self.scan(), [str(deep)])
 
+    def test_a_waiting_update_is_answered_by_the_installed_build(self):
+        deep = self.file("a/b/c/BEClient_x64.so")
+        self.manifest("481_1", ["a/b/c/game.exe", "a/b/c/BEClient_x64.so"])
+        self.manifest("481_9", ["a/b/c/game.exe"])
+        self.install("481_1", state=4 | 512, target=("481_9",))
+        self.assertEqual(self.scan(), [str(deep)])
+        self.install("481_9", state=4 | 512, target=("481_1",))
+        self.assertEqual(self.scan(), [])
+
     def test_an_unclear_file_list_lists_the_folders(self):
         deep = self.file("a/b/c/BEClient_x64.so")
         files = ["a/b/c/game.exe"]
@@ -258,6 +267,7 @@ class AntiCheatScanTest(unittest.TestCase):
             "a cut-off manifest": cut,
             "an empty manifest": lambda: complete().write_bytes(b""),
             "an update under way": lambda: complete(state=4 | 2 | 1024),
+            "a paused update with downloaded files": lambda: complete(state=4 | 512, downloaded=9),
             "a paused update with staged files": lambda: complete(state=4 | 512, staged=9),
             "a listed file that is gone": lambda: (complete(), self.manifest("481_1", files + ["x/BEClient_x64.so"])),
         }

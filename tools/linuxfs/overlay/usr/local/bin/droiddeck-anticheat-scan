@@ -92,12 +92,13 @@ def installed_manifests(folder):
         if not re.fullmatch(r"appmanifest_\d+\.acf", app):
             continue
         text = Path(library, app).read_text(encoding="utf-8", errors="surrogateescape")
-        values = dict(re.findall(r'^\s*"(installdir|StateFlags|BytesStaged)"\s+"(.*)"\s*$', text, re.MULTILINE))
+        values = dict(re.findall(r'^\s*"(installdir|StateFlags|BytesDownloaded|BytesStaged)"\s+"(.*)"\s*$', text, re.MULTILINE))
         if values.get("installdir", "").casefold() != name.casefold():
             continue
         depots = re.search(r'"InstalledDepots"\s*\{((?:\s*"\d+"\s*\{[^{}]*\})*)\s*\}', text)
         manifests = re.findall(r'"(\d+)"\s*\{\s*"manifest"\s*"(\d+)"', depots[1]) if depots else []
-        harmless = HARMLESS_STATES | (UPDATE_PAUSED if values.get("BytesStaged") == "0" else 0)
+        waiting = values.get("BytesDownloaded") == values.get("BytesStaged") == "0"
+        harmless = HARMLESS_STATES | (UPDATE_PAUSED if waiting else 0)
         if int(values.get("StateFlags", 0)) & ~harmless != INSTALLED or not manifests or len(manifests) != depots[1].count("{"):
             return []
         found += ["%s_%s.manifest" % pair for pair in manifests]
