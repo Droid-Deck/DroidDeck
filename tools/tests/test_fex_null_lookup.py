@@ -2,8 +2,9 @@ import re
 import unittest
 from pathlib import Path
 
-PATCH = Path(__file__).resolve().parents[1] / "fex/patches/0059-LookupCache-Never-match-address-zero-against-an-empty-entry.patch"
-CORE = "FEXCore/Source/Interface/Core/"
+PATCH = Path(__file__).resolve().parents[1] / "fex/patches/0059-ARM64EC-Deliver-a-guest-jump-to-address-zero-as-a-guest-fault.patch"
+CACHE = "FEXCore/Source/Interface/Core/LookupCache.h"
+MODULE = "Source/Windows/ARM64EC/Module.cpp"
 
 
 def files():
@@ -16,30 +17,25 @@ def lines(section, sign):
 
 
 class NullLookupTest(unittest.TestCase):
-    def test_empty_l1_slot_is_tagged_on_creation_clear_and_growth(self):
-        self.assertEqual(lines(files()[CORE + "LookupCache.cpp"], "+").count("MarkNullL1EntryEmpty();"), 2)
-        header = files()[CORE + "LookupCache.h"]
-        self.assertEqual(lines(header, "+").count("MarkNullL1EntryEmpty();"), 1)
-        self.assertRegex(header, r"VirtualDontNeed\([^\n]*L1Pointer[^\n]*\n\+\s+MarkNullL1EntryEmpty\(\);")
-        self.assertIn("reinterpret_cast<LookupCacheEntry*>(L1Pointer)->GuestCode = ~0ULL;", lines(header, "+"))
+    def test_emitted_call_return_and_lookup_code_is_unchanged(self):
+        self.assertEqual(sorted(files()), sorted([CACHE, MODULE]))
+
+    def test_only_a_host_jump_to_zero_from_emulated_code_is_redirected(self):
+        added = " ".join(lines(files()[MODULE], "+"))
+        self.assertEqual(lines(files()[MODULE], "-"), [])
+        self.assertTrue(
+            added.startswith(
+                "if (!NativeContext->Pc && NativeContext->X28 == reinterpret_cast<uint64_t>(Thread->CurrentFrame) && "
+                "IsEmulatorStackAddress(CPUArea, NativeContext->Sp)) {"
+            ),
+            added,
+        )
+        self.assertIn("Thread->CurrentFrame->State.rip = 0;", added)
+        self.assertIn("NativeContext->Pc = Thread->CurrentFrame->Pointers.DispatcherLoopTop;", added)
 
     def test_invalidated_l1_entry_cannot_match_address_zero(self):
-        header = files()[CORE + "LookupCache.h"]
-        self.assertIn("L1Entry.GuestCode = 0;", lines(header, "-"))
-        self.assertIn("L1Entry.GuestCode = ~Address;", lines(header, "+"))
-
-    def test_l2_match_requires_host_code(self):
-        self.assertIn(
-            "if (BlockPointers[PageOffset].GuestCode == Address && BlockPointers[PageOffset].HostCode) {",
-            lines(files()[CORE + "LookupCache.h"], "+"),
-        )
-
-    def test_return_stack_match_requires_host_code(self):
-        self.assertIn("(void)cbz(ARMEmitter::Size::i64Bit, TMP2, &LoopTop);", lines(files()[CORE + "Dispatcher/Dispatcher.cpp"], "+"))
-        jit = files()[CORE + "JIT/BranchOps.cpp"]
-        self.assertIn("(void)cbz(ARMEmitter::Size::i64Bit, TMP1, &SkipFullLookup);", lines(jit, "-"))
-        self.assertIn("(void)cbnz(ARMEmitter::Size::i64Bit, TMP1, &CallRetMiss);", lines(jit, "+"))
-        self.assertIn("(void)cbnz(ARMEmitter::Size::i64Bit, TMP2, &SkipFullLookup);", lines(jit, "+"))
+        self.assertEqual(lines(files()[CACHE], "-"), ["L1Entry.GuestCode = 0;"])
+        self.assertEqual(lines(files()[CACHE], "+"), ["L1Entry.GuestCode = ~Address;"])
 
     def test_added_code_has_no_comments(self):
         for name, section in files().items():
