@@ -129,6 +129,9 @@ class PadBridgeRoutingTest {
             PadBridge.setNativeSteamControllerPrimary(true)
             PadBridge.setFirstSlot(1)
             bridge.reconcileGuestControllers()
+            val owners = PadBridge::class.java.getDeclaredField("owners").apply { isAccessible = true }.get(bridge) as IntArray
+            assertEquals(PadBridge.NO_CONTROLLER, owners[0])
+            assertEquals(external.id, owners[1])
             assertEquals(1, slotFor.invoke(bridge, external))
             val next = device(InputDevice.SOURCE_GAMEPAD, InputDevice.KEYBOARD_TYPE_NON_ALPHABETIC)
             assertEquals(2, slotFor.invoke(bridge, next))

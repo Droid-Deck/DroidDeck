@@ -1307,14 +1307,24 @@ public final class PadBridge {
 
     public synchronized void reconcileGuestControllers() {
         if (!nativeSteamControllerPrimary) return;
+        int reservedOwner = NO_CONTROLLER, reservedPartner = NO_CONTROLLER;
         for (int slot = 0; slot < SLOTS; slot++) {
             if (slot < firstPlayerSlot()) {
-                if (owners[slot] != NO_CONTROLLER) free(slot);
+                reservedOwner = owners[slot];
+                reservedPartner = partners[slot];
+                if (reservedOwner != NO_CONTROLLER) {
+                    releaseBackPaddles();
+                    free(slot);
+                }
                 continue;
             }
             int partner = partners[slot], owner = owners[slot];
             if (partner != NO_CONTROLLER && !acceptsGuestController(InputDevice.getDevice(partner))) leave(slot, partner);
             if (owner != NO_CONTROLLER && !acceptsGuestController(InputDevice.getDevice(owner))) leave(slot, owner);
+        }
+        for (int id : new int[] {reservedOwner, reservedPartner}) {
+            InputDevice device = InputDevice.getDevice(id);
+            if (acceptsGuestController(device) && !excluded.test(id)) slotFor(device);
         }
         if (!acceptsGuestController(InputDevice.getDevice(activeControllerId))) activeControllerId = NO_CONTROLLER;
     }

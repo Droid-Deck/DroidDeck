@@ -308,12 +308,10 @@ class SteamControllerBle(private val context: Context, router: InputRouter? = nu
         val now = SystemClock.uptimeMillis()
         if (fallbackRumbleAllowed(now, fallbackRumbleUntil, nextFallbackRumble, lastNativeRumble) &&
             !outputWritePending && queuedWrites.isEmpty()) {
-            if (!PadBridge.nativeSteamControllerPrimary() || PadBridge.anyGuestControllerConnected()) {
-                fallbackRumbleUntil = 0L
-            } else {
+            if (PadBridge.nativeSteamControllerPrimary() && !PadBridge.anyGuestControllerConnected()) {
                 sendOutputReport(false, fallbackRumbleReport, OutputKind.FALLBACK_RUMBLE)
-                nextFallbackRumble = now + RUMBLE_RESEND_MS
             }
+            nextFallbackRumble = now + RUMBLE_RESEND_MS
         }
         handler.postDelayed(::pollOutput, OUTPUT_POLL_MS)
     }

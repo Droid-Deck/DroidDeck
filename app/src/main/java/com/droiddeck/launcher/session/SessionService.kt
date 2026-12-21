@@ -810,12 +810,16 @@ class SessionService : Service() {
 
         val fakeInputDir = File(sessionRoot, "dev/input").apply { mkdirs() }
         val controllersOn = !File(Environment.getExternalStorageDirectory(), NO_PAD_SWITCH).exists()
-        SessionState.deckPad = false
-        com.droiddeck.launcher.input.PadBridge.setNativeSteamControllerPrimary(false)
-        deckBinds = emptyList()
-        inputSysfs = null
+        synchronized(stopLock) {
+            if (gen != sessionGen || !SessionState.running) return
+            SessionState.deckPad = false
+            com.droiddeck.launcher.input.PadBridge.setNativeSteamControllerPrimary(false)
+            deckBinds = emptyList()
+            inputSysfs = null
+        }
         if (controllersOn) {
-            if (!SessionEvents.step("controller-environment") { addControllerEnvironment(guest, fakeInputDir, sessionDir) }) {
+            if (!SessionEvents.step("controller-environment") { addControllerEnvironment(gen, guest, fakeInputDir, sessionDir) }) {
+                if (!stillStarting()) return
                 // the slot stays: a thaw that never came up keeps what it was thawed from
                 failSession(gen, "SNAPSHOT_INPUT_FAILED", "The frozen session's controllers could not be put back", -1)
                 stopSession(-1, gen)
@@ -1546,7 +1550,7 @@ class SessionService : Service() {
     }
 
     /** False when a thawed session's virtual pads could not be put back: its programs need them. */
-    private fun addControllerEnvironment(guest: MutableList<String>, fakeInputDir: File, sessionDir: File): Boolean {
+    private fun addControllerEnvironment(gen: Int, guest: MutableList<String>, fakeInputDir: File, sessionDir: File): Boolean {
         DirectControllerSwitch.clear(this)
         FakeInputWriter.prepareRingSlots(fakeInputDir, 5)
         val builtinPad = SessionPrefs.builtinPad(this)
@@ -1566,11 +1570,14 @@ class SessionService : Service() {
         SessionState.deckPad = wantsDeck && deckBinds.isNotEmpty()
         val tritonAvailable = wantsTriton && deckBinds.isNotEmpty()
         val nativeSteamControllerPrimary = !builtinPad && tritonAvailable
-        com.droiddeck.launcher.input.PadBridge.setNativeSteamControllerPrimary(nativeSteamControllerPrimary)
         val hiddenPad = SessionState.mode == MODE_STEAM && !builtinPad &&
             (nativeSteamControllerPrimary || !com.droiddeck.launcher.input.PadBridge.anyControllerConnected())
-        com.droiddeck.launcher.input.PadBridge.setFirstSlot(if (hiddenPad) 1 else 0)
-        SessionState.padBridge?.reconcileGuestControllers()
+        synchronized(stopLock) {
+            if (gen != sessionGen || !SessionState.running) return false
+            com.droiddeck.launcher.input.PadBridge.setNativeSteamControllerPrimary(nativeSteamControllerPrimary)
+            com.droiddeck.launcher.input.PadBridge.setFirstSlot(if (hiddenPad) 1 else 0)
+            SessionState.padBridge?.reconcileGuestControllers()
+        }
         fakeInputDir.listFiles()?.forEach { file ->
             val node = Regex("event(\\d+)").matchEntire(file.name)?.groupValues?.get(1)?.toIntOrNull()
             if (file.name.startsWith(".uinput-") || (node != null && node >= FIRST_VIRTUAL_PAD) ||
