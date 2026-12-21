@@ -1,5 +1,7 @@
 package com.droiddeck.launcher.input
 
+import android.hardware.display.DisplayManager
+import android.view.Display
 import android.view.KeyEvent
 import android.view.WindowInsets
 import com.droiddeck.launcher.SessionActivity
@@ -11,6 +13,7 @@ import org.junit.runner.RunWith
 import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
+import org.robolectric.shadows.ShadowDisplayManager
 import org.robolectric.util.ReflectionHelpers
 
 @RunWith(RobolectricTestRunner::class)
@@ -134,6 +137,29 @@ class SessionFieldKeyboardTest {
         assertFalse(keyboard.shown)
         assertFalse(owned())
         assertFalse(ReflectionHelpers.getField<Boolean>(activity, "pendingFieldKeyboard"))
+    }
+
+    @Test fun externalMonitorFallsBackToPrimaryKeyboardAfterFocusReturns() {
+        val displayId = ShadowDisplayManager.addDisplay("w1920dp-h1080dp",
+            ReflectionHelpers.getStaticField<Int>(Display::class.java, "TYPE_EXTERNAL"))
+        try {
+            ReflectionHelpers.setField(activity, "displayManager", activity.getSystemService(DisplayManager::class.java))
+            ReflectionHelpers.callInstanceMethod<Any?>(activity, "setSecondScreenDisplays",
+                ReflectionHelpers.ClassParameter.from(List::class.java, listOf(SecondScreenDisplay(displayId, "External"))))
+            setFlag("setGameOnBottom", false)
+            selectDisplay(displayId)
+            setFlag("setResumed", true)
+            call("openBottomKeyboard")
+            retry(false)
+            assertFalse(keyboard.shown)
+            retry(true)
+            assertTrue(keyboard.shown)
+            assertTrue(owned())
+            call("dismissFieldKeyboard")
+            assertFalse(keyboard.shown)
+        } finally {
+            ShadowDisplayManager.removeDisplay(displayId)
+        }
     }
 
     private fun requestFieldKeyboard() {

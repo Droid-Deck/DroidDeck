@@ -212,6 +212,23 @@ class SessionSecondScreenTest {
         compose.onNodeWithTag("setting-monitor-resolution").assert(hasText(inherited))
     }
 
+    @Test fun monitorCannotClearOverrideWhenFollowSurfaceIsTooSmall() {
+        SessionState.mode = SessionService.MODE_STEAM
+        val picks = mutableListOf<String>()
+        compose.setContent {
+            DroidDeckTheme {
+                SessionDrawer(true, SessionDrawerPage.DISPLAY, false, {},
+                    actions(true, listOf(SecondScreenDisplay(2, "Monitor")), gameSwap = true,
+                        monitorSize = 3440 to 1440, monitorResolution = "1080p",
+                        monitorFollowChoice = "follow/2", onMonitorResolution = { picks += it }))
+            }
+        }
+        compose.openSection("display-second")
+        compose.onNodeWithTag("setting-monitor-resolution").performScrollTo().assert(hasText("2580×1080")).performClick()
+        compose.onNodeWithText(context.getString(R.string.game_settings_default)).assertDoesNotExist()
+        assertEquals(emptyList<String>(), picks)
+    }
+
     @Test fun steamDisplayCanChooseTopAndBottomLive() {
         SessionState.mode = SessionService.MODE_STEAM
         val position = mutableStateOf("center")

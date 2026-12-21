@@ -1954,7 +1954,7 @@ private fun SecondScreenGroup(host: MenuHost, a: DrawerActions, track: (String) 
             val selected = if (SessionDisplay.isFollow(a.monitorResolution)) a.monitorResolution
                 else choices.firstOrNull { SessionDisplay.resolveChoice(monitor, it, portrait = portrait, shape = SessionPrefs.SHAPE_EXACT) == applied } ?: a.monitorResolution
             ChoiceRow(host, "monitor-resolution", stringResource(R.string.monitor_resolution), null,
-                (choices + selected + listOfNotNull(a.monitorFollowChoice)).distinct().map {
+                (choices + selected + listOfNotNull(a.monitorFollowChoice?.takeIf { a.monitorFollowSize != null })).distinct().map {
                     val size = SessionDisplay.resolveChoice(monitor, it, portrait = portrait, shape = SessionPrefs.SHAPE_EXACT)
                     it to when {
                         SessionDisplay.isFollow(it) -> {

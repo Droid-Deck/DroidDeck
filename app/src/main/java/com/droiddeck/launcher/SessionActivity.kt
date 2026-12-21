@@ -2178,6 +2178,11 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
             onMonitorResolution = { choice ->
                 bottomGame?.let {
                     val selectedOverride = choice.takeUnless(SessionDisplay::isFollow)
+                    if (selectedOverride == null) {
+                        val monitor = monitorPanelSize ?: return@let
+                        if (SessionDisplay.externalMonitorSize(monitor, surfaceW to surfaceH, null,
+                                inheritedMonitorResolution()) == null) return@let
+                    }
                     SessionPrefs.setMonitorResolution(this, SessionDisplay.monitorKey(it.display), selectedOverride)
                     monitorResolution = selectedOverride
                     resizeOutputForWindow(surfaceW, surfaceH)
@@ -5978,8 +5983,16 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         com.droiddeck.launcher.ui.SessionTyping.focusDisplay(this, presentation.display.displayId)
     }
 
-    private fun keyboardBelongsOnPrimary() = SecondScreenDisplays.keyboardOnPrimary(gameOnBottom, selectedSecondScreenDisplay,
-        secondScreenDisplays.map { it.id }, taken = com.droiddeck.launcher.input.DualScreen::taken)
+    private fun selectedExternalMonitor(): Boolean = ::displayManager.isInitialized &&
+        dualScreenSessionMode != com.droiddeck.launcher.input.DualScreen.MODE_OFF &&
+        secondScreenDisplays.any { it.id == selectedSecondScreenDisplay } &&
+        displayManager.getDisplay(selectedSecondScreenDisplay)?.let {
+            it.isValid && it.displayId != shownOnDisplayId && !com.droiddeck.launcher.input.DualScreen.builtIn(it)
+        } == true
+
+    private fun keyboardBelongsOnPrimary(visible: Boolean = true) = SecondScreenDisplays.keyboardOnPrimary(
+        gameOnBottom, selectedSecondScreenDisplay, secondScreenDisplays.map { it.id }, visible,
+        externalSelected = selectedExternalMonitor(), taken = com.droiddeck.launcher.input.DualScreen::taken)
 
     private fun retryFieldKeyboard(hasFocus: Boolean) {
         if (!pendingFieldKeyboard || !hasFocus || !resumed || pipUi) return
@@ -6081,8 +6094,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
             SessionPrefs.androidTextFieldKeyboard(this),
             secondScreenPresentation?.showsKeyboard == true,
             dockDrawer(),
-            SecondScreenDisplays.keyboardOnPrimary(gameOnBottom, selectedSecondScreenDisplay,
-                secondScreenDisplays.map { it.id }, resumed && !pipUi, com.droiddeck.launcher.input.DualScreen::taken)))
+            keyboardBelongsOnPrimary(resumed && !pipUi)))
     }
 
     private fun dropDockedDrawer() {
