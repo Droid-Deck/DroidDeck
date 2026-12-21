@@ -3593,6 +3593,14 @@
     <string name="storage_never_played">Ни разу не запускали</string>
     <string name="storage_game_parts">Игра %1$s · данные %2$s</string>
     <string name="storage_uninstall">Удалить</string>
+    <string name="storage_compress">Сжать</string>
+    <string name="storage_uncompress">Распаковать</string>
+    <string name="storage_compressed">Сжато, распаковывается при запуске</string>
+    <string name="storage_compressing">Сжатие: %1$s… %2$d%%</string>
+    <string name="storage_uncompressing">Распаковка: %1$s… %2$d%%</string>
+    <string name="storage_unpack_no_space">Недостаточно свободного места: для распаковки нужно около %1$s</string>
+    <string name="storage_compress_saved">Сохранённое состояние использует файлы этой игры. Загрузите или удалите его перед сжатием.</string>
+    <string name="storage_compress_native">У %1$s есть ARM-версия, которая запускается без DroidDeck, поэтому она не сможет распаковаться сама. Игра остаётся несжатой.</string>
     <string name="storage_games_note">Удаление открывает окно Steam, чтобы Steam его учёл. Чтобы перенести игру на SD-карту, используйте Steam › Настройки › Хранилище.</string>
     <string name="storage_uninstall_title">Удалить %1$s?</string>
     <string name="storage_uninstall_body">Откроется Steam и спросит подтверждение. Это освободит %1$s игры. Префикс останется, пока вы не очистите остатки, а сохранения Steam Cloud останутся в аккаунте.</string>

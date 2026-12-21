@@ -3500,6 +3500,14 @@
     <string name="storage_never_played">Chưa từng chơi</string>
     <string name="storage_game_parts">Game %1$s · dữ liệu %2$s</string>
     <string name="storage_uninstall">Gỡ cài đặt</string>
+    <string name="storage_compress">Nén</string>
+    <string name="storage_uncompress">Giải nén</string>
+    <string name="storage_compressed">Đã nén, sẽ giải nén khi khởi chạy</string>
+    <string name="storage_compressing">Đang nén %1$s… %2$d%%</string>
+    <string name="storage_uncompressing">Đang giải nén %1$s… %2$d%%</string>
+    <string name="storage_unpack_no_space">Không đủ dung lượng trống: giải nén cần khoảng %1$s</string>
+    <string name="storage_compress_saved">Một trạng thái đã lưu đang giữ tệp của trò chơi này. Hãy tải hoặc xóa nó trước khi nén.</string>
+    <string name="storage_compress_native">%1$s có bản ARM khởi động không qua DroidDeck nên không thể tự giải nén. Trò chơi sẽ không được nén.</string>
     <string name="storage_games_note">Gỡ cài đặt sẽ mở cửa sổ Steam để Steam ghi nhận. Để chuyển game sang thẻ SD, dùng Steam › Thiết lập › Lưu trữ.</string>
     <string name="storage_uninstall_title">Gỡ cài đặt %1$s?</string>
     <string name="storage_uninstall_body">Steam sẽ mở và yêu cầu xác nhận. Việc này dọn %1$s của game. Prefix vẫn còn cho tới khi dọn phần còn lại, và bản lưu Steam Cloud vẫn ở trong tài khoản của bạn.</string>

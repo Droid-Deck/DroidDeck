@@ -11,8 +11,10 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import com.droiddeck.launcher.R
 import com.droiddeck.launcher.files.FileOps
+import com.droiddeck.launcher.gpu.LosslessInstall
 import com.droiddeck.launcher.runtime.FlatpakManager
 import com.droiddeck.launcher.session.ComponentsManager
+import com.droiddeck.launcher.session.ProtonExtras
 import com.droiddeck.launcher.session.ProtonOnCard
 import com.droiddeck.launcher.session.SessionPrefs
 import com.droiddeck.launcher.session.SessionState
@@ -238,18 +240,22 @@ object StorageState {
         }, "storage-remove-tool").start()
     }
 
-    private fun act(context: Context, name: String, action: (Context, StorageReport) -> Boolean, onDone: (Long?) -> Unit = {}) {
+    private fun act(
+        context: Context, name: String, action: (Context, StorageReport) -> Boolean, onDone: (Long?) -> Unit = {},
+        volume: File? = null, measure: Boolean = true,
+    ) {
         if (busy || SessionState.running) { onDone(null); return }
         val app = context.applicationContext
         appContext = app
         cleaning = true
         lastError = null
         Thread({
-            val before = freeBytes(app)
+            val free = { volume?.let { v -> runCatching { StatFs(v.path).availableBytes }.getOrDefault(0L) } ?: freeBytes(app) }
+            val before = free()
             val fresh = runCatching { scan(app) }.getOrNull()
             val done = fresh != null && !SessionState.running &&
                 runCatching { action(app, fresh) }.onFailure { Log.w(TAG, "$name failed", it); main.post { lastError = it.message } }.getOrDefault(false)
-            val freed = if (done) (freeBytes(app) - before).coerceAtLeast(0) else null
+            val freed = if (done && measure) (free() - before).coerceAtLeast(0) else null
             Log.i(TAG, "$name: freed $freed bytes")
             main.post { progress = null }
             finish(app, freed, onDone)
@@ -269,6 +275,48 @@ object StorageState {
             false
         }
     }, onDone)
+
+    /**
+     * The x86-64 client starts native games through droiddeck-direct, which cannot unpack them. Frame generation reads
+     * Lossless Scaling's files directly, without starting it.
+     */
+    fun canPack(game: GameUsage) = !game.x64 && game.gameDir != null && game.appId != LosslessInstall.APP_ID
+
+    fun packGame(context: Context, game: GameUsage) { if (canPack(game)) gamePack(context, game, pack = true) }
+
+    fun unpackGame(context: Context, game: GameUsage) = gamePack(context, game, pack = false)
+
+    private fun gamePack(context: Context, game: GameUsage, pack: Boolean) {
+        val dir = game.gameDir ?: return
+        act(context, (if (pack) "pack-" else "unpack-") + game.appId, { app, fresh ->
+            val current = fresh.games.firstOrNull { it.appId == game.appId && it.x64 == game.x64 && it.gameDir == dir } ?: return@act false
+            val build = GamePack.build(dir, current.appId)
+            val step = if (pack) R.string.storage_compressing else R.string.storage_uncompressing
+            val shown = { pct: Int -> main.post { progress = app.getString(step, current.name, pct) }; Unit }
+            val stop = { SessionState.running }
+            // A save state reopens the game's mapped files directly, without the launcher that unpacks them.
+            val held = { ProtonExtras.heldBySave(app) }
+            if (pack && held()) {
+                main.post { lastError = app.getString(R.string.storage_compress_saved) }
+                return@act false
+            }
+            try {
+                if (pack) GamePack.pack(dir, build, stop, { place ->
+                    synchronized(SessionState.startLock) { !SessionState.running && !held() && run { place(); true } }
+                }, shown) > 0
+                else GamePack.unpack(dir, build, stop, shown)
+            } catch (e: GamePack.NoSpace) {
+                main.post { lastError = app.getString(R.string.storage_unpack_no_space, format(e.needed)) }
+                false
+            } catch (e: GamePack.NativeArm) {
+                main.post { lastError = app.getString(R.string.storage_compress_native, current.name) }
+                false
+            } finally {
+                // A run that stopped partway keeps its archive, and so its size key, with other files in the folder.
+                current.sizeKey?.let { cardSizes.remove(it) }
+            }
+        }, volume = dir, measure = pack)
+    }
 
     fun clearShaders(context: Context, appId: Int, x64: Boolean = false) = act(context, "shaders-$appId", { _, fresh ->
         val dirs = fresh.games.firstOrNull { it.appId == appId && it.x64 == x64 }?.shaderDirs.orEmpty()
