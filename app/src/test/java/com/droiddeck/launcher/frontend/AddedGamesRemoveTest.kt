@@ -224,4 +224,73 @@ class AddedGamesRemoveTest {
         assertEquals(emptyList<String>(), AddedExes.list(app).map { it.folder })
         assertEquals(listOf("Alpha", "Beta", "Delta"), AddedGames.scan(app).map { it.name })
     }
+
+    @Test fun exactRootRestoreRetainsRemovalRecordUntilEntryCanBeSaved() {
+        val storage = tmp.newFolder("DisconnectStorage")
+        val alpha = File(storage, "Alpha")
+        // Storage disconnected: exact-root folder is temporarily missing
+        SessionPrefs.setGameStorage(app, alpha.path, "Alpha")
+        SessionPrefs.setAddedGamesDirs(app, emptyList())
+        SessionPrefs.setAddedGameRemoved(app, alpha.path, true)
+
+        assertEquals(emptyList<String>(), AddedGames.restoreFolder(app, alpha))
+        assertEquals(listOf(alpha.path), SessionPrefs.removedAddedGames(app))
+        assertEquals(emptyList<String>(), AddedExes.list(app))
+
+        // Storage reconnects: re-selecting the exact-root folder now saves AddedExes and restores the game
+        alpha.mkdirs()
+        File(alpha, "Alpha.exe").writeText("game")
+        assertEquals(listOf(alpha.path), AddedGames.restoreFolder(app, alpha))
+        assertEquals(emptyList<String>(), SessionPrefs.removedAddedGames(app))
+        assertEquals(listOf(alpha.path), AddedExes.list(app).map { it.folder })
+        assertEquals(listOf("Alpha"), AddedGames.scan(app).map { it.name })
+    }
+
+    @Test fun temporarilyUnresolvedPendingShortcutStaysPendingUntilStorageReturnsOrUserRemovesIt() {
+        val storage = tmp.newFolder("PendingStorage")
+        val online = File(storage, "Online").apply { mkdirs() }
+        val offline = File(storage, "Offline")
+        val userRemoved = File(storage, "Removed")
+        File(online, "Online.exe").writeText("game")
+        SessionPrefs.setGameStorage(app, storage.path, "PendingStorage")
+        SessionPrefs.setAddedGamesDirs(app, emptyList())
+        SessionPrefs.setAddedGameRemoved(app, userRemoved.path, true)
+
+        val synced = ArrayList<List<String>>()
+        // Only offline + userRemoved pending: userRemoved is dropped, offline stays pending
+        val firstOk = AddedGames.syncRestoredShortcuts(app, listOf(offline.path, userRemoved.path), running = true) { _, games ->
+            synced.add(games.map { it.name })
+            true
+        }
+        assertEquals(false, firstOk)
+        assertEquals(0, synced.size)
+
+        // Adding online succeeds for online, but keeps offline pending (returns false)
+        val secondOk = AddedGames.syncRestoredShortcuts(app, listOf(online.path), running = true) { _, games ->
+            synced.add(games.map { it.name })
+            true
+        }
+        assertEquals(false, secondOk)
+        assertEquals(listOf(listOf("Online")), synced)
+
+        // Storage reconnects for offline: next sync resolves and clears offline without re-syncing online or userRemoved
+        offline.mkdirs()
+        File(offline, "Offline.exe").writeText("game")
+        userRemoved.mkdirs()
+        File(userRemoved, "Removed.exe").writeText("game")
+        val thirdOk = AddedGames.syncRestoredShortcuts(app, emptyList(), running = true) { _, games ->
+            synced.add(games.map { it.name })
+            true
+        }
+        assertEquals(true, thirdOk)
+        assertEquals(listOf(listOf("Online"), listOf("Offline")), synced)
+
+        // Queue is now empty
+        val fourthOk = AddedGames.syncRestoredShortcuts(app, emptyList(), running = true) { _, games ->
+            synced.add(games.map { it.name })
+            true
+        }
+        assertEquals(true, fourthOk)
+        assertEquals(2, synced.size)
+    }
 }

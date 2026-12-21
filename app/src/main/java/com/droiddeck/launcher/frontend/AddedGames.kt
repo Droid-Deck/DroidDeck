@@ -401,21 +401,25 @@ object AddedGames {
 
     fun restoreFolder(context: Context, dir: File): List<String> {
         val base = canonical(dir)
-        val restored = SessionPrefs.removedAddedGames(context).filter { path ->
+        val candidates = SessionPrefs.removedAddedGames(context).filter { path ->
             val target = canonical(File(path))
             target == base || inside(target, base)
         }
-        restored.forEach { SessionPrefs.setAddedGameRemoved(context, it, false) }
-        val entries = entryFolders(context).map { canonical(File(it)) }.toSet()
-        for (path in restored) {
+        val entries = entryFolders(context).mapTo(HashSet()) { canonical(File(it)) }
+        val restored = ArrayList<String>(candidates.size)
+        for (path in candidates) {
             val folder = File(path)
-            if (canonical(folder) != base || base in entries || !folder.isDirectory) continue
-            if (guestPath(context, folder) == null) bindFolder(context, folder)
-            val best = SessionPrefs.addedGameExe(context, folder.path).takeIf { it.isNotEmpty() }?.let(::File)?.takeIf { it.isFile }
-                ?: rank(folder).exes.firstOrNull()
-            if (best != null && guestPath(context, best) != null) {
+            if (canonical(folder) == base && base !in entries) {
+                if (!folder.isDirectory) continue
+                if (guestPath(context, folder) == null) bindFolder(context, folder)
+                val best = SessionPrefs.addedGameExe(context, folder.path).takeIf { it.isNotEmpty() }?.let(::File)?.takeIf { it.isFile }
+                    ?: rank(folder).exes.firstOrNull()
+                if (best == null || guestPath(context, best) == null) continue
                 AddedExes.put(context, AddedExes.Entry(folder.path, best.path, picked = false))
+                entries += base
             }
+            SessionPrefs.setAddedGameRemoved(context, path, false)
+            restored += path
         }
         return restored
     }
@@ -435,18 +439,22 @@ object AddedGames {
             pendingLiveRestore.toList()
         }
         if (paths.isEmpty()) return true
-        val resolved = paths.mapNotNull { p -> single(context, p)?.let { p to it } }
-        val resolvedPaths = resolved.map { it.first }.toSet()
+        val removed = SessionPrefs.removedAddedGames(context)
+        val removedCanonical = removed.mapTo(HashSet()) { canonical(File(it)) }
+        val dropped = paths.filterTo(HashSet()) { it in removed || canonical(File(it)) in removedCanonical }
+        val active = paths.filterNot { it in dropped }
+        val resolved = active.mapNotNull { p -> single(context, p)?.let { p to it } }
+        val resolvedPaths = resolved.mapTo(HashSet()) { it.first }
         if (resolved.isEmpty()) {
-            synchronized(liveRestoreLock) { pendingLiveRestore.removeAll(paths.toSet()) }
-            return true
+            if (dropped.isNotEmpty()) synchronized(liveRestoreLock) { pendingLiveRestore.removeAll(dropped) }
+            return active.isEmpty()
         }
         val ok = sync(context, resolved.map { it.second })
         synchronized(liveRestoreLock) {
-            if (ok) pendingLiveRestore.removeAll(paths.toSet())
-            else pendingLiveRestore.removeAll(paths.filter { it !in resolvedPaths }.toSet())
+            if (dropped.isNotEmpty()) pendingLiveRestore.removeAll(dropped)
+            if (ok) pendingLiveRestore.removeAll(resolvedPaths)
         }
-        return ok
+        return ok && resolvedPaths.size == active.size
     }
 
     private fun clearRemoved(context: Context, folder: File, removed: Collection<String> = SessionPrefs.removedAddedGames(context)) {
