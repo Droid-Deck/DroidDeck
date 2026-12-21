@@ -1009,6 +1009,7 @@ class ReplayEnvRecordTest(unittest.TestCase):
             launched = self.launch(shader, MESA_SHADER_CACHE_DIR="")[1].call_args.args[2]
             self.assertEqual(recorded.read_text(), steam)
             self.assertNotIn("MESA_DISK_CACHE_SINGLE_FILE", launched)
+            self.assertNotIn("MESA_DISK_CACHE_SINGLE_FILE=1", recorded.read_text())
             (shader / "mesa_shader_cache_sf").mkdir()
             (shader / "droiddeck-shaders-prepared").write_text("x")
             launched = self.launch(shader, MESA_SHADER_CACHE_DIR="")[1].call_args.args[2]
