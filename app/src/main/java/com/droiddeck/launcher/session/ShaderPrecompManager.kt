@@ -105,12 +105,13 @@ object ShaderPrecompManager {
                 val name = ByteArray(FOZ_NAME)
                 val sizes = ByteArray(FOZ_PAYLOAD_HEADER)
                 val length = file.length()
-                while (file.filePointer + FOZ_NAME + FOZ_PAYLOAD_HEADER <= length) {
+                while (file.filePointer < length) {
+                    if (file.filePointer + FOZ_NAME + FOZ_PAYLOAD_HEADER > length) return@use true
                     file.readFully(name)
                     file.readFully(sizes)
                     val stored = java.nio.ByteBuffer.wrap(sizes).order(java.nio.ByteOrder.LITTLE_ENDIAN).int.toLong() and 0xffffffffL
                     val tag = String(name, FOZ_TAG_START, FOZ_TAG_LENGTH, Charsets.US_ASCII).toIntOrNull(16) ?: return@use true
-                    if (tag in PIPELINE_TAGS && stored > 0L) return@use true
+                    if ((tag in PIPELINE_TAGS && stored > 0L) || file.filePointer + stored > length) return@use true
                     file.seek(file.filePointer + stored)
                 }
                 false
