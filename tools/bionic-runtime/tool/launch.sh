@@ -696,6 +696,10 @@ game_pids() { # processes of this prefix with the game's name (two prefixes can 
 }
 # The game's windows go straight to gamescope's X server, as with DroidDeck-Proton (no Wine desktop): the game
 # sees gamescope's real modes and refresh rate, and gamescope manages its windows.
+# Start Wine's server in foreground mode first. On Android, the detached auto-started server can exit
+# before the first client connects, leaving a stale socket and failing the game launch.
+wineserver_ -f &
+sleep 2
 wine_ "$EXE" "$@" &
 WP=$!
 # Steam's overlay library marks a game's windows with the app ID Steam tracks (STEAM_GAME); that library is
