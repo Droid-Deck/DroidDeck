@@ -25,6 +25,7 @@ import java.util.concurrent.atomic.AtomicInteger
 object ShaderPrecompManager {
     private const val TAG = "ShaderPrecomp"
     internal const val REPLAY = "usr/local/bin/droiddeck-fossilize-replay"
+    private const val OWN_ONLY = "DROIDDECK_REPLAY_OWN_ONLY=1"
     internal const val ENV_FILE = "droiddeck-replay.env"
     internal const val CACHE_DIR = "mesa_shader_cache_sf"
     internal const val REPLAYED_FILE = "droiddeck-replayed"
@@ -323,6 +324,7 @@ object ShaderPrecompManager {
 
     internal fun fallbackEnv(recorded: List<File>): Map<String, String> =
         recorded.filter { Files.isRegularFile(it.toPath(), LinkOption.NOFOLLOW_LINKS) }
+            .filterNot { file -> runCatching { OWN_ONLY in file.readLines() }.getOrDefault(true) }
             .sortedByDescending { it.lastModified() }
             .map { readEnv(it) }.firstOrNull { usesSingleFileCache(it) }.orEmpty()
 

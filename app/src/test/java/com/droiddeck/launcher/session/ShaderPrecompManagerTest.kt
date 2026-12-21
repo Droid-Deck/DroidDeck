@@ -395,5 +395,9 @@ class ShaderPrecompManagerTest {
         val other = temp.newFile("other.env").apply { writeText("MESA_DISK_CACHE_DATABASE=1\n"); setLastModified(3_000L) }
         assertEquals("new", ShaderPrecompManager.fallbackEnv(listOf(old, other, newer, File(temp.root, "missing")))["TU_DEBUG"])
         assertTrue(ShaderPrecompManager.fallbackEnv(listOf(other)).isEmpty())
+        val own = temp.newFile("own.env").apply { writeText("MESA_DISK_CACHE_SINGLE_FILE=1\nTU_DEBUG=own\nDROIDDECK_REPLAY_OWN_ONLY=1\n"); setLastModified(4_000L) }
+        assertEquals("new", ShaderPrecompManager.fallbackEnv(listOf(old, newer, own))["TU_DEBUG"])
+        assertTrue(ShaderPrecompManager.usesSingleFileCache(ShaderPrecompManager.readEnv(own)))
+        assertEquals(setOf("MESA_DISK_CACHE_SINGLE_FILE", "TU_DEBUG"), ShaderPrecompManager.readEnv(own).keys)
     }
 }

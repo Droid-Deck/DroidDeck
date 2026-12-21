@@ -2399,7 +2399,7 @@ def start_process(launch, launch_env, digest, after=None, diagnostic_app_id=None
     launch, launch_env = system_graphics_launch(launch, launch_env)
     if len(launch) > 1 and launch[1] == "waitforexitandrun":
         cache_env, compiled = compiled_cache_env(launch_env)
-        record_replay_env(cache_env if compiled else launch_env)
+        record_replay_env(cache_env, own_only=cache_env is not launch_env)
         if compiled:
             launch_env = cache_env
     if after or diagnostic_app_id is not None or output is not None:
@@ -2467,6 +2467,7 @@ def compiled_cache_env(env):
 
 
 REPLAY_ENV_FILE = "droiddeck-replay.env"
+REPLAY_ENV_OWN_ONLY = "DROIDDECK_REPLAY_OWN_ONLY=1\n"
 REPLAY_ENV_KEYS = ("VK_ICD_FILENAMES", "VK_DRIVER_FILES")
 REPLAY_ENV_PREFIXES = ("TU_", "FD_", "IR3_", "MESA_")
 
@@ -2476,11 +2477,13 @@ def replay_env(env):
             if (key in REPLAY_ENV_KEYS or key.startswith(REPLAY_ENV_PREFIXES)) and "\n" not in value}
 
 
-def record_replay_env(env):
+def record_replay_env(env, own_only=False):
     if env.get("DROIDDECK_POWERVR_RUNTIME"):
         return
     folders = [env.get(key, "") for key in ("MESA_SHADER_CACHE_DIR", "STEAM_COMPAT_SHADER_PATH")]
     text = "".join("%s=%s\n" % item for item in sorted(replay_env(env).items()))
+    if own_only:
+        text += REPLAY_ENV_OWN_ONLY
     seen = set()
     for folder in folders:
         if not folder.startswith("/") or not os.path.isdir(folder):

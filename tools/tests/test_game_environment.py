@@ -999,7 +999,7 @@ class ReplayEnvRecordTest(unittest.TestCase):
                 changed = {**env, name: value}
                 self.assertEqual(select(changed), (changed, False))
 
-    def test_a_launch_without_a_prepared_cache_does_not_record_synthetic_single_file_settings(self):
+    def test_a_launch_without_steam_caching_stays_offered_but_lends_its_settings_to_no_other_game(self):
         with tempfile.TemporaryDirectory() as tmp:
             shader = Path(tmp) / "42"
             shader.mkdir()
@@ -1007,13 +1007,14 @@ class ReplayEnvRecordTest(unittest.TestCase):
             self.launch(shader, MESA_GLSL_CACHE_DIR=str(shader), **MODULE["STEAM_CACHE_SETTINGS"])
             steam = recorded.read_text()
             launched = self.launch(shader, MESA_SHADER_CACHE_DIR="")[1].call_args.args[2]
-            self.assertNotEqual(recorded.read_text(), steam)
+            own_only = steam + "DROIDDECK_REPLAY_OWN_ONLY=1\n"
+            self.assertNotIn("DROIDDECK_REPLAY_OWN_ONLY", steam)
+            self.assertEqual(recorded.read_text(), own_only)
             self.assertNotIn("MESA_DISK_CACHE_SINGLE_FILE", launched)
-            self.assertNotIn("MESA_DISK_CACHE_SINGLE_FILE=1", recorded.read_text())
             (shader / "mesa_shader_cache_sf").mkdir()
             (shader / "droiddeck-shaders-prepared").write_text("x")
             launched = self.launch(shader, MESA_SHADER_CACHE_DIR="")[1].call_args.args[2]
-            self.assertIn("MESA_DISK_CACHE_SINGLE_FILE=1", recorded.read_text())
+            self.assertEqual(recorded.read_text(), own_only)
             self.assertEqual(launched["MESA_DISK_CACHE_SINGLE_FILE"], "1")
 
     def test_a_linked_settings_file_is_left_alone(self):
