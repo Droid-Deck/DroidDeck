@@ -189,19 +189,30 @@ int main(void) {
 
 @unittest.skipUnless(compiler(), "needs a C compiler")
 class PathcachePreloadTest(unittest.TestCase):
-    def test_set_associative_cache_semantics_and_sanitizers(self):
+    def compile_and_run(self, extra_flags=(), allow_missing_sanitizer=False):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             harness = root / "harness.c"
             binary = root / "harness"
             harness.write_text(HARNESS_C)
-            flags = ["-O2", "-Wall", "-Wextra", "-Werror", "-I", str(PRELOAD), str(harness), "-o", str(binary), "-pthread", "-ldl"]
-            san = subprocess.run([compiler(), "-fsanitize=address,undefined", *flags], capture_output=True, text=True)
-            if san.returncode != 0:
-                plain = subprocess.run([compiler(), *flags], capture_output=True, text=True)
-                self.assertEqual(plain.returncode, 0, plain.stderr)
+            flags = ["-O2", "-Wall", "-Wextra", "-Werror", *extra_flags, "-I", str(PRELOAD),
+                     str(harness), "-o", str(binary), "-pthread", "-ldl"]
+            build = subprocess.run([compiler(), *flags], capture_output=True, text=True)
+            if build.returncode != 0:
+                if allow_missing_sanitizer:
+                    self.skipTest(f"sanitizer build unavailable: {build.stderr.strip()}")
+                self.fail(build.stderr)
             run = subprocess.run([str(binary)], capture_output=True, text=True, timeout=30)
             self.assertEqual(run.returncode, 0, run.stderr)
+
+    def test_set_associative_cache_semantics(self):
+        self.compile_and_run()
+
+    def test_set_associative_cache_sanitizers(self):
+        self.compile_and_run(
+            extra_flags=("-fsanitize=address,undefined", "-fno-sanitize-recover=undefined"),
+            allow_missing_sanitizer=True,
+        )
 
 
 if __name__ == "__main__":
