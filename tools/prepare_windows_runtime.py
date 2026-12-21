@@ -58,12 +58,15 @@ LOCAL_ANDROID_SOURCES = {'app/src/main/cpp/CMakeLists.txt',
                          'app/src/main/cpp/waylandcomp/src/waylandcomp_jni.c',
                          'app/src/main/cpp/waylandcomp/src/spatialpose.c',
                          'app/src/main/cpp/waylandcomp/CMakeLists.txt'}
-LOCAL_SESSION_HELPERS = {'tools/linuxfs/overlay/usr/local/bin/droiddeck-session',
+LOCAL_SESSION_HELPERS = {'tools/linuxfs/overlay/usr/local/bin/droiddeck-game-env',
+                         'tools/linuxfs/overlay/usr/local/bin/droiddeck-session',
                          'tools/linuxfs/overlay/usr/local/bin/droiddeck-steam-compat',
                          'tools/linuxfs/overlay/usr/local/bin/droiddeck-steam-ime',
                          'tools/linuxfs/overlay/usr/local/bin/droiddeck-steamvr',
                          'tools/linuxfs/overlay/usr/local/bin/droiddeck-text-input'}
 IME_SOURCES = {'tools/ime/packages.json', 'tools/ime/prepare.py', 'tools/ime/smoke.py'}
+FOSSILIZE_SOURCES = {'tools/fossilize/build.sh', 'tools/fossilize/release.env',
+                     'tools/components/recipes/fossilize.sh', 'tools/components/prepare.py', 'tools/components/recipes.json'}
 IME_MANIFEST = 'usr/local/share/droiddeck/ime-files.json'
 IME_PACKAGES = 'build/windows-setup/ime-packages'
 VR_PREFIX = 'assets/linuxfs/usr/local/lib/droiddeck-vr/'
@@ -97,7 +100,10 @@ def check_sources():
     if git('merge-tree', '--write-tree', DONOR_PR_SOURCE, DONOR_MAIN_SOURCE).decode().splitlines()[0] != DONOR_TREE:
         raise ValueError('The donor CI merge does not match the audited source tree')
     helper_sources = {path.relative_to(ROOT).as_posix() for path in source_assets()}
-    reviewed = (LOCAL_BUILD_PLUMBING | LOCAL_ANDROID_SOURCES | IME_SOURCES |
+    shader_inputs = FOSSILIZE_SOURCES | {
+        patch.relative_to(ROOT).as_posix() for patch in (ROOT / 'tools/fossilize/patches').glob('*.patch')
+    }
+    reviewed = (LOCAL_BUILD_PLUMBING | LOCAL_ANDROID_SOURCES | IME_SOURCES | shader_inputs |
                 (LOCAL_SESSION_HELPERS & helper_sources))
     unexpected = {p for p in changed(AUDITED_SOURCE, 'HEAD') - reviewed if not vr_build.is_source(p)}
     if unexpected:
@@ -111,7 +117,9 @@ def check_sources():
         raise ValueError('Unreviewed runtime/native/Rust changes:\n' + '\n'.join(sorted(unexpected)))
     classifications = {}
     for path in sorted(changed(DONOR_TREE, 'HEAD') | local | untracked):
-        if path in IME_SOURCES:
+        if path in shader_inputs:
+            action = 'Fossilize rebuilt from current sources and verified; never reused from donor'
+        elif path in IME_SOURCES:
             action = 'regenerated from checksum-pinned RPMs; never reused from donor'
         elif vr_build.is_source(path):
             action = 'VR component rebuilt from current source and verified; never imported from donor'

@@ -16,6 +16,21 @@ spec.loader.exec_module(prepare)
 
 
 class WindowsRuntimePreparationTest(unittest.TestCase):
+    def test_only_the_rebuilt_shader_inputs_pass_the_donor_audit(self):
+        inputs = {'tools/fossilize/build.sh', 'tools/fossilize/release.env',
+                  'tools/fossilize/patches/0008-android-workers.patch', 'tools/components/recipes/fossilize.sh',
+                  'tools/components/prepare.py', 'tools/components/recipes.json'}
+        with mock.patch.object(prepare, 'changed', side_effect=[inputs, inputs, inputs]), \
+                mock.patch.object(prepare, 'git', side_effect=[prepare.DONOR_TREE.encode(), b'']):
+            result = prepare.check_sources()
+            self.assertEqual(set(result), inputs)
+            self.assertTrue(all('Fossilize' in action for action in result.values()))
+        for other in ('tools/components/recipes/runtime.sh', 'tools/components/reuse.py', 'tools/fossilize/other.sh'):
+            with self.subTest(other=other), mock.patch.object(prepare, 'changed', return_value=inputs | {other}), \
+                    mock.patch.object(prepare, 'git', return_value=prepare.DONOR_TREE.encode()):
+                with self.assertRaisesRegex(ValueError, other):
+                    prepare.check_sources()
+
     def test_fossilize_uses_current_component_instead_of_pinned_donor(self):
         self.assertNotIn('libddfossilize.so', prepare.JNI)
         with tempfile.TemporaryDirectory() as folder:
@@ -157,6 +172,7 @@ class WindowsRuntimePreparationTest(unittest.TestCase):
 
     def test_current_helpers_are_allowed_only_when_restaged_from_source(self):
         helpers = {
+            'tools/linuxfs/overlay/usr/local/bin/droiddeck-game-env',
             'tools/linuxfs/overlay/usr/local/bin/droiddeck-session',
             'tools/linuxfs/overlay/usr/local/bin/droiddeck-steam-compat',
             'tools/linuxfs/overlay/usr/local/bin/droiddeck-steam-ime',
