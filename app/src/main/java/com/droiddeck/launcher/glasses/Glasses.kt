@@ -173,7 +173,7 @@ object Glasses {
     private var vrNativeDof: NativeRestore? = null
     private var trackingChoice = 0L
     private data class PendingDisplay(val code: Int, val forVr: Boolean, val manual: Boolean,
-        val ownerKey: String? = null, val awaitingIdentity: Boolean = false, val onApplied: () -> Unit)
+        val ownerKey: String? = null, val onApplied: () -> Unit)
     private var pendingDisplay: PendingDisplay? = null
 
     @Volatile private var sink: PoseSink? = null
@@ -469,7 +469,8 @@ object Glasses {
     }
 
     private fun settleNativeDisplay(device: VitureDeviceState): VitureDeviceState {
-        if (pendingDisplay?.awaitingIdentity == true) {
+        if (modeState.identityDeadline != null) {
+            if (expireDisplayChoice()) return device.copy(error = app.getString(R.string.viture_display_identity_unknown))
             resumeDisplayChoice(nativeRestoreKey() ?: return device)
         }
         val pending = pendingDisplay ?: return device
@@ -712,6 +713,7 @@ object Glasses {
     private fun enableHostTracking(screen: Boolean = false) {
         val device = _state.value.viture
         val previous = _settings.value
+        val savedHeadTracking = nativeHostTracking ?: previous.headTracking
         val next = previous.copy(headTracking = true, gameOnGlasses = screen || previous.gameOnGlasses,
             picture3d = if (screen) GlassesSettings.PICTURE_SCREEN else previous.picture3d)
         val key = vrNativeDof?.key ?: nativeRestoreKey()
@@ -739,7 +741,7 @@ object Glasses {
         val saved = key?.let(::savedNativeRestore)
         if (key != null && saved != null && saved in 1..2) {
             if (!settingsEditor(next).remove(key).remove("$key.replacing").commit()) {
-                settingsEditor(previous.copy(headTracking = nativeHostTracking ?: previous.headTracking))
+                settingsEditor(previous.copy(headTracking = savedHeadTracking))
                     .remove("$key.replacing").putInt(key, saved).apply()
                 vitureError(-10)
                 return
@@ -1016,7 +1018,7 @@ object Glasses {
         val height = mode?.physicalHeight ?: 0
         if (controllable && device != null && !permitted && (ask || !asked) && _state.value.permission != Permission.ASKING) askPermission(device)
         if (device != null && permitted && link == null) openLink(device, width, device == directRecovery)
-        if (pendingDisplay?.awaitingIdentity == true && identity?.serial != null) {
+        if (modeState.identityDeadline != null && identity?.serial != null) {
             (link as? VitureDeviceLink)?.let { readVitureDevice(it, width = width) }
         }
         val m = when (link) {
@@ -1258,7 +1260,7 @@ object Glasses {
         if (opened is VitureDeviceLink) {
             readVitureDevice(opened)
             val device = _state.value.viture
-            if (attempts > 1 && device != null && (pendingDisplay?.awaitingIdentity == true || !device.nativeTrackingKnown ||
+            if (attempts > 1 && device != null && (!device.nativeTrackingKnown ||
                     (device.supportsNative && device.selectedDisplayMode == null))) {
                 handler.postDelayed({ finishLinkInitialization(opened, attempts - 1) }, 300)
             }
@@ -1478,16 +1480,40 @@ object Glasses {
 
     private fun resumeDisplayChoice(key: String?) {
         val pending = pendingDisplay
-        if (key == null && pending?.ownerKey != null) {
-            pendingDisplay = pending.copy(awaitingIdentity = true)
-            return
-        }
-        modeState.linkOpened(key)
-        if (pending == null) return
-        if (key == null || key != pending.ownerKey) {
+        modeState.linkOpened(key, SystemClock.uptimeMillis(), pending?.ownerKey)
+        if (modeState.identityDeadline != null) {
+            retryDisplayIdentity(linkGeneration)
+        } else if (pending != null && (key == null || key != pending.ownerKey)) {
             pendingDisplay = null
             modeState.manualDisplayAccepted()
-        } else pendingDisplay = pending.copy(awaitingIdentity = false)
+        }
+    }
+
+    private fun expireDisplayChoice(): Boolean {
+        val deadline = modeState.identityDeadline ?: return false
+        if (SystemClock.uptimeMillis() < deadline) return false
+        pendingDisplay = null
+        modeState.manualDisplayAccepted()
+        return true
+    }
+
+    private fun retryDisplayIdentity(generation: Long) {
+        val deadline = modeState.identityDeadline ?: return
+        handler.postAtTime({
+            if (generation != linkGeneration || modeState.identityDeadline != deadline) return@postAtTime
+            if (expireDisplayChoice()) {
+                publish { it.copy(switching3d = false, viture = it.viture?.copy(
+                    error = app.getString(R.string.viture_display_identity_unknown))) }
+            } else {
+                val key = nativeRestoreKey()
+                if (key == null) retryDisplayIdentity(generation)
+                else {
+                    resumeDisplayChoice(key)
+                    (link as? VitureDeviceLink)?.let { readVitureDevice(it) }
+                    applyMode(force = false)
+                }
+            }
+        }, minOf(deadline, SystemClock.uptimeMillis() + 300))
     }
 
     private fun closeLink() {
@@ -1556,6 +1582,7 @@ object Glasses {
     }
 
     private fun sendMode(sbs: Boolean, preserveDisplayShape: Boolean = false, forVr: Boolean = false, manual: Boolean = false) {
+        if (!manual && modeState.identityDeadline != null) return
         val m = model ?: return
         if (!m.supportsDisplayModeControl) return
         if (sbs && !_settings.value.gameOnGlasses) update { it.copy(gameOnGlasses = true) }

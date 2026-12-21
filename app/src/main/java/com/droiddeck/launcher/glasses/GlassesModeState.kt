@@ -11,7 +11,11 @@ internal class GlassesModeState(private val timeoutMs: Long) {
     private var vrOwned = false
     private var verifyVrOwner = false
     private var vrOwnerKey: String? = null
+    private var reconnectedUntil: Long? = null
+    var identityDeadline: Long? = null
+        private set
     var restorePending = false
+        get() = field && identityDeadline == null
         private set
     val pendingStereo: Boolean get() = deadline != null
     val nextCheckAt: Long? get() = listOfNotNull(deadline, reconnectDeadline).minOrNull()
@@ -28,12 +32,20 @@ internal class GlassesModeState(private val timeoutMs: Long) {
             (previous.serial != null && current.serial != null && previous.serial != current.serial)
         if (changed) abandon()
         device = if (!changed && current.serial == null) previous else current
+        if (!attached) reconnectedUntil = reconnectDeadline
         attached = true
         reconnectDeadline = null
         return changed
     }
 
-    fun linkOpened(key: String?) {
+    fun linkOpened(key: String?, now: Long, manualOwner: String? = null) {
+        val expires = reconnectedUntil ?: (now + timeoutMs)
+        reconnectedUntil = null
+        if (key == null && (manualOwner != null || vrOwnerKey != null)) {
+            identityDeadline = identityDeadline ?: expires
+            return
+        }
+        identityDeadline = null
         if (verifyVrOwner && (key == null || key != vrOwnerKey)) abandon()
     }
 
@@ -44,6 +56,7 @@ internal class GlassesModeState(private val timeoutMs: Long) {
     }
 
     fun manual() {
+        identityDeadline = null
         verifyVrOwner = false
         vrOwnerKey = null
         vrOwned = false

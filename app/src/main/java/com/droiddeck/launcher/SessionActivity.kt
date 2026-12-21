@@ -4481,6 +4481,10 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
             }
         }
         if (event.keyCode != KeyEvent.KEYCODE_BACK) recoveryInput?.let { view ->
+            if (event.action == KeyEvent.ACTION_UP) {
+                physicalInputBindings?.onKey(event, enabled = false)
+                physicalShortcuts.onKey(event, enabled = false, steam = false) {}
+            }
             val key = com.droiddeck.launcher.input.JoyCon.normalize(event)
             val paused = SessionState.suspended || SessionState.manualPause
             if (PadBridge.isControllerKeyEvent(key)) {

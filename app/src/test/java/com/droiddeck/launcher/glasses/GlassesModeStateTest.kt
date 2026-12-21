@@ -172,13 +172,27 @@ class GlassesModeStateTest {
     @Test fun unconfirmedVrRestoreRequiresPositiveIdentityAcrossLinks() {
         for ((original, next) in listOf(null to null, null to "a", "a" to null, "a" to "b", "a" to "a")) {
             state.startUnconfirmedVr(original)
-            state.linkOpened(next)
+            state.linkOpened(next, 0)
             assertEquals(original != null && original == next, state.stopVr())
             state.startUnconfirmedVr(original)
             assertTrue(state.stopVr())
-            state.linkOpened(next)
+            state.linkOpened(next, 0)
             assertEquals(original != null && original == next, state.restorePending)
         }
+    }
+
+    @Test fun missingIdentitySuspendsRestoreWithinTheOriginalReconnectWindow() {
+        state.startUnconfirmedVr("a")
+        state.updateDevice(null, 1000)
+        state.updateDevice(device.copy(serial = null), 19000)
+        state.linkOpened(null, 19000)
+        assertFalse(state.stopVr())
+        assertEquals(21000L, state.identityDeadline)
+        state.linkOpened(null, 20000)
+        assertEquals(21000L, state.identityDeadline)
+        state.linkOpened("a", 20500)
+        assertTrue(state.restorePending)
+        assertNull(state.identityDeadline)
     }
 
     @Test fun confirmedVrCannotRestoreAfterAProlongedUnplug() {

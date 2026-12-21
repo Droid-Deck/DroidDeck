@@ -50,6 +50,7 @@
     <string name="viture_ultrawide">Ultra-large</string>
     <string name="viture_tint">Teinte des verres</string>
     <string name="viture_device_display_hint">Choisissez le traitement de l’affichage, la résolution et le suivi intégré dans l’onglet Avancé.</string>
+    <string name="viture_display_identity_unknown">Impossible d’identifier les lunettes. Vérifiez le mode d’affichage.</string>
     <string name="viture_display_confirmed_tracking_failed">Mode d’affichage confirmé. Le suivi a échoué.</string>
     <string name="viture_display_unconfirmed">Échec du suivi. Vérifiez le mode d’affichage des lunettes.</string>
     <string name="viture_control_failed">Les lunettes n’ont pas pu appliquer cette modification (code %1$d).</string>

@@ -50,6 +50,7 @@
     <string name="viture_ultrawide">超宽屏</string>
     <string name="viture_tint">镜片遮光度</string>
     <string name="viture_device_display_hint">在“高级”标签页中选择显示处理、分辨率和内置追踪。</string>
+    <string name="viture_display_identity_unknown">无法识别眼镜。请检查显示模式。</string>
     <string name="viture_display_confirmed_tracking_failed">已确认显示模式。跟踪失败。</string>
     <string name="viture_display_unconfirmed">跟踪失败。请检查眼镜的显示模式。</string>
     <string name="viture_control_failed">眼镜无法应用此更改（代码 %1$d）。</string>

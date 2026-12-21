@@ -50,6 +50,7 @@
     <string name="viture_ultrawide">Ultraširoký</string>
     <string name="viture_tint">Zabarvení čoček</string>
     <string name="viture_device_display_hint">Na kartě Pokročilé vyberte zpracování obrazu, rozlišení a vestavěné sledování.</string>
+    <string name="viture_display_identity_unknown">Brýle se nepodařilo rozpoznat. Zkontrolujte režim zobrazení.</string>
     <string name="viture_display_confirmed_tracking_failed">Režim zobrazení byl potvrzen. Sledování selhalo.</string>
     <string name="viture_display_unconfirmed">Sledování selhalo. Zkontrolujte režim zobrazení brýlí.</string>
     <string name="viture_control_failed">Brýle nemohly použít tuto změnu (kód %1$d).</string>

@@ -622,11 +622,7 @@ class GlassesVitureControlsTest {
         assertTrue(device.controls.isEmpty())
     }
 
-    @Test fun failedRestoreDeletionRejectsExplicitTrackingChoicesUntilRetry() {
-        reconnectAfterRejectedRestore("serial-a", "serial-a", refuse = true)
-        settings.value = settings.value.copy(headTracking = false)
-        val context = RuntimeEnvironment.getApplication()
-        val prefs = context.getSharedPreferences("glasses", Context.MODE_PRIVATE)
+    private fun failSettingsCommit(context: Context, prefs: SharedPreferences) {
         field("app").set(null, object : ContextWrapper(context) {
             override fun getSharedPreferences(name: String, mode: Int) = object : SharedPreferences by prefs {
                 override fun edit(): SharedPreferences.Editor {
@@ -644,6 +640,36 @@ class GlassesVitureControlsTest {
                 }
             }
         })
+    }
+
+    @Test fun failedFinalCommitRestoresTheSavedHostPreferenceAfterNativeOff() {
+        field("linkDevice").set(null, glasses("serial-a"))
+        settings.value = settings.value.copy(headTracking = true)
+        device.nativeDof = 2f
+        finishInitialization()
+        val context = RuntimeEnvironment.getApplication()
+        val prefs = context.getSharedPreferences("glasses", Context.MODE_PRIVATE)
+        assertFalse(settings.value.headTracking)
+        assertTrue(prefs.getBoolean("headTracking", false))
+        device.beforeHandoff = { failSettingsCommit(context, prefs) }
+        Glasses.setHeadTracking(true)
+        shadowOf(Looper.getMainLooper()).idle()
+        assertEquals(0f, device.nativeDof)
+        assertTrue(settings.value.headTracking)
+        assertTrue(prefs.getBoolean("headTracking", false))
+        assertTrue(prefs.all.keys.any { it.startsWith("nativeRestore.") })
+        assertNotNull(state.value.viture!!.error)
+        field("app").set(null, context)
+        reconnect("serial-a")
+        assertEquals(2f, device.nativeDof)
+    }
+
+    @Test fun failedRestoreDeletionRejectsExplicitTrackingChoicesUntilRetry() {
+        reconnectAfterRejectedRestore("serial-a", "serial-a", refuse = true)
+        settings.value = settings.value.copy(headTracking = false)
+        val context = RuntimeEnvironment.getApplication()
+        val prefs = context.getSharedPreferences("glasses", Context.MODE_PRIVATE)
+        failSettingsCommit(context, prefs)
         device.controls.clear()
         Glasses.setVitureControl(VitureSdk.CONTROL_NATIVE_DOF, 1f)
         Glasses.setVitureNativeMode(false)
@@ -945,6 +971,44 @@ class GlassesVitureControlsTest {
         field("linkDevice").set(null, glasses("serial-a"))
         shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(1))
         assertEquals(listOf(VitureSdk.CONTROL_NATIVE_DISPLAY to 0x33.toFloat()), device.controls)
+    }
+
+    @Test fun unreadableSerialExpiresManualChoiceWithoutChangingTheReplacementDisplay() {
+        stopWithUnconfirmedManualChoice()
+        reopenWithDisplay(null, 0x3d)
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(2))
+        assertNotNull(field("pendingDisplay").get(null))
+        assertFalse(state.value.viture!!.displaySelected)
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(19))
+        assertNull(field("pendingDisplay").get(null))
+        assertEquals(RuntimeEnvironment.getApplication().getString(R.string.viture_display_identity_unknown),
+            state.value.viture!!.error)
+        assertTrue(device.controls.isEmpty())
+        assertFalse((field("modeState").get(null) as GlassesModeState).restorePending)
+    }
+
+    @Test fun vrStopWaitsForSerialEvenWithoutAManualDisplayChoice() {
+        field("linkDevice").set(null, glasses("serial-a"))
+        startUnconfirmedVrStereo()
+        reopenWithDisplay(null, 0x37)
+        Glasses.setVrActive(false)
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(2))
+        assertTrue(device.controls.isEmpty())
+        field("linkDevice").set(null, glasses("serial-a"))
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(1))
+        assertEquals(listOf(VitureSdk.CONTROL_NATIVE_DISPLAY to 0x33.toFloat()), device.controls)
+    }
+
+    @Test fun lateReplacementSerialCannotClaimTheVrRestore() {
+        field("linkDevice").set(null, glasses("serial-a"))
+        startUnconfirmedVrStereo()
+        reopenWithDisplay(null, 0x37)
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(2))
+        field("linkDevice").set(null, glasses("serial-b"))
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(1))
+        Glasses.setVrActive(false)
+        shadowOf(Looper.getMainLooper()).idle()
+        assertTrue(device.controls.isEmpty())
     }
 
     @Test fun reconnectPreservesAConfirmedManualChoice() {

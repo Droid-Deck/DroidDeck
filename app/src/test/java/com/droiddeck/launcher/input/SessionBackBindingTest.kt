@@ -6,6 +6,7 @@ import android.view.InputDevice
 import android.view.KeyEvent
 import androidx.compose.runtime.MutableState
 import com.droiddeck.launcher.SessionActivity
+import com.droiddeck.launcher.ui.TrackingRecoveryView
 import com.droiddeck.launcher.session.LoadingState
 import com.droiddeck.launcher.session.SessionService
 import com.droiddeck.launcher.session.SessionState
@@ -73,6 +74,34 @@ class SessionBackBindingTest {
         SessionState.firstFrameSeen = previousFrame
         SessionState.deckPad = previousDeck
         SessionState.suspended = previousSuspended
+    }
+
+    @Test fun recoveryReleasesHeldMappingsAndShortcutsWithoutRunningThem() {
+        fun key(code: Int, down: Boolean) = KeyEvent(0, 0, if (down) KeyEvent.ACTION_DOWN else KeyEvent.ACTION_UP,
+            code, 0, 0, 42, code, 0, InputDevice.SOURCE_KEYBOARD)
+        fun route(view: TrackingRecoveryView?) = ReflectionHelpers.callInstanceMethod<Unit>(activity,
+            "routeRecoveryInput", ReflectionHelpers.ClassParameter.from(TrackingRecoveryView::class.java, view))
+        val mapped = key(KeyEvent.KEYCODE_F1, true)
+        val shortcut = key(KeyEvent.KEYCODE_F2, true)
+        bindings.configure(listOf(PhysicalInputBinding(PhysicalInputKey.capture(mapped)!!, InputAction.Keys(listOf(28)))))
+        val shortcuts = ReflectionHelpers.getField<PhysicalShortcutRouter>(activity, "physicalShortcuts")
+        shortcuts.bindings = listOf(PhysicalShortcuts.Binding(PhysicalShortcuts.button(shortcut)!!, PhysicalShortcuts.Action.DROIDDECK))
+        assertTrue(activity.dispatchKeyEvent(mapped))
+        assertTrue(shortcuts.onKey(shortcut, enabled = true, steam = true) {})
+        route(TrackingRecoveryView(activity, onSettings = {}))
+        for (code in listOf(mapped.keyCode, shortcut.keyCode)) {
+            assertTrue(activity.dispatchKeyEvent(key(code, false)))
+            assertTrue(activity.dispatchKeyEvent(key(code, true)))
+            assertTrue(activity.dispatchKeyEvent(key(code, false)))
+        }
+        assertFalse(drawerOpen())
+        assertEquals(listOf(28 to true, 28 to false), events)
+        route(null)
+        bridge.setInputEnabled(true)
+        assertTrue(activity.dispatchKeyEvent(mapped))
+        assertEquals(28 to true, events.last())
+        assertTrue(activity.dispatchKeyEvent(shortcut))
+        assertTrue(drawerOpen())
     }
 
     @Test fun capturedBackBindingTakesPrecedenceOverTheDefaultQamShortcut() {

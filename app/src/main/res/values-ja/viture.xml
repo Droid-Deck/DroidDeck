@@ -50,6 +50,7 @@
     <string name="viture_ultrawide">ウルトラワイド</string>
     <string name="viture_tint">レンズの遮光度</string>
     <string name="viture_device_display_hint">詳細設定タブで、映像処理、解像度、内蔵トラッキングを選択します。</string>
+    <string name="viture_display_identity_unknown">グラスを識別できませんでした。表示モードを確認してください。</string>
     <string name="viture_display_confirmed_tracking_failed">表示モードを確認しました。トラッキングに失敗しました。</string>
     <string name="viture_display_unconfirmed">トラッキングに失敗しました。グラスの表示モードを確認してください。</string>
     <string name="viture_control_failed">グラスにこの変更を適用できませんでした（コード %1$d）。</string>
