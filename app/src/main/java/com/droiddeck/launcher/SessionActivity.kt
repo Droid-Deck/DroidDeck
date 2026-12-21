@@ -8370,16 +8370,11 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
     private fun closeLinkTasks() {
         val linkTask = intent.getIntExtra(EXTRA_LINK_TASK, -1)
         if (linkTask == -1) return
-        val tasks = runCatching { getSystemService(android.app.ActivityManager::class.java)?.appTasks }.getOrNull().orEmpty()
-        for (task in tasks) {
-            runCatching {
-                val info = task.taskInfo
-                @Suppress("DEPRECATION")
-                val id = if (android.os.Build.VERSION.SDK_INT >= 29) info.taskId else info.persistentId
-                val base = info.baseIntent
-                if (id == linkTask && base.component?.className == FrontEndActivity::class.java.name &&
-                    com.droiddeck.launcher.frontend.GameLaunchIntent.accepts(base.action)) task.finishAndRemoveTask()
-            }
+        val task = com.droiddeck.launcher.core.AppTasks.find(this, linkTask) ?: return
+        runCatching {
+            val base = task.taskInfo.baseIntent
+            if (base.component?.className == FrontEndActivity::class.java.name &&
+                com.droiddeck.launcher.frontend.GameLaunchIntent.accepts(base.action)) task.finishAndRemoveTask()
         }
     }
 
