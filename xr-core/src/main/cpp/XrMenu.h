@@ -75,10 +75,14 @@ public:
         hover_ = false; down_ = -1; armed_ = {};
     }
 
-    template<class Emit> void update(const std::array<MenuHit, 2> &hits, const std::array<bool, 2> &pressed, Emit emit) {
-        for (int hand = 0; hand < 2; ++hand) if (!pressed[hand]) armed_[hand] = true;
+    template<class Emit> void update(const std::array<MenuHit, 2> &hits, const std::array<bool, 2> &pressed, Emit emit,
+                                     std::array<bool, 2> valid = {true, true}) {
+        for (int hand = 0; hand < 2; ++hand) {
+            if (!valid[hand]) armed_[hand] = false;
+            else if (!pressed[hand]) armed_[hand] = true;
+        }
         if (down_ >= 0) {
-            if (!hits[down_].valid) { armed_[down_] = false; cancel(emit); return; }
+            if (!valid[down_] || !hits[down_].valid) { cancel(emit); return; }
             last_ = hits[down_];
             if (pressed[down_]) { emit(2, last_.x, last_.y); return; }
             emit(1, last_.x, last_.y); down_ = -1;

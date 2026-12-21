@@ -142,23 +142,40 @@ install)
     rm -rf "$steamvr" && mv "$tmp/opt/steamvr" "$steamvr" && rm -rf "$tmp" "$pkg"
     echo "SteamVR installed in $steamvr"
     ;;
+stop-android-xr)
+    exec 9>"$state/start.lock"
+    flock -w 5 9 || exit 1
+    [ -n "${2:-}" ] && [ "$(cat "$state/active" 2>/dev/null)" = "$2" ] || exit 0
+    stop || exit 1
+    ;;
 stop)
     stop || exit 1
     ;;
 unregister)
     if idle; then unregister; fi
     ;;
-start)
+start|start-android-xr)
     exec 9>"$state/start.lock"
-    flock -n 9 || { echo "SteamVR start already in progress"; exit 0; }
+    if [ "$1" = start-android-xr ]; then
+        [ -n "${2:-}" ] || exit 1
+        flock -n 9 || exit 75
+        # An existing server can still have the previous APK's clock readers mapped.
+        if alive 'vrserver|vrstartup|vrcompositor'; then exit 75; fi
+    else
+        flock -n 9 || { echo "SteamVR start already in progress"; exit 0; }
+    fi
     installed || { echo "SteamVR is not installed (droiddeck-steamvr install)"; exit 1; }
     [ -f "$driver/bin/linuxarm64/driver_droiddeck.so" ] || { echo "the Cardboard driver is missing from $driver"; exit 1; }
-    if [ -f "$state/active" ] && { running || alive vrstartup; }; then
-        echo "DroidDeck SteamVR is already running"
-        exit 0
+    if [ "$1" = start-android-xr ]; then
+        printf '%s\n' "$2" > "$state/active" || exit 1
+    else
+        if [ -f "$state/active" ] && { running || alive vrstartup; }; then
+            echo "DroidDeck SteamVR is already running"
+            exit 0
+        fi
+        stop || exit 1
+        sleep 1
     fi
-    stop || exit 1
-    sleep 1
     mkdir -p "$HOME/.config/openvr" "$HOME/.config/openxr/1" "$logs" "$HOME/.local/share/Steam/config"
     if [ -S "/run/droiddeck/droiddeck-xr-frames" ] && [ -z "${DROIDDECK_VR_PRESENT:-}" ]; then
         export DROIDDECK_VR_PRESENT=questwsi
@@ -273,7 +290,7 @@ JSON
         export PATH="$shims:$PATH"
     fi
 
-    : > "$state/active"
+    if [ "$1" = start ]; then : > "$state/active"; fi
     cd "$steamvr/bin/linuxarm64" || exit 1
     startup_log=$logs/droiddeck-vrstartup.log
     ln -sf "$startup_log" "$state/vrstartup.log"

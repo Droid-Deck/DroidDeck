@@ -97,7 +97,7 @@ joint poses; inferred hand positions, aiming rays and the stomach-level fallback
 
 The existing 296-byte tracking protocol v1 is unchanged. Quest continues to publish `active=1`; Android XR uses `active=4` for the suspend-adjusted guest clock. Guest readers also accept older Android XR packets with `active=3` and use host time for them after an APK rollback. The driver reads input-v2 and skeleton sidecars only in that Android XR session. Sidecars carry session generation, origin epoch and timestamps, with atomic snapshots and single-writer ownership.
 
-Android XR checks the packaged SteamVR driver and capture layer in `/usr/local/lib/droiddeck-vr` before launch. If the guest overrides `DROIDDECK_VR_DIR` or `DROIDDECK_VR_HELPER` with a different path, remove the override and restart the guest before starting Android XR.
+Stop any running SteamVR session before entering Android XR so the new process loads the checked libraries. Android XR checks the packaged SteamVR driver and capture layer in `/usr/local/lib/droiddeck-vr` before launch. If the guest overrides `DROIDDECK_VR_DIR` or `DROIDDECK_VR_HELPER` with a different path, remove the override and restart the guest before starting Android XR.
 
 Frames use the existing guest transport. The Android XR receiver can acknowledge GPU-buffer completion off its display thread; the Quest receiver remains unchanged. The existing Quest display clock, head-velocity behavior and Vulkan capture implementation are retained.
 

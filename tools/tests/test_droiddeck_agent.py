@@ -184,12 +184,14 @@ class AgentTest(unittest.TestCase):
         return helper
 
     def test_android_xr_uses_only_the_checked_driver_directory(self):
-        helper = self.vr_helper('echo "$1"\n')
-        req = {"kind": "vr", "action": "start-android-xr"}
+        helper = self.vr_helper('echo "$@"\n')
+        req = {"kind": "vr", "action": "start-android-xr", "owner": "a" * 36}
         with patch.dict(os.environ, {"DROIDDECK_VR_DIR": ""}):
             self.assertEqual("UNAVAILABLE", self.ask(req)["error"]["code"])
             with patch.object(agent, "VR_HELPER", str(helper)):
-                self.assertEqual("start", self.ask(req)["output"])
+                self.assertEqual("start-android-xr " + req["owner"], self.ask(req)["output"])
+                self.assertEqual("stop-android-xr " + req["owner"], self.ask(dict(req, action="stop-android-xr"))["output"])
+                self.assertEqual("INVALID_REQUEST", self.ask(dict(req, owner=""))["error"]["code"])
                 os.environ["DROIDDECK_VR_DIR"] = "/old/vr"
                 self.assertEqual("UNAVAILABLE", self.ask(req)["error"]["code"])
                 self.assertEqual("start", self.ask({"kind": "vr", "action": "start"})["output"])

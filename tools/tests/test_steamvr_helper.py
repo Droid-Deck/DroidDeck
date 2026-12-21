@@ -73,6 +73,22 @@ class SteamVrHelperTest(unittest.TestCase):
             time.sleep(0.01)
         self.fail('Startup log did not arrive')
 
+    def xr(self, action, owner):
+        return subprocess.run(['sh', str(self.helper), action + '-android-xr', owner],
+                              env=self.environment, capture_output=True, text=True, timeout=8)
+
+    def test_android_xr_requires_a_fresh_server_and_only_stops_its_own_launch(self):
+        active = self.runtime / 'droiddeck-steamvr/active'
+        self.executable(self.commands / 'pgrep', 'echo "$PPID"')
+        self.assertEqual(75, self.xr('start', 'first').returncode)
+        self.assertFalse(active.exists())
+        self.executable(self.commands / 'pgrep', 'exit 1')
+        self.assertEqual(0, self.xr('start', 'second').returncode)
+        self.assertEqual(0, self.xr('stop', 'first').returncode)
+        self.assertEqual('second', active.read_text().strip())
+        self.assertEqual(0, self.xr('stop', 'second').returncode)
+        self.assertFalse(active.exists())
+
     def test_fresh_runtime_mode_is_selected_and_log_survives_runtime_cleanup(self):
         log = self.start()
         self.assertEqual((self.runtime / 'droiddeck-steamvr').stat().st_mode & 0o777, 0o700)

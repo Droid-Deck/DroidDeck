@@ -80,6 +80,16 @@ static void testPointer() {
     const auto after = events.size();
     pointer.cancel(emit);
     assert(events.size() == after);
+    pointer.update(hits, {false, false}, emit, {false, true});
+    pointer.update(hits, {true, false}, emit);
+    assert(events.back() == 7);
+    pointer.update(hits, {false, false}, emit);
+    pointer.update(hits, {true, false}, emit);
+    assert(events.back() == 0);
+    pointer.update(hits, {false, false}, emit, {false, true});
+    assert(events.back() == 3);
+    pointer.update(hits, {true, false}, emit);
+    assert(events.back() == 7);
 }
 
 static void testDelayedDetach() {

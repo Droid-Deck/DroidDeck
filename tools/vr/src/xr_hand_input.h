@@ -114,6 +114,7 @@ public:
         output.grasp = grasp_.armed() && (input.ready_bits & DROIDDECK_XR_GRASP) && std::isfinite(input.grasp) ? std::clamp(input.grasp, 0.0f, 1.0f) : 0.0f;
         return output;
     }
+    bool triggerArmed() const { return trigger_.armed(); }
     void reset() { trigger_.reset(); grasp_.reset(); }
 private:
     ScalarLatch trigger_, grasp_;

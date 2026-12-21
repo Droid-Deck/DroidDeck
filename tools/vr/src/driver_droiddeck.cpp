@@ -1311,6 +1311,12 @@ public:
                 joyConIndexCurl_ = joyConGripCurl_ = 0;
             }
             auto in = VRDriverInput();
+            if (controls.active && skeleton_) {
+                VRBoneTransform_t bones[droiddeck::kHandBones];
+                droiddeck::HandSkeleton(right_, droiddeck::JoyConFingerCurls(joyConIndexCurl_, joyConGripCurl_), bones);
+                in->UpdateSkeletonComponent(skeleton_, VRSkeletalMotionRange_WithController, bones, droiddeck::kHandBones);
+                in->UpdateSkeletonComponent(skeleton_, VRSkeletalMotionRange_WithoutController, bones, droiddeck::kHandBones);
+            }
             in->UpdateScalarComponent(fingers_[0], float(joyConIndexCurl_), 0);
             for (int finger = 1; finger < 4; ++finger) in->UpdateScalarComponent(fingers_[finger], float(joyConGripCurl_), 0);
             for (auto field : {trackpadX_, trackpadY_, trackpadForce_}) in->UpdateScalarComponent(field, 0, 0);

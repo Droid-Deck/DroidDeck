@@ -70,6 +70,10 @@ class CardboardTest {
             exitCode?.let { put("exitCode", it) }
             started?.let { put("started", it) }
         }
+        assertEquals(SteamVr.XrStart.REJECTED, SteamVr.xrStartResult(answer(false)))
+        assertEquals(SteamVr.XrStart.BUSY, SteamVr.xrStartResult(answer(true, exitCode = 75)))
+        assertEquals(SteamVr.XrStart.FAILED, SteamVr.xrStartResult(answer(true, exitCode = 1)))
+        assertEquals(SteamVr.XrStart.STARTED, SteamVr.xrStartResult(answer(true, exitCode = 0)))
         assertTrue(SteamVr.succeeded("start", answer(true, exitCode = 0)))
         assertTrue(SteamVr.succeeded("stop", answer(true, exitCode = 0)))
         assertFalse(SteamVr.succeeded("start", answer(true, exitCode = 1)))

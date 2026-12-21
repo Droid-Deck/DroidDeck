@@ -37,9 +37,29 @@ object SteamVr {
     }.getOrDefault(Status.UNAVAILABLE)
 
     fun run(context: Context, action: String): Boolean = runCatching {
-        require(action in setOf("install", "start", "start-android-xr", "stop"))
+        require(action in setOf("install", "start", "stop"))
         succeeded(action, AgentGuest.call(context, JSONObject().put("kind", "vr").put("action", action), ACTION_TIMEOUT_MS))
     }.getOrDefault(false)
+
+    internal enum class XrStart { STARTED, BUSY, REJECTED, FAILED }
+
+    internal fun xrStartResult(answer: JSONObject): XrStart = when {
+        !answer.optBoolean("ok") -> XrStart.REJECTED
+        answer.optInt("exitCode", -1) == 75 -> XrStart.BUSY
+        succeeded("start-android-xr", answer) -> XrStart.STARTED
+        else -> XrStart.FAILED
+    }
+
+    internal fun startAndroidXr(context: Context, owner: String): XrStart = runCatching {
+        xrStartResult(xrRequest(context, "start-android-xr", owner))
+    }.getOrDefault(XrStart.FAILED)
+
+    internal fun stopAndroidXr(context: Context, owner: String) {
+        runCatching { xrRequest(context, "stop-android-xr", owner) }
+    }
+
+    private fun xrRequest(context: Context, action: String, owner: String): JSONObject =
+        AgentGuest.call(context, JSONObject().put("kind", "vr").put("action", action).put("owner", owner), ACTION_TIMEOUT_MS)
 
     fun succeeded(action: String, answer: JSONObject): Boolean = when {
         !answer.optBoolean("ok", false) -> false

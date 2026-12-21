@@ -209,19 +209,22 @@ open class AndroidXrActivity : NativeActivity() {
         if (!steamVrStarted) {
             steamVrStarted = true
             Thread({
+                val owner = java.util.UUID.randomUUID().toString()
+                var cleanup = false
                 try {
                     if (!SessionFiles.xrGuestReady(this)) {
                         if (!closing) leaveXr(getString(R.string.session_graphics_runtime_failed), sessionAlive())
                         return@Thread
                     }
-                    val started = synchronized(steamVrLock) {
-                        if (closing || !sessionAlive()) false else {
-                            steamVrOwner = this
-                            SteamVr.run(this, "start-android-xr")
-                        }
+                    val result = synchronized(steamVrLock) {
+                        if (closing || !sessionAlive()) return@Thread
+                        SteamVr.startAndroidXr(this, owner)
                     }
-                    if (!started) {
-                        if (!closing) leaveXr("SteamVR start failed", sessionAlive())
+                    cleanup = result == SteamVr.XrStart.STARTED || result == SteamVr.XrStart.FAILED
+                    if (result != SteamVr.XrStart.STARTED) {
+                        val reason = if (result == SteamVr.XrStart.BUSY) getString(R.string.glasses_phone_stop_steamvr)
+                            else "SteamVR start failed"
+                        if (!closing) leaveXr(reason, sessionAlive())
                         return@Thread
                     }
                     val startupDeadline = SystemClock.elapsedRealtime() + 30_000
@@ -243,12 +246,8 @@ open class AndroidXrActivity : NativeActivity() {
                         Thread.sleep(1000)
                     }
                 } finally {
-                    synchronized(steamVrLock) {
-                        // A retiring activity must not stop a replacement's SteamVR session.
-                        if (steamVrOwner === this) {
-                            if (sessionAlive()) SteamVr.run(this, "stop")
-                            steamVrOwner = null
-                        }
+                    if (cleanup) synchronized(steamVrLock) {
+                        if (sessionAlive()) SteamVr.stopAndroidXr(this, owner)
                     }
                 }
             }, "xr-steamvr-start").start()
@@ -321,7 +320,6 @@ open class AndroidXrActivity : NativeActivity() {
 
         private val xrVisibility = com.droiddeck.xr.XrActivityVisibility()
         private val steamVrLock = Any()
-        private var steamVrOwner: AndroidXrActivity? = null
     }
 }
 

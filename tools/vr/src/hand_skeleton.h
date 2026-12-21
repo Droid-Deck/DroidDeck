@@ -12,6 +12,10 @@ struct FingerCurls {
     double thumb = 0.0, index = 0.0, middle = 0.0, ring = 0.0, pinky = 0.0;
 };
 
+inline FingerCurls JoyConFingerCurls(double index, double grip) {
+    return {0, index, grip, grip, grip};
+}
+
 namespace hand {
 
 constexpr double kDegree = M_PI / 180.0;

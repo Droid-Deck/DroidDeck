@@ -1165,7 +1165,7 @@ def quit_game(agent_dir, app_id, timeout):
 
 
 VR_HELPER = "/usr/local/bin/droiddeck-steamvr"
-VR_ACTIONS = ("status", "install", "start", "start-android-xr", "stop")
+VR_ACTIONS = ("status", "install", "start", "start-android-xr", "stop", "stop-android-xr")
 
 
 def steamvr(req):
@@ -1173,10 +1173,14 @@ def steamvr(req):
     if action not in VR_ACTIONS:
         raise AgentError("INVALID_REQUEST", "vr action must be one of " + ", ".join(VR_ACTIONS))
     helper = os.environ.get("DROIDDECK_VR_HELPER", VR_HELPER)
-    if action == "start-android-xr":
+    args = ["sh", helper, action]
+    if action in ("start-android-xr", "stop-android-xr"):
         if helper != VR_HELPER or os.environ.get("DROIDDECK_VR_DIR") not in (None, "", "/usr/local/lib/droiddeck-vr"):
             raise AgentError("UNAVAILABLE", "Android XR requires the packaged SteamVR helper and driver directory")
-        action = "start"
+        owner = req.get("owner")
+        if not isinstance(owner, str) or not re.fullmatch(r"[a-f0-9-]{36}", owner):
+            raise AgentError("INVALID_REQUEST", "Android XR requires a launch ID")
+        args.append(owner)
     if not os.path.isfile(helper):
         raise AgentError("UNAVAILABLE", "this runtime has no " + helper)
     if action == "install":
@@ -1186,8 +1190,12 @@ def steamvr(req):
             subprocess.Popen(["sh", helper, "install"], stdin=subprocess.DEVNULL, stdout=log_file,
                              stderr=subprocess.STDOUT, start_new_session=True)
         return {"action": action, "started": True}
-    done = subprocess.run(["sh", helper, action], stdin=subprocess.DEVNULL, capture_output=True,
-                          timeout=request_timeout(req, 30))
+    try:
+        done = subprocess.run(args, stdin=subprocess.DEVNULL, capture_output=True, timeout=request_timeout(req, 30))
+    except subprocess.TimeoutExpired:
+        if action != "start-android-xr":
+            raise
+        return {"action": action, "exitCode": 124, "output": "SteamVR start timed out"}
     out = done.stdout.decode("utf-8", "replace").strip()
     result = {"action": action, "exitCode": done.returncode, "output": out[-2000:]}
     if action == "status":

@@ -1264,7 +1264,7 @@ private:
     void updateMenuPointer(const DroidDeckXrTracking &tracking) {
         if (!menuLifecycle_.visible()) return;
         std::array<MenuHit, 2> hits{};
-        std::array<bool, 2> pressed{};
+        std::array<bool, 2> pressed{}, valid{};
         const auto now = tracking.sampled_ns;
         for (int hand = 0; hand < 2; ++hand) {
             DroidDeckXrPoseV2 ray{};
@@ -1274,21 +1274,24 @@ private:
                 JoyConHandControls controls{true, xr_touch_input(joyCon, false), joyCon.pose, tracking.head,
                     bool(joyCon.buttons & DROIDDECK_XR_JOYCON_6DOF), joyConSampleTime(tracking, hand)};
                 ray = menuHandPoses_[hand].update(controls, handPacket_, skeleton_, hand, now);
+                valid[hand] = true;
                 pressed[hand] = joyCon.trigger > .6f;
             } else if (handMode_) {
                 menuHandPoses_[hand].reset();
                 const auto &input = handPacket_.hands[hand];
                 if ((input.status_bits & DROIDDECK_XR_AIM_ACTIVE) && inputFresh(handPacket_, now)) ray = input.aim;
                 pressed[hand] = menuPinches_[hand].update(handPacket_, hand, now).triggerDown;
+                valid[hand] = menuPinches_[hand].triggerArmed();
             } else if (tracking.hands[hand].active) {
                 const auto &input = tracking.hands[hand];
                 ray = {{input.pose.position[0], input.pose.position[1], input.pose.position[2]},
                     {input.pose.orientation[0], input.pose.orientation[1], input.pose.orientation[2], input.pose.orientation[3]}, input.pose.flags};
+                valid[hand] = actionValidity_[hand].trigger && std::isfinite(input.trigger);
                 pressed[hand] = input.trigger > .6f;
             }
             hits[hand] = menuHit(menuPose_, ray);
         }
-        menuPointer_.update(hits, pressed, [&](int action, float x, float y) { callbacks_->menuPointer(action, x, y); });
+        menuPointer_.update(hits, pressed, [&](int action, float x, float y) { callbacks_->menuPointer(action, x, y); }, valid);
     }
 
     void updateHandVisuals() {
