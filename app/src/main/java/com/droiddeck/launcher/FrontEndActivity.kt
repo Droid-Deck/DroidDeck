@@ -1660,7 +1660,10 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
                         },
                         onEmulator = { e -> launchProgram(e.program) },
                         onUserApp = { app ->
+                            // the launch may wait for a migration, which a newer intent or launch supersedes
+                            val ticket = beginUiLaunch()
                             com.droiddeck.launcher.store.UserAppsState.launch(this, app) {
+                                if (!launchCoordinator.isCurrent(ticket) || isFinishing || isDestroyed) return@launch
                                 app.args.firstOrNull()?.let { Library.flatpakNames[it] = app.name }
                                 startActivity(Intent(this, SessionActivity::class.java)
                                     .putExtra(SessionService.EXTRA_MODE, SessionService.MODE_RUN)

@@ -158,9 +158,11 @@ object AppImageManager {
         return image.takeIf { FileUtils.readString(File(dir, INSTALLED))?.trim() != stamp(it) }
     }
 
-    fun adoptImage(dir: File, meta: Map<String, String>) {
-        meta.forEach { (k, v) -> FileUtils.writeString(File(dir, k), v) }
-        File(dir, IMAGE).takeIf { it.isFile }?.let { FileUtils.writeString(File(dir, INSTALLED), stamp(it)) }
+    /** Records [meta] as the kept image's release; false, with the image still to adopt, when that cannot be written. */
+    fun adoptImage(dir: File, meta: Map<String, String>): Boolean {
+        val written = meta.map { (k, v) -> FileUtils.writeString(File(dir, k), v) }.all { it }
+        val image = File(dir, IMAGE).takeIf { it.isFile } ?: return written
+        return written && FileUtils.writeString(File(dir, INSTALLED), stamp(image))
     }
 
     private fun copyLinkedFiles(app: File, links: File) {

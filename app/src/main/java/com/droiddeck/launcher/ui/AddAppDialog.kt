@@ -240,7 +240,7 @@ internal fun AddAppDialog(runtimeReady: Boolean, onDismiss: () -> Unit, onAdd: (
 }
 
 @Composable
-internal fun EditAppDialog(app: UserApps.App, onDismiss: () -> Unit, onSave: (String, String?, String?) -> Unit) {
+internal fun EditAppDialog(app: UserApps.App, sessionRunning: Boolean, onDismiss: () -> Unit, onSave: (String, String?, String?) -> Unit) {
     val ctx = LocalContext.current
     val shown = rememberShown(onDismiss)
     val close = { shown.targetState = false }
@@ -289,7 +289,8 @@ internal fun EditAppDialog(app: UserApps.App, onDismiss: () -> Unit, onSave: (St
         if (app.migratable) Rise(1) {
             Panel(stringResource(R.string.user_apps_migrate_section)) {
                 Small(stringResource(R.string.user_apps_migrate_body, migrationSource(app)))
-                SecondaryButton(stringResource(R.string.user_apps_migrate), enabled = busy == null) { UserAppsState.migrate(ctx, app); close() }
+                // migrating unpacks the app again, which a running session may still be loading files from
+                SecondaryButton(stringResource(R.string.user_apps_migrate), enabled = busy == null && !sessionRunning) { UserAppsState.migrate(ctx, app); close() }
             }
         }
         DialogFooter(

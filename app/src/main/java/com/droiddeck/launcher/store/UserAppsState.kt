@@ -80,7 +80,12 @@ object UserAppsState {
             } catch (e: Exception) {
                 UserApps.UpdateCheck.Failed(e.message ?: e.toString())
             }
-            main.post { checking = null; updates = updates + (target.key to result) }
+            main.post {
+                checking = null
+                updates = updates + (target.key to result)
+                // a check can adopt the release an app updated itself to, which changes the version shown
+                if (result is UserApps.UpdateCheck.Current) refresh(app)
+            }
         }, "user-apps-check").start()
     }
 

@@ -466,8 +466,7 @@ object UserApps {
         val image = AppImageManager.replacedImage(dir) ?: return false
         val same = release.sha256?.let { Hashes.sha256(image).equals(it, ignoreCase = true) }
             ?: release.sha512?.let { Hashes.sha512(image).equals(it, ignoreCase = true) } ?: return false
-        if (same) AppImageManager.adoptImage(dir, meta)
-        return same
+        return same && AppImageManager.adoptImage(dir, meta)
     }
 
     fun update(context: Context, app: App, release: Release, onProgress: (String, Int) -> Unit): String? {
