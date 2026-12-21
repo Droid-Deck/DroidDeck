@@ -275,6 +275,14 @@ private fun Content(
         SteamTabPage(selected, a, modifier.padding(horizontal = padH).padding(top = padV))
         return
     }
+    if (selected == NEXUS_TAB) {
+        NexusPage(s, modifier.padding(horizontal = padH).padding(top = padV))
+        return
+    }
+    if (selected == COMPANIONS_TAB) {
+        CompanionsPage(modifier.padding(horizontal = padH).padding(top = padV))
+        return
+    }
     if (selected == "updates") {
         UpdatesPage(s, a, modifier.padding(horizontal = padH).padding(top = padV))
         return

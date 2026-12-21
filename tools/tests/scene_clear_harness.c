@@ -297,7 +297,28 @@ static void coverage_reference(void) {
             VkImageBlit old, now;
             int a = legacy_cover(d, i % 4, 8, 6, pass, &old);
             int b = find_opaque_cover(d, i % 4, 8, 6, pass, &now);
-            assert(a == b);
+            if (!pass) {
+                assert(a == b);
+            } else {
+                int expected = 1;
+                for (int y = 0; y < 6; y++) {
+                    for (int x = 0; x < 8; x++) {
+                        int covered = 0;
+                        for (int j = 0; j < i % 4; j++) {
+                            VkImageBlit candidate;
+                            if (d[j].img && !d[j].blend &&
+                                draw_to_scene_blit(&d[j], 8, 6, &candidate) &&
+                                x >= candidate.dstOffsets[0].x && x < candidate.dstOffsets[1].x &&
+                                y >= candidate.dstOffsets[0].y && y < candidate.dstOffsets[1].y) {
+                                covered = 1;
+                                break;
+                            }
+                        }
+                        if (!covered) expected = 0;
+                    }
+                }
+                assert(b == expected);
+            }
             if (a) {
                 uint64_t ah = 0, bh = 0;
                 blit_rect(&ah, &old); blit_rect(&bh, &now);
@@ -305,6 +326,25 @@ static void coverage_reference(void) {
             }
         }
     }
+
+    g_extent = (VkExtent2D){8, 6};
+    g_map.kx = g_map.ky = 1.0f;
+    g_map.off_x = g_map.off_y = 0.0f;
+    g_map.rx = g_map.ry = 0;
+    g_map.rw = 8; g_map.rh = 6;
+    struct vkp_draw halves[2] = {
+        {.img = &inputs[0], .sw = 8, .sh = 6, .dw = 4, .dh = 6},
+        {.img = &inputs[1], .sw = 8, .sh = 6, .dx = 4, .dw = 4, .dh = 6},
+    };
+    VkImageBlit cover;
+    assert(!legacy_cover(halves, 2, 8, 6, 1, &cover));
+    assert(find_opaque_cover(halves, 2, 8, 6, 1, &cover));
+    assert(cover.dstOffsets[0].x == 0 && cover.dstOffsets[0].y == 0 &&
+           cover.dstOffsets[1].x == 8 && cover.dstOffsets[1].y == 6);
+    halves[1].dx = 5; halves[1].dw = 3;
+    assert(!find_opaque_cover(halves, 2, 8, 6, 1, &cover));
+    halves[1].dx = 4; halves[1].dw = 4; halves[1].blend = 1;
+    assert(!find_opaque_cover(halves, 2, 8, 6, 1, &cover));
 }
 #endif
 
@@ -359,7 +399,7 @@ int main(int argc, char **argv) {
 #endif
     }
     if (argc != 9) { fputs("path case width height format dmabuf effects frames required\n", stderr); return 2; }
-    int path = arg(argv[1], 0, 2), scenario = arg(argv[2], 0, 33);
+    int path = arg(argv[1], 0, 2), scenario = arg(argv[2], 0, 35);
     int width = arg(argv[3], 3, 32), height = arg(argv[4], 3, 32), fmt = arg(argv[5], 0, 3);
     int dmabuf = arg(argv[6], 0, 1), fx = arg(argv[7], 0, 1), frames = arg(argv[8], 1, 3);
     trace = UINT64_C(1469598103934665603);
@@ -395,6 +435,18 @@ int main(int argc, char **argv) {
         if (scenario == 12) n = 0;
         if (scenario == 18) n = 8;
         if (scenario == 33) { n = 2; d[1].blend = 1; d[1].dw /= 2; }
+        if (scenario == 34) {
+            n = 2;
+            d[0].dw = w / 2;
+            d[1].dx = w / 2;
+            d[1].dw = w - d[1].dx;
+        }
+        if (scenario == 35) {
+            n = 2;
+            d[0].dw = w / 2;
+            d[1].dx = w / 2 + 1;
+            d[1].dw = w - d[1].dx;
+        }
         if (scenario >= 24 && scenario <= 30) {
             setup_source(1, w / 2, h / 2, fmt, dmabuf, 0);
             d[0].sw = (float)inputs[0].w; d[0].sh = (float)inputs[0].h;

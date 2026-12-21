@@ -359,6 +359,7 @@ object BattleNetBackend : StoreBackend {
             store, title.uid, title.name,
             imageUrl = (art.header ?: art.cover)?.let { Uri.fromFile(it).toString() },
             tallImageUrl = art.cover?.let { Uri.fromFile(it).toString() },
+            storeUrl = title.shop?.takeIf { it.isNotBlank() }?.let { "https://us.shop.battle.net/en-us/product/$it" }.orEmpty(),
             owned = owned,
         )
     }

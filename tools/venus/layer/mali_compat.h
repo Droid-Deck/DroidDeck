@@ -171,6 +171,7 @@ struct device {
     struct handle_map memories;        /* VkDeviceMemory -> struct mapped_memory */
     struct handle_map command_buffers; /* VkCommandBuffer -> struct command_buffer */
     struct staging_block *free_staging;
+    struct bc_pool *bc_pool;
     struct handle_map templates;       /* VkDescriptorUpdateTemplate -> struct template_info (draw.c) */
     struct handle_map depth_states;    /* VkCommandBuffer -> packed depth test state (draw.c) */
     struct handle_map depth_pipelines; /* VkPipeline -> packed depth dynamic-state flags (draw.c) */

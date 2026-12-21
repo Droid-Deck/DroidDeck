@@ -24,6 +24,7 @@ static _Atomic int   g_armed;
 static _Atomic int   g_mult = 2;
 static _Atomic int   g_target;
 static _Atomic int   g_model = 3;
+static _Atomic int   g_lsfg_model = 3;
 static _Atomic int   g_preset = 3;
 static _Atomic int   g_cfg_dirty = 1;
 static _Atomic int   g_lsfg_npu;
@@ -242,7 +243,8 @@ void vkp_framegen_set_lsfg_npu_hud_hold(int on) {
 }
 
 int vkp_framegen_lsfg_npu(void) {
-    return atomic_load(&g_lsfg_npu) && atomic_load(&g_kind) == VKP_FG_ENGINE_LSFG;
+    /* LSFG 4 has no NPU path; the engine keeps the request for 3.1. */
+    return atomic_load(&g_lsfg_npu) && atomic_load(&g_kind) == VKP_FG_ENGINE_LSFG && atomic_load(&g_lsfg_model) != 4;
 }
 
 void vkp_framegen_set_tuning(float flow_scale, float refresh_hz) {
@@ -260,6 +262,13 @@ void vkp_framegen_set_tuning(float flow_scale, float refresh_hz) {
 void vkp_framegen_set_ddfg_tuning(int model, int perf_preset) {
     atomic_store(&g_model, model == 3 ? 3 : 4);
     atomic_store(&g_preset, perf_preset < 0 ? 0 : perf_preset > 3 ? 3 : perf_preset);
+    atomic_store(&g_cfg_dirty, 1);
+}
+
+void vkp_framegen_set_lsfg_model(int model) {
+    /* The model picks the chain: a change rebuilds it on every path, as a flow change does. */
+    if (atomic_exchange(&g_lsfg_model, model == 4 ? 4 : 3) != (model == 4 ? 4 : 3))
+        atomic_fetch_add(&g_flow_gen, 1);
     atomic_store(&g_cfg_dirty, 1);
 }
 
@@ -568,8 +577,10 @@ static int sync_engine_config(int mult) {
     dsp_dir = g_npu_dsp_dir ? strdup(g_npu_dsp_dir) : NULL;
     params_dir = g_npu_params_dir ? strdup(g_npu_params_dir) : NULL;
     pthread_mutex_unlock(&g_lock);
+    const int model = atomic_load(&g_kind) == VKP_FG_ENGINE_LSFG ? atomic_load(&g_lsfg_model)
+                                                                 : atomic_load(&g_model);
     const int configured = fge_configure((uint32_t)mult, (uint32_t)atomic_load(&g_target), flow, hz,
-                                         atomic_load(&g_model), atomic_load(&g_preset));
+                                         model, atomic_load(&g_preset));
     if (configured) atomic_store(&g_engine_flow_gen, flow_gen);
     fge_configure_lsfg_npu(atomic_load(&g_lsfg_npu), dsp_dir, params_dir);
     fge_lsfg_npu_set_hud_hold(atomic_load(&g_lsfg_npu) && atomic_load(&g_lsfg_npu_hud_hold));
@@ -714,19 +725,22 @@ int vkp_framegen_run(VkCommandBuffer cmd, VkImage scene, VkImageView scene_view,
                           0, 0, NULL, 0, NULL, nb, bars);
 
     if (n_gen) g_submitted_since_ready = 1;
+    uint32_t shown = n_gen;
     if (npu) {
         VkImage imgs[VKP_FG_MAX_GENERATIONS];
         VkImageView views[VKP_FG_MAX_GENERATIONS];
         for (uint32_t g = 0; g < g_ring_n; g++) { imgs[g] = g_ring[g].img; views[g] = g_ring[g].view; }
         n_gen = fge_lsfg_npu_frame(cmd, scene, n_gen, imgs, views, g_ring_n, g_run_serial);
         if (n_gen > g_ring_n) n_gen = g_ring_n;
-        g_planned = n_gen;
+        g_planned = shown = n_gen;
         for (uint32_t g = 0; g < n_gen; g++) gens[g] = g_ring[g].img;
     } else {
         fge_process(cmd, scene, scene_view, (uint32_t)w, (uint32_t)h, fmt, planning_sequence, n_gen);
         g_run_pending = 1;
         for (uint32_t g = 0; g < n_gen; g++) {
-            fge_generate(cmd, g, n_gen, g_ring[g].img, g_ring[g].view, (uint32_t)w, (uint32_t)h);
+            if (!fge_generate(cmd, g, n_gen, g_ring[g].img, g_ring[g].view, (uint32_t)w, (uint32_t)h)
+                && shown == n_gen)
+                shown = g;
             gens[g] = g_ring[g].img;
         }
     }
@@ -746,6 +760,15 @@ int vkp_framegen_run(VkCommandBuffer cmd, VkImage scene, VkImageView scene_view,
         vk.CmdPipelineBarrier(cmd, generated_stage, VK_PIPELINE_STAGE_TRANSFER_BIT,
                               0, 0, NULL, 0, NULL, nb, bars);
         log_generating(w, h, fmt);
+    }
+    if (shown < n_gen) {
+        static int unwritten_warning;
+        if (!unwritten_warning++)
+            FGLOG("the engine could not write generated frame %u of %u; the frames from it on are not shown",
+                  shown + 1, n_gen);
+        g_out_planned[shown] = g_out_planned[n_gen];
+        n_gen = shown;
+        g_planned = n_gen;
     }
     g_out_gens = (int)n_gen;
     if (n_gen > 0) g_completion_issue = issue;
@@ -840,7 +863,7 @@ int vkp_framegen_t2_supported(int w, int h) {
     const int kind = atomic_load(&g_kind);
     const int armed = atomic_load(&g_armed);
     if (!armed || !engine_usable() || kind != VKP_FG_ENGINE_LSFG ||
-        !atomic_load(&g_lsfg_npu) || w <= 0 || h <= 0)
+        !vkp_framegen_lsfg_npu() || w <= 0 || h <= 0)
         return 0;
     /* Before anything that builds or asks: off, Tier 1 alone runs, as if this were never called. */
     if (!atomic_load(&g_t2_on)) {

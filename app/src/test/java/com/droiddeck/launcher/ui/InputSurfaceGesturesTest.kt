@@ -107,11 +107,67 @@ class InputSurfaceGesturesTest {
         assertEquals(listOf("button:272:true", "button:272:false"), events)
     }
 
+    @Test fun diagonalDragUsesUniformSensitivityAcrossAspectRatios() {
+        val totals = listOf(2100 to 900, 900 to 2100, 900 to 900).map { (w, h) ->
+            panel.measure(View.MeasureSpec.makeMeasureSpec(w, View.MeasureSpec.EXACTLY), View.MeasureSpec.makeMeasureSpec(h, View.MeasureSpec.EXACTLY))
+            panel.layout(0, 0, w, h)
+            moves.clear()
+            touchAt(pad, MotionEvent.ACTION_DOWN, 400f to 400f)
+            touchAt(pad, MotionEvent.ACTION_MOVE, 520f to 280f)
+            touchAt(pad, MotionEvent.ACTION_UP, 520f to 280f)
+            time += 1000
+            val dx = moves.fold(0f) { acc, m -> acc + m.first }
+            val dy = moves.fold(0f) { acc, m -> acc + m.second }
+            assertTrue("expected movement for ${w}x${h}", dx > 0f)
+            assertEquals("diagonal swipe on ${w}x${h} should move equally on both axes", dx, -dy, 0.01f)
+            dx
+        }
+        assertEquals(totals[0], totals[1], 0.01f)
+        assertEquals(totals[0], totals[2], 0.01f)
+    }
+
+    @Test fun nonGesturePointerTrackpadUsesUniformSensitivityAndReanchorsWithoutJumping() {
+        val rawElement = InputSurfaceElement(InputControl.RIGHT_PAD, 0f, 0f, 1f, 1f, "raw-pad", mouseGestures = false)
+        bridge.setInputProfile(InputProfile("test",
+            elements = mapOf(InputRole.SECONDARY to mapOf(rawElement.id to InputAction.Pointer(900f))),
+            clicks = mapOf(InputRole.SECONDARY to mapOf(rawElement.id to InputAction.MouseButton(272)))))
+        val rawPanel = InputSurfaceView(activity, bridge, listOf(rawElement))
+        activity.setContentView(rawPanel)
+        rawPanel.measure(View.MeasureSpec.makeMeasureSpec(2100, View.MeasureSpec.EXACTLY), View.MeasureSpec.makeMeasureSpec(900, View.MeasureSpec.EXACTLY))
+        rawPanel.layout(0, 0, 2100, 900)
+        val rawPad = descendants(rawPanel).first { it.javaClass.simpleName == "TrackpadView" }
+        try {
+            touchAt(rawPad, MotionEvent.ACTION_DOWN, 300f to 300f)
+            assertTrue(moves.isEmpty())
+            touchAt(rawPad, MotionEvent.ACTION_MOVE, 390f to 210f)
+            assertEquals(1, moves.size)
+            assertEquals(180f, moves[0].first, 0.01f)
+            assertEquals(-180f, moves[0].second, 0.01f)
+            touchAt(rawPad, MotionEvent.ACTION_POINTER_DOWN or (1 shl MotionEvent.ACTION_POINTER_INDEX_SHIFT), 390f to 210f, 1200f to 700f)
+            assertEquals(listOf("button:272:true"), events)
+            touchAt(rawPad, MotionEvent.ACTION_POINTER_UP, 390f to 210f, 1200f to 700f)
+            assertEquals(1, moves.size)
+            touchAt(rawPad, MotionEvent.ACTION_MOVE, 1245f to 745f)
+            assertEquals(2, moves.size)
+            assertEquals(90f, moves[1].first, 0.01f)
+            assertEquals(90f, moves[1].second, 0.01f)
+            touchAt(rawPad, MotionEvent.ACTION_UP, 1245f to 745f)
+            assertEquals(listOf("button:272:true", "button:272:false"), events)
+        } finally {
+            rawPanel.releaseInputs()
+        }
+    }
+
     private fun touch(action: Int, y: Float = 200f, fingers: Int = 1) {
-        val properties = Array(fingers) { i -> MotionEvent.PointerProperties().apply { id = i; toolType = MotionEvent.TOOL_TYPE_FINGER } }
-        val coords = Array(fingers) { i -> MotionEvent.PointerCoords().apply { x = 200f + 100 * i; this.y = y; pressure = 1f; size = 1f } }
-        val event = MotionEvent.obtain(time - 20, time, action, fingers, properties, coords, 0, 0, 1f, 1f, 0, 0, 0, 0)
-        try { assertTrue(pad.onTouchEvent(event)) } finally { event.recycle(); time += 10 }
+        val points = Array(fingers) { i -> (200f + 100 * i) to y }
+        touchAt(pad, action, *points)
+    }
+
+    private fun touchAt(target: View, action: Int, vararg points: Pair<Float, Float>) {
+        val properties = Array(points.size) { i -> MotionEvent.PointerProperties().apply { id = i; toolType = MotionEvent.TOOL_TYPE_FINGER } }
+        val coords = Array(points.size) { i -> MotionEvent.PointerCoords().apply { x = points[i].first; y = points[i].second; pressure = 1f; size = 1f } }
+        val event = MotionEvent.obtain(time - 20, time, action, points.size, properties, coords, 0, 0, 1f, 1f, 0, 0, 0, 0)
+        try { assertTrue(target.onTouchEvent(event)) } finally { event.recycle(); time += 10 }
     }
     private fun descendants(view: View): Sequence<View> = sequence {
         yield(view)

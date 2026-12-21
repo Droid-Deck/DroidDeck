@@ -15,6 +15,18 @@ class MangoReadingsTest {
 
     private fun readings() = MangoReadings(tmp.root, tmp.root)
 
+    @Test fun chipTemperatureUsesWarmerHudReading() {
+        assertEquals(58, hotterHudTemperature(58, 43))
+        assertEquals(68, hotterHudTemperature(58, 68))
+        assertEquals(105, hotterHudTemperature(105, 68))
+    }
+
+    @Test fun chipTemperatureDoesNotInventMissingSensorReadings() {
+        assertEquals(58, hotterHudTemperature(58, null))
+        assertEquals(43, hotterHudTemperature(null, 43))
+        assertNull(hotterHudTemperature(null, null))
+    }
+
     @Test fun cpuLoadFollowsMangoHudsFormulaAndTruncates() {
         val stat = File(tmp.root, "stat")
         val m = readings()

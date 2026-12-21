@@ -16,6 +16,7 @@
 #ifndef CARDBOARD_HOST_TEST
 #include "vk_loader.h"
 #include "vk_present.h"
+#include "vsync_idle.h"
 
 #define upscale_vert_code cardboard_upscale_vert_code
 #include "upscale_vert.h"
@@ -93,6 +94,7 @@ void vkp_cardboard_set(const struct cardboard_params *p) {
     g_changed = 1;
     shm_publish(g_live);
     pthread_mutex_unlock(&g_lock);
+    droiddeck_vsync_wake();
     if (was != c.enabled || c.enabled)
         droiddeck_log("cardboard", "%s: %s%s, ipd %.0f mm, screen %.1f m wide at %.1f m, lens k1 %.2f k2 %.2f, fov %.0f, inset %.3f, chroma %.3f",
                       c.enabled ? "on" : "off", c.source == CARDBOARD_SOURCE_SBS ? "side-by-side source" :

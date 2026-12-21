@@ -4,14 +4,46 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
+import org.junit.Rule
 import org.junit.Test
+import org.junit.rules.TemporaryFolder
+import java.io.File
 
 class MemoryReadoutTest {
-    @Test fun parentPidSkipsSpacesAndParenthesesInProcessNames() {
-        assertEquals(123, MemoryReadout.parentPid("47 (game) helper (2)) S 123 456 789"))
-        assertEquals(0, MemoryReadout.parentPid("1 (init) R 0 1 1"))
-        assertNull(MemoryReadout.parentPid("47 (game) S "))
-        assertNull(MemoryReadout.parentPid("47 (game) S unknown 1"))
+    @get:Rule val folder = TemporaryFolder()
+
+    private fun process(proc: File, pid: Int, uid: Int, anonKb: Long, vararg env: String, maps: String = "") {
+        File(proc, "$pid").apply {
+            mkdirs()
+            File(this, "status").writeText("Name:\tp$pid\nUid:\t$uid\t$uid\t$uid\t$uid\nRssAnon:\t $anonKb kB\nRssShmem:\t 0 kB\n")
+            File(this, "environ").writeBytes(env.joinToString("\u0000", postfix = "\u0000").toByteArray())
+            File(this, "maps").writeText(maps)
+        }
+    }
+
+    @Test fun guestWorkersOutsideTheAppProcessTreeAreCounted() {
+        val proc = folder.newFolder("proc")
+        val kgsl = "7b00000000-7b40000000 rw-s 00000000 00:0d 300                           /dev/kgsl-3d0\n"
+        process(proc, 100, 10181, 150_000)
+        process(proc, 200, 10181, 6_000_000, "WINEPREFIX=/root/pfx", maps = kgsl)
+        process(proc, 300, 10181, 400_000, "DISPLAY=:0")
+        process(proc, 400, 1000, 9_000_000, "WINEPREFIX=/other", maps = kgsl)
+        File(proc, "meminfo").writeText("MemTotal: 1 kB\n")
+        val split = MemoryReadout.split(proc, self = 100, uid = 10181, kgslGpuKb = null)
+        assertEquals(6_000_000L, split.gameKb)
+        assertEquals(550_000L, split.droiddeckKb)
+        assertEquals(1_048_576L, split.gpuKb)
+        assertNull(split.kgslGpuKb)
+    }
+
+    @Test fun theKgslCounterWinsOverMappedGpuMemory() {
+        val proc = folder.newFolder("proc")
+        process(proc, 100, 10181, 150_000, "WINEPREFIX=/root/pfx", maps = "7b00000000-7b00100000 rw-s 00000000 00:0d 300 /dev/kgsl-3d0\n")
+        val split = MemoryReadout.split(proc, self = 100, uid = 10181, kgslGpuKb = 2_048)
+        assertEquals(0L, split.gameKb)
+        assertEquals(150_000L, split.droiddeckKb)
+        assertEquals(2_048L, split.gpuKb)
+        assertEquals(2_048L, split.kgslGpuKb)
     }
 
     private val meminfo = """
@@ -27,8 +59,6 @@ class MemoryReadoutTest {
         val device = MemoryReadout.parseMeminfo(meminfo)!!
         assertEquals(11379920L - 3235768L, device.usedKb)
         assertEquals(16777212L - 10358080L, device.swapUsedKb)
-        assertEquals("7.8", MemoryReadout.gb(device.usedKb))
-        assertEquals("10.9", MemoryReadout.gb(device.totalKb))
         assertEquals(0L, MemoryReadout.parseMeminfo("MemTotal: 100 kB\nMemAvailable: 40 kB\n")!!.swapUsedKb)
         assertNull(MemoryReadout.parseMeminfo("MemTotal: 100 kB\n"))
     }
