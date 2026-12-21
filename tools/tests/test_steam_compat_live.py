@@ -1743,6 +1743,79 @@ class SwitchScriptTest(unittest.TestCase):
             self.assertEqual(json.loads(result.stdout), {"sent": 4, "asked": 2})
 
 
+AMBIENT_HARNESS = r"""
+const fs = require("fs");
+let now = 0, timer = null, timers = 0, created = null;
+const animation = (name, keyframes, duration, iterations, size = 1000) => ({
+  animationName: name, playState: "running", currentTime: 0, finished: 0,
+  effect: {
+    pseudoElement: null, target: { offsetWidth: size, offsetHeight: size / 2 }, getKeyframes: () => keyframes,
+    getComputedTiming: () => ({ duration, activeDuration: duration * iterations, endTime: duration * iterations }),
+  },
+  pause() { this.playState = "paused"; },
+  finish() { this.playState = "finished"; this.currentTime = duration * iterations; this.finished++; },
+});
+const popup = running => {
+  let started;
+  const window = {
+    performance: { now: () => now }, addEventListener() {},
+    setInterval: (f, ms) => { timer = { f, ms }; timers++; return timers; }, clearInterval: () => { timer = null; },
+    document: { getAnimations: () => running, addEventListener: (type, f) => { if (type === "animationstart") started = f; } },
+  };
+  return { window, start: a => started({ target: { getAnimations: () => [a] }, animationName: a.animationName, pseudoElement: "" }) };
+};
+const scale = (from, to) => [{ offset: 0, easing: "ease", transformOrigin: "0% 100%", transform: from }, { offset: 1, transform: to }];
+const early = animation("early", scale("scale(1)", "scale(1.1)"), 25000, 2);
+const first = popup([early]), second = popup([]);
+global.window = { g_PopupManager: { GetPopups: () => [first], AddPopupCreatedCallback: f => { created = f; } } };
+const script = fs.readFileSync(process.argv[2], "utf8");
+const states = [(0, eval)(script), (0, eval)(script)];
+created(second);
+const pulse = animation("pulse", [{ outlineColor: "red", outlineWidth: "1px" }, { outlineColor: "blue" }], 1200, 20);
+const kept = {
+  spinner: animation("a", [{ transform: "rotate(0deg)" }, { transform: "rotate(360deg)" }], 1000, 30),
+  marquee: animation("b", [{ transform: "translateX(0px)" }, { transform: "translateX(-300px)" }], 20000, 1),
+  endless: animation("c", [{ opacity: "0" }, { opacity: "1" }], 1000, Infinity),
+  short: animation("d", [{ opacity: "0" }, { opacity: "1" }], 300, 1),
+  bar: animation("e", [{ width: "0px" }, { width: "500px" }], 20000, 1),
+  fast: animation("f", scale("scale(1)", "scale(2)"), 1000, 20),
+};
+second.start(pulse);
+Object.values(kept).forEach(second.start);
+const cancelled = animation("gone", scale("none", "scale(1.05)"), 60000, 1);
+second.start(cancelled);
+const step = ms => { now += ms; if (timer) timer.f(); };
+const interval = timer.ms;
+step(50);
+const stepped = pulse.currentTime;
+cancelled.playState = "idle";
+step(50);
+now = 23990; timer.f();
+const nearEnd = [pulse.playState, pulse.currentTime];
+step(50);
+console.log(JSON.stringify({
+  states, interval, stepped, nearEnd, finished: [pulse.playState, pulse.finished], idle: timer === null,
+  early: early.playState, cancelled: cancelled.currentTime, kept: Object.values(kept).every(a => a.playState === "running"),
+}));
+"""
+
+
+@unittest.skipUnless(shutil.which("node"), "node is not installed")
+class AmbientScriptTest(unittest.TestCase):
+    def test_only_slow_decoration_is_stepped_and_it_still_finishes(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            script = Path(tmp) / "ambient.js"
+            script.write_text(LIVE["AMBIENT_JS"])
+            harness = Path(tmp) / "harness.js"
+            harness.write_text(AMBIENT_HARNESS)
+            result = subprocess.run(["node", str(harness), str(script)], capture_output=True, text=True, timeout=60)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(json.loads(result.stdout), {
+                "states": ["installed", "present"], "interval": 50, "stepped": 50, "nearEnd": ["paused", 23990],
+                "finished": ["finished", 1], "idle": True, "early": "paused", "cancelled": 50, "kept": True,
+            })
+
+
 class AttachPage:
     def __init__(self, port, path):
         self.calls, self.scripts = [], []

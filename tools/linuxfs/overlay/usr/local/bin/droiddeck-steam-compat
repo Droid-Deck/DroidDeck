@@ -460,6 +460,72 @@ UI_LITE_JS = r"""
   return "installed";
 })()
 """
+# Every focus move in Big Picture restarts a 50 s zoom of the background art and a 24 s outline pulse. Chromium lays out
+# and paints both on the main thread for every panel refresh. They move under half a pixel per 50 ms, so a timer steps
+# them at 20 Hz. Only finite animations of 10 s and more that change colours, opacity or a slow scale are stepped.
+AMBIENT_JS = r"""
+(() => {
+  if (window.__droiddeckAmbient) return "present";
+  const manager = window.g_PopupManager;
+  if (typeof manager?.GetPopups !== "function" || typeof manager.AddPopupCreatedCallback !== "function") return "unavailable";
+  const STEP_MS = 50, LONG_MS = 10000, SLOW_PX_PER_S = 10;
+  const PLAIN = /^(offset|computedOffset|easing|composite|opacity|color|[a-zA-Z]+Color|outline[A-Za-z]*|transformOrigin)$/;
+  const ambient = a => {
+    const t = a.effect.getComputedTiming();
+    if (!(t.activeDuration >= LONG_MS && t.activeDuration < Infinity)) return false;
+    let low = Infinity, high = -Infinity;
+    for (const frame of a.effect.getKeyframes()) for (const name in frame) {
+      if (PLAIN.test(name)) continue;
+      const scale = name !== "transform" ? null : frame[name] === "none" ? 1 : Number((/^scale[(]([0-9.]+)[)]$/.exec(frame[name]) || [])[1]);
+      if (!(scale > 0)) return false;
+      low = Math.min(low, scale);
+      high = Math.max(high, scale);
+    }
+    if (high <= low) return true;
+    const target = a.effect.target;
+    return (high - low) * Math.max(target.offsetWidth, target.offsetHeight) * 1000 / t.duration <= SLOW_PX_PER_S;
+  };
+  const watched = new WeakSet();
+  const watch = w => {
+    const page = w?.document;
+    if (!page || watched.has(page)) return;
+    watched.add(page);
+    const held = new Map();
+    let timer = 0;
+    const tick = () => {
+      const now = w.performance.now();
+      for (const [a, began] of held) {
+        if (a.playState !== "paused") { held.delete(a); continue; }
+        if (now - began < a.effect.getComputedTiming().endTime) { a.currentTime = now - began; continue; }
+        held.delete(a);
+        a.finish();
+      }
+      if (!held.size) { w.clearInterval(timer); timer = 0; }
+    };
+    const hold = a => {
+      if (a.playState !== "running" || held.has(a) || !ambient(a)) return;
+      held.set(a, w.performance.now() - a.currentTime);
+      a.pause();
+      if (!timer) timer = w.setInterval(tick, STEP_MS);
+    };
+    page.addEventListener("animationstart", e => {
+      for (const a of e.target.getAnimations({ subtree: !!e.pseudoElement }))
+        if (a.animationName === e.animationName && (a.effect.pseudoElement || "") === e.pseudoElement) hold(a);
+    }, true);
+    for (const a of page.getAnimations()) hold(a);
+  };
+  const opened = popup => {
+    try {
+      watch(popup?.window);
+      popup?.window?.addEventListener("load", () => watch(popup.window));
+    } catch (e) {}
+  };
+  manager.AddPopupCreatedCallback(opened);
+  for (const popup of manager.GetPopups()) opened(popup);
+  window.__droiddeckAmbient = true;
+  return "installed";
+})()
+"""
 # A running download leaves a software-drawn Big Picture too short of processor and memory to follow the controls.
 # Downloads pause, with Steam's own Pause, at the first button press and continue 30 s after the last. Left alone:
 # the Downloads page, a download the user resumed (that app only), and anything already paused. Steam reports a pause
@@ -1285,6 +1351,8 @@ class Helper:
         self.controls_installed = False
         self.frame_limit_state = None
         self.frame_limit_retry = 0
+        self.ambient_state = None
+        self.ambient_retry = 0
         self.hdr_state = None
         self.hdr_installed = False
         self.hdr_retry = 0
@@ -1568,6 +1636,19 @@ class Helper:
         self.frame_limit_state = state
         self.frame_limit_retry = time.monotonic() + 10
 
+    def sync_ambient(self):
+        if (self.ambient_state in ("installed", "present") or time.monotonic() < self.ambient_retry or
+                os.environ.get("DD_STEAM_UI_AMBIENT") == "0"):
+            return
+        try:
+            state = self.page.evaluate(AMBIENT_JS)
+        except RuntimeError as e:
+            state = "failed (%s)" % e
+        if state != self.ambient_state:
+            say("ambient animation pacing: %s" % state)
+        self.ambient_state = state
+        self.ambient_retry = time.monotonic() + 10
+
     def open_chooser(self, payload):
         try:
             request = json.loads(payload)
@@ -1668,6 +1749,8 @@ class Helper:
         self.controls_installed = False
         self.frame_limit_state = None
         self.frame_limit_retry = 0
+        self.ambient_state = None
+        self.ambient_retry = 0
         self.hdr_state = None
         self.hdr_installed = False
         self.hdr_retry = 0
@@ -1950,6 +2033,7 @@ class Helper:
         while True:
             self.sync_controls()
             self.sync_windows()
+            self.sync_ambient()
             self.sync_ui_lite()
             self.sync_download_pause()
             self.sync_cloud()
@@ -1976,6 +2060,7 @@ class Helper:
             self.sync_frame_limit()
             self.sync_hdr()
             self.sync_windows()
+            self.sync_ambient()
             self.sync_ui_lite()
             self.sync_download_pause()
             self.sync_cloud()
