@@ -22,6 +22,7 @@ internal data class VitureDeviceActions(
     val nativeMode: (Boolean) -> Unit = Glasses::setVitureNativeMode,
     val displayMode: (Int) -> Unit = Glasses::setVitureDisplayMode,
     val saveDisplay: () -> Unit = Glasses::saveVitureDefaultDisplay,
+    val restoreDisplay: (VitureDeviceState) -> Unit = Glasses::restoreVitureDisplay,
     val restoreTracking: (VitureDeviceState) -> Unit = Glasses::restoreInterruptedTracking,
 )
 
@@ -30,7 +31,12 @@ internal fun VitureDeviceControls(host: MenuHost, g: GlassesState, track: (Strin
     actions: VitureDeviceActions = VitureDeviceActions()) {
     val d = g.viture?.takeIf { g.canControl } ?: return
     val enabled = !d.busy
-    d.error?.let { SettingsRow(stringResource(R.string.glasses_control), it, hintLines = 4) {} }
+    d.error?.let { error ->
+        if (!g.vrActive && d.selectedDisplayMode?.stereo == true && error == stringResource(R.string.viture_display_identity_unknown)) {
+            DeviceAction(stringResource(R.string.glasses_output_2d), error, stringResource(R.string.common_restore),
+                "viture-display-restore", enabled) { actions.restoreDisplay(d) }
+        } else SettingsRow(stringResource(R.string.glasses_control), error, hintLines = 4) {}
+    }
     if (d.supportsNative && d.nativeMode in 0..1) {
         SettingsGroup(stringResource(R.string.viture_device_display), key = "vr-viture-display") {
             ToggleRow(host, "viture-native-mode", stringResource(R.string.viture_native_mode),

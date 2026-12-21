@@ -830,6 +830,32 @@ class GlassesVitureControlsTest {
         assertNull(field("vrNativeDof").get(null))
     }
 
+    @Test fun failedControlWaitsForConfirmedOffBeforeResumingPolling() {
+        field("sink").set(null, Glasses.PoseSink { _, _, _, _, _ -> })
+        device.trackingEnabled = true
+        device.failRestore = true
+        device.failDofRead = true
+        Glasses.setVitureControl(VitureSdk.CONTROL_NATIVE_DOF, 2f)
+        shadowOf(Looper.getMainLooper()).idle()
+        assertFalse(state.value.viture!!.nativeTrackingKnown)
+        assertEquals(listOf(false), device.trackingRequests)
+        device.failDofRead = false
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(1))
+        assertEquals(0, state.value.viture!!.nativeDof)
+        assertEquals(listOf(false, true), device.trackingRequests)
+        assertEquals(2, device.stateReads)
+    }
+
+    @Test fun failedPauseWithUnknownDofStopsAfterTwoReadbackRetries() {
+        prepareFailedPause()
+        device.failDofRead = true
+        Glasses.setVitureControl(VitureSdk.CONTROL_NATIVE_DOF, 2f)
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(3))
+        assertEquals(3, device.stateReads)
+        assertFalse(state.value.viture!!.nativeTrackingKnown)
+        assertEquals(listOf(false), device.trackingRequests)
+    }
+
     @Test fun rejectedChoiceCannotSwitchOffTrackingRestoredByTheSdk() {
         field("sink").set(null, Glasses.PoseSink { _, _, _, _, _ -> })
         device.trackingEnabled = true
@@ -1190,9 +1216,9 @@ class GlassesVitureControlsTest {
         device = RecordingDevice().apply { nativeDisplay = display; displayIdentity = sdkIdentity }
         field("linkDevice").set(null, glasses(serial))
         field("link").set(null, device)
-        val key = Glasses::class.java.getDeclaredMethod("returningDisplayOwner").apply { isAccessible = true }.invoke(Glasses)
-        Glasses::class.java.getDeclaredMethod("resumeDisplayChoice", String::class.java)
-            .apply { isAccessible = true }.invoke(Glasses, key)
+        val owners = Glasses::class.java.getDeclaredMethod("returningDisplayOwners").apply { isAccessible = true }
+        Glasses::class.java.getDeclaredMethod("resumeDisplayChoice", owners.returnType)
+            .apply { isAccessible = true }.invoke(Glasses, owners.invoke(Glasses))
         state.value = state.value.copy(connected = true)
         finishInitialization()
     }
@@ -1205,6 +1231,37 @@ class GlassesVitureControlsTest {
         Glasses.setVitureDisplayMode(0x3d)
         Glasses.setVrActive(false)
         shadowOf(Looper.getMainLooper()).idle()
+    }
+
+    private fun stopWithDifferentIdentitySources() {
+        field("linkDevice").set(null, glasses(null))
+        device.displayIdentity = "sdk-a"
+        startUnconfirmedVrStereo()
+        field("linkDevice").set(null, glasses("serial-a"))
+        device.displayResult = VitureSdk.NATIVE_DISPLAY_UNCONFIRMED
+        device.nativeDisplay = -7
+        Glasses.setVitureDisplayMode(0x3d)
+        Glasses.setVrActive(false)
+        shadowOf(Looper.getMainLooper()).idle()
+    }
+
+    @Test fun mixedIdentitySourcesPreserveRestoreWhenManualWriteDidNotApply() {
+        stopWithDifferentIdentitySources()
+        reopenWithDisplay("serial-a", 0x37, "sdk-a")
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(1))
+        assertEquals(listOf(VitureSdk.CONTROL_NATIVE_DISPLAY to 0x33.toFloat()), device.controls)
+    }
+
+    @Test fun mixedIdentitySourcesWaitForBothBeforeAcceptingManualChoice() {
+        stopWithDifferentIdentitySources()
+        reopenWithDisplay("serial-a", 0x3d)
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(350))
+        assertNotNull(field("pendingDisplay").get(null))
+        device.displayIdentity = "sdk-a"
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(1))
+        assertTrue(state.value.viture!!.displaySelected)
+        assertTrue(device.controls.isEmpty())
+        assertFalse((field("modeState").get(null) as GlassesModeState).restorePending)
     }
 
     @Test fun reconnectRestoresFlatIfManualChoiceDidNotApply() {
@@ -1325,6 +1382,23 @@ class GlassesVitureControlsTest {
         assertTrue(device.controls.isEmpty())
         assertEquals(RuntimeEnvironment.getApplication().getString(R.string.viture_display_identity_unknown),
             state.value.viture!!.error)
+    }
+
+    @Test fun unidentifiedStereoRequiresExplicitRecoveryOnTheCurrentLink() {
+        field("linkDevice").set(null, glasses(null))
+        startUnconfirmedVrStereo()
+        reopenWithDisplay(null, 0x37)
+        Glasses.setVrActive(false)
+        shadowOf(Looper.getMainLooper()).idle()
+        val previous = state.value.viture!!
+        reopenWithDisplay(null, 0x37)
+        Glasses.restoreVitureDisplay(previous)
+        shadowOf(Looper.getMainLooper()).idle()
+        assertTrue(device.controls.isEmpty())
+        Glasses.restoreVitureDisplay(state.value.viture!!)
+        shadowOf(Looper.getMainLooper()).idle()
+        assertEquals(listOf(VitureSdk.CONTROL_NATIVE_DISPLAY to 0x33.toFloat()), device.controls)
+        assertFalse(state.value.sbs)
     }
 
     @Test fun rejectedManualChoiceRetainsTheInheritedIdentityWait() {

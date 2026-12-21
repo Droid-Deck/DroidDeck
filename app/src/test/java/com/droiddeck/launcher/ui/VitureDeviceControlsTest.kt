@@ -45,6 +45,25 @@ class VitureDeviceControlsTest {
         }
     }
 
+    @Test fun unidentifiedStereoOffersExplicitDisplayRecoveryOutsideVr() {
+        val device = VitureDeviceState(capabilities = VitureSdk.CAP_NATIVE, nativeMode = 1, displayMode = 0x37,
+            error = RuntimeEnvironment.getApplication().getString(R.string.viture_display_identity_unknown))
+        val state = mutableStateOf(GlassesState(connected = true, controllable = true, viture = device))
+        var restored: VitureDeviceState? = null
+        compose.setContent {
+            Column(Modifier.verticalScroll(rememberScrollState())) {
+                VitureDeviceControls(rememberMenuHost(), state.value,
+                    actions = VitureDeviceActions(restoreDisplay = { restored = it }))
+            }
+        }
+        compose.renderPendingChanges()
+        compose.onNodeWithTag("viture-display-restore").performScrollTo().performClick()
+        assertEquals(device, restored)
+        compose.runOnIdle { state.value = state.value.copy(vrActive = true) }
+        compose.renderPendingChanges()
+        compose.onNodeWithTag("viture-display-restore").assertDoesNotExist()
+    }
+
     @Test fun interruptedOffOffersTheSavedModeOnlyOutsideVr() {
         val restored = mutableListOf<Int?>()
         val state = mutableStateOf(GlassesState(connected = true, controllable = true,
