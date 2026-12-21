@@ -17,6 +17,16 @@ PROGRAM = r"""
 #include <unistd.h>
 
 int main(int argc, char **argv) {
+  if (argc > 1 && !strcmp(argv[1], "later")) {
+    char buf[PATH_MAX];
+    puts("started");
+    fflush(stdout);
+    getchar();
+    ssize_t n = readlink("/proc/self/exe", buf, sizeof(buf) - 1);
+    buf[n > 0 ? n : 0] = 0;
+    puts(buf);
+    return 0;
+  }
   if (argc > 1 && !strcmp(argv[1], "exe")) {
     char buf[PATH_MAX], other[PATH_MAX], small[4];
     ssize_t n = readlink("/proc/self/exe", buf, sizeof(buf) - 1);
@@ -237,6 +247,14 @@ def ndk_clang():
     return shutil.which("clang")
 
 
+def runs(program):
+    """Whether this machine runs `program`: a 32-bit ARM one needs a kernel or a registered emulator for it"""
+    try:
+        return subprocess.run([str(program)], capture_output=True).returncode == 0
+    except OSError:
+        return False
+
+
 LAUNCHER = r"""
 #include <unistd.h>
 
@@ -279,7 +297,7 @@ class NativeHookProgramCacheTest(unittest.TestCase):
             (tmp / f"{name}.S").write_text(source)
             built = clang and subprocess.run([clang, "--target=armv7a-linux-gnueabihf", "-nostdlib", "-static", "-no-pie", "-fuse-ld=lld",
                                               "-o", str(tmp / name), str(tmp / f"{name}.S")], capture_output=True)
-            if built and built.returncode == 0 and subprocess.run([str(tmp / name)], capture_output=True).returncode == 0:
+            if built and built.returncode == 0 and runs(tmp / name):
                 cls.arm[name] = tmp / name
         cls.root = tmp / "root"
         (cls.root / "usr/bin").mkdir(parents=True)
@@ -288,7 +306,7 @@ class NativeHookProgramCacheTest(unittest.TestCase):
     def tearDownClass(cls):
         cls.tmp.cleanup()
 
-    def start(self, program, *args):
+    def command(self, program, *args):
         env = {k: v for k, v in os.environ.items() if k not in ("LD_PRELOAD", "DDNATV_ROOT")}
         hook_env = {"DDNATV_ROOT": str(self.root), "LD_PRELOAD": str(self.hook)}
         if self.prefix:
@@ -296,7 +314,11 @@ class NativeHookProgramCacheTest(unittest.TestCase):
         else:
             cmd = []
             env.update(hook_env)
-        return subprocess.run(cmd + [str(self.launcher), str(program), *args], env=env, capture_output=True, text=True, timeout=120)
+        return cmd + [str(self.launcher), str(program), *args], env
+
+    def start(self, program, *args):
+        cmd, env = self.command(program, *args)
+        return subprocess.run(cmd, env=env, capture_output=True, text=True, timeout=120)
 
     def cache_entries(self, program):
         st = program.stat()
@@ -405,6 +427,52 @@ class NativeHookProgramCacheTest(unittest.TestCase):
         self.assertEqual(self.start(program).stdout, "ran\n")
         [second] = self.cache_entries(program)
         self.assertNotEqual(first, second)
+
+    def test_a_program_changed_while_it_runs_still_knows_its_own_path(self):
+        program = self.root / "usr/bin/static-updating"
+        shutil.copy2(self.static, program)
+        cmd, env = self.command(program, "later")
+        with subprocess.Popen(cmd, env=env, stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True) as running:
+            self.assertEqual(running.stdout.readline(), "started\n")
+            [first] = self.cache_entries(program)
+            new = program.with_name("static-updating.new")
+            new.write_bytes(self.static.read_bytes() + b"\0" * 16)
+            new.chmod(0o755)
+            # written in place, as an update that keeps the file: the copy made of it before goes
+            program.write_bytes(new.read_bytes())
+            self.assertEqual(self.start(program).stdout, "ran\n")
+            self.assertFalse(first.exists())
+            self.assertEqual(running.communicate("\n", timeout=60)[0], str(program) + "\n")
+
+    def test_links_of_copies_that_are_gone_are_removed_later(self):
+        program = self.root / "usr/bin/static-links"
+        shutil.copy2(self.static, program)
+        self.start(program)
+        [first] = self.cache_entries(program)
+        link = Path(str(first) + ".exe")
+        with open(program, "ab") as f:
+            f.write(b"\0" * 16)
+        self.start(program)
+        self.assertTrue(link.is_symlink())
+        os.utime(link, (1, 1), follow_symlinks=False)
+        with open(program, "ab") as f:
+            f.write(b"\0" * 16)
+        self.start(program)
+        self.assertFalse(link.is_symlink())
+
+    def test_a_copy_that_cannot_be_made_leaves_the_link_another_uses(self):
+        program = self.root / "usr/bin/static-shared"
+        shutil.copy2(self.static, program)
+        self.start(program)
+        [copy] = self.cache_entries(program)
+        link, source = Path(str(copy) + ".exe"), Path(str(copy) + ".src")
+        copy.unlink()
+        source.unlink()
+        source.mkdir()
+        self.assertEqual(self.start(program).stdout, "ran\n")
+        self.assertFalse(copy.exists())
+        self.assertEqual(os.readlink(link), str(program))
+        source.rmdir()
 
     def test_copies_of_programs_that_are_gone_are_removed(self):
         gone = self.root / "usr/bin/static-gone"

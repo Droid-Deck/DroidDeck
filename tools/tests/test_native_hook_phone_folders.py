@@ -257,6 +257,25 @@ class NativeHookPhoneFoldersTest(unittest.TestCase):
         # the user is told it cannot use the phone folders
         self.assertEqual(self.bridge.unhooked, [str(inside)])
 
+    def test_a_go_program_is_reported_only_when_it_could_not_be_given_the_code(self):
+        if not shutil.which("go"):
+            self.skipTest("no Go toolchain")
+        src = self.root / "src"
+        src.mkdir()
+        (src / "go.mod").write_text("module probe\n\ngo 1.19\n")
+        (src / "main.go").write_text('package main\n\nimport "os"\n\nfunc main() { os.Stdout.WriteString("ran\\n") }\n')
+        env = {**os.environ, "GOOS": "linux", "GOARCH": "arm64", "GOCACHE": str(src / "gocache"), "GOPATH": str(src / "gopath"),
+               "GOFLAGS": "-buildvcs=false", "GOTOOLCHAIN": "local", "CGO_ENABLED": "0"}
+        subprocess.run(["go", "build", "-o", str(src / "go-hello"), "."], cwd=src, check=True, capture_output=True, env=env)
+        # no folder for its copy can be made: it starts as it is
+        inside, result = self.launch(src / "go-hello")
+        self.assertEqual(result.stdout, "ran\n", result)
+        self.assertEqual(self.bridge.unhooked, [str(inside)])
+        (self.root / "var").mkdir()
+        (self.root / "var").chmod(0o777)
+        self.assertEqual(self.launch(src / "go-hello")[1].stdout, "ran\n")
+        self.assertEqual(self.bridge.unhooked, [str(inside)])
+
     def test_a_program_the_hook_is_in_is_not_reported(self):
         # started through the root's ld.so, as the hook starts dynamic programs
         libs = Path(self.prefix[self.prefix.index("-L") + 1]) / "lib" if self.prefix else Path("/lib/aarch64-linux-gnu")
@@ -275,9 +294,10 @@ class NativeHookPhoneFoldersTest(unittest.TestCase):
         cmd = ["setpriv", "--reuid=65534", "--regid=65534", "--clear-groups"]
         if self.prefix:
             cmd += list(self.prefix) + [a for k, v in env.items() for a in ("-E", "%s=%s" % (k, v))]
-            env = dict(os.environ)
         else:
-            env = {**os.environ, **env}
+            # for the program only: setpriv still changes the user as root
+            cmd += ["env"] + ["%s=%s" % (k, v) for k, v in env.items()]
+        env = dict(os.environ)
         return subprocess.run(cmd + [str(self.program), *args], env=env, capture_output=True, text=True, timeout=120)
 
     def shadow_written(self):

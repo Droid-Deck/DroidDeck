@@ -317,8 +317,47 @@ static void program_cache_remove(int dir, const char *entry) {
     char side[NAME_MAX + 8];
     snprintf(side, sizeof(side), "%s.src", entry);
     unlinkat(dir, side, 0);
-    snprintf(side, sizeof(side), "%s.exe", entry);
-    unlinkat(dir, side, 0);
+    // the ".exe" link stays for a program still running from the copy (program_cache_sweep_links)
+}
+
+// Whether a process runs from the copy `name` of the cache, which may be deleted
+static int program_cache_running(const char *dir_path, const char *name) {
+    char resolved[PATH_MAX], copy[PATH_MAX + NAME_MAX + 2], link[64], exe[PATH_MAX + 16];
+    if (!realpath(dir_path, resolved)) return 1;
+    size_t len = (size_t)snprintf(copy, sizeof(copy), "%s/%s", resolved, name);
+    DIR *d = opendir("/proc");
+    if (!d) return 1;
+    int running = 0;
+    struct dirent *e;
+    while (!running && (e = readdir(d)) != NULL) {
+        if (e->d_name[0] < '1' || e->d_name[0] > '9') continue;
+        snprintf(link, sizeof(link), "/proc/%.20s/exe", e->d_name);
+        long n = raw_readlinkat(AT_FDCWD, link, exe, sizeof(exe) - 1);
+        if (n <= 0) continue;
+        exe[n] = '\0';
+        running = !strncmp(exe, copy, len) && (!exe[len] || !strcmp(exe + len, " (deleted)"));
+    }
+    closedir(d);
+    return running;
+}
+
+// Takes out the ".exe" links whose copy is gone, once no program runs from it. A new one may be of a copy
+// that is being made.
+static void program_cache_sweep_links(DIR *d, const char *dir_path) {
+    int dir = dirfd(d);
+    time_t now = time(NULL);
+    struct dirent *e;
+    rewinddir(d);
+    while ((e = readdir(d)) != NULL) {
+        size_t len = strlen(e->d_name);
+        char name[NAME_MAX + 1];
+        struct stat st;
+        if (len <= 4 || len >= sizeof(name) || strcmp(e->d_name + len - 4, ".exe")) continue;
+        memcpy(name, e->d_name, len - 4);
+        name[len - 4] = '\0';
+        if (fstatat(dir, name, &st, AT_SYMLINK_NOFOLLOW) == 0 || fstatat(dir, e->d_name, &st, AT_SYMLINK_NOFOLLOW) != 0) continue;
+        if (now - st.st_mtime > 600 && !program_cache_running(dir_path, name)) unlinkat(dir, e->d_name, 0);
+    }
 }
 
 // Takes out of the cache: the other entries made for `path`, those of programs that are gone or are
@@ -374,6 +413,7 @@ static void program_cache_sweep(const char *dir_path, const char *path, const ch
         total -= kept[oldest].size;
         kept[oldest] = kept[--nkept];
     }
+    program_cache_sweep_links(d, dir_path);
     closedir(d);
 }
 
@@ -1258,8 +1298,17 @@ static int own_path_link(const char *dir, const char *name, const char *path, ch
         link[0] = '\0';
         return -1;
     }
-    unlink(link);
-    if (symlink(path, link) != 0) {
+    // Every preparation of this program makes the same link (the copy's name stands for its path), so one
+    // that is there is used, and never taken away: another copy may be running with it
+    char target[PATH_MAX];
+    long n = raw_readlinkat(AT_FDCWD, link, target, sizeof(target) - 1);
+    if (n > 0) {
+        target[n] = '\0';
+        if (!strcmp(target, path) && call_orig_syscall(SYS_utimensat, AT_FDCWD, (unsigned long)link, 0, AT_SYMLINK_NOFOLLOW, 0, 0) == 0)
+            return 0;
+        unlink(link);
+    }
+    if (symlink(path, link) != 0 && errno != EEXIST) {
         link[0] = '\0';
         return -1;
     }
@@ -1278,8 +1327,10 @@ static const char *prepare_static_program_ex(const char *path, int go_only, char
     }
     // the program's own rights decide whether it runs: its copy can always be run (the kernel's answer
     // for the program itself, as the hook's access() is root's). One for Android's linker is started
-    // through ld.so, which needs no exec bit (exec.c).
-    if (!go_only && call_orig_syscall(SYS_faccessat, AT_FDCWD, (unsigned long)path, X_OK, 0, 0, 0) != 0) {
+    // through ld.so, which needs no exec bit (exec.c). Asked of the open file, which is what is copied.
+    char opened[32];
+    snprintf(opened, sizeof(opened), "/proc/self/fd/%d", fd);
+    if (!go_only && call_orig_syscall(SYS_faccessat, AT_FDCWD, (unsigned long)opened, X_OK, 0, 0, 0) != 0) {
         close(fd);
         return path;
     }
@@ -1355,7 +1406,6 @@ static const char *prepare_static_program_ex(const char *path, int go_only, char
     snprintf(side, sizeof(side), "%s.src", out);
     if (!ok || program_cache_write_source(side, path) != 0 || rename(tmp, out) != 0) {
         unlink(tmp);
-        if (link[0]) unlink(link);
         return path;
     }
     program_cache_sweep(dir, path, name);

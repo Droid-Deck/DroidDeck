@@ -594,6 +594,10 @@ static struct ph_state *ph_get(const struct gosys_hdr *h, char *buf) {
 
 static u32 ph_mode_of(const u64 *sb);
 
+// What a path lookup may ask the app for: listings that bring a node into its shadow tree
+struct ph_look { struct ph_state *st; char *line; };
+static i64 ph_stat_listed(const struct ph_look *lk, char *p, u64 *sb);
+
 static const struct ph_mount *ph_deepest(const struct ph_state *st, const char *path) {
     // the deepest folder, as the hook's binds: a folder chosen inside another has its own tree
     const struct ph_mount *m = 0;
@@ -617,12 +621,14 @@ static const char *ph_shadow_of(const struct ph_state *st, const struct ph_mount
 // the base, so a ".." at the top of a folder chosen inside another leaves for the one it is in, by the
 // guest path: the kernel would walk to the base. What it walks first must be a folder of the tree, which
 // is looked at in the tree itself. `tmp` holds the guest path meanwhile (4K).
-static const char *ph_map(const struct ph_state *st, const char *path, char *out, u64 cap, char *tmp) {
+// Each round makes the path shorter, so it ends however many chosen folders are inside each other.
+static const char *ph_map(const struct ph_look *lk, const char *path, char *out, u64 cap, char *tmp) {
+    const struct ph_state *st = lk->st;
     u64 len = slen(path);
     if (len >= 4096) return 0;
     mcopy(tmp, path, len + 1);
     const struct ph_mount *m = ph_deepest(st, tmp);
-    for (int round = 0; m && round < 16; round++) {
+    while (m) {
         u64 i = m->guest_len, climb = 0;
         int depth = 0;
         while (tmp[i] && !climb) {
@@ -639,7 +645,7 @@ static const char *ph_map(const struct ph_state *st, const char *path, char *out
         }
         if (!climb) break;
         u64 sb[16];
-        if (!ph_shadow_of(st, m, tmp, climb - m->guest_len, out, cap) || sc(NR_NEWFSTATAT, AT_FDCWD, (i64)out, (i64)sb, 0, 0, 0) != 0 ||
+        if (!ph_shadow_of(st, m, tmp, climb - m->guest_len, out, cap) || ph_stat_listed(lk, out, sb) != 0 ||
             (ph_mode_of(sb) & S_IFMT_) != S_IFDIR_)
             break;
         // the folder's guest path without its last name, then what follows the ".."
@@ -709,9 +715,6 @@ static int ph_how_valid(u64 flags, u64 mode) {
     if ((flags & O_PATH_) && (flags & ~(u64)(O_DIRECTORY_ | O_NOFOLLOW_ | O_PATH_ | O_CLOEXEC_))) return 0;
     return 1;
 }
-
-// What a path lookup may ask the app for: listings that bring a node into its shadow tree
-struct ph_look { struct ph_state *st; char *line; };
 
 // stat of absolute `p` (0 or -errno), after the listings that bring it into its shadow tree
 // (hook/phonefolders.c phone_stat_listed); no listing without `lk`
@@ -1153,7 +1156,8 @@ static int ph_socket_in_tree(const struct gosys_hdr *h, u32 *held, const unsigne
     if (max > 108) max = 108;
     mcopy(name, (const char *)sa + 2, max);
     name[max] = '\0';
-    const char *shadow = name[0] == '/' ? ph_map(st, name, slot + SLOT_PATH_B, SLOT_PATH_CAP, slot + PH_TMP) : 0;
+    struct ph_look look = { st, slot + PH_LINE };
+    const char *shadow = name[0] == '/' ? ph_map(&look, name, slot + SLOT_PATH_B, SLOT_PATH_CAP, slot + PH_TMP) : 0;
     return ph_in(st, ph_at(st, slot + PH_LINE, AT_FDCWD, shadow ? shadow : name, slot + SLOT_ARGV));
 }
 
@@ -1222,6 +1226,7 @@ static i64 with_paths(const struct gosys_hdr *h, u32 *held, i64 nr, i64 *a, int 
     int proc_link = 0;
     int idx[2] = { i1, i2 };
     struct ph_state *st = ph_get(h, slot + SLOT_ENV);
+    struct ph_look look = { st, slot + PH_LINE };
     for (int k = 0; k < 2; k++) {
         int i = idx[k];
         if (i < 0) continue;
@@ -1229,7 +1234,7 @@ static i64 with_paths(const struct gosys_hdr *h, u32 *held, i64 nr, i64 *a, int 
         if (!p || p[0] != '/') continue;
         if (nr == NR_READLINKAT && k == 0 && pre(p, "/proc", 5)) proc_link = 1;
         char *out = slot + (k ? SLOT_PATH_B : SLOT_PATH_A);
-        const char *shadow = st ? ph_map(st, p, out, SLOT_PATH_CAP, slot + PH_TMP) : 0;
+        const char *shadow = st ? ph_map(&look, p, out, SLOT_PATH_CAP, slot + PH_TMP) : 0;
         a[i] = (i64)(shadow ? shadow : rw_path(h, p, out, SLOT_PATH_CAP));
     }
     int in_tree = 0;

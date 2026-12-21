@@ -5,6 +5,7 @@ import subprocess
 import tempfile
 import unittest
 
+from tools.tests.test_native_hook_phone_folders import FakeBridge
 from tools.tests.test_usr2_preload import runner
 
 HOOK_BUILD = Path(__file__).resolve().parents[1] / "nativeguest/build.sh"
@@ -82,8 +83,7 @@ class NativeHookGoPhonePathsTest(unittest.TestCase):
     def tearDownClass(cls):
         cls.tmp.cleanup()
 
-    def test_dot_dot_at_the_top_of_a_nested_folder_reaches_the_outer_one(self):
-        bridge = "ddtest-none-%d|%s|%s=a|%s/sub=b" % (os.getpid(), self.base, DOCS, DOCS)
+    def stat(self, bridge, *paths):
         hook_env = {"DDNATV_ROOT": str(self.root), "LD_PRELOAD": str(self.hook), "DDNATV_PHONE_BRIDGE": bridge}
         env = {k: v for k, v in os.environ.items() if k not in ("LD_PRELOAD", "DDNATV_ROOT")}
         if self.prefix:
@@ -91,9 +91,41 @@ class NativeHookGoPhonePathsTest(unittest.TestCase):
         else:
             cmd = []
             env.update(hook_env)
-        paths = [f"{DOCS}/sub/../save.txt", f"{DOCS}/sub/missing/../../save.txt", f"{DOCS}/sub/..", f"{DOCS}/save.txt"]
-        result = subprocess.run(cmd + [str(self.launcher), str(self.program), *paths], env=env, capture_output=True, text=True, timeout=120)
+        return subprocess.run(cmd + [str(self.launcher), str(self.program), *paths], env=env, capture_output=True, text=True, timeout=120)
+
+    def test_dot_dot_at_the_top_of_a_nested_folder_reaches_the_outer_one(self):
+        bridge = "ddtest-none-%d|%s|%s=a|%s/sub=b" % (os.getpid(), self.base, DOCS, DOCS)
+        result = self.stat(bridge, f"{DOCS}/sub/../save.txt", f"{DOCS}/sub/missing/../../save.txt", f"{DOCS}/sub/..", f"{DOCS}/save.txt")
         self.assertEqual(result.stdout.split(), ["0", "2", "0", "0"], result)
+
+    def test_dot_dot_walks_out_of_as_many_nested_folders_as_can_be_chosen(self):
+        # PhoneFolders.MAX_FOLDERS, one inside another
+        guest, mounts = DOCS, [f"{DOCS}=a"]
+        for i in range(19):
+            guest += f"/n{i}"
+            (self.base / f"n{i}").mkdir()
+            mounts.append(f"{guest}=n{i}")
+        bridge = "|".join(["ddtest-none-%d" % os.getpid(), str(self.base), *mounts])
+        result = self.stat(bridge, guest + "/.." * 19 + "/save.txt", guest + "/.." * 19 + "/missing.txt")
+        self.assertEqual(result.stdout.split(), ["0", "2"], result)
+
+    def test_dot_dot_through_a_folder_not_listed_yet_reaches_the_outer_one(self):
+        base = self.base.with_name("phone-unlisted")
+        real = self.base.with_name("real")
+        for d in (base / "a", base / "b", real / "deep/nested"):
+            d.mkdir(parents=True)
+        (base / "a/save.txt").write_text("")
+        (real / "deep/file").write_text("")
+        name = "ddtest-unlisted-%d" % os.getpid()
+        app = FakeBridge(name, base, real)
+        self.addCleanup(app.close)
+        bridge = "%s|%s|%s=a|%s/sub=b" % (name, base, DOCS, DOCS)
+        result = self.stat(bridge, f"{DOCS}/sub/deep/nested/../../../save.txt")
+        self.assertEqual(result.stdout.split(), ["0"], result)
+        self.assertIn("LIST", app.seen)
+        # a file, or a name the phone does not have, is still not walked through
+        result = self.stat(bridge, f"{DOCS}/sub/deep/file/../../../save.txt", f"{DOCS}/sub/deep/none/../../../save.txt")
+        self.assertNotIn("0", result.stdout.split(), result)
 
 
 if __name__ == "__main__":

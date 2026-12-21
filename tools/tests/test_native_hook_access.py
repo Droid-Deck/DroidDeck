@@ -84,7 +84,10 @@ class NativeHookAccessTest(unittest.TestCase):
         cmd = ["setpriv", "--reuid=65534", "--regid=65534", "--clear-groups"] if user else []
         if self.prefix:
             cmd += list(self.prefix) + [a for k, v in env.items() for a in ("-E", "%s=%s" % (k, v))]
-        run_env = dict(os.environ) if self.prefix else {**os.environ, **env}
+        else:
+            # for the program only: setpriv still changes the user as root
+            cmd += ["env"] + ["%s=%s" % (k, v) for k, v in env.items()]
+        run_env = dict(os.environ)
         return subprocess.run(cmd + [str(self.program), *args], env=run_env, capture_output=True, text=True, timeout=120, cwd=cwd)
 
     def test_chown_reports_files_that_are_not_there(self):
