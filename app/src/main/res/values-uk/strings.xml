@@ -3319,6 +3319,7 @@
     <string name="load_starting_steam_x64">Запуск Steam x86-64</string>
     <string name="storage_game_x64">%1$s · x86-64</string>
     <string name="storage_tool_x64_client">Використовується клієнтом Steam x86-64</string>
+    <string name="storage_tool_steamvr">Завантажиться знову, приблизно 570 МБ, під час запуску SteamVR</string>
     <string name="storage_uninstall_in_x64">Ця копія в клієнті Steam x86-64. Виберіть x86-64 у пункті «Клієнт Steam», потім видаліть її тут.</string>
     <string name="storage_uninstall_in_arm64">Ця копія в клієнті Steam ARM64. Виберіть ARM64 у пункті «Клієнт Steam», потім видаліть її тут.</string>
     <string name="drawer_page_glasses">Окуляри</string>
@@ -3602,6 +3603,7 @@
     <string name="storage_remove">Видалити</string>
     <string name="storage_remove_title">Видалити %1$s?</string>
     <string name="storage_remove_body">Звільнить %1$s. Steam завантажить його знову, якщо якійсь грі знадобиться.</string>
+    <string name="storage_remove_body_steamvr">Звільнить %1$s.</string>
     <string name="storage_tool_fex_runtime">Потрібно для ігор Linux x86 (FEX)</string>
     <string name="storage_tool_arm_runtime">Потрібно для Proton ARM64</string>
     <string name="storage_tool_redist">Інсталятори VC++ і DirectX, потрібні іграм</string>

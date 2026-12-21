@@ -3257,6 +3257,7 @@
     <string name="load_starting_steam_x64">Starter Steam x86-64</string>
     <string name="storage_game_x64">%1$s · x86-64</string>
     <string name="storage_tool_x64_client">Bruges af x86-64-Steam-klienten</string>
+    <string name="storage_tool_steamvr">Hentes igen, cirka 570 MB, når du starter SteamVR</string>
     <string name="storage_uninstall_in_x64">Denne kopi ligger i x86-64-Steam-klienten. Vælg x86-64 under Steam-klient, og afinstaller den så her.</string>
     <string name="storage_uninstall_in_arm64">Denne kopi ligger i ARM64-Steam-klienten. Vælg ARM64 under Steam-klient, og afinstaller den så her.</string>
     <string name="drawer_page_glasses">Brille</string>
@@ -3540,6 +3541,7 @@
     <string name="storage_remove">Fjern</string>
     <string name="storage_remove_title">Fjern %1$s?</string>
     <string name="storage_remove_body">Frigør %1$s. Steam henter det igen, hvis et spil får brug for det.</string>
+    <string name="storage_remove_body_steamvr">Frigør %1$s.</string>
     <string name="storage_tool_fex_runtime">Nødvendigt for Linux x86-spil (FEX)</string>
     <string name="storage_tool_arm_runtime">Nødvendigt for ARM64-Proton</string>
     <string name="storage_tool_redist">VC++- og DirectX-installationer, som spil kræver</string>

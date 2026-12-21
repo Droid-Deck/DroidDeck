@@ -3319,6 +3319,7 @@
     <string name="load_starting_steam_x64">Spouštění Steamu x86-64</string>
     <string name="storage_game_x64">%1$s · x86-64</string>
     <string name="storage_tool_x64_client">Používá klient Steam x86-64</string>
+    <string name="storage_tool_steamvr">Při spuštění SteamVR se znovu stáhne, asi 570 MB</string>
     <string name="storage_uninstall_in_x64">Tato kopie je v klientovi Steam x86-64. V nastavení Klient Steam vyberte x86-64 a pak ji odinstalujte tady.</string>
     <string name="storage_uninstall_in_arm64">Tato kopie je v klientovi Steam ARM64. V nastavení Klient Steam vyberte ARM64 a pak ji odinstalujte tady.</string>
     <string name="drawer_page_glasses">Brýle</string>
@@ -3602,6 +3603,7 @@
     <string name="storage_remove">Odebrat</string>
     <string name="storage_remove_title">Odebrat %1$s?</string>
     <string name="storage_remove_body">Uvolní %1$s. Steam to znovu stáhne, pokud to nějaká hra bude potřebovat.</string>
+    <string name="storage_remove_body_steamvr">Uvolní %1$s.</string>
     <string name="storage_tool_fex_runtime">Potřebné pro hry pro Linux x86 (FEX)</string>
     <string name="storage_tool_arm_runtime">Potřebné pro Proton pro ARM64</string>
     <string name="storage_tool_redist">Instalace VC++ a DirectX, které hry potřebují</string>

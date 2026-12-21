@@ -3227,6 +3227,7 @@
     <string name="load_starting_steam_x64">Steam x86-64 시작 중</string>
     <string name="storage_game_x64">%1$s · x86-64</string>
     <string name="storage_tool_x64_client">x86-64 Steam 클라이언트에서 사용</string>
+    <string name="storage_tool_steamvr">SteamVR을 시작하면 다시 다운로드됩니다(약 570MB)</string>
     <string name="storage_uninstall_in_x64">이 사본은 x86-64 Steam 클라이언트에 있습니다. Steam 클라이언트에서 x86-64를 선택한 다음 여기에서 제거하세요.</string>
     <string name="storage_uninstall_in_arm64">이 사본은 ARM64 Steam 클라이언트에 있습니다. Steam 클라이언트에서 ARM64를 선택한 다음 여기에서 제거하세요.</string>
     <string name="drawer_page_glasses">안경</string>
@@ -3510,6 +3511,7 @@
     <string name="storage_remove">제거</string>
     <string name="storage_remove_title">%1$s 제거할까요?</string>
     <string name="storage_remove_body">%1$s이 확보됩니다. 나중에 게임이 필요로 하면 Steam이 다시 내려받습니다.</string>
+    <string name="storage_remove_body_steamvr">%1$s를 확보합니다.</string>
     <string name="storage_tool_fex_runtime">Linux x86 게임에 필요(FEX)</string>
     <string name="storage_tool_arm_runtime">ARM64 Proton에 필요</string>
     <string name="storage_tool_redist">게임이 요청한 VC++ 및 DirectX 설치 관리자</string>
