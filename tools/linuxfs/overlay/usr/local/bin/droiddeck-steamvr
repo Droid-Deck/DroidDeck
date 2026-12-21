@@ -260,7 +260,11 @@ start|start-quest|start-android-xr)
         if alive "$steamvr_processes"; then exit 75; fi
     elif [ "$1" = start-quest ] || [ "${2:-}" = --wait ]; then
         # The guest or Android has already consumed the library launch request.
-        flock -w 20 9 || { echo "SteamVR remained busy" >&2; exit 75; }
+        flock -w 20 9 || {
+            echo "SteamVR remained busy" >&2
+            if [ "$1" = start-quest ]; then exit 76; fi
+            exit 75
+        }
     else
         flock -n 9 || { echo "SteamVR is busy; retry the launch" >&2; exit 75; }
     fi
@@ -277,6 +281,10 @@ start|start-quest|start-android-xr)
         claimed=${4:-}
         case "$claimed" in ''|*[!0-9]*) exit 2 ;; esac
         [ "$claimed" -ge "$started" ] || exit 2
+        if [ -f "$state/quest-request-ns" ]; then
+            previous=$(cat "$state/quest-request-ns") || exit 1
+            [ "$started" -ge "$previous" ] || exit 75
+        fi
         if [ -f "$state/quest-claimed-ns" ]; then
             latest=$(cat "$state/quest-claimed-ns") || exit 1
             [ "$claimed" -gt "$latest" ] || exit 75
@@ -298,10 +306,12 @@ start|start-quest|start-android-xr)
         if [ -f "$state/active" ] && { running || alive vrstartup; }; then
             if [ "$1" = start-quest ]; then
                 # A duplicate ordinary Start advances menu ordering without changing the Quest owner.
-                previous=$(cat "$state/quest-request-ns" 2>/dev/null || cat "$state/started-ns") || exit 1
-                [ "$started" -ge "$previous" ] || exit 75
+                if [ ! -f "$state/quest-request-ns" ]; then
+                    previous=$(cat "$state/started-ns") || exit 1
+                    [ "$started" -ge "$previous" ] || exit 75
+                fi
                 record_time quest-claimed-ns "$claimed" || exit 1
-                record_time quest-request-ns "$started" || exit 1
+                record_latest quest-request-ns "$started" || exit 1
                 claim_display "$owner" || exit 1
             fi
             record_latest started-ns "$started" || exit 1
@@ -313,7 +323,7 @@ start|start-quest|start-android-xr)
         sleep 1
     fi
     if [ "$1" = start-quest ]; then
-        record_time quest-request-ns "$started" || exit 1
+        record_latest quest-request-ns "$started" || exit 1
     else
         rm -f "$state/quest-request-ns" || exit 1
     fi

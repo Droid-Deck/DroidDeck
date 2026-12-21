@@ -326,6 +326,19 @@ class SteamVrHelperTest(unittest.TestCase):
             else:
                 self.assertEqual(stamp, int(request.read_text()))
 
+    def test_idle_quest_rejects_an_older_request_even_with_a_newer_claim(self):
+        state = self.runtime / 'droiddeck-steamvr'
+        self.assertEqual(0, self.timed_action('start-quest', 'new', '300', '310'))
+        self.assertEqual(75, self.timed_action('start-quest', 'old', '100', '320'))
+        self.assertEqual('new', (state / 'active').read_text())
+        self.assertEqual('310', (state / 'quest-claimed-ns').read_text().strip())
+        self.assertEqual('300', (state / 'quest-request-ns').read_text().strip())
+
+    def test_quest_lock_timeout_is_distinct_from_a_stale_start(self):
+        self.executable(self.commands / 'flock', 'exit 1')
+        self.assertEqual(76, self.timed_action('start-quest', 'owner', '200', '250'))
+        self.assertFalse((self.runtime / 'droiddeck-steamvr/quest-claimed-ns').exists())
+
     def test_quest_waits_for_a_stop_to_finish_before_checking_request_order(self):
         state = self.runtime / 'droiddeck-steamvr'
         state.mkdir(parents=True)
@@ -335,11 +348,13 @@ class SteamVrHelperTest(unittest.TestCase):
             try:
                 with self.assertRaises(subprocess.TimeoutExpired):
                     launch.wait(timeout=0.3)
-                (state / 'stopped-ns').write_text('100')
+                (state / 'stopped-ns').write_text('300')
             finally:
                 fcntl.flock(lock, fcntl.LOCK_UN)
                 launch.wait(timeout=8)
-        self.assertEqual(0, launch.returncode)
+        self.assertEqual(75, launch.returncode)
+        self.assertFalse((state / 'active').exists())
+        self.assertEqual(0, self.timed_action('start-quest', 'owner', '350', '360'))
         self.assertEqual('owner', (state / 'active').read_text())
 
     def test_library_launch_waits_for_a_concurrent_stop(self):

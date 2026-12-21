@@ -4,6 +4,7 @@ import android.content.Context
 import com.droiddeck.launcher.R
 import com.droiddeck.launcher.agent.AgentGuest
 import com.droiddeck.launcher.session.SessionState
+import org.json.JSONArray
 import org.json.JSONObject
 
 object SteamVr {
@@ -50,23 +51,42 @@ object SteamVr {
     }.getOrDefault(false)
 
     internal enum class XrStart {
-        STARTED, BUSY, REJECTED, FAILED;
+        STARTED, BUSY, LOCK_TIMEOUT, REJECTED, FAILED;
 
         // A failed request can time out after the guest has acquired this launch.
         val needsCleanup: Boolean get() = this == STARTED || this == FAILED
 
         fun canRetryNewerStart(attempted: Long, latest: Long): Boolean =
-            (this == BUSY || this == REJECTED) && latest > attempted
+            !needsCleanup && latest > attempted
     }
 
     internal fun stopBefore(context: Context, requestedAtNs: Long): Boolean = runCatching {
-        val request = JSONObject().put("kind", "vr").put("action", "stop-before").put("requestedAtNs", requestedAtNs)
-        succeeded("stop-before", AgentGuest.call(context, request, ACTION_TIMEOUT_MS))
+        val session = SessionState.sessionId ?: return false
+        stopBefore(requestedAtNs) { request ->
+            if (SessionState.sessionId != session) return false
+            AgentGuest.call(context, request, ACTION_TIMEOUT_MS, trusted = true)
+        }
     }.getOrDefault(false)
+
+    internal inline fun stopBefore(requestedAtNs: Long, call: (JSONObject) -> JSONObject): Boolean {
+        require(requestedAtNs > 0)
+        val request = JSONObject().put("kind", "vr").put("action", "stop-before").put("requestedAtNs", requestedAtNs)
+        val result = call(request)
+        val error = result.optJSONObject("error")
+        // A partially staged update can leave the old agent in front of the ordered helper.
+        if (!result.optBoolean("ok") && error?.optString("code") == "INVALID_REQUEST" &&
+            error.optString("message") == "vr action must be one of status, install, start, stop") {
+            val argv = JSONArray().put("sh").put("/usr/local/bin/droiddeck-steamvr")
+                .put("stop-before").put(requestedAtNs.toString())
+            return succeeded("stop-before", call(JSONObject().put("kind", "exec").put("argv", argv)))
+        }
+        return succeeded("stop-before", result)
+    }
 
     internal fun xrStartResult(answer: JSONObject): XrStart = when {
         !answer.optBoolean("ok") -> XrStart.REJECTED
         answer.optInt("exitCode", -1) == 75 -> XrStart.BUSY
+        answer.optInt("exitCode", -1) == 76 -> XrStart.LOCK_TIMEOUT
         succeeded("start-android-xr", answer) -> XrStart.STARTED
         else -> XrStart.FAILED
     }

@@ -2,6 +2,25 @@ package com.droiddeck.launcher
 
 import com.droiddeck.launcher.gpu.SteamVr
 
+internal class QuestSteamVrLaunch {
+    var attemptedNs = 0L
+        private set
+    var needsCleanup = false
+        private set
+
+    fun publish(latest: () -> Long, start: (Long) -> SteamVr.XrStart): SteamVr.XrStart {
+        while (true) {
+            attemptedNs = latest()
+            var result = start(attemptedNs)
+            if (result == SteamVr.XrStart.LOCK_TIMEOUT && latest() == attemptedNs) {
+                result = start(attemptedNs)
+            }
+            needsCleanup = needsCleanup || result.needsCleanup
+            if (result == SteamVr.XrStart.FAILED || latest() <= attemptedNs) return result
+        }
+    }
+}
+
 internal class XrSteamVrWatch(start: Long) {
     private val startupDeadline = start + STARTUP_MS
     private var lastRunning: Long? = null

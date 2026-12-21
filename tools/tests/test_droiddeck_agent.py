@@ -243,9 +243,10 @@ class AgentTest(unittest.TestCase):
             older.return_value = True
             with (runtime / "droiddeck-steamvr/start.lock").open("a") as lock:
                 fcntl.flock(lock, fcntl.LOCK_EX)
-                self.assertEqual(75, self.ask(req)["exitCode"])
+                self.assertEqual(75, self.ask(dict(req, timeout=0.1))["exitCode"])
                 self.assertFalse(stopped.exists())
-            self.assertEqual(0, self.ask(req)["exitCode"])
+                with patch.object(agent.time, "sleep", side_effect=lambda _: fcntl.flock(lock, fcntl.LOCK_UN)):
+                    self.assertEqual(0, self.ask(req)["exitCode"])
             self.assertTrue(stopped.exists())
 
     def test_packaged_legacy_helper_is_probed_before_xr_and_supports_idle_stop(self):

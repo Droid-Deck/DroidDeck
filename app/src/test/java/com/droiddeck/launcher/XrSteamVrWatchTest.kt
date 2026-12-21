@@ -1,11 +1,37 @@
 package com.droiddeck.launcher
 
 import com.droiddeck.launcher.gpu.SteamVr.Status
+import com.droiddeck.launcher.gpu.SteamVr.XrStart
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class XrSteamVrWatchTest {
+    @Test fun inFlightQuestStartPublishesTheNewestIntentAndKeepsCleanupOnRefusal() {
+        val launch = QuestSteamVrLaunch()
+        var latest = 100L
+        val calls = mutableListOf<Long>()
+        val result = launch.publish({ latest }) { requested ->
+            calls += requested
+            latest = 300L
+            if (requested == 100L) XrStart.STARTED else XrStart.BUSY
+        }
+        assertEquals(listOf(100L, 300L), calls)
+        assertEquals(XrStart.BUSY, result)
+        assertTrue(launch.needsCleanup)
+    }
+
+    @Test fun onlyLockTimeoutRetriesTheSameQuestRequestOnce() {
+        for (result in XrStart.entries) {
+            var calls = 0
+            val launch = QuestSteamVrLaunch()
+            assertEquals(result, launch.publish({ 100L }) { calls++; result })
+            assertEquals(if (result == XrStart.LOCK_TIMEOUT) 2 else 1, calls)
+            assertEquals(result.needsCleanup, launch.needsCleanup)
+        }
+    }
+
     @Test
     fun steamVrThatNeverStartsFailsAfterTheStartupWindow() {
         val watch = XrSteamVrWatch(0)

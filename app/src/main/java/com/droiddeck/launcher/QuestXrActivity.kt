@@ -60,39 +60,44 @@ class QuestXrActivity : NativeActivity(), XrLayerSource {
     private fun startSteamVr(retry: Boolean = false) {
         if (!steamVrStarted || retry) {
             steamVrStarted = true
-            val requestedAtNs = launchRequestedAtNs
             val owner = UUID.randomUUID().toString()
             Thread({
-                var cleanup = false
+                val launch = QuestSteamVrLaunch()
                 try {
                     if (!SessionFiles.xrGuestReady(this, requireClockReaders = false)) {
                         if (!closing) leaveXr("SteamVR guest scripts were not updated", sessionAlive())
                         return@Thread
                     }
-                    val result = synchronized(steamVrLock) {
-                        if (closing || !sessionAlive()) return@Thread
-                        SteamVr.startQuest(this, owner, requestedAtNs)
-                    }
-                    cleanup = result.needsCleanup
-                    if (result != SteamVr.XrStart.STARTED) {
-                        runOnUiThread {
-                            if (closing || isFinishing || isDestroyed) return@runOnUiThread
-                            if (sessionAlive() && result.canRetryNewerStart(requestedAtNs, launchRequestedAtNs))
-                                startSteamVr(retry = true)
-                            else leaveXr("SteamVR start failed", sessionAlive())
-                        }
-                        return@Thread
-                    }
-                    val watch = XrSteamVrWatch(SystemClock.elapsedRealtime())
+                    var watch = XrSteamVrWatch(SystemClock.elapsedRealtime())
                     while (!closing) {
                         if (!sessionAlive()) {
                             leaveXr("Steam session ended", false)
                             break
                         }
+                        if (launchRequestedAtNs > launch.attemptedNs) {
+                            val result = launch.publish({ launchRequestedAtNs }) { requestedAtNs ->
+                                synchronized(steamVrLock) {
+                                    if (closing || !sessionAlive()) return@publish SteamVr.XrStart.REJECTED
+                                    SteamVr.startQuest(this, owner, requestedAtNs)
+                                }
+                            }
+                            if (result != SteamVr.XrStart.STARTED) {
+                                runOnUiThread {
+                                    if (closing || isFinishing || isDestroyed) return@runOnUiThread
+                                    if (sessionAlive() && result.canRetryNewerStart(launch.attemptedNs, launchRequestedAtNs))
+                                        startSteamVr(retry = true)
+                                    else leaveXr("SteamVR start failed", sessionAlive())
+                                }
+                                break
+                            }
+                            watch = XrSteamVrWatch(SystemClock.elapsedRealtime())
+                            continue
+                        }
                         val pausedBefore = guestPaused()
                         val status = SteamVr.status(this)
                         val paused = pausedBefore || guestPaused()
                         if (!paused) steamVrStatus = status
+                        if (launchRequestedAtNs > launch.attemptedNs) continue
                         if (watch.stopped(SystemClock.elapsedRealtime(), status, paused)) {
                             leaveXr("SteamVR stopped or did not finish starting", true)
                             break
@@ -100,8 +105,8 @@ class QuestXrActivity : NativeActivity(), XrLayerSource {
                         Thread.sleep(1000)
                     }
                 } finally {
-                    if (cleanup) synchronized(steamVrLock) {
-                        if (sessionAlive()) SteamVr.stopQuest(applicationContext, owner, sessionId)
+                    if (launch.needsCleanup) synchronized(steamVrLock) {
+                        SteamVr.stopQuest(applicationContext, owner, sessionId)
                     }
                 }
             }, "quest-steamvr-start").start()

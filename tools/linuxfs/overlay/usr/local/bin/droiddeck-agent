@@ -1202,10 +1202,16 @@ def stop_legacy_runtime(helper, requested, timeout):
     state = Path(os.environ.get("XDG_RUNTIME_DIR") or "/tmp") / "droiddeck-steamvr"
     state.mkdir(parents=True, exist_ok=True)
     with (state / "start.lock").open("a") as lock:
-        try:
-            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        except BlockingIOError:
-            return 75
+        deadline = time.monotonic() + min(2, timeout / 2)
+        while True:
+            try:
+                fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                break
+            except BlockingIOError:
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    return 75
+                time.sleep(min(0.05, remaining))
         # The legacy launcher touches active before forking, even when vrstartup is not yet visible.
         try:
             marked = (state / "active").stat().st_mtime_ns

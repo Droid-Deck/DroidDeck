@@ -88,6 +88,29 @@ class CardboardTest {
         assertEquals(4, calls)
     }
 
+    @Test fun menuStopUsesTheOrderedHelperDirectlyOnlyWhenTheAgentLacksTheAction() {
+        val unsupported = JSONObject().put("ok", false).put("error", JSONObject()
+            .put("code", "INVALID_REQUEST").put("message", "vr action must be one of status, install, start, stop"))
+        val sent = mutableListOf<JSONObject>()
+        assertTrue(SteamVr.stopBefore(123L) { request ->
+            sent += request
+            if (sent.size == 1) unsupported else JSONObject().put("ok", true).put("exitCode", 0)
+        })
+        assertEquals("stop-before", sent.first().getString("action"))
+        assertEquals(123L, sent.first().getLong("requestedAtNs"))
+        assertEquals("exec", sent.last().getString("kind"))
+        val argv = sent.last().getJSONArray("argv")
+        assertEquals(listOf("sh", "/usr/local/bin/droiddeck-steamvr", "stop-before", "123"),
+            (0 until argv.length()).map { argv.getString(it) })
+        for (error in listOf(JSONObject().put("ok", true).put("exitCode", 75),
+            JSONObject().put("ok", false).put("error", JSONObject().put("code", "INVALID_REQUEST")))) {
+            assertFalse(SteamVr.stopBefore(123L) { request ->
+                assertEquals("vr", request.getString("kind"))
+                error
+            })
+        }
+    }
+
     @Test fun steamVrActionsSucceedOnlyWhenTheHelperDid() {
         fun answer(ok: Boolean, exitCode: Int? = null, started: Boolean? = null) = JSONObject().apply {
             put("ok", ok)
@@ -96,6 +119,7 @@ class CardboardTest {
         }
         assertEquals(SteamVr.XrStart.REJECTED, SteamVr.xrStartResult(answer(false)))
         assertEquals(SteamVr.XrStart.BUSY, SteamVr.xrStartResult(answer(true, exitCode = 75)))
+        assertEquals(SteamVr.XrStart.LOCK_TIMEOUT, SteamVr.xrStartResult(answer(true, exitCode = 76)))
         assertEquals(SteamVr.XrStart.FAILED, SteamVr.xrStartResult(answer(true, exitCode = 1)))
         assertEquals(SteamVr.XrStart.STARTED, SteamVr.xrStartResult(answer(true, exitCode = 0)))
         assertTrue(SteamVr.succeeded("start", answer(true, exitCode = 0)))
