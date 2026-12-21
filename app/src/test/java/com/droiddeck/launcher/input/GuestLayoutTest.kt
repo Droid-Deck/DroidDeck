@@ -218,4 +218,49 @@ class GuestLayoutTest {
         assertTrue(GuestKeys.send(event(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_SHIFT_LEFT, KeyCharacterMap.VIRTUAL_KEYBOARD)) { c, d -> sent += c to d })
         assertEquals(listOf(28 to true, 42 to true), sent)
     }
+
+    @Test fun spaceEnterAndTabStayKeysOnAnyLayout() {
+        for (layout in listOf(german(), russian())) {
+            GuestLayout.active = layout.build(deviceId = 7)!!
+            for ((keyCode, evdev) in listOf(KeyEvent.KEYCODE_SPACE to 57, KeyEvent.KEYCODE_ENTER to 28, KeyEvent.KEYCODE_TAB to 15)) {
+                val sent = mutableListOf<Pair<Int, Boolean>>()
+                val text = mutableListOf<String>()
+                GuestKeys.send(event(KeyEvent.ACTION_DOWN, keyCode, KeyCharacterMap.VIRTUAL_KEYBOARD), sendText = { text += it }) { c, d -> sent += c to d }
+                GuestKeys.send(event(KeyEvent.ACTION_UP, keyCode, KeyCharacterMap.VIRTUAL_KEYBOARD), sendText = { text += it }) { c, d -> sent += c to d }
+                assertEquals(emptyList<String>(), text)
+                assertEquals(listOf(evdev to true, evdev to false), sent)
+            }
+        }
+    }
+
+    @Test fun aLayoutPickedInTheGuestTakesOverTypedCharacters() {
+        val settings = java.io.File.createTempFile("kxkbrc", null)
+        try {
+            val layout = german().build(deviceId = 7)!!.withGuestSettings(settings)
+            GuestLayout.active = layout
+            fun typed(deviceId: Int): List<Pair<Int, Boolean>> {
+                val sent = mutableListOf<Pair<Int, Boolean>>()
+                GuestKeys.send(event(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_Y, deviceId)) { c, d -> sent += c to d }
+                GuestKeys.send(event(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_Y, deviceId)) { c, d -> sent += c to d }
+                return sent
+            }
+            assertEquals(listOf(44 to true, 44 to false), typed(9))
+            settings.writeText("[Layout]\nLayoutList=us\nUse=true\n")
+            assertEquals(listOf(21 to true, 21 to false), typed(9))
+            assertEquals(listOf(44 to true, 44 to false), typed(7))
+            settings.writeText("[Layout]\nLayoutList=us\nUse=false\n")
+            assertEquals(listOf(44 to true, 44 to false), typed(9))
+        } finally {
+            settings.delete()
+        }
+    }
+
+    @Test fun onlyAnEnabledGuestLayoutCountsAsPicked() {
+        assertTrue(GuestLayout.picksLayout(listOf("[Layout]", "DisplayNames=", "LayoutList=fr,de", "Use=true")))
+        assertFalse(GuestLayout.picksLayout(emptyList()))
+        assertFalse(GuestLayout.picksLayout(listOf("[Layout]", "LayoutList=", "Use=true")))
+        assertFalse(GuestLayout.picksLayout(listOf("[Layout]", "LayoutList=droiddeck,us", "Use=true")))
+        assertFalse(GuestLayout.picksLayout(listOf("[Other]", "LayoutList=fr", "Use=true")))
+        assertFalse(GuestLayout.picksLayout(listOf("[Layout]", "Use=true", "[Other]", "LayoutList=fr")))
+    }
 }

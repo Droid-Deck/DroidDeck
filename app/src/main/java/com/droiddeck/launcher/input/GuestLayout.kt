@@ -15,7 +15,23 @@ class GuestLayout private constructor(
     val symbols: String,
     private val positions: Map<Int, Int>,
     private val typed: Map<Int, Int>,
+    private val guestSettings: File? = null,
 ) {
+    fun withGuestSettings(file: File?) = GuestLayout(deviceId, descriptor, symbols, positions, typed, file)
+
+    @Volatile private var readStamp = -1L
+    @Volatile private var guestPicked = false
+
+    private fun guestPicksLayout(): Boolean {
+        val file = guestSettings ?: return false
+        val stamp = file.lastModified() * 31 + file.length()
+        if (stamp != readStamp) {
+            guestPicked = runCatching { picksLayout(file.readLines()) }.getOrDefault(false)
+            readStamp = stamp
+        }
+        return guestPicked
+    }
+
     fun fromLayoutKeyboard(event: KeyEvent): Boolean =
         event.deviceId == deviceId || (descriptor != null && event.device?.descriptor == descriptor)
 
@@ -29,6 +45,19 @@ class GuestLayout private constructor(
 
     companion object {
         const val NAME = "droiddeck"
+        private const val GUEST_SETTINGS = "root/.config/kxkbrc"
+
+        fun guestSettings(root: File) = File(root, GUEST_SETTINGS)
+
+        fun picksLayout(lines: List<String>): Boolean {
+            val layout = lines.map { it.trim() }.dropWhile { it != "[Layout]" }.drop(1).takeWhile { !it.startsWith("[") }
+                .filter { '=' in it }.associate { it.substringBefore('=').substringBefore('[').trim() to it.substringAfter('=').trim() }
+            val first = layout["LayoutList"].orEmpty().substringBefore(',').trim()
+            return layout["Use"].toBoolean() && first.isNotEmpty() && first != NAME
+        }
+
+        private fun typesOnUs(ch: Int): Boolean =
+            EvdevKeys.keycodeForChar(EvdevKeys.unshiftedChar(ch).takeIf { it != 0 } ?: ch) > 0
 
         @Volatile var active: GuestLayout? = null
 
@@ -150,9 +179,9 @@ class GuestLayout private constructor(
             }
         }
 
-        fun prepare(context: Context, runtimeDir: File, environment: List<String>): GuestLayout? = runCatching {
+        fun prepare(context: Context, runtimeDir: File, environment: List<String>, guestSettings: File? = null): GuestLayout? = runCatching {
             if (environment.any { it.startsWith("XKB_") }) null
-            else physicalKeyboard(context)?.let(::forKeyboard)?.also { it.writeTo(runtimeDir) }
+            else physicalKeyboard(context)?.let(::forKeyboard)?.withGuestSettings(guestSettings)?.also { it.writeTo(runtimeDir) }
         }.getOrNull().also { active = it }
 
         fun sendTyped(layout: GuestLayout, event: KeyEvent, sendKey: (code: Int, down: Boolean) -> Unit): Boolean {
@@ -185,7 +214,8 @@ class GuestLayout private constructor(
         val meta = event.metaState
         if (meta and (KeyEvent.META_CTRL_ON or KeyEvent.META_META_ON or KeyEvent.META_ALT_LEFT_ON) != 0) return 0
         val typedAs = typedChar(event)
-        if (typedAs <= 0 || typedAs and KeyCharacterMap.COMBINING_ACCENT != 0 || typedAs in typed) return 0
+        if (typedAs <= ' '.code || typedAs == 0x7f || typedAs and KeyCharacterMap.COMBINING_ACCENT != 0) return 0
+        if (if (guestPicksLayout()) typesOnUs(typedAs) else typedAs in typed) return 0
         val ch = if (event.deviceId > 0 && meta and KeyEvent.META_CAPS_LOCK_ON != 0) caseFlipped(typedAs) else typedAs
         if (event.action == KeyEvent.ACTION_DOWN) synchronized(held) { heldText.add(id) }
         return ch
@@ -209,6 +239,7 @@ class GuestLayout private constructor(
 
     private fun pressFor(event: KeyEvent): Press? {
         if (fromLayoutKeyboard(event)) return position(event.keyCode).takeIf { it > 0 }?.let { Press(it, emptyList()) }
+        if (guestPicksLayout()) return null
         val meta = event.metaState
         val physical = event.deviceId > 0
         val ralt = physical && meta and KeyEvent.META_ALT_RIGHT_ON != 0

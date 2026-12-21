@@ -1309,7 +1309,8 @@ class SessionService : Service() {
         guest.add("XDG_RUNTIME_DIR=" + LinuxRuntime.GUEST_RUNTIME_DIR)
         guest.add("XDG_SESSION_TYPE=wayland")
         guest.add("WAYLAND_DISPLAY=wayland-0")
-        com.droiddeck.launcher.input.GuestLayout.prepare(this, runtimeDir, customEnvironment + agentEnvironment)?.let {
+        com.droiddeck.launcher.input.GuestLayout.prepare(this, runtimeDir, customEnvironment + agentEnvironment,
+            com.droiddeck.launcher.input.GuestLayout.guestSettings(LinuxRuntime.rootDir(this)).takeIf { SessionState.mode == MODE_DESKTOP })?.let {
             guest.add("XKB_CONFIG_EXTRA_PATH=${LinuxRuntime.GUEST_RUNTIME_DIR}/xkb")
             guest.add("XKB_DEFAULT_LAYOUT=" + com.droiddeck.launcher.input.GuestLayout.NAME)
         }

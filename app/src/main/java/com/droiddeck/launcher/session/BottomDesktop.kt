@@ -327,6 +327,7 @@ object BottomDesktop {
             val dir = File(current.sessionDir, "bottom-desktop").apply { mkdirs() }
             val runtime = runtimeDir(context).apply { mkdirs() }
             val active = com.droiddeck.launcher.input.GuestLayout.active
+                ?.withGuestSettings(com.droiddeck.launcher.input.GuestLayout.guestSettings(current.root))
             val layoutWritten = synchronized(layoutLock) {
                 if (generation != guestGeneration) return@Thread
                 runCatching { active?.writeTo(runtime) }
