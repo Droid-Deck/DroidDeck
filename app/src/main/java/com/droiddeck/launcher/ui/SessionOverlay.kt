@@ -326,6 +326,8 @@ class DrawerActions(
     val onGameOnBottom: (Boolean) -> Unit = {},
     val monitorSize: Pair<Int, Int>? = null,
     val monitorResolution: String = "",
+    val monitorFollowChoice: String? = null,
+    val monitorFollowSize: Pair<Int, Int>? = null,
     val onMonitorResolution: (String) -> Unit = {},
     val sessionPanelsAvailable: Boolean = false,
     val desktopAvailable: Boolean = false,
@@ -1949,13 +1951,20 @@ private fun SecondScreenGroup(host: MenuHost, a: DrawerActions, track: (String) 
             val portrait = monitor.second > monitor.first
             val choices = SessionDisplay.resolutionOptions(monitor, SessionPrefs.SHAPE_EXACT).filterNot(SessionDisplay::isFollow)
             val applied = SessionDisplay.resolveChoice(monitor, a.monitorResolution, portrait = portrait, shape = SessionPrefs.SHAPE_EXACT)
-            // The inherited phone choice may be a preset folded into "screen", a follow or a custom size.
-            val selected = choices.firstOrNull { SessionDisplay.resolveChoice(monitor, it, portrait = portrait, shape = SessionPrefs.SHAPE_EXACT) == applied } ?: a.monitorResolution
+            val selected = if (SessionDisplay.isFollow(a.monitorResolution)) a.monitorResolution
+                else choices.firstOrNull { SessionDisplay.resolveChoice(monitor, it, portrait = portrait, shape = SessionPrefs.SHAPE_EXACT) == applied } ?: a.monitorResolution
             ChoiceRow(host, "monitor-resolution", stringResource(R.string.monitor_resolution), null,
-                (choices + selected).distinct().map {
+                (choices + selected + listOfNotNull(a.monitorFollowChoice)).distinct().map {
                     val size = SessionDisplay.resolveChoice(monitor, it, portrait = portrait, shape = SessionPrefs.SHAPE_EXACT)
-                    it to if (it == SessionDisplay.MATCH_SCREEN) stringResource(R.string.display_match_screen, size.first, size.second)
-                        else "${size.first}×${size.second}"
+                    it to when {
+                        SessionDisplay.isFollow(it) -> {
+                            val follow = a.monitorFollowSize
+                            val label = stringResource(R.string.game_settings_default)
+                            if (follow == null) label else "$label (${follow.first}×${follow.second})"
+                        }
+                        it == SessionDisplay.MATCH_SCREEN -> stringResource(R.string.display_match_screen, size.first, size.second)
+                        else -> "${size.first}×${size.second}"
+                    }
                 }, selected, chipModifier = track("monitor-resolution"), onPick = a.onMonitorResolution)
         }
     }

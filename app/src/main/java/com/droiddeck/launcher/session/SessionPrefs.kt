@@ -226,10 +226,10 @@ object SessionPrefs {
         editor.putString(secondScreenPanelKey(desktop), mode).apply()
     }
 
-    fun monitorResolution(context: Context, monitor: String, phoneChoice: String): String =
-        prefs(context).getString("monitorResolution.$monitor", null) ?: phoneChoice
+    fun monitorResolution(context: Context, monitor: String): String? =
+        prefs(context).getString("monitorResolution.$monitor", null)
 
-    fun setMonitorResolution(context: Context, monitor: String, choice: String) {
+    fun setMonitorResolution(context: Context, monitor: String, choice: String?) {
         prefs(context).edit().putString("monitorResolution.$monitor", choice).apply()
     }
 

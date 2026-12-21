@@ -1,6 +1,7 @@
 package com.droiddeck.launcher.session
 
 import android.content.Context
+import android.os.Build
 import android.view.Display
 import android.view.WindowManager
 
@@ -75,6 +76,30 @@ object SessionDisplay {
         val panelHeight = minOf(panel.first, panel.second)
         return PRESET_HEIGHTS.filter { it <= panelHeight }.map { "${it}p" }
             .filter { resolveChoice(panel, it, shape = shape) != screenSize(panel) } + MATCH_SCREEN + FOLLOW_SCREEN + FOLLOW_SCALES.map(::followScaled)
+    }
+
+    fun monitorKey(display: Display): String {
+        val product = if (Build.VERSION.SDK_INT >= 31) display.deviceProductInfo else null
+        val modes = display.supportedModes.map { it.physicalWidth to it.physicalHeight }
+        return monitorKey(display.name, product?.manufacturerPnpId, product?.productId, modes)
+    }
+
+    internal fun monitorKey(name: String, manufacturer: String?, product: String?, modes: List<Pair<Int, Int>>): String {
+        // Product information distinguishes displays reporting the same generic label; the mode
+        // inventory provides a stable fallback when Android does not expose product information.
+        val sizes = modes.distinct().sortedWith(compareBy({ it.first }, { it.second }))
+            .joinToString(",") { "${it.first}x${it.second}" }
+        val identity = if (!manufacturer.isNullOrBlank() && !product.isNullOrBlank())
+            listOf("product", manufacturer, product) else listOf("display", name, sizes)
+        return identity.joinToString("|") { "${it.length}:$it" }
+    }
+
+    internal fun externalMonitorSize(
+        monitor: Pair<Int, Int>, surface: Pair<Int, Int>, savedChoice: String?, inherited: String,
+    ): Pair<Int, Int>? {
+        val choice = savedChoice ?: inherited
+        followScale(choice)?.let { return followSize(surface.first, surface.second, scale = it) }
+        return resolveChoice(monitor, choice, portrait = monitor.second > monitor.first, shape = SessionPrefs.SHAPE_EXACT)
     }
 
     fun followSize(width: Int, height: Int, controlsBelow: Boolean = false, scale: Float = 1f): Pair<Int, Int>? =

@@ -191,6 +191,27 @@ class SessionSecondScreenTest {
         compose.onNodeWithTag("setting-monitor-resolution").assert(hasText("1000×500"))
     }
 
+    @Test fun monitorInheritsFollowSurfaceUntilAnExplicitChoiceAndCanRestoreIt() {
+        SessionState.mode = SessionService.MODE_STEAM
+        var resolution by mutableStateOf("follow/2")
+        compose.setContent {
+            DroidDeckTheme {
+                SessionDrawer(true, SessionDrawerPage.DISPLAY, false, {},
+                    actions(true, listOf(SecondScreenDisplay(2, "Monitor")), gameSwap = true,
+                        monitorSize = 3440 to 1440, monitorResolution = resolution,
+                        monitorFollowChoice = "follow/2", monitorFollowSize = 860 to 360,
+                        onMonitorResolution = { resolution = it }))
+            }
+        }
+        compose.openSection("display-second")
+        val inherited = context.getString(R.string.game_settings_default) + " (860×360)"
+        compose.onNodeWithTag("setting-monitor-resolution").performScrollTo().assert(hasText(inherited)).performClick()
+        compose.onNodeWithText("2580×1080").performClick()
+        compose.onNodeWithTag("setting-monitor-resolution").assert(hasText("2580×1080")).performClick()
+        compose.onNodeWithText(inherited).performClick()
+        compose.onNodeWithTag("setting-monitor-resolution").assert(hasText(inherited))
+    }
+
     @Test fun steamDisplayCanChooseTopAndBottomLive() {
         SessionState.mode = SessionService.MODE_STEAM
         val position = mutableStateOf("center")
@@ -525,7 +546,8 @@ class SessionSecondScreenTest {
         onClose: () -> Unit = {}, mode: SecondScreenMode = SecondScreenMode.NONE, gameSwap: Boolean = false,
         picturePosition: String = "center", onPicturePosition: (String) -> Unit = {},
         controller: ControllerPrefs.Settings? = null, onOpacity: (Int) -> Unit = {},
-        monitorSize: Pair<Int, Int>? = null, monitorResolution: String = "720p", onMonitorResolution: (String) -> Unit = {},
+        monitorSize: Pair<Int, Int>? = null, monitorResolution: String = "720p",
+        monitorFollowChoice: String? = null, monitorFollowSize: Pair<Int, Int>? = null, onMonitorResolution: (String) -> Unit = {},
         select: (SecondScreenMode) -> Unit = {}) =
         DrawerActions(steam = steam, desktop = desktop, direct = direct, onInputSelection = onInputSelection,
             picturePosition = picturePosition, onPicturePosition = onPicturePosition,
@@ -536,7 +558,8 @@ class SessionSecondScreenTest {
             suspendPolicy = "auto", backActionsInverted = false,
             touchMode = "auto", touchAuto = "trackpad", fexPreset = "default",
             secondScreenMode = mode, secondScreenDisplays = displays, selectedSecondScreenDisplay = 1, gameSwapAvailable = gameSwap,
-            monitorSize = monitorSize, monitorResolution = monitorResolution, onMonitorResolution = onMonitorResolution,
+            monitorSize = monitorSize, monitorResolution = monitorResolution, monitorFollowChoice = monitorFollowChoice,
+            monitorFollowSize = monitorFollowSize, onMonitorResolution = onMonitorResolution,
             onHud = {}, onFrameGenPick = {}, onKeyboard = {}, onHardwareKeyboard = {},
             onSteamMenu = null, onQam = null, onOsc = {}, onSuspendPolicy = {}, onBackActionsInverted = {},
             onTouch = {}, onFexPreset = {}, onSecondScreenMode = select, onSecondScreenDisplay = {},
