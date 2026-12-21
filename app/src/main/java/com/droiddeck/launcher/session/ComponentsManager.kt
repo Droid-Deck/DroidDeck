@@ -777,6 +777,7 @@ object ComponentsManager {
         context: Context, protonId: String, file: String, auto: Boolean = false,
         bridgeOwned: Boolean = false, rollbackOwned: Boolean = false,
         rollbackExpectedFile: String? = null, rollbackExpectedVersion: String? = null,
+        rollbackExpectedSelectionGeneration: Long = -1L,
     ): String = synchronized(lock) {
         val p = proton(context, protonId)
         val wcp = File(packagesDir(context), safeName(file))
@@ -799,6 +800,7 @@ object ComponentsManager {
                     if (rollbackOwned) put("rollback", true)
                     if (rollbackOwned && rollbackExpectedFile != null) put("rollbackExpectedFile", rollbackExpectedFile)
                     if (rollbackOwned && rollbackExpectedVersion != null) put("rollbackExpectedVersion", rollbackExpectedVersion)
+                    if (rollbackOwned && rollbackExpectedSelectionGeneration >= 0L) put("rollbackExpectedSelectionGeneration", rollbackExpectedSelectionGeneration)
                 })
             saveState(context, state)
             return context.getString(R.string.cmgr_swap_queued, LABEL[info.comp], info.version, p.name)
@@ -809,6 +811,12 @@ object ComponentsManager {
         context.getString(R.string.cmgr_swap_done, LABEL[info.comp], info.version, p.name)
     }
 
+    internal fun activeSelectionGeneration(context: Context, protonId: String, comp: String): Long = synchronized(lock) {
+        val active = loadState(context).optJSONObject("active")?.optJSONObject(protonId)?.optJSONObject(comp)
+            ?: return@synchronized -1L
+        active.optLong("selectionGeneration", active.optLong("at", -1L) * 1000L)
+    }
+
     internal fun hasManualQueuedPackage(context: Context, protonId: String, comp: String): Boolean = synchronized(lock) {
         val queued = loadState(context).optJSONObject("queued")?.optJSONObject(protonId)?.optJSONObject(comp)
         queued?.optString("kind") == "package" && !queued.optBoolean("auto")
@@ -816,6 +824,7 @@ object ComponentsManager {
 
     internal fun retryManagedRollback(
         context: Context, protonId: String, comp: String, expectedFile: String, targetFile: String, expectedVersion: String,
+        expectedSelectionGeneration: Long = -1L,
     ): Boolean = synchronized(lock) {
         val p = proton(context, protonId)
         val state = loadState(context)
@@ -823,6 +832,7 @@ object ComponentsManager {
         val queued = state.optJSONObject("queued")?.optJSONObject(p.id)?.optJSONObject(comp)
         if (p.version != expectedVersion || active?.optString("file") != expectedFile ||
             active.optString("protonVersion") != expectedVersion ||
+            (expectedSelectionGeneration >= 0L && active.optLong("selectionGeneration", active.optLong("at", -1L) * 1000L) != expectedSelectionGeneration) ||
             SessionPrefs.componentMode(context, comp) != ComponentUpdates.AUTO || queued != null) return@synchronized false
         if (targetFile == ComponentUpdates.ORIGINAL) {
             val original = File(originalsDir(context), "${p.id}/${safeName(p.version)}/$comp.wcp")
@@ -832,7 +842,8 @@ object ComponentsManager {
                     .put("kind", "original").put("protonVersion", p.version)
                     .put("label", "Original ${p.version}").put("expectedProtonVersion", p.version)
                     .put("rollback", true).put("rollbackExpectedFile", expectedFile)
-                    .put("rollbackExpectedVersion", expectedVersion))
+                    .put("rollbackExpectedVersion", expectedVersion)
+                    .put("rollbackExpectedSelectionGeneration", active.optLong("selectionGeneration", active.optLong("at", -1L) * 1000L)))
                 saveState(context, state)
             } else {
                 applyOriginal(context, p, comp, p.version, original, state)
@@ -841,7 +852,8 @@ object ComponentsManager {
             }
         } else {
             swap(context, p.id, targetFile, rollbackOwned = true,
-                rollbackExpectedFile = expectedFile, rollbackExpectedVersion = expectedVersion)
+                rollbackExpectedFile = expectedFile, rollbackExpectedVersion = expectedVersion,
+                rollbackExpectedSelectionGeneration = active.optLong("selectionGeneration", active.optLong("at", -1L) * 1000L))
         }
         true
     }
@@ -891,7 +903,7 @@ object ComponentsManager {
         state.sub("active").sub(p.id).put(info.comp, JSONObject()
             .put("file", wcp.name).put("label", info.version).put("protonVersion", p.version)
             .put("files", JSONObject(hashes.filterKeys { owned(info.comp, it) } as Map<*, *>))
-            .put("at", generation / 1000)
+            .put("at", generation / 1000).put("selectionGeneration", generation)
             .apply {
                 if (rollbackOwned && info.comp == "dxvk") put("recoveredDxvkTrial", true)
                 if (auto) put("auto", true)
@@ -1008,33 +1020,38 @@ object ComponentsManager {
                         }
                     }
                     if (managed(comp)) continue
-                    if (comp == "dxvk" && q.optBoolean("rollback")) {
-                        val manual = SessionPrefs.componentMode(context, "dxvk") != ComponentUpdates.AUTO
+                    if (q.optBoolean("rollback")) {
+                        val manual = SessionPrefs.componentMode(context, comp) != ComponentUpdates.AUTO
                         val active = state.optJSONObject("active")?.optJSONObject(pid)?.optJSONObject(comp)
+                        val expectedGeneration = q.optLong("rollbackExpectedSelectionGeneration", -1L)
                         val staleRollback = p.version != q.optString("rollbackExpectedVersion") ||
                             active?.let {
                                 it.optString("file") != q.optString("rollbackExpectedFile") ||
                                     it.optString("protonVersion") != q.optString("rollbackExpectedVersion") ||
+                                    (expectedGeneration >= 0L && it.optLong("selectionGeneration", it.optLong("at", -1L) * 1000L) != expectedGeneration) ||
                                     (auto && !it.optBoolean("auto"))
                             } != false
                         if (manual) {
-                            val selected = active?.optString("file").orEmpty()
-                            val selectedPackage = File(packagesDir(context), selected)
-                            val original = File(originalsDir(context), "${pid}/${safeName(p.version)}/$comp.wcp")
-                            val reconciled = runCatching {
-                                when {
-                                    active?.optString("protonVersion") == p.version && selected.endsWith(".wcp") && selectedPackage.isFile -> {
-                                        installFiles(context, p.dir, comp, selectedPackage)
-                                        active.put("files", JSONObject(fingerprint(p.dir, comp) as Map<*, *>))
+                            if (comp == "dxvk" && !staleRollback) {
+                                val selected = active?.optString("file").orEmpty()
+                                val selectedPackage = File(packagesDir(context), selected)
+                                val original = File(originalsDir(context), "${pid}/${safeName(p.version)}/$comp.wcp")
+                                val reconciled = runCatching {
+                                    when {
+                                        active?.optString("protonVersion") == p.version && selected.endsWith(".wcp") && selectedPackage.isFile -> {
+                                            installFiles(context, p.dir, comp, selectedPackage)
+                                            active.put("files", JSONObject(fingerprint(p.dir, comp) as Map<*, *>))
+                                        }
+                                        original.isFile -> {
+                                            installFiles(context, p.dir, comp, original)
+                                            state.optJSONObject("active")?.optJSONObject(pid)?.remove(comp)
+                                        }
+                                        else -> error("No recorded DXVK package or original is available to reconcile rollback")
                                     }
-                                    original.isFile -> {
-                                        installFiles(context, p.dir, comp, original)
-                                        state.optJSONObject("active")?.optJSONObject(pid)?.remove(comp)
-                                    }
-                                    else -> error("No recorded DXVK package or original is available to reconcile rollback")
-                                }
-                            }.onFailure { Log.w(TAG, "reconcile cancelled DXVK rollback for ${p.name}", it) }.isSuccess
-                            if (reconciled) comps.remove(comp)
+                                }.onFailure { Log.w(TAG, "reconcile cancelled DXVK rollback for ${p.name}", it) }.isSuccess
+                                if (!reconciled) continue
+                            }
+                            comps.remove(comp)
                             continue
                         }
                         if (staleRollback) {

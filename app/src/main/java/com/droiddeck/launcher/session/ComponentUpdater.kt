@@ -355,6 +355,12 @@ object ComponentUpdater {
                     continue
                 }
                 val active = ComponentsManager.activeChoices(context)[id]?.get(comp)
+                val expectedSelectionGeneration = work.optLong("selectionGeneration", -1L)
+                if (expectedSelectionGeneration >= 0L &&
+                    ComponentsManager.activeSelectionGeneration(context, id, comp) != expectedSelectionGeneration) {
+                    clearRestore(id)
+                    continue
+                }
                 if (active?.file == to || (to == ComponentUpdates.ORIGINAL && active == null)) {
                     clearRestore(id)
                     continue
@@ -380,7 +386,7 @@ object ComponentUpdater {
                     if (work.optBoolean("guarded")) {
                         ComponentsManager.rollbackAutoSelection(context, id, comp, from, to, work.optLong("generation", -1L))
                     } else {
-                        ComponentsManager.retryManagedRollback(context, id, comp, from, to, p.version)
+                        ComponentsManager.retryManagedRollback(context, id, comp, from, to, p.version, expectedSelectionGeneration)
                     }
                 }.onFailure { Log.w(TAG, "retry rollback ${p.name} $key", it) }.getOrDefault(false)
                 val after = ComponentsManager.activeChoices(context)[id]?.get(comp)
@@ -629,6 +635,7 @@ object ComponentUpdater {
         for (p in candidates) pending.put(p.id, JSONObject()
             .put("comp", comp).put("from", bad).put("to", intendedByProton.getValue(p.id))
             .put("version", p.version).put("generation", ComponentsManager.activeTrialGeneration(context, p.id))
+            .put("selectionGeneration", ComponentsManager.activeSelectionGeneration(context, p.id, comp))
             .put("guarded", onlyAutoOwned))
         ls.put("bad", JSONArray(ls.strings("bad") + bad)).put("current", back).put("previous", ComponentUpdates.ORIGINAL)
             .put("since", latestStamp(context)).put("failed", JSONObject())
