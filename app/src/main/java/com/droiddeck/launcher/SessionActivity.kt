@@ -169,6 +169,7 @@ import com.droiddeck.launcher.ui.strip
 import com.droiddeck.launcher.ui.tabFor
 import com.droiddeck.launcher.ui.step
 import kotlin.math.abs
+import kotlin.math.roundToInt
 
 private const val SCREEN_EFFECTS_TARGET_AUTO = "auto"
 private const val SCREEN_EFFECTS_TARGET_GLOBAL = "global"
@@ -459,10 +460,32 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
             updatePointerCapture()
         }
     }
+    private var cursorSourceBitmap: android.graphics.Bitmap? = null
+    private var cursorSourceHotX = 0
+    private var cursorSourceHotY = 0
     private var cursorImage by mutableStateOf<androidx.compose.ui.graphics.ImageBitmap?>(null)
-    private var cursorHotX by mutableStateOf(0)
-    private var cursorHotY by mutableStateOf(0)
+    private var cursorHotX by mutableStateOf(0f)
+    private var cursorHotY by mutableStateOf(0f)
     private var cursorImageScale by mutableStateOf(1f)
+    private var cursorSizeScale by mutableStateOf(1f)
+
+    private fun updateCursorImageScale() {
+        val source = cursorSourceBitmap ?: return
+        val out = SessionState.outputSize
+        val width = surfaceW.takeIf { it > 0 }
+            ?: outputView().width.takeIf { it > 0 }
+            ?: surfaceView.width.takeIf { it > 0 }
+        val height = surfaceH.takeIf { it > 0 }
+            ?: outputView().height.takeIf { it > 0 }
+            ?: surfaceView.height.takeIf { it > 0 }
+        val scale = if (width != null && height != null && out.first > 0 && out.second > 0) {
+            minOf(width / out.first.toFloat(), height / out.second.toFloat())
+        } else 1f
+        cursorImageScale = scale
+        cursorImage = source.asImageBitmap()
+        cursorHotX = cursorSourceHotX.toFloat()
+        cursorHotY = cursorSourceHotY.toFloat()
+    }
     private var cursorResyncIdle = 0
     private val cursorResync = object : Runnable {
         override fun run() {
@@ -1071,6 +1094,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
     override fun onCreate(savedInstanceState: Bundle?) {
         setTheme(R.style.SessionTheme)
         super.onCreate(savedInstanceState)
+        cursorSizeScale = com.droiddeck.launcher.session.SessionPrefs.cursorSizePercent(this) / 100f
         if (savedInstanceState == null) SessionState.inputForAllGames = false
         com.droiddeck.launcher.session.xr.XrPanels.setMenuHost(this)
         AgentGuest.readyListener = agentReadyListener
@@ -1500,7 +1524,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
             com.droiddeck.launcher.ui.FocusGlideHost(androidx.compose.ui.Modifier.fillMaxSize()) {
                 CursorOverlay({ cursorPos }, cursorVisible && (!cursorHidden || onlyPcKeyboardOpen()) && !bottomOutputActive,
                     resources.displayMetrics.density,
-                    cursorImage, cursorHotX, cursorHotY, cursorImageScale)
+                    cursorImage, cursorHotX, cursorHotY, cursorImageScale, cursorSizeScale)
 
                 if (bottomOutputActive && !loading.visible) SwappedTopPanel()
                 val phonePanel = glassesOutputActive && !loading.visible && !drawerOpen && !pcKeyboardOpen
@@ -2232,6 +2256,11 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
             onAirTriggerScreenLight = menuOnAirTriggerScreenLight,
             onAirTriggerLed = menuOnAirTriggerLed,
             onControllerSize = { percent -> updateControllerPrefs { ControllerPrefs.setSize(this@SessionActivity, percent) } },
+            cursorSizePercent = SessionPrefs.cursorSizePercent(this@SessionActivity),
+            onCursorSizePercent = { percent ->
+                SessionPrefs.setCursorSizePercent(this@SessionActivity, percent)
+                cursorSizeScale = percent / 100f
+            },
             onControllerOpacity = menuOnControllerOpacity,
             onRumble = { on -> updateControllerPrefs { ControllerPrefs.setRumble(this@SessionActivity, on) } },
             onSteamMenu = if (SessionState.mode == SessionService.MODE_STEAM) ({ sendSteamGuide() }) else null,
@@ -3207,6 +3236,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
     }
 
     private fun readPrefs() {
+        cursorSizeScale = SessionPrefs.cursorSizePercent(this) / 100f
         pipAutoEnter = SessionPrefs.pipAutoEnter(this)
         unfoldedControls = SessionPrefs.unfoldedControls(this)
         unfoldedControlsWithController = SessionPrefs.unfoldedControlsWithController(this)
@@ -5185,14 +5215,10 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
             Log.w(TAG, "cursor bitmap failed", e)
             return false
         }
-        cursorImage = bitmap.asImageBitmap()
-        cursorHotX = cursorBuf[4]
-        cursorHotY = cursorBuf[5]
-        val width = surfaceView.width.takeIf { it > 0 }
-        val height = surfaceView.height.takeIf { it > 0 }
-        val out = SessionState.outputSize
-        if (width != null && height != null)
-            cursorImageScale = minOf(width / out.first.toFloat(), height / out.second.toFloat())
+        cursorSourceBitmap = bitmap
+        cursorSourceHotX = cursorBuf[4]
+        cursorSourceHotY = cursorBuf[5]
+        updateCursorImageScale()
         return true
     }
 
