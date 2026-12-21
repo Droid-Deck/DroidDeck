@@ -7,6 +7,7 @@ import os
 import platform
 import re
 import runpy
+import shutil
 import signal
 import stat
 import struct
@@ -110,6 +111,17 @@ def pe_sections(head):
     sections = [(head[entry:entry + 8].rstrip(b"\0"), int.from_bytes(head[entry + 20:entry + 24], "little"),
                  int.from_bytes(head[entry + 16:entry + 20], "little")) for entry in range(table, table + 40 * count, 40)]
     return int.from_bytes(head[pe + 4:pe + 6], "little"), sections
+
+
+SECUROM_SECTIONS = {b".cms_d", b".cms_t", b".securom"}
+
+
+def has_securom(path):
+    try:
+        with open(path, "rb") as exe, mmap.mmap(exe.fileno(), 0, access=mmap.ACCESS_READ) as image:
+            return any(name in SECUROM_SECTIONS for name, _, _ in pe_sections(image)[1])
+    except (OSError, ValueError):
+        return False
 
 
 def is_inno_setup(path):
@@ -449,9 +461,9 @@ def playstation_pc_sdk_x87(game):
 
 
 @fix
-def split_second_x87_fip(game):
-    if game.app_id == "297860" or game.stem == "splitsecond":
-        return {"FEX_JITFEATURES": "enablex87fip"}, [], "Split/Second: FEX x87 FIP emulation on (its SecuROM stops with error 8016 without it)"
+def securom_x87_fip(game):
+    if has_securom(game.exe):
+        return {"FEX_JITFEATURES": "enablex87fip"}, [], "SecuROM: FEX x87 FIP emulation on (its integrity check stops with error 8016 without it)"
 
 
 @fix
@@ -602,6 +614,27 @@ def nvapi_off(env):
         return None
     env["PROTON_DISABLE_NVAPI"] = "1"
     return "NVAPI and nvcuda off (no NVIDIA driver; Proton cannot read /proc/modules to see that)"
+
+
+def slay_the_spire_2_launch(command, app_id):
+    if (app_id != "2868840" or len(command) < 3 or command[1] != "waitforexitandrun"
+            or os.path.basename(command[2].replace("\\", "/")).lower() != "slaythespire2.exe"):
+        return command
+    # Work around the Windows game's Godot accessibility initialization crash.
+    # Edit only engine arguments, not game/mod arguments after Godot's separator.
+    args = command[3:]
+    end = next((i for i, arg in enumerate(args) if arg in ("--", "++")), len(args))
+    engine = []
+    i = 0
+    while i < end:
+        arg = args[i]
+        i += 1
+        if arg == "--accessibility":
+            if i < end and not args[i].startswith("-"):
+                i += 1
+        elif not arg.startswith("--accessibility="):
+            engine.append(arg)
+    return command[:3] + engine + ["--accessibility", "disabled"] + args[end:]
 
 
 def skip_red_launcher(command):
@@ -1980,33 +2013,100 @@ def restore_compatible_system_dlls(prefix, proton, env=None):
     return restored
 
 
+def relative_link_to(path, source):
+    try:
+        target = os.readlink(path)
+        if target.startswith("/"):
+            return False
+        # The kernel follows a relative link from a mounted library's real folder, so one that dangles here
+        # is judged by its target as written.
+        written = path if path.exists() else os.path.normpath(os.path.join(path.parent, target))
+        return os.path.samefile(written, source)
+    except OSError:
+        return False
+
+
 def repair_foreign_system_dlls(prefix, proton, env=None):
     repaired = []
     for folder, name, path, source, machines, builtins, backups in prefix_system_dlls(prefix, proton, env):
-        if path.is_symlink() or not path.is_file():
-            continue
-        machine = pe_machine(path)
-        if machine is None or PE["machine_compatible"](path, machines, machine, builtins):
+        if path.is_symlink():
+            if not relative_link_to(path, source):
+                continue
+            reason = "relative link"
+        elif path.is_file():
+            machine = pe_machine(path)
+            if machine is None or PE["machine_compatible"](path, machines, machine, builtins):
+                continue
+            reason = "machine 0x%x" % machine
+        else:
             continue
         link = path.parent / (name + ".dd-new")
         backup = path.parent / (name + FOREIGN_SUFFIX)
         if backups:
             backup = path.parent / (name + FOREIGN_SUFFIX + ".%d" % (backups[-1][0] + 1))
+        backing_up = False
         try:
-            os.symlink(os.path.relpath(source, path.parent), link)
-            os.replace(path, backup)
-            try:
-                os.replace(link, path)
-            except OSError:
-                if not os.path.lexists(path) and os.path.lexists(backup):
-                    os.replace(backup, path)
-                raise
+            if os.path.lexists(link):
+                link.unlink()
+            # Wine under FEX opens files through raw syscalls, which resolve a relative link from a mounted
+            # library's real folder at another depth; the native guest hook stores an absolute target as its real path.
+            os.symlink(os.path.abspath(source), link)
+            if not path.is_symlink():
+                # A copy, so the DLL's name never goes missing if the launch stops before the swap; created
+                # exclusively, so a repair only ever removes a backup it made.
+                private = lambda name, flags: os.open(name, flags, 0o600)
+                with open(path, "rb") as original, open(backup, "xb", opener=private) as copy:
+                    backing_up = True
+                    shutil.copyfileobj(original, copy)
+                shutil.copystat(path, backup)
+            os.replace(link, path)
         except OSError:
             if link.is_symlink():
                 link.unlink()
+            if backing_up and os.path.lexists(backup):
+                backup.unlink()
             continue
-        repaired.append("%s/%s (machine 0x%x)" % (folder, name, machine))
+        repaired.append("%s/%s (%s)" % (folder, name, reason))
     return repaired
+
+
+def prefix_lock(prefix):
+    try:
+        lock = os.open(Path(prefix) / "pfx", os.O_RDONLY | os.O_DIRECTORY)
+    except OSError:
+        return None
+    try:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+    except OSError:
+        pass
+    return lock
+
+
+def heal_prefix(prefix_path, proton, env):
+    lock = prefix_lock(prefix_path)
+    try:
+        restored = restore_compatible_system_dlls(prefix_path, proton, env)
+        fixed = repair_foreign_system_dlls(prefix_path, proton, env)
+    except OSError as error:
+        restored = fixed = []
+        print("droiddeck-game-env: prefix system DLL check skipped (%s)" % error, file=sys.stderr)
+    finally:
+        if lock is not None:
+            os.close(lock)
+    try:
+        unlocked, cleared = heal_shared_data(prefix_path)
+    except OSError as error:
+        unlocked = cleared = []
+        print("droiddeck-game-env: ProgramData owner check skipped (%s)" % error, file=sys.stderr)
+    if cleared:
+        print("droiddeck-game-env: cleared %d stale Windows owners in ProgramData; unlocked: %s"
+              % (len(cleared), ", ".join(unlocked) or "none"), file=sys.stderr)
+    if restored:
+        print("droiddeck-game-env: restored system DLLs this Proton's own programs do not load: %s" % ", ".join(restored),
+              file=sys.stderr)
+    if fixed:
+        print("droiddeck-game-env: replaced foreign-architecture system DLLs with this Proton's own: %s" % ", ".join(fixed),
+              file=sys.stderr)
 
 
 def wine_user_sid():
@@ -2337,20 +2437,28 @@ def replay_env(env):
 
 
 def record_replay_env(env):
-    shader_dir = env.get("STEAM_COMPAT_SHADER_PATH", "")
-    if not shader_dir.startswith("/") or env.get("DROIDDECK_POWERVR_RUNTIME") or not os.path.isdir(shader_dir):
+    if env.get("DROIDDECK_POWERVR_RUNTIME"):
         return
+    folders = [env.get(key, "") for key in ("MESA_SHADER_CACHE_DIR", "STEAM_COMPAT_SHADER_PATH")]
     text = "".join("%s=%s\n" % item for item in sorted(replay_env(env).items()))
-    path = os.path.join(shader_dir, REPLAY_ENV_FILE)
-    staged = path + ".tmp"
-    try:
-        if os.path.islink(path) or os.path.islink(staged):
-            return
-        with open(staged, "w", encoding="utf-8") as out:
-            out.write(text)
-        os.replace(staged, path)
-    except OSError as error:
-        print("droiddeck-game-env: shader replay settings not saved (%s)" % error, file=sys.stderr)
+    seen = set()
+    for folder in folders:
+        if not folder.startswith("/") or not os.path.isdir(folder):
+            continue
+        real = os.path.realpath(folder)
+        if real in seen:
+            continue
+        seen.add(real)
+        path = os.path.join(folder, REPLAY_ENV_FILE)
+        staged = path + ".tmp"
+        try:
+            if os.path.islink(path) or os.path.islink(staged):
+                continue
+            with open(staged, "w", encoding="utf-8") as out:
+                out.write(text)
+            os.replace(staged, path)
+        except OSError as error:
+            print("droiddeck-game-env: shader replay settings not saved (%s)" % error, file=sys.stderr)
 
 
 class SystemGraphicsError(ValueError):
@@ -2508,26 +2616,7 @@ def main():
     if waiting:
         components = win_components(prefix_path, app_id, command[0], effective_env)
     if prefix_path and command:
-        try:
-            restored = restore_compatible_system_dlls(prefix_path, command[0], effective_env)
-            fixed = repair_foreign_system_dlls(prefix_path, command[0], effective_env)
-        except OSError as error:
-            restored = fixed = []
-            print("droiddeck-game-env: prefix system DLL check skipped (%s)" % error, file=sys.stderr)
-        try:
-            unlocked, cleared = heal_shared_data(prefix_path)
-        except OSError as error:
-            unlocked = cleared = []
-            print("droiddeck-game-env: ProgramData owner check skipped (%s)" % error, file=sys.stderr)
-        if cleared:
-            print("droiddeck-game-env: cleared %d stale Windows owners in ProgramData; unlocked: %s"
-                  % (len(cleared), ", ".join(unlocked) or "none"), file=sys.stderr)
-        if restored:
-            print("droiddeck-game-env: restored system DLLs this Proton's own programs do not load: %s" % ", ".join(restored),
-                  file=sys.stderr)
-        if fixed:
-            print("droiddeck-game-env: replaced foreign-architecture system DLLs with this Proton's own: %s" % ", ".join(fixed),
-                  file=sys.stderr)
+        heal_prefix(prefix_path, command[0], effective_env)
     scripts = mark_install_scripts(command, effective_env)
     if scripts and install_scripts_done(scripts, env):
         print("droiddeck-game-env: install scripts already run in this prefix; evaluator skipped", file=sys.stderr)
@@ -2561,6 +2650,7 @@ def main():
             for note in notes:
                 print("droiddeck-game-env: " + note, file=sys.stderr)
             command += extra
+            command = slay_the_spire_2_launch(command, app_id)
             for key, value in companion_env.items():
                 own = fixes.get(key)
                 fixes[key] = own + ";" + value if key == "WINEDLLOVERRIDES" and own else value

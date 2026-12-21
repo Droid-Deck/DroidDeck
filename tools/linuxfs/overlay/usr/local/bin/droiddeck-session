@@ -1,14 +1,16 @@
 #!/bin/bash
 set -u
-# A GPU that is not an Adreno (DD_RAISE_NOFILE=1): the open-files limit goes up to the hard limit
-# for the whole session tree (gamescope, Steam, games). A Mali PanVK session ran out after ten
-# minutes ("Too many open files" importing sync files and dma-bufs) and froze.
-if [ "${DD_RAISE_NOFILE:-0}" = 1 ] && [ -z "${DD_INSIDE:-}" ]; then
+# Android reserves SIGRTMIN+4 (36) for platform profilers (traced_perf/heapprofd).
+# A glibc guest has no handler and the default action kills it; SIG_IGN is inherited across fork/exec.
+trap '' 36
+if [ -z "${DD_INSIDE:-}" ]; then
   dd_nofile_was="$(ulimit -Sn)/$(ulimit -Hn)"
-  ulimit -Sn "$(ulimit -Hn)" 2>/dev/null || true
+  dd_nofile_cap="$(ulimit -Hn)"
+  if [ "${DD_SNAPSHOTS:-0}" = 1 ] && [ "$dd_nofile_cap" -gt 6144 ] 2>/dev/null; then dd_nofile_cap=6144; fi
+  ulimit -Sn "$dd_nofile_cap" 2>/dev/null || true
   echo "== open files: soft/hard $dd_nofile_was -> soft $(ulimit -Sn)"
   [ -n "${DD_DEBUG_DIR:-}" ] && echo "soft/hard $dd_nofile_was -> soft $(ulimit -Sn) (session tree)" > "$DD_DEBUG_DIR/limits.txt" 2>/dev/null
-  unset dd_nofile_was
+  unset dd_nofile_was dd_nofile_cap
 fi
 export HOME=${HOME:-/root}
 if grep -qs '/liblse_emu\.so$' /etc/ld.so.preload; then
@@ -287,26 +289,27 @@ steam_update_stuck() {
   [ "$steam_updates" -ge 3 ]
 }
 
-run_gamescope() (
+# A subshell here would poll for the handed-off compositor for the entire session.
+run_gamescope() {
   local status_file child_status compositor_status
-  status_file=$(mktemp "${XDG_RUNTIME_DIR:-/tmp}/droiddeck-steam-exit.XXXXXX") || exit 73
-  trap 'rm -f "$status_file"' EXIT
+  status_file=$(mktemp "${XDG_RUNTIME_DIR:-/tmp}/droiddeck-steam-exit.XXXXXX") || return 73
   DD_STEAM_EXIT_FILE="$status_file" gamescope "$@"
   compositor_status=$?
-  if read -r child_status < "$status_file" && [[ $child_status =~ ^[0-9]{1,3}$ ]] \
-     && [ "$child_status" -le 255 ]; then
+  read -r child_status < "$status_file" || child_status=
+  rm -f "$status_file"
+  if [[ $child_status =~ ^[0-9]{1,3}$ ]] && [ "$child_status" -le 255 ]; then
     if [ "${DROIDDECK_ENHANCED_DIAGNOSTICS:-0}" = 1 ]; then
       printf 'DROIDDECK_DIAGNOSTICS event=session_exit compositor_status=%s steam_status=%s\n' "$compositor_status" "$child_status"
     fi
-    [ "$child_status" -eq 0 ] || exit "$child_status"
+    [ "$child_status" -eq 0 ] || return "$child_status"
   else
     echo "== gamescope ended (status $compositor_status) before the Steam session reported an exit"
     if [ "${DROIDDECK_ENHANCED_DIAGNOSTICS:-0}" = 1 ]; then
       printf 'DROIDDECK_DIAGNOSTICS event=session_exit compositor_status=%s steam_status=unavailable\n' "$compositor_status"
     fi
   fi
-  exit "$compositor_status"
-)
+  return "$compositor_status"
+}
 
 collect_steam_logs() {
   [ -n "${DD_DEBUG_DIR:-}" ] || return 0
@@ -1086,15 +1089,32 @@ case $mode in
       _dd_job_zram() {
         dd_proc_name() {
           _args=() _fex=0 _name=
-          mapfile -d '' -t _args 2>/dev/null < "$1/cmdline" || true
-          [ "${#_args[@]}" -gt 0 ] || return 1
-          _name=${_args[0]}
-          if [ "${#_args[@]}" -gt 1 ]; then
-            case ${_name##*/} in FEX|FEXInterpreter) _name=${_args[1]} _fex=1 ;; esac
-          fi
+          # Android pads cmdline with thousands of NULs. Only reaper and game detection need the tail.
+          {
+            mapfile -d '' -t -n 2 _args || true
+            [ "${#_args[@]}" -gt 0 ] || return 1
+            _name=${_args[0]}
+            if [ "${#_args[@]}" -gt 1 ]; then
+              case ${_name##*/} in FEX|FEXInterpreter) _name=${_args[1]} _fex=1 ;; esac
+            fi
+            case $_name in
+              reaper|*/reaper) ;;
+              [a-zA-Z]:[\\/]*)
+                local _base=${_name##*[\\/]}
+                case ${_base,,} in
+                  agent.exe|conhost.exe|explorer.exe|lsass.exe|plugplay.exe|rpcss.exe|services.exe|start.exe|\
+                  steam.exe|svchost.exe|tabtip.exe|winedevice.exe|rundll32.exe|wineboot.exe|winemenubuilder.exe)
+                    _args=()
+                    return 0 ;;
+                esac
+                ;;
+              *) return 0 ;;
+            esac
+            mapfile -d '' -t -O 2 _args || true
+          } 2>/dev/null < "$1/cmdline"
         }
         dd_zram_scan() {
-          _dd_game=0 _dd_pids=() _dd_client=() _dd_others=() _dd_apps=
+          _dd_game=0 _dd_pids=() _dd_client=() _dd_others=() _dd_apps= _dd_reaper=
           local _d _c _args _name _a _id _fex _lower _p _bnet=() _bnet_game=0 _rest=()
           unset _dd_image
           declare -gA _dd_image=()
@@ -1108,7 +1128,10 @@ case $mode in
                     AppId=769) ;;
                     AppId=[0-9]*)
                       _id=${_a#AppId=}
-                      case $_id in *[!0-9]*) ;; *) _dd_game=1; _dd_apps="$_dd_apps $_id" ;; esac
+                      case $_id in
+                        *[!0-9]*) ;;
+                        *) _dd_game=1 _dd_apps="$_dd_apps $_id" _dd_reaper=${_d##*/} ;;
+                      esac
                       ;;
                   esac
                 done
@@ -1125,16 +1148,10 @@ case $mode in
                 else
                   _dd_others+=("${_d##*/}")
                   [[ $_lower != [a-z]:[\\/]* || $_lower == [a-z]:[\\/]windows[\\/]* ]] || _dd_image[${_d##*/}]=$_lower
-                  if [[ $_lower == [a-z]:[\\/]* ]]; then
-                    case ${_lower##*[\\/]} in
-                      agent.exe|conhost.exe|explorer.exe|lsass.exe|plugplay.exe|rpcss.exe|services.exe|start.exe|\
-                      steam.exe|svchost.exe|tabtip.exe|winedevice.exe|rundll32.exe|wineboot.exe|winemenubuilder.exe) ;;
-                      *)
-                        for _a in "${_args[@]:1}"; do
-                          [ "${_a,,}" = -uid ] && _bnet_game=1
-                        done
-                        ;;
-                    esac
+                  if [[ $_lower == [a-z]:[\\/]* && ${_args[*],,} == *-uid* ]]; then
+                    for _a in "${_args[@]:1}"; do
+                      [ "${_a,,}" = -uid ] && _bnet_game=1
+                    done
                   fi
                 fi
                 ;;
@@ -1225,18 +1242,20 @@ case $mode in
           echo "$# processes, resident $((_rss / 1024)) MB, in zram $((_swap / 1024)) MB"
         }
         dd_memory_read() {
-          local _k _v _u _kind _fields _name _type _size _used _orig _comp _mem _dt _fall
+          local _k _v _u _kind _fields _name _type _size _used _orig _comp _mem _dt _fall _data
           local _stall=-1 _swap_total=0 _swap_free=0 _total=0 _room=0 _listed=0 _in=-1
           _dd_mem_total=0 _dd_available=-1
-          while read -r _k _v _u; do
-            case $_v in ''|*[!0-9]*) continue ;; esac
+          { _data=$(< /proc/meminfo); } 2>/dev/null || _data=
+          for _k in MemTotal: MemAvailable: SwapTotal: SwapFree:; do
+            [[ $_data =~ (^|$'\n')[[:blank:]]*$_k[[:blank:]]+([0-9]+)($|[[:space:]]) ]] || continue
+            _v=${BASH_REMATCH[2]}
             case $_k in
               MemTotal:) _dd_mem_total=$_v ;;
               MemAvailable:) _dd_available=$_v ;;
               SwapTotal:) _swap_total=$_v ;;
               SwapFree:) _swap_free=$_v ;;
             esac
-          done 2>/dev/null < /proc/meminfo
+          done
           while read -r _name _type _size _used _u; do
             _listed=1
             case $_name in */zram[0-9]*) ;; *) continue ;; esac
@@ -1263,11 +1282,10 @@ case $mode in
               case $_fields in ''|*[!0-9]*) ;; *) _stall=$_fields ;; esac
             done 2>/dev/null < /proc/pressure/memory
           fi
-          while read -r _k _v; do
-            [ "$_k" = pswpin ] || continue
-            case $_v in ''|*[!0-9]*) ;; *) _in=$((_v * _dd_page_kb)) ;; esac
-            break
-          done 2>/dev/null < /proc/vmstat
+          if { _data=$(< /proc/vmstat); } 2>/dev/null &&
+             [[ $_data =~ (^|$'\n')[[:blank:]]*pswpin[[:blank:]]+([0-9]+)[[:blank:]]*($|$'\n') ]]; then
+            _in=$((BASH_REMATCH[2] * _dd_page_kb))
+          fi
           _dt=$((SECONDS - ${_dd_sample_at:-$SECONDS}))
           if [ -z "${_dd_sample_at:-}" ]; then
             _dd_rate=0 _dd_psi=0 _dd_returned=0
@@ -1285,7 +1303,7 @@ case $mode in
           fi
           _dd_floor=$((_dd_mem_total / 8))
           [ "$_dd_floor" -ge $((640 * 1024)) ] || _dd_floor=$((640 * 1024))
-          [ "$_dd_floor" -le $((1280 * 1024)) ] || _dd_floor=$((1280 * 1024))
+          [ "$_dd_floor" -le $((2048 * 1024)) ] || _dd_floor=$((2048 * 1024))
           _dd_target=$((_dd_floor + _dd_rate * 10))
         }
         dd_memory_need() {
@@ -1394,7 +1412,6 @@ case $mode in
         }
         dd_memory_relieve() {
           local _mode=2 _budget _gain=0 _rest _cap=$((256 * 1024)) _all=$((1024 * 1024))
-          dd_memory_need
           _dd_polls=0 _dd_pass_at=$SECONDS
           if [ "$_dd_need" -le 0 ]; then
             _dd_rest=0
@@ -1432,13 +1449,17 @@ case $mode in
             [ "$_dd_trimmed" = 0 ] || _dd_trim_at=$SECONDS
           fi
           _rest=$((_dd_hard - _gain))
+          if [ "$_rest" -le 0 ] && [ "$_dd_hard" -le 0 ] && [ $((_dd_need - _gain)) -ge 4096 ] &&
+             [ "$_dd_available" -lt $((_dd_floor * 3 / 2)) ] && [ "$_dd_focus" != 1 ]; then
+            _rest=$((_dd_need - _gain))
+          fi
           if [ "$_rest" -gt 0 ] && [ "$_cap" -ge 4096 ] && [ "$_dd_swap_room" -ge $((64 * 1024)) ]; then
             [ "$_dd_session_at" = "$_dd_scan_at" ] || dd_session_others
             _dd_session_at=$_dd_scan_at
             _budget=$((_rest * 1000 / _dd_saving))
             [ "$_budget" -le "$_cap" ] || _budget=$_cap
             [ "$_budget" -le "$_dd_swap_room" ] || _budget=$_dd_swap_room
-            _dd_goal=$((_dd_available + _dd_hard))
+            _dd_goal=$((_dd_available + (_dd_hard > 0 ? _dd_hard : _dd_need)))
             dd_zram_trim "$_mode" "$_budget" "${_dd_session[@]}"
             _gain=$((_gain + _dd_trimmed * _dd_saving / 1000))
             _dd_note_session=$((_dd_note_session + _dd_trimmed))
@@ -1462,6 +1483,7 @@ case $mode in
           [ "$_dd_game" = 0 ] || { [ -n "$_dd_away" ] && [ $((SECONDS - _dd_away)) -ge 5 ]; } || return 0
           [ $((SECONDS - _dd_trim_at)) -ge 30 ] || return 0
           dd_zram_usage "${_dd_client[@]}" > /dev/null
+          [ ! -e /tmp/.dd-zram.hold ] || return 0
           if [ "$_dd_swap" -lt $((16 * 1024)) ]; then
             _dd_client_out=0
             return 0
@@ -1477,19 +1499,56 @@ case $mode in
           if [ "${DD_DESKTOP:-}" = 1 ] || [ -z "${DD_LAUNCH_DIR:-}" ]; then
             return 0
           fi
-          local id
-          id=$(sed -n 's/.*"focusedApp"[[:space:]]*:[[:space:]]*\([0-9][0-9]*\).*/\1/p' \
-            "$DD_LAUNCH_DIR/agent/focus.json" 2>/dev/null | head -1)
-          [ -n "$id" ] || return "${1:-2}"
+          local _json
+          { _json=$(< "$DD_LAUNCH_DIR/agent/focus.json"); } 2>/dev/null || return "${1:-2}"
+          [[ $_json =~ \"focusedApp\"[[:space:]]*:[[:space:]]*([0-9]+) ]] || return "${1:-2}"
           case " ${_dd_apps-} " in
-            *" $id "*) return 0 ;;
+            *" ${BASH_REMATCH[1]} "*) return 0 ;;
           esac
           return 1
         }
+        dd_memory_scan_due() {
+          [ $((SECONDS - _dd_scan_at)) -ge 5 ] || return 1
+          [ "$_dd_need" -le 0 ] || return 0
+          [ "${DD_DESKTOP:-}" != 1 ] && [ -n "${DD_LAUNCH_DIR:-}" ] || return 0
+          [ "$_dd_focus" = 0 ] && [ "${_dd_game:-0}" = 1 ] && [ -n "${_dd_reaper:-}" ] || return 0
+          [ $((SECONDS - _dd_playing_at)) -ge 5 ] || return 1
+
+          # Only a known, still-focused game can skip the scan. Keep looking for new launches.
+          local _args _name _fex _a _app=${_dd_apps# }
+          [[ $_app == *" "* ]] && return 0
+          dd_proc_name "/proc/$_dd_reaper" || return 0
+          [ "${_name##*/}" = reaper ] || return 0
+          for _a in "${_args[@]}"; do
+            [ "$_a" = "AppId=$_app" ] || continue
+            dd_game_focused || return 0
+            _dd_playing_at=$SECONDS
+            return 1
+          done
+          return 0
+        }
+        dd_memory_poll_interval() {
+          _dd_poll_seconds=5
+          if [ "$_dd_available" -ge 0 ] &&
+             { [ "$_dd_available" -lt $((_dd_mem_total * 2 / 5)) ] ||
+               [ "$_dd_rate" -ge $((16 * 1024)) ] ||
+               { [ "$_dd_game" = 1 ] && [ "$SECONDS" -lt "$_dd_launch_poll_until" ]; }; }; then
+            _dd_poll_seconds=1
+          fi
+        }
         dd_memory_tick() {
-          if [ $((SECONDS - _dd_scan_at)) -ge 5 ]; then
+          local _at=${_dd_sample_at:-} _available=${_dd_sample_available:-0} _stall=${_dd_sample_stall:--1} _in=${_dd_sample_in:--1}
+          local _rate=${_dd_rate:-0} _psi=${_dd_psi:-0} _returned=$_dd_returned _freed=$_dd_freed
+          dd_memory_read
+          [ ! -e /tmp/.dd-zram.hold ] || return 0
+          dd_memory_need
+          if dd_memory_scan_due; then
+            local _had_game=${_dd_game:-0}
             _dd_scan_at=$SECONDS
             dd_zram_scan
+            if [ "$_dd_game" = 1 ] && [ "$_had_game" = 0 ]; then
+              _dd_launch_poll_until=$((SECONDS + 90))
+            fi
             _dd_focus=1
             if [ "$_dd_game" = 1 ]; then
               dd_game_focused && _dd_focus=0 || _dd_focus=$?
@@ -1499,28 +1558,29 @@ case $mode in
             else
               _dd_away=
             fi
+            # The walk can cross a second boundary. Estimate from the previous tick only once.
+            _dd_sample_at=$_at _dd_sample_available=$_available _dd_sample_stall=$_stall _dd_sample_in=$_in
+            _dd_rate=$_rate _dd_psi=$_psi _dd_returned=$_returned _dd_freed=$_freed
+            dd_memory_read
+            [ ! -e /tmp/.dd-zram.hold ] || return 0
+            dd_memory_need
           fi
-          dd_memory_read
-          [ ! -e /tmp/.dd-zram.hold ] || return 0
           dd_memory_relieve
           dd_memory_note
           [ "$_dd_need" -gt 0 ] || dd_client_readback
         }
         declare -A _dd_deaf=() _dd_preloaded=() _dd_added=()
         _dd_blind=0
-        _dd_scan_at=-5 _dd_session_at=-1 _dd_session=() _dd_focus=1 _dd_away=
+        _dd_scan_at=-5 _dd_playing_at=-5 _dd_session_at=-1 _dd_session=() _dd_focus=1 _dd_away=
         _dd_page_kb=$(($(getconf PAGESIZE 2>/dev/null || echo 4096) / 1024)) _dd_returned=0 _dd_polls=0 _dd_pass_at=0 _dd_goal=0
         _dd_sample_at= _dd_freed=0 _dd_client_out=0 _dd_note_client=0 _dd_note_session=0
         _dd_trim_at=-30 _dd_back_at=-30 _dd_forced_at=-10 _dd_full_at=-60 _dd_noted_at=-5
         _dd_rest=0 _dd_rest_until=0 _dd_rest_available=0
+        _dd_game=0 _dd_launch_poll_until=0
         while kill -0 "$dd_session_pid" 2>/dev/null; do
           dd_memory_tick
-          if [ "$_dd_available" -ge 0 ] &&
-             { [ "$_dd_available" -lt $((_dd_mem_total * 2 / 5)) ] || [ "$_dd_rate" -ge $((16 * 1024)) ]; }; then
-            nap 1
-          else
-            nap 5
-          fi
+          dd_memory_poll_interval
+          nap "$_dd_poll_seconds"
         done
       }
       dd_job _dd_job_zram
@@ -1936,7 +1996,7 @@ case $mode in
         # the CPU: one thread at ~100% and 82-102 ms between frames on Steam Home with the effects on (Mali-G1-Ultra).
         # ANGLE on GL composites on the GPU: 33 ms there, footer and overlays steady; on a Mali-G77 it flickered
         # (#1782). So GL from the first Mali architecture seen steady with it (14), ANGLE on Vulkan below.
-        if [ "${DD_VKBRIDGE_MALI_ARCH:-0}" -ge 14 ] 2>/dev/null; then : "${DD_VKBRIDGE_CEF_ANGLE=gl}"; fi
+        if [ "${DD_VKBRIDGE_MALI_ARCH:-0}" -ge 13 ] 2>/dev/null; then : "${DD_VKBRIDGE_CEF_ANGLE=gl}"; fi
         : "${DD_VKBRIDGE_CEF_ANGLE=vulkan}" "${DD_VKBRIDGE_CEF_VULKAN=0}"
         _dd_cef=(-cef-force-gpu -cef-use-gl=angle -cef-use-angle="${DD_VKBRIDGE_CEF_ANGLE:-vulkan}")
       fi
@@ -2056,11 +2116,32 @@ case $mode in
         return 0
       done
     }
+    # The app ids of Steam's running launches ("reaper SteamLaunch AppId=N -- ...") into launched, read from /proc:
+    # the requests job asks every five seconds, and each exec in the guest starts a worker process. Only a reaper, or
+    # a loader or FEX that runs one, has its command line read.
+    steam_launched_apps() {
+      local p comm
+      local -a argv
+      launched=()
+      for p in "${1:-/proc}"/[0-9]*; do
+        read -r comm 2>/dev/null < "$p/comm" || continue
+        case $comm in reaper|FEX*|ld-linux*) ;; *) continue ;; esac
+        mapfile -d '' -t argv 2>/dev/null < "$p/cmdline" || continue
+        [[ " ${argv[*]}" =~ \ SteamLaunch\ AppId=([0-9]+) ]] && launched+=("${BASH_REMATCH[1]}")
+      done
+      [ "${#launched[@]}" -gt 0 ]
+    }
+    comm_running() {
+      local p comm
+      for p in "${2:-/proc}"/[0-9]*; do
+        read -r comm 2>/dev/null < "$p/comm" && [ "$comm" = "$1" ] && return 0
+      done
+      return 1
+    }
     steam_check_exits() {
-      local ran n state lost=
-      ran=$(pgrep -a -f 'SteamLaunch AppId=[0-9]' 2>/dev/null | sed -n 's/.* SteamLaunch AppId=\([0-9]*\).*/\1/p')
-      if [ -n "$ran" ]; then
-        for n in $ran; do
+      local n state lost=
+      if steam_launched_apps; then
+        for n in "${launched[@]}"; do
           [ "$n" -ge 2147483648 ] && _dd_ran[$n]=1
         done
         _dd_exited=
@@ -2079,7 +2160,7 @@ case $mode in
       done
       _dd_ran=()
       [ -n "$lost" ] || return 0
-      pgrep -f 'SteamLaunch AppId=[0-9]' >/dev/null 2>&1 && return 0
+      steam_launched_apps && return 0
       echo "== steam: the client dropped shortcut(s)$lost when they exited; restarting Steam so it lists them again"
       : > "$HOME/.dd-restart-lost"
       "${steam_client[@]:-$steam_root/steamrtarm64/steam}" -shutdown >/dev/null 2>&1
@@ -2173,7 +2254,7 @@ case $mode in
           flags=$(sed -n 's/^[[:space:]]*"StateFlags"[[:space:]]*"\([0-9]*\)".*/\1/p' "$m" | head -n 1)
           [ "$flags" = 4 ] || return 1
         done < "$compat_pending"
-        ! pgrep -f 'reaper SteamLaunch' >/dev/null 2>&1
+        ! steam_launched_apps
       }
       while :; do
         if [ -n "$requests" ]; then
@@ -2239,7 +2320,7 @@ case $mode in
           seed=; compat=
           seed_due && seed=1
           compat_due && compat=1
-          if [ -n "$seed$compat" ] && ! pgrep -x wineserver >/dev/null 2>&1; then
+          if [ -n "$seed$compat" ] && ! comm_running wineserver; then
             [ -n "$seed" ] && : > "$seed_stamp"
             [ -n "$compat" ] && : > "$compat_stamp"
             (
@@ -2276,7 +2357,7 @@ case $mode in
           lossless_left=$((lossless_left - 1))
           if [ -e "$lossless_owned" ] || [ -e "$lossless_asked" ]; then
             lossless_left=0
-          elif ! pgrep -x wineserver >/dev/null 2>&1; then
+          elif ! comm_running wineserver; then
             (
               if [ "$steam_x64" = 1 ]; then export DD_STEAMCLIENT_FROM="droiddeck-steam-x64 --arm-sdk"; fi
               answer=$(droiddeck-steam-games probe "$steam_root" 993090 2>/dev/null) || exit 0
