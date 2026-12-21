@@ -8,6 +8,7 @@ import android.view.WindowManager
 object SessionDisplay {
     const val MATCH_SCREEN = "screen"
     const val FOLLOW_SCREEN = "follow"
+    const val MONITOR_DEFAULT = "monitor/default"
     const val FOLLOW_MIN_SIDE = 480
     val FOLLOW_SCALES = listOf(1.5f, 2f, 2.5f, 3f, 4f)
     const val FOLLOW_CUSTOM = "follow/custom"
@@ -104,6 +105,11 @@ object SessionDisplay {
         followScale(choice)?.let { return followSize(surface.first, surface.second, scale = it) }
         return resolveChoice(monitor, choice, portrait = monitor.second > monitor.first, shape = SessionPrefs.SHAPE_EXACT)
     }
+
+    internal fun attachedOutputSize(
+        live: Pair<Int, Int>?, previous: Pair<Int, Int>, running: Boolean, restoringPhone: Boolean,
+        defaultSize: () -> Pair<Int, Int>,
+    ): Pair<Int, Int> = live ?: if (running && !restoringPhone) previous else defaultSize()
 
     fun followSize(width: Int, height: Int, controlsBelow: Boolean = false, scale: Float = 1f): Pair<Int, Int>? =
         if (width <= 0 || height <= 0 ||

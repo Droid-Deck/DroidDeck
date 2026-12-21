@@ -54,6 +54,16 @@ class MonitorResolutionTest {
         assertEquals(720 to 1720, SessionDisplay.externalMonitorSize(1440 to 3440, 720 to 1720, null, "720p"))
     }
 
+    @Test fun returningToPhoneWithAnUndersizedSurfaceDoesNotRetainMonitorSize() {
+        val previous = 2580 to 1080
+        val phone = 1280 to 720
+        val unavailable = SessionDisplay.followSize(640, 360)
+        assertNull(unavailable)
+        assertEquals(phone, SessionDisplay.attachedOutputSize(unavailable, previous, true, true) { phone })
+        assertEquals(previous, SessionDisplay.attachedOutputSize(unavailable, previous, true, false) { phone })
+        assertEquals(640 to 480, SessionDisplay.attachedOutputSize(640 to 480, previous, true, true) { phone })
+    }
+
     @Test fun identicalFriendlyNamesDoNotCollapseDistinctProductsOrModeInventories() {
         val name = "HDMI Screen"
         val modes = listOf(3440 to 1440, 1920 to 1080)

@@ -1,5 +1,7 @@
 package com.droiddeck.launcher.ui
 
+import com.droiddeck.launcher.session.SessionDisplay
+
 import android.hardware.display.DisplayManager
 import android.hardware.input.InputManager
 import android.view.Display
@@ -219,8 +221,8 @@ class SessionSecondScreenTest {
                 SessionDrawer(true, SessionDrawerPage.DISPLAY, false, {},
                     actions(true, listOf(SecondScreenDisplay(2, "Monitor")), gameSwap = true,
                         monitorSize = 3440 to 1440, monitorResolution = resolution,
-                        monitorFollowChoice = "follow/2", monitorFollowSize = 860 to 360,
-                        onMonitorResolution = { resolution = it }))
+                        monitorUsesDefault = resolution == "follow/2", monitorDefaultSize = 860 to 360,
+                        onMonitorResolution = { resolution = if (it == SessionDisplay.MONITOR_DEFAULT) "follow/2" else it }))
             }
         }
         compose.openSection("display-second")
@@ -232,6 +234,30 @@ class SessionSecondScreenTest {
         compose.onNodeWithTag("setting-monitor-resolution").assert(hasText(inherited))
     }
 
+    @Test fun fixedMonitorDefaultClearsTheOverrideRatherThanPinningTheInheritedPreset() {
+        SessionState.mode = SessionService.MODE_STEAM
+        var override by mutableStateOf<String?>("1080p")
+        var inherited by mutableStateOf("720p")
+        compose.setContent {
+            DroidDeckTheme {
+                SessionDrawer(true, SessionDrawerPage.DISPLAY, false, {},
+                    actions(true, listOf(SecondScreenDisplay(2, "Monitor")), gameSwap = true,
+                        monitorSize = 3440 to 1440, monitorResolution = override ?: inherited,
+                        monitorUsesDefault = override == null,
+                        monitorDefaultSize = SessionDisplay.resolveChoice(3440 to 1440, inherited,
+                            shape = com.droiddeck.launcher.session.SessionPrefs.SHAPE_EXACT),
+                        onMonitorResolution = { override = it.takeUnless { it == SessionDisplay.MONITOR_DEFAULT } }))
+            }
+        }
+        compose.openSection("display-second")
+        val label = context.getString(R.string.game_settings_default)
+        compose.onNodeWithTag("setting-monitor-resolution").performScrollTo().assert(hasText("2580×1080")).performClick()
+        compose.onNodeWithText("$label (1720×720)").performClick()
+        assertEquals(null, override)
+        inherited = "900p"
+        compose.onNodeWithTag("setting-monitor-resolution").assert(hasText("$label (2150×900)"))
+    }
+
     @Test fun monitorCannotClearOverrideWhenFollowSurfaceIsTooSmall() {
         SessionState.mode = SessionService.MODE_STEAM
         val picks = mutableListOf<String>()
@@ -240,7 +266,7 @@ class SessionSecondScreenTest {
                 SessionDrawer(true, SessionDrawerPage.DISPLAY, false, {},
                     actions(true, listOf(SecondScreenDisplay(2, "Monitor")), gameSwap = true,
                         monitorSize = 3440 to 1440, monitorResolution = "1080p",
-                        monitorFollowChoice = "follow/2", onMonitorResolution = { picks += it }))
+                        monitorDefaultSize = null, onMonitorResolution = { picks += it }))
             }
         }
         compose.openSection("display-second")
@@ -584,7 +610,7 @@ class SessionSecondScreenTest {
         picturePosition: String = "center", onPicturePosition: (String) -> Unit = {},
         controller: ControllerPrefs.Settings? = null, onOpacity: (Int) -> Unit = {},
         monitorSize: Pair<Int, Int>? = null, monitorResolution: String = "720p",
-        monitorFollowChoice: String? = null, monitorFollowSize: Pair<Int, Int>? = null, onMonitorResolution: (String) -> Unit = {},
+        monitorUsesDefault: Boolean = false, monitorDefaultSize: Pair<Int, Int>? = null, onMonitorResolution: (String) -> Unit = {},
         select: (SecondScreenMode) -> Unit = {}) =
         DrawerActions(steam = steam, desktop = desktop, direct = direct, onInputSelection = onInputSelection,
             picturePosition = picturePosition, onPicturePosition = onPicturePosition,
@@ -595,8 +621,8 @@ class SessionSecondScreenTest {
             suspendPolicy = "auto", backActionsInverted = false,
             touchMode = "auto", touchAuto = "trackpad", fexPreset = "default",
             secondScreenMode = mode, secondScreenDisplays = displays, selectedSecondScreenDisplay = 1, gameSwapAvailable = gameSwap,
-            monitorSize = monitorSize, monitorResolution = monitorResolution, monitorFollowChoice = monitorFollowChoice,
-            monitorFollowSize = monitorFollowSize, onMonitorResolution = onMonitorResolution,
+            monitorSize = monitorSize, monitorResolution = monitorResolution, monitorUsesDefault = monitorUsesDefault,
+            monitorDefaultSize = monitorDefaultSize, onMonitorResolution = onMonitorResolution,
             onHud = {}, onFrameGenPick = {}, onKeyboard = {}, onHardwareKeyboard = {},
             onSteamMenu = null, onQam = null, onOsc = {}, onSuspendPolicy = {}, onBackActionsInverted = {},
             onTouch = {}, onFexPreset = {}, onSecondScreenMode = select, onSecondScreenDisplay = {},
