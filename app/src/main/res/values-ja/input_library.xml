@@ -128,4 +128,6 @@
     <string name="input_diagonal_neighbors">隣接する方向</string>
     <string name="input_imported_keys_hint">以前の画面キーは下のインポート済みプロファイルとして保存されています。1 つ選んで使用または編集します。現在のプロファイル選択は保持されています。</string>
     <string name="input_import_failed">以前の画面キーは自動でインポートできませんでした。元の設定は保持されています。</string>
+    <string name="input_adaptive_capture">適応タッチ領域</string>
+    <string name="input_library_recovery_saved">以前のコントローラー設定は復元用のコピーに保存されました。現在のプロファイルはそのまま編集できます。</string>
 </resources>

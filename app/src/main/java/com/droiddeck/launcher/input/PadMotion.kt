@@ -99,7 +99,7 @@ class PadMotion(private val context: Context, private val rotation: () -> Int) :
             if (activePlan.active) sensors?.unregisterListener(this)
             if (droppedGyro) gyro.fill(0)
             if (droppedAccel) accel.fill(0)
-            if (droppedGyro || droppedAccel) publish()
+            if (droppedGyro || droppedAccel) publish(sampling = false)
             turnAt = 0L
             setWorkerPriority(desired.highPriority)
             val targets = buildList {
@@ -140,14 +140,14 @@ class PadMotion(private val context: Context, private val rotation: () -> Int) :
         currentPriority = target
     }
 
-    private fun publish() {
-        FakeInputWriter.writeMotion(SLOT, accel, gyro)
+    private fun publish(sampling: Boolean) {
+        FakeInputWriter.writeMotion(SLOT, accel, gyro, sampling)
         SteamTouchDevice.current?.setMotion(accel, gyro)
     }
 
     private fun still() {
         gyro.fill(0)
-        publish()
+        publish(sampling = false)
     }
 
     override fun onSensorChanged(event: SensorEvent) {
@@ -176,7 +176,7 @@ class PadMotion(private val context: Context, private val rotation: () -> Int) :
         target[0] = counts(x * scale)
         target[1] = counts(-z * scale)
         target[2] = counts(y * scale)
-        publish()
+        publish(sampling = true)
     }
 
     override fun onAccuracyChanged(sensor: Sensor?, accuracy: Int) = Unit

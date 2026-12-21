@@ -39,7 +39,14 @@ DroidDeck. While the id is `0` the setting is hidden. To set it up:
    `DiscordPresence` tag), enable the Discord Social SDK for the application in the
    portal.
 
+The activity carries `name: "DroidDeck"`. Without it the Discord app fills in "Game",
+and that is what the profile card shows as its title.
+
 ## Testing
+
+Presence only shows when the Discord account has **Settings > Content & Social >
+Activity Sharing > Share my activity** on. With it off, Discord accepts every
+`SET_ACTIVITY` and shows nothing, not even on the user's own profile.
 
 Turn the setting on, start a Steam session and open a game. Discord on another device
 (or the same account on desktop) shows the status. `adb logcat -s DiscordPresence`

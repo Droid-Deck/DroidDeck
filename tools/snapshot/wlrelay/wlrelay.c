@@ -241,6 +241,15 @@ static void release_obj(struct conn *k, struct obj *o) {
   drop_obj(k, o);
 }
 
+static uint64_t fd_dmabuf_identity(int fd) {
+  struct stat st;
+  char path[64], link[64];
+  snprintf(path, sizeof(path), "/proc/self/fd/%d", fd);
+  ssize_t n = readlink(path, link, sizeof(link));
+  if (n < 8 || memcmp(link, "/dmabuf:", 8) || fstat(fd, &st) != 0) return 0;
+  return dmabuf_identity((uint64_t)st.st_ino);
+}
+
 static struct rec *rec_add(struct conn *k, struct obj *target, uint16_t opcode, char policy, const uint32_t *words,
                            size_t nwords, const int *fds, int nfds) {
   struct rec *r = xcalloc(1, sizeof(*r));
@@ -252,11 +261,7 @@ static struct rec *rec_add(struct conn *k, struct obj *target, uint16_t opcode, 
   r->nwords = nwords;
   for (int i = 0; i < nfds && i < MAX_REC_FDS; i++) {
     r->fds[i] = fcntl(fds[i], F_DUPFD_CLOEXEC, 64);
-    struct stat st;
-    char path[64], link[64];
-    snprintf(path, sizeof(path), "/proc/self/fd/%d", fds[i]);
-    ssize_t n = readlink(path, link, sizeof(link) - 1);
-    if (n > 0 && !strncmp(link, "/dmabuf:", 8) && fstat(fds[i], &st) == 0) r->inos[i] = dmabuf_identity((uint64_t)st.st_ino);
+    r->inos[i] = fd_dmabuf_identity(fds[i]);
     r->nfds++;
   }
   r->prev = k->head.prev;
@@ -1020,7 +1025,9 @@ static int replay(struct conn *k) {
     }
     if (ok && r->nfds) {
       for (int i = 0; i < r->nfds; i++) {
-        if (!r->inos[i]) continue;
+        // Only a restore replaces the live descriptor with a placeholder. A compositor
+        // reconnect can reuse it even though the broker still indexes it by the old inode.
+        if (!r->inos[i] || fd_dmabuf_identity(r->fds[i]) == r->inos[i]) continue;
         int nfd = broker_ask(r->inos[i]);
         if (nfd < 0) {
           say("no new dma-buf for %llu", (unsigned long long)r->inos[i]);
@@ -1057,6 +1064,14 @@ static int replay(struct conn *k) {
     say("reconnect: no answer from the compositor after %d requests", sent);
     return replay_failed(k);
   }
+  // A retry still asks this broker for the saved identities. Only after the round trip
+  // can the next checkpoint use the same buffer identities as the running clients.
+  for (struct rec *r = k->head.next; r != &k->head; r = r->next)
+    for (int i = 0; i < r->nfds; i++)
+      if (r->inos[i]) {
+        uint64_t ino = fd_dmabuf_identity(r->fds[i]);
+        if (ino) r->inos[i] = ino;
+      }
   k->replaying = 0;
   for (int i = 0; i < k->nfocus; i++) {
     on_event(k, k->focus[i], (k->focus[i][1] >> 16) / 4, NULL, 0);
