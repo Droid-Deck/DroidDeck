@@ -2443,7 +2443,16 @@ def bionic_replay_env(env, tool):
             continue
         if name == "XDG_CACHE_HOME" or name.startswith(REPLAY_ENV_PREFIXES):
             return unsupported
-    return {"DD_REPLAY_BIONIC": tool.name, **{k: v for k, v in replay_env(env).items() if k in BIONIC_REPLAY_KEYS}}
+    values = {k: v for k, v in replay_env(env).items() if k in BIONIC_REPLAY_KEYS}
+    if "FD_DEV_FEATURES" in values and "FD_DEV_FEATURES" not in names:
+        # Older Bionic tools only keep this hint when explicitly set in Game Environment.
+        try:
+            with (tool / "bionic/launch.sh").open("rb") as launcher:
+                if b"|FD_DEV_FEATURES|" not in launcher.read(16384):
+                    del values["FD_DEV_FEATURES"]
+        except OSError:
+            return unsupported
+    return {"DD_REPLAY_BIONIC": tool.name, **values}
 
 
 def record_replay_env(env, proton=""):

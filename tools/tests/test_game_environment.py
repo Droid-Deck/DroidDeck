@@ -931,11 +931,11 @@ class EgoCorePlanTest(unittest.TestCase):
 
 
 class ReplayEnvRecordTest(unittest.TestCase):
-    def bionic(self, root, config=None, **overrides):
+    def bionic(self, root, config=None, launcher="", **overrides):
         name = "DroidDeck-Bionic-19.1-r1"
         tool = root / "compatibilitytools.d" / name
         (tool / "bionic").mkdir(parents=True)
-        (tool / "bionic/launch.sh").touch()
+        (tool / "bionic/launch.sh").write_text(launcher)
         shader = root / "steamapps/shadercache/42"
         shader.mkdir(parents=True)
         home = root / "steamapps/compatdata/42"
@@ -962,6 +962,15 @@ class ReplayEnvRecordTest(unittest.TestCase):
             text = self.bionic(Path(tmp), {"games": {"42": features}}, **features)
             self.assertEqual(text, "DD_REPLAY_BIONIC=DroidDeck-Bionic-19.1-r1\n"
                                    "FD_DEV_FEATURES=enable_tp_ubwc_flag_hint=1\nTU_DEBUG=sysmem\n")
+
+    def test_bionic_automatic_driver_features_follow_the_installed_launcher(self):
+        current = (BIN.parents[4] / "bionic-runtime/tool/launch.sh").read_text()
+        legacy = current.replace("|FD_DEV_FEATURES|", "|")
+        for launcher, kept in ((current, True), (legacy, False)):
+            with self.subTest(kept=kept), tempfile.TemporaryDirectory() as tmp:
+                text = self.bionic(Path(tmp), launcher=launcher, FD_DEV_FEATURES="enable_tp_ubwc_flag_hint=1")
+                self.assertEqual("FD_DEV_FEATURES=enable_tp_ubwc_flag_hint=1\n" in text, kept)
+                self.assertIn("TU_DEBUG=sysmem\n", text)
 
     def test_bionic_does_not_redirect_custom_or_disabled_caches(self):
         for setting, value in [("MESA_SHADER_CACHE_DISABLE", "true"), ("MESA_DISK_CACHE_SINGLE_FILE", "1"),
