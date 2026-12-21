@@ -392,6 +392,15 @@ class AddedGamesRemoveTest {
         assertEquals(uePopulated.path, uePopRes.added.single().folder.path)
         assertEquals(projectExe.path, uePopRes.added.single().exe.path)
 
+        // Ordinary GAME_PARTS folder preserves root-relative game-name ranking (Atlas.exe beats 7za.exe)
+        val atlas = tmp.newFolder("Atlas")
+        File(atlas, "bin/7za.exe").apply { parentFile!!.mkdirs() }.writeText("zip")
+        val atlasExe = File(atlas, "bin/Atlas.exe").apply { parentFile!!.mkdirs() }
+        atlasExe.writeText("game")
+        val atlasRes = AddedGames.addFolder(app, atlas)
+        assertEquals(listOf("Atlas"), atlasRes.added.map { it.name })
+        assertEquals(atlasExe.path, atlasRes.added.single().exe.path)
+
         // Unreal layout with >WALK_BUDGET dirs under Engine/Content still adds the game with Project.exe
         val ueHuge = tmp.newFolder("UeHugeEngine")
         val contentDir = File(ueHuge, "Engine/Content").apply { mkdirs() }
@@ -402,5 +411,28 @@ class AddedGamesRemoveTest {
         assertEquals(listOf("UeHugeEngine"), ueHugeRes.added.map { it.name })
         assertEquals(ueHuge.path, ueHugeRes.added.single().folder.path)
         assertEquals(hugeExe.path, ueHugeRes.added.single().exe.path)
+
+        // Restoring a removed Unreal game under storage preserves Project.exe across both addFolder and scan(), while saved override wins
+        val ueStorage = tmp.newFolder("UeStorage")
+        val ueRemoved = File(ueStorage, "UeRemoved").apply { mkdirs() }
+        val engineHelper = File(ueRemoved, "Engine/Binaries/Win64/UnrealCEFSubProcess.exe").apply { parentFile!!.mkdirs() }
+        engineHelper.writeText("cef")
+        val ueRemovedExe = File(ueRemoved, "Project/Binaries/Win64/Project.exe").apply { parentFile!!.mkdirs() }
+        ueRemovedExe.writeText("game")
+        SessionPrefs.setGameStorage(app, ueStorage.path, "UeStorage")
+        SessionPrefs.setAddedGameRemoved(app, ueRemoved.path, true)
+
+        val restoredUe = AddedGames.addFolder(app, ueRemoved)
+        assertEquals(listOf("UeRemoved"), restoredUe.added.map { it.name })
+        assertEquals(ueRemovedExe.path, restoredUe.added.single().exe.path)
+        val scannedUe = AddedGames.scan(app).first { it.folder.path == ueRemoved.path }
+        assertEquals(ueRemovedExe.path, scannedUe.exe.path)
+
+        // Explicit user override in addedGameExe still takes precedence when restoring
+        AddedGames.remove(app, ueRemoved)
+        SessionPrefs.setAddedGameExe(app, ueRemoved.path, engineHelper.path)
+        val overridden = AddedGames.addFolder(app, ueRemoved)
+        assertEquals(engineHelper.path, overridden.added.single().exe.path)
+        assertEquals(engineHelper.path, AddedGames.scan(app).first { it.folder.path == ueRemoved.path }.exe.path)
     }
 }
