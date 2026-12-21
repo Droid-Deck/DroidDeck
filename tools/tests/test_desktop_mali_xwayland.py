@@ -1,6 +1,7 @@
 import json
 from pathlib import Path
 import socket
+import shlex
 import subprocess
 import tempfile
 import threading
@@ -15,7 +16,7 @@ BRIDGE = "/usr/local/share/vkbridge/droidbridge_icd.json"
 
 class MaliXwaylandTest(unittest.TestCase):
     def setUp(self):
-        tmp = tempfile.TemporaryDirectory()
+        tmp = tempfile.TemporaryDirectory(prefix="dd mali ")
         self.addCleanup(tmp.cleanup)
         self.root = Path(tmp.name)
         self.env = dict(PATH=f"{self.root}:/usr/bin:/bin", XDG_RUNTIME_DIR=tmp.name,
@@ -47,15 +48,15 @@ printf 'driverID = DRIVER_ID_%s\\ndeviceName = %s\\ndriverInfo = %s\\n' "$id" "$
             path = runtime / name
             path.parent.mkdir(parents=True, exist_ok=True)
             path.touch()
-        mesa = self.script("droiddeck-kwin-mesa").replace("/usr/local/lib/droiddeck-x11-mesa-26.0.8", str(runtime))
+        mesa = self.script("droiddeck-kwin-mesa").replace("/usr/local/lib/droiddeck-x11-mesa-26.0.8", shlex.quote(str(runtime)))
         self.mesa = self.program("mesa-helper", mesa)
-        route = self.script("droiddeck-xwayland-redraw").replace("/dev/mali0", str(self.root / "mali0"))
-        route = route.replace("/dev/dri/renderD", str(self.root / "renderD"))
-        route = route.replace("/usr/bin/vulkaninfo --summary", f"{self.root}/vulkaninfo --summary")
-        route = route.replace("/usr/local/libexec/droiddeck-panvk-x11/Xwayland", str(self.private))
+        route = self.script("droiddeck-xwayland-redraw").replace("/dev/mali0", shlex.quote(str(self.root / "mali0")))
+        route = route.replace("/dev/dri/renderD", shlex.quote(str(self.root / "renderD")))
+        route = route.replace("/usr/bin/vulkaninfo --summary", f"{shlex.quote(str(self.root / 'vulkaninfo'))} --summary")
+        route = route.replace("/usr/local/libexec/droiddeck-panvk-x11/Xwayland", shlex.quote(str(self.private)))
         self.wrapper = self.program("path-wrapper", "exit 0")
-        route = route.replace("/usr/local/libexec/droiddeck-kwin/Xwayland", str(self.wrapper))
-        self.route = self.program("route", route.replace("/usr/local/bin/droiddeck-kwin-mesa", str(self.mesa)))
+        route = route.replace("/usr/local/libexec/droiddeck-kwin/Xwayland", shlex.quote(str(self.wrapper)))
+        self.route = self.program("route", route.replace("/usr/local/bin/droiddeck-kwin-mesa", shlex.quote(str(self.mesa))))
 
     def script(self, name):
         return (HELPERS / name).read_text()
@@ -95,11 +96,11 @@ printf 'driverID = DRIVER_ID_%s\\ndeviceName = %s\\ndriverInfo = %s\\n' "$id" "$
     def run_desktop(self, **settings):
         start = DESKTOP.index("  mkdir -p /run/droiddeck/kwin")
         end = DESKTOP.index("\nfi", start)
-        block = DESKTOP[start:end].replace("/run/droiddeck/kwin", str(self.root / "bin"))
-        block = block.replace("/usr/local/bin/droiddeck-xwayland-redraw", str(self.route))
+        block = DESKTOP[start:end].replace("/run/droiddeck/kwin", shlex.quote(str(self.root / "bin")))
+        block = block.replace("/usr/local/bin/droiddeck-xwayland-redraw", shlex.quote(str(self.route)))
         helper = self.script("droiddeck-kwin-vulkan").replace("timeout 8 /usr/bin/vulkaninfo",
-                                                            f"timeout 8 {self.root}/vulkaninfo")
-        block = block.replace("/usr/local/bin/droiddeck-kwin-vulkan", str(self.program("standard", helper)))
+                                                            f"timeout 8 {shlex.quote(str(self.root / 'vulkaninfo'))}")
+        block = block.replace("/usr/local/bin/droiddeck-kwin-vulkan", shlex.quote(str(self.program("standard", helper))))
         output = subprocess.check_output(
             ["bash", "-eu", "-c", block + '\nprintf "%s\\n" "$VK_DRIVER_FILES" "${VKBRIDGE_SOCKET:-unset}"'],
             env=self.env | settings, text=True, timeout=10)
@@ -141,17 +142,17 @@ printf 'driverID = DRIVER_ID_%s\\ndeviceName = %s\\ndriverInfo = %s\\n' "$id" "$
         bridge.touch()
         smoke = self.program("smoke", '''printf '%s\n' "$VK_DRIVER_FILES" "$VK_ICD_FILENAMES" "$1" >> "$SMOKE_LOG"
 exit "${SMOKE_STATUS:-0}"''')
-        selector = self.route.read_text().replace(BRIDGE, str(bridge))
-        selector = selector.replace("/usr/local/bin/droiddeck-vkbridge-smoke", str(smoke))
+        selector = self.route.read_text().replace(BRIDGE, shlex.quote(str(bridge)))
+        selector = selector.replace("/usr/local/bin/droiddeck-vkbridge-smoke", shlex.quote(str(smoke)))
         selector = self.program("bottom-selector", selector)
         start = DESKTOP.index("  mkdir -p /run/droiddeck/kwin")
         block = DESKTOP[start:DESKTOP.index("\nfi", start)]
-        block = block.replace("/run/droiddeck/kwin", str(self.root / "kwin"))
-        block = block.replace("/usr/local/bin/droiddeck-xwayland-redraw", str(selector))
+        block = block.replace("/run/droiddeck/kwin", shlex.quote(str(self.root / "kwin")))
+        block = block.replace("/usr/local/bin/droiddeck-xwayland-redraw", shlex.quote(str(selector)))
         desktop = self.program("desktop", "#!/bin/bash\n" + block +
                                '\nprintf "%s\\n" "${VK_DRIVER_FILES:-unset}" "$VK_ICD_FILENAMES" "${VKBRIDGE_SOCKET:-unset}"\n')
         launcher = self.program("bottom-desktop", self.script("droiddeck-bottom-desktop").replace(
-            "/usr/local/bin/droiddeck-desktop", str(desktop)))
+            "/usr/local/bin/droiddeck-desktop", shlex.quote(str(desktop))))
         self.program("wayland-info", "exit 0")
         self.program("pgrep", "exit 0")
         self.program("renice", "exit 0")
@@ -210,7 +211,7 @@ exit "${SMOKE_STATUS:-0}"''')
         start = session.index('step "vkbridge self-test"')
         block = session[start:session.index("      dd_vkb_why=", start)]
         smoke = self.program("top-smoke", 'echo "probe result $STATUS"; exit "$STATUS"')
-        block = block.replace("/usr/local/bin/droiddeck-vkbridge-smoke", str(smoke))
+        block = block.replace("/usr/local/bin/droiddeck-vkbridge-smoke", shlex.quote(str(smoke)))
         marker = self.root / "vkbridge-smoke-passed"
         for status in ("0", "1"):
             with self.subTest(status=status):
@@ -247,9 +248,9 @@ exit "${SMOKE_STATUS:-0}"''')
         self.private = self.program("private-Xwayland", 'printf "private %s\\n" "$DD_XWAYLAND_PANVK_PRESENT"; printf "%s\\n" "$@"')
         self.program("readlink", 'echo "$PARENT"')
         launcher = self.program("launch", 'exec "$@"')
-        wrapper = self.script("droiddeck-xwayland").replace("/usr/bin/Xwayland", str(stock))
-        wrapper = wrapper.replace("/usr/local/libexec/droiddeck-panvk-x11/Xwayland", str(self.private))
-        path = self.program("wrapper", wrapper.replace("/usr/local/bin/droiddeck-kwin-mesa", str(launcher)))
+        wrapper = self.script("droiddeck-xwayland").replace("/usr/bin/Xwayland", shlex.quote(str(stock)))
+        wrapper = wrapper.replace("/usr/local/libexec/droiddeck-panvk-x11/Xwayland", shlex.quote(str(self.private)))
+        path = self.program("wrapper", wrapper.replace("/usr/local/bin/droiddeck-kwin-mesa", shlex.quote(str(launcher))))
         env = self.env | dict(PARENT="/data/test/linuxfs/usr/bin/kwin_wayland", DD_XWAYLAND_PANVK_ROUTE="1")
         for args, changed, expected in [
             ([":1", "-rootless", "-wm", "4"], {}, "private 1"),
