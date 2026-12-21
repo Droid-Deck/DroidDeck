@@ -1,0 +1,59 @@
+diff --git a/cli/fossilize_replay.cpp b/cli/fossilize_replay.cpp
+index cdb0255..cc5ef28 100644
+--- a/cli/fossilize_replay.cpp
++++ b/cli/fossilize_replay.cpp
+@@ -4293,6 +4293,44 @@ static void populate_blob_hash_set(std::unordered_set<Hash> &hashes, ResourceTag
+ 		hashes.insert(h);
+ }
+ 
++// The first application record creates the replay device. Steam's download can
++// contain unrelated profiles whose hashes sort before the game's recording.
++static void prefer_recorded_application(DatabaseInterface &resolver, const vector<const char *> &databases,
++                                        vector<Hash> &hashes)
++{
++	if (hashes.size() < 2 || !resolver.has_sub_databases())
++		return;
++
++	auto selected = hashes.end();
++	for (size_t i = 0; i < databases.size(); i++)
++	{
++		const char *prefix = "steamapprun_pipeline_cache.";
++		if (Path::basename(databases[i]).find(prefix) != 0 &&
++		    Path::basename(Path::basedir(databases[i])).find(prefix) != 0)
++			continue;
++
++		// Concurrent databases reserve index zero for the optional base path.
++		auto *db = resolver.get_sub_database(unsigned(i + 1));
++		size_t count = 0;
++		if (!db || !db->get_hash_list_for_resource_tag(RESOURCE_APPLICATION_INFO, &count, nullptr))
++			return;
++		if (count == 0)
++			continue;
++
++		Hash hash;
++		if (count != 1 || !db->get_hash_list_for_resource_tag(RESOURCE_APPLICATION_INFO, &count, &hash))
++			return;
++		if (selected != hashes.end() && *selected != hash)
++			return;
++		selected = std::find(hashes.begin(), hashes.end(), hash);
++		if (selected == hashes.end())
++			return;
++	}
++
++	if (selected != hashes.end())
++		std::iter_swap(hashes.begin(), selected);
++}
++
+ static int run_normal_process(ThreadedReplayer &replayer, const vector<const char *> &databases,
+                               const char *whitelist, uint32_t whitelist_mask,
+                               intptr_t metadata_handle)
+@@ -4425,6 +4463,9 @@ static int run_normal_process(ThreadedReplayer &replayer, const vector<const cha
+ 			return EXIT_FAILURE;
+ 		}
+ 
++		if (tag == RESOURCE_APPLICATION_INFO)
++			prefer_recorded_application(*resolver, databases, resource_hashes);
++
+ 		auto &per_thread_data = replayer.get_per_thread_data();
+ 		per_thread_data.expected_tag = tag;
+ 

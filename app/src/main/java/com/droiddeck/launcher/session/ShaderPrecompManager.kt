@@ -254,8 +254,13 @@ object ShaderPrecompManager {
     )
 
     internal fun stamp(driver: Driver, env: Map<String, String>, shaderDir: File, archives: List<File>): String {
+        val recording = "steamapprun_pipeline_cache."
+        val mixed = archives.size > 1 && archives.any {
+            it.name.startsWith(recording) || it.parentFile?.name?.startsWith(recording) == true
+        }
         val text = buildString {
             append(STAMP_FORMAT).append('\n')
+            if (mixed) append("recorded-profile-1\n")
             append(driver.id).append('\n')
             env.filterKeys { it !in DRIVER_KEYS }.toSortedMap().forEach { (k, v) -> append(k).append('=').append(v).append('\n') }
         }
