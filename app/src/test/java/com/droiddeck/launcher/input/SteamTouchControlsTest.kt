@@ -118,8 +118,6 @@ class SteamTouchControlsTest {
         view.dispatchWindowVisibilityChanged(View.GONE)
         assertFalse(shadowSensors.hasListener(listener))
 
-        shadowOf(Looper.getMainLooper()).idle()
-
         view.dispatchWindowVisibilityChanged(View.VISIBLE)
         shadowOf(Looper.getMainLooper()).idle()
         assertTrue(shadowSensors.hasListener(listener))
@@ -188,7 +186,7 @@ class SteamTouchControlsTest {
         configField.set(view, SteamTouchConfig.Config(null, "stale", null, emptyMap()))
         view.visibility = View.GONE
         val gate = java.util.concurrent.CountDownLatch(1)
-        loader.execute { gate.await(2, java.util.concurrent.TimeUnit.SECONDS) }
+        loader.execute { gate.await() }
         try {
             view.visibility = View.VISIBLE
             shadowOf(Looper.getMainLooper()).idle()
