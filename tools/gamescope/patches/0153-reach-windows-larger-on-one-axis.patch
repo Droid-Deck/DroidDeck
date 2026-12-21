@@ -1,0 +1,77 @@
+diff --git a/src/screen_fit.h b/src/screen_fit.h
+new file mode 100644
+index 0000000..10712bd
+--- /dev/null
++++ b/src/screen_fit.h
+@@ -0,0 +1,21 @@
++#pragma once
++
++#include <algorithm>
++
++struct screen_fit_t
++{
++	int width, height;
++	bool fits;
++};
++
++static inline screen_fit_t screen_fit( int x, int y, int w, int h, int base_w, int base_h, bool single_axis )
++{
++	const bool plausible = w <= 8192 && h <= 8192;
++	const bool larger = w > base_w || h > base_h;
++	const bool covers = x == 0 && y == 0 && w >= base_w && h >= base_h;
++	if ( !larger )
++		return { base_w, base_h, true };
++	if ( !plausible || !( covers || single_axis ) )
++		return { 0, 0, false };
++	return { std::max( w, base_w ), std::max( h, base_h ), false };
++}
+diff --git a/src/steamcompmgr.cpp b/src/steamcompmgr.cpp
+index 0bbe9aa..c38b451 100644
+--- a/src/steamcompmgr.cpp
++++ b/src/steamcompmgr.cpp
+@@ -87,6 +87,7 @@
+ #include "rendervulkan.hpp"
+ #include "steamcompmgr.hpp"
+ #include "focus_placement.h"
++#include "screen_fit.h"
+ #include "mangoapp_config.h"
+ #include "vblankmanager.hpp"
+ #include "log.hpp"
+@@ -5094,22 +5095,22 @@ fit_root_to_focus_window( xwayland_ctx_t *ctx )
+ 	const int nWindowHeight = bGame ? w->xwayland().a.height : 0;
+ 	const int nBaseWidth = ctx->nFitRestoreWidth ? ctx->nFitRestoreWidth : ctx->root_width;
+ 	const int nBaseHeight = ctx->nFitRestoreWidth ? ctx->nFitRestoreHeight : ctx->root_height;
+-	const bool bCoversBase = nWindowX == 0 && nWindowY == 0 && nWindowWidth >= nBaseWidth && nWindowHeight >= nBaseHeight;
+-	const bool bPlausible = nWindowWidth <= 8192 && nWindowHeight <= 8192;
++	const bool bDesktopApp = bGame && !win_has_game_id( w ) && !win_is_override_redirect( w );
++	const screen_fit_t fit = screen_fit( nWindowX, nWindowY, nWindowWidth, nWindowHeight, nBaseWidth, nBaseHeight, bDesktopApp );
+ 
+ 	int nWidth = 0;
+ 	int nHeight = 0;
+-	if ( bGame && bCoversBase && bPlausible && ( nWindowWidth > nBaseWidth || nWindowHeight > nBaseHeight ) )
++	if ( bGame && !fit.fits && fit.width )
+ 	{
+ 		if ( !ctx->nFitRestoreWidth )
+ 		{
+ 			ctx->nFitRestoreWidth = ctx->root_width;
+ 			ctx->nFitRestoreHeight = ctx->root_height;
+ 		}
+-		nWidth = nWindowWidth;
+-		nHeight = nWindowHeight;
++		nWidth = fit.width;
++		nHeight = fit.height;
+ 	}
+-	else if ( ctx->nFitRestoreWidth && nWindowWidth <= ctx->nFitRestoreWidth && nWindowHeight <= ctx->nFitRestoreHeight )
++	else if ( ctx->nFitRestoreWidth && fit.fits )
+ 	{
+ 		nWidth = ctx->nFitRestoreWidth;
+ 		nHeight = ctx->nFitRestoreHeight;
+@@ -5438,7 +5439,7 @@ void xwayland_ctx_t::DetermineAndApplyFocus( const std::vector< steamcompmgr_win
+ 	// middle reachable. Override redirect windows sit where the client wants
+ 	// them, and the cached geometry can trail a granted move, so read live.
+ 	XWindowAttributes placeAttr;
+-	if ( !w->placed && !bDragging && !win_is_override_redirect( w ) &&
++	if ( !ctx->bFitPending && !w->placed && !bDragging && !win_is_override_redirect( w ) &&
+ 	     XGetWindowAttributes( ctx->dpy, w->xwayland().id, &placeAttr ) )
+ 	{
+ 		const focus_placement_t place = focus_placement( placeAttr.x, placeAttr.y, placeAttr.width, placeAttr.height, ctx->root_width, ctx->root_height );
