@@ -949,6 +949,19 @@ static void probe_exec_file(const char *path, struct exec_probe *p) {
     close(fd);
 }
 
+// Whether exec.c starts the file at `path` (relative to dirfd) without its exec bit: a dynamic program
+// it hands to ld.so, or a "#!" script it hands to its interpreter (faccessat)
+static int runs_without_exec_bit(int dirfd, const char *path) {
+    char buf[PATH_MAX];
+    if (path[0] != '/' && dirfd != AT_FDCWD) {
+        if (snprintf(buf, sizeof(buf), "/proc/self/fd/%d/%s", dirfd, path) >= (int)sizeof(buf)) return 0;
+        path = buf;
+    }
+    struct exec_probe p;
+    probe_exec_file(path, &p);
+    return (p.is_elf && p.is_dynamic && !p.android_interp) || (!p.is_elf && p.n >= 2 && p.hdr[0] == '#' && p.hdr[1] == '!');
+}
+
 static int is_ld_linux(const char *path) {
     if (!path) return 0;
     const char *base = strrchr(path, '/');

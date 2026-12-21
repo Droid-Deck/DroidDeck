@@ -638,7 +638,7 @@ class NativeHookMountTest(unittest.TestCase):
         card = Path(self.tmp.name) / "policy-card"
         (card / "bin").mkdir(parents=True)
         (card / "new").mkdir()
-        (card / "bin/tool").write_text("tool")
+        (card / "bin/tool").write_text("#!/bin/sh\n")
         (card / "bin/discard").touch()
         (card / "new/replacement").touch()
         binds = f"{card}:/mnt/card|{self.library}:/mnt/card/bin/runtime"

@@ -91,12 +91,50 @@ __attribute__((constructor(102))) static void find_translator_files(void) {
     if (g_kept_fd_count == 0) g_no_translator = 1;
 }
 
-int chown(const char *pathname, uid_t owner, gid_t group) { (void)pathname; (void)owner; (void)group; return 0; }
-int fchown(int fd, uid_t owner, gid_t group) { (void)fd; (void)owner; (void)group; return 0; }
-int lchown(const char *pathname, uid_t owner, gid_t group) { (void)pathname; (void)owner; (void)group; return 0; }
+// The file must be there, and an owner the stat() family already shows is no change. In app user
+// mode the kernel decides the rest, as for any user. As root, any other owner is taken as set and is
+// not kept: no app may give a file to another user (that needs CAP_CHOWN), and dpkg stops at the first
+// file whose owner it cannot set.
+static int chown_at(int dirfd, const char *pathname, uid_t owner, gid_t group, int flags) {
+    char buf[PATH_MAX];
+    const char *target = pathname;
+    if (pathname && pathname[0] == '/') target = rewrite_path(pathname, buf, sizeof(buf));
+    struct stat st;
+    if (call_orig_syscall(SYS_newfstatat, (unsigned long)dirfd, (unsigned long)(target ? target : ""), (unsigned long)&st,
+                          (unsigned long)(flags & (AT_SYMLINK_NOFOLLOW | AT_EMPTY_PATH)), 0, 0) != 0)
+        return -1;
+    uid_t uid = st.st_uid;
+    gid_t gid = st.st_gid;
+    present_owner_as_root(&uid, &gid);
+    if ((owner == (uid_t)-1 || owner == uid) && (group == (gid_t)-1 || group == gid)) return 0;
+    if (app_user_mode())
+        return (int)call_orig_syscall(SYS_fchownat, (unsigned long)dirfd, (unsigned long)(target ? target : ""), owner, group,
+                                      (unsigned long)flags, 0);
+    return 0;
+}
+
+int chown(const char *pathname, uid_t owner, gid_t group) {
+    if (!pathname) {
+        errno = EFAULT;
+        return -1;
+    }
+    return chown_at(AT_FDCWD, pathname, owner, group, 0);
+}
+int fchown(int fd, uid_t owner, gid_t group) { return chown_at(fd, "", owner, group, AT_EMPTY_PATH); }
+int lchown(const char *pathname, uid_t owner, gid_t group) {
+    if (!pathname) {
+        errno = EFAULT;
+        return -1;
+    }
+    return chown_at(AT_FDCWD, pathname, owner, group, AT_SYMLINK_NOFOLLOW);
+}
 int fchownat(int dirfd, const char *pathname, uid_t owner, gid_t group, int flags) {
     DDNATV_AT_REMAP(dirfd, pathname);
-    (void)dirfd; (void)pathname; (void)owner; (void)group; (void)flags; return 0;
+    if (!pathname) {
+        errno = EFAULT;
+        return -1;
+    }
+    return chown_at(dirfd, pathname, owner, group, flags);
 }
 int chroot(const char *path) { (void)path; return 0; }
 

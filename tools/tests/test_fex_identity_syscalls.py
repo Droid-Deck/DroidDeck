@@ -106,8 +106,7 @@ class NativeHookIdentityTest(unittest.TestCase):
         (tmp / "probe.c").write_text(PROBE)
         subprocess.run([cls.cc, "-O1", "-o", str(tmp / "probe"), str(tmp / "probe.c")], check=True)
         (tmp / "root").mkdir()
-        cls.file = tmp / "owned"
-        cls.file.write_text("")
+        (tmp / "root/owned").write_text("")
 
     @classmethod
     def tearDownClass(cls):
@@ -121,7 +120,7 @@ class NativeHookIdentityTest(unittest.TestCase):
         else:
             cmd = []
             env.update(hook_env)
-        out = subprocess.run(cmd + [str(Path(self.tmp.name) / "probe"), str(self.file)], env=env,
+        out = subprocess.run(cmd + [str(Path(self.tmp.name) / "probe"), "/owned"], env=env,
                              capture_output=True, text=True, timeout=120)
         self.assertEqual(0, out.returncode, out.stderr)
         return {line.split(" ", 1)[0]: line.split(" ", 1)[1] for line in out.stdout.splitlines()}
@@ -141,7 +140,7 @@ class NativeHookIdentityTest(unittest.TestCase):
         self.assertEqual("-1 14", result["getresgid-null"])
         self.assertEqual("-1 14", result["getresuid-readonly"])
         self.assertEqual("-1 14", result["getresgid-readonly"])
-        self.assertEqual(os.stat(self.file).st_uid, os.getuid())
+        self.assertEqual(os.stat(Path(self.tmp.name) / "root/owned").st_uid, os.getuid())
 
 
 if __name__ == "__main__":

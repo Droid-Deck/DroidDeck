@@ -6,6 +6,8 @@
 
 #ifndef DDNATV_HOST_TEST
 
+static int runs_without_exec_bit(int dirfd, const char *path);
+
 // Hook faccessat
 int faccessat(int dirfd, const char *pathname, int mode, int flags) {
     init_ddnatv_hook();
@@ -28,7 +30,8 @@ int faccessat(int dirfd, const char *pathname, int mode, int flags) {
     if (mode & X_OK) {
         if (S_ISDIR(st.st_mode)) return 0;
         if ((st.st_mode & 0111) != 0) return 0;
-        if (strstr(pathname, "/bin/") || strstr(pathname, "/sbin/")) return 0;
+        // what the hook starts without the bit (exec.c)
+        if (S_ISREG(st.st_mode) && runs_without_exec_bit(dirfd, pathname)) return 0;
         errno = EACCES;
         return -1;
     }
