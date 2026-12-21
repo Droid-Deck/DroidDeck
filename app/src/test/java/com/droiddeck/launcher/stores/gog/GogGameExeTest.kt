@@ -473,6 +473,17 @@ class GogGameExeTest {
     }
 
     @Test
+    fun aFreshInstallIsMarkedReadOnlyWhenItsManifestReads() {
+        withFolder { root ->
+            val manifest = File(root, "goggame-1207658797.info")
+            manifest.writeText(dosboxManifest.take(40))
+            assertTrue(GogBackend.playTaskMark(root).isEmpty())
+            manifest.writeText(dosboxManifest)
+            assertEquals(mapOf(GogBackend.PLAY_TASK_READ to "1"), GogBackend.playTaskMark(root))
+        }
+    }
+
+    @Test
     fun anUpdatedBuildTakesItsNewPlayTask() {
         withFolder { root ->
             root.exe("bin/game.exe", 4096)
@@ -507,6 +518,10 @@ class GogGameExeTest {
             StoreLaunch.writeLauncher(root, sidecar)
             val text = File(root, StoreLaunch.LAUNCHER).readText()
             assertTrue(text.contains("-name ^\"^\" -windowed"))
+            sidecar.write(root)
+            assertEquals(sidecar.args, StoreGameSidecar.read(root)!!.args)
+            StoreGameSidecar(Store.AMAZON, "1", "Game", "game/Game.exe", args = sidecar.args).write(root)
+            assertEquals(listOf("-name", "-windowed"), StoreGameSidecar.read(root)!!.args)
         }
     }
 }
