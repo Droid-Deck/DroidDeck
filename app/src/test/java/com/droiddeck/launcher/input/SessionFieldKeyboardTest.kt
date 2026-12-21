@@ -139,6 +139,7 @@ class SessionFieldKeyboardTest {
         assertFalse(ReflectionHelpers.getField<Boolean>(activity, "pendingFieldKeyboard"))
     }
 
+    @Config(sdk = [34])
     @Test fun externalMonitorFallsBackToPrimaryKeyboardAfterFocusReturns() {
         val displayId = ShadowDisplayManager.addDisplay("w1920dp-h1080dp",
             ReflectionHelpers.getStaticField<Int>(Display::class.java, "TYPE_EXTERNAL"))
