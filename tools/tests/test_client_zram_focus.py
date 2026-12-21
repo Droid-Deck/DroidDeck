@@ -554,9 +554,11 @@ nap() {{
 }}
 {fn.replace('/proc/[0-9]*', str(proc) + '/[0-9]*').replace('${p#/proc/}', '${p##*/}')}
 watch_processes
+echo kept >&2
 """
             result = run_bash(harness)
             self.assertEqual(0, result.returncode, result.stderr)
+            self.assertIn('kept', result.stderr)
             rows = [line.split('\t') for line in (dbg / 'processes.txt').read_text().splitlines()[1:]]
         got = [(r[2], int(r[1])) for r in rows]
         self.assertEqual(
