@@ -350,6 +350,24 @@ class Armsx2BiosDefaults(unittest.TestCase):
         lines = self.ini.read_text(encoding="utf-8").splitlines()
         self.assertEqual(sum(1 for l in lines if l.lower().startswith("type =")), 1)
 
+    def test_commented_bindings_do_not_suppress_defaults(self):
+        self.ini.parent.mkdir(parents=True)
+        for prefix in (";", "#"):
+            with self.subTest(prefix=prefix):
+                self.ini.write_text(
+                    "[UI]\nSettingsVersion = 1\n\n"
+                    "[Pad1]\nType = DualShock2\n\n"
+                    f"[pad1]\n  {prefix} Up = SDL-1/DPadUp\n\n"
+                    f"[Hotkeys]\n{prefix} OpenPauseMenu = SDL-0/Guide\n\n"
+                    f"[GameList]\n{prefix} RecursivePaths = {self.roms}/ps2\n",
+                    encoding="utf-8",
+                )
+                values = self.run_script()
+                self.assertEqual(values[("Pad1", "Up")], "SDL-0/DPadUp")
+                self.assertEqual(values[("Pad1", "Cross")], "SDL-0/FaceSouth")
+                self.assertEqual(values[("Hotkeys", "OpenPauseMenu")], "SDL-0/Guide")
+                self.assertEqual(values[("GameList", "RecursivePaths")], str(self.roms / "ps2"))
+
 
 if __name__ == "__main__":
     unittest.main()

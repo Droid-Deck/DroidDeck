@@ -114,6 +114,11 @@ def ini_section(lines, name, case_insensitive=False):
     return spans[0] if spans else None
 
 
+def _is_ini_comment(line):
+    t = line.lstrip()
+    return t.startswith(";") or t.startswith("#")
+
+
 def patch_ini_section(path, section, body, what, needle="SDL-", require=None, done="Player 1 on the controller",
                       case_insensitive=False):
     if not os.path.isfile(path):
@@ -126,13 +131,14 @@ def patch_ini_section(path, section, body, what, needle="SDL-", require=None, do
     spans = _ini_sections(lines, section, case_insensitive=True) if case_insensitive else (
         [s] if (s := ini_section(lines, section)) else []
     )
-    if spans and any(needle in l for s0, s1 in spans for l in lines[s0:s1]):
+    if spans and any(not _is_ini_comment(l) and needle in l for s0, s1 in spans for l in lines[s0:s1]):
         return
     new = body.strip("\n").splitlines()
     if spans:
         have = {
             (l.split("=", 1)[0].strip().lower() if case_insensitive else l.split("=", 1)[0].strip())
-            for s0, s1 in spans for l in lines[s0:s1] if "=" in l
+            for s0, s1 in spans for l in lines[s0:s1]
+            if not _is_ini_comment(l) and "=" in l
         }
         type_key = "type" if case_insensitive else "Type"
         new = [
