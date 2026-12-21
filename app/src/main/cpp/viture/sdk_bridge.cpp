@@ -225,6 +225,22 @@ int get_display(Session& s) {
     return sdk.api.xr_device_provider_get_display_mode(s.device);
 }
 
+int set_native_display(Session& s, int display) {
+    if (!s.native_dof) return -4;
+    if (!s.tracking) return sdk.api.xr_device_provider_native_set_display_mode(s.device, display);
+    const int previous = sdk.api.xr_device_provider_native_get_display_mode(s.device);
+    if (previous < 0) return previous;
+    int rc = sdk.api.xr_device_provider_native_set_display_mode(s.device, display);
+    if (rc != 0) return rc;
+    rc = suspend_native_dof(s);
+    if (rc < 0) {
+        const int rollback = sdk.api.xr_device_provider_native_set_display_mode(s.device, previous);
+        report("rollback native display", rollback);
+        if (rollback == 0) report("restore host tracking", suspend_native_dof(s));
+    }
+    return rc;
+}
+
 int set_display(Session& s, int standard) {
     if (!s.native_dof) return sdk.api.xr_device_provider_set_display_mode(s.device, standard);
     int mode = sdk.api.xr_device_provider_native_get_mode(s.device);
@@ -235,6 +251,7 @@ int set_display(Session& s, int standard) {
     }
     const int native = droiddeck::viture::to_native_mode(standard);
     if (native < 0) return native;
+    if (mode == 1) return set_native_display(s, native);
     if (mode == 0) {
         if (!s.switched_native) {
             s.original_bypass_display = sdk.api.xr_device_provider_get_display_mode(s.device);
@@ -527,12 +544,7 @@ extern "C" JNIEXPORT jint JNICALL JNI_METHOD(nativeDeviceControl)(JNIEnv*, jobje
             if (!s.native_dof || !sdk.api.xr_device_provider_native_recenter_dof) return -4;
             if (s.tracking) return -10;
             return sdk.api.xr_device_provider_native_recenter_dof(s.device);
-        case 6: {
-            if (!s.native_dof) return -4;
-            int rc = sdk.api.xr_device_provider_native_set_display_mode(s.device, integer);
-            if (rc == 0 && s.tracking) rc = suspend_native_dof(s);
-            return rc;
-        }
+        case 6: return set_native_display(s, integer);
         case 7: return s.native_dof && sdk.api.xr_device_provider_native_set_display_distance ?
             sdk.api.xr_device_provider_native_set_display_distance(s.device, integer) : -4;
         case 8: return s.native_dof && sdk.api.xr_device_provider_native_set_display_size ?

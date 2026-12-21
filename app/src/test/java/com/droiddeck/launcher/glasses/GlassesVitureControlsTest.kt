@@ -253,6 +253,26 @@ class GlassesVitureControlsTest {
         assertTrue(state.value.tracking)
     }
 
+    @Test fun delayedNativeDisplayReadDuringVrHandsTrackingBackToTheHostOnce() {
+        attachGlasses()
+        state.value = state.value.copy(vrActive = true, tracking = true,
+            viture = state.value.viture!!.copy(nativeMode = 0, nativeDof = null))
+        device.trackingEnabled = true
+        device.nativeDof = 2f
+        device.failDofRead = true
+        val listener = Glasses::class.java.getDeclaredMethod("sdkListener", Long::class.javaPrimitiveType)
+            .apply { isAccessible = true }.invoke(Glasses, field("linkGeneration").getLong(null)) as VitureSdkLink.Listener
+        listener.onDeviceState(2, 0)
+        shadowOf(Looper.getMainLooper()).idle()
+        assertFalse(state.value.tracking)
+        device.failDofRead = false
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(1))
+        assertEquals(listOf(VitureSdk.CONTROL_NATIVE_DOF to 0f), device.controls)
+        assertEquals(listOf(false, true), device.trackingRequests)
+        assertEquals(0, state.value.viture!!.nativeDof)
+        assertTrue(state.value.tracking)
+    }
+
     @Test fun nativeModeActivationRetriesItsHostHandoffAfterAnUnknownReadback() {
         attachGlasses()
         state.value = state.value.copy(viture = state.value.viture!!.copy(nativeMode = 0, nativeDof = null))

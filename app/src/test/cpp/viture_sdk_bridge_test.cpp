@@ -12,12 +12,13 @@ int mode_calls;
 int dof_calls;
 int set_dof_calls;
 int applied_dof;
+int native_display;
 int bypass_display;
 int mode_changes;
 
 int set_display_mode(XRDeviceProviderHandle handle, int value) {
     assert(handle == &device);
-    assert(value == 0x3d);
+    if (display_result == 0) native_display = value;
     ++display_calls;
     return display_result;
 }
@@ -47,6 +48,8 @@ void reset() {
     session->token = 1;
     session->native_dof = true;
     session->tracking = true;
+    native_display = 0x34;
+    sdk.api.xr_device_provider_native_get_display_mode = [](XRDeviceProviderHandle) { return native_display; };
     sdk.api.xr_device_provider_native_set_display_mode = set_display_mode;
     sdk.api.xr_device_provider_native_get_mode = get_native_mode;
     sdk.api.xr_device_provider_native_get_dof = get_native_dof;
@@ -87,7 +90,7 @@ int main() {
     assert(applied_dof == VITURE_NATIVE_DOF_0);
 
     reset();
-    assert(change_display() == 0);
+    assert(change_display() == 0 && native_display == 0x3d);
     assert(display_calls == 1 && mode_calls == 1 && dof_calls == 1 && set_dof_calls == 1);
     assert(applied_dof == VITURE_NATIVE_DOF_0);
     assert(session->saved_dof == 2);
@@ -105,6 +108,11 @@ int main() {
     session->native_dof = false;
     assert(change_display() == -4);
     assert(display_calls == 0 && mode_calls == 0 && set_dof_calls == 0);
+
+    reset();
+    native_display = -5;
+    assert(change_display() == -5);
+    assert(display_calls == 0);
 
     reset();
     display_result = -6;
@@ -129,7 +137,8 @@ int main() {
     reset();
     set_dof_result = -9;
     assert(change_display() == -9);
-    assert(set_dof_calls == 1 && applied_dof == VITURE_NATIVE_DOF_0);
+    assert(display_calls == 2 && native_display == 0x34);
+    assert(set_dof_calls == 2 && applied_dof == VITURE_NATIVE_DOF_0);
 
     sdk.api.GetVersionString = [] { return "2.4.2"; };
     assert(JNI_METHOD(nativeAvailable)(nullptr, nullptr) == JNI_TRUE);

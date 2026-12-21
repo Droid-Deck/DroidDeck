@@ -496,14 +496,14 @@ object Glasses {
         return rc == 0
     }
 
-    private fun retryHostTrackingReadback(sdk: VitureDeviceLink, remaining: Int) {
+    private fun retryHostTrackingReadback(sdk: VitureDeviceLink, remaining: Int, allowHandoff: Boolean = false) {
         val device = _state.value.viture ?: return
-        if (remaining == 0 || (device.nativeTrackingKnown && !device.nativeTracking)) return
+        if (remaining == 0 || (device.nativeTrackingKnown && (allowHandoff || !device.nativeTracking))) return
         val choice = trackingChoice
         handler.postDelayed({
             if (link !== sdk || choice != trackingChoice || _state.value.viture == null) return@postDelayed
-            readVitureDevice(sdk, allowHandoff = false)
-            retryHostTrackingReadback(sdk, remaining - 1)
+            readVitureDevice(sdk, allowHandoff = allowHandoff)
+            if (choice == trackingChoice) retryHostTrackingReadback(sdk, remaining - 1, allowHandoff)
         }, 300)
     }
 
@@ -1167,7 +1167,7 @@ object Glasses {
                         sdk.send(VitureProtocol.MSG_IMU, byteArrayOf(0))
                         publish { it.copy(tracking = sdk.trackingEnabled) }
                     }
-                    retryHostTrackingReadback(sdk, 2)
+                    retryHostTrackingReadback(sdk, 2, allowHandoff = true)
                 }
             }
             if (id == 2) refresh()
