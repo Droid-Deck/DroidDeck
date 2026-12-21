@@ -252,36 +252,45 @@ static int along_path(const char *file, int (*each)(const char *candidate, void 
   }
 }
 
-static int is_appimage_candidate(const char *candidate, void *data) {
-  (void)data;
-  return routed_appimage(candidate);
+// Whether the interpreter `head` (a "#!" line or an ELF program's PT_INTERP) names is there to run
+static int interpreter_runs(int fd, const unsigned char *head, ssize_t n) {
+  char interp[PATH_MAX];
+  if (n >= 2 && head[0] == '#' && head[1] == '!') {
+    ssize_t at = 2, len = 0;
+    while (at < n && (head[at] == ' ' || head[at] == '\t')) at++;
+    while (at < n && head[at] != ' ' && head[at] != '\t' && head[at] != '\n' && len < (ssize_t)sizeof interp - 1)
+      interp[len++] = (char)head[at++];
+    interp[len] = 0;
+    return len > 0 && access(interp, X_OK) == 0;
+  }
+  if (n < (ssize_t)sizeof(Elf64_Ehdr) || memcmp(head, ELFMAG, SELFMAG) || head[EI_CLASS] != ELFCLASS64) return 1;
+  Elf64_Ehdr eh;
+  memcpy(&eh, head, sizeof eh);
+  for (int i = 0; i < eh.e_phnum && i < 64; i++) {
+    Elf64_Phdr ph;
+    if (pread(fd, &ph, sizeof ph, (off_t)(eh.e_phoff + (uint64_t)i * eh.e_phentsize)) != (ssize_t)sizeof ph) return 1;
+    if (ph.p_type != PT_INTERP) continue;
+    if (ph.p_filesz == 0 || ph.p_filesz >= sizeof interp) return 1;
+    if (pread(fd, interp, ph.p_filesz, (off_t)ph.p_offset) != (ssize_t)ph.p_filesz) return 1;
+    interp[ph.p_filesz] = 0;
+    return access(interp, X_OK) == 0;
+  }
+  return 1;
 }
 
-struct path_spawn {
-  pid_t *pid;
-  const posix_spawn_file_actions_t *fa;
-  const posix_spawnattr_t *attr;
-  char *const *argv, *const *envp;
-  spawn_fn spawn;
-  int error;
-};
-
-static int spawn_candidate(const char *candidate, void *data) {
-  struct path_spawn *s = data;
-  int error = dd_binfmt_spawn(s->pid, candidate, s->fa, s->attr, (char *const *)s->argv, (char *const *)s->envp, s->spawn);
-  switch (error) {
-  case 0:
-    return 1;
-  case EACCES:
-    s->error = EACCES;
-    return 0;
-  // the errors glibc's posix_spawnp goes on along PATH after
-  case ENOENT: case ESTALE: case ENOTDIR: case ENODEV: case ETIMEDOUT:
-    return 0;
-  default:
-    s->error = error;
-    return -1;
-  }
+// The first candidate along PATH that the kernel would start, into `data` (PATH_MAX): what posix_spawnp's
+// search reaches, which goes on past one it cannot start for want of the file, its permission or its interpreter
+static int starts(const char *candidate, void *data) {
+  struct stat st;
+  if (stat(candidate, &st) != 0 || !S_ISREG(st.st_mode) || access(candidate, X_OK) != 0) return 0;
+  int fd = open(candidate, O_RDONLY | O_CLOEXEC | O_NONBLOCK);
+  if (fd < 0) return 0;
+  unsigned char head[256];
+  ssize_t n = read(fd, head, sizeof head);
+  int runs = n >= 0 && interpreter_runs(fd, head, n);
+  close(fd);
+  if (runs) snprintf((char *)data, PATH_MAX, "%s", candidate);
+  return runs;
 }
 
 int posix_spawnp(pid_t *pid, const char *file, const posix_spawn_file_actions_t *fa, const posix_spawnattr_t *attr,
@@ -292,12 +301,11 @@ int posix_spawnp(pid_t *pid, const char *file, const posix_spawn_file_actions_t 
   static spawn_fn real, spawn;
   if (!real) real = (spawn_fn)dlsym(RTLD_NEXT, "posix_spawnp");
   if (!spawn) spawn = (spawn_fn)dlsym(RTLD_NEXT, "posix_spawn");
-  // an AppImage anywhere along PATH, where the search may reach it after a program that fails: the search is done
-  // here, the way posix_spawnp does it, so that the AppImage is routed
-  if (found && routing_appimages() && !strchr(file, '/') && along_path(file, is_appimage_candidate, NULL)) {
-    struct path_spawn s = { pid, fa, attr, adjusted, envp, spawn, ENOENT };
-    return along_path(file, spawn_candidate, &s) > 0 ? 0 : s.error;
-  }
+  // the search may reach an AppImage after a program that cannot start: it is routed when it is the one that
+  // would start. Looked at, not tried: each try would carry out the file actions again (an O_EXCL open fails).
+  char starting[PATH_MAX];
+  if (found && routing_appimages() && !strchr(file, '/') && along_path(file, starts, starting) && routed_appimage(starting))
+    return dd_binfmt_spawn(pid, starting, fa, attr, (char *const *)adjusted, envp, spawn);
   // only AppImages are routed: anything else keeps posix_spawnp's own search, which goes on along PATH past a program that fails
   if (!found || !watching() || (!handing_off() && !routed_appimage(path))) {
     int error = real(pid, file, fa, attr, (char *const *)adjusted, envp);

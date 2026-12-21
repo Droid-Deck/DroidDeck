@@ -11,8 +11,10 @@ PRELOAD = Path(__file__).resolve().parents[1] / "linuxfs/preload"
 PROGRAM = r"""
 #define _GNU_SOURCE
 #include <errno.h>
+#include <fcntl.h>
 #include <spawn.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include <sys/wait.h>
 #include <unistd.h>
@@ -32,11 +34,17 @@ int main(int argc, char **argv) {
     return 0;
   }
   if (!strcmp(how, "spawn") || !strcmp(how, "spawnp") || !strcmp(how, "spawn-node") ||
-      !strcmp(how, "spawnp-node")) {
+      !strcmp(how, "spawnp-node") || !strcmp(how, "spawnp-excl")) {
     pid_t pid;
-    int spawnp = !strcmp(how, "spawnp") || !strcmp(how, "spawnp-node");
-    int error = spawnp ? posix_spawnp(&pid, file, NULL, NULL, args, child_env)
-                       : posix_spawn(&pid, file, NULL, NULL, args, child_env);
+    int spawnp = !strcmp(how, "spawnp") || !strcmp(how, "spawnp-node") || !strcmp(how, "spawnp-excl");
+    posix_spawn_file_actions_t actions, *fa = NULL;
+    if (!strcmp(how, "spawnp-excl")) {
+      posix_spawn_file_actions_init(&actions);
+      posix_spawn_file_actions_addopen(&actions, 9, getenv("EXCL_OUT"), O_WRONLY | O_CREAT | O_EXCL, 0644);
+      fa = &actions;
+    }
+    int error = spawnp ? posix_spawnp(&pid, file, fa, NULL, args, child_env)
+                       : posix_spawn(&pid, file, fa, NULL, args, child_env);
     if (error) { printf("errno %d\n", error); return 3; }
     int status;
     waitpid(pid, &status, 0);
@@ -229,6 +237,30 @@ class BinfmtPreloadTest(unittest.TestCase):
         fifo.chmod(0o755)
         self.assertEqual(self.run_program("spawn", fifo, desktop=False, DD_APPIMAGE_EXEC="1"),
                          (3, "errno %d" % errno.EACCES, None))
+
+    def test_the_appimage_launcher_carries_out_file_actions_once(self):
+        first, second = self.dir / "a", self.dir / "b"
+        first.mkdir()
+        second.mkdir()
+        broken = first / "tool"
+        broken.write_text("#!/nonexistent/interpreter\n")
+        broken.chmod(0o755)
+        image = self.arm64_appimage("tool", b"hsqs\0\0").rename(second / "tool")
+        self.assertEqual(self.run_program("spawnp-excl", "tool", "y", desktop=False, DD_APPIMAGE_EXEC="1",
+                                          EXCL_OUT=str(self.dir / "out"), PATH="%s:%s:/usr/bin:/bin" % (first, second)),
+                         (0, "exit 7", ["appimage", str(image), "y"]))
+
+    def test_the_appimage_launcher_starts_a_program_found_before_an_appimage(self):
+        first, second, third = self.dir / "a", self.dir / "b", self.dir / "c"
+        for d in (first, second, third):
+            d.mkdir()
+        working = second / "tool"
+        working.write_text("#!/bin/sh\nexit 5\n")
+        working.chmod(0o755)
+        self.arm64_appimage("tool", b"hsqs\0\0").rename(third / "tool")
+        self.assertEqual(self.run_program("spawnp-excl", "tool", desktop=False, DD_APPIMAGE_EXEC="1",
+                                          EXCL_OUT=str(self.dir / "out"), PATH="%s:%s:%s:/usr/bin:/bin" % (first, second, third)),
+                         (0, "exit 5", None))
 
     def test_the_desktop_keeps_its_own_appimage_handler(self):
         program = self.arm64_appimage("App.AppImage", b"hsqs\0\0")
