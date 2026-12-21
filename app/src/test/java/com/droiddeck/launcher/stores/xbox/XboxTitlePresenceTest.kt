@@ -541,7 +541,7 @@ class XboxTitlePresenceTest {
         assertTrue(presence.awaitIdle())
         assertEquals(emptyList<String>(), methods)
         presence.stop()
-        assertEquals(listOf("DELETE"), methods)
+        assertEquals(emptyList<String>(), methods)
     }
 
     @Test fun abortsPostBeforeConnectWhenStoppedBeforeCancelRegistration() {
@@ -1003,6 +1003,175 @@ class XboxTitlePresenceTest {
             releaseRetireDelete.countDown()
             overlap.stop()
         }
+    }
+
+    @Test fun unsentLaunchDoesNotDeleteUnconfirmedOwnerAndPostAfterClearedOwnerStillCleansUp() {
+        val unconfirmedCoord = XboxTitlePresence.Coordinator()
+        val unconfirmedEvents = Collections.synchronizedList(ArrayList<String>())
+        val unconfirmedOwner = XboxTitlePresence(
+            current = { true },
+            request = { _, method, _, _, _ ->
+                unconfirmedEvents.add("owner:$method")
+                if (method == "POST") throw java.io.IOException("lost response")
+                XboxTitlePresence.HttpResult(204)
+            },
+            now = { 1_000L },
+            watchdogIntervalMs = 0L,
+            coordinator = unconfirmedCoord,
+            coordinatorScope = "acct-a",
+            deleteRetryDelayMs = 0L,
+        )
+        val unsentChecks = AtomicInteger(0)
+        val unsentOther = XboxTitlePresence(
+            lifecycle = {
+                if (unsentChecks.incrementAndGet() == 1) XboxTitlePresence.Lifecycle.ACTIVE
+                else XboxTitlePresence.Lifecycle.REVOKED
+            },
+            request = { _, method, _, _, _ ->
+                unconfirmedEvents.add("unsent:$method")
+                XboxTitlePresence.HttpResult(204)
+            },
+            now = { 2_000L },
+            watchdogIntervalMs = 0L,
+            coordinator = unconfirmedCoord,
+            coordinatorScope = "acct-a",
+            deleteRetryDelayMs = 0L,
+        )
+        assertTrue(unconfirmedOwner.accept("42", auth, postSig, removeSig))
+        assertTrue(unconfirmedOwner.awaitIdle())
+        assertTrue(unsentOther.accept("42", auth, postSig, removeSig))
+        assertTrue(unsentOther.awaitIdle())
+        unsentOther.stop()
+        unconfirmedOwner.stop()
+        assertEquals(listOf("owner:POST", "owner:DELETE"), unconfirmedEvents)
+
+        val sequentialCoord = XboxTitlePresence.Coordinator()
+        val sequentialEvents = Collections.synchronizedList(ArrayList<String>())
+        val earlier = XboxTitlePresence(
+            current = { true },
+            request = { _, method, _, _, _ ->
+                sequentialEvents.add("earlier:$method")
+                XboxTitlePresence.HttpResult(if (method == "POST") 200 else 503)
+            },
+            now = { 1_000L },
+            watchdogIntervalMs = 0L,
+            coordinator = sequentialCoord,
+            coordinatorScope = "acct-a",
+            deleteMaxAttempts = 1,
+            deleteRetryDelayMs = 0L,
+        )
+        val unconfirmedNext = XboxTitlePresence(
+            current = { true },
+            request = { _, method, _, _, _ ->
+                sequentialEvents.add("next:$method")
+                if (method == "POST") throw java.io.IOException("lost response")
+                XboxTitlePresence.HttpResult(204)
+            },
+            now = { 2_000L },
+            watchdogIntervalMs = 0L,
+            coordinator = sequentialCoord,
+            coordinatorScope = "acct-a",
+            deleteRetryDelayMs = 0L,
+        )
+        assertTrue(earlier.accept("42", auth, postSig, removeSig))
+        assertTrue(earlier.awaitIdle())
+        earlier.stop()
+        assertTrue(unconfirmedNext.accept("42", auth, postSig, removeSig))
+        assertTrue(unconfirmedNext.awaitIdle())
+        unconfirmedNext.stop()
+        assertEquals(listOf("earlier:POST", "earlier:DELETE", "next:POST", "next:DELETE"), sequentialEvents)
+
+        val supersededCoord = XboxTitlePresence.Coordinator()
+        val supersededEvents = Collections.synchronizedList(ArrayList<String>())
+        val staleUnconfirmed = XboxTitlePresence(
+            current = { true },
+            request = { _, method, _, _, _ ->
+                supersededEvents.add("stale:$method")
+                if (method == "POST") throw java.io.IOException("lost response")
+                XboxTitlePresence.HttpResult(204)
+            },
+            now = { 1_000L },
+            watchdogIntervalMs = 0L,
+            coordinator = supersededCoord,
+            coordinatorScope = "acct-a",
+            deleteRetryDelayMs = 0L,
+        )
+        val newerConfirmed = XboxTitlePresence(
+            current = { true },
+            request = { _, method, _, _, _ ->
+                supersededEvents.add("newer:$method")
+                XboxTitlePresence.HttpResult(if (method == "POST") 200 else 204)
+            },
+            now = { 2_000L },
+            watchdogIntervalMs = 0L,
+            coordinator = supersededCoord,
+            coordinatorScope = "acct-a",
+            deleteRetryDelayMs = 0L,
+        )
+        assertTrue(staleUnconfirmed.accept("42", auth, postSig, removeSig))
+        assertTrue(staleUnconfirmed.awaitIdle())
+        assertTrue(newerConfirmed.accept("42", auth, postSig, removeSig))
+        assertTrue(newerConfirmed.awaitIdle())
+        newerConfirmed.stop()
+        staleUnconfirmed.stop()
+        assertEquals(listOf("stale:POST", "newer:POST", "newer:DELETE"), supersededEvents)
+    }
+
+    @Test fun retirementDeleteRetryAfterDeadlineIsPreservedAcrossStopHandoff() {
+        val time = AtomicLong(1_000L)
+        val immediateMethods = Collections.synchronizedList(ArrayList<String>())
+        val immediateStop = XboxTitlePresence(
+            current = { true },
+            request = { _, method, _, _, _ ->
+                immediateMethods.add(method)
+                if (method == "DELETE") XboxTitlePresence.HttpResult(429, retryAfter = "60")
+                else XboxTitlePresence.HttpResult(200)
+            },
+            now = { time.get() },
+            watchdogIntervalMs = 0L,
+            deleteRetryDelayMs = 0L,
+            deleteMaxRetryDelayMs = 10_000L,
+        )
+        assertTrue(immediateStop.accept("42", auth, postSig, removeSig))
+        assertTrue(immediateStop.awaitIdle())
+        time.addAndGet(90_000L)
+        immediateStop.watchTick()
+        assertTrue(immediateStop.awaitIdle())
+        assertEquals(listOf("POST", "DELETE"), immediateMethods)
+
+        time.addAndGet(1_000L)
+        immediateStop.stop()
+        assertEquals(listOf("POST", "DELETE"), immediateMethods)
+
+        val laterTime = AtomicLong(1_000L)
+        val laterDeleteAttempts = AtomicInteger(0)
+        val laterMethods = Collections.synchronizedList(ArrayList<String>())
+        val laterStop = XboxTitlePresence(
+            current = { true },
+            request = { _, method, _, _, _ ->
+                laterMethods.add(method)
+                if (method == "DELETE") {
+                    if (laterDeleteAttempts.incrementAndGet() == 1) XboxTitlePresence.HttpResult(429, retryAfter = "60")
+                    else XboxTitlePresence.HttpResult(204)
+                } else {
+                    XboxTitlePresence.HttpResult(200)
+                }
+            },
+            now = { laterTime.get() },
+            watchdogIntervalMs = 0L,
+            deleteRetryDelayMs = 0L,
+            deleteMaxRetryDelayMs = 10_000L,
+        )
+        assertTrue(laterStop.accept("42", auth, postSig, removeSig))
+        assertTrue(laterStop.awaitIdle())
+        laterTime.addAndGet(90_000L)
+        laterStop.watchTick()
+        assertTrue(laterStop.awaitIdle())
+        assertEquals(listOf("POST", "DELETE"), laterMethods)
+
+        laterTime.addAndGet(60_000L)
+        laterStop.stop()
+        assertEquals(listOf("POST", "DELETE", "DELETE"), laterMethods)
     }
 
     @Test fun runtimePresenceLifecycleUsesAccountSnapshot() {
