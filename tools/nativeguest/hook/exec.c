@@ -140,12 +140,6 @@ static const char *ddnatv_hook_library(char *buf, size_t bufsz) {
 
 // ld.so does not need the exec bit on the program it loads, but other tools look at it: set
 // it as the old access(X_OK)/chmod() pair did, using the mode the probe already has.
-static void ensure_exec_bit(const char *path, mode_t mode) {
-    if (S_ISDIR(mode) || (mode & 0111) != 0) return;
-    if (strstr(path, "/bin/") || strstr(path, "/sbin/")) return;
-    chmod(path, 0755);
-}
-
 // Rootfs path of a "#!" interpreter; a missing /bin/sh falls back to Android's shell.
 static const char *shebang_interpreter(const char *interp, char *buf, size_t bufsz) {
     const char *rewritten = rewrite_path(interp, buf, bufsz);
@@ -473,8 +467,6 @@ static int ddnatv_execve(const char *filename, char *const argv[], char *const e
             char ld_so[PATH_MAX];
             ld_so[0] = '\0';
             if (find_dynamic_linker_for_machine(g_ddnatv_root, probe.e_machine, ld_so, sizeof(ld_so)) && strcmp(elf_target, ld_so) != 0) {
-                ensure_exec_bit(elf_target, probe.mode);
-
                 char prev_real_exe[PATH_MAX];
                 ddnatv_copy_cstr(prev_real_exe, sizeof(prev_real_exe), g_real_exe);
                 if (!in_exec_rehearsal()) ddnatv_copy_cstr(g_real_exe, sizeof(g_real_exe), elf_target);
@@ -1051,7 +1043,6 @@ static int ddnatv_posix_spawn(pid_t *pid, const char *path,
 
     int ret = -1;
     if (via_ld_so) {
-        ensure_exec_bit(elf_target, probe.mode);
         char copy_buf[PATH_MAX];
         const char *run_elf = prepare_static_program_ex(elf_target, 1, copy_buf, sizeof(copy_buf)); // a Go program built for Android (#42)
 
