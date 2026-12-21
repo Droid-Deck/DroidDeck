@@ -618,7 +618,7 @@ object StorageState {
                 }
             }
             CleanItem.LOGS -> report.logs.forEach { if (!delete(it)) failedItems += item }
-            CleanItem.SHADERS -> report.games.flatMap { it.shaderDirs }.forEach { if (!delete(it)) failedItems += item }
+            CleanItem.SHADERS -> report.games.flatMap { it.shaderDirs }.distinctBy { runCatching { it.canonicalPath }.getOrDefault(it.absolutePath) }.forEach { if (!delete(it)) failedItems += item }
             CleanItem.SYSTEM_CACHES -> report.systemCaches.flatMap { it.files }.forEach { if (!delete(it)) failedItems += item }
         }
     }
@@ -664,23 +664,31 @@ object StorageState {
         }
         if (!directoriesDeleted) {
             synchronized(SessionState.startLock) {
-                if (!SessionState.running) {
-                    for ((dir, path) in moved.asReversed()) {
-                        if (path.exists()) {
-                            dir.parentFile?.mkdirs()
-                            if (!path.renameTo(dir)) Log.w(TAG, "could not restore tool directory $path to $dir")
-                        }
+                for ((dir, path) in moved.asReversed()) {
+                    if (path.exists()) {
+                        dir.parentFile?.mkdirs()
+                        if (!path.renameTo(dir)) Log.w(TAG, "could not restore tool directory $path to $dir")
                     }
                 }
             }
             return false
         }
 
-        var manifestsDeleted = true
+        // Detach the selected manifests while session startup is excluded. Delete only these
+        // detached files after releasing the lock, so a replacement at the original path survives.
+        val detachedManifests = mutableListOf<File>()
+        var manifestsDetached = true
         synchronized(SessionState.startLock) {
             for (manifest in tool.manifests) {
-                if (manifest.exists() && !manifest.delete()) manifestsDeleted = false
+                if (!manifest.exists()) continue
+                val detached = File(manifest.parentFile, ".droiddeck-removing-${manifest.name}-${System.nanoTime()}")
+                if (manifest.renameTo(detached)) detachedManifests += detached
+                else manifestsDetached = false
             }
+        }
+        var manifestsDeleted = manifestsDetached
+        for (detached in detachedManifests) {
+            if (detached.exists() && !FileOps.delete(detached, isCancelled)) manifestsDeleted = false
         }
         aside.mapNotNull { it.parentFile }.distinct().forEach { if (it.list()?.isEmpty() == true) it.delete() }
         return manifestsDeleted
