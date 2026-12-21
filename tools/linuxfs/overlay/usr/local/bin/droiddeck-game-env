@@ -2399,7 +2399,7 @@ def start_process(launch, launch_env, digest, after=None, diagnostic_app_id=None
     launch, launch_env = system_graphics_launch(launch, launch_env)
     if len(launch) > 1 and launch[1] == "waitforexitandrun":
         cache_env, compiled = compiled_cache_env(launch_env)
-        record_replay_env(cache_env)
+        record_replay_env(cache_env if compiled else launch_env)
         if compiled:
             launch_env = cache_env
     if after or diagnostic_app_id is not None or output is not None:
