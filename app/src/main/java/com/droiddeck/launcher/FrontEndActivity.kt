@@ -207,6 +207,8 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
     private var phantomWarning by mutableStateOf<String?>(null)
     private var phantomProcessStatus by mutableStateOf(PhantomProcessStatus.NOT_APPLICABLE)
     private var showPhantomGate by mutableStateOf(false)
+    private var phantomStatusChecking = false
+    private var phantomStatusCheckedAt: Long? = null
     private var directAudio by mutableStateOf(false)
     private var picturePositionLandscape by mutableStateOf("center")
     private var picturePositionPortrait by mutableStateOf("top")
@@ -1999,14 +2001,22 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
                         onRefreshPhantomStatus = { refreshPhantomStatus() },
                         onOpenDeveloperOptions = { displayId -> openDeveloperOptions(displayId) },
                         onSetPhantomProcessLimit = { enabled, complete ->
-                            Thread({
-                                val result = runCatching { WirelessAdbFix.setUsingSavedPairing(this@FrontEndActivity, enabled) }
-                                val error = result.exceptionOrNull()?.let { it.localizedMessage ?: getString(R.string.main_wadb_unavailable) }
-                                ui.post {
-                                    if (error == null) refreshPhantomStatus()
-                                    complete(error)
-                                }
-                            }, "wireless-adb-setting").start()
+                            com.droiddeck.launcher.ui.LegacySyncRecoveryDialog.request(this, enabled,
+                                onCancelled = { complete(com.droiddeck.launcher.ui.LegacySyncRecoveryDialog.CANCELLED) },
+                            ) { recoverLegacySync ->
+                                Thread({
+                                    val result = runCatching {
+                                        WirelessAdbFix.setUsingSavedPairing(this@FrontEndActivity, enabled, recoverLegacySync)
+                                    }
+                                    val error = result.exceptionOrNull()?.let {
+                                        com.droiddeck.launcher.ui.LegacySyncRecoveryDialog.failureMessage(it, getString(R.string.main_wadb_unavailable))
+                                    }
+                                    ui.post {
+                                        if (error == null || result.exceptionOrNull() is WirelessAdbFix.LegacySyncRecoveryException) refreshPhantomStatus()
+                                        complete(error)
+                                    }
+                                }, "wireless-adb-setting").start()
+                            }
                         },
                         onCopyPhantomCommand = { enabled ->
                             (getSystemService(CLIPBOARD_SERVICE) as ClipboardManager).setPrimaryClip(
@@ -2019,7 +2029,9 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
                             refreshPhantomStatus()
                             showPhantomGate = true
                         },
-                        onStartWirelessAdbPairing = { enabled -> WirelessAdbPairingService.start(this, enabled) },
+                        onStartWirelessAdbPairing = { enabled, started ->
+                            com.droiddeck.launcher.ui.LegacySyncRecoveryDialog.startPairing(this, enabled, started)
+                        },
                         onStartPairingGuide = { displayId, toggleOnly -> PairingGuideActivity.start(this, displayId, toggleOnly) },
                         onEnsureNotifications = { done -> ensureNotifications(done) },
                         updates = updates.actions(),
@@ -3943,7 +3955,7 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
     private val queuedLaunchRunner = com.droiddeck.launcher.session.QueuedLaunchRunner(
         queue = queuedLaunch,
         now = System::currentTimeMillis,
-        blocked = { PhantomProcessLimit.blocksSteam(phantomProcessStatus) },
+        blocked = { !inFront || PhantomProcessLimit.blocksSteam(phantomProcessStatus) },
         busy = ::steamStartBusy,
         schedule = { delay, task -> if (delay <= 0L) ui.post(task) else ui.postDelayed(task, delay) },
         unschedule = ui::removeCallbacks,
@@ -3956,7 +3968,7 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
         (SessionState.installing != null && !SessionState.running) || com.droiddeck.launcher.storage.StorageState.cleaning ||
         (!SessionState.running && com.droiddeck.launcher.stores.steam.SteamStore.downloading())
 
-    private fun refreshPhantomStatus() {
+    private fun refreshPhantomStatus(verifyWithAdb: Boolean = true) {
         phantomProcessStatus = PhantomProcessLimit.read(this)
         if (queuedLaunch.launch != null && !PhantomProcessLimit.blocksSteam(phantomProcessStatus)) showPhantomGate = false
         queuedLaunchRunner.poke()
@@ -3967,6 +3979,20 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
                 PhantomProcessLimit.instructions(this, phantomProcessStatus), PhantomProcessLimit.adbCommand(),
             )
         } else null
+        if (!verifyWithAdb || !PhantomProcessLimit.blocksSteam(phantomProcessStatus) || phantomStatusChecking) return
+        if (WirelessAdbFix.savedConnectionAddress(this) == null) return
+        val now = android.os.SystemClock.elapsedRealtime()
+        if (phantomStatusCheckedAt?.let { now - it < 30_000L } == true) return
+        phantomStatusChecking = true
+        phantomStatusCheckedAt = now
+        val appContext = applicationContext
+        Thread({
+            runCatching { WirelessAdbFix.refreshUsingSavedPairing(appContext) }
+            ui.post {
+                phantomStatusChecking = false
+                if (!isDestroyed) refreshPhantomStatus(verifyWithAdb = false)
+            }
+        }, "phantom-process-check").start()
     }
 
     private fun openDeveloperOptions(displayId: Int?) {
