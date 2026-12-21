@@ -19,6 +19,7 @@ NAMES = ("easyanticheat_x64.so", "beclient_x64.so", "beservice_x64.exe")
 SETTINGS = "/easyanticheat/settings.json"
 INSTALLED = 4
 HARMLESS_STATES = 2 | 64
+UPDATE_PAUSED = 512
 CONTENT_LIST = 0x71F617D0
 CONTENT_INFO = 0x1F4812BE
 NAMES_ENCRYPTED = 4
@@ -91,12 +92,13 @@ def installed_manifests(folder):
         if not re.fullmatch(r"appmanifest_\d+\.acf", app):
             continue
         text = Path(library, app).read_text(encoding="utf-8", errors="surrogateescape")
-        values = dict(re.findall(r'^\s*"(installdir|StateFlags)"\s+"(.*)"\s*$', text, re.MULTILINE))
+        values = dict(re.findall(r'^\s*"(installdir|StateFlags|BytesStaged)"\s+"(.*)"\s*$', text, re.MULTILINE))
         if values.get("installdir", "").casefold() != name.casefold():
             continue
         depots = re.search(r'"InstalledDepots"\s*\{((?:\s*"\d+"\s*\{[^{}]*\})*)\s*\}', text)
         manifests = re.findall(r'"(\d+)"\s*\{\s*"manifest"\s*"(\d+)"', depots[1]) if depots else []
-        if int(values.get("StateFlags", 0)) & ~HARMLESS_STATES != INSTALLED or not manifests or len(manifests) != depots[1].count("{"):
+        harmless = HARMLESS_STATES | (UPDATE_PAUSED if values.get("BytesStaged") == "0" else 0)
+        if int(values.get("StateFlags", 0)) & ~harmless != INSTALLED or not manifests or len(manifests) != depots[1].count("{"):
             return []
         found += ["%s_%s.manifest" % pair for pair in manifests]
     return sorted(found)

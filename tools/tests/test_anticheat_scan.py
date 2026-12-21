@@ -56,12 +56,12 @@ class AntiCheatScanTest(unittest.TestCase):
         path.write_bytes(part(0x71F617D0, content) + part(0x1F4812BE, info) + (0x32C415AB).to_bytes(4, "little"))
         return path
 
-    def install(self, *depots, app=480, state=4, folder="Some Game"):
+    def install(self, *depots, app=480, state=4, folder="Some Game", staged=0):
         text = "".join('\t\t"%s"\n\t\t{\n\t\t\t"manifest"\t\t"%s"\n\t\t\t"size"\t\t"9"\n\t\t}\n' % tuple(depot.split("_"))
                        if "_" in depot else '\t\t"%s"\n\t\t{\n\t\t\t"size"\t\t"9"\n\t\t}\n' % depot for depot in depots)
         (self.library / ("appmanifest_%d.acf" % app)).write_text(
-            '"AppState"\n{\n\t"appid"\t\t"%d"\n\t"StateFlags"\t\t"%d"\n\t"installdir"\t\t"%s"\n'
-            '\t"InstalledDepots"\n\t{\n%s\t}\n\t"SharedDepots"\n\t{\n\t\t"1"\t\t"2"\n\t}\n}\n' % (app, state, folder, text))
+            '"AppState"\n{\n\t"appid"\t\t"%d"\n\t"StateFlags"\t\t"%d"\n\t"installdir"\t\t"%s"\n\t"BytesStaged"\t\t"%d"\n'
+            '\t"InstalledDepots"\n\t{\n%s\t}\n\t"SharedDepots"\n\t{\n\t\t"1"\t\t"2"\n\t}\n}\n' % (app, state, folder, staged, text))
 
     def scan(self, folder=None):
         env = {"PATH": os.environ["PATH"], "HOME": str(self.root), "STEAM_COMPAT_CLIENT_INSTALL_PATH": str(self.root / "Steam")}
@@ -258,13 +258,14 @@ class AntiCheatScanTest(unittest.TestCase):
             "a cut-off manifest": cut,
             "an empty manifest": lambda: complete().write_bytes(b""),
             "an update under way": lambda: complete(state=4 | 2 | 1024),
+            "a paused update with staged files": lambda: complete(state=4 | 512, staged=9),
             "a listed file that is gone": lambda: (complete(), self.manifest("481_1", files + ["x/BEClient_x64.so"])),
         }
         for name, prepare in cases.items():
             with self.subTest(name=name):
                 prepare()
                 self.assertEqual(self.scan(), [str(deep)])
-        for state in (4, 6, 68):
+        for state in (4, 6, 68, 516):
             with self.subTest(state=state):
                 complete(state=state)
                 self.assertEqual(self.scan(), [])
