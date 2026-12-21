@@ -652,6 +652,110 @@ int main() {
                         str(SOURCE), str(probe), "-ldl", "-o", str(binary)], check=True)
         subprocess.run([str(binary)], check=True, timeout=5)
 
+    def test_the_steam_pad_loop_waits_for_a_report_only_while_every_pad_rests(self):
+        probe = self.tmp / "steam_loop.cpp"
+        probe.write_text(r"""
+#include <cassert>
+#include <thread>
+static int pads[2], peers[2], plain;
+static void check(int fd) {
+    struct pollfd p = {fd, POLLIN, 0};
+    char byte;
+    if (poll(&p, 1, 0) > 0) assert(recv(fd, &byte, 1, 0) >= 0);
+}
+enum Turn { Plain, Scans, SkipsPad, PollsBoth };
+static int turns(int ms, Turn turn = Plain, int sleep_us = 2000) {
+    int n = 0;
+    uint64_t scan = 0;
+    for (uint64_t end = monotonic_us() + ms * 1000ull; monotonic_us() < end; n++) {
+        check(pads[0]);
+        if (turn != SkipsPad || n % 2) check(pads[1]);
+        if (turn == Scans && monotonic_us() - scan > 100000) {
+            check(plain);
+            scan = monotonic_us();
+        }
+        if (turn == PollsBoth) {
+            struct pollfd both[2] = {{pads[0], POLLIN, 0}, {pads[1], POLLIN, 0}};
+            poll(both, 2, 0);
+        }
+        struct timespec wait = {0, sleep_us * 1000L};
+        if (n / 8 % 2) usleep(sleep_us);
+        else nanosleep(&wait, nullptr);
+    }
+    return n;
+}
+int main() {
+    for (int i = 0; i < 2; i++) {
+        int pair[2];
+        assert(!socketpair(AF_UNIX, SOCK_SEQPACKET, 0, pair));
+        pads[i] = pair[0];
+        peers[i] = pair[1];
+        deck_map()[pair[0]] = std::make_shared<DeckHidraw>();
+        watch_fd(pair[0]);
+    }
+    int pair[2];
+    assert(!socketpair(AF_UNIX, SOCK_SEQPACKET, 0, pair));
+    plain = pair[0];
+
+    assert(turns(500) > 100);
+    turns(1700);
+    int rest = turns(1000);
+    assert(rest > 30 && rest < 90);
+
+    std::thread keepalive([] {
+        for (int i = 0; i < 20; i++) { sleep_us(100000); assert(send(peers[0], "k", 1, 0) == 1); }
+    });
+    int kept = turns(1900);
+    keepalive.join();
+    assert(kept < 220);
+    turns(2300);
+
+    std::atomic<uint64_t> sent{0};
+    std::thread press([&] { sleep_us(5000); sent = monotonic_us(); assert(send(peers[1], "p", 1, 0) == 1); });
+    check(pads[0]);
+    check(pads[1]);
+    usleep(2000);
+    struct pollfd p = {pads[1], POLLIN, 0};
+    uint64_t woke = monotonic_us();
+    assert(poll(&p, 1, 0) == 1 && sent && woke - sent < 8000);
+    press.join();
+    check(pads[1]);
+
+    std::atomic<bool> stop{false};
+    std::thread used([&] { while (!stop) { send(peers[0], "r", 1, MSG_DONTWAIT); sleep_us(4000); } });
+    turns(100);
+    assert(turns(500) > 100);
+    stop = true;
+    used.join();
+    assert(turns(1000) > 200);
+    turns(1200);
+    assert(turns(500) < 50);
+
+    int scans = turns(1000, Scans);
+    assert(scans > 30 && scans < 110);
+    assert(turns(500, PollsBoth) > 100);
+    assert(turns(200) < 30);
+    send_vibration(1, 1, 1, 0);
+    assert(turns(500) > 100);
+    turns(1600);
+    turns(50);
+    uint64_t began = monotonic_us();
+    turns(1, Plain, 30000);
+    assert(monotonic_us() - began >= 30000);
+
+    assert(turns(500, SkipsPad) > 40);
+    turns(2200);
+    close(peers[0]);
+    int closed = turns(500);
+    assert(closed > 50 && closed < 400);
+}
+""")
+        binary = self.tmp / "steam"
+        subprocess.run(["g++", "-std=c++17", "-O2", "-Wno-attributes", "-pthread", "-include",
+                        str(SOURCE), str(probe), "-ldl", "-o", str(binary)], check=True)
+        env = dict(os.environ, FAKE_EVDEV_DECK="1", FAKE_EVDEV_DIR=str(self.tmp))
+        subprocess.run([str(binary)], check=True, timeout=60, env=env)
+
     def test_a_pad_at_rest_sends_only_keepalives_and_anything_held_keeps_the_full_rate(self):
         probe = self.tmp / "quiet.cpp"
         probe.write_text(r"""
