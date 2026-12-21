@@ -655,6 +655,7 @@ private fun SubHeader(title: String, detail: String?, onBack: () -> Unit, traili
 
 @Composable
 private fun GamesView(report: StorageReport, sessionRunning: Boolean, a: FrontEndActions, onBack: () -> Unit) {
+    val ctx = LocalContext.current
     val colors = MaterialTheme.colorScheme
     val pal = LocalPalette.current
     var sort by rememberSaveable { mutableStateOf(0) }
@@ -671,6 +672,7 @@ private fun GamesView(report: StorageReport, sessionRunning: Boolean, a: FrontEn
         SheetChips(listOf(stringResource(R.string.storage_sort_largest), stringResource(R.string.storage_sort_least_played), stringResource(R.string.storage_sort_sd)), sort, null) { sort = it }
     }
     if (sessionRunning) { Note(stringResource(R.string.storage_session_running)); Spacer(Modifier.height(8.dp)) }
+    ActionStatus()
     Column(Modifier.fillMaxWidth().clip(Shape14).background(colors.surface).border(1.dp, pal.line, Shape14)) {
         if (games.isEmpty()) Text(stringResource(R.string.storage_no_games), fontSize = 14.sp, color = colors.onSurfaceVariant, modifier = Modifier.padding(16.dp))
         games.forEachIndexed { i, g ->
@@ -689,6 +691,7 @@ private fun GamesView(report: StorageReport, sessionRunning: Boolean, a: FrontEn
                         listOfNotNull(
                             stringResource(R.string.storage_game_parts, gameSize(g), gb(g.data)).takeIf { narrow },
                             g.library.takeIf { !g.internal },
+                            stringResource(R.string.storage_compressed).takeIf { g.packed },
                             if (g.lastPlayed > 0) stringResource(R.string.storage_played, DateFormat.getDateInstance(DateFormat.MEDIUM).format(Date(g.lastPlayed * 1000))) else stringResource(R.string.storage_never_played),
                         ).joinToString(" · "),
                         fontSize = 12.sp, color = colors.onSurfaceVariant, maxLines = if (narrow) 2 else 1, overflow = TextOverflow.Ellipsis,
@@ -703,11 +706,23 @@ private fun GamesView(report: StorageReport, sessionRunning: Boolean, a: FrontEn
                     }
                     Text(
                         stringResource(R.string.storage_game_parts, gameSize(g), gb(g.data)),
-                        fontSize = 11.5.sp, color = colors.onSurfaceVariant, modifier = Modifier.padding(top = 3.dp), maxLines = 1,
+                        fontSize = 11.5.sp, color = colors.onSurfaceVariant, modifier = Modifier.padding(top = 3.dp), maxLines = 2,
                     )
                 }
                 Text(if (g.sized) gb(g.total) else "…", fontSize = 16.sp, fontWeight = FontWeight.SemiBold, color = colors.onBackground, modifier = Modifier.widthIn(min = 72.dp))
-                SecondaryButton(stringResource(R.string.storage_uninstall), compact = true, enabled = !sessionRunning) { confirm = g }
+                val packAction = @Composable {
+                    SecondaryButton(
+                        stringResource(if (g.packed) R.string.storage_uncompress else R.string.storage_compress), compact = true,
+                        enabled = !sessionRunning && !StorageState.busy && g.gameDir != null && g.sized,
+                        modifier = Modifier.widthIn(min = 104.dp),
+                    ) { if (g.packed) StorageState.unpackGame(ctx, g) else StorageState.packGame(ctx, g) }
+                }
+                val uninstall = @Composable {
+                    SecondaryButton(stringResource(R.string.storage_uninstall), compact = true, enabled = !sessionRunning) { confirm = g }
+                }
+                val packable = g.packed || StorageState.canPack(g)
+                if (narrow) Column(verticalArrangement = Arrangement.spacedBy(6.dp), horizontalAlignment = Alignment.End) { if (packable) packAction(); uninstall() }
+                else { if (packable) packAction() else Spacer(Modifier.width(104.dp)); uninstall() }
             }
             }
             if (i < games.lastIndex) Box(Modifier.fillMaxWidth().height(1.dp).background(pal.line))
