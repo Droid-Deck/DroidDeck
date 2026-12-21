@@ -199,7 +199,7 @@ diff --git a/src/wlserver.cpp b/src/wlserver.cpp
  			{
 -				wlr_seat_pointer_notify_button( wlserver.wlr.seat, time, button, WL_POINTER_BUTTON_STATE_PRESSED );
 -				wlr_seat_pointer_notify_frame( wlserver.wlr.seat );
-+				const uint64_t ulDelay = touch_click_tap_down( s_TouchTap, button, time, ulNow, tx, ty, bMoved );
++				const uint64_t ulDelay = touch_click_tap_down( s_TouchTap, button, time, ulNow, wlserver.mouse_surface_cursorx, wlserver.mouse_surface_cursory, bMoved );
 +				if ( !ulDelay || !touch_click_tap_arm( ulDelay ) )
 +				{
 +					touch_click_tap_pressed( s_TouchTap, ulNow );

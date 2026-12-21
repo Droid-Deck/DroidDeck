@@ -90,6 +90,7 @@ class GamescopeTouchClickHoverTest(unittest.TestCase):
         added = added_source(PATCH)
         self.assertIn("bMoved = flFromX != wlserver.mouse_surface_cursorx || flFromY != wlserver.mouse_surface_cursory;", added)
         self.assertIn("if ( !ulDelay || !touch_click_tap_arm( ulDelay ) )", added)
+        self.assertIn("touch_click_tap_down( s_TouchTap, button, time, ulNow, wlserver.mouse_surface_cursorx, wlserver.mouse_surface_cursory, bMoved );", added)
         self.assertIn("touch_click_tap_settle( ulNow );", added)
         self.assertEqual(1, added.count("touch_click_tap_motion( s_TouchTap, time, tx, ty )"))
         self.assertIn("if ( bClickTouch && !touch_click_tap_up( s_TouchTap, time, get_time_in_nanos(), &ulDelay ) )", added)
