@@ -87,8 +87,10 @@ object ComponentUpdater {
 
     internal fun rejectedDxvkNightlies(context: Context): Set<String> = rejectedDxvkNightlies(load(context))
 
-    internal fun <T> withRejectedDxvkNightlies(context: Context, action: (Set<String>) -> T): T = synchronized(lock) {
-        action(rejectedDxvkNightlies(load(context)))
+    internal fun <T> withRejectedDxvkNightlies(
+        context: Context, rejected: Set<String> = emptySet(), action: (Set<String>) -> T,
+    ): T = synchronized(lock) {
+        action(rejected + rejectedDxvkNightlies(load(context)))
     }
 
     internal fun rejectedDxvkNightlies(state: JSONObject): Set<String> {
