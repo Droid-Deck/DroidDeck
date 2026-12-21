@@ -320,7 +320,11 @@ static aaudio_result_t open_output(struct userdata *u, AAudioStream **out) {
 
     res = AAudioStreamBuilder_openStream(builder, &aq);
     AAudioStreamBuilder_delete(builder);
-    if (res != AAUDIO_OK || !aq) return res != AAUDIO_OK ? res : AAUDIO_ERROR_INTERNAL;
+    if (res != AAUDIO_OK || !aq) {
+        if (res == AAUDIO_OK) res = AAUDIO_ERROR_INTERNAL;
+        pa_log("directaudio-native-sink: opening stream failed: %s (%d)", AAudio_convertResultToText(res), res);
+        return res;
+    }
 
     capf = AAudioStream_getBufferCapacityInFrames(aq);
     burst = AAudioStream_getFramesPerBurst(aq);
@@ -361,7 +365,11 @@ static aaudio_result_t open_output(struct userdata *u, AAudioStream **out) {
            capf, AAudioStream_getPerformanceMode(aq), u->perf, (int) u->ring->target_frames);
 
     res = AAudioStream_requestStart(aq);
-    if (res != AAUDIO_OK) { AAudioStream_close(aq); return res; }
+    if (res != AAUDIO_OK) {
+        pa_log("directaudio-native-sink: starting new stream failed: %s (%d)", AAudio_convertResultToText(res), res);
+        AAudioStream_close(aq);
+        return res;
+    }
 
     __atomic_store_n(&u->last_cb_ns, now_ns(), __ATOMIC_SEQ_CST);
     u->wd_last_tick_ns = 0;
@@ -572,7 +580,11 @@ static int sink_set_state_in_io_thread_cb(pa_sink *s, pa_sink_state_t new_state,
     if (new_state == PA_SINK_SUSPENDED && !u->suspended) {
         pthread_mutex_lock(&u->lock);
         __atomic_store_n(&u->suspended, 1, __ATOMIC_SEQ_CST);
-        if (u->aq) AAudioStream_requestStop(u->aq);
+        if (u->aq) {
+            res = AAudioStream_requestStop(u->aq);
+            if (res != AAUDIO_OK)
+                pa_log("directaudio-native-sink: suspending stream failed: %s (%d)", AAudio_convertResultToText(res), res);
+        }
         pthread_mutex_unlock(&u->lock);
         pa_rtpoll_set_timer_disabled(u->rtpoll);
         pa_log("directaudio-native-sink: suspended; output stopped");
@@ -582,7 +594,13 @@ static int sink_set_state_in_io_thread_cb(pa_sink *s, pa_sink_state_t new_state,
         u->primed = 0;
         __atomic_store_n(&u->last_cb_ns, now_ns(), __ATOMIC_SEQ_CST);
         u->wd_last_tick_ns = 0;
-        if (u->aq) res = AAudioStream_requestStart(u->aq);
+        if (u->aq) {
+            aaudio_stream_state_t from = AAudioStream_getState(u->aq);
+            res = AAudioStream_requestStart(u->aq);
+            if (res != AAUDIO_OK)
+                pa_log("directaudio-native-sink: resuming stream from state %d failed: %s (%d)",
+                       from, AAudio_convertResultToText(res), res);
+        }
         pthread_mutex_unlock(&u->lock);
         if (res != AAUDIO_OK || !u->aq) request_reopen(u, "resume");
         pa_rtpoll_set_timer_relative(u->rtpoll, 0);

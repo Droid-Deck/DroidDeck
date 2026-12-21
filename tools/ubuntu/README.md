@@ -13,6 +13,9 @@ Steam on the desktop). The app installs it into `files/linuxfs` and runs it unde
   colour views (Mesa d55418dae7) are in Ubuntu's Mesa 26.2 and no longer patched.
   Zink also reclaims the memory a client freed once it has been idle for a second: otherwise only its
   next allocation does, and Steam's UI behind a game held 250 MiB more of unswappable GPU memory.
+  It also skips `pre_sync_transfer_barrier()` on images already released to
+  `VK_QUEUE_FAMILY_FOREIGN_EXT`, so unbinding a presented DRI3 backbuffer on tiled GPUs does not
+  clear its foreign-queue state before the compositor's scanout release fence is imported.
 - The runtime's built-in Vulkan driver is DroidDeck's DD-Turnip Linux build (`DD_TURNIP_URL` and
   `DD_TURNIP_SHA256` in `base.env`): Ubuntu's Turnip is diverted to `libvulkan_freedreno.so.distrib`
   because it lacks the Adreno 8xx fixes. Zink, EGL and llvmpipe stay Ubuntu's.
@@ -22,6 +25,10 @@ Steam on the desktop). The app installs it into `files/linuxfs` and runs it unde
   `desktop-pack.py` packs only what that stage added or changed as `<tag>-desktop.tar.zst`, so the
   desktop shares every runtime file instead of shipping its own copy. The runtime carries
   `usr/share/droiddeck/desktop-pack.json` (tag, URL, hash, size) naming its matching desktop pack.
+- Ubuntu's base image drops every package's `.mo` translations; the desktop stage keeps them, and
+  `desktop-pack.py i18n` moves each non-English catalog it added into `<tag>-desktop-i18n-<locale>.tar.zst`,
+  listed with its hash and size in `<tag>-desktop.i18n.txt`. The app downloads the pack for its language
+  from the release of the installed desktop pack.
 - `setup.sh runtime` installs `packages-runtime.txt` without recommends and the `+droiddeck` debs from
   a local repository in `/var/lib/droiddeck/apt` (pinned at 1001 and held), then builds the
   `droiddeck-runtime` package from `overlay-runtime/`. `setup.sh desktop` installs

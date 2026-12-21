@@ -23,6 +23,7 @@ internal class SteamExportJob(
     private val os: String,
     private val branch: String,
     private val target: File,
+    private val starting: () -> Unit = {},
 ) : DownloadQueue.DownloadJob {
     private val cancelled = AtomicBoolean(false)
 
@@ -39,6 +40,7 @@ internal class SteamExportJob(
         if (!plan.optBoolean("ok")) throw IllegalStateException(SteamStore.errorText(app, plan))
         plan.optLong("installBytes").takeIf { it > 0 }?.let { handle.diskSize(it) }
         if (cancelled.get()) return null
+        starting()
         if (!target.isDirectory && !target.mkdirs()) throw IllegalStateException("could not create $target")
         val tier = StoreDownloadTier.current(app)
         val journal = File(app.filesDir, "steam-export").apply { mkdirs() }

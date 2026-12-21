@@ -271,7 +271,7 @@ private fun LiveRows(ui: PowerUiState) {
     val live = ui.live
     val unavailable = stringResource(R.string.power_unavailable)
     LiveRow(stringResource(R.string.power_live_fps), if (live.fps >= 1) String.format(Locale.ROOT, "%.0f", live.fps) else unavailable)
-    LiveRow(stringResource(R.string.power_live_soc), live.socC?.let { stringResource(R.string.power_celsius, it.toInt()) } ?: unavailable)
+    LiveRow(stringResource(R.string.power_live_soc), live.displayChipC?.let { stringResource(R.string.power_celsius, it) } ?: unavailable)
     if (PowerManager.ui.fanPresent) LiveRow(
         stringResource(R.string.power_live_fan),
         live.fanPercent?.let { stringResource(R.string.power_fan_percent, it) } ?: unavailable,

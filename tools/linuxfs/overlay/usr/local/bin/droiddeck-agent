@@ -100,6 +100,9 @@ class X:
 
     def request(self, data):
         self.s.sendall(data)
+        return self.reply()
+
+    def reply(self):
         while True:
             head = self._read(32)
             if head[0] == 0:
@@ -148,11 +151,17 @@ class X:
         r = self.request(struct.pack("<BxHI", 14, 2, window))
         return struct.unpack_from("<hhHH", r, 12) if r else None
 
-    def prop(self, window, name, length=1024):
-        atom = self.atom(name)
-        if not atom:
-            return None
-        r = self.request(struct.pack("<BBHIIIII", 20, 0, 6, window, atom, 0, 0, length))
+    def properties(self, window, names):
+        # Resolve atoms before pipelining GetProperty so no InternAtom consumes a pending reply.
+        atoms = {name: self.atom(name) for name in names}
+        requests = b"".join(struct.pack("<BBHIIIII", 20, 0, 6, window, atom, 0, 0, 1024)
+                            for atom in atoms.values() if atom)
+        if requests:
+            self.s.sendall(requests)
+        return {name: self.property_value(self.reply()) if atom else None for name, atom in atoms.items()}
+
+    @staticmethod
+    def property_value(r):
         if not r or r[1] == 0:
             return None
         fmt, n = r[1], struct.unpack_from("<I", r, 16)[0]
@@ -195,9 +204,13 @@ def windows(x):
         attrs = x.attributes(win)
         if not attrs:
             continue
-        props = {name: x.prop(win, name) for name in WINDOW_PROPS}
-        if attrs[0] != 2 and not props["STEAM_GAME"]:
-            continue
+        if attrs[0] == 2:
+            props = x.properties(win, WINDOW_PROPS)
+        else:
+            props = x.properties(win, ("STEAM_GAME",))
+            if not props["STEAM_GAME"]:
+                continue
+            props.update(x.properties(win, (name for name in WINDOW_PROPS if name != "STEAM_GAME")))
         geo = x.geometry(win) or (0, 0, 0, 0)
         cls = props["WM_CLASS"]
         state = props["WM_STATE"]
@@ -241,7 +254,7 @@ def focus_snapshot():
         x = X(d)
         try:
             if i == 0:
-                values = {name: x.prop(x.root, name) for name in FOCUS_PROPS}
+                values = x.properties(x.root, FOCUS_PROPS)
                 trip = values["GAMESCOPE_FOCUSABLE_WINDOWS"] or []
                 snap["focusedApp"] = (values["GAMESCOPE_FOCUSED_APP"] or [None])[0]
                 snap["focusedWindow"] = (values["GAMESCOPE_FOCUSED_WINDOW"] or [None])[0]
@@ -699,7 +712,7 @@ KEYBOARD_JS = r"""
   };
   self.check = () => {
     let showing = false;
-    for (const win of Array.from(globalThis.SteamUIStore?.WindowStore?.SteamUIWindows || [])) {
+    for (const win of globalThis.SteamUIStore?.WindowStore?.SteamUIWindows || []) {
       self.wrap(win?.VirtualKeyboardManager);
       const value = win?.VirtualKeyboardManager?.IsShowingVirtualKeyboard;
       if (!value) continue;
@@ -1374,6 +1387,62 @@ def announce(agent_dir, can_focus):
                                           "displays": displays(), "focus": can_focus})
 
 
+IN_DELETE_SELF, IN_MOVE_SELF, IN_Q_OVERFLOW, IN_IGNORED = 0x400, 0x800, 0x4000, 0x8000
+
+
+def request_watch(agent_dir):
+    # The app publishes requests by rename and deletes the directory when adopting a session.
+    close_write, moved_from, moved_to, delete = 0x08, 0x40, 0x80, 0x200
+    try:
+        libc = ctypes.CDLL(None)
+        add = libc.inotify_add_watch
+        fd = libc.inotify_init1(os.O_NONBLOCK | os.O_CLOEXEC)
+    except (AttributeError, OSError):
+        return -1
+    if fd < 0:
+        return -1
+    changes = close_write | moved_to | IN_DELETE_SELF | IN_MOVE_SELF
+    if (add(fd, os.fsencode(agent_dir), changes | moved_from | delete) < 0 or
+            add(fd, os.fsencode(agent_dir / "req"), changes) < 0):
+        os.close(fd)
+        return -1
+    return fd
+
+
+def watch_invalidated(data):
+    offset = 0
+    while offset < len(data):
+        _, mask, _, size = struct.unpack_from("iIII", data, offset)
+        if mask & (IN_DELETE_SELF | IN_MOVE_SELF | IN_Q_OVERFLOW | IN_IGNORED):
+            return True
+        offset += 16 + size
+    return not data
+
+
+def request_scans(agent_dir, poll):
+    while True:
+        fd = request_watch(agent_dir)
+        if fd < 0:
+            yield
+            time.sleep(poll)
+            continue
+        try:
+            events = select.poll()
+            events.register(fd, select.POLLIN)
+            # Scan after arming. A timeout also repairs watches lost across snapshot restore.
+            while True:
+                yield
+                if not events.poll(2000):
+                    break
+                try:
+                    if watch_invalidated(os.read(fd, 65536)):
+                        break
+                except OSError:
+                    break
+        finally:
+            os.close(fd)
+
+
 def serve(agent_dir, focus=True, poll=0.1):
     stop_adopting_orphans()
     can_focus = focus and bool(os.environ.get("DISPLAY"))
@@ -1388,12 +1457,12 @@ def serve(agent_dir, focus=True, poll=0.1):
     # client still listens on it. Its command line no longer names it.
     known_port = os.environ.get("DD_CDP_PORT", "")
     announce_failed = False
-    while True:
+    for _ in request_scans(agent_dir, poll):
         try:
             known_port = (agent_dir / "cdp-port").read_text().strip() or known_port
         except OSError:
             pass
-        if not (agent_dir / "hello.json").exists():
+        while not (agent_dir / "hello.json").exists():
             # A new session of the app adopted this one (restored from a snapshot) and cleared the
             # directory: announce again, with what the session script wrote there at its start.
             try:
@@ -1420,16 +1489,24 @@ def serve(agent_dir, focus=True, poll=0.1):
             announce_failed = False
             taken.clear()
             log("announced again to a new session of the app")
+            break
         for path in sorted((agent_dir / "req").glob("*.json")):
             if path.name in taken:
                 continue
             taken.add(path.name)
             threading.Thread(target=lambda p=path: (answer(agent_dir, p), taken.discard(p.name)),
                              daemon=True, name="req").start()
-        time.sleep(poll)
+
+
+def ignore_profiler_signal():
+    try:
+        signal.signal(36, signal.SIG_IGN)
+    except (OSError, ValueError):
+        pass
 
 
 def main(argv):
+    ignore_profiler_signal()
     if argv and argv[0] == "--cdp-inspector":
         if len(argv) != 4:
             print("usage: droiddeck-agent --cdp-inspector <inspector url> <seconds> <expression>", file=sys.stderr)

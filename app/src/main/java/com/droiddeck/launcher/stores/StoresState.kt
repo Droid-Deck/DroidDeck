@@ -90,7 +90,8 @@ object StoresState {
                 val found = Store.entries.mapNotNull { store -> StoreAccounts.displayName(app, store)?.let { store to it } }
                 val onDisk = StoreInstallRoot.gameFolders(app).mapNotNull { folder ->
                     StoreGameSidecar.read(folder)?.takeIf { it.isInstalled || it.state == StoreGameSidecar.STATE_UPDATING }?.let { InstalledStoreGame(it, folder) }
-                } + runCatching { com.droiddeck.launcher.stores.battlenet.BattleNetBackend.installedGames(app) }.getOrDefault(emptyList())
+                } + runCatching { com.droiddeck.launcher.stores.battlenet.BattleNetBackend.installedGames(app) }.getOrDefault(emptyList()) +
+                    runCatching { com.droiddeck.launcher.stores.battlenet.BattleNetBackend.adoptedInstalls(app) }.getOrDefault(emptyList())
                 val partial = StoreInstallRoot.unfinished(app)
                 val version = if (StoresNative.available) StoresNative.version ?: "" else ""
                 main.post {
@@ -160,6 +161,12 @@ object StoresState {
 
     private val libraryAsked = java.util.concurrent.ConcurrentHashMap<Store, Long>()
 
+    /** The published library is for an account that is no longer the signed-in one: it goes, and the new account's is read. */
+    fun invalidateLibrary(context: Context, store: Store) {
+        post { library.remove(store); libraryAsked.remove(store) }
+        backends[store]?.syncLibrary(context.applicationContext, true)
+    }
+
     fun loadLibrary(context: Context, store: Store) {
         if (!isSignedIn(store) || library.containsKey(store)) return
         val now = android.os.SystemClock.elapsedRealtime()
@@ -203,8 +210,14 @@ object StoresState {
         val app = context.applicationContext
         background("stores-signout") {
             val backend = backends[store]
-            backend?.signOut(app)
+            val removed = if (backend is com.droiddeck.launcher.stores.battlenet.BattleNetBackend) backend.signOutChecked(app) else { backend?.signOut(app); true }
+            if (store == Store.BATTLENET && backend != null && !removed) {
+                // The saved ticket could not be removed: the game would still launch signed in, so the account stays shown.
+                logLine("Battle.net: the saved login could not be removed, so you are still signed in")
+                return@background
+            }
             if (store == Store.GOG) com.droiddeck.launcher.stores.gog.GogComet.replaceAccount { StoreAccounts.clear(app, store) }
+            else if (store == Store.BATTLENET && backend != null) Unit
             else if (store != Store.XBOX || backend == null) StoreAccounts.clear(app, store)
             StoreLibraryCache.clear(app, store)
             if (store == Store.GAMEJOLT) {
@@ -217,6 +230,8 @@ object StoresState {
             }
             main.post {
                 if (store == Store.XBOX && StoreAccounts.signedInAs(app, store) != null) return@post
+                // A sign-in that finished while the sign-out waited keeps its ticket: its account stays shown.
+                if (store == Store.BATTLENET && StoreAccounts.hasSavedLogin(app, store)) return@post
                 accounts.remove(store); library.remove(store); status.remove(store); problems.remove(store); libraryAsked.remove(store)
                 if (store == Store.GOG) com.droiddeck.launcher.stores.gog.GogMaintenance.reset()
                 logLine("${store.label}: signed out")
@@ -343,8 +358,24 @@ object StoresState {
     }
 
     private fun uninstallHeld(app: Context, game: InstalledStoreGame, key: String, onDone: () -> Unit) {
+        if (game.sidecar.store == Store.BATTLENET &&
+            com.droiddeck.launcher.stores.battlenet.BattleNetInstall.sharedRoot(com.droiddeck.launcher.stores.battlenet.BattleNetInstall.gameRoot(game.folder))) {
+            // Another product lives in this root: only this game's record goes, and the Agent removes the product.
+            val removed = runCatching { com.droiddeck.launcher.stores.battlenet.BattleNetInstall.uninstall(app, game) }.getOrDefault(false)
+            if (!removed) {
+                // The Agent did not remove it: the record stays, so the game is still listed and can be tried again.
+                logLine("kept \"${game.sidecar.title}\": the Battle.net Agent did not uninstall it")
+                main.post { uninstalling.remove(key); onDone() }
+                return
+            }
+            runCatching { StoreGameSidecar.file(game.folder).delete() }
+            main.post { installed = installed.filterNot { it.folder.absolutePath == game.folder.absolutePath }; uninstalling.remove(key); onDone() }
+            StoreInstalls.register(app)
+            return
+        }
         runCatching { backends[game.sidecar.store]?.uninstall(app, game) }
-        if (game.sidecar.store == Store.BATTLENET && com.droiddeck.launcher.runtime.BattleNet.games(app).any { it.folder.absolutePath == game.folder.absolutePath }) {
+        if (game.sidecar.store == Store.BATTLENET && !com.droiddeck.launcher.stores.battlenet.BattleNetBackend.engineOwned(game.folder, game.sidecar.id) &&
+            com.droiddeck.launcher.runtime.BattleNet.games(app).any { it.folder.absolutePath == game.folder.absolutePath }) {
             main.post { uninstalling.remove(key); onDone() }
             return
         }
