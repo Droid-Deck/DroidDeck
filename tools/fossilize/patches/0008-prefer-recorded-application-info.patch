@@ -63,10 +63,10 @@ index cdb0255..fca7971 100644
 +				return device->init_device(device_opts);
 +			};
 +
-+			// A recording from another GPU may require a newer API than this driver supports.
-+			const bool upgrade = original.version() != 0 && recorded.version() > original.version();
-+			const bool upgraded = upgrade && create(recorded);
-+			if (!upgraded && !create(original))
++			// The recording knows the game's features. One from another GPU may need an API this driver lacks.
++			const bool prefer = original.version() != 0 && recorded.version() >= original.version();
++			const bool preferred = prefer && create(recorded);
++			if (!preferred && !create(original))
  			{
  				LOGE("Failed to create Vulkan device, bailing ...\n");
  				exit(EXIT_FAILURE);

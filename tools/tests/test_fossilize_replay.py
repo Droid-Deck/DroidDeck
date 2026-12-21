@@ -11,7 +11,7 @@ import unittest
 import zlib
 
 
-def set_profile(archive, minor, key):
+def set_profile(archive, minor, key, application=None):
     data = archive.read_bytes()
     assert data[:16] == b"\x81FOSSILIZEDB\0\0\0\x06"
     assert int(data[16:40], 16) == 0
@@ -19,6 +19,8 @@ def set_profile(archive, minor, key):
     record = data[72:72 + length]
     profile = json.loads(zlib.decompress(record) if encoding == 2 else record)
     profile["applicationInfo"]["apiVersion"] = (1 << 22) | (minor << 12)
+    if application is not None:
+        profile["applicationInfo"]["applicationVersion"] = application
     record = json.dumps(profile).encode()
     # The first 24 hex digits select the resource tag. The next 16 determine replay order.
     entry = b"0" * 24 + f"{key:016x}".encode() + struct.pack("<4I", len(record), 1, zlib.crc32(record), len(record))
@@ -63,6 +65,14 @@ void main() { result = value; }
         self.assertIsNotNone(counts, run.stdout)
         return tuple(map(int, counts.groups()))
 
+    def application(self, *files):
+        tool = Path(os.environ["FOSSILIZE_CLI"]) / "fossilize-replay"
+        run = subprocess.run([tool, "--num-threads", "1", *files], text=True,
+                             stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=30, check=True)
+        found = re.search(r"applicationVersion: (\d+)", run.stdout)
+        self.assertIsNotNone(found, run.stdout)
+        return int(found.group(1))
+
     def test_all_pipelines_compile_then_reuse(self):
         self.assertEqual(self.replay(self.download, self.local), (11, 11, 0, 0))
         self.assertEqual(self.replay(self.download, self.local), (0, 11, 0, 11))
@@ -92,6 +102,12 @@ void main() { result = value; }
         self.local.write_bytes(self.download.read_bytes())
         set_profile(self.local, 1, (1 << 64) - 1)
         self.download.write_bytes(newer)
+        self.assertEqual(self.replay(self.download, self.local), (11, 11, 0, 0))
+
+    def test_equal_versions_replay_the_recording(self):
+        set_profile(self.download, 3, 1, application=7)
+        set_profile(self.local, 3, (1 << 64) - 1, application=9)
+        self.assertEqual(self.application(self.download, self.local), 9)
         self.assertEqual(self.replay(self.download, self.local), (11, 11, 0, 0))
 
     def test_unsupported_recording_falls_back_to_the_original_profile(self):
