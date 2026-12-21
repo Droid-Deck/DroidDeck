@@ -3,8 +3,58 @@ set -u
 dir=${1:?usage: droiddeck-appimage-run <imported AppImage directory> [args...]}
 shift
 export APPDIR=$dir/app
-unset APPIMAGE
 export ARGV0=$(cat "$dir/name" 2>/dev/null || basename "$dir")
+FEX_TOOL=/usr/local/bin/droiddeck-fex
+image_state() { TZ=UTC0 stat -Lc '%s %y' -- "$1" 2>/dev/null; }
+in_use() {
+  local p
+  for p in /proc/[0-9]*; do
+    case $(readlink "$p/exe" 2>/dev/null)/ in "$1"/*) return 0 ;; esac
+    case $(readlink "$p/cwd" 2>/dev/null)/ in "$1"/*) return 0 ;; esac
+    grep -qsF -- "$1/" "$p/maps" && return 0
+  done
+  return 1
+}
+refresh_image() {
+  local work root old
+  exec 7>"$dir/.lock" && flock 7 || return 0
+  for old in "$dir"/.old.*; do
+    [ -d "$old" ] && ! in_use "$old" && rm -rf -- "$old"
+  done
+  rm -rf -- "$dir"/.unpack.*
+  if [ "$(cat "$dir/image.state" 2>/dev/null)" != "$(image_state "$image")" ] || [ ! -e "$APPDIR/AppRun" ]; then
+    echo "== appimage $ARGV0: $image changed; unpacking it again"
+    work=$(mktemp -d "$dir/.unpack.XXXXXX") || { exec 7>&-; return 0; }
+    if (cd "$work" && "$FEX_TOOL" extract "$image" >/dev/null) && root=$(readlink -f "$work/squashfs-root") \
+       && [ -e "$root/AppRun" ]; then
+      old=$(mktemp -u "$dir/.old.XXXXXX")
+      if { [ ! -e "$APPDIR" ] || mv -- "$APPDIR" "$old"; } && mv -- "$root" "$APPDIR"; then
+        rm -rf -- "$dir/bundled-gl"
+        case $(od -An -tu2 -j18 -N2 "$image" 2>/dev/null | tr -d ' ') in
+          183) echo arm64 > "$dir/arch" ;;
+          62) echo x86_64 > "$dir/arch" ;;
+          3) echo i386 > "$dir/arch" ;;
+        esac
+        image_state "$image" > "$dir/image.state"
+        [ -e "$old" ] && ! in_use "$old" && rm -rf -- "$old"
+      fi
+    else
+      echo "== appimage $ARGV0: $image could not be unpacked; starting the copy unpacked before"
+    fi
+    rm -rf -- "$work"
+  fi
+  exec 7>&-
+}
+image=$dir/image.AppImage
+if [ -f "$image" ]; then
+  refresh_image
+else
+  image=$(head -n 1 "$dir/image" 2>/dev/null)
+fi
+# Apps that update themselves replace $APPIMAGE and exec it; the preload hands that exec back to
+# droiddeck-appimage-exec, and extract-and-run covers an exec the preload does not see (under FEX).
+if [ -n "$image" ] && [ -f "$image" ]; then export APPIMAGE=$image; else unset APPIMAGE; fi
+export DD_APPIMAGE_EXEC=1 APPIMAGE_EXTRACT_AND_RUN=1
 if [ ! -x "$APPDIR/AppRun" ]; then
   echo "droiddeck-appimage-run: $APPDIR/AppRun is missing; import the AppImage again" >&2
   exit 127
@@ -115,5 +165,32 @@ image_running() {
   done
   return 1
 }
-while image_running; do sleep 2; done
+descendants_running() {
+  local -A parent=()
+  local stat line pid comm rest state up _
+  for stat in /proc/[0-9]*/stat; do
+    read -r line < "$stat" 2>/dev/null || continue
+    pid=${line%% *}
+    comm=${line#*(}; comm=${comm%)*}
+    rest=${line##*) }
+    state=${rest%% *}; rest=${rest#* }
+    case $state:$comm in Z:*|*:dbus-daemon|*:dbus-launch) continue ;; esac
+    parent[$pid]=${rest%% *}
+  done
+  for pid in "${!parent[@]}"; do
+    up=$pid
+    for _ in {1..64}; do
+      up=${parent[$up]:-}
+      [ -z "$up" ] && break
+      [ "$up" = "$$" ] && return 0
+    done
+  done
+  return 1
+}
+lingering() { image_running || descendants_running; }
+while lingering; do sleep 2; done
+if [ -n "${APPIMAGE:-}" ]; then
+  sleep 2
+  while lingering; do sleep 2; done
+fi
 exit $rc

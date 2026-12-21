@@ -15,6 +15,9 @@
 #ifndef BINFMT_HANDLER
 #define BINFMT_HANDLER "/usr/local/bin/droiddeck-open"
 #endif
+#ifndef APPIMAGE_HANDLER
+#define APPIMAGE_HANDLER "/usr/local/bin/droiddeck-appimage-exec"
+#endif
 
 typedef int (*spawn_fn)(pid_t *, const char *, const posix_spawn_file_actions_t *, const posix_spawnattr_t *,
                         char *const[], char *const[]);
@@ -55,6 +58,14 @@ static int handing_off(void) {
   return flag("DD_DESKTOP") || flag("DD_BINFMT");
 }
 
+static int routing_appimages(void) {
+  return flag("DD_APPIMAGE_EXEC") && !handing_off();
+}
+
+static int watching(void) {
+  return handing_off() || routing_appimages();
+}
+
 static int appimage(int fd, const unsigned char *head, ssize_t n) {
   Elf64_Ehdr eh;
   if (n < (ssize_t)sizeof eh || head[EI_CLASS] != ELFCLASS64 || memcmp(head + EI_ABIVERSION, "AI\x02", 3)) return 0;
@@ -62,6 +73,18 @@ static int appimage(int fd, const unsigned char *head, ssize_t n) {
   char magic[6];
   off_t at = (off_t)eh.e_shoff + (off_t)eh.e_shentsize * eh.e_shnum;
   return pread(fd, magic, sizeof magic, at) == (ssize_t)sizeof magic && (!memcmp(magic, "hsqs", 4) || !memcmp(magic, "DWARFS", 6));
+}
+
+static int routed_appimage(const char *path) {
+  if (!path || !routing_appimages() || !strcmp(path, APPIMAGE_HANDLER)) return 0;
+  int fd = open(path, O_RDONLY | O_CLOEXEC);
+  if (fd < 0) return 0;
+  struct stat st;
+  unsigned char head[sizeof(Elf64_Ehdr)];
+  ssize_t n = fstat(fd, &st) == 0 && S_ISREG(st.st_mode) && (st.st_mode & 0111) ? read(fd, head, sizeof head) : -1;
+  int found = n >= (ssize_t)sizeof head && !memcmp(head, ELFMAG, SELFMAG) && appimage(fd, head, n);
+  close(fd);
+  return found;
 }
 
 static int foreign(const char *path, int error) {
@@ -96,13 +119,20 @@ static int count(char *const argv[]) {
   return n;
 }
 
-static void handler_args(char **args, const char *path, char *const argv[], int n) {
-  args[0] = "droiddeck-open";
-  args[1] = "--exec";
-  args[2] = (char *)path;
-  int i = 3;
+static const char *handler_args(char **args, const char *path, char *const argv[], int n) {
+  int i = 0;
+  const char *handler = BINFMT_HANDLER;
+  if (routed_appimage(path)) {
+    handler = APPIMAGE_HANDLER;
+    args[i++] = "droiddeck-appimage-exec";
+  } else {
+    args[i++] = "droiddeck-open";
+    args[i++] = "--exec";
+  }
+  args[i++] = (char *)path;
   for (int k = 1; k < n; k++) args[i++] = argv[k];
   args[i] = NULL;
+  return handler;
 }
 
 static void hand_off(const char *path, char *const argv[], char *const envp[]) {
@@ -110,20 +140,19 @@ static void hand_off(const char *path, char *const argv[], char *const envp[]) {
   if (!real) real = (int (*)(const char *, char *const[], char *const[]))dlsym(RTLD_NEXT, "execve");
   int n = count(argv);
   char *args[n + 4];
-  handler_args(args, path, argv, n);
-  real(BINFMT_HANDLER, args, envp);
+  real(handler_args(args, path, argv, n), args, envp);
 }
 
 static int spawn_handler(pid_t *pid, const char *path, const posix_spawn_file_actions_t *fa, const posix_spawnattr_t *attr,
                          char *const argv[], char *const envp[], spawn_fn real) {
   int n = count(argv);
   char *args[n + 4];
-  handler_args(args, path, argv, n);
-  return real(pid, BINFMT_HANDLER, fa, attr, args, envp);
+  const char *handler = handler_args(args, path, argv, n);
+  return real(pid, handler, fa, attr, args, envp);
 }
 
 __attribute__((visibility("hidden"))) void dd_binfmt_before(const char *path, char *const argv[], char *const envp[]) {
-  if (handing_off() && foreign(path, ENOEXEC)) hand_off(path, argv, envp);
+  if (routed_appimage(path) || (handing_off() && foreign(path, ENOEXEC))) hand_off(path, argv, envp);
 }
 
 __attribute__((visibility("hidden"))) int dd_binfmt_retry(const char *path, char *const argv[], char *const envp[], int error) {
@@ -134,7 +163,7 @@ __attribute__((visibility("hidden"))) int dd_binfmt_retry(const char *path, char
 
 __attribute__((visibility("hidden"))) void dd_binfmt_before_search(const char *file, char *const argv[], char *const envp[]) {
   char path[PATH_MAX];
-  if (handing_off() && dd_program_lookup(file, path, sizeof path)) dd_binfmt_before(path, argv, envp);
+  if (watching() && dd_program_lookup(file, path, sizeof path)) dd_binfmt_before(path, argv, envp);
 }
 
 __attribute__((visibility("hidden"))) int dd_binfmt_after_search(const char *file, char *const argv[], char *const envp[], int error) {
@@ -154,7 +183,7 @@ __attribute__((visibility("hidden"))) int dd_binfmt_runnable(const char *path, i
 __attribute__((visibility("hidden"))) int dd_binfmt_spawn(pid_t *pid, const char *path, const posix_spawn_file_actions_t *fa,
                                                           const posix_spawnattr_t *attr, char *const argv[], char *const envp[],
                                                           spawn_fn real) {
-  if (handing_off() && foreign(path, ENOEXEC)) return spawn_handler(pid, path, fa, attr, argv, envp, real);
+  if (routed_appimage(path) || (handing_off() && foreign(path, ENOEXEC))) return spawn_handler(pid, path, fa, attr, argv, envp, real);
   int error = real(pid, path, fa, attr, argv, envp);
   return error && wanted(path, error) ? spawn_handler(pid, path, fa, attr, argv, envp, real) : error;
 }
@@ -178,7 +207,7 @@ int posix_spawnp(pid_t *pid, const char *file, const posix_spawn_file_actions_t 
   static spawn_fn real, spawn;
   if (!real) real = (spawn_fn)dlsym(RTLD_NEXT, "posix_spawnp");
   if (!spawn) spawn = (spawn_fn)dlsym(RTLD_NEXT, "posix_spawn");
-  if (!handing_off() || !found) return real(pid, file, fa, attr, (char *const *)adjusted, envp);
+  if (!watching() || !found) return real(pid, file, fa, attr, (char *const *)adjusted, envp);
   return dd_binfmt_spawn(pid, path, fa, attr, (char *const *)adjusted, envp, spawn);
 }
 

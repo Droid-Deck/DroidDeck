@@ -15,6 +15,8 @@ object AppImageManager {
     private const val TAG = "AppImageManager"
     const val GUEST_DIR = "/opt/appimages/user"
     const val LAUNCHER = "/usr/local/bin/droiddeck-appimage-run"
+    const val IMAGE = "image.AppImage"
+    private const val INSTALLED = "image.installed"
     private const val SHARP_ICON = 128
 
     class Item(val id: String, val name: String, val icon: File?, val comment: String?) {
@@ -115,7 +117,7 @@ object AppImageManager {
     }
 
     private fun extract(context: Context, dir: File, file: File, onProgress: (String) -> Unit): String? {
-        val image = File(dir, "image.AppImage")
+        val image = File(dir, "$IMAGE.new")
         val links = File(dir, ".links").apply { mkdirs() }
         try {
             dir.mkdirs()
@@ -123,13 +125,15 @@ object AppImageManager {
             file.inputStream().use { input -> image.outputStream().use { FileUtils.copy(input, it) } }
             image.setExecutable(true, false)
             onProgress(context.getString(R.string.appimg_extracting, file.name))
-            val unpack = if (LinuxFex.isX86(LinuxFex.elfMachine(image))) "${LinuxFex.TOOL} extract ./image.AppImage"
-                else "./image.AppImage --appimage-extract || { rm -rf squashfs-root AppDir; ${LinuxFex.TOOL} extract ./image.AppImage; }"
+            val unpack = if (LinuxFex.isX86(LinuxFex.elfMachine(image))) "${LinuxFex.TOOL} extract ./$IMAGE.new"
+                else "./$IMAGE.new --appimage-extract || { rm -rf squashfs-root AppDir; ${LinuxFex.TOOL} extract ./$IMAGE.new; }"
             val out = StringBuilder()
+            // image.state is what droiddeck-appimage-run compares the image with to tell that the app updated it.
             val status = GuestCommand.run(context, listOf(
                 "/bin/bash", "-c",
                 "cd \"$1\" && rm -rf squashfs-root AppDir && { $unpack; } >/dev/null && " +
-                    "rm -rf app && mv \"$(readlink -f squashfs-root)\" app && rm -f squashfs-root",
+                    "rm -rf app bundled-gl && mv \"$(readlink -f squashfs-root)\" app && rm -f squashfs-root && " +
+                    "mv -f $IMAGE.new $IMAGE && TZ=UTC0 stat -Lc '%s %y' -- $IMAGE > image.state",
                 "extract", "$GUEST_DIR/${dir.name}",
             ), logName = "appimage-import", linkDir = links) { line -> if (out.length < 2000) out.appendLine(line) }
             if (status != 0 || !File(dir, "app").isDirectory) {
@@ -138,11 +142,25 @@ object AppImageManager {
                     ?: context.getString(R.string.appimg_extract_failed)
             }
             copyLinkedFiles(File(dir, "app"), links)
+            File(dir, IMAGE).let { FileUtils.writeString(File(dir, INSTALLED), stamp(it)) }
             return null
         } finally {
             image.delete()
             FileUtils.delete(links)
         }
+    }
+
+    private fun stamp(image: File) = "${image.length()} ${image.lastModified()}"
+
+    /** The kept image, when the app has replaced it since DroidDeck installed it. */
+    fun replacedImage(dir: File): File? {
+        val image = File(dir, IMAGE).takeIf { it.isFile } ?: return null
+        return image.takeIf { FileUtils.readString(File(dir, INSTALLED))?.trim() != stamp(it) }
+    }
+
+    fun adoptImage(dir: File, meta: Map<String, String>) {
+        meta.forEach { (k, v) -> FileUtils.writeString(File(dir, k), v) }
+        File(dir, IMAGE).takeIf { it.isFile }?.let { FileUtils.writeString(File(dir, INSTALLED), stamp(it)) }
     }
 
     private fun copyLinkedFiles(app: File, links: File) {

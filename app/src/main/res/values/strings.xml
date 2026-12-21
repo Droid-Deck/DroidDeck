@@ -217,6 +217,11 @@
     <string name="user_apps_update_to">Update to %1$s</string>
     <string name="user_apps_up_to_date">Up to date · %1$s</string>
     <string name="user_apps_updated">%1$s updated</string>
+    <string name="user_apps_migrate_title">Let %1$s update itself?</string>
+    <string name="user_apps_migrate_body">Downloads it again from %1$s and keeps that copy, so the app can replace it with its own updates.</string>
+    <string name="user_apps_migrate_section">Self-updates</string>
+    <string name="user_apps_migrate">Download to allow self-updates</string>
+    <string name="user_apps_migrated">%1$s can update itself</string>
     <string name="user_apps_github_version">%1$s · %2$s</string>
     <string name="add_app_title">Add an app</string>
     <string name="add_app_tab_script">Script</string>

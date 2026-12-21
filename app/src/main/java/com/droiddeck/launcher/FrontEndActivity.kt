@@ -1660,11 +1660,13 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
                         },
                         onEmulator = { e -> launchProgram(e.program) },
                         onUserApp = { app ->
-                            app.args.firstOrNull()?.let { Library.flatpakNames[it] = app.name }
-                            startActivity(Intent(this, SessionActivity::class.java)
-                                .putExtra(SessionService.EXTRA_MODE, SessionService.MODE_RUN)
-                                .putExtra(SessionService.EXTRA_PROGRAM, app.program)
-                                .putExtra(SessionService.EXTRA_PROGRAM_ARGS, app.args.toTypedArray()))
+                            com.droiddeck.launcher.store.UserAppsState.launch(this, app) {
+                                app.args.firstOrNull()?.let { Library.flatpakNames[it] = app.name }
+                                startActivity(Intent(this, SessionActivity::class.java)
+                                    .putExtra(SessionService.EXTRA_MODE, SessionService.MODE_RUN)
+                                    .putExtra(SessionService.EXTRA_PROGRAM, app.program)
+                                    .putExtra(SessionService.EXTRA_PROGRAM_ARGS, app.args.toTypedArray()))
+                            }
                         },
                         onBattleNet = { openBattleNet() },
                         onFlatpakApp = { id, name ->

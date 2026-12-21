@@ -38,6 +38,7 @@ object UserApps {
     private const val GITHUB_PUBLISHED = "github-published"
     private const val GITHUB_ASSET = "github-asset"
     private const val FEED = "update-feed"
+    private const val MIGRATE_ASKED = "migrate-asked"
 
     enum class Kind { SCRIPT, APPIMAGE, FLATPAK }
 
@@ -46,6 +47,7 @@ object UserApps {
         val program: String, val args: List<String>, val copied: Boolean = false,
         val repo: String? = null, val version: String? = null,
         val fex: String = LinuxFex.AUTO, val arch: String? = null, val feed: String? = null,
+        val migratable: Boolean = false, val migrateAsked: Boolean = false,
     ) {
         val updatable get() = repo != null || feed != null
     }
@@ -100,6 +102,9 @@ object UserApps {
                 repo = FileUtils.readString(File(dir, GITHUB_REPO))?.trim(), version = FileUtils.readString(File(dir, GITHUB_TAG))?.trim(),
                 fex = LinuxFex.mode(dir), arch = FileUtils.readString(File(dir, "arch"))?.trim()?.takeIf { it.isNotEmpty() },
                 feed = FileUtils.readString(File(dir, FEED))?.trim()?.takeIf { it.isNotEmpty() },
+                migratable = !File(dir, AppImageManager.IMAGE).isFile && File(dir, GITHUB_ASSET).isFile &&
+                    (File(dir, GITHUB_REPO).isFile || File(dir, FEED).isFile),
+                migrateAsked = File(dir, MIGRATE_ASKED).exists(),
             )
         }
         val flatpaks = FlatpakManager.installedApps(context).map { app ->
@@ -440,17 +445,29 @@ object UserApps {
         } else release.tag != installed
 
     fun checkUpdate(context: Context, app: App): UpdateCheck {
+        val id = app.key.substringAfter(':')
         app.feed?.let { feed ->
             val release = feedRelease(context, feed) ?: return UpdateCheck.Failed(context.getString(R.string.user_apps_update_failed))
-            val published = FileUtils.readString(File(AppImageManager.dir(context, app.key.substringAfter(':')), GITHUB_PUBLISHED))?.trim().orEmpty()
+            if (selfUpdatedTo(context, id, release, feedMeta(feed, release))) return UpdateCheck.Current(release.tag)
+            val published = FileUtils.readString(File(AppImageManager.dir(context, id), GITHUB_PUBLISHED))?.trim().orEmpty()
             return if (isNewer(release, published, app.version)) UpdateCheck.Available(release) else UpdateCheck.Current(app.version ?: release.tag)
         }
         val repo = app.repo ?: return UpdateCheck.Failed(context.getString(R.string.user_apps_update_failed))
-        val dir = AppImageManager.dir(context, app.key.substringAfter(':'))
+        val dir = AppImageManager.dir(context, id)
         val (release, problem) = latestRelease(context, repo, FileUtils.readString(File(dir, GITHUB_ASSET))?.trim()?.takeIf { it.isNotEmpty() })
         if (release == null) return UpdateCheck.Failed(problem ?: context.getString(R.string.user_apps_update_failed))
+        if (selfUpdatedTo(context, id, release, githubMeta(repo, release))) return UpdateCheck.Current(release.tag)
         val published = FileUtils.readString(File(dir, GITHUB_PUBLISHED))?.trim().orEmpty()
         return if (isNewer(release, published, app.version)) UpdateCheck.Available(release) else UpdateCheck.Current(app.version ?: release.tag)
+    }
+
+    private fun selfUpdatedTo(context: Context, id: String, release: Release, meta: Map<String, String>): Boolean {
+        val dir = AppImageManager.dir(context, id)
+        val image = AppImageManager.replacedImage(dir) ?: return false
+        val same = release.sha256?.let { Hashes.sha256(image).equals(it, ignoreCase = true) }
+            ?: release.sha512?.let { Hashes.sha512(image).equals(it, ignoreCase = true) } ?: return false
+        if (same) AppImageManager.adoptImage(dir, meta)
+        return same
     }
 
     fun update(context: Context, app: App, release: Release, onProgress: (String, Int) -> Unit): String? {
@@ -459,6 +476,43 @@ object UserApps {
         return withDownload(context, release, onProgress) { file ->
             AppImageManager.replace(context, app.key.substringAfter(':'), file, meta) { onProgress(it, -1) }
         }
+    }
+
+    fun markMigrationAsked(context: Context, app: App) {
+        FileUtils.writeString(File(AppImageManager.dir(context, app.key.substringAfter(':')), MIGRATE_ASKED), "")
+    }
+
+    /** Imports from before images were kept: download the release again so the app can update itself in place. */
+    fun migrate(context: Context, app: App, onProgress: (String, Int) -> Unit): String? {
+        val dir = AppImageManager.dir(context, app.key.substringAfter(':'))
+        val asset = FileUtils.readString(File(dir, GITHUB_ASSET))?.trim()?.takeIf { it.isNotEmpty() }
+        onProgress(context.getString(R.string.user_apps_github_checking, app.name), -1)
+        val (release, meta) = app.feed?.let { feed ->
+            val release = feedRelease(context, feed) ?: return context.getString(R.string.user_apps_update_failed)
+            release to feedMeta(feed, release)
+        } ?: run {
+            val repo = app.repo ?: return context.getString(R.string.user_apps_update_failed)
+            val (release, problem) = app.version?.let { taggedRelease(context, repo, it, asset) } ?: (null to null)
+            val pick = release ?: latestRelease(context, repo, asset).let { (latest, latestProblem) ->
+                latest ?: return problem ?: latestProblem ?: context.getString(R.string.user_apps_update_failed)
+            }
+            pick to githubMeta(repo, pick)
+        }
+        return withDownload(context, release, onProgress) { file ->
+            AppImageManager.replace(context, app.key.substringAfter(':'), file, meta) { onProgress(it, -1) }
+        }
+    }
+
+    private fun taggedRelease(context: Context, repo: String, tag: String, wanted: String?): Pair<Release?, String?> {
+        val body = Downloader.downloadString("https://api.github.com/repos/$repo/releases/tags/${Uri.encode(tag)}")
+        val r = body?.let { runCatching { JSONObject(it) }.getOrNull() }
+            ?: return null to context.getString(R.string.user_apps_github_unreachable, repo)
+        val assets = r.optJSONArray("assets") ?: return null to null
+        val byName = (0 until assets.length()).associate { j -> assets.getJSONObject(j).let { it.getString("name") to it } }
+        val asset = pickAsset(byName.keys.toList(), wanted) ?: return null to null
+        val a = byName.getValue(asset)
+        return Release(r.optString("tag_name", tag), r.optString("published_at"), asset, a.getString("browser_download_url"),
+            Hashes.githubSha256(a.optString("digest"))) to null
     }
 
     fun flatpakId(input: String): String? {

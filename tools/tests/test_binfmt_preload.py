@@ -54,6 +54,7 @@ int main(int argc, char **argv) {
 """
 
 HANDLER = "#!/bin/sh\nprintf '%s\\n' \"$@\" > \"$HANDLER_LOG\"\nexit 7\n"
+APPIMAGE_HANDLER = "#!/bin/sh\nprintf '%s\\n' appimage \"$@\" > \"$HANDLER_LOG\"\nexit 7\n"
 
 
 @unittest.skipUnless(shutil.which("gcc") and os.uname().machine == "x86_64", "needs gcc on an x86-64 host")
@@ -64,9 +65,12 @@ class BinfmtPreloadTest(unittest.TestCase):
         cls.handler = cls.tmp / "handler"
         cls.handler.write_text(HANDLER)
         cls.handler.chmod(0o755)
+        cls.appimage_handler = cls.tmp / "appimage-handler"
+        cls.appimage_handler.write_text(APPIMAGE_HANDLER)
+        cls.appimage_handler.chmod(0o755)
         cls.library = cls.tmp / "libbinfmt.so"
         subprocess.run(["gcc", "-shared", "-fPIC", "-O2", "-Wall", "-Wextra", "-Werror", "-DBINFMT_TEST",
-                        '-DBINFMT_HANDLER="%s"' % cls.handler, "-o", str(cls.library),
+                        '-DBINFMT_HANDLER="%s"' % cls.handler, '-DAPPIMAGE_HANDLER="%s"' % cls.appimage_handler, "-o", str(cls.library),
                         "-pthread"] + [str(PRELOAD / name) for name in ("binfmt.c", "net.c", "udevmon.c", "pathcache.c", "perms.c", "webhelper.c")]
                        + [str(Path(__file__).with_name("netlink_stubs.c")), "-ldl"],
                        check=True)
@@ -154,6 +158,37 @@ class BinfmtPreloadTest(unittest.TestCase):
             self.assertEqual(self.run_program(how, target, "--x"), (7, "", ["--exec", str(program), "--x"]))
         self.log.unlink()
         self.assertEqual(self.run_program("spawn", program, "y"), (0, "exit 7", ["--exec", str(program), "y"]))
+
+    def test_a_steam_session_sends_an_appimage_to_its_launcher(self):
+        program = self.arm64_appimage("App.AppImage", b"DWARFS")
+        for how in ("execve", "execv", "execvp", "execvpe"):
+            with self.subTest(how=how):
+                self.log.unlink(missing_ok=True)
+                target = program if how in ("execve", "execv") else program.name
+                self.assertEqual(self.run_program(how, target, "--x", desktop=False, DD_APPIMAGE_EXEC="1"),
+                                 (7, "", ["appimage", str(program), "--x"]))
+        for how in ("spawn", "spawnp"):
+            with self.subTest(how=how):
+                self.log.unlink(missing_ok=True)
+                target = program if how == "spawn" else program.name
+                self.assertEqual(self.run_program(how, target, "y", desktop=False, DD_APPIMAGE_EXEC="1"),
+                                 (0, "exit 7", ["appimage", str(program), "y"]))
+
+    def test_the_appimage_launcher_leaves_other_programs_alone(self):
+        self.assertEqual(self.run_program("execve", self.x86(), desktop=False, DD_APPIMAGE_EXEC="1"), (0, "", None))
+        runtime = self.arm64_appimage("uruntime", bytes(6))
+        self.assertEqual(self.run_program("execve", runtime, desktop=False, DD_APPIMAGE_EXEC="1"),
+                         (3, "errno %d" % errno.ENOEXEC, None))
+
+    def test_an_appimage_without_execute_permission_is_not_sent_to_the_launcher(self):
+        program = self.arm64_appimage("App.AppImage", b"hsqs\0\0")
+        program.chmod(0o644)
+        self.assertEqual(self.run_program("execve", program, desktop=False, DD_APPIMAGE_EXEC="1"),
+                         (3, "errno %d" % errno.EACCES, None))
+
+    def test_the_desktop_keeps_its_own_appimage_handler(self):
+        program = self.arm64_appimage("App.AppImage", b"hsqs\0\0")
+        self.assertEqual(self.run_program("execve", program, DD_APPIMAGE_EXEC="1"), (7, "", ["--exec", str(program)]))
 
     def test_an_appimage_runtime_without_a_filesystem_keeps_its_error(self):
         runtime = self.arm64_appimage("uruntime", bytes(6))

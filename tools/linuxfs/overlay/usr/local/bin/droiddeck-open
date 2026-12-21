@@ -126,9 +126,29 @@ def runnable(path):
     return copy
 
 
+def imported_image(real):
+    entry = os.path.dirname(real)
+    if os.path.basename(real) == "image.AppImage" and os.path.dirname(entry) == IMPORTS["appimage"][0] \
+            and os.path.isdir(os.path.join(entry, "app")):
+        return entry
+    return None
+
+
+def expose(folder, real):
+    path = os.path.join(folder, "image")
+    want = "" if noexec(real) else real + "\n"
+    if head(path, 4096).decode("utf-8", "replace") != want:
+        with open(path + ".tmp", "w", encoding="utf-8") as f:
+            f.write(want)
+        os.replace(path + ".tmp", path)
+
+
 def appimage(path):
     st = os.stat(path)
     real = os.path.realpath(path)
+    entry = imported_image(real)
+    if entry:
+        return entry
     key = hashlib.sha1(("%s\0%d\0%d" % (real, st.st_size, st.st_mtime_ns)).encode("utf-8")).hexdigest()[:16]
     images = os.path.join(CACHE, "appimages")
     return once(key, lambda: unpacked(path, real, key, images, os.path.join(images, key)))
@@ -144,6 +164,7 @@ def once(key, make):
 
 def unpacked(path, real, key, images, folder):
     if os.path.exists(os.path.join(folder, "app", "AppRun")):
+        expose(folder, real)
         return folder
     earlier = import_of(key, "appimage")
     if earlier:
@@ -164,6 +185,7 @@ def unpacked(path, real, key, images, folder):
     for file, value in (("name", name), ("arch", MACHINES.get(machine(head(path)), "")), ("source", real)):
         with open(os.path.join(work, file), "w", encoding="utf-8") as f:
             f.write(value + "\n")
+    expose(work, real)
     for other in os.listdir(images):
         old = os.path.join(images, other)
         if other != key + ".tmp" and (head(os.path.join(old, "source"), 4096).decode("utf-8", "replace").strip() == real):

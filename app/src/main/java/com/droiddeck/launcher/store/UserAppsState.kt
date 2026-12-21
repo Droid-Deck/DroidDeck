@@ -27,7 +27,10 @@ object UserAppsState {
         private set
     var updates by mutableStateOf<Map<String, UserApps.UpdateCheck>>(emptyMap())
         private set
+    var migrationAsk by mutableStateOf<Pair<UserApps.App, () -> Unit>?>(null)
+        private set
     private var listing = 0
+    private val migrationAsked = mutableSetOf<String>()
 
     fun refresh(context: Context) {
         val app = context.applicationContext
@@ -49,6 +52,23 @@ object UserAppsState {
     fun edit(context: Context, target: UserApps.App, name: String, icon: String?, fex: String? = null) =
         run(context, name, R.string.user_apps_saved) { app, _ -> UserApps.edit(app, target, name, icon, fex) }
 
+    /** Runs [launch] at once, or after asking a single time whether to migrate an import from before images were kept. */
+    fun launch(context: Context, target: UserApps.App, launch: () -> Unit) {
+        if (!target.migratable || target.migrateAsked || !migrationAsked.add(target.key)) return launch()
+        val app = context.applicationContext
+        Thread({ UserApps.markMigrationAsked(app, target) }, "user-apps-asked").start()
+        migrationAsk = target to launch
+    }
+
+    fun answerMigration(context: Context, migrate: Boolean) {
+        val (target, launch) = migrationAsk ?: return
+        migrationAsk = null
+        if (migrate && working == null) migrate(context, target, then = launch) else launch()
+    }
+
+    fun migrate(context: Context, target: UserApps.App, then: (() -> Unit)? = null) =
+        run(context, target.name, R.string.user_apps_migrated, then) { app, progress -> UserApps.migrate(app, target, progress) }
+
     fun checkUpdate(context: Context, target: UserApps.App) {
         if (checking != null) return
         val app = context.applicationContext
@@ -69,7 +89,7 @@ object UserAppsState {
             UserApps.update(app, target, release, progress).also { if (it == null) main.post { updates = updates - target.key } }
         }
 
-    private fun run(context: Context, label: String, done: Int, work: (Context, (String, Int) -> Unit) -> String?) {
+    private fun run(context: Context, label: String, done: Int, then: (() -> Unit)? = null, work: (Context, (String, Int) -> Unit) -> String?) {
         if (working != null) return
         val app = context.applicationContext
         working = label; stage = null; percent = -1; lastError = null
@@ -83,6 +103,7 @@ object UserAppsState {
                 working = null; stage = null; percent = -1
                 lastError = problem?.let { "$label: $it" }
                 if (problem == null) Toast.makeText(app, app.getString(done, label), Toast.LENGTH_SHORT).show()
+                then?.invoke()
                 refresh(app)
                 StoreState.refresh(app)
             }

@@ -194,6 +194,16 @@ class AppImageExecTest(unittest.TestCase):
         out = subprocess.run(["bash", "-c", script], capture_output=True, text=True, timeout=30).stdout.splitlines()
         self.assertEqual(["/usr/local/bin/droiddeck-appimage-exec", str(self.image), "--no-gui"], out)
 
+    def test_steam_sends_the_appimages_it_starts_to_the_launcher(self):
+        source = SESSION.read_text()
+        steam = source[source.index("\n  steam)\n"):source.index("\n  *)\n", source.index("\n  steam)\n"))]
+        self.assertIn("\n    export DD_APPIMAGE_EXEC=1 APPIMAGE_EXTRACT_AND_RUN=1\n", steam)
+
+    def test_the_launcher_does_not_send_its_own_image_back_to_itself(self):
+        self.uruntime.unlink()
+        self.image.write_text("#!/bin/sh\nprintf '%s\\n' \"ROUTE=${DD_APPIMAGE_EXEC:-}\"\n")
+        self.assertEqual(["ROUTE="], self.launch(DD_APPIMAGE_EXEC="1"))
+
 
 if __name__ == "__main__":
     unittest.main()
