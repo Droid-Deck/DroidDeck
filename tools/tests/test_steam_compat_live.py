@@ -1815,6 +1815,21 @@ class AmbientScriptTest(unittest.TestCase):
                 "finished": ["finished", 1], "idle": True, "early": "paused", "cancelled": 50, "kept": True,
             })
 
+    def test_it_is_retried_until_installed_and_can_be_turned_off(self):
+        helper = LIVE["Helper"]("/steam", 0)
+        helper.page = mock.Mock()
+        helper.page.evaluate.side_effect = [RuntimeError("no page"), "unavailable", "installed"]
+        clock = mock.Mock()
+        with mock.patch.dict(LIVE["Helper"].sync_ambient.__globals__, {"time": clock, "say": mock.Mock()}):
+            with mock.patch.dict(os.environ, {"DD_STEAM_UI_AMBIENT": "0"}):
+                clock.monotonic.return_value = 100
+                helper.sync_ambient()
+            helper.page.evaluate.assert_not_called()
+            for now, calls in ((100, 1), (105, 1), (111, 2), (122, 3), (200, 3)):
+                clock.monotonic.return_value = now
+                helper.sync_ambient()
+                self.assertEqual(helper.page.evaluate.call_count, calls)
+
 
 class AttachPage:
     def __init__(self, port, path):
