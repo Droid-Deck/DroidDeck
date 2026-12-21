@@ -625,7 +625,14 @@ object StorageState {
 
     // Hide tools from Steam before deleting them; retain manifests until all directories are gone.
     internal fun deleteTool(tool: ToolUsage, isCancelled: () -> Boolean = { false }): Boolean {
-        if (tool.key.startsWith("pending-removal:")) return tool.dirs.all { FileOps.delete(it, isCancelled) }
+        if (tool.key.startsWith("pending-removal:")) {
+            var deleted = true
+            for (dir in tool.dirs) {
+                if (!FileOps.delete(dir, isCancelled)) deleted = false
+                else File(dir.parentFile, ".droiddeck-pending-${dir.name}").delete()
+            }
+            return deleted
+        }
         val aside = tool.dirs.map { File(File(it.parentFile?.parentFile, ".droiddeck-removing"), it.name) }
         for (path in aside) check(!path.exists() || FileOps.delete(path, isCancelled)) { "cannot clear $path" }
 
@@ -638,7 +645,14 @@ object StorageState {
                     check(!isCancelled()) { "storage cleanup cancelled" }
                     if (!dir.exists()) continue
                     target.parentFile?.mkdirs()
-                    check(dir.renameTo(target)) { "cannot move $dir aside" }
+                    val marker = File(target.parentFile, ".droiddeck-pending-${target.name}")
+                    val markerValue = "v1:${target.absolutePath}"
+                    if (marker.exists()) check(runCatching { marker.readText() == markerValue }.getOrDefault(false)) { "unowned pending marker $marker" }
+                    else check(runCatching { marker.writeText(markerValue); true }.getOrDefault(false)) { "cannot mark pending removal $target" }
+                    if (!dir.renameTo(target)) {
+                        if (!moved.any { it.second == target }) marker.delete()
+                        error("cannot move $dir aside")
+                    }
                     moved += dir to target
                 }
             } catch (e: Throwable) {
@@ -646,6 +660,7 @@ object StorageState {
                     if (target.exists()) {
                         dir.parentFile?.mkdirs()
                         if (!target.renameTo(dir)) Log.w(TAG, "could not restore tool directory $target to $dir")
+                        else File(target.parentFile, ".droiddeck-pending-${target.name}").delete()
                     }
                 }
                 throw e
@@ -670,19 +685,18 @@ object StorageState {
 
         // Detach the selected manifests while session startup is excluded. Delete only these
         // detached files after releasing the lock, so a replacement at the original path survives.
-        val detachedManifests = mutableListOf<File>()
+        val detachedManifests = mutableListOf<Pair<File, File>>()
         var manifestsDetached = true
         synchronized(SessionState.startLock) {
             for (manifest in tool.manifests) {
                 if (!manifest.exists()) continue
                 val detached = File(manifest.parentFile, ".droiddeck-removing-${manifest.name}-${System.nanoTime()}")
-                if (manifest.renameTo(detached)) detachedManifests += detached
+                if (manifest.renameTo(detached)) detachedManifests += manifest to detached
                 else manifestsDetached = false
             }
         }
         var manifestsDeleted = manifestsDetached
-        for (manifest in tool.manifests) {
-            val detached = detachedManifests.firstOrNull { it.name.startsWith(".droiddeck-removing-" + manifest.name + "-") } ?: continue
+        for ((manifest, detached) in detachedManifests) {
             if (detached.exists() && !FileOps.delete(detached, isCancelled)) {
                 manifestsDeleted = false
                 synchronized(SessionState.startLock) {
