@@ -5125,4 +5125,9 @@
     <string name="npu_reset_title">%1$sのアップスケーラーをリセットしますか？</string>
     <string name="npu_reset_body">このゲームのアップスケーラーはオフになります。</string>
     <string name="npu_recheck">NPU を再確認</string>
+    <string name="phone_folder_channel">選んだフォルダ</string>
+    <string name="phone_folder_saved_as_title">別の名前でファイルを保存しました</string>
+    <string name="phone_folder_saved_as">プログラムが %2$s に作成した %1$s は、その名前が使われていたため %3$s として保存しました。</string>
+    <string name="phone_folder_kept_title">ファイルを Linux に保管しました</string>
+    <string name="phone_folder_kept">プログラムが %2$s に作成した %1$s はそこに保存できませんでした。%3$s にあります。</string>
 </resources>

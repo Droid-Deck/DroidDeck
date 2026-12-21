@@ -1640,7 +1640,7 @@ class SessionService : Service() {
         if (controllersOn) components.add(RumbleComponent().also { it.attach(this) })
         val home = File(LinuxRuntime.rootDir(this), "root")
         val storageDir = File(home, "Storage")
-        if (sharedStorage != null) storageDir.mkdirs() else clearStorageDir(storageDir)
+        if (sharedStorage != null) mountPoint("/root/Storage") else clearStorageDir(storageDir)
         val addedExeFolders = com.droiddeck.launcher.frontend.AddedExes.list(this).map { File(it.folder) }.distinctBy { it.path }
         val addedGameRoots = com.droiddeck.launcher.frontend.AddedGames.roots(this)
         val addedFolders = (addedExeFolders + addedGameRoots.map { it.host }).distinctBy { it.path }
@@ -1659,7 +1659,7 @@ class SessionService : Service() {
                 if (!guest.startsWith("/root/Storage/") || !folder.isDirectory) continue
                 // a game in a chosen folder is already there, served by the folder's grant
                 if (phoneGuests.any { guest == it || guest.startsWith("$it/") }) continue
-                File(LinuxRuntime.rootDir(this), guest.removePrefix("/")).mkdirs()
+                mountPoint(guest)
                 binds.add(folder.path + ":" + guest)
                 Log.i(TAG, "added game: $folder -> $guest (shared storage not mounted)")
             }
@@ -1709,7 +1709,7 @@ class SessionService : Service() {
         }
         for (root in addedGameRoots) {
             if (root.host.isDirectory && root.host.canRead()) {
-                File(LinuxRuntime.rootDir(this), root.guest.removePrefix("/")).mkdirs()
+                mountPoint(root.guest)
                 binds.add(root.host.path + ":" + root.guest)
                 Log.i(TAG, "added games: ${root.host} -> ${root.guest}")
             } else {
@@ -1718,7 +1718,7 @@ class SessionService : Service() {
         }
         for ((host, guest) in com.droiddeck.launcher.stores.StoreInstallRoot.externalRootsForXodus(this)) {
             if (host.isDirectory && host.canRead()) {
-                File(LinuxRuntime.rootDir(this), guest.removePrefix("/")).mkdirs()
+                mountPoint(guest)
                 binds.add(host.path + ":" + guest)
                 Log.i(TAG, "store games: $host -> $guest")
             }
@@ -1787,7 +1787,7 @@ class SessionService : Service() {
                     Log.w(TAG, "added steam library: ${entry.path} needs ${extra.size} binds, $room left for the fast path; not a library this session")
                     continue
                 }
-                File(LinuxRuntime.rootDir(this), entry.guest.removePrefix("/")).mkdirs()
+                mountPoint(entry.guest)
                 binds.addAll(extra)
                 libraries.add(entry.guest to entry.label)
                 steamLibraryMounts = steamLibraryMounts + (entry.guest to content)
@@ -2859,8 +2859,8 @@ class SessionService : Service() {
         val root = LinuxRuntime.rootDir(this)
         if (!NativeGuest.enabled(this)) {
             return folders.filter { File(it.path).isDirectory }.flatMap { f ->
-                File(root, f.path.removePrefix("/")).mkdirs()
-                File(root, "root/Storage/${f.name}").mkdirs()
+                mountPoint(f.path)
+                mountPoint("/root/Storage/${f.name}")
                 listOf("${f.path}:${f.path}", "${f.path}:/root/Storage/${f.name}")
             }.also { if (it.isEmpty()) Log.w(TAG, "phone folders: not reachable under proot without All files access") }
         }
@@ -2877,16 +2877,39 @@ class SessionService : Service() {
         }
         replaced?.close()
         return mounts.map { m ->
-            File(root, m.guest.removePrefix("/")).mkdirs()
+            mountPoint(m.guest)
             Log.i(TAG, "phone folder: ${m.guest}")
             "${m.shadow.path}:${m.guest}"
         }
     }
 
-    /** Takes ~/Storage away when nothing of the phone is in it: only the folders chosen for Linux are. */
+    private val mountPointsFile get() = File(filesDir, "storage-mount-points")
+
+    /** Makes the folder [guest] for a mount; one in ~/Storage is written down, so that only those are taken away. */
+    private fun mountPoint(guest: String) {
+        val dir = File(LinuxRuntime.rootDir(this), guest.removePrefix("/"))
+        if (guest == "/root/Storage" || guest.startsWith("/root/Storage/")) {
+            val made = generateSequence(dir) { it.parentFile }
+                .takeWhile { it.path.startsWith(File(LinuxRuntime.rootDir(this), "root/Storage").path) }
+                .filter { !it.exists() }.map { it.path }.toList()
+            if (made.isNotEmpty()) synchronized(mountPointsFile) { mountPointsFile.appendText(made.joinToString("") { "$it\n" }) }
+        }
+        dir.mkdirs()
+    }
+
+    /**
+     * Takes away the folders of ~/Storage that DroidDeck made for mounts and that are empty now (deepest
+     * first); a folder the user made there stays, empty or not.
+     */
     private fun clearStorageDir(dir: File) {
-        dir.listFiles()?.filter { it.isDirectory && it.list().isNullOrEmpty() }?.forEach { it.delete() }
-        if (SessionPrefs.storageAccess(this) != SessionPrefs.STORAGE_FOLDERS && dir.list().isNullOrEmpty()) dir.delete()
+        synchronized(mountPointsFile) {
+            val made = runCatching { mountPointsFile.readLines() }.getOrDefault(emptyList()).filter { it.isNotEmpty() }.distinct()
+            val keep = made.sortedByDescending { it.length }.filterNot { path ->
+                val f = File(path)
+                f.isDirectory && f.list().isNullOrEmpty() && f.delete()
+            }.filter { File(it).exists() }
+            mountPointsFile.writeText(keep.joinToString("") { "$it\n" })
+        }
     }
 
     private fun stopSession(status: Int, gen: Int? = null, relaunch: Boolean = false) {

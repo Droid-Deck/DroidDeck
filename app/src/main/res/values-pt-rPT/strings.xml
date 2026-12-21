@@ -5195,4 +5195,9 @@
     <string name="npu_reset_title">Repor a ampliação de %1$s?</string>
     <string name="npu_reset_body">A ampliação deste jogo será desativada.</string>
     <string name="npu_recheck">Verificar a NPU novamente</string>
+    <string name="phone_folder_channel">Pastas escolhidas</string>
+    <string name="phone_folder_saved_as_title">Ficheiro guardado com outro nome</string>
+    <string name="phone_folder_saved_as">%1$s, criado por um programa em %2$s, foi guardado como %3$s porque esse nome já existia.</string>
+    <string name="phone_folder_kept_title">Ficheiro mantido no Linux</string>
+    <string name="phone_folder_kept">%1$s, criado por um programa em %2$s, não pôde ser guardado aí. Está em %3$s.</string>
 </resources>

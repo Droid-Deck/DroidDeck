@@ -5125,4 +5125,9 @@
     <string name="npu_reset_title">Đặt lại bộ phóng to của %1$s?</string>
     <string name="npu_reset_body">Bộ phóng to của game này sẽ bị tắt.</string>
     <string name="npu_recheck">Kiểm tra lại NPU</string>
+    <string name="phone_folder_channel">Thư mục đã chọn</string>
+    <string name="phone_folder_saved_as_title">Đã lưu tệp với tên khác</string>
+    <string name="phone_folder_saved_as">%1$s, do một chương trình tạo trong %2$s, đã được lưu thành %3$s vì tên đó đã có.</string>
+    <string name="phone_folder_kept_title">Đã giữ tệp trong Linux</string>
+    <string name="phone_folder_kept">Không thể lưu %1$s, do một chương trình tạo trong %2$s, vào đó. Tệp nằm ở %3$s.</string>
 </resources>

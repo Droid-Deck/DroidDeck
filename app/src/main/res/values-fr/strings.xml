@@ -5195,4 +5195,9 @@
     <string name="npu_reset_title">Réinitialiser la mise à l’échelle de %1$s ?</string>
     <string name="npu_reset_body">La mise à l’échelle de ce jeu sera désactivée.</string>
     <string name="npu_recheck">Vérifier à nouveau le NPU</string>
+    <string name="phone_folder_channel">Dossiers choisis</string>
+    <string name="phone_folder_saved_as_title">Fichier enregistré sous un autre nom</string>
+    <string name="phone_folder_saved_as">%1$s, créé par un programme dans %2$s, a été enregistré sous %3$s car ce nom était pris.</string>
+    <string name="phone_folder_kept_title">Fichier conservé dans Linux</string>
+    <string name="phone_folder_kept">%1$s, créé par un programme dans %2$s, n’a pas pu y être enregistré. Il se trouve dans %3$s.</string>
 </resources>

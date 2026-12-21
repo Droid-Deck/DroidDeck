@@ -5156,4 +5156,9 @@
     <string name="npu_reset_title">Επαναφορά της κλιμάκωσης του %1$s;</string>
     <string name="npu_reset_body">Η κλιμάκωση για αυτό το παιχνίδι θα απενεργοποιηθεί.</string>
     <string name="npu_recheck">Νέος έλεγχος NPU</string>
+    <string name="phone_folder_channel">Επιλεγμένοι φάκελοι</string>
+    <string name="phone_folder_saved_as_title">Το αρχείο αποθηκεύτηκε με άλλο όνομα</string>
+    <string name="phone_folder_saved_as">Το %1$s, που δημιούργησε ένα πρόγραμμα στο %2$s, αποθηκεύτηκε ως %3$s επειδή το όνομα υπήρχε ήδη.</string>
+    <string name="phone_folder_kept_title">Το αρχείο φυλάχτηκε στο Linux</string>
+    <string name="phone_folder_kept">Το %1$s, που δημιούργησε ένα πρόγραμμα στο %2$s, δεν ήταν δυνατό να αποθηκευτεί εκεί. Βρίσκεται στο %3$s.</string>
 </resources>

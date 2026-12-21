@@ -5125,4 +5125,9 @@
     <string name="npu_reset_title">รีเซ็ตตัวขยายภาพของ %1$s?</string>
     <string name="npu_reset_body">ตัวขยายภาพของเกมนี้จะถูกปิด</string>
     <string name="npu_recheck">ตรวจสอบ NPU อีกครั้ง</string>
+    <string name="phone_folder_channel">โฟลเดอร์ที่เลือก</string>
+    <string name="phone_folder_saved_as_title">บันทึกไฟล์ด้วยชื่ออื่น</string>
+    <string name="phone_folder_saved_as">%1$s ที่โปรแกรมสร้างใน %2$s ถูกบันทึกเป็น %3$s เพราะมีชื่อนั้นอยู่แล้ว</string>
+    <string name="phone_folder_kept_title">เก็บไฟล์ไว้ใน Linux</string>
+    <string name="phone_folder_kept">%1$s ที่โปรแกรมสร้างใน %2$s ไม่สามารถบันทึกที่นั่นได้ ไฟล์อยู่ใน %3$s</string>
 </resources>

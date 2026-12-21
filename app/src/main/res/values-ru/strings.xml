@@ -5238,4 +5238,9 @@
     <string name="npu_reset_title">Сбросить масштабирование %1$s?</string>
     <string name="npu_reset_body">Масштабирование для этой игры будет выключено.</string>
     <string name="npu_recheck">Проверить NPU ещё раз</string>
+    <string name="phone_folder_channel">Выбранные папки</string>
+    <string name="phone_folder_saved_as_title">Файл сохранён под другим именем</string>
+    <string name="phone_folder_saved_as">%1$s, созданный программой в %2$s, сохранён как %3$s, потому что это имя занято.</string>
+    <string name="phone_folder_kept_title">Файл сохранён в Linux</string>
+    <string name="phone_folder_kept">%1$s, созданный программой в %2$s, не удалось сохранить там. Он находится в %3$s.</string>
 </resources>

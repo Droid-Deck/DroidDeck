@@ -5197,4 +5197,9 @@
     <string name="npu_reset_title">¿Restablecer el escalado de %1$s?</string>
     <string name="npu_reset_body">Se desactivará el escalado de este juego.</string>
     <string name="npu_recheck">Volver a revisar la NPU</string>
+    <string name="phone_folder_channel">Carpetas elegidas</string>
+    <string name="phone_folder_saved_as_title">Archivo guardado con otro nombre</string>
+    <string name="phone_folder_saved_as">%1$s, creado por un programa en %2$s, se guardó como %3$s porque ese nombre ya existía.</string>
+    <string name="phone_folder_kept_title">Archivo conservado en Linux</string>
+    <string name="phone_folder_kept">%1$s, creado por un programa en %2$s, no se pudo guardar allí. Está en %3$s.</string>
 </resources>

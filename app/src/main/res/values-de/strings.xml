@@ -5156,4 +5156,9 @@
     <string name="npu_reset_title">Hochskalierung von %1$s zurücksetzen?</string>
     <string name="npu_reset_body">Die Hochskalierung für dieses Spiel wird ausgeschaltet.</string>
     <string name="npu_recheck">NPU erneut prüfen</string>
+    <string name="phone_folder_channel">Gewählte Ordner</string>
+    <string name="phone_folder_saved_as_title">Datei unter anderem Namen gespeichert</string>
+    <string name="phone_folder_saved_as">%1$s, von einem Programm in %2$s erstellt, wurde als %3$s gespeichert, weil der Name vergeben war.</string>
+    <string name="phone_folder_kept_title">Datei in Linux aufbewahrt</string>
+    <string name="phone_folder_kept">%1$s, von einem Programm in %2$s erstellt, konnte dort nicht gespeichert werden. Sie liegt in %3$s.</string>
 </resources>

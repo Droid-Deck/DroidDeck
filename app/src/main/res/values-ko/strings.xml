@@ -5125,4 +5125,9 @@
     <string name="npu_reset_title">%1$s의 업스케일러를 초기화하시겠습니까?</string>
     <string name="npu_reset_body">이 게임의 업스케일러가 꺼집니다.</string>
     <string name="npu_recheck">NPU 다시 확인</string>
+    <string name="phone_folder_channel">선택한 폴더</string>
+    <string name="phone_folder_saved_as_title">다른 이름으로 파일을 저장함</string>
+    <string name="phone_folder_saved_as">프로그램이 %2$s에 만든 %1$s을(를) 같은 이름이 있어 %3$s(으)로 저장했습니다.</string>
+    <string name="phone_folder_kept_title">파일을 Linux에 보관함</string>
+    <string name="phone_folder_kept">프로그램이 %2$s에 만든 %1$s을(를) 그곳에 저장할 수 없었습니다. %3$s에 있습니다.</string>
 </resources>

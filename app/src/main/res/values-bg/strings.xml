@@ -5156,4 +5156,9 @@
     <string name="npu_reset_title">Нулиране на мащабирането на %1$s?</string>
     <string name="npu_reset_body">Мащабирането за тази игра ще бъде изключено.</string>
     <string name="npu_recheck">Провери NPU отново</string>
+    <string name="phone_folder_channel">Избрани папки</string>
+    <string name="phone_folder_saved_as_title">Файлът е запазен с друго име</string>
+    <string name="phone_folder_saved_as">%1$s, създаден от програма в %2$s, е запазен като %3$s, защото това име е заето.</string>
+    <string name="phone_folder_kept_title">Файлът е запазен в Linux</string>
+    <string name="phone_folder_kept">%1$s, създаден от програма в %2$s, не можа да се запази там. Той е в %3$s.</string>
 </resources>

@@ -5156,4 +5156,9 @@
     <string name="npu_reset_title">Nulstil %1$s’s opskalering?</string>
     <string name="npu_reset_body">Opskaleringen for dette spil slås fra.</string>
     <string name="npu_recheck">Tjek NPU igen</string>
+    <string name="phone_folder_channel">Valgte mapper</string>
+    <string name="phone_folder_saved_as_title">Filen er gemt under et andet navn</string>
+    <string name="phone_folder_saved_as">%1$s, som et program lavede i %2$s, blev gemt som %3$s, fordi navnet var optaget.</string>
+    <string name="phone_folder_kept_title">Filen er gemt i Linux</string>
+    <string name="phone_folder_kept">%1$s, som et program lavede i %2$s, kunne ikke gemmes der. Den ligger i %3$s.</string>
 </resources>

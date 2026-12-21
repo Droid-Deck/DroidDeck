@@ -5196,4 +5196,9 @@
     <string name="npu_reset_title">Reimpostare l\'upscaler di %1$s?</string>
     <string name="npu_reset_body">L\'upscaler di questo gioco verrà disattivato.</string>
     <string name="npu_recheck">Controlla di nuovo la NPU</string>
+    <string name="phone_folder_channel">Cartelle scelte</string>
+    <string name="phone_folder_saved_as_title">File salvato con un altro nome</string>
+    <string name="phone_folder_saved_as">%1$s, creato da un programma in %2$s, è stato salvato come %3$s perché quel nome era già usato.</string>
+    <string name="phone_folder_kept_title">File conservato in Linux</string>
+    <string name="phone_folder_kept">%1$s, creato da un programma in %2$s, non è stato possibile salvarlo lì. Si trova in %3$s.</string>
 </resources>

@@ -5238,4 +5238,9 @@
     <string name="npu_reset_title">Zresetować skalowanie gry %1$s?</string>
     <string name="npu_reset_body">Skalowanie dla tej gry zostanie wyłączone.</string>
     <string name="npu_recheck">Sprawdź NPU ponownie</string>
+    <string name="phone_folder_channel">Wybrane foldery</string>
+    <string name="phone_folder_saved_as_title">Plik zapisano pod inną nazwą</string>
+    <string name="phone_folder_saved_as">%1$s, utworzony przez program w %2$s, zapisano jako %3$s, bo ta nazwa była zajęta.</string>
+    <string name="phone_folder_kept_title">Plik zachowano w Linuksie</string>
+    <string name="phone_folder_kept">%1$s, utworzonego przez program w %2$s, nie udało się tam zapisać. Jest w %3$s.</string>
 </resources>

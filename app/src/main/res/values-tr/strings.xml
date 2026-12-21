@@ -5156,4 +5156,9 @@
     <string name="npu_reset_title">%1$s ölçekleyicisi sıfırlansın mı?</string>
     <string name="npu_reset_body">Bu oyunun ölçekleyicisi kapatılır.</string>
     <string name="npu_recheck">NPU\'yu yeniden kontrol et</string>
+    <string name="phone_folder_channel">Seçilen klasörler</string>
+    <string name="phone_folder_saved_as_title">Dosya başka bir adla kaydedildi</string>
+    <string name="phone_folder_saved_as">Bir programın %2$s içinde oluşturduğu %1$s, bu ad kullanıldığı için %3$s olarak kaydedildi.</string>
+    <string name="phone_folder_kept_title">Dosya Linux\'ta tutuldu</string>
+    <string name="phone_folder_kept">Bir programın %2$s içinde oluşturduğu %1$s oraya kaydedilemedi. %3$s içinde.</string>
 </resources>

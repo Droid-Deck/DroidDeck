@@ -5156,4 +5156,9 @@
     <string name="npu_reset_title">Opschaler van %1$s resetten?</string>
     <string name="npu_reset_body">De opschaler voor deze game wordt uitgeschakeld.</string>
     <string name="npu_recheck">NPU opnieuw controleren</string>
+    <string name="phone_folder_channel">Gekozen mappen</string>
+    <string name="phone_folder_saved_as_title">Bestand onder een andere naam opgeslagen</string>
+    <string name="phone_folder_saved_as">%1$s, door een programma gemaakt in %2$s, is opgeslagen als %3$s omdat die naam al bestond.</string>
+    <string name="phone_folder_kept_title">Bestand bewaard in Linux</string>
+    <string name="phone_folder_kept">%1$s, door een programma gemaakt in %2$s, kon daar niet worden opgeslagen. Het staat in %3$s.</string>
 </resources>

@@ -5156,4 +5156,9 @@
     <string name="npu_reset_title">%1$s का अपस्केलर रीसेट करें?</string>
     <string name="npu_reset_body">इस गेम के लिए अपस्केलर बंद कर दिया जाएगा।</string>
     <string name="npu_recheck">NPU फिर से जांचें</string>
+    <string name="phone_folder_channel">चुने गए फ़ोल्डर</string>
+    <string name="phone_folder_saved_as_title">फ़ाइल दूसरे नाम से सहेजी गई</string>
+    <string name="phone_folder_saved_as">%2$s में किसी प्रोग्राम द्वारा बनाई गई %1$s को %3$s नाम से सहेजा गया, क्योंकि वह नाम पहले से था।</string>
+    <string name="phone_folder_kept_title">फ़ाइल Linux में रखी गई</string>
+    <string name="phone_folder_kept">%2$s में किसी प्रोग्राम द्वारा बनाई गई %1$s वहाँ सहेजी नहीं जा सकी। वह %3$s में है।</string>
 </resources>

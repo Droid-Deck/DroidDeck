@@ -5125,4 +5125,9 @@
     <string name="npu_reset_title">Tetapkan semula peningkatan skala %1$s?</string>
     <string name="npu_reset_body">Peningkatan skala untuk permainan ini akan dimatikan.</string>
     <string name="npu_recheck">Semak NPU sekali lagi</string>
+    <string name="phone_folder_channel">Folder pilihan</string>
+    <string name="phone_folder_saved_as_title">Fail disimpan dengan nama lain</string>
+    <string name="phone_folder_saved_as">%1$s, yang dibuat oleh program dalam %2$s, disimpan sebagai %3$s kerana nama itu sudah digunakan.</string>
+    <string name="phone_folder_kept_title">Fail disimpan dalam Linux</string>
+    <string name="phone_folder_kept">%1$s, yang dibuat oleh program dalam %2$s, tidak dapat disimpan di sana. Ia berada dalam %3$s.</string>
 </resources>

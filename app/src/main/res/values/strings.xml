@@ -5315,4 +5315,9 @@
     <string name="comp_games_none">No game has its own settings yet.</string>
     <string name="comp_games_add">Add a game</string>
     <string name="comp_auto_other_protons">Auto has builds for %1$s</string>
+    <string name="phone_folder_channel">Chosen folders</string>
+    <string name="phone_folder_saved_as_title">File saved under another name</string>
+    <string name="phone_folder_saved_as">%1$s, which a program made in %2$s, was saved as %3$s because that name was taken.</string>
+    <string name="phone_folder_kept_title">File kept in Linux</string>
+    <string name="phone_folder_kept">%1$s, which a program made in %2$s, could not be saved there. It is in %3$s.</string>
 </resources>

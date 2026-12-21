@@ -5125,4 +5125,9 @@
     <string name="npu_reset_title">重設 %1$s 的放大器？</string>
     <string name="npu_reset_body">此遊戲的放大器將會關閉。</string>
     <string name="npu_recheck">重新檢查 NPU</string>
+    <string name="phone_folder_channel">已選擇的資料夾</string>
+    <string name="phone_folder_saved_as_title">檔案已用其他名稱儲存</string>
+    <string name="phone_folder_saved_as">程式在 %2$s 中建立的 %1$s 因名稱已被使用，已儲存為 %3$s。</string>
+    <string name="phone_folder_kept_title">檔案已保留在 Linux 中</string>
+    <string name="phone_folder_kept">程式在 %2$s 中建立的 %1$s 無法儲存到那裡，它在 %3$s 中。</string>
 </resources>

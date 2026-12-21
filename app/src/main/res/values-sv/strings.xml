@@ -5156,4 +5156,9 @@
     <string name="npu_reset_title">Återställ %1$s:s uppskalning?</string>
     <string name="npu_reset_body">Uppskalningen för det här spelet stängs av.</string>
     <string name="npu_recheck">Kontrollera NPU igen</string>
+    <string name="phone_folder_channel">Valda mappar</string>
+    <string name="phone_folder_saved_as_title">Filen sparades med ett annat namn</string>
+    <string name="phone_folder_saved_as">%1$s, som ett program skapade i %2$s, sparades som %3$s eftersom namnet var upptaget.</string>
+    <string name="phone_folder_kept_title">Filen sparades i Linux</string>
+    <string name="phone_folder_kept">%1$s, som ett program skapade i %2$s, kunde inte sparas där. Den finns i %3$s.</string>
 </resources>

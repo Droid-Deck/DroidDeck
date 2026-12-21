@@ -5126,4 +5126,9 @@
     <string name="npu_reset_title">Atur ulang penskala %1$s?</string>
     <string name="npu_reset_body">Penskala untuk gim ini akan dinonaktifkan.</string>
     <string name="npu_recheck">Periksa NPU lagi</string>
+    <string name="phone_folder_channel">Folder pilihan</string>
+    <string name="phone_folder_saved_as_title">File disimpan dengan nama lain</string>
+    <string name="phone_folder_saved_as">%1$s, yang dibuat program di %2$s, disimpan sebagai %3$s karena nama itu sudah dipakai.</string>
+    <string name="phone_folder_kept_title">File disimpan di Linux</string>
+    <string name="phone_folder_kept">%1$s, yang dibuat program di %2$s, tidak dapat disimpan di sana. File ada di %3$s.</string>
 </resources>
