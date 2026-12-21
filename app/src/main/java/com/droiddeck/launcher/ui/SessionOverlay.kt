@@ -1949,7 +1949,7 @@ private fun SecondScreenGroup(host: MenuHost, a: DrawerActions, track: (String) 
             chipModifier = track("second-screen-display"), onPick = a.onSecondScreenDisplay)
         a.monitorSize?.let { monitor ->
             val portrait = monitor.second > monitor.first
-            val choices = SessionDisplay.resolutionOptions(monitor, SessionPrefs.SHAPE_EXACT).filterNot(SessionDisplay::isFollow)
+            val choices = SessionDisplay.monitorChoices(monitor)
             val applied = SessionDisplay.resolveChoice(monitor, a.monitorResolution, portrait = portrait, shape = SessionPrefs.SHAPE_EXACT)
             val selected = if (SessionDisplay.isFollow(a.monitorResolution)) a.monitorResolution
                 else choices.firstOrNull { SessionDisplay.resolveChoice(monitor, it, portrait = portrait, shape = SessionPrefs.SHAPE_EXACT) == applied } ?: a.monitorResolution
@@ -1965,7 +1965,9 @@ private fun SecondScreenGroup(host: MenuHost, a: DrawerActions, track: (String) 
                         it == SessionDisplay.MATCH_SCREEN -> stringResource(R.string.display_match_screen, size.first, size.second)
                         else -> "${size.first}×${size.second}"
                     }
-                }, selected, chipModifier = track("monitor-resolution"), onPick = a.onMonitorResolution)
+                }, selected, chipModifier = track("monitor-resolution"), onPick = {
+                    if (it in choices || SessionDisplay.isFollow(it) && a.monitorFollowSize != null) a.onMonitorResolution(it)
+                })
         }
     }
 }

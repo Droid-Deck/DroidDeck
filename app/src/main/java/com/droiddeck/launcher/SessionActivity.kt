@@ -2177,12 +2177,12 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
             },
             onMonitorResolution = { choice ->
                 bottomGame?.let {
+                    val monitor = monitorPanelSize ?: return@let
                     val selectedOverride = choice.takeUnless(SessionDisplay::isFollow)
                     if (selectedOverride == null) {
-                        val monitor = monitorPanelSize ?: return@let
                         if (SessionDisplay.externalMonitorSize(monitor, surfaceW to surfaceH, null,
                                 inheritedMonitorResolution()) == null) return@let
-                    }
+                    } else if (selectedOverride !in SessionDisplay.monitorChoices(monitor)) return@let
                     SessionPrefs.setMonitorResolution(this, SessionDisplay.monitorKey(it.display), selectedOverride)
                     monitorResolution = selectedOverride
                     resizeOutputForWindow(surfaceW, surfaceH)

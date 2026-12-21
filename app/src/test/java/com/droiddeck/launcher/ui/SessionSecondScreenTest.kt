@@ -191,6 +191,26 @@ class SessionSecondScreenTest {
         compose.onNodeWithTag("setting-monitor-resolution").assert(hasText("1000×500"))
     }
 
+    @Test fun inheritedOversizedCustomResolutionIsNotSavedAsAMonitorOverride() {
+        SessionState.mode = SessionService.MODE_STEAM
+        val picked = mutableListOf<String>()
+        compose.setContent {
+            DroidDeckTheme {
+                SessionDrawer(true, SessionDrawerPage.DISPLAY, false, {},
+                    actions(true, listOf(SecondScreenDisplay(2, "Monitor")), gameSwap = true,
+                        monitorSize = 1280 to 720, monitorResolution = "1920x1080",
+                        onMonitorResolution = { picked += it }))
+            }
+        }
+        compose.openSection("display-second")
+        compose.onNodeWithTag("setting-monitor-resolution").performScrollTo().assert(hasText("1920×1080")).performClick()
+        compose.onAllNodesWithText("1920×1080").onLast().performClick()
+        assertEquals(emptyList<String>(), picked)
+        compose.onNodeWithTag("setting-monitor-resolution").performClick()
+        compose.onNodeWithText(context.getString(R.string.display_match_screen, 1280, 720)).performClick()
+        assertEquals(listOf("screen"), picked)
+    }
+
     @Test fun monitorInheritsFollowSurfaceUntilAnExplicitChoiceAndCanRestoreIt() {
         SessionState.mode = SessionService.MODE_STEAM
         var resolution by mutableStateOf("follow/2")

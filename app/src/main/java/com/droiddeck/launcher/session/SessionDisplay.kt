@@ -78,6 +78,9 @@ object SessionDisplay {
             .filter { resolveChoice(panel, it, shape = shape) != screenSize(panel) } + MATCH_SCREEN + FOLLOW_SCREEN + FOLLOW_SCALES.map(::followScaled)
     }
 
+    fun monitorChoices(panel: Pair<Int, Int>): List<String> =
+        resolutionOptions(panel, SessionPrefs.SHAPE_EXACT).filterNot(::isFollow)
+
     fun monitorKey(display: Display): String {
         val product = if (Build.VERSION.SDK_INT >= 31) display.deviceProductInfo else null
         val modes = display.supportedModes.map { it.physicalWidth to it.physicalHeight }

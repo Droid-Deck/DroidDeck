@@ -21,6 +21,14 @@ class MonitorResolutionTest {
                 .map { SessionDisplay.resolveChoice(ultrawide, it, shape = SessionPrefs.SHAPE_EXACT) })
     }
 
+    @Test fun onlyMonitorPresetsAndNativeSizeCanBecomeExplicitOverrides() {
+        val panel = 1280 to 720
+        val inherited = "1920x1080"
+        assertEquals(1920 to 1080, SessionDisplay.externalMonitorSize(panel, panel, null, inherited))
+        assertEquals(listOf(SessionDisplay.MATCH_SCREEN), SessionDisplay.monitorChoices(panel))
+        assertEquals(listOf("720p", "900p", "1080p", SessionDisplay.MATCH_SCREEN), SessionDisplay.monitorChoices(ultrawide))
+    }
+
     @Test fun aMonitorNarrowerThanWidescreenKeepsItsShape() {
         assertEquals(1152 to 720, SessionDisplay.resolveChoice(1600 to 1000, "720p", shape = SessionPrefs.SHAPE_EXACT))
     }
