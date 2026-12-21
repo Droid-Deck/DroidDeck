@@ -197,9 +197,10 @@ class BatteryComponentTest {
         assertEquals("Disconnected", acStatus.readText().trim())
 
         // Simulate a same-length in-place edit that preserves original mtime, plus an edit to ac_status.
-        val originalMtime = capacity.lastModified()
+        val originalMtime = java.nio.file.Files.getLastModifiedTime(capacity.toPath())
         capacity.writeText("12\n")
-        assertTrue(capacity.setLastModified(originalMtime))
+        java.nio.file.Files.setLastModifiedTime(capacity.toPath(), originalMtime)
+        assertEquals(originalMtime, java.nio.file.Files.getLastModifiedTime(capacity.toPath()))
         acStatus.writeText("Connected\n")
 
         battery!!.write()
