@@ -10,9 +10,24 @@ from tools.tests.test_usr2_preload import runner
 HOOK_BUILD = Path(__file__).resolve().parents[1] / "nativeguest/build.sh"
 
 PROGRAM = r"""
+#include <limits.h>
 #include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <unistd.h>
 
-int main(void) {
+int main(int argc, char **argv) {
+  if (argc > 1 && !strcmp(argv[1], "exe")) {
+    char buf[PATH_MAX], other[PATH_MAX], small[4];
+    ssize_t n = readlink("/proc/self/exe", buf, sizeof(buf) - 1);
+    buf[n > 0 ? n : 0] = 0;
+    ssize_t m = readlink(argv[2], other, sizeof(other) - 1);
+    other[m > 0 ? m : 0] = 0;
+    ssize_t s = readlink("/proc/self/exe", small, sizeof(small));
+    char *real = realpath("/proc/self/exe", NULL);
+    printf("%s %s %zd %s\n", buf, other, s, real ? real : "-");
+    return 0;
+  }
   puts("ran");
   return 0;
 }
@@ -55,7 +70,7 @@ class NativeHookProgramCacheTest(unittest.TestCase):
     def tearDownClass(cls):
         cls.tmp.cleanup()
 
-    def start(self, program):
+    def start(self, program, *args):
         env = {k: v for k, v in os.environ.items() if k not in ("LD_PRELOAD", "DDNATV_ROOT")}
         hook_env = {"DDNATV_ROOT": str(self.root), "LD_PRELOAD": str(self.hook)}
         if self.prefix:
@@ -63,7 +78,7 @@ class NativeHookProgramCacheTest(unittest.TestCase):
         else:
             cmd = []
             env.update(hook_env)
-        return subprocess.run(cmd + [str(self.launcher), str(program)], env=env, capture_output=True, text=True, timeout=120)
+        return subprocess.run(cmd + [str(self.launcher), str(program), *args], env=env, capture_output=True, text=True, timeout=120)
 
     def cache_entries(self, program):
         st = program.stat()
@@ -84,10 +99,20 @@ class NativeHookProgramCacheTest(unittest.TestCase):
         copy = entries[0]
         self.assertFalse(copy.name.endswith(".none"))
         self.assertNotEqual(copy.read_bytes(), original)
-        self.assertEqual(len(copy.read_bytes()), len(original))
+        # the code that tells it its own path is added at its end
+        self.assertGreater(len(copy.read_bytes()), len(original))
         # started again, the same copy serves
         self.assertEqual(self.start(program).stdout, "ran\n")
         self.assertEqual(self.cache_entries(program), [copy])
+
+    def test_a_static_program_run_from_its_copy_knows_its_own_path(self):
+        program = self.root / "usr/bin/static-whereami"
+        shutil.copy2(self.static, program)
+        link = self.root / "usr/bin/a-link"
+        link.symlink_to("somewhere/else")
+        result = self.start(program, "exe", str(link))
+        self.assertEqual(result.stdout.split(), [str(program), "somewhere/else", "4", str(program)], result)
+        self.assertEqual(len(self.cache_entries(program)), 1)
 
     def test_a_changed_program_gets_a_new_copy_and_the_old_one_goes(self):
         program = self.root / "usr/bin/static-changing"

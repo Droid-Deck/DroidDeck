@@ -414,6 +414,232 @@ static int patch_static_code(int fd, int wfd, const struct ddnatv_phdr *ph, int 
     return total;
 }
 
+#if defined(__aarch64__)
+// ---- A static program's own path ---------------------------------------------------------------
+// A copy started in a program's place reads the copy's path from /proc/self/exe, where a program looks
+// for the files it came with. Its readlinkat calls go to this code, added to the copy in a segment of
+// its own: it answers /proc/self/exe, /proc/thread-self/exe and /proc/<its pid>/exe with the program's path, stored right
+// after it with its length in the last word before, and makes every other call as it was. Registers are
+// kept as the kernel keeps them (only x0 changes); x29 and x30 are kept by the link from the call site.
+__asm__(
+    ".pushsection .rodata.ddnatv_exe_stub, \"a\"\n"
+    ".balign 8\n"
+    ".globl ddnatv_exe_stub\n.hidden ddnatv_exe_stub\n"
+    "ddnatv_exe_stub:\n"
+    "  stp x4, x5, [sp, #-16]!\n"
+    "  stp x6, x7, [sp, #-16]!\n"
+    "  stp x9, x10, [sp, #-16]!\n"
+    "  stp x0, x8, [sp, #-16]!\n"
+    "  cbz x1, 40f\n"
+    "  adr x4, 50f\n"
+    "  mov x5, x1\n"
+    "10: ldrb w6, [x4], #1\n"
+    "  ldrb w7, [x5], #1\n"
+    "  cmp w6, w7\n"
+    "  b.ne 20f\n"
+    "  cbnz w6, 10b\n"
+    "  b 30f\n"
+    "20: adr x4, 51f\n"
+    "  mov x5, x1\n"
+    "21: ldrb w6, [x4], #1\n"
+    "  ldrb w7, [x5], #1\n"
+    "  cmp w6, w7\n"
+    "  b.ne 60f\n"
+    "  cbnz w6, 21b\n"
+    "  b 30f\n"
+    "60: adr x4, 53f\n"
+    "  mov x5, x1\n"
+    "61: ldrb w6, [x4], #1\n"
+    "  cbz w6, 62f\n"
+    "  ldrb w7, [x5], #1\n"
+    "  cmp w6, w7\n"
+    "  b.ne 40f\n"
+    "  b 61b\n"
+    "62: mov x6, #0\n"
+    "  mov x9, #0\n"
+    "63: ldrb w7, [x5]\n"
+    "  sub w7, w7, #48\n"
+    "  cmp w7, #9\n"
+    "  b.hi 64f\n"
+    "  add x6, x6, x6, lsl #2\n"
+    "  lsl x6, x6, #1\n"
+    "  add x6, x6, w7, uxtw\n"
+    "  add x5, x5, #1\n"
+    "  add x9, x9, #1\n"
+    "  b 63b\n"
+    "64: cbz x9, 40f\n"
+    "  adr x4, 54f\n"
+    "65: ldrb w7, [x4], #1\n"
+    "  ldrb w10, [x5], #1\n"
+    "  cmp w7, w10\n"
+    "  b.ne 40f\n"
+    "  cbnz w7, 65b\n"
+    "  mov x8, #172\n"
+    "  svc #0\n"
+    "  cmp x0, x6\n"
+    "  b.ne 40f\n"
+    "30: ldr x9, 52f\n"
+    "  cmp x9, x3\n"
+    "  csel x9, x9, x3, ls\n"
+    "  adr x4, ddnatv_exe_stub_end\n"
+    "  mov x10, x2\n"
+    "  mov x5, x9\n"
+    "  cbz x5, 35f\n"
+    "31: ldrb w6, [x4], #1\n"
+    "  strb w6, [x10], #1\n"
+    "  subs x5, x5, #1\n"
+    "  b.ne 31b\n"
+    "35: ldp x0, x8, [sp], #16\n"
+    "  mov x0, x9\n"
+    "  ldp x9, x10, [sp], #16\n"
+    "  ldp x6, x7, [sp], #16\n"
+    "  ldp x4, x5, [sp], #16\n"
+    "  ret\n"
+    "40: ldp x0, x8, [sp], #16\n"
+    "  ldp x9, x10, [sp], #16\n"
+    "  ldp x6, x7, [sp], #16\n"
+    "  ldp x4, x5, [sp], #16\n"
+    "  svc #0\n"
+    "  ret\n"
+    "50: .asciz \"/proc/self/exe\"\n"
+    "51: .asciz \"/proc/thread-self/exe\"\n"
+    "53: .asciz \"/proc/\"\n"
+    "54: .asciz \"/exe\"\n"
+    ".balign 8\n"
+    "52: .quad 0\n"
+    ".globl ddnatv_exe_stub_end\n.hidden ddnatv_exe_stub_end\n"
+    "ddnatv_exe_stub_end:\n"
+    ".popsection\n");
+extern const unsigned char ddnatv_exe_stub[], ddnatv_exe_stub_end[];
+
+static uint64_t rd64(const unsigned char *p) { return (uint64_t)rd32(p) | ((uint64_t)rd32(p + 4) << 32); }
+static void wr64(unsigned char *p, uint64_t v) { wr32(p, (uint32_t)v); wr32(p + 4, (uint32_t)(v >> 32)); }
+
+static int a64_branch(uint32_t op, uint64_t from, uint64_t to, uint32_t *insn) {
+    int64_t d = (int64_t)(to - from);
+    if (d < -(1ll << 27) || d >= (1ll << 27) || (d & 3)) return 0;
+    *insn = op | ((uint32_t)(d >> 2) & 0x3ffffffu);
+    return 1;
+}
+
+#define EXE_MAX_SITES 256
+#define EXE_SEG_ALIGN 0x10000ull
+
+// Sends the readlinkat calls of the static AArch64 program in `wfd` (a copy of `path`) to the code
+// above. 1 when done, 0 when the copy has none or no room in its program header table (it then runs
+// with the copy's path), -1 on a failure to write.
+static int redirect_own_path(int wfd, const char *path) {
+    unsigned char eh[64];
+    struct stat st;
+    if (fstat(wfd, &st) != 0 || pread(wfd, eh, 64, 0) != 64 || eh[4] != 2 || rd16(eh + 18) != EM_AARCH64) return 0;
+    uint64_t phoff = rd64(eh + 32);
+    uint16_t phentsize = rd16(eh + 54), phnum = rd16(eh + 56);
+    if (phentsize != 56 || phnum == 0 || phnum > 64) return 0;
+    unsigned char old[64 * 56], table[64 * 56];
+    size_t size = (size_t)phnum * 56;
+    if (pread(wfd, old, size, (off_t)phoff) != (ssize_t)size) return 0;
+    int note = -1, last_load = -1;
+    uint64_t top = 0;
+    for (int i = 0; i < phnum; i++) {
+        const unsigned char *e = old + (size_t)i * 56;
+        if (rd32(e) == 4 /* PT_NOTE */ && note < 0) note = i;
+        if (rd32(e) == 1 /* PT_LOAD */) {
+            last_load = i;
+            if (rd64(e + 16) + rd64(e + 40) > top) top = rd64(e + 16) + rd64(e + 40);
+        }
+    }
+    if (note < 0 || last_load < 0) return 0;
+
+    // the sites: "mov w8/x8, #78" and its "svc #0", as a64_patch_seccomp_syscalls finds the blocked ones
+    uint64_t site_off[EXE_MAX_SITES], site_v[EXE_MAX_SITES];
+    int sites = 0;
+    for (int i = 0; i < phnum && sites < EXE_MAX_SITES; i++) {
+        const unsigned char *e = old + (size_t)i * 56;
+        if (rd32(e) != 1 || !(rd32(e + 4) & 1 /* PF_X */)) continue;
+        uint64_t off = rd64(e + 8), vaddr = rd64(e + 16), filesz = rd64(e + 32);
+        if (filesz == 0 || filesz > DDNATV_STATIC_MAX_CODE || off > (uint64_t)st.st_size || filesz > (uint64_t)st.st_size - off) continue;
+        unsigned char *code = (unsigned char *)malloc((size_t)filesz);
+        if (!code) return -1;
+        if (pread(wfd, code, (size_t)filesz, (off_t)off) != (ssize_t)filesz) {
+            free(code);
+            continue;
+        }
+        for (size_t pos = 0; pos + 4 <= filesz && sites < EXE_MAX_SITES; pos += 4) {
+            uint32_t insn = rd32(code + pos);
+            if ((insn & 0x7fe0001fu) != 0x52800008u || ((insn >> 5) & 0xffff) != 78 /* readlinkat */) continue;
+            for (size_t s = pos + 4, k = 0; s + 4 <= filesz && k < DDNATV_STATIC_WINDOW; s += 4, k++) {
+                uint32_t next = rd32(code + s);
+                if (next == 0xd4000001u) {
+                    site_off[sites] = off + s;
+                    site_v[sites] = vaddr + s;
+                    sites++;
+                    break;
+                }
+                if (a64_ends_syscall_window(next)) break;
+            }
+        }
+        free(code);
+    }
+    if (sites == 0) return 0;
+
+    size_t stub = (size_t)(ddnatv_exe_stub_end - ddnatv_exe_stub);
+    size_t path_len = strlen(path);
+    size_t thunks_at = (stub + path_len + 1 + 15) & ~(size_t)15;
+    size_t seg_size = thunks_at + (size_t)sites * 16;
+    uint64_t seg_off = ((uint64_t)st.st_size + EXE_SEG_ALIGN - 1) & ~(EXE_SEG_ALIGN - 1);
+    uint64_t seg_v = (top + EXE_SEG_ALIGN - 1) & ~(EXE_SEG_ALIGN - 1);
+    unsigned char *seg = (unsigned char *)calloc(1, seg_size);
+    if (!seg) return -1;
+    memcpy(seg, ddnatv_exe_stub, stub);
+    wr64(seg + stub - 8, path_len);
+    memcpy(seg + stub, path, path_len);
+    uint32_t site_insn[EXE_MAX_SITES];
+    for (int k = 0; k < sites; k++) {
+        uint64_t t = seg_v + thunks_at + (uint64_t)k * 16;
+        unsigned char *th = seg + thunks_at + (size_t)k * 16;
+        uint32_t bl, back;
+        if (!a64_branch(0x94000000u, t + 4, seg_v, &bl) || !a64_branch(0x14000000u, t + 12, site_v[k] + 4, &back) ||
+            !a64_branch(0x14000000u, site_v[k], t, &site_insn[k])) {
+            free(seg);
+            return 0;
+        }
+        wr32(th, 0xa9bf7bfdu);      // stp x29, x30, [sp, #-16]!
+        wr32(th + 4, bl);           // bl the code
+        wr32(th + 8, 0xa8c17bfdu);  // ldp x29, x30, [sp], #16
+        wr32(th + 12, back);        // b the instruction after the call
+    }
+    // the note's entry becomes the new segment's, after the last loadable one (they stay in address order)
+    int k = 0;
+    for (int i = 0; i < phnum; i++) {
+        if (i == note) continue;
+        memcpy(table + (size_t)k * 56, old + (size_t)i * 56, 56);
+        k++;
+        if (i == last_load) {
+            unsigned char *e = table + (size_t)k * 56;
+            memset(e, 0, 56);
+            wr32(e, 1);
+            wr32(e + 4, 5 /* PF_R | PF_X */);
+            wr64(e + 8, seg_off);
+            wr64(e + 16, seg_v);
+            wr64(e + 24, seg_v);
+            wr64(e + 32, seg_size);
+            wr64(e + 40, seg_size);
+            wr64(e + 48, EXE_SEG_ALIGN);
+            k++;
+        }
+    }
+    int ok = pwrite(wfd, seg, seg_size, (off_t)seg_off) == (ssize_t)seg_size &&
+             pwrite(wfd, table, size, (off_t)phoff) == (ssize_t)size;
+    free(seg);
+    for (int i = 0; ok && i < sites; i++) {
+        unsigned char w[4];
+        wr32(w, site_insn[i]);
+        ok = pwrite(wfd, w, 4, (off_t)site_off[i]) == 4;
+    }
+    return ok ? 1 : -1;
+}
+#endif
+
 // Whether a Go program carries the code of go_programs.c: a loadable segment ends in its trailer
 static int go_code_in_file(int fd, const struct ddnatv_phdr *ph, int n) {
     char tag[8];
@@ -502,6 +728,9 @@ static const char *prepare_static_program_ex(const char *path, int go_only, char
         }
 #endif
         if (ok && !go) ok = patch_static_code(fd, wfd, ph, n, &st, machine) > 0;
+#if defined(__aarch64__)
+        if (ok && !go && machine == EM_AARCH64) ok = redirect_own_path(wfd, path) >= 0;
+#endif
         ok = ok && served && fchmod(wfd, (st.st_mode & 0755) | 0700) == 0;
     }
     if (wfd >= 0) close(wfd);
