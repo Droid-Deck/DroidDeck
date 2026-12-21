@@ -74,14 +74,18 @@ object StoreAccounts {
     }
 
     @Synchronized
-    fun write(context: Context, store: Store, json: JSONObject) {
+    fun write(context: Context, store: Store, json: JSONObject): Boolean {
         unavailable.remove(store)
         val f = credentialsFile(context, store)
         val sealedOnly = store == Store.XBOX || store == Store.ROCKSTAR || store == Store.HUMBLE
-        if (seal(f, json, retry = sealedOnly, required = sealedOnly) == null) {
-            check(!sealedOnly) { "Android Keystore is unavailable for ${store.label} credentials" }
-            put(f, json.toString())
+        val envelope = envelope(json, retry = sealedOnly)
+        if (envelope != null) {
+            val placed = put(f, envelope)
+            check(placed || !sealedOnly) { "the credentials file could not be replaced" }
+            return placed
         }
+        check(!sealedOnly) { "Android Keystore is unavailable for ${store.label} credentials" }
+        return put(f, json.toString())
     }
 
     /** Whether a saved login is still on disk for the store. */
@@ -122,18 +126,21 @@ object StoreAccounts {
         return if (at <= 0) name.take(1) + "•••" else name.take(1) + "•••" + name.substring(at)
     }
 
-    private fun seal(f: File, json: JSONObject, retry: Boolean = false, required: Boolean = false): File? {
+    private fun envelope(json: JSONObject, retry: Boolean): String? {
         if (keystoreFailed && !retry) return null
         val text = json.toString()
-        val envelope = try {
-            CredentialCipher.seal(text, keys).also { check(CredentialCipher.open(it, keys) == text) { "check failed" } }
+        return try {
+            CredentialCipher.seal(text, keys).also { check(CredentialCipher.open(it, keys) == text) { "check failed" } }.toString()
         } catch (e: Exception) {
             keystoreFailed = true
             Log.w(TAG, "stores: keystore unavailable (${e.javaClass.simpleName})")
-            return null
+            null
         }
-        val placed = put(f, envelope.toString())
-        check(placed || !required) { "the credentials file could not be replaced" }
+    }
+
+    private fun seal(f: File, json: JSONObject): File? {
+        val envelope = envelope(json, retry = false) ?: return null
+        put(f, envelope)
         return f
     }
 
