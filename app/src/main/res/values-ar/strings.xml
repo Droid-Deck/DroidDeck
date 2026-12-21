@@ -3381,6 +3381,7 @@
     <string name="load_starting_steam_x64">جارٍ تشغيل Steam x86-64</string>
     <string name="storage_game_x64">%1$s · x86-64</string>
     <string name="storage_tool_x64_client">يستخدمه عميل Steam x86-64</string>
+    <string name="storage_tool_steamvr">يُنزَّل مجددًا، نحو 570 ميغابايت، عند تشغيل SteamVR</string>
     <string name="storage_uninstall_in_x64">هذه النسخة موجودة في عميل Steam x86-64. اختر x86-64 في عميل Steam، ثم ألغِ تثبيتها هنا.</string>
     <string name="storage_uninstall_in_arm64">هذه النسخة موجودة في عميل Steam ARM64. اختر ARM64 في عميل Steam، ثم ألغِ تثبيتها هنا.</string>
     <string name="drawer_page_glasses">النظارة</string>
@@ -3664,6 +3665,7 @@
     <string name="storage_remove">حذف</string>
     <string name="storage_remove_title">حذف %1$s؟</string>
     <string name="storage_remove_body">يحرر %1$s. سينزّله Steam من جديد إذا احتاجته لعبة.</string>
+    <string name="storage_remove_body_steamvr">يحرّر %1$s.</string>
     <string name="storage_tool_fex_runtime">يلزم لألعاب Linux x86 (FEX)</string>
     <string name="storage_tool_arm_runtime">يلزم لإصدارات Proton لـ ARM64</string>
     <string name="storage_tool_redist">تثبيتات VC++ وDirectX التي تحتاجها الألعاب</string>

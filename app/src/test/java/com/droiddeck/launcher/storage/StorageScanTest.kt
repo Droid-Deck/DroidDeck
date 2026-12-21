@@ -182,4 +182,44 @@ class StorageScanTest {
         File(d, "games.json").mkdirs()
         assertEquals(null, ProtonDefault.choices(app))
     }
+
+    @Test fun anInstalledSteamVrIsARemovableRuntimeAndLeavesTheSystemTotal() {
+        val blocks = StorageScan.diskBytes
+        StorageScan.diskBytes = { if (android.system.OsConstants.S_ISREG(it.st_mode)) it.st_size else 0 }
+        try { steamVrIsARemovableRuntime() } finally { StorageScan.diskBytes = blocks }
+    }
+
+    @Test fun aToolIsRemovedOnlyWhileNoSessionRunsAndLeavesNothingAside() {
+        val opt = tmp.newFolder("rootfs", "opt")
+        val vr = File(opt, "steamvr/bin").apply { mkdirs() }.parentFile!!
+        File(vr, "bin/vrserver").writeText("x")
+        val tool = ToolUsage("steamvr", "SteamVR", 1, ToolState.UNUSED, ToolReason.STEAMVR, 0, false, emptyList(), listOf(vr))
+        com.droiddeck.launcher.session.SessionState.running = true
+        try {
+            assertTrue(runCatching { StorageState.deleteTool(tool) }.isFailure)
+        } finally {
+            com.droiddeck.launcher.session.SessionState.running = false
+        }
+        assertTrue(File(vr, "bin/vrserver").isFile)
+        StorageState.deleteTool(tool)
+        assertFalse(vr.exists())
+        assertEquals(listOf("opt"), opt.parentFile!!.list()!!.toList())
+    }
+
+    private fun steamVrIsARemovableRuntime() {
+        SessionPrefs.setGameStorage(app, SessionPrefs.GAME_STORAGE_OFF, "")
+        val rootfs = com.droiddeck.launcher.runtime.LinuxRuntime.rootDir(app)
+        File(rootfs, "usr/bin/tool").apply { parentFile?.mkdirs(); writeBytes(ByteArray(8192)) }
+        val without = StorageScan.scan(app)
+        assertTrue(without.tools.none { it.key == "steamvr" })
+
+        File(rootfs, "${StorageScan.STEAMVR_DIR}/bin/linuxarm64/vrserver").apply { parentFile?.mkdirs(); writeBytes(ByteArray(65536)) }
+        val with = StorageScan.scan(app)
+        val vr = with.tools.single { it.key == "steamvr" }
+        assertEquals(ToolState.UNUSED, vr.state)
+        assertEquals(ToolReason.STEAMVR, vr.reason)
+        assertEquals(65536L, vr.bytes)
+        assertEquals(without.buckets.getValue(Bucket.TOOLS) + vr.bytes, with.buckets.getValue(Bucket.TOOLS))
+        assertEquals(without.buckets.getValue(Bucket.SYSTEM), with.buckets.getValue(Bucket.SYSTEM))
+    }
 }

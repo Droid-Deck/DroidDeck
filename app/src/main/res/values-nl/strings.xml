@@ -3257,6 +3257,7 @@
     <string name="load_starting_steam_x64">Steam x86-64 wordt gestart</string>
     <string name="storage_game_x64">%1$s · x86-64</string>
     <string name="storage_tool_x64_client">Gebruikt door de x86-64-Steam-client</string>
+    <string name="storage_tool_steamvr">Wordt opnieuw gedownload, ongeveer 570 MB, als je SteamVR start</string>
     <string name="storage_uninstall_in_x64">Deze kopie staat in de x86-64-Steam-client. Kies x86-64 bij Steam-client en verwijder hem daarna hier.</string>
     <string name="storage_uninstall_in_arm64">Deze kopie staat in de ARM64-Steam-client. Kies ARM64 bij Steam-client en verwijder hem daarna hier.</string>
     <string name="drawer_page_glasses">Bril</string>
@@ -3540,6 +3541,7 @@
     <string name="storage_remove">Verwijderen</string>
     <string name="storage_remove_title">%1$s verwijderen?</string>
     <string name="storage_remove_body">Maakt %1$s vrij. Steam downloadt het opnieuw als een game het nodig heeft.</string>
+    <string name="storage_remove_body_steamvr">Maakt %1$s vrij.</string>
     <string name="storage_tool_fex_runtime">Nodig voor Linux x86-games (FEX)</string>
     <string name="storage_tool_arm_runtime">Nodig voor ARM64-Protons</string>
     <string name="storage_tool_redist">VC++- en DirectX-installaties die games nodig hebben</string>

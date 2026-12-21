@@ -3815,6 +3815,7 @@
     <string name="load_starting_steam_x64">Starting Steam x86-64</string>
     <string name="storage_game_x64">%1$s · x86-64</string>
     <string name="storage_tool_x64_client">Used by the x86-64 Steam client</string>
+    <string name="storage_tool_steamvr">Downloads again, about 570 MB, when you start SteamVR</string>
     <string name="storage_uninstall_in_x64">This copy is in the x86-64 Steam client. Choose x86-64 under Steam client, then uninstall it here.</string>
     <string name="storage_uninstall_in_arm64">This copy is in the ARM64 Steam client. Choose ARM64 under Steam client, then uninstall it here.</string>
     <string name="drawer_page_glasses">Glasses</string>
@@ -4101,6 +4102,7 @@
     <string name="storage_remove">Remove</string>
     <string name="storage_remove_title">Remove %1$s?</string>
     <string name="storage_remove_body">Frees %1$s. Steam downloads it again if a game ever asks for it.</string>
+    <string name="storage_remove_body_steamvr">Frees %1$s.</string>
     <string name="storage_tool_fex_runtime">Needed for Linux x86 games (FEX)</string>
     <string name="storage_tool_arm_runtime">Needed by the ARM64 Protons</string>
     <string name="storage_tool_redist">VC++ and DirectX installers games ask for</string>

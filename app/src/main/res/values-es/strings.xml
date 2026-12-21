@@ -3459,6 +3459,7 @@
     <string name="load_starting_steam_x64">Iniciando Steam x86-64</string>
     <string name="storage_game_x64">%1$s · x86-64</string>
     <string name="storage_tool_x64_client">Lo usa el cliente de Steam x86-64</string>
+    <string name="storage_tool_steamvr">Se vuelve a descargar, unos 570 MB, al iniciar SteamVR</string>
     <string name="storage_uninstall_in_x64">Esta copia está en el cliente de Steam x86-64. Elige x86-64 en Cliente de Steam y desinstálala aquí.</string>
     <string name="storage_uninstall_in_arm64">Esta copia está en el cliente de Steam ARM64. Elige ARM64 en Cliente de Steam y desinstálala aquí.</string>
     <string name="stores_storage_insufficient">No hay suficiente espacio libre: se necesitan %1$s y solo hay %2$s libres</string>
@@ -3571,6 +3572,7 @@
     <string name="storage_remove">Quitar</string>
     <string name="storage_remove_title">¿Quitar %1$s?</string>
     <string name="storage_remove_body">Libera %1$s. Steam lo volverá a descargar si algún juego lo pide.</string>
+    <string name="storage_remove_body_steamvr">Libera %1$s.</string>
     <string name="storage_tool_fex_runtime">Necesario para juegos Linux x86 (FEX)</string>
     <string name="storage_tool_arm_runtime">Lo necesitan los Proton ARM64</string>
     <string name="storage_tool_redist">Instaladores de VC++ y DirectX que piden los juegos</string>
