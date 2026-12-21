@@ -74,10 +74,37 @@ def direct_vulkan(env, *, check=False):
 
 
 def android_path(path, root, binds):
-    # Match the longest no-proot bind, like DroidDeck-Bionic's Proton entry.
+    # Absolute symlinks are rooted at guest /, not the Android host root.
     path = Path(os.path.normpath(path))
     if not path.is_absolute():
         raise ValueError("Expected an absolute guest path")
+    parts = []
+    pending = list(path.parts[1:])
+    links = 0
+    while pending:
+        part = pending.pop(0)
+        if part in ("", "."):
+            continue
+        if part == "..":
+            if parts:
+                parts.pop()
+            continue
+        candidate = Path(root).joinpath(*parts, part)
+        try:
+            if candidate.is_symlink():
+                links += 1
+                if links > 40:
+                    raise ValueError("Too many guest symlinks")
+                target = os.readlink(candidate)
+                if target.startswith("/"):
+                    parts = []
+                target_parts = list(Path(target).parts)
+                pending = (target_parts[1:] if target.startswith("/") else target_parts) + pending
+                continue
+        except OSError:
+            pass
+        parts.append(part)
+    path = Path("/").joinpath(*parts)
     best = None
     for bind in binds.split("|"):
         host, sep, guest = bind.partition(":")
@@ -315,8 +342,6 @@ def dispatch(args):
                 game_files(src, spec, app)
                 runtime["ensure"](tool.parent.parent, app)
         _, _, profile, _ = resolve_launch(args)
-        if profile.get("direct_vulkan"):
-            direct_vulkan(os.environ, check=True)
     except (OSError, ValueError, KeyError, TypeError, tarfile.TarError, http.client.HTTPException, EOFError) as exc:
         wrapper = proton(tool.parent)
         message = f"{exc}. Using {wrapper.parent.name} for this launch."
@@ -356,6 +381,12 @@ def main(args):
         os.dup2(out.fileno(), 2)
     print(f"AppID={app} build={profile['build']} runtime={release.name} pid={os.getpid()}", flush=True)
     if profile.get("direct_vulkan"):
+        try:
+            direct_vulkan(os.environ, check=True)
+        except (OSError, ValueError, json.JSONDecodeError) as exc:
+            wrapper = proton(Path(__file__).resolve().parent.parent)
+            print(f"DroidDeck Native: {exc}. Using {wrapper.parent.name} for this launch.", file=sys.stderr, flush=True)
+            os.execv(wrapper, [str(wrapper), *args])
         guard = os.open(Path(os.environ.get("DDNATV_ROOT", "/")) / "root/.local/share/droiddeck-native/snapshot.lock", os.O_CREAT | os.O_RDWR, 0o600)
         fcntl.lockf(guard, fcntl.LOCK_SH)
         os.set_inheritable(guard, True)
