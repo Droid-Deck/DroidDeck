@@ -4259,6 +4259,7 @@
     <string name="wow_chat_voice">음성 입력</string>
     <string name="wow_chat_remember">이 선택 기억하기</string>
     <string name="wow_chat_ask">매번 묻기</string>
+    <string name="wow_chat_game">게임 내 입력</string>
     <string name="wow_chat_send">보내기</string>
     <string name="wow_chat_listening">듣는 중…</string>
     <string name="wow_chat_voice_unavailable">이 기기에서는 음성 입력을 사용할 수 없습니다.</string>

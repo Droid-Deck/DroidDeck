@@ -4355,6 +4355,7 @@
     <string name="wow_chat_voice">Digitação por voz</string>
     <string name="wow_chat_remember">Lembrar esta escolha</string>
     <string name="wow_chat_ask">Perguntar sempre</string>
+    <string name="wow_chat_game">Digitar no jogo</string>
     <string name="wow_chat_send">Enviar</string>
     <string name="wow_chat_listening">Ouvindo…</string>
     <string name="wow_chat_voice_unavailable">A digitação por voz não está disponível neste dispositivo.</string>

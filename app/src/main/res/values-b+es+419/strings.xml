@@ -4331,6 +4331,7 @@
     <string name="wow_chat_voice">Dictado por voz</string>
     <string name="wow_chat_remember">Recordar esta selección</string>
     <string name="wow_chat_ask">Preguntar cada vez</string>
+    <string name="wow_chat_game">Escribir en el juego</string>
     <string name="wow_chat_send">Enviar</string>
     <string name="wow_chat_listening">Escuchando…</string>
     <string name="wow_chat_voice_unavailable">El dictado por voz no está disponible en este dispositivo.</string>

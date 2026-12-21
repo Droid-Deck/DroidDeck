@@ -4290,6 +4290,7 @@
     <string name="wow_chat_voice">आवाज़ से टाइप करें</string>
     <string name="wow_chat_remember">यह चुनाव याद रखें</string>
     <string name="wow_chat_ask">हर बार पूछें</string>
+    <string name="wow_chat_game">गेम में टाइप करें</string>
     <string name="wow_chat_send">भेजें</string>
     <string name="wow_chat_listening">सुन रहा है…</string>
     <string name="wow_chat_voice_unavailable">इस डिवाइस पर आवाज़ से टाइपिंग उपलब्ध नहीं है।</string>

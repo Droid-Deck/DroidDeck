@@ -4290,6 +4290,7 @@
     <string name="wow_chat_voice">Φωνητική πληκτρολόγηση</string>
     <string name="wow_chat_remember">Απομνημόνευση αυτής της επιλογής</string>
     <string name="wow_chat_ask">Ερώτηση κάθε φορά</string>
+    <string name="wow_chat_game">Πληκτρολόγηση στο παιχνίδι</string>
     <string name="wow_chat_send">Αποστολή</string>
     <string name="wow_chat_listening">Ακρόαση…</string>
     <string name="wow_chat_voice_unavailable">Η φωνητική πληκτρολόγηση δεν είναι διαθέσιμη σε αυτή τη συσκευή.</string>

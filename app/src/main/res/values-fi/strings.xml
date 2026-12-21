@@ -4290,6 +4290,7 @@
     <string name="wow_chat_voice">Puhekirjoitus</string>
     <string name="wow_chat_remember">Muista tämä valinta</string>
     <string name="wow_chat_ask">Kysy joka kerta</string>
+    <string name="wow_chat_game">Kirjoitus pelissä</string>
     <string name="wow_chat_send">Lähetä</string>
     <string name="wow_chat_listening">Kuunnellaan…</string>
     <string name="wow_chat_voice_unavailable">Puhekirjoitus ei ole käytettävissä tällä laitteella.</string>

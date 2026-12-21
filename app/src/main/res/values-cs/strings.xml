@@ -4372,6 +4372,7 @@
     <string name="wow_chat_voice">Hlasové psaní</string>
     <string name="wow_chat_remember">Zapamatovat tuto volbu</string>
     <string name="wow_chat_ask">Pokaždé se zeptat</string>
+    <string name="wow_chat_game">Psaní ve hře</string>
     <string name="wow_chat_send">Odeslat</string>
     <string name="wow_chat_listening">Poslouchám…</string>
     <string name="wow_chat_voice_unavailable">Hlasové psaní není na tomto zařízení k dispozici.</string>

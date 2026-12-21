@@ -950,6 +950,7 @@ private fun DrawerControllerPage(host: MenuHost, a: DrawerActions, padConnected:
                 null to stringResource(R.string.wow_chat_ask),
                 SessionPrefs.WOW_CHAT_VOICE to stringResource(R.string.wow_chat_voice),
                 SessionPrefs.WOW_CHAT_KEYBOARD to stringResource(R.string.pckb_android),
+                SessionPrefs.WOW_CHAT_GAME to stringResource(R.string.wow_chat_game),
             ),
             a.wowChat, chipModifier = track("wow-chat"), onPick = a.onWowChat,
         )

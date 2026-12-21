@@ -4290,6 +4290,7 @@
     <string name="wow_chat_voice">Hangalapú gépelés</string>
     <string name="wow_chat_remember">Választás megjegyzése</string>
     <string name="wow_chat_ask">Kérdezzen minden alkalommal</string>
+    <string name="wow_chat_game">Gépelés a játékban</string>
     <string name="wow_chat_send">Küldés</string>
     <string name="wow_chat_listening">Figyelés…</string>
     <string name="wow_chat_voice_unavailable">A hangalapú gépelés nem érhető el ezen az eszközön.</string>
