@@ -52,7 +52,7 @@ struct handle_map {
 };
 
 void *map_get(const struct handle_map *map, uint64_t key);
-void map_put(struct handle_map *map, uint64_t key, void *value);
+bool map_put(struct handle_map *map, uint64_t key, void *value);
 void *map_remove(struct handle_map *map, uint64_t key);
 void map_free(struct handle_map *map);
 
@@ -157,6 +157,7 @@ struct instance {
     X(EndCommandBuffer) \
     X(QueueSubmit) \
     X(QueueWaitIdle) \
+    X(DeviceWaitIdle) \
     X(CreateFence) \
     X(WaitForFences) \
     X(DestroyFence) \
@@ -167,8 +168,13 @@ struct instance {
 
 struct staging_block;
 
+struct command_buffer {
+    VkCommandPool pool;
+    struct staging_block *staging;
+    bool recording_oom;
+};
+
 #define MAX_NULL_QUEUES 8
-#define MAX_OOM_CMDS 32
 
 struct null_queue {
     uint32_t family;
@@ -202,18 +208,15 @@ struct device {
     struct handle_map depth_states;    /* VkCommandBuffer -> packed depth test state (draw.c) */
     struct handle_map depth_pipelines; /* VkPipeline -> packed depth dynamic-state flags (draw.c) */
     struct handle_map pipeline_libraries; /* VkPipeline -> packed GPL vertex-input/mesh flags (pipeline.c) */
-    VkCommandBuffer oom_cmds[MAX_OOM_CMDS];
-    uint32_t oom_cmd_count;
-    bool oom_cmd_overflow;
     /* nullDescriptor stand-ins (draw.c): 0 not made yet, 1 ready, -1 failed. */
     int null_ready;
     PFN_vkSetDeviceLoaderData set_device_loader_data;
     struct null_queue null_queues[MAX_NULL_QUEUES];
     uint32_t null_queue_count;
-    uint32_t null_queue_families[16];
-    uint32_t null_queue_family_count;
+    bool null_pending;
     VkCommandPool null_pending_pool;
     VkFence null_pending_fences[MAX_NULL_QUEUES];
+    VkQueue null_pending_queues[MAX_NULL_QUEUES];
     uint32_t null_pending_fence_count;
     VkSemaphore null_pending_sems[MAX_NULL_QUEUES];
     uint32_t null_pending_sem_count;
@@ -286,7 +289,7 @@ VKAPI_ATTR void VKAPI_CALL CmdSetVertexInputEXT(
     VkCommandBuffer cmd, uint32_t binding_count, const VkVertexInputBindingDescription2EXT *bindings,
     uint32_t attribute_count, const VkVertexInputAttributeDescription2EXT *attributes);
 VKAPI_ATTR VkResult VKAPI_CALL EndCommandBuffer(VkCommandBuffer cmd);
-void pipeline_cmd_oom_clear(struct device *dev, VkCommandBuffer cmd);
+void cmd_recording_oom_mark(struct device *dev, VkCommandBuffer cmd);
 void pipeline_library_forget(struct device *dev, VkPipeline pipeline);
 
 /* bc.c */
@@ -369,7 +372,7 @@ VKAPI_ATTR void VKAPI_CALL UpdateDescriptorSetWithTemplate(VkDevice device, VkDe
 VKAPI_ATTR void VKAPI_CALL CmdPushDescriptorSetWithTemplate(VkCommandBuffer cmd, VkDescriptorUpdateTemplate tmpl, VkPipelineLayout layout, uint32_t set, const void *data);
 VKAPI_ATTR void VKAPI_CALL CmdBindVertexBuffers(VkCommandBuffer cmd, uint32_t first, uint32_t count, const VkBuffer *buffers, const VkDeviceSize *offsets);
 VKAPI_ATTR void VKAPI_CALL CmdBindVertexBuffers2(VkCommandBuffer cmd, uint32_t first, uint32_t count, const VkBuffer *buffers, const VkDeviceSize *offsets, const VkDeviceSize *sizes, const VkDeviceSize *strides);
-void null_resources_init(struct device *dev);
+void null_resources_init(struct device *dev, const uint32_t *families, uint32_t family_count);
 void null_resources_destroy(struct device *dev);
 VKAPI_ATTR void VKAPI_CALL CmdSetDepthTestEnable(VkCommandBuffer cmd, VkBool32 enable);
 VKAPI_ATTR void VKAPI_CALL CmdSetDepthCompareOp(VkCommandBuffer cmd, VkCompareOp op);

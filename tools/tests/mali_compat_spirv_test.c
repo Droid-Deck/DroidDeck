@@ -266,13 +266,18 @@ void layer_log(const char *format, ...)
 {
 }
 
+static struct command_buffer test_cmd_state;
+
 void *map_get(const struct handle_map *map, uint64_t key)
 {
+    if (map == &test_device.command_buffers && key == (uint64_t)(uintptr_t)&test_device)
+        return &test_cmd_state;
     return NULL;
 }
 
-void map_put(struct handle_map *map, uint64_t key, void *value)
+bool map_put(struct handle_map *map, uint64_t key, void *value)
 {
+    return true;
 }
 
 void *map_remove(struct handle_map *map, uint64_t key)
@@ -284,6 +289,9 @@ void depth_pipeline_record(struct device *dev, VkPipeline pipeline, const VkGrap
 {
 }
 
+static bool driver_saw_comp_extract;
+static bool driver_saw_comp_dec;
+
 static void read_stage(const VkPipelineShaderStageCreateInfo *stage, const void *app_chain)
 {
     driver_calls++;
@@ -291,12 +299,21 @@ static void read_stage(const VkPipelineShaderStageCreateInfo *stage, const void 
     first_link = stage->pNext ? ((const VkBaseInStructure *)stage->pNext)->sType : VK_STRUCTURE_TYPE_MAX_ENUM;
     driver_version = 0;
     driver_subgroup_size = 0;
+    driver_saw_comp_extract = false;
+    driver_saw_comp_dec = false;
     for (const VkBaseInStructure *s = stage->pNext; s; s = s->pNext) {
         if (s->sType == VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_REQUIRED_SUBGROUP_SIZE_CREATE_INFO)
             driver_subgroup_size = ((const VkPipelineShaderStageRequiredSubgroupSizeCreateInfo *)s)->requiredSubgroupSize;
         if (s->sType == VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO) {
             const VkShaderModuleCreateInfo *info = (const VkShaderModuleCreateInfo *)s;
-            driver_version = spirv_version(info->pCode, info->codeSize / sizeof(uint32_t));
+            size_t n = info->codeSize / sizeof(uint32_t);
+            driver_version = spirv_version(info->pCode, n);
+            driver_saw_comp_extract = count_opcodes(info->pCode, n, SpvOpCompositeExtract) > 0;
+            for (size_t i = 5; i < n; i += LENGTH(info->pCode[i])) {
+                if (OPCODE(info->pCode[i]) == SpvOpDecorate && LENGTH(info->pCode[i]) >= 4 &&
+                    info->pCode[i + 2] == SpvDecorationComponent)
+                    driver_saw_comp_dec = true;
+            }
         }
     }
 }
@@ -825,6 +842,34 @@ int main(int argc, char **argv)
             write_module(argv[9], &comp_out);
         free(comp_out.words);
     }
+
+    /* Inline Vertex-stage shader module with Component input is also rewritten in CreateGraphicsPipelines. */
+    pthread_mutex_init(&test_device.lock, NULL);
+    test_device.CreateGraphicsPipelines = driver_graphics;
+    VkShaderModuleCreateInfo inline_comp_mod = {
+        .sType = VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO,
+        .codeSize = sizeof(component_input_vertex),
+        .pCode = component_input_vertex,
+    };
+    VkPipelineShaderStageCreateInfo inline_comp_stage = {
+        .sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO,
+        .pNext = &inline_comp_mod,
+        .stage = VK_SHADER_STAGE_VERTEX_BIT,
+        .pName = "main",
+    };
+    VkGraphicsPipelineCreateInfo inline_comp_gfx = {
+        .sType = VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO,
+        .stageCount = 1,
+        .pStages = &inline_comp_stage,
+    };
+    VkPipeline inline_comp_pipe = VK_NULL_HANDLE;
+    expected_chain = &inline_comp_mod;
+    check(CreateGraphicsPipelines((VkDevice)&test_device, VK_NULL_HANDLE, 1, &inline_comp_gfx, NULL,
+                                  &inline_comp_pipe) == VK_SUCCESS,
+          "graphics pipeline with inline Component vertex shader succeeds");
+    check(chain_was_layer_owned && driver_saw_comp_extract && !driver_saw_comp_dec,
+          "inline Component vertex shader is rewritten to vec4 extract without Component decoration");
+    pthread_mutex_destroy(&test_device.lock);
 
     if (failures)
         printf("%d check(s) failed\n", failures);

@@ -74,35 +74,62 @@ void *map_get(const struct handle_map *map, uint64_t key)
     }
 }
 
-static void map_grow(struct handle_map *map)
+static void map_insert_unchecked(struct handle_map *map, uint64_t key, void *value)
 {
-    struct handle_map bigger = {
-        .capacity = map->capacity ? map->capacity * 2 : 64,
-    };
-    bigger.keys = calloc(bigger.capacity, sizeof(*bigger.keys));
-    bigger.values = calloc(bigger.capacity, sizeof(*bigger.values));
-    for (uint32_t i = 0; i < map->capacity; i++) {
-        if (map->keys[i])
-            map_put(&bigger, map->keys[i], map->values[i]);
-    }
-    free(map->keys);
-    free(map->values);
-    *map = bigger;
-}
-
-void map_put(struct handle_map *map, uint64_t key, void *value)
-{
-    if (!key)
-        return;
-    if ((map->count + 1) * 4 > map->capacity * 3)
-        map_grow(map);
-    uint32_t i = hash(key) & (map->capacity - 1);
+    uint32_t mask = map->capacity - 1;
+    uint32_t i = hash(key) & mask;
     while (map->keys[i] && map->keys[i] != key)
-        i = (i + 1) & (map->capacity - 1);
+        i = (i + 1) & mask;
     if (!map->keys[i])
         map->count++;
     map->keys[i] = key;
     map->values[i] = value;
+}
+
+static bool map_grow(struct handle_map *map)
+{
+    if (map->capacity >= (1u << 28))
+        return false;
+    uint32_t next_cap = map->capacity ? map->capacity * 2 : 64;
+    struct handle_map bigger = {
+        .capacity = next_cap,
+        .keys = calloc(next_cap, sizeof(*map->keys)),
+        .values = calloc(next_cap, sizeof(*map->values)),
+    };
+    if (!bigger.keys || !bigger.values) {
+        free(bigger.keys);
+        free(bigger.values);
+        return false;
+    }
+    for (uint32_t i = 0; i < map->capacity; i++) {
+        if (map->keys[i])
+            map_insert_unchecked(&bigger, map->keys[i], map->values[i]);
+    }
+    free(map->keys);
+    free(map->values);
+    *map = bigger;
+    return true;
+}
+
+bool map_put(struct handle_map *map, uint64_t key, void *value)
+{
+    if (!key)
+        return false;
+    if (map->capacity) {
+        uint32_t mask = map->capacity - 1;
+        for (uint32_t i = hash(key) & mask; map->keys[i]; i = (i + 1) & mask) {
+            if (map->keys[i] == key) {
+                map->values[i] = value;
+                return true;
+            }
+        }
+    }
+    if ((uint64_t)(map->count + 1) * 4 > (uint64_t)map->capacity * 3) {
+        if (!map_grow(map))
+            return false;
+    }
+    map_insert_unchecked(map, key, value);
+    return true;
 }
 
 void *map_remove(struct handle_map *map, uint64_t key)
@@ -178,6 +205,8 @@ static bool tracing(void)
 
 static bool ext_list_has(const VkExtensionProperties *extensions, uint32_t count, const char *name)
 {
+    if (!extensions)
+        return false;
     for (uint32_t i = 0; i < count; i++) {
         if (strcmp(extensions[i].extensionName, name) == 0)
             return true;
@@ -198,12 +227,21 @@ uint32_t physical_device_gaps(struct instance *inst, VkPhysicalDevice physical_d
     pthread_mutex_unlock(&inst->lock);
 
     uint32_t ext_count = 0;
-    inst->EnumerateDeviceExtensionProperties(physical_device, NULL, &ext_count, NULL);
-    VkExtensionProperties *extensions = ext_count ? calloc(ext_count, sizeof(*extensions)) : NULL;
-    if (extensions)
-        inst->EnumerateDeviceExtensionProperties(physical_device, NULL, &ext_count, extensions);
+    VkResult ext_res = inst->EnumerateDeviceExtensionProperties(physical_device, NULL, &ext_count, NULL);
+    VkExtensionProperties *extensions = NULL;
+    bool ext_ok = (ext_res == VK_SUCCESS);
+    if (ext_ok && ext_count) {
+        extensions = calloc(ext_count, sizeof(*extensions));
+        if (!extensions) {
+            ext_ok = false;
+        } else {
+            ext_res = inst->EnumerateDeviceExtensionProperties(physical_device, NULL, &ext_count, extensions);
+            if (ext_res != VK_SUCCESS)
+                ext_ok = false;
+        }
+    }
 
-    bool robustness2 = ext_list_has(extensions, ext_count, "VK_EXT_robustness2");
+    bool robustness2 = ext_ok && ext_list_has(extensions, ext_count, "VK_EXT_robustness2");
     VkPhysicalDeviceRobustness2FeaturesEXT robust = {
         .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_ROBUSTNESS_2_FEATURES_EXT,
     };
@@ -229,16 +267,18 @@ uint32_t physical_device_gaps(struct instance *inst, VkPhysicalDevice physical_d
         gaps |= GAP_MULTI_DRAW;
     if (!features.features.dualSrcBlend)
         gaps |= GAP_DUAL_SRC_BLEND;
-    if (!ext_list_has(extensions, ext_count, VK_EXT_DEPTH_CLIP_ENABLE_EXTENSION_NAME))
-        gaps |= GAP_DEPTH_CLIP;
-    /* No robustness2 at all: the extension is offered with robustBufferAccess2 (as robustBufferAccess)
-     * and nullDescriptor (stand-ins, draw.c). */
-    if (!robustness2)
-        gaps |= GAP_ROBUSTNESS2 | GAP_NULL_DESCRIPTOR;
-    if (clamp_divisor_wanted() &&
-        !ext_list_has(extensions, ext_count, VK_EXT_VERTEX_ATTRIBUTE_DIVISOR_EXTENSION_NAME) &&
-        !ext_list_has(extensions, ext_count, VK_KHR_VERTEX_ATTRIBUTE_DIVISOR_EXTENSION_NAME))
-        gaps |= GAP_VERTEX_DIVISOR;
+    if (ext_ok) {
+        if (!ext_list_has(extensions, ext_count, VK_EXT_DEPTH_CLIP_ENABLE_EXTENSION_NAME))
+            gaps |= GAP_DEPTH_CLIP;
+        /* No robustness2 at all: the extension is offered with robustBufferAccess2 (as robustBufferAccess)
+         * and nullDescriptor (stand-ins, draw.c). */
+        if (!robustness2)
+            gaps |= GAP_ROBUSTNESS2 | GAP_NULL_DESCRIPTOR;
+        if (clamp_divisor_wanted() &&
+            !ext_list_has(extensions, ext_count, VK_EXT_VERTEX_ATTRIBUTE_DIVISOR_EXTENSION_NAME) &&
+            !ext_list_has(extensions, ext_count, VK_KHR_VERTEX_ATTRIBUTE_DIVISOR_EXTENSION_NAME))
+            gaps |= GAP_VERTEX_DIVISOR;
+    }
     free(extensions);
     if (inst->GetPhysicalDeviceFormatProperties) {
         VkFormatProperties a2r_snorm = {0}, a2b_snorm = {0};
@@ -249,12 +289,22 @@ uint32_t physical_device_gaps(struct instance *inst, VkPhysicalDevice physical_d
             gaps |= GAP_A2R10G10B10_SNORM;
     }
 
-    pthread_mutex_lock(&inst->lock);
-    if (inst->physical_device_count < sizeof(inst->physical_devices) / sizeof(inst->physical_devices[0])) {
-        inst->physical_devices[inst->physical_device_count++] =
-            (struct physical_device){.handle = physical_device, .gaps = gaps};
+    if (ext_ok) {
+        pthread_mutex_lock(&inst->lock);
+        bool cached = false;
+        for (uint32_t i = 0; i < inst->physical_device_count; i++) {
+            if (inst->physical_devices[i].handle == physical_device) {
+                cached = true;
+                break;
+            }
+        }
+        if (!cached &&
+            inst->physical_device_count < sizeof(inst->physical_devices) / sizeof(inst->physical_devices[0])) {
+            inst->physical_devices[inst->physical_device_count++] =
+                (struct physical_device){.handle = physical_device, .gaps = gaps};
+        }
+        pthread_mutex_unlock(&inst->lock);
     }
-    pthread_mutex_unlock(&inst->lock);
     return gaps;
 }
 
@@ -504,14 +554,30 @@ static VKAPI_ATTR VkResult VKAPI_CALL EnumerateDeviceExtensionProperties(VkPhysi
     VkResult result = inst->EnumerateDeviceExtensionProperties(physical_device, NULL, &own, NULL);
     if (result != VK_SUCCESS)
         return result;
+    uint32_t total = own + extra_count;
     if (!properties) {
-        *count = own + extra_count;
+        *count = total;
         return VK_SUCCESS;
     }
-    VkExtensionProperties *all = calloc(own + extra_count, sizeof(*all));
-    inst->EnumerateDeviceExtensionProperties(physical_device, NULL, &own, all);
+    if (!total) {
+        *count = 0;
+        return VK_SUCCESS;
+    }
+    VkExtensionProperties *all = calloc(total, sizeof(*all));
+    if (!all) {
+        *count = 0;
+        return VK_ERROR_OUT_OF_HOST_MEMORY;
+    }
+    if (own) {
+        result = inst->EnumerateDeviceExtensionProperties(physical_device, NULL, &own, all);
+        if (result != VK_SUCCESS && result != VK_INCOMPLETE) {
+            free(all);
+            *count = 0;
+            return result;
+        }
+    }
     memcpy(all + own, extra, extra_count * sizeof(*extra));
-    uint32_t total = own + extra_count;
+    total = own + extra_count;
     if (tracing()) {
         layer_log("trace: vkEnumerateDeviceExtensionProperties: %u from the driver, %u added by the layer", own, extra_count);
         trace_extension_names(all, total);
@@ -544,6 +610,13 @@ static VKAPI_ATTR VkResult VKAPI_CALL CreateInstance(const VkInstanceCreateInfo 
         return result;
 
     struct instance *inst = calloc(1, sizeof(*inst));
+    if (!inst) {
+        PFN_vkDestroyInstance destroy = (PFN_vkDestroyInstance)gipa(*instance, "vkDestroyInstance");
+        if (destroy)
+            destroy(*instance, allocator);
+        *instance = VK_NULL_HANDLE;
+        return VK_ERROR_OUT_OF_HOST_MEMORY;
+    }
     inst->key = dispatch_key(*instance);
     inst->handle = *instance;
     inst->active = wanted();
@@ -664,7 +737,14 @@ static VKAPI_ATTR VkResult VKAPI_CALL CreateDevice(VkPhysicalDevice physical_dev
     /* The extensions the layer stands in for leave the list, and their structures the chain. */
     const char **names = NULL;
     if (gaps & (GAP_DEPTH_CLIP | GAP_NULL_DESCRIPTOR | GAP_VERTEX_DIVISOR)) {
-        names = malloc((info->enabledExtensionCount ? info->enabledExtensionCount : 1) * sizeof(*names));
+        names = calloc(info->enabledExtensionCount ? info->enabledExtensionCount : 1, sizeof(*names));
+        if (!names) {
+            if (features2 && !info->pEnabledFeatures)
+                features2->features = saved_features;
+            if (robust)
+                robust->robustBufferAccess2 = saved_robust;
+            return VK_ERROR_OUT_OF_HOST_MEMORY;
+        }
         copy.enabledExtensionCount = 0;
         for (uint32_t i = 0; i < info->enabledExtensionCount; i++) {
             const char *name = info->ppEnabledExtensionNames[i];
@@ -702,6 +782,13 @@ static VKAPI_ATTR VkResult VKAPI_CALL CreateDevice(VkPhysicalDevice physical_dev
         return result;
 
     struct device *dev = calloc(1, sizeof(*dev));
+    if (!dev) {
+        PFN_vkDestroyDevice destroy = (PFN_vkDestroyDevice)gdpa(*device, "vkDestroyDevice");
+        if (destroy)
+            destroy(*device, allocator);
+        *device = VK_NULL_HANDLE;
+        return VK_ERROR_OUT_OF_HOST_MEMORY;
+    }
     dev->key = dispatch_key(*device);
     dev->handle = *device;
     dev->gdpa = gdpa;
@@ -717,78 +804,103 @@ static VKAPI_ATTR VkResult VKAPI_CALL CreateDevice(VkPhysicalDevice physical_dev
     DEVICE_FUNCTIONS(LOAD)
 #undef LOAD
     inst->GetPhysicalDeviceMemoryProperties(physical_device, &dev->memory_properties);
-    if ((dev->emulated & GAP_NULL_DESCRIPTOR) && inst->GetPhysicalDeviceQueueFamilyProperties &&
-        info->queueCreateInfoCount && info->pQueueCreateInfos) {
-        uint32_t qf_count = 0;
-        inst->GetPhysicalDeviceQueueFamilyProperties(physical_device, &qf_count, NULL);
-        VkQueueFamilyProperties *qf_props = qf_count ? calloc(qf_count, sizeof(*qf_props)) : NULL;
-        if (qf_props) {
-            inst->GetPhysicalDeviceQueueFamilyProperties(physical_device, &qf_count, qf_props);
-            bool family_overflow = false;
-            bool queue_overflow = false;
-            int best_score = 0;
-            uint32_t best_idx = 0;
+    if (dev->emulated & GAP_NULL_DESCRIPTOR) {
+        uint32_t *families = NULL;
+        uint32_t family_count = 0;
+        if (info->queueCreateInfoCount && info->pQueueCreateInfos) {
+            families = calloc(info->queueCreateInfoCount, sizeof(*families));
+            if (!families) {
+                pthread_mutex_destroy(&dev->lock);
+                free(dev);
+                PFN_vkDestroyDevice destroy = (PFN_vkDestroyDevice)gdpa(*device, "vkDestroyDevice");
+                if (destroy)
+                    destroy(*device, allocator);
+                *device = VK_NULL_HANDLE;
+                return VK_ERROR_OUT_OF_HOST_MEMORY;
+            }
             for (uint32_t i = 0; i < info->queueCreateInfoCount; i++) {
                 const VkDeviceQueueCreateInfo *qci = &info->pQueueCreateInfos[i];
-                if (!qci->queueCount || qci->queueFamilyIndex >= qf_count)
+                if (!qci->queueCount)
                     continue;
                 bool seen = false;
-                for (uint32_t j = 0; j < dev->null_queue_family_count; j++) {
-                    if (dev->null_queue_families[j] == qci->queueFamilyIndex) {
+                for (uint32_t j = 0; j < family_count; j++) {
+                    if (families[j] == qci->queueFamilyIndex) {
                         seen = true;
                         break;
                     }
                 }
-                if (!seen) {
-                    if (dev->null_queue_family_count <
-                        sizeof(dev->null_queue_families) / sizeof(dev->null_queue_families[0]))
-                        dev->null_queue_families[dev->null_queue_family_count++] = qci->queueFamilyIndex;
-                    else
-                        family_overflow = true;
-                }
-                if (qci->flags & VK_DEVICE_QUEUE_CREATE_PROTECTED_BIT)
-                    continue;
-                if (qci->flags && !dev->GetDeviceQueue2)
-                    continue;
-                VkQueueFlags qflags = qf_props[qci->queueFamilyIndex].queueFlags;
-                if (!(qflags & (VK_QUEUE_GRAPHICS_BIT | VK_QUEUE_COMPUTE_BIT)))
-                    continue;
-                int score = (qflags & VK_QUEUE_GRAPHICS_BIT) ? 2 : 1;
-                if (!qci->flags)
-                    score += 2;
-                for (uint32_t qi = 0; qi < qci->queueCount; qi++) {
-                    if (dev->null_queue_count < MAX_NULL_QUEUES) {
-                        uint32_t slot = dev->null_queue_count++;
-                        dev->null_queues[slot] = (struct null_queue){
-                            .family = qci->queueFamilyIndex,
-                            .index = qi,
-                            .caps = qflags,
-                            .flags = qci->flags,
-                        };
-                        if (score > best_score) {
-                            best_score = score;
-                            best_idx = slot;
+                if (!seen)
+                    families[family_count++] = qci->queueFamilyIndex;
+            }
+        }
+        if (inst->GetPhysicalDeviceQueueFamilyProperties && info->queueCreateInfoCount && info->pQueueCreateInfos) {
+            uint32_t qf_count = 0;
+            inst->GetPhysicalDeviceQueueFamilyProperties(physical_device, &qf_count, NULL);
+            VkQueueFamilyProperties *qf_props = qf_count ? calloc(qf_count, sizeof(*qf_props)) : NULL;
+            if (qf_count && !qf_props) {
+                free(families);
+                pthread_mutex_destroy(&dev->lock);
+                free(dev);
+                PFN_vkDestroyDevice destroy = (PFN_vkDestroyDevice)gdpa(*device, "vkDestroyDevice");
+                if (destroy)
+                    destroy(*device, allocator);
+                *device = VK_NULL_HANDLE;
+                return VK_ERROR_OUT_OF_HOST_MEMORY;
+            }
+            if (qf_props) {
+                inst->GetPhysicalDeviceQueueFamilyProperties(physical_device, &qf_count, qf_props);
+                bool queue_overflow = false;
+                bool unhandled_queue = false;
+                int best_score = 0;
+                uint32_t best_idx = 0;
+                for (uint32_t i = 0; i < info->queueCreateInfoCount; i++) {
+                    const VkDeviceQueueCreateInfo *qci = &info->pQueueCreateInfos[i];
+                    if (!qci->queueCount || qci->queueFamilyIndex >= qf_count)
+                        continue;
+                    VkQueueFlags qflags = qf_props[qci->queueFamilyIndex].queueFlags;
+                    if (!(qflags & (VK_QUEUE_GRAPHICS_BIT | VK_QUEUE_COMPUTE_BIT)))
+                        continue;
+                    /* Protected-capable or unfetchable graphics/compute queues cannot join the
+                     * unprotected semaphore handoff, so withhold the device-wide null image. */
+                    if ((qci->flags & VK_DEVICE_QUEUE_CREATE_PROTECTED_BIT) ||
+                        (qci->flags && !dev->GetDeviceQueue2)) {
+                        unhandled_queue = true;
+                        continue;
+                    }
+                    int score = (qflags & VK_QUEUE_GRAPHICS_BIT) ? 2 : 1;
+                    if (!qci->flags)
+                        score += 2;
+                    for (uint32_t qi = 0; qi < qci->queueCount; qi++) {
+                        if (dev->null_queue_count < MAX_NULL_QUEUES) {
+                            uint32_t slot = dev->null_queue_count++;
+                            dev->null_queues[slot] = (struct null_queue){
+                                .family = qci->queueFamilyIndex,
+                                .index = qi,
+                                .caps = qflags,
+                                .flags = qci->flags,
+                            };
+                            if (score > best_score) {
+                                best_score = score;
+                                best_idx = slot;
+                            }
+                        } else {
+                            queue_overflow = true;
                         }
-                    } else {
-                        queue_overflow = true;
                     }
                 }
-            }
-            if (best_idx > 0 && best_idx < dev->null_queue_count) {
-                struct null_queue tmp = dev->null_queues[0];
-                dev->null_queues[0] = dev->null_queues[best_idx];
-                dev->null_queues[best_idx] = tmp;
-            }
-            if (family_overflow || queue_overflow) {
-                dev->null_queue_family_count = 0;
-                if (queue_overflow)
+                if (best_idx > 0 && best_idx < dev->null_queue_count) {
+                    struct null_queue tmp = dev->null_queues[0];
+                    dev->null_queues[0] = dev->null_queues[best_idx];
+                    dev->null_queues[best_idx] = tmp;
+                }
+                if (queue_overflow || unhandled_queue)
                     dev->null_queue_count = 0;
+                free(qf_props);
             }
-            free(qf_props);
         }
+        null_resources_init(dev, families, family_count);
+        free(families);
     }
-    if (dev->emulated & GAP_NULL_DESCRIPTOR)
-        null_resources_init(dev);
     VkPhysicalDeviceProperties properties;
     inst->GetPhysicalDeviceProperties(physical_device, &properties);
     dev->active = inst->active && (requested != 0 || (dev->emulated & GAP_A2R10G10B10_SNORM) != 0 ||
@@ -913,13 +1025,13 @@ static const struct hook device_hooks[] = {
     HOOK(UnmapMemory, GAP_BC),
     HOOK(UnmapMemory2, GAP_BC),
     HOOK_ALIAS(UnmapMemory2, UnmapMemory2KHR, GAP_BC),
-    HOOK(AllocateCommandBuffers, GAP_BC),
-    HOOK(FreeCommandBuffers, GAP_BC | GAP_VERTEX_DIVISOR | GAP_A2R10G10B10_SNORM),
-    HOOK(BeginCommandBuffer, GAP_BC | GAP_DEPTH_OP | GAP_VERTEX_DIVISOR | GAP_A2R10G10B10_SNORM),
-    HOOK(EndCommandBuffer, GAP_VERTEX_DIVISOR | GAP_A2R10G10B10_SNORM),
-    HOOK(ResetCommandBuffer, GAP_BC | GAP_VERTEX_DIVISOR | GAP_A2R10G10B10_SNORM),
-    HOOK(ResetCommandPool, GAP_BC),
-    HOOK(DestroyCommandPool, GAP_BC),
+    HOOK(AllocateCommandBuffers, GAP_BC | GAP_VERTEX_DIVISOR | GAP_A2R10G10B10_SNORM | GAP_NULL_DESCRIPTOR),
+    HOOK(FreeCommandBuffers, GAP_BC | GAP_VERTEX_DIVISOR | GAP_A2R10G10B10_SNORM | GAP_NULL_DESCRIPTOR),
+    HOOK(BeginCommandBuffer, GAP_BC | GAP_DEPTH_OP | GAP_VERTEX_DIVISOR | GAP_A2R10G10B10_SNORM | GAP_NULL_DESCRIPTOR),
+    HOOK(EndCommandBuffer, GAP_VERTEX_DIVISOR | GAP_A2R10G10B10_SNORM | GAP_NULL_DESCRIPTOR),
+    HOOK(ResetCommandBuffer, GAP_BC | GAP_VERTEX_DIVISOR | GAP_A2R10G10B10_SNORM | GAP_NULL_DESCRIPTOR),
+    HOOK(ResetCommandPool, GAP_BC | GAP_VERTEX_DIVISOR | GAP_A2R10G10B10_SNORM | GAP_NULL_DESCRIPTOR),
+    HOOK(DestroyCommandPool, GAP_BC | GAP_VERTEX_DIVISOR | GAP_A2R10G10B10_SNORM | GAP_NULL_DESCRIPTOR),
     HOOK(CmdDrawIndirect, GAP_MULTI_DRAW),
     HOOK(CmdDrawIndexedIndirect, GAP_MULTI_DRAW),
     HOOK(UpdateDescriptorSets, GAP_NULL_DESCRIPTOR),

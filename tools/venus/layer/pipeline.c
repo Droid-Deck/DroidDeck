@@ -86,16 +86,34 @@ VKAPI_ATTR VkResult VKAPI_CALL CreateShaderModule(VkDevice device, const VkShade
     }
 
     struct spirv_code *original = malloc(sizeof(*original));
+    if (original)
+        original->words = malloc(words * sizeof(uint32_t));
+    if (!original || !original->words) {
+        free(original);
+        dev->DestroyShaderModule(device, *module, allocator);
+        *module = VK_NULL_HANDLE;
+        free(capped.words);
+        free(single.words);
+        free(comp.words);
+        free(stripped.words);
+        return VK_ERROR_OUT_OF_HOST_MEMORY;
+    }
     original->count = words;
-    original->words = malloc(words * sizeof(uint32_t));
     memcpy(original->words, code, words * sizeof(uint32_t));
     pthread_mutex_lock(&dev->lock);
-    map_put(&dev->shader_modules, HANDLE(*module), original);
+    bool stored = map_put(&dev->shader_modules, HANDLE(*module), original);
     pthread_mutex_unlock(&dev->lock);
     free(capped.words);
     free(single.words);
     free(comp.words);
     free(stripped.words);
+    if (!stored) {
+        free(original->words);
+        free(original);
+        dev->DestroyShaderModule(device, *module, allocator);
+        *module = VK_NULL_HANDLE;
+        return VK_ERROR_OUT_OF_HOST_MEMORY;
+    }
     return VK_SUCCESS;
 }
 
@@ -177,6 +195,7 @@ struct pipeline_rewrite {
     VkShaderModuleCreateInfo modules[MAX_STAGES];
     struct spirv_code code[MAX_STAGES];
     struct spirv_code single[MAX_STAGES];
+    struct spirv_code comp[MAX_STAGES];
     VkShaderModule temporary[MAX_STAGES];
     union stage_link links[MAX_STAGES][MAX_LINKS];
 };
@@ -278,7 +297,7 @@ static void rewrite_shaders(struct device *dev, VkGraphicsPipelineCreateInfo *in
     bool distances = (dev->emulated & GAPS_SHADER) != 0;
     for (uint32_t i = 0; i < n; i++) {
         find_stage_code(dev, &info->pStages[i], &code[i]);
-        if ((dev->emulated & GAP_DUAL_SRC_BLEND) && code[i].inline_info &&
+        if ((dev->emulated & GAP_DUAL_SRC_BLEND) && code[i].inline_info && code[i].words &&
             spirv_uses_dual_source(code[i].words, code[i].count)) {
             if (spirv_strip_dual_source(code[i].words, code[i].count, &rw->single[i])) {
                 code[i].words = rw->single[i].words;
@@ -286,6 +305,13 @@ static void rewrite_shaders(struct device *dev, VkGraphicsPipelineCreateInfo *in
             } else {
                 layer_log("could not take the second blend source out of a pipeline's shader");
             }
+        }
+        if (code[i].inline_info && code[i].words &&
+            spirv_fix_component_inputs(code[i].words, code[i].count, &rw->comp[i])) {
+            if (warn_once(WARN_COMP_INPUT))
+                layer_log("emulating Component-decorated stage input(s) as vec4 extract");
+            code[i].words = rw->comp[i].words;
+            code[i].count = rw->comp[i].count;
         }
         uses[i] = distances && code[i].words && spirv_uses_distances(code[i].words, code[i].count);
         any |= uses[i];
@@ -328,6 +354,10 @@ static void rewrite_shaders(struct device *dev, VkGraphicsPipelineCreateInfo *in
         if (!rw->code[i].words && uses[i] && !code[i].stripped_module &&
             !spirv_strip_distances(code[i].words, code[i].count, &rw->code[i])) {
             layer_log("could not take the clip and cull distances out of a pipeline's shader");
+        }
+        if (!rw->code[i].words && rw->comp[i].words) {
+            rw->code[i] = rw->comp[i];
+            rw->comp[i] = (struct spirv_code){0};
         }
         if (!rw->code[i].words && rw->single[i].words) {
             rw->code[i] = rw->single[i];
@@ -436,16 +466,17 @@ static uintptr_t local_library_flags(const VkGraphicsPipelineCreateInfo *info)
     return flags;
 }
 
-static void record_pipeline_library(struct device *dev, VkPipeline pipeline, const VkGraphicsPipelineCreateInfo *info)
+static bool record_pipeline_library(struct device *dev, VkPipeline pipeline, const VkGraphicsPipelineCreateInfo *info)
 {
     if (!(info->flags & VK_PIPELINE_CREATE_LIBRARY_BIT_KHR) || pipeline == VK_NULL_HANDLE)
-        return;
+        return true;
     uintptr_t flags = local_library_flags(info) | linked_library_flags(dev, info);
     if (!flags)
-        return;
+        return true;
     pthread_mutex_lock(&dev->lock);
-    map_put(&dev->pipeline_libraries, HANDLE(pipeline), (void *)flags);
+    bool ok = map_put(&dev->pipeline_libraries, HANDLE(pipeline), (void *)flags);
     pthread_mutex_unlock(&dev->lock);
+    return ok;
 }
 
 void pipeline_library_forget(struct device *dev, VkPipeline pipeline)
@@ -612,6 +643,7 @@ static void undo_rewrite(struct device *dev, struct pipeline_rewrite *rw)
             dev->DestroyShaderModule(dev->handle, rw->temporary[i], NULL);
         free(rw->code[i].words);
         free(rw->single[i].words);
+        free(rw->comp[i].words);
     }
     free(rw->attachments);
     free(rw->vertex_attribs);
@@ -644,14 +676,31 @@ VKAPI_ATTR VkResult VKAPI_CALL CreateGraphicsPipelines(VkDevice device, VkPipeli
         }
     }
     VkResult result = dev->CreateGraphicsPipelines(device, cache, count, copies, allocator, pipelines);
+    bool record_failed = false;
     for (uint32_t i = 0; i < count; i++) {
         undo_rewrite(dev, &rewrites[i]);
-        if (pipelines[i] != VK_NULL_HANDLE) {
-            if (dev->emulated & (GAP_VERTEX_DIVISOR | GAP_A2R10G10B10_SNORM))
-                record_pipeline_library(dev, pipelines[i], &infos[i]);
-            if (dev->emulated & GAP_DEPTH_OP)
+        if (!record_failed && pipelines[i] != VK_NULL_HANDLE) {
+            if (dev->emulated & (GAP_VERTEX_DIVISOR | GAP_A2R10G10B10_SNORM)) {
+                if (!record_pipeline_library(dev, pipelines[i], &infos[i]))
+                    record_failed = true;
+            }
+            if (!record_failed && (dev->emulated & GAP_DEPTH_OP))
                 depth_pipeline_record(dev, pipelines[i], &infos[i]);
         }
+    }
+    if (record_failed) {
+        for (uint32_t i = 0; i < count; i++) {
+            if (pipelines[i] != VK_NULL_HANDLE) {
+                pthread_mutex_lock(&dev->lock);
+                map_remove(&dev->pipeline_libraries, HANDLE(pipelines[i]));
+                map_remove(&dev->depth_pipelines, HANDLE(pipelines[i]));
+                pthread_mutex_unlock(&dev->lock);
+                if (dev->DestroyPipeline)
+                    dev->DestroyPipeline(device, pipelines[i], allocator);
+                pipelines[i] = VK_NULL_HANDLE;
+            }
+        }
+        result = VK_ERROR_OUT_OF_HOST_MEMORY;
     }
     free(rewrites);
     free(copies);
@@ -729,42 +778,24 @@ VKAPI_ATTR void VKAPI_CALL CmdSetColorBlendEquationEXT(VkCommandBuffer cmd, uint
     }
 }
 
-static void pipeline_cmd_oom_mark(struct device *dev, VkCommandBuffer cmd)
+void cmd_recording_oom_mark(struct device *dev, VkCommandBuffer cmd)
 {
     pthread_mutex_lock(&dev->lock);
-    for (uint32_t i = 0; i < dev->oom_cmd_count; i++) {
-        if (dev->oom_cmds[i] == cmd) {
-            pthread_mutex_unlock(&dev->lock);
-            return;
-        }
-    }
-    if (dev->oom_cmd_count < MAX_OOM_CMDS)
-        dev->oom_cmds[dev->oom_cmd_count++] = cmd;
-    else
-        dev->oom_cmd_overflow = true;
+    struct command_buffer *state = map_get(&dev->command_buffers, HANDLE(cmd));
+    if (state)
+        state->recording_oom = true;
     pthread_mutex_unlock(&dev->lock);
 }
 
 static bool pipeline_cmd_oom_take(struct device *dev, VkCommandBuffer cmd)
 {
     pthread_mutex_lock(&dev->lock);
-    bool failed = dev->oom_cmd_overflow;
-    for (uint32_t i = 0; i < dev->oom_cmd_count; i++) {
-        if (dev->oom_cmds[i] == cmd) {
-            dev->oom_cmds[i] = dev->oom_cmds[--dev->oom_cmd_count];
-            failed = true;
-            break;
-        }
-    }
-    if (!dev->oom_cmd_count)
-        dev->oom_cmd_overflow = false;
+    struct command_buffer *state = map_get(&dev->command_buffers, HANDLE(cmd));
+    bool failed = state && state->recording_oom;
+    if (state)
+        state->recording_oom = false;
     pthread_mutex_unlock(&dev->lock);
     return failed;
-}
-
-void pipeline_cmd_oom_clear(struct device *dev, VkCommandBuffer cmd)
-{
-    (void)pipeline_cmd_oom_take(dev, cmd);
 }
 
 VKAPI_ATTR VkResult VKAPI_CALL EndCommandBuffer(VkCommandBuffer cmd)
@@ -831,7 +862,7 @@ VKAPI_ATTR void VKAPI_CALL CmdSetVertexInputEXT(
     }
     if (oom) {
         layer_log("CmdSetVertexInputEXT: out of host memory; recording failure for EndCommandBuffer");
-        pipeline_cmd_oom_mark(dev, cmd);
+        cmd_recording_oom_mark(dev, cmd);
         free(bheap);
         free(aheap);
         return;

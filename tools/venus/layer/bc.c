@@ -258,11 +258,22 @@ VKAPI_ATTR VkResult VKAPI_CALL CreateImage(VkDevice device, const VkImageCreateI
         return result;
 
     struct bc_image *tracked = malloc(sizeof(*tracked));
+    if (!tracked) {
+        dev->DestroyImage(device, *image, allocator);
+        *image = VK_NULL_HANDLE;
+        return VK_ERROR_OUT_OF_HOST_MEMORY;
+    }
     tracked->format = bc;
     tracked->array_layers = info->arrayLayers;
     pthread_mutex_lock(&dev->lock);
-    map_put(&dev->images, HANDLE(*image), tracked);
+    bool stored = map_put(&dev->images, HANDLE(*image), tracked);
     pthread_mutex_unlock(&dev->lock);
+    if (!stored) {
+        free(tracked);
+        dev->DestroyImage(device, *image, allocator);
+        *image = VK_NULL_HANDLE;
+        return VK_ERROR_OUT_OF_HOST_MEMORY;
+    }
     return VK_SUCCESS;
 }
 
@@ -355,11 +366,14 @@ struct bound_buffer {
 static void track_binding(struct device *dev, VkBuffer buffer, VkDeviceMemory memory, VkDeviceSize offset)
 {
     struct bound_buffer *bound = malloc(sizeof(*bound));
+    if (!bound)
+        return;
     bound->memory = memory;
     bound->offset = offset;
     pthread_mutex_lock(&dev->lock);
     free(map_remove(&dev->buffers, HANDLE(buffer)));
-    map_put(&dev->buffers, HANDLE(buffer), bound);
+    if (!map_put(&dev->buffers, HANDLE(buffer), bound))
+        free(bound);
     pthread_mutex_unlock(&dev->lock);
 }
 
@@ -457,11 +471,6 @@ struct staging_block {
     struct staging_block *next;
 };
 
-struct command_buffer {
-    VkCommandPool pool;
-    struct staging_block *staging;
-};
-
 static void destroy_block(struct device *dev, struct staging_block *block)
 {
     dev->DestroyBuffer(dev->handle, block->buffer, NULL);
@@ -472,6 +481,8 @@ static void destroy_block(struct device *dev, struct staging_block *block)
 static struct staging_block *create_block(struct device *dev, VkDeviceSize size)
 {
     struct staging_block *block = calloc(1, sizeof(*block));
+    if (!block)
+        return NULL;
     block->size = size;
     VkBufferCreateInfo buffer_info = {
         .sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO,
@@ -540,7 +551,12 @@ static struct staging_block *staging_for(struct device *dev, VkCommandBuffer cmd
     struct command_buffer *state = map_get(&dev->command_buffers, HANDLE(cmd));
     if (!state) {
         state = calloc(1, sizeof(*state));
-        map_put(&dev->command_buffers, HANDLE(cmd), state);
+        if (!state || !map_put(&dev->command_buffers, HANDLE(cmd), state)) {
+            free(state);
+            pthread_mutex_unlock(&dev->lock);
+            *offset = 0;
+            return NULL;
+        }
     }
     struct staging_block *block = state->staging;
     VkDeviceSize start = block ? (block->used + 63) & ~(VkDeviceSize)63 : 0;
@@ -1087,10 +1103,24 @@ VKAPI_ATTR VkResult VKAPI_CALL AllocateCommandBuffers(VkDevice device, const VkC
     if (result != VK_SUCCESS)
         return result;
     pthread_mutex_lock(&dev->lock);
+    uint32_t tracked = 0;
     for (uint32_t i = 0; i < info->commandBufferCount; i++) {
         struct command_buffer *state = calloc(1, sizeof(*state));
-        state->pool = info->commandPool;
-        map_put(&dev->command_buffers, HANDLE(buffers[i]), state);
+        if (state)
+            state->pool = info->commandPool;
+        if (!state || !map_put(&dev->command_buffers, HANDLE(buffers[i]), state)) {
+            free(state);
+            for (uint32_t j = 0; j < tracked; j++)
+                free(map_remove(&dev->command_buffers, HANDLE(buffers[j])));
+            pthread_mutex_unlock(&dev->lock);
+            if (info->commandBufferCount) {
+                dev->FreeCommandBuffers(device, info->commandPool, info->commandBufferCount, buffers);
+                for (uint32_t j = 0; j < info->commandBufferCount; j++)
+                    buffers[j] = VK_NULL_HANDLE;
+            }
+            return VK_ERROR_OUT_OF_HOST_MEMORY;
+        }
+        tracked++;
     }
     pthread_mutex_unlock(&dev->lock);
     return result;
@@ -1100,12 +1130,6 @@ VKAPI_ATTR void VKAPI_CALL FreeCommandBuffers(VkDevice device, VkCommandPool poo
                                               const VkCommandBuffer *buffers)
 {
     struct device *dev = device_from_handle(device);
-    if (dev->emulated & (GAP_VERTEX_DIVISOR | GAP_A2R10G10B10_SNORM)) {
-        for (uint32_t i = 0; i < count; i++) {
-            if (buffers[i])
-                pipeline_cmd_oom_clear(dev, buffers[i]);
-        }
-    }
     pthread_mutex_lock(&dev->lock);
     for (uint32_t i = 0; i < count; i++) {
         struct command_buffer *state = buffers[i] ? map_remove(&dev->command_buffers, HANDLE(buffers[i])) : NULL;
@@ -1122,18 +1146,18 @@ static void recycle_command_buffer(struct device *dev, VkCommandBuffer cmd)
 {
     pthread_mutex_lock(&dev->lock);
     struct command_buffer *state = map_get(&dev->command_buffers, HANDLE(cmd));
-    if (state)
+    if (state) {
         recycle_staging(dev, state);
+        state->recording_oom = false;
+    }
     pthread_mutex_unlock(&dev->lock);
 }
 
 VKAPI_ATTR VkResult VKAPI_CALL BeginCommandBuffer(VkCommandBuffer cmd, const VkCommandBufferBeginInfo *info)
 {
     struct device *dev = device_from_handle(cmd);
-    if (dev->emulated & GAP_BC)
+    if (dev->emulated & (GAP_BC | GAP_VERTEX_DIVISOR | GAP_A2R10G10B10_SNORM | GAP_NULL_DESCRIPTOR))
         recycle_command_buffer(dev, cmd);
-    if (dev->emulated & (GAP_VERTEX_DIVISOR | GAP_A2R10G10B10_SNORM))
-        pipeline_cmd_oom_clear(dev, cmd);
     /* Dynamic state does not carry over from one recording to the next. */
     if (dev->emulated & GAP_DEPTH_OP)
         depth_state_forget(dev, cmd);
@@ -1143,8 +1167,6 @@ VKAPI_ATTR VkResult VKAPI_CALL BeginCommandBuffer(VkCommandBuffer cmd, const VkC
 VKAPI_ATTR VkResult VKAPI_CALL ResetCommandBuffer(VkCommandBuffer cmd, VkCommandBufferResetFlags flags)
 {
     struct device *dev = device_from_handle(cmd);
-    if (dev->emulated & (GAP_VERTEX_DIVISOR | GAP_A2R10G10B10_SNORM))
-        pipeline_cmd_oom_clear(dev, cmd);
     recycle_command_buffer(dev, cmd);
     return dev->ResetCommandBuffer(cmd, flags);
 }
@@ -1161,6 +1183,7 @@ static void recycle_pool(struct device *dev, VkCommandPool pool, bool forget)
             continue;
         }
         recycle_staging(dev, state);
+        state->recording_oom = false;
         if (forget) {
             /* Removal shifts a later entry into this slot, so look at it again. */
             free(map_remove(map, map->keys[i]));

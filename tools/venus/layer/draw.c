@@ -123,7 +123,6 @@ static bool init_null_image(struct device *dev, bool *submitted_pending)
     VkFence fences[MAX_NULL_QUEUES] = {0};
     VkSemaphore sems[MAX_NULL_QUEUES] = {0};
     bool submitted[MAX_NULL_QUEUES] = {0};
-    bool any_submitted = false;
     bool all_handoffs_ok = true;
     bool ok = false;
 
@@ -210,7 +209,6 @@ static bool init_null_image(struct device *dev, bool *submitted_pending)
     if (dev->QueueSubmit(queues[0], 1, &submit, fences[0]) != VK_SUCCESS)
         goto out;
     submitted[0] = true;
-    any_submitted = true;
 
     /* Establish a device-side semaphore memory dependency on every other graphics/compute queue so
      * the cleared GENERAL image is visible regardless of which queue consumes it first. */
@@ -228,32 +226,50 @@ static bool init_null_image(struct device *dev, bool *submitted_pending)
             all_handoffs_ok = false;
     }
 
+    bool confirmed[MAX_NULL_QUEUES] = {0};
     bool all_confirmed = true;
     bool all_completed = true;
     for (uint32_t i = 0; i < qcount; i++) {
-        if (!submitted[i])
+        if (!submitted[i]) {
+            confirmed[i] = true;
             continue;
+        }
         VkResult wr = dev->WaitForFences(dev->handle, 1, &fences[i], VK_TRUE, UINT64_MAX);
         if (wr != VK_SUCCESS && wr != VK_ERROR_DEVICE_LOST && dev->QueueWaitIdle)
             wr = dev->QueueWaitIdle(queues[i]);
-        if (wr != VK_SUCCESS) {
+        if (wr == VK_SUCCESS || wr == VK_ERROR_DEVICE_LOST) {
+            confirmed[i] = true;
+            if (wr != VK_SUCCESS)
+                all_completed = false;
+        } else {
             all_completed = false;
-            if (wr != VK_ERROR_DEVICE_LOST)
-                all_confirmed = false;
+            all_confirmed = false;
         }
     }
 
     if (!all_confirmed) {
-        /* Submission may still be in flight: retain pool, fences, semaphores, and image until
-         * DestroyDevice rather than destroying pending GPU resources. */
+        /* Submission may still be in flight: retain unconfirmed GPU objects until DestroyDevice
+         * re-confirms completion or device loss. */
         *submitted_pending = true;
+        dev->null_pending = true;
         dev->null_pending_pool = pool;
         for (uint32_t i = 0; i < qcount; i++) {
-            if (fences[i] != VK_NULL_HANDLE)
-                dev->null_pending_fences[dev->null_pending_fence_count++] = fences[i];
+            if (fences[i] == VK_NULL_HANDLE)
+                continue;
+            if (confirmed[i]) {
+                dev->DestroyFence(dev->handle, fences[i], NULL);
+            } else {
+                uint32_t slot = dev->null_pending_fence_count++;
+                dev->null_pending_fences[slot] = fences[i];
+                dev->null_pending_queues[slot] = queues[i];
+            }
         }
         for (uint32_t i = 0; i < extra; i++) {
-            if (sems[i] != VK_NULL_HANDLE)
+            if (sems[i] == VK_NULL_HANDLE)
+                continue;
+            if (confirmed[0] && confirmed[i + 1])
+                dev->DestroySemaphore(dev->handle, sems[i], NULL);
+            else
                 dev->null_pending_sems[dev->null_pending_sem_count++] = sems[i];
         }
         return false;
@@ -262,29 +278,27 @@ static bool init_null_image(struct device *dev, bool *submitted_pending)
     ok = all_completed && all_handoffs_ok;
 
 out:
-    if (!any_submitted || ok || !*submitted_pending) {
-        for (uint32_t i = 0; i < extra; i++) {
-            if (sems[i] != VK_NULL_HANDLE)
-                dev->DestroySemaphore(dev->handle, sems[i], NULL);
-        }
-        for (uint32_t i = 0; i < qcount; i++) {
-            if (fences[i] != VK_NULL_HANDLE)
-                dev->DestroyFence(dev->handle, fences[i], NULL);
-        }
-        dev->DestroyCommandPool(dev->handle, pool, NULL);
+    for (uint32_t i = 0; i < extra; i++) {
+        if (sems[i] != VK_NULL_HANDLE)
+            dev->DestroySemaphore(dev->handle, sems[i], NULL);
     }
+    for (uint32_t i = 0; i < qcount; i++) {
+        if (fences[i] != VK_NULL_HANDLE)
+            dev->DestroyFence(dev->handle, fences[i], NULL);
+    }
+    dev->DestroyCommandPool(dev->handle, pool, NULL);
     return ok;
 }
 
 /* Made once per device (eagerly in CreateDevice so the stand-in image init submit happens before
  * any application thread can use a queue or consume a stand-in descriptor). */
-static bool null_resources(struct device *dev)
+static void null_resources_create(struct device *dev, const uint32_t *families, uint32_t family_count)
 {
     if (dev->null_ready)
-        return dev->null_ready > 0;
+        return;
     dev->null_ready = -1;
 
-    bool concurrent = dev->null_queue_family_count > 1;
+    bool concurrent = family_count > 1 && families != NULL;
     VkBufferCreateInfo binfo = {
         .sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO,
         .size = NULL_BUFFER_SIZE,
@@ -292,11 +306,11 @@ static bool null_resources(struct device *dev)
                  VK_BUFFER_USAGE_VERTEX_BUFFER_BIT | VK_BUFFER_USAGE_INDEX_BUFFER_BIT |
                  VK_BUFFER_USAGE_UNIFORM_TEXEL_BUFFER_BIT | VK_BUFFER_USAGE_STORAGE_TEXEL_BUFFER_BIT,
         .sharingMode = concurrent ? VK_SHARING_MODE_CONCURRENT : VK_SHARING_MODE_EXCLUSIVE,
-        .queueFamilyIndexCount = concurrent ? dev->null_queue_family_count : 0,
-        .pQueueFamilyIndices = concurrent ? dev->null_queue_families : NULL,
+        .queueFamilyIndexCount = concurrent ? family_count : 0,
+        .pQueueFamilyIndices = concurrent ? families : NULL,
     };
     if (dev->CreateBuffer(dev->handle, &binfo, NULL, &dev->null_buffer) != VK_SUCCESS)
-        return false;
+        return;
     VkMemoryRequirements breq;
     dev->GetBufferMemoryRequirements(dev->handle, dev->null_buffer, &breq);
     VkMemoryAllocateInfo balloc = {
@@ -306,7 +320,7 @@ static bool null_resources(struct device *dev)
                                        VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT),
     };
     if (dev->AllocateMemory(dev->handle, &balloc, NULL, &dev->null_buffer_memory) != VK_SUCCESS)
-        return false;
+        return;
     dev->BindBufferMemory(dev->handle, dev->null_buffer, dev->null_buffer_memory, 0);
     /* A null buffer reads as zeros. */
     void *data = NULL;
@@ -328,8 +342,8 @@ static bool null_resources(struct device *dev)
             .tiling = VK_IMAGE_TILING_OPTIMAL,
             .usage = VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_STORAGE_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT,
             .sharingMode = concurrent ? VK_SHARING_MODE_CONCURRENT : VK_SHARING_MODE_EXCLUSIVE,
-            .queueFamilyIndexCount = concurrent ? dev->null_queue_family_count : 0,
-            .pQueueFamilyIndices = concurrent ? dev->null_queue_families : NULL,
+            .queueFamilyIndexCount = concurrent ? family_count : 0,
+            .pQueueFamilyIndices = concurrent ? families : NULL,
             .initialLayout = VK_IMAGE_LAYOUT_UNDEFINED,
         };
         if (dev->CreateImage(dev->handle, &iinfo, NULL, &dev->null_image) == VK_SUCCESS) {
@@ -385,14 +399,41 @@ static bool null_resources(struct device *dev)
     dev->null_ready = 1;
     layer_log("nullDescriptor: stand-in buffer%s ready",
               dev->null_view != VK_NULL_HANDLE ? " and cleared 1x1 image" : "");
-    return true;
 }
 
-void null_resources_init(struct device *dev)
+static bool null_resources(const struct device *dev)
+{
+    return dev->null_ready > 0;
+}
+
+void null_resources_init(struct device *dev, const uint32_t *families, uint32_t family_count)
 {
     pthread_mutex_lock(&dev->lock);
-    null_resources(dev);
+    null_resources_create(dev, families, family_count);
     pthread_mutex_unlock(&dev->lock);
+}
+
+static bool confirm_null_pending(struct device *dev)
+{
+    if (!dev->null_pending)
+        return true;
+    bool all_confirmed = true;
+    for (uint32_t i = 0; i < dev->null_pending_fence_count; i++) {
+        VkResult wr = dev->WaitForFences ? dev->WaitForFences(dev->handle, 1, &dev->null_pending_fences[i],
+                                                              VK_TRUE, UINT64_MAX)
+                                         : VK_ERROR_UNKNOWN;
+        if (wr != VK_SUCCESS && wr != VK_ERROR_DEVICE_LOST && dev->QueueWaitIdle &&
+            dev->null_pending_queues[i] != VK_NULL_HANDLE)
+            wr = dev->QueueWaitIdle(dev->null_pending_queues[i]);
+        if (wr != VK_SUCCESS && wr != VK_ERROR_DEVICE_LOST)
+            all_confirmed = false;
+    }
+    if (!all_confirmed && dev->DeviceWaitIdle) {
+        VkResult dr = dev->DeviceWaitIdle(dev->handle);
+        if (dr == VK_SUCCESS || dr == VK_ERROR_DEVICE_LOST)
+            all_confirmed = true;
+    }
+    return all_confirmed;
 }
 
 void null_resources_destroy(struct device *dev)
@@ -405,16 +446,23 @@ void null_resources_destroy(struct device *dev)
         }
     }
     map_free(&dev->templates);
-    for (uint32_t i = 0; i < dev->null_pending_sem_count; i++)
-        dev->DestroySemaphore(dev->handle, dev->null_pending_sems[i], NULL);
-    for (uint32_t i = 0; i < dev->null_pending_fence_count; i++)
-        dev->DestroyFence(dev->handle, dev->null_pending_fences[i], NULL);
-    if (dev->null_pending_pool) dev->DestroyCommandPool(dev->handle, dev->null_pending_pool, NULL);
+    bool destroy_pending = confirm_null_pending(dev);
+    if (destroy_pending) {
+        for (uint32_t i = 0; i < dev->null_pending_sem_count; i++)
+            dev->DestroySemaphore(dev->handle, dev->null_pending_sems[i], NULL);
+        for (uint32_t i = 0; i < dev->null_pending_fence_count; i++)
+            dev->DestroyFence(dev->handle, dev->null_pending_fences[i], NULL);
+        if (dev->null_pending_pool) dev->DestroyCommandPool(dev->handle, dev->null_pending_pool, NULL);
+    } else {
+        layer_log("nullDescriptor: skipping destruction of unconfirmed in-flight init resources");
+    }
     if (dev->null_uniform_texel) dev->DestroyBufferView(dev->handle, dev->null_uniform_texel, NULL);
     if (dev->null_storage_texel) dev->DestroyBufferView(dev->handle, dev->null_storage_texel, NULL);
     if (dev->null_view) dev->DestroyImageView(dev->handle, dev->null_view, NULL);
-    if (dev->null_image) dev->DestroyImage(dev->handle, dev->null_image, NULL);
-    if (dev->null_image_memory) dev->FreeMemory(dev->handle, dev->null_image_memory, NULL);
+    if (destroy_pending) {
+        if (dev->null_image) dev->DestroyImage(dev->handle, dev->null_image, NULL);
+        if (dev->null_image_memory) dev->FreeMemory(dev->handle, dev->null_image_memory, NULL);
+    }
     if (dev->null_buffer) dev->DestroyBuffer(dev->handle, dev->null_buffer, NULL);
     if (dev->null_buffer_memory) dev->FreeMemory(dev->handle, dev->null_buffer_memory, NULL);
 }
@@ -462,46 +510,72 @@ static void fix_image(struct device *dev, VkDescriptorType type, VkDescriptorIma
         info->imageLayout = VK_IMAGE_LAYOUT_GENERAL;
 }
 
-/* Copies of the writes with stand-ins for null handles; NULL when nothing needed changing. */
-static VkWriteDescriptorSet *fix_writes(struct device *dev, uint32_t count, const VkWriteDescriptorSet *writes,
-                                        void ***scratch, uint32_t *scratch_count)
+static void free_scratch(void **scratch, uint32_t count)
 {
+    for (uint32_t i = 0; i < count; i++)
+        free(scratch[i]);
+    free(scratch);
+}
+
+#define WRITE_CHUNK_MAX 16
+
+static bool write_has_null(const VkWriteDescriptorSet *w)
+{
+    for (uint32_t j = 0; j < w->descriptorCount; j++) {
+        if (is_buffer_type(w->descriptorType) && w->pBufferInfo && w->pBufferInfo[j].buffer == VK_NULL_HANDLE)
+            return true;
+        if (is_image_type(w->descriptorType) && w->pImageInfo && w->pImageInfo[j].imageView == VK_NULL_HANDLE)
+            return true;
+        if (is_texel_type(w->descriptorType) && w->pTexelBufferView && w->pTexelBufferView[j] == VK_NULL_HANDLE)
+            return true;
+    }
+    return false;
+}
+
+/* Copies of the writes with stand-ins for null handles; NULL when nothing needed changing or on OOM. */
+static VkWriteDescriptorSet *fix_writes(struct device *dev, uint32_t count, const VkWriteDescriptorSet *writes,
+                                        void ***scratch, uint32_t *scratch_count, bool *oom)
+{
+    *oom = false;
     VkWriteDescriptorSet *copies = NULL;
     for (uint32_t i = 0; i < count; i++) {
         const VkWriteDescriptorSet *w = &writes[i];
-        bool null_found = false;
-        for (uint32_t j = 0; j < w->descriptorCount && !null_found; j++) {
-            if (is_buffer_type(w->descriptorType) && w->pBufferInfo && w->pBufferInfo[j].buffer == VK_NULL_HANDLE)
-                null_found = true;
-            if (is_image_type(w->descriptorType) && w->pImageInfo && w->pImageInfo[j].imageView == VK_NULL_HANDLE &&
-                w->descriptorType != VK_DESCRIPTOR_TYPE_SAMPLER)
-                null_found = true;
-            if (is_texel_type(w->descriptorType) && w->pTexelBufferView && w->pTexelBufferView[j] == VK_NULL_HANDLE)
-                null_found = true;
-        }
-        if (!null_found)
+        if (!write_has_null(w))
             continue;
         if (!copies) {
-            copies = malloc(count * sizeof(*copies));
-            memcpy(copies, writes, count * sizeof(*copies));
+            copies = calloc(count, sizeof(*copies));
             *scratch = calloc(count, sizeof(void *));
+            if (!copies || !*scratch) {
+                free(copies);
+                free(*scratch);
+                *scratch = NULL;
+                *oom = true;
+                return NULL;
+            }
+            memcpy(copies, writes, count * sizeof(*copies));
         }
         if (is_buffer_type(w->descriptorType)) {
-            VkDescriptorBufferInfo *b = malloc(w->descriptorCount * sizeof(*b));
+            VkDescriptorBufferInfo *b = calloc(w->descriptorCount, sizeof(*b));
+            if (!b)
+                goto fail;
             memcpy(b, w->pBufferInfo, w->descriptorCount * sizeof(*b));
             for (uint32_t j = 0; j < w->descriptorCount; j++)
                 fix_buffer(dev, &b[j]);
             copies[i].pBufferInfo = b;
             (*scratch)[(*scratch_count)++] = b;
         } else if (is_texel_type(w->descriptorType)) {
-            VkBufferView *v = malloc(w->descriptorCount * sizeof(*v));
+            VkBufferView *v = calloc(w->descriptorCount, sizeof(*v));
+            if (!v)
+                goto fail;
             memcpy(v, w->pTexelBufferView, w->descriptorCount * sizeof(*v));
             for (uint32_t j = 0; j < w->descriptorCount; j++)
                 fix_texel(dev, w->descriptorType, &v[j]);
             copies[i].pTexelBufferView = v;
             (*scratch)[(*scratch_count)++] = v;
         } else {
-            VkDescriptorImageInfo *im = malloc(w->descriptorCount * sizeof(*im));
+            VkDescriptorImageInfo *im = calloc(w->descriptorCount, sizeof(*im));
+            if (!im)
+                goto fail;
             memcpy(im, w->pImageInfo, w->descriptorCount * sizeof(*im));
             for (uint32_t j = 0; j < w->descriptorCount; j++)
                 fix_image(dev, w->descriptorType, &im[j]);
@@ -510,13 +584,65 @@ static VkWriteDescriptorSet *fix_writes(struct device *dev, uint32_t count, cons
         }
     }
     return copies;
+
+fail:
+    free(copies);
+    free_scratch(*scratch, *scratch_count);
+    *scratch = NULL;
+    *scratch_count = 0;
+    *oom = true;
+    return NULL;
 }
 
-static void free_scratch(void **scratch, uint32_t count)
+/* Zero-allocation fallback when fix_writes hits host OOM so raw VK_NULL_HANDLEs never reach the driver. */
+static void flush_writes_chunked(struct device *dev, VkDevice device, VkCommandBuffer cmd,
+                                 VkPipelineBindPoint bind_point, VkPipelineLayout layout, uint32_t set,
+                                 uint32_t write_count, const VkWriteDescriptorSet *writes,
+                                 uint32_t copy_count, const VkCopyDescriptorSet *copies)
 {
-    for (uint32_t i = 0; i < count; i++)
-        free(scratch[i]);
-    free(scratch);
+    for (uint32_t i = 0; i < write_count; i++) {
+        const VkWriteDescriptorSet *w = &writes[i];
+        if (!write_has_null(w)) {
+            if (cmd)
+                dev->CmdPushDescriptorSet(cmd, bind_point, layout, set, 1, w);
+            else
+                dev->UpdateDescriptorSets(device, 1, w, 0, NULL);
+            continue;
+        }
+        for (uint32_t off = 0; off < w->descriptorCount; off += WRITE_CHUNK_MAX) {
+            uint32_t n = w->descriptorCount - off;
+            if (n > WRITE_CHUNK_MAX)
+                n = WRITE_CHUNK_MAX;
+            VkWriteDescriptorSet chunk = *w;
+            chunk.dstArrayElement = w->dstArrayElement + off;
+            chunk.descriptorCount = n;
+            VkDescriptorBufferInfo b[WRITE_CHUNK_MAX];
+            VkBufferView v[WRITE_CHUNK_MAX];
+            VkDescriptorImageInfo im[WRITE_CHUNK_MAX];
+            if (is_buffer_type(w->descriptorType)) {
+                memcpy(b, w->pBufferInfo + off, n * sizeof(*b));
+                for (uint32_t j = 0; j < n; j++)
+                    fix_buffer(dev, &b[j]);
+                chunk.pBufferInfo = b;
+            } else if (is_texel_type(w->descriptorType)) {
+                memcpy(v, w->pTexelBufferView + off, n * sizeof(*v));
+                for (uint32_t j = 0; j < n; j++)
+                    fix_texel(dev, w->descriptorType, &v[j]);
+                chunk.pTexelBufferView = v;
+            } else {
+                memcpy(im, w->pImageInfo + off, n * sizeof(*im));
+                for (uint32_t j = 0; j < n; j++)
+                    fix_image(dev, w->descriptorType, &im[j]);
+                chunk.pImageInfo = im;
+            }
+            if (cmd)
+                dev->CmdPushDescriptorSet(cmd, bind_point, layout, set, 1, &chunk);
+            else
+                dev->UpdateDescriptorSets(device, 1, &chunk, 0, NULL);
+        }
+    }
+    if (!cmd && copy_count)
+        dev->UpdateDescriptorSets(device, 0, NULL, copy_count, copies);
 }
 
 VKAPI_ATTR void VKAPI_CALL UpdateDescriptorSets(VkDevice device, uint32_t write_count, const VkWriteDescriptorSet *writes,
@@ -526,8 +652,14 @@ VKAPI_ATTR void VKAPI_CALL UpdateDescriptorSets(VkDevice device, uint32_t write_
     pthread_mutex_lock(&dev->lock);
     void **scratch = NULL;
     uint32_t scratch_count = 0;
-    VkWriteDescriptorSet *fixed = fix_writes(dev, write_count, writes, &scratch, &scratch_count);
+    bool oom = false;
+    VkWriteDescriptorSet *fixed = fix_writes(dev, write_count, writes, &scratch, &scratch_count, &oom);
     pthread_mutex_unlock(&dev->lock);
+    if (oom) {
+        flush_writes_chunked(dev, device, VK_NULL_HANDLE, 0, VK_NULL_HANDLE, 0,
+                             write_count, writes, copy_count, copies);
+        return;
+    }
     dev->UpdateDescriptorSets(device, write_count, fixed ? fixed : writes, copy_count, copies);
     free(fixed);
     free_scratch(scratch, scratch_count);
@@ -541,8 +673,14 @@ VKAPI_ATTR void VKAPI_CALL CmdPushDescriptorSet(VkCommandBuffer cmd, VkPipelineB
     pthread_mutex_lock(&dev->lock);
     void **scratch = NULL;
     uint32_t scratch_count = 0;
-    VkWriteDescriptorSet *fixed = fix_writes(dev, write_count, writes, &scratch, &scratch_count);
+    bool oom = false;
+    VkWriteDescriptorSet *fixed = fix_writes(dev, write_count, writes, &scratch, &scratch_count, &oom);
     pthread_mutex_unlock(&dev->lock);
+    if (oom) {
+        flush_writes_chunked(dev, VK_NULL_HANDLE, cmd, bind_point, layout, set,
+                             write_count, writes, 0, NULL);
+        return;
+    }
     dev->CmdPushDescriptorSet(cmd, bind_point, layout, set, write_count, fixed ? fixed : writes);
     free(fixed);
     free_scratch(scratch, scratch_count);
@@ -569,9 +707,22 @@ VKAPI_ATTR VkResult VKAPI_CALL CreateDescriptorUpdateTemplate(VkDevice device,
     if (result != VK_SUCCESS)
         return result;
     struct template_info *t = calloc(1, sizeof(*t));
+    if (!t) {
+        dev->DestroyDescriptorUpdateTemplate(device, *tmpl, allocator);
+        *tmpl = VK_NULL_HANDLE;
+        return VK_ERROR_OUT_OF_HOST_MEMORY;
+    }
     t->count = info->descriptorUpdateEntryCount;
-    t->entries = malloc(t->count * sizeof(*t->entries));
-    memcpy(t->entries, info->pDescriptorUpdateEntries, t->count * sizeof(*t->entries));
+    if (t->count) {
+        t->entries = malloc(t->count * sizeof(*t->entries));
+        if (!t->entries) {
+            free(t);
+            dev->DestroyDescriptorUpdateTemplate(device, *tmpl, allocator);
+            *tmpl = VK_NULL_HANDLE;
+            return VK_ERROR_OUT_OF_HOST_MEMORY;
+        }
+        memcpy(t->entries, info->pDescriptorUpdateEntries, t->count * sizeof(*t->entries));
+    }
     for (uint32_t i = 0; i < t->count; i++) {
         const VkDescriptorUpdateTemplateEntry *e = &t->entries[i];
         size_t end = e->descriptorType == VK_DESCRIPTOR_TYPE_INLINE_UNIFORM_BLOCK
@@ -581,8 +732,15 @@ VKAPI_ATTR VkResult VKAPI_CALL CreateDescriptorUpdateTemplate(VkDevice device,
             t->size = end;
     }
     pthread_mutex_lock(&dev->lock);
-    map_put(&dev->templates, (uint64_t)*tmpl, t);
+    bool stored = map_put(&dev->templates, (uint64_t)*tmpl, t);
     pthread_mutex_unlock(&dev->lock);
+    if (!stored) {
+        free(t->entries);
+        free(t);
+        dev->DestroyDescriptorUpdateTemplate(device, *tmpl, allocator);
+        *tmpl = VK_NULL_HANDLE;
+        return VK_ERROR_OUT_OF_HOST_MEMORY;
+    }
     return VK_SUCCESS;
 }
 
@@ -600,9 +758,13 @@ VKAPI_ATTR void VKAPI_CALL DestroyDescriptorUpdateTemplate(VkDevice device, VkDe
     dev->DestroyDescriptorUpdateTemplate(device, tmpl, allocator);
 }
 
-/* A copy of the template's data with stand-ins for null handles; NULL when nothing changed. */
-static void *fix_template_data(struct device *dev, VkDescriptorUpdateTemplate tmpl, const void *data)
+#define TEMPLATE_STACK_SIZE 1024
+
+/* A copy of the template's data with stand-ins for null handles; NULL when nothing changed or on OOM. */
+static void *fix_template_data(struct device *dev, VkDescriptorUpdateTemplate tmpl, const void *data,
+                               void *stack_buf, size_t stack_size, bool *oom)
 {
+    *oom = false;
     pthread_mutex_lock(&dev->lock);
     struct template_info *t = map_get(&dev->templates, (uint64_t)tmpl);
     void *copy = NULL;
@@ -623,7 +785,16 @@ static void *fix_template_data(struct device *dev, VkDescriptorUpdateTemplate tm
                 if (!null_handle)
                     continue;
                 if (!copy) {
-                    copy = malloc(t->size);
+                    if (t->size <= stack_size) {
+                        copy = stack_buf;
+                    } else {
+                        copy = calloc(1, t->size);
+                        if (!copy) {
+                            *oom = true;
+                            pthread_mutex_unlock(&dev->lock);
+                            return NULL;
+                        }
+                    }
                     memcpy(copy, data, t->size);
                 }
                 if (buffer)
@@ -639,22 +810,140 @@ static void *fix_template_data(struct device *dev, VkDescriptorUpdateTemplate tm
     return copy;
 }
 
+/* Zero-allocation fallback when UpdateDescriptorSetWithTemplate hits host OOM on a large template. */
+static void flush_template_chunked(struct device *dev, VkDevice device, VkDescriptorSet set,
+                                   VkDescriptorUpdateTemplate tmpl, const void *data)
+{
+    if (!data)
+        return;
+    pthread_mutex_lock(&dev->lock);
+    struct template_info *t = map_get(&dev->templates, (uint64_t)tmpl);
+    uint32_t count = t ? t->count : 0;
+    pthread_mutex_unlock(&dev->lock);
+
+    for (uint32_t i = 0; i < count; i++) {
+        VkDescriptorUpdateTemplateEntry e;
+        pthread_mutex_lock(&dev->lock);
+        t = map_get(&dev->templates, (uint64_t)tmpl);
+        if (!t || i >= t->count) {
+            pthread_mutex_unlock(&dev->lock);
+            break;
+        }
+        e = t->entries[i];
+        pthread_mutex_unlock(&dev->lock);
+
+        if (!e.descriptorCount)
+            continue;
+        if (e.descriptorType == VK_DESCRIPTOR_TYPE_INLINE_UNIFORM_BLOCK) {
+            VkWriteDescriptorSetInlineUniformBlock iub = {
+                .sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET_INLINE_UNIFORM_BLOCK,
+                .dataSize = e.descriptorCount,
+                .pData = (const uint8_t *)data + e.offset,
+            };
+            VkWriteDescriptorSet w = {
+                .sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET,
+                .pNext = &iub,
+                .dstSet = set,
+                .dstBinding = e.dstBinding,
+                .dstArrayElement = e.dstArrayElement,
+                .descriptorCount = e.descriptorCount,
+                .descriptorType = e.descriptorType,
+            };
+            dev->UpdateDescriptorSets(device, 1, &w, 0, NULL);
+            continue;
+        }
+        for (uint32_t off = 0; off < e.descriptorCount; off += WRITE_CHUNK_MAX) {
+            uint32_t n = e.descriptorCount - off;
+            if (n > WRITE_CHUNK_MAX)
+                n = WRITE_CHUNK_MAX;
+            VkWriteDescriptorSet w = {
+                .sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET,
+                .dstSet = set,
+                .dstBinding = e.dstBinding,
+                .dstArrayElement = e.dstArrayElement + off,
+                .descriptorCount = n,
+                .descriptorType = e.descriptorType,
+            };
+            VkDescriptorBufferInfo buf[WRITE_CHUNK_MAX];
+            VkDescriptorImageInfo img[WRITE_CHUNK_MAX];
+            VkBufferView views[WRITE_CHUNK_MAX];
+#ifdef VK_KHR_acceleration_structure
+            VkAccelerationStructureKHR accel[WRITE_CHUNK_MAX];
+            VkWriteDescriptorSetAccelerationStructureKHR as_write = {
+                .sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET_ACCELERATION_STRUCTURE_KHR,
+                .accelerationStructureCount = n,
+                .pAccelerationStructures = accel,
+            };
+#endif
+            if (is_buffer_type(e.descriptorType)) {
+                for (uint32_t j = 0; j < n; j++) {
+                    memcpy(&buf[j], (const uint8_t *)data + e.offset + (size_t)(off + j) * e.stride, sizeof(buf[j]));
+                    fix_buffer(dev, &buf[j]);
+                }
+                w.pBufferInfo = buf;
+            } else if (is_image_type(e.descriptorType) || e.descriptorType == VK_DESCRIPTOR_TYPE_SAMPLER) {
+                for (uint32_t j = 0; j < n; j++) {
+                    memcpy(&img[j], (const uint8_t *)data + e.offset + (size_t)(off + j) * e.stride, sizeof(img[j]));
+                    if (is_image_type(e.descriptorType))
+                        fix_image(dev, e.descriptorType, &img[j]);
+                }
+                w.pImageInfo = img;
+            } else if (is_texel_type(e.descriptorType)) {
+                for (uint32_t j = 0; j < n; j++) {
+                    memcpy(&views[j], (const uint8_t *)data + e.offset + (size_t)(off + j) * e.stride,
+                           sizeof(views[j]));
+                    fix_texel(dev, e.descriptorType, &views[j]);
+                }
+                w.pTexelBufferView = views;
+#ifdef VK_KHR_acceleration_structure
+            } else if (e.descriptorType == VK_DESCRIPTOR_TYPE_ACCELERATION_STRUCTURE_KHR) {
+                for (uint32_t j = 0; j < n; j++) {
+                    memcpy(&accel[j], (const uint8_t *)data + e.offset + (size_t)(off + j) * e.stride,
+                           sizeof(accel[j]));
+                }
+                w.pNext = &as_write;
+#endif
+            } else {
+                layer_log("UpdateDescriptorSetWithTemplate: unsupported descriptor type %d in OOM fallback",
+                          (int)e.descriptorType);
+                break;
+            }
+            dev->UpdateDescriptorSets(device, 1, &w, 0, NULL);
+        }
+    }
+}
+
 VKAPI_ATTR void VKAPI_CALL UpdateDescriptorSetWithTemplate(VkDevice device, VkDescriptorSet set,
                                                            VkDescriptorUpdateTemplate tmpl, const void *data)
 {
     struct device *dev = device_from_handle(device);
-    void *fixed = fix_template_data(dev, tmpl, data);
+    uint64_t stack_buf[TEMPLATE_STACK_SIZE / sizeof(uint64_t)];
+    bool oom = false;
+    void *fixed = fix_template_data(dev, tmpl, data, stack_buf, sizeof(stack_buf), &oom);
+    if (oom) {
+        flush_template_chunked(dev, device, set, tmpl, data);
+        return;
+    }
     dev->UpdateDescriptorSetWithTemplate(device, set, tmpl, fixed ? fixed : data);
-    free(fixed);
+    if (fixed != stack_buf)
+        free(fixed);
 }
 
 VKAPI_ATTR void VKAPI_CALL CmdPushDescriptorSetWithTemplate(VkCommandBuffer cmd, VkDescriptorUpdateTemplate tmpl,
                                                             VkPipelineLayout layout, uint32_t set, const void *data)
 {
     struct device *dev = device_from_handle(cmd);
-    void *fixed = fix_template_data(dev, tmpl, data);
+    uint64_t stack_buf[TEMPLATE_STACK_SIZE / sizeof(uint64_t)];
+    bool oom = false;
+    void *fixed = fix_template_data(dev, tmpl, data, stack_buf, sizeof(stack_buf), &oom);
+    if (oom) {
+        layer_log("CmdPushDescriptorSetWithTemplate: out of host memory; recording failure for EndCommandBuffer");
+        cmd_recording_oom_mark(dev, cmd);
+        return;
+    }
     dev->CmdPushDescriptorSetWithTemplate(cmd, tmpl, layout, set, fixed ? fixed : data);
-    free(fixed);
+    if (fixed != stack_buf)
+        free(fixed);
 }
 
 /* Null vertex buffers read as zeros: bound to the stand-in at offset 0. */

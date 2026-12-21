@@ -33,8 +33,9 @@ class MaliCompatLayerTest(unittest.TestCase):
         with tempfile.TemporaryDirectory(prefix="droiddeck-mali-compat-") as tmp:
             program = Path(tmp) / "mali-compat-layer"
             built = subprocess.run([compiler, "-std=gnu11", "-Wall", "-Wextra", "-Werror", "-Wno-unused-parameter",
-                                    "-UNDEBUG", "-pthread", "-I", str(LAYER), "-I", str(vulkan), "-I", str(spirv),
-                                    "-I", str(bcdec), str(Path(__file__).with_name("mali_compat_layer_test.c")),
+                                    "-UNDEBUG", "-pthread", "-Dcalloc=test_calloc", "-I", str(LAYER),
+                                    "-I", str(vulkan), "-I", str(spirv), "-I", str(bcdec),
+                                    str(Path(__file__).with_name("mali_compat_layer_test.c")),
                                     *sorted(str(source) for source in LAYER.glob("*.c")), "-o", str(program)],
                                    capture_output=True, text=True)
             self.assertEqual(built.returncode, 0, built.stdout + built.stderr)
