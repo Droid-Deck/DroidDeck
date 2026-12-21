@@ -144,6 +144,27 @@ internal object VitureSdkImport {
         }
     }
 
+    fun hasSavedSdk(context: Context): Boolean = synchronized(installLock) {
+        val root = root(context)
+        recover(root)
+        File(root, "current").exists()
+    }
+
+    fun remove(context: Context) = remove(root(context))
+
+    internal fun remove(root: File) = synchronized(installLock) {
+        // Recovery must never promote a backup after the user removes the SDK.
+        for (name in listOf("previous", "activation.pending", "current")) {
+            val path = File(root, name)
+            deleteStage(path)
+            if (!Files.notExists(path.toPath(), java.nio.file.LinkOption.NOFOLLOW_LINKS)) {
+                throw IOException("Could not remove the saved VITURE SDK.")
+            }
+        }
+        activatedRoots.remove(root.canonicalFile)
+        Unit
+    }
+
     fun installedDirectory(context: Context): File? = installedDirectory(root(context))
 
     internal fun installedDirectory(root: File): File? = synchronized(installLock) {

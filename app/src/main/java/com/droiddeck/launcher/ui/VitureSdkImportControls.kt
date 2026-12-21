@@ -87,25 +87,54 @@ internal fun VitureSdkImportControls(glasses: GlassesState, visible: Boolean) {
             }
         }
     }
-    if (visible && glasses.vitureDetected) SettingsGroup(stringResource(R.string.viture_sdk_title), key = "vr-viture-sdk") {
-        VitureSdkImportRow(glasses.vitureDetected, glasses.vitureSdkAvailable, busy, installing, glasses.vitureSdkSessionOnly, onGetSdk = {
-            error = null
-            runCatching {
-                context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://www.viture.com/developer"))
-                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
-            }.onFailure {
-                errorTitle = R.string.viture_sdk_download_failed
-                error = context.getString(R.string.viture_sdk_download_fallback)
+    val removed = glasses.vitureSdkRestartRequired
+    if (visible && (glasses.vitureDetected || glasses.vitureSdkSaved || removed)) {
+        SettingsGroup(stringResource(R.string.viture_sdk_title), key = "vr-viture-sdk") {
+            if (removed) {
+                SettingsRow(stringResource(R.string.viture_sdk_title), stringResource(R.string.gpu_ubwc_restart)) {}
+                return@SettingsGroup
             }
-        }) {
-            error = null
-            errorTitle = R.string.viture_sdk_import_failed
-            session?.vitureSdkPickerOpen = true
-            runCatching { picker.launch(arrayOf("application/zip", "application/x-zip-compressed", "application/octet-stream")) }
-                .onFailure {
-                    session?.vitureSdkPickerOpen = false
-                    error = it.localizedMessage ?: fallbackError
+            if (glasses.vitureSdkSaved && !busy && pending == null) {
+                val loaded = glasses.vitureSdkAvailable
+                SettingsRow(stringResource(if (loaded) R.string.viture_sdk_ready else R.string.viture_sdk_title),
+                    if (loaded) stringResource(R.string.viture_sdk_ready_hint) else null) {
+                    SecondaryButton(stringResource(R.string.common_delete), modifier = Modifier.testTag("viture-sdk-remove")) {
+                        busy = true
+                        scope.launch {
+                            try {
+                                Glasses.removeVitureSdk()
+                            } catch (e: CancellationException) {
+                                throw e
+                            } catch (e: Exception) {
+                                errorTitle = R.string.viture_sdk_title
+                                error = context.getString(R.string.gfiles_remove_failed, context.getString(R.string.viture_sdk_title))
+                            } finally {
+                                busy = false
+                            }
+                        }
+                    }
                 }
+                if (loaded) return@SettingsGroup
+            }
+            VitureSdkImportRow(glasses.vitureDetected, glasses.vitureSdkAvailable, busy, installing, glasses.vitureSdkSessionOnly, onGetSdk = {
+                error = null
+                runCatching {
+                    context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://www.viture.com/developer"))
+                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                }.onFailure {
+                    errorTitle = R.string.viture_sdk_download_failed
+                    error = context.getString(R.string.viture_sdk_download_fallback)
+                }
+            }) {
+                error = null
+                errorTitle = R.string.viture_sdk_import_failed
+                session?.vitureSdkPickerOpen = true
+                runCatching { picker.launch(arrayOf("application/zip", "application/x-zip-compressed", "application/octet-stream")) }
+                    .onFailure {
+                        session?.vitureSdkPickerOpen = false
+                        error = it.localizedMessage ?: fallbackError
+                    }
+            }
         }
     }
     pending?.let { candidate ->

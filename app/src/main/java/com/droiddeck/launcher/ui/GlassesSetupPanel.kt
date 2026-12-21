@@ -36,6 +36,7 @@ internal fun GlassesSetupPanel() {
             }
         }
         if (!glasses.present && !glasses.hasDisplay && !glasses.canControl) {
+            VitureSdkImportControls(glasses, visible = true)
             Note(stringResource(R.string.setup_glasses_connect))
         } else {
             SegmentedTabs(tabs, tab, modifier = Modifier.fillMaxWidth(),

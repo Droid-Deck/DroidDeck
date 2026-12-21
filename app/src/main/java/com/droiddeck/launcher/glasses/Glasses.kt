@@ -65,6 +65,8 @@ data class GlassesState(
     val vrActive: Boolean = false,
     val vitureDetected: Boolean = false,
     val vitureSdkAvailable: Boolean = false,
+    val vitureSdkSaved: Boolean = false,
+    val vitureSdkRestartRequired: Boolean = false,
     val vitureSdkSessionOnly: Boolean = false,
     val viture: VitureDeviceState? = null,
     val vitureUsbName: String? = null,
@@ -156,6 +158,7 @@ object Glasses {
     private var linkDevice: UsbDevice? = null
     private var failedSdkDevice: UsbDevice? = null
     private var retriedSdkDevice: UsbDevice? = null
+    private var restoreSdkOnAttach = false
     private var model: GlassesModel? = null
     private var asked = false
     private var lastModeSentAt = 0L
@@ -169,6 +172,7 @@ object Glasses {
     private data class NativeRestore(val dof: Int, val generation: Long, val key: String?)
     private var vrNativeDof: NativeRestore? = null
     private var trackingChoice = 0L
+    private var displayChoice = 0L
 
     @Volatile private var sink: PoseSink? = null
     private val poseObservers = java.util.concurrent.CopyOnWriteArraySet<PoseSink>()
@@ -189,8 +193,9 @@ object Glasses {
         handler = Handler(HandlerThread("droiddeck-glasses").apply { start() }.looper)
         handler.post {
             runCatching {
-                VitureSdkImport.installedDirectory(app)?.let(VitureSdk::loadImported)
-            }.onFailure { Log.w(TAG, "Could not restore imported VITURE SDK", it) }
+                restoreSdkOnAttach = VitureSdkImport.hasSavedSdk(app)
+                publish { it.copy(vitureSdkSaved = restoreSdkOnAttach) }
+            }.onFailure { Log.w(TAG, "Could not inspect imported VITURE SDK", it) }
             val filter = IntentFilter(ACTION_PERMISSION).apply {
                 addAction(UsbManager.ACTION_USB_DEVICE_ATTACHED)
                 addAction(UsbManager.ACTION_USB_DEVICE_DETACHED)
@@ -211,22 +216,34 @@ object Glasses {
         refresh(ask = true)
     }
 
-    internal suspend fun installVitureSdk(prepared: VitureSdkImport.Prepared): Unit = suspendCoroutine { result ->
+    internal suspend fun removeVitureSdk() = sdkOperation {
+        VitureSdkImport.remove(app)
+        restoreSdkOnAttach = false
+        publish { it.copy(vitureSdkSaved = false, vitureSdkRestartRequired = it.vitureSdkAvailable) }
+    }
+
+    internal suspend fun installVitureSdk(prepared: VitureSdkImport.Prepared) = sdkOperation {
+        check(!VitureSdk.available) { "VITURE SDK is already active" }
+        prepared.install(VitureSdk::loadImported)
+        restoreSdkOnAttach = false
+        publish { it.copy(vitureSdkAvailable = true, vitureSdkSaved = prepared.persisted,
+            vitureSdkSessionOnly = !prepared.persisted, controlError = null) }
+        runCatching {
+            if (linkDevice?.vendorId == VitureProtocol.VENDOR_ID) closeLink()
+            refresh()
+        }.onFailure {
+            Log.w(TAG, "SDK imported but glasses reconnection failed", it)
+            publish { state -> state.copy(controlError = app.getString(R.string.glasses_connection_failed)) }
+        }
+        check(prepared.persisted) { app.getString(R.string.viture_sdk_session_only) }
+    }
+
+    private suspend fun sdkOperation(action: () -> Unit): Unit = suspendCoroutine { result ->
         if (!::handler.isInitialized) {
             result.resumeWithException(IllegalStateException("Glasses are not initialized"))
         } else if (!handler.post {
             try {
-                check(!VitureSdk.available) { "VITURE SDK is already active" }
-                prepared.install(VitureSdk::loadImported)
-                publish { it.copy(vitureSdkAvailable = true, vitureSdkSessionOnly = !prepared.persisted, controlError = null) }
-                runCatching {
-                    if (linkDevice?.vendorId == VitureProtocol.VENDOR_ID) closeLink()
-                    refresh()
-                }.onFailure {
-                    Log.w(TAG, "SDK imported but glasses reconnection failed", it)
-                    publish { state -> state.copy(controlError = app.getString(R.string.glasses_connection_failed)) }
-                }
-                check(prepared.persisted) { app.getString(R.string.viture_sdk_session_only) }
+                action()
                 result.resume(Unit)
             } catch (error: Exception) {
                 result.resumeWithException(error)
@@ -406,6 +423,7 @@ object Glasses {
     }
 
     internal fun setVitureControl(command: Int, value: Float = 0f, extra: Int = 0) = post {
+        if (command == VitureSdk.CONTROL_NATIVE_DOF && value == 0f && !clearNativeRestore()) return@post
         controlViture(command, value, extra)
     }
 
@@ -421,6 +439,7 @@ object Glasses {
         if (current.nativeMode == 1) controlViture(VitureSdk.CONTROL_NATIVE_DISPLAY, mode.toFloat())
         else {
             val sdk = link as? VitureSdkLink ?: return@post
+            displayChoice++
             val accepted = sdk.send(VitureProtocol.MSG_DISPLAY, byteArrayOf(mode.toByte()))
             if (accepted) {
                 modeState.manualDisplayAccepted()
@@ -439,14 +458,25 @@ object Glasses {
         it.copy(viture = it.viture?.copy(busy = false, error = app.getString(R.string.viture_control_failed, code)))
     }
 
-    private fun reconcileNativeDisplay(sdk: VitureDeviceLink, requested: Int): Boolean {
+    private fun reconcileNativeDisplay(sdk: VitureDeviceLink, requested: Int, retries: Int = 2,
+        onApplied: () -> Unit): Boolean {
         val actual = sdk.deviceValue(VitureSdk.VALUE_NATIVE_DISPLAY).takeIf { it.isFinite() && it >= 0 }?.toInt()
         val applied = actual == requested
         publish { state ->
-            state.copy(viture = state.viture?.let {
+            val device = state.viture?.let {
                 it.copy(displayMode = actual, displaySelected = applied || it.displaySelected, busy = false,
                     error = app.getString(R.string.viture_display_unconfirmed))
-            })
+            }
+            state.copy(viture = device, sbs = isStereoDisplay(state.width, device))
+        }
+        if (applied) onApplied()
+        if (actual == null && retries > 0) {
+            val choice = displayChoice
+            handler.postDelayed({
+                if (link === sdk && displayChoice == choice && _state.value.viture?.nativeMode == 1) {
+                    reconcileNativeDisplay(sdk, requested, retries - 1, onApplied)
+                }
+            }, 300)
         }
         return applied
     }
@@ -473,6 +503,7 @@ object Glasses {
             }
         }
         if (command == VitureSdk.CONTROL_CARINA_RESET) SpatialTracking.invalidateOrigin(_settings.value.eyeHeightCm / 100f)
+        if (command == VitureSdk.CONTROL_NATIVE_DISPLAY || command == VitureSdk.CONTROL_NATIVE_MODE) displayChoice++
         val rc = sdk.deviceControl(command, value, extra)
         val handoff = command == VitureSdk.CONTROL_NATIVE_MODE && value == 1f && !old.nativeTracking
         if (rc < 0 && pause && command != VitureSdk.CONTROL_NATIVE_MODE && old.supportsNative && !old.nativeTracking &&
@@ -502,7 +533,7 @@ object Glasses {
                 refresh()
             }
         } else if (command == VitureSdk.CONTROL_NATIVE_DISPLAY && rc == VitureSdk.NATIVE_DISPLAY_UNCONFIRMED) {
-            if (reconcileNativeDisplay(sdk, value.toInt())) modeState.manualDisplayAccepted()
+            reconcileNativeDisplay(sdk, value.toInt()) { modeState.manualDisplayAccepted() }
         } else {
             readVitureDevice(sdk, old.copy(busy = false), allowHandoff)
             vitureError(rc)
@@ -542,10 +573,20 @@ object Glasses {
         return "nativeRestore.${device.productId}.${VitureSpatialIdentity.fromSerialHash(hash) ?: return null}"
     }
 
-    private fun clearNativeRestore() {
+    private fun clearNativeRestore(): Boolean {
         val key = vrNativeDof?.key ?: nativeRestoreKey()
+        if (key != null) {
+            val prefs = app.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+            val saved = prefs.getInt(key, 0)
+            if (saved != 0 && !prefs.edit().remove(key).commit()) {
+                // SharedPreferences updates its memory cache even when the disk write fails.
+                prefs.edit().putInt(key, saved).apply()
+                vitureError(-10)
+                return false
+            }
+        }
         vrNativeDof = null
-        if (key != null) app.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().remove(key).commit()
+        return true
     }
 
     private fun restoreNativeTracking(pending: NativeRestore, retries: Int = 2) {
@@ -595,10 +636,10 @@ object Glasses {
     }
 
     private fun useHostTracking(): Boolean {
+        if (!clearNativeRestore()) return false
         if (_state.value.viture?.nativeTracking == true && !controlViture(VitureSdk.CONTROL_NATIVE_DOF, 0f)) return false
         // A failed DOF readback can leave the previous native mode active in the cached state.
         if (nativeHostTracking != null) nativeHostTracking = true
-        clearNativeRestore()
         return true
     }
 
@@ -839,6 +880,13 @@ object Glasses {
     private fun refresh(ask: Boolean = false, directRecovery: UsbDevice? = null) {
         val devices = usb.deviceList.values.filter {
             it.vendorId == VitureProtocol.VENDOR_ID || deviceModel(it) != null
+        }
+        // Unplugging the glasses must allow a restart without executing an imported SDK.
+        if (restoreSdkOnAttach && devices.any { it.vendorId == VitureProtocol.VENDOR_ID }) {
+            restoreSdkOnAttach = false
+            runCatching {
+                VitureSdkImport.installedDirectory(app)?.let(VitureSdk::loadImported)
+            }.onFailure { Log.w(TAG, "Could not restore imported VITURE SDK", it) }
         }
         val known = devices.mapNotNull { device ->
             deviceModel(device)?.let { device to it }
@@ -1403,10 +1451,13 @@ object Glasses {
             val requestedHz = if (sbs) g.sbsHz else g.refreshHz
             val selected = sized.filter { it.hz <= requestedHz }.maxByOrNull { it.hz } ?: sized.minByOrNull { it.hz }
             if (selected == null) false else {
+                displayChoice++
                 val result = if (device.nativeMode == 1) sdk.deviceControl(VitureSdk.CONTROL_NATIVE_DISPLAY, selected.code.toFloat())
                     else if (sdk.send(VitureProtocol.MSG_DISPLAY, byteArrayOf(selected.code.toByte()))) 0 else -1
                 when (result) {
-                    VitureSdk.NATIVE_DISPLAY_UNCONFIRMED -> reconcileNativeDisplay(sdk, selected.code)
+                    VitureSdk.NATIVE_DISPLAY_UNCONFIRMED -> return reconcileNativeDisplay(sdk, selected.code) {
+                        recordModeSent(mode, sbs)
+                    }
                     0 -> {
                         publish { it.copy(viture = device.copy(displayMode = selected.code, displaySelected = true)) }
                         true
@@ -1415,15 +1466,16 @@ object Glasses {
                 }
             }
         } else link?.send(VitureProtocol.MSG_DISPLAY, byteArrayOf(mode.toByte())) == true
-        if (accepted) {
-            if (link is RayNeoLink) glassesMode = mode
-            lastModeSentAt = SystemClock.uptimeMillis()
-            modeState.sent(sbs, lastModeSentAt)
-            publish { it.copy(switching3d = modeState.pendingStereo) }
-            scheduleModeCheck()
-            return true
-        }
-        return false
+        if (accepted) recordModeSent(mode, sbs)
+        return accepted
+    }
+
+    private fun recordModeSent(mode: Int, sbs: Boolean) {
+        if (link is RayNeoLink) glassesMode = mode
+        lastModeSentAt = SystemClock.uptimeMillis()
+        modeState.sent(sbs, lastModeSentAt)
+        publish { it.copy(switching3d = modeState.pendingStereo) }
+        scheduleModeCheck()
     }
 
     private fun scheduleModeCheck() {

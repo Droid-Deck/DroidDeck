@@ -1,6 +1,8 @@
 package com.droiddeck.launcher.glasses
 
 import android.content.Context
+import android.content.ContextWrapper
+import android.content.SharedPreferences
 import android.hardware.usb.UsbDevice
 import android.os.Handler
 import android.os.Looper
@@ -550,6 +552,45 @@ class GlassesVitureControlsTest {
         assertTrue(device.controls.isEmpty())
     }
 
+    @Test fun failedRestoreDeletionRejectsExplicitOffAndHostTrackingUntilRetry() {
+        reconnectAfterRejectedRestore("serial-a", "serial-a", refuse = true)
+        settings.value = settings.value.copy(headTracking = false)
+        val context = RuntimeEnvironment.getApplication()
+        val prefs = context.getSharedPreferences("glasses", Context.MODE_PRIVATE)
+        field("app").set(null, object : ContextWrapper(context) {
+            override fun getSharedPreferences(name: String, mode: Int) = object : SharedPreferences by prefs {
+                override fun edit(): SharedPreferences.Editor {
+                    val editor = prefs.edit()
+                    return object : SharedPreferences.Editor by editor {
+                        override fun remove(key: String): SharedPreferences.Editor {
+                            editor.remove(key)
+                            return this
+                        }
+                        override fun commit(): Boolean {
+                            editor.apply()
+                            return false
+                        }
+                    }
+                }
+            }
+        })
+        device.controls.clear()
+        Glasses.setVitureControl(VitureSdk.CONTROL_NATIVE_DOF, 0f)
+        Glasses.setHeadTracking(true)
+        shadowOf(Looper.getMainLooper()).idle()
+        assertTrue(device.controls.isEmpty())
+        assertFalse(settings.value.headTracking)
+        assertNotNull(state.value.viture!!.error)
+        assertNotNull(field("vrNativeDof").get(null))
+        assertTrue(prefs.all.keys.any { it.startsWith("nativeRestore.") })
+        field("app").set(null, context)
+        Glasses.setHeadTracking(true)
+        shadowOf(Looper.getMainLooper()).idle()
+        assertTrue(settings.value.headTracking)
+        reconnect("serial-a")
+        assertTrue(device.controls.isEmpty())
+    }
+
     @Test fun interruptedVrRestoresOnlyTheOriginalGlassesAfterProcessRestart() {
         field("linkDevice").set(null, glasses("serial-a"))
         device.nativeDof = 2f
@@ -623,6 +664,48 @@ class GlassesVitureControlsTest {
         shadowOf(Looper.getMainLooper()).idle()
         assertNull(state.value.viture!!.displayMode)
         assertNotNull(state.value.viture!!.error)
+    }
+
+    @Test fun rollbackReadbackUpdatesStereoWithoutAWidthChange() {
+        state.value = state.value.copy(width = 3840, viture = state.value.viture!!.copy(displayMode = 0x3d))
+        device.displayResult = VitureSdk.NATIVE_DISPLAY_UNCONFIRMED
+        device.nativeDisplay = 0x37
+        Glasses.setVitureDisplayMode(0x37)
+        shadowOf(Looper.getMainLooper()).idle()
+        assertTrue(state.value.sbs)
+        device.nativeDisplay = -7
+        Glasses.setVitureDisplayMode(0x3d)
+        shadowOf(Looper.getMainLooper()).idle()
+        assertFalse(state.value.sbs)
+        device.nativeDisplay = 0x3d
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(350))
+        assertTrue(state.value.viture!!.ultrawide)
+        assertFalse(state.value.sbs)
+    }
+
+    @Test fun laterDisplayChoiceCancelsUnconfirmedReadback() {
+        device.displayResult = VitureSdk.NATIVE_DISPLAY_UNCONFIRMED
+        device.nativeDisplay = -7
+        Glasses.setVitureDisplayMode(0x37)
+        shadowOf(Looper.getMainLooper()).idle()
+        device.nativeDisplay = 0x34
+        Glasses.setVitureDisplayMode(0x34)
+        shadowOf(Looper.getMainLooper()).idle()
+        device.nativeDisplay = 0x37
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(1))
+        assertEquals(0x34, state.value.viture!!.displayMode)
+    }
+
+    @Test fun refreshRateChangeReconcilesDelayedReadback() {
+        device.displayResult = VitureSdk.NATIVE_DISPLAY_UNCONFIRMED
+        device.nativeDisplay = -7
+        Glasses.setRefreshHz(120)
+        shadowOf(Looper.getMainLooper()).idle()
+        assertNull(state.value.viture!!.displayMode)
+        device.nativeDisplay = 0x36
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(350))
+        assertEquals(0x36, state.value.viture!!.displayMode)
+        assertTrue(state.value.viture!!.displaySelected)
     }
 
     @Test fun nativeRefreshPreservesAdvancedResolutionOverSavedProfiles() {

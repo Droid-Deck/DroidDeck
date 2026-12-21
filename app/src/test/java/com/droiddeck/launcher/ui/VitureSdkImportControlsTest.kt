@@ -68,6 +68,20 @@ class VitureSdkImportControlsTest {
         compose.onNodeWithTag("viture-sdk-import").assertExists()
     }
 
+    @Test fun savedSdkCanBeRemovedWithoutGlassesAndLoadedCodeNeedsRestart() {
+        val state = mutableStateOf(GlassesState(vitureSdkSaved = true))
+        compose.setContent {
+            Column { VitureSdkImportControls(state.value, visible = true) }
+        }
+        compose.renderPendingChanges()
+        compose.onNodeWithTag("viture-sdk-remove").assertExists()
+        compose.onNodeWithTag("viture-sdk-import").assertDoesNotExist()
+        compose.runOnIdle { state.value = GlassesState(vitureSdkAvailable = true, vitureSdkRestartRequired = true) }
+        compose.renderPendingChanges()
+        compose.onNodeWithTag("viture-sdk-remove").assertDoesNotExist()
+        compose.onNodeWithText(text(R.string.gpu_ubwc_restart)).assertExists()
+    }
+
     @Test fun importAppearsOnlyForDetectedVitureWithoutAnSdk() {
         val detected = mutableStateOf(false)
         val available = mutableStateOf(false)

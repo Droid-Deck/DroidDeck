@@ -29,7 +29,10 @@ Confirmed libraries and notices are stored in the app's private, non-backed-up
 storage. Failed validation or activation does not replace an existing install.
 The app loads a successful import immediately and reconnects VITURE USB control;
 grant USB permission if prompted. If the SDK could not be saved, settings warns that it is available for this session only.
-The import action is replaced by an SDK-ready status while the SDK is active.
+On later launches the app waits for a VITURE USB device before loading the saved SDK.
+To remove the SDK, open **Settings > Glasses** and select **Delete** under **VITURE SDK**.
+Restart DroidDeck to unload any libraries already in memory. If the SDK causes a startup
+crash, disconnect the glasses before restarting and delete the SDK before reconnecting.
 
 The import unlocks supported device controls and the existing Luma Ultra
 positional/head/hand/controller paths. Positional tracking and controller

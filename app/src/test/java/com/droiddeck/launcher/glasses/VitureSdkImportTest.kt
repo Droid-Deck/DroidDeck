@@ -50,6 +50,20 @@ class VitureSdkImportTest {
         assertTrue(installed.exists())
     }
 
+    @Test fun removalDiscardsBothTheSavedSdkAndItsRecoveryCopy() {
+        val installed = prepare().use { it.install { true } }
+        installed.copyRecursively(File(root, "previous"))
+        File(root, "activation.pending").writeBytes(byteArrayOf(0))
+        VitureSdkImport.remove(root)
+        assertFalse(installed.exists())
+        assertNull(VitureSdkImport.installedDirectory(root))
+        assertFalse(File(root, "previous").exists())
+        assertFalse(File(root, "activation.pending").exists())
+        VitureSdkImport.remove(root)
+        prepare().use { it.install { true } }
+        assertNotNull(VitureSdkImport.installedDirectory(root))
+    }
+
     private fun sdk243() = entries().apply {
         put("LICENSE", remove("android/LICENSE")!!)
         put("NOTICE", remove("android/NOTICE")!!)
