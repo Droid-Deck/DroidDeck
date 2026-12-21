@@ -88,6 +88,7 @@ public class FakeInputWriter {
     private static final int LATENCY_OFFSET = IMU_OFFSET + 48;
     private static final int REMOTE_IMU_MODE_OFFSET = IMU_OFFSET + 52;
     private static final int REMOTE_IMU_PID_OFFSET = IMU_OFFSET + 56;
+    private static final int REPORT_SIGNAL_OFFSET = IMU_OFFSET + 60;
     public static final int LATENCY_CONTROLLER = 1;
     public static final int LATENCY_TOUCH = 2;
     private static volatile int latency = 0;
@@ -254,6 +255,7 @@ public class FakeInputWriter {
         data.putInt(IMU_MODE_OFFSET, 0);
         data.putInt(REMOTE_IMU_MODE_OFFSET, 0);
         data.putInt(REMOTE_IMU_PID_OFFSET, 0);
+        data.putInt(REPORT_SIGNAL_OFFSET, slot == 0 ? 1 : 0);
         data.putLong(IMU_SEQ_OFFSET, 0L);
         for (int i = 0; i < 12; i++) {
             data.putShort(IMU_ACCEL_OFFSET + (i * 2), (short) 0);
@@ -402,6 +404,7 @@ public class FakeInputWriter {
                 ringSlot.data.putLong(RING_WRITE_SEQ_OFFSET, 0L);
                 clearSnapshotLocked(ringSlot.data);
                 ringSlot.data.putLong(RING_GENERATION_OFFSET, ringSlot.generation);
+                signalReport(ringSlot.data);
                 ringSlot.active = true;
                 Log.d(TAG, "Activated fake input ring for slot " + this.slot
                         + " generation=" + ringSlot.generation);
@@ -424,6 +427,7 @@ public class FakeInputWriter {
                 ringSlot.data.putLong(RING_WRITE_SEQ_OFFSET, 0L);
                 clearSnapshotLocked(ringSlot.data);
                 ringSlot.data.putLong(RING_GENERATION_OFFSET, ringSlot.generation);
+                signalReport(ringSlot.data);
                 Log.i(TAG, "Deactivated fake input ring for slot " + this.slot
                         + " generation=" + ringSlot.generation);
             }
@@ -458,6 +462,7 @@ public class FakeInputWriter {
             nativeStoreFence();
             ring.putLong(RING_WRITE_SEQ_OFFSET, writeSeq);
             nativeWake(ring, RING_WRITE_SEQ_OFFSET);
+            if (slot == 0 && ReportSignal.deck(ring.getInt(PAD_TYPE_OFFSET))) signalReport(ring);
         }
         return true;
     }
@@ -488,7 +493,32 @@ public class FakeInputWriter {
         ring.putLong(RING_SNAPSHOT_SEQ_OFFSET, seq + 2);
     }
 
-    public static void writeMotion(int slot, short[] accel, short[] gyro) {
+    static final class ReportSignal {
+        static boolean deck(int type) {
+            return (type & PAD_TYPE_SET) == 0 || (type & 0xff) == PAD_TYPE_DECK;
+        }
+
+        // Zero excludes other slots and older rings. A streaming sensor keeps readers on the active cadence.
+        static int next(int last, boolean sampling) {
+            if (last == 0) return 0;
+            if (sampling) return -Math.abs(last);
+            int previous = Math.abs(last);
+            return previous == Integer.MAX_VALUE ? 1 : previous + 1;
+        }
+    }
+
+    private static void signalReport(ByteBuffer ring) {
+        int last = ring.getInt(REPORT_SIGNAL_OFFSET);
+        if (last > 0) publishSignal(ring, ReportSignal.next(last, false));
+    }
+
+    private static void publishSignal(ByteBuffer ring, int value) {
+        nativeStoreFence();
+        ring.putInt(REPORT_SIGNAL_OFFSET, value);
+        nativeWake(ring, REPORT_SIGNAL_OFFSET);
+    }
+
+    public static void writeMotion(int slot, short[] accel, short[] gyro, boolean sampling) {
         RingSlot ringSlot;
         synchronized (RING_LOCK) {
             ringSlot = slot >= 0 && slot < RING_SLOTS.length ? RING_SLOTS[slot] : null;
@@ -507,6 +537,9 @@ public class FakeInputWriter {
             ring.putInt(IMU_OFFSET, IMU_MAGIC);
             nativeStoreFence();
             ring.putLong(IMU_SEQ_OFFSET, seq + 2);
+            int signal = ring.getInt(REPORT_SIGNAL_OFFSET);
+            int next = ReportSignal.next(signal, sampling);
+            if (signal != next) publishSignal(ring, next);
         }
     }
 
@@ -544,6 +577,7 @@ public class FakeInputWriter {
             ring.putInt(IMU_OFFSET, IMU_MAGIC);
             nativeStoreFence();
             ring.putLong(IMU_SEQ_OFFSET, seq + 2);
+            signalReport(ring);
         }
     }
 
@@ -564,6 +598,7 @@ public class FakeInputWriter {
             if (ring == null) return;
             nativeStoreFence();
             ring.putInt(PAD_TYPE_OFFSET, PAD_TYPE_SET | type);
+            signalReport(ring);
         }
     }
 
@@ -580,6 +615,7 @@ public class FakeInputWriter {
             if (ring == null) return;
             nativeStoreFence();
             ring.putInt(LATENCY_OFFSET, flags);
+            signalReport(ring);
         }
     }
 
