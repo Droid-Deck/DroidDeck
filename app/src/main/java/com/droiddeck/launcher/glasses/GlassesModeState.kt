@@ -9,6 +9,8 @@ internal class GlassesModeState(private val timeoutMs: Long) {
     private var attached = false
     private var reconnectDeadline: Long? = null
     private var vrOwned = false
+    private var verifyVrOwner = false
+    private var vrOwnerKey: String? = null
     var restorePending = false
         private set
     val pendingStereo: Boolean get() = deadline != null
@@ -31,14 +33,19 @@ internal class GlassesModeState(private val timeoutMs: Long) {
         return changed
     }
 
+    fun linkOpened(key: String?) {
+        if (verifyVrOwner && (key == null || key != vrOwnerKey)) abandon()
+    }
+
     private fun abandon() {
         deadline = null
         reconnectDeadline = null
-        vrOwned = false
-        restorePending = false
+        manual()
     }
 
     fun manual() {
+        verifyVrOwner = false
+        vrOwnerKey = null
         vrOwned = false
         restorePending = false
     }
@@ -49,8 +56,14 @@ internal class GlassesModeState(private val timeoutMs: Long) {
     }
 
     fun startVr() {
+        manual()
         vrOwned = true
-        restorePending = false
+    }
+
+    fun startUnconfirmedVr(key: String?) {
+        startVr()
+        verifyVrOwner = true
+        vrOwnerKey = key
     }
 
     fun stopVr(): Boolean {
@@ -63,7 +76,7 @@ internal class GlassesModeState(private val timeoutMs: Long) {
 
     fun sent(stereo: Boolean, now: Long) {
         deadline = if (stereo) now + timeoutMs else null
-        if (!stereo) restorePending = false
+        if (!stereo) manual()
     }
 
     fun cancelPending() {

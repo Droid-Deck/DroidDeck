@@ -607,6 +607,31 @@ class GlassesVitureControlsTest {
         assertTrue(device.controls.isEmpty())
     }
 
+    @Test fun interruptedTrackingReplacementKeepsThePreviousModeRecoverable() {
+        reconnectAfterRejectedRestore("serial-a", "serial-a", refuse = true)
+        val stage = Glasses::class.java.getDeclaredMethod("stageNativeChoice").apply { isAccessible = true }
+        assertEquals(true, stage.invoke(Glasses))
+        field("vrNativeDof").set(null, null)
+        reconnect("serial-a")
+        assertEquals(2f, device.nativeDof)
+        val prefs = RuntimeEnvironment.getApplication().getSharedPreferences("glasses", Context.MODE_PRIVATE)
+        assertFalse(prefs.all.keys.any { it.startsWith("nativeRestore.") })
+    }
+
+    @Test fun bypassRejectionWithoutDofReadbackKeepsTheDiskOnlyRestore() {
+        field("linkDevice").set(null, glasses("serial-a"))
+        rejectTrackingRestore()
+        field("vrNativeDof").set(null, null)
+        device.failDofRead = true
+        device.failBypass = true
+        state.value = state.value.copy(viture = state.value.viture!!.copy(nativeDof = null))
+        Glasses.setVitureNativeMode(false)
+        shadowOf(Looper.getMainLooper()).idle()
+        assertNotNull(state.value.viture!!.error)
+        reconnect("serial-a")
+        assertEquals(2f, device.nativeDof)
+    }
+
     @Test fun rejectedNativeChoiceRetainsPriorTrackingRestoreAcrossReconnect() {
         reconnectAfterRejectedRestore("serial-a", "serial-a", refuse = true)
         Glasses.setVitureControl(VitureSdk.CONTROL_NATIVE_DOF, 1f)
@@ -759,10 +784,44 @@ class GlassesVitureControlsTest {
         assertFalse(state.value.sbs)
     }
 
+    @Test fun vrStopWaitsForManualSelectionBeforeRestoringFlatMode() {
+        startUnconfirmedVrStereo()
+        device.displayResult = VitureSdk.NATIVE_DISPLAY_UNCONFIRMED
+        device.nativeDisplay = -7
+        Glasses.setVitureDisplayMode(0x3d)
+        Glasses.setVrActive(false)
+        Glasses.set3dForVr(false)
+        shadowOf(Looper.getMainLooper()).idle()
+        device.nativeDisplay = 0x3d
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(1))
+        assertEquals(listOf(0x37, 0x3d), device.controls.map { it.second.toInt() })
+        assertTrue(state.value.viture!!.ultrawide)
+        assertTrue(state.value.viture!!.displaySelected)
+        assertFalse((field("modeState").get(null) as GlassesModeState).restorePending)
+    }
+
+    @Test fun failedManualChoiceResumesTheDeferredVrRestore() {
+        startUnconfirmedVrStereo()
+        device.displayResult = VitureSdk.NATIVE_DISPLAY_UNCONFIRMED
+        device.nativeDisplay = -7
+        Glasses.setVitureDisplayMode(0x3d)
+        Glasses.setVrActive(false)
+        shadowOf(Looper.getMainLooper()).idle()
+        device.displayResult = 0
+        device.nativeDisplay = 0x37
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(1))
+        assertEquals(listOf(0x37, 0x3d, 0x33), device.controls.map { it.second.toInt() })
+        assertFalse(state.value.sbs)
+    }
+
     @Test fun linkReopenBeforeStereoConfirmationKeepsAutomaticRestore() {
+        field("linkDevice").set(null, glasses("serial-a"))
         startUnconfirmedVrStereo()
         Glasses::class.java.getDeclaredMethod("closeLink").apply { isAccessible = true }.invoke(Glasses)
         device = RecordingDevice().apply { nativeDisplay = 0x37 }
+        field("linkDevice").set(null, glasses("serial-a"))
+        val key = Glasses::class.java.getDeclaredMethod("nativeRestoreKey").apply { isAccessible = true }.invoke(Glasses)
+        (field("modeState").get(null) as GlassesModeState).linkOpened(key as String)
         field("link").set(null, device)
         state.value = state.value.copy(connected = true)
         finishInitialization()
@@ -1042,6 +1101,7 @@ class GlassesVitureControlsTest {
         var nativeMode = 1f
         var nativeDof = 0f
         var failRestore = false
+        var failBypass = false
         var failHandoff = false
         var failDofRead = false
         var failRecenter = false
@@ -1073,6 +1133,7 @@ class GlassesVitureControlsTest {
         override fun deviceControl(command: Int, value: Float, extra: Int): Int {
             controls += command to value
             if (command == VitureSdk.CONTROL_NATIVE_DISPLAY) return displayResult
+            if (command == VitureSdk.CONTROL_NATIVE_MODE && value == 0f && failBypass) return -7
             if (command == VitureSdk.CONTROL_CARINA_RECENTER && failRecenter) return -10
             if (command == VitureSdk.CONTROL_NATIVE_DOF) {
                 if (failRestore && value > 0f) return -7

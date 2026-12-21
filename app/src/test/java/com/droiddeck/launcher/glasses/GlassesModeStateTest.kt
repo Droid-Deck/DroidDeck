@@ -169,6 +169,18 @@ class GlassesModeStateTest {
         assertFalse(state.updateDevice(device, 22_000))
     }
 
+    @Test fun unconfirmedVrRestoreRequiresPositiveIdentityAcrossLinks() {
+        for ((original, next) in listOf(null to null, null to "a", "a" to null, "a" to "b", "a" to "a")) {
+            state.startUnconfirmedVr(original)
+            state.linkOpened(next)
+            assertEquals(original != null && original == next, state.stopVr())
+            state.startUnconfirmedVr(original)
+            assertTrue(state.stopVr())
+            state.linkOpened(next)
+            assertEquals(original != null && original == next, state.restorePending)
+        }
+    }
+
     @Test fun confirmedVrCannotRestoreAfterAProlongedUnplug() {
         state.sent(true, 100)
         state.startVr()
