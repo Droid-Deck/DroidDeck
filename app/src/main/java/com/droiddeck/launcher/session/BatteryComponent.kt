@@ -13,8 +13,14 @@ class BatteryComponent(val dir: File, private val vpowerDir: File) : SessionPart
     private var thread: Thread? = null
     private val runtimeEstimator = BatteryRuntimeEstimator()
     private var lastDischarging: Boolean? = null
+    private val writeLock = Any()
+    private val lastWritten = HashMap<File, String>()
+    private val batDir = File(dir, "BAT1")
+    private val modelName = android.os.Build.MODEL.replace(' ', '_')
+    private val manufacturer = android.os.Build.MANUFACTURER.replace(' ', '_')
 
     override fun start() {
+        synchronized(writeLock) { lastWritten.clear() }
         File(dir, "BAT0").deleteRecursively()
         running = true
         write()
@@ -31,11 +37,12 @@ class BatteryComponent(val dir: File, private val vpowerDir: File) : SessionPart
         running = false
         thread?.interrupt()
         thread = null
+        synchronized(writeLock) { lastWritten.clear() }
         for (name in VPOWER_FILES) File(vpowerDir, name).delete()
     }
 
-    private fun write() {
-        val ctx = app() ?: return
+    internal fun write() = synchronized(writeLock) {
+        val ctx = app() ?: return@synchronized
         try {
             val bm = ctx.getSystemService(BatteryManager::class.java)
             val sticky: Intent? = ctx.registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
@@ -77,42 +84,46 @@ class BatteryComponent(val dir: File, private val vpowerDir: File) : SessionPart
                 pct <= 15 -> "Low"
                 else -> "Normal"
             }
-            for (name in listOf("BAT1")) {
-                val bat = File(dir, name).apply { mkdirs() }
-                val attrs = linkedMapOf(
-                    "type" to "Battery",
-                    "present" to "1",
-                    "status" to statusText,
-                    "capacity" to pct.toString(),
-                    "capacity_level" to capacityLevel,
-                    "technology" to tech,
-                    "voltage_now" to voltageUv.toString(),
-                    "voltage_min_design" to voltageUv.toString(),
-                    "current_now" to currentNowUa.toString(),
-                    "current_avg" to currentAvgUa.toString(),
-                    "charge_now" to chargeNowUah.toString(),
-                    "charge_full" to chargeFullUah.toString(),
-                    "charge_full_design" to chargeFullUah.toString(),
-                    "energy_now" to energyNowUwh.toString(),
-                    "energy_full" to energyFullUwh.toString(),
-                    "energy_full_design" to energyFullUwh.toString(),
-                    "power_now" to powerNowUw.toString(),
-                    "time_to_empty_now" to timeToEmptyS.toString(),
-                    "time_to_empty_avg" to timeToEmptyS.toString(),
-                    "time_to_full_now" to timeToFullS.toString(),
-                    "time_to_full_avg" to timeToFullS.toString(),
-                    "temp" to tempDeci.toString(),
-                    "model_name" to android.os.Build.MODEL.replace(' ', '_'),
-                    "manufacturer" to android.os.Build.MANUFACTURER.replace(' ', '_'),
-                    "scope" to "System",
-                )
-                for ((k, v) in attrs) put(File(bat, k), v + "\n")
-                val uevent = StringBuilder("POWER_SUPPLY_NAME=$name\n")
+            if (!batDir.isDirectory) batDir.mkdirs()
+            val attrs = linkedMapOf(
+                "type" to "Battery",
+                "present" to "1",
+                "status" to statusText,
+                "capacity" to pct.toString(),
+                "capacity_level" to capacityLevel,
+                "technology" to tech,
+                "voltage_now" to voltageUv.toString(),
+                "voltage_min_design" to voltageUv.toString(),
+                "current_now" to currentNowUa.toString(),
+                "current_avg" to currentAvgUa.toString(),
+                "charge_now" to chargeNowUah.toString(),
+                "charge_full" to chargeFullUah.toString(),
+                "charge_full_design" to chargeFullUah.toString(),
+                "energy_now" to energyNowUwh.toString(),
+                "energy_full" to energyFullUwh.toString(),
+                "energy_full_design" to energyFullUwh.toString(),
+                "power_now" to powerNowUw.toString(),
+                "time_to_empty_now" to timeToEmptyS.toString(),
+                "time_to_empty_avg" to timeToEmptyS.toString(),
+                "time_to_full_now" to timeToFullS.toString(),
+                "time_to_full_avg" to timeToFullS.toString(),
+                "temp" to tempDeci.toString(),
+                "model_name" to modelName,
+                "manufacturer" to manufacturer,
+                "scope" to "System",
+            )
+            var batChanged = false
+            for ((k, v) in attrs) {
+                if (put(File(batDir, k), v + "\n")) batChanged = true
+            }
+            val ueventFile = File(batDir, "uevent")
+            if (batChanged || !ueventFile.isFile) {
+                val uevent = StringBuilder("POWER_SUPPLY_NAME=BAT1\n")
                 for ((k, v) in attrs) uevent.append("POWER_SUPPLY_").append(k.uppercase()).append('=').append(v).append('\n')
-                put(File(bat, "uevent"), uevent.toString())
+                put(ueventFile, uevent.toString())
             }
             val plugged = (sticky?.getIntExtra(BatteryManager.EXTRA_PLUGGED, 0) ?: 0) != 0
-            vpowerDir.mkdirs()
+            if (!vpowerDir.isDirectory) vpowerDir.mkdirs()
             val vpower = linkedMapOf(
                 "ac_status" to if (plugged) "Connected" else "Disconnected",
                 "battery_percent" to "%.2f".format(java.util.Locale.ROOT, pct.toDouble()),
@@ -126,10 +137,13 @@ class BatteryComponent(val dir: File, private val vpowerDir: File) : SessionPart
         }
     }
 
-    private fun put(target: File, text: String) {
+    private fun put(target: File, text: String): Boolean {
+        if (lastWritten[target] == text && target.isFile) return false
         val tmp = File(target.parentFile, "." + target.name + ".tmp")
         tmp.writeText(text)
         if (!tmp.renameTo(target)) { target.writeText(text); tmp.delete() }
+        lastWritten[target] = text
+        return true
     }
 
     companion object {

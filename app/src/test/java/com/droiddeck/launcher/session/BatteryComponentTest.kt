@@ -6,6 +6,8 @@ import java.io.File
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
@@ -88,5 +90,52 @@ class BatteryComponentTest {
         assertEquals(7200L, read("time_to_empty_now"))
         assertEquals("7200", File(vpower, "secs_until_shutdown_request").readText().trim())
         assertEquals("50.00", File(vpower, "battery_percent").readText().trim())
+    }
+
+    @Test fun unchangedTicksSkipRewritingIdenticalFiles() {
+        val supplies = tmp.newFolder("power_supply")
+        val vpower = tmp.newFolder("vpower")
+        start(supplies, vpower, -2_000_000L)
+        val bat1 = File(supplies, "BAT1")
+        val files = bat1.listFiles()!!.toList() + vpower.listFiles()!!.toList()
+        val sentinel = 1_000_000_000L
+        files.forEach { assertTrue(it.setLastModified(sentinel)) }
+
+        battery!!.write()
+
+        files.forEach { f ->
+            assertEquals("unchanged file ${f.name} should not be rewritten", sentinel, f.lastModified())
+        }
+    }
+
+    @Test fun changedFieldsRewriteOnlyAffectedFilesAndRecreateMissingFiles() {
+        val supplies = tmp.newFolder("power_supply")
+        val vpower = tmp.newFolder("vpower")
+        start(supplies, vpower, -2_000_000L, level = 50)
+        val bat1 = File(supplies, "BAT1")
+        val sentinel = 1_000_000_000L
+        (bat1.listFiles()!!.toList() + vpower.listFiles()!!.toList()).forEach { assertTrue(it.setLastModified(sentinel)) }
+
+        val present = File(bat1, "present")
+        assertTrue(present.delete())
+        RuntimeEnvironment.getApplication().sendStickyBroadcast(Intent(Intent.ACTION_BATTERY_CHANGED).apply {
+            putExtra(BatteryManager.EXTRA_STATUS, BatteryManager.BATTERY_STATUS_DISCHARGING)
+            putExtra(BatteryManager.EXTRA_LEVEL, 49)
+            putExtra(BatteryManager.EXTRA_SCALE, 100)
+            putExtra(BatteryManager.EXTRA_VOLTAGE, 4000)
+        })
+
+        battery!!.write()
+
+        assertEquals("49", File(bat1, "capacity").readText().trim())
+        assertEquals("49.00", File(vpower, "battery_percent").readText().trim())
+        assertEquals("1", present.readText().trim())
+        assertNotEquals(sentinel, File(bat1, "capacity").lastModified())
+        assertNotEquals(sentinel, File(bat1, "uevent").lastModified())
+        assertNotEquals(sentinel, File(vpower, "battery_percent").lastModified())
+        assertEquals(sentinel, File(bat1, "type").lastModified())
+        assertEquals(sentinel, File(bat1, "model_name").lastModified())
+        assertEquals(sentinel, File(bat1, "manufacturer").lastModified())
+        assertEquals(sentinel, File(vpower, "ac_status").lastModified())
     }
 }
