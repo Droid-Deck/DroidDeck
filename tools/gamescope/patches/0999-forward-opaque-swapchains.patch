@@ -1,0 +1,148 @@
+diff --git a/src/Backends/WaylandBackend.cpp b/src/Backends/WaylandBackend.cpp
+index e5cb845..ef0a287 100644
+--- a/src/Backends/WaylandBackend.cpp
++++ b/src/Backends/WaylandBackend.cpp
+@@ -493,6 +493,7 @@ namespace gamescope
+         // One backing plane plus every layer steamcompmgr can hand us.
+         CWaylandPlane m_Planes[k_nMaxLayers + 1];
+         bool m_bVisible = true;
++        bool m_bReportedForwarding = false;
+         std::atomic<bool> m_bDesiredFullscreenState = { false };
+
+         bool m_bHostCompositorIsCurrentlyVRR = false;
+@@ -822,7 +823,7 @@ namespace gamescope
+         void OnHostReleasedBeforeScanout()
+         {
+             if ( !m_bHostReleasesBeforeScanout.exchange( true ) )
+-                xdg_log.infof( "Host releases buffers before scanout ends: compositing every frame into our own images" );
++                xdg_log.infof( "Host releases buffers before scanout ends: compositing short swapchains" );
+         }
+
+         void OnConnectorDestroyed( CWaylandConnector *pConnector )
+@@ -1198,6 +1199,49 @@ namespace gamescope
+         }
+     }
+
++    static bool CanForwardOpaqueSwapchain( const FrameInfo_t &frame )
++    {
++        if ( frame.layers.count() != 1 || g_bOutputHDREnabled || g_uCompositeDebug )
++            return false;
++
++        const auto &layer = frame.layers.get( 0 );
++        if ( layer.uOpaqueSwapchainImages < 4 || !layer.tex || layer.zpos != g_zposBase ||
++             layer.opacity != 1.0f || layer.isYcbcr() || layer.hdr_metadata_blob || layer.ctm )
++            return false;
++
++        if ( layer.scale.x == 1.0f && layer.scale.y == 1.0f )
++        {
++            if ( layer.offset.x != 0.0f || layer.offset.y != 0.0f ||
++                 layer.tex->width() != g_nOutputWidth || layer.tex->height() != g_nOutputHeight )
++                return false;
++        }
++        else
++        {
++            if ( layer.filter != GamescopeUpscaleFilter::LINEAR || layer.scale.x != layer.scale.y ||
++                 !( layer.scale.x > 0.0f && layer.scale.x < 1.0f ) ||
++                 ( layer.offset.x != 0.0f && layer.offset.y != 0.0f ) ||
++                 ( !layer.blackBorder && ( layer.offset.x != 0.0f || layer.offset.y != 0.0f ) ) )
++                return false;
++
++            // Present rounds the destination up and truncates its origin. Only hand off
++            // centered integral viewports that reproduce the compositor's destination.
++            auto fits = []( double size, double scale, double offset, double output )
++            {
++                const double extent = size / scale;
++                const double target = output + 2.0 * offset;
++                return offset <= 0.0 && ceil( offset ) == offset && target > 0.0 &&
++                       ceil( extent ) == target && target - extent < 0.001;
++            };
++            if ( !fits( layer.tex->width(), layer.scale.x, layer.offset.x, g_nOutputWidth ) ||
++                 !fits( layer.tex->height(), layer.scale.y, layer.offset.y, g_nOutputHeight ) )
++                return false;
++        }
++
++        auto *fb = layer.tex->GetBackendFb();
++        auto *imported = fb ? static_cast<CWaylandFb *>( fb->EnsureImported() ) : nullptr;
++        return imported && imported->ShowsClientBuffer() && imported->GetHostBuffer();
++    }
++
+     int CWaylandConnector::Present( const FrameInfo_t *pFrameInfo, bool bAsync )
+     {
+         droiddeck::frame_trace::Record( droiddeck::frame_trace::Event::OutputPresent );
+@@ -1221,9 +1265,6 @@ namespace gamescope
+                                                eLayer0Filter == GamescopeUpscaleFilter::PIXEL ) && !bLayer0ScreenSize;
+
+             bNeedsFullComposite |= cv_composite_force;
+-            // A forwarded buffer would stay out of its client's hands until scanout ends, which caps a
+-            // three-image client at two thirds of the refresh rate. Our own output images are reused at latch.
+-            bNeedsFullComposite |= m_pBackend->HostReleasesBeforeScanout();
+             bNeedsFullComposite |= cv_wayland_overlay_planes >= 0 && pFrameInfo->layers.count() > 1 + cv_wayland_overlay_planes;
+             bNeedsFullComposite |= pFrameInfo->useFSRLayer0;
+             bNeedsFullComposite |= pFrameInfo->useNISLayer0;
+@@ -1242,6 +1283,20 @@ namespace gamescope
+
+             bNeedsFullComposite |= !!(g_uCompositeDebug & CompositeDebugFlag::Heatmap);
+
++            // Scanout holds a forwarded image for one extra refresh. Three-image clients
++            // still need our output ring so that they can draw at the full refresh rate.
++            const bool bEarlyRelease = m_pBackend->HostReleasesBeforeScanout();
++            const bool bForwardOpaque = bEarlyRelease && !bNeedsFullComposite && CanForwardOpaqueSwapchain( *pFrameInfo );
++            bNeedsFullComposite |= bEarlyRelease && !bForwardOpaque;
++            if ( bForwardOpaque && !m_bReportedForwarding )
++            {
++                const auto &layer = pFrameInfo->layers.get( 0 );
++                xdg_log.infof( "Forwarding opaque swapchain with %u images and scanout waits (%ux%u to %ux%u)",
++                               layer.uOpaqueSwapchainImages, unsigned( layer.tex->width() ), unsigned( layer.tex->height() ),
++                               unsigned( g_nOutputWidth ), unsigned( g_nOutputHeight ) );
++                m_bReportedForwarding = true;
++            }
++
+             if ( !bNeedsFullComposite )
+             {
+                 bool bNeedsBacking = true;
+@@ -1250,7 +1305,7 @@ namespace gamescope
+                     if ( pFrameInfo->layers.get( 0 ).isScreenSize() &&
+                          close_enough( pFrameInfo->layers.get( 0 ).offset.x, 0.0f ) &&
+                          close_enough( pFrameInfo->layers.get( 0 ).offset.y, 0.0f ) &&
+-                         !pFrameInfo->layers.get( 0 ).hasAlpha() )
++                         ( bForwardOpaque || !pFrameInfo->layers.get( 0 ).hasAlpha() ) )
+                         bNeedsBacking = false;
+                 }
+
+diff --git a/src/rendervulkan.hpp b/src/rendervulkan.hpp
+index 75a8af6..112b402 100644
+--- a/src/rendervulkan.hpp
++++ b/src/rendervulkan.hpp
+@@ -312,6 +312,7 @@ struct FrameInfo_t
+ 	{
+ 		gamescope::Rc<CVulkanTexture> tex;
+ 		std::shared_ptr<droiddeck::ProducerFence> pProducerFence;
++		uint32_t uOpaqueSwapchainImages = 0;
+ 		int zpos;
+
+ 		vec2_t offset;
+@@ -382,6 +383,7 @@ struct FrameInfo_t
+ 				return nullptr;
+
+ 			m_Layers[m_nCount].pProducerFence.reset();
++			m_Layers[m_nCount].uOpaqueSwapchainImages = 0;
+ 			return &m_Layers[ m_nCount++ ];
+ 		}
+
+diff --git a/src/steamcompmgr.cpp b/src/steamcompmgr.cpp
+index 0bbe9aa..1cb0c91 100644
+--- a/src/steamcompmgr.cpp
++++ b/src/steamcompmgr.cpp
+@@ -2738,6 +2738,12 @@ paint_window_commit( const gamescope::Rc<commit_t> &lastCommit, steamcompmgr_win
+
+ 	layer->tex = lastCommit->GetTexture( layer->filter, frameInfo->eUpscaleScaler, layer->colorspace );
+ 	layer->pProducerFence = layer->tex == lastCommit->vulkanTex ? lastCommit->pProducerFence : nullptr;
++	if ( ( flags & PaintWindowFlag::BasePlane ) && !lastCommit->is_steam && lastCommit->feedback &&
++	     layer->tex == lastCommit->vulkanTex &&
++	     lastCommit->feedback->vk_pre_transform == VK_SURFACE_TRANSFORM_IDENTITY_BIT_KHR &&
++	     lastCommit->feedback->vk_composite_alpha == VK_COMPOSITE_ALPHA_OPAQUE_BIT_KHR &&
++	     lastCommit->feedback->vk_colorspace == VK_COLOR_SPACE_SRGB_NONLINEAR_KHR )
++		layer->uOpaqueSwapchainImages = lastCommit->feedback->image_count;
+
+ 	if ( flags & PaintWindowFlag::NoScale )
+ 	{

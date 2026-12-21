@@ -590,3 +590,14 @@ Only a forwarded, unchanged source buffer can carry its completed fence to
 the parent. Composited output, unsupported clients, older hosts, and X11
 continue through their existing paths. The host and producer do not need
 to upgrade simultaneously to retain the existing copy fallback.
+
+## 0999 Wayland backend: forward an opaque game swapchain with a spare image
+
+On hosts that release before scanout ends, a fourth swapchain image can cover the extra refresh spent
+waiting for scanout. Use the WSI feedback attached to the specific base commit. Only consider a single
+opaque SDR game image with no transform, effect or other composition requirement. Forward full-size
+images directly. For linear upscaling, require the Wayland viewport to match the centered destination
+on both axes after rounding, with black borders available wherever the image leaves space.
+Steam, unknown swapchains and clients with three or fewer images retain the output ring from 0148.
+The forwarded image still goes through the 0147 release wait. A full-screen opaque base plane needs
+no black backing even if the format has an alpha channel. Letterboxed images keep the backing plane.
