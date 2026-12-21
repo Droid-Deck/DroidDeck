@@ -64,9 +64,11 @@ object SessionLogShare {
         Thread({
             val zips = runCatching {
                 folder()?.let { dir ->
-                    EnhancedSessionLogShare.create(context, dir, onProgress = { p ->
-                        main.post { if (progress != null) progress = p }
-                    })
+                    SessionArtifacts.keeping(dir) {
+                        EnhancedSessionLogShare.create(context, dir, onProgress = { p ->
+                            main.post { if (progress != null) progress = p }
+                        })
+                    }
                 }.orEmpty()
             }.onFailure { Log.w("SessionLogShare", "could not package enhanced diagnostics", it) }
                 .getOrDefault(emptyList())
@@ -76,7 +78,7 @@ object SessionLogShare {
 
 
     fun zipFolder(context: Context, folder: File, out: File = shareDir(context), onProgress: ((Float) -> Unit)? = null): File? {
-        return EnhancedSessionLogShare.createLegacy(context, folder, onProgress, out)
+        return SessionArtifacts.keeping(folder) { EnhancedSessionLogShare.createLegacy(context, folder, onProgress, out) }
     }
 
     const val STORES_DIR = "stores"

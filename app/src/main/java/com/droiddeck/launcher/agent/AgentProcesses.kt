@@ -104,6 +104,5 @@ object AgentProcesses {
 
     /** The pid of a [java.lang.Process] the app started. */
     fun pidOf(process: java.lang.Process): Int =
-        runCatching { process.javaClass.getDeclaredField("pid").apply { isAccessible = true }.getInt(process) }.getOrNull()
-            ?: Regex("pid=(\\d+)").find(process.toString())?.groupValues?.get(1)?.toInt() ?: 0
+        com.droiddeck.launcher.core.HostProcess.pidOf(process).coerceAtLeast(0)
 }

@@ -3,6 +3,7 @@ import importlib.util
 import os
 import re
 import runpy
+import shlex
 import shutil
 import subprocess
 import tempfile
@@ -66,6 +67,67 @@ class ToolArguments(unittest.TestCase):
     def test_wine_keeps_the_guest_root(self):
         self.assertIn('DROIDDECK_GUEST_ROOT) ;;', LAUNCH.read_text())
 
+    def test_only_upscaler_wine_on_npu_devices_searches_for_fastrpc(self):
+        text = LAUNCH.read_text()
+        block = text[text.index('LIBS=$PACK/egl:'):text.index('is_builtin()')]
+        base = '/pack/egl:/files/lib:/pack/lib:/system/lib64'
+        with tempfile.TemporaryDirectory(prefix='vendor paths ') as tmp:
+            block = re.sub(r'(/system)?/vendor/lib64', lambda m: shlex.quote(tmp + m[0]), block)
+            script = block + 'linker() { echo "$LD_LIBRARY_PATH"; }\nLINKER=linker\nwine_\nwineserver_\n'
+
+            manifest = Path(tmp) / 'VK_LAYER_DROIDDECK_upscale.json'
+            manifest.touch()
+
+            def libs(layer=True, npu='1', enabled='1', disabled=None, **loader):
+                env = dict(PACK='/pack', F='/files', UPSCALE_LAYER=f':{tmp}' if layer else '',
+                           DROIDDECK_UPSCALE_LAYER=tmp, DROIDDECK_UPSCALE=enabled, DROIDDECK_UPSCALE_NPU=npu)
+                env.update(loader)
+                if disabled is not None:
+                    env['DROIDDECK_UPSCALE_DISABLE'] = disabled
+                wine, server = subprocess.check_output(['sh', '-c', script], env=env, text=True).splitlines()
+                self.assertEqual(base, server)
+                return wine
+
+            self.assertEqual(base, libs())
+            for name in ('system/vendor/lib64', 'vendor/lib64'):
+                vendor = Path(tmp) / name
+                vendor.mkdir(parents=True)
+                (vendor / 'libcdsprpc.so').touch()
+                self.assertEqual(f'{base}:{vendor}', libs())
+            self.assertEqual(base, libs(layer=False))
+            self.assertEqual(base, libs(npu='0'))
+            self.assertEqual(base, libs(disabled='1'))
+            self.assertEqual(base, libs(disabled=''))
+            self.assertEqual(base, libs(disabled='0'))
+            self.assertEqual(base, libs(enabled='0'))
+            for exclusion in ('~implicit~', '~all~', '*', manifest.stem, 'other,*DroidDeck*,last',
+                              'VK_LAYER_DROIDDECK_*', '*_upscale'):
+                with self.subTest(exclusion=exclusion):
+                    self.assertEqual(base, libs(VK_LOADER_LAYERS_DISABLE=exclusion))
+            with_rpc = f'{base}:{vendor}'
+            self.assertEqual(with_rpc, libs(VK_LOADER_LAYERS_DISABLE='*gamescope*,~explicit~'))
+            self.assertEqual(with_rpc, libs(VK_LOADER_LAYERS_DISABLE='~implicit~', VK_LOADER_LAYERS_ALLOW='*upscale'))
+            self.assertEqual(with_rpc, libs(VK_LOADER_LAYERS_DISABLE='*', VK_LOADER_LAYERS_ENABLE=manifest.stem))
+            self.assertEqual(base, libs(disabled='1', VK_LOADER_LAYERS_ENABLE=manifest.stem))
+            self.assertEqual(base, libs(VK_IMPLICIT_LAYER_PATH='/another/layer'))
+            self.assertEqual(with_rpc, libs(VK_IMPLICIT_LAYER_PATH=f'/another/layer:{tmp}/'))
+            manifest.unlink()
+            self.assertEqual(base, libs())
+
+    def test_winepath_is_translated_and_kept_for_bionic(self):
+        text = PROTON.read_text()
+        self.assertIn('for v in XODUS_MOUNT_ROOT XODUS_CONTENT_ROOTS WINEPATH; do', text)
+        self.assertIn('WINEDLLOVERRIDES|WINEPATH) ;;', LAUNCH.read_text())
+        functions = text[text.index('real() {'):text.index('\nhere=')]
+        zreal_block = text[text.index('    zreal() {'):text.index('    # The HUD')]
+        raw = 'C:\\first\nline;Z:\\home\\games\\Game.exe.local\n;C:\\second'
+        env = dict(os.environ, DDNATV_ROOT=ANDROID, DDNATV_BINDS=BINDS, WINEPATH=raw)
+        got = subprocess.run(
+            ['bash', '-c', functions + '\n' + zreal_block + '\nprintf "%s" "$WINEPATH"', 'proton'],
+            env=env, capture_output=True, text=True, check=True,
+        ).stdout
+        self.assertEqual('C:\\first\nline;Z:\\storage\\emulated\\0\\Games\\Game.exe.local\n;C:\\second', got)
+
     def test_directaudio_settings_reach_the_built_in_driver(self):
         text = LAUNCH.read_text()
         block = text[text.index('KEEP="'):text.index('export PATH=/system/bin')]
@@ -86,12 +148,38 @@ class ToolArguments(unittest.TestCase):
         self.assertEqual(switches, {name: kept.get(name) for name in switches})
         self.assertNotIn('OTHER', kept)
 
+    def test_wsi_keeps_requested_image_counts(self):
+        text = LAUNCH.read_text()
+        start = text.index('case "${vk_x11_strict_image_count:-}"')
+        block = text[text.index('KEEP="'):text.index('export PATH=/system/bin')] + text[start:text.index('esac', start) + 4]
+        def run(**extra):
+            env = dict(PATH=os.environ['PATH'], DROIDDECK_BIONIC_KEEP='PATH', GAMESCOPE_WSI_MIN_IMAGE_COUNT='8', **extra)
+            out = subprocess.run(['sh', '-c', block + '\nenv\n'], env=env, text=True, capture_output=True, check=True).stdout
+            return dict(line.split('=', 1) for line in out.splitlines() if '=' in line)
+        kept = run()
+        self.assertEqual('4', kept['GAMESCOPE_WSI_MIN_IMAGE_COUNT'])
+        self.assertEqual('0', kept['GAMESCOPE_WSI_ENSURE_MIN_IMAGE_COUNT'])
+        self.assertEqual('0', run(GAMESCOPE_WSI_ENSURE_MIN_IMAGE_COUNT='0')['GAMESCOPE_WSI_ENSURE_MIN_IMAGE_COUNT'])
+        self.assertEqual('1', run(GAMESCOPE_WSI_ENSURE_MIN_IMAGE_COUNT='1')['GAMESCOPE_WSI_ENSURE_MIN_IMAGE_COUNT'])
+        self.assertNotIn('GAMESCOPE_WSI_ENSURE_MIN_IMAGE_COUNT', run(vk_x11_strict_image_count='true'))
+
     def test_start_without_steam_reaches_wine(self):
         text = LAUNCH.read_text()
         block = text[text.index('KEEP="'):text.index('export PATH=/system/bin')]
         env = dict(PATH=os.environ['PATH'], DROIDDECK_BIONIC_KEEP='PATH', DROIDDECK_NO_STEAM='1')
         result = subprocess.run(['sh', '-c', block + 'env\n'], env=env, text=True, capture_output=True, check=True)
         self.assertIn('DROIDDECK_NO_STEAM=1', result.stdout.splitlines())
+
+    def test_ubwc_feature_hint_reaches_wine(self):
+        text = LAUNCH.read_text()
+        block = text[text.index('KEEP="'):text.index('export PATH=/system/bin')]
+        for value in ('enable_tp_ubwc_flag_hint=1', 'enable_tp_ubwc_flag_hint=0'):
+            with self.subTest(value=value):
+                env = dict(PATH=os.environ['PATH'], DROIDDECK_BIONIC_KEEP='PATH', FD_DEV_FEATURES=value, OTHER='x')
+                result = subprocess.run(['sh', '-c', block + 'env\n'], env=env, text=True, capture_output=True, check=True)
+                lines = result.stdout.splitlines()
+                self.assertIn(f'FD_DEV_FEATURES={value}', lines)
+                self.assertNotIn('OTHER=x', lines)
 
 
 def lsteamclient(**env):
@@ -121,6 +209,51 @@ class SteamBridge(unittest.TestCase):
 
 DDC_NAMES = ('xinput1_1', 'xinput1_2', 'xinput1_3', 'xinput1_4', 'xinput9_1_0', 'xinputuap')
 DDC_DI_NAMES = ('dinput', 'dinput8')
+
+
+class StartFolder(unittest.TestCase):
+    def setUp(self):
+        self.root = Path(tempfile.mkdtemp(prefix='start folder ')).resolve()
+        self.addCleanup(shutil.rmtree, self.root)
+        self.game = self.root / 'root/Quantum Break'
+        self.exe = self.game / 'dx11/QuantumBreak.exe'
+        self.exe.parent.mkdir(parents=True)
+        self.tool, self.started = self.root / 'tool', self.root / 'started'
+        for folder in ('bionic', 'files/runtime', 'files/lib/wine', 'files/default_pfx/drive_c/windows'):
+            (self.tool / folder).mkdir(parents=True)
+        (self.tool / 'version').write_text('1 test')
+        linker = self.root / 'linker'
+        linker.write_text(f'#!/bin/sh\n[ "$2" = "$PROGRAM" ] && pwd -P >> {shlex.quote(str(self.started))}\nexit 0\n')
+        linker.chmod(0o755)
+        self.install(LAUNCH, 'bionic/launch.sh', {
+            'LINKER=/system/bin/linker64': f'LINKER={shlex.quote(str(linker))}; sleep() {{ :; }}',
+            'export PATH=/system/bin:/system/xbin': 'export PATH=/usr/bin:/bin'})
+        self.install(PROTON, 'proton', {'exec /system/bin/sh ': 'exec bash ',
+                                        '    export DROIDDECK_BIONIC_KEEP\n': '    export DROIDDECK_BIONIC_KEEP=PROGRAM\n'})
+
+    def install(self, source, name, changes):
+        text = source.read_text()
+        for old, new in changes.items():
+            self.assertEqual(1, text.count(old), old)
+            text = text.replace(old, new)
+        (self.tool / name).write_text(text)
+
+    def start(self, verb, program, android):
+        self.started.unlink(missing_ok=True)
+        env = {'PATH': '/usr/bin:/bin', 'HOME': str(self.root), 'DDNATV_ROOT': str(self.root), 'PROGRAM': android,
+               'DDNATV_BINDS': f'{self.root}:{self.root}', 'STEAM_COMPAT_DATA_PATH': '/compat'}
+        run = subprocess.run(['bash', str(self.tool / 'proton'), verb, program], cwd=self.game, env=env,
+                             capture_output=True, text=True, timeout=60)
+        log = self.root / 'compat/droiddeck-bionic.log'
+        self.assertTrue(self.started.exists(), run.stderr + (log.read_text() if log.exists() else ''))
+        return self.started.read_text().splitlines()
+
+    def test_a_program_starts_in_the_folder_the_launch_gave(self):
+        for verb, program, android in (('waitforexitandrun', '/root/Quantum Break/dx11/QuantumBreak.exe', str(self.exe)),
+                                       ('runinprefix', 'dx11/QuantumBreak.exe', str(self.exe)),
+                                       ('waitforexitandrun', 'X:\\Game.exe', 'X:\\Game.exe')):
+            with self.subTest(verb=verb, program=program):
+                self.assertEqual([str(self.game)], self.start(verb, program, android))
 
 
 class DirectController(unittest.TestCase):
@@ -491,6 +624,315 @@ class StorePaths(unittest.TestCase):
         with self.env():
             self.assertEqual('Z:\\data\\user\\0\\com.droiddeck.launcher\\files\\linuxfs\\tmp\\droiddeck-ea-1\\probe.bat',
                              store.windows_path('/tmp/droiddeck-ea-1/probe.bat'))
+
+
+class UserProfiles(unittest.TestCase):
+    """launch.sh's C:\\users\\xuser and C:\\users\\steamuser unification and safe merge."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.root = Path(self.tmp.name)
+        self.compat = self.root / 'compatdata/1145360'
+        self.pfx = self.compat / 'pfx'
+        self.users = self.pfx / 'drive_c/users'
+        self.users.mkdir(parents=True)
+
+    def _functions(self):
+        text = LAUNCH.read_text()
+        return text[text.index('chmod_dirs_writable() {'):text.index('prepare_prefix() {')]
+
+    def run_unify(self, shell='sh', check=True, busy=False, **env):
+        busy_stub = 'prefix_busy() { return 0; }\n' if busy else 'prefix_busy() { return 1; }\n'
+        script = busy_stub + self._functions() + '\nunify_user_profiles "$1"\n'
+        run_env = dict(os.environ, **env)
+        return subprocess.run([shell, '-c', script, 'launch.sh', str(self.pfx)],
+                              env=run_env, capture_output=True, text=True, check=check)
+
+    def write_file(self, path, content, mtime=None, mode=None):
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(content)
+        if mtime is not None:
+            os.utime(path, (mtime, mtime))
+        if mode is not None:
+            path.chmod(mode)
+        return path
+
+    def test_only_steamuser_creates_xuser_symlink(self):
+        (self.users / 'steamuser').mkdir()
+        self.run_unify()
+        xuser = self.users / 'xuser'
+        self.assertTrue(xuser.is_symlink())
+        self.assertEqual('steamuser', os.readlink(xuser))
+
+    def test_only_xuser_creates_steamuser_symlink(self):
+        (self.users / 'xuser').mkdir()
+        self.run_unify()
+        steamuser = self.users / 'steamuser'
+        self.assertTrue(steamuser.is_symlink())
+        self.assertEqual('xuser', os.readlink(steamuser))
+
+    def test_already_linked_is_idempotent_noop(self):
+        (self.users / 'steamuser').mkdir()
+        os.symlink('steamuser', self.users / 'xuser')
+        res = self.run_unify()
+        self.assertEqual('', res.stdout)
+        self.assertEqual('steamuser', os.readlink(self.users / 'xuser'))
+
+        (self.users / 'xuser').unlink()
+        (self.users / 'steamuser').rmdir()
+        (self.users / 'xuser').mkdir()
+        os.symlink('xuser', self.users / 'steamuser')
+        res = self.run_unify()
+        self.assertEqual('', res.stdout)
+        self.assertEqual('xuser', os.readlink(self.users / 'steamuser'))
+
+    def test_dangling_xuser_symlink_is_repaired(self):
+        (self.users / 'steamuser').mkdir()
+        os.symlink('nonexistent', self.users / 'xuser')
+        self.run_unify()
+        self.assertTrue((self.users / 'xuser').is_symlink())
+        self.assertEqual('steamuser', os.readlink(self.users / 'xuser'))
+
+    def test_both_real_dirs_preserves_newer_steamuser_cloud_saves(self):
+        for shell in ('sh', 'bash'):
+            with self.subTest(shell=shell):
+                shutil.rmtree(self.users)
+                self.users.mkdir(parents=True)
+                cloud_save = self.write_file(
+                    self.users / 'steamuser/Documents/Saved Games/Hades/Profile1.sav',
+                    'cloud-progress', mtime=1790000000)
+                self.write_file(
+                    self.users / 'xuser/Documents/Saved Games/Hades/Profile1.sav',
+                    'stale-feb-save', mtime=1770000000)
+
+                res = self.run_unify(shell=shell)
+                self.assertIn('merged xuser into steamuser', res.stdout)
+                self.assertTrue((self.users / 'xuser').is_symlink())
+                self.assertEqual('steamuser', os.readlink(self.users / 'xuser'))
+                self.assertEqual('cloud-progress', cloud_save.read_text())
+                self.assertEqual('cloud-progress',
+                                 (self.users / 'xuser/Documents/Saved Games/Hades/Profile1.sav').read_text())
+                self.assertEqual([], [p.name for p in self.users.iterdir() if p.name.startswith('.xuser.dd-merged.')])
+                # Running a second time is a silent no-op
+                self.assertEqual('', self.run_unify(shell=shell).stdout)
+
+    def test_both_real_dirs_merges_unique_hidden_spaced_empty_and_readonly(self):
+        (self.users / 'steamuser').mkdir()
+        self.write_file(
+            self.users / 'xuser/Documents/Saved Games/Hades II/Profile 1.sav',
+            'bionic-save', mtime=1785000000)
+        self.write_file(self.users / 'xuser/.hidden-config', 'dotfile')
+        self.write_file(self.users / 'xuser/..double-dot', 'doubledot')
+        self.write_file(self.users / 'xuser/readonly.ini', 'ro-data', mode=0o444)
+        (self.users / 'xuser/Empty Dir').mkdir(parents=True)
+
+        self.run_unify()
+        self.assertTrue((self.users / 'xuser').is_symlink())
+        self.assertEqual('steamuser', os.readlink(self.users / 'xuser'))
+        merged_save = self.users / 'steamuser/Documents/Saved Games/Hades II/Profile 1.sav'
+        self.assertEqual('bionic-save', merged_save.read_text())
+        self.assertEqual(1785000000, int(merged_save.stat().st_mtime))
+        self.assertEqual('dotfile', (self.users / 'steamuser/.hidden-config').read_text())
+        self.assertEqual('doubledot', (self.users / 'steamuser/..double-dot').read_text())
+        self.assertEqual('ro-data', (self.users / 'steamuser/readonly.ini').read_text())
+        self.assertTrue((self.users / 'steamuser/Empty Dir').is_dir())
+
+    def test_both_real_dirs_xuser_strictly_newer_wins_over_older_readonly(self):
+        self.write_file(
+            self.users / 'steamuser/Saved Games/Hades II/Profile1.sav',
+            'older-cloud', mtime=1780000000, mode=0o444)
+        self.write_file(
+            self.users / 'xuser/Saved Games/Hades II/Profile1.sav',
+            'newer-bionic', mtime=1790000000)
+
+        self.run_unify()
+        target = self.users / 'steamuser/Saved Games/Hades II/Profile1.sav'
+        self.assertEqual('newer-bionic', target.read_text())
+        self.assertEqual([], [p.name for p in target.parent.iterdir() if '.dd-merge.' in p.name])
+
+    def test_both_real_dirs_symlinks_inside_xuser_are_not_dereferenced(self):
+        outside = self.root / 'host_desktop'
+        outside.mkdir()
+        secret = self.write_file(outside / 'secret.txt', 'host-file')
+
+        (self.users / 'steamuser/Documents').mkdir(parents=True)
+        (self.users / 'xuser/Documents').mkdir(parents=True)
+        os.symlink(str(outside), self.users / 'xuser/Desktop')
+        os.symlink('Documents', self.users / 'xuser/My Documents')
+        # Existing symlink in steamuser must stay untouched even if xuser also has one
+        os.symlink(str(outside), self.users / 'steamuser/ExistingLink')
+        os.symlink('/nonexistent/other', self.users / 'xuser/ExistingLink')
+
+        self.run_unify()
+        desktop = self.users / 'steamuser/Desktop'
+        self.assertTrue(desktop.is_symlink())
+        self.assertEqual(str(outside), os.readlink(desktop))
+        my_docs = self.users / 'steamuser/My Documents'
+        self.assertTrue(my_docs.is_symlink())
+        self.assertEqual('Documents', os.readlink(my_docs))
+        self.assertEqual(str(outside), os.readlink(self.users / 'steamuser/ExistingLink'))
+        self.assertEqual('host-file', secret.read_text())
+
+    def test_failed_copy_leaves_xuser_intact_and_no_partial_files(self):
+        self.write_file(self.users / 'steamuser/keep.sav', 'steam-data', mtime=1780000000)
+        self.write_file(self.users / 'xuser/new.sav', 'bionic-data', mtime=1790000000)
+        stub = self.root / 'stub'
+        stub.mkdir()
+        (stub / 'cp').write_text('#!/bin/sh\nprintf partial > "$3"\nexit 1\n')
+        (stub / 'cp').chmod(0o755)
+
+        res = self.run_unify(check=False, PATH=f'{stub}:{os.environ["PATH"]}')
+        self.assertNotEqual(0, res.returncode)
+        self.assertIn('merge failed; keeping xuser', res.stdout)
+        self.assertFalse((self.users / 'xuser').is_symlink())
+        self.assertTrue((self.users / 'xuser').is_dir())
+        self.assertEqual('bionic-data', (self.users / 'xuser/new.sav').read_text())
+        self.assertEqual('steam-data', (self.users / 'steamuser/keep.sav').read_text())
+        self.assertEqual([], [p.name for p in (self.users / 'steamuser').iterdir() if '.dd-merge.' in p.name])
+
+    def test_type_collision_leaves_xuser_intact(self):
+        self.write_file(self.users / 'steamuser/conflict', 'file-in-steamuser')
+        self.write_file(self.users / 'xuser/conflict/nested.sav', 'dir-in-xuser')
+
+        res = self.run_unify(check=False)
+        self.assertNotEqual(0, res.returncode)
+        self.assertFalse((self.users / 'xuser').is_symlink())
+        self.assertEqual('dir-in-xuser', (self.users / 'xuser/conflict/nested.sav').read_text())
+        self.assertEqual('file-in-steamuser', (self.users / 'steamuser/conflict').read_text())
+
+    def test_destination_dir_symlink_into_xuser_aborts_safely(self):
+        save = self.write_file(
+            self.users / 'xuser/Documents/Saved Games/Hades/Profile1.sav',
+            'only-copy-in-xuser', mtime=1790000000)
+        (self.users / 'steamuser').mkdir(parents=True)
+        os.symlink('../xuser/Documents', self.users / 'steamuser/Documents')
+
+        res = self.run_unify(check=False)
+        self.assertNotEqual(0, res.returncode)
+        self.assertIn('merge failed; keeping xuser', res.stdout)
+        self.assertFalse((self.users / 'xuser').is_symlink())
+        self.assertTrue((self.users / 'xuser').is_dir())
+        self.assertEqual('only-copy-in-xuser', save.read_text())
+
+    def test_regular_file_colliding_with_live_destination_symlink_aborts_safely(self):
+        external_file = self.write_file(self.root / 'external.sav', 'older-external', mtime=1770000000)
+        external_dir = self.root / 'external_dir'
+        external_dir.mkdir()
+        cases = (
+            ('newer-file-vs-file-symlink', str(external_file)),
+            ('file-vs-dir-symlink', str(external_dir)),
+            ('file-vs-symlink-into-xuser', '../xuser/save.sav'),
+        )
+        for label, target in cases:
+            with self.subTest(case=label):
+                shutil.rmtree(self.users)
+                self.users.mkdir(parents=True)
+                (self.users / 'steamuser').mkdir()
+                save = self.write_file(self.users / 'xuser/save.sav', 'newer-bionic', mtime=1790000000)
+                os.symlink(target, self.users / 'steamuser/save.sav')
+
+                res = self.run_unify(check=False)
+                self.assertNotEqual(0, res.returncode)
+                self.assertIn('merge failed; keeping xuser', res.stdout)
+                self.assertFalse((self.users / 'xuser').is_symlink())
+                self.assertEqual('newer-bionic', save.read_text())
+                self.assertEqual('older-external', external_file.read_text())
+
+    def test_busy_prefix_defers_merge_until_idle(self):
+        cloud = self.write_file(self.users / 'steamuser/save.sav', 'cloud', mtime=1790000000)
+        bionic = self.write_file(self.users / 'xuser/local.sav', 'bionic', mtime=1785000000)
+
+        res = self.run_unify(busy=True)
+        self.assertEqual(0, res.returncode)
+        self.assertIn('deferring xuser -> steamuser merge', res.stdout)
+        self.assertFalse((self.users / 'xuser').is_symlink())
+        self.assertTrue((self.users / 'xuser').is_dir())
+        self.assertEqual('bionic', bionic.read_text())
+        self.assertFalse((self.users / 'steamuser/local.sav').exists())
+
+        res = self.run_unify(busy=False)
+        self.assertIn('merged xuser into steamuser', res.stdout)
+        self.assertTrue((self.users / 'xuser').is_symlink())
+        self.assertEqual('steamuser', os.readlink(self.users / 'xuser'))
+        self.assertEqual('cloud', cloud.read_text())
+        self.assertEqual('bionic', (self.users / 'steamuser/local.sav').read_text())
+
+    def test_unreadable_source_dir_aborts_keeping_xuser_intact(self):
+        if os.geteuid() == 0:
+            self.skipTest('root bypasses 0111 directory read permissions')
+        (self.users / 'steamuser').mkdir()
+        locked = self.users / 'xuser/Documents/Locked'
+        save = self.write_file(locked / 'Profile1.sav', 'hidden-by-0111', mtime=1790000000)
+        locked.chmod(0o111)
+        self.addCleanup(lambda: locked.exists() and locked.chmod(0o755))
+
+        res = self.run_unify(check=False)
+        locked.chmod(0o755)
+        self.assertNotEqual(0, res.returncode)
+        self.assertIn('merge failed; keeping xuser', res.stdout)
+        self.assertFalse((self.users / 'xuser').is_symlink())
+        self.assertEqual('hidden-by-0111', save.read_text())
+
+    def test_readonly_subdir_in_xuser_merges_and_cleans_backup_without_touching_symlink_target(self):
+        outside = self.root / 'ro_outside'
+        outside.mkdir()
+        outside_file = self.write_file(outside / 'keep.txt', 'untouched')
+        outside.chmod(0o555)
+        self.addCleanup(lambda: outside.exists() and outside.chmod(0o755))
+
+        (self.users / 'steamuser').mkdir()
+        ro_dir = self.users / 'xuser/ReadOnlyDir'
+        self.write_file(ro_dir / 'save.sav', 'from-ro-dir', mtime=1790000000)
+        os.symlink(str(outside), ro_dir / 'ExtLink')
+        ro_dir.chmod(0o555)
+        self.addCleanup(lambda: ro_dir.exists() and ro_dir.chmod(0o755))
+
+        res = self.run_unify()
+        self.assertIn('merged xuser into steamuser', res.stdout)
+        self.assertNotIn('leftover backup', res.stdout)
+        self.assertTrue((self.users / 'xuser').is_symlink())
+        self.assertEqual('steamuser', os.readlink(self.users / 'xuser'))
+        self.assertEqual('from-ro-dir', (self.users / 'steamuser/ReadOnlyDir/save.sav').read_text())
+        self.assertEqual([], [p.name for p in self.users.iterdir() if p.name.startswith('.xuser.dd-merged.')])
+        self.assertEqual(0o555, outside.stat().st_mode & 0o777)
+        self.assertEqual('untouched', outside_file.read_text())
+
+    def test_prefix_busy_matches_regex_metacharacters_literally(self):
+        text = LAUNCH.read_text()
+        fn = text[text.index('prefix_busy() {'):text.index('chmod_dirs_writable() {')]
+        compat = self.root / '[Steam]/1145360'
+        (compat / 'pfx').mkdir(parents=True)
+        holder = subprocess.Popen(
+            ['sleep', '10'],
+            env=dict(os.environ, WINEPREFIX=str(compat / 'pfx')),
+        )
+        try:
+            res = subprocess.run(
+                ['sh', '-c', fn + '\nprefix_busy\n'],
+                env=dict(os.environ, COMPAT=str(compat)),
+                capture_output=True, text=True, check=False,
+            )
+            self.assertEqual(0, res.returncode)
+        finally:
+            holder.terminate()
+            holder.wait()
+
+    def test_prepare_prefix_unifies_already_stamped_prefix(self):
+        text = LAUNCH.read_text()
+        block = text[text.index('drive_z() {'):text.index('programs_left() {')]
+        (self.pfx / '.droiddeck-bionic').write_text('r297\n')
+        (self.compat / 'version').write_text('r297\n')
+        self.write_file(self.users / 'steamuser/Saved Games/Hades II/Profile1.sav', 'cloud', mtime=1790000000)
+        self.write_file(self.users / 'xuser/Saved Games/Hades II/Profile1.sav', 'stale', mtime=1770000000)
+
+        script = block + '\nprepare_prefix\n'
+        subprocess.run(['sh', '-c', script],
+                       env=dict(os.environ, COMPAT=str(self.compat), VERSION='r297'),
+                       capture_output=True, text=True, check=True)
+        self.assertTrue((self.users / 'xuser').is_symlink())
+        self.assertEqual('steamuser', os.readlink(self.users / 'xuser'))
+        self.assertEqual('cloud', (self.users / 'steamuser/Saved Games/Hades II/Profile1.sav').read_text())
 
 
 if __name__ == '__main__':

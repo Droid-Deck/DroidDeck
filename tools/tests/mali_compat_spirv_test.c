@@ -278,6 +278,10 @@ void *map_remove(struct handle_map *map, uint64_t key)
     return NULL;
 }
 
+void depth_pipeline_record(struct device *dev, VkPipeline pipeline, const VkGraphicsPipelineCreateInfo *info)
+{
+}
+
 static void read_stage(const VkPipelineShaderStageCreateInfo *stage, const void *app_chain)
 {
     driver_calls++;

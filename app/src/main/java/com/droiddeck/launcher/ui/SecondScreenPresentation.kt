@@ -17,6 +17,7 @@ import android.widget.LinearLayout
 import androidx.activity.setViewTreeOnBackPressedDispatcherOwner
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.ExpandLess
+import androidx.compose.material.icons.outlined.Extension
 import androidx.compose.material.icons.outlined.LightMode
 import androidx.compose.material.icons.outlined.Tune
 import androidx.lifecycle.setViewTreeLifecycleOwner
@@ -27,7 +28,6 @@ import com.droiddeck.launcher.input.DeckPanel
 import com.droiddeck.launcher.input.DualScreen
 import com.droiddeck.launcher.input.KeyboardHost
 import com.droiddeck.launcher.input.PadBridge
-import com.droiddeck.launcher.wayland.WaylandCompositor
 import com.droiddeck.launcher.input.SecondScreenMode
 import com.droiddeck.launcher.SessionActivity
 import com.droiddeck.launcher.session.BottomDesktop
@@ -46,6 +46,7 @@ class SecondScreenPresentation(
     private val onMenu: (() -> Unit)? = null,
     private val menu: (@androidx.compose.runtime.Composable () -> Unit)? = null,
     private val onSwap: (() -> Unit)? = null,
+    private val onTouched: () -> Unit = {},
     private val onMenuTouched: () -> Unit = {},
     private val onDeckPanel: (DeckPanel) -> Unit = { SessionPrefs.setDeckPanel(sessionActivity, it) },
     private val picker: ((SecondScreenMode) -> ScreenPicker?)? = null,
@@ -277,6 +278,7 @@ class SecondScreenPresentation(
             }
             return true
         }
+        if (event.actionMasked == MotionEvent.ACTION_DOWN) onTouched()
         if (menuShown && event.actionMasked == MotionEvent.ACTION_DOWN) onMenuTouched()
         return super.dispatchTouchEvent(event)
     }
@@ -301,6 +303,7 @@ class SecondScreenPresentation(
 
     private fun light(state: BottomScreenLight) {
         screen = state
+        BottomScreenLight.current.value = state
         val level = when (state) {
             BottomScreenLight.ON -> BottomBrightness.level(context) ?: state.brightness
             BottomScreenLight.OFF -> state.brightness
@@ -391,7 +394,7 @@ class SecondScreenPresentation(
                 attachKeyboard()
             }
             SecondScreenMode.IN_GAME_STATS, SecondScreenMode.DOWNLOADS, SecondScreenMode.SCREENSHOTS,
-            SecondScreenMode.CHAT_VOICE, SecondScreenMode.GUIDES, SecondScreenMode.MIRROR,
+            SecondScreenMode.CHAT_VOICE, SecondScreenMode.GUIDES, SecondScreenMode.MIRROR, SecondScreenMode.COMPANION,
             SecondScreenMode.STEAM_QAM, SecondScreenMode.ART -> renderPanel(mode)
             SecondScreenMode.DESKTOP -> {
                 root.addView(BottomDesktopPanel(context, onClose, onMenu,
@@ -445,6 +448,11 @@ class SecondScreenPresentation(
                 MirrorOptions.open.value = !MirrorOptions.open.value
             }) + extras)
             SecondScreenMode.IN_GAME_STATS, SecondScreenMode.DOWNLOADS, SecondScreenMode.SCREENSHOTS,
+            SecondScreenMode.COMPANION -> model(listOf(BarExtra(context.getString(R.string.companion_packages), vector = Icons.Outlined.Extension,
+                active = CompanionUi.libraryOpen.value, tag = "bottom-companion-packages") {
+                brightnessOpen.value = false
+                CompanionUi.libraryOpen.value = !CompanionUi.libraryOpen.value
+            }) + extras)
             SecondScreenMode.CHAT_VOICE, SecondScreenMode.CUSTOM_CONTROLS, SecondScreenMode.GUIDES,
             SecondScreenMode.ART -> model(extras)
             SecondScreenMode.TERMINAL -> model(listOf(BarExtra(context.getString(R.string.drawer_keyboard), icon = R.drawable.ic_bottom_keyboard,
@@ -486,7 +494,7 @@ class SecondScreenPresentation(
                 handled
             },
             sendText = { text ->
-                WaylandCompositor.textInputCommit(text)
+                sessionActivity.sendImeText(text)
                 if (fieldKeyboard && text == "\r") root.post { closeFieldKeyboard() }
             },
         )
@@ -529,7 +537,12 @@ private fun PresentationWindows(content: @androidx.compose.runtime.Composable ()
 
 internal enum class BottomScreenLight(val brightness: Float) {
     ON(WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE),
-    OFF(WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_OFF),
+    OFF(WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_OFF);
+
+    companion object {
+        /** The bottom screen's light, so panels can drop live connections while it is off. */
+        val current = androidx.compose.runtime.mutableStateOf(ON)
+    }
 }
 
 /** Modes drawn with the bottom bar, which the pull tab can bring back. */
