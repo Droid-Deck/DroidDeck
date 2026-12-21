@@ -174,6 +174,19 @@ class GlassesVitureControlsTest {
         assertEquals(listOf(VitureSdk.CONTROL_NATIVE_DOF to 0f), device.controls)
     }
 
+    @Test fun acceptedNativeTrackingDoesNotRestartHostWhenReadbackFails() {
+        field("sink").set(null, Glasses.PoseSink { _, _, _, _, _ -> })
+        device.trackingEnabled = true
+        state.value = state.value.copy(tracking = true)
+        device.failDofRead = true
+        Glasses.setVitureControl(VitureSdk.CONTROL_NATIVE_DOF, 2f)
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(1))
+        assertEquals(2, state.value.viture!!.nativeDof)
+        assertFalse(settings.value.headTracking)
+        assertFalse(state.value.tracking)
+        assertEquals(listOf(false), device.trackingRequests)
+    }
+
     @Test fun acceptedHostTrackingSurvivesFailedDofReadback() {
         field("sink").set(null, Glasses.PoseSink { _, _, _, _, _ -> })
         device.nativeDof = 2f
@@ -185,7 +198,7 @@ class GlassesVitureControlsTest {
         shadowOf(Looper.getMainLooper()).idle()
 
         assertEquals(0f, device.nativeDof)
-        assertTrue(state.value.viture!!.nativeTracking)
+        assertFalse(state.value.viture!!.nativeTrackingKnown)
         assertTrue(settings.value.headTracking)
         val prefs = RuntimeEnvironment.getApplication().getSharedPreferences("glasses", Context.MODE_PRIVATE)
         assertTrue(prefs.getBoolean("headTracking", false))
@@ -553,7 +566,7 @@ class GlassesVitureControlsTest {
         assertTrue(device.controls.isEmpty())
     }
 
-    @Test fun failedRestoreDeletionRejectsExplicitOffAndHostTrackingUntilRetry() {
+    @Test fun failedRestoreDeletionRejectsExplicitTrackingChoicesUntilRetry() {
         reconnectAfterRejectedRestore("serial-a", "serial-a", refuse = true)
         settings.value = settings.value.copy(headTracking = false)
         val context = RuntimeEnvironment.getApplication()
@@ -576,6 +589,8 @@ class GlassesVitureControlsTest {
             }
         })
         device.controls.clear()
+        Glasses.setVitureControl(VitureSdk.CONTROL_NATIVE_DOF, 1f)
+        Glasses.setVitureNativeMode(false)
         Glasses.setVitureControl(VitureSdk.CONTROL_NATIVE_DOF, 0f)
         Glasses.setHeadTracking(true)
         shadowOf(Looper.getMainLooper()).idle()
@@ -590,6 +605,15 @@ class GlassesVitureControlsTest {
         assertTrue(settings.value.headTracking)
         reconnect("serial-a")
         assertTrue(device.controls.isEmpty())
+    }
+
+    @Test fun rejectedNativeChoiceRetainsPriorTrackingRestoreAcrossReconnect() {
+        reconnectAfterRejectedRestore("serial-a", "serial-a", refuse = true)
+        Glasses.setVitureControl(VitureSdk.CONTROL_NATIVE_DOF, 1f)
+        shadowOf(Looper.getMainLooper()).idle()
+        assertNotNull(state.value.viture!!.error)
+        reconnect("serial-a")
+        assertEquals(2f, device.nativeDof)
     }
 
     @Test fun interruptedVrRestoresOnlyTheOriginalGlassesAfterProcessRestart() {
@@ -706,6 +730,46 @@ class GlassesVitureControlsTest {
         Glasses.set3dForVr(false)
         shadowOf(Looper.getMainLooper()).idle()
         assertEquals(listOf(0x37, 0x33), device.controls.map { it.second.toInt() })
+        assertFalse(state.value.sbs)
+    }
+
+    @Test fun rejectedDisplaySelectionKeepsAutomaticStereoRestore() {
+        startUnconfirmedVrStereo()
+        device.displayResult = -7
+        Glasses.setVitureDisplayMode(0x33)
+        shadowOf(Looper.getMainLooper()).idle()
+        assertTrue(state.value.sbs)
+        assertNotNull(state.value.viture!!.error)
+        device.displayResult = 0
+        Glasses.setVrActive(false)
+        shadowOf(Looper.getMainLooper()).idle()
+        assertEquals(listOf(0x37, 0x33, 0x33), device.controls.map { it.second.toInt() })
+        assertFalse(state.value.sbs)
+    }
+
+    @Test fun rejectedManualToggleKeepsAutomaticStereoRestore() {
+        startUnconfirmedVrStereo()
+        device.displayResult = -7
+        Glasses.set3d(false)
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(350))
+        assertTrue(state.value.sbs)
+        device.displayResult = 0
+        Glasses.set3dForVr(false)
+        shadowOf(Looper.getMainLooper()).idle()
+        assertFalse(state.value.sbs)
+    }
+
+    @Test fun linkReopenBeforeStereoConfirmationKeepsAutomaticRestore() {
+        startUnconfirmedVrStereo()
+        Glasses::class.java.getDeclaredMethod("closeLink").apply { isAccessible = true }.invoke(Glasses)
+        device = RecordingDevice().apply { nativeDisplay = 0x37 }
+        field("link").set(null, device)
+        state.value = state.value.copy(connected = true)
+        finishInitialization()
+        assertTrue(state.value.sbs)
+        Glasses.setVrActive(false)
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(1))
+        assertEquals(listOf(VitureSdk.CONTROL_NATIVE_DISPLAY to 0x33.toFloat()), device.controls)
         assertFalse(state.value.sbs)
     }
 

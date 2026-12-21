@@ -53,8 +53,8 @@ internal class GlassesModeState(private val timeoutMs: Long) {
         restorePending = false
     }
 
-    fun stopVr(unconfirmedStereo: Boolean = false): Boolean {
-        if (vrOwned || unconfirmedStereo) {
+    fun stopVr(): Boolean {
+        if (vrOwned) {
             vrOwned = false
             restorePending = true
         }
