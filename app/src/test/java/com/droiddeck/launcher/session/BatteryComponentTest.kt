@@ -138,4 +138,39 @@ class BatteryComponentTest {
         assertEquals(sentinel, File(bat1, "manufacturer").lastModified())
         assertEquals(sentinel, File(vpower, "ac_status").lastModified())
     }
+
+    @Test fun failedUeventWriteRetriesOnNextUnchangedTick() {
+        val supplies = tmp.newFolder("power_supply")
+        val vpower = tmp.newFolder("vpower")
+        start(supplies, vpower, -2_000_000L, level = 50)
+        val bat1 = File(supplies, "BAT1")
+        val uevent = File(bat1, "uevent")
+        val initialUevent = uevent.readText()
+        assertTrue(initialUevent.contains("POWER_SUPPLY_CAPACITY=50\n"))
+
+        // Block uevent write by replacing it with a non-empty directory while capacity changes to 49.
+        assertTrue(uevent.delete())
+        assertTrue(uevent.mkdirs())
+        File(uevent, "blocker").writeText("x")
+        RuntimeEnvironment.getApplication().sendStickyBroadcast(Intent(Intent.ACTION_BATTERY_CHANGED).apply {
+            putExtra(BatteryManager.EXTRA_STATUS, BatteryManager.BATTERY_STATUS_DISCHARGING)
+            putExtra(BatteryManager.EXTRA_LEVEL, 49)
+            putExtra(BatteryManager.EXTRA_SCALE, 100)
+            putExtra(BatteryManager.EXTRA_VOLTAGE, 4000)
+        })
+        battery!!.write()
+        assertEquals("49", File(bat1, "capacity").readText().trim())
+
+        // Restore stale uevent file at old contents; next unchanged tick must still rewrite it.
+        assertTrue(uevent.deleteRecursively())
+        uevent.writeText(initialUevent)
+        battery!!.write()
+        assertTrue(uevent.readText().contains("POWER_SUPPLY_CAPACITY=49\n"))
+
+        // Once recovered, a further unchanged tick skips rewriting uevent.
+        val sentinel = 1_000_000_000L
+        assertTrue(uevent.setLastModified(sentinel))
+        battery!!.write()
+        assertEquals(sentinel, uevent.lastModified())
+    }
 }

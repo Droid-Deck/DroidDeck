@@ -15,12 +15,16 @@ class BatteryComponent(val dir: File, private val vpowerDir: File) : SessionPart
     private var lastDischarging: Boolean? = null
     private val writeLock = Any()
     private val lastWritten = HashMap<File, String>()
+    private var ueventDirty = true
     private val batDir = File(dir, "BAT1")
     private val modelName = android.os.Build.MODEL.replace(' ', '_')
     private val manufacturer = android.os.Build.MANUFACTURER.replace(' ', '_')
 
     override fun start() {
-        synchronized(writeLock) { lastWritten.clear() }
+        synchronized(writeLock) {
+            lastWritten.clear()
+            ueventDirty = true
+        }
         File(dir, "BAT0").deleteRecursively()
         running = true
         write()
@@ -37,7 +41,10 @@ class BatteryComponent(val dir: File, private val vpowerDir: File) : SessionPart
         running = false
         thread?.interrupt()
         thread = null
-        synchronized(writeLock) { lastWritten.clear() }
+        synchronized(writeLock) {
+            lastWritten.clear()
+            ueventDirty = true
+        }
         for (name in VPOWER_FILES) File(vpowerDir, name).delete()
     }
 
@@ -112,15 +119,15 @@ class BatteryComponent(val dir: File, private val vpowerDir: File) : SessionPart
                 "manufacturer" to manufacturer,
                 "scope" to "System",
             )
-            var batChanged = false
             for ((k, v) in attrs) {
-                if (put(File(batDir, k), v + "\n")) batChanged = true
+                if (put(File(batDir, k), v + "\n")) ueventDirty = true
             }
             val ueventFile = File(batDir, "uevent")
-            if (batChanged || !ueventFile.isFile) {
+            if (ueventDirty || !ueventFile.isFile) {
                 val uevent = StringBuilder("POWER_SUPPLY_NAME=BAT1\n")
                 for ((k, v) in attrs) uevent.append("POWER_SUPPLY_").append(k.uppercase()).append('=').append(v).append('\n')
                 put(ueventFile, uevent.toString())
+                ueventDirty = false
             }
             val plugged = (sticky?.getIntExtra(BatteryManager.EXTRA_PLUGGED, 0) ?: 0) != 0
             if (!vpowerDir.isDirectory) vpowerDir.mkdirs()
@@ -139,6 +146,7 @@ class BatteryComponent(val dir: File, private val vpowerDir: File) : SessionPart
 
     private fun put(target: File, text: String): Boolean {
         if (lastWritten[target] == text && target.isFile) return false
+        lastWritten.remove(target)
         val tmp = File(target.parentFile, "." + target.name + ".tmp")
         tmp.writeText(text)
         if (!tmp.renameTo(target)) { target.writeText(text); tmp.delete() }
