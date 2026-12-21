@@ -1483,17 +1483,86 @@ def steam_summary(response: dict) -> dict:
     }
 
 
-def steam(adb: str, serial: str, op: str) -> dict:
+def steam_call(adb: str, serial: str, op: str) -> dict:
     request = {"op": "status"} if op == "status" else {"op": "set", "mode": {"online": "off", "offline": "on", "auto": "auto"}[op]}
     response = checked(provider_call(adb, serial, "steam", request=request), "STEAM_FAILED")
     return {**response, **steam_summary(response)}
+
+
+def steam_account(response: dict) -> str:
+    name = response.get("account")
+    return hashlib.sha256(name.encode()).hexdigest()[:16] if name else ""
+
+
+def steam_offline(adb: str, serial: str, timeout: float = 30) -> dict:
+    """Set offline mode and wait for a running Steam to sign out."""
+    response = steam_call(adb, serial, "offline")
+    deadline = time.monotonic() + timeout
+    while response.get("steamRunning") and response["signedIn"]:
+        if time.monotonic() >= deadline:
+            raise ControlError("Steam is still signed in after switching to offline mode, so this device keeps its "
+                               "online claim. Retry `steam offline`, or `stop` the session.", "TIMEOUT")
+        time.sleep(2)
+        response = steam_call(adb, serial, "status")
+    return response
+
+
+def steam(adb: str, serial: str, op: str, wait: int = 0) -> dict:
+    if op == "status":
+        return steam_call(adb, serial, op)
+    if op == "offline":
+        response = steam_offline(adb, serial)
+        leases.guard(adb, serial, PACKAGE, "offline")
+        return response
+    before = steam_call(adb, serial, "status")
+    if op == "auto" and not before.get("steamRunning"):
+        return steam_call(adb, serial, op)
+    unchecked = leases.claim_online(adb, serial, PACKAGE, steam_account(before), wait)
+    try:
+        response = steam_call(adb, serial, op)
+    except ControlError:
+        leases.guard(adb, serial, PACKAGE, "offline")
+        raise
+    if unchecked:
+        response["warnings"].append("Could not ask these devices whether they are online: " + ", ".join(map(str, unchecked)))
+    return {**response, "onlineClaim": True}
+
+
+def defer_to_online(adb: str, serial: str) -> None:
+    """Refuse to bring Steam online here while another device holds the online claim."""
+    try:
+        status = steam_call(adb, serial, "status")
+    except ControlError:
+        status = {}
+    if status.get("offlineNow"):
+        return
+    held, _ = leases.online_elsewhere(adb, serial, steam_account(status))
+    if held:
+        raise leases.online_busy(held)
+
+
+def release(adb: str, serial: str) -> dict:
+    result = {"ok": True}
+    key = hashlib.sha256(os.getenv("DD_LEASE", "").encode()).hexdigest()
+    if (leases.snapshot(adb, serial)[1].get("online") or {}).get("id") == key:
+        try:
+            steam_offline(adb, serial)
+            leases.guard(adb, serial, PACKAGE, "offline")
+            result["steamOffline"] = True
+        except ControlError as exc:
+            result["steamOffline"] = False
+            result["warnings"] = [f"{exc} Other devices keep deferring to this one until its session ends."]
+    result["reservation"] = leases.guard(adb, serial, PACKAGE, "release")
+    return result
 
 
 def execute(args: argparse.Namespace, adb: str, serial: str) -> dict:
     command = args.command
     if command == "reservation":
         return {"ok": True, "reservation": leases.public(*leases.snapshot(adb, serial)[1:])}
-    if command in ("release", "hold", "hide"):
+    if command == "release":
+        return release(adb, serial)
+    if command in ("hold", "hide"):
         status = leases.guard(adb, serial, PACKAGE, command, getattr(args, "minutes", 0) * 60)
         return {"ok": True, "reservation": status}
     if command == 'xr-frame':
@@ -1523,6 +1592,8 @@ def execute(args: argparse.Namespace, adb: str, serial: str) -> dict:
             if current.get("running") and current.get("mode") == wanted and current.get("phase") not in {"STOPPING", "FAILED"}:
                 state = wait_for_phase(adb, serial, "READY", args.timeout) if args.wait else get_state(adb, serial)
                 return add_serial(dict(state, reused=True), serial)
+        if args.mode == "steam":
+            defer_to_online(adb, serial)
         started = start_session(adb, serial, request)
         if args.wait:
             return add_serial(wait_for_phase(adb, serial, "READY", args.timeout), serial)
@@ -1581,11 +1652,13 @@ def execute(args: argparse.Namespace, adb: str, serial: str) -> dict:
         return add_serial(wait_for_artifacts(adb, serial, state, args.artifact_timeout), serial)
 
     if command == "resume":
+        defer_to_online(adb, serial)
         return add_serial(checked(provider_call(adb, serial, "resume"), "RESUME_FAILED"), serial)
 
     if command == "launch":
         if (args.app_id is None) == (args.game is None):
             raise ControlError("launch takes a Steam app id or --game, not both", "INVALID_ARGUMENTS")
+        defer_to_online(adb, serial)
         if args.game is not None:
             game = find_game(adb, serial, args.game)
             open_game_link(adb, serial, game["id"])
@@ -1736,7 +1809,7 @@ def execute(args: argparse.Namespace, adb: str, serial: str) -> dict:
         return add_serial(setting_control(adb, serial, args.label, args.tag, value, not args.here), serial)
 
     if command == "steam":
-        return add_serial(steam(adb, serial, args.steam_op or "status"), serial)
+        return add_serial(steam(adb, serial, args.steam_op or "status", args.wait), serial)
 
     if command == "ui":
         if args.ui_op != "dump" and not args.tag and not args.match:
@@ -2236,6 +2309,8 @@ def build_parser() -> argparse.ArgumentParser:
 
     steam_cmd = commands.add_parser("steam", help="Steam offline mode, sign-in and cloud sync from Steam's logs (debugging tools)")
     steam_cmd.add_argument("steam_op", nargs="?", choices=["status", "online", "offline", "auto"], default="status")
+    steam_cmd.add_argument("--wait", type=int, default=0,
+                           help="with online: seconds to wait for another device to give up the online claim")
 
     profile = commands.add_parser("proot-profile", help="profile PRoot syscall handlers in the next session, or rank a saved log")
     profile_ops = profile.add_subparsers(dest="profile_op", required=True)

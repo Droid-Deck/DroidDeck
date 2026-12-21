@@ -24,6 +24,10 @@ class LeaseError(DeviceResolutionError):
     code = "DEVICE_RESERVED"
 
 
+class OnlineBusy(LeaseError):
+    code = "ONLINE_ELSEWHERE"
+
+
 class UnconfirmedClaim(DeviceResolutionError):
     code = "RESERVATION_UNCONFIRMED"
 
@@ -92,6 +96,8 @@ def snapshot(adb, serial):
         apply_control(state, now, int(suffix[0].split(":")[1]), suffix[1])
     elif state.get("lease", {}).get("generation"):
         state.pop("lease")  # Personal policy removed, e.g. app data was cleared.
+    if not online_claim(state) or state["online"].get("pending", now + 1) <= now:
+        state.pop("online", None)
     return revision, state, now, int(wall)
 
 
@@ -115,6 +121,14 @@ def apply_control(state, now, boot, raw):
         else:
             state.pop("lease", None)
             state["_personal"] = {"blocked": bool(control.get("blocked")), "until": until}
+
+
+def online_claim(state):
+    """The claim outlives its lease while a session runs: Steam stays signed in until that ends."""
+    claim = state.get("online")
+    if claim and (claim["id"] == state.get("lease", {}).get("id") or state.get("workers")):
+        return claim
+    return None
 
 
 def encode(data):
@@ -195,6 +209,10 @@ if [ "$(if [ -f {CONTROL} ]; then cat {CONTROL}; fi)" != {expected} ]; then echo
 def public(state, now, wall):
     lease = state.get("lease")
     result = {"status": "available", "waiting": [q["owner"] for q in state["queue"]]}
+    online = online_claim(state)
+    if online:
+        result["online"] = {k: online[k] for k in ("owner", "purpose", "since")}
+        result["online"]["leaseEnded"] = online["id"] != (lease or {}).get("id")
     if "_personal" in state:
         hold = state["_personal"]
         result.update(status="human", human=True, owner="Personal use", agentsDisabled=hold["blocked"])
@@ -213,7 +231,7 @@ def public(state, now, wall):
     return result
 
 
-def change(state, now, wall, key, action, *, info=None, seconds=900, queue=False, adopt=False):
+def change(state, now, wall, key, action, *, info=None, seconds=900, queue=False, adopt=False, account=""):
     lease = state.get("lease")
     line = state["queue"]
     if action == "cancel":
@@ -244,6 +262,17 @@ def change(state, now, wall, key, action, *, info=None, seconds=900, queue=False
         # The original lease must cover dispatch and the command even if a handoff stops renewal.
         if lease["until"] - now < seconds + 20:
             raise LeaseError("Reservation ending soon. Use hold before starting new work.")
+    elif action == "online":
+        if state.get("_requested"):
+            raise LeaseError("Device handoff requested. Release instead of going online.")
+        state["online"] = {"id": key, "owner": lease["owner"], "purpose": lease.get("purpose", ""),
+                           "since": wall, "account": account, "pending": now + 60}
+    elif action == "confirm-online":
+        if state.get("online", {}).get("id") != key:
+            raise LeaseError("The online claim expired before it was confirmed. Retry.")
+        state["online"].pop("pending", None)
+    elif action == "offline":
+        state.pop("online", None)
     elif action == "release":
         state.pop("lease")
         state["releasedWorkers"] = list(state.get("workers", []))
@@ -307,6 +336,60 @@ def probe(adb, group):
 def fleet(adb):
     with concurrent.futures.ThreadPoolExecutor(max_workers=6) as pool:
         return list(pool.map(lambda group: probe(adb, group), devices(adb)))
+
+
+def online_elsewhere(adb, serial, account=""):
+    """Online claims on the other connected devices, and the devices that could not be asked."""
+    def ask(group):
+        for transport in group["transports"] * 2:
+            try:
+                _, state, now, wall = snapshot(adb, transport)
+                return online_claim(state), dict(public(state, now, wall).get("online", {}), device=group.get("model"))
+            except (DeviceResolutionError, ValueError, IndexError):
+                pass
+        return None, None
+
+    others = [g for g in devices(adb) if serial not in g["transports"]]
+    if not others:
+        return [], []
+    with concurrent.futures.ThreadPoolExecutor(max_workers=6) as pool:
+        answers = list(pool.map(ask, others))
+    held = [shown for claim, shown in answers
+            if claim and not (account and claim.get("account") and claim["account"] != account)]
+    return held, [g.get("model") for g, (_, shown) in zip(others, answers) if shown is None]
+
+
+def online_busy(held):
+    claim = held[0]
+    ended = ", lease ended but its session still runs" if claim["leaseEnded"] else ""
+    return OnlineBusy(f"{claim['device']} is the online device ({claim['owner']}: {claim['purpose']}{ended}). "
+                      "Steam allows one device in a game per account, so stay offline until it is done: "
+                      "`droiddeckctl steam offline`, or wait with `steam online --wait SECONDS`.")
+
+
+def claim_online(adb, serial, package, account="", wait=0):
+    """Claim, look again, then confirm. Two devices claiming at once both see the other and both step back.
+
+    An unconfirmed claim expires, so losing the connection halfway does not leave one behind.
+    """
+    key = hashlib.sha256(os.getenv("DD_LEASE", "").encode()).hexdigest()
+    current = snapshot(adb, serial)[1].get("online", {})
+    if current.get("id") == key and "pending" not in current:
+        return []
+    deadline = time.monotonic() + wait
+    while True:
+        held, _ = online_elsewhere(adb, serial, account)
+        if not held:
+            guard(adb, serial, package, "online", account=account)
+            held, unchecked = online_elsewhere(adb, serial, account)
+            if not held:
+                guard(adb, serial, package, "confirm-online")
+                return unchecked
+            guard(adb, serial, package, "offline")
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            raise online_busy(held)
+        time.sleep(min(remaining, random.uniform(4, 9)))
 
 
 def matches(group, args):
@@ -396,8 +479,8 @@ def add_commands(commands):
     commands.add_parser("adb", help="run device adb under lease").add_argument("arguments", nargs=argparse.REMAINDER)
 
 
-def guard(adb, serial, package, action="touch", seconds=900):
-    return update(adb, serial, package, os.getenv("DD_LEASE", ""), action, seconds=seconds)
+def guard(adb, serial, package, action="touch", seconds=900, **options):
+    return update(adb, serial, package, os.getenv("DD_LEASE", ""), action, seconds=seconds, **options)
 
 
 def bounded_shell(adb, serial, command, seconds, *, capture=False):

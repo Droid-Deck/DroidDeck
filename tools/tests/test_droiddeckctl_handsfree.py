@@ -152,10 +152,76 @@ class SteamSummaryTest(unittest.TestCase):
 
     def test_modes_map_to_offline_mode(self):
         provider = FakeProvider({"steam": lambda request: {"ok": True, "request": request}})
-        with unittest.mock.patch.object(ctl, "provider_call", provider):
+        leases = unittest.mock.patch.multiple(ctl.leases, claim_online=lambda *_: [], guard=lambda *_: None)
+        with leases, unittest.mock.patch.object(ctl, "provider_call", provider):
             self.assertEqual(ctl.steam("adb", "s", "online")["request"], {"op": "set", "mode": "off"})
             self.assertEqual(ctl.steam("adb", "s", "offline")["request"], {"op": "set", "mode": "on"})
             self.assertEqual(ctl.steam("adb", "s", "status")["request"], {"op": "status"})
+
+
+class OnlineDeviceTest(unittest.TestCase):
+    CLAIM = {"device": "FIT", "owner": "agent", "purpose": "Demo", "leaseEnded": False}
+
+    def setUp(self):
+        self.status = {"ok": True, "steamRunning": True, "offlineNow": False, "account": "someone",
+                       "connectionLog": ["[2026-12-09 08:38:18] [Logged On, 4, 15] [U:1:1] x"]}
+        self.requests = []
+        self.held = []
+        self.guard = unittest.mock.Mock(return_value={"status": "available"})
+        self.claim = unittest.mock.Mock(return_value=[])
+        for owner, name, value in ((ctl, "provider_call", self.provider), (ctl.leases, "guard", self.guard),
+                                   (ctl.leases, "claim_online", self.claim), (ctl.time, "sleep", lambda _: None),
+                                   (ctl.leases, "online_elsewhere", lambda *_: (self.held, []))):
+            patcher = unittest.mock.patch.object(owner, name, value)
+            patcher.start()
+            self.addCleanup(patcher.stop)
+
+    def provider(self, adb, serial, method, request=None, **_):
+        self.requests.append(request.get("mode", request["op"]))
+        return dict(self.status)
+
+    def actions(self):
+        return [call.args[3] for call in self.guard.call_args_list]
+
+    def test_online_claims_before_it_switches(self):
+        self.claim.side_effect = ctl.leases.online_busy([self.CLAIM])
+        with self.assertRaisesRegex(ctl.leases.OnlineBusy, "FIT is the online device"):
+            ctl.steam("adb", "s", "online")
+        self.assertEqual(["status"], self.requests)
+
+    def test_auto_claims_only_when_steam_runs(self):
+        ctl.steam("adb", "s", "auto")
+        self.claim.assert_called_once()
+        self.status["steamRunning"] = False
+        ctl.steam("adb", "s", "auto")
+        self.claim.assert_called_once()
+
+    def test_offline_keeps_the_claim_until_steam_signs_out(self):
+        with unittest.mock.patch.object(ctl.time, "monotonic", side_effect=itertools.count(0, 20)):
+            with self.assertRaisesRegex(ctl.ControlError, "still signed in"):
+                ctl.steam("adb", "s", "offline")
+        self.assertEqual([], self.actions())
+        self.status["connectionLog"] = ["[2026-12-09 08:39:18] [Logged Off, 4, 0] [U:1:1] x"]
+        ctl.steam("adb", "s", "offline")
+        self.assertEqual(["offline"], self.actions())
+
+    def test_going_online_is_refused_only_while_another_device_holds_the_claim(self):
+        ctl.defer_to_online("adb", "s")
+        self.held = [self.CLAIM]
+        with self.assertRaises(ctl.leases.OnlineBusy):
+            ctl.defer_to_online("adb", "s")
+        self.status["offlineNow"] = True
+        ctl.defer_to_online("adb", "s")
+
+    def test_release_takes_the_online_device_offline_first(self):
+        self.status["steamRunning"] = False
+        for holder, expected in (("other", ["release"]), ("mine", ["offline", "release"])):
+            self.guard.reset_mock()
+            state = {"online": {"id": ctl.hashlib.sha256(holder.encode()).hexdigest()}}
+            with unittest.mock.patch.object(ctl.leases, "snapshot", return_value=("rev", state, 1, 1)):
+                with unittest.mock.patch.dict(ctl.os.environ, DD_LEASE="mine"):
+                    self.assertTrue(ctl.release("adb", "s")["ok"])
+            self.assertEqual(expected, self.actions())
 
 
 DUMP = {"ok": True, "windows": [

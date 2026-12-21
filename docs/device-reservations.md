@@ -61,4 +61,22 @@ If acquisition returns `RESERVATION_UNCONFIRMED`, keep the returned `lease` and 
 - `adb shell ...` through droiddeckctl checks ownership. Direct ADB, old scripts, manual input and already-running commands cannot be fenced by this cooperative protocol. Use it on trusted development devices. Check for existing human activity before interrupting a game. Read-only fleet inspection, display enumeration, screenshots and thermal sampling need no lease. Even app state queries can launch the app, so reserve first.
 - `hide --minutes 5` hides the watermark temporarily without changing the stored setting or ownership. Allow the overlay to refresh and check the capture. Older builds lack the countdown. App updates preserve ownership independently of the UI.
 
+## One online device
+
+Steam runs a game on one signed-in device per account. A second one gets the "playing on another device" prompt, and accepting it ends the first device's game. Test devices that share an account stay offline, and the one that needs to be online claims it:
+
+```sh
+"$ctl" steam online --wait 600 || exit 1   # claim it, waiting for the current online device to finish
+"$ctl" launch 4474710 --wait
+"$ctl" steam offline                       # sign out, then give the claim up
+```
+
+- The claim is part of your reservation, so reserve the device first. `devices` and `reservation` show it as `online`, with its owner, purpose and start.
+- While another device holds the claim, `steam online`, `start steam`, `launch` and `resume` stop with `ONLINE_ELSEWHERE` on a device that would sign in. Offline devices are not affected. Offline mode `auto` signs in whenever there is a network, so use `steam offline` on devices that do not need Steam's servers.
+- `steam auto` claims too when Steam is running.
+- `steam offline` waits until Steam has signed out and keeps the claim if it has not. `release` does the same first, and leaves the device in offline mode. If the lease expires instead, other devices defer until that device's session ends, shown as `leaseEnded`.
+- Two devices that claim at the same moment both step back. `--wait` retries at random intervals. A claim interrupted halfway expires after a minute.
+- Devices signed in to different accounts do not block each other. A device that cannot be reached cannot be asked: `steam online` names it in `warnings`.
+- Steam's own interface, direct ADB and tools from before this change are not checked. Never accept the "playing on another device" prompt.
+
 The lease and bounded queue are in `/data/local/tmp/droiddeck-reservations/state`. Android flock protects a revision check and atomic rename. The build watermark consumes a separate best-effort display copy in app external files. It never grants access. Device uptime and boot ID decide expiry independently of host clocks.
