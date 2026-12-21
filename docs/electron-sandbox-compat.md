@@ -26,8 +26,9 @@ condition still holds, a dialog offers the following choices.
 - **Allow retries until this launcher file changes** remembers approval for
   the executable when launched without arguments. File, URL and other arguments
   always require a fresh decision. The helper checks the launcher path and file
-  metadata, so changes inside a bundle behind an unchanged wrapper may go
-  undetected. Run `droiddeck-electron-compat ask` again to forget all approvals.
+  metadata immediately before handing the original path to the guest loader.
+  This detects ordinary updates, but cannot guard against concurrent changes
+  after the check or updates inside a bundle behind an unchanged wrapper.
 
 The existing `droiddeck-electron-compat enable` command opts into automatic
 retries for all matching applications without a prompt. Both modes retry

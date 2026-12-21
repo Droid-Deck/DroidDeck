@@ -122,21 +122,21 @@ def confirm_retry(argv, stamp):
 
 
 def approved_exec(argv, stamp, retry_as):
-    # Keep the same launcher open through droiddeck-user and the native guest's exec hook.
+    # The guest loader recognizes guest paths. Scripts also locate siblings relative to $0.
     executable = shutil.which(argv[0])
-    if not executable:
+    if not stamp or not executable:
         return
+    target = os.path.abspath(executable)
     try:
-        fd = os.open(executable, os.O_PATH)
+        fd = os.open(target, os.O_PATH | os.O_CLOEXEC)
     except OSError:
         return
     try:
-        target = f"/proc/self/fd/{fd}"
-        if not os.access(target, os.X_OK) or identity(argv, fd) != stamp or identity(argv) != stamp:
-            return
         env = retry_env()
         command = [*retry_as, target, "--no-sandbox", *argv[1:]]
-        os.set_inheritable(fd, True)
+        # Check both the open file and the exact path used below, after all retry setup.
+        if policy()[0] != "ask" or identity([target], fd) != stamp or identity([target]) != stamp:
+            return
         os.execve(command[0], command, env)
     finally:
         os.close(fd)

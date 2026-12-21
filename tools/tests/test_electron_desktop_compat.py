@@ -197,20 +197,41 @@ class ElectronCompatibility(unittest.TestCase):
             self.assertEqual("/usr/bin/kdialog", run.call_args.args[0][0])
             self.assertEqual("/usr/bin:/bin", run.call_args.kwargs["env"]["PATH"])
 
-    def test_retry_exec_uses_the_approved_file_through_rename(self):
+    def test_packaged_script_can_find_its_sibling_on_retry(self):
+        self.prefer_prompt()
+        backend = self.app.with_name("backend")
+        self.app.rename(backend)
+        self.app.write_text('#!/bin/sh\nexec "$(dirname "$0")/backend" "$@"\n')
+        self.app.chmod(0o755)
+        code, rows = self.launches(["file:///a b"], ANSWER="0", CHOICE="once")
+        self.assertEqual(code, 0)
+        self.assertEqual([r[0] for r in rows], [["file:///a b"], ["--no-sandbox", "file:///a b"]])
+
+    def test_approved_program_uses_guest_path_and_regular_user_when_requested(self):
+        self.prefer_prompt()
+        argv = ["true"]
+        with patch.dict(os.environ, self.env), patch.object(os, "execve") as execute:
+            os.environ["PATH"] = "/usr/bin:/bin"
+            for prefix in ([], ["/usr/local/bin/droiddeck-user"]):
+                COMPAT["approved_exec"](argv, COMPAT["identity"](argv), prefix)
+                target, args, env = execute.call_args.args
+                self.assertEqual(target, prefix[0] if prefix else "/usr/bin/true")
+                self.assertEqual(args, [*prefix, "/usr/bin/true", "--no-sandbox"])
+                self.assertEqual(env["DDNATV_ROOT"], self.env["DDNATV_ROOT"])
+
+    def test_update_during_retry_preparation_aborts_before_guest_exec(self):
         argv = [str(self.app)]
         stamp = COMPAT["identity"](argv)
-        inode = self.app.stat().st_ino
-        def replace_before_exec(command, args, env):
+        def replace_before_exec():
             self.app.rename(self.app.with_name("previous"))
             self.app.write_text("replacement")
             self.app.chmod(0o755)
-            self.assertEqual(inode, os.stat(args[1]).st_ino)
-            self.assertEqual(["--no-sandbox"], args[2:])
-        with patch.dict(os.environ, self.env), patch.object(os, "execve", side_effect=replace_before_exec) as start:
+            return os.environ.copy()
+        self.prefer_prompt()
+        with patch.dict(os.environ, self.env), patch.object(os, "execve") as start, \
+                patch.dict(COMPAT["approved_exec"].__globals__, retry_env=replace_before_exec):
             COMPAT["approved_exec"](argv, stamp, ["/usr/local/bin/droiddeck-user"])
-            COMPAT["approved_exec"](argv, stamp, ["/usr/local/bin/droiddeck-user"])
-            start.assert_called_once()
+            start.assert_not_called()
 
     def test_interrupted_first_setup_does_not_leave_an_empty_preference(self):
         self.cfg.unlink()
