@@ -2626,6 +2626,7 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
         queuedLaunchRunner.destroy()
         triggerKeys.cancel()
         launchCoordinator.cancelAll()
+        com.droiddeck.launcher.store.UserAppsState.dropMigrationAsk(this)
         cancelCompatLaunch()
         updates.unregister()
         frost.stop()

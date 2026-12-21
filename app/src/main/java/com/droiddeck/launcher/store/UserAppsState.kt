@@ -33,6 +33,8 @@ object UserAppsState {
         private set
     var migrationAsk by mutableStateOf<Pair<UserApps.App, () -> Unit>?>(null)
         private set
+    // the activity whose launch [migrationAsk] continues
+    private var askOwner: Any? = null
     private var listing = 0
     private val migrationAsked = mutableSetOf<String>()
 
@@ -64,12 +66,22 @@ object UserAppsState {
         if (workingKey == target.key) return
         // a migration unpacks the app again, which a running session may still be loading files from
         if (!target.migratable || target.migrateAsked || SessionState.running || !migrationAsked.add(target.key)) return launch()
+        askOwner = context
         migrationAsk = target to launch
+    }
+
+    /** [owner] is going away with the launch the question would continue: it is asked again at the next launch. */
+    fun dropMigrationAsk(owner: Any) {
+        if (askOwner !== owner) return
+        migrationAsk?.let { migrationAsked.remove(it.first.key) }
+        migrationAsk = null
+        askOwner = null
     }
 
     fun answerMigration(context: Context, migrate: Boolean) {
         val (target, launch) = migrationAsk ?: return
         migrationAsk = null
+        askOwner = null
         if (migrate && (working != null || SessionState.running)) {
             // asked again at the next launch
             migrationAsked.remove(target.key)
