@@ -88,6 +88,7 @@ class WowChat(
     fun choose(mode: String?) {
         SessionPrefs.setWowChatInput(context, mode)
         remembered = SessionPrefs.wowChatInput(context)
+        if (mode == SessionPrefs.WOW_CHAT_GAME) finish()
     }
 
     fun dismissChoice() {

@@ -61,6 +61,17 @@ class WowChatModeTest {
         assertTrue(chat.takesGameField)
     }
 
+    @Test fun switchingToTheGameClosesAnOpenTextBoxWithoutClosingTheGameChat() {
+        SessionPrefs.setWowChatInput(context, SessionPrefs.WOW_CHAT_KEYBOARD)
+        val chat = chat()
+        chat.chatOpened()
+        assertNotNull(chat.request)
+        chat.choose(SessionPrefs.WOW_CHAT_GAME)
+        assertNull(chat.request)
+        assertEquals(0, cancels)
+        assertFalse(chat.takesGameField)
+    }
+
     @Test fun theAndroidKeyboardModeStillOpensTheTextBox() {
         SessionPrefs.setWowChatInput(context, SessionPrefs.WOW_CHAT_KEYBOARD)
         val chat = chat()
