@@ -940,10 +940,25 @@ object ComponentsManager {
     /** Runs the swaps that waited for a game to close. Cheap when nothing is queued. */
     fun applyQueued(context: Context): List<String> = applyQueued(context) { runtimeManaged(context, it) }
 
-    internal fun applyQueued(context: Context, managed: (String) -> Boolean): List<String> =
-        ComponentUpdater.withRejectedDxvkNightlies(context) { rejected ->
+    internal fun applyQueued(context: Context, managed: (String) -> Boolean): List<String> {
+        val uncoordinated = synchronized(lock) {
+            val queued = loadState(context).optJSONObject("queued")
+            if (queued == null || queued.length() == 0) return@synchronized emptyList<String>()
+            val needsRejectedNightlies = queued.keys().asSequence().any { pid ->
+                val comps = queued.optJSONObject(pid) ?: return@any false
+                comps.keys().asSequence().any { comp ->
+                    val entry = comps.optJSONObject(comp) ?: return@any false
+                    comp == "dxvk" && entry.optBoolean("auto") &&
+                        entry.optString("kind") == "package" && entry.optString("file").startsWith("DD-dxvk-")
+                }
+            }
+            if (needsRejectedNightlies) null else applyQueuedLocked(context, managed, emptySet())
+        }
+        if (uncoordinated != null) return uncoordinated
+        return ComponentUpdater.withRejectedDxvkNightlies(context) { rejected ->
             applyQueuedLocked(context, managed, rejected)
         }
+    }
 
     private fun applyQueuedLocked(
         context: Context, managed: (String) -> Boolean, rejectedNightlies: Set<String>,
