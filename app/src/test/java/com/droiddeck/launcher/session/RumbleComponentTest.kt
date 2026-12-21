@@ -374,6 +374,22 @@ class RumbleComponentTest {
         assertEquals("a slot whose renewal failed was replayed", before, external.played.size)
     }
 
+    @Test fun aFailedTimedUpdateKeepsTheEffectStillPlayingWhenAnotherSlotStops() {
+        val external = FakeMotors()
+        rumble.controllerMotors = { id -> if (id == SECOND_PAD_ID) external else null }
+        activeController(PAD_ID, slot = 0)
+        activeController(SECOND_PAD_ID, slot = 1)
+        effect(strong = 20000, weak = 500, slot = 1, ms = 3000)
+        effect(strong = 40000, weak = 1000, slot = 0, ms = 3000)
+        effect(strong = 30000, weak = 1000, slot = 0, ms = 3000)
+        external.failing = true
+        idle(RumbleComponent.MIN_GAP_MS + 10)
+        external.failing = false
+        effect(strong = 0, weak = 0, slot = 1)
+        assertTrue(external.vibrating)
+        assertEquals(40000, external.played.last().first)
+    }
+
     @Test fun aShorterEffectOnASharedControllerDoesNotCutTheLongerSlotShort() {
         val external = FakeMotors()
         rumble.controllerMotors = { id -> if (id == SECOND_PAD_ID) external else null }

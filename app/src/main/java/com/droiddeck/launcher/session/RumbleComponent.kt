@@ -156,7 +156,7 @@ class RumbleComponent : SessionPart() {
             }
         } catch (e: Exception) {
             Log.w(TAG, "rumble: ${target.name}: $e")
-            if (keepalive) effect.lapse()
+            if (keepalive && effect.hold) effect.lapse()
         }
     }
 
