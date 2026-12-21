@@ -444,6 +444,7 @@ static i64 with_execve(const struct gosys_hdr *h, u32 *held, i64 a0, i64 a1, i64
 #define PH_TMP SLOT_ENV           // 4K
 #define PH_LINE (SLOT_ENV + 4096) // 12K, to the slot's end
 #define E_PERM 1
+#define E_NOENT 2
 #define E_IO 5
 #define E_ACCES 13
 #define E_EXIST 17
@@ -465,6 +466,11 @@ static i64 with_execve(const struct gosys_hdr *h, u32 *held, i64 a0, i64 a1, i64
 #define O_NONBLOCK_ 04000
 #define O_DIRECTORY_ 040000
 #define O_CLOEXEC_ 02000000
+#define O_PATH_ 010000000
+#define O_TMPFILE_ (020000000 | O_DIRECTORY_)
+#define O_NOFOLLOW_ 0100000
+// the kernel's VALID_OPEN_FLAGS on AArch64
+#define O_VALID_ 037777703u
 #define AT_REMOVEDIR_ 0x200
 #define AT_SYMLINK_NOFOLLOW_ 0x100
 #define RENAME_NOREPLACE_ 1u
@@ -670,21 +676,63 @@ static u64 ph_put_path(const struct ph_state *st, char *line, u64 n, const char 
 }
 
 static u32 ph_mode_of(const u64 *sb);
+static void ph_list(struct ph_state *st, char *line, const char *dir);
+
+// The flag and mode rules of the kernel's build_open_flags for openat2 (hook/files.c openat2_how_valid)
+static int ph_how_valid(u64 flags, u64 mode) {
+    if (flags & ~(u64)O_VALID_) return 0;
+    if (mode & ~07777ull) return 0;
+    if (mode && !(flags & (O_CREAT_ | O_TMPFILE_))) return 0;
+    if ((flags & (O_CREAT_ | O_DIRECTORY_)) == (O_CREAT_ | O_DIRECTORY_)) return 0;
+    if ((flags & O_TMPFILE_) == O_TMPFILE_) return (flags & O_ACCMODE_) == 1 || (flags & O_ACCMODE_) == 2;
+    if (flags & (O_TMPFILE_ & ~O_DIRECTORY_)) return 0;
+    if ((flags & O_PATH_) && (flags & ~(u64)(O_DIRECTORY_ | O_NOFOLLOW_ | O_PATH_ | O_CLOEXEC_))) return 0;
+    return 1;
+}
+
+// What a path lookup may ask the app for: listings that bring a node into its shadow tree
+struct ph_look { struct ph_state *st; char *line; };
+
+// stat of absolute `p` (0 or -errno), after the listings that bring it into its shadow tree
+// (hook/phonefolders.c phone_stat_listed); no listing without `lk`
+static i64 ph_stat_listed(const struct ph_look *lk, char *p, u64 *sb) {
+    i64 r = sc(NR_NEWFSTATAT, AT_FDCWD, (i64)p, (i64)sb, 0, 0, 0);
+    u32 base = 0;
+    if (r != -E_NOENT || !lk || !ph_in_len(lk->st, p, &base)) return r;
+    u64 n = slen(p), prev = base;
+    for (u64 i = base + 1; i <= n; i++) {
+        if (i < n && p[i] != '/') continue;
+        char kept = p[i];
+        p[i] = '\0';
+        r = sc(NR_NEWFSTATAT, AT_FDCWD, (i64)p, (i64)sb, 0, 0, 0);
+        if (r == -E_NOENT && prev > base) {
+            p[prev] = '\0';
+            ph_list(lk->st, lk->line, p);
+            p[prev] = '/';
+            r = sc(NR_NEWFSTATAT, AT_FDCWD, (i64)p, (i64)sb, 0, 0, 0);
+        }
+        p[i] = kept;
+        if (r != 0) return r;
+        if (i < n && (ph_mode_of(sb) & S_IFMT_) != S_IFDIR_) return -E_NOTDIR;
+        prev = i;
+    }
+    return r;
+}
 
 // Whether p[0..len) (absolute) is a directory (hook/phonefolders.c phone_walks)
-static int ph_walks(char *p, u64 len) {
+static int ph_walks(const struct ph_look *lk, char *p, u64 len) {
     if (len == 0) return 1;
     char kept = p[len];
     p[len] = '\0';
     u64 sb[16];
-    int dir = sc(NR_NEWFSTATAT, AT_FDCWD, (i64)p, (i64)sb, 0, 0, 0) == 0 && (ph_mode_of(sb) & S_IFMT_) == S_IFDIR_;
+    int dir = ph_stat_listed(lk, p, sb) == 0 && (ph_mode_of(sb) & S_IFMT_) == S_IFDIR_;
     p[len] = kept;
     return dir;
 }
 
 // Absolute path `p` without "." and ".." components or repeated slashes, in place; 0 when the kernel
 // would refuse the path itself (hook/phonefolders.c phone_clean)
-static int ph_clean(char *p, int making_dir) {
+static int ph_clean(const struct ph_look *lk, char *p, int making_dir) {
     u64 r = 0, w = 0;
     int dir = 0;
     while (p[r]) {
@@ -698,12 +746,12 @@ static int ph_clean(char *p, int making_dir) {
         }
         dir = 0;
         if (len == 1 && p[start] == '.') {
-            if (!ph_walks(p, w)) return 0;
+            if (!ph_walks(lk, p, w)) return 0;
             dir = 1;
             continue;
         }
         if (len == 2 && p[start] == '.' && p[start + 1] == '.') {
-            if (!ph_walks(p, w)) return 0;
+            if (!ph_walks(lk, p, w)) return 0;
             while (w > 0 && p[w - 1] != '/') w--;
             if (w > 0) w--;
             dir = 1;
@@ -716,20 +764,21 @@ static int ph_clean(char *p, int making_dir) {
     if (w == 0) p[w++] = '/';
     p[w] = '\0';
     u64 sb[16];
-    if (dir && (sc(NR_NEWFSTATAT, AT_FDCWD, (i64)p, (i64)sb, 0, 0, 0) == 0 ? (ph_mode_of(sb) & S_IFMT_) != S_IFDIR_ : !making_dir))
+    if (dir && (ph_stat_listed(lk, p, sb) == 0 ? (ph_mode_of(sb) & S_IFMT_) != S_IFDIR_ : !making_dir))
         return 0;
     return 1;
 }
 
-// The absolute path of `path` relative to dirfd (the file dirfd for ""), made plain, into out (4K), or 0
-// The cleaned host path of `path` at `dirfd`; `making_dir` lets a missing name end in a slash
-static const char *ph_at_dir(i64 dirfd, const char *path, char *out, int making_dir) {
+// The absolute path of `path` relative to dirfd (the file dirfd for ""), made plain, into out (4K), or 0;
+// `making_dir` lets a missing name end in a slash
+static const char *ph_at_dir(struct ph_state *st, char *line, i64 dirfd, const char *path, char *out, int making_dir) {
+    struct ph_look look = { st, line }, *lk = st && line ? &look : 0;
     if (!path) return 0;
     if (path[0] == '/') {
         u64 pl = slen(path);
         if (pl >= 4096) return 0;
         mcopy(out, path, pl + 1);
-        return ph_clean(out, making_dir) ? out : 0;
+        return ph_clean(lk, out, making_dir) ? out : 0;
     }
     char link[40];
     if (dirfd == AT_FDCWD) {
@@ -746,10 +795,18 @@ static const char *ph_at_dir(i64 dirfd, const char *path, char *out, int making_
     if (n + 1 + pl + 1 > 4096) return 0;
     if (pl && n > 1) out[n++] = '/';
     mcopy(out + n, path, pl + 1);
-    return ph_clean(out, making_dir) ? out : 0;
+    return ph_clean(lk, out, making_dir) ? out : 0;
 }
 
-static const char *ph_at(i64 dirfd, const char *path, char *out) { return ph_at_dir(dirfd, path, out, 0); }
+static const char *ph_at(struct ph_state *st, char *line, i64 dirfd, const char *path, char *out) {
+    return ph_at_dir(st, line, dirfd, path, out, 0);
+}
+
+// Whether host path `host` is a directory: a rename's new name may then end in a slash
+static int ph_is_dir(const char *host) {
+    u64 sb[16];
+    return host && sc(NR_NEWFSTATAT, AT_FDCWD, (i64)host, (i64)sb, AT_SYMLINK_NOFOLLOW_, 0, 0) == 0 && (ph_mode_of(sb) & S_IFMT_) == S_IFDIR_;
+}
 
 struct ph_iovec { void *base; u64 len; };
 struct ph_msghdr { void *name; u32 namelen; u32 pad; struct ph_iovec *iov; u64 iovlen; void *control; u64 controllen; int flags; int pad2; };
@@ -937,7 +994,7 @@ static i64 ph_after(struct ph_state *st, char *slot, i64 nr, i64 *a, i64 r) {
     switch (nr) {
     case NR_OPENAT: {
         if (r == -E_XDEV) return r;
-        const char *host = ph_at(a[0], (const char *)a[1], pa);
+        const char *host = ph_at(st, line, a[0], (const char *)a[1], pa);
         if (!ph_in(st, host)) return r;
         i64 flags = a[2];
         u64 sb[16];
@@ -956,14 +1013,14 @@ static i64 ph_after(struct ph_state *st, char *slot, i64 nr, i64 *a, i64 r) {
     }
     case NR_MKDIRAT: case NR_UNLINKAT: {
         if (r == -E_XDEV) return r;
-        const char *host = ph_at_dir(a[0], (const char *)a[1], pa, nr == NR_MKDIRAT);
+        const char *host = ph_at_dir(st, line, a[0], (const char *)a[1], pa, nr == NR_MKDIRAT);
         if (!ph_in(st, host)) return r;
         const char *op = nr == NR_MKDIRAT ? "MKDIR" : (a[2] & AT_REMOVEDIR_) ? "RMDIR" : "UNLINK";
         return -ph_ask(st, line, op, host, 0, 0, 1);
     }
     case NR_RENAMEAT: case NR_RENAMEAT2: {
-        const char *from = ph_at(a[0], (const char *)a[1], pa);
-        const char *to = ph_at(a[2], (const char *)a[3], pb);
+        const char *from = ph_at(st, line, a[0], (const char *)a[1], pa);
+        const char *to = ph_at_dir(st, line, a[2], (const char *)a[3], pb, ph_is_dir(from));
         int fi = ph_in(st, from), ti = ph_in(st, to);
         if (!fi && !ti) return r;
         if (fi != ti) return -E_XDEV;
@@ -975,7 +1032,7 @@ static i64 ph_after(struct ph_state *st, char *slot, i64 nr, i64 *a, i64 r) {
         return -ph_ask(st, line, "RENAME", from, to, 0, 1);
     }
     case NR_TRUNCATE: {
-        const char *host = ph_at(AT_FDCWD, (const char *)a[0], pa);
+        const char *host = ph_at(st, line, AT_FDCWD, (const char *)a[0], pa);
         if (r == -E_XDEV || !ph_in(st, host)) return r;
         i64 fd;
         i64 e = ph_ask(st, line, "OPEN", host, "1", &fd, 1);
@@ -985,7 +1042,7 @@ static i64 ph_after(struct ph_state *st, char *slot, i64 nr, i64 *a, i64 r) {
         return t;
     }
     case NR_FCHMODAT: case NR_FCHMODAT2: case NR_UTIMENSAT: {
-        const char *host = ph_at(a[0], (const char *)a[1], pa);
+        const char *host = ph_at(st, line, a[0], (const char *)a[1], pa);
         if (!ph_in(st, host)) return r;
         i64 m = ph_meta(nr, a, host);
         return m == 1 ? r : m;
@@ -1016,9 +1073,9 @@ static i64 with_paths(const struct gosys_hdr *h, u32 *held, i64 nr, i64 *a, int 
     }
     int in_tree = 0;
     if (st && i1 >= 0 && a[i1]) {
-        const char *host = ph_at_dir(i1 == 1 ? a[0] : AT_FDCWD, (const char *)a[i1], slot + SLOT_ARGV, nr == NR_MKDIRAT);
+        const char *host = ph_at_dir(st, slot + PH_LINE, i1 == 1 ? a[0] : AT_FDCWD, (const char *)a[i1], slot + SLOT_ARGV, nr == NR_MKDIRAT);
         in_tree = ph_in(st, host);
-        int other = (nr == NR_RENAMEAT || nr == NR_RENAMEAT2) && ph_in(st, ph_at(a[2], (const char *)a[3], slot + SLOT_ARGV + 4096));
+        int other = (nr == NR_RENAMEAT || nr == NR_RENAMEAT2) && ph_in(st, ph_at_dir(st, slot + PH_LINE, a[2], (const char *)a[3], slot + SLOT_ARGV + 4096, ph_is_dir(host)));
         if (in_tree) ph_prepare(st, slot + PH_LINE, slot + PH_TMP, host);
         if (in_tree && (nr == NR_FCHMODAT || nr == NR_FCHMODAT2 || nr == NR_UTIMENSAT)) {
             // the shadow's modes and times are the app's
@@ -1035,7 +1092,7 @@ static i64 with_paths(const struct gosys_hdr *h, u32 *held, i64 nr, i64 *a, int 
         if (in_tree && nr == NR_OPENAT2) {
             // the app opens these files by name, where no resolve restriction can be kept: the caller walks the path
             const u64 *how = (const u64 *)a[2];
-            if (!how || a[3] < 24) return -E_INVAL;
+            if (!how || a[3] < 24 || !ph_how_valid(how[0], how[1])) return -E_INVAL;
             if (how[2]) return -E_NOSYS;
             i64 b[6] = { a[0], a[1], (i64)how[0], (i64)how[1], 0, 0 };
             if (b[2] & O_CREAT_) return ph_after(st, slot, NR_OPENAT, b, -E_ACCES);
@@ -1101,7 +1158,7 @@ static i64 handle(const struct gosys_hdr *h, u32 *held, i64 nr, i64 a0, i64 a1, 
         if (shown != *mode) {
             // the same modes can be an ordinary file's: only a shadow tree's own are shown otherwise
             char *slot = take_slot(h, held);
-            if (ph_in(st, ph_at(a0, "", slot + SLOT_ARGV))) *mode = shown;
+            if (ph_in(st, ph_at(st, slot + PH_LINE, a0, "", slot + SLOT_ARGV))) *mode = shown;
         }
         return r;
     }

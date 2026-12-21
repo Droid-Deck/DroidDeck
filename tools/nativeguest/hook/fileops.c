@@ -389,7 +389,7 @@ int rename(const char *oldpath, const char *newpath) {
     dev_t hl_dev = 0;
     ino_t hl_ino = 0;
     int hardlinked = lookup_emulated_hardlink_at(AT_FDCWD, target_new, &hl_dev, &hl_ino);
-    if (phone_target_at(AT_FDCWD, target_old) || phone_target_at(AT_FDCWD, target_new))
+    if (phone_rename_target(AT_FDCWD, target_old, AT_FDCWD, target_new))
         return phone_rename(AT_FDCWD, target_old, AT_FDCWD, target_new, 0, EACCES);
     int ret = orig_rename(target_old, target_new);
     if (ret != 0 && errno == EACCES) {
@@ -421,7 +421,7 @@ int renameat(int olddirfd, const char *oldpath, int newdirfd, const char *newpat
     dev_t hl_dev = 0;
     ino_t hl_ino = 0;
     int hardlinked = lookup_emulated_hardlink_at(newdirfd, target_new, &hl_dev, &hl_ino);
-    if (phone_target_at(olddirfd, target_old) || phone_target_at(newdirfd, target_new))
+    if (phone_rename_target(olddirfd, target_old, newdirfd, target_new))
         return phone_rename(olddirfd, target_old, newdirfd, target_new, 0, EACCES);
     int ret = orig_renameat(olddirfd, target_old, newdirfd, target_new);
     if (ret != 0 && errno == EACCES) {
@@ -456,7 +456,7 @@ int renameat2(int olddirfd, const char *oldpath, int newdirfd, const char *newpa
     ino_t hl_ino = 0;
     // RENAME_EXCHANGE keeps both files, so nothing is replaced.
     int hardlinked = !(flags & RENAME_EXCHANGE) && lookup_emulated_hardlink_at(newdirfd, target_new, &hl_dev, &hl_ino);
-    if (phone_target_at(olddirfd, target_old) || phone_target_at(newdirfd, target_new))
+    if (phone_rename_target(olddirfd, target_old, newdirfd, target_new))
         return phone_rename(olddirfd, target_old, newdirfd, target_new, flags, EACCES);
     int ret = orig_renameat2(olddirfd, target_old, newdirfd, target_new, flags);
     if (ret != 0 && errno == EACCES) {

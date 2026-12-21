@@ -139,13 +139,42 @@ static int phone_bridged_fd(int fd) {
     return dev != st.st_dev || ino != st.st_ino;
 }
 
+static void phone_list(const char *dir);
+
+// stat of absolute `p` (0 or -errno), after listing what would bring it into its shadow tree: a tree
+// holds what was listed, and a chosen folder's subfolders are listed when first looked at
+static long phone_stat_listed(char *p, struct stat *st) {
+    long r = raw_fstatat(AT_FDCWD, p, st, 0);
+    if (r != -ENOENT || !phone_in(p)) return r;
+    size_t base = phone_under(p, g_phone_base, g_phone_base_len) ? g_phone_base_len : g_phone_kbase_len;
+    size_t n = strlen(p), prev = base;
+    for (size_t i = base + 1; i <= n; i++) {
+        if (i < n && p[i] != '/') continue;
+        char kept = p[i];
+        p[i] = '\0';
+        r = raw_fstatat(AT_FDCWD, p, st, 0);
+        // the shadow dir's own entries, the chosen folders, are there from the start
+        if (r == -ENOENT && prev > base) {
+            p[prev] = '\0';
+            phone_list(p);
+            p[prev] = '/';
+            r = raw_fstatat(AT_FDCWD, p, st, 0);
+        }
+        p[i] = kept;
+        if (r != 0) return r;
+        if (i < n && !S_ISDIR(st->st_mode)) return -ENOTDIR;
+        prev = i;
+    }
+    return r;
+}
+
 // Whether p[0..len) (absolute) is a directory: what the kernel would have to walk through
 static int phone_walks(char *p, size_t len) {
     if (len == 0) return 1;
     char kept = p[len];
     p[len] = '\0';
     struct stat st;
-    int dir = raw_fstatat(AT_FDCWD, p, &st, 0) == 0 && S_ISDIR(st.st_mode);
+    int dir = phone_stat_listed(p, &st) == 0 && S_ISDIR(st.st_mode);
     p[len] = kept;
     return dir;
 }
@@ -189,7 +218,7 @@ static int phone_clean(char *p) {
     if (w == 0) p[w++] = '/';
     p[w] = '\0';
     struct stat st;
-    if (dir && (raw_fstatat(AT_FDCWD, p, &st, 0) == 0 ? !S_ISDIR(st.st_mode) : !t_phone_making_dir)) return 0;
+    if (dir && (phone_stat_listed(p, &st) == 0 ? !S_ISDIR(st.st_mode) : !t_phone_making_dir)) return 0;
     return 1;
 }
 
@@ -433,11 +462,31 @@ static int phone_change(const char *op, int dirfd, const char *path, int refused
     return e ? phone_fail(e) : 0;
 }
 
+// Host path of a rename's destination: a new name may end in a slash when a directory is renamed
+static const char *phone_rename_to(const char *from, int dirfd, const char *path, char *out, size_t size) {
+    struct stat st;
+    t_phone_making_dir = from && raw_fstatat(AT_FDCWD, from, &st, AT_SYMLINK_NOFOLLOW) == 0 && S_ISDIR(st.st_mode);
+    const char *to = phone_host_at(dirfd, path, out, size);
+    t_phone_making_dir = 0;
+    return to;
+}
+
+// phone_target_at for a rename, either of whose names may be in a shadow tree
+static int phone_rename_target(int olddirfd, const char *oldpath, int newdirfd, const char *newpath) {
+    if (!g_phone_base_len) return 0;
+    int saved = errno;
+    char ob[PATH_MAX], nb[PATH_MAX];
+    const char *from = phone_host_at(olddirfd, oldpath, ob, sizeof(ob));
+    int in = phone_in(from) || phone_in(phone_rename_to(from, newdirfd, newpath, nb, sizeof(nb)));
+    errno = saved;
+    return in;
+}
+
 static int phone_rename(int olddirfd, const char *oldpath, int newdirfd, const char *newpath, unsigned int flags, int refused) {
     if (refused != EACCES && refused != EPERM && refused != EXDEV) return -2;
     char ob[PATH_MAX], nb[PATH_MAX];
     const char *from = phone_active() ? phone_host_at(olddirfd, oldpath, ob, sizeof(ob)) : NULL;
-    const char *to = phone_active() ? phone_host_at(newdirfd, newpath, nb, sizeof(nb)) : NULL;
+    const char *to = phone_active() ? phone_rename_to(from, newdirfd, newpath, nb, sizeof(nb)) : NULL;
     int in_from = phone_in(from), in_to = phone_in(to);
     if (!in_from && !in_to) return -2;
     if (in_from != in_to) return phone_fail(EXDEV);

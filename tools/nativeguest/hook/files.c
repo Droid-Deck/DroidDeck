@@ -433,6 +433,22 @@ int __openat_2(int dirfd, const char *pathname, int flags) {
 #define DDNATV_OPENAT2_FLAGS (O_ACCMODE | O_CREAT | O_EXCL | O_NOCTTY | O_TRUNC | O_APPEND | O_NONBLOCK | O_DSYNC | O_SYNC | \
                               FASYNC | O_DIRECT | O_LARGEFILE | O_DIRECTORY | O_NOFOLLOW | O_NOATIME | O_CLOEXEC | O_PATH | O_TMPFILE)
 
+// The flag and mode rules of the kernel's build_open_flags for openat2; 0 or EINVAL
+static int openat2_how_valid(uint64_t flags, uint64_t mode) {
+    if (flags & ~(uint64_t)DDNATV_OPENAT2_FLAGS) return EINVAL;
+    if (mode & ~07777ull) return EINVAL;
+    if (mode && !(flags & (O_CREAT | O_TMPFILE))) return EINVAL;
+    if ((flags & (O_CREAT | O_DIRECTORY)) == (O_CREAT | O_DIRECTORY)) return EINVAL;
+    if ((flags & O_TMPFILE) == O_TMPFILE) {
+        if (!(flags & (O_WRONLY | O_RDWR))) return EINVAL;
+    } else if (flags & (O_TMPFILE & ~O_DIRECTORY)) {
+        return EINVAL;
+    } else if ((flags & O_PATH) && (flags & ~(uint64_t)(O_DIRECTORY | O_NOFOLLOW | O_PATH | O_CLOEXEC))) {
+        return EINVAL;
+    }
+    return 0;
+}
+
 struct ddnatv_open_how {
     uint64_t flags;
     uint64_t mode;
@@ -502,8 +518,7 @@ int openat2(int dirfd, const char *pathname, struct ddnatv_open_how *how, size_t
     const char *target = (pathname[0] == '/') ? rewrite_path(pathname, buf, sizeof(buf)) : pathname;
     if (how && phone_target_at(dirfd, target)) {
         // what the kernel's openat2 refuses before any lookup: a short struct and flags open() does not know
-        if (usize < sizeof(struct ddnatv_open_how) || (how->flags & ~(uint64_t)DDNATV_OPENAT2_FLAGS) || (how->mode & ~07777ull) ||
-            (how->mode && !open_needs_mode((int)how->flags))) {
+        if (usize < sizeof(struct ddnatv_open_how) || openat2_how_valid(how->flags, how->mode)) {
             errno = EINVAL;
             return -1;
         }
