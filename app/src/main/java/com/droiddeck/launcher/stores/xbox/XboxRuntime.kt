@@ -85,6 +85,7 @@ internal object XboxRuntime {
                         suspended = { SessionState.suspended },
                         report = report,
                         coordinator = presenceCoordinator,
+                        coordinatorScope = account,
                     )
                     XboxPresenceBridge(titleId, { lifecycle() != XboxTitlePresence.Lifecycle.REVOKED }, presence)
                 }.onFailure { error ->

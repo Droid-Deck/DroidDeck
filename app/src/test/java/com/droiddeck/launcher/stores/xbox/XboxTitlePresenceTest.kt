@@ -731,19 +731,24 @@ class XboxTitlePresenceTest {
         assertEquals(listOf("POST", "DELETE"), permanentMethods)
     }
 
-    @Test fun rapidRelaunchCancelsPredecessorDeleteRetryAndOrdersPostAfterInFlightDelete() {
+    @Test fun rapidRelaunchSerializesSuccessorPostAfterPredecessorDeleteWithoutCrossAccountInterference() {
         val coordinator = XboxTitlePresence.Coordinator()
         val firstDeleteStarted = CountDownLatch(1)
         val releaseFirstDelete = CountDownLatch(1)
+        val firstDeleteAttempts = AtomicInteger(0)
         val events = Collections.synchronizedList(ArrayList<String>())
         val launchA = XboxTitlePresence(
             current = { true },
             request = { _, method, headers, _, _ ->
                 events.add("A:$method:${headers["Signature"]}")
                 if (method == "DELETE") {
-                    firstDeleteStarted.countDown()
-                    releaseFirstDelete.await()
-                    XboxTitlePresence.HttpResult(503)
+                    if (firstDeleteAttempts.incrementAndGet() == 1) {
+                        firstDeleteStarted.countDown()
+                        releaseFirstDelete.await()
+                        XboxTitlePresence.HttpResult(503)
+                    } else {
+                        XboxTitlePresence.HttpResult(204)
+                    }
                 } else {
                     XboxTitlePresence.HttpResult(200)
                 }
@@ -751,38 +756,34 @@ class XboxTitlePresenceTest {
             now = { 1_000L },
             watchdogIntervalMs = 0L,
             coordinator = coordinator,
-            deleteRetryDelayMs = 30_000L,
+            coordinatorScope = "acct-a",
+            deleteRetryDelayMs = 0L,
         )
         val nextPost = "C".repeat(102) + "=="
         val nextRemove = "D".repeat(102) + "=="
-        val secondDeleteStarted = CountDownLatch(1)
         val launchB = XboxTitlePresence(
             current = { true },
             request = { _, method, headers, _, _ ->
                 events.add("B:$method:${headers["Signature"]}")
-                if (method == "DELETE") {
-                    secondDeleteStarted.countDown()
-                    XboxTitlePresence.HttpResult(503)
-                } else {
-                    XboxTitlePresence.HttpResult(200)
-                }
+                XboxTitlePresence.HttpResult(if (method == "POST") 200 else 204)
             },
             now = { 2_000L },
             watchdogIntervalMs = 0L,
             coordinator = coordinator,
-            deleteRetryDelayMs = 30_000L,
+            coordinatorScope = "acct-a",
+            deleteRetryDelayMs = 0L,
         )
-        val thirdPost = "E".repeat(102) + "=="
-        val thirdRemove = "F".repeat(102) + "=="
-        val launchC = XboxTitlePresence(
+        val otherAccountPost = CountDownLatch(1)
+        val otherAccount = XboxTitlePresence(
             current = { true },
-            request = { _, method, headers, _, _ ->
-                events.add("C:$method:${headers["Signature"]}")
+            request = { _, method, _, _, _ ->
+                if (method == "POST") otherAccountPost.countDown()
                 XboxTitlePresence.HttpResult(if (method == "POST") 200 else 204)
             },
-            now = { 3_000L },
+            now = { 2_000L },
             watchdogIntervalMs = 0L,
             coordinator = coordinator,
+            coordinatorScope = "acct-b",
             deleteRetryDelayMs = 0L,
         )
         try {
@@ -792,40 +793,26 @@ class XboxTitlePresenceTest {
             val stopA = launchA.stopAsync()
             assertTrue(firstDeleteStarted.await(3, TimeUnit.SECONDS))
 
+            assertTrue(otherAccount.accept("42", auth, nextPost, nextRemove))
+            assertTrue(otherAccountPost.await(3, TimeUnit.SECONDS))
+
             assertTrue(launchB.accept("42", auth, nextPost, nextRemove))
             releaseFirstDelete.countDown()
             stopA.get(3, TimeUnit.SECONDS)
             assertTrue(launchB.awaitIdle())
             assertEquals(
-                listOf("A:POST:$postSig", "A:DELETE:$removeSig", "B:POST:$nextPost"),
-                events,
-            )
-
-            val stopB = launchB.stopAsync()
-            assertTrue(secondDeleteStarted.await(3, TimeUnit.SECONDS))
-
-            assertTrue(launchC.accept("42", auth, thirdPost, thirdRemove))
-            stopB.get(3, TimeUnit.SECONDS)
-            assertTrue(launchC.awaitIdle())
-            assertEquals(
-                listOf(
-                    "A:POST:$postSig",
-                    "A:DELETE:$removeSig",
-                    "B:POST:$nextPost",
-                    "B:DELETE:$nextRemove",
-                    "C:POST:$thirdPost",
-                ),
+                listOf("A:POST:$postSig", "A:DELETE:$removeSig", "A:DELETE:$removeSig", "B:POST:$nextPost"),
                 events,
             )
         } finally {
             releaseFirstDelete.countDown()
             launchA.stop()
             launchB.stop()
-            launchC.stop()
+            otherAccount.stop()
         }
     }
 
-    @Test fun inactivityRetirementRetryAbortsImmediatelyWhenHeartbeatResumes() {
+    @Test fun inactivityRetirementRetryAbortsImmediatelyWhenHeartbeatResumesAndRetainsDeleteDuringBackoff() {
         val time = AtomicLong(1_000L)
         val deleteFailed = CountDownLatch(1)
         val methods = Collections.synchronizedList(ArrayList<String>())
@@ -833,11 +820,13 @@ class XboxTitlePresenceTest {
             current = { true },
             request = { _, method, _, _, _ ->
                 methods.add(method)
-                if (method == "DELETE" && methods.size == 2) {
-                    deleteFailed.countDown()
-                    XboxTitlePresence.HttpResult(503)
-                } else {
-                    XboxTitlePresence.HttpResult(if (method == "POST") 200 else 204)
+                when {
+                    method == "POST" && methods.size == 1 -> XboxTitlePresence.HttpResult(429, retryAfter = "600")
+                    method == "DELETE" && methods.size == 2 -> {
+                        deleteFailed.countDown()
+                        XboxTitlePresence.HttpResult(503)
+                    }
+                    else -> XboxTitlePresence.HttpResult(if (method == "POST") 200 else 204)
                 }
             },
             now = { time.get() },
@@ -856,7 +845,10 @@ class XboxTitlePresenceTest {
             val nextRemove = "D".repeat(102) + "=="
             assertTrue(presence.accept("42", auth, nextPost, nextRemove))
             assertTrue(presence.awaitIdle(3_000L))
-            assertEquals(listOf("POST", "DELETE", "POST"), methods)
+            assertEquals(listOf("POST", "DELETE"), methods)
+
+            presence.stop()
+            assertEquals(listOf("POST", "DELETE", "DELETE"), methods)
         } finally {
             presence.stop()
         }
