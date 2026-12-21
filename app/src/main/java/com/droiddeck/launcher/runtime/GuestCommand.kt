@@ -71,6 +71,10 @@ object GuestCommand {
                 }
             }
         }
+        return runProcess(builder, cancelled, onLine)
+    }
+
+    internal fun runProcess(builder: ProcessBuilder, cancelled: AtomicBoolean?, onLine: (String) -> Unit): Int {
         if (cancelled?.get() == true) return 130
         val process = builder.start()
         val pid = HostProcess.pidOf(process)

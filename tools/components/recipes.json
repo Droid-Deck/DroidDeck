@@ -325,12 +325,14 @@
   },
   "fossilize": {
     "script": "tools/components/recipes/fossilize.sh",
+    "ndk": true,
     "inputs": [
       "tools/fossilize",
       "tools/components/recipes/fossilize.sh"
     ],
     "outputs": [
       "app/src/main/assets/linuxfs/usr/local/bin/droiddeck-fossilize-replay",
+      "app/src/main/jniLibs/arm64-v8a/libddfossilize.so",
       "app/src/main/assets/linuxfs/usr/local/share/doc/droiddeck-fossilize/LICENSE",
       "app/src/main/assets/linuxfs/usr/local/share/doc/droiddeck-fossilize/LICENSE.miniz",
       "app/src/main/assets/linuxfs/usr/local/share/doc/droiddeck-fossilize/LICENSE.rapidjson",

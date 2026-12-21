@@ -81,6 +81,9 @@ object ProtonExtras {
     fun ownBuildDirs(context: Context): List<File> =
         installedAll(context, tools.first { it.id == OWN }).map { File(toolsDir(context), it) }
 
+    internal fun bionicBuildDir(context: Context, name: String): File? =
+        installedAll(context, tools.first { it.id == BIONIC }).firstOrNull { it == name }?.let { File(toolsDir(context), it) }
+
     /** DroidDeck-Bionic counts only without proot: with proot its launches fall back to DroidDeck-Proton. */
     fun ownProtonInstalled(context: Context): Boolean =
         installedAll(context, tools.first { it.id == OWN }).isNotEmpty() ||

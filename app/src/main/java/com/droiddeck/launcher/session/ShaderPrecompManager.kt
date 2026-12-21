@@ -47,9 +47,11 @@ object ShaderPrecompManager {
 
     data class Game(
         val key: String, val name: String, val shaderDir: File, val archives: List<File>, val env: Map<String, String>,
-        val stamp: String = "", val pending: List<File> = archives,
+        val stamp: String = "", val pending: List<File> = archives, val cacheDir: File = File(shaderDir, CACHE_DIR),
     ) {
         val prepared: Boolean get() = pending.isEmpty()
+        internal val bionic: Boolean get() = BionicShaderReplay.TOOL in env
+        internal fun cacheBytes() = if (bionic) BionicShaderReplay.bytes(cacheDir) else dirBytes(cacheDir)
     }
 
     internal data class Driver(val env: Map<String, String>, val id: String)
@@ -99,7 +101,7 @@ object ShaderPrecompManager {
         if (!Files.isRegularFile(file.toPath(), LinkOption.NOFOLLOW_LINKS)) return emptyMap()
         return runCatching { file.readLines() }.getOrDefault(emptyList()).mapNotNull { line ->
             val key = line.substringBefore('=', "")
-            if (key.isEmpty() || key in OWN_KEYS || !ENV_KEY.matches(key)) null else key to line.substringAfter('=')
+            if (key in OWN_KEYS || (key != BionicShaderReplay.TOOL && !ENV_KEY.matches(key))) null else key to line.substringAfter('=')
         }.toMap()
     }
 
@@ -112,7 +114,7 @@ object ShaderPrecompManager {
     private val LIST_DB = Regex("""_(white|black)list\.foz$""")
 
     internal fun usesSingleFileCache(env: Map<String, String>): Boolean =
-        env["MESA_DISK_CACHE_SINGLE_FILE"]?.trim()?.lowercase() in setOf("1", "true", "yes", "y")
+        BionicShaderReplay.TOOL !in env && env["MESA_DISK_CACHE_SINGLE_FILE"]?.trim()?.lowercase() in setOf("1", "true", "yes", "y")
 
     internal fun replayEnv(recorded: Map<String, String>, guestShaderDir: String, driver: Map<String, String>): Map<String, String> =
         recorded.filterKeys { it !in DRIVER_KEYS } + driver + mapOf(
@@ -162,8 +164,11 @@ object ShaderPrecompManager {
         replayed: String? = null,
     ): List<String> =
         listOf("/usr/bin/env") + env.toSortedMap().map { (k, v) -> "$k=$v" } +
-            listOf("/bin/sh", "-c", REPLAY_WRAPPER, "_", cpus.orEmpty(), GUEST_REPLAY,
-                "--progress", "--num-threads", threads.toString(), "--timeout-seconds", "30") +
+            listOf("/bin/sh", "-c", REPLAY_WRAPPER, "_", cpus.orEmpty(), GUEST_REPLAY) +
+            replayArgs(archives, threads, replayed)
+
+    internal fun replayArgs(archives: List<String>, threads: Int, replayed: String?): List<String> =
+        listOf("--progress", "--num-threads", threads.toString(), "--timeout-seconds", "30") +
             replayed?.let { listOf("--replayer-cache", it) }.orEmpty() + archives
 
     internal fun pipelineCount(line: String): Pair<Int, Int>? =
@@ -278,21 +283,33 @@ object ShaderPrecompManager {
         val roots = shaderCacheRoots(context)
         val found = candidates(games).flatMap { game -> realDirs(roots.map { File(it, game.shaderKey) }).map { game to it } }
         val fallback = fallbackEnv(recordedEnvs(roots))
+        val androidDrivers = mutableMapOf<String, Driver?>()
         val ready = found.mapNotNull { (game, dir) ->
             val archives = findArchives(dir)
             if (archives.isEmpty()) return@mapNotNull null
             val env = readEnv(File(dir, ENV_FILE)).ifEmpty { fallback }
-            if (!usesSingleFileCache(env)) {
+            val tool = env[BionicShaderReplay.TOOL]
+            val target: Driver
+            val cache: File
+            if (tool != null) {
+                cache = BionicShaderReplay.cache(context.filesDir, dir) ?: return@mapNotNull null
+                if (tool !in androidDrivers) androidDrivers[tool] = BionicShaderReplay.resolve(context, tool, driver)
+                target = androidDrivers[tool] ?: return@mapNotNull null
+            } else if (!usesSingleFileCache(env)) {
                 val reason = if (env.isEmpty()) "no recorded launch settings" else "recorded launch does not use Mesa's single-file cache"
                 Log.i(TAG, "${game.name}: $reason; skipped")
                 return@mapNotNull null
+            } else {
+                target = driver
+                cache = File(dir, CACHE_DIR)
             }
-            val stamp = stamp(driver, env, dir, archives)
-            val cached = Files.isDirectory(File(dir, CACHE_DIR).toPath(), LinkOption.NOFOLLOW_LINKS)
+            val stamp = stamp(target, env, dir, archives)
+            val cached = Files.isDirectory(cache.toPath(), LinkOption.NOFOLLOW_LINKS) &&
+                (tool == null || Files.isRegularFile(File(cache, "index").toPath(), LinkOption.NOFOLLOW_LINKS))
             val pending = if (cached) pendingArchives(readStamp(dir), stamp, dir, archives) else archives
-            Game(game.shaderKey, game.name, dir, archives, env, stamp, pending)
+            Game(game.shaderKey, game.name, dir, archives, env, stamp, pending, cache)
         }
-        return UiState(ready = ready, cacheBytes = ready.sumOf { dirBytes(File(it.shaderDir, CACHE_DIR)) }, supported = supported(context))
+        return UiState(ready = ready, cacheBytes = ready.sumOf { it.cacheBytes() }, supported = supported(context))
     }
 
     fun refreshAsync(context: Context, games: List<Library.SteamGame>) {
@@ -478,38 +495,43 @@ object ShaderPrecompManager {
             val state = scan(context, games, selected)
             if (!state.supported) return
             val rootfs = LinuxRuntime.rootDir(context)
-            val driver = selected.env
             val todo = state.ready.filter { !it.prepared }
             Log.i(TAG, "${games.size} game(s), ${state.ready.size} with recordings, ${todo.size} to prepare")
             var knownBytes = state.cacheBytes
             for ((index, game) in todo.withIndex()) {
                 if (cancelled.get()) break
                 post { it.copy(running = game.name, runningKey = game.key, done = index, total = todo.size, pipelinesDone = 0, pipelinesTotal = 0, failed = null) }
-                val binds = ArrayList<String>()
-                val shaderDir = guestPath(context, rootfs, game.shaderDir, "/mnt/dd-shader-cache/${game.key}", binds)
-                val archives = game.pending.map { "$shaderDir/${it.relativeTo(game.shaderDir).path}" }
-                val cache = File(game.shaderDir, CACHE_DIR).apply { mkdirs() }
-                val otherBytes = knownBytes - dirBytes(cache)
+                val otherBytes = knownBytes - game.cacheBytes()
                 var last = ""
+                val progress: (String) -> Unit = { line ->
+                    if (line.isNotBlank()) last = line.trim()
+                    pipelineCount(line)?.let { (done, total) ->
+                        val bytes = otherBytes + game.cacheBytes()
+                        post { it.copy(pipelinesDone = done, pipelinesTotal = total, cacheBytes = bytes) }
+                    }
+                }
                 val rc = try {
-                    GuestCommand.run(
-                        context = context,
-                        argv = replayCommand(replayEnv(game.env, shaderDir, driver), archives, threads(auto = auto), backgroundCpus(), "$shaderDir/$CACHE_DIR/$REPLAYED_FILE"),
-                        logName = "shader-precomp-${game.key}",
-                        extraBinds = binds.takeIf { it.isNotEmpty() },
-                        cancelled = cancelled,
-                    ) { line ->
-                        if (line.isNotBlank()) last = line.trim()
-                        pipelineCount(line)?.let { (done, total) ->
-                            val bytes = otherBytes + dirBytes(cache)
-                            post { it.copy(pipelinesDone = done, pipelinesTotal = total, cacheBytes = bytes) }
-                        }
+                    if (game.bionic) {
+                        BionicShaderReplay.run(context, game, selected, threads(auto = auto), cancelled, progress)
+                    } else {
+                        val binds = ArrayList<String>()
+                        val shaderDir = guestPath(context, rootfs, game.shaderDir, "/mnt/dd-shader-cache/${game.key}", binds)
+                        val archives = game.pending.map { "$shaderDir/${it.relativeTo(game.shaderDir).path}" }
+                        game.cacheDir.mkdirs()
+                        GuestCommand.run(
+                            context = context,
+                            argv = replayCommand(replayEnv(game.env, shaderDir, selected.env), archives, threads(auto = auto), backgroundCpus(), "$shaderDir/$CACHE_DIR/$REPLAYED_FILE"),
+                            logName = "shader-precomp-${game.key}",
+                            extraBinds = binds.takeIf { it.isNotEmpty() },
+                            cancelled = cancelled,
+                            onLine = progress,
+                        )
                     }
                 } catch (e: Exception) {
                     Log.w(TAG, "${game.name}: replay could not start", e)
                     -1
                 }
-                knownBytes = otherBytes + dirBytes(cache)
+                knownBytes = otherBytes + game.cacheBytes()
                 if (cancelled.get()) break
                 if (replayDone(rc, readStamp(game.shaderDir, PARTIAL_FILE), game.stamp)) writeStamp(game.shaderDir, game.stamp) else if (replayFailed(rc)) {
                     failures.add(game.name)
@@ -538,7 +560,8 @@ object ShaderPrecompManager {
         val started = launch("shader-precomp-clear") {
             try {
                 runCatching { scan(app, games) }.getOrNull()?.ready?.forEach {
-                    ExperimentalProtons.deleteTree(File(it.shaderDir, CACHE_DIR))
+                    if (it.bionic && BionicShaderReplay.cache(app.filesDir, it.shaderDir) != it.cacheDir) return@forEach
+                    ExperimentalProtons.deleteTree(it.cacheDir)
                     runCatching { listOf(STAMP_FILE, PARTIAL_FILE).forEach { name -> Files.deleteIfExists(File(it.shaderDir, name).toPath()) } }
                         .onFailure { e -> Log.w(TAG, "${it.name}: preparation record not removed", e) }
                 }

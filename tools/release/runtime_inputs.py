@@ -92,7 +92,7 @@ def outputs(root):
                 continue
             if path.is_file() and not any(part.startswith('.') for part in path.relative_to(base).parts):
                 result['assets/' + tree + '/' + path.relative_to(base).as_posix()] = path.relative_to(root).as_posix()
-    for library in ['libproot.so', 'libproot-loader.so', 'libdirectaudiorelay.so']:
+    for library in ['libproot.so', 'libproot-loader.so', 'libdirectaudiorelay.so', 'libddfossilize.so']:
         result['lib/arm64-v8a/' + library] = 'app/src/main/jniLibs/arm64-v8a/' + library
     tegra_paths = [root / 'app/src/main/jniLibs/arm64-v8a' / library for library in TEGRA_LIBRARIES]
     if any(path.is_file() for path in tegra_paths):
@@ -166,7 +166,7 @@ def required():
                    'i386-windows/winedirectaudio.drv', 'version.txt']]
     paths += ['assets/droiddeck-esync/index.json', 'assets/droiddeck-esync/index.json.sig',
               'lib/arm64-v8a/libproot.so', 'lib/arm64-v8a/libproot-loader.so',
-              'lib/arm64-v8a/libdirectaudiorelay.so', 'assets/pulseaudio.tzst',
+              'lib/arm64-v8a/libdirectaudiorelay.so', 'lib/arm64-v8a/libddfossilize.so', 'assets/pulseaudio.tzst',
               'assets/lsfg-npu/libthorflow_skel.so']
     paths += ['assets/desktop-removal/' + name for name in
               ['lxqt-r1.tsv.gzip', 'kde-remove.tsv.gzip', 'kde-keep.txt.gzip',

@@ -931,6 +931,50 @@ class EgoCorePlanTest(unittest.TestCase):
 
 
 class ReplayEnvRecordTest(unittest.TestCase):
+    def bionic(self, root, config=None, **overrides):
+        name = "DroidDeck-Bionic-19.1-r1"
+        tool = root / "compatibilitytools.d" / name
+        (tool / "bionic").mkdir(parents=True)
+        (tool / "bionic/launch.sh").touch()
+        shader = root / "steamapps/shadercache/42"
+        shader.mkdir(parents=True)
+        home = root / "steamapps/compatdata/42"
+        home.mkdir(parents=True)
+        if config is not None:
+            (root / ".config/droiddeck").mkdir(parents=True)
+            (root / ".config/droiddeck/game-environment.json").write_text(json.dumps(config))
+        extra = {"STEAM_COMPAT_DATA_PATH": str(home), "MESA_DISK_CACHE_SINGLE_FILE": "1",
+                 "MESA_DISK_CACHE_DATABASE": "1", "MESA_SHADER_CACHE_DISABLE": "false", **overrides}
+        with mock.patch.object(Path, "home", return_value=root):
+            env, execute = self.launch(shader, [str(tool / "proton"), "waitforexitandrun", "game.exe"], **extra)
+        self.assertEqual(execute.call_args.args[2], env)
+        self.assertEqual(env["MESA_DISK_CACHE_SINGLE_FILE"], "1")
+        return (shader / "droiddeck-replay.env").read_text()
+
+    def test_bionic_records_only_settings_that_reach_android(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            text = self.bionic(Path(tmp), {"shared": {"MESA_SHADER_CACHE_DISABLE": "false"}})
+            self.assertEqual(text, "DD_REPLAY_BIONIC=DroidDeck-Bionic-19.1-r1\nTU_DEBUG=sysmem\n")
+
+    def test_bionic_keeps_android_driver_features(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            features = {"FD_DEV_FEATURES": "enable_tp_ubwc_flag_hint=1"}
+            text = self.bionic(Path(tmp), {"games": {"42": features}}, **features)
+            self.assertEqual(text, "DD_REPLAY_BIONIC=DroidDeck-Bionic-19.1-r1\n"
+                                   "FD_DEV_FEATURES=enable_tp_ubwc_flag_hint=1\nTU_DEBUG=sysmem\n")
+
+    def test_bionic_does_not_redirect_custom_or_disabled_caches(self):
+        for setting, value in [("MESA_SHADER_CACHE_DISABLE", "true"), ("MESA_DISK_CACHE_SINGLE_FILE", "1"),
+                               ("XDG_CACHE_HOME", "/elsewhere"), ("MESA_SHADER_CACHE_DIR", "/elsewhere")]:
+            with self.subTest(setting=setting), tempfile.TemporaryDirectory() as tmp:
+                text = self.bionic(Path(tmp), {"games": {"42": {setting: value}}}, **{setting: value})
+                self.assertEqual(text, "DD_REPLAY_BIONIC=-\n")
+
+    def test_bionic_does_not_guess_the_compatibility_data_path(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            text = self.bionic(Path(tmp), STEAM_COMPAT_DATA_PATH=str(Path(tmp) / "other/42"))
+            self.assertEqual(text, "DD_REPLAY_BIONIC=-\n")
+
     def launch(self, shader, command=None, **extra):
         env = {"STEAM_COMPAT_SHADER_PATH": str(shader), "TU_DEBUG": "sysmem", "MESA_SHADER_CACHE_DIR": str(shader),
                "VK_DRIVER_FILES": "/drivers/icd.json", "WINEDEBUG": "-all", "SteamAppId": "42", **extra}

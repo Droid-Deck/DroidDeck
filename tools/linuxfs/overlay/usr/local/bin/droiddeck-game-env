@@ -2377,7 +2377,7 @@ def start_process(launch, launch_env, digest, after=None, diagnostic_app_id=None
         ubisoft_composition_off(launch[0], launch_env)
     launch, launch_env = system_graphics_launch(launch, launch_env)
     if len(launch) > 1 and launch[1] == "waitforexitandrun":
-        record_replay_env(launch_env)
+        record_replay_env(launch_env, launch[0])
     if after or diagnostic_app_id is not None or output is not None:
         process = subprocess.Popen(launch, env=launch_env, stderr=output)
         if diagnostic_app_id is not None:
@@ -2408,6 +2408,7 @@ def start_process(launch, launch_env, digest, after=None, diagnostic_app_id=None
 REPLAY_ENV_FILE = "droiddeck-replay.env"
 REPLAY_ENV_KEYS = ("VK_ICD_FILENAMES", "VK_DRIVER_FILES")
 REPLAY_ENV_PREFIXES = ("TU_", "FD_", "IR3_", "MESA_")
+BIONIC_REPLAY_KEYS = ("TU_DEBUG", "FD_DEV_FEATURES", "MESA_NO_ERROR")
 
 
 def replay_env(env):
@@ -2415,11 +2416,47 @@ def replay_env(env):
             if (key in REPLAY_ENV_KEYS or key.startswith(REPLAY_ENV_PREFIXES)) and "\n" not in value}
 
 
-def record_replay_env(env):
+def bionic_replay_env(env, tool):
+    # bionic/launch.sh starts with HOME=compatdata and drops Steam's Mesa cache
+    # variables unless the user specifically listed them in the game environment.
+    unsupported = {"DD_REPLAY_BIONIC": "-"}
+    shader = Path(env.get("STEAM_COMPAT_SHADER_PATH") or "")
+    if (not shader.is_absolute() or shader.parent.name != "shadercache"
+            or not re.fullmatch(r"[1-9][0-9]{0,9}", shader.name)
+            or not re.fullmatch(r"DroidDeck-Bionic-[A-Za-z0-9_.-]+", tool.name)):
+        return unsupported
+    home = shader.parent.parent / "compatdata" / shader.name
+    if os.path.realpath(env.get("STEAM_COMPAT_DATA_PATH") or "") != os.path.realpath(home):
+        return unsupported
+    try:
+        settings = Path.home() / ".config/droiddeck/game-environment.json"
+        config = json.loads(settings.read_text(encoding="utf-8"))
+        names = set(config.get("shared") or {}) | set((config.get("games") or {}).get(shader.name) or {})
+    except FileNotFoundError:
+        names = set()
+    except (AttributeError, OSError, TypeError, ValueError):
+        return unsupported
+    if "MESA_SHADER_CACHE_DISABLE" in names and env.get("MESA_SHADER_CACHE_DISABLE", "").lower() not in ("0", "false"):
+        return unsupported
+    for name in names & env.keys():
+        if name == "MESA_SHADER_CACHE_DISABLE" or name in BIONIC_REPLAY_KEYS:
+            continue
+        if name == "XDG_CACHE_HOME" or name.startswith(REPLAY_ENV_PREFIXES):
+            return unsupported
+    return {"DD_REPLAY_BIONIC": tool.name, **{k: v for k, v in replay_env(env).items() if k in BIONIC_REPLAY_KEYS}}
+
+
+def record_replay_env(env, proton=""):
     if env.get("DROIDDECK_POWERVR_RUNTIME"):
         return
     folders = [env.get(key, "") for key in ("MESA_SHADER_CACHE_DIR", "STEAM_COMPAT_SHADER_PATH")]
-    text = "".join("%s=%s\n" % item for item in sorted(replay_env(env).items()))
+    tool = Path(proton).parent
+    if tool.name.startswith("DroidDeck-Bionic-") and (tool / "bionic/launch.sh").is_file():
+        folders = [env.get("STEAM_COMPAT_SHADER_PATH", "")]
+        settings = bionic_replay_env(env, tool)
+    else:
+        settings = replay_env(env)
+    text = "".join("%s=%s\n" % item for item in sorted(settings.items()))
     seen = set()
     for folder in folders:
         if not folder.startswith("/") or not os.path.isdir(folder):

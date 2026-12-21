@@ -4,13 +4,26 @@ D=${1:?asset directory}
 here=$(cd "$(dirname "$0")" && pwd)
 . "$here/release.env"
 work=$(mktemp -d)
-trap 'rm -rf --one-file-system "$work"' EXIT
+trap 'rm -rf -- "$work"' EXIT
 src="$work/src"
 git init -q "$src"
 git -C "$src" fetch -q --depth 1 "$FOSSILIZE_REPO" "$FOSSILIZE_COMMIT"
 git -C "$src" checkout -q FETCH_HEAD
 git -C "$src" submodule update -q --init --depth 1
 for patch in "$here"/patches/*.patch; do git -C "$src" apply "$patch"; done
+if [[ -n ${2:-} ]]; then
+  cmake -S "$src" -B "$work/android" -G Ninja -DCMAKE_BUILD_TYPE=Release \
+    -DCMAKE_TOOLCHAIN_FILE="$NDK/build/cmake/android.toolchain.cmake" \
+    -DCMAKE_CXX_FLAGS="-ffile-prefix-map=$src=." \
+    -DANDROID_PLATFORM=android-30 -DANDROID_ABI=arm64-v8a -DANDROID_STL=c++_static \
+    -DANDROID_SUPPORT_FLEXIBLE_PAGE_SIZES=ON -DFOSSILIZE_ANDROID_WORKERS=ON \
+    -DFOSSILIZE_TESTS=OFF -DFOSSILIZE_VULKAN_LAYER=OFF -DFOSSILIZE_REPLAYER_SPIRV_VAL=OFF >/dev/null
+  ninja -C "$work/android" fossilize-replay
+  mkdir -p "$2"
+  install -m755 "$work/android/cli/fossilize-replay" "$2/libddfossilize.so"
+  "$NDK"/toolchains/llvm/prebuilt/*/bin/llvm-strip --strip-unneeded "$2/libddfossilize.so"
+  if [[ "$D" == --android-only ]]; then exit 0; fi
+fi
 cat > "$work/toolchain.cmake" <<TOOLCHAIN
 set(CMAKE_SYSTEM_NAME Linux)
 set(CMAKE_SYSTEM_PROCESSOR aarch64)
