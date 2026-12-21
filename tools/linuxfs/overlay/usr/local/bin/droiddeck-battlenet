@@ -508,10 +508,14 @@ def still_pages(root):
 
 
 def session_size():
-    for names in (("DD_GAME_WIDTH", "DD_GAME_HEIGHT"), ("DD_WIDTH", "DD_HEIGHT")):
-        width, height = os.environ.get(names[0], ""), os.environ.get(names[1], "")
-        if width.isdigit() and height.isdigit() and 0 < int(width) <= 7680 and 0 < int(height) <= 7680:
-            return width, height
+    limits = (("DD_GAME_WIDTH", "DD_GAME_HEIGHT", 7680), ("DD_WIDTH", "DD_HEIGHT", None))
+    for width_name, height_name, limit in limits:
+        width, height = os.environ.get(width_name, ""), os.environ.get(height_name, "")
+        if not (width.isdigit() and height.isdigit() and int(width) > 0 and int(height) > 0):
+            continue
+        if limit is not None and (int(width) > limit or int(height) > limit):
+            continue
+        return width, height
     return "", ""
 
 
