@@ -50,6 +50,7 @@
     <string name="viture_ultrawide">अल्ट्रावाइड</string>
     <string name="viture_tint">लेंस का गहरापन</string>
     <string name="viture_device_display_hint">उन्नत टैब में डिस्प्ले प्रोसेसिंग, रिज़ॉल्यूशन और अंतर्निहित ट्रैकिंग चुनें।</string>
+    <string name="viture_display_confirmed_tracking_failed">डिस्प्ले मोड की पुष्टि हुई। ट्रैकिंग विफल रही।</string>
     <string name="viture_display_unconfirmed">ट्रैकिंग विफल रही। चश्मे का डिस्प्ले मोड जाँचें।</string>
     <string name="viture_control_failed">चश्मे में यह बदलाव लागू नहीं हो सका (कोड %1$d)।</string>
     <string name="viture_camera_title">चश्मे का कैमरा</string>

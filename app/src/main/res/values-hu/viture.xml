@@ -50,6 +50,7 @@
     <string name="viture_ultrawide">Ultraszéles</string>
     <string name="viture_tint">Lencse sötétítése</string>
     <string name="viture_device_display_hint">A Speciális lapon választhatod ki a képfeldolgozást, a felbontást és a beépített követést.</string>
+    <string name="viture_display_confirmed_tracking_failed">A megjelenítési mód megerősítve. A követés sikertelen.</string>
     <string name="viture_display_unconfirmed">A követés sikertelen. Ellenőrizze a szemüveg megjelenítési módját.</string>
     <string name="viture_control_failed">A szemüveg nem tudta alkalmazni ezt a módosítást (kód: %1$d).</string>
     <string name="viture_camera_title">A szemüveg kamerája</string>

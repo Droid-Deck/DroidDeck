@@ -11,6 +11,7 @@ data class VitureDeviceState(
     val dutyCycle: Int? = null,
     val worn: Boolean? = null,
     val nativeMode: Int? = null,
+    val nativeModePending: Boolean = false,
     val nativeDof: Int? = null,
     val displayMode: Int? = null,
     val distance: Int? = null,
@@ -35,7 +36,8 @@ data class VitureDeviceState(
     val supportsExposure: Boolean get() = capabilities and 64 != 0
     val supportsReset: Boolean get() = capabilities and 128 != 0
     val nativeTracking: Boolean get() = nativeMode == 1 && nativeDof in 1..2
-    val nativeTrackingKnown: Boolean get() = !supportsNative || nativeMode == 0 || (nativeMode == 1 && nativeDof in 0..2)
+    val nativeTrackingKnown: Boolean get() = !nativeModePending &&
+        (!supportsNative || nativeMode == 0 || (nativeMode == 1 && nativeDof in 0..2))
     val ultrawide: Boolean get() = nativeMode == 1 && displayMode in listOf(0x3d, 0x40)
     val filmLevel: Int? get() = film?.let { (it * (filmMax ?: 1)).roundToInt() }
     val rates: List<Int> get() = (0..5).filter { imuRateMask and (1 shl it) != 0 }
@@ -95,6 +97,7 @@ data class VitureDeviceState(
                 dutyCycle = if (capabilities and 2 != 0) integer(VitureSdk.VALUE_DUTY_CYCLE) else null,
                 worn = if (capabilities and 4 != 0) integer(VitureSdk.VALUE_WEAR)?.let { it != 0 } else null,
                 nativeMode = mode,
+                nativeModePending = old.nativeModePending && mode == null,
                 nativeDof = if (mode == 1) integer(VitureSdk.VALUE_NATIVE_DOF) else null,
                 displayMode = if (mode == 1) integer(VitureSdk.VALUE_NATIVE_DISPLAY) else link.deviceDisplayMode().takeIf { it >= 0 },
                 distance = if (mode == 1) integer(VitureSdk.VALUE_NATIVE_DISTANCE) else null,

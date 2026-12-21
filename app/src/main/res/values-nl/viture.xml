@@ -50,6 +50,7 @@
     <string name="viture_ultrawide">Ultrabreed</string>
     <string name="viture_tint">Lenstint</string>
     <string name="viture_device_display_hint">Kies beeldverwerking, resolutie en ingebouwde tracking op het tabblad Geavanceerd.</string>
+    <string name="viture_display_confirmed_tracking_failed">Weergavemodus bevestigd. Volgen mislukt.</string>
     <string name="viture_display_unconfirmed">Tracking is mislukt. Controleer de weergavemodus van de bril.</string>
     <string name="viture_control_failed">De bril kon deze wijziging niet toepassen (code %1$d).</string>
     <string name="viture_camera_title">Brilcamera</string>

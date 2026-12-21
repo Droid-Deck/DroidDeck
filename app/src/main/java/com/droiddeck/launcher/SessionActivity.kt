@@ -4434,6 +4434,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         recoveryInput = view
         padMouseCheckedAt = 0L
         if (view != null) {
+            cancelTouchGestures()
             padMouseOn = false
             if (::padMouse.isInitialized) padMouse.reset()
             releaseHeldGuestInput()
@@ -6730,7 +6731,8 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         drawerOpen = drawerOpen,
         glassesOutput = glassesOutputActive,
         mouseAttached = glassesOutputActive && pointerAttached(),
-        otherPanelOpen = (::loading.isInitialized && loading.visible) || pauseOverlayVisible() || pcKeyboardOpen || achievementsOpen || inputSettingsOpen || pipUi || bottomOutputActive || touchEditorOpen || wowChatOnTop
+        otherPanelOpen = (::loading.isInitialized && loading.visible) || pauseOverlayVisible() || pcKeyboardOpen ||
+            achievementsOpen || inputSettingsOpen || pipUi || bottomOutputActive || touchEditorOpen || wowChatOnTop || trackingRecovery != null
     )
 
     /** A touch-only docked menu leaves the game cursor alone, so controller pointer moves stay visible. */

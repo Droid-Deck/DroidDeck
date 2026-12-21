@@ -50,6 +50,7 @@
     <string name="viture_ultrawide">Ultrabred</string>
     <string name="viture_tint">Linsetoning</string>
     <string name="viture_device_display_hint">Velg bildebehandling, oppløsning og innebygd sporing i fanen Avansert.</string>
+    <string name="viture_display_confirmed_tracking_failed">Visningsmodus bekreftet. Sporingen mislyktes.</string>
     <string name="viture_display_unconfirmed">Sporing mislyktes. Sjekk visningsmodusen på brillene.</string>
     <string name="viture_control_failed">Brillene kunne ikke bruke denne endringen (kode %1$d).</string>
     <string name="viture_camera_title">Brillenes kamera</string>

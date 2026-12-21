@@ -50,6 +50,7 @@
     <string name="viture_ultrawide">Ултраширок</string>
     <string name="viture_tint">Затъмняване на стъклата</string>
     <string name="viture_device_display_hint">Изберете обработката на изображението, разделителната способност и вграденото проследяване в раздела Разширени.</string>
+    <string name="viture_display_confirmed_tracking_failed">Режимът на дисплея е потвърден. Проследяването е неуспешно.</string>
     <string name="viture_display_unconfirmed">Проследяването е неуспешно. Проверете режима на показване на очилата.</string>
     <string name="viture_control_failed">Очилата не успяха да приложат тази промяна (код %1$d).</string>
     <string name="viture_camera_title">Камера на очилата</string>

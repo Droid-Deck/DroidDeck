@@ -50,6 +50,7 @@
     <string name="viture_ultrawide">Ultrawide</string>
     <string name="viture_tint">Tonalità delle lenti</string>
     <string name="viture_device_display_hint">Scegli elaborazione del display, risoluzione e tracciamento integrato nella scheda Avanzate.</string>
+    <string name="viture_display_confirmed_tracking_failed">Modalità di visualizzazione confermata. Tracciamento non riuscito.</string>
     <string name="viture_display_unconfirmed">Tracciamento non riuscito. Controlla la modalità di visualizzazione degli occhiali.</string>
     <string name="viture_control_failed">Gli occhiali non hanno potuto applicare questa modifica (codice %1$d).</string>
     <string name="viture_camera_title">Telecamera degli occhiali</string>

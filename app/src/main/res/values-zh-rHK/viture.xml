@@ -50,6 +50,7 @@
     <string name="viture_ultrawide">超闊螢幕</string>
     <string name="viture_tint">鏡片遮光度</string>
     <string name="viture_device_display_hint">在「進階」分頁中選擇顯示處理、解像度和內置追蹤。</string>
+    <string name="viture_display_confirmed_tracking_failed">已確認顯示模式。追蹤失敗。</string>
     <string name="viture_display_unconfirmed">追蹤失敗。請檢查眼鏡的顯示模式。</string>
     <string name="viture_control_failed">眼鏡無法套用此變更（代碼 %1$d）。</string>
     <string name="viture_camera_title">眼鏡相機</string>

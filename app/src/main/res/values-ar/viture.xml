@@ -50,6 +50,7 @@
     <string name="viture_ultrawide">فائق العرض</string>
     <string name="viture_tint">تعتيم العدسات</string>
     <string name="viture_device_display_hint">اختر معالجة العرض والدقة والتتبع المدمج في تبويب متقدم.</string>
+    <string name="viture_display_confirmed_tracking_failed">تم تأكيد وضع العرض. فشل التتبع.</string>
     <string name="viture_display_unconfirmed">فشل التتبع. تحقّق من وضع العرض في النظارة.</string>
     <string name="viture_control_failed">تعذّر على النظارة تطبيق هذا التغيير (الرمز %1$d).</string>
     <string name="viture_camera_title">كاميرا النظارة</string>

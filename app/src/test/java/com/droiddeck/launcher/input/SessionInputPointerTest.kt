@@ -307,7 +307,7 @@ class SessionInputPointerTest {
         val root = FrameLayout(activity)
         ReflectionHelpers.setField(activity, "sessionRoot", root)
         fun pointer(): PointerIcon? {
-            val shown = ReflectionHelpers.callInstanceMethod<Boolean>(activity, "appUiOwnsPointer")
+            val shown = ReflectionHelpers.callInstanceMethod<Boolean>(activity, "phonePointerShown")
             ReflectionHelpers.callInstanceMethod<Unit>(activity, "applyPlatformPointer",
                 ReflectionHelpers.ClassParameter.from(Boolean::class.javaPrimitiveType, shown))
             return root.pointerIcon
@@ -358,7 +358,11 @@ class SessionInputPointerTest {
         ReflectionHelpers.setStaticField(CompositorHost::class.java, "started", true)
         try {
             ReflectionHelpers.getField<HeldInput>(activity, "heldKeys").set(8, 17, true)
+            ReflectionHelpers.setField(activity, "scrollTouchGesture", true)
+            ReflectionHelpers.setField(activity, "gesturePointerReady", true)
             route(view)
+            assertFalse(ReflectionHelpers.getField<Boolean>(activity, "scrollTouchGesture"))
+            assertFalse(ReflectionHelpers.getField<Boolean>(activity, "gesturePointerReady"))
             assertEquals(17 to 0, CompositorShadow.keys.last())
             CompositorShadow.keys.clear()
             key(KeyEvent.KEYCODE_TAB)

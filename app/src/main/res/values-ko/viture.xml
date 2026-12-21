@@ -50,6 +50,7 @@
     <string name="viture_ultrawide">울트라와이드</string>
     <string name="viture_tint">렌즈 차광도</string>
     <string name="viture_device_display_hint">고급 탭에서 디스플레이 처리, 해상도 및 내장 추적을 선택하세요.</string>
+    <string name="viture_display_confirmed_tracking_failed">디스플레이 모드가 확인되었습니다. 추적에 실패했습니다.</string>
     <string name="viture_display_unconfirmed">추적에 실패했습니다. 안경의 디스플레이 모드를 확인하세요.</string>
     <string name="viture_control_failed">안경에 이 변경 사항을 적용하지 못했습니다(코드 %1$d).</string>
     <string name="viture_camera_title">안경 카메라</string>

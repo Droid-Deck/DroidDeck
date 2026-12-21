@@ -50,6 +50,7 @@
     <string name="viture_ultrawide">Ultrabred</string>
     <string name="viture_tint">Linstoning</string>
     <string name="viture_device_display_hint">Välj bildbehandling, upplösning och inbyggd spårning på fliken Avancerat.</string>
+    <string name="viture_display_confirmed_tracking_failed">Visningsläget har bekräftats. Spårningen misslyckades.</string>
     <string name="viture_display_unconfirmed">Spårningen misslyckades. Kontrollera glasögonens visningsläge.</string>
     <string name="viture_control_failed">Glasögonen kunde inte tillämpa den här ändringen (kod %1$d).</string>
     <string name="viture_camera_title">Glasögonens kamera</string>

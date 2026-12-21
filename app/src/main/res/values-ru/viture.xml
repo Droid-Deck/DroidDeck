@@ -50,6 +50,7 @@
     <string name="viture_ultrawide">Сверхширокий</string>
     <string name="viture_tint">Затемнение линз</string>
     <string name="viture_device_display_hint">Выберите обработку изображения, разрешение и встроенное отслеживание на вкладке «Дополнительно».</string>
+    <string name="viture_display_confirmed_tracking_failed">Режим отображения подтверждён. Сбой отслеживания.</string>
     <string name="viture_display_unconfirmed">Сбой отслеживания. Проверьте режим отображения в очках.</string>
     <string name="viture_control_failed">Очки не смогли применить это изменение (код %1$d).</string>
     <string name="viture_camera_title">Камера очков</string>

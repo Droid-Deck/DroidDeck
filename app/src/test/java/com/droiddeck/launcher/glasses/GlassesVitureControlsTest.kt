@@ -6,6 +6,7 @@ import android.content.SharedPreferences
 import android.hardware.usb.UsbDevice
 import android.os.Handler
 import android.os.Looper
+import com.droiddeck.launcher.R
 import kotlinx.coroutines.flow.MutableStateFlow
 import org.junit.After
 import org.junit.Assert.*
@@ -287,6 +288,24 @@ class GlassesVitureControlsTest {
         assertEquals(listOf(false, true), device.trackingRequests)
         assertEquals(0, state.value.viture!!.nativeDof)
         assertTrue(state.value.tracking)
+    }
+
+    @Test fun acceptedBypassDoesNotReuseTheOldNativeModeWhileAwaitingReadback() {
+        attachGlasses()
+        device.nativeDof = 2f
+        finishInitialization()
+        device.nativeMode = -1f
+        Glasses.setVitureNativeMode(false)
+        shadowOf(Looper.getMainLooper()).idle()
+        assertEquals(0, state.value.viture!!.nativeMode)
+        assertNull(state.value.viture!!.nativeDof)
+        assertFalse(state.value.viture!!.nativeTrackingKnown)
+        assertFalse(state.value.tracking)
+        device.nativeMode = 0f
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(350))
+        assertTrue(state.value.viture!!.nativeTrackingKnown)
+        assertTrue(state.value.tracking)
+        assertTrue(settings.value.headTracking)
     }
 
     @Test fun nativeModeActivationRetriesItsHostHandoffAfterAnUnknownReadback() {
@@ -592,6 +611,8 @@ class GlassesVitureControlsTest {
         Glasses.setVitureControl(VitureSdk.CONTROL_NATIVE_DOF, 1f)
         Glasses.setVitureNativeMode(false)
         Glasses.setVitureControl(VitureSdk.CONTROL_NATIVE_DOF, 0f)
+        state.value = state.value.copy(supportsScreen3dof = true)
+        Glasses.set3dof(true)
         Glasses.setHeadTracking(true)
         shadowOf(Looper.getMainLooper()).idle()
         assertTrue(device.controls.isEmpty())
@@ -599,10 +620,15 @@ class GlassesVitureControlsTest {
         assertNotNull(state.value.viture!!.error)
         assertNotNull(field("vrNativeDof").get(null))
         assertTrue(prefs.all.keys.any { it.startsWith("nativeRestore.") })
+        assertFalse(prefs.getBoolean("headTracking", true))
+        assertFalse(settings.value.screen3dof)
         field("app").set(null, context)
-        Glasses.setHeadTracking(true)
+        Glasses.set3dof(true)
         shadowOf(Looper.getMainLooper()).idle()
-        assertTrue(settings.value.headTracking)
+        assertTrue(settings.value.screen3dof)
+        assertTrue(prefs.getBoolean("headTracking", false))
+        assertEquals(GlassesSettings.PICTURE_SCREEN, prefs.getInt("picture3d", -1))
+        assertFalse(prefs.all.keys.any { it.startsWith("nativeRestore.") })
         reconnect("serial-a")
         assertTrue(device.controls.isEmpty())
     }
@@ -708,7 +734,8 @@ class GlassesVitureControlsTest {
         shadowOf(Looper.getMainLooper()).idle()
         assertEquals(0x36, state.value.viture!!.displayMode)
         assertTrue(state.value.viture!!.displaySelected)
-        assertNotNull(state.value.viture!!.error)
+        assertEquals(RuntimeEnvironment.getApplication().getString(R.string.viture_display_confirmed_tracking_failed),
+            state.value.viture!!.error)
         device.nativeDisplay = -7
         Glasses.setVitureDisplayMode(0x34)
         shadowOf(Looper.getMainLooper()).idle()
@@ -814,17 +841,56 @@ class GlassesVitureControlsTest {
         assertFalse(state.value.sbs)
     }
 
-    @Test fun linkReopenBeforeStereoConfirmationKeepsAutomaticRestore() {
-        field("linkDevice").set(null, glasses("serial-a"))
-        startUnconfirmedVrStereo()
+    private fun reopenWithDisplay(serial: String?, display: Int) {
         Glasses::class.java.getDeclaredMethod("closeLink").apply { isAccessible = true }.invoke(Glasses)
-        device = RecordingDevice().apply { nativeDisplay = 0x37 }
-        field("linkDevice").set(null, glasses("serial-a"))
+        device = RecordingDevice().apply { nativeDisplay = display }
+        field("linkDevice").set(null, glasses(serial))
         val key = Glasses::class.java.getDeclaredMethod("nativeRestoreKey").apply { isAccessible = true }.invoke(Glasses)
-        (field("modeState").get(null) as GlassesModeState).linkOpened(key as String)
+        Glasses::class.java.getDeclaredMethod("resumeDisplayChoice", String::class.java)
+            .apply { isAccessible = true }.invoke(Glasses, key)
         field("link").set(null, device)
         state.value = state.value.copy(connected = true)
         finishInitialization()
+    }
+
+    private fun stopWithUnconfirmedManualChoice() {
+        field("linkDevice").set(null, glasses("serial-a"))
+        startUnconfirmedVrStereo()
+        device.displayResult = VitureSdk.NATIVE_DISPLAY_UNCONFIRMED
+        device.nativeDisplay = -7
+        Glasses.setVitureDisplayMode(0x3d)
+        Glasses.setVrActive(false)
+        shadowOf(Looper.getMainLooper()).idle()
+    }
+
+    @Test fun reconnectRestoresFlatIfManualChoiceDidNotApply() {
+        stopWithUnconfirmedManualChoice()
+        reopenWithDisplay("serial-a", 0x37)
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(1))
+        assertEquals(listOf(VitureSdk.CONTROL_NATIVE_DISPLAY to 0x33.toFloat()), device.controls)
+    }
+
+    @Test fun reconnectPreservesAConfirmedManualChoice() {
+        stopWithUnconfirmedManualChoice()
+        reopenWithDisplay("serial-a", 0x3d)
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(1))
+        assertTrue(device.controls.isEmpty())
+        assertTrue(state.value.viture!!.displaySelected)
+        assertTrue(state.value.viture!!.ultrawide)
+    }
+
+    @Test fun replacementCannotInheritTheManualChoiceOrTheRestore() {
+        stopWithUnconfirmedManualChoice()
+        reopenWithDisplay("serial-b", 0x37)
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(1))
+        assertTrue(device.controls.isEmpty())
+        assertFalse(state.value.viture!!.displaySelected)
+    }
+
+    @Test fun linkReopenBeforeStereoConfirmationKeepsAutomaticRestore() {
+        field("linkDevice").set(null, glasses("serial-a"))
+        startUnconfirmedVrStereo()
+        reopenWithDisplay("serial-a", 0x37)
         assertTrue(state.value.sbs)
         Glasses.setVrActive(false)
         shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(1))
