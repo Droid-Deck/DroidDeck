@@ -20,14 +20,31 @@ if ! mkdir -p -- "$tmp" || ! zstd -dcq -- "$archive" | tar -xf - -C "$tmp" --no-
   echo "droiddeck: unpacking $dir failed; its archive stays for the next start or the Storage page" >&2
   exit 1
 fi
-failed=0
-while IFS= read -r -d '' rel; do
-  rel=${rel#./}
-  if [ "$keep" = 1 ] && { [ -e "$dir/$rel" ] || [ -L "$dir/$rel" ]; }; then continue; fi
-  mkdir -p -- "$(dirname -- "$dir/$rel")" && mv -fT -- "$tmp/$rel" "$dir/$rel" || failed=1
-done < <(cd "$tmp" && find . -type f -print0)
+# One process renames every file: a process per file takes minutes for a large game on a memory card.
+python3 - "$tmp" "$dir" "$keep" <<'PY'
+import os
+import sys
+
+tmp, dst, keep = sys.argv[1], sys.argv[2], sys.argv[3] == "1"
+failed = False
+for root, _, files in os.walk(tmp):
+    rel = os.path.relpath(root, tmp)
+    out = dst if rel == "." else os.path.join(dst, rel)
+    for name in files:
+        target = os.path.join(out, name)
+        if keep and os.path.lexists(target):
+            continue
+        try:
+            os.makedirs(out, exist_ok=True)
+            os.replace(os.path.join(root, name), target)
+        except OSError as error:
+            print(f"droiddeck: {error}", file=sys.stderr)
+            failed = True
+sys.exit(1 if failed else 0)
+PY
+failed=$?
 rm -rf -- "$tmp"
-if [ "$failed" = 1 ]; then
+if [ "$failed" != 0 ]; then
   echo "droiddeck: some files of $dir could not be put back; its archive stays for the next start or the Storage page" >&2
   exit 1
 fi
