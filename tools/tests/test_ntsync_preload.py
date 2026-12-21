@@ -630,6 +630,7 @@ void dd_nl_after_dup(void *s, int fd) { (void)s; (void)fd; }
 void dd_fsync_fds_closed(unsigned int a, unsigned int b) { (void)a; (void)b; }
 void dd_venc_closed(int fd) { (void)fd; }
 void dd_vdec_closed(int fd) { (void)fd; }
+void dd_webpump_read(int fd) { (void)fd; }
 
 static long mock_syscall(long num, ...) {
   va_list ap;
