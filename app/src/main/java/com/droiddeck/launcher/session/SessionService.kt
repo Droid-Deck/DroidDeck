@@ -80,6 +80,8 @@ class SessionService : Service() {
     private val downloadMonitorExecutor = java.util.concurrent.Executors.newSingleThreadExecutor { Thread(it, "steam-download-monitor").apply { isDaemon = true } }
     private var downloadMonitorTask: Runnable? = null
     private var downloadActive = false
+    // Leaving Never mid-download starts the watch with no answer yet; suspending before it would cut the download.
+    private var downloadFirstPollPending = false
     private var clientInstallActive = false
     private var steamLibraryMounts: Map<String, File>
         get() = SessionState.steamLibraryMounts
@@ -2553,7 +2555,7 @@ class SessionService : Service() {
     private fun updateSuspendPolicy() {
         if (!SessionState.running) return
         val hidden = !hasVisibleSurface
-        val downloadsBlockingSuspend = downloadsKeepAwake() && hidden && !suspendDownloadNow
+        val downloadsBlockingSuspend = (downloadsKeepAwake() || downloadFirstPollPending) && hidden && !suspendDownloadNow
         if (suspendPolicy == SessionPrefs.SUSPEND_MANUAL && hidden && !downloadsBlockingSuspend) {
             manualPauseRequested = true
         } else if (!hidden && !SessionState.suspended) {
@@ -3158,6 +3160,7 @@ class SessionService : Service() {
             downloadMonitorTask = null
             runOnDownloadMonitor { steamDownloadMonitor.reset() }
             downloadActive = false
+            downloadFirstPollPending = false
             if (clientInstallActive) SessionEvents.record("steam.client_download", mapOf("active" to false))
             clientInstallActive = false
             if (wasActive) refreshNotification()
@@ -3200,6 +3203,7 @@ class SessionService : Service() {
                             }
                         }
                         if (wasActive != downloadActive) refreshNotification()
+                        downloadFirstPollPending = false
                         updateSuspendPolicy()
                         mainHandler.postDelayed(self, DOWNLOAD_POLL_MS)
                     }
@@ -3216,6 +3220,7 @@ class SessionService : Service() {
             }
         }
         downloadMonitorTask = poll
+        downloadFirstPollPending = steamDownloadsInBackground
         mainHandler.post(poll)
     }
 

@@ -234,9 +234,9 @@ object AgentSettings {
         }
         val prompt = confirmTagFor(refind)
         var promptShown = false
-        if (changed) AgentUi.onMain {
+        if (changed && prompt != null) AgentUi.onMain {
             after = read(context, locate(refind, label))
-            promptShown = prompt != null && flatten().any { it.node.tag() == prompt }
+            promptShown = flatten().any { it.node.tag() == prompt }
         }
         val moved = changed && before.opt("value") != after.opt("value")
         if (awaitingConfirmation(changed, moved, promptShown)) {
