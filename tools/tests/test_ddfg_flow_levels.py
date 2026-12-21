@@ -176,7 +176,7 @@ class DdfgFlowLevelsTest(unittest.TestCase):
 
 static uintptr_t next_handle = 1;
 static int timing_submits, timing_completes, timing_aborts, generated_calls;
-static uint32_t plan_count;
+static uint32_t plan_count, unwritten = UINT32_MAX;
 
 void droiddeck_log(const char *tag, const char *fmt, ...) { (void)tag; (void)fmt; }
 uint64_t droiddeck_game_frames(void) { return 0; }
@@ -215,10 +215,11 @@ void fge_process(VkCommandBuffer cmd, VkImage s, VkImageView sv, uint32_t w, uin
                  VkFormat fmt, uint64_t seq, uint32_t gens) {
     (void)cmd; (void)s; (void)sv; (void)w; (void)h; (void)fmt; (void)seq; (void)gens;
 }
-void fge_generate(VkCommandBuffer cmd, uint32_t g, uint32_t count, VkImage img, VkImageView view,
-                  uint32_t w, uint32_t h) {
-    (void)cmd; (void)g; (void)count; (void)img; (void)view; (void)w; (void)h;
+int fge_generate(VkCommandBuffer cmd, uint32_t g, uint32_t count, VkImage img, VkImageView view,
+                 uint32_t w, uint32_t h) {
+    (void)cmd; (void)count; (void)img; (void)view; (void)w; (void)h;
     generated_calls++;
+    return g != unwritten;
 }
 void fge_timing_submitted(void) { timing_submits++; }
 void fge_timing_completed(void) { timing_completes++; }
@@ -348,6 +349,16 @@ int main(void) {
     assert(timing_submits == 1 && timing_completes == 1 && timing_aborts == 2);
     assert(vkp_framegen_run((VkCommandBuffer)1, (VkImage)1, VK_NULL_HANDLE, 1280, 720, VK_FORMAT_R8G8B8A8_UNORM, gens) == 3);
     assert(timing_aborts == 2);
+
+    /* A target the engine could not write is not shown, nor any after it; the engine still sees every call. */
+    unwritten = 1;
+    const int before = generated_calls;
+    assert(vkp_framegen_run((VkCommandBuffer)1, (VkImage)1, VK_NULL_HANDLE, 1280, 720, VK_FORMAT_R8G8B8A8_UNORM, gens) == 1);
+    assert(generated_calls - before == 3);
+    unwritten = 0;
+    assert(vkp_framegen_run((VkCommandBuffer)1, (VkImage)1, VK_NULL_HANDLE, 1280, 720, VK_FORMAT_R8G8B8A8_UNORM, gens) == 0);
+    unwritten = UINT32_MAX;
+    assert(vkp_framegen_run((VkCommandBuffer)1, (VkImage)1, VK_NULL_HANDLE, 1280, 720, VK_FORMAT_R8G8B8A8_UNORM, gens) == 3);
 
     vkp_framegen_device_lost();
     return 0;

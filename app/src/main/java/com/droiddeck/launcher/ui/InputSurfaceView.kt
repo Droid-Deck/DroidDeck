@@ -524,7 +524,8 @@ class InputSurfaceView(
         private var gestureY = 0f
         private val mouse = TouchpadGestures(ViewConfiguration.get(context).scaledTouchSlop.toFloat(), object : PointerGestures.Listener {
             override fun onMove(x: Float, y: Float) {
-                source?.pointerDelta(2 * (x - gestureX) / width.coerceAtLeast(1), 2 * (y - gestureY) / height.coerceAtLeast(1))
+                val span = min(width, height).coerceAtLeast(1)
+                source?.pointerDelta(2 * (x - gestureX) / span, 2 * (y - gestureY) / span)
                 gestureX = x; gestureY = y
             }
             override fun onButton(button: Int, pressed: Boolean, x: Float, y: Float) { source?.gestureButton(button, pressed) }
@@ -572,43 +573,77 @@ class InputSurfaceView(
                     gestureX = 0f; gestureY = 0f; mouse.place(0f, 0f)
                     source.gestureContact(true)
                 }
+                val cancelled = event.actionMasked == MotionEvent.ACTION_CANCEL || event.flags and MotionEvent.FLAG_CANCELED != 0
                 touching = event.actionMasked != MotionEvent.ACTION_UP && event.actionMasked != MotionEvent.ACTION_CANCEL
                 fingerX = event.x; fingerY = event.y
                 mouse.onTouch(event)
-                if (!touching) source.gestureContact(false)
+                if (!touching) {
+                    if (cancelled) {
+                        clicked = false
+                        source.release()
+                    } else {
+                        source.gestureContact(false)
+                    }
+                }
                 invalidate()
                 return true
             }
             when (event.actionMasked) {
-                MotionEvent.ACTION_DOWN, MotionEvent.ACTION_MOVE -> {
+                MotionEvent.ACTION_DOWN -> {
+                    touch(event.getX(0), event.getY(0), down = true)
+                    click(event.pointerCount > 1)
+                }
+                MotionEvent.ACTION_MOVE -> {
                     touch(event.getX(0), event.getY(0))
                     click(event.pointerCount > 1)
                 }
                 MotionEvent.ACTION_POINTER_DOWN -> click(true)
                 MotionEvent.ACTION_POINTER_UP -> {
                     val stays = if (event.actionIndex == 0) 1 else 0
-                    touch(event.getX(stays), event.getY(stays))
+                    touch(event.getX(stays), event.getY(stays), reanchor = true)
                     click(event.pointerCount - 1 > 1)
                 }
                 MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
                     click(false)
                     touching = false
-                    source?.update(0f, 0f, false)
+                    val cancelled = event.actionMasked == MotionEvent.ACTION_CANCEL || event.flags and MotionEvent.FLAG_CANCELED != 0
+                    if (cancelled) source?.release() else source?.update(0f, 0f, false)
                     invalidate()
                 }
             }
             return true
         }
 
-        override fun onDetachedFromWindow() { mouse.cancel(); source?.release(); super.onDetachedFromWindow() }
+        override fun onDetachedFromWindow() {
+            touching = false
+            clicked = false
+            mouse.cancel()
+            source?.release()
+            super.onDetachedFromWindow()
+        }
 
-        private fun touch(x: Float, y: Float) {
+        private fun touch(x: Float, y: Float, down: Boolean = false, reanchor: Boolean = false) {
+            val prevX = fingerX
+            val prevY = fingerY
+            val wasTouching = touching
             fingerX = x.coerceIn(0f, width.toFloat())
             fingerY = y.coerceIn(0f, height.toFloat())
             touching = true
-            val xAxis = (fingerX - width / 2f) / (width / 2f).coerceAtLeast(1f)
-            val yAxis = -(fingerY - height / 2f) / (height / 2f).coerceAtLeast(1f)
-            source?.update(xAxis, yAxis, true)
+            if (source?.pointer == true) {
+                if (down || !wasTouching) source.gestureContact(true)
+                else if (!reanchor) {
+                    val dx = fingerX - prevX
+                    val dy = fingerY - prevY
+                    if (dx != 0f || dy != 0f) {
+                        val span = min(width, height).coerceAtLeast(1)
+                        source.pointerDelta(2 * dx / span, 2 * dy / span)
+                    }
+                }
+            } else {
+                val xAxis = (fingerX - width / 2f) / (width / 2f).coerceAtLeast(1f)
+                val yAxis = -(fingerY - height / 2f) / (height / 2f).coerceAtLeast(1f)
+                source?.update(xAxis, yAxis, true)
+            }
             invalidate()
         }
 

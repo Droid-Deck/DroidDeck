@@ -262,8 +262,8 @@ object SteamTouchConfig {
             ?.maxByOrNull { it.lastModified() }
     }
 
-    private const val CONFIGSET = "configset_controller_mobile_touch.vdf"
-    private const val DEVICE_CONFIGSET = "configset_MT-DROIDDECK0001.vdf"
+    internal const val CONFIGSET = "configset_controller_mobile_touch.vdf"
+    internal const val DEVICE_CONFIGSET = "configset_MT-DROIDDECK0001.vdf"
     private const val CONFIGS_APP = 241100
 
 

@@ -383,6 +383,12 @@ object SessionPrefs {
         prefs(context).edit().putString("storesView", if (view in STORES_VIEWS) view else DEFAULT_STORES_VIEW).apply()
     }
 
+    fun portsSort(context: Context): String? = prefs(context).getString("portsSort", null)
+
+    fun setPortsSort(context: Context, sort: String) {
+        prefs(context).edit().putString("portsSort", sort).apply()
+    }
+
     fun libraryCardLevel(context: Context): Int = prefs(context).getInt("libraryCardLevel", 2)
 
     fun setLibraryCardLevel(context: Context, level: Int) {
@@ -457,11 +463,13 @@ object SessionPrefs {
         prefs(context).edit().apply { if (fps > 0) putInt(key, fps) else remove(key) }.apply()
     }
 
+    internal const val DRAWER_CORNER_TAP = "drawerCornerTap"
+
     fun drawerCornerTap(context: Context): Boolean =
-        prefs(context).getBoolean("drawerCornerTap", android.os.Build.MANUFACTURER.equals("Oculus", true) || android.os.Build.MANUFACTURER.equals("Meta", true))
+        prefs(context).getBoolean(DRAWER_CORNER_TAP, android.os.Build.MANUFACTURER.equals("Oculus", true) || android.os.Build.MANUFACTURER.equals("Meta", true))
 
     fun setDrawerCornerTap(context: Context, on: Boolean) {
-        prefs(context).edit().putBoolean("drawerCornerTap", on).apply()
+        prefs(context).edit().putBoolean(DRAWER_CORNER_TAP, on).apply()
     }
 
     fun drawerHintShown(context: Context): Int = prefs(context).getInt("drawerHintShown", 0)
@@ -701,13 +709,6 @@ object SessionPrefs {
         prefs(context).edit().putBoolean("hudGraph", on).apply()
     }
 
-    fun hudColor(context: Context): String =
-        prefs(context).getString("hudColor", HUD_COLOR_MINT)?.takeIf { it in HUD_COLORS } ?: HUD_COLOR_MINT
-
-    fun setHudColor(context: Context, color: String) {
-        if (color in HUD_COLORS) prefs(context).edit().putString("hudColor", color).apply()
-    }
-
     fun hudOpacity(context: Context): Int =
         prefs(context).getInt("hudOpacity", HUD_OPACITY_DEFAULT).takeIf { it in HUD_OPACITY_RANGE } ?: HUD_OPACITY_DEFAULT
 
@@ -764,8 +765,6 @@ object SessionPrefs {
         prefs(context).edit().putString("__KEEP_droidDeckHudPos__", "$x,$y").apply()
     }
 
-    const val HUD_COLOR_MINT = "mint"
-    val HUD_COLORS = listOf(HUD_COLOR_MINT, "white", "sky", "amber", "violet")
     val HUD_OPACITY_RANGE = 30..100
     const val HUD_OPACITY_DEFAULT = 70
 
@@ -1248,7 +1247,7 @@ object SessionPrefs {
         prefs(context).edit().putBoolean("gpuClockPin", on).apply()
     }
 
-    fun shaderPrepManual(context: Context): Boolean = prefs(context).getBoolean("shaderPrepManual", false)
+    fun shaderPrepManual(context: Context): Boolean = prefs(context).getBoolean("shaderPrepManual", true)
 
     fun setShaderPrepManual(context: Context, on: Boolean) {
         prefs(context).edit().putBoolean("shaderPrepManual", on).apply()
@@ -1259,6 +1258,12 @@ object SessionPrefs {
     /** Whether the phone's shared storage (/sdcard) is mounted into the Linux container. */
     @JvmStatic
     fun mountSharedStorage(context: Context): Boolean = prefs(context).getBoolean("mountSharedStorage", true)
+
+    fun protonOnCard(context: Context): Boolean = prefs(context).getBoolean("protonOnCard", false)
+
+    fun setProtonOnCard(context: Context, on: Boolean) {
+        prefs(context).edit().putBoolean("protonOnCard", on).apply()
+    }
 
     fun setMountSharedStorage(context: Context, on: Boolean) {
         prefs(context).edit().putBoolean("mountSharedStorage", on).apply()
@@ -1602,16 +1607,11 @@ object SessionPrefs {
         prefs(context).edit().putInt("backgroundAppLimit", limit).apply()
     }
 
-    const val MEMORY_HUD_OFF = "off"
-    const val MEMORY_HUD_SIMPLE = "simple"
-    const val MEMORY_HUD_ADVANCED = "advanced"
-
-    fun memoryHud(context: Context): String =
-        prefs(context).getString("memoryHud", MEMORY_HUD_OFF)
-            ?.takeIf { it == MEMORY_HUD_SIMPLE || it == MEMORY_HUD_ADVANCED } ?: MEMORY_HUD_OFF
-    fun setMemoryHud(context: Context, value: String) {
-        require(value == MEMORY_HUD_OFF || value == MEMORY_HUD_SIMPLE || value == MEMORY_HUD_ADVANCED)
-        prefs(context).edit().putString("memoryHud", value).apply()
+    fun graphicsMemoryLimitMb(context: Context): Int =
+        prefs(context).getInt("graphicsMemoryLimitMb", VramCap.OFF).takeIf { it in VramCap.CHOICES_MB } ?: VramCap.OFF
+    fun setGraphicsMemoryLimitMb(context: Context, mb: Int) {
+        require(mb in VramCap.CHOICES_MB)
+        prefs(context).edit().putInt("graphicsMemoryLimitMb", mb).apply()
     }
 
     fun storageDiagnosticsEnabled(context: Context): Boolean =
@@ -2040,6 +2040,8 @@ object SessionPrefs {
 
     fun hdrKey(mode: String): String = "hdr.$mode"
 
+    fun isSuspendKey(key: String?): Boolean = key?.startsWith("suspendPolicy.") == true || key == STEAM_DOWNLOADS_IN_BACKGROUND
+
     fun hdr(context: Context, mode: String): Boolean = prefs(context).getBoolean(hdrKey(mode), false)
 
     fun setHdr(context: Context, mode: String, on: Boolean) {
@@ -2154,9 +2156,10 @@ object SessionPrefs {
         liveFrameGen: FrameGen.Mode?,
         afterMayBeUnavailable: Boolean,
         appliesToLiveOutput: Boolean = true,
+        lsfg4: Boolean = false,
     ): Boolean? = if (liveFrameGen == null || liveFrameGen.engine == FrameGen.ENGINE_OFF) null else autoUpscaleOrderHint(
         upscaler,
-        lsfgNpu = liveFrameGen.engine == FrameGen.ENGINE_LSFG && liveFrameGen.npu,
+        lsfgNpu = runsLsfgNpu(liveFrameGen, lsfg4),
         afterMayBeUnavailable = afterMayBeUnavailable,
         appliesToLiveOutput = appliesToLiveOutput,
     )
@@ -2167,12 +2170,16 @@ object SessionPrefs {
      * generation, with what overrides it, and never one of the in-game menu's two lines, which name the order in use.
      */
     @StringRes
-    fun autoUpscaleOrderRule(upscaler: Int, frameGen: FrameGen.Mode): Int =
-        if (autoUpscaleAfterFrameGen(upscaler, frameGen.engine == FrameGen.ENGINE_LSFG && frameGen.npu)) {
+    fun autoUpscaleOrderRule(upscaler: Int, frameGen: FrameGen.Mode, lsfg4: Boolean = false): Int =
+        if (autoUpscaleAfterFrameGen(upscaler, runsLsfgNpu(frameGen, lsfg4))) {
             R.string.display_upscale_order_rule_after
         } else {
             R.string.display_upscale_order_rule_before
         }
+
+    /** LSFG 4 has no NPU path, so its NPU request does not count until LSFG 3.1 runs again. */
+    private fun runsLsfgNpu(frameGen: FrameGen.Mode, lsfg4: Boolean): Boolean =
+        frameGen.engine == FrameGen.ENGINE_LSFG && frameGen.npu && !lsfg4
 
     fun upscaler(context: Context): Int = canonicalUpscaler(prefs(context).getInt("upscaler", 2))
 
