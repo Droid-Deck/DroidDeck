@@ -1,5 +1,6 @@
 package com.droiddeck.launcher.session
 
+import com.droiddeck.launcher.runtime.GuestCommand
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -12,6 +13,21 @@ import java.nio.file.Files
 
 class BionicShaderReplayTest {
     @get:Rule val temp = TemporaryFolder()
+
+    @Test fun replayLogPreservesProgressAndGuestRedaction() {
+        val game = ShaderPrecompManager.Game("42", "Game", temp.root, emptyList(), emptyMap())
+        val output = mutableListOf<String>()
+        val log = File(temp.root, "tools/shader-precomp-42.log")
+        val result = GuestCommand.withLog(temp.root, game.logName, listOf("replay", "private"), { output.add(it) }, Regex("private")) { emit ->
+            emit("Pipelines 1 / 1")
+            emit("private")
+            7
+        }
+        assertEquals(7, result)
+        assertEquals(listOf("Pipelines 1 / 1", "private"), output)
+        assertTrue(log.readLines().first().endsWith("replay <redacted>"))
+        assertEquals(listOf("Pipelines 1 / 1", "<redacted>"), log.readLines().drop(1))
+    }
 
     @Test fun privateSteamPrefixOnly() {
         val files = temp.newFolder("files")

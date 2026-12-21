@@ -4,6 +4,7 @@ import android.content.Context
 import android.os.Build
 import com.droiddeck.launcher.gpu.TurnipDriver
 import com.droiddeck.launcher.runtime.GuestCommand
+import com.droiddeck.launcher.runtime.LinuxRuntime
 import java.io.DataInputStream
 import java.io.File
 import java.nio.file.Files
@@ -92,12 +93,14 @@ internal object BionicShaderReplay {
         if (!game.cacheDir.mkdirs() && !Files.isDirectory(game.cacheDir.toPath(), NOFOLLOW_LINKS)) return -1
         val binary = File(context.applicationInfo.nativeLibraryDir, REPLAYER)
         val replayed = File(game.cacheDir, ShaderPrecompManager.REPLAYED_FILE)
-        val command = listOf(binary.path) + ShaderPrecompManager.replayArgs(game.pending.map { it.path }, threads, replayed.path)
+        val command = listOf(binary.path) + ShaderPrecompManager.replayArgs(game.replayPaths(), threads, replayed.path)
         val builder = ProcessBuilder(command).directory(game.cacheDir).redirectErrorStream(true)
         builder.environment().apply {
             keys.removeAll { it in settings || it.startsWith("VK_") || it.startsWith("MESA_") || it == "XDG_CACHE_HOME" }
             putAll(environment(target.env, game.env, game.cacheDir))
         }
-        return GuestCommand.runProcess(builder, cancelled, onLine)
+        return GuestCommand.withLog(LinuxRuntime.logDir(context), game.logName, listOf(binary.name), onLine) { emit ->
+            GuestCommand.runProcess(builder, cancelled, emit)
+        }
     }
 }

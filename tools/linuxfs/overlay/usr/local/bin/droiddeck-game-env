@@ -2423,7 +2423,8 @@ def bionic_replay_env(env, tool):
     shader = Path(env.get("STEAM_COMPAT_SHADER_PATH") or "")
     if (not shader.is_absolute() or shader.parent.name != "shadercache"
             or not re.fullmatch(r"[1-9][0-9]{0,9}", shader.name)
-            or not re.fullmatch(r"DroidDeck-Bionic-[A-Za-z0-9_.-]+", tool.name)):
+            or not re.fullmatch(r"DroidDeck-Bionic-[A-Za-z0-9_.-]+", tool.name)
+            or not (tool / "bionic/launch.sh").is_file()):
         return unsupported
     home = shader.parent.parent / "compatdata" / shader.name
     if os.path.realpath(env.get("STEAM_COMPAT_DATA_PATH") or "") != os.path.realpath(home):
@@ -2460,7 +2461,7 @@ def record_replay_env(env, proton=""):
         return
     folders = [env.get(key, "") for key in ("MESA_SHADER_CACHE_DIR", "STEAM_COMPAT_SHADER_PATH")]
     tool = Path(proton).parent
-    if tool.name.startswith("DroidDeck-Bionic-") and (tool / "bionic/launch.sh").is_file():
+    if tool.name.startswith("DroidDeck-Bionic-"):
         folders = [env.get("STEAM_COMPAT_SHADER_PATH", "")]
         settings = bionic_replay_env(env, tool)
     else:

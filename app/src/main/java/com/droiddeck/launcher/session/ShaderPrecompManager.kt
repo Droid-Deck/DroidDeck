@@ -47,9 +47,13 @@ object ShaderPrecompManager {
 
     data class Game(
         val key: String, val name: String, val shaderDir: File, val archives: List<File>, val env: Map<String, String>,
-        val stamp: String = "", val pending: List<File> = archives, val cacheDir: File = File(shaderDir, CACHE_DIR),
+        val stamp: String = "", private val pending: List<File> = archives, val cacheDir: File = File(shaderDir, CACHE_DIR),
     ) {
         val prepared: Boolean get() = pending.isEmpty()
+        internal val logName: String get() = "shader-precomp-$key"
+        // A new pipeline can refer to a layout or module in a previous recording. The replayer skips cached pipelines.
+        internal fun replayPaths(root: File = shaderDir): List<String> =
+            if (prepared) emptyList() else archives.map { File(root, it.relativeTo(shaderDir).path).path }
         internal val bionic: Boolean get() = BionicShaderReplay.TOOL in env
         internal fun cacheBytes() = if (bionic) BionicShaderReplay.bytes(cacheDir) else dirBytes(cacheDir)
     }
@@ -211,6 +215,8 @@ object ShaderPrecompManager {
 
     internal fun stamp(driver: Driver, env: Map<String, String>, shaderDir: File, archives: List<File>): String {
         val text = buildString {
+            // Previous multi-file runs could report success with unresolved references.
+            if (archives.size > 1) append("grouped-replay-v1\n")
             append(driver.id).append('\n')
             env.filterKeys { it !in DRIVER_KEYS }.toSortedMap().forEach { (k, v) -> append(k).append('=').append(v).append('\n') }
         }
@@ -516,12 +522,12 @@ object ShaderPrecompManager {
                     } else {
                         val binds = ArrayList<String>()
                         val shaderDir = guestPath(context, rootfs, game.shaderDir, "/mnt/dd-shader-cache/${game.key}", binds)
-                        val archives = game.pending.map { "$shaderDir/${it.relativeTo(game.shaderDir).path}" }
+                        val archives = game.replayPaths(File(shaderDir))
                         game.cacheDir.mkdirs()
                         GuestCommand.run(
                             context = context,
                             argv = replayCommand(replayEnv(game.env, shaderDir, selected.env), archives, threads(auto = auto), backgroundCpus(), "$shaderDir/$CACHE_DIR/$REPLAYED_FILE"),
-                            logName = "shader-precomp-${game.key}",
+                            logName = game.logName,
                             extraBinds = binds.takeIf { it.isNotEmpty() },
                             cancelled = cancelled,
                             onLine = progress,

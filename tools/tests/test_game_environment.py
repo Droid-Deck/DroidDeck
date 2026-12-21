@@ -935,7 +935,8 @@ class ReplayEnvRecordTest(unittest.TestCase):
         name = "DroidDeck-Bionic-19.1-r1"
         tool = root / "compatibilitytools.d" / name
         (tool / "bionic").mkdir(parents=True)
-        (tool / "bionic/launch.sh").write_text(launcher)
+        if launcher is not None:
+            (tool / "bionic/launch.sh").write_text(launcher)
         shader = root / "steamapps/shadercache/42"
         shader.mkdir(parents=True)
         home = root / "steamapps/compatdata/42"
@@ -983,6 +984,10 @@ class ReplayEnvRecordTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             text = self.bionic(Path(tmp), STEAM_COMPAT_DATA_PATH=str(Path(tmp) / "other/42"))
             self.assertEqual(text, "DD_REPLAY_BIONIC=-\n")
+
+    def test_missing_bionic_launcher_does_not_enable_guest_replay(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            self.assertEqual(self.bionic(Path(tmp), launcher=None), "DD_REPLAY_BIONIC=-\n")
 
     def launch(self, shader, command=None, **extra):
         env = {"STEAM_COMPAT_SHADER_PATH": str(shader), "TU_DEBUG": "sysmem", "MESA_SHADER_CACHE_DIR": str(shader),

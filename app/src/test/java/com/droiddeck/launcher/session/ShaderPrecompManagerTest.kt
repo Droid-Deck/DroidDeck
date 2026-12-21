@@ -294,6 +294,29 @@ class ShaderPrecompManagerTest {
         assertEquals(now, ShaderPrecompManager.pendingArchives(done, tuned, shader, now))
     }
 
+    @Test fun newPipelinesCanUseLayoutsInAlreadyPreparedArchives() {
+        val shader = temp.newFolder("42")
+        val foz = File(shader, "fozpipelinesv6").apply { mkdirs() }
+        val first = File(foz, "first.foz").apply { writeText("layout") }
+        val old = File(foz, "old.foz").apply { writeText("prior") }
+        val next = File(foz, "run/new.foz").apply { parentFile!!.mkdirs(); writeText("pipeline") }
+        val driver = ShaderPrecompManager.Driver(emptyMap(), "driver")
+        val archives = listOf(first, old, next)
+        fun stamp(files: List<File>) = ShaderPrecompManager.stamp(driver, emptyMap(), shader, files)
+        val current = stamp(archives)
+        val pending = ShaderPrecompManager.pendingArchives(stamp(listOf(first, old)), current, shader, archives)
+        assertEquals(listOf(next), pending)
+        val game = ShaderPrecompManager.Game("42", "Game", shader, archives, emptyMap(), current, pending)
+        assertEquals(archives.map { it.path }, game.replayPaths())
+        val mount = File("/mnt/dd-shader-cache/42")
+        assertEquals(listOf("first.foz", "old.foz", "run/new.foz").map { File(mount, "fozpipelinesv6/$it").path }, game.replayPaths(mount))
+        val complete = game.copy(pending = ShaderPrecompManager.pendingArchives(current, current, shader, archives))
+        assertTrue(complete.prepared)
+        assertTrue(complete.replayPaths().isEmpty())
+        val legacy = stamp(listOf(first)).substringBefore('\n') + "\n" + current.substringAfter('\n')
+        assertEquals(archives, ShaderPrecompManager.pendingArchives(legacy, current, shader, archives))
+    }
+
     @Test fun gamesWithoutTheirOwnLaunchBorrowTheNewestSingleFileLaunch() {
         val old = temp.newFile("old.env").apply { writeText("MESA_DISK_CACHE_SINGLE_FILE=1\nTU_DEBUG=old\n"); setLastModified(1_000L) }
         val newer = temp.newFile("new.env").apply { writeText("MESA_DISK_CACHE_SINGLE_FILE=1\nTU_DEBUG=new\n"); setLastModified(2_000L) }
