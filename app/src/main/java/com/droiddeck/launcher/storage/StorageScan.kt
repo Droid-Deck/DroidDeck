@@ -41,6 +41,7 @@ enum class ToolReason { DEFAULT_PROTON, PROTON, VALVE_PROTON_IDLE, FEX_RUNTIME, 
 class ToolUsage(
     val key: String, val name: String, val bytes: Long, val state: ToolState, val reason: ToolReason,
     val games: Int, val isDefault: Boolean, val manifests: List<File>, val dirs: List<File>,
+    val manifestContents: Map<String, String> = emptyMap(),
 )
 
 class Leftover(val appId: Long, val prefix: File?, val shaders: File?, val bytes: Long, val safe: Boolean, val shortcut: Boolean = false, val name: String? = null, val prefixBytes: Long = 0)
@@ -299,6 +300,7 @@ object StorageScan {
                     tools[key] = ToolUsage(
                         key, m.name.ifEmpty { dir ?: m.appId.toString() }, bytes + (prior?.bytes ?: 0), state, reason, count,
                         false, (prior?.manifests.orEmpty()) + m.file, (prior?.dirs.orEmpty()) + dirs,
+                        prior?.manifestContents.orEmpty() + (m.file.path to runCatching { m.file.readText() }.getOrDefault("")),
                     )
                     continue
                 }
