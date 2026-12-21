@@ -529,7 +529,9 @@ class SessionService : Service() {
         Thread({
             OrphanReaper.reap("session starting")
             SteamClientPrefetch.cancel()
-            SteamClientPrefetch.awaitStopped(5_000L)
+            if (!SteamClientPrefetch.awaitStopped(10_000L)) {
+                Log.w(TAG, "SteamClientPrefetch did not stop within 10s before session start")
+            }
             ProtonExtras.awaitReplacement(120_000)
             if (SessionState.mode == MODE_STEAM) {
                 val appId = resolvedGameId?.removePrefix("steam://rungameid/")?.substringBefore('/')?.toIntOrNull()

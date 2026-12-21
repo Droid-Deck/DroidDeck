@@ -235,6 +235,7 @@ object SteamClientPrefetch {
         val guestHome = File(root, "root")
         val sessionLock = Any()
         var preapplySession: SteamClientPreapply.Session? = null
+        var runtimeLease: AutoCloseable? = null
         var closed = false
         val readyForApply = ConcurrentHashMap<Int, File>()
         val verifiedInSession = ConcurrentHashMap.newKeySet<String>()
@@ -245,6 +246,7 @@ object SteamClientPrefetch {
                 if (closed || isCancelled() || SessionState.running) return null
                 val existing = preapplySession
                 if (existing != null) return existing
+                val lease = LinuxRuntimeInstaller.reserveForUse(context) ?: return null
                 applyingFlag.set(true)
                 return try {
                     SteamClientPreapply.Session(
@@ -257,9 +259,13 @@ object SteamClientPrefetch {
                         channel = fetched.channel,
                         fallbackChannel = fetched.fallback,
                         cancelled = { isCancelled() || SessionState.running },
-                    ).also { preapplySession = it }
+                    ).also {
+                        runtimeLease = lease
+                        preapplySession = it
+                    }
                 } catch (t: Throwable) {
                     applyingFlag.set(false)
+                    runCatching { lease.close() }
                     throw t
                 }
             }
@@ -268,15 +274,7 @@ object SteamClientPrefetch {
         fun maybeStartPipeline(idx: Int, file: File) {
             if (isCancelled() || SessionState.running) return
             readyForApply[idx] = file
-            if (!LinuxRuntime.isInstalled(context) || LinuxRuntimeInstaller.isBusy()) return
-            val session = synchronized(sessionLock) {
-                if (closed || isCancelled() || SessionState.running) return
-                if (preapplySession == null && (!LinuxRuntime.isInstalled(context) || LinuxRuntimeInstaller.isBusy())) {
-                    null
-                } else {
-                    getOrCreateSession()
-                }
-            } ?: return
+            val session = getOrCreateSession() ?: return
             for ((readyIdx, readyFile) in readyForApply) {
                 if (isCancelled() || SessionState.running) return
                 session.submit(readyIdx, readyFile)
@@ -327,22 +325,36 @@ object SteamClientPrefetch {
             return t.message ?: t.javaClass.simpleName
         } finally {
             Thread.interrupted()
-            val sessionToClose = synchronized(sessionLock) {
+            val sessionToClose: SteamClientPreapply.Session?
+            var leaseToRelease: AutoCloseable?
+            synchronized(sessionLock) {
                 closed = true
-                preapplySession
+                sessionToClose = preapplySession
+                leaseToRelease = runtimeLease
+                runtimeLease = null
             }
-            sessionToClose?.close()
-            applyingFlag.set(false)
-            if (applied || !pending(context)) {
-                cache.deleteRecursively()
-            } else if (LinuxRuntime.isInstalled(context) && !LinuxRuntimeInstaller.isBusy()) {
-                handoffVerifiedCacheToGuest(
-                    cache = cache,
-                    steamPackageDir = File(steamRoot, "package"),
-                    blocks = fetched.manifest.blocks,
-                    verifiedInSession = verifiedInSession,
-                    allowHashing = !isCancelled() && !SessionState.running,
-                )
+            try {
+                sessionToClose?.close()
+                if (applied || !pending(context)) {
+                    cache.deleteRecursively()
+                } else {
+                    if (leaseToRelease == null) {
+                        leaseToRelease = LinuxRuntimeInstaller.reserveForUse(context)
+                    }
+                    if (leaseToRelease != null) {
+                        applyingFlag.set(true)
+                        handoffVerifiedCacheToGuest(
+                            cache = cache,
+                            steamPackageDir = File(steamRoot, "package"),
+                            blocks = fetched.manifest.blocks,
+                            verifiedInSession = verifiedInSession,
+                            allowHashing = !isCancelled() && !SessionState.running,
+                        )
+                    }
+                }
+            } finally {
+                applyingFlag.set(false)
+                leaseToRelease?.let { runCatching { it.close() } }
             }
         }
     }
@@ -381,6 +393,7 @@ object SteamClientPrefetch {
         verifiedInSession: Set<String>,
         allowHashing: Boolean,
     ) {
+        if (!SteamClientPreapply.isSafePackageFileName(fileName)) return
         val src = File(cache, fileName)
         if (!src.isFile || src.length() <= 0L) return
         if (expectedSize > 0L && src.length() != expectedSize) return
@@ -411,8 +424,14 @@ object SteamClientPrefetch {
         data object Cancelled : ManifestFetch()
     }
 
-    internal fun hasClientBlocks(manifest: SteamClientPreapply.Manifest): Boolean =
-        manifest.blocks.any { it.name.endsWith("_all") || it.name.endsWith("_linuxarm64_linuxarm64") }
+    internal fun hasClientBlocks(manifest: SteamClientPreapply.Manifest): Boolean {
+        val clientBlocks = manifest.blocks.filter {
+            it.name.endsWith("_all") || it.name.endsWith("_linuxarm64_linuxarm64")
+        }
+        return clientBlocks.isNotEmpty() && clientBlocks.all {
+            it.preferredSha256.length == 64 && it.preferredSha256.all { c -> c in '0'..'9' || c in 'a'..'f' }
+        }
+    }
 
     private fun wantedChannel(root: File): Pair<String, Boolean> {
         val raw = runCatching { File(root, "root/.config/droiddeck/steam-channel").readText().trim() }.getOrDefault("")
@@ -873,7 +892,26 @@ object SteamClientPrefetch {
 
     private fun verifySha256(file: File, expected: String): Boolean {
         if (expected.isEmpty()) return true
-        return Hashes.sha256(file).equals(expected, ignoreCase = true)
+        val actual = sha256Cancellable(file) ?: return false
+        return actual.equals(expected, ignoreCase = true)
+    }
+
+    private fun sha256Cancellable(file: File): String? {
+        val digest = MessageDigest.getInstance("SHA-256")
+        val buf = ByteArray(BUFFER_SIZE)
+        return try {
+            file.inputStream().use { input ->
+                while (true) {
+                    if (isCancelled() || SessionState.running || Thread.currentThread().isInterrupted) return null
+                    val n = input.read(buf)
+                    if (n <= 0) break
+                    digest.update(buf, 0, n)
+                }
+            }
+            digest.digest().joinToString("") { "%02x".format(it.toInt() and 0xFF) }
+        } catch (_: IOException) {
+            null
+        }
     }
 
     private sealed class HttpResult {

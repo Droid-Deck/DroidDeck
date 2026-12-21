@@ -458,10 +458,11 @@ class SteamClientPreapplyTest {
         val steamRoot = File(guestHome, ".local/share/Steam")
         val manifestName = "steam_client_steamdeck_publicbeta_linuxarm64"
 
-        // Pre-seed stale .installed and droiddeck-cached to prove they are cleared on start/cancel.
+        // Pre-seed stale .installed, droiddeck-cached, and droiddeck-installed to prove they are cleared on start/cancel.
         val pkgMeta = File(steamRoot, "package").apply { mkdirs() }
         val installedFile = File(pkgMeta, "$manifestName.installed").apply { writeText("stale\n") }
         val cachedFile = File(pkgMeta, "droiddeck-cached").apply { writeText("old\n") }
+        val stampFile = File(pkgMeta, "droiddeck-installed").apply { writeText("old\n") }
 
         val big = ByteArray(512 * 1024) { (it % 239).toByte() }
         val z0 = buildRawZip(listOf(RawZipEntry("big0.bin", big, 0x81A4)))
@@ -507,6 +508,7 @@ class SteamClientPreapplyTest {
         )
         assertFalse(installedFile.exists())
         assertFalse(cachedFile.exists())
+        assertFalse(stampFile.exists())
 
         assertThrows(InterruptedException::class.java) {
             session.use { it.finish() }
@@ -514,6 +516,7 @@ class SteamClientPreapplyTest {
         assertTrue(entered.await(5, TimeUnit.SECONDS))
         assertFalse(installedFile.exists())
         assertFalse(cachedFile.exists())
+        assertFalse(stampFile.exists())
         assertFalse(File(pkgDir, ".preapply-tmp").exists())
     }
 
@@ -983,5 +986,182 @@ class SteamClientPreapplyTest {
             server.close()
             accept.interrupt()
         }
+    }
+
+    @Test fun parseManifestAndHandoffRejectUnsafePackageFilenames() {
+        val traversalManifest = """
+            "linuxarm64"
+            {
+            	"version"		"1"
+            	"evil_all"
+            	{
+            		"file"		"../outside.zip"
+            		"size"		"10"
+            		"sha2"		"${"a".repeat(64)}"
+            	}
+            }
+        """.trimIndent()
+        val parsed1 = SteamClientPreapply.parseManifest(traversalManifest)
+        assertTrue(parsed1.blocks.isEmpty())
+
+        val badVzManifest = """
+            "linuxarm64"
+            {
+            	"version"		"1"
+            	"evil_all"
+            	{
+            		"file"		"ok.zip"
+            		"size"		"10"
+            		"sha2"		"${"a".repeat(64)}"
+            		"zipvz"		"sub/escape.zip.vz_10"
+            		"sha2vz"		"${"b".repeat(64)}"
+            	}
+            }
+        """.trimIndent()
+        val parsed2 = SteamClientPreapply.parseManifest(badVzManifest)
+        assertTrue(parsed2.blocks.isEmpty())
+
+        val cache = tmp.newFolder("unsafe-handoff-cache")
+        val steamPkg = tmp.newFolder("unsafe-handoff-pkg")
+        val outside = File(cache.parentFile, "victim.zip").apply { writeText("keep") }
+        val evilBlock = SteamClientPreapply.Block("evil_all", "../victim.zip", sha256("keep".toByteArray()), 4L, null, null)
+        SteamClientPrefetch.handoffVerifiedCacheToGuest(cache, steamPkg, listOf(evilBlock), verifiedInSession = setOf("../victim.zip"))
+        assertTrue(outside.isFile)
+        assertEquals("keep", outside.readText())
+    }
+
+    @Test fun hasClientBlocksRequiresSha256OnClientBlocks() {
+        val missingSha = SteamClientPreapply.parseManifest(
+            """
+            "linuxarm64"
+            {
+            	"version"		"100"
+            	"bins_linuxarm64_linuxarm64"
+            	{
+            		"file"		"bins.zip"
+            		"size"		"10"
+            	}
+            }
+            """.trimIndent(),
+        )
+        assertFalse(SteamClientPrefetch.hasClientBlocks(missingSha))
+
+        val validSha = SteamClientPreapply.parseManifest(
+            """
+            "linuxarm64"
+            {
+            	"version"		"100"
+            	"bins_linuxarm64_linuxarm64"
+            	{
+            		"file"		"bins.zip"
+            		"size"		"10"
+            		"sha2"		"${"a".repeat(64)}"
+            	}
+            }
+            """.trimIndent(),
+        )
+        assertTrue(SteamClientPrefetch.hasClientBlocks(validSha))
+    }
+
+    @Test fun preExistingTempSymlinksAreUnlinkedInsteadOfFollowed() {
+        val pkgDir = tmp.newFolder("sym-tmp-pkgs")
+        val guestHome = tmp.newFolder("sym-tmp-home")
+        val steamRoot = File(guestHome, ".local/share/Steam").apply { mkdirs() }
+        val outside = tmp.newFolder("sym-tmp-outside")
+        val victimFile = File(outside, "victim.txt").apply { writeText("do-not-overwrite") }
+        val victimMeta = File(outside, "meta.txt").apply { writeText("do-not-overwrite-meta") }
+
+        val zipBytes = buildRawZip(listOf(
+            RawZipEntry("bin/", ByteArray(0), 0x41ED),
+            RawZipEntry("bin/app", "new-app-bytes".toByteArray(), 0x81ED),
+        ))
+        File(pkgDir, "a.zip").writeBytes(zipBytes)
+
+        // Pre-plant predictable temp symlinks inside steamRoot for both regular extraction and writeAtomic.
+        val binDir = File(steamRoot, "bin").apply { mkdirs() }
+        Files.createSymbolicLink(File(binDir, "app.dd-tmp-0").toPath(), victimFile.toPath())
+        val pkgMeta = File(steamRoot, "package").apply { mkdirs() }
+        Files.createSymbolicLink(File(pkgMeta, "beta.dd-tmp").toPath(), victimMeta.toPath())
+
+        val manifestText = """
+            "linuxarm64"
+            {
+            	"version"		"100"
+            	"a_all"
+            	{
+            		"file"		"a.zip"
+            		"size"		"${zipBytes.size}"
+            		"sha2"		"${sha256(zipBytes)}"
+            	}
+            }
+        """.trimIndent()
+        SteamClientPreapply.apply(pkgDir, steamRoot, guestHome, "m", manifestText, "steamdeck_publicbeta")
+
+        assertEquals("do-not-overwrite", victimFile.readText())
+        assertEquals("do-not-overwrite-meta", victimMeta.readText())
+        assertEquals("new-app-bytes", File(steamRoot, "bin/app").readText())
+    }
+
+    @Test fun siblingFailureAbortsAndJoinsAllExtractionWorkersBeforeCloseReturns() {
+        val pkgDir = tmp.newFolder("sibling-pkgs")
+        val guestHome = tmp.newFolder("sibling-home")
+        val steamRoot = File(guestHome, ".local/share/Steam")
+
+        val payload = ByteArray(1024 * 1024) { (it * 13).toByte() }
+        val goodZip = buildRawZip(listOf(RawZipEntry("big.bin", payload, 0x81A4)))
+        val badZip = "not-a-zip".toByteArray()
+        File(pkgDir, "good.zip").writeBytes(goodZip)
+        File(pkgDir, "bad.zip").writeBytes(badZip)
+
+        val manifestText = """
+            "linuxarm64"
+            {
+            	"version"		"300"
+            	"good_all"
+            	{
+            		"file"		"good.zip"
+            		"size"		"${goodZip.size}"
+            		"sha2"		"${sha256(goodZip)}"
+            	}
+            	"bad_all"
+            	{
+            		"file"		"bad.zip"
+            		"size"		"${badZip.size}"
+            		"sha2"		"${sha256(badZip)}"
+            	}
+            }
+        """.trimIndent()
+        val manifest = SteamClientPreapply.parseManifest(manifestText)
+
+        val goodStarted = CountDownLatch(1)
+        val goodExited = AtomicBoolean(false)
+        assertThrows(Exception::class.java) {
+            SteamClientPreapply.Session(
+                steamRoot = steamRoot,
+                guestHome = guestHome,
+                packageDir = pkgDir,
+                manifestName = "m",
+                manifestText = manifestText,
+                manifest = manifest,
+                channel = "steamdeck_publicbeta",
+                fallbackChannel = false,
+                cancelled = { false },
+                onBlockExtract = { idx ->
+                    if (idx == 0) {
+                        goodStarted.countDown()
+                        try {
+                            Thread.sleep(30_000)
+                        } catch (e: InterruptedException) {
+                            goodExited.set(true)
+                            throw e
+                        }
+                    } else {
+                        goodStarted.await(5, TimeUnit.SECONDS)
+                    }
+                },
+            ).use { it.finish() }
+        }
+        assertTrue("sibling worker must have terminated before Session.close() returned", goodExited.get())
+        assertFalse(File(pkgDir, ".preapply-tmp").exists())
     }
 }

@@ -20,6 +20,7 @@ import java.nio.file.Files
 import java.nio.file.LinkOption
 import java.nio.file.Paths
 import java.nio.file.StandardCopyOption
+import java.nio.file.StandardOpenOption
 import java.nio.file.attribute.PosixFilePermission
 import java.security.MessageDigest
 import java.time.DateTimeException
@@ -40,6 +41,7 @@ import java.util.concurrent.FutureTask
 import java.util.concurrent.RejectedExecutionException
 import java.util.concurrent.Semaphore
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.locks.ReentrantLock
 import java.util.zip.CRC32
@@ -127,6 +129,10 @@ internal object SteamClientPreapply {
         return (heapKiB * 40L / 100L).toInt().coerceAtLeast(MIN_MEMORY_BUDGET_KIB)
     }
 
+    internal fun isSafePackageFileName(name: String): Boolean =
+        name.isNotEmpty() && name != "." && name != ".." && !name.startsWith(".") &&
+            !name.contains('/') && !name.contains('\\') && !name.contains('\u0000')
+
     fun parseManifest(text: String): Manifest {
         var version = ""
         val raw = LinkedHashMap<String, MutableMap<String, String>>()
@@ -149,13 +155,22 @@ internal object SteamClientPreapply {
                 if (verMatch != null) version = verMatch.groupValues[1]
             }
         }
-        val blocks = raw.mapNotNull { (name, attrs) ->
-            val file = attrs["file"]?.takeIf { it.isNotEmpty() } ?: return@mapNotNull null
+        val blocks = ArrayList<Block>(raw.size)
+        for ((name, attrs) in raw) {
+            val rawFile = attrs["file"]?.takeIf { it.isNotEmpty() } ?: continue
+            if (!isSafePackageFileName(rawFile)) {
+                Log.w(TAG, "rejecting manifest with unsafe package filename: $rawFile")
+                return Manifest("", emptyList())
+            }
+            val rawZipvz = attrs["zipvz"]?.takeIf { it.isNotEmpty() }
+            if (rawZipvz != null && !isSafePackageFileName(rawZipvz)) {
+                Log.w(TAG, "rejecting manifest with unsafe vzip filename: $rawZipvz")
+                return Manifest("", emptyList())
+            }
             val sha2 = attrs["sha2"].orEmpty()
             val size = attrs["size"]?.toLongOrNull() ?: 0L
-            val zipvz = attrs["zipvz"]?.takeIf { it.isNotEmpty() }
             val sha2vz = attrs["sha2vz"]?.takeIf { it.isNotEmpty() }
-            Block(name, file, sha2, size, zipvz, sha2vz)
+            blocks.add(Block(name, rawFile, sha2, size, rawZipvz, sha2vz))
         }
         return Manifest(version, blocks)
     }
@@ -235,10 +250,15 @@ internal object SteamClientPreapply {
             lzma = LZMAInputStream(bounded, expectedSize, props, dictSize)
             // Valve VZip streams often omit the LZMA end-of-payload marker because the trailer carries exact size.
             lzma.enableRelaxedEndCondition()
-            out = BufferedOutputStream(FileOutputStream(destZip), STREAM_BUF)
+            val destPath = destZip.toPath()
+            Files.deleteIfExists(destPath)
+            out = BufferedOutputStream(
+                Files.newOutputStream(destPath, StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE),
+                STREAM_BUF,
+            )
             val buf = ByteArray(STREAM_BUF)
             while (written < expectedSize) {
-                if (cancelled()) throw InterruptedException("cancelled")
+                if (cancelled() || Thread.currentThread().isInterrupted) throw InterruptedException("cancelled")
                 val want = minOf(buf.size.toLong(), expectedSize - written).toInt()
                 val n = lzma.read(buf, 0, want)
                 if (n <= 0) break
@@ -278,6 +298,10 @@ internal object SteamClientPreapply {
         private val submitted = ConcurrentHashMap<Int, Future<LinkedHashMap<String, InstalledRow>>>()
         private val submittedArchives = ConcurrentHashMap<Int, File>()
         private val doneCount = AtomicInteger(0)
+        private val aborted = AtomicBoolean(false)
+        private val sessionCancelled: () -> Boolean = {
+            aborted.get() || cancelled() || Thread.currentThread().isInterrupted
+        }
         @Volatile private var completed = false
 
         init {
@@ -295,10 +319,11 @@ internal object SteamClientPreapply {
                 throw IOException("insufficient disk space for native Steam preapply (${usableSpace / (1024 * 1024)} MiB free)")
             }
 
-            // Clear stale .installed / droiddeck-cached up front so a failed or cancelled run never leaves them over a mixed tree.
+            // Clear stale completion stamps up front so a failed or cancelled run never leaves them over a mixed tree.
             val pkgDir = File(canonicalRoot, "package")
             File(pkgDir, "$manifestName.installed").delete()
             File(pkgDir, "droiddeck-cached").delete()
+            File(pkgDir, "droiddeck-installed").delete()
 
             workDir = File(packageDir, ".preapply-tmp").apply {
                 deleteRecursively()
@@ -321,26 +346,35 @@ internal object SteamClientPreapply {
             if (submitted.containsKey(idx)) return
             val block = manifest.blocks[idx]
             val isVz = archive.name == block.zipvz
+            var taskRef: FutureTask<LinkedHashMap<String, InstalledRow>>? = null
             val task = FutureTask(Callable {
-                if (cancelled()) throw InterruptedException("cancelled")
-                onBlockExtract?.invoke(idx)
-                val rows = extractOneBlock(
-                    block = block,
-                    archive = archive,
-                    isVz = isVz,
-                    canonicalRoot = canonicalRoot,
-                    canonicalRootPrefix = canonicalRootPrefix,
-                    workDir = workDir,
-                    idx = idx,
-                    verifiedDirs = verifiedDirs,
-                    cancelled = cancelled,
-                    tempZipSlots = tempZipSlots,
-                    memoryBudget = memoryBudget,
-                )
-                val finished = doneCount.incrementAndGet()
-                onBlockDone(finished, manifest.blocks.size)
-                rows
+                try {
+                    if (sessionCancelled()) throw InterruptedException("cancelled")
+                    onBlockExtract?.invoke(idx)
+                    val rows = extractOneBlock(
+                        block = block,
+                        archive = archive,
+                        isVz = isVz,
+                        canonicalRoot = canonicalRoot,
+                        canonicalRootPrefix = canonicalRootPrefix,
+                        workDir = workDir,
+                        idx = idx,
+                        verifiedDirs = verifiedDirs,
+                        cancelled = sessionCancelled,
+                        tempZipSlots = tempZipSlots,
+                        memoryBudget = memoryBudget,
+                    )
+                    val finished = doneCount.incrementAndGet()
+                    onBlockDone(finished, manifest.blocks.size)
+                    rows
+                } catch (t: Throwable) {
+                    if (aborted.compareAndSet(false, true)) {
+                        submitted.values.forEach { if (it !== taskRef) it.cancel(true) }
+                    }
+                    throw t
+                }
             })
+            taskRef = task
             if (submitted.putIfAbsent(idx, task) != null) return
             submittedArchives[idx] = archive
             try {
@@ -366,26 +400,33 @@ internal object SteamClientPreapply {
 
             val perBlockRows = arrayOfNulls<LinkedHashMap<String, InstalledRow>>(totalBlocks)
             var firstError: Throwable? = null
+            var firstCancel: Throwable? = null
             for (idx in 0 until totalBlocks) {
                 val future = submitted[idx] ?: throw IOException("missing extraction task for block $idx")
                 try {
                     perBlockRows[idx] = future.get()
                 } catch (e: InterruptedException) {
+                    aborted.set(true)
                     submitted.values.forEach { it.cancel(true) }
-                    if (firstError == null) firstError = e
+                    if (firstCancel == null) firstCancel = e
                 } catch (e: CancellationException) {
+                    aborted.set(true)
                     submitted.values.forEach { it.cancel(true) }
-                    if (firstError == null) firstError = InterruptedException("cancelled")
+                    if (firstCancel == null) firstCancel = InterruptedException("cancelled")
                 } catch (e: ExecutionException) {
                     val cause = e.cause ?: e
-                    if (firstError == null) {
-                        firstError = if (cause is CancellationException) InterruptedException("cancelled") else cause
-                    }
+                    aborted.set(true)
                     submitted.values.forEach { it.cancel(true) }
+                    if (cause is InterruptedException || cause is CancellationException) {
+                        if (firstCancel == null) firstCancel = InterruptedException("cancelled")
+                    } else if (firstError == null) {
+                        firstError = cause
+                    }
                 }
             }
             if (cancelled()) throw InterruptedException("cancelled")
             if (firstError != null) throw firstError
+            if (firstCancel != null) throw firstCancel
 
             val merged = LinkedHashMap<String, InstalledRow>(16384)
             val owners = HashMap<String, Int>(16384)
@@ -401,7 +442,7 @@ internal object SteamClientPreapply {
             }
             if (overwritten.isNotEmpty()) {
                 for (idx in overwritten.sorted()) {
-                    if (cancelled()) throw InterruptedException("cancelled")
+                    if (sessionCancelled()) throw InterruptedException("cancelled")
                     val block = manifest.blocks[idx]
                     val archive = submittedArchives[idx] ?: selectArchive(packageDir, block)!!
                     extractOneBlock(
@@ -413,14 +454,14 @@ internal object SteamClientPreapply {
                         workDir = workDir,
                         idx = idx,
                         verifiedDirs = verifiedDirs,
-                        cancelled = cancelled,
+                        cancelled = sessionCancelled,
                         tempZipSlots = tempZipSlots,
                         memoryBudget = memoryBudget,
                     )
                 }
             }
 
-            if (cancelled()) throw InterruptedException("cancelled")
+            if (sessionCancelled()) throw InterruptedException("cancelled")
             val body = StringBuilder(merged.size * 56)
             val sortedEntries = merged.entries.sortedBy { it.key.uppercase(Locale.ROOT) }
             for ((path, row) in sortedEntries) {
@@ -452,14 +493,22 @@ internal object SteamClientPreapply {
         }
 
         override fun close() {
+            aborted.set(true)
             pool.shutdownNow()
             val wasInterrupted = Thread.interrupted()
             try {
-                runCatching { pool.awaitTermination(5, TimeUnit.SECONDS) }
+                var terminated = false
+                while (!terminated) {
+                    try {
+                        terminated = pool.awaitTermination(1, TimeUnit.SECONDS)
+                    } catch (_: InterruptedException) {
+                    }
+                }
                 if (!completed) {
                     val pkgDir = File(canonicalRoot, "package")
                     File(pkgDir, "$manifestName.installed").delete()
                     File(pkgDir, "droiddeck-cached").delete()
+                    File(pkgDir, "droiddeck-installed").delete()
                 }
                 workDir.deleteRecursively()
             } finally {
@@ -487,10 +536,11 @@ internal object SteamClientPreapply {
     }
 
     private fun selectArchive(packageDir: File, block: Block): File? {
-        block.zipvz?.let { vz ->
+        block.zipvz?.takeIf { isSafePackageFileName(it) }?.let { vz ->
             val f = File(packageDir, vz)
             if (f.isFile) return f
         }
+        if (!isSafePackageFileName(block.file)) return null
         val f = File(packageDir, block.file)
         return if (f.isFile) f else null
     }
@@ -560,7 +610,7 @@ internal object SteamClientPreapply {
             val entries = zip.entries
             var entryIdx = 0
             while (entries.hasMoreElements()) {
-                if (cancelled()) throw InterruptedException("cancelled")
+                if (cancelled() || Thread.currentThread().isInterrupted) throw InterruptedException("cancelled")
                 val entry = entries.nextElement()
                 if (entryIdx >= cdDosTimes.size) {
                     throw IOException("central directory entry count mismatch in ${block.name}")
@@ -643,23 +693,25 @@ internal object SteamClientPreapply {
         cancelled: () -> Boolean,
     ) {
         val tmp = File(parent, "${dest.name}.dd-tmp-$idx")
+        val tmpPath = tmp.toPath()
+        Files.deleteIfExists(tmpPath)
         var moved = false
         try {
             var input: InputStream? = null
-            var output: FileOutputStream? = null
+            var output: OutputStream? = null
             try {
                 input = zip.getInputStream(entry)
-                output = FileOutputStream(tmp)
+                output = Files.newOutputStream(tmpPath, StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE)
                 copyWithBuf(input, output, buf, cancelled)
             } finally {
                 runCatching { output?.close() }
                 runCatching { input?.close() }
             }
             chmodFile(tmp, if (mode != 0) (mode and 0x1FF) or 0x1A4 else 0x1A4)
-            Files.move(tmp.toPath(), dest.toPath(), StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE)
+            Files.move(tmpPath, dest.toPath(), StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE)
             moved = true
         } finally {
-            if (!moved) tmp.delete()
+            if (!moved) Files.deleteIfExists(tmpPath)
         }
     }
 
@@ -805,7 +857,7 @@ internal object SteamClientPreapply {
 
     private fun copyWithBuf(input: InputStream, output: OutputStream, buf: ByteArray, cancelled: () -> Boolean) {
         while (true) {
-            if (cancelled()) throw InterruptedException("cancelled")
+            if (cancelled() || Thread.currentThread().isInterrupted) throw InterruptedException("cancelled")
             val n = input.read(buf)
             if (n < 0) break
             output.write(buf, 0, n)
@@ -890,9 +942,18 @@ internal object SteamClientPreapply {
 
     private fun writeAtomic(dest: File, content: String) {
         dest.parentFile?.mkdirs()
-        val tmp = File(dest.parentFile, "${dest.name}.dd-tmp")
-        tmp.writeText(content, StandardCharsets.UTF_8)
-        Files.move(tmp.toPath(), dest.toPath(), StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE)
+        val tmpPath = File(dest.parentFile, "${dest.name}.dd-tmp").toPath()
+        Files.deleteIfExists(tmpPath)
+        var moved = false
+        try {
+            Files.newOutputStream(tmpPath, StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE).use { out ->
+                out.write(content.toByteArray(StandardCharsets.UTF_8))
+            }
+            Files.move(tmpPath, dest.toPath(), StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE)
+            moved = true
+        } finally {
+            if (!moved) Files.deleteIfExists(tmpPath)
+        }
     }
 
     private class BoundedInputStream(private val delegate: InputStream, private var remaining: Long) : InputStream() {
