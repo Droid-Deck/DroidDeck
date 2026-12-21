@@ -212,7 +212,11 @@ restore-settings)
     ;;
 stop|stop-quest|stop-android-xr|stop-before|stop-if-started)
     exec 9>"$state/start.lock"
-    flock -w 20 9 || exit 1
+    if [ "$1" = stop-before ]; then
+        flock -w 20 -E 76 9 || exit $?
+    else
+        flock -w 20 9 || exit 1
+    fi
     if [ "$1" = stop-before ] || [ "$1" = stop-if-started ]; then
         case "${2:-}" in ''|*[!0-9]*) exit 2 ;; esac
         started=0

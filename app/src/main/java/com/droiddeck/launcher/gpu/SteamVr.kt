@@ -67,19 +67,19 @@ object SteamVr {
         }
     }
 
-    internal fun stopBefore(context: Context, requestedAtNs: Long, current: () -> Boolean): Boolean = runCatching {
-        val session = SessionState.sessionId ?: return false
+    internal fun stopBefore(context: Context, requestedAtNs: Long, session: String?): Boolean = runCatching {
+        if (session == null) return false
         stopBefore(requestedAtNs, {
             context.assets.open("linuxfs/usr/local/bin/droiddeck-agent").bufferedReader().use { it.readText() }
-        }, current) { request ->
-            if (SessionState.sessionId != session) return false
+        }, session) { request ->
             AgentGuest.call(context, request, ACTION_TIMEOUT_MS, trusted = true)
         }
     }.getOrDefault(false)
 
-    internal inline fun stopBefore(requestedAtNs: Long, bundledAgent: () -> String, current: () -> Boolean,
+    internal inline fun stopBefore(requestedAtNs: Long, bundledAgent: () -> String, session: String,
         call: (JSONObject) -> JSONObject): Boolean {
         require(requestedAtNs > 0)
+        if (SessionState.sessionId != session) return false
         var request = JSONObject().put("kind", "vr").put("action", "stop-before").put("requestedAtNs", requestedAtNs)
         var result = call(request)
         val error = result.optJSONObject("error")
@@ -91,10 +91,11 @@ object SteamVr {
                 .put("--steamvr-stop-before").put(requestedAtNs.toString())
             request = JSONObject().put("kind", "exec").put("argv", argv)
                 .put("stdin", bundledAgent()).put("timeout", 36)
+            if (SessionState.sessionId != session) return false
             result = call(request)
         }
         while (result.optBoolean("ok") && result.optInt("exitCode", -1) == 76 &&
-            (legacyAgent || result.optBoolean("lockTimedOut")) && current()) {
+            (legacyAgent || result.optBoolean("lockTimedOut")) && SessionState.sessionId == session) {
             result = call(request)
         }
         return succeeded("stop-before", result)

@@ -1,5 +1,6 @@
 package com.droiddeck.launcher.gpu
 
+import com.droiddeck.launcher.session.SessionState
 import org.json.JSONObject
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
@@ -88,11 +89,21 @@ class CardboardTest {
         assertEquals(4, calls)
     }
 
-    @Test fun menuStopUsesBundledOrderingChecksOnlyWhenTheAgentLacksTheAction() {
+    private fun inSession(check: () -> Unit) {
+        val previous = SessionState.sessionId
+        SessionState.sessionId = "original"
+        try {
+            check()
+        } finally {
+            SessionState.sessionId = previous
+        }
+    }
+
+    @Test fun menuStopUsesBundledOrderingChecksOnlyWhenTheAgentLacksTheAction() = inSession {
         val unsupported = JSONObject().put("ok", false).put("error", JSONObject()
             .put("code", "INVALID_REQUEST").put("message", "vr action must be one of status, install, start, stop"))
         val sent = mutableListOf<JSONObject>()
-        assertTrue(SteamVr.stopBefore(123L, { "bundled agent" }, { true }) { request ->
+        assertTrue(SteamVr.stopBefore(123L, { "bundled agent" }, "original") { request ->
             sent += request
             when (sent.size) {
                 1 -> unsupported
@@ -111,27 +122,31 @@ class CardboardTest {
             (0 until argv.length()).map { argv.getString(it) })
         for (error in listOf(JSONObject().put("ok", true).put("exitCode", 75),
             JSONObject().put("ok", false).put("error", JSONObject().put("code", "INVALID_REQUEST")))) {
-            assertFalse(SteamVr.stopBefore(123L, { error("unexpected fallback") }, { true }) { request ->
+            assertFalse(SteamVr.stopBefore(123L, { error("unexpected fallback") }, "original") { request ->
                 assertEquals("vr", request.getString("kind"))
                 error
             })
         }
     }
 
-    @Test fun menuStopRetriesOnlyLockContentionWithTheOriginalTimestamp() {
+    @Test fun menuStopRetriesOnlyWithinItsOriginalSession() = inSession {
         val busy = JSONObject().put("ok", true).put("exitCode", 76).put("lockTimedOut", true)
         val done = JSONObject().put("ok", true).put("exitCode", 0)
         var calls = 0
-        assertTrue(SteamVr.stopBefore(123L, { error("unexpected fallback") }, { true }) { request ->
+        assertTrue(SteamVr.stopBefore(123L, { error("unexpected fallback") }, "original") { request ->
             assertEquals(123L, request.getLong("requestedAtNs"))
             if (++calls <= 2) busy else done
         })
         assertEquals(3, calls)
-        assertFalse(SteamVr.stopBefore(123L, { error("unexpected fallback") }, { false }) {
+        assertFalse(SteamVr.stopBefore(123L, { error("unexpected fallback") }, "original") {
+            SessionState.sessionId = "replacement"
             assertEquals(4, ++calls)
             busy
         })
         assertEquals(4, calls)
+        assertFalse(SteamVr.stopBefore(123L, { error("unexpected fallback") }, "original") {
+            error("must not send a queued Stop to the replacement session")
+        })
     }
 
     @Test fun steamVrActionsSucceedOnlyWhenTheHelperDid() {

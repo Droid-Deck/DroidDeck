@@ -1195,23 +1195,41 @@ def legacy_runtime_predates(requested, proc=Path("/proc"), require_server=False)
     return older_server or (not require_server and not later_compositor)
 
 
-def stop_legacy_runtime(helper, requested, timeout):
+def legacy_menu_action(helper, action, requested, timeout):
     import fcntl
 
-    # The original helper locks Start, but its plain Stop has no ordering guard.
     state = Path(os.environ.get("XDG_RUNTIME_DIR") or "/tmp") / "droiddeck-steamvr"
     state.mkdir(parents=True, exist_ok=True)
-    with (state / "start.lock").open("a") as lock:
+    # Legacy Start takes start.lock itself. Serialize menu operations across that handoff.
+    with (state / "menu.lock").open("a") as menu, (state / "start.lock").open("a") as lock:
         deadline = time.monotonic() + min(2, timeout / 2)
-        while True:
-            try:
-                fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-                break
-            except BlockingIOError:
-                remaining = deadline - time.monotonic()
-                if remaining <= 0:
-                    return None
-                time.sleep(min(0.05, remaining))
+        for handle in (menu, lock):
+            while True:
+                try:
+                    fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                    break
+                except BlockingIOError:
+                    remaining = deadline - time.monotonic()
+                    if remaining <= 0:
+                        return None
+                    time.sleep(min(0.05, remaining))
+        started = state / "started-ns"
+        stopped = state / "stopped-ns"
+        latest_start = int(started.read_text()) if started.exists() else 0
+        latest_stop = int(stopped.read_text()) if stopped.exists() else 0
+        if action == "start":
+            if requested <= latest_stop or requested < latest_start:
+                return 75
+            fcntl.flock(lock, fcntl.LOCK_UN)
+            code = subprocess.run(["sh", helper, "start"], stdin=subprocess.DEVNULL, capture_output=True,
+                                  timeout=timeout).returncode
+            if code == 0:
+                write_json(started, requested)
+            return code
+        if requested > latest_stop:
+            write_json(stopped, requested)
+        if requested < latest_start:
+            return 0
         # The legacy launcher touches active before forking, even when vrstartup is not yet visible.
         require_server = False
         try:
@@ -1266,8 +1284,8 @@ def steamvr(req):
     xr = action in ("start-quest", "stop-quest", "start-android-xr", "stop-android-xr")
     if xr or action in ("stop-before", "stop-if-started") or (action == "start" and "requestedAtNs" in req):
         probe = subprocess.run(["sh", helper, "lifecycle"], stdin=subprocess.DEVNULL, capture_output=True, timeout=3)
-        if action == "stop-before" and probe.returncode == 2:
-            code = stop_legacy_runtime(helper, requested, request_timeout(req, 30))
+        if action in ("start", "stop-before") and probe.returncode == 2:
+            code = legacy_menu_action(helper, action, requested, request_timeout(req, 30))
             if code is None:
                 return {"action": action, "exitCode": 76, "lockTimedOut": True, "output": ""}
             return {"action": action, "exitCode": code, "output": ""}
@@ -1291,6 +1309,8 @@ def steamvr(req):
         report_pending_steamvr_restore()
     out = done.stdout.decode("utf-8", "replace").strip()
     result = {"action": action, "exitCode": done.returncode, "output": out[-2000:]}
+    if action == "stop-before" and done.returncode == 76:
+        result["lockTimedOut"] = True
     if action == "status":
         for part in out.split():
             key, _, value = part.partition("=")

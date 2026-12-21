@@ -214,7 +214,7 @@ class AgentTest(unittest.TestCase):
         self.assertFalse(answer["ok"])
         self.assertEqual("INVALID_REQUEST", answer["error"]["code"])
 
-    def test_timed_start_refuses_legacy_helper_before_launch(self):
+    def test_timed_start_refuses_an_unrecognized_lifecycle_response(self):
         log = self.dir / "launched"
         self.vr_helper('if [ "$1" = start ]; then touch "%s"; fi\n' % log)
         answer = self.ask({"kind": "vr", "action": "start", "requestedAtNs": 123})
@@ -257,6 +257,30 @@ class AgentTest(unittest.TestCase):
             self.assertIn("known-good copy", log.call_args.args[0])
             self.assertEqual("{", backup.read_text())
 
+    def test_legacy_menu_start_and_stop_preserve_request_order(self):
+        actions = self.dir / "actions"
+        self.vr_helper('case "$1" in lifecycle) exit 2 ;; *) echo "$@" >> "%s" ;; esac\n' % actions)
+        runtime = self.dir / "runtime"
+        with patch.dict(os.environ, {"XDG_RUNTIME_DIR": str(runtime)}), patch.object(
+                agent, "legacy_runtime_predates", return_value=True):
+            def menu(action, stamp):
+                return self.ask({"kind": "vr", "action": action, "requestedAtNs": stamp})["exitCode"]
+
+            self.assertEqual(0, menu("start", 200))
+            self.assertEqual(0, menu("stop-before", 150))
+            self.assertEqual(0, menu("stop-before", 300))
+            self.assertEqual(75, menu("start", 250))
+            self.assertEqual(0, menu("start", 400))
+            self.assertEqual(["start", "stop", "start"], actions.read_text().splitlines())
+
+    def test_ordered_menu_stop_exposes_only_lock_timeouts_for_retry(self):
+        self.vr_helper('case "$1" in lifecycle) echo ordered-v2 ;; stop-before) exit 76 ;; esac\n')
+        req = {"kind": "vr", "action": "stop-before", "requestedAtNs": 123}
+        self.assertTrue(self.ask(req)["lockTimedOut"])
+        self.assertEqual(76, agent.main(["--steamvr-stop-before", "123"]))
+        self.vr_helper('case "$1" in lifecycle) echo ordered-v2 ;; stop-before) exit 1 ;; esac\n')
+        self.assertNotIn("lockTimedOut", self.ask(req))
+
     def test_legacy_menu_stop_holds_the_start_lock_and_spares_replacements(self):
         import fcntl
         stopped = self.dir / "stopped"
@@ -289,7 +313,7 @@ class AgentTest(unittest.TestCase):
         proc.mkdir()
         with patch.dict(os.environ, {"XDG_RUNTIME_DIR": str(runtime), "DROIDDECK_VR_DIR": ""}), \
                 patch.object(agent, "VR_HELPER", str(helper)):
-            for action in ("start-android-xr", "start-quest", "start"):
+            for action in ("start-android-xr", "start-quest"):
                 req = {"kind": "vr", "action": action, "owner": "a" * 36, "requestedAtNs": 123, "claimedAtNs": 150}
                 self.assertEqual("UNAVAILABLE", self.ask(req)["error"]["code"])
             original = agent.legacy_runtime_predates

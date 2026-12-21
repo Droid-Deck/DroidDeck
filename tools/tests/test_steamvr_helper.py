@@ -582,6 +582,16 @@ class SteamVrHelperTest(unittest.TestCase):
         self.helper_action('status')
         self.assertFalse(active.exists())
 
+    def test_menu_stop_reports_contention_until_it_can_record_the_original_timestamp(self):
+        self.executable(self.commands / 'flock', 'case "$*" in *"-E 76"*) exit 76 ;; *) exit 1 ;; esac')
+        self.assertEqual(76, self.timed_action('stop-before', '200'))
+        stopped = self.runtime / 'droiddeck-steamvr/stopped-ns'
+        self.assertFalse(stopped.exists())
+        (self.commands / 'flock').unlink()
+        self.assertEqual(0, self.timed_action('stop-before', '200'))
+        self.assertEqual('200', stopped.read_text().strip())
+        self.assertEqual(75, self.timed_action('start', '100'))
+
     def test_ordinary_stop_waits_for_start_lock(self):
         state = self.runtime / 'droiddeck-steamvr'
         state.mkdir(parents=True)
