@@ -4,6 +4,7 @@ import os
 from pathlib import Path
 import runpy
 import socket
+import shutil
 import subprocess
 import tempfile
 import threading
@@ -372,14 +373,29 @@ class XboxLaunchTest(unittest.TestCase):
             exe.write_bytes(b'MZ' + b'\0' * 9 + 'xgameruntime.dll'.encode('utf-16-le'))
             prefix = root / 'data/pfx'
             def create(argv, **kwargs):
-                prefix.mkdir(parents=True)
-                (prefix / 'system.reg').write_text('')
+                if argv[2] == 'cmd':
+                    prefix.mkdir(parents=True)
+                    (prefix / 'system.reg').write_text('')
                 return subprocess.CompletedProcess(argv, 0)
             env = {'STEAM_COMPAT_DATA_PATH': str(root / 'data')}
             with patch.dict(xbox['stage_for_steam'].__globals__, {'RUNTIME': runtime}), \
                  patch('subprocess.run', side_effect=create):
                 xbox['stage_for_steam'](['/proton', 'waitforexitandrun', str(exe)], env)
             self.assertTrue((prefix / 'drive_c/windows/system32/xgameruntime.dll').is_file())
+            self.assertIn('xgameruntime=n', env['WINEDLLOVERRIDES'])
+            system = prefix / 'drive_c/windows/system32'
+            (system / 'xgameruntime.dll').write_bytes(b'existing')
+            copied = shutil.copyfile
+            def fail_late(source, target, **kwargs):
+                if Path(source).name == xbox['DLLS'][-1]:
+                    raise OSError('full')
+                return copied(source, target, **kwargs)
+            env = {'STEAM_COMPAT_DATA_PATH': str(root / 'data')}
+            with patch.dict(xbox['stage_for_steam'].__globals__, {'RUNTIME': runtime}), \
+                 patch('shutil.copyfile', side_effect=fail_late):
+                xbox['stage_for_steam'](['/proton', 'waitforexitandrun', str(exe)], env)
+            self.assertEqual((system / 'xgameruntime.dll').read_bytes(), b'existing')
+            self.assertEqual(sorted(p.name for p in system.iterdir()), sorted(xbox['DLLS']))
             env = {'STEAM_COMPAT_DATA_PATH': str(root / 'data')}
             with patch.dict(xbox['stage_for_steam'].__globals__, {'RUNTIME': runtime}), \
                  patch('shutil.copyfile', side_effect=OSError('full')):

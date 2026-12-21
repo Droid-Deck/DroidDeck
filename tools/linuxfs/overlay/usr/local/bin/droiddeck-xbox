@@ -343,11 +343,18 @@ def view_drive(prefix, exe):
 def stage_runtime(proton, prefix, env):
     system = prefix / 'drive_c/windows/system32'
     system.mkdir(parents=True, exist_ok=True)
-    for name in DLLS:
-        target = system / name
-        if target.is_symlink():
-            target.unlink()
-        shutil.copyfile(RUNTIME / 'windows' / name, target)
+    staged = []
+    try:
+        for name in DLLS:
+            temporary = system / ('.%s-%s' % (name, secrets.token_hex(4)))
+            staged.append((temporary, system / name))
+            shutil.copyfile(RUNTIME / 'windows' / name, temporary)
+        for temporary, target in staged:
+            os.replace(temporary, target)
+    finally:
+        for temporary, _ in staged:
+            if os.path.lexists(temporary):
+                temporary.unlink()
     register_classes(proton, prefix, env)
     overrides = ';'.join(name[:-4] + '=n' for name in DLLS if name != 'libnghttp2.dll')
     env['WINEDLLOVERRIDES'] = overrides + ';' + env.get('WINEDLLOVERRIDES', '')
