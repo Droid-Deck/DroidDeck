@@ -540,3 +540,62 @@ A read-only Android test on the same library took 51.2 and 39.1 seconds for
 two native walks. Looking up the first result took 25 microseconds. Both walks
 returned identical path bytes. This measures the avoided background work, not
 a reduction of 39 seconds in the game's launch time.
+
+## Download freezes and cancellation on the card (2026-11-27)
+
+An SD-card download that wrote out of order could block inside the kernel for
+minutes, and the block could not be cancelled. A Steam install whose reservation
+was stuck could not be cancelled or uninstalled, and the reservation restarted
+after a force-close. The reporter's messages describe the Steam client's own
+"reserving space" download, whose writes DroidDeck does not control, so the fix
+below covers only DroidDeck's own Steam, Epic and EA downloads. A related report on the Thor saw a stalled SD download,
+then Android's own uninstall of DroidDeck freeze the device while the storage
+service waited on the same file (issue #3278).
+
+The card filesystem is exFAT, which cannot store sparse files. When a write
+places data beyond the current end of a file, the kernel fills the gap with
+zeros inside that write, and no signal or cancel flag can interrupt it. Steam,
+Epic and EA installs all write chunks out of file order. On a test card, a
+1-byte write 1 GB past the end blocked for 41.6 s, and one 2 GB past the end
+blocked for 101.9 s. Cancel cannot return while that write runs; uninstall
+waits for the active download; the Android storage service waits on the same
+file while deleting app data, which is why uninstalling the app froze the
+device.
+
+The fix is in [#3313](https://github.com/Droid-Deck/DroidDeck/pull/3313),
+which closed #3278:
+
+- A per-install probe writes and removes a small file to check whether the
+  storage keeps holes. Storage that keeps holes still writes directly. If the
+  probe file cannot be created, written or measured, the probe assumes holes
+  are supported and writes directly. On hole-less storage, files grow in 4 MiB zero-filled steps, and each step
+  checks the cancel flag before the next write. Writes within 4 MiB of the
+  current end go straight through, and concurrent writers to one file stay
+  consistent.
+- The Steam depot writer sorts and deduplicates each file's chunks without
+  guaranteeing write order, since shared chunks and concurrent fetches can
+  complete out of order. Pre-sizing and finalizing use the same bounded growth. Epic and EA use the
+  same bounded growth. GOG schedules chunks through the ungated `run_fetch`
+  and writes each at its planned offset, so a later chunk arriving first can
+  leave a gap as large as the earlier chunks; GOG is not excluded from the
+  stall mechanism.
+- A cancel that stops a fill ends the install as cancelled rather than failed.
+  Pause keeps finished files for resume (`deleteFiles = false`); EA deletes a
+  finished part of an incomplete split file with its split temporary file. A
+  user cancellation passes `deleteFiles = true`. It removes the unfinished
+  download data. It removes the game folder only when the download created it
+  and no other installed game uses it; a pre-existing or shared game folder
+  keeps its partial files.
+- Uninstall cancels a running download, waits up to 30 s for it to stop, then
+  removes the game instead of refusing while it is active. If the download is
+  still busy after 30 s, `stopForRemoval` returns false and the game is kept.
+  Cleanup and another pending removal can make the total wait longer than 30 s.
+
+Measurements from #3313 on an SD card:
+
+- The probe with a 2 GB gap used to block for 101.9 s in one write; the bounded
+  fill stopped 0.36 s after cancel.
+- Cancelling a 5.7 GB Steam download at 64% returned to the Install state in
+  8 to 15 s with the partial files removed.
+- Uninstalling an installed SD-card game removed it in about 1 s.
+- The Rust store tests (322) and the download queue tests (21) passed.

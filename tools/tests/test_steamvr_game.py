@@ -22,7 +22,8 @@ class SteamVrGameTest(unittest.TestCase):
         self.command('pgrep', '#!/bin/sh\nexit 0\n')
         self.command('gamescope', '#!/usr/bin/env python3\nimport json, os, sys\n'
                      'print(json.dumps(dict(argv=sys.argv[1:], modifiers=os.getenv("gamescope_vr_use_modifiers"), '
-                     'layers=os.getenv("VK_INSTANCE_LAYERS"))))\n')
+                     'layers=os.getenv("VK_INSTANCE_LAYERS"), disable=os.getenv("VK_LOADER_LAYERS_DISABLE"), '
+                     'allow=os.getenv("VK_LOADER_LAYERS_ALLOW"))))\n')
         self.env = {key: value for key, value in os.environ.items()
                     if not key.startswith(('gamescope_vr_', 'VK_'))}
         self.env.update(PATH=str(self.root) + os.pathsep + os.environ['PATH'],
@@ -45,6 +46,13 @@ class SteamVrGameTest(unittest.TestCase):
         self.assertEqual(data['argv'][-4:], ['--', 'game with spaces', 'a b', '$literal'])
         self.assertIsNone(data['modifiers'])
         self.assertEqual(data['layers'], 'VK_LAYER_DROIDDECK_vr')
+        self.assertEqual(data['disable'], '~implicit~')
+        self.assertEqual(data['allow'], 'VK_LAYER_DROIDDECK_vram_cap')
+
+    def test_graphics_memory_limit_layer_stays_allowed_beside_other_allowed_layers(self):
+        self.env['VK_LOADER_LAYERS_ALLOW'] = '*upscale'
+        data = json.loads(self.run_game('game').stdout)
+        self.assertEqual(data['allow'], 'VK_LAYER_DROIDDECK_vram_cap,*upscale')
 
     def test_quest_selects_vulkan_sharing_and_preserves_explicit_override(self):
         with socket.socket(socket.AF_UNIX) as receiver:
