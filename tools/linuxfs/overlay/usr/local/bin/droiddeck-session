@@ -575,6 +575,10 @@ watch_processes() {
       new+=("$pid"$'\t'"$comm"$'\t'"${argv[*]:0:8}")
     done
     if [ ${#new[@]} -gt 0 ]; then
+      if [ -n "$log_fd" ] && [ -e "$log" ] && ! [ "$log" -ef "/proc/$BASHPID/fd/$log_fd" ]; then
+        exec {log_fd}<&-
+        log_fd= lines=0 partial=0
+      fi
       if [ -z "$log_fd" ] && [ -r "$log" ]; then
         exec {log_fd}<"$log" 2>/dev/null || log_fd=
       fi

@@ -427,6 +427,14 @@ nap() {{
       printf 'proc6\\n' > {shlex.quote(str(proc))}/1006/comm
       printf 'cmd6\\0' > {shlex.quote(str(proc))}/1006/cmdline
       ;;
+    7)
+      # Rotate session.log to session.log.1 and start a new 2-line session.log (total lines = 2)
+      mv -f "$DD_DEBUG_DIR/session.log" "$DD_DEBUG_DIR/session.log.1"
+      printf 'fresh1\\nfresh2\\n' > "$DD_DEBUG_DIR/session.log"
+      mkdir -p {shlex.quote(str(proc))}/1007
+      printf 'proc7\\n' > {shlex.quote(str(proc))}/1007/comm
+      printf 'cmd7\\0' > {shlex.quote(str(proc))}/1007/cmdline
+      ;;
     *) i=360 ;;
   esac
 }}
@@ -437,7 +445,7 @@ watch_processes
             self.assertEqual(0, result.returncode, result.stderr)
             rows = [line.split('\t') for line in (dbg / 'processes.txt').read_text().splitlines()[1:]]
         got = [(r[2], int(r[1])) for r in rows]
-        self.assertEqual([('1001', 2), ('1002', 3), ('1003', 3), ('1004', 3), ('1005', 4), ('1006', 6)], got)
+        self.assertEqual([('1001', 2), ('1002', 3), ('1003', 3), ('1004', 3), ('1005', 4), ('1006', 6), ('1007', 2)], got)
 
     @staticmethod
     def write_cmd(root, pid, args):
