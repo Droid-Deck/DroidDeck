@@ -9,7 +9,15 @@ free_name() {
 }
 share() {
   local android=$HOME/Storage/$1 link=$HOME/$2 f
-  [ -d "$android" ] && [ -w "$android" ] || return 0
+  if [ ! -d "$android" ] || [ ! -w "$android" ]; then
+    # Phone storage is off: a link made while it was on would still reach the phone.
+    if [ -L "$link" ]; then
+      case $(readlink "$link") in
+        "$HOME/Storage"|"$HOME/Storage"/*|/storage/*|/sdcard|/sdcard/*) rm -f -- "$link" && mkdir -p -- "$link" ;;
+      esac
+    fi
+    return 0
+  fi
   [ "$(readlink "$link" 2>/dev/null)" = "$android" ] && [ -d "$link/." ] && return 0
   if [ -L "$link" ]; then
     rm -f "$link"
