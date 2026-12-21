@@ -75,7 +75,7 @@ internal class GlassesModeState(private val timeoutMs: Long) {
         vrOwned = true
     }
 
-    fun startUnconfirmedVr(key: String?) {
+    fun startVitureVr(key: String?) {
         startVr()
         verifyVrOwner = true
         vrOwnerKey = key

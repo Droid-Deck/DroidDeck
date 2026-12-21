@@ -169,12 +169,12 @@ class GlassesModeStateTest {
         assertFalse(state.updateDevice(device, 22_000))
     }
 
-    @Test fun unconfirmedVrRestoreRequiresPositiveIdentityAcrossLinks() {
+    @Test fun vitureVrRestoreRequiresPositiveIdentityAcrossLinks() {
         for ((original, next) in listOf(null to null, null to "a", "a" to null, "a" to "b", "a" to "a")) {
-            state.startUnconfirmedVr(original)
+            state.startVitureVr(original)
             state.linkOpened(next, 0)
             assertEquals(original != null && original == next, state.stopVr())
-            state.startUnconfirmedVr(original)
+            state.startVitureVr(original)
             assertTrue(state.stopVr())
             state.linkOpened(next, 0)
             assertEquals(original != null && original == next, state.restorePending)
@@ -182,7 +182,7 @@ class GlassesModeStateTest {
     }
 
     @Test fun missingIdentitySuspendsRestoreWithinTheOriginalReconnectWindow() {
-        state.startUnconfirmedVr("a")
+        state.startVitureVr("a")
         state.updateDevice(null, 1000)
         state.updateDevice(device.copy(serial = null), 19000)
         state.linkOpened(null, 19000)

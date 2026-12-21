@@ -559,9 +559,14 @@ object Glasses {
             // Pausing host tracking can restore a newer mode captured by the SDK poller.
             val mode = sdk.deviceValue(VitureSdk.VALUE_NATIVE_MODE)
             val dof = if (mode == 1f) sdk.deviceValue(VitureSdk.VALUE_NATIVE_DOF) else null
+            if (mode == 0f || dof == 1f || dof == 2f) {
+                val verified = old.copy(nativeMode = mode.toInt(), nativeDof = dof?.toInt(),
+                    nativeModePending = false, busy = false, error = null)
+                readVitureDevice(sdk, verified, allowHandoff = false)
+                return true
+            }
             if (dof != 0f) {
                 readVitureDevice(sdk, old.copy(busy = false), allowHandoff = false)
-                if (mode == 0f || dof == 1f || dof == 2f) return true
                 vitureError(-10)
                 return false
             }
@@ -1711,6 +1716,7 @@ object Glasses {
         val mode = m.mode(if (sbs) g.sbsHz else g.refreshHz, sbs, resolution)
         val device = _state.value.viture
         val sdk = link as? VitureDeviceLink
+        val vrOwner = if (forVr && sdk != null) displayOwnerKey() else null
         val accepted = if (device?.supportsNative == true && sdk != null) {
             val current = if (preserveDisplayShape) device.selectedDisplayMode ?: return else null
             val candidates = device.displayModes.filter { it.stereo == sbs && it.ultrawide == (current?.ultrawide == true) }
@@ -1724,8 +1730,8 @@ object Glasses {
                 when (result) {
                     VitureSdk.NATIVE_DISPLAY_UNCONFIRMED -> {
                         // A stereo write can take effect before readback or a USB reconnect.
-                        val owner = displayOwnerKey()
-                        if (forVr) modeState.startUnconfirmedVr(owner)
+                        val owner = vrOwner ?: displayOwnerKey()
+                        if (forVr) modeState.startVitureVr(owner)
                         return reconcileNativeDisplay(sdk, PendingDisplay(selected.code, forVr, manual, owner) {
                             recordModeSent(mode, sbs, manual)
                         })
@@ -1741,7 +1747,10 @@ object Glasses {
         } else link?.send(VitureProtocol.MSG_DISPLAY, byteArrayOf(mode.toByte())) == true
         if (accepted) {
             pendingDisplay = null
-            if (forVr) modeState.startVr()
+            if (forVr) {
+                if (sdk != null) modeState.startVitureVr(vrOwner ?: displayOwnerKey())
+                else modeState.startVr()
+            }
             recordModeSent(mode, sbs, manual)
         }
     }
