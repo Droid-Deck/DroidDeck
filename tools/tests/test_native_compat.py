@@ -377,6 +377,7 @@ class NativeCompatibilityTest(unittest.TestCase):
         source = self.game / "movie.rcf"
         source.write_bytes(b"Steam-owned data")
         state = self.home / "private"
+        state.mkdir()
         prepare = runpy.run_path(str(SOURCE / "droiddeck-native-run"))["prepare"]
         private = prepare(state, {"movie.rcf": source})
         staged = private / "movie.rcf"
