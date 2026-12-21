@@ -229,23 +229,58 @@ class AgentTest(unittest.TestCase):
                 self.assertEqual("INVALID_REQUEST", self.ask(dict(req, requestedAtNs=value))["error"]["code"])
             self.assertEqual(action + " 123456789012345", self.ask(dict(req, requestedAtNs=123456789012345))["output"])
 
+    def test_legacy_menu_stop_holds_the_start_lock_and_spares_replacements(self):
+        import fcntl
+        stopped = self.dir / "stopped"
+        self.vr_helper('case "$1" in lifecycle) exit 2 ;; stop) touch "%s" ;; *) exit 1 ;; esac\n' % stopped)
+        req = {"kind": "vr", "action": "stop-before", "requestedAtNs": 123}
+        runtime = self.dir / "runtime"
+        with patch.dict(os.environ, {"XDG_RUNTIME_DIR": str(runtime)}), patch.object(
+                agent, "legacy_runtime_predates", return_value=False) as older:
+            self.assertEqual(75, self.ask(req)["exitCode"])
+            older.assert_called_once_with(123)
+            self.assertFalse(stopped.exists())
+            older.return_value = True
+            with (runtime / "droiddeck-steamvr/start.lock").open("a") as lock:
+                fcntl.flock(lock, fcntl.LOCK_EX)
+                self.assertEqual(75, self.ask(req)["exitCode"])
+                self.assertFalse(stopped.exists())
+            self.assertEqual(0, self.ask(req)["exitCode"])
+            self.assertTrue(stopped.exists())
+
+    def test_legacy_stop_requires_a_live_runtime_strictly_older_than_the_request(self):
+        proc = self.dir / "proc"
+        pid = proc / "100"
+        pid.mkdir(parents=True)
+        ticks = os.sysconf("SC_CLK_TCK")
+        def stat(name, start):
+            return "100 (%s) S %s%d 0" % (name, "0 " * 18, start)
+        self.assertFalse(agent.legacy_runtime_predates(2_000_000_000, proc))
+        (pid / "stat").write_text(stat("vrserver", ticks))
+        self.assertTrue(agent.legacy_runtime_predates(2_000_000_000, proc))
+        other = proc / "101"
+        other.mkdir()
+        (other / "stat").write_text(stat("vrstartup", 2 * ticks))
+        self.assertFalse(agent.legacy_runtime_predates(2_000_000_001, proc))
+
     def test_quest_requires_owner_and_capable_helper_for_launch_and_cleanup(self):
         helper = self.vr_helper('if [ "$1" = lifecycle ]; then echo ordered-v1; else echo "$@"; fi\n')
-        req = {"kind": "vr", "action": "start-quest", "owner": "a" * 36, "requestedAtNs": 123}
+        req = {"kind": "vr", "action": "start-quest", "owner": "a" * 36, "requestedAtNs": 123, "claimedAtNs": 150}
         stop = {"kind": "vr", "action": "stop-quest", "owner": req["owner"]}
         for action in (req, stop):
             self.assertEqual("INVALID_REQUEST", self.ask(dict(action, owner=""))["error"]["code"])
             self.assertEqual("UNAVAILABLE", self.ask(action)["error"]["code"])
         self.assertEqual("INVALID_REQUEST", self.ask(dict(req, requestedAtNs=0))["error"]["code"])
         helper.write_text('if [ "$1" = lifecycle ]; then echo ordered-v2; else echo "$@"; fi\n')
-        self.assertEqual("start-quest " + req["owner"] + " 123", self.ask(req)["output"])
+        self.assertEqual("INVALID_REQUEST", self.ask(dict(req, claimedAtNs=122))["error"]["code"])
+        self.assertEqual("start-quest " + req["owner"] + " 123 150", self.ask(req)["output"])
         self.assertEqual("stop-quest " + req["owner"], self.ask(stop)["output"])
 
     def test_timed_out_quest_start_reports_uncertain_launch(self):
         helper = self.vr_helper('exit 0\n')
         with patch.object(agent, "VR_HELPER", str(helper)), patch.object(
                 agent.subprocess, "run", side_effect=subprocess.TimeoutExpired("start", 30)):
-            answer = self.ask({"kind": "vr", "action": "start-quest", "owner": "a" * 36, "requestedAtNs": 123})
+            answer = self.ask({"kind": "vr", "action": "start-quest", "owner": "a" * 36, "requestedAtNs": 123, "claimedAtNs": 150})
         self.assertTrue(answer["ok"])
         self.assertEqual(124, answer["exitCode"])
 

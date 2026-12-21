@@ -41,7 +41,7 @@ object QuestSteamVrLaunch {
         dir.mkdirs()
         val marker = File(dir, "clock-boot")
         if (boot != null && readClock(marker) == boot.toLong()) return
-        for (name in listOf("started-ns", "stopped-ns", "clock-boot")) {
+        for (name in listOf("started-ns", "stopped-ns", "quest-claimed-ns", "clock-boot")) {
             val file = File(dir, name)
             check(!file.exists() || file.delete()) { "Cannot reset $name" }
         }

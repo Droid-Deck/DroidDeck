@@ -80,6 +80,7 @@ object SteamVr {
     private fun startXr(context: Context, action: String, requestedAtNs: Long, owner: String): XrStart = runCatching {
         val request = JSONObject().put("kind", "vr").put("action", action).put("requestedAtNs", requestedAtNs)
             .put("owner", owner)
+        if (action == "start-quest") request.put("claimedAtNs", android.os.SystemClock.elapsedRealtimeNanos())
         xrStartResult(AgentGuest.call(context, request, ACTION_TIMEOUT_MS))
     }.getOrDefault(XrStart.FAILED)
 

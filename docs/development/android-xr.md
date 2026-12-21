@@ -101,6 +101,10 @@ Stop any running SteamVR session before entering Android XR so the new process l
 
 Frames use the existing guest transport. The Android XR receiver can acknowledge GPU-buffer completion off its display thread; the Quest receiver remains unchanged. The existing Quest display clock, head-velocity behavior and Vulkan capture implementation are retained.
 
+## Retrying SteamVR preference restoration
+
+If shutdown reports a preference restoration error, close SteamVR and run `droiddeck-steamvr restore-settings` in the guest. The command refuses to run while a display or SteamVR process is active. It retries restoration from `~/.local/share/droiddeck/steamvr-quest-settings.json` without starting a headset session. If the helper reports an invalid backup, preserve it and recover a known good copy from the same installation before retrying. A successful restore removes the backup.
+
 ## Hardware testing and experimental GPU dependency
 
 The physical test device is **XREAL AURA**, reporting an **Adreno 831** GPU (chip ID `0x44050100`). Testing used a separately built experimental Mesa/Turnip package, `DD-Turnip-AURA831-prototype3`, imported through DroidDeck's driver selection. Its exact-chip entry uses an A830-profile hypothesis; this is not established native or general Adreno 831 support. The GPU changes and binaries are outside this contribution.

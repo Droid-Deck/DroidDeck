@@ -27,17 +27,21 @@ class AndroidXrDefaultsTest {
         try {
             val start = File(dir, "started-ns")
             val stop = File(dir, "stopped-ns")
+            val claim = File(dir, "quest-claimed-ns")
             val owner = File(dir, "restore-owner").apply { writeText("owner") }
             stop.writeText("999")
             QuestSteamVrLaunch.prepareClock(dir, 11)
             assertFalse(stop.exists())
             start.writeText("100")
+            claim.writeText("150")
             stop.writeText("200")
             QuestSteamVrLaunch.prepareClock(dir, 11)
             assertEquals("100", start.readText())
+            assertEquals("150", claim.readText())
             assertEquals("200", stop.readText())
             QuestSteamVrLaunch.prepareClock(dir, 12)
             assertFalse(start.exists())
+            assertFalse(claim.exists())
             assertFalse(stop.exists())
             assertEquals("owner", owner.readText())
         } finally {
