@@ -68,6 +68,8 @@
     <string name="lsfg_npu_hud_hold_hint">NPU上のBacterIAニューラルモデルで静止したHUD要素の歪みを防ぎます。</string>
     <string name="lsfg_flow_scale">フロースケール %1$d%%</string>
     <string name="lsfg_flow_scale_hint">すべてのゲームに適用されます。高いほどアーティファクトが減り、GPU 負荷が増えます</string>
+    <string name="lsfg_model_hint">Lossless Scaling の新しいフレーム生成モデルです。速い動きでの残像が少なくなります。すべてのゲームに適用されます。GPU のみで動作します。</string>
+    <string name="lsfg_model_needs_update">Lossless Scaling 3.3 以降が必要です。Steam で更新してください。</string>
     <string name="hud_fg_unsupported">%1$s：サポート外</string>
     <string name="hud_fg_failed">%1$s：エンジンエラー</string>
     <string name="hud_fg_needs_lossless">%1$s：Lossless Scalingが必要です</string>
