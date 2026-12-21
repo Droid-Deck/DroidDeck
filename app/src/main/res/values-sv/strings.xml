@@ -3257,6 +3257,7 @@
     <string name="load_starting_steam_x64">Startar Steam x86-64</string>
     <string name="storage_game_x64">%1$s · x86-64</string>
     <string name="storage_tool_x64_client">Används av x86-64-Steam-klienten</string>
+    <string name="storage_tool_steamvr">Laddas ned igen, cirka 570 MB, när du startar SteamVR</string>
     <string name="storage_uninstall_in_x64">Den här kopian finns i x86-64-Steam-klienten. Välj x86-64 under Steam-klient och avinstallera den sedan här.</string>
     <string name="storage_uninstall_in_arm64">Den här kopian finns i ARM64-Steam-klienten. Välj ARM64 under Steam-klient och avinstallera den sedan här.</string>
     <string name="drawer_page_glasses">Glasögon</string>
@@ -3540,6 +3541,7 @@
     <string name="storage_remove">Ta bort</string>
     <string name="storage_remove_title">Ta bort %1$s?</string>
     <string name="storage_remove_body">Frigör %1$s. Steam hämtar det igen om ett spel behöver det.</string>
+    <string name="storage_remove_body_steamvr">Frigör %1$s.</string>
     <string name="storage_tool_fex_runtime">Behövs för Linux x86-spel (FEX)</string>
     <string name="storage_tool_arm_runtime">Behövs för ARM64-Proton</string>
     <string name="storage_tool_redist">VC++- och DirectX-installationer som spel behöver</string>

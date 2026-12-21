@@ -3257,6 +3257,7 @@
     <string name="load_starting_steam_x64">Εκκίνηση του Steam x86-64</string>
     <string name="storage_game_x64">%1$s · x86-64</string>
     <string name="storage_tool_x64_client">Χρησιμοποιείται από τον πελάτη Steam x86-64</string>
+    <string name="storage_tool_steamvr">Κατεβαίνει ξανά, περίπου 570 MB, όταν ξεκινάτε το SteamVR</string>
     <string name="storage_uninstall_in_x64">Αυτό το αντίγραφο βρίσκεται στον πελάτη Steam x86-64. Επιλέξτε x86-64 στο «Πελάτης Steam» και, στη συνέχεια, απεγκαταστήστε το εδώ.</string>
     <string name="storage_uninstall_in_arm64">Αυτό το αντίγραφο βρίσκεται στον πελάτη Steam ARM64. Επιλέξτε ARM64 στο «Πελάτης Steam» και, στη συνέχεια, απεγκαταστήστε το εδώ.</string>
     <string name="drawer_page_glasses">Γυαλιά</string>
@@ -3540,6 +3541,7 @@
     <string name="storage_remove">Αφαίρεση</string>
     <string name="storage_remove_title">Αφαίρεση του %1$s;</string>
     <string name="storage_remove_body">Ελευθερώνει %1$s. Το Steam θα το ξανακατεβάσει αν το χρειαστεί κάποιο παιχνίδι.</string>
+    <string name="storage_remove_body_steamvr">Ελευθερώνει %1$s.</string>
     <string name="storage_tool_fex_runtime">Απαραίτητο για παιχνίδια Linux x86 (FEX)</string>
     <string name="storage_tool_arm_runtime">Απαραίτητο για Proton ARM64</string>
     <string name="storage_tool_redist">Εγκαταστάσεις VC++ και DirectX που χρειάζονται τα παιχνίδια</string>

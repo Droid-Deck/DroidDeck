@@ -3227,6 +3227,7 @@
     <string name="load_starting_steam_x64">Đang khởi động Steam x86-64</string>
     <string name="storage_game_x64">%1$s · x86-64</string>
     <string name="storage_tool_x64_client">Được client Steam x86-64 sử dụng</string>
+    <string name="storage_tool_steamvr">Sẽ tải lại, khoảng 570 MB, khi bạn khởi động SteamVR</string>
     <string name="storage_uninstall_in_x64">Bản này nằm trong client Steam x86-64. Chọn x86-64 trong Client Steam, rồi gỡ cài đặt tại đây.</string>
     <string name="storage_uninstall_in_arm64">Bản này nằm trong client Steam ARM64. Chọn ARM64 trong Client Steam, rồi gỡ cài đặt tại đây.</string>
     <string name="drawer_page_glasses">Kính</string>
@@ -3510,6 +3511,7 @@
     <string name="storage_remove">Gỡ</string>
     <string name="storage_remove_title">Gỡ %1$s?</string>
     <string name="storage_remove_body">Dọn %1$s. Steam sẽ tải lại nếu có game cần.</string>
+    <string name="storage_remove_body_steamvr">Giải phóng %1$s.</string>
     <string name="storage_tool_fex_runtime">Cần cho game Linux x86 (FEX)</string>
     <string name="storage_tool_arm_runtime">Cần cho Proton ARM64</string>
     <string name="storage_tool_redist">Bộ cài VC++ và DirectX mà game cần</string>

@@ -3227,6 +3227,7 @@
     <string name="load_starting_steam_x64">Steam x86-64を起動中</string>
     <string name="storage_game_x64">%1$s · x86-64</string>
     <string name="storage_tool_x64_client">x86-64 Steamクライアントが使用</string>
+    <string name="storage_tool_steamvr">SteamVR を起動すると再ダウンロードされます（約 570 MB）</string>
     <string name="storage_uninstall_in_x64">このコピーはx86-64のSteamクライアントにあります。Steamクライアントでx86-64を選んでから、ここでアンインストールしてください。</string>
     <string name="storage_uninstall_in_arm64">このコピーはARM64のSteamクライアントにあります。SteamクライアントでARM64を選んでから、ここでアンインストールしてください。</string>
     <string name="drawer_page_glasses">グラス</string>
@@ -3510,6 +3511,7 @@
     <string name="storage_remove">削除</string>
     <string name="storage_remove_title">%1$s を削除しますか？</string>
     <string name="storage_remove_body">%1$s を解放します。後でゲームが必要とすれば Steam が再ダウンロードします。</string>
+    <string name="storage_remove_body_steamvr">%1$s を解放します。</string>
     <string name="storage_tool_fex_runtime">Linux x86 ゲームに必要（FEX）</string>
     <string name="storage_tool_arm_runtime">ARM64 Proton に必要</string>
     <string name="storage_tool_redist">ゲームが要求した VC++ と DirectX のインストーラー</string>

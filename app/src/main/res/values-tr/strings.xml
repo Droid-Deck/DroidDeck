@@ -3246,6 +3246,7 @@
     <string name="load_starting_steam_x64">Steam x86-64 başlatılıyor</string>
     <string name="storage_game_x64">%1$s · x86-64</string>
     <string name="storage_tool_x64_client">x86-64 Steam istemcisi tarafından kullanılıyor</string>
+    <string name="storage_tool_steamvr">SteamVR başlatıldığında yeniden indirilir, yaklaşık 570 MB</string>
     <string name="storage_uninstall_in_x64">Bu kopya x86-64 Steam istemcisinde. Steam istemcisi altında x86-64 seçin, ardından burada kaldırın.</string>
     <string name="storage_uninstall_in_arm64">Bu kopya ARM64 Steam istemcisinde. Steam istemcisi altında ARM64 seçin, ardından burada kaldırın.</string>
     <string name="drawer_page_glasses">Gözlük</string>
@@ -3540,6 +3541,7 @@
     <string name="storage_remove">Kaldır</string>
     <string name="storage_remove_title">%1$s kaldırılsın mı?</string>
     <string name="storage_remove_body">%1$s boşaltır. Bir oyun isterse Steam yeniden indirir.</string>
+    <string name="storage_remove_body_steamvr">%1$s yer açar.</string>
     <string name="storage_tool_fex_runtime">Linux x86 oyunları için gerekli (FEX)</string>
     <string name="storage_tool_arm_runtime">ARM64 Proton\'lar için gerekli</string>
     <string name="storage_tool_redist">Oyunların istediği VC++ ve DirectX yükleyicileri</string>

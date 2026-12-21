@@ -3246,6 +3246,7 @@
     <string name="load_starting_steam_x64">Steam x86-64 wird gestartet</string>
     <string name="storage_game_x64">%1$s · x86-64</string>
     <string name="storage_tool_x64_client">Wird vom x86-64-Steam-Client verwendet</string>
+    <string name="storage_tool_steamvr">Wird beim Start von SteamVR erneut heruntergeladen, etwa 570 MB</string>
     <string name="storage_uninstall_in_x64">Diese Kopie liegt im x86-64-Steam-Client. Wähle x86-64 unter Steam-Client und deinstalliere sie dann hier.</string>
     <string name="storage_uninstall_in_arm64">Diese Kopie liegt im ARM64-Steam-Client. Wähle ARM64 unter Steam-Client und deinstalliere sie dann hier.</string>
     <string name="drawer_page_glasses">Brille</string>
@@ -3540,6 +3541,7 @@
     <string name="storage_remove">Entfernen</string>
     <string name="storage_remove_title">%1$s entfernen?</string>
     <string name="storage_remove_body">Gibt %1$s frei. Braucht später ein Spiel es, lädt Steam es erneut.</string>
+    <string name="storage_remove_body_steamvr">Gibt %1$s frei.</string>
     <string name="storage_tool_fex_runtime">Für Linux-x86-Spiele nötig (FEX)</string>
     <string name="storage_tool_arm_runtime">Für ARM64-Proton nötig</string>
     <string name="storage_tool_redist">VC++- und DirectX-Installationsprogramme, die Spiele anfordern</string>

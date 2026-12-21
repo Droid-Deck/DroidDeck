@@ -3319,6 +3319,7 @@
     <string name="load_starting_steam_x64">Uruchamianie Steam x86-64</string>
     <string name="storage_game_x64">%1$s · x86-64</string>
     <string name="storage_tool_x64_client">Używane przez klienta Steam x86-64</string>
+    <string name="storage_tool_steamvr">Pobiera się ponownie, około 570 MB, po uruchomieniu SteamVR</string>
     <string name="storage_uninstall_in_x64">Ta kopia jest w kliencie Steam x86-64. Wybierz x86-64 w ustawieniu Klient Steam, a potem odinstaluj ją tutaj.</string>
     <string name="storage_uninstall_in_arm64">Ta kopia jest w kliencie Steam ARM64. Wybierz ARM64 w ustawieniu Klient Steam, a potem odinstaluj ją tutaj.</string>
     <string name="drawer_page_glasses">Okulary</string>
@@ -3602,6 +3603,7 @@
     <string name="storage_remove">Usuń</string>
     <string name="storage_remove_title">Usunąć %1$s?</string>
     <string name="storage_remove_body">Zwolni %1$s. Steam pobierze to ponownie, jeśli gra będzie tego potrzebować.</string>
+    <string name="storage_remove_body_steamvr">Zwalnia %1$s.</string>
     <string name="storage_tool_fex_runtime">Potrzebne dla gier Linux x86 (FEX)</string>
     <string name="storage_tool_arm_runtime">Potrzebne dla Protonów ARM64</string>
     <string name="storage_tool_redist">Instalacje VC++ i DirectX wymagane przez gry</string>

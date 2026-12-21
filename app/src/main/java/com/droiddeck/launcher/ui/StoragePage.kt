@@ -774,7 +774,7 @@ private fun ToolsView(report: StorageReport, sessionRunning: Boolean, onBack: ()
         AlertDialog(
             onDismissRequest = { confirm = null },
             title = { Text(stringResource(R.string.storage_remove_title, t.name)) },
-            text = { Text(toolDetail(t) + "\n\n" + stringResource(R.string.storage_remove_body, gb(t.bytes)), fontSize = 14.sp) },
+            text = { Text(toolDetail(t) + "\n\n" + stringResource(if (t.reason == ToolReason.STEAMVR) R.string.storage_remove_body_steamvr else R.string.storage_remove_body, gb(t.bytes)), fontSize = 14.sp) },
             confirmButton = { FocusText(stringResource(R.string.storage_remove), colors.error) { confirm = null; StorageState.removeTool(ctx, t) { } } },
             dismissButton = {
                 val cancel = remember { FocusRequester() }
@@ -832,6 +832,7 @@ private fun toolDetail(t: ToolUsage): String = when (t.reason) {
     ToolReason.X86_PROTON -> stringResource(R.string.storage_tool_x86_proton)
     ToolReason.CUSTOM_UNKNOWN -> stringResource(R.string.storage_tool_custom_unknown)
     ToolReason.X64_CLIENT -> stringResource(R.string.storage_tool_x64_client)
+    ToolReason.STEAMVR -> stringResource(R.string.storage_tool_steamvr)
     ToolReason.CUSTOM -> when {
         t.isDefault -> stringResource(R.string.storage_tool_custom_default)
         t.games > 0 -> pluralStringResource(R.plurals.storage_tool_custom_games, t.games, t.games)
