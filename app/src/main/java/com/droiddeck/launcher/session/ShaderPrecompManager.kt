@@ -95,6 +95,8 @@ object ShaderPrecompManager {
         return found
     }
 
+    internal fun replayInputs(unprepared: List<File>): List<File> = if (unprepared.any(::hasPipelines)) unprepared else emptyList()
+
     internal fun hasPipelines(archive: File): Boolean {
         val key = "${archive.path}:${archive.length()}:${archive.lastModified()}"
         synchronized(pipelineArchives) { pipelineArchives[key]?.let { return it } }
@@ -328,7 +330,7 @@ object ShaderPrecompManager {
             }
             val stamp = stamp(driver, env, dir, archives)
             val cached = Files.isDirectory(File(dir, CACHE_DIR).toPath(), LinkOption.NOFOLLOW_LINKS)
-            val pending = (if (cached) pendingArchives(readStamp(dir), stamp, dir, archives) else archives).filter(::hasPipelines)
+            val pending = replayInputs(if (cached) pendingArchives(readStamp(dir), stamp, dir, archives) else archives)
             Game(game.shaderKey, game.name, dir, archives, env, stamp, pending)
         }
         return UiState(ready = ready, cacheBytes = ready.sumOf { dirBytes(File(it.shaderDir, CACHE_DIR)) }, supported = supported(context))
