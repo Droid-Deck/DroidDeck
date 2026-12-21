@@ -124,7 +124,6 @@ class FrontEndState(
     val clearCachedApps: Boolean = false,
     val adbPaired: Boolean = false,
     val backgroundAppLimit: Int = -1,
-    val memoryHud: String = "off",
     val tpUbwcMode: String? = null,
     val tpUbwcRestartRequired: Boolean = false,
     val canRestartApp: Boolean = false,
@@ -278,7 +277,6 @@ class FrontEndActions(
     val onBuildWatermark: () -> Unit = {},
     val onSteamGpuDrawing: () -> Unit = {},
     val onClearCachedApps: (Boolean) -> Unit = {},
-    val onMemoryHud: (String) -> Unit = {},
     val onTpUbwcMode: (String) -> Unit = {},
     val onRestartApp: () -> Unit = {},
     val onBackgroundAppLimit: (Int) -> Unit = {},
@@ -409,27 +407,95 @@ private class RailTurn(var bottom: Boolean) {
     var shown: Pair<String, String?>? = null
 }
 
+internal enum class FrontFocusSlot { PRIMARY, FIRST_TILE, ITEM, RAIL }
+
 internal class FrontFocus {
     val rail = HashMap<String, FocusRequester>()
     val primary = FocusRequester()
     var primaryAttached by mutableStateOf(0)
     var focusedRail by mutableStateOf<String?>(null)
     fun railFor(key: String): FocusRequester = rail.getOrPut(key) { FocusRequester() }
+    val railAttached = HashMap<String, Int>()
+    fun railEntry(key: String): FocusRequester = if ((railAttached[key] ?: 0) > 0) railFor(key) else FocusRequester.Default
     val items = HashMap<String, FocusRequester>()
     val attached = HashMap<String, Int>()
     var last by mutableStateOf<String?>(null)
     val firstTile = FocusRequester()
     var firstTileAttached = 0
+    fun adjust(slot: FrontFocusSlot, key: String, delta: Int) {
+        when (slot) {
+            FrontFocusSlot.PRIMARY -> primaryAttached = (primaryAttached + delta).coerceAtLeast(0)
+            FrontFocusSlot.FIRST_TILE -> firstTileAttached = (firstTileAttached + delta).coerceAtLeast(0)
+            FrontFocusSlot.ITEM -> {
+                val next = (attached[key] ?: 0) + delta
+                if (next > 0) attached[key] = next else attached.remove(key)
+            }
+            FrontFocusSlot.RAIL -> {
+                val next = (railAttached[key] ?: 0) + delta
+                if (next > 0) railAttached[key] = next else railAttached.remove(key)
+            }
+        }
+    }
     fun paneEntry(): FocusRequester {
         val id = last
         return when {
             id == PRIMARY && primaryAttached > 0 -> primary
-            id != null && id != PRIMARY && (attached[id] ?: 0) > 0 -> items.getValue(id)
+            id != null && id != PRIMARY && (attached[id] ?: 0) > 0 -> items[id] ?: FocusRequester.Default
             primaryAttached > 0 -> primary
             else -> FocusRequester.Default
         }
     }
     companion object { const val PRIMARY = "\u0000primary" }
+}
+
+// Placed after focusRequester() so attach runs after the requester registers and detach runs
+// before it unregisters, synchronously inside LayoutNode detach prior to FocusInvalidationManager.
+internal fun Modifier.frontFocusAttach(focus: FrontFocus, slot: FrontFocusSlot, key: String = ""): Modifier =
+    this then FrontFocusAttachElement(focus, slot, key)
+
+private data class FrontFocusAttachElement(
+    val focus: FrontFocus,
+    val slot: FrontFocusSlot,
+    val key: String,
+) : androidx.compose.ui.node.ModifierNodeElement<FrontFocusAttachNode>() {
+    override fun create() = FrontFocusAttachNode(focus, slot, key)
+    override fun update(node: FrontFocusAttachNode) = node.rebind(focus, slot, key)
+    override fun androidx.compose.ui.platform.InspectorInfo.inspectableProperties() {
+        name = "frontFocusAttach"
+        properties["slot"] = slot
+        properties["key"] = key
+    }
+}
+
+private class FrontFocusAttachNode(
+    private var focus: FrontFocus,
+    private var slot: FrontFocusSlot,
+    private var key: String,
+) : Modifier.Node() {
+    private var counted = false
+
+    override fun onAttach() {
+        if (!counted) {
+            focus.adjust(slot, key, 1)
+            counted = true
+        }
+    }
+
+    override fun onDetach() {
+        if (counted) {
+            focus.adjust(slot, key, -1)
+            counted = false
+        }
+    }
+
+    fun rebind(nextFocus: FrontFocus, nextSlot: FrontFocusSlot, nextKey: String) {
+        if (focus === nextFocus && slot == nextSlot && key == nextKey) return
+        if (counted) focus.adjust(slot, key, -1)
+        focus = nextFocus
+        slot = nextSlot
+        key = nextKey
+        if (counted) focus.adjust(slot, key, 1)
+    }
 }
 
 @Composable
@@ -442,22 +508,14 @@ internal fun Modifier.downToFirstTile(): Modifier {
 @Composable
 internal fun Modifier.firstTile(): Modifier {
     val ff = LocalFrontFocus.current ?: return this
-    DisposableEffect(Unit) {
-        ff.firstTileAttached++
-        onDispose { ff.firstTileAttached-- }
-    }
-    return this.focusRequester(ff.firstTile)
+    return this.focusRequester(ff.firstTile).frontFocusAttach(ff, FrontFocusSlot.FIRST_TILE)
 }
 
 @Composable
 internal fun Modifier.paneItem(id: String): Modifier {
     val ff = LocalFrontFocus.current ?: return this
-    val req = remember(id) { ff.items.getOrPut(id) { FocusRequester() } }
-    DisposableEffect(id) {
-        ff.attached[id] = (ff.attached[id] ?: 0) + 1
-        onDispose { ff.attached[id] = (ff.attached[id] ?: 1) - 1 }
-    }
-    return this.focusRequester(req).onFocusChanged { if (it.isFocused) ff.last = id }
+    val req = remember(ff, id) { ff.items.getOrPut(id) { FocusRequester() } }
+    return this.focusRequester(req).frontFocusAttach(ff, FrontFocusSlot.ITEM, id).onFocusChanged { if (it.isFocused) ff.last = id }
 }
 
 internal val LocalFrontFocus = staticCompositionLocalOf<FrontFocus?> { null }
@@ -775,7 +833,7 @@ private fun FrontEndScreenBody(s: FrontEndState, a: FrontEndActions, page: (@Com
                     inputModeManager.inputMode != InputMode.Keyboard
                 ) return@LaunchedEffect
                 if (anyFocused && frontFocus.focusedRail == key) return@LaunchedEffect
-                runCatching { frontFocus.railFor(key).requestFocus() }
+                runCatching { frontFocus.railEntry(key).requestFocus() }
                 if (anyFocused && frontFocus.focusedRail == key) return@LaunchedEffect
             }
         }
@@ -784,7 +842,7 @@ private fun FrontEndScreenBody(s: FrontEndState, a: FrontEndActions, page: (@Com
             snapshotFlow { window.isWindowFocused }.first { it }
             if (inputModeManager.inputMode != InputMode.Keyboard) inputModeManager.requestInputMode(InputMode.Keyboard)
             if (s.dualScreen && frontFocus.primaryAttached == 0) focusDualPane()
-            else focusWithinFrames({ anyFocused }) { if (frontFocus.primaryAttached > 0) frontFocus.primary else frontFocus.railFor(railSelection) }
+            else focusWithinFrames({ anyFocused }) { if (frontFocus.primaryAttached > 0) frontFocus.primary else frontFocus.railEntry(railSelection) }
         }
         var openPage by remember { mutableStateOf<String?>(null) }
         LaunchedEffect(s.pageKey) {
@@ -807,7 +865,7 @@ private fun FrontEndScreenBody(s: FrontEndState, a: FrontEndActions, page: (@Com
             }
             if (anyFocused) return@LaunchedEffect
             if (s.dualScreen && frontFocus.primaryAttached == 0) focusDualPane()
-            else focusWithinFrames({ anyFocused }) { if (frontFocus.primaryAttached > 0) frontFocus.primary else frontFocus.railFor(railSelection) }
+            else focusWithinFrames({ anyFocused }) { if (frontFocus.primaryAttached > 0) frontFocus.primary else frontFocus.railEntry(railSelection) }
         }
         LaunchedEffect(railPicks) {
             if (railPicks == 0 || processSettingsPageVisible) return@LaunchedEffect
@@ -827,14 +885,14 @@ private fun FrontEndScreenBody(s: FrontEndState, a: FrontEndActions, page: (@Com
                 // Let Compose find an attached target until the new pane's explicit focus pass.
                 enter = { if (s.dualScreen) FocusRequester.Default else frontFocus.paneEntry() }
                 exit = { direction ->
-                    if (!s.dualScreen && bottomNavigation && direction == FocusDirection.Down) frontFocus.railFor(railSelection)
+                    if (!s.dualScreen && bottomNavigation && direction == FocusDirection.Down) frontFocus.railEntry(railSelection)
                     else FocusRequester.Default
                 }
             }
             .focusGroup()
         val railFocus = Modifier
             .focusProperties {
-                enter = { frontFocus.railFor(railSelection) }
+                enter = { frontFocus.railEntry(railSelection) }
                 if (bottomNavigation) up = frontFocus.paneEntry()
             }
             .focusGroup()
@@ -880,7 +938,7 @@ private fun FrontEndScreenBody(s: FrontEndState, a: FrontEndActions, page: (@Com
                             withFrameNanos { }
                             if (MainTabSteps.otherKeys != since || selected != owner) return@launch
                             if (pageKeyNow.value == ownPage) pageShown = true else if (pageShown) return@launch
-                            if (frontFocus.focusedRail != key) runCatching { frontFocus.railFor(key).requestFocus() }
+                            if (frontFocus.focusedRail != key) runCatching { frontFocus.railEntry(key).requestFocus() }
                         }
                     }
                 }
@@ -1008,7 +1066,7 @@ private fun FrontEndScreenBody(s: FrontEndState, a: FrontEndActions, page: (@Com
             }
             else -> {
                 if (inputModeManager.inputMode != InputMode.Keyboard) inputModeManager.requestInputMode(InputMode.Keyboard)
-                runCatching { frontFocus.railFor(railSelection).requestFocus() }
+                runCatching { frontFocus.railEntry(railSelection).requestFocus() }
             }
         }
     }

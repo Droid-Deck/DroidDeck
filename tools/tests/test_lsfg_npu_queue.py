@@ -56,6 +56,27 @@ public:
     LsfgShaders() = default;
     LsfgShaders(const Device&, const std::string&, uint32_t) {}
     bool IsValid() const { return true; }
+    bool HasLsfg4() const { return true; }
+};
+}
+''',
+    'lsfg4_chain.hpp': '''#pragma once
+#include "lsfg_common.hpp"
+namespace lsfg {
+class LsfgShaders;
+class Lsfg4Chain {
+public:
+    LsfgImage input[2];
+    inline static int built, destroyed;
+    Lsfg4Chain(const Device&, const LsfgShaders&, VkExtent2D, VkFormat, float) { ++built; }
+    ~Lsfg4Chain() { ++destroyed; }
+    bool Valid() const { return true; }
+    LsfgImage& Input(uint64_t n) { return input[n % 2]; }
+    VkExtent2D FlowExtent() const { return {16, 8}; }
+    void ForgetTargets() {}
+    void DispatchShared(VkCommandBuffer, uint64_t) {}
+    bool SetTarget(const Device&, size_t, size_t, uint32_t, VkImageView) { return true; }
+    bool DispatchGeneration(VkCommandBuffer, uint64_t, size_t, size_t, uint32_t, VkImage, VkExtent2D) { return true; }
 };
 }
 ''',
@@ -186,6 +207,9 @@ class LsfgNpuQueueTest(unittest.TestCase):
 
     def test_gpu_history_survives_a_positive_plan_fitted_to_zero(self):
         self.check('gpu-history')
+
+    def test_an_lsfg4_chain_is_kept_until_the_gpu_is_done_with_it(self):
+        self.check('lsfg4-rebuild')
 
     def test_five_frames_are_on_their_way_and_leave_in_order(self):
         self.check('order')
