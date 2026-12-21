@@ -24,7 +24,8 @@ alive() {
     return 1
 }
 running() { alive vrserver; }
-steamvr_processes='vrserver|vrcompositor|vrstartup|vrdashboard|vrwebhelper|vrmonitor'
+runtime_processes='vrserver|vrcompositor|vrstartup'
+steamvr_processes="$runtime_processes|vrdashboard|vrwebhelper|vrmonitor"
 installed() { [ -x "$steamvr/bin/linuxarm64/vrstartup" ]; }
 quest_settings() {
     backup=$HOME/.local/share/droiddeck/steamvr-quest-settings.json
@@ -74,7 +75,7 @@ unregister() {
 
 unregister_if_idle() (
     flock -n 9 || exit 0
-    if alive "$steamvr_processes"; then exit 0; fi
+    if alive "$runtime_processes"; then exit 0; fi
     if [ -f "$state/active" ]; then
         [ -n "$(find "$state/active" -mmin +2 2>/dev/null)" ] || exit 0
         # An XR owner can still retry preference restoration after the runtime goes idle.
