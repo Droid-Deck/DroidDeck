@@ -64,6 +64,134 @@ class ElectronCompatibility(unittest.TestCase):
         self.assertEqual(code, 0)
         self.assertEqual(rows, [[[url], "/root", "test"], [["--no-sandbox", url], str(self.base/"rootfs/root"), "test"]])
 
+    def prefer_prompt(self):
+        self.cfg.write_text("ask\n")
+        self.prompts = self.base / 'prompts'
+        self.dialog = self.base / 'kdialog'
+        self.dialog.write_text(
+            '#!/bin/sh\nprintf "%s\\n" "$@" >> "$PROMPTS"\n'
+            'if [ -n "$DURING" ]; then printf "off\\n" > "$DURING"; fi\n'
+            'printf "%s\\n" "$CHOICE"\nexit "$ANSWER"\n'
+        )
+        self.dialog.chmod(0o755)
+        self.env.update(PATH=str(self.base) + os.pathsep + os.environ["PATH"],
+                        PROMPTS=str(self.prompts), ANSWER="1", CHOICE="cancel")
+
+    def test_prompt_mode_is_only_for_recognized_failed_starts(self):
+        self.prefer_prompt()
+        for kwargs in (dict(STATUS='0'), dict(DIAG='No usable sandbox'), dict(ELECTRON_RUN_AS_NODE='1')):
+            self.assertEqual(len(self.launches(**kwargs)[1]), 1)
+        for arg in ('--enable-sandbox', '--no-sandbox', '--type=renderer'):
+            self.assertEqual(len(self.launches([arg])[1]), 1)
+        self.assertFalse(self.prompts.exists())
+        for answer in ('1', '2', '127'):
+            code, rows = self.launches(ANSWER=answer, CHOICE="remember")
+            self.assertEqual((code, len(rows)), (1, 1))
+        for choice in ("cancel", "", "unknown"):
+            self.assertEqual(len(self.launches(ANSWER="0", CHOICE=choice)[1]), 1)
+        self.assertIn("--default\ncancel\n--menu", self.prompts.read_text())
+        self.assertEqual(self.cfg.read_text(), 'ask\n')
+
+    def test_clean_native_desktop_prepares_apps_without_configuration(self):
+        desktop = SCRIPT.parents[5] / "linuxfs/desktop/droiddeck-desktop"
+        text = desktop.read_text()
+        block = text[text.index("skel_done="):].split("\nfi\n", 1)[0] + "\nfi\n"
+        home = self.base / "home"
+        skel = self.base / "skel"
+        home.mkdir()
+        skel.mkdir()
+        helper = self.base / 'compat'
+        helper.write_text('#!/bin/sh\nexec "$PY" "$HELPER" "$@"\n')
+        helper.chmod(0o755)
+        block = block.replace("/etc/skel", str(skel)).replace(COMPAT['HELPER'], str(helper))
+        self.prefer_prompt()
+        self.cfg.unlink()
+        env = dict(self.env, HOME=str(home), PY=sys.executable, HELPER=str(SCRIPT),
+                   XDG_DATA_HOME=str(self.user.parent), XDG_DATA_DIRS=str(self.sys.parent))
+        (self.sys / "new.desktop").write_text(self.entry)
+        def boot():
+            subprocess.run(["bash", "-eu", "-c", block], env=env, check=True, capture_output=True)
+        boot()
+        self.assertEqual(self.cfg.read_text(), "ask\n")
+        self.assertEqual((self.user / "new.desktop").read_text(), COMPAT["decorated"](self.entry, "copy"))
+        self.assertFalse(self.prompts.exists())
+        subprocess.run([sys.executable, str(SCRIPT), "disable"], check=True, env=env, capture_output=True)
+        self.assertFalse((self.user / "new.desktop").exists())
+        boot()
+        self.assertEqual(self.cfg.read_text(), "off\n")
+        self.cfg.unlink()
+        boot()
+        self.assertFalse(self.cfg.exists())
+
+    def test_init_respects_existing_preferences_and_skips_non_native_sessions(self):
+        for mode in ("auto\n", "off\n", "ask\n" + "a" * 64 + "\n", "unknown\n"):
+            self.cfg.write_text(mode)
+            subprocess.run([sys.executable, str(SCRIPT), "init"], check=True, env=self.env, capture_output=True)
+            self.assertEqual(self.cfg.read_text(), mode)
+        self.cfg.unlink()
+        result = subprocess.run([sys.executable, str(SCRIPT), "init"], env=dict(self.env, DDNATV_ROOT=""),
+                                capture_output=True)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertFalse(self.cfg.exists())
+
+    def test_prompt_can_allow_once_without_saving_or_disclosing_arguments(self):
+        self.prefer_prompt()
+        self.assertEqual(len(self.launches(ANSWER="0", CHOICE="once", LANG="zh_CN.UTF-8")[1]), 2)
+        self.assertIn("仅本次", self.prompts.read_text())
+        self.assertEqual(len(self.launches()[1]), 1)
+        self.assertEqual(len(self.launches(["/tmp/example"], ANSWER="0", CHOICE="remember")[1]), 1)
+        self.assertEqual(self.cfg.read_text(), 'ask\n')
+
+    def test_prompt_grant_applies_to_one_unchanged_launcher_only(self):
+        self.prefer_prompt()
+        self.assertEqual(len(self.launches(ANSWER="0", CHOICE="remember")[1]), 2)
+        self.assertEqual(len(self.launches()[1]), 2)
+        self.assertEqual(self.prompts.read_text().count('--menu'), 1)
+        original = self.app
+        self.app = self.app.with_name('other')
+        self.app.write_bytes(original.read_bytes())
+        self.app.chmod(0o755)
+        self.assertEqual(len(self.launches()[1]), 1)
+        self.app = original
+        self.app.write_bytes(self.app.read_bytes() + b'\n')
+        self.assertEqual(len(self.launches()[1]), 1)
+        self.assertNotIn(str(self.app), self.cfg.read_text())
+
+    def test_link_launch_never_reuses_or_saves_a_grant(self):
+        self.prefer_prompt()
+        private = 'https://example.invalid/?value=private'
+        code, rows = self.launches([private], ANSWER="0", CHOICE="once")
+        self.assertEqual((code, len(rows)), (0, 2))
+        self.assertEqual(rows[-1][0], ['--no-sandbox', private])
+        self.assertNotIn(private, self.prompts.read_text())
+        self.assertNotIn("remember", self.prompts.read_text())
+        self.assertEqual(self.cfg.read_text(), 'ask\n')
+        self.assertEqual(len(self.launches(ANSWER="0", CHOICE="remember")[1]), 2)
+        self.assertEqual(len(self.launches([private])[1]), 1)
+
+    def test_disabled_during_prompt_does_not_retry(self):
+        self.prefer_prompt()
+        self.assertEqual(len(self.launches(ANSWER="0", CHOICE="remember", DURING=str(self.cfg))[1]), 1)
+        self.assertEqual(self.cfg.read_text(), 'off\n')
+
+    def test_retry_is_bound_to_the_invoked_path_and_executable(self):
+        self.prefer_prompt()
+        self.assertEqual(len(self.launches(ANSWER="0", CHOICE="remember")[1]), 2)
+        alias = self.app.with_name('different-launcher')
+        alias.symlink_to(self.app)
+        self.app = alias
+        self.assertEqual(len(self.launches()[1]), 1)
+
+    def test_non_root_path_can_succeed_without_relaxing_the_sandbox(self):
+        from unittest.mock import patch
+        self.prefer_prompt()
+        with patch.dict(os.environ, self.env), patch.object(os, 'geteuid', return_value=0), \
+                patch.object(os, 'access', return_value=True), \
+                patch.dict(COMPAT['start'].__globals__, first_attempt=lambda command:
+                           (0, False) if command[0].endswith('/droiddeck-user') else (1, True)):
+            self.assertEqual(0, COMPAT['start']([str(self.app)]))
+        self.assertFalse(self.prompts.exists())
+
     def test_gpu_game_keeps_one_gamescope_session_for_both_launches(self):
         tools = SCRIPT.parents[5]
         commands = self.base / "bin"

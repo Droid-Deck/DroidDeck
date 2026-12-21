@@ -2,20 +2,38 @@
 
 Some Android kernels prevent Chromium from initializing its Linux process
 sandbox inside DroidDeck's native desktop. An Electron app can then exit with
-`No usable sandbox!` before it creates a window. If this is the failure you
-see, you can enable a fallback for testing from a terminal in KDE. It is off
-by default and applies to the current desktop user.
+`No usable sandbox!` before creating a window. On first setup, new native KDE
+desktops with KDialog automatically prepare a per-launcher prompt. There is
+no prompt on a successful launch. No application gets an automatic unsandboxed
+retry on a new desktop.
+
+Existing desktops retain their settings. To use the same prompts there, or
+to forget all previous approvals, run this command in a KDE terminal.
 
 ```sh
-droiddeck-electron-compat enable
+droiddeck-electron-compat ask
 ```
 
 Open the app from its usual KDE menu icon. DroidDeck tries its original command
-first. If it exits unsuccessfully within 12 seconds and reports a recognized
-Chromium sandbox initialization error, DroidDeck retries it once with
-`--no-sandbox`. For games launched through `droiddeck-gpu`, both attempts
-use the same Gamescope session. The retry uses the writable native home path
-for backends that access their profile through raw system calls.
+first. The helper only considers a retry if the command reports a recognized
+Chromium sandbox initialization error and exits unsuccessfully within 12 seconds.
+In ask mode, a failing launch as guest root first gets another chance under
+`droiddeck-user` with sandboxing intact, when available. If the same failure
+condition still holds, a dialog offers the following choices.
+
+- **Cancel launch** is selected by default. Closing the dialog cancels too.
+- **Retry without sandbox once** applies to this launch only.
+- **Allow retries until this launcher file changes** remembers approval for
+  the executable when launched without arguments. File, URL and other arguments
+  always require a fresh decision. The helper checks the launcher path and file
+  metadata, so changes inside a bundle behind an unchanged wrapper may go
+  undetected. Run `droiddeck-electron-compat ask` again to forget all approvals.
+
+The existing `droiddeck-electron-compat enable` command opts into automatic
+retries for all matching applications without a prompt. Both modes retry
+with `--no-sandbox` at most once. For games launched through `droiddeck-gpu`,
+attempts use the same Gamescope session. The retry uses the writable native
+home path for backends that access their profile through raw system calls.
 
 **A successful retry runs that application's Chromium processes without their
 process sandbox.** Untrusted content has fewer barriers protecting files the

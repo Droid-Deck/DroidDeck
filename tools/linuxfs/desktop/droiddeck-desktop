@@ -202,6 +202,9 @@ done
 skel_done=$HOME/.local/share/droiddeck/skel-copied
 if [ -d /etc/skel ] && [ ! -e "$skel_done" ]; then
   cp -rn /etc/skel/. "$HOME/" 2>/dev/null
+  if [ -n "${DDNATV_ROOT:-}" ] && command -v kdialog >/dev/null && [ -x /usr/local/bin/droiddeck-electron-compat ]; then
+    /usr/local/bin/droiddeck-electron-compat init
+  fi
   mkdir -p "${skel_done%/*}" && : > "$skel_done"
 fi
 if [ -x /usr/lib/snapd/snap-confine ] && [ ! -d /var/lib/pacman ]; then

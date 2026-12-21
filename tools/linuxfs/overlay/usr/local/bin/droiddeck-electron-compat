@@ -36,11 +36,78 @@ def setting():
     return Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config") / "droiddeck/electron-sandbox-compat"
 
 
-def enabled():
+def policy():
     try:
-        return bool(os.environ.get("DDNATV_ROOT")) and setting().read_text().strip() == "auto"
+        if os.environ.get("DDNATV_ROOT"):
+            contents = setting().read_text()
+            if contents.strip() == "auto":
+                return "auto", set()
+            lines = contents.splitlines()
+            if lines and lines[0] == "ask" and all(re.fullmatch("[0-9a-f]{64}", s) for s in lines[1:]):
+                return "ask", set(lines[1:])
+    except (OSError, UnicodeError):
+        pass
+    return "off", set()
+
+
+def enabled():
+    return policy()[0] != "off"
+
+
+def identity(argv):
+    executable = shutil.which(argv[0])
+    if not executable:
+        return None
+    try:
+        path = Path(executable).resolve(strict=True)
+        info = path.stat()
+    except (OSError, RuntimeError):
+        return None
+    stamp = (os.path.abspath(executable), str(path), info.st_dev, info.st_ino, info.st_size,
+             info.st_mtime_ns, info.st_ctime_ns)
+    return hashlib.sha256(os.fsencode(repr(stamp))).hexdigest()
+
+
+def confirm_retry(argv, stamp):
+    # A file or login URL must never reuse or create a persistent approval.
+    key = stamp if len(argv) == 1 else None
+    mode, grants = policy()
+    if mode != "ask" or not stamp or stamp != identity(argv):
+        return False
+    if key and key in grants:
+        return True
+    name = Path(argv[0]).name
+    if not re.fullmatch(r"[\w .+-]{1,80}", name) or name.startswith("-"):
+        name = "Application"
+    chinese = os.getenv("LANG", "").lower().startswith("zh_cn")
+    if chinese:
+        message = f"{name} 无法启动沙箱。\n关闭沙箱重试会降低进程隔离。请仅对信任的程序和内容使用。"
+        choices = ["cancel", "取消启动", "once", "仅本次关闭沙箱重试"]
+        if key:
+            choices += ["remember", "记住此启动程序，文件变化后重新确认"]
+    else:
+        message = (f"{name} could not start its sandbox.\n"
+                   "Retrying without it reduces process isolation.\n"
+                   "Only proceed if you trust the program and its content.")
+        choices = ["cancel", "Cancel launch", "once", "Retry without sandbox once"]
+        if key:
+            choices += ["remember", "Allow retries until this launcher file changes"]
+    try:
+        answer = subprocess.run(["kdialog", "--title", "DroidDeck", "--default", "cancel",
+                                 "--menu", message, *choices], stdout=subprocess.PIPE)
+        choice = answer.stdout.strip()
+        if answer.returncode or not (choice == b"once" or (key and choice == b"remember")):
+            return False
+        with (setting().parent / "electron-launchers.lock").open("a") as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            mode, grants = policy()
+            if mode != "ask" or stamp != identity(argv):
+                return False
+            if choice == b"remember":
+                atomic(setting(), "ask\n" + "\n".join(sorted(grants | {key})) + "\n")
     except OSError:
         return False
+    return True
 
 
 def command_index(argv):
@@ -173,13 +240,24 @@ def start(argv):
         # Gamescope redirects stderr and owns the game window. Observe the application inside it.
         inner = [sys.executable, os.path.abspath(__file__), "run", *argv[idx:]]
         os.execvp(argv[0], [*argv[:idx], *inner])
-    if not enabled() or os.environ.get("ELECTRON_RUN_AS_NODE"):
+    mode = policy()[0]
+    if mode == "off" or os.environ.get("ELECTRON_RUN_AS_NODE"):
         os.execvp(argv[0], argv)
+    key = identity(argv) if mode == "ask" else None
     status, retry = first_attempt(argv)
-    if retry:
+    retry_as = []
+    guest_user = "/usr/local/bin/droiddeck-user"
+    if (retry and mode == "ask" and key and os.geteuid() == 0 and os.access(guest_user, os.X_OK)
+            and identity(argv) == key and policy()[0] == "ask"):
+        # A root refusal can disappear under the regular desktop identity with the sandbox intact.
+        retry_as = [guest_user]
+        status, retry = first_attempt([guest_user, *argv])
+    if retry and ((mode == "auto" and policy()[0] == "auto") or
+                  (mode == "ask" and confirm_retry(argv, key))):
         write_stderr(b"DroidDeck is retrying this application once with --no-sandbox "
                      b"after sandbox initialization failed\n")
-        os.execvpe(argv[0], [argv[0], "--no-sandbox", *argv[1:]], retry_env())
+        command = [*retry_as, argv[0], "--no-sandbox", *argv[1:]]
+        os.execvpe(command[0], command, retry_env())
     return status if status >= 0 else 128 - status
 
 
@@ -332,12 +410,24 @@ def locations():
     return user, dirs
 
 
-def sync():
+def sync(action=None):
     user, sources = locations()
     lock = setting().parent/"electron-launchers.lock"
     lock.parent.mkdir(parents=True, exist_ok=True)
     with lock.open("a") as stream:
         fcntl.flock(stream, fcntl.LOCK_EX)
+        if action == "init":
+            try:
+                with setting().open("x") as config:
+                    config.write("ask\n")
+            except FileExistsError:
+                return 0
+        elif action == "enable":
+            atomic(setting(), "auto\n")
+        elif action == "ask":
+            atomic(setting(), "ask\n")
+        elif action == "disable":
+            atomic(setting(), "off\n")
         on = enabled()
         return reconcile(user, sources, packaged_entries() if on else set(), on)
 
@@ -381,21 +471,22 @@ def main(argv):
         return start(argv[1:])
     if argv == ["watch"]:
         watch()
-    elif argv in (["enable"], ["disable"], ["sync"]):
-        if argv == ["enable"]:
+    elif argv in (["init"], ["enable"], ["ask"], ["disable"], ["sync"]):
+        if argv in (["init"], ["enable"], ["ask"]):
             if not os.environ.get("DDNATV_ROOT"):
                 raise SystemExit("This setting belongs to a native DroidDeck desktop.")
-            atomic(setting(), "auto\n")
+        changed = sync(argv[0])
+        if argv == ["enable"]:
             print("Enabled for this desktop user. A matching failure will retry the application without "
                   "Chromium's process sandbox. Use droiddeck-electron-compat disable to turn this off.")
-        if argv == ["disable"]:
-            setting().unlink(missing_ok=True)
-        print(f"{sync()} desktop entries updated")
-        if argv == ["enable"] and os.environ.get("DBUS_SESSION_BUS_ADDRESS"):
+        if argv == ["ask"]:
+            print("Ask before a sandbox retry. Previous approvals have been cleared.")
+        print(f"{changed} desktop entries updated")
+        if argv in (["enable"], ["ask"]) and os.environ.get("DBUS_SESSION_BUS_ADDRESS"):
             subprocess.Popen([sys.executable, str(Path(__file__).resolve()), "watch"], start_new_session=True,
                              stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     else:
-        raise SystemExit("usage: droiddeck-electron-compat {enable|disable|sync|watch|run COMMAND...}")
+        raise SystemExit("usage: droiddeck-electron-compat {ask|enable|disable|sync|watch|run COMMAND...}")
     return 0
 
 
