@@ -38,13 +38,14 @@ class GlassesVitureControlsTest {
     @Before fun prepare() {
         val context = RuntimeEnvironment.getApplication()
         context.getSharedPreferences("glasses", Context.MODE_PRIVATE).edit().clear().commit()
-        for (name in listOf("app", "handler", "model", "link", "linkDevice", "failedSdkDevice", "retriedSdkDevice", "linkGeneration", "sink", "nativeHostTracking", "vrNativeDof", "trackingChoice", "usb", "displays")) {
+        for (name in listOf("app", "handler", "model", "link", "linkDevice", "failedSdkDevice", "retriedSdkDevice", "linkGeneration", "sink", "nativeHostTracking", "vrNativeDof", "trackingChoice", "pendingDisplay", "usb", "displays")) {
             fieldsBefore[name] = field(name).get(null)
         }
         field("app").set(null, context)
         field("handler").set(null, handler)
         field("model").set(null, VitureProtocol.sdkModel("Beast"))
         field("nativeHostTracking").set(null, null)
+        field("pendingDisplay").set(null, null)
         field("vrNativeDof").set(null, null)
         field("sink").set(null, null)
         field("linkDevice").set(null, null)
@@ -664,6 +665,75 @@ class GlassesVitureControlsTest {
         shadowOf(Looper.getMainLooper()).idle()
         assertNull(state.value.viture!!.displayMode)
         assertNotNull(state.value.viture!!.error)
+    }
+
+    private fun ultrawideOutput() {
+        state.value = state.value.copy(width = 3840, height = 1080,
+            viture = state.value.viture!!.copy(displayMode = 0x3d))
+    }
+
+    @Test fun acceptedStereoSwitchUpdatesLayoutWithoutAWidthChange() {
+        ultrawideOutput()
+        Glasses.set3d(true)
+        shadowOf(Looper.getMainLooper()).idle()
+        assertEquals(0x37, state.value.viture!!.displayMode)
+        assertTrue(state.value.sbs)
+        Glasses.set3d(false)
+        shadowOf(Looper.getMainLooper()).idle()
+        assertFalse(state.value.sbs)
+    }
+
+    private fun startUnconfirmedVrStereo() {
+        ultrawideOutput()
+        device.displayResult = VitureSdk.NATIVE_DISPLAY_UNCONFIRMED
+        device.nativeDisplay = -7
+        Glasses.setVrActive(true)
+        Glasses.set3dForVr(true)
+        shadowOf(Looper.getMainLooper()).idle()
+        assertEquals(listOf(VitureSdk.CONTROL_NATIVE_DISPLAY to 0x37.toFloat()), device.controls)
+        assertNull(state.value.viture!!.displayMode)
+        device.displayResult = 0
+        device.nativeDisplay = 0x37
+    }
+
+    @Test fun delayedVrStereoConfirmationRestoresFlatModeExactlyOnce() {
+        startUnconfirmedVrStereo()
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(350))
+        assertTrue(state.value.sbs)
+        finishInitialization()
+        assertFalse(state.value.switching3d)
+        Glasses.setVrActive(false)
+        Glasses.set3dForVr(false)
+        shadowOf(Looper.getMainLooper()).idle()
+        assertEquals(listOf(0x37, 0x33), device.controls.map { it.second.toInt() })
+        assertFalse(state.value.sbs)
+    }
+
+    @Test fun stoppingVrBeforeReadbackRestoresFlatAndInvalidatesTheRetry() {
+        startUnconfirmedVrStereo()
+        Glasses.set3dForVr(false)
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(1))
+        Glasses.setVrActive(false)
+        shadowOf(Looper.getMainLooper()).idle()
+        assertEquals(listOf(0x37, 0x33), device.controls.map { it.second.toInt() })
+        assertEquals(0x33, state.value.viture!!.displayMode)
+        assertFalse(state.value.sbs)
+        assertFalse(state.value.switching3d)
+    }
+
+    @Test fun laterDeviceReadSettlesManualSelectionAfterRetriesRunOut() {
+        (field("modeState").get(null) as GlassesModeState).startVr()
+        device.displayResult = VitureSdk.NATIVE_DISPLAY_UNCONFIRMED
+        device.nativeDisplay = -7
+        Glasses.setVitureDisplayMode(0x36)
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(1))
+        assertFalse(state.value.viture!!.displaySelected)
+        device.nativeDisplay = 0x36
+        finishInitialization()
+        assertTrue(state.value.viture!!.displaySelected)
+        Glasses.set3dForVr(false)
+        shadowOf(Looper.getMainLooper()).idle()
+        assertEquals(1, device.controls.size)
     }
 
     @Test fun rollbackReadbackUpdatesStereoWithoutAWidthChange() {

@@ -172,7 +172,8 @@ object Glasses {
     private data class NativeRestore(val dof: Int, val generation: Long, val key: String?)
     private var vrNativeDof: NativeRestore? = null
     private var trackingChoice = 0L
-    private var displayChoice = 0L
+    private class PendingDisplay(val code: Int, val forVr: Boolean, val onApplied: () -> Unit)
+    private var pendingDisplay: PendingDisplay? = null
 
     @Volatile private var sink: PoseSink? = null
     private val poseObservers = java.util.concurrent.CopyOnWriteArraySet<PoseSink>()
@@ -283,6 +284,7 @@ object Glasses {
 
     fun sendMode(mode: Int) = post {
         if (!_state.value.canControl || !_state.value.supportsDisplayModeControl) return@post
+        pendingDisplay = null
         if (link?.send(VitureProtocol.MSG_DISPLAY, byteArrayOf(mode.toByte())) == true) lastModeSentAt = SystemClock.uptimeMillis()
     }
 
@@ -367,7 +369,7 @@ object Glasses {
             return@post
         }
         val previous = GlassesDisplayModes.selected(_settings.value, s)
-        val restore2d = !on && modeState.stopVr()
+        val restore2d = !on && stopVrDisplay()
         val stereo = (s.sbs || modeState.pendingStereo) && !restore2d
         val selected = GlassesDisplayModes.selected(_settings.value, _state.value, stereo)
         if (s.canControl && s.usable && (restore2d ||
@@ -391,10 +393,17 @@ object Glasses {
         val s = _state.value
         if (on) {
             if (!s.can3d || s.sbs || modeState.pendingStereo) return@post
-            if (sendMode(true)) modeState.startVr()
-        } else if (modeState.stopVr() && s.canControl) {
+            sendMode(true, forVr = true)
+        } else if (stopVrDisplay() && s.canControl) {
             sendMode(false)
         }
+    }
+
+    private fun stopVrDisplay(): Boolean {
+        // The SDK may have applied stereo even if the readback is still unavailable.
+        val unconfirmed = pendingDisplay?.forVr == true
+        if (unconfirmed) pendingDisplay = null
+        return modeState.stopVr(unconfirmed)
     }
 
     fun setBrightness(level: Int) = post {
@@ -439,7 +448,7 @@ object Glasses {
         if (current.nativeMode == 1) controlViture(VitureSdk.CONTROL_NATIVE_DISPLAY, mode.toFloat())
         else {
             val sdk = link as? VitureSdkLink ?: return@post
-            displayChoice++
+            pendingDisplay = null
             val accepted = sdk.send(VitureProtocol.MSG_DISPLAY, byteArrayOf(mode.toByte()))
             if (accepted) {
                 modeState.manualDisplayAccepted()
@@ -458,27 +467,30 @@ object Glasses {
         it.copy(viture = it.viture?.copy(busy = false, error = app.getString(R.string.viture_control_failed, code)))
     }
 
-    private fun reconcileNativeDisplay(sdk: VitureDeviceLink, requested: Int, retries: Int = 2,
-        onApplied: () -> Unit): Boolean {
+    private fun settleNativeDisplay(device: VitureDeviceState): VitureDeviceState {
+        val pending = pendingDisplay ?: return device
+        if (device.nativeMode == 0) pendingDisplay = null
+        if (device.nativeMode != 1 || device.displayMode == null) return device
+        pendingDisplay = null
+        if (device.displayMode != pending.code) return device
+        pending.onApplied()
+        return device.copy(displaySelected = true)
+    }
+
+    private fun reconcileNativeDisplay(sdk: VitureDeviceLink, pending: PendingDisplay, retries: Int = 2) {
+        val previous = _state.value.viture ?: return
+        pendingDisplay = pending
         val actual = sdk.deviceValue(VitureSdk.VALUE_NATIVE_DISPLAY).takeIf { it.isFinite() && it >= 0 }?.toInt()
-        val applied = actual == requested
-        publish { state ->
-            val device = state.viture?.let {
-                it.copy(displayMode = actual, displaySelected = applied || it.displaySelected, busy = false,
-                    error = app.getString(R.string.viture_display_unconfirmed))
-            }
-            state.copy(viture = device, sbs = isStereoDisplay(state.width, device))
-        }
-        if (applied) onApplied()
+        val device = settleNativeDisplay(previous.copy(displayMode = actual, busy = false,
+            error = app.getString(R.string.viture_display_unconfirmed)))
+        publish { it.copy(viture = device, sbs = isStereoDisplay(it.width, device), switching3d = modeState.pendingStereo) }
         if (actual == null && retries > 0) {
-            val choice = displayChoice
             handler.postDelayed({
-                if (link === sdk && displayChoice == choice && _state.value.viture?.nativeMode == 1) {
-                    reconcileNativeDisplay(sdk, requested, retries - 1, onApplied)
+                if (link === sdk && pendingDisplay === pending && _state.value.viture?.nativeMode == 1) {
+                    reconcileNativeDisplay(sdk, pending, retries - 1)
                 }
             }, 300)
         }
-        return applied
     }
 
     private fun controlViture(command: Int, value: Float, extra: Int = 0): Boolean {
@@ -503,7 +515,7 @@ object Glasses {
             }
         }
         if (command == VitureSdk.CONTROL_CARINA_RESET) SpatialTracking.invalidateOrigin(_settings.value.eyeHeightCm / 100f)
-        if (command == VitureSdk.CONTROL_NATIVE_DISPLAY || command == VitureSdk.CONTROL_NATIVE_MODE) displayChoice++
+        if (command == VitureSdk.CONTROL_NATIVE_DISPLAY || command == VitureSdk.CONTROL_NATIVE_MODE) pendingDisplay = null
         val rc = sdk.deviceControl(command, value, extra)
         val handoff = command == VitureSdk.CONTROL_NATIVE_MODE && value == 1f && !old.nativeTracking
         if (rc < 0 && pause && command != VitureSdk.CONTROL_NATIVE_MODE && old.supportsNative && !old.nativeTracking &&
@@ -533,7 +545,7 @@ object Glasses {
                 refresh()
             }
         } else if (command == VitureSdk.CONTROL_NATIVE_DISPLAY && rc == VitureSdk.NATIVE_DISPLAY_UNCONFIRMED) {
-            reconcileNativeDisplay(sdk, value.toInt()) { modeState.manualDisplayAccepted() }
+            reconcileNativeDisplay(sdk, PendingDisplay(value.toInt(), false) { modeState.manualDisplayAccepted() })
         } else {
             readVitureDevice(sdk, old.copy(busy = false), allowHandoff)
             vitureError(rc)
@@ -555,8 +567,9 @@ object Glasses {
 
     private fun readVitureDevice(sdk: VitureDeviceLink, previous: VitureDeviceState? = _state.value.viture,
         allowHandoff: Boolean = true, width: Int = _state.value.width) {
-        val device = VitureDeviceState.read(sdk, previous, (model as? VitureProtocol.Model)?.family)
+        val readback = VitureDeviceState.read(sdk, previous, (model as? VitureProtocol.Model)?.family)
         if (link !== sdk) return
+        val device = settleNativeDisplay(readback)
         val stereo = isStereoDisplay(width, device)
         if (stereo) confirmStereo(linkDevice?.productId)
         publish { it.copy(viture = device, brightnessMax = device.brightnessMax ?: it.brightnessMax,
@@ -650,7 +663,7 @@ object Glasses {
     }
     fun setGameOnGlasses(on: Boolean) = post {
         val s = _state.value
-        if (!on && s.canControl && (s.sbs || modeState.pendingStereo)) {
+        if (!on && s.canControl && (s.sbs || modeState.pendingStereo || pendingDisplay?.forVr == true)) {
             modeState.manual()
             sendMode(false)
         }
@@ -1375,6 +1388,7 @@ object Glasses {
     private fun closeLink() {
         val l = link ?: return
         linkGeneration++
+        pendingDisplay = null
         SpatialTracking.disconnect()
         link = null
         linkDevice = null
@@ -1434,9 +1448,9 @@ object Glasses {
         sendMode(false)
     }
 
-    private fun sendMode(sbs: Boolean, preserveDisplayShape: Boolean = false): Boolean {
-        val m = model ?: return false
-        if (!m.supportsDisplayModeControl) return false
+    private fun sendMode(sbs: Boolean, preserveDisplayShape: Boolean = false, forVr: Boolean = false) {
+        val m = model ?: return
+        if (!m.supportsDisplayModeControl) return
         if (sbs && !_settings.value.gameOnGlasses) update { it.copy(gameOnGlasses = true) }
         val g = _settings.value
         val resolution = GlassesDisplayModes.selected(g, _state.value, sbs)
@@ -1444,33 +1458,34 @@ object Glasses {
         val device = _state.value.viture
         val sdk = link as? VitureDeviceLink
         val accepted = if (device?.supportsNative == true && sdk != null) {
-            val current = if (preserveDisplayShape) device.selectedDisplayMode ?: return false else null
+            val current = if (preserveDisplayShape) device.selectedDisplayMode ?: return else null
             val candidates = device.displayModes.filter { it.stereo == sbs && it.ultrawide == (current?.ultrawide == true) }
             val sized = if (current != null) candidates.filter { it.width == current.width && it.height == current.height }
                 else candidates.filter { it.height == (resolution?.height ?: _state.value.height) }.ifEmpty { candidates }
             val requestedHz = if (sbs) g.sbsHz else g.refreshHz
             val selected = sized.filter { it.hz <= requestedHz }.maxByOrNull { it.hz } ?: sized.minByOrNull { it.hz }
             if (selected == null) false else {
-                displayChoice++
+                pendingDisplay = null
                 val result = if (device.nativeMode == 1) sdk.deviceControl(VitureSdk.CONTROL_NATIVE_DISPLAY, selected.code.toFloat())
                     else if (sdk.send(VitureProtocol.MSG_DISPLAY, byteArrayOf(selected.code.toByte()))) 0 else -1
                 when (result) {
-                    VitureSdk.NATIVE_DISPLAY_UNCONFIRMED -> return reconcileNativeDisplay(sdk, selected.code) {
-                        recordModeSent(mode, sbs)
-                    }
+                    VitureSdk.NATIVE_DISPLAY_UNCONFIRMED -> return reconcileNativeDisplay(sdk, PendingDisplay(selected.code, forVr) {
+                        recordModeSent(mode, sbs, forVr)
+                    })
                     0 -> {
-                        publish { it.copy(viture = device.copy(displayMode = selected.code, displaySelected = true)) }
+                        val updated = device.copy(displayMode = selected.code, displaySelected = true)
+                        publish { it.copy(viture = updated, sbs = isStereoDisplay(it.width, updated)) }
                         true
                     }
                     else -> false
                 }
             }
         } else link?.send(VitureProtocol.MSG_DISPLAY, byteArrayOf(mode.toByte())) == true
-        if (accepted) recordModeSent(mode, sbs)
-        return accepted
+        if (accepted) recordModeSent(mode, sbs, forVr)
     }
 
-    private fun recordModeSent(mode: Int, sbs: Boolean) {
+    private fun recordModeSent(mode: Int, sbs: Boolean, forVr: Boolean) {
+        if (forVr) modeState.startVr()
         if (link is RayNeoLink) glassesMode = mode
         lastModeSentAt = SystemClock.uptimeMillis()
         modeState.sent(sbs, lastModeSentAt)
