@@ -5320,4 +5320,6 @@
     <string name="phone_folder_saved_as">%1$s, which a program made in %2$s, was saved as %3$s because that name was taken.</string>
     <string name="phone_folder_kept_title">File kept in Linux</string>
     <string name="phone_folder_kept">%1$s, which a program made in %2$s, could not be saved there. It is in %3$s.</string>
+    <string name="phone_folder_limit_title">Phone folders unavailable</string>
+    <string name="phone_folder_limit_body">%1$s can\'t open or save files in the phone folders mounted in Linux. It can only see their names.</string>
 </resources>

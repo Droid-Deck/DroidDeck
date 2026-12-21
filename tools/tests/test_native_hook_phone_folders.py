@@ -110,6 +110,7 @@ class FakeBridge:
         self.sock.bind("\0" + name)
         self.sock.listen(16)
         self.seen = []
+        self.unhooked = []
         threading.Thread(target=self.serve, daemon=True).start()
 
     def close(self):
@@ -134,6 +135,9 @@ class FakeBridge:
     def answer(self, fields):
         op = fields[0]
         self.seen.append(op)
+        if op == "UNHOOKED":
+            self.unhooked.append(fields[1])
+            return 0, None
         real, shadow = self.paths(fields[1])
         if op == "LIST":
             if not real.exists():
@@ -204,6 +208,15 @@ class NativeHookPhoneFoldersTest(unittest.TestCase):
         (tmp / "program.c").write_text(PROGRAM)
         cls.program = tmp / "program"
         subprocess.run([cls.cc, "-O1", "-o", str(cls.program), str(tmp / "program.c")], check=True)
+        (tmp / "launcher.c").write_text("#include <unistd.h>\nint main(int c, char **v) { execv(v[1], v + 1); return 127; }\n")
+        cls.launcher = tmp / "launcher"
+        subprocess.run([cls.cc, "-O1", "-o", str(cls.launcher), str(tmp / "launcher.c")], check=True)
+        (tmp / "hello.c").write_text("#include <stdio.h>\nint main(void) { puts(\"ran\"); return 0; }\n")
+        cls.static = tmp / "static-hello"
+        built = subprocess.run([cls.cc, "-O1", "-static", "-o", str(cls.static), str(tmp / "hello.c")], capture_output=True)
+        cls.static = cls.static if built.returncode == 0 else None
+        cls.dynamic = tmp / "dynamic-hello"
+        subprocess.run([cls.cc, "-O1", "-o", str(cls.dynamic), str(tmp / "hello.c")], check=True)
 
     @classmethod
     def tearDownClass(cls):
@@ -221,6 +234,40 @@ class NativeHookPhoneFoldersTest(unittest.TestCase):
         self.bridge = FakeBridge(self.name, self.base, self.real)
         self.addCleanup(self.bridge.close)
         self.addCleanup(shutil.rmtree, self.root, True)
+
+    def launch(self, program):
+        """`program`, copied into the root, started by a program the hook is in"""
+        inside = self.root / "usr/bin" / program.name
+        inside.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(program, inside)
+        os.chmod(self.root / "usr", 0o777)
+        for d in (self.root / "usr", self.root / "usr/bin"):
+            d.chmod(0o777)
+        program, self.program = self.program, self.launcher
+        try:
+            return inside, self.run_program(str(inside))
+        finally:
+            self.program = program
+
+    def test_a_program_the_hook_is_not_in_is_reported_to_the_app(self):
+        if self.static is None:
+            self.skipTest("no static aarch64 C library")
+        inside, result = self.launch(self.static)
+        self.assertEqual(result.stdout, "ran\n", result)
+        # the user is told it cannot use the phone folders
+        self.assertEqual(self.bridge.unhooked, [str(inside)])
+
+    def test_a_program_the_hook_is_in_is_not_reported(self):
+        # started through the root's ld.so, as the hook starts dynamic programs
+        libs = Path(self.prefix[self.prefix.index("-L") + 1]) / "lib" if self.prefix else Path("/lib/aarch64-linux-gnu")
+        (self.root / "lib/aarch64-linux-gnu").mkdir(parents=True)
+        for name in ("libc.so.6", "ld-linux-aarch64.so.1"):
+            source = next(p for p in (libs / name, Path("/lib") / name) if p.exists())
+            shutil.copy(source, self.root / "lib/aarch64-linux-gnu" / name)
+        shutil.copy(self.root / "lib/aarch64-linux-gnu/ld-linux-aarch64.so.1", self.root / "lib/ld-linux-aarch64.so.1")
+        inside, result = self.launch(self.dynamic)
+        self.assertEqual(result.stdout, "ran\n", result)
+        self.assertEqual(self.bridge.unhooked, [])
 
     def run_program(self, *args):
         env = {"LD_PRELOAD": str(self.hook), "DDNATV_ROOT": str(self.root),

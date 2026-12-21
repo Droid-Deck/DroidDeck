@@ -5202,4 +5202,6 @@
     <string name="phone_folder_saved_as">%1$s, creat de un program în %2$s, a fost salvat ca %3$s pentru că numele era ocupat.</string>
     <string name="phone_folder_kept_title">Fișier păstrat în Linux</string>
     <string name="phone_folder_kept">%1$s, creat de un program în %2$s, nu a putut fi salvat acolo. Se află în %3$s.</string>
+    <string name="phone_folder_limit_title">Folderele telefonului nu sunt disponibile</string>
+    <string name="phone_folder_limit_body">%1$s nu poate deschide sau salva fișiere în folderele telefonului montate în Linux. Vede doar numele lor.</string>
 </resources>

@@ -5161,4 +5161,6 @@
     <string name="phone_folder_saved_as">%1$s, door een programma gemaakt in %2$s, is opgeslagen als %3$s omdat die naam al bestond.</string>
     <string name="phone_folder_kept_title">Bestand bewaard in Linux</string>
     <string name="phone_folder_kept">%1$s, door een programma gemaakt in %2$s, kon daar niet worden opgeslagen. Het staat in %3$s.</string>
+    <string name="phone_folder_limit_title">Telefoonmappen niet beschikbaar</string>
+    <string name="phone_folder_limit_body">%1$s kan geen bestanden openen of opslaan in de telefoonmappen die in Linux zijn gekoppeld. Het ziet alleen hun namen.</string>
 </resources>

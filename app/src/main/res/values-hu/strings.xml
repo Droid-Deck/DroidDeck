@@ -5161,4 +5161,6 @@
     <string name="phone_folder_saved_as">A(z) %1$s, amelyet egy program a(z) %2$s mappában hozott létre, %3$s néven lett mentve, mert a név foglalt volt.</string>
     <string name="phone_folder_kept_title">A fájl a Linuxban maradt</string>
     <string name="phone_folder_kept">A(z) %1$s, amelyet egy program a(z) %2$s mappában hozott létre, nem menthető oda. Itt található: %3$s.</string>
+    <string name="phone_folder_limit_title">A telefon mappái nem érhetők el</string>
+    <string name="phone_folder_limit_body">A(z) %1$s nem tud fájlokat megnyitni vagy menteni a Linuxba csatolt telefonmappákban. Csak a neveiket látja.</string>
 </resources>

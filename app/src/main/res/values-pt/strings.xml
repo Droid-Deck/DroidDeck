@@ -5202,4 +5202,6 @@
     <string name="phone_folder_saved_as">%1$s, criado por um programa em %2$s, foi salvo como %3$s porque esse nome já existia.</string>
     <string name="phone_folder_kept_title">Arquivo mantido no Linux</string>
     <string name="phone_folder_kept">%1$s, criado por um programa em %2$s, não pôde ser salvo lá. Ele está em %3$s.</string>
+    <string name="phone_folder_limit_title">Pastas do celular indisponíveis</string>
+    <string name="phone_folder_limit_body">%1$s não consegue abrir nem salvar arquivos nas pastas do celular montadas no Linux. Só vê os nomes.</string>
 </resources>

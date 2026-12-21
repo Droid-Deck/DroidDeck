@@ -5130,4 +5130,6 @@
     <string name="phone_folder_saved_as">프로그램이 %2$s에 만든 %1$s을(를) 같은 이름이 있어 %3$s(으)로 저장했습니다.</string>
     <string name="phone_folder_kept_title">파일을 Linux에 보관함</string>
     <string name="phone_folder_kept">프로그램이 %2$s에 만든 %1$s을(를) 그곳에 저장할 수 없었습니다. %3$s에 있습니다.</string>
+    <string name="phone_folder_limit_title">휴대전화 폴더를 사용할 수 없음</string>
+    <string name="phone_folder_limit_body">%1$s은(는) Linux에 마운트된 휴대전화 폴더에서 파일을 열거나 저장할 수 없습니다. 이름만 볼 수 있습니다.</string>
 </resources>

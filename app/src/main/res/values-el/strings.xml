@@ -5161,4 +5161,6 @@
     <string name="phone_folder_saved_as">Το %1$s, που δημιούργησε ένα πρόγραμμα στο %2$s, αποθηκεύτηκε ως %3$s επειδή το όνομα υπήρχε ήδη.</string>
     <string name="phone_folder_kept_title">Το αρχείο φυλάχτηκε στο Linux</string>
     <string name="phone_folder_kept">Το %1$s, που δημιούργησε ένα πρόγραμμα στο %2$s, δεν ήταν δυνατό να αποθηκευτεί εκεί. Βρίσκεται στο %3$s.</string>
+    <string name="phone_folder_limit_title">Οι φάκελοι του τηλεφώνου δεν είναι διαθέσιμοι</string>
+    <string name="phone_folder_limit_body">Το %1$s δεν μπορεί να ανοίξει ή να αποθηκεύσει αρχεία στους φακέλους του τηλεφώνου που είναι προσαρτημένοι στο Linux. Βλέπει μόνο τα ονόματά τους.</string>
 </resources>

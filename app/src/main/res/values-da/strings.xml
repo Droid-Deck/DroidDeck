@@ -5161,4 +5161,6 @@
     <string name="phone_folder_saved_as">%1$s, som et program lavede i %2$s, blev gemt som %3$s, fordi navnet var optaget.</string>
     <string name="phone_folder_kept_title">Filen er gemt i Linux</string>
     <string name="phone_folder_kept">%1$s, som et program lavede i %2$s, kunne ikke gemmes der. Den ligger i %3$s.</string>
+    <string name="phone_folder_limit_title">Telefonmapper er ikke tilgængelige</string>
+    <string name="phone_folder_limit_body">%1$s kan ikke åbne eller gemme filer i telefonmapperne, der er monteret i Linux. Det kan kun se deres navne.</string>
 </resources>

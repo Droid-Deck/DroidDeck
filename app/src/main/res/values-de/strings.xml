@@ -5161,4 +5161,6 @@
     <string name="phone_folder_saved_as">%1$s, von einem Programm in %2$s erstellt, wurde als %3$s gespeichert, weil der Name vergeben war.</string>
     <string name="phone_folder_kept_title">Datei in Linux aufbewahrt</string>
     <string name="phone_folder_kept">%1$s, von einem Programm in %2$s erstellt, konnte dort nicht gespeichert werden. Sie liegt in %3$s.</string>
+    <string name="phone_folder_limit_title">Telefonordner nicht verfügbar</string>
+    <string name="phone_folder_limit_body">%1$s kann in den in Linux eingebundenen Telefonordnern keine Dateien öffnen oder speichern. Es sieht nur ihre Namen.</string>
 </resources>

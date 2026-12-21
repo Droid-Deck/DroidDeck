@@ -5130,4 +5130,6 @@
     <string name="phone_folder_saved_as">%1$s ที่โปรแกรมสร้างใน %2$s ถูกบันทึกเป็น %3$s เพราะมีชื่อนั้นอยู่แล้ว</string>
     <string name="phone_folder_kept_title">เก็บไฟล์ไว้ใน Linux</string>
     <string name="phone_folder_kept">%1$s ที่โปรแกรมสร้างใน %2$s ไม่สามารถบันทึกที่นั่นได้ ไฟล์อยู่ใน %3$s</string>
+    <string name="phone_folder_limit_title">ใช้โฟลเดอร์ในโทรศัพท์ไม่ได้</string>
+    <string name="phone_folder_limit_body">%1$s เปิดหรือบันทึกไฟล์ในโฟลเดอร์ของโทรศัพท์ที่เมานต์ไว้ใน Linux ไม่ได้ เห็นได้เพียงชื่อเท่านั้น</string>
 </resources>

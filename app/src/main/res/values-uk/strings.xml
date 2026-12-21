@@ -5243,4 +5243,6 @@
     <string name="phone_folder_saved_as">%1$s, створений програмою в %2$s, збережено як %3$s, бо ця назва зайнята.</string>
     <string name="phone_folder_kept_title">Файл збережено в Linux</string>
     <string name="phone_folder_kept">%1$s, створений програмою в %2$s, не вдалося зберегти там. Він у %3$s.</string>
+    <string name="phone_folder_limit_title">Папки телефона недоступні</string>
+    <string name="phone_folder_limit_body">%1$s не може відкривати чи зберігати файли в папках телефона, підключених у Linux. Видно лише їхні назви.</string>
 </resources>

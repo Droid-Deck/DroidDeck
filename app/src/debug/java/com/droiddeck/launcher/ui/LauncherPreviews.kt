@@ -289,6 +289,7 @@ internal val previewCases: List<PreviewCase> = portsPreviewCases + componentsPre
     PreviewCase("performance") { Performance() },
     PreviewCase("bottom-companion-game") { BottomCompanionPackages("Stardew Valley") },
     PreviewCase("bottom-companion-all") { BottomCompanionPackages(null, allTab = true) },
+    PreviewCase("phone-folder-limit") { PreviewHost { PhoneFolderLimitDialog("/usr/local/bin/static-tool") {} } },
 ) + powerPreviewCases
 
 /** A stand-in for a game's picture: sky, hills and a sun. */

@@ -5130,4 +5130,6 @@
     <string name="phone_folder_saved_as">程序在 %2$s 中创建的 %1$s 因名称已被占用，已保存为 %3$s。</string>
     <string name="phone_folder_kept_title">文件已保留在 Linux 中</string>
     <string name="phone_folder_kept">程序在 %2$s 中创建的 %1$s 无法保存到那里，它在 %3$s 中。</string>
+    <string name="phone_folder_limit_title">无法使用手机文件夹</string>
+    <string name="phone_folder_limit_body">%1$s 无法在 Linux 中挂载的手机文件夹里打开或保存文件，只能看到文件名。</string>
 </resources>

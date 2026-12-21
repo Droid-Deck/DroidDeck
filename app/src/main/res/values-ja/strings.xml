@@ -5130,4 +5130,6 @@
     <string name="phone_folder_saved_as">プログラムが %2$s に作成した %1$s は、その名前が使われていたため %3$s として保存しました。</string>
     <string name="phone_folder_kept_title">ファイルを Linux に保管しました</string>
     <string name="phone_folder_kept">プログラムが %2$s に作成した %1$s はそこに保存できませんでした。%3$s にあります。</string>
+    <string name="phone_folder_limit_title">スマートフォンのフォルダを使用できません</string>
+    <string name="phone_folder_limit_body">%1$s は Linux にマウントされたスマートフォンのフォルダ内のファイルを開いたり保存したりできません。名前だけが見えます。</string>
 </resources>

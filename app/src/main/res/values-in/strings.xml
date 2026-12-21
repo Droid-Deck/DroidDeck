@@ -5131,4 +5131,6 @@
     <string name="phone_folder_saved_as">%1$s, yang dibuat program di %2$s, disimpan sebagai %3$s karena nama itu sudah dipakai.</string>
     <string name="phone_folder_kept_title">File disimpan di Linux</string>
     <string name="phone_folder_kept">%1$s, yang dibuat program di %2$s, tidak dapat disimpan di sana. File ada di %3$s.</string>
+    <string name="phone_folder_limit_title">Folder ponsel tidak tersedia</string>
+    <string name="phone_folder_limit_body">%1$s tidak dapat membuka atau menyimpan file di folder ponsel yang dipasang di Linux. Program ini hanya melihat namanya.</string>
 </resources>

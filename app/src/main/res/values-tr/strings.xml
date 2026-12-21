@@ -5161,4 +5161,6 @@
     <string name="phone_folder_saved_as">Bir programın %2$s içinde oluşturduğu %1$s, bu ad kullanıldığı için %3$s olarak kaydedildi.</string>
     <string name="phone_folder_kept_title">Dosya Linux\'ta tutuldu</string>
     <string name="phone_folder_kept">Bir programın %2$s içinde oluşturduğu %1$s oraya kaydedilemedi. %3$s içinde.</string>
+    <string name="phone_folder_limit_title">Telefon klasörleri kullanılamıyor</string>
+    <string name="phone_folder_limit_body">%1$s, Linux\'a bağlanan telefon klasörlerinde dosya açamaz veya kaydedemez. Yalnızca adlarını görür.</string>
 </resources>

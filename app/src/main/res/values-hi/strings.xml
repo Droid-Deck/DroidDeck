@@ -5161,4 +5161,6 @@
     <string name="phone_folder_saved_as">%2$s में किसी प्रोग्राम द्वारा बनाई गई %1$s को %3$s नाम से सहेजा गया, क्योंकि वह नाम पहले से था।</string>
     <string name="phone_folder_kept_title">फ़ाइल Linux में रखी गई</string>
     <string name="phone_folder_kept">%2$s में किसी प्रोग्राम द्वारा बनाई गई %1$s वहाँ सहेजी नहीं जा सकी। वह %3$s में है।</string>
+    <string name="phone_folder_limit_title">फ़ोन फ़ोल्डर उपलब्ध नहीं हैं</string>
+    <string name="phone_folder_limit_body">%1$s Linux में माउंट किए गए फ़ोन फ़ोल्डरों में फ़ाइलें खोल या सहेज नहीं सकता। उसे केवल उनके नाम दिखते हैं।</string>
 </resources>

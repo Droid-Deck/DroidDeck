@@ -5161,4 +5161,6 @@
     <string name="phone_folder_saved_as">%1$s, създаден от програма в %2$s, е запазен като %3$s, защото това име е заето.</string>
     <string name="phone_folder_kept_title">Файлът е запазен в Linux</string>
     <string name="phone_folder_kept">%1$s, създаден от програма в %2$s, не можа да се запази там. Той е в %3$s.</string>
+    <string name="phone_folder_limit_title">Папките на телефона не са достъпни</string>
+    <string name="phone_folder_limit_body">%1$s не може да отваря или записва файлове в папките на телефона, монтирани в Linux. Вижда само имената им.</string>
 </resources>

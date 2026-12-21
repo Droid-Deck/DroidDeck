@@ -5130,4 +5130,6 @@
     <string name="phone_folder_saved_as">%1$s, do một chương trình tạo trong %2$s, đã được lưu thành %3$s vì tên đó đã có.</string>
     <string name="phone_folder_kept_title">Đã giữ tệp trong Linux</string>
     <string name="phone_folder_kept">Không thể lưu %1$s, do một chương trình tạo trong %2$s, vào đó. Tệp nằm ở %3$s.</string>
+    <string name="phone_folder_limit_title">Không dùng được thư mục điện thoại</string>
+    <string name="phone_folder_limit_body">%1$s không thể mở hoặc lưu tệp trong các thư mục điện thoại được gắn trong Linux. Chương trình chỉ thấy tên của chúng.</string>
 </resources>

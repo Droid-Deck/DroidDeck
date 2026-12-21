@@ -65,6 +65,7 @@ class PhoneFolderBridge private constructor(
         "DDNATV_PHONE_BRIDGE=$socketName|${shadowBase.path}" + mounts.joinToString("") { "|${it.guest}=${it.shadow.name}" }
 
     private fun start() {
+        PhoneFolderLimits.reset()
         runCatching { finishJournal() }.onFailure { Log.w(TAG, "phone folder: could not finish the renames left from before", it) }
         for (root in roots.values) {
             root.shadow.mkdirs()
@@ -129,6 +130,7 @@ class PhoneFolderBridge private constructor(
                     "RMDIR" -> remove(fields[1], directory = true)
                     "RENAME" -> rename(fields[1], fields[2])
                     "REFRESH" -> refresh(fields[1])
+                    "UNHOOKED" -> { PhoneFolderLimits.started(context, fields[1]); 0 }
                     else -> OsConstants.EINVAL
                 }
             } catch (e: FileNotFoundException) {

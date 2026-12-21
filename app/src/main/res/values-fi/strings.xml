@@ -5161,4 +5161,6 @@
     <string name="phone_folder_saved_as">Ohjelman kansioon %2$s tekemä %1$s tallennettiin nimellä %3$s, koska nimi oli varattu.</string>
     <string name="phone_folder_kept_title">Tiedosto säilytettiin Linuxissa</string>
     <string name="phone_folder_kept">Ohjelman kansioon %2$s tekemää tiedostoa %1$s ei voitu tallentaa sinne. Se on kohteessa %3$s.</string>
+    <string name="phone_folder_limit_title">Puhelimen kansiot eivät ole käytettävissä</string>
+    <string name="phone_folder_limit_body">%1$s ei voi avata tai tallentaa tiedostoja Linuxiin liitetyissä puhelimen kansioissa. Se näkee vain niiden nimet.</string>
 </resources>

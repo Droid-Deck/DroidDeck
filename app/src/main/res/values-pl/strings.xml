@@ -5243,4 +5243,6 @@
     <string name="phone_folder_saved_as">%1$s, utworzony przez program w %2$s, zapisano jako %3$s, bo ta nazwa była zajęta.</string>
     <string name="phone_folder_kept_title">Plik zachowano w Linuksie</string>
     <string name="phone_folder_kept">%1$s, utworzonego przez program w %2$s, nie udało się tam zapisać. Jest w %3$s.</string>
+    <string name="phone_folder_limit_title">Foldery telefonu niedostępne</string>
+    <string name="phone_folder_limit_body">%1$s nie może otwierać ani zapisywać plików w folderach telefonu zamontowanych w Linuksie. Widzi tylko ich nazwy.</string>
 </resources>

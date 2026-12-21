@@ -5243,4 +5243,6 @@
     <string name="phone_folder_saved_as">%1$s, který vytvořil program v %2$s, byl uložen jako %3$s, protože ten název už existoval.</string>
     <string name="phone_folder_kept_title">Soubor ponechán v Linuxu</string>
     <string name="phone_folder_kept">%1$s, který vytvořil program v %2$s, tam nešlo uložit. Je v %3$s.</string>
+    <string name="phone_folder_limit_title">Složky telefonu nejsou dostupné</string>
+    <string name="phone_folder_limit_body">%1$s nemůže otevírat ani ukládat soubory ve složkách telefonu připojených v Linuxu. Vidí jen jejich názvy.</string>
 </resources>

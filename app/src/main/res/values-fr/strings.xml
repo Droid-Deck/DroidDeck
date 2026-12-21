@@ -5200,4 +5200,6 @@
     <string name="phone_folder_saved_as">%1$s, créé par un programme dans %2$s, a été enregistré sous %3$s car ce nom était pris.</string>
     <string name="phone_folder_kept_title">Fichier conservé dans Linux</string>
     <string name="phone_folder_kept">%1$s, créé par un programme dans %2$s, n’a pas pu y être enregistré. Il se trouve dans %3$s.</string>
+    <string name="phone_folder_limit_title">Dossiers du téléphone indisponibles</string>
+    <string name="phone_folder_limit_body">%1$s ne peut pas ouvrir ni enregistrer de fichiers dans les dossiers du téléphone montés dans Linux. Il ne voit que leurs noms.</string>
 </resources>

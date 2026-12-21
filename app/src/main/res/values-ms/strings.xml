@@ -5130,4 +5130,6 @@
     <string name="phone_folder_saved_as">%1$s, yang dibuat oleh program dalam %2$s, disimpan sebagai %3$s kerana nama itu sudah digunakan.</string>
     <string name="phone_folder_kept_title">Fail disimpan dalam Linux</string>
     <string name="phone_folder_kept">%1$s, yang dibuat oleh program dalam %2$s, tidak dapat disimpan di sana. Ia berada dalam %3$s.</string>
+    <string name="phone_folder_limit_title">Folder telefon tidak tersedia</string>
+    <string name="phone_folder_limit_body">%1$s tidak dapat membuka atau menyimpan fail dalam folder telefon yang dipasang dalam Linux. Ia hanya melihat namanya.</string>
 </resources>

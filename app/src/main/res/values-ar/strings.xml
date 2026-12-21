@@ -5325,4 +5325,6 @@
     <string name="phone_folder_saved_as">حُفظ %1$s، الذي أنشأه برنامج في %2$s، باسم %3$s لأن ذلك الاسم مستخدم.</string>
     <string name="phone_folder_kept_title">احتُفظ بالملف في Linux</string>
     <string name="phone_folder_kept">تعذّر حفظ %1$s، الذي أنشأه برنامج في %2$s، هناك. إنه في %3$s.</string>
+    <string name="phone_folder_limit_title">مجلدات الهاتف غير متاحة</string>
+    <string name="phone_folder_limit_body">لا يستطيع %1$s فتح الملفات أو حفظها في مجلدات الهاتف المركّبة في Linux. يرى أسماءها فقط.</string>
 </resources>

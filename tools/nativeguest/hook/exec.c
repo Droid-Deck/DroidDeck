@@ -118,6 +118,26 @@ static const char *select_exec_target(const char *target, char *resolved, size_t
 static char g_hook_library[PATH_MAX];
 static int g_hook_library_known = 0;
 
+// Whether the ELF `elf` runs without the hook: a static program (but a Go one given the code of the
+// static Go programs, which uses the phone folders itself), or a dynamic one for 32-bit ARM, whose ld.so
+// cannot load the hook
+static int runs_without_hook(const char *elf, const struct exec_probe *probe) {
+    if (!probe->is_elf) return 0;
+    if (probe->is_dynamic) return probe->e_machine == EM_ARM;
+    int fd = open(elf, O_RDONLY | O_CLOEXEC);
+    if (fd < 0) return 0;
+    struct ddnatv_phdr ph[64];
+    uint16_t machine = 0;
+    int n = read_elf_phdrs(fd, &machine, ph, 64);
+    int go = n >= 0 && machine == EM_AARCH64 && elf_is_go(fd, ph, n);
+    close(fd);
+#ifdef DDNATV_HAVE_GOSYS
+    if (go) return go_disabled();
+#endif
+    (void)go;
+    return 1;
+}
+
 static const char *ddnatv_hook_library(char *buf, size_t bufsz) {
     static const char usr_lib[] = "/usr/lib/libddnatv-hook.so";
     static const char lib[] = "/lib/libddnatv-hook.so";
@@ -460,6 +480,7 @@ static int ddnatv_execve(const char *filename, char *const argv[], char *const e
         struct exec_probe probe;
         const char *elf_target = select_exec_target(target, resolved_target, sizeof(resolved_target), &probe);
         if (probe.is_elf && !probe.is_dynamic) static_elf = elf_target;
+        if (!in_exec_rehearsal() && runs_without_hook(elf_target, &probe)) phone_unhooked(filename);
         // A Go program built for Android asks for Android's linker, so it is started like the dynamic
         // ones, but it makes its own system calls: it gets the code of the static Go programs (#42)
         char copy_buf[PATH_MAX];
@@ -1030,6 +1051,7 @@ static int ddnatv_posix_spawn(pid_t *pid, const char *path,
         probe.runpath_is_rpath = 0;
     }
 
+    if (in_root && runs_without_hook(elf_target, &probe)) phone_unhooked(caller_path ? caller_path : target);
     char ld_so[PATH_MAX];
     ld_so[0] = '\0';
     int has_ld_so = probe.is_dynamic ? find_dynamic_linker_for_machine(g_ddnatv_root, probe.e_machine, ld_so, sizeof(ld_so)) : 0;

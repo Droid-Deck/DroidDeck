@@ -1684,6 +1684,14 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
                         }
                     }
                 }
+                val withoutPhoneFolders by com.droiddeck.launcher.session.PhoneFolderLimits.programs.collectAsState()
+                withoutPhoneFolders.firstOrNull()?.takeIf {
+                    !loading.visible && SessionPrefs.storageAccess(this@SessionActivity) == SessionPrefs.STORAGE_FOLDERS
+                }?.let { program ->
+                    androidx.compose.runtime.key(program) {
+                        com.droiddeck.launcher.ui.PhoneFolderLimitDialog(program) { com.droiddeck.launcher.session.PhoneFolderLimits.shown(program) }
+                    }
+                }
                 if (wowChat.asking) com.droiddeck.launcher.ui.WowChatChoiceDialog(wowChat)
                 if (wowChatOnTop && wowChat.request != null) androidx.compose.foundation.layout.Box(
                     Modifier.fillMaxSize().imePadding(), contentAlignment = androidx.compose.ui.Alignment.BottomCenter,

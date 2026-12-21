@@ -5201,4 +5201,6 @@
     <string name="phone_folder_saved_as">%1$s, creato da un programma in %2$s, è stato salvato come %3$s perché quel nome era già usato.</string>
     <string name="phone_folder_kept_title">File conservato in Linux</string>
     <string name="phone_folder_kept">%1$s, creato da un programma in %2$s, non è stato possibile salvarlo lì. Si trova in %3$s.</string>
+    <string name="phone_folder_limit_title">Cartelle del telefono non disponibili</string>
+    <string name="phone_folder_limit_body">%1$s non può aprire o salvare file nelle cartelle del telefono montate in Linux. Ne vede solo i nomi.</string>
 </resources>

@@ -327,6 +327,15 @@ done:
     return answer;
 }
 
+// A program the hook will not be in is starting: the app tells the user it cannot use the phone
+// folders. `name` is the program as it was asked for.
+static void phone_unhooked(const char *name) {
+    if (!name || !name[0] || !phone_active()) return;
+    int saved = errno;
+    phone_ask("UNHOOKED", name, NULL, NULL, NULL, 1);
+    errno = saved;
+}
+
 static int phone_fail(int e) {
     errno = e;
     return -1;
