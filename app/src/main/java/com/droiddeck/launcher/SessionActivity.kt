@@ -5987,7 +5987,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         dualScreenSessionMode != com.droiddeck.launcher.input.DualScreen.MODE_OFF &&
         secondScreenDisplays.any { it.id == selectedSecondScreenDisplay } &&
         displayManager.getDisplay(selectedSecondScreenDisplay)?.let {
-            it.isValid && it.displayId != shownOnDisplayId && !com.droiddeck.launcher.input.DualScreen.builtIn(it)
+            it.isValid && it.displayId != sessionActivityDisplayId && !com.droiddeck.launcher.input.DualScreen.builtIn(it)
         } == true
 
     private fun keyboardBelongsOnPrimary(visible: Boolean = true) = SecondScreenDisplays.keyboardOnPrimary(
