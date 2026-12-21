@@ -401,12 +401,34 @@ static void phone_prepare_at(int dirfd, const char *path) {
 // the kernel sees it: while the app updates a folder of the tree it is writable for a moment, and the
 // kernel would then make the change in the tree only, where the app's next listing undoes it.
 static int phone_target_at(int dirfd, const char *path) {
-    if (!g_phone_base_len || !path) return 0;
+    // an empty name is the file dirfd itself only with AT_EMPTY_PATH (phone_target_node)
+    if (!g_phone_base_len || !path || !path[0]) return 0;
     int saved = errno;
     char buf[PATH_MAX];
     int in = phone_in(phone_host_at(dirfd, path, buf, sizeof(buf)));
     errno = saved;
     return in;
+}
+
+// Whether the file `dirfd` is a node of a shadow tree: an AT_EMPTY_PATH call's target
+static int phone_target_node(int dirfd) {
+    if (!g_phone_base_len) return 0;
+    int saved = errno;
+    char buf[PATH_MAX];
+    int in = phone_in(phone_host_at(dirfd, "", buf, sizeof(buf)));
+    errno = saved;
+    return in;
+}
+
+// Whether an open in a shadow tree goes to the app before the kernel: one that creates, writes or
+// truncates. The kernel must not hand out a descriptor that writes a shadow: the app keeps
+// placeholders unwritable but for a moment while it changes their size (PhoneFolderBridge.reopened).
+static int phone_open_first(int dirfd, const char *path, int flags) {
+    if (flags & O_PATH) return 0;
+    if (!(flags & O_CREAT) && (flags & O_ACCMODE) == O_RDONLY && !(flags & O_TRUNC)) return 0;
+    if (!phone_target_at(dirfd, path)) return 0;
+    phone_prepare_at(dirfd, path);
+    return 1;
 }
 
 // A change of modes or times in a shadow tree, which Android keeps itself and refuses to change: done

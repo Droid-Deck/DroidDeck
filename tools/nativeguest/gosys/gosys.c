@@ -682,7 +682,7 @@ static void ph_list(struct ph_state *st, char *line, const char *dir);
 static int ph_how_valid(u64 flags, u64 mode) {
     if (flags & ~(u64)O_VALID_) return 0;
     if (mode & ~07777ull) return 0;
-    if (mode && !(flags & (O_CREAT_ | O_TMPFILE_))) return 0;
+    if (mode && !(flags & O_CREAT_) && (flags & O_TMPFILE_) != O_TMPFILE_) return 0;
     if ((flags & (O_CREAT_ | O_DIRECTORY_)) == (O_CREAT_ | O_DIRECTORY_)) return 0;
     if ((flags & O_TMPFILE_) == O_TMPFILE_) return (flags & O_ACCMODE_) == 1 || (flags & O_ACCMODE_) == 2;
     if (flags & (O_TMPFILE_ & ~O_DIRECTORY_)) return 0;
@@ -1056,6 +1056,25 @@ static i64 ph_after(struct ph_state *st, char *slot, i64 nr, i64 *a, i64 r) {
 
 // Rewrites the path arguments `i1` and `i2` (an index into a[], -1: none) that are absolute, makes
 // the call, and shows the program the paths it expects in what the call returns.
+// Whether a call names the file a[0] by an empty name: AT_EMPTY_PATH
+static int ph_empty_path(i64 nr, const i64 *a) {
+    switch (nr) {
+    case NR_NEWFSTATAT: case NR_UTIMENSAT: case NR_FCHMODAT2: return (a[3] & AT_EMPTY_PATH_) != 0;
+    case NR_STATX: return (a[2] & AT_EMPTY_PATH_) != 0;
+    default: return 0;
+    }
+}
+
+// Whether an open of `host` in a shadow tree goes to the app before the kernel: one that creates, or
+// writes or truncates a file that is there (a missing one is the kernel's ENOENT)
+static int ph_open_first(i64 flags, const char *host) {
+    if (flags & O_PATH_) return 0;
+    if (flags & O_CREAT_) return 1;
+    if ((flags & O_ACCMODE_) == 0 && !(flags & O_TRUNC_)) return 0;
+    u64 sb[16];
+    return sc(NR_NEWFSTATAT, AT_FDCWD, (i64)host, (i64)sb, 0, 0, 0) == 0;
+}
+
 static i64 with_paths(const struct gosys_hdr *h, u32 *held, i64 nr, i64 *a, int i1, int i2) {
     char *slot = take_slot(h, held);
     int proc_link = 0;
@@ -1072,7 +1091,8 @@ static i64 with_paths(const struct gosys_hdr *h, u32 *held, i64 nr, i64 *a, int 
         a[i] = (i64)(shadow ? shadow : rw_path(h, p, out, SLOT_PATH_CAP));
     }
     int in_tree = 0;
-    if (st && i1 >= 0 && a[i1]) {
+    // an empty name is the file a[0] itself only with AT_EMPTY_PATH; otherwise the kernel refuses it
+    if (st && i1 >= 0 && a[i1] && (((const char *)a[i1])[0] || ph_empty_path(nr, a))) {
         const char *host = ph_at_dir(st, slot + PH_LINE, i1 == 1 ? a[0] : AT_FDCWD, (const char *)a[i1], slot + SLOT_ARGV, nr == NR_MKDIRAT);
         in_tree = ph_in(st, host);
         int other = (nr == NR_RENAMEAT || nr == NR_RENAMEAT2) && ph_in(st, ph_at_dir(st, slot + PH_LINE, a[2], (const char *)a[3], slot + SLOT_ARGV + 4096, ph_is_dir(host)));
@@ -1087,7 +1107,9 @@ static i64 with_paths(const struct gosys_hdr *h, u32 *held, i64 nr, i64 *a, int 
         int renames = nr == NR_RENAMEAT || nr == NR_RENAMEAT2;
         // flags the kernel refuses are refused before anything is asked of the app
         if (in_tree && nr == NR_UNLINKAT && (a[2] & ~(i64)AT_REMOVEDIR_)) return -E_INVAL;
-        if ((in_tree && (renames || nr == NR_MKDIRAT || nr == NR_UNLINKAT || (nr == NR_OPENAT && (a[2] & O_CREAT_)))) || other)
+        // and the kernel never hands out a descriptor that writes a shadow (hook/phonefolders.c phone_open_first)
+        int writes = in_tree && ((nr == NR_OPENAT && ph_open_first(a[2], host)) || nr == NR_TRUNCATE);
+        if ((in_tree && (renames || nr == NR_MKDIRAT || nr == NR_UNLINKAT)) || writes || other)
             return ph_after(st, slot, nr, a, -E_ACCES);
         if (in_tree && nr == NR_OPENAT2) {
             // the app opens these files by name, where no resolve restriction can be kept: the caller walks the path
@@ -1095,7 +1117,7 @@ static i64 with_paths(const struct gosys_hdr *h, u32 *held, i64 nr, i64 *a, int 
             if (!how || a[3] < 24 || !ph_how_valid(how[0], how[1])) return -E_INVAL;
             if (how[2]) return -E_NOSYS;
             i64 b[6] = { a[0], a[1], (i64)how[0], (i64)how[1], 0, 0 };
-            if (b[2] & O_CREAT_) return ph_after(st, slot, NR_OPENAT, b, -E_ACCES);
+            if (ph_open_first(b[2], host)) return ph_after(st, slot, NR_OPENAT, b, -E_ACCES);
             i64 r = sc(NR_OPENAT, b[0], b[1], b[2], b[3], 0, 0);
             return r < 0 ? ph_after(st, slot, NR_OPENAT, b, r) : r;
         }

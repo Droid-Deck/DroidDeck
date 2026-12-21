@@ -768,7 +768,8 @@ int utimensat(int dirfd, const char *pathname, const struct timespec times[2], i
     DDNATV_AT_REMAP(dirfd, pathname);
     char buf[PATH_MAX];
     const char *target = (pathname && pathname[0] == '/') ? rewrite_path(pathname, buf, sizeof(buf)) : pathname;
-    if (!(flags & ~(AT_SYMLINK_NOFOLLOW | AT_EMPTY_PATH)) && phone_target_at(dirfd, target)) {
+    int phone = target[0] ? phone_target_at(dirfd, target) : (flags & AT_EMPTY_PATH) && phone_target_node(dirfd);
+    if (!(flags & ~(AT_SYMLINK_NOFOLLOW | AT_EMPTY_PATH)) && phone) {
         if (!phone_times_valid(times)) return phone_fail(EINVAL);
         return phone_meta_at(dirfd, target, !(flags & AT_SYMLINK_NOFOLLOW));
     }
@@ -781,6 +782,12 @@ int truncate(const char *path, off_t length) {
     if (!orig_truncate) orig_truncate = (int (*)(const char *, off_t))dlsym(RTLD_NEXT, "truncate");
     char buf[PATH_MAX];
     const char *target = rewrite_path_follow(path, buf, sizeof(buf));
+    // as phone_open_first: the kernel never writes a shadow
+    if (phone_target_at(AT_FDCWD, target)) {
+        phone_prepare_at(AT_FDCWD, target);
+        int bridged = phone_truncate(target, length, EACCES);
+        if (bridged != -2) return bridged;
+    }
     int ret = orig_truncate(target, length);
     if (ret != 0) { int bridged = phone_truncate(target, length, errno); if (bridged != -2) return bridged; }
     return ret;

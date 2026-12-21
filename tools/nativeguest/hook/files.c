@@ -345,7 +345,7 @@ int open(const char *pathname, int flags, ...) {
     char buf[PATH_MAX];
     const char *target = proc_root_host(pathname, buf, sizeof(buf), !(flags & O_NOFOLLOW), !(flags & O_NOFOLLOW));
     if (!target) target = ((flags & O_NOFOLLOW) ? rewrite_real_path : rewrite_real_path_follow)(pathname, buf, sizeof(buf));
-    if ((flags & O_CREAT) && phone_target_at(AT_FDCWD, target)) {
+    if (phone_open_first(AT_FDCWD, target, flags)) {
         int bridged = phone_open(AT_FDCWD, target, flags, EACCES);
         if (bridged != -2) return bridged;
     }
@@ -391,7 +391,7 @@ int openat(int dirfd, const char *pathname, int flags, ...) {
     const char *target = proc_root_host(pathname, buf, sizeof(buf), !(flags & O_NOFOLLOW), !(flags & O_NOFOLLOW));
     if (!target) target = (pathname && pathname[0] == '/') ? ((flags & O_NOFOLLOW) ? rewrite_real_path : rewrite_real_path_follow)(pathname, buf, sizeof(buf)) : pathname;
     if (target && target[0] != '/' && g_phone_base_len) phone_prepare_at(dirfd, target);
-    if ((flags & O_CREAT) && phone_target_at(dirfd, target)) {
+    if (phone_open_first(dirfd, target, flags)) {
         int bridged = phone_open(dirfd, target, flags, EACCES);
         if (bridged != -2) return bridged;
     }
@@ -437,7 +437,7 @@ int __openat_2(int dirfd, const char *pathname, int flags) {
 static int openat2_how_valid(uint64_t flags, uint64_t mode) {
     if (flags & ~(uint64_t)DDNATV_OPENAT2_FLAGS) return EINVAL;
     if (mode & ~07777ull) return EINVAL;
-    if (mode && !(flags & (O_CREAT | O_TMPFILE))) return EINVAL;
+    if (mode && !(flags & O_CREAT) && (flags & O_TMPFILE) != O_TMPFILE) return EINVAL;
     if ((flags & (O_CREAT | O_DIRECTORY)) == (O_CREAT | O_DIRECTORY)) return EINVAL;
     if ((flags & O_TMPFILE) == O_TMPFILE) {
         if (!(flags & (O_WRONLY | O_RDWR))) return EINVAL;
@@ -609,7 +609,7 @@ FILE *fopen(const char *pathname, const char *mode) {
     char buf[PATH_MAX];
     const char *target = rewrite_real_path_follow(pathname, buf, sizeof(buf));
     int flags = mode ? phone_fopen_flags(mode) : -1;
-    int routed = flags >= 0 && (flags & O_CREAT) && phone_target_at(AT_FDCWD, target);
+    int routed = flags >= 0 && phone_open_first(AT_FDCWD, target, flags);
     FILE *f = routed ? NULL : orig_fopen(target, mode);
     if (f) flags = -1;
     if (flags >= 0) {
