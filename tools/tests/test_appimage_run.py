@@ -41,6 +41,19 @@ class AppImageRunTest(unittest.TestCase):
         self.assertEqual(0, result.returncode, result.stderr)
         return dict(line.split("=", 1) for line in self.out.read_text().splitlines()), result.stdout
 
+    def test_an_unpacked_copy_that_cannot_run_is_unpacked_again(self):
+        image = self.dir / "image.AppImage"
+        image.write_bytes(b"\x7fELF")
+        state = subprocess.run(["stat", "-Lc", "%s %y", "--", str(image)], env=dict(os.environ, TZ="UTC0"),
+                               capture_output=True, text=True, check=True).stdout
+        (self.dir / "image.state").write_text(state)
+        (self.dir / "app/AppRun").chmod(0o644)
+        result = subprocess.run(["bash", str(RUN), str(self.dir)], env=dict(os.environ, HOME=str(self.tmp / "home")),
+                                capture_output=True, text=True, timeout=30)
+        self.assertIn("unpacking it again", result.stdout)
+        self.assertEqual(127, result.returncode)
+        self.assertTrue((self.dir / "app/AppRun").is_file())
+
     def test_desktop_without_the_optional_helper_clears_the_marker_and_continues(self):
         script = (RUN.parents[4] / "desktop/droiddeck-desktop").read_text()
         block = script.split("export DD_DESKTOP=1", 1)[1].split("sh /usr/local/bin/droiddeck-diversion-stub", 1)[0]

@@ -47,7 +47,7 @@ object UserApps {
         val program: String, val args: List<String>, val copied: Boolean = false,
         val repo: String? = null, val version: String? = null,
         val fex: String = LinuxFex.AUTO, val arch: String? = null, val feed: String? = null,
-        val migratable: Boolean = false, val migrateAsked: Boolean = false,
+        val migratable: Boolean = false, val migrateAsked: Boolean = false, val instance: String? = null,
     ) {
         val updatable get() = repo != null || feed != null
     }
@@ -105,6 +105,7 @@ object UserApps {
                 migratable = !File(dir, AppImageManager.IMAGE).isFile && File(dir, GITHUB_ASSET).isFile &&
                     (File(dir, GITHUB_REPO).isFile || File(dir, FEED).isFile),
                 migrateAsked = File(dir, MIGRATE_ASKED).exists(),
+                instance = item.instance,
             )
         }
         val flatpaks = FlatpakManager.installedApps(context).map { app ->
@@ -181,7 +182,7 @@ object UserApps {
                 menuEntry(context, id).delete()
                 null
             }
-            Kind.APPIMAGE -> { AppImageManager.remove(context, id); null }
+            Kind.APPIMAGE -> { AppImageManager.remove(context, id, app.instance); null }
             Kind.FLATPAK -> FlatpakManager.uninstall(context, id, onProgress).also {
                 if (it == null) FileUtils.delete(overrides(context, id))
             }
@@ -448,7 +449,7 @@ object UserApps {
         val id = app.key.substringAfter(':')
         app.feed?.let { feed ->
             val release = feedRelease(context, feed) ?: return UpdateCheck.Failed(context.getString(R.string.user_apps_update_failed))
-            if (selfUpdatedTo(context, id, release, feedMeta(feed, release))) return UpdateCheck.Current(release.tag)
+            if (selfUpdatedTo(context, app, release, feedMeta(feed, release))) return UpdateCheck.Current(release.tag)
             val published = FileUtils.readString(File(AppImageManager.dir(context, id), GITHUB_PUBLISHED))?.trim().orEmpty()
             return if (isNewer(release, published, app.version)) UpdateCheck.Available(release) else UpdateCheck.Current(app.version ?: release.tag)
         }
@@ -456,24 +457,23 @@ object UserApps {
         val dir = AppImageManager.dir(context, id)
         val (release, problem) = latestRelease(context, repo, FileUtils.readString(File(dir, GITHUB_ASSET))?.trim()?.takeIf { it.isNotEmpty() })
         if (release == null) return UpdateCheck.Failed(problem ?: context.getString(R.string.user_apps_update_failed))
-        if (selfUpdatedTo(context, id, release, githubMeta(repo, release))) return UpdateCheck.Current(release.tag)
+        if (selfUpdatedTo(context, app, release, githubMeta(repo, release))) return UpdateCheck.Current(release.tag)
         val published = FileUtils.readString(File(dir, GITHUB_PUBLISHED))?.trim().orEmpty()
         return if (isNewer(release, published, app.version)) UpdateCheck.Available(release) else UpdateCheck.Current(app.version ?: release.tag)
     }
 
-    private fun selfUpdatedTo(context: Context, id: String, release: Release, meta: Map<String, String>): Boolean {
-        val dir = AppImageManager.dir(context, id)
-        val image = AppImageManager.replacedImage(dir) ?: return false
-        val same = release.sha256?.let { Hashes.sha256(image).equals(it, ignoreCase = true) }
-            ?: release.sha512?.let { Hashes.sha512(image).equals(it, ignoreCase = true) } ?: return false
-        return same && AppImageManager.adoptImage(dir, meta)
+    private fun selfUpdatedTo(context: Context, app: App, release: Release, meta: Map<String, String>): Boolean {
+        val dir = AppImageManager.dir(context, app.key.substringAfter(':'))
+        AppImageManager.replacedImage(dir) ?: return false
+        val (algorithm, digest) = release.sha256?.let { "SHA-256" to it } ?: release.sha512?.let { "SHA-512" to it } ?: return false
+        return AppImageManager.adoptImage(dir, app.instance, meta) { Hashes.hex(it, algorithm).equals(digest, ignoreCase = true) }
     }
 
     fun update(context: Context, app: App, release: Release, onProgress: (String, Int) -> Unit): String? {
         val meta = app.feed?.let { feedMeta(it, release) }
             ?: app.repo?.let { githubMeta(it, release) } ?: return context.getString(R.string.user_apps_update_failed)
         return withDownload(context, release, onProgress) { file ->
-            AppImageManager.replace(context, app.key.substringAfter(':'), file, meta) { onProgress(it, -1) }
+            AppImageManager.replace(context, app.key.substringAfter(':'), app.instance, file, meta) { onProgress(it, -1) }
         }
     }
 
@@ -498,7 +498,7 @@ object UserApps {
             pick to githubMeta(repo, pick)
         }
         return withDownload(context, release, onProgress) { file ->
-            AppImageManager.replace(context, app.key.substringAfter(':'), file, meta) { onProgress(it, -1) }
+            AppImageManager.replace(context, app.key.substringAfter(':'), app.instance, file, meta) { onProgress(it, -1) }
         }
     }
 

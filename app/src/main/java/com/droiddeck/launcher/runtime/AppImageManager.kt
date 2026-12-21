@@ -9,7 +9,10 @@ import androidx.annotation.StringRes
 import com.droiddeck.launcher.R
 import com.droiddeck.launcher.core.FileUtils
 import java.io.File
+import java.io.FileInputStream
+import java.io.InputStream
 import java.io.RandomAccessFile
+import java.util.UUID
 
 object AppImageManager {
     private const val TAG = "AppImageManager"
@@ -17,9 +20,12 @@ object AppImageManager {
     const val LAUNCHER = "/usr/local/bin/droiddeck-appimage-run"
     const val IMAGE = "image.AppImage"
     private const val INSTALLED = "image.installed"
+    private const val IMAGE_STATE = "image.state"
+    private const val INSTANCE = ".instance"
+    private val lock = Any()
     private const val SHARP_ICON = 128
 
-    class Item(val id: String, val name: String, val icon: File?, val comment: String?) {
+    class Item(val id: String, val name: String, val icon: File?, val comment: String?, val instance: String?) {
         val guestDir: String get() = "$GUEST_DIR/$id"
     }
 
@@ -37,6 +43,7 @@ object AppImageManager {
                     FileUtils.readString(File(dir, "name"))?.trim()?.takeIf { it.isNotEmpty() } ?: dir.name,
                     File(dir, "icon.png").takeIf { it.isFile },
                     FileUtils.readString(File(dir, "comment"))?.trim()?.takeIf { it.isNotEmpty() },
+                    instance(dir),
                 )
             }?.sortedBy { it.name.lowercase() } ?: emptyList()
 
@@ -71,6 +78,15 @@ object AppImageManager {
 
     fun dir(context: Context, id: String) = File(root(context), id)
 
+    /** What tells this import from a later one given the same id; one is made for an import from before they were kept. */
+    internal fun instance(dir: File): String? = synchronized(lock) {
+        FileUtils.readString(File(dir, INSTANCE))?.trim()?.takeIf { it.isNotEmpty() }
+            ?: UUID.randomUUID().toString().takeIf { dir.isDirectory && FileUtils.writeString(File(dir, INSTANCE), it) }
+    }
+
+    private fun isInstance(dir: File, instance: String?) =
+        instance != null && FileUtils.readString(File(dir, INSTANCE))?.trim() == instance
+
     fun import(
         context: Context, file: File, name: String?, icon: File?, meta: Map<String, String> = emptyMap(), onProgress: (String) -> Unit,
     ): String? {
@@ -80,7 +96,12 @@ object AppImageManager {
         if (StatFs(base.path).availableBytes < file.length() * 3) {
             return context.getString(R.string.appimg_no_space_import, FileUtils.sizeToString(file.length() * 3))
         }
-        val dir = File(base, idFor(name ?: file.name, base.list()?.toSet() ?: emptySet()))
+        val dir = synchronized(lock) {
+            File(base, idFor(name ?: file.name, base.list()?.toSet() ?: emptySet())).also {
+                it.mkdirs()
+                FileUtils.writeString(File(it, INSTANCE), UUID.randomUUID().toString())
+            }
+        }
         try {
             extract(context, dir, file, onProgress)?.let { FileUtils.delete(dir); return it }
             LinuxFex.writeArch(dir, LinuxFex.elfMachine(file))
@@ -97,17 +118,22 @@ object AppImageManager {
         }
     }
 
-    fun replace(context: Context, id: String, file: File, meta: Map<String, String>, onProgress: (String) -> Unit): String? {
+    fun replace(
+        context: Context, id: String, instance: String?, file: File, meta: Map<String, String>, onProgress: (String) -> Unit,
+    ): String? {
         problem(file)?.let { return it.describe(context) }
         val dir = dir(context, id)
-        if (!File(dir, "app").isDirectory) return context.getString(R.string.appimg_gone)
+        if (!File(dir, "app").isDirectory || !isInstance(dir, instance)) return context.getString(R.string.appimg_gone)
         if (StatFs(dir.path).availableBytes < file.length() * 3) {
             return context.getString(R.string.appimg_no_space_update, FileUtils.sizeToString(file.length() * 3))
         }
         return try {
             extract(context, dir, file, onProgress) ?: run {
-                LinuxFex.writeArch(dir, LinuxFex.elfMachine(file))
-                meta.forEach { (k, v) -> FileUtils.writeString(File(dir, k), v) }
+                synchronized(lock) {
+                    if (!isInstance(dir, instance)) return context.getString(R.string.appimg_gone)
+                    LinuxFex.writeArch(dir, LinuxFex.elfMachine(file))
+                    meta.forEach { (k, v) -> FileUtils.writeString(File(dir, k), v) }
+                }
                 null
             }
         } catch (e: Exception) {
@@ -132,7 +158,8 @@ object AppImageManager {
             val status = GuestCommand.run(context, listOf(
                 "/bin/bash", "-c",
                 "cd \"$1\" && rm -rf squashfs-root AppDir && { $unpack; } >/dev/null && " +
-                    "rm -rf app bundled-gl && mv \"$(readlink -f squashfs-root)\" app && rm -f squashfs-root && " +
+                    "tree=$(readlink -f squashfs-root) && { [ -x \"\$tree/AppRun\" ] || { echo \"AppRun is missing or cannot run\"; false; }; } && " +
+                    "rm -rf app bundled-gl && mv \"\$tree\" app && rm -f squashfs-root && " +
                     "mv -f $IMAGE.new $IMAGE && TZ=UTC0 stat -Lc '%s %y' -- $IMAGE > image.state",
                 "extract", "$GUEST_DIR/${dir.name}",
             ), logName = "appimage-import", linkDir = links) { line -> if (out.length < 2000) out.appendLine(line) }
@@ -158,11 +185,44 @@ object AppImageManager {
         return image.takeIf { FileUtils.readString(File(dir, INSTALLED))?.trim() != stamp(it) }
     }
 
-    /** Records [meta] as the kept image's release; false, with the image still to adopt, when that cannot be written. */
-    fun adoptImage(dir: File, meta: Map<String, String>): Boolean {
-        val written = meta.map { (k, v) -> FileUtils.writeString(File(dir, k), v) }.all { it }
-        val image = File(dir, IMAGE).takeIf { it.isFile } ?: return written
-        return written && FileUtils.writeString(File(dir, INSTALLED), stamp(image))
+    /**
+     * Records [meta] as the release of the image the app put in place of the one DroidDeck installed, when [matches]
+     * accepts the image's bytes and the guest has unpacked that same file (droiddeck-appimage-run wrote its state).
+     * False, with nothing written, when either is not so, the image changed meanwhile, or [instance] is no longer the import there.
+     */
+    fun adoptImage(dir: File, instance: String?, meta: Map<String, String>, matches: (InputStream) -> Boolean): Boolean {
+        val image = File(dir, IMAGE)
+        val input = try { FileInputStream(image) } catch (e: java.io.IOException) { return false }
+        input.use {
+            fun opened() = try { Os.fstat(it.fd) } catch (e: android.system.ErrnoException) { null }
+            val opened = opened() ?: return false
+            fun same(a: android.system.StructStat?, b: android.system.StructStat) =
+                a != null && a.st_dev == b.st_dev && a.st_ino == b.st_ino && a.st_size == b.st_size && a.st_mtime == b.st_mtime
+            fun current() = try { Os.stat(image.path) } catch (e: android.system.ErrnoException) { null }
+            val state = guestState(image) ?: return false
+            val stamp = stamp(image)
+            if (!same(current(), opened) || FileUtils.readString(File(dir, INSTALLED))?.trim() == stamp) return false
+            if (!matches(it.buffered(1 shl 16))) return false
+            synchronized(lock) {
+                if (!isInstance(dir, instance)) return false
+                if (!same(current(), opened) || !same(opened(), opened) || stamp(image) != stamp || guestState(image) != state) return false
+                if (FileUtils.readString(File(dir, IMAGE_STATE))?.trim() != state) return false
+                return meta.map { (k, v) -> FileUtils.writeString(File(dir, k), v) }.all { ok -> ok } &&
+                    FileUtils.writeString(File(dir, INSTALLED), stamp)
+            }
+        }
+    }
+
+    /** What `TZ=UTC0 stat -Lc '%s %y'` prints for [file], as droiddeck-appimage-run records the image it unpacked. */
+    internal fun guestState(file: File): String? {
+        val attributes = try {
+            java.nio.file.Files.readAttributes(file.toPath(), java.nio.file.attribute.BasicFileAttributes::class.java)
+        } catch (e: java.io.IOException) { return null }
+        val time = attributes.lastModifiedTime().toInstant().atOffset(java.time.ZoneOffset.UTC)
+        return "%d %s.%09d +0000".format(
+            java.util.Locale.ROOT, attributes.size(),
+            time.format(java.time.format.DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss", java.util.Locale.ROOT)), time.nano,
+        )
     }
 
     private fun copyLinkedFiles(app: File, links: File) {
@@ -244,16 +304,22 @@ object AppImageManager {
             if (asked.firstOrNull() == key) {
                 if (File(dir, "app").isDirectory) found = dir.name
             } else if (asked.getOrNull(1) == path) {
-                remove(context, dir.name)
+                remove(context, dir.name, FileUtils.readString(File(dir, INSTANCE))?.trim())
             }
         }
         return found
     }
 
-    fun remove(context: Context, id: String) {
+    fun remove(context: Context, id: String, instance: String?) {
         if (id.isEmpty() || '/' in id || id.startsWith(".")) return
-        FileUtils.delete(File(root(context), id))
-        menuEntry(context, id).delete()
+        synchronized(lock) {
+            val dir = File(root(context), id)
+            // an import whose instance could not be recorded is still removed; a later one in its place is not
+            val current = FileUtils.readString(File(dir, INSTANCE))?.trim()?.takeIf { it.isNotEmpty() }
+            if (current != null && current != instance) return
+            FileUtils.delete(dir)
+            menuEntry(context, id).delete()
+        }
     }
 
     private object Files {

@@ -24,6 +24,40 @@ class AppImageManagerTest {
         return File(dir, "x.AppImage").apply { writeBytes(b) }
     }
 
+    @Test fun theImageStateIsWhatTheGuestRecords() {
+        val file = File(dir, "image.AppImage").apply { writeBytes(ByteArray(1234)) }
+        Files.setLastModifiedTime(file.toPath(), java.nio.file.attribute.FileTime.from(java.time.Instant.parse("2026-03-04T05:06:07.123456789Z")))
+        val stat = ProcessBuilder("stat", "-Lc", "%s %y", "--", file.path).apply { environment()["TZ"] = "UTC0" }.start()
+        val printed = stat.inputStream.bufferedReader().readText().trim()
+        assertEquals(0, stat.waitFor())
+        assertEquals(printed, AppImageManager.guestState(file))
+    }
+
+    @Test fun theImageStateDoesNotFollowTheLanguage() {
+        val file = File(dir, "image.AppImage").apply { writeBytes(ByteArray(1234)) }
+        Files.setLastModifiedTime(file.toPath(), java.nio.file.attribute.FileTime.from(java.time.Instant.parse("2026-03-04T05:06:07.123456789Z")))
+        val default = java.util.Locale.getDefault()
+        try {
+            java.util.Locale.setDefault(java.util.Locale.forLanguageTag("ar-EG"))
+            assertEquals("1234 2026-03-04 05:06:07.123456789 +0000", AppImageManager.guestState(file))
+        } finally {
+            java.util.Locale.setDefault(default)
+        }
+    }
+
+    @Test fun anImportKeepsTheInstanceItWasGiven() {
+        val first = AppImageManager.instance(dir)
+        assertTrue(first != null)
+        assertEquals(first, AppImageManager.instance(dir))
+    }
+
+    @Test fun aLaterImportUnderTheSameIdIsAnotherInstance() {
+        val first = AppImageManager.instance(dir)
+        dir.deleteRecursively()
+        dir.mkdirs()
+        assertTrue(AppImageManager.instance(dir) != first)
+    }
+
     @Test fun acceptsAnArm64TypeTwoImage() = assertNull(AppImageManager.problem(image(183)))
 
     @Test fun acceptsAnX86_64ImageForFex() = assertNull(AppImageManager.problem(image(62)))

@@ -24,11 +24,11 @@ refresh_image() {
   rm -rf -- "$dir"/.unpack.*
   # taken before unpacking: an image replaced meanwhile is unpacked again next time
   state=$(image_state "$image")
-  if [ "$(cat "$dir/image.state" 2>/dev/null)" != "$state" ] || [ ! -e "$APPDIR/AppRun" ]; then
+  if [ "$(cat "$dir/image.state" 2>/dev/null)" != "$state" ] || [ ! -x "$APPDIR/AppRun" ]; then
     echo "== appimage $ARGV0: $image changed; unpacking it again"
     work=$(mktemp -d "$dir/.unpack.XXXXXX") || { exec 7>&-; return 0; }
     if (cd "$work" && "$FEX_TOOL" extract "$image" >/dev/null) && root=$(readlink -f "$work/squashfs-root") \
-       && [ -e "$root/AppRun" ]; then
+       && [ -x "$root/AppRun" ]; then
       old=$(mktemp -u "$dir/.old.XXXXXX")
       if { [ ! -e "$APPDIR" ] || mv -- "$APPDIR" "$old"; } && mv -- "$root" "$APPDIR"; then
         rm -rf -- "$dir/bundled-gl"
