@@ -80,6 +80,8 @@ class SessionService : Service() {
     private val downloadMonitorExecutor = java.util.concurrent.Executors.newSingleThreadExecutor { Thread(it, "steam-download-monitor").apply { isDaemon = true } }
     private var downloadMonitorTask: Runnable? = null
     private var downloadActive = false
+    // Leaving Never mid-download starts the watch with no answer yet; suspending before it would cut the download.
+    private var downloadFirstPollPending = false
     private var clientInstallActive = false
     private var steamLibraryMounts: Map<String, File>
         get() = SessionState.steamLibraryMounts
@@ -361,8 +363,9 @@ class SessionService : Service() {
             }
             ACTION_SUSPEND_POLICY_CHANGED -> {
                 if (!SessionState.running) return START_NOT_STICKY
-                suspendPolicy = SessionPrefs.suspendPolicy(this, SessionState.mode)
-                steamDownloadsInBackground = SessionPrefs.steamDownloadsInBackground(this)
+                val active = readSuspendSettings()
+                SessionEvents.record("session.suspend_policy", mapOf(
+                    "policy" to active.policy, "keepDownloads" to active.keepDownloads))
                 updateDownloadMonitoring()
                 suspendAttemptFailed = false
                 updateSuspendPolicy()
@@ -427,8 +430,7 @@ class SessionService : Service() {
         // or is put where the one being thawed looks for it.
         restoreStageFailed = restoreFrom?.let { !SessionSnapshots.linkStage(this, it.id) } ?: run { SessionSnapshots.clearStage(this); false }
         SessionState.fpsLimit = 0
-        suspendPolicy = SessionPrefs.suspendPolicy(this, SessionState.mode)
-        steamDownloadsInBackground = SessionPrefs.steamDownloadsInBackground(this)
+        readSuspendSettings()
         activityVisible = true
         xrActivityVisible = false
         signInHold = false
@@ -1246,6 +1248,17 @@ class SessionService : Service() {
         return if (bridgeLater) bridge else emptyList()
     }
 
+    /** The session-start thread reads this pair for the report while the main thread may replace it. */
+    private fun readSuspendSettings(): DeviceReport.ActiveSuspend {
+        val policy = SessionPrefs.suspendPolicy(this, SessionState.mode)
+        val keep = SessionPrefs.steamDownloadsInBackground(this)
+        synchronized(stopLock) {
+            suspendPolicy = policy
+            steamDownloadsInBackground = keep
+        }
+        return DeviceReport.ActiveSuspend(policy, keep)
+    }
+
     private fun openSessionFolder(): File {
         val sessionDir = SessionPaths.beginOrCurrent(this)
         val sessionLog = File(sessionDir, "session.log")
@@ -1255,7 +1268,8 @@ class SessionService : Service() {
         SessionState.eventsFile = File(sessionDir, "events.jsonl")
         SessionEvents.record("session.logs_ready", mapOf("logDir" to sessionDir.path))
         if (EnhancedDiagnostics.isActive(this, sessionDir)) SessionEvents.record("diagnostics.enhanced", mapOf("schema" to 1))
-        DeviceReport.write(this, File(sessionDir, "device.txt"), SessionState.mode)
+        val active = synchronized(stopLock) { DeviceReport.ActiveSuspend(suspendPolicy, steamDownloadsInBackground) }
+        DeviceReport.write(this, File(sessionDir, "device.txt"), SessionState.mode, active)
         NetworkReport.write(this, File(sessionDir, "network.txt"))
         SessionLogCapture.start(File(sessionDir, "app.log"), SessionPaths.startedAt(sessionDir))
         MemoryLog.start()
@@ -2545,7 +2559,7 @@ class SessionService : Service() {
     private fun updateSuspendPolicy() {
         if (!SessionState.running) return
         val hidden = !hasVisibleSurface
-        val downloadsBlockingSuspend = downloadsKeepAwake() && hidden && !suspendDownloadNow
+        val downloadsBlockingSuspend = (downloadsKeepAwake() || downloadFirstPollPending) && hidden && !suspendDownloadNow
         if (suspendPolicy == SessionPrefs.SUSPEND_MANUAL && hidden && !downloadsBlockingSuspend) {
             manualPauseRequested = true
         } else if (!hidden && !SessionState.suspended) {
@@ -3150,6 +3164,7 @@ class SessionService : Service() {
             downloadMonitorTask = null
             runOnDownloadMonitor { steamDownloadMonitor.reset() }
             downloadActive = false
+            downloadFirstPollPending = false
             if (clientInstallActive) SessionEvents.record("steam.client_download", mapOf("active" to false))
             clientInstallActive = false
             if (wasActive) refreshNotification()
@@ -3192,6 +3207,7 @@ class SessionService : Service() {
                             }
                         }
                         if (wasActive != downloadActive) refreshNotification()
+                        downloadFirstPollPending = false
                         updateSuspendPolicy()
                         mainHandler.postDelayed(self, DOWNLOAD_POLL_MS)
                     }
@@ -3208,6 +3224,7 @@ class SessionService : Service() {
             }
         }
         downloadMonitorTask = poll
+        downloadFirstPollPending = steamDownloadsInBackground
         mainHandler.post(poll)
     }
 
