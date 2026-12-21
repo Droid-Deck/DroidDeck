@@ -1,0 +1,102 @@
+diff --git a/cli/fossilize_replay.cpp b/cli/fossilize_replay.cpp
+index bb3bb33..0959422 100644
+--- a/cli/fossilize_replay.cpp
++++ b/cli/fossilize_replay.cpp
+@@ -2053,8 +2053,9 @@ struct ThreadedReplayer : StateCreatorInterface
+ 			original = { app, features };
+ 			have_original = true;
+ 		}
+-		if (reading_recording)
+-			recorded = { app, features };
++		const Application candidate = { app, features };
++		if (reading_recording && (!recorded.app || candidate.version() > recorded.version()))
++			recorded = candidate;
+ 	}
+ 
+ 	void init_replay_device()
+@@ -4326,12 +4327,13 @@ static void populate_blob_hash_set(std::unordered_set<Hash> &hashes, ResourceTag
+ }
+ 
+ // Steam's download can contain unrelated profiles whose hashes sort before the game's recording.
+-static bool recorded_application(DatabaseInterface &resolver, const vector<const char *> &databases, Hash &selected)
++static unordered_set<Hash> recorded_applications(DatabaseInterface &resolver, const vector<const char *> &databases)
+ {
++	unordered_set<Hash> selected;
+ 	if (!resolver.has_sub_databases())
+-		return false;
++		return selected;
+ 
+-	bool found = false;
++	size_t most_pipelines = 0;
+ 	for (size_t i = 0; i < databases.size(); i++)
+ 	{
+ 		const char *prefix = "steamapprun_pipeline_cache.";
+@@ -4339,24 +4341,34 @@ static bool recorded_application(DatabaseInterface &resolver, const vector<const
+ 		    Path::basename(Path::basedir(databases[i])).find(prefix) != 0)
+ 			continue;
+ 
+-		// Concurrent databases reserve index zero for the optional base path.
+ 		auto *db = resolver.get_sub_database(unsigned(i + 1));
++		if (!db)
++			continue;
++
++		size_t pipelines = 0;
++		for (auto tag : { RESOURCE_GRAPHICS_PIPELINE, RESOURCE_COMPUTE_PIPELINE, RESOURCE_RAYTRACING_PIPELINE })
++		{
++			size_t count = 0;
++			if (db->get_hash_list_for_resource_tag(tag, &count, nullptr))
++				pipelines += count;
++		}
++		if (pipelines == 0 || pipelines < most_pipelines)
++			continue;
++
+ 		size_t count = 0;
+-		if (!db || !db->get_hash_list_for_resource_tag(RESOURCE_APPLICATION_INFO, &count, nullptr))
+-			return false;
+-		if (count == 0)
++		if (!db->get_hash_list_for_resource_tag(RESOURCE_APPLICATION_INFO, &count, nullptr) || count == 0)
++			continue;
++		vector<Hash> hashes(count);
++		if (!db->get_hash_list_for_resource_tag(RESOURCE_APPLICATION_INFO, &count, hashes.data()))
+ 			continue;
+ 
+-		Hash hash;
+-		if (count != 1 || !db->get_hash_list_for_resource_tag(RESOURCE_APPLICATION_INFO, &count, &hash))
+-			return false;
+-		if (found && selected != hash)
+-			return false;
+-		selected = hash;
+-		found = true;
++		if (pipelines > most_pipelines)
++			selected.clear();
++		most_pipelines = pipelines;
++		selected.insert(hashes.begin(), hashes.end());
+ 	}
+ 
+-	return found;
++	return selected;
+ }
+ 
+ static int run_normal_process(ThreadedReplayer &replayer, const vector<const char *> &databases,
+@@ -4491,9 +4503,9 @@ static int run_normal_process(ThreadedReplayer &replayer, const vector<const cha
+ 			return EXIT_FAILURE;
+ 		}
+ 
+-		Hash recording = 0;
+-		bool have_recording = tag == RESOURCE_APPLICATION_INFO && resource_hashes.size() > 1 &&
+-		                      recorded_application(*resolver, databases, recording);
++		unordered_set<Hash> recordings;
++		if (tag == RESOURCE_APPLICATION_INFO && resource_hashes.size() > 1)
++			recordings = recorded_applications(*resolver, databases);
+ 
+ 		auto &per_thread_data = replayer.get_per_thread_data();
+ 		per_thread_data.expected_tag = tag;
+@@ -4521,7 +4533,7 @@ static int run_normal_process(ThreadedReplayer &replayer, const vector<const cha
+ 				return EXIT_FAILURE;
+ 			}
+ 
+-			replayer.reading_recording = have_recording && hash == recording;
++			replayer.reading_recording = recordings.count(hash) != 0;
+ 			if (!state_replayer.parse(replayer, resolver.get(), state_json.data(), state_json.size()))
+ 				LOGW("Did not replay blob (tag: %s, hash: %016" PRIx64 "). See previous logs for context.\n", tag_names[tag], hash);
+ 		}
