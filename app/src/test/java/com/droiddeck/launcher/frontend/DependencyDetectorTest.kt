@@ -38,6 +38,7 @@ class DependencyDetectorTest {
         assertEquals(listOf("dotnet35"), DependencyDetector.componentsFor("DotNetFX\\dotnetfx3_x64.exe"))
         assertEquals(listOf("dotnet35"), DependencyDetector.componentsFor("_CommonRedist/DotNet/3.0/dotnetfx30sp1setup.exe"))
         assertEquals(listOf("dotnet35"), DependencyDetector.componentsFor("_CommonRedist/DotNet/3.5/dotnetfx35setup.exe"))
+        assertEquals(listOf("dotnet35"), DependencyDetector.componentsFor("%INSTALLDIR%\\redist\\netfx30.exe"))
     }
 
     @Test fun aBundledDesktopRuntimeFolderIsNotTakenForTheFramework() {
