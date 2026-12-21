@@ -9,6 +9,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import com.droiddeck.launcher.R
 import com.droiddeck.launcher.runtime.UserApps
+import com.droiddeck.launcher.session.SessionState
 
 object UserAppsState {
     private val main = Handler(Looper.getMainLooper())
@@ -16,6 +17,9 @@ object UserAppsState {
     var items by mutableStateOf<List<UserApps.App>>(emptyList())
         private set
     var working by mutableStateOf<String?>(null)
+        private set
+    /** The app whose files [working] changes, if it is one app's. */
+    var workingKey by mutableStateOf<String?>(null)
         private set
     var stage by mutableStateOf<String?>(null)
         private set
@@ -46,28 +50,39 @@ object UserAppsState {
 
     fun remove(context: Context, target: UserApps.App) {
         updates = updates - target.key
-        run(context, target.name, R.string.user_apps_removed) { app, progress -> UserApps.remove(app, target, progress) }
+        run(context, target.name, R.string.user_apps_removed, key = target.key) { app, progress -> UserApps.remove(app, target, progress) }
     }
 
     fun edit(context: Context, target: UserApps.App, name: String, icon: String?, fex: String? = null) =
-        run(context, name, R.string.user_apps_saved) { app, _ -> UserApps.edit(app, target, name, icon, fex) }
+        run(context, name, R.string.user_apps_saved, key = target.key) { app, _ -> UserApps.edit(app, target, name, icon, fex) }
 
-    /** Runs [launch] at once, or after asking a single time whether to migrate an import from before images were kept. */
+    /**
+     * Runs [launch] at once, or after asking a single time whether to migrate an import from before images
+     * were kept. Not while the app's own files are being changed.
+     */
     fun launch(context: Context, target: UserApps.App, launch: () -> Unit) {
-        if (!target.migratable || target.migrateAsked || !migrationAsked.add(target.key)) return launch()
-        val app = context.applicationContext
-        Thread({ UserApps.markMigrationAsked(app, target) }, "user-apps-asked").start()
+        if (workingKey == target.key) return
+        // a migration unpacks the app again, which a running session may still be loading files from
+        if (!target.migratable || target.migrateAsked || SessionState.running || !migrationAsked.add(target.key)) return launch()
         migrationAsk = target to launch
     }
 
     fun answerMigration(context: Context, migrate: Boolean) {
         val (target, launch) = migrationAsk ?: return
         migrationAsk = null
-        if (migrate && working == null) migrate(context, target, then = launch) else launch()
+        if (migrate && (working != null || SessionState.running)) {
+            // asked again at the next launch
+            migrationAsked.remove(target.key)
+            launch()
+            return
+        }
+        val app = context.applicationContext
+        Thread({ UserApps.markMigrationAsked(app, target) }, "user-apps-asked").start()
+        if (migrate) migrate(context, target, then = launch) else launch()
     }
 
     fun migrate(context: Context, target: UserApps.App, then: (() -> Unit)? = null) =
-        run(context, target.name, R.string.user_apps_migrated, then) { app, progress -> UserApps.migrate(app, target, progress) }
+        run(context, target.name, R.string.user_apps_migrated, then, target.key) { app, progress -> UserApps.migrate(app, target, progress) }
 
     fun checkUpdate(context: Context, target: UserApps.App) {
         if (checking != null) return
@@ -90,14 +105,17 @@ object UserAppsState {
     }
 
     fun update(context: Context, target: UserApps.App, release: UserApps.Release) =
-        run(context, target.name, R.string.user_apps_updated) { app, progress ->
+        run(context, target.name, R.string.user_apps_updated, key = target.key) { app, progress ->
             UserApps.update(app, target, release, progress).also { if (it == null) main.post { updates = updates - target.key } }
         }
 
-    private fun run(context: Context, label: String, done: Int, then: (() -> Unit)? = null, work: (Context, (String, Int) -> Unit) -> String?) {
+    private fun run(
+        context: Context, label: String, done: Int, then: (() -> Unit)? = null, key: String? = null,
+        work: (Context, (String, Int) -> Unit) -> String?,
+    ) {
         if (working != null) return
         val app = context.applicationContext
-        working = label; stage = null; percent = -1; lastError = null
+        working = label; workingKey = key; stage = null; percent = -1; lastError = null
         Thread({
             val problem = try {
                 work(app) { s, p -> main.post { stage = s; percent = p } }
@@ -105,7 +123,7 @@ object UserAppsState {
                 e.message ?: e.toString()
             }
             main.post {
-                working = null; stage = null; percent = -1
+                working = null; workingKey = null; stage = null; percent = -1
                 lastError = problem?.let { "$label: $it" }
                 if (problem == null) Toast.makeText(app, app.getString(done, label), Toast.LENGTH_SHORT).show()
                 then?.invoke()

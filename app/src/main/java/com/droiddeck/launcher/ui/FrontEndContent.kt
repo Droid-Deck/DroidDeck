@@ -552,7 +552,7 @@ private fun UserAppPage(app: UserApps.App, s: FrontEndState, a: FrontEndActions,
     }
     Rise(3) {
         Actions {
-            PrimaryButton(stringResource(R.string.user_apps_open, app.name), enabled = !s.busy, main = true) { a.onUserApp(app) }
+            PrimaryButton(stringResource(R.string.user_apps_open, app.name), enabled = !s.busy && UserAppsState.workingKey != app.key, main = true) { a.onUserApp(app) }
             BusyChip(s)
             SecondaryButton(stringResource(R.string.user_apps_edit), enabled = UserAppsState.working == null) { editing = true }
             if (app.updatable) UpdateButton(app, s)
