@@ -51,7 +51,7 @@ object GamePack {
     private enum class Kind { PACK, STAY, NATIVE_ARM }
 
     private class Item(val file: File, val rel: String, val size: Long, val mode: Int, val mtime: Long) {
-        fun unchanged() = file.length() == size && file.lastModified() == mtime
+        fun unchanged() = file.length() == size && file.lastModified() == mtime && modeOf(file) == mode
     }
 
     fun packed(dir: File): Boolean = File(dir, ARCHIVE).isFile
@@ -242,7 +242,7 @@ object GamePack {
                 if (pct != shown) { shown = pct; onProgress(pct) }
             }
         }
-        archive.delete()
+        if (!archive.delete() && archive.exists()) throw IOException("cannot remove $archive")
         File(dir, INFO).delete()
         return true
     }

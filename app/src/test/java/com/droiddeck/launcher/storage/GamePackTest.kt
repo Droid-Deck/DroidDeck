@@ -74,6 +74,27 @@ class GamePackTest {
     }
 
     @Test
+    fun aModeThatChangesBeforeTheCommitKeepsTheGameAsItWas() {
+        val dir = game()
+        val bin = File(dir, "data/a.bin").toPath()
+        val rw = java.nio.file.attribute.PosixFilePermissions.fromString("rw-r--r--")
+        org.junit.Assume.assumeTrue(runCatching { java.nio.file.Files.setPosixFilePermissions(bin, rw) }.isSuccess)
+        val before = snapshot(dir)
+        try {
+            GamePack.pack(dir, "100", commit = { place ->
+                java.nio.file.Files.setPosixFilePermissions(bin, java.nio.file.attribute.PosixFilePermissions.fromString("rw-------"))
+                place()
+                true
+            })
+            fail("the pack should stop")
+        } catch (e: java.io.IOException) {
+            assertTrue(e.message.orEmpty().contains("changed"))
+        }
+        assertEquals(before, snapshot(dir))
+        assertFalse(GamePack.packed(dir))
+    }
+
+    @Test
     fun aGameFileWithTheStagingNameIsPackedAndRestored() {
         val dir = game()
         File(dir, "data/.droiddeck-unpack.tmp").writeText("mod")

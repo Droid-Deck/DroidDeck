@@ -55,5 +55,10 @@ if [ "$failed" != 0 ]; then
   exit 1
 fi
 rm -f -- "$archive" "$info"
+# A remaining archive would unpack again at the next start, over files the game has changed since.
+if [ -e "$archive" ]; then
+  echo "droiddeck: $archive could not be removed after unpacking" >&2
+  exit 1
+fi
 echo "droiddeck: unpacked $dir" >&2
 exit 0
