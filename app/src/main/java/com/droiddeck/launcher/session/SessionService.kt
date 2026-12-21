@@ -1653,12 +1653,19 @@ class SessionService : Service() {
         } else {
             val phoneBinds = if (SessionPrefs.storageAccess(this) == SessionPrefs.STORAGE_FOLDERS) phoneFolderBinds(gen) else emptyList()
             binds.addAll(phoneBinds)
-            val phoneGuests = phoneBinds.map { it.substringAfterLast(':') }
+            // each guest path of a chosen folder, with the Android folder it shows (its tree's other path)
+            val phoneMounts = phoneBinds.map { it.substringBeforeLast(':') to it.substringAfterLast(':') }
+            val androidOf = phoneMounts.filterNot { it.second.startsWith("/root/Storage/") }.toMap()
             for (folder in addedExeFolders) {
                 val guest = com.droiddeck.launcher.frontend.AddedGames.guestPath(this, folder) ?: continue
                 if (!guest.startsWith("/root/Storage/") || !folder.isDirectory) continue
-                // a game in a chosen folder is already there, served by the folder's grant
-                if (phoneGuests.any { guest == it || guest.startsWith("$it/") }) continue
+                // a game in a chosen folder is already there, served by the folder's grant; one only under a
+                // folder's name in ~/Storage is another folder, and keeps its own mount
+                val served = phoneMounts.any { (shadow, at) ->
+                    val android = androidOf[shadow] ?: return@any false
+                    (guest == at || guest.startsWith("$at/")) && File(android + guest.removePrefix(at)).path == folder.path
+                }
+                if (served) continue
                 mountPoint(guest)
                 binds.add(folder.path + ":" + guest)
                 Log.i(TAG, "added game: $folder -> $guest (shared storage not mounted)")
@@ -2864,7 +2871,8 @@ class SessionService : Service() {
                 listOf("${f.path}:${f.path}", "${f.path}:/root/Storage/${f.name}")
             }.also { if (it.isEmpty()) Log.w(TAG, "phone folders: not reachable under proot without All files access") }
         }
-        val (bridge, mounts) = PhoneFolderBridge.start(this, folders) ?: return emptyList()
+        val current = { synchronized(stopLock) { gen == sessionGen && SessionState.running } }
+        val (bridge, mounts) = PhoneFolderBridge.start(this, folders, current) ?: return emptyList()
         val replaced = synchronized(stopLock) {
             if (gen != sessionGen || !SessionState.running) {
                 bridge.close()

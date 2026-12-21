@@ -101,6 +101,10 @@ class PhoneFolderBridge private constructor(
         rescuing.toList().forEach { runCatching { keepAside(File(it)) } }
         written.values.forEach { it.close() }
         written.clear()
+        synchronized(keptFds) {
+            keptFds.values.forEach { runCatching { Os.close(it) } }
+            keptFds.clear()
+        }
     }
 
     private fun serve(socket: LocalSocket) {
@@ -271,7 +275,7 @@ class PhoneFolderBridge private constructor(
      * What a program made in a shadow folder while it was open ([changing]): copied to the phone folder once
      * no process has it open and it has stopped changing, under its name or, when the phone has that name,
      * a free one (the user is told); its shadow is then the phone's file. What cannot be put on the phone
-     * is moved to [recoveryDir] and the user is told: it is never just removed.
+     * is moved to the recovery folder and the user is told: it is never just removed.
      */
     private fun rescue(file: File) {
         if (!rescuing.add(file.path)) return
@@ -280,18 +284,20 @@ class PhoneFolderBridge private constructor(
                 try {
                     rescueNow(file)
                 } catch (e: InterruptedException) {
-                    // the bridge is closing: close() keeps what is left
+                    // the bridge is closing: kept before it is let go
+                    keepAside(file)
                 } catch (e: Exception) {
                     Log.w(TAG, "phone folder: could not put ${file.path} on the phone", e)
                     keepAside(file)
                 } finally {
-                    rescuing.remove(file.path)
+                    // one that could not be kept stays the bridge's, for close() to try again
+                    if (!file.exists()) rescuing.remove(file.path)
                 }
             }
         }
         if (started.isFailure) {
             keepAside(file)
-            rescuing.remove(file.path)
+            if (!file.exists()) rescuing.remove(file.path)
         }
     }
 
@@ -315,7 +321,7 @@ class PhoneFolderBridge private constructor(
                 try { rescueInto(root, made, child) } finally { rescuing.remove(child.path) }
             }
             if (madeRel != rel) {
-                changing(file.parentFile!!) { wipe(file) }
+                changing(file.parentFile!!) { wipe(file) }  // what could not go to the phone is kept
                 notice(root, rel, madeRel)
             }
             listed.remove(root.key + "/" + rel)
@@ -336,7 +342,7 @@ class PhoneFolderBridge private constructor(
                 return
             }
             file.listFiles()?.forEach { rescueInto(root, dir, it) }
-            if (file.list().isNullOrEmpty()) changing(file.parentFile!!) { wipe(file) }
+            if (file.list().isNullOrEmpty()) changing(file.parentFile!!) { discard(file) }
             return
         }
         if (!OsConstants.S_ISREG(st.st_mode) || !storable(file.name)) {
@@ -373,7 +379,7 @@ class PhoneFolderBridge private constructor(
         val rel = file.path.removePrefix(root.shadow.path + "/")
         Log.i(TAG, "phone folder: put ${file.path} that a program made on the phone as $savedAs")
         if (nameOf(savedAs) != file.name) notice(root, rel, savedAs)
-        changing(file.parentFile!!) { wipe(file) }
+        changing(file.parentFile!!) { discard(file) }
     }
 
     /** Whether a process other than this one has the file of [st] open (the programs run as this app's user). */
@@ -389,29 +395,10 @@ class PhoneFolderBridge private constructor(
         return false
     }
 
-    /** Where what could not be put on the phone is kept, in Linux's home: the user can find it there. */
-    private val recoveryDir = File(com.droiddeck.launcher.runtime.LinuxRuntime.rootDir(context), "root/Phone folder recovery")
-
-    /** Moves [file] out of its shadow tree into [recoveryDir], and tells the user; it is never just removed. */
+    /** Moves [file] out of its shadow tree into the recovery folder, and tells the user; it is never just removed. */
     private fun keepAside(file: File) {
         val root = roots.values.firstOrNull { file.path.startsWith(it.shadow.path + "/") } ?: return
-        if (!file.exists() && runCatching { Os.lstat(file.path) }.isFailure) return
-        val rel = file.path.removePrefix(root.shadow.path + "/")
-        val folder = File(recoveryDir, root.folder.name)
-        var target = File(folder, rel)
-        var n = 2
-        while (target.exists()) target = File(folder, "$rel (${n++})")
-        target.parentFile?.mkdirs()
-        val moved = changing(file.parentFile!!) {
-            if (file.isDirectory) file.walkTopDown().filter { it.isDirectory }.forEach { runCatching { Os.chmod(it.path, OPEN_DIR_MODE) } }
-            file.renameTo(target)
-        }
-        if (moved) {
-            Log.w(TAG, "phone folder: $rel could not be put on the phone; kept in $target")
-            PhoneFolderNotice.kept(context, root.folder.name, rel, "/" + target.relativeTo(com.droiddeck.launcher.runtime.LinuxRuntime.rootDir(context)).path)
-        } else {
-            Log.w(TAG, "phone folder: $rel could not be put on the phone, nor moved to $target")
-        }
+        changing(file.parentFile!!) { moveToRecovery(context, root.shadow, root.folder.name, file) }
     }
 
     private fun notice(root: Root, rel: String, savedAs: String) {
@@ -419,11 +406,39 @@ class PhoneFolderBridge private constructor(
         PhoneFolderNotice.savedAs(context, root.folder.name, rel, savedAs)
     }
 
+    private fun placeholder(st: android.system.StructStat) = placeholderStat(st)
+
+    private fun dataIn(file: File): List<File> = dataInTree(file)
+
     /** Whether Android stores [name] as it is: FAT's rule, which its providers apply on any storage. */
     private fun storable(name: String): Boolean =
         name.none { it.code < 0x20 || it.code == 0x7f || it in "\"*/:<>?\\|" }
 
+    /**
+     * Takes [file] out of its shadow tree. What a program left in it is no placeholder (one of this app's:
+     * a file of mode 0 with no data), and is never just removed: it is moved to the recovery folder, or left for
+     * the rescue that has it ([rescuing]).
+     */
     private fun wipe(file: File) {
+        val data = dataIn(file)
+        val left = HashSet<String>()
+        for (f in data) {
+            if (f.path in rescuing) {
+                generateSequence(f) { it.parentFile }.takeWhile { it.path.length >= file.path.length }.forEach { left += it.path }
+            } else {
+                keepAside(f)
+            }
+        }
+        if (left.isEmpty()) return discard(file)
+        if (file.isDirectory) file.walkBottomUp().forEach {
+            if (it.path in left) return@forEach
+            if (it.isDirectory) runCatching { Os.chmod(it.path, OPEN_DIR_MODE) }
+            it.delete()
+        }
+    }
+
+    /** Removes [file] from its shadow tree as it is: a placeholder, or what is on the phone now. */
+    private fun discard(file: File) {
         if (file.isDirectory) file.walkBottomUp().forEach { if (it.isDirectory) runCatching { Os.chmod(it.path, OPEN_DIR_MODE) } }
         file.deleteRecursively()
     }
@@ -433,8 +448,9 @@ class PhoneFolderBridge private constructor(
 
     /** [mirror] in a folder the caller opened with [changing]. */
     private fun mirrorIn(file: File, e: Entry) {
+        if (file.path in rescuing) return
         if (e.directory) {
-            if (file.isFile) file.delete()
+            if (file.isFile) wipe(file)
             ours(file)
             file.mkdirs()
             Os.chmod(file.path, DIR_MODE)
@@ -443,6 +459,15 @@ class PhoneFolderBridge private constructor(
             val st = runCatching { Os.lstat(file.path) }.getOrNull()
             if (st != null && OsConstants.S_ISREG(st.st_mode) && st.st_mode and 0b111_111_111_111 == 0 &&
                 st.st_size == e.size && (e.modified <= 0 || st.st_mtime == e.modified / 1000)) return
+            // a program's file under the name: kept, not replaced
+            if (st != null && !placeholder(st)) wipe(file)
+            // the placeholder that is there, changed through the descriptor it was made with: one inode
+            // all the while, which descriptors of the file already show (phone_note_fd)
+            if (st != null && placeholder(st)) keptFd(file)?.let { fd ->
+                Os.ftruncate(fd, e.size)
+                if (e.modified > 0) file.setLastModified(e.modified)
+                return
+            }
             // Made unreadable from the start and put in place whole: Linux must never read its zeros
             val part = File(file.parentFile, ".dd-part-" + UUID.randomUUID())
             ours(part)
@@ -450,12 +475,14 @@ class PhoneFolderBridge private constructor(
             val fd = Os.open(part.path, OsConstants.O_CREAT or OsConstants.O_EXCL or OsConstants.O_WRONLY or OsConstants.O_CLOEXEC, 0)
             try {
                 Os.ftruncate(fd, e.size)
-                Os.fchmod(fd, 0)
-            } finally {
+                if (e.modified > 0) part.setLastModified(e.modified)
+                Os.rename(part.path, file.path)
+            } catch (x: Exception) {
                 Os.close(fd)
+                part.delete()
+                throw x
             }
-            if (e.modified > 0) part.setLastModified(e.modified)
-            Os.rename(part.path, file.path)
+            keep(file, fd)
             return
         }
         if (e.modified > 0) file.setLastModified(e.modified)
@@ -495,31 +522,42 @@ class PhoneFolderBridge private constructor(
      * other descriptors may already show (each Written holds its own descriptor of it), or a new one.
      */
     private fun placeholder(file: File, size: Long, modified: Long): FileDescriptor {
-        reopened(file)?.let { fd ->
-            try {
-                Os.ftruncate(fd, size)
-                if (modified > 0) file.setLastModified(modified)
-                return fd
-            } catch (e: Exception) {
-                Os.close(fd)
-                throw e
-            }
+        keptFd(file)?.let { fd ->
+            Os.ftruncate(fd, size)
+            if (modified > 0) file.setLastModified(modified)
+            return Os.dup(fd)
         }
-        return newPlaceholder(file, size, modified)
+        return newPlaceholder(file, size, modified).also { keep(file, Os.dup(it)) }
     }
 
-    /** The shadow [file] opened for writing, when it is a placeholder; its mode stays 0, so it is never read. */
-    private fun reopened(file: File): FileDescriptor? {
-        val st = runCatching { Os.lstat(file.path) }.getOrNull() ?: return null
-        if (!OsConstants.S_ISREG(st.st_mode) || st.st_mode and 0xfff != 0) return null
-        return try {
-            Os.chmod(file.path, 0x80 /* 0200 */)
-            Os.open(file.path, OsConstants.O_WRONLY or OsConstants.O_CLOEXEC or OsConstants.O_NOFOLLOW, 0)
-        } catch (e: Exception) {
-            null
-        } finally {
-            runCatching { Os.chmod(file.path, 0) }
-        }
+    /*
+     * The descriptors placeholders were made with, opened for writing before they were made unreadable: a
+     * placeholder's size is changed through one, as it never may be opened for writing again (a moment's
+     * mode that allowed it would let a program write it). The latest are kept; one whose name now holds
+     * another file is let go, and a placeholder without one is replaced when it changes.
+     */
+    private val keptFds = object : LinkedHashMap<String, FileDescriptor>(64, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, FileDescriptor>): Boolean =
+            (size > KEPT_FDS).also { if (it) runCatching { Os.close(eldest.value) } }
+    }
+
+    private fun keptFd(file: File): FileDescriptor? = synchronized(keptFds) {
+        val fd = keptFds[file.path] ?: return null
+        val held = runCatching { Os.fstat(fd) }.getOrNull()
+        val named = runCatching { Os.lstat(file.path) }.getOrNull()
+        if (held != null && named != null && held.st_dev == named.st_dev && held.st_ino == named.st_ino) return fd
+        keptFds.remove(file.path)
+        runCatching { Os.close(fd) }
+        null
+    }
+
+    private fun keep(file: File, fd: FileDescriptor) = synchronized(keptFds) {
+        keptFds.put(file.path, fd)?.let { if (it !== fd) runCatching { Os.close(it) } }
+    }
+
+    /** A kept descriptor follows its placeholder to its new name. */
+    private fun keptMoved(from: File, to: File) = synchronized(keptFds) {
+        keptFds.remove(from.path)?.let { fd -> keptFds.put(to.path, fd)?.let { runCatching { Os.close(it) } } }
     }
 
     private fun newPlaceholder(file: File, size: Long, modified: Long): FileDescriptor = changing(file.parentFile!!) {
@@ -530,7 +568,6 @@ class PhoneFolderBridge private constructor(
         val fd = Os.open(part.path, OsConstants.O_CREAT or OsConstants.O_EXCL or OsConstants.O_WRONLY or OsConstants.O_CLOEXEC, 0)
         try {
             Os.ftruncate(fd, size)
-            Os.fchmod(fd, 0)
             if (modified > 0) part.setLastModified(modified)
             Os.rename(part.path, file.path)
         } catch (e: Exception) {
@@ -600,11 +637,16 @@ class PhoneFolderBridge private constructor(
             for (e in found) {
                 names += e.name
                 if (written.containsKey(root.key + "/" + (if (rel.isEmpty()) e.name else "$rel/${e.name}"))) continue
+                val path = File(dir, e.name).path
+                if (rescuing.any { it == path || it.startsWith("$path/") }) continue
                 mirrorIn(File(dir, e.name), e)
             }
             // only what was there before: a name made while the folder is open is a program's (changing)
             val before = namesBefore[dir.path] ?: emptySet()
-            dir.listFiles()?.filter { it.name !in names && it.name in before && it.path !in rescuing }?.forEach { wipe(it) }
+            dir.listFiles()?.filter { it.name !in names && it.name in before && it.path !in rescuing }?.forEach {
+                // left by a program earlier (a session that stopped before it was rescued): it goes to the phone
+                if (dataIn(it).isNotEmpty()) rescue(it) else wipe(it)
+            }
         }
         listed[root.key + if (rel.isEmpty()) "" else "/$rel"] = System.currentTimeMillis()
     }
@@ -628,6 +670,7 @@ class PhoneFolderBridge private constructor(
         if (existing == null && !create) return OsConstants.ENOENT
         if (existing != null && create && flags and OsConstants.O_EXCL != 0) return OsConstants.EEXIST
         if (existing?.directory == true) return OsConstants.EISDIR
+        val uri = docUri(root, rel)
         if (existing == null) {
             if (!storable(nameOf(rel))) return OsConstants.EINVAL
             val parent = query(root, parentOf(rel)) ?: return OsConstants.ENOENT
@@ -639,14 +682,31 @@ class PhoneFolderBridge private constructor(
                 return OsConstants.EINVAL
             }
         }
-        val truncate = flags and OsConstants.O_TRUNC != 0 && access != OsConstants.O_RDONLY
-        val mode = when (access) {
-            OsConstants.O_RDONLY -> "r"
-            // "w" truncates on some Android versions, so a write that keeps the contents asks for "rw"
-            OsConstants.O_WRONLY -> if (truncate) "wt" else "rw"
-            else -> if (truncate) "rwt" else "rw"
+        // A file made here is empty: it is opened without truncating, and must still be empty. The provider
+        // opens it by its name, which another writer may have taken meanwhile; that file is left as it is.
+        val truncate = existing != null && flags and OsConstants.O_TRUNC != 0 && access != OsConstants.O_RDONLY
+        // "w" truncates, so a write-only file that keeps its contents is opened to append, which the
+        // client turns off (phone_open); a provider that has no "wa" gives it to read too
+        val modes = when (access) {
+            OsConstants.O_RDONLY -> listOf("r")
+            OsConstants.O_WRONLY -> if (truncate) listOf("wt") else listOf("wa", "rw")
+            else -> listOf(if (truncate) "rwt" else "rw")
         }
-        val pfd = resolver.openFileDescriptor(docUri(root, rel), mode) ?: return OsConstants.EIO
+        var pfd: ParcelFileDescriptor? = null
+        for ((i, mode) in modes.withIndex()) {
+            pfd = try {
+                resolver.openFileDescriptor(uri, mode)
+            } catch (e: Exception) {
+                if (i == modes.lastIndex || e is FileNotFoundException && query(root, rel) == null) throw e
+                null
+            }
+            if (pfd != null) break
+        }
+        if (pfd == null) return OsConstants.EIO
+        if (existing == null && runCatching { Os.fstat(pfd.fileDescriptor).st_size }.getOrDefault(1L) != 0L) {
+            runCatching { pfd.close() }
+            return OsConstants.EEXIST
+        }
         out(pfd)
         val kept = existing?.takeUnless { truncate }
         val now = System.currentTimeMillis()
@@ -723,7 +783,7 @@ class PhoneFolderBridge private constructor(
         // Providers neither replace nor move and rename in one step: the destination is set aside until
         // the document is in its place, and put back if it cannot be
         val asideName = stagingName()
-        val entry = if (replaced == null) null else journal(root, "REPLACED", asideName, parentOf(to), parentOf(to), nameOf(to), nameOf(to))
+        val entry = if (replaced == null) null else journal(root, "REPLACED", asideName, parentOf(to), parentOf(to), nameOf(to), nameOf(to), from, moving)
         val aside = if (replaced == null) null else
             DocumentsContract.renameDocument(resolver, docUri(root, to), asideName) ?: run { settle(entry); return OsConstants.EIO }
         val putBack = { if (aside != null) recover("put back $to") { DocumentsContract.renameDocument(resolver, aside, nameOf(to)) != null } }
@@ -732,8 +792,18 @@ class PhoneFolderBridge private constructor(
             // the provider gave it another name: the replaced file comes back, the listings say where it went
             Log.w(TAG, "phone folder: $from became ${DocumentsContract.getDocumentId(uri)}, not $to")
             val landed = DocumentsContract.getDocumentId(uri).removePrefix(root.folder.docId).trimStart('/')
-            // so the program's file is where it was: the rename failed
-            recover("move $landed back to $from") { place(root, landed, from)?.let { DocumentsContract.getDocumentId(it) == docId(root, from) } ?: false }
+            // so the program's file is where it was: the rename failed. A move tried again later finds the
+            // document by the name it was given, which another may take meanwhile: only the same one is moved.
+            val landedAs = query(root, landed)
+            recover("move $landed back to $from") {
+                val now = query(root, landed)
+                if (landedAs == null || now == null || !sameDocument(now, landedAs)) {
+                    Log.w(TAG, "phone folder: $landed is no longer the file renamed from $from; it stays where it is")
+                    notice(root, from, landed)
+                    return@recover true
+                }
+                place(root, landed, from)?.let { DocumentsContract.getDocumentId(it) == docId(root, from) } ?: false
+            }
             putBack()
             settle(entry)
             runCatching { list(root, parentOf(from)) }
@@ -750,7 +820,7 @@ class PhoneFolderBridge private constructor(
                 wipe(shadowTo)
                 ours(shadowTo)
                 shadowTo.parentFile?.mkdirs()
-                shadowFrom.renameTo(shadowTo).also { wipe(shadowFrom) }
+                shadowFrom.renameTo(shadowTo).also { if (it) keptMoved(shadowFrom, shadowTo); wipe(shadowFrom) }
             }
         }
         if (!moved) runCatching { list(root, parentOf(to)) }
@@ -834,8 +904,16 @@ class PhoneFolderBridge private constructor(
      */
     private val journalFile = File(shadowBase.parentFile, "phonefolders.journal")
 
-    private fun journal(root: Root, kind: String, staged: String, fromParent: String, toParent: String, fromName: String, toName: String): String {
-        val line = listOf(root.key, kind, staged, fromParent, toParent, fromName, toName).joinToString("\t")
+    /** Whether [a] and [b] are one document by what renames and moves keep: its kind, size and time. */
+    private fun sameDocument(a: Entry, b: Entry) = a.directory == b.directory && a.size == b.size && a.modified == b.modified
+
+    // A REPLACED entry holds the document that was to take the name ([source] at [sourceRel]), which tells
+    // it from another that took the name since
+    private fun journal(root: Root, kind: String, staged: String, fromParent: String, toParent: String, fromName: String, toName: String,
+                        sourceRel: String = "", source: Entry? = null): String {
+        val fields = listOf(root.key, kind, staged, fromParent, toParent, fromName, toName) +
+            if (source == null) emptyList() else listOf(sourceRel, source.directory.toString(), source.size.toString(), source.modified.toString())
+        val line = fields.joinToString("\t")
         synchronized(journalFile) { journalFile.appendText(line + "\n") }
         return line
     }
@@ -857,16 +935,24 @@ class PhoneFolderBridge private constructor(
         val lines = synchronized(journalFile) { runCatching { journalFile.readLines() }.getOrDefault(emptyList()) }
         for (line in lines.filter { it.isNotEmpty() }) {
             val f = line.split('\t')
-            if (f.size != 7) { settleLine(line); continue }
+            if (f.size != 7 && f.size != 11) { settleLine(line); continue }
             val root = roots[f[0]] ?: continue
             val (kind, staged, fromParent, toParent, fromName) = listOf(f[1], f[2], f[3], f[4], f[5])
             val toName = f[6]
             fun rel(parent: String, name: String) = if (parent.isEmpty()) name else "$parent/$name"
             fun has(parent: String, name: String) = children(root, parent).any { it.name == name }
             when {
-                kind == "REPLACED" && has(toParent, staged) ->
-                    if (has(toParent, toName)) DocumentsContract.deleteDocument(resolver, docUri(root, rel(toParent, staged)))
-                    else DocumentsContract.renameDocument(resolver, docUri(root, rel(toParent, staged)), toName)
+                kind == "REPLACED" && has(toParent, staged) -> {
+                    val now = if (has(toParent, toName)) query(root, rel(toParent, toName)) else null
+                    val source = if (f.size == 11) Entry(nameOf(f[7]), f[8].toBoolean(), f[9].toLong(), f[10].toLong()) else null
+                    // the original goes only when the document took its name: it left its place, and is there
+                    val committed = now != null && source != null && query(root, f[7]) == null && sameDocument(now, source)
+                    when {
+                        now == null -> DocumentsContract.renameDocument(resolver, docUri(root, rel(toParent, staged)), toName)
+                        committed -> DocumentsContract.deleteDocument(resolver, docUri(root, rel(toParent, staged)))
+                        else -> keepReplaced(root, toParent, staged, toName)
+                    }
+                }
                 kind == "MOVING" && has(toParent, staged) ->
                     if (!has(toParent, toName)) DocumentsContract.renameDocument(resolver, docUri(root, rel(toParent, staged)), toName)
                     else DocumentsContract.moveDocument(resolver, docUri(root, rel(toParent, staged)), docUri(root, toParent), docUri(root, fromParent))
@@ -877,6 +963,22 @@ class PhoneFolderBridge private constructor(
             Log.i(TAG, "phone folder: finished a rename left from before ($kind $staged)")
             settle(line)
         }
+    }
+
+    /** A destination set aside whose rename cannot be told to have finished: kept on the phone under a free name. */
+    private fun keepReplaced(root: Root, parent: String, staged: String, name: String) {
+        val dot = name.lastIndexOf('.').takeIf { it > 0 } ?: name.length
+        val names = children(root, parent).map { it.name }.toHashSet()
+        var n = 1
+        var free: String
+        do {
+            free = name.substring(0, dot) + " (before rename" + (if (n > 1) " $n" else "") + ")" + name.substring(dot)
+            n++
+        } while (free in names)
+        val rel = if (parent.isEmpty()) staged else "$parent/$staged"
+        val kept = DocumentsContract.renameDocument(resolver, docUri(root, rel), free)
+        Log.w(TAG, "phone folder: a rename to $name was cut short; the file it would have replaced is kept as $free")
+        if (kept != null) notice(root, if (parent.isEmpty()) name else "$parent/$name", if (parent.isEmpty()) free else "$parent/$free")
     }
 
     private fun settleLine(line: String) = synchronized(journalFile) {
@@ -905,13 +1007,52 @@ class PhoneFolderBridge private constructor(
         private const val DIR_MODE = 0b1_101_000_000
         private const val OPEN_DIR_MODE = 0b111_000_000
         private const val RESCUE_TICK_MS = 500L
+        private const val KEPT_FDS = 256
 
-        /** Starts serving the folders the user chose, or null when there are none. */
+        private fun placeholderStat(st: android.system.StructStat) =
+            OsConstants.S_ISREG(st.st_mode) && st.st_mode and 0xfff == 0 && st.st_blocks == 0L
+
+        /** What a program left in or as [file] in a shadow tree: all but folders and placeholders, links not followed. */
+        private fun dataInTree(file: File): List<File> {
+            val st = runCatching { Os.lstat(file.path) }.getOrNull() ?: return emptyList()
+            if (!OsConstants.S_ISDIR(st.st_mode)) return if (placeholderStat(st)) emptyList() else listOf(file)
+            return (file.listFiles() ?: emptyArray()).flatMap { dataInTree(it) }
+        }
+
+        /**
+         * Moves [file] of the shadow tree [tree] into Linux's home, where the user can find it, and tells them.
+         * Its folder must be open for the change.
+         */
+        private fun moveToRecovery(context: Context, tree: File, folderName: String, file: File): Boolean {
+            if (runCatching { Os.lstat(file.path) }.isFailure) return true
+            val rootfs = com.droiddeck.launcher.runtime.LinuxRuntime.rootDir(context)
+            val rel = file.path.removePrefix(tree.path + "/")
+            val folder = File(rootfs, "root/Phone folder recovery/$folderName")
+            var target = File(folder, rel)
+            var n = 2
+            while (target.exists()) target = File(folder, "$rel (${n++})")
+            target.parentFile?.mkdirs()
+            if (file.isDirectory) file.walkTopDown().filter { it.isDirectory }.forEach { runCatching { Os.chmod(it.path, OPEN_DIR_MODE) } }
+            val moved = file.renameTo(target)
+            if (moved) {
+                Log.w(TAG, "phone folder: $rel could not be put on the phone; kept in $target")
+                PhoneFolderNotice.kept(context, folderName, rel, "/" + target.relativeTo(rootfs).path)
+            } else {
+                Log.w(TAG, "phone folder: $rel could not be put on the phone, nor moved to $target")
+            }
+            return moved
+        }
+
         // one bridge changes the shadow trees at a time: a stopping session's may not be closed yet
         private var running: PhoneFolderBridge? = null
 
-        fun start(context: Context, folders: List<PhoneFolders.Folder>): Pair<PhoneFolderBridge, List<Mount>>? = synchronized(this) {
-            if (folders.isEmpty()) return null
+        /**
+         * Starts serving the folders the user chose, or null when there are none. [current] says whether the
+         * session starting it is still the one running: a startup that was cancelled leaves the bridge of the
+         * session that took its place as it is.
+         */
+        fun start(context: Context, folders: List<PhoneFolders.Folder>, current: () -> Boolean): Pair<PhoneFolderBridge, List<Mount>>? = synchronized(this) {
+            if (folders.isEmpty() || !current()) return null
             running?.let { old ->
                 old.close()
                 // what it is changing in the trees is finished first
@@ -935,10 +1076,17 @@ class PhoneFolderBridge private constructor(
                 while (!names.add(name)) name = "${folder.name} (${n++})"
                 mounts += Mount(root.shadow, "/root/Storage/$name")
             }
+            // the folders' names, for what programs left in the trees of folders no longer chosen
+            val namesFile = File(base.parentFile, "phonefolders.names")
+            val oldNames = runCatching { namesFile.readLines() }.getOrDefault(emptyList())
+                .mapNotNull { line -> line.split('\t', limit = 2).takeIf { it.size == 2 }?.let { it[0] to it[1] } }.toMap()
             base.listFiles()?.filter { it.name !in roots }?.forEach { old ->
                 old.walkBottomUp().forEach { if (it.isDirectory) runCatching { Os.chmod(it.path, OPEN_DIR_MODE) } }
-                old.deleteRecursively()
+                for (f in dataInTree(old)) moveToRecovery(context, old, oldNames[old.name] ?: old.name, f)
+                if (dataInTree(old).isEmpty()) old.deleteRecursively()
+                else Log.w(TAG, "phone folders: ${old.name} still holds what a program left; kept")
             }
+            runCatching { namesFile.writeText(roots.values.joinToString("") { "${it.key}\t${it.folder.name}\n" }) }
             return runCatching { PhoneFolderBridge(context, base, roots).also { it.start() } }
                 .onFailure { Log.w(TAG, "phone folders: could not start", it) }
                 .getOrNull()?.also { running = it }?.let { it to mounts }
