@@ -16,8 +16,31 @@ spec.loader.exec_module(prepare)
 
 
 class WindowsRuntimePreparationTest(unittest.TestCase):
-    def test_bionic_replayer_is_extracted_from_the_donor(self):
-        self.assertIn('libddfossilize.so', prepare.JNI)
+    def test_fossilize_uses_current_component_instead_of_pinned_donor(self):
+        self.assertNotIn('libddfossilize.so', prepare.JNI)
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            target = 'app/src/main/jniLibs/arm64-v8a/libddfossilize.so'
+            files = {name: name.encode() for name in prepare.components.registry()['fossilize']['outputs']}
+            self.assertIn(target, files)
+            for name, data in files.items():
+                (root / name).parent.mkdir(parents=True, exist_ok=True)
+                (root / name).write_bytes(data)
+            manifest = root / 'app/build/component-records/fossilize.json'
+            manifest.parent.mkdir(parents=True)
+            manifest.write_text(json.dumps(dict(component='fossilize', input_sha256='current',
+                                                outputs={p: hashlib.sha256(b).hexdigest() for p, b in files.items()})))
+            with mock.patch.object(prepare, 'ROOT', root), mock.patch.object(prepare, 'git', return_value=b''), \
+                    mock.patch.object(prepare.components, 'registry', return_value={'fossilize': {'outputs': list(files)}}), \
+                    mock.patch.object(prepare.components, 'identity', return_value='current') as identity:
+                self.assertEqual(prepare.prepared_fossilize(), files)
+                identity.return_value = 'next'
+                with self.assertRaisesRegex(ValueError, 'Fossilize'):
+                    prepare.prepared_fossilize()
+                identity.return_value = 'current'
+                (root / target).write_bytes(b'outdated')
+                with self.assertRaisesRegex(ValueError, 'Fossilize'):
+                    prepare.prepared_fossilize()
 
     def test_archive_paths_cannot_escape_destination(self):
         for name in ('../outside', '/absolute', 'dir/../../outside', 'C:/absolute', 'dir\\outside', '.'):
@@ -76,7 +99,10 @@ class WindowsRuntimePreparationTest(unittest.TestCase):
             root = Path(folder)
             apk = root / 'donor.apk'
             vr_name = 'layer/libVkLayer_droiddeck_vr.so'
+            replay = 'assets/linuxfs/usr/local/bin/droiddeck-fossilize-replay'
+            helper = 'app/src/main/jniLibs/arm64-v8a/libddfossilize.so'
             with ZipFile(apk, 'w') as package:
+                package.writestr(replay, b'old replayer')
                 package.writestr(prepare.VR_PREFIX + vr_name, b'old library')
                 package.writestr(prepare.VR_PREFIX + 'obsolete.so', b'obsolete donor file')
                 package.writestr('assets/linuxfs/unchanged.so', b'unchanged component')
@@ -94,6 +120,8 @@ class WindowsRuntimePreparationTest(unittest.TestCase):
                         'GAMESCOPE_REPO': 'repo', 'GAMESCOPE_TAG': 'tag', 'GAMESCOPE_SHA256': 'hash'})), \
                     mock.patch.object(prepare, 'validate_tracked_assets', return_value={}), \
                     mock.patch.object(prepare, 'prepare_ime', return_value=({}, {})), \
+                    mock.patch.object(prepare, 'prepared_fossilize', return_value={
+                        'app/src/main/' + replay: b'new replayer', helper: b'Android helper'}), \
                     mock.patch.object(prepare, 'git', return_value=b''), \
                     mock.patch.object(prepare.runtime, 'record'), mock.patch.object(prepare.runtime, 'verify'), \
                     mock.patch.object(prepare.vr_build, 'build', return_value=({vr_name: b'new library'}, vr_manifest)) as build:
@@ -105,6 +133,9 @@ class WindowsRuntimePreparationTest(unittest.TestCase):
             import json
             provenance = json.loads((root / 'app/build/windows-runtime-provenance.json').read_text())
             self.assertEqual(provenance['vr_build'], vr_manifest)
+            self.assertEqual((root / 'app/src/main' / replay).read_bytes(), b'new replayer')
+            self.assertEqual((root / helper).read_bytes(), b'Android helper')
+            self.assertIn('Fossilize', provenance['outputs'][helper]['origin'])
             self.assertIn('VR rebuilt', provenance['outputs']['app/src/main/' + prepare.VR_PREFIX + vr_name]['origin'])
 
     def test_invalid_cached_vr_stops_before_reading_or_staging_the_donor(self):
@@ -248,6 +279,7 @@ class WindowsRuntimePreparationTest(unittest.TestCase):
                     mock.patch.object(prepare, 'read_gamescope', return_value=({}, {
                         'GAMESCOPE_REPO': 'repo', 'GAMESCOPE_TAG': 'tag', 'GAMESCOPE_SHA256': 'hash'})), \
                     mock.patch.object(prepare, 'validate_tracked_assets', return_value={}), \
+                    mock.patch.object(prepare, 'prepared_fossilize', return_value={}), \
                     mock.patch.object(prepare, 'prepare_ime',
                                        return_value=(files, {'version': 1, 'files': {}})), \
                     mock.patch.object(prepare, 'git', return_value=b''), \
@@ -280,6 +312,7 @@ class WindowsRuntimePreparationTest(unittest.TestCase):
                     mock.patch.object(prepare, 'read_gamescope', return_value=({}, {
                         'GAMESCOPE_REPO': 'repo', 'GAMESCOPE_TAG': 'tag', 'GAMESCOPE_SHA256': 'hash'})), \
                     mock.patch.object(prepare, 'validate_tracked_assets', return_value={}), \
+                    mock.patch.object(prepare, 'prepared_fossilize', return_value={}), \
                     mock.patch.object(prepare, 'prepare_ime',
                                       return_value=(files, {'version': 1, 'files': {}})) as prepare_ime, \
                     mock.patch.object(prepare, 'git', return_value=b''), \

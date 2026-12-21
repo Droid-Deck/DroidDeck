@@ -4,7 +4,8 @@ The donor was built from a CI merge, not just the PR head. Only unchanged
 components are reused. Session helpers come from this checkout, libblsession
 must be rebuilt for all three architectures, Gamescope comes from the current
 checksum-pinned release, and the VR components are rebuilt in Docker (or reused
-from a verified build manifest). Store engines are omitted (build with skipRust).
+from a verified build manifest). Use python3 tools/components/prepare.py fossilize
+in WSL first, with the same NDK_VERSION. Store engines are omitted (build with skipRust).
 """
 import argparse
 import hashlib
@@ -27,6 +28,8 @@ import runtime_inputs as runtime
 from check_session_assets import source_assets
 sys.path.insert(0, str(ROOT / 'tools/vr'))
 import build_windows as vr_build
+sys.path.insert(0, str(ROOT / 'tools'))
+from components import prepare as components
 
 
 DONOR_SHA256 = 'b7efef6442f384446bdd1750cec21f0eda61b370bc21d9f55187448e5c256760'
@@ -72,7 +75,7 @@ REBUILT_SHA256 = {
     'x86_64/libblsession.so': 'd0a558fee1ac4d5b898170a96b03e15610d9835e7097425027b8c31728da870a',
     'i386/libblsession.so': '785d8d9bf1fa20d083a7fed65d064c7580684d7065530d95a648e2d32901d2a2',
 }
-JNI = ('libproot.so', 'libproot-loader.so', 'libdirectaudiorelay.so', 'libddfossilize.so')
+JNI = ('libproot.so', 'libproot-loader.so', 'libdirectaudiorelay.so')
 PREPARED = ('pulseaudio.tzst',
             'graphics_driver/adrenotools-turnip25.1.0-quest1.tzst',
             'graphics_driver/adrenotools-turnip26.3.0-a6xx.tzst',
@@ -296,6 +299,26 @@ def validate_tracked_assets(package, llvm_strip):
     return checked
 
 
+def prepared_fossilize():
+    # The pinned donor predates the Android replayer. Keep the Linux binary and its licenses from the same build.
+    record = ROOT / 'app/build/component-records/fossilize.json'
+    if not record.is_file():
+        raise ValueError('Missing Fossilize build. Run python3 tools/components/prepare.py fossilize in WSL.')
+    expected = json.loads(record.read_text())
+    if (expected.get('component') != 'fossilize' or
+            expected.get('input_sha256') != components.identity('fossilize', ROOT)):
+        raise ValueError('Stale Fossilize build. Rebuild with the same NDK_VERSION in WSL.')
+    files = {}
+    for name in components.registry(ROOT)['fossilize']['outputs']:
+        path = checked_output(name)
+        if not path.is_file() or path != ROOT.resolve() / name:
+            raise ValueError('Missing or redirected Fossilize output: ' + name)
+        files[name] = path.read_bytes()
+    if expected.get('outputs') != {p: hashlib.sha256(data).hexdigest() for p, data in files.items()}:
+        raise ValueError('Fossilize files differ from the recorded component')
+    return files
+
+
 def prepare(apk, rebuilt_dir, gamescope, llvm_strip=None, rebuilt_vr=None, vk_include=None, vr_image=vr_build.IMAGE):
     classifications = check_sources()
     if runtime.digest(apk) != DONOR_SHA256:
@@ -316,8 +339,8 @@ def prepare(apk, rebuilt_dir, gamescope, llvm_strip=None, rebuilt_vr=None, vk_in
     ime_files, ime_manifest = prepare_ime(vr_image)
     helpers = source_assets()
     helper_assets = set(helpers.values())
-    plan = {}
-    origins = {}
+    plan = prepared_fossilize()
+    origins = {name: 'locally prepared Fossilize component, inputs and outputs verified' for name in plan}
     with ZipFile(apk) as package:
         names = package.namelist()
         if len(set(names)) != len(names):
@@ -326,6 +349,7 @@ def prepare(apk, rebuilt_dir, gamescope, llvm_strip=None, rebuilt_vr=None, vk_in
         excluded = {'assets/linuxfs/' + name for name in REBUILT}
         excluded.update('assets/linuxfs/' + name for name in gamescope_files)
         excluded.update(helper_assets)
+        excluded.update(name.removeprefix('app/src/main/') for name in plan)
         for name in names:
             if name.endswith('/') or name in excluded or name.startswith(VR_PREFIX):
                 continue
