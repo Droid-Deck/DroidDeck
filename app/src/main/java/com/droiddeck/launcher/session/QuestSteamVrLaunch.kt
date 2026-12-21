@@ -5,6 +5,8 @@ import android.os.SystemClock
 import android.provider.Settings
 import android.util.Log
 import java.io.File
+import java.nio.file.Files
+import java.nio.file.StandardCopyOption
 
 /**
  * On a Quest, SteamVR has to run inside the immersive activity. A launch from Steam's library happens in the
@@ -61,14 +63,23 @@ object QuestSteamVrLaunch {
 
     fun takeRequest(context: Context): Long? {
         if (!QuestExperimental.isSupported()) return null
-        val request = File(context.filesDir, "$DIR/$REQUEST")
-        val claimed = File(request.parentFile, "xr-request.claimed")
-        if (!request.renameTo(claimed)) return null
-        return try {
-            val now = SystemClock.elapsedRealtimeNanos()
-            readClock(claimed)?.takeIf { it in 1..now }
-        } finally {
-            claimed.delete()
+        return claimRequest(File(context.filesDir, DIR))
+    }
+
+    @Synchronized
+    internal fun claimRequest(dir: File): Long? {
+        val request = File(dir, REQUEST)
+        if (!request.isFile) return null
+        val claimed = File(dir, "xr-request-ns")
+        try {
+            Files.move(request.toPath(), claimed.toPath(), StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)
+        } catch (e: java.io.IOException) {
+            Log.w("DroidDeckXR", "Could not claim SteamVR request", e)
+            return null
         }
+        val now = SystemClock.elapsedRealtimeNanos()
+        val stamp = readClock(claimed)?.takeIf { it in 1..now }
+        if (stamp == null) claimed.delete()
+        return stamp
     }
 }

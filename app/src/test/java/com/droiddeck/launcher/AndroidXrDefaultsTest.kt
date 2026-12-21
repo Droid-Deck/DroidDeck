@@ -55,6 +55,23 @@ class AndroidXrDefaultsTest {
         }
     }
 
+    @Test fun claimingTheQuestMailboxKeepsTheLatestPublishedTimestamp() {
+        val dir = Files.createTempDirectory("vr-mailbox").toFile()
+        try {
+            val request = File(dir, "xr-request")
+            val claimed = File(dir, "xr-request-ns")
+            for (stamp in listOf(100L, 200L)) {
+                request.writeText("$stamp\n")
+                assertEquals(stamp, QuestSteamVrLaunch.claimRequest(dir))
+                assertFalse(request.exists())
+                assertEquals(null, QuestSteamVrLaunch.claimRequest(dir))
+                assertEquals(stamp, QuestSteamVrLaunch.readClock(claimed))
+            }
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
+
     @Test fun clockReadsAcceptGuestTimestampsAndRejectOversizedRecords() {
         val file = Files.createTempFile("vr-clock", ".txt").toFile()
         try {

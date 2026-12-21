@@ -60,29 +60,42 @@ object SteamVr {
             !needsCleanup && latest > attempted
     }
 
-    internal fun stopBefore(context: Context, requestedAtNs: Long): Boolean = runCatching {
+    internal inline fun awaitXrStart(start: () -> XrStart): XrStart {
+        while (true) {
+            val result = start()
+            if (result != XrStart.LOCK_TIMEOUT) return result
+        }
+    }
+
+    internal fun stopBefore(context: Context, requestedAtNs: Long, current: () -> Boolean): Boolean = runCatching {
         val session = SessionState.sessionId ?: return false
         stopBefore(requestedAtNs, {
             context.assets.open("linuxfs/usr/local/bin/droiddeck-agent").bufferedReader().use { it.readText() }
-        }) { request ->
+        }, current) { request ->
             if (SessionState.sessionId != session) return false
             AgentGuest.call(context, request, ACTION_TIMEOUT_MS, trusted = true)
         }
     }.getOrDefault(false)
 
-    internal inline fun stopBefore(requestedAtNs: Long, bundledAgent: () -> String, call: (JSONObject) -> JSONObject): Boolean {
+    internal inline fun stopBefore(requestedAtNs: Long, bundledAgent: () -> String, current: () -> Boolean,
+        call: (JSONObject) -> JSONObject): Boolean {
         require(requestedAtNs > 0)
-        val request = JSONObject().put("kind", "vr").put("action", "stop-before").put("requestedAtNs", requestedAtNs)
-        val result = call(request)
+        var request = JSONObject().put("kind", "vr").put("action", "stop-before").put("requestedAtNs", requestedAtNs)
+        var result = call(request)
         val error = result.optJSONObject("error")
         // Either guest file can be stale. Run the APK's ordering checks in the selected helper's environment.
-        if (!result.optBoolean("ok") && error?.optString("code") == "INVALID_REQUEST" &&
-            error.optString("message") == "vr action must be one of status, install, start, stop") {
+        val legacyAgent = !result.optBoolean("ok") && error?.optString("code") == "INVALID_REQUEST" &&
+            error.optString("message") == "vr action must be one of status, install, start, stop"
+        if (legacyAgent) {
             val argv = JSONArray().put("python3").put("-I").put("-")
                 .put("--steamvr-stop-before").put(requestedAtNs.toString())
-            val fallback = JSONObject().put("kind", "exec").put("argv", argv)
+            request = JSONObject().put("kind", "exec").put("argv", argv)
                 .put("stdin", bundledAgent()).put("timeout", 36)
-            return succeeded("stop-before", call(fallback))
+            result = call(request)
+        }
+        while (result.optBoolean("ok") && result.optInt("exitCode", -1) == 76 &&
+            (legacyAgent || result.optBoolean("lockTimedOut")) && current()) {
+            result = call(request)
         }
         return succeeded("stop-before", result)
     }

@@ -271,7 +271,11 @@ class AgentTest(unittest.TestCase):
             older.return_value = True
             with (runtime / "droiddeck-steamvr/start.lock").open("a") as lock:
                 fcntl.flock(lock, fcntl.LOCK_EX)
-                self.assertEqual(75, self.ask(dict(req, timeout=0.1))["exitCode"])
+                busy = self.ask(dict(req, timeout=0.1))
+                self.assertEqual(76, busy["exitCode"])
+                self.assertTrue(busy["lockTimedOut"])
+                with patch.object(agent, "steamvr", return_value=busy):
+                    self.assertEqual(76, agent.main(["--steamvr-stop-before", "123"]))
                 self.assertFalse(stopped.exists())
                 with patch.object(agent.time, "sleep", side_effect=lambda _: fcntl.flock(lock, fcntl.LOCK_UN)):
                     self.assertEqual(0, self.ask(req)["exitCode"])

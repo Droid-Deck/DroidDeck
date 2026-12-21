@@ -319,12 +319,27 @@ class SteamVrHelperTest(unittest.TestCase):
         for stamp in (300, 100, 300, 400):
             self.environment['BOOT_TIME'] = str(stamp)
             self.assertEqual(0, self.timed_action('launch'))
-            if stamp == 300 and not (state / 'claimed').exists():
-                request.rename(state / 'claimed')
+            if stamp == 300 and not (state / 'xr-request-ns').exists():
+                request.rename(state / 'xr-request-ns')
             elif stamp <= 300:
                 self.assertFalse(request.exists())
             else:
                 self.assertEqual(stamp, int(request.read_text()))
+
+    def test_failed_mailbox_publication_does_not_suppress_an_eligible_launch(self):
+        state = self.runtime / 'droiddeck-steamvr'
+        state.mkdir(parents=True)
+        (state / 'quest-immersive').touch()
+        self.executable(self.commands / 'python3', 'echo "$BOOT_TIME"')
+        self.environment['BOOT_TIME'] = '300'
+        self.executable(self.commands / 'mv', 'case "$3" in */xr-request) exit 1 ;; esac\nexec /bin/mv "$@"')
+        self.assertEqual(1, self.timed_action('launch'))
+        self.assertFalse((state / 'xr-request').exists())
+        self.assertFalse((state / 'xr-request-ns').exists())
+        (self.commands / 'mv').unlink()
+        self.environment['BOOT_TIME'] = '200'
+        self.assertEqual(0, self.timed_action('launch'))
+        self.assertEqual('200', (state / 'xr-request').read_text().strip())
 
     def test_idle_quest_rejects_an_older_request_even_with_a_newer_claim(self):
         state = self.runtime / 'droiddeck-steamvr'
@@ -372,6 +387,27 @@ class SteamVrHelperTest(unittest.TestCase):
         self.assertFalse((state / 'active').exists())
         self.assertEqual(0, self.timed_action('start-quest', 'owner', '350', '360'))
         self.assertEqual('owner', (state / 'active').read_text())
+
+    def test_android_xr_waits_for_stop_and_rechecks_for_a_live_server(self):
+        state = self.runtime / 'droiddeck-steamvr'
+        state.mkdir(parents=True)
+        self.signal_start_lock_attempt()
+        for running in (True, False):
+            self.executable(self.commands / 'pgrep', 'exit 1')
+            with (state / 'start.lock').open('w') as lock:
+                fcntl.flock(lock, fcntl.LOCK_EX)
+                launch = subprocess.Popen(['sh', str(self.helper), 'start-android-xr', 'owner', '200'],
+                                          env=self.environment)
+                try:
+                    self.wait_for_start_lock_attempt(launch)
+                    (self.runtime / 'waiting').unlink()
+                    if running:
+                        self.executable(self.commands / 'pgrep', 'echo "$PPID"')
+                finally:
+                    fcntl.flock(lock, fcntl.LOCK_UN)
+                    launch.wait(timeout=8)
+            self.assertEqual(75 if running else 0, launch.returncode)
+            self.assertEqual(not running, (state / 'active').exists())
 
     def test_library_launch_waits_for_a_concurrent_stop(self):
         state = self.runtime / 'droiddeck-steamvr'

@@ -219,8 +219,8 @@ open class AndroidXrActivity : NativeActivity() {
     private fun startSteamVr(retry: Boolean = false) {
         if (!steamVrStarted || retry) {
             steamVrStarted = true
-            val requestedAtNs = launchRequestedAtNs
             Thread({
+                var requestedAtNs = launchRequestedAtNs
                 val owner = java.util.UUID.randomUUID().toString()
                 var cleanup = false
                 try {
@@ -228,9 +228,12 @@ open class AndroidXrActivity : NativeActivity() {
                         if (!closing) leaveXr(getString(R.string.session_graphics_runtime_failed), sessionAlive())
                         return@Thread
                     }
-                    val result = synchronized(steamVrLock) {
-                        if (closing || !sessionAlive()) return@Thread
-                        SteamVr.startAndroidXr(this, owner, requestedAtNs)
+                    val result = SteamVr.awaitXrStart {
+                        synchronized(steamVrLock) {
+                            if (closing || !sessionAlive()) return@Thread
+                            requestedAtNs = launchRequestedAtNs
+                            SteamVr.startAndroidXr(this, owner, requestedAtNs)
+                        }
                     }
                     cleanup = result.needsCleanup
                     if (result != SteamVr.XrStart.STARTED) {
@@ -262,7 +265,7 @@ open class AndroidXrActivity : NativeActivity() {
                     }
                 } finally {
                     if (cleanup) synchronized(steamVrLock) {
-                        if (sessionAlive()) SteamVr.stopAndroidXr(applicationContext, owner, sessionId)
+                        SteamVr.stopAndroidXr(applicationContext, owner, sessionId)
                     }
                 }
             }, "xr-steamvr-start").start()

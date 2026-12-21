@@ -1210,7 +1210,7 @@ def stop_legacy_runtime(helper, requested, timeout):
             except BlockingIOError:
                 remaining = deadline - time.monotonic()
                 if remaining <= 0:
-                    return 75
+                    return None
                 time.sleep(min(0.05, remaining))
         # The legacy launcher touches active before forking, even when vrstartup is not yet visible.
         require_server = False
@@ -1268,6 +1268,8 @@ def steamvr(req):
         probe = subprocess.run(["sh", helper, "lifecycle"], stdin=subprocess.DEVNULL, capture_output=True, timeout=3)
         if action == "stop-before" and probe.returncode == 2:
             code = stop_legacy_runtime(helper, requested, request_timeout(req, 30))
+            if code is None:
+                return {"action": action, "exitCode": 76, "lockTimedOut": True, "output": ""}
             return {"action": action, "exitCode": code, "output": ""}
         supported = (b"ordered-v2",) if xr else (b"ordered-v1", b"ordered-v2")
         if probe.returncode or probe.stdout.strip() not in supported:
@@ -1614,7 +1616,10 @@ def main(argv):
         if len(argv) != 2 or not re.fullmatch(r"[1-9][0-9]{0,18}", argv[1]):
             return 2
         try:
-            return steamvr({"action": "stop-before", "requestedAtNs": int(argv[1])})["exitCode"]
+            result = steamvr({"action": "stop-before", "requestedAtNs": int(argv[1])})
+            if result.get("lockTimedOut"):
+                return 76
+            return result["exitCode"] if result["exitCode"] in (0, 75) else 1
         except (AgentError, OSError, subprocess.TimeoutExpired):
             return 1
     if argv and argv[0] == "--cdp-inspector":

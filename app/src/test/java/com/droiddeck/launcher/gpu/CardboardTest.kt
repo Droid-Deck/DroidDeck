@@ -92,10 +92,16 @@ class CardboardTest {
         val unsupported = JSONObject().put("ok", false).put("error", JSONObject()
             .put("code", "INVALID_REQUEST").put("message", "vr action must be one of status, install, start, stop"))
         val sent = mutableListOf<JSONObject>()
-        assertTrue(SteamVr.stopBefore(123L, { "bundled agent" }) { request ->
+        assertTrue(SteamVr.stopBefore(123L, { "bundled agent" }, { true }) { request ->
             sent += request
-            if (sent.size == 1) unsupported else JSONObject().put("ok", true).put("exitCode", 0)
+            when (sent.size) {
+                1 -> unsupported
+                2 -> JSONObject().put("ok", true).put("exitCode", 76)
+                else -> JSONObject().put("ok", true).put("exitCode", 0)
+            }
         })
+        assertEquals(3, sent.size)
+        assertEquals(sent[1], sent[2])
         assertEquals("stop-before", sent.first().getString("action"))
         assertEquals(123L, sent.first().getLong("requestedAtNs"))
         assertEquals("exec", sent.last().getString("kind"))
@@ -105,11 +111,27 @@ class CardboardTest {
             (0 until argv.length()).map { argv.getString(it) })
         for (error in listOf(JSONObject().put("ok", true).put("exitCode", 75),
             JSONObject().put("ok", false).put("error", JSONObject().put("code", "INVALID_REQUEST")))) {
-            assertFalse(SteamVr.stopBefore(123L, { error("unexpected fallback") }) { request ->
+            assertFalse(SteamVr.stopBefore(123L, { error("unexpected fallback") }, { true }) { request ->
                 assertEquals("vr", request.getString("kind"))
                 error
             })
         }
+    }
+
+    @Test fun menuStopRetriesOnlyLockContentionWithTheOriginalTimestamp() {
+        val busy = JSONObject().put("ok", true).put("exitCode", 76).put("lockTimedOut", true)
+        val done = JSONObject().put("ok", true).put("exitCode", 0)
+        var calls = 0
+        assertTrue(SteamVr.stopBefore(123L, { error("unexpected fallback") }, { true }) { request ->
+            assertEquals(123L, request.getLong("requestedAtNs"))
+            if (++calls <= 2) busy else done
+        })
+        assertEquals(3, calls)
+        assertFalse(SteamVr.stopBefore(123L, { error("unexpected fallback") }, { false }) {
+            assertEquals(4, ++calls)
+            busy
+        })
+        assertEquals(4, calls)
     }
 
     @Test fun steamVrActionsSucceedOnlyWhenTheHelperDid() {

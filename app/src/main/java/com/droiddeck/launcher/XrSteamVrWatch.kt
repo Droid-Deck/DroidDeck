@@ -10,9 +10,10 @@ internal class QuestSteamVrLaunch {
 
     fun publish(latest: () -> Long, start: (Long) -> SteamVr.XrStart): SteamVr.XrStart {
         while (true) {
-            attemptedNs = latest()
-            val result = start(attemptedNs)
-            if (result == SteamVr.XrStart.LOCK_TIMEOUT) continue
+            val result = SteamVr.awaitXrStart {
+                attemptedNs = latest()
+                start(attemptedNs)
+            }
             needsCleanup = needsCleanup || result.needsCleanup
             if (result == SteamVr.XrStart.FAILED || latest() <= attemptedNs) return result
         }

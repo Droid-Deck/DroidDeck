@@ -164,12 +164,12 @@ launch)
         while [ -f "$state/installing" ]; do sleep 1; done
     fi
     if [ -f "$state/quest-immersive" ]; then
-        # Android renames the mailbox on claim, so the last publication must outlive that file.
-        if [ -f "$state/xr-request-ns" ]; then
-            previous=$(cat "$state/xr-request-ns") || exit 1
+        # Android atomically moves a pending request to xr-request-ns when claiming it.
+        for path in "$state/xr-request" "$state/xr-request-ns"; do
+            [ -f "$path" ] || continue
+            previous=$(cat "$path" 2>/dev/null) || { [ ! -e "$path" ] && continue; exit 1; }
             [ "$requested" -gt "$previous" ] || exit 0
-        fi
-        record_time xr-request-ns "$requested" || exit 1
+        done
         record_time xr-request "$requested" || exit 1
         echo "asked DroidDeck to open the Quest's immersive view, which starts SteamVR"
         exit 0
@@ -254,13 +254,10 @@ start|start-quest|start-android-xr)
         *[!0-9]*) exit 2 ;;
     esac
     exec 9>"$state/start.lock"
-    if [ "$1" = start-android-xr ]; then
-        flock -n 9 || exit 75
-        # An existing server can still have the previous APK's clock readers mapped.
-        if alive "$steamvr_processes"; then exit 75; fi
-    elif [ "$1" = start-quest ]; then
-        # Only a lock timeout leaves the consumed library request eligible for another wait.
+    if [ "$1" = start-android-xr ] || [ "$1" = start-quest ]; then
         flock -w 20 -E 76 9 || exit $?
+        # An existing server can still have the previous APK's clock readers mapped.
+        if [ "$1" = start-android-xr ] && alive "$steamvr_processes"; then exit 75; fi
     elif [ "${2:-}" = --wait ]; then
         flock -w 20 9 || { echo "SteamVR remained busy" >&2; exit 75; }
     else
