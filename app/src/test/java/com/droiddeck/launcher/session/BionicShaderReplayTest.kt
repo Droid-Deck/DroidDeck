@@ -115,11 +115,18 @@ class BionicShaderReplayTest {
         assertEquals(cache, removed.caches.single().cacheDir)
         env.writeText("DD_REPLAY_BIONIC=unknown\n")
         assertTrue(scan(false).caches.isEmpty())
+        env.writeText("DD_REPLAY_BIONIC=-\n")
+        val disabled = scan(true)
+        assertTrue(disabled.ready.isEmpty())
+        assertEquals(69632L, disabled.cacheBytes)
+        assertEquals(cache, disabled.caches.single().cacheDir)
         env.writeText("DD_REPLAY_BIONIC=DroidDeck-Bionic-19.1-r1\n")
         assertTrue(archive.delete())
         assertEquals(cache, scan(true).caches.single().cacheDir)
         assertTrue(scan(true).ready.isEmpty())
         env.writeText("DD_REPLAY_BIONIC=-\n")
+        assertEquals(cache, scan(false).caches.single().cacheDir)
+        assertTrue(cache.deleteRecursively())
         assertTrue(scan(false).caches.isEmpty())
     }
 }

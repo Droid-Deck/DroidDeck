@@ -355,9 +355,9 @@ object ShaderPrecompManager {
             val target: Driver
             val cache: File
             if (tool != null) {
-                if (!BIONIC_TOOL.matches(tool)) return@mapNotNull null
+                if (tool != "-" && !BIONIC_TOOL.matches(tool)) return@mapNotNull null
                 cache = BionicShaderReplay.cache(files, dir) ?: return@mapNotNull null
-                if (archives.isNotEmpty() && tool !in androidDrivers) androidDrivers[tool] = resolveBionic(tool)
+                if (tool != "-" && archives.isNotEmpty() && tool !in androidDrivers) androidDrivers[tool] = resolveBionic(tool)
                 val android = androidDrivers[tool]
                 if (android == null || archives.isEmpty()) {
                     if (Files.isDirectory(cache.toPath(), LinkOption.NOFOLLOW_LINKS)) {
