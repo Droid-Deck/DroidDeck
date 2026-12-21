@@ -1394,7 +1394,9 @@ struct DeckImu {
   uint32_t latency;
   uint32_t remote_imu_mode;
   uint32_t remote_imu_pid;
+  int32_t report_signal;
 };
+static_assert(offsetof(DeckImu, report_signal) == 60, "DeckImu::report_signal matches FakeInputWriter");
 static_assert(offsetof(DeckImu, pad_type) == FAKE_INPUT_RING_PAD_TYPE_OFFSET,
                 "DeckImu::pad_type matches FakeInputWriter and the ring reader");
 static_assert(offsetof(DeckImu, latency) == 48, "DeckImu::latency matches FakeInputWriter");
@@ -1473,10 +1475,14 @@ static const uint8_t kTritonReportDescriptor[] = {
     0x85, 0x84, 0x09, 0x08, 0x95, 0x08, 0x91, 0x02, 0x85, 0x85, 0x09, 0x09, 0x95, 0x03, 0x91, 0x02,
     0x85, 0x01, 0x09, 0x0a, 0x95, 0x3f, 0xb1, 0x02, 0xc0};
 
+static const DeckImu *deck_imu(const DeckHidraw &deck) {
+  if (deck.mapping_size < FAKE_INPUT_RING_SIZE + DECK_IMU_BLOCK_SIZE) return nullptr;
+  return reinterpret_cast<const DeckImu *>(reinterpret_cast<const uint8_t *>(deck.ring) + FAKE_INPUT_RING_SIZE);
+}
+
 __attribute__((visibility("hidden"))) static bool read_deck_extras(const DeckHidraw &deck, DeckExtras &out) {
-  if (deck.mapping_size < FAKE_INPUT_RING_SIZE + DECK_IMU_BLOCK_SIZE) return false;
-  const auto *imu = reinterpret_cast<const DeckImu *>(reinterpret_cast<const uint8_t *>(deck.ring) +
-                                                      FAKE_INPUT_RING_SIZE);
+  const auto *imu = deck_imu(deck);
+  if (!imu) return false;
   for (int attempt = 0; attempt < 4; attempt++) {
     uint64_t seq = __atomic_load_n(&imu->seq, __ATOMIC_ACQUIRE);
     if (seq & 1) continue;
@@ -1687,6 +1693,15 @@ struct QuietReports {
   }
 };
 
+static bool wait_quiet_report(const DeckImu *imu, int32_t signal, const QuietReports &quiet) {
+  if (signal <= 0) return false;
+  auto elapsed = monotonic_us() - quiet.sent_us;
+  if (elapsed >= QuietReports::KEEPALIVE_US) return true;
+  timespec wait{0, static_cast<long>(QuietReports::KEEPALIVE_US - elapsed) * 1000L};
+  return syscall(SYS_futex, &imu->report_signal, FUTEX_WAIT, signal, &wait, nullptr, 0) == 0 ||
+         errno == EAGAIN || errno == ETIMEDOUT || errno == EINTR;
+}
+
 __attribute__((visibility("hidden"))) static bool zero_bytes(const uint8_t *at, size_t size) {
   for (size_t i = 0; i < size; i++)
     if (at[i]) return false;
@@ -1864,7 +1879,11 @@ __attribute__((visibility("hidden"))) static void *deck_report_thread(void *arg)
   DeckExtras extras;
   // Gyro at 16.4 counts per degree/s; motion runs through the unused quaternion bytes.
   QuietReports quiet(8, 24, 30, 44, 16);
-  while (live_pad_type() == PAD_TYPE_DECK) {
+  const auto *imu = deck_imu(*self);
+  for (;;) {
+    // Read before the controls so a change between sampling and FUTEX_WAIT cannot be missed.
+    int32_t signal = imu ? __atomic_load_n(&imu->report_signal, __ATOMIC_ACQUIRE) : 0;
+    if (live_pad_type() != PAD_TYPE_DECK) break;
     bool fresh = read_snapshot(self->ring, snap);
     if (fresh && snap.generation == ring_generation(self->ring)) {
       buttons = snap.buttons;
@@ -1874,6 +1893,7 @@ __attribute__((visibility("hidden"))) static void *deck_report_thread(void *arg)
     uint8_t report[DECK_REPORT_BYTES];
     build_deck_report(report, packet + 1, buttons, axes, extras);
     if (quiet.skip(report, sizeof(report), deck_report_at_rest(report), monotonic_us())) {
+      if (fresh && wait_quiet_report(imu, signal, quiet)) continue;
       report_wait(self->ring, fresh, snap.write_seq, controller_report_interval_us(DECK_REPORT_INTERVAL_US));
       continue;
     }
