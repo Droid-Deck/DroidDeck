@@ -436,8 +436,9 @@ static i64 with_execve(const struct gosys_hdr *h, u32 *held, i64 a0, i64 a1, i64
 // come from DDNATV_PHONE_BRIDGE (<socket>|<shadow dir>|<guest path>=<tree>...), read from
 // /proc/self/environ the first time a call needs them.
 
-#define PH_MAX_MOUNTS 40u
-#define PH_GUEST_MAX 256u
+#define PH_MAX_MOUNTS 40u  // 20 folders, each at its Android path and in /root/Storage (PhoneFolders.MAX_FOLDERS)
+#define PH_GUEST_MAX 256u  // PhoneFolders.MAX_PATH_BYTES keeps both of a folder's paths shorter
+#define PH_FDS 32u
 #define PH_KEY_MAX 20u
 #define PH_LISTED 64u
 #define PH_TMP SLOT_ENV           // 4K
@@ -452,6 +453,10 @@ static i64 with_execve(const struct gosys_hdr *h, u32 *held, i64 a0, i64 a1, i64
 #define E_INVAL 22
 #define E_ROFS 30
 #define E_NAMETOOLONG 36
+#define E_NOSYS 38
+#define AT_EMPTY_PATH_ 0x1000
+#define UTIME_NOW_ ((1l << 30) - 1)
+#define UTIME_OMIT_ ((1l << 30) - 2)
 #define O_ACCMODE_ 3
 #define O_CREAT_ 0100
 #define O_EXCL_ 0200
@@ -473,8 +478,11 @@ struct ph_mount {
     char key[PH_KEY_MAX];
 };
 
+// A file the app opened, as the kernel describes it and as its shadow does (hook/phonefolders.c phone_note_fd)
+struct ph_fd { i64 fd; u64 real_dev, real_ino, shadow_dev, shadow_ino; };
+
 struct ph_state {
-    u32 known;  // 0: not read yet, 1: no folders, 2: read
+    u32 known;  // 0: not read yet, 3: being read, 1: no folders, 2: read
     u32 sock_len, base_len, n;
     char sock[64];
     char base[512];
@@ -483,6 +491,8 @@ struct ph_state {
     struct ph_mount mounts[PH_MAX_MOUNTS];
     u64 listed_hash[PH_LISTED];
     u64 listed_at[PH_LISTED];
+    u32 fds_lock, fds_used;
+    struct ph_fd fds[PH_FDS];
 };
 
 _Static_assert(GOSYS_PHONE_OFF + sizeof(struct ph_state) <= GOSYS_STATE_SIZE, "the phone folders fit the state area");
@@ -514,11 +524,15 @@ static void ph_parse(struct ph_state *st, const char *v, u64 len) {
     st->base_len = (u32)(i - b);
     while (i < len && st->n < PH_MAX_MOUNTS) {
         u64 g = ++i;
-        while (i < len && v[i] != '=' && v[i] != '|') i++;
-        if (i >= len || v[i] != '=') break;
-        u64 gl = i - g;
-        u64 k = ++i;
-        while (i < len && v[i] != '|') i++;
+        // <guest path>=<tree>: the tree's name is hex, the path may hold '=' itself
+        u64 eq = len;
+        while (i < len && v[i] != '|') {
+            if (v[i] == '=') eq = i;
+            i++;
+        }
+        if (eq == len || eq < g) continue;
+        u64 gl = eq - g;
+        u64 k = eq + 1;
         u64 kl = i - k;
         if (gl == 0 || gl >= PH_GUEST_MAX || kl == 0 || kl >= PH_KEY_MAX) continue;
         struct ph_mount *m = &st->mounts[st->n++];
@@ -535,8 +549,16 @@ static void ph_parse(struct ph_state *st, const char *v, u64 len) {
 static struct ph_state *ph_get(const struct gosys_hdr *h, char *buf) {
     struct ph_state *st = ph(h);
     u32 known = __atomic_load_n(&st->known, __ATOMIC_ACQUIRE);
-    if (known == 1) return 0;
-    if (known == 2) return st;
+    for (;;) {
+        if (known == 1) return 0;
+        if (known == 2) return st;
+        // one thread reads the environment; the others wait for what it publishes
+        if (known == 0 && __atomic_compare_exchange_n(&st->known, &known, 3u, 0, __ATOMIC_ACQUIRE, __ATOMIC_ACQUIRE)) break;
+        if (known == 3) {
+            sc(NR_SCHED_YIELD, 0, 0, 0, 0, 0, 0);
+            known = __atomic_load_n(&st->known, __ATOMIC_ACQUIRE);
+        }
+    }
     // Read in pieces: an environment can be larger than buf, and the variable is often at its end
     static const char key[] = "DDNATV_PHONE_BRIDGE=";
     const u64 cap = 16383;
@@ -553,8 +575,7 @@ static struct ph_state *ph_get(const struct gosys_hdr *h, char *buf) {
             while (e < have_bytes && buf[e]) e++;
             if (e == have_bytes && !eof) break;  // an entry that goes on in the next piece
             if (e - i > sizeof(key) - 1 && starts_with(buf + i, key)) {
-                if (__atomic_load_n(&st->known, __ATOMIC_ACQUIRE) == 0 && st->base_len == 0)
-                    ph_parse(st, buf + i + sizeof(key) - 1, e - i - (sizeof(key) - 1));
+                ph_parse(st, buf + i + sizeof(key) - 1, e - i - (sizeof(key) - 1));
                 done = 1;
                 break;
             }
@@ -648,10 +669,38 @@ static u64 ph_put_path(const struct ph_state *st, char *line, u64 n, const char 
     return n + l;
 }
 
-// The absolute path of `path` relative to dirfd into out (4K), or 0
+// Absolute path `p` without "." and ".." components or repeated slashes, in place (hook/phonefolders.c phone_clean)
+static void ph_clean(char *p) {
+    u64 r = 0, w = 0;
+    while (p[r]) {
+        while (p[r] == '/') r++;
+        u64 start = r;
+        while (p[r] && p[r] != '/') r++;
+        u64 len = r - start;
+        if (len == 0 || (len == 1 && p[start] == '.')) continue;
+        if (len == 2 && p[start] == '.' && p[start + 1] == '.') {
+            while (w > 0 && p[w - 1] != '/') w--;
+            if (w > 0) w--;
+            continue;
+        }
+        p[w++] = '/';
+        mmove_down(p + w, p + start, len);
+        w += len;
+    }
+    if (w == 0) p[w++] = '/';
+    p[w] = '\0';
+}
+
+// The absolute path of `path` relative to dirfd (the file dirfd for ""), made plain, into out (4K), or 0
 static const char *ph_at(i64 dirfd, const char *path, char *out) {
     if (!path) return 0;
-    if (path[0] == '/') return path;
+    if (path[0] == '/') {
+        u64 pl = slen(path);
+        if (pl >= 4096) return 0;
+        mcopy(out, path, pl + 1);
+        ph_clean(out);
+        return out;
+    }
     char link[40];
     if (dirfd == AT_FDCWD) {
         mcopy(link, "/proc/self/cwd", 15);
@@ -667,6 +716,7 @@ static const char *ph_at(i64 dirfd, const char *path, char *out) {
     if (n + 1 + pl + 1 > 4096) return 0;
     if (pl && n > 1) out[n++] = '/';
     mcopy(out + n, path, pl + 1);
+    ph_clean(out);
     return out;
 }
 
@@ -784,6 +834,68 @@ static void ph_fix_mode(u32 *mode) {
     else if ((*mode & S_IFMT_) == S_IFREG_ && (*mode & 07777) == 0) *mode = S_IFREG_ | 0644;
 }
 
+static void ph_lock(struct ph_state *st) {
+    while (__atomic_exchange_n(&st->fds_lock, 1u, __ATOMIC_ACQUIRE)) sc(NR_SCHED_YIELD, 0, 0, 0, 0, 0, 0);
+}
+
+static void ph_unlock(struct ph_state *st) { __atomic_store_n(&st->fds_lock, 0u, __ATOMIC_RELEASE); }
+
+static int ph_fd_live(const struct ph_fd *f) {
+    u64 sb[16];
+    return sc(NR_FSTAT, f->fd, (i64)sb, 0, 0, 0, 0) == 0 && sb[0] == f->real_dev && sb[1] == f->real_ino;
+}
+
+// stat() of the shadow and fstat() of the file the app sent must agree, as in hook/phonefolders.c
+static void ph_note_fd(struct ph_state *st, i64 fd, const char *host) {
+    u64 real[16], shadow[16];
+    if (sc(NR_FSTAT, fd, (i64)real, 0, 0, 0, 0) != 0 || sc(NR_NEWFSTATAT, AT_FDCWD, (i64)host, (i64)shadow, 0, 0, 0) != 0) return;
+    ph_lock(st);
+    u32 slot = PH_FDS;
+    for (u32 i = 0; i < st->fds_used && slot == PH_FDS; i++)
+        if (st->fds[i].real_dev == real[0] && st->fds[i].real_ino == real[1]) slot = i;
+    if (slot == PH_FDS && st->fds_used < PH_FDS) slot = st->fds_used++;
+    for (u32 i = 0; i < PH_FDS && slot == PH_FDS; i++)
+        if (!ph_fd_live(&st->fds[i])) slot = i;
+    if (slot < PH_FDS) {
+        struct ph_fd *f = &st->fds[slot];
+        f->fd = fd;
+        f->real_dev = real[0];
+        f->real_ino = real[1];
+        f->shadow_dev = shadow[0];
+        f->shadow_ino = shadow[1];
+    }
+    ph_unlock(st);
+}
+
+// A stat buffer of a file the app opened, given its shadow's identity
+static void ph_present_identity(struct ph_state *st, u64 *sb) {
+    if (!__atomic_load_n(&st->fds_used, __ATOMIC_RELAXED)) return;
+    ph_lock(st);
+    for (u32 i = 0; i < st->fds_used; i++) {
+        if (st->fds[i].real_dev != sb[0] || st->fds[i].real_ino != sb[1]) continue;
+        sb[0] = st->fds[i].shadow_dev;
+        sb[1] = st->fds[i].shadow_ino;
+        break;
+    }
+    ph_unlock(st);
+}
+
+// A change of modes or times in a shadow tree, which the app keeps: 0 for a node that is there, the
+// kernel's error for one that is not, 1 when the call is not one for it (hook/phonefolders.c phone_meta_at)
+static i64 ph_meta(i64 nr, const i64 *a, const char *host) {
+    i64 flags = nr == NR_FCHMODAT ? 0 : a[3];
+    if (flags & ~(i64)(AT_SYMLINK_NOFOLLOW_ | (nr == NR_UTIMENSAT ? AT_EMPTY_PATH_ : 0))) return 1;
+    if (nr == NR_UTIMENSAT && a[2]) {
+        const i64 *ts = (const i64 *)a[2];
+        for (int i = 0; i < 2; i++) {
+            i64 ns = ts[2 * i + 1];
+            if (ns != UTIME_NOW_ && ns != UTIME_OMIT_ && (ns < 0 || ns >= 1000000000l)) return -E_INVAL;
+        }
+    }
+    u64 sb[16];
+    return sc(NR_NEWFSTATAT, AT_FDCWD, (i64)host, (i64)sb, flags & AT_SYMLINK_NOFOLLOW_, 0, 0);
+}
+
 // What a call the kernel refused in a shadow tree becomes: the app does it. `r` is the call's
 // result, a[] its arguments after mapping. Returns r when it is not one for the app.
 static i64 ph_after(struct ph_state *st, char *slot, i64 nr, i64 *a, i64 r) {
@@ -808,6 +920,7 @@ static i64 ph_after(struct ph_state *st, char *slot, i64 nr, i64 *a, i64 r) {
         i64 e = ph_ask(st, line, "OPEN", host, text, &fd, (flags & O_CLOEXEC_) != 0);
         if (e) return -e;
         if (flags & (O_APPEND_ | O_NONBLOCK_)) sc(NR_FCNTL, fd, 4 /* F_SETFL */, flags & (O_APPEND_ | O_NONBLOCK_), 0, 0, 0);
+        ph_note_fd(st, fd, host);
         return fd;
     }
     case NR_MKDIRAT: case NR_UNLINKAT: {
@@ -831,7 +944,7 @@ static i64 ph_after(struct ph_state *st, char *slot, i64 nr, i64 *a, i64 r) {
         return -ph_ask(st, line, "RENAME", from, to, 0, 1);
     }
     case NR_TRUNCATE: {
-        const char *host = (const char *)a[0];
+        const char *host = ph_at(AT_FDCWD, (const char *)a[0], pa);
         if (r == -E_XDEV || !ph_in(st, host)) return r;
         i64 fd;
         i64 e = ph_ask(st, line, "OPEN", host, "1", &fd, 1);
@@ -842,7 +955,9 @@ static i64 ph_after(struct ph_state *st, char *slot, i64 nr, i64 *a, i64 r) {
     }
     case NR_FCHMODAT: case NR_FCHMODAT2: case NR_UTIMENSAT: {
         const char *host = ph_at(a[0], (const char *)a[1], pa);
-        return ph_in(st, host) ? 0 : r;
+        if (!ph_in(st, host)) return r;
+        i64 m = ph_meta(nr, a, host);
+        return m == 1 ? r : m;
     }
     default:
         return r;
@@ -868,20 +983,39 @@ static i64 with_paths(const struct gosys_hdr *h, u32 *held, i64 nr, i64 *a, int 
         const char *shadow = st ? ph_map(st, p, out, SLOT_PATH_CAP) : 0;
         a[i] = (i64)(shadow ? shadow : rw_path(h, p, out, SLOT_PATH_CAP));
     }
+    int in_tree = 0;
     if (st && i1 >= 0 && a[i1]) {
-        const char *first = (const char *)a[i1];
-        const char *host = first[0] == '/' ? first : (i1 == 1 ? ph_at(a[0], first, slot + SLOT_ARGV) : 0);
-        if (ph_in(st, host)) {
+        const char *host = ph_at(i1 == 1 ? a[0] : AT_FDCWD, (const char *)a[i1], slot + SLOT_ARGV);
+        in_tree = ph_in(st, host);
+        int other = (nr == NR_RENAMEAT || nr == NR_RENAMEAT2) && ph_in(st, ph_at(a[2], (const char *)a[3], slot + SLOT_ARGV + 4096));
+        if (in_tree) ph_prepare(st, slot + PH_LINE, slot + PH_TMP, host);
+        if (in_tree && (nr == NR_FCHMODAT || nr == NR_FCHMODAT2 || nr == NR_UTIMENSAT)) {
             // the shadow's modes and times are the app's
-            if (nr == NR_FCHMODAT || nr == NR_FCHMODAT2 || nr == NR_UTIMENSAT) return 0;
-            ph_prepare(st, slot + PH_LINE, slot + PH_TMP, host);
+            i64 m = ph_meta(nr, a, host);
+            if (m != 1) return m;
+        }
+        // What would change a tree goes to the app before the kernel sees it: the app makes the folder it
+        // updates writable for a moment, and the kernel would then change the tree alone (hook/phonefolders.c)
+        int renames = nr == NR_RENAMEAT || nr == NR_RENAMEAT2;
+        if ((in_tree && (renames || nr == NR_MKDIRAT || nr == NR_UNLINKAT || (nr == NR_OPENAT && (a[2] & O_CREAT_)))) || other)
+            return ph_after(st, slot, nr, a, -E_ACCES);
+        if (in_tree && nr == NR_OPENAT2) {
+            // the app opens these files by name, where no resolve restriction can be kept: the caller walks the path
+            const u64 *how = (const u64 *)a[2];
+            if (!how || a[3] < 24) return -E_INVAL;
+            if (how[2]) return -E_NOSYS;
+            i64 b[6] = { a[0], a[1], (i64)how[0], (i64)how[1], 0, 0 };
+            if (b[2] & O_CREAT_) return ph_after(st, slot, NR_OPENAT, b, -E_ACCES);
+            i64 r = sc(NR_OPENAT, b[0], b[1], b[2], b[3], 0, 0);
+            return r < 0 ? ph_after(st, slot, NR_OPENAT, b, r) : r;
         }
     }
     i64 r = sc(nr, a[0], a[1], a[2], a[3], a[4], a[5]);
     if (proc_link && r > 0) r = unmap_prefix(h, (char *)a[2], r, 0);
     if (st && r < 0) r = ph_after(st, slot, nr, a, r);
-    if (st && r == 0 && nr == NR_NEWFSTATAT) ph_fix_mode((u32 *)((char *)a[2] + 16));
-    if (st && r == 0 && nr == NR_STATX && (((u32 *)a[4])[0] & 2u /* STATX_MODE */)) {
+    if (st && r == 0 && nr == NR_NEWFSTATAT) ph_present_identity(st, (u64 *)a[2]);
+    if (in_tree && r == 0 && nr == NR_NEWFSTATAT) ph_fix_mode((u32 *)((char *)a[2] + 16));
+    if (in_tree && r == 0 && nr == NR_STATX && (((u32 *)a[4])[0] & 2u /* STATX_MODE */)) {
         u32 m = ((u16 *)a[4])[14];
         ph_fix_mode(&m);
         ((u16 *)a[4])[14] = (u16)m;
@@ -925,7 +1059,17 @@ static i64 handle(const struct gosys_hdr *h, u32 *held, i64 nr, i64 a0, i64 a1, 
         return with_paths(h, held, nr, a, 2, -1);
     case NR_FSTAT: {
         i64 r = sc(nr, a0, a1, 0, 0, 0, 0);
-        if (r == 0 && __atomic_load_n(&ph(h)->known, __ATOMIC_ACQUIRE) == 2) ph_fix_mode((u32 *)((char *)a1 + 16));
+        struct ph_state *st = ph(h);
+        if (r != 0 || __atomic_load_n(&st->known, __ATOMIC_ACQUIRE) != 2) return r;
+        ph_present_identity(st, (u64 *)a1);
+        u32 *mode = (u32 *)((char *)a1 + 16);
+        u32 shown = *mode;
+        ph_fix_mode(&shown);
+        if (shown != *mode) {
+            // the same modes can be an ordinary file's: only a shadow tree's own are shown otherwise
+            char *slot = take_slot(h, held);
+            if (ph_in(st, ph_at(a0, "", slot + SLOT_ARGV))) *mode = shown;
+        }
         return r;
     }
     case NR_GETCWD: {

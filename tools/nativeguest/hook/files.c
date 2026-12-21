@@ -345,6 +345,10 @@ int open(const char *pathname, int flags, ...) {
     char buf[PATH_MAX];
     const char *target = proc_root_host(pathname, buf, sizeof(buf), !(flags & O_NOFOLLOW), !(flags & O_NOFOLLOW));
     if (!target) target = ((flags & O_NOFOLLOW) ? rewrite_real_path : rewrite_real_path_follow)(pathname, buf, sizeof(buf));
+    if ((flags & O_CREAT) && phone_target_at(AT_FDCWD, target)) {
+        int bridged = phone_open(AT_FDCWD, target, flags, EACCES);
+        if (bridged != -2) return bridged;
+    }
     if (open_needs_mode(flags)) {
         va_list args;
         va_start(args, flags);
@@ -386,6 +390,11 @@ int openat(int dirfd, const char *pathname, int flags, ...) {
     char buf[PATH_MAX];
     const char *target = proc_root_host(pathname, buf, sizeof(buf), !(flags & O_NOFOLLOW), !(flags & O_NOFOLLOW));
     if (!target) target = (pathname && pathname[0] == '/') ? ((flags & O_NOFOLLOW) ? rewrite_real_path : rewrite_real_path_follow)(pathname, buf, sizeof(buf)) : pathname;
+    if (target && target[0] != '/' && g_phone_base_len) phone_prepare_at(dirfd, target);
+    if ((flags & O_CREAT) && phone_target_at(dirfd, target)) {
+        int bridged = phone_open(dirfd, target, flags, EACCES);
+        if (bridged != -2) return bridged;
+    }
     if (open_needs_mode(flags)) {
         va_list args;
         va_start(args, flags);
@@ -397,7 +406,6 @@ int openat(int dirfd, const char *pathname, int flags, ...) {
         forget_proc_root_fd(fd);
         return fd;
     }
-    if (target && target[0] != '/' && g_phone_base_len) phone_prepare_at(dirfd, target);
     int fd = open_or_reopen_memfd(orig_openat(dirfd, target, flags), (pathname && pathname[0] == '/') ? pathname : NULL, flags);
     if (fd < 0) { int bridged = phone_open(dirfd, target, flags, errno); if (bridged != -2) return bridged; }
     remember_proc_root_fd(fd, pathname);
@@ -488,6 +496,16 @@ int openat2(int dirfd, const char *pathname, struct ddnatv_open_how *how, size_t
     }
     char buf[PATH_MAX];
     const char *target = (pathname[0] == '/') ? rewrite_path(pathname, buf, sizeof(buf)) : pathname;
+    if (how && phone_target_at(dirfd, target)) {
+        // the app opens a chosen folder's files by name, where no resolve restriction can be kept: the caller walks the path itself
+        if (how->resolve) {
+            errno = ENOSYS;
+            return -1;
+        }
+        int phone_flags = (int)(how->flags & 0xffffffffu);
+        if (open_needs_mode(phone_flags)) return openat(dirfd, target, phone_flags, (mode_t)(how->mode & 07777u));
+        return openat(dirfd, target, phone_flags);
+    }
     if (orig_openat2) {
         int ret = orig_openat2(dirfd, target, how, usize);
         if (ret >= 0 || errno != ENOSYS) return openat2_or_reopen_memfd(ret, pathname, how);
@@ -565,10 +583,12 @@ FILE *fopen(const char *pathname, const char *mode) {
     }
     char buf[PATH_MAX];
     const char *target = rewrite_real_path_follow(pathname, buf, sizeof(buf));
-    FILE *f = orig_fopen(target, mode);
-    int flags = (!f && mode) ? phone_fopen_flags(mode) : -1;
+    int flags = mode ? phone_fopen_flags(mode) : -1;
+    int routed = flags >= 0 && (flags & O_CREAT) && phone_target_at(AT_FDCWD, target);
+    FILE *f = routed ? NULL : orig_fopen(target, mode);
+    if (f) flags = -1;
     if (flags >= 0) {
-        int fd = phone_open(AT_FDCWD, target, flags, errno);
+        int fd = phone_open(AT_FDCWD, target, flags, routed ? EACCES : errno);
         if (fd >= 0) {
             f = fdopen(fd, mode);
             if (!f) { int e = errno; close(fd); errno = e; }
@@ -781,7 +801,7 @@ int stat(const char *pathname, struct stat *statbuf) {
         const char *retry = usrmerge_retry_path(target, alt, sizeof(alt));
         if (retry) ret = orig_stat(retry, statbuf);
     }
-    if (ret == 0) apply_stat_emulation(statbuf);
+    if (ret == 0) apply_stat_emulation(statbuf, AT_FDCWD, target);
     return ret;
 }
 
@@ -813,7 +833,7 @@ int lstat(const char *pathname, struct stat *statbuf) {
             }
         }
     }
-    if (ret == 0) apply_stat_emulation(statbuf);
+    if (ret == 0) apply_stat_emulation(statbuf, AT_FDCWD, target);
     return ret;
 }
 
@@ -848,7 +868,7 @@ int fstatat(int dirfd, const char *pathname, struct stat *statbuf, int flags) {
             }
         }
     }
-    if (ret == 0) apply_stat_emulation(statbuf);
+    if (ret == 0) apply_stat_emulation(statbuf, dirfd, target);
     return ret;
 }
 
@@ -857,7 +877,7 @@ int fstat(int fd, struct stat *statbuf) {
     static int (*orig_fstat)(int, struct stat *) = NULL;
     if (!orig_fstat) orig_fstat = (int (*)(int, struct stat *))dlsym(RTLD_NEXT, "fstat");
     int ret = orig_fstat ? orig_fstat(fd, statbuf) : -1;
-    if (ret == 0) apply_stat_emulation(statbuf);
+    if (ret == 0) apply_stat_emulation(statbuf, fd, NULL);
     return ret;
 }
 
@@ -869,8 +889,9 @@ int __xstat(int ver, const char *pathname, struct stat *statbuf) {
     if (!orig___xstat) orig___xstat = (int (*)(int, const char *, struct stat *))dlsym(RTLD_NEXT, "__xstat");
     if (!orig___xstat) return stat(pathname, statbuf);
     char buf[PATH_MAX];
-    int ret = orig___xstat(ver, rewrite_path_follow(pathname, buf, sizeof(buf)), statbuf);
-    if (ret == 0) apply_stat_emulation(statbuf);
+    const char *target = rewrite_path_follow(pathname, buf, sizeof(buf));
+    int ret = orig___xstat(ver, target, statbuf);
+    if (ret == 0) apply_stat_emulation(statbuf, AT_FDCWD, target);
     return ret;
 }
 
@@ -879,8 +900,9 @@ int __xstat64(int ver, const char *pathname, struct stat64 *statbuf) {
     if (!orig___xstat64) orig___xstat64 = (int (*)(int, const char *, struct stat64 *))dlsym(RTLD_NEXT, "__xstat64");
     if (!orig___xstat64) return stat(pathname, (struct stat *)statbuf);
     char buf[PATH_MAX];
-    int ret = orig___xstat64(ver, rewrite_path_follow(pathname, buf, sizeof(buf)), statbuf);
-    if (ret == 0) apply_stat_emulation((struct stat *)statbuf);
+    const char *target = rewrite_path_follow(pathname, buf, sizeof(buf));
+    int ret = orig___xstat64(ver, target, statbuf);
+    if (ret == 0) apply_stat_emulation((struct stat *)statbuf, AT_FDCWD, target);
     return ret;
 }
 
@@ -889,8 +911,9 @@ int __lxstat(int ver, const char *pathname, struct stat *statbuf) {
     if (!orig___lxstat) orig___lxstat = (int (*)(int, const char *, struct stat *))dlsym(RTLD_NEXT, "__lxstat");
     if (!orig___lxstat) return lstat(pathname, statbuf);
     char buf[PATH_MAX];
-    int ret = orig___lxstat(ver, rewrite_path(pathname, buf, sizeof(buf)), statbuf);
-    if (ret == 0) apply_stat_emulation(statbuf);
+    const char *target = rewrite_path(pathname, buf, sizeof(buf));
+    int ret = orig___lxstat(ver, target, statbuf);
+    if (ret == 0) apply_stat_emulation(statbuf, AT_FDCWD, target);
     return ret;
 }
 
@@ -899,8 +922,9 @@ int __lxstat64(int ver, const char *pathname, struct stat64 *statbuf) {
     if (!orig___lxstat64) orig___lxstat64 = (int (*)(int, const char *, struct stat64 *))dlsym(RTLD_NEXT, "__lxstat64");
     if (!orig___lxstat64) return lstat(pathname, (struct stat *)statbuf);
     char buf[PATH_MAX];
-    int ret = orig___lxstat64(ver, rewrite_path(pathname, buf, sizeof(buf)), statbuf);
-    if (ret == 0) apply_stat_emulation((struct stat *)statbuf);
+    const char *target = rewrite_path(pathname, buf, sizeof(buf));
+    int ret = orig___lxstat64(ver, target, statbuf);
+    if (ret == 0) apply_stat_emulation((struct stat *)statbuf, AT_FDCWD, target);
     return ret;
 }
 
@@ -909,7 +933,7 @@ int __fxstat(int ver, int fd, struct stat *statbuf) {
     if (!orig___fxstat) orig___fxstat = (int (*)(int, int, struct stat *))dlsym(RTLD_NEXT, "__fxstat");
     if (!orig___fxstat) return fstat(fd, statbuf);
     int ret = orig___fxstat(ver, fd, statbuf);
-    if (ret == 0) apply_stat_emulation(statbuf);
+    if (ret == 0) apply_stat_emulation(statbuf, fd, NULL);
     return ret;
 }
 
@@ -918,7 +942,7 @@ int __fxstat64(int ver, int fd, struct stat64 *statbuf) {
     if (!orig___fxstat64) orig___fxstat64 = (int (*)(int, int, struct stat64 *))dlsym(RTLD_NEXT, "__fxstat64");
     if (!orig___fxstat64) return fstat(fd, (struct stat *)statbuf);
     int ret = orig___fxstat64(ver, fd, statbuf);
-    if (ret == 0) apply_stat_emulation((struct stat *)statbuf);
+    if (ret == 0) apply_stat_emulation((struct stat *)statbuf, fd, NULL);
     return ret;
 }
 
@@ -930,7 +954,7 @@ int __fxstatat(int ver, int dirfd, const char *pathname, struct stat *statbuf, i
     char buf[PATH_MAX];
     const char *target = (pathname && pathname[0] == '/') ? ((flags & AT_SYMLINK_NOFOLLOW) ? rewrite_path : rewrite_path_follow)(pathname, buf, sizeof(buf)) : pathname;
     int ret = orig___fxstatat(ver, dirfd, target, statbuf, flags);
-    if (ret == 0) apply_stat_emulation(statbuf);
+    if (ret == 0) apply_stat_emulation(statbuf, dirfd, target);
     return ret;
 }
 
@@ -942,7 +966,7 @@ int __fxstatat64(int ver, int dirfd, const char *pathname, struct stat64 *statbu
     char buf[PATH_MAX];
     const char *target = (pathname && pathname[0] == '/') ? ((flags & AT_SYMLINK_NOFOLLOW) ? rewrite_path : rewrite_path_follow)(pathname, buf, sizeof(buf)) : pathname;
     int ret = orig___fxstatat64(ver, dirfd, target, statbuf, flags);
-    if (ret == 0) apply_stat_emulation((struct stat *)statbuf);
+    if (ret == 0) apply_stat_emulation((struct stat *)statbuf, dirfd, target);
     return ret;
 }
 
@@ -969,7 +993,7 @@ int statx(int dirfd, const char *pathname, int flags, unsigned int mask, struct 
     }
     if (ret == 0 && statxbuf && (statxbuf->stx_mask & STATX_MODE)) {
         mode_t m = statxbuf->stx_mode;
-        phone_present_mode(makedev(statxbuf->stx_dev_major, statxbuf->stx_dev_minor), &m);
+        phone_present_mode(makedev(statxbuf->stx_dev_major, statxbuf->stx_dev_minor), &m, dirfd, target);
         statxbuf->stx_mode = (uint16_t)m;
     }
     if (ret == 0 && statxbuf && hardlinks_maybe_any()) {

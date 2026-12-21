@@ -19,7 +19,7 @@ static dev_t g_phone_dev;
 static char g_phone_kbase[PATH_MAX];
 static size_t g_phone_kbase_len;
 static int g_phone_loaded;
-static char g_phone_env[8192];
+static char *g_phone_env;
 
 static void phone_load(void) {
     if (__atomic_load_n(&g_phone_loaded, __ATOMIC_ACQUIRE)) return;
@@ -36,7 +36,7 @@ static void phone_load(void) {
             memcpy(g_phone_sock, v, g_phone_sock_len);
             g_phone_sock[g_phone_sock_len] = '\0';
             g_phone_base_len = base_len;
-            if (strlen(v) < sizeof(g_phone_env)) ddnatv_copy_cstr(g_phone_env, sizeof(g_phone_env), v);
+            g_phone_env = strdup(v);
             int fd = (int)call_orig_syscall(SYS_openat, (unsigned long)AT_FDCWD, (unsigned long)g_phone_base, O_PATH | O_CLOEXEC, 0, 0, 0);
             if (fd >= 0) {
                 char link[64];
@@ -81,9 +81,16 @@ static const char *phone_app_path(const char *host, char *out, size_t size) {
 // Files the app opened for this process, as the kernel describes them and as their shadow does:
 // stat() of the path and fstat() of the file must agree, or cp and others think the file was replaced.
 #define PHONE_FDS 256
-static struct { dev_t real_dev, shadow_dev; ino_t real_ino, shadow_ino; } g_phone_fds[PHONE_FDS];
+static struct { int fd; dev_t real_dev, shadow_dev; ino_t real_ino, shadow_ino; } g_phone_fds[PHONE_FDS];
 static int g_phone_fds_used;
 static pthread_mutex_t g_phone_fds_lock = PTHREAD_MUTEX_INITIALIZER;
+
+// Whether the file of slot i is still open where it was noted: only then is its identity kept
+static int phone_fd_live(int i) {
+    struct stat st;
+    return call_orig_syscall(SYS_fstat, (unsigned long)g_phone_fds[i].fd, (unsigned long)&st, 0, 0, 0, 0) == 0 &&
+           st.st_dev == g_phone_fds[i].real_dev && st.st_ino == g_phone_fds[i].real_ino;
+}
 
 static void phone_note_fd(int fd, const char *host) {
     struct stat real, shadow;
@@ -93,7 +100,14 @@ static void phone_note_fd(int fd, const char *host) {
     int slot = -1;
     for (int i = 0; i < g_phone_fds_used; i++)
         if (g_phone_fds[i].real_dev == real.st_dev && g_phone_fds[i].real_ino == real.st_ino) { slot = i; break; }
-    if (slot < 0) slot = g_phone_fds_used < PHONE_FDS ? g_phone_fds_used++ : (int)(real.st_ino % PHONE_FDS);
+    if (slot < 0 && g_phone_fds_used < PHONE_FDS) slot = g_phone_fds_used++;
+    for (int i = 0; slot < 0 && i < PHONE_FDS; i++)
+        if (!phone_fd_live(i)) slot = i;
+    if (slot < 0) {
+        pthread_mutex_unlock(&g_phone_fds_lock);
+        return;
+    }
+    g_phone_fds[slot].fd = fd;
     g_phone_fds[slot].real_dev = real.st_dev;
     g_phone_fds[slot].real_ino = real.st_ino;
     g_phone_fds[slot].shadow_dev = shadow.st_dev;
@@ -125,18 +139,37 @@ static int phone_bridged_fd(int fd) {
     return dev != st.st_dev || ino != st.st_ino;
 }
 
-// The shadow tree's nodes as Linux should see them: writable folders and readable files.
-static void phone_present_mode(dev_t dev, mode_t *mode) {
-    if (!g_phone_base_len || dev != g_phone_dev) return;
-    // a real file the app opened is shown as its shadow (phone_present_identity), not by its mode
-    if (S_ISDIR(*mode) && (*mode & 07777) == PHONE_DIR_MODE) *mode = S_IFDIR | 0755;
-    else if (S_ISREG(*mode) && (*mode & 07777) == 0) *mode = S_IFREG | 0644;
+// Absolute path `p` without "." and ".." components or repeated slashes, in place: the app takes
+// only plain names in a shadow tree. The trees hold no symbolic links, so ".." is the parent.
+static void phone_clean(char *p) {
+    size_t r = 0, w = 0;
+    while (p[r]) {
+        while (p[r] == '/') r++;
+        size_t start = r;
+        while (p[r] && p[r] != '/') r++;
+        size_t len = r - start;
+        if (len == 0 || (len == 1 && p[start] == '.')) continue;
+        if (len == 2 && p[start] == '.' && p[start + 1] == '.') {
+            while (w > 0 && p[w - 1] != '/') w--;
+            if (w > 0) w--;
+            continue;
+        }
+        p[w++] = '/';
+        memmove(p + w, p + start, len);
+        w += len;
+    }
+    if (w == 0) p[w++] = '/';
+    p[w] = '\0';
 }
 
-// Host path of `path` relative to `dirfd` into `out`, or NULL when it cannot be told.
+// Host path of `path` relative to `dirfd` (the file `dirfd` for ""), made plain, into `out`; NULL when it cannot be told.
 static const char *phone_host_at(int dirfd, const char *path, char *out, size_t size) {
     if (!path) return NULL;
-    if (path[0] == '/') return path;
+    if (path[0] == '/') {
+        if (ddnatv_copy_cstr(out, size, path) >= size - 1) return NULL;
+        phone_clean(out);
+        return out;
+    }
     if (!phone_active()) return NULL;
     char link[64];
     if (dirfd == AT_FDCWD) ddnatv_copy_cstr(link, sizeof(link), "/proc/self/cwd");
@@ -150,7 +183,25 @@ static const char *phone_host_at(int dirfd, const char *path, char *out, size_t 
         used = ddnatv_append(out, size, used, path, strlen(path));
         if (used >= size - 1) return NULL;
     }
+    phone_clean(out);
     return out;
+}
+
+// The shadow tree's nodes as Linux should see them: writable folders and readable files. The node is
+// `path` relative to `dirfd`, or the file `dirfd` when path is NULL; nothing is changed for dirfd -1.
+static void phone_present_mode(dev_t dev, mode_t *mode, int dirfd, const char *path) {
+    if (!g_phone_base_len || dev != g_phone_dev || (dirfd == -1 && !path)) return;
+    // a real file the app opened is shown as its shadow (phone_present_identity), not by its mode
+    int dir = S_ISDIR(*mode) && (*mode & 07777) == PHONE_DIR_MODE;
+    int file = S_ISREG(*mode) && (*mode & 07777) == 0;
+    if (!dir && !file) return;
+    // the same modes can be an ordinary file's on the app's own storage
+    int saved = errno;
+    char buf[PATH_MAX];
+    int in = phone_in(phone_host_at(dirfd, path ? path : "", buf, sizeof(buf)));
+    errno = saved;
+    if (!in) return;
+    *mode = dir ? (S_IFDIR | 0755) : (S_IFREG | 0644);
 }
 
 // Asks the app: one request line (fields joined by tabs), the errno it answers, and a file it sends.
@@ -267,8 +318,9 @@ static void phone_list(const char *dir) {
 static void phone_prepare(const char *host) {
     if (!phone_in(host)) return;
     char dir[PATH_MAX];
-    size_t len = ddnatv_copy_cstr(dir, sizeof(dir), host);
-    while (len > 1 && dir[len - 1] == '/') dir[--len] = '\0';
+    if (ddnatv_copy_cstr(dir, sizeof(dir), host) >= sizeof(dir) - 1) return;
+    phone_clean(dir);
+    if (!phone_in(dir)) return;
     char *slash = strrchr(dir, '/');
     size_t base_len = phone_under(dir, g_phone_base, g_phone_base_len) ? g_phone_base_len : g_phone_kbase_len;
     if (slash && (size_t)(slash - dir) > base_len) {
@@ -287,6 +339,36 @@ static void phone_prepare_at(int dirfd, const char *path) {
     char buf[PATH_MAX];
     const char *host = phone_host_at(dirfd, path, buf, sizeof(buf));
     if (host) phone_prepare(host);
+}
+
+// Whether `path` relative to dirfd is in a shadow tree. What would change a tree goes to the app before
+// the kernel sees it: while the app updates a folder of the tree it is writable for a moment, and the
+// kernel would then make the change in the tree only, where the app's next listing undoes it.
+static int phone_target_at(int dirfd, const char *path) {
+    if (!g_phone_base_len || !path) return 0;
+    int saved = errno;
+    char buf[PATH_MAX];
+    int in = phone_in(phone_host_at(dirfd, path, buf, sizeof(buf)));
+    errno = saved;
+    return in;
+}
+
+// A change of modes or times in a shadow tree, which Android keeps itself and refuses to change: done
+// for a node that is there, with the kernel's error for one that is not.
+static int phone_meta_at(int dirfd, const char *path, int follow) {
+    char buf[PATH_MAX];
+    const char *host = phone_host_at(dirfd, path, buf, sizeof(buf));
+    if (!host) return phone_fail(ENOENT);
+    phone_prepare(host);
+    struct stat st;
+    long r = raw_fstatat(AT_FDCWD, host, &st, follow ? 0 : AT_SYMLINK_NOFOLLOW);
+    return r == 0 ? 0 : phone_fail((int)-r);
+}
+
+static int phone_times_valid(const struct timespec times[2]) {
+    for (int i = 0; times && i < 2; i++)
+        if (times[i].tv_nsec != UTIME_NOW && times[i].tv_nsec != UTIME_OMIT && (times[i].tv_nsec < 0 || times[i].tv_nsec >= 1000000000L)) return 0;
+    return 1;
 }
 
 // open() of `host` the kernel refused (errno `refused`), done by the app instead; -2 when it is no

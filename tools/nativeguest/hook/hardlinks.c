@@ -505,13 +505,14 @@ static void present_owner_as_root(uid_t *uid, gid_t *gid) {
     if (gid && *gid == app_gid) *gid = 0;
 }
 
-// What the stat() family returns: emulated hard links as real ones, the app's files as root's.
-static void apply_stat_emulation(struct stat *st) {
+// What the stat() family returns: emulated hard links as real ones, the app's files as root's. The
+// file is `path` relative to `dirfd`, or the file dirfd when path is NULL (-1 and NULL: not known).
+static void apply_stat_emulation(struct stat *st, int dirfd, const char *path) {
     if (!st) return;
     apply_emulated_hardlink(st);
     present_owner_as_root(&st->st_uid, &st->st_gid);
     phone_present_identity(&st->st_dev, &st->st_ino);
-    phone_present_mode(st->st_dev, &st->st_mode);
+    phone_present_mode(st->st_dev, &st->st_mode, dirfd, path);
 }
 
 static int real_fstatat(int dirfd, const char *path, struct stat *st, int flags) {

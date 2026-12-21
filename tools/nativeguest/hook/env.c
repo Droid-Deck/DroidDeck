@@ -381,7 +381,7 @@ static char **prepare_ddnatv_env(char *const envp[], const char *real_exe, const
             new_env[dst++] = str;
         }
     }
-    if (!has_phone_bridge && g_phone_env[0]) {
+    if (!has_phone_bridge && g_phone_env && g_phone_env[0]) {
         const char *given = g_phone_env;
         size_t len = 20 + (given ? strlen(given) : 0) + 1;
         char *str = given ? malloc(len) : NULL;
