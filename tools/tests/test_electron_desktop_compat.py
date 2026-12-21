@@ -160,6 +160,43 @@ class ElectronCompatibility(unittest.TestCase):
         self.assertEqual(len(self.launches(["/tmp/example"], ANSWER="0", CHOICE="remember")[1]), 1)
         self.assertEqual(self.cfg.read_text(), 'ask\n')
 
+    def test_fresh_profiles_preserve_dbus_activation_and_only_wrap_the_exec_fallback(self):
+        self.cfg.unlink()
+        original = self.entry + 'DBusActivatable=true\n'
+        source = self.sys / 'org.example.Editor.desktop'
+        source.write_text(original)
+        target = self.user / source.name
+        with patch.dict(os.environ, self.env), patch.dict(COMPAT['sync'].__globals__,
+                locations=lambda: (self.user, [self.sys]), packaged_entries=set):
+            for action, activation in [('init', 'true'), ('enable', 'false'), ('ask', 'true')]:
+                self.assertEqual(COMPAT['sync'](action), 1)
+                content = target.read_text()
+                self.assertIn('DBusActivatable=' + activation + '\n', content)
+                self.assertIn("Exec=" + COMPAT['PREFIX'], content)
+                self.assertEqual(COMPAT["plain"](content), original)
+            self.assertEqual(COMPAT['sync']('disable'), 1)
+        self.assertFalse(target.exists())
+        self.assertEqual(source.read_text(), original)
+
+    def test_first_setup_reports_a_failed_entry_and_retries_only_missing_work(self):
+        self.cfg.unlink()
+        for app in ("a.desktop", "b.desktop"):
+            (self.sys / app).write_text(self.entry)
+        def full(path, text):
+            if path.name == "a.desktop":
+                raise OSError("disk full")
+            COMPAT["atomic"](path, text)
+        ns = COMPAT["sync"].__globals__
+        with patch.dict(os.environ, self.env), patch.dict(ns, locations=lambda: (self.user, [self.sys]),
+                                                        packaged_entries=set):
+            with patch.dict(ns, atomic=full), self.assertRaises(SystemExit):
+                COMPAT["main"](["init"])
+            self.assertFalse((self.user / "a.desktop").exists())
+            self.assertTrue((self.user / "b.desktop").is_file())
+            self.assertEqual(COMPAT["sync"]("init"), 1)
+            self.assertTrue((self.user / "a.desktop").is_file())
+            self.assertEqual(COMPAT["sync"]("init"), 0)
+
     def test_prompt_grant_applies_to_one_unchanged_launcher_only(self):
         self.prefer_prompt()
         self.assertEqual(len(self.launches(ANSWER="0", CHOICE="remember")[1]), 2)

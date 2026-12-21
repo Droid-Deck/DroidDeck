@@ -14,8 +14,10 @@ to forget all previous approvals, run this command in a KDE terminal.
 droiddeck-electron-compat ask
 ```
 
-Open the app from its usual KDE menu icon. DroidDeck tries its original command
-first. The helper only considers a retry if the command reports a recognized
+Open the app from its usual KDE menu icon. Ask mode preserves D-Bus activation.
+Applications started directly over D-Bus keep their existing behavior. When
+the desktop uses the menu command, DroidDeck tries its original command first.
+The helper only considers a retry if the command reports a recognized
 Chromium sandbox initialization error and exits unsuccessfully within 12 seconds.
 In ask mode, a failing launch as guest root first gets another chance under
 `droiddeck-user` with sandboxing intact, when available. If the same failure

@@ -365,7 +365,7 @@ def plain(text):
     return text.replace("\nExec=" + PREFIX, "\nExec=")
 
 
-def wrapped_commands(text):
+def wrapped_commands(text, preserve_dbus=False):
     target = entry_target(text)
     if target is None:
         return text
@@ -375,11 +375,13 @@ def wrapped_commands(text):
         return "Exec=" + PREFIX + value if exec_target(value) == target else match[0]
 
     text = re.sub(r"(?m)^Exec=(.+)$", wrap, text)
+    if preserve_dbus:
+        return text
     return re.sub(r"(?m)^DBusActivatable=true$", "DBusActivatable=false\n" + DBUS_MARK, text)
 
 
-def decorated(text, kind):
-    text = wrapped_commands(text)
+def decorated(text, kind, preserve_dbus=False):
+    text = wrapped_commands(text, preserve_dbus)
     marker = kind if kind == "user" else hashlib.sha256(text.encode()).hexdigest()
     return ENTRY_HEADER.sub(lambda match: match[0] + MARK + marker + "\n", text, count=1)
 
@@ -398,7 +400,7 @@ def atomic(path, content):
             tmp.unlink(missing_ok=True)
 
 
-def reconcile(user, dirs, packages, active):
+def reconcile(user, dirs, packages, active, *, preserve_dbus=False, initializing=False):
     sources = {}
     for directory in dirs:
         if directory != user and directory.is_dir():
@@ -406,8 +408,10 @@ def reconcile(user, dirs, packages, active):
                 sources.setdefault(path.relative_to(directory), path)
     originals = {f.relative_to(user) for f in user.rglob("*.desktop")} if user.is_dir() else set()
     changed = 0
+    incomplete = False
     for name in originals | sources.keys():
         target = user/name
+        publishing = False
         try:
             if target.is_symlink():
                 continue
@@ -424,20 +428,25 @@ def reconcile(user, dirs, packages, active):
                 original = plain(before) if mark else before
                 # A customized copy can still belong to the original distribution package.
                 path = sources.get(name, target)
-                after = decorated(original, "user") if active and eligible(original, path, packages) else original
+                after = decorated(original, "user", preserve_dbus) if active and eligible(original, path, packages) else original
             else:
                 path = sources.get(name)
                 original = path.read_text(encoding="utf-8") if active and path else None
-                after = decorated(original, "copy") if original and eligible(original, path, packages) else None
+                after = decorated(original, "copy", preserve_dbus) if original and eligible(original, path, packages) else None
             if after != before:
+                publishing = True
                 if after is None:
                     target.unlink()
                 else:
                     atomic(target, after)
                 changed += 1
-        except (OSError, UnicodeError):
+        except UnicodeError:
             continue
-    return changed
+        except OSError as error:
+            # Missing or unreadable third-party entries must not block first setup forever.
+            if initializing and (publishing or not isinstance(error, (FileNotFoundError, PermissionError))):
+                incomplete = True
+    return None if incomplete else changed
 
 
 def locations():
@@ -460,8 +469,10 @@ def sync(action=None):
             atomic(setting(), "ask\n")
         elif action == "disable":
             atomic(setting(), "off\n")
-        on = enabled()
-        return reconcile(user, sources, packaged_entries() if on else set(), on)
+        mode = policy()[0]
+        on = mode != "off"
+        return reconcile(user, sources, packaged_entries() if on else set(), on,
+                         preserve_dbus=mode == "ask", initializing=action == "init")
 
 
 def watch():
@@ -508,6 +519,8 @@ def main(argv):
             if not os.environ.get("DDNATV_ROOT"):
                 raise SystemExit("This setting belongs to a native DroidDeck desktop.")
         changed = sync(argv[0])
+        if changed is None:
+            raise SystemExit("Desktop menu setup incomplete. Will retry at the next login.")
         if argv == ["enable"]:
             print("Enabled for this desktop user. A matching failure will retry the application without "
                   "Chromium's process sandbox. Use droiddeck-electron-compat disable to turn this off.")
