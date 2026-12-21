@@ -1664,11 +1664,11 @@ bool depth_pipeline_record(struct device *dev, VkPipeline pipeline, const VkGrap
 VKAPI_ATTR void VKAPI_CALL DestroyPipeline(VkDevice device, VkPipeline pipeline, const VkAllocationCallbacks *allocator)
 {
     struct device *dev = device_from_handle(device);
-    pthread_mutex_lock(&dev->lock);
-    map_remove(&dev->depth_pipelines, (uint64_t)(uintptr_t)pipeline);
-    pthread_mutex_unlock(&dev->lock);
-    dev->DestroyPipeline(device, pipeline, allocator);
-    pipeline_library_forget_post_destroy(dev, pipeline);
+    struct detached_pipeline detached;
+    bool defer_destroy = pipeline_detach(dev, pipeline, &detached);
+    if (!defer_destroy)
+        dev->DestroyPipeline(device, pipeline, detached.use_null_alloc ? NULL : allocator);
+    pipeline_release_detached(dev, &detached);
 }
 
 VKAPI_ATTR void VKAPI_CALL CmdBindPipeline(VkCommandBuffer cmd, VkPipelineBindPoint point, VkPipeline pipeline)

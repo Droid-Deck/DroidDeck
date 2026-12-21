@@ -225,8 +225,10 @@ struct device {
     struct handle_map descriptor_sets;        /* VkDescriptorSet -> struct desc_set_info (draw.c) */
     struct handle_map depth_states;    /* VkCommandBuffer -> packed depth test state (draw.c) */
     struct handle_map depth_pipelines; /* VkPipeline -> packed depth dynamic-state flags (draw.c) */
-    struct handle_map pipeline_libraries; /* VkPipeline -> packed GPL vertex-input/mesh flags (pipeline.c) */
-    struct handle_map owned_temp_libs;    /* VkPipeline -> owned temporary swapped VkPipeline library (pipeline.c) */
+    struct handle_map pipeline_libraries; /* VkPipeline -> struct pipeline_library_info * (pipeline.c) */
+    struct handle_map owned_temp_libs;    /* VkPipeline -> struct owned_pipeline_deps * (pipeline.c) */
+    struct handle_map held_pipelines;     /* VkPipeline -> struct held_dep * (pipeline.c) */
+    struct handle_map null_alloc_pipelines; /* VkPipeline -> non-NULL if created with NULL allocator (pipeline.c) */
     struct handle_map pipeline_layouts;   /* VkPipelineLayout -> struct held_dep * (pipeline.c) */
     struct handle_map render_passes;      /* VkRenderPass -> struct held_dep * (pipeline.c) */
     /* nullDescriptor stand-ins (draw.c): 0 not made yet, 1 ready, -1 failed. */
@@ -330,7 +332,15 @@ VKAPI_ATTR void VKAPI_CALL DestroyRenderPass(VkDevice device, VkRenderPass rende
                                              const VkAllocationCallbacks *allocator);
 void cmd_recording_error_mark(struct device *dev, VkCommandBuffer cmd, VkResult error);
 void cmd_recording_oom_mark(struct device *dev, VkCommandBuffer cmd);
-void pipeline_library_forget_post_destroy(struct device *dev, VkPipeline pipeline);
+struct pipeline_library_info;
+struct owned_pipeline_deps;
+struct detached_pipeline {
+    struct owned_pipeline_deps *owned_deps;
+    struct pipeline_library_info *entry;
+    bool use_null_alloc;
+};
+bool pipeline_detach(struct device *dev, VkPipeline pipeline, struct detached_pipeline *out);
+void pipeline_release_detached(struct device *dev, struct detached_pipeline *detached);
 void pipeline_destroy_device(struct device *dev);
 VkPipelineCreateFlags2 pipeline_create_flags(const VkGraphicsPipelineCreateInfo *info);
 
