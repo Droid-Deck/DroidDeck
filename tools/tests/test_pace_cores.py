@@ -1,7 +1,13 @@
 from pathlib import Path
+import os
 import runpy
+import shutil
+import signal
 import struct
+import subprocess
+import sys
 import tempfile
+import time
 import unittest
 
 
@@ -260,6 +266,126 @@ class GovernorTest(unittest.TestCase):
         self.run_for(4, VBLANK)
         self.assertEqual(self.cores.state[402], {6, 7})
         self.assertEqual(self.cores.state[400], EFFICIENT)
+
+
+class Ticker:
+
+    def __init__(self, clock, ticks, stop_at=None, fail_at=None):
+        self.clock, self.ticks, self.stop_at, self.fail_at = clock, ticks, stop_at, fail_at
+        self.closed = 0
+
+    def tick(self):
+        self.ticks.append(self.clock[0])
+        if len(self.ticks) == self.fail_at:
+            raise RuntimeError('broken governor')
+        if len(self.ticks) == self.stop_at:
+            signal.getsignal(signal.SIGTERM)(signal.SIGTERM, None)
+
+    def close(self):
+        self.closed += 1
+
+
+class RunTest(unittest.TestCase):
+
+    def setUp(self):
+        for sig in (signal.SIGTERM, signal.SIGHUP, signal.SIGINT):
+            self.addCleanup(signal.signal, sig, signal.getsignal(sig))
+        self.now = [0.0]
+
+    def run_both(self, first, second):
+        def sleep(seconds):
+            self.now[0] += seconds
+        MODULE['run']([(first, 0.5), (second, 2.0)], clock=lambda: self.now[0], sleep=sleep)
+
+    def test_each_governor_keeps_its_own_rate_and_both_are_closed_on_sigterm(self):
+        fast, slow = [], []
+        first = Ticker(self.now, fast, stop_at=10)
+        second = Ticker(self.now, slow)
+        with self.assertRaises(SystemExit) as exit:
+            self.run_both(first, second)
+        self.assertEqual(exit.exception.code, 0)
+        self.assertEqual(fast, [0.5 * i for i in range(10)])
+        self.assertEqual(slow, [0.0, 2.0, 4.0])
+        self.assertEqual((first.closed, second.closed), (1, 1))
+
+    def test_a_failing_governor_is_closed_and_the_other_goes_on(self):
+        fast, slow = [], []
+        first = Ticker(self.now, fast, fail_at=2)
+        second = Ticker(self.now, slow, stop_at=3)
+        with self.assertRaises(SystemExit):
+            self.run_both(first, second)
+        self.assertEqual(len(fast), 2)
+        self.assertEqual(slow, [0.0, 2.0, 4.0])
+        self.assertEqual((first.closed, second.closed), (1, 1))
+
+
+STUB = """
+from pathlib import Path
+POLL = 0.05
+
+
+class Governor:
+    def __init__(self, focus):
+        self.focus = Path(focus)
+
+    def tick(self):
+        self.focus.with_name('ticked').touch()
+
+    def close(self):
+        self.focus.with_name('closed').touch()
+"""
+
+
+@unittest.skipUnless(os.name == 'posix' and Path('/proc/thread-self').exists(), 'requires Linux')
+class CombinedProcessTest(unittest.TestCase):
+
+    def test_the_launcher_governor_runs_inside_and_is_released_on_sigterm(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            shutil.copy(BIN / 'droiddeck-pace-cores', root)
+            (root / 'droiddeck-launcher-cores').write_text(STUB)
+            process = subprocess.Popen([sys.executable, str(root / 'droiddeck-pace-cores'), str(root / 'frames'),
+                                        '--with-launcher-cores', str(root / 'focus.json')])
+            self.addCleanup(process.kill)
+            deadline = time.monotonic() + 10
+            while not (root / 'ticked').exists():
+                self.assertIsNone(process.poll())
+                self.assertLess(time.monotonic(), deadline)
+                time.sleep(0.05)
+            process.terminate()
+            self.assertEqual(process.wait(timeout=5), 0)
+            self.assertTrue((root / 'closed').exists())
+
+
+@unittest.skipUnless(os.name == 'posix' and shutil.which('bash'), 'requires bash')
+class SessionStartTest(unittest.TestCase):
+
+    def started(self, **env):
+        session = (BIN / 'droiddeck-session').read_text()
+        first = session.index('_dd_launcher_focus=\n')
+        block = session[first:session.index('if [ "$steam_x64" = 0 ]; then', first)]
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            for name in ('droiddeck-pace-cores', 'droiddeck-launcher-cores'):
+                (root / name).write_text(f'#!/bin/sh\necho {name} "$@" >> "{root}/calls"\n')
+                (root / name).chmod(0o755)
+            base = {'PATH': os.environ['PATH'], 'DD_LAUNCH_DIR': '/launch dir', 'DROIDDECK_HUD_FRAMES': '/hud'}
+            subprocess.run(['bash', '-euc', block.replace('/usr/local/bin', str(root)) + 'wait\n'],
+                           env={**base, **env}, check=True)
+            calls = root / 'calls'
+            return calls.read_text().splitlines() if calls.exists() else []
+
+    def test_both_enabled_share_one_process(self):
+        self.assertEqual(self.started(),
+                         ['droiddeck-pace-cores /hud --with-launcher-cores /launch dir/agent/focus.json'])
+
+    def test_each_can_run_alone_or_not_at_all(self):
+        launcher = ['droiddeck-launcher-cores /launch dir/agent/focus.json']
+        self.assertEqual(self.started(DD_PACE_CORES='0'), launcher)
+        self.assertEqual(self.started(DROIDDECK_HUD_FRAMES=''), launcher)
+        self.assertEqual(self.started(DD_LAUNCHER_CORES='0'), ['droiddeck-pace-cores /hud'])
+        self.assertEqual(self.started(DD_STEAM_UI='desktop'), ['droiddeck-pace-cores /hud'])
+        self.assertEqual(self.started(DD_DESKTOP='1'), [])
 
 
 if __name__ == '__main__':

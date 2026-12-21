@@ -1,9 +1,12 @@
 #!/usr/bin/python3
+import importlib.machinery
+import importlib.util
 import os
 import signal
 import struct
 import sys
 import time
+import traceback
 from pathlib import Path
 
 MAGIC = 0x46484444
@@ -257,24 +260,77 @@ class Governor:
             log(f"pid {pid} back on every core: {why}")
         self.window, self.since = [], now
 
-    def stop(self, *_):
+    def close(self):
         self.parker.release()
+
+
+def pace_governor(frames):
+    efficient = efficient_cores()
+    return (Governor(Frames(frames), Parker(efficient)), POLL) if efficient else None
+
+
+def launcher_governor(focus):
+    path = Path(__file__).resolve().with_name("droiddeck-launcher-cores")
+    loader = importlib.machinery.SourceFileLoader("droiddeck_launcher_cores", str(path))
+    module = importlib.util.module_from_spec(importlib.util.spec_from_loader(loader.name, loader))
+    loader.exec_module(module)
+    return module.Governor(focus), module.POLL
+
+
+def close(governor):
+    try:
+        governor.close()
+    except Exception:
+        traceback.print_exc()
+
+
+def run(governors, clock=time.monotonic, sleep=time.sleep):
+    """Ticks each (governor, poll) at its own rate; one that raises is closed and the others go on."""
+    active = [[clock(), poll, governor] for governor, poll in governors]
+
+    def stop(*_):
+        for _, _, governor in active:
+            close(governor)
         sys.exit(0)
+
+    for sig in (signal.SIGTERM, signal.SIGHUP, signal.SIGINT):
+        signal.signal(sig, stop)
+    while active:
+        for entry in list(active):
+            due, poll, governor = entry
+            if clock() < due:
+                continue
+            try:
+                governor.tick()
+                entry[0] = clock() + poll
+            except Exception:
+                traceback.print_exc()
+                close(governor)
+                active.remove(entry)
+        if active:
+            sleep(max(0.0, min(entry[0] for entry in active) - clock()))
 
 
 def main(argv):
-    if len(argv) != 1:
-        print("usage: droiddeck-pace-cores <gamescope HUD frames file>", file=sys.stderr)
+    if len(argv) != 1 and not (len(argv) == 3 and argv[1] == "--with-launcher-cores"):
+        print("usage: droiddeck-pace-cores <gamescope HUD frames file> [--with-launcher-cores <agent focus.json>]",
+              file=sys.stderr)
         return 2
-    efficient = efficient_cores()
-    if not efficient:
-        return 0
-    governor = Governor(Frames(argv[0]), Parker(efficient))
-    for sig in (signal.SIGTERM, signal.SIGHUP, signal.SIGINT):
-        signal.signal(sig, governor.stop)
-    while True:
-        governor.tick()
-        time.sleep(POLL)
+    wanted = [(pace_governor, argv[0])] + [(launcher_governor, focus) for focus in argv[2:]]
+    governors, status = [], 0
+    for make, argument in wanted:
+        try:
+            governor = make(argument)
+        except Exception:
+            traceback.print_exc()
+            status = 1
+            continue
+        if governor:
+            governors.append(governor)
+    if governors:
+        run(governors)
+        return 1
+    return status
 
 
 if __name__ == "__main__":
