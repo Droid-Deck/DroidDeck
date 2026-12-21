@@ -9,6 +9,9 @@ import com.droiddeck.launcher.R
 import java.io.File
 import java.io.FileNotFoundException
 import java.io.IOException
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 
 /** LSFG's motion estimation on the Hexagon compute DSP: whether this process can run the engine, and where its files live. */
 object LsfgNpu {
@@ -29,7 +32,13 @@ object LsfgNpu {
         }
     }
 
+    data class Check(val state: State, val at: Long)
+
     private const val TAG = "LsfgNpu"
+    private const val PREFS = "lsfg_npu"
+    private const val KEY_STATUS = "last_status"
+    private const val KEY_DETAIL = "last_detail"
+    private const val KEY_AT = "last_at"
     private const val DSP_LIBRARY = "libthorflow_skel.so"
     private const val ASSET = "lsfg-npu/$DSP_LIBRARY"
 
@@ -47,7 +56,27 @@ object LsfgNpu {
         else -> context.getString(R.string.lsfg_npu_failed)
     }
 
-    fun report(): String = if (state == State.NONE) "not checked" else "status ${state.status} ${state.detail}".trim()
+    fun report(context: Context): String = report(state, lastCheck(context))
+
+    internal fun report(current: State, last: Check?): String = when {
+        current != State.NONE -> describe(current)
+        last == null -> "not checked"
+        else -> "not checked since the app started; last check " +
+            SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US).format(Date(last.at)) + ": " + describe(last.state)
+    }
+
+    private fun describe(state: State) = "status ${state.status} ${state.detail}".trim()
+
+    internal fun remember(context: Context, check: Check) {
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
+            .putInt(KEY_STATUS, check.state.status).putString(KEY_DETAIL, check.state.detail).putLong(KEY_AT, check.at).apply()
+    }
+
+    internal fun lastCheck(context: Context): Check? {
+        val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        if (!prefs.contains(KEY_STATUS)) return null
+        return Check(State(prefs.getInt(KEY_STATUS, UNCHECKED), prefs.getString(KEY_DETAIL, null).orEmpty()), prefs.getLong(KEY_AT, 0L))
+    }
 
     /**
      * Asks the engine. It opens a session on the DSP, and decodes a Lossless.dll it has not seen, which takes seconds:
@@ -64,7 +93,10 @@ object LsfgNpu {
         }
         if (status == BUSY) return false
         val found = State(status, detail[0].orEmpty())
-        if (found != state) Log.i(TAG, "engine status ${found.status}: ${found.detail}")
+        if (found != state) {
+            Log.i(TAG, "engine status ${found.status}: ${found.detail}")
+            remember(context, Check(found, System.currentTimeMillis()))
+        }
         state = found
         return true
     }

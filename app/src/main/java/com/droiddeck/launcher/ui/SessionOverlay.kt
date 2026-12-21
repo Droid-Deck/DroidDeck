@@ -269,6 +269,8 @@ class DrawerActions(
     val frameGenTargetGameName: String? = null,
     val hasGameOverride: Boolean = false,
     val lossless: Lossless.State,
+    /** Opening frame generation installs Lossless Scaling when it is missing; previews leave it off. */
+    val installLossless: Boolean = true,
     val oscMode: String,
     val suspendPolicy: String,
     val steamDownloadsInBackground: Boolean = false,
@@ -1025,6 +1027,7 @@ private fun DrawerFrameGenSettings(host: MenuHost, a: DrawerActions, track: (Str
         FrameGenMenu(
             mode = a.frameGen,
             lossless = a.lossless,
+            installLossless = a.installLossless,
             onPick = a.onFrameGenPick,
 
             gameProfileId = a.frameGenTargetGameId,
@@ -1081,6 +1084,7 @@ private fun DrawerDisplayPage(host: MenuHost, a: DrawerActions, track: (String) 
                 afterMayBeUnavailable = a.effects.any || a.cardboard.enabled || a.glassesPresent ||
                     a.steamVr == SteamVr.Status.RUNNING,
                 appliesToLiveOutput = a.screenEffectsAppliesToLiveOutput,
+                lsfg4 = FrameGen.lsfgModel(LocalContext.current) == FrameGen.LSFG_MODEL_4,
             )
             val orderHint = if (a.upscaleFrameGenOrder == SessionPrefs.UPSCALE_ORDER_AUTO) autoAfter?.let {
                 stringResource(if (it) R.string.display_upscale_order_auto_after else R.string.display_upscale_order_auto_before)
@@ -1246,7 +1250,7 @@ private fun DrawerSessionPage(host: MenuHost, a: DrawerActions, track: (String) 
             stringResource(R.string.mode_background_downloads_hint), a.steamDownloadsInBackground,
             chipModifier = track("background-downloads"), onChange = a.onSteamDownloadsInBackground,
         )
-        if (a.suspendPolicy != SessionPrefs.SUSPEND_NEVER || a.diskSpill) ToggleRow(
+        if (SessionPrefs.DISK_SPILL_AVAILABLE && (a.suspendPolicy != SessionPrefs.SUSPEND_NEVER || a.diskSpill)) ToggleRow(
             host, "disk-spill", stringResource(R.string.mode_disk_spill),
             stringResource(R.string.mode_disk_spill_hint), a.diskSpill,
             chipModifier = track("disk-spill"), onChange = a.onDiskSpill,

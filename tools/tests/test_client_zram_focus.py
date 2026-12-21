@@ -64,6 +64,28 @@ class ClientZramFocusTest(unittest.TestCase):
             source = scan_source().replace('/proc/[0-9]*', tmp + '/[0-9]*')
             return run_bash(source + '\ndd_zram_scan\necho "${_dd_pids[*]}|${_dd_others[*]}|$_dd_game"')
 
+    def test_padded_helper_keeps_only_the_name_arguments(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            self.write_cmd(Path(tmp), 1, ['/bin/FEXInterpreter', '/bin/steamwebhelper'] + [''] * 4096)
+            result = run_bash(function_source('dd_proc_name') + '\ndd_proc_name ' + shlex.quote(tmp + '/1')
+                              + '\necho "$_name|$_fex|${#_args[@]}"')
+        self.assertEqual(0, result.returncode, result.stderr)
+        self.assertEqual('/bin/steamwebhelper|1|2', result.stdout.strip())
+
+    def test_reaper_and_windows_game_keep_arguments_across_padding(self):
+        launcher = [
+            (6000010, ['/bin/FEX', '/s/reaper', '', 'AppId=769', 'x' * 8192, 'AppId=413150']),
+            (6000011, [r'C:\Program Files (x86)\Battle.net\Battle.net.exe']),
+            (6000012, [r'C:\Windows\System32\services.EXE', '-uid']),
+            (6000013, [r'D:\game.exe', 'text -uid here', '--uid', '-uid-extra']),
+        ]
+        before = self.scan_fake(launcher)
+        after = self.scan_fake(launcher + [(6000014, [r'D:\game.exe', ''] + [''] * 4096 + ['-UiD'])])
+        self.assertEqual(0, before.returncode, before.stderr)
+        self.assertEqual(0, after.returncode, after.stderr)
+        self.assertEqual('|6000012 6000013 6000011|1', before.stdout.strip())
+        self.assertEqual('6000011|6000012 6000013 6000014|1', after.stdout.strip())
+
     def test_battlenet_is_compressed_with_the_client_while_one_of_its_games_runs(self):
         launcher = [
             (6000010, ['/s/steamrtarm64/steam', '-gamepadui']),

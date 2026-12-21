@@ -45,6 +45,7 @@ jobs:
           python3 -I tools/dxvk/check_keyed_mutex_fence.py "$src/src/dxvk/dxvk_image.cpp"
           python3 -I tools/dxvk/check_keyed_mutex_release_flush.py "$src/src/d3d11/d3d11_resource.cpp"
           python3 -I tools/dxvk/check_fp64_shader_validation.py "$src/src/d3d11/d3d11_device.cpp"
+          python3 -I tools/dxvk/check_optional_storage.py "$src/src/dxvk/dxvk_device_info.cpp"
           bash tools/components/apply-series.sh tools/dxvk/patches/gplasync "$src"
       - name: PowerVR pack recipe
         run: |

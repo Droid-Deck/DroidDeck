@@ -20,11 +20,14 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -48,10 +51,12 @@ import androidx.compose.ui.unit.sp
 import com.droiddeck.launcher.R
 import com.droiddeck.launcher.gpu.FrameGen
 import com.droiddeck.launcher.gpu.Lossless
+import com.droiddeck.launcher.gpu.LosslessInstall
 import com.droiddeck.launcher.gpu.LsfgNpu
 import com.droiddeck.launcher.session.SessionState
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 @Composable
@@ -67,15 +72,44 @@ internal fun FrameGenMenu(
     legacyButtons: Boolean = false,
     listLayout: Boolean = false,
     sessionHost: MenuHost? = null,
+    installLossless: Boolean = false,
 ) {
-    val pickMode = onPick
-    @Suppress("NAME_SHADOWING") val onPick: (FrameGen.Mode) -> Unit = {
-        pickMode(it.copy(npu = mode.npu, npuHudHold = mode.npuHudHold))
-    }
     val sessionEngineAnchor = remember { FocusRequester() }
-    val need = stringResource(R.string.lsfg_needs_steam)
     val selectedEngine = mode.engine.takeIf { it != FrameGen.ENGINE_OFF }
     val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var installed by remember { mutableStateOf<Lossless.State?>(null) }
+    LaunchedEffect(lossless) {
+        installed = null
+        if (lossless.ready || !installLossless) return@LaunchedEffect
+        val app = context.applicationContext
+        while (true) {
+            val state = withContext(Dispatchers.IO) {
+                LosslessInstall.request(app)
+                Lossless.state(app)
+            }
+            installed = state
+            if (state.ready) break
+            delay(3_000)
+        }
+    }
+    @Suppress("NAME_SHADOWING") val lossless = installed ?: lossless
+    val lsfgPickable = lossless.ready || installLossless
+    val pickMode = onPick
+    @Suppress("NAME_SHADOWING") val onPick: (FrameGen.Mode) -> Unit = {
+        val picksLsfg = it.engine == FrameGen.ENGINE_LSFG && (mode.engine != FrameGen.ENGINE_LSFG || it == mode)
+        if (installLossless && !lossless.ready && picksLsfg) {
+            val app = context.applicationContext
+            scope.launch {
+                installed = withContext(Dispatchers.IO) {
+                    LosslessInstall.request(app, userAsked = true)
+                    Lossless.state(app)
+                }
+            }
+        }
+        pickMode(it.copy(npu = mode.npu, npuHudHold = mode.npuHudHold))
+    }
+    val need = stringResource(if (lossless.installing) R.string.lsfg_installing else R.string.lsfg_needs_steam)
     val offLabel = FrameGen.label(context, FrameGen.Mode.OFF)
     val colors = MaterialTheme.colorScheme
     var pacerEnabled by remember { mutableStateOf(FrameGen.pacerEnabled(context)) }
@@ -86,6 +120,13 @@ internal fun FrameGenMenu(
         flowPercent = percent
         onLsfgFlowScale()
     }
+    var lsfgModel by remember(context) { mutableStateOf(FrameGen.lsfgModel(context)) }
+    val pickModel: (Int) -> Unit = { model ->
+        FrameGen.setLsfgModel(context, model)
+        lsfgModel = model
+        onLsfgFlowScale()
+    }
+    val lsfg4 = lsfgModel == FrameGen.LSFG_MODEL_4
     val engines = listOf(FrameGen.ENGINE_LSFG to "LSFG", FrameGen.ENGINE_DDFG to "DDFG", FrameGen.ENGINE_ZEROFG to "ZeroFG")
 
     if (legacyButtons) {
@@ -100,7 +141,7 @@ internal fun FrameGenMenu(
             options.forEachIndexed { index, option ->
                 val selected = mode.copy(npu = false, npuHudHold = false) == option ||
                     (option.engine == FrameGen.ENGINE_OFF && selectedEngine == null)
-                val enabled = option.engine != FrameGen.ENGINE_LSFG || lossless.ready || selected
+                val enabled = option.engine != FrameGen.ENGINE_LSFG || lsfgPickable || selected
                 val pick = { onPick(option) }
                 OutlinedButton(
                     onClick = pick,
@@ -115,23 +156,26 @@ internal fun FrameGenMenu(
                     ),
                 ) { Text(FrameGen.label(context, option)) }
             }
-            FrameGen.LSFG_FLOW_PERCENTS.forEach { percent ->
-                LsfgFlowScaleButton(
-                    percent = percent,
-                    selected = flowPercent == percent,
-                    enabled = lossless.ready,
-                    modifier = Modifier.fillMaxWidth().padding(top = 6.dp),
-                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
-                    onClick = { pickFlow(percent) },
+            if (!(selectedEngine == FrameGen.ENGINE_LSFG && lsfg4)) {
+                FrameGen.LSFG_FLOW_PERCENTS.forEach { percent ->
+                    LsfgFlowScaleButton(
+                        percent = percent,
+                        selected = flowPercent == percent,
+                        enabled = lossless.ready,
+                        modifier = Modifier.fillMaxWidth().padding(top = 6.dp),
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+                        onClick = { pickFlow(percent) },
+                    )
+                }
+                Text(
+                    flowHint,
+                    color = colors.onSurfaceVariant,
+                    style = MaterialTheme.typography.bodySmall,
+                    modifier = Modifier.padding(top = 6.dp),
                 )
             }
-            Text(
-                flowHint,
-                color = colors.onSurfaceVariant,
-                style = MaterialTheme.typography.bodySmall,
-                modifier = Modifier.padding(top = 6.dp),
-            )
-            if (selectedEngine == FrameGen.ENGINE_LSFG) LsfgNpuRow(mode, pickMode, live = sessionHost != null)
+            if (selectedEngine == FrameGen.ENGINE_LSFG) LsfgModelRow(lsfgModel, lossless.ready, pickModel)
+            if (selectedEngine == FrameGen.ENGINE_LSFG && !lsfg4) LsfgNpuRow(mode, pickMode, live = sessionHost != null)
             if (selectedEngine == FrameGen.ENGINE_LSFG && !lossless.ready) {
                 Text(
                     need,
@@ -159,7 +203,7 @@ internal fun FrameGenMenu(
         if (sessionHost != null) {
             SessionFrameGenEngine(
                 sessionHost, mode, listOf(FrameGen.ENGINE_OFF to offLabel) + engines,
-                lossless.ready, need, focusModifier, sessionEngineAnchor, onPick,
+                lossless.ready, lsfgPickable, need, focusModifier, sessionEngineAnchor, onPick,
             ) {
                 if (selectedEngine == FrameGen.ENGINE_LSFG) AdaptiveControls(mode, lossless.ready, onPick)
             }
@@ -180,7 +224,7 @@ internal fun FrameGenMenu(
                 Column(Modifier.fillMaxWidth().padding(top = 8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     engines.forEach { (engine, label) ->
                         val selected = selectedEngine == engine
-                        val enabled = selected || engine != FrameGen.ENGINE_LSFG || lossless.ready
+                        val enabled = selected || engine != FrameGen.ENGINE_LSFG || lsfgPickable
                         val pick = {
                             onPick(if (selected) FrameGen.Mode.OFF.copy(multiplier = mode.multiplier) else FrameGen.Mode(engine, mode.multiplier.coerceIn(2, 4)))
                         }
@@ -199,11 +243,11 @@ internal fun FrameGenMenu(
             } else {
                 Row(Modifier.fillMaxWidth().padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     val focusIndex = engines.indexOfFirst { (engine, _) ->
-                        selectedEngine == engine || engine != FrameGen.ENGINE_LSFG || lossless.ready
+                        selectedEngine == engine || engine != FrameGen.ENGINE_LSFG || lsfgPickable
                     }
                     engines.forEachIndexed { index, (engine, label) ->
                         val selected = selectedEngine == engine
-                        val enabled = selected || engine != FrameGen.ENGINE_LSFG || lossless.ready
+                        val enabled = selected || engine != FrameGen.ENGINE_LSFG || lsfgPickable
                         val pick = {
                             onPick(if (selected) FrameGen.Mode.OFF.copy(multiplier = mode.multiplier) else FrameGen.Mode(engine, mode.multiplier.coerceIn(2, 4)))
                         }
@@ -294,7 +338,9 @@ internal fun FrameGenMenu(
             }
         }
 
-        if (selectedEngine == FrameGen.ENGINE_LSFG) {
+        if (selectedEngine == FrameGen.ENGINE_LSFG && lsfg4) {
+            LsfgModelRow(lsfgModel, lossless.ready, pickModel)
+        } else if (selectedEngine == FrameGen.ENGINE_LSFG) {
             if (listLayout) {
                 Column(
                     Modifier.fillMaxWidth().padding(top = 8.dp),
@@ -336,6 +382,7 @@ internal fun FrameGenMenu(
                 style = MaterialTheme.typography.bodySmall,
                 modifier = Modifier.padding(top = 6.dp),
             )
+            LsfgModelRow(lsfgModel, lossless.ready, pickModel)
             LsfgNpuRow(mode, pickMode, live = sessionHost != null)
         }
 
@@ -391,6 +438,29 @@ private fun LsfgFlowScaleButton(
 }
 
 @Composable
+private fun LsfgModelRow(model: Int, losslessReady: Boolean, onPick: (Int) -> Unit) {
+    val context = LocalContext.current
+    var cacheChanges by remember { mutableIntStateOf(0) }
+    DisposableEffect(Unit) {
+        val stop = Lossless.watchCache(context.applicationContext) { cacheChanges++ }
+        onDispose { stop() }
+    }
+    var available by remember(losslessReady) { mutableStateOf<Boolean?>(null) }
+    LaunchedEffect(losslessReady, cacheChanges) {
+        available = withContext(Dispatchers.IO) { Lossless.hasLsfg4(context.applicationContext) }
+    }
+    val on = model == FrameGen.LSFG_MODEL_4
+    val title = stringResource(R.string.lsfg_model_title)
+    val hint = stringResource(if (available == false && losslessReady) R.string.lsfg_model_needs_update else R.string.lsfg_model_hint)
+    SettingsRow(title, hint) {
+        ToggleSwitch(
+            on, enabled = available == true || on, label = title,
+            modifier = Modifier.testTag("setting-lsfg-model"),
+        ) { checked -> onPick(if (checked) FrameGen.LSFG_MODEL_4 else FrameGen.LSFG_MODEL_31) }
+    }
+}
+
+@Composable
 private fun LsfgNpuRow(mode: FrameGen.Mode, onPick: (FrameGen.Mode) -> Unit, live: Boolean) {
     val context = LocalContext.current
     LaunchedEffect(mode.npu, live) {
@@ -429,6 +499,7 @@ private fun SessionFrameGenEngine(
     mode: FrameGen.Mode,
     options: List<Pair<String, String>>,
     losslessReady: Boolean,
+    lsfgPickable: Boolean,
     losslessNote: String,
     focusModifier: Modifier,
     anchor: FocusRequester,
@@ -495,17 +566,21 @@ private fun SessionFrameGenEngine(
         Column(Modifier.fillMaxWidth().padding(horizontal = 8.dp).controllerBack(close)) {
             options.forEach { (engine, text) ->
                 val selected = engine == mode.engine
-                val enabled = selected || engine != FrameGen.ENGINE_LSFG || losslessReady
+                val awaitingInstall = engine == FrameGen.ENGINE_LSFG && !losslessReady
+                val enabled = selected || engine != FrameGen.ENGINE_LSFG || lsfgPickable
                 MenuItem(
                     label = text, checked = selected, enabled = enabled,
-                    detail = losslessNote.takeIf { engine == FrameGen.ENGINE_LSFG && !losslessReady },
+                    detail = losslessNote.takeIf { awaitingInstall },
                     focusRequester = selectedOption.takeIf { engine == initial },
                     modifier = Modifier.heightIn(min = 48.dp).testTag("framegen-engine:$engine"),
                 ) {
                     close()
-                    if (!selected) {
-                        onPick(if (engine == FrameGen.ENGINE_OFF) FrameGen.Mode.OFF.copy(multiplier = mode.multiplier)
-                        else FrameGen.Mode(engine, mode.multiplier.coerceIn(2, 4)))
+                    if (!selected || (awaitingInstall && lsfgPickable)) {
+                        onPick(when {
+                            selected -> mode
+                            engine == FrameGen.ENGINE_OFF -> FrameGen.Mode.OFF.copy(multiplier = mode.multiplier)
+                            else -> FrameGen.Mode(engine, mode.multiplier.coerceIn(2, 4))
+                        })
                     }
                 }
             }

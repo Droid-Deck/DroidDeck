@@ -364,7 +364,8 @@ int fge_configure(uint32_t multiplier, uint32_t target_fps, float flow_scale, fl
     if (g_kind == 2) { zfg_configure(multiplier, refresh_hz); return 1; }
     if (g_kind == 1) return g_ddfg && g_ddfg->configure(multiplier, target_fps, refresh_hz, model, perf_preset, flow_scale) ? 1 : 0;
     if (!g_lsfg) return 0;
-    g_lsfg->configure(multiplier, target_fps, flow_scale, refresh_hz);
+    g_lsfg->configure(multiplier, target_fps, flow_scale, refresh_hz,
+                      model == 4 ? lsfg::kModelLsfg4 : lsfg::kModelLsfg31);
     return 1;
 }
 
@@ -394,11 +395,12 @@ void fge_process(VkCommandBuffer cmd, VkImage source, VkImageView source_view,
     if (g_lsfg) g_lsfg->process(cmd, source, w, h, gens);
 }
 
-void fge_generate(VkCommandBuffer cmd, uint32_t g, uint32_t count, VkImage img, VkImageView view,
-                  uint32_t w, uint32_t h) {
-    if (g_kind == 2) { zfg_generate(cmd, g, count, img, view, w, h); return; }
-    if (g_kind == 1) { if (g_ddfg) g_ddfg->generateInto(cmd, g, count, img, view, w, h); return; }
-    if (g_lsfg) g_lsfg->generateInto(cmd, g, g, img, view, w, h);
+int fge_generate(VkCommandBuffer cmd, uint32_t g, uint32_t count, VkImage img, VkImageView view,
+                 uint32_t w, uint32_t h) {
+    // ZeroFG copies the real frame into the target itself when it cannot interpolate.
+    if (g_kind == 2) { zfg_generate(cmd, g, count, img, view, w, h); return 1; }
+    if (g_kind == 1) return g_ddfg && g_ddfg->generateInto(cmd, g, count, img, view, w, h);
+    return g_lsfg && g_lsfg->generateInto(cmd, g, g, img, view, w, h);
 }
 
 void fge_set_layer_timing(int layer) { zfg_set_layer_timing(layer); }
