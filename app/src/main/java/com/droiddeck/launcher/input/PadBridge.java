@@ -204,6 +204,30 @@ public final class PadBridge {
     }
 
     private static volatile int firstSlot;
+    private static volatile boolean nativeSteamControllerPrimary;
+
+    public static void setNativeSteamControllerPrimary(boolean on) {
+        nativeSteamControllerPrimary = on;
+    }
+
+    public static boolean nativeSteamControllerPrimary() { return nativeSteamControllerPrimary; }
+
+    public static boolean anyGuestControllerConnected() {
+        for (int id : InputDevice.getDeviceIds()) {
+            if (acceptsGuestController(InputDevice.getDevice(id))) return true;
+        }
+        return false;
+    }
+
+    public static boolean acceptsGuestController(InputDevice device) {
+        if (!isFromController(device)) return false;
+        if (!nativeSteamControllerPrimary) return true;
+        // The paired BLE controller is published through its hidraw bridge; keep the handheld
+        // and any duplicate Android gamepad endpoint out of Steam's player order.
+        return (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q || device.isExternal())
+                && !(device.getVendorId() == 0x28de && device.getProductId() == 0x1303);
+    }
+
 
     public static void setFirstSlot(int slot) {
         firstSlot = slot;
@@ -395,7 +419,7 @@ public final class PadBridge {
     public synchronized void syncConnectedControllers(java.util.function.Predicate<InputDevice> accepts) {
         for (int deviceId : InputDevice.getDeviceIds()) {
             InputDevice device = InputDevice.getDevice(deviceId);
-            if (!isFromController(device) || excluded.test(deviceId) || !accepts.test(device)) continue;
+            if (!acceptsGuestController(device) || excluded.test(deviceId) || !accepts.test(device)) continue;
             int slot = slotFor(device);
             if (slot >= 0) publish(slot);
         }
@@ -425,6 +449,7 @@ public final class PadBridge {
     public synchronized boolean onKeyEvent(KeyEvent event) {
         InputDevice device = event.getDevice();
         if (!isControllerKeyEvent(event, device) || excluded.test(event.getDeviceId())) return false;
+        if (nativeSteamControllerPrimary && !acceptsGuestController(device)) return true;
         int slot = slotFor(device);
         if (slot < 0) return false;
         int side = JoyCon.side(device);
@@ -647,6 +672,7 @@ public final class PadBridge {
     public synchronized boolean onMotionEvent(MotionEvent event) {
         InputDevice device = event.getDevice();
         if (!isControllerMotionEvent(event, device) || excluded.test(event.getDeviceId())) return false;
+        if (nativeSteamControllerPrimary && !acceptsGuestController(device)) return true;
         if (event.getAction() != MotionEvent.ACTION_MOVE) return false;
         int slot = slotFor(device);
         if (slot < 0) return false;

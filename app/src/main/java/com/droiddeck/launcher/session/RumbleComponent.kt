@@ -18,6 +18,7 @@ import com.droiddeck.launcher.core.SessionPart
 import com.droiddeck.launcher.input.ControllerPrefs
 import com.droiddeck.launcher.input.JoyCon
 import com.droiddeck.launcher.input.PadBridge
+import com.droiddeck.launcher.input.SteamControllerBle
 import java.io.DataInputStream
 import java.io.File
 import kotlin.math.max
@@ -39,6 +40,12 @@ class RumbleComponent : SessionPart() {
     }
 
     internal var controllerMotors: (Int) -> Motors? = ::lookupController
+    internal var nativeSteamMotors: Motors = object : Motors {
+        override val name = "the paired Steam Controller"
+        override fun play(strong: Int, weak: Int, ms: Long) = SteamControllerBle.virtualRumble(strong, weak, ms)
+        override fun cancel() = SteamControllerBle.virtualRumble(0, 0, 0)
+    }
+    internal var nativeSteamControllerActive: () -> Boolean = { PadBridge.nativeSteamControllerPrimary() && SteamControllerBle.connected && !PadBridge.anyGuestControllerConnected() }
     internal var motorLooper: Looper? = null
     internal var processStart: (Int) -> String? = ::readProcessStart
     internal var gameRunning: () -> Boolean = { SteamGameProcess.running() }
@@ -181,7 +188,11 @@ class RumbleComponent : SessionPart() {
             if (l != null && r != null) return JoyConPairMotors(l, r).also { joyConPairs[key] = it }
         }
         val id = PadBridge.controllerForSlot(slot)
-        if (id == PadBridge.NO_CONTROLLER) return phone
+        if (id == PadBridge.NO_CONTROLLER) {
+            // Steam's virtual pad does not forward force-feedback to its uinput creator.
+            // The native BLE controller is the only owner when there is no other Android pad.
+            return if (slot in 16..63 && nativeSteamControllerActive()) nativeSteamMotors else phone
+        }
         return motors(id) ?: phone
     }
 

@@ -12,6 +12,7 @@ import android.bluetooth.BluetoothProfile
 import android.content.Context
 import android.os.Handler
 import android.os.HandlerThread
+import android.os.SystemClock
 import android.util.Log
 import com.droiddeck.launcher.core.SteamIntegration
 import com.droiddeck.launcher.session.SessionState
@@ -40,6 +41,11 @@ class SteamControllerBle(private val context: Context, router: InputRouter? = nu
     private var outputSequence = 0L
     private var outputWritePending = false
     private var featureRead = 0L
+    private var fallbackRumbleUntil = 0L
+    private var fallbackRumbleReport = rumblePacket(0, 0)
+    private var nextFallbackRumble = 0L
+    private var lastNativeRumble = -RUMBLE_TIMEOUT_MS
+
 
     fun start(): Unit = synchronized(inputLock) {
         if (stopped || started) return@synchronized
@@ -120,6 +126,9 @@ class SteamControllerBle(private val context: Context, router: InputRouter? = nu
         outputWritePending = false
         featureRead = 0L
         queuedWrites.clear()
+        fallbackRumbleUntil = 0L
+        nextFallbackRumble = 0L
+        lastNativeRumble = -RUMBLE_TIMEOUT_MS
         outputReports.clear()
         synchronized(inputLock) {
             if (!stopped) {
@@ -281,13 +290,22 @@ class SteamControllerBle(private val context: Context, router: InputRouter? = nu
         if (!running || !connected || gatt == null) return@withSlot
         FakeInputWriter.readTritonOutput(SLOT, outputSequence)?.let { output ->
             outputSequence = ByteBuffer.wrap(output, 0, 8).order(ByteOrder.LITTLE_ENDIAN).long
-            sendOutputReport(output[8] != 0.toByte(), output.copyOfRange(9, output.size))
+            val report = output.copyOfRange(9, output.size)
+            val feature = output[8] != 0.toByte()
+            if (!feature && report.firstOrNull() == RUMBLE_REPORT.toByte()) lastNativeRumble = SystemClock.uptimeMillis()
+            sendOutputReport(feature, report)
         }
         val request = FakeInputWriter.readTritonFeatureRequest(SLOT)
         if (request != 0L && request != featureRead) {
             featureRead = request
             queuedWrites.addLast(REPORT to null)
             writeNextOutput()
+        }
+        val now = SystemClock.uptimeMillis()
+        if (now < fallbackRumbleUntil && now >= nextFallbackRumble &&
+            now - lastNativeRumble >= RUMBLE_TIMEOUT_MS && !outputWritePending && queuedWrites.isEmpty()) {
+            sendOutputReport(false, fallbackRumbleReport)
+            nextFallbackRumble = now + RUMBLE_RESEND_MS
         }
         handler.postDelayed(::pollOutput, OUTPUT_POLL_MS)
     }
@@ -360,6 +378,31 @@ class SteamControllerBle(private val context: Context, router: InputRouter? = nu
         private const val LIZARD_REFRESH_MS = 3_000L
         private const val OUTPUT_POLL_MS = 4L
         private const val OUTPUT_RETRY_MS = 10L
+        private const val RUMBLE_REPORT = 0x80
+        private const val RUMBLE_RESEND_MS = 40L
+        private const val RUMBLE_TIMEOUT_MS = 50L
+
+        // Triton rumble report layout and 40 ms refresh: SDL's SDL_hidapi_steam_triton.c.
+        internal fun rumblePacket(strong: Int, weak: Int): ByteArray =
+            ByteBuffer.allocate(10).order(ByteOrder.LITTLE_ENDIAN).apply {
+                put(0, RUMBLE_REPORT.toByte())
+                putShort(4, strong.coerceIn(0, 65535).toShort())
+                putShort(7, weak.coerceIn(0, 65535).toShort())
+            }.array()
+
+        fun virtualRumble(strong: Int, weak: Int, durationMs: Long) {
+            val owner = slotOwner ?: return
+            owner.handler.post {
+                owner.withSlot {
+                    if (!connected || owner.gatt == null) return@withSlot
+                    val now = SystemClock.uptimeMillis()
+                    owner.fallbackRumbleReport = rumblePacket(strong, weak)
+                    owner.fallbackRumbleUntil = if (strong == 0 && weak == 0) 0L else now + durationMs.coerceIn(0L, 5000L)
+                    owner.nextFallbackRumble = now
+                }
+            }
+        }
+
         private const val FEATURE_BYTES = 62
         private const val STATE_BYTES = 45
         private const val OUTPUT_UUID_PREFIX = "100f6c"

@@ -361,6 +361,20 @@ class RumbleComponentTest {
         assertFalse(shadowOf(vibrator).isVibrating)
     }
 
+    @Test fun unaffiliatedSteamVirtualEffectDoesNotBuzzTheHandheldWhenNativeBleOwnsInput() {
+        activeController(PadBridge.NO_CONTROLLER)
+        val ble = FakeMotors()
+        rumble.nativeSteamMotors = ble
+        rumble.nativeSteamControllerActive = { true }
+        effect(slot = 16)
+        assertEquals(1, ble.played.size)
+        assertFalse(shadowOf(vibrator).isVibrating)
+        rumble.nativeSteamControllerActive = { false }
+        effect(slot = 16)
+        assertFalse(ble.vibrating)
+        assertTrue(shadowOf(vibrator).isVibrating)
+    }
+
     @Test fun eachVrHandRumblesItsOwnJoyConAndNeverThePhone() {
         val left = FakeMotors()
         val right = FakeMotors()

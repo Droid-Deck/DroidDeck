@@ -811,6 +811,7 @@ class SessionService : Service() {
         val fakeInputDir = File(sessionRoot, "dev/input").apply { mkdirs() }
         val controllersOn = !File(Environment.getExternalStorageDirectory(), NO_PAD_SWITCH).exists()
         SessionState.deckPad = false
+        com.droiddeck.launcher.input.PadBridge.setNativeSteamControllerPrimary(false)
         deckBinds = emptyList()
         inputSysfs = null
         if (controllersOn) {
@@ -1549,27 +1550,13 @@ class SessionService : Service() {
         DirectControllerSwitch.clear(this)
         FakeInputWriter.prepareRingSlots(fakeInputDir, 5)
         val builtinPad = SessionPrefs.builtinPad(this)
-        val hiddenPad = SessionState.mode == MODE_STEAM && !builtinPad &&
-            !com.droiddeck.launcher.input.PadBridge.anyControllerConnected()
-        com.droiddeck.launcher.input.PadBridge.setFirstSlot(if (hiddenPad) 1 else 0)
-        fakeInputDir.listFiles()?.forEach { file ->
-            val node = Regex("event(\\d+)").matchEntire(file.name)?.groupValues?.get(1)?.toIntOrNull()
-            if (file.name.startsWith(".uinput-") || (node != null && node >= FIRST_VIRTUAL_PAD) ||
-                (hiddenPad && node == 0)) file.delete()
-        }
-        val padsBack = restoreFrom?.let { SessionSnapshots.putBackInput(this, it.id, fakeInputDir) } ?: true
-        guest.add("FAKE_EVDEV_DIR=" + fakeInputDir.path)
-        val rings = FakeInputWriter.getRingEnv(fakeInputDir)
-        val presented = if (hiddenPad) rings?.split(';')?.filterNot { it.startsWith("0=") }?.joinToString(";") else rings
-        if (!presented.isNullOrEmpty()) guest.add("FAKE_EVDEV_MEMFD_PATHS=$presented")
-        guest.add("FAKE_EVDEV_IDENTITY=xbox360")
-        guest.add("FAKE_EVDEV_VIBRATION=1")
         val uinput = !File(Environment.getExternalStorageDirectory(), NO_UINPUT_SWITCH).exists()
         val nativePads = uinput && SessionState.mode == MODE_STEAM &&
             SessionState.steamUi != "desktop" &&
             !File(Environment.getExternalStorageDirectory(), NO_DECK_PAD_SWITCH).exists()
         val wantsDeck = nativePads && builtinPad
         val wantsTouch = wantsDeck && !File(Environment.getExternalStorageDirectory(), NO_STEAM_TOUCH_SWITCH).exists()
+        val rings = FakeInputWriter.getRingEnv(fakeInputDir)
         // Slot zero's auxiliary block carries the Bluetooth Steam Controller independently of evdev player slots.
         val tritonRing = SteamDeckPad.pairedControllerRing(rings, nativePads,
             nativePads && SteamControllerBle.hasPairedController(this))
@@ -1578,6 +1565,22 @@ class SessionService : Service() {
             wantsTouch, wantsTriton, SessionPrefs.padType(SessionPrefs.steamController(this)), builtin = wantsDeck) else emptyList()
         SessionState.deckPad = wantsDeck && deckBinds.isNotEmpty()
         val tritonAvailable = wantsTriton && deckBinds.isNotEmpty()
+        val nativeSteamControllerPrimary = !builtinPad && tritonAvailable
+        com.droiddeck.launcher.input.PadBridge.setNativeSteamControllerPrimary(nativeSteamControllerPrimary)
+        val hiddenPad = SessionState.mode == MODE_STEAM && !builtinPad &&
+            (nativeSteamControllerPrimary || !com.droiddeck.launcher.input.PadBridge.anyControllerConnected())
+        com.droiddeck.launcher.input.PadBridge.setFirstSlot(if (hiddenPad) 1 else 0)
+        fakeInputDir.listFiles()?.forEach { file ->
+            val node = Regex("event(\\d+)").matchEntire(file.name)?.groupValues?.get(1)?.toIntOrNull()
+            if (file.name.startsWith(".uinput-") || (node != null && node >= FIRST_VIRTUAL_PAD) ||
+                (hiddenPad && node == 0)) file.delete()
+        }
+        val padsBack = restoreFrom?.let { SessionSnapshots.putBackInput(this, it.id, fakeInputDir) } ?: true
+        guest.add("FAKE_EVDEV_DIR=" + fakeInputDir.path)
+        val presented = if (hiddenPad) rings?.split(';')?.filterNot { it.startsWith("0=") }?.joinToString(";") else rings
+        if (!presented.isNullOrEmpty()) guest.add("FAKE_EVDEV_MEMFD_PATHS=$presented")
+        guest.add("FAKE_EVDEV_IDENTITY=xbox360")
+        guest.add("FAKE_EVDEV_VIBRATION=1")
         if (wantsDeck && !SessionState.deckPad) Log.w(TAG, "deck pad: not available this session; the pad stays an Xbox 360 controller")
         logControllersAtStart()
         com.droiddeck.launcher.input.FakeInputWriter.setLowLatency(SessionPrefs.lowLatency(this))
@@ -2911,6 +2914,7 @@ class SessionService : Service() {
             SessionEvents.record("guest.exited", mapOf("status" to status))
             SessionEvents.transition(SessionPhase.STOPPING, "session.stopping", mapOf("status" to status))
             SessionState.running = false
+            com.droiddeck.launcher.input.PadBridge.setNativeSteamControllerPrimary(false)
             val ended = SessionPaths.take()
             if (ended != null) SessionArtifacts.collectionStarted(ended)
             ended to SessionState.steamClientArch
