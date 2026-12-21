@@ -327,6 +327,7 @@ object BottomDesktop {
             main.post { if (generation == guestGeneration) watchIme(imeDir) }
             val binds = LinuxRuntime.binds(context, current.sessionRoot, runtime, current.sharedStorage, current.binds)
             val guest = bottomDesktopEnvironment(context, current.guest, current.sessionDir).apply {
+                if (DeviceSupport.mali()) SessionFiles.guardMaliRedraw(context, current.root, this)
                 add("DD_WIDTH=$width")
                 add("DD_HEIGHT=$height")
                 add("DD_DEBUG_DIR=" + dir.path)

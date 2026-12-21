@@ -64,6 +64,22 @@ object SessionFiles {
         return if (mali) desktop + maliXwaylandFiles else desktop
     }
 
+    internal fun guardMaliRedraw(context: Context, root: File, guest: MutableList<String>) {
+        // A failed per-file rename leaves a readable file from the previous APK.
+        val ready = synchronized(STAGE_LOCK) {
+            val ledger = StageLedger(File(root, STAGED_LEDGER), apkIdentity(context))
+            maliXwaylandFiles.all { (_, path) ->
+                val file = File(root, path)
+                file.canRead() && file.canExecute() && ledger.current(path, file)
+            }
+        }
+        if (!ready) {
+            guest.removeAll { it.startsWith("DD_XWAYLAND_REDRAW=") }
+            guest.add("DD_XWAYLAND_REDRAW=off")
+            Log.w(TAG, "Mali desktop bundle incomplete for this APK; using stock Xwayland")
+        }
+    }
+
     private val SERVICE_PACKS = mapOf(
         AddonPack.UBISOFT to "usr/local/lib/droiddeck-ubisoft",
         AddonPack.ROCKSTAR to "usr/local/lib/droiddeck-rockstar",

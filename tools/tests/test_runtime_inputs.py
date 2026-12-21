@@ -205,19 +205,28 @@ class RuntimeInputsTest(unittest.TestCase):
         self.helper('new helper')
         runtime.verify(self.root)
 
-    def test_verifying_prepared_inputs_does_not_fetch_desktop_components(self):
-        self.helper('local helper')
-        runtime.record(self.root)
+    def test_record_and_verify_do_not_resolve_desktop_components(self):
+        source, staged = self.helper('local helper')
+        staged.write_text('old helper')
+        runtime.copied(self.root)
         import check_session_assets
-        original = check_session_assets.source_assets
-
-        def offline(overlay, *, materialize=False):
-            if materialize:
-                raise AssertionError('Manifest verification requested a download')
-            return original(overlay)
-
-        with patch.object(check_session_assets, 'source_assets', offline):
+        overlay = self.root / 'tools/linuxfs/overlay'
+        stage = check_session_assets.stage
+        copies = check_session_assets.helper_assets(overlay)
+        with patch.object(runtime, 'ROOT', self.root), \
+                patch.object(check_session_assets, 'OVERLAY', overlay), \
+                patch.object(check_session_assets, 'helper_assets', return_value=copies), \
+                patch.object(check_session_assets, 'stage', side_effect=lambda **kw: stage(
+                    self.root / 'app/src/main', overlay, **kw)), \
+                patch.object(check_session_assets, 'source_assets', side_effect=AssertionError('read component pin')):
+            runtime.record(self.root)
+            self.assertEqual(source.read_bytes(), staged.read_bytes())
             runtime.verify(self.root)
+            self.source.write_text('changed native source')
+            with self.assertRaisesRegex(ValueError, 'sources changed'):
+                runtime.verify(self.root)
+            with patch('sys.stderr', new_callable=io.StringIO):
+                runtime.verify(self.root, stale_sources_ok=True)
 
     def test_a_staged_helper_that_lags_its_source_is_rejected(self):
         source, _ = self.helper('old helper')

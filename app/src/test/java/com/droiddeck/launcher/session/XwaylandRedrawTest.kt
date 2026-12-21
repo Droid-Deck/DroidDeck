@@ -4,16 +4,20 @@ import android.content.Context
 import com.droiddeck.launcher.core.DeviceSupport
 import com.droiddeck.launcher.session.SessionPrefs.XwaylandRedraw
 import org.junit.Assert.assertEquals
+import org.junit.Rule
 import org.junit.Test
+import org.junit.rules.TemporaryFolder
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
+import java.io.File
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [33])
 class XwaylandRedrawTest {
     private val app get() = RuntimeEnvironment.getApplication()
+    @get:Rule val temp = TemporaryFolder()
 
     @Test fun aGuestWithoutDesktopGetsNoDesktopAssets() {
         for (mali in listOf(false, true)) {
@@ -47,6 +51,45 @@ class XwaylandRedrawTest {
         app.getSharedPreferences("session", Context.MODE_PRIVATE)
             .edit().putString("xwaylandRedraw", "unknown").apply()
         assertEquals(XwaylandRedraw.AUTO, SessionPrefs.xwaylandRedraw(app))
+    }
+
+    @Test fun partialUpgradeDisablesOnlyThisLaunchUntilTheWholeBundleIsCurrent() {
+        val root = temp.newFolder()
+        val apk = File(app.applicationInfo.sourceDir)
+        val identity = listOf(apk.path, apk.length(), apk.lastModified()).joinToString(" ")
+        val entries = SessionFiles.desktopAssets(installed = true, mali = true)
+            .drop(SessionFiles.DESKTOP_FILES.size).map { (_, path) ->
+                val file = File(root, path)
+                file.parentFile?.mkdirs()
+                file.writeText("previous or current")
+                check(file.setExecutable(true, false))
+                path + "\t" + listOf(file.length(), file.lastModified(), file.canExecute()).joinToString(" ")
+            }
+        val ledger = File(root, "usr/local/.droiddeck-staged")
+        fun write(header: String, lines: List<String>) = ledger.writeText((listOf(header) + lines).joinToString("\n"))
+        val parent = listOf("DD_VKBRIDGE=1", "DD_XWAYLAND_REDRAW=on")
+        SessionPrefs.setXwaylandRedraw(app, XwaylandRedraw.ON)
+        fun launch(bottom: Boolean): List<String> {
+            val env = if (bottom) bottomDesktopEnvironment(app, parent, root, mali = true, device = "turner")
+                else parent.toMutableList()
+            SessionFiles.guardMaliRedraw(app, root, env)
+            check("DD_VKBRIDGE=1" in env)
+            return env.filter { it.startsWith("DD_XWAYLAND_REDRAW=") }
+        }
+        val off = listOf("DD_XWAYLAND_REDRAW=off")
+        assertEquals(off, launch(false))
+        write("previous APK", entries)
+        assertEquals(off, launch(true))
+        for (missing in entries) {
+            write(identity, entries - missing)
+            assertEquals(off, launch(false))
+            assertEquals(off, launch(true))
+        }
+        write(identity, entries)
+        for (bottom in listOf(false, true)) assertEquals(listOf("DD_XWAYLAND_REDRAW=on"), launch(bottom))
+        File(root, entries.first().substringBefore('\t')).appendText("changed")
+        assertEquals(off, launch(false))
+        assertEquals(XwaylandRedraw.ON, SessionPrefs.xwaylandRedraw(app))
     }
 
     @Test fun theManualOverrideCanBeDisabledAndReturnedToAutomatic() {

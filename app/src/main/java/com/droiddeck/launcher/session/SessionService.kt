@@ -732,6 +732,9 @@ class SessionService : Service() {
         }
         try {
             SessionEvents.step("client-environment") { addClientEnvironment(guest, steamHere, agentEnvironment, customEnvironment) }
+            if (SessionState.mode == MODE_DESKTOP && DeviceSupport.mali()) {
+                SessionFiles.guardMaliRedraw(this, root, guest)
+            }
         } catch (e: IllegalStateException) {
             Log.e(TAG, "Could not resolve the selected Linux Vulkan driver", e)
             failSession(gen, "VULKAN_DRIVER_UNAVAILABLE", e.message ?: "Selected Linux Vulkan driver is unavailable", -1)

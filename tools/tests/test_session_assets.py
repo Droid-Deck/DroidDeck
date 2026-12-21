@@ -48,6 +48,18 @@ class SessionAssetsTest(unittest.TestCase):
             package.writestr('classes.dex', b'classes')
         self.assertEqual(['missing ' + self.name], assets.check(self.apk, self.overlay))
 
+    def test_apk_stage_and_check_still_require_the_component(self):
+        with ZipFile(self.apk, 'w') as package:
+            package.writestr(self.name, self.helper.read_bytes())
+        with patch.object(assets, 'source_assets', side_effect=ValueError('bad component')) as inventory:
+            with self.assertRaisesRegex(ValueError, 'bad component'):
+                assets.stage(self.root / 'main', self.overlay)
+            inventory.assert_called_once_with(self.overlay, materialize=True)
+            inventory.reset_mock()
+            with self.assertRaisesRegex(ValueError, 'bad component'):
+                assets.check(self.apk, self.overlay)
+            inventory.assert_called_once_with(self.overlay, materialize=True)
+
     def test_stale_helper_rejects_cached_bundle(self):
         with ZipFile(self.apk, 'w') as package:
             package.writestr(self.name, b'old helper')

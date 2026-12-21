@@ -73,7 +73,13 @@ class WindowsRuntimePreparationTest(unittest.TestCase):
             root = Path(folder)
             apk = root / 'donor.apk'
             vr_name = 'layer/libVkLayer_droiddeck_vr.so'
+            generated = root / 'build/mali-xwayland/pin/unpacked/linuxfs/Xwayland'
+            source = root / 'tools/linuxfs/overlay/usr/local/bin/droiddeck-helper'
+            source.parent.mkdir(parents=True)
+            source.write_bytes(b'local\r\n')
+            helpers = {generated: 'assets/linuxfs/Xwayland', source: 'assets/linuxfs/usr/local/bin/droiddeck-helper'}
             with ZipFile(apk, 'w') as package:
+                package.writestr('assets/linuxfs/Xwayland', b'old server')
                 package.writestr(prepare.VR_PREFIX + vr_name, b'old library')
                 package.writestr(prepare.VR_PREFIX + 'obsolete.so', b'obsolete donor file')
                 package.writestr('assets/linuxfs/unchanged.so', b'unchanged component')
@@ -86,7 +92,7 @@ class WindowsRuntimePreparationTest(unittest.TestCase):
                     mock.patch.object(prepare, 'REBUILT', {}), \
                     mock.patch.object(prepare, 'JNI', ()), mock.patch.object(prepare, 'PREPARED', ()), \
                     mock.patch.object(prepare, 'LOCAL_BUILD_PLUMBING', set()), \
-                    mock.patch.object(prepare, 'source_assets', return_value={}), \
+                    mock.patch.object(prepare, 'source_assets', return_value=helpers) as inventory, \
                     mock.patch.object(prepare, 'read_gamescope', return_value=({}, {
                         'GAMESCOPE_REPO': 'repo', 'GAMESCOPE_TAG': 'tag', 'GAMESCOPE_SHA256': 'hash'})), \
                     mock.patch.object(prepare, 'validate_tracked_assets', return_value={}), \
@@ -96,6 +102,10 @@ class WindowsRuntimePreparationTest(unittest.TestCase):
                     mock.patch.object(prepare.vr_build, 'build', return_value=({vr_name: b'new library'}, vr_manifest)) as build:
                 prepare.prepare(apk, root, root, llvm_strip=root / 'bin/llvm-strip')
             build.assert_called_once()
+            inventory.assert_called_once_with()
+            self.assertEqual(b'local\n', source.read_bytes())
+            self.assertFalse(generated.exists())
+            self.assertFalse((root / 'app/src/main/assets/linuxfs/Xwayland').exists())
             vr_folder = root / 'app/src/main' / prepare.VR_PREFIX
             self.assertEqual((vr_folder / vr_name).read_bytes(), b'new library')
             self.assertFalse((vr_folder / 'obsolete.so').exists())

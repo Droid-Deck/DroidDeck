@@ -57,11 +57,10 @@ def copied(root):
     # check_session_assets.py, so they are neither preparation inputs nor prepared outputs.
     if str(Path(__file__).resolve().parent) not in sys.path:
         sys.path.insert(0, str(Path(__file__).resolve().parent))
-    from check_session_assets import OVERLAY, generated, source_assets
+    from check_session_assets import OVERLAY, helper_assets
     overlay = root / OVERLAY.relative_to(ROOT)
-    found = source_assets(overlay)
     return {source.relative_to(root).as_posix(): 'app/src/main/' + asset
-            for source, asset in found.items() if not generated(source, overlay)}
+            for source, asset in helper_assets(overlay).items()}
 
 
 def sources(root, paths=SOURCE_PATHS):
@@ -187,7 +186,7 @@ def verify_powervr(root):
 def record(root=ROOT, *, expected_mali=None):
     if root == ROOT:
         from check_session_assets import stage
-        stage()
+        stage(helpers_only=True)
     paths = outputs(root)
     missing = [name for name in required() if name not in paths or not (root / paths[name]).is_file()]
     if missing:

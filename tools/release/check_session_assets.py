@@ -20,19 +20,13 @@ def check_extraction(overlay, source):
             if path.relative_to(overlay).as_posix() not in deployed]
 
 
-def source_assets(overlay=OVERLAY, *, materialize=False):
+def helper_assets(overlay=OVERLAY):
     sources = list((overlay / 'usr/local/bin').glob('droiddeck-*'))
     sources += [path for path in [overlay / 'usr/local/bin/steam-compatibility'] if path.is_file()]
     sources += [path for path in (overlay / 'usr/bin').rglob('*') if path.is_file()]
     sources += [path for path in (overlay / 'usr/local/lib/droiddeck-snapshot').glob('*') if path.is_file()]
     result = {source: 'assets/linuxfs/' + source.relative_to(overlay).as_posix() for source in sources}
     if overlay == OVERLAY:
-        spec = importlib.util.spec_from_file_location('mali_assets', overlay.parents[1] / 'mali-xwayland/assets.py')
-        component = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(component)
-        root = overlay.parents[2]
-        result.update(component.assets(root, component.read_release(root),
-                                      os.getenv('DROIDDECK_MALI_XWAYLAND_ARCHIVE'), materialize=materialize))
         desktop = overlay.parent / 'desktop'
         for name in ['droiddeck-desktop', 'droiddeck-gpu', 'droiddeck-desktop-gpu', 'droiddeck-device-info',
                      'kwin_wayland_wrapper']:
@@ -45,12 +39,25 @@ def source_assets(overlay=OVERLAY, *, materialize=False):
     return result
 
 
+def source_assets(overlay=OVERLAY, *, materialize=False):
+    result = helper_assets(overlay)
+    if overlay == OVERLAY:
+        spec = importlib.util.spec_from_file_location('mali_assets', overlay.parents[1] / 'mali-xwayland/assets.py')
+        component = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(component)
+        root = overlay.parents[2]
+        result.update(component.assets(root, component.read_release(root),
+                                      os.getenv('DROIDDECK_MALI_XWAYLAND_ARCHIVE'), materialize=materialize))
+    return result
+
+
 def generated(source, overlay):
     return source.is_relative_to(overlay.parents[2] / 'build/mali-xwayland')
 
 
-def stage(target=OVERLAY.parents[2] / 'app/src/main', overlay=OVERLAY):
-    for source, asset in source_assets(overlay, materialize=True).items():
+def stage(target=OVERLAY.parents[2] / 'app/src/main', overlay=OVERLAY, *, helpers_only=False):
+    files = helper_assets(overlay) if helpers_only else source_assets(overlay, materialize=True)
+    for source, asset in files.items():
         path = target / asset
         if generated(source, overlay):
             # Gradle reads the verified zip. Migrate only byte-identical copies left by earlier PR builds.
