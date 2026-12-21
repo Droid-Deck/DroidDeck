@@ -573,16 +573,37 @@ class AppInfoDiskCacheTest(unittest.TestCase):
         self.write({1: entry("One"), 2: entry("Two"), 3: entry("Three")})
         first = COMPAT["appinfo_entries"](str(self.path))
         self.assertTrue(self.cache_file().is_file())
+        real_open = open
+
+        class NoFullRead:
+            def __init__(self, f, msg):
+                self._f = f
+                self._msg = msg
+
+            def fileno(self):
+                return self._f.fileno()
+
+            def read(self, *args, **kwargs):
+                raise AssertionError(self._msg)
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *args):
+                return self._f.__exit__(*args)
+
         # Simulate a fresh process by clearing in-memory cache
         COMPAT["APPINFO_CACHE"].clear()
-        with mock.patch("builtins.open", side_effect=AssertionError("disk cache hit must not open appinfo.vdf")):
+        with mock.patch("builtins.open", side_effect=lambda p, *a, **kw: NoFullRead(
+                real_open(p, *a, **kw), "disk cache hit must not read appinfo.vdf")):
             with decoded_sections() as calls:
                 second = COMPAT["appinfo_entries"](str(self.path))
             self.assertEqual(calls, [])
             self.assertEqual(second, first)
         # Fresh process targeted lookup also hits the full disk cache
         COMPAT["APPINFO_CACHE"].clear()
-        with mock.patch("builtins.open", side_effect=AssertionError("targeted lookup must hit full disk cache")):
+        with mock.patch("builtins.open", side_effect=lambda p, *a, **kw: NoFullRead(
+                real_open(p, *a, **kw), "targeted lookup must hit full disk cache")):
             with decoded_sections() as calls:
                 targeted = COMPAT["appinfo_entries"](str(self.path), wanted={"2", "99"})
             self.assertEqual(calls, [])
@@ -655,6 +676,8 @@ class AppInfoDiskCacheTest(unittest.TestCase):
         expected = COMPAT["appinfo_entries"](str(self.path))
         valid_payload = json.loads(self.cache_file().read_text())
 
+        bad_entries_type = json.loads(json.dumps(valid_payload))
+        bad_entries_type["entries"] = "bad"
         bad_key = json.loads(json.dumps(valid_payload))
         bad_key["entries"]["01"] = bad_key["entries"].pop("1")
         bad_nonnumeric = json.loads(json.dumps(valid_payload))
@@ -670,7 +693,7 @@ class AppInfoDiskCacheTest(unittest.TestCase):
         for bad in (
             b"{not-json",
             b'{"v": 999, "entries": {}}',
-            b'{"v": 1, "entries": "bad"}',
+            json.dumps(bad_entries_type).encode("utf-8"),
             b"",
             deep_json,
             json.dumps(bad_key).encode("utf-8"),
@@ -687,15 +710,59 @@ class AppInfoDiskCacheTest(unittest.TestCase):
                 self.assertTrue(calls)
                 self.assertEqual(actual, expected)
 
+    def test_fifo_cache_file_falls_back_without_blocking(self):
+        if not hasattr(os, "mkfifo"):
+            self.skipTest("mkfifo unavailable")
+        self.write({1: entry("One")})
+        cache_path = self.cache_file()
+        cache_path.parent.mkdir(parents=True, exist_ok=True)
+        os.mkfifo(cache_path)
+        COMPAT["APPINFO_CACHE"].clear()
+        with decoded_sections() as calls:
+            result = COMPAT["appinfo_entries"](str(self.path))
+        self.assertTrue(calls)
+        self.assertEqual(result["1"]["launch"][0], "one.exe")
+
+    def test_replaced_source_between_stat_and_open_does_not_reuse_stale_disk_cache(self):
+        # > 64 KiB file where first & last 4 KiB stay identical when middle record changes
+        pad_a = {"common": {"name": "A" * 5000}}
+        pad_z = {"common": {"name": "Z" * 5000}}
+        middle_a = {i: entry(f"Mid{i:04d}A") for i in range(2, 400)}
+        middle_b = {i: entry(f"Mid{i:04d}A") for i in range(2, 400)}
+        middle_b[200] = entry("Mid0200B")
+        self.write({1: pad_a, **middle_a, 999: pad_z})
+        self.assertGreater(self.path.stat().st_size, 65536)
+        initial = COMPAT["appinfo_entries"](str(self.path))
+        self.assertEqual(initial["200"]["launch"][0], "mid0200a.exe")
+        st_a = self.path.stat()
+
+        # Prepare replacement file B with identical size & sampled head/tail 4 KiB
+        alt = self.root / "appinfo-b.vdf"
+        alt.write_bytes(APPINFO({1: pad_a, **middle_b, 999: pad_z}, magic=0x07564429))
+        self.assertEqual(alt.stat().st_size, st_a.st_size)
+        os.utime(alt, ns=(st_a.st_mtime_ns, st_a.st_mtime_ns))
+
+        # Simulate a stale os.stat(path) returning A while open() opens replacement B
+        alt.replace(self.path)
+        self.assertNotEqual(self.path.stat().st_ino, st_a.st_ino)
+        COMPAT["APPINFO_CACHE"].clear()
+        with mock.patch("os.stat", return_value=st_a), decoded_sections() as calls:
+            reloaded = COMPAT["appinfo_entries"](str(self.path))
+        self.assertTrue(calls)
+        self.assertEqual(reloaded["200"]["launch"][0], "mid0200b.exe")
+
     def test_readonly_cache_dir_falls_back_silently(self):
         self.write({1: entry("One")})
         ro_dir = self.root / "readonly-cache"
         ro_dir.mkdir()
+        (ro_dir / "droiddeck").mkdir()
         ro_dir.chmod(0o555)
         self.addCleanup(lambda: ro_dir.chmod(0o755))
-        with mock.patch.dict(os.environ, XDG_CACHE_HOME=str(ro_dir)):
+        with mock.patch.dict(os.environ, XDG_CACHE_HOME=str(ro_dir)), \
+             mock.patch("tempfile.mkstemp", side_effect=PermissionError) as mkstemp:
             COMPAT["APPINFO_CACHE"].clear()
             result = COMPAT["appinfo_entries"](str(self.path))
+        mkstemp.assert_called_once()
         self.assertEqual(result["1"]["launch"][0], "one.exe")
 
 

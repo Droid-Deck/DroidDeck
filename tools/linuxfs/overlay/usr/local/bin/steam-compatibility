@@ -1,10 +1,12 @@
 #!/usr/bin/python3
 import hashlib
+import io
 import json
 import os
 import re
 import runpy
 import shutil
+import stat
 import struct
 import sys
 import tempfile
@@ -1076,24 +1078,27 @@ def appinfo_cache_path(path):
     return os.path.join(base, "droiddeck", "appinfo-summary-%s.json" % key)
 
 
-def appinfo_fingerprint(path, st):
-    size = st.st_size
+def appinfo_fd_fingerprint(fd, size):
     try:
-        fd = os.open(path, os.O_RDONLY)
-        try:
-            h = hashlib.sha256()
-            if size <= 65536:
-                while True:
-                    chunk = os.read(fd, 65536)
-                    if not chunk:
-                        break
-                    h.update(chunk)
-            else:
-                h.update(os.pread(fd, 4096, 0))
-                h.update(os.pread(fd, 4096, size - 4096))
-            return h.hexdigest()[:16]
-        finally:
-            os.close(fd)
+        h = hashlib.sha256()
+        if size <= 65536:
+            pos = 0
+            while pos < size:
+                chunk = os.pread(fd, min(65536, size - pos), pos)
+                if not chunk:
+                    return None
+                h.update(chunk)
+                pos += len(chunk)
+            if os.pread(fd, 1, pos):
+                return None
+        else:
+            head = os.pread(fd, 4096, 0)
+            tail = os.pread(fd, 4096, size - 4096)
+            if len(head) != 4096 or len(tail) != 4096 or os.pread(fd, 1, size):
+                return None
+            h.update(head)
+            h.update(tail)
+        return h.hexdigest()[:16]
     except OSError:
         return None
 
@@ -1121,8 +1126,10 @@ def _canonical_uint32(value):
 def read_appinfo_disk_cache(path, stamp_info):
     cache_file = appinfo_cache_path(path)
     try:
-        fd = os.open(cache_file, os.O_RDONLY)
+        fd = os.open(cache_file, os.O_RDONLY | getattr(os, "O_NONBLOCK", 0))
         try:
+            if not stat.S_ISREG(os.fstat(fd).st_mode):
+                return None
             chunks = []
             while True:
                 chunk = os.read(fd, 1048576)
@@ -1285,36 +1292,59 @@ def appinfo_entries(path, wanted=None):
         wanted = set(wanted)
         if not wanted:
             return {}
-    try:
-        st = os.stat(path)
-        stamp = st.st_mtime_ns
-    except OSError:
-        return {}
     cached = APPINFO_CACHE.get(path)
     source_id = None
-    if cached and cached[0] == stamp:
-        covered = cached[2]
-        if covered is None or (wanted is not None and wanted <= covered):
-            return cached[1] if wanted is None else {app: cached[1][app] for app in wanted if app in cached[1]}
-        data = cached[3]
-        source_id = cached[4] if len(cached) > 4 else None
-        needed = None if wanted is None else wanted - covered
-    else:
-        cached = None
-        needed = wanted
-        fp = appinfo_fingerprint(path, st)
-        if fp is not None:
-            disk_entries = read_appinfo_disk_cache(path, (stamp, st.st_ctime_ns, st.st_size, st.st_ino, fp))
-            if disk_entries is not None:
-                APPINFO_CACHE[path] = (stamp, disk_entries, None, None)
-                return disk_entries if wanted is None else {app: disk_entries[app] for app in wanted if app in disk_entries}
+    st = None
+    stamp = None
+    if cached is not None:
         try:
-            with open(path, "rb") as f:
-                data = f.read()
+            st = os.stat(path)
+            stamp = st.st_mtime_ns
         except OSError:
             return {}
-        if len(data) == st.st_size:
-            source_id = (stamp, st.st_ctime_ns, st.st_size, st.st_ino)
+        if cached[0] == stamp:
+            covered = cached[2]
+            if covered is None or (wanted is not None and wanted <= covered):
+                return cached[1] if wanted is None else {app: cached[1][app] for app in wanted if app in cached[1]}
+            data = cached[3]
+            source_id = cached[4] if len(cached) > 4 else None
+            needed = None if wanted is None else wanted - covered
+        else:
+            cached = None
+    if cached is None:
+        needed = wanted
+        try:
+            with open(path, "rb") as f:
+                try:
+                    fd = f.fileno()
+                except (AttributeError, OSError, io.UnsupportedOperation):
+                    fd = None
+                if fd is not None:
+                    st = os.fstat(fd)
+                    stamp = st.st_mtime_ns
+                    if stat.S_ISREG(st.st_mode):
+                        fp = appinfo_fd_fingerprint(fd, st.st_size)
+                        if fp is not None:
+                            disk_entries = read_appinfo_disk_cache(
+                                path, (stamp, st.st_ctime_ns, st.st_size, st.st_ino, fp))
+                            if disk_entries is not None:
+                                APPINFO_CACHE[path] = (stamp, disk_entries, None, None)
+                                return (disk_entries if wanted is None
+                                        else {app: disk_entries[app] for app in wanted if app in disk_entries})
+                        data = f.read()
+                        st_after = os.fstat(fd)
+                        if (len(data) == st.st_size
+                                and (st_after.st_mtime_ns, st_after.st_ctime_ns, st_after.st_size, st_after.st_ino)
+                                == (stamp, st.st_ctime_ns, st.st_size, st.st_ino)):
+                            source_id = (stamp, st.st_ctime_ns, st.st_size, st.st_ino)
+                    else:
+                        data = f.read()
+                else:
+                    st = os.stat(path)
+                    stamp = st.st_mtime_ns
+                    data = f.read()
+        except OSError:
+            return {}
     data_len = len(data)
     if data_len < 8:
         return {}
@@ -1356,6 +1386,8 @@ def appinfo_entries(path, wanted=None):
             if len(raw_strings) <= string_count:
                 return {}
             raw_strings.pop()
+            if not isinstance(data, bytes):
+                raw_strings = [bytes(s) for s in raw_strings]
 
         find_nul = data.index
         unpack_u32 = _UNPACK_U32
@@ -1470,7 +1502,7 @@ def appinfo_entries(path, wanted=None):
                     if kind == 8:
                         return result, position
                     end = find_nul(b"\0", position)
-                    raw_key = data[position:end]
+                    raw_key = data[position:end] if isinstance(data, bytes) else bytes(data[position:end])
                     position = end + 1
                     if spec is not None and raw_key not in spec:
                         if kind == 1:
