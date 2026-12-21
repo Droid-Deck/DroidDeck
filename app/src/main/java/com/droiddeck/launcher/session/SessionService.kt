@@ -87,17 +87,6 @@ class SessionService : Service() {
     private var suspendDownloadNow = false
     private var suspendPolicy = SessionPrefs.SUSPEND_MANUAL
     private var steamDownloadsInBackground = false
-
-    /** The session-start thread reads this pair for the report while the main thread may replace it. */
-    private fun readSuspendSettings(): DeviceReport.ActiveSuspend {
-        val policy = SessionPrefs.suspendPolicy(this, SessionState.mode)
-        val keep = SessionPrefs.steamDownloadsInBackground(this)
-        synchronized(stopLock) {
-            suspendPolicy = policy
-            steamDownloadsInBackground = keep
-        }
-        return DeviceReport.ActiveSuspend(policy, keep)
-    }
     private var activityVisible = true
     private var activityDisplayId = Display.DEFAULT_DISPLAY
     private var xrActivityVisible = false
@@ -1252,6 +1241,17 @@ class SessionService : Service() {
         }
         if (ended != null) Thread({ collectSessionArtifacts(ended, endedArch) }, "session-collect").start()
         return if (bridgeLater) bridge else emptyList()
+    }
+
+    /** The session-start thread reads this pair for the report while the main thread may replace it. */
+    private fun readSuspendSettings(): DeviceReport.ActiveSuspend {
+        val policy = SessionPrefs.suspendPolicy(this, SessionState.mode)
+        val keep = SessionPrefs.steamDownloadsInBackground(this)
+        synchronized(stopLock) {
+            suspendPolicy = policy
+            steamDownloadsInBackground = keep
+        }
+        return DeviceReport.ActiveSuspend(policy, keep)
     }
 
     private fun openSessionFolder(): File {

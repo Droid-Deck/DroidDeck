@@ -8,6 +8,8 @@ import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsFocused
 import androidx.compose.ui.test.requestFocus
 import androidx.compose.ui.test.onAllNodesWithTag
+import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onLast
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -70,6 +72,15 @@ class SuspendPolicyRowTest {
         compose.onNodeWithTag("suspend-never-cancel").requestFocus().performClick()
         compose.waitForIdle()
         compose.onNodeWithTag("setting-suspend").assertIsFocused()
+    }
+
+    @Test fun pickingNeverAgainSavesNothing() {
+        show(SessionPrefs.SUSPEND_NEVER)
+        compose.onNodeWithTag("setting-suspend").performClick()
+        compose.onAllNodesWithText("Never").onLast().performClick()
+        compose.waitForIdle()
+        assertEquals(emptyList<String>(), picks)
+        compose.onAllNodesWithTag("suspend-never-confirm").assertCountEquals(0)
     }
 
     @Test fun otherChoicesApplyAtOnce() {

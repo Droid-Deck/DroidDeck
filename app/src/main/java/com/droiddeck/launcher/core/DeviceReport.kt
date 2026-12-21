@@ -316,10 +316,11 @@ object DeviceReport {
         k("Stretch 16:9 to panel", SessionPrefs.stretch16x9(context))
         k("Avoid notch", SessionPrefs.avoidNotch(context))
         for ((label, m) in listOf("Steam" to SessionService.MODE_STEAM, "Desktop" to SessionService.MODE_DESKTOP)) {
-            k("Background behavior ($label)", active?.takeIf { SessionPrefs.prefMode(mode) == m }?.policy
-                ?: SessionPrefs.suspendPolicy(context, m))
+            k("Background behavior ($label)", active?.takeIf { mode == m }?.policy ?: SessionPrefs.suspendPolicy(context, m))
         }
-        k("Keep Steam downloads running", active?.keepDownloads ?: SessionPrefs.steamDownloadsInBackground(context))
+        if (mode == SessionService.MODE_RUN && active != null) k("Background behavior (this program)", active.policy)
+        k("Keep Steam downloads running", active?.takeIf { mode == SessionService.MODE_STEAM }?.keepDownloads
+            ?: SessionPrefs.steamDownloadsInBackground(context))
         k("Return to launcher after a game", SessionPrefs.returnAfterGame(context))
         k("Valve Proton only when needed", SessionPrefs.valveProtonOnDemand(context))
         k("Microphone", SessionPrefs.micEnabled(context))

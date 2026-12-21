@@ -43,7 +43,7 @@ internal fun SuspendPolicyRow(
     val never = selected == SessionPrefs.SUSPEND_NEVER
     ChoiceRow(host, "suspend", label, hint, choices, selected, note = note, chipModifier = chipModifier.focusRequester(chipFocus)) { picked ->
         confirming = picked == SessionPrefs.SUSPEND_NEVER && !never
-        if (!confirming) onPick(picked)
+        if (!confirming && !(never && picked == SessionPrefs.SUSPEND_NEVER)) onPick(picked)
     }
     if (!confirming && !never) return
     val compact = LocalCompactSettings.current
