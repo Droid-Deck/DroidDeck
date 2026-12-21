@@ -1,0 +1,35 @@
+--- /dev/null
++++ b/src/cursor_in_window.h
+@@ -0,0 +1,6 @@
++#pragma once
++
++static inline int cursor_in_window( int position, int windowOrigin, bool bWindowLocal )
++{
++	return bWindowLocal ? position : position - windowOrigin;
++}
+--- a/src/steamcompmgr.cpp
++++ b/src/steamcompmgr.cpp
+@@ -86,6 +86,7 @@
+ #include "wlserver.hpp"
+ #include "rendervulkan.hpp"
+ #include "steamcompmgr.hpp"
++#include "cursor_in_window.h"
+ #include "focus_placement.h"
+ #include "mangoapp_config.h"
+ #include "vblankmanager.hpp"
+@@ -2546,13 +2547,8 @@
+ 	cursorOffsetY = (currentOutputHeight - sourceHeight * currentScaleRatio_y) / 2.0f;
+ 
+ 	// Actual point on scaled screen where the cursor hotspot should be.
+-	// Compositing ignores the focused window's X11 origin, so the cursor
+-	// must also ignore it to stay consistent with the composited output.
+-	bool isFocusWindow = (window == m_ctx->focus.focusWindow);
+-	int32_t winOriginX = isFocusWindow ? 0 : window->GetGeometry().nX;
+-	int32_t winOriginY = isFocusWindow ? 0 : window->GetGeometry().nY;
+-	scaledX = (winX - winOriginX) * currentScaleRatio_x + cursorOffsetX;
+-	scaledY = (winY - winOriginY) * currentScaleRatio_y + cursorOffsetY;
++	scaledX = cursor_in_window( winX, window->GetGeometry().nX, m_bConstrained ) * currentScaleRatio_x + cursorOffsetX;
++	scaledY = cursor_in_window( winY, window->GetGeometry().nY, m_bConstrained ) * currentScaleRatio_y + cursorOffsetY;
+ 
+ 	if ( zoomScaleRatio != 1.0 )
+ 	{

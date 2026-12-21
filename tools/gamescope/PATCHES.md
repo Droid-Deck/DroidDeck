@@ -589,6 +589,13 @@ input never moved the game pointer while direct touch (`SDL_FINGERDOWN`) still w
 `bAlwaysWarpCursor = true`, matching 0111; real finger events stay `false` so 0143 still applies.
 `tools/tests/test_gamescope_sdl_pointer_warp.py` covers the patch and its interaction with 0141 and 0143.
 
+## 0154 The drawn cursor follows windows away from the screen origin
+
+Since upstream a563226 a game window keeps its X11 position while it is composited at the origin. The drawn cursor
+comes from `XQueryPointer` in screen coordinates, so it appeared shifted by the window's position and could not reach
+the window's top and left. `MouseCursor::paint` now subtracts that position. A constraint's cursor hint is already
+relative to its window and is used as it is. `tools/gamescope/tests/cursor-in-window.cpp` covers the rule.
+
 ## 0155 HDR formats the host cannot scan out are composited instead of refused
 
 The WSI layer offers HDR games `R16G16B16A16_SFLOAT` and `A2R10G10B10` next to `A2B10G10R10`, but gamescope only
