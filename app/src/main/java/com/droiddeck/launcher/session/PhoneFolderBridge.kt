@@ -19,6 +19,7 @@ import android.util.Log
 import android.webkit.MimeTypeMap
 import com.droiddeck.launcher.files.PhoneFolders
 import java.io.Closeable
+import java.io.FileDescriptor
 import java.io.File
 import java.io.FileNotFoundException
 import java.security.MessageDigest
@@ -87,7 +88,7 @@ class PhoneFolderBridge private constructor(
         runCatching { server.close() }
         pool.shutdownNow()
         sizes.shutdownNow()
-        written.values.forEach { runCatching { it.file.close() } }
+        written.values.forEach { it.close() }
         written.clear()
     }
 
@@ -97,6 +98,7 @@ class PhoneFolderBridge private constructor(
             val line = readLine(it) ?: return
             val fields = line.split('\t')
             var file: ParcelFileDescriptor? = null
+            if (unfinished.isNotEmpty()) synchronized(unfinished) { retryUnfinished() }
             val errno = try {
                 when (fields[0]) {
                     "OPEN" -> open(fields[1], fields[2].toInt(), out = { file = it })
@@ -250,33 +252,75 @@ class PhoneFolderBridge private constructor(
         if (e.modified > 0) file.setLastModified(e.modified)
     }
 
-    private class Written(val root: Root, val rel: String, val file: ParcelFileDescriptor) {
+    /** A file Linux opened for writing; [shadow] is its placeholder, kept open to be changed in place. */
+    private class Written(val root: Root, val rel: String, val file: ParcelFileDescriptor, val shadow: FileDescriptor?) {
         var size = -1L
         var modified = -1L
         var still = 0
+
+        fun close() {
+            runCatching { file.close() }
+            shadow?.let { runCatching { Os.close(it) } }
+        }
     }
 
     private val written = ConcurrentHashMap<String, Written>()
     private val sizes = Executors.newSingleThreadScheduledExecutor()
 
-    /** Follows a file Linux opened for writing so that its shadow keeps its size while it is written. */
-    private fun follow(root: Root, rel: String, pfd: ParcelFileDescriptor) {
+    /**
+     * Follows a file Linux opened for writing so that its shadow keeps its size while it is written.
+     * The shadow is one inode all the while: the client shows the open file as that inode (phone_note_fd),
+     * and a replaced shadow would make the file look replaced. False when no placeholder could be kept.
+     */
+    private fun follow(root: Root, rel: String, pfd: ParcelFileDescriptor, size: Long, modified: Long): Boolean {
         val key = root.key + "/" + rel
-        val copy = runCatching { pfd.dup() }.getOrNull() ?: return
-        written.put(key, Written(root, rel, copy))?.file?.close()
+        val copy = runCatching { pfd.dup() }.getOrNull() ?: return false
+        val shadow = runCatching { placeholder(shadowOf(root, rel), size, modified) }
+            .onFailure { Log.w(TAG, "phone folder: no placeholder for $rel", it) }.getOrNull()
+        written.put(key, Written(root, rel, copy, shadow))?.close()
+        return shadow != null
+    }
+
+    /** [mirrorIn]'s placeholder for a file of [size], still open for writing. */
+    private fun placeholder(file: File, size: Long, modified: Long): FileDescriptor = changing(file.parentFile!!) {
+        if (file.isDirectory) wipe(file)
+        val part = File(file.parentFile, ".dd-part-" + UUID.randomUUID())
+        val fd = Os.open(part.path, OsConstants.O_CREAT or OsConstants.O_EXCL or OsConstants.O_WRONLY or OsConstants.O_CLOEXEC, 0)
+        try {
+            Os.ftruncate(fd, size)
+            Os.fchmod(fd, 0)
+            if (modified > 0) part.setLastModified(modified)
+            Os.rename(part.path, file.path)
+        } catch (e: Exception) {
+            Os.close(fd)
+            part.delete()
+            throw e
+        }
+        fd
+    }
+
+    /** The shadow of followed file [w] at [size] and [modified] (ms). */
+    private fun updateFollowed(w: Written, size: Long, modified: Long) {
+        val shadow = w.shadow
+        if (shadow == null) {
+            mirror(shadowOf(w.root, w.rel), Entry(nameOf(w.rel), false, size, modified))
+            return
+        }
+        Os.ftruncate(shadow, size)
+        if (modified > 0) shadowOf(w.root, w.rel).setLastModified(modified)
     }
 
     private fun followWritten() {
         for ((key, w) in written) {
             val st = runCatching { Os.fstat(w.file.fileDescriptor) }.getOrNull()
-            if (st == null) { written.remove(key); w.file.close(); continue }
+            if (st == null) { written.remove(key); w.close(); continue }
             if (st.st_size != w.size || st.st_mtime != w.modified) {
                 w.size = st.st_size
                 w.modified = st.st_mtime
                 w.still = 0
-                runCatching { mirror(shadowOf(w.root, w.rel), Entry(nameOf(w.rel), false, st.st_size, st.st_mtime * 1000)) }
+                runCatching { updateFollowed(w, st.st_size, st.st_mtime * 1000) }
             } else if (++w.still > FOLLOW_TICKS && written.remove(key, w)) {
-                w.file.close()
+                w.close()
             }
         }
     }
@@ -352,15 +396,18 @@ class PhoneFolderBridge private constructor(
         }
         val pfd = resolver.openFileDescriptor(docUri(root, rel), mode) ?: return OsConstants.EIO
         out(pfd)
-        if (existing == null || truncate) mirror(shadowOf(root, rel), Entry(nameOf(rel), false, 0, System.currentTimeMillis()))
-        if (access != OsConstants.O_RDONLY) follow(root, rel, pfd)
+        val kept = existing?.takeUnless { truncate }
+        val now = System.currentTimeMillis()
+        val followed = access != OsConstants.O_RDONLY && follow(root, rel, pfd, kept?.size ?: 0, kept?.modified ?: now)
+        if (kept == null && !followed) mirror(shadowOf(root, rel), Entry(nameOf(rel), false, 0, now))
         return 0
     }
 
     private fun refresh(host: String): Int {
         val (root, rel) = located(host)
         val e = query(root, rel) ?: return OsConstants.ENOENT
-        mirror(shadowOf(root, rel), e)
+        val w = written[root.key + "/" + rel]
+        if (w != null && !e.directory) updateFollowed(w, e.size, e.modified) else mirror(shadowOf(root, rel), e)
         return 0
     }
 
@@ -387,7 +434,7 @@ class PhoneFolderBridge private constructor(
         if (!directory && e.directory) return OsConstants.EISDIR
         if (directory && children(root, rel).isNotEmpty()) return OsConstants.ENOTEMPTY
         if (!DocumentsContract.deleteDocument(resolver, docUri(root, rel))) return OsConstants.EIO
-        written.remove(root.key + "/" + rel)?.file?.close()
+        written.remove(root.key + "/" + rel)?.close()
         changing(shadowOf(root, parentOf(rel))) { wipe(shadowOf(root, rel)) }
         return 0
     }
@@ -413,13 +460,13 @@ class PhoneFolderBridge private constructor(
         // the document is in its place, and put back if it cannot be
         val aside = if (replaced == null) null else
             DocumentsContract.renameDocument(resolver, docUri(root, to), stagingName()) ?: return OsConstants.EIO
-        val putBack = { if (aside != null) recover("put back $to") { DocumentsContract.renameDocument(resolver, aside, nameOf(to)) } }
+        val putBack = { if (aside != null) recover("put back $to") { DocumentsContract.renameDocument(resolver, aside, nameOf(to)) != null } }
         val uri = undoing(putBack) { place(root, from, to) } ?: return OsConstants.EIO
         if (aside != null) recover("remove the replaced $to") { DocumentsContract.deleteDocument(resolver, aside) }
         if (DocumentsContract.getDocumentId(uri) != docId(root, to)) {
             Log.w(TAG, "phone folder: $from became ${DocumentsContract.getDocumentId(uri)}, not $to")
         }
-        written.remove(root.key + "/" + from)?.let { w -> written[root.key + "/" + to] = Written(root, to, w.file) }
+        written.remove(root.key + "/" + from)?.let { w -> written.put(root.key + "/" + to, Written(root, to, w.file, w.shadow))?.close() }
         val shadowTo = shadowOf(root, to)
         val shadowFrom = shadowOf(root, from)
         val moved = changing(shadowTo.parentFile!!) {
@@ -442,12 +489,14 @@ class PhoneFolderBridge private constructor(
         // a move keeps the name, which another entry of the destination folder may have
         val staging = nameOf(from) != nameOf(to)
         val staged = if (!staging) source else DocumentsContract.renameDocument(resolver, source, stagingName()) ?: return null
-        val unstage = { if (staging) recover("rename back $from") { DocumentsContract.renameDocument(resolver, staged, nameOf(from)) } }
+        val unstage = { if (staging) recover("rename back $from") { DocumentsContract.renameDocument(resolver, staged, nameOf(from)) != null } }
         val moved = undoing(unstage) { DocumentsContract.moveDocument(resolver, staged, fromParent, toParent) } ?: return null
         if (!staging) return moved
         return undoing({
             recover("move back $from") {
-                DocumentsContract.moveDocument(resolver, moved, toParent, fromParent)?.let { DocumentsContract.renameDocument(resolver, it, nameOf(from)) }
+                val back = DocumentsContract.moveDocument(resolver, moved, toParent, fromParent) ?: return@recover false
+                recover("rename back $from") { DocumentsContract.renameDocument(resolver, back, nameOf(from)) != null }
+                true
             }
         }) { DocumentsContract.renameDocument(resolver, moved, nameOf(to)) }
     }
@@ -464,8 +513,28 @@ class PhoneFolderBridge private constructor(
         return result
     }
 
-    private inline fun recover(what: String, block: () -> Any?) {
-        runCatching(block).onFailure { Log.w(TAG, "phone folder: could not $what", it) }
+    /**
+     * Undoes a step of a rename that failed half way; what cannot be undone now (a document left under
+     * its staging name) is tried again before the next requests. Held in memory only: lost when the app stops.
+     */
+    private fun recover(what: String, step: () -> Boolean) {
+        val done = try {
+            step()
+        } catch (e: Exception) {
+            Log.w(TAG, "phone folder: could not $what", e)
+            false
+        }
+        if (!done) unfinished += what to step
+    }
+
+    private val unfinished = java.util.concurrent.ConcurrentLinkedQueue<Pair<String, () -> Boolean>>()
+
+    private fun retryUnfinished() {
+        repeat(unfinished.size) {
+            val (what, step) = unfinished.poll() ?: return
+            val done = runCatching(step).getOrDefault(false)
+            if (done) Log.i(TAG, "phone folder: did $what at last") else unfinished += what to step
+        }
     }
 
     private fun stagingName() = ".dd-rename-" + UUID.randomUUID()
