@@ -449,10 +449,8 @@ check "" "" " 413150"
             fex = '/s/FEX-Emu/usr/bin/FEX'
             self.write_cmd(proc, 8000010, [fex, '/e/EpicGamesLauncher'])
             (proc / '8000010/environ').write_bytes(b'HOME=/root\0DROIDDECK_EPIC_HIDDEN=1\0')
-            # Final entry without trailing NUL must still match
             self.write_cmd(proc, 8000011, [fex, '/e/WebKitWebProcess'])
             (proc / '8000011/environ').write_bytes(b'LANG=C\0DROIDDECK_EPIC_HIDDEN=1')
-            # Prefix/value mismatch and missing environ must not match or emit stderr
             self.write_cmd(proc, 8000012, [fex, '/e/OtherApp'])
             (proc / '8000012/environ').write_bytes(b'DROIDDECK_EPIC_HIDDEN=10\0FOO=DROIDDECK_EPIC_HIDDEN=1\0')
             self.write_cmd(proc, 8000013, [fex, '/e/MissingEnv'])
@@ -475,7 +473,6 @@ check "" "" " 413150"
             proc.mkdir()
             dbg = root / 'dbg'
             dbg.mkdir()
-            # Mutate fake proc & session.log across ticks, including partial lines, NUL bytes, and rotation
             harness = f"""
 DD_DEBUG_DIR={shlex.quote(str(dbg))}
 tick=0
@@ -495,54 +492,46 @@ nap() {{
       printf 'cmd2\\0' > {shlex.quote(str(proc))}/1002/cmdline
       ;;
     3)
-      # No new log bytes while previous line is still partial
       mkdir -p {shlex.quote(str(proc))}/1003
       printf 'proc3\\n' > {shlex.quote(str(proc))}/1003/comm
       printf 'cmd3\\0' > {shlex.quote(str(proc))}/1003/cmdline
       ;;
     4)
-      # Finish the partial line with newline (total lines stays 3)
       printf 'ial\\n' >> "$DD_DEBUG_DIR/session.log"
       mkdir -p {shlex.quote(str(proc))}/1004
       printf 'proc4\\n' > {shlex.quote(str(proc))}/1004/comm
       printf 'cmd4\\0' > {shlex.quote(str(proc))}/1004/cmdline
       ;;
     5)
-      # Append a complete line containing a NUL byte as the final line (total lines = 4)
       printf 'abc\\0xyz\\n' >> "$DD_DEBUG_DIR/session.log"
       mkdir -p {shlex.quote(str(proc))}/1005
       printf 'proc5\\n' > {shlex.quote(str(proc))}/1005/comm
       printf 'cmd5\\0' > {shlex.quote(str(proc))}/1005/cmdline
       ;;
     6)
-      # Append a NUL-only partial line (total lines = 5, matching mapfile)
       printf '\\0' >> "$DD_DEBUG_DIR/session.log"
       mkdir -p {shlex.quote(str(proc))}/1006
       printf 'proc6\\n' > {shlex.quote(str(proc))}/1006/comm
       printf 'cmd6\\0' > {shlex.quote(str(proc))}/1006/cmdline
       ;;
     7)
-      # Idle tick while NUL-only partial line remains open (total lines stays 5)
       mkdir -p {shlex.quote(str(proc))}/1007
       printf 'proc7\\n' > {shlex.quote(str(proc))}/1007/comm
       printf 'cmd7\\0' > {shlex.quote(str(proc))}/1007/cmdline
       ;;
     8)
-      # Complete the NUL-only partial line, append a complete line + another NUL-only partial tail (total lines = 7)
       printf '\\nnext\\n\\0' >> "$DD_DEBUG_DIR/session.log"
       mkdir -p {shlex.quote(str(proc))}/1008
       printf 'proc8\\n' > {shlex.quote(str(proc))}/1008/comm
       printf 'cmd8\\0' > {shlex.quote(str(proc))}/1008/cmdline
       ;;
     9)
-      # Finish that NUL-only partial line + append a text partial tail (total lines = 8)
       printf 'more\\ntail' >> "$DD_DEBUG_DIR/session.log"
       mkdir -p {shlex.quote(str(proc))}/1009
       printf 'proc9\\n' > {shlex.quote(str(proc))}/1009/comm
       printf 'cmd9\\0' > {shlex.quote(str(proc))}/1009/cmdline
       ;;
     10)
-      # Rotate session.log to session.log.1 and start a new 2-line session.log (total lines = 2)
       mv -f "$DD_DEBUG_DIR/session.log" "$DD_DEBUG_DIR/session.log.1"
       printf 'fresh1\\nfresh2\\n' > "$DD_DEBUG_DIR/session.log"
       mkdir -p {shlex.quote(str(proc))}/1010
