@@ -27,6 +27,26 @@ class DesktopDownloadsTest(unittest.TestCase):
             self.assertEqual(str(home / "Storage/Download"), os.readlink(home / "Downloads"))
             self.assertEqual(str(home / "Storage/Documents"), os.readlink(home / "Documents"))
 
+    def test_an_empty_folder_is_replaced_by_the_link(self):
+        with tempfile.TemporaryDirectory() as temp:
+            home = self.make_home(temp)
+            (home / "Downloads").mkdir()
+            self.run_script(home)
+            self.assertEqual(str(home / "Storage/Download"), os.readlink(home / "Downloads"))
+
+    def test_a_folder_with_files_is_left_as_it_is(self):
+        for name in ("game.zip", ".hidden"):
+            with self.subTest(name=name), tempfile.TemporaryDirectory() as temp:
+                home = self.make_home(temp)
+                (home / "Downloads").mkdir()
+                (home / "Downloads" / name).write_text("kept")
+                self.run_script(home)
+                self.assertFalse((home / "Downloads").is_symlink())
+                self.assertEqual("kept", (home / "Downloads" / name).read_text())
+                self.assertEqual([], list((home / "Storage/Download").iterdir()))
+                self.assertEqual(str(home / "Storage/Documents"), os.readlink(home / "Documents"))
+                self.assertEqual(["Documents", "Downloads", "Storage"], sorted(p.name for p in home.iterdir()))
+
     def test_working_links_are_kept(self):
         with tempfile.TemporaryDirectory() as temp:
             home = self.make_home(temp)
