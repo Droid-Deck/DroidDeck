@@ -48,7 +48,7 @@ class MaliCompatLayerTest(unittest.TestCase):
             self.assertIn("vertex attribute divisor 4 clamped to 1", ran.stderr)
             self.assertIn("remapping vertex format A2R10G10B10_SNORM to A2B10G10R10_SNORM (R/B channels swapped)", ran.stderr)
             self.assertIn("dynamic vertex attribute divisor 4 clamped to 1", ran.stderr)
-            self.assertIn("remapping dynamic vertex format A2R10G10B10_SNORM to A2B10G10R10_SNORM (R/B channels swapped)", ran.stderr)
+            self.assertIn("dynamic vertex format A2R10G10B10_SNORM cannot be channel-swapped without static vertex input; failing command buffer", ran.stderr)
             validator = shutil.which("spirv-val")
             if not validator:
                 return

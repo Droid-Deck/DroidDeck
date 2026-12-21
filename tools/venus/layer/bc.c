@@ -1270,7 +1270,7 @@ static void recycle_command_buffer(struct device *dev, VkCommandBuffer cmd)
     struct command_buffer *state = map_get(&dev->command_buffers, HANDLE(cmd));
     if (state) {
         recycle_staging(dev, state);
-        state->recording_oom = false;
+        state->recording_error = VK_SUCCESS;
     }
     /* Dynamic state does not carry over from one recording to the next. */
     if (dev->emulated & GAP_DEPTH_OP)
@@ -1305,7 +1305,7 @@ static void recycle_pool(struct device *dev, VkCommandPool pool, bool forget)
             continue;
         }
         recycle_staging(dev, state);
-        state->recording_oom = false;
+        state->recording_error = VK_SUCCESS;
         if (dev->emulated & GAP_DEPTH_OP)
             map_remove(&dev->depth_states, map->keys[i]);
         if (forget) {

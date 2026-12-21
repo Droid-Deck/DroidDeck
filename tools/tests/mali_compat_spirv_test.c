@@ -516,12 +516,12 @@ static void check_pipelines(void)
     many_bindings[39].divisor = 1;
     many_attribs[39].format = VK_FORMAT_A2R10G10B10_SNORM_PACK32;
     driver_set_vertex_input_calls = 0;
-    fail_allocations = true;
     CmdSetVertexInputEXT((VkCommandBuffer)&test_device, 1, many_bindings, 40, many_attribs);
-    fail_allocations = false;
-    check(driver_set_vertex_input_calls == 0, "CmdSetVertexInputEXT drops call on attribute heap OOM");
-    check(EndCommandBuffer((VkCommandBuffer)&test_device) == VK_ERROR_OUT_OF_HOST_MEMORY,
-          "EndCommandBuffer reports OOM after CmdSetVertexInputEXT attribute heap failure");
+    check(driver_set_vertex_input_calls == 0, "CmdSetVertexInputEXT drops call with A2R10G10B10_SNORM format");
+    check(EndCommandBuffer((VkCommandBuffer)&test_device) == VK_ERROR_UNKNOWN,
+          "EndCommandBuffer reports VK_ERROR_UNKNOWN after CmdSetVertexInputEXT A2R10G10B10_SNORM");
+    check(EndCommandBuffer((VkCommandBuffer)&test_device) == VK_SUCCESS,
+          "subsequent EndCommandBuffer succeeds once error state is cleared");
 
     test_device.emulated = 0;
     pthread_mutex_destroy(&test_device.lock);
@@ -870,6 +870,266 @@ int main(int argc, char **argv)
     check(chain_was_layer_owned && driver_saw_comp_extract && !driver_saw_comp_dec,
           "inline Component vertex shader is rewritten to vec4 extract without Component decoration");
     pthread_mutex_destroy(&test_device.lock);
+
+    /* Vertex R/B channel swap (A2R10G10B10_SNORM -> A2B10G10R10_SNORM) unit tests. */
+    static const uint32_t rb_vert_vec4[] = {
+        SpvMagicNumber, 0x00010300, 0, 14, 0,
+        (2u << 16) | SpvOpCapability, SpvCapabilityShader,
+        (3u << 16) | SpvOpMemoryModel, SpvAddressingModelLogical, SpvMemoryModelGLSL450,
+        (8u << 16) | SpvOpEntryPoint, SpvExecutionModelVertex, 1, 0x6e69616d, 0, 6, 7, 8,
+        (4u << 16) | SpvOpDecorate, 6, SpvDecorationLocation, 0,
+        (4u << 16) | SpvOpDecorate, 7, SpvDecorationLocation, 1,
+        (4u << 16) | SpvOpDecorate, 8, SpvDecorationLocation, 0,
+        (2u << 16) | SpvOpTypeVoid, 2,
+        (3u << 16) | SpvOpTypeFloat, 3, 32,
+        (4u << 16) | SpvOpTypeVector, 4, 3, 4,
+        (4u << 16) | SpvOpTypePointer, 5, SpvStorageClassInput, 4,
+        (4u << 16) | SpvOpTypePointer, 9, SpvStorageClassOutput, 4,
+        (4u << 16) | SpvOpVariable, 5, 6, SpvStorageClassInput,
+        (4u << 16) | SpvOpVariable, 5, 7, SpvStorageClassInput,
+        (4u << 16) | SpvOpVariable, 9, 8, SpvStorageClassOutput,
+        (3u << 16) | SpvOpTypeFunction, 10, 2,
+        (5u << 16) | SpvOpFunction, 2, 1, 0, 10,
+        (2u << 16) | SpvOpLabel, 11,
+        (4u << 16) | SpvOpLoad, 4, 12, 6,
+        (4u << 16) | SpvOpLoad, 4, 13, 7,
+        (3u << 16) | SpvOpStore, 8, 12,
+        (1u << 16) | SpvOpReturn,
+        (1u << 16) | SpvOpFunctionEnd,
+    };
+    static const uint32_t rb_vert_vec3[] = {
+        SpvMagicNumber, 0x00010300, 0, 13, 0,
+        (2u << 16) | SpvOpCapability, SpvCapabilityShader,
+        (3u << 16) | SpvOpMemoryModel, SpvAddressingModelLogical, SpvMemoryModelGLSL450,
+        (7u << 16) | SpvOpEntryPoint, SpvExecutionModelVertex, 1, 0x6e69616d, 0, 6, 7,
+        (4u << 16) | SpvOpDecorate, 6, SpvDecorationLocation, 0,
+        (4u << 16) | SpvOpDecorate, 7, SpvDecorationLocation, 0,
+        (2u << 16) | SpvOpTypeVoid, 2,
+        (3u << 16) | SpvOpTypeFloat, 3, 32,
+        (4u << 16) | SpvOpTypeVector, 4, 3, 3,
+        (4u << 16) | SpvOpTypePointer, 5, SpvStorageClassInput, 4,
+        (4u << 16) | SpvOpTypePointer, 8, SpvStorageClassOutput, 4,
+        (4u << 16) | SpvOpVariable, 5, 6, SpvStorageClassInput,
+        (4u << 16) | SpvOpVariable, 8, 7, SpvStorageClassOutput,
+        (3u << 16) | SpvOpTypeFunction, 9, 2,
+        (5u << 16) | SpvOpFunction, 2, 1, 0, 9,
+        (2u << 16) | SpvOpLabel, 10,
+        (4u << 16) | SpvOpLoad, 4, 11, 6,
+        (3u << 16) | SpvOpStore, 7, 11,
+        (1u << 16) | SpvOpReturn,
+        (1u << 16) | SpvOpFunctionEnd,
+    };
+    static const uint32_t rb_vert_vec2_and_float[] = {
+        SpvMagicNumber, 0x00010300, 0, 16, 0,
+        (2u << 16) | SpvOpCapability, SpvCapabilityShader,
+        (3u << 16) | SpvOpMemoryModel, SpvAddressingModelLogical, SpvMemoryModelGLSL450,
+        (8u << 16) | SpvOpEntryPoint, SpvExecutionModelVertex, 1, 0x6e69616d, 0, 6, 7, 8,
+        (4u << 16) | SpvOpDecorate, 6, SpvDecorationLocation, 0,
+        (4u << 16) | SpvOpDecorate, 7, SpvDecorationLocation, 1,
+        (4u << 16) | SpvOpDecorate, 8, SpvDecorationLocation, 0,
+        (2u << 16) | SpvOpTypeVoid, 2,
+        (3u << 16) | SpvOpTypeFloat, 3, 32,
+        (4u << 16) | SpvOpTypeVector, 4, 3, 2,
+        (4u << 16) | SpvOpTypePointer, 5, SpvStorageClassInput, 4,
+        (4u << 16) | SpvOpTypePointer, 9, SpvStorageClassInput, 3,
+        (4u << 16) | SpvOpTypePointer, 10, SpvStorageClassOutput, 4,
+        (4u << 16) | SpvOpVariable, 5, 6, SpvStorageClassInput,
+        (4u << 16) | SpvOpVariable, 9, 7, SpvStorageClassInput,
+        (4u << 16) | SpvOpVariable, 10, 8, SpvStorageClassOutput,
+        (3u << 16) | SpvOpTypeFunction, 11, 2,
+        (5u << 16) | SpvOpFunction, 2, 1, 0, 11,
+        (2u << 16) | SpvOpLabel, 12,
+        (4u << 16) | SpvOpLoad, 4, 13, 6,
+        (4u << 16) | SpvOpLoad, 3, 14, 7,
+        (3u << 16) | SpvOpStore, 8, 13,
+        (1u << 16) | SpvOpReturn,
+        (1u << 16) | SpvOpFunctionEnd,
+    };
+    static const uint32_t rb_frag_vec4[] = {
+        SpvMagicNumber, 0x00010300, 0, 13, 0,
+        (2u << 16) | SpvOpCapability, SpvCapabilityShader,
+        (3u << 16) | SpvOpMemoryModel, SpvAddressingModelLogical, SpvMemoryModelGLSL450,
+        (7u << 16) | SpvOpEntryPoint, SpvExecutionModelFragment, 1, 0x6e69616d, 0, 6, 7,
+        (3u << 16) | SpvOpExecutionMode, 1, SpvExecutionModeOriginUpperLeft,
+        (4u << 16) | SpvOpDecorate, 6, SpvDecorationLocation, 0,
+        (4u << 16) | SpvOpDecorate, 7, SpvDecorationLocation, 0,
+        (2u << 16) | SpvOpTypeVoid, 2,
+        (3u << 16) | SpvOpTypeFloat, 3, 32,
+        (4u << 16) | SpvOpTypeVector, 4, 3, 4,
+        (4u << 16) | SpvOpTypePointer, 5, SpvStorageClassInput, 4,
+        (4u << 16) | SpvOpTypePointer, 8, SpvStorageClassOutput, 4,
+        (4u << 16) | SpvOpVariable, 5, 6, SpvStorageClassInput,
+        (4u << 16) | SpvOpVariable, 8, 7, SpvStorageClassOutput,
+        (3u << 16) | SpvOpTypeFunction, 9, 2,
+        (5u << 16) | SpvOpFunction, 2, 1, 0, 9,
+        (2u << 16) | SpvOpLabel, 10,
+        (4u << 16) | SpvOpLoad, 4, 11, 6,
+        (3u << 16) | SpvOpStore, 7, 11,
+        (1u << 16) | SpvOpReturn,
+        (1u << 16) | SpvOpFunctionEnd,
+    };
+
+    check(spirv_has_vertex_stage(rb_vert_vec4, sizeof(rb_vert_vec4) / sizeof(uint32_t)),
+          "spirv_has_vertex_stage returns true for vertex module");
+    check(!spirv_has_vertex_stage(rb_frag_vec4, sizeof(rb_frag_vec4) / sizeof(uint32_t)),
+          "spirv_has_vertex_stage returns false for fragment module");
+
+    struct spirv_code rb_out = {0};
+    check(spirv_swap_vertex_rb(rb_vert_vec4, sizeof(rb_vert_vec4) / sizeof(uint32_t), 1ull << 0, &rb_out) ==
+              SPIRV_RB_REWRITTEN,
+          "vec4 Vertex input R/B swap succeeds");
+    if (rb_out.words) {
+        check(count_opcodes(rb_out.words, rb_out.count, SpvOpVectorShuffle) == 1,
+              "vec4 swap emits exactly one VectorShuffle leaving Location 1 untouched");
+        bool saw_vec4_shuffle = false, loc1_load_direct = false;
+        for (size_t i = 5; i < rb_out.count; i += LENGTH(rb_out.words[i])) {
+            if (OPCODE(rb_out.words[i]) == SpvOpVectorShuffle && LENGTH(rb_out.words[i]) == 9 &&
+                rb_out.words[i + 5] == 2 && rb_out.words[i + 6] == 1 &&
+                rb_out.words[i + 7] == 0 && rb_out.words[i + 8] == 3)
+                saw_vec4_shuffle = true;
+            if (OPCODE(rb_out.words[i]) == SpvOpLoad && LENGTH(rb_out.words[i]) >= 4 &&
+                rb_out.words[i + 3] == 7 && rb_out.words[i + 2] == 13)
+                loc1_load_direct = true;
+        }
+        check(saw_vec4_shuffle, "vec4 VectorShuffle uses lanes 2, 1, 0, 3");
+        check(loc1_load_direct, "untouched Location 1 OpLoad retains original result ID");
+        if (argc > 10)
+            write_module(argv[10], &rb_out);
+        free(rb_out.words);
+        rb_out = (struct spirv_code){0};
+    }
+
+    check(spirv_swap_vertex_rb(rb_vert_vec3, sizeof(rb_vert_vec3) / sizeof(uint32_t), 1ull << 0, &rb_out) ==
+              SPIRV_RB_REWRITTEN,
+          "vec3 Vertex input R/B swap succeeds");
+    if (rb_out.words) {
+        bool saw_vec3_shuffle = false;
+        for (size_t i = 5; i < rb_out.count; i += LENGTH(rb_out.words[i])) {
+            if (OPCODE(rb_out.words[i]) == SpvOpVectorShuffle && LENGTH(rb_out.words[i]) == 8 &&
+                rb_out.words[i + 5] == 2 && rb_out.words[i + 6] == 1 && rb_out.words[i + 7] == 0)
+                saw_vec3_shuffle = true;
+        }
+        check(saw_vec3_shuffle, "vec3 VectorShuffle uses lanes 2, 1, 0");
+        if (argc > 11)
+            write_module(argv[11], &rb_out);
+        free(rb_out.words);
+        rb_out = (struct spirv_code){0};
+    }
+
+    check(spirv_swap_vertex_rb(rb_vert_vec2_and_float, sizeof(rb_vert_vec2_and_float) / sizeof(uint32_t), 0x3ull,
+                               &rb_out) == SPIRV_RB_REWRITTEN,
+          "vec2 and float Vertex input R/B swap succeeds");
+    if (rb_out.words) {
+        bool saw_vec2_shuffle = false, saw_float_extract = false;
+        for (size_t i = 5; i < rb_out.count; i += LENGTH(rb_out.words[i])) {
+            if (OPCODE(rb_out.words[i]) == SpvOpVectorShuffle && LENGTH(rb_out.words[i]) == 7 &&
+                rb_out.words[i + 5] == 2 && rb_out.words[i + 6] == 1)
+                saw_vec2_shuffle = true;
+            if (OPCODE(rb_out.words[i]) == SpvOpCompositeExtract && LENGTH(rb_out.words[i]) == 5 &&
+                rb_out.words[i + 4] == 2)
+                saw_float_extract = true;
+        }
+        check(saw_vec2_shuffle, "vec2 widened to vec4 and shuffled with lanes 2, 1");
+        check(saw_float_extract, "scalar float widened to vec4 and extracted at component 2");
+        if (argc > 12)
+            write_module(argv[12], &rb_out);
+        free(rb_out.words);
+        rb_out = (struct spirv_code){0};
+    }
+
+    check(spirv_swap_vertex_rb(rb_frag_vec4, sizeof(rb_frag_vec4) / sizeof(uint32_t), 1ull << 0, &rb_out) ==
+              SPIRV_RB_NONE,
+          "Fragment-stage shader at same Location returns SPIRV_RB_NONE");
+    check(rb_out.words == NULL, "rejected Fragment R/B swap outputs NULL");
+
+    static const uint32_t rb_vert_access_chain[] = {
+        SpvMagicNumber, 0x00010300, 0, 17, 0,
+        (2u << 16) | SpvOpCapability, SpvCapabilityShader,
+        (3u << 16) | SpvOpMemoryModel, SpvAddressingModelLogical, SpvMemoryModelGLSL450,
+        (7u << 16) | SpvOpEntryPoint, SpvExecutionModelVertex, 1, 0x6e69616d, 0, 6, 7,
+        (4u << 16) | SpvOpDecorate, 6, SpvDecorationLocation, 0,
+        (4u << 16) | SpvOpDecorate, 7, SpvDecorationLocation, 0,
+        (2u << 16) | SpvOpTypeVoid, 2,
+        (3u << 16) | SpvOpTypeFloat, 3, 32,
+        (4u << 16) | SpvOpTypeVector, 4, 3, 4,
+        (4u << 16) | SpvOpTypeInt, 12, 32, 0,
+        (4u << 16) | SpvOpConstant, 12, 13, 0,
+        (4u << 16) | SpvOpTypePointer, 5, SpvStorageClassInput, 4,
+        (4u << 16) | SpvOpTypePointer, 14, SpvStorageClassInput, 3,
+        (4u << 16) | SpvOpTypePointer, 8, SpvStorageClassOutput, 3,
+        (4u << 16) | SpvOpVariable, 5, 6, SpvStorageClassInput,
+        (4u << 16) | SpvOpVariable, 8, 7, SpvStorageClassOutput,
+        (3u << 16) | SpvOpTypeFunction, 9, 2,
+        (5u << 16) | SpvOpFunction, 2, 1, 0, 9,
+        (2u << 16) | SpvOpLabel, 10,
+        (5u << 16) | SpvOpAccessChain, 14, 15, 6, 13,
+        (4u << 16) | SpvOpLoad, 3, 16, 15,
+        (3u << 16) | SpvOpStore, 7, 16,
+        (1u << 16) | SpvOpReturn,
+        (1u << 16) | SpvOpFunctionEnd,
+    };
+    check(spirv_swap_vertex_rb(rb_vert_access_chain, sizeof(rb_vert_access_chain) / sizeof(uint32_t), 1ull << 0,
+                               &rb_out) == SPIRV_RB_UNSUPPORTED,
+          "Vertex input accessed via OpAccessChain returns SPIRV_RB_UNSUPPORTED");
+    check(rb_out.words == NULL, "unsupported OpAccessChain R/B swap outputs NULL");
+
+    static const uint32_t rb_vert_unused[] = {
+        SpvMagicNumber, 0x00010300, 0, 11, 0,
+        (2u << 16) | SpvOpCapability, SpvCapabilityShader,
+        (3u << 16) | SpvOpMemoryModel, SpvAddressingModelLogical, SpvMemoryModelGLSL450,
+        (6u << 16) | SpvOpEntryPoint, SpvExecutionModelVertex, 1, 0x6e69616d, 0, 6,
+        (4u << 16) | SpvOpDecorate, 6, SpvDecorationLocation, 0,
+        (2u << 16) | SpvOpTypeVoid, 2,
+        (3u << 16) | SpvOpTypeFloat, 3, 32,
+        (4u << 16) | SpvOpTypeVector, 4, 3, 4,
+        (4u << 16) | SpvOpTypePointer, 5, SpvStorageClassInput, 4,
+        (4u << 16) | SpvOpVariable, 5, 6, SpvStorageClassInput,
+        (3u << 16) | SpvOpTypeFunction, 9, 2,
+        (5u << 16) | SpvOpFunction, 2, 1, 0, 9,
+        (2u << 16) | SpvOpLabel, 10,
+        (1u << 16) | SpvOpReturn,
+        (1u << 16) | SpvOpFunctionEnd,
+    };
+    check(spirv_swap_vertex_rb(rb_vert_unused, sizeof(rb_vert_unused) / sizeof(uint32_t), 1ull << 0, &rb_out) ==
+              SPIRV_RB_NONE,
+          "unused Vertex input at A2R location returns SPIRV_RB_NONE");
+    check(rb_out.words == NULL, "unused Vertex input R/B swap outputs NULL");
+
+    static const uint32_t rb_vert_vec4_array[] = {
+        SpvMagicNumber, 0x00010300, 0, 18, 0,
+        (2u << 16) | SpvOpCapability, SpvCapabilityShader,
+        (3u << 16) | SpvOpMemoryModel, SpvAddressingModelLogical, SpvMemoryModelGLSL450,
+        (7u << 16) | SpvOpEntryPoint, SpvExecutionModelVertex, 1, 0x6e69616d, 0, 6, 7,
+        (4u << 16) | SpvOpDecorate, 6, SpvDecorationLocation, 0,
+        (4u << 16) | SpvOpDecorate, 7, SpvDecorationLocation, 0,
+        (2u << 16) | SpvOpTypeVoid, 2,
+        (3u << 16) | SpvOpTypeFloat, 3, 32,
+        (4u << 16) | SpvOpTypeVector, 4, 3, 4,
+        (4u << 16) | SpvOpTypeInt, 11, 32, 0,
+        (4u << 16) | SpvOpConstant, 11, 12, 2,
+        (4u << 16) | SpvOpTypeArray, 13, 4, 12,
+        (4u << 16) | SpvOpTypePointer, 5, SpvStorageClassInput, 13,
+        (4u << 16) | SpvOpTypePointer, 8, SpvStorageClassOutput, 4,
+        (4u << 16) | SpvOpTypePointer, 14, SpvStorageClassInput, 4,
+        (4u << 16) | SpvOpConstant, 11, 15, 1,
+        (4u << 16) | SpvOpVariable, 5, 6, SpvStorageClassInput,
+        (4u << 16) | SpvOpVariable, 8, 7, SpvStorageClassOutput,
+        (3u << 16) | SpvOpTypeFunction, 9, 2,
+        (5u << 16) | SpvOpFunction, 2, 1, 0, 9,
+        (2u << 16) | SpvOpLabel, 10,
+        (5u << 16) | SpvOpAccessChain, 14, 16, 6, 15,
+        (4u << 16) | SpvOpLoad, 4, 17, 16,
+        (3u << 16) | SpvOpStore, 7, 17,
+        (1u << 16) | SpvOpReturn,
+        (1u << 16) | SpvOpFunctionEnd,
+    };
+    check(spirv_swap_vertex_rb(rb_vert_vec4_array, sizeof(rb_vert_vec4_array) / sizeof(uint32_t), 1ull << 1, &rb_out) ==
+              SPIRV_RB_UNSUPPORTED,
+          "vec4[2] array Vertex input at Location 0 spanning Location 1 returns SPIRV_RB_UNSUPPORTED");
+    check(rb_out.words == NULL, "unsupported vec4[2] array R/B swap outputs NULL");
+    check(spirv_swap_vertex_rb(rb_vert_vec4_array, sizeof(rb_vert_vec4_array) / sizeof(uint32_t), 1ull << 2, &rb_out) ==
+              SPIRV_RB_NONE,
+          "vec4[2] array Vertex input at Location 0 returns SPIRV_RB_NONE for Location 2");
 
     if (failures)
         printf("%d check(s) failed\n", failures);

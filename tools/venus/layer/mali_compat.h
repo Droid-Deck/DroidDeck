@@ -65,10 +65,13 @@ struct physical_device {
     uint32_t gaps;
 };
 
+struct device;
+
 struct instance {
     void *key;
     VkInstance handle;
     bool active;
+    bool null_allocator;
     bool zink; /* the engine is Mesa's Zink */
     PFN_vkGetInstanceProcAddr gipa;
     PFN_vkDestroyInstance DestroyInstance;
@@ -92,6 +95,8 @@ struct instance {
     pthread_mutex_t lock;
     struct physical_device physical_devices[8];
     uint32_t physical_device_count;
+    struct device *retired_devices;
+    struct instance *retired_next;
     struct instance *next;
 };
 
@@ -181,7 +186,7 @@ struct staging_block;
 struct command_buffer {
     VkCommandPool pool;
     struct staging_block *staging;
-    bool recording_oom;
+    VkResult recording_error;
 };
 
 struct null_queue {
@@ -222,6 +227,7 @@ struct device {
     int null_ready;
     PFN_vkSetDeviceLoaderData set_device_loader_data;
     bool null_pending;
+    bool null_pending_logged;
     VkCommandPool null_pending_pool;
     VkFence *null_pending_fences;
     VkQueue *null_pending_queues;
@@ -236,6 +242,9 @@ struct device {
     /* Texel-buffer stand-ins: RGBA8 for uniform (sampled) texel buffers, R32_UINT for storage. */
     VkBufferView null_uniform_texel;
     VkBufferView null_storage_texel;
+    struct instance *inst;
+    bool null_allocator;
+    struct device *retired_next;
     struct device *next;
 };
 
@@ -244,6 +253,7 @@ struct device *device_from_handle(const void *dispatchable);
 struct spirv_code {
     uint32_t *words;
     size_t count;
+    bool stripped;
 };
 
 /* spirv.c */
@@ -255,6 +265,15 @@ bool spirv_cap_version(const uint32_t *words, size_t count, struct spirv_code *o
 bool spirv_uses_dual_source(const uint32_t *words, size_t count);
 bool spirv_strip_dual_source(const uint32_t *words, size_t count, struct spirv_code *out);
 bool spirv_fix_component_inputs(const uint32_t *words, size_t count, struct spirv_code *out);
+bool spirv_has_vertex_stage(const uint32_t *words, size_t count);
+enum spirv_rb_result {
+    SPIRV_RB_NONE = 0,
+    SPIRV_RB_REWRITTEN,
+    SPIRV_RB_UNSUPPORTED,
+    SPIRV_RB_OOM,
+};
+enum spirv_rb_result spirv_swap_vertex_rb(const uint32_t *words, size_t count, uint64_t location_mask,
+                                          struct spirv_code *out);
 
 enum clip_role { CLIP_STRIP, CLIP_PRODUCER, CLIP_CONSUMER };
 
@@ -297,6 +316,7 @@ VKAPI_ATTR void VKAPI_CALL CmdSetVertexInputEXT(
     VkCommandBuffer cmd, uint32_t binding_count, const VkVertexInputBindingDescription2EXT *bindings,
     uint32_t attribute_count, const VkVertexInputAttributeDescription2EXT *attributes);
 VKAPI_ATTR VkResult VKAPI_CALL EndCommandBuffer(VkCommandBuffer cmd);
+void cmd_recording_error_mark(struct device *dev, VkCommandBuffer cmd, VkResult error);
 void cmd_recording_oom_mark(struct device *dev, VkCommandBuffer cmd);
 void pipeline_library_forget(struct device *dev, VkPipeline pipeline);
 VkPipelineCreateFlags2 pipeline_create_flags(const VkGraphicsPipelineCreateInfo *info);

@@ -1570,3 +1570,322 @@ bool spirv_fix_component_inputs(const uint32_t *words, size_t count, struct spir
     unload(&m);
     return done;
 }
+
+bool spirv_has_vertex_stage(const uint32_t *words, size_t count)
+{
+    if (!words || count < 5 || words[0] != SpvMagicNumber)
+        return false;
+    for (size_t i = 5; i < count;) {
+        uint32_t w = words[i];
+        uint32_t wc = LENGTH(w);
+        if (!wc || i + wc > count)
+            return false;
+        uint32_t op = OPCODE(w);
+        if (is_declaration(op))
+            break;
+        if (op == SpvOpEntryPoint && wc >= 4 && words[i + 1] == SpvExecutionModelVertex)
+            return true;
+        i += wc;
+    }
+    return false;
+}
+
+static void classify_interface_var(const struct module *m, uint32_t var_id, bool *in_vertex, bool *in_other)
+{
+    *in_vertex = false;
+    *in_other = false;
+    for (size_t i = 5; i < m->first_declaration; i += LENGTH(m->w[i])) {
+        if (OPCODE(m->w[i]) != SpvOpEntryPoint)
+            continue;
+        uint32_t wc = LENGTH(m->w[i]);
+        if (wc < 4)
+            continue;
+        uint32_t model = m->w[i + 1];
+        uint32_t first = 3 + string_words(&m->w[i + 3], wc - 3);
+        for (uint32_t k = first; k < wc; k++) {
+            if (m->w[i + k] == var_id) {
+                if (model == SpvExecutionModelVertex)
+                    *in_vertex = true;
+                else
+                    *in_other = true;
+            }
+        }
+    }
+}
+
+struct rb_input {
+    uint32_t var_id;
+    uint32_t ncomp;
+    uint32_t orig_type;
+    uint32_t elem_type;
+    uint32_t load_type;
+    size_t var_offset;
+};
+
+static bool location_range_hits_mask(const struct module *m, uint32_t loc, uint32_t type, uint64_t location_mask,
+                                     uint32_t max_loc, uint32_t *out_span)
+{
+    uint32_t span = 0;
+    if (!input_location_span(m, type, 0, &span) || span == 0) {
+        if (out_span)
+            *out_span = 0;
+        return loc <= max_loc;
+    }
+    if (out_span)
+        *out_span = span;
+    for (uint32_t k = 0; k < span; k++) {
+        if (k > 63 || loc > 63 - k)
+            break;
+        if (location_mask & (1ull << (loc + k)))
+            return true;
+    }
+    return false;
+}
+
+enum spirv_rb_result spirv_swap_vertex_rb(const uint32_t *words, size_t count, uint64_t location_mask,
+                                          struct spirv_code *out)
+{
+    if (!location_mask)
+        return SPIRV_RB_NONE;
+    if (!words || !out || count < 5 || count > SIZE_MAX / sizeof(uint32_t) || words[0] != SpvMagicNumber)
+        return SPIRV_RB_UNSUPPORTED;
+
+    bool has_decl = false;
+    bool has_func = false;
+    for (size_t i = 5; i < count;) {
+        uint32_t w = words[i];
+        uint32_t wc = LENGTH(w);
+        if (!wc || i + wc > count)
+            return SPIRV_RB_UNSUPPORTED;
+        uint32_t op = OPCODE(w);
+        if (is_declaration(op))
+            has_decl = true;
+        if (op == SpvOpFunction)
+            has_func = true;
+        i += wc;
+    }
+
+    if (!spirv_has_vertex_stage(words, count))
+        return SPIRV_RB_NONE;
+    if (words[3] == 0 || words[3] > (1u << 22) || !has_decl || !has_func)
+        return SPIRV_RB_UNSUPPORTED;
+
+    struct module m;
+    if (!load(&m, words, count))
+        return SPIRV_RB_OOM;
+
+    uint32_t max_loc = 0;
+    for (uint32_t b = 0; b < 64; b++) {
+        if (location_mask & (1ull << b))
+            max_loc = b;
+    }
+
+    struct rb_input inputs[32];
+    uint32_t n_inputs = 0;
+    for (size_t i = m.first_declaration; i < m.first_function; i += LENGTH(m.w[i])) {
+        uint32_t wc = LENGTH(m.w[i]);
+        if (OPCODE(m.w[i]) != SpvOpVariable || wc < 4 || m.w[i + 3] != SpvStorageClassInput)
+            continue;
+        uint32_t var_id = m.w[i + 2];
+        bool in_vertex = false;
+        bool in_other = false;
+        classify_interface_var(&m, var_id, &in_vertex, &in_other);
+        if (!in_vertex)
+            continue;
+        if (var_decoration(&m, var_id, SpvDecorationBuiltIn, NULL))
+            continue;
+
+        uint32_t storage = 0, pointee = 0;
+        bool have_ptr = pointer_parts(&m, m.w[i + 1], &storage, &pointee) && storage == SpvStorageClassInput;
+        uint32_t loc = 0;
+        if (!var_decoration(&m, var_id, SpvDecorationLocation, &loc)) {
+            if (have_ptr) {
+                size_t sdef = definition(&m, pointee);
+                if (sdef && OPCODE(m.w[sdef]) == SpvOpTypeStruct) {
+                    for (size_t j = 5; j < m.first_declaration; j += LENGTH(m.w[j])) {
+                        if (OPCODE(m.w[j]) == SpvOpMemberDecorate && LENGTH(m.w[j]) >= 5 &&
+                            m.w[j + 1] == pointee && m.w[j + 3] == SpvDecorationLocation) {
+                            uint32_t mem = m.w[j + 2];
+                            uint32_t mloc = m.w[j + 4];
+                            uint32_t mtype = (2 + mem < LENGTH(m.w[sdef])) ? m.w[sdef + 2 + mem] : 0;
+                            bool hits = mtype ? location_range_hits_mask(&m, mloc, mtype, location_mask, max_loc, NULL)
+                                              : (mloc <= max_loc);
+                            if (hits) {
+                                unload(&m);
+                                return SPIRV_RB_UNSUPPORTED;
+                            }
+                        }
+                    }
+                }
+            }
+            continue;
+        }
+        if (!have_ptr) {
+            if (loc <= max_loc) {
+                unload(&m);
+                return SPIRV_RB_UNSUPPORTED;
+            }
+            continue;
+        }
+        uint32_t span = 0;
+        if (!location_range_hits_mask(&m, loc, pointee, location_mask, max_loc, &span))
+            continue;
+        if (span != 1) {
+            unload(&m);
+            return SPIRV_RB_UNSUPPORTED;
+        }
+
+        if (in_other || wc != 4) {
+            unload(&m);
+            return SPIRV_RB_UNSUPPORTED;
+        }
+        uint32_t comp = 0;
+        if (var_decoration(&m, var_id, SpvDecorationComponent, &comp) && comp != 0) {
+            unload(&m);
+            return SPIRV_RB_UNSUPPORTED;
+        }
+        size_t pdef = definition(&m, pointee);
+        if (!pdef) {
+            unload(&m);
+            return SPIRV_RB_UNSUPPORTED;
+        }
+        uint32_t elem_type = 0, ncomp = 0;
+        if (OPCODE(m.w[pdef]) == SpvOpTypeFloat) {
+            elem_type = pointee;
+            ncomp = 1;
+        } else if (OPCODE(m.w[pdef]) == SpvOpTypeVector && LENGTH(m.w[pdef]) >= 4) {
+            elem_type = m.w[pdef + 2];
+            ncomp = m.w[pdef + 3];
+        }
+        size_t edef = elem_type ? definition(&m, elem_type) : 0;
+        if (!edef || OPCODE(m.w[edef]) != SpvOpTypeFloat || LENGTH(m.w[edef]) != 3 || m.w[edef + 2] != 32 ||
+            ncomp < 1 || ncomp > 4) {
+            unload(&m);
+            return SPIRV_RB_UNSUPPORTED;
+        }
+        if (ncomp <= 2 && (edef >= i || location_conflicts(&m, var_id, loc))) {
+            unload(&m);
+            return SPIRV_RB_UNSUPPORTED;
+        }
+        if (n_inputs == 32) {
+            unload(&m);
+            return SPIRV_RB_UNSUPPORTED;
+        }
+        inputs[n_inputs++] = (struct rb_input){
+            .var_id = var_id,
+            .ncomp = ncomp,
+            .orig_type = pointee,
+            .elem_type = elem_type,
+            .var_offset = i,
+        };
+    }
+
+    if (!n_inputs) {
+        unload(&m);
+        return SPIRV_RB_NONE;
+    }
+
+    bool has_load[32] = {0};
+    for (size_t i = m.first_function; i < m.count; i += LENGTH(m.w[i])) {
+        uint32_t op = OPCODE(m.w[i]);
+        uint32_t wc = LENGTH(m.w[i]);
+        if (op == SpvOpLoad && wc >= 4) {
+            for (uint32_t v = 0; v < n_inputs; v++) {
+                if (m.w[i + 3] == inputs[v].var_id)
+                    has_load[v] = true;
+            }
+        }
+        for (uint32_t k = 1; k < wc; k++) {
+            if (op == SpvOpLoad && wc >= 4 && k == 3)
+                continue;
+            for (uint32_t v = 0; v < n_inputs; v++) {
+                if (m.w[i + k] == inputs[v].var_id) {
+                    unload(&m);
+                    return SPIRV_RB_UNSUPPORTED;
+                }
+            }
+        }
+    }
+
+    uint32_t active = 0;
+    for (uint32_t v = 0; v < n_inputs; v++) {
+        if (!has_load[v])
+            continue;
+        if (inputs[v].ncomp <= 2) {
+            size_t vdef = inputs[v].var_offset;
+            size_t edef = definition(&m, inputs[v].elem_type);
+            uint32_t vec_ops[2] = {inputs[v].elem_type, 4};
+            uint32_t vec4 = find_type(&m, SpvOpTypeVector, vec_ops, 2);
+            size_t v4def = vec4 ? definition(&m, vec4) : 0;
+            if (v4def >= vdef) {
+                unload(&m);
+                return SPIRV_RB_UNSUPPORTED;
+            }
+            uint32_t ptr4 = 0;
+            if (vec4) {
+                uint32_t ptr_ops[2] = {SpvStorageClassInput, vec4};
+                ptr4 = find_type(&m, SpvOpTypePointer, ptr_ops, 2);
+                size_t p4def = ptr4 ? definition(&m, ptr4) : 0;
+                if (p4def >= vdef) {
+                    unload(&m);
+                    return SPIRV_RB_UNSUPPORTED;
+                }
+            }
+            if (!vec4)
+                vec4 = add_type(&m, edit(&m, edef, AFTER), SpvOpTypeVector, vec_ops, 2);
+            if (!ptr4) {
+                uint32_t ptr_ops[2] = {SpvStorageClassInput, vec4};
+                struct words *where = v4def ? edit(&m, v4def, AFTER) : edit(&m, edef, AFTER);
+                ptr4 = add_type(&m, where, SpvOpTypePointer, ptr_ops, 2);
+            }
+            if (m.failed) {
+                unload(&m);
+                return SPIRV_RB_OOM;
+            }
+            inputs[v].load_type = vec4;
+            m.w[vdef + 1] = ptr4;
+        } else {
+            inputs[v].load_type = inputs[v].orig_type;
+        }
+        active++;
+    }
+
+    if (!active) {
+        unload(&m);
+        return SPIRV_RB_NONE;
+    }
+
+    for (size_t i = m.first_function; i < m.count; i += LENGTH(m.w[i])) {
+        if (OPCODE(m.w[i]) != SpvOpLoad || LENGTH(m.w[i]) < 4)
+            continue;
+        uint32_t ptr_id = m.w[i + 3];
+        const struct rb_input *rb = NULL;
+        for (uint32_t v = 0; v < n_inputs; v++) {
+            if (has_load[v] && inputs[v].var_id == ptr_id) {
+                rb = &inputs[v];
+                break;
+            }
+        }
+        if (!rb)
+            continue;
+        uint32_t orig_res = m.w[i + 2];
+        uint32_t tmp = new_id(&m);
+        m.w[i + 1] = rb->load_type;
+        m.w[i + 2] = tmp;
+        struct words *after = edit(&m, i, AFTER);
+        if (rb->ncomp == 1) {
+            EMIT(after, SpvOpCompositeExtract, rb->orig_type, orig_res, tmp, 2);
+        } else {
+            uint32_t ops[8] = {rb->orig_type, orig_res, tmp, tmp, 2, 1, 0, 3};
+            emit(after, SpvOpVectorShuffle, 4 + rb->ncomp, ops);
+        }
+    }
+
+    if (m.failed || !finish(&m, out)) {
+        unload(&m);
+        return SPIRV_RB_OOM;
+    }
+    unload(&m);
+    return SPIRV_RB_REWRITTEN;
+}
+
