@@ -825,9 +825,23 @@ object ComponentsManager {
             active.optString("protonVersion") != expectedVersion ||
             SessionPrefs.componentMode(context, comp) != ComponentUpdates.AUTO || queued != null) return@synchronized false
         if (targetFile == ComponentUpdates.ORIGINAL) {
-            restore(context, p.id, comp, safeName(p.version))
+            val original = File(originalsDir(context), "${p.id}/${safeName(p.version)}/$comp.wcp")
+            if (!original.isFile) return@synchronized false
+            if (inUse(context, p)) {
+                state.sub("queued").sub(p.id).put(comp, JSONObject()
+                    .put("kind", "original").put("protonVersion", p.version)
+                    .put("label", "Original ${p.version}").put("expectedProtonVersion", p.version)
+                    .put("rollback", true).put("rollbackExpectedFile", expectedFile)
+                    .put("rollbackExpectedVersion", expectedVersion))
+                saveState(context, state)
+            } else {
+                applyOriginal(context, p, comp, p.version, original, state)
+                state.sub("queued").optJSONObject(p.id)?.remove(comp)
+                saveState(context, state)
+            }
         } else {
-            swap(context, p.id, targetFile)
+            swap(context, p.id, targetFile, rollbackOwned = true,
+                rollbackExpectedFile = expectedFile, rollbackExpectedVersion = expectedVersion)
         }
         true
     }
@@ -926,7 +940,14 @@ object ComponentsManager {
     /** Runs the swaps that waited for a game to close. Cheap when nothing is queued. */
     fun applyQueued(context: Context): List<String> = applyQueued(context) { runtimeManaged(context, it) }
 
-    internal fun applyQueued(context: Context, managed: (String) -> Boolean): List<String> {
+    internal fun applyQueued(context: Context, managed: (String) -> Boolean): List<String> =
+        ComponentUpdater.withRejectedDxvkNightlies(context) { rejected ->
+            applyQueuedLocked(context, managed, rejected)
+        }
+
+    private fun applyQueuedLocked(
+        context: Context, managed: (String) -> Boolean, rejectedNightlies: Set<String>,
+    ): List<String> {
         val trials = mutableListOf<ForcedDxvkTrial>()
         val result = synchronized(lock) {
             val state = loadState(context)
@@ -1054,7 +1075,7 @@ object ComponentsManager {
                         continue
                     }
                     if (comp == "dxvk" && auto && file.startsWith("DD-dxvk-") &&
-                        file in ComponentUpdater.rejectedDxvkNightlies(context)) {
+                        file in rejectedNightlies) {
                         val active = state.optJSONObject("active")?.optJSONObject(pid)?.optJSONObject(comp)
                         val selected = active?.optString("file").orEmpty()
                         val selectedPackage = File(packagesDir(context), selected)
@@ -1731,7 +1752,7 @@ object ComponentsManager {
     }
 
     internal fun ensureForcedPackages(context: Context, rejected: Set<String>): String? =
-        ComponentUpdater.withRejectedDxvkNightlies(context) { rejectedAtCommit ->
+        ComponentUpdater.withRejectedDxvkNightlies(context, rejected) { rejectedAtCommit ->
             pendingForcedDxvkTrials(context).forEach {
                 ComponentUpdater.recordForcedDxvkTrial(context, it.proton, it.previous, it.target, it.generation)
             }
