@@ -298,9 +298,11 @@ drive_z() {
   rm -f "$z" && ln -s / "$z" && echo "$(date +%H:%M:%S) drive z: -> / (was ${old:-missing})"
 }
 
-prefix_busy() { # a process of this prefix is running
+prefix_busy() { # a program of this prefix is running (an idle wineserver alone is not busy)
   for p in /proc/[0-9]*; do
-    [ "${p#/proc/}" = "$$" ] && continue
+    [ "${p#/proc/}" = "$" ] && continue
+    c=; read -r c < "$p/comm" 2>/dev/null
+    [ "$c" = wineserver ] && continue
     tr '\0' '\n' 2>/dev/null < "$p/environ" | grep -qxF "WINEPREFIX=$COMPAT/pfx" && return 0
   done
   return 1
