@@ -145,6 +145,7 @@ int mkfifoat(int dirfd, const char *pathname, mode_t mode) {
     }
     char buf[PATH_MAX];
     const char *target = (pathname[0] == '/') ? rewrite_path(pathname, buf, sizeof(buf)) : pathname;
+    if (phone_refuse_special(dirfd, target)) return -1;
     if (orig_mkfifoat) {
         return orig_mkfifoat(dirfd, target, mode);
     }
@@ -761,6 +762,11 @@ long syscall(long number, ...) {
 #if defined(__NR_symlinkat)
         if (number == __NR_symlinkat) {
             return (long)symlinkat((const char *)arg1, (int)arg2, (const char *)arg3);
+        }
+#endif
+#if defined(__NR_mknodat)
+        if (number == __NR_mknodat) {
+            return (long)mknodat((int)arg1, (const char *)arg2, (mode_t)arg3, (dev_t)arg4);
         }
 #endif
 #if defined(__NR_fchmodat)

@@ -113,6 +113,8 @@ int bind(int sockfd, const struct sockaddr *addr, socklen_t addrlen) {
             mod_sun.sun_family = AF_UNIX;
             char guest[sizeof(sun->sun_path) + 1];
             copy_unix_path(sun, addrlen, guest);
+            char host_buf[PATH_MAX];
+            if (phone_refuse_special(AT_FDCWD, guest[0] == '/' ? rewrite_path(guest, host_buf, sizeof(host_buf)) : guest)) return -1;
             rewrite_unix_socket_path(guest, mod_sun.sun_path, sizeof(mod_sun.sun_path));
             return orig_bind ? orig_bind(sockfd, (struct sockaddr *)&mod_sun, sizeof(mod_sun)) : -1;
         }

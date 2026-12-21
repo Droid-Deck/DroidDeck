@@ -668,6 +668,7 @@ int symlink(const char *target, const char *linkpath) {
     char pbuf[PATH_MAX], tbuf[PATH_MAX];
     const char *newlink = rewrite_path(linkpath, pbuf, sizeof(pbuf));
     const char *newtarget = (target && target[0] == '/') ? rewrite_path(target, tbuf, sizeof(tbuf)) : target;
+    if (phone_refuse_special(AT_FDCWD, newlink)) return -1;
     int ret = orig_symlink ? orig_symlink(newtarget, newlink) : -1;
     if (ret != 0 && orig_symlink && refused_in_repaired_dir(AT_FDCWD, newlink)) ret = orig_symlink(newtarget, newlink);
     return ret;
@@ -681,6 +682,7 @@ int symlinkat(const char *target, int newdirfd, const char *linkpath) {
     char pbuf[PATH_MAX], tbuf[PATH_MAX];
     const char *newlink = (linkpath && linkpath[0] == '/') ? rewrite_path(linkpath, pbuf, sizeof(pbuf)) : linkpath;
     const char *newtarget = (target && target[0] == '/') ? rewrite_path(target, tbuf, sizeof(tbuf)) : target;
+    if (phone_refuse_special(newdirfd, newlink)) return -1;
     int ret = orig_symlinkat ? orig_symlinkat(newtarget, newdirfd, newlink) : -1;
     if (ret != 0 && orig_symlinkat && refused_in_repaired_dir(newdirfd, newlink)) ret = orig_symlinkat(newtarget, newdirfd, newlink);
     return ret;
@@ -695,6 +697,7 @@ int linkat(int olddirfd, const char *oldpath, int newdirfd, const char *newpath,
     char obuf[PATH_MAX], nbuf[PATH_MAX];
     const char *rold = (oldpath && oldpath[0] == '/') ? rewrite_path(oldpath, obuf, sizeof(obuf)) : oldpath;
     const char *rnew = (newpath && newpath[0] == '/') ? rewrite_path(newpath, nbuf, sizeof(nbuf)) : newpath;
+    if (phone_refuse_special(newdirfd, rnew) || phone_refuse_special(olddirfd, rold)) return -1;
     int ret = orig_linkat ? orig_linkat(olddirfd, rold, newdirfd, rnew, flags) : -1;
     if (ret != 0 && orig_linkat && refused_in_repaired_dir(newdirfd, rnew)) ret = orig_linkat(olddirfd, rold, newdirfd, rnew, flags);
     if (ret != 0 && (errno == EXDEV || errno == EPERM || errno == EACCES || errno == ENOTSUP || errno == ENOSYS)) {

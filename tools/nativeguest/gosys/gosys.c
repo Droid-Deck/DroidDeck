@@ -281,39 +281,6 @@ static void put_hex16(char *out, u64 v) {
 // bind() and connect() of a Unix socket with a path: mapped like hook/setup.c does, and hashed
 // into /tmp when it does not fit the 108 bytes of sun_path (the same name, so a Go server and a
 // program using the C library find each other)
-static i64 with_sockaddr(const struct gosys_hdr *h, u32 *held, i64 nr, i64 a0, i64 a1, i64 a2) {
-    const unsigned char *sa = (const unsigned char *)a1;
-    if (!sa || a2 < 4 || a2 > 128 || sa[0] != 1 /* AF_UNIX */ || sa[1] != 0 || sa[2] != '/')
-        return sc(nr, a0, a1, a2, 0, 0, 0);
-    char *slot = take_slot(h, held);
-    char *orig = slot + SLOT_PATH_A;
-    u64 max = (u64)a2 - 2;
-    if (max > 108) max = 108;
-    mcopy(orig, (const char *)sa + 2, max);
-    orig[max] = '\0';
-    const char *rw = rw_path(h, orig, slot + SLOT_PATH_B, SLOT_PATH_CAP);
-    u64 rl = slen(rw);
-    char *out = slot + SLOT_ARGV;
-    out[0] = 1;
-    out[1] = 0;
-    if (rl < 108) {
-        mcopy(out + 2, rw, rl + 1);
-        return sc(nr, a0, (i64)out, (i64)(2 + rl + 1), 0, 0, 0);
-    }
-    u64 hash = 14695981039346656037ULL;
-    for (const char *p = rw; *p; p++) {
-        hash ^= (unsigned char)*p;
-        hash *= 1099511628211ULL;
-    }
-    u64 n = h->root_len;
-    if (n + 5 + 11 + 16 + 1 > 108) return sc(nr, a0, a1, a2, 0, 0, 0);
-    mcopy(out + 2, h->root, n);
-    mcopy(out + 2 + n, "/tmp/.ctx_sock_", 15);
-    put_hex16(out + 2 + n + 15, hash);
-    out[2 + n + 15 + 16] = '\0';
-    return sc(nr, a0, (i64)out, (i64)(2 + n + 15 + 16 + 1), 0, 0, 0);
-}
-
 // ---- Starting programs -------------------------------------------------------------------
 
 static int starts_with(const char *s, const char *lit) {
@@ -1108,6 +1075,55 @@ static int ph_open_first(i64 flags, const char *host) {
     return sc(NR_NEWFSTATAT, AT_FDCWD, (i64)host, (i64)sb, 0, 0, 0) == 0;
 }
 
+// Whether a socket's name is in a chosen folder, which Android's storage cannot hold (hook/phonefolders.c)
+static int ph_socket_in_tree(const struct gosys_hdr *h, u32 *held, const unsigned char *sa, i64 len) {
+    if (!sa || len <= 2 || len > 128 || sa[0] != 1 /* AF_UNIX */ || sa[1] != 0 || sa[2] == 0) return 0;
+    char *slot = take_slot(h, held);
+    struct ph_state *st = ph_get(h, slot + SLOT_ENV);
+    if (!st) return 0;
+    char *name = slot + SLOT_PATH_A;
+    u64 max = (u64)len - 2;
+    if (max > 108) max = 108;
+    mcopy(name, (const char *)sa + 2, max);
+    name[max] = '\0';
+    const char *shadow = name[0] == '/' ? ph_map(st, name, slot + SLOT_PATH_B, SLOT_PATH_CAP) : 0;
+    return ph_in(st, ph_at(st, slot + PH_LINE, AT_FDCWD, shadow ? shadow : name, slot + SLOT_ARGV));
+}
+
+static i64 with_sockaddr(const struct gosys_hdr *h, u32 *held, i64 nr, i64 a0, i64 a1, i64 a2) {
+    const unsigned char *sa = (const unsigned char *)a1;
+    if (nr == NR_BIND && ph_socket_in_tree(h, held, sa, a2)) return -E_PERM;
+    if (!sa || a2 < 4 || a2 > 128 || sa[0] != 1 /* AF_UNIX */ || sa[1] != 0 || sa[2] != '/')
+        return sc(nr, a0, a1, a2, 0, 0, 0);
+    char *slot = take_slot(h, held);
+    char *orig = slot + SLOT_PATH_A;
+    u64 max = (u64)a2 - 2;
+    if (max > 108) max = 108;
+    mcopy(orig, (const char *)sa + 2, max);
+    orig[max] = '\0';
+    const char *rw = rw_path(h, orig, slot + SLOT_PATH_B, SLOT_PATH_CAP);
+    u64 rl = slen(rw);
+    char *out = slot + SLOT_ARGV;
+    out[0] = 1;
+    out[1] = 0;
+    if (rl < 108) {
+        mcopy(out + 2, rw, rl + 1);
+        return sc(nr, a0, (i64)out, (i64)(2 + rl + 1), 0, 0, 0);
+    }
+    u64 hash = 14695981039346656037ULL;
+    for (const char *p = rw; *p; p++) {
+        hash ^= (unsigned char)*p;
+        hash *= 1099511628211ULL;
+    }
+    u64 n = h->root_len;
+    if (n + 5 + 11 + 16 + 1 > 108) return sc(nr, a0, a1, a2, 0, 0, 0);
+    mcopy(out + 2, h->root, n);
+    mcopy(out + 2 + n, "/tmp/.ctx_sock_", 15);
+    put_hex16(out + 2 + n + 15, hash);
+    out[2 + n + 15 + 16] = '\0';
+    return sc(nr, a0, (i64)out, (i64)(2 + n + 15 + 16 + 1), 0, 0, 0);
+}
+
 static int same_str(const char *a, const char *b) {
     while (*a && *a == *b) a++, b++;
     return *a == *b;
@@ -1163,6 +1179,10 @@ static i64 with_paths(const struct gosys_hdr *h, u32 *held, i64 nr, i64 *a, int 
         // What would change a tree goes to the app before the kernel sees it: the app makes the folder it
         // updates writable for a moment, and the kernel would then change the tree alone (hook/phonefolders.c)
         int renames = nr == NR_RENAMEAT || nr == NR_RENAMEAT2;
+        // links and special files, which Android's storage cannot hold, never reach the kernel (hook/phonefolders.c)
+        if ((in_tree && (nr == NR_SYMLINKAT || nr == NR_MKNODAT || nr == NR_LINKAT)) ||
+            (nr == NR_LINKAT && ph_in(st, ph_at(st, slot + PH_LINE, a[2], (const char *)a[3], slot + SLOT_ARGV + 4096))))
+            return -E_PERM;
         // flags the kernel refuses are refused before anything is asked of the app
         if (in_tree && nr == NR_UNLINKAT && (a[2] & ~(i64)AT_REMOVEDIR_)) return -E_INVAL;
         // and the kernel never hands out a descriptor that writes a shadow (hook/phonefolders.c phone_open_first)

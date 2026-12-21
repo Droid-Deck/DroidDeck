@@ -455,6 +455,14 @@ static void phone_present_written(struct stat *st, int dirfd, const char *path) 
     errno = saved;
 }
 
+// Names Android's storage cannot hold (links, pipes, sockets): refused before the kernel is asked, which
+// would make them in the shadow tree whenever the app has a folder of it open for a change.
+static int phone_refuse_special(int dirfd, const char *path) {
+    if (!path || !phone_target_at(dirfd, path)) return 0;
+    errno = EPERM;
+    return 1;
+}
+
 static int phone_open_first(int dirfd, const char *path, int flags) {
     if (flags & O_PATH) return 0;
     if (!(flags & O_CREAT) && (flags & O_ACCMODE) == O_RDONLY && !(flags & O_TRUNC)) return 0;

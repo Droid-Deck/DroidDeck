@@ -17,7 +17,10 @@ PROGRAM = r"""
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/socket.h>
 #include <sys/stat.h>
+#include <sys/syscall.h>
+#include <sys/un.h>
 #include <unistd.h>
 
 int main(int argc, char **argv) {
@@ -50,6 +53,26 @@ int main(int argc, char **argv) {
   } else if (!strcmp(op, "truncate")) {
     if (chdir(argv[2]) != 0) { printf("chdir %d\n", errno); return 1; }
     printf("%d\n", truncate(argv[3], 3) == 0 ? 0 : errno);
+  } else if (!strcmp(op, "special")) {
+    char p[512];
+    snprintf(p, sizeof(p), "%s/link", argv[2]);
+    printf("%d ", symlink("target", p) == 0 ? 0 : errno);
+    snprintf(p, sizeof(p), "%s/fifo", argv[2]);
+    printf("%d ", mkfifo(p, 0644) == 0 ? 0 : errno);
+    snprintf(p, sizeof(p), "%s/hard", argv[2]);
+    printf("%d ", link("/etc/hostname", p) == 0 ? 0 : errno);
+    if (chdir(argv[2]) != 0) return 1;
+    int s = socket(AF_UNIX, SOCK_STREAM, 0);
+    struct sockaddr_un sun = { .sun_family = AF_UNIX };
+    strcpy(sun.sun_path, "sock");
+    printf("%d\n", bind(s, (struct sockaddr *)&sun, sizeof(sun)) == 0 ? 0 : errno);
+  } else if (!strcmp(op, "rawsyscall")) {
+    if (chdir(argv[2]) != 0) return 1;
+    long fd = syscall(SYS_openat, AT_FDCWD, "raw.txt", O_WRONLY | O_CREAT | O_TRUNC, 0644);
+    if (fd < 0) { printf("open %d\n", errno); return 1; }
+    if (write((int)fd, "raw", 3) != 3) return 1;
+    close((int)fd);
+    printf("%ld\n", syscall(SYS_mkdirat, AT_FDCWD, "rawdir", 0755) == 0 ? 0L : (long)errno);
   } else if (!strcmp(op, "writestat")) {
     int fd = open(argv[2], O_WRONLY | O_CREAT | O_TRUNC, 0644);
     if (fd < 0) { printf("open %d\n", errno); return 1; }
@@ -230,6 +253,19 @@ class NativeHookPhoneFoldersTest(unittest.TestCase):
         (self.real / "save.dat").write_bytes(b"0123456789")
         self.assertEqual(self.run_program("truncate", "/phone/k", "save.dat").stdout, "0\n")
         self.assertEqual((self.real / "save.dat").read_bytes(), b"012")
+
+    def test_links_pipes_and_sockets_are_refused(self):
+        result = self.run_program("special", "/phone/k")
+        self.assertEqual(result.stdout, "1 1 1 1\n", result)
+        self.assertEqual(sorted(p.name for p in (self.base / "k").iterdir()), [])
+        self.assertEqual(list(self.real.iterdir()), [])
+
+    def test_raw_system_calls_go_to_the_app(self):
+        result = self.run_program("rawsyscall", "/phone/k")
+        self.assertEqual(result.stdout, "0\n", result)
+        self.assertEqual((self.real / "raw.txt").read_text(), "raw")
+        self.assertTrue((self.real / "rawdir").is_dir())
+        self.assertEqual(self.shadow_written(), [])
 
     def test_stat_after_writing_shows_the_file_s_size(self):
         result = self.run_program("writestat", "/phone/k/new.bin")
