@@ -1491,12 +1491,50 @@ class GlassesVitureControlsTest {
         assertFalse((field("modeState").get(null) as GlassesModeState).restorePending)
     }
 
-    @Test fun stopCancelsTheWaitForAnOriginalStereoOwner() {
+    private fun waitForStereoOwner() {
         field("linkDevice").set(null, glasses(null))
         ultrawideOutput()
         Glasses.setVrActive(true)
         Glasses.set3dForVr(true)
         shadowOf(Looper.getMainLooper()).idle()
+        assertTrue(device.controls.isEmpty())
+    }
+
+    @Test fun disablingGameOutputCancelsStereoWhileWaitingForIdentity() {
+        waitForStereoOwner()
+        Glasses.setGameOnGlasses(false)
+        field("linkDevice").set(null, glasses("serial-a"))
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(1))
+        assertFalse(settings.value.gameOnGlasses)
+        assertTrue(device.controls.isEmpty())
+    }
+
+    @Test fun waitingStereoRequestAcquiresTheReopenedLinksIdentityOnce() {
+        waitForStereoOwner()
+        val original = device
+        Glasses::class.java.getDeclaredMethod("closeLink").apply { isAccessible = true }.invoke(Glasses)
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(600))
+        reopenWithDisplay("serial-a", 0x3d)
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(1))
+        assertTrue(original.controls.isEmpty())
+        assertEquals(listOf(0x37), device.controls.map { it.second.toInt() })
+        Glasses.setVrActive(false)
+        shadowOf(Looper.getMainLooper()).idle()
+        assertEquals(listOf(0x37, 0x33), device.controls.map { it.second.toInt() })
+    }
+
+    @Test fun rawStereoWriteDoesNotCancelVrRestore() {
+        field("linkDevice").set(null, glasses("serial-a"))
+        startConfirmedVrStereo()
+        Glasses.sendMode(0x37)
+        Glasses.setVrActive(false)
+        shadowOf(Looper.getMainLooper()).idle()
+        assertEquals(listOf(0x37), device.displays)
+        assertEquals(listOf(0x37, 0x33), device.controls.map { it.second.toInt() })
+    }
+
+    @Test fun stopCancelsTheWaitForAnOriginalStereoOwner() {
+        waitForStereoOwner()
         Glasses.setVrActive(false)
         field("linkDevice").set(null, glasses("serial-a"))
         shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(1))
@@ -1504,12 +1542,7 @@ class GlassesVitureControlsTest {
     }
 
     @Test fun lateOriginalIdentityIsCapturedBeforeTheStereoWrite() {
-        field("linkDevice").set(null, glasses(null))
-        ultrawideOutput()
-        Glasses.setVrActive(true)
-        Glasses.set3dForVr(true)
-        shadowOf(Looper.getMainLooper()).idle()
-        assertTrue(device.controls.isEmpty())
+        waitForStereoOwner()
         field("linkDevice").set(null, glasses("serial-a"))
         shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(1))
         assertTrue(state.value.sbs)

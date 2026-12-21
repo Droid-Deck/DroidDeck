@@ -289,8 +289,6 @@ object Glasses {
         vrDisplayRequest++
         if (!_state.value.canControl || !_state.value.supportsDisplayModeControl) return@post
         if (link?.send(VitureProtocol.MSG_DISPLAY, byteArrayOf(mode.toByte())) == true) {
-            pendingDisplay = null
-            modeState.manualDisplayAccepted()
             lastModeSentAt = SystemClock.uptimeMillis()
         }
     }
@@ -422,13 +420,23 @@ object Glasses {
         }
     }
 
-    private fun startVrDisplay(request: Long, generation: Long, retries: Int) {
-        val state = _state.value
-        if (request != vrDisplayRequest || generation != linkGeneration || !state.can3d || state.sbs ||
+    private fun startVrDisplay(request: Long, generation: Long, retries: Int,
+        deadline: Long = SystemClock.uptimeMillis() + SBS_CONFIRM_MS) {
+        if (request != vrDisplayRequest || SystemClock.uptimeMillis() >= deadline ||
             modeState.pendingStereo || pendingDisplay?.manual == true) return
+        val state = _state.value
+        if (generation != linkGeneration) {
+            if (link is VitureDeviceLink && state.can3d) {
+                startVrDisplay(request, linkGeneration, 3, deadline)
+            } else if (link == null || link is VitureDeviceLink) {
+                handler.postDelayed({ startVrDisplay(request, generation, retries, deadline) }, 300)
+            }
+            return
+        }
+        if (!state.can3d || state.sbs) return
         val owner = if (link is VitureDeviceLink) displayOwnerKey() else null
         if (link is VitureDeviceLink && owner == null) {
-            if (retries > 0) handler.postDelayed({ startVrDisplay(request, generation, retries - 1) }, 300)
+            if (retries > 0) handler.postDelayed({ startVrDisplay(request, generation, retries - 1, deadline) }, 300)
             else publish { it.copy(viture = it.viture?.copy(error = app.getString(R.string.viture_display_identity_unknown))) }
             return
         }
@@ -887,6 +895,7 @@ object Glasses {
         rememberSbs(s)
     }
     fun setGameOnGlasses(on: Boolean) = post {
+        if (!on) vrDisplayRequest++
         val s = _state.value
         if (!on && s.canControl && (s.sbs || modeState.pendingStereo || pendingDisplay?.forVr == true)) {
             sendMode(false, manual = true)
