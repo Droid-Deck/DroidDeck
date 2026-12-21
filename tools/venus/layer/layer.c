@@ -708,7 +708,6 @@ static void finalize_device_host(struct device *dev)
     map_free(&dev->shader_modules);
     map_free(&dev->depth_states);
     map_free(&dev->depth_pipelines);
-    pipeline_library_destroy_all(dev);
     pthread_mutex_destroy(&dev->lock);
     free(dev);
 }
@@ -1050,6 +1049,7 @@ static VKAPI_ATTR void VKAPI_CALL DestroyDevice(VkDevice device, const VkAllocat
     if (!dev)
         return;
     bc_destroy_device(dev);
+    pipeline_destroy_device(dev);
     bool safe_to_destroy = null_resources_destroy(dev);
     if (safe_to_destroy && dev->DestroyDevice)
         dev->DestroyDevice(device, allocator);
@@ -1085,6 +1085,12 @@ static const struct hook device_hooks[] = {
     HOOK_ALIAS(CmdSetDepthCompareOp, CmdSetDepthCompareOpEXT, GAP_DEPTH_OP),
     HOOK(CmdBindPipeline, GAP_DEPTH_OP),
     HOOK(DestroyPipeline, GAP_DEPTH_OP | GAP_VERTEX_DIVISOR | GAP_A2R10G10B10_SNORM),
+    HOOK(CreatePipelineLayout, GAP_A2R10G10B10_SNORM),
+    HOOK(DestroyPipelineLayout, GAP_A2R10G10B10_SNORM),
+    HOOK(CreateRenderPass, GAP_A2R10G10B10_SNORM),
+    HOOK(CreateRenderPass2, GAP_A2R10G10B10_SNORM),
+    HOOK_ALIAS(CreateRenderPass2, CreateRenderPass2KHR, GAP_A2R10G10B10_SNORM),
+    HOOK(DestroyRenderPass, GAP_A2R10G10B10_SNORM),
     HOOK(CreateImage, GAP_BC),
     HOOK(DestroyImage, GAP_BC),
     HOOK(CreateImageView, GAP_BC),

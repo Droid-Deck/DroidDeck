@@ -162,6 +162,11 @@ struct instance {
     X(CmdSetDepthCompareOp) \
     X(CmdBindPipeline) \
     X(DestroyPipeline) \
+    X(CreatePipelineLayout) \
+    X(DestroyPipelineLayout) \
+    X(CreateRenderPass) \
+    X(CreateRenderPass2) \
+    X(DestroyRenderPass) \
     X(CmdSetVertexInputEXT) \
     X(GetDeviceQueue) \
     X(GetDeviceQueue2) \
@@ -221,6 +226,9 @@ struct device {
     struct handle_map depth_states;    /* VkCommandBuffer -> packed depth test state (draw.c) */
     struct handle_map depth_pipelines; /* VkPipeline -> packed depth dynamic-state flags (draw.c) */
     struct handle_map pipeline_libraries; /* VkPipeline -> packed GPL vertex-input/mesh flags (pipeline.c) */
+    struct handle_map owned_temp_libs;    /* VkPipeline -> owned temporary swapped VkPipeline library (pipeline.c) */
+    struct handle_map pipeline_layouts;   /* VkPipelineLayout -> struct held_dep * (pipeline.c) */
+    struct handle_map render_passes;      /* VkRenderPass -> struct held_dep * (pipeline.c) */
     /* nullDescriptor stand-ins (draw.c): 0 not made yet, 1 ready, -1 failed. */
     int null_ready;
     PFN_vkSetDeviceLoaderData set_device_loader_data;
@@ -310,10 +318,20 @@ VKAPI_ATTR void VKAPI_CALL CmdSetVertexInputEXT(
     VkCommandBuffer cmd, uint32_t binding_count, const VkVertexInputBindingDescription2EXT *bindings,
     uint32_t attribute_count, const VkVertexInputAttributeDescription2EXT *attributes);
 VKAPI_ATTR VkResult VKAPI_CALL EndCommandBuffer(VkCommandBuffer cmd);
+VKAPI_ATTR VkResult VKAPI_CALL CreatePipelineLayout(VkDevice device, const VkPipelineLayoutCreateInfo *info,
+                                                    const VkAllocationCallbacks *allocator, VkPipelineLayout *layout);
+VKAPI_ATTR void VKAPI_CALL DestroyPipelineLayout(VkDevice device, VkPipelineLayout layout,
+                                                 const VkAllocationCallbacks *allocator);
+VKAPI_ATTR VkResult VKAPI_CALL CreateRenderPass(VkDevice device, const VkRenderPassCreateInfo *info,
+                                                const VkAllocationCallbacks *allocator, VkRenderPass *render_pass);
+VKAPI_ATTR VkResult VKAPI_CALL CreateRenderPass2(VkDevice device, const VkRenderPassCreateInfo2 *info,
+                                                 const VkAllocationCallbacks *allocator, VkRenderPass *render_pass);
+VKAPI_ATTR void VKAPI_CALL DestroyRenderPass(VkDevice device, VkRenderPass render_pass,
+                                             const VkAllocationCallbacks *allocator);
 void cmd_recording_error_mark(struct device *dev, VkCommandBuffer cmd, VkResult error);
 void cmd_recording_oom_mark(struct device *dev, VkCommandBuffer cmd);
-void pipeline_library_forget(struct device *dev, VkPipeline pipeline);
-void pipeline_library_destroy_all(struct device *dev);
+void pipeline_library_forget_post_destroy(struct device *dev, VkPipeline pipeline);
+void pipeline_destroy_device(struct device *dev);
 VkPipelineCreateFlags2 pipeline_create_flags(const VkGraphicsPipelineCreateInfo *info);
 
 /* bc.c */

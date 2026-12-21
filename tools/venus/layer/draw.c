@@ -1667,8 +1667,8 @@ VKAPI_ATTR void VKAPI_CALL DestroyPipeline(VkDevice device, VkPipeline pipeline,
     pthread_mutex_lock(&dev->lock);
     map_remove(&dev->depth_pipelines, (uint64_t)(uintptr_t)pipeline);
     pthread_mutex_unlock(&dev->lock);
-    pipeline_library_forget(dev, pipeline);
     dev->DestroyPipeline(device, pipeline, allocator);
+    pipeline_library_forget_post_destroy(dev, pipeline);
 }
 
 VKAPI_ATTR void VKAPI_CALL CmdBindPipeline(VkCommandBuffer cmd, VkPipelineBindPoint point, VkPipeline pipeline)

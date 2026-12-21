@@ -93,6 +93,26 @@ static uint32_t driver_pipeline_view_mask[4];
 static uint32_t driver_pipeline_color_att_count[4];
 static bool driver_pipeline_vp_null[4];
 static bool driver_pipeline_sc_null[4];
+static VkPipelineLayout driver_pipeline_layouts[4];
+static uint32_t driver_create_pipeline_layout_calls;
+static uint32_t driver_destroy_pipeline_layout_calls;
+static VkPipelineLayout driver_last_destroyed_pipeline_layout;
+static VkRenderPass driver_pipeline_render_passes[4];
+static uint32_t driver_create_render_pass_calls;
+static uint32_t driver_destroy_render_pass_calls;
+static VkRenderPass driver_last_destroyed_render_pass;
+static VkPipelineCache driver_last_pipeline_cache;
+static bool mock_fail_on_compile_returns_required;
+static int mock_fail_on_compile_skip_calls;
+static int mock_arm_oom_on_call = -1;
+enum mock_destroy_event {
+    EVT_DESTROY_PIPELINE = 1,
+    EVT_DESTROY_PIPELINE_LAYOUT = 2,
+    EVT_DESTROY_RENDER_PASS = 3,
+    EVT_DESTROY_DEVICE = 4,
+};
+static enum mock_destroy_event driver_destroy_events[32];
+static uint32_t driver_destroy_event_count;
 static uint64_t mock_next_handle = 0x10000;
 
 #define MAIN 1
@@ -489,6 +509,8 @@ static void VKAPI_CALL mock_destroy_device(VkDevice device, const VkAllocationCa
 {
     driver_destroy_device_calls++;
     driver_last_destroy_device_allocator = allocator;
+    if (driver_destroy_event_count < 32)
+        driver_destroy_events[driver_destroy_event_count++] = EVT_DESTROY_DEVICE;
 }
 
 static void capture_code(const uint32_t *words, size_t size)
@@ -519,11 +541,18 @@ static VkResult VKAPI_CALL mock_create_graphics_pipelines(VkDevice device, VkPip
                                                           const VkAllocationCallbacks *allocator, VkPipeline *pipelines)
 {
     uint32_t call_idx = driver_create_graphics_pipelines_calls++;
-    if (call_idx < 4) {
+    driver_last_pipeline_cache = cache;
+    if ((int)call_idx == mock_arm_oom_on_call) {
+        fail_after_allocations = 0;
+        mock_arm_oom_on_call = -1;
+    }
+    if (count > 0 && call_idx < 4) {
         driver_pipeline_create_flags[call_idx] = infos[0].flags;
         driver_pipeline_flags2[call_idx] = 0;
         driver_pipeline_view_mask[call_idx] = 0;
         driver_pipeline_color_att_count[call_idx] = 0;
+        driver_pipeline_layouts[call_idx] = infos[0].layout;
+        driver_pipeline_render_passes[call_idx] = infos[0].renderPass;
         driver_pipeline_vp_null[call_idx] =
             infos[0].pViewportState ? (infos[0].pViewportState->pViewports == NULL) : false;
         driver_pipeline_sc_null[call_idx] =
@@ -538,52 +567,125 @@ static VkResult VKAPI_CALL mock_create_graphics_pipelines(VkDevice device, VkPip
             }
         }
     }
-    const VkPipelineColorBlendStateCreateInfo *blend = infos[0].pColorBlendState;
-    if (blend && blend->pAttachments) {
-        driver_attachment_count = blend->attachmentCount;
-        memcpy(driver_attachments, blend->pAttachments, blend->attachmentCount * sizeof(*driver_attachments));
+    bool check_fail_on_compile = mock_fail_on_compile_returns_required;
+    if (check_fail_on_compile && mock_fail_on_compile_skip_calls > 0) {
+        mock_fail_on_compile_skip_calls--;
+        check_fail_on_compile = false;
     }
-    driver_pipeline_stage_module =
-        (infos[0].stageCount && infos[0].pStages) ? infos[0].pStages[0].module : VK_NULL_HANDLE;
-    if (infos[0].stageCount && infos[0].pStages) {
-        const VkShaderModuleCreateInfo *module = infos[0].pStages[0].pNext;
-        if (module && module->sType == VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO)
-            capture_code(module->pCode, module->codeSize);
-    }
-    driver_linked_library_count = 0;
-    driver_linked_libraries_ptr = NULL;
-    for (const VkBaseInStructure *s = infos[0].pNext; s; s = s->pNext) {
-        if (s->sType == VK_STRUCTURE_TYPE_PIPELINE_LIBRARY_CREATE_INFO_KHR) {
-            const VkPipelineLibraryCreateInfoKHR *libs = (const VkPipelineLibraryCreateInfoKHR *)s;
-            driver_linked_libraries_ptr = libs->pLibraries;
-            driver_linked_library_count = libs->libraryCount > 8 ? 8 : libs->libraryCount;
-            if (driver_linked_library_count && libs->pLibraries) {
-                memcpy(driver_linked_libraries, libs->pLibraries,
-                       driver_linked_library_count * sizeof(*driver_linked_libraries));
+    if (count > 0) {
+        const VkPipelineColorBlendStateCreateInfo *blend = infos[0].pColorBlendState;
+        if (blend && blend->pAttachments) {
+            driver_attachment_count = blend->attachmentCount;
+            memcpy(driver_attachments, blend->pAttachments, blend->attachmentCount * sizeof(*driver_attachments));
+        }
+        driver_pipeline_stage_module =
+            (infos[0].stageCount && infos[0].pStages) ? infos[0].pStages[0].module : VK_NULL_HANDLE;
+        if (infos[0].stageCount && infos[0].pStages) {
+            const VkShaderModuleCreateInfo *module = infos[0].pStages[0].pNext;
+            if (module && module->sType == VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO)
+                capture_code(module->pCode, module->codeSize);
+        }
+        driver_linked_library_count = 0;
+        driver_linked_libraries_ptr = NULL;
+        for (const VkBaseInStructure *s = infos[0].pNext; s; s = s->pNext) {
+            if (s->sType == VK_STRUCTURE_TYPE_PIPELINE_LIBRARY_CREATE_INFO_KHR) {
+                const VkPipelineLibraryCreateInfoKHR *libs = (const VkPipelineLibraryCreateInfoKHR *)s;
+                driver_linked_libraries_ptr = libs->pLibraries;
+                driver_linked_library_count = libs->libraryCount > 8 ? 8 : libs->libraryCount;
+                if (driver_linked_library_count && libs->pLibraries) {
+                    memcpy(driver_linked_libraries, libs->pLibraries,
+                           driver_linked_library_count * sizeof(*driver_linked_libraries));
+                }
+            }
+        }
+        if (infos[0].pDepthStencilState)
+            driver_pipeline_depth_op = infos[0].pDepthStencilState->depthCompareOp;
+        driver_saw_pipeline_divisor = false;
+        driver_pipeline_vi_pnext = infos[0].pVertexInputState ? infos[0].pVertexInputState->pNext : NULL;
+        driver_pipeline_attrib_count = 0;
+        if (infos[0].pVertexInputState) {
+            for (const VkBaseInStructure *s = infos[0].pVertexInputState->pNext; s; s = s->pNext) {
+                if (s->sType == VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_DIVISOR_STATE_CREATE_INFO_EXT)
+                    driver_saw_pipeline_divisor = true;
+            }
+            driver_pipeline_attrib_count = infos[0].pVertexInputState->vertexAttributeDescriptionCount;
+            if (driver_pipeline_attrib_count > 4)
+                driver_pipeline_attrib_count = 4;
+            if (driver_pipeline_attrib_count && infos[0].pVertexInputState->pVertexAttributeDescriptions) {
+                memcpy(driver_pipeline_attribs, infos[0].pVertexInputState->pVertexAttributeDescriptions,
+                       driver_pipeline_attrib_count * sizeof(*driver_pipeline_attribs));
             }
         }
     }
-    if (infos[0].pDepthStencilState)
-        driver_pipeline_depth_op = infos[0].pDepthStencilState->depthCompareOp;
-    driver_saw_pipeline_divisor = false;
-    driver_pipeline_vi_pnext = infos[0].pVertexInputState ? infos[0].pVertexInputState->pNext : NULL;
-    driver_pipeline_attrib_count = 0;
-    if (infos[0].pVertexInputState) {
-        for (const VkBaseInStructure *s = infos[0].pVertexInputState->pNext; s; s = s->pNext) {
-            if (s->sType == VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_DIVISOR_STATE_CREATE_INFO_EXT)
-                driver_saw_pipeline_divisor = true;
+    bool any_missed = false;
+    bool stop = false;
+    for (uint32_t i = 0; i < count; i++) {
+        if (stop) {
+            pipelines[i] = VK_NULL_HANDLE;
+            continue;
         }
-        driver_pipeline_attrib_count = infos[0].pVertexInputState->vertexAttributeDescriptionCount;
-        if (driver_pipeline_attrib_count > 4)
-            driver_pipeline_attrib_count = 4;
-        if (driver_pipeline_attrib_count && infos[0].pVertexInputState->pVertexAttributeDescriptions) {
-            memcpy(driver_pipeline_attribs, infos[0].pVertexInputState->pVertexAttributeDescriptions,
-                   driver_pipeline_attrib_count * sizeof(*driver_pipeline_attribs));
+        VkPipelineCreateFlags2 ef = infos[i].flags;
+        for (const VkBaseInStructure *s = infos[i].pNext; s; s = s->pNext) {
+            if (s->sType == VK_STRUCTURE_TYPE_PIPELINE_CREATE_FLAGS_2_CREATE_INFO) {
+                ef = ((const VkPipelineCreateFlags2CreateInfo *)s)->flags;
+                break;
+            }
+        }
+        if (check_fail_on_compile && (ef & VK_PIPELINE_CREATE_2_FAIL_ON_PIPELINE_COMPILE_REQUIRED_BIT)) {
+            pipelines[i] = VK_NULL_HANDLE;
+            any_missed = true;
+            if (ef & VK_PIPELINE_CREATE_2_EARLY_RETURN_ON_FAILURE_BIT)
+                stop = true;
+        } else {
+            pipelines[i] = (VkPipeline)(uintptr_t)driver_next_pipeline++;
         }
     }
-    for (uint32_t i = 0; i < count; i++)
-        pipelines[i] = (VkPipeline)(uintptr_t)driver_next_pipeline++;
+    return any_missed ? VK_PIPELINE_COMPILE_REQUIRED : VK_SUCCESS;
+}
+
+static VkResult VKAPI_CALL mock_create_pipeline_layout(VkDevice device, const VkPipelineLayoutCreateInfo *info,
+                                                       const VkAllocationCallbacks *allocator,
+                                                       VkPipelineLayout *layout)
+{
+    driver_create_pipeline_layout_calls++;
+    *layout = (VkPipelineLayout)(uintptr_t)(mock_next_handle++);
     return VK_SUCCESS;
+}
+
+static void VKAPI_CALL mock_destroy_pipeline_layout(VkDevice device, VkPipelineLayout layout,
+                                                    const VkAllocationCallbacks *allocator)
+{
+    driver_destroy_pipeline_layout_calls++;
+    driver_last_destroyed_pipeline_layout = layout;
+    if (driver_destroy_event_count < 32)
+        driver_destroy_events[driver_destroy_event_count++] = EVT_DESTROY_PIPELINE_LAYOUT;
+}
+
+static VkResult VKAPI_CALL mock_create_render_pass(VkDevice device, const VkRenderPassCreateInfo *info,
+                                                    const VkAllocationCallbacks *allocator,
+                                                    VkRenderPass *render_pass)
+{
+    driver_create_render_pass_calls++;
+    *render_pass = (VkRenderPass)(uintptr_t)(mock_next_handle++);
+    return VK_SUCCESS;
+}
+
+static VkResult VKAPI_CALL mock_create_render_pass2(VkDevice device, const VkRenderPassCreateInfo2 *info,
+                                                     const VkAllocationCallbacks *allocator,
+                                                     VkRenderPass *render_pass)
+{
+    driver_create_render_pass_calls++;
+    *render_pass = (VkRenderPass)(uintptr_t)(mock_next_handle++);
+    return VK_SUCCESS;
+}
+
+static void VKAPI_CALL mock_destroy_render_pass(VkDevice device, VkRenderPass render_pass,
+                                                const VkAllocationCallbacks *allocator)
+{
+    driver_destroy_render_pass_calls++;
+    driver_last_destroyed_render_pass = render_pass;
+    if (driver_destroy_event_count < 32)
+        driver_destroy_events[driver_destroy_event_count++] = EVT_DESTROY_RENDER_PASS;
 }
 
 static void VKAPI_CALL mock_bind_pipeline(VkCommandBuffer cmd, VkPipelineBindPoint point, VkPipeline pipeline) {}
@@ -594,6 +696,8 @@ static void VKAPI_CALL mock_destroy_pipeline(VkDevice device, VkPipeline pipelin
     driver_destroyed_pipeline = pipeline;
     if (driver_destroyed_pipeline_count < 16)
         driver_destroyed_pipelines[driver_destroyed_pipeline_count++] = pipeline;
+    if (driver_destroy_event_count < 32)
+        driver_destroy_events[driver_destroy_event_count++] = EVT_DESTROY_PIPELINE;
 }
 
 static void VKAPI_CALL mock_set_vertex_input(VkCommandBuffer cmd, uint32_t binding_count,
@@ -1273,6 +1377,11 @@ static VKAPI_ATTR PFN_vkVoidFunction VKAPI_CALL mock_gdpa(VkDevice device, const
     MOCK("vkCmdSetDepthCompareOp", mock_set_depth_op);
     MOCK("vkCmdBindPipeline", mock_bind_pipeline);
     MOCK("vkDestroyPipeline", mock_destroy_pipeline);
+    MOCK("vkCreatePipelineLayout", mock_create_pipeline_layout);
+    MOCK("vkDestroyPipelineLayout", mock_destroy_pipeline_layout);
+    MOCK("vkCreateRenderPass", mock_create_render_pass);
+    MOCK("vkCreateRenderPass2", mock_create_render_pass2);
+    MOCK("vkDestroyRenderPass", mock_destroy_render_pass);
     if (!strcmp(requested, "vkGetDeviceBufferMemoryRequirementsKHR"))
         return mock_maintenance4_enabled ? (PFN_vkVoidFunction)mock_buffer_requirements_khr : NULL;
     MOCK("vkNotARealCommandKHR", mock_begin_command_buffer);
@@ -2092,9 +2201,72 @@ static void test_vertex_divisor_and_a2r_snorm(void)
         destroy_pipe_rb(device, prerast_exec, NULL);
         destroy_pipe_rb(device, prerast_a2r_lib, NULL);
 
-        /* 6f. Independently compiled GPL VI + PRE_RASTERIZATION_SHADERS libraries (without linking at
-         *     PRE_RAST creation time and after destroying the original VkShaderModule) swap at executable
-         *     link time without mutating the caller's pLibraries array. */
+        /* 6f. Independently compiled GPL VI + PRE_RASTERIZATION_SHADERS libraries:
+         *     - hold layout/renderPass alive after caller DestroyPipelineLayout/DestroyRenderPass;
+         *     - retain swapped temp library across executable and dependent-library lifetimes and destroy
+         *       outer pipeline first, temp library second;
+         *     - forward FAIL_ON_PIPELINE_COMPILE_REQUIRED_BIT and VkPipelineCache to variant creation;
+         *     - release held layout/renderPass when the PRE_RAST library is destroyed;
+         *     - handle CreatePipelineLayout/CreateRenderPass OOM before calling driver. */
+        PFN_vkCreatePipelineLayout create_pl =
+            (PFN_vkCreatePipelineLayout)layer_gdpa(device, "vkCreatePipelineLayout");
+        PFN_vkDestroyPipelineLayout destroy_pl =
+            (PFN_vkDestroyPipelineLayout)layer_gdpa(device, "vkDestroyPipelineLayout");
+        PFN_vkCreateRenderPass create_rp = (PFN_vkCreateRenderPass)layer_gdpa(device, "vkCreateRenderPass");
+        PFN_vkCreateRenderPass2 create_rp2 = (PFN_vkCreateRenderPass2)layer_gdpa(device, "vkCreateRenderPass2");
+        PFN_vkDestroyRenderPass destroy_rp = (PFN_vkDestroyRenderPass)layer_gdpa(device, "vkDestroyRenderPass");
+
+        struct device *rb_dev = device_from_handle(device);
+        VkPipelineLayoutCreateInfo pl_ci = {.sType = VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO};
+        VkRenderPassCreateInfo rp_ci = {.sType = VK_STRUCTURE_TYPE_RENDER_PASS_CREATE_INFO};
+        VkRenderPassCreateInfo2 rp2_ci = {.sType = VK_STRUCTURE_TYPE_RENDER_PASS_CREATE_INFO_2};
+        driver_create_pipeline_layout_calls = driver_create_render_pass_calls = 0;
+        VkPipelineLayout oom_pl = (VkPipelineLayout)(uintptr_t)0xdead;
+        fail_allocations = true;
+        assert(create_pl(device, &pl_ci, NULL, &oom_pl) == VK_ERROR_OUT_OF_HOST_MEMORY);
+        fail_allocations = false;
+        assert(oom_pl == VK_NULL_HANDLE && driver_create_pipeline_layout_calls == 0);
+
+        oom_pl = (VkPipelineLayout)(uintptr_t)0xdead;
+        fail_after_allocations = 1; /* 0: dep, 1: map_reserve(&dev->pipeline_layouts) */
+        assert(create_pl(device, &pl_ci, NULL, &oom_pl) == VK_ERROR_OUT_OF_HOST_MEMORY);
+        fail_after_allocations = -1;
+        assert(oom_pl == VK_NULL_HANDLE && driver_create_pipeline_layout_calls == 0 &&
+               rb_dev->pipeline_layouts.reserved == 0);
+
+        VkRenderPass oom_rp = (VkRenderPass)(uintptr_t)0xdead;
+        fail_allocations = true;
+        assert(create_rp(device, &rp_ci, NULL, &oom_rp) == VK_ERROR_OUT_OF_HOST_MEMORY);
+        assert(oom_rp == VK_NULL_HANDLE);
+        oom_rp = (VkRenderPass)(uintptr_t)0xdead;
+        assert(create_rp2(device, &rp2_ci, NULL, &oom_rp) == VK_ERROR_OUT_OF_HOST_MEMORY);
+        fail_allocations = false;
+        assert(oom_rp == VK_NULL_HANDLE && driver_create_render_pass_calls == 0);
+
+        oom_rp = (VkRenderPass)(uintptr_t)0xdead;
+        fail_after_allocations = 1; /* 0: dep, 1: map_reserve(&dev->render_passes) */
+        assert(create_rp(device, &rp_ci, NULL, &oom_rp) == VK_ERROR_OUT_OF_HOST_MEMORY);
+        fail_after_allocations = -1;
+        assert(oom_rp == VK_NULL_HANDLE && driver_create_render_pass_calls == 0 &&
+               rb_dev->render_passes.reserved == 0);
+
+        oom_rp = (VkRenderPass)(uintptr_t)0xdead;
+        fail_after_allocations = 1; /* 0: dep, 1: map_reserve(&dev->render_passes) */
+        assert(create_rp2(device, &rp2_ci, NULL, &oom_rp) == VK_ERROR_OUT_OF_HOST_MEMORY);
+        fail_after_allocations = -1;
+        assert(oom_rp == VK_NULL_HANDLE && driver_create_render_pass_calls == 0 &&
+               rb_dev->render_passes.reserved == 0);
+
+        VkPipelineLayout indep_layout = VK_NULL_HANDLE;
+        VkRenderPass indep_rp = VK_NULL_HANDLE;
+        VkRenderPass rp2 = VK_NULL_HANDLE;
+        assert(create_pl(device, &pl_ci, NULL, &indep_layout) == VK_SUCCESS);
+        assert(create_rp(device, &rp_ci, NULL, &indep_rp) == VK_SUCCESS);
+        assert(create_rp2(device, &rp2_ci, NULL, &rp2) == VK_SUCCESS);
+        driver_destroy_render_pass_calls = 0;
+        destroy_rp(device, rp2, NULL);
+        assert(driver_destroy_render_pass_calls == 1 && driver_last_destroyed_render_pass == rp2);
+
         VkShaderModule vert_snap_mod = VK_NULL_HANDLE;
         assert(create_sm(device, &sm_ci, NULL, &vert_snap_mod) == VK_SUCCESS);
         VkPipelineShaderStageCreateInfo indep_stage = {
@@ -2113,10 +2285,16 @@ static void test_vertex_divisor_and_a2r_snorm(void)
             .flags = VK_PIPELINE_CREATE_LIBRARY_BIT_KHR,
             .stageCount = 1,
             .pStages = &indep_stage,
+            .layout = indep_layout,
+            .renderPass = indep_rp,
         };
         VkPipeline indep_prerast_lib = VK_NULL_HANDLE;
         assert(create_gfx_rb(device, VK_NULL_HANDLE, 1, &indep_prerast_info, NULL, &indep_prerast_lib) == VK_SUCCESS);
+        driver_destroy_pipeline_layout_calls = driver_destroy_render_pass_calls = 0;
         destroy_sm(device, vert_snap_mod, NULL);
+        destroy_pl(device, indep_layout, NULL);
+        destroy_rp(device, indep_rp, NULL);
+        assert(driver_destroy_pipeline_layout_calls == 0 && driver_destroy_render_pass_calls == 0);
 
         VkPipeline two_libs[2] = {vi_a2r_lib, indep_prerast_lib};
         VkPipelineLibraryCreateInfoKHR link_two = {
@@ -2136,13 +2314,13 @@ static void test_vertex_divisor_and_a2r_snorm(void)
         driver_code_count = 0;
         assert(create_gfx_rb(device, VK_NULL_HANDLE, 1, &indep_exec_info, NULL, &indep_pipe) == VK_SUCCESS);
         assert(driver_create_graphics_pipelines_calls == 2);
+        assert(driver_pipeline_layouts[0] == indep_layout && driver_pipeline_render_passes[0] == indep_rp);
         assert(driver_create_shader_module_calls == 1 && driver_destroy_shader_module_calls == 1);
         assert(driver_linked_library_count == 2 && driver_linked_libraries_ptr != two_libs);
         assert(driver_linked_libraries[0] == vi_a2r_lib);
         assert(driver_linked_libraries[1] != indep_prerast_lib && driver_linked_libraries[1] != VK_NULL_HANDLE);
         assert(two_libs[0] == vi_a2r_lib && two_libs[1] == indep_prerast_lib);
-        assert(driver_destroyed_pipeline_count == 1 &&
-               driver_destroyed_pipelines[0] == driver_linked_libraries[1]);
+        assert(driver_destroyed_pipeline_count == 0);
         bool saw_indep_shuffle = false;
         for (size_t i = 5; i < driver_code_count;) {
             uint32_t wc = driver_code[i] >> 16;
@@ -2155,8 +2333,311 @@ static void test_vertex_divisor_and_a2r_snorm(void)
             i += wc;
         }
         assert(saw_indep_shuffle);
+        VkPipeline exec_temp = driver_linked_libraries[1];
         destroy_pipe_rb(device, indep_pipe, NULL);
+        assert(driver_destroyed_pipeline_count == 2 &&
+               driver_destroyed_pipelines[0] == indep_pipe &&
+               driver_destroyed_pipelines[1] == exec_temp);
+
+        VkGraphicsPipelineCreateInfo dep_exec_info = indep_exec_info;
+        dep_exec_info.flags = VK_PIPELINE_CREATE_LIBRARY_BIT_KHR;
+        VkPipeline dep_lib = VK_NULL_HANDLE;
+        driver_create_graphics_pipelines_calls = driver_destroyed_pipeline_count = 0;
+        assert(create_gfx_rb(device, VK_NULL_HANDLE, 1, &dep_exec_info, NULL, &dep_lib) == VK_SUCCESS);
+        assert(driver_create_graphics_pipelines_calls == 2 && driver_destroyed_pipeline_count == 0);
+        VkPipeline dep_temp = driver_linked_libraries[1];
+        assert(dep_temp != indep_prerast_lib && dep_temp != VK_NULL_HANDLE);
+        destroy_pipe_rb(device, dep_lib, NULL);
+        assert(driver_destroyed_pipeline_count == 2 &&
+               driver_destroyed_pipelines[0] == dep_lib &&
+               driver_destroyed_pipelines[1] == dep_temp);
+
+        VkPipelineCache sentinel_cache = (VkPipelineCache)(uintptr_t)0xCA01;
+        VkGraphicsPipelineCreateInfo fail_compile_info = indep_exec_info;
+        fail_compile_info.flags = VK_PIPELINE_CREATE_FAIL_ON_PIPELINE_COMPILE_REQUIRED_BIT;
+        VkPipeline fail_compile_pipe = (VkPipeline)(uintptr_t)0xdead;
+        driver_create_graphics_pipelines_calls = 0;
+        driver_last_pipeline_cache = VK_NULL_HANDLE;
+        mock_fail_on_compile_returns_required = true;
+        assert(create_gfx_rb(device, sentinel_cache, 1, &fail_compile_info, NULL, &fail_compile_pipe) ==
+               VK_PIPELINE_COMPILE_REQUIRED);
+        mock_fail_on_compile_returns_required = false;
+        assert(fail_compile_pipe == VK_NULL_HANDLE);
+        assert(driver_create_graphics_pipelines_calls == 1 && driver_last_pipeline_cache == sentinel_cache);
+        assert((driver_pipeline_create_flags[0] & VK_PIPELINE_CREATE_FAIL_ON_PIPELINE_COMPILE_REQUIRED_BIT) != 0);
+
+        assert(driver_destroy_pipeline_layout_calls == 0 && driver_destroy_render_pass_calls == 0);
         destroy_pipe_rb(device, indep_prerast_lib, NULL);
+        assert(driver_destroy_pipeline_layout_calls == 1 &&
+               driver_last_destroyed_pipeline_layout == indep_layout);
+        assert(driver_destroy_render_pass_calls == 1 &&
+               driver_last_destroyed_render_pass == indep_rp);
+
+        /* CreateRenderPass2 held alive across app DestroyRenderPass by PRE_RAST snapshot. */
+        VkPipelineLayout pl_rp2 = VK_NULL_HANDLE;
+        VkRenderPass held_rp2 = VK_NULL_HANDLE;
+        VkShaderModule mod_rp2 = VK_NULL_HANDLE;
+        assert(create_pl(device, &pl_ci, NULL, &pl_rp2) == VK_SUCCESS);
+        assert(create_rp2(device, &rp2_ci, NULL, &held_rp2) == VK_SUCCESS);
+        assert(create_sm(device, &sm_ci, NULL, &mod_rp2) == VK_SUCCESS);
+        VkPipelineShaderStageCreateInfo stage_rp2 = indep_stage;
+        stage_rp2.module = mod_rp2;
+        VkGraphicsPipelineCreateInfo prerast_rp2_info = {
+            .sType = VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO,
+            .pNext = &indep_prerast_gpl,
+            .flags = VK_PIPELINE_CREATE_LIBRARY_BIT_KHR,
+            .stageCount = 1,
+            .pStages = &stage_rp2,
+            .layout = pl_rp2,
+            .renderPass = held_rp2,
+        };
+        VkPipeline prerast_rp2_lib = VK_NULL_HANDLE;
+        assert(create_gfx_rb(device, VK_NULL_HANDLE, 1, &prerast_rp2_info, NULL, &prerast_rp2_lib) == VK_SUCCESS);
+        driver_destroy_pipeline_layout_calls = driver_destroy_render_pass_calls = 0;
+        destroy_sm(device, mod_rp2, NULL);
+        destroy_pl(device, pl_rp2, NULL);
+        destroy_rp(device, held_rp2, NULL);
+        assert(driver_destroy_pipeline_layout_calls == 0 && driver_destroy_render_pass_calls == 0);
+        VkPipeline libs_rp2[2] = {vi_a2r_lib, prerast_rp2_lib};
+        VkPipelineLibraryCreateInfoKHR link_rp2 = {
+            .sType = VK_STRUCTURE_TYPE_PIPELINE_LIBRARY_CREATE_INFO_KHR,
+            .libraryCount = 2,
+            .pLibraries = libs_rp2,
+        };
+        VkGraphicsPipelineCreateInfo exec_rp2_info = {
+            .sType = VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO,
+            .pNext = &link_rp2,
+        };
+        VkPipeline exec_rp2 = VK_NULL_HANDLE;
+        driver_create_graphics_pipelines_calls = 0;
+        assert(create_gfx_rb(device, VK_NULL_HANDLE, 1, &exec_rp2_info, NULL, &exec_rp2) == VK_SUCCESS);
+        assert(driver_pipeline_layouts[0] == pl_rp2 && driver_pipeline_render_passes[0] == held_rp2);
+        destroy_pipe_rb(device, exec_rp2, NULL);
+        assert(driver_destroy_pipeline_layout_calls == 0 && driver_destroy_render_pass_calls == 0);
+        destroy_pipe_rb(device, prerast_rp2_lib, NULL);
+        assert(driver_destroy_pipeline_layout_calls == 1 &&
+               driver_last_destroyed_pipeline_layout == pl_rp2);
+        assert(driver_destroy_render_pass_calls == 1 &&
+               driver_last_destroyed_render_pass == held_rp2);
+
+        /* Re-create live indep_prerast_lib for mixed batch & owned_temp_libs tests. */
+        assert(create_pl(device, &pl_ci, NULL, &indep_layout) == VK_SUCCESS);
+        assert(create_rp(device, &rp_ci, NULL, &indep_rp) == VK_SUCCESS);
+        assert(create_sm(device, &sm_ci, NULL, &vert_snap_mod) == VK_SUCCESS);
+        indep_stage.module = vert_snap_mod;
+        indep_prerast_info.layout = indep_layout;
+        indep_prerast_info.renderPass = indep_rp;
+        assert(create_gfx_rb(device, VK_NULL_HANDLE, 1, &indep_prerast_info, NULL, &indep_prerast_lib) == VK_SUCCESS);
+        two_libs[1] = indep_prerast_lib;
+        destroy_sm(device, vert_snap_mod, NULL);
+        destroy_pl(device, indep_layout, NULL);
+        destroy_rp(device, indep_rp, NULL);
+
+        /* Mixed count == 2 batches with VK_PIPELINE_COMPILE_REQUIRED and EARLY_RETURN_ON_FAILURE_BIT. */
+        struct spirv frag_spv_batch;
+        fragment_shader(&frag_spv_batch, 0x00010000, false);
+        VkShaderModuleCreateInfo frag_batch_mod = {
+            .sType = VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO,
+            .codeSize = frag_spv_batch.n * sizeof(uint32_t),
+            .pCode = frag_spv_batch.w,
+        };
+        VkPipelineShaderStageCreateInfo normal_batch_stage = {
+            .sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO,
+            .pNext = &frag_batch_mod,
+            .stage = VK_SHADER_STAGE_FRAGMENT_BIT,
+            .pName = "main",
+        };
+        VkGraphicsPipelineCreateInfo normal_batch_exec = {
+            .sType = VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO,
+            .stageCount = 1,
+            .pStages = &normal_batch_stage,
+        };
+        VkGraphicsPipelineCreateInfo a2r_fail_link = indep_exec_info;
+        a2r_fail_link.flags = VK_PIPELINE_CREATE_FAIL_ON_PIPELINE_COMPILE_REQUIRED_BIT;
+
+        /* 1) [normal_exec, a2r_link_with_fail_on_compile] */
+        VkGraphicsPipelineCreateInfo mix1[2] = {normal_batch_exec, a2r_fail_link};
+        VkPipeline mix1_pipes[2] = {(VkPipeline)(uintptr_t)0xdead, (VkPipeline)(uintptr_t)0xdead};
+        driver_create_graphics_pipelines_calls = 0;
+        mock_fail_on_compile_returns_required = true;
+        assert(create_gfx_rb(device, VK_NULL_HANDLE, 2, mix1, NULL, mix1_pipes) == VK_PIPELINE_COMPILE_REQUIRED);
+        mock_fail_on_compile_returns_required = false;
+        assert(mix1_pipes[0] != VK_NULL_HANDLE && mix1_pipes[1] == VK_NULL_HANDLE);
+        assert(driver_create_graphics_pipelines_calls == 2);
+        destroy_pipe_rb(device, mix1_pipes[0], NULL);
+
+        /* 2) [a2r_link_with_fail_on_compile (no EARLY_RETURN), normal_exec] */
+        VkGraphicsPipelineCreateInfo mix2[2] = {a2r_fail_link, normal_batch_exec};
+        VkPipeline mix2_pipes[2] = {(VkPipeline)(uintptr_t)0xdead, (VkPipeline)(uintptr_t)0xdead};
+        driver_create_graphics_pipelines_calls = 0;
+        mock_fail_on_compile_returns_required = true;
+        assert(create_gfx_rb(device, VK_NULL_HANDLE, 2, mix2, NULL, mix2_pipes) == VK_PIPELINE_COMPILE_REQUIRED);
+        mock_fail_on_compile_returns_required = false;
+        assert(mix2_pipes[0] == VK_NULL_HANDLE && mix2_pipes[1] != VK_NULL_HANDLE);
+        assert(driver_create_graphics_pipelines_calls == 2);
+        destroy_pipe_rb(device, mix2_pipes[1], NULL);
+
+        /* 3) [a2r_link_with_fail_on_compile | EARLY_RETURN_ON_FAILURE_BIT, normal_exec] */
+        VkGraphicsPipelineCreateInfo a2r_early_fail = a2r_fail_link;
+        a2r_early_fail.flags |= VK_PIPELINE_CREATE_EARLY_RETURN_ON_FAILURE_BIT;
+        VkGraphicsPipelineCreateInfo mix3[2] = {a2r_early_fail, normal_batch_exec};
+        VkPipeline mix3_pipes[2] = {(VkPipeline)(uintptr_t)0xdead, (VkPipeline)(uintptr_t)0xdead};
+        driver_create_graphics_pipelines_calls = 0;
+        mock_fail_on_compile_returns_required = true;
+        assert(create_gfx_rb(device, VK_NULL_HANDLE, 2, mix3, NULL, mix3_pipes) == VK_PIPELINE_COMPILE_REQUIRED);
+        mock_fail_on_compile_returns_required = false;
+        assert(mix3_pipes[0] == VK_NULL_HANDLE && mix3_pipes[1] == VK_NULL_HANDLE);
+        assert(driver_create_graphics_pipelines_calls == 1);
+
+        /* 4) VkPipelineCreateFlags2CreateInfo with legacy flags = 0 forwarded to variant */
+        VkPipelineCreateFlags2CreateInfo link_flags2 = {
+            .sType = VK_STRUCTURE_TYPE_PIPELINE_CREATE_FLAGS_2_CREATE_INFO,
+            .pNext = &link_two,
+            .flags = VK_PIPELINE_CREATE_2_FAIL_ON_PIPELINE_COMPILE_REQUIRED_BIT,
+        };
+        VkGraphicsPipelineCreateInfo flags2_fail_link = {
+            .sType = VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO,
+            .pNext = &link_flags2,
+            .flags = 0,
+        };
+        VkPipeline flags2_fail_pipe = (VkPipeline)(uintptr_t)0xdead;
+        driver_create_graphics_pipelines_calls = 0;
+        mock_fail_on_compile_returns_required = true;
+        assert(create_gfx_rb(device, VK_NULL_HANDLE, 1, &flags2_fail_link, NULL, &flags2_fail_pipe) ==
+               VK_PIPELINE_COMPILE_REQUIRED);
+        mock_fail_on_compile_returns_required = false;
+        assert(flags2_fail_pipe == VK_NULL_HANDLE && driver_create_graphics_pipelines_calls == 1);
+        assert((driver_pipeline_create_flags[0] & VK_PIPELINE_CREATE_FAIL_ON_PIPELINE_COMPILE_REQUIRED_BIT) != 0);
+
+        /* Partial batch: outer link fails element 1 via mock_fail_on_compile_returns_required */
+        VkGraphicsPipelineCreateInfo partial_batch[2] = {indep_exec_info, a2r_fail_link};
+        VkPipeline partial_pipes[2] = {(VkPipeline)(uintptr_t)0xdead, (VkPipeline)(uintptr_t)0xdead};
+        driver_create_graphics_pipelines_calls = driver_destroyed_pipeline_count = 0;
+        mock_fail_on_compile_returns_required = true;
+        mock_fail_on_compile_skip_calls = 2; /* skip both variant calls; fail element 1 on outer batch */
+        assert(create_gfx_rb(device, VK_NULL_HANDLE, 2, partial_batch, NULL, partial_pipes) ==
+               VK_PIPELINE_COMPILE_REQUIRED);
+        mock_fail_on_compile_returns_required = false;
+        mock_fail_on_compile_skip_calls = 0;
+        assert(driver_create_graphics_pipelines_calls == 3);
+        assert(partial_pipes[0] != VK_NULL_HANDLE && partial_pipes[1] == VK_NULL_HANDLE);
+        assert(driver_destroyed_pipeline_count == 1);
+        assert(rb_dev->owned_temp_libs.reserved == 0 && rb_dev->owned_temp_libs.count == 1);
+        VkPipeline partial_temp0 = driver_destroyed_pipelines[0];
+        assert(partial_temp0 != VK_NULL_HANDLE);
+        destroy_pipe_rb(device, partial_pipes[0], NULL);
+        assert(driver_destroyed_pipeline_count == 3 &&
+               driver_destroyed_pipelines[1] == partial_pipes[0] &&
+               driver_destroyed_pipelines[2] != partial_pipes[0]);
+        assert(rb_dev->owned_temp_libs.count == 0);
+
+        /* Mid-batch record_failed unwind: [0]=owns temp lib, [1]=library record OOM, [2]=owns temp lib */
+        VkGraphicsPipelineCreateInfo vi_lib_ci = {
+            .sType = VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO,
+            .pNext = &vi_a2r_gpl,
+            .flags = VK_PIPELINE_CREATE_LIBRARY_BIT_KHR,
+        };
+        VkGraphicsPipelineCreateInfo mid_oom_batch[3] = {indep_exec_info, vi_lib_ci, indep_exec_info};
+        VkPipeline mid_oom_pipes[3] = {
+            (VkPipeline)(uintptr_t)0xdead,
+            (VkPipeline)(uintptr_t)0xdead,
+            (VkPipeline)(uintptr_t)0xdead,
+        };
+        driver_create_graphics_pipelines_calls = driver_destroyed_pipeline_count = 0;
+        mock_arm_oom_on_call = 2; /* arm OOM right as outer batch returns */
+        assert(create_gfx_rb(device, VK_NULL_HANDLE, 3, mid_oom_batch, NULL, mid_oom_pipes) ==
+               VK_ERROR_OUT_OF_HOST_MEMORY);
+        mock_arm_oom_on_call = -1;
+        fail_after_allocations = -1;
+        assert(driver_create_graphics_pipelines_calls == 3);
+        assert(mid_oom_pipes[0] == VK_NULL_HANDLE && mid_oom_pipes[1] == VK_NULL_HANDLE &&
+               mid_oom_pipes[2] == VK_NULL_HANDLE);
+        assert(driver_destroyed_pipeline_count == 5);
+        assert((uintptr_t)driver_destroyed_pipelines[0] > (uintptr_t)driver_destroyed_pipelines[1]);
+        assert((uintptr_t)driver_destroyed_pipelines[3] > (uintptr_t)driver_destroyed_pipelines[4]);
+        assert(rb_dev->owned_temp_libs.reserved == 0 && rb_dev->owned_temp_libs.count == 0);
+
+        destroy_pipe_rb(device, indep_prerast_lib, NULL);
+
+        /* pipeline_destroy_device teardown ordering on separate temporary device */
+        VkDevice temp_dev = VK_NULL_HANDLE;
+        assert(create_device_with_extensions((VkPhysicalDevice)&mock_lacking, &sentinel_head, NULL, req_exts, 2,
+                                             &temp_dev) == VK_SUCCESS);
+        PFN_vkCreatePipelineLayout td_create_pl =
+            (PFN_vkCreatePipelineLayout)layer_gdpa(temp_dev, "vkCreatePipelineLayout");
+        PFN_vkDestroyPipelineLayout td_destroy_pl =
+            (PFN_vkDestroyPipelineLayout)layer_gdpa(temp_dev, "vkDestroyPipelineLayout");
+        PFN_vkCreateRenderPass2 td_create_rp2 =
+            (PFN_vkCreateRenderPass2)layer_gdpa(temp_dev, "vkCreateRenderPass2");
+        PFN_vkDestroyRenderPass td_destroy_rp =
+            (PFN_vkDestroyRenderPass)layer_gdpa(temp_dev, "vkDestroyRenderPass");
+        PFN_vkCreateShaderModule td_create_sm =
+            (PFN_vkCreateShaderModule)layer_gdpa(temp_dev, "vkCreateShaderModule");
+        PFN_vkDestroyShaderModule td_destroy_sm =
+            (PFN_vkDestroyShaderModule)layer_gdpa(temp_dev, "vkDestroyShaderModule");
+        PFN_vkCreateGraphicsPipelines td_create_gfx =
+            (PFN_vkCreateGraphicsPipelines)layer_gdpa(temp_dev, "vkCreateGraphicsPipelines");
+
+        VkPipelineLayout td_pl = VK_NULL_HANDLE;
+        VkRenderPass td_rp = VK_NULL_HANDLE;
+        VkShaderModule td_sm = VK_NULL_HANDLE;
+        assert(td_create_pl(temp_dev, &pl_ci, NULL, &td_pl) == VK_SUCCESS);
+        assert(td_create_rp2(temp_dev, &rp2_ci, NULL, &td_rp) == VK_SUCCESS);
+        assert(td_create_sm(temp_dev, &sm_ci, NULL, &td_sm) == VK_SUCCESS);
+
+        VkPipeline td_vi_lib = VK_NULL_HANDLE;
+        assert(td_create_gfx(temp_dev, VK_NULL_HANDLE, 1, &vi_a2r_info, NULL, &td_vi_lib) == VK_SUCCESS);
+        VkPipelineShaderStageCreateInfo td_stage = indep_stage;
+        td_stage.module = td_sm;
+        VkGraphicsPipelineCreateInfo td_prerast_info = {
+            .sType = VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO,
+            .pNext = &indep_prerast_gpl,
+            .flags = VK_PIPELINE_CREATE_LIBRARY_BIT_KHR,
+            .stageCount = 1,
+            .pStages = &td_stage,
+            .layout = td_pl,
+            .renderPass = td_rp,
+        };
+        VkPipeline td_prerast_lib = VK_NULL_HANDLE;
+        assert(td_create_gfx(temp_dev, VK_NULL_HANDLE, 1, &td_prerast_info, NULL, &td_prerast_lib) == VK_SUCCESS);
+        td_destroy_sm(temp_dev, td_sm, NULL);
+        td_destroy_pl(temp_dev, td_pl, NULL);
+        td_destroy_rp(temp_dev, td_rp, NULL);
+
+        VkPipeline td_libs[2] = {td_vi_lib, td_prerast_lib};
+        VkPipelineLibraryCreateInfoKHR td_link = {
+            .sType = VK_STRUCTURE_TYPE_PIPELINE_LIBRARY_CREATE_INFO_KHR,
+            .libraryCount = 2,
+            .pLibraries = td_libs,
+        };
+        VkGraphicsPipelineCreateInfo td_exec_info = {
+            .sType = VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO,
+            .pNext = &td_link,
+        };
+        struct device *td_dev_ptr = device_from_handle(temp_dev);
+        VkPipeline oom_owned_pipe = (VkPipeline)(uintptr_t)0xdead;
+        driver_create_graphics_pipelines_calls = driver_destroyed_pipeline_count = 0;
+        mock_arm_oom_on_call = 0;
+        assert(td_create_gfx(temp_dev, VK_NULL_HANDLE, 1, &td_exec_info, NULL, &oom_owned_pipe) ==
+               VK_ERROR_OUT_OF_HOST_MEMORY);
+        mock_arm_oom_on_call = -1;
+        fail_after_allocations = -1;
+        assert(oom_owned_pipe == VK_NULL_HANDLE);
+        assert(driver_create_graphics_pipelines_calls == 1 && driver_destroyed_pipeline_count == 1);
+        assert(td_dev_ptr->owned_temp_libs.reserved == 0 && td_dev_ptr->owned_temp_libs.count == 0);
+
+        VkPipeline td_exec = VK_NULL_HANDLE;
+        assert(td_create_gfx(temp_dev, VK_NULL_HANDLE, 1, &td_exec_info, NULL, &td_exec) == VK_SUCCESS);
+
+        driver_destroy_event_count = 0;
+        destroy_device(temp_dev);
+        assert(driver_destroy_event_count == 4);
+        assert(driver_destroy_events[0] == EVT_DESTROY_PIPELINE);
+        assert((driver_destroy_events[1] == EVT_DESTROY_PIPELINE_LAYOUT &&
+                driver_destroy_events[2] == EVT_DESTROY_RENDER_PASS) ||
+               (driver_destroy_events[1] == EVT_DESTROY_RENDER_PASS &&
+                driver_destroy_events[2] == EVT_DESTROY_PIPELINE_LAYOUT));
+        assert(driver_destroy_events[3] == EVT_DESTROY_DEVICE);
 
         /* 6g. Independent PRE_RAST library with unknown pNext fails link-time A2R swap with VK_ERROR_UNKNOWN. */
         VkBaseOutStructure unknown_prerast_pnext = {

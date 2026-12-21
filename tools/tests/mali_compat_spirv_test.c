@@ -280,6 +280,27 @@ bool map_put(struct handle_map *map, uint64_t key, void *value)
     return true;
 }
 
+bool map_reserve(struct handle_map *map, uint32_t extra)
+{
+    if ((uint64_t)map->count + map->reserved + extra > UINT32_MAX)
+        return false;
+    map->reserved += extra;
+    return true;
+}
+
+void map_unreserve(struct handle_map *map, uint32_t extra)
+{
+    map->reserved = map->reserved >= extra ? map->reserved - extra : 0;
+}
+
+void map_put_reserved(struct handle_map *map, uint64_t key, void *value)
+{
+    if (map->reserved)
+        map->reserved--;
+    (void)key;
+    (void)value;
+}
+
 void *map_remove(struct handle_map *map, uint64_t key)
 {
     return NULL;
