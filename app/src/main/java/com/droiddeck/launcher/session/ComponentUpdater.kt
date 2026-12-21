@@ -87,6 +87,15 @@ object ComponentUpdater {
 
     internal fun rejectedDxvkNightlies(context: Context): Set<String> = rejectedDxvkNightlies(load(context))
 
+    internal fun hasPendingDxvkRestore(context: Context): Boolean = hasPendingDxvkRestore(load(context))
+
+    private fun hasPendingDxvkRestore(state: JSONObject): Boolean {
+        val lines = state.optJSONObject("lines") ?: return false
+        return lines.keys().asSequence().filter { it.startsWith("dxvk") }.any { key ->
+            (lines.optJSONObject(key)?.optJSONObject("restoreTargets")?.length() ?: 0) > 0
+        }
+    }
+
     internal fun <T> withRejectedDxvkNightlies(
         context: Context, rejected: Set<String> = emptySet(), action: (Set<String>) -> T,
     ): T = synchronized(lock) {
@@ -214,7 +223,7 @@ object ComponentUpdater {
         trialFexLinux(context, state, notes)
         pinFexWindows(context, state)
         val rejectedNightlies = rejectedDxvkNightlies(state)
-        ComponentsManager.pinnedAutoDxvk(context, rejectedNightlies)?.let { pinned ->
+        if (!hasPendingDxvkRestore(state)) ComponentsManager.pinnedAutoDxvk(context, rejectedNightlies)?.let { pinned ->
             val saveSucceeded = save(context, state)
             runCatching { ComponentsManager.ensureForcedPackages(context, rejectedNightlies) }
                 .onSuccess { if (it != null) Log.i(TAG, it) }.onFailure { Log.w(TAG, "pinned DXVK", it) }
