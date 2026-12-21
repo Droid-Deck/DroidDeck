@@ -1084,6 +1084,7 @@ private fun DrawerDisplayPage(host: MenuHost, a: DrawerActions, track: (String) 
                 afterMayBeUnavailable = a.effects.any || a.cardboard.enabled || a.glassesPresent ||
                     a.steamVr == SteamVr.Status.RUNNING,
                 appliesToLiveOutput = a.screenEffectsAppliesToLiveOutput,
+                lsfg4 = FrameGen.lsfgModel(LocalContext.current) == FrameGen.LSFG_MODEL_4,
             )
             val orderHint = if (a.upscaleFrameGenOrder == SessionPrefs.UPSCALE_ORDER_AUTO) autoAfter?.let {
                 stringResource(if (it) R.string.display_upscale_order_auto_after else R.string.display_upscale_order_auto_before)

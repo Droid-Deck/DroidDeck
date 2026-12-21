@@ -68,6 +68,8 @@
     <string name="lsfg_npu_hud_hold_hint">Megvédi a statikus HUD-elemeket a torzulástól az NPU-n futó BacterIA neurális modellel.</string>
     <string name="lsfg_flow_scale">Áramlási lépték %1$d%%</string>
     <string name="lsfg_flow_scale_hint">Minden játékra érvényes. Magasabb értéknél kevesebb a műtermék, de nagyobb a GPU-terhelés</string>
+    <string name="lsfg_model_hint">A Lossless Scaling újabb képkocka-generáló modellje, kevesebb szellemképpel gyors mozgásnál. Minden játékra vonatkozik. Csak a GPU-n fut.</string>
+    <string name="lsfg_model_needs_update">Lossless Scaling 3.3 vagy újabb szükséges. Frissítsd a Steamben.</string>
     <string name="hud_fg_unsupported">%1$s: nem támogatott</string>
     <string name="hud_fg_failed">%1$s: a motor hibát jelzett</string>
     <string name="hud_fg_needs_lossless">%1$s: a Lossless Scaling szükséges</string>
