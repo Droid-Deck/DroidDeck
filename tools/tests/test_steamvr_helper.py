@@ -1,4 +1,5 @@
 import os
+import fcntl
 import json
 import shutil
 import socket
@@ -35,8 +36,8 @@ class SteamVrHelperTest(unittest.TestCase):
             directory.mkdir(parents=True)
         self.helper = self.root / 'droiddeck-steamvr'
         self.assertIn('/run/droiddeck/droiddeck-xr-frames', SOURCE.read_text())
-        self.helper.write_text(SOURCE.read_text().replace('/run/droiddeck/droiddeck-xr-frames',
-                                                        str(self.runtime / 'droiddeck-xr-frames')), encoding='utf-8')
+        script = SOURCE.read_text().replace('/run/droiddeck/droiddeck-xr-frames', str(self.runtime / 'droiddeck-xr-frames'))
+        self.helper.write_text(script.replace('/dev/shm/', str(self.root) + '/'), encoding='utf-8')
         self.executable(self.commands / 'pgrep', 'exit 1')
         self.executable(self.commands / 'sleep', 'exit 0')
         self.executable(self.commands / 'xset', 'exit 0')
@@ -87,6 +88,50 @@ class SteamVrHelperTest(unittest.TestCase):
         self.assertEqual(0, self.xr('stop', 'first').returncode)
         self.assertEqual('second', active.read_text().strip())
         self.assertEqual(0, self.xr('stop', 'second').returncode)
+        self.assertFalse(active.exists())
+
+    def test_xr_start_clears_stale_ipc_only_after_rejecting_live_instances(self):
+        ipc = self.root / 'u1000-ValveIPCSharedObj-SteamVR'
+        ipc.touch()
+        self.executable(self.commands / 'pgrep', 'echo "$PPID"')
+        self.assertEqual(75, self.xr('start', 'busy').returncode)
+        self.assertTrue(ipc.exists())
+        self.executable(self.commands / 'pgrep', 'exit 1')
+        self.assertEqual(0, self.xr('start', 'fresh').returncode)
+        self.assertFalse(ipc.exists())
+
+    def test_status_only_expires_unowned_idle_markers(self):
+        active = self.runtime / 'droiddeck-steamvr/active'
+        active.parent.mkdir(parents=True)
+        active.write_text('owner')
+        os.utime(active, (1, 1))
+        self.helper_action('status')
+        self.assertEqual('owner', active.read_text())
+        active.write_text('')
+        os.utime(active, (1, 1))
+        with (active.parent / 'start.lock').open('w') as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            self.helper_action('status')
+            self.assertTrue(active.exists())
+        self.helper_action('status')
+        self.assertFalse(active.exists())
+
+    def test_ordinary_stop_waits_for_start_lock(self):
+        state = self.runtime / 'droiddeck-steamvr'
+        state.mkdir(parents=True)
+        active = state / 'active'
+        active.write_text('owner')
+        with (state / 'start.lock').open('w') as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            stop = subprocess.Popen(['sh', str(self.helper), 'stop'], env=self.environment)
+            try:
+                with self.assertRaises(subprocess.TimeoutExpired):
+                    stop.wait(timeout=0.3)
+                self.assertTrue(active.exists())
+            finally:
+                fcntl.flock(lock, fcntl.LOCK_UN)
+                stop.wait(timeout=5)
+        self.assertEqual(0, stop.returncode)
         self.assertFalse(active.exists())
 
     def test_fresh_runtime_mode_is_selected_and_log_survives_runtime_cleanup(self):

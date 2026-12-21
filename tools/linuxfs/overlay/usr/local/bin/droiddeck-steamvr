@@ -71,13 +71,22 @@ unregister() {
     esac
 }
 
-idle() {
-    [ ! -f "$state/active" ] && ! running && ! alive vrstartup &&
-        ( flock -n 9 ) 9>"$state/start.lock"
+unregister_if_idle() (
+    flock -n 9 || exit 0
+    if alive 'vrserver|vrstartup|vrcompositor'; then exit 0; fi
+    if [ ! -s "$state/active" ] && [ -n "$(find "$state/active" -mmin +2 2>/dev/null)" ]; then
+        rm -f "$state/active"
+    fi
+    if [ ! -f "$state/active" ]; then unregister; fi
+) 9>"$state/start.lock"
+
+clear_idle_ipc() {
+    # A SteamVR process killed while holding the IPC mutex in this file leaves it locked, and the next vrserver
+    # gives up on it ("failed to acquire SysMgrMutex"), so the headset shows an empty void.
+    alive 'vrserver|vrcompositor|vrstartup|vrdashboard|vrwebhelper' || rm -f /dev/shm/u*-ValveIPCSharedObj-SteamVR
 }
 
 stop() {
-    rm -f "$state/active"
     for n in vrcompositor vrserver vrmonitor vrdashboard vrstartup vrwebhelper; do
         for p in $(pgrep -x "$n"); do kill "$p" 2>/dev/null; done
     done
@@ -91,9 +100,8 @@ stop() {
         [ "$attempts" -lt 20 ] || { echo 'SteamVR did not stop; preferences remain backed up' >&2; return 1; }
         sleep 0.1
     done
-    # A SteamVR process killed while holding the IPC mutex in this file leaves it locked, and the next vrserver
-    # gives up on it ("failed to acquire SysMgrMutex"), so the headset shows an empty void.
-    alive 'vrserver|vrcompositor|vrstartup|vrdashboard|vrwebhelper' || rm -f /dev/shm/u*-ValveIPCSharedObj-SteamVR
+    clear_idle_ipc
+    rm -f "$state/active"
     unregister
     quest_settings restore
     steam_ui_priority 0 || :
@@ -117,8 +125,7 @@ launch)
 status)
     i=0; installed && i=1
     r=0; running && r=1
-    if [ "$r" = 0 ] && [ -n "$(find "$state/active" -mmin +2 2>/dev/null)" ]; then rm -f "$state/active"; fi
-    if idle; then unregister; fi
+    if [ "$r" = 0 ]; then unregister_if_idle; fi
     n=0; [ -f "$state/installing" ] && n=1
     d=0; [ -f "$driver/bin/linuxarm64/driver_droiddeck.so" ] && [ -f "$layer/libVkLayer_droiddeck_vr.so" ] && d=1
     echo "installed=$i running=$r installing=$n driver=$d"
@@ -142,17 +149,16 @@ install)
     rm -rf "$steamvr" && mv "$tmp/opt/steamvr" "$steamvr" && rm -rf "$tmp" "$pkg"
     echo "SteamVR installed in $steamvr"
     ;;
-stop-android-xr)
+stop|stop-android-xr)
     exec 9>"$state/start.lock"
-    flock -w 5 9 || exit 1
-    [ -n "${2:-}" ] && [ "$(cat "$state/active" 2>/dev/null)" = "$2" ] || exit 0
-    stop || exit 1
-    ;;
-stop)
+    flock -w 20 9 || exit 1
+    if [ "$1" = stop-android-xr ]; then
+        [ -n "${2:-}" ] && [ "$(cat "$state/active" 2>/dev/null)" = "$2" ] || exit 0
+    fi
     stop || exit 1
     ;;
 unregister)
-    if idle; then unregister; fi
+    unregister_if_idle
     ;;
 start|start-android-xr)
     exec 9>"$state/start.lock"
@@ -167,6 +173,7 @@ start|start-android-xr)
     installed || { echo "SteamVR is not installed (droiddeck-steamvr install)"; exit 1; }
     [ -f "$driver/bin/linuxarm64/driver_droiddeck.so" ] || { echo "the Cardboard driver is missing from $driver"; exit 1; }
     if [ "$1" = start-android-xr ]; then
+        clear_idle_ipc
         printf '%s\n' "$2" > "$state/active" || exit 1
     else
         if [ -f "$state/active" ] && { running || alive vrstartup; }; then
