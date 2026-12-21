@@ -1536,6 +1536,8 @@ case $mode in
           fi
         }
         dd_memory_tick() {
+          local _at=${_dd_sample_at:-} _available=${_dd_sample_available:-0} _stall=${_dd_sample_stall:--1} _in=${_dd_sample_in:--1}
+          local _rate=${_dd_rate:-0} _psi=${_dd_psi:-0} _returned=$_dd_returned _freed=$_dd_freed
           dd_memory_read
           [ ! -e /tmp/.dd-zram.hold ] || return 0
           dd_memory_need
@@ -1555,6 +1557,9 @@ case $mode in
             else
               _dd_away=
             fi
+            # The walk can cross a second boundary. Estimate from the previous tick only once.
+            _dd_sample_at=$_at _dd_sample_available=$_available _dd_sample_stall=$_stall _dd_sample_in=$_in
+            _dd_rate=$_rate _dd_psi=$_psi _dd_returned=$_returned _dd_freed=$_freed
             dd_memory_read
             dd_memory_need
           fi

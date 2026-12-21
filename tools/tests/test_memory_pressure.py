@@ -130,6 +130,19 @@ NOW=105 game=1; sample
                 self.sample(available=1000) + 'dd_memory_read; echo $_dd_rate $_dd_freed $_dd_sample_available\n')
         self.assertEqual([f'0 4096 {2000 * MB}'], self.run_policy(body))
 
+    def test_scan_crossing_a_second_boundary_updates_the_estimator_once(self):
+        body = (self.sample(available=1100, stall=10000, swapped_in=20) +
+                'NOW=4; dd_memory_read; _dd_rate=$((32 * 1024)); _dd_returned=$((30 * 1024))\n' +
+                self.sample(available=1100, stall=30000, swapped_in=25) + '''
+dd_zram_scan() { NOW=6; _dd_game=0; }
+dd_memory_relieve() { echo "$_dd_sample_at $_dd_rate $_dd_need $_dd_psi $_dd_returned"; }
+dd_memory_note() { :; }
+dd_client_readback() { :; }
+NOW=5; dd_memory_tick
+''')
+        self.assertEqual([f'6 {24 * MB} {36 * MB} 100 {33 * MB}'],
+                         self.run_policy(body, 'dd_memory_scan_due', 'dd_memory_tick'))
+
     def test_stall_time_becomes_a_share_of_the_interval(self):
         body = (self.sample(stall=1000) + 'dd_memory_read; echo $_dd_psi\n' +
                 self.sample(stall=41000) + 'NOW=2; dd_memory_read; echo $_dd_psi\n' +
