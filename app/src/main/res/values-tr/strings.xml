@@ -649,6 +649,9 @@
     <string name="perf_gpuclock">GPU\'yu en yüksek saat hızında tut</string>
     <string name="perf_menu_fan_off">DroidDeck menülerinde fan kapalı</string>
     <string name="perf_menu_fan_off_hint">Game Space, DroidDeck açık olduğu sürece fanı çalıştırır. Bu seçenek fanı ana ekranda ve Steam menülerinde kapalı tutar. Bir oyun başladığında Game Space fan ayarı yeniden geçerli olur.</string>
+    <string name="perf_graphics_memory_limit">Grafik belleği sınırı</string>
+    <string name="perf_graphics_memory_limit_hint">Oturumdaki her oyun en fazla bu kadar video belleği görür; dokularını buna göre ayarlayan oyunlar daha az RAM kullanır. Oyunlar gerekirse yine de daha fazlasını kullanabilir. Sonraki oturumdan itibaren geçerlidir.</string>
+    <string name="perf_graphics_memory_gb">%1$d GB</string>
     <string name="perf_fixes">Oturum düzeltmeleri</string>
     <string name="perf_sysmem">Turnip: sysmem işleme</string>
     <string name="perf_sysmem_hint">Steam istemcisi ve oyunlar için geçerlidir. Adreno 710/720/722\'de gereklidir.</string>

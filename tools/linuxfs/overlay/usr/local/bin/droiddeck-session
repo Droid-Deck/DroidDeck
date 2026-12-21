@@ -3,15 +3,14 @@ set -u
 # Android reserves SIGRTMIN+4 (36) for platform profilers (traced_perf/heapprofd).
 # A glibc guest has no handler and the default action kills it; SIG_IGN is inherited across fork/exec.
 trap '' 36
-# A GPU that is not an Adreno (DD_RAISE_NOFILE=1): the open-files limit goes up to the hard limit
-# for the whole session tree (gamescope, Steam, games). A Mali PanVK session ran out after ten
-# minutes ("Too many open files" importing sync files and dma-bufs) and froze.
-if [ "${DD_RAISE_NOFILE:-0}" = 1 ] && [ -z "${DD_INSIDE:-}" ]; then
+if [ -z "${DD_INSIDE:-}" ]; then
   dd_nofile_was="$(ulimit -Sn)/$(ulimit -Hn)"
-  ulimit -Sn "$(ulimit -Hn)" 2>/dev/null || true
+  dd_nofile_cap="$(ulimit -Hn)"
+  if [ "${DD_SNAPSHOTS:-0}" = 1 ] && [ "$dd_nofile_cap" -gt 6144 ] 2>/dev/null; then dd_nofile_cap=6144; fi
+  ulimit -Sn "$dd_nofile_cap" 2>/dev/null || true
   echo "== open files: soft/hard $dd_nofile_was -> soft $(ulimit -Sn)"
   [ -n "${DD_DEBUG_DIR:-}" ] && echo "soft/hard $dd_nofile_was -> soft $(ulimit -Sn) (session tree)" > "$DD_DEBUG_DIR/limits.txt" 2>/dev/null
-  unset dd_nofile_was
+  unset dd_nofile_was dd_nofile_cap
 fi
 export HOME=${HOME:-/root}
 if grep -qs '/liblse_emu\.so$' /etc/ld.so.preload; then
@@ -1300,7 +1299,7 @@ case $mode in
           fi
           _dd_floor=$((_dd_mem_total / 8))
           [ "$_dd_floor" -ge $((640 * 1024)) ] || _dd_floor=$((640 * 1024))
-          [ "$_dd_floor" -le $((1280 * 1024)) ] || _dd_floor=$((1280 * 1024))
+          [ "$_dd_floor" -le $((2048 * 1024)) ] || _dd_floor=$((2048 * 1024))
           _dd_target=$((_dd_floor + _dd_rate * 10))
         }
         dd_memory_need() {
@@ -1447,13 +1446,17 @@ case $mode in
             [ "$_dd_trimmed" = 0 ] || _dd_trim_at=$SECONDS
           fi
           _rest=$((_dd_hard - _gain))
+          if [ "$_rest" -le 0 ] && [ "$_dd_hard" -le 0 ] && [ $((_dd_need - _gain)) -ge 4096 ] &&
+             [ "$_dd_available" -lt $((_dd_floor * 3 / 2)) ] && [ "$_dd_focus" != 1 ]; then
+            _rest=$((_dd_need - _gain))
+          fi
           if [ "$_rest" -gt 0 ] && [ "$_cap" -ge 4096 ] && [ "$_dd_swap_room" -ge $((64 * 1024)) ]; then
             [ "$_dd_session_at" = "$_dd_scan_at" ] || dd_session_others
             _dd_session_at=$_dd_scan_at
             _budget=$((_rest * 1000 / _dd_saving))
             [ "$_budget" -le "$_cap" ] || _budget=$_cap
             [ "$_budget" -le "$_dd_swap_room" ] || _budget=$_dd_swap_room
-            _dd_goal=$((_dd_available + _dd_hard))
+            _dd_goal=$((_dd_available + (_dd_hard > 0 ? _dd_hard : _dd_need)))
             dd_zram_trim "$_mode" "$_budget" "${_dd_session[@]}"
             _gain=$((_gain + _dd_trimmed * _dd_saving / 1000))
             _dd_note_session=$((_dd_note_session + _dd_trimmed))

@@ -649,6 +649,9 @@
     <string name="perf_gpuclock">GPU op hoogste kloksnelheid houden</string>
     <string name="perf_menu_fan_off">Ventilator uit in de menu\'s van DroidDeck</string>
     <string name="perf_menu_fan_off_hint">Game Space laat de ventilator draaien zolang DroidDeck open is. Hiermee blijft hij uit op het startscherm en in de menu\'s van Steam. Zodra een game start, geldt de ventilatorinstelling van Game Space weer.</string>
+    <string name="perf_graphics_memory_limit">Limiet grafisch geheugen</string>
+    <string name="perf_graphics_memory_limit_hint">Elke game in de sessie ziet hoogstens zoveel videogeheugen, zodat games die hun textures daarop afstemmen minder RAM gebruiken. Games kunnen zo nodig toch meer gebruiken. Geldt vanaf de volgende sessie.</string>
+    <string name="perf_graphics_memory_gb">%1$d GB</string>
     <string name="perf_fixes">Sessiefixes</string>
     <string name="perf_sysmem">Turnip: sysmem-rendering</string>
     <string name="perf_sysmem_hint">Geldt voor de Steam-client en games. Vereist op Adreno 710/720/722.</string>

@@ -649,6 +649,9 @@
     <string name="perf_gpuclock">A GPU legmagasabb órajelen tartása</string>
     <string name="perf_menu_fan_off">Ventilátor kikapcsolva a DroidDeck menüiben</string>
     <string name="perf_menu_fan_off_hint">A Game Space járatja a ventilátort, amíg a DroidDeck nyitva van. Ez kikapcsolva tartja a kezdőképernyőn és a Steam menüiben. Amint elindul egy játék, ismét a Game Space ventilátorbeállítása érvényes.</string>
+    <string name="perf_graphics_memory_limit">Grafikus memória korlátja</string>
+    <string name="perf_graphics_memory_limit_hint">A munkamenet minden játéka legfeljebb ennyi videomemóriát lát, így a textúráikat ehhez igazító játékok kevesebb RAM-ot használnak. A játékok szükség esetén továbbra is használhatnak többet. A következő munkamenettől érvényes.</string>
+    <string name="perf_graphics_memory_gb">%1$d GB</string>
     <string name="perf_fixes">Munkamenet-javítások</string>
     <string name="perf_sysmem">Turnip: sysmem renderelés</string>
     <string name="perf_sysmem_hint">A Steam kliensre és a játékokra vonatkozik. Adreno 710/720/722-n szükséges.</string>

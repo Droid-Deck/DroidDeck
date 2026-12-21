@@ -299,6 +299,7 @@ object DeviceReport {
         k("Linux x86 (FEX)", if (com.droiddeck.launcher.runtime.LinuxFex.ready(context)) "ready" else "not set up")
         k("gamescope realtime", SessionPrefs.gamescopeRealtime(context))
         k("pace cores", SessionPrefs.paceCores(context))
+        k("graphics memory limit", SessionPrefs.graphicsMemoryLimitMb(context).let { if (it > 0) "$it MB" else "off" })
         k("guest runtime policy", "native preferred with PRoot fallback")
         k("guest runtime", when (com.droiddeck.launcher.runtime.NativeGuest.sessionMode) {
             true -> "native"

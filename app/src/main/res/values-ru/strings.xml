@@ -653,6 +653,9 @@
     <string name="perf_gpuclock">Поддерживать максимальную частоту GPU</string>
     <string name="perf_menu_fan_off">Вентилятор выключен в меню DroidDeck</string>
     <string name="perf_menu_fan_off_hint">Game Space включает вентилятор, пока открыт DroidDeck. Этот параметр оставляет его выключенным на главном экране и в меню Steam. Когда начинается игра, снова действует настройка вентилятора Game Space.</string>
+    <string name="perf_graphics_memory_limit">Ограничение видеопамяти</string>
+    <string name="perf_graphics_memory_limit_hint">Каждая игра в сеансе видит не больше этого объёма видеопамяти, поэтому игры, подбирающие текстуры по нему, расходуют меньше ОЗУ. При необходимости игры всё равно могут использовать больше. Действует со следующего сеанса.</string>
+    <string name="perf_graphics_memory_gb">%1$d ГБ</string>
     <string name="perf_fixes">Исправления сессии</string>
     <string name="perf_sysmem">Turnip: рендеринг sysmem</string>
     <string name="perf_sysmem_hint">Применяется к клиенту Steam и играм. Требуется на Adreno 710/720/722.</string>

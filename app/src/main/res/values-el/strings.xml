@@ -649,6 +649,9 @@
     <string name="perf_gpuclock">Διατήρηση της GPU στη μέγιστη συχνότητά της</string>
     <string name="perf_menu_fan_off">Ανεμιστήρας κλειστός στα μενού του DroidDeck</string>
     <string name="perf_menu_fan_off_hint">Το Game Space ενεργοποιεί τον ανεμιστήρα όσο το DroidDeck είναι ανοιχτό. Αυτό τον κρατά κλειστό στην αρχική οθόνη και στα μενού του Steam. Η ρύθμιση ανεμιστήρα του Game Space ισχύει ξανά μόλις ξεκινήσει ένα παιχνίδι.</string>
+    <string name="perf_graphics_memory_limit">Όριο μνήμης γραφικών</string>
+    <string name="perf_graphics_memory_limit_hint">Κάθε παιχνίδι στη συνεδρία βλέπει το πολύ τόση μνήμη βίντεο, ώστε τα παιχνίδια που προσαρμόζουν τις υφές τους σε αυτήν να χρησιμοποιούν λιγότερη RAM. Τα παιχνίδια μπορούν να χρησιμοποιήσουν περισσότερη αν χρειαστεί. Ισχύει από την επόμενη συνεδρία.</string>
+    <string name="perf_graphics_memory_gb">%1$d GB</string>
     <string name="perf_fixes">Διορθώσεις συνεδρίας</string>
     <string name="perf_sysmem">Turnip: απόδοση sysmem</string>
     <string name="perf_sysmem_hint">Ισχύει για το πρόγραμμα-πελάτη Steam και τα παιχνίδια. Απαιτείται σε Adreno 710/720/722.</string>

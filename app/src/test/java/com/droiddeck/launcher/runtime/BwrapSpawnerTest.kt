@@ -190,10 +190,35 @@ class BwrapSpawnerPlanTest {
         assertTrue(BwrapSpawner.gpu(runtime.path, root, gamescope, true)!!.isNotEmpty())
         val unavailable = mutableMapOf("DD_DESKTOP" to "1")
         assertEquals(null, BwrapSpawner.gpu(runtime.path, root, unavailable, false))
-        assertEquals(mapOf("DD_DESKTOP" to "1"), unavailable)
+        assertEquals(mapOf("DD_DESKTOP" to "1", "LIBGL_ALWAYS_SOFTWARE" to "1"), unavailable)
         assertTrue(lib.delete())
-        assertEquals(null, BwrapSpawner.gpu(runtime.path, root, unavailable, true))
-        assertEquals(mapOf("DD_DESKTOP" to "1"), unavailable)
+        val missingDriver = mutableMapOf("DD_DESKTOP" to "1")
+        assertEquals(null, BwrapSpawner.gpu(runtime.path, root, missingDriver, true))
+        assertEquals(mapOf("DD_DESKTOP" to "1"), missingDriver)
+    }
+
+    @Test fun noKgslSandboxFallsBackToSoftwareGlUnlessTheSessionChoseARenderer() {
+        val root = File(dir, "root").apply { mkdirs() }
+        val env = mutableMapOf("DD_DESKTOP" to "1")
+        assertEquals(null, BwrapSpawner.gpu(runtime.path, root, env, false))
+        assertEquals("1", env["LIBGL_ALWAYS_SOFTWARE"])
+
+        for (choice in listOf(
+            mapOf("VK_DRIVER_FILES" to "/custom/icd.json"),
+            mapOf("VK_ICD_FILENAMES" to "/custom/icd.json"),
+            mapOf("MESA_LOADER_DRIVER_OVERRIDE" to "radeonsi"),
+            mapOf("GALLIUM_DRIVER" to "radeonsi"),
+            mapOf("LIBGL_ALWAYS_SOFTWARE" to "0"),
+        )) {
+            val chosen = (choice + ("DD_DESKTOP" to "1")).toMutableMap()
+            val original = chosen.toMap()
+            assertEquals(null, BwrapSpawner.gpu(runtime.path, root, chosen, false))
+            assertEquals(original, chosen)
+        }
+
+        val bridged = mutableMapOf("DD_DESKTOP" to "1", "VKBRIDGE_SOCKET" to "/no/such/socket")
+        assertEquals(null, BwrapSpawner.gpu(runtime.path, root, bridged, false))
+        assertEquals(mapOf("DD_DESKTOP" to "1", "VKBRIDGE_SOCKET" to "/no/such/socket"), bridged)
     }
 
     @Test fun theRuntimeGlExtensionVulkanDirectoryListsOnlyTheSessionDriver() {
