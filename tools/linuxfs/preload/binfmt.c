@@ -95,11 +95,26 @@ static int denied_appimage(const char *path, int error) {
   return error == EACCES && appimage_file(path, 0);
 }
 
-static void report_denied(const char *path, char *const envp[]) {
-  static int (*real)(const char *, char *const[], char *const[]);
-  if (!real) real = (int (*)(const char *, char *const[], char *const[]))dlsym(RTLD_NEXT, "execve");
-  char *args[] = {"droiddeck-appimage-exec", "--denied", (char *)path, NULL};
-  real(APPIMAGE_HANDLER, args, envp);
+// Tells the app (SessionService's launch directory watch) that an AppImage may not run; the caller
+// keeps its process and gets its error.
+static void report_denied(const char *path) {
+  int saved = errno;
+  dprintf(2, "droiddeck-appimage-exec: %s has no permission to run\n", path);
+  const char *dir = getenv("DD_LAUNCH_DIR");
+  static int seq;
+  char notice[PATH_MAX], tmp[PATH_MAX];
+  if (dir && dir[0] == '/' &&
+      snprintf(notice, sizeof notice, "%s/appimage-denied-%d-%d.notice", dir, (int)getpid(), __atomic_add_fetch(&seq, 1, __ATOMIC_RELAXED)) < (int)sizeof notice &&
+      snprintf(tmp, sizeof tmp, "%s.tmp", notice) < (int)sizeof tmp) {
+    int fd = open(tmp, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0644);
+    if (fd >= 0) {
+      size_t n = strlen(path);
+      int ok = write(fd, path, n) == (ssize_t)n && write(fd, "\n", 1) == 1;
+      close(fd);
+      if (!ok || rename(tmp, notice) != 0) unlink(tmp);
+    }
+  }
+  errno = saved;
 }
 
 static int foreign(const char *path, int error) {
@@ -172,7 +187,7 @@ __attribute__((visibility("hidden"))) void dd_binfmt_before(const char *path, ch
 
 __attribute__((visibility("hidden"))) int dd_binfmt_retry(const char *path, char *const argv[], char *const envp[], int error) {
   if (wanted(path, error)) hand_off(path, argv, envp);
-  else if (denied_appimage(path, error)) report_denied(path, envp);
+  else if (denied_appimage(path, error)) report_denied(path);
   errno = error;
   return -1;
 }
@@ -201,7 +216,9 @@ __attribute__((visibility("hidden"))) int dd_binfmt_spawn(pid_t *pid, const char
                                                           spawn_fn real) {
   if (routed_appimage(path) || (handing_off() && foreign(path, ENOEXEC))) return spawn_handler(pid, path, fa, attr, argv, envp, real);
   int error = real(pid, path, fa, attr, argv, envp);
-  return error && wanted(path, error) ? spawn_handler(pid, path, fa, attr, argv, envp, real) : error;
+  if (error && wanted(path, error)) return spawn_handler(pid, path, fa, attr, argv, envp, real);
+  if (error && denied_appimage(path, error)) report_denied(path);
+  return error;
 }
 
 int execvpe(const char *file, char *const argv[], char *const envp[]) {
@@ -223,7 +240,12 @@ int posix_spawnp(pid_t *pid, const char *file, const posix_spawn_file_actions_t 
   static spawn_fn real, spawn;
   if (!real) real = (spawn_fn)dlsym(RTLD_NEXT, "posix_spawnp");
   if (!spawn) spawn = (spawn_fn)dlsym(RTLD_NEXT, "posix_spawn");
-  if (!watching() || !found) return real(pid, file, fa, attr, (char *const *)adjusted, envp);
+  // only AppImages are routed: anything else keeps posix_spawnp's own search, which goes on along PATH past a program that fails
+  if (!found || !watching() || (!handing_off() && !routed_appimage(path))) {
+    int error = real(pid, file, fa, attr, (char *const *)adjusted, envp);
+    if (error && found && denied_appimage(path, error)) report_denied(path);
+    return error;
+  }
   return dd_binfmt_spawn(pid, path, fa, attr, (char *const *)adjusted, envp, spawn);
 }
 

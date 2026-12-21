@@ -183,8 +183,32 @@ class BinfmtPreloadTest(unittest.TestCase):
     def test_an_appimage_without_execute_permission_is_only_reported(self):
         program = self.arm64_appimage("App.AppImage", b"hsqs\0\0")
         program.chmod(0o644)
-        self.assertEqual(self.run_program("execve", program, desktop=False, DD_APPIMAGE_EXEC="1"),
-                         (7, "", ["appimage", "--denied", str(program)]))
+        launch = self.dir / "launch"
+        for how in ("execve", "execvp", "spawn", "spawnp"):
+            with self.subTest(how=how):
+                launch.mkdir()
+                target = program.name if how in ("execvp", "spawnp") else program
+                # the caller keeps its process and its error; the app is told
+                self.assertEqual(self.run_program(how, target, desktop=False, DD_APPIMAGE_EXEC="1", DD_LAUNCH_DIR=str(launch)),
+                                 (3, "errno %d" % errno.EACCES, None))
+                notices = sorted(launch.glob("appimage-denied-*.notice"))
+                self.assertEqual([n.read_text() for n in notices], [str(program) + "\n"])
+                self.assertEqual(sorted(launch.glob("*.tmp")), [])
+                shutil.rmtree(launch)
+
+    def test_the_appimage_launcher_keeps_path_search_for_other_programs(self):
+        first, second = self.dir / "a", self.dir / "b"
+        first.mkdir()
+        second.mkdir()
+        broken = first / "tool"
+        broken.write_text("#!/nonexistent/interpreter\n")
+        broken.chmod(0o755)
+        working = second / "tool"
+        working.write_text("#!/bin/sh\nexit 7\n")
+        working.chmod(0o755)
+        self.assertEqual(self.run_program("spawnp", "tool", desktop=False, DD_APPIMAGE_EXEC="1",
+                                          PATH="%s:%s:/usr/bin:/bin" % (first, second)),
+                         (0, "exit 7", None))
 
     def test_the_desktop_keeps_its_own_appimage_handler(self):
         program = self.arm64_appimage("App.AppImage", b"hsqs\0\0")

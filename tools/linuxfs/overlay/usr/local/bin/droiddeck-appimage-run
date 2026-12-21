@@ -16,13 +16,15 @@ in_use() {
   return 1
 }
 refresh_image() {
-  local work root old
+  local work root old state
   exec 7>"$dir/.lock" && flock 7 || return 0
   for old in "$dir"/.old.*; do
     [ -d "$old" ] && ! in_use "$old" && rm -rf -- "$old"
   done
   rm -rf -- "$dir"/.unpack.*
-  if [ "$(cat "$dir/image.state" 2>/dev/null)" != "$(image_state "$image")" ] || [ ! -e "$APPDIR/AppRun" ]; then
+  # taken before unpacking: an image replaced meanwhile is unpacked again next time
+  state=$(image_state "$image")
+  if [ "$(cat "$dir/image.state" 2>/dev/null)" != "$state" ] || [ ! -e "$APPDIR/AppRun" ]; then
     echo "== appimage $ARGV0: $image changed; unpacking it again"
     work=$(mktemp -d "$dir/.unpack.XXXXXX") || { exec 7>&-; return 0; }
     if (cd "$work" && "$FEX_TOOL" extract "$image" >/dev/null) && root=$(readlink -f "$work/squashfs-root") \
@@ -35,7 +37,7 @@ refresh_image() {
           62) echo x86_64 > "$dir/arch" ;;
           3) echo i386 > "$dir/arch" ;;
         esac
-        image_state "$image" > "$dir/image.state"
+        printf '%s\n' "$state" > "$dir/image.state"
         [ -e "$old" ] && ! in_use "$old" && rm -rf -- "$old"
       fi
     else
