@@ -34,6 +34,44 @@ class ShaderPrecompManagerTest {
         assertEquals(emptyList<File>(), ShaderPrecompManager.findArchives(linkedGame))
     }
 
+    private fun foz(name: String, vararg entries: Pair<Int, Int>, version: Byte = 6, reserved: Byte = 0): File {
+        val out = java.io.ByteArrayOutputStream()
+        out.write(byteArrayOf(0x81.toByte()) + "FOSSILIZEDB".toByteArray() + byteArrayOf(reserved, 0, 0, version))
+        entries.forEachIndexed { index, (tag, size) ->
+            out.write(("%016x%08x%016x".format(index, tag, index)).toByteArray())
+            val sizes = java.nio.ByteBuffer.allocate(16).order(java.nio.ByteOrder.LITTLE_ENDIAN)
+            sizes.putInt(size).putInt(0).putInt(0).putInt(size)
+            out.write(sizes.array())
+            out.write(ByteArray(size))
+        }
+        return temp.newFile(name).apply { writeBytes(out.toByteArray()) }
+    }
+
+    @Test fun archivesWithoutPipelineDataAreNotOffered() {
+        assertFalse(ShaderPrecompManager.hasPipelines(foz("meta.foz", 0 to 12, 1 to 8, 2 to 20, 3 to 16, 8 to 4)))
+        assertFalse(ShaderPrecompManager.hasPipelines(foz("hashes.foz", 6 to 0, 7 to 0)))
+        assertFalse(ShaderPrecompManager.hasPipelines(foz("header.foz")))
+        assertTrue(ShaderPrecompManager.hasPipelines(foz("graphics.foz", 4 to 32, 6 to 24)))
+        assertTrue(ShaderPrecompManager.hasPipelines(foz("compute.foz", 1 to 8, 7 to 10)))
+        assertTrue(ShaderPrecompManager.hasPipelines(temp.newFile("other.foz").apply { writeBytes(byteArrayOf(1, 2, 3)) }))
+        assertTrue(ShaderPrecompManager.hasPipelines(foz("future.foz", version = 0xff.toByte())))
+        assertTrue(ShaderPrecompManager.hasPipelines(foz("reserved.foz", reserved = 1)))
+        assertTrue(ShaderPrecompManager.hasPipelines(foz("tail.foz").apply { appendBytes(byteArrayOf(1, 2, 3)) }))
+        val cut = foz("cut.foz", 0 to 12, 2 to 20)
+        assertTrue(ShaderPrecompManager.hasPipelines(cut.apply { writeBytes(readBytes().copyOf(length().toInt() - 5)) }))
+        val layouts = foz("layouts.foz", 2 to 20, 3 to 16)
+        val pipelines = foz("pipelines.foz", 4 to 32, 6 to 24)
+        assertEquals(listOf(layouts, pipelines), ShaderPrecompManager.replayInputs(listOf(layouts, pipelines)))
+        val replayed = foz("replayed.foz", 6 to 0, 6 to 0, 7 to 0)
+        assertEquals(listOf(layouts, pipelines), ShaderPrecompManager.replayInputs(listOf(layouts, replayed, pipelines)))
+        assertEquals(emptyList<File>(), ShaderPrecompManager.replayInputs(listOf(layouts, replayed)))
+        assertEquals(listOf(layouts, pipelines), ShaderPrecompManager.replayInputs(listOf(pipelines), listOf(layouts, replayed, pipelines)))
+        assertEquals(emptyList<File>(), ShaderPrecompManager.replayInputs(listOf(layouts, replayed), listOf(layouts, replayed, pipelines)))
+        val dir = temp.newFolder("442")
+        val meta = foz("meta-only.foz", 0 to 12, 2 to 20).copyTo(File(dir, "fozpipelinesv6/meta-only.foz"))
+        assertEquals(listOf(meta), ShaderPrecompManager.findArchives(dir))
+    }
+
     @Test fun recordedEnvKeepsDriverAndCacheModeKeysAndDropsTheCacheLocation() {
         val file = temp.newFile("env").apply {
             writeText("MESA_SHADER_CACHE_DIR=/old\nTU_DEBUG=sysmem\nVK_DRIVER_FILES=/d/icd.json\nPATH=/bin\nMESA_DISK_CACHE_SINGLE_FILE=1\nMESA_DISK_CACHE_DATABASE=1\nbroken\n")
@@ -91,6 +129,11 @@ class ShaderPrecompManagerTest {
                 "/usr/local/bin/droiddeck-fossilize-replay",
                 "--progress", "--num-threads", "2", "--timeout-seconds", "30", "/s/a.foz"),
             unpinned,
+        )
+        val skipping = ShaderPrecompManager.replayCommand(emptyMap(), listOf("/s/a.foz"), 2, replayed = "/s/mesa_shader_cache_sf/droiddeck-replayed")
+        assertEquals(
+            listOf("--timeout-seconds", "30", "--replayer-cache", "/s/mesa_shader_cache_sf/droiddeck-replayed", "/s/a.foz"),
+            skipping.takeLast(5),
         )
     }
 

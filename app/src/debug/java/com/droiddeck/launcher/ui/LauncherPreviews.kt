@@ -39,9 +39,9 @@ private fun Launcher(tab: String, games: List<com.droiddeck.launcher.frontend.Li
 private fun NpuFlow(percent: Int) = PreviewHost {
     Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
         Column(Modifier.widthIn(max = 440.dp).padding(16.dp)) {
-            LsfgFlowSettings(
+            LsfgSettings(
                 FrameGen.Mode(FrameGen.ENGINE_LSFG, 2, npu = true), {}, percent, {}, true,
-                LsfgNpu.State(LsfgNpu.FLOW_MEMORY),
+                LsfgNpu.State(LsfgNpu.FLOW_MEMORY), FrameGen.LSFG_MODEL_31, {},
             )
         }
     }

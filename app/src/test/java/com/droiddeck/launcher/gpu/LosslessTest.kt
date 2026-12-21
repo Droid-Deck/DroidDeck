@@ -1,6 +1,7 @@
 package com.droiddeck.launcher.gpu
 
 import android.content.Context
+import android.os.Looper
 import com.droiddeck.launcher.runtime.LinuxRuntime
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -11,6 +12,7 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
+import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import java.io.File
 
@@ -25,6 +27,25 @@ class LosslessTest {
         context.getSharedPreferences("lossless", Context.MODE_PRIVATE).edit().clear().commit()
         flag = File(LinuxRuntime.rootDir(context), "root/.config/droiddeck/lossless-owned")
         flag.delete()
+    }
+
+    @Test fun watchCacheReportsOnlyANewOrRebuiltCacheUntilStopped() {
+        val prefs = context.getSharedPreferences("lossless", Context.MODE_PRIVATE)
+        var changes = 0
+        val stop = Lossless.watchCache(context) { changes++ }
+        prefs.edit().putBoolean("owned", true).commit()
+        shadowOf(Looper.getMainLooper()).idle()
+        assertEquals(0, changes)
+        prefs.edit().putString("id", "new").commit()
+        shadowOf(Looper.getMainLooper()).idle()
+        assertEquals(1, changes)
+        prefs.edit().putInt("cacheBuilds", 1).commit()
+        shadowOf(Looper.getMainLooper()).idle()
+        assertEquals(2, changes)
+        stop()
+        prefs.edit().putString("id", "newer").commit()
+        shadowOf(Looper.getMainLooper()).idle()
+        assertEquals(2, changes)
     }
 
     @Test fun nothingIsOwnedOrReadyUntilTheSessionSaysSo() {

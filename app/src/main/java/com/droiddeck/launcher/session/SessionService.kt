@@ -1,6 +1,7 @@
 package com.droiddeck.launcher.session
 
 import com.droiddeck.launcher.core.AddonPack
+import com.droiddeck.launcher.frontend.SteamInputOverride
 import com.droiddeck.launcher.gpu.LinuxVulkanDriver
 import com.droiddeck.launcher.gpu.LinuxVulkanDriverManager
 import com.droiddeck.launcher.gpu.SystemVulkanDriver
@@ -526,6 +527,10 @@ class SessionService : Service() {
         Thread({
             OrphanReaper.reap("session starting")
             ProtonExtras.awaitReplacement(120_000)
+            if (SessionState.mode == MODE_STEAM) {
+                val appId = resolvedGameId?.removePrefix("steam://rungameid/")?.substringBefore('/')?.toIntOrNull()
+                if (appId != null) SteamInputOverride.clearEmptyGamepadOverrides(this, appId)
+            }
             runSession(gen, launchSteamUrl, frontendSteamGame)
         }, "session-start").start()
         return START_NOT_STICKY
@@ -536,6 +541,7 @@ class SessionService : Service() {
         try {
             GraphicsReport.finish(dir)
             SessionArtifacts.collect(this, dir, "session stopped", steamArch)
+            SessionArtifacts.prune(this)
         } finally {
             SessionPaths.release(this, dir)
         }
@@ -634,6 +640,10 @@ class SessionService : Service() {
             mainHandler.post {
                 Toast.makeText(this, R.string.session_directaudio_missing, Toast.LENGTH_LONG).show()
             }
+        }
+        if (runCatching { ProtonOnCard.missing(this) }.getOrDefault(false)) {
+            Log.w(TAG, "DroidDeck-Proton has files on an SD card that is not mounted")
+            mainHandler.post { Toast.makeText(this, R.string.storage_proton_card_missing, Toast.LENGTH_LONG).show() }
         }
         if (!LinuxRuntime.patchedProot(this)) {
             if (LinuxRuntime.stockProotAllowed(this)) {
@@ -1335,8 +1345,8 @@ class SessionService : Service() {
                 Log.i(TAG, "steam: software web compositing for the open driver pair (GPU raster kept)")
             }
             guest.add("DD_OPEN_DRIVER=1")
-            LinuxRuntime.gpuStandIn(this)?.takeIf { it == LinuxRuntime.MALI_DEVICE }?.let { guest.add("DD_DRM_STANDIN=$it") }
         }
+        if (!bridge) LinuxRuntime.gpuStandIn(this)?.takeIf { it == LinuxRuntime.MALI_DEVICE }?.let { guest.add("DD_DRM_STANDIN=$it") }
         val tuOverride = tuDebugOverride()
         val tuDriver = sysmemDriver(linuxDriverId)
         if (!venus && com.droiddeck.launcher.core.DeviceSupport.adreno()) (tuOverride ?: "sysmem".takeIf { tuDriver || SessionPrefs.tuSysmem(this) })?.let { guest.add("TU_DEBUG=$it") }

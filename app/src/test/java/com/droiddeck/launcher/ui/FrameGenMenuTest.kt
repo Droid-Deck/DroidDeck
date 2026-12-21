@@ -78,10 +78,10 @@ class FrameGenMenuTest {
         compose.setContent {
             DroidDeckTheme {
                 Column {
-                    LsfgFlowSettings(mode.value, { mode.value = it }, flow.value, {
+                    LsfgSettings(mode.value, { mode.value = it }, flow.value, {
                         flow.value = it
                         answer.value = LsfgNpu.State.NONE
-                    }, true, answer.value)
+                    }, true, answer.value, FrameGen.LSFG_MODEL_31, {})
                 }
             }
         }
@@ -129,6 +129,67 @@ class FrameGenMenuTest {
         compose.runOnIdle {
             assertEquals(100, FrameGen.lsfgFlowPercent(context))
             assertEquals(1, applied)
+        }
+    }
+
+    @Test fun lsfg4HidesFlowAndNpuEvenWithoutTheNewShadersInBothLayouts() {
+        FrameGen.setLsfgModel(context, FrameGen.LSFG_MODEL_4)
+        val legacy = mutableStateOf(false)
+        compose.setContent {
+            DroidDeckTheme {
+                Column(Modifier.verticalScroll(rememberScrollState())) {
+                    FrameGenMenu(
+                        mode = FrameGen.Mode(FrameGen.ENGINE_LSFG, 2, npu = true, npuHudHold = true),
+                        lossless = Lossless.State(owned = true, ready = true),
+                        onPick = {},
+                        legacyButtons = legacy.value,
+                    )
+                }
+            }
+        }
+
+        val hint = context.getString(R.string.lsfg_flow_scale_hint)
+        listOf(false, true).forEach { legacyButtons ->
+            compose.runOnIdle { legacy.value = legacyButtons }
+            FrameGen.LSFG_FLOW_PERCENTS.forEach { percent ->
+                compose.onNodeWithText(context.getString(R.string.lsfg_flow_scale, percent)).assertDoesNotExist()
+            }
+            compose.onNodeWithText(hint).assertDoesNotExist()
+            compose.onNodeWithTag("setting-lsfg-npu").assertDoesNotExist()
+            compose.onNodeWithTag("setting-lsfg-npu-hud-hold").assertDoesNotExist()
+            compose.onNodeWithText(context.getString(R.string.lsfg_model_title)).assertExists()
+        }
+    }
+
+    @Test fun switchingModelsInAnOpenMenuKeepsThePlayersNpuAndFlowChoices() {
+        val mode = FrameGen.Mode(FrameGen.ENGINE_LSFG, npu = true, npuHudHold = true)
+        FrameGen.setLsfgFlowPercent(context, 60)
+        var applied = 0
+        compose.setContent {
+            DroidDeckTheme {
+                Column(Modifier.verticalScroll(rememberScrollState())) {
+                    FrameGenMenu(
+                        mode = mode, lossless = Lossless.State(owned = true, ready = true),
+                        onPick = { error("Changing the model must not change the mode") },
+                        onLsfgFlowScale = { applied++ },
+                    )
+                }
+            }
+        }
+        val npu = compose.onNodeWithTag("setting-lsfg-npu")
+        val hud = compose.onNodeWithTag("setting-lsfg-npu-hud-hold")
+        npu.assertExists()
+        hud.assertExists()
+        compose.runOnIdle { FrameGen.setLsfgModel(context, FrameGen.LSFG_MODEL_4) }
+        npu.assertDoesNotExist()
+        hud.assertDoesNotExist()
+        compose.onNodeWithTag("setting-lsfg-model").performScrollTo().performClick()
+        npu.assertExists()
+        hud.assertExists()
+        compose.runOnIdle {
+            assertEquals(1, applied)
+            assertEquals(FrameGen.LSFG_MODEL_31, FrameGen.lsfgModel(context))
+            assertEquals(60, FrameGen.lsfgFlowPercent(context))
         }
     }
 

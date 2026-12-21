@@ -92,7 +92,8 @@ object LsfgNpu {
 
     // Only a capability check opens a DSP session and may decode Lossless.dll.
     internal fun check(context: Context, liveFlow: Int): State? {
-        // The old drawer effect can start another poll before Compose handles a preset change.
+        // The old drawer effect can start another poll before Compose handles a model or preset change.
+        if (FrameGen.lsfgModel(context) == FrameGen.LSFG_MODEL_4) return null
         if (liveFlow > 0 && liveFlow != FrameGen.lsfgFlowPercent(context)) return null
         if (liveFlow <= 0) install(context)
         val detail = arrayOfNulls<String>(1)

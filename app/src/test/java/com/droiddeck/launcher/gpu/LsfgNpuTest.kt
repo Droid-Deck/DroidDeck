@@ -166,6 +166,33 @@ class LsfgNpuTest {
         assertTrue(absent.finished)
     }
 
+    @Test fun switchingModelsRetiresTheLiveFailureAndRejectsLateProbes() = runBlocking {
+        FrameGen.setLsfgModel(context, FrameGen.LSFG_MODEL_31)
+        val poll = LsfgNpu.Poll(80)
+        val failure = LsfgNpu.State(LsfgNpu.FLOW_MEMORY, "80% flow")
+        poll.next(context) { failure }
+        val last = requireNotNull(LsfgNpu.lastCheck(context))
+        FrameGen.setLsfgModel(context, FrameGen.LSFG_MODEL_31)
+        assertEquals(poll.generation, LsfgNpu.reportGeneration)
+        poll.next(context) {
+            FrameGen.setLsfgModel(context, FrameGen.LSFG_MODEL_4)
+            LsfgNpu.State(LsfgNpu.OK)
+        }
+        assertNull(LsfgNpu.check(context, 80))
+        assertNull(LsfgNpu.check(context, 0))
+        assertEquals(LsfgNpu.report(LsfgNpu.State.NONE, last), LsfgNpu.report(context))
+        val gpuGeneration = LsfgNpu.reportGeneration
+        FrameGen.setLsfgModel(context, FrameGen.LSFG_MODEL_31)
+        assertFalse(LsfgNpu.record(context, failure, poll.generation))
+        assertFalse(LsfgNpu.record(context, failure, gpuGeneration))
+        assertEquals(last, LsfgNpu.lastCheck(context))
+        val fresh = LsfgNpu.Poll(80)
+        fresh.next(context) { null }
+        assertEquals(LsfgNpu.State.NONE, fresh.current)
+        fresh.next(context) { LsfgNpu.State(LsfgNpu.OK) }
+        assertTrue(fresh.current.usable)
+    }
+
     @Test fun changingFlowKeepsOnlyTheOriginalLastCheckWhileTheNewPipelineIsBusy() {
         FrameGen.setLsfgFlowPercent(context, 80)
         val failure = LsfgNpu.State(LsfgNpu.FLOW_MEMORY, "80% flow")

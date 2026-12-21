@@ -732,7 +732,7 @@ static void ddh_register_group(void);
 static void ddh_unregister_group(void);
 static pid_t ddh_logical_pgrp(void);
 static pid_t ddh_logical_group(pid_t real);
-static long ddh_start_time(pid_t pid);
+static long ddh_group_start(pid_t pid);
 static int ddh_parent_lives(pid_t parent, long child_start);
 
 // From exit() (on_exit, arg 1) or _exit() (arg NULL) in a worker's own process.
@@ -1536,7 +1536,7 @@ static void ddh_try_as(const char *filename, char *const argv[], char *const env
     umask(mask);
     sigset_t blocked;
     pid_t anchor = getenv("DDH_WORKER_PID") ? (pid_t)atoi(getenv("DDH_WORKER_PID")) : parent;
-    long parent_start = ddh_start_time(parent), anchor_start = ddh_start_time(anchor);
+    long parent_start = ddh_group_start(parent), anchor_start = ddh_group_start(anchor);
     pid_t group = ddh_logical_group(real_group);
     unsigned long blocked_bits = 0;
     if (sigprocmask(SIG_BLOCK, NULL, &blocked) == 0) {
@@ -2543,6 +2543,14 @@ static long ddh_start_time(pid_t pid) {
     return p ? atol(p + 1) : -1;
 }
 
+// Group files keep the saved identity across boots. Only live times can order a new child and its parent.
+extern long dd_pid_start(int, long) __attribute__((weak));
+
+static long ddh_group_start(pid_t pid) {
+    long live = ddh_start_time(pid);
+    return dd_pid_start ? dd_pid_start(pid, live) : live;
+}
+
 // The group a process stands for: its worker's (DDH_PGID) while it is in the group its worker leads.
 static pid_t ddh_logical_group(pid_t real) {
     const char *worker = getenv("DDH_WORKER_PID"), *group = getenv("DDH_PGID");
@@ -2643,7 +2651,7 @@ static void ddh_register_group(void) {
     if (getpid() != g_ddh_worker) return;
     int dir = ddh_open_groups(1);
     if (dir < 0) return;
-    long start = ddh_start_time(getpid());
+    long start = ddh_group_start(getpid());
     char name[96], text[96];
     const char *group = getenv("DDH_PGID");
     if (group) {
@@ -2662,8 +2670,8 @@ static void ddh_register_group(void) {
         const char *anchor_env = getenv("DDH_ANCHOR"), *pstart = getenv("DDH_PSTART"), *astart = getenv("DDH_ASTART");
         pid_t anchor = anchor_env ? (pid_t)atoi(anchor_env) : g_ddh_report_parent;
         int len = snprintf(text, sizeof(text), "%ld %d %d %ld %ld\n", start, (int)g_ddh_report_parent, (int)anchor,
-                           pstart ? atol(pstart) : ddh_start_time(g_ddh_report_parent),
-                           astart ? atol(astart) : ddh_start_time(anchor));
+                           pstart ? atol(pstart) : ddh_group_start(g_ddh_report_parent),
+                           astart ? atol(astart) : ddh_group_start(anchor));
         int fd = (int)call_orig_syscall(SYS_openat, (unsigned long)dir, (unsigned long)name,
                                         O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0644, 0, 0);
         if (fd >= 0) {
@@ -2708,11 +2716,11 @@ static pid_t ddh_logical_parent(pid_t pid) {
     long start = 0, parent_start = -1, anchor_start = -1;
     int parent = 0, anchor = 0;
     if (sscanf(text, "%ld %d %d %ld %ld", &start, &parent, &anchor, &parent_start, &anchor_start) < 5 ||
-        ddh_start_time(pid) != start)
+        ddh_group_start(pid) != start)
         return 0;
     // -1: it was gone already when the program started (Wine forks through one that exits at once)
-    if (parent > 1 && parent_start >= 0 && ddh_start_time(parent) == parent_start) return (pid_t)parent;
-    if (anchor > 1 && anchor_start >= 0 && ddh_start_time(anchor) == anchor_start) return (pid_t)anchor;
+    if (parent > 1 && parent_start >= 0 && ddh_group_start(parent) == parent_start) return (pid_t)parent;
+    if (anchor > 1 && anchor_start >= 0 && ddh_group_start(anchor) == anchor_start) return (pid_t)anchor;
     return 0;
 }
 
@@ -2736,7 +2744,7 @@ static int ddh_signal_stand_ins(pid_t group, int sig, pid_t done) {
             int real = 0;
             long start = 0;
             if (sscanf(name + plen, "%d.%ld", &real, &start) != 2 || real <= 1) continue;
-            if (ddh_start_time(real) != start) {
+            if (ddh_group_start(real) != start) {
                 call_orig_syscall(SYS_unlinkat, (unsigned long)fd, (unsigned long)name, 0, 0, 0, 0);  // gone, or its pid reused
                 continue;
             }
