@@ -48,6 +48,195 @@ void _start(void) {
 }
 """
 
+# its end far beyond its code's reach (a branch reaches 128 MiB)
+FAR = r"""
+#include <errno.h>
+#include <limits.h>
+#include <stdio.h>
+#include <unistd.h>
+
+static char big[300 << 20];
+
+int main(int argc, char **argv) {
+  char buf[PATH_MAX], other[PATH_MAX], pid[64];
+  ssize_t n = readlink("/proc/self/exe", buf, sizeof(buf) - 1);
+  buf[n > 0 ? n : 0] = 0;
+  snprintf(pid, sizeof(pid), "/proc/%d/exe", (int)getpid());
+  ssize_t m = readlink(pid, other, sizeof(other) - 1);
+  other[m > 0 ? m : 0] = 0;
+  errno = 0;
+  ssize_t none = readlink("/proc/self/exe", buf + PATH_MAX - 1, 0);
+  int none_errno = errno;
+  char *volatile bad = (char *)8;
+  errno = 0;
+  ssize_t fault = readlink("/proc/self/exe", bad, 100);
+  big[argc] = 1;
+  printf("%s %s %zd %d %zd %d\n", buf, other, none, none_errno, fault, errno);
+  return big[0];
+}
+"""
+
+# 32-bit ARM, in ARM code: readlink and readlinkat as glibc and musl make them; set_robust_list first,
+# for the hook to make a copy
+ARM = r"""
+.syntax unified
+.arm
+.globl _start
+_start:
+  movw r7, #338
+  svc #0
+  adr r0, self
+  ldr r1, =buf
+  mov r2, #256
+  mov r7, #85
+  svc #0
+  bl out
+  mvn r0, #99
+  adr r1, self
+  ldr r2, =buf
+  mov r3, #256
+  movw r7, #332
+  svc #0
+  bl out
+  mov r0, #0
+  mov r7, #1
+  svc #0
+out:
+  push {r4, r7, lr}
+  mov r2, r0
+  ldr r1, =buf
+  mov r0, #1
+  mov r7, #4
+  svc #0
+  adr r1, nl
+  mov r2, #1
+  mov r0, #1
+  mov r7, #4
+  svc #0
+  pop {r4, r7, pc}
+self: .asciz "/proc/self/exe"
+nl: .ascii "\n"
+.ltorg
+.bss
+buf: .space 256
+"""
+
+# Thumb code: glibc's (the number in ip, the call made by __libc_do_syscall), r7 set just before the
+# svc and with an instruction between, and musl's (the number in another register)
+THUMB = r"""
+.syntax unified
+.thumb
+.globl _start
+.thumb_func
+_start:
+  movw r7, #338
+  svc #0
+  ldr r0, =self
+  ldr r1, =buf
+  mov.w r2, #256
+  mov.w ip, #85
+  bl __libc_do_syscall
+  bl out
+  mvn r0, #99
+  ldr r1, =self
+  ldr r2, =buf
+  mov.w r3, #256
+  movw ip, #332
+  bl __libc_do_syscall
+  bl out
+  ldr r0, =self
+  ldr r1, =buf
+  mov.w r2, #256
+  movs r7, #85
+  svc #0
+  bl out
+  ldr r1, =self
+  ldr r2, =buf
+  mov.w r3, #256
+  movw r7, #332
+  mvn r0, #99
+  svc #0
+  bl out
+  ldr r0, =self
+  ldr r1, =buf
+  mov.w r2, #256
+  movs r3, #85
+  mov r4, r7
+  mov r7, r3
+  svc #0
+  mov r7, r4
+  bl out
+  movs r0, #0
+  movs r7, #1
+  svc #0
+.thumb_func
+out:
+  push {r4, r7, lr}
+  mov r2, r0
+  ldr r1, =buf
+  movs r0, #1
+  movs r7, #4
+  svc #0
+  ldr r1, =nl
+  movs r2, #1
+  movs r0, #1
+  movs r7, #4
+  svc #0
+  pop {r4, r7, pc}
+.thumb_func
+__libc_do_syscall:
+  push {r7, lr}
+  mov r7, ip
+  svc #0
+  pop {r7, pc}
+.ltorg
+self: .asciz "/proc/self/exe"
+nl: .ascii "\n"
+.bss
+buf: .space 256
+"""
+
+
+def loads(path):
+    """The loadable segments of an ELF: (address, size in memory, flags)."""
+    data = path.read_bytes()
+    wide = data[4] == 2
+    phoff = int.from_bytes(data[32:40] if wide else data[28:32], "little")
+    phnum = int.from_bytes(data[56:58] if wide else data[44:46], "little")
+    size = 56 if wide else 32
+    out = []
+    for i in range(phnum):
+        e = data[phoff + size * i:phoff + size * (i + 1)]
+        if int.from_bytes(e[0:4], "little") != 1:
+            continue
+        if wide:
+            out.append((int.from_bytes(e[16:24], "little"), int.from_bytes(e[40:48], "little"), int.from_bytes(e[4:8], "little")))
+        else:
+            out.append((int.from_bytes(e[8:12], "little"), int.from_bytes(e[20:24], "little"), int.from_bytes(e[24:28], "little")))
+    return out
+
+
+def without_notes(data):
+    data = bytearray(data)
+    wide = data[4] == 2
+    phoff = int.from_bytes(data[32:40] if wide else data[28:32], "little")
+    phnum = int.from_bytes(data[56:58] if wide else data[44:46], "little")
+    for i in range(phnum):
+        at = phoff + (56 if wide else 32) * i
+        if int.from_bytes(data[at:at + 4], "little") == 4:
+            data[at:at + 4] = (0).to_bytes(4, "little")
+    return bytes(data)
+
+
+def ndk_clang():
+    sdk = Path(os.environ.get("ANDROID_HOME") or os.environ.get("ANDROID_SDK_ROOT") or Path.home() / "Android/Sdk")
+    for ndk in sorted((sdk / "ndk").glob("*"), reverse=True):
+        clang = ndk / "toolchains/llvm/prebuilt/linux-x86_64/bin/clang"
+        if clang.exists():
+            return str(clang)
+    return shutil.which("clang")
+
+
 LAUNCHER = r"""
 #include <unistd.h>
 
@@ -81,6 +270,17 @@ class NativeHookProgramCacheTest(unittest.TestCase):
         (tmp / "plain.c").write_text(PLAIN)
         cls.plain = tmp / "plain"
         subprocess.run([cls.cc, "-O1", "-static", "-nostdlib", "-o", str(cls.plain), str(tmp / "plain.c")], check=True)
+        (tmp / "far.c").write_text(FAR)
+        cls.far = tmp / "far"
+        subprocess.run([cls.cc, "-O1", "-static", "-o", str(cls.far), str(tmp / "far.c")], check=True, capture_output=True)
+        cls.arm = {}
+        clang = ndk_clang()
+        for name, source in (("arm", ARM), ("thumb", THUMB)):
+            (tmp / f"{name}.S").write_text(source)
+            built = clang and subprocess.run([clang, "--target=armv7a-linux-gnueabihf", "-nostdlib", "-static", "-no-pie", "-fuse-ld=lld",
+                                              "-o", str(tmp / name), str(tmp / f"{name}.S")], capture_output=True)
+            if built and built.returncode == 0 and subprocess.run([str(tmp / name)], capture_output=True).returncode == 0:
+                cls.arm[name] = tmp / name
         cls.root = tmp / "root"
         (cls.root / "usr/bin").mkdir(parents=True)
 
@@ -101,7 +301,7 @@ class NativeHookProgramCacheTest(unittest.TestCase):
     def cache_entries(self, program):
         st = program.stat()
         cache = self.root / "var/cache/droiddeck-programs"
-        return sorted(p for p in cache.glob("%x-%x-*" % (st.st_dev, st.st_ino)) if not p.name.endswith(".src")) if cache.is_dir() else []
+        return sorted(p for p in cache.glob("%x-%x-*" % (st.st_dev, st.st_ino)) if not p.name.endswith((".src", ".exe"))) if cache.is_dir() else []
 
     def test_a_static_program_runs_from_a_patched_copy(self):
         program = self.root / "usr/bin/static-tool"
@@ -134,19 +334,58 @@ class NativeHookProgramCacheTest(unittest.TestCase):
 
     def test_a_static_program_without_a_note_still_knows_its_own_path(self):
         program = self.root / "usr/bin/static-no-note"
-        data = bytearray(self.static.read_bytes())
-        phoff = int.from_bytes(data[32:40], "little")
-        phnum = int.from_bytes(data[56:58], "little")
-        for i in range(phnum):
-            at = phoff + 56 * i
-            if int.from_bytes(data[at:at + 4], "little") == 4:
-                data[at:at + 4] = (0).to_bytes(4, "little")
-        program.write_bytes(bytes(data))
+        program.write_bytes(without_notes(self.static.read_bytes()))
         program.chmod(0o755)
         link = self.root / "usr/bin/b-link"
         link.symlink_to("somewhere/else")
         result = self.start(program, "exe", str(link))
         self.assertEqual(result.stdout.split(), [str(program), "somewhere/else", "4", str(program)], result)
+
+    def far_program_knows_its_own_path(self, program):
+        program.chmod(0o755)
+        result = self.start(program)
+        # readlink with no room says EINVAL, into memory that is not there EFAULT, as for the program
+        self.assertEqual(result.stdout.split(), [str(program), str(program), "-1", "22", "-1", "14"], result)
+        entries = self.cache_entries(program)
+        self.assertEqual(len(entries), 1, entries)
+        segments = loads(entries[0])
+        data = [s for s in segments if s[2] & 2]
+        added = [s for s in segments if s not in loads(program)]
+        # the code it was given is between its segments, where its calls reach it
+        self.assertTrue(any(v < data[0][0] for v, _, _ in added), segments)
+        return segments
+
+    def test_a_static_program_whose_end_its_calls_do_not_reach_knows_its_own_path(self):
+        program = self.root / "usr/bin/static-far"
+        shutil.copy2(self.far, program)
+        self.far_program_knows_its_own_path(program)
+
+    def test_a_static_program_without_a_note_whose_end_its_calls_do_not_reach_knows_its_own_path(self):
+        program = self.root / "usr/bin/static-far-no-note"
+        program.write_bytes(without_notes(self.far.read_bytes()))
+        segments = self.far_program_knows_its_own_path(program)
+        # and the table of its segments, with the new ones, in another
+        self.assertEqual(len(segments), len(loads(program)) + 2, segments)
+
+    def arm_program_knows_its_own_path(self, name, lines):
+        if name not in self.arm:
+            self.skipTest("no 32-bit ARM compiler and runner")
+        for kind, data in (("", self.arm[name].read_bytes()), ("-no-note", without_notes(self.arm[name].read_bytes()))):
+            program = self.root / f"usr/bin/{name}{kind}"
+            program.write_bytes(data)
+            program.chmod(0o755)
+            result = self.start(program)
+            self.assertEqual(result.stdout.split("\n"), [str(program)] * lines + [""], result)
+            entries = self.cache_entries(program)
+            # run from a copy, which the kernel names
+            self.assertEqual([e.name.endswith(".none") for e in entries], [False], entries)
+            self.assertGreater(len(loads(entries[0])), len(loads(program)))
+
+    def test_a_32_bit_arm_program_knows_its_own_path(self):
+        self.arm_program_knows_its_own_path("arm", 2)
+
+    def test_a_32_bit_thumb_program_knows_its_own_path_however_its_library_asks(self):
+        self.arm_program_knows_its_own_path("thumb", 5)
 
     def test_a_static_program_without_its_exec_bits_is_not_run_from_a_copy(self):
         program = self.root / "usr/bin/static-no-x"

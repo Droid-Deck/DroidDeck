@@ -277,9 +277,10 @@ static void program_cache_key(const char *path, const struct stat *st, int go_on
     char text[PATH_MAX + 128];
     char text_path[PATH_MAX * 2 + 160];
     // the change time too: a program rewritten with its size and modification time kept is another
-    snprintf(text, sizeof(text), "5 %lld %lld.%09ld %lld.%09ld %08x %d %s%s", (long long)st->st_size,
+    // and the page size: the code a copy is given goes in pages of it (redirect_own_path)
+    snprintf(text, sizeof(text), "6 %lld %lld.%09ld %lld.%09ld %08x %d %ld %s%s", (long long)st->st_size,
              (long long)st->st_mtim.tv_sec, (long)st->st_mtim.tv_nsec, (long long)st->st_ctim.tv_sec,
-             (long)st->st_ctim.tv_nsec, fingerprint, go_only, g_ddnatv_root, off);
+             (long)st->st_ctim.tv_nsec, fingerprint, go_only, sysconf(_SC_PAGESIZE), g_ddnatv_root, off);
     snprintf(text_path, sizeof(text_path), "%s %s", text, path);
     uint64_t h = 1469598103934665603ull;
     for (const char *p = text_path; *p; p++) h = (h ^ (unsigned char)*p) * 1099511628211ull;
@@ -316,6 +317,8 @@ static void program_cache_remove(int dir, const char *entry) {
     char side[NAME_MAX + 8];
     snprintf(side, sizeof(side), "%s.src", entry);
     unlinkat(dir, side, 0);
+    snprintf(side, sizeof(side), "%s.exe", entry);
+    unlinkat(dir, side, 0);
 }
 
 // Takes out of the cache: the other entries made for `path`, those of programs that are gone or are
@@ -334,7 +337,7 @@ static void program_cache_sweep(const char *dir_path, const char *path, const ch
         const char *name = e->d_name;
         if (name[0] == '.') continue;
         size_t len = strlen(name);
-        if (len > 4 && !strcmp(name + len - 4, ".src")) continue;
+        if (len > 4 && (!strcmp(name + len - 4, ".src") || !strcmp(name + len - 4, ".exe"))) continue;
         struct stat st;
         if (fstatat(dir, name, &st, AT_SYMLINK_NOFOLLOW) != 0) continue;
         if (strstr(name, ".tmp-")) {
@@ -417,101 +420,182 @@ static int patch_static_code(int fd, int wfd, const struct ddnatv_phdr *ph, int 
 #if defined(__aarch64__)
 // ---- A static program's own path ---------------------------------------------------------------
 // A copy started in a program's place reads the copy's path from /proc/self/exe, where a program looks
-// for the files it came with. Its readlinkat calls go to this code, added to the copy in a segment of
-// its own: it answers /proc/self/exe, /proc/thread-self/exe and /proc/<its pid>/exe with the program's path, stored right
-// after it with its length in the last word before, and makes every other call as it was. Registers are
-// kept as the kernel keeps them (only x0 changes); x29 and x30 are kept by the link from the call site.
+// for the files it came with. Its readlink calls go to the code below, added to the copy in segments of
+// its own, before the call is made: when the link asked for is the one to the copy (the kernel's answer
+// for it is the copy's path, "(deleted)" added or not), the call is made on a link beside the copy that
+// holds the program's path, so the kernel answers it as for the program (sizes, faults, errors); every
+// other call is made as it was. All registers but the result and the flags are kept.
+//
+// Data at the code's end, written by the hook: the length of the copy's path, the stack the code takes
+// to read a link into, the copy's path and the path of the link.
 __asm__(
     ".pushsection .rodata.ddnatv_exe_stub, \"a\"\n"
     ".balign 8\n"
     ".globl ddnatv_exe_stub\n.hidden ddnatv_exe_stub\n"
     "ddnatv_exe_stub:\n"
-    "  stp x4, x5, [sp, #-16]!\n"
-    "  stp x6, x7, [sp, #-16]!\n"
-    "  stp x9, x10, [sp, #-16]!\n"
-    "  stp x0, x8, [sp, #-16]!\n"
-    "  cbz x1, 40f\n"
-    "  cbz x3, 40f\n"
-    "  adr x4, 50f\n"
-    "  mov x5, x1\n"
-    "10: ldrb w6, [x4], #1\n"
-    "  ldrb w7, [x5], #1\n"
-    "  cmp w6, w7\n"
-    "  b.ne 20f\n"
-    "  cbnz w6, 10b\n"
-    "  b 30f\n"
-    "20: adr x4, 51f\n"
-    "  mov x5, x1\n"
-    "21: ldrb w6, [x4], #1\n"
-    "  ldrb w7, [x5], #1\n"
-    "  cmp w6, w7\n"
-    "  b.ne 60f\n"
-    "  cbnz w6, 21b\n"
-    "  b 30f\n"
-    "60: adr x4, 53f\n"
-    "  mov x5, x1\n"
-    "61: ldrb w6, [x4], #1\n"
-    "  cbz w6, 62f\n"
-    "  ldrb w7, [x5], #1\n"
-    "  cmp w6, w7\n"
-    "  b.ne 40f\n"
-    "  b 61b\n"
-    "62: mov x6, #0\n"
-    "  mov x9, #0\n"
-    "63: ldrb w7, [x5]\n"
-    "  sub w7, w7, #48\n"
-    "  cmp w7, #9\n"
-    "  b.hi 64f\n"
-    "  add x6, x6, x6, lsl #2\n"
-    "  lsl x6, x6, #1\n"
-    "  add x6, x6, w7, uxtw\n"
-    "  add x5, x5, #1\n"
-    "  add x9, x9, #1\n"
-    "  b 63b\n"
-    "64: cbz x9, 40f\n"
-    "  adr x4, 54f\n"
-    "65: ldrb w7, [x4], #1\n"
-    "  ldrb w10, [x5], #1\n"
-    "  cmp w7, w10\n"
-    "  b.ne 40f\n"
-    "  cbnz w7, 65b\n"
-    "  mov x8, #172\n"
-    "  svc #0\n"
-    "  cmp x0, x6\n"
-    "  b.ne 40f\n"
-    "30: ldr x9, 52f\n"
-    "  cmp x9, x3\n"
-    "  csel x9, x9, x3, ls\n"
+    "  hint #34\n"                // bti c: the program's code may be guarded
+    "  sub sp, sp, #96\n"
+    "  stp x0, x1, [sp]\n"
+    "  stp x2, x3, [sp, #16]\n"
+    "  stp x4, x5, [sp, #32]\n"
+    "  stp x6, x7, [sp, #48]\n"
+    "  stp x8, x9, [sp, #64]\n"
+    "  mrs x9, nzcv\n"
+    "  str x9, [sp, #80]\n"
+    "  cmp x8, #78\n"
+    "  b.ne 90f\n"
+    "  cbz x1, 90f\n"
     "  adr x4, ddnatv_exe_stub_end\n"
-    "  mov x10, x2\n"
-    "  mov x5, x9\n"
-    "  cbz x5, 35f\n"
-    "31: ldrb w6, [x4], #1\n"
-    "  strb w6, [x10], #1\n"
-    "  subs x5, x5, #1\n"
+    "  ldr x5, [x4]\n"
+    "  ldr x6, [x4, #8]\n"
+    "  sub sp, sp, x6\n"
+    "  mov x2, sp\n"
+    "  add x3, x5, #11\n"
+    "  svc #0\n"
+    "  mov x7, x0\n"
+    "  cmp x7, x5\n"
+    "  b.eq 30f\n"
+    "  add x9, x5, #10\n"
+    "  cmp x7, x9\n"
+    "  b.ne 80f\n"
+    "  add x2, sp, x5\n"
+    "  adr x3, 70f\n"
+    "  mov x9, #10\n"
+    "21: ldrb w0, [x2], #1\n"
+    "  ldrb w1, [x3], #1\n"
+    "  cmp w0, w1\n"
+    "  b.ne 80f\n"
+    "  subs x9, x9, #1\n"
+    "  b.ne 21b\n"
+    "30: mov x2, sp\n"
+    "  add x3, x4, #16\n"
+    "  mov x9, x5\n"
+    "  cbz x9, 40f\n"
+    "31: ldrb w0, [x2], #1\n"
+    "  ldrb w1, [x3], #1\n"
+    "  cmp w0, w1\n"
+    "  b.ne 80f\n"
+    "  subs x9, x9, #1\n"
     "  b.ne 31b\n"
-    "35: ldp x0, x8, [sp], #16\n"
-    "  mov x0, x9\n"
-    "  ldp x9, x10, [sp], #16\n"
-    "  ldp x6, x7, [sp], #16\n"
-    "  ldp x4, x5, [sp], #16\n"
+    "40: add sp, sp, x6\n"
+    "  add x1, x4, #17\n"
+    "  add x1, x1, x5\n"
+    "  ldr x0, [sp]\n"
+    "  ldp x2, x3, [sp, #16]\n"
+    "  mov x8, #78\n"
+    "  svc #0\n"
+    "  cmn x0, #2\n"             // the link is gone (ENOENT): the kernel's own answer
+    "  b.eq 90f\n"
+    "  ldr x1, [sp, #8]\n"
+    "  ldp x2, x3, [sp, #16]\n"
+    "  ldp x4, x5, [sp, #32]\n"
+    "  ldp x6, x7, [sp, #48]\n"
+    "  ldr x9, [sp, #80]\n"
+    "  msr nzcv, x9\n"
+    "  ldp x8, x9, [sp, #64]\n"
+    "  add sp, sp, #96\n"
     "  ret\n"
-    "40: ldp x0, x8, [sp], #16\n"
-    "  ldp x9, x10, [sp], #16\n"
-    "  ldp x6, x7, [sp], #16\n"
-    "  ldp x4, x5, [sp], #16\n"
+    "80: add sp, sp, x6\n"
+    "90: ldr x9, [sp, #80]\n"
+    "  msr nzcv, x9\n"
+    "  ldp x0, x1, [sp]\n"
+    "  ldp x2, x3, [sp, #16]\n"
+    "  ldp x4, x5, [sp, #32]\n"
+    "  ldp x6, x7, [sp, #48]\n"
+    "  ldp x8, x9, [sp, #64]\n"
+    "  add sp, sp, #96\n"
     "  svc #0\n"
     "  ret\n"
-    "50: .asciz \"/proc/self/exe\"\n"
-    "51: .asciz \"/proc/thread-self/exe\"\n"
-    "53: .asciz \"/proc/\"\n"
-    "54: .asciz \"/exe\"\n"
+    "70: .ascii \" (deleted)\"\n"
     ".balign 8\n"
-    "52: .quad 0\n"
     ".globl ddnatv_exe_stub_end\n.hidden ddnatv_exe_stub_end\n"
     "ddnatv_exe_stub_end:\n"
     ".popsection\n");
 extern const unsigned char ddnatv_exe_stub[], ddnatv_exe_stub_end[];
+
+// The same for 32-bit ARM programs, in ARM code: r7 is 85 (readlink) or 332 (readlinkat). The data at
+// its end holds 32-bit words.
+static const uint32_t a32_exe_stub[] = {
+    0xe92d40ff, // push {r0-r7, lr}
+    0xe10f4000, // mrs r4, apsr
+    0xe52d4004, // push {r4}
+    0xe3570055, // cmp r7, #85
+    0x0a000005, // beq 1f
+    0xe300414c, // movw r4, #332
+    0xe1570004, // cmp r7, r4
+    0x1a000040, // bne 90f
+    0xe1a05001, // mov r5, r1
+    0xe1a06000, // mov r6, r0
+    0xea000001, // b 2f
+    0xe1a05000, // 1: mov r5, r0
+    0xe3e06063, // mvn r6, #99 (AT_FDCWD)
+    0xe3550000, // 2: cmp r5, #0
+    0x0a000039, // beq 90f
+    0xe28f4c01, // adr r4, data
+    0xe5942004, // ldr r2, [r4, #4]
+    0xe04dd002, // sub sp, sp, r2
+    0xe1a00006, // mov r0, r6
+    0xe1a01005, // mov r1, r5
+    0xe1a0200d, // mov r2, sp
+    0xe5943000, // ldr r3, [r4]
+    0xe283300b, // add r3, r3, #11
+    0xe300714c, // movw r7, #332
+    0xef000000, // svc #0
+    0xe5943000, // ldr r3, [r4]
+    0xe1500003, // cmp r0, r3
+    0x0a00000b, // beq 30f
+    0xe283100a, // add r1, r3, #10
+    0xe1500001, // cmp r0, r1
+    0x1a000027, // bne 80f
+    0xe08d1003, // add r1, sp, r3
+    0xe28f20b0, // adr r2, deleted
+    0xe3a0600a, // mov r6, #10
+    0xe4d10001, // 21: ldrb r0, [r1], #1
+    0xe4d25001, // ldrb r5, [r2], #1
+    0xe1500005, // cmp r0, r5
+    0x1a000020, // bne 80f
+    0xe2566001, // subs r6, r6, #1
+    0x1afffff9, // bne 21b
+    0xe1a0100d, // 30: mov r1, sp
+    0xe2842008, // add r2, r4, #8
+    0xe1b06003, // movs r6, r3
+    0x0a000005, // beq 40f
+    0xe4d10001, // 31: ldrb r0, [r1], #1
+    0xe4d25001, // ldrb r5, [r2], #1
+    0xe1500005, // cmp r0, r5
+    0x1a000016, // bne 80f
+    0xe2566001, // subs r6, r6, #1
+    0x1afffff9, // bne 31b
+    0xe5942004, // 40: ldr r2, [r4, #4]
+    0xe08dd002, // add sp, sp, r2
+    0xe2845009, // add r5, r4, #9
+    0xe0855003, // add r5, r5, r3
+    0xe59d7020, // ldr r7, [sp, #32]
+    0xe3570055, // cmp r7, #85
+    0x01a00005, // moveq r0, r5
+    0x059d1008, // ldreq r1, [sp, #8]
+    0x059d200c, // ldreq r2, [sp, #12]
+    0x159d0004, // ldrne r0, [sp, #4]
+    0x11a01005, // movne r1, r5
+    0x159d200c, // ldrne r2, [sp, #12]
+    0x159d3010, // ldrne r3, [sp, #16]
+    0xef000000, // svc #0
+    0xe3700002, // cmn r0, #2
+    0x0a000006, // beq 90f
+    0xe49d4004, // pop {r4}
+    0xe12cf004, // msr APSR_nzcvqg, r4
+    0xe28dd004, // add sp, sp, #4
+    0xe8bd40fe, // pop {r1-r7, lr}
+    0xe12fff1e, // bx lr
+    0xe5942004, // 80: ldr r2, [r4, #4]
+    0xe08dd002, // add sp, sp, r2
+    0xe49d4004, // 90: pop {r4}
+    0xe12cf004, // msr APSR_nzcvqg, r4
+    0xe8bd40ff, // pop {r0-r7, lr}
+    0xef000000, // svc #0
+    0xe12fff1e, // bx lr
+    0x65642820, 0x6574656c, 0x00002964, // deleted: " (deleted)"
+};
 
 static uint64_t rd64(const unsigned char *p) { return (uint64_t)rd32(p) | ((uint64_t)rd32(p + 4) << 32); }
 static void wr64(unsigned char *p, uint64_t v) { wr32(p, (uint32_t)v); wr32(p + 4, (uint32_t)(v >> 32)); }
@@ -523,150 +607,620 @@ static int a64_branch(uint32_t op, uint64_t from, uint64_t to, uint32_t *insn) {
     return 1;
 }
 
-#define EXE_MAX_SITES 256
-#define EXE_SEG_ALIGN 0x10000ull
+// ARM b (0xea000000) or bl (0xeb000000)
+static int a32_branch(uint32_t op, uint64_t from, uint64_t to, uint32_t *insn) {
+    int64_t d = (int64_t)(to - (from + 8));
+    if (d < -(1ll << 25) || d >= (1ll << 25) || (d & 3)) return 0;
+    *insn = op | ((uint32_t)(d >> 2) & 0xffffffu);
+    return 1;
+}
 
-// Sends the readlinkat calls of the static AArch64 program in `wfd` (a copy of `path`) to the code
-// above: 1 when done, 0 when it makes none, -1 on a failure to write, -2 when the code cannot be put where
-// its calls reach it (the copy then runs with its own path). The code goes in a segment of its own, whose
-// entry in the program header table takes that of a PT_NOTE; a program without one gets the table in the
-// new segment, at the address the kernel gives the program for it (AT_PHDR: the first segment's offset
-// and address apart, as all kernels count it).
-static int redirect_own_path(int wfd, const char *path) {
-    unsigned char eh[64];
-    struct stat st;
-    if (fstat(wfd, &st) != 0 || pread(wfd, eh, 64, 0) != 64 || eh[4] != 2 || rd16(eh + 18) != EM_AARCH64) return 0;
-    uint64_t phoff = rd64(eh + 32);
-    uint16_t phentsize = rd16(eh + 54), phnum = rd16(eh + 56);
-    if (phentsize != 56 || phnum == 0 || phnum >= 64) return 0;
-    unsigned char old[64 * 56], table[64 * 56];
-    size_t size = (size_t)phnum * 56;
-    if (pread(wfd, old, size, (off_t)phoff) != (ssize_t)size) return 0;
-    int note = -1, first_load = -1, last_load = -1;
-    uint64_t top = 0;
-    for (int i = 0; i < phnum; i++) {
-        const unsigned char *e = old + (size_t)i * 56;
-        if (rd32(e) == 4 /* PT_NOTE */ && note < 0) note = i;
-        if (rd32(e) == 1 /* PT_LOAD */) {
-            if (first_load < 0) first_load = i;
-            last_load = i;
-            if (rd64(e + 16) + rd64(e + 40) > top) top = rd64(e + 16) + rd64(e + 40);
+// Thumb-2 b.w (0), bl (1) or blx to ARM code (2)
+static int t32_branch(int kind, uint64_t from, uint64_t to, unsigned char *at) {
+    uint64_t pc = from + 4;
+    if (kind == 2) pc &= ~3ull;
+    int64_t d = (int64_t)(to - pc);
+    if (d < -(1ll << 24) || d >= (1ll << 24) || (d & (kind == 2 ? 3 : 1))) return 0;
+    uint32_t s = (uint32_t)(d >> 24) & 1, i1 = (uint32_t)(d >> 23) & 1, i2 = (uint32_t)(d >> 22) & 1;
+    uint32_t j1 = !(i1 ^ s), j2 = !(i2 ^ s);
+    wr16(at, (uint16_t)(0xf000 | s << 10 | ((uint32_t)(d >> 12) & 0x3ff)));
+    wr16(at + 2, (uint16_t)((kind == 0 ? 0x9000 : kind == 1 ? 0xd000 : 0xc000) | j1 << 13 | j2 << 11 | ((uint32_t)(d >> 1) & 0x7ff)));
+    return 1;
+}
+
+// Where a direct Thumb branch at `v` goes (b, b.cond, cbz, cbnz, b.w, bl, blx), or 0
+static uint64_t t32_branch_target(const unsigned char *p, size_t left, uint64_t v) {
+    uint16_t hw = rd16(p);
+    if ((hw & 0xf000) == 0xd000 && (hw & 0x0e00) != 0x0e00) return v + 4 + (uint64_t)(int64_t)(int8_t)(hw & 0xff) * 2;
+    if ((hw & 0xf800) == 0xe000) return v + 4 + (uint64_t)(((int64_t)(hw & 0x7ff) << 53) >> 52);
+    if ((hw & 0xf500) == 0xb100) return v + 4 + (((hw >> 2) & 0x3e) | ((hw >> 3) & 0x40));
+    if (left < 4 || (hw & 0xf800) != 0xf000) return 0;
+    uint16_t hw2 = rd16(p + 2);
+    int64_t s = (hw >> 10) & 1, j1 = (hw2 >> 13) & 1, j2 = (hw2 >> 11) & 1;
+    if ((hw2 & 0xd000) == 0x8000 && (hw & 0x0380) != 0x0380) {
+        int64_t imm = (s << 20) | (j2 << 19) | (j1 << 18) | ((int64_t)(hw & 0x3f) << 12) | ((int64_t)(hw2 & 0x7ff) << 1);
+        return v + 4 + (uint64_t)((imm << 43) >> 43);
+    }
+    if ((hw2 & 0x9000) == 0x9000 || (hw2 & 0xd000) == 0xc000) {
+        int64_t i1 = !(j1 ^ s), i2 = !(j2 ^ s);
+        int64_t imm = (s << 24) | (i1 << 23) | (i2 << 22) | ((int64_t)(hw & 0x3ff) << 12) | ((int64_t)(hw2 & 0x7ff) << 1);
+        uint64_t pc = (hw2 & 0x1000) ? v + 4 : (v + 4) & ~3ull;
+        return pc + (uint64_t)((imm << 39) >> 39);
+    }
+    return 0;
+}
+
+static int t32_wide(uint16_t hw) { return (hw & 0xf800) >= 0xe800; }
+
+static uint32_t t32_expand_imm(uint32_t imm12) {
+    uint32_t b = imm12 & 0xff;
+    if ((imm12 >> 10) == 0) {
+        switch ((imm12 >> 8) & 3) {
+        case 0: return b;
+        case 1: return b << 16 | b;
+        case 2: return b << 24 | b << 8;
+        default: return b * 0x01010101u;
         }
     }
-    if (last_load < 0) return 0;
+    uint32_t value = 0x80 | (imm12 & 0x7f), rot = imm12 >> 7;
+    return (value >> rot) | (value << (32 - rot));
+}
 
-    // the sites: "mov w8/x8, #78" and its "svc #0", as a64_patch_seccomp_syscalls finds the blocked ones
-    uint64_t site_off[EXE_MAX_SITES], site_v[EXE_MAX_SITES];
-    int sites = 0;
-    for (int i = 0; i < phnum && sites < EXE_MAX_SITES; i++) {
-        const unsigned char *e = old + (size_t)i * 56;
-        if (rd32(e) != 1 || !(rd32(e + 4) & 1 /* PF_X */)) continue;
-        uint64_t off = rd64(e + 8), vaddr = rd64(e + 16), filesz = rd64(e + 32);
-        if (filesz == 0 || filesz > DDNATV_STATIC_MAX_CODE || off > (uint64_t)st.st_size || filesz > (uint64_t)st.st_size - off) continue;
-        unsigned char *code = (unsigned char *)malloc((size_t)filesz);
-        if (!code) return -1;
-        if (pread(wfd, code, (size_t)filesz, (off_t)off) != (ssize_t)filesz) {
-            free(code);
-            continue;
-        }
-        for (size_t pos = 0; pos + 4 <= filesz && sites < EXE_MAX_SITES; pos += 4) {
+// A Thumb "mov rd, #imm" (movs, mov.w, movw): its length, or 0
+static int t32_mov_imm(const unsigned char *p, size_t left, int *rd, uint32_t *imm) {
+    if (left < 2) return 0;
+    uint16_t hw = rd16(p);
+    if ((hw & 0xf800) == 0x2000) {
+        *rd = (hw >> 8) & 7;
+        *imm = hw & 0xff;
+        return 2;
+    }
+    if (left < 4 || !t32_wide(hw)) return 0;
+    uint16_t hw2 = rd16(p + 2);
+    if (hw2 & 0x8000) return 0;
+    uint32_t imm12 = ((uint32_t)(hw >> 10) & 1) << 11 | ((uint32_t)(hw2 >> 12) & 7) << 8 | (hw2 & 0xff);
+    *rd = (hw2 >> 8) & 0xf;
+    if ((hw & 0xfbef) == 0xf04f) *imm = t32_expand_imm(imm12);
+    else if ((hw & 0xfbf0) == 0xf240) *imm = (uint32_t)(hw & 0xf) << 12 | imm12;
+    else return 0;
+    return 4;
+}
+
+// An ARM "mov rd, #imm" (mov, movw), unconditional: 1 when it is one
+static int a32_mov_imm(uint32_t insn, int *rd, uint32_t *imm) {
+    if ((insn & 0xffef0000u) == 0xe3a00000u) {
+        uint32_t rot = ((insn >> 8) & 0xf) * 2, b = insn & 0xff;
+        *imm = rot ? (b >> rot) | (b << (32 - rot)) : b;
+    } else if ((insn & 0xfff00000u) == 0xe3000000u) {
+        *imm = ((insn >> 4) & 0xf000) | (insn & 0xfff);
+    } else {
+        return 0;
+    }
+    *rd = (insn >> 12) & 0xf;
+    return 1;
+}
+
+// An ARM instruction that ends the search for the svc of a "mov r7, #nr": a branch, another svc, or one
+// that may write r7 or the pc
+static int a32_ends_syscall_window(uint32_t insn) {
+    if ((insn >> 28) == 0xf) return 1;
+    if ((insn & 0x0e000000u) == 0x0a000000u || (insn & 0x0f000000u) == 0x0f000000u) return 1;
+    if ((insn & 0x0ffffff0u) == 0x012fff10u || (insn & 0x0ffffff0u) == 0x012fff30u) return 1;
+    if ((insn & 0x0e108000u) == 0x08108000u || (insn & 0x0e100080u) == 0x08100080u) return 1; // ldm with pc, r7
+    uint32_t rd = (insn >> 12) & 0xf;
+    return rd == 7 || rd == 15;
+}
+
+// Whether the 16-bit Thumb instruction `hw` may write register `r`
+static int t16_writes(uint16_t hw, int r) {
+    int low = hw & 7, mid = (hw >> 8) & 7;
+    if (hw < 0x2000) return low == r;                      // shifts, add, sub
+    if (hw < 0x4000) return (hw >> 11) != 5 && mid == r;  // mov, add, sub (not cmp)
+    if (hw < 0x4400) return low == r;                      // data processing
+    if (hw < 0x4700) return ((hw & 7) | ((hw >> 4) & 8)) == r;
+    if (hw < 0x4800) return 1;                             // bx, blx
+    if (hw < 0x5000) return mid == r;                      // ldr literal
+    if (hw < 0x9000) return low == r;                      // load, store
+    if (hw < 0xb000) return mid == r;                      // sp-relative, adr, add sp
+    if ((hw & 0xfe00) == 0xbc00) return (hw >> r) & 1 || (hw & 0x100);
+    if (hw < 0xc000) return (hw & 0xf600) == 0xb200 ? low == r : 0;
+    if (hw < 0xd000) return (hw & 0x0800) && ((hw >> r) & 1); // ldm
+    return 1;
+}
+
+// Whether the Thumb instruction at `p` runs the same at another place: no branch, no IT, nothing it reads
+// or writes is the pc
+static int t32_movable(const unsigned char *p) {
+    uint16_t hw = rd16(p);
+    if (!t32_wide(hw)) {
+        if ((hw & 0xf800) == 0x4800 || (hw & 0xf800) == 0xa000) return 0;  // ldr literal, adr
+        if ((hw & 0xfc00) == 0x4400)
+            return (hw & 0xff00) != 0x4700 && ((hw >> 3) & 0xf) != 15 && ((hw & 7) | ((hw >> 4) & 8)) != 15;
+        if ((hw & 0xf000) == 0xd000 || (hw & 0xf800) == 0xe000) return 0;  // b, svc, udf
+        if ((hw & 0xf500) == 0xb100) return 0;                             // cbz, cbnz
+        if ((hw & 0xff00) == 0xbf00 && (hw & 0xf)) return 0;               // it
+        if ((hw & 0xff00) == 0xbd00) return 0;                             // pop with the pc
+        return 1;
+    }
+    uint16_t hw2 = rd16(p + 2);
+    int rn = hw & 0xf, rd = (hw2 >> 8) & 0xf;
+    if ((hw & 0xfa00) == 0xf000 && !(hw2 & 0x8000)) {                     // modified immediate
+        int op = (hw >> 5) & 0xf;
+        if (rn == 15 && op != 2 && op != 3) return 0;
+        return rd != 15 || op == 0 || op == 4 || op == 8 || op == 13;
+    }
+    if ((hw & 0xfa00) == 0xf200 && !(hw2 & 0x8000))                       // plain immediate
+        return rd != 15 && (rn != 15 || (hw & 0xfb70) == 0xf240);         // movw, movt
+    if ((hw & 0xfe00) == 0xea00) {                                       // shifted register
+        int op = (hw >> 5) & 0xf;
+        if ((hw2 & 0xf) == 15 || (rn == 15 && op != 2 && op != 3)) return 0;
+        return rd != 15 || op == 0 || op == 4 || op == 8 || op == 13;
+    }
+    if ((hw & 0xff00) == 0xfa00 || (hw & 0xff00) == 0xfb00)                // register, multiply
+        return rn != 15 && rd != 15 && (hw2 & 0xf) != 15 && ((hw2 >> 12) & 0xf) != 15;
+    if ((hw & 0xfe00) == 0xf800)                                         // load, store
+        return rn != 15 && ((hw2 >> 12) & 0xf) != 15;
+    if ((hw & 0xfe00) == 0xe800)                                         // multiple, dual, exclusive
+        return rn != 15 && !(hw2 & 0x8000) && (hw & 0xfff0) != 0xe8d0;
+    if ((hw & 0xec00) == 0xec00) return rn != 15;                         // coprocessor, floating point
+    return 0;
+}
+
+enum { EXE_A64, EXE_A32, EXE_T_BL, EXE_T_RANGE };
+struct exe_site {
+    int kind, region;
+    uint64_t off, v;     // the instruction replaced (EXE_T_RANGE: the one before the svc, moved to the thunk)
+    uint32_t len;        // bytes replaced
+    uint64_t svc;        // EXE_T_RANGE: the svc
+    uint64_t thunk;
+};
+struct exe_code { uint64_t off, v, size; unsigned char *bytes; };
+struct exe_region { uint64_t v, off, room, size; int used, table; };
+
+#define EXE_SEG_ALIGN 0x10000ull
+#define EXE_MAX_REGIONS 8
+
+static uint32_t exe_thunk_size(const struct exe_site *s) {
+    if (s->kind == EXE_A64 || s->kind == EXE_A32) return 16;
+    if (s->kind == EXE_T_BL) return 12;
+    return (uint32_t)(s->len - 2 + 16 + 3) & ~3u;
+}
+
+// The instructions at the site and its thunk at `t` (the site's bytes and the thunk's): 0 when they
+// do not reach each other
+static int exe_encode(const struct exe_site *s, const struct exe_code *code, uint64_t t, uint64_t stub,
+                      unsigned char *site, unsigned char *thunk) {
+    uint32_t a, b, c;
+    switch (s->kind) {
+    case EXE_A64:
+        if (!a64_branch(0x14000000u, s->v, t, &a) || !a64_branch(0x94000000u, t + 4, stub, &b) ||
+            !a64_branch(0x14000000u, t + 12, s->v + 4, &c))
+            return 0;
+        wr32(site, a);
+        wr32(thunk, 0xa9bf7bfdu);      // stp x29, x30, [sp, #-16]!
+        wr32(thunk + 4, b);            // bl the code
+        wr32(thunk + 8, 0xa8c17bfdu);  // ldp x29, x30, [sp], #16
+        wr32(thunk + 12, c);           // b the instruction after the call
+        return 1;
+    case EXE_A32:
+        if (!a32_branch(0xea000000u, s->v, t, &a) || !a32_branch(0xeb000000u, t + 4, stub, &b) ||
+            !a32_branch(0xea000000u, t + 12, s->v + 4, &c))
+            return 0;
+        wr32(site, a);
+        wr32(thunk, 0xe52de004u);      // str lr, [sp, #-4]!
+        wr32(thunk + 4, b);            // bl the code
+        wr32(thunk + 8, 0xe49de004u);  // ldr lr, [sp], #4
+        wr32(thunk + 12, c);           // b the instruction after the call
+        return 1;
+    case EXE_T_BL:
+        // in __libc_do_syscall's place: push {r7, lr}; mov r7, ip; the code; pop {r7, pc}
+        if (!t32_branch(1, s->v, t, site) || !t32_branch(2, t + 4, stub, thunk + 4)) return 0;
+        wr16(thunk, 0xb580);
+        wr16(thunk + 2, 0x4667);
+        wr16(thunk + 8, 0xbd80);
+        wr16(thunk + 10, 0xbf00);
+        return 1;
+    default: {
+        // the instruction before the svc, then str.w lr, [sp, #-4]!; blx the code; ldr.w lr, [sp], #4;
+        // b.w the instruction after the svc
+        uint32_t moved = s->len - 2, at = moved;
+        if (!t32_branch(0, s->v, t, site) || !t32_branch(2, t + at + 4, stub, thunk + at + 4) ||
+            !t32_branch(0, t + at + 12, s->svc + 2, thunk + at + 12))
+            return 0;
+        for (uint32_t k = 4; k < s->len; k += 2) wr16(site + k, 0xbf00);
+        memcpy(thunk, code->bytes + (s->off - code->off), moved);
+        wr16(thunk + at, 0xf84d);
+        wr16(thunk + at + 2, 0xed04);
+        wr16(thunk + at + 8, 0xf85d);
+        wr16(thunk + at + 10, 0xeb04);
+        return 1;
+    }
+    }
+}
+
+static int exe_add_site(struct exe_site **sites, int *n, int *cap, const struct exe_site *s) {
+    if (*n == *cap) {
+        int more = *cap ? *cap * 2 : 16;
+        struct exe_site *grown = (struct exe_site *)realloc(*sites, (size_t)more * sizeof(**sites));
+        if (!grown) return -1;
+        *sites = grown;
+        *cap = more;
+    }
+    (*sites)[(*n)++] = *s;
+    return 0;
+}
+
+static int exe_readlink_nr(uint32_t nr, int arm) { return arm ? nr == 85 || nr == 332 : nr == 78; }
+
+// The readlink calls in `c`: -1 when memory runs out
+static int exe_find_sites(const struct exe_code *c, int arm, struct exe_site **sites, int *n, int *cap) {
+    const unsigned char *code = c->bytes;
+    size_t size = (size_t)c->size;
+    if (!arm) {
+        // "mov w8/x8, #78" and its "svc #0", as a64_patch_seccomp_syscalls finds the blocked ones
+        for (size_t pos = 0; pos + 4 <= size; pos += 4) {
             uint32_t insn = rd32(code + pos);
-            if ((insn & 0x7fe0001fu) != 0x52800008u || ((insn >> 5) & 0xffff) != 78 /* readlinkat */) continue;
-            for (size_t s = pos + 4, k = 0; s + 4 <= filesz && k < DDNATV_STATIC_WINDOW; s += 4, k++) {
+            if ((insn & 0x7fe0001fu) != 0x52800008u || !exe_readlink_nr((insn >> 5) & 0xffff, 0)) continue;
+            for (size_t s = pos + 4, k = 0; s + 4 <= size && k < DDNATV_STATIC_WINDOW; s += 4, k++) {
                 uint32_t next = rd32(code + s);
                 if (next == 0xd4000001u) {
-                    site_off[sites] = off + s;
-                    site_v[sites] = vaddr + s;
-                    sites++;
+                    struct exe_site site = { EXE_A64, -1, c->off + s, c->v + s, 4, 0, 0 };
+                    if (exe_add_site(sites, n, cap, &site) != 0) return -1;
                     break;
                 }
                 if (a64_ends_syscall_window(next)) break;
             }
         }
-        free(code);
+        return 0;
     }
-    if (sites == 0) return 0;
-
-    int moved = note < 0;  // the table goes into the new segment
-    size_t table_size = moved ? size + 56 : 0;
-    size_t stub_at = (table_size + 15) & ~(size_t)15;
-    size_t stub = (size_t)(ddnatv_exe_stub_end - ddnatv_exe_stub);
-    size_t path_len = strlen(path);
-    size_t thunks_at = (stub_at + stub + path_len + 1 + 15) & ~(size_t)15;
-    size_t seg_size = thunks_at + (size_t)sites * 16;
-    const unsigned char *fl = old + (size_t)first_load * 56;
-    uint64_t bias = rd64(fl + 16) - rd64(fl + 8);
-    // after everything the program maps, its offset in the file as far from the first segment's as its
-    // address is. It cannot go below the first segment: kernels before 5.18 count AT_PHDR from that one.
-    uint64_t after = (uint64_t)st.st_size > top - bias ? (uint64_t)st.st_size : top - bias;
-    uint64_t seg_off = (after + EXE_SEG_ALIGN - 1) & ~(EXE_SEG_ALIGN - 1);
-    uint64_t seg_v = bias + seg_off;
-    uint32_t site_insn[EXE_MAX_SITES], bl[EXE_MAX_SITES], back[EXE_MAX_SITES];
-    for (int k = 0; k < sites; k++) {
-        uint64_t t = seg_v + thunks_at + (uint64_t)k * 16;
-        if (!a64_branch(0x94000000u, t + 4, seg_v + stub_at, &bl[k]) || !a64_branch(0x14000000u, t + 12, site_v[k] + 4, &back[k]) ||
-            !a64_branch(0x14000000u, site_v[k], t, &site_insn[k]))
-            return -2;
-    }
-
-    unsigned char *seg = (unsigned char *)calloc(1, seg_size);
-    if (!seg) return -1;
-    memcpy(seg + stub_at, ddnatv_exe_stub, stub);
-    wr64(seg + stub_at + stub - 8, path_len);
-    memcpy(seg + stub_at + stub, path, path_len);
-    for (int k = 0; k < sites; k++) {
-        unsigned char *th = seg + thunks_at + (size_t)k * 16;
-        wr32(th, 0xa9bf7bfdu);      // stp x29, x30, [sp, #-16]!
-        wr32(th + 4, bl[k]);        // bl the code
-        wr32(th + 8, 0xa8c17bfdu);  // ldp x29, x30, [sp], #16
-        wr32(th + 12, back[k]);     // b the instruction after the call
-    }
-    // the new segment's entry, among the loadable ones in address order
-    unsigned char added[56];
-    memset(added, 0, sizeof(added));
-    wr32(added, 1);
-    wr32(added + 4, 5 /* PF_R | PF_X */);
-    wr64(added + 8, seg_off);
-    wr64(added + 16, seg_v);
-    wr64(added + 24, seg_v);
-    wr64(added + 32, seg_size);
-    wr64(added + 40, seg_size);
-    wr64(added + 48, EXE_SEG_ALIGN);
-    int k = 0;
-    for (int i = 0; i < phnum; i++) {
-        if (i == note) continue;
-        memcpy(table + (size_t)k * 56, old + (size_t)i * 56, 56);
-        if (moved && rd32(table + (size_t)k * 56) == 6 /* PT_PHDR */) {
-            unsigned char *e = table + (size_t)k * 56;
-            wr64(e + 8, seg_off);
-            wr64(e + 16, seg_v);
-            wr64(e + 24, seg_v);
-            wr64(e + 32, table_size);
-            wr64(e + 40, table_size);
+    // ARM code: "mov r7, #nr" and its "svc #0"
+    for (size_t pos = 0; pos + 4 <= size; pos += 4) {
+        int rd;
+        uint32_t imm;
+        if (!a32_mov_imm(rd32(code + pos), &rd, &imm) || rd != 7 || !exe_readlink_nr(imm, 1)) continue;
+        for (size_t s = pos + 4, k = 0; s + 4 <= size && k < DDNATV_STATIC_WINDOW; s += 4, k++) {
+            uint32_t next = rd32(code + s);
+            if (next == 0xef000000u) {
+                struct exe_site site = { EXE_A32, -1, c->off + s, c->v + s, 4, 0, 0 };
+                if (exe_add_site(sites, n, cap, &site) != 0) return -1;
+                break;
+            }
+            if (a32_ends_syscall_window(next)) break;
         }
-        k++;
-        if (i == last_load) memcpy(table + (size_t)k++ * 56, added, 56);
     }
-    size_t new_size = (size_t)k * 56;
-    if (moved) memcpy(seg, table, new_size);
-    int ok = pwrite(wfd, seg, seg_size, (off_t)seg_off) == (ssize_t)seg_size;
-    free(seg);
+    static const unsigned char do_syscall[6] = { 0x80, 0xb5, 0x67, 0x46, 0x00, 0xdf };
+    for (size_t pos = 0; pos + 4 <= size; pos += 2) {
+        int rd;
+        uint32_t imm;
+        int len = t32_mov_imm(code + pos, size - pos, &rd, &imm);
+        if (len && (rd == 7 || rd == 12) && exe_readlink_nr(imm, 1)) {
+            // Thumb glibc: "mov ip, #nr" and "bl __libc_do_syscall"; else "mov r7, #nr" and its svc
+            size_t at = pos, prev = pos;
+            for (int k = 0; k < DDNATV_STATIC_WINDOW && at + 2 <= size; k++) {
+                uint16_t hw = rd16(code + at);
+                size_t step = t32_wide(hw) ? 4 : 2;
+                if (at + step > size) break;
+                if (at > pos && rd == 12 && step == 4 && (rd16(code + at + 2) & 0xd000) == 0xd000) {
+                    uint64_t target = t32_branch_target(code + at, size - at, c->v + at);
+                    if (target >= c->v && target + 6 <= c->v + size && !memcmp(code + (target - c->v), do_syscall, 6)) {
+                        struct exe_site site = { EXE_T_BL, -1, c->off + at, c->v + at, 4, 0, 0 };
+                        if (exe_add_site(sites, n, cap, &site) != 0) return -1;
+                    }
+                    break;
+                }
+                if (at > pos && rd == 7 && hw == 0xdf00) {
+                    if (t32_movable(code + prev)) {
+                        struct exe_site site = { EXE_T_RANGE, -1, c->off + prev, c->v + prev, (uint32_t)(at + 2 - prev), c->v + at, 0 };
+                        if (exe_add_site(sites, n, cap, &site) != 0) return -1;
+                    }
+                    break;
+                }
+                if (at > pos) {
+                    if (t32_branch_target(code + at, size - at, c->v + at) || hw == 0xdf00) break;
+                    if (step == 2 ? t16_writes(hw, rd) : (((rd16(code + at + 2) >> 8) & 0xf) == rd || ((rd16(code + at + 2) >> 12) & 0xf) == rd)) break;
+                    if (step == 2 && (hw & 0xff00) == 0xbf00 && (hw & 0xf)) break;
+                }
+                prev = at;
+                at += step;
+            }
+        }
+        // musl's Thumb code: "mov rX, r7; mov r7, rY; svc 0; mov r7, rX", the number in rY. Unless it is
+        // set just before to another one, the code looks at the number when the call is made.
+        uint16_t h0 = rd16(code + pos);
+        if (pos + 8 <= size && (h0 & 0xff78) == 0x4638 && (rd16(code + pos + 2) & 0xff87) == 0x4607 &&
+            rd16(code + pos + 4) == 0xdf00 && (rd16(code + pos + 6) & 0xff87) == 0x4607 &&
+            ((rd16(code + pos + 6) >> 3) & 0xf) == ((h0 & 7) | ((h0 >> 4) & 8))) {
+            int ry = (rd16(code + pos + 2) >> 3) & 0xf, known = 0, r;
+            uint32_t value;
+            if (pos >= 2 && t32_mov_imm(code + pos - 2, 2, &r, &value) == 2 && r == ry) known = 1;
+            else if (pos >= 4 && t32_mov_imm(code + pos - 4, 4, &r, &value) == 4 && r == ry) known = 1;
+            if (!known || exe_readlink_nr(value, 1)) {
+                struct exe_site site = { EXE_T_RANGE, -1, c->off + pos + 2, c->v + pos + 2, 4, c->v + pos + 4, 0 };
+                if (exe_add_site(sites, n, cap, &site) != 0) return -1;
+            }
+        }
+    }
+    return 0;
+}
+
+// Drops the sites that overlap another (the same bytes read as ARM and as Thumb code), and the Thumb
+// sites whose svc a branch goes to or that are in an IT block: the instruction moved to the thunk must
+// be the only way to the svc
+static void exe_drop_unsafe(struct exe_site *sites, int *n, const struct exe_code *codes, int ncodes) {
+    for (int i = 0; i < *n; i++)
+        for (int j = 0; j < *n; j++)
+            if (i != j && sites[i].kind >= 0 && sites[j].kind >= 0 && sites[i].off < sites[j].off + sites[j].len &&
+                sites[j].off < sites[i].off + sites[i].len)
+                sites[i].kind = sites[j].kind = -1;
+    int ranges = 0;
+    for (int i = 0; i < *n; i++) ranges += sites[i].kind == EXE_T_RANGE;
+    for (int i = 0; i < *n; i++) {
+        if (sites[i].kind != EXE_T_RANGE) continue;
+        for (int j = 0; j < ncodes; j++) {
+            const struct exe_code *c = &codes[j];
+            if (sites[i].v < c->v || sites[i].v >= c->v + c->size) continue;
+            for (uint64_t back = 2; back <= 8 && back <= sites[i].v - c->v; back += 2) {
+                uint16_t hw = rd16(c->bytes + (sites[i].v - back - c->v));
+                if ((hw & 0xff00) == 0xbf00 && (hw & 0xf)) sites[i].kind = -1;
+            }
+        }
+    }
+    for (int j = 0; ranges && j < ncodes; j++) {
+        const struct exe_code *c = &codes[j];
+        for (size_t pos = 0; pos + 2 <= c->size; pos += 2) {
+            uint64_t target = t32_branch_target(c->bytes + pos, (size_t)c->size - pos, c->v + pos);
+            uint32_t a = (pos & 3) == 0 && pos + 4 <= c->size ? rd32(c->bytes + pos) : 0;
+            uint64_t arm = (a & 0x0e000000u) == 0x0a000000u ? c->v + pos + 8 + (uint64_t)(((int64_t)(a & 0xffffff) << 40) >> 38) : 0;
+            if (!target && !arm) continue;
+            for (int i = 0; i < *n; i++)
+                if (sites[i].kind == EXE_T_RANGE && (target == sites[i].svc || arm == sites[i].svc)) sites[i].kind = -1;
+        }
+    }
+    int k = 0;
+    for (int i = 0; i < *n; i++)
+        if (sites[i].kind >= 0) sites[k++] = sites[i];
+    *n = k;
+}
+
+struct exe_ph { uint32_t type, flags; uint64_t offset, vaddr, paddr, filesz, memsz, align; };
+
+static void exe_ph_read(const unsigned char *e, int is64, struct exe_ph *p) {
+    p->type = rd32(e);
+    if (is64) {
+        p->flags = rd32(e + 4);
+        p->offset = rd64(e + 8); p->vaddr = rd64(e + 16); p->paddr = rd64(e + 24);
+        p->filesz = rd64(e + 32); p->memsz = rd64(e + 40); p->align = rd64(e + 48);
+    } else {
+        p->offset = rd32(e + 4); p->vaddr = rd32(e + 8); p->paddr = rd32(e + 12);
+        p->filesz = rd32(e + 16); p->memsz = rd32(e + 20); p->flags = rd32(e + 24); p->align = rd32(e + 28);
+    }
+}
+
+static void exe_ph_write(unsigned char *e, int is64, const struct exe_ph *p) {
+    wr32(e, p->type);
+    if (is64) {
+        wr32(e + 4, p->flags);
+        wr64(e + 8, p->offset); wr64(e + 16, p->vaddr); wr64(e + 24, p->paddr);
+        wr64(e + 32, p->filesz); wr64(e + 40, p->memsz); wr64(e + 48, p->align);
+    } else {
+        wr32(e + 4, (uint32_t)p->offset); wr32(e + 8, (uint32_t)p->vaddr); wr32(e + 12, (uint32_t)p->paddr);
+        wr32(e + 16, (uint32_t)p->filesz); wr32(e + 20, (uint32_t)p->memsz); wr32(e + 24, p->flags); wr32(e + 28, (uint32_t)p->align);
+    }
+}
+
+// Sends the readlink calls of the static program in `wfd` (a copy, at `copy` as the kernel names it) to
+// the code above, which answers the link to the copy from the link `link`: 1 when done, 0 when it makes
+// none, -1 on a failure to write, -2 when the code cannot be put where its calls reach it (the copy then
+// runs with its own path).
+//
+// The code goes in a segment after everything the program maps, its offset in the file as far from the
+// first segment's as its address is; for calls that do not reach that far, in the free addresses
+// between the program's segments (as many pages as it needs, at the device's page size). Never below the
+// first segment: kernels before 5.18 count the program header table's address (AT_PHDR) from it. One new
+// segment takes the entry of a PT_NOTE; with more, or no note, the table goes into the first of them, at
+// the address the kernel gives the program for it.
+static int redirect_own_path(int wfd, const char *copy, const char *link) {
+    unsigned char eh[64];
+    struct stat st;
+    if (fstat(wfd, &st) != 0 || pread(wfd, eh, 64, 0) != 64 || memcmp(eh, "\x7f" "ELF", 4) != 0 || eh[5] != 1) return 0;
+    uint16_t machine = rd16(eh + 18);
+    int is64 = eh[4] == 2, arm = machine == EM_ARM;
+    if (is64 ? machine != EM_AARCH64 : !arm) return 0;
+    uint64_t phoff = is64 ? rd64(eh + 32) : rd32(eh + 28);
+    size_t phent = is64 ? 56 : 32;
+    uint16_t phentsize = rd16(eh + (is64 ? 54 : 42)), phnum = rd16(eh + (is64 ? 56 : 44));
+    if (phentsize != phent || phnum == 0 || phnum > 64) return 0;
+    struct exe_ph ph[64];
+    unsigned char raw[64 * 56];
+    if (pread(wfd, raw, phnum * phent, (off_t)phoff) != (ssize_t)(phnum * phent)) return 0;
+    int note = -1, first_load = -1;
+    uint64_t top = 0, prev_v = 0;
+    for (int i = 0; i < phnum; i++) {
+        exe_ph_read(raw + (size_t)i * phent, is64, &ph[i]);
+        if (ph[i].type == 4 /* PT_NOTE */ && note < 0) note = i;
+        if (ph[i].type != 1 /* PT_LOAD */) continue;
+        if (first_load >= 0 && ph[i].vaddr < prev_v) return -2;  // loads out of address order
+        if (first_load < 0) first_load = i;
+        prev_v = ph[i].vaddr;
+        if (ph[i].vaddr + ph[i].memsz > top) top = ph[i].vaddr + ph[i].memsz;
+    }
+    if (first_load < 0) return 0;
+
+    struct exe_code codes[64];
+    int ncodes = 0, nsites = 0, cap = 0, result = 0;
+    struct exe_site *sites = NULL;
+    unsigned char *segs[EXE_MAX_REGIONS] = { 0 };
+    for (int i = 0; i < phnum; i++) {
+        if (ph[i].type != 1 || !(ph[i].flags & 1 /* PF_X */)) continue;
+        uint64_t off = ph[i].offset, filesz = ph[i].filesz;
+        if (filesz == 0 || filesz > DDNATV_STATIC_MAX_CODE || off > (uint64_t)st.st_size || filesz > (uint64_t)st.st_size - off) continue;
+        unsigned char *bytes = (unsigned char *)malloc((size_t)filesz);
+        if (!bytes) { result = -1; goto out; }
+        codes[ncodes++] = (struct exe_code){ off, ph[i].vaddr, filesz, bytes };
+        if (pread(wfd, bytes, (size_t)filesz, (off_t)off) != (ssize_t)filesz ||
+            exe_find_sites(&codes[ncodes - 1], arm, &sites, &nsites, &cap) != 0) {
+            result = -1;
+            goto out;
+        }
+    }
+    exe_drop_unsafe(sites, &nsites, codes, ncodes);
+    if (nsites == 0) goto out;
+
+    size_t stub = arm ? sizeof(a32_exe_stub) : (size_t)(ddnatv_exe_stub_end - ddnatv_exe_stub);
+    size_t word = is64 ? 8 : 4, copy_len = strlen(copy), link_len = strlen(link);
+    size_t data = 2 * word + copy_len + 1 + link_len + 1;
+    uint64_t thunks = 0;
+    for (int i = 0; i < nsites; i++) thunks += exe_thunk_size(&sites[i]);
+    uint64_t table_max = (uint64_t)(phnum + EXE_MAX_REGIONS) * phent;
+    uint64_t bound = (((table_max + 15) & ~15ull) + stub + data + 16 + thunks + 15) & ~15ull;
+    uint64_t page = (uint64_t)sysconf(_SC_PAGESIZE);
+    if (page < 4096 || (page & (page - 1))) page = 4096;
+    const struct exe_ph *fl = &ph[first_load];
+    uint64_t bias = fl->vaddr - fl->offset;
+
+    // the regions, the one after the program first
+    struct exe_region regions[EXE_MAX_REGIONS];
+    int nregions = 0;
+    uint64_t after = (uint64_t)st.st_size > top - bias ? (uint64_t)st.st_size : top - bias;
+    regions[nregions++] = (struct exe_region){ bias + ((after + EXE_SEG_ALIGN - 1) & ~(EXE_SEG_ALIGN - 1)), 0, ~0ull, 0, 0, 0 };
+    regions[0].off = regions[0].v - bias;
+    for (int i = first_load, j; i < phnum && nregions < EXE_MAX_REGIONS; i = j) {
+        for (j = i + 1; j < phnum && ph[j].type != 1; j++) {}
+        if (j >= phnum) break;
+        uint64_t lo = (ph[i].vaddr + ph[i].memsz + page - 1) & ~(page - 1), hi = ph[j].vaddr & ~(page - 1);
+        if (hi > lo && hi - lo >= ((bound + page - 1) & ~(page - 1))) regions[nregions++] = (struct exe_region){ lo, 0, hi - lo, 0, 0, 0 };
+    }
+
+    // each call to the first region its thunk reaches from anywhere in it
+    unsigned char scratch_site[8], scratch_thunk[32];
+    int skipped = 0;
+    for (int i = 0; i < nsites; i++) {
+        const struct exe_code *c = NULL;
+        for (int j = 0; j < ncodes; j++)
+            if (sites[i].v >= codes[j].v && sites[i].v < codes[j].v + codes[j].size) c = &codes[j];
+        for (int r = 0; r < nregions && sites[i].region < 0; r++) {
+            uint64_t lo = regions[r].v, hi = regions[r].v + bound;
+            if (exe_encode(&sites[i], c, lo, hi, scratch_site, scratch_thunk) && exe_encode(&sites[i], c, hi, lo, scratch_site, scratch_thunk))
+                sites[i].region = r;
+        }
+        if (sites[i].region < 0) skipped++;
+        else regions[sites[i].region].used = 1;
+    }
+    int added = 0;
+    for (int r = 0; r < nregions; r++) added += regions[r].used;
+    if (added == 0) { result = -2; goto out; }
+    int moved = note < 0 || added > 1;
+    if (moved && !regions[0].used) {
+        regions[0].used = 1;
+        added++;
+    }
+    regions[0].table = moved;
+    int entries = phnum - (moved ? 0 : 1) + added;
+    size_t table_size = (size_t)entries * phent;
+
+    // the layout: [table] code data thunks; offsets after the program's file, the first region's first
+    uint64_t file_end = (uint64_t)st.st_size;
+    uint64_t stub_at[EXE_MAX_REGIONS], thunk_at[EXE_MAX_REGIONS];
+    for (int r = 0; r < nregions; r++) {
+        if (!regions[r].used) continue;
+        uint64_t at = regions[r].table ? (table_size + 15) & ~15ull : 0;
+        stub_at[r] = at;
+        thunk_at[r] = (at + stub + data + 15) & ~15ull;
+        regions[r].size = thunk_at[r];
+        for (int i = 0; i < nsites; i++)
+            if (sites[i].region == r) regions[r].size += exe_thunk_size(&sites[i]);
+        if (r == 0) file_end = regions[0].off + regions[0].size;
+    }
+    for (int r = 1; r < nregions; r++) {
+        if (!regions[r].used) continue;
+        regions[r].off = (file_end + page - 1) & ~(page - 1);
+        file_end = regions[r].off + regions[r].size;
+    }
+
+    for (int r = 0; r < nregions; r++) {
+        if (!regions[r].used) continue;
+        unsigned char *seg = segs[r] = (unsigned char *)calloc(1, (size_t)regions[r].size);
+        if (!seg) { result = -1; goto out; }
+        unsigned char *d = seg + stub_at[r] + stub;
+        if (arm) {
+            for (size_t k = 0; k < sizeof(a32_exe_stub) / 4; k++) wr32(seg + stub_at[r] + k * 4, a32_exe_stub[k]);
+        } else {
+            memcpy(seg + stub_at[r], ddnatv_exe_stub, stub);
+        }
+        uint64_t stack = (copy_len + 11 + 15) & ~15ull;
+        if (is64) { wr64(d, copy_len); wr64(d + 8, stack); }
+        else { wr32(d, (uint32_t)copy_len); wr32(d + 4, (uint32_t)stack); }
+        memcpy(d + 2 * word, copy, copy_len + 1);
+        memcpy(d + 2 * word + copy_len + 1, link, link_len + 1);
+        uint64_t t = thunk_at[r];
+        for (int i = 0; i < nsites; i++) {
+            if (sites[i].region != r) continue;
+            const struct exe_code *c = NULL;
+            for (int j = 0; j < ncodes; j++)
+                if (sites[i].v >= codes[j].v && sites[i].v < codes[j].v + codes[j].size) c = &codes[j];
+            sites[i].thunk = t;
+            unsigned char patch[8];
+            if (!exe_encode(&sites[i], c, regions[r].v + t, regions[r].v + stub_at[r], patch, seg + t)) { result = -2; goto out; }
+            memcpy(c->bytes + (sites[i].off - c->off), patch, sites[i].len);
+            t += exe_thunk_size(&sites[i]);
+        }
+    }
+
+    // the table: the new segments among the loadable ones in address order
+    // the gaps in address order, then the region after the program
+    int order[EXE_MAX_REGIONS], norder = 0;
+    for (int r = 1; r < nregions; r++)
+        if (regions[r].used) order[norder++] = r;
+    if (regions[0].used) order[norder++] = 0;
+    unsigned char table[(64 + EXE_MAX_REGIONS) * 56];
+    int k = 0, o = 0;
+    for (int i = 0; i <= phnum; i++) {
+        for (; o < norder && (i == phnum || (ph[i].type == 1 && regions[order[o]].v < ph[i].vaddr)); o++) {
+            const struct exe_region *g = &regions[order[o]];
+            struct exe_ph add = { 1, 5 /* PF_R | PF_X */, g->off, g->v, g->v, g->size, g->size, order[o] == 0 ? EXE_SEG_ALIGN : page };
+            exe_ph_write(table + (size_t)k++ * phent, is64, &add);
+        }
+        if (i == phnum) break;
+        if (i == note && !moved) continue;
+        struct exe_ph e = ph[i];
+        if (moved && e.type == 6 /* PT_PHDR */) {
+            e.offset = regions[0].off;
+            e.vaddr = e.paddr = regions[0].v;
+            e.filesz = e.memsz = table_size;
+        }
+        exe_ph_write(table + (size_t)k++ * phent, is64, &e);
+    }
+    if (k != entries) { result = -2; goto out; }
+    if (moved) memcpy(segs[0], table, table_size);
+
+    int ok = 1;
+    for (int r = 0; ok && r < nregions; r++)
+        if (regions[r].used) ok = pwrite(wfd, segs[r], (size_t)regions[r].size, (off_t)regions[r].off) == (ssize_t)regions[r].size;
     if (ok && moved) {
         unsigned char w[8];
-        wr64(w, seg_off);
-        ok = pwrite(wfd, w, 8, 32) == 8;
-        uint16_t count = (uint16_t)k;
-        unsigned char c[2] = { (unsigned char)count, (unsigned char)(count >> 8) };
-        ok = ok && pwrite(wfd, c, 2, 56) == 2;
+        if (is64) wr64(w, regions[0].off);
+        else wr32(w, (uint32_t)regions[0].off);
+        ok = pwrite(wfd, w, word, is64 ? 32 : 28) == (ssize_t)word;
     } else if (ok) {
-        ok = pwrite(wfd, table, new_size, (off_t)phoff) == (ssize_t)new_size;
+        ok = pwrite(wfd, table, table_size, (off_t)phoff) == (ssize_t)table_size;
     }
-    for (int i = 0; ok && i < sites; i++) {
-        unsigned char w[4];
-        wr32(w, site_insn[i]);
-        ok = pwrite(wfd, w, 4, (off_t)site_off[i]) == 4;
+    if (ok) {
+        unsigned char c[2];
+        wr16(c, (uint16_t)entries);
+        ok = pwrite(wfd, c, 2, is64 ? 56 : 44) == 2;
     }
-    return ok ? 1 : -1;
+    for (int i = 0; ok && i < nsites; i++) {
+        if (sites[i].region < 0) continue;
+        for (int j = 0; j < ncodes; j++)
+            if (sites[i].off >= codes[j].off && sites[i].off < codes[j].off + codes[j].size)
+                ok = pwrite(wfd, codes[j].bytes + (sites[i].off - codes[j].off), sites[i].len, (off_t)sites[i].off) == (ssize_t)sites[i].len;
+    }
+    result = ok ? (skipped ? -2 : 1) : -1;
+out:
+    for (int r = 0; r < EXE_MAX_REGIONS; r++) free(segs[r]);
+    for (int j = 0; j < ncodes; j++) free(codes[j].bytes);
+    free(sites);
+    return result;
 }
 #endif
 
@@ -693,6 +1247,26 @@ static __thread char g_go_exe[PATH_MAX];
 // an AArch64 Go program; that is for a program that asks for Android's linker (GOOS=android): it is
 // started like the dynamic ones, but it makes its own system calls, so it gets the code of the static Go
 // programs (#42). A copy that cannot be made leaves the program to start as it is.
+#if defined(__aarch64__)
+// The link beside the copy `name` that holds the program's path, made at `link`; `real` is the copy's
+// path as the kernel gives it (the cache's folder with its links resolved)
+static int own_path_link(const char *dir, const char *name, const char *path, char *link, size_t link_size,
+                         char *real, size_t real_size) {
+    char resolved[PATH_MAX];
+    if (!realpath(dir, resolved) || snprintf(real, real_size, "%s/%s", resolved, name) >= (int)real_size ||
+        snprintf(link, link_size, "%s/%s.exe", resolved, name) >= (int)link_size) {
+        link[0] = '\0';
+        return -1;
+    }
+    unlink(link);
+    if (symlink(path, link) != 0) {
+        link[0] = '\0';
+        return -1;
+    }
+    return 0;
+}
+#endif
+
 static const char *prepare_static_program_ex(const char *path, int go_only, char *out, size_t size) {
     int fd = open(path, O_RDONLY | O_CLOEXEC);
     if (fd < 0) return path;
@@ -746,7 +1320,7 @@ static const char *prepare_static_program_ex(const char *path, int go_only, char
         return path;
     }
 
-    char tmp[PATH_MAX + 200];
+    char tmp[PATH_MAX + 200], link[PATH_MAX + 168] = "", real[PATH_MAX + 168];
     snprintf(tmp, sizeof(tmp), "%s.tmp-%d-%d", out, (int)getpid(), (int)syscall(SYS_gettid));
     int wfd = open(tmp, O_RDWR | O_CREAT | O_EXCL | O_CLOEXEC, 0700);
     int ok = wfd >= 0 && copy_file_contents(fd, wfd, st.st_size) == 0, served = 1;
@@ -767,8 +1341,10 @@ static const char *prepare_static_program_ex(const char *path, int go_only, char
 #endif
         if (ok && !go) ok = patch_static_code(fd, wfd, ph, n, &st, machine) > 0;
 #if defined(__aarch64__)
-        // -2, code its calls cannot reach: the copy runs, and shows its own path
-        if (ok && !go && machine == EM_AARCH64) ok = redirect_own_path(wfd, path) != -1;
+        // the link the copy's own path is read from: the program's path. -2, code its calls cannot reach:
+        // the copy runs, and shows its own path
+        if (ok && !go) ok = own_path_link(dir, name, path, link, sizeof(link), real, sizeof(real)) == 0 &&
+                            redirect_own_path(wfd, real, link) != -1;
 #endif
         ok = ok && served && fchmod(wfd, (st.st_mode & 0755) | 0700) == 0;
     }
@@ -779,6 +1355,7 @@ static const char *prepare_static_program_ex(const char *path, int go_only, char
     snprintf(side, sizeof(side), "%s.src", out);
     if (!ok || program_cache_write_source(side, path) != 0 || rename(tmp, out) != 0) {
         unlink(tmp);
+        if (link[0]) unlink(link);
         return path;
     }
     program_cache_sweep(dir, path, name);
