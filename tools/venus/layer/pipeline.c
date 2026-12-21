@@ -70,7 +70,7 @@ VKAPI_ATTR VkResult VKAPI_CALL CreateShaderModule(VkDevice device, const VkShade
         if (!have_stripped)
             layer_log("could not take the clip and cull distances out of a shader module");
     }
-    bool keep_for_a2r = (dev->emulated & GAP_A2R10G10B10_SNORM) && spirv_has_vertex_stage(code, words);
+    bool keep_for_a2r = (dev->emulated & GAP_A2R10G10B10_SNORM) != 0;
     if (!have_stripped && !keep_for_a2r && code == info->pCode)
         return dev->CreateShaderModule(device, info, allocator, module);
 
@@ -182,6 +182,18 @@ union stage_link {
     VkShaderModuleValidationCacheCreateInfoEXT validation_cache;
 };
 
+#define MAX_PIPELINE_PNEXT_PREFIX 8
+
+union pipeline_pnext_link {
+    VkBaseInStructure base;
+    VkPipelineCreateFlags2CreateInfo flags2;
+    VkGraphicsPipelineLibraryCreateInfoEXT gpl;
+    VkPipelineRenderingCreateInfo rendering;
+    VkPipelineCreationFeedbackCreateInfo feedback;
+    VkPipelineRobustnessCreateInfo robustness;
+    VkDebugUtilsObjectNameInfoEXT name;
+};
+
 struct pipeline_rewrite {
     VkPipelineRasterizationStateCreateInfo rasterization;
     VkPipelineColorBlendStateCreateInfo blend;
@@ -200,6 +212,10 @@ struct pipeline_rewrite {
     struct spirv_code rb_swap[MAX_STAGES];
     VkShaderModule temporary[MAX_STAGES];
     union stage_link links[MAX_STAGES][MAX_LINKS];
+    VkPipeline temp_pre_rast_lib;
+    VkPipeline *copied_libraries;
+    VkPipelineLibraryCreateInfoKHR copied_lib_ci;
+    union pipeline_pnext_link pnext_prefix[MAX_PIPELINE_PNEXT_PREFIX];
     uint64_t a2r_mask;
 };
 
@@ -488,12 +504,412 @@ static bool rewrite_blend(const VkGraphicsPipelineCreateInfo *info, struct pipel
 enum {
     LIB_VERTEX_INPUT = 1u << 0,
     LIB_MESH_SHADER = 1u << 1,
+    LIB_PRE_RAST_VERTEX = 1u << 2,
+};
+
+struct pre_rast_stage_snap {
+    VkPipelineShaderStageCreateInfo info;
+    char *name;
+    VkSpecializationInfo *spec;
+    VkSpecializationMapEntry *map_entries;
+    void *spec_data;
+    uint32_t *words;
+    size_t count;
+    bool stripped;
+    union stage_link links[MAX_LINKS];
+    char *link_object_names[MAX_LINKS];
+    uint32_t link_count;
+};
+
+struct pre_rast_snapshot {
+    VkPipelineCreateFlags flags;
+    bool has_flags2;
+    VkPipelineCreateFlags2 flags2;
+    bool has_gpl;
+    VkGraphicsPipelineLibraryFlagsEXT gpl_flags;
+    bool has_rendering;
+    VkPipelineRenderingCreateInfo rendering;
+    uint32_t stage_count;
+    struct pre_rast_stage_snap *stages;
+    bool has_tess;
+    VkPipelineTessellationStateCreateInfo tess;
+    bool has_viewport;
+    VkPipelineViewportStateCreateInfo viewport;
+    VkViewport *viewports;
+    VkRect2D *scissors;
+    bool has_raster;
+    VkPipelineRasterizationStateCreateInfo raster;
+    bool has_depth_clip;
+    VkPipelineRasterizationDepthClipStateCreateInfoEXT depth_clip;
+    bool has_dynamic;
+    VkPipelineDynamicStateCreateInfo dynamic;
+    VkDynamicState *dynamic_states;
+    VkPipelineLayout layout;
+    VkRenderPass render_pass;
+    uint32_t subpass;
+    bool valid;
 };
 
 struct pipeline_library_info {
     uint32_t flags;
     uint64_t a2r_mask;
+    struct pre_rast_snapshot *snapshot;
 };
+
+static void free_pre_rast_snapshot(struct pre_rast_snapshot *snap)
+{
+    if (!snap)
+        return;
+    if (snap->stages) {
+        for (uint32_t i = 0; i < snap->stage_count; i++) {
+            free(snap->stages[i].name);
+            free(snap->stages[i].map_entries);
+            free(snap->stages[i].spec_data);
+            free(snap->stages[i].spec);
+            free(snap->stages[i].words);
+            for (uint32_t j = 0; j < snap->stages[i].link_count; j++)
+                free(snap->stages[i].link_object_names[j]);
+        }
+        free(snap->stages);
+    }
+    free(snap->viewports);
+    free(snap->scissors);
+    free(snap->dynamic_states);
+    free(snap);
+}
+
+static void free_pipeline_library_info(struct pipeline_library_info *entry)
+{
+    if (!entry)
+        return;
+    free_pre_rast_snapshot(entry->snapshot);
+    free(entry);
+}
+
+void pipeline_library_destroy_all(struct device *dev)
+{
+    pthread_mutex_lock(&dev->lock);
+    for (uint32_t i = 0; i < dev->pipeline_libraries.capacity; i++) {
+        if (dev->pipeline_libraries.keys[i])
+            free_pipeline_library_info(dev->pipeline_libraries.values[i]);
+    }
+    map_free(&dev->pipeline_libraries);
+    pthread_mutex_unlock(&dev->lock);
+}
+
+static bool capture_pre_rast_snapshot(struct device *dev, const VkGraphicsPipelineCreateInfo *info,
+                                      const struct pipeline_rewrite *rw, struct pre_rast_snapshot **out)
+{
+    *out = NULL;
+    if (!info->stageCount || info->stageCount > MAX_STAGES || !info->pStages)
+        return true;
+
+    bool has_flags2 = false;
+    VkPipelineCreateFlags2 flags2 = 0;
+    bool has_gpl = false;
+    VkGraphicsPipelineLibraryFlagsEXT gpl_flags = 0;
+    bool has_rendering = false;
+    uint32_t view_mask = 0;
+
+    for (const VkBaseInStructure *s = info->pNext; s; s = s->pNext) {
+        switch (s->sType) {
+        case VK_STRUCTURE_TYPE_PIPELINE_CREATE_FLAGS_2_CREATE_INFO:
+            if (has_flags2)
+                return true;
+            has_flags2 = true;
+            flags2 = ((const VkPipelineCreateFlags2CreateInfo *)s)->flags;
+            break;
+        case VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_LIBRARY_CREATE_INFO_EXT:
+            if (has_gpl)
+                return true;
+            has_gpl = true;
+            gpl_flags = ((const VkGraphicsPipelineLibraryCreateInfoEXT *)s)->flags;
+            break;
+        case VK_STRUCTURE_TYPE_PIPELINE_RENDERING_CREATE_INFO:
+            if (has_rendering)
+                return true;
+            has_rendering = true;
+            view_mask = ((const VkPipelineRenderingCreateInfo *)s)->viewMask;
+            break;
+        default:
+            return true;
+        }
+    }
+
+    if (!has_gpl || gpl_flags != VK_GRAPHICS_PIPELINE_LIBRARY_PRE_RASTERIZATION_SHADERS_BIT_EXT)
+        return true;
+
+    bool has_tess_stage = false;
+    for (uint32_t i = 0; i < info->stageCount; i++) {
+        if (info->pStages[i].stage &
+            (VK_SHADER_STAGE_TESSELLATION_CONTROL_BIT | VK_SHADER_STAGE_TESSELLATION_EVALUATION_BIT))
+            has_tess_stage = true;
+    }
+
+    bool dyn_viewport = false;
+    bool dyn_scissor = false;
+    bool dyn_raster_discard = false;
+    if (info->pDynamicState) {
+        if (info->pDynamicState->pNext)
+            return true;
+        if (info->pDynamicState->pDynamicStates) {
+            for (uint32_t i = 0; i < info->pDynamicState->dynamicStateCount; i++) {
+                VkDynamicState st = info->pDynamicState->pDynamicStates[i];
+                if (st == VK_DYNAMIC_STATE_VIEWPORT || st == VK_DYNAMIC_STATE_VIEWPORT_WITH_COUNT)
+                    dyn_viewport = true;
+                if (st == VK_DYNAMIC_STATE_SCISSOR || st == VK_DYNAMIC_STATE_SCISSOR_WITH_COUNT)
+                    dyn_scissor = true;
+                if (st == VK_DYNAMIC_STATE_RASTERIZER_DISCARD_ENABLE)
+                    dyn_raster_discard = true;
+            }
+        }
+    }
+
+    bool raster_discard = info->pRasterizationState && info->pRasterizationState->rasterizerDiscardEnable;
+    bool has_depth_clip = false;
+    VkPipelineRasterizationDepthClipStateCreateInfoEXT depth_clip = {0};
+    if (info->pRasterizationState) {
+        for (const VkBaseInStructure *s = info->pRasterizationState->pNext; s; s = s->pNext) {
+            if (s->sType == VK_STRUCTURE_TYPE_PIPELINE_RASTERIZATION_DEPTH_CLIP_STATE_CREATE_INFO_EXT &&
+                !has_depth_clip) {
+                has_depth_clip = true;
+                depth_clip = *(const VkPipelineRasterizationDepthClipStateCreateInfoEXT *)s;
+                depth_clip.pNext = NULL;
+            } else {
+                return true;
+            }
+        }
+    }
+
+    if (has_tess_stage && info->pTessellationState && info->pTessellationState->pNext)
+        return true;
+    if ((!raster_discard || dyn_raster_discard) && info->pViewportState && info->pViewportState->pNext)
+        return true;
+
+    struct pre_rast_snapshot *snap = calloc(1, sizeof(*snap));
+    if (!snap)
+        return false;
+
+    snap->flags = info->flags;
+    snap->has_flags2 = has_flags2;
+    snap->flags2 = flags2;
+    snap->has_gpl = has_gpl;
+    snap->gpl_flags = gpl_flags;
+    snap->has_rendering = has_rendering;
+    if (has_rendering) {
+        snap->rendering = (VkPipelineRenderingCreateInfo){
+            .sType = VK_STRUCTURE_TYPE_PIPELINE_RENDERING_CREATE_INFO,
+            .viewMask = view_mask,
+        };
+    }
+    snap->layout = info->layout;
+    snap->render_pass = info->renderPass;
+    snap->subpass = info->subpass;
+
+    if (has_tess_stage && info->pTessellationState) {
+        snap->has_tess = true;
+        snap->tess = *info->pTessellationState;
+        snap->tess.pNext = NULL;
+    }
+
+    if ((!raster_discard || dyn_raster_discard) && info->pViewportState) {
+        snap->has_viewport = true;
+        snap->viewport = *info->pViewportState;
+        snap->viewport.pNext = NULL;
+        if (!dyn_viewport && snap->viewport.viewportCount && info->pViewportState->pViewports) {
+            snap->viewports = calloc(snap->viewport.viewportCount, sizeof(*snap->viewports));
+            if (!snap->viewports) {
+                free_pre_rast_snapshot(snap);
+                return false;
+            }
+            memcpy(snap->viewports, info->pViewportState->pViewports,
+                   snap->viewport.viewportCount * sizeof(*snap->viewports));
+            snap->viewport.pViewports = snap->viewports;
+        } else {
+            snap->viewport.pViewports = NULL;
+        }
+        if (!dyn_scissor && snap->viewport.scissorCount && info->pViewportState->pScissors) {
+            snap->scissors = calloc(snap->viewport.scissorCount, sizeof(*snap->scissors));
+            if (!snap->scissors) {
+                free_pre_rast_snapshot(snap);
+                return false;
+            }
+            memcpy(snap->scissors, info->pViewportState->pScissors,
+                   snap->viewport.scissorCount * sizeof(*snap->scissors));
+            snap->viewport.pScissors = snap->scissors;
+        } else {
+            snap->viewport.pScissors = NULL;
+        }
+    }
+
+    if (info->pRasterizationState) {
+        snap->has_raster = true;
+        snap->raster = *info->pRasterizationState;
+        snap->raster.pNext = NULL;
+        snap->has_depth_clip = has_depth_clip;
+        snap->depth_clip = depth_clip;
+    }
+
+    if (info->pDynamicState) {
+        snap->has_dynamic = true;
+        snap->dynamic = *info->pDynamicState;
+        snap->dynamic.pNext = NULL;
+        if (snap->dynamic.dynamicStateCount && info->pDynamicState->pDynamicStates) {
+            snap->dynamic_states = calloc(snap->dynamic.dynamicStateCount, sizeof(*snap->dynamic_states));
+            if (!snap->dynamic_states) {
+                free_pre_rast_snapshot(snap);
+                return false;
+            }
+            memcpy(snap->dynamic_states, info->pDynamicState->pDynamicStates,
+                   snap->dynamic.dynamicStateCount * sizeof(*snap->dynamic_states));
+            snap->dynamic.pDynamicStates = snap->dynamic_states;
+        } else {
+            snap->dynamic.pDynamicStates = NULL;
+        }
+    }
+
+    snap->stages = calloc(info->stageCount, sizeof(*snap->stages));
+    if (!snap->stages) {
+        free_pre_rast_snapshot(snap);
+        return false;
+    }
+    snap->stage_count = info->stageCount;
+
+    for (uint32_t i = 0; i < info->stageCount; i++) {
+        const VkPipelineShaderStageCreateInfo *src = &info->pStages[i];
+        struct pre_rast_stage_snap *dst = &snap->stages[i];
+        dst->info = *src;
+        dst->info.pNext = NULL;
+        dst->info.module = VK_NULL_HANDLE;
+        dst->info.pName = NULL;
+        dst->info.pSpecializationInfo = NULL;
+
+        if (src->pName) {
+            size_t len = strlen(src->pName) + 1;
+            dst->name = calloc(len, 1);
+            if (!dst->name) {
+                free_pre_rast_snapshot(snap);
+                return false;
+            }
+            memcpy(dst->name, src->pName, len);
+            dst->info.pName = dst->name;
+        }
+
+        if (src->pSpecializationInfo) {
+            const VkSpecializationInfo *spec_src = src->pSpecializationInfo;
+            dst->spec = calloc(1, sizeof(*dst->spec));
+            if (!dst->spec) {
+                free_pre_rast_snapshot(snap);
+                return false;
+            }
+            *dst->spec = *spec_src;
+            dst->spec->pMapEntries = NULL;
+            dst->spec->pData = NULL;
+            if (spec_src->mapEntryCount && spec_src->pMapEntries) {
+                dst->map_entries = calloc(spec_src->mapEntryCount, sizeof(*dst->map_entries));
+                if (!dst->map_entries) {
+                    free_pre_rast_snapshot(snap);
+                    return false;
+                }
+                memcpy(dst->map_entries, spec_src->pMapEntries,
+                       spec_src->mapEntryCount * sizeof(*dst->map_entries));
+                dst->spec->pMapEntries = dst->map_entries;
+            }
+            if (spec_src->dataSize && spec_src->pData) {
+                dst->spec_data = calloc(spec_src->dataSize, 1);
+                if (!dst->spec_data) {
+                    free_pre_rast_snapshot(snap);
+                    return false;
+                }
+                memcpy(dst->spec_data, spec_src->pData, spec_src->dataSize);
+                dst->spec->pData = dst->spec_data;
+            }
+            dst->info.pSpecializationInfo = dst->spec;
+        }
+
+        const VkShaderModuleCreateInfo *inline_info = NULL;
+        for (const VkBaseInStructure *s = src->pNext; s; s = s->pNext) {
+            if (s->sType == VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO) {
+                inline_info = (const VkShaderModuleCreateInfo *)s;
+                continue;
+            }
+            if (s->sType == VK_STRUCTURE_TYPE_SHADER_MODULE_VALIDATION_CACHE_CREATE_INFO_EXT)
+                continue;
+            if (s->sType == VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_MODULE_IDENTIFIER_CREATE_INFO_EXT) {
+                free_pre_rast_snapshot(snap);
+                return true;
+            }
+            size_t sz = link_size(s->sType);
+            if (!sz || dst->link_count == MAX_LINKS) {
+                free_pre_rast_snapshot(snap);
+                return true;
+            }
+            uint32_t idx = dst->link_count++;
+            memcpy(&dst->links[idx], s, sz);
+            dst->links[idx].base.pNext = NULL;
+            if (s->sType == VK_STRUCTURE_TYPE_DEBUG_UTILS_OBJECT_NAME_INFO_EXT &&
+                dst->links[idx].name.pObjectName) {
+                size_t nlen = strlen(dst->links[idx].name.pObjectName) + 1;
+                dst->link_object_names[idx] = calloc(nlen, 1);
+                if (!dst->link_object_names[idx]) {
+                    free_pre_rast_snapshot(snap);
+                    return false;
+                }
+                memcpy(dst->link_object_names[idx], dst->links[idx].name.pObjectName, nlen);
+                dst->links[idx].name.pObjectName = dst->link_object_names[idx];
+            }
+        }
+        const VkBaseInStructure **next = (const VkBaseInStructure **)&dst->info.pNext;
+        for (uint32_t j = 0; j < dst->link_count; j++) {
+            *next = &dst->links[j].base;
+            next = (const VkBaseInStructure **)&dst->links[j].base.pNext;
+        }
+
+        const uint32_t *w = NULL;
+        size_t wc = 0;
+        bool stripped = false;
+        if (inline_info) {
+            if (rw->code[i].words) {
+                w = rw->code[i].words;
+                wc = rw->code[i].count;
+            } else if (rw->comp[i].words) {
+                w = rw->comp[i].words;
+                wc = rw->comp[i].count;
+            } else if (rw->single[i].words) {
+                w = rw->single[i].words;
+                wc = rw->single[i].count;
+            } else {
+                w = inline_info->pCode;
+                wc = inline_info->codeSize / sizeof(uint32_t);
+            }
+        } else if (src->module != VK_NULL_HANDLE) {
+            pthread_mutex_lock(&dev->lock);
+            struct spirv_code *original = map_get(&dev->shader_modules, HANDLE(src->module));
+            pthread_mutex_unlock(&dev->lock);
+            if (original) {
+                w = original->words;
+                wc = original->count;
+                stripped = original->stripped;
+            }
+        }
+        if (!w || !wc) {
+            free_pre_rast_snapshot(snap);
+            return true;
+        }
+        dst->words = calloc(wc, sizeof(uint32_t));
+        if (!dst->words) {
+            free_pre_rast_snapshot(snap);
+            return false;
+        }
+        memcpy(dst->words, w, wc * sizeof(uint32_t));
+        dst->count = wc;
+        dst->stripped = stripped;
+    }
+
+    snap->valid = true;
+    *out = snap;
+    return true;
+}
 
 static void linked_library_info(struct device *dev, const VkGraphicsPipelineCreateInfo *info, uint32_t *out_flags,
                                 uint64_t *out_a2r_mask)
@@ -540,6 +956,9 @@ static uint32_t local_library_flags(const VkGraphicsPipelineCreateInfo *info)
                 flags |= LIB_VERTEX_INPUT;
         }
     }
+    if ((pipeline_create_flags(info) & VK_PIPELINE_CREATE_2_LIBRARY_BIT_KHR) &&
+        stage_index(info, VK_SHADER_STAGE_VERTEX_BIT) >= 0 && !(flags & LIB_VERTEX_INPUT))
+        flags |= LIB_PRE_RAST_VERTEX;
     return flags;
 }
 
@@ -553,37 +972,47 @@ VkPipelineCreateFlags2 pipeline_create_flags(const VkGraphicsPipelineCreateInfo 
 }
 
 static bool record_pipeline_library(struct device *dev, VkPipeline pipeline, const VkGraphicsPipelineCreateInfo *info,
-                                    uint64_t pending_a2r)
+                                    const struct pipeline_rewrite *rw)
 {
     if (!(pipeline_create_flags(info) & VK_PIPELINE_CREATE_2_LIBRARY_BIT_KHR) || pipeline == VK_NULL_HANDLE)
         return true;
     uint32_t linked_flags = 0;
     linked_library_info(dev, info, &linked_flags, NULL);
-    uint32_t flags = local_library_flags(info) | linked_flags;
-    if (!flags && !pending_a2r)
+    uint32_t local_flags = local_library_flags(info);
+    uint32_t flags = local_flags | linked_flags;
+    uint64_t pending_a2r = rw->a2r_mask;
+    struct pre_rast_snapshot *snapshot = NULL;
+    if ((dev->emulated & GAP_A2R10G10B10_SNORM) && (local_flags & LIB_PRE_RAST_VERTEX)) {
+        if (!capture_pre_rast_snapshot(dev, info, rw, &snapshot))
+            return false;
+    }
+    if (!flags && !pending_a2r && !snapshot)
         return true;
     struct pipeline_library_info *entry = calloc(1, sizeof(*entry));
-    if (!entry)
+    if (!entry) {
+        free_pre_rast_snapshot(snapshot);
         return false;
+    }
     entry->flags = flags;
     entry->a2r_mask = pending_a2r;
+    entry->snapshot = snapshot;
     pthread_mutex_lock(&dev->lock);
     struct pipeline_library_info *old = map_get(&dev->pipeline_libraries, HANDLE(pipeline));
     bool ok = map_put(&dev->pipeline_libraries, HANDLE(pipeline), entry);
     pthread_mutex_unlock(&dev->lock);
     if (!ok) {
-        free(entry);
+        free_pipeline_library_info(entry);
         return false;
     }
     if (old && old != entry)
-        free(old);
+        free_pipeline_library_info(old);
     return true;
 }
 
 void pipeline_library_forget(struct device *dev, VkPipeline pipeline)
 {
     pthread_mutex_lock(&dev->lock);
-    free(map_remove(&dev->pipeline_libraries, HANDLE(pipeline)));
+    free_pipeline_library_info(map_remove(&dev->pipeline_libraries, HANDLE(pipeline)));
     pthread_mutex_unlock(&dev->lock);
 }
 
@@ -605,6 +1034,237 @@ static bool uses_static_vertex_input(const VkGraphicsPipelineCreateInfo *info, u
     if (pipeline_create_flags(info) & VK_PIPELINE_CREATE_2_LIBRARY_BIT_KHR)
         return (local & LIB_VERTEX_INPUT) != 0;
     return true;
+}
+
+static size_t pipeline_pnext_size(VkStructureType type)
+{
+    switch (type) {
+    case VK_STRUCTURE_TYPE_PIPELINE_CREATE_FLAGS_2_CREATE_INFO:
+        return sizeof(VkPipelineCreateFlags2CreateInfo);
+    case VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_LIBRARY_CREATE_INFO_EXT:
+        return sizeof(VkGraphicsPipelineLibraryCreateInfoEXT);
+    case VK_STRUCTURE_TYPE_PIPELINE_RENDERING_CREATE_INFO:
+        return sizeof(VkPipelineRenderingCreateInfo);
+    case VK_STRUCTURE_TYPE_PIPELINE_CREATION_FEEDBACK_CREATE_INFO:
+        return sizeof(VkPipelineCreationFeedbackCreateInfo);
+    case VK_STRUCTURE_TYPE_PIPELINE_ROBUSTNESS_CREATE_INFO:
+        return sizeof(VkPipelineRobustnessCreateInfo);
+    case VK_STRUCTURE_TYPE_DEBUG_UTILS_OBJECT_NAME_INFO_EXT:
+        return sizeof(VkDebugUtilsObjectNameInfoEXT);
+    default:
+        return 0;
+    }
+}
+
+static VkResult link_time_swap_pre_rast(struct device *dev, VkGraphicsPipelineCreateInfo *info,
+                                        struct pipeline_rewrite *rw, uint64_t effective_a2r,
+                                        bool *out_a2r_consumed)
+{
+    *out_a2r_consumed = false;
+    const VkPipelineLibraryCreateInfoKHR *lib_ci = NULL;
+    for (const VkBaseInStructure *s = info->pNext; s; s = s->pNext) {
+        if (s->sType == VK_STRUCTURE_TYPE_PIPELINE_LIBRARY_CREATE_INFO_KHR) {
+            lib_ci = (const VkPipelineLibraryCreateInfoKHR *)s;
+            break;
+        }
+    }
+    if (!lib_ci || !lib_ci->libraryCount || !lib_ci->pLibraries)
+        return VK_SUCCESS;
+
+    const struct pre_rast_snapshot *snap = NULL;
+    uint32_t pre_rast_idx = 0;
+    bool found_pre_rast = false;
+    bool multiple_pre_rast = false;
+
+    pthread_mutex_lock(&dev->lock);
+    for (uint32_t i = 0; i < lib_ci->libraryCount; i++) {
+        const struct pipeline_library_info *entry =
+            map_get(&dev->pipeline_libraries, HANDLE(lib_ci->pLibraries[i]));
+        if (entry && ((entry->flags & LIB_PRE_RAST_VERTEX) || entry->snapshot)) {
+            if (found_pre_rast) {
+                multiple_pre_rast = true;
+                break;
+            }
+            found_pre_rast = true;
+            pre_rast_idx = i;
+            snap = entry->snapshot;
+        }
+    }
+    pthread_mutex_unlock(&dev->lock);
+
+    if (multiple_pre_rast)
+        return VK_ERROR_UNKNOWN;
+    if (!found_pre_rast)
+        return VK_SUCCESS;
+    if (!snap || !snap->valid || !snap->stage_count || snap->stage_count > MAX_STAGES || !snap->stages)
+        return VK_ERROR_UNKNOWN;
+
+    int snap_vs = -1;
+    for (uint32_t i = 0; i < snap->stage_count; i++) {
+        if (snap->stages[i].info.stage == VK_SHADER_STAGE_VERTEX_BIT) {
+            snap_vs = (int)i;
+            break;
+        }
+    }
+    if (snap_vs < 0)
+        return VK_ERROR_UNKNOWN;
+
+    /* Validate the pNext prefix before creating a temporary pipeline variant. */
+    uint32_t prefix_count = 0;
+    for (const VkBaseInStructure *s = info->pNext; s != (const VkBaseInStructure *)lib_ci; s = s->pNext) {
+        if (!pipeline_pnext_size(s->sType) || prefix_count == MAX_PIPELINE_PNEXT_PREFIX)
+            return VK_ERROR_UNKNOWN;
+        prefix_count++;
+    }
+
+    struct spirv_code swapped_vs = {0};
+    enum spirv_rb_result rb = spirv_swap_vertex_rb(snap->stages[snap_vs].words, snap->stages[snap_vs].count,
+                                                   effective_a2r, &swapped_vs);
+    if (rb == SPIRV_RB_OOM)
+        return VK_ERROR_OUT_OF_HOST_MEMORY;
+    if (rb == SPIRV_RB_UNSUPPORTED)
+        return VK_ERROR_UNKNOWN;
+    if (rb == SPIRV_RB_NONE) {
+        *out_a2r_consumed = true;
+        return VK_SUCCESS;
+    }
+
+    rw->copied_libraries = calloc(lib_ci->libraryCount, sizeof(*rw->copied_libraries));
+    if (!rw->copied_libraries) {
+        free(swapped_vs.words);
+        return VK_ERROR_OUT_OF_HOST_MEMORY;
+    }
+    memcpy(rw->copied_libraries, lib_ci->pLibraries, lib_ci->libraryCount * sizeof(*rw->copied_libraries));
+
+    VkPipelineShaderStageCreateInfo stages[MAX_STAGES];
+    VkShaderModule temp_mods[MAX_STAGES] = {0};
+    struct spirv_code stripped_stages[MAX_STAGES] = {0};
+    VkResult res = VK_SUCCESS;
+
+    for (uint32_t i = 0; i < snap->stage_count; i++) {
+        stages[i] = snap->stages[i].info;
+        const uint32_t *w = (int)i == snap_vs ? swapped_vs.words : snap->stages[i].words;
+        size_t wc = (int)i == snap_vs ? swapped_vs.count : snap->stages[i].count;
+        if ((dev->emulated & GAPS_SHADER) && spirv_uses_distances(w, wc)) {
+            if (!spirv_strip_distances(w, wc, &stripped_stages[i])) {
+                res = VK_ERROR_OUT_OF_HOST_MEMORY;
+                goto cleanup;
+            }
+            w = stripped_stages[i].words;
+            wc = stripped_stages[i].count;
+        }
+        VkShaderModuleCreateInfo mod_ci = {
+            .sType = VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO,
+            .codeSize = wc * sizeof(uint32_t),
+            .pCode = w,
+        };
+        res = dev->CreateShaderModule(dev->handle, &mod_ci, NULL, &temp_mods[i]);
+        if (res != VK_SUCCESS) {
+            temp_mods[i] = VK_NULL_HANDLE;
+            goto cleanup;
+        }
+        stages[i].module = temp_mods[i];
+    }
+
+    VkPipelineViewportStateCreateInfo viewport = snap->viewport;
+    if (snap->has_viewport && (dev->emulated & GAP_MULTI_VIEWPORT)) {
+        if (viewport.viewportCount > 1)
+            viewport.viewportCount = 1;
+        if (viewport.scissorCount > 1)
+            viewport.scissorCount = 1;
+    }
+
+    VkPipelineRasterizationStateCreateInfo raster = snap->raster;
+    VkPipelineRasterizationDepthClipStateCreateInfoEXT depth_clip = snap->depth_clip;
+    if (snap->has_raster) {
+        if ((dev->emulated & GAP_FILL_MODE) && raster.polygonMode != VK_POLYGON_MODE_FILL)
+            raster.polygonMode = VK_POLYGON_MODE_FILL;
+        if (snap->has_depth_clip) {
+            if (dev->emulated & GAP_DEPTH_CLIP) {
+                if (!depth_clip.depthClipEnable)
+                    raster.depthClampEnable = VK_TRUE;
+            } else {
+                depth_clip.pNext = NULL;
+                raster.pNext = &depth_clip;
+            }
+        }
+    }
+
+    VkPipelineCreateFlags2CreateInfo flags2_ci = {0};
+    VkGraphicsPipelineLibraryCreateInfoEXT gpl_ci = {0};
+    VkPipelineRenderingCreateInfo rendering_ci = {0};
+    VkGraphicsPipelineCreateInfo variant_ci = {
+        .sType = VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO,
+        .flags = snap->flags & ~(VK_PIPELINE_CREATE_DERIVATIVE_BIT |
+                                 VK_PIPELINE_CREATE_FAIL_ON_PIPELINE_COMPILE_REQUIRED_BIT),
+        .stageCount = snap->stage_count,
+        .pStages = stages,
+        .pTessellationState = snap->has_tess ? &snap->tess : NULL,
+        .pViewportState = snap->has_viewport ? &viewport : NULL,
+        .pRasterizationState = snap->has_raster ? &raster : NULL,
+        .pDynamicState = snap->has_dynamic ? &snap->dynamic : NULL,
+        .layout = snap->layout,
+        .renderPass = snap->render_pass,
+        .subpass = snap->subpass,
+    };
+    const VkBaseInStructure **vnext = (const VkBaseInStructure **)&variant_ci.pNext;
+    if (snap->has_flags2) {
+        flags2_ci = (VkPipelineCreateFlags2CreateInfo){
+            .sType = VK_STRUCTURE_TYPE_PIPELINE_CREATE_FLAGS_2_CREATE_INFO,
+            .flags = snap->flags2 & ~(VK_PIPELINE_CREATE_2_DERIVATIVE_BIT |
+                                      VK_PIPELINE_CREATE_2_FAIL_ON_PIPELINE_COMPILE_REQUIRED_BIT),
+        };
+        *vnext = (const VkBaseInStructure *)&flags2_ci;
+        vnext = (const VkBaseInStructure **)&flags2_ci.pNext;
+    }
+    if (snap->has_gpl) {
+        gpl_ci = (VkGraphicsPipelineLibraryCreateInfoEXT){
+            .sType = VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_LIBRARY_CREATE_INFO_EXT,
+            .flags = snap->gpl_flags,
+        };
+        *vnext = (const VkBaseInStructure *)&gpl_ci;
+        vnext = (const VkBaseInStructure **)&gpl_ci.pNext;
+    }
+    if (snap->has_rendering) {
+        rendering_ci = snap->rendering;
+        rendering_ci.pNext = NULL;
+        *vnext = (const VkBaseInStructure *)&rendering_ci;
+    }
+
+    res = dev->CreateGraphicsPipelines(dev->handle, VK_NULL_HANDLE, 1, &variant_ci, NULL, &rw->temp_pre_rast_lib);
+    if (res != VK_SUCCESS)
+        rw->temp_pre_rast_lib = VK_NULL_HANDLE;
+
+cleanup:
+    for (uint32_t i = 0; i < snap->stage_count; i++) {
+        if (temp_mods[i] != VK_NULL_HANDLE)
+            dev->DestroyShaderModule(dev->handle, temp_mods[i], NULL);
+        free(stripped_stages[i].words);
+    }
+    free(swapped_vs.words);
+
+    if (res != VK_SUCCESS) {
+        free(rw->copied_libraries);
+        rw->copied_libraries = NULL;
+        return res;
+    }
+
+    rw->copied_libraries[pre_rast_idx] = rw->temp_pre_rast_lib;
+    rw->copied_lib_ci = *lib_ci;
+    rw->copied_lib_ci.pLibraries = rw->copied_libraries;
+
+    const VkBaseInStructure **next = (const VkBaseInStructure **)&info->pNext;
+    uint32_t used = 0;
+    for (const VkBaseInStructure *s = info->pNext; s != (const VkBaseInStructure *)lib_ci; s = s->pNext) {
+        size_t size = pipeline_pnext_size(s->sType);
+        memcpy(&rw->pnext_prefix[used], s, size);
+        *next = &rw->pnext_prefix[used].base;
+        next = (const VkBaseInStructure **)&rw->pnext_prefix[used].base.pNext;
+        used++;
+    }
+    *next = (const VkBaseInStructure *)&rw->copied_lib_ci;
+    *out_a2r_consumed = true;
+    return VK_SUCCESS;
 }
 
 static VkResult rewrite_pipeline(struct device *dev, VkGraphicsPipelineCreateInfo *info, struct pipeline_rewrite *rw,
@@ -737,10 +1397,17 @@ static VkResult rewrite_pipeline(struct device *dev, VkGraphicsPipelineCreateInf
     }
     uint64_t effective_a2r = local_a2r | linked_a2r;
     bool is_library = (pipeline_create_flags(info) & VK_PIPELINE_CREATE_2_LIBRARY_BIT_KHR) != 0;
-    VkResult shader_result = rewrite_shaders(dev, info, rw, effective_a2r, is_library);
+    bool a2r_consumed = false;
+    if (effective_a2r != 0 && stage_index(info, VK_SHADER_STAGE_VERTEX_BIT) < 0) {
+        VkResult link_res = link_time_swap_pre_rast(dev, info, rw, effective_a2r, &a2r_consumed);
+        if (link_res != VK_SUCCESS)
+            return link_res;
+    }
+    VkResult shader_result = rewrite_shaders(dev, info, rw, a2r_consumed ? 0 : effective_a2r, is_library);
     if (shader_result != VK_SUCCESS)
         return shader_result;
-    uint64_t pending_a2r = (is_library && stage_index(info, VK_SHADER_STAGE_VERTEX_BIT) >= 0) ? 0 : effective_a2r;
+    uint64_t pending_a2r =
+        (a2r_consumed || (is_library && stage_index(info, VK_SHADER_STAGE_VERTEX_BIT) >= 0)) ? 0 : effective_a2r;
     if (out_a2r_mask)
         *out_a2r_mask = pending_a2r;
     return VK_SUCCESS;
@@ -750,6 +1417,9 @@ static void undo_rewrite(struct device *dev, struct pipeline_rewrite *rw)
 {
     if (rw->clip_prev)
         rw->clip_prev->pNext = rw->clip_node;
+    if (rw->temp_pre_rast_lib != VK_NULL_HANDLE && dev->DestroyPipeline)
+        dev->DestroyPipeline(dev->handle, rw->temp_pre_rast_lib, NULL);
+    free(rw->copied_libraries);
     for (uint32_t i = 0; i < MAX_STAGES; i++) {
         if (rw->temporary[i] != VK_NULL_HANDLE)
             dev->DestroyShaderModule(dev->handle, rw->temporary[i], NULL);
@@ -792,10 +1462,9 @@ VKAPI_ATTR VkResult VKAPI_CALL CreateGraphicsPipelines(VkDevice device, VkPipeli
     VkResult result = dev->CreateGraphicsPipelines(device, cache, count, copies, allocator, pipelines);
     bool record_failed = false;
     for (uint32_t i = 0; i < count; i++) {
-        undo_rewrite(dev, &rewrites[i]);
         if (!record_failed && pipelines[i] != VK_NULL_HANDLE) {
             if (dev->emulated & (GAP_VERTEX_DIVISOR | GAP_A2R10G10B10_SNORM)) {
-                if (!record_pipeline_library(dev, pipelines[i], &infos[i], rewrites[i].a2r_mask))
+                if (!record_pipeline_library(dev, pipelines[i], &infos[i], &rewrites[i]))
                     record_failed = true;
             }
             if (!record_failed && (dev->emulated & GAP_DEPTH_OP)) {
@@ -803,12 +1472,13 @@ VKAPI_ATTR VkResult VKAPI_CALL CreateGraphicsPipelines(VkDevice device, VkPipeli
                     record_failed = true;
             }
         }
+        undo_rewrite(dev, &rewrites[i]);
     }
     if (record_failed) {
         for (uint32_t i = 0; i < count; i++) {
             if (pipelines[i] != VK_NULL_HANDLE) {
                 pthread_mutex_lock(&dev->lock);
-                free(map_remove(&dev->pipeline_libraries, HANDLE(pipelines[i])));
+                free_pipeline_library_info(map_remove(&dev->pipeline_libraries, HANDLE(pipelines[i])));
                 map_remove(&dev->depth_pipelines, HANDLE(pipelines[i]));
                 pthread_mutex_unlock(&dev->lock);
                 if (dev->DestroyPipeline)

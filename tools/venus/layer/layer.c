@@ -12,7 +12,6 @@
 static pthread_mutex_t global_lock = PTHREAD_MUTEX_INITIALIZER;
 static struct instance *instances;
 static struct device *devices;
-static struct instance *retired_instances = NULL;
 
 void layer_log(const char *format, ...)
 {
@@ -625,12 +624,9 @@ static VKAPI_ATTR VkResult VKAPI_CALL EnumerateDeviceExtensionProperties(VkPhysi
     return n < total ? VK_INCOMPLETE : VK_SUCCESS;
 }
 
-static void reclaim_retired_instances(void);
-
 static VKAPI_ATTR VkResult VKAPI_CALL CreateInstance(const VkInstanceCreateInfo *info,
                                                      const VkAllocationCallbacks *allocator, VkInstance *instance)
 {
-    reclaim_retired_instances();
     VkLayerInstanceCreateInfo *link = (VkLayerInstanceCreateInfo *)info->pNext;
     while (link && !(link->sType == VK_STRUCTURE_TYPE_LOADER_INSTANCE_CREATE_INFO && link->function == VK_LAYER_LINK_INFO))
         link = (VkLayerInstanceCreateInfo *)link->pNext;
@@ -640,9 +636,8 @@ static VKAPI_ATTR VkResult VKAPI_CALL CreateInstance(const VkInstanceCreateInfo 
     link->u.pLayerInfo = link->u.pLayerInfo->pNext;
 
     bool active = wanted();
-    const VkAllocationCallbacks *down_alloc = active ? NULL : allocator;
     PFN_vkCreateInstance create = (PFN_vkCreateInstance)gipa(VK_NULL_HANDLE, "vkCreateInstance");
-    VkResult result = create(info, down_alloc, instance);
+    VkResult result = create(info, allocator, instance);
     if (tracing())
         layer_log("trace: vkCreateInstance for %s (API %u.%u): %d, layer %s", info->pApplicationInfo && info->pApplicationInfo->pApplicationName ?
                   info->pApplicationInfo->pApplicationName : "?", info->pApplicationInfo ? VK_API_VERSION_MAJOR(info->pApplicationInfo->apiVersion) : 0,
@@ -654,14 +649,13 @@ static VKAPI_ATTR VkResult VKAPI_CALL CreateInstance(const VkInstanceCreateInfo 
     if (!inst) {
         PFN_vkDestroyInstance destroy = (PFN_vkDestroyInstance)gipa(*instance, "vkDestroyInstance");
         if (destroy)
-            destroy(*instance, down_alloc);
+            destroy(*instance, allocator);
         *instance = VK_NULL_HANDLE;
         return VK_ERROR_OUT_OF_HOST_MEMORY;
     }
     inst->key = dispatch_key(*instance);
     inst->handle = *instance;
     inst->active = active;
-    inst->null_allocator = active;
     const char *engine = info->pApplicationInfo ? info->pApplicationInfo->pEngineName : NULL;
     inst->zink = engine && strcmp(engine, "mesa zink") == 0;
     inst->gipa = gipa;
@@ -714,90 +708,9 @@ static void finalize_device_host(struct device *dev)
     map_free(&dev->shader_modules);
     map_free(&dev->depth_states);
     map_free(&dev->depth_pipelines);
-    for (uint32_t i = 0; i < dev->pipeline_libraries.capacity; i++)
-        free(dev->pipeline_libraries.values[i]);
-    map_free(&dev->pipeline_libraries);
+    pipeline_library_destroy_all(dev);
     pthread_mutex_destroy(&dev->lock);
     free(dev);
-}
-
-static void retire_device(struct device *dev)
-{
-    pthread_mutex_lock(&global_lock);
-    dev->retired_next = dev->inst->retired_devices;
-    dev->inst->retired_devices = dev;
-    pthread_mutex_unlock(&global_lock);
-}
-
-static bool reclaim_instance_devices(struct instance *inst)
-{
-    pthread_mutex_lock(&global_lock);
-    struct device *list = inst->retired_devices;
-    inst->retired_devices = NULL;
-    pthread_mutex_unlock(&global_lock);
-
-    struct device *still_pending = NULL;
-    struct device *still_pending_tail = NULL;
-    while (list) {
-        struct device *dev = list;
-        list = dev->retired_next;
-        dev->retired_next = NULL;
-
-        if (null_resources_destroy(dev)) {
-            if (dev->DestroyDevice)
-                dev->DestroyDevice(dev->handle, NULL);
-            finalize_device_host(dev);
-        } else {
-            dev->retired_next = still_pending;
-            if (!still_pending_tail)
-                still_pending_tail = dev;
-            still_pending = dev;
-        }
-    }
-
-    pthread_mutex_lock(&global_lock);
-    if (still_pending) {
-        still_pending_tail->retired_next = inst->retired_devices;
-        inst->retired_devices = still_pending;
-    }
-    bool empty = (inst->retired_devices == NULL);
-    pthread_mutex_unlock(&global_lock);
-    return empty;
-}
-
-static void reclaim_retired_instances(void)
-{
-    pthread_mutex_lock(&global_lock);
-    struct instance *list = retired_instances;
-    retired_instances = NULL;
-    pthread_mutex_unlock(&global_lock);
-
-    struct instance *still_pending = NULL;
-    struct instance *still_pending_tail = NULL;
-    while (list) {
-        struct instance *inst = list;
-        list = inst->retired_next;
-        inst->retired_next = NULL;
-
-        if (reclaim_instance_devices(inst)) {
-            if (inst->DestroyInstance)
-                inst->DestroyInstance(inst->handle, NULL);
-            pthread_mutex_destroy(&inst->lock);
-            free(inst);
-        } else {
-            inst->retired_next = still_pending;
-            if (!still_pending_tail)
-                still_pending_tail = inst;
-            still_pending = inst;
-        }
-    }
-
-    if (still_pending) {
-        pthread_mutex_lock(&global_lock);
-        still_pending_tail->retired_next = retired_instances;
-        retired_instances = still_pending;
-        pthread_mutex_unlock(&global_lock);
-    }
 }
 
 static VKAPI_ATTR void VKAPI_CALL DestroyInstance(VkInstance instance, const VkAllocationCallbacks *allocator)
@@ -815,17 +728,10 @@ static VKAPI_ATTR void VKAPI_CALL DestroyInstance(VkInstance instance, const VkA
     pthread_mutex_unlock(&global_lock);
     if (!inst)
         return;
-    if (reclaim_instance_devices(inst)) {
-        if (inst->DestroyInstance)
-            inst->DestroyInstance(instance, inst->null_allocator ? NULL : allocator);
-        pthread_mutex_destroy(&inst->lock);
-        free(inst);
-    } else {
-        pthread_mutex_lock(&global_lock);
-        inst->retired_next = retired_instances;
-        retired_instances = inst;
-        pthread_mutex_unlock(&global_lock);
-    }
+    if (inst->DestroyInstance)
+        inst->DestroyInstance(instance, allocator);
+    pthread_mutex_destroy(&inst->lock);
+    free(inst);
 }
 
 static VKAPI_ATTR VkResult VKAPI_CALL CreateDevice(VkPhysicalDevice physical_device, const VkDeviceCreateInfo *info,
@@ -849,7 +755,6 @@ static VKAPI_ATTR VkResult VKAPI_CALL CreateDevice(VkPhysicalDevice physical_dev
     link->u.pLayerInfo = link->u.pLayerInfo->pNext;
 
     struct instance *inst = instance_from_handle(physical_device);
-    reclaim_instance_devices(inst);
     PFN_vkCreateDevice create = (PFN_vkCreateDevice)gipa(inst->handle, "vkCreateDevice");
     uint32_t gaps = inst->active ? physical_device_gaps(inst, physical_device) : 0;
 
@@ -921,9 +826,7 @@ static VKAPI_ATTR VkResult VKAPI_CALL CreateDevice(VkPhysicalDevice physical_dev
     struct unlinked dropped[8];
     uint32_t dropped_count = unlink_types(&copy, foreign, foreign_types(gaps, foreign), dropped, 8);
 
-    bool null_alloc = (requested & GAP_NULL_DESCRIPTOR) != 0;
-    const VkAllocationCallbacks *down_alloc = null_alloc ? NULL : allocator;
-    VkResult result = create(physical_device, &copy, down_alloc, device);
+    VkResult result = create(physical_device, &copy, allocator, device);
 
     relink(dropped, dropped_count);
     free(names);
@@ -938,7 +841,7 @@ static VKAPI_ATTR VkResult VKAPI_CALL CreateDevice(VkPhysicalDevice physical_dev
     if (!dev) {
         PFN_vkDestroyDevice destroy = (PFN_vkDestroyDevice)gdpa(*device, "vkDestroyDevice");
         if (destroy)
-            destroy(*device, down_alloc);
+            destroy(*device, allocator);
         *device = VK_NULL_HANDLE;
         return VK_ERROR_OUT_OF_HOST_MEMORY;
     }
@@ -946,8 +849,6 @@ static VKAPI_ATTR VkResult VKAPI_CALL CreateDevice(VkPhysicalDevice physical_dev
     dev->handle = *device;
     dev->gdpa = gdpa;
     dev->set_device_loader_data = set_device_loader_data;
-    dev->inst = inst;
-    dev->null_allocator = null_alloc;
     dev->emulated = requested | (gaps ? GAP_DEPTH_OP : 0) | (gaps & GAP_A2R10G10B10_SNORM);
     pthread_mutex_init(&dev->lock, NULL);
 #define LOAD(name) \
@@ -969,7 +870,7 @@ static VKAPI_ATTR VkResult VKAPI_CALL CreateDevice(VkPhysicalDevice physical_dev
                 free(dev);
                 PFN_vkDestroyDevice destroy = (PFN_vkDestroyDevice)gdpa(*device, "vkDestroyDevice");
                 if (destroy)
-                    destroy(*device, down_alloc);
+                    destroy(*device, allocator);
                 *device = VK_NULL_HANDLE;
                 return VK_ERROR_OUT_OF_HOST_MEMORY;
             }
@@ -1001,7 +902,7 @@ static VKAPI_ATTR VkResult VKAPI_CALL CreateDevice(VkPhysicalDevice physical_dev
                 free(dev);
                 PFN_vkDestroyDevice destroy = (PFN_vkDestroyDevice)gdpa(*device, "vkDestroyDevice");
                 if (destroy)
-                    destroy(*device, down_alloc);
+                    destroy(*device, allocator);
                 *device = VK_NULL_HANDLE;
                 return VK_ERROR_OUT_OF_HOST_MEMORY;
             }
@@ -1031,7 +932,7 @@ static VKAPI_ATTR VkResult VKAPI_CALL CreateDevice(VkPhysicalDevice physical_dev
                         free(dev);
                         PFN_vkDestroyDevice destroy = (PFN_vkDestroyDevice)gdpa(*device, "vkDestroyDevice");
                         if (destroy)
-                            destroy(*device, down_alloc);
+                            destroy(*device, allocator);
                         *device = VK_NULL_HANDLE;
                         return VK_ERROR_OUT_OF_HOST_MEMORY;
                     }
@@ -1046,7 +947,7 @@ static VKAPI_ATTR VkResult VKAPI_CALL CreateDevice(VkPhysicalDevice physical_dev
                         free(dev);
                         PFN_vkDestroyDevice destroy = (PFN_vkDestroyDevice)gdpa(*device, "vkDestroyDevice");
                         if (destroy)
-                            destroy(*device, down_alloc);
+                            destroy(*device, allocator);
                         *device = VK_NULL_HANDLE;
                         return VK_ERROR_OUT_OF_HOST_MEMORY;
                     }
@@ -1090,13 +991,10 @@ static VKAPI_ATTR VkResult VKAPI_CALL CreateDevice(VkPhysicalDevice physical_dev
         free(null_queues);
         free(families);
         if (null_res != VK_SUCCESS) {
-            if (null_resources_destroy(dev)) {
-                if (dev->DestroyDevice)
-                    dev->DestroyDevice(*device, down_alloc);
-                finalize_device_host(dev);
-            } else {
-                retire_device(dev);
-            }
+            bool safe_to_destroy = null_resources_destroy(dev);
+            if (safe_to_destroy && dev->DestroyDevice)
+                dev->DestroyDevice(*device, allocator);
+            finalize_device_host(dev);
             *device = VK_NULL_HANDLE;
             return null_res;
         }
@@ -1151,18 +1049,11 @@ static VKAPI_ATTR void VKAPI_CALL DestroyDevice(VkDevice device, const VkAllocat
     pthread_mutex_unlock(&global_lock);
     if (!dev)
         return;
-    struct instance *inst = dev->inst;
-    const VkAllocationCallbacks *down_alloc = dev->null_allocator ? NULL : allocator;
     bc_destroy_device(dev);
-    if (null_resources_destroy(dev)) {
-        if (dev->DestroyDevice)
-            dev->DestroyDevice(device, down_alloc);
-        finalize_device_host(dev);
-    } else {
-        retire_device(dev);
-    }
-    if (inst)
-        reclaim_instance_devices(inst);
+    bool safe_to_destroy = null_resources_destroy(dev);
+    if (safe_to_destroy && dev->DestroyDevice)
+        dev->DestroyDevice(device, allocator);
+    finalize_device_host(dev);
 }
 
 struct hook {

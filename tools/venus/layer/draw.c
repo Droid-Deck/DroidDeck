@@ -11,6 +11,7 @@
  * - depthCompareOp with the depth test off (GAP_DEPTH_OP): the driver is given ALWAYS while a
  *   command buffer has the test off, and the application's op again once it turns the test on.
  */
+#include <sched.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -568,6 +569,25 @@ static bool confirm_null_pending(struct device *dev)
         if (dr == VK_SUCCESS || dr == VK_ERROR_DEVICE_LOST)
             all_confirmed = true;
     }
+    if (!all_confirmed && dev->GetFenceStatus) {
+        for (uint32_t attempt = 0; attempt < 64; attempt++) {
+            bool polled_all = true;
+            for (uint32_t i = 0; i < dev->null_pending_fence_count; i++) {
+                if (dev->null_pending_fences[i] == VK_NULL_HANDLE)
+                    continue;
+                VkResult fr = dev->GetFenceStatus(dev->handle, dev->null_pending_fences[i]);
+                if (fr != VK_SUCCESS && fr != VK_ERROR_DEVICE_LOST) {
+                    polled_all = false;
+                    break;
+                }
+            }
+            if (polled_all) {
+                all_confirmed = true;
+                break;
+            }
+            sched_yield();
+        }
+    }
     return all_confirmed;
 }
 
@@ -622,29 +642,36 @@ bool null_resources_destroy(struct device *dev)
         dev->null_buffer_memory = VK_NULL_HANDLE;
     }
     bool destroy_pending = confirm_null_pending(dev);
-    if (!destroy_pending) {
-        if (!dev->null_pending_logged) {
-            layer_log("nullDescriptor: skipping destruction of unconfirmed in-flight init resources");
-            dev->null_pending_logged = true;
+    if (destroy_pending) {
+        if (dev->DestroySemaphore) {
+            for (uint32_t i = 0; i < dev->null_pending_sem_count; i++) {
+                if (dev->null_pending_sems[i] != VK_NULL_HANDLE)
+                    dev->DestroySemaphore(dev->handle, dev->null_pending_sems[i], NULL);
+            }
         }
-        return false;
-    }
-    if (dev->DestroySemaphore) {
-        for (uint32_t i = 0; i < dev->null_pending_sem_count; i++) {
-            if (dev->null_pending_sems[i] != VK_NULL_HANDLE)
-                dev->DestroySemaphore(dev->handle, dev->null_pending_sems[i], NULL);
+        if (dev->DestroyFence) {
+            for (uint32_t i = 0; i < dev->null_pending_fence_count; i++) {
+                if (dev->null_pending_fences[i] != VK_NULL_HANDLE)
+                    dev->DestroyFence(dev->handle, dev->null_pending_fences[i], NULL);
+            }
         }
-    }
-    if (dev->DestroyFence) {
-        for (uint32_t i = 0; i < dev->null_pending_fence_count; i++) {
-            if (dev->null_pending_fences[i] != VK_NULL_HANDLE)
-                dev->DestroyFence(dev->handle, dev->null_pending_fences[i], NULL);
+        if (dev->null_pending_pool) {
+            if (dev->DestroyCommandPool)
+                dev->DestroyCommandPool(dev->handle, dev->null_pending_pool, NULL);
+            dev->null_pending_pool = VK_NULL_HANDLE;
         }
-    }
-    if (dev->null_pending_pool) {
-        if (dev->DestroyCommandPool)
-            dev->DestroyCommandPool(dev->handle, dev->null_pending_pool, NULL);
-        dev->null_pending_pool = VK_NULL_HANDLE;
+        if (dev->null_image) {
+            if (dev->DestroyImage)
+                dev->DestroyImage(dev->handle, dev->null_image, NULL);
+            dev->null_image = VK_NULL_HANDLE;
+        }
+        if (dev->null_image_memory) {
+            if (dev->FreeMemory)
+                dev->FreeMemory(dev->handle, dev->null_image_memory, NULL);
+            dev->null_image_memory = VK_NULL_HANDLE;
+        }
+    } else {
+        layer_log("nullDescriptor: leaving unconfirmed in-flight init GPU resources alive; skipping premature destruction");
     }
     free(dev->null_pending_sems);
     free(dev->null_pending_fences);
@@ -655,17 +682,7 @@ bool null_resources_destroy(struct device *dev)
     dev->null_pending_sem_count = 0;
     dev->null_pending_fence_count = 0;
     dev->null_pending = false;
-    if (dev->null_image) {
-        if (dev->DestroyImage)
-            dev->DestroyImage(dev->handle, dev->null_image, NULL);
-        dev->null_image = VK_NULL_HANDLE;
-    }
-    if (dev->null_image_memory) {
-        if (dev->FreeMemory)
-            dev->FreeMemory(dev->handle, dev->null_image_memory, NULL);
-        dev->null_image_memory = VK_NULL_HANDLE;
-    }
-    return true;
+    return destroy_pending;
 }
 
 static bool is_buffer_type(VkDescriptorType t)

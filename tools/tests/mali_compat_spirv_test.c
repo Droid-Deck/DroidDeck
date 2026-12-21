@@ -285,6 +285,13 @@ void *map_remove(struct handle_map *map, uint64_t key)
     return NULL;
 }
 
+void map_free(struct handle_map *map)
+{
+    free(map->keys);
+    free(map->values);
+    *map = (struct handle_map){0};
+}
+
 bool depth_pipeline_record(struct device *dev, VkPipeline pipeline, const VkGraphicsPipelineCreateInfo *info)
 {
     return true;
@@ -1130,6 +1137,86 @@ int main(int argc, char **argv)
     check(spirv_swap_vertex_rb(rb_vert_vec4_array, sizeof(rb_vert_vec4_array) / sizeof(uint32_t), 1ull << 2, &rb_out) ==
               SPIRV_RB_NONE,
           "vec4[2] array Vertex input at Location 0 returns SPIRV_RB_NONE for Location 2");
+
+    /* Major #29: literal OpVectorShuffle selector matching Input var ID 6 is NOT treated as an ID use. */
+    static const uint32_t rb_vert_shuffle_lit6[] = {
+        SpvMagicNumber, 0x00010300, 0, 14, 0,
+        (2u << 16) | SpvOpCapability, SpvCapabilityShader,
+        (3u << 16) | SpvOpMemoryModel, SpvAddressingModelLogical, SpvMemoryModelGLSL450,
+        (7u << 16) | SpvOpEntryPoint, SpvExecutionModelVertex, 1, 0x6e69616d, 0, 6, 7,
+        (4u << 16) | SpvOpDecorate, 6, SpvDecorationLocation, 0,
+        (4u << 16) | SpvOpDecorate, 7, SpvDecorationLocation, 0,
+        (2u << 16) | SpvOpTypeVoid, 2,
+        (3u << 16) | SpvOpTypeFloat, 3, 32,
+        (4u << 16) | SpvOpTypeVector, 4, 3, 4,
+        (4u << 16) | SpvOpTypePointer, 5, SpvStorageClassInput, 4,
+        (4u << 16) | SpvOpTypePointer, 8, SpvStorageClassOutput, 4,
+        (4u << 16) | SpvOpVariable, 5, 6, SpvStorageClassInput,
+        (4u << 16) | SpvOpVariable, 8, 7, SpvStorageClassOutput,
+        (3u << 16) | SpvOpTypeFunction, 9, 2,
+        (5u << 16) | SpvOpFunction, 2, 1, 0, 9,
+        (2u << 16) | SpvOpLabel, 10,
+        (4u << 16) | SpvOpLoad, 4, 11, 6,
+        (9u << 16) | SpvOpVectorShuffle, 4, 12, 11, 11, 6, 1, 2, 3,
+        (3u << 16) | SpvOpStore, 7, 12,
+        (1u << 16) | SpvOpReturn,
+        (1u << 16) | SpvOpFunctionEnd,
+    };
+    check(spirv_swap_vertex_rb(rb_vert_shuffle_lit6, sizeof(rb_vert_shuffle_lit6) / sizeof(uint32_t), 1ull << 0,
+                               &rb_out) == SPIRV_RB_REWRITTEN,
+          "OpVectorShuffle with literal selector 6 matching Input var ID 6 returns SPIRV_RB_REWRITTEN");
+    if (rb_out.words) {
+        bool saw_rb_shuffle = false, saw_orig_lit6 = false;
+        for (size_t i = 5; i < rb_out.count; i += LENGTH(rb_out.words[i])) {
+            if (OPCODE(rb_out.words[i]) == SpvOpVectorShuffle && LENGTH(rb_out.words[i]) == 9) {
+                if (rb_out.words[i + 5] == 2 && rb_out.words[i + 6] == 1 &&
+                    rb_out.words[i + 7] == 0 && rb_out.words[i + 8] == 3)
+                    saw_rb_shuffle = true;
+                if (rb_out.words[i + 2] == 12 && rb_out.words[i + 5] == 6 &&
+                    rb_out.words[i + 6] == 1 && rb_out.words[i + 7] == 2 && rb_out.words[i + 8] == 3)
+                    saw_orig_lit6 = true;
+            }
+        }
+        check(saw_rb_shuffle && saw_orig_lit6,
+              "rewritten module keeps original OpVectorShuffle literal selector 6 alongside R/B shuffle");
+        free(rb_out.words);
+        rb_out = (struct spirv_code){0};
+    }
+
+    /* Function-local OpVariable literal SpvStorageClassFunction (7) matching Input var ID 7 is ignored. */
+    static const uint32_t rb_vert_func_var_lit7[] = {
+        SpvMagicNumber, 0x00010300, 0, 14, 0,
+        (2u << 16) | SpvOpCapability, SpvCapabilityShader,
+        (3u << 16) | SpvOpMemoryModel, SpvAddressingModelLogical, SpvMemoryModelGLSL450,
+        (7u << 16) | SpvOpEntryPoint, SpvExecutionModelVertex, 1, 0x6e69616d, 0, 7, 8,
+        (4u << 16) | SpvOpDecorate, 7, SpvDecorationLocation, 0,
+        (4u << 16) | SpvOpDecorate, 8, SpvDecorationLocation, 0,
+        (2u << 16) | SpvOpTypeVoid, 2,
+        (3u << 16) | SpvOpTypeFloat, 3, 32,
+        (4u << 16) | SpvOpTypeVector, 4, 3, 4,
+        (4u << 16) | SpvOpTypePointer, 5, SpvStorageClassInput, 4,
+        (4u << 16) | SpvOpTypePointer, 6, SpvStorageClassFunction, 3,
+        (4u << 16) | SpvOpTypePointer, 9, SpvStorageClassOutput, 4,
+        (4u << 16) | SpvOpVariable, 5, 7, SpvStorageClassInput,
+        (4u << 16) | SpvOpVariable, 9, 8, SpvStorageClassOutput,
+        (3u << 16) | SpvOpTypeFunction, 10, 2,
+        (5u << 16) | SpvOpFunction, 2, 1, 0, 10,
+        (2u << 16) | SpvOpLabel, 11,
+        (4u << 16) | SpvOpVariable, 6, 12, SpvStorageClassFunction,
+        (4u << 16) | SpvOpLoad, 4, 13, 7,
+        (3u << 16) | SpvOpStore, 8, 13,
+        (1u << 16) | SpvOpReturn,
+        (1u << 16) | SpvOpFunctionEnd,
+    };
+    check(spirv_swap_vertex_rb(rb_vert_func_var_lit7, sizeof(rb_vert_func_var_lit7) / sizeof(uint32_t), 1ull << 0,
+                               &rb_out) == SPIRV_RB_REWRITTEN,
+          "OpVariable with literal SpvStorageClassFunction (7) matching Input var ID 7 returns SPIRV_RB_REWRITTEN");
+    if (rb_out.words) {
+        check(count_opcodes(rb_out.words, rb_out.count, SpvOpVectorShuffle) == 1,
+              "OpVariable Function literal test emits one VectorShuffle");
+        free(rb_out.words);
+        rb_out = (struct spirv_code){0};
+    }
 
     if (failures)
         printf("%d check(s) failed\n", failures);

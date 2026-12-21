@@ -1090,6 +1090,102 @@ static uint32_t image_operands_at(uint32_t op)
     }
 }
 
+static bool instr_uses_id_operand(const uint32_t *ins, uint32_t target_id)
+{
+    uint32_t wc = LENGTH(ins[0]);
+    uint32_t op = OPCODE(ins[0]);
+
+    switch (op) {
+    case SpvOpLoad:
+    case SpvOpCompositeExtract:
+    case SpvOpArrayLength:
+    case SpvOpGenericCastToPtrExplicit:
+        return wc > 3 && ins[3] == target_id;
+    case SpvOpVariable:
+    case SpvOpFunction:
+        return wc > 4 && ins[4] == target_id;
+    case SpvOpStore:
+    case SpvOpCopyMemory:
+    case SpvOpLoopMerge:
+    case SpvOpSwitch:
+        return (wc > 1 && ins[1] == target_id) || (wc > 2 && ins[2] == target_id);
+    case SpvOpVectorShuffle:
+    case SpvOpCompositeInsert:
+    case SpvOpSDot:
+    case SpvOpUDot:
+    case SpvOpSUDot:
+        return (wc > 3 && ins[3] == target_id) || (wc > 4 && ins[4] == target_id);
+    case SpvOpExtInst:
+    case SpvOpExtInstWithForwardRefsKHR:
+    case SpvOpGroupIAdd:
+    case SpvOpGroupFAdd:
+    case SpvOpGroupFMin:
+    case SpvOpGroupUMin:
+    case SpvOpGroupSMin:
+    case SpvOpGroupFMax:
+    case SpvOpGroupUMax:
+    case SpvOpGroupSMax:
+    case SpvOpGroupIMulKHR:
+    case SpvOpGroupFMulKHR:
+    case SpvOpGroupBitwiseAndKHR:
+    case SpvOpGroupBitwiseOrKHR:
+    case SpvOpGroupBitwiseXorKHR:
+    case SpvOpGroupLogicalAndKHR:
+    case SpvOpGroupLogicalOrKHR:
+    case SpvOpGroupLogicalXorKHR:
+    case SpvOpGroupNonUniformBallotBitCount:
+    case SpvOpGroupNonUniformIAdd:
+    case SpvOpGroupNonUniformFAdd:
+    case SpvOpGroupNonUniformIMul:
+    case SpvOpGroupNonUniformFMul:
+    case SpvOpGroupNonUniformSMin:
+    case SpvOpGroupNonUniformUMin:
+    case SpvOpGroupNonUniformFMin:
+    case SpvOpGroupNonUniformSMax:
+    case SpvOpGroupNonUniformUMax:
+    case SpvOpGroupNonUniformFMax:
+    case SpvOpGroupNonUniformBitwiseAnd:
+    case SpvOpGroupNonUniformBitwiseOr:
+    case SpvOpGroupNonUniformBitwiseXor:
+    case SpvOpGroupNonUniformLogicalAnd:
+    case SpvOpGroupNonUniformLogicalOr:
+    case SpvOpGroupNonUniformLogicalXor:
+        if (wc > 3 && ins[3] == target_id)
+            return true;
+        for (uint32_t k = 5; k < wc; k++) {
+            if (ins[k] == target_id)
+                return true;
+        }
+        return false;
+    case SpvOpCopyMemorySized:
+    case SpvOpBranchConditional:
+        return (wc > 1 && ins[1] == target_id) || (wc > 2 && ins[2] == target_id) ||
+               (wc > 3 && ins[3] == target_id);
+    case SpvOpSDotAccSat:
+    case SpvOpUDotAccSat:
+    case SpvOpSUDotAccSat:
+        return (wc > 3 && ins[3] == target_id) || (wc > 4 && ins[4] == target_id) ||
+               (wc > 5 && ins[5] == target_id);
+    case SpvOpSelectionMerge:
+    case SpvOpLifetimeStart:
+    case SpvOpLifetimeStop:
+        return wc > 1 && ins[1] == target_id;
+    case SpvOpLine:
+    case SpvOpNoLine:
+        return false;
+    default: {
+        uint32_t mask_idx = image_operands_at(op);
+        for (uint32_t k = 1; k < wc; k++) {
+            if (k == mask_idx)
+                continue;
+            if (ins[k] == target_id)
+                return true;
+        }
+        return false;
+    }
+    }
+}
+
 static uint32_t memory_access_words(uint32_t mask)
 {
     uint32_t words = 1;
@@ -1491,11 +1587,9 @@ bool spirv_fix_component_inputs(const uint32_t *words, size_t count, struct spir
         uint32_t wc = LENGTH(m.w[i]);
         if (op == SpvOpLoad && wc >= 4)
             continue;
-        for (uint32_t k = 1; k < wc; k++) {
-            for (uint32_t v = 0; v < n_inputs; v++) {
-                if (inputs[v].valid && m.w[i + k] == inputs[v].var_id)
-                    inputs[v].valid = false;
-            }
+        for (uint32_t v = 0; v < n_inputs; v++) {
+            if (inputs[v].valid && instr_uses_id_operand(&m.w[i], inputs[v].var_id))
+                inputs[v].valid = false;
         }
     }
 
@@ -1794,15 +1888,12 @@ enum spirv_rb_result spirv_swap_vertex_rb(const uint32_t *words, size_t count, u
                 if (m.w[i + 3] == inputs[v].var_id)
                     has_load[v] = true;
             }
+            continue;
         }
-        for (uint32_t k = 1; k < wc; k++) {
-            if (op == SpvOpLoad && wc >= 4 && k == 3)
-                continue;
-            for (uint32_t v = 0; v < n_inputs; v++) {
-                if (m.w[i + k] == inputs[v].var_id) {
-                    unload(&m);
-                    return SPIRV_RB_UNSUPPORTED;
-                }
+        for (uint32_t v = 0; v < n_inputs; v++) {
+            if (instr_uses_id_operand(&m.w[i], inputs[v].var_id)) {
+                unload(&m);
+                return SPIRV_RB_UNSUPPORTED;
             }
         }
     }
