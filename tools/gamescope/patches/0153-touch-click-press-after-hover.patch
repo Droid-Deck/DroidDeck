@@ -1,7 +1,7 @@
 diff --git a/src/wlserver.cpp b/src/wlserver.cpp
 --- a/src/wlserver.cpp
 +++ b/src/wlserver.cpp
-@@ -3315,6 +3315,160 @@ static bool touch_click_lift( TouchClickState &state, int nTouchId )
+@@ -3315,6 +3315,164 @@ static bool touch_click_lift( TouchClickState &state, int nTouchId )
  	return !bTracked && state.nOwner < 0;
  }
  
@@ -131,6 +131,7 @@ diff --git a/src/wlserver.cpp b/src/wlserver.cpp
 +			else if ( eStep == TouchClickStep::Release )
 +			{
 +				touch_click_release_held( uTime );
++				wlserver_drag_anchor_release();
 +			}
 +			bump_input_counter();
 +			return 0;
@@ -156,13 +157,16 @@ diff --git a/src/wlserver.cpp b/src/wlserver.cpp
 +		eStep = touch_click_tap_fire( s_TouchTap, ulNow, &ulDelay );
 +	}
 +	if ( eStep == TouchClickStep::Release )
++	{
 +		touch_click_release_held( uTime );
++		wlserver_drag_anchor_release();
++	}
 +}
 +
  void wlserver_touchmotion( double x, double y, int touch_id, uint32_t time, bool bAlwaysWarpCursor, gamescope::IBackendConnector* connector )
  {
  	assert( wlserver_is_lock_held() );
-@@ -3372,6 +3526,9 @@ void wlserver_touchmotion( double x, double y, int touch_id, uint32_t time, bool
+@@ -3372,6 +3530,9 @@ void wlserver_touchmotion( double x, double y, int touch_id, uint32_t time, bool
  		{
  			g_bPendingTouchMovement = true;
  
@@ -172,7 +176,7 @@ diff --git a/src/wlserver.cpp b/src/wlserver.cpp
  			wlserver_mousewarp( tx, ty, time, false, !bAlwaysWarpCursor );
  		}
  	}
-@@ -3426,18 +3583,30 @@ void wlserver_touchdown( double x, double y, int touch_id, uint32_t time, gamesc
+@@ -3426,18 +3587,30 @@ void wlserver_touchdown( double x, double y, int touch_id, uint32_t time, gamesc
  		{
  			g_bPendingTouchMovement = true;
  
@@ -205,7 +209,7 @@ diff --git a/src/wlserver.cpp b/src/wlserver.cpp
  			}
  		}
  	}
-@@ -3450,28 +3619,12 @@ void wlserver_touchup( int touch_id, uint32_t time )
+@@ -3450,28 +3623,12 @@ void wlserver_touchup( int touch_id, uint32_t time )
  	assert( wlserver_is_lock_held() );
  
  	// Release whatever the touch pressed even if its surface is gone, or the seat keeps the button down.

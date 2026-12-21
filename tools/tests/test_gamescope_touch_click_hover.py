@@ -94,6 +94,13 @@ class GamescopeTouchClickHoverTest(unittest.TestCase):
         self.assertEqual(1, added.count("touch_click_tap_motion( s_TouchTap, time, tx, ty )"))
         self.assertIn("if ( bClickTouch && !touch_click_tap_up( s_TouchTap, time, get_time_in_nanos(), &ulDelay ) )", added)
 
+    def test_every_deferred_release_also_releases_the_drag_anchor(self):
+        added = added_source(PATCH)
+        deferred = added.split("touch_click_release_held( uTime );")[1:]
+        self.assertEqual(2, len(deferred))
+        for after in deferred:
+            self.assertTrue(after.lstrip().startswith("wlserver_drag_anchor_release();"))
+
 
 if __name__ == "__main__":
     unittest.main()
