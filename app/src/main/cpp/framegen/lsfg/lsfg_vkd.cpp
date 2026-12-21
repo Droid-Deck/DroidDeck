@@ -64,6 +64,7 @@ bool lsfgVkdInit(const VkTable& table) {
     vkd.GetPhysicalDeviceImageFormatProperties = table.GetPhysicalDeviceImageFormatProperties;
     vkd.GetImageSubresourceLayout = table.GetImageSubresourceLayout;
     vkd.GetMemoryFdPropertiesKHR = table.GetMemoryFdPropertiesKHR;
+    vkd.CmdClearColorImage = table.CmdClearColorImage;
 
     g_ready = ok;
     return ok;

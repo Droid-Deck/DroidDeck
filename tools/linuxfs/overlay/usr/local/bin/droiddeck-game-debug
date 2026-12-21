@@ -30,14 +30,32 @@ def game_debug_channels(*values):
             key = (match[1] or "", match[3])
             selectors.pop(key, None)
             selectors[key] = part
-    for channel in GAME_DEBUG_CHANNELS:
-        key = ("", channel)
-        selectors.pop(key, None)
-        selectors[key] = "+" + channel
-    formatted = ",".join(selectors.values())
-    if len(formatted) > 8192:
-        formatted = ",".join("+" + channel for channel in GAME_DEBUG_CHANNELS)
-    return formatted
+    required = {("", channel): "+" + channel for channel in GAME_DEBUG_CHANNELS}
+
+    def render(chosen):
+        merged = {key: value for key, value in chosen.items() if key not in required}
+        merged.update(required)
+        return ",".join(merged.values())
+
+    defaults = {("", "all"): "-all", ("err", "all"): "err+all"}
+
+    def trim(chosen, keep):
+        length = len(render(chosen))
+        trimmed = dict(chosen)
+        for key, value in chosen.items():
+            if length <= 8192:
+                break
+            if key in required or key in keep:
+                continue
+            del trimmed[key]
+            length -= len(value) + 1
+        return trimmed, length
+
+    if not any(channel == "all" for _, channel in selectors):
+        trimmed, _ = trim({**defaults, **selectors}, defaults)
+        return render(trimmed)
+    trimmed, length = trim(selectors, {key for key in selectors if key[1] == "all"})
+    return render(trimmed) if length <= 8192 else render(defaults)
 
 
 def load_config():
