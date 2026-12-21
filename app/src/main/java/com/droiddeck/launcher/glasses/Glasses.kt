@@ -174,7 +174,8 @@ object Glasses {
     private var vrNativeDof: NativeRestore? = null
     private var trackingChoice = 0L
     private data class PendingDisplay(val code: Int, val forVr: Boolean, val manual: Boolean,
-        val ownerKey: String? = null, val inherited: Boolean = false, val onApplied: () -> Unit)
+        val ownerKey: String? = null, val inherited: Boolean = false,
+        val readbackExhausted: Boolean = false, val onApplied: () -> Unit)
     private var pendingDisplay: PendingDisplay? = null
     private class VrDisplayRequest(val generation: Long, val deadline: Long) {
         var owner: String? = null
@@ -460,7 +461,16 @@ object Glasses {
     private fun stopVrDisplay(): Boolean {
         vrDisplayRequest = null
         if (pendingDisplay?.forVr == true) pendingDisplay = null
-        return modeState.stopVr() && pendingDisplay?.manual != true
+        return modeState.stopVr() && !manualBlocksRestore()
+    }
+
+    private fun manualBlocksRestore(): Boolean {
+        val pending = pendingDisplay?.takeIf { it.manual } ?: return false
+        if (!pending.inherited && pending.readbackExhausted && _state.value.viture?.nativeMode == 1) {
+            // A late Stop gets one fresh read before overriding an unconfirmed choice on this link.
+            (link as? VitureDeviceLink)?.let { reconcileNativeDisplay(it, pending, retries = 0) }
+        }
+        return true
     }
 
     fun setBrightness(level: Int) = post {
@@ -581,6 +591,11 @@ object Glasses {
                     reconcileNativeDisplay(sdk, pending, retries - 1)
                 }
             }, 300)
+        } else if (actual == null && pending.manual && pendingDisplay === pending) {
+            if (modeState.restorePending) {
+                pendingDisplay = null
+                resumePendingRestore()
+            } else pendingDisplay = pending.copy(readbackExhausted = true)
         }
     }
 
@@ -1775,7 +1790,7 @@ object Glasses {
         val m = model ?: return
         if (!s.canControl || !s.supportsDisplayModeControl) return
         if (modeState.restorePending) {
-            if (pendingDisplay?.manual == true) return
+            if (manualBlocksRestore()) return
             sendMode(false)
             return
         }

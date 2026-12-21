@@ -1212,6 +1212,39 @@ class GlassesVitureControlsTest {
         assertFalse(state.value.sbs)
     }
 
+    @Test fun unreadableManualSelectionDoesNotBlockAnOwedRestoreForever() {
+        stopWithUnconfirmedManualChoice()
+        device.displayResult = 0
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(1))
+        assertEquals(listOf(0x37, 0x3d, 0x33), device.controls.map { it.second.toInt() })
+        assertFalse(state.value.sbs)
+        assertNull(field("pendingDisplay").get(null))
+    }
+
+    private fun stopAfterManualReadbacksExpire(display: Int) {
+        startUnconfirmedVrStereo()
+        device.displayResult = VitureSdk.NATIVE_DISPLAY_UNCONFIRMED
+        device.nativeDisplay = -7
+        Glasses.setVitureDisplayMode(0x3d)
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(1))
+        assertEquals(2, device.controls.size)
+        device.displayResult = 0
+        device.nativeDisplay = display
+        Glasses.setVrActive(false)
+        shadowOf(Looper.getMainLooper()).idle()
+    }
+
+    @Test fun lateStopRestoresWhenManualReadbackIsStillUnavailable() {
+        stopAfterManualReadbacksExpire(-7)
+        assertEquals(listOf(0x37, 0x3d, 0x33), device.controls.map { it.second.toInt() })
+    }
+
+    @Test fun lateStopPreservesANewlyConfirmedManualChoice() {
+        stopAfterManualReadbacksExpire(0x3d)
+        assertEquals(listOf(0x37, 0x3d), device.controls.map { it.second.toInt() })
+        assertTrue(state.value.viture!!.displaySelected)
+    }
+
     private fun reopenWithDisplay(serial: String?, display: Int, sdkIdentity: String? = null) {
         Glasses::class.java.getDeclaredMethod("closeLink").apply { isAccessible = true }.invoke(Glasses)
         device = RecordingDevice().apply { nativeDisplay = display; displayIdentity = sdkIdentity }
