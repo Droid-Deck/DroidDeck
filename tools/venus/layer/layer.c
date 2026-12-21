@@ -93,6 +93,7 @@ static bool map_grow(struct handle_map *map)
     uint32_t next_cap = map->capacity ? map->capacity * 2 : 64;
     struct handle_map bigger = {
         .capacity = next_cap,
+        .reserved = map->reserved,
         .keys = calloc(next_cap, sizeof(*map->keys)),
         .values = calloc(next_cap, sizeof(*map->values)),
     };
@@ -111,6 +112,40 @@ static bool map_grow(struct handle_map *map)
     return true;
 }
 
+bool map_reserve(struct handle_map *map, uint32_t extra)
+{
+    if ((uint64_t)map->count + map->reserved + extra > UINT32_MAX)
+        return false;
+    uint64_t needed = (uint64_t)map->count + map->reserved + extra;
+    while (needed * 4 > (uint64_t)map->capacity * 3) {
+        if (!map_grow(map))
+            return false;
+    }
+    map->reserved += extra;
+    return true;
+}
+
+void map_unreserve(struct handle_map *map, uint32_t extra)
+{
+    map->reserved = map->reserved >= extra ? map->reserved - extra : 0;
+}
+
+void map_put_reserved(struct handle_map *map, uint64_t key, void *value)
+{
+    if (map->reserved)
+        map->reserved--;
+    if (!key || !map->capacity)
+        return;
+    uint32_t mask = map->capacity - 1;
+    for (uint32_t i = hash(key) & mask; map->keys[i]; i = (i + 1) & mask) {
+        if (map->keys[i] == key) {
+            map->values[i] = value;
+            return;
+        }
+    }
+    map_insert_unchecked(map, key, value);
+}
+
 bool map_put(struct handle_map *map, uint64_t key, void *value)
 {
     if (!key)
@@ -124,7 +159,7 @@ bool map_put(struct handle_map *map, uint64_t key, void *value)
             }
         }
     }
-    if ((uint64_t)(map->count + 1) * 4 > (uint64_t)map->capacity * 3) {
+    if (((uint64_t)map->count + map->reserved + 1) * 4 > (uint64_t)map->capacity * 3) {
         if (!map_grow(map))
             return false;
     }
@@ -835,6 +870,7 @@ static VKAPI_ATTR VkResult VKAPI_CALL CreateDevice(VkPhysicalDevice physical_dev
         }
         struct null_queue *null_queues = NULL;
         uint32_t null_queue_count = 0;
+        bool has_graphics_or_compute = false;
         if (inst->GetPhysicalDeviceQueueFamilyProperties && info->queueCreateInfoCount && info->pQueueCreateInfos) {
             uint32_t qf_count = 0;
             inst->GetPhysicalDeviceQueueFamilyProperties(physical_device, &qf_count, NULL);
@@ -860,6 +896,7 @@ static VKAPI_ATTR VkResult VKAPI_CALL CreateDevice(VkPhysicalDevice physical_dev
                     VkQueueFlags qflags = qf_props[qci->queueFamilyIndex].queueFlags;
                     if (!(qflags & (VK_QUEUE_GRAPHICS_BIT | VK_QUEUE_COMPUTE_BIT)))
                         continue;
+                    has_graphics_or_compute = true;
                     /* Protected-capable or unfetchable graphics/compute queues cannot join the
                      * unprotected semaphore handoff, so withhold the device-wide null image. */
                     if ((qci->flags & VK_DEVICE_QUEUE_CREATE_PROTECTED_BIT) ||
@@ -928,9 +965,19 @@ static VKAPI_ATTR VkResult VKAPI_CALL CreateDevice(VkPhysicalDevice physical_dev
                 free(qf_props);
             }
         }
-        null_resources_init(dev, families, family_count, null_queues, null_queue_count);
+        VkResult null_res = null_resources_init(dev, families, family_count, null_queues, null_queue_count,
+                                                has_graphics_or_compute);
         free(null_queues);
         free(families);
+        if (null_res != VK_SUCCESS) {
+            bool safe_to_destroy = null_resources_destroy(dev);
+            if (safe_to_destroy && dev->DestroyDevice)
+                dev->DestroyDevice(*device, allocator);
+            pthread_mutex_destroy(&dev->lock);
+            free(dev);
+            *device = VK_NULL_HANDLE;
+            return null_res;
+        }
     }
     VkPhysicalDeviceProperties properties;
     inst->GetPhysicalDeviceProperties(physical_device, &properties);
@@ -981,8 +1028,9 @@ static VKAPI_ATTR void VKAPI_CALL DestroyDevice(VkDevice device, const VkAllocat
     if (!dev)
         return;
     bc_destroy_device(dev);
-    null_resources_destroy(dev);
-    dev->DestroyDevice(device, allocator);
+    bool safe_to_destroy = null_resources_destroy(dev);
+    if (safe_to_destroy && dev->DestroyDevice)
+        dev->DestroyDevice(device, allocator);
     for (uint32_t i = 0; i < dev->shader_modules.capacity; i++) {
         struct spirv_code *code = dev->shader_modules.values[i];
         if (code) {
@@ -1059,12 +1107,18 @@ static const struct hook device_hooks[] = {
     HOOK(AllocateCommandBuffers, GAP_BC | GAP_DEPTH_OP | GAP_VERTEX_DIVISOR | GAP_A2R10G10B10_SNORM | GAP_NULL_DESCRIPTOR),
     HOOK(FreeCommandBuffers, GAP_BC | GAP_DEPTH_OP | GAP_VERTEX_DIVISOR | GAP_A2R10G10B10_SNORM | GAP_NULL_DESCRIPTOR),
     HOOK(BeginCommandBuffer, GAP_BC | GAP_DEPTH_OP | GAP_VERTEX_DIVISOR | GAP_A2R10G10B10_SNORM | GAP_NULL_DESCRIPTOR),
-    HOOK(EndCommandBuffer, GAP_DEPTH_OP | GAP_VERTEX_DIVISOR | GAP_A2R10G10B10_SNORM | GAP_NULL_DESCRIPTOR),
+    HOOK(EndCommandBuffer, GAP_BC | GAP_DEPTH_OP | GAP_VERTEX_DIVISOR | GAP_A2R10G10B10_SNORM | GAP_NULL_DESCRIPTOR),
     HOOK(ResetCommandBuffer, GAP_BC | GAP_DEPTH_OP | GAP_VERTEX_DIVISOR | GAP_A2R10G10B10_SNORM | GAP_NULL_DESCRIPTOR),
     HOOK(ResetCommandPool, GAP_BC | GAP_DEPTH_OP | GAP_VERTEX_DIVISOR | GAP_A2R10G10B10_SNORM | GAP_NULL_DESCRIPTOR),
     HOOK(DestroyCommandPool, GAP_BC | GAP_DEPTH_OP | GAP_VERTEX_DIVISOR | GAP_A2R10G10B10_SNORM | GAP_NULL_DESCRIPTOR),
     HOOK(CmdDrawIndirect, GAP_MULTI_DRAW),
     HOOK(CmdDrawIndexedIndirect, GAP_MULTI_DRAW),
+    HOOK(CreateDescriptorSetLayout, GAP_NULL_DESCRIPTOR),
+    HOOK(DestroyDescriptorSetLayout, GAP_NULL_DESCRIPTOR),
+    HOOK(AllocateDescriptorSets, GAP_NULL_DESCRIPTOR),
+    HOOK(FreeDescriptorSets, GAP_NULL_DESCRIPTOR),
+    HOOK(ResetDescriptorPool, GAP_NULL_DESCRIPTOR),
+    HOOK(DestroyDescriptorPool, GAP_NULL_DESCRIPTOR),
     HOOK(UpdateDescriptorSets, GAP_NULL_DESCRIPTOR),
     HOOK(CmdPushDescriptorSet, GAP_NULL_DESCRIPTOR),
     HOOK_ALIAS(CmdPushDescriptorSet, CmdPushDescriptorSetKHR, GAP_NULL_DESCRIPTOR),

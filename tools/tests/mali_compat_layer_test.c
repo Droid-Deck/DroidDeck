@@ -614,6 +614,7 @@ static uint32_t driver_fence_destroy_calls;
 static uint32_t driver_pool_destroy_calls;
 static uint32_t driver_pool_reset_calls;
 static uint32_t driver_image_destroy_calls;
+static uint32_t driver_buffer_destroy_calls;
 static uint32_t driver_free_memory_calls;
 static uint32_t driver_free_cmd_calls;
 static uint32_t driver_free_cmd_total;
@@ -784,6 +785,20 @@ static uint32_t driver_desc_copy_count;
 static uint32_t driver_desc_inline_ub_bytes;
 static uint32_t driver_update_descriptor_sets_calls;
 static uint32_t driver_cmd_push_descriptor_set_calls;
+static uint32_t driver_create_ds_layout_calls;
+static uint32_t driver_destroy_ds_layout_calls;
+static uint32_t driver_alloc_ds_calls;
+static uint32_t driver_free_ds_calls;
+static uint32_t driver_reset_ds_pool_calls;
+static uint32_t driver_destroy_ds_pool_calls;
+static VkResult mock_alloc_ds_result = VK_SUCCESS;
+struct driver_write_trace {
+    uint32_t dst_binding;
+    uint32_t dst_array_element;
+    uint32_t descriptor_count;
+};
+static struct driver_write_trace driver_write_traces[16];
+static uint32_t driver_write_trace_count;
 static uint32_t driver_template_update_calls;
 static uint32_t driver_template_push_calls;
 static VkBuffer driver_template_last_buffer;
@@ -797,6 +812,7 @@ static void reset_desc_counters(void)
     driver_desc_null_buffers = driver_desc_null_images = driver_desc_null_texels = 0;
     driver_desc_total_buffers = driver_desc_total_images = driver_desc_total_texels = 0;
     driver_desc_non_general_images = driver_desc_copy_count = driver_desc_inline_ub_bytes = 0;
+    driver_write_trace_count = 0;
 }
 
 static void capture_desc_writes(uint32_t count, const VkWriteDescriptorSet *writes)
@@ -846,8 +862,64 @@ static void VKAPI_CALL mock_update_descriptor_sets(VkDevice device, uint32_t wri
                                                    const VkCopyDescriptorSet *copies)
 {
     driver_update_descriptor_sets_calls++;
+    for (uint32_t i = 0; i < write_count; i++) {
+        if (driver_write_trace_count < 16) {
+            driver_write_traces[driver_write_trace_count++] = (struct driver_write_trace){
+                .dst_binding = writes[i].dstBinding,
+                .dst_array_element = writes[i].dstArrayElement,
+                .descriptor_count = writes[i].descriptorCount,
+            };
+        }
+    }
     capture_desc_writes(write_count, writes);
     driver_desc_copy_count += copy_count;
+}
+
+static VkResult VKAPI_CALL mock_create_descriptor_set_layout(VkDevice device,
+                                                             const VkDescriptorSetLayoutCreateInfo *info,
+                                                             const VkAllocationCallbacks *allocator,
+                                                             VkDescriptorSetLayout *layout)
+{
+    driver_create_ds_layout_calls++;
+    *layout = (VkDescriptorSetLayout)(uintptr_t)(mock_next_handle++);
+    return VK_SUCCESS;
+}
+
+static void VKAPI_CALL mock_destroy_descriptor_set_layout(VkDevice device, VkDescriptorSetLayout layout,
+                                                          const VkAllocationCallbacks *allocator)
+{
+    driver_destroy_ds_layout_calls++;
+}
+
+static VkResult VKAPI_CALL mock_allocate_descriptor_sets(VkDevice device, const VkDescriptorSetAllocateInfo *info,
+                                                         VkDescriptorSet *sets)
+{
+    driver_alloc_ds_calls++;
+    if (mock_alloc_ds_result != VK_SUCCESS)
+        return mock_alloc_ds_result;
+    for (uint32_t i = 0; i < info->descriptorSetCount; i++)
+        sets[i] = (VkDescriptorSet)(uintptr_t)(mock_next_handle++);
+    return VK_SUCCESS;
+}
+
+static VkResult VKAPI_CALL mock_free_descriptor_sets(VkDevice device, VkDescriptorPool pool, uint32_t count,
+                                                     const VkDescriptorSet *sets)
+{
+    driver_free_ds_calls++;
+    return VK_SUCCESS;
+}
+
+static VkResult VKAPI_CALL mock_reset_descriptor_pool(VkDevice device, VkDescriptorPool pool,
+                                                      VkDescriptorPoolResetFlags flags)
+{
+    driver_reset_ds_pool_calls++;
+    return VK_SUCCESS;
+}
+
+static void VKAPI_CALL mock_destroy_descriptor_pool(VkDevice device, VkDescriptorPool pool,
+                                                    const VkAllocationCallbacks *allocator)
+{
+    driver_destroy_ds_pool_calls++;
 }
 
 static void VKAPI_CALL mock_cmd_push_descriptor_set(VkCommandBuffer cmd, VkPipelineBindPoint bind_point,
@@ -917,6 +989,7 @@ static VkResult VKAPI_CALL mock_create_buffer(VkDevice device, const VkBufferCre
 
 static void VKAPI_CALL mock_destroy_buffer(VkDevice device, VkBuffer buffer, const VkAllocationCallbacks *allocator)
 {
+    driver_buffer_destroy_calls++;
     if (buffer)
         ((struct mock_buf *)buffer)->used = false;
 }
@@ -935,7 +1008,11 @@ static VkResult VKAPI_CALL mock_allocate_memory(VkDevice device, const VkMemoryA
 {
     for (size_t i = 0; i < sizeof(mock_mems) / sizeof(mock_mems[0]); i++) {
         if (!mock_mems[i].used) {
-            mock_mems[i].data = calloc(1, info->allocationSize);
+            size_t bytes = info->allocationSize ? (size_t)info->allocationSize : 1;
+            mock_mems[i].data = malloc(bytes);
+            if (!mock_mems[i].data)
+                return VK_ERROR_OUT_OF_HOST_MEMORY;
+            memset(mock_mems[i].data, 0, bytes);
             mock_mems[i].size = info->allocationSize;
             mock_mems[i].used = true;
             *memory = (VkDeviceMemory)&mock_mems[i];
@@ -1119,6 +1196,12 @@ static VKAPI_ATTR PFN_vkVoidFunction VKAPI_CALL mock_gdpa(VkDevice device, const
     MOCK("vkQueueSubmit", mock_queue_submit);
     MOCK("vkQueueWaitIdle", mock_queue_wait_idle);
     MOCK("vkDeviceWaitIdle", mock_device_wait_idle);
+    MOCK("vkCreateDescriptorSetLayout", mock_create_descriptor_set_layout);
+    MOCK("vkDestroyDescriptorSetLayout", mock_destroy_descriptor_set_layout);
+    MOCK("vkAllocateDescriptorSets", mock_allocate_descriptor_sets);
+    MOCK("vkFreeDescriptorSets", mock_free_descriptor_sets);
+    MOCK("vkResetDescriptorPool", mock_reset_descriptor_pool);
+    MOCK("vkDestroyDescriptorPool", mock_destroy_descriptor_pool);
     MOCK("vkUpdateDescriptorSets", mock_update_descriptor_sets);
     MOCK("vkCmdPushDescriptorSet", mock_cmd_push_descriptor_set);
     MOCK("vkCreateDescriptorUpdateTemplate", mock_create_descriptor_update_template);
@@ -1895,100 +1978,123 @@ static void test_null_descriptor_init_and_layout(void)
     assert(driver_image_destroy_calls == 0 && driver_created_image_view != VK_NULL_HANDLE);
     destroy_device(device);
 
-    /* 6a. Unconfirmed creation-time wait retains submitted objects; teardown re-wait confirming
-     * completion destroys all retained objects cleanly. */
+    /* 6a. Unconfirmed creation-time wait (WaitForFences + QueueWaitIdle OOM, DeviceWaitIdle OK)
+     * confirms completion during teardown, destroys all pending GPU objects and DestroyDevice, and fails CreateDevice. */
     mock_wait_fences_result = VK_ERROR_OUT_OF_HOST_MEMORY;
     mock_queue_wait_idle_result = VK_ERROR_OUT_OF_HOST_MEMORY;
-    mock_device_wait_idle_result = VK_ERROR_OUT_OF_HOST_MEMORY;
+    mock_device_wait_idle_result = VK_SUCCESS;
     driver_fence_wait_calls = driver_queue_wait_idle_calls = driver_device_wait_idle_calls = 0;
-    driver_sem_destroy_calls = driver_fence_destroy_calls = driver_pool_destroy_calls = driver_image_destroy_calls = 0;
+    driver_sem_destroy_calls = driver_fence_destroy_calls = driver_pool_destroy_calls = 0;
+    driver_image_destroy_calls = driver_buffer_destroy_calls = driver_free_memory_calls = 0;
+    driver_destroy_device_calls = 0;
     driver_created_image_view = VK_NULL_HANDLE;
-    assert(create_device_with_queues((VkPhysicalDevice)&mock_lacking, robust_ext, 1, both_q, 2, &device) == VK_SUCCESS);
-    assert(driver_sem_destroy_calls == 0 && driver_fence_destroy_calls == 0 &&
-           driver_pool_destroy_calls == 0 && driver_image_destroy_calls == 0);
-    assert(driver_created_image_view == VK_NULL_HANDLE);
-    mock_wait_fences_result = VK_SUCCESS;
-    driver_fence_wait_calls = 0;
-    destroy_device(device);
-    assert(driver_fence_wait_calls == 2);
+    device = (VkDevice)(uintptr_t)0xdead;
+    assert(create_device_with_queues((VkPhysicalDevice)&mock_lacking, robust_ext, 1, both_q, 2, &device) ==
+           VK_ERROR_OUT_OF_HOST_MEMORY);
+    assert(device == VK_NULL_HANDLE);
+    assert(driver_device_wait_idle_calls == 1 && driver_destroy_device_calls == 1);
     assert(driver_sem_destroy_calls == 1 && driver_fence_destroy_calls == 2 &&
-           driver_pool_destroy_calls == 1 && driver_image_destroy_calls == 1);
+           driver_pool_destroy_calls == 1 && driver_image_destroy_calls == 1 &&
+           driver_buffer_destroy_calls == 1 && driver_free_memory_calls == 2);
 
-    /* 6b. Teardown fallback to DeviceWaitIdle confirming VK_ERROR_DEVICE_LOST destroys retained objects. */
+    /* 6b. Teardown fallback to DeviceWaitIdle confirming VK_ERROR_DEVICE_LOST destroys retained objects and DestroyDevice. */
     mock_wait_fences_result = VK_ERROR_OUT_OF_HOST_MEMORY;
     mock_queue_wait_idle_result = VK_ERROR_OUT_OF_HOST_MEMORY;
     mock_device_wait_idle_result = VK_ERROR_DEVICE_LOST;
-    driver_device_wait_idle_calls = 0;
-    driver_fence_destroy_calls = driver_pool_destroy_calls = driver_image_destroy_calls = 0;
+    driver_device_wait_idle_calls = driver_destroy_device_calls = 0;
+    driver_fence_destroy_calls = driver_pool_destroy_calls = 0;
+    driver_image_destroy_calls = driver_buffer_destroy_calls = driver_free_memory_calls = 0;
     driver_created_image_view = VK_NULL_HANDLE;
-    assert(create_device_with_queues((VkPhysicalDevice)&mock_lacking, robust_ext, 1, &gfx_q, 1, &device) == VK_SUCCESS);
-    assert(driver_fence_destroy_calls == 0 && driver_pool_destroy_calls == 0 && driver_image_destroy_calls == 0);
-    destroy_device(device);
-    assert(driver_device_wait_idle_calls == 1);
-    assert(driver_fence_destroy_calls == 1 && driver_pool_destroy_calls == 1 && driver_image_destroy_calls == 1);
+    device = (VkDevice)(uintptr_t)0xdead;
+    assert(create_device_with_queues((VkPhysicalDevice)&mock_lacking, robust_ext, 1, &gfx_q, 1, &device) ==
+           VK_ERROR_OUT_OF_HOST_MEMORY);
+    assert(device == VK_NULL_HANDLE);
+    assert(driver_device_wait_idle_calls == 1 && driver_destroy_device_calls == 1);
+    assert(driver_fence_destroy_calls == 1 && driver_pool_destroy_calls == 1 &&
+           driver_image_destroy_calls == 1 && driver_buffer_destroy_calls == 1 &&
+           driver_free_memory_calls == 2);
 
-    /* 6c. Unconfirmed creation-time wait AND all teardown waits failing OOM skips premature destruction. */
+    /* 6c. Unconfirmed creation-time wait AND DeviceWaitIdle all failing OOM skips premature destruction and DestroyDevice. */
     mock_wait_fences_result = VK_ERROR_OUT_OF_HOST_MEMORY;
     mock_queue_wait_idle_result = VK_ERROR_OUT_OF_HOST_MEMORY;
     mock_device_wait_idle_result = VK_ERROR_OUT_OF_HOST_MEMORY;
     driver_fence_wait_calls = driver_queue_wait_idle_calls = driver_device_wait_idle_calls = 0;
-    driver_sem_destroy_calls = driver_fence_destroy_calls = driver_pool_destroy_calls = driver_image_destroy_calls = 0;
+    driver_sem_destroy_calls = driver_fence_destroy_calls = driver_pool_destroy_calls = 0;
+    driver_image_destroy_calls = driver_buffer_destroy_calls = driver_free_memory_calls = 0;
+    driver_destroy_device_calls = 0;
     driver_created_image_view = VK_NULL_HANDLE;
-    assert(create_device_with_queues((VkPhysicalDevice)&mock_lacking, robust_ext, 1, both_q, 2, &device) == VK_SUCCESS);
+    device = (VkDevice)(uintptr_t)0xdead;
+    assert(create_device_with_queues((VkPhysicalDevice)&mock_lacking, robust_ext, 1, both_q, 2, &device) ==
+           VK_ERROR_OUT_OF_HOST_MEMORY);
+    assert(device == VK_NULL_HANDLE);
+    assert(driver_fence_wait_calls == 4 && driver_queue_wait_idle_calls == 4 && driver_device_wait_idle_calls == 1);
     assert(driver_sem_destroy_calls == 0 && driver_fence_destroy_calls == 0 &&
            driver_pool_destroy_calls == 0 && driver_image_destroy_calls == 0);
-    driver_fence_wait_calls = driver_queue_wait_idle_calls = driver_device_wait_idle_calls = 0;
-    destroy_device(device);
-    assert(driver_fence_wait_calls == 2 && driver_queue_wait_idle_calls == 2 && driver_device_wait_idle_calls == 1);
-    assert(driver_sem_destroy_calls == 0 && driver_fence_destroy_calls == 0 &&
-           driver_pool_destroy_calls == 0 && driver_image_destroy_calls == 0);
+    assert(driver_buffer_destroy_calls == 1 && driver_free_memory_calls == 1);
+    assert(driver_destroy_device_calls == 0);
 
-    /* 7. Confirmed VK_ERROR_DEVICE_LOST cleans up submitted resources immediately. */
+    /* 7. Confirmed VK_ERROR_DEVICE_LOST cleans up all GPU resources, calls DestroyDevice, and fails CreateDevice. */
     mock_wait_fences_result = VK_ERROR_DEVICE_LOST;
     mock_queue_wait_idle_result = VK_SUCCESS;
     mock_device_wait_idle_result = VK_SUCCESS;
-    driver_fence_destroy_calls = driver_pool_destroy_calls = driver_image_destroy_calls = 0;
+    driver_fence_destroy_calls = driver_pool_destroy_calls = 0;
+    driver_image_destroy_calls = driver_buffer_destroy_calls = driver_free_memory_calls = 0;
+    driver_destroy_device_calls = 0;
     driver_created_image_view = VK_NULL_HANDLE;
-    assert(create_device_with_queues((VkPhysicalDevice)&mock_lacking, robust_ext, 1, &gfx_q, 1, &device) == VK_SUCCESS);
-    assert(driver_fence_destroy_calls == 1 && driver_pool_destroy_calls == 1 && driver_image_destroy_calls == 1);
+    device = (VkDevice)(uintptr_t)0xdead;
+    assert(create_device_with_queues((VkPhysicalDevice)&mock_lacking, robust_ext, 1, &gfx_q, 1, &device) ==
+           VK_ERROR_DEVICE_LOST);
+    assert(device == VK_NULL_HANDLE);
+    assert(driver_fence_destroy_calls == 1 && driver_pool_destroy_calls == 1 &&
+           driver_image_destroy_calls == 1 && driver_buffer_destroy_calls == 1 &&
+           driver_free_memory_calls == 2 && driver_destroy_device_calls == 1);
     assert(driver_created_image_view == VK_NULL_HANDLE);
     mock_wait_fences_result = VK_SUCCESS;
-    destroy_device(device);
 
-    /* 8. Pre-submit failure cleans up fence, pool, image, and image memory immediately without teardown waits. */
-    mock_queue_submit_result = VK_ERROR_OUT_OF_HOST_MEMORY;
+    /* 8a. Pre-submit QueueSubmit failure cleans up GPU resources, calls DestroyDevice, and propagates error. */
+    mock_queue_submit_result = VK_ERROR_DEVICE_LOST;
     driver_fence_wait_calls = driver_queue_wait_idle_calls = driver_device_wait_idle_calls = 0;
-    driver_fence_destroy_calls = driver_pool_destroy_calls = driver_image_destroy_calls = driver_free_memory_calls = 0;
+    driver_fence_destroy_calls = driver_pool_destroy_calls = 0;
+    driver_image_destroy_calls = driver_buffer_destroy_calls = driver_free_memory_calls = 0;
+    driver_destroy_device_calls = 0;
     driver_created_image_view = VK_NULL_HANDLE;
-    assert(create_device_with_queues((VkPhysicalDevice)&mock_lacking, robust_ext, 1, &gfx_q, 1, &device) == VK_SUCCESS);
+    device = (VkDevice)(uintptr_t)0xdead;
+    assert(create_device_with_queues((VkPhysicalDevice)&mock_lacking, robust_ext, 1, &gfx_q, 1, &device) ==
+           VK_ERROR_DEVICE_LOST);
+    assert(device == VK_NULL_HANDLE);
     assert(driver_fence_destroy_calls == 1 && driver_pool_destroy_calls == 1 &&
-           driver_image_destroy_calls == 1 && driver_free_memory_calls == 1);
+           driver_image_destroy_calls == 1 && driver_buffer_destroy_calls == 1 &&
+           driver_free_memory_calls == 2 && driver_destroy_device_calls == 1);
+    assert(driver_fence_wait_calls == 0 && driver_queue_wait_idle_calls == 0 && driver_device_wait_idle_calls == 0);
     assert(driver_created_image_view == VK_NULL_HANDLE);
     mock_queue_submit_result = VK_SUCCESS;
-    destroy_device(device);
-    assert(driver_fence_wait_calls == 0 && driver_queue_wait_idle_calls == 0 && driver_device_wait_idle_calls == 0);
-    assert(driver_image_destroy_calls == 1);
 
-    /* 9. Protected-capable graphics/compute queue alongside an ordinary graphics queue withholds null_image. */
+    /* 8b. Pre-submit calloc OOM inside init_null_image cleans up GPU resources and calls DestroyDevice. */
+    driver_image_destroy_calls = driver_buffer_destroy_calls = driver_free_memory_calls = 0;
+    driver_destroy_device_calls = 0;
+    failed_allocations = 0;
+    fail_after_allocations = 5; /* 0: names, 1: dev, 2: families, 3: qf_props, 4: null_queues, 5: init_null_image */
+    device = (VkDevice)(uintptr_t)0xdead;
+    assert(create_device_with_queues((VkPhysicalDevice)&mock_lacking, robust_ext, 1, &gfx_q, 1, &device) ==
+           VK_ERROR_OUT_OF_HOST_MEMORY);
+    fail_after_allocations = -1;
+    assert(failed_allocations == 1 && device == VK_NULL_HANDLE);
+    assert(driver_image_destroy_calls == 1 && driver_buffer_destroy_calls == 1 &&
+           driver_free_memory_calls == 2 && driver_destroy_device_calls == 1);
+
+    /* 9. Protected-capable graphics/compute queue alongside an ordinary graphics queue fails CreateDevice cleanly. */
     VkDeviceQueueCreateInfo prot_comp_q = comp_q;
     prot_comp_q.flags = VK_DEVICE_QUEUE_CREATE_PROTECTED_BIT;
     VkDeviceQueueCreateInfo mixed_prot[2] = {gfx_q, prot_comp_q};
     driver_clear_calls = driver_queue_submit_calls = 0;
+    driver_buffer_destroy_calls = driver_free_memory_calls = driver_destroy_device_calls = 0;
     driver_created_image_view = VK_NULL_HANDLE;
-    assert(create_device_with_queues((VkPhysicalDevice)&mock_lacking, robust_ext, 1, mixed_prot, 2, &device) == VK_SUCCESS);
+    device = (VkDevice)(uintptr_t)0xdead;
+    assert(create_device_with_queues((VkPhysicalDevice)&mock_lacking, robust_ext, 1, mixed_prot, 2, &device) ==
+           VK_ERROR_INITIALIZATION_FAILED);
+    assert(device == VK_NULL_HANDLE);
     assert(driver_clear_calls == 0 && driver_queue_submit_calls == 0 && driver_created_image_view == VK_NULL_HANDLE);
-    PFN_vkUpdateDescriptorSets update_prot_ds = (PFN_vkUpdateDescriptorSets)layer_gdpa(device, "vkUpdateDescriptorSets");
-    VkDescriptorImageInfo null_img_info = {.imageView = VK_NULL_HANDLE, .imageLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL};
-    VkWriteDescriptorSet null_img_write = {
-        .sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET,
-        .descriptorCount = 1,
-        .descriptorType = VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE,
-        .pImageInfo = &null_img_info,
-    };
-    driver_desc_image_count = 0;
-    update_prot_ds(device, 1, &null_img_write, 0, NULL);
-    assert(driver_desc_image_count == 1 && driver_desc_images[0].imageView == VK_NULL_HANDLE);
-    destroy_device(device);
+    assert(driver_buffer_destroy_calls == 1 && driver_free_memory_calls == 1 && driver_destroy_device_calls == 1);
 
     /* A protected transfer-only queue cannot consume image descriptors, so null_image still initializes. */
     VkDeviceQueueCreateInfo prot_xfer_q = xfer_q;
@@ -2774,6 +2880,18 @@ static void test_descriptor_oom_fallback(void)
         (PFN_vkUpdateDescriptorSetWithTemplate)layer_gdpa(device, "vkUpdateDescriptorSetWithTemplate");
     PFN_vkCmdPushDescriptorSetWithTemplate push_tmpl =
         (PFN_vkCmdPushDescriptorSetWithTemplate)layer_gdpa(device, "vkCmdPushDescriptorSetWithTemplate");
+    PFN_vkCreateDescriptorSetLayout create_ds_layout =
+        (PFN_vkCreateDescriptorSetLayout)layer_gdpa(device, "vkCreateDescriptorSetLayout");
+    PFN_vkDestroyDescriptorSetLayout destroy_ds_layout =
+        (PFN_vkDestroyDescriptorSetLayout)layer_gdpa(device, "vkDestroyDescriptorSetLayout");
+    PFN_vkAllocateDescriptorSets alloc_ds =
+        (PFN_vkAllocateDescriptorSets)layer_gdpa(device, "vkAllocateDescriptorSets");
+    PFN_vkFreeDescriptorSets free_ds =
+        (PFN_vkFreeDescriptorSets)layer_gdpa(device, "vkFreeDescriptorSets");
+    PFN_vkResetDescriptorPool reset_ds_pool =
+        (PFN_vkResetDescriptorPool)layer_gdpa(device, "vkResetDescriptorPool");
+    PFN_vkDestroyDescriptorPool destroy_ds_pool =
+        (PFN_vkDestroyDescriptorPool)layer_gdpa(device, "vkDestroyDescriptorPool");
 
     VkCommandBuffer cmd = VK_NULL_HANDLE;
     VkCommandBufferAllocateInfo cbai = {
@@ -2920,11 +3038,10 @@ static void test_descriptor_oom_fallback(void)
 
     free(large_data);
 
-    /* 4. CmdPushDescriptorSet and UpdateDescriptorSets with >256 null descriptors under host OOM
-     *    emit 0 driver descriptor writes (no raw nulls, no fabricated split writes). */
-    VkDescriptorBufferInfo bufs257[257];
-    for (uint32_t i = 0; i < 257; i++) {
-        bufs257[i] = (VkDescriptorBufferInfo){.buffer = (i & 1) ? (VkBuffer)(uintptr_t)0x9999 : VK_NULL_HANDLE,
+    /* 4. CmdPushDescriptorSet >256 null descriptors under OOM skips write and marks EndCommandBuffer OOM. */
+    VkDescriptorBufferInfo bufs260[260];
+    for (uint32_t i = 0; i < 260; i++) {
+        bufs260[i] = (VkDescriptorBufferInfo){.buffer = (i & 1) ? (VkBuffer)(uintptr_t)0x9999 : VK_NULL_HANDLE,
                                               .offset = 0, .range = 64};
     }
     VkWriteDescriptorSet write257 = {
@@ -2932,7 +3049,7 @@ static void test_descriptor_oom_fallback(void)
         .dstBinding = 0,
         .descriptorCount = 257,
         .descriptorType = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER,
-        .pBufferInfo = bufs257,
+        .pBufferInfo = bufs260,
     };
     reset_desc_counters();
     driver_cmd_push_descriptor_set_calls = 0;
@@ -2944,13 +3061,241 @@ static void test_descriptor_oom_fallback(void)
     assert(end_cmd(cmd) == VK_ERROR_OUT_OF_HOST_MEMORY);
     assert(end_cmd(cmd) == VK_SUCCESS);
 
+    /* 5. Single-binding 257-descriptor UpdateDescriptorSets & UpdateDescriptorSetWithTemplate under OOM
+     *    emit exact chunks (binding=0, elem=0, count=256) and (binding=0, elem=256, count=1) with 0 raw nulls. */
+    VkDescriptorPool pool = (VkDescriptorPool)(uintptr_t)0xD100;
+    VkDescriptorSetLayoutBinding b257 = {
+        .binding = 0,
+        .descriptorType = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER,
+        .descriptorCount = 257,
+        .stageFlags = VK_SHADER_STAGE_ALL,
+    };
+    VkDescriptorSetLayoutCreateInfo lci257 = {
+        .sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO,
+        .bindingCount = 1,
+        .pBindings = &b257,
+    };
+    VkDescriptorSetLayout layout257 = VK_NULL_HANDLE;
+    assert(create_ds_layout(device, &lci257, NULL, &layout257) == VK_SUCCESS);
+    VkDescriptorSetAllocateInfo dsai257 = {
+        .sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO,
+        .descriptorPool = pool,
+        .descriptorSetCount = 1,
+        .pSetLayouts = &layout257,
+    };
+    VkDescriptorSet set257 = VK_NULL_HANDLE;
+    assert(alloc_ds(device, &dsai257, &set257) == VK_SUCCESS);
+
+    VkDescriptorUpdateTemplateEntry entry257 = {
+        .dstBinding = 0,
+        .dstArrayElement = 0,
+        .descriptorCount = 257,
+        .descriptorType = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER,
+        .offset = 0,
+        .stride = sizeof(VkDescriptorBufferInfo),
+    };
+    VkDescriptorUpdateTemplateCreateInfo tmpl_ci257 = {
+        .sType = VK_STRUCTURE_TYPE_DESCRIPTOR_UPDATE_TEMPLATE_CREATE_INFO,
+        .descriptorUpdateEntryCount = 1,
+        .pDescriptorUpdateEntries = &entry257,
+        .templateType = VK_DESCRIPTOR_UPDATE_TEMPLATE_TYPE_DESCRIPTOR_SET,
+        .descriptorSetLayout = layout257,
+    };
+    VkDescriptorUpdateTemplate tmpl257 = VK_NULL_HANDLE;
+    assert(create_tmpl(device, &tmpl_ci257, NULL, &tmpl257) == VK_SUCCESS);
+
+    write257.dstSet = set257;
     reset_desc_counters();
-    driver_update_descriptor_sets_calls = 0;
     fail_allocations = true;
     update_ds(device, 1, &write257, 0, NULL);
     fail_allocations = false;
-    assert(driver_update_descriptor_sets_calls == 0);
-    assert(driver_desc_total_buffers == 0 && driver_desc_null_buffers == 0);
+    assert(driver_desc_total_buffers == 257 && driver_desc_null_buffers == 0);
+    assert(driver_write_trace_count == 2);
+    assert(driver_write_traces[0].dst_binding == 0 && driver_write_traces[0].dst_array_element == 0 &&
+           driver_write_traces[0].descriptor_count == 256);
+    assert(driver_write_traces[1].dst_binding == 0 && driver_write_traces[1].dst_array_element == 256 &&
+           driver_write_traces[1].descriptor_count == 1);
+
+    reset_desc_counters();
+    driver_template_update_calls = 0;
+    fail_allocations = true;
+    update_tmpl(device, set257, tmpl257, bufs260);
+    fail_allocations = false;
+    assert(driver_template_update_calls == 0);
+    assert(driver_desc_total_buffers == 257 && driver_desc_null_buffers == 0);
+    assert(driver_write_trace_count == 2);
+    assert(driver_write_traces[0].dst_binding == 0 && driver_write_traces[0].dst_array_element == 0 &&
+           driver_write_traces[0].descriptor_count == 256);
+    assert(driver_write_traces[1].dst_binding == 0 && driver_write_traces[1].dst_array_element == 256 &&
+           driver_write_traces[1].descriptor_count == 1);
+
+    destroy_tmpl(device, tmpl257, NULL);
+    assert(free_ds(device, pool, 1, &set257) == VK_SUCCESS);
+    destroy_ds_layout(device, layout257, NULL);
+
+    /* 6. Multi-binding consecutive rollover under OOM: binding 0 (200) + binding 1 (100), 260-descriptor write
+     *    emits (0, 0, 200) then (1, 0, 60) with 0 raw nulls for UpdateDescriptorSets & UpdateDescriptorSetWithTemplate. */
+    VkDescriptorSetLayoutBinding b_roll[2] = {
+        {.binding = 0, .descriptorType = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, .descriptorCount = 200, .stageFlags = VK_SHADER_STAGE_ALL},
+        {.binding = 1, .descriptorType = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, .descriptorCount = 100, .stageFlags = VK_SHADER_STAGE_ALL},
+    };
+    VkDescriptorSetLayoutCreateInfo lci_roll = {
+        .sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO,
+        .bindingCount = 2,
+        .pBindings = b_roll,
+    };
+    VkDescriptorSetLayout layout_roll = VK_NULL_HANDLE;
+    assert(create_ds_layout(device, &lci_roll, NULL, &layout_roll) == VK_SUCCESS);
+    VkDescriptorSetAllocateInfo dsai_roll = {
+        .sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO,
+        .descriptorPool = pool,
+        .descriptorSetCount = 1,
+        .pSetLayouts = &layout_roll,
+    };
+    VkDescriptorSet set_roll = VK_NULL_HANDLE;
+    assert(alloc_ds(device, &dsai_roll, &set_roll) == VK_SUCCESS);
+
+    VkDescriptorUpdateTemplateEntry entry_roll = {
+        .dstBinding = 0,
+        .dstArrayElement = 0,
+        .descriptorCount = 260,
+        .descriptorType = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER,
+        .offset = 0,
+        .stride = sizeof(VkDescriptorBufferInfo),
+    };
+    VkDescriptorUpdateTemplateCreateInfo tmpl_ci_roll = {
+        .sType = VK_STRUCTURE_TYPE_DESCRIPTOR_UPDATE_TEMPLATE_CREATE_INFO,
+        .descriptorUpdateEntryCount = 1,
+        .pDescriptorUpdateEntries = &entry_roll,
+        .templateType = VK_DESCRIPTOR_UPDATE_TEMPLATE_TYPE_DESCRIPTOR_SET,
+        .descriptorSetLayout = layout_roll,
+    };
+    VkDescriptorUpdateTemplate tmpl_roll = VK_NULL_HANDLE;
+    assert(create_tmpl(device, &tmpl_ci_roll, NULL, &tmpl_roll) == VK_SUCCESS);
+
+    VkWriteDescriptorSet write_roll = {
+        .sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET,
+        .dstSet = set_roll,
+        .dstBinding = 0,
+        .dstArrayElement = 0,
+        .descriptorCount = 260,
+        .descriptorType = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER,
+        .pBufferInfo = bufs260,
+    };
+    reset_desc_counters();
+    fail_allocations = true;
+    update_ds(device, 1, &write_roll, 0, NULL);
+    fail_allocations = false;
+    assert(driver_desc_total_buffers == 260 && driver_desc_null_buffers == 0);
+    assert(driver_write_trace_count == 2);
+    assert(driver_write_traces[0].dst_binding == 0 && driver_write_traces[0].dst_array_element == 0 &&
+           driver_write_traces[0].descriptor_count == 200);
+    assert(driver_write_traces[1].dst_binding == 1 && driver_write_traces[1].dst_array_element == 0 &&
+           driver_write_traces[1].descriptor_count == 60);
+
+    reset_desc_counters();
+    driver_template_update_calls = 0;
+    fail_allocations = true;
+    update_tmpl(device, set_roll, tmpl_roll, bufs260);
+    fail_allocations = false;
+    assert(driver_template_update_calls == 0);
+    assert(driver_desc_total_buffers == 260 && driver_desc_null_buffers == 0);
+    assert(driver_write_trace_count == 2);
+    assert(driver_write_traces[0].dst_binding == 0 && driver_write_traces[0].dst_array_element == 0 &&
+           driver_write_traces[0].descriptor_count == 200);
+    assert(driver_write_traces[1].dst_binding == 1 && driver_write_traces[1].dst_array_element == 0 &&
+           driver_write_traces[1].descriptor_count == 60);
+
+    destroy_tmpl(device, tmpl_roll, NULL);
+    assert(reset_ds_pool(device, pool, 0) == VK_SUCCESS);
+    destroy_ds_layout(device, layout_roll, NULL);
+
+    /* 7. Variable descriptor count binding + AllocateDescriptorSets OOM pre-reservation. */
+    VkDescriptorSetLayoutBinding b_var[2] = {
+        {.binding = 0, .descriptorType = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, .descriptorCount = 10, .stageFlags = VK_SHADER_STAGE_ALL},
+        {.binding = 1, .descriptorType = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, .descriptorCount = 300, .stageFlags = VK_SHADER_STAGE_ALL},
+    };
+    VkDescriptorBindingFlags var_flags[2] = {0, VK_DESCRIPTOR_BINDING_VARIABLE_DESCRIPTOR_COUNT_BIT};
+    VkDescriptorSetLayoutBindingFlagsCreateInfo lbf = {
+        .sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_BINDING_FLAGS_CREATE_INFO,
+        .bindingCount = 2,
+        .pBindingFlags = var_flags,
+    };
+    VkDescriptorSetLayoutCreateInfo lci_var = {
+        .sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO,
+        .pNext = &lbf,
+        .bindingCount = 2,
+        .pBindings = b_var,
+    };
+    VkDescriptorSetLayout layout_var = VK_NULL_HANDLE;
+    assert(create_ds_layout(device, &lci_var, NULL, &layout_var) == VK_SUCCESS);
+
+    uint32_t var_count = 5;
+    VkDescriptorSetVariableDescriptorCountAllocateInfo var_ai = {
+        .sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_VARIABLE_DESCRIPTOR_COUNT_ALLOCATE_INFO,
+        .descriptorSetCount = 1,
+        .pDescriptorCounts = &var_count,
+    };
+    VkDescriptorSetAllocateInfo dsai_var = {
+        .sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO,
+        .pNext = &var_ai,
+        .descriptorPool = pool,
+        .descriptorSetCount = 1,
+        .pSetLayouts = &layout_var,
+    };
+    VkDescriptorSet set_var = VK_NULL_HANDLE;
+    assert(alloc_ds(device, &dsai_var, &set_var) == VK_SUCCESS);
+
+    VkWriteDescriptorSet write_var = {
+        .sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET,
+        .dstSet = set_var,
+        .dstBinding = 0,
+        .dstArrayElement = 0,
+        .descriptorCount = 18,
+        .descriptorType = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER,
+        .pBufferInfo = bufs260,
+    };
+    reset_desc_counters();
+    fail_allocations = true;
+    update_ds(device, 1, &write_var, 0, NULL);
+    fail_allocations = false;
+    assert(driver_desc_total_buffers == 15 && driver_desc_null_buffers == 0);
+    assert(driver_write_trace_count == 2);
+    assert(driver_write_traces[0].dst_binding == 0 && driver_write_traces[0].dst_array_element == 0 &&
+           driver_write_traces[0].descriptor_count == 10);
+    assert(driver_write_traces[1].dst_binding == 1 && driver_write_traces[1].dst_array_element == 0 &&
+           driver_write_traces[1].descriptor_count == 5);
+
+    /* Omitting VkDescriptorSetVariableDescriptorCountAllocateInfo gives the variable-count binding size 0. */
+    VkDescriptorSetAllocateInfo dsai_var_omitted = {
+        .sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO,
+        .descriptorPool = pool,
+        .descriptorSetCount = 1,
+        .pSetLayouts = &layout_var,
+    };
+    VkDescriptorSet set_var_omitted = VK_NULL_HANDLE;
+    assert(alloc_ds(device, &dsai_var_omitted, &set_var_omitted) == VK_SUCCESS);
+
+    VkWriteDescriptorSet write_var_omitted = write_var;
+    write_var_omitted.dstSet = set_var_omitted;
+    reset_desc_counters();
+    fail_allocations = true;
+    update_ds(device, 1, &write_var_omitted, 0, NULL);
+    fail_allocations = false;
+    assert(driver_desc_total_buffers == 10 && driver_desc_null_buffers == 0);
+    assert(driver_write_trace_count == 1);
+    assert(driver_write_traces[0].dst_binding == 0 && driver_write_traces[0].dst_array_element == 0 &&
+           driver_write_traces[0].descriptor_count == 10);
+
+    VkDescriptorSet oom_set = (VkDescriptorSet)(uintptr_t)0xdead;
+    driver_alloc_ds_calls = driver_free_ds_calls = 0;
+    fail_allocations = true;
+    assert(alloc_ds(device, &dsai_var, &oom_set) == VK_ERROR_OUT_OF_HOST_MEMORY);
+    fail_allocations = false;
+    assert(oom_set == VK_NULL_HANDLE && driver_alloc_ds_calls == 0 && driver_free_ds_calls == 0);
+
+    destroy_ds_pool(device, pool, NULL);
+    destroy_ds_layout(device, layout_var, NULL);
 
     destroy_tmpl(device, large_tmpl, NULL);
     destroy_tmpl(device, small_tmpl, NULL);
@@ -3424,6 +3769,109 @@ static void test_depth_states_oom_gap_depth_op_only(void)
     destroy_device(device);
 }
 
+static void test_bc_staging_oom(void)
+{
+    VkDevice device;
+    VkPhysicalDeviceFeatures enabled = {.textureCompressionBC = VK_TRUE};
+    assert(create_device((VkPhysicalDevice)&mock_lacking, NULL, &enabled, &device) == VK_SUCCESS);
+    assert(layer_gdpa(device, "vkEndCommandBuffer") != (PFN_vkVoidFunction)mock_end_command_buffer);
+
+    PFN_vkCreateImage create_image = (PFN_vkCreateImage)layer_gdpa(device, "vkCreateImage");
+    PFN_vkDestroyImage destroy_image = (PFN_vkDestroyImage)layer_gdpa(device, "vkDestroyImage");
+    PFN_vkCreateBuffer create_buffer = (PFN_vkCreateBuffer)layer_gdpa(device, "vkCreateBuffer");
+    PFN_vkDestroyBuffer destroy_buffer = (PFN_vkDestroyBuffer)layer_gdpa(device, "vkDestroyBuffer");
+    PFN_vkAllocateMemory alloc_mem = (PFN_vkAllocateMemory)layer_gdpa(device, "vkAllocateMemory");
+    PFN_vkFreeMemory free_mem = (PFN_vkFreeMemory)layer_gdpa(device, "vkFreeMemory");
+    PFN_vkBindBufferMemory bind_buf = (PFN_vkBindBufferMemory)layer_gdpa(device, "vkBindBufferMemory");
+    PFN_vkMapMemory map_mem = (PFN_vkMapMemory)layer_gdpa(device, "vkMapMemory");
+    PFN_vkUnmapMemory unmap_mem = (PFN_vkUnmapMemory)layer_gdpa(device, "vkUnmapMemory");
+    PFN_vkAllocateCommandBuffers alloc_cmds =
+        (PFN_vkAllocateCommandBuffers)layer_gdpa(device, "vkAllocateCommandBuffers");
+    PFN_vkFreeCommandBuffers free_cmds =
+        (PFN_vkFreeCommandBuffers)layer_gdpa(device, "vkFreeCommandBuffers");
+    PFN_vkBeginCommandBuffer begin_cmd =
+        (PFN_vkBeginCommandBuffer)layer_gdpa(device, "vkBeginCommandBuffer");
+    PFN_vkEndCommandBuffer end_cmd =
+        (PFN_vkEndCommandBuffer)layer_gdpa(device, "vkEndCommandBuffer");
+    PFN_vkCmdCopyBufferToImage copy_b2i =
+        (PFN_vkCmdCopyBufferToImage)layer_gdpa(device, "vkCmdCopyBufferToImage");
+    PFN_vkCmdCopyBufferToImage2 copy_b2i2 =
+        (PFN_vkCmdCopyBufferToImage2)layer_gdpa(device, "vkCmdCopyBufferToImage2");
+
+    VkBufferCreateInfo bci = {.sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO, .size = 256};
+    VkBuffer src_buf = VK_NULL_HANDLE;
+    assert(create_buffer(device, &bci, NULL, &src_buf) == VK_SUCCESS);
+    VkMemoryAllocateInfo mai = {.sType = VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO, .allocationSize = 256};
+    VkDeviceMemory src_mem = VK_NULL_HANDLE;
+    assert(alloc_mem(device, &mai, NULL, &src_mem) == VK_SUCCESS);
+    assert(bind_buf(device, src_buf, src_mem, 0) == VK_SUCCESS);
+    void *mapped = NULL;
+    assert(map_mem(device, src_mem, 0, 256, 0, &mapped) == VK_SUCCESS);
+
+    VkImageCreateInfo ici = {
+        .sType = VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO,
+        .imageType = VK_IMAGE_TYPE_2D,
+        .format = VK_FORMAT_BC1_RGBA_UNORM_BLOCK,
+        .extent = {4, 4, 1},
+        .mipLevels = 1,
+        .arrayLayers = 1,
+    };
+    VkImage img = VK_NULL_HANDLE;
+    assert(create_image(device, &ici, NULL, &img) == VK_SUCCESS);
+
+    VkCommandBufferAllocateInfo cbai = {
+        .sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO,
+        .commandPool = (VkCommandPool)(uintptr_t)0xBC01,
+        .commandBufferCount = 1,
+    };
+    VkCommandBuffer cmd = VK_NULL_HANDLE;
+    assert(alloc_cmds(device, &cbai, &cmd) == VK_SUCCESS);
+
+    VkCommandBufferBeginInfo binfo = {.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO};
+    VkBufferImageCopy region = {
+        .imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1},
+        .imageExtent = {4, 4, 1},
+    };
+    driver_copy_count = 0;
+    assert(begin_cmd(cmd, &binfo) == VK_SUCCESS);
+    fail_allocations = true;
+    copy_b2i(cmd, src_buf, img, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &region);
+    fail_allocations = false;
+    assert(driver_copy_count == 0);
+    assert(end_cmd(cmd) == VK_ERROR_OUT_OF_HOST_MEMORY);
+    assert(begin_cmd(cmd, &binfo) == VK_SUCCESS);
+    assert(end_cmd(cmd) == VK_SUCCESS);
+
+    VkBufferImageCopy2 region2 = {
+        .sType = VK_STRUCTURE_TYPE_BUFFER_IMAGE_COPY_2,
+        .imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1},
+        .imageExtent = {4, 4, 1},
+    };
+    VkCopyBufferToImageInfo2 info2 = {
+        .sType = VK_STRUCTURE_TYPE_COPY_BUFFER_TO_IMAGE_INFO_2,
+        .srcBuffer = src_buf,
+        .dstImage = img,
+        .dstImageLayout = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
+        .regionCount = 1,
+        .pRegions = &region2,
+    };
+    assert(begin_cmd(cmd, &binfo) == VK_SUCCESS);
+    fail_allocations = true;
+    copy_b2i2(cmd, &info2);
+    fail_allocations = false;
+    assert(driver_copy_count == 0);
+    assert(end_cmd(cmd) == VK_ERROR_OUT_OF_HOST_MEMORY);
+    assert(begin_cmd(cmd, &binfo) == VK_SUCCESS);
+    assert(end_cmd(cmd) == VK_SUCCESS);
+
+    free_cmds(device, cbai.commandPool, 1, &cmd);
+    destroy_image(device, img, NULL);
+    unmap_mem(device, src_mem);
+    destroy_buffer(device, src_buf, NULL);
+    free_mem(device, src_mem, NULL);
+    destroy_device(device);
+}
+
 int main(int argc, char **argv)
 {
     test_spirv(argc > 1 ? argv[1] : NULL);
@@ -3463,6 +3911,7 @@ int main(int argc, char **argv)
     test_promoted_command_aliases();
     test_bc_decode();
     test_bc_bind_and_map_oom();
+    test_bc_staging_oom();
 
     ((PFN_vkDestroyInstance)layer_gipa(instance, "vkDestroyInstance"))(instance, NULL);
     free(driver_code);

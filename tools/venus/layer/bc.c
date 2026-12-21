@@ -1062,6 +1062,7 @@ static void upload_region(struct device *dev, VkCommandBuffer cmd, const struct 
     VkDeviceSize offset;
     struct staging_block *block = staging_for(dev, cmd, size, &offset);
     if (!block) {
+        cmd_recording_oom_mark(dev, cmd);
         warn_once(1u << 0, "out of staging memory for BC texture uploads; textures left empty");
         return;
     }
