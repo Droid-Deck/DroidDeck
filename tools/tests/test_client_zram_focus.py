@@ -443,7 +443,8 @@ check "" "" " 413150"
             shims = root / 'shims'
             shims.mkdir()
             grep_shim = shims / 'grep'
-            grep_shim.write_text('#!/bin/sh\necho grep-forked >&2\nexit 99\n')
+            forked = root / 'grep-forked'
+            grep_shim.write_text(f'#!/bin/sh\n: > {shlex.quote(str(forked))}\nexit 99\n')
             grep_shim.chmod(0o755)
 
             fex = '/s/FEX-Emu/usr/bin/FEX'
@@ -458,6 +459,8 @@ check "" "" " 413150"
             source = scan_source().replace('/proc/[0-9]*', str(proc) + '/[0-9]*')
             result = run_bash(source + '\ndd_zram_scan\necho "${_dd_pids[*]}|${_dd_others[*]}"',
                               env={'PATH': f'{shims}:/usr/bin:/bin'})
+            grep_forked = forked.exists()
+        self.assertFalse(grep_forked)
         self.assertEqual(0, result.returncode, result.stderr)
         self.assertEqual('', result.stderr)
         self.assertEqual('8000010 8000011|8000012 8000013', result.stdout.strip())
