@@ -1,6 +1,10 @@
 package com.droiddeck.launcher
 
 import android.content.Intent
+import com.droiddeck.launcher.gpu.SteamVr
+import com.droiddeck.launcher.session.QuestSteamVrLaunch
+import java.io.File
+import java.nio.file.Files
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Test
@@ -11,6 +15,36 @@ import org.robolectric.annotation.Config
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34], application = android.app.Application::class)
 class AndroidXrDefaultsTest {
+    @Test fun xrStartKeepsItsOriginalRequestTimeAcrossDelayedActivation() {
+        val intent = Intent().putExtra(SteamVr.XR_REQUEST_NS, 100L)
+        assertEquals(100L, SteamVr.xrRequestTime(intent, 300L))
+        assertEquals(50L, SteamVr.xrRequestTime(intent, 50L))
+        assertEquals(400L, SteamVr.xrRequestTime(Intent(), 400L))
+    }
+
+    @Test fun bootChangeRetiresOnlyOrderingRecordsAndKeepsSameBootStops() {
+        val dir = Files.createTempDirectory("vr-clock").toFile()
+        try {
+            val start = File(dir, "started-ns")
+            val stop = File(dir, "stopped-ns")
+            val owner = File(dir, "restore-owner").apply { writeText("owner") }
+            stop.writeText("999")
+            QuestSteamVrLaunch.prepareClock(dir, 11)
+            assertFalse(stop.exists())
+            start.writeText("100")
+            stop.writeText("200")
+            QuestSteamVrLaunch.prepareClock(dir, 11)
+            assertEquals("100", start.readText())
+            assertEquals("200", stop.readText())
+            QuestSteamVrLaunch.prepareClock(dir, 12)
+            assertFalse(start.exists())
+            assertFalse(stop.exists())
+            assertEquals("owner", owner.readText())
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
+
     @Test fun defaultAllowsRuntimeHandsAndControllers() {
         val intent = Intent()
         applyAndroidXrDefaults(intent)

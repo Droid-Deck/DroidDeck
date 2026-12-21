@@ -143,8 +143,16 @@ stop() {
     restore_settings || [ "$1" = start ]
 }
 
+boot_time() {
+    python3 -I -c 'import time; print(time.clock_gettime_ns(time.CLOCK_BOOTTIME))'
+}
+
 case "${1:-status}" in
+lifecycle)
+    echo ordered-v1
+    ;;
 launch)
+    requested=$(boot_time) || exit 1
     exec 8>"$state/launch.lock"
     flock -n 8 || exit 0
     if ! installed; then
@@ -152,11 +160,11 @@ launch)
         while [ -f "$state/installing" ]; do sleep 1; done
     fi
     if [ -f "$state/quest-immersive" ]; then
-        : > "$state/xr-request"
+        record_time xr-request "$requested" || exit 1
         echo "asked DroidDeck to open the Quest's immersive view, which starts SteamVR"
         exit 0
     fi
-    "$0" start --wait
+    "$0" start --wait "$requested"
     ;;
 status)
     i=0; installed && i=1
@@ -195,8 +203,8 @@ stop|stop-android-xr|stop-before|stop-if-started)
         if [ "$1" = stop-if-started ]; then
             [ "$started" = "$2" ] || exit 0
         else
-            [ "$started" -le "$2" ] || exit 0
             record_latest stopped-ns "$2" || exit 1
+            [ "$started" -le "$2" ] || exit 0
         fi
     fi
     if [ "$1" = stop-android-xr ]; then
@@ -213,6 +221,12 @@ unregister)
     unregister_if_idle
     ;;
 start|start-android-xr)
+    # Preserve the request time across installation, the immersive handoff and lock contention.
+    if [ "$1" = start-android-xr ] || [ "${2:-}" = --wait ]; then started=${3:-}; else started=${2:-}; fi
+    case "$started" in
+        '') started=$(boot_time) || exit 1 ;;
+        *[!0-9]*) exit 2 ;;
+    esac
     exec 9>"$state/start.lock"
     if [ "$1" = start-android-xr ]; then
         [ -n "${2:-}" ] || exit 1
@@ -230,12 +244,6 @@ start|start-android-xr)
     if [ -S "/run/droiddeck/droiddeck-xr-frames" ] && [ -z "${DROIDDECK_VR_PRESENT:-}" ]; then
         export DROIDDECK_VR_PRESENT=questwsi
     fi
-    # Android and the guest share the boot clock, including standby.
-    if [ "$1" = start-android-xr ]; then started=${3:-}; else started=${2:-}; fi
-    case "$started" in
-        ''|--wait) started=$(python3 -I -c 'import time; print(time.clock_gettime_ns(time.CLOCK_BOOTTIME))') || exit 1 ;;
-        *[!0-9]*) exit 2 ;;
-    esac
     if [ -f "$state/stopped-ns" ]; then
         stopped=$(cat "$state/stopped-ns") || exit 1
         [ "$started" -gt "$stopped" ] || exit 75

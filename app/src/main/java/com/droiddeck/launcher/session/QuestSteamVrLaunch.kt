@@ -1,6 +1,9 @@
 package com.droiddeck.launcher.session
 
 import android.content.Context
+import android.os.SystemClock
+import android.provider.Settings
+import android.util.Log
 import java.io.File
 
 /**
@@ -25,11 +28,36 @@ object QuestSteamVrLaunch {
         }
     }
 
-    /** A request left by an earlier session must not open the immersive view in this one. */
-    fun clearRequest(context: Context) {
-        File(context.filesDir, "$DIR/$REQUEST").delete()
+    fun beginSession(context: Context) {
+        val dir = File(context.filesDir, DIR)
+        File(dir, REQUEST).delete()
+        val boot = runCatching { Settings.Global.getInt(context.contentResolver, Settings.Global.BOOT_COUNT) }.getOrNull()
+        runCatching { prepareClock(dir, boot) }
+            .onFailure { Log.e("DroidDeckXR", "Could not reset SteamVR request times", it) }
     }
 
-    fun takeRequest(context: Context): Boolean =
-        QuestExperimental.isSupported() && File(context.filesDir, "$DIR/$REQUEST").delete()
+    // The guest runtime directory persists across device reboots. Only the ordering records use uptime.
+    internal fun prepareClock(dir: File, boot: Int?) {
+        dir.mkdirs()
+        val marker = File(dir, "clock-boot")
+        if (boot != null && marker.isFile && marker.readText() == boot.toString()) return
+        for (name in listOf("started-ns", "stopped-ns", "clock-boot")) {
+            val file = File(dir, name)
+            check(!file.exists() || file.delete()) { "Cannot reset $name" }
+        }
+        if (boot != null) marker.writeText(boot.toString())
+    }
+
+    fun takeRequest(context: Context): Long? {
+        if (!QuestExperimental.isSupported()) return null
+        val request = File(context.filesDir, "$DIR/$REQUEST")
+        val claimed = File(request.parentFile, "xr-request.claimed")
+        if (!request.renameTo(claimed)) return null
+        return try {
+            val now = SystemClock.elapsedRealtimeNanos()
+            runCatching { claimed.readText().trim().toLongOrNull() }.getOrNull()?.takeIf { it in 1..now }
+        } finally {
+            claimed.delete()
+        }
+    }
 }

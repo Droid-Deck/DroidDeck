@@ -214,8 +214,15 @@ class AgentTest(unittest.TestCase):
         self.assertFalse(answer["ok"])
         self.assertEqual("INVALID_REQUEST", answer["error"]["code"])
 
+    def test_timed_start_refuses_legacy_helper_before_launch(self):
+        log = self.dir / "launched"
+        self.vr_helper('if [ "$1" = start ]; then touch "%s"; fi\n' % log)
+        answer = self.ask({"kind": "vr", "action": "start", "requestedAtNs": 123})
+        self.assertEqual("UNAVAILABLE", answer["error"]["code"])
+        self.assertFalse(log.exists())
+
     def test_vr_menu_requests_forward_only_valid_boot_clock_timestamps(self):
-        self.vr_helper('echo "$@"\n')
+        self.vr_helper('if [ "$1" = lifecycle ]; then echo ordered-v1; else echo "$@"; fi\n')
         for action in ("start", "stop-before", "stop-if-started"):
             req = {"kind": "vr", "action": action}
             for value in (None, False, 0, -1, "1000", 1.2, 2**63):
@@ -223,8 +230,9 @@ class AgentTest(unittest.TestCase):
             self.assertEqual(action + " 123456789012345", self.ask(dict(req, requestedAtNs=123456789012345))["output"])
 
     def test_timed_out_quest_start_reports_uncertain_launch(self):
-        self.vr_helper('exit 0\n')
-        with patch.object(agent.subprocess, "run", side_effect=subprocess.TimeoutExpired("start", 30)):
+        helper = self.vr_helper('exit 0\n')
+        with patch.object(agent, "VR_HELPER", str(helper)), patch.object(
+                agent.subprocess, "run", side_effect=subprocess.TimeoutExpired("start", 30)):
             answer = self.ask({"kind": "vr", "action": "start", "requestedAtNs": 123})
         self.assertTrue(answer["ok"])
         self.assertEqual(124, answer["exitCode"])

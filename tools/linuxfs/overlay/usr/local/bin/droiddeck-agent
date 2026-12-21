@@ -1189,6 +1189,10 @@ def steamvr(req):
         args.append(str(requested))
     if not os.path.isfile(helper):
         raise AgentError("UNAVAILABLE", "this runtime has no " + helper)
+    if action == "start" and "requestedAtNs" in req and helper != VR_HELPER:
+        probe = subprocess.run(["sh", helper, "lifecycle"], stdin=subprocess.DEVNULL, capture_output=True, timeout=3)
+        if probe.returncode or probe.stdout.strip() != b"ordered-v1":
+            raise AgentError("UNAVAILABLE", "SteamVR helper does not support ordered start and stop")
     if action == "install":
         state = Path(os.environ.get("XDG_RUNTIME_DIR", "/tmp")) / "droiddeck-steamvr"
         state.mkdir(parents=True, exist_ok=True)

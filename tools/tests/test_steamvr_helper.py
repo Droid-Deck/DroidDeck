@@ -131,6 +131,15 @@ class SteamVrHelperTest(unittest.TestCase):
         self.menu_stop(250)
         self.assertEqual('next', active.read_text().strip())
 
+    def test_stop_that_spares_a_newer_owner_still_rejects_delayed_starts(self):
+        self.assertEqual(0, self.timed_action('start-android-xr', 'newer', '300'))
+        self.menu_stop(200)
+        active = self.runtime / 'droiddeck-steamvr/active'
+        self.assertEqual('newer', active.read_text().strip())
+        self.assertEqual(0, self.xr('stop', 'newer').returncode)
+        self.assertEqual(75, self.timed_action('start-android-xr', 'stale', '100'))
+        self.assertFalse(active.exists())
+
     def test_quest_cleanup_after_lost_reply_only_stops_matching_request(self):
         active = self.runtime / 'droiddeck-steamvr/active'
         self.assertEqual(0, self.timed_action('start', '100'))
@@ -221,6 +230,29 @@ class SteamVrHelperTest(unittest.TestCase):
         self.assertFalse(backup.exists())
         self.assertFalse(pending.exists())
         self.assertFalse(active.exists())
+
+    def test_library_request_keeps_its_time_before_lock_wait_and_quest_handoff(self):
+        state = self.runtime / 'droiddeck-steamvr'
+        state.mkdir(parents=True)
+        self.helper.chmod(0o755)
+        with (state / 'start.lock').open('w') as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            with subprocess.Popen(['sh', str(self.helper), 'launch'], env=self.environment) as launch:
+                try:
+                    with self.assertRaises(subprocess.TimeoutExpired):
+                        launch.wait(timeout=0.3)
+                    (state / 'stopped-ns').write_text(str(time.clock_gettime_ns(time.CLOCK_BOOTTIME)))
+                finally:
+                    fcntl.flock(lock, fcntl.LOCK_UN)
+                self.assertEqual(75, launch.wait(timeout=8))
+        self.assertFalse((state / 'active').exists())
+        (state / 'quest-immersive').touch()
+        before = time.clock_gettime_ns(time.CLOCK_BOOTTIME)
+        self.assertEqual(0, self.timed_action('launch'))
+        requested = int((state / 'xr-request').read_text())
+        self.assertGreaterEqual(requested, before)
+        self.menu_stop(time.clock_gettime_ns(time.CLOCK_BOOTTIME))
+        self.assertEqual(75, self.timed_action('start', str(requested)))
 
     def test_library_launch_waits_for_a_concurrent_stop(self):
         state = self.runtime / 'droiddeck-steamvr'

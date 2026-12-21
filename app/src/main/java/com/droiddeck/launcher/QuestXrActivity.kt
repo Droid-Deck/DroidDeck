@@ -16,10 +16,18 @@ import com.droiddeck.launcher.wayland.WaylandCompositor
 
 class QuestXrActivity : NativeActivity(), XrLayerSource {
     private var steamVrStarted = false
+    @Volatile private var launchRequestedAtNs = 0L
     @Volatile private var closing = false
     @Volatile private var steamVrStatus = SteamVr.Status.UNAVAILABLE
     private var sessionId: String? = null
+    override fun onNewIntent(intent: android.content.Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        launchRequestedAtNs = SteamVr.xrRequestTime(intent)
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
+        launchRequestedAtNs = SteamVr.xrRequestTime(intent)
         // NativeActivity opens the library itself, but the layer host's JNI methods resolve only
         // through a System.loadLibrary.
         System.loadLibrary("droiddeckxr")
@@ -47,7 +55,7 @@ class QuestXrActivity : NativeActivity(), XrLayerSource {
     private fun startSteamVr() {
         if (!steamVrStarted) {
             steamVrStarted = true
-            val requestedAtNs = SystemClock.elapsedRealtimeNanos()
+            val requestedAtNs = launchRequestedAtNs
             Thread({
                 var cleanup = false
                 try {

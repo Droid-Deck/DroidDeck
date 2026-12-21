@@ -8,6 +8,10 @@ import org.json.JSONObject
 
 object SteamVr {
     const val APP_ID = "250820"
+    internal const val XR_REQUEST_NS = "steamvr_requested_at_ns"
+
+    internal fun xrRequestTime(intent: android.content.Intent, now: Long = android.os.SystemClock.elapsedRealtimeNanos()): Long =
+        intent.getLongExtra(XR_REQUEST_NS, 0L).takeIf { it in 1..now } ?: now
 
     enum class Status {
         UNAVAILABLE,

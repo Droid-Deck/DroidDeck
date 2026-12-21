@@ -32,6 +32,7 @@ import java.util.concurrent.atomic.AtomicBoolean
 open class AndroidXrActivity : NativeActivity() {
     private lateinit var gamepad: XrGamepadInput
     private var steamVrStarted = false
+    @Volatile private var launchRequestedAtNs = 0L
     @Volatile private var closing = false
     @Volatile private var xrVisible = false
     @Volatile private var steamVrStatus = SteamVr.Status.UNAVAILABLE
@@ -44,7 +45,14 @@ open class AndroidXrActivity : NativeActivity() {
     private var menuPending = false
     private var unregisterBack: (() -> Unit)? = null
     private val auraMenu: Boolean get() = this is AuraXrActivity && XrPlatform.isAuraPuck()
+    override fun onNewIntent(intent: android.content.Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        launchRequestedAtNs = SteamVr.xrRequestTime(intent)
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
+        launchRequestedAtNs = SteamVr.xrRequestTime(intent)
         applyAndroidXrDefaults(intent)
         gamepad = XrGamepadInput(this, inputPolicy = intent.getStringExtra("xr_input")) { SessionState.padBridge }
         sessionId = SessionState.sessionId
@@ -208,7 +216,7 @@ open class AndroidXrActivity : NativeActivity() {
     private fun startSteamVr() {
         if (!steamVrStarted) {
             steamVrStarted = true
-            val requestedAtNs = SystemClock.elapsedRealtimeNanos()
+            val requestedAtNs = launchRequestedAtNs
             Thread({
                 val owner = java.util.UUID.randomUUID().toString()
                 var cleanup = false

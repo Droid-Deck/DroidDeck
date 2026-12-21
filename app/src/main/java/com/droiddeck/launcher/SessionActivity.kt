@@ -913,16 +913,19 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
     private var drawerTextureAnisotropy by mutableStateOf<Int?>(null)
     private var drawerTextureLodBias by mutableStateOf<String?>(null)
     private var lossless by mutableStateOf(Lossless.State.NONE)
+    private var pendingXrStartNs = 0L
     private val xrHandPermission = registerForActivityResult(ActivityResultContracts.RequestPermission()) {
-        if (auraMenuPresentation == null && com.droiddeck.launcher.xr.AndroidXrEntry.readiness(this).canProbe)
-            launchAndroidXr()
+        val requestedAtNs = pendingXrStartNs
+        pendingXrStartNs = 0L
+        if (requestedAtNs > 0 && auraMenuPresentation == null && com.droiddeck.launcher.xr.AndroidXrEntry.readiness(this).canProbe)
+            launchAndroidXr(requestedAtNs)
     }
 
-    private fun launchAndroidXr() {
+    private fun launchAndroidXr(requestedAtNs: Long) {
         ++steamVrRequestGeneration
         auraMenuSessionId = SessionState.sessionId
         auraMenuHost = java.lang.ref.WeakReference(this)
-        startActivity(AndroidXrActivity.launchIntent(this))
+        startActivity(AndroidXrActivity.launchIntent(this).putExtra(SteamVr.XR_REQUEST_NS, requestedAtNs))
     }
     private var frameGen by mutableStateOf(FrameGen.Mode.OFF)
     /** [appliedFrameGenMode] as the menu sees it: what the compositor was last given, null before that or after a failure. */
@@ -1077,7 +1080,13 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
 
     private var runtimeRemovalBlocked = false
 
+    override fun onSaveInstanceState(outState: Bundle) {
+        outState.putLong(SteamVr.XR_REQUEST_NS, pendingXrStartNs)
+        super.onSaveInstanceState(outState)
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
+        pendingXrStartNs = savedInstanceState?.getLong(SteamVr.XR_REQUEST_NS) ?: 0L
         setTheme(R.style.SessionTheme)
         super.onCreate(savedInstanceState)
         if (savedInstanceState == null) SessionState.inputForAllGames = false
@@ -7752,8 +7761,9 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
 
     private val questSteamVrRequest = object : Runnable {
         override fun run() {
-            if (com.droiddeck.launcher.session.QuestSteamVrLaunch.takeRequest(this@SessionActivity) &&
-                SessionState.running && SessionState.mode == SessionService.MODE_STEAM) steamVrAction("start")
+            val requestedAtNs = com.droiddeck.launcher.session.QuestSteamVrLaunch.takeRequest(this@SessionActivity)
+            if (requestedAtNs != null && SessionState.running && SessionState.mode == SessionService.MODE_STEAM)
+                steamVrAction("start", requestedAtNs)
             uiHandler.postDelayed(this, 1000)
         }
     }
@@ -7813,20 +7823,21 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         updateHeadTracker()
     }
 
-    private fun steamVrAction(action: String) {
-        val requestedAtNs = SystemClock.elapsedRealtimeNanos()
+    private fun steamVrAction(action: String, requestedAtNs: Long = SystemClock.elapsedRealtimeNanos()) {
+        if (action == "stop") pendingXrStartNs = 0L
         if (action == "start" || action == "stop") auraMenuPresentation?.close()
         if (action == "start" && com.droiddeck.launcher.session.QuestExperimental.isSupported()) {
-            startActivity(android.content.Intent(this, QuestXrActivity::class.java))
+            startActivity(android.content.Intent(this, QuestXrActivity::class.java).putExtra(SteamVr.XR_REQUEST_NS, requestedAtNs))
             return
         }
         if (action == "start" && com.droiddeck.launcher.xr.XrPlatform.current(this) == com.droiddeck.xr.XrPlatform.ANDROID_XR) {
             val readiness = com.droiddeck.launcher.xr.AndroidXrEntry.readiness(this)
             if (readiness.canProbe) {
                 val permission = "android.permission.HAND_TRACKING"
-                if (checkSelfPermission(permission) != android.content.pm.PackageManager.PERMISSION_GRANTED)
+                if (checkSelfPermission(permission) != android.content.pm.PackageManager.PERMISSION_GRANTED) {
+                    pendingXrStartNs = requestedAtNs
                     xrHandPermission.launch(permission)
-                else launchAndroidXr()
+                } else launchAndroidXr(requestedAtNs)
             } else {
                 Log.i(TAG, "Android XR launch blocked: $readiness")
                 Toast.makeText(this, R.string.android_xr_not_ready, Toast.LENGTH_LONG).show()
