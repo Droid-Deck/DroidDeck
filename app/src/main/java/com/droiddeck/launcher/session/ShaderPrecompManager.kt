@@ -146,7 +146,7 @@ object ShaderPrecompManager {
     private val LIBRARY_PATH = Regex(""""library_path"\s*:\s*"([^"]*)"""")
     private val LIBRARY_DIRS = listOf("usr/lib/aarch64-linux-gnu", "usr/lib64", "usr/lib")
     private val LIST_DB = Regex("""_(white|black)list\.foz$""")
-    private val FOZ_MAGIC = byteArrayOf(0x81.toByte()) + "FOSSILIZEDB".toByteArray(Charsets.US_ASCII)
+    private val FOZ_MAGIC = byteArrayOf(0x81.toByte()) + "FOSSILIZEDB".toByteArray(Charsets.US_ASCII) + byteArrayOf(0, 0, 0)
     private const val FOZ_HEADER = 16
     private val FOZ_VERSIONS = 5..6
     private const val FOZ_NAME = 40
