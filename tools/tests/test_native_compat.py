@@ -173,6 +173,7 @@ class NativeCompatibilityTest(unittest.TestCase):
         dest.write_bytes(b"local")
         self.assertFalse(seed(self.steam, "player", self.game))
         self.assertEqual(src.read_bytes(), data)
+        self.assertNotEqual(src.stat().st_ino, dest.stat().st_ino)
         self.assertEqual(dest.read_bytes(), b"local")
 
     def test_first_launch_imports_only_pinned_game_library(self):
