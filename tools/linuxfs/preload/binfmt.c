@@ -252,45 +252,72 @@ static int along_path(const char *file, int (*each)(const char *candidate, void 
   }
 }
 
-// Whether the interpreter `head` (a "#!" line or an ELF program's PT_INTERP) names is there to run
-static int interpreter_runs(int fd, const unsigned char *head, ssize_t n) {
+// What execve() of a file would do, as posix_spawnp's search along PATH sees it: start it, fail so that the
+// search goes on (no such file, no permission: ENOENT, EACCES and the like), or fail so that it ends there
+// (ENOEXEC, ELIBBAD, ELOOP)
+enum { RUN_STARTS, RUN_SKIPPED, RUN_ENDS };
+
+static int how_it_runs(const char *path, int depth);
+
+// The kernel opens a "#!" line's interpreter, or an ELF program's PT_INTERP, and starts it in turn
+static int interpreter_runs(const char *interp, int elf, int depth) {
+  struct stat st;
+  if (stat(interp, &st) != 0 || !S_ISREG(st.st_mode) || access(interp, X_OK) != 0) return RUN_SKIPPED;
+  if (!elf) return how_it_runs(interp, depth + 1);
+  int fd = open(interp, O_RDONLY | O_CLOEXEC | O_NONBLOCK);
+  if (fd < 0) return RUN_STARTS;  // the kernel reads what the caller may not
+  unsigned char magic[SELFMAG];
+  ssize_t n = read(fd, magic, sizeof magic);
+  close(fd);
+  return n == SELFMAG && !memcmp(magic, ELFMAG, SELFMAG) ? RUN_STARTS : RUN_ENDS;  // ELIBBAD
+}
+
+static int how_it_runs(const char *path, int depth) {
+  if (depth > 4) return RUN_ENDS;  // ELOOP, as the kernel counts nested interpreters
+  struct stat st;
+  if (stat(path, &st) != 0 || !S_ISREG(st.st_mode) || access(path, X_OK) != 0) return RUN_SKIPPED;
+  int fd = open(path, O_RDONLY | O_CLOEXEC | O_NONBLOCK);
+  if (fd < 0) return RUN_STARTS;  // execute-only: the kernel starts it all the same
+  unsigned char head[256];
+  ssize_t n = read(fd, head, sizeof head);
   char interp[PATH_MAX];
+  int result = RUN_STARTS;
   if (n >= 2 && head[0] == '#' && head[1] == '!') {
     ssize_t at = 2, len = 0;
     while (at < n && (head[at] == ' ' || head[at] == '\t')) at++;
     while (at < n && head[at] != ' ' && head[at] != '\t' && head[at] != '\n' && len < (ssize_t)sizeof interp - 1)
       interp[len++] = (char)head[at++];
     interp[len] = 0;
-    return len > 0 && access(interp, X_OK) == 0;
+    result = len == 0 ? RUN_ENDS : interpreter_runs(interp, 0, depth);  // "#!" alone: ENOEXEC
+  } else if (n >= (ssize_t)sizeof(Elf64_Ehdr) && !memcmp(head, ELFMAG, SELFMAG) && head[EI_CLASS] == ELFCLASS64) {
+    Elf64_Ehdr eh;
+    memcpy(&eh, head, sizeof eh);
+    for (int i = 0; i < eh.e_phnum && i < 64; i++) {
+      Elf64_Phdr ph;
+      if (pread(fd, &ph, sizeof ph, (off_t)(eh.e_phoff + (uint64_t)i * eh.e_phentsize)) != (ssize_t)sizeof ph) break;
+      if (ph.p_type != PT_INTERP) continue;
+      if (ph.p_filesz == 0 || ph.p_filesz >= sizeof interp) break;
+      if (pread(fd, interp, ph.p_filesz, (off_t)ph.p_offset) != (ssize_t)ph.p_filesz) break;
+      interp[ph.p_filesz] = 0;
+      result = interpreter_runs(interp, 1, depth);
+      break;
+    }
   }
-  if (n < (ssize_t)sizeof(Elf64_Ehdr) || memcmp(head, ELFMAG, SELFMAG) || head[EI_CLASS] != ELFCLASS64) return 1;
-  Elf64_Ehdr eh;
-  memcpy(&eh, head, sizeof eh);
-  for (int i = 0; i < eh.e_phnum && i < 64; i++) {
-    Elf64_Phdr ph;
-    if (pread(fd, &ph, sizeof ph, (off_t)(eh.e_phoff + (uint64_t)i * eh.e_phentsize)) != (ssize_t)sizeof ph) return 1;
-    if (ph.p_type != PT_INTERP) continue;
-    if (ph.p_filesz == 0 || ph.p_filesz >= sizeof interp) return 1;
-    if (pread(fd, interp, ph.p_filesz, (off_t)ph.p_offset) != (ssize_t)ph.p_filesz) return 1;
-    interp[ph.p_filesz] = 0;
-    return access(interp, X_OK) == 0;
-  }
-  return 1;
+  close(fd);
+  return result;
 }
 
-// The first candidate along PATH that the kernel would start, into `data` (PATH_MAX): what posix_spawnp's
-// search reaches, which goes on past one it cannot start for want of the file, its permission or its interpreter
+// The candidate along PATH where posix_spawnp's search stops, into `data` (PATH_MAX): the first that starts
+// or that ends the search with its error. An AppImage DroidDeck routes starts through its handler, whatever
+// interpreter it names. A PATH entry that is not absolute is searched by the child, after file actions that
+// may change its folder: the search is left to posix_spawnp (-1).
 static int starts(const char *candidate, void *data) {
+  if (candidate[0] != '/') return -1;
   struct stat st;
   if (stat(candidate, &st) != 0 || !S_ISREG(st.st_mode) || access(candidate, X_OK) != 0) return 0;
-  int fd = open(candidate, O_RDONLY | O_CLOEXEC | O_NONBLOCK);
-  if (fd < 0) return 0;
-  unsigned char head[256];
-  ssize_t n = read(fd, head, sizeof head);
-  int runs = n >= 0 && interpreter_runs(fd, head, n);
-  close(fd);
-  if (runs) snprintf((char *)data, PATH_MAX, "%s", candidate);
-  return runs;
+  if (!routed_appimage(candidate) && how_it_runs(candidate, 0) == RUN_SKIPPED) return 0;
+  snprintf((char *)data, PATH_MAX, "%s", candidate);
+  return 1;
 }
 
 int posix_spawnp(pid_t *pid, const char *file, const posix_spawn_file_actions_t *fa, const posix_spawnattr_t *attr,
@@ -304,7 +331,7 @@ int posix_spawnp(pid_t *pid, const char *file, const posix_spawn_file_actions_t 
   // the search may reach an AppImage after a program that cannot start: it is routed when it is the one that
   // would start. Looked at, not tried: each try would carry out the file actions again (an O_EXCL open fails).
   char starting[PATH_MAX];
-  if (found && routing_appimages() && !strchr(file, '/') && along_path(file, starts, starting) && routed_appimage(starting))
+  if (found && routing_appimages() && !strchr(file, '/') && along_path(file, starts, starting) == 1 && routed_appimage(starting))
     return dd_binfmt_spawn(pid, starting, fa, attr, (char *const *)adjusted, envp, spawn);
   // only AppImages are routed: anything else keeps posix_spawnp's own search, which goes on along PATH past a program that fails
   if (!found || !watching() || (!handing_off() && !routed_appimage(path))) {

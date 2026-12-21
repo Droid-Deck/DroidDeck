@@ -150,12 +150,22 @@ class BinfmtPreloadTest(unittest.TestCase):
         program = self.file("arm64", bytes(arm64))
         self.assertEqual(self.run_program("execve", program), (3, "errno %d" % errno.ENOEXEC, None))
 
-    def arm64_appimage(self, name, filesystem):
+    def arm64_appimage(self, name, filesystem, interpreter=None):
         image = bytearray(128)
         image[0:4], image[4], image[5], image[8:11], image[18] = b"\x7fELF", 2, 1, b"AI\x02", 183
         image[0x28:0x30] = (64).to_bytes(8, "little")
         image[0x3A:0x3C], image[0x3C:0x3E] = (32).to_bytes(2, "little"), (1).to_bytes(2, "little")
         image[96:102] = filesystem
+        if interpreter:
+            # a PT_INTERP after the filesystem's start
+            name_at = 128 + 56
+            image[0x20:0x28] = (128).to_bytes(8, "little")
+            image[0x36:0x38], image[0x38:0x3A] = (56).to_bytes(2, "little"), (1).to_bytes(2, "little")
+            header = bytearray(56)
+            header[0:4] = (3).to_bytes(4, "little")
+            header[8:16] = name_at.to_bytes(8, "little")
+            header[32:40] = (len(interpreter) + 1).to_bytes(8, "little")
+            image += header + interpreter + b"\0"
         return self.file(name, bytes(image))
 
     def test_an_arm64_appimage_goes_to_the_handler(self):
@@ -261,6 +271,56 @@ class BinfmtPreloadTest(unittest.TestCase):
         self.assertEqual(self.run_program("spawnp-excl", "tool", desktop=False, DD_APPIMAGE_EXEC="1",
                                           EXCL_OUT=str(self.dir / "out"), PATH="%s:%s:%s:/usr/bin:/bin" % (first, second, third)),
                          (0, "exit 5", None))
+
+    def path_dirs(self, count):
+        dirs = [self.dir / chr(ord("a") + i) for i in range(count)]
+        for d in dirs:
+            d.mkdir()
+        return dirs
+
+    def test_the_appimage_launcher_stops_where_posix_spawnp_stops(self):
+        first, second = self.path_dirs(2)
+        # "#!" with no interpreter: ENOEXEC, which ends the search
+        (first / "tool").write_text("#!\n")
+        (first / "tool").chmod(0o755)
+        self.arm64_appimage("tool", b"hsqs\0\0").rename(second / "tool")
+        self.assertEqual(self.run_program("spawnp", "tool", desktop=False, DD_APPIMAGE_EXEC="1",
+                                          PATH="%s:%s:/usr/bin:/bin" % (first, second)),
+                         (3, "errno %d" % errno.ENOEXEC, None))
+
+    def test_the_appimage_launcher_goes_past_a_program_whose_interpreter_cannot_start(self):
+        first, second = self.path_dirs(2)
+        interpreter = self.file("interpreter", b"#!/nonexistent/interpreter\n")
+        (first / "tool").write_text("#!%s\n" % interpreter)
+        (first / "tool").chmod(0o755)
+        image = self.arm64_appimage("tool", b"hsqs\0\0").rename(second / "tool")
+        self.assertEqual(self.run_program("spawnp", "tool", "y", desktop=False, DD_APPIMAGE_EXEC="1",
+                                          PATH="%s:%s:/usr/bin:/bin" % (first, second)),
+                         (0, "exit 7", ["appimage", str(image), "y"]))
+
+    def test_the_appimage_launcher_routes_an_appimage_whose_interpreter_this_system_lacks(self):
+        first, second = self.path_dirs(2)
+        (first / "tool").write_text("#!/nonexistent/interpreter\n")
+        (first / "tool").chmod(0o755)
+        image = self.arm64_appimage("tool", b"hsqs\0\0", interpreter=b"/nonexistent/ld-linux-aarch64.so.1").rename(second / "tool")
+        self.assertEqual(self.run_program("spawnp", "tool", "y", desktop=False, DD_APPIMAGE_EXEC="1",
+                                          PATH="%s:%s:/usr/bin:/bin" % (first, second)),
+                         (0, "exit 7", ["appimage", str(image), "y"]))
+
+    @unittest.skipUnless(os.getuid() == 0 and shutil.which("setpriv"), "needs root, to run the program as another user")
+    def test_the_appimage_launcher_starts_an_execute_only_program_found_before_an_appimage(self):
+        first, second = self.path_dirs(2)
+        source = self.dir / "five.c"
+        source.write_text("int main(void) { return 5; }\n")
+        subprocess.run(["gcc", "-O1", "-o", str(first / "tool"), str(source)], check=True)
+        (first / "tool").chmod(0o111)
+        self.arm64_appimage("tool", b"hsqs\0\0").rename(second / "tool")
+        for d in (self.tmp, self.dir, first, second):
+            d.chmod(0o777 if d == self.dir else 0o755)
+        done = subprocess.run(["setpriv", "--reuid=65534", "--regid=65534", "--clear-groups", str(self.program), "spawnp", "tool"],
+                              env=self.environment(False, DD_APPIMAGE_EXEC="1", PATH="%s:%s:/usr/bin:/bin" % (first, second)),
+                              stdout=subprocess.PIPE, text=True, timeout=30)
+        self.assertEqual((done.returncode, done.stdout.strip(), self.handed()), (0, "exit 5", None))
 
     def test_the_desktop_keeps_its_own_appimage_handler(self):
         program = self.arm64_appimage("App.AppImage", b"hsqs\0\0")
