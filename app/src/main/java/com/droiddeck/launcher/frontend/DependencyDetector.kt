@@ -145,7 +145,8 @@ object DependencyDetector {
             return listOf("XLiveRedist")
         }
         if (path.contains("xna")) return listOf(if (path.contains("3.1") || path.contains("3_1") || path.contains("v31")) "xna31" else "xna40")
-        if (path.contains("dotnet") || path.contains(".net") || name.startsWith("ndp") || name.startsWith("dotnetfx") || name.startsWith("netfx30") || name.contains("windowsdesktop-runtime")) {
+        if (name.startsWith("netfx30") && name.endsWith(".exe")) return listOf("dotnet35")
+        if (path.contains("dotnet") || path.contains(".net") || name.startsWith("ndp") || name.startsWith("dotnetfx") || name.contains("windowsdesktop-runtime")) {
             val comp = dotnetComponent("$path $name")
             return when {
                 comp != null -> listOf(comp)

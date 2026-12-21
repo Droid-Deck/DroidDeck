@@ -2,6 +2,7 @@ package com.droiddeck.launcher.frontend
 
 import java.io.File
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
@@ -39,6 +40,8 @@ class DependencyDetectorTest {
         assertEquals(listOf("dotnet35"), DependencyDetector.componentsFor("_CommonRedist/DotNet/3.0/dotnetfx30sp1setup.exe"))
         assertEquals(listOf("dotnet35"), DependencyDetector.componentsFor("_CommonRedist/DotNet/3.5/dotnetfx35setup.exe"))
         assertEquals(listOf("dotnet35"), DependencyDetector.componentsFor("%INSTALLDIR%\\redist\\netfx30.exe"))
+        assertEquals(listOf("dotnet35"), DependencyDetector.componentsFor("%INSTALLDIR%\\redist\\4.0\\netfx30.exe"))
+        assertTrue(DependencyDetector.componentsFor("netfx30_mod.dll").isEmpty())
     }
 
     @Test fun aBundledDesktopRuntimeFolderIsNotTakenForTheFramework() {
