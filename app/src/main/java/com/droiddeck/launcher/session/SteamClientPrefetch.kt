@@ -425,10 +425,10 @@ object SteamClientPrefetch {
     }
 
     internal fun hasClientBlocks(manifest: SteamClientPreapply.Manifest): Boolean {
-        val clientBlocks = manifest.blocks.filter {
+        val hasClient = manifest.blocks.any {
             it.name.endsWith("_all") || it.name.endsWith("_linuxarm64_linuxarm64")
         }
-        return clientBlocks.isNotEmpty() && clientBlocks.all {
+        return hasClient && manifest.blocks.all {
             it.preferredSha256.length == 64 && it.preferredSha256.all { c -> c in '0'..'9' || c in 'a'..'f' }
         }
     }
@@ -876,7 +876,7 @@ object SteamClientPrefetch {
             }
             val actualSha = digest?.digest()?.joinToString("") { "%02x".format(it.toInt() and 0xFF) }
                 ?: Hashes.sha256(part)
-            if (block.preferredSha256.isNotEmpty() && !actualSha.equals(block.preferredSha256, ignoreCase = true)) {
+            if (block.preferredSha256.isEmpty() || !actualSha.equals(block.preferredSha256, ignoreCase = true)) {
                 part.delete()
                 reportDelta(-reportedInAttempt)
                 return PkgOutcome(PkgState.NEXT_CDN, "checksum mismatch for ${block.name}")
@@ -895,7 +895,7 @@ object SteamClientPrefetch {
     }
 
     private fun verifySha256(file: File, expected: String): Boolean {
-        if (expected.isEmpty()) return true
+        if (expected.isEmpty()) return false
         val actual = sha256Cancellable(file) ?: return false
         return actual.equals(expected, ignoreCase = true)
     }
