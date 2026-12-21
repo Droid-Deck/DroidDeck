@@ -1509,6 +1509,54 @@ class GlassesVitureControlsTest {
         assertTrue(device.controls.isEmpty())
     }
 
+    @Test fun acceptedRawDisplayWriteSupersedesWaitingStereo() {
+        waitForStereoOwner()
+        Glasses.sendMode(0x33)
+        field("linkDevice").set(null, glasses("serial-a"))
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(1))
+        assertEquals(listOf(0x33), device.displays)
+        assertTrue(device.controls.isEmpty())
+    }
+
+    @Test fun acceptedFlatToggleSupersedesWaitingStereo() {
+        waitForStereoOwner()
+        Glasses.set3d(false)
+        field("linkDevice").set(null, glasses("serial-a"))
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(1))
+        assertEquals(listOf(0x33), device.controls.map { it.second.toInt() })
+    }
+
+    @Test fun rejectedManualChoicesLeaveWaitingStereoIntact() {
+        waitForStereoOwner()
+        device.displayResult = -7
+        device.failBypass = true
+        Glasses.set3d(false)
+        Glasses.setVitureDisplayMode(0x33)
+        Glasses.setVitureDisplayMode(-1)
+        Glasses.setVitureNativeMode(false)
+        shadowOf(Looper.getMainLooper()).idle()
+        assertNotNull(field("vrDisplayRequest").get(null))
+        device.displayResult = 0
+        field("linkDevice").set(null, glasses("serial-a"))
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(1))
+        assertTrue(state.value.sbs)
+        assertEquals(VitureSdk.CONTROL_NATIVE_DISPLAY to 0x37.toFloat(), device.controls.last())
+    }
+
+    @Test fun waitingStereoResumesAfterManualReadbackShowsTheWriteFailed() {
+        waitForStereoOwner()
+        device.displayResult = VitureSdk.NATIVE_DISPLAY_UNCONFIRMED
+        device.nativeDisplay = -7
+        Glasses.setVitureDisplayMode(0x33)
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(350))
+        assertEquals(listOf(0x33), device.controls.map { it.second.toInt() })
+        field("linkDevice").set(null, glasses("serial-a"))
+        device.nativeDisplay = 0x3d
+        device.displayResult = 0
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(1))
+        assertEquals(listOf(0x33, 0x37), device.controls.map { it.second.toInt() })
+    }
+
     @Test fun rejectedRawDisplayWriteDoesNotCancelAutomaticStereo() {
         waitForStereoOwner()
         device.rejectDisplay = true
@@ -1552,6 +1600,20 @@ class GlassesVitureControlsTest {
         reopenLegacy("serial-a")
         assertEquals(1, device.displays.size)
         assertTrue(state.value.switching3d)
+    }
+
+    @Test fun legacyStereoRestoreWaitsForTheVerifiedPair() {
+        waitForStereoOwner()
+        field("linkDevice").set(null, glasses("serial-a"))
+        reopenLegacy("serial-a")
+        assertEquals(1, device.displays.size)
+        reopenWithDisplay(null, 0x37)
+        Glasses.setVrActive(false)
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(350))
+        assertTrue(device.controls.isEmpty())
+        field("linkDevice").set(null, glasses("serial-b"))
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(1))
+        assertTrue(device.controls.isEmpty())
     }
 
     @Test fun unverifiedLegacyFallbackReportsTheCancelledStereoRequest() {

@@ -292,6 +292,7 @@ object Glasses {
     fun sendMode(mode: Int) = post {
         if (!_state.value.canControl || !_state.value.supportsDisplayModeControl) return@post
         if (link?.send(VitureProtocol.MSG_DISPLAY, byteArrayOf(mode.toByte())) == true) {
+            vrDisplayRequest = null
             lastModeSentAt = SystemClock.uptimeMillis()
         }
     }
@@ -396,7 +397,6 @@ object Glasses {
     }
 
     fun set3d(on: Boolean) = post {
-        vrDisplayRequest = null
         val s = _state.value
         if (!s.canControl || (on && s.noSignal)) return@post
         if (on) {
@@ -429,7 +429,7 @@ object Glasses {
         if (request !== vrDisplayRequest) return
         vrDisplayRequest = null
         val state = _state.value
-        if (modeState.pendingStereo || pendingDisplay?.manual == true || state.sbs) return
+        if (modeState.pendingStereo || state.sbs) return
         val reopened = request.generation != linkGeneration
         val expected = request.owner
         if (SystemClock.uptimeMillis() >= request.deadline || (reopened && expected == null)) {
@@ -439,13 +439,9 @@ object Glasses {
             vrDisplayRequest = request
             handler.postDelayed({ startVrDisplay(request, remaining) }, 300)
         }
-        if (reopened && (link == null || !state.can3d)) return retry(retries)
+        if (pendingDisplay?.manual == true || (reopened && (link == null || !state.can3d))) return retry(retries)
         if (!state.can3d) return
-        val owner = when {
-            expected != null -> lookupDisplayOwner(expected)
-            link is VitureDeviceLink -> displayOwnerKey()
-            else -> null
-        }
+        val owner = if (expected != null) lookupDisplayOwner(expected) else displayOwnerKey()
         if ((reopened || link is VitureDeviceLink) && owner == null) {
             if (reopened) return retry(retries)
             if (retries > 0) return retry(retries - 1)
@@ -507,14 +503,17 @@ object Glasses {
     }
 
     fun setVitureNativeMode(native: Boolean) = post {
-        vrDisplayRequest = null
         val tall = _state.value.height == 1200
         controlViture(VitureSdk.CONTROL_NATIVE_MODE, if (native) 1f else 0f,
             if (native) { if (tall) 0x34 else 0x31 } else { if (tall) 0x41 else 0x31 })
     }
 
-    fun setVitureDisplayMode(mode: Int) = post {
+    private fun acceptManualDisplay() {
         vrDisplayRequest = null
+        modeState.manualDisplayAccepted()
+    }
+
+    fun setVitureDisplayMode(mode: Int) = post {
         val current = _state.value.viture ?: return@post
         if (current.displayModes.none { it.code == mode }) return@post
         if (current.nativeMode == 1) controlViture(VitureSdk.CONTROL_NATIVE_DISPLAY, mode.toFloat())
@@ -523,7 +522,7 @@ object Glasses {
             val accepted = sdk.send(VitureProtocol.MSG_DISPLAY, byteArrayOf(mode.toByte()))
             if (accepted) {
                 pendingDisplay = null
-                modeState.manualDisplayAccepted()
+                acceptManualDisplay()
                 readVitureDevice(sdk, current.copy(displaySelected = true, error = null))
                 retryDisplayReadback(sdk)
                 refresh()
@@ -664,13 +663,13 @@ object Glasses {
             if (command == VitureSdk.CONTROL_FILM) update { it.copy(sunblock = null) }
             if (originReset) SpatialTracking.recenter(false)
             if (command == VitureSdk.CONTROL_NATIVE_MODE || command == VitureSdk.CONTROL_NATIVE_DISPLAY) {
-                modeState.manualDisplayAccepted()
+                acceptManualDisplay()
                 retryDisplayReadback(sdk)
                 refresh()
             }
             if (!choiceSaved) vitureError(-10)
         } else if (command == VitureSdk.CONTROL_NATIVE_DISPLAY && rc == VitureSdk.NATIVE_DISPLAY_UNCONFIRMED) {
-            reconcileNativeDisplay(sdk, PendingDisplay(value.toInt(), forVr = false, manual = true, ownerKey = displayOwnerKey()) { modeState.manualDisplayAccepted() })
+            reconcileNativeDisplay(sdk, PendingDisplay(value.toInt(), forVr = false, manual = true, ownerKey = displayOwnerKey()) { acceptManualDisplay() })
         } else {
             readAfterFailure()
             vitureError(rc)
@@ -1839,7 +1838,7 @@ object Glasses {
         if (accepted) {
             pendingDisplay = null
             if (forVr) {
-                if (sdk != null) modeState.startVitureVr(vrOwner)
+                if (vrOwner != null) modeState.startVitureVr(vrOwner)
                 else modeState.startVr()
             }
             recordModeSent(mode, sbs, manual)
@@ -1847,7 +1846,7 @@ object Glasses {
     }
 
     private fun recordModeSent(mode: Int, sbs: Boolean, manual: Boolean) {
-        if (manual) modeState.manual()
+        if (manual) acceptManualDisplay()
         if (link is RayNeoLink) glassesMode = mode
         lastModeSentAt = SystemClock.uptimeMillis()
         modeState.sent(sbs, lastModeSentAt)
