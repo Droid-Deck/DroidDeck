@@ -1130,6 +1130,7 @@ class GlassesVitureControlsTest {
     }
 
     private fun startUnconfirmedVrStereo() {
+        if (field("linkDevice").get(null) == null) field("linkDevice").set(null, glasses("serial-a"))
         ultrawideOutput()
         device.displayResult = VitureSdk.NATIVE_DISPLAY_UNCONFIRMED
         device.nativeDisplay = -7
@@ -1252,6 +1253,29 @@ class GlassesVitureControlsTest {
         assertEquals(listOf(VitureSdk.CONTROL_NATIVE_DISPLAY to 0x33.toFloat()), device.controls)
     }
 
+    @Test fun missingManualSerialCannotCancelVerifiedVrRestoreWhenChoiceDidNotApply() {
+        stopWithDifferentIdentitySources()
+        reopenWithDisplay(null, 0x37, "sdk-a")
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(2))
+        assertTrue(device.controls.isEmpty())
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(19))
+        assertEquals(listOf(VitureSdk.CONTROL_NATIVE_DISPLAY to 0x33.toFloat()), device.controls)
+        assertFalse(state.value.sbs)
+    }
+
+    private fun assertNoRestoreAfterManualIdentityTimeout(display: Int, identity: String) {
+        stopWithDifferentIdentitySources()
+        reopenWithDisplay(null, display, identity)
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(21))
+        assertTrue(device.controls.isEmpty())
+    }
+
+    @Test fun missingManualSerialPreservesAnAppliedChoice() = assertNoRestoreAfterManualIdentityTimeout(0x3d, "sdk-a")
+
+    @Test fun missingManualSerialDoesNotAuthorizeAnotherPair() = assertNoRestoreAfterManualIdentityTimeout(0x37, "sdk-b")
+
+    @Test fun missingManualSerialRequiresDisplayReadback() = assertNoRestoreAfterManualIdentityTimeout(-7, "sdk-a")
+
     @Test fun mixedIdentitySourcesWaitForBothBeforeAcceptingManualChoice() {
         stopWithDifferentIdentitySources()
         reopenWithDisplay("serial-a", 0x3d)
@@ -1373,23 +1397,27 @@ class GlassesVitureControlsTest {
         assertTrue(device.controls.isEmpty())
     }
 
-    @Test fun missingOriginalIdentityWarnsInsteadOfChangingAnUnverifiedDisplay() {
+    @Test fun missingOriginalIdentityPreventsAutomaticStereoButAllowsManualSwitch() {
         field("linkDevice").set(null, glasses(null))
-        startUnconfirmedVrStereo()
-        reopenWithDisplay(null, 0x37)
-        Glasses.setVrActive(false)
-        shadowOf(Looper.getMainLooper()).idle()
+        ultrawideOutput()
+        Glasses.setVrActive(true)
+        Glasses.set3dForVr(true)
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(2))
         assertTrue(device.controls.isEmpty())
         assertEquals(RuntimeEnvironment.getApplication().getString(R.string.viture_display_identity_unknown),
             state.value.viture!!.error)
+        Glasses.set3d(true)
+        shadowOf(Looper.getMainLooper()).idle()
+        assertTrue(state.value.sbs)
+        assertNull(state.value.viture!!.error)
     }
 
     @Test fun unidentifiedStereoRequiresExplicitRecoveryOnTheCurrentLink() {
-        field("linkDevice").set(null, glasses(null))
+        field("linkDevice").set(null, glasses("serial-a"))
         startUnconfirmedVrStereo()
         reopenWithDisplay(null, 0x37)
         Glasses.setVrActive(false)
-        shadowOf(Looper.getMainLooper()).idle()
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(21))
         val previous = state.value.viture!!
         reopenWithDisplay(null, 0x37)
         Glasses.restoreVitureDisplay(previous)
@@ -1463,10 +1491,28 @@ class GlassesVitureControlsTest {
         assertFalse((field("modeState").get(null) as GlassesModeState).restorePending)
     }
 
-    @Test fun originalLinkCanSupplyItsVrOwnerAfterTheStereoWrite() {
+    @Test fun stopCancelsTheWaitForAnOriginalStereoOwner() {
         field("linkDevice").set(null, glasses(null))
-        startUnconfirmedVrStereo()
+        ultrawideOutput()
+        Glasses.setVrActive(true)
+        Glasses.set3dForVr(true)
+        shadowOf(Looper.getMainLooper()).idle()
+        Glasses.setVrActive(false)
         field("linkDevice").set(null, glasses("serial-a"))
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(1))
+        assertTrue(device.controls.isEmpty())
+    }
+
+    @Test fun lateOriginalIdentityIsCapturedBeforeTheStereoWrite() {
+        field("linkDevice").set(null, glasses(null))
+        ultrawideOutput()
+        Glasses.setVrActive(true)
+        Glasses.set3dForVr(true)
+        shadowOf(Looper.getMainLooper()).idle()
+        assertTrue(device.controls.isEmpty())
+        field("linkDevice").set(null, glasses("serial-a"))
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(1))
+        assertTrue(state.value.sbs)
         reopenWithDisplay("serial-a", 0x37)
         Glasses.setVrActive(false)
         shadowOf(Looper.getMainLooper()).idle()
