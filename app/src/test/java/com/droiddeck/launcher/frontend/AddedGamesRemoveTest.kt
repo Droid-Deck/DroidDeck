@@ -352,6 +352,11 @@ class AddedGamesRemoveTest {
             assertEquals(listOf(beta.path), restored)
             assertEquals(listOf(alpha.path), SessionPrefs.removedAddedGames(app))
             assertEquals(emptyList<String>(), AddedExes.list(app))
+
+            // addFolder on the same exact root must also retain the removal record when AddedExes save fails
+            val addRes = AddedGames.addFolder(app, alpha)
+            assertEquals(emptyList<String>(), addRes.added.map { it.name })
+            assertEquals(listOf(alpha.path), SessionPrefs.removedAddedGames(app))
         } finally {
             sentinel.delete()
             blocker.delete()
@@ -400,6 +405,16 @@ class AddedGamesRemoveTest {
         val atlasRes = AddedGames.addFolder(app, atlas)
         assertEquals(listOf("Atlas"), atlasRes.added.map { it.name })
         assertEquals(atlasExe.path, atlasRes.added.single().exe.path)
+
+        // GAME_PARTS folder whose sibling Data dir exhausts root WALK_BUDGET falls back to the validated child exe as picked
+        val atlasHuge = tmp.newFolder("AtlasHugeData")
+        val dataDir = File(atlasHuge, "Data").apply { mkdirs() }
+        for (i in 0 until 405) File(dataDir, "d%03d".format(i)).mkdir()
+        val atlasHugeExe = File(atlasHuge, "Binaries/Win64/Atlas.exe").apply { parentFile!!.mkdirs() }
+        atlasHugeExe.writeText("game")
+        val atlasHugeRes = AddedGames.addFolder(app, atlasHuge)
+        assertEquals(listOf("AtlasHugeData"), atlasHugeRes.added.map { it.name })
+        assertEquals(atlasHugeExe.path, atlasHugeRes.added.single().exe.path)
 
         // Unreal layout with >WALK_BUDGET dirs under Engine/Content still adds the game with Project.exe
         val ueHuge = tmp.newFolder("UeHugeEngine")

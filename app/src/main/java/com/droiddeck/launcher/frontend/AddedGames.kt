@@ -501,7 +501,7 @@ object AddedGames {
             .forEach { SessionPrefs.setAddedGameRemoved(context, it, false) }
     }
 
-    private class SingleTarget(val preferredExe: File? = null)
+    private class SingleTarget(val preferredExe: File? = null, val fallbackExe: File? = null)
 
     private fun unrealPreferredExe(dir: File): File? {
         val files = dir.listFiles() ?: return null
@@ -534,7 +534,9 @@ object AddedGames {
             unrealPreferredExe(dir)?.let { return SingleTarget(preferredExe = it) }
             val dirsWithExes = dirs.filter { !GameExePicker.auxiliaryDir(it) && rank(it).exes.isNotEmpty() }
             if (dirsWithExes.size != 1) return null
-            return if (dirsWithExes.single().name.lowercase() in GAME_PARTS) SingleTarget() else null
+            val only = dirsWithExes.single()
+            if (only.name.lowercase() !in GAME_PARTS) return null
+            return SingleTarget(fallbackExe = rank(only).exes.firstOrNull())
         }
         val gameSubdirs = dirs.filter { it.name.lowercase() !in GAME_PARTS && !GameExePicker.auxiliaryDir(it) && rank(it).exes.isNotEmpty() }
         if (gameSubdirs.isEmpty()) return if (rank(dir).exes.isNotEmpty()) SingleTarget() else null
@@ -570,11 +572,15 @@ object AddedGames {
             if (listed.any { it == path || inside(path, it) || inside(it, path) }) { already++; continue }
             onChecking(sub.name)
             val savedExe = SessionPrefs.addedGameExe(app, sub.path).takeIf { it.isNotEmpty() }?.let(::File)?.takeIf { it.isFile }
-            val preferred = if (singleTarget != null && sub == dir && savedExe == null) singleTarget.preferredExe else null
-            val best = savedExe ?: preferred ?: rank(sub).exes.firstOrNull() ?: continue
+            val target = if (singleTarget != null && sub == dir) singleTarget else null
+            val preferred = if (savedExe == null) target?.preferredExe else null
+            val rootBest = if (savedExe == null && preferred == null) rank(sub).exes.firstOrNull() else null
+            val fallback = if (savedExe == null && preferred == null && rootBest == null) target?.fallbackExe else null
+            val best = savedExe ?: preferred ?: rootBest ?: fallback ?: continue
             if (guestPath(app, best) == null) continue
+            AddedExes.put(app, AddedExes.Entry(sub.path, best.path, picked = savedExe != null || preferred != null || fallback != null))
+            if (AddedExes.list(app).none { it.folder == sub.path }) continue
             clearRemoved(app, sub, removed)
-            AddedExes.put(app, AddedExes.Entry(sub.path, best.path, picked = savedExe != null || preferred != null))
             fresh.add(sub.path)
             single(app, sub.path)?.let { added.add(it); onGame(it) }
         }
