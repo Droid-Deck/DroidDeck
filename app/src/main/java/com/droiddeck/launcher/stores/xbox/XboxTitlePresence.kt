@@ -44,7 +44,19 @@ internal class XboxTitlePresence(
         private class Lane(val executor: ExecutorService, var pending: Int = 0)
 
         private val lock = ReentrantLock()
+        private var nextPublished = 0L
+        private val publishedEpochs = HashMap<String, Long>()
         private val lanes = HashMap<String, Lane>()
+
+        fun latestPublished(key: String): Long = lock.withLock {
+            publishedEpochs[key] ?: 0L
+        }
+
+        fun markPublished(key: String): Long = lock.withLock {
+            val epoch = ++nextPublished
+            publishedEpochs[key] = epoch
+            epoch
+        }
 
         fun submit(key: String, task: () -> Unit): CompletableFuture<Unit> {
             val done = CompletableFuture<Unit>()
@@ -93,7 +105,9 @@ internal class XboxTitlePresence(
     private val retireChanged = retireLock.newCondition()
     private var retireGeneration = 0L
     private var credentials: Credentials? = null
+    private var pendingCleanup: Credentials? = null
     private var user: String? = null
+    private var publishedEpoch = 0L
     private var lastSeen = 0L
     private var nextAttempt = 0L
     private var sent = false
@@ -153,6 +167,10 @@ internal class XboxTitlePresence(
             this.user = user
             this.credentials = creds
             this.lastSeen = currentTime
+            if (pendingCleanup != null) {
+                sent = true
+                pendingCleanup = null
+            }
             if (retiring) cancelRetirementRetry()
             ensureWatchdogLocked()
             if (!retiring && !postInFlight && currentTime >= nextAttempt) {
@@ -163,6 +181,7 @@ internal class XboxTitlePresence(
     }
 
     private fun schedulePostLocked(creds: Credentials, currentTime: Long) {
+        publishedEpoch = maxOf(publishedEpoch, coordinator.latestPublished(laneKey(creds.user)))
         nextAttempt = currentTime + MIN_REFRESH_MS
         postInFlight = true
         sent = true
@@ -220,7 +239,9 @@ internal class XboxTitlePresence(
             }
             val result = send("POST", creds, abortable = true)
             if (result != null) {
+                val epoch = if (result.status in POST_OK) coordinator.markPublished(laneKey(creds.user)) else 0L
                 synchronized(lock) {
+                    if (epoch > publishedEpoch) publishedEpoch = epoch
                     if (result.status == 429) {
                         val retryMs = parseRetryAfterMs(result.retryAfter, wallNow())
                         val backoff = maxOf(THROTTLE_MIN_MS, retryMs.coerceIn(0L, THROTTLE_MAX_MS))
@@ -238,10 +259,12 @@ internal class XboxTitlePresence(
         }
     }
 
-    private fun sendDeleteWithRetry(creds: Credentials, retireGen: Long?): Boolean {
+    private fun sendDeleteWithRetry(creds: Credentials, retireGen: Long?, expectedPublishedEpoch: Long): Boolean {
+        val key = laneKey(creds.user)
         val attempts = deleteMaxAttempts.coerceAtLeast(1)
         for (attempt in 1..attempts) {
             if (!isRetirementCurrent(retireGen)) return false
+            if (coordinator.latestPublished(key) > expectedPublishedEpoch) return true
             val result = send("DELETE", creds, abortable = false)
             if (result != null && result.status in DELETE_OK) return true
             if (result != null && result.status in 400..499 && result.status != 408 && result.status != 429) return true
@@ -292,6 +315,7 @@ internal class XboxTitlePresence(
     private fun retireLocked(): (() -> Unit)? {
         val creds = credentials
         val wasSent = sent
+        val expectedEpoch = publishedEpoch
         val cancel = activeCancel
         credentials = null
         sent = false
@@ -303,12 +327,18 @@ internal class XboxTitlePresence(
             coordinator.submit(laneKey(currentUser)) {
                 var confirmed = true
                 try {
-                    if (wasSent && creds != null) confirmed = sendDeleteWithRetry(creds, retireGen)
+                    if (wasSent && creds != null) {
+                        val effectiveEpoch = synchronized(lock) { maxOf(expectedEpoch, publishedEpoch) }
+                        confirmed = sendDeleteWithRetry(creds, retireGen, effectiveEpoch)
+                    }
                 } finally {
                     synchronized(lock) {
                         retiring = false
                         val pending = credentials
-                        if (!confirmed && pending != null) sent = true
+                        if (!confirmed) {
+                            if (pending != null) sent = true
+                            else if (wasSent && creds != null) pendingCleanup = creds
+                        }
                         val currentTime = now()
                         if (!closed && pending != null && !postInFlight && currentTime >= nextAttempt && lifecycle() == Lifecycle.ACTIVE) {
                             schedulePostLocked(pending, currentTime)
@@ -319,8 +349,7 @@ internal class XboxTitlePresence(
         } catch (_: Throwable) {
             retiring = false
             if (wasSent && creds != null && credentials == null) {
-                credentials = creds
-                sent = true
+                pendingCleanup = creds
             }
         }
         return cancel
@@ -355,12 +384,14 @@ internal class XboxTitlePresence(
         synchronized(lock) {
             closing?.let { return it }
             closed = true
-            val creds = credentials
-            val wasSent = sent
+            val creds = credentials ?: pendingCleanup
+            val wasSent = sent || pendingCleanup != null
+            val expectedEpoch = publishedEpoch
             val currentUser = creds?.user ?: user
             cancel = activeCancel
             watch = watchdogExecutor
             credentials = null
+            pendingCleanup = null
             sent = false
             watchdogExecutor = null
             done = if (currentUser == null || (!wasSent && !postInFlight && !retiring)) {
@@ -368,7 +399,10 @@ internal class XboxTitlePresence(
             } else {
                 try {
                     coordinator.submit(laneKey(currentUser)) {
-                        if (wasSent && creds != null) sendDeleteWithRetry(creds, retireGen = null)
+                        if (wasSent && creds != null) {
+                            val effectiveEpoch = synchronized(lock) { maxOf(expectedEpoch, publishedEpoch) }
+                            sendDeleteWithRetry(creds, retireGen = null, effectiveEpoch)
+                        }
                     }
                 } catch (_: Throwable) {
                     CompletableFuture.completedFuture(Unit)

@@ -854,6 +854,65 @@ class XboxTitlePresenceTest {
         }
     }
 
+    @Test fun failedRetirementPreservesCleanupForStopAndLatePredecessorDeleteSkipsAfterSuccessorPublishes() {
+        val time = AtomicLong(1_000L)
+        val deleteAttempts = AtomicInteger(0)
+        val idleMethods = Collections.synchronizedList(ArrayList<String>())
+        val idle = XboxTitlePresence(
+            current = { true },
+            request = { _, method, _, _, _ ->
+                idleMethods.add(method)
+                if (method == "DELETE" && deleteAttempts.incrementAndGet() <= 3) XboxTitlePresence.HttpResult(503)
+                else XboxTitlePresence.HttpResult(if (method == "POST") 200 else 204)
+            },
+            now = { time.get() },
+            watchdogIntervalMs = 0L,
+            deleteRetryDelayMs = 0L,
+        )
+        assertTrue(idle.accept("42", auth, postSig, removeSig))
+        assertTrue(idle.awaitIdle())
+        time.addAndGet(90_000L)
+        idle.watchTick()
+        assertTrue(idle.awaitIdle())
+        assertEquals(listOf("POST", "DELETE", "DELETE", "DELETE"), idleMethods)
+        idle.stop()
+        assertEquals(listOf("POST", "DELETE", "DELETE", "DELETE", "DELETE"), idleMethods)
+
+        val coordinator = XboxTitlePresence.Coordinator()
+        val events = Collections.synchronizedList(ArrayList<String>())
+        val predecessor = XboxTitlePresence(
+            current = { true },
+            request = { _, method, _, _, _ ->
+                events.add("old:$method")
+                XboxTitlePresence.HttpResult(if (method == "POST") 200 else 204)
+            },
+            now = { 1_000L },
+            watchdogIntervalMs = 0L,
+            coordinator = coordinator,
+            coordinatorScope = "acct-a",
+            deleteRetryDelayMs = 0L,
+        )
+        val successor = XboxTitlePresence(
+            current = { true },
+            request = { _, method, _, _, _ ->
+                events.add("new:$method")
+                XboxTitlePresence.HttpResult(if (method == "POST") 200 else 204)
+            },
+            now = { 2_000L },
+            watchdogIntervalMs = 0L,
+            coordinator = coordinator,
+            coordinatorScope = "acct-a",
+            deleteRetryDelayMs = 0L,
+        )
+        assertTrue(predecessor.accept("42", auth, postSig, removeSig))
+        assertTrue(predecessor.awaitIdle())
+        assertTrue(successor.accept("42", auth, postSig, removeSig))
+        assertTrue(successor.awaitIdle())
+        predecessor.stop()
+        successor.stop()
+        assertEquals(listOf("old:POST", "new:POST", "new:DELETE"), events)
+    }
+
     @Test fun runtimePresenceLifecycleUsesAccountSnapshot() {
         assertEquals(
             XboxTitlePresence.Lifecycle.ACTIVE,
