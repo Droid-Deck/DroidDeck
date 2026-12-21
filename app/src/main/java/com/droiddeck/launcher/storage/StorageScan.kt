@@ -504,11 +504,19 @@ object StorageScan {
         val toolDirs = tools.values.filterNot { it.key.startsWith("pending-removal:") }.flatMap { it.dirs }.distinctBy { it.path }
         val toolsInApps = toolDirs.filter { d -> apps.any { d.path.startsWith(it.path + "/") } }.sumOf { walker.known[it.path] ?: 0 }
         val toolsPrivate = toolDirs.filter { d -> privateRoots.any { d.path.startsWith(it.path + "/") } }.sumOf { walker.known[it.path] ?: 0 }
-        val pendingInApps = pendingToolDirs.filter { d -> apps.any { d.path.startsWith(it.path + "/") } }.sumOf { walker.known[it.path] ?: 0 }
-        val pendingPrivate = pendingToolDirs.filter { d -> privateRoots.any { d.path.startsWith(it.path + "/") } }.sumOf { walker.known[it.path] ?: 0 }
-        val pendingOther = pendingToolDirs.filterNot { d -> apps.any { d.path.startsWith(it.path + "/") } || privateRoots.any { d.path.startsWith(it.path + "/") } }
+        // Pending entries remain discoverable on removable storage for retry, but only internal
+        // paths contribute to the device's internal-storage usage buckets.
+        fun pendingInternal(dir: File) = canonical(dir).startsWith(appData)
+        val pendingInApps = pendingToolDirs.filter { d -> pendingInternal(d) && apps.any { d.path.startsWith(it.path + "/") } }
             .sumOf { walker.known[it.path] ?: 0 }
-        val pendingInRootfs = pendingToolDirs.filter { it.path.startsWith(rootfs.path + "/") }.sumOf { walker.known[it.path] ?: 0 }
+        val pendingPrivate = pendingToolDirs.filter { d -> pendingInternal(d) && privateRoots.any { d.path.startsWith(it.path + "/") } }
+            .sumOf { walker.known[it.path] ?: 0 }
+        val pendingOther = pendingToolDirs.filter { d ->
+            pendingInternal(d) && apps.none { d.path.startsWith(it.path + "/") } &&
+                privateRoots.none { d.path.startsWith(it.path + "/") }
+        }.sumOf { walker.known[it.path] ?: 0 }
+        val pendingInRootfs = pendingToolDirs.filter { pendingInternal(it) && canonical(it).startsWith(canonical(rootfs) + "/") }
+            .sumOf { walker.known[it.path] ?: 0 }
         val compatTools = clientRoots.sumOf { m(File(it, "compatibilitytools.d")) }
         val installs = inApps("common") + inApps("downloading") + inApps("temp")
         val privatePrefixes = privateRoots.sumOf { m(File(it, "steamapps/compatdata")) }
