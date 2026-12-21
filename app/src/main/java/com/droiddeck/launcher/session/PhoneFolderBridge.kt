@@ -281,8 +281,39 @@ class PhoneFolderBridge private constructor(
         return shadow != null
     }
 
-    /** [mirrorIn]'s placeholder for a file of [size], still open for writing. */
-    private fun placeholder(file: File, size: Long, modified: Long): FileDescriptor = changing(file.parentFile!!) {
+    /**
+     * [mirrorIn]'s placeholder for a file of [size], still open for writing: the shadow that is there, which
+     * other descriptors may already show (each Written holds its own descriptor of it), or a new one.
+     */
+    private fun placeholder(file: File, size: Long, modified: Long): FileDescriptor {
+        reopened(file)?.let { fd ->
+            try {
+                Os.ftruncate(fd, size)
+                if (modified > 0) file.setLastModified(modified)
+                return fd
+            } catch (e: Exception) {
+                Os.close(fd)
+                throw e
+            }
+        }
+        return newPlaceholder(file, size, modified)
+    }
+
+    /** The shadow [file] opened for writing, when it is a placeholder; its mode stays 0, so it is never read. */
+    private fun reopened(file: File): FileDescriptor? {
+        val st = runCatching { Os.lstat(file.path) }.getOrNull() ?: return null
+        if (!OsConstants.S_ISREG(st.st_mode) || st.st_mode and 0xfff != 0) return null
+        return try {
+            Os.chmod(file.path, 0x80 /* 0200 */)
+            Os.open(file.path, OsConstants.O_WRONLY or OsConstants.O_CLOEXEC or OsConstants.O_NOFOLLOW, 0)
+        } catch (e: Exception) {
+            null
+        } finally {
+            runCatching { Os.chmod(file.path, 0) }
+        }
+    }
+
+    private fun newPlaceholder(file: File, size: Long, modified: Long): FileDescriptor = changing(file.parentFile!!) {
         if (file.isDirectory) wipe(file)
         val part = File(file.parentFile, ".dd-part-" + UUID.randomUUID())
         val fd = Os.open(part.path, OsConstants.O_CREAT or OsConstants.O_EXCL or OsConstants.O_WRONLY or OsConstants.O_CLOEXEC, 0)
