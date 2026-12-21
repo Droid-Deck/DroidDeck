@@ -1433,6 +1433,14 @@ class LaunchTest(Harness):
             self.assertEqual(BNET["desktop_size"](), (7682, 1600))
             self.assertEqual(BNET["proton_options"](), ["--desktop", "7682x1600"])
 
+    def test_a_non_ascii_game_resolution_falls_back_to_the_output(self):
+        env = {"DD_WIDTH": "2560", "DD_HEIGHT": "1600", "DD_GAME_WIDTH": "²", "DD_GAME_HEIGHT": "720", "SteamGameId": "0"}
+        with mock.patch.dict(os.environ, env):
+            os.environ.pop("DD_DESKTOP", None)
+            self.assertEqual(BNET["session_size"](), ("2560", "1600"))
+            self.assertEqual(BNET["desktop_size"](), (2560, 1600))
+            self.assertEqual(BNET["proton_options"](), ["--desktop", "2560x1600"])
+
     def test_the_library_comes_before_the_action(self):
         seen = []
         self.addCleanup(BNET.__setitem__, "LIBRARY", None)
