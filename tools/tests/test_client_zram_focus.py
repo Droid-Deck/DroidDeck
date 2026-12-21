@@ -117,6 +117,7 @@ class ClientZramFocusTest(unittest.TestCase):
     TICK = '''
 dd_zram_scan() {
     [ -z "${trace_scan:-}" ] || echo "scan:$NOW"
+    available=${after_scan:-$available}
     _dd_game=$game _dd_pids=(10) _dd_client=(10) _dd_others=() _dd_apps=" 413150"
 }
 dd_game_focused() { return $focus; }
@@ -162,7 +163,7 @@ run() { for NOW in $(seq "$1" "$2"); do dd_memory_tick; done; }
             'trace_scan=1; : > /tmp/.dd-zram.hold; run 0 2\nrm /tmp/.dd-zram.hold; run 3 3\n'))
 
     PLAYING = '''
-trace_scan=1 _dd_reaper=42 name=/usr/bin/reaper app=413150
+DD_LAUNCH_DIR=/launch DD_DESKTOP=0 trace_scan=1 _dd_reaper=42 name=/usr/bin/reaper app=413150
 dd_proc_name() {
     [ "$1" = /proc/42 ] && [ "$game" = 1 ] || return 1
     _name=$name _args=("$name" -launch "AppId=$app")
@@ -176,10 +177,23 @@ available=4000
             self.PLAYING + 'run 1 10\navailable=1500; run 11 11\n'))
 
     def test_a_quiet_focused_game_skips_scans_but_keeps_sampling_and_detects_exit(self):
-        expected = ['sample:0', 'scan:0'] + [f'sample:{i}' for i in range(1, 16)] + ['scan:15', 'playing:0']
+        expected = ['sample:0', 'scan:0', 'sample:0'] + [f'sample:{i}' for i in range(1, 16)] + [
+            'scan:15', 'sample:15', 'playing:0']
         self.assertEqual(expected, self.tick(
             'available=4000 trace_sample=1\n' + self.PLAYING +
             'run 1 12\ngame=0; run 13 15\necho "playing:$_dd_game"\n'))
+
+    def test_only_observed_focus_can_defer_a_scan(self):
+        for fallback in ('DD_DESKTOP=1', 'unset DD_LAUNCH_DIR'):
+            with self.subTest(fallback=fallback):
+                self.assertEqual(['scan:0', 'trim:0', 'scan:5', 'scan:10'], self.tick(
+                    self.PLAYING + fallback + '\nrun 1 10\n'))
+
+    def test_reclaim_uses_the_memory_available_after_the_scan(self):
+        self.assertEqual(['scan:0', 'trim:0'], self.tick(
+            'trace_scan=1 available=4000 after_scan=1500; run 0 0\n'))
+        self.assertEqual(['scan:0'], self.tick(
+            'trace_scan=1 available=1500 after_scan=4000; run 0 0\n'))
 
     def test_a_change_to_the_reaper_refreshes_the_process_list(self):
         for change in ('app=9', 'name=worker', 'game=0', 'focus=2', '_dd_apps=" 413150 9"', '_dd_reaper=77'):

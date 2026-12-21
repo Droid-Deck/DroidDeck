@@ -1509,6 +1509,7 @@ case $mode in
         dd_memory_scan_due() {
           [ $((SECONDS - _dd_scan_at)) -ge 5 ] || return 1
           [ "$_dd_need" -le 0 ] || return 0
+          [ "${DD_DESKTOP:-}" != 1 ] && [ -n "${DD_LAUNCH_DIR:-}" ] || return 0
           [ "$_dd_focus" = 0 ] && [ "${_dd_game:-0}" = 1 ] && [ -n "${_dd_reaper:-}" ] || return 0
           [ $((SECONDS - _dd_playing_at)) -ge 5 ] || return 1
 
@@ -1554,6 +1555,8 @@ case $mode in
             else
               _dd_away=
             fi
+            dd_memory_read
+            dd_memory_need
           fi
           dd_memory_relieve
           dd_memory_note
