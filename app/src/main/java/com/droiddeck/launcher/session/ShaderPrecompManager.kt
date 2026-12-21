@@ -29,6 +29,7 @@ object ShaderPrecompManager {
     internal const val CACHE_DIR = "mesa_shader_cache_sf"
     internal const val REPLAYED_FILE = "droiddeck-replayed"
     internal const val STAMP_FILE = "droiddeck-shaders-prepared"
+    private const val STAMP_FORMAT = "replay-inputs-2"
     internal const val PARTIAL_FILE = "droiddeck-shaders-partial"
     internal const val RUNTIME_ICD = "usr/share/vulkan/icd.d/freedreno_icd.json"
     internal const val PARTIAL_EXIT = 75
@@ -51,9 +52,8 @@ object ShaderPrecompManager {
     ) {
         val prepared: Boolean get() = pending.isEmpty()
         internal val logName: String get() = "shader-precomp-$key"
-        // A new pipeline can refer to a layout or module in a previous recording. The replayer skips cached pipelines.
         internal fun replayPaths(root: File = shaderDir): List<String> =
-            if (prepared) emptyList() else archives.map { File(root, it.relativeTo(shaderDir).path).path }
+            pending.map { File(root, it.relativeTo(shaderDir).path).path }
         internal val bionic: Boolean get() = BionicShaderReplay.TOOL in env
         internal fun cacheBytes() = if (bionic) BionicShaderReplay.bytes(cacheDir) else dirBytes(cacheDir)
     }
@@ -102,6 +102,41 @@ object ShaderPrecompManager {
         return found
     }
 
+    internal enum class ArchiveKind { PIPELINES, LAYOUTS, HASHES }
+
+    internal fun replayInputs(unprepared: List<File>, archives: List<File> = unprepared): List<File> =
+        if (unprepared.any { archiveKind(it) == ArchiveKind.PIPELINES }) archives.filter { archiveKind(it) != ArchiveKind.HASHES } else emptyList()
+
+    internal fun hasPipelines(archive: File): Boolean = archiveKind(archive) == ArchiveKind.PIPELINES
+
+    internal fun archiveKind(archive: File): ArchiveKind {
+        val key = "${archive.path}:${archive.length()}:${archive.lastModified()}"
+        synchronized(pipelineArchives) { pipelineArchives[key]?.let { return it } }
+        val found = runCatching {
+            java.io.RandomAccessFile(archive, "r").use { file ->
+                val magic = ByteArray(FOZ_HEADER)
+                if (file.read(magic) != FOZ_HEADER || !magic.copyOf(FOZ_MAGIC.size).contentEquals(FOZ_MAGIC) || magic[FOZ_HEADER - 1].toInt() !in FOZ_VERSIONS) return@use ArchiveKind.PIPELINES
+                val name = ByteArray(FOZ_NAME)
+                val sizes = ByteArray(FOZ_PAYLOAD_HEADER)
+                val length = file.length()
+                var hashes = false
+                while (file.filePointer < length) {
+                    if (file.filePointer + FOZ_NAME + FOZ_PAYLOAD_HEADER > length) return@use ArchiveKind.PIPELINES
+                    file.readFully(name)
+                    file.readFully(sizes)
+                    val stored = java.nio.ByteBuffer.wrap(sizes).order(java.nio.ByteOrder.LITTLE_ENDIAN).int.toLong() and 0xffffffffL
+                    val tag = String(name, FOZ_TAG_START, FOZ_TAG_LENGTH, Charsets.US_ASCII).toIntOrNull(16) ?: return@use ArchiveKind.PIPELINES
+                    if ((tag in PIPELINE_TAGS && stored > 0L) || file.filePointer + stored > length) return@use ArchiveKind.PIPELINES
+                    if (tag in PIPELINE_TAGS) hashes = true
+                    file.seek(file.filePointer + stored)
+                }
+                if (hashes) ArchiveKind.HASHES else ArchiveKind.LAYOUTS
+            }
+        }.getOrDefault(ArchiveKind.PIPELINES)
+        synchronized(pipelineArchives) { pipelineArchives[key] = found }
+        return found
+    }
+
     internal fun readEnv(file: File): Map<String, String> {
         if (!Files.isRegularFile(file.toPath(), LinkOption.NOFOLLOW_LINKS)) return emptyMap()
         return runCatching { file.readLines() }.getOrDefault(emptyList()).mapNotNull { line ->
@@ -118,6 +153,19 @@ object ShaderPrecompManager {
     private val LIBRARY_PATH = Regex(""""library_path"\s*:\s*"([^"]*)"""")
     private val LIBRARY_DIRS = listOf("usr/lib/aarch64-linux-gnu", "usr/lib64", "usr/lib")
     private val LIST_DB = Regex("""_(white|black)list\.foz$""")
+    private val FOZ_MAGIC = byteArrayOf(0x81.toByte()) + "FOSSILIZEDB".toByteArray(Charsets.US_ASCII) + byteArrayOf(0, 0, 0)
+    private const val FOZ_HEADER = 16
+    private val FOZ_VERSIONS = 5..6
+    private const val FOZ_NAME = 40
+    private const val FOZ_PAYLOAD_HEADER = 16
+    private const val FOZ_TAG_START = 16
+    private const val FOZ_TAG_LENGTH = 8
+    private val PIPELINE_TAGS = setOf(6, 7, 9)
+    private const val PIPELINE_ARCHIVE_CACHE_LIMIT = 256
+    private val pipelineArchives = object : LinkedHashMap<String, ArchiveKind>(PIPELINE_ARCHIVE_CACHE_LIMIT, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, ArchiveKind>?): Boolean =
+            size > PIPELINE_ARCHIVE_CACHE_LIMIT
+    }
 
     internal fun usesSingleFileCache(env: Map<String, String>): Boolean =
         BionicShaderReplay.TOOL !in env && env["MESA_DISK_CACHE_SINGLE_FILE"]?.trim()?.lowercase() in setOf("1", "true", "yes", "y")
@@ -217,8 +265,7 @@ object ShaderPrecompManager {
 
     internal fun stamp(driver: Driver, env: Map<String, String>, shaderDir: File, archives: List<File>): String {
         val text = buildString {
-            // Previous multi-file runs could report success with unresolved references.
-            if (archives.size > 1) append("grouped-replay-v1\n")
+            append(STAMP_FORMAT).append('\n')
             append(driver.id).append('\n')
             env.filterKeys { it !in DRIVER_KEYS }.toSortedMap().forEach { (k, v) -> append(k).append('=').append(v).append('\n') }
         }
@@ -332,7 +379,7 @@ object ShaderPrecompManager {
             val stamp = stamp(target, env, dir, archives)
             val cached = Files.isDirectory(cache.toPath(), LinkOption.NOFOLLOW_LINKS) &&
                 (tool == null || Files.isRegularFile(File(cache, "index").toPath(), LinkOption.NOFOLLOW_LINKS))
-            val pending = if (cached) pendingArchives(readStamp(dir), stamp, dir, archives) else archives
+            val pending = replayInputs(if (cached) pendingArchives(readStamp(dir), stamp, dir, archives) else archives, archives)
             Game(game.shaderKey, game.name, dir, archives, env, stamp, pending, cache)
         }
         val caches = ready + cacheOnly

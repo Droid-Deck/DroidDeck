@@ -34,6 +34,44 @@ class ShaderPrecompManagerTest {
         assertEquals(emptyList<File>(), ShaderPrecompManager.findArchives(linkedGame))
     }
 
+    private fun foz(name: String, vararg entries: Pair<Int, Int>, version: Byte = 6, reserved: Byte = 0): File {
+        val out = java.io.ByteArrayOutputStream()
+        out.write(byteArrayOf(0x81.toByte()) + "FOSSILIZEDB".toByteArray() + byteArrayOf(reserved, 0, 0, version))
+        entries.forEachIndexed { index, (tag, size) ->
+            out.write(("%016x%08x%016x".format(index, tag, index)).toByteArray())
+            val sizes = java.nio.ByteBuffer.allocate(16).order(java.nio.ByteOrder.LITTLE_ENDIAN)
+            sizes.putInt(size).putInt(0).putInt(0).putInt(size)
+            out.write(sizes.array())
+            out.write(ByteArray(size))
+        }
+        return temp.newFile(name).apply { writeBytes(out.toByteArray()) }
+    }
+
+    @Test fun archivesWithoutPipelineDataAreNotOffered() {
+        assertFalse(ShaderPrecompManager.hasPipelines(foz("meta.foz", 0 to 12, 1 to 8, 2 to 20, 3 to 16, 8 to 4)))
+        assertFalse(ShaderPrecompManager.hasPipelines(foz("hashes.foz", 6 to 0, 7 to 0)))
+        assertFalse(ShaderPrecompManager.hasPipelines(foz("header.foz")))
+        assertTrue(ShaderPrecompManager.hasPipelines(foz("graphics.foz", 4 to 32, 6 to 24)))
+        assertTrue(ShaderPrecompManager.hasPipelines(foz("compute.foz", 1 to 8, 7 to 10)))
+        assertTrue(ShaderPrecompManager.hasPipelines(temp.newFile("other.foz").apply { writeBytes(byteArrayOf(1, 2, 3)) }))
+        assertTrue(ShaderPrecompManager.hasPipelines(foz("future.foz", version = 0xff.toByte())))
+        assertTrue(ShaderPrecompManager.hasPipelines(foz("reserved.foz", reserved = 1)))
+        assertTrue(ShaderPrecompManager.hasPipelines(foz("tail.foz").apply { appendBytes(byteArrayOf(1, 2, 3)) }))
+        val cut = foz("cut.foz", 0 to 12, 2 to 20)
+        assertTrue(ShaderPrecompManager.hasPipelines(cut.apply { writeBytes(readBytes().copyOf(length().toInt() - 5)) }))
+        val layouts = foz("layouts.foz", 2 to 20, 3 to 16)
+        val pipelines = foz("pipelines.foz", 4 to 32, 6 to 24)
+        assertEquals(listOf(layouts, pipelines), ShaderPrecompManager.replayInputs(listOf(layouts, pipelines)))
+        val replayed = foz("replayed.foz", 6 to 0, 6 to 0, 7 to 0)
+        assertEquals(listOf(layouts, pipelines), ShaderPrecompManager.replayInputs(listOf(layouts, replayed, pipelines)))
+        assertEquals(emptyList<File>(), ShaderPrecompManager.replayInputs(listOf(layouts, replayed)))
+        assertEquals(listOf(layouts, pipelines), ShaderPrecompManager.replayInputs(listOf(pipelines), listOf(layouts, replayed, pipelines)))
+        assertEquals(emptyList<File>(), ShaderPrecompManager.replayInputs(listOf(layouts, replayed), listOf(layouts, replayed, pipelines)))
+        val dir = temp.newFolder("442")
+        val meta = foz("meta-only.foz", 0 to 12, 2 to 20).copyTo(File(dir, "fozpipelinesv6/meta-only.foz"))
+        assertEquals(listOf(meta), ShaderPrecompManager.findArchives(dir))
+    }
+
     @Test fun recordedEnvKeepsDriverAndCacheModeKeysAndDropsTheCacheLocation() {
         val file = temp.newFile("env").apply {
             writeText("MESA_SHADER_CACHE_DIR=/old\nTU_DEBUG=sysmem\nVK_DRIVER_FILES=/d/icd.json\nPATH=/bin\nMESA_DISK_CACHE_SINGLE_FILE=1\nMESA_DISK_CACHE_DATABASE=1\nbroken\n")
@@ -294,26 +332,28 @@ class ShaderPrecompManagerTest {
         assertEquals(now, ShaderPrecompManager.pendingArchives(done, tuned, shader, now))
     }
 
-    @Test fun newPipelinesCanUseLayoutsInAlreadyPreparedArchives() {
+    @Test fun bothRuntimesReplayPreviousDependenciesWithoutHashIndexes() {
         val shader = temp.newFolder("42")
-        val foz = File(shader, "fozpipelinesv6").apply { mkdirs() }
-        val first = File(foz, "first.foz").apply { writeText("layout") }
-        val old = File(foz, "old.foz").apply { writeText("prior") }
-        val next = File(foz, "run/new.foz").apply { parentFile!!.mkdirs(); writeText("pipeline") }
+        val dir = File(shader, "fozpipelinesv6")
+        val index = foz("index.foz", 7 to 0).copyTo(File(dir, "index.foz"))
+        val first = foz("first.foz", 3 to 16).copyTo(File(dir, "first.foz"))
+        val old = foz("old.foz", 4 to 32, 6 to 24).copyTo(File(dir, "old.foz"))
+        val next = foz("new.foz", 7 to 24).copyTo(File(dir, "run/new.foz"))
         val driver = ShaderPrecompManager.Driver(emptyMap(), "driver")
-        val archives = listOf(first, old, next)
+        val archives = listOf(index, first, old, next)
         fun stamp(files: List<File>) = ShaderPrecompManager.stamp(driver, emptyMap(), shader, files)
         val current = stamp(archives)
-        val pending = ShaderPrecompManager.pendingArchives(stamp(listOf(first, old)), current, shader, archives)
+        val pending = ShaderPrecompManager.pendingArchives(stamp(archives.dropLast(1)), current, shader, archives)
         assertEquals(listOf(next), pending)
-        val game = ShaderPrecompManager.Game("42", "Game", shader, archives, emptyMap(), current, pending)
-        assertEquals(archives.map { it.path }, game.replayPaths())
+        val inputs = ShaderPrecompManager.replayInputs(pending, archives)
+        val game = ShaderPrecompManager.Game("42", "Game", shader, archives, emptyMap(), current, inputs)
+        assertEquals(listOf(first, old, next).map { it.path }, game.replayPaths())
         val mount = File("/mnt/dd-shader-cache/42")
         assertEquals(listOf("first.foz", "old.foz", "run/new.foz").map { File(mount, "fozpipelinesv6/$it").path }, game.replayPaths(mount))
         val complete = game.copy(pending = ShaderPrecompManager.pendingArchives(current, current, shader, archives))
         assertTrue(complete.prepared)
         assertTrue(complete.replayPaths().isEmpty())
-        val legacy = stamp(listOf(first)).substringBefore('\n') + "\n" + current.substringAfter('\n')
+        val legacy = "previous-format\n" + current.substringAfter('\n')
         assertEquals(archives, ShaderPrecompManager.pendingArchives(legacy, current, shader, archives))
     }
 

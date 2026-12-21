@@ -1245,7 +1245,7 @@ object SessionPrefs {
         prefs(context).edit().putBoolean("gpuClockPin", on).apply()
     }
 
-    fun shaderPrepManual(context: Context): Boolean = prefs(context).getBoolean("shaderPrepManual", false)
+    fun shaderPrepManual(context: Context): Boolean = prefs(context).getBoolean("shaderPrepManual", true)
 
     fun setShaderPrepManual(context: Context, on: Boolean) {
         prefs(context).edit().putBoolean("shaderPrepManual", on).apply()
