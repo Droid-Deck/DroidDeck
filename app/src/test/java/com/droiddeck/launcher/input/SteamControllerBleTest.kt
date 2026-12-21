@@ -64,6 +64,21 @@ class SteamControllerBleTest {
         drain(handler.looper)
     }
 
+    @Test fun tritonRumbleUsesTwoLittleEndianMotorSpeeds() {
+        assertArrayEquals(byteArrayOf(0x80.toByte(), 0, 0, 0, 0x34, 0x12, 0, 0xcd.toByte(), 0xab.toByte(), 0),
+            SteamControllerBle.rumblePacket(0x1234, 0xabcd))
+    }
+
+    @Test fun fallbackRespectsNativeSubmissionAndEffectExpiry() {
+        assertFalse(SteamControllerBle.fallbackRumbleAllowed(168, 300, 140, 160))
+        assertTrue(SteamControllerBle.fallbackRumbleAllowed(210, 300, 140, 160))
+        assertFalse(SteamControllerBle.fallbackRumbleAllowed(300, 300, 140, 160))
+        assertFalse(SteamControllerBle.fallbackRumbleAllowed(210, 0, 140, 160))
+        assertFalse(SteamControllerBle.OutputKind.FALLBACK_RUMBLE.retry)
+        assertTrue(SteamControllerBle.OutputKind.NATIVE_RUMBLE.retry)
+        assertTrue(SteamControllerBle.OutputKind.OTHER.retry)
+    }
+
     @Test fun stopReleasesAndDetachesInputBeforeQueuedCallbacksCanPublish() {
         state(ByteArray(45).apply { this[1] = 1 })
         assertEquals(listOf(57 to true), keys)

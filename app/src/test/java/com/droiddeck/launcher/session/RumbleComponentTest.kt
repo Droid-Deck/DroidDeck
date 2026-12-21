@@ -361,6 +361,39 @@ class RumbleComponentTest {
         assertFalse(shadowOf(vibrator).isVibrating)
     }
 
+    @Test fun unaffiliatedSteamVirtualEffectDoesNotBuzzTheHandheldWhenNativeBleOwnsInput() {
+        activeController(PadBridge.NO_CONTROLLER)
+        val ble = FakeMotors()
+        rumble.nativeSteamMotors = ble
+        rumble.nativeSteamControllerActive = { true }
+        effect(slot = 16)
+        assertEquals(1, ble.played.size)
+        assertFalse(shadowOf(vibrator).isVibrating)
+        // A stale last-active Android ID must not override the only present BLE pad.
+        activeController(PAD_ID)
+        effect(slot = 16)
+        assertTrue(ble.vibrating)
+        activeController(PadBridge.NO_CONTROLLER)
+        rumble.nativeSteamControllerActive = { false }
+        effect(slot = 16)
+        assertFalse(ble.vibrating)
+        assertTrue(shadowOf(vibrator).isVibrating)
+    }
+
+    @Test fun nativeHoldStopsAfterAnotherControllerBecomesEligible() {
+        val ble = FakeMotors()
+        var soleNativeController = true
+        rumble.nativeSteamMotors = ble
+        rumble.nativeSteamControllerActive = { soleNativeController }
+        effect(slot = 16, ms = RumbleComponent.HOLD_MS)
+        assertTrue(ble.vibrating)
+        soleNativeController = false
+        idle(RumbleComponent.KEEPALIVE_MS + 100)
+        assertFalse(ble.vibrating)
+        assertEquals(1, ble.played.size)
+        assertFalse(shadowOf(vibrator).isVibrating)
+    }
+
     @Test fun eachVrHandRumblesItsOwnJoyConAndNeverThePhone() {
         val left = FakeMotors()
         val right = FakeMotors()
