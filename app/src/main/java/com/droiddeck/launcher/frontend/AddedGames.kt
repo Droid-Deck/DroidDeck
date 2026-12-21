@@ -407,6 +407,7 @@ object AddedGames {
         }
         val entries = entryFolders(context).mapTo(HashSet()) { canonical(File(it)) }
         val restored = ArrayList<String>(candidates.size)
+        var writeFailure: Throwable? = null
         for (path in candidates) {
             val folder = File(path)
             if (canonical(folder) == base && base !in entries) {
@@ -415,19 +416,41 @@ object AddedGames {
                 val best = SessionPrefs.addedGameExe(context, folder.path).takeIf { it.isNotEmpty() }?.let(::File)?.takeIf { it.isFile }
                     ?: rank(folder).exes.firstOrNull()
                 if (best == null || guestPath(context, best) == null) continue
-                AddedExes.put(context, AddedExes.Entry(folder.path, best.path, picked = false))
+                val saved = try {
+                    AddedExes.put(context, AddedExes.Entry(folder.path, best.path, picked = false))
+                    AddedExes.list(context).any { it.folder == folder.path }
+                } catch (e: Throwable) {
+                    Log.w(TAG, "could not save restored game entry for ${folder.path}", e)
+                    if (writeFailure == null) writeFailure = e
+                    false
+                }
+                if (!saved) {
+                    if (writeFailure == null) writeFailure = java.io.IOException("could not save restored game entry for ${folder.path}")
+                    continue
+                }
                 entries += base
             }
             SessionPrefs.setAddedGameRemoved(context, path, false)
             restored += path
         }
+        writeFailure?.let { throw it }
         return restored
+    }
+
+    private fun liveLibraryMatches(context: Context, game: Game, mountedLibrary: File?): Boolean {
+        if (game.guestDir != LIBRARY && !game.guestDir.startsWith("$LIBRARY/")) return true
+        if (mountedLibrary == null) return false
+        val expected = GameStorage.effective(context)?.let {
+            com.droiddeck.launcher.session.SecondaryLibrary.contentPath(File(it.path))
+        } ?: return false
+        return canonical(mountedLibrary) == canonical(expected)
     }
 
     fun syncRestoredShortcuts(
         context: Context,
         restored: List<String>,
         running: Boolean = com.droiddeck.launcher.session.SessionState.running,
+        mountedLibrary: File? = com.droiddeck.launcher.session.SessionState.steamLibraryMounts[LIBRARY],
         sync: (Context, List<Game>) -> Boolean = { ctx, games -> com.droiddeck.launcher.stores.SteamLiveShortcuts.sync(ctx, games) { true } },
     ): Boolean {
         val paths = synchronized(liveRestoreLock) {
@@ -443,7 +466,9 @@ object AddedGames {
         val removedCanonical = removed.mapTo(HashSet()) { canonical(File(it)) }
         val dropped = paths.filterTo(HashSet()) { it in removed || canonical(File(it)) in removedCanonical }
         val active = paths.filterNot { it in dropped }
-        val resolved = active.mapNotNull { p -> single(context, p)?.let { p to it } }
+        val resolved = active.mapNotNull { p ->
+            single(context, p)?.takeIf { liveLibraryMatches(context, it, mountedLibrary) }?.let { p to it }
+        }
         val resolvedPaths = resolved.mapTo(HashSet()) { it.first }
         if (resolved.isEmpty()) {
             if (dropped.isNotEmpty()) synchronized(liveRestoreLock) { pendingLiveRestore.removeAll(dropped) }
@@ -475,6 +500,12 @@ object AddedGames {
         if (!hasDirectExe && !hasDeclared && !hasGamePart) return false
         if (hasDeclared) return true
         val hasEngine = dirs.any { it.name.equals("engine", ignoreCase = true) }
+        if (!hasDirectExe) {
+            val dirsWithExes = dirs.filter { !GameExePicker.auxiliaryDir(it) && rank(it).exes.isNotEmpty() }
+            if (dirsWithExes.size != 1) return false
+            val only = dirsWithExes.single()
+            return only.name.lowercase() in GAME_PARTS || (hasEngine && isUnrealProjectSubdir(only))
+        }
         val gameSubdirs = dirs.filter { it.name.lowercase() !in GAME_PARTS && !GameExePicker.auxiliaryDir(it) && rank(it).exes.isNotEmpty() }
         if (gameSubdirs.isEmpty()) return rank(dir).exes.isNotEmpty()
         if (hasEngine && gameSubdirs.size == 1 && isUnrealProjectSubdir(gameSubdirs.single())) return rank(dir).exes.isNotEmpty()

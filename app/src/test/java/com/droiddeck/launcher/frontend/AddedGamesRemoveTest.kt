@@ -155,7 +155,7 @@ class AddedGamesRemoveTest {
         assertEquals(emptyList<String>(), SessionPrefs.removedAddedGames(app))
 
         val synced = ArrayList<List<String>>()
-        val firstOk = AddedGames.syncRestoredShortcuts(app, restored, running = true) { _, games ->
+        val firstOk = AddedGames.syncRestoredShortcuts(app, restored, running = true, mountedLibrary = storage) { _, games ->
             synced.add(games.map { it.name })
             false
         }
@@ -165,14 +165,14 @@ class AddedGamesRemoveTest {
 
         val retryRestored = AddedGames.restoreStorage(app, storage.path, storage.path)
         assertEquals(emptyList<String>(), retryRestored)
-        val secondOk = AddedGames.syncRestoredShortcuts(app, retryRestored, running = true) { _, games ->
+        val secondOk = AddedGames.syncRestoredShortcuts(app, retryRestored, running = true, mountedLibrary = storage) { _, games ->
             synced.add(games.map { it.name })
             true
         }
         assertEquals(true, secondOk)
         assertEquals(listOf(listOf("Alpha"), listOf("Alpha")), synced)
 
-        val thirdOk = AddedGames.syncRestoredShortcuts(app, emptyList(), running = true) { _, games ->
+        val thirdOk = AddedGames.syncRestoredShortcuts(app, emptyList(), running = true, mountedLibrary = storage) { _, games ->
             synced.add(games.map { it.name })
             true
         }
@@ -258,7 +258,7 @@ class AddedGamesRemoveTest {
 
         val synced = ArrayList<List<String>>()
         // Only offline + userRemoved pending: userRemoved is dropped, offline stays pending
-        val firstOk = AddedGames.syncRestoredShortcuts(app, listOf(offline.path, userRemoved.path), running = true) { _, games ->
+        val firstOk = AddedGames.syncRestoredShortcuts(app, listOf(offline.path, userRemoved.path), running = true, mountedLibrary = storage) { _, games ->
             synced.add(games.map { it.name })
             true
         }
@@ -266,7 +266,7 @@ class AddedGamesRemoveTest {
         assertEquals(0, synced.size)
 
         // Adding online succeeds for online, but keeps offline pending (returns false)
-        val secondOk = AddedGames.syncRestoredShortcuts(app, listOf(online.path), running = true) { _, games ->
+        val secondOk = AddedGames.syncRestoredShortcuts(app, listOf(online.path), running = true, mountedLibrary = storage) { _, games ->
             synced.add(games.map { it.name })
             true
         }
@@ -278,7 +278,7 @@ class AddedGamesRemoveTest {
         File(offline, "Offline.exe").writeText("game")
         userRemoved.mkdirs()
         File(userRemoved, "Removed.exe").writeText("game")
-        val thirdOk = AddedGames.syncRestoredShortcuts(app, emptyList(), running = true) { _, games ->
+        val thirdOk = AddedGames.syncRestoredShortcuts(app, emptyList(), running = true, mountedLibrary = storage) { _, games ->
             synced.add(games.map { it.name })
             true
         }
@@ -286,11 +286,98 @@ class AddedGamesRemoveTest {
         assertEquals(listOf(listOf("Online"), listOf("Offline")), synced)
 
         // Queue is now empty
-        val fourthOk = AddedGames.syncRestoredShortcuts(app, emptyList(), running = true) { _, games ->
+        val fourthOk = AddedGames.syncRestoredShortcuts(app, emptyList(), running = true, mountedLibrary = storage) { _, games ->
             synced.add(games.map { it.name })
             true
         }
         assertEquals(true, fourthOk)
         assertEquals(2, synced.size)
+    }
+
+    @Test fun restoredLibraryGameStaysPendingWhenRunningSessionMountedDifferentStorage() {
+        val storageA = tmp.newFolder("StorageA")
+        val storageB = tmp.newFolder("StorageB")
+        val beta = File(storageB, "Beta").apply { mkdirs() }
+        File(beta, "Beta.exe").writeText("game")
+        SessionPrefs.setGameStorage(app, storageB.path, "StorageB")
+        SessionPrefs.setAddedGamesDirs(app, emptyList())
+        SessionPrefs.setAddedGameRemoved(app, beta.path, true)
+
+        val restored = AddedGames.restoreStorage(app, storageB.path, storageB.path)
+        assertEquals(listOf(beta.path), restored)
+
+        val synced = ArrayList<List<String>>()
+        // Running session still has storageA (or nothing) mounted at /mnt/droiddeck-sd: must not sync stale alias
+        assertEquals(false, AddedGames.syncRestoredShortcuts(app, restored, running = true, mountedLibrary = storageA) { _, games ->
+            synced.add(games.map { it.name })
+            true
+        })
+        assertEquals(false, AddedGames.syncRestoredShortcuts(app, emptyList(), running = true, mountedLibrary = null) { _, games ->
+            synced.add(games.map { it.name })
+            true
+        })
+        assertEquals(0, synced.size)
+
+        // Once the active session mount matches storageB, the pending game delivers cleanly
+        assertEquals(true, AddedGames.syncRestoredShortcuts(app, emptyList(), running = true, mountedLibrary = storageB) { _, games ->
+            synced.add(games.map { it.name })
+            true
+        })
+        assertEquals(listOf(listOf("Beta")), synced)
+    }
+
+    @Test fun exactRootRestoreRetainsRemovalRecordWhenAddedExesSaveFails() {
+        val storage = tmp.newFolder("SaveFailStorage")
+        val alpha = File(storage, "Alpha").apply { mkdirs() }
+        File(alpha, "Alpha.exe").writeText("game")
+        SessionPrefs.setGameStorage(app, alpha.path, "Alpha")
+        SessionPrefs.setAddedGamesDirs(app, emptyList())
+        SessionPrefs.setAddedGameRemoved(app, alpha.path, true)
+
+        // Block added-exes.json with a non-empty directory so AddedExes.write's rename silently fails
+        val blocker = File(app.filesDir, "added-exes.json")
+        blocker.delete()
+        blocker.mkdirs()
+        val sentinel = File(blocker, "keep")
+        sentinel.writeText("x")
+        try {
+            var threw = false
+            try {
+                AddedGames.restoreFolder(app, alpha)
+            } catch (_: java.io.IOException) {
+                threw = true
+            }
+            assertTrue(threw)
+            assertEquals(listOf(alpha.path), SessionPrefs.removedAddedGames(app))
+            assertEquals(emptyList<String>(), AddedExes.list(app))
+        } finally {
+            sentinel.delete()
+            blocker.delete()
+        }
+    }
+
+    @Test fun addFolderOnContainerWithSeparateGamePartSubdirsAddsEachChild() {
+        SessionPrefs.setGameStorage(app, SessionPrefs.GAME_STORAGE_OFF, "")
+        SessionPrefs.setAddedGamesDirs(app, emptyList())
+        val container = tmp.newFolder("PartContainer")
+        File(container, "launcher/Alpha.exe").apply { parentFile!!.mkdirs() }.writeText("game")
+        File(container, "engine/Beta.exe").apply { parentFile!!.mkdirs() }.writeText("game")
+
+        val result = AddedGames.addFolder(app, container)
+        assertEquals(listOf("engine", "launcher"), result.added.map { it.name })
+
+        // Single game with loose exe + launcher subdir stays a single game
+        val singleWithPart = tmp.newFolder("SingleWithPart")
+        File(singleWithPart, "Game.exe").writeText("game")
+        File(singleWithPart, "launcher/Launcher.exe").apply { parentFile!!.mkdirs() }.writeText("launcher")
+        val singleRes = AddedGames.addFolder(app, singleWithPart)
+        assertEquals(listOf("SingleWithPart"), singleRes.added.map { it.name })
+
+        // Unreal layout with empty Engine + Binaries/Win64 exe stays a single game
+        val ueGame = tmp.newFolder("UeDirectBinaries")
+        File(ueGame, "Engine").mkdirs()
+        File(ueGame, "Binaries/Win64/UeGame.exe").apply { parentFile!!.mkdirs() }.writeText("game")
+        val ueRes = AddedGames.addFolder(app, ueGame)
+        assertEquals(listOf("UeDirectBinaries"), ueRes.added.map { it.name })
     }
 }
