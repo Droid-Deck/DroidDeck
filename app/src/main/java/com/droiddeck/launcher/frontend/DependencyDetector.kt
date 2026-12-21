@@ -194,6 +194,7 @@ object DependencyDetector {
         s.contains("dotnetfx45") || s.contains("ndp45") || s.contains("4.5") -> "dotnet45"
         s.contains("dotnetfx40") || s.contains("ndp40") || s.contains("4.0") -> "dotnet40"
         s.contains("dotnetfx35") || s.contains("3.5") -> "dotnet35"
+        s.contains("dotnetfx30") || s.contains("netfx30") || s.contains("dotnetfx3") -> "dotnet35"
         else -> null
     }
 }
