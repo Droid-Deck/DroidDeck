@@ -19,10 +19,11 @@ Links of the form `droiddeck://settings/<section>` open a Settings section direc
 | Skip GL error checks | Settings › Performance (`droiddeck://settings/performance`) |  |
 | gamescope: realtime GPU queue | Settings › Performance (`droiddeck://settings/performance`) | gamescope |
 | Hold the GPU at its top clock | Settings › Performance (`droiddeck://settings/performance`) | gpu, clock, max |
+| Graphics memory limit | Settings › Performance (`droiddeck://settings/performance`) | vram, video memory, memory, ram, texture, crash |
 | Fan off on DroidDeck's menus | Settings › Performance (`droiddeck://settings/performance`) | fan, noise, redmagic, game space, cooling |
 | Lighter Steam interface | Settings › Performance (`droiddeck://settings/performance`) | blur, animations, big picture, slow, mali |
 | Pause downloads while you use the controls | Settings › Performance (`droiddeck://settings/performance`) | downloads, big picture, slow, lag |
-| Prepare shaders | Settings › Performance (`droiddeck://settings/performance`) | shader, precompile, pre-compile, fossilize, cache, stutter |
+| Compile shaders | Settings › Performance (`droiddeck://settings/performance`) | shader, compile, precompile, pre-compile, prepare, fossilize, cache, stutter |
 | Clear cached apps before a session | Settings › Performance (`droiddeck://settings/performance`) | memory, ram, crash, sleep, killed |
 | Background apps during a session | Settings › Performance (`droiddeck://settings/performance`) | memory, ram, background apps |
 | Turnip: sysmem rendering | Settings › Performance (`droiddeck://settings/performance`) |  |

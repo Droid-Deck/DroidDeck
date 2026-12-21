@@ -96,6 +96,16 @@ object ProtonDefault {
         return chosen(parseState(read(File(d, "state.json"))), parseRequest(read(File(d, "request.json"))))
     }
 
+    /** The default (a newer request first) and every game choice; null when a file that exists could not be read. */
+    fun choices(context: Context): List<GameChoice?>? {
+        val d = dir(context)
+        val texts = listOf("state.json", "request.json", GAMES).map { name ->
+            File(d, name).let { f -> if (Files.notExists(f.toPath())) null else read(f) ?: return null }
+        }
+        val default = chosen(parseState(texts[0]), parseRequest(texts[1]))?.let { GameChoice(it.first, it.second) }
+        return listOf(default) + parseGames(texts[2]).values
+    }
+
     fun gameChoice(context: Context, scope: String): GameChoice? =
         parseGames(read(File(dir(context), GAMES)))[scope]
 

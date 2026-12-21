@@ -1,6 +1,7 @@
 package com.droiddeck.launcher.session
 
 import com.droiddeck.launcher.core.AddonPack
+import com.droiddeck.launcher.frontend.SteamInputOverride
 import com.droiddeck.launcher.gpu.LinuxVulkanDriver
 import com.droiddeck.launcher.gpu.LinuxVulkanDriverManager
 import com.droiddeck.launcher.gpu.SystemVulkanDriver
@@ -526,6 +527,10 @@ class SessionService : Service() {
         Thread({
             OrphanReaper.reap("session starting")
             ProtonExtras.awaitReplacement(120_000)
+            if (SessionState.mode == MODE_STEAM) {
+                val appId = resolvedGameId?.removePrefix("steam://rungameid/")?.substringBefore('/')?.toIntOrNull()
+                if (appId != null) SteamInputOverride.clearEmptyGamepadOverrides(this, appId)
+            }
             runSession(gen, launchSteamUrl, frontendSteamGame)
         }, "session-start").start()
         return START_NOT_STICKY
@@ -536,6 +541,7 @@ class SessionService : Service() {
         try {
             GraphicsReport.finish(dir)
             SessionArtifacts.collect(this, dir, "session stopped", steamArch)
+            SessionArtifacts.prune(this)
         } finally {
             SessionPaths.release(this, dir)
         }
@@ -634,6 +640,10 @@ class SessionService : Service() {
             mainHandler.post {
                 Toast.makeText(this, R.string.session_directaudio_missing, Toast.LENGTH_LONG).show()
             }
+        }
+        if (runCatching { ProtonOnCard.missing(this) }.getOrDefault(false)) {
+            Log.w(TAG, "DroidDeck-Proton has files on an SD card that is not mounted")
+            mainHandler.post { Toast.makeText(this, R.string.storage_proton_card_missing, Toast.LENGTH_LONG).show() }
         }
         if (!LinuxRuntime.patchedProot(this)) {
             if (LinuxRuntime.stockProotAllowed(this)) {
@@ -1348,6 +1358,10 @@ class SessionService : Service() {
         if (SessionPrefs.noGlError(this)) guest.add("MESA_NO_ERROR=1")
         guest.add("MESA_DISK_CACHE_DATABASE=1")
         guest.addAll(GpuStatsComponent.guestEnv(LinuxRuntime.rootDir(this)))
+        SessionPrefs.graphicsMemoryLimitMb(this).let { mb ->
+            guest.addAll(VramCap.guestEnv(mb))
+            if (mb > VramCap.OFF) Log.i(TAG, "graphics memory limit: Vulkan reports at most $mb MB of device-local memory")
+        }
         guest.addAll(UpscaleComponent.guestEnv(this))
         UpscaleComponent.prepare(this)
         guest.add("GLIBC_TUNABLES=glibc.pthread.rseq=0:glibc.malloc.top_pad=16777216")

@@ -3,15 +3,14 @@ set -u
 # Android reserves SIGRTMIN+4 (36) for platform profilers (traced_perf/heapprofd).
 # A glibc guest has no handler and the default action kills it; SIG_IGN is inherited across fork/exec.
 trap '' 36
-# A GPU that is not an Adreno (DD_RAISE_NOFILE=1): the open-files limit goes up to the hard limit
-# for the whole session tree (gamescope, Steam, games). A Mali PanVK session ran out after ten
-# minutes ("Too many open files" importing sync files and dma-bufs) and froze.
-if [ "${DD_RAISE_NOFILE:-0}" = 1 ] && [ -z "${DD_INSIDE:-}" ]; then
+if [ -z "${DD_INSIDE:-}" ]; then
   dd_nofile_was="$(ulimit -Sn)/$(ulimit -Hn)"
-  ulimit -Sn "$(ulimit -Hn)" 2>/dev/null || true
+  dd_nofile_cap="$(ulimit -Hn)"
+  if [ "${DD_SNAPSHOTS:-0}" = 1 ] && [ "$dd_nofile_cap" -gt 6144 ] 2>/dev/null; then dd_nofile_cap=6144; fi
+  ulimit -Sn "$dd_nofile_cap" 2>/dev/null || true
   echo "== open files: soft/hard $dd_nofile_was -> soft $(ulimit -Sn)"
   [ -n "${DD_DEBUG_DIR:-}" ] && echo "soft/hard $dd_nofile_was -> soft $(ulimit -Sn) (session tree)" > "$DD_DEBUG_DIR/limits.txt" 2>/dev/null
-  unset dd_nofile_was
+  unset dd_nofile_was dd_nofile_cap
 fi
 export HOME=${HOME:-/root}
 if grep -qs '/liblse_emu\.so$' /etc/ld.so.preload; then
@@ -1501,10 +1500,23 @@ case $mode in
           esac
           return 1
         }
+        dd_memory_poll_interval() {
+          _dd_poll_seconds=5
+          if [ "$_dd_available" -ge 0 ] &&
+             { [ "$_dd_available" -lt $((_dd_mem_total * 2 / 5)) ] ||
+               [ "$_dd_rate" -ge $((16 * 1024)) ] ||
+               { [ "$_dd_game" = 1 ] && [ "$SECONDS" -lt "$_dd_launch_poll_until" ]; }; }; then
+            _dd_poll_seconds=1
+          fi
+        }
         dd_memory_tick() {
           if [ $((SECONDS - _dd_scan_at)) -ge 5 ]; then
+            local _had_game=${_dd_game:-0}
             _dd_scan_at=$SECONDS
             dd_zram_scan
+            if [ "$_dd_game" = 1 ] && [ "$_had_game" = 0 ]; then
+              _dd_launch_poll_until=$((SECONDS + 90))
+            fi
             _dd_focus=1
             if [ "$_dd_game" = 1 ]; then
               dd_game_focused && _dd_focus=0 || _dd_focus=$?
@@ -1528,14 +1540,11 @@ case $mode in
         _dd_sample_at= _dd_freed=0 _dd_client_out=0 _dd_note_client=0 _dd_note_session=0
         _dd_trim_at=-30 _dd_back_at=-30 _dd_forced_at=-10 _dd_full_at=-60 _dd_noted_at=-5
         _dd_rest=0 _dd_rest_until=0 _dd_rest_available=0
+        _dd_game=0 _dd_launch_poll_until=0
         while kill -0 "$dd_session_pid" 2>/dev/null; do
           dd_memory_tick
-          if [ "$_dd_available" -ge 0 ] &&
-             { [ "$_dd_available" -lt $((_dd_mem_total * 2 / 5)) ] || [ "$_dd_rate" -ge $((16 * 1024)) ]; }; then
-            nap 1
-          else
-            nap 5
-          fi
+          dd_memory_poll_interval
+          nap "$_dd_poll_seconds"
         done
       }
       dd_job _dd_job_zram
