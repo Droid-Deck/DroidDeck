@@ -42,10 +42,13 @@ internal class SettingsEntry(
     val frost: Boolean = false,
     val gameSpaceFan: Boolean = false,
     val discordPresence: Boolean = false,
+    val controllerDependent: Boolean = section == SettingsSection.CONTROLLER ||
+        (place == SettingsPlace.DRAWER && group == R.string.drawer_page_controller),
 ) {
     /** Settings that only some devices or choices draw: [frost] is whether the frosted launcher is on. */
-    fun shown(frost: Boolean): Boolean =
-        (!developer || DeveloperTools.on) && (!this.frost || frost) &&
+    fun shown(frost: Boolean, controllerAvailable: Boolean = true): Boolean =
+        (!controllerDependent || controllerAvailable) &&
+            (!developer || DeveloperTools.on) && (!this.frost || frost) &&
             (!gameSpaceFan || com.droiddeck.launcher.power.GameSpaceFan.listed) &&
             (!discordPresence || com.droiddeck.launcher.discord.DiscordPresence.available) &&
             (tab != NEXUS_TAB || com.droiddeck.launcher.nexus.NexusOAuth.available)
@@ -192,6 +195,11 @@ internal object SettingsIndex {
         sh(R.string.stores_tab_library, R.string.stores_tab_library, "second library", "sd card", "steam library"),
     )
 
-    fun search(context: Context, query: String, frost: Boolean = false): List<SettingsEntry> =
-        entries.filter { it.shown(frost) && it.matches(context, query) }
+    fun search(
+        context: Context,
+        query: String,
+        frost: Boolean = false,
+        controllerAvailable: Boolean = true,
+    ): List<SettingsEntry> =
+        entries.filter { it.shown(frost, controllerAvailable) && it.matches(context, query) }
 }
