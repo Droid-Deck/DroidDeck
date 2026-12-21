@@ -173,7 +173,7 @@ object Glasses {
     private var vrNativeDof: NativeRestore? = null
     private var trackingChoice = 0L
     private data class PendingDisplay(val code: Int, val forVr: Boolean, val manual: Boolean,
-        val ownerKey: String? = null, val onApplied: () -> Unit)
+        val ownerKey: String? = null, val awaitingIdentity: Boolean = false, val onApplied: () -> Unit)
     private var pendingDisplay: PendingDisplay? = null
 
     @Volatile private var sink: PoseSink? = null
@@ -453,6 +453,7 @@ object Glasses {
                 pendingDisplay = null
                 modeState.manualDisplayAccepted()
                 readVitureDevice(sdk, current.copy(displaySelected = true, error = null))
+                retryDisplayReadback(sdk)
                 refresh()
             } else vitureError(-7)
         }
@@ -468,6 +469,9 @@ object Glasses {
     }
 
     private fun settleNativeDisplay(device: VitureDeviceState): VitureDeviceState {
+        if (pendingDisplay?.awaitingIdentity == true) {
+            resumeDisplayChoice(nativeRestoreKey() ?: return device)
+        }
         val pending = pendingDisplay ?: return device
         if (device.nativeMode == 0) pendingDisplay = null
         if (device.nativeMode != 1 || device.displayMode == null) return device
@@ -557,6 +561,7 @@ object Glasses {
             if (originReset) SpatialTracking.recenter(false)
             if (command == VitureSdk.CONTROL_NATIVE_MODE || command == VitureSdk.CONTROL_NATIVE_DISPLAY) {
                 modeState.manualDisplayAccepted()
+                retryDisplayReadback(sdk)
                 refresh()
             }
             if (!choiceSaved) vitureError(-10)
@@ -568,6 +573,17 @@ object Glasses {
         }
         updateImu()
         return rc == 0
+    }
+
+    private fun retryDisplayReadback(sdk: VitureDeviceLink, remaining: Int = 2) {
+        fun incomplete() = link === sdk && pendingDisplay == null &&
+            _state.value.viture?.let { it.displaySelected && it.selectedDisplayMode == null } == true
+        if (remaining == 0 || !incomplete()) return
+        handler.postDelayed({
+            if (!incomplete()) return@postDelayed
+            readVitureDevice(sdk)
+            retryDisplayReadback(sdk, remaining - 1)
+        }, 300)
     }
 
     private fun retryHostTrackingReadback(sdk: VitureDeviceLink, remaining: Int, allowHandoff: Boolean = false) {
@@ -694,12 +710,32 @@ object Glasses {
     }
 
     private fun enableHostTracking(screen: Boolean = false) {
-        if (_state.value.viture?.nativeTracking == true &&
-            !controlViture(VitureSdk.CONTROL_NATIVE_DOF, 0f, automaticDof = true)) return
+        val device = _state.value.viture
         val previous = _settings.value
         val next = previous.copy(headTracking = true, gameOnGlasses = screen || previous.gameOnGlasses,
             picture3d = if (screen) GlassesSettings.PICTURE_SCREEN else previous.picture3d)
         val key = vrNativeDof?.key ?: nativeRestoreKey()
+        if (device?.nativeTracking == true && key == null) {
+            // Without a serial, a durable hardware restore could target a different pair.
+            val suspended = nativeHostTracking
+            nativeHostTracking = null
+            if (!settingsEditor(next).commit() ||
+                !controlViture(VitureSdk.CONTROL_NATIVE_DOF, 0f, automaticDof = true)) {
+                nativeHostTracking = suspended
+                settingsEditor(previous.copy(headTracking = suspended ?: previous.headTracking)).apply()
+                vitureError(-10)
+                return
+            }
+        } else if (device?.nativeTracking == true && key != null) {
+            // A process exit between USB Off and the settings commit must leave a recoverable mode.
+            if (savedNativeRestore(key) == 0 &&
+                !saveNativeRestore(NativeRestore(checkNotNull(device.nativeDof), linkGeneration, key))) {
+                app.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().remove(key).apply()
+                vitureError(-10)
+                return
+            }
+            if (!controlViture(VitureSdk.CONTROL_NATIVE_DOF, 0f, automaticDof = true)) return
+        }
         val saved = key?.let(::savedNativeRestore)
         if (key != null && saved != null && saved in 1..2) {
             if (!settingsEditor(next).remove(key).remove("$key.replacing").commit()) {
@@ -980,6 +1016,9 @@ object Glasses {
         val height = mode?.physicalHeight ?: 0
         if (controllable && device != null && !permitted && (ask || !asked) && _state.value.permission != Permission.ASKING) askPermission(device)
         if (device != null && permitted && link == null) openLink(device, width, device == directRecovery)
+        if (pendingDisplay?.awaitingIdentity == true && identity?.serial != null) {
+            (link as? VitureDeviceLink)?.let { readVitureDevice(it, width = width) }
+        }
         val m = when (link) {
             is VitureV2Link -> VitureProtocol.model(VitureProtocol.PRO2_PRODUCT_ID, null)
             is VitureLink -> device?.let { VitureProtocol.model(it.productId, runCatching { it.productName }.getOrNull()) }
@@ -1219,7 +1258,7 @@ object Glasses {
         if (opened is VitureDeviceLink) {
             readVitureDevice(opened)
             val device = _state.value.viture
-            if (attempts > 1 && device != null && (!device.nativeTrackingKnown ||
+            if (attempts > 1 && device != null && (pendingDisplay?.awaitingIdentity == true || !device.nativeTrackingKnown ||
                     (device.supportsNative && device.selectedDisplayMode == null))) {
                 handler.postDelayed({ finishLinkInitialization(opened, attempts - 1) }, 300)
             }
@@ -1438,12 +1477,17 @@ object Glasses {
     }
 
     private fun resumeDisplayChoice(key: String?) {
+        val pending = pendingDisplay
+        if (key == null && pending?.ownerKey != null) {
+            pendingDisplay = pending.copy(awaitingIdentity = true)
+            return
+        }
         modeState.linkOpened(key)
-        val pending = pendingDisplay ?: return
+        if (pending == null) return
         if (key == null || key != pending.ownerKey) {
             pendingDisplay = null
             modeState.manualDisplayAccepted()
-        }
+        } else pendingDisplay = pending.copy(awaitingIdentity = false)
     }
 
     private fun closeLink() {

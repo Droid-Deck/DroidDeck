@@ -363,6 +363,11 @@ class SessionInputPointerTest {
             route(view)
             assertFalse(ReflectionHelpers.getField<Boolean>(activity, "scrollTouchGesture"))
             assertFalse(ReflectionHelpers.getField<Boolean>(activity, "gesturePointerReady"))
+            val rightButtons = mutableListOf<Boolean>()
+            ReflectionHelpers.setField(activity, "mouseBackInput", MouseBackInput({ rightButtons += it }, { true }))
+            activity.dispatchKeyEvent(KeyEvent(1, 2, KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_BACK,
+                0, 0, 92, 0, 0, InputDevice.SOURCE_MOUSE))
+            assertTrue(rightButtons.isEmpty())
             assertEquals(17 to 0, CompositorShadow.keys.last())
             CompositorShadow.keys.clear()
             key(KeyEvent.KEYCODE_TAB)

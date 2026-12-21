@@ -188,6 +188,43 @@ class GlassesVitureControlsTest {
         assertEquals(listOf(false), device.trackingRequests)
     }
 
+    @Test fun firstVirtualScreenChoiceSavesRecoveryBeforeDisablingNativeTracking() {
+        field("linkDevice").set(null, glasses("serial-a"))
+        device.nativeDof = 2f
+        settings.value = settings.value.copy(headTracking = false)
+        finishInitialization()
+        state.value = state.value.copy(supportsScreen3dof = true)
+        val prefs = RuntimeEnvironment.getApplication().getSharedPreferences("glasses", Context.MODE_PRIVATE)
+        var staged: Any? = null
+        device.beforeHandoff = {
+            staged = prefs.all.filterKeys { it.startsWith("nativeRestore.") }.values.singleOrNull()
+        }
+        Glasses.set3dof(true)
+        shadowOf(Looper.getMainLooper()).idle()
+        assertEquals(2, staged)
+        assertEquals(0f, device.nativeDof)
+        assertTrue(prefs.getBoolean("headTracking", false))
+        assertEquals(GlassesSettings.PICTURE_SCREEN, prefs.getInt("picture3d", -1))
+        assertFalse(prefs.all.keys.any { it.startsWith("nativeRestore.") })
+    }
+
+    @Test fun anonymousGlassesSaveHostChoiceBeforeHandoffAndUndoItOnRejection() {
+        device.nativeDof = 2f
+        settings.value = settings.value.copy(headTracking = false)
+        finishInitialization()
+        val prefs = RuntimeEnvironment.getApplication().getSharedPreferences("glasses", Context.MODE_PRIVATE)
+        var staged = false
+        device.beforeHandoff = { staged = prefs.getBoolean("headTracking", false) }
+        device.failHandoff = true
+        Glasses.setHeadTracking(true)
+        shadowOf(Looper.getMainLooper()).idle()
+        assertTrue(staged)
+        assertFalse(settings.value.headTracking)
+        assertFalse(prefs.getBoolean("headTracking", true))
+        assertEquals(2f, device.nativeDof)
+        assertFalse(prefs.all.keys.any { it.startsWith("nativeRestore.") })
+    }
+
     @Test fun acceptedHostTrackingSurvivesFailedDofReadback() {
         field("sink").set(null, Glasses.PoseSink { _, _, _, _, _ -> })
         device.nativeDof = 2f
@@ -748,6 +785,35 @@ class GlassesVitureControlsTest {
             viture = state.value.viture!!.copy(displayMode = 0x3d))
     }
 
+    @Test fun acceptedDisplayWaitsForReadbackBeforeTreatingWideOutputAsStereo() {
+        attachGlasses()
+        ultrawideOutput()
+        device.nativeDisplay = -7
+        Glasses.setVitureDisplayMode(0x37)
+        shadowOf(Looper.getMainLooper()).idle()
+        state.value = state.value.copy(width = 3840)
+        assertNull(state.value.viture!!.displayMode)
+        assertFalse(state.value.sbs)
+        device.nativeDisplay = 0x37
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(350))
+        assertTrue(state.value.sbs)
+        assertEquals(0x37, state.value.viture!!.displayMode)
+        assertNull(state.value.viture!!.error)
+        assertEquals(1, device.controls.size)
+    }
+
+    @Test fun acceptedDisplayReadbackRetriesAreBounded() {
+        attachGlasses()
+        device.nativeDisplay = -7
+        Glasses.setVitureDisplayMode(0x37)
+        shadowOf(Looper.getMainLooper()).idle()
+        val initial = device.stateReads
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(2))
+        assertEquals(initial + 2, device.stateReads)
+        assertNull(state.value.viture!!.displayMode)
+        assertFalse(state.value.sbs)
+    }
+
     @Test fun acceptedStereoSwitchUpdatesLayoutWithoutAWidthChange() {
         ultrawideOutput()
         Glasses.set3d(true)
@@ -866,6 +932,17 @@ class GlassesVitureControlsTest {
     @Test fun reconnectRestoresFlatIfManualChoiceDidNotApply() {
         stopWithUnconfirmedManualChoice()
         reopenWithDisplay("serial-a", 0x37)
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(1))
+        assertEquals(listOf(VitureSdk.CONTROL_NATIVE_DISPLAY to 0x33.toFloat()), device.controls)
+    }
+
+    @Test fun missingSerialDefersTheRestoreUntilTheOriginalPairIsIdentified() {
+        stopWithUnconfirmedManualChoice()
+        reopenWithDisplay(null, 0x37)
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(350))
+        assertTrue(device.controls.isEmpty())
+        assertNotNull(field("pendingDisplay").get(null))
+        field("linkDevice").set(null, glasses("serial-a"))
         shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(1))
         assertEquals(listOf(VitureSdk.CONTROL_NATIVE_DISPLAY to 0x33.toFloat()), device.controls)
     }
@@ -1169,6 +1246,7 @@ class GlassesVitureControlsTest {
         var failRestore = false
         var failBypass = false
         var failHandoff = false
+        var beforeHandoff: (() -> Unit)? = null
         var failDofRead = false
         var failRecenter = false
         var nativeDisplay = 0x34
@@ -1203,6 +1281,7 @@ class GlassesVitureControlsTest {
             if (command == VitureSdk.CONTROL_CARINA_RECENTER && failRecenter) return -10
             if (command == VitureSdk.CONTROL_NATIVE_DOF) {
                 if (failRestore && value > 0f) return -7
+                if (value == 0f) beforeHandoff?.invoke()
                 if (failHandoff && value == 0f) return -7
                 nativeDof = value
             }
