@@ -31,7 +31,7 @@ object SessionArtifacts {
 
     private val collectingLock = java.util.concurrent.locks.ReentrantLock()
     private val collectingDone = collectingLock.newCondition()
-    private val collecting = HashSet<String>()
+    private val collecting = HashMap<String, Int>()
     private val scrubbing = HashMap<String, Int>()
     private val cancelWaiters = HashMap<String, Int>()
     private val cancelledInFlight = HashSet<String>()
@@ -40,7 +40,7 @@ object SessionArtifacts {
     private fun folderKey(dir: File): String =
         runCatching { dir.canonicalPath }.getOrElse { dir.absoluteFile.toPath().normalize().toString() }
 
-    private fun isActiveLocked(key: String): Boolean = key in collecting || (scrubbing[key] ?: 0) > 0
+    private fun isActiveLocked(key: String): Boolean = (collecting[key] ?: 0) > 0 || (scrubbing[key] ?: 0) > 0
 
     private fun isCancelledKey(key: String): Boolean = cancelledKeys.containsKey(key)
 
@@ -55,18 +55,19 @@ object SessionArtifacts {
         val key = folderKey(dir)
         collectingLock.lock()
         try {
-            collecting.add(key)
+            collecting[key] = (collecting[key] ?: 0) + 1
             if (isCancelledKey(key)) cancelledInFlight.add(key)
         } finally {
             collectingLock.unlock()
         }
     }
 
-    private fun collectionDone(dir: File) {
+    internal fun collectionDone(dir: File) {
         val key = folderKey(dir)
         collectingLock.lock()
         try {
-            collecting.remove(key)
+            val remaining = (collecting[key] ?: 0) - 1
+            if (remaining > 0) collecting[key] = remaining else collecting.remove(key)
             finishActiveLocked(key)
         } finally {
             collectingLock.unlock()
@@ -166,8 +167,14 @@ object SessionArtifacts {
         }
     }
 
-    fun collect(context: Context, dir: File, reason: String, steamArch: String? = null) {
-        collectionStarted(dir)
+    fun collect(
+        context: Context,
+        dir: File,
+        reason: String,
+        steamArch: String? = null,
+        alreadyStarted: Boolean = false,
+    ) {
+        if (!alreadyStarted) collectionStarted(dir)
         try {
             collectNow(context, dir, reason, steamArch)
         } finally {

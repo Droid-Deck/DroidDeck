@@ -101,7 +101,42 @@ class SessionArtifactsCancelTest {
         assertTrue(SessionArtifacts.isCancelled(dir))
         assertTrue(dir.exists())
 
-        SessionArtifacts.collect(app, dir, "session stopped")
+        SessionArtifacts.collect(app, dir, "session stopped", alreadyStarted = true)
+        deleter.join(5_000)
+
+        assertFalse(deleter.isAlive)
+        assertEquals(true, deleteResult.get())
+        assertFalse(dir.exists())
+        assertFalse(SessionArtifacts.isCancelled(dir))
+    }
+
+    @Test fun deleteFolderWaitsForAllOverlappingCollectors() {
+        val app = RuntimeEnvironment.getApplication()
+        val dir = tmp.newFolder("2026-12-04-02b-steam")
+        File(dir, "session.log").writeText("hello\n")
+
+        SessionArtifacts.collectionStarted(dir)
+        SessionArtifacts.collectionStarted(dir)
+
+        val deleteResult = AtomicReference<Boolean>()
+        val deleter = Thread({
+            deleteResult.set(SessionArtifacts.deleteFolder(dir, timeoutMs = 5_000) { it.deleteRecursively() })
+        }, "test-delete-overlap")
+        deleter.start()
+
+        val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5)
+        while (!SessionArtifacts.isCancelled(dir) && System.nanoTime() < deadline) {
+            Thread.sleep(5)
+        }
+        assertTrue(SessionArtifacts.isCancelled(dir))
+
+        // First collector finishing must not unblock deletion while the second is still active.
+        SessionArtifacts.collect(app, dir, "app crash", alreadyStarted = true)
+        Thread.sleep(50)
+        assertTrue(deleter.isAlive)
+        assertTrue(dir.exists())
+
+        SessionArtifacts.collect(app, dir, "session stopped", alreadyStarted = true)
         deleter.join(5_000)
 
         assertFalse(deleter.isAlive)
@@ -129,7 +164,7 @@ class SessionArtifactsCancelTest {
         assertTrue(SessionArtifacts.isCancelled(dir))
         assertTrue(dir.exists())
 
-        SessionArtifacts.collect(app, dir, "session stopped")
+        SessionArtifacts.collect(app, dir, "session stopped", alreadyStarted = true)
         cleaner.join(5_000)
 
         assertFalse(cleaner.isAlive)
