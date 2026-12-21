@@ -696,10 +696,79 @@ class GlassesVitureControlsTest {
         assertTrue(device.controls.isEmpty())
     }
 
+    @Test fun explicitOffCancelsSuspendedTrackingWithoutAnotherUsbWrite() {
+        reconnectAfterRejectedRestore("serial-a", "serial-a", refuse = true)
+        device.controls.clear()
+        device.failHandoff = true
+        device.failRestore = false
+        Glasses.setVitureControl(VitureSdk.CONTROL_NATIVE_DOF, 0f)
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(1))
+        assertTrue(device.controls.isEmpty())
+        assertNull(state.value.viture!!.error)
+        assertNull(field("vrNativeDof").get(null))
+        reconnect("serial-a")
+        assertTrue(device.controls.isEmpty())
+    }
+
+    @Test fun explicitOffKeepsTheRestoreWhenReadbackCannotConfirmSuspension() {
+        reconnectAfterRejectedRestore("serial-a", "serial-a", refuse = true)
+        device.controls.clear()
+        device.failDofRead = true
+        Glasses.setVitureControl(VitureSdk.CONTROL_NATIVE_DOF, 0f)
+        shadowOf(Looper.getMainLooper()).idle()
+        assertTrue(device.controls.isEmpty())
+        assertNotNull(state.value.viture!!.error)
+        reconnect("serial-a")
+        assertEquals(2f, device.nativeDof)
+    }
+
+    @Test fun rejectedOffKeepsTheScheduledRestoreRetry() {
+        reconnectAfterRejectedRestore("serial-a", "serial-a", refuse = true)
+        device.nativeDof = 1f
+        device.failHandoff = true
+        device.failRestore = false
+        device.controls.clear()
+        Glasses.setVitureControl(VitureSdk.CONTROL_NATIVE_DOF, 0f)
+        shadowOf(Looper.getMainLooper()).idle()
+        assertNotNull(state.value.viture!!.error)
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(1))
+        assertEquals(listOf(VitureSdk.CONTROL_NATIVE_DOF to 0f, VitureSdk.CONTROL_NATIVE_DOF to 2f), device.controls)
+        assertEquals(2f, device.nativeDof)
+    }
+
+    @Test fun unidentifiedHostHandoffCannotHideAnOutstandingRestore() {
+        reconnectAfterRejectedRestore("serial-a", null)
+        settings.value = settings.value.copy(headTracking = false)
+        Glasses.setHeadTracking(true)
+        shadowOf(Looper.getMainLooper()).idle()
+        assertNotNull(state.value.viture!!.error)
+        assertFalse(settings.value.headTracking)
+        assertTrue(device.controls.isEmpty())
+        reconnect("serial-a")
+        assertEquals(2f, device.nativeDof)
+    }
+
+    @Test fun unidentifiedOffWaitsForTheSerialBeforeCancellingAPersistedRestore() {
+        reconnectAfterRejectedRestore("serial-a", null)
+        Glasses.setVitureControl(VitureSdk.CONTROL_NATIVE_DOF, 0f)
+        shadowOf(Looper.getMainLooper()).idle()
+        assertNotNull(state.value.viture!!.error)
+        assertTrue(device.controls.isEmpty())
+        val prefs = RuntimeEnvironment.getApplication().getSharedPreferences("glasses", Context.MODE_PRIVATE)
+        assertTrue(prefs.all.keys.any { it.startsWith("nativeRestore.") })
+        field("linkDevice").set(null, glasses("serial-a"))
+        Glasses.setVitureControl(VitureSdk.CONTROL_NATIVE_DOF, 0f)
+        shadowOf(Looper.getMainLooper()).idle()
+        assertNull(state.value.viture!!.error)
+        reconnect("serial-a")
+        assertTrue(device.controls.isEmpty())
+    }
+
     @Test fun explicitOffRetiresTheRestoreBeforeUsbCanAcceptIt() {
         reconnectAfterRejectedRestore("serial-a", "serial-a", refuse = true)
         val prefs = RuntimeEnvironment.getApplication().getSharedPreferences("glasses", Context.MODE_PRIVATE)
         assertTrue(prefs.all.keys.any { it.startsWith("nativeRestore.") })
+        device.nativeDof = 1f
         var clearedAtWrite = false
         device.beforeHandoff = { clearedAtWrite = prefs.all.keys.none { it.startsWith("nativeRestore.") } }
         Glasses.setVitureControl(VitureSdk.CONTROL_NATIVE_DOF, 0f)
@@ -713,6 +782,7 @@ class GlassesVitureControlsTest {
     @Test fun rejectedOffRestoresThePreviousObligationAcrossRestart() {
         reconnectAfterRejectedRestore("serial-a", "serial-a", refuse = true)
         field("vrNativeDof").set(null, null)
+        device.nativeDof = 1f
         device.failHandoff = true
         Glasses.setVitureControl(VitureSdk.CONTROL_NATIVE_DOF, 0f)
         shadowOf(Looper.getMainLooper()).idle()

@@ -547,25 +547,11 @@ object Glasses {
         }
         if (command == VitureSdk.CONTROL_CARINA_RESET) SpatialTracking.invalidateOrigin(_settings.value.eyeHeightCm / 100f)
         val explicitOff = explicitTracking && command == VitureSdk.CONTROL_NATIVE_DOF && value == 0f
-        val prior = if (explicitOff) {
-            // Off is also the suspended VR state, so a later read cannot distinguish the user's choice.
-            val key = vrNativeDof?.key ?: nativeRestoreKey()
-            val dof = key?.let(::savedNativeRestore)?.takeIf { it in 1..2 } ?: vrNativeDof?.dof
-            if (!clearNativeRestore(key = key)) {
-                updateImu()
-                return false
-            }
-            dof?.let { NativeRestore(it, linkGeneration, key) }
-        } else null
         if (explicitTracking && !explicitOff && !stageNativeChoice()) {
             updateImu()
             return false
         }
-        val rc = sdk.deviceControl(command, value, extra)
-        if (rc != 0 && prior != null) {
-            vrNativeDof = prior
-            if (!saveNativeRestore(prior)) Log.w(TAG, "Could not persist native tracking restore after rejected Off")
-        }
+        val rc = if (explicitOff) explicitNativeOff(sdk) else sdk.deviceControl(command, value, extra)
         val handoff = command == VitureSdk.CONTROL_NATIVE_MODE && value == 1f && !old.nativeTracking
         if (rc < 0 && pause && !explicitOff && command != VitureSdk.CONTROL_NATIVE_MODE && old.supportsNative && !old.nativeTracking &&
             sdk.deviceValue(VitureSdk.VALUE_NATIVE_MODE) == 1f) {
@@ -650,6 +636,38 @@ object Glasses {
         val serial = runCatching { device.serialNumber }.getOrNull()?.takeIf { it.isNotBlank() } ?: return null
         val hash = java.security.MessageDigest.getInstance("SHA-256").digest(serial.toByteArray())
         return "nativeRestore.${device.productId}.${VitureSpatialIdentity.fromSerialHash(hash) ?: return null}"
+    }
+
+    private fun unidentifiedNativeRestore(): Boolean {
+        val product = linkDevice?.productId ?: return false
+        return app.getSharedPreferences(PREFS, Context.MODE_PRIVATE).all.keys.any {
+            it.startsWith("nativeRestore.$product.")
+        }
+    }
+
+    private fun explicitNativeOff(sdk: VitureDeviceLink): Int {
+        val queued = vrNativeDof
+        val key = queued?.key ?: nativeRestoreKey()
+        if (key == null && unidentifiedNativeRestore()) return -10
+        val saved = key?.let(::savedNativeRestore)?.takeIf { it in 1..2 }
+        if (queued == null && saved == null) return sdk.deviceControl(VitureSdk.CONTROL_NATIVE_DOF, 0f, 0)
+
+        // A suspended device is already Off. Cancelling the restore is the entire change.
+        if (sdk.deviceValue(VitureSdk.VALUE_NATIVE_MODE) != 1f) return -10
+        val current = sdk.deviceValue(VitureSdk.VALUE_NATIVE_DOF)
+        if (current != 0f && current != 1f && current != 2f) return -10
+        if (!clearNativeRestore(key = key)) return -10
+        if (current == 0f) return 0
+
+        val rc = sdk.deviceControl(VitureSdk.CONTROL_NATIVE_DOF, 0f, 0)
+        if (rc != 0) {
+            // Scheduled retries compare the original object by identity.
+            vrNativeDof = queued
+            if (saved != null && !saveNativeRestore(NativeRestore(saved, linkGeneration, key))) {
+                Log.w(TAG, "Could not persist native tracking restore after rejected Off")
+            }
+        }
+        return rc
     }
 
     private fun saveNativeRestore(pending: NativeRestore): Boolean =
@@ -749,6 +767,10 @@ object Glasses {
         val next = previous.copy(headTracking = true, gameOnGlasses = screen || previous.gameOnGlasses,
             picture3d = if (screen) GlassesSettings.PICTURE_SCREEN else previous.picture3d)
         val key = vrNativeDof?.key ?: nativeRestoreKey()
+        if (key == null && unidentifiedNativeRestore()) {
+            vitureError(-10)
+            return
+        }
         if (device?.nativeTracking == true && key == null) {
             // Without a serial, a durable hardware restore could target a different pair.
             val suspended = nativeHostTracking
