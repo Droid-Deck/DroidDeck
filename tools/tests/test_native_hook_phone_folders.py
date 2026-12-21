@@ -1,0 +1,241 @@
+import os
+from pathlib import Path
+import shutil
+import socket
+import subprocess
+import tempfile
+import threading
+import unittest
+
+from tools.tests.test_usr2_preload import runner
+
+HOOK_BUILD = Path(__file__).resolve().parents[1] / "nativeguest/build.sh"
+
+PROGRAM = r"""
+#include <errno.h>
+#include <fcntl.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/stat.h>
+#include <unistd.h>
+
+int main(int argc, char **argv) {
+  const char *op = argv[1];
+  if (!strcmp(op, "mkstemp")) {
+    char t[512];
+    snprintf(t, sizeof(t), "%s/tmpXXXXXX", argv[2]);
+    int fd = mkstemp(t);
+    if (fd < 0) { printf("fail %d\n", errno); return 1; }
+    if (write(fd, "kept", 4) != 4) { printf("write %d\n", errno); return 1; }
+    close(fd);
+    printf("%s\n", strrchr(t, '/') + 1);
+  } else if (!strcmp(op, "mkstemps")) {
+    char t[512];
+    snprintf(t, sizeof(t), "%s/tmpXXXXXX.sav", argv[2]);
+    int fd = mkstemps(t, 4);
+    if (fd < 0) { printf("fail %d\n", errno); return 1; }
+    close(fd);
+    printf("%s\n", strrchr(t, '/') + 1);
+  } else if (!strcmp(op, "mkdtemp")) {
+    char t[512];
+    snprintf(t, sizeof(t), "%s/dirXXXXXX", argv[2]);
+    if (!mkdtemp(t)) { printf("fail %d\n", errno); return 1; }
+    printf("%s\n", strrchr(t, '/') + 1);
+  } else if (!strcmp(op, "freopen")) {
+    if (!freopen(argv[2], "w", stdout)) { fprintf(stderr, "fail %d\n", errno); return 1; }
+    printf("redirected\n");
+    fflush(stdout);
+    fprintf(stderr, "ok\n");
+  } else if (!strcmp(op, "truncate")) {
+    if (chdir(argv[2]) != 0) { printf("chdir %d\n", errno); return 1; }
+    printf("%d\n", truncate(argv[3], 3) == 0 ? 0 : errno);
+  } else if (!strcmp(op, "writestat")) {
+    int fd = open(argv[2], O_WRONLY | O_CREAT | O_TRUNC, 0644);
+    if (fd < 0) { printf("open %d\n", errno); return 1; }
+    char buf[1234];
+    memset(buf, 'x', sizeof(buf));
+    if (write(fd, buf, sizeof(buf)) != (ssize_t)sizeof(buf)) return 1;
+    struct stat st;
+    stat(argv[2], &st);
+    printf("%lld ", (long long)st.st_size);
+    close(fd);
+    stat(argv[2], &st);
+    printf("%lld\n", (long long)st.st_size);
+  }
+  return 0;
+}
+"""
+
+
+class FakeBridge:
+    """The app's side (PhoneFolderBridge.kt) for one chosen folder: `real` served as the tree `shadow`."""
+
+    def __init__(self, name, base, real):
+        self.base, self.real = base, real
+        self.sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        self.sock.bind("\0" + name)
+        self.sock.listen(16)
+        self.seen = []
+        threading.Thread(target=self.serve, daemon=True).start()
+
+    def close(self):
+        self.sock.close()
+
+    def paths(self, host):
+        rel = os.path.relpath(host, self.base).split("/", 1)
+        rest = rel[1] if len(rel) > 1 else ""
+        return self.real / rest, self.base / rel[0] / rest
+
+    def placeholder(self, real, shadow):
+        if real.is_dir():
+            shadow.mkdir(mode=0o555, exist_ok=True)
+            return
+        if not shadow.exists():
+            shadow.touch(mode=0)
+        os.truncate(shadow, real.stat().st_size)
+        os.chmod(shadow, 0)
+
+    def answer(self, fields):
+        op = fields[0]
+        self.seen.append(op)
+        real, shadow = self.paths(fields[1])
+        if op == "LIST":
+            if not real.exists():
+                return 2, None
+            if not real.is_dir():
+                return 20, None
+            for entry in real.iterdir():
+                self.placeholder(entry, shadow / entry.name)
+            return 0, None
+        if op == "OPEN":
+            flags = int(fields[2]) & (os.O_ACCMODE | os.O_CREAT | os.O_EXCL | os.O_TRUNC)
+            try:
+                fd = os.open(real, flags, 0o644)
+            except OSError as e:
+                return e.errno, None
+            self.placeholder(real, shadow)
+            return 0, fd
+        if op == "MKDIR":
+            try:
+                real.mkdir()
+            except OSError as e:
+                return e.errno, None
+            self.placeholder(real, shadow)
+            return 0, None
+        if op == "REFRESH":
+            self.placeholder(real, shadow)
+            return 0, None
+        return 38, None
+
+    def serve(self):
+        while True:
+            try:
+                conn, _ = self.sock.accept()
+            except OSError:
+                return
+            with conn:
+                data = b""
+                while not data.endswith(b"\n"):
+                    chunk = conn.recv(4096)
+                    if not chunk:
+                        break
+                    data += chunk
+                errno, fd = self.answer(data.decode().rstrip("\n").split("\t"))
+                reply = b"%d\n" % errno
+                if fd is None:
+                    conn.sendall(reply)
+                else:
+                    socket.send_fds(conn, [reply], [fd])
+                    os.close(fd)
+
+
+class NativeHookPhoneFoldersTest(unittest.TestCase):
+    """Calls on a chosen folder go to the app; nothing is written in its shadow tree by the program."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.cc, cls.prefix = runner()
+        if cls.cc is None:
+            raise unittest.SkipTest("no aarch64 compiler and runner")
+        if os.getuid() != 0 or not shutil.which("setpriv"):
+            raise unittest.SkipTest("needs root, to run the program as another user")
+        cls.tmp = tempfile.TemporaryDirectory(dir="/tmp")
+        tmp = Path(cls.tmp.name).resolve()
+        tmp.chmod(0o755)
+        cls.hook = tmp / "hook.so"
+        subprocess.run(["bash", str(HOOK_BUILD), str(cls.hook), cls.cc], check=True, capture_output=True)
+        cls.hook.chmod(0o755)
+        (tmp / "program.c").write_text(PROGRAM)
+        cls.program = tmp / "program"
+        subprocess.run([cls.cc, "-O1", "-o", str(cls.program), str(tmp / "program.c")], check=True)
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.tmp.cleanup()
+
+    def setUp(self):
+        tmp = Path(self.tmp.name).resolve()
+        self.root = Path(tempfile.mkdtemp(dir=tmp))
+        self.root.chmod(0o755)
+        self.base = self.root / "phone"
+        self.base.mkdir(mode=0o755)
+        (self.base / "k").mkdir(mode=0o555)
+        self.real = Path(tempfile.mkdtemp(dir=tmp))
+        self.name = "ddtest-%d-%s" % (os.getpid(), self.id().rsplit(".", 1)[1])
+        self.bridge = FakeBridge(self.name, self.base, self.real)
+        self.addCleanup(self.bridge.close)
+        self.addCleanup(shutil.rmtree, self.root, True)
+
+    def run_program(self, *args):
+        env = {"LD_PRELOAD": str(self.hook), "DDNATV_ROOT": str(self.root),
+               "DDNATV_PHONE_BRIDGE": "%s|%s" % (self.name, self.base)}
+        cmd = ["setpriv", "--reuid=65534", "--regid=65534", "--clear-groups"]
+        if self.prefix:
+            cmd += list(self.prefix) + [a for k, v in env.items() for a in ("-E", "%s=%s" % (k, v))]
+            env = dict(os.environ)
+        else:
+            env = {**os.environ, **env}
+        return subprocess.run(cmd + [str(self.program), *args], env=env, capture_output=True, text=True, timeout=120)
+
+    def shadow_written(self):
+        """Files of the shadow tree that are not the app's mode-0 placeholders"""
+        return [p for p in (self.base / "k").rglob("*") if p.is_file() and p.stat().st_mode & 0o777]
+
+    def test_mkstemp_makes_the_file_through_the_app(self):
+        result = self.run_program("mkstemp", "/phone/k")
+        name = result.stdout.strip()
+        self.assertTrue(name.startswith("tmp") and "X" not in name, result)
+        self.assertEqual((self.real / name).read_bytes(), b"kept")
+        self.assertEqual(self.shadow_written(), [])
+
+    def test_mkstemps_keeps_the_suffix(self):
+        result = self.run_program("mkstemps", "/phone/k")
+        name = result.stdout.strip()
+        self.assertTrue(name.endswith(".sav") and "X" not in name, result)
+        self.assertTrue((self.real / name).is_file())
+
+    def test_mkdtemp_makes_the_folder_through_the_app(self):
+        result = self.run_program("mkdtemp", "/phone/k")
+        name = result.stdout.strip()
+        self.assertTrue(name.startswith("dir") and "X" not in name, result)
+        self.assertTrue((self.real / name).is_dir())
+
+    def test_freopen_sends_the_stream_to_the_app_s_file(self):
+        result = self.run_program("freopen", "/phone/k/log.txt")
+        self.assertEqual(result.stderr, "ok\n")
+        self.assertEqual((self.real / "log.txt").read_text(), "redirected\n")
+
+    def test_truncate_of_a_relative_name(self):
+        (self.real / "save.dat").write_bytes(b"0123456789")
+        self.assertEqual(self.run_program("truncate", "/phone/k", "save.dat").stdout, "0\n")
+        self.assertEqual((self.real / "save.dat").read_bytes(), b"012")
+
+    def test_stat_after_writing_shows_the_file_s_size(self):
+        result = self.run_program("writestat", "/phone/k/new.bin")
+        self.assertEqual(result.stdout, "1234 1234\n", result)
+        self.assertIn("REFRESH", self.bridge.seen)
+
+
+if __name__ == "__main__":
+    unittest.main()

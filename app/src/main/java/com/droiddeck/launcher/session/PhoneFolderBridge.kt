@@ -65,8 +65,10 @@ class PhoneFolderBridge private constructor(
             pool.execute { runCatching { list(root, "") } }
             val observer = object : ContentObserver(Handler(watcher.looper)) {
                 override fun onChange(selfChange: Boolean, uri: Uri?) {
+                    if (closed) return
                     listed.keys.filter { it == root.key || it.startsWith(root.key + "/") }.forEach { listed.remove(it) }
-                    pool.execute { runCatching { refreshListed(root) } }
+                    // the pool is shut down when the bridge closes, which may come first
+                    runCatching { pool.execute { runCatching { refreshListed(root) } } }
                 }
             }
             val children = DocumentsContract.buildChildDocumentsUriUsingTree(root.folder.uri, root.folder.docId)
@@ -76,7 +78,7 @@ class PhoneFolderBridge private constructor(
         Thread({
             while (!closed) {
                 val socket = runCatching { server.accept() }.getOrNull() ?: break
-                pool.execute { serve(socket) }
+                if (runCatching { pool.execute { serve(socket) } }.isFailure) runCatching { socket.close() }
             }
         }, "phone-folders").apply { isDaemon = true }.start()
     }
@@ -95,11 +97,17 @@ class PhoneFolderBridge private constructor(
     private fun serve(socket: LocalSocket) {
         socket.use {
             if (runCatching { it.peerCredentials.uid }.getOrNull() != Process.myUid()) return
-            val line = readLine(it) ?: return
-            val fields = line.split('\t')
+            val bytes = readLine(it) ?: return
+            // a name Android cannot store as it is: decoded leniently it would become another name
+            val line = runCatching {
+                Charsets.UTF_8.newDecoder().onMalformedInput(java.nio.charset.CodingErrorAction.REPORT)
+                    .onUnmappableCharacter(java.nio.charset.CodingErrorAction.REPORT)
+                    .decode(java.nio.ByteBuffer.wrap(bytes)).toString()
+            }.getOrNull()
+            val fields = line?.split('\t') ?: emptyList()
             var file: ParcelFileDescriptor? = null
             if (unfinished.isNotEmpty()) synchronized(unfinished) { retryUnfinished() }
-            val errno = try {
+            val errno = if (line == null) OsConstants.EILSEQ else try {
                 when (fields[0]) {
                     "OPEN" -> open(fields[1], fields[2].toInt(), out = { file = it })
                     "LIST" -> list(fields[1])
@@ -136,13 +144,13 @@ class PhoneFolderBridge private constructor(
         }
     }
 
-    private fun readLine(socket: LocalSocket): String? {
+    private fun readLine(socket: LocalSocket): ByteArray? {
         val input = socket.inputStream
         val bytes = java.io.ByteArrayOutputStream()
         while (bytes.size() < MAX_REQUEST) {
             val b = input.read()
             if (b < 0) return null
-            if (b == '\n'.code) return bytes.toString(Charsets.UTF_8.name())
+            if (b == '\n'.code) return bytes.toByteArray()
             bytes.write(b)
         }
         return null
@@ -216,6 +224,10 @@ class PhoneFolderBridge private constructor(
             chain.filter { it.isDirectory }.forEach { runCatching { Os.chmod(it.path, DIR_MODE) } }
         }
     }
+
+    /** Whether Android stores [name] as it is: FAT's rule, which its providers apply on any storage. */
+    private fun storable(name: String): Boolean =
+        name.none { it.code < 0x20 || it.code == 0x7f || it in "\"*/:<>?\\|" }
 
     private fun wipe(file: File) {
         if (file.isDirectory) file.walkBottomUp().forEach { if (it.isDirectory) runCatching { Os.chmod(it.path, OPEN_DIR_MODE) } }
@@ -344,7 +356,7 @@ class PhoneFolderBridge private constructor(
     private fun followWritten() {
         for ((key, w) in written) {
             val st = runCatching { Os.fstat(w.file.fileDescriptor) }.getOrNull()
-            if (st == null) { written.remove(key); w.close(); continue }
+            if (st == null) { if (written.remove(key, w)) w.close(); continue }
             if (st.st_size != w.size || st.st_mtime != w.modified) {
                 w.size = st.st_size
                 w.modified = st.st_mtime
@@ -367,6 +379,12 @@ class PhoneFolderBridge private constructor(
 
     private fun list(root: Root, rel: String) {
         val dir = shadowOf(root, rel)
+        // a file's listing: an empty one from Android, and a folder made of its placeholder here
+        if (rel.isNotEmpty()) {
+            val shadow = runCatching { Os.lstat(dir.path) }.getOrNull()
+            val notDir = if (shadow != null) !OsConstants.S_ISDIR(shadow.st_mode) else query(root, rel)?.directory == false
+            if (notDir) throw ErrnoException("list", OsConstants.ENOTDIR)
+        }
         val found = try {
             children(root, rel)
         } catch (e: Exception) {
@@ -377,7 +395,7 @@ class PhoneFolderBridge private constructor(
         }
         changing(dir) {
             dir.mkdirs()
-            Os.chmod(dir.path, OPEN_DIR_MODE)
+            if (dir.isDirectory) Os.chmod(dir.path, OPEN_DIR_MODE)
             val names = HashSet<String>()
             for (e in found) {
                 names += e.name
@@ -409,13 +427,14 @@ class PhoneFolderBridge private constructor(
         if (existing != null && create && flags and OsConstants.O_EXCL != 0) return OsConstants.EEXIST
         if (existing?.directory == true) return OsConstants.EISDIR
         if (existing == null) {
+            if (!storable(nameOf(rel))) return OsConstants.EINVAL
             val parent = query(root, parentOf(rel)) ?: return OsConstants.ENOENT
             if (!parent.directory) return OsConstants.ENOTDIR
             val made = DocumentsContract.createDocument(resolver, docUri(root, parentOf(rel)), mimeOf(nameOf(rel)), nameOf(rel))
                 ?: return OsConstants.EIO
             if (DocumentsContract.getDocumentId(made) != docId(root, rel)) {
                 runCatching { DocumentsContract.deleteDocument(resolver, made) }
-                return OsConstants.EEXIST
+                return OsConstants.EINVAL
             }
         }
         val truncate = flags and OsConstants.O_TRUNC != 0 && access != OsConstants.O_RDONLY
@@ -436,22 +455,30 @@ class PhoneFolderBridge private constructor(
 
     private fun refresh(host: String): Int {
         val (root, rel) = located(host)
-        val e = query(root, rel) ?: return OsConstants.ENOENT
         val w = written[root.key + "/" + rel]
-        if (w != null && !e.directory) updateFollowed(w, e.size, e.modified) else mirror(shadowOf(root, rel), e)
+        val st = w?.let { runCatching { Os.fstat(it.file.fileDescriptor) }.getOrNull() }
+        if (w != null && st != null) {
+            w.size = st.st_size
+            w.modified = st.st_mtime
+            updateFollowed(w, st.st_size, st.st_mtime * 1000)
+            return 0
+        }
+        val e = query(root, rel) ?: return OsConstants.ENOENT
+        mirror(shadowOf(root, rel), e)
         return 0
     }
 
     private fun mkdir(host: String): Int {
         val (root, rel) = located(host)
         if (rel.isEmpty() || query(root, rel) != null) return OsConstants.EEXIST
+        if (!storable(nameOf(rel))) return OsConstants.EINVAL
         val parent = query(root, parentOf(rel)) ?: return OsConstants.ENOENT
         if (!parent.directory) return OsConstants.ENOTDIR
         val made = DocumentsContract.createDocument(resolver, docUri(root, parentOf(rel)), Document.MIME_TYPE_DIR, nameOf(rel))
             ?: return OsConstants.EIO
         if (DocumentsContract.getDocumentId(made) != docId(root, rel)) {
             runCatching { DocumentsContract.deleteDocument(resolver, made) }
-            return OsConstants.EEXIST
+            return OsConstants.EINVAL
         }
         mirror(shadowOf(root, rel), Entry(nameOf(rel), true, 0, System.currentTimeMillis()))
         return 0
@@ -477,8 +504,12 @@ class PhoneFolderBridge private constructor(
         if (from.isEmpty() || to.isEmpty()) return OsConstants.EBUSY
         if (from == to) return 0
         if (to.startsWith("$from/")) return OsConstants.EINVAL
+        if (!storable(nameOf(to))) return OsConstants.EINVAL
         val moving = query(root, from) ?: return OsConstants.ENOENT
-        val replaced = query(root, to)
+        // on storage that ignores case, a new name that differs only in case finds the document itself
+        val sameDocument = parentOf(from) == parentOf(to) && from.equals(to, ignoreCase = true) &&
+            children(root, parentOf(to)).none { it.name == nameOf(to) }
+        val replaced = if (sameDocument) null else query(root, to)
         if (replaced != null) {
             if (replaced.directory != moving.directory) return if (replaced.directory) OsConstants.EISDIR else OsConstants.ENOTDIR
             if (replaced.directory && children(root, to).isNotEmpty()) return OsConstants.ENOTEMPTY
@@ -493,10 +524,15 @@ class PhoneFolderBridge private constructor(
             DocumentsContract.renameDocument(resolver, docUri(root, to), stagingName()) ?: return OsConstants.EIO
         val putBack = { if (aside != null) recover("put back $to") { DocumentsContract.renameDocument(resolver, aside, nameOf(to)) != null } }
         val uri = undoing(putBack) { place(root, from, to) } ?: return OsConstants.EIO
-        if (aside != null) recover("remove the replaced $to") { DocumentsContract.deleteDocument(resolver, aside) }
         if (DocumentsContract.getDocumentId(uri) != docId(root, to)) {
+            // the provider gave it another name: the replaced file comes back, the listings say where it went
             Log.w(TAG, "phone folder: $from became ${DocumentsContract.getDocumentId(uri)}, not $to")
+            putBack()
+            runCatching { list(root, parentOf(from)) }
+            runCatching { list(root, parentOf(to)) }
+            return OsConstants.EIO
         }
+        if (aside != null) recover("remove the replaced $to") { DocumentsContract.deleteDocument(resolver, aside) }
         written.remove(root.key + "/" + from)?.let { w -> written.put(root.key + "/" + to, Written(root, to, w.file, w.shadow))?.close() }
         val shadowTo = shadowOf(root, to)
         val shadowFrom = shadowOf(root, from)
@@ -592,8 +628,17 @@ class PhoneFolderBridge private constructor(
         private const val OPEN_DIR_MODE = 0b111_000_000
 
         /** Starts serving the folders the user chose, or null when there are none. */
-        fun start(context: Context, folders: List<PhoneFolders.Folder>): Pair<PhoneFolderBridge, List<Mount>>? {
+        // one bridge changes the shadow trees at a time: a stopping session's may not be closed yet
+        private var running: PhoneFolderBridge? = null
+
+        fun start(context: Context, folders: List<PhoneFolders.Folder>): Pair<PhoneFolderBridge, List<Mount>>? = synchronized(this) {
             if (folders.isEmpty()) return null
+            running?.let { old ->
+                old.close()
+                // what it is changing in the trees is finished first
+                runCatching { old.pool.awaitTermination(2, java.util.concurrent.TimeUnit.SECONDS) }
+            }
+            running = null
             val base = File(context.filesDir, "phonefolders").apply { mkdirs() }
             val roots = LinkedHashMap<String, Root>()
             val mounts = ArrayList<Mount>()
@@ -617,7 +662,7 @@ class PhoneFolderBridge private constructor(
             }
             return runCatching { PhoneFolderBridge(context, base, roots).also { it.start() } }
                 .onFailure { Log.w(TAG, "phone folders: could not start", it) }
-                .getOrNull()?.let { it to mounts }
+                .getOrNull()?.also { running = it }?.let { it to mounts }
         }
     }
 }

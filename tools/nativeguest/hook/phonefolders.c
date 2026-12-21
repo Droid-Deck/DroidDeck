@@ -423,6 +423,38 @@ static int phone_target_node(int dirfd) {
 // Whether an open in a shadow tree goes to the app before the kernel: one that creates, writes or
 // truncates. The kernel must not hand out a descriptor that writes a shadow: the app keeps
 // placeholders unwritable but for a moment while it changes their size (PhoneFolderBridge.reopened).
+// stat() of a file this process wrote through the app: the shadow follows the file a moment later
+// (PhoneFolderBridge.followWritten), so its size and times are the file's, read from it while it is
+// open, and brought into the shadow by the app once it is closed.
+static void phone_present_written(struct stat *st, int dirfd, const char *path) {
+    if (!__atomic_load_n(&g_phone_fds_used, __ATOMIC_RELAXED) || st->st_dev != g_phone_dev || !S_ISREG(st->st_mode)) return;
+    if (dirfd == -1 && !path) return;
+    int saved = errno;
+    struct stat real;
+    int live = 0, found = 0;
+    pthread_mutex_lock(&g_phone_fds_lock);
+    for (int i = 0; i < g_phone_fds_used && !found; i++) {
+        if (g_phone_fds[i].shadow_dev != st->st_dev || g_phone_fds[i].shadow_ino != st->st_ino) continue;
+        found = 1;
+        live = phone_fd_live(i) && call_orig_syscall(SYS_fstat, (unsigned long)g_phone_fds[i].fd, (unsigned long)&real, 0, 0, 0, 0) == 0;
+        if (!live) g_phone_fds[i].shadow_ino = 0;
+    }
+    pthread_mutex_unlock(&g_phone_fds_lock);
+    if (found && !live) {
+        char buf[PATH_MAX];
+        const char *host = phone_host_at(dirfd, path ? path : "", buf, sizeof(buf));
+        live = phone_in(host) && phone_ask("REFRESH", host, NULL, NULL, NULL, 1) == 0 && raw_fstatat(AT_FDCWD, host, &real, 0) == 0;
+    }
+    if (live) {
+        st->st_size = real.st_size;
+        st->st_blocks = real.st_blocks;
+        st->st_atim = real.st_atim;
+        st->st_mtim = real.st_mtim;
+        st->st_ctim = real.st_ctim;
+    }
+    errno = saved;
+}
+
 static int phone_open_first(int dirfd, const char *path, int flags) {
     if (flags & O_PATH) return 0;
     if (!(flags & O_CREAT) && (flags & O_ACCMODE) == O_RDONLY && !(flags & O_TRUNC)) return 0;
@@ -484,6 +516,38 @@ static int phone_change(const char *op, int dirfd, const char *path, int refused
     return e ? phone_fail(e) : 0;
 }
 
+// mkstemp() and mkdtemp() of a template in a shadow tree, made by the app; -2 when it is in none.
+// glibc's own would make the file in the shadow itself, which the next listing takes away.
+static int phone_mktemp(char *template, const char *target, int suffixlen, int flags, int dir) {
+    if (!phone_target_at(AT_FDCWD, target)) return -2;
+    size_t tl = strlen(template), hl = strlen(target);
+    if (suffixlen < 0 || tl < 6 + (size_t)suffixlen || hl < 6 + (size_t)suffixlen ||
+        memcmp(template + tl - suffixlen - 6, "XXXXXX", 6) != 0 || hl >= PATH_MAX) {
+        errno = EINVAL;
+        return -1;
+    }
+    char host[PATH_MAX];
+    memcpy(host, target, hl + 1);
+    char *x = host + hl - suffixlen - 6;
+    static const char letters[] = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789";
+    phone_prepare_at(AT_FDCWD, host);
+    for (int tries = 0; tries < 100; tries++) {
+        uint64_t v = 0;
+        if (call_orig_syscall(SYS_getrandom, (unsigned long)&v, sizeof(v), 0, 0, 0, 0) != (long)sizeof(v)) {
+            struct timespec ts;
+            clock_gettime(CLOCK_MONOTONIC, &ts);
+            v = ((uint64_t)ts.tv_nsec << 20) ^ (uint64_t)ts.tv_sec ^ ((uint64_t)tries << 40) ^ (uint64_t)getpid();
+        }
+        for (int i = 0; i < 6; i++, v /= 62) x[i] = letters[v % 62];
+        int r = dir ? phone_change("MKDIR", AT_FDCWD, host, EACCES)
+                    : phone_open(AT_FDCWD, host, O_RDWR | O_CREAT | O_EXCL | (flags & ~O_ACCMODE), EACCES);
+        if (r >= 0) memcpy(template + tl - suffixlen - 6, x, 6);
+        if (r >= 0 || r == -2 || errno != EEXIST) return r;
+    }
+    errno = EEXIST;
+    return -1;
+}
+
 // Host path of a rename's destination: a new name may end in a slash when a directory is renamed
 static const char *phone_rename_to(const char *from, int dirfd, const char *path, char *out, size_t size) {
     struct stat st;
@@ -519,9 +583,11 @@ static int phone_rename(int olddirfd, const char *oldpath, int newdirfd, const c
     return e ? phone_fail(e) : 0;
 }
 
-static int phone_truncate(const char *host, off_t length, int refused) {
+static int phone_truncate(const char *path, off_t length, int refused) {
     if (refused != EACCES && refused != EPERM) return -2;
-    if (!phone_in(host)) return -2;
+    char buf[PATH_MAX];
+    const char *host = phone_host_at(AT_FDCWD, path, buf, sizeof(buf));
+    if (!host || !phone_in(host)) return -2;
     int fd = phone_open(AT_FDCWD, host, O_WRONLY | O_CLOEXEC, refused);
     if (fd < 0) return -1;
     long r = call_orig_syscall(SYS_ftruncate, (unsigned long)fd, (unsigned long)length, 0, 0, 0, 0);

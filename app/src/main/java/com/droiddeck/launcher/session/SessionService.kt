@@ -1651,10 +1651,14 @@ class SessionService : Service() {
         if (sharedStorage != null) {
             binds.add(sharedStorage.path + ":/root/Storage")
         } else {
-            if (SessionPrefs.storageAccess(this) == SessionPrefs.STORAGE_FOLDERS) binds.addAll(phoneFolderBinds(gen))
+            val phoneBinds = if (SessionPrefs.storageAccess(this) == SessionPrefs.STORAGE_FOLDERS) phoneFolderBinds(gen) else emptyList()
+            binds.addAll(phoneBinds)
+            val phoneGuests = phoneBinds.map { it.substringAfterLast(':') }
             for (folder in addedExeFolders) {
                 val guest = com.droiddeck.launcher.frontend.AddedGames.guestPath(this, folder) ?: continue
                 if (!guest.startsWith("/root/Storage/") || !folder.isDirectory) continue
+                // a game in a chosen folder is already there, served by the folder's grant
+                if (phoneGuests.any { guest == it || guest.startsWith("$it/") }) continue
                 File(LinuxRuntime.rootDir(this), guest.removePrefix("/")).mkdirs()
                 binds.add(folder.path + ":" + guest)
                 Log.i(TAG, "added game: $folder -> $guest (shared storage not mounted)")

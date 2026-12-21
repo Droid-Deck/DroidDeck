@@ -626,9 +626,12 @@ static struct ph_state *ph_get(const struct gosys_hdr *h, char *buf) {
 
 // `path` in a chosen folder's mount as its shadow path in out, or 0
 static const char *ph_map(const struct ph_state *st, const char *path, char *out, u64 cap) {
-    for (u32 i = 0; i < st->n; i++) {
-        const struct ph_mount *m = &st->mounts[i];
-        if (!pre(path, m->guest, m->guest_len)) continue;
+    // the deepest folder, as the hook's binds: a folder chosen inside another has its own tree
+    const struct ph_mount *m = 0;
+    for (u32 i = 0; i < st->n; i++)
+        if (pre(path, st->mounts[i].guest, st->mounts[i].guest_len) && (!m || st->mounts[i].guest_len > m->guest_len))
+            m = &st->mounts[i];
+    if (m) {
         u64 rest = slen(path + m->guest_len);
         if (st->base_len + 1 + m->key_len + rest + 1 > cap) return 0;
         mcopy(out, st->base, st->base_len);
@@ -956,6 +959,26 @@ static void ph_note_fd(struct ph_state *st, i64 fd, const char *host) {
 }
 
 // A stat buffer of a file the app opened, given its shadow's identity
+// stat() of a file this process wrote through the app, as hook/phonefolders.c phone_present_written
+static void ph_present_written(struct ph_state *st, char *line, const char *host, u64 *sb) {
+    if ((ph_mode_of(sb) & S_IFMT_) != S_IFREG_) return;
+    u64 real[16];
+    int live = 0, found = 0;
+    ph_lock(st);
+    for (u32 i = 0; i < st->fds_used && !found; i++) {
+        if (st->fds[i].shadow_dev != sb[0] || st->fds[i].shadow_ino != sb[1]) continue;
+        found = 1;
+        live = ph_fd_live(&st->fds[i]) && sc(NR_FSTAT, st->fds[i].fd, (i64)real, 0, 0, 0, 0) == 0;
+        if (!live) st->fds[i].shadow_ino = 0;
+    }
+    ph_unlock(st);
+    if (found && !live)
+        live = ph_ask(st, line, "REFRESH", host, 0, 0, 1) == 0 && sc(NR_NEWFSTATAT, AT_FDCWD, (i64)host, (i64)real, 0, 0, 0) == 0;
+    if (!live) return;
+    sb[6] = real[6];  // size
+    for (int k = 8; k <= 14; k++) sb[k] = real[k];  // blocks and the three times
+}
+
 static void ph_present_identity(struct ph_state *st, u64 *sb) {
     if (!__atomic_load_n(&st->fds_used, __ATOMIC_RELAXED)) return;
     ph_lock(st);
@@ -1046,6 +1069,16 @@ static i64 ph_after(struct ph_state *st, char *slot, i64 nr, i64 *a, i64 r) {
         if (!ph_in(st, host)) return r;
         i64 m = ph_meta(nr, a, host);
         return m == 1 ? r : m;
+    }
+    case NR_FACCESSAT: case NR_FACCESSAT2: {
+        // the shadow's modes keep Linux out; through the app its files can be read and written (the hook's faccessat)
+        if (r == -E_XDEV) return r;
+        const char *host = ph_at(st, line, a[0], (const char *)a[1], pa);
+        if (!ph_in(st, host)) return r;
+        u64 sb[16];
+        if (sc(NR_NEWFSTATAT, AT_FDCWD, (i64)host, (i64)sb, 0, 0, 0) != 0) return r;
+        if ((a[2] & 1 /* X_OK */) && (ph_mode_of(sb) & S_IFMT_) != S_IFDIR_) return r;
+        return 0;
     }
     default:
         return r;
@@ -1151,7 +1184,10 @@ static i64 with_paths(const struct gosys_hdr *h, u32 *held, i64 nr, i64 *a, int 
     if (proc_link && r > 0) r = unmap_prefix(h, (char *)a[2], r, 0);
     if (st && r < 0) r = ph_after(st, slot, nr, a, r);
     if (st && r == 0 && nr == NR_NEWFSTATAT) ph_present_identity(st, (u64 *)a[2]);
-    if (in_tree && r == 0 && nr == NR_NEWFSTATAT) ph_fix_mode((u32 *)((char *)a[2] + 16));
+    if (in_tree && r == 0 && nr == NR_NEWFSTATAT) {
+        ph_present_written(st, slot + PH_LINE, slot + SLOT_ARGV, (u64 *)a[2]);  // the name ph_at_dir resolved
+        ph_fix_mode((u32 *)((char *)a[2] + 16));
+    }
     if (in_tree && r == 0 && nr == NR_STATX && (((u32 *)a[4])[0] & 2u /* STATX_MODE */)) {
         u32 m = ((u16 *)a[4])[14];
         ph_fix_mode(&m);

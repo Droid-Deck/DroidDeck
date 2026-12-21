@@ -629,7 +629,34 @@ FILE *freopen(const char *pathname, const char *mode, FILE *stream) {
     static FILE *(*orig_freopen)(const char *, const char *, FILE *) = NULL;
     if (!orig_freopen) orig_freopen = (FILE *(*)(const char *, const char *, FILE *))dlsym(RTLD_NEXT, "freopen");
     char buf[PATH_MAX];
-    const char *target = rewrite_path_follow(pathname, buf, sizeof(buf));
+    const char *target = pathname ? rewrite_path_follow(pathname, buf, sizeof(buf)) : NULL;
+    int flags = target && mode && stream ? phone_fopen_flags(mode) : -1;
+    int sfd = flags >= 0 ? fileno(stream) : -1;
+    int had = sfd >= 0 ? fcntl(sfd, F_GETFL) : -1;
+    // the stream keeps the access it was opened with: only a new file it can use replaces its own
+    int fits = had >= 0 && ((flags & O_ACCMODE) == (had & O_ACCMODE) || (had & O_ACCMODE) == O_RDWR);
+    if (fits && phone_target_at(AT_FDCWD, target)) {
+        int routed = phone_open_first(AT_FDCWD, target, flags);
+        int fd = routed ? -1 : open(target, flags, 0666);
+        if (fd < 0) fd = phone_open(AT_FDCWD, target, flags, routed ? EACCES : errno);
+        if (fd < 0) {
+            if (fd == -2) errno = EACCES;
+            fclose(stream);
+            return NULL;
+        }
+        fflush(stream);
+        if (sfd == fd || dup3(fd, sfd, (flags & O_CLOEXEC) ? O_CLOEXEC : 0) < 0) {
+            int e = errno;
+            close(fd);
+            fclose(stream);
+            errno = e;
+            return NULL;
+        }
+        close(fd);
+        clearerr(stream);
+        fseeko(stream, 0, (flags & O_APPEND) ? SEEK_END : SEEK_SET);
+        return stream;
+    }
     return orig_freopen(target, mode, stream);
 }
 
@@ -648,6 +675,8 @@ int mkstemp(char *template) {
 
     char buf[PATH_MAX];
     const char *target = rewrite_path(template, buf, sizeof(buf));
+    int phone = phone_mktemp(template, target, 0, 0, 0);
+    if (phone != -2) return phone;
     if (target == template) {
         return orig_mkstemp ? orig_mkstemp(template) : -1;
     }
@@ -675,6 +704,8 @@ int mkostemp(char *template, int flags) {
 
     char buf[PATH_MAX];
     const char *target = rewrite_path(template, buf, sizeof(buf));
+    int phone = phone_mktemp(template, target, 0, flags, 0);
+    if (phone != -2) return phone;
     if (target == template) {
         return orig_mkostemp ? orig_mkostemp(template, flags) : -1;
     }
@@ -702,6 +733,8 @@ int mkstemps(char *template, int suffixlen) {
 
     char buf[PATH_MAX];
     const char *target = rewrite_path(template, buf, sizeof(buf));
+    int phone = phone_mktemp(template, target, suffixlen, 0, 0);
+    if (phone != -2) return phone;
     if (target == template) {
         return orig_mkstemps ? orig_mkstemps(template, suffixlen) : -1;
     }
@@ -729,6 +762,8 @@ int mkostemps(char *template, int suffixlen, int flags) {
 
     char buf[PATH_MAX];
     const char *target = rewrite_path(template, buf, sizeof(buf));
+    int phone = phone_mktemp(template, target, suffixlen, flags, 0);
+    if (phone != -2) return phone;
     if (target == template) {
         return orig_mkostemps ? orig_mkostemps(template, suffixlen, flags) : -1;
     }
@@ -756,6 +791,8 @@ char *mkdtemp(char *template) {
 
     char buf[PATH_MAX];
     const char *target = rewrite_path(template, buf, sizeof(buf));
+    int phone = phone_mktemp(template, target, 0, 0, 1);
+    if (phone != -2) return phone == 0 ? template : NULL;
     if (target == template) {
         return orig_mkdtemp ? orig_mkdtemp(template) : NULL;
     }

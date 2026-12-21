@@ -511,6 +511,7 @@ static void apply_stat_emulation(struct stat *st, int dirfd, const char *path) {
     if (!st) return;
     apply_emulated_hardlink(st);
     present_owner_as_root(&st->st_uid, &st->st_gid);
+    phone_present_written(st, dirfd, path);
     phone_present_identity(&st->st_dev, &st->st_ino);
     phone_present_mode(st->st_dev, &st->st_mode, dirfd, path);
 }
