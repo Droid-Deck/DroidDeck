@@ -3462,7 +3462,6 @@
     <string name="storage_default_title">Alapértelmezett tárhely</string>
     <string name="storage_default_hint">Az új áruházi telepítések a kiválasztott helyre kerülnek. A meglévő játékok a helyükön maradnak. A Steam-könyvtárak megtartják saját beállításukat.</string>
     <string name="storage_shared_mount">Telefontárhely a Linuxban</string>
-    <string name="storage_shared_mount_hint">Csatolja a telefon belső tárhelyét a /root/Storage helyre. Kikapcsolva csak az onnan hozzáadott játékmappák lesznek csatolva. Az SD-kártyákat nem érinti. A következő munkamenettől érvényes.</string>
     <string name="storage_proton_card">Proton megtartása az SD-kártyán</string>
     <string name="storage_proton_card_hint">Áthelyezi a DroidDeck-Proton Windows-fájljait a kártyára, verziónként körülbelül 1,7 GB. A játékok néhány másodperccel lassabban indulnak, és a kártyának be kell lennie helyezve.</string>
     <string name="storage_proton_card_moving">Proton áthelyezése… %1$d%%</string>

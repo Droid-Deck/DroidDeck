@@ -1,0 +1,368 @@
+// Part of libddnatv-hook.so, included by ddnatv-hook.c (one translation unit, so the
+// parts share their static functions and are built with the same command as before).
+//
+// Phone folders chosen for Linux (DDNATV_PHONE_BRIDGE=<socket>|<shadow dir>|<guest path>=<tree>...;
+// the mounts are DDNATV_BINDS's too, listed again for Go programs, see gosys.c). Android denies their
+// paths to an app without All files access, so each is mounted as a shadow tree the app keeps:
+// directories (mode 01500) and files (mode 0, sized, no data) of the folder. Reading the tree works
+// natively; what the kernel refuses in it is asked of the app, which does it through the folder's
+// document grant and hands back real files.
+
+#define PHONE_DIR_MODE 01500
+
+static char g_phone_sock[108];
+static size_t g_phone_sock_len;
+static char g_phone_base[PATH_MAX];
+static size_t g_phone_base_len;
+static dev_t g_phone_dev;
+// The shadow dir as the kernel names it (/data/data/<app> for /data/user/0/<app>): what paths resolve to
+static char g_phone_kbase[PATH_MAX];
+static size_t g_phone_kbase_len;
+static int g_phone_loaded;
+static char g_phone_env[8192];
+
+static void phone_load(void) {
+    if (__atomic_load_n(&g_phone_loaded, __ATOMIC_ACQUIRE)) return;
+    const char *v = getenv("DDNATV_PHONE_BRIDGE");
+    const char *bar = v ? strchr(v, '|') : NULL;
+    const char *end = bar ? strchr(bar + 1, '|') : NULL;
+    size_t base_len = bar ? (end ? (size_t)(end - bar - 1) : strlen(bar + 1)) : 0;
+    if (bar && bar > v && (size_t)(bar - v) < sizeof(g_phone_sock) - 1 && bar[1] == '/' && base_len < sizeof(g_phone_base)) {
+        memcpy(g_phone_base, bar + 1, base_len);
+        g_phone_base[base_len] = '\0';
+        struct stat st;
+        if (raw_fstatat(AT_FDCWD, g_phone_base, &st, 0) == 0) {
+            g_phone_sock_len = (size_t)(bar - v);
+            memcpy(g_phone_sock, v, g_phone_sock_len);
+            g_phone_sock[g_phone_sock_len] = '\0';
+            g_phone_base_len = base_len;
+            if (strlen(v) < sizeof(g_phone_env)) ddnatv_copy_cstr(g_phone_env, sizeof(g_phone_env), v);
+            int fd = (int)call_orig_syscall(SYS_openat, (unsigned long)AT_FDCWD, (unsigned long)g_phone_base, O_PATH | O_CLOEXEC, 0, 0, 0);
+            if (fd >= 0) {
+                char link[64];
+                snprintf(link, sizeof(link), "/proc/self/fd/%d", fd);
+                long n = raw_readlinkat(AT_FDCWD, link, g_phone_kbase, sizeof(g_phone_kbase) - 1);
+                if (n > 0 && g_phone_kbase[0] == '/') {
+                    g_phone_kbase[n] = '\0';
+                    g_phone_kbase_len = (size_t)n;
+                }
+                call_orig_syscall(SYS_close, (unsigned long)fd, 0, 0, 0, 0, 0);
+            }
+            while (g_phone_base_len > 1 && g_phone_base[g_phone_base_len - 1] == '/') g_phone_base[--g_phone_base_len] = '\0';
+            g_phone_dev = st.st_dev;
+        }
+    }
+    __atomic_store_n(&g_phone_loaded, 1, __ATOMIC_RELEASE);
+}
+
+static int phone_active(void) {
+    phone_load();
+    return g_phone_base_len > 0;
+}
+
+static int phone_under(const char *host, const char *base, size_t len) {
+    return len && strncmp(host, base, len) == 0 && host[len] == '/' && host[len + 1];
+}
+
+// Whether host path `host` is in a chosen folder's shadow tree (not the tree's parent), by either name.
+static int phone_in(const char *host) {
+    if (!host || host[0] != '/' || !phone_active()) return 0;
+    return phone_under(host, g_phone_base, g_phone_base_len) || phone_under(host, g_phone_kbase, g_phone_kbase_len);
+}
+
+// `host` with the shadow dir named as the app names it, which is what it accepts
+static const char *phone_app_path(const char *host, char *out, size_t size) {
+    if (!host || !phone_under(host, g_phone_kbase, g_phone_kbase_len) || phone_under(host, g_phone_base, g_phone_base_len)) return host;
+    size_t used = ddnatv_append(out, size, 0, g_phone_base, g_phone_base_len);
+    used = ddnatv_append(out, size, used, host + g_phone_kbase_len, strlen(host + g_phone_kbase_len));
+    return used < size - 1 ? out : host;
+}
+
+// Files the app opened for this process, as the kernel describes them and as their shadow does:
+// stat() of the path and fstat() of the file must agree, or cp and others think the file was replaced.
+#define PHONE_FDS 256
+static struct { dev_t real_dev, shadow_dev; ino_t real_ino, shadow_ino; } g_phone_fds[PHONE_FDS];
+static int g_phone_fds_used;
+static pthread_mutex_t g_phone_fds_lock = PTHREAD_MUTEX_INITIALIZER;
+
+static void phone_note_fd(int fd, const char *host) {
+    struct stat real, shadow;
+    if (call_orig_syscall(SYS_fstat, (unsigned long)fd, (unsigned long)&real, 0, 0, 0, 0) != 0) return;
+    if (raw_fstatat(AT_FDCWD, host, &shadow, 0) != 0) return;
+    pthread_mutex_lock(&g_phone_fds_lock);
+    int slot = -1;
+    for (int i = 0; i < g_phone_fds_used; i++)
+        if (g_phone_fds[i].real_dev == real.st_dev && g_phone_fds[i].real_ino == real.st_ino) { slot = i; break; }
+    if (slot < 0) slot = g_phone_fds_used < PHONE_FDS ? g_phone_fds_used++ : (int)(real.st_ino % PHONE_FDS);
+    g_phone_fds[slot].real_dev = real.st_dev;
+    g_phone_fds[slot].real_ino = real.st_ino;
+    g_phone_fds[slot].shadow_dev = shadow.st_dev;
+    g_phone_fds[slot].shadow_ino = shadow.st_ino;
+    pthread_mutex_unlock(&g_phone_fds_lock);
+}
+
+// A real file the app opened, described as its shadow (only the identity: size and times are the file's)
+static void phone_present_identity(dev_t *dev, ino_t *ino) {
+    if (!__atomic_load_n(&g_phone_fds_used, __ATOMIC_RELAXED)) return;
+    pthread_mutex_lock(&g_phone_fds_lock);
+    for (int i = 0; i < g_phone_fds_used; i++) {
+        if (g_phone_fds[i].real_dev != *dev || g_phone_fds[i].real_ino != *ino) continue;
+        *dev = g_phone_fds[i].shadow_dev;
+        *ino = g_phone_fds[i].shadow_ino;
+        break;
+    }
+    pthread_mutex_unlock(&g_phone_fds_lock);
+}
+
+// Whether fd is a file the app opened from a chosen folder
+static int phone_bridged_fd(int fd) {
+    if (fd < 0 || !__atomic_load_n(&g_phone_fds_used, __ATOMIC_RELAXED)) return 0;
+    struct stat st;
+    if (call_orig_syscall(SYS_fstat, (unsigned long)fd, (unsigned long)&st, 0, 0, 0, 0) != 0) return 0;
+    dev_t dev = st.st_dev;
+    ino_t ino = st.st_ino;
+    phone_present_identity(&dev, &ino);
+    return dev != st.st_dev || ino != st.st_ino;
+}
+
+// The shadow tree's nodes as Linux should see them: writable folders and readable files.
+static void phone_present_mode(dev_t dev, mode_t *mode) {
+    if (!g_phone_base_len || dev != g_phone_dev) return;
+    // a real file the app opened is shown as its shadow (phone_present_identity), not by its mode
+    if (S_ISDIR(*mode) && (*mode & 07777) == PHONE_DIR_MODE) *mode = S_IFDIR | 0755;
+    else if (S_ISREG(*mode) && (*mode & 07777) == 0) *mode = S_IFREG | 0644;
+}
+
+// Host path of `path` relative to `dirfd` into `out`, or NULL when it cannot be told.
+static const char *phone_host_at(int dirfd, const char *path, char *out, size_t size) {
+    if (!path) return NULL;
+    if (path[0] == '/') return path;
+    if (!phone_active()) return NULL;
+    char link[64];
+    if (dirfd == AT_FDCWD) ddnatv_copy_cstr(link, sizeof(link), "/proc/self/cwd");
+    else snprintf(link, sizeof(link), "/proc/self/fd/%d", dirfd);
+    long n = raw_readlinkat(AT_FDCWD, link, out, size - 1);
+    if (n <= 0 || out[0] != '/') return NULL;
+    out[n] = '\0';
+    if (path[0]) {
+        size_t used = (size_t)n;
+        if (used > 1) used = ddnatv_append(out, size, used, "/", 1);
+        used = ddnatv_append(out, size, used, path, strlen(path));
+        if (used >= size - 1) return NULL;
+    }
+    return out;
+}
+
+// Asks the app: one request line (fields joined by tabs), the errno it answers, and a file it sends.
+static int phone_ask(const char *op, const char *a, const char *b, const char *c, int *fd_out, int cloexec) {
+    if (fd_out) *fd_out = -1;
+    char line[3 * PATH_MAX + 64];
+    char app_a[PATH_MAX], app_b[PATH_MAX];
+    a = phone_app_path(a, app_a, sizeof(app_a));
+    b = phone_app_path(b, app_b, sizeof(app_b));
+    size_t used = ddnatv_append(line, sizeof(line), 0, op, strlen(op));
+    const char *fields[3] = {a, b, c};
+    for (int i = 0; i < 3 && fields[i]; i++) {
+        if (strchr(fields[i], '\t') || strchr(fields[i], '\n')) return EINVAL;
+        used = ddnatv_append(line, sizeof(line), used, "\t", 1);
+        used = ddnatv_append(line, sizeof(line), used, fields[i], strlen(fields[i]));
+    }
+    used = ddnatv_append(line, sizeof(line), used, "\n", 1);
+    if (used >= sizeof(line) - 1) return ENAMETOOLONG;
+
+    int sock = (int)call_orig_syscall(SYS_socket, AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0, 0, 0, 0);
+    if (sock < 0) return EIO;
+    struct sockaddr_un addr;
+    memset(&addr, 0, sizeof(addr));
+    addr.sun_family = AF_UNIX;
+    memcpy(addr.sun_path + 1, g_phone_sock, g_phone_sock_len);
+    socklen_t addr_len = (socklen_t)(offsetof(struct sockaddr_un, sun_path) + 1 + g_phone_sock_len);
+    long r;
+    do r = call_orig_syscall(SYS_connect, (unsigned long)sock, (unsigned long)&addr, addr_len, 0, 0, 0);
+    while (r == -1 && errno == EINTR);
+    int answer = EIO;
+    if (r != 0) goto done;
+    for (size_t sent = 0; sent < used;) {
+        long n = call_orig_syscall(SYS_sendto, (unsigned long)sock, (unsigned long)(line + sent), used - sent, MSG_NOSIGNAL, 0, 0);
+        if (n < 0 && errno == EINTR) continue;
+        if (n <= 0) goto done;
+        sent += (size_t)n;
+    }
+    char reply[32];
+    size_t got = 0;
+    while (got < sizeof(reply) - 1) {
+        union {
+            struct cmsghdr header;
+            char buf[CMSG_SPACE(sizeof(int))];
+        } control;
+        struct iovec iov = {reply + got, sizeof(reply) - 1 - got};
+        struct msghdr msg;
+        memset(&msg, 0, sizeof(msg));
+        msg.msg_iov = &iov;
+        msg.msg_iovlen = 1;
+        msg.msg_control = control.buf;
+        msg.msg_controllen = sizeof(control.buf);
+        long n = call_orig_syscall(SYS_recvmsg, (unsigned long)sock, (unsigned long)&msg, cloexec ? MSG_CMSG_CLOEXEC : 0, 0, 0, 0);
+        if (n < 0 && errno == EINTR) continue;
+        if (n <= 0) break;
+        for (struct cmsghdr *cm = CMSG_FIRSTHDR(&msg); cm; cm = CMSG_NXTHDR(&msg, cm)) {
+            if (cm->cmsg_level != SOL_SOCKET || cm->cmsg_type != SCM_RIGHTS || cm->cmsg_len < CMSG_LEN(sizeof(int))) continue;
+            int fd;
+            memcpy(&fd, CMSG_DATA(cm), sizeof(int));
+            if (fd_out && *fd_out < 0) *fd_out = fd;
+            else call_orig_syscall(SYS_close, (unsigned long)fd, 0, 0, 0, 0, 0);
+        }
+        got += (size_t)n;
+        if (memchr(reply, '\n', got)) break;
+    }
+    reply[got] = '\0';
+    if (memchr(reply, '\n', got)) answer = atoi(reply);
+done:
+    call_orig_syscall(SYS_close, (unsigned long)sock, 0, 0, 0, 0, 0);
+    if (answer != 0 && fd_out && *fd_out >= 0) {
+        call_orig_syscall(SYS_close, (unsigned long)*fd_out, 0, 0, 0, 0, 0);
+        *fd_out = -1;
+    }
+    if (answer == 0 && fd_out && *fd_out < 0 && strcmp(op, "OPEN") == 0) answer = EIO;
+    return answer;
+}
+
+static int phone_fail(int e) {
+    errno = e;
+    return -1;
+}
+
+// Directories whose listing this process had brought up to date lately
+#define PHONE_LISTED 64
+static struct { uint64_t hash; uint64_t at; } g_phone_listed[PHONE_LISTED];
+static pthread_mutex_t g_phone_listed_lock = PTHREAD_MUTEX_INITIALIZER;
+
+static uint64_t phone_now_ms(void) {
+    struct timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    return (uint64_t)ts.tv_sec * 1000u + (uint64_t)ts.tv_nsec / 1000000u;
+}
+
+static void phone_list(const char *dir) {
+    uint64_t h = 1469598103934665603ull;
+    for (const char *p = dir; *p; p++) h = (h ^ (unsigned char)*p) * 1099511628211ull;
+    uint64_t now = phone_now_ms();
+    pthread_mutex_lock(&g_phone_listed_lock);
+    int slot = (int)(h % PHONE_LISTED);
+    int fresh = g_phone_listed[slot].hash == h && now - g_phone_listed[slot].at < 1000;
+    pthread_mutex_unlock(&g_phone_listed_lock);
+    if (fresh) return;
+    int saved = errno;
+    if (phone_ask("LIST", dir, NULL, NULL, NULL, 1) == 0) {
+        pthread_mutex_lock(&g_phone_listed_lock);
+        g_phone_listed[slot].hash = h;
+        g_phone_listed[slot].at = now;
+        pthread_mutex_unlock(&g_phone_listed_lock);
+    }
+    errno = saved;
+}
+
+// Brings the shadow of host path `host` up to date before a call looks at it: its directory's
+// listing, and its own when it is a directory.
+static void phone_prepare(const char *host) {
+    if (!phone_in(host)) return;
+    char dir[PATH_MAX];
+    size_t len = ddnatv_copy_cstr(dir, sizeof(dir), host);
+    while (len > 1 && dir[len - 1] == '/') dir[--len] = '\0';
+    char *slash = strrchr(dir, '/');
+    size_t base_len = phone_under(dir, g_phone_base, g_phone_base_len) ? g_phone_base_len : g_phone_kbase_len;
+    if (slash && (size_t)(slash - dir) > base_len) {
+        *slash = '\0';
+        phone_list(dir);
+        *slash = '/';
+    }
+    struct stat st;
+    int saved = errno;
+    if (raw_fstatat(AT_FDCWD, dir, &st, 0) == 0 && S_ISDIR(st.st_mode)) phone_list(dir);
+    errno = saved;
+}
+
+static void phone_prepare_at(int dirfd, const char *path) {
+    if (!phone_active() || !path) return;
+    char buf[PATH_MAX];
+    const char *host = phone_host_at(dirfd, path, buf, sizeof(buf));
+    if (host) phone_prepare(host);
+}
+
+// open() of `host` the kernel refused (errno `refused`), done by the app instead; -2 when it is no
+// shadow file, so the refusal stands.
+static int phone_open(int dirfd, const char *path, int flags, int refused) {
+    if (refused != EACCES && refused != EPERM) return -2;
+    char buf[PATH_MAX];
+    const char *host = phone_active() ? phone_host_at(dirfd, path, buf, sizeof(buf)) : NULL;
+    if (!phone_in(host)) return -2;
+    struct stat st;
+    int exists = raw_fstatat(AT_FDCWD, host, &st, 0) == 0;
+    if (exists && S_ISDIR(st.st_mode)) return phone_fail(EISDIR);
+    if (!exists && !(flags & O_CREAT)) return -2;
+    if (exists && (flags & O_DIRECTORY)) return phone_fail(ENOTDIR);
+    char text[16];
+    snprintf(text, sizeof(text), "%d", flags & (O_ACCMODE | O_CREAT | O_EXCL | O_TRUNC));
+    int fd = -1;
+    int e = phone_ask("OPEN", host, text, NULL, &fd, (flags & O_CLOEXEC) != 0);
+    if (e != 0) return phone_fail(e);
+    int status = flags & (O_APPEND | O_NONBLOCK);
+    if (status) call_orig_syscall(SYS_fcntl, (unsigned long)fd, F_SETFL, (unsigned long)status, 0, 0, 0);
+    int saved = errno;
+    phone_note_fd(fd, host);
+    errno = saved;
+    return fd;
+}
+
+// A change of names the kernel refused in a shadow tree (mkdir, unlink, rmdir), done by the app.
+static int phone_change(const char *op, int dirfd, const char *path, int refused) {
+    if (refused != EACCES && refused != EPERM && refused != EROFS) return -2;
+    char buf[PATH_MAX];
+    const char *host = phone_active() ? phone_host_at(dirfd, path, buf, sizeof(buf)) : NULL;
+    if (!phone_in(host)) return -2;
+    int e = phone_ask(op, host, NULL, NULL, NULL, 1);
+    return e ? phone_fail(e) : 0;
+}
+
+static int phone_rename(int olddirfd, const char *oldpath, int newdirfd, const char *newpath, unsigned int flags, int refused) {
+    if (refused != EACCES && refused != EPERM && refused != EXDEV) return -2;
+    char ob[PATH_MAX], nb[PATH_MAX];
+    const char *from = phone_active() ? phone_host_at(olddirfd, oldpath, ob, sizeof(ob)) : NULL;
+    const char *to = phone_active() ? phone_host_at(newdirfd, newpath, nb, sizeof(nb)) : NULL;
+    int in_from = phone_in(from), in_to = phone_in(to);
+    if (!in_from && !in_to) return -2;
+    if (in_from != in_to) return phone_fail(EXDEV);
+    if (flags & ~(unsigned int)RENAME_NOREPLACE) return phone_fail(EINVAL);
+    struct stat st;
+    if ((flags & RENAME_NOREPLACE) && raw_fstatat(AT_FDCWD, to, &st, AT_SYMLINK_NOFOLLOW) == 0) return phone_fail(EEXIST);
+    int e = phone_ask("RENAME", from, to, NULL, NULL, 1);
+    return e ? phone_fail(e) : 0;
+}
+
+static int phone_truncate(const char *host, off_t length, int refused) {
+    if (refused != EACCES && refused != EPERM) return -2;
+    if (!phone_in(host)) return -2;
+    int fd = phone_open(AT_FDCWD, host, O_WRONLY | O_CLOEXEC, refused);
+    if (fd < 0) return -1;
+    long r = call_orig_syscall(SYS_ftruncate, (unsigned long)fd, (unsigned long)length, 0, 0, 0, 0);
+    int e = errno;
+    call_orig_syscall(SYS_close, (unsigned long)fd, 0, 0, 0, 0, 0);
+    return r == 0 ? 0 : phone_fail(e);
+}
+
+// fopen()'s mode as open() flags
+static int phone_fopen_flags(const char *mode) {
+    int flags;
+    switch (mode[0]) {
+    case 'r': flags = O_RDONLY; break;
+    case 'w': flags = O_WRONLY | O_CREAT | O_TRUNC; break;
+    case 'a': flags = O_WRONLY | O_CREAT | O_APPEND; break;
+    default: return -1;
+    }
+    for (const char *p = mode + 1; *p && *p != ','; p++) {
+        if (*p == '+') flags = (flags & ~O_ACCMODE) | O_RDWR;
+        else if (*p == 'x') flags |= O_EXCL;
+        else if (*p == 'e') flags |= O_CLOEXEC;
+    }
+    return flags;
+}

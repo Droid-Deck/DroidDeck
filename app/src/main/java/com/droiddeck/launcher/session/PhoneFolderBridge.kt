@@ -1,0 +1,484 @@
+package com.droiddeck.launcher.session
+
+import android.content.ContentResolver
+import android.content.Context
+import android.database.ContentObserver
+import android.net.LocalServerSocket
+import android.net.LocalSocket
+import android.net.Uri
+import android.os.Handler
+import android.os.HandlerThread
+import android.os.ParcelFileDescriptor
+import android.os.Process
+import android.provider.DocumentsContract
+import android.provider.DocumentsContract.Document
+import android.system.ErrnoException
+import android.system.Os
+import android.system.OsConstants
+import android.util.Log
+import android.webkit.MimeTypeMap
+import com.droiddeck.launcher.files.PhoneFolders
+import java.io.Closeable
+import java.io.File
+import java.io.FileNotFoundException
+import java.security.MessageDigest
+import java.util.UUID
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.Executors
+
+/**
+ * Serves the folders picked for Linux while Android denies their paths: the native hook sends the
+ * calls on a shadow tree, which mirrors names, sizes and times with no data and no permissions,
+ * and gets back files opened through the folder's document grant.
+ *
+ * Requests are one line of tab-separated fields (an operation and host paths in the shadow tree);
+ * the answer is an errno in decimal and, for OPEN, the file.
+ */
+class PhoneFolderBridge private constructor(
+    private val context: Context,
+    private val shadowBase: File,
+    private val roots: Map<String, Root>,
+) : Closeable {
+    class Root(val key: String, val folder: PhoneFolders.Folder, val shadow: File)
+
+    /** A mount of a chosen folder: its shadow tree at [guest]. */
+    data class Mount(val shadow: File, val guest: String)
+
+    val socketName = "dd-phonefolders-" + UUID.randomUUID()
+    private val server = LocalServerSocket(socketName)
+    private val pool = Executors.newCachedThreadPool()
+    private val listed = ConcurrentHashMap<String, Long>()
+    private val resolver: ContentResolver = context.contentResolver
+    private val watcher = HandlerThread("phone-folders-watch").apply { start() }
+    private val observers = ArrayList<ContentObserver>()
+    @Volatile private var closed = false
+
+    /** What the hook is given: the socket, the shadow trees' parent, and where each tree is mounted. */
+    fun environment(mounts: List<Mount>): String =
+        "DDNATV_PHONE_BRIDGE=$socketName|${shadowBase.path}" + mounts.joinToString("") { "|${it.guest}=${it.shadow.name}" }
+
+    private fun start() {
+        for (root in roots.values) {
+            root.shadow.mkdirs()
+            root.shadow.walkTopDown().forEach { runCatching { Os.chmod(it.path, if (it.isDirectory) DIR_MODE else 0) } }
+            pool.execute { runCatching { list(root, "") } }
+            val observer = object : ContentObserver(Handler(watcher.looper)) {
+                override fun onChange(selfChange: Boolean, uri: Uri?) {
+                    listed.keys.filter { it == root.key || it.startsWith(root.key + "/") }.forEach { listed.remove(it) }
+                    pool.execute { runCatching { refreshListed(root) } }
+                }
+            }
+            val children = DocumentsContract.buildChildDocumentsUriUsingTree(root.folder.uri, root.folder.docId)
+            runCatching { resolver.registerContentObserver(children, true, observer) }.onSuccess { observers += observer }
+        }
+        sizes.scheduleWithFixedDelay({ runCatching { followWritten() } }, 200, 200, java.util.concurrent.TimeUnit.MILLISECONDS)
+        Thread({
+            while (!closed) {
+                val socket = runCatching { server.accept() }.getOrNull() ?: break
+                pool.execute { serve(socket) }
+            }
+        }, "phone-folders").apply { isDaemon = true }.start()
+    }
+
+    override fun close() {
+        closed = true
+        observers.forEach { runCatching { resolver.unregisterContentObserver(it) } }
+        watcher.quitSafely()
+        runCatching { server.close() }
+        pool.shutdownNow()
+        sizes.shutdownNow()
+        written.values.forEach { runCatching { it.file.close() } }
+        written.clear()
+    }
+
+    private fun serve(socket: LocalSocket) {
+        socket.use {
+            if (runCatching { it.peerCredentials.uid }.getOrNull() != Process.myUid()) return
+            val line = readLine(it) ?: return
+            val fields = line.split('\t')
+            var file: ParcelFileDescriptor? = null
+            val errno = try {
+                when (fields[0]) {
+                    "OPEN" -> open(fields[1], fields[2].toInt(), out = { file = it })
+                    "LIST" -> list(fields[1])
+                    "MKDIR" -> mkdir(fields[1])
+                    "UNLINK" -> remove(fields[1], directory = false)
+                    "RMDIR" -> remove(fields[1], directory = true)
+                    "RENAME" -> rename(fields[1], fields[2])
+                    "REFRESH" -> refresh(fields[1])
+                    else -> OsConstants.EINVAL
+                }
+            } catch (e: FileNotFoundException) {
+                OsConstants.ENOENT
+            } catch (e: IllegalArgumentException) {
+                if (gone(e)) OsConstants.ENOENT else {
+                    Log.w(TAG, "phone folder: ${fields[0]} failed", e)
+                    OsConstants.EIO
+                }
+            } catch (e: SecurityException) {
+                Log.w(TAG, "phone folder: ${fields[0]} refused: ${e.message}")
+                OsConstants.EACCES
+            } catch (e: ErrnoException) {
+                e.errno
+            } catch (e: Exception) {
+                Log.w(TAG, "phone folder: ${fields[0]} failed", e)
+                OsConstants.EIO
+            }
+            try {
+                file?.let { pfd -> it.setFileDescriptorsForSend(arrayOf(pfd.fileDescriptor)) }
+                it.outputStream.write("$errno\n".toByteArray())
+                it.outputStream.flush()
+            } finally {
+                file?.close()
+            }
+        }
+    }
+
+    private fun readLine(socket: LocalSocket): String? {
+        val input = socket.inputStream
+        val bytes = java.io.ByteArrayOutputStream()
+        while (bytes.size() < MAX_REQUEST) {
+            val b = input.read()
+            if (b < 0) return null
+            if (b == '\n'.code) return bytes.toString(Charsets.UTF_8.name())
+            bytes.write(b)
+        }
+        return null
+    }
+
+    /** The chosen folder and path inside it of shadow path [host], or null when it is not one. */
+    private fun locate(host: String): Pair<Root, String>? {
+        val base = shadowBase.path + "/"
+        if (!host.startsWith(base)) return null
+        val inside = host.substring(base.length)
+        val root = roots[inside.substringBefore('/')] ?: return null
+        val rel = inside.substringAfter('/', "").trim('/')
+        if (rel.split('/').any { it == "." || it == ".." }) return null
+        return root to rel
+    }
+
+    private fun located(host: String): Pair<Root, String> =
+        locate(host) ?: throw ErrnoException("locate", OsConstants.EACCES)
+
+    private fun docId(root: Root, rel: String) = if (rel.isEmpty()) root.folder.docId else root.folder.docId + "/" + rel
+    private fun docUri(root: Root, rel: String): Uri = DocumentsContract.buildDocumentUriUsingTree(root.folder.uri, docId(root, rel))
+    private fun shadowOf(root: Root, rel: String) = if (rel.isEmpty()) root.shadow else File(root.shadow, rel)
+    private fun parentOf(rel: String) = rel.substringBeforeLast('/', "")
+    private fun nameOf(rel: String) = rel.substringAfterLast('/')
+
+    private class Entry(val name: String, val directory: Boolean, val size: Long, val modified: Long)
+
+    private val columns = arrayOf(Document.COLUMN_DOCUMENT_ID, Document.COLUMN_DISPLAY_NAME, Document.COLUMN_MIME_TYPE,
+        Document.COLUMN_SIZE, Document.COLUMN_LAST_MODIFIED)
+
+    private fun entry(cursor: android.database.Cursor, name: String = cursor.getString(1)) = Entry(
+        name, cursor.getString(2) == Document.MIME_TYPE_DIR,
+        if (cursor.isNull(3)) 0 else cursor.getLong(3), if (cursor.isNull(4)) 0 else cursor.getLong(4))
+
+    private fun query(root: Root, rel: String): Entry? = try {
+        resolver.query(docUri(root, rel), columns, null, null, null)?.use { c ->
+            if (c.moveToFirst()) entry(c, if (rel.isEmpty()) root.folder.name else nameOf(rel)) else null
+        }
+    } catch (e: FileNotFoundException) {
+        null
+    } catch (e: IllegalArgumentException) {
+        null
+    }
+
+    private fun children(root: Root, rel: String): List<Entry> {
+        val uri = DocumentsContract.buildChildDocumentsUriUsingTree(root.folder.uri, docId(root, rel))
+        val prefix = docId(root, rel) + "/"
+        return resolver.query(uri, columns, null, null, null)?.use { c ->
+            buildList {
+                while (c.moveToNext()) {
+                    val id = c.getString(0) ?: continue
+                    val name = if (id.startsWith(prefix)) id.substring(prefix.length) else c.getString(1) ?: continue
+                    if (name.isEmpty() || '/' in name) continue
+                    add(entry(c, name))
+                }
+            }
+        } ?: throw FileNotFoundException(rel)
+    }
+
+    private val shadowLock = Any()
+
+    /** Runs [block] with the shadow directories from [dir] up to its root writable, as the guest may not have them. */
+    private fun <T> changing(dir: File, block: () -> T): T = synchronized(shadowLock) {
+        val chain = generateSequence(dir) { it.parentFile }.takeWhile { it.path.startsWith(shadowBase.path + "/") }.toList()
+        chain.filter { it.isDirectory }.forEach { runCatching { Os.chmod(it.path, OPEN_DIR_MODE) } }
+        try {
+            block()
+        } finally {
+            // the folders made in the block too: a shadow folder Linux could write in would keep what it wrote
+            chain.forEach { d -> d.listFiles()?.filter { it.isDirectory }?.forEach { runCatching { Os.chmod(it.path, DIR_MODE) } } }
+            chain.filter { it.isDirectory }.forEach { runCatching { Os.chmod(it.path, DIR_MODE) } }
+        }
+    }
+
+    private fun wipe(file: File) {
+        if (file.isDirectory) file.walkBottomUp().forEach { if (it.isDirectory) runCatching { Os.chmod(it.path, OPEN_DIR_MODE) } }
+        file.deleteRecursively()
+    }
+
+    /** Writes [e] into the shadow tree at [file]: a directory, or a file of its size and time that no one may open. */
+    private fun mirror(file: File, e: Entry) = changing(file.parentFile!!) { mirrorIn(file, e) }
+
+    /** [mirror] in a folder the caller opened with [changing]. */
+    private fun mirrorIn(file: File, e: Entry) {
+        if (e.directory) {
+            if (file.isFile) file.delete()
+            file.mkdirs()
+            Os.chmod(file.path, DIR_MODE)
+        } else {
+            if (file.isDirectory) wipe(file)
+            val st = runCatching { Os.lstat(file.path) }.getOrNull()
+            if (st != null && OsConstants.S_ISREG(st.st_mode) && st.st_mode and 0b111_111_111_111 == 0 &&
+                st.st_size == e.size && (e.modified <= 0 || st.st_mtime == e.modified / 1000)) return
+            // Made unreadable from the start and put in place whole: Linux must never read its zeros
+            val part = File(file.parentFile, ".dd-part-" + UUID.randomUUID())
+            val fd = Os.open(part.path, OsConstants.O_CREAT or OsConstants.O_EXCL or OsConstants.O_WRONLY or OsConstants.O_CLOEXEC, 0)
+            try {
+                Os.ftruncate(fd, e.size)
+                Os.fchmod(fd, 0)
+            } finally {
+                Os.close(fd)
+            }
+            if (e.modified > 0) part.setLastModified(e.modified)
+            Os.rename(part.path, file.path)
+            return
+        }
+        if (e.modified > 0) file.setLastModified(e.modified)
+    }
+
+    private class Written(val root: Root, val rel: String, val file: ParcelFileDescriptor) {
+        var size = -1L
+        var modified = -1L
+        var still = 0
+    }
+
+    private val written = ConcurrentHashMap<String, Written>()
+    private val sizes = Executors.newSingleThreadScheduledExecutor()
+
+    /** Follows a file Linux opened for writing so that its shadow keeps its size while it is written. */
+    private fun follow(root: Root, rel: String, pfd: ParcelFileDescriptor) {
+        val key = root.key + "/" + rel
+        val copy = runCatching { pfd.dup() }.getOrNull() ?: return
+        written.put(key, Written(root, rel, copy))?.file?.close()
+    }
+
+    private fun followWritten() {
+        for ((key, w) in written) {
+            val st = runCatching { Os.fstat(w.file.fileDescriptor) }.getOrNull()
+            if (st == null) { written.remove(key); w.file.close(); continue }
+            if (st.st_size != w.size || st.st_mtime != w.modified) {
+                w.size = st.st_size
+                w.modified = st.st_mtime
+                w.still = 0
+                runCatching { mirror(shadowOf(w.root, w.rel), Entry(nameOf(w.rel), false, st.st_size, st.st_mtime * 1000)) }
+            } else if (++w.still > FOLLOW_TICKS && written.remove(key, w)) {
+                w.file.close()
+            }
+        }
+    }
+
+    private fun list(host: String): Int {
+        val (root, rel) = located(host)
+        val key = root.key + if (rel.isEmpty()) "" else "/$rel"
+        val last = listed[key]
+        if (last != null && System.currentTimeMillis() - last < RELIST_MS) return 0
+        list(root, rel)
+        return 0
+    }
+
+    private fun list(root: Root, rel: String) {
+        val dir = shadowOf(root, rel)
+        val found = try {
+            children(root, rel)
+        } catch (e: Exception) {
+            if (!gone(e) && query(root, rel) != null) throw e
+            // gone from the phone: so it goes from the shadow, which Linux must not write in its place
+            if (rel.isNotEmpty()) changing(dir.parentFile!!) { wipe(dir) }
+            throw FileNotFoundException(rel)
+        }
+        changing(dir) {
+            dir.mkdirs()
+            Os.chmod(dir.path, OPEN_DIR_MODE)
+            val names = HashSet<String>()
+            for (e in found) {
+                names += e.name
+                if (written.containsKey(root.key + "/" + (if (rel.isEmpty()) e.name else "$rel/${e.name}"))) continue
+                mirrorIn(File(dir, e.name), e)
+            }
+            dir.listFiles()?.filter { it.name !in names }?.forEach { wipe(it) }
+        }
+        listed[root.key + if (rel.isEmpty()) "" else "/$rel"] = System.currentTimeMillis()
+    }
+
+    private fun refreshListed(root: Root) {
+        if (closed) return
+        val stack = ArrayDeque(listOf(""))
+        while (stack.isNotEmpty()) {
+            val rel = stack.removeLast()
+            if (runCatching { list(root, rel) }.isFailure) continue
+            shadowOf(root, rel).listFiles()?.filter { it.isDirectory }?.forEach { stack += if (rel.isEmpty()) it.name else "$rel/${it.name}" }
+        }
+    }
+
+    private fun open(host: String, flags: Int, out: (ParcelFileDescriptor) -> Unit): Int {
+        val (root, rel) = located(host)
+        if (rel.isEmpty()) return OsConstants.EISDIR
+        val access = flags and OsConstants.O_ACCMODE
+        val create = flags and OsConstants.O_CREAT != 0
+        val existing = query(root, rel)
+        if (existing == null && !create) return OsConstants.ENOENT
+        if (existing != null && create && flags and OsConstants.O_EXCL != 0) return OsConstants.EEXIST
+        if (existing?.directory == true) return OsConstants.EISDIR
+        if (existing == null) {
+            val parent = query(root, parentOf(rel)) ?: return OsConstants.ENOENT
+            if (!parent.directory) return OsConstants.ENOTDIR
+            val made = DocumentsContract.createDocument(resolver, docUri(root, parentOf(rel)), mimeOf(nameOf(rel)), nameOf(rel))
+                ?: return OsConstants.EIO
+            if (DocumentsContract.getDocumentId(made) != docId(root, rel)) {
+                runCatching { DocumentsContract.deleteDocument(resolver, made) }
+                return OsConstants.EEXIST
+            }
+        }
+        val truncate = flags and OsConstants.O_TRUNC != 0 && access != OsConstants.O_RDONLY
+        val mode = when (access) {
+            OsConstants.O_RDONLY -> "r"
+            OsConstants.O_WRONLY -> if (truncate) "wt" else "w"
+            else -> if (truncate) "rwt" else "rw"
+        }
+        val pfd = resolver.openFileDescriptor(docUri(root, rel), mode) ?: return OsConstants.EIO
+        out(pfd)
+        if (existing == null || truncate) mirror(shadowOf(root, rel), Entry(nameOf(rel), false, 0, System.currentTimeMillis()))
+        if (access != OsConstants.O_RDONLY) follow(root, rel, pfd)
+        return 0
+    }
+
+    private fun refresh(host: String): Int {
+        val (root, rel) = located(host)
+        val e = query(root, rel) ?: return OsConstants.ENOENT
+        mirror(shadowOf(root, rel), e)
+        return 0
+    }
+
+    private fun mkdir(host: String): Int {
+        val (root, rel) = located(host)
+        if (rel.isEmpty() || query(root, rel) != null) return OsConstants.EEXIST
+        val parent = query(root, parentOf(rel)) ?: return OsConstants.ENOENT
+        if (!parent.directory) return OsConstants.ENOTDIR
+        val made = DocumentsContract.createDocument(resolver, docUri(root, parentOf(rel)), Document.MIME_TYPE_DIR, nameOf(rel))
+            ?: return OsConstants.EIO
+        if (DocumentsContract.getDocumentId(made) != docId(root, rel)) {
+            runCatching { DocumentsContract.deleteDocument(resolver, made) }
+            return OsConstants.EEXIST
+        }
+        mirror(shadowOf(root, rel), Entry(nameOf(rel), true, 0, System.currentTimeMillis()))
+        return 0
+    }
+
+    private fun remove(host: String, directory: Boolean): Int {
+        val (root, rel) = located(host)
+        if (rel.isEmpty()) return OsConstants.EBUSY
+        val e = query(root, rel) ?: return OsConstants.ENOENT
+        if (directory && !e.directory) return OsConstants.ENOTDIR
+        if (!directory && e.directory) return OsConstants.EISDIR
+        if (directory && children(root, rel).isNotEmpty()) return OsConstants.ENOTEMPTY
+        if (!DocumentsContract.deleteDocument(resolver, docUri(root, rel))) return OsConstants.EIO
+        written.remove(root.key + "/" + rel)?.file?.close()
+        changing(shadowOf(root, parentOf(rel))) { wipe(shadowOf(root, rel)) }
+        return 0
+    }
+
+    private fun rename(fromHost: String, toHost: String): Int {
+        val (root, from) = located(fromHost)
+        val (toRoot, to) = locate(toHost) ?: return OsConstants.EXDEV
+        if (toRoot !== root) return OsConstants.EXDEV
+        if (from.isEmpty() || to.isEmpty()) return OsConstants.EBUSY
+        if (from == to) return 0
+        if (to.startsWith("$from/")) return OsConstants.EINVAL
+        val moving = query(root, from) ?: return OsConstants.ENOENT
+        val replaced = query(root, to)
+        if (replaced != null) {
+            if (replaced.directory != moving.directory) return if (replaced.directory) OsConstants.EISDIR else OsConstants.ENOTDIR
+            if (replaced.directory && children(root, to).isNotEmpty()) return OsConstants.ENOTEMPTY
+            if (!DocumentsContract.deleteDocument(resolver, docUri(root, to))) return OsConstants.EIO
+        }
+        var uri = docUri(root, from)
+        if (parentOf(from) != parentOf(to)) {
+            val target = query(root, parentOf(to)) ?: return OsConstants.ENOENT
+            if (!target.directory) return OsConstants.ENOTDIR
+            uri = DocumentsContract.moveDocument(resolver, uri, docUri(root, parentOf(from)), docUri(root, parentOf(to)))
+                ?: return OsConstants.EIO
+        }
+        if (nameOf(from) != nameOf(to)) {
+            uri = DocumentsContract.renameDocument(resolver, uri, nameOf(to)) ?: return OsConstants.EIO
+        }
+        if (DocumentsContract.getDocumentId(uri) != docId(root, to)) {
+            Log.w(TAG, "phone folder: $from became ${DocumentsContract.getDocumentId(uri)}, not $to")
+        }
+        written.remove(root.key + "/" + from)?.let { w -> written[root.key + "/" + to] = Written(root, to, w.file) }
+        val shadowTo = shadowOf(root, to)
+        val shadowFrom = shadowOf(root, from)
+        val moved = changing(shadowTo.parentFile!!) {
+            changing(shadowFrom.parentFile!!) {
+                wipe(shadowTo)
+                shadowTo.parentFile?.mkdirs()
+                shadowFrom.renameTo(shadowTo).also { wipe(shadowFrom) }
+            }
+        }
+        if (!moved) runCatching { list(root, parentOf(to)) }
+        return 0
+    }
+
+    /** Whether [e] is the document provider saying the document is not there (it wraps that in IllegalArgumentException). */
+    private fun gone(e: Throwable?): Boolean {
+        var t = e
+        while (t != null) {
+            if (t is FileNotFoundException) return true
+            t = t.cause
+        }
+        return e is IllegalArgumentException && e.message?.contains("Missing file") == true
+    }
+
+    private fun mimeOf(name: String): String =
+        MimeTypeMap.getSingleton().getMimeTypeFromExtension(name.substringAfterLast('.', "").lowercase()) ?: "application/octet-stream"
+
+    companion object {
+        private const val TAG = "PhoneFolderBridge"
+        private const val MAX_REQUEST = 3 * 4096 + 64
+        private const val RELIST_MS = 1500L
+        private const val FOLLOW_TICKS = 25
+        private const val DIR_MODE = 0b1_101_000_000
+        private const val OPEN_DIR_MODE = 0b111_000_000
+
+        /** Starts serving the folders the user chose, or null when there are none. */
+        fun start(context: Context, folders: List<PhoneFolders.Folder>): Pair<PhoneFolderBridge, List<Mount>>? {
+            if (folders.isEmpty()) return null
+            val base = File(context.filesDir, "phonefolders").apply { mkdirs() }
+            val roots = LinkedHashMap<String, Root>()
+            val mounts = ArrayList<Mount>()
+            val names = HashSet<String>()
+            for (folder in folders) {
+                val key = MessageDigest.getInstance("SHA-256").digest(folder.docId.toByteArray())
+                    .take(8).joinToString("") { "%02x".format(it) }
+                if (key in roots) continue
+                val root = Root(key, folder, File(base, key))
+                roots[key] = root
+                mounts += Mount(root.shadow, folder.path)
+                var name = folder.name
+                var n = 2
+                while (!names.add(name)) name = "${folder.name} (${n++})"
+                mounts += Mount(root.shadow, "/root/Storage/$name")
+            }
+            base.listFiles()?.filter { it.name !in roots }?.forEach { old ->
+                old.walkBottomUp().forEach { if (it.isDirectory) runCatching { Os.chmod(it.path, OPEN_DIR_MODE) } }
+                old.deleteRecursively()
+            }
+            return runCatching { PhoneFolderBridge(context, base, roots).also { it.start() } }
+                .onFailure { Log.w(TAG, "phone folders: could not start", it) }
+                .getOrNull()?.let { it to mounts }
+        }
+    }
+}

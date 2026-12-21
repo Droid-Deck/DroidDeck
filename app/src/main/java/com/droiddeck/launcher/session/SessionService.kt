@@ -1638,7 +1638,8 @@ class SessionService : Service() {
         }
         if (controllersOn) components.add(RumbleComponent().also { it.attach(this) })
         val home = File(LinuxRuntime.rootDir(this), "root")
-        File(home, "Storage").mkdirs()
+        val storageDir = File(home, "Storage")
+        if (sharedStorage != null) storageDir.mkdirs() else clearStorageDir(storageDir)
         val addedExeFolders = com.droiddeck.launcher.frontend.AddedExes.list(this).map { File(it.folder) }.distinctBy { it.path }
         val addedGameRoots = com.droiddeck.launcher.frontend.AddedGames.roots(this)
         val addedFolders = (addedExeFolders + addedGameRoots.map { it.host }).distinctBy { it.path }
@@ -1649,6 +1650,7 @@ class SessionService : Service() {
         if (sharedStorage != null) {
             binds.add(sharedStorage.path + ":/root/Storage")
         } else {
+            if (SessionPrefs.storageAccess(this) == SessionPrefs.STORAGE_FOLDERS) binds.addAll(phoneFolderBinds())
             for (folder in addedExeFolders) {
                 val guest = com.droiddeck.launcher.frontend.AddedGames.guestPath(this, folder) ?: continue
                 if (!guest.startsWith("/root/Storage/") || !folder.isDirectory) continue
@@ -2833,11 +2835,53 @@ class SessionService : Service() {
         }
     }
 
+    private var phoneFolderBridge: PhoneFolderBridge? = null
+
+    private fun closePhoneFolders() {
+        com.droiddeck.launcher.runtime.NativeGuest.phoneBridge = null
+        phoneFolderBridge?.close()
+        phoneFolderBridge = null
+    }
+
+    /**
+     * The mounts of the folders chosen for Linux. Without All files access Android denies their paths, so
+     * in the native userland each is a shadow tree served through its document grant; proot can only mount
+     * the paths, which then need All files access.
+     */
+    private fun phoneFolderBinds(): List<String> {
+        closePhoneFolders()
+        val folders = com.droiddeck.launcher.files.PhoneFolders.list(this)
+        if (folders.isEmpty()) return emptyList()
+        val root = LinuxRuntime.rootDir(this)
+        if (!NativeGuest.enabled(this)) {
+            return folders.filter { File(it.path).isDirectory }.flatMap { f ->
+                File(root, f.path.removePrefix("/")).mkdirs()
+                File(root, "root/Storage/${f.name}").mkdirs()
+                listOf("${f.path}:${f.path}", "${f.path}:/root/Storage/${f.name}")
+            }.also { if (it.isEmpty()) Log.w(TAG, "phone folders: not reachable under proot without All files access") }
+        }
+        val (bridge, mounts) = PhoneFolderBridge.start(this, folders) ?: return emptyList()
+        phoneFolderBridge = bridge
+        com.droiddeck.launcher.runtime.NativeGuest.phoneBridge = bridge.environment(mounts).substringAfter('=')
+        return mounts.map { m ->
+            File(root, m.guest.removePrefix("/")).mkdirs()
+            Log.i(TAG, "phone folder: ${m.guest}")
+            "${m.shadow.path}:${m.guest}"
+        }
+    }
+
+    /** Takes ~/Storage away when nothing of the phone is in it: only the folders chosen for Linux are. */
+    private fun clearStorageDir(dir: File) {
+        dir.listFiles()?.filter { it.isDirectory && it.list().isNullOrEmpty() }?.forEach { it.delete() }
+        if (SessionPrefs.storageAccess(this) != SessionPrefs.STORAGE_FOLDERS && dir.list().isNullOrEmpty()) dir.delete()
+    }
+
     private fun stopSession(status: Int, gen: Int? = null, relaunch: Boolean = false) {
         if (gen != null && gen != sessionGen) {
             Log.i(TAG, "ignoring a stop from session $gen; session $sessionGen is current")
             return
         }
+        closePhoneFolders()
         completeNativeSleep()
         // The clock shift of a thawed session is for its own programs: what the app runs in the guest afterwards
         // reads the kernel's clocks.
@@ -2994,6 +3038,7 @@ class SessionService : Service() {
     }
 
     override fun onDestroy() {
+        closePhoneFolders()
         stopSession(0)
         GameThreadHints.stop()
         runCatching { com.droiddeck.launcher.power.PowerManager.onSessionStop(this) }

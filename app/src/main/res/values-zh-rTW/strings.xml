@@ -3429,7 +3429,6 @@
     <string name="storage_default_title">預設儲存空間</string>
     <string name="storage_default_hint">從商店新安裝的遊戲會安裝到所選位置。現有遊戲維持原位。Steam 收藏庫保有自己的設定。</string>
     <string name="storage_shared_mount">在 Linux 中使用手機儲存空間</string>
-    <string name="storage_shared_mount_hint">將手機內部儲存空間掛載到 /root/Storage。關閉後，只會掛載你從中加入的遊戲資料夾。不影響 SD 卡。下次工作階段生效。</string>
     <string name="storage_proton_card">將 Proton 保留在 SD 卡上</string>
     <string name="storage_proton_card_hint">將 DroidDeck-Proton 的 Windows 檔案移到卡上，每個版本約 1.7 GB。遊戲啟動會慢幾秒，且需要插入 SD 卡。</string>
     <string name="storage_proton_card_moving">正在移動 Proton… %1$d%%</string>

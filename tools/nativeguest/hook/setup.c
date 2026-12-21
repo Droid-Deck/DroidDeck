@@ -39,6 +39,7 @@ static void init_ddnatv_hook(void) {
     // The SIGSYS handler answers id calls with these and cannot look them up itself
     if (app_user_mode()) load_app_ids();
     ddnatv_load_binds(getenv("DDNATV_BINDS"), getenv("DDNATV_BINDS_KERNEL"));
+    phone_load();
     const char *mount_table = getenv("DDNATV_MOUNTINFO");
     if (mount_table && mount_table[0] == '/' && strlen(mount_table) < sizeof(g_mount_table))
         ddnatv_copy_cstr(g_mount_table, sizeof(g_mount_table), mount_table);
@@ -760,7 +761,17 @@ static const char *pid_path_result(const char *result, const char *pid, size_t s
 
 // rewrite_path() for a path whose /proc ids are real already (open, openat and fopen translate first):
 // translated twice, an old id that is also another process's real one would name that other process.
+static const char *rewrite_real_path_impl(const char *path, char *buffer, size_t bufsize);
 static const char *rewrite_real_path(const char *path, char *buffer, size_t bufsize) {
+    const char *host = rewrite_real_path_impl(path, buffer, bufsize);
+    if (g_phone_base_len) {
+        if (host && host[0] == '/') phone_prepare(host);
+        else phone_prepare_at(AT_FDCWD, host);
+    }
+    return host;
+}
+
+static const char *rewrite_real_path_impl(const char *path, char *buffer, size_t bufsize) {
     if (!path) return NULL;
     // Relative paths must NEVER be rewritten to rootfs root
     init_ddnatv_hook();
@@ -782,7 +793,15 @@ static const char *rewrite_path(const char *path, char *buffer, size_t bufsize) 
 // source is elsewhere the kernel would follow the link's absolute guest target on Android's own
 // tree (a Flatpak app's /app/bin/PINBALL.DAT -> /app/extra/Pinball/PINBALL.DAT), so the link is
 // followed in the guest's view first. The rootfs's own links were made relative already.
+static const char *rewrite_real_path_follow_impl(const char *path, char *buffer, size_t bufsize);
 static const char *rewrite_real_path_follow(const char *path, char *buffer, size_t bufsize) {
+    if (!path || path[0] != '/') return rewrite_real_path(path, buffer, bufsize);
+    const char *host = rewrite_real_path_follow_impl(path, buffer, bufsize);
+    if (g_phone_base_len) phone_prepare(host);
+    return host;
+}
+
+static const char *rewrite_real_path_follow_impl(const char *path, char *buffer, size_t bufsize) {
     if (!path) return NULL;
     if (path[0] != '/') return rewrite_real_path(path, buffer, bufsize);
     init_ddnatv_hook();

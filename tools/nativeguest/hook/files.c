@@ -53,6 +53,9 @@ static int give_dir_owner_rights(int dirfd, const char *name) {
 static int refused_in_repaired_dir(int dirfd, const char *name) {
     if (errno != EACCES) return 0;
     int saved = errno;
+    // A chosen phone folder's shadow tree refuses on purpose: what it refuses is done by the app
+    char phone_buf[PATH_MAX];
+    if (g_phone_base_len && phone_in(phone_host_at(dirfd, name, phone_buf, sizeof(phone_buf)))) return 0;
     int fixed = give_dir_owner_rights(dirfd, name);
     if (!fixed) errno = saved;
     return fixed;
@@ -349,10 +352,12 @@ int open(const char *pathname, int flags, ...) {
         va_end(args);
         int fd = orig_open(target, flags, mode);
         if (fd < 0 && (flags & O_CREAT) && refused_in_repaired_dir(AT_FDCWD, target)) fd = orig_open(target, flags, mode);
+        if (fd < 0) { int bridged = phone_open(AT_FDCWD, target, flags, errno); if (bridged != -2) fd = bridged; }
         forget_proc_root_fd(fd);
         return fd;
     }
     int fd = open_or_reopen_memfd(orig_open(target, flags), pathname, flags);
+    if (fd < 0) { int bridged = phone_open(AT_FDCWD, target, flags, errno); if (bridged != -2) return bridged; }
     remember_proc_root_fd(fd, pathname);
     return fd;
 }
@@ -388,10 +393,13 @@ int openat(int dirfd, const char *pathname, int flags, ...) {
         va_end(args);
         int fd = orig_openat(dirfd, target, flags, mode);
         if (fd < 0 && (flags & O_CREAT) && refused_in_repaired_dir(dirfd, target)) fd = orig_openat(dirfd, target, flags, mode);
+        if (fd < 0) { int bridged = phone_open(dirfd, target, flags, errno); if (bridged != -2) fd = bridged; }
         forget_proc_root_fd(fd);
         return fd;
     }
+    if (target && target[0] != '/' && g_phone_base_len) phone_prepare_at(dirfd, target);
     int fd = open_or_reopen_memfd(orig_openat(dirfd, target, flags), (pathname && pathname[0] == '/') ? pathname : NULL, flags);
+    if (fd < 0) { int bridged = phone_open(dirfd, target, flags, errno); if (bridged != -2) return bridged; }
     remember_proc_root_fd(fd, pathname);
     return fd;
 }
@@ -557,7 +565,18 @@ FILE *fopen(const char *pathname, const char *mode) {
     }
     char buf[PATH_MAX];
     const char *target = rewrite_real_path_follow(pathname, buf, sizeof(buf));
-    return orig_fopen(target, mode);
+    FILE *f = orig_fopen(target, mode);
+    int flags = (!f && mode) ? phone_fopen_flags(mode) : -1;
+    if (flags >= 0) {
+        int fd = phone_open(AT_FDCWD, target, flags, errno);
+        if (fd >= 0) {
+            f = fdopen(fd, mode);
+            if (!f) { int e = errno; close(fd); errno = e; }
+        } else if (fd == -1) {
+            return NULL;
+        }
+    }
+    return f;
 }
 
 // Hook freopen
@@ -806,6 +825,7 @@ int fstatat(int dirfd, const char *pathname, struct stat *statbuf, int flags) {
     DDNATV_AT_LOOKUP(dirfd, pathname, 1);
     char buf[PATH_MAX];
     const char *target = (pathname && pathname[0] == '/') ? ((flags & AT_SYMLINK_NOFOLLOW) ? rewrite_path : rewrite_path_follow)(pathname, buf, sizeof(buf)) : pathname;
+    if (target && target[0] != '/' && g_phone_base_len) phone_prepare_at(dirfd, target);
     int ret = orig_fstatat ? orig_fstatat(dirfd, target, statbuf, flags) : -1;
     char alt[PATH_MAX];
     if (ret != 0 && errno == ENOENT && pathname && pathname[0] == '/') {
@@ -937,7 +957,21 @@ int statx(int dirfd, const char *pathname, int flags, unsigned int mask, struct 
     DDNATV_AT_REMAP(dirfd, pathname);
     char buf[PATH_MAX];
     const char *target = (pathname && pathname[0] == '/') ? ((flags & AT_SYMLINK_NOFOLLOW) ? rewrite_path : rewrite_path_follow)(pathname, buf, sizeof(buf)) : pathname;
+    if (target && target[0] != '/' && g_phone_base_len) phone_prepare_at(dirfd, target);
     int ret = orig_statx ? orig_statx(dirfd, target, flags, mask, statxbuf) : -1;
+    if (ret == 0 && statxbuf && (statxbuf->stx_mask & STATX_INO)) {
+        dev_t dev = makedev(statxbuf->stx_dev_major, statxbuf->stx_dev_minor);
+        ino_t ino = (ino_t)statxbuf->stx_ino;
+        phone_present_identity(&dev, &ino);
+        statxbuf->stx_dev_major = major(dev);
+        statxbuf->stx_dev_minor = minor(dev);
+        statxbuf->stx_ino = ino;
+    }
+    if (ret == 0 && statxbuf && (statxbuf->stx_mask & STATX_MODE)) {
+        mode_t m = statxbuf->stx_mode;
+        phone_present_mode(makedev(statxbuf->stx_dev_major, statxbuf->stx_dev_minor), &m);
+        statxbuf->stx_mode = (uint16_t)m;
+    }
     if (ret == 0 && statxbuf && hardlinks_maybe_any()) {
         const unsigned int needed = STATX_INO | STATX_NLINK | STATX_MTIME;
         struct statx full;

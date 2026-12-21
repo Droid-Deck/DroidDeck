@@ -188,13 +188,82 @@ private fun Measuring() {
 @Composable
 private fun SharedStorageGroup() {
     val ctx = LocalContext.current
-    var on by remember { mutableStateOf(SessionPrefs.mountSharedStorage(ctx)) }
-    SettingsGroup(stringResource(R.string.setup_runtime)) {
-        SettingsRow(stringResource(R.string.storage_shared_mount), stringResource(R.string.storage_shared_mount_hint)) {
-            ToggleSwitch(on, label = stringResource(R.string.storage_shared_mount), modifier = Modifier.testTag("setting-shared-storage")) {
-                SessionPrefs.setMountSharedStorage(ctx, it)
-                on = it
+    val pal = LocalPalette.current
+    var mode by remember { mutableStateOf(SessionPrefs.storageAccess(ctx)) }
+    var folders by remember { mutableStateOf(com.droiddeck.launcher.files.PhoneFolders.list(ctx)) }
+    var allFiles by remember { mutableStateOf(!com.droiddeck.launcher.files.AllFilesAccess.missing()) }
+    val lifecycle = androidx.lifecycle.compose.LocalLifecycleOwner.current.lifecycle
+    androidx.compose.runtime.DisposableEffect(lifecycle) {
+        val observer = androidx.lifecycle.LifecycleEventObserver { _, event ->
+            if (event == androidx.lifecycle.Lifecycle.Event.ON_RESUME) {
+                allFiles = !com.droiddeck.launcher.files.AllFilesAccess.missing()
+                folders = com.droiddeck.launcher.files.PhoneFolders.list(ctx)
             }
+        }
+        lifecycle.addObserver(observer)
+        onDispose { lifecycle.removeObserver(observer) }
+    }
+    val pickTree = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        if (!com.droiddeck.launcher.files.PhoneFolders.add(ctx, uri)) Toast.makeText(ctx, R.string.storage_folder_unsupported, Toast.LENGTH_LONG).show()
+        folders = com.droiddeck.launcher.files.PhoneFolders.list(ctx)
+    }
+    fun pick(next: String) {
+        SessionPrefs.setStorageAccess(ctx, next)
+        mode = next
+    }
+    SettingsGroup(stringResource(R.string.storage_shared_mount)) {
+        Column(verticalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 10.dp)) {
+            Text(stringResource(R.string.storage_access_title), style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.onSurface)
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth().testTag("setting-shared-storage")) {
+                TabChip(stringResource(R.string.storage_access_none), mode == SessionPrefs.STORAGE_NONE, Modifier.weight(1f)) { pick(SessionPrefs.STORAGE_NONE) }
+                TabChip(stringResource(R.string.storage_access_folders), mode == SessionPrefs.STORAGE_FOLDERS, Modifier.weight(1f)) { pick(SessionPrefs.STORAGE_FOLDERS) }
+                TabChip(stringResource(R.string.storage_access_all), mode == SessionPrefs.STORAGE_ALL, Modifier.weight(1f)) { pick(SessionPrefs.STORAGE_ALL) }
+            }
+            Text(stringResource(when (mode) {
+                SessionPrefs.STORAGE_NONE -> R.string.storage_access_none_hint
+                SessionPrefs.STORAGE_FOLDERS -> R.string.storage_access_folders_hint
+                else -> R.string.storage_access_all_hint
+            }), fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            if (mode == SessionPrefs.STORAGE_FOLDERS) {
+                for (folder in folders) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        modifier = Modifier.fillMaxWidth().background(pal.surfaceVariant, RoundedCornerShape(10.dp)).padding(horizontal = 14.dp, vertical = 10.dp)) {
+                        Icon(Icons.Outlined.Folder, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                        Column(Modifier.weight(1f)) {
+                            Text(folder.name, fontSize = 15.sp, color = MaterialTheme.colorScheme.onSurface)
+                            Text(folder.path, fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                        SecondaryButton(stringResource(R.string.storage_remove), compact = true) {
+                            com.droiddeck.launcher.files.PhoneFolders.remove(ctx, folder)
+                            folders = com.droiddeck.launcher.files.PhoneFolders.list(ctx)
+                        }
+                    }
+                }
+                SecondaryButton(stringResource(R.string.storage_phone_folder_add), compact = true, modifier = Modifier.testTag("setting-phone-folder-add")) { pickTree.launch(null) }
+            }
+            val needsOff = mode != SessionPrefs.STORAGE_ALL && allFiles && android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.R
+            val needsOn = mode == SessionPrefs.STORAGE_ALL && !allFiles
+            if (needsOff || needsOn) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    modifier = Modifier.fillMaxWidth().background(pal.warning.copy(alpha = 0.12f), RoundedCornerShape(10.dp))
+                        .border(1.dp, pal.warning.copy(alpha = 0.5f), RoundedCornerShape(10.dp)).padding(14.dp)) {
+                    Column(Modifier.weight(1f)) {
+                        Text(stringResource(if (needsOff) R.string.storage_access_not_enforced else R.string.storage_access_needs_all),
+                            fontSize = 15.sp, color = MaterialTheme.colorScheme.onSurface)
+                        Text(stringResource(if (needsOff) R.string.storage_access_not_enforced_hint else R.string.storage_access_needs_all_hint),
+                            fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                    SecondaryButton(stringResource(if (needsOff) R.string.storage_access_turn_off else R.string.storage_access_allow), compact = true,
+                        modifier = Modifier.testTag("setting-all-files-access")) { com.droiddeck.launcher.files.AllFilesAccess.open(ctx) }
+                }
+            }
+            Row(horizontalArrangement = Arrangement.SpaceBetween, modifier = Modifier.fillMaxWidth()) {
+                Text(stringResource(R.string.storage_access_android), fontSize = 14.sp, color = MaterialTheme.colorScheme.onSurface)
+                Text(stringResource(if (allFiles) R.string.storage_access_android_on else R.string.storage_access_android_off),
+                    fontSize = 14.sp, color = if (allFiles && mode != SessionPrefs.STORAGE_ALL) pal.warning else MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            Text(stringResource(R.string.storage_access_footer), fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
     }
 }

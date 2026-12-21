@@ -85,6 +85,9 @@ static char g_hostname[65];
 static char g_link_root[PATH_MAX];
 static size_t g_link_root_len = 0;
 static char g_mount_table[PATH_MAX] = "/proc/self/mountinfo";
+// A session that left the phone's shared storage out ("Phone storage in Linux" off) mounts nothing on
+// /root/Storage or /sdcard; Android's /storage and /sdcard then stay out of it too, as under proot.
+static int g_shared_storage_hidden = 0;
 
 static int ddnatv_bind_longer_first(const void *a, const void *b) {
     const struct ddnatv_bind *x = a, *y = b;
@@ -180,6 +183,9 @@ static void ddnatv_load_binds(const char *spec, const char *known) {
     free(copy);
     qsort(g_binds, (size_t)g_nbinds, sizeof(g_binds[0]), ddnatv_bind_longer_first);
     g_binds_raw = raw;
+    g_shared_storage_hidden = 1;
+    for (int i = 0; i < g_nbinds; i++)
+        if (strcmp(g_binds[i].dst, "/root/Storage") == 0 || strcmp(g_binds[i].dst, "/sdcard") == 0) g_shared_storage_hidden = 0;
 }
 
 // Appends s[0..len) to out[0..used) and NUL-terminates, truncating like snprintf.
@@ -254,8 +260,8 @@ static int is_android_host_path(const char *path) {
     case 'p': return is_path_prefix(path, "/proc", 5) || is_path_prefix(path, "/product", 8);
     case 's': return strcmp(path, "/sbin/su") == 0 || strcmp(path, "/su") == 0 ||
                      is_path_prefix(path, "/sys", 4) || is_path_prefix(path, "/system", 7) ||
-                     is_path_prefix(path, "/system_ext", 11) || is_path_prefix(path, "/sdcard", 7) ||
-                     is_path_prefix(path, "/storage", 8);
+                     is_path_prefix(path, "/system_ext", 11) ||
+                     (!g_shared_storage_hidden && (is_path_prefix(path, "/sdcard", 7) || is_path_prefix(path, "/storage", 8)));
     case 'v': return is_path_prefix(path, "/vendor", 7);
     default:  return 0;
     }

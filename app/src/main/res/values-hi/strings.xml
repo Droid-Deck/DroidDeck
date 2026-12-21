@@ -3462,7 +3462,6 @@
     <string name="storage_default_title">डिफ़ॉल्ट स्टोरेज</string>
     <string name="storage_default_hint">स्टोर से नए इंस्टॉल चुनी गई जगह पर जाते हैं। मौजूदा गेम जहां हैं वहीं रहते हैं। Steam लाइब्रेरी अपनी सेटिंग रखती हैं।</string>
     <string name="storage_shared_mount">Linux में फ़ोन स्टोरेज</string>
-    <string name="storage_shared_mount_hint">आपके फ़ोन का इंटरनल स्टोरेज /root/Storage पर माउंट करता है। बंद होने पर केवल वही गेम फ़ोल्डर माउंट होते हैं जो आपने उसमें से जोड़े हैं। SD कार्ड पर असर नहीं पड़ता। अगले सत्र से लागू होता है।</string>
     <string name="storage_proton_card">Proton को SD कार्ड पर रखें</string>
     <string name="storage_proton_card_hint">DroidDeck-Proton की Windows फ़ाइलों को कार्ड पर ले जाता है, प्रति संस्करण लगभग 1.7 GB। गेम कुछ सेकंड धीरे शुरू होते हैं और कार्ड लगा होना ज़रूरी है।</string>
     <string name="storage_proton_card_moving">Proton ले जाया जा रहा है… %1$d%%</string>

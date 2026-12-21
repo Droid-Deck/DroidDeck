@@ -3462,7 +3462,6 @@
     <string name="storage_default_title">Oletustallennustila</string>
     <string name="storage_default_hint">Uudet kauppa-asennukset menevät valittuun sijaintiin. Nykyiset pelit pysyvät paikoillaan. Steam-kirjastoilla on oma asetuksensa.</string>
     <string name="storage_shared_mount">Puhelimen tallennustila Linuxissa</string>
-    <string name="storage_shared_mount_hint">Liittää puhelimen sisäisen tallennustilan polkuun /root/Storage. Kun pois päältä, liitetään vain sieltä lisäämäsi pelikansiot. SD-kortit eivät muutu. Tulee voimaan seuraavassa istunnossa.</string>
     <string name="storage_proton_card">Pidä Proton SD-kortilla</string>
     <string name="storage_proton_card_hint">Siirtää DroidDeck-Protonin Windows-tiedostot kortille, noin 1,7 Gt per versio. Pelit käynnistyvät muutaman sekunnin hitaammin ja vaativat kortin paikallaan.</string>
     <string name="storage_proton_card_moving">Siirretään Protonia… %1$d%%</string>

@@ -3525,7 +3525,6 @@
     <string name="storage_default_title">Хранилище по умолчанию</string>
     <string name="storage_default_hint">Новые установки из магазинов попадают в выбранное место. Установленные игры остаются на месте. У библиотек Steam своя настройка.</string>
     <string name="storage_shared_mount">Память телефона в Linux</string>
-    <string name="storage_shared_mount_hint">Подключает внутреннюю память телефона в /root/Storage. Если выключено, подключаются только добавленные из неё папки с играми. На SD-карты не влияет. Применяется со следующего сеанса.</string>
     <string name="storage_proton_card">Хранить Proton на SD-карте</string>
     <string name="storage_proton_card_hint">Переносит файлы Windows из DroidDeck-Proton на карту, примерно 1,7 ГБ на версию. Игры запускаются на несколько секунд медленнее и требуют, чтобы карта была вставлена.</string>
     <string name="storage_proton_card_moving">Перенос Proton… %1$d%%</string>

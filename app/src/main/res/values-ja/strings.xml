@@ -3432,7 +3432,6 @@
     <string name="storage_default_title">デフォルトのストレージ</string>
     <string name="storage_default_hint">ストアからの新しいインストールは選択した場所に保存されます。既存のゲームはそのままです。Steamライブラリは独自の設定を使用します。</string>
     <string name="storage_shared_mount">Linux でのスマホのストレージ</string>
-    <string name="storage_shared_mount_hint">スマホの内部ストレージを /root/Storage にマウントします。オフにすると、そこから追加したゲームフォルダーだけがマウントされます。SD カードには影響しません。次のセッションから適用されます。</string>
     <string name="storage_proton_card">Proton を SD カードに置く</string>
     <string name="storage_proton_card_hint">DroidDeck-Proton の Windows 用ファイルを、バージョンあたり約 1.7 GB でカードへ移動します。ゲームの起動が数秒遅くなり、カードの挿入が必要になります。</string>
     <string name="storage_proton_card_moving">Proton を移動中… %1$d%%</string>

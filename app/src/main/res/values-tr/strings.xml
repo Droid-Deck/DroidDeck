@@ -3462,7 +3462,6 @@
     <string name="storage_default_title">Varsayılan depolama</string>
     <string name="storage_default_hint">Yeni mağaza yüklemeleri seçilen konuma gider. Mevcut oyunlar yerinde kalır. Steam kütüphaneleri kendi ayarlarını korur.</string>
     <string name="storage_shared_mount">Linux\'ta telefon depolaması</string>
-    <string name="storage_shared_mount_hint">Telefonunuzun dahili depolamasını /root/Storage konumuna bağlar. Kapalıyken yalnızca oradan eklediğiniz oyun klasörleri bağlanır. SD kartlar etkilenmez. Sonraki oturumda uygulanır.</string>
     <string name="storage_proton_card">Proton\'u SD kartta tut</string>
     <string name="storage_proton_card_hint">DroidDeck-Proton\'un Windows dosyalarını karta taşır, sürüm başına yaklaşık 1,7 GB. Oyunlar birkaç saniye daha yavaş başlar ve kartın takılı olmasını gerektirir.</string>
     <string name="storage_proton_card_moving">Proton taşınıyor… %1$d%%</string>

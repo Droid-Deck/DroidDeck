@@ -3492,7 +3492,6 @@
     <string name="storage_default_title">Archiviazione predefinita</string>
     <string name="storage_default_hint">Le nuove installazioni dai negozi vanno nella posizione selezionata. I giochi esistenti restano dove sono. Le librerie di Steam mantengono la propria impostazione.</string>
     <string name="storage_shared_mount">Memoria del telefono in Linux</string>
-    <string name="storage_shared_mount_hint">Monta la memoria interna del telefono in /root/Storage. Se disattivato, vengono montate solo le cartelle dei giochi che hai aggiunto da lì. Le schede SD non sono interessate. Si applica dalla prossima sessione.</string>
     <string name="storage_proton_card">Mantieni Proton sulla scheda SD</string>
     <string name="storage_proton_card_hint">Sposta i file Windows di DroidDeck-Proton sulla scheda, circa 1,7 GB per versione. I giochi si avviano alcuni secondi più lentamente e richiedono che la scheda sia inserita.</string>
     <string name="storage_proton_card_moving">Spostamento di Proton… %1$d%%</string>

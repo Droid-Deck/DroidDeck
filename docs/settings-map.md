@@ -72,7 +72,7 @@ Links of the form `droiddeck://settings/<section>` open a Settings section direc
 | Setting | Where | Also matches |
 | --- | --- | --- |
 | Storage | Tabs › Storage | sd card, space, uninstall, disk |
-| Phone storage in Linux | Tabs › Storage | sdcard, mount, privacy, files |
+| Phone storage | Tabs › Storage | sdcard, mount, privacy, files, folders, all files access, permission |
 | Syncthing | Tabs › Syncthing | syncthing, saves |
 | Decky | Tabs › Decky | plugins, plugin store, homebrew, loader |
 | Companions | Tabs › Companions | dual screen, bottom screen, companion, ddcompanion, mods |

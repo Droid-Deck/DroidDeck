@@ -3506,7 +3506,6 @@
     <string name="storage_default_title">Armazenamento predefinido</string>
     <string name="storage_default_hint">As novas instalações das lojas vão para o local selecionado. Os jogos existentes ficam onde estão. As bibliotecas do Steam mantêm a sua própria definição.</string>
     <string name="storage_shared_mount">Armazenamento do telemóvel no Linux</string>
-    <string name="storage_shared_mount_hint">Monta o armazenamento interno do telemóvel em /root/Storage. Desativado, só são montadas as pastas de jogos que adicionou a partir dele. Os cartões SD não são afetados. Aplica-se na próxima sessão.</string>
     <string name="storage_proton_card">Manter o Proton no cartão SD</string>
     <string name="storage_proton_card_hint">Move os ficheiros Windows do DroidDeck-Proton para o cartão, cerca de 1,7 GB por versão. Os jogos arrancam uns segundos mais devagar e precisam de o cartão estar inserido.</string>
     <string name="storage_proton_card_moving">A mover o Proton… %1$d%%</string>

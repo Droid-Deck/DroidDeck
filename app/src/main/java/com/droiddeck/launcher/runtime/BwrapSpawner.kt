@@ -461,6 +461,7 @@ object BwrapSpawner {
             "DDNATV_REAL_EXE" to program.path,
             "DDNATV_BINDS" to plan.binds.joinToString("|") { "${it.host}:${it.guest}" },
             "DDNATV_HOSTNAME" to SessionPrefs.guestHostname(context),
+            "DDNATV_PHONE_BRIDGE" to NativeGuest.phoneBridge.orEmpty(),
             "LD_LIBRARY_PATH" to SANDBOX_LIB_DIRS.map(::host).filter { it.isDirectory }.joinToString(":") { it.path },
             "LD_PRELOAD" to hook.path,
         ).filterValues { it.isNotEmpty() }

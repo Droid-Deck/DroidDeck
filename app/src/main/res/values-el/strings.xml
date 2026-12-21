@@ -3462,7 +3462,6 @@
     <string name="storage_default_title">Προεπιλεγμένος αποθηκευτικός χώρος</string>
     <string name="storage_default_hint">Οι νέες εγκαταστάσεις από καταστήματα πηγαίνουν στην επιλεγμένη τοποθεσία. Τα υπάρχοντα παιχνίδια μένουν όπου είναι. Οι βιβλιοθήκες Steam διατηρούν τη δική τους ρύθμιση.</string>
     <string name="storage_shared_mount">Αποθηκευτικός χώρος τηλεφώνου στο Linux</string>
-    <string name="storage_shared_mount_hint">Προσαρτά τον εσωτερικό χώρο αποθήκευσης του τηλεφώνου σας στο /root/Storage. Όταν είναι απενεργοποιημένο, προσαρτώνται μόνο οι φάκελοι παιχνιδιών που προσθέσατε από αυτόν. Οι κάρτες SD δεν επηρεάζονται. Ισχύει από την επόμενη συνεδρία.</string>
     <string name="storage_proton_card">Διατήρηση του Proton στην κάρτα SD</string>
     <string name="storage_proton_card_hint">Μετακινεί τα αρχεία των Windows του DroidDeck-Proton στην κάρτα, περίπου 1,7 GB ανά έκδοση. Τα παιχνίδια ξεκινούν λίγα δευτερόλεπτα πιο αργά και χρειάζονται την κάρτα τοποθετημένη.</string>
     <string name="storage_proton_card_moving">Μετακίνηση του Proton… %1$d%%</string>

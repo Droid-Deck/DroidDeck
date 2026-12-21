@@ -171,6 +171,7 @@ static char **prepare_ddnatv_env(char *const envp[], const char *real_exe, const
     int has_binds_kernel = 0;
     int has_hostname = 0;
     int has_link_root = 0;
+    int has_phone_bridge = 0;
     int has_exec_loader = 0;
     int has_preload_list = 0;
     int has_worker = 0;
@@ -204,6 +205,7 @@ static char **prepare_ddnatv_env(char *const envp[], const char *real_exe, const
             else if (strncmp(e, "DDNATV_PRELOAD=", 15) == 0) has_preload_list = 1;
             else if (strncmp(e, "DDNATV_HOSTNAME=", 16) == 0) has_hostname = 1;
             else if (strncmp(e, "DDNATV_LINK_ROOT=", 17) == 0) has_link_root = 1;
+            else if (strncmp(e, "DDNATV_PHONE_BRIDGE=", 20) == 0) has_phone_bridge = 1;
             else if (strncmp(e, "DDNATV_EXEC=", 12) == 0) has_exec_loader = 1;
             else if (strncmp(e, "DDNATV_BECOME=", 14) == 0) become = e + 14;
             else if (strncmp(e, "DDH_WORKER_PID=", 15) == 0) has_worker = 1;
@@ -224,7 +226,7 @@ static char **prepare_ddnatv_env(char *const envp[], const char *real_exe, const
         return NULL;
     }
     const char *host_preload = lse_emu_disabled ? (filtered_host_chain ? filtered_host_chain : "") : g_preload_host;
-    char **new_env = calloc(count + 27, sizeof(char *));
+    char **new_env = calloc(count + 28, sizeof(char *));
     int dst = 0;
     // The user the program runs as (hardlinks.c): this process's, whatever the environment it passes
     // says, unless DDNATV_BECOME asks for one, or the program is set-user-ID root's (the app's files
@@ -376,6 +378,15 @@ static char **prepare_ddnatv_env(char *const envp[], const char *real_exe, const
         if (str) {
             memcpy(str, "DDNATV_LINK_ROOT=", 17);
             memcpy(str + 17, g_link_root, g_link_root_len + 1);
+            new_env[dst++] = str;
+        }
+    }
+    if (!has_phone_bridge && g_phone_env[0]) {
+        const char *given = g_phone_env;
+        size_t len = 20 + (given ? strlen(given) : 0) + 1;
+        char *str = given ? malloc(len) : NULL;
+        if (str) {
+            snprintf(str, len, "DDNATV_PHONE_BRIDGE=%s", given);
             new_env[dst++] = str;
         }
     }

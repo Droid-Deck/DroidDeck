@@ -3432,7 +3432,6 @@
     <string name="storage_default_title">기본 저장소</string>
     <string name="storage_default_hint">새 스토어 설치는 선택한 위치에 저장됩니다. 기존 게임은 그대로 유지됩니다. Steam 라이브러리는 자체 설정을 따릅니다.</string>
     <string name="storage_shared_mount">Linux에서 휴대폰 저장소</string>
-    <string name="storage_shared_mount_hint">휴대폰 내부 저장소를 /root/Storage에 마운트합니다. 끄면 그곳에서 추가한 게임 폴더만 마운트됩니다. SD 카드에는 영향이 없습니다. 다음 세션부터 적용됩니다.</string>
     <string name="storage_proton_card">Proton을 SD 카드에 유지</string>
     <string name="storage_proton_card_hint">DroidDeck-Proton의 Windows 파일을 카드로 옮깁니다. 버전당 약 1.7 GB입니다. 게임 시작이 몇 초 느려지며 카드가 꽂혀 있어야 합니다.</string>
     <string name="storage_proton_card_moving">Proton 이동 중… %1$d%%</string>

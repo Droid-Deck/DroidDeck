@@ -1255,9 +1255,22 @@ object SessionPrefs {
 
     fun gameThreadHints(context: Context): Boolean = prefs(context).getBoolean("gameThreadHints", true)
 
+    const val STORAGE_NONE = "none"
+    const val STORAGE_FOLDERS = "folders"
+    const val STORAGE_ALL = "all"
+
+    /** What of the phone's shared storage Linux sees: [STORAGE_NONE], [STORAGE_FOLDERS] or [STORAGE_ALL]. */
+    fun storageAccess(context: Context): String = prefs(context).getString("storageAccess", null)
+        ?.takeIf { it == STORAGE_NONE || it == STORAGE_FOLDERS || it == STORAGE_ALL }
+        ?: if (prefs(context).getBoolean("mountSharedStorage", true)) STORAGE_ALL else STORAGE_NONE
+
+    fun setStorageAccess(context: Context, mode: String) {
+        prefs(context).edit().putString("storageAccess", mode).putBoolean("mountSharedStorage", mode == STORAGE_ALL).apply()
+    }
+
     /** Whether the phone's shared storage (/sdcard) is mounted into the Linux container. */
     @JvmStatic
-    fun mountSharedStorage(context: Context): Boolean = prefs(context).getBoolean("mountSharedStorage", true)
+    fun mountSharedStorage(context: Context): Boolean = storageAccess(context) == STORAGE_ALL
 
     fun protonOnCard(context: Context): Boolean = prefs(context).getBoolean("protonOnCard", false)
 
@@ -1266,7 +1279,7 @@ object SessionPrefs {
     }
 
     fun setMountSharedStorage(context: Context, on: Boolean) {
-        prefs(context).edit().putBoolean("mountSharedStorage", on).apply()
+        setStorageAccess(context, if (on) STORAGE_ALL else STORAGE_NONE)
     }
 
     /** The session's long-lived programs run in worker processes Android does not count (GuestWorkers). */

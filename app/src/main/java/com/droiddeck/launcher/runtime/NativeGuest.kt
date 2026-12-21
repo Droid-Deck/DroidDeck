@@ -124,6 +124,9 @@ object NativeGuest {
 
     private fun hostProgram(root: File, program: String): File = File(root, program.removePrefix("/"))
 
+    /** DDNATV_PHONE_BRIDGE of the running session's chosen phone folders, if it has any. */
+    @Volatile var phoneBridge: String? = null
+
     /** The environment of the session process: the hook's root, the mounts proot used to make, the preload list. */
     fun sessionEnvironment(
         root: File, binds: List<String>, program: String, hostname: String? = null, lseEmu: String? = null,
@@ -138,6 +141,7 @@ object NativeGuest {
             "DDNATV_BINDS" to binds.joinToString("|") { if (it.contains(':')) it else "$it:$it" },
             "DDNATV_PRELOAD" to preload.joinToString(":"),
             "LSE_EMU" to lse.orEmpty(),
+            "DDNATV_PHONE_BRIDGE" to phoneBridge.orEmpty(),
             "LD_PRELOAD" to (preload.map { File(root, it.removePrefix("/")).path } + hook(root).path).joinToString(":"),
         ).filterValues { it.isNotEmpty() }
     }

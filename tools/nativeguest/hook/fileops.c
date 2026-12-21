@@ -61,6 +61,7 @@ int chmod(const char *pathname, mode_t mode) {
     if (!orig_chmod) return -1;
     char buf[PATH_MAX];
     const char *target = rewrite_path_follow(pathname, buf, sizeof(buf));
+    if (phone_in(target)) return 0;
     int ret = orig_chmod(target, mode);
     if (ret != 0 && ((mode & 06000) != 0 || errno == EPERM || errno == EACCES || errno == ENOSYS)) {
         ret = orig_chmod(target, mode & 01777);
@@ -96,6 +97,8 @@ int fchmodat(int dirfd, const char *pathname, mode_t mode, int flags) {
     DDNATV_AT_REMAP(dirfd, pathname);
     char buf[PATH_MAX];
     const char *target = (pathname && pathname[0] == '/') ? rewrite_path(pathname, buf, sizeof(buf)) : pathname;
+    char phone_buf[PATH_MAX];
+    if (g_phone_base_len && phone_in(phone_host_at(dirfd, target, phone_buf, sizeof(phone_buf)))) return 0;
     int ret = orig_fchmodat(dirfd, target, mode, flags);
     if (ret != 0 && ((mode & 06000) != 0 || errno == EPERM || errno == EACCES || errno == ENOSYS)) {
         ret = orig_fchmodat(dirfd, target, mode & 01777, flags);
@@ -123,6 +126,7 @@ int unlink(const char *pathname) {
         hardlinked = lookup_emulated_hardlink_at(AT_FDCWD, target, &hl_dev, &hl_ino);
         ret = orig_unlink(target);
     }
+    if (ret != 0) { int bridged = phone_change("UNLINK", AT_FDCWD, target, errno); if (bridged != -2) return bridged; }
     if (ret == 0 && hardlinked) unregister_emulated_hardlink(hl_dev, hl_ino);
     return ret;
 }
@@ -146,6 +150,10 @@ int unlinkat(int dirfd, const char *pathname, int flags) {
         hardlinked = target ? lookup_emulated_hardlink_at(dirfd, target, &hl_dev, &hl_ino) : 0;
         ret = orig_unlinkat(dirfd, target, flags);
     }
+    if (ret != 0) {
+        int bridged = phone_change((flags & AT_REMOVEDIR) ? "RMDIR" : "UNLINK", dirfd, target, errno);
+        if (bridged != -2) return bridged;
+    }
     if (ret == 0 && hardlinked) unregister_emulated_hardlink(hl_dev, hl_ino);
     return ret;
 }
@@ -158,6 +166,7 @@ int rmdir(const char *pathname) {
     const char *target = rewrite_path(pathname, buf, sizeof(buf));
     int ret = orig_rmdir(target);
     if (ret != 0 && refused_in_repaired_dir(AT_FDCWD, target)) ret = orig_rmdir(target);
+    if (ret != 0) { int bridged = phone_change("RMDIR", AT_FDCWD, target, errno); if (bridged != -2) return bridged; }
     return ret;
 }
 
@@ -285,6 +294,7 @@ int mkdir(const char *pathname, mode_t mode) {
     const char *target = rewrite_path(pathname, buf, sizeof(buf));
     int ret = orig_mkdir(target, mode | NEW_DIR_OWNER_RIGHTS);
     if (ret != 0 && refused_in_repaired_dir(AT_FDCWD, target)) ret = orig_mkdir(target, mode | NEW_DIR_OWNER_RIGHTS);
+    if (ret != 0) { int bridged = phone_change("MKDIR", AT_FDCWD, target, errno); if (bridged != -2) return bridged; }
     return ret;
 }
 
@@ -297,6 +307,7 @@ int mkdirat(int dirfd, const char *pathname, mode_t mode) {
     const char *target = (pathname && pathname[0] == '/') ? rewrite_path(pathname, buf, sizeof(buf)) : pathname;
     int ret = orig_mkdirat(dirfd, target, mode | NEW_DIR_OWNER_RIGHTS);
     if (ret != 0 && refused_in_repaired_dir(dirfd, target)) ret = orig_mkdirat(dirfd, target, mode | NEW_DIR_OWNER_RIGHTS);
+    if (ret != 0) { int bridged = phone_change("MKDIR", dirfd, target, errno); if (bridged != -2) return bridged; }
     return ret;
 }
 
@@ -369,6 +380,7 @@ int rename(const char *oldpath, const char *newpath) {
             ret = orig_rename(target_old, target_new);
         }
     }
+    if (ret != 0) { int bridged = phone_rename(AT_FDCWD, target_old, AT_FDCWD, target_new, 0, errno); if (bridged != -2) return bridged; }
     if (ret == 0 && hardlinked) unregister_emulated_hardlink(hl_dev, hl_ino);
     return ret;
 }
@@ -397,6 +409,7 @@ int renameat(int olddirfd, const char *oldpath, int newdirfd, const char *newpat
             ret = orig_renameat(olddirfd, target_old, newdirfd, target_new);
         }
     }
+    if (ret != 0) { int bridged = phone_rename(olddirfd, target_old, newdirfd, target_new, 0, errno); if (bridged != -2) return bridged; }
     if (ret == 0 && hardlinked) unregister_emulated_hardlink(hl_dev, hl_ino);
     return ret;
 }
@@ -429,6 +442,7 @@ int renameat2(int olddirfd, const char *oldpath, int newdirfd, const char *newpa
             ret = orig_renameat2(olddirfd, target_old, newdirfd, target_new, flags);
         }
     }
+    if (ret != 0) { int bridged = phone_rename(olddirfd, target_old, newdirfd, target_new, flags, errno); if (bridged != -2) return bridged; }
     if (ret == 0 && hardlinked) unregister_emulated_hardlink(hl_dev, hl_ino);
     return ret;
 }
@@ -673,6 +687,7 @@ int utime(const char *filename, const struct utimbuf *times) {
     if (!orig_utime) orig_utime = (int (*)(const char *, const struct utimbuf *))dlsym(RTLD_NEXT, "utime");
     char buf[PATH_MAX];
     const char *target = rewrite_path_follow(filename, buf, sizeof(buf));
+    if (phone_in(target)) return 0;
     return orig_utime ? orig_utime(target, times) : -1;
 }
 
@@ -681,6 +696,7 @@ int utimes(const char *filename, const struct timeval times[2]) {
     if (!orig_utimes) orig_utimes = (int (*)(const char *, const struct timeval[2]))dlsym(RTLD_NEXT, "utimes");
     char buf[PATH_MAX];
     const char *target = rewrite_path_follow(filename, buf, sizeof(buf));
+    if (phone_in(target)) return 0;
     return orig_utimes ? orig_utimes(target, times) : -1;
 }
 
@@ -700,12 +716,29 @@ int futimesat(int dirfd, const char *pathname, const struct timeval times[2]) {
     return orig_futimesat ? orig_futimesat(dirfd, target, times) : -1;
 }
 
+// Android keeps the times of a chosen folder's files itself and refuses to set them: not an error
+// to report to cp -p and mv, which cannot do anything about it
+int futimens(int fd, const struct timespec times[2]) {
+    static int (*orig_futimens)(int, const struct timespec[2]) = NULL;
+    if (!orig_futimens) orig_futimens = (int (*)(int, const struct timespec[2]))dlsym(RTLD_NEXT, "futimens");
+    int ret = orig_futimens ? orig_futimens(fd, times) : -1;
+    if (ret != 0 && (errno == EACCES || errno == EPERM) && phone_bridged_fd(fd)) return 0;
+    return ret;
+}
+
 int utimensat(int dirfd, const char *pathname, const struct timespec times[2], int flags) {
     static int (*orig_utimensat)(int, const char *, const struct timespec[2], int) = NULL;
     if (!orig_utimensat) orig_utimensat = (int (*)(int, const char *, const struct timespec[2], int))dlsym(RTLD_NEXT, "utimensat");
+    if (!pathname) {
+        int ret = orig_utimensat ? orig_utimensat(dirfd, NULL, times, flags) : -1;
+        if (ret != 0 && (errno == EACCES || errno == EPERM) && phone_bridged_fd(dirfd)) return 0;
+        return ret;
+    }
     DDNATV_AT_REMAP(dirfd, pathname);
     char buf[PATH_MAX];
     const char *target = (pathname && pathname[0] == '/') ? rewrite_path(pathname, buf, sizeof(buf)) : pathname;
+    char phone_buf[PATH_MAX];
+    if (g_phone_base_len && target && phone_in(phone_host_at(dirfd, target, phone_buf, sizeof(phone_buf)))) return 0;
     return orig_utimensat ? orig_utimensat(dirfd, target, times, flags) : -1;
 }
 
@@ -715,7 +748,9 @@ int truncate(const char *path, off_t length) {
     if (!orig_truncate) orig_truncate = (int (*)(const char *, off_t))dlsym(RTLD_NEXT, "truncate");
     char buf[PATH_MAX];
     const char *target = rewrite_path_follow(path, buf, sizeof(buf));
-    return orig_truncate(target, length);
+    int ret = orig_truncate(target, length);
+    if (ret != 0) { int bridged = phone_truncate(target, length, errno); if (bridged != -2) return bridged; }
+    return ret;
 }
 
 // Hook statfs / statfs64 / statvfs / statvfs64
