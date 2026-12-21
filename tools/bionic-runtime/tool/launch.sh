@@ -298,11 +298,12 @@ drive_z() {
   rm -f "$z" && ln -s / "$z" && echo "$(date +%H:%M:%S) drive z: -> / (was ${old:-missing})"
 }
 
+is_wineserver() { [ "$(tr '\0' '\n' < "$1/cmdline" 2>/dev/null | sed -n '2p')" = "$F/bin/wineserver" ]; }
+
 prefix_busy() { # a program of this prefix is running (an idle wineserver alone is not busy)
   for p in /proc/[0-9]*; do
     [ "$p" -ef /proc/self ] && continue
-    c=; read -r c < "$p/comm" 2>/dev/null
-    [ "$c" = wineserver ] && continue
+    is_wineserver "$p" && continue
     tr '\0' '\n' 2>/dev/null < "$p/environ" | grep -qxF "WINEPREFIX=$COMPAT/pfx" && return 0
   done
   return 1
@@ -445,6 +446,7 @@ programs_left() { # a program of this prefix is still running, apart from Wine's
     q=${p#/proc/}
     [ -O "$p" ] || continue
     [ "$q" = "$$" ] || [ "$q" = "${GT:-x}" ] && continue
+    is_wineserver "$p" && continue
     c=; read -r c < "$p/comm" 2>/dev/null
     exe=$(readlink "$p/exe" 2>/dev/null)
     case "$c:$exe" in
