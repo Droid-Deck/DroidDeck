@@ -103,8 +103,9 @@ class AptRememberTest(unittest.TestCase):
         calls = self.restore("vlc\nlibreoffice-calc\nlibreoffice-writer\nlibreoffice-draw\n",
                              approved="vlc\nlibreoffice-calc\nlibreoffice-impress\n",
                              pending="libreoffice-writer\n")
-        self.assertEqual(["update", "install -y vlc libreoffice-draw",
-                          "install -y --no-remove --no-upgrade --no-install-recommends libreoffice-calc libreoffice-writer"], calls)
+        self.assertEqual(["update",
+                          "install -y --no-remove --no-upgrade --no-install-recommends libreoffice-calc libreoffice-writer",
+                          "install -y vlc libreoffice-draw"], calls)
         self.assertEqual("new", (self.state / "restored").read_text().strip())
 
     def test_restore_of_manually_installed_office_is_unchanged(self):
@@ -122,12 +123,15 @@ class AptRememberTest(unittest.TestCase):
         # Invoke the real remember hook after reading wanted, before the second read under sudo.
         commands = self.restore("old-app\nlibreoffice-calc\n", approved="libreoffice-calc\n", fail=True,
                                 before_restore=f'unset DROIDDECK_APT_RESTORING; bash "{self.script}"')
-        self.assertIn("install -y old-app", commands)
+        self.assertNotIn("install -y old-app", commands)
         self.assertIn("libreoffice-calc", commands[-1])
         self.assertEqual("old-app\nlibreoffice-calc\n", (self.state / "packages.txt").read_text())
         self.assertEqual("new", (self.state / "attempted").read_text().strip())
         self.run_remember()
         self.assertEqual("vlc\n", (self.state / "packages.txt").read_text())
+        backup, = self.state.glob("failed-restore.*")
+        self.assertEqual("old-app\nlibreoffice-calc\n", (backup / "packages.txt").read_text())
+        self.assertEqual("libreoffice-calc\n", (backup / "office.packages").read_text())
 
     def test_repeated_start_cannot_release_a_running_last_retry(self):
         self.state.mkdir()
@@ -138,6 +142,8 @@ class AptRememberTest(unittest.TestCase):
             self.assertFalse((self.state / "attempted").exists())
         self.assertEqual([], self.restore("vlc\n"))
         self.assertEqual("new", (self.state / "attempted").read_text().strip())
+        backup, = self.state.glob("failed-restore.*")
+        self.assertEqual("vlc\n", (backup / "packages.txt").read_text())
 
 
 if __name__ == "__main__":

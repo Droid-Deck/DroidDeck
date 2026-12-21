@@ -88,9 +88,25 @@ class DesktopOfficeTest(unittest.TestCase):
         self.assertEqual("custom", self.entry.read_text())
         self.entry.unlink()
         with patch.object(os, "link", side_effect=PermissionError()), \
-                patch.object(os, "fsync", side_effect=[None, OSError("disk full")]), self.assertRaises(OSError):
+                patch.dict(self.ns, rename_new=unittest.mock.Mock(side_effect=OSError("disk full"))), \
+                self.assertRaises(OSError):
             self.ns["refresh"]()
         self.assertEqual([], list(self.entry.parent.iterdir()))
+
+    def test_missing_language_after_runtime_upgrade_restores_the_setup_action(self):
+        selected = [*self.ns["PACKAGES"], "libreoffice-l10n-zh-cn"]
+        (self.state / 'office.packages').write_text('\n'.join(selected))
+        ns = runpy.run_path(str(SCRIPT))['installed'].__globals__
+        ns.update(STATE=self.state, APT=self.apt, available=lambda: True)
+        missing = ''.join(name + '\tinstalled\n' for name in selected[:-1])
+        with patch.object(Path, 'is_file', return_value=True), patch.object(subprocess, 'run') as query:
+            query.return_value = subprocess.CompletedProcess([], 0, stdout=missing)
+            ns['refresh']()
+            self.assertTrue(self.entry.exists())
+            self.assertIn(selected[-1], query.call_args.args[0])
+            query.return_value.stdout += selected[-1] + '\tinstalled\n'
+            ns['refresh']()
+            self.assertFalse(self.entry.exists())
 
     def test_user_file_created_during_publication_wins(self):
         link = os.link

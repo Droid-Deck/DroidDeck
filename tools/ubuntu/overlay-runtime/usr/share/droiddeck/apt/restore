@@ -10,11 +10,21 @@ flock -n 9 || exit 0
 [ "$(cat "$state/restored" 2>/dev/null)" = "$runtime" ] && exit 0
 [ "$(cat "$state/attempted" 2>/dev/null)" = "$runtime" ] && exit 0
 tries=$(cat "$state/tries" 2>/dev/null)
+exhausted() {
+  # A later APT operation can now replace the live inventory. Preserve the inputs for manual recovery.
+  local recovery part
+  recovery=$(mktemp -d "$state/failed-restore.XXXXXXXX") || return 1
+  for part in packages.txt sources keyrings office.packages office.pending restored; do
+    [ ! -e "$state/$part" ] || cp -a "$state/$part" "$recovery/" || return 1
+  done
+  printf 'Restore inputs saved to %s\n' "$recovery" >> "$log"
+  echo "$runtime" > "$state/attempted"
+}
 count=0
 [ "${tries% *}" = "$runtime" ] && count=${tries##* }
 # A killed last attempt still counts, but never release the snapshot during replay.
 if [ "$count" -ge 3 ]; then
-  echo "$runtime" > "$state/attempted"
+  exhausted || exit 1
   exit 0
 fi
 count=$((count + 1))
@@ -58,10 +68,11 @@ for p in "${wanted[@]}"; do
     found+=("$p")
   fi
 done
-if [ ${#found[@]} -gt 0 ]; then DEBIAN_FRONTEND=noninteractive apt-get install -y "${found[@]}" || exit 1; fi
+# Resolve Office first so the generic transaction cannot pull it in with recommendations.
 if [ ${#office[@]} -gt 0 ]; then
   DEBIAN_FRONTEND=noninteractive apt-get install -y --no-remove --no-upgrade --no-install-recommends "${office[@]}" || exit 1
 fi
+if [ ${#found[@]} -gt 0 ]; then DEBIAN_FRONTEND=noninteractive apt-get install -y "${found[@]}" || exit 1; fi
 if [ ${#unknown[@]} -gt 0 ]; then
   printf 'not in any source: %s\n' "${unknown[*]}"
   exit 1
@@ -72,7 +83,7 @@ if [ "$ok" = 1 ]; then
   echo "$runtime" > "$state/restored"
   notify "$(droiddeck-text desktop_restore_done_title)" "$(droiddeck-text desktop_restore_done_body)"
 else
-  [ "$count" -ge 3 ] && echo "$runtime" > "$state/attempted"
-  [ ${#wanted[@]} -eq 0 ] || printf 'sudo apt install %s\n' "${wanted[*]}" >> "$log"
+  if [ "$count" -ge 3 ]; then exhausted || exit 1; fi
+  printf 'Restore failed for %d requested packages.\n' "${#wanted[@]}" >> "$log"
   notify "$(droiddeck-text desktop_restore_failed_title)" "$(droiddeck-text desktop_restore_failed_body)"
 fi

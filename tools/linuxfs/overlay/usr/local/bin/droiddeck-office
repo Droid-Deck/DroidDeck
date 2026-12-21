@@ -50,8 +50,11 @@ def installed():
         return False
     # The generic X11 backend can trigger a Remote Control prompt when committing Android IME text.
     program = Path("/usr/lib/libreoffice/program")
-    return (all((Path("/usr/bin") / cmd).is_file() for cmd in ("lowriter", "localc", "loimpress"))
-            and (program / "libvclplug_kf6lo.so").is_file())
+    if not (all((Path("/usr/bin") / cmd).is_file() for cmd in ("lowriter", "localc", "loimpress"))
+            and (program / "libvclplug_kf6lo.so").is_file()):
+        return False
+    selected = contents(STATE / "office.packages").splitlines()
+    return not selected or configured(selected)
 
 
 def available():
@@ -64,22 +67,15 @@ def entry_path():
     return Path(data) / "applications/droiddeck-office.desktop"
 
 
-def write_entry(path, text):
-    # Some Android app-data mounts reject hard links even within a directory.
-    stream = path.open("x", encoding="utf-8")
-    created = os.fstat(stream.fileno())
-    try:
-        with stream:
-            stream.write(text)
-            stream.flush()
-            os.fsync(stream.fileno())
-    except BaseException:
-        try:
-            if os.path.samestat(created, path.lstat()):
-                path.unlink()
-        except FileNotFoundError:
-            pass
-        raise
+def rename_new(temporary, path):
+    # Android can deny hard links. Never expose a partial launcher or replace a user's file.
+    import ctypes
+    rename = ctypes.CDLL(None, use_errno=True).renameat2
+    rename.argtypes = [ctypes.c_int, ctypes.c_char_p, ctypes.c_int, ctypes.c_char_p, ctypes.c_uint]
+    at_fdcwd, noreplace = -100, 1
+    if rename(at_fdcwd, os.fsencode(temporary), at_fdcwd, os.fsencode(path), noreplace) != 0:
+        code = ctypes.get_errno()
+        raise OSError(code, os.strerror(code), str(path))
 
 
 def publish(path, text, replace=False):
@@ -99,7 +95,7 @@ def publish(path, text, replace=False):
                 if not isinstance(error, PermissionError) and error.errno not in (
                         errno.EOPNOTSUPP, errno.ENOSYS, errno.EXDEV, errno.EMLINK):
                     raise
-                write_entry(path, text)
+                rename_new(temporary, path)
     finally:
         temporary.unlink(missing_ok=True)
 
@@ -131,13 +127,18 @@ def language_pack(locale):
     return None
 
 
+def configured(selected):
+    if not all(name in PACKAGES or re.fullmatch(r"libreoffice-l10n-[a-z]{2,3}(-[a-z]{2})?", name) for name in selected):
+        return False
+    status = subprocess.run(["dpkg-query", "-W", "-f=${Package}\\t${db:Status-Status}\\n", *selected],
+                            stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True)
+    return status.returncode == 0 and set(status.stdout.splitlines()) == {name + "\tinstalled" for name in selected}
+
+
 def recorded(selected):
     manual = set(contents(STATE / "packages.txt").splitlines())
     system = set(contents(APT / "system-manual.txt").splitlines())
-    status = subprocess.run(["dpkg-query", "-W", "-f=${Package}\\t${db:Status-Status}\\n", *selected],
-                            stdout=subprocess.PIPE, text=True)
-    return (status.returncode == 0 and not restoring() and set(selected) <= (manual | system)
-            and set(status.stdout.splitlines()) == {name + "\tinstalled" for name in selected})
+    return not restoring() and set(selected) <= (manual | system) and configured(selected)
 
 
 def packages():
@@ -150,7 +151,7 @@ def packages():
         return 1
     STATE.mkdir(parents=True, exist_ok=True)
     pending = STATE / "office.pending"
-    old = contents(pending).splitlines()
+    old = (contents(pending) or contents(STATE / "office.packages")).splitlines()
     language = next((name for name in old if re.fullmatch(r"libreoffice-l10n-[a-z]{2,3}(-[a-z]{2})?", name)), None)
     language = language or language_pack(os.getenv("LANG", ""))
     selected = [*PACKAGES, *([language] if language else [])]
