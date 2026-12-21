@@ -64,6 +64,8 @@
     <string name="lsfg_npu_unavailable">Apps kan ikke bruge denne enheds NPU</string>
     <string name="lsfg_npu_dll">Denne version af Lossless Scaling virker ikke med NPU\'en</string>
     <string name="lsfg_npu_failed">NPU-motoren startede ikke</string>
+    <string name="lsfg_npu_lower_flow">Der er ikke nok hukommelse til at generere billeder med NPU’en. Prøv at sænke flowskalaen til %1$d %%. Det er muligt, at der stadig kræves lige så meget hukommelse.</string>
+    <string name="lsfg_npu_lower_resolution">Der er ikke nok hukommelse til at generere billeder med NPU’en. Prøv at sænke spillets opløsning.</string>
     <string name="lsfg_npu_hud_hold_title">HUD-fastholdelse (BacterIA)</string>
     <string name="lsfg_npu_hud_hold_hint">Beskytter statiske HUD-elementer mod forvrængning med den neurale BacterIA-model på NPU\'en.</string>
     <string name="lsfg_flow_scale">Flowskala %1$d%%</string>
@@ -647,6 +649,9 @@
     <string name="perf_gpuclock">Hold GPU’en på dens højeste clock</string>
     <string name="perf_menu_fan_off">Blæser slukket i DroidDecks menuer</string>
     <string name="perf_menu_fan_off_hint">Game Space kører blæseren, når DroidDeck er åben. Dette holder den slukket på startskærmen og i Steams menuer. Game Spaces blæserindstilling gælder igen, når et spil starter.</string>
+    <string name="perf_graphics_memory_limit">Grænse for grafikhukommelse</string>
+    <string name="perf_graphics_memory_limit_hint">Hvert spil i sessionen ser højst så meget videohukommelse, så spil, der tilpasser deres teksturer efter den, bruger mindre RAM. Spil kan stadig bruge mere, hvis de har brug for det. Gælder fra næste session.</string>
+    <string name="perf_graphics_memory_gb">%1$d GB</string>
     <string name="perf_fixes">Sessionsrettelser</string>
     <string name="perf_sysmem">Turnip: sysmem-rendering</string>
     <string name="perf_sysmem_hint">Gælder Steam-klienten og spil. Påkrævet på Adreno 710/720/722.</string>
@@ -2773,6 +2778,7 @@
     <string name="bnet_dl_failed">Blizzards downloader stoppede: %1$s</string>
     <string name="bnet_dl_stalled">Blizzards downloader holdt op med at gøre fremskridt.</string>
     <string name="bnet_dl_agent_error">Blizzard-fejl %1$s</string>
+    <string name="bnet_dl_folder_access">Blizzard kunne ikke få adgang til spilmappen (fejl 703). Kontrollér dens tilladelser, eller vælg en anden mappe.</string>
     <string name="bnet_update">Opdater</string>
     <string name="bnet_store">Blizzard-spil</string>
     <string name="stores_resume_install">Genoptag installation</string>

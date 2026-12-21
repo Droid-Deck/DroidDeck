@@ -64,6 +64,8 @@
     <string name="lsfg_npu_unavailable">Приложенията не могат да използват NPU на това устройство</string>
     <string name="lsfg_npu_dll">Тази версия на Lossless Scaling не работи с NPU</string>
     <string name="lsfg_npu_failed">Двигателят за NPU не стартира</string>
+    <string name="lsfg_npu_lower_flow">Недостатъчно памет за генериране на кадри с NPU. Опитайте да намалите мащаба на потока до %1$d%%. Необходимата памет може да остане същата.</string>
+    <string name="lsfg_npu_lower_resolution">Недостатъчно памет за генериране на кадри с NPU. Опитайте да намалите разделителната способност на играта.</string>
     <string name="lsfg_npu_hud_hold_title">Задържане на HUD (BacterIA)</string>
     <string name="lsfg_npu_hud_hold_hint">Предпазва статичните елементи на HUD от изкривяване чрез невронния модел BacterIA на NPU.</string>
     <string name="lsfg_flow_scale">Мащаб на потока %1$d%%</string>
@@ -647,6 +649,9 @@
     <string name="perf_gpuclock">Задръжте GPU на максималната му честота</string>
     <string name="perf_menu_fan_off">Изключен вентилатор в менютата на DroidDeck</string>
     <string name="perf_menu_fan_off_hint">Game Space пуска вентилатора винаги, когато DroidDeck е отворен. Тази опция го държи изключен на началния екран и в менютата на Steam. Настройката за вентилатора на Game Space важи отново, щом започне игра.</string>
+    <string name="perf_graphics_memory_limit">Ограничение на графичната памет</string>
+    <string name="perf_graphics_memory_limit_hint">Всяка игра в сесията вижда най-много толкова видеопамет, така че игрите, които оразмеряват текстурите си според нея, използват по-малко RAM. Игрите все пак могат да използват повече при нужда. Прилага се от следващата сесия.</string>
+    <string name="perf_graphics_memory_gb">%1$d GB</string>
     <string name="perf_fixes">Корекции на сесията</string>
     <string name="perf_sysmem">Turnip: рендиране sysmem</string>
     <string name="perf_sysmem_hint">Прилага се за клиента на Steam и игрите. Изисква се при Adreno 710/720/722.</string>
@@ -2773,6 +2778,7 @@
     <string name="bnet_dl_failed">Програмата за изтегляне на Blizzard спря: %1$s</string>
     <string name="bnet_dl_stalled">Програмата за изтегляне на Blizzard спря да напредва.</string>
     <string name="bnet_dl_agent_error">Грешка на Blizzard %1$s</string>
+    <string name="bnet_dl_folder_access">Blizzard не успя да получи достъп до папката на играта (грешка 703). Проверете разрешенията ѝ или изберете друга папка.</string>
     <string name="bnet_update">Актуализиране</string>
     <string name="bnet_store">Игри на Blizzard</string>
     <string name="stores_resume_install">Продължи инсталацията</string>

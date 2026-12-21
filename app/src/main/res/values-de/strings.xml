@@ -64,6 +64,8 @@
     <string name="lsfg_npu_unavailable">Apps können die NPU dieses Geräts nicht nutzen</string>
     <string name="lsfg_npu_dll">Diese Version von Lossless Scaling funktioniert nicht mit der NPU</string>
     <string name="lsfg_npu_failed">Die NPU-Engine ist nicht gestartet</string>
+    <string name="lsfg_npu_lower_flow">Zu wenig Speicher für die Framegenerierung mit der NPU. Versuche, die Flow-Skalierung auf %1$d %% zu senken. Der Speicherbedarf kann dabei gleich bleiben.</string>
+    <string name="lsfg_npu_lower_resolution">Zu wenig Speicher für die Framegenerierung mit der NPU. Versuche, die Spielauflösung zu senken.</string>
     <string name="lsfg_npu_hud_hold_title">HUD-Stabilisierung (BacterIA)</string>
     <string name="lsfg_npu_hud_hold_hint">Schützt statische HUD-Elemente vor Verzerrungen mit dem neuronalen BacterIA-Modell auf der NPU.</string>
     <string name="lsfg_flow_scale">Flow-Skalierung %1$d%%</string>
@@ -647,6 +649,9 @@
     <string name="perf_gpuclock">GPU auf höchstem Takt halten</string>
     <string name="perf_menu_fan_off">Lüfter aus in den Menüs von DroidDeck</string>
     <string name="perf_menu_fan_off_hint">Game Space lässt den Lüfter laufen, solange DroidDeck geöffnet ist. Damit bleibt er auf dem Startbildschirm und in den Steam-Menüs aus. Sobald ein Spiel startet, gilt wieder die Lüftereinstellung von Game Space.</string>
+    <string name="perf_graphics_memory_limit">Grafikspeicher-Limit</string>
+    <string name="perf_graphics_memory_limit_hint">Jedes Spiel in der Sitzung sieht höchstens so viel Videospeicher, sodass Spiele, die ihre Texturen danach bemessen, weniger RAM belegen. Spiele können bei Bedarf trotzdem mehr verwenden. Gilt ab der nächsten Sitzung.</string>
+    <string name="perf_graphics_memory_gb">%1$d GB</string>
     <string name="perf_fixes">Sitzungskorrekturen</string>
     <string name="perf_sysmem">Turnip: Sysmem-Rendering</string>
     <string name="perf_sysmem_hint">Gilt für den Steam-Client und Spiele. Erforderlich bei Adreno 710/720/722.</string>
@@ -2765,6 +2770,7 @@
     <string name="bnet_dl_failed">Blizzards Downloader wurde beendet: %1$s</string>
     <string name="bnet_dl_stalled">Blizzards Downloader kommt nicht mehr voran.</string>
     <string name="bnet_dl_agent_error">Blizzard-Fehler %1$s</string>
+    <string name="bnet_dl_folder_access">Blizzard konnte nicht auf den Spielordner zugreifen (Fehler 703). Prüfe die Berechtigungen oder wähle einen anderen Ordner.</string>
     <string name="bnet_update">Aktualisieren</string>
     <string name="bnet_store">Blizzard-Spiele</string>
     <string name="stores_resume_install">Installation fortsetzen</string>

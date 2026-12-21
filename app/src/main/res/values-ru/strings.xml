@@ -64,6 +64,8 @@
     <string name="lsfg_npu_unavailable">Приложения не могут использовать NPU этого устройства</string>
     <string name="lsfg_npu_dll">Эта версия Lossless Scaling не работает с NPU</string>
     <string name="lsfg_npu_failed">Движок NPU не запустился</string>
+    <string name="lsfg_npu_lower_flow">Недостаточно памяти для генерации кадров на NPU. Попробуйте уменьшить масштаб потока до %1$d %%. Объём требуемой памяти может остаться прежним.</string>
+    <string name="lsfg_npu_lower_resolution">Недостаточно памяти для генерации кадров на NPU. Попробуйте снизить разрешение игры.</string>
     <string name="lsfg_npu_hud_hold_title">Фиксация HUD (BacterIA)</string>
     <string name="lsfg_npu_hud_hold_hint">Защищает статичные элементы HUD от искажений с помощью нейросетевой модели BacterIA на NPU.</string>
     <string name="lsfg_flow_scale">Масштаб потока %1$d%%</string>
@@ -651,6 +653,9 @@
     <string name="perf_gpuclock">Поддерживать максимальную частоту GPU</string>
     <string name="perf_menu_fan_off">Вентилятор выключен в меню DroidDeck</string>
     <string name="perf_menu_fan_off_hint">Game Space включает вентилятор, пока открыт DroidDeck. Этот параметр оставляет его выключенным на главном экране и в меню Steam. Когда начинается игра, снова действует настройка вентилятора Game Space.</string>
+    <string name="perf_graphics_memory_limit">Ограничение видеопамяти</string>
+    <string name="perf_graphics_memory_limit_hint">Каждая игра в сеансе видит не больше этого объёма видеопамяти, поэтому игры, подбирающие текстуры по нему, расходуют меньше ОЗУ. При необходимости игры всё равно могут использовать больше. Действует со следующего сеанса.</string>
+    <string name="perf_graphics_memory_gb">%1$d ГБ</string>
     <string name="perf_fixes">Исправления сессии</string>
     <string name="perf_sysmem">Turnip: рендеринг sysmem</string>
     <string name="perf_sysmem_hint">Применяется к клиенту Steam и играм. Требуется на Adreno 710/720/722.</string>
@@ -2828,6 +2833,7 @@
     <string name="bnet_dl_failed">Загрузчик Blizzard остановился: %1$s</string>
     <string name="bnet_dl_stalled">Загрузчик Blizzard перестал продвигаться.</string>
     <string name="bnet_dl_agent_error">Ошибка Blizzard %1$s</string>
+    <string name="bnet_dl_folder_access">Blizzard не удалось получить доступ к папке игры (ошибка 703). Проверьте права доступа или выберите другую папку.</string>
     <string name="bnet_update">Обновить</string>
     <string name="bnet_store">Игры Blizzard</string>
     <string name="stores_resume_install">Продолжить установку</string>

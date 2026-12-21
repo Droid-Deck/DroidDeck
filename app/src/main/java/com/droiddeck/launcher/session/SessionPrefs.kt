@@ -53,6 +53,30 @@ object SessionPrefs {
 
     private fun prefs(context: Context) = context.getSharedPreferences("session", Context.MODE_PRIVATE)
 
+    enum class XwaylandRedraw(val value: String, @StringRes val label: Int) {
+        AUTO("auto", R.string.setup_dual_screen_auto),
+        ON("on", R.string.setup_dual_screen_on),
+        OFF("off", R.string.setup_dual_screen_off);
+
+        fun addToGuestEnvironment(guest: MutableList<String>, mali: Boolean, device: String, topSessionDir: File? = null) {
+            if (!mali) return
+            if (guest.none { it.startsWith("DD_XWAYLAND_REDRAW=") }) guest.add("DD_XWAYLAND_REDRAW=$value")
+            if (device.equals("turner", ignoreCase = true) && guest.none { it.startsWith("DD_XWAYLAND_KPAD=") }) {
+                guest.add("DD_XWAYLAND_KPAD=1")
+            }
+            if (topSessionDir != null) guest.add("DD_XWAYLAND_TOP_SESSION_DIR=" + topSessionDir.path)
+        }
+    }
+
+    fun xwaylandRedraw(context: Context): XwaylandRedraw {
+        val value = prefs(context).getString("xwaylandRedraw", null)
+        return XwaylandRedraw.entries.firstOrNull { it.value == value } ?: XwaylandRedraw.AUTO
+    }
+
+    fun setXwaylandRedraw(context: Context, mode: XwaylandRedraw) {
+        prefs(context).edit().putString("xwaylandRedraw", mode.value).apply()
+    }
+
     val orientationOptions = listOf(
         ActivityInfo.SCREEN_ORIENTATION_USER to R.string.setup_launcher_orientation_auto,
         ActivityInfo.SCREEN_ORIENTATION_PORTRAIT to R.string.setup_orientation_portrait,
@@ -463,11 +487,13 @@ object SessionPrefs {
         prefs(context).edit().apply { if (fps > 0) putInt(key, fps) else remove(key) }.apply()
     }
 
+    internal const val DRAWER_CORNER_TAP = "drawerCornerTap"
+
     fun drawerCornerTap(context: Context): Boolean =
-        prefs(context).getBoolean("drawerCornerTap", android.os.Build.MANUFACTURER.equals("Oculus", true) || android.os.Build.MANUFACTURER.equals("Meta", true))
+        prefs(context).getBoolean(DRAWER_CORNER_TAP, android.os.Build.MANUFACTURER.equals("Oculus", true) || android.os.Build.MANUFACTURER.equals("Meta", true))
 
     fun setDrawerCornerTap(context: Context, on: Boolean) {
-        prefs(context).edit().putBoolean("drawerCornerTap", on).apply()
+        prefs(context).edit().putBoolean(DRAWER_CORNER_TAP, on).apply()
     }
 
     fun drawerHintShown(context: Context): Int = prefs(context).getInt("drawerHintShown", 0)
@@ -1605,6 +1631,13 @@ object SessionPrefs {
         prefs(context).edit().putInt("backgroundAppLimit", limit).apply()
     }
 
+    fun graphicsMemoryLimitMb(context: Context): Int =
+        prefs(context).getInt("graphicsMemoryLimitMb", VramCap.OFF).takeIf { it in VramCap.CHOICES_MB } ?: VramCap.OFF
+    fun setGraphicsMemoryLimitMb(context: Context, mb: Int) {
+        require(mb in VramCap.CHOICES_MB)
+        prefs(context).edit().putInt("graphicsMemoryLimitMb", mb).apply()
+    }
+
     fun storageDiagnosticsEnabled(context: Context): Boolean =
         prefs(context).getBoolean("storageDiagnostics", false)
 
@@ -2030,6 +2063,8 @@ object SessionPrefs {
     }
 
     fun hdrKey(mode: String): String = "hdr.$mode"
+
+    fun isSuspendKey(key: String?): Boolean = key?.startsWith("suspendPolicy.") == true || key == STEAM_DOWNLOADS_IN_BACKGROUND
 
     fun hdr(context: Context, mode: String): Boolean = prefs(context).getBoolean(hdrKey(mode), false)
 

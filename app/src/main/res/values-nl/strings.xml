@@ -64,6 +64,8 @@
     <string name="lsfg_npu_unavailable">Apps kunnen de NPU van dit apparaat niet gebruiken</string>
     <string name="lsfg_npu_dll">Deze versie van Lossless Scaling werkt niet met de NPU</string>
     <string name="lsfg_npu_failed">De NPU-engine is niet gestart</string>
+    <string name="lsfg_npu_lower_flow">Onvoldoende geheugen om frames te genereren met de NPU. Probeer de flowschaal te verlagen naar %1$d%%. Mogelijk is er nog steeds evenveel geheugen nodig.</string>
+    <string name="lsfg_npu_lower_resolution">Onvoldoende geheugen om frames te genereren met de NPU. Probeer de resolutie van het spel te verlagen.</string>
     <string name="lsfg_npu_hud_hold_title">HUD-vergrendeling (BacterIA)</string>
     <string name="lsfg_npu_hud_hold_hint">Beschermt statische HUD-elementen tegen vervorming met het neurale BacterIA-model op de NPU.</string>
     <string name="lsfg_flow_scale">Flowschaal %1$d%%</string>
@@ -647,6 +649,9 @@
     <string name="perf_gpuclock">GPU op hoogste kloksnelheid houden</string>
     <string name="perf_menu_fan_off">Ventilator uit in de menu\'s van DroidDeck</string>
     <string name="perf_menu_fan_off_hint">Game Space laat de ventilator draaien zolang DroidDeck open is. Hiermee blijft hij uit op het startscherm en in de menu\'s van Steam. Zodra een game start, geldt de ventilatorinstelling van Game Space weer.</string>
+    <string name="perf_graphics_memory_limit">Limiet grafisch geheugen</string>
+    <string name="perf_graphics_memory_limit_hint">Elke game in de sessie ziet hoogstens zoveel videogeheugen, zodat games die hun textures daarop afstemmen minder RAM gebruiken. Games kunnen zo nodig toch meer gebruiken. Geldt vanaf de volgende sessie.</string>
+    <string name="perf_graphics_memory_gb">%1$d GB</string>
     <string name="perf_fixes">Sessiefixes</string>
     <string name="perf_sysmem">Turnip: sysmem-rendering</string>
     <string name="perf_sysmem_hint">Geldt voor de Steam-client en games. Vereist op Adreno 710/720/722.</string>
@@ -2773,6 +2778,7 @@
     <string name="bnet_dl_failed">Blizzards downloader is gestopt: %1$s</string>
     <string name="bnet_dl_stalled">Blizzards downloader maakt geen voortgang meer.</string>
     <string name="bnet_dl_agent_error">Blizzard-fout %1$s</string>
+    <string name="bnet_dl_folder_access">Blizzard kon geen toegang krijgen tot de gamemap (fout 703). Controleer de machtigingen of kies een andere map.</string>
     <string name="bnet_update">Bijwerken</string>
     <string name="bnet_store">Blizzard-games</string>
     <string name="stores_resume_install">Installatie hervatten</string>
