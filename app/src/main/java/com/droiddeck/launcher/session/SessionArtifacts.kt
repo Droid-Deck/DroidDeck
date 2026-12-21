@@ -129,7 +129,9 @@ object SessionArtifacts {
     // Cancel and await in-flight collection/scrubbing before unlinking so open FDs do not pin disk blocks.
     fun deleteFolders(dirs: Collection<File>, timeoutMs: Long = DELETE_WAIT_MS, delete: (File) -> Unit) {
         if (dirs.isEmpty()) return
-        val keys = dirs.map(::folderKey).distinct()
+        val dirKeys = dirs.map { it to folderKey(it) }
+        val keys = dirKeys.map { it.second }.distinct()
+        val idleKeys: Set<String>
         collectingLock.lock()
         try {
             for (key in keys) {
@@ -146,11 +148,14 @@ object SessionArtifacts {
                     break
                 }
             }
+            idleKeys = keys.filterNot(::isActiveLocked).toSet()
         } finally {
             collectingLock.unlock()
         }
         try {
-            dirs.forEach(delete)
+            for ((dir, key) in dirKeys) {
+                if (key in idleKeys) delete(dir)
+            }
         } finally {
             collectingLock.lock()
             try {
@@ -906,9 +911,13 @@ object SessionArtifacts {
         val current = SessionPaths.current()
         val gone = SessionPaths.sessionFolders(context).filter { it != current }
         val tools = File(LinuxRuntime.logDir(context), SessionPaths.TOOLS_DIR)
-        deleteFolders(gone + listOf(tools)) { com.droiddeck.launcher.core.FileUtils.delete(it) }
-        Log.i(TAG, "cleared ${gone.size} session folder(s)")
-        return gone.size
+        var cleared = 0
+        deleteFolders(gone + listOf(tools)) { dir ->
+            com.droiddeck.launcher.core.FileUtils.delete(dir)
+            if (dir != tools) cleared++
+        }
+        Log.i(TAG, "cleared $cleared session folder(s)")
+        return cleared
     }
 
     private fun bootedAt(): Long = System.currentTimeMillis() - android.os.SystemClock.elapsedRealtime()

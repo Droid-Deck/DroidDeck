@@ -216,30 +216,86 @@ class SessionArtifactsCancelTest {
         assertEquals("header\n", report.readText())
     }
 
+    @Test fun deleteFolderSkipsActiveFolderOnTimeout() {
+        val dir = tmp.newFolder("2026-12-04-04-steam")
+        File(dir, "session.log").writeText("hello\n")
+
+        SessionArtifacts.collectionStarted(dir)
+        val callbackRan = AtomicBoolean(false)
+        try {
+            val deleted = SessionArtifacts.deleteFolder(dir, timeoutMs = 20) { target ->
+                callbackRan.set(true)
+                target.deleteRecursively()
+            }
+            assertFalse(deleted)
+            assertFalse(callbackRan.get())
+            assertTrue(dir.exists())
+            assertTrue(SessionArtifacts.isCancelled(dir))
+        } finally {
+            SessionArtifacts.collectionDone(dir)
+        }
+        assertFalse(SessionArtifacts.isCancelled(dir))
+    }
+
     @Test fun deleteFolderCancelsMidStreamScrubAndClosesHandlesBeforeDeleting() {
         val dir = tmp.newFolder("2026-12-04-05-steam")
         val log = File(dir, "session.log")
         log.bufferedWriter().use { out ->
-            repeat(80_000) { out.write("line $it GET /x?sessionid=abcdef123456 200\n") }
+            repeat(2_000) { out.write("line $it GET /x?sessionid=abcdef123456 200\n") }
         }
         val tmpScrub = File(dir, ".session.log.scrub")
 
+        val enteredMidStream = CountDownLatch(1)
+        val allowContinue = CountDownLatch(1)
         val scrubResult = AtomicReference<Boolean>()
+        val tmpGoneBeforeDelete = AtomicBoolean(false)
         val scrubber = Thread({
-            scrubResult.set(SessionArtifacts.scrubAndMark(dir))
+            scrubResult.set(
+                SessionArtifacts.scrubAndMark(
+                    dir,
+                    stopWhenSessionStarts = true,
+                    sessionStarted = {
+                        if (tmpScrub.exists() && enteredMidStream.count > 0) {
+                            enteredMidStream.countDown()
+                            allowContinue.await(5, TimeUnit.SECONDS)
+                        }
+                        false
+                    },
+                )
+            )
         }, "test-midstream-scrub")
         scrubber.start()
 
-        val waitStart = System.nanoTime() + TimeUnit.SECONDS.toNanos(5)
-        while (!tmpScrub.exists() && scrubber.isAlive && System.nanoTime() < waitStart) {
-            Thread.sleep(2)
-        }
+        assertTrue(enteredMidStream.await(5, TimeUnit.SECONDS))
+        assertTrue(tmpScrub.exists())
 
-        val deleted = SessionArtifacts.deleteFolder(dir, timeoutMs = 5_000) { it.deleteRecursively() }
+        val deleteResult = AtomicReference<Boolean>()
+        val deleter = Thread({
+            deleteResult.set(
+                SessionArtifacts.deleteFolder(dir, timeoutMs = 5_000) { target ->
+                    tmpGoneBeforeDelete.set(!tmpScrub.exists())
+                    target.deleteRecursively()
+                }
+            )
+        }, "test-delete-midstream")
+        deleter.start()
+
+        val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5)
+        while (!SessionArtifacts.isCancelled(dir) && System.nanoTime() < deadline) {
+            Thread.sleep(5)
+        }
+        assertTrue(SessionArtifacts.isCancelled(dir))
+        assertTrue(tmpScrub.exists())
+
+        allowContinue.countDown()
         scrubber.join(5_000)
+        deleter.join(5_000)
 
         assertFalse(scrubber.isAlive)
-        assertTrue(deleted)
+        assertFalse(deleter.isAlive)
+        assertEquals(false, scrubResult.get())
+        assertTrue(tmpGoneBeforeDelete.get())
+        assertEquals(true, deleteResult.get())
         assertFalse(dir.exists())
         assertFalse(SessionArtifacts.isCancelled(dir))
     }
