@@ -39,6 +39,8 @@ def game_files(src, profile, app):
 
 
 def prepare(state, files, folder="game"):
+    # Never expose Steam-owned files to a native engine through writable symlinks.
+    # The private copy also keeps game saves/settings separate from the Windows install.
     game = state / folder
     game.mkdir(exist_ok=True)
     for old in game.iterdir():
@@ -47,10 +49,23 @@ def prepare(state, files, folder="game"):
     for name, item in files.items():
         target = game / name
         if target.is_symlink():
-            if target.readlink() == item:
-                continue
             target.unlink()
-        target.symlink_to(item)
+        if target.exists():
+            if not target.is_file():
+                raise ValueError(f"Unexpected private game asset: {target.name}")
+            continue
+        with tempfile.NamedTemporaryFile(dir=game, prefix=target.name + ".", delete=False) as tmp:
+            staged = Path(tmp.name)
+            try:
+                with item.open("rb") as source:
+                    while chunk := source.read(1024 * 1024):
+                        tmp.write(chunk)
+                tmp.flush()
+                os.fsync(tmp.fileno())
+                os.chmod(staged, item.stat().st_mode & 0o777)
+                os.replace(staged, target)
+            finally:
+                staged.unlink(missing_ok=True)
     return game
 
 
@@ -360,6 +375,16 @@ def main(args):
     if args and args[0] == "--dispatch":
         dispatch(args[1:])
     app, release, profile, files = resolve_launch(args)
+    # Check the effective per-game environment before creating state or importing saves.
+    # Steam's game environment wrapper has already applied per-game overrides at this point.
+    if profile.get("direct_vulkan"):
+        try:
+            direct_vulkan(os.environ, check=True)
+        except (OSError, ValueError, json.JSONDecodeError) as exc:
+            wrapper = proton(Path(__file__).resolve().parent.parent)
+            print(f"DroidDeck Native: {exc}. Using {wrapper.parent.name} for this launch.", file=sys.stderr, flush=True)
+            os.execv(wrapper, [str(wrapper), *args])
+            return
     account = os.environ.get("SteamAppUser") or os.environ.get("SteamUser") or "local"
     key = hashlib.sha256(account.encode()).hexdigest()[:16]
     state = steam_client_root().parent / "droiddeck-native" / app / key
@@ -381,12 +406,6 @@ def main(args):
         os.dup2(out.fileno(), 2)
     print(f"AppID={app} build={profile['build']} runtime={release.name} pid={os.getpid()}", flush=True)
     if profile.get("direct_vulkan"):
-        try:
-            direct_vulkan(os.environ, check=True)
-        except (OSError, ValueError, json.JSONDecodeError) as exc:
-            wrapper = proton(Path(__file__).resolve().parent.parent)
-            print(f"DroidDeck Native: {exc}. Using {wrapper.parent.name} for this launch.", file=sys.stderr, flush=True)
-            os.execv(wrapper, [str(wrapper), *args])
         guard = os.open(Path(os.environ.get("DDNATV_ROOT", "/")) / "root/.local/share/droiddeck-native/snapshot.lock", os.O_CREAT | os.O_RDWR, 0o600)
         fcntl.lockf(guard, fcntl.LOCK_SH)
         os.set_inheritable(guard, True)
