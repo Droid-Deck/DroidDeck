@@ -285,8 +285,9 @@ void *map_remove(struct handle_map *map, uint64_t key)
     return NULL;
 }
 
-void depth_pipeline_record(struct device *dev, VkPipeline pipeline, const VkGraphicsPipelineCreateInfo *info)
+bool depth_pipeline_record(struct device *dev, VkPipeline pipeline, const VkGraphicsPipelineCreateInfo *info)
 {
+    return true;
 }
 
 static bool driver_saw_comp_extract;
@@ -456,11 +457,10 @@ static void check_pipelines(void)
         .vertexBindingDivisorCount = 1,
         .pVertexBindingDivisors = &div_desc,
     };
-    VkBaseOutStructure div_head = {.sType = VK_STRUCTURE_TYPE_MAX_ENUM, .pNext = (VkBaseOutStructure *)&div_state};
     VkVertexInputAttributeDescription a2r_attr = {0, 0, VK_FORMAT_A2R10G10B10_SNORM_PACK32, 0};
     VkPipelineVertexInputStateCreateInfo vi0 = {
         .sType = VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO,
-        .pNext = &div_head,
+        .pNext = &div_state,
     };
     VkPipelineVertexInputStateCreateInfo vi1 = {
         .sType = VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO,
@@ -485,8 +485,8 @@ static void check_pipelines(void)
     check(driver_calls == 0, "A2R scratch OOM does not forward unsupported format to driver");
     check(graphics_outputs[0] == VK_NULL_HANDLE && graphics_outputs[1] == VK_NULL_HANDLE,
           "A2R scratch OOM clears pipeline outputs");
-    check(div_head.pNext == (VkBaseOutStructure *)&div_state && div_state.pNext == &div_tail,
-          "A2R scratch OOM unwinds prior pipeline pNext rewrites");
+    check(vi0.pNext == &div_state && div_state.pNext == &div_tail,
+          "A2R scratch OOM preserves caller pNext chain");
 
     /* CmdSetVertexInputEXT heap-path OOM does not forward unsupported divisor or A2R format. */
     VkVertexInputBindingDescription2EXT many_bindings[40];

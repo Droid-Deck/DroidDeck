@@ -188,7 +188,6 @@ struct pipeline_rewrite {
     VkBaseOutStructure *clip_prev, *clip_node;
     VkPipelineVertexInputStateCreateInfo vertex_input;
     VkVertexInputAttributeDescription *vertex_attribs;
-    VkBaseOutStructure *divisor_prev, *divisor_node;
     VkPipelineViewportStateCreateInfo viewport;
     VkPipelineDepthStencilStateCreateInfo depth_stencil;
     VkPipelineShaderStageCreateInfo stages[MAX_STAGES];
@@ -466,9 +465,18 @@ static uintptr_t local_library_flags(const VkGraphicsPipelineCreateInfo *info)
     return flags;
 }
 
+VkPipelineCreateFlags2 pipeline_create_flags(const VkGraphicsPipelineCreateInfo *info)
+{
+    for (const VkBaseInStructure *s = info->pNext; s; s = s->pNext) {
+        if (s->sType == VK_STRUCTURE_TYPE_PIPELINE_CREATE_FLAGS_2_CREATE_INFO)
+            return ((const VkPipelineCreateFlags2CreateInfo *)s)->flags;
+    }
+    return (VkPipelineCreateFlags2)info->flags;
+}
+
 static bool record_pipeline_library(struct device *dev, VkPipeline pipeline, const VkGraphicsPipelineCreateInfo *info)
 {
-    if (!(info->flags & VK_PIPELINE_CREATE_LIBRARY_BIT_KHR) || pipeline == VK_NULL_HANDLE)
+    if (!(pipeline_create_flags(info) & VK_PIPELINE_CREATE_2_LIBRARY_BIT_KHR) || pipeline == VK_NULL_HANDLE)
         return true;
     uintptr_t flags = local_library_flags(info) | linked_library_flags(dev, info);
     if (!flags)
@@ -502,12 +510,12 @@ static bool uses_static_vertex_input(struct device *dev, const VkGraphicsPipelin
         return false;
     if (linked & LIB_VERTEX_INPUT)
         return false;
-    if (info->flags & VK_PIPELINE_CREATE_LIBRARY_BIT_KHR)
+    if (pipeline_create_flags(info) & VK_PIPELINE_CREATE_2_LIBRARY_BIT_KHR)
         return (local & LIB_VERTEX_INPUT) != 0;
     return true;
 }
 
-static bool rewrite_pipeline(struct device *dev, VkGraphicsPipelineCreateInfo *info, struct pipeline_rewrite *rw)
+static VkResult rewrite_pipeline(struct device *dev, VkGraphicsPipelineCreateInfo *info, struct pipeline_rewrite *rw)
 {
     if ((dev->emulated & GAP_FILL_MODE) && info->pRasterizationState &&
         info->pRasterizationState->polygonMode != VK_POLYGON_MODE_FILL) {
@@ -562,18 +570,23 @@ static bool rewrite_pipeline(struct device *dev, VkGraphicsPipelineCreateInfo *i
     }
     if (dev->emulated & GAP_DUAL_SRC_BLEND) {
         if (!rewrite_blend(info, rw))
-            return false;
+            return VK_ERROR_OUT_OF_HOST_MEMORY;
         if (rw->attachments)
             info->pColorBlendState = &rw->blend;
     }
     bool static_vi = uses_static_vertex_input(dev, info);
     if ((dev->emulated & GAP_VERTEX_DIVISOR) && static_vi) {
-        VkBaseOutStructure *prev = (VkBaseOutStructure *)info->pVertexInputState;
+        const VkBaseInStructure *prev = (const VkBaseInStructure *)info->pVertexInputState;
         while (prev->pNext &&
                prev->pNext->sType != VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_DIVISOR_STATE_CREATE_INFO_EXT)
             prev = prev->pNext;
-        VkBaseOutStructure *node = prev->pNext;
+        const VkBaseInStructure *node = prev->pNext;
         if (node) {
+            if (prev != (const VkBaseInStructure *)info->pVertexInputState) {
+                layer_log("cannot strip vertex divisor after unknown pVertexInputState pNext struct (sType=%d)",
+                          prev->sType);
+                return VK_ERROR_UNKNOWN;
+            }
             const VkPipelineVertexInputDivisorStateCreateInfoEXT *div =
                 (const VkPipelineVertexInputDivisorStateCreateInfoEXT *)node;
             if (div->pVertexBindingDivisors) {
@@ -586,15 +599,9 @@ static bool rewrite_pipeline(struct device *dev, VkGraphicsPipelineCreateInfo *i
             }
             if (info->pVertexInputState != &rw->vertex_input) {
                 rw->vertex_input = *info->pVertexInputState;
-                if (prev == (VkBaseOutStructure *)info->pVertexInputState)
-                    prev = (VkBaseOutStructure *)&rw->vertex_input;
                 info->pVertexInputState = &rw->vertex_input;
             }
-            if (prev != (VkBaseOutStructure *)&rw->vertex_input) {
-                rw->divisor_prev = prev;
-                rw->divisor_node = node;
-            }
-            prev->pNext = node->pNext;
+            rw->vertex_input.pNext = node->pNext;
         }
     }
     /* Best-effort stand-in for GL_ARB_vertex_type_2_10_10_10_rev (swaps R/B channels if ever drawn). */
@@ -612,7 +619,7 @@ static bool rewrite_pipeline(struct device *dev, VkGraphicsPipelineCreateInfo *i
             uint32_t n = info->pVertexInputState->vertexAttributeDescriptionCount;
             rw->vertex_attribs = calloc(n, sizeof(*rw->vertex_attribs));
             if (!rw->vertex_attribs)
-                return false;
+                return VK_ERROR_OUT_OF_HOST_MEMORY;
             if (warn_once(WARN_A2R_SNORM))
                 layer_log("remapping vertex format A2R10G10B10_SNORM to A2B10G10R10_SNORM (R/B channels swapped)");
             memcpy(rw->vertex_attribs, info->pVertexInputState->pVertexAttributeDescriptions,
@@ -629,15 +636,13 @@ static bool rewrite_pipeline(struct device *dev, VkGraphicsPipelineCreateInfo *i
         }
     }
     rewrite_shaders(dev, info, rw);
-    return true;
+    return VK_SUCCESS;
 }
 
 static void undo_rewrite(struct device *dev, struct pipeline_rewrite *rw)
 {
     if (rw->clip_prev)
         rw->clip_prev->pNext = rw->clip_node;
-    if (rw->divisor_prev)
-        rw->divisor_prev->pNext = rw->divisor_node;
     for (uint32_t i = 0; i < MAX_STAGES; i++) {
         if (rw->temporary[i] != VK_NULL_HANDLE)
             dev->DestroyShaderModule(dev->handle, rw->temporary[i], NULL);
@@ -665,14 +670,15 @@ VKAPI_ATTR VkResult VKAPI_CALL CreateGraphicsPipelines(VkDevice device, VkPipeli
     }
     for (uint32_t i = 0; i < count; i++) {
         copies[i] = infos[i];
-        if (!rewrite_pipeline(dev, &copies[i], &rewrites[i])) {
+        VkResult rewrite_result = rewrite_pipeline(dev, &copies[i], &rewrites[i]);
+        if (rewrite_result != VK_SUCCESS) {
             for (uint32_t j = 0; j <= i; j++)
                 undo_rewrite(dev, &rewrites[j]);
             for (uint32_t j = 0; j < count; j++)
                 pipelines[j] = VK_NULL_HANDLE;
             free(rewrites);
             free(copies);
-            return VK_ERROR_OUT_OF_HOST_MEMORY;
+            return rewrite_result;
         }
     }
     VkResult result = dev->CreateGraphicsPipelines(device, cache, count, copies, allocator, pipelines);
@@ -684,8 +690,10 @@ VKAPI_ATTR VkResult VKAPI_CALL CreateGraphicsPipelines(VkDevice device, VkPipeli
                 if (!record_pipeline_library(dev, pipelines[i], &infos[i]))
                     record_failed = true;
             }
-            if (!record_failed && (dev->emulated & GAP_DEPTH_OP))
-                depth_pipeline_record(dev, pipelines[i], &infos[i]);
+            if (!record_failed && (dev->emulated & GAP_DEPTH_OP)) {
+                if (!depth_pipeline_record(dev, pipelines[i], &infos[i]))
+                    record_failed = true;
+            }
         }
     }
     if (record_failed) {

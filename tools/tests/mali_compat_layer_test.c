@@ -68,6 +68,8 @@ static uint32_t driver_equation_count;
 static VkCompareOp driver_depth_op, driver_pipeline_depth_op;
 static VkBool32 driver_depth_test;
 static uint32_t driver_depth_op_calls, driver_next_pipeline = 0x2000;
+static uint32_t driver_create_graphics_pipelines_calls;
+static const void *driver_pipeline_vi_pnext;
 static VkPipeline driver_destroyed_pipeline;
 static VkPipeline driver_destroyed_pipelines[16];
 static uint32_t driver_destroyed_pipeline_count;
@@ -371,8 +373,8 @@ static void VKAPI_CALL mock_queue_family_properties(VkPhysicalDevice physical, u
                                                     VkQueueFamilyProperties *properties)
 {
     static const VkQueueFamilyProperties families[3] = {
-        {.queueFlags = VK_QUEUE_GRAPHICS_BIT | VK_QUEUE_COMPUTE_BIT | VK_QUEUE_TRANSFER_BIT, .queueCount = 1},
-        {.queueFlags = VK_QUEUE_COMPUTE_BIT | VK_QUEUE_TRANSFER_BIT, .queueCount = 1},
+        {.queueFlags = VK_QUEUE_GRAPHICS_BIT | VK_QUEUE_COMPUTE_BIT | VK_QUEUE_TRANSFER_BIT, .queueCount = 16},
+        {.queueFlags = VK_QUEUE_COMPUTE_BIT | VK_QUEUE_TRANSFER_BIT, .queueCount = 16},
         {.queueFlags = VK_QUEUE_TRANSFER_BIT, .queueCount = 1},
     };
     if (!properties) {
@@ -486,6 +488,7 @@ static VkResult VKAPI_CALL mock_create_graphics_pipelines(VkDevice device, VkPip
                                                           const VkGraphicsPipelineCreateInfo *infos,
                                                           const VkAllocationCallbacks *allocator, VkPipeline *pipelines)
 {
+    driver_create_graphics_pipelines_calls++;
     const VkPipelineColorBlendStateCreateInfo *blend = infos[0].pColorBlendState;
     if (blend && blend->pAttachments) {
         driver_attachment_count = blend->attachmentCount;
@@ -499,6 +502,7 @@ static VkResult VKAPI_CALL mock_create_graphics_pipelines(VkDevice device, VkPip
     if (infos[0].pDepthStencilState)
         driver_pipeline_depth_op = infos[0].pDepthStencilState->depthCompareOp;
     driver_saw_pipeline_divisor = false;
+    driver_pipeline_vi_pnext = infos[0].pVertexInputState ? infos[0].pVertexInputState->pNext : NULL;
     driver_pipeline_attrib_count = 0;
     if (infos[0].pVertexInputState) {
         for (const VkBaseInStructure *s = infos[0].pVertexInputState->pNext; s; s = s->pNext) {
@@ -581,9 +585,17 @@ struct mock_buf {
     bool used;
 };
 
-static struct mock_mem mock_mems[32];
-static struct mock_buf mock_bufs[32];
+static struct mock_mem mock_mems[128];
+static struct mock_buf mock_bufs[128];
 static uint64_t mock_next_handle = 0x10000;
+static VkResult mock_bind_buffer_result = VK_SUCCESS;
+static VkResult mock_map_memory_result = VK_SUCCESS;
+static uint32_t driver_bind_buffer_calls;
+static uint32_t driver_bind_buffer2_calls;
+static uint32_t driver_map_memory_calls;
+static uint32_t driver_map_memory2_calls;
+static uint32_t driver_unmap_memory_calls;
+static uint32_t driver_unmap_memory2_calls;
 static const uint8_t *driver_copy_src;
 static VkBufferImageCopy driver_copy_region;
 static uint32_t driver_copy_count;
@@ -770,6 +782,8 @@ static uint32_t driver_desc_total_texels;
 static uint32_t driver_desc_non_general_images;
 static uint32_t driver_desc_copy_count;
 static uint32_t driver_desc_inline_ub_bytes;
+static uint32_t driver_update_descriptor_sets_calls;
+static uint32_t driver_cmd_push_descriptor_set_calls;
 static uint32_t driver_template_update_calls;
 static uint32_t driver_template_push_calls;
 static VkBuffer driver_template_last_buffer;
@@ -831,6 +845,7 @@ static void VKAPI_CALL mock_update_descriptor_sets(VkDevice device, uint32_t wri
                                                    const VkWriteDescriptorSet *writes, uint32_t copy_count,
                                                    const VkCopyDescriptorSet *copies)
 {
+    driver_update_descriptor_sets_calls++;
     capture_desc_writes(write_count, writes);
     driver_desc_copy_count += copy_count;
 }
@@ -839,6 +854,7 @@ static void VKAPI_CALL mock_cmd_push_descriptor_set(VkCommandBuffer cmd, VkPipel
                                                     VkPipelineLayout layout, uint32_t set, uint32_t write_count,
                                                     const VkWriteDescriptorSet *writes)
 {
+    driver_cmd_push_descriptor_set_calls++;
     capture_desc_writes(write_count, writes);
 }
 
@@ -889,7 +905,7 @@ static VkResult VKAPI_CALL mock_create_buffer(VkDevice device, const VkBufferCre
 {
     driver_last_buf_sharing_mode = info->sharingMode;
     driver_last_buf_family_count = info->queueFamilyIndexCount;
-    for (size_t i = 0; i < 32; i++) {
+    for (size_t i = 0; i < sizeof(mock_bufs) / sizeof(mock_bufs[0]); i++) {
         if (!mock_bufs[i].used) {
             mock_bufs[i] = (struct mock_buf){.size = info->size, .used = true};
             *buffer = (VkBuffer)&mock_bufs[i];
@@ -917,7 +933,7 @@ static void VKAPI_CALL mock_get_buffer_memory_requirements(VkDevice device, VkBu
 static VkResult VKAPI_CALL mock_allocate_memory(VkDevice device, const VkMemoryAllocateInfo *info,
                                                 const VkAllocationCallbacks *allocator, VkDeviceMemory *memory)
 {
-    for (size_t i = 0; i < 32; i++) {
+    for (size_t i = 0; i < sizeof(mock_mems) / sizeof(mock_mems[0]); i++) {
         if (!mock_mems[i].used) {
             mock_mems[i].data = calloc(1, info->allocationSize);
             mock_mems[i].size = info->allocationSize;
@@ -942,21 +958,60 @@ static void VKAPI_CALL mock_free_memory(VkDevice device, VkDeviceMemory memory, 
 static VkResult VKAPI_CALL mock_bind_buffer_memory(VkDevice device, VkBuffer buffer, VkDeviceMemory memory,
                                                    VkDeviceSize offset)
 {
+    driver_bind_buffer_calls++;
+    if (mock_bind_buffer_result != VK_SUCCESS)
+        return mock_bind_buffer_result;
     struct mock_buf *b = (struct mock_buf *)buffer;
     b->mem = (struct mock_mem *)memory;
     b->offset = offset;
     return VK_SUCCESS;
 }
 
+static VkResult VKAPI_CALL mock_bind_buffer_memory2(VkDevice device, uint32_t count,
+                                                    const VkBindBufferMemoryInfo *infos)
+{
+    driver_bind_buffer2_calls++;
+    if (mock_bind_buffer_result != VK_SUCCESS)
+        return mock_bind_buffer_result;
+    for (uint32_t i = 0; i < count; i++) {
+        struct mock_buf *b = (struct mock_buf *)infos[i].buffer;
+        b->mem = (struct mock_mem *)infos[i].memory;
+        b->offset = infos[i].memoryOffset;
+    }
+    return VK_SUCCESS;
+}
+
 static VkResult VKAPI_CALL mock_map_memory(VkDevice device, VkDeviceMemory memory, VkDeviceSize offset,
                                            VkDeviceSize size, VkMemoryMapFlags flags, void **data)
 {
+    driver_map_memory_calls++;
+    if (mock_map_memory_result != VK_SUCCESS)
+        return mock_map_memory_result;
     struct mock_mem *m = (struct mock_mem *)memory;
     *data = m->data + offset;
     return VK_SUCCESS;
 }
 
-static void VKAPI_CALL mock_unmap_memory(VkDevice device, VkDeviceMemory memory) {}
+static VkResult VKAPI_CALL mock_map_memory2(VkDevice device, const VkMemoryMapInfo *info, void **data)
+{
+    driver_map_memory2_calls++;
+    if (mock_map_memory_result != VK_SUCCESS)
+        return mock_map_memory_result;
+    struct mock_mem *m = (struct mock_mem *)info->memory;
+    *data = m->data + info->offset;
+    return VK_SUCCESS;
+}
+
+static void VKAPI_CALL mock_unmap_memory(VkDevice device, VkDeviceMemory memory)
+{
+    driver_unmap_memory_calls++;
+}
+
+static VkResult VKAPI_CALL mock_unmap_memory2(VkDevice device, const VkMemoryUnmapInfo *info)
+{
+    driver_unmap_memory2_calls++;
+    return VK_SUCCESS;
+}
 
 static VkResult VKAPI_CALL mock_allocate_command_buffers(VkDevice device, const VkCommandBufferAllocateInfo *info,
                                                          VkCommandBuffer *buffers)
@@ -1076,8 +1131,11 @@ static VKAPI_ATTR PFN_vkVoidFunction VKAPI_CALL mock_gdpa(VkDevice device, const
     MOCK("vkAllocateMemory", mock_allocate_memory);
     MOCK("vkFreeMemory", mock_free_memory);
     MOCK("vkBindBufferMemory", mock_bind_buffer_memory);
+    MOCK("vkBindBufferMemory2", mock_bind_buffer_memory2);
     MOCK("vkMapMemory", mock_map_memory);
+    MOCK("vkMapMemory2", mock_map_memory2);
     MOCK("vkUnmapMemory", mock_unmap_memory);
+    MOCK("vkUnmapMemory2", mock_unmap_memory2);
     MOCK("vkAllocateCommandBuffers", mock_allocate_command_buffers);
     MOCK("vkFreeCommandBuffers", mock_free_command_buffers);
     MOCK("vkResetCommandBuffer", mock_reset_command_buffer);
@@ -1432,7 +1490,7 @@ static void test_vertex_divisor_and_a2r_snorm(void)
     PFN_vkCmdSetVertexInputEXT set_vi = (PFN_vkCmdSetVertexInputEXT)layer_gdpa(device, "vkCmdSetVertexInputEXT");
     assert((PFN_vkVoidFunction)set_vi != (PFN_vkVoidFunction)mock_set_vertex_input);
 
-    /* 6. CreateGraphicsPipelines: divisor at head, deeper in pNext, format remap, and both combined. */
+    /* 6. CreateGraphicsPipelines: divisor at head preserves tail_s; unknown struct before divisor fails without calling driver. */
     VkVertexInputBindingDivisorDescriptionEXT div_desc = {.binding = 0, .divisor = 4};
     VkBaseOutStructure tail_s = {.sType = VK_STRUCTURE_TYPE_MAX_ENUM};
     VkPipelineVertexInputDivisorStateCreateInfoEXT div_state = {
@@ -1451,19 +1509,54 @@ static void test_vertex_divisor_and_a2r_snorm(void)
         .vertexAttributeDescriptionCount = 1,
         .pVertexAttributeDescriptions = attrs,
     };
+    driver_create_graphics_pipelines_calls = 0;
+    driver_pipeline_vi_pnext = NULL;
     create_vertex_pipeline(device, &vi);
-    assert(!driver_saw_pipeline_divisor && vi.pNext == &div_state && div_state.pNext == &tail_s);
+    assert(driver_create_graphics_pipelines_calls == 1);
+    assert(!driver_saw_pipeline_divisor && driver_pipeline_vi_pnext == &tail_s);
+    assert(vi.pNext == &div_state && div_state.pNext == &tail_s);
 
-    VkBaseOutStructure head_s = {.sType = VK_STRUCTURE_TYPE_MAX_ENUM, .pNext = (VkBaseOutStructure *)&div_state};
-    vi.pNext = &head_s;
     vi.vertexAttributeDescriptionCount = 2;
+    driver_create_graphics_pipelines_calls = 0;
+    driver_pipeline_vi_pnext = NULL;
     create_vertex_pipeline(device, &vi);
-    assert(!driver_saw_pipeline_divisor);
-    assert(vi.pNext == &head_s && head_s.pNext == (VkBaseOutStructure *)&div_state && div_state.pNext == &tail_s);
+    assert(driver_create_graphics_pipelines_calls == 1);
+    assert(!driver_saw_pipeline_divisor && driver_pipeline_vi_pnext == &tail_s);
+    assert(vi.pNext == &div_state && div_state.pNext == &tail_s);
     assert(driver_pipeline_attrib_count == 2);
     assert(driver_pipeline_attribs[0].format == VK_FORMAT_R32G32_SFLOAT);
     assert(driver_pipeline_attribs[1].format == VK_FORMAT_A2B10G10R10_SNORM_PACK32);
     assert(attrs[1].format == VK_FORMAT_A2R10G10B10_SNORM_PACK32);
+
+    {
+        PFN_vkCreateGraphicsPipelines create_gfx_bad =
+            (PFN_vkCreateGraphicsPipelines)layer_gdpa(device, "vkCreateGraphicsPipelines");
+        struct spirv bad_plain;
+        fragment_shader(&bad_plain, 0x00010000, false);
+        VkShaderModuleCreateInfo bad_mod = {VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO, NULL, 0,
+                                            bad_plain.n * sizeof(uint32_t), bad_plain.w};
+        VkPipelineShaderStageCreateInfo bad_stage = {VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO, &bad_mod, 0,
+                                                     VK_SHADER_STAGE_FRAGMENT_BIT, VK_NULL_HANDLE, "main", NULL};
+        VkPipelineColorBlendStateCreateInfo bad_blend = {VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO, NULL,
+                                                         0, VK_FALSE, VK_LOGIC_OP_COPY, 1, &plain_attachment, {0}};
+        VkBaseOutStructure head_s = {.sType = VK_STRUCTURE_TYPE_MAX_ENUM, .pNext = (VkBaseOutStructure *)&div_state};
+        vi.pNext = &head_s;
+        VkGraphicsPipelineCreateInfo bad_info = {
+            .sType = VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO,
+            .stageCount = 1,
+            .pStages = &bad_stage,
+            .pVertexInputState = &vi,
+            .pColorBlendState = &bad_blend,
+        };
+        VkPipeline bad_pipe = (VkPipeline)(uintptr_t)0xdead;
+        driver_create_graphics_pipelines_calls = 0;
+        assert(create_gfx_bad(device, VK_NULL_HANDLE, 1, &bad_info, NULL, &bad_pipe) == VK_ERROR_UNKNOWN);
+        assert(driver_create_graphics_pipelines_calls == 0);
+        assert(bad_pipe == VK_NULL_HANDLE);
+        assert(vi.pNext == &head_s &&
+               (const VkBaseInStructure *)head_s.pNext == (const VkBaseInStructure *)&div_state &&
+               div_state.pNext == &tail_s);
+    }
 
     /* 7. CmdSetVertexInputEXT: divisor clamping, format remapping, and clean pointer pass-through. */
     VkCommandBuffer cmd = (VkCommandBuffer)&mock_command_buffer;
@@ -1905,6 +1998,22 @@ static void test_null_descriptor_init_and_layout(void)
     driver_created_image_view = VK_NULL_HANDLE;
     assert(create_device_with_queues((VkPhysicalDevice)&mock_lacking, robust_ext, 1, gfx_and_prot_xfer, 2, &device) == VK_SUCCESS);
     assert(driver_clear_calls == 1 && driver_queue_submit_calls == 1 && driver_created_image_view != VK_NULL_HANDLE);
+    destroy_device(device);
+
+    /* 10. >8 graphics/compute queues initialize null_image cleanly with 1 clear and 10 submits (1 init + 9 handoffs). */
+    float prios[6] = {1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f};
+    VkDeviceQueueCreateInfo ten_q[2] = {
+        {.sType = VK_STRUCTURE_TYPE_DEVICE_QUEUE_CREATE_INFO, .queueFamilyIndex = 0, .queueCount = 6, .pQueuePriorities = prios},
+        {.sType = VK_STRUCTURE_TYPE_DEVICE_QUEUE_CREATE_INFO, .queueFamilyIndex = 1, .queueCount = 4, .pQueuePriorities = prios},
+    };
+    driver_clear_calls = driver_queue_submit_calls = driver_fence_wait_calls = 0;
+    driver_sem_create_calls = driver_sem_destroy_calls = driver_submit_signal_sems = driver_submit_wait_sems = 0;
+    driver_created_image_view = VK_NULL_HANDLE;
+    assert(create_device_with_queues((VkPhysicalDevice)&mock_lacking, robust_ext, 1, ten_q, 2, &device) == VK_SUCCESS);
+    assert(driver_clear_calls == 1 && driver_queue_submit_calls == 10 && driver_fence_wait_calls == 10);
+    assert(driver_sem_create_calls == 9 && driver_sem_destroy_calls == 9);
+    assert(driver_submit_signal_sems == 9 && driver_submit_wait_sems == 9);
+    assert(driver_created_image_view != VK_NULL_HANDLE);
     destroy_device(device);
 }
 
@@ -2810,8 +2919,508 @@ static void test_descriptor_oom_fallback(void)
     assert(end_cmd(cmd) == VK_SUCCESS);
 
     free(large_data);
+
+    /* 4. CmdPushDescriptorSet and UpdateDescriptorSets with >256 null descriptors under host OOM
+     *    emit 0 driver descriptor writes (no raw nulls, no fabricated split writes). */
+    VkDescriptorBufferInfo bufs257[257];
+    for (uint32_t i = 0; i < 257; i++) {
+        bufs257[i] = (VkDescriptorBufferInfo){.buffer = (i & 1) ? (VkBuffer)(uintptr_t)0x9999 : VK_NULL_HANDLE,
+                                              .offset = 0, .range = 64};
+    }
+    VkWriteDescriptorSet write257 = {
+        .sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET,
+        .dstBinding = 0,
+        .descriptorCount = 257,
+        .descriptorType = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER,
+        .pBufferInfo = bufs257,
+    };
+    reset_desc_counters();
+    driver_cmd_push_descriptor_set_calls = 0;
+    fail_allocations = true;
+    push_ds(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, VK_NULL_HANDLE, 0, 1, &write257);
+    fail_allocations = false;
+    assert(driver_cmd_push_descriptor_set_calls == 0);
+    assert(driver_desc_total_buffers == 0 && driver_desc_null_buffers == 0);
+    assert(end_cmd(cmd) == VK_ERROR_OUT_OF_HOST_MEMORY);
+    assert(end_cmd(cmd) == VK_SUCCESS);
+
+    reset_desc_counters();
+    driver_update_descriptor_sets_calls = 0;
+    fail_allocations = true;
+    update_ds(device, 1, &write257, 0, NULL);
+    fail_allocations = false;
+    assert(driver_update_descriptor_sets_calls == 0);
+    assert(driver_desc_total_buffers == 0 && driver_desc_null_buffers == 0);
+
     destroy_tmpl(device, large_tmpl, NULL);
     destroy_tmpl(device, small_tmpl, NULL);
+    destroy_device(device);
+}
+
+static void test_bc_bind_and_map_oom(void)
+{
+    VkDevice device;
+    VkPhysicalDeviceFeatures enabled = {.textureCompressionBC = VK_TRUE};
+    assert(create_device((VkPhysicalDevice)&mock_lacking, NULL, &enabled, &device) == VK_SUCCESS);
+    struct device *dev = device_from_handle(device);
+
+    PFN_vkCreateBuffer create_buf = (PFN_vkCreateBuffer)layer_gdpa(device, "vkCreateBuffer");
+    PFN_vkDestroyBuffer destroy_buf = (PFN_vkDestroyBuffer)layer_gdpa(device, "vkDestroyBuffer");
+    PFN_vkAllocateMemory alloc_mem = (PFN_vkAllocateMemory)layer_gdpa(device, "vkAllocateMemory");
+    PFN_vkFreeMemory free_mem = (PFN_vkFreeMemory)layer_gdpa(device, "vkFreeMemory");
+    PFN_vkBindBufferMemory bind_buf = (PFN_vkBindBufferMemory)layer_gdpa(device, "vkBindBufferMemory");
+    PFN_vkBindBufferMemory2 bind_buf2 = (PFN_vkBindBufferMemory2)layer_gdpa(device, "vkBindBufferMemory2");
+    PFN_vkMapMemory map_mem = (PFN_vkMapMemory)layer_gdpa(device, "vkMapMemory");
+    PFN_vkMapMemory2 map_mem2 = (PFN_vkMapMemory2)layer_gdpa(device, "vkMapMemory2");
+    PFN_vkUnmapMemory unmap_mem = (PFN_vkUnmapMemory)layer_gdpa(device, "vkUnmapMemory");
+    PFN_vkUnmapMemory2 unmap_mem2 = (PFN_vkUnmapMemory2)layer_gdpa(device, "vkUnmapMemory2");
+
+    VkBuffer bufs[50];
+    VkDeviceMemory mems[50];
+    VkBufferCreateInfo bci = {.sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO, .size = 64};
+    VkMemoryAllocateInfo mai = {.sType = VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO, .allocationSize = 64};
+    for (uint32_t i = 0; i < 50; i++) {
+        assert(create_buf(device, &bci, NULL, &bufs[i]) == VK_SUCCESS);
+        assert(alloc_mem(device, &mai, NULL, &mems[i]) == VK_SUCCESS);
+    }
+
+    /* 1. BindBufferMemory bound_buffer calloc OOM does not call driver. */
+    driver_bind_buffer_calls = 0;
+    failed_allocations = 0;
+    fail_allocations = true;
+    assert(bind_buf(device, bufs[0], mems[0], 0) == VK_ERROR_OUT_OF_HOST_MEMORY);
+    fail_allocations = false;
+    assert(failed_allocations == 1 && driver_bind_buffer_calls == 0);
+    assert(map_get(&dev->buffers, (uint64_t)(uintptr_t)bufs[0]) == NULL);
+
+    /* 2. Fill dev->buffers to 48 entries (capacity 64), then fail map_grow on 49th BindBufferMemory. */
+    for (uint32_t i = 0; i < 48; i++)
+        assert(bind_buf(device, bufs[i], mems[i], 0) == VK_SUCCESS);
+    assert(dev->buffers.count == 48 && dev->buffers.capacity == 64);
+    void *prior0 = map_get(&dev->buffers, (uint64_t)(uintptr_t)bufs[0]);
+    assert(prior0 != NULL);
+
+    driver_bind_buffer_calls = 0;
+    failed_allocations = 0;
+    fail_after_allocations = 1; /* allow bound_buffer calloc, fail map_grow keys calloc */
+    assert(bind_buf(device, bufs[48], mems[48], 0) == VK_ERROR_OUT_OF_HOST_MEMORY);
+    fail_after_allocations = -1;
+    assert(failed_allocations == 1 && driver_bind_buffer_calls == 0);
+    assert(dev->buffers.count == 48 && dev->buffers.capacity == 64);
+    assert(map_get(&dev->buffers, (uint64_t)(uintptr_t)bufs[48]) == NULL);
+    assert(map_get(&dev->buffers, (uint64_t)(uintptr_t)bufs[0]) == prior0);
+
+    /* 3. BindBufferMemory2: entries calloc OOM, bound_buffer calloc OOM, and map_grow OOM. */
+    VkBindBufferMemoryInfo infos17[17];
+    for (uint32_t i = 0; i < 17; i++) {
+        infos17[i] = (VkBindBufferMemoryInfo){
+            .sType = VK_STRUCTURE_TYPE_BIND_BUFFER_MEMORY_INFO,
+            .buffer = bufs[i],
+            .memory = mems[i],
+            .memoryOffset = 0,
+        };
+    }
+    driver_bind_buffer2_calls = 0;
+    failed_allocations = 0;
+    fail_after_allocations = 0;
+    assert(bind_buf2(device, 17, infos17) == VK_ERROR_OUT_OF_HOST_MEMORY);
+    fail_after_allocations = -1;
+    assert(failed_allocations == 1 && driver_bind_buffer2_calls == 0);
+    assert(map_get(&dev->buffers, (uint64_t)(uintptr_t)bufs[0]) == prior0);
+
+    VkBindBufferMemoryInfo infos2[2] = {
+        {.sType = VK_STRUCTURE_TYPE_BIND_BUFFER_MEMORY_INFO, .buffer = bufs[0], .memory = mems[48], .memoryOffset = 16},
+        {.sType = VK_STRUCTURE_TYPE_BIND_BUFFER_MEMORY_INFO, .buffer = bufs[48], .memory = mems[48], .memoryOffset = 0},
+    };
+    driver_bind_buffer2_calls = 0;
+    failed_allocations = 0;
+    fail_after_allocations = 1; /* first bound_buffer succeeds, second fails */
+    assert(bind_buf2(device, 2, infos2) == VK_ERROR_OUT_OF_HOST_MEMORY);
+    fail_after_allocations = -1;
+    assert(failed_allocations == 1 && driver_bind_buffer2_calls == 0);
+    assert(dev->buffers.count == 48 && map_get(&dev->buffers, (uint64_t)(uintptr_t)bufs[0]) == prior0);
+    assert(map_get(&dev->buffers, (uint64_t)(uintptr_t)bufs[48]) == NULL);
+
+    /* Drop bufs[47] so dev->buffers has 47 entries; batch of 3 inserts #48 and hits map_grow on #49. */
+    destroy_buf(device, bufs[47], NULL);
+    assert(create_buf(device, &bci, NULL, &bufs[47]) == VK_SUCCESS);
+    assert(dev->buffers.count == 47 && dev->buffers.capacity == 64);
+
+    VkBindBufferMemoryInfo infos3[3] = {
+        {.sType = VK_STRUCTURE_TYPE_BIND_BUFFER_MEMORY_INFO, .buffer = bufs[0], .memory = mems[48], .memoryOffset = 16},
+        {.sType = VK_STRUCTURE_TYPE_BIND_BUFFER_MEMORY_INFO, .buffer = bufs[47], .memory = mems[47], .memoryOffset = 0},
+        {.sType = VK_STRUCTURE_TYPE_BIND_BUFFER_MEMORY_INFO, .buffer = bufs[48], .memory = mems[48], .memoryOffset = 0},
+    };
+    driver_bind_buffer2_calls = 0;
+    failed_allocations = 0;
+    fail_after_allocations = 3; /* 3 bound_buffer callocs succeed, map_grow fails */
+    assert(bind_buf2(device, 3, infos3) == VK_ERROR_OUT_OF_HOST_MEMORY);
+    fail_after_allocations = -1;
+    assert(failed_allocations == 1 && driver_bind_buffer2_calls == 0);
+    assert(dev->buffers.count == 47 && dev->buffers.capacity == 64);
+    assert(map_get(&dev->buffers, (uint64_t)(uintptr_t)bufs[0]) == prior0);
+    assert(map_get(&dev->buffers, (uint64_t)(uintptr_t)bufs[47]) == NULL);
+    assert(map_get(&dev->buffers, (uint64_t)(uintptr_t)bufs[48]) == NULL);
+
+    /* 4. Driver BindBufferMemory & BindBufferMemory2 failure rolls back new entries and preserves prior entries. */
+    mock_bind_buffer_result = VK_ERROR_OUT_OF_DEVICE_MEMORY;
+    driver_bind_buffer_calls = 0;
+    assert(bind_buf(device, bufs[48], mems[48], 0) == VK_ERROR_OUT_OF_DEVICE_MEMORY);
+    assert(driver_bind_buffer_calls == 1 && dev->buffers.count == 47);
+    assert(map_get(&dev->buffers, (uint64_t)(uintptr_t)bufs[48]) == NULL);
+    assert(bind_buf(device, bufs[0], mems[48], 16) == VK_ERROR_OUT_OF_DEVICE_MEMORY);
+    assert(driver_bind_buffer_calls == 2 && dev->buffers.count == 47);
+    assert(map_get(&dev->buffers, (uint64_t)(uintptr_t)bufs[0]) == prior0);
+
+    driver_bind_buffer2_calls = 0;
+    assert(bind_buf2(device, 3, infos3) == VK_ERROR_OUT_OF_DEVICE_MEMORY);
+    mock_bind_buffer_result = VK_SUCCESS;
+    assert(driver_bind_buffer2_calls == 1 && dev->buffers.count == 47);
+    assert(map_get(&dev->buffers, (uint64_t)(uintptr_t)bufs[0]) == prior0);
+    assert(map_get(&dev->buffers, (uint64_t)(uintptr_t)bufs[47]) == NULL);
+    assert(map_get(&dev->buffers, (uint64_t)(uintptr_t)bufs[48]) == NULL);
+
+    /* 5. MapMemory & MapMemory2 pre-reserve dev->memories before calling the driver:
+     *    - driver failure removes the NULL reservation so a subsequent MapMemory succeeds cleanly;
+     *    - map_grow OOM does not call driver MapMemory/MapMemory2 or UnmapMemory/UnmapMemory2, sets *data = NULL,
+     *      and returns VK_ERROR_OUT_OF_HOST_MEMORY. */
+    void *mapped = NULL;
+    for (uint32_t i = 0; i < 47; i++)
+        assert(map_mem(device, mems[i], 0, 64, 0, &mapped) == VK_SUCCESS);
+    assert(dev->memories.count == 47 && dev->memories.capacity == 64);
+
+    mock_map_memory_result = VK_ERROR_MEMORY_MAP_FAILED;
+    driver_map_memory_calls = 0;
+    assert(map_mem(device, mems[47], 0, 64, 0, &mapped) == VK_ERROR_MEMORY_MAP_FAILED);
+    mock_map_memory_result = VK_SUCCESS;
+    assert(driver_map_memory_calls == 1);
+    assert(dev->memories.count == 47 && dev->memories.capacity == 64);
+    assert(map_get(&dev->memories, (uint64_t)(uintptr_t)mems[47]) == NULL);
+
+    assert(map_mem(device, mems[47], 0, 64, 0, &mapped) == VK_SUCCESS && mapped != NULL);
+    assert(dev->memories.count == 48 && dev->memories.capacity == 64);
+
+    mapped = (void *)(uintptr_t)0xdeadbeef;
+    driver_map_memory_calls = driver_unmap_memory_calls = 0;
+    failed_allocations = 0;
+    fail_allocations = true;
+    assert(map_mem(device, mems[48], 0, 64, 0, &mapped) == VK_ERROR_OUT_OF_HOST_MEMORY);
+    fail_allocations = false;
+    assert(failed_allocations >= 1 && driver_map_memory_calls == 0 && driver_unmap_memory_calls == 0);
+    assert(mapped == NULL && dev->memories.count == 48 && dev->memories.capacity == 64);
+    assert(map_get(&dev->memories, (uint64_t)(uintptr_t)mems[48]) == NULL);
+    assert(map_get(&dev->memories, (uint64_t)(uintptr_t)mems[0]) != NULL);
+
+    VkMemoryMapInfo map2_info = {.sType = VK_STRUCTURE_TYPE_MEMORY_MAP_INFO, .memory = mems[48], .offset = 0, .size = 64};
+    mapped = (void *)(uintptr_t)0xdeadbeef;
+    driver_map_memory2_calls = driver_unmap_memory_calls = driver_unmap_memory2_calls = 0;
+    failed_allocations = 0;
+    fail_allocations = true;
+    assert(map_mem2(device, &map2_info, &mapped) == VK_ERROR_OUT_OF_HOST_MEMORY);
+    fail_allocations = false;
+    assert(failed_allocations >= 1 && driver_map_memory2_calls == 0);
+    assert(driver_unmap_memory2_calls == 0 && driver_unmap_memory_calls == 0);
+    assert(mapped == NULL && dev->memories.count == 48 && dev->memories.capacity == 64);
+    assert(map_get(&dev->memories, (uint64_t)(uintptr_t)mems[48]) == NULL);
+
+    assert(map_mem2(device, &map2_info, &mapped) == VK_SUCCESS && mapped != NULL);
+    VkMemoryUnmapInfo unmap2_info = {.sType = VK_STRUCTURE_TYPE_MEMORY_UNMAP_INFO, .memory = mems[48]};
+    assert(unmap_mem2(device, &unmap2_info) == VK_SUCCESS);
+
+    for (uint32_t i = 0; i < 48; i++)
+        unmap_mem(device, mems[i]);
+    for (uint32_t i = 0; i < 50; i++) {
+        destroy_buf(device, bufs[i], NULL);
+        free_mem(device, mems[i], NULL);
+    }
+    destroy_device(device);
+}
+
+static void test_pipeline_create_flags2(void)
+{
+    const char *req_exts[] = {VK_EXT_VERTEX_ATTRIBUTE_DIVISOR_EXTENSION_NAME};
+    VkDevice device;
+    assert(create_device_with_extensions((VkPhysicalDevice)&mock_lacking, NULL, NULL, req_exts, 1, &device) == VK_SUCCESS);
+    struct device *dev = device_from_handle(device);
+
+    PFN_vkCreateGraphicsPipelines create_gfx =
+        (PFN_vkCreateGraphicsPipelines)layer_gdpa(device, "vkCreateGraphicsPipelines");
+    PFN_vkDestroyPipeline destroy_pipe = (PFN_vkDestroyPipeline)layer_gdpa(device, "vkDestroyPipeline");
+    PFN_vkBeginCommandBuffer begin_cmd = (PFN_vkBeginCommandBuffer)layer_gdpa(device, "vkBeginCommandBuffer");
+    PFN_vkCmdBindPipeline bind_pipe = (PFN_vkCmdBindPipeline)layer_gdpa(device, "vkCmdBindPipeline");
+    PFN_vkCmdSetDepthCompareOp set_op = (PFN_vkCmdSetDepthCompareOp)layer_gdpa(device, "vkCmdSetDepthCompareOp");
+
+    VkVertexInputBindingDivisorDescriptionEXT div_desc = {.binding = 0, .divisor = 4};
+    VkPipelineVertexInputDivisorStateCreateInfoEXT div_state = {
+        .sType = VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_DIVISOR_STATE_CREATE_INFO_EXT,
+        .vertexBindingDivisorCount = 1,
+        .pVertexBindingDivisors = &div_desc,
+    };
+    VkVertexInputAttributeDescription attrs[2] = {
+        {0, 0, VK_FORMAT_R32G32_SFLOAT, 0},
+        {1, 0, VK_FORMAT_A2R10G10B10_SNORM_PACK32, 8},
+    };
+    VkPipelineVertexInputStateCreateInfo vi = {
+        .sType = VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO,
+        .pNext = &div_state,
+        .vertexAttributeDescriptionCount = 2,
+        .pVertexAttributeDescriptions = attrs,
+    };
+    VkPipelineDepthStencilStateCreateInfo depth_off = {
+        .sType = VK_STRUCTURE_TYPE_PIPELINE_DEPTH_STENCIL_STATE_CREATE_INFO,
+        .depthTestEnable = VK_FALSE,
+        .depthCompareOp = VK_COMPARE_OP_NEVER,
+    };
+    VkDynamicState dyn_op = VK_DYNAMIC_STATE_DEPTH_COMPARE_OP;
+    VkPipelineDynamicStateCreateInfo dyn_state = {
+        .sType = VK_STRUCTURE_TYPE_PIPELINE_DYNAMIC_STATE_CREATE_INFO,
+        .dynamicStateCount = 1,
+        .pDynamicStates = &dyn_op,
+    };
+
+    /* 1. Legacy LIBRARY_BIT overridden by VkPipelineCreateFlags2CreateInfo.flags = 0 is treated as executable. */
+    VkPipelineCreateFlags2CreateInfo flags2_exec = {
+        .sType = VK_STRUCTURE_TYPE_PIPELINE_CREATE_FLAGS_2_CREATE_INFO,
+        .flags = 0,
+    };
+    VkGraphicsPipelineCreateInfo exec_info = {
+        .sType = VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO,
+        .pNext = &flags2_exec,
+        .flags = VK_PIPELINE_CREATE_LIBRARY_BIT_KHR,
+        .pVertexInputState = &vi,
+        .pDepthStencilState = &depth_off,
+        .pDynamicState = &dyn_state,
+    };
+    VkPipeline exec_pipe = VK_NULL_HANDLE;
+    assert(create_gfx(device, VK_NULL_HANDLE, 1, &exec_info, NULL, &exec_pipe) == VK_SUCCESS);
+    assert(!driver_saw_pipeline_divisor);
+    assert(driver_pipeline_attrib_count == 2 &&
+           driver_pipeline_attribs[1].format == VK_FORMAT_A2B10G10R10_SNORM_PACK32);
+    assert(map_get(&dev->depth_pipelines, (uint64_t)(uintptr_t)exec_pipe) != NULL);
+    assert(map_get(&dev->pipeline_libraries, (uint64_t)(uintptr_t)exec_pipe) == NULL);
+
+    VkCommandBuffer cmd = (VkCommandBuffer)&mock_command_buffer;
+    VkCommandBufferBeginInfo binfo = {.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO};
+    assert(begin_cmd(cmd, &binfo) == VK_SUCCESS);
+    driver_depth_op = VK_COMPARE_OP_LESS;
+    bind_pipe(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, exec_pipe);
+    assert(driver_depth_op == VK_COMPARE_OP_ALWAYS);
+    set_op(cmd, VK_COMPARE_OP_LESS);
+    assert(driver_depth_op == VK_COMPARE_OP_ALWAYS);
+
+    /* 2. Legacy flags = 0 with VkPipelineCreateFlags2CreateInfo.flags = LIBRARY_BIT_KHR is treated as a library. */
+    VkGraphicsPipelineLibraryCreateInfoEXT frag_gpl = {
+        .sType = VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_LIBRARY_CREATE_INFO_EXT,
+        .flags = VK_GRAPHICS_PIPELINE_LIBRARY_FRAGMENT_SHADER_BIT_EXT,
+    };
+    VkPipelineCreateFlags2CreateInfo flags2_lib = {
+        .sType = VK_STRUCTURE_TYPE_PIPELINE_CREATE_FLAGS_2_CREATE_INFO,
+        .pNext = &frag_gpl,
+        .flags = VK_PIPELINE_CREATE_2_LIBRARY_BIT_KHR,
+    };
+    VkGraphicsPipelineCreateInfo frag_lib_info = {
+        .sType = VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO,
+        .pNext = &flags2_lib,
+        .flags = 0,
+        .pVertexInputState = &vi,
+        .pDepthStencilState = &depth_off,
+        .pDynamicState = &dyn_state,
+    };
+    VkPipeline frag_lib2 = VK_NULL_HANDLE;
+    assert(create_gfx(device, VK_NULL_HANDLE, 1, &frag_lib_info, NULL, &frag_lib2) == VK_SUCCESS);
+    assert(driver_saw_pipeline_divisor);
+    assert(driver_pipeline_attrib_count == 2 &&
+           driver_pipeline_attribs[1].format == VK_FORMAT_A2R10G10B10_SNORM_PACK32);
+    assert(map_get(&dev->depth_pipelines, (uint64_t)(uintptr_t)frag_lib2) == NULL);
+    assert(map_get(&dev->pipeline_libraries, (uint64_t)(uintptr_t)frag_lib2) == NULL);
+
+    assert(begin_cmd(cmd, &binfo) == VK_SUCCESS);
+    driver_depth_op_calls = 0;
+    bind_pipe(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, frag_lib2);
+    assert(driver_depth_op_calls == 0);
+
+    /* VI library via VkPipelineCreateFlags2CreateInfo is recorded in pipeline_libraries and skipped by depth_pipeline_record. */
+    VkGraphicsPipelineLibraryCreateInfoEXT vi_gpl = {
+        .sType = VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_LIBRARY_CREATE_INFO_EXT,
+        .flags = VK_GRAPHICS_PIPELINE_LIBRARY_VERTEX_INPUT_INTERFACE_BIT_EXT,
+    };
+    flags2_lib.pNext = &vi_gpl;
+    VkGraphicsPipelineCreateInfo vi_lib_info = {
+        .sType = VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO,
+        .pNext = &flags2_lib,
+        .flags = 0,
+        .pDepthStencilState = &depth_off,
+        .pDynamicState = &dyn_state,
+    };
+    VkPipeline vi_lib2 = VK_NULL_HANDLE;
+    assert(create_gfx(device, VK_NULL_HANDLE, 1, &vi_lib_info, NULL, &vi_lib2) == VK_SUCCESS);
+    assert(map_get(&dev->pipeline_libraries, (uint64_t)(uintptr_t)vi_lib2) != NULL);
+    assert(map_get(&dev->depth_pipelines, (uint64_t)(uintptr_t)vi_lib2) == NULL);
+
+    VkPipelineLibraryCreateInfoKHR link_vi = {
+        .sType = VK_STRUCTURE_TYPE_PIPELINE_LIBRARY_CREATE_INFO_KHR,
+        .libraryCount = 1,
+        .pLibraries = &vi_lib2,
+    };
+    VkGraphicsPipelineCreateInfo linked_exec_info = {
+        .sType = VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO,
+        .pNext = &link_vi,
+        .pVertexInputState = &vi,
+    };
+    VkPipeline linked_exec = VK_NULL_HANDLE;
+    assert(create_gfx(device, VK_NULL_HANDLE, 1, &linked_exec_info, NULL, &linked_exec) == VK_SUCCESS);
+    assert(driver_saw_pipeline_divisor);
+
+    destroy_pipe(device, linked_exec, NULL);
+    destroy_pipe(device, vi_lib2, NULL);
+    destroy_pipe(device, frag_lib2, NULL);
+    destroy_pipe(device, exec_pipe, NULL);
+    destroy_device(device);
+}
+
+static void test_depth_pipeline_record_oom(void)
+{
+    VkDevice device;
+    VkPhysicalDeviceFeatures enabled = {.dualSrcBlend = VK_TRUE};
+    assert(create_device((VkPhysicalDevice)&mock_lacking, NULL, &enabled, &device) == VK_SUCCESS);
+    struct device *dev = device_from_handle(device);
+
+    PFN_vkCreateGraphicsPipelines create_gfx =
+        (PFN_vkCreateGraphicsPipelines)layer_gdpa(device, "vkCreateGraphicsPipelines");
+    PFN_vkDestroyPipeline destroy_pipe = (PFN_vkDestroyPipeline)layer_gdpa(device, "vkDestroyPipeline");
+
+    VkGraphicsPipelineCreateInfo exec_info = {.sType = VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO};
+    VkPipeline existing[48];
+    for (uint32_t i = 0; i < 47; i++)
+        assert(create_gfx(device, VK_NULL_HANDLE, 1, &exec_info, NULL, &existing[i]) == VK_SUCCESS);
+    assert(dev->depth_pipelines.count == 47 && dev->depth_pipelines.capacity == 64);
+
+    /* Batch of 2: #48 fits in capacity 64, #49 hits map_grow OOM and unwinds both created pipelines. */
+    VkGraphicsPipelineCreateInfo batch[2] = {exec_info, exec_info};
+    VkPipeline batch_pipes[2] = {(VkPipeline)(uintptr_t)1, (VkPipeline)(uintptr_t)2};
+    driver_destroyed_pipeline_count = 0;
+    failed_allocations = 0;
+    fail_after_allocations = 2; /* allow copies + rewrites, fail depth_pipelines map_grow calloc */
+    VkResult res = create_gfx(device, VK_NULL_HANDLE, 2, batch, NULL, batch_pipes);
+    fail_after_allocations = -1;
+    assert(res == VK_ERROR_OUT_OF_HOST_MEMORY && failed_allocations == 1);
+    assert(batch_pipes[0] == VK_NULL_HANDLE && batch_pipes[1] == VK_NULL_HANDLE);
+    assert(driver_destroyed_pipeline_count == 2);
+    assert(dev->depth_pipelines.count == 47 && dev->depth_pipelines.capacity == 64);
+    for (uint32_t i = 0; i < 47; i++)
+        assert(map_get(&dev->depth_pipelines, (uint64_t)(uintptr_t)existing[i]) != NULL);
+    assert(map_get(&dev->depth_pipelines, (uint64_t)(uintptr_t)driver_destroyed_pipelines[0]) == NULL);
+    assert(map_get(&dev->depth_pipelines, (uint64_t)(uintptr_t)driver_destroyed_pipelines[1]) == NULL);
+
+    assert(create_gfx(device, VK_NULL_HANDLE, 1, &exec_info, NULL, &existing[47]) == VK_SUCCESS);
+    assert(dev->depth_pipelines.count == 48 && dev->depth_pipelines.capacity == 64);
+
+    /* Single executable pipeline at capacity threshold fails cleanly; untracked library still succeeds. */
+    VkPipeline oom_pipe = (VkPipeline)(uintptr_t)1;
+    driver_destroyed_pipeline_count = 0;
+    failed_allocations = 0;
+    fail_after_allocations = 2;
+    res = create_gfx(device, VK_NULL_HANDLE, 1, &exec_info, NULL, &oom_pipe);
+    fail_after_allocations = -1;
+    assert(res == VK_ERROR_OUT_OF_HOST_MEMORY && failed_allocations == 1);
+    assert(oom_pipe == VK_NULL_HANDLE && driver_destroyed_pipeline_count == 1);
+    assert(dev->depth_pipelines.count == 48);
+
+    VkGraphicsPipelineCreateInfo lib_info = {
+        .sType = VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO,
+        .flags = VK_PIPELINE_CREATE_LIBRARY_BIT_KHR,
+    };
+    VkPipeline lib_pipe = VK_NULL_HANDLE;
+    failed_allocations = 0;
+    fail_after_allocations = 2; /* allow copies + rewrites, fail any extra heap alloc */
+    res = create_gfx(device, VK_NULL_HANDLE, 1, &lib_info, NULL, &lib_pipe);
+    fail_after_allocations = -1;
+    assert(res == VK_SUCCESS && failed_allocations == 0 && lib_pipe != VK_NULL_HANDLE);
+    assert(dev->depth_pipelines.count == 48);
+    assert(map_get(&dev->depth_pipelines, (uint64_t)(uintptr_t)lib_pipe) == NULL);
+
+    destroy_pipe(device, lib_pipe, NULL);
+    for (uint32_t i = 0; i < 48; i++)
+        destroy_pipe(device, existing[i], NULL);
+    destroy_device(device);
+}
+
+static void test_depth_states_oom_gap_depth_op_only(void)
+{
+    VkDevice device;
+    assert(create_device((VkPhysicalDevice)&mock_capable, NULL, NULL, &device) == VK_SUCCESS);
+    struct device *dev = device_from_handle(device);
+    assert(dev->emulated == GAP_DEPTH_OP);
+
+    PFN_vkAllocateCommandBuffers alloc_cmds =
+        (PFN_vkAllocateCommandBuffers)layer_gdpa(device, "vkAllocateCommandBuffers");
+    PFN_vkFreeCommandBuffers free_cmds =
+        (PFN_vkFreeCommandBuffers)layer_gdpa(device, "vkFreeCommandBuffers");
+    PFN_vkBeginCommandBuffer begin_cmd =
+        (PFN_vkBeginCommandBuffer)layer_gdpa(device, "vkBeginCommandBuffer");
+    PFN_vkEndCommandBuffer end_cmd =
+        (PFN_vkEndCommandBuffer)layer_gdpa(device, "vkEndCommandBuffer");
+    PFN_vkResetCommandBuffer reset_cmd =
+        (PFN_vkResetCommandBuffer)layer_gdpa(device, "vkResetCommandBuffer");
+    PFN_vkResetCommandPool reset_pool =
+        (PFN_vkResetCommandPool)layer_gdpa(device, "vkResetCommandPool");
+    PFN_vkCmdSetDepthCompareOp set_op =
+        (PFN_vkCmdSetDepthCompareOp)layer_gdpa(device, "vkCmdSetDepthCompareOp");
+    PFN_vkCmdSetDepthTestEnable set_test =
+        (PFN_vkCmdSetDepthTestEnable)layer_gdpa(device, "vkCmdSetDepthTestEnable");
+    PFN_vkCmdBindPipeline bind_pipe =
+        (PFN_vkCmdBindPipeline)layer_gdpa(device, "vkCmdBindPipeline");
+
+    assert((PFN_vkVoidFunction)alloc_cmds != (PFN_vkVoidFunction)mock_allocate_command_buffers);
+    assert((PFN_vkVoidFunction)end_cmd != (PFN_vkVoidFunction)mock_end_command_buffer);
+    assert((PFN_vkVoidFunction)begin_cmd != (PFN_vkVoidFunction)mock_begin_command_buffer);
+    assert((PFN_vkVoidFunction)reset_cmd != (PFN_vkVoidFunction)mock_reset_command_buffer);
+    assert((PFN_vkVoidFunction)reset_pool != (PFN_vkVoidFunction)mock_reset_command_pool);
+
+    VkCommandPool pool_a = (VkCommandPool)(uintptr_t)0xF001;
+    VkCommandPool pool_b = (VkCommandPool)(uintptr_t)0xF002;
+    VkCommandBuffer cmds[51];
+    VkCommandBufferAllocateInfo ai = {
+        .sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO,
+        .commandPool = pool_a,
+        .commandBufferCount = 50,
+    };
+    assert(alloc_cmds(device, &ai, cmds) == VK_SUCCESS);
+    ai.commandPool = pool_b;
+    ai.commandBufferCount = 1;
+    assert(alloc_cmds(device, &ai, &cmds[50]) == VK_SUCCESS);
+
+    for (uint32_t i = 0; i < 48; i++)
+        set_op(cmds[i], VK_COMPARE_OP_LESS);
+    assert(dev->depth_states.count == 48 && dev->depth_states.capacity == 64);
+
+    fail_allocations = true;
+    set_op(cmds[48], VK_COMPARE_OP_GREATER);
+    set_test(cmds[49], VK_TRUE);
+    bind_pipe(cmds[50], VK_PIPELINE_BIND_POINT_GRAPHICS, (VkPipeline)(uintptr_t)0x2001);
+    fail_allocations = false;
+    assert(dev->depth_states.count == 48 && dev->depth_states.capacity == 64);
+
+    assert(end_cmd(cmds[0]) == VK_SUCCESS);
+    assert(end_cmd(cmds[48]) == VK_ERROR_OUT_OF_HOST_MEMORY);
+    assert(end_cmd(cmds[49]) == VK_ERROR_OUT_OF_HOST_MEMORY);
+    assert(end_cmd(cmds[50]) == VK_ERROR_OUT_OF_HOST_MEMORY);
+
+    VkCommandBufferBeginInfo binfo = {.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO};
+    assert(begin_cmd(cmds[48], &binfo) == VK_SUCCESS);
+    assert(end_cmd(cmds[48]) == VK_SUCCESS);
+
+    fail_allocations = true;
+    set_op(cmds[49], VK_COMPARE_OP_NEVER);
+    set_op(cmds[50], VK_COMPARE_OP_NEVER);
+    fail_allocations = false;
+    assert(reset_cmd(cmds[49], 0) == VK_SUCCESS);
+    assert(end_cmd(cmds[49]) == VK_SUCCESS);
+    assert(reset_pool(device, pool_b, 0) == VK_SUCCESS);
+    assert(end_cmd(cmds[50]) == VK_SUCCESS);
+
+    free_cmds(device, pool_a, 50, cmds);
+    free_cmds(device, pool_b, 1, &cmds[50]);
     destroy_device(device);
 }
 
@@ -2848,8 +3457,12 @@ int main(int argc, char **argv)
     test_null_descriptor_init_and_layout();
     test_descriptor_oom_fallback();
     test_depth_compare_op();
+    test_pipeline_create_flags2();
+    test_depth_pipeline_record_oom();
+    test_depth_states_oom_gap_depth_op_only();
     test_promoted_command_aliases();
     test_bc_decode();
+    test_bc_bind_and_map_oom();
 
     ((PFN_vkDestroyInstance)layer_gipa(instance, "vkDestroyInstance"))(instance, NULL);
     free(driver_code);

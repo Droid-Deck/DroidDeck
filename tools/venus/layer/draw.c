@@ -90,42 +90,60 @@ static bool get_null_queue(struct device *dev, const struct null_queue *nq, VkQu
     return true;
 }
 
-static bool init_null_image(struct device *dev, bool *submitted_pending)
+static bool init_null_image(struct device *dev, const struct null_queue *null_queues, uint32_t null_queue_count,
+                            bool *submitted_pending)
 {
     *submitted_pending = false;
-    if (!dev->null_queue_count || !dev->CreateCommandPool || !dev->DestroyCommandPool ||
+    if (!null_queue_count || !null_queues || !dev->CreateCommandPool || !dev->DestroyCommandPool ||
         !dev->AllocateCommandBuffers || !dev->BeginCommandBuffer || !dev->EndCommandBuffer ||
         !dev->CmdPipelineBarrier || !dev->CmdClearColorImage || !dev->CreateFence || !dev->DestroyFence ||
         !dev->QueueSubmit || !dev->WaitForFences)
         return false;
 
-    uint32_t qcount = dev->null_queue_count;
+    uint32_t qcount = null_queue_count;
     uint32_t extra = qcount - 1;
     if (extra && (!dev->CreateSemaphore || !dev->DestroySemaphore))
         return false;
 
-    VkQueue queues[MAX_NULL_QUEUES] = {0};
-    for (uint32_t i = 0; i < qcount; i++) {
-        if (!get_null_queue(dev, &dev->null_queues[i], &queues[i]))
-            return false;
+    VkQueue *queues = calloc(qcount, sizeof(*queues));
+    VkFence *fences = calloc(qcount, sizeof(*fences));
+    VkSemaphore *sems = extra ? calloc(extra, sizeof(*sems)) : NULL;
+    bool *submitted = calloc(qcount, sizeof(*submitted));
+    bool *confirmed = calloc(qcount, sizeof(*confirmed));
+    VkFence *pending_fences = calloc(qcount, sizeof(*pending_fences));
+    VkQueue *pending_queues = calloc(qcount, sizeof(*pending_queues));
+    VkSemaphore *pending_sems = extra ? calloc(extra, sizeof(*pending_sems)) : NULL;
+    if (!queues || !fences || (extra && !sems) || !submitted || !confirmed ||
+        !pending_fences || !pending_queues || (extra && !pending_sems)) {
+        free(queues);
+        free(fences);
+        free(sems);
+        free(submitted);
+        free(confirmed);
+        free(pending_fences);
+        free(pending_queues);
+        free(pending_sems);
+        return false;
     }
 
     VkCommandPool pool = VK_NULL_HANDLE;
-    VkCommandPoolCreateInfo pinfo = {
-        .sType = VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO,
-        .flags = VK_COMMAND_POOL_CREATE_TRANSIENT_BIT,
-        .queueFamilyIndex = dev->null_queues[0].family,
-    };
-    if (dev->CreateCommandPool(dev->handle, &pinfo, NULL, &pool) != VK_SUCCESS)
-        return false;
-
-    VkCommandBuffer cmd = VK_NULL_HANDLE;
-    VkFence fences[MAX_NULL_QUEUES] = {0};
-    VkSemaphore sems[MAX_NULL_QUEUES] = {0};
-    bool submitted[MAX_NULL_QUEUES] = {0};
     bool all_handoffs_ok = true;
     bool ok = false;
 
+    for (uint32_t i = 0; i < qcount; i++) {
+        if (!get_null_queue(dev, &null_queues[i], &queues[i]))
+            goto out;
+    }
+
+    VkCommandPoolCreateInfo pinfo = {
+        .sType = VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO,
+        .flags = VK_COMMAND_POOL_CREATE_TRANSIENT_BIT,
+        .queueFamilyIndex = null_queues[0].family,
+    };
+    if (dev->CreateCommandPool(dev->handle, &pinfo, NULL, &pool) != VK_SUCCESS)
+        goto out;
+
+    VkCommandBuffer cmd = VK_NULL_HANDLE;
     VkCommandBufferAllocateInfo ainfo = {
         .sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO,
         .commandPool = pool,
@@ -168,9 +186,9 @@ static bool init_null_image(struct device *dev, bool *submitted_pending)
     dev->CmdClearColorImage(cmd, dev->null_image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, &zero, 1, &range);
 
     VkPipelineStageFlags dst_stage = 0;
-    if (dev->null_queues[0].caps & VK_QUEUE_GRAPHICS_BIT)
+    if (null_queues[0].caps & VK_QUEUE_GRAPHICS_BIT)
         dst_stage |= VK_PIPELINE_STAGE_ALL_GRAPHICS_BIT;
-    if (dev->null_queues[0].caps & VK_QUEUE_COMPUTE_BIT)
+    if (null_queues[0].caps & VK_QUEUE_COMPUTE_BIT)
         dst_stage |= VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT;
     VkImageMemoryBarrier to_use = {
         .sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER,
@@ -226,7 +244,6 @@ static bool init_null_image(struct device *dev, bool *submitted_pending)
             all_handoffs_ok = false;
     }
 
-    bool confirmed[MAX_NULL_QUEUES] = {0};
     bool all_confirmed = true;
     bool all_completed = true;
     for (uint32_t i = 0; i < qcount; i++) {
@@ -253,6 +270,9 @@ static bool init_null_image(struct device *dev, bool *submitted_pending)
         *submitted_pending = true;
         dev->null_pending = true;
         dev->null_pending_pool = pool;
+        dev->null_pending_fences = pending_fences;
+        dev->null_pending_queues = pending_queues;
+        dev->null_pending_sems = pending_sems;
         for (uint32_t i = 0; i < qcount; i++) {
             if (fences[i] == VK_NULL_HANDLE)
                 continue;
@@ -272,6 +292,11 @@ static bool init_null_image(struct device *dev, bool *submitted_pending)
             else
                 dev->null_pending_sems[dev->null_pending_sem_count++] = sems[i];
         }
+        free(queues);
+        free(fences);
+        free(sems);
+        free(submitted);
+        free(confirmed);
         return false;
     }
 
@@ -286,13 +311,23 @@ out:
         if (fences[i] != VK_NULL_HANDLE)
             dev->DestroyFence(dev->handle, fences[i], NULL);
     }
-    dev->DestroyCommandPool(dev->handle, pool, NULL);
+    if (pool != VK_NULL_HANDLE)
+        dev->DestroyCommandPool(dev->handle, pool, NULL);
+    free(queues);
+    free(fences);
+    free(sems);
+    free(submitted);
+    free(confirmed);
+    free(pending_fences);
+    free(pending_queues);
+    free(pending_sems);
     return ok;
 }
 
 /* Made once per device (eagerly in CreateDevice so the stand-in image init submit happens before
  * any application thread can use a queue or consume a stand-in descriptor). */
-static void null_resources_create(struct device *dev, const uint32_t *families, uint32_t family_count)
+static void null_resources_create(struct device *dev, const uint32_t *families, uint32_t family_count,
+                                  const struct null_queue *null_queues, uint32_t null_queue_count)
 {
     if (dev->null_ready)
         return;
@@ -321,7 +356,8 @@ static void null_resources_create(struct device *dev, const uint32_t *families, 
     };
     if (dev->AllocateMemory(dev->handle, &balloc, NULL, &dev->null_buffer_memory) != VK_SUCCESS)
         return;
-    dev->BindBufferMemory(dev->handle, dev->null_buffer, dev->null_buffer_memory, 0);
+    if (dev->BindBufferMemory(dev->handle, dev->null_buffer, dev->null_buffer_memory, 0) != VK_SUCCESS)
+        return;
     /* A null buffer reads as zeros. */
     void *data = NULL;
     if ((dev->memory_properties.memoryTypes[balloc.memoryTypeIndex].propertyFlags & VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT) &&
@@ -330,7 +366,7 @@ static void null_resources_create(struct device *dev, const uint32_t *families, 
         dev->UnmapMemory(dev->handle, dev->null_buffer_memory);
     }
 
-    if (dev->null_queue_count) {
+    if (null_queue_count) {
         VkImageCreateInfo iinfo = {
             .sType = VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO,
             .imageType = VK_IMAGE_TYPE_2D,
@@ -357,7 +393,7 @@ static void null_resources_create(struct device *dev, const uint32_t *families, 
             bool submitted_pending = false;
             if (dev->AllocateMemory(dev->handle, &ialloc, NULL, &dev->null_image_memory) == VK_SUCCESS &&
                 dev->BindImageMemory(dev->handle, dev->null_image, dev->null_image_memory, 0) == VK_SUCCESS &&
-                init_null_image(dev, &submitted_pending)) {
+                init_null_image(dev, null_queues, null_queue_count, &submitted_pending)) {
                 VkImageViewCreateInfo vinfo = {
                     .sType = VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO,
                     .image = dev->null_image,
@@ -406,10 +442,11 @@ static bool null_resources(const struct device *dev)
     return dev->null_ready > 0;
 }
 
-void null_resources_init(struct device *dev, const uint32_t *families, uint32_t family_count)
+void null_resources_init(struct device *dev, const uint32_t *families, uint32_t family_count,
+                         const struct null_queue *null_queues, uint32_t null_queue_count)
 {
     pthread_mutex_lock(&dev->lock);
-    null_resources_create(dev, families, family_count);
+    null_resources_create(dev, families, family_count, null_queues, null_queue_count);
     pthread_mutex_unlock(&dev->lock);
 }
 
@@ -456,6 +493,12 @@ void null_resources_destroy(struct device *dev)
     } else {
         layer_log("nullDescriptor: skipping destruction of unconfirmed in-flight init resources");
     }
+    free(dev->null_pending_sems);
+    free(dev->null_pending_fences);
+    free(dev->null_pending_queues);
+    dev->null_pending_sems = NULL;
+    dev->null_pending_fences = NULL;
+    dev->null_pending_queues = NULL;
     if (dev->null_uniform_texel) dev->DestroyBufferView(dev->handle, dev->null_uniform_texel, NULL);
     if (dev->null_storage_texel) dev->DestroyBufferView(dev->handle, dev->null_storage_texel, NULL);
     if (dev->null_view) dev->DestroyImageView(dev->handle, dev->null_view, NULL);
@@ -517,7 +560,7 @@ static void free_scratch(void **scratch, uint32_t count)
     free(scratch);
 }
 
-#define WRITE_CHUNK_MAX 16
+#define WRITE_STACK_MAX 256
 
 static bool write_has_null(const VkWriteDescriptorSet *w)
 {
@@ -609,37 +652,37 @@ static void flush_writes_chunked(struct device *dev, VkDevice device, VkCommandB
                 dev->UpdateDescriptorSets(device, 1, w, 0, NULL);
             continue;
         }
-        for (uint32_t off = 0; off < w->descriptorCount; off += WRITE_CHUNK_MAX) {
-            uint32_t n = w->descriptorCount - off;
-            if (n > WRITE_CHUNK_MAX)
-                n = WRITE_CHUNK_MAX;
-            VkWriteDescriptorSet chunk = *w;
-            chunk.dstArrayElement = w->dstArrayElement + off;
-            chunk.descriptorCount = n;
-            VkDescriptorBufferInfo b[WRITE_CHUNK_MAX];
-            VkBufferView v[WRITE_CHUNK_MAX];
-            VkDescriptorImageInfo im[WRITE_CHUNK_MAX];
-            if (is_buffer_type(w->descriptorType)) {
-                memcpy(b, w->pBufferInfo + off, n * sizeof(*b));
-                for (uint32_t j = 0; j < n; j++)
-                    fix_buffer(dev, &b[j]);
-                chunk.pBufferInfo = b;
-            } else if (is_texel_type(w->descriptorType)) {
-                memcpy(v, w->pTexelBufferView + off, n * sizeof(*v));
-                for (uint32_t j = 0; j < n; j++)
-                    fix_texel(dev, w->descriptorType, &v[j]);
-                chunk.pTexelBufferView = v;
-            } else {
-                memcpy(im, w->pImageInfo + off, n * sizeof(*im));
-                for (uint32_t j = 0; j < n; j++)
-                    fix_image(dev, w->descriptorType, &im[j]);
-                chunk.pImageInfo = im;
-            }
-            if (cmd)
-                dev->CmdPushDescriptorSet(cmd, bind_point, layout, set, 1, &chunk);
-            else
-                dev->UpdateDescriptorSets(device, 1, &chunk, 0, NULL);
+        if (w->descriptorCount > WRITE_STACK_MAX) {
+            layer_log("UpdateDescriptorSets: out of host memory; skipping oversized write (%u descriptors)",
+                      w->descriptorCount);
+            continue;
         }
+        VkWriteDescriptorSet single = *w;
+        union {
+            VkDescriptorBufferInfo b[WRITE_STACK_MAX];
+            VkBufferView v[WRITE_STACK_MAX];
+            VkDescriptorImageInfo im[WRITE_STACK_MAX];
+        } buf;
+        if (is_buffer_type(w->descriptorType)) {
+            memcpy(buf.b, w->pBufferInfo, w->descriptorCount * sizeof(*buf.b));
+            for (uint32_t j = 0; j < w->descriptorCount; j++)
+                fix_buffer(dev, &buf.b[j]);
+            single.pBufferInfo = buf.b;
+        } else if (is_texel_type(w->descriptorType)) {
+            memcpy(buf.v, w->pTexelBufferView, w->descriptorCount * sizeof(*buf.v));
+            for (uint32_t j = 0; j < w->descriptorCount; j++)
+                fix_texel(dev, w->descriptorType, &buf.v[j]);
+            single.pTexelBufferView = buf.v;
+        } else {
+            memcpy(buf.im, w->pImageInfo, w->descriptorCount * sizeof(*buf.im));
+            for (uint32_t j = 0; j < w->descriptorCount; j++)
+                fix_image(dev, w->descriptorType, &buf.im[j]);
+            single.pImageInfo = buf.im;
+        }
+        if (cmd)
+            dev->CmdPushDescriptorSet(cmd, bind_point, layout, set, 1, &single);
+        else
+            dev->UpdateDescriptorSets(device, 1, &single, 0, NULL);
     }
     if (!cmd && copy_count)
         dev->UpdateDescriptorSets(device, 0, NULL, copy_count, copies);
@@ -677,6 +720,13 @@ VKAPI_ATTR void VKAPI_CALL CmdPushDescriptorSet(VkCommandBuffer cmd, VkPipelineB
     VkWriteDescriptorSet *fixed = fix_writes(dev, write_count, writes, &scratch, &scratch_count, &oom);
     pthread_mutex_unlock(&dev->lock);
     if (oom) {
+        for (uint32_t i = 0; i < write_count; i++) {
+            if (write_has_null(&writes[i]) && writes[i].descriptorCount > WRITE_STACK_MAX) {
+                layer_log("CmdPushDescriptorSet: out of host memory; recording failure for EndCommandBuffer");
+                cmd_recording_oom_mark(dev, cmd);
+                return;
+            }
+        }
         flush_writes_chunked(dev, VK_NULL_HANDLE, cmd, bind_point, layout, set,
                              write_count, writes, 0, NULL);
         return;
@@ -852,64 +902,71 @@ static void flush_template_chunked(struct device *dev, VkDevice device, VkDescri
             dev->UpdateDescriptorSets(device, 1, &w, 0, NULL);
             continue;
         }
-        for (uint32_t off = 0; off < e.descriptorCount; off += WRITE_CHUNK_MAX) {
-            uint32_t n = e.descriptorCount - off;
-            if (n > WRITE_CHUNK_MAX)
-                n = WRITE_CHUNK_MAX;
-            VkWriteDescriptorSet w = {
-                .sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET,
-                .dstSet = set,
-                .dstBinding = e.dstBinding,
-                .dstArrayElement = e.dstArrayElement + off,
-                .descriptorCount = n,
-                .descriptorType = e.descriptorType,
-            };
-            VkDescriptorBufferInfo buf[WRITE_CHUNK_MAX];
-            VkDescriptorImageInfo img[WRITE_CHUNK_MAX];
-            VkBufferView views[WRITE_CHUNK_MAX];
-#ifdef VK_KHR_acceleration_structure
-            VkAccelerationStructureKHR accel[WRITE_CHUNK_MAX];
-            VkWriteDescriptorSetAccelerationStructureKHR as_write = {
-                .sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET_ACCELERATION_STRUCTURE_KHR,
-                .accelerationStructureCount = n,
-                .pAccelerationStructures = accel,
-            };
-#endif
-            if (is_buffer_type(e.descriptorType)) {
-                for (uint32_t j = 0; j < n; j++) {
-                    memcpy(&buf[j], (const uint8_t *)data + e.offset + (size_t)(off + j) * e.stride, sizeof(buf[j]));
-                    fix_buffer(dev, &buf[j]);
-                }
-                w.pBufferInfo = buf;
-            } else if (is_image_type(e.descriptorType) || e.descriptorType == VK_DESCRIPTOR_TYPE_SAMPLER) {
-                for (uint32_t j = 0; j < n; j++) {
-                    memcpy(&img[j], (const uint8_t *)data + e.offset + (size_t)(off + j) * e.stride, sizeof(img[j]));
-                    if (is_image_type(e.descriptorType))
-                        fix_image(dev, e.descriptorType, &img[j]);
-                }
-                w.pImageInfo = img;
-            } else if (is_texel_type(e.descriptorType)) {
-                for (uint32_t j = 0; j < n; j++) {
-                    memcpy(&views[j], (const uint8_t *)data + e.offset + (size_t)(off + j) * e.stride,
-                           sizeof(views[j]));
-                    fix_texel(dev, e.descriptorType, &views[j]);
-                }
-                w.pTexelBufferView = views;
-#ifdef VK_KHR_acceleration_structure
-            } else if (e.descriptorType == VK_DESCRIPTOR_TYPE_ACCELERATION_STRUCTURE_KHR) {
-                for (uint32_t j = 0; j < n; j++) {
-                    memcpy(&accel[j], (const uint8_t *)data + e.offset + (size_t)(off + j) * e.stride,
-                           sizeof(accel[j]));
-                }
-                w.pNext = &as_write;
-#endif
-            } else {
-                layer_log("UpdateDescriptorSetWithTemplate: unsupported descriptor type %d in OOM fallback",
-                          (int)e.descriptorType);
-                break;
-            }
-            dev->UpdateDescriptorSets(device, 1, &w, 0, NULL);
+        if (e.descriptorCount > WRITE_STACK_MAX) {
+            layer_log("UpdateDescriptorSetWithTemplate: out of host memory; skipping oversized entry (%u descriptors)",
+                      e.descriptorCount);
+            continue;
         }
+        uint32_t n = e.descriptorCount;
+        VkWriteDescriptorSet w = {
+            .sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET,
+            .dstSet = set,
+            .dstBinding = e.dstBinding,
+            .dstArrayElement = e.dstArrayElement,
+            .descriptorCount = n,
+            .descriptorType = e.descriptorType,
+        };
+        union {
+            VkDescriptorBufferInfo buf[WRITE_STACK_MAX];
+            VkDescriptorImageInfo img[WRITE_STACK_MAX];
+            VkBufferView views[WRITE_STACK_MAX];
+#ifdef VK_KHR_acceleration_structure
+            VkAccelerationStructureKHR accel[WRITE_STACK_MAX];
+#endif
+        } u;
+#ifdef VK_KHR_acceleration_structure
+        VkWriteDescriptorSetAccelerationStructureKHR as_write = {
+            .sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET_ACCELERATION_STRUCTURE_KHR,
+            .accelerationStructureCount = n,
+            .pAccelerationStructures = u.accel,
+        };
+#endif
+        if (is_buffer_type(e.descriptorType)) {
+            for (uint32_t j = 0; j < n; j++) {
+                memcpy(&u.buf[j], (const uint8_t *)data + e.offset + (size_t)j * e.stride,
+                       sizeof(u.buf[j]));
+                fix_buffer(dev, &u.buf[j]);
+            }
+            w.pBufferInfo = u.buf;
+        } else if (is_image_type(e.descriptorType) || e.descriptorType == VK_DESCRIPTOR_TYPE_SAMPLER) {
+            for (uint32_t j = 0; j < n; j++) {
+                memcpy(&u.img[j], (const uint8_t *)data + e.offset + (size_t)j * e.stride,
+                       sizeof(u.img[j]));
+                if (is_image_type(e.descriptorType))
+                    fix_image(dev, e.descriptorType, &u.img[j]);
+            }
+            w.pImageInfo = u.img;
+        } else if (is_texel_type(e.descriptorType)) {
+            for (uint32_t j = 0; j < n; j++) {
+                memcpy(&u.views[j], (const uint8_t *)data + e.offset + (size_t)j * e.stride,
+                       sizeof(u.views[j]));
+                fix_texel(dev, e.descriptorType, &u.views[j]);
+            }
+            w.pTexelBufferView = u.views;
+#ifdef VK_KHR_acceleration_structure
+        } else if (e.descriptorType == VK_DESCRIPTOR_TYPE_ACCELERATION_STRUCTURE_KHR) {
+            for (uint32_t j = 0; j < n; j++) {
+                memcpy(&u.accel[j], (const uint8_t *)data + e.offset + (size_t)j * e.stride,
+                       sizeof(u.accel[j]));
+            }
+            w.pNext = &as_write;
+#endif
+        } else {
+            layer_log("UpdateDescriptorSetWithTemplate: unsupported descriptor type %d in OOM fallback",
+                      (int)e.descriptorType);
+            continue;
+        }
+        dev->UpdateDescriptorSets(device, 1, &w, 0, NULL);
     }
 }
 
@@ -1027,16 +1084,16 @@ void depth_state_forget(struct device *dev, VkCommandBuffer cmd)
     pthread_mutex_unlock(&dev->lock);
 }
 
-void depth_pipeline_record(struct device *dev, VkPipeline pipeline, const VkGraphicsPipelineCreateInfo *info)
+bool depth_pipeline_record(struct device *dev, VkPipeline pipeline, const VkGraphicsPipelineCreateInfo *info)
 {
     /* A pipeline library, or an executable linked from libraries, takes its depth state from the libraries. Leave it
      * unrecorded: the layer then neither tracks nor sets anything for it, as for a pipeline it never saw. */
-    if (info->flags & VK_PIPELINE_CREATE_LIBRARY_BIT_KHR)
-        return;
+    if (pipeline_create_flags(info) & VK_PIPELINE_CREATE_LIBRARY_BIT_KHR)
+        return true;
     for (const VkBaseInStructure *link = info->pNext; link; link = link->pNext) {
         if (link->sType == VK_STRUCTURE_TYPE_PIPELINE_LIBRARY_CREATE_INFO_KHR &&
             ((const VkPipelineLibraryCreateInfoKHR *)link)->libraryCount)
-            return;
+            return true;
     }
     uintptr_t flags = PIPE_VALID;
     for (uint32_t i = 0; info->pDynamicState && i < info->pDynamicState->dynamicStateCount; i++) {
@@ -1053,8 +1110,9 @@ void depth_pipeline_record(struct device *dev, VkPipeline pipeline, const VkGrap
             flags |= PIPE_TEST_ON;
     }
     pthread_mutex_lock(&dev->lock);
-    map_put(&dev->depth_pipelines, (uint64_t)(uintptr_t)pipeline, (void *)flags);
+    bool stored = map_put(&dev->depth_pipelines, (uint64_t)(uintptr_t)pipeline, (void *)flags);
     pthread_mutex_unlock(&dev->lock);
+    return stored;
 }
 
 VKAPI_ATTR void VKAPI_CALL DestroyPipeline(VkDevice device, VkPipeline pipeline, const VkAllocationCallbacks *allocator)
@@ -1086,8 +1144,10 @@ VKAPI_ATTR void VKAPI_CALL CmdBindPipeline(VkCommandBuffer cmd, VkPipelineBindPo
         /* A static enable made the dynamic value undefined until the application sets it again. */
         next &= ~(uintptr_t)(DEPTH_KNOWN | DEPTH_ON | DEPTH_FROM_PIPELINE);
     }
-    map_put(&dev->depth_states, (uint64_t)(uintptr_t)cmd, (void *)next);
+    bool stored = map_put(&dev->depth_states, (uint64_t)(uintptr_t)cmd, (void *)next);
     pthread_mutex_unlock(&dev->lock);
+    if (!stored)
+        cmd_recording_oom_mark(dev, cmd);
 
     if (!(flags & PIPE_OP_DYNAMIC) || !(next & DEPTH_KNOWN))
         return;
@@ -1104,8 +1164,10 @@ VKAPI_ATTR void VKAPI_CALL CmdSetDepthTestEnable(VkCommandBuffer cmd, VkBool32 e
     pthread_mutex_lock(&dev->lock);
     uintptr_t state = depth_state(dev, cmd);
     uintptr_t next = (state & ~(uintptr_t)(DEPTH_ON | DEPTH_FROM_PIPELINE)) | DEPTH_KNOWN | (enable ? DEPTH_ON : 0);
-    map_put(&dev->depth_states, (uint64_t)(uintptr_t)cmd, (void *)next);
+    bool stored = map_put(&dev->depth_states, (uint64_t)(uintptr_t)cmd, (void *)next);
     pthread_mutex_unlock(&dev->lock);
+    if (!stored)
+        cmd_recording_oom_mark(dev, cmd);
     if (!(state & DEPTH_OP_DYNAMIC))
         return;
     if (!enable)
@@ -1120,8 +1182,10 @@ VKAPI_ATTR void VKAPI_CALL CmdSetDepthCompareOp(VkCommandBuffer cmd, VkCompareOp
     pthread_mutex_lock(&dev->lock);
     uintptr_t state = depth_state(dev, cmd);
     uintptr_t next = (state & ~((uintptr_t)-1 << DEPTH_OP_SHIFT)) | DEPTH_OP | ((uintptr_t)op << DEPTH_OP_SHIFT);
-    map_put(&dev->depth_states, (uint64_t)(uintptr_t)cmd, (void *)next);
+    bool stored = map_put(&dev->depth_states, (uint64_t)(uintptr_t)cmd, (void *)next);
     pthread_mutex_unlock(&dev->lock);
+    if (!stored)
+        cmd_recording_oom_mark(dev, cmd);
     bool off = (state & DEPTH_KNOWN) && !(state & DEPTH_ON);
     dev->CmdSetDepthCompareOp(cmd, off ? VK_COMPARE_OP_ALWAYS : op);
 }
