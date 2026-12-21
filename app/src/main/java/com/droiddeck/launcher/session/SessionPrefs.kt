@@ -1285,6 +1285,16 @@ object SessionPrefs {
         prefs(context).edit().putBoolean("cursorComposite", on).apply()
     }
 
+    private val CURSOR_SIZE_PERCENT_OPTIONS = setOf(100, 150, 200, 300)
+
+    fun cursorSizePercent(context: Context): Int =
+        prefs(context).getInt("cursorSizePercent", 100).takeIf { it in CURSOR_SIZE_PERCENT_OPTIONS } ?: 100
+
+    fun setCursorSizePercent(context: Context, percent: Int) {
+        require(percent in CURSOR_SIZE_PERCENT_OPTIONS)
+        prefs(context).edit().putInt("cursorSizePercent", percent).apply()
+    }
+
     @JvmStatic
     fun allowStockProot(context: Context): Boolean =
         context.getExternalFilesDir(null)?.let { File(it, "droiddeck-stock-proot").isFile } == true
